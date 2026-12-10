@@ -380,7 +380,7 @@ describe('managed Codex turns (fake Codex through the real launcher and the mode
   let chatgptId = ''
   beforeAll(async () => {
     const up = `http://127.0.0.1:${codexUp.port}`
-    h = await startHarness({ name: 'codex-prod', askUserTimeoutMs: 3000, turnTimeoutMs: 60_000, proxyDial: dial, upstreams: { chatgpt: up + '/backend-api/codex', openai: up + '/v1', openaiAuth: up } })
+    h = await startHarness({ name: 'codex-prod', askUserTimeoutMs: 3000, stallTimeoutMs: 60_000, proxyDial: dial, upstreams: { chatgpt: up + '/backend-api/codex', openai: up + '/v1', openaiAuth: up } })
     setSetting(h.ctx.db, SHARED_SUBSCRIPTIONS_KEY, true) // explicit shared-subscription fixture, not the product default
     // the team's ChatGPT plan (a subscription comes before the harness's OpenAI key of the same priority)
     chatgptId = addCred(credentialsOf(h.ctx), 'chatgpt', REAL, { label: 'Team ChatGPT', plan: 'pro' })
@@ -523,7 +523,7 @@ describe('managed Codex turns (fake Codex through the real launcher and the mode
       const r = await ask(h, alice, 'alice', chat.id, fake({ say: 'never' }))
       expect(r.done.status).toBe('error')
       expect(r.done.error?.code).toBe('engine_unavailable')
-      expect(r.done.error?.message).toMatch(/no AI connection/i)
+      expect(r.done.error?.message).toMatch(/no AI account/i)
       expect(r.done.content).toBe('')
     } finally { h.ctx.db.query('UPDATE engine_credentials SET disabled = 0').run() }
   })

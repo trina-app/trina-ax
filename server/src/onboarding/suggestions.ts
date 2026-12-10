@@ -1,30 +1,26 @@
 // The one suggestion under a result (docs/DECISIONS.md "X — Lean onboarding"; contract ResultSuggestion in
 // shared/src/api/onboarding-welcome.ts). At most one line, chosen by state, never two at once:
 //   - the lead's first result keeps the welcome invite bar (decided in the web app, before asking here);
-//   - the same person ran the same team skill for at least the 2nd time (successful answers, never a scheduled run),
-//     nothing scheduled runs it yet, and its work comes back every week (metadata `recurring: weekly`: the weekly
-//     report, competitor brief and meeting tasks, and team skills drafted from weekly work; never one-off work such as
-//     ad copy or a quote; docs/DECISIONS.md "S"): "매주 이 시간에 자동으로 받을까요?" [예약하기] (the web app sends the
-//     request to the AI, which makes the task through its schedule card: the one way tasks are made);
+//   - (the weekly "매주 이 시간에 자동으로 받을까요?" [예약하기] is never picked since docs/decisions/20261209-simple-member-ui.md,
+//     Phase 1b; `kind: 'schedule'` stays in the contract for older apps, which show it when a server sends it);
 //   - an owner's or admin's answer that used team files and ran no team skill, which S's rules let become a team skill
 //     (skill-draft.ts teamSkillOffer): "이 방식대로 팀 스킬로 만들까요?" [팀 스킬로 만들기] (the web app opens the skill
-//     card; docs/DECISIONS.md "W3"); before the PPT: it is the landing's promise, and rarer;
+//     card; docs/DECISIONS.md "W3");
 //   - a member's first successful run of the team's landing skill (onboarding/welcome.ts landingSkill: what the invite
 //     link opens; docs/DECISIONS.md "MC"): "내가 쓰던 스킬이나 파일도 팀에 올릴래요?" [올리기], with the team folder they can
 //     write (groups/<team>/, the welcome steps' group; else null: no files part). Owners and admins have 내 스킬
-//     가져오기 instead. A phone (`phone`) without such a folder gets the next suggestion: there it would be only that link;
-//   - a long report-like answer (PPT_SUGGEST_CHARS of prose or more): [PPT로 만들기].
+//     가져오기 instead. A phone (`phone`) without such a folder gets none: there it would be only that link.
+// A long report-like answer no longer offers slides ([PPT로 만들기]; docs/decisions/20261121-remove-slides-offer.md).
 // The promo video made from the intro deck (`deck-video`, docs/DECISIONS.md "D2") is in the contract but never offered
 // while DECK_VIDEO_SUGGESTION is off: the background run that makes the video is not built yet.
 // A suggestion the person closed never comes back for them (suggestion_dismissals, migration 229, per person).
 import fs from 'node:fs'
 import path from 'node:path'
-import { DECK_ARTIFACT_KEY, DECK_VIDEO_SUGGESTION, PPT_SUGGEST_CHARS, teamHome, type ResultSuggestion } from '@mycel/shared/api'
+import { DECK_ARTIFACT_KEY, DECK_VIDEO_SUGGESTION, teamHome, type ResultSuggestion } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { fail } from '../http/errors'
 import { atLeast, loadPrincipal, RuleSet } from '../policy/access'
 import { landingSkill, readWelcome } from './welcome'
-import { isRecurring, readSkill, type Skill } from '../chat/skills'
 import type { ChatRuntime } from '../chat/runtime'
 import { teamSkillOffer } from './skill-draft'
 
@@ -33,36 +29,6 @@ type Db = Pick<AppContext, 'db'>
 /** The keys this person closed. */
 function closed(ctx: Db, userId: string): Set<string> {
   return new Set((ctx.db.query('SELECT key FROM suggestion_dismissals WHERE user_id = ?').all(userId) as { key: string }[]).map((r) => r.key))
-}
-
-/** The person ran this team skill in at least two successful answers of their own (not scheduled runs). Stops at two. */
-function ranTwice(ctx: Db, userId: string, path: string): boolean {
-  const r = ctx.db.query(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM turn_skill_runs r JOIN turns t ON t.id = r.turn_id
-    WHERE r.skill_path = ? AND t.user_id = ? AND t.status = 'done' AND t.schedule_id IS NULL LIMIT 2)`).get(path, userId) as { n: number }
-  return r.n >= 2
-}
-
-/** One of the person's scheduled tasks runs this skill already: its instruction starts with "/<name>", or one of its
- * runs ran the skill. */
-function scheduled(ctx: Db, userId: string, path: string, name: string): boolean {
-  const cmd = `/${name}`.normalize('NFC').toLowerCase()
-  const prompts = ctx.db.query('SELECT prompt FROM schedules WHERE user_id = ?').all(userId) as { prompt: string }[]
-  if (prompts.some((s) => { const p = s.prompt.trim().normalize('NFC').toLowerCase(); return p === cmd || (p.startsWith(cmd) && /\s/.test(p[cmd.length] ?? '')) })) return true
-  return !!ctx.db.query(`SELECT 1 FROM turn_skill_runs r JOIN turns t ON t.id = r.turn_id
-    WHERE r.skill_path = ? AND t.user_id = ? AND t.schedule_id IS NOT NULL LIMIT 1`).get(path, userId)
-}
-
-/** The skill's work comes back every week: its metadata says `recurring: weekly`. A file without the key, or one this
- * person cannot read now, does not (no pack skill that ships is weekly: docs/DECISIONS.md "DS3"). */
-function recurring(ctx: Pick<AppContext, 'db' | 'files'>, userId: string, path: string): boolean {
-  let s: Skill | null = null
-  try { s = readSkill(ctx.files, ctx.files.principal(userId), path) } catch { s = null }
-  return !!s && s.recurring !== undefined && isRecurring(s)
-}
-
-/** A report: a long answer (prose only: code blocks do not make a slide deck). */
-export function reportLike(content: string): boolean {
-  return content.replace(/```[\s\S]*?(?:```|$)/g, '').trim().length >= PPT_SUGGEST_CHARS
 }
 
 /** The suggestion under one answer of the caller's own chat, or null. 404 for a chat that is not theirs. Without the
@@ -109,13 +75,8 @@ export function resultSuggestion(ctx: AppContext, userId: string, chatId: string
   // the team skill this answer ran: "/name" (a form too) before the skill tool
   const run = ctx.db.query(`SELECT skill_path AS path, skill_name AS name FROM turn_skill_runs WHERE turn_id = ?
     ORDER BY source = 'command' DESC, skill_path LIMIT 1`).get(turn.id) as { path: string; name: string } | null
-  if (run) {
-    const key = `schedule:${run.path}`
-    if (!no.has(key) && ranTwice(ctx, userId, run.path) && !scheduled(ctx, userId, run.path, run.name) && recurring(ctx, userId, run.path))
-      return { kind: 'schedule', key, skill: { path: run.path, name: run.name } }
-  }
   if (!run && rt && !no.has('team-skill') && teamSkillOffer(ctx, rt, userId, chatId, messageId)) return { kind: 'team-skill', key: 'team-skill' }
-  // a member's first good run of the landing skill: their own skills and files (before the PPT: it comes once)
+  // a member's first good run of the landing skill: their own skills and files (it comes once)
   if (run && !no.has('contribute') && isMember(ctx, userId)) {
     let landing: string | null = null
     try { landing = landingSkill(ctx) } catch { landing = null }
@@ -124,14 +85,10 @@ export function resultSuggestion(ctx: AppContext, userId: string, chatId: string
       if (folder || !o.phone) return { kind: 'contribute', key: 'contribute', folder }
     }
   }
-  if (!no.has('ppt')) {
-    const m = ctx.db.query("SELECT content FROM messages WHERE id = ? AND chat_id = ? AND role = 'assistant'").get(messageId, chatId) as { content: string } | null
-    if (m && reportLike(m.content)) return { kind: 'ppt', key: 'ppt' }
-  }
   return null
 }
 
-const isMember = (ctx: Db, userId: string) => !!ctx.db.query("SELECT 1 FROM users WHERE id = ? AND role = 'member' AND status = 'active' AND deleted_at IS NULL").get(userId)
+const isMember = (ctx: Db, userId: string) => !!ctx.db.query("SELECT 1 FROM users WHERE id = ? AND role = 'member' AND guest = 0 AND status = 'active' AND deleted_at IS NULL").get(userId)
 
 /** This answer made an intro deck (the chat's artifact under DECK_ARTIFACT_KEY, saved with this message). */
 function madeDeck(ctx: Db, chatId: string, messageId: string): boolean {

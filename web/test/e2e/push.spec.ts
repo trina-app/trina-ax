@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { DICTS } from '../../src/i18n'
 import { reset, signIn } from './helpers'
+import { tabBar } from './nav'
 
 test('push stays off until an explicit click and can be revoked across devices without provider traffic', async ({ page }) => {
   await reset(page)
@@ -54,6 +55,9 @@ test('push stays off until an explicit click and can be revoked across devices w
  * synthetic subscription or fails with `subscribeError` (a DOMException name). */
 async function fakeBrowserPush(page: import('@playwright/test').Page, o: { answer?: NotificationPermission; subscribeError?: string; endpoint?: string } = {}) {
   await page.addInitScript((o: { answer?: NotificationPermission; subscribeError?: string; endpoint?: string }) => {
+    // an account seen on this device long ago: the line skips an account's first day here (lib/push-ask.ts FIRST_DAY_MS)
+    const get = Storage.prototype.getItem
+    Storage.prototype.getItem = function (key: string) { const v = get.call(this, key); return v === null && key.startsWith('mycel.webPush.firstSeen.') ? '1' : v }
     const calls = { permissions: 0, subscriptions: 0 }
     ;(window as any).__pushCalls = calls
     // the browser's answer outlives a reload, as a real one does
@@ -211,7 +215,7 @@ test.describe('the web ask', () => {
       const line = page.getByTestId('web-push-ask-bottom')
       await reveal(page, line)
       await expect(page.getByTestId('web-push-ask-top')).toBeHidden()
-      const [ask, tabs] = [await line.boundingBox(), await page.getByTestId('bottom-tabs').boundingBox()]
+      const [ask, tabs] = [await line.boundingBox(), await tabBar(page).boundingBox()]
       expect(Math.round(ask!.y + ask!.height)).toBeLessThanOrEqual(Math.round(tabs!.y) + 1)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
     })

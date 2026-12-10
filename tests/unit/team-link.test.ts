@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import * as shared from '../../shared/src/team-link'
 import * as phone from '../../mobile/src/team-link'
+import { checkTeamWith } from '../../mobile/src/team-check'
 
 const ROOT = path.join(import.meta.dir, '../..')
 const DESKTOP = { teamDomain: 'trina.app', loopbackHttp: true }
@@ -29,6 +30,9 @@ const TABLE: [string, unknown, unknown?][] = [
   ['https://acme.trina.app/login?next=/rooms', acme()],
   ['team.example.com', other('team.example.com')],
   ['https://team.example.com:8443', other('team.example.com:8443')],
+  // the host Settings › 앱 shows for a server without a relay (QA TC-089): typed as shown, the port is kept
+  ['192.168.1.2:19300', other('192.168.1.2:19300')],
+  ['acme-mac.tail1234.ts.net:8489', other('acme-mac.tail1234.ts.net:8489')],
   // an invite link and a team link keep their page (the fragment of the team link too)
   [`https://acme.trina.app/invite/${INVITE}`, acme(`/invite/${INVITE}`)],
   [`acme.trina.app/invite/${INVITE}`, acme(`/invite/${INVITE}`)],
@@ -91,6 +95,26 @@ const TABLE: [string, unknown, unknown?][] = [
   ['data:text/html,hi', err('unsupported_scheme')],
   ['https://', err('invalid')],
   ['acme team', err('invalid')],
+  // a host with no dot is not a team's address (Chinese typed in an IME, an intranet word; QA TC-1839)
+  ['团队', err('invalid')],
+  ['https://团队', err('invalid')],
+  // an ASCII word says to type the full name (QA TC-3006)
+  ['https://teamserver', err('short_name')],
+  ['https://teamserver:8443/login', err('short_name')],
+  ['https://macmini', err('short_name')],
+  ['macmini:8443', err('short_name')],
+  // an IPv6 host keeps its closing ']' (QA TC-3005)
+  ['https://[::1]', { ok: true, origin: 'https://[::1]', host: '[::1]', name: null, hosted: false, loopback: true, entryPath: '/' }],
+  ['https://[::1].', { ok: true, origin: 'https://[::1]', host: '[::1]', name: null, hosted: false, loopback: true, entryPath: '/' }],
+  ['https://[::1]]', { ok: true, origin: 'https://[::1]', host: '[::1]', name: null, hosted: false, loopback: true, entryPath: '/' }],
+  ['(https://[::1])', { ok: true, origin: 'https://[::1]', host: '[::1]', name: null, hosted: false, loopback: true, entryPath: '/' }],
+  ['https://[2001:db8::1]', other('[2001:db8::1]')],
+  // a stray ']' after a link is still punctuation
+  ['https://acme.example.com]', other('acme.example.com')],
+  ['[https://acme.example.com]', other('acme.example.com')],
+  // ...while an IP literal and a full tailnet name still read as addresses
+  ['https://100.64.0.1', other('100.64.0.1')],
+  ['https://box.tail123.ts.net', other('box.tail123.ts.net')],
   ['localhost:19100', { ok: true, origin: 'http://localhost:19100', host: 'localhost:19100', name: null, hosted: false, loopback: true, entryPath: '/' }, { ok: true, origin: 'https://localhost:19100', host: 'localhost:19100', name: null, hosted: false, loopback: true, entryPath: '/' }],
   ['http://acme.localhost:19883', { ok: true, origin: 'http://acme.localhost:19883', host: 'acme.localhost:19883', name: 'acme', hosted: false, loopback: true, entryPath: '/' }, err('insecure')],
   // look-alikes are not hosted (the apps ask before connecting to them)
@@ -160,6 +184,32 @@ describe('where the apps show the team address', () => {
       for (const inner of ['https://[::ffff:127.0.0.1]/', 'https://[::]/', 'https://0.0.0.0/', 'https://0/'])
         expect({ inner, r: m.parseTeamInput(inner, PHONE) }).toMatchObject({ inner, r: { ok: true, loopback: true, hosted: false } })
     }
+  })
+  test('a link from outside opens the desktop app on https only, never this machine (appLinkOpens, the web\'s offers too)', () => {
+    for (const m of [shared, phone]) {
+      for (const o of ['https://acme.trina.app', 'https://team.example.com:8443', 'https://192.168.0.10:8443', 'https://[2001:db8::1]'])
+        expect({ o, opens: m.appLinkOpens(o) }).toEqual({ o, opens: true })
+      for (const o of ['http://acme.trina.app', 'http://127.0.0.1:47820', 'https://127.0.0.1', 'http://localhost:5173', 'https://localhost', 'https://acme.localhost', 'https://[::1]:8443', 'https://[::ffff:127.0.0.1]', 'https://0.0.0.0', 'trina-ax://open', 'null', '', 'not a url'])
+        expect({ o, opens: m.appLinkOpens(o) }).toEqual({ o, opens: false })
+    }
+  })
+})
+
+describe('Trina is updating (QA TC-2260)', () => {
+  test('the update\'s stand-in (x-mycel-updating) or the relay\'s team_maintenance, on a 503 only', () => {
+    for (const m of [shared, phone]) {
+      expect(m.updatingAnswer(503, '1', null)).toBe(true)
+      expect(m.updatingAnswer(503, null, 'team_maintenance')).toBe(true)
+      expect(m.updatingAnswer(503, null, 'team_offline')).toBe(false)
+      expect(m.updatingAnswer(503, null, null)).toBe(false)
+      expect(m.updatingAnswer(502, '1', null)).toBe(false)
+    }
+  })
+  test('the phone app\'s address check says "updating" with "unreachable" (its failure screen says so and keeps trying)', async () => {
+    const answer = (headers: Record<string, string>) => checkTeamWith({ fetch: async () => ({ status: 503, ok: false, headers: new Headers(headers), body: null }) }, 'https://acme.trina.app')
+    expect(await answer({ 'x-mycel-updating': '1' })).toEqual({ ok: false, reason: 'unreachable', updating: true })
+    expect(await answer({ 'x-relay-error': 'team_maintenance' })).toEqual({ ok: false, reason: 'unreachable', updating: true })
+    expect(await answer({ 'x-relay-error': 'team_offline' })).toEqual({ ok: false, reason: 'unreachable' })
   })
 })
 
@@ -234,6 +284,56 @@ describe('links from outside (phase 2): the reader and screen ④\'s gate', () =
       expect(m.readAppLink(`https://acme.trina.app/join#t=${JOIN}`, DESK)).toBeNull()
     }
   })
+  test('a universal link to one of the team\'s pages (a room, a chat, a file link, Files, a project) opens that page; any other page does not (gap QA 2026-12-02)', () => {
+    const id = '01a2368a-6d73-73cc-aff5-7e1957f39187'
+    for (const m of [shared, phone]) {
+      for (const page of [`/rooms/${id}`, `/rooms/${id}?m=01a2368a-0000-7000-8000-000000000001`, `/rooms/${id}/t/${id}`, `/c/${id}`, '/f/AbCdEfGhIjKlMnOpQrStUv', `/projects/${id}`, '/files?path=shared%2FQA', '/files/view?path=shared%2Fa.md#page=2'])
+        expect(m.readAppLink(`https://acme.trina.app${page}`, PHONE_LINKS)).toEqual(acme(page) as never)
+      for (const raw of ['https://acme.trina.app/settings', 'https://acme.trina.app/admin/members', 'https://acme.trina.app/Rooms/x', 'https://acme.trina.app//evil.example/rooms/x', 'https://acme.trina.app/filesx', `https://team.example.com/rooms/${id}`, `http://acme.trina.app/rooms/${id}`])
+        expect(m.readAppLink(raw, PHONE_LINKS)).toBeNull()
+      // only on the phone; the desktop reads its own links
+      expect(m.readAppLink(`https://acme.trina.app/rooms/${id}`, DESK)).toBeNull()
+      expect(m.isPageEntry(`/rooms/${id}`)).toBe(true)
+      for (const e of ['/', `/invite/${INVITE}`, `/join#t=${JOIN}`, '/app-signin#c=x']) expect(m.isPageEntry(e)).toBe(false)
+    }
+  })
+  test('the one-time sign-in link is read only where the desktop app asks for it (appSignIn); the box and the phone refuse it', () => {
+    const code = 'Zm9vYmFyYmF6cXV4MDEyMzQ1Njc4OWFiY2RlZmdoaWo'
+    const inner = `https://acme.trina.app/app-signin#c=${code}`
+    for (const m of [shared, phone]) {
+      expect(m.readAppLink(link(inner), { ...DESK, appSignIn: true })).toEqual(acme(`/app-signin#c=${code}`) as never)
+      // the phone's scheme and universal links, and a desktop reader that did not ask: refused
+      expect(m.readAppLink(link(inner), PHONE_LINKS)).toEqual(err('invalid') as never)
+      expect(m.readAppLink(inner, PHONE_LINKS)).toBeNull()
+      expect(m.readAppLink(link(inner), DESK)).toEqual(err('invalid') as never)
+      // the box, desktop and phone
+      expect(m.parseTeamInput(inner, DESKTOP)).toEqual(err('invalid') as never)
+      expect(m.parseTeamInput(inner, PHONE)).toEqual(err('invalid') as never)
+      // a query, a second key, a short or long code: cut off
+      for (const bad of [`https://acme.trina.app/app-signin?c=${code}`, `${inner}&c=x`, `https://acme.trina.app/app-signin#c=${code.slice(2)}`, `${inner}AA`])
+        expect(m.parseTeamInput(bad, { ...DESKTOP, appSignIn: true })).toEqual(err('link') as never)
+      expect(m.isSignInPath('/app-signin')).toBe(true)
+      expect(m.isSignInPath('/app-signin/x')).toBe(false)
+    }
+  })
+  test('a new team owner setup page (/app-setup#c=<claim>) is read only with appSetup, which no link reader sets', () => {
+    const claim = 'Zm9vYmFyYmF6cXV4MDEyMzQ1Njc4OWFiY2RlZmdoaWo'
+    const inner = `https://acme.trina.app/app-setup#c=${claim}`
+    for (const m of [shared, phone]) {
+      // the desktop's outside-link options (appSignIn) do not open it
+      expect(m.readAppLink(link(inner), { ...DESK, appSignIn: true })).toEqual(err('invalid') as never)
+      expect(m.readAppLink(link(inner), { ...DESK, appSetup: true })).toEqual(acme(`/app-setup#c=${claim}`) as never)
+      // and appSetup does not open the sign-in link
+      expect(m.readAppLink(link(`https://acme.trina.app/app-signin#c=${claim}`), { ...DESK, appSetup: true })).toEqual(err('invalid') as never)
+      expect(m.readAppLink(link(inner), PHONE_LINKS)).toEqual(err('invalid') as never)
+      expect(m.readAppLink(link(inner), DESK)).toEqual(err('invalid') as never)
+      expect(m.parseTeamInput(inner, DESKTOP)).toEqual(err('invalid') as never)
+      expect(m.parseTeamInput(inner, PHONE)).toEqual(err('invalid') as never)
+      for (const bad of [`https://acme.trina.app/app-setup?c=${claim}`, `${inner}&c=x`, `https://acme.trina.app/app-setup#c=${claim.slice(2)}`])
+        expect(m.parseTeamInput(bad, { ...DESKTOP, appSetup: true })).toEqual(err('link') as never)
+      expect(m.isSignInPath('/app-setup')).toBe(true)
+    }
+  })
   test('④ cannot be skipped: nothing without a yes, a yes for the host it showed, only once ④ has been on screen a while, once', () => {
     for (const m of [shared, phone]) {
       const g = new m.LinkGate(600)
@@ -265,6 +365,34 @@ describe('links from outside (phase 2): the reader and screen ④\'s gate', () =
       g.put(a)
       expect(g.answer(false, 'acme.trina.app', 120_001)).toBeNull()
       expect(g.pending()).toBeNull()
+    }
+  })
+  test('④ after a connect that could not reach the team: the same link once more, only for its host, gone after no / another link / clear', () => {
+    for (const m of [shared, phone]) {
+      const g = new m.LinkGate(600)
+      const a = m.readAppLink(link(`https://acme.trina.app/join#t=${JOIN}`), DESK) as never
+      const evil = m.readAppLink(link('https://evil.example/'), DESK) as never
+      expect(g.retry('acme.trina.app')).toBeNull() // nothing confirmed yet
+      const o = g.put(a); g.shown(o.id, 1_000)
+      expect(g.retry('acme.trina.app')).toBeNull() // offered, but no yes yet
+      const yes = g.answer(true, 'acme.trina.app', 2_000)
+      expect(g.retry('acme.trina.app')).toEqual(yes)
+      expect(g.retry('acme.trina.app')).toEqual(yes) // Try again may be pressed more than once
+      expect(g.retry('evil.example')).toBeNull()
+      g.answer(false, 'acme.trina.app', 3_000) // Cancel after the failed connect
+      expect(g.retry('acme.trina.app')).toBeNull()
+      const o2 = g.put(a); g.shown(o2.id, 4_000); g.answer(true, 'acme.trina.app', 5_000)
+      g.put(evil) // another link came in
+      expect(g.retry('acme.trina.app')).toBeNull()
+      const o3 = g.put(a); g.shown(o3.id, 6_000); g.answer(true, 'acme.trina.app', 7_000); g.clear()
+      expect(g.retry('acme.trina.app')).toBeNull()
+      // a link that came while the last one's switch ran: that switch finishing does not clear the new one
+      const o4 = g.put(a); g.shown(o4.id, 8_000); g.answer(true, 'acme.trina.app', 9_000)
+      const o5 = g.put(evil); g.shown(o5.id, 9_100)
+      g.clear(o4.id)
+      expect(g.answer(true, 'evil.example', 10_000)).toMatchObject({ id: o5.id })
+      g.clear(o5.id)
+      expect(g.retry('evil.example')).toBeNull()
     }
   })
   test('a tapped universal link that was cut off says so; text around the address inside a scheme link is refused', () => {

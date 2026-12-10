@@ -5,6 +5,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { DICTS } from '../../src/i18n'
 import { reset, signIn } from './helpers'
+import { openUsage } from './nav'
 
 const t = DICTS.en
 const BOB = { username: 'bob', password: 'bob password 1' }
@@ -16,8 +17,7 @@ async function audit(page: Page, where: string) {
 }
 
 async function openFromMenu(page: Page) {
-  await page.getByTestId('account-menu').click()
-  await page.getByTestId('account-usage').click()
+  await openUsage(page)
   await expect(page).toHaveURL(/\/settings\/usage$/)
   const usage = page.getByTestId('my-usage')
   await expect(usage).toBeVisible()
@@ -35,7 +35,7 @@ test('the owner sees their own limits, answers by model and totals, can change t
   await expect(limits.nth(0)).toContainText(t['myUsage.limit.you.month'])
   await expect(limits.nth(0)).toContainText('42% used')
   await expect(limits.nth(1)).toContainText('Design group · daily')
-  await expect(page.getByTestId('my-usage-models').getByRole('listitem')).toHaveText([/Claude · sonnet\s*75%/, /ChatGPT · Default model\s*25%/])
+  await expect(page.getByTestId('my-usage-models').getByRole('listitem')).toHaveText([/^\s*Claude Sonnet\s*75%/, /ChatGPT · Default model\s*25%/])
   await expect(page.getByTestId('my-usage-totals')).toContainText('12')
   // no tokens here (Admin › Usage has them)
   await expect(page.getByTestId('my-usage-totals')).not.toContainText('15,400')
@@ -122,3 +122,18 @@ for (const scheme of ['light', 'dark'] as const) {
     await audit(page, `admin usage, ${scheme}`)
   })
 }
+
+test('Usage › Storage: one row opens Files you sent (the page left the nav and menus in Phase 1b), at 1440 and 390', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  await signIn(page)
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await openFromMenu(page)
+    const row = page.getByTestId('my-usage-sent-files')
+    await expect(row).toContainText(t['myUsage.sentFiles'])
+    await row.click()
+    await expect(page).toHaveURL(/\/sent-files$/)
+    await expect(page.getByTestId('sent-files')).toBeVisible()
+  }
+  await audit(page, 'sent files')
+})

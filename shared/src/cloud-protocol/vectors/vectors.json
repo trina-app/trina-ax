@@ -97,6 +97,28 @@
    ]
   },
   {
+   "command": "idle-wait",
+   "args": {
+    "max": 0,
+    "activity": true
+   },
+   "argv": [
+    "idle-wait",
+    "--json",
+    "--activity",
+    "--max",
+    "0"
+   ]
+  },
+  {
+   "command": "data-grow",
+   "args": {},
+   "argv": [
+    "data-grow",
+    "--json"
+   ]
+  },
+  {
    "command": "reset-link",
    "args": {
     "owner": true
@@ -264,6 +286,19 @@
     "stdin": null
    },
    {
+    "command": "idle-wait",
+    "args": {
+     "max": 0,
+     "activity": true
+    },
+    "stdin": null
+   },
+   {
+    "command": "data-grow",
+    "args": {},
+    "stdin": null
+   },
+   {
     "command": "update",
     "args": {
      "version": "0.3.1"
@@ -316,30 +351,91 @@
     }
    },
    {
-    "command": "hosted-chat-key-set",
+    "command": "error-reports-set",
     "args": {},
     "stdin": {
-     "key": "sk-or-v1-test-vector-not-a-key-0123456789",
-     "capUsd": 10,
-     "endsAt": "2026-11-18T15:00:00Z",
-     "enabled": true
+     "url": "https://0000000000000000aaaaaaaaaaaaaaaa@errors.example.invalid/1"
     }
    },
    {
-    "command": "hosted-chat-key-set",
+    "command": "error-reports-set",
     "args": {},
     "stdin": {
-     "key": "sk-or-v1-test-vector-not-a-key-0123456789",
-     "capUsd": 12.5,
-     "endsAt": "2026-11-19T00:00:00+09:00",
-     "enabled": false
+     "url": "https://0000000000000000aaaaaaaaaaaaaaaa@o0.ingest.example.invalid:8443/prefix/42"
     }
    },
    {
-    "command": "hosted-chat-key-set",
+    "command": "error-reports-set",
     "args": {},
     "stdin": {
-     "key": null
+     "url": null
+    }
+   },
+   {
+    "command": "github-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "Iv23liTestVectorOnly0",
+     "clientSecret": "0000000000000000000000000000000000000000",
+     "slug": "example-app"
+    }
+   },
+   {
+    "command": "github-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "Iv1.0123456789abcdef",
+     "clientSecret": "not-a-secret_!#$%&()*+,./:;<=>?@[]^`{|}~"
+    }
+   },
+   {
+    "command": "microsoft-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "00000000-0000-4000-8000-000000000000",
+     "clientSecret": "not~a.secret_0000000000000000000000"
+    }
+   },
+   {
+    "command": "microsoft-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "ABCDEF01-2345-4678-89AB-CDEF01234567",
+     "clientSecret": "0000000000000000000000000000000000000000",
+     "tenant": "organizations"
+    }
+   },
+   {
+    "command": "microsoft-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "00000000-0000-4000-8000-000000000000",
+     "clientSecret": "0000000000000000000000000000000000000000",
+     "tenant": "11111111-1111-4111-8111-111111111111"
+    }
+   },
+   {
+    "command": "mail-in-set",
+    "args": {},
+    "stdin": {
+     "url": "https://abc123.lambda-url.us-east-1.on.aws",
+     "domain": "in.example.com"
+    }
+   },
+   {
+    "command": "mail-in-set",
+    "args": {},
+    "stdin": {
+     "url": "https://mail-in.example.invalid:8443",
+     "domain": "in.example.invalid"
+    }
+   },
+   {
+    "command": "mail-in-set",
+    "args": {},
+    "stdin": {
+     "url": null,
+     "domain": null
     }
    }
   ],
@@ -571,78 +667,379 @@
     "why": "unknown stdin field"
    },
    {
-    "command": "hosted-chat-key-set",
+    "command": "error-reports-set",
     "args": {},
     "stdin": {
-     "key": "sk-ant-api03-test-vector-not-a-key-0123456789",
-     "capUsd": 10,
-     "endsAt": "2026-11-18T15:00:00Z",
-     "enabled": true
+     "url": "https://0000000000000000aaaaaaaaaaaaaaaa@errors.example.invalid/1\nNODE_OPTIONS=--require=/tmp/x.js"
     },
-    "why": "a direct Anthropic key: the trial runs on an OpenRouter key, never in Claude Code"
+    "why": "a newline adds a variable"
    },
    {
-    "command": "hosted-chat-key-set",
+    "command": "error-reports-set",
     "args": {},
     "stdin": {
-     "key": "sk-ant-oat01-test-vector-not-a-key-0123456789",
-     "capUsd": 10,
-     "endsAt": "2026-11-18T15:00:00Z",
-     "enabled": true
+     "url": "https://0000000000000000aaaaaaaaaaaaaaaa@errors.example.invalid/1\""
     },
-    "why": "a subscription token, not an OpenRouter key"
+    "why": "a quote"
    },
    {
-    "command": "hosted-chat-key-set",
+    "command": "error-reports-set",
     "args": {},
     "stdin": {
-     "key": "sk-or-short",
-     "capUsd": 10,
-     "endsAt": "2026-11-18T15:00:00Z",
-     "enabled": true
+     "url": "https://0000000000000000aaaaaaaaaaaaaaaa@errors.example.invalid/1\\"
     },
-    "why": "not an OpenRouter key"
+    "why": "a backslash"
    },
    {
-    "command": "hosted-chat-key-set",
+    "command": "error-reports-set",
     "args": {},
     "stdin": {
-     "key": "sk-or-v1-test-vector-not-a-key-0123456789",
-     "capUsd": 10,
-     "endsAt": "2026-11-18T15:00:00Z"
+     "url": "http://0000000000000000aaaaaaaaaaaaaaaa@errors.example.invalid/1"
     },
-    "why": "enabled missing"
+    "why": "not https"
    },
    {
-    "command": "hosted-chat-key-set",
+    "command": "error-reports-set",
     "args": {},
     "stdin": {
-     "key": "sk-or-v1-test-vector-not-a-key-0123456789",
-     "capUsd": -1,
-     "endsAt": "2026-11-18T15:00:00Z",
-     "enabled": true
+     "url": "https://errors.example.invalid/1"
     },
-    "why": "negative cap"
+    "why": "no public key"
    },
    {
-    "command": "hosted-chat-key-set",
+    "command": "error-reports-set",
     "args": {},
     "stdin": {
-     "key": "sk-or-v1-test-vector-not-a-key-0123456789",
-     "capUsd": 10,
-     "endsAt": "next week",
-     "enabled": true
+     "url": "https://0000000000000000aaaaaaaaaaaaaaaa@errors.example.invalid/abc"
     },
-    "why": "not a time"
+    "why": "no numeric project id"
    },
    {
-    "command": "hosted-chat-key-set",
+    "command": "error-reports-set",
     "args": {},
     "stdin": {
-     "key": null,
-     "capUsd": 10
+     "url": ""
     },
-    "why": "unknown field beside a null key"
+    "why": "empty: null takes it away"
+   },
+   {
+    "command": "error-reports-set",
+    "args": {},
+    "stdin": {
+     "url": null,
+     "extra": 1
+    },
+    "why": "unknown stdin field"
+   },
+   {
+    "command": "error-reports-set",
+    "args": {},
+    "stdin": {},
+    "why": "url is required"
+   },
+   {
+    "command": "error-reports-set",
+    "args": {
+     "url": "https://0000000000000000aaaaaaaaaaaaaaaa@errors.example.invalid/1"
+    },
+    "stdin": null,
+    "why": "the key goes on stdin only"
+   },
+   {
+    "command": "mail-in-set",
+    "args": {},
+    "stdin": {
+     "url": "https://mail-in.example.invalid\nNODE_OPTIONS=--require=/tmp/x.js",
+     "domain": "in.example.invalid"
+    },
+    "why": "a newline adds a variable"
+   },
+   {
+    "command": "mail-in-set",
+    "args": {},
+    "stdin": {
+     "url": "https://mail-in.example.invalid",
+     "domain": "in.example.invalid\""
+    },
+    "why": "a quote"
+   },
+   {
+    "command": "mail-in-set",
+    "args": {},
+    "stdin": {
+     "url": "https://mail-in.example.invalid/",
+     "domain": "in.example.invalid"
+    },
+    "why": "a path"
+   },
+   {
+    "command": "mail-in-set",
+    "args": {},
+    "stdin": {
+     "url": "http://mail-in.example.invalid",
+     "domain": "in.example.invalid"
+    },
+    "why": "not https"
+   },
+   {
+    "command": "mail-in-set",
+    "args": {},
+    "stdin": {
+     "url": "https://Mail-In.example.invalid",
+     "domain": "in.example.invalid"
+    },
+    "why": "upper case"
+   },
+   {
+    "command": "mail-in-set",
+    "args": {},
+    "stdin": {
+     "url": "https://user@mail-in.example.invalid",
+     "domain": "in.example.invalid"
+    },
+    "why": "user info"
+   },
+   {
+    "command": "mail-in-set",
+    "args": {},
+    "stdin": {
+     "url": "https://mail-in.example.invalid",
+     "domain": null
+    },
+    "why": "both or neither"
+   },
+   {
+    "command": "mail-in-set",
+    "args": {},
+    "stdin": {
+     "url": null,
+     "domain": "in.example.invalid"
+    },
+    "why": "both or neither"
+   },
+   {
+    "command": "mail-in-set",
+    "args": {},
+    "stdin": {
+     "url": "https://mail-in.example.invalid",
+     "domain": "localhost"
+    },
+    "why": "a domain with a dot"
+   },
+   {
+    "command": "mail-in-set",
+    "args": {},
+    "stdin": {
+     "url": "https://mail-in.example.invalid"
+    },
+    "why": "domain is required"
+   },
+   {
+    "command": "mail-in-set",
+    "args": {},
+    "stdin": {
+     "url": null,
+     "domain": null,
+     "extra": 1
+    },
+    "why": "unknown stdin field"
+   },
+   {
+    "command": "mail-in-set",
+    "args": {
+     "url": "https://mail-in.example.invalid"
+    },
+    "stdin": null,
+    "why": "values go on stdin only"
+   },
+   {
+    "command": "github-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "Iv23liTestVectorOnly0"
+    },
+    "why": "clientSecret is required"
+   },
+   {
+    "command": "github-app-set",
+    "args": {},
+    "stdin": {
+     "clientSecret": "0000000000000000000000000000000000000000"
+    },
+    "why": "clientId is required"
+   },
+   {
+    "command": "github-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "Iv23liTestVectorOnly0",
+     "clientSecret": ""
+    },
+    "why": "an empty secret"
+   },
+   {
+    "command": "github-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "Iv23liTestVectorOnly0",
+     "clientSecret": "two words"
+    },
+    "why": "a space in the secret"
+   },
+   {
+    "command": "github-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "Iv23liTestVectorOnly0",
+     "clientSecret": "line\nbreak"
+    },
+    "why": "a newline in the secret"
+   },
+   {
+    "command": "github-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "Iv23liTestVectorOnly0",
+     "clientSecret": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "why": "a secret over 4096 characters"
+   },
+   {
+    "command": "github-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "../../etc",
+     "clientSecret": "0000000000000000000000000000000000000000"
+    },
+    "why": "clientId rule"
+   },
+   {
+    "command": "github-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "Iv23liTestVectorOnly0",
+     "clientSecret": "0000000000000000000000000000000000000000",
+     "slug": "Example App"
+    },
+    "why": "slug rule"
+   },
+   {
+    "command": "github-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "Iv23liTestVectorOnly0",
+     "clientSecret": "0000000000000000000000000000000000000000",
+     "path": "/etc/shadow"
+    },
+    "why": "unknown stdin field"
+   },
+   {
+    "command": "github-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "Iv23liTestVectorOnly0",
+     "clientSecret": 0
+    },
+    "why": "the secret is a string"
+   },
+   {
+    "command": "github-app-set",
+    "args": {},
+    "stdin": null,
+    "why": "the app goes on stdin"
+   },
+   {
+    "command": "github-app-set",
+    "args": {
+     "clientSecret": "0000000000000000000000000000000000000000"
+    },
+    "stdin": {
+     "clientId": "Iv23liTestVectorOnly0",
+     "clientSecret": "0000000000000000000000000000000000000000"
+    },
+    "why": "the secret goes on stdin only"
+   },
+   {
+    "command": "microsoft-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "00000000-0000-4000-8000-000000000000"
+    },
+    "why": "clientSecret is required"
+   },
+   {
+    "command": "microsoft-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "Iv23liTestVectorOnly0",
+     "clientSecret": "0000000000000000000000000000000000000000"
+    },
+    "why": "clientId is a GUID"
+   },
+   {
+    "command": "microsoft-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "00000000-0000-4000-8000-000000000000",
+     "clientSecret": "two words"
+    },
+    "why": "a space in the secret"
+   },
+   {
+    "command": "microsoft-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "00000000-0000-4000-8000-000000000000",
+     "clientSecret": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "why": "a secret over 4096 characters"
+   },
+   {
+    "command": "microsoft-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "00000000-0000-4000-8000-000000000000",
+     "clientSecret": "0000000000000000000000000000000000000000",
+     "tenant": "../etc"
+    },
+    "why": "tenant rule"
+   },
+   {
+    "command": "microsoft-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "00000000-0000-4000-8000-000000000000",
+     "clientSecret": "0000000000000000000000000000000000000000",
+     "redirectUris": []
+    },
+    "why": "unknown stdin field"
+   },
+   {
+    "command": "microsoft-app-set",
+    "args": {},
+    "stdin": {
+     "clientId": "00000000-0000-4000-8000-000000000000",
+     "clientSecret": "0000000000000000000000000000000000000000",
+     "tenant": "consumers"
+    },
+    "why": "personal accounts are not supported"
+   },
+   {
+    "command": "microsoft-app-set",
+    "args": {},
+    "stdin": null,
+    "why": "the app goes on stdin"
+   },
+   {
+    "command": "microsoft-app-set",
+    "args": {
+     "clientSecret": "0000000000000000000000000000000000000000"
+    },
+    "stdin": {
+     "clientId": "00000000-0000-4000-8000-000000000000",
+     "clientSecret": "0000000000000000000000000000000000000000"
+    },
+    "why": "the secret goes on stdin only"
    }
   ]
  },
@@ -838,6 +1235,517 @@
    "format": 1,
    "issuedAt": "2026-10-22T00:00:00Z",
    "notices": []
+  }
+ },
+ "ownerClaim": {
+  "claim": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "claimSha256": "ea866a757e4c38babfa8127cbe9a409d3e1f93a00ff1488ff735fcf917afffd0",
+  "setupUrl": "https://acme.treesoop.com/app-setup#c=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "reserve": {
+   "path": "/api/hosted-team/v1/owner/reserve",
+   "ts": 1761100000000,
+   "nonce": "bm9uY2Utb2YtYS10ZXN0LXZlY3Rvcg",
+   "body": "{\"v\":1,\"claim\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}",
+   "bodySha256": "60be0893ad328911c8b878256215609ad8dc1594d5668c07946850a244f77684",
+   "string": "trina-drive-broker-v1\nPOST\n/api/hosted-team/v1/owner/reserve\n1761100000000\nbm9uY2Utb2YtYS10ZXN0LXZlY3Rvcg\n60be0893ad328911c8b878256215609ad8dc1594d5668c07946850a244f77684",
+   "sig": "1lvQP5e1jf6AUdHw5pZT1bJXlqu7Wtu+RpmU6Sjx1qnARsJvohFhTLhst7gY/lSiclopOfLj4AdjxiX13gcJDA==",
+   "authorization": "TrinaDriveBroker key=MCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=, ts=1761100000000, nonce=bm9uY2Utb2YtYS10ZXN0LXZlY3Rvcg, sig=1lvQP5e1jf6AUdHw5pZT1bJXlqu7Wtu+RpmU6Sjx1qnARsJvohFhTLhst7gY/lSiclopOfLj4AdjxiX13gcJDA=="
+  },
+  "confirm": {
+   "path": "/api/hosted-team/v1/owner/confirm",
+   "ts": 1761100000000,
+   "nonce": "bm9uY2Utb2YtYS10ZXN0LXZlY3Rvcg",
+   "body": "{\"v\":1,\"claim\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}",
+   "bodySha256": "60be0893ad328911c8b878256215609ad8dc1594d5668c07946850a244f77684",
+   "string": "trina-drive-broker-v1\nPOST\n/api/hosted-team/v1/owner/confirm\n1761100000000\nbm9uY2Utb2YtYS10ZXN0LXZlY3Rvcg\n60be0893ad328911c8b878256215609ad8dc1594d5668c07946850a244f77684",
+   "sig": "bMFhkK6mXk+d+HZ5mKeH2Lh8sL4XDMLIgXIJb1OFmrQagdj8EOTEunLWEqiiutrPGrnfUWsrWLdX+AmbGiN4BA==",
+   "authorization": "TrinaDriveBroker key=MCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=, ts=1761100000000, nonce=bm9uY2Utb2YtYS10ZXN0LXZlY3Rvcg, sig=bMFhkK6mXk+d+HZ5mKeH2Lh8sL4XDMLIgXIJb1OFmrQagdj8EOTEunLWEqiiutrPGrnfUWsrWLdX+AmbGiN4BA=="
+  },
+  "request": {
+   "valid": [
+    {
+     "v": 1,
+     "claim": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+    }
+   ],
+   "invalid": [
+    {
+     "raw": {
+      "v": 1,
+      "claim": "AECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+     },
+     "why": "claim is 43 characters"
+    },
+    {
+     "raw": {
+      "v": 1,
+      "claim": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh="
+     },
+     "why": "base64url, no padding"
+    },
+    {
+     "raw": {
+      "v": 2,
+      "claim": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+     },
+     "why": "version"
+    },
+    {
+     "raw": {
+      "v": 1,
+      "claim": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "team": "acme"
+     },
+     "why": "unknown key"
+    }
+   ]
+  },
+  "owner": {
+   "valid": [
+    {
+     "teamName": "Acme",
+     "email": "owner@example.com",
+     "name": "Alex Kim",
+     "locale": "en",
+     "timeZone": "Asia/Seoul",
+     "google": null
+    },
+    {
+     "teamName": "Acme",
+     "email": "owner@example.com",
+     "name": "Alex Kim",
+     "locale": "ko",
+     "timeZone": null,
+     "google": {
+      "sub": "109876543210987654321",
+      "email": "owner@example.com",
+      "hd": null
+     }
+    }
+   ],
+   "invalid": [
+    {
+     "raw": {
+      "teamName": "Acme",
+      "email": "not-an-address",
+      "name": "Alex Kim",
+      "locale": "en",
+      "timeZone": "Asia/Seoul",
+      "google": null
+     },
+     "why": "e-mail"
+    },
+    {
+     "raw": {
+      "teamName": "Acme",
+      "email": "owner@example.com",
+      "name": "",
+      "locale": "en",
+      "timeZone": "Asia/Seoul",
+      "google": null
+     },
+     "why": "empty name"
+    },
+    {
+     "raw": {
+      "teamName": "Acme​",
+      "email": "owner@example.com",
+      "name": "Alex Kim",
+      "locale": "en",
+      "timeZone": "Asia/Seoul",
+      "google": null
+     },
+     "why": "team name rule"
+    },
+    {
+     "raw": {
+      "teamName": "Acme",
+      "email": "owner@example.com",
+      "name": "Alex\nKim",
+      "locale": "en",
+      "timeZone": "Asia/Seoul",
+      "google": null
+     },
+     "why": "a control character"
+    },
+    {
+     "raw": {
+      "teamName": "Acme",
+      "email": "owner@example.com",
+      "name": "Alex Kim",
+      "locale": "en",
+      "timeZone": "Asia/Seoul",
+      "google": {
+       "sub": "x y",
+       "email": "owner@example.com",
+       "hd": null
+      }
+     },
+     "why": "Google sub"
+    },
+    {
+     "raw": {
+      "teamName": "Acme",
+      "email": "owner@example.com",
+      "name": "Alex Kim",
+      "locale": "en",
+      "timeZone": "Asia/Seoul",
+      "google": null,
+      "password": "x"
+     },
+     "why": "unknown key"
+    }
+   ]
+  },
+  "connect": {
+   "url": "https://account.treesoop.com/app/connect?state=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc&challenge=CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk&port=53682&locale=en",
+   "storeUrl": "https://account.treesoop.com/app/connect?state=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc&challenge=CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk&port=53682&locale=ko&store=1",
+   "callback": "http://127.0.0.1:53682/console-callback?code=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&state=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+   "cancelled": "http://127.0.0.1:53682/console-callback?error=cancelled&state=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+  },
+  "email": {
+   "start": {
+    "valid": [
+     {
+      "email": "owner@example.com",
+      "locale": "en",
+      "challenge": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk"
+     },
+     {
+      "email": "owner@example.com",
+      "locale": "ko",
+      "challenge": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk",
+      "store": true
+     }
+    ],
+    "invalid": [
+     {
+      "raw": {
+       "email": "owner@example.com",
+       "locale": "en",
+       "challenge": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk",
+       "store": false
+      },
+      "why": "store is true or absent"
+     },
+     {
+      "raw": {
+       "email": " owner@example.com",
+       "locale": "en",
+       "challenge": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk"
+      },
+      "why": "surrounding spaces"
+     },
+     {
+      "raw": {
+       "email": "owner@localhost",
+       "locale": "en",
+       "challenge": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk"
+      },
+      "why": "a domain with a dot"
+     },
+     {
+      "raw": {
+       "email": "owner@example.com",
+       "locale": "en"
+      },
+      "why": "challenge is required"
+     },
+     {
+      "raw": {
+       "email": "owner@example.com",
+       "locale": "en",
+       "challenge": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk",
+       "password": "x"
+      },
+      "why": "unknown key"
+     }
+    ]
+   },
+   "verify": {
+    "valid": [
+     {
+      "email": "owner@example.com",
+      "code": "042917",
+      "verifier": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+     },
+     {
+      "email": "owner@example.com",
+      "code": "K7M4P2",
+      "verifier": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+     },
+     {
+      "email": "owner@example.com",
+      "code": "k7m4p2",
+      "verifier": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+      "mfaCode": "123456"
+     }
+    ],
+    "invalid": [
+     {
+      "raw": {
+       "email": "owner@example.com",
+       "code": "42917",
+       "verifier": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+      },
+      "why": "6 digits"
+     },
+     {
+      "raw": {
+       "email": "owner@example.com",
+       "code": "04291-",
+       "verifier": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+      },
+      "why": "letters and digits only"
+     },
+     {
+      "raw": {
+       "email": "owner@example.com",
+       "code": "K7M4P2",
+       "verifier": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+       "mfaCode": "12345a"
+      },
+      "why": "mfaCode: 6 digits"
+     },
+     {
+      "raw": {
+       "email": "owner@example.com",
+       "code": "K7M4P2",
+       "verifier": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+       "totp": "123456"
+      },
+      "why": "unknown key"
+     },
+     {
+      "raw": {
+       "email": "owner@example.com",
+       "code": "042917",
+       "verifier": "short"
+      },
+      "why": "verifier"
+     }
+    ]
+   }
+  },
+  "slugs": [
+   {
+    "name": "Acme",
+    "suffix": "x7k2",
+    "slug": "acme",
+    "out": "acme"
+   },
+   {
+    "name": "Café Olé Studio",
+    "suffix": "x7k2",
+    "slug": "cafe-ole-studio",
+    "out": "cafe-ole-studio"
+   },
+   {
+    "name": "  ACME — Seoul  ",
+    "suffix": "x7k2",
+    "slug": "acme-seoul",
+    "out": "acme-seoul"
+   },
+   {
+    "name": "東京チーム",
+    "suffix": "x7k2",
+    "slug": "team-x7k2",
+    "out": "team-x7k2"
+   },
+   {
+    "name": "ab",
+    "suffix": "x7k2",
+    "slug": "team-x7k2",
+    "out": "team-x7k2"
+   }
+  ]
+ },
+ "sms": {
+  "signedSend": {
+   "path": "/api/sms/v1/send",
+   "ts": 1761100000000,
+   "nonce": "bm9uY2Utb2YtYS10ZXN0LXZlY3Rvcg",
+   "body": "{\"v\":1,\"id\":\"0f6c2b1e-6a4c-4e0e-9a51-2d1f6f3b7c10\",\"to\":\"+821012345678\",\"code\":\"042917\",\"locale\":\"ko\",\"purpose\":\"step_up\"}",
+   "bodySha256": "b1a8ebbfdcbcb322bc9c98594f57689b47b26ffa4aa8727d5b4d0c2344b60aea",
+   "string": "trina-drive-broker-v1\nPOST\n/api/sms/v1/send\n1761100000000\nbm9uY2Utb2YtYS10ZXN0LXZlY3Rvcg\nb1a8ebbfdcbcb322bc9c98594f57689b47b26ffa4aa8727d5b4d0c2344b60aea",
+   "sig": "OMS3BdwLvySTuAdTdwZZ6IW2yND3x6SOmWJ7/Wak5fxCA0NfQYkUSgU9Jer5RJius8EMKJYud9S/vV5deOA5CQ==",
+   "authorization": "TrinaDriveBroker key=MCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=, ts=1761100000000, nonce=bm9uY2Utb2YtYS10ZXN0LXZlY3Rvcg, sig=OMS3BdwLvySTuAdTdwZZ6IW2yND3x6SOmWJ7/Wak5fxCA0NfQYkUSgU9Jer5RJius8EMKJYud9S/vV5deOA5CQ=="
+  },
+  "signedAvailable": {
+   "path": "/api/sms/v1/available",
+   "ts": 1761100000000,
+   "nonce": "bm9uY2Utb2YtYS10ZXN0LXZlY3Rvcg",
+   "body": "{\"v\":1}",
+   "bodySha256": "afbf9d0f3560b0fd7795e81c42a0a79ee6b6fc67e064f77826aee642cad28d91",
+   "string": "trina-drive-broker-v1\nPOST\n/api/sms/v1/available\n1761100000000\nbm9uY2Utb2YtYS10ZXN0LXZlY3Rvcg\nafbf9d0f3560b0fd7795e81c42a0a79ee6b6fc67e064f77826aee642cad28d91",
+   "sig": "6yAVNGOkYbAX4uTlK35z3l/mK0Gj7dWk0GwOsXOVqJ12V48Su32jis8qUdzdZeLv/+hSRwA3nh9QaO/dvEuaAw==",
+   "authorization": "TrinaDriveBroker key=MCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=, ts=1761100000000, nonce=bm9uY2Utb2YtYS10ZXN0LXZlY3Rvcg, sig=6yAVNGOkYbAX4uTlK35z3l/mK0Gj7dWk0GwOsXOVqJ12V48Su32jis8qUdzdZeLv/+hSRwA3nh9QaO/dvEuaAw=="
+  },
+  "request": {
+   "valid": [
+    {
+     "v": 1,
+     "id": "0f6c2b1e-6a4c-4e0e-9a51-2d1f6f3b7c10",
+     "to": "+821012345678",
+     "code": "042917",
+     "locale": "ko",
+     "purpose": "step_up"
+    },
+    {
+     "v": 1,
+     "id": "0f6c2b1e-6a4c-4e0e-9a51-2d1f6f3b7c10",
+     "to": "+821012345678",
+     "code": "042917",
+     "locale": "en",
+     "purpose": "enrol"
+    },
+    {
+     "v": 1,
+     "id": "0f6c2b1e-6a4c-4e0e-9a51-2d1f6f3b7c10",
+     "to": "+14155550100",
+     "code": "042917",
+     "locale": "ko",
+     "purpose": "step_up"
+    }
+   ],
+   "invalid": [
+    {
+     "raw": {
+      "v": 1,
+      "id": "0f6c2b1e-6a4c-4e0e-9a51-2d1f6f3b7c10",
+      "to": "+821012345678",
+      "code": "42917",
+      "locale": "ko",
+      "purpose": "step_up"
+     },
+     "why": "code is 6 digits"
+    },
+    {
+     "raw": {
+      "v": 1,
+      "id": "0f6c2b1e-6a4c-4e0e-9a51-2d1f6f3b7c10",
+      "to": "+821012345678",
+      "code": "04291a",
+      "locale": "ko",
+      "purpose": "step_up"
+     },
+     "why": "code is digits"
+    },
+    {
+     "raw": {
+      "v": 1,
+      "id": "0f6c2b1e-6a4c-4e0e-9a51-2d1f6f3b7c10",
+      "to": "01012345678",
+      "code": "042917",
+      "locale": "ko",
+      "purpose": "step_up"
+     },
+     "why": "to is E.164"
+    },
+    {
+     "raw": {
+      "v": 1,
+      "id": "0f6c2b1e-6a4c-4e0e-9a51-2d1f6f3b7c10",
+      "to": "+0101234567",
+      "code": "042917",
+      "locale": "ko",
+      "purpose": "step_up"
+     },
+     "why": "E.164 starts 1-9"
+    },
+    {
+     "raw": {
+      "v": 1,
+      "id": "not-a-uuid",
+      "to": "+821012345678",
+      "code": "042917",
+      "locale": "ko",
+      "purpose": "step_up"
+     },
+     "why": "id is a UUID"
+    },
+    {
+     "raw": {
+      "v": 1,
+      "id": "0f6c2b1e-6a4c-4e0e-9a51-2d1f6f3b7c10",
+      "to": "+821012345678",
+      "code": "042917",
+      "locale": "fr",
+      "purpose": "step_up"
+     },
+     "why": "locale"
+    },
+    {
+     "raw": {
+      "v": 1,
+      "id": "0f6c2b1e-6a4c-4e0e-9a51-2d1f6f3b7c10",
+      "to": "+821012345678",
+      "code": "042917",
+      "locale": "ko",
+      "purpose": "sign_in"
+     },
+     "why": "purpose"
+    },
+    {
+     "raw": {
+      "v": 2,
+      "id": "0f6c2b1e-6a4c-4e0e-9a51-2d1f6f3b7c10",
+      "to": "+821012345678",
+      "code": "042917",
+      "locale": "ko",
+      "purpose": "step_up"
+     },
+     "why": "version"
+    },
+    {
+     "raw": {
+      "v": 1,
+      "id": "0f6c2b1e-6a4c-4e0e-9a51-2d1f6f3b7c10",
+      "to": "+821012345678",
+      "code": "042917",
+      "locale": "ko",
+      "purpose": "step_up",
+      "text": "hello"
+     },
+     "why": "unknown key: no other text"
+    },
+    {
+     "raw": {
+      "v": 1,
+      "id": "0f6c2b1e-6a4c-4e0e-9a51-2d1f6f3b7c10",
+      "to": "+821012345678",
+      "code": "042917",
+      "locale": "ko"
+     },
+     "why": "every key present"
+    }
+   ]
+  },
+  "availableRequest": {
+   "valid": [
+    {
+     "v": 1
+    }
+   ],
+   "invalid": [
+    {
+     "raw": {},
+     "why": "v"
+    },
+    {
+     "raw": {
+      "v": 1,
+      "team": "acme"
+     },
+     "why": "unknown key"
+    }
+   ]
+  },
+  "texts": {
+   "brand": "Acme",
+   "en": "[Acme] Your code is 042917. It expires in 10 minutes. Don't share it.",
+   "ko": "[Acme] 인증번호 042917 (10분간 유효). 타인에게 알려주지 마세요.",
+   "ja": "[Acme] Your code is 042917. It expires in 10 minutes. Don't share it."
   }
  }
 }

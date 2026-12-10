@@ -20,6 +20,10 @@ export const WINDOW_HEADER = 'x-mycel-window'
 /** The language the page shows before sign-in (the person picked it on the sign-in screen). The server uses it only
  * for requests without a session; signed-in requests use the person's language. */
 export const LOCALE_HEADER = 'x-mycel-locale'
+/** The first-run setup token from the setup link (/setup#token=…), sent with GET /api/setup: through the relay the
+ * answer says setup is still needed only to a visitor who has the token. A header, not a query, so no request line or
+ * access log holds it. */
+export const SETUP_TOKEN_HEADER = 'x-mycel-setup-token'
 /** WebSocket subprotocols. Clients that can't send cookies (mobile shells) add `mycel.bearer.<token>`. */
 export const WS_PROTOCOL = 'mycel.v1'
 export const WS_BEARER_PREFIX = 'mycel.bearer.'
@@ -27,10 +31,25 @@ export const API_PREFIX = '/api'
 
 /** Small uploads (POST /api/files/upload, /api/uploads, /api/transcribe): one file up to 50 MB. */
 export const SMALL_UPLOAD_MAX = 50 * 1024 * 1024
+/** The most a file the AI attaches to its answer in a chat shared with people may be (server/src/chat/chat-files.ts
+ * createFromAi; docs/decisions/20261121-shared-chat-attach-work-file.md): 1 GB, as a room file
+ * (docs/decisions/20261116-room-file-limit-1gb.md), within the team's storage and the turn's write limits. An upload
+ * keeps SMALL_UPLOAD_MAX (CHAT_FILE_MAX). */
+export const CHAT_FILE_AI_MAX = 1024 * 1024 * 1024
 /** Chunked uploads: 8 MB chunks (Cloudflare's 100 MB body limit on the relay path is far away). */
 export const UPLOAD_CHUNK_SIZE = 8 * 1024 * 1024
 /** Largest file accepted through an upload session. */
 export const UPLOAD_SESSION_MAX = 20 * 1024 * 1024 * 1024
+/** Largest file sent in a room (a DM, a group chat, a team room): 1 GB per file, fixed, like Slack (the owner,
+ * docs/decisions/20261116-room-file-limit-1gb.md). Up to SMALL_UPLOAD_MAX in one request, anything larger through an
+ * upload session (8 MB chunks, resumable), so it passes a proxy's request size limit. */
+export const ROOM_FILE_MAX = 1024 * 1024 * 1024
+/** The largest file a guest may upload (in a room, to their project's folder, to an AI chat): the team's choice (TeamSettings.guestFileMax, Admin > Members >
+ * Guests), 100 MB unless the owner or an admin raises it to 1 GB; never more than a member's ROOM_FILE_MAX. A stored
+ * '10gb' from before the room limit became 1 GB is read as '1gb' (server admin/settings.ts getTeamSettings). */
+export const GUEST_FILE_MAX = { '100mb': 100 * 1024 * 1024, '1gb': ROOM_FILE_MAX } as const
+export type GuestFileMax = keyof typeof GUEST_FILE_MAX
+export const GUEST_FILE_DEFAULT: GuestFileMax = '100mb'
 /** Every ordinary API call must finish well inside Cloudflare's 100 s; long work becomes a job. */
 export const API_DEADLINE_MS = 90_000
 
@@ -50,21 +69,84 @@ export const RelPath = z.string().max(1024).refine((p) => {
 }, 'path must be relative to the team folder, without "..", "\\\\" or a leading "/"')
 export type RelPath = z.infer<typeof RelPath>
 
-export const Role = z.enum(['owner', 'admin', 'member'])
+/** `guest`: an outside person who reaches only the group chats and projects they were invited to (docs/DECISIONS.md
+ * "Guests: only what they were invited to"). Never a folder rule subject, never set by a role change. */
+export const Role = z.enum(['owner', 'admin', 'member', 'guest'])
 export type Role = z.infer<typeof Role>
+/** A role the members screen can give (a guest comes only from a guest invite). */
+export const TeamRole = Role.exclude(['owner', 'guest'])
+export type TeamRole = z.infer<typeof TeamRole>
+/** How a guest's AI runs: off (default), team connections assigned to them under a limit, or their own sign-in. */
+export const GuestAi = z.enum(['none', 'team', 'own'])
+export type GuestAi = z.infer<typeof GuestAi>
+/** A guest's place: one group chat (`room`) or one project. A guest is in at most one of each kind at a time (owner,
+ * 2026-11-15); an invite opens one place. */
+export const GuestPlace = z.object({ kind: z.enum(['room', 'project']), id: z.string().min(1).max(64) })
+export type GuestPlace = z.infer<typeof GuestPlace>
+/** The most a guest's monthly token limit can be (10억 tokens): far above any preset, below anything that overflows. */
+export const GUEST_TOKENS_MAX = 1_000_000_000
+/** The AI choice a guest invite carries: `team` needs a team connection and a usage limit (a 'block' budget of the
+ * guest's own, a month long); `own` = the guest's own Claude/Codex sign-in; `none` (default) = no AI. The limit is in
+ * tokens (`limitTokens`, owner 2026-11-15: tokens count with every connection, US dollars only with API keys). A guest
+ * given Team AI before then keeps their US dollar limit (`limitUsd`, read and enforced as it is) until an admin changes
+ * it: there is no safe rule from dollars to tokens (docs/DECISIONS.md "Guest Team AI: a token limit"). Exactly one of
+ * the two is there. What is sent to the server: GuestAiChoiceBody (tokens only). */
+export const GuestAiChoice = z.discriminatedUnion('mode', [
+  z.object({ mode: z.literal('none') }),
+  z.object({ mode: z.literal('own') }),
+  z.object({ mode: z.literal('team'), credentialId: z.string().min(1).max(64), limitTokens: z.number().int().positive().max(GUEST_TOKENS_MAX).optional(), limitUsd: z.number().positive().max(100_000).optional() }),
+])
+/** The AI choice as an invite or Admin › Change AI sends it: Team AI always with a monthly token limit. */
+export const GuestAiChoiceBody = z.discriminatedUnion('mode', [
+  z.object({ mode: z.literal('none') }),
+  z.object({ mode: z.literal('own') }),
+  // strict: a body still in US dollars (limitUsd) is refused, not read as tokens with the dollars dropped
+  z.object({ mode: z.literal('team'), credentialId: z.string().min(1).max(64), limitTokens: z.number().int().positive().max(GUEST_TOKENS_MAX) }).strict(),
+])
+export type GuestAiChoiceBody = z.infer<typeof GuestAiChoiceBody>
+export type GuestAiChoice = z.infer<typeof GuestAiChoice>
+/** A guest's place with its name, as screens show it (Me.guest, User.guest). */
+export const GuestPlaceNamed = GuestPlace.extend({ name: z.string() })
+/** Why a guest is not in a place of theirs now: 'left' = taken out of it or left it, 'trashed' = the project is in the
+ * trash (restoring it brings them back), 'gone' = the group chat was closed or the project deleted for good. */
+export const GuestPlaceOut = z.enum(['left', 'trashed', 'gone'])
+/** A guest's details: their places and their AI (Me.guest for the guest, User.guest for admins). */
+export const GuestDetail = z.object({
+  /** the group chat and/or the project they are in (at most one of each kind; the group chat first). An active guest:
+   * the places they are in now. A removed guest (account off): each place they were last in, with `out` saying why
+   * they are not in it now. */
+  places: z.array(GuestPlaceNamed.extend({ out: GuestPlaceOut.optional() })).max(2),
+  ai: GuestAiChoice,
+  /** a removed guest (account off) who is in none of their places now, the reason that decides whether switching them
+   * on can work ('trashed' when their project is in the trash, else 'left' when a place is still there, else 'gone').
+   * Absent for an active guest and for a removed one who could be switched back on */
+  placeOut: GuestPlaceOut.optional(),
+  /** placeOut 'left' because they left it on their own (Admin: "Left"); absent when someone took them out ("Removed") */
+  leftThemselves: z.literal(true).optional(),
+  /** Team AI was picked for them, but that team AI account was deleted since: `ai` reads No AI, and the guest is told
+   * that AI can't answer them now (not that it is off) */
+  teamAiGone: z.literal(true).optional(),
+  /** Team AI with this month's limit used up (Admin's row says so; the guest's own screens say it on a send) */
+  aiUsedUp: z.literal(true).optional(),
+  /** Team AI: what this month's limit has used so far (the turns of the guest since the 1st in the team's time zone,
+   * as the limit counts them) and when it starts over. Left = the limit minus used */
+  aiUse: z.object({ usedTokens: z.number().nonnegative(), usedUsd: z.number().nonnegative(), resetsAt: z.string() }).optional(),
+})
 export const UserStatus = z.enum(['active', 'disabled'])
 export type UserStatus = z.infer<typeof UserStatus>
-export const Locale = z.enum(['ko', 'en', 'id', 'ja', 'es'])
+export const Locale = z.enum(['ko', 'en', 'id', 'ja', 'es', 'zh'])
 export type Locale = z.infer<typeof Locale>
 /** Language when nothing else decides: no personal choice and no team default stored (a fresh install). */
 export const DEFAULT_LOCALE: Locale = 'en'
 /** Each language named in its own language (language pickers), in the order pickers list them. */
-export const LOCALE_NAMES: Record<Locale, string> = { en: 'English', ko: '한국어', id: 'Bahasa Indonesia', ja: "日本語", es: "Español" }
-export const LOCALE_ORDER: readonly Locale[] = ['en', 'ko', 'id', 'ja', 'es']
-/** "ko" / "ko-KR" / "in" -> one of ours, else null. */
+export const LOCALE_NAMES: Record<Locale, string> = { en: 'English', ko: '한국어', id: 'Bahasa Indonesia', ja: "日本語", es: "Español", zh: "简体中文" }
+export const LOCALE_ORDER: readonly Locale[] = ['en', 'ko', 'id', 'ja', 'es', 'zh']
+/** "ko" / "ko-KR" / "in" -> one of ours, else null. Every Chinese tag ("zh", "zh-CN", "zh-Hans", "zh-SG", and also
+ * "zh-TW" / "zh-HK" / "zh-Hant") is "zh": Simplified Chinese is the only Chinese we have, and it reads better for a
+ * Traditional reader than English. */
 export function asLocale(tag: string | null | undefined): Locale | null {
   const base = (tag ?? '').trim().toLowerCase().split(/[-_]/)[0]
-  if (base === 'ko' || base === 'en' || base === 'id' || base === 'ja' || base === 'es') return base
+  if (base === 'ko' || base === 'en' || base === 'id' || base === 'ja' || base === 'es' || base === 'zh') return base
   if (base === 'in') return 'id' // old Java/Android code for Indonesian
   return null
 }
@@ -75,6 +157,22 @@ export type Access = z.infer<typeof Access>
 /** Engine ids as stored in chats.engine / turns.engine. */
 export const EngineId = z.enum(['claude-code', 'codex', 'api'])
 export type EngineId = z.infer<typeof EngineId>
+/** How hard the AI thinks (docs/decisions/20261126-model-effort-choice.md, 20261208-engine-picker-t3-style.md): Low ·
+ * Medium · High (stored as quick · normal · thorough, their first names). Claude Code takes `--effort low` / no flag /
+ * `--effort high`; Codex `model_reasoning_effort` low / medium / high. null or absent = not chosen (Medium: Claude Code
+ * gets no flag, Codex medium). (Extra high and Max were Local Claude Code's only, removed:
+ * docs/decisions/20261209-remove-local-claude-code.md; a stored one reads as not chosen.) */
+export const Effort = z.enum(['quick', 'normal', 'thorough'])
+/** the levels in order, lowest first */
+export const EFFORT_LEVELS: readonly Effort[] = ['quick', 'normal', 'thorough']
+/** The nearest level of `allowed` to `e` (the lower one on a tie); null when `allowed` is empty. */
+export function nearestEffort(e: Effort, allowed: readonly Effort[]): Effort | null {
+  if (!allowed.length) return null
+  if (allowed.includes(e)) return e
+  const at = EFFORT_LEVELS.indexOf(e)
+  return [...allowed].sort((a, b) => Math.abs(EFFORT_LEVELS.indexOf(a) - at) - Math.abs(EFFORT_LEVELS.indexOf(b) - at) || EFFORT_LEVELS.indexOf(a) - EFFORT_LEVELS.indexOf(b))[0]!
+}
+export type Effort = z.infer<typeof Effort>
 export const Theme = z.enum(['system', 'light', 'dark'])
 export type Theme = z.infer<typeof Theme>
 /** The person's text size (Settings > Profile), smallest to largest: the web app's root font size (web/src/lib/textSize.ts). */
@@ -102,7 +200,7 @@ export const ErrorCode = z.enum([
   'unavailable', // server shutting down / restoring
   'internal',
   'storage_full', // 507: the team's storage is (almost) full; writes are refused until space is freed
-  'plan_limit', // 409: over the plan (plan.json): seats (params.reason seat_limit) or answers at the same time (concurrency_over_plan); params.manageUrl = where to change it
+  'plan_limit', // 409: over the plan (plan.json): seats (params.reason seat_limit) or answers at the same time (concurrency_over_plan); params.manageUrl = where to change it; params.changePlan = the message says to change the plan (a store app words it itself)
 ])
 export type ErrorCode = z.infer<typeof ErrorCode>
 
@@ -142,6 +240,16 @@ export type Page<T> = { items: T[]; nextCursor: string | null }
 
 export const Ok = z.object({ ok: z.literal(true) })
 export type Ok = z.infer<typeof Ok>
+
+/** A re-check (docs/decisions/20261122-google-reauth.md; server/src/auth/reauth.ts), spread into every body that asks
+ * for it: the caller's own password again, or, only for an account without a password (made with Google),
+ * `reauthFlow`: the id of a Google check this session finished in the last 5 minutes (POST /api/me/google/reauth, then
+ * GET /api/me/google/reauth/:id says `confirmed`). Exactly one: both or neither is a 400. A wrong one of either kind
+ * counts on the person's re-check limit (5 per 15 minutes). */
+export const ReauthFields = {
+  password: z.string().min(1).max(256).optional(),
+  reauthFlow: Uuid7.optional(),
+}
 /** 202 for long-running work: progress over WebSocket job.progress / job.done, result at GET /api/jobs/:id. */
 export const JobAccepted = z.object({ jobId: Uuid7 })
 export type JobAccepted = z.infer<typeof JobAccepted>

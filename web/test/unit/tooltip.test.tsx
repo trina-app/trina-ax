@@ -1,4 +1,4 @@
-// The shared tooltip (components/Tooltip.tsx): after 300 ms of a mouse resting on the element, at once on keyboard focus
+// The shared tooltip (components/Tooltip.tsx): after 500 ms of a mouse resting on the element, at once on keyboard focus
 // (not the focus a click gives); gone on leave, a click, blur and Esc; never for a finger or on a device without a fine
 // pointer, nor while the element's own menu is open, nor while the element shows the same words; described by it only
 // when it says more than the element's name; placed above, below when there is no room, inside the window. IconButton
@@ -130,7 +130,7 @@ test("IconButton: its name is its tooltip, never the browser's title; tip=\"…\
   } finally { await m.unmount() }
 })
 
-test("CopyButton: the icon alone has the tooltip (\"복사됨\" for a moment after a copy from the keyboard); with its words shown, none", async () => {
+test("CopyButton: the icon alone has the tooltip (\"복사했어요\" for a moment after a copy from the keyboard); with its words shown, none", async () => {
   media(true)
   const nav = globalThis.navigator as unknown as { clipboard?: unknown }
   const had = nav.clipboard
@@ -185,6 +185,39 @@ test('focus from a click, or a dialog focusing its first button after a click op
   }
 })
 
+test('a phone with a pen (QA N5): focus right after a tap anywhere shows no tip, after a key it does; a tap anywhere takes a tip away', async () => {
+  media(true)
+  const m = await mount(
+    <div>
+      <button data-testid="elsewhere">open</button>
+      <Tooltip label="닫기"><button aria-label="닫기" data-testid="b">x</button></Tooltip>
+    </div>,
+  )
+  try {
+    const b = m.get('b')
+    // a tap opened something that focused this button (a dialog's first one): no tip
+    fire(m.get('elsewhere'), 'pointerdown', { pointerType: 'touch' })
+    await m.settle(600)
+    fire(b, 'focusin')
+    await m.settle(10)
+    expect(tip()).toBeNull()
+    fire(b, 'focusout')
+    // a key (Tab) moved it there: the tip
+    fire(document.body, 'keydown', { key: 'Tab' })
+    fire(b, 'focusin')
+    await m.settle(10)
+    expect(tip()?.textContent).toBe('닫기')
+    // a tap somewhere else, even one that moves no focus: gone
+    fire(m.get('elsewhere'), 'pointerdown', { pointerType: 'touch' })
+    await m.settle(10)
+    expect(tip()).toBeNull()
+  } finally {
+    await m.unmount()
+    // the next tests focus with no key before it: the last thing done is a key again
+    fire(document.body, 'keydown', { key: 'Shift' })
+  }
+})
+
 test('no tip while the element shows the same words; it comes when a narrow window hides them', async () => {
   media(true)
   const m = await mount(
@@ -226,7 +259,7 @@ test('unmounted while it waits or shows: no timer, tip or listener left behind',
   doc.addEventListener = (type: unknown, fn: unknown, ...rest: unknown[]) => { if (type === 'keydown') added.add(fn); add(type, fn, ...rest) }
   doc.removeEventListener = (type: unknown, fn: unknown, ...rest: unknown[]) => { if (type === 'keydown') added.delete(fn); remove(type, fn, ...rest) }
   try {
-    // the 300 ms wait running
+    // the 500 ms wait running
     let m = await mount(<Tooltip label="닫기"><button aria-label="닫기" data-testid="b">x</button></Tooltip>)
     fire(m.get('b'), 'pointerover', { pointerType: 'mouse', relatedTarget: null })
     await m.unmount()

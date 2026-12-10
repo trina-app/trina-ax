@@ -14,7 +14,7 @@ export function parseDownloads(raw: unknown): DownloadItem[] {
 
 /** Inside a Mac App Store or Microsoft Store build (lib/desktop.ts storeApp) no installer is offered, for the Mac or
  * Windows: the store updates the app, and a store app may not offer installs or updates from outside the store (App
- * Review Guideline 2.4.5, Microsoft Store Policy 10.2.4), so Settings > Apps shows only the store's line there. */
+ * Review Guideline 2.4.5, Microsoft Store Policy 10.2.4), so Settings > Apps and about shows only the store's line there. */
 export function offeredDownloads(items: DownloadItem[], store: boolean): DownloadItem[] {
   return store ? [] : items
 }

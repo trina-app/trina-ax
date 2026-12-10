@@ -2,6 +2,8 @@
 // https://slack.com/api/<method> with the token in the Authorization header (never in the body or the address), no
 // redirects, a time limit and a size limit on the answer. A 429 waits for Retry-After (at most twice, at most 30 s
 // each); a 5xx is tried once more. Errors carry Slack's error code only (a short word), never a token or a body.
+// A demo server with fakes has no Slack: every call is refused before anything is sent (demo/fakes/offline.ts).
+import { demoOffline } from '../../demo/fakes/offline'
 
 export interface SlackDeps {
   /** tests only: the fake Slack's address instead of https://slack.com. It also allows that address's ws:// socket and
@@ -56,9 +58,11 @@ export class SlackApi {
   get testing(): boolean { return this.deps.base !== undefined }
 
   /** One Web API method. `scopes`: the token's scopes as Slack lists them in X-OAuth-Scopes (when it does). */
-  /** `noAuth`: no Authorization header (openid.connect.token takes the app's client id and secret in the body) */
-  async call(method: string, token: string, body: Record<string, unknown> = {}, o: { noAuth?: boolean } = {}): Promise<CallResult & { scopes: string[] | null }> {
-    if (!/^[a-z]+(\.[a-zA-Z]+)+$/.test(method)) throw new SlackApiError('invalid_method')
+  /** `noAuth`: no Authorization header (openid.connect.token and oauth.v2.access take the app's client id and secret in
+   * the body). `noWait`: a 429 is not waited out (an AI's read: it says so at once and goes on) */
+  async call(method: string, token: string, body: Record<string, unknown> = {}, o: { noAuth?: boolean; noWait?: boolean } = {}): Promise<CallResult & { scopes: string[] | null }> {
+    if (!/^[a-z]+(\.[a-zA-Z0-9]+)+$/.test(method)) throw new SlackApiError('invalid_method')
+    if (demoOffline()) throw new SlackApiError('unreachable')
     let retries = 0
     for (;;) {
       let r: Response
@@ -73,7 +77,7 @@ export class SlackApi {
       if (r.status === 429) {
         const wait = Number(r.headers.get('retry-after') ?? '1')
         try { await r.body?.cancel() } catch {}
-        if (retries < 2 && Number.isFinite(wait) && wait <= MAX_WAIT_S) { retries++; await Bun.sleep(Math.max(0, wait) * 1000); continue }
+        if (!o.noWait && retries < 2 && Number.isFinite(wait) && wait <= MAX_WAIT_S) { retries++; await Bun.sleep(Math.max(0, wait) * 1000); continue }
         throw new SlackApiError('ratelimited', 429, Number.isFinite(wait) ? wait : undefined)
       }
       if (r.status >= 500 && retries < 1) { retries++; try { await r.body?.cancel() } catch {}; await Bun.sleep(1000); continue }
@@ -90,7 +94,7 @@ export class SlackApi {
 
   /** May this address get an interaction's answer? Slack's own response URLs only (the fake Slack's in tests). */
   responseUrlOk(raw: unknown): raw is string {
-    if (typeof raw !== 'string' || raw.length > 2048) return false
+    if (demoOffline() || typeof raw !== 'string' || raw.length > 2048) return false
     let u: URL
     try { u = new URL(raw) } catch { return false }
     if (u.username || u.password || u.hash) return false
@@ -108,9 +112,30 @@ export class SlackApi {
     } catch { return false }
   }
 
+  /** May bytes go to this address (files.getUploadURLExternal's upload_url)? Slack's file host only (the fake Slack's in
+   * tests). */
+  uploadUrlOk(raw: unknown): raw is string {
+    if (demoOffline() || typeof raw !== 'string' || raw.length > 4096) return false
+    let u: URL
+    try { u = new URL(raw) } catch { return false }
+    if (u.username || u.password || u.hash) return false
+    if (this.testing) return u.origin === new URL(this.base).origin
+    return u.protocol === 'https:' && u.hostname === 'files.slack.com' && (u.port === '' || u.port === '443')
+  }
+
+  /** The bytes of a file to the address files.getUploadURLExternal gave (a picture for a card, send.ts). */
+  async upload(url: string, bytes: ArrayBuffer, contentType: string): Promise<boolean> {
+    if (!this.uploadUrlOk(url)) return false
+    try {
+      const r = await fetch(url, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(this.deps.timeoutMs ?? TIMEOUT_MS), headers: { 'Content-Type': contentType }, body: bytes })
+      try { await r.body?.cancel() } catch {}
+      return r.status === 200
+    } catch { return false }
+  }
+
   /** The Socket Mode address apps.connections.open gave: Slack's wss:// only (the fake Slack's ws:// in tests). */
   socketUrlOk(raw: unknown): raw is string {
-    if (typeof raw !== 'string' || raw.length > 4096) return false
+    if (demoOffline() || typeof raw !== 'string' || raw.length > 4096) return false
     let u: URL
     try { u = new URL(raw) } catch { return false }
     if (u.username || u.password || u.hash) return false

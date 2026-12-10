@@ -7,14 +7,17 @@
 //   so nothing that reacts to new things (the room sound, lib/roomSound.ts) takes them for new.
 // - Reconnect: 0–1 s random, then 1, 2, 4 … s up to 10 s. After 30 s without a connection the state becomes
 //   'offline' (the banner then says "can't reach the team server"); a dropped link alone is 'reconnecting'.
-// - Close 4401 = signed out (no reconnect), 4409 = the same window id connected elsewhere (duplicated tab): take a
+// - Close 4401 = signed out, 4428 = signed in with a step left (the code: no reconnect either), 4409 = the same window id connected elsewhere (duplicated tab): take a
 //   new window id and reconnect. App-level ping every 20 s; no pong within 10 s → treat the link as dead.
 // - `presence` (who is online or away, docs/DECISIONS.md "접속 상태") is a state, not an event: the whole list after
 //   each hello, then changes, never replayed (onPresence). Read person by person (readPresence): an entry this page
 //   cannot read (a state a later server adds) is skipped, not the whole frame, so an older page keeps every other dot.
 //   This window's own `presence` frame is never queued while disconnected (only the newest state matters, and it is
 //   sent again after each hello).
-import { ClientFrame, PresenceFrame as PresenceFrameSchema, ServerEvent as ServerEventSchema, ServerFrame, WS_PATH, WS_PROTOCOL, WsClose, type PresenceFrame, type ServerEvent } from '@mycel/shared/api'
+// - `room.typing` (someone else is writing in a room's or thread's box, docs/DECISIONS.md "입력 중 표시") is a state too:
+//   no seq, never replayed (onTyping). This window's own `room.typing` is never queued while disconnected (a "typing"
+//   from a minute ago would be wrong when it arrives; the receivers expire it anyway).
+import { ClientFrame, PresenceFrame as PresenceFrameSchema, ServerEvent as ServerEventSchema, ServerFrame, WS_PATH, WS_PROTOCOL, WsClose, type PresenceFrame, type RoomTypingFrame, type ServerEvent } from '@mycel/shared/api'
 
 /** the event names this page knows (one it cannot read is then a shape it no longer agrees with) */
 const KNOWN_EVENTS: ReadonlySet<string> = new Set(ServerEventSchema.options.map((o) => o.shape.type.value as string))
@@ -45,17 +48,25 @@ export interface RealtimeOptions {
   /** ws(s)://host — default: from location */
   baseUrl: string
   windowId: () => string
+  /** the desktop app's in-app browser version (DesktopBridge.browser.version; 0 or absent: none): sent as `pane=` so
+   * the server offers the tools this app runs (file_upload) */
+  pane?: () => number
+  /** the desktop app's computer (DesktopBridge.device): sent as `dn=`, `dv=`, `dc=` (docs/decisions/20261201-device-facts-phase0.md) */
+  device?: () => { name?: string; osVersion?: string; computer?: string } | undefined
   renewWindowId: () => string
   createSocket: (url: string, protocols: string[]) => WsLike
   /** replay: sent again after a reconnect (it happened while this window was away), not just now */
   onEvent: (ev: ServerEvent, meta: { replay: boolean }) => void
   /** server restarted / we missed too much: reload chats and messages from REST */
   onReload: (reason: 'reset' | 'resync') => void
-  onState?: (s: ConnState) => void
+  /** code: the close code that signed this link out (4401, 4428), when a close did (not session.ended) */
+  onState?: (s: ConnState, code?: number) => void
   /** server version from hello (to notice an update) */
   onHello?: (h: { serverVersion: string; resumed: boolean; epoch: string }) => void
   /** who is online or away: the whole list (full) after each hello, then changes */
   onPresence?: (f: PresenceFrame) => void
+  /** someone else is writing in a room's or thread's box, or stopped */
+  onTyping?: (f: RoomTypingFrame) => void
   timers?: Timers
   random?: () => number
   pingIntervalMs?: number
@@ -71,6 +82,15 @@ const realTimers: Timers = {
 
 const OPEN = 1
 export const OUTBOX_MAX_FRAMES = 200
+
+/** When this window last heard its live connection (any frame: an event, presence, a pong). A link quiet for longer than
+ * a ping and its answer (LIVE_QUIET_MS) may be dead without the browser knowing yet, a computer waking from sleep: what
+ * it would have said meanwhile is not known (store/rooms.ts keptFor). */
+let heard = 0
+export const lastHeard = () => heard
+export const noteHeard = (at = Date.now()) => { heard = at }
+/** a ping every 20 s, its answer within 10 s */
+export const LIVE_QUIET_MS = 30_000
 
 const PRESENCE_ENTRY = PresenceFrameSchema.shape.people.element
 /** A `presence` frame read leniently: each entry it can read (an id and a known state), the others skipped (a state a
@@ -154,32 +174,54 @@ export class RealtimeClient {
     this.connect()
   }
 
+  /** The browser says it went offline: the link is taken as down at once, so the banner and a message waiting to send
+   * say so now, not after the next ping's wait (audit 12-02 #38: about 10 seconds). It reconnects as after any drop. */
+  lost() {
+    if (this.stopped || this.state !== 'open' || !this.ws) return
+    const dead = this.ws
+    dead.onclose = null
+    try { dead.close(4000, 'offline') } catch { /* ignore */ }
+    this.onClose(4000)
+  }
+
   /**
    * Send a client frame; queued while disconnected (browser.result must not get lost). The queue is bounded (a
    * browser.result can carry a screenshot): past OUTBOX_MAX_FRAMES or OUTBOX_MAX_BYTES the oldest frames are dropped —
    * the server has long given up on those calls by then.
    */
-  send(frame: ClientFrame) {
+  send(frame: ClientFrame): boolean {
     const s = JSON.stringify(ClientFrame.parse(frame))
-    if (this.ws && this.ws.readyState === OPEN && this.state === 'open') this.ws.send(s)
-    else if (frame.type !== 'ping' && frame.type !== 'presence') {
+    if (this.ws && this.ws.readyState === OPEN && this.state === 'open') { this.ws.send(s); return true }
+    // (`looking`, what this window shows: only the newest state matters, and it goes again after each hello,
+    // lib/lookingAt.ts)
+    if (frame.type !== 'ping' && frame.type !== 'presence' && frame.type !== 'room.typing' && frame.type !== 'looking') {
       this.outbox.push(s)
       this.outboxBytes += s.length
       while (this.outbox.length > OUTBOX_MAX_FRAMES || (this.outboxBytes > OUTBOX_MAX_BYTES && this.outbox.length > 1)) this.outboxBytes -= this.outbox.shift()!.length
     }
+    return false
   }
 
   /** Frames waiting for the connection (tests). */
   get queued() { return this.outbox.length }
 
-  private setState(s: ConnState) {
+  private setState(s: ConnState, code?: number) {
     if (this.state === s) return
     this.state = s
-    this.o.onState?.(s)
+    this.o.onState?.(s, code)
   }
 
   private url(): string {
     const q = new URLSearchParams({ windowId: this.o.windowId() })
+    const pane = this.o.pane?.() ?? 0
+    if (Number.isInteger(pane) && pane > 0) q.set('pane', String(pane))
+    // the desktop app's word on its computer (DesktopBridge.device): display facts for the AI and Settings
+    const device = this.o.device?.()
+    if (device) {
+      if (device.name) q.set('dn', device.name.slice(0, 80))
+      if (device.osVersion) q.set('dv', device.osVersion.slice(0, 80))
+      if (device.computer) q.set('dc', device.computer.slice(0, 64))
+    }
     if (this.epoch) {
       q.set('epoch', this.epoch)
       q.set('after', String(this.lastSeq))
@@ -207,6 +249,7 @@ export class RealtimeClient {
 
   private onMessage(raw: unknown) {
     if (typeof raw !== 'string') return
+    noteHeard()
     let json: unknown
     try { json = JSON.parse(raw) } catch { return }
     if ((json as { type?: unknown } | null)?.type === 'presence') {
@@ -272,6 +315,9 @@ export class RealtimeClient {
         return
       case 'presence':
         return // read above (readPresence)
+      case 'room.typing':
+        this.o.onTyping?.(f)
+        return
       default: {
         if (f.seq <= this.lastSeq) return // replayed twice
         this.lastSeq = f.seq
@@ -301,7 +347,8 @@ export class RealtimeClient {
     this.ws = null
     this.clearPing()
     if (this.stopped) return
-    if (code === WsClose.unauthorized) return this.signedOut()
+    // 4428: signed in with a step left (the second factor): stop like at 4401; the app asks /api/me and shows the step
+    if (code === WsClose.unauthorized || code === WsClose.signInStep) return this.signedOut(code)
     if (code === WsClose.replaced) {
       // duplicated tab (same sessionStorage): this one takes a new id
       this.o.renewWindowId()
@@ -311,7 +358,7 @@ export class RealtimeClient {
     this.scheduleRetry()
   }
 
-  private signedOut() {
+  private signedOut(code?: number) {
     this.stopped = true
     this.clearTimers()
     const ws = this.ws
@@ -320,7 +367,7 @@ export class RealtimeClient {
       ws.onclose = null
       try { ws.close(1000) } catch { /* ignore */ }
     }
-    this.setState('signed-out')
+    this.setState('signed-out', code)
   }
 
   private scheduleRetry() {

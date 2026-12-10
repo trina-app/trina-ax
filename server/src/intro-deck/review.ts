@@ -19,8 +19,8 @@
 import type { Locale } from '@mycel/shared/api'
 import { DECK_FIGURES } from '@mycel/shared/api'
 import { SLIDE_W, type Fill, type Item, type SlideOut, type TextItem } from './layout'
-import type { Rgba } from './png'
-import { width, type Weight } from './text'
+import type { Rgba } from '../artifacts/engine/png'
+import { width, type Weight } from '../artifacts/engine/text'
 
 export type FindingCode = 'contrast' | 'busy' | 'small' | 'overlap' | 'repeat' | 'empty'
 export interface Finding {
@@ -125,7 +125,8 @@ const meets = (a: Box, b: Box) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 
 const itemBox = (it: Item): Box | null =>
   it.t === 'line' ? { x0: Math.min(it.x1, it.x2), y0: Math.min(it.y1, it.y2), x1: Math.max(it.x1, it.x2), y1: Math.max(it.y1, it.y2) }
     : it.t === 'path' || it.t === 'text' ? null
-      : { x0: it.x, y0: it.y, x1: it.x + it.w, y1: it.y + it.h }
+      : it.t === 'table' ? { x0: it.x, y0: it.y, x1: it.x + it.cols.reduce((a, b) => a + b, 0), y1: it.y + it.rows.reduce((a, b) => a + b, 0) }
+        : { x0: it.x, y0: it.y, x1: it.x + it.w, y1: it.y + it.h }
 /** The pixel rectangle of a box on a render (clamped; null when nothing is left). */
 function pixels(img: Rgba, b: Box): { x0: number; y0: number; x1: number; y1: number } | null {
   const k = img.width / SLIDE_W
@@ -289,7 +290,8 @@ function under(items: Item[], at: number, spans: Span[]): { picture: boolean; sc
  * then only the layout checks run). */
 export function reviewSlide(slide: SlideOut, index: number, renders: { full?: Rgba | null; ground?: Rgba | null } = {}): Finding[] {
   const out: Finding[] = []
-  const texts = slide.items.map((it, i) => ({ it, i })).filter((x): x is { it: TextItem; i: number } => x.it.t === 'text')
+  // the company's letter set as a graphic (role "graphic") is a shape, not type to read
+  const texts = slide.items.map((it, i) => ({ it, i })).filter((x): x is { it: TextItem; i: number } => x.it.t === 'text' && x.it.role !== 'graphic')
   const spans = new Map<TextItem, Span[]>(texts.map(({ it }) => [it, textSpans(it)]))
   // type under the floor
   for (const { it } of texts) {

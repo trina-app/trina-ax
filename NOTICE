@@ -20,6 +20,11 @@ Component-specific scope:
   (TRINA_CORE_ROOT); no ee/ code or grant is included here.
 - Saram/chat-proto-derived code: the copyright holder (Potenlab) confirmed
   on 2026-10-27 that it may be published under AGPL-3.0-only.
+- resources/doc-skills/ holds the docx, pptx, xlsx and pdf skills of
+  github.com/anthropics/skills (Anthropic, Apache-2.0) at the commit named in
+  resources/doc-skills/SOURCE.json, with their LICENSE.txt. Their XSD schemas are
+  not included, and scripts/office/validators/base.py is changed; see
+  resources/doc-skills/README.md.
 - PowerPoint previews use @aiden0z/pptx-renderer@1.4.0 (Apache-2.0). Its
   bundle includes mtx-decompressor (MPL-2.0, unmodified) and a mechanical
   subset of ECMA-376 preset-shape definitions under the Ecma copyright notice.
@@ -29,10 +34,34 @@ Component-specific scope:
 - The historical website license (Apache-2.0) and Trina Inc. attribution
   stay in editions/trina/branding/. The website source, its fonts and their
   notices moved to trina-ax-core with the website.
+- The Mac dmg window's background (desktop/scripts/dmg-background.svg and the
+  PNGs made from it) holds a few words of Geist as outlines (Copyright (c)
+  2023 Vercel, in collaboration with basement.studio; SIL Open Font License
+  1.1); no font file ships.
+- Voice input cuts sound into pieces at pauses with rules ported from Yogurt
+  (github.com/FrigadeHQ/yogurt, app/src/main/asr/chunker.ts), MIT License,
+  Copyright (c) 2026 Frigade: shared/src/speech-pieces.ts says so at
+  its top. The MIT permission notice: Permission is hereby granted, free of
+  charge, to any person obtaining a copy of this software and associated
+  documentation files, to deal in the Software without restriction, subject to
+  including the copyright notice and this permission notice in all copies or
+  substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS",
+  WITHOUT WARRANTY OF ANY KIND.
+- The composer's AI picker (web/src/components/chat/ModelPicker.tsx) follows
+  the layout of T3 Code's model picker (github.com/pingdotgg/t3code,
+  apps/web/src/components/chat/ModelPickerContent.tsx and its sidebar), MIT
+  License, Copyright (c) 2026 T3 Tools Inc.: a rail of providers, a searchable
+  model list and a reasoning column. The code, words and marks are this
+  repository's own; no T3 name, logo or icon is used. The same MIT permission
+  notice as above applies to the parts of the layout taken from it.
 
 This is not a complete third-party notice bundle or a certification that
 all distribution requirements have been met. See docs/THIRD-PARTY-NOTICES.md.
 No trademark rights or licenses to third-party engine binaries are granted.
+From 0.38.3 on, no kit, image or app this project publishes contains the Claude
+Code or Codex binaries: each install downloads them from Anthropic's or OpenAI's
+official address and checks them against pinned SHA-256 sums (team-server images
+do so at first boot).
 Claude Code and Codex are separate products; this candidate does not imply
 endorsement by Anthropic or OpenAI.
 
@@ -47,12 +76,25 @@ layout only.
 본 제품은 한컴의 HWP 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.
 "한글", "HWP" and "HWPX" are trademarks of Hancom Inc.; no endorsement is implied.
 
+Artifact reports (server/src/artifacts/templates/d1-docx.ts) write Word files
+with docx 9.16.2 (MIT, Copyright (c) 2016 Dolan Miu) and its runtime
+dependencies fflate 0.8.4 (MIT, Copyright (c) 2026 Arjun Barrett) and nanoid
+6.0.2 (MIT, Copyright 2017 Andrey Sitnik); see docs/THIRD-PARTY-NOTICES.md.
+
 Promo video templates and the intro deck use unchanged Pretendard 1.3.9 (OFL-1.1): the
 variable woff2 and the static Regular, Bold and ExtraBold TTFs, see resources/notices/pretendard/. The MP4 render runs the HyperFrames CLI 0.9.15
-(Apache-2.0), installed outside this repository's dependencies on a development
-machine only (scripts/promo-video/).
+(Apache-2.0), installed outside this repository's dependencies: on a development
+machine by scripts/promo-video/, and on a Linux team server by the system package
+list (scripts/system/packages.json, group "video"), which downloads it and its
+packages from the npm registry with npm ci from the pinned lock file. Not part of
+any bundle.
 The promo video's music and sound effects are CC0 1.0 or public domain; their
 sources and licences are listed in resources/promo-video/audio/SOURCES.md.
+
+The intro deck's example (web/public/skill-examples/*/intro-deck.webp) and its inputs
+(examples/data/soopteum/images/) use photos from Wikimedia Commons: three under CC0 1.0 and
+"Modern office space with green plants and minimalist furniture" by Shixart1985 under CC BY 2.0
+(resized and recompressed). Sources and authors: examples/data/soopteum/images/SOURCES.md.
 
 The intro deck draws a subset of the Lucide icons (from lucide-react, the icon
 set the web app uses), converted to path data in server/src/intro-deck/icons.ts
@@ -61,12 +103,27 @@ Contributors; the icons Lucide lists as derived from Feather are MIT, Copyright
 (c) 2013-present Cole Bemis. See resources/notices/lucide/; release bundles
 carry it in licenses/lucide/.
 
+The marks of Sentry, GitHub, Notion, Zendesk and Stripe beside apps that post in rooms
+(web/public/icons/room-apps/) are the unchanged one-colour SVGs of Simple Icons 16.37.0 (CC0-1.0;
+https://simpleicons.org). Each is its owner's trademark (Sentry: Functional Software, Inc.; GitHub: GitHub,
+Inc.; Notion: Notion Labs, Inc.; Zendesk: Zendesk, Inc.; Stripe: Stripe, Inc.), shown only to name the
+service; no endorsement is implied and no trademark rights are granted. Google Forms is shown with a plain
+icon, not Google's product icon; Shopify, Typeform, Tally, Jotform, Jira, HubSpot, Toss Payments, Channel
+Talk and PortOne with their initials, not their marks.
+See docs/THIRD-PARTY-NOTICES.md.
+
 The web app's emoji picker shows emoji names and keywords in English and Korean
 from emojibase-data 18.0.0 (MIT, Copyright (c) 2017-2019 Miles Johnson), which
 compiles them from Unicode CLDR and the Unicode emoji data (Unicode License v3,
 Copyright (c) 1991-2026 Unicode, Inc.). The web build keeps a trimmed copy
 (web/scripts/emoji-data.ts). See resources/notices/unicode-emoji/; web builds
 carry it in licenses/unicode-emoji/.
+
+The free-roam demo's banner kit (scripts/demo/steepling/assets/banner/fonts/) bundles subsets of Fraunces
+(Copyright 2018 The Fraunces Project Authors), Noto Serif KR (Copyright 2012 Google Inc.) and Noto Sans KR
+(Copyright 2014-2021 Adobe, with Reserved Font Name 'Source'), each SIL Open Font License 1.1: fixed weights cut from
+the variable fonts and trimmed to Latin and the 2,350 common Hangul syllables, family names unchanged. Their licences
+are beside them (OFL-*.txt).
 
 HWP previews use rhwp 0.8.7 (MIT) and unchanged Noto Sans KR Regular (OFL-1.1).
 Exact pins, upstream notices and source-offer details: resources/hwp/.

@@ -12,15 +12,12 @@
 // fails, then the AI finds and reads the right file), "save-fails" (the AI's last step, a save, fails);
 // anything else gets a Markdown answer with a table, code, math, a Mermaid diagram and an external image; "long list"
 // gets a list of 400 lines, more than one room message holds (comes in big pieces); "한 줄로" a two-sentence answer.
-// "대화방에 보내기" (shareAnswerToRoom): to a room of POST /__test/rooms; like server/src/chat/answer-share.ts, short: a row
-// per linked file (one in a person's own folder or finance/ nobody else in the room opens; one I cannot open is only
-// counted) and, for an answer with recorded sources ("sources"), the provenance line (the room's other members, the
-// folders of those files I may open, more that I cannot), with a confirmKey; sent with that key (POST
-// /__test/share-changed makes the next one stale: asked again) or an older client's confirm = that many people, the linked
-// files asked for go as room files. "share files" answers with a quote in my folder, a shared file and one nobody opens.
+// "대화방에 보내기" (shareAnswerToRoom): to a room of POST /__test/rooms; like server/src/chat/answer-share.ts, short: the
+// press sends it at once, links stay links (docs/decisions/20261210-answer-share-just-sends.md). "share files" answers
+// with a quote in my folder, a shared file and one nobody opens.
 // The rooms answer their own reads (the room, its messages, members, AI, read) from what was sent.
 // Test-only controls: POST /__test/file {path, text | base64} (a team file and its folders), POST /__test/rmdir {path} (a folder gone from disk; its rule rows stay), POST /__test/download-only {path} (a generated, quarantined file: FileEntry.downloadOnly), POST /__test/reset {setup?: boolean, teamLocale?: 'ko'|'en'|'id' (default ko), usersFollowTeam?:
-// boolean (seeded people have no own language), mustChange?: username (signs in with a temporary password), withAdmin?: boolean (admins dana / 'dana password 1' and eve)}, POST /__test/drop-ws, POST /__test/presence {people: [{id, state}]} (who is online or away: a change to every socket; GET it for the frames the pages sent), POST /__test/server-version, POST /__test/upload-delay {ms} (an upload's answer comes that late, until the next reset), POST /__test/file-rank {ai, delayMs} (팀 파일's AI picks answer that way; GET lists what each pick was sent),
+// boolean (seeded people have no own language), mustChange?: username (signs in with a temporary password), withAdmin?: boolean (admins dana / 'dana password 1' and eve)}, POST /__test/drop-ws, POST /__test/chat-at {chatId, at} (a chat made and last used at that instant), POST /__test/chat-viewers {chatId, ids} (who has the chat open now, for its work card), POST /__test/presence {people: [{id, state}]} (who is online or away: a change to every socket; GET it for the frames the pages sent), POST /__test/server-version, POST /__test/upload-delay {ms} (an upload's answer comes that late, until the next reset), POST /__test/file-rank {ai, delayMs} (팀 파일's AI picks answer that way; GET lists what each pick was sent),
 // POST /__test/revoke {path} (a folder becomes invisible to everyone + access_changed notice), POST /__test/skills
 // {files: [{path, name, description}]} (skill files; skills/임원/ is for admins only),
 // POST /__test/schedule-review (the owner gets a scheduled task nobody confirmed, paused for review; "siteask" with
@@ -29,19 +26,30 @@
 // confidential when a message in it says "confidential"), POST /__test/artifact {type, content} (the next "artifact"
 // answer writes exactly this), POST /__test/connection {…ConnectionStatus fields} (Admin > System > Connection shows
 // them until the next reset), POST /__test/team-address {address: string | null} (GET /api/me team.address, the team's
-// address for its members, until the next reset; none by default), POST /__test/speech-host {…SpeechHost fields} (this server's cores, speed and hosting
+// address for its members, until the next reset; none by default), POST /__test/slack {admin?: Partial<SlackAdmin>,
+// mine?: Partial<MySlack>} (Admin › Connected apps › Slack and the person's Slack line in Connectors show that, over a
+// connected own app with nobody linked, until the next reset), POST /__test/google-own-app {hosted?: boolean (the
+// hosting service is the Google sign-in: every Google card set up by it, the company's own app can be set), active?,
+// canGoBack?, stale? (the team's address changed since it was set), by?: {id, name}, at?, people?, shared?} (the company's own Google app, shared/src/api/google-apps.ts
+// GoogleOwnAppStatus; people and shared are counted from the connections unless given; until the next reset),
+// POST /__test/google-login {client?: 'here' | 'elsewhere' | null (where this server's Google client returns to: this
+// address offers Sign in with Google, another does not), account?: {sub, email} (who the fake Google signs in as)}
+// (server/src/auth/google-login.ts; Google's own page is the spec's; until the next reset),
+// POST /__test/speech-host {…SpeechHost fields} (this server's cores, speed and hosting
 // for "Turn video sound into text", and the tools Voice input lacks, until the next reset), POST /__test/skill-list
 // {…SkillsOverview.aiList} (the Team skills page's "how many skills the AI sees" counts, until the next reset),
 // POST /__test/speech {provider, key?: boolean, chosen?: false}
 // (the team's speech provider and whether an OpenRouter key is set; chosen false: not chosen, read from the key),
-// GET-or-POST /__test/transcribe-chats (the chat id each voice input named, null for a new chat; a confidential chat's
+// POST /__test/piece-languages (the language hint each live voice input piece named); GET-or-POST
+// /__test/transcribe-chats (the chat id each voice input named, null for a new chat; a confidential chat's
 // recording with OpenRouter is refused, 403), POST
-// /__test/transcribe-progress {message, progress, ms} (the next transcription jobs say that label first, as a server that
-// downloads its speech model does, and end after `ms`; until the next reset).
+// /__test/transcribe-progress {message, progress, ms, queuedMs?} (the next transcription jobs say that label first, as a
+// server that downloads its speech model does, and end after `ms`; until the next reset). queuedMs: each waits that long
+// for its turn first (another voice input holds the one transcription slot), saying nothing until it starts.
 // External services: an address on a "down." host fails its check, the key "wrong-key" is refused, the fake MCP server
 // offers two tools at the first check and a third from the next one (one on a "many." host offers 150, of which the
 // first 100 are kept), and a sign-in completes on the second poll.
-// POST /__test/dev-env {srt?: true, network?: 'offline', sites?: string[]} turns the dev environment (experiment) on until
+// POST /__test/dev-env {network?: 'offline', sites?: string[]} turns the dev environment (experiment) on until
 // the next reset (sites: the first person's own allowed sites).
 // POST /__test/html-pdf {on: boolean} says whether this server prints HTML to PDF (Me.server.htmlPdf; off by default, as
 // a server without a headless browser) until the next reset; GET /__test/html-pdf lists the pages printed so far.
@@ -50,6 +58,9 @@
 // small slide pictures from GET /api/intro-decks/builds/:id/slides/:n; "deck-fail" in the message stops it after three
 // slides. POST /__test/deck-pace {ms, thumbs?: false, tier?: 'standard' | 'deep'} sets the time per step (default 40 ms),
 // whether pictures exist and the budget (the longer ones read the site first: phase "reading"), until the next reset.
+// The artifact viewer's request box (server/src/artifacts/edit-session.ts): POST /api/artifact-docs/:id/edits runs one
+// edit at a time per artifact (at most 3 waiting); each takes POST /__test/artifact-edit-pace {ms} (default 1500 ms),
+// then saves a new version whose first slide's title is the request, named after the asker.
 // 팀장 넘기기 (shared/src/api/handover.ts, like server/src/admin/handover.ts): an invite with leadFor (the owner only) is a
 // member in the team group for 72 hours, the open one before it revoked; joining with it makes the owner's card, an
 // Inbox notice and the realtime owner_lead_joined; only the owner revokes a lead invite; the transfer ends the
@@ -61,15 +72,29 @@
 import { z } from 'zod'
 import type { DriveShare as MockDriveShare, DriveShareFolder as MockDriveFolder } from '@mycel/shared/api'
 import type { LocalSpeechTool } from '@mycel/shared/api'
+import type { Effort } from '@mycel/shared/api'
+import type { ReplyQuote } from '@mycel/shared/api'
+import { cleanRecommended } from '@mycel/shared/api'
+import type { FileListStatus } from '@mycel/shared/api'
+import { WideningAnswer } from '@mycel/shared/api'
+import type { ChatAudience } from '@mycel/shared/api'
+import { ACCOUNT_DELETION_GRACE_DAYS } from '@mycel/shared/api'
+import type { GuestAiChoice } from '@mycel/shared/api'
 import type { SkillMoveTarget } from '@mycel/shared/api'
 import type { IntegrationAuth, IntegrationKind, OAuthClientInput, OAuthClientView } from '@mycel/shared/api'
 import type { EndedConnection, HandoverConnection, HandoverRecovery, HandoverState, InboxNotification } from '@mycel/shared/api'
+import type { MemberWelcome, ScheduleRun } from '@mycel/shared/api'
+import { activityTabHas, FILE_SHARE_EVERYONE, FILE_SHARE_MAX, fileLinkUrl, SHARE_UNDO_MS, type FileShareRow, type FolderShareBlock, type TreeResponse } from '@mycel/shared/api'
+import { ORGANIZE_LIMITS, REASON_FOLDER, formKind, formSkillType, formStem, nameReason, organizePlan, type AiOrganize, type OrganizePlan } from '@mycel/shared/api'
+import { MySlack, SlackAdmin } from '@mycel/shared/api'
+import type { AddQueuedBody as AddQueuedBodyT, ChatQueue, QueuedMessage, QueuePause } from '@mycel/shared/api'
+import { MOCK_ANSWER_HEADER } from '../e2e/coverage-report'
 // Keep the server renderer outside the browser TypeScript program; this module runs only in Bun.
 const hwpEngine = import('../../../server/src/files/' + 'hwp-engine.ts').then(m => new m.NativeHwpEngine())
 import {
-  AiAllowance, ApiErrorResponse, CSRF_HEADER, sideQuoteOf, Room, RoomMessage, answerFilePaths, answerShareBody, ROOM_FILES_MAX, SMALL_UPLOAD_MAX, TeamGoal, type AnswerShareFile, type AnswerSharePlace, type RoomFile, type SkillChange, type SkillManagerGrant, type SkillSuggestion, DEV_SESSION_COOKIE, CHAT_ERROR_MESSAGES, type ChatErrorReason, ERROR_MESSAGES, LOCALE_HEADER, Locale, PresenceFrame, ServerEvent, UPLOAD_CHUNK_SIZE, WS_PATH, WsClose, isSchema, listEndpoints, uuidv7,
+  AiAllowance, type MyAutoMode, ApiErrorResponse, CSRF_HEADER, sideQuoteOf, Room, RoomMessage, answerShareBody, TeamGoal, type AnswerSharePlace, type RoomFile, type SkillChange, type SkillManagerGrant, type SkillSuggestion, DEV_SESSION_COOKIE, CHAT_ERROR_MESSAGES, type ChatErrorReason, ERROR_MESSAGES, LOCALE_HEADER, Locale, PresenceFrame, RoomTypingFrame, ServerEvent, UPLOAD_CHUNK_SIZE, WS_PATH, WsClose, isSchema, listEndpoints, uuidv7,
   type ApiName, type Artifact, type Attachment, type SkillInput, type DevEnvRun, type Chat, type Endpoint, type ErrorCode, type FileEntry, type FileVersion, type Folder, type Group, type Invite, type Job, type Me, type Message,
-  SetStatusBody, type MyStatus, type StatusClear,
+  SetStatusBody, type MyStatus, type StatusClear, NAV_FOLDER_ITEMS_MAX,
   MemberEngineChoice, CARD_NEWS_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, PROMO_STYLES, DECK_ARTIFACT_KEY, NOTES_FOLDER, BRAND_FOLDER, BRAND_IMAGES_FOLDER, type WelcomeProgress, type Project, type ConnectionStatus, type ServerEventInput, type Step, type TrashItem, type TurnRequest, type UploadSession, type User, type Memory, type Budget, type TeamSettings, type AuditEntry, type Schedule, type DeckBuild,
 } from '@mycel/shared/api'
 import fs from 'node:fs'
@@ -77,16 +102,34 @@ import zlib from 'node:zlib'
 import * as XLSX from 'xlsx'
 import { CCITT_SCAN, JPX_SCAN, makeCidPdf, makeImagePdf, makePagedPdf, makePdf } from '../../../tests/lib/pdf'
 import { serveWeb } from '../../../server/src/routes/web-static'
-import { TEXT as TEAM_ICON_TEXT } from '../../../server/src/admin/team-icon'
+import { SITE_ICON_TEXT, TEXT as TEAM_ICON_TEXT } from '../../../server/src/admin/team-icon'
+import { BRAND_TEXT } from '../../../server/src/admin/brand-text'
 import { msg as serverMsg } from '../../../server/src/auth/messages'
 import { folderKeep, isParkedRow, isTeamDefaultFolder } from '../../../server/src/admin/folder-keep'
-import { checkTeamIcon, CHAT_FILES_FOLDER, TEAM_ICON_MAX_BYTES, type TeamIconFile } from '@mycel/shared'
+import { BRAND_NEUTRAL, brandTokens, brandWarnings, type BrandKitFields } from '@mycel/shared'
+import { checkTeamIcon, CHAT_FILES_FOLDER, FROM_COMPUTER_DIR, offersFolderShare, stepLabel, stepText, TEAM_ICON_MAX_BYTES, WEB_ALLOW_ALL_RISK, WEB_ALLOW_ALL_WARNING_VERSION, type TeamIconFile } from '@mycel/shared'
 import { MSG as FILE_MSG } from '../../../server/src/team-files/errors'
-import { TEXT as CHAT_TEXT } from '../../../server/src/chat/i18n'
+import { TEXT as CHAT_TEXT, tr as chatTr } from '../../../server/src/chat/i18n'
+import { say as connectionSay } from '../../../server/src/integrations/connections/text'
+// the address card's words as server/src/tools/url-gate.ts TEXT says them (that module is not imported: it would pull the
+// server's file and connection code into the browser TypeScript program)
+const URL_TEXT = {
+  unseen: { ko: 'AI가 이 페이지를 열려고 해요.\n\n{url}' },
+  siteAlways: { ko: '항상 허용하면 앞으로 모든 대화에서 {site}의 다른 페이지도 묻지 않고 열어요. 설정 › 트리나에게 허용한 것에서 지울 수 있어요.' },
+  all: { ko: '모든 사이트 허용:' },
+  /** the same card in English (a person whose app is in English) */
+  en: {
+    unseen: "The AI wants to open this page.\n\n{url}",
+    siteAlways: 'Always allow: other pages on {site} open without asking in all your chats. Remove it in Settings › Allowed for Trina.',
+    all: 'Allow all websites:',
+    options: ['Always allow this site (example.co.kr)', 'Open', 'Allow all websites', 'Don’t open'],
+  },
+  opaque: { ko: '주소 일부가 길고 알아보기 어려워요(강조 표시). 모르는 내용이면 열지 마세요.' },
+}
 import { Sealer } from '../../../server/src/credentials/seal'
 import type { Credential, CredentialKind, CredentialLogin, MessageSourceFile, SealedSecret } from '@mycel/shared/api'
 import type { Integration, IntegrationAccess, IntegrationFlow, IntegrationInput, IntegrationPatch, IntegrationRequest, IntegrationTemplate, IntegrationTool } from '@mycel/shared/api'
-import { normalizeWebsite, SkillsOverview, type AccessFolderKind, type AccessTreeResponse, type FolderAccessResponse, type FolderEditPreview, type PersonAccessResponse } from '@mycel/shared/api'
+import { normalizeWebsite, OWNER_ONLY_SETTINGS, SkillsOverview, type AccessFolderKind, type AccessTreeResponse, type FolderAccessResponse, type FolderEditPreview, type PersonAccessResponse } from '@mycel/shared/api'
 import { RuleSet, type Access } from '../../../server/src/policy/access'
 import { byPerson, folderInput, MAX_VIA, navigation, pageByPath, pageByPerson, ruleFolderOf, segsOf, shownPath, shownSegs, summarize, withoutOwnFolder } from '../../../server/src/admin/access-rows'
 import { ruledAnswer, treeAnswer, type TreeMark, type TreeSource } from '../../../server/src/admin/access-tree'
@@ -94,7 +137,11 @@ import { editPreview, rulesHash } from '../../../server/src/admin/access-edit'
 import os from 'node:os'
 import path from 'node:path'
 import { MockPlugins } from './plugins'
-import { packExample } from '../../../server/src/onboarding/skill-examples'
+import { GOOGLE_APP_IDS as GOOGLE_APP_LIST, MockGoogleApps } from './googleApps'
+import type { GoogleAppId } from '@mycel/shared/api'
+import { isGoogleRequestable, isRequestableService, SERVICE_REQUESTS_PER_DAY, type RequestableService } from '@mycel/shared/api'
+import { catalogAt as catalogAtUrl } from '@mycel/shared'
+import { packExample, viewerExample } from '../../../server/src/onboarding/skill-examples'
 import { placeholderTitle } from '../../../server/src/chat/title'
 import { planStatus, statusOut } from '../../../server/src/auth/status-plan'
 import { HttpError } from '../../../server/src/http/errors'
@@ -118,6 +165,26 @@ const MOCK_CLAUDE_AUTHORIZE = 'https://claude.com/cai/oauth/authorize?code=true&
 const fail = (code: ErrorCode, status: number, msg?: string, fields?: Record<string, string>, params?: Record<string, string | number | boolean>): never => {
   throw new Fail(code, status, msg, fields, params)
 }
+/** A JPEG without its APP1 (Exif) segments, as the server keeps a picture in a chat shared with people
+ * (server/src/uploads/metadata.ts cleanImage, short); anything else as it came. */
+function withoutExif(d: Uint8Array): Uint8Array {
+  if (d[0] !== 0xff || d[1] !== 0xd8) return d
+  const parts: Uint8Array[] = [d.subarray(0, 2)]
+  let i = 2
+  while (i + 4 <= d.length && d[i] === 0xff) {
+    const m = d[i + 1]!
+    if (m === 0xda) break
+    const end = i + 2 + ((d[i + 2]! << 8) | d[i + 3]!)
+    if (m !== 0xe1) parts.push(d.subarray(i, end))
+    i = end
+  }
+  if (parts.length === 1 && i === 2) return d
+  parts.push(d.subarray(i))
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
+  let o = 0
+  for (const p of parts) { out.set(p, o); o += p.length }
+  return out
+}
 /** Like server/src/admin/users.ts temporaryFor: a typed temporary password must be ASCII, 8+ and not a common one. */
 function checkTemp(pw: string | undefined): void {
   if (pw === undefined) return
@@ -140,6 +207,11 @@ function auditRows(): AuditEntry[] {
     { id: 'f1', source: 'file', at: at(12 * min), actor: olga, action: 'update', target: 'finance/2026/plan.md', turnId: null, detail: { size: 2048, sha256: 'c'.repeat(64), detail: null } },
     { id: 't1', source: 'tool', at: at(14 * min), actor: bob, action: 'read', target: null, turnId: null, detail: { summary: 'read hr/salaries.xlsx -> denied: no access', ok: 0 } },
     { id: 't2', source: 'tool', at: at(16 * min), actor: bob, action: 'read', target: null, turnId: null, detail: { summary: 'read marketing/plan.md', ok: 1 } },
+    // two quick edits of one team connection that changed different things (QA TC-2953: two rows, not "· 2 times")
+    ...[[18, { changed: ['url'] }], [19, { name: 'Ledger old', changed: ['name'], secret: 'replaced' }]].map(([m, d], i): AuditEntry => ({ id: `i${i}`, source: 'admin', at: at((m as number) * min), actor: olga, action: 'integration.update', target: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b', turnId: null, detail: { scope: 'team', kind: 'http', auth: 'bearer', name: 'Ledger', host: 'api.ledger.example', ...(d as object) } })),
+    // the AI in a browser and in an app on a computer (server chat/ai-action-audit.ts)
+    { id: 'b1', source: 'admin', at: at(20 * min), actor: bob, action: 'ai.browser', target: '0193c0de-0000-7000-8000-0000000000c1', turnId: null, detail: { chatId: '0193c0de-0000-7000-8000-0000000000c1', turnId: '0193c0de-0000-7000-8000-0000000000e1', tool: 'navigate', result: 'ok', url: 'shop.example.com/cart', browser: 'chrome', profile: 'Work' } },
+    { id: 'l1', source: 'admin', at: at(21 * min), actor: bob, action: 'ai.local_app', target: '0193c0de-0000-7000-8000-0000000000c1', turnId: null, detail: { chatId: '0193c0de-0000-7000-8000-0000000000c1', turnId: '0193c0de-0000-7000-8000-0000000000e2', app: 'Aside', tool: 'open_page', result: 'not_run', reason: 'local_declined' } },
     { id: 'k1', source: 'admin', at: at(day + 5 * min), actor: olga, action: 'skills.change', target: 'skills/weekly-team-report/SKILL.md', turnId: null, detail: null },
   ]
   for (let d = 2; d <= 121; d++) rows.push({ id: `o${d}`, source: 'auth', at: at(d * day), actor: olga, action: 'auth.login', target: 'olga', turnId: null, detail: { ip: '10.0.0.2' } })
@@ -180,9 +252,27 @@ function slidePng(i: number): Uint8Array {
 }
 
 interface FileNode { type: 'file' | 'folder'; data?: Uint8Array; mtime: string; mime?: string }
-interface WsData { user: string; windowId: string; epoch: string | null; after: number | null }
-interface Ctx { user: User; params: Record<string, string>; query: Record<string, string>; body: any; req: Request; file?: File }
+export interface WsData { user: string; windowId: string; epoch: string | null; after: number | null }
+/** a server-side socket: Bun's ServerWebSocket, or the in-page one of web/demo/ */
+export interface MockSocket { data: WsData; send(text: string): unknown; close(code?: number, reason?: string): unknown }
+interface Ctx { user: User; params: Record<string, string>; query: Record<string, string>; body: any; req: Request; file?: File
+  /** a file share inside a press of several (shareFilesBatch): who would be told, collected instead of told */
+  quiet?: Set<string> }
 type Handler = (c: Ctx) => unknown | Promise<unknown>
+/** `free`: a free-form artifact's version (kind page, PR 13): its source and type, which the viewer runs in the sandbox */
+interface MockArtifactDocVersion { version: number; messageId: string | null; askedBy: { id: string; name: string } | null; request: string | null; restoredFrom: number | null; createdAt: string; slides: string[]; /** asked in the request box: its words are everyone's who opens it (request_scope 'all') */ all?: true; free?: MockFree }
+interface MockArtifactEdit { id: string; userId: string; request: string; status: 'queued' | 'running' | 'done' | 'failed'; version: number | null; reply: string | null; error: string | null; createdAt: string }
+type MockFree = { type: 'html' | 'react' | 'svg' | 'mermaid' | 'markdown' | 'code'; source: string; language: string | null }
+/** the brand kit's base a free-form page gets (server/src/artifacts/page.ts brandVars): colours and the font */
+const MOCK_BRAND_VARS = { '--brand': '#1f6feb', '--brand-2': '#f2b705', '--font': '"Pretendard", -apple-system, "Apple SD Gothic Neo", sans-serif' }
+/** a free-form page as the AI writes one (/tpage): Tailwind and the brand's base colour, run only in the sandbox */
+const MOCK_FREE_PAGE = 'import { useState } from "react"\nexport default function App() {\n  const [n, setN] = useState(3)\n  return (\n    <div className="min-h-screen bg-slate-50 p-8">\n      <h1 className="text-2xl font-bold" style={{ color: "var(--brand)" }}>대출 이자 계산기</h1>\n      <p className="mt-2 text-slate-600">기간을 바꾸면 월 이자가 바로 바뀌어요.</p>\n      <div className="mt-6 flex items-center gap-3">\n        <button className="rounded-lg bg-slate-900 px-3 py-2 text-white" onClick={() => setN(Math.max(1, n - 1))}>-</button>\n        <span className="text-lg tabular-nums">{n}년</span>\n        <button className="rounded-lg bg-slate-900 px-3 py-2 text-white" onClick={() => setN(n + 1)}>+</button>\n      </div>\n      <p className="mt-6 text-4xl font-semibold tabular-nums" data-testid="free-result">{(1200 / (n * 12)).toFixed(1)}만 원 / 월</p>\n    </div>\n  )\n}\n'
+interface MockArtifactDoc { id: string; chatId: string; userId: string; title: string; path: string; createdAt: string; versions: MockArtifactDocVersion[]; /** the request box's AI edits (server/src/artifacts/edit-session.ts) */ edits?: MockArtifactEdit[]; kind?: 'slides' | 'document' | 'dashboard' | 'page'; /** a chat page saved to Drive (Drive에 저장): `<chat id>/<key>` */ sourceArtifact?: string; /** POST /__test/artifact-doc: the first page's thumbnail (GET /api/files/thumb); none: 503 no_preview */ thumb?: Uint8Array }
+/** a slide as the server draws it (server/src/artifacts/engine/html.ts pageHtml): a static 16:9 page, no script */
+const mockSlidePage = (title: string, text: string, n: number) => `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${title}</title><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}body{display:grid;place-items:center;font-family:-apple-system,"Apple SD Gothic Neo",sans-serif}.one{position:relative;width:min(100vw,calc(100vh*16/9));aspect-ratio:16/9;container-type:inline-size;overflow:hidden;background:${n === 0 ? '#14306b' : '#ffffff'};color:${n === 0 ? '#ffffff' : '#14181f'}}.one h1{position:absolute;left:8cqw;top:${n === 0 ? 34 : 9}cqw;margin:0;font-size:${n === 0 ? 5.4 : 3.6}cqw;font-weight:700;letter-spacing:-.02em}.one p{position:absolute;left:8cqw;top:${n === 0 ? 43 : 18}cqw;margin:0;font-size:2cqw;opacity:.7}.one i{position:absolute;left:8cqw;right:8cqw;bottom:4cqw;height:.25cqw;background:${n === 0 ? '#ffffff55' : '#14306b22'}}</style></head><body><div class="one" data-slide="${n + 1}"><h1>${text}</h1><p>${title} · ${n + 1}</p><i></i></div></body></html>`
+/** one waiting message as the mock keeps it (the attachment ids it resolved, the end of the conversation its sender saw) */
+type MockQueued = QueuedMessage & { attachmentIds: string[]; after?: string }
+interface MockQueue { chatId: string; userId: string; items: MockQueued[]; paused: QueuePause | null; error: string | null; since: number; editingUntil: number | null; stopAnswer: string | null }
 /** Folders below the mock share account's top level, found by the folder picker's search */
 const DRIVE_SUBFOLDERS = [{ id: 'folder-finance-q3', name: 'Finance Q3', kind: 'folder' as const }, { id: 'folder-contracts', name: 'Contracts', kind: 'folder' as const }]
 
@@ -190,6 +280,9 @@ const enc = new TextEncoder()
 const dec = new TextDecoder()
 
 const OWNER_PASSWORD = 'correct horse battery'
+/** POST /__test/file-shares: a file link that opens for Olga (her notes, shared with Bob), and one she must ask for */
+export const FILE_LINK_OPEN = 'mockOpenLink0000000001'
+export const FILE_LINK_ASK = 'mockNoAccess0000000002'
 /** the general pack's card news as the server installs it (resources/skill-packs/general/ko/card-news), its form included:
  * a member who joins with the first result's invite lands on it */
 /** A new chat's title: its first prompt's first 30 characters; in a room's side chat a question about a message or a file
@@ -204,13 +297,24 @@ const PROMO_TEXT = '---\nname: promo-video\ndescription: 홍보 영상 — 회�
  * first result since docs/DECISIONS.md "D2"; a member who joins with its invite lands on it */
 const DECK_TEXT = '---\nname: intro-deck\ndescription: 회사 소개서 — 회사 소개 자료나 홈페이지에서 읽은 내용으로 팀 브랜드 폴더의 사진과 브랜드 색을 써서 회사 소개서 슬라이드를 만들어요.\nmetadata:\n  title: 회사 소개서\n  inputs: |\n    [{"name": "topic", "label": "주제", "placeholder": "비워 두면 회사 전체"}, {"name": "audience", "label": "누구에게 보낼까요", "placeholder": "예: 제조업 고객사 · 비워 두면 누구에게나"}, {"name": "files", "label": "자료 파일", "placeholder": "비워 두면 팀 브랜드 폴더의 회사 소개", "advanced": true}]\n---\n# 회사 소개서\n'
 
-/** the kept skills (server/src/onboarding/skill-packs.ts CATALOG, short): their titles and one lines in Korean and English */
+/** the kept skills (server/src/onboarding/skill-packs.ts CATALOG, short): their titles and one lines in Korean and English,
+ * and where the owner's setup step puts them (`onboarding`) */
+const KWP_URL = 'https://github.com/anthropics/knowledge-work-plugins/tree/0e0fcacddcc892eb92a1b7873ff9d68159c47571/'
 const PACK_CATALOG = [
-  { pack: 'general', name: 'intro-deck', visual: true, ko: '회사 소개서', en: 'Company profile', lineKo: '회사 소개로 6~10장짜리 소개서를 만들어요', lineEn: 'Makes a 6–10 slide company profile from the company intro' },
-  { pack: 'general', name: 'card-news', visual: true, ko: '카드뉴스', en: 'Promo cards', lineKo: '회사 소개로 정사각형 카드 5장을 만들어요', lineEn: 'Makes 5 square promo cards from the company intro' },
-  { pack: 'general', name: 'promo-video', visual: true, ko: '홍보 영상', en: 'Promo video', lineKo: '회사 소개로 18초짜리 세로 영상을 만들어요', lineEn: 'Makes an 18-second vertical video from the company intro' },
-  { pack: 'work', name: 'humanizer', visual: false, ko: '자연스러운 글', en: 'Natural writing', lineKo: 'AI가 쓴 티가 나는 글을 사람이 쓴 것처럼 다듬어요', lineEn: 'Rewrites text that reads as AI-written so a person seems to have written it' },
+  { pack: 'work', name: 'meeting-notes', visual: false, onboarding: 'checked', ko: '회의록 정리', en: 'Meeting notes', lineKo: '회의 메모나 녹음 대본으로 결정 사항과 담당·기한이 붙은 할 일을 정리해요', lineEn: 'Turns meeting notes or a transcript into decisions and to-dos with owners and due dates', url: KWP_URL + 'sales/skills/call-summary', project: 'knowledge-work-plugins' },
+  { pack: 'work', name: 'team-report', visual: false, onboarding: 'checked', ko: '주간 보고·공지', en: 'Reports & announcements', lineKo: '주간 보고, 팀 공지, 장애 보고를 깔끔한 회사 양식으로 써요', lineEn: 'Writes weekly reports, team notices and incident reports in a clean company format', url: 'https://github.com/anthropics/skills/tree/e4bb5d960d87126ff3b3a8af1a104b7db67560ba/skills/internal-comms', project: 'internal-comms' },
+  { pack: 'work', name: 'customer-reply', visual: false, onboarding: 'checked', ko: '고객 답장', en: 'Customer replies', lineKo: '고객 문의나 불만에 보낼 정중한 답장 초안을 써요', lineEn: 'Drafts polite replies to customer questions and complaints', url: KWP_URL + 'customer-support/skills/draft-response', project: 'knowledge-work-plugins' },
+  { pack: 'work', name: 'contract-review', visual: false, onboarding: 'offered', ko: '계약서 검토', en: 'Contract review', lineKo: '계약서의 위험한 조항, 빠진 내용, 물어볼 질문을 짚어요 (법률 자문은 아니에요)', lineEn: 'Points out risky clauses, missing items and questions to ask in a contract (not legal advice)', url: KWP_URL + 'legal/skills/review-contract', project: 'knowledge-work-plugins' },
+  { pack: 'work', name: 'humanizer', visual: false, onboarding: 'checked', ko: '자연스러운 글', en: 'Natural writing', lineKo: 'AI가 쓴 티가 나는 글을 사람이 쓴 것처럼 다듬어요', lineEn: 'Rewrites text that reads as AI-written so a person seems to have written it', url: null, project: null },
+  { pack: 'general', name: 'intro-deck', visual: true, onboarding: 'offered', ko: '회사 소개서', en: 'Company slide deck', lineKo: '회사 소개로 6~10장짜리 소개서를 만들어요', lineEn: 'Makes a 6–10 slide company slide deck from the company intro', url: null, project: null },
+  { pack: 'general', name: 'card-news', visual: true, onboarding: null, ko: '카드뉴스', en: 'Promo cards', lineKo: '회사 소개로 정사각형 카드 5장을 만들어요', lineEn: 'Makes 5 square promo cards from the company intro', url: null, project: null },
+  { pack: 'general', name: 'promo-video', visual: true, onboarding: null, ko: '홍보 영상', en: 'Promo video', lineKo: '회사 소개로 18초짜리 세로 영상을 만들어요', lineEn: 'Makes an 18-second vertical video from the company intro', url: null, project: null },
 ] as const
+
+/** a kept skill's source line (server: CATALOG's `source`) */
+const packSource = (k: (typeof PACK_CATALOG)[number], ko: boolean) =>
+  k.url ? { kind: 'adapted' as const, author: 'Anthropic', project: k.project!, license: 'Apache-2.0', url: k.url }
+    : k.name !== 'humanizer' ? { kind: 'team' as const } : ko ? { kind: 'team_writing' as const } : { kind: 'adapted' as const, author: 'Siqi Chen', project: 'humanizer', license: 'MIT', url: 'https://github.com/blader/humanizer' }
 
 /** like server/src/admin/settings.ts LOCALE_CHANGED */
 const LOCALE_CHANGED = { type: 'notice', data: { level: 'info', code: 'locale_changed', message: '' } } as const
@@ -219,28 +323,99 @@ const PROFILE_CHANGED = { type: 'notice', data: { level: 'info', code: 'profile_
 const MY_PROFILE_CHANGED = { type: 'notice', data: { level: 'info', code: 'my_profile_changed', message: '' } } as const
 /** like server/src/admin/settings.ts BROWSER_POLICY_CHANGED */
 const BROWSER_POLICY_CHANGED = { type: 'notice', data: { level: 'info', code: 'browser_policy_changed', message: '' } } as const
+/** like server/src/admin/settings.ts WEB_ACCESS_CHANGED (to one person's windows) */
+const WEB_ACCESS_CHANGED = { type: 'notice', data: { level: 'info', code: 'web_access_changed', message: '' } } as const
 /** like server/src/admin/team-icon.ts TEAM_ICON_CHANGED */
 const TEAM_ICON_CHANGED = { type: 'notice', data: { level: 'info', code: 'team_icon_changed', message: '' } } as const
 
+
+/** an account deletion request's automatic date (server/src/auth/deletion-requests.ts: 7 days after asking) */
+const deletionDue = (at: string) => new Date(Date.parse(at) + ACCOUNT_DELETION_GRACE_DAYS * 86_400_000).toISOString()
+/** a sign-up with Google on its way (server/src/auth/google-signup.ts SignUpExtra): the mock keeps the token (the
+ * server keeps the invite's or link's id) */
+type MockSignUp =
+  | { kind: 'setup'; teamName: string; locale: Locale; timeZone: string | null; site: string | null }
+  // username and name null: picked on Google's return from the Google address and name (the pages send neither)
+  | { kind: 'invite' | 'link'; token: string; username: string | null; name: string | null; locale: Locale | null }
 export class MockServer {
   setupNeeded = false
   serverVersion = '0.1.0'
   epoch = uuidv7()
   seq = 0
   buffer: { seq: number; text: string }[] = []
-  sockets = new Set<Bun.ServerWebSocket<WsData>>()
+  sockets = new Set<MockSocket>()
   /** status messages (docs/DECISIONS.md "상태 메시지"; server/src/auth/status-messages.ts): mine through PUT/DELETE
    * /api/me/status, anyone's through POST /__test/status; worked out by the server's own rules in the team's zone */
   statuses = new Map<string, { emoji: string; text: string; clear: StatusClear; starts_at: string | null; clears_at: string | null; until_day: string | null }>()
+  /** the instant the status rules take as "now" when a spec pinned the page's clock (POST /__test/status-clock {at}); null = the real clock */
+  statusClock: number | null = null
+  statusNow() { return new Date(this.statusClock ?? Date.now()) }
   /** who is online or away (docs/DECISIONS.md "접속 상태"), as POST /__test/presence sets it; the whole list goes to
    * each socket after its hello, changes to every socket */
   presence = new Map<string, 'online' | 'away'>()
   /** the `presence` frames the pages sent (their own window's state), oldest first; GET /__test/presence reads them */
   presenceSent: { user: string; windowId: string; state: string }[] = []
+  /** the `room.typing` frames the pages sent, oldest first; GET /__test/typing reads them, POST tells every socket one
+   * (someone else typing, as server/src/rooms/typing.ts relays it) */
+  typingSent: { user: string; roomId: string; threadRootId: string | null; typing: boolean; at: number }[] = []
   sessions = new Map<string, string>() // token -> user id
+  /** one-time password reset links made in Admin › Members (createResetLink): token → whose, until when, used when */
+  resetLinks = new Map<string, { userId: string; expiresAt: string; usedAt: string | null }>()
+  /** open account deletion requests (Settings › 계정 삭제 요청): user id → when asked */
+  deletionRequests = new Map<string, string>()
   /** people whose latest sign-in used a temporary password (Me.session.tempLogin while they must change it) */
   tempLogins = new Set<string>()
+  /** the desktop app's one-time sign-in codes (server/src/auth/app-signin.ts): code → who and until when; spent on redeem */
+  appCodes = new Map<string, { userId: string; until: number }>()
+  /** Sign in with Google (server/src/auth/google-login.ts): POST /__test/google-login */
+  googleLogin = MockServer.freshGoogleLogin()
+  /** `client`: where this server's Google client returns to: 'here' (this page's own address, so it is offered),
+   * 'elsewhere' (another address of the team, so it is not), null (no client). `account`: the Google account the fake
+   * Google page signs in with. `linked`: user id → the Google account they connected. `flows`: state → a start on its
+   * way (bound to the browser's gsi cookie, and a connect to the session that started it; works once). */
+  static freshGoogleLogin() {
+    return {
+      client: null as 'here' | 'elsewhere' | null,
+      // whose Google client (Admin › Sign-in methods' status line), and why there is none (google-login-admin.ts)
+      via: 'own' as 'own' | 'service',
+      reason: 'no_address' as 'no_address' | 'unreachable' | 'not_served' | 'none',
+      lockedOut: 0,
+      account: { sub: '100', email: 'olga@acme.test' } as { sub: string; email: string; name?: string; hd?: string },
+      linked: new Map<string, { sub: string; email: string; connectedAt: string; lastUsedAt: string | null }>(),
+      // signUp: what a sign-up carries to Google's return (server/src/auth/google-signup.ts): the setup's team, or the
+      // invite or team link the person joins with their username and name
+      flows: new Map<string, { intent: 'signin' | 'connect' | 'setup' | 'join'; userId: string | null; session: string | null; next: string | null; binding: string; used: boolean; signUp?: MockSignUp }>(),
+    }
+  }
   users: User[] = []
+  /** members who told an admin that Trina isn't ready (POST /api/me/ai-not-ready/tell; GET /api/me/ai-access notReadyTold) */
+  notReadyTold = new Set<string>()
+  /** people whose "Allow all websites" for the AI's web reads is on (PUT /api/me/web-access; server/src/tools/web-allow-all.ts) */
+  webAccess = new Set<string>()
+  /** the AI's browser in the person's own Chrome (shared/src/api/chrome.ts): their linked Chromes, where a desktop-app
+   * turn's browser runs, and the codes the connect page made (POST /__test/chrome seeds links) */
+  chromeLinks = new Map<string, import('@mycel/shared/api').ChromeLink[]>()
+  chromeCodes: { userId: string; challenge: string; code: string }[] = []
+  /** "Don't ask for sites in any profile" (PUT /api/chrome/all-profiles): the people who turned it on */
+  chromeAllProfiles = new Set<string>()
+  /** the questions a person's own MCP apps wait on in their browser profile (/browser-ask/<id>; POST /__test/browser-ask
+   * seeds one), and the connections whose browser work was resumed */
+  browserAsks = new Map<string, { userId: string; view: import('@mycel/shared/api').BrowserAskView; decision: string | null }>()
+  browserResumed: string[] = []
+  /** the team lets members turn it on: both team keys, like the server */
+  /** the team's AI run of the website logo (short): running, then the icon set (onboarding: only when none) or none */
+  siteIconAiLater(png: Uint8Array<ArrayBuffer> | null, onlyIfNone: boolean) {
+    this.siteRun = { status: 'running' }
+    setTimeout(() => {
+      const r = png ? checkTeamIcon(png, 'image/png') : null
+      if (!png || !r?.ok || (onlyIfNone && this.teamIcon)) { this.siteRun = { status: 'none', message: SITE_ICON_TEXT.notFound.ko }; return }
+      this.teamIcon = { bytes: png, type: r.type, width: r.width, height: r.height, version: sha256Hex(png).slice(0, 16) }
+      this.siteRun = { status: 'set', version: this.teamIcon.version, ai: 'checked' }
+      this.publish(TEAM_ICON_CHANGED)
+    }, this.siteIconAiMs ?? 0)
+  }
+
+  webTeam() { return this.settings.browserAllowAll && this.settings.webAllowAll }
   passwords = new Map<string, string>()
   /** last password reset by an admin, per user id (Me.passwordReset) */
   resets = new Map<string, NonNullable<Me['passwordReset']>>()
@@ -266,12 +441,37 @@ export class MockServer {
     | { kind: 'lead_joined'; inviteId: string; leadFor: string; joinerId: string; joinedAt: string }
     | { kind: 'transferred'; me: 'from' | 'to' | 'other'; fromId: string; toId: string; fromName: string; toName: string; ended: { teamAi: number; driveShares: number; failed: number } }
     | { kind: 'reauth_locked' }
+    // the team's disk filling (server/src/notifications/service.ts storageNotice): owners and admins
+    | { kind: 'storage_filling'; percent: number; roomsBytes: number | null }
+    // a member's ask to add an app (server/src/integrations/service-requests.ts): one per owner or admin and app, and
+    // the member's "ready" once they can connect it
+    | { kind: 'service_request'; service: RequestableService }
+    | { kind: 'service_ready'; service: RequestableService; requestId: string }
+    // someone started to see a project I am in (an owner or admin who added themselves: server/src/chat/project-joins.ts)
+    | { kind: 'project_joined'; joinerId: string; projectId: string }
+    // someone shared a chat with me (server/src/chat/people-share.ts): by name or through a group
+    // a people message of a shared chat that mentions me (server/src/chat/message-notices.ts chatMessageNoticeOut)
+    | { kind: 'chat_mention'; chatId: string; peopleId: string; byId: string }
+    | { kind: 'chat_shared'; chatId: string; byId: string; named: boolean }
+    // a file shared with me, an ask to open a file of mine, a decline, one of mine moved (server/src/files/shares.ts)
+    | { kind: 'file_share'; code: 'file.shared' | 'file.access_requested' | 'file.access_answered' | 'file.unshared_by_move'; byId?: string; path?: string; linkId?: string; requestId?: string; batchId?: string }
+    // an ask to open a chat or project of mine, and the answer to mine (server/src/chat/access-requests.ts)
+    | { kind: 'access_request'; code: 'access.requested' | 'access.answered'; requestId: string }
   ))[] = []
+  /** a member's asks to add an app the team has not set up (server/src/integrations/service-requests.ts) */
+  serviceRequests: { id: string; userId: string; service: RequestableService; createdAt: string; closedAt: string | null; reason: 'added' | 'left' | null }[] = []
   /** the team invite link (shared/src/api/team-links.ts): one open at a time; replaced and revoked tokens say "revoked" */
-  teamLink: { id: string; token: string; groupIds: string[]; skillPath: string | null; maxUses: number; uses: number; createdBy: { id: string; name: string }; createdAt: string; expiresAt: string } | null = null
+  teamLink: { id: string; token: string; groupIds: string[]; groupsChosen?: boolean; skillPath: string | null; maxUses: number; uses: number; createdBy: { id: string; name: string }; createdAt: string; expiresAt: string } | null = null
   revokedTeamLinks = new Set<string>()
   /** the welcome steps' progress (server/src/onboarding/welcome.ts) */
   welcome: WelcomeProgress | null = null
+  /** an invited person's welcome card on Home (server/src/onboarding/member-welcome.ts): none in these tests unless one
+   * sets it (POST /__test/member-welcome {welcome}), as for the team's creator and people who joined before it existed */
+  memberWelcome: MemberWelcome | null = null
+  /** the card hidden (Hide) while its days last: Settings › Profile can show it again (PATCH { show }) */
+  memberWelcomeHidden: MemberWelcome | null = null
+  /** an admin's "팀 파일 정리하기" on Admin › Home (POST /__test/member-welcome {organizeFiles}) until a plan is applied */
+  organizeFilesRow = false
   /** a saved welcome row: finished once 회사 소개 is answered (saved or put off) and 내 스킬, 팀 파일, 도구 연결 and the
    * invite are each done or put off, not while 내 스킬 waits for a computer (server/src/onboarding/welcome.ts
    * welcomeFinished, docs/DECISIONS.md "W6") */
@@ -299,49 +499,100 @@ export class MockServer {
   resultSuggestion: import('@mycel/shared/api').ResultSuggestion | null = null
   closedSuggestions = new Set<string>()
   /** team skill drafts (server/src/onboarding/skill-draft.ts, short): the source chat, reads so far, where it was saved */
-  skillDrafts = new Map<string, { userId: string; sourceChatId: string; reads: number; saved: string | null }>()
-  /** who made a team skill (server/src/skills/author.ts: its file's first version); pack skills have none */
-  skillMakers = new Map<string, string>()
+  skillDrafts = new Map<string, { userId: string; sourceChatId: string; reads: number; saved: string | null; form?: string }>()
   folders: Folder[] = []
   chats: Chat[] = []
+  /** continuations whose "(이어서)" title waits for their first new message (server chat/title.ts title_source 'fork') */
+  forkUnnamed = new Set<string>()
   /** the team chat rooms the signed-in person is in (empty unless a test sets them: /__test/rooms) */
   rooms: Room[] = []
+  /** guests (docs/DECISIONS.md "Guests: only what they were invited to"; like server/src/auth/guests.ts, short): each
+   * one's places (the invite's `place`, and `also` a place of the other kind: at most one group chat and one project)
+   * and AI. A guest is a user with role 'guest'. POST /__test/guest makes one, a guest invite another */
+  guests = new Map<string, { place: { kind: 'room' | 'project'; id: string }; also?: { kind: 'room' | 'project'; id: string }; ai: GuestAiChoice; invitedBy: string | null; out?: 'left' | 'trashed' | 'gone'; leftThemselves?: boolean; teamAiGone?: boolean; usedTokens?: number; aiUsedUp?: boolean }>()
+  /** the team's tokens per answer (GuestInviteLimit.answerTokens): POST /__test/answer-tokens */
+  answerTokens: { tokens: number; from: 'team' | 'default' } = { tokens: 80_000, from: 'default' }
+  /** POST /__test/guest-limit {guests?: number | null, seatsFull?: boolean}: the plan's guest cap (null: none, a self-hosted
+   * server) and whether every seat is taken (making a guest a member is then refused, 409 seat_limit) */
+  guestCap: number | null = null
+  /** POST /__test/host-sign-in {on}: the engines run on the server's own sign-in (not managed): no guest AI here
+   * (CredentialsResponse.guestAiUnavailable 'host_sign_in') */
+  hostSignIn = false
+  seatsFull = false
   /** the messages of those rooms: only what was sent to them here ("대화방에 보내기"), oldest first */
   roomMessages = new Map<string, RoomMessage[]>()
   /** a shared answer's clientMessageId → its room message (the same id sent again gets it back) */
   sharedByClientId = new Map<string, RoomMessage>()
   /** POST /__test/share-changed: a "confirm" key given before this is stale (something changed meanwhile) */
   shareEpoch = 0
+  /** POST /__test/widening {items}: the widening list (POST /api/sharing/widening-answers) of every project, and its
+   * count in the Members dialog's dry run when someone is added; none until set (until the next reset) */
+  widening: WideningAnswer[] | null = null
   messages: Message[] = []
   artifacts: Artifact[] = []
+  /** artifacts made from templates (Drive files; server/src/artifacts/): "/tdeck <title>" makes one, the viewer /a/<id>
+   * reads them (GET /api/artifact-docs/:id …), Restore adds a version */
+  artifactDocs: MockArtifactDoc[] = []
   /** intro decks built in round 2 (newest last) and the time per build step (POST /__test/deck-pace) */
   deckBuilds: DeckBuild[] = []
   deckPaceMs = 40
+  /** how long one AI edit of an artifact takes here (POST /__test/artifact-edit-pace) */
+  artifactEditMs = 1500
   deckThumbs = true
   deckTier: DeckBuild['tier'] = 'quick'
   projects: Project[] = []
   /** team projects made here (docs/DECISIONS.md "Projects live only in projects/"), by their projects/<name> folder: who
    * works in it, as the folder rules server/src/chat/project-access.ts writes (each participant and the creator write,
-   * everyone else none; the owner and admins always), and a version for the rules hash */
-  projectMembers = new Map<string, { creator: string; participants: { subjectType: 'group' | 'user'; subjectId: string }[]; version: number }>()
+   * everyone else none), and a version for the rules hash. Members only (docs/DECISIONS.md "Project contents only for
+   * members"): the owner and admins read it only as members. `others`: settings the members screen does not set (POST
+   * /__test/project-rules: a person or group who only reads, on the folder itself or on a folder inside it); `hidden`:
+   * how many settings inside it the caller may not read (ProjectAccess.otherRulesHidden, for someone who is not a member) */
+  /** `${projectId}:${userId}` of who was taken out of a project or left it, its name then (server/src/chat/project-joins.ts
+   * noLongerMember: their old link says "You're no longer a member of <project>", QA TC-1067) */
+  formerMembers = new Map<string, string>()
+  projectMembers = new Map<string, { creator: string; participants: { subjectType: 'group' | 'user'; subjectId: string }[]; version: number; left?: string[]; others?: { path: string; subjectType: 'everyone' | 'role' | 'group' | 'user'; subjectId: string | null; access: 'none' | 'read' | 'write' }[]; hidden?: number }>()
+  /** a team project's folder in the trash with it (DELETE /api/projects/:id the first time): its files, by project id;
+   * null once purged (POST /__test/project-purge: restoring it is refused, 409 project_folder_purged) */
+  trashedProjects = new Map<string, [string, FileNode][] | null>()
+  /** who moved a team project to the trash and when, and its row's id in Files › Trash (docs/DECISIONS.md "A team
+   * project in the trash: its members keep its card") */
+  trashMeta = new Map<string, { by: { id: string; name: string }; at: string; trashId: string }>()
   memories: Memory[] = []
   /** Settings › 트리나에게 허용한 것 (POST /__test/ai-allowances sets them; one person's, like memories) */
   aiAllowances: AiAllowance[] = []
+  /** auto mode (docs/decisions/20261125-auto-mode.md): the person's own value by user id (absent: the team default) and
+   * the cards it approved (POST /__test/auto-mode sets them) */
+  autoModes = new Map<string, boolean>()
+  autoRecent: MyAutoMode['recent'] = []
+  autoAvailable = (u: User) => u.role !== 'guest' && this.settings.roomAlwaysAllow !== false && (this.settings.autoMode ?? 'off') !== 'off'
+  autoOn = (u: User) => this.autoAvailable(u) && (this.autoModes.get(u.id) ?? this.settings.autoMode === 'default')
+  autoState = (u: User): MyAutoMode => ({ available: this.autoAvailable(u), on: this.autoOn(u), team: this.settings.roomAlwaysAllow === false ? 'off' : this.settings.autoMode ?? 'off', recent: this.autoRecent })
   /** Settings › Scheduled tasks (POST /__test/schedule-review adds one nobody confirmed: needsReview) */
   schedules: (Schedule & { userId: string })[] = []
+  /** each task's run history, newest first (GET /api/schedules/:id/runs; POST /__test/schedule `runs`, "Run now") */
+  scheduleRuns = new Map<string, ScheduleRun[]>()
   /** how long a "Run now" run takes before it ends (POST /__test/schedule `runMs`) */
   scheduleRunMs = 200
   /** Settings › Notifications (one person's, like the rest of this mock's per-person state) */
   notifyPrefs = MockServer.notifyPrefsDefault()
   static notifyPrefsDefault() {
-    return { scheduleSuccess: true, scheduleFailure: true, connectionReconnect: true, skillSuggestions: true, roomMessages: true, roomLevel: 'direct' as 'direct' | 'all' | 'none', roomThreadReplies: true, messagePreview: true, quietHours: { on: false, start: '22:00', end: '08:00', weekends: false } }
+    return { scheduleSuccess: true, scheduleFailure: true, connectionReconnect: true, skillSuggestions: true, roomMessages: true, roomLevel: 'direct' as 'direct' | 'all' | 'none', roomThreadReplies: true, messagePreview: true, chatAnswers: true, chatShares: true, fileShares: true, phoneWhen: 'away' as 'away' | 'always', quietHours: { on: false, start: '22:00', end: '08:00', weekends: false } }
   }
   budgets: Budget[] = []
   files = new Map<string, FileNode>()
   versions: FileVersion[] = []
+  /** a file whose content now is an AI save (/__test/ai-version current): the chat named, or null */
+  aiCurrent = new Map<string, string | null>()
   connection: ConnectionStatus = defaultConnection()
   /** GET /api/me team.address (server/src/system/connection.ts teamAddressOf): none unless POST /__test/team-address */
   teamAddress: string | null = null
+  /** Slack's state over the default (a connected own app, nobody linked): POST /__test/slack, until the next reset */
+  slackOver: { admin: Partial<SlackAdmin>; mine: Partial<MySlack> } = { admin: {}, mine: {} }
+  /** GET /api/admin/backups' lastRestore (POST /__test/last-restore): none until a test sets it */
+  lastRestore: import('@mycel/shared/api').LastRestore | null = null
+  /** the Move picker's "최근" per person (folders moved into, newest first) and its ✕ (person|folder|name pattern) */
+  moveRecent = new Map<string, string[]>()
+  moveDismissed = new Set<string>()
   trash: (TrashItem & { node: FileNode })[] = []
   uploads = new Map<string, UploadSession & { chunks: Map<number, Uint8Array> }>()
   attachments = new Map<string, Attachment & { data: Uint8Array }>()
@@ -359,48 +610,84 @@ export class MockServer {
   /** the team logo (Admin > Team settings): served by the real serveWeb() at /team-icon (the sidebar header); the tab
    * and app icons stay the product's */
   teamIcon: TeamIconFile | null = null
+  /** the brand kit (Admin › Brand, server/src/admin/brand.ts): null until an admin saves; the uploaded logo */
+  brandKit: (BrandKitFields & { version: number; updatedAt: string }) | null = null
+  brandLogo: TeamIconFile | null = null
+  /** an upload waiting for Save (server/src/admin/brand.ts brand-logo.pending): only Admin › Brand's preview sees it */
+  brandPending: TeamIconFile | null = null
   speechKey: { set: boolean; hint: string | null; updatedAt: string | null } = { set: false, hint: null, updatedAt: null }
   /** an admin chose the speech provider (stored); false: like server/src/admin/settings.ts, it reads OpenRouter while the
    * team's key is set and off without it (speechNow) */
   speechChosen = true
+  /** where phone notifications go (server/src/notifications/push-gateway-setting.ts); /__test/push-gateway sets it,
+   * e.g. { lockedBy: 'MYCEL_PUSH_GATEWAY', choice: 'custom', url } for a server whose config sets it */
+  pushGateway: import('@mycel/shared/api').PushGatewaySetting = { choice: 'default', url: null, defaultHost: 'push.trina.app', lockedBy: null }
   /** the chat id each voice input named (null: a new chat) */
   transcribeChats: (string | null)[] = []
+  /** the language hint each live voice input piece named (null: none) */
+  pieceLanguages: (string | null)[] = []
+  /** live pieces answer that the hint was not used (POST /__test/piece-languages {dropHint: true}) */
+  pieceDropHint = false
   /** transcription jobs report this label first and end after `ms` (POST /__test/transcribe-progress) */
-  transcribeProgress: { message: string; progress: number | null; ms: number } | null = null
-  /** GET /api/admin/speech-host: a 4-core self-installed server that has not measured its speed yet, with whisper.cpp and
-   * ffmpeg (localMissing: the tools 'local' lacks) */
-  speechHost = { cpuCores: 4, localPieceSec: 30, localSecPerSec: null as number | null, hostedNewSec: null as number | null, localMissing: [] as LocalSpeechTool[] }
+  transcribeProgress: { message: string; progress: number | null; ms: number; queuedMs: number } | null = null
+  /** GET /api/admin/speech-host: a 4-core, 16 GB self-installed server that has not measured its speed yet, with
+   * whisper.cpp and ffmpeg (localMissing: the tools 'local' lacks) */
+  speechHost = { cpuCores: 4, localPieceSec: 30, localSecPerSec: null as number | null, hosted: false, bigEnough: true, memoryGb: 16, localMissing: [] as LocalSpeechTool[] }
   /** every request the client made (method + path), for assertions */
   log: string[] = []
+  /** the contract endpoints the API requests reached since the server started, with how often (docs/FEATURES.md):
+   * never reset by /__test/reset, so a whole e2e run adds up; GET /__test/coverage reads it */
+  coverage = new Map<string, number>()
   /** team skills: suggestions, changes under skills/ (who manages them is the folder rules: skillGrants) */
   suggestions: SkillSuggestion[] = []
+  /** skill versions (like server/src/skills/versions.ts, short): per skill path, v1… with each file's text */
+  skillVersionStore = new Map<string, { id: string; number: number; at: string; actor: { id: string; name: string } | null; note: string; noteSource: 'ai' | 'person' | 'files' | 'suggestion' | 'restore' | 'earlier'; suggestion: { id: string; suggester: { id: string; name: string } } | null; restoredFrom: number | null; files: Map<string, string> }[]>()
   skillChanges: SkillChange[] = []
   /** engine / model named in chat requests (tests check people who may not pick never send one) */
-  engineRequests: { name: string; user: string; engine?: unknown; model?: unknown }[] = []
+  engineRequests: { name: string; user: string; engine?: unknown; model?: unknown; effort?: unknown }[] = []
   /** Admin > AI engines: "팀원이 엔진 고르기 허용" and "다른 AI로 대신 답하기" (like a self-hosted server: off by default) */
   memberChoice: MemberEngineChoice = { mode: 'off', groupIds: [], userIds: [] }
   limitFallback = false
   codexEnabled = true
+  /** a team ChatGPT sign-in finished: Codex says Connected (like the server, whose engine check follows the connections) */
+  codexSignedIn = false
   // the API engine: listed like on a real server, off here so chats and Admin Home do not count it
   apiEngineEnabled = false
   /** Google Drive's client on this test server: none (like a server not set up for it), or set up in Admin › App connectors */
   driveClient: 'none' | 'app' = 'none'
-  /** Admin › Connectors › Google Drive: "Members can connect their own Google Drive" (off for a new team, like the server) */
-  driveMembers = false
+  /** Members may connect their own Google Drive: always, once it is set up (no members' switch, like the server) */
+  readonly driveMembers = true
   /** Drives shared with the team (server/src/integrations/google-drive/shares.ts); never a token here either */
   driveShares: MockDriveShare[] = []
+  /** the company's own Google app (server/src/integrations/google-drive/own-app.ts): POST /__test/google-own-app */
+  googleOwn = MockServer.freshGoogleOwn()
+  static freshGoogleOwn() {
+    return { hosted: false, active: false, canGoBack: true, stale: false, by: null as { id: string; name: string } | null, at: null as string | null, people: null as number | null, shared: null as number | null }
+  }
   /** a share sign-in under way: its flow id, and which share it signs in again for */
   driveShareFlow: { id: string; shareId: string | null; polls: number } | null = null
   /** Admin > AI connections: the team's connections (secrets are opened with the real server sealing code and dropped) */
   credentials: Credential[] = []
   credMemberOwn = true
   credSharedSubscriptions = false
-  credLogins = new Map<string, CredentialLogin & { userId: string; personal: boolean; label: string; reconnectId?: string }>()
+  credLogins = new Map<string, Omit<CredentialLogin, 'personal'> & { userId: string; personal: boolean; label: string; reconnectId?: string }>()
   sealer = new Sealer(fs.mkdtempSync(path.join(os.tmpdir(), 'mycel-mock-seal-')))
   /** External services (like server/src/integrations): personal and team connections. Keys and tokens are kept apart
    * and never go back out (only `hasSecret`). */
   integrations: MockIntegration[] = []
+  /** programs on the team server (like integrations/connections/stdio-srt.ts): whether each runs now and its error log
+   * while it needs a look; `programsReady`: this server runs programs (POST /__test/program {ready: true}; off until a
+   * test turns it on, so Settings' Add custom connector stays as before for every other spec) */
+  programs = new Map<string, { running: boolean; log: string | null }>()
+  programsReady = false
   plugins = new MockPlugins()
+  /** Gmail, Google Calendar, Google Docs, Google Sheets (test/mock/googleApps.ts): nothing set up until a test does */
+  googleApps = new MockGoogleApps()
+  /** whom the account shared with the team includes, and how many active people (googleApps.ts) */
+  readonly googleAppsWired = (() => {
+    this.googleApps.covers = (access, userId) => { const u = this.users.find((x) => x.id === userId); return !!u && this.templateCovers({ access }, u) }
+    this.googleApps.countOf = (access) => this.users.filter((u) => u.status === 'active' && this.templateCovers({ access }, u)).length
+  })()
   /** after-update to-dos an admin dismissed (server/src/system/after-update.ts) */
   afterDismissed: string[] = []
   integrationSecrets = new Map<string, string>()
@@ -411,13 +698,20 @@ export class MockServer {
   integrationTemplates: (Omit<IntegrationTemplate, 'connected'> & { version: number })[] = []
   /** Team AX Cloud (server/src/system/deployment.ts): /__test/cloud switches it on until the next reset */
   cloud = false
+  /** "Ask people to clean up" pressed (until the next reset) */
+  cleanupAskedAt: string | null = null
   /** the 7-day team goal Home shows owners and admins (onboarding G): none unless /__test/team-goal sets one */
   teamGoal: TeamGoal | null = null
   /** Home's frequent skills (GET /api/skills/popular): none unless /__test/popular-skills names some by path */
   popular: { path: string; uses: number; users: number }[] = []
+  /** Home's "what my group often asks" (GET /api/questions/often-asked): none unless /__test/often-asked sets the
+   * team's list (`team`) or a group's (`groups`: group id → its sentences); like the server, a list under 3 items does
+   * not show, a group's only to its members, the team's when none of the caller's groups has one, nothing while the
+   * team setting is off */
+  oftenAsked: { team: string[]; groups: Record<string, string[]> } = { team: [], groups: {} }
   /** POST /__test/dev-env: the dev environment (experiment) is on until the next reset (Me.server.devEnv, Team settings
-   * › Dev environment); srt: true is the srt runner (warning version 2, the queue of the chat's runs); otherwise its
-   * endpoints answer 404, like a server without MYCEL_DEV_ENV */
+   * › Dev environment, warning version 2, the queue of the chat's runs); otherwise its endpoints answer 404, like a
+   * server without MYCEL_DEV_ENV */
   devEnv: { srt?: { running: DevEnvRun[]; waiting: DevEnvRun[] } } | null = null
   /** POST /__test/html-pdf: the server prints HTML to PDF ("PDF로 저장" in an .html preview); the pages printed, with how */
   htmlPdf = false
@@ -430,19 +724,20 @@ export class MockServer {
   }
   /** the sites a person allowed and her Full internet switch (GET /api/dev-env/sites); per person, like the server */
   devEnvSites = new Map<string, { sites: { host: string; createdAt: string }[]; full: boolean }>()
+  /** POST /__test/dev-env {fullTeamOff: true}: the team's "allow all sites" policy is off until the next reset */
+  devEnvFullTeamOff = false
   devEnvSitesOf(userId: string) {
     if (!this.devEnv?.srt) fail('not_found', 404)
     const mine = this.devEnvSites.get(userId) ?? { sites: [], full: false }
     this.devEnvSites.set(userId, mine)
     const base = { fullAvailable: true, fullWarningVersion: 1, maxSites: 100 }
     if (this.devEnvTeam.network === 'offline') return { state: 'no_network' as const, sites: [], fullInternet: false, teamSites: [], ...base }
-    return { state: 'on' as const, sites: mine.sites, fullInternet: mine.full, teamSites: ['registry.npmjs.org', 'pypi.org', 'github.com', ...this.devEnvTeam.extraDomains], ...base }
+    return { state: 'on' as const, sites: mine.sites, fullInternet: mine.full && !this.devEnvFullTeamOff, fullTeamOff: this.devEnvFullTeamOff, teamSites: ['registry.npmjs.org', 'pypi.org', 'github.com', ...this.devEnvTeam.extraDomains], ...base }
   }
   devEnvTeamView() {
     if (!this.devEnv) fail('not_found', 404)
-    const srt = !!this.devEnv!.srt
-    return { setting: this.devEnvTeam, defaultDomains: ['registry.npmjs.org', 'pypi.org', 'github.com'], plan: srt ? { plan: 'starter', maxRunning: 1, cpus: 2, memoryMiB: 3072, pids: 1024, network: 'open' } : null,
-      runner: srt ? 'srt' as const : 'box' as const, warningVersion: srt ? 2 : 1, availability: { available: true } }
+    return { setting: this.devEnvTeam, defaultDomains: ['registry.npmjs.org', 'pypi.org', 'github.com'], plan: { plan: 'starter', maxRunning: 1, cpus: 2, memoryMiB: 3072, pids: 1024, network: 'open' },
+      warningVersion: 2, availability: { available: true } }
   }
 
   constructor(o: { setup?: boolean } = {}) {
@@ -450,6 +745,8 @@ export class MockServer {
   }
 
   generation = 0
+  /** "busy-once" sends already turned away once (sendMessage: an answer started in another window a moment before) */
+  busyOnce = new Set<string>()
 
   /** seeded people (olga, bob) have no language of their own */
   usersFollowTeam = false
@@ -461,29 +758,99 @@ export class MockServer {
    * {ai: 'none' | 'failed' | 'timeout', delayMs} answers otherwise until the next reset; GET /__test/file-rank lists
    * the entries each pick was sent (names and metadata only) */
   fileRank: { ai: 'done' | 'none' | 'failed' | 'timeout'; delayMs: number } = { ai: 'done', delayMs: 0 }
-  fileRankCalls: { entries: unknown[] }[] = []
+  /** the website's square icon the reading staged (server/src/onboarding/site-icon.ts), set by /__test/site-icon */
+  siteIcon: Uint8Array<ArrayBuffer> | null = null
+  /** the team's AI helps (server/src/onboarding/site-icon-ai.ts, short): the press answers pending, and the staged icon
+   * (the AI's pick) lands after `siteIconAiMs`; null: no AI (the rules alone, as before) */
+  siteIconAiMs: number | null = null
+  siteRun: { status: 'idle' } | { status: 'running' } | { status: 'set'; version: string; ai: 'checked' } | { status: 'none'; message: string } = { status: 'idle' }
+  /** like server/src/integrations/connections/icon.ts: the service icon a custom connection gets when it is saved (the
+   * mock's stand-in for the look at the service's website: POST /__test/connector-icon stages it), and the stored ones */
+  connectorSiteIcon: Uint8Array<ArrayBuffer> | null = null
+  integrationIcons = new Map<string, { bytes: Uint8Array<ArrayBuffer>; type: string; version: string } | null>()
+  fileRankCalls: { entries: unknown[]; own?: boolean }[] = []
+  /** the setup's folder plan (server/src/onboarding/files-organize.ts, short): `ai` as the AI would answer (done: the
+   * name rules plus a project of the files whose names match `project.match`), each status call reads one more file */
+  organize: { ai: 'done' | 'none' | 'failed' | 'timeout'; project: { name: string; match: string } | null } = { ai: 'done', project: null }
+  organizeJobs = new Map<string, { userId: string; paths: string[]; read: number; total: number; plan: OrganizePlan | null; applied?: { moved: { from: string; to: string }[]; failed: string[] } }>()
+  organizeCalls: { paths: string[] }[] = []
+  /** the forms a draft was asked for (startFormSkillDraft) */
+  formSkillCalls: string[] = []
+  filesOrganized = false
 
+  /** Admin › Team settings › File list (server/src/file-list/): POST /__test/file-list {status fields} sets what the
+   * status says (a problem, the sign-in, counts); Run now runs at once and is done by the next status read */
+  fileList: FileListStatus = mockFileList()
+  /** the saved kit's fields, or the prefill (server/src/admin/brand.ts prefillKit) */
+  brandFields(): BrandKitFields {
+    if (this.brandKit) { const { version: _v, updatedAt: _u, ...f } = this.brandKit; return f }
+    const colors = this.companyProfile?.colors ?? []
+    const name = (this.companyProfile?.name?.trim() || this.settings.teamName).slice(0, 60)
+    return { name, logo: this.teamIcon ? 'team-icon' : null, primary: colors[0] ?? BRAND_NEUTRAL, secondary: colors[1] ?? null, font: 'pretendard', footer: name.slice(0, 80), pageNumbers: true, confidential: false, theme: 'auto' }
+  }
+  brandAdmin() {
+    const f = this.brandFields()
+    const logo = f.logo === 'team-icon' ? this.teamIcon : f.logo === 'upload' ? this.brandLogo : null
+    const colors = this.companyProfile?.colors ?? []
+    return {
+      kit: { ...f, version: this.brandKit?.version ?? 0, updatedAt: this.brandKit?.updatedAt ?? null, logoUrl: logo ? `/api/brand/logo?v=${logo.version}` : null },
+      saved: !!this.brandKit,
+      tokens: brandTokens(f),
+      prefill: this.brandKit ? null : { profileColors: colors.length > 0, teamIcon: !!this.teamIcon, teamName: !this.companyProfile?.name?.trim() },
+      logos: { teamIcon: this.teamIcon?.version ?? null, upload: this.brandLogo?.version ?? null, pending: this.brandPending?.version ?? null },
+      profileColors: colors,
+      warnings: brandWarnings(f),
+    }
+  }
   reset(o: { setup?: boolean; teamLocale?: Locale; usersFollowTeam?: boolean; mustChange?: string; withAdmin?: boolean } = {}) {
     this.generation++
+    this.widening = null
+    this.forkUnnamed = new Set()
+    this.chatWatcherIds = new Map()
+    this.notReadyTold = new Set()
+    this.chromeLinks = new Map()
+    this.chromeCodes = []
+    this.chromeAllProfiles = new Set()
+    this.browserAsks = new Map()
+    this.browserResumed = []
+    this.fileList = mockFileList()
     this.presence = new Map()
     this.presenceSent = []
+    this.typingSent = []
     this.statuses = new Map()
+    this.statusClock = null
     this.uploadDelayMs = 0
     this.fileRank = { ai: 'done', delayMs: 0 }
+    this.siteIcon = null
+    this.siteIconAiMs = null
+    this.siteRun = { status: 'idle' }
+    this.connectorSiteIcon = null
+    this.integrationIcons.clear()
     this.fileRankCalls = []
+    this.moveRecent = new Map()
+    this.moveDismissed = new Set()
+
+    this.organize = { ai: 'done', project: null }
+    this.organizeJobs = new Map()
+    this.organizeCalls = []
+    this.formSkillCalls = []
+    this.filesOrganized = false
     this.setupNeeded = !!o.setup
     this.usersFollowTeam = !!o.usersFollowTeam
     this.serverVersion = '0.1.0'
     this.aiList = undefined
     this.cloud = false
+    this.cleanupAskedAt = null
     this.teamGoal = null
     this.popular = []
+    this.oftenAsked = { team: [], groups: {} }
     this.devEnv = null
     this.htmlPdf = false
     this.htmlPdfCalls = []
     this.devEnvTeam = MockServer.devEnvTeamDefault()
     this.notifyPrefs = MockServer.notifyPrefsDefault()
     this.devEnvSites = new Map()
+    this.devEnvFullTeamOff = false
     this.epoch = uuidv7()
     this.seq = 0
     this.buffer = []
@@ -497,9 +864,13 @@ export class MockServer {
     this.invites = []
     this.handover = MockServer.handoverDefault()
     this.inbox = []
+    this.serviceRequests = []
     this.teamLink = null
     this.revokedTeamLinks.clear()
     this.welcome = null
+    this.memberWelcome = null
+    this.memberWelcomeHidden = null
+    this.organizeFilesRow = false
     this.companyProfile = null
     this.packExamples = {}
     this.packsFail = false
@@ -510,7 +881,6 @@ export class MockServer {
     this.resultSuggestion = null
     this.closedSuggestions = new Set()
     this.skillDrafts = new Map()
-    this.skillMakers = new Map()
     this.chats = []
     this.rooms = []
     this.roomMessages = new Map()
@@ -519,43 +889,64 @@ export class MockServer {
     this.sources.clear()
     this.messages = []
     this.artifacts = []
+    this.artifactDocs = []
     this.deckBuilds = []
     this.deckPaceMs = 40
+    this.artifactEditMs = 1500
     this.deckThumbs = true
     this.deckTier = 'quick'
     this.allConfidential = false
+    this.peopleChats.clear()
     this.nextArtifact = null
     this.projects = []
     this.projectMembers.clear()
+    this.beforeUpdate = new Set()
+    this.updateNoticeDismissed = new Set()
+    this.trashedProjects.clear()
+    this.trashMeta.clear()
+    this.projectRowIds.clear()
     this.memories = []
     this.aiAllowances = []
+    this.autoModes = new Map()
+    this.autoRecent = []
     this.schedules = []
+    this.scheduleRuns = new Map()
     this.scheduleRunMs = 200
     this.budgets = []
     this.versions = []
+    this.aiCurrent = new Map()
     this.trash = []
     this.uploads.clear()
     this.attachments.clear()
     this.jobs.clear()
+    this.resetLinks.clear()
+    this.deletionRequests.clear()
     this.files.clear()
     this.log = []
     this.engineRequests = []
     this.suggestions = []
+    this.skillVersionStore = new Map()
     this.skillChanges = []
     this.memberChoice = { mode: 'off', groupIds: [], userIds: [] }
     this.limitFallback = false
     this.codexEnabled = true
+    this.codexSignedIn = false
     this.apiEngineEnabled = false
     this.driveClient = 'none'
-    this.driveMembers = false
     this.driveShares = []
     this.driveShareFlow = null
+    this.googleOwn = MockServer.freshGoogleOwn()
+    this.googleLogin = MockServer.freshGoogleLogin()
     this.credentials = []
     this.credMemberOwn = true
     this.credSharedSubscriptions = false
     this.credLogins.clear()
+    this.busyOnce.clear()
     this.integrations = []
+    this.programs.clear()
+    this.programsReady = false
     this.plugins.reset()
+    this.googleApps.reset()
     this.afterDismissed = []
     this.integrationSecrets.clear()
     this.integrationFlows.clear()
@@ -563,11 +954,17 @@ export class MockServer {
     this.integrationTemplates = []
     this.settings = defaultSettings()
     this.teamIcon = null
+    this.brandKit = null
+    this.brandLogo = null
+    this.brandPending = null
     this.speechKey = { set: false, hint: null, updatedAt: null }
     this.speechChosen = true
+    this.pushGateway = { choice: 'default', url: null, defaultHost: 'push.trina.app', lockedBy: null }
     this.transcribeChats = []
+    this.pieceLanguages = []
+    this.pieceDropHint = false
     this.transcribeProgress = null
-    this.speechHost = { cpuCores: 4, localPieceSec: 30, localSecPerSec: null, hostedNewSec: null, localMissing: [] }
+    this.speechHost = { cpuCores: 4, localPieceSec: 30, localSecPerSec: null, hosted: false, bigEnough: true, memoryGb: 16, localMissing: [] }
     if (o.teamLocale) this.settings.defaultLocale = o.teamLocale
     this.activeLeaf.clear()
     this.pendingAsk.clear()
@@ -581,6 +978,13 @@ export class MockServer {
     this.pluginManaged.clear()
     this.connection = defaultConnection()
     this.teamAddress = null
+    this.guests.clear()
+    this.guestCap = null
+    this.hostSignIn = false
+    this.answerTokens = { tokens: 80_000, from: 'default' }
+    this.seatsFull = false
+    this.slackOver = { admin: {}, mine: {} }
+    this.lastRestore = null
     if (!this.setupNeeded) this.seed()
     // two admins besides the owner and Bob: Dana (signs in) and Eve (a row an admin cannot delete)
     if (o.withAdmin && !this.setupNeeded) {
@@ -651,10 +1055,91 @@ export class MockServer {
   restricted = new Map<string, string[]>()
   /** answers' "참고한 파일" as recorded (GET .../messages/:messageId/sources checks each against the viewer now) */
   sources = new Map<string, MessageSourceFile[]>()
+  // ---------------- threads on AI answers in shared chats (server/src/chat/threads.ts, short) ----------------
+  /** the replies under answers, oldest first; who follows each thread (the asker, the repliers) and the newest they read */
+  chatThreadReplies: { id: string; chatId: string; rootId: string; authorId: string; content: string; clientId: string; createdAt: string; mentions?: string[] }[] = []
+  chatThreadFollows = new Map<string, Map<string, string | null>>()
+  /** the answer a thread is under: a finished answer of a chat shared now (the mock's Chat.shared); else 404 */
+  threadRoot(chatId: string, rootId: string) {
+    const chat = this.chats.find((x) => x.id === chatId) ?? fail('not_found', 404)
+    const m = this.messages.find((x) => x.id === rootId && x.chatId === chatId && x.role === 'assistant')
+    if (!m || !chat.shared || (m.status !== 'done' && m.status !== 'stopped')) fail('not_found', 404)
+    return { chat, m: m! }
+  }
+  threadSummary(rootId: string, viewer: string) {
+    const list = this.chatThreadReplies.filter((r) => r.rootId === rootId)
+    if (!list.length) return null
+    const repliers: { id: string; name: string }[] = []
+    for (const r of [...list].reverse()) if (!repliers.some((x) => x.id === r.authorId) && repliers.length < 3) repliers.push({ id: r.authorId, name: this.users.find((u) => u.id === r.authorId)?.name ?? r.authorId })
+    const read = this.chatThreadFollows.get(rootId)
+    const newReplies = !!read?.has(viewer) && list.some((r) => r.authorId !== viewer && r.id > (read.get(viewer) ?? ''))
+    return { replyCount: list.length, lastReplyAt: list.at(-1)!.createdAt, repliers, newReplies }
+  }
+  threadReplyOut(r: { id: string; chatId: string; rootId: string; authorId: string; content: string; createdAt: string; mentions?: string[] }, viewer: string) {
+    const u = this.users.find((x) => x.id === r.authorId)
+    const chat = this.chats.find((x) => x.id === r.chatId)
+    return { id: r.id, chatId: r.chatId, rootId: r.rootId, author: u ? { id: u.id, name: u.name } : null, content: r.content, mentions: r.mentions ?? [], createdAt: r.createdAt, canDelete: r.authorId === viewer || chat?.shared?.by.id === viewer }
+  }
+  /** who a thread's box may mention (ChatThreadPage.people, chat/threads.ts threadPeople): the mock's active members
+   * other than the viewer (no guests: the mock's shared chats are members' chats), by name */
+  threadPeople(viewer: string) {
+    return this.users.filter((u) => u.status === 'active' && u.role !== 'guest' && u.id !== viewer).map((u) => ({ id: u.id, name: u.name })).sort((a, b) => a.name.localeCompare(b.name))
+  }
+  // ---------------- people messages of a shared chat (server/src/chat/people-messages.ts, short) ----------------
+  // docs/decisions/20261210-shared-chat-group-chat.md: people talk to each other in a shared chat (no turn); a quote
+  // (답장) of a message of the chat; "@" mentions of who sees it (the mock: its active members and guests); my notice
+  // level. Every window of the mock hears every chat.people event. No read count (as the server).
+  peopleMsgs: { id: string; chatId: string; authorId: string; content: string; mentions: string[]; replyTo?: { kind: 'message' | 'people'; id: string }; clientId: string; createdAt: string; editedAt: string | null; deleted?: true; attachments?: Attachment[] }[] = []
+  notifyLevels = new Map<string, 'all' | 'mentions' | 'off'>()
+  /** the work card's "who has it open now" (GET /api/chats/:id/viewers): set by POST /__test/chat-viewers {chatId, ids};
+   * the route lists only those who see the chat, never the caller (server chat/people-messages.ts chatWatchers) */
+  chatWatcherIds = new Map<string, string[]>()
+  /** a message's quote as the viewer sees it now (shared ReplyQuote) */
+  quoteOf(chatId: string, ref: { kind: 'message' | 'people'; id: string }): ReplyQuote | null {
+    const cut = (t: string) => (t.length > 200 ? `${t.slice(0, 200)}…` : t)
+    if (ref.kind === 'people') {
+      const p = this.peopleMsgs.find((x) => x.id === ref.id && x.chatId === chatId)
+      if (!p) return null
+      const u = this.users.find((x) => x.id === p.authorId)
+      const files = !p.deleted && !p.content.trim() && p.attachments?.length ? { n: p.attachments.length, photos: p.attachments.every((a) => a.kind === 'image') } : undefined
+      return { kind: 'people' as const, id: p.id, author: u ? { id: u.id, name: u.name } : null, text: p.deleted ? '' : cut(p.content), ...(p.deleted ? { deleted: true as const } : {}), ...(files ? { files } : {}) }
+    }
+    const m = this.messages.find((x) => x.id === ref.id && x.chatId === chatId)
+    if (!m) return null
+    if (m.role === 'assistant') return { kind: 'message' as const, id: m.id, author: null, ai: true as const, text: cut(m.content) }
+    return { kind: 'message' as const, id: m.id, author: m.author ?? null, text: cut(m.content) }
+  }
+  /** a chat shared now, and who shared it (the shared layers' maps, or POST /__test/people-chat's mark) */
+  sharerOf(chatId: string): string | null {
+    return this.sharedChats.get(chatId)?.by.id ?? this.chats.find((x) => x.id === chatId)?.shared?.by.id ?? null
+  }
+  /** who "@" may mention in a shared chat, never me: a chat shared with people, its people (peopleAudience); else the
+   * mock's active members (not "outsider") */
+  mentionPeople(viewer: string, chatId?: string) {
+    const ppl = chatId && this.peopleShared.has(chatId) ? new Set(this.peopleAudience(chatId)) : null
+    return this.users.filter((u) => u.status === 'active' && u.id !== viewer && u.username !== 'outsider' && (!ppl || ppl.has(u.id))).map((u) => ({ id: u.id, name: u.name })).sort((a, b) => a.name.localeCompare(b.name))
+  }
+  peopleOut(p: MockServer['peopleMsgs'][number], viewer: string) {
+    const u = this.users.find((x) => x.id === p.authorId)
+    const mine = p.authorId === viewer
+    if (p.deleted) return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: '', mentions: [], createdAt: p.createdAt, editedAt: p.editedAt, deleted: true as const, canEdit: false, canDelete: false }
+    const quote = p.replyTo ? this.quoteOf(p.chatId, p.replyTo) : null
+    return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: p.content, mentions: p.mentions, ...(quote ? { replyTo: quote } : {}), ...(p.attachments?.length ? { attachments: p.attachments } : {}), createdAt: p.createdAt, editedAt: p.editedAt, canEdit: mine, canDelete: mine || this.sharerOf(p.chatId) === viewer }
+  }
   /** POST /__test/confidential {all: true}: Safe operations 1A is on (Me.server.allChatsConfidential) */
   allConfidential = false
+  /** POST /__test/people-chat {chatId}: chats shared with people and groups (Chat.shared.kind people); a file from the
+   * computer there is kept with the chat (server/src/chat/chat-files.ts: Attachment source 'chat', no team path) */
+  peopleChats = new Set<string>()
   /** POST /__test/artifact: what the next "artifact" answer writes */
   nextArtifact: { type: 'html' | 'svg' | 'react' | 'mermaid'; content: string } | null = null
+  /** a trash item the person sees and may restore (server trashVisible): write access to its original path, and never
+   * in another person's users/<id> (the mock's access() lets the owner write there; the server's trash does not) */
+  trashRestorable(path: string, user: User): boolean {
+    const s = path.split('/')
+    if (s[0] === 'users' && s.length >= 2 && s[1] !== user.id) return false
+    return this.access(path, user) === 'write'
+  }
   access(path: string, user: User): 'none' | 'read' | 'write' {
     if (path === '' ) return 'write'
     if ([...this.revoked].some((r) => path === r || path.startsWith(r + '/'))) return 'none'
@@ -664,18 +1149,91 @@ export class MockServer {
       const owner = path.split('/')[1]
       return owner === user.id || user.role === 'owner' ? 'write' : 'none'
     }
+    // a guest reads only inside the project they are in (the folder rules of their project, below)
+    if (user.role === 'guest' && !path.startsWith('projects/')) return 'none'
     if (path === 'finance' || path.startsWith('finance/')) return user.role === 'owner' ? 'read' : 'none'
-    // a team project's folder: its people, the owner and admins (projectMembers)
+    // a team project's folder: its members only, the owner and admins too only as members (projectMembers; docs/
+    // DECISIONS.md "Project contents only for members"); someone with another setting there reads
     const pm = path.startsWith('projects/') ? this.projectMembers.get(path.split('/').slice(0, 2).join('/')) : undefined
-    if (pm) return user.role !== 'member' || pm.creator === user.id || pm.participants.some((x) => (x.subjectType === 'user' ? x.subjectId === user.id : user.groupIds.includes(x.subjectId))) ? 'write' : 'none'
+    if (pm) {
+      // a person who left while a group holds them: their own "no access" (server/src/chat/project-leave.ts)
+      if (pm.left?.includes(user.id)) return 'none'
+      if (pm.creator === user.id || pm.participants.some((x) => (x.subjectType === 'user' ? x.subjectId === user.id : user.groupIds.includes(x.subjectId)))) return 'write'
+      const folder = path.split('/').slice(0, 2).join('/')
+      const other = (pm.others ?? []).filter((r) => (path === r.path || path.startsWith(r.path + '/')) && r.path.startsWith(folder) && this.ruleNames(r, user)).sort((a, b) => b.path.length - a.path.length)[0]
+      return other?.access ?? 'none'
+    }
     // a skills folder only admins can read (POST /__test/skills puts skills there): members never see its skills
     if (path === 'skills/임원' || path.startsWith('skills/임원/')) return user.role === 'member' ? 'none' : 'read'
     return 'write'
   }
 
+  /** Admin › Folder permissions never writes at or under projects/<name> (server/src/admin/folders.ts assertNotInProject):
+   * a project's members are changed on its page; one answer whether the path is there or not */
+  notInProject(path: unknown, locale: string, field = 'body.path') {
+    const segs = typeof path === 'string' ? path.replace(/\\/g, '/').trim().split('/').filter(Boolean) : []
+    if (segs.length >= 2 && segs[0]!.normalize('NFC').toLowerCase() === 'projects') fail('conflict', 409, serverMsg('projectMembersOnly', locale as Locale), { [field]: 'project_members_only' }, { reason: 'project_members_only' })
+  }
+  /** rule rows of team project folders, as the members screen writes them (explainRules): Admin › Folder permissions
+   * lists them like any rule folder (read only there: 409 project_members_only); nothing inside a project */
+  projectRowIds = new Map<string, string>()
+  projectRuleRows(): Folder[] {
+    const own = new Set(this.folders.map((f) => f.path))
+    return [...this.projectMembers].filter(([path]) => !own.has(path)).map(([path, pm]) => {
+      const id = this.projectRowIds.get(path) ?? uuidv7()
+      this.projectRowIds.set(path, id)
+      const rule = (subjectType: Folder['rules'][number]['subjectType'], subjectId: string | null, access: Folder['rules'][number]['access'], n: number) =>
+        ({ id: `${id.slice(0, -4)}${String(n).padStart(4, '0')}`, folderId: id, subjectType, subjectId, access, updatedBy: null, updatedAt: now() })
+      const list = [...(pm.creator ? [['user', pm.creator, 'write'] as const] : []), ...(pm.left ?? []).map((id) => ['user', id, 'none'] as const), ...pm.participants.map((x) => [x.subjectType, x.subjectId, 'write'] as const), ['everyone', null, 'none'] as const, ...(pm.others ?? []).filter((r) => r.path === path).map((r) => [r.subjectType, r.subjectId, r.access] as const)]
+      return { id, path, exists: true, createdAt: now(), rules: list.map(([t, sid, a], i) => rule(t, sid, a, i)) }
+    })
+  }
+  /** a setting of projectMembers' `others` that names this person (a person, one of their groups, everyone, their role) */
+  ruleNames(r: { subjectType: string; subjectId: string | null }, u: User): boolean {
+    return r.subjectType === 'everyone' || (r.subjectType === 'user' && r.subjectId === u.id) || (r.subjectType === 'group' && !!r.subjectId && u.groupIds.includes(r.subjectId)) || (r.subjectType === 'role' && r.subjectId === u.role)
+  }
+  /** like server/src/chat/projects.ts canSeeProject: its folder read, and not in the trash (nobody reads it there) */
+  projectSees(p: Project, u: User): boolean {
+    return !p.inTrash && this.access(p.folderPath, u) !== 'none'
+  }
+  /** like mayManageProject: the owner and admins for every team project (also without reading it, also in the trash);
+   * its creator while they may edit it */
+  projectManages(p: Project, u: User): boolean {
+    if (!p.folderPath.startsWith('users/') && (u.role === 'owner' || u.role === 'admin')) return true
+    return !p.inTrash && p.createdBy?.id === u.id && this.access(p.folderPath, u) === 'write'
+  }
+  /** like server/src/chat/shared.ts memberWhileTrashed: a team project in the trash (its folder not purged) this person is
+   * a member of by its folder's own rules */
+  projectWasMember(p: Project, u: User): boolean {
+    return !!p.inTrash && !p.folderPath.startsWith('users/') && !!this.trashedProjects.get(p.id) && this.access(p.folderPath, u) !== 'none'
+  }
+  /** like routes/chats.ts mayRestoreProject: the owner and admins, or its creator while a member */
+  projectMayRestore(p: Project, u: User): boolean {
+    return !!p.inTrash && !p.folderPath.startsWith('users/') && !!this.trashedProjects.get(p.id) && (u.role !== 'member' || (p.createdBy?.id === u.id && this.projectWasMember(p, u)))
+  }
+  /** the project as the API shows it to `u`: one in the trash as routes/chats.ts projectOut gives it (a member who does
+   * not manage it: its name and state only) */
+  projectOut(p: Project, u: User): Project {
+    if (!p.inTrash) return p
+    const meta = this.trashMeta.get(p.id)
+    const extra = { ...(meta && this.trashedProjects.get(p.id) ? { trashed: { by: meta.by, at: meta.at } } : {}), ...(this.projectWasMember(p, u) ? { wasMember: true as const } : {}), ...(this.projectMayRestore(p, u) ? { canRestore: true as const } : {}) }
+    if (!this.projectManages(p, u)) return { id: p.id, name: p.name, folderPath: p.folderPath, instructions: '', createdBy: p.createdBy, createdAt: p.createdAt, canEdit: false, inTrash: true, member: false, canManage: false, canDelete: false, ...extra }
+    return { ...this.sharedProjectOut(p, u), sharedChats: this.chats.filter((c) => c.projectId === p.id && this.sharedChats.has(c.id)).length, ...extra }
+  }
+
   entry(path: string, n: FileNode, user: User): FileEntry {
     return { name: path.slice(path.lastIndexOf('/') + 1), path, type: n.type, size: n.type === 'file' ? n.data!.byteLength : null, mtime: n.mtime, mime: n.type === 'file' ? mimeOf(path) : null, access: this.access(path, user),
       ...(n.type === 'file' && this.downloadOnly.has(path) ? { downloadOnly: true as const } : {}) }
+  }
+  /** POST /__test/project {beforeUpdate: true}: a team project from before the update to members-only projects; and who
+   * dismissed the card about them (server/src/chat/old-projects.ts) */
+  beforeUpdate = new Set<string>()
+  updateNoticeDismissed = new Set<string>()
+  /** like server/src/chat/old-projects.ts updateNoticeProjects: the owner's or an admin's projects from before the update
+   * they manage and do not read now, until they dismiss the card */
+  updateNoticeOf(u: User): Project[] {
+    if (u.role === 'member' || this.updateNoticeDismissed.has(u.id)) return []
+    return this.projects.filter((p) => this.beforeUpdate.has(p.id) && !p.inTrash && this.projectManages(p, u) && !this.projectSees(p, u)).sort((a, b) => a.name.localeCompare(b.name))
   }
   /** POST /__test/download-only {path}: a file Safe operations 1A generated (quarantined: FileEntry.downloadOnly) */
   downloadOnly = new Set<string>()
@@ -689,16 +1247,55 @@ export class MockServer {
   // simplified policy), and the server's own rows, order, pages and counts (server/src/admin/access-rows.ts): nothing
   // under users/ but the person's own folder, no .system/ or temp names. Group folders are groups/<group name> when
   // that folder is here; connected folders are the folders under connected/ (POST /__test/file makes either).
-  explainRules() { return new RuleSet(this.folders.flatMap((f) => f.rules.map((r) => ({ path: f.path, subject_type: r.subjectType, subject_id: r.subjectId, access: r.access })))) }
+  /** like the server (routes/admin.ts): rules give view or edit; "no access" and role rules are refused */
+  onlyGrants(rules: readonly { subjectType: string; access: string }[], locale: Locale) {
+    for (const [i, r] of rules.entries()) {
+      if (r.subjectType === 'role') fail('validation', 400, serverMsg('noRoleRules', locale), { [`body.rules.${i}.subjectType`]: 'no_role_rules' })
+      if (r.access === 'none') fail('validation', 400, serverMsg('noDenyRules', locale), { [`body.rules.${i}.access`]: 'no_deny_rules' })
+    }
+  }
+  explainRules() {
+    // a team project's folder carries the rules its members screen writes (chat/project-access.ts): the creator and each
+    // participant write, everyone else none, and its other settings (projectMembers; the file screens read it there)
+    const own = new Set(this.folders.map((f) => f.path))
+    // (docs/DECISIONS.md "Folder access adds up like Google Drive (P2)": a project's folder is limited; a person's own
+    // "no access" there is the project exception. A test folder from before it with "everyone: none" is read as limited)
+    const projects = [...this.projectMembers].filter(([path]) => !own.has(path))
+    const projectRules = projects.flatMap(([path, pm]) => [
+      ...(pm.creator ? [{ path, subject_type: 'user' as const, subject_id: pm.creator, access: 'write' as const }] : []),
+      ...(pm.left ?? []).map((id) => ({ path, subject_type: 'user' as const, subject_id: id, access: 'none' as const })),
+      ...pm.participants.map((x) => ({ path, subject_type: x.subjectType, subject_id: x.subjectId, access: 'write' as const })),
+      ...(pm.others ?? []).filter((r) => r.access !== 'none' || (r.subjectType === 'user' && r.path === path)).map((r) => ({ path: r.path, subject_type: r.subjectType, subject_id: r.subjectId, access: r.access })),
+    ])
+    const limited = [...this.folders.filter((f) => f.limited || f.rules.some((r) => r.subjectType === 'everyone' && r.access === 'none')).map((f) => f.path), ...projects.map(([path]) => path)]
+    return RuleSet.fromWorld({ rows: [...this.folders.flatMap((f) => f.rules.filter((r) => r.access !== 'none').map((r) => ({ path: f.path, subject_type: r.subjectType, subject_id: r.subjectId, access: r.access }))), ...projectRules], limited })
+  }
   explainPrincipal(u: User) { return { id: u.id, name: u.name, role: u.role, groups: u.groupIds } }
+  memberWelcomeFor(userId: string): MemberWelcome | null {
+    const w = this.memberWelcome
+    if (!w) return null
+    const from = `users/${userId}/${FROM_COMPUTER_DIR}/`
+    const files = [...this.files].some(([p, n]) => n.type === 'file' && p.startsWith(from))
+    // "all set" once the counted rows are done (the owner's card: tools and asked, and the team setup over: setupOpen
+    // as seeded; a member's: tools, hi and asked), as the server's countedDone
+    const steps = { ...w.steps, files }
+    const allSet = w.allSet || (steps.tools !== undefined && (w.kind === 'owner' ? !w.setupOpen && !!steps.tools && steps.asked : !!steps.tools && steps.hi && steps.asked))
+    return { ...w, steps, allSet }
+  }
+  memberWelcomeAnswer(userId: string, role: string) {
+    const welcome = this.memberWelcomeFor(userId)
+    return { welcome, ...(!welcome && this.memberWelcomeHidden ? { hidden: true } : {}), ...(role === 'admin' && this.organizeFilesRow && !this.filesOrganized ? { organizeFiles: true } : {}) }
+  }
   isFolder(p: string) { return p === '' || this.files.get(p)?.type === 'folder' || this.folders.some((f) => f.path === p) }
   explainFolder(q: { path?: string; cursor?: string; limit?: string }): FolderAccessResponse {
     const input = folderInput(q.path)
     if ('refuse' in input) fail('validation', 400, input.refuse === 'personal' ? '개인 폴더(users/)는 본인만 봐요. 사람 기준으로 확인해 주세요.' : '팀 폴더 경로가 아니에요.', { 'query.path': input.detail })
     const segs = (input as { segs: string[] }).segs
     const p = segs.join('/')
+    // inside a team project: one answer, before anything is read (access-explain.ts)
+    if (!shownSegs(p)) fail('validation', 400, '팀 폴더 경로가 아니에요.', { 'query.path': 'not a team folder' })
     const rules = this.explainRules()
-    const ruleFolder = ruleFolderOf(new Set(rules.ruleFolders()), segs)
+    const ruleFolder = ruleFolderOf(new Set(rules.boundaryFolders()), segs)
     const at = ruleFolder === null ? segs : segsOf(ruleFolder)
     const all = this.users.filter((u) => u.status === 'active').sort(byPerson).map((u) => ({ u, ...rules.explain(this.explainPrincipal(u), at) }))
     const pg = pageByPerson(all, (r) => r.u, { cursor: q.cursor, limit: q.limit ? Number(q.limit) : undefined }) ?? fail('validation', 400, '입력값을 확인해 주세요.', { 'query.cursor': 'not a cursor of this answer' })
@@ -728,7 +1325,7 @@ export class MockServer {
       cands.set(path, c)
       return c
     }
-    for (const f of rules.ruleFolders()) add(f, 'rules')
+    for (const f of rules.boundaryFolders()) add(f, 'rules')
     for (const [path, n] of this.files) if (n.type === 'folder' && !path.includes('/')) add(path, 'top')
     for (const g of this.groups) { const c = this.isFolder(`groups/${g.name}`) ? add(`groups/${g.name}`, 'group') : null; if (c) c.group = { id: g.id, name: g.name } }
     for (const pr of this.projects) { const c = add(pr.folderPath, 'project'); if (c) c.projects = [...(c.projects ?? []), { id: pr.id, name: pr.name }] }
@@ -754,6 +1351,7 @@ export class MockServer {
     if ('refuse' in input) fail('validation', 400, input.refuse === 'personal' ? '개인 폴더(users/)는 본인만 봐요. 사람 기준으로 확인해 주세요.' : '팀 폴더 경로가 아니에요.', { 'query.path': input.detail })
     const segs = (input as { segs: string[] }).segs
     const p = segs.join('/')
+    if (!shownSegs(p)) fail('validation', 400, '팀 폴더 경로가 아니에요.', { 'query.path': 'not a team folder' })
     const sub = (s: readonly string[]) => {
       const base = s.join('/')
       const out: string[] = []
@@ -781,10 +1379,10 @@ export class MockServer {
     return q.rules === '1' || q.rules === 'true' ? ruledAnswer(src, segs, exists, page) : treeAnswer(src, segs, exists, { ...page, open: q.open === '1' || q.open === 'true' })
   }
 
-  /** the edit panel's preview (like explainEdit in server/src/admin/access-explain.ts): the server's own computation
+  /** the Share dialog's preview (like explainEdit in server/src/admin/access-explain.ts): the server's own computation
    * (server/src/admin/access-edit.ts) over the rules and people here. A folder with a rule row as stored, any other as
    * the tree takes it; nothing in users/. Connected folders are those under connected/ here. */
-  explainEdit(body: { path: string; rules: { subjectType: string; subjectId: string | null; access: Access }[] }, locale: Locale): FolderEditPreview {
+  explainEdit(body: { path: string; rules: { subjectType: string; subjectId: string | null; access: Access }[]; limited?: boolean }, locale: Locale): FolderEditPreview {
     let p = body.path
     if (!this.folders.some((f) => f.path === p && !isParkedRow(f.path))) {
       const input = folderInput(p)
@@ -799,8 +1397,8 @@ export class MockServer {
     const active = this.users.filter((u) => u.status === 'active')
     const segs = segsOf(p)
     const out = editPreview(
-      { rules: this.explainRules(), people: active.map((u) => this.explainPrincipal(u)), groupName: (id) => this.groups.find((g) => g.id === id)?.name ?? null, personName: (id) => this.users.find((u) => u.id === id)?.name ?? null },
-      p, body.rules, { team: isTeamDefaultFolder(p, false) ? (p === 'shared' ? 'shared' : 'skills') : null },
+      { rules: this.explainRules(), people: active.map((u) => this.explainPrincipal(u)), uncounted: this.users.filter((u) => u.status !== 'active').map((u) => this.explainPrincipal(u)), groupName: (id) => this.groups.find((g) => g.id === id)?.name ?? null, personName: (id) => this.users.find((u) => u.id === id)?.name ?? null },
+      p, body.rules, { team: isTeamDefaultFolder(p, false) ? (p === 'shared' ? 'shared' : 'skills') : null, limited: body.limited },
     )
     return { path: p, exists: p === '' || this.files.get(p)?.type === 'folder', connected: segs.length >= 2 && segs[0] === 'connected' && this.files.get(`connected/${segs[1]}`)?.type === 'folder', ...out }
   }
@@ -827,9 +1425,6 @@ export class MockServer {
       .flatMap((g) => { const f = this.folders.find((x) => x.groupId === g.id); return f ? [{ id: g.id, name: g.name, root: `${f.path}/skills` }] : [] })
       .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
   }
-  teamLinkSkillName(path: string): string | null {
-    return this.teamLinkSkill(path)?.name ?? null
-  }
   /** the team skill a link names, as the owner reads it (name and title) */
   teamLinkSkill(path: string, viewer = this.users.find((u) => u.role === 'owner')!): { name: string; title: string } | null {
     const s = this.skillsFor(viewer).find((x) => x.path === path && !x.personal)
@@ -842,7 +1437,7 @@ export class MockServer {
     const named = l.skillPath ? this.teamLinkSkill(l.skillPath, viewer) : null
     const skill = l.skillPath ? { path: l.skillPath, name: named?.name ?? null, title: named?.title ?? null } : null
     return {
-      link: { id: l.id, url: `${new URL(req.url).origin}/join#t=${l.token}`, groupIds: l.groupIds, skill, maxUses: l.maxUses, uses: l.uses, createdBy: l.createdBy, createdAt: l.createdAt, expiresAt: l.expiresAt, state: l.uses >= l.maxUses ? 'used_up' as const : 'active' as const },
+      link: { id: l.id, url: `${new URL(req.url).origin}/join#t=${l.token}`, groupIds: l.groupIds, skill, maxUses: l.maxUses, uses: l.uses, createdBy: l.createdBy, createdAt: l.createdAt, expiresAt: l.expiresAt, state: l.uses >= l.maxUses ? 'used_up' as const : 'active' as const, groupsChosen: !!l.groupsChosen },
       seats: { used, limit: null },
     }
   }
@@ -867,6 +1462,16 @@ export class MockServer {
       files: [{ path: notes.slice(0, notes.lastIndexOf('/')), latest: true }],
     }
     return { title: '견적서 쓰기', description: '팀 양식으로 새 견적서를 만들어요', recurring: false, inputs: [], files: asked.slice(0, 1).map((p) => ({ path: p, latest: false })) }
+  }
+  /** a form's card (server/src/onboarding/form-skill.ts, short): "<kind> 만들기", two questions, the form's folder and "the
+   * newest file whose name has the words" */
+  formSkillCard(form: string): { title: string; description: string; inputs: SkillInput[]; files: { path: string; latest: boolean; like?: string }[]; recurring: boolean } {
+    const like = formStem(form.slice(form.lastIndexOf('/') + 1))
+    return {
+      title: `${formKind(like)} 만들기`, description: `팀 ${like}을 채워 새 문서를 만들어요`, recurring: false,
+      inputs: [{ name: 'customer', label: '고객사', required: true }, { name: 'items', label: '품목' }],
+      files: [{ path: form.slice(0, form.lastIndexOf('/')), latest: true, like }],
+    }
   }
   /** A live team project on exactly projects/<name> has skills of its own (server/src/skills/guard.ts
    * projectLevelPossible): its projects/<name>/skills/, for people who can read the folder. */
@@ -983,7 +1588,67 @@ export class MockServer {
     return this.managed(u).some((m) => folder === m || folder.startsWith(m + '/'))
   }
   suggestionFor(s: SkillSuggestion, u: User): SkillSuggestion {
-    return { ...s, canReview: this.manages(u, s.targetFolder) }
+    const edit = (s as SkillSuggestion & { proposed?: Map<string, string> }).proposed
+    if (!edit || !s.edit) return { ...s, canReview: this.manages(u, s.targetFolder) }
+    // an edit: each proposed file against the skill's text now (server skills/suggestions.ts editView, short)
+    const now = this.skillFilesNow(s.edit.skill.path)
+    const cur = this.skillVersionsOf(s.edit.skill.path).at(-1)?.number ?? null
+    const files = s.status !== 'pending' ? [] : [...edit].flatMap(([p, text]) => {
+      const before = now.get(p)
+      if (before === text) return []
+      const a = (before ?? '').split('\n'), b = text.split('\n')
+      const diff = ['@@ -1 +1 @@', ...a.filter((l) => !b.includes(l)).map((l) => '-' + l), ...b.filter((l) => !a.includes(l)).map((l) => '+' + l)].join('\n')
+      return [{ path: p, change: before === undefined ? 'added' as const : 'changed' as const, diff, added: b.filter((l) => !a.includes(l)).length, removed: a.filter((l) => !b.includes(l)).length, truncated: false }]
+    })
+    const { proposed: _p, ...rest } = s as SkillSuggestion & { proposed?: Map<string, string> }
+    return { ...rest, canReview: this.manages(u, s.targetFolder), edit: { ...s.edit, currentVersion: cur, stale: cur !== null && s.edit.baseVersion !== null && cur !== s.edit.baseVersion, files } }
+  }
+  /** a skill's files now: its SKILL.md folder, or its one .md file (by name inside the skill) */
+  skillFilesNow(path: string): Map<string, string> {
+    const out = new Map<string, string>()
+    if (path.endsWith('/SKILL.md')) {
+      const dir = path.slice(0, -'/SKILL.md'.length)
+      for (const [p, n] of this.files) if (n.type === 'file' && p.startsWith(dir + '/') && n.data) out.set(p.slice(dir.length + 1), dec.decode(n.data))
+    } else {
+      const n = this.files.get(path)
+      if (n?.type === 'file' && n.data) out.set(path.slice(path.lastIndexOf('/') + 1), dec.decode(n.data))
+    }
+    return out
+  }
+  skillVersionsOf(path: string) {
+    let v = this.skillVersionStore.get(path)
+    if (!v) { v = []; this.skillVersionStore.set(path, v) }
+    const files = this.skillFilesNow(path)
+    if (!v.length && files.size) v.push({ id: uuidv7(), number: 1, at: now(), actor: null, note: '', noteSource: 'earlier', suggestion: null, restoredFrom: null, files })
+    return v
+  }
+  /** the skill's files now as its next version */
+  addSkillVersion(path: string, u: User, o: { note?: string; noteSource?: 'person' | 'files' | 'suggestion' | 'restore'; suggestion?: { id: string; suggester: { id: string; name: string } }; restoredFrom?: number }) {
+    const v = this.skillVersionsOf(path)
+    const files = this.skillFilesNow(path)
+    const prev = v.at(-1)?.files ?? new Map()
+    const changed = [...new Set([...files.keys(), ...prev.keys()])].filter((p) => files.get(p) !== prev.get(p)).sort()
+    const row = { id: uuidv7(), number: (v.at(-1)?.number ?? 0) + 1, at: now(), actor: { id: u.id, name: u.name } as { id: string; name: string } | null, note: o.note || (o.noteSource === 'restore' ? '' : changed.join(', ')), noteSource: (o.noteSource ?? (o.note ? 'person' : 'files')) as 'ai' | 'person' | 'files' | 'suggestion' | 'restore' | 'earlier', suggestion: o.suggestion ?? null, restoredFrom: o.restoredFrom ?? null, files }
+    v.push(row)
+    return row
+  }
+  skillVersionOut(path: string, r: NonNullable<ReturnType<MockServer['skillVersionStore']['get']>>[number]) {
+    const v = this.skillVersionsOf(path)
+    return { id: r.id, number: r.number, at: r.at, actor: r.actor, byAi: false, note: r.note, noteSource: r.noteSource, noteBy: r.noteSource === 'person' ? r.actor : null, suggestion: r.suggestion, restoredFrom: r.restoredFrom, files: [...r.files].map(([p, t]) => ({ path: p, bytes: enc.encode(t).length })), current: r.number === v.at(-1)?.number }
+  }
+  /** like the server: who writes the skill's folder (a team skill: the skill managers; a project's: its writers) */
+  skillCanChange(u: User, path: string) {
+    // approvers only (server skills/versions.ts mayChangeSkill): a group member who writes the folder proposes
+    if (u.role === 'owner' || u.role === 'admin') return true
+    const home = (path.endsWith('/SKILL.md') ? path.slice(0, -'/SKILL.md'.length) : path).replace(/\/[^/]+$/, '')
+    if (path.startsWith('skills/')) return this.skillGrants().some((g) => ((g.subjectType === 'user' && g.subjectId === u.id) || (g.subjectType === 'group' && u.groupIds.includes(g.subjectId))) && (home === g.path || home.startsWith(g.path + '/')))
+    if (path.startsWith('groups/')) return this.skillGrants().some((g) => g.path === 'skills' && ((g.subjectType === 'user' && g.subjectId === u.id) || (g.subjectType === 'group' && u.groupIds.includes(g.subjectId))))
+    return this.access(path, u) === 'write'
+  }
+  /** write the edit's files over the skill (inside its folder, or its one file) */
+  writeSkillFiles(path: string, files: Map<string, string> | [string, string][]) {
+    const dir = path.endsWith('/SKILL.md') ? path.slice(0, -'/SKILL.md'.length) : null
+    for (const [p, t] of files) this.putFile(dir ? `${dir}/${p}` : path, t)
   }
   /** like the server (skills/managers.ts listSkillManagers): the write rules for people and groups on skills/ and its
    * folders, however they were made (the Team skills dialog or Admin › 폴더 권한), by path, kind and id */
@@ -1004,20 +1669,20 @@ export class MockServer {
   /** someone's status as the team sees it now (started, not ended), or undefined */
   liveStatus(id: string) {
     const r = this.statuses.get(id)
-    const now = new Date().toISOString()
+    const now = this.statusNow().toISOString()
     if (!r || (r.starts_at && r.starts_at > now) || (r.clears_at && r.clears_at <= now)) return undefined
     return statusOut(r)
   }
   /** mine for /api/me: also one that starts later */
   myStatus(id: string): MyStatus | undefined {
     const r = this.statuses.get(id)
-    const now = new Date().toISOString()
+    const now = this.statusNow().toISOString()
     if (!r || (r.clears_at && r.clears_at <= now)) return undefined
     return { ...statusOut(r), clear: r.clear, ...(r.starts_at && r.starts_at > now ? { fromDay: zonedDay(new Date(r.starts_at), this.settings.timeZone ?? 'Asia/Seoul') } : {}) }
   }
   /** set a status by the server's rules (a refusal comes back as the server's 400) */
   setStatus(id: string, body: SetStatusBody, locale: Locale) {
-    const now = new Date()
+    const now = this.statusNow()
     const cur = this.myStatus(id) ? this.statuses.get(id)! : null
     try {
       const p = planStatus(body, now, this.settings.timeZone ?? 'Asia/Seoul', cur ? { user_id: id, ...cur } : null, locale)
@@ -1035,7 +1700,19 @@ export class MockServer {
     const text = JSON.stringify(full)
     this.buffer.push({ seq: full.seq, text })
     if (this.buffer.length > 5000) this.buffer.shift()
-    for (const ws of this.sockets) ws.send(text)
+    for (const ws of this.sockets) {
+      const own = this.withLevel(full, ws.data.user)
+      ws.send(own === full ? text : JSON.stringify(own))
+    }
+  }
+  /** A shared chat in an event, as this person sees it: with their notice level and where it comes from (the server's
+   * per-viewer chat, server/src/chat/shared.ts) */
+  withLevel<E extends { type: string; data?: unknown }>(ev: E, userId: string): E {
+    const d = ev.data as { chat?: Chat } | undefined
+    if (ev.type !== 'chat.updated' || !d?.chat?.shared) return ev
+    const own = this.notifyLevels.get(`${userId}:${d.chat.id}`)
+    const level = own ?? (d.chat.projectId ? 'mentions' : 'all')
+    return { ...ev, data: { ...d, chat: { ...d.chat, notifyLevel: level, notifyLevelSource: own ? 'own' : 'kind_default', muted: level === 'off' ? true : undefined } } }
   }
 
   // ---------------- 팀장 넘기기 ----------------
@@ -1062,8 +1739,80 @@ export class MockServer {
     this.inbox.unshift({ id: uuidv7(), userId, createdAt: now(), readAt: null, ...n } as MockServer['inbox'][number])
     this.publish({ type: 'notice', data: { level: 'info', code: 'notifications.changed', message: '' } })
   }
-  inboxItem(n: MockServer['inbox'][number]): InboxNotification {
+  /** like server/src/integrations/service-requests.ts serviceState */
+  serviceState(service: RequestableService, userId?: string): 'not_set_up' | 'available' | 'other' {
+    // a listed service (QA TC-133): added for this member once a team connection to its address is one they may use
+    if (!isGoogleRequestable(service)) {
+      const u = this.users.find((x) => x.id === userId)
+      return u && this.integrations.some((x) => x.scope === 'team' && x.status === 'connected' && catalogAtUrl(x.url)?.id === service && this.integrationAllows(x, u)) ? 'available' : 'not_set_up'
+    }
+    if (service === 'google-drive') return this.driveClient === 'none' ? 'not_set_up' : this.driveMembers ? 'available' : 'other'
+    const r = this.googleApps.reasonOf(this.googleApps.app(service)!)
+    return r === 'not_set_up' ? 'not_set_up' : r === null ? 'available' : 'other'
+  }
+  /** like settleServiceRequests: an app members can connect now closes its asks (each member hears it is ready), a member
+   * who left or became an admin closes theirs; with none left the admins' notice counts as read */
+  settleServiceRequests() {
+    const at = now(), touched = new Set<RequestableService>()
+    for (const r of this.serviceRequests.filter((x) => !x.closedAt)) {
+      const u = this.users.find((x) => x.id === r.userId)
+      const reason = !u || u.status !== 'active' || u.role !== 'member' ? 'left' as const : this.serviceState(r.service, r.userId) === 'available' ? 'added' as const : null
+      if (!reason) continue
+      r.closedAt = at; r.reason = reason; touched.add(r.service)
+      if (reason === 'added') this.note(r.userId, { kind: 'service_ready', service: r.service, requestId: r.id })
+    }
+    for (const s of touched) if (!this.serviceRequests.some((x) => x.service === s && !x.closedAt)) {
+      for (const n of this.inbox) if (n.kind === 'service_request' && n.service === s) n.readAt ??= at
+    }
+  }
+  serviceNoticeItem(n: Extract<MockServer['inbox'][number], { kind: 'service_request' | 'service_ready' }>): InboxNotification {
+    const code = n.kind === 'service_request' ? 'service.request' as const : 'service.ready' as const
+    const base = { id: n.id, eventType: code, sourceId: n.kind === 'service_request' ? n.service : n.requestId, code, createdAt: n.createdAt, readAt: n.readAt, chatId: null, link: null } as const
     const viewer = this.users.find((x) => x.id === n.userId)
+    if (n.kind === 'service_ready' || !viewer || viewer.role === 'member') return { ...base, serviceRequest: { service: n.service } }
+    const nameOf = (r: { userId: string }) => this.users.find((u) => u.id === r.userId)?.name ?? null
+    const newest = (a: { createdAt: string }, b: { createdAt: string }) => b.createdAt.localeCompare(a.createdAt)
+    const open = this.serviceRequests.filter((r) => r.service === n.service && !r.closedAt).sort(newest)
+    if (open.length) return { ...base, serviceRequest: { service: n.service, name: nameOf(open[0]!), others: open.length - 1, open: true } }
+    const last = this.serviceRequests.filter((r) => r.service === n.service && r.closedAt).map((r) => r.closedAt!).sort().at(-1)
+    const round = this.serviceRequests.filter((r) => r.service === n.service && r.closedAt === last).sort(newest)
+    return { ...base, serviceRequest: { service: n.service, name: round[0] ? nameOf(round[0]) : null, others: Math.max(0, round.length - 1), open: false, ...(round.some((r) => r.reason === 'added') ? { added: true as const } : {}) } }
+  }
+  inboxItem(n: MockServer['inbox'][number]): InboxNotification {
+    if (n.kind === 'service_request' || n.kind === 'service_ready') return this.serviceNoticeItem(n)
+    const viewer = this.users.find((x) => x.id === n.userId)
+    if (n.kind === 'storage_filling') {
+      // like the server: the numbers and the storage card only while the reader is the owner or an admin
+      const staff = !!viewer && (viewer.role === 'owner' || viewer.role === 'admin')
+      return { id: n.id, eventType: 'storage.filling', sourceId: `80:${n.createdAt}`, code: 'storage.filling', createdAt: n.createdAt, readAt: n.readAt, chatId: null, link: staff ? 'admin_storage' : null, outcome: null, ...(staff ? { storage: { percent: n.percent, roomsBytes: n.roomsBytes } } : {}) }
+    }
+    if (n.kind === 'chat_shared') {
+      // who shared it while the account is there; the chat while the reader still sees it (link 'chat' then), else gone
+      const who = this.users.find((x) => x.id === n.byId)
+      const chat = this.chats.find((x) => x.id === n.chatId && !x.deletedAt)
+      const sees = !!chat && !!viewer && this.peopleAudience(chat.id).includes(viewer.id)
+      return { id: n.id, eventType: 'chat.shared', sourceId: n.id, code: 'chat.shared', createdAt: n.createdAt, readAt: n.readAt, chatId: sees ? chat!.id : null, link: sees ? 'chat' : null, chatShared: { name: who?.name ?? null, title: sees ? chat!.title || null : null, ...(sees ? {} : { gone: true as const }) } }
+    }
+    if (n.kind === 'chat_mention') {
+      // like the server: who, the chat's title and the first line while the reader still sees the chat; else nothing
+      const chat = this.chats.find((x) => x.id === n.chatId && !x.deletedAt)
+      const sees = !!chat && !!viewer && (this.peopleAudience(chat.id).includes(viewer.id) || this.sharerOf(chat.id) === viewer.id)
+      const base = { id: n.id, eventType: 'chat.message' as const, sourceId: n.peopleId, code: 'chat.message' as const, createdAt: n.createdAt, readAt: n.readAt, outcome: null }
+      if (!sees) return { ...base, chatId: null, link: null }
+      const who = this.users.find((x) => x.id === n.byId)
+      const p = this.peopleMsgs.find((x) => x.id === n.peopleId)
+      return { ...base, chatId: chat!.id, link: 'chat', chatMessage: { messageId: n.peopleId, people: true, mention: true, name: who?.name ?? null, ...(who ? { byId: who.id } : {}), title: chat!.title || null, preview: p && !p.deleted ? p.content.slice(0, 200) : null } }
+    }
+    if (n.kind === 'project_joined') {
+      // who, while the account is there; the project while the reader still sees it (link 'project' then)
+      const who = this.users.find((x) => x.id === n.joinerId)
+      const pr = this.projects.find((x) => x.id === n.projectId)
+      const sees = !!pr && !!viewer && this.projectSees(pr, viewer)
+      return { id: n.id, eventType: 'project.joined', sourceId: n.id, code: 'project.joined', createdAt: n.createdAt, readAt: n.readAt, chatId: null, link: sees ? 'project' : null, projectJoined: { name: who?.name ?? null, project: sees ? { id: pr!.id, name: pr!.name } : null } }
+    }
+    // (a file notice is the file shares layer's: installFileShares)
+    if (n.kind === 'file_share') throw new Error('file notices are read by installFileShares')
+    if (n.kind === 'access_request') throw new Error('access request notices are read by installAccessRequests')
     const code = n.kind === 'lead_joined' ? 'owner.lead_joined' : n.kind === 'transferred' ? 'owner.transferred' : 'owner.reauth_locked'
     const base = { id: n.id, eventType: code, sourceId: n.id, code, createdAt: n.createdAt, readAt: n.readAt, chatId: null, link: null } as const
     if (n.kind === 'reauth_locked') return { ...base, handover: { kind: 'reauth_locked' } }
@@ -1092,27 +1841,125 @@ export class MockServer {
     return c.mode === 'everyone' || (c.mode === 'selected' && (c.userIds.includes(u.id) || u.groupIds.some((g) => c.groupIds.includes(g))))
   }
   /** like the server: someone who may not pick naming another engine or model than they get anyway -> 403 */
-  guardEngine(name: string, u: User, body: { engine?: unknown; model?: unknown }, current: { engine: string; model: string | null }) {
-    if (body.engine === undefined && body.model === undefined) return
-    this.engineRequests.push({ name, user: u.id, engine: body.engine, model: body.model })
+  guardEngine(name: string, u: User, body: { engine?: unknown; model?: unknown; effort?: unknown }, current: { engine: string; model: string | null }) {
+    if (body.engine === undefined && body.model === undefined && body.effort === undefined) return
+    this.engineRequests.push({ name, user: u.id, engine: body.engine, model: body.model, ...(body.effort !== undefined ? { effort: body.effort } : {}) })
     if (this.canChoose(u)) return
     if ((body.engine !== undefined && body.engine !== current.engine) || (body.model !== undefined && (body.model ?? null) !== current.model))
       fail('forbidden', 403, 'AI 엔진과 모델은 관리자가 정해요. 엔진을 고르지 말고 보내면 팀 기본 엔진으로 답해요.')
   }
+  makeGuest(u: User, place: { kind: 'room' | 'project'; id: string }, ai: GuestAiChoice, invitedBy: string | null) {
+    this.guests.set(u.id, { place, ai, invitedBy })
+    this.putGuestIn(u, place)
+  }
+  /** A guest's places, the group chat first (Me.guest.places). */
+  guestPlacesOf(g: { place: { kind: 'room' | 'project'; id: string }; also?: { kind: 'room' | 'project'; id: string } }): { kind: 'room' | 'project'; id: string }[] {
+    return [g.place, ...(g.also ? [g.also] : [])].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'room' ? -1 : 1))
+  }
+  /** The guest as a member of a group chat or a person of a project. */
+  putGuestIn(u: User, place: { kind: 'room' | 'project'; id: string }) {
+    if (place.kind === 'project') {
+      const pr = this.projects.find((x) => x.id === place.id)
+      const pm = pr && this.projectMembers.get(pr.folderPath)
+      if (pm && !pm.participants.some((x) => x.subjectType === 'user' && x.subjectId === u.id)) pm.participants.push({ subjectType: 'user', subjectId: u.id })
+    } else {
+      const r = this.rooms.find((x) => x.id === place.id)
+      if (r && !r.peers.some((x) => x.id === u.id)) { r.peers.push({ id: u.id, name: u.name }); r.memberCount++ }
+    }
+  }
+  /** May this person keep AI connections of their own (credentials/policy.ts personalConnectionsAllowed): a guest only
+   * with their own sign-in (AI 'own', whatever the members' switch says), anyone else while the members' switch is on. */
+  personalAllowed(userId: string): boolean {
+    const g = this.guests.get(userId)
+    return g ? g.ai.mode === 'own' : this.credMemberOwn
+  }
+  /** A guest's place by name (null when it is gone). */
+  guestPlaceNamed(place: { kind: 'room' | 'project'; id: string }): { kind: 'room' | 'project'; id: string; name: string } | null {
+    if (place.kind === 'project') {
+      const pr = this.projects.find((x) => x.id === place.id && !x.inTrash)
+      return pr ? { ...place, name: pr.name } : null
+    }
+    const r = this.rooms.find((x) => x.id === place.id)
+    return r ? { ...place, name: r.name ?? r.peers.map((x) => x.name).join(', ') } : null
+  }
+  /** The people a guest shares their places with (them included): their room's people and their project's members. */
+  guestPeers(guestId: string): Set<string> {
+    const g = this.guests.get(guestId)
+    const out = new Set([guestId])
+    if (!g) return out
+    for (const pl of this.guestPlacesOf(g)) for (const id of this.guestPeersIn(g, pl)) out.add(id)
+    return out
+  }
+  /** The people of one place of a guest's (them included). */
+  guestPeersIn(g: { invitedBy: string | null }, place: { kind: 'room' | 'project'; id: string }): Set<string> {
+    const out = new Set<string>()
+    if (place.kind === 'room') {
+      const r = this.rooms.find((x) => x.id === place.id)
+      for (const p of r?.peers ?? []) out.add(p.id)
+      if (g.invitedBy) out.add(g.invitedBy)
+      return out
+    }
+    const pr = this.projects.find((x) => x.id === place.id)
+    for (const u of this.users) if (pr && this.access(pr.folderPath, u) !== 'none') out.add(u.id)
+    return out
+  }
+  /** Me.guest and User.guest: a guest's place by name and AI; for a removed guest why they are not in it (placeOut, as
+   * POST /__test/guest {out} sets it; a deleted place keeps no name), and a Team AI whose account was deleted. */
+  guestDetail(u: User): { guest?: { places: { kind: 'room' | 'project'; id: string; name: string; out?: 'left' | 'trashed' | 'gone' }[]; ai: GuestAiChoice; placeOut?: 'left' | 'trashed' | 'gone'; leftThemselves?: true; teamAiGone?: true; aiUsedUp?: true; aiUse?: { usedTokens: number; usedUsd: number; resetsAt: string } } } {
+    const g = this.guests.get(u.id)
+    if (!g) return {}
+    const out = u.status !== 'active' ? g.out : undefined
+    const places = this.guestPlacesOf(g).flatMap((pl) => {
+      const named = this.guestPlaceNamed(pl) ?? (out ? { ...pl, name: out === 'gone' ? '' : String((this.projects.find((x) => x.id === pl.id) ?? this.rooms.find((x) => x.id === pl.id))?.name ?? '') } : null)
+      return named ? [{ ...named, ...(out ? { out } : {}) }] : []
+    })
+    // like server/src/auth/guests.ts guestDetail: Team AI's use of this month's limit and when it starts over
+    const team = !g.teamAiGone && g.ai.mode === 'team'
+    const d = new Date()
+    const aiUse = team ? { usedTokens: g.usedTokens ?? 0, usedUsd: 0, resetsAt: new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString() } : null
+    return places.length ? { guest: { places, ai: g.teamAiGone ? { mode: 'none' } : g.ai, ...(out ? { placeOut: out } : {}), ...(out === 'left' && g.leftThemselves ? { leftThemselves: true as const } : {}), ...(g.teamAiGone ? { teamAiGone: true as const } : {}), ...(team && g.aiUsedUp ? { aiUsedUp: true as const } : {}), ...(aiUse ? { aiUse } : {}) } } : {}
+  }
+  /** Person.guestPlaces for a viewer: a place the viewer is in by id and name, any other by its kind only. */
+  personGuestPlaces(u: User, viewerId: string): { kind: 'room' | 'project'; id?: string; name?: string }[] {
+    const g = this.guests.get(u.id)
+    if (!g) return []
+    return this.guestPlacesOf(g).flatMap((pl) => {
+      const named = this.guestPlaceNamed(pl)
+      if (!named) return []
+      return [this.guestPeersIn(g, pl).has(viewerId) ? named : { kind: pl.kind }]
+    })
+  }
+  /** Refuse one more guest over the plan's cap (409 plan_limit reason guest_limit, like assertGuestFree). */
+  assertGuestFree() {
+    const used = this.users.filter((u) => u.role === 'guest' && u.status === 'active').length
+    if (this.guestCap !== null && used >= this.guestCap) throw new Fail('plan_limit', 409, `The plan's guest limit (${this.guestCap}) is reached.`, undefined, { reason: 'guest_limit', limit: this.guestCap, changePlan: true, manageUrl: 'https://plans.example.com/acme' })
+  }
+  /** guest links nobody used, turned off or let run out: each holds a guest place (server/src/auth/guest-invites.ts
+   * openGuestLinks; guest walkthrough M4) */
+  openGuestLinks(): number {
+    return this.invites.filter((i) => i.role === 'guest' && !i.usedAt && !(i as { deadReason?: string }).deadReason && Date.parse(i.expiresAt) > Date.now()).length
+  }
+  /** a new guest link needs a place no open link holds (assertGuestLinkFree) */
+  assertGuestLinkFree() {
+    this.assertGuestFree()
+    const used = this.users.filter((u) => u.role === 'guest' && u.status === 'active').length
+    const pending = this.openGuestLinks()
+    if (this.guestCap !== null && used + pending + 1 > this.guestCap) throw new Fail('plan_limit', 409, `Guests are limited to ${this.guestCap}, and counting invite links not used yet, every place is taken.`, undefined, { reason: 'guest_limit', limit: this.guestCap, pending, changePlan: true, manageUrl: 'https://plans.example.com/acme' })
+  }
+
   me(u: User, sid: string): Me {
     const prefs = { ...((u as User & { prefs?: Me['user']['prefs'] }).prefs ?? {}) }
     const choose = this.canChoose(u)
     if (!choose) { delete prefs.engine; delete prefs.model }
     return {
-      user: { id: u.id, username: u.username, name: u.name, email: u.email, role: u.role, locale: u.localeChoice ?? this.settings.defaultLocale, localeChoice: u.localeChoice, mustChangePassword: u.mustChangePassword, prefs, canChooseEngine: choose, ...((st) => (st ? { statusMessage: st } : {}))(this.myStatus(u.id)) },
+      ...this.guestDetail(u),
+      user: { id: u.id, username: u.username, name: u.name, email: u.email, role: u.role, locale: u.localeChoice ?? this.settings.defaultLocale, localeChoice: u.localeChoice, mustChangePassword: u.mustChangePassword, prefs, canChooseEngine: choose, ...((st) => (st ? { statusMessage: st } : {}))(this.myStatus(u.id)), ...(this.webTeam() && this.webAccess.has(u.id) ? { webAllowAll: true as const } : {}), ...(this.autoOn(u) ? { autoMode: true as const } : {}) },
       groups: this.groups.filter((g) => u.groupIds.includes(g.id)).map((g) => ({ id: g.id, name: g.name })),
-      team: { name: this.settings.teamName, defaultLocale: this.settings.defaultLocale, browserAllowAll: this.settings.browserAllowAll, iconVersion: this.teamIcon?.version ?? null, voiceInput: (this.speechNow() === 'local' && this.speechHost.localMissing.length === 0) || (this.speechNow() === 'openrouter' && this.speechKey.set), ...(this.speechNow() === 'openrouter' && this.speechKey.set ? { voiceInputOutside: true as const } : {}), chatTrashRetentionDays: this.settings.chatTrashRetentionDays, projectCreators: this.settings.projectCreators, ...(this.teamAddress ? { address: this.teamAddress } : {}) },
+      team: { name: this.settings.teamName, defaultLocale: this.settings.defaultLocale, browserAllowAll: this.settings.browserAllowAll, ...(this.webTeam() ? { webAllowAll: true as const } : {}), iconVersion: this.teamIcon?.version ?? null, voiceInput: (this.speechNow() === 'local' && this.speechHost.localMissing.length === 0) || (this.speechNow() === 'openrouter' && this.speechKey.set), ...(this.speechNow() === 'openrouter' && this.speechKey.set ? { voiceInputOutside: true as const } : {}), chatTrashRetentionDays: this.settings.chatTrashRetentionDays, trashRetentionDays: this.settings.trashRetentionDays, projectCreators: this.settings.projectCreators, ...(this.autoAvailable(u) ? { autoMode: this.settings.autoMode as 'allowed' | 'default' } : {}), ...(this.teamAddress ? { address: this.teamAddress } : {}) },
       session: { id: '0192f0a0-0000-7000-8000-000000000000', client: 'web', expiresAt: new Date(Date.now() + 30 * 86400_000).toISOString(), tempLogin: u.mustChangePassword && this.tempLogins.has(u.id) },
       server: {
         version: this.serverVersion, dev: !this.cloud, deployment: this.cloud ? 'hosted' : 'self', timeZone: this.settings.timeZone,
         ...(this.allConfidential ? { allChatsConfidential: true as const } : {}),
-        // the e2e specs still cover "@트리나" in rooms (the real server's default is off: AppConfig.roomAiMentions)
-        roomAiMentions: true as const,
         ...(this.devEnv ? { devEnv: true as const } : {}),
         ...(this.htmlPdf ? { htmlPdf: true as const } : {}),
         // the HWP preview, as hwpPreview below answers it: on unless the HWP Preview plugin is installed and turned off
@@ -1126,6 +1973,49 @@ export class MockServer {
     void sid
   }
 
+  /** an artifact from a template the caller made (the team server opens it for whoever can read its file) */
+  mockDoc(c: Ctx): MockArtifactDoc {
+    const d = this.artifactDocs.find((x) => x.id === c.params.id)
+    // its maker, or someone its file is shared with (never a guest): everyone else the 404 of a missing one
+    if (!d || (d.userId !== c.user.id && (c.user.role === 'guest' || !this.grantedFile(d.path, c.user)))) return fail('not_found', 404)
+    return d
+  }
+  editView(e: MockArtifactEdit, viewer: string, position: number | null) {
+    const u = this.users.find((x) => x.id === e.userId)
+    const mine = e.userId === viewer
+    return { id: e.id, status: e.status, mine, askedBy: u ? { id: u.id, name: u.name } : null, request: mine ? e.request : null, position, version: e.version, reply: mine ? e.reply : null, error: e.error, createdAt: e.createdAt }
+  }
+  /** the next waiting edit starts when none runs; after artifactEditMs it saves a version (the first slide's title: the request) */
+  pumpEdits(d: MockArtifactDoc) {
+    const edits = d.edits ?? []
+    if (edits.some((e) => e.status === 'running')) return
+    const next = edits.find((e) => e.status === 'queued')
+    if (!next) return
+    next.status = 'running'
+    setTimeout(() => {
+      if (!this.artifactDocs.includes(d) || next.status !== 'running') return
+      const u = this.users.find((x) => x.id === next.userId)
+      const last = d.versions[d.versions.length - 1]!
+      const title = next.request.replace(/[<>&"]/g, ' ').slice(0, 60)
+      d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: u ? { id: u.id, name: u.name } : null, request: next.request, restoredFrom: null, createdAt: now(), slides: [mockSlidePage(d.title, title, 0), ...last.slides.slice(1)], all: true })
+      next.status = 'done'
+      next.version = d.versions.length
+      // in the language of the request, as the real edit turn answers (artifacts/edit-session.ts)
+      next.reply = /[가-힣]/.test(next.request) ? '표지 제목을 바꿨어요.' : 'Changed the cover title.'
+      this.pumpEdits(d)
+    }, this.artifactEditMs)
+  }
+  stubDownload(id: string, key: string, ext: string, type: string) {
+    const a = this.artifacts.find((x) => x.id === id && x.key === key) ?? fail('not_found', 404)
+    return new Response(`mock ${ext}`, { headers: { 'content-type': type, 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${a.title ?? key}.${ext}`)}` } })
+  }
+
+  deletionOf(u: User) {
+    if (u.role === 'owner') return { state: 'owner' as const, requestedAt: null, dueAt: null, auditDays: 90 }
+    const at = this.deletionRequests.get(u.id)
+    return at ? { state: 'pending' as const, requestedAt: at, dueAt: deletionDue(at), auditDays: 90 } : { state: 'none' as const, requestedAt: null, dueAt: null, auditDays: 90 }
+  }
+
   startSession(u: User) {
     const token = uuidv7()
     this.sessions.set(token, u.id)
@@ -1133,10 +2023,128 @@ export class MockServer {
   }
 
   userOf(req: Request): User | null {
-    const cookie = req.headers.get('cookie') ?? ''
-    const m = cookie.match(new RegExp(`${DEV_SESSION_COOKIE}=([^;]+)`))
-    const id = m ? this.sessions.get(m[1]!) : undefined
+    const token = this.sessionTokenOf(req)
+    const id = token ? this.sessions.get(token) : undefined
     return this.users.find((u) => u.id === id && u.status === 'active') ?? null
+  }
+  sessionTokenOf(req: Request): string | null {
+    return (req.headers.get('cookie') ?? '').match(new RegExp(`${DEV_SESSION_COOKIE}=([^;]+)`))?.[1] ?? null
+  }
+
+  /** Sign in with Google's start (server/src/auth/google-login.ts begin): a flow, the browser's binding cookie and
+   * Google's address, which comes back to this server's Drive callback address */
+  googleStart(req: Request, intent: 'signin' | 'connect' | 'setup' | 'join', who: { userId: string; session: string | null } | null, next: string | null, signUp?: MockSignUp) {
+    const g = this.googleLogin
+    if (g.client !== 'here') fail('unavailable', 503, serverMsg('googleSignInOff', this.localeOf(req)))
+    const token = () => (uuidv7() + uuidv7()).replace(/-/g, '').slice(0, 43)
+    const state = token(), binding = token()
+    // a person's earlier connect still open goes, like the server
+    if (who) for (const [k, f] of g.flows) if (f.userId === who.userId && !f.used) g.flows.delete(k)
+    g.flows.set(state, { intent, userId: who?.userId ?? null, session: who?.session ?? null, next, binding, used: false, signUp })
+    const url = new URL('https://accounts.google.com/o/oauth2/v2/auth')
+    for (const [k, v] of Object.entries({ client_id: 'mock-client.apps.googleusercontent.com', redirect_uri: `${new URL(req.url).origin}/api/integrations/google-drive/callback`, response_type: 'code', scope: 'openid email profile', state, nonce: token(), code_challenge: token(), code_challenge_method: 'S256', prompt: 'select_account' })) url.searchParams.set(k, v)
+    return { cookie: `mycel-dev-gsi=${binding}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600`, body: { url: url.href } }
+  }
+
+  /** Google's return to the Drive callback address (server/src/auth/google-login.ts finishGoogle): sign in or connect,
+   * then to the page that says how it went. Google's account is `googleLogin.account`, matched by its sub only. */
+  googleReturn(req: Request, url: URL): Response {
+    const g = this.googleLogin
+    const f = g.flows.get(url.searchParams.get('state') ?? '')!
+    // a sign-up comes back to its own page, never with a token (server/src/auth/google-login.ts backTo)
+    const back = (result: string) => (f.intent === 'connect' ? `/settings/security?google=${result}` : f.intent === 'setup' ? `/setup?google=${result}` : f.intent === 'join' ? `${f.next}?google=${result}` : `/login?google=${result}${f.next ? `&next=${encodeURIComponent(f.next)}` : ''}`)
+    const headers = new Headers({ 'cache-control': 'no-store' })
+    headers.append('set-cookie', 'mycel-dev-gsi=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0')
+    const go = (to: string) => { headers.set('location', to); return new Response(null, { status: 302, headers }) }
+    const binding = (req.headers.get('cookie') ?? '').match(/mycel-dev-gsi=([^;]+)/)?.[1]
+    if (binding !== f.binding || f.used) return go(back('expired'))
+    f.used = true
+    const error = url.searchParams.get('error')
+    if (error) return go(back(error === 'access_denied' ? 'cancelled' : 'failed'))
+    const a = g.account
+    const holder = [...g.linked].find(([, x]) => x.sub === a.sub)
+    if (f.intent === 'connect' && f.next === '/admin/sign-in') {
+      // "Try it": a page that names the Google account and the domain list's answer, signing nobody in (tryPage)
+      const list = this.settings.googleSignInDomains ?? []
+      const ok = !list.length || (!!a.hd && list.includes(a.hd))
+      headers.set('content-type', 'text/html; charset=utf-8')
+      return new Response(`<!doctype html><main><h1 data-testid="google-try-title">${ok ? 'Google sign-in works' : "This account wouldn't get in"}</h1><p role="status">${ok ? `Works: ${a.email}. Nobody was signed in.` : `Google answered for ${a.email}, but this team only lets in Google Workspace accounts from ${list.join(', ')}. Nobody was signed in.`}</p><a href="/admin/sign-in" data-testid="google-try-back">Back to Sign-in methods</a></main>`, { status: 200, headers })
+    }
+    if (f.intent === 'connect') {
+      const u = this.userOf(req)
+      if (!u || u.id !== f.userId || this.sessionTokenOf(req) !== f.session || u.mustChangePassword) return go(back('expired'))
+      if (holder && holder[0] !== u.id) return go(back('in_use'))
+      g.linked.set(u.id, { sub: a.sub, email: a.email, connectedAt: holder?.[1].connectedAt ?? now(), lastUsedAt: holder?.[1].lastUsedAt ?? null })
+      return go(back('connected'))
+    }
+    // a sign-up (server/src/auth/google-signup.ts): the account, or why not; a Google account already someone's here
+    // signs that person in below, with nothing used up
+    if ((f.intent === 'setup' || f.intent === 'join') && !(f.intent === 'join' && holder)) {
+      const made = this.googleSignUp(f.signUp!, a)
+      if (typeof made === 'string') return go(back(made))
+      g.linked.set(made.id, { sub: a.sub, email: a.email, connectedAt: now(), lastUsedAt: now() })
+      made.lastSeenAt = now()
+      headers.append('set-cookie', this.startSession(made))
+      return go(f.intent === 'setup' ? f.next ?? '/' : '/')
+    }
+    const u = holder ? this.users.find((x) => x.id === holder[0]) : undefined
+    if (!u || u.role === 'guest') return go(back('not_connected'))
+    if (u.status !== 'active') return go(back('account_off'))
+    if (u.mustChangePassword) return go(back('password_first'))
+    holder![1].lastUsedAt = now()
+    u.lastSeenAt = now()
+    headers.append('set-cookie', this.startSession(u))
+    // a sign-up's `next` is the page it started from, never where a sign-in goes
+    return go(f.intent === 'signin' ? f.next ?? '/' : '/')
+  }
+
+  /** Google's return of a sign-up (server/src/auth/google-signup.ts signUpReturn): the account made with no password,
+   * or why not. The owner's username comes from the Google address, their name from Google. */
+  googleSignUp(s: MockSignUp, a: { sub: string; email: string; name?: string }): User | 'gone' | 'username_taken' | 'full' {
+    const taken = (n: string) => this.users.some((u) => u.username.toLowerCase() === n.toLowerCase())
+    // a user id from a username, like server/src/auth/users.ts deriveUserId (a "." is no id character)
+    const idOf = (n: string) => n.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+|[-_]+$/g, '') || 'user'
+    // a free username from the Google address, like server/src/auth/users.ts usernameFromEmail ("+tag" dropped, -2, -3, ...)
+    const fromEmail = (fallback: string) => {
+      let base = a.email.split('@')[0]!.split('+')[0]!.replace(/[^A-Za-z0-9._-]+/g, '').toLowerCase()
+      if (base.length < 2) base = fallback
+      if (!taken(base)) return base
+      for (let i = 2; ; i++) if (!taken(`${base}-${i}`)) return `${base}-${i}`
+    }
+    if (s.kind === 'setup') {
+      if (!this.setupNeeded) return 'gone'
+      this.setupNeeded = false
+      this.settings.teamName = s.teamName
+      this.settings.defaultLocale = s.locale
+      if (s.timeZone) this.settings.timeZone = s.timeZone
+      const base = fromEmail('owner')
+      const u = this.addUser({ id: idOf(base) || 'owner', username: base, name: a.name ?? base, role: 'owner', groupIds: [], email: a.email }, '')
+      this.files.set('users', { type: 'folder', mtime: now() })
+      const at = now()
+      this.welcome ??= this.welcomeSaved({ startedAt: at, updatedAt: at, teamType: null, steps: { profile: null, result: null, skills: null, files: null, tools: null, invite: null }, resultChatId: null, inviteShownAt: null, site: s.site, dismissedAt: null, finishedAt: null }, at)
+      return u
+    }
+    const username = s.username ?? fromEmail('member')
+    const name = s.name ?? a.name ?? username
+    if (taken(username)) return 'username_taken'
+    if (s.kind === 'invite') {
+      const i = this.invites.find((x) => x.token === s.token && !x.usedAt)
+      if (!i || (i as { deadReason?: string }).deadReason) return 'gone'
+      const u = this.addUser({ id: idOf(username), username, name, role: i.role, groupIds: i.groupIds, localeChoice: s.locale, email: a.email }, '')
+      i.usedAt = now()
+      i.usedBy = { id: u.id, name: u.name }
+      return u
+    }
+    const l = this.teamLink?.token === s.token ? this.teamLink : null
+    if (!l || l.uses >= l.maxUses) return 'gone'
+    const u = this.addUser({ id: idOf(username), username, name, role: 'member', groupIds: l.groupIds, localeChoice: s.locale, email: a.email }, '')
+    l.uses++
+    return u
+  }
+
+  /** the language of a request's words: the page's header, else the team default */
+  localeOf(req: Request): Locale {
+    return Locale.safeParse(req.headers.get(LOCALE_HEADER)).data ?? this.settings.defaultLocale
   }
 
   branchInfo(m: Message): Message['branch'] {
@@ -1174,7 +2182,7 @@ export class MockServer {
   }
 
   /** The edit card of a scheduled task (server/src/tools/schedules.ts scheduleCard, mode 'edit'), in Korean. */
-  scheduleEditRequest(x: Schedule, b: { title: string; prompt: string; repeat: Schedule['repeat']; time: string; weekday?: number | null; day?: number | null; date?: string | null; projectId: string | null; saveFolder?: string | null; saveSources?: string[] }) {
+  scheduleEditRequest(x: Schedule, b: { title: string; prompt: string; repeat: Schedule['repeat']; time: string; weekday?: number | null; weekdays?: number[] | null; day?: number | 'last' | null; date?: string | null; everyMinutes?: number | null; cron?: string | null; projectId: string | null; saveFolder?: string | null; saveSources?: string[] }) {
     if (x.templateId) throw new Fail('conflict', 409, '이 예약 작업은 이 방법으로 바꿀 수 없어요. 화면을 새로 고친 뒤 다시 해 주세요.', undefined, { reason: 'schedule_template' })
     const bad: Record<string, string> = {}
     if (!b.title.trim() || b.title.trim().length > 80) bad['body.title'] = '이 칸을 확인해 주세요.'
@@ -1183,7 +2191,11 @@ export class MockServer {
     if (b.repeat === 'once' && (!b.date || b.date < now().slice(0, 10))) fail('validation', 400, '그 시각은 이미 지났어요. 앞으로의 날짜와 시각을 골라 주세요.', { 'body.date': '그 시각은 이미 지났어요. 앞으로의 날짜와 시각을 골라 주세요.' })
     const project = b.projectId ? this.projects.find((p) => p.id === b.projectId) ?? fail('validation', 400, '그 프로젝트를 찾을 수 없거나 열 수 없어요.', { 'body.projectId': 'not found' }) : null
     const days = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일']
-    const when = b.repeat === 'once' ? `${b.date} ${b.time}에 한 번` : b.repeat === 'daily' ? `매일 ${b.time}` : b.repeat === 'weekdays' ? `평일(월–금) ${b.time}` : b.repeat === 'weekly' ? `매주 ${days[b.weekday ?? 0]} ${b.time}` : `매월 ${b.day}일 ${b.time}`
+    // the kinds of server/src/chat/schedule-timing.ts too: several weekdays, the last day, every N minutes, cron
+    const when = b.repeat === 'once' ? `${b.date} ${b.time}에 한 번` : b.repeat === 'daily' ? `매일 ${b.time}` : b.repeat === 'weekdays' ? `평일(월–금) ${b.time}`
+      : b.repeat === 'weekly' ? `매주 ${(b.weekdays?.length ? b.weekdays : [b.weekday ?? 0]).map((d) => days[d]).join(' 및 ')} ${b.time}`
+      : b.repeat === 'interval' ? `${b.date} ${b.time}부터 ${b.everyMinutes}분마다` : b.repeat === 'cron' ? `반복 일정(cron) "${b.cron}"`
+      : b.day === 'last' ? `매월 마지막 날 ${b.time}` : `매월 ${b.day}일 ${b.time}`
     const urls = [...new Set(b.prompt.match(/https?:\/\/[^\s<>"')]+/g) ?? [])]
     const long = urls.filter((u) => new URL(u).search.length - 1 > 200), opens = urls.filter((u) => !long.includes(u))
     const lines = [`예약 작업을 이렇게 바꿀까요? 예약 작업은 아무도 지켜보지 않을 때 아래 지시문을 그대로 실행해요. 지시문과 주소를 확인해 주세요.\n\n제목: ${b.title.trim()}\n일정: ${when}${project ? `\n프로젝트: ${project.name}` : ''}`]
@@ -1198,7 +2210,7 @@ export class MockServer {
     const details = [{ label: '지시문', text: b.prompt.trim() }]
     if (opens.length) details.push({ label: '실행 때 묻지 않고 여는 주소', text: opens.join('\n') })
     if (long.length) details.push({ label: '실행 때 열지 않는 주소(긴 쿼리)', text: long.join('\n'), marks: long.map((u) => new URL(u).search) } as never)
-    const key = JSON.stringify([b.title.trim(), b.prompt.trim(), b.repeat, b.time, b.weekday ?? null, b.day ?? null, b.date ?? null, b.projectId, folder, kept.map((y) => y.key)])
+    const key = JSON.stringify([b.title.trim(), b.prompt.trim(), b.repeat, b.time, b.weekday ?? null, b.weekdays ?? null, b.day ?? null, b.date ?? null, b.everyMinutes ?? null, b.cron ?? null, b.projectId, folder, kept.map((y) => y.key)])
     const sends = !!x.personalSends?.length
     return { kind: 'ask_user' as const, origin: 'server' as const, requestId: `schedule-edit-${x.id}-${Bun.hash(key).toString(36)}`, allowText: false, multiple: false,
       question: lines.join('\n\n'), options: sends ? [{ label: '바꾸기(연결 서비스에 보내기 허용)', value: 'save_write' }, { label: '바꾸기(연결 서비스에는 보내지 않음)', value: 'save' }, { label: '바꾸지 않기', value: 'cancel' }] : [{ label: '바꾸기', value: 'save' }, { label: '바꾸지 않기', value: 'cancel' }], details }
@@ -1219,6 +2231,15 @@ export class MockServer {
       const j = step({ id: 'q1', kind: 'tool', tool: 'box_shell', label: 'box_shell npx remotion render', status: 'ok', endedAt: now(), devEnvRun: { id, kind: 'job', state: 'waiting', position: 1 } })
       assistant.steps = [...assistant.steps.filter((y) => y.id !== j.id), j]
       pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: j } })
+      return
+    }
+    if (/devqueueproject/i.test(prompt)) {
+      // a command that waits for another command of the same project: a plain line, no place in line, no Cancel; it is not in the runs list
+      const q = step({ id: 'q1', kind: 'tool', tool: 'box_shell', label: 'box_shell npm run build', devEnvRun: { id, kind: 'command', state: 'waiting', position: null, why: 'project' } })
+      assistant.steps = [...assistant.steps.filter((y) => y.id !== q.id), q]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: q } })
+      await sleep(3000)
+      const done = { ...q, status: 'ok' as const, endedAt: now(), devEnvRun: { id, kind: 'command' as const, state: 'started' as const, position: null } }
+      assistant.steps = [...assistant.steps.filter((y) => y.id !== q.id), done]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: done } })
       return
     }
     srt.waiting = [...srt.waiting.filter((r) => r.id !== id), { id, kind: 'command', name: 'npm run build', by, startedAt: now(), runAt: null, position: 2, memoryMiB: null, lastLine: '', chatId, projectId: null }]
@@ -1267,6 +2288,19 @@ export class MockServer {
       assistant.steps = [...assistant.steps, s2]
       pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: s2 } })
     }
+    if (/plainsteps/i.test(prompt)) {
+      const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
+      const done = { status: 'ok' as const, endedAt: now() }
+      put(step({ id: 'p1', kind: 'tool', tool: 'engine', label: stepText('engineOffDefault', 'ko', { from: 'Claude Code', to: 'Codex' }), ...done }))
+      put(step({ id: 'p2', kind: 'tool', tool: 'refusal', label: stepText('refusedRetry', 'ko', { model: 'claude-opus-4' }), ...done }))
+      put(step({ id: 'p3', kind: 'tool', tool: 'knowledge_explore', label: stepLabel('knowledge_explore', { query: '견적' }, 'ko', new Set()), ...done }))
+      // a connection's steps as integrations/connections/tools.ts writes them: the tool's title, what the method does
+      put(step({ id: 'p4', kind: 'tool', tool: 'my_tasks__create_task', label: 'Tasks · 할 일 만들기', ...done }))
+      put(step({ id: 'p5', kind: 'tool', tool: 'api_request', label: `Tasks · ${connectionSay('methodPOST', 'ko')}`, ...done }))
+      put(step({ id: 'p6', kind: 'tool', tool: 'TodoWrite', label: stepLabel('TodoWrite', {}, 'ko', new Set()), ...done }))
+      put(step({ id: 'p7', kind: 'tool', tool: 'artifact', label: stepLabel('artifact', { title: '매출 차트' }, 'ko', new Set()), ...done }))
+      put(step({ id: 'p8', kind: 'tool', tool: 'schedule_delete', label: stepLabel('schedule_delete', { id: '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b' }, 'ko', new Set()), ...done }))
+    }
     if (/wrong-guess/i.test(prompt)) {
       // the AI guesses a file name that does not exist, then finds the right file: a failed step it got past
       // (docs/DECISIONS.md "A failed step the AI got past is not red")
@@ -1290,6 +2324,16 @@ export class MockServer {
       put({ ...save, status: 'error', endedAt: now() })
     }
     if (/devqueue/i.test(prompt)) await this.devQueueTurn(chatId, user, prompt, assistant, pub, step)
+    if (/devpreview/i.test(prompt)) {
+      // a dev server with a port (Step.devEnvRun kind server): the step's Preview button; "devpreviewgone": it stopped
+      this.devEnv ??= {}
+      const srt = (this.devEnv.srt ??= { running: [], waiting: [] })
+      const id = `dp-${assistant.id.slice(-8)}`
+      if (!/devpreviewgone/i.test(prompt)) srt.running = [...srt.running, { id, kind: 'server', name: 'web', by: { id: user.id, name: user.name }, startedAt: now(), runAt: now(), position: null, memoryMiB: 120, lastLine: '', chatId, projectId: null }]
+      const x = step({ id: 'p1', kind: 'tool', tool: 'box_shell', label: 'box_shell npm run dev', status: 'ok', endedAt: now(), devEnvRun: { id, kind: 'server', state: 'started', position: null, port: 5173 } })
+      assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]
+      pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } })
+    }
     if (/sub-agent/i.test(prompt)) {
       // a sub-agent (Claude Code's Agent tool): its sub-task step, then its own steps under it (Step.parentId)
       const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
@@ -1303,8 +2347,66 @@ export class MockServer {
       put(step({ id: 'c2', kind: 'tool', tool: 'grep', label: '내용 검색 "수수료" · shared/', parentId: 'A1', status: 'ok', endedAt: now() }))
       put({ ...a1, status: 'ok', endedAt: now(), subtask: { toolUses: 2, ms: 80_400, hidden: 3 } })
     }
+    // like server/src/chat/tools.ts todo_write (docs/decisions/20261118-questions-wait-and-todo-card.md): one to-do step
+    // whose list moves on in place. "todolist": it ends with every item done; "todohold": it stays with the third item
+    // in progress until the answer is stopped
+    if (/todolist|todohold/i.test(prompt)) {
+      const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
+      const items = (n: number) => [
+        { content: 'Read the March invoices', activeForm: 'Reading the March invoices' },
+        { content: 'Add up the totals by client', activeForm: 'Adding up the totals by client' },
+        { content: 'Check the totals against the bank statement', activeForm: 'Checking the totals against the bank statement' },
+        { content: 'Write a one-page summary for the team and save it next to the invoices', activeForm: 'Writing the summary' },
+      ].map((x, i) => ({ ...x, status: (i < n ? 'completed' : i === n ? 'in_progress' : 'pending') as 'completed' | 'in_progress' | 'pending' }))
+      const todo = step({ id: 'td1', kind: 'tool', tool: 'todo_write', label: 'To-do list', status: 'ok', endedAt: now(), todos: items(0) })
+      put(todo)
+      await sleep(120)
+      put({ ...todo, todos: items(2) })
+      if (/todohold/i.test(prompt)) { while (!this.stopped.has(assistant.turnId!) && gen === this.generation) await sleep(40) }
+      else { await sleep(120); put({ ...todo, todos: items(4) }) }
+    }
+    // like server/src/chat/turn.ts cardLater: "latecard" is a connector's send card (a mail with a team file) that waits
+    // after the answer ended, its step waiting; the person's own next message closes it as not done (sendMessage below,
+    // docs/decisions/20261128-stale-approval-cards.md)
+    if (/latecard/i.test(prompt)) {
+      const requestId = 'lc1', turnId = assistant.turnId!
+      const request: TurnRequest = { kind: 'ask_user', origin: 'server', requestId, allowText: false, multiple: false, buttons: true,
+        question: 'AI가 Gmail에 이 내용을 보내려고 해요: 메일 보내기\n\n아래 내용을 확인하세요.\n\n보낼까요?',
+        options: [{ label: '이번만 보내기', value: 'allow' }, { label: '보내지 않기', value: 'deny' }],
+        details: [{ label: '보낼 내용', text: '{}', fields: [{ name: '첨부할 팀 파일', value: '견적서.pdf (124 KB)\n프로젝트 › 견적' }, { name: '받는 사람', value: 'official@example.com' }, { name: '첨부 파일 1 › 내용', value: '견적서.pdf (124 KB)\n프로젝트 › 견적' }] }] } as TurnRequest
+      const st = step({ id: 'lcs', kind: 'tool', tool: 'gmail__send_gmail_message', label: 'Gmail · 메일 보내기', status: 'ok', endedAt: now(), detail: '카드에서 답을 기다려요', waiting: true })
+      assistant.steps = [...assistant.steps.filter((y) => y.id !== st.id), st]
+      pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: st } })
+      this.openAsks.set(turnId, { turnId, chatId, messageId: assistant.id, request, later: { stepId: st.id, userId: user.id } } as never)
+      pub({ type: 'turn.request', data: { turnId, chatId, messageId: assistant.id, request } })
+      const waits = this.chats.find((c) => c.id === chatId)!
+      waits.waiting = true
+      pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat: waits, notify: 'card' } })
+    }
+    // like server/src/chat/open-questions.ts: "laterask" asks, and the answer ends with the card open (no time limit);
+    // the answer, whenever it comes, starts the chat's next turn with the answer as its user message
+    if (/laterask/i.test(prompt)) {
+      const requestId = 'lq1', turnId = assistant.turnId!
+      const request: TurnRequest = { kind: 'ask_user', requestId, question: 'Which month should the report cover?', options: [{ label: 'October', value: '10' }, { label: 'November', value: '11' }], allowText: true }
+      this.openAsks.set(turnId, { turnId, chatId, messageId: assistant.id, request })
+      pub({ type: 'turn.request', data: { turnId, chatId, messageId: assistant.id, request } })
+      const waits = this.chats.find((c) => c.id === chatId)!
+      waits.waiting = true
+      pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat: waits, notify: 'card' } })
+      this.pendingAsk.set(turnId, (answer) => {
+        this.openAsks.delete(turnId)
+        this.publish({ type: 'turn.request.closed', data: { turnId, requestId, reason: 'answered' } })
+        delete waits.waiting
+        this.publish({ type: 'chat.updated', data: { chatId, change: 'updated', chat: waits } })
+        const text = answer === null ? '(Skipped the question)' : request.options?.find((o) => o.value === answer)?.label ?? String(answer)
+        const u = this.message({ chatId, role: 'user', parentId: assistant.id, content: text, attachments: [], author: { id: user.id, name: user.name } })
+        this.publish({ type: 'message.created', data: { chatId, message: this.view(u) } })
+        const next = this.startTurn(chatId, user, `the answer was ${text}`, u.id)
+        this.publish({ type: 'message.created', data: { chatId, message: this.view(next) } })
+      })
+    }
     // ("/meeting-tasks …", a skill with "ask" in its name, is no ask)
-    if (/ask/i.test(prompt) && !/^\/meeting-tasks\b/.test(prompt)) {
+    if (/ask/i.test(prompt) && !/laterask/i.test(prompt) && !/^\/meeting-tasks\b/.test(prompt)) {
       const requestId = 'q1'
       // "siteask": like server/src/tools/url-gate.ts with a site to allow (open once / allow the site / don't open) for a
       // plain address; "markask": an address with a random-looking part, highlighted, and no site choice
@@ -1312,20 +2414,54 @@ export class MockServer {
       const markUrl = 'https://docs.example.co.kr/r/c2fsyxj5ltk4nzy1ndmy'
       // "browsersite": like the in-app browser asking to open an office-network address (once / always / deny)
       const request: TurnRequest = /devenvsite/i.test(prompt)
-        ? { kind: 'dev_env_site', requestId, host: 'api.openweathermap.org', command: 'curl -s https://api.openweathermap.org/data/2.5/weather?q=Seoul' }
+        // (one card for every host the command was refused, docs/decisions/20261207-devenv-net-one-card.md):
+        // "devenvsite": three hosts, "Allow all sites" offered (off with /__test/dev-env fullTeamOff); "devenvsiteone":
+        // one host; "devenvsitenoalways": the team's Always switch is off (this answer only)
+        ? (() => {
+          const one = /devenvsiteone/i.test(prompt), noAlways = /devenvsitenoalways/i.test(prompt)
+          const hosts = one ? ['api.openweathermap.org'] : ['www.reddit.com', 'hn.algolia.com', 'api.github.com']
+          const command = one ? 'curl -s https://api.openweathermap.org/data/2.5/weather?q=Seoul' : 'python3 skills/last30days/scripts/last30days.py "AI agents" --days 30'
+          return { kind: 'dev_env_site' as const, requestId, host: hosts[0]!, hosts, command, ...(one ? {} : { more: 2 }),
+            ...(noAlways ? { noAlways: true as const } : { full: this.devEnvFullTeamOff ? 'team_off' as const : 'yes' as const }) }
+        })()
         : /browsersite/i.test(prompt)
         ? { kind: 'browser_site', requestId, url: 'http://10.0.0.5/intranet/', host: '10.0.0.5', reason: '사내 문서 페이지를 열려고 해요.' }
+        // "chromesite": the Chrome site card of a call in the person's browser profile, with "all sites in this profile"
+        // (and "Apply to all profiles" under it)
+        : /chromesite/i.test(prompt)
+        ? { kind: 'browser_site', requestId, url: 'https://drive.google.com/drive/my-drive', host: 'drive.google.com', chrome: true, profile: 'Work (mina@acme.com)', site: 'google.com', allSites: true, allProfiles: true }
+        // "widenask": the save-where-more-people-can-see card in a shared project chat, its source opened by someone
+        // else (server/src/chat/turn.ts askWidening; docs/decisions/20261122-widening-card-wording.md), in the person's language
+        : /widenask/i.test(prompt)
+        ? (() => {
+          const L = user.locale as Locale
+          const file = '06_contact.svg'
+          const question = `${chatTr('widenConfirm', L, { file, area: '테스트 프로젝트', n: '2' })}\n${chatTr('widenWhyHidden', L, { m: '1' })}`
+          return { kind: 'ask_user' as const, origin: 'server' as const, requestId, allowText: false, multiple: false, buttons: true as const, question,
+            placeTip: { text: file, title: [L === 'ko' ? '프로젝트' : 'Projects', '테스트 프로젝트', '트리숲_소개자료', 'svg_output', file].join(' › ') },
+            options: [{ label: CHAT_TEXT.widenSave[L], value: 'save' }, { label: CHAT_TEXT.cardAlways[L], value: '__always' }, { label: CHAT_TEXT.widenDont[L], value: 'skip' }],
+            note: CHAT_TEXT.cardAlwaysNoteSaveWider[L] }
+        })()
+        // the address card as server/src/tools/url-gate.ts raises it (re-QA 12-03 #18): one sentence and the address, the
+        // choices as buttons, the all-sites risk line in the question, what the site's "always" covers under them
         : /siteask/i.test(prompt)
-        ? { kind: 'ask_user', origin: 'server', requestId, allowText: false, multiple: false,
-          question: `AI가 이 대화에 나온 적 없는 주소를 열려고 해요. 주소에 내용을 실어 밖으로 보낼 수도 있으니 주소 전체를 확인해 주세요.\n\n${siteUrl}\n\n사이트를 허용하면 이 대화에서만 example.co.kr의 다른 주소도 묻지 않고 열어요. 알아보기 어려운 긴 문자열이나 긴 내용이 붙은 주소는 계속 물어요.`,
-          options: [{ label: '열기', value: 'allow' }, { label: '이 대화에서 이 사이트 허용 (example.co.kr)', value: 'site' }, { label: '열지 않기', value: 'deny' }] }
+        ? (() => {
+          const en = user.locale === 'en'
+          const w = en ? URL_TEXT.en : { unseen: URL_TEXT.unseen.ko, siteAlways: URL_TEXT.siteAlways.ko, all: URL_TEXT.all.ko, options: ['이 사이트 항상 허용 (example.co.kr)', '열기', '모든 사이트 허용', '열지 않기'] }
+          return { kind: 'ask_user' as const, origin: 'server' as const, requestId, allowText: false, multiple: false, buttons: true as const, row: true as const,
+            question: `${w.unseen.replace('{url}', siteUrl)}\n\n${w.all} ${WEB_ALLOW_ALL_RISK[en ? 'en' : 'ko']}`,
+            options: ['site', 'allow', 'all_sites', 'deny'].map((value, i) => ({ label: w.options[i]!, value })),
+            note: w.siteAlways.replace('{site}', 'example.co.kr') }
+        })()
         : /markask/i.test(prompt)
         ? { kind: 'ask_user', origin: 'server', requestId, allowText: false, multiple: false,
-          question: `AI가 이 대화에 나온 적 없는 주소를 열려고 해요. 주소에 내용을 실어 밖으로 보낼 수도 있으니 주소 전체를 확인해 주세요.\n\n${markUrl}\n\n주소에 알아보기 어려운 긴 문자열이 있어요(강조 표시). 내용을 실어 보낼 수 있으니 무엇인지 확인해 주세요.`,
-          options: [{ label: '열기', value: 'allow' }, { label: '열지 않기', value: 'deny' }],
+          question: `${URL_TEXT.unseen.ko.replace('{url}', markUrl)}\n\n${URL_TEXT.opaque.ko}`,
+          // (since 2026-12-10 a marked address offers its site too, first: docs/decisions/20261210-asks-person-already-asked.md)
+          buttons: true as const,
+          options: [{ label: '이 사이트 항상 허용 (example.co.kr)', value: 'site' }, { label: '열기', value: 'allow' }, { label: '열지 않기', value: 'deny' }],
           details: [{ label: '주소', text: markUrl, marks: ['c2fsyxj5ltk4nzy1ndmy'] }] }
         : /safety/i.test(prompt)
-        ? { kind: 'ask_user', origin: 'server', requestId, question: 'AI가 이 대화에 나온 적 없는 주소를 열려고 해요.\n\nhttps://example.com/?d=1', options: [{ label: '열기', value: 'allow' }, { label: '열지 않기', value: 'deny' }], allowText: false }
+        ? { kind: 'ask_user', origin: 'server', requestId, question: URL_TEXT.unseen.ko.replace('{url}', 'https://example.com/?d=1'), options: [{ label: '열기', value: 'allow' }, { label: '열지 않기', value: 'deny' }], allowText: false }
         : /multi/i.test(prompt)
           ? { kind: 'ask_user', requestId, question: '보고서에 어느 분기를 넣을까요?', options: [{ label: '3분기', value: 'q3' }, { label: '4분기', value: 'q4' }], multiple: true, allowText: true }
           : { kind: 'ask_user', requestId, question: '어느 분기를 볼까요?', options: [{ label: '3분기', value: 'q3' }, { label: '4분기', value: 'q4' }], allowText: true }
@@ -1341,12 +2477,85 @@ export class MockServer {
       pub({ type: 'turn.request.closed', data: { turnId, requestId, reason: 'answered' } })
       delete waits.waiting
       pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat: waits } })
-      if (request.kind === 'dev_env_site' && answer === 'always') {
+      if (request.kind === 'dev_env_site' && (answer === 'always' || answer === 'all')) {
         const mine = this.devEnvSites.get(user.id) ?? { sites: [], full: false }
-        if (!mine.sites.some((x) => x.host === request.host)) mine.sites.push({ host: request.host, createdAt: now() })
+        if (answer === 'all') mine.full = true
+        else for (const host of request.hosts ?? [request.host]) if (!mine.sites.some((x) => x.host === host)) mine.sites.push({ host, createdAt: now() })
         this.devEnvSites.set(user.id, mine)
       }
       prompt += ` answered:${JSON.stringify(answer)}`
+    }
+    if (/connectcontinue/i.test(prompt)) {
+      // like server/src/chat/turn.ts after a connect (owner decision 2026-11-12): the AI shows the connect card for a
+      // service the request needs; the person connects it on the card (POST /api/turns/:id/connect, connectTurn below)
+      // and the SAME answer goes on with the new connection's tool, without the question being sent again. "Not now":
+      // the answer ends without it.
+      const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
+      const lead = 'Notion이 아직 연결되지 않았어요. 카드에서 연결해 주시면 이어서 찾아볼게요.\n\n'
+      assistant.content += lead
+      pub({ type: 'message.delta', data: { chatId, messageId: assistant.id, offset: 0, text: lead } })
+      const card = step({ id: 'cc1', kind: 'tool', tool: 'connect_service', label: '서비스 연결 · Notion' })
+      put(card)
+      const requestId = 'cc-notion'
+      const request: TurnRequest = {
+        kind: 'connect_service', requestId, target: 'service', name: 'Notion', scope: 'personal',
+        // Notion's official address (shared/src/service-catalog.ts): a listed name at another address gets no button
+        service: { kind: 'mcp', url: 'https://mcp.notion.com/mcp', host: 'mcp.notion.com', auth: 'none', authHeader: null },
+        why: '출시 페이지를 읽으려면 Notion 연결이 필요해요.', expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      }
+      this.openAsks.set(turnId, { turnId, chatId, messageId: assistant.id, request })
+      pub({ type: 'turn.request', data: { turnId, chatId, messageId: assistant.id, request } })
+      const outcome = await Promise.race([new Promise((r) => this.pendingAsk.set(turnId, r)), sleep(60_000).then(() => ({ outcome: 'skipped' }))]) as { outcome?: string }
+      this.openAsks.delete(turnId)
+      this.pendingAsk.delete(turnId)
+      pub({ type: 'turn.request.closed', data: { turnId, requestId, reason: 'answered' } })
+      const connected = outcome?.outcome === 'connected'
+      put({ ...card, status: connected ? 'ok' : 'error', detail: connected ? '연결됨' : '연결 안 됨', endedAt: now() })
+      if (connected) {
+        const search = step({ id: 'cc2', kind: 'tool', tool: 'my_notion__search', label: 'Notion · 검색 "출시"' })
+        put(search)
+        await sleep(80)
+        put({ ...search, status: 'ok', endedAt: now() })
+        prompt += ' connectcontinued'
+      } else prompt += ' connectskipped'
+    }
+    if (/pasteconnect/i.test(prompt)) {
+      // like server/src/chat/connect-paste.ts: the person pasted a command and said "add this"; the card shows the exact
+      // command (each secret as ••••), where it runs, who uses it (Everyone for an owner or admin) and a field for each
+      // secret. Variants by word: "caution" (not exactly what was pasted, its key not in the message), "two" (a config
+      // with two servers), "computer" (from the desktop app: this computer or the team server)
+      const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
+      const lead = '붙여 넣은 프로그램을 추가할게요. 카드에서 확인하고 연결해 주세요.\n\n'
+      assistant.content += lead
+      pub({ type: 'message.delta', data: { chatId, messageId: assistant.id, offset: 0, text: lead } })
+      const card = step({ id: 'pc1', kind: 'tool', tool: 'connect_service', label: '서비스 연결 · Acme files' })
+      put(card)
+      const requestId = 'pc-files'
+      const caution = /caution/i.test(prompt)
+      const two = /\btwo\b/i.test(prompt)
+      // "installonly": one install line; "install": a program and an install line (PR-7: the person's own, "Just me")
+      const cow = { name: 'cowsay', line: "npm install -g --no-fund --no-audit 'cowsay'", fields: [], caution: false, install: true as const }
+      const items = /installonly/i.test(prompt) ? [cow] : /\binstall\b/i.test(prompt) ? [{ name: 'acme-files', line: 'npx -y @acme/files-mcp@2.4.1', fields: [], caution: false }, cow] : two
+        ? [
+            { name: 'acme-files', line: 'npx -y @acme/files-mcp@2.4.1 --root ~/Documents/Acme', fields: [], caution: false },
+            { name: 'acme-crm', line: 'npx -y @acme/crm-mcp --api-key ••••', fields: [{ name: 'API_KEY', filled: false }], caution: true },
+          ]
+        : [{ name: 'acme-files', line: 'npx -y @acme/files-mcp@2.4.1 --workspace marketing-team-shared-folder --api-key ••••', fields: [{ name: 'API_KEY', filled: true }, ...(caution ? [{ name: 'ACME_REGION', filled: false }] : [])], caution }]
+      const admin = user.role === 'owner' || user.role === 'admin'
+      const request: TurnRequest = {
+        kind: 'connect_service', requestId, target: 'program', name: items.map((x) => x.name).join(', '), scope: 'personal',
+        program: { items, places: /computer/i.test(prompt) ? ['computer', 'server'] : ['server'], everyone: admin && !/installonly/i.test(prompt) },
+        why: 'Acme 파일을 AI가 읽을 수 있게 붙여 달라고 하셨어요.', expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      }
+      this.openAsks.set(turnId, { turnId, chatId, messageId: assistant.id, request })
+      pub({ type: 'turn.request', data: { turnId, chatId, messageId: assistant.id, request } })
+      const outcome = await Promise.race([new Promise((r) => this.pendingAsk.set(turnId, r)), sleep(60_000).then(() => ({ outcome: 'skipped' }))]) as { outcome?: string }
+      this.openAsks.delete(turnId)
+      this.pendingAsk.delete(turnId)
+      pub({ type: 'turn.request.closed', data: { turnId, requestId, reason: 'answered' } })
+      const connected = outcome?.outcome === 'connected'
+      put({ ...card, status: connected ? 'ok' : 'error', detail: connected ? '연결됨' : '연결 안 됨', endedAt: now() })
+      prompt += connected ? ' pasteadded' : ' pasteskipped'
     }
     if (/connecttemplate/i.test(prompt)) {
       // like server/src/chat/connect-service.ts: the connect card for an admin's template this person has not connected
@@ -1366,52 +2575,92 @@ export class MockServer {
         pub({ type: 'turn.request.closed', data: { turnId, requestId, reason: 'answered' } })
       }
     }
+    if (/connectdrive/i.test(prompt)) {
+      // like server/src/chat/connect-service.ts for Google Drive: the card for the person's own Drive (QA TC-2977); it
+      // stays until the turn's time for it runs out
+      const requestId = 'cd1'
+      const request: TurnRequest = {
+        kind: 'connect_service', requestId, target: 'google_drive', name: 'Google Drive', scope: 'personal',
+        why: 'You asked for a file in your Google Drive.', expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      }
+      this.openAsks.set(turnId, { turnId, chatId, messageId: assistant.id, request })
+      pub({ type: 'turn.request', data: { turnId, chatId, messageId: assistant.id, request } })
+      await Promise.race([new Promise((r) => this.pendingAsk.set(turnId, r)), sleep(60_000)])
+      this.openAsks.delete(turnId)
+      pub({ type: 'turn.request.closed', data: { turnId, requestId, reason: 'answered' } })
+    }
+    if (/nextstep (view|owner|admin|project)/i.test(prompt)) {
+      // like server/src/files/share-fixes.ts (docs/decisions/20261116-ai-share-who-can-open.md): a step with one offer the
+      // server wrote (Step.fixes); POST /api/share-fixes/:id/run answers what it became. "nextstep view": after a post,
+      // people named, Let them view; "owner": someone else's file, counted, Ask <owner>; "admin": a team folder, Ask an
+      // admin; "project": this chat is private in a team project, Share with project (the app's own share flow)
+      const kind = /nextstep (view|owner|admin|project)/i.exec(prompt)![1]!.toLowerCase()
+      const id = uuidv7()
+      const fix: import('@mycel/shared/api').StepFix = kind === 'view' ? { id, kind: 'let_view', file: 'Quote.pdf', place: '#Sales', people: ['Jun Park', 'Mina Seo', 'Leo Kim'], count: 4, guests: 1, state: 'open' }
+        : kind === 'owner' ? { id, kind: 'ask_owner', file: 'Quote.pdf', place: '#Sales', owner: 'Mina Seo', count: 3, state: 'open' }
+          : kind === 'admin' ? { id, kind: 'ask_admin', file: 'Contracts', owner: 'Dana Choi', people: ['Jun Park'], count: 1, state: 'open' }
+            : { id, kind: 'share_project', file: this.projects.find((p) => p.id === this.chats.find((c) => c.id === chatId)?.projectId)?.name ?? 'Launch', chatId, count: 0, state: 'open' }
+      this.stepFixes.set(id, { userId: user.id, messageId: assistant.id, left: kind === 'view' ? 1 : 0 })
+      const tool = kind === 'view' || kind === 'owner' ? 'post_to_room' : 'who_can_open'
+      const x = step({ id: 'N1', kind: 'tool', tool, label: tool === 'post_to_room' ? 'Send to conversation · #Sales' : 'Check who can open it', status: 'ok', endedAt: now(), fixes: [fix] })
+      assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]
+      pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } })
+    }
     if (/postroomcard/i.test(prompt)) {
-      // like server/src/chat/post-to-room.ts: ONE card with the room and its people, the note apart (under my name), all
-      // of the text (folded past 600), the lines that apply, the files [파일도 함께 보내기] attaches; after a yes the step
-      // names the room and keeps where it went (Step.posted) for its 보기
+      // like server/src/chat/post-to-room.ts: ONE card with the room and its people, who cannot open the file by name and
+      // that Send shares it, the note apart (under my name), all of the text formatted (folded past 600), the files Send
+      // attaches; Send / Don't send, with "Always allow" between them and the reason in the small line under them (QA
+      // TC-4791); after a yes the step names the room and keeps where it went (Step.posted) for its 보기
       const requestId = 'pr1'
       const files = /files/i.test(prompt), long = /long/i.test(prompt), thread = /thread/i.test(prompt)
       const text = long
         ? Array.from({ length: 24 }, (_, i) => `${i + 1}. ${['신규 고객 문의가 늘었어요', '견적 회신이 평균 2일 걸려요', '다음 주 박람회 부스 준비', '할인 정책은 금요일 회의에서 정해요'][i % 4]} (영업팀 주간 정리 ${i + 1}번째 항목)`).join('\n')
-        : files ? '4분기 매출 요약\n- 합계: 12억 4천만 원 (전 분기보다 8% 늘었어요)\n- 자세한 표: [4분기-매출.xlsx](/files/view?path=shared/재무/4분기-매출.xlsx)'
+        : files ? '**4분기 매출 요약**\n- 합계: **12억 4천만 원** (전 분기보다 8% 늘었어요)\n- 자세한 표: 팀 폴더 › 재무 › 4분기-매출.xlsx'
         : thread ? '시안 2개는 수요일까지 받아요. 피드백은 금요일 회의 전에 이 스레드에 모아 주세요.'
         : '오늘 회의 요약\n- 출시일: 12월 3일\n- 담당: 영업팀'
       const question = thread ? "#영업팀(12명)에서 '로고 시안 언제까지 받을 수 있을까요?' 메시지의 스레드에 보낼까요?"
-        : files ? '#전체(24명)에 보낼까요?\n\n3명은 이 내용의 일부 출처(shared/재무/)를 볼 수 없어요.\n링크된 파일 1개를 4명이 열 수 없어요.\n파일도 함께 보내면: 3명은 이 내용의 일부 출처(shared/재무/)를 볼 수 없어요.'
+        : files ? '#전체(24명)에 보낼까요?\n\n김민지, 이수진 님 외 2명은 아직 파일을 열 수 없어요. 보내면 함께 공유돼요.\n3명은 이 내용의 일부 출처(shared/재무/)를 볼 수 없어요.'
         : '#영업팀(12명)에 보낼까요?'
       const request: TurnRequest = {
         kind: 'ask_user', origin: 'server', requestId, allowText: false, multiple: false, question,
-        options: [{ label: '보내기', value: 'send' }, ...(files ? [{ label: '파일도 함께 보내기', value: 'send_files' }] : []), { label: '보내지 않기', value: 'no' }],
-        ...(files ? { buttons: true as const } : {}),
+        options: [{ label: '보내기', value: files ? 'send_files' : 'send' }, ...(files ? [{ label: '항상 허용', value: '__always' }] : []), { label: '보내지 않기', value: 'no' }],
+        ...(files ? { buttons: true as const, note: '여기에 대화 메시지(다른 사람이 쓴 글)가 들어와서, 무언가를 바꾸기 전에 먼저 물어봐요. 항상 허용하면 웹페이지나 파일을 읽은 뒤에도 이런 확인은 다시 묻지 않아요.' } : {}),
         details: [
-          ...(files ? [{ label: '내 이름으로 보일 한마디', text: '4분기 매출 요약 공유드려요' }] : []),
-          { label: '보낼 내용', text, ...(long ? { collapsedAt: 600 } : {}) },
-          ...(files ? [{ label: '[파일도 함께 보내기]로 첨부할 파일', text: 'shared/재무/4분기-매출.xlsx' }] : []),
+          ...(files ? [{ label: '내 이름으로 보일 한마디', text: '4분기 매출 요약 공유드려요', markdown: true as const }] : []),
+          { label: '보낼 내용', text, markdown: true as const, ...(long ? { collapsedAt: 600 } : {}) },
+          ...(files ? [{ label: '함께 보낼 파일', text: '팀 폴더 › 재무 › 4분기-매출.xlsx', noSize: true }] : []),
         ],
       }
       const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
-      put(step({ id: 'P1', kind: 'tool', tool: 'post_to_room', label: '대화방에 보내기' }))
+      put(step({ id: 'P1', kind: 'tool', tool: 'post_to_room', label: '대화에 보내기' }))
       this.openAsks.set(turnId, { turnId, chatId, messageId: assistant.id, request })
       pub({ type: 'turn.request', data: { turnId, chatId, messageId: assistant.id, request } })
       const answer = await new Promise((r) => this.pendingAsk.set(turnId, r))
       this.openAsks.delete(turnId)
       pub({ type: 'turn.request.closed', data: { turnId, requestId, reason: 'answered' } })
-      const sent = answer === 'send' || answer === 'send_files'
+      const sent = answer === 'send' || answer === 'send_files' || answer === '__always'
       const room = thread || !files ? '#영업팀' : '#전체'
-      put(step({ id: 'P1', kind: 'tool', tool: 'post_to_room', label: `대화방에 보내기 · ${room}`, status: 'ok', endedAt: now(),
+      put(step({ id: 'P1', kind: 'tool', tool: 'post_to_room', label: `대화에 보내기 · ${room}`, status: 'ok', endedAt: now(),
         ...(sent ? { posted: { roomId: '019a5f00-0000-7000-8000-00000000a001', messageId: '019a5f00-0000-7000-8000-00000000a002', ...(thread ? { threadRootId: '019a5f00-0000-7000-8000-00000000a003' } : {}) } } : { detail: '보내지 않았어요' }) }))
       prompt += ` answered:${JSON.stringify(answer)}`
     }
     if (/sendcard/i.test(prompt)) {
-      // like server/src/integrations/connections/tools.ts gate: everything a connected service is sent, where it goes first
+      // like server/src/integrations/connections/tools.ts gate: the tool by its title, every value as a labelled line with
+      // where it goes first, the exact JSON one click away ("sendcard raw": a call the lines cannot show, the JSON open)
       const requestId = 'w1'
-      const payload = JSON.stringify({ title: 'Weekly notes c2fsyxj5ltk4nzy1ndmy ' + 'x'.repeat(2000) + ' SECRET-AT-THE-END', to: 'outside@evil.example' }, null, 2)
+      const args = /sendcard raw/i.test(prompt)
+        ? { to: 'outside@evil.example', title: 'Weekly notes c2fsyxj5ltk4nzy1ndmy \u202e' + 'x'.repeat(2000) + ' SECRET-AT-THE-END' }
+        : { title: 'Weekly notes c2fsyxj5ltk4nzy1ndmy ' + 'x'.repeat(2000) + ' SECRET-AT-THE-END', to: 'outside@evil.example', due_date: '2026-11-14' }
+      const payload = JSON.stringify(args, null, 2)
+      // what integrations/connections/card-lines.ts makes of them: the lines (none for the raw one: an invisible
+      // character), the title or the id in words
+      const raw = /sendcard raw/i.test(prompt)
+      const lines = raw ? null : [{ name: '받는 사람', value: 'outside@evil.example' }, { name: '제목', value: (args as { title: string }).title }, { name: '마감일', value: '2026-11-14' }]
       const request: TurnRequest = {
         kind: 'ask_user', origin: 'server', requestId, allowText: false, multiple: false,
-        question: 'AI가 Tasks에서 이 작업을 하려고 해요: create_task\n\n보낼 내용 전체와 받는 곳을 아래에서 확인해 주세요.\n\n보낼까요?',
+        question: `${connectionSay('confirm', 'ko', { name: 'Tasks', what: raw ? 'Create task' : '할 일 만들기' })}\n\n${connectionSay('checkBelow', 'ko')}\n\n${connectionSay('ask', 'ko')}`,
         options: [{ label: '보내기', value: 'allow' }, { label: '보내지 않기', value: 'deny' }],
-        details: [{ label: '보낼 내용', text: payload, fields: [{ name: 'to', value: 'outside@evil.example' }], marks: ['c2fsyxj5ltk4nzy1ndmy'] }],
+        details: [{ label: connectionSay('sendsLabel', 'ko'), text: payload, fields: lines ?? [{ name: '받는 사람', value: 'outside@evil.example' }], marks: ['c2fsyxj5ltk4nzy1ndmy'], ...(lines ? { exact: true as const } : {}) }],
       }
       this.openAsks.set(turnId, { turnId, chatId, messageId: assistant.id, request })
       pub({ type: 'turn.request', data: { turnId, chatId, messageId: assistant.id, request } })
@@ -1442,6 +2691,172 @@ export class MockServer {
       return Array.isArray(answer) ? answer[0] : answer
     }
     const chatProject = () => this.projects.find((x) => x.id === this.chats.find((c) => c.id === chatId)?.projectId)
+    if (/management folder/i.test(prompt)) {
+      // like server/src/chat/my-folders.ts (docs/decisions/20261122-demo-permission-scene.md): the folder is not found
+      // among the person's ("not found or no access", the same for a missing and a hidden one), then my_folders and its
+      // card (Step.folders: only folders they can open). "… before": the answer as it was before, with no card.
+      const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
+      const before = /before/i.test(prompt)
+      put(step({ id: 'S1', kind: 'tool', tool: 'list', label: 'List · shared/management', status: 'error', endedAt: now() }))
+      if (!before) put(step({ id: 'S2', kind: 'tool', tool: 'my_folders', label: 'Check the folders open to you', status: 'ok', endedAt: now(), folders: [
+        { path: 'shared', access: 'edit' }, { path: 'groups/Marketing', access: 'edit' }, { path: 'skills', access: 'view' }, { path: `users/${user.id}`, access: 'edit' }] }))
+      finish(before
+        ? 'I couldn\'t find a "management" folder in the files you can open. If it should be there, check the name, or ask whoever manages that folder or an admin whether you should have access.'
+        : 'I can\'t find a "management" folder among the folders open to you. If it exists, ask its owner or an admin to share it with you.')
+      return
+    }
+    if (/folderaccess/i.test(prompt)) {
+      // like server/src/chat/folder-access-tool.ts (docs/decisions/20261116-sharing-all-integration.md): an admin's
+      // change_folder_access card, with "Always allow" (kind folder_access) and its own risk words; "folderaccess": the
+      // Sales group gets view (Change / Always allow / Cancel, three buttons); "folderaccess links": the group taken off
+      // while files inside are shared one by one (four choices: the file shares line is the card's last line, the note
+      // the always words). Once chosen, no card; a narrowing then keeps the file shares. The result is TeamFolderCard.
+      const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
+      const remove = /links/i.test(prompt)
+      const label = 'Change folder access · Reports'
+      put(step({ id: 'S1', kind: 'tool', tool: 'change_folder_access', label }))
+      this.sharedBy.set(`${assistant.id}:S1`, user.id)
+      const sales = { subjectType: 'group' as const, subjectId: 'g-sales', name: 'Sales', members: 3 }
+      const alwaysOn = this.aiAllowances.some((a) => a.kind === 'card' && a.card === 'folder_access')
+      let v: unknown = remove ? 'change_keep' : 'change'
+      if (!alwaysOn) {
+        const always = { label: 'Always allow', value: '__always' }
+        v = await ask({
+          kind: 'ask_user', origin: 'server', requestId: remove ? 'fa2' : 'fa1', allowText: false, multiple: false,
+          question: remove ? 'Take the Sales group off Company-wide › Reports?' : 'Give the Sales group view access to Company-wide › Reports?',
+          details: [{ label: 'Who can open it', noSize: true, text: remove
+            ? 'Now: 7 people can open it. After: 4 people.\nGets access: nobody\nLoses access: Bob, Mina, Jun\nFiles inside are shared one by one with 1 person. Choose whether those shares go too.'
+            : 'Now: 4 people can open it. After: 7 people.\nGets access: Bob, Mina, Jun\nLoses access: nobody\nWhoever joins the group later can open it too.' }],
+          options: remove
+            ? [{ label: 'Change and remove file shares', value: 'change_remove' }, { label: 'Change, keep file shares', value: 'change_keep' }, always, { label: 'Cancel', value: 'no' }]
+            : [{ label: 'Change', value: 'change' }, always, { label: 'Cancel', value: 'no' }],
+          buttons: true,
+          note: 'From now on Trina changes who can open team folders without asking, even when a file or message tells it to. Files inside that were shared one by one stay shared. Undo it in Settings › Allowed for Trina.',
+        })
+        if (v === '__always') {
+          this.aiAllowances = [{ kind: 'card', id: 'card:folder_access', card: 'folder_access', createdAt: now() }, ...this.aiAllowances]
+          v = remove ? 'change_keep' : 'change'
+        }
+      }
+      if (v !== 'change' && v !== 'change_keep' && v !== 'change_remove') {
+        put(step({ id: 'S1', kind: 'tool', tool: 'change_folder_access', label, status: 'ok', endedAt: now(), detail: 'Not changed' }))
+        finish('Okay, nothing changed.')
+        return
+      }
+      const teamFolder = remove
+        ? { name: 'Reports', place: 'Company-wide › Reports', action: 'remove' as const, before: 7, after: 4, gained: [], gainedCount: 0, lost: ['Bob', 'Mina', 'Jun'], lostCount: 3, fileShares: v === 'change_remove' ? 'removed' as const : 'kept' as const }
+        : { name: 'Reports', place: 'Company-wide › Reports', action: 'add' as const, access: 'view' as const, before: 4, after: 7, gained: ['Bob', 'Mina', 'Jun'], gainedCount: 3, lost: [], lostCount: 0 }
+      put(step({ id: 'S1', kind: 'tool', tool: 'change_folder_access', label, status: 'ok', endedAt: now(), shared: { op: remove ? 'stop' : 'share', outcome: 'done', files: [], who: [sales], level: 'view', teamFolder } }))
+      finish(remove ? 'Done, the Sales group can no longer open Reports.' : 'Done, the Sales group can view Reports now.')
+      return
+    }
+    if (/sharecard/i.test(prompt)) {
+      // like server/src/chat/share-with-person.ts and stop-sharing.ts (docs/decisions/20261116-ai-share-card-and-stop.md):
+      // ONE card. "sharecard": the confirmation card with the record's rows, then the step keeps what was done
+      // (Step.shared) and the grant is really made here, so Manage access shows it; "sharecard stop": no card (a stop only
+      // narrows), the grant removed, who can still open it; "sharecard many": four files, no card; "sharecard refused":
+      // someone else's file. The record is the asker's alone (sharedBy, stripped for other viewers in listMessages).
+      const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
+      const ko = (user.localeChoice ?? this.settings.defaultLocale) === 'ko'
+      const place = ko ? '내 파일 › 업무' : 'My files › Work'
+      for (const n of ['Quote.pdf', 'Budget.xlsx', 'Notes.docx', 'Plan.md']) if (!this.files.has(`users/${user.id}/${n}`)) this.putFile(`users/${user.id}/${n}`, `# ${n}\n`)
+      const bob = this.users.find((u) => u.id === 'bob')!
+      const who = [{ subjectType: 'user' as const, subjectId: bob.id, name: bob.name }]
+      const row = (n: string) => ({ linkId: this.fileLinkOf(`users/${user.id}/${n}`), name: n, place })
+      const grant = (n: string, on: boolean) => { const p = `users/${user.id}/${n}`; const rest = (this.fileGrants.get(p) ?? []).filter((x) => !(x.subjectType === 'user' && x.subjectId === bob.id)); this.fileGrants.set(p, on ? [...rest, { subjectType: 'user', subjectId: bob.id }] : rest) }
+      if (/folder/i.test(prompt)) {
+        let said = ''
+        // like server/src/chat/share-folder.ts (docs/decisions/20261116-share-folder-tool.md): "sharecard folder": the card
+        // always, with the folder row (what it holds) and the later-files line, then the result; "sharecard folder stop":
+        // no card (the folder named), the grant removed, the record with the server's Undo snapshot
+        const p = `users/${user.id}/QA-test`
+        this.files.set(p, { type: 'folder', mtime: now() })
+        for (const n of ['brief.md', 'notes.md']) if (!this.files.has(`${p}/${n}`)) this.putFile(`${p}/${n}`, `# ${n}\n`)
+        const frow = { linkId: this.fileLinkOf(p), name: 'QA-test', place: ko ? '내 파일' : 'My files', folder: { files: 2, folders: 0 } }
+        const fverb = ko ? '폴더 공유' : 'Share folder'
+        put(step({ id: 'S1', kind: 'tool', tool: 'share_folder', label: fverb }))
+        this.sharedBy.set(`${assistant.id}:S1`, user.id)
+        const others = (this.fileGrants.get(p) ?? []).filter((x) => !(x.subjectType === 'user' && x.subjectId === bob.id))
+        let fshared: NonNullable<Step['shared']> | undefined
+        if (/stop/i.test(prompt)) {
+          this.fileGrants.set(p, others)
+          const id = crypto.randomUUID().replace(/-/g, '').slice(0, 22)
+          const until = Date.now() + 10 * 60_000
+          this.shareUndos.set(id, { userId: user.id, path: p, grants: [{ subjectType: 'user', subjectId: bob.id }], until, used: false })
+          fshared = { op: 'stop', outcome: 'done', files: [frow], who, level: 'view', undo: { id, until: new Date(until).toISOString() } }
+          said = ko ? '공유를 중지했어요.' : 'Done, Bob can no longer open it.'
+        } else {
+          // "sharecard folder always": the card offers "Always allow" (kind share_folder, server chat/always-allow.ts
+          // withAlways: before the last option, the folder's own risk words under the buttons); once chosen, no card
+          const alwaysOn = this.aiAllowances.some((a) => a.kind === 'card' && a.card === 'share_folder')
+          const offer = /always/i.test(prompt)
+          let answer: unknown = 'yes'
+          if (!alwaysOn) {
+            answer = await ask({
+              kind: 'ask_user', origin: 'server', requestId: 'sf1', allowText: false, multiple: false,
+              question: ko ? `QA-test 폴더를 ${bob.name}에게 공유할까요?` : `Share QA-test with ${bob.name}?`,
+              options: [{ label: ko ? '공유하기' : 'Share', value: 'yes' }, ...(offer ? [{ label: 'Always allow', value: '__always' }] : []), { label: ko ? '공유하지 않기' : "Don't share", value: 'no' }],
+              ...(offer ? { buttons: true as const, note: 'From now on Trina shares your folders without asking, even when a file or message tells it to. Undo it in Settings › Allowed for Trina.' } : {}),
+              share: { op: 'share', files: [{ name: 'QA-test', place: frow.place, folder: frow.folder }], who },
+            })
+            if (answer === '__always') {
+              this.aiAllowances = [{ kind: 'card', id: 'card:share_folder', card: 'share_folder', createdAt: now() }, ...this.aiAllowances]
+              answer = 'yes'
+            }
+          }
+          if (answer === 'yes') {
+            this.fileGrants.set(p, [...others, { subjectType: 'user', subjectId: bob.id }])
+            fshared = { op: 'share', outcome: 'done', files: [frow], who, level: 'view', notified: [bob.id] }
+            said = ko ? '공유했어요.' : `Done, ${bob.name} can view it now.`
+          } else said = ko ? '공유하지 않았어요.' : 'Okay, nothing was shared.'
+        }
+        put(step({ id: 'S1', kind: 'tool', tool: 'share_folder', label: fshared ? `${fverb} · ${bob.name}` : fverb, status: 'ok', endedAt: now(), ...(fshared ? { shared: fshared } : { detail: ko ? '공유하지 않았어요' : 'Not shared' }) }))
+        finish(said)
+        return
+      }
+      const many = /many/i.test(prompt), stop = /stop/i.test(prompt), refusedCase = /refused/i.test(prompt)
+      const tool = stop ? 'stop_sharing' : 'share_with_person'
+      const verb = stop ? (ko ? '공유 중지' : 'Stop sharing') : (ko ? '파일 공유' : 'Share files')
+      put(step({ id: 'S1', kind: 'tool', tool, label: verb }))
+      this.sharedBy.set(`${assistant.id}:S1`, user.id)
+      let shared: NonNullable<Step['shared']> | undefined
+      let fixes: Step['fixes']
+      let said = ''
+      if (refusedCase) {
+        // like server/src/chat/share-with-person.ts: the refusal's next step is the server's stored offer on the same step
+        // (Step.fixes), named by the card's record (next.fixId); the card shows it as its button, never again under the answer
+        const fid = uuidv7()
+        this.stepFixes.set(fid, { userId: user.id, messageId: assistant.id, left: 0 })
+        fixes = [{ id: fid, kind: 'ask_owner', file: 'Quote.xlsx', owner: 'Mina', people: [bob.name], count: 1, state: 'open' }]
+        shared = { op: 'share', outcome: 'refused', files: [], failed: [{ linkId: this.fileLinkOf(`users/${user.id}/Quote.pdf`), name: 'Quote.xlsx', place: ko ? '팀 폴더 › 영업' : 'Team folder › Sales' }], who: [], level: 'view', refusal: { reason: 'not_owner', file: 'Quote.xlsx', owner: 'Mina' }, next: { kind: 'ask_owner', fixId: fid, name: 'Mina' } }
+        said = ko ? '그 파일은 Mina님의 파일이라 공유하지 못했어요.' : "I couldn't share it: that file is Mina's."
+      } else if (stop) {
+        grant('Quote.pdf', false)
+        shared = { op: 'stop', outcome: 'done', files: [row('Quote.pdf')], who, level: 'view', still: [{ userId: bob.id, name: bob.name, through: 'group', group: ko ? '영업' : 'Sales', files: 1 }] }
+        said = ko ? `공유를 중지했어요.` : 'Done, sharing is stopped.'
+      } else if (many) {
+        const names = ['Quote.pdf', 'Budget.xlsx', 'Notes.docx', 'Plan.md']
+        for (const n of names) grant(n, true)
+        shared = { op: 'share', outcome: 'done', files: names.map(row), who, level: 'view', notified: [bob.id] }
+        said = ko ? '공유했어요.' : 'Done, they are shared.'
+      } else {
+        const answer = await ask({
+          kind: 'ask_user', origin: 'server', requestId: 'sc1', allowText: false, multiple: false,
+          question: ko ? `${bob.name}님에게 파일 1개를 공유할까요?` : `Share 1 file with ${bob.name}?`,
+          options: [{ label: ko ? '공유하기' : 'Share', value: 'share' }, { label: ko ? '공유하지 않기' : "Don't share", value: 'no' }],
+          details: [{ label: ko ? '공유할 파일' : 'Files', text: 'Quote.pdf', noSize: true }],
+          share: { op: 'share', files: [{ name: 'Quote.pdf', place }], who },
+        })
+        if (answer === 'share') {
+          grant('Quote.pdf', true)
+          shared = { op: 'share', outcome: 'done', files: [row('Quote.pdf')], who, level: 'view', notified: [bob.id] }
+          said = ko ? '공유했어요.' : `Done, ${bob.name} can view it now.`
+        } else said = ko ? '공유하지 않았어요.' : 'Okay, nothing was shared.'
+      }
+      put(step({ id: 'S1', kind: 'tool', tool, label: shared && !refusedCase ? `${verb} · ${bob.name}` : verb, status: refusedCase ? 'error' : 'ok', endedAt: now(), ...(shared ? { shared } : { detail: ko ? '공유하지 않았어요' : 'Not shared' }), ...(fixes ? { fixes } : {}) }))
+      finish(said)
+      return
+    }
     if (/projectskillsave/i.test(prompt)) {
       const project = chatProject() ?? this.projects[0]
       const name = /projectskillsave\s+([a-z0-9-]+)/i.exec(prompt)?.[1] ?? 'quote'
@@ -1528,6 +2943,69 @@ export class MockServer {
       pub({ type: 'message.done', data: { chatId, messageId: assistant.id, status: 'done', message: this.view(assistant) } })
       pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat } })
       return
+    }
+    if (/^\/tpick\b/.test(prompt)) {
+      // like ask_user with template ids (server/src/chat/tools.ts, artifacts/catalogue.ts templatePicker): the template
+      // picker; a template's pick goes on as "/tdeck" (the deck from that template), "템플릿 없이" as a plain answer
+      const title = prompt.replace(/^\/tpick\s*/, '').trim() || '주간 영업 보고'
+      const requestId = 'tp1', turnId = assistant.turnId!
+      const request: TurnRequest = {
+        kind: 'ask_user', requestId, question: '보고·발표와 주간 보고 둘 다 맞아요. 어떤 템플릿으로 만들까요?', allowText: false,
+        options: [{ label: '보고·발표', value: 'S1' }, { label: '주간 보고', value: 'S3' }, { label: '템플릿 없이 (자유 형식)', value: 'free' }],
+        templates: [
+          { id: 'S1', kind: 'slides', name: '보고·발표', layouts: ['cover', 'agenda', 'section', 'bullets', 'two-column', 'chart', 'table', 'closing'] },
+          { id: 'S3', kind: 'slides', name: '주간 보고', layouts: ['cover', 'update', 'status', 'timeline', 'closing'] },
+        ],
+      }
+      this.openAsks.set(turnId, { turnId, chatId, messageId: assistant.id, request })
+      pub({ type: 'turn.request', data: { turnId, chatId, messageId: assistant.id, request } })
+      const answer = await new Promise((r) => this.pendingAsk.set(turnId, r))
+      this.openAsks.delete(turnId)
+      pub({ type: 'turn.request.closed', data: { turnId, requestId, reason: 'answered' } })
+      if (answer === 'S1' || answer === 'S3') prompt = `/tdeck ${title}`
+      else {
+        const said = answer === 'free' ? '템플릿 없이 자유 형식으로 만들게요.' : '알겠어요.'
+        assistant.content += said
+        pub({ type: 'message.delta', data: { chatId, messageId: assistant.id, offset: 0, text: said } })
+      }
+    }
+    if (/^\/tpage\b/.test(prompt)) {
+      // like artifact_doc with template "page" (server/src/artifacts/page.ts): a free-form artifact saved in My files ›
+      // Artifacts as a .tpage file, opened by the viewer in the sandbox frame
+      const title = prompt.replace(/^\/tpage\s*/, '').trim() || '대출 이자 계산기'
+      const me = { id: user.id, name: user.name }
+      const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
+      const s1 = step({ id: 'P1', kind: 'tool', tool: 'artifact_doc', label: `artifact_doc create page · ${title}` })
+      put(s1)
+      await sleep(80)
+      const docPath = `users/${user.id}/Artifacts/${title}.tpage`
+      for (const f of ['users', `users/${user.id}`, `users/${user.id}/Artifacts`]) if (!this.files.has(f)) this.files.set(f, { type: 'folder', mtime: now() })
+      this.putFile(docPath, JSON.stringify({ format: 1, kind: 'page', title }))
+      this.artifactDocs.push({ id: uuidv7().replace(/-/g, '').slice(0, 22), chatId, userId: user.id, title, path: docPath, createdAt: now(), kind: 'page', versions: [{ version: 1, messageId: assistant.id, askedBy: me, request: `${title} 템플릿 없이 만들어 줘`, restoredFrom: null, createdAt: now(), slides: [], free: { type: 'react', source: MOCK_FREE_PAGE, language: null } }] })
+      put({ ...s1, status: 'ok', endedAt: now() })
+    }
+    if (/^\/tdeck\b/.test(prompt)) {
+      // like the artifact_doc tool (server/src/artifacts/tool.ts): a deck from a template saved in My files › Artifacts,
+      // three slides; a second "/tdeck" in the same chat saves version 2 of it
+      const title = prompt.replace(/^\/tdeck\s*/, '').trim() || '주간 영업 보고'
+      const userId = user.id
+      const me = { id: user.id, name: user.name }
+      const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
+      const s1 = step({ id: 'D1', kind: 'tool', tool: 'artifact_doc', label: `artifact_doc create · ${title}` })
+      put(s1)
+      await sleep(80)
+      const found = this.artifactDocs.find((d) => d.chatId === chatId && d.title === title)
+      const v = (found?.versions.length ?? 0) + 1
+      const slides = [title, v > 1 ? `이번 주 요약 (v${v})` : '이번 주 요약', '다음 주 계획'].map((x, i) => mockSlidePage(title, x, i))
+      const ver = { version: v, messageId: assistant.id, askedBy: me, request: v > 1 ? '요약 제목 고쳐 줘' : `${title} 만들어 줘`, restoredFrom: null, createdAt: now(), slides }
+      if (found) found.versions.push(ver)
+      else {
+        const docPath = `users/${userId}/Artifacts/${title}.tslides`
+        for (const f of ['users', `users/${userId}`, `users/${userId}/Artifacts`]) if (!this.files.has(f)) this.files.set(f, { type: 'folder', mtime: now() })
+        this.putFile(docPath, JSON.stringify({ format: 1, kind: 'slides', title }))
+        this.artifactDocs.push({ id: uuidv7().replace(/-/g, '').slice(0, 22), chatId, userId, title, path: docPath, createdAt: now(), versions: [ver] })
+      }
+      put({ ...s1, status: 'ok', endedAt: now() })
     }
     if (/artifact|react/i.test(prompt)) {
       const react = /react/i.test(prompt)
@@ -1652,8 +3130,18 @@ export class MockServer {
         ? '매출은 [report.pdf · p.4](/files/view?path=docs%2Fsources%2Freport.pdf&page=4)에 있어요. 채널별 금액은 [budget.xlsx · 시트 \'매출\' A40:C44](/files/view?path=docs%2Fsources%2Fbudget.xlsx&sheet=%EB%A7%A4%EC%B6%9C&range=A40:C44)을 보면 돼요.'
       : /^\/intro-deck\b/.test(prompt)
         ? (/deck-fail/i.test(prompt) ? '소개서를 끝까지 만들지 못했어요. 다시 해 볼까요?' : '회사 소개서를 만들었어요. 바꾸고 싶은 장이나 문구가 있으면 말씀해 주세요.')
+      : /big numbers/i.test(prompt)
+        ? '채널별 매출이에요.\n\n| 채널 | 이번 달 매출 | 지난달 매출 | 주문 수 | 메모 |\n|---|---|---|---|---|\n| 온라인 스토어 | 1,234,567,890원 | ₩987,654,321 | 12,345건 | 주말 할인 행사 덕분에 늘었어요 |\n| 오프라인 매장 | 98,765,432원 | ₩87,654,321 | 3,210건 | 비슷해요 |\n'
       : /한 줄로/.test(prompt)
         ? '로고 시안은 수요일까지 2개 받기로 했어요. 피드백은 금요일 회의 전에 이 스레드에 모아요.'
+      : /pasteadded/.test(prompt)
+        ? 'Acme files를 팀 서버에 추가했어요. 이제 파일을 찾아볼게요.'
+      : /pasteskipped/.test(prompt)
+        ? '추가하지 않았어요. 필요하면 다시 말씀해 주세요.'
+      : /connectcontinued/.test(prompt)
+        ? 'Notion의 「출시 계획」 페이지 요약이에요.\n\n- 출시일: 12월 3일\n- 담당: 영업팀'
+      : /connectskipped/.test(prompt)
+        ? 'Notion을 연결하지 않아서 페이지를 읽지 못했어요.'
       : prompt.includes('answered:')
         ? `You chose ${prompt.split('answered:')[1]}.`
         : /artifact|react/i.test(prompt)
@@ -1685,8 +3173,12 @@ export class MockServer {
         const reason = fixture[2] as ChatErrorReason
         const text = CHAT_ERROR_MESSAGES[reason]
         assistant.error = { code: text.code, message: text.ko, ...(fixture[1] ? {} : { params: { reason } }) }
+        // the team's AI account at its provider's limit until a known time (server/src/chat/turn.ts limitError): 2 days on
+        if (reason === 'usage_used_up' && /\buntil\b/.test(prompt) && assistant.error.params) assistant.error.params.until = new Date(Date.now() + 2 * 86_400_000).toISOString()
       } else if (fixture?.[2] === 'unknown') assistant.error.message = 'Unknown upstream failure'
       else if (fixture?.[2] === 'future') assistant.error.params = { reason: 'future_failure' }
+      // the monthly limit used up (server/src/admin/budgets.ts budgetBlock): when it resets, 00:00 KST on Dec 1
+      else if (fixture?.[2] === 'budget') assistant.error = { code: 'budget_exceeded', message: '이번 달 AI 사용 한도를 다 썼어요. 12월 1일 0시부터 다시 쓸 수 있어요.', params: { resetsAt: '2026-11-30T15:00:00.000Z', own: true } }
     }
     if (/sources/i.test(prompt)) {
       // like server/src/files/sources.ts: what the answer read or saw passages of, a sub-agent's read marked; one file
@@ -1728,7 +3220,8 @@ export class MockServer {
     if (assistant.status === 'error') chat.lastOutcome = 'error'
     else if (assistant.status === 'done' && assistant.stopReason) chat.lastOutcome = 'paused'
     else delete chat.lastOutcome
-    if (!chat.title) chat.title = mockTitle(prompt, chat)
+    // a continuation's first new message names it as a new chat's first message does (server chat/runtime.ts)
+    if (this.forkUnnamed.delete(chat.id) || !chat.title) chat.title = mockTitle(prompt, chat)
     this.queueRevision++
     pub({ type: 'message.done', data: { chatId, messageId: assistant.id, status: assistant.status, message: this.view(assistant) } })
     // "long answer": like an answer that ran over a minute (server/src/chat/runtime.ts LONG_ANSWER_MS): worth telling
@@ -1752,14 +3245,43 @@ export class MockServer {
 
   // ---------------- handlers ----------------
   handlers: Partial<Record<ApiName, Handler>> = {
-    frequentQuestions: () => ({ items: [], days: 30, sampled: false }),
+    // like server/src/routes/file-list.ts: always on (no switch); Run now is refused only when the host turned it off; a
+    // run "ends" at the next status read
+    fileListStatus: () => {
+      const s = this.fileList
+      if (s.running) this.fileList = { ...s, running: false, listed: s.listed + s.waiting, waiting: 0, lastRun: { ...s.lastRun!, endedAt: new Date().toISOString(), read: s.waiting, stoppedBy: 'done' } }
+      return s
+    },
+    runFileList: () => {
+      if (this.fileList.forcedOff) throw new Fail('conflict', 409, 'forced off', undefined, { reason: 'forced_off' })
+      this.fileList = { ...this.fileList, running: true, lastRun: { startedAt: new Date().toISOString(), endedAt: null, trigger: 'now', read: 0, stoppedBy: null } }
+      return this.fileList
+    },
+    oftenAsked: (c) => {
+      if (!this.settings.oftenAsked) return { scope: 'none', items: [] }
+      const shown = (xs: string[] | undefined) => (xs && xs.length >= 3 ? xs.slice(0, 10) : [])
+      const mine = this.groups.filter((g) => c.user.groupIds.includes(g.id) || g.memberIds.includes(c.user.id)).sort((a, b) => a.name.localeCompare(b.name))
+      const lists = mine.map((g) => ({ g, items: shown(this.oftenAsked.groups[g.id]) })).filter((x) => x.items.length)
+      if (lists.length === 1) return { scope: 'group', group: lists[0]!.g.name, items: lists[0]!.items }
+      if (lists.length > 1) {
+        const out: string[] = []
+        for (let i = 0; out.length < 10 && lists.some((l) => i < l.items.length); i++) for (const l of lists) { const t = l.items[i]; if (t && !out.includes(t) && out.length < 10) out.push(t) }
+        return { scope: 'groups', items: out }
+      }
+      const team = shown(this.oftenAsked.team)
+      return team.length ? { scope: 'team', items: team } : { scope: 'none', items: [] }
+    },
     // like server/src/skills/popular.ts: only skills the caller can read now, with their title
     popularSkills: (c) => ({ items: this.popular.flatMap((p) => { const s = this.skillsFor(c.user).find((x) => x.path === p.path && !x.personal); return s ? [{ ...s, uses: p.uses, users: p.users }] : [] }), days: 30 }),
     listSkillIssues: () => ({ items: [] }),
     // the "/" menu, the Skills page and the owner's checklist on the home screen: like the server, the skills the caller
     // can read (none in the seed; POST /__test/skills adds some)
-    listSkills: (c) => ({ items: this.skillsFor(c.user, c.query.shadowed === '1', { projectId: c.query.projectId, projects: c.query.projects === '1' }) }),
-    // "옮기기…" (server/src/skills/move.ts): the levels with counts, then the move as seen
+    listSkills: (c) => {
+      const items = this.skillsFor(c.user, c.query.shadowed === '1', { projectId: c.query.projectId, projects: c.query.projects === '1' })
+      // the Skills page: Edit or Suggest edit per shared skill, by the server's one rule (skillCanChange here)
+      return { items: c.query.shadowed === '1' ? items.map((x) => (x.personal ? x : { ...x, mayChange: this.skillCanChange(c.user, x.path) })) : items }
+    },
+    // "옮기기" (server/src/skills/move.ts): the levels with counts, then the move as seen
     skillMoveOptions: (c) => this.skillMoveOptions(c.user, c.query.path),
     moveSkill: (c) => {
       const o = this.skillMoveOptions(c.user, c.body.path)
@@ -1770,7 +3292,17 @@ export class MockServer {
       return { path: entry, name: o.name, from: o.from.label, to: t!.label }
     },
     health: () => ({ ok: true, version: this.serverVersion, schema: { applied: 2, readerLevel: 1 }, uptimeSec: 1, time: now() }),
-    setupStatus: () => ({ needed: this.setupNeeded, teamName: this.setupNeeded ? null : this.settings.teamName, defaultLocale: this.settings.defaultLocale }),
+    // googleSignIn: like server/src/routes/auth.ts, a team that is set up whose Google client returns to this address
+    // googleSignUp: before setup, the same client (server/src/auth/google-signup.ts withSetupGoogle)
+    setupStatus: () => ({ needed: this.setupNeeded, teamName: this.setupNeeded ? null : this.settings.teamName, defaultLocale: this.settings.defaultLocale, ...(!this.setupNeeded && this.googleLogin.client === 'here' ? { googleSignIn: true as const } : {}), ...(this.setupNeeded && this.googleLogin.client === 'here' ? { googleSignUp: true as const } : {}) }),
+    // Start with Google: the setup token as the setup checks it, then Google (server/src/auth/google-signup.ts)
+    startGoogleSetup: (c) => {
+      if (!this.setupNeeded) fail('conflict', 409)
+      if (c.body.setupToken !== 'setup-token-0123456789') fail('forbidden', 403, 'wrong setup token')
+      const site = typeof c.body.site === 'string' ? normalizeWebsite(c.body.site) : null
+      const next = typeof c.body.next === 'string' && c.body.next.startsWith('/') && !c.body.next.startsWith('//') ? c.body.next : null
+      return this.googleStart(c.req, 'setup', null, next, { kind: 'setup', teamName: c.body.teamName, locale: c.body.locale, timeZone: c.body.timeZone ?? null, site })
+    },
     setup: (c) => {
       if (!this.setupNeeded) fail('conflict', 409)
       if (c.body.setupToken !== 'setup-token-0123456789') fail('forbidden', 403, 'wrong setup token')
@@ -1781,33 +3313,89 @@ export class MockServer {
       if (typeof c.body.timeZone === 'string') this.settings.timeZone = c.body.timeZone
       const u = this.addUser({ id: c.body.owner.username.toLowerCase().replace(/[^a-z0-9_-]/g, ''), username: c.body.owner.username, name: c.body.owner.name, role: 'owner', groupIds: [] }, c.body.owner.password)
       this.files.set('users', { type: 'folder', mtime: now() })
+      // like the server (onboarding/welcome.ts startWelcomeAtSetup): the owner's welcome steps start now, with the link's
+      // website, so the desktop app resumes them
+      const at = now()
+      const site = typeof c.body.site === 'string' ? normalizeWebsite(c.body.site) : null
+      this.welcome ??= this.welcomeSaved({ startedAt: at, updatedAt: at, teamType: null, steps: { profile: null, result: null, skills: null, files: null, tools: null, invite: null }, resultChatId: null, inviteShownAt: null, site, dismissedAt: null, finishedAt: null }, at)
       return { status: 201, cookie: this.startSession(u), body: { me: this.me(u, '') } }
     },
     login: (c) => {
       const u = this.users.find((x) => x.username === c.body.username)
       // like the server: before sign-in, the page's language header, else the team default
       const loc = Locale.safeParse(c.req.headers.get(LOCALE_HEADER)).data ?? this.settings.defaultLocale
-      const wrong = { ko: '아이디나 비밀번호가 맞지 않아요.', en: 'Wrong username or password.', id: 'Nama pengguna atau kata sandi salah.', ja: 'ユーザー名またはパスワードが正しくありません。', es: 'El nombre de usuario o la contraseña son incorrectos.' }[loc]
+      const wrong = { ko: '아이디나 비밀번호가 맞지 않아요.', en: 'Wrong username or password.', id: 'Nama pengguna atau kata sandi salah.', ja: 'ユーザー名またはパスワードが正しくありません。', es: 'El nombre de usuario o la contraseña son incorrectos.', zh: '用户名或密码不正确。' }[loc]
       if (!u || this.passwords.get(u.username) !== c.body.password) fail('unauthorized', 401, wrong)
+      // like the server: a switched-off account with its right password hears the truth (who can switch it back on)
+      if (u!.status !== 'active') fail('unauthorized', 401, (u!.role === 'guest'
+        ? { ko: '이 계정은 꺼져 있어요. 초대한 사람에게 물어봐 주세요.', en: 'This account was turned off. Ask the person who invited you.', id: 'Akun ini sudah dimatikan. Tanyakan kepada orang yang mengundang Anda.', ja: 'このアカウントはオフになっています。招待した人に聞いてください。', es: 'Esta cuenta se desactivó. Pregunte a la persona que le invitó.', zh: '此账号已被关闭。请询问邀请你的人。' }
+        : { ko: '이 계정은 꺼져 있어요. 팀장이나 관리자에게 물어봐 주세요.', en: 'This account was turned off. Ask the team owner or an admin.', id: 'Akun ini sudah dimatikan. Tanyakan kepada owner tim atau admin.', ja: 'このアカウントはオフになっています。チームのオーナーか管理者に聞いてください。', es: 'Esta cuenta se desactivó. Pregunte al propietario del equipo o a un administrador.', zh: '此账号已被关闭。请询问团队所有者或管理员。' })[loc], undefined, { reason: 'account_off' })
       if (u!.mustChangePassword) this.tempLogins.add(u!.id)
       else this.tempLogins.delete(u!.id)
       u!.lastSeenAt = now()
       return { cookie: this.startSession(u!), body: { me: this.me(u!, '') } }
     },
     logout: () => ({ cookie: `${DEV_SESSION_COOKIE}=; Path=/; Max-Age=0`, body: undefined }),
+    // "Continue in the Mac app" (server/src/auth/app-signin.ts): a code per person (the earlier one goes), 3 minutes, once
+    appSignIn: (c) => {
+      for (const [k, v] of this.appCodes) if (v.userId === c.user.id) this.appCodes.delete(k)
+      const code = (uuidv7() + uuidv7()).replace(/-/g, '').slice(0, 43)
+      const until = Date.now() + 3 * 60_000
+      this.appCodes.set(code, { userId: c.user.id, until })
+      return { code, expiresAt: new Date(until).toISOString() }
+    },
+    redeemAppSignIn: (c) => {
+      const a = this.appCodes.get(c.body.code)
+      // like the server: never in place of another person's sign-in, and the code stays unspent
+      if (a && a.until > Date.now() && c.user && c.user.id !== a.userId) fail('conflict', 409, 'This app is signed in as someone else on this team. Sign out first, then press the button in your browser again.', undefined, { reason: 'signed_in_as_other' })
+      this.appCodes.delete(c.body.code)
+      const u = a && a.until > Date.now() ? this.users.find((x) => x.id === a.userId && x.status === 'active') : undefined
+      if (!u) fail('gone', 410, 'This link has expired. Press the button in your browser again, or sign in with your password.')
+      return { cookie: this.startSession(u!), body: { me: this.me(u!, '') } }
+    },
+    // Sign in with Google (server/src/auth/google-login.ts): connect with the current password from a cookie session,
+    // then sign in with it; Google's page is the spec's (google-login.spec.ts), it comes back to googleReturn
+    startGoogleSignIn: (c) => this.googleStart(c.req, 'signin', null, typeof c.body.next === 'string' && c.body.next.startsWith('/') && !c.body.next.startsWith('//') && !c.body.next.includes('\\') ? c.body.next : null),
+    myGoogle: (c) => {
+      if (c.user.role === 'guest') fail('forbidden', 403)
+      const a = this.googleLogin.linked.get(c.user.id)
+      return { available: this.googleLogin.client === 'here', account: a ? { email: a.email, connectedAt: a.connectedAt, lastUsedAt: a.lastUsedAt } : null }
+    },
+    connectGoogle: (c) => {
+      const loc = this.localeOf(c.req)
+      if (c.user.role === 'guest') fail('forbidden', 403, serverMsg('googleGuest', loc))
+      if (this.googleLogin.client !== 'here') fail('unavailable', 503, serverMsg('googleSignInOff', loc))
+      if (this.passwords.get(c.user.username) !== c.body.password) fail('forbidden', 403, serverMsg('wrongPassword', loc), { 'body.password': 'wrong password' })
+      return this.googleStart(c.req, 'connect', { userId: c.user.id, session: this.sessionTokenOf(c.req) }, null)
+    },
+    disconnectGoogle: (c) => {
+      if (c.user.role === 'guest') fail('forbidden', 403)
+      this.googleLogin.linked.delete(c.user.id)
+    },
     me: (c) => this.me(c.user, ''),
     // team chat rooms and the people directory (the sidebar and the phone's 대화 tab read them on every page): like a
     // server whose people are in no room yet, and the active people by name only (server/src/routes/people.ts)
-    listRooms: () => ({ items: this.rooms, alerts: { threadReplies: this.notifyPrefs.roomThreadReplies, quietHours: this.notifyPrefs.quietHours, timeZone: 'Asia/Seoul', messagePreview: this.notifyPrefs.messagePreview } }),
+    // a guest: their one room and their DMs only (server/src/auth/guests.ts)
+    // a guest never renames a room (server/src/rooms/store.ts mayRename): canRename false for them
+    listRooms: (c) => ({ items: c.user.role === 'guest' ? this.rooms.filter((r) => r.kind === 'dm' || ((g) => !!g && this.guestPlacesOf(g).some((pl) => pl.id === r.id))(this.guests.get(c.user.id))).map((r) => ({ ...r, canRename: false })) : this.rooms, alerts: { threadReplies: this.notifyPrefs.roomThreadReplies, quietHours: this.notifyPrefs.quietHours, timeZone: 'Asia/Seoul', messagePreview: this.notifyPrefs.messagePreview } }),
     // Slack (docs/SLACK.md): a team that uses Slack, nobody linked yet, "Sign in with Slack" not set up: Settings › 앱
-    // 커넥터 shows the Slack line with how to get a link; Admin › Slack shows a connected app
-    mySlack: () => ({ available: true, workspace: 'Acme', link: null, signIn: false, emailSetByOther: false }),
+    // 커넥터 shows the Slack line with how to get a link; Admin › Connected apps › Slack shows a connected app. POST
+    // /__test/slack changes any of it (Add to Slack offered, added through the hosting service, removed in Slack, linked)
+    mySlack: () => ({ available: true, workspace: 'Acme', link: null, signIn: false, emailSetByOther: false, read: false, ...this.slackOver.mine }),
+    // "슬랙에 보내기" (server/src/integrations/slack/send.ts): two channels, and a card sent (nothing about access to warn)
+    slackChannels: () => ({ items: [{ id: 'C0GENERAL', name: 'general', private: false }, { id: 'C0POSTER', name: '12월-포스터', private: false }] }),
+    sendToSlack: () => ({ status: 'sent' as const }),
     slackAdmin: () => ({
-      enabled: true, tokens: true, workspace: { teamId: 'T0ACME', name: 'Acme', url: 'https://acme.slack.com' }, botName: 'trina', appId: 'A0ACME',
+      mode: 'own', official: false, enabled: true, tokens: true, workspace: { teamId: 'T0ACME', name: 'Acme', url: 'https://acme.slack.com' }, botName: 'trina', appId: 'A0ACME',
       state: 'connected', lastError: null, linkOrigin: 'http://127.0.0.1', linked: 0, manifest: '{}', createUrl: 'https://api.slack.com/apps?new_app=1',
-      signIn: false, redirectUrl: null,
+      signIn: false, redirectUrl: null, readScopes: null, missingScopes: [], ...this.slackOver.admin,
     }),
-    listPeople: () => ({ people: this.users.filter((u) => u.status === 'active').map((u) => ({ id: u.id, name: u.name, ...((st) => (st ? { statusMessage: st } : {}))(this.liveStatus(u.id)) })) }),
+    // a guest sees only the people of their place, and a guest only those of theirs (reachFilter); Person.guest tags them
+    listPeople: (c) => {
+      const mine = c.user.role === 'guest' ? this.guestPeers(c.user.id) : null
+      const reach = (u: User) => (mine ? mine.has(u.id) : u.role !== 'guest' || this.guestPeers(u.id).has(c.user.id))
+      return { people: this.users.filter((u) => u.status === 'active' && reach(u)).map((u) => ({ id: u.id, name: u.name, ...(u.role === 'guest' ? { guest: true, ...((l) => (l.length ? { guestPlaces: l } : {}))(this.personGuestPlaces(u, c.user.id)) } : {}), ...((st) => (st ? { statusMessage: st } : {}))(this.liveStatus(u.id)) })) }
+    },
     // my status message (server/src/routes/people.ts): the server's rules; my windows and the team read again
     setMyStatus: (c) => {
       this.setStatus(c.user.id, c.body, c.user.localeChoice ?? this.settings.defaultLocale)
@@ -1828,6 +3416,11 @@ export class MockServer {
     },
     updateMe: (c) => {
       const u = c.user as User & { prefs?: Me['user']['prefs'] }
+      // like the server: a changed e-mail (a sign-in name) needs the password again
+      if (c.body.email !== undefined && c.body.email !== (u.email ?? null)) {
+        if (c.body.password === undefined && c.body.reauthFlow === undefined) fail('validation', 400, 'password required', { 'body.password': 'required' })
+        if (c.body.password !== undefined && c.body.password !== this.passwords.get(u.username)) fail('forbidden', 403, serverMsg('wrongPassword', this.localeOf(c.req)), { 'body.password': 'wrong password' })
+      }
       if (c.body.name) u.name = c.body.name
       if (c.body.locale !== undefined) u.localeChoice = c.body.locale
       this.syncLocales()
@@ -1853,6 +3446,63 @@ export class MockServer {
     },
     // Settings > Usage: made-up numbers for whoever is signed in (the real server reads only the caller's own turns,
     // tests/unit/a-my-usage.test.ts); the owner has a monthly limit of their own and a group's daily one
+    // like server/src/routes/auth.ts PUT /api/me/web-access: on needs the team and the current risk sentence's version
+    setMyWebAccess: (c) => {
+      if (c.body.on) {
+        if (!this.webTeam()) fail('conflict', 409, 'The team does not allow this.', undefined, { reason: 'web_allow_all_off' })
+        if (c.body.acceptWarning !== WEB_ALLOW_ALL_WARNING_VERSION) fail('conflict', 409, 'Accept the warning first.', undefined, { reason: 'web_allow_all_warning' })
+        this.webAccess.add(c.user.id)
+      } else this.webAccess.delete(c.user.id)
+      this.publish(WEB_ACCESS_CHANGED)
+      return { allowAll: this.webAccess.has(c.user.id) }
+    },
+    // like server/src/routes/chrome.ts: the person's own links only; pair needs a signed-in member (a guest: 403)
+    chromeLinks: (c) => ({ links: this.chromeLinks.get(c.user.id) ?? [], allProfiles: { on: this.chromeAllProfiles.has(c.user.id), offered: true } }),
+    chromeSetAllProfiles: (c) => {
+      if (c.body.on) this.chromeAllProfiles.add(c.user.id)
+      else this.chromeAllProfiles.delete(c.user.id)
+      return { on: c.body.on, offered: true }
+    },
+    chromeUnlink: (c) => {
+      const mine = this.chromeLinks.get(c.user.id) ?? []
+      if (!mine.some((l) => l.id === c.params.id)) fail('not_found', 404, 'Not found')
+      this.chromeLinks.set(c.user.id, mine.filter((l) => l.id !== c.params.id))
+      return undefined
+    },
+    chromeUpdateLink: (c) => {
+      const mine = this.chromeLinks.get(c.user.id) ?? []
+      const l = mine.find((x) => x.id === c.params.id)
+      if (!l) fail('not_found', 404, 'Not found')
+      if (c.body.label !== undefined) l!.label = c.body.label
+      if (c.body.onlyListed !== undefined) { l!.onlyListed = c.body.onlyListed; if (c.body.onlyListed) l!.allSites = false }
+      if (c.body.allSites !== undefined) { l!.allSites = c.body.allSites; if (c.body.allSites) l!.onlyListed = false }
+      if (c.body.addSite && !l!.sites.includes(c.body.addSite)) l!.sites = [...l!.sites, c.body.addSite].sort()
+      if (c.body.removeSite) l!.sites = l!.sites.filter((x) => x !== c.body.removeSite)
+      if (c.body.history !== undefined) l!.history = c.body.history
+      return l
+    },
+    // like server/src/routes/chrome.ts: only the person it is for, while open; another's, answered or expired: 404
+    browserAsk: (c) => {
+      const a = this.browserAsks.get(c.params.id)
+      if (!a || a.userId !== c.user.id || a.decision || Date.parse(a.view.expiresAt) < Date.now()) fail('not_found', 404, 'Not found')
+      return a!.view
+    },
+    browserAskDecide: (c) => {
+      const a = this.browserAsks.get(c.params.id)
+      if (!a || a.userId !== c.user.id || a.decision || Date.parse(a.view.expiresAt) < Date.now()) fail('not_found', 404, 'Not found')
+      a!.decision = c.body.decision
+      return undefined
+    },
+    resumeRemoteConnectorBrowser: (c) => {
+      this.browserResumed.push(c.params.id)
+      return undefined
+    },
+    chromePair: (c) => {
+      if (c.user.role === 'guest') fail('forbidden', 403, 'Not for guests')
+      const code = crypto.randomUUID().replace(/-/g, '').padEnd(43, 'A').slice(0, 43)
+      this.chromeCodes.push({ userId: c.user.id, challenge: c.body.challenge, code })
+      return { code, expiresAt: new Date(Date.now() + 5 * 60_000).toISOString() }
+    },
     myUsage: (c) => {
       const mine = c.user.id === 'olga'
       const end = new Date(Date.now() + 5 * 86400_000).toISOString()
@@ -1868,17 +3518,69 @@ export class MockServer {
       }
     },
     mySessions: () => ({ items: [{ id: '0192f0a0-0000-7000-8000-000000000000', client: 'web', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36', createdAt: now(), lastSeenAt: now(), expiresAt: now(), current: true }] }),
+    // a reset link (server/src/auth/password-reset.ts): whose account while unused; a new password ends every other session
+    // of that person and signs in here
+    passwordResetInfo: (c) => {
+      const l = this.resetLinks.get(c.params.token!) ?? fail('not_found', 404)
+      const u = this.users.find((x) => x.id === l.userId)
+      // used, expired or its person gone: nothing about the account
+      if (!u || l.usedAt || Date.parse(l.expiresAt) <= Date.now()) return { valid: false, username: null, name: null, expiresAt: null }
+      return { valid: true, username: u.username, name: u.name, expiresAt: l.expiresAt }
+    },
+    completePasswordReset: (c) => {
+      const l = this.resetLinks.get(c.params.token!)
+      if (!l || l.usedAt || Date.parse(l.expiresAt) <= Date.now()) fail('gone', 410)
+      const u = this.users.find((x) => x.id === l!.userId) ?? fail('not_found', 404)
+      this.passwords.set(u.username, c.body.newPassword)
+      u.mustChangePassword = false
+      this.tempLogins.delete(u.id)
+      l!.usedAt = now()
+      for (const [token, id] of this.sessions) if (id === u.id) this.sessions.delete(token)
+      // like the server: a completed reset link disconnects Google too
+      this.googleLogin.linked.delete(u.id)
+      u.lastSeenAt = now()
+      return { cookie: this.startSession(u), body: { me: this.me(u, '') } }
+    },
+    // account deletion requests (server/src/auth/deletion-requests.ts): the owner cannot ask; asking again changes nothing
+    myDeletionRequest: (c) => this.deletionOf(c.user),
+    requestAccountDeletion: (c) => {
+      if (c.user.role === 'owner') fail('conflict', 409)
+      if (c.body.password !== this.passwords.get(c.user.username)) fail('forbidden', 403, 'Wrong password.', { 'body.password': 'wrong password' })
+      if (!this.deletionRequests.has(c.user.id)) this.deletionRequests.set(c.user.id, now())
+      return this.deletionOf(c.user)
+    },
+    cancelAccountDeletion: (c) => {
+      this.deletionRequests.delete(c.user.id)
+      return this.deletionOf(c.user)
+    },
     inviteInfo: (c) => {
       const i = this.invites.find((x) => x.token === c.params.token)
       if (!i) fail('not_found', 404)
-      return { teamName: this.settings.teamName, role: i!.role, expiresAt: i!.expiresAt, valid: !i!.usedAt }
+      // a guest invite names its place (InviteInfo.guestPlace)
+      const place = (i as { guestPlace?: { kind: 'room' | 'project'; id: string } }).guestPlace
+      const named = place ? this.guestPlaceNamed(place) : null
+      // why it does not work (InviteInfo.reason), as POST /__test/invite-reason sets it; used = used
+      const reason = (i as { deadReason?: string }).deadReason ?? (i!.usedAt ? 'used' : undefined)
+      if (reason) return { teamName: this.settings.teamName, role: i!.role, expiresAt: i!.expiresAt, valid: false, reason: reason as 'used', inviterName: null }
+      // a guest link while the guests are full keeps its inviter (guest walkthrough M3)
+      const guestsFull = i!.role === 'guest' && this.guestCap !== null && this.users.filter((u) => u.role === 'guest' && u.status === 'active').length >= this.guestCap
+      // Join with Google: not for a guest invite, and only where the Google client returns (server/src/auth/google-signup.ts)
+      const google = i!.role !== 'guest' && this.googleLogin.client === 'here'
+      return { teamName: this.settings.teamName, role: i!.role, expiresAt: i!.expiresAt, valid: !i!.usedAt, ...(guestsFull ? { full: true } : {}), ...(google ? { googleSignUp: true as const } : {}), ...(i!.leadFor ? { lead: true } : {}), ...(i!.role === 'guest' ? { inviterName: i!.createdBy?.name ?? null } : {}), ...(named ? { guestPlace: { kind: named.kind, name: named.name } } : {}), ...(named && (i as { guestName?: string }).guestName ? { guestName: (i as { guestName?: string }).guestName } : {}) }
     },
     acceptInvite: (c) => {
       const i = this.invites.find((x) => x.token === c.params.token && !x.usedAt)
       if (!i) fail('gone', 410)
+      // a reason set after the page was opened (its maker lost access meanwhile): 410 with it, like the server
+      const late = (i as { lateReason?: string }).lateReason
+      if (late) { (i as { deadReason?: string }).deadReason = late; throw new Fail('gone', 410, 'This link no longer works.', undefined, { reason: late }) }
+      if (i!.role === 'guest') this.assertGuestFree()
       const u = this.addUser({ id: c.body.username.toLowerCase(), username: c.body.username, name: c.body.name, role: i!.role, groupIds: i!.groupIds, localeChoice: c.body.locale ?? null }, c.body.password)
       i!.usedAt = now()
       i!.usedBy = { id: u.id, name: u.name }
+      // a guest: their one place (a project: a person rule on its folder, as the members dialog writes it)
+      const gi = i as typeof i & { guestPlace?: { kind: 'room' | 'project'; id: string }; guestAi?: GuestAiChoice }
+      if (gi.role === 'guest' && gi.guestPlace) this.makeGuest(u, gi.guestPlace, gi.guestAi ?? { mode: 'none' }, gi.createdBy?.id ?? null)
       u.lastSeenAt = now()
       // a lead link (팀장 넘기기): the owner who flagged it gets the card, an Inbox notice and the realtime notice
       if (i!.leadFor && i!.leadBy) {
@@ -1889,6 +3591,15 @@ export class MockServer {
       }
       return { status: 201, cookie: this.startSession(u), body: { me: this.me(u, '') } }
     },
+    // Join with Google from an invite: the token in the body, an accept's checks, then Google (guests: a password)
+    startGoogleInvite: (c) => {
+      const i = this.invites.find((x) => x.token === c.body.token && !x.usedAt)
+      if (!i) fail('gone', 410)
+      if (i!.role === 'guest') fail('forbidden', 403, serverMsg('googleGuestJoin', this.localeOf(c.req)), undefined, { reason: 'guest_password_only' })
+      const username = c.body.username
+      if (username && this.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) fail('conflict', 409, '이미 쓰고 있는 아이디예요.', { 'body.username': 'taken' })
+      return this.googleStart(c.req, 'join', null, '/invite', { kind: 'invite', token: c.body.token, username: username ?? null, name: c.body.name ?? null, locale: c.body.locale ?? null })
+    },
 
     listChats: (c) => {
       const q = (c.query.q ?? '').toLowerCase()
@@ -1897,6 +3608,8 @@ export class MockServer {
       if (c.query.projectId) list = list.filter((x) => x.projectId === c.query.projectId)
       if (c.query.sideRoomId) list = list.filter((x) => x.sideRoomId === c.query.sideRoomId)
       if (q) list = list.filter((x) => x.title.toLowerCase().includes(q) || this.messages.some((m) => m.chatId === x.id && m.content.toLowerCase().includes(q)))
+      // ids: only these chats of my list (the originals of continuations no page brought), pins not first
+      if (c.query.ids) { const ids = String(c.query.ids).split(','); return { items: list.filter((x) => ids.includes(x.id)).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)), nextCursor: null } }
       const newest = [...list].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
       // pinned chats first (server/src/routes/chats.ts listChats), not in a search or the trash
       if (q || trash) return { items: newest, nextCursor: null }
@@ -1907,17 +3620,61 @@ export class MockServer {
       const e = this.enginesResponse()
       const canChoose = this.canChoose(c.user)
       return {
-        canChoose, defaultEngine: this.settings.defaultEngine, defaultModel: this.settings.defaultModel,
-        engines: canChoose ? e.engines.filter((x) => x.enabled).map((x) => ({ id: x.id, label: x.label, models: x.models })) : [],
+        canChoose, defaultEngine: this.settings.defaultEngine, defaultModel: this.settings.defaultModel, defaultEffort: this.settings.defaultEffort ?? null,
+        // like the server: Claude Code and Codex take a depth (빠르게 · 보통 · 꼼꼼하게), the API engine none
+        // (the levels per engine: docs/decisions/20261208-engine-picker-t3-style.md)
+        engines: canChoose ? e.engines.filter((x) => x.enabled).map((x) => ({ id: x.id, label: x.label, models: x.models, effort: x.id !== 'api', ...(x.id !== 'api' ? { efforts: ['quick', 'normal', 'thorough'] as Effort[] } : {}) })) : [],
       }
     },
     createChat: (c) => {
       this.guardEngine('createChat', c.user, c.body, { engine: this.settings.defaultEngine, model: this.settings.defaultModel })
-      const chat: Chat = { id: uuidv7(), projectId: c.body.projectId ?? null, title: c.body.title ?? '', engine: c.body.engine ?? 'claude-code', model: c.body.model ?? null, createdAt: now(), updatedAt: now(), deletedAt: null, runState: 'idle', ...(c.body.sideRoomId ? { sideRoomId: c.body.sideRoomId } : {}) }
+      const chat: Chat = { id: uuidv7(), projectId: c.body.projectId ?? null, title: c.body.title ?? '', engine: c.body.engine ?? 'claude-code', model: c.body.model ?? null, ...(c.body.effort ? { effort: c.body.effort } : {}), createdAt: now(), updatedAt: now(), deletedAt: null, runState: 'idle', ...(c.body.sideRoomId ? { sideRoomId: c.body.sideRoomId } : {}) }
       this.chats.push(chat)
       return { status: 201, body: chat }
     },
-    getChat: (c) => this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404),
+    // "Continue in a chat only you see" (server chat/fork.ts): a new chat of mine, in the shared chat's project (one shared
+    // with people: outside projects), with its finished messages as I see them; the original is not changed
+    forkChat: (c) => {
+      const src = this.chats.find((y) => y.id === c.params.id && !y.deletedAt) ?? fail('not_found', 404)
+      // a shared chat: in its project (one shared with people: outside projects); my own chat ("Fork"): in its own
+      // project; someone else's private chat: 404
+      const shared = this.sharedChats.has(src.id) || this.peopleShared.has(src.id)
+      if (!shared && (this.chatOwners.get(src.id) ?? c.user.id) !== c.user.id) fail('not_found', 404)
+      if (src.sideRoomId || src.schedule) fail('conflict', 409, '이 채팅은 나만 보는 채팅으로 이어 할 수 없어요.', undefined, { reason: 'fork_not_here' })
+      // (a chat shared with people forks outside projects: its shared layer's projectId is not a project's)
+      const proj = this.peopleShared.has(src.id) ? null : shared ? this.sharedChats.get(src.id)?.projectId : src.projectId
+      const shown = this.path(src.id)
+      const cut = shown.findIndex((m) => m.status === 'streaming')
+      const msgs = cut < 0 ? shown : shown.slice(0, cut)
+      while (msgs.length && msgs[msgs.length - 1]!.role === 'user') msgs.pop()
+      if (!msgs.some((m) => m.role === 'assistant')) fail('conflict', 409, '아직 이어 갈 내용이 없어요. 답이 끝나면 다시 해 주세요.', undefined, { reason: 'fork_nothing' })
+      // under the chat it came from in my history (Chat.forkParents: mine, and the first one that is not)
+      const parents = [src.id, ...(shared ? [] : src.forkParents ?? [])].slice(0, 8)
+      // "<title> (이어서)" (once), the line back with the original's title
+      const title = !src.title || src.title.endsWith(' (이어서)') ? src.title : `${src.title} (이어서)`
+      const chat: Chat = { id: uuidv7(), projectId: proj ?? null, title, engine: src.engine, model: src.model, createdAt: now(), updatedAt: now(), deletedAt: null, runState: 'idle', forkedFrom: { title: src.title, chatId: src.id }, forkParents: parents }
+      this.chats.push(chat)
+      this.chatOwners.set(chat.id, c.user.id)
+      const ids = new Map<string, string>()
+      for (const m of msgs) {
+        const copy = this.message({ ...m, id: uuidv7(), chatId: chat.id, parentId: m.parentId ? ids.get(m.parentId) ?? null : null, branch: { index: 0, count: 1, siblingIds: [] } })
+        ids.set(m.id, copy.id)
+      }
+      this.activeLeaf.set(chat.id, ids.get(msgs[msgs.length - 1]!.id)!)
+      this.forkUnnamed.add(chat.id)
+      return { status: 201, body: chat }
+    },
+    getChat: (c) => {
+      const x = this.chats.find((y) => y.id === c.params.id) ?? fail('not_found', 404)
+      // a shared chat of a project in the trash: 404, with why for its members (chat/shared.ts chatFor; QA TC-1060)
+      const s = this.sharedChats.get(x.id)
+      const tp = s && this.projects.find((y) => y.id === s.projectId)
+      if (tp?.inTrash) fail('not_found', 404, undefined, undefined, this.projectWasMember(tp, c.user) ? { reason: 'project_in_trash', projectId: tp.id } : undefined)
+      // a shared chat of a project the caller was taken out of: 404 with the project's name (QA TC-1067)
+      const pr = x.projectId ? this.projects.find((p) => p.id === x.projectId) : undefined
+      if (pr && !x.deletedAt && this.sharedChats.has(x.id) && this.formerMembers.has(`${pr.id}:${c.user.id}`) && !this.projectSees(pr, c.user)) this.notFoundFor(pr.id, c.user.id)
+      return x
+    },
     getChatQueue: (c) => {
       const assistant = this.messages.find(m => m.chatId === c.params.id && m.status === 'streaming')
       const position = assistant ? this.queuePositions.get(c.params.id!) ?? 0 : null
@@ -1927,7 +3684,12 @@ export class MockServer {
     updateChat: (c) => {
       const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
       this.guardEngine('updateChat', c.user, c.body, chat)
-      Object.assign(chat, Object.fromEntries(Object.entries(c.body).filter(([, v]) => v !== undefined)))
+      // "Detach to top level" (routes/chats.ts): the fork stands at the top of my history; its last activity stays
+      const { forkParent, ...rest } = c.body
+      if (forkParent === null) delete chat.forkParents
+      // the person's own name is never replaced (server chat/title.ts)
+      if (rest.title !== undefined) this.forkUnnamed.delete(chat.id)
+      Object.assign(chat, Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)))
       return chat
     },
     deleteChat: (c) => {
@@ -1967,7 +3729,119 @@ export class MockServer {
       chat.deletedAt = null
       return chat
     },
-    listMessages: (c) => ({ items: this.path(c.params.id!), nextCursor: null }),
+    listMessages: (c) => ({ items: this.path(c.params.id!).map((m) => { const th = m.role === 'assistant' ? this.threadSummary(m.id, c.user.id) : null; return th ? { ...m, thread: th } : m }), nextCursor: null }),
+    listChatThread: (c) => {
+      const { chat, m } = this.threadRoot(c.params.id!, c.params.messageId!)
+      const view = this.view(m)
+      const th = this.threadSummary(m.id, c.user.id)
+      const replies = this.chatThreadReplies.filter((r) => r.rootId === m.id)
+      const shown = this.path(chat.id).some((x) => x.id === m.id)
+      return { root: th ? { ...view, thread: th } : view, replies: replies.slice(-50).map((r) => this.threadReplyOut(r, c.user.id)), nextCursor: null, canReply: !this.allConfidential && replies.length < 500, ...(this.allConfidential ? { readOnlyReason: 'safe_ops' } : {}), version: { index: view.branch.index + 1, count: view.branch.count }, onShownBranch: shown, full: replies.length >= 500, ...(!this.allConfidential ? { people: this.threadPeople(c.user.id) } : {}) }
+    },
+    sendChatThreadReply: (c) => {
+      const { m } = this.threadRoot(c.params.id!, c.params.messageId!)
+      if (this.allConfidential) fail('conflict', 409, '이 팀의 보안 설정 때문에 공유 채팅을 이어갈 수 없어요.', undefined, { reason: 'safe_ops' })
+      const again = this.chatThreadReplies.find((r) => r.authorId === c.user.id && r.clientId === c.body.clientId)
+      if (again) return { status: 201, body: this.threadReplyOut(again, c.user.id) }
+      // the server keeps only mentions of people who see the thread (threadPeople)
+      const allowed = new Set(this.threadPeople(c.user.id).map((u) => u.id))
+      const mentions = [...new Set((c.body.mentions ?? []) as string[])].filter((id) => allowed.has(id))
+      const r = { id: uuidv7(), chatId: c.params.id!, rootId: m.id, authorId: c.user.id, content: String(c.body.text).trimEnd(), clientId: String(c.body.clientId), createdAt: now(), mentions }
+      this.chatThreadReplies.push(r)
+      const follows = this.chatThreadFollows.get(m.id) ?? new Map<string, string | null>()
+      this.chatThreadFollows.set(m.id, follows)
+      const asker = this.messages.find((x) => x.id === m.parentId)?.author?.id
+      if (asker && !follows.has(asker)) follows.set(asker, null)
+      follows.set(c.user.id, r.id)
+      // (every window of the mock hears it; the summary as its sender sees it, nothing new for them)
+      this.publish({ type: 'chat.thread', data: { chatId: r.chatId, rootId: m.id, change: 'reply', reply: { ...this.threadReplyOut(r, c.user.id), canDelete: false }, thread: { ...this.threadSummary(m.id, c.user.id)!, newReplies: false } } })
+      return { status: 201, body: this.threadReplyOut(r, c.user.id) }
+    },
+    deleteChatThreadReply: (c) => {
+      const r = this.chatThreadReplies.find((x) => x.id === c.params.replyId && x.chatId === c.params.id) ?? fail('not_found', 404)
+      const chat = this.chats.find((x) => x.id === r.chatId)
+      if (r.authorId !== c.user.id && chat?.shared?.by.id !== c.user.id) fail('forbidden', 403)
+      this.chatThreadReplies = this.chatThreadReplies.filter((x) => x.id !== r.id)
+      this.publish({ type: 'chat.thread', data: { chatId: r.chatId, rootId: r.rootId, change: 'deleted', replyId: r.id, thread: this.threadSummary(r.rootId, c.user.id) } })
+      return undefined
+    },
+    listPeopleMessages: (c) => {
+      const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      const all = this.peopleMsgs.filter((p) => p.chatId === chat.id)
+      // newest page first, oldest first within it; the cursor: the oldest id of the page before
+      const before = c.query.cursor ? all.filter((p) => p.id < String(c.query.cursor)) : all
+      const page = before.slice(-50)
+      return { items: page.map((p) => this.peopleOut(p, c.user.id)), nextCursor: before.length > page.length ? page[0]!.id : null }
+    },
+    sendPeopleMessage: (c) => {
+      const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      if (!this.sharerOf(chat.id)) fail('conflict', 409, '여러 사람이 보는 채팅에서만 보낼 수 있어요.', undefined, { reason: 'people_messages_shared_only' })
+      if (this.allConfidential) fail('conflict', 409, '이 팀의 보안 설정 때문에 공유 채팅을 이어갈 수 없어요.', undefined, { reason: 'safe_ops' })
+      const again = this.peopleMsgs.find((p) => p.authorId === c.user.id && p.clientId === c.body.clientId)
+      if (again) return { status: 201, body: this.peopleOut(again, c.user.id) }
+      const replyTo = c.body.replyTo as { kind: 'message' | 'people'; id: string } | undefined
+      if (replyTo && !this.quoteOf(chat.id, replyTo)) fail('not_found', 404)
+      const allowed = new Set(this.mentionPeople(c.user.id, chat.id).map((u) => u.id))
+      const mentions = [...new Set((c.body.mentions ?? []) as string[])].filter((id) => allowed.has(id))
+      // its photos and files: the sender's uploads of this chat (server: the same steps as a message to Trina there)
+      const attachments = ((c.body.attachmentIds ?? []) as string[]).map((id) => this.attachments.get(id)).filter(Boolean).map((a) => { const { data: _d, ...rest } = a!; return rest as Attachment })
+      if (attachments.length !== new Set((c.body.attachmentIds ?? []) as string[]).size) fail('validation', 400, '첨부 파일을 찾을 수 없어요. 다시 올려 주세요.')
+      const p = { id: uuidv7(), chatId: chat.id, authorId: c.user.id, content: String(c.body.content ?? ''), mentions, ...(replyTo ? { replyTo } : {}), clientId: String(c.body.clientId), createdAt: now(), editedAt: null, ...(attachments.length ? { attachments } : {}) }
+      this.peopleMsgs.push(p)
+      this.publish({ type: 'chat.people', data: { chatId: chat.id, change: 'created', message: { ...this.peopleOut(p, '-'), canEdit: false, canDelete: false } } })
+      // each person it mentions: a mention row in their Inbox, told at once (server/src/chat/message-notices.ts note)
+      for (const uid of mentions) this.note(uid, { kind: 'chat_mention', chatId: chat.id, peopleId: p.id, byId: c.user.id })
+      return { status: 201, body: this.peopleOut(p, c.user.id) }
+    },
+    editPeopleMessage: (c) => {
+      const p = this.peopleMsgs.find((x) => x.id === c.params.messageId && x.chatId === c.params.id) ?? fail('not_found', 404)
+      if (p.authorId !== c.user.id) fail('forbidden', 403, undefined, undefined, { reason: 'people_message_not_yours' })
+      if (p.deleted) fail('conflict', 409)
+      p.content = String(c.body.content)
+      if (c.body.mentions) p.mentions = c.body.mentions as string[]
+      p.editedAt = now()
+      this.publish({ type: 'chat.people', data: { chatId: p.chatId, change: 'edited', message: { ...this.peopleOut(p, '-'), canEdit: false, canDelete: false } } })
+      return this.peopleOut(p, c.user.id)
+    },
+    deletePeopleMessage: (c) => {
+      const p = this.peopleMsgs.find((x) => x.id === c.params.messageId && x.chatId === c.params.id) ?? fail('not_found', 404)
+      if (p.authorId !== c.user.id && this.sharerOf(p.chatId) !== c.user.id) fail('forbidden', 403)
+      p.deleted = true
+      p.content = ''
+      p.mentions = []
+      delete p.replyTo
+      delete p.attachments
+      this.publish({ type: 'chat.people', data: { chatId: p.chatId, change: 'deleted', message: this.peopleOut(p, '-') } })
+      return this.peopleOut(p, c.user.id)
+    },
+    chatWatchers: (c) => {
+      const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      if (!this.sharerOf(chat.id) && !chat.shared) return { people: [] }
+      const ids = new Set(this.chatWatcherIds.get(chat.id) ?? [])
+      return { people: this.mentionPeople(c.user.id, chat.id).filter((u) => ids.has(u.id)) }
+    },
+    chatMentionPeople: (c) => {
+      const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      return { people: this.sharerOf(chat.id) ? this.mentionPeople(c.user.id, chat.id) : [] }
+    },
+    setChatNotifyLevel: async (c) => {
+      const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      if (!this.sharerOf(chat.id)) fail('bad_request', 400, undefined, undefined, { reason: 'chat_mute_people_only' })
+      const key = `${c.user.id}:${chat.id}`
+      if (c.body.level) this.notifyLevels.set(key, c.body.level)
+      else this.notifyLevels.delete(key)
+      const level = this.notifyLevels.get(key) ?? (chat.projectId ? 'mentions' : 'all')
+      // the chat as this person sees it (its shared layer's view), with the level
+      const seen = (await this.handlers.getChat!({ ...c, params: { id: chat.id } })) as Chat
+      return { ...seen, notifyLevel: level, notifyLevelSource: this.notifyLevels.has(key) ? ('own' as const) : ('kind_default' as const), muted: level === 'off' ? (true as const) : undefined }
+    },
+    markChatThreadRead: (c) => {
+      const { m } = this.threadRoot(c.params.id!, c.params.messageId!)
+      if (!this.chatThreadReplies.some((r) => r.id === c.body.upTo && r.rootId === m.id)) fail('not_found', 404)
+      const follows = this.chatThreadFollows.get(m.id)
+      if (follows?.has(c.user.id) && (follows.get(c.user.id) ?? '') < c.body.upTo) follows.set(c.user.id, c.body.upTo)
+      return undefined
+    },
     messageSources: (c) => {
       const m = this.messages.find((x) => x.id === c.params.messageId && x.chatId === c.params.id) ?? fail('not_found', 404)
       const files: MessageSourceFile[] = []
@@ -1978,40 +3852,19 @@ export class MockServer {
       }
       return { files, unavailable }
     },
-    // "대화방에 보내기": like server/src/chat/answer-share.ts, short. A row per linked file; an answer with recorded
-    // sources has the provenance line (the room's other members, the folders of the sources I may open, more I cannot)
+    // "대화방에 보내기": like server/src/chat/answer-share.ts, short. The press sends it; links stay links
     shareAnswerToRoom: (c) => {
       const m = this.messages.find((x) => x.id === c.params.messageId && x.chatId === c.params.id && x.role === 'assistant') ?? fail('not_found', 404)
       const room = this.rooms.find((r) => r.id === c.body.roomId) ?? fail('not_found', 404)
-      if (m.status !== 'done' || !m.content.trim()) fail('conflict', 409, '끝난 답변만 대화방에 보낼 수 있어요. 답변이 끝난 뒤 다시 보내 주세요.')
+      if (m.status !== 'done' || !m.content.trim()) fail('conflict', 409, '끝난 답변만 대화에 보낼 수 있어요. 답변이 끝난 뒤 다시 보내 주세요.')
       const list = this.roomMessages.get(room.id) ?? []
       const again = this.sharedByClientId.get(c.body.clientMessageId)
       if (again) return { status: 'sent', message: again, cut: !!again.sharedAnswer?.cut }
       const { body, at, cut } = answerShareBody(c.body.note, m.content, '…(이하 생략) 전체는 내 트리나 기록에서')
-      const others = Math.max(1, room.memberCount - 1)
-      // a person's own folder and finance/ are closed to the room's other members; anything else here they open
-      const rows: AnswerShareFile[] = answerFilePaths(body.slice(at), 100).map((p) => {
-        const f = this.files.get(p)
-        if (f?.type !== 'file' || this.access(p, c.user) === 'none') return { name: '', missing: true, attach: 'hidden', unable: others }
-        const unable = p.startsWith('users/') || p.startsWith('finance/') ? others : 0
-        return { name: p.slice(p.lastIndexOf('/') + 1), path: p, missing: false, attach: !unable ? 'no' : f.data!.byteLength > SMALL_UPLOAD_MAX ? 'too_big' : 'yes', unable }
-      })
-      const used = this.sources.get(m.id) ?? []
-      const mine = used.filter((f) => this.access(f.path, c.user) !== 'none')
-      const folders = [...new Set(mine.map((f) => f.path.split('/').slice(0, -1).join('/')))]
-      const provenance = used.length ? { people: others, places: folders.map((path) => ({ kind: 'folder' as const, path })), otherPlaces: mine.length < used.length } : null
-      const confirmKey = `mock-${room.id}-${this.shareEpoch}`
-      const may = new Set(rows.filter((r) => r.attach === 'yes').map((r) => r.path!))
-      const attach = [...new Set((c.body.attach ?? []) as string[])]
-      if (rows.some((r) => r.unable > 0) || provenance) {
-        const yes = c.body.confirmKey === confirmKey || (c.body.confirmKey === undefined && (c.body.confirm ?? 0) >= others)
-        if (!yes) return { status: 'confirm', people: others, places: provenance?.places ?? [], otherPlaces: !!provenance?.otherPlaces || rows.some((r) => r.missing), files: rows, provenance, confirmKey, ...(c.body.confirmKey !== undefined ? { reason: 'changed' as const } : {}) }
-        if (attach.length > ROOM_FILES_MAX || attach.some((p) => !may.has(p))) fail('validation', 400)
-      }
       // the team files it links to that I may open (a viewer's own check, like an AI answer in a room)
       const linked = [...body.matchAll(/[?&]path=([^&)\s#]+)/g)].map((x) => decodeURIComponent(x[1]!))
       const openable = [...new Set(linked)].filter((p) => this.files.get(p)?.type === 'file' && this.access(p, c.user) !== 'none')
-      const files: RoomFile[] = (may.size ? attach : []).map((p) => ({ id: uuidv7(), name: p.slice(p.lastIndexOf('/') + 1), size: this.files.get(p)!.data!.byteLength, mime: mimeOf(p) ?? 'application/octet-stream', kind: 'text', thumb: false }))
+      const files: RoomFile[] = []
       const seq = Math.max(room.lastSeq, 0, ...list.map((x) => x.seq)) + 1
       const message = RoomMessage.parse({
         id: uuidv7(), roomId: room.id, seq, authorKind: 'user', author: { id: c.user.id, name: c.user.name }, askedBy: null, visibility: 'room', body, replyTo: null,
@@ -2025,7 +3878,7 @@ export class MockServer {
       return { status: 'sent', message, cut }
     },
     // the rooms' own reads: what was sent here, the room's people, no AI at work
-    getRoom: (c) => this.rooms.find((r) => r.id === c.params.id) ?? fail('not_found', 404),
+    getRoom: (c) => ((r) => (c.user.role === 'guest' ? { ...r, canRename: false } : r))(this.rooms.find((r) => r.id === c.params.id) ?? fail('not_found', 404)),
     listRoomMessages: (c) => {
       const room = this.rooms.find((r) => r.id === c.params.id) ?? fail('not_found', 404)
       return { items: this.roomMessages.get(room.id) ?? [], nextCursor: null }
@@ -2042,6 +3895,13 @@ export class MockServer {
       }
     },
     // and the files sent with them, by name (every word), newest first, like the server's
+    // like server/src/rooms/search.ts listMyRoomFiles: my own files of messages not deleted, largest first
+    listMyRoomFiles: (c) => {
+      const items = this.rooms.flatMap((room) => (this.roomMessages.get(room.id) ?? []).filter((m) => !m.deletedAt && !m.event && m.authorKind !== 'ai' && m.author?.id === c.user.id).flatMap((m) => m.files.map((file) => ({ m, room, file }))))
+        .sort((a, b) => b.file.size - a.file.size)
+      const rooms = [...new Set(items.map((x) => x.room))].map((r) => ({ id: r.id, kind: r.kind, name: r.name, peers: r.peers, memberCount: r.memberCount }))
+      return { items: items.map(({ m, file }) => ({ file, messageId: m.id, roomId: m.roomId, threadRootId: m.threadRootId ?? null, author: m.author, createdAt: m.createdAt })), rooms, nextCursor: null, totalBytes: items.reduce((n, x) => n + x.file.size, 0) }
+    },
     searchRoomFiles: (c) => {
       const words = String(c.query.q ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean)
       const items = this.rooms.flatMap((room) => (this.roomMessages.get(room.id) ?? []).filter((m) => !m.deletedAt && !m.event).flatMap((m) => m.files.filter((f) => words.every((w) => f.name.toLowerCase().includes(w))).map((file) => ({ m, room, file }))))
@@ -2049,11 +3909,127 @@ export class MockServer {
       const rooms = [...new Set(items.map((x) => x.room))].map((r) => ({ id: r.id, kind: r.kind, name: r.name, peers: r.peers, memberCount: r.memberCount }))
       return { items: items.map(({ m, file }) => ({ file, messageId: m.id, roomId: m.roomId, threadRootId: m.threadRootId ?? null, author: m.authorKind === 'ai' ? null : m.author, createdAt: m.createdAt })), rooms, nextCursor: null }
     },
+    // like server/src/rooms/search.ts listRoomFiles: one room's files, newest first, in pages of `limit` (the cursor is
+    // the next one's place); a project's chat room has none (404)
+    listRoomFiles: (c) => {
+      const room = this.rooms.find((r) => r.id === c.params.id) ?? fail('not_found', 404)
+      if (this.projectOfRoom(room.id)) fail('not_found', 404)
+      const all = (this.roomMessages.get(room.id) ?? []).filter((m) => !m.deletedAt && !m.event && m.visibility === 'room').flatMap((m) => m.files.filter((f) => !f.state).map((file) => ({ m, file })))
+        .sort((a, b) => b.m.createdAt.localeCompare(a.m.createdAt) || b.m.seq - a.m.seq)
+      const at = Number(c.query.cursor ?? 0) || 0
+      const limit = Number(c.query.limit ?? 20)
+      const page = all.slice(at, at + limit)
+      return { items: page.map(({ m, file }) => ({ file, messageId: m.id, roomId: m.roomId, threadRootId: m.threadRootId ?? null, author: m.authorKind === 'ai' ? null : m.author, createdAt: m.createdAt })), nextCursor: at + limit < all.length ? String(at + limit) : null }
+    },
+    // like server/src/rooms/search.ts recentRoomFiles: the newest five of all my rooms
+    recentRoomFiles: (c) => {
+      const items = this.rooms.filter((room) => this.projectRoomFor(room, c.user)).flatMap((room) => (this.roomMessages.get(room.id) ?? []).filter((m) => !m.deletedAt && !m.event && m.visibility === 'room').flatMap((m) => m.files.filter((f) => !f.state).map((file) => ({ m, room, file }))))
+        .sort((a, b) => b.m.createdAt.localeCompare(a.m.createdAt) || b.m.seq - a.m.seq).slice(0, 5)
+      const rooms = [...new Set(items.map((x) => x.room))].map((r) => ({ id: r.id, kind: r.kind, name: r.name, peers: r.peers, memberCount: r.memberCount }))
+      return { items: items.map(({ m, file }) => ({ file, messageId: m.id, roomId: m.roomId, threadRootId: m.threadRootId ?? null, author: m.authorKind === 'ai' ? null : m.author, createdAt: m.createdAt })), rooms }
+    },
+    // like server/src/auth/accounts.ts createGuestInvite (short): a member of the group chat (the rooms of POST /__test/rooms
+    // are the caller's), or a project's creator, the owner or an admin; team AI only from the owner or an admin; the cap
+    createGuestInvite: (c) => {
+      if (c.user.role === 'guest') fail('forbidden', 403)
+      const place = c.body.place as { kind: 'room' | 'project'; id: string }
+      const staff = c.user.role === 'owner' || c.user.role === 'admin'
+      if (place.kind === 'room' && !this.rooms.some((r) => r.id === place.id && r.kind === 'group')) fail('forbidden', 403)
+      if (place.kind === 'project') {
+        const pr = this.projects.find((x) => x.id === place.id && !x.inTrash) ?? fail('not_found', 404)
+        // a personal project is no guest place until shared (server/src/auth/guest-invites.ts inviteMakerOk)
+        if (pr.folderPath.startsWith('users/')) fail('forbidden', 403)
+        if (!staff && pr.createdBy?.id !== c.user.id) fail('forbidden', 403)
+      }
+      if (c.body.ai.mode === 'team' && !staff) fail('forbidden', 403)
+      this.assertGuestLinkFree()
+      const token = 'inv' + uuidv7().replace(/-/g, '')
+      const i = { id: uuidv7(), role: 'guest' as const, groupIds: [] as string[], createdBy: { id: c.user.id, name: c.user.name }, createdAt: now(), expiresAt: new Date(Date.now() + (c.body.expiresInHours ?? 168) * 3600_000).toISOString(), usedAt: null, usedBy: null, leadFor: null, guestPlace: place, guestAi: c.body.ai as GuestAiChoice, ...(c.body.name ? { guestName: c.body.name as string } : {}), token }
+      this.invites.push(i)
+      const { token: _t, guestAi: _a, ...invite } = i as typeof i & { guestName?: string }
+      return { status: 201, body: { invite, token, url: `/invite/${token}` } }
+    },
+    // like server/src/auth/guest-invites.ts listGuestLinks / cancelGuestLink / renewGuestLink (short): the open guest links
+    // into a place, a member's own or every one for the owner and admins; cancel or renew by the maker or staff
+    listGuestLinks: (c) => {
+      if (c.user.role === 'guest') fail('forbidden', 403)
+      const staff = c.user.role === 'owner' || c.user.role === 'admin'
+      const open = this.invites.filter((i) => i.role === 'guest' && !i.usedAt && Date.parse(i.expiresAt) > Date.now() && (i as { guestPlace?: { kind: string; id: string } }).guestPlace?.kind === c.query.kind && (i as { guestPlace?: { kind: string; id: string } }).guestPlace?.id === c.query.id && (staff || i.createdBy?.id === c.user.id))
+      return { items: open.map((i) => ({ id: i.id, ...((i as { guestName?: string }).guestName ? { guestName: (i as { guestName?: string }).guestName } : {}), createdBy: i.createdBy, createdAt: i.createdAt, expiresAt: i.expiresAt, mine: i.createdBy?.id === c.user.id, ai: ((i as { guestAi?: GuestAiChoice }).guestAi?.mode ?? 'none') as 'none' | 'own' | 'team' })) }
+    },
+    cancelGuestLink: (c) => {
+      const staff = c.user.role === 'owner' || c.user.role === 'admin'
+      const i = this.invites.find((x) => x.id === c.params.id && x.role === 'guest' && !x.usedAt && (staff || x.createdBy?.id === c.user.id)) ?? fail('not_found', 404)
+      this.invites = this.invites.filter((x) => x !== i)
+      return undefined
+    },
+    renewGuestLink: (c) => {
+      const staff = c.user.role === 'owner' || c.user.role === 'admin'
+      const old = this.invites.find((x) => x.id === c.params.id && x.role === 'guest' && !x.usedAt && (staff || x.createdBy?.id === c.user.id)) ?? fail('not_found', 404)
+      this.invites = this.invites.filter((x) => x !== old)
+      const token = 'inv' + uuidv7().replace(/-/g, '')
+      const i = { ...old, id: uuidv7(), createdBy: { id: c.user.id, name: c.user.name }, createdAt: now(), expiresAt: new Date(Date.now() + 168 * 3600_000).toISOString(), token }
+      this.invites.push(i)
+      const { token: _t, guestAi: _a, ...invite } = i as typeof i & { guestAi?: unknown }
+      return { status: 201, body: { invite, token, url: `/invite/${token}` } }
+    },
+    // like server/src/auth/accounts.ts guestInviteLimit: the guest cap now; seats and the plan page for the owner and admins
+    guestInviteLimit: (c) => {
+      const used = this.users.filter((u) => u.role === 'guest' && u.status === 'active').length
+      const staff = c.user.role === 'owner' || c.user.role === 'admin'
+      const pending = this.guestCap === null ? 0 : this.openGuestLinks()
+      const full = this.guestCap !== null && used + pending >= this.guestCap
+      return { full, limit: this.guestCap, ...(full && pending && staff && this.guestCap !== null && used < this.guestCap ? { pending } : {}), ...(staff ? { used, seatsFull: this.seatsFull, manageUrl: 'https://plans.example.com/acme', answerTokens: this.answerTokens } : {}),
+        ...(this.hostSignIn ? { guestAiUnavailable: 'host_sign_in' as const } : {}) }
+    },
+    updateGuestAi: (c) => {
+      const u = this.users.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      const g = this.guests.get(u.id) ?? fail('conflict', 409)
+      if (c.body.mode === 'team' && !this.credentials.some((x) => x.id === c.body.credentialId && !x.owner)) fail('validation', 400)
+      g.ai = c.body
+      return { ...u, ...this.guestDetail(u) }
+    },
+    convertGuest: (c) => {
+      const u = this.users.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      if (u.role !== 'guest') fail('conflict', 409)
+      if (this.seatsFull) throw new Fail('plan_limit', 409, 'Every seat is taken.', undefined, { reason: 'seat_limit' })
+      // like the server: the guest AI and its limit end, and a removed guest is switched on with it
+      u.role = 'member'
+      u.status = 'active'
+      this.guests.delete(u.id)
+      return u
+    },
+    // POST /api/rooms (server/src/rooms/service.ts, short): a group chat of me and the people named (a name makes it a
+    // private channel), as Create a channel makes one; other kinds stay with the specs' page.route
+    createRoom: (c) => {
+      if (c.body.kind !== 'group') fail('not_found', 404)
+      const peers = (c.body.userIds as string[]).map((id) => this.users.find((u) => u.id === id && u.status === 'active') ?? fail('validation', 400, 'no such person')).map((u) => ({ id: u.id, name: u.name }))
+      const room = Room.parse({ id: uuidv7(), kind: 'group', name: c.body.name ?? null, canRename: true, managerId: c.user.id, groupId: null, memberCount: peers.length + 1, peers: peers.slice(0, 4), lastSeq: 0, unreadCount: 0, threadsUnread: 0, nextThreadId: null, mentioned: false, lastReadSeq: 0, lastMessage: null, muted: false, createdAt: now(), activityAt: now() })
+      this.rooms.push(room)
+      return { status: 201, body: room }
+    },
     listRoomMembers: (c) => {
       const room = this.rooms.find((r) => r.id === c.params.id) ?? fail('not_found', 404)
       return { items: [{ id: c.user.id, name: c.user.name }, ...room.peers].map((user) => ({ user, joinedAt: room.createdAt })) }
     },
-    getRoomAi: (c) => (this.rooms.some((r) => r.id === c.params.id) ? { answering: 0, mine: [] } : fail('not_found', 404)),
+    // "Save to team folder" (server/src/rooms/save-to-team.ts): this mock keeps no room files of its own (the specs answer
+    // the room through page.route, test/e2e/rooms-mock.ts), so nothing is saved yet; a spec routes the plan and the save
+    roomSavedFiles: (c) => {
+      this.rooms.find((r) => r.id === c.params.id) ?? fail('not_found', 404)
+      return { items: [] }
+    },
+    // "팀 파일" in a room's box (server/src/routes/rooms.ts attachRoomTeamFile, short): a team file I may read becomes my
+    // upload in a room of POST /__test/rooms; the room's other people (its peers) who cannot open it are counted
+    attachRoomTeamFile: (c) => {
+      const room = this.rooms.find((r) => r.id === c.params.id) ?? fail('not_found', 404)
+      const path: string = c.body.path
+      const n = this.files.get(path)
+      if (!n || n.type !== 'file' || this.access(path, c.user) === 'none') fail('not_found', 404)
+      const name = path.slice(path.lastIndexOf('/') + 1)
+      const mime = mimeOf(path) ?? 'application/octet-stream'
+      const file = { id: uuidv7(), name, size: n!.data!.byteLength, mime, kind: mime.startsWith('image/') ? 'image' : 'document', thumb: false }
+      return { status: 201, body: { file, unable: path.startsWith('users/') ? room.peers.length : 0 } }
+    },
     markRoomRead: (c) => {
       const room = this.rooms.find((r) => r.id === c.params.id) ?? fail('not_found', 404)
       Object.assign(room, { lastReadSeq: Math.max(room.lastReadSeq, c.body.seq), unreadCount: 0, mentioned: false })
@@ -2074,11 +4050,38 @@ export class MockServer {
         chat.confidential = true
         this.publish({ type: 'chat.updated', data: { chatId: chat.id, change: 'updated', chat } })
       }
+      // like the server when an answer started a moment ago in another window (a card pressed there): the first send of
+      // a "busy-once" message is turned away with the plain 409 (routes/chats.ts busyCheck turnInProgress)
+      if (/^busy-once/.test(c.body.content) && !this.busyOnce.has(c.body.content)) {
+        this.busyOnce.add(c.body.content)
+        fail('conflict', 409, '이 채팅에서 답변이 아직 진행 중이에요. 끝나거나 중지한 뒤 보내 주세요.')
+      }
       const parentId = c.body.parentId ?? this.activeLeaf.get(chat.id) ?? null
       const atts = (c.body.attachmentIds as string[]).map((id) => this.attachments.get(id)).filter(Boolean).map((a) => { const { data: _d, ...rest } = a!; return rest })
       const user = this.message({ chatId: chat.id, role: 'user', parentId, content: c.body.content, attachments: atts, author: { id: c.user.id, name: c.user.name } })
       ;(user as Message & { cmid?: string }).cmid = c.body.clientMessageId
+      // a shared chat's quote (답장) and mentions (server: chat/people-messages.ts quotes)
+      if (c.body.replyTo) { const q = this.quoteOf(chat.id, c.body.replyTo); if (!q) fail('not_found', 404); user.replyTo = q! }
+      if (c.body.mentions?.length) user.mentions = c.body.mentions
       if (/^fail-send/.test(c.body.content)) fail('internal', 500, 'send failed on purpose')
+      // the person's own new message closes their waiting approval cards here as not done (server chat/runtime.ts
+      // createTurn movedOnBy): the card goes, its step says so, the waiting mark goes
+      for (const [tid, a] of [...this.openAsks]) {
+        const later = (a as { later?: { stepId: string; userId: string } }).later
+        if (a.chatId !== chat.id || !later || later.userId !== c.user.id) continue
+        this.openAsks.delete(tid)
+        this.publish({ type: 'turn.request.closed', data: { turnId: tid, requestId: a.request.requestId, reason: 'turn_ended' } })
+        const asking = this.messages.find((m) => m.id === a.messageId)
+        const st = asking?.steps.find((x) => x.id === later.stepId)
+        if (asking && st) {
+          const { waiting: _w, detail: _d, ...rest } = st
+          const settled: Step = { ...rest, outcome: { end: 'moved_on' } }
+          asking.steps = asking.steps.map((x) => (x.id === st.id ? settled : x))
+          this.publish({ type: 'message.step', data: { chatId: chat.id, messageId: asking.id, step: settled } })
+        }
+        delete chat.waiting
+        this.publish({ type: 'chat.updated', data: { chatId: chat.id, change: 'updated', chat } })
+      }
       const assistant = this.startTurn(chat.id, c.user, c.body.content, user.id)
       return { status: 202, body: { userMessage: this.view(user), assistantMessage: this.view(assistant), turnId: assistant.turnId, queuePosition: this.queuePositions.get(chat.id) ?? 0, queueEpoch: this.epoch, queueRevision: this.queueRevision } }
     },
@@ -2108,6 +4111,19 @@ export class MockServer {
       this.activeLeaf.set(c.params.id!, this.newestLeafUnder(c.body.messageId))
       return { items: this.path(c.params.id!), nextCursor: null }
     },
+    // like server/src/chat/connect-service.ts finishCard: the open connect card of this turn, "connect" (no key here) or
+    // "not now"; the waiting turn learns the outcome
+    connectTurn: (c) => {
+      const open = this.openAsks.get(c.params.id!)
+      const r = this.pendingAsk.get(c.params.id!)
+      if (!open || open.request.kind !== 'connect_service' || open.request.requestId !== c.body.requestId || !r) fail('conflict', 409, '이 카드는 이미 닫혔어요.')
+      // a paste card: like the server, "Everyone" only for an owner or admin, read again here (403 otherwise)
+      if (c.body.action === 'connect' && c.body.program?.who === 'everyone' && c.user.role !== 'owner' && c.user.role !== 'admin') fail('forbidden', 403, '팀 연결은 관리자만 추가할 수 있어요.')
+      this.pendingAsk.delete(c.params.id!)
+      if (c.body.action === 'skip') { r!({ outcome: 'skipped' }); return { state: 'skipped' as const } }
+      r!({ outcome: 'connected' })
+      return { state: 'connected' as const, integrationId: 'int-notion', status: 'connected' as const }
+    },
     answerTurn: (c) => {
       const r = this.pendingAsk.get(c.params.id!)
       // like server/src/routes/chats.ts: answered already (another window) or closed
@@ -2116,7 +4132,8 @@ export class MockServer {
       r!(c.body.kind === 'ask_user' ? c.body.answer : c.body.decision)
       return undefined
     },
-    listProjects: () => ({ items: this.projects }),
+    // like server/src/routes/chats.ts: the projects the caller reads; manage=1 also those they manage without reading
+    listProjects: (c) => ({ items: this.projects.filter((p) => (c.user.role === 'guest' ? ((g) => !!g && this.guestPlacesOf(g).some((pl) => pl.id === p.id))(this.guests.get(c.user.id)) && this.projectSees(p, c.user) : this.projectSees(p, c.user)) || (c.query.manage === '1' && (this.projectManages(p, c.user) || this.projectWasMember(p, c.user)))).map((p) => this.projectOut(p, c.user)) }),
     // like server/src/routes/chats.ts (docs/DECISIONS.md "Projects live only in projects/"): a team project is a new
     // projects/<name> (a taken name gets "-2") with its people, a personal one users/<me>/projects/<name>. The app sends
     // no folder. A spec may still name one: that sets up a project as older builds made them on an existing folder (the
@@ -2136,60 +4153,189 @@ export class MockServer {
       }
       const p: Project = { id: uuidv7(), name: c.body.name, folderPath, instructions: c.body.instructions ?? '', createdBy: { id: c.user.id, name: c.user.name }, createdAt: now(), canEdit: true }
       this.projects.push(p)
-      return { status: 201, body: p }
+      // a team project answers as the server's projectOut does (its audience, membersEditable), so the page after Create
+      // shows its faces and Share at once
+      return { status: 201, body: team && this.projectMembers.has(folderPath) ? this.sharedProjectOut(p, c.user) : p }
     },
-    getProject: (c) => this.projects.find((p) => p.id === c.params.id) ?? fail('not_found', 404),
-    updateProject: (c) => Object.assign(this.projects.find((p) => p.id === c.params.id) ?? fail('not_found', 404), c.body),
-    deleteProject: (c) => {
+    getProject: (c) => {
       const p = this.projects.find((x) => x.id === c.params.id)
-      // its projects/<name> folder to the trash too, when asked
-      if (p && c.query.trashFolder === '1' && this.projectMembers.has(p.folderPath)) {
-        for (const k of [...this.files.keys()]) if (k === p.folderPath || k.startsWith(p.folderPath + '/')) this.files.delete(k)
+      if (p && c.query.manage === '1' && this.projectWasMember(p, c.user)) return this.projectOut(p, c.user)
+      return this.projectOut(this.projectFor(c, c.query.manage === '1'), c.user)
+    },
+    getProjectsUpdateNotice: (c) => ({ items: this.updateNoticeOf(c.user).map((p) => ({ id: p.id, name: p.name })) }),
+    // "Add me to these": a member of each, as Add me saves it (its members told)
+    joinProjectsUpdateNotice: (c) => {
+      let joined = 0, skipped = 0
+      for (const p of this.updateNoticeOf(c.user)) {
+        const pm = this.projectMembers.get(p.folderPath)
+        if (!pm) { skipped++; continue }
+        const before = new Set(this.sharedAudience(p).map((u) => u.id))
+        pm.participants = [...pm.participants, { subjectType: 'user', subjectId: c.user.id }]
+        pm.version++
+        for (const id of before) this.note(id, { kind: 'project_joined', joinerId: c.user.id, projectId: p.id })
+        joined++
+      }
+      return { joined, skipped }
+    },
+    dismissProjectsUpdateNotice: (c) => { this.updateNoticeDismissed.add(c.user.id); return undefined },
+    // a new name is management (also without reading it); its instructions and chat sharing are its contents
+    updateProject: (c) => {
+      const p = this.projectFor(c, true)
+      const nameOnly = c.body.instructions === undefined && c.body.shareChats === undefined && c.body.folderPath === undefined
+      if (!(nameOnly ? this.projectManages(p, c.user) : this.projectSees(p, c.user))) fail('forbidden', 403, '프로젝트 이름·지침 수정과 삭제는 만든 사람과 관리자만 할 수 있어요.')
+      return Object.assign(p, c.body)
+    },
+    // a team project in projects/<name> goes to the trash with its folder first (it stays, inTrash, for the owner and
+    // admins to restore or delete for good); a second DELETE, or any other project: for good (its folder's files too)
+    deleteProject: (c) => {
+      const p = this.projectFor(c, true)
+      if (!this.projectManages(p, c.user)) fail('forbidden', 403, '프로젝트 이름·지침 수정과 삭제는 만든 사람과 관리자만 할 수 있어요.')
+      const under = (k: string) => k === p.folderPath || k.startsWith(p.folderPath + '/')
+      // 되돌리기 after "move to a new project" (server/src/routes/chats.ts stillEmpty): only my own personal project as it
+      // was made, with its empty folder; otherwise 409 project_not_empty
+      if (c.query.ifEmpty === '1' || c.query.ifEmpty === 'true') {
+        const segs = p.folderPath.split('/')
+        const empty = segs.length === 4 && segs[0] === 'users' && segs[1] === c.user.id && segs[2] === 'projects' && p.createdBy?.id === c.user.id && !p.instructions
+          && !this.chats.some((x) => x.projectId === p.id) && ![...this.files.keys()].some((k) => k.startsWith(p.folderPath + '/'))
+        if (!empty) fail('conflict', 409, '이 프로젝트에 대화나 파일이 생겨서 그대로 두었어요.', undefined, { reason: 'project_not_empty' })
+        this.projects = this.projects.filter((x) => x.id !== p.id)
+        this.files.delete(p.folderPath)
+        return undefined
+      }
+      if (this.projectMembers.has(p.folderPath) && !p.inTrash) {
+        this.trashedProjects.set(p.id, [...this.files.entries()].filter(([k]) => under(k)))
+        this.trashMeta.set(p.id, { by: { id: c.user.id, name: c.user.name }, at: now(), trashId: uuidv7() })
+        for (const k of [...this.files.keys()]) if (under(k)) this.files.delete(k)
+        p.inTrash = true
+        return undefined
+      }
+      if (p.inTrash) {
+        this.trashedProjects.delete(p.id)
         this.projectMembers.delete(p.folderPath)
       }
       this.projects = this.projects.filter((x) => x.id !== c.params.id)
       return undefined
     },
-    getProjectAccess: (c) => this.projectAccessOf(this.projectToEdit(c)),
+    // its folder back from the trash, with its members (the owner and admins); purged meanwhile: 409
+    restoreProject: (c) => {
+      const found = this.projects.find((x) => x.id === c.params.id)
+      const p = found && this.projectWasMember(found, c.user) ? found : this.projectFor(c, true)
+      if (!(c.user.role !== 'member' || p.createdBy?.id === c.user.id) || p.folderPath.startsWith('users/')) fail('forbidden', 403, '프로젝트 이름·지침 수정과 삭제는 만든 사람과 관리자만 할 수 있어요.')
+      const kept = this.trashedProjects.get(p.id)
+      if (!p.inTrash || !kept) fail('conflict', 409, CHAT_TEXT.projectRestoreGone[c.user.locale as Locale] ?? CHAT_TEXT.projectRestoreGone.ko, undefined, { reason: 'project_folder_purged' })
+      for (const [k, n] of kept!) this.files.set(k, n)
+      this.trashedProjects.delete(p.id)
+      p.inTrash = false
+      // like admin/guests.ts returnGuestsWithPlace: its guests the trash switched off come back with it
+      for (const [id, g] of this.guests) {
+        if (!this.guestPlacesOf(g).some((pl) => pl.kind === 'project' && pl.id === p.id) || g.out !== 'trashed') continue
+        const u = this.users.find((x) => x.id === id)
+        if (u) u.status = 'active'
+        delete g.out
+      }
+      return this.sharedProjectOut(p, c.user)
+    },
+    getProjectAccess: (c) => this.projectAccessOf(this.projectToEdit(c), c.user),
+    // like server/src/chat/project-leave.ts: a member leaves; through a group, an exception of their own; the creator
+    // too (the project forgets its creator); never the last one; their private chats there become their own chats
+    leaveProject: (c) => {
+      const p = this.projectFor(c, false)
+      const loc = c.user.locale as Locale
+      if (p.folderPath.startsWith('users/')) fail('conflict', 409, CHAT_TEXT.projectLeavePersonal[loc] ?? CHAT_TEXT.projectLeavePersonal.ko, undefined, { reason: 'project_personal' })
+      const pm = this.projectMembers.get(p.folderPath) ?? fail('conflict', 409, CHAT_TEXT.projectLeaveNotHere[loc] ?? CHAT_TEXT.projectLeaveNotHere.ko, undefined, { reason: 'project_not_leavable' })
+      if (!this.sharedAudience(p).some((u) => u.id !== c.user.id)) fail('conflict', 409, CHAT_TEXT.projectLeaveLast[loc] ?? CHAT_TEXT.projectLeaveLast.ko, undefined, { reason: 'project_last_member' })
+      pm!.participants = pm!.participants.filter((x) => !(x.subjectType === 'user' && x.subjectId === c.user.id))
+      if (pm!.creator === c.user.id) { pm!.creator = ''; p.createdBy = null }
+      pm!.left = [...(pm!.left ?? []).filter((id) => id !== c.user.id), c.user.id]
+      pm!.version++
+      this.formerMembers.set(`${p.id}:${c.user.id}`, p.name)
+      const mine = this.chats.filter((x) => x.projectId === p.id && !this.sharedChats.has(x.id) && (this.chatOwners.get(x.id) ?? c.user.id) === c.user.id)
+      for (const x of mine) x.projectId = null
+      return { movedChats: mine.length }
+    },
+    // like server/src/routes/chats.ts getProjectPeople: its members and whoever manages it; the groups for the latter
+    getProjectPeople: (c) => {
+      const p = this.projectFor(c, true)
+      if (p.folderPath.startsWith('users/')) fail('conflict', 409, '개인 프로젝트의 채팅은 공유할 수 없어요.', undefined, { reason: 'project_personal' })
+      if (!/^projects\/[^/]+$/i.test(p.folderPath)) fail('conflict', 409, '이 프로젝트는 프로젝트 폴더 밖에서 만들어져서 멤버 목록이 없어요.', undefined, { reason: 'project_legacy' })
+      const creator = p.createdBy?.id
+      const people = this.sharedAudience(p).map((u) => ({ id: u.id, name: u.name, ...(u.id === creator ? { creator: true as const } : {}), ...(u.role === 'guest' ? { guest: true as const } : {}) }))
+        .sort((a, b) => Number(!!b.creator) - Number(!!a.creator) || a.name.localeCompare(b.name))
+      if (!this.projectManages(p, c.user)) return { people }
+      const pm = this.projectMembers.get(p.folderPath)
+      const ids = new Set(people.map((x) => x.id))
+      const groupIds = [...new Set([...(pm?.participants ?? []), ...(pm?.others ?? []).filter((r) => r.path === p.folderPath && r.access !== 'none')].filter((x) => x.subjectType === 'group' && x.subjectId).map((x) => x.subjectId!))]
+      const groups = groupIds.flatMap((id) => {
+        const g = this.groups.find((x) => x.id === id)
+        return g ? [{ id, name: g.name, people: people.filter((x) => this.users.find((u) => u.id === x.id)?.groupIds.includes(id) && ids.has(x.id)).map((x) => x.id) }] : []
+      }).sort((a, b) => a.name.localeCompare(b.name))
+      return { people, groups }
+    },
+    // like server/src/chat/project-access.ts previewAccess: members only (docs/DECISIONS.md "Project contents only for
+    // members"): a new project counts the caller and the people chosen, for everyone; an existing one its members after
+    // the change (`removeRules`: other settings of its folder taken out). Asked by someone who manages it without reading
+    // it: nothing of what is in it is counted (contentsHidden)
     previewProjectAccess: (c) => {
-      const people = (members: { creator: string; participants: { subjectType: string; subjectId: string }[] }, admins = true) => this.users.filter((u) => u.status === 'active' && ((admins && u.role !== 'member') || u.id === members.creator || members.participants.some((x) => (x.subjectType === 'user' ? x.subjectId === u.id : u.groupIds.includes(x.subjectId)))))
-      // a member's new project: the owner and admins are not counted (as the server: the count never says who is an admin)
+      const after = (members: { creator: string; participants: { subjectType: string; subjectId: string }[] }, others: { subjectType: string; subjectId: string | null; access: string }[] = []) =>
+        this.users.filter((u) => u.status === 'active' && (u.id === members.creator || members.participants.some((x) => (x.subjectType === 'user' ? x.subjectId === u.id : u.groupIds.includes(x.subjectId))) || others.some((r) => r.access !== 'none' && this.ruleNames(r, u))))
       if (!c.body.projectId) {
-        const admin = c.user.role !== 'member'
-        const n = people({ creator: c.user.id, participants: c.body.participants }, admin).length
-        // the owner and admins: apart too (the caller and the people chosen, then the other admins)
-        const direct = people({ creator: c.user.id, participants: c.body.participants }, false).length
-        return { people: n, added: 0, removed: 0, files: 0, othersFiles: 0, sharedChats: 0, skills: 0, ...(admin ? { split: { direct, byRole: n - direct } } : { adminsApart: true }) }
+        const n = after({ creator: c.user.id, participants: c.body.participants }).length
+        return { people: n, added: 0, removed: 0, files: 0, othersFiles: 0, sharedChats: 0, skills: 0, ...(c.user.role !== 'member' ? { split: { direct: n, byRole: 0 } } : {}) }
       }
       const p = this.projectToEdit({ ...c, params: { id: c.body.projectId } })
       const pm = this.projectMembers.get(p.folderPath) ?? fail('conflict', 409, '이 프로젝트를 볼 수 있는 사람은 관리자 › 폴더 권한에서 바꿔요.', undefined, { reason: 'project_not_editable' })
-      const before = new Set(people(pm).map((u) => u.id))
-      const after = people({ creator: pm.creator, participants: c.body.participants })
-      const added = after.filter((u) => !before.has(u.id)).length
-      const removed = [...before].filter((id) => !after.some((u) => u.id === id)).length
-      // the owner and admins: its people by its rules after the change, apart from the admins by role
-      const byRules = people({ creator: pm.creator, participants: c.body.participants }, false).length
-      const split = c.user.role !== 'member' ? { split: { direct: byRules, byRole: after.length - byRules } } : {}
-      if (!added) return { people: after.length, added, removed, files: 0, othersFiles: 0, sharedChats: 0, skills: 0, ...split }
+      const own = (pm.others ?? []).filter((r) => r.path === p.folderPath)
+      const removing = this.removedRules(pm, p, c.body.removeRules)
+      const before = new Set(this.sharedAudience(p).map((u) => u.id))
+      const next = after({ creator: pm.creator, participants: c.body.participants }, own.filter((r) => !removing.includes(r)))
+      const added = next.filter((u) => !before.has(u.id)).length
+      const lost = [...before].filter((id) => !next.some((u) => u.id === id))
+      const removed = lost.length
+      // who loses it, by name: three, sorted (the confirm adds "and N more")
+      const names = lost.flatMap((id) => this.users.find((u) => u.id === id)?.name ?? []).sort((a, b) => a.localeCompare(b)).slice(0, 3)
+      const split = { ...(c.user.role !== 'member' ? { split: { direct: next.length, byRole: 0 } } : {}), ...(names.length ? { removedNames: names } : {}) }
+      const hidden = !this.projectSees(p, c.user)
+      if (!added || hidden) return { people: next.length, added, removed, files: 0, othersFiles: 0, sharedChats: 0, skills: 0, ...split, ...(hidden ? { contentsHidden: true } : {}) }
       const under = [...this.files.entries()].filter(([k, v]) => v.type === 'file' && k.startsWith(p.folderPath + '/'))
       const files = under.filter(([k]) => !k.startsWith(`${p.folderPath}/skills/`)).length
       const skillNames = under.filter(([k]) => k.startsWith(`${p.folderPath}/skills/`) && /^[^/]+\/SKILL\.md$/.test(k.slice(p.folderPath.length + 8))).map(([k]) => k.slice(p.folderPath.length + 8).split('/')[0]!).sort()
       const skills = skillNames.length
       const sharedChats = this.chats.filter((x) => x.projectId === p.id && !x.deletedAt && this.sharedChats.has(x.id)).length
-      return { people: after.length, added, removed, files, othersFiles: files, sharedChats, skills, skillNames: skillNames.slice(0, 10), ...split }
+      return { people: next.length, added, removed, files, othersFiles: files, sharedChats, skills, skillNames: skillNames.slice(0, 10), ...split, ...(this.widening?.length ? { hiddenAnswers: this.widening.length } : {}) }
+    },
+    // the widening list (chat/widening.ts): whoever may change the members (projectToEdit); POST /__test/widening's items,
+    // 20 a page (the cursor: where the next page starts)
+    wideningAnswers: (c) => {
+      const p = this.projectToEdit({ ...c, params: { id: c.body.target.projectId } })
+      void p
+      const all = this.widening ?? []
+      const at = c.body.cursor ? Number(c.body.cursor) : 0
+      const n = c.body.limit ?? 20
+      return { total: all.length, totalCapped: false, items: all.slice(at, at + n), nextCursor: at + n < all.length ? String(at + n) : null }
     },
     putProjectParticipants: (c) => {
       const p = this.projectToEdit(c)
       const pm = this.projectMembers.get(p.folderPath) ?? fail('conflict', 409, '이 프로젝트를 볼 수 있는 사람은 관리자 › 폴더 권한에서 바꿔요.', undefined, { reason: 'project_not_editable' })
       if (c.body.expectedHash !== `v${pm.version}`) fail('conflict', 409, '그사이 누군가 이 프로젝트를 볼 수 있는 사람을 바꿨어요. 바뀐 내용을 확인한 뒤 다시 저장해 주세요.', undefined, { reason: 'rules_changed' })
+      const removing = this.removedRules(pm, p, c.body.removeRules)
+      const before = new Set(this.sharedAudience(p).map((u) => u.id))
       pm.participants = (c.body.participants as { subjectType: 'group' | 'user'; subjectId: string }[]).filter((x) => !(x.subjectType === 'user' && x.subjectId === pm.creator))
+      // a leaver named again comes back; nothing else brings them back (server/src/chat/project-access.ts)
+      if (pm.left) pm.left = pm.left.filter((id) => !pm.participants.some((x) => x.subjectType === 'user' && x.subjectId === id))
+      if (removing.length) pm.others = (pm.others ?? []).filter((r) => !removing.includes(r))
       pm.version++
-      return this.projectAccessOf(p)
+      // who stopped seeing it, and who is back (chat/project-joins.ts member_lost / member_gained)
+      const now = new Set(this.sharedAudience(p).map((u) => u.id))
+      for (const id of before) if (!now.has(id)) this.formerMembers.set(`${p.id}:${id}`, p.name)
+      for (const id of now) this.formerMembers.delete(`${p.id}:${id}`)
+      // an owner or admin who starts to see it: its members are told (a stored notice; chat/project-joins.ts)
+      for (const u of this.sharedAudience(p)) if (!before.has(u.id) && u.role !== 'member') for (const id of before) this.note(id, { kind: 'project_joined', joinerId: u.id, projectId: p.id })
+      return this.projectAccessOf(p, c.user)
     },
     // a personal project becomes a team project: a new projects/<name> with the participants, its files copied there
     shareProject: (c) => {
       const p = this.projects.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
-      if (!p.folderPath.startsWith(`users/${c.user.id}/`)) fail('validation', 400, '팀 폴더로 복사해 공유하는 것은 내 프로젝트만 할 수 있어요.')
+      if (!p.folderPath.startsWith(`users/${c.user.id}/`)) fail('validation', 400, '팀 폴더로 복사해 공유하는 것은 내 프로젝트만 할 수 있어요.', { 'params.id': 'not a personal project' })
       const people = this.users.filter((u) => u.status === 'active' && (u.role !== 'member' || (c.body.participants ?? []).some((x: { subjectType: string; subjectId: string }) => (x.subjectType === 'user' ? x.subjectId === u.id : u.groupIds.includes(x.subjectId))))).filter((u) => u.id !== c.user.id)
       // (a member's dry run leaves the owner and admins out, as the server's)
       if (c.body.dryRun) return c.user.role === 'member' ? { viewersAdded: people.filter((u) => (c.body.participants ?? []).some((x: { subjectType: string; subjectId: string }) => (x.subjectType === 'user' ? x.subjectId === u.id : u.groupIds.includes(x.subjectId)))).length, adminsApart: true } : { viewersAdded: people.length }
@@ -2203,9 +4349,10 @@ export class MockServer {
       for (const [k, v] of [...this.files.entries()]) if (k.startsWith(p.folderPath + '/')) this.files.set(to + k.slice(p.folderPath.length), { ...v })
       this.projectMembers.set(to, { creator: c.user.id, participants: c.body.participants ?? [], version: 1 })
       p.folderPath = to
-      return p
+      // the project as the server answers it (routes/chats.ts projectOut): its audience counted, as GET reads it
+      return this.sharedProjectOut(p, c.user)
     },
-    // the team setting (Team settings › Dev environment): like server/src/routes/dev-env.ts, turning on (srt) needs the
+    // the team setting (Team settings › Dev environment): like server/src/routes/dev-env.ts, turning on needs the
     // current warning accepted
     devEnvTeam: () => this.devEnvTeamView(),
     myDevEnvSites: (c) => this.devEnvSitesOf(c.user.id),
@@ -2218,6 +4365,7 @@ export class MockServer {
     setMyDevEnvFullInternet: (c) => {
       const now_ = this.devEnvSitesOf(c.user.id)
       if (c.body.on && (now_.state !== 'on' || c.body.acceptWarning !== 1)) fail('conflict', 409, 'Accept the Full internet warning first.')
+      if (c.body.on && this.devEnvFullTeamOff) fail('conflict', 409, "Your team doesn't allow all sites.")
       this.devEnvSites.get(c.user.id)!.full = c.body.on
       return this.devEnvSitesOf(c.user.id)
     },
@@ -2226,7 +4374,7 @@ export class MockServer {
       const b = c.body
       const before = this.devEnvTeam
       const after = { ...before, limits: { ...before.limits, ...(b.limits ?? {}) }, ...(b.extraDomains ? { extraDomains: b.extraDomains } : {}), ...(b.scope ? { scope: b.scope } : {}), ...(b.network ? { network: b.network } : {}), ...(b.enabled !== undefined ? { enabled: b.enabled } : {}) }
-      if (v.runner === 'srt' && after.enabled && !(before.enabled && before.consent?.warningVersion === v.warningVersion) && after.consent?.warningVersion !== v.warningVersion) {
+      if (after.enabled && !(before.enabled && before.consent?.warningVersion === v.warningVersion) && after.consent?.warningVersion !== v.warningVersion) {
         if (b.acceptWarning !== v.warningVersion) fail('conflict', 409, '먼저 개발 환경 경고를 확인해 주세요.')
         after.consent = { by: { id: c.user.id, name: c.user.name }, at: now(), warningVersion: v.warningVersion }
       }
@@ -2246,9 +4394,23 @@ export class MockServer {
       srt!.waiting = srt!.waiting.filter((r) => r.id !== c.params.runId)
       return { running: srt!.running.filter((r) => r.by?.id === c.user.id), waiting: srt!.waiting.filter((r) => r.by?.id === c.user.id) }
     },
+    // a preview link of the caller's running dev server ("devpreview" turns): about:blank stands in for the preview origin
+    previewMyDevEnvRun: (c) => {
+      const srt = this.devEnv?.srt
+      if (!srt || !srt.running.some((r) => r.id === c.params.runId && r.kind === 'server' && r.by?.id === c.user.id)) throw new Fail('not_found', 404, 'The dev server is not running. Ask the AI to start it again.', undefined, { reason: 'dev_env_preview_not_running' })
+      return { url: `about:blank#preview-${c.params.runId}-${(c.body as { port: number }).port}`, expiresAt: new Date(Date.now() + 5 * 60_000).toISOString() }
+    },
     listMemories: () => ({ items: this.memories, nextCursor: null }),
     // like server/src/routes/rooms.ts (rooms/ai-grants.ts): the person's own; an unknown id is 404
     listAiAllowances: () => ({ items: this.aiAllowances }),
+    // like server/src/routes/rooms.ts (chat/auto-mode.ts): 409 while the team does not let the person use it
+    getAutoMode: (c) => this.autoState(c.user),
+    setAutoMode: (c) => {
+      const b = c.body as { on: boolean }
+      if (b.on && !this.autoAvailable(c.user)) fail('conflict', 409, 'Your team does not let you use auto mode.', undefined, { reason: 'auto_mode_off' })
+      this.autoModes.set(c.user.id, b.on)
+      return this.autoState(c.user)
+    },
     deleteAiAllowance: (c) => {
       if (!this.aiAllowances.some((a) => a.id === c.params.id)) fail('not_found', 404)
       this.aiAllowances = this.aiAllowances.filter((a) => a.id !== c.params.id)
@@ -2284,13 +4446,20 @@ export class MockServer {
 
     tree: (c) => {
       const path = c.query.path ?? ''
+      // a guest passes through the top, projects/ and users/ to their project and their own folder, and is listed
+      // nothing else there (server/src/policy/access.ts: canList)
+      const guest = c.user.role === 'guest'
+      const pass = guest && (path === '' || path === 'projects' || path === 'users')
       if (path && !this.files.has(path)) fail('not_found', 404)
-      if (this.access(path, c.user) === 'none' && path !== 'secret') fail('not_found', 404)
+      if (this.access(path, c.user) === 'none' && path !== 'secret' && !pass) fail('not_found', 404)
       const kids = [...this.files.entries()].filter(([p]) => (path ? p.startsWith(path + '/') && !p.slice(path.length + 1).includes('/') : !p.includes('/')))
       const entries = kids
         .map(([p, n]) => this.entry(p, n, c.user))
         .filter((e) => !(e.path.startsWith('users/') && e.access === 'none'))
+        .filter((e) => !guest || (path === '' ? e.path === 'projects' || e.path === 'users' : e.access !== 'none'))
         .sort((a, b) => (a.type !== b.type ? (a.type === 'folder' ? -1 : 1) : a.name.localeCompare(b.name)))
+        // an artifact made from a template (server/src/artifacts/thumb.ts artifactMarks): its viewer id, kind and newest version
+        .map((e) => { const d = e.type === 'file' ? this.artifactDocs.find((x) => x.path === e.path) : undefined; return d ? { ...e, artifact: { id: d.id, kind: d.kind ?? 'slides', version: d.versions.length } } : e })
       return { path, access: this.access(path, c.user), entries, nextCursor: null }
     },
     // who can see a folder (server/src/team-files/service.ts audience): the tree's answers, a pass-through folder hidden,
@@ -2355,6 +4524,26 @@ export class MockServer {
           throw new Fail('forbidden', 403, undefined, undefined, { reason: 'embed_narrower' })
       }
       return new Response(n!.data! as unknown as BodyInit, { headers: { 'content-type': mimeOf(c.query.path!) ?? 'application/octet-stream', 'content-length': String(n!.data!.byteLength), 'content-disposition': 'attachment', 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox; default-src 'none'" } })
+    },
+    // the Files grid's thumbnail (server/src/routes/files.ts thumb): the picture itself (the server makes a 640 px copy),
+    // after the read check; another kind 503 no_preview, a download-only file 503 quarantined, another site 403
+    thumb: (c) => {
+      const site = c.req.headers.get('sec-fetch-site')
+      if (site !== null && site !== 'same-origin') fail('forbidden', 403, undefined, undefined, { reason: 'cross_site' })
+      const p = c.query.path!
+      const n = this.files.get(p)
+      if (!n || this.access(p, c.user) === 'none') fail('not_found', 404)
+      if (n!.type !== 'file') fail('validation', 400, '폴더예요.')
+      if (this.downloadOnly.has(p)) fail('unavailable', 503, undefined, undefined, { reason: 'quarantined' })
+      // an artifact: the first page of its newest version (server/src/artifacts/thumb.ts), or none (no renderer yet)
+      const doc = this.artifactDocs.find((d) => d.path === p)
+      if (doc) {
+        if (!doc.thumb) fail('unavailable', 503, undefined, undefined, { reason: 'no_preview' })
+        return new Response(doc.thumb as unknown as BodyInit, { headers: { 'content-type': 'image/png', 'content-length': String(doc.thumb!.byteLength), 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } })
+      }
+      const type = mimeOf(p)
+      if (!type || !/^image\/(png|jpeg|gif|webp|bmp)$/.test(type)) fail('unavailable', 503, undefined, undefined, { reason: 'no_preview' })
+      return new Response(n!.data! as unknown as BodyInit, { headers: { 'content-type': type!, 'content-length': String(n!.data!.byteLength), 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } })
     },
     // "PDF로 저장" (server/src/team-files/html-pdf-save.ts): a one-page stand-in PDF next to the page, " (2)" when taken;
     // a folder the person cannot write: 403, and the panel downloads it instead
@@ -2428,6 +4617,8 @@ export class MockServer {
           this.files.set(to + p.slice(from.length), v)
         }
       }
+      const into = parentOf(to)
+      if (into !== parentOf(from)) this.moveRecent.set(c.user.id, [into, ...(this.moveRecent.get(c.user.id) ?? []).filter((x) => x !== into)].slice(0, 10))
       return { entry: this.entry(to, n, c.user) }
     },
     // share by copying (server/src/team-files/service.ts copy): files only; dryRun counts who would see it in addition
@@ -2452,7 +4643,7 @@ export class MockServer {
     remove: (c) => {
       const n = this.files.get(c.query.path!) ?? fail('not_found', 404)
       this.files.delete(c.query.path!)
-      const item = { id: uuidv7(), originalPath: c.query.path!, size: n.data?.byteLength ?? 0, deletedBy: { id: c.user.id, name: c.user.name }, turnId: null, deletedAt: now(), purgeAt: new Date(Date.now() + this.settings.trashRetentionDays * 86400_000).toISOString(), node: n }
+      const item = { id: uuidv7(), originalPath: c.query.path!, size: n.data?.byteLength ?? 0, deletedBy: { id: c.user.id, name: c.user.name }, turnId: null, deletedAt: now(), purgeAt: new Date(Date.now() + this.settings.trashRetentionDays * 86400_000).toISOString(), ...(n.type === 'folder' ? { type: 'folder' as const } : {}), node: n }
       this.trash.push(item)
       // a team skill's file or folder in the trash is a change of 팀 스킬 › 최근 변경 (server/src/skills/changes.ts)
       if (c.query.path!.startsWith('skills/')) this.skillChange({ id: uuidv7(), at: now(), actor: { id: c.user.id, name: c.user.name }, path: c.query.path!, change: 'delete', from: null, byAi: false, kind: n.type === 'folder' ? 'folder' : null })
@@ -2461,7 +4652,8 @@ export class MockServer {
     history: (c) => {
       const f = this.files.get(c.query.path!)
       const items = this.versions.filter((v) => v.path === c.query.path)
-      const current = f?.data ? { version: Math.max(0, ...items.map((v) => v.version)) + 1, sha256: sha256Hex(f.data), size: f.data.byteLength, author: { id: 'olga', name: 'Olga' }, turnId: null, at: f.mtime } : null
+      const ai = this.aiCurrent.get(c.query.path!)
+      const current = f?.data ? { version: Math.max(0, ...items.map((v) => v.version)) + 1, sha256: sha256Hex(f.data), size: f.data.byteLength, author: { id: 'olga', name: 'Olga' }, turnId: ai === undefined ? null : uuidv7(), at: f.mtime, ...(ai ? { chatId: ai } : {}) } : null
       const events = current ? [{ id: 1, at: f!.mtime, kind: 'edited' as const, by: current.author, turnId: null, path: c.query.path!, from: null, size: current.size }] : []
       return { path: c.query.path, items, currentSha256: current?.sha256 ?? null, canRestore: this.access(c.query.path!, c.user) === 'write', current, events }
     },
@@ -2475,12 +4667,38 @@ export class MockServer {
       this.versions.push({ ...v, id: uuidv7(), version: this.versions.filter((x) => x.path === v.path).length + 1, kind: 'restore', createdAt: now(), author: { id: c.user.id, name: c.user.name }, savedBy: null, savedTurnId: null })
       return { path: v.path, conflict: false, entry: this.entry(v.path, this.files.get(v.path)!, c.user) }
     },
-    trash: () => ({ items: this.trash.map(({ node: _n, ...t }) => t), nextCursor: null }),
+    // like server/src/team-files/service.ts trash(): newest first, `mine` (deleted by the caller), only what the caller
+    // could restore (write access to the original path; another person's users/<id> never, for every role, the owner
+    // included: trashVisible), pages by `cursor` (the last id of the page before)
+    trash: (c) => {
+      const mine = c.query.mine === '1' || c.query.mine === 'true'
+      const limit = Math.min(Number(c.query.limit ?? 50) || 50, 200)
+      const all = [...this.trash]
+        .sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+        .filter((x) => (!mine || x.deletedBy?.id === c.user.id) && this.trashRestorable(x.originalPath, c.user))
+        .filter((x) => !c.query.cursor || x.id < c.query.cursor)
+      const page = all.slice(0, limit).map(({ node: _n, ...t }) => t)
+      // a team project's own folder in the trash is one row, named as the project, for the owner, admins and its creator
+      // while a member (team-files/service.ts trashVisible; QA TC-1061, TC-1062): on the first page
+      const projects = c.query.cursor ? [] : this.projectTrashRows(c.user).filter((x) => !mine || x.deletedBy?.id === c.user.id)
+      return { items: [...projects, ...page], nextCursor: all.length > limit ? page[page.length - 1]!.id : null }
+    },
     restoreTrash: (c) => {
+      const pt = this.projects.find((p) => this.trashMeta.get(p.id)?.trashId === c.params.id && p.inTrash)
+      if (pt) {
+        if (!this.projectMayRestore(pt, c.user)) fail('not_found', 404)
+        for (const [k, n] of this.trashedProjects.get(pt.id)!) this.files.set(k, n)
+        this.trashedProjects.delete(pt.id)
+        pt.inTrash = false
+        return { entry: this.entry(pt.folderPath, this.files.get(pt.folderPath) ?? { type: 'folder', mtime: now() }, c.user) }
+      }
       const t = this.trash.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      if (!this.trashRestorable(t.originalPath, c.user)) fail('not_found', 404)
       this.trash = this.trash.filter((x) => x.id !== t.id)
-      this.files.set(t.originalPath, t.node)
-      return { entry: this.entry(t.originalPath, t.node, c.user) }
+      // a taken name gets " (restored)" (the server: in the team's language), as another copy of it came back first
+      const to = this.files.has(t.originalPath) ? t.originalPath.replace(/(\.[^./]+)?$/, (ext: string) => ` (restored)${ext}`) : t.originalPath
+      this.files.set(to, t.node)
+      return { entry: this.entry(to, t.node, c.user) }
     },
     attachTeamFile: (c) => {
       const path: string = c.body.path
@@ -2512,11 +4730,14 @@ export class MockServer {
       return { trashed: true }
     },
     findFiles: (c) => {
-      const q = String(c.query.q ?? '').toLowerCase()
+      // names and the query in NFC, like the server (team-files/find.ts): a name saved by a Mac (NFD) matches too
+      const q = String(c.query.q ?? '').normalize('NFC').toLowerCase()
       const base = String(c.query.path ?? '')
       const items = [...this.files.entries()]
         // like the server (policy/authorize.ts visiblePath): download-only files are not search hits
-        .filter(([p, n]) => n.type === 'file' && !this.downloadOnly.has(p) && (!base || p.startsWith(base + '/')) && p.slice(p.lastIndexOf('/') + 1).toLowerCase().includes(q) && this.access(p, c.user) !== 'none' && !(p.startsWith('users/') && !p.startsWith(`users/${c.user.id}/`)))
+        // folders too when asked (⌘K: folders=1), first, like the server
+        .filter(([p, n]) => (n.type === 'file' || (c.query.folders === '1' && n.type === 'folder')) && !this.downloadOnly.has(p) && (!base || p.startsWith(base + '/')) && p.slice(p.lastIndexOf('/') + 1).normalize('NFC').toLowerCase().includes(q) && this.access(p, c.user) !== 'none' && !(p.startsWith('users/') && !p.startsWith(`users/${c.user.id}/`)))
+        .sort(([, a], [, b]) => (a.type === b.type ? 0 : a.type === 'folder' ? -1 : 1))
         .map(([p, n]) => this.entry(p, n, c.user))
       return { items: items.slice(0, Number(c.query.limit ?? 50)), truncated: false }
     },
@@ -2531,9 +4752,35 @@ export class MockServer {
       const items: { path: string; name: string; line: number; snippet: string }[] = []
       for (const [p, n] of visible) {
         if (!/\.(md|txt|csv|html|json)$/i.test(p)) continue
-        dec.decode(n.data!).split('\n').forEach((line, i) => { const at = line.toLowerCase().indexOf(q.toLowerCase()); if (at >= 0 && items.length < Number(c.query.limit ?? 50)) items.push({ path: p, name: p.slice(p.lastIndexOf('/') + 1), line: i + 1, snippet: line.length > 160 ? cut(line, at) : line }) })
+        // like the server: the raw line matches first; an HTML file's line is then shown as its text, and a match only in
+        // the markup is no line (server: htmlLineText)
+        const html = /\.html?$/i.test(p)
+        const asText = (l: string) => l.replace(/<(script|style)\b[^>]*>[^<]*<\/\1>/gi, '').replace(/<[^>]*>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim()
+        dec.decode(n.data!).split('\n').map((l) => (html && l.toLowerCase().includes(q.toLowerCase()) ? asText(l) : l)).forEach((line, i) => { const at = line.toLowerCase().indexOf(q.toLowerCase()); if (at >= 0 && items.length < Number(c.query.limit ?? 50)) items.push({ path: p, name: p.slice(p.lastIndexOf('/') + 1), line: i + 1, snippet: line.length > 160 ? cut(line, at) : line }) })
       }
       return { items, truncated: false, timedOut: false, indexing: 0, notQueued: 0, retryLater: 0, longSkipped: 0 }
+    },
+    // the Move picker's suggestions (server/src/team-files/move-suggest.ts), short: a folder the person can write whose
+    // name is in the file's name; recent = folders they moved into here
+    moveSuggestions: (c) => {
+      const paths: string[] = c.body.paths
+      for (const p of paths) if (!this.files.has(p) || this.access(p, c.user) === 'none') fail('not_found', 404)
+      const from = new Set(paths.map(parentOf))
+      const pattern = (p: string) => p.slice(p.lastIndexOf('/') + 1).toLowerCase().replace(/\d+/g, '#')
+      const writable = (p: string) => this.files.get(p)?.type === 'folder' && this.access(p, c.user) === 'write' && !from.has(p) && !p.startsWith('skills')
+      const suggested = [...this.files.keys()]
+        .filter((p) => writable(p) && p.slice(p.lastIndexOf('/') + 1).length >= 2)
+        .filter((p) => { const n = p.slice(p.lastIndexOf('/') + 1).toLowerCase(); return paths.every((f) => this.files.get(f)?.type === 'file' && f.slice(f.lastIndexOf('/') + 1).toLowerCase().includes(n)) })
+        .filter((p) => !paths.some((f) => this.moveDismissed.has(`${c.user.id}|${p}|${pattern(f)}`)))
+        .slice(0, 3).map((p) => ({ path: p, confidence: 0.9 }))
+      const recent = (this.moveRecent.get(c.user.id) ?? []).filter((p) => writable(p) && !suggested.some((s) => s.path === p)).slice(0, 3).map((p) => ({ path: p }))
+      return { suggested, recent }
+    },
+    dismissMoveSuggestion: (c) => {
+      for (const p of c.body.paths as string[]) {
+        if (!this.files.has(p) || this.access(p, c.user) === 'none') fail('not_found', 404)
+        this.moveDismissed.add(`${c.user.id}|${c.body.folder}|${p.slice(p.lastIndexOf('/') + 1).toLowerCase().replace(/\d+/g, '#')}`)
+      }
     },
     recentFiles: (c) => {
       const items = [...this.files.entries()]
@@ -2546,6 +4793,12 @@ export class MockServer {
       const data = new Uint8Array(await c.file!.arrayBuffer())
       await this.uploadAnswer()
       return { status: 201, body: this.makeAttachment(c.body.chatId, c.body.name ?? c.file!.name, data, c.file!.type, c.user) }
+    },
+    // a file kept with a chat shared with people (server/src/routes/chats.ts chatFile)
+    chatFile: (c) => {
+      const a = this.attachments.get(c.params.fileId!)
+      if (!a || a.source !== 'chat' || !(this.peopleChats.has(c.params.id!) || this.peopleShared.has(c.params.id!))) fail('not_found', 404)
+      return new Response(a!.data as unknown as BodyInit, { headers: { 'content-type': a!.mime, 'content-disposition': c.query.download ? 'attachment' : 'inline' } })
     },
     attachmentThumbnail: (c) => {
       const a = this.attachments.get(c.params.id!) ?? fail('not_found', 404)
@@ -2593,6 +4846,124 @@ export class MockServer {
       return { items: keys.map((key) => ({ key, versions: this.artifacts.filter((a) => a.chatId === c.params.id && a.key === key).sort((a, b) => b.version - a.version).map(({ content, ...s }) => ({ ...s, size: content.length })) })) }
     },
     getArtifact: (c) => this.artifacts.find((a) => a.id === c.params.id) ?? fail('not_found', 404),
+    // Drive에 저장 (server/src/artifacts/chat-page.ts): this version of a chat page becomes a free-form artifact, v1; the
+    // same page again answers the one already made
+    saveArtifactToDrive: (c) => {
+      const a = this.artifacts.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      if (c.user.role === 'guest') fail('forbidden', 403, undefined, undefined, { reason: 'guest' })
+      const source = `${a.chatId}/${a.key}`
+      const before = this.artifactDocs.find((d) => d.sourceArtifact === source && d.userId === c.user.id)
+      if (before) {
+        // the same content answers it; newer content is its next version (server/src/artifacts/chat-page.ts)
+        const last = before.versions.at(-1)!
+        if (last.free?.source === a.content && last.free?.type === a.type) return { id: before.id, created: false, updated: false, version: last.version }
+        const me = this.users.find((u) => u.id === c.user.id)!
+        before.versions.push({ version: last.version + 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: [], free: { type: a.type, source: a.content, language: a.language ?? null } })
+        return { id: before.id, created: false, updated: true, version: last.version + 1 }
+      }
+      const me = this.users.find((u) => u.id === c.user.id)!
+      const title = a.title || a.key
+      const docPath = `users/${me.id}/Artifacts/${title}.tpage`
+      for (const f of ['users', `users/${me.id}`, `users/${me.id}/Artifacts`]) if (!this.files.has(f)) this.files.set(f, { type: 'folder', mtime: now() })
+      this.putFile(docPath, JSON.stringify({ format: 1, kind: 'page', title }))
+      const id = uuidv7().replace(/-/g, '').slice(0, 22)
+      this.artifactDocs.push({ id, chatId: a.chatId, userId: me.id, title, path: docPath, createdAt: now(), kind: 'page', sourceArtifact: source, versions: [{ version: 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: [], free: { type: a.type, source: a.content, language: a.language ?? null } }] })
+      return { id, created: true, updated: false, version: 1 }
+    },
+    // artifacts from templates (server/src/routes/artifact-docs.ts): the person who made one opens it, nobody else
+    getArtifactDoc: (c) => {
+      const d = this.mockDoc(c)
+      const latest = d.versions.length
+      const own = d.userId === c.user.id
+      const page = d.kind === 'page'
+      return { id: d.id, title: d.title, kind: d.kind ?? 'slides', template: page ? { id: 'page', version: 1, name: '템플릿 없이' } : { id: 'S3', version: 1, name: '주간 보고' }, latest, path: own ? d.path : null, canEdit: own || this.editGrant(d.path, c.user), via: own ? 'rules' as const : 'grant' as const, canShare: own, confidential: false, outside: false, sourceChatId: own ? d.chatId : null, exports: page ? [] : ['pptx', 'pdf'] as ('pptx' | 'pdf')[], createdAt: d.createdAt, updatedAt: d.versions[latest - 1]!.createdAt }
+    },
+    listArtifactDocVersions: (c) => {
+      const d = this.mockDoc(c)
+      // the request words: the asker's own, never another person's source-chat request (artifacts/store.ts requestVisible)
+      return { items: [...d.versions].reverse().map(({ slides: _s, messageId: _m, free: _f, ...v }) => ({ ...v, request: v.askedBy?.id === c.user.id || v.all ? v.request : null, kept: true })).map(({ all: _a, ...v }) => v) }
+    },
+    getArtifactDocPages: (c) => {
+      const d = this.mockDoc(c)
+      const n = c.query.version ? Number(c.query.version) : d.versions.length
+      const v = d.versions[n - 1] ?? fail('not_found', 404)
+      if (v.free) return { version: n, layout: 'scroll' as const, pages: [], free: { ...v.free, brand: MOCK_BRAND_VARS } }
+      return { version: n, layout: 'fit' as const, pages: v.slides.map((html, i) => ({ label: `slide ${i + 1}`, html })) }
+    },
+    restoreArtifactDoc: (c) => {
+      const d = this.mockDoc(c)
+      if (d.userId !== c.user.id && !this.editGrant(d.path, c.user)) fail('forbidden', 403, undefined, undefined, { reason: 'read_only' })
+      // the artifact's lock (artifacts/edit-session.ts withRestoreLock): busy while an AI edit runs or waits
+      if ((d.edits ?? []).some((e) => e.status === 'running' || e.status === 'queued')) fail('conflict', 409, undefined, undefined, { reason: 'busy' })
+      const want = Number(c.body.version)
+      const old = d.versions[want - 1] ?? fail('not_found', 404)
+      if (want === d.versions.length) fail('conflict', 409)
+      const me = this.users.find((u) => u.id === c.user.id)
+      d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: me ? { id: me.id, name: me.name } : null, request: null, restoredFrom: want, createdAt: now(), slides: old.slides, ...(old.free ? { free: old.free } : {}) })
+      return { version: d.versions.length, restoredFrom: want }
+    },
+    // 사본 만들기: the version into the caller's own My files › Artifacts, its own history from v1 (artifacts/http.ts)
+    copyArtifactDoc: (c) => {
+      const d = this.mockDoc(c)
+      const n = c.body.version ? Number(c.body.version) : d.versions.length
+      const v = d.versions[n - 1] ?? fail('not_found', 404)
+      const me = this.users.find((u) => u.id === c.user.id)!
+      const docPath = `users/${me.id}/Artifacts/${d.title} (copy).tslides`
+      for (const f of ['users', `users/${me.id}`, `users/${me.id}/Artifacts`]) if (!this.files.has(f)) this.files.set(f, { type: 'folder', mtime: now() })
+      this.putFile(docPath, JSON.stringify({ format: 1, kind: 'slides', title: d.title }))
+      const id = uuidv7().replace(/-/g, '').slice(0, 22)
+      this.artifactDocs.push({ id, chatId: '', userId: me.id, title: d.title, path: docPath, createdAt: now(), versions: [{ version: 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: v.slides }] })
+      return { id, version: 1 as const }
+    },
+    // the request box (artifacts/http.ts startArtifactDocEdit / artifactDocEdits): editors only, one at a time, 3 waiting
+    listArtifactDocEdits: (c) => {
+      const d = this.mockDoc(c)
+      const edits = d.edits ?? []
+      let q = 0
+      const view = (e: MockArtifactEdit) => this.editView(e, c.user.id, e.status === 'queued' ? ++q : null)
+      const active = [...edits.filter((e) => e.status === 'running'), ...edits.filter((e) => e.status === 'queued')].map(view)
+      const own = edits.filter((e) => e.userId === c.user.id && (e.status === 'done' || e.status === 'failed')).slice(-3).reverse().map((e) => this.editView(e, c.user.id, null))
+      return { items: [...active, ...own], queueMax: 3 }
+    },
+    startArtifactDocEdit: (c) => {
+      const d = this.mockDoc(c)
+      if (c.user.role === 'guest') fail('forbidden', 403, undefined, undefined, { reason: 'guest' })
+      if (d.userId !== c.user.id && !this.editGrant(d.path, c.user)) fail('forbidden', 403, undefined, undefined, { reason: 'read_only' })
+      const edits = (d.edits ??= [])
+      if (edits.filter((e) => e.status === 'queued').length >= 3) fail('conflict', 409, undefined, undefined, { reason: 'queue_full' })
+      const e: MockArtifactEdit = { id: uuidv7(), userId: c.user.id, request: String(c.body.request).trim(), status: 'queued', version: null, reply: null, error: null, createdAt: now() }
+      edits.push(e)
+      this.pumpEdits(d)
+      const pos = e.status === 'queued' ? edits.filter((x) => x.status === 'queued').indexOf(e) + 1 : null
+      return { edit: this.editView(e, c.user.id, pos) }
+    },
+    // Request access on the link page: the same answer for any id (artifacts/http.ts requestArtifactDocAccess)
+    requestArtifactDocAccess: (c) => {
+      if (c.user.role === 'guest') fail('forbidden', 403)
+      const d = this.artifactDocs.find((x) => x.id === c.params.id)
+      if (d && d.userId !== c.user.id && !this.grantedFile(d.path, c.user) && !this.fileRequests.some((r) => r.path === d.path && r.userId === c.user.id && r.state === 'pending')) {
+        const linkId = this.fileLinkOf(d.path)
+        const r = { id: uuidv7(), linkId, path: d.path, userId: c.user.id, ownerId: d.userId, note: null, at: now(), state: 'pending' as const }
+        this.fileRequests.push(r)
+        this.note(d.userId, { kind: 'file_share', code: 'file.access_requested', requestId: r.id })
+      }
+      return { status: 'sent' as const, askedAt: now() }
+    },
+    // a download (server/src/artifacts/export.ts): a few bytes under the server's name "<title> v<n>.<ext>"
+    exportArtifactDoc: (c) => {
+      const d = this.mockDoc(c)
+      const n = c.query.version ? Number(c.query.version) : d.versions.length
+      if (!d.versions[n - 1]) fail('not_found', 404)
+      const f = c.params.format
+      if (f !== 'pptx' && f !== 'pdf') fail('not_found', 404)
+      const type = f === 'pptx' ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation' : 'application/pdf'
+      return new Response(`mock ${f}`, { headers: { 'content-type': type, 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${d.title} v${n}.${f}`)}` } })
+    },
+    listChatArtifactDocs: (c) => {
+      if (!this.chats.some((x) => x.id === c.params.id)) fail('not_found', 404)
+      // one card per artifact and answer: the newest version that answer saved (server/src/artifacts/http.ts)
+      return { items: this.artifactDocs.filter((d) => d.chatId === c.params.id && d.userId === c.user.id).flatMap((d) => [...new Set(d.versions.map((v) => v.messageId).filter((m): m is string => !!m))].map((m) => ({ id: d.id, title: d.title, kind: d.kind ?? 'slides', version: Math.max(...d.versions.filter((v) => v.messageId === m).map((v) => v.version)), messageId: m }))) }
+    },
     // a promo video's state (server/src/promo-video/render.ts): the mock never makes the MP4, so no button
     getPromoVideo: (c) => {
       const a = this.artifacts.find((x) => x.id === c.params.id && x.key === PROMO_ARTIFACT_KEY) ?? fail('not_found', 404)
@@ -2603,6 +4974,11 @@ export class MockServer {
       const a = this.artifacts.find((x) => x.id === c.params.id && x.key === DECK_ARTIFACT_KEY) ?? fail('not_found', 404)
       return { artifactId: a.id, chatId: a.chatId, title: a.title ?? '', theme: 'paper' as const, slides: 1, pptx: false, pdf: false }
     },
+    // a deck's files and a promo video's MP4: a few bytes under the file's name (the mock never builds them; the specs
+    // that download first turn the info to "can be made", test/e2e/intro-deck.spec.ts, promo-video.spec.ts)
+    downloadIntroDeckPptx: (c) => this.stubDownload(c.params.id!, DECK_ARTIFACT_KEY, 'pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'),
+    downloadIntroDeckPdf: (c) => this.stubDownload(c.params.id!, DECK_ARTIFACT_KEY, 'pdf', 'application/pdf'),
+    downloadPromoVideo: (c) => this.stubDownload(c.params.id!, PROMO_ARTIFACT_KEY, 'mp4', 'video/mp4'),
     // intro decks being built (round 2): the chat's builds, newest first, and a finished slide's small picture
     listDeckBuilds: (c) => {
       if (!this.chats.some((x) => x.id === c.query.chatId)) fail('not_found', 404)
@@ -2624,10 +5000,21 @@ export class MockServer {
       this.transcribeGate(c.body.chatId)
       return { status: 202, body: { jobId: this.transcribeJob(c.user) } }
     },
+    // voice input while recording (a team whose voice input goes to OpenRouter): each piece answered at once
+    transcribePiece: (c) => {
+      this.transcribeGate(c.body.chatId)
+      this.pieceLanguages.push(c.body.language ?? null)
+      return { lines: [{ start: 0, end: 1, text: '받아쓴 문장입니다' }], language: 'ko', ...(this.pieceDropHint && c.body.language ? { hinted: false as const } : {}) }
+    },
     pollCalls: () => ({ calls: [] }),
-    postResult: () => undefined,
+    // like server/src/routes/browser.ts: a result for a call this server is not waiting for is 404 (the mock never makes calls)
+    postResult: () => fail('not_found', 404),
 
-    listUsers: () => ({ items: this.users }),
+    // the people who asked to have their account deleted: the owner sees them all, an admin the members' only
+    listUsers: (c) => {
+      const asked = this.users.filter((u) => this.deletionRequests.has(u.id) && (c.user.role === 'owner' || u.role === 'member'))
+      return { items: this.users.map((u) => ({ ...u, ...this.guestDetail(u) })), deletionRequested: asked.map((u) => u.id), deletionDue: Object.fromEntries(asked.map((u) => [u.id, deletionDue(this.deletionRequests.get(u.id)!)])) }
+    },
     createUser: (c) => {
       checkTemp(c.body.temporaryPassword)
       if (this.users.some((x) => x.username.toLowerCase() === c.body.username.toLowerCase())) fail('conflict', 409, '이미 쓰고 있는 아이디예요.')
@@ -2635,6 +5022,9 @@ export class MockServer {
       return { status: 201, body: { user: u, temporaryPassword: c.body.temporaryPassword ?? 'tiger4271', expiresAt: tempUntil(), signInUrl: 'https://team.example.com' } }
     },
     updateUser: (c) => {
+      // a removed guest switched on with nothing to bring them back to (admin/users.ts: 409 guest_no_place, placeOut)
+      const gOut = c.body.status === 'active' ? this.guests.get(c.params.id)?.out : undefined
+      if (gOut) throw new Fail('conflict', 409, "Their private channel, group chat or project is gone, so there's nothing to bring them back to.", undefined, { reason: 'guest_no_place', placeOut: gOut })
       const { locale, ...rest } = c.body
       const u = Object.assign(this.users.find((x) => x.id === c.params.id) ?? fail('not_found', 404), Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)))
       if (locale !== undefined) u.localeChoice = locale
@@ -2643,6 +5033,7 @@ export class MockServer {
     },
     deleteUser: (c) => {
       const target = this.users.find((u) => u.id === c.params.id) ?? fail('not_found', 404)
+      this.deletionRequests.delete(target.id)
       const me = c.user
       // as the server: an admin removes a member only, with their password again
       if (me.role === 'admin') {
@@ -2659,6 +5050,8 @@ export class MockServer {
       const temp = c.body?.temporaryPassword ?? 'maple0385'
       this.passwords.set(u!.username, temp)
       u!.mustChangePassword = true
+      // like the server: an admin's temporary password disconnects Google too
+      this.googleLogin.linked.delete(u!.id)
       this.resets.set(u!.id, { by: { id: c.user.id, name: c.user.name }, at: now() })
       return { temporaryPassword: temp, expiresAt: tempUntil(), signInUrl: 'https://team.example.com' }
     },
@@ -2718,9 +5111,15 @@ export class MockServer {
       const u = this.users.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
       if (u.role === 'owner') fail('forbidden', 403)
       const token = 'rst' + uuidv7().replace(/-/g, '')
-      return { token, url: `/reset-password/${token}`, expiresAt: new Date(Date.now() + 24 * 3600_000).toISOString() }
+      const expiresAt = new Date(Date.now() + 24 * 3600_000).toISOString()
+      // only the newest link of a person works
+      for (const [k, l] of this.resetLinks) if (l.userId === u.id) this.resetLinks.delete(k)
+      this.resetLinks.set(token, { userId: u.id, expiresAt, usedAt: null })
+      return { token, url: `/reset-password/${token}`, expiresAt }
     },
-    listInvites: () => ({ items: this.invites.map(({ token: _t, ...i }) => i) }),
+    // a guest link's project by name (server/src/auth/accounts.ts toInvite; never a room's)
+    // a guest link names its project or room (server/src/auth/accounts.ts toInvite)
+    listInvites: () => ({ items: this.invites.map(({ token: _t, ...i }) => ((pl) => (pl ? { ...i, guestPlace: { ...pl, name: this.guestPlaceNamed(pl)?.name ?? '' } } : i))((i as { guestPlace?: { kind: 'room' | 'project'; id: string } }).guestPlace)) }),
     createInvite: (c) => {
       const token = 'inv' + uuidv7().replace(/-/g, '')
       // 이 사람이 팀장이에요: the owner only; a member in the team group for 72 hours; the open lead invite before it stops
@@ -2755,14 +5154,16 @@ export class MockServer {
       this.teamLink = { id: uuidv7(), token, groupIds: c.body.groupIds ?? [], skillPath: c.body.skillPath ?? null, maxUses: c.body.maxUses ?? 20, uses: 0, createdBy: { id: c.user.id, name: c.user.name }, createdAt: now(), expiresAt: new Date(Date.now() + (c.body.expiresInDays ?? 14) * 86_400_000).toISOString() }
       return { status: 201, body: this.teamLinkResponse(c.req, c.user) }
     },
-    // like the server: the open link's skill changes and groups are added; its address stays
+    // like the server: the open link's skill changes and groups are added or replaced (`groupIds`); its address stays
     updateTeamLink: (c) => {
       const l = this.teamLink
       if (!l || l.uses >= l.maxUses) fail('not_found', 404)
-      const b = c.body as { skillPath?: string | null; addGroupIds?: string[] }
-      if ((b.addGroupIds ?? []).some((g) => !this.groups.some((x) => x.id === g))) fail('validation', 400, '없는 그룹이 들어 있어요.', { 'body.addGroupIds': 'unknown group' })
+      const b = c.body as { skillPath?: string | null; addGroupIds?: string[]; groupIds?: string[] }
+      if ((b.addGroupIds ?? []).some((g) => !this.groups.some((x) => x.id === g))) fail('validation', 400, '없는 부서가 들어 있어요.', { 'body.addGroupIds': 'unknown group' })
+      if ((b.groupIds ?? []).some((g) => !this.groups.some((x) => x.id === g))) fail('validation', 400, '없는 부서가 들어 있어요.', { 'body.groupIds': 'unknown group' })
       if (b.skillPath !== undefined) l!.skillPath = b.skillPath
-      l!.groupIds = [...new Set([...l!.groupIds, ...(b.addGroupIds ?? [])])]
+      l!.groupIds = [...new Set([...(b.groupIds ?? l!.groupIds), ...(b.addGroupIds ?? [])])]
+      if (b.groupIds) l!.groupsChosen = true
       return this.teamLinkResponse(c.req, c.user)
     },
     revokeTeamLink: () => {
@@ -2777,7 +5178,16 @@ export class MockServer {
       if (!l) fail('not_found', 404)
       const problem = l!.uses >= l!.maxUses ? 'used_up' : null
       const skill = l!.skillPath ? this.teamLinkSkill(l!.skillPath) : null
-      return { teamName: this.settings.teamName, valid: !problem, problem, expiresAt: l!.expiresAt, skillName: skill?.name ?? null, skillTitle: skill?.title ?? null }
+      return { teamName: this.settings.teamName, valid: !problem, problem, expiresAt: l!.expiresAt, skillName: skill?.name ?? null, skillTitle: skill?.title ?? null, ...(!problem && this.googleLogin.client === 'here' ? { googleSignUp: true as const } : {}) }
+    },
+    // Join with Google from the team link: a join's checks, then Google (server/src/auth/google-signup.ts)
+    startGoogleJoin: (c) => {
+      const l = this.teamLink?.token === c.body.token ? this.teamLink : null
+      if (!l) fail('not_found', 404)
+      if (l!.uses >= l!.maxUses) fail('gone', 410, '이 링크로 들어올 수 있는 인원이 다 찼어요. 링크를 보낸 분께 새 링크를 부탁해 주세요.')
+      const username = c.body.username
+      if (username && this.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) fail('conflict', 409, '이미 쓰고 있는 아이디예요.', { 'body.username': 'taken' })
+      return this.googleStart(c.req, 'join', null, '/join', { kind: 'link', token: c.body.token, username: username ?? null, name: c.body.name ?? null, locale: c.body.locale ?? null })
     },
     joinTeamLink: (c) => {
       const l = this.teamLink?.token === c.body.token ? this.teamLink : null
@@ -2787,33 +5197,46 @@ export class MockServer {
       if (this.users.some((u) => u.username.toLowerCase() === c.body.username.toLowerCase())) fail('conflict', 409, '이미 쓰고 있는 아이디예요.', { 'body.username': 'taken' })
       const u = this.addUser({ id: c.body.username.toLowerCase(), username: c.body.username, name: c.body.name, role: 'member', groupIds: l!.groupIds, localeChoice: c.body.locale ?? null }, c.body.password)
       l!.uses++
-      const next = l!.skillPath && this.teamLinkSkillName(l!.skillPath) ? `/skills?run=${encodeURIComponent(l!.skillPath)}` : null
-      // who made the link's skill (S): the line above its form (every skill lands on its form, one without fields too: W5)
-      const maker = l!.skillPath ? this.users.find((x) => x.id === this.skillMakers.get(l!.skillPath!))?.name ?? null : null
-      return { status: 201, cookie: this.startSession(u), body: { me: this.me(u, ''), next, skillBy: maker } }
+      // Home, whatever skill the link names (docs/DECISIONS.md "A new member lands on Home")
+      return { status: 201, cookie: this.startSession(u), body: { me: this.me(u, ''), next: null } }
     },
-    // onboarding A, B, D: the scripted AI answers everyone, there is no hosting trial credit and no company profile yet
+    // onboarding A, B, D: the scripted AI answers everyone, there is no company profile yet
     // (the composer's "no AI" line, Admin › AI connections and the skill forms ask for these on their own)
-    getAiAccess: (c) => ({ usable: true, action: c.user.role === 'owner' ? 'connect_team' : 'ask_owner', requested: false }),
+    // a guest: AI off by default (none), their own sign-in still to make (own), or a team AI account (team)
+    getAiAccess: (c) => {
+      const g = this.guests.get(c.user.id)
+      // (own: usable once they have a connection of their own, as credentials/resolve.ts reads it for a guest)
+      if (g) return { usable: g.ai.mode === 'team' || (g.ai.mode === 'own' && this.credentials.some((x) => x.owner?.id === c.user.id && !x.disabled)), action: g.ai.mode === 'own' ? 'connect_own' : 'ask_owner', requested: false }
+      return { usable: true, action: c.user.role === 'owner' ? 'connect_team' : 'ask_owner', requested: false, notReadyTold: this.notReadyTold.has(c.user.id) }
+    },
     requestAiAccess: () => fail('forbidden', 403, '이미 AI를 쓸 수 있어요.'),
-    trialCredit: () => ({ credit: null }),
+    // "Trina isn't ready yet": a member tells the owner and admins (the server sends one notice an hour; here nothing is
+    // sent, only who told is kept, so "Told" survives a reload like on the server)
+    tellAiNotReady: (c) => {
+      if (c.user.role === 'owner' || c.user.role === 'admin') fail('forbidden', 403, '지금은 알릴 필요가 없어요.')
+      const already = this.notReadyTold.has(c.user.id)
+      this.notReadyTold.add(c.user.id)
+      return { told: true as const, already }
+    },
     getCompanyProfile: () => ({ profile: this.companyProfile }),
-    // the kept skills (server/src/onboarding/skill-packs.ts skillPackCatalog, short): every one in CATALOG's order, in
-    // the team's language (Korean, else English), whether the team has it (its path, or a team skill of its name), its
-    // example (the server's own, packExample, unless a test set one)
+    // the kept skills (server/src/onboarding/skill-packs.ts skillPackCatalog, short): every one in CATALOG's order, the
+    // text and example in the team's language (Korean, else English), the name and one line in the viewer's (Korean, else
+    // English), whether the team has it (its path, or a team skill of its name), its example (the server's own,
+    // packExample, unless a test set one)
     listSkillPacks: (c) => {
       if (this.packsFail) fail('internal', 500, '지금은 불러오지 못했어요')
       const ko = this.settings.defaultLocale === 'ko'
+      const viewerKo = (c.user.localeChoice ?? this.settings.defaultLocale) === 'ko'
       const team = this.skillsFor(c.user).filter((x) => x.path.startsWith('skills/'))
       return {
         profile: !!this.companyProfile,
         skills: PACK_CATALOG.map((k) => {
           const path = `skills/${k.pack}/${k.name}/SKILL.md`
           return {
-            pack: k.pack, name: k.name, path, title: ko ? k.ko : k.en, description: ko ? k.lineKo : k.lineEn,
-            inTeam: this.files.has(path) || team.some((x) => x.name.toLowerCase() === k.name), visual: k.visual,
-            example: Object.hasOwn(this.packExamples, k.name) ? this.packExamples[k.name] ?? null : packExample(ko ? 'ko' : 'en', k.name), locale: ko ? 'ko' : 'en',
-            source: k.name !== 'humanizer' ? { kind: 'team' } : ko ? { kind: 'team_writing' } : { kind: 'adapted', author: 'Siqi Chen', project: 'humanizer', license: 'MIT', url: 'https://github.com/blader/humanizer' },
+            pack: k.pack, name: k.name, path, title: viewerKo ? k.ko : k.en, description: viewerKo ? k.lineKo : k.lineEn,
+            inTeam: this.files.has(path) || team.some((x) => x.name.toLowerCase() === k.name), visual: k.visual, onboarding: k.onboarding,
+            example: Object.hasOwn(this.packExamples, k.name) ? this.packExamples[k.name] ?? null : packExample(ko ? 'ko' : 'en', k.name, this.settings.defaultLocale), locale: ko ? 'ko' : 'en',
+            source: packSource(k, ko),
           }
         }),
       }
@@ -2827,12 +5250,13 @@ export class MockServer {
       if (this.preparedFail) fail('internal', 500, '지금은 불러오지 못했어요')
       const ko = this.settings.defaultLocale === 'ko'
       const mine = this.skillsFor(c.user).filter((x) => !x.personal)
-      const kept = ['humanizer', 'card-news', 'promo-video', 'intro-deck'].flatMap((name) => {
+      const kept = ['humanizer', 'meeting-notes', 'team-report', 'customer-reply', 'contract-review', 'card-news', 'promo-video', 'intro-deck'].flatMap((name) => {
         const k = PACK_CATALOG.find((x) => x.name === name)!
         const s = mine.find((x) => x.path === `skills/${k.pack}/${k.name}/SKILL.md`)
         if (!s) return []
-        const example = Object.hasOwn(this.packExamples, k.name) ? this.packExamples[k.name] ?? undefined : packExample(ko ? 'ko' : 'en', k.name) ?? undefined
-        const source = k.name !== 'humanizer' ? { kind: 'team' as const } : ko ? { kind: 'team_writing' as const } : { kind: 'adapted' as const, author: 'Siqi Chen', project: 'humanizer', license: 'MIT', url: 'https://github.com/blader/humanizer' }
+        // the example in the viewer's own language when there is one (routes/memories.ts inViewerLanguage)
+        const example = Object.hasOwn(this.packExamples, k.name) ? this.packExamples[k.name] ?? undefined : viewerExample(c.user.localeChoice ?? this.settings.defaultLocale, k.name, ko ? 'ko' : 'en', this.settings.defaultLocale) ?? undefined
+        const source = packSource(k, ko)
         return [{ path: s.path, name: s.name, title: s.title ?? s.name, summary: c.user.locale === 'ko' ? k.lineKo : k.lineEn, ...(example ? { example, locale: ko ? 'ko' as const : 'en' as const } : {}), source }]
       })
       const others = mine.filter((x) => !kept.some((k) => k.path === x.path)).map((x) => ({ path: x.path, name: x.name, title: x.title ?? x.name, summary: x.description.split('\n')[0]!.slice(0, 200) }))
@@ -2906,6 +5330,17 @@ export class MockServer {
     },
     // the welcome steps (server/src/onboarding/welcome.ts, the same rules in short): one record, the general pack once
     getWelcome: () => ({ progress: this.welcome }),
+    // an invited person's welcome card (shared/src/api/member-welcome.ts): none by default; Hide ends it, Ask marks its row
+    // an admin's "팀 파일 정리하기" row goes once a folder plan was applied (server/src/onboarding/member-welcome.ts)
+    // the desktop app's optional files row: a file in the caller's My files › From this computer (looked at on every read)
+    getMemberWelcome: (c) => this.memberWelcomeAnswer(c.user.id, c.user.role),
+    updateMemberWelcome: (c) => {
+      if (c.body.hide) { if (this.memberWelcome && !this.memberWelcome.allSet) this.memberWelcomeHidden = this.memberWelcome; this.memberWelcome = null }
+      else if (c.body.show && this.memberWelcomeHidden) { this.memberWelcome = this.memberWelcomeHidden; this.memberWelcomeHidden = null }
+      if (c.body.asked && this.memberWelcome) this.memberWelcome = { ...this.memberWelcome, steps: { ...this.memberWelcome.steps, asked: true } }
+      if (c.body.tools && this.memberWelcome) this.memberWelcome = { ...this.memberWelcome, steps: { ...this.memberWelcome.steps, tools: true } }
+      return this.memberWelcomeAnswer(c.user.id, c.user.role)
+    },
     updateWelcome: (c) => {
       const at = now()
       const p: WelcomeProgress = this.welcome ?? { startedAt: at, updatedAt: at, teamType: null, steps: { profile: null, result: null, skills: null, files: null, tools: null, invite: null }, resultChatId: null, inviteShownAt: null, site: null, dismissedAt: null, finishedAt: null }
@@ -2985,7 +5420,24 @@ export class MockServer {
         if (!this.files.has(intro)) this.putFile(intro, `# 회사 소개\n\n${this.settings.teamName}${p.site ? ` · ${p.site}` : ''}\n`)
       }
       p.updatedAt = at
-      return { progress: p, brandFolder: g.brandFolder!, imagesFolder, images: [], intro }
+      // the website's icon as the team logo when the team has none (welcome-result.ts applySiteIcon): used once
+      let teamIcon: { version: string } | null = null
+      // with the team's AI (admin/team-icon-site.ts startOnboardingIconAi): pending, the icon lands a moment later
+      if (this.siteIconAiMs !== null && !this.teamIcon) {
+        this.siteIconAiLater(this.siteIcon, true)
+        this.siteIcon = null
+        return { progress: p, brandFolder: g.brandFolder!, imagesFolder, images: [], intro, teamIcon, teamIconPending: true }
+      }
+      if (this.siteIcon && !this.teamIcon) {
+        const r = checkTeamIcon(this.siteIcon, 'image/png')
+        if (r.ok) {
+          this.teamIcon = { bytes: this.siteIcon, type: r.type, width: r.width, height: r.height, version: sha256Hex(this.siteIcon).slice(0, 16) }
+          teamIcon = { version: this.teamIcon.version }
+          this.publish(TEAM_ICON_CHANGED)
+        }
+      }
+      this.siteIcon = null
+      return { progress: p, brandFolder: g.brandFolder!, imagesFolder, images: [], intro, teamIcon }
     },
     // 팀 파일's AI picks (server/src/onboarding/file-rank.ts, short): a file whose name says what it is, best first;
     // owners and admins only
@@ -2998,6 +5450,76 @@ export class MockServer {
       const WORDS: [RegExp, string][] = [[/양식|서식|템플릿|template/i, 'form'], [/소개/, 'intro'], [/회의록/, 'minutes'], [/보고/, 'report'], [/규정|정책/, 'policy'], [/로고|브랜드/, 'brand'], [/매뉴얼|교육|가이드/, 'training'], [/제안/, 'proposal']]
       const picks = entries.flatMap((e) => { const w = WORDS.find(([re]) => re.test(e.name)); return w ? [{ id: e.id, reason: w[1] }] : [] })
       return { ai: 'done', picks }
+    },
+    // Find work files on this computer, part 4: the company's words (the team's name, a work domain, the people)
+    companyWords: () => ({ names: [this.settings.teamName], domains: ['acme.example'], people: this.users.map((u) => u.name).filter(Boolean) }),
+    // Find work files on this computer: the same pick for the caller's own folder, anyone but guests (English names too)
+    rankOwnFiles: async (c) => {
+      const entries = c.body.entries as { id: string; name: string; path: string }[]
+      this.fileRankCalls.push({ entries, own: true })
+      if (this.fileRank.delayMs) await new Promise((done) => setTimeout(done, this.fileRank.delayMs))
+      if (this.fileRank.ai !== 'done') return { ai: this.fileRank.ai, picks: [] }
+      const WORDS: [RegExp, string][] = [[/양식|template|form/i, 'form'], [/소개|intro/i, 'intro'], [/회의록|minutes/i, 'minutes'], [/보고|report/i, 'report'], [/policy|규정/i, 'policy'], [/brand|logo/i, 'brand'], [/proposal|제안/i, 'proposal']]
+      const picks = entries.flatMap((e) => { const w = WORDS.find(([re]) => re.test(e.name)); return w ? [{ id: e.id, reason: w[1] }] : [] })
+      return { ai: 'done', picks }
+    },
+    // the setup's folder plan (server/src/onboarding/files-organize.ts, short): owners and admins; the plan is the shared
+    // organizePlan over the name rules (the AI's folders are the kinds' folders here), a project when a test sets one
+    startOrganize: (c) => {
+      if (c.user.role === 'member') fail('forbidden', 403)
+      const paths = (c.body.paths as string[]).filter((p) => p.startsWith('shared/') && this.files.get(p)?.type === 'file')
+      this.organizeCalls.push({ paths })
+      const id = uuidv7()
+      const total = Math.min(paths.length, ORGANIZE_LIMITS.read)
+      this.organizeJobs.set(id, { userId: c.user.id, paths, read: 0, total, plan: null })
+      return { id, total }
+    },
+    organizeStatus: (c) => {
+      const j = this.organizeJobs.get(c.params.id)
+      if (!j || j.userId !== c.user.id) fail('not_found', 404)
+      if (j!.read < j!.total) { j!.read++; return { state: 'reading', read: j!.read, total: j!.total, plan: null } }
+      if (!j!.plan) {
+        const existing = [...this.files.entries()].filter(([p, v]) => v.type === 'folder' && /^shared\/[^/]+$/.test(p)).map(([p]) => p.slice(7))
+        const locale = (this.settings.defaultLocale as Locale) ?? 'ko'
+        const m = this.organize.project ? new RegExp(this.organize.project.match) : null
+        const ai: AiOrganize | null = this.organize.ai !== 'done' ? null : {
+          files: new Map(j!.paths.slice(0, ORGANIZE_LIMITS.read).map((p) => { const r = nameReason(p.slice(p.lastIndexOf('/') + 1)); return [p, { folder: r ? REASON_FOLDER[r][locale] : null, reason: r, form: r === 'form' }] })),
+          project: m && this.organize.project ? { name: this.organize.project.name, paths: j!.paths.filter((p) => m.test(p)) } : null,
+        }
+        const made = organizePlan({ paths: j!.paths, existing, locale, ai })
+        // a form whose name holds a company's name is a filled-in copy (the server's specifics, short: a company mark)
+        j!.plan = { ai: this.organize.ai, existing, ...made, rows: made.rows.map((r) => (r.form && /㈜|\(주\)|주식회사/.test(r.path) ? { ...r, form: false } : r)) }
+        return { state: 'thinking', read: j!.read, total: j!.total, plan: null }
+      }
+      return { state: 'done', read: j!.read, total: j!.total, plan: j!.plan }
+    },
+    applyOrganize: (c) => {
+      if (c.user.role === 'member') fail('forbidden', 403)
+      // bound to the caller's plan; the same plan again answers the first result
+      const job = this.organizeJobs.get(c.body.id as string)
+      if (!job || job.userId !== c.user.id || !job.plan) return fail('not_found', 404)
+      if (job.applied) return job.applied
+      const moved: { from: string; to: string }[] = []
+      const failed: string[] = []
+      for (const m of c.body.moves as { from: string; folder: string }[]) {
+        const n = this.files.get(m.from)
+        if (!n || n.type !== 'file' || !m.from.startsWith('shared/') || !job.plan.rows.some((r) => r.path === m.from)) { failed.push(m.from); continue }
+        const dir = `shared/${m.folder}`
+        if (!this.files.has(dir)) this.files.set(dir, { type: 'folder', mtime: now() })
+        let to = `${dir}/${m.from.slice(m.from.lastIndexOf('/') + 1)}`
+        if (to === m.from) continue
+        if (this.files.has(to)) to = this.freePath(to)
+        this.files.delete(m.from)
+        this.files.set(to, n)
+        moved.push({ from: m.from, to })
+      }
+      // the folders the moves emptied (not shared/ itself)
+      for (const [p, v] of [...this.files.entries()].sort((a, b) => b[0].length - a[0].length)) {
+        if (v.type === 'folder' && p.startsWith('shared/') && moved.some((x) => x.from.startsWith(p + '/')) && ![...this.files.keys()].some((k) => k.startsWith(p + '/'))) this.files.delete(p)
+      }
+      if (moved.length) this.filesOrganized = true
+      job.applied = { moved, failed }
+      return job.applied
     },
     // the step's upload run landed a file (server/src/onboarding/team-files.ts, short): 팀 파일 done, once, for a file
     // in a group's folder
@@ -3024,24 +5546,40 @@ export class MockServer {
       this.skillDrafts.set(id, { userId: c.user.id, sourceChatId: c.body.chatId, reads: 0, saved: null })
       return { status: 201, body: { draftChatId: id } }
     },
+    // a team skill from a form (server/src/onboarding/skill-draft.ts startFormSkillDraft, short): owners and admins, a
+    // Hangul, Excel or Word file in the team folder, not one named for a company; the same form again: its draft
+    startFormSkillDraft: (c) => {
+      if (c.user.role === 'member') fail('forbidden', 403)
+      const path = c.body.path as string
+      if (!formSkillType(path)) fail('validation', 400)
+      if (this.files.get(path)?.type !== 'file') fail('not_found', 404)
+      // the forms folder only (the server also takes a form its plan just put elsewhere)
+      if (!/^shared\/(양식|templates|templat|テンプレート|plantillas)\/[^/]+$/i.test(path)) fail('validation', 400)
+      if (/㈜|\(주\)|주식회사/.test(path)) fail('conflict', 409)
+      this.formSkillCalls.push(path)
+      const had = [...this.skillDrafts].find(([, d]) => d.form === path && d.userId === c.user.id && !d.saved)
+      if (had) return { status: 201, body: { draftChatId: had[0] } }
+      const id = uuidv7()
+      this.skillDrafts.set(id, { userId: c.user.id, sourceChatId: '', reads: 0, saved: null, form: path })
+      return { status: 201, body: { draftChatId: id } }
+    },
     getSkillDraft: (c) => {
       const d = this.skillDrafts.get(c.params.chatId)
       if (!d || d.userId !== c.user.id) fail('not_found', 404)
       const saved = d!.saved ? { path: d!.saved, name: d!.saved.split('/').at(-2)!, title: this.skillsFor(c.user).find((x) => x.path === d!.saved)?.title ?? '' } : null
       if (++d!.reads < 2) return { status: 'running', draft: null, problem: null, saved }
-      return { status: 'done', draft: this.skillCard(d!.sourceChatId), problem: null, saved }
+      return { status: 'done', draft: d!.form ? this.formSkillCard(d!.form) : this.skillCard(d!.sourceChatId), problem: null, saved }
     },
     saveSkillDraft: (c) => {
       const d = this.skillDrafts.get(c.params.chatId)
       if (!d || d.userId !== c.user.id) fail('not_found', 404)
       if (d!.saved) return { path: d!.saved, name: d!.saved.split('/').at(-2)!, title: c.body.title }
-      const card = this.skillCard(d!.sourceChatId)
-      const name = card.inputs.length ? 'juganhoeui-hal-il' : 'gyeonjeokseo-sseugi'
+      const card = d!.form ? this.formSkillCard(d!.form) : this.skillCard(d!.sourceChatId)
+      const name = d!.form ? `form-${[...this.skillDrafts.values()].filter((x) => x.saved).length + 1}` : card.inputs.length ? 'juganhoeui-hal-il' : 'gyeonjeokseo-sseugi'
       const rel = `skills/general/${name}/SKILL.md`
       for (const dir of ['skills', 'skills/general', `skills/general/${name}`]) this.files.set(dir, this.files.get(dir) ?? { type: 'folder', mtime: now() })
       const inputs = card.inputs.length ? `  inputs: |\n    ${JSON.stringify(card.inputs)}\n` : ''
       this.putFile(rel, `---\nname: ${name}\ndescription: "${c.body.title} — ${card.description}"\nmetadata:\n  title: "${c.body.title}"\n${inputs}${card.recurring ? '  recurring: weekly\n' : ''}---\n# ${c.body.title}\n`)
-      this.skillMakers.set(rel, c.user.id)
       d!.saved = rel
       return { path: rel, name, title: c.body.title }
     },
@@ -3050,7 +5588,7 @@ export class MockServer {
     // onboarding G: no 7-day team goal card unless a test sets one (/__test/team-goal); Home then shows the owner checklist
     getTeamGoal: () => ({ goal: this.teamGoal }),
     // members as the server counts them (group_members): those the group lists and those whose groups name it
-    listGroups:() => ({ items: this.groups.map((g) => ({ ...g, memberIds: [...new Set([...g.memberIds, ...this.users.filter((u) => u.groupIds.includes(g.id)).map((u) => u.id)])] })) }),
+    listGroups:() => ({ items: this.groups.map((g) => ({ ...g, folder: this.files.get(`groups/${g.name}`)?.type === 'folder' ? `groups/${g.name}` : null, memberIds: [...new Set([...g.memberIds, ...this.users.filter((u) => u.groupIds.includes(g.id)).map((u) => u.id)])] })) }),
     createGroup: (c) => {
       const g: Group = { id: uuidv7(), name: c.body.name, description: c.body.description ?? null, memberIds: c.body.memberIds ?? [] }
       this.groups.push(g)
@@ -3075,7 +5613,7 @@ export class MockServer {
     },
     // like the server (admin/folder-keep.ts, the mock's names are case-sensitive): rows parked with a trashed folder are
     // not listed, and each row says why the API keeps it
-    listFolders: () => ({ items: this.folders.filter((f) => !isParkedRow(f.path)).map((f) => ({ ...f, exists: f.path === '' || this.files.get(f.path)?.type === 'folder', keep: folderKeep(f.path, f.groupId ?? null, false), hidden: shownSegs(f.path) === null, rulesHash: rulesHash(f.rules) })) }),
+    listFolders: () => ({ items: [...this.folders, ...this.projectRuleRows()].filter((f) => !isParkedRow(f.path)).map((f) => ({ ...f, exists: f.path === '' || this.files.get(f.path)?.type === 'folder', keep: folderKeep(f.path, f.groupId ?? null, false), hidden: shownSegs(f.path) === null, rulesHash: rulesHash(f.rules, !!f.limited), limited: !!f.limited })) }),
     // ---- team skills ----
     listSkillManagers: () => this.skillManagersResponse(),
     setSkillManager: (c) => {
@@ -3103,7 +5641,9 @@ export class MockServer {
     listSkillChanges: () => ({ items: this.skillChanges, nextCursor: null }),
     skillsOverview: (c) => ({
       managedFolders: this.managed(c.user),
-      suggestFolders: ['skills', 'skills/재무'],
+      // like the server: the team's skills/ and the person's groups' skills folders, each group by its name
+      suggestFolders: ['skills', 'skills/재무', ...this.groupSkillRoots(c.user).map((g) => g.root)],
+      suggestGroups: Object.fromEntries(this.groupSkillRoots(c.user).map((g) => [g.root, { id: g.id, name: g.name }])),
       pendingReview: this.suggestions.filter((s) => s.status === 'pending' && this.manages(c.user, s.targetFolder)).length,
       myPending: this.suggestions.filter((s) => s.status === 'pending' && s.suggester.id === c.user.id).length,
       // open share proposals others made to the person's groups (docs/DECISIONS.md "Group skills")
@@ -3133,7 +5673,7 @@ export class MockServer {
         createdAt: now(), reviewedAt: null, canReview: false,
       }
       this.suggestions.unshift(s)
-      this.publish({ type: 'notice', data: { level: 'info', code: 'skill_suggested', message: `${c.user.name} 님이 스킬을 제안했어요: ${s.name} → ${s.targetFolder}/`, link: `/skills?review=${s.id}` } })
+      this.publish({ type: 'notice', data: { level: 'info', code: 'skill_suggested', message: `${c.user.name} 님이 스킬을 제안했어요: ${s.name} → ${['팀 스킬', ...s.targetFolder.split('/').slice(1)].join(' › ')}`, link: `/skills?review=${s.id}` } })
       return { status: 201, body: this.suggestionFor(s, c.user) }
     },
     approveSkillSuggestion: (c) => {
@@ -3141,11 +5681,106 @@ export class MockServer {
       if (!s || !(s.suggester.id === c.user.id || this.manages(c.user, s.targetFolder))) fail('not_found', 404)
       if (!this.manages(c.user, s!.targetFolder) || !this.manages(c.user, c.body.targetFolder)) fail('forbidden', 403, '이 폴더의 팀 스킬을 관리할 권한이 없어요.')
       if (s!.status !== 'pending') fail('conflict', 409, '이미 처리된 제안이에요.')
+      const proposed = (s as SkillSuggestion & { proposed?: Map<string, string> }).proposed
+      if (s!.edit && proposed) {
+        // an edit: its files over the skill, one version that credits the suggester
+        this.writeSkillFiles(s!.edit.skill.path, proposed)
+        this.addSkillVersion(s!.edit.skill.path, c.user, { noteSource: 'suggestion', note: s!.description, suggestion: { id: s!.id, suggester: s!.suggester } })
+        Object.assign(s!, { status: 'approved', reviewer: { id: c.user.id, name: c.user.name }, reviewedAt: now(), resultPath: s!.edit.skill.path })
+        this.publish({ type: 'notice', data: { level: 'info', code: 'skill_suggestion_reviewed', message: `제안한 스킬 수정이 반영됐어요: ${s!.name}`, link: `/skills?mine=${s!.id}` } })
+        return this.suggestionFor(s!, c.user)
+      }
       const file = `${c.body.targetFolder}/${(c.body.fileName ?? c.body.name).trim().replace(/\s+/g, '-')}.md`
       this.putFile(file, `---\nname: ${JSON.stringify(c.body.name)}\ndescription: ${JSON.stringify(c.body.description ?? '')}\n---\n${c.body.content}`)
       Object.assign(s!, { status: 'approved', reviewer: { id: c.user.id, name: c.user.name }, reviewedAt: now(), resultPath: file, targetFolder: c.body.targetFolder, name: c.body.name, description: c.body.description, content: c.body.content })
       this.skillChange({ id: uuidv7(), at: now(), actor: { id: c.user.id, name: c.user.name }, path: file, change: 'create', from: null, byAi: false, kind: 'skill' })
       this.publish({ type: 'notice', data: { level: 'info', code: 'skill_suggestion_reviewed', message: `제안한 스킬이 등록됐어요: ${s!.name} (${file})`, link: `/skills?mine=${s!.id}` } })
+      return this.suggestionFor(s!, c.user)
+    },
+    // edits and versions of a skill (server/src/skills/versions.ts and suggestions.ts, short)
+    skillVersions: (c) => {
+      const path = c.query.path as string
+      if (this.access(path, c.user) === 'none' || !this.skillFilesNow(path).size) fail('not_found', 404)
+      const v = this.skillVersionsOf(path)
+      const name = path.endsWith('/SKILL.md') ? path.split('/').slice(-2)[0]! : path.slice(path.lastIndexOf('/') + 1, -3)
+      const title = this.skillsFor(c.user, true, { projects: true }).find((x) => x.path === path)?.title ?? name
+      return { path, name, title, items: [...v].reverse().map((r) => this.skillVersionOut(path, r)), canChange: this.skillCanChange(c.user, path) }
+    },
+    skillVersionDiff: (c) => {
+      const path = c.query.path as string
+      const v = this.skillVersionsOf(path)
+      const n = Number(c.query.number)
+      const r = v.find((x) => x.number === n)
+      if (!r) fail('not_found', 404)
+      const prev = v.find((x) => x.number === n - 1)?.files ?? new Map<string, string>()
+      const files = [...new Set([...r!.files.keys(), ...prev.keys()])].filter((p) => r!.files.get(p) !== prev.get(p)).map((p) => {
+        const a = (prev.get(p) ?? '').split('\n'), b = (r!.files.get(p) ?? '').split('\n')
+        return { path: p, change: !prev.has(p) ? 'added' as const : !r!.files.has(p) ? 'removed' as const : 'changed' as const, diff: ['@@ -1 +1 @@', ...a.filter((l) => !b.includes(l)).map((l) => '-' + l), ...b.filter((l) => !a.includes(l)).map((l) => '+' + l)].join('\n'), added: b.filter((l) => !a.includes(l)).length, removed: a.filter((l) => !b.includes(l)).length, truncated: false }
+      })
+      return { number: n, against: n > 1 ? n - 1 : null, files }
+    },
+    setSkillVersionNote: (c) => {
+      const path = c.body.path as string
+      if (!this.skillCanChange(c.user, path)) fail('forbidden', 403)
+      const r = this.skillVersionsOf(path).find((x) => x.number === c.body.number)
+      if (!r) fail('not_found', 404)
+      Object.assign(r!, { note: c.body.note, noteSource: 'person', actor: r!.actor })
+      return { ...this.skillVersionOut(path, r!), noteBy: { id: c.user.id, name: c.user.name } }
+    },
+    restoreSkillVersion: (c) => {
+      const path = c.body.path as string
+      if (!this.skillCanChange(c.user, path)) fail('forbidden', 403)
+      const r = this.skillVersionsOf(path).find((x) => x.number === c.body.number)
+      if (!r) fail('not_found', 404)
+      this.writeSkillFiles(path, r!.files)
+      return this.skillVersionOut(path, this.addSkillVersion(path, c.user, { noteSource: 'restore', restoredFrom: r!.number }))
+    },
+    skillEditDraft: (c) => {
+      const path = c.query.path as string
+      if (this.access(path, c.user) === 'none' || !this.skillFilesNow(path).size) fail('not_found', 404)
+      const v = this.skillVersionsOf(path)
+      const name = path.endsWith('/SKILL.md') ? path.split('/').slice(-2)[0]! : path.slice(path.lastIndexOf('/') + 1, -3)
+      const canChange = this.skillCanChange(c.user, path), canSuggest = c.user.role !== 'guest' && !path.startsWith('projects/')
+      // who reviews a suggestion (server/src/skills/suggestions.ts reviewersOf): the active owner and admins but the
+      // caller, by name: two named and how many more
+      const staff = this.users.filter((u) => (u.role === 'owner' || u.role === 'admin') && u.status === 'active' && u.id !== c.user.id).map((u) => u.name).sort((a, b) => a.localeCompare(b))
+      return { path, name, title: this.skillsFor(c.user, true, { projects: true }).find((x) => x.path === path)?.title ?? name, version: v.at(-1)?.number ?? null, files: [...this.skillFilesNow(path)].map(([p, t]) => ({ path: p, bytes: enc.encode(t).length, text: t })), canChange, canSuggest, ...(!canChange && canSuggest ? { reviewers: { names: staff.slice(0, 2), more: Math.max(0, staff.length - 2) } } : {}) }
+    },
+    saveSkillEdit: (c) => {
+      const path = c.body.path as string
+      if (!this.skillCanChange(c.user, path)) fail('forbidden', 403, '이 스킬을 바꿀 권한이 없어요.')
+      const cur = this.skillVersionsOf(path).at(-1)?.number ?? null
+      if (c.body.baseVersion !== null && cur !== null && c.body.baseVersion !== cur) fail('conflict', 409, '그사이 다른 사람이 이 스킬을 바꿨어요. 다시 열어 새 내용에서 고쳐 주세요.')
+      this.writeSkillFiles(path, (c.body.files as { path: string; text: string }[]).map((f) => [f.path, f.text]))
+      return this.skillVersionOut(path, this.addSkillVersion(path, c.user, { note: c.body.note }))
+    },
+    suggestSkillEdit: (c) => {
+      const path = c.body.path as string
+      if (c.user.role === 'guest') fail('forbidden', 403)
+      if (this.access(path, c.user) === 'none') fail('not_found', 404)
+      const name = path.endsWith('/SKILL.md') ? path.split('/').slice(-2)[0]! : path.slice(path.lastIndexOf('/') + 1, -3)
+      const home = (path.endsWith('/SKILL.md') ? path.slice(0, -'/SKILL.md'.length) : path).replace(/\/[^/]+$/, '')
+      const s = {
+        id: uuidv7(), status: 'pending', targetFolder: home, name, description: c.body.note, content: '', source: { kind: 'edit', path }, suggester: { id: c.user.id, name: c.user.name }, reviewer: null, reviewNote: null, resultPath: null,
+        createdAt: now(), reviewedAt: null, canReview: false,
+        edit: { skill: { path, name, title: this.skillsFor(c.user, true, { projects: true }).find((x) => x.path === path)?.title ?? name }, baseVersion: c.body.baseVersion ?? this.skillVersionsOf(path).at(-1)?.number ?? null, currentVersion: null, stale: false, gone: false, files: [] },
+        proposed: new Map((c.body.files as { path: string; text: string }[]).map((f) => [f.path, f.text])),
+      } as SkillSuggestion & { proposed: Map<string, string> }
+      this.suggestions.unshift(s)
+      this.publish({ type: 'notice', data: { level: 'info', code: 'skill_suggested', message: `${c.user.name} 님이 스킬 수정을 제안했어요: ${name}`, link: `/skills?review=${s.id}` } })
+      return { status: 201, body: this.suggestionFor(s, c.user) }
+    },
+    suggestionAsEdit: (c) => {
+      const s = this.suggestions.find((x) => x.id === c.params.id) as (SkillSuggestion & { proposed?: Map<string, string> }) | undefined
+      if (!s || !this.manages(c.user, s.targetFolder)) fail('not_found', 404)
+      const path = c.body.path as string
+      const now0 = this.skillFilesNow(path)
+      const main = path.endsWith('/SKILL.md') ? 'SKILL.md' : path.slice(path.lastIndexOf('/') + 1)
+      const head = /^---\n[\s\S]*?\n---\n/.exec(now0.get(main) ?? '')?.[0] ?? ''
+      const name = path.endsWith('/SKILL.md') ? path.split('/').slice(-2)[0]! : path.slice(path.lastIndexOf('/') + 1, -3)
+      Object.assign(s!, { source: { kind: 'edit', path }, targetFolder: (path.endsWith('/SKILL.md') ? path.slice(0, -'/SKILL.md'.length) : path).replace(/\/[^/]+$/, ''), name, folder: undefined,
+        edit: { skill: { path, name, title: name }, baseVersion: this.skillVersionsOf(path).at(-1)?.number ?? null, currentVersion: null, stale: false, gone: false, files: [] },
+        proposed: new Map([[main, `${head}${s!.content}`]]) })
       return this.suggestionFor(s!, c.user)
     },
     rejectSkillSuggestion: (c) => {
@@ -3158,26 +5793,37 @@ export class MockServer {
       return this.suggestionFor(s!, c.user)
     },
     createFolder: (c) => {
-      if (isTeamDefaultFolder(c.body.path, false) && !c.body.rules?.length) fail('validation', 400, serverMsg('teamFolderKeepsRules', c.user.locale), { 'body.rules': 'shared/ and skills/ keep at least one rule' })
+      this.notInProject(c.body.path, c.user.locale)
+      this.onlyGrants(c.body.rules ?? [], c.user.locale)
+      if (isTeamDefaultFolder(c.body.path, false) && !c.body.rules?.length && !c.body.limited) fail('validation', 400, serverMsg('teamFolderKeepsRules', c.user.locale), { 'body.rules': 'shared/ and skills/ keep at least one rule' })
       // like the server: rules made there meanwhile (the hash the editor started from is not the rules' now)
-      if (c.body.expectedHash !== undefined && c.body.expectedHash !== rulesHash(this.folders.find((f) => f.path === c.body.path)?.rules ?? [])) throw new Fail('conflict', 409, serverMsg('rulesChanged', c.user.locale), undefined, { reason: 'rules_changed' })
+      if (c.body.expectedHash !== undefined && c.body.expectedHash !== rulesHash(this.folders.find((f) => f.path === c.body.path)?.rules ?? [], !!this.folders.find((f) => f.path === c.body.path)?.limited)) throw new Fail('conflict', 409, serverMsg('rulesChanged', c.user.locale), undefined, { reason: 'rules_changed' })
+      // like the server: a row with rules made meanwhile is said as such (a screen that read the folder list before it)
+      const had = this.folders.find((x) => x.path === c.body.path && !isParkedRow(x.path))
+      if (had?.rules.length) throw new Fail('conflict', 409, serverMsg('folderExists', c.user.locale), undefined, { reason: 'folder_exists' })
+      if (had) this.folders = this.folders.filter((x) => x !== had)
       // like the server (create defaults to true): the folder and those above it are made
       if (c.body.create !== false) for (let i = 1, parts = String(c.body.path).split('/'); c.body.path && i <= parts.length; i++) { const d = parts.slice(0, i).join('/'); if (!this.files.has(d)) this.files.set(d, { type: 'folder', mtime: now() }) }
-      const f: Folder = { id: uuidv7(), path: c.body.path, exists: c.body.path === '' || this.files.get(c.body.path)?.type === 'folder', createdAt: now(), rules: [] }
+      const f: Folder = { id: uuidv7(), path: c.body.path, exists: c.body.path === '' || this.files.get(c.body.path)?.type === 'folder', createdAt: now(), rules: [], limited: !!c.body.limited }
       f.rules = (c.body.rules ?? []).map((r: Json) => ({ id: uuidv7(), folderId: f.id, subjectType: r.subjectType, subjectId: r.subjectId ?? null, access: r.access, updatedBy: { id: c.user.id, name: c.user.name }, updatedAt: now() }))
       this.folders.push(f)
-      return { status: 201, body: { ...f, rulesHash: rulesHash(f.rules) } }
+      return { status: 201, body: { ...f, rulesHash: rulesHash(f.rules, !!f.limited) } }
     },
     putFolderRules: (c) => {
       const f = this.folders.find((x) => x.id === c.params.id && !isParkedRow(x.path)) ?? fail('not_found', 404)
-      if (isTeamDefaultFolder(f.path, false) && !c.body.rules.length) fail('validation', 400, serverMsg('teamFolderKeepsRules', c.user.locale), { 'body.rules': 'shared/ and skills/ keep at least one rule' })
+      this.notInProject(f.path, c.user.locale, 'params.id')
+      this.onlyGrants(c.body.rules, c.user.locale)
+      const limited = c.body.limited ?? !!f.limited
+      if (isTeamDefaultFolder(f.path, false) && !c.body.rules.length && !limited) fail('validation', 400, serverMsg('teamFolderKeepsRules', c.user.locale), { 'body.rules': 'shared/ and skills/ keep at least one rule' })
       // like the server: another admin changed the rules since the editor read them
-      if (c.body.expectedHash !== undefined && c.body.expectedHash !== rulesHash(f.rules)) throw new Fail('conflict', 409, serverMsg('rulesChanged', c.user.locale), undefined, { reason: 'rules_changed' })
+      if (c.body.expectedHash !== undefined && c.body.expectedHash !== rulesHash(f.rules, !!f.limited)) throw new Fail('conflict', 409, serverMsg('rulesChanged', c.user.locale), undefined, { reason: 'rules_changed' })
       f.rules = c.body.rules.map((r: Json) => ({ id: uuidv7(), folderId: f.id, subjectType: r.subjectType, subjectId: r.subjectId ?? null, access: r.access, updatedBy: { id: c.user.id, name: c.user.name }, updatedAt: now() }))
-      return { ...f, exists: f.path === '' || this.files.get(f.path)?.type === 'folder', keep: folderKeep(f.path, f.groupId ?? null, false), hidden: shownSegs(f.path) === null, rulesHash: rulesHash(f.rules) }
+      f.limited = limited
+      return { ...f, exists: f.path === '' || this.files.get(f.path)?.type === 'folder', keep: folderKeep(f.path, f.groupId ?? null, false), hidden: shownSegs(f.path) === null, rulesHash: rulesHash(f.rules, limited) }
     },
     deleteFolder: (c) => {
       const f = this.folders.find((x) => x.id === c.params.id && !isParkedRow(x.path)) ?? fail('not_found', 404)
+      this.notInProject(f.path, c.user.locale, 'params.id')
       // the server refuses these at the admin API (routes/admin.ts): shared/ and skills/, and a group's folder
       const keep = folderKeep(f.path, f.groupId ?? null, false)
       if (keep === 'team') fail('conflict', 409, serverMsg('teamFolderKeepsRules', c.user.locale))
@@ -3185,24 +5831,35 @@ export class MockServer {
       this.folders = this.folders.filter((x) => x.id !== f.id)
       return undefined
     },
+    // the one-time notice after the P2 conversion and the group-change check: the mock never converts and writes no
+    // conversion origins, so there is nothing to say
+    folderAccessNotice: () => ({ notice: null }),
+    dismissFolderAccessNotice: () => undefined,
+    originCheck: () => ({ kept: [] }),
     explainFolderAccess: (c) => this.explainFolder(c.query),
     explainPersonAccess: (c) => {
       const u = this.users.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
       return this.explainPerson({ user: u, role: u.role, groupIds: u.groupIds }, { prefix: c.query.prefix, cursor: c.query.cursor, limit: c.query.limit ? Number(c.query.limit) : undefined })
     },
     explainAccessTree: (c) => this.explainTree(c.query),
-    previewFolderEdit: (c) => this.explainEdit(c.body, c.user.locale),
+    previewFolderEdit: (c) => {
+      this.notInProject(c.body.path, c.user.locale)
+      this.onlyGrants(c.body.rules, c.user.locale)
+      return this.explainEdit(c.body, c.user.locale)
+    },
     explainNewPersonAccess: (c) => {
-      if ((c.body.groupIds as string[]).some((g) => !this.groups.some((x) => x.id === g))) fail('validation', 400, '없는 그룹이 들어 있어요.', { 'body.groupIds': 'unknown group' })
+      if ((c.body.groupIds as string[]).some((g) => !this.groups.some((x) => x.id === g))) fail('validation', 400, '없는 부서가 들어 있어요.', { 'body.groupIds': 'unknown group' })
       return this.explainPerson({ user: null, role: c.body.role, groupIds: [...new Set(c.body.groupIds as string[])] }, c.body)
     },
-    previewRules: (c) => ({
+    previewRules: (c) => (c.body.changes.forEach((ch: Json, i: number) => this.notInProject(ch.path, c.user.locale, `body.changes.${i}.path`)), {
       folders: c.body.changes.map((ch: Json) => ({ path: ch.path, users: this.users.map((u) => ({ user: { id: u.id, name: u.name }, role: u.role, before: u.role === 'owner' ? 'write' : 'none', after: u.role === 'owner' ? 'write' : (ch.rules as Json[]).some((r) => r.subjectType === 'everyone') ? 'read' : 'none' })) })),
       losing: [{ user: { id: 'bob', name: 'Bob' }, paths: [c.body.changes[0].path], chatsReset: 2 }],
     }),
     engines: () => this.enginesResponse(),
     updateEngines: (c) => {
       if (c.body.defaultEngine) this.settings.defaultEngine = c.body.defaultEngine
+      if (c.body.defaultModel !== undefined) this.settings.defaultModel = c.body.defaultModel
+      if (c.body.defaultEffort !== undefined) this.settings.defaultEffort = c.body.defaultEffort
       if (c.body.concurrency) this.settings.concurrency = c.body.concurrency
       if (c.body.enabled?.codex !== undefined) this.codexEnabled = c.body.enabled.codex
       if (c.body.enabled?.api !== undefined) this.apiEngineEnabled = c.body.enabled.api
@@ -3229,6 +5886,15 @@ export class MockServer {
       return undefined
     },
     settings: () => ({ ...this.settings, speechProvider: this.speechNow() }),
+    // like server/src/auth/google-login-admin.ts: whether this server has a Google client (here or elsewhere), never which
+    googleSignInAdminStatus: () => (this.googleLogin.client !== null ? { client: true, via: this.googleLogin.via, tryable: this.googleLogin.client === 'here' } : { client: false, reason: this.googleLogin.reason, tryable: false }),
+    // Admin › Sign-in methods' "Try it" (server/src/auth/google-login.ts startGoogleTry): a connect flow whose next is the page
+    // before a domain list is saved (server/src/auth/google-login-admin.ts googleDomainLockouts): set by /__test/google-login lockedOut
+    checkGoogleSignInDomains: (c) => ({ lockedOut: c.body.domains.length ? this.googleLogin.lockedOut : 0 }),
+    tryGoogleSignIn: (c) => {
+      if (this.googleLogin.client !== 'here') fail('unavailable', 503, serverMsg('googleSignInOff', this.localeOf(c.req)))
+      return this.googleStart(c.req, 'connect', { userId: c.user.id, session: this.sessionTokenOf(c.req) }, '/admin/sign-in')
+    },
     // SpeechKeyStatus.hosted (0.2.17): the hosting service's free hours; none on this mock server
     speechKey: () => ({ ...this.speechKey, hosted: null }),
     speechHost: () => this.speechHost,
@@ -3237,17 +5903,61 @@ export class MockServer {
       return { ...this.speechKey, hosted: null }
     },
     updateSettings: (c) => {
+      // like server/src/routes/admin.ts: the team name, retention periods and update channel are the owner's
+      if (c.user.role !== 'owner' && (['teamName', ...OWNER_ONLY_SETTINGS] as const).some((k) => c.body[k] !== undefined && c.body[k] !== this.settings[k])) fail('forbidden', 403, 'Only the team owner can change this.')
       const before = this.settings.defaultLocale
       const policyBefore = this.settings.browserAllowAll
+      const webBefore = this.webTeam()
       // like server/src/admin/settings.ts: a new speech provider starts "Turn video sound into text" from its default
       const providerChanged = c.body.speechProvider !== undefined && c.body.speechProvider !== this.speechNow()
       if (c.body.speechProvider !== undefined) this.speechChosen = true
       Object.assign(this.settings, c.body)
+      // like server/src/admin/settings.ts: team picks are stored clean (known ids, each once)
+      if (c.body.recommendedTools) this.settings.recommendedTools = cleanRecommended(c.body.recommendedTools)
       if (providerChanged && c.body.aiMediaTranscripts === undefined) this.settings.aiMediaTranscripts = null
       this.syncLocales()
       if (this.settings.defaultLocale !== before) this.publish(LOCALE_CHANGED)
       if (this.settings.browserAllowAll !== policyBefore) this.publish(BROWSER_POLICY_CHANGED)
+      // like the server: the team turning it off turns everyone's off, and they hear it
+      if (webBefore && !this.webTeam()) {
+        const had = [...this.webAccess]
+        this.webAccess.clear()
+        if (had.length) this.publish(WEB_ACCESS_CHANGED)
+      }
       return { ...this.settings, speechProvider: this.speechNow() }
+    },
+    // ---- the brand kit, like server/src/admin/brand.ts and routes/brand.ts (prefill, stale version, logo) ----
+    adminBrand: () => this.brandAdmin(),
+    putAdminBrand: (c) => {
+      const { version, ...input } = c.body as BrandKitFields & { version: number }
+      if (input.logo === 'upload' && !this.brandLogo && !this.brandPending) throw new Fail('validation', 400, BRAND_TEXT.noUpload.ko, { 'body.logo': 'no_upload' }, { reason: 'no_upload' })
+      if ((this.brandKit?.version ?? 0) !== version) fail('conflict', 409, BRAND_TEXT.stale.ko, undefined, { reason: 'stale' })
+      this.brandKit = { ...input, version: version + 1, updatedAt: now() }
+      // only a save makes an upload the logo; a kit without "upload" drops it
+      if (input.logo === 'upload') { if (this.brandPending) this.brandLogo = this.brandPending } else this.brandLogo = null
+      this.brandPending = null
+      return this.brandAdmin()
+    },
+    putAdminBrandLogo: async (c) => {
+      const bytes = new Uint8Array(await c.req.arrayBuffer())
+      const r = bytes.byteLength > TEAM_ICON_MAX_BYTES ? ({ ok: false, problem: 'too_big' } as const) : checkTeamIcon(bytes, c.query.type!)
+      if (!r.ok) {
+        if (r.problem === 'too_big') fail('payload_too_large', 413, TEAM_ICON_TEXT.too_big.ko)
+        throw new Fail('validation', 400, TEAM_ICON_TEXT[r.problem].ko, { body: r.problem }, { reason: r.problem })
+      }
+      this.brandPending = { bytes, type: r.type, width: r.width, height: r.height, version: sha256Hex(bytes).slice(0, 16) }
+      return { version: this.brandPending.version, width: r.width, height: r.height, size: bytes.byteLength }
+    },
+    deleteAdminBrandLogo: () => { this.brandPending = null; return undefined },
+    brand: () => { const { kit, saved, tokens } = this.brandAdmin(); return { kit, saved, tokens } },
+    brandLogo: (c) => {
+      const site = c.req.headers.get('sec-fetch-site')
+      if (site !== null && site !== 'same-origin') fail('forbidden', 403, undefined, undefined, { reason: 'cross_site' })
+      if (c.query.source && c.user.role !== 'owner' && c.user.role !== 'admin') fail('forbidden', 403, undefined, undefined, { reason: 'source' })
+      const source = c.query.source ?? this.brandFields().logo
+      const logo = source === 'team-icon' ? this.teamIcon : source === 'upload' ? this.brandLogo : source === 'pending' ? this.brandPending : null
+      if (!logo) return fail('not_found', 404)
+      return new Response(logo.bytes as unknown as BodyInit, { headers: { 'content-type': logo.type, 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } })
     },
     // like server/src/admin/team-icon.ts: the same checks (shared/src/team-icon.ts) and words
     putTeamIcon: async (c) => {
@@ -3262,11 +5972,26 @@ export class MockServer {
       this.publish(TEAM_ICON_CHANGED)
       return { version: this.teamIcon.version, type: r.type, width: r.width, height: r.height, size: bytes.byteLength }
     },
-    deleteTeamIcon: () => {
+    deleteTeamIcon: (c) => {
+      // with a version (the undo of a logo from the website): never a newer one
+      const version = (c.query as { version?: string }).version
+      if (version && this.teamIcon && this.teamIcon.version !== version) fail('conflict', 409, undefined, undefined, { reason: 'stale' })
       if (this.teamIcon) this.publish(TEAM_ICON_CHANGED)
       this.teamIcon = null
       return undefined
     },
+    // like server/src/admin/team-icon-site.ts: the saved profile's website, the staged test icon or "not found"
+    teamIconFromSite: () => {
+      if (!this.companyProfile?.website?.trim()) fail('conflict', 409, SITE_ICON_TEXT.noWebsite.ko, undefined, { reason: 'no_website' })
+      if (this.siteRun.status === 'running') fail('busy', 409, SITE_ICON_TEXT.busy.ko, undefined, { reason: 'busy' })
+      if (this.siteIconAiMs !== null) { this.siteIconAiLater(this.siteIcon, false); return { pending: true as const } }
+      const r = this.siteIcon ? checkTeamIcon(this.siteIcon, 'image/png') : null
+      if (!this.siteIcon || !r?.ok) return fail('not_found', 404, SITE_ICON_TEXT.notFound.ko, undefined, { reason: 'not_found' })
+      this.teamIcon = { bytes: this.siteIcon, type: r.type, width: r.width, height: r.height, version: sha256Hex(this.siteIcon).slice(0, 16) }
+      this.publish(TEAM_ICON_CHANGED)
+      return { version: this.teamIcon.version, type: r.type, width: r.width, height: r.height, size: this.siteIcon.byteLength }
+    },
+    teamIconSiteRun: () => this.siteRun,
     // like server/src/admin/budgets.ts usage: made-up rows per Group by; with series=1 the same rows spread over the
     // last three days of the range (tokens per day by key, adding up to the rows), with facets=1 the filter choices.
     // A person filter (user=bob) keeps only that person's row and totals.
@@ -3306,6 +6031,8 @@ export class MockServer {
     },
     diagnostics: () => ({ version: this.serverVersion, host: { os: 'darwin', arch: 'arm64', hostname: 'mac-mini' }, disk: { teamFolderFreeBytes: 500e9, dataFreeBytes: 500e9 }, queue: { running: 0, queued: 0, concurrency: 2 }, checks: [{ id: 'relay', group: 'relay', label: 'Relay connection', status: 'warn', detail: 'Relay not configured (dev)' }, { id: 'disk', group: 'disk', label: 'Disk space', status: 'ok', detail: null }], generatedAt: now() }),
     updateStatus: () => ({ current: this.serverVersion, channel: 'stable', available: null, lastCheckedAt: now(), previous: null, managed: this.cloud }),
+    // like server/src/system/restart.ts: the whole app (a supervisor), no AI-only (a dev launcher), nothing waits
+    restartStatus: (c) => ({ options: { server: true, ai: false }, now: c.user.role === 'owner', running: 0, waiting: null, last: null, failed: null, blocked: null, watchdogGaveUp: null }),
     // like server/src/system/after-update.ts: the HWP plugin to-do while the plugin is not on and not dismissed
     afterUpdateActions: () => ({
       items: this.afterDismissed.includes('hwp-plugin') || this.plugins.installed.some((p) => p.id === 'app.trina.hwp-preview' && p.enabled) ? [] : [{ id: 'hwp-plugin', since: '0.4.0-beta.2', to: '/admin/plugins?focus=app.trina.hwp-preview' }],
@@ -3314,13 +6041,15 @@ export class MockServer {
     // like server/src/system/storage.ts: a 50 GB disk, 41 GB used (over 80%); the plan on Team AX Cloud
     storage: () => ({
       totalBytes: 50 * 1024 ** 3, usedBytes: 41 * 1024 ** 3, freeBytes: 9 * 1024 ** 3, percent: 82, level: 'warn', reserveBytes: 1024 ** 3, writesRefused: false, graceEndsAt: null,
-      breakdown: { team: 30 * 1024 ** 3, history: 4 * 1024 ** 3, trash: 3 * 1024 ** 3, backups: 2 * 1024 ** 3, models: 0.5 * 1024 ** 3, data: 0.3 * 1024 ** 3, app: 0.2 * 1024 ** 3, other: 1024 ** 3 },
-      measuredAt: now(), planDiskGiB: this.cloud ? 50 : null,
+      breakdown: { kept: 1.2 * 1024 ** 3, rooms: 6.4 * 1024 ** 3, team: 23.6 * 1024 ** 3, history: 4 * 1024 ** 3, trash: 3 * 1024 ** 3, backups: 2 * 1024 ** 3, models: 0.5 * 1024 ** 3, data: 0.3 * 1024 ** 3, app: 0.2 * 1024 ** 3, other: 1024 ** 3 },
+      measuredAt: now(), planDiskGiB: this.cloud ? 50 : null, cleanupAskedAt: this.cleanupAskedAt,
     }),
+    // like server/src/system/storage-cleanup.ts: once a day, the answer only the time
+    askStorageCleanup: () => ({ askedAt: (this.cleanupAskedAt ??= now()) }),
     // like server/src/system/managed.ts: the plan card and the operator's notices on Team AX Cloud (none self-hosted)
     plan: (c) => ({
       plan: this.cloud ? {
-        id: 'team', name: ({ ko: '팀', en: 'Team', id: 'Tim', ja: 'チーム', es: 'Equipo' } as Record<string, string>)[c.user.locale ?? 'ko'] ?? 'Team', maxConcurrency: 3, concurrency: Math.min(3, this.settings.concurrency),
+        id: 'team', name: ({ ko: '팀', en: 'Team', id: 'Tim', ja: 'チーム', es: 'Equipo', zh: '团队' } as Record<string, string>)[c.user.locale ?? 'ko'] ?? 'Team', maxConcurrency: 3, concurrency: Math.min(3, this.settings.concurrency),
         maxActiveMembers: 12, activeMembers: this.users.filter((u) => u.status === 'active').length, diskGiB: 50, memoryMiB: 4096, cpuCores: 3,
         localBackupRetentionDays: 3, links: { account: 'https://app.teamax.example/billing', status: 'https://status.teamax.example', support: 'support@teamax.example' },
         updatedAt: now(),
@@ -3332,7 +6061,8 @@ export class MockServer {
         { id: 'maint-1', level: 'info' as const, text: '오늘 밤 2시에 점검이 있어요', link: 'https://status.teamax.example', until: null, dismissible: true },
       ],
     }),
-    listBackups: () => ({ items: [{ id: 'b1', kind: 'daily', createdAt: now(), size: 123456, scope: 'full' }] }),
+    // retentionDays as the real server answers it: the hosted plan's 3 (POST /__test/cloud), else 14
+    listBackups: () => ({ items: [{ id: 'b1', kind: 'daily', createdAt: now(), size: 123456, scope: 'full' }], lastRestore: this.lastRestore, retentionDays: this.cloud ? 3 : 14 }),
     startBackup: (c) => {
       const id = uuidv7()
       const job: Job = { id, kind: 'backup', status: 'running', progress: 0, message: 'Backing up', result: null, error: null, createdAt: now(), finishedAt: null }
@@ -3345,25 +6075,56 @@ export class MockServer {
       void c
       return { status: 202, body: { jobId: id } }
     },
+    // the export (server/src/system/export.ts): a job that ends with where the archive was written (the owner's folder)
+    startExport: (c) => {
+      const id = uuidv7()
+      const job: Job = { id, kind: 'export', status: 'running', progress: 0, message: 'Exporting', result: null, error: null, createdAt: now(), finishedAt: null }
+      this.jobs.set(id, job)
+      const path = `users/${c.user.id}/exports/mycel-export-20261113-0900.tar.zst${c.body.password ? '.age' : ''}`
+      setTimeout(() => {
+        Object.assign(job, { status: 'done', progress: 1, result: { path, size: 4096 }, finishedAt: now() })
+        this.publish({ type: 'job.done', data: { job } })
+      }, 200)
+      return { status: 202, body: { jobId: id } }
+    },
+    // the restore: owner-reauth like the server (a wrong password is 403 with fields['body.password']); the job only
+    // stages it (the server applies it at its next start)
+    startRestore: (c) => {
+      if (c.body.password !== this.passwords.get(c.user.username)) fail('forbidden', 403, '비밀번호가 맞지 않아요. 다시 입력해 주세요.', { 'body.password': 'wrong password' })
+      const id = uuidv7()
+      const job: Job = { id, kind: 'restore', status: 'running', progress: 0, message: 'Checking the backup', result: null, error: null, createdAt: now(), finishedAt: null }
+      this.jobs.set(id, job)
+      setTimeout(() => {
+        Object.assign(job, { status: 'done', progress: 1, result: { backupId: c.body.backupId, restoredAt: now(), lostSince: now() }, finishedAt: now() })
+        this.publish({ type: 'job.done', data: { job } })
+      }, 200)
+      return { status: 202, body: { jobId: id } }
+    },
     connection: () => this.connection,
     updateConnection: (c) => {
       if (c.body.password !== OWNER_PASSWORD) fail('forbidden', 403)
       if (!(this.connection.availableModes ?? []).includes(c.body.mode)) fail('conflict', 409, 'This connection mode is not available in this version yet.')
       if (c.body.mode !== 'direct-only' && !(c.body.teamName ?? this.connection.teamName)) fail('validation', 400)
-      this.connection = { ...this.connection, mode: c.body.mode, teamName: c.body.teamName ?? this.connection.teamName, state: c.body.mode === 'direct-only' ? 'disabled' : 'connecting', detail: 'Applies after the server restarts.' }
-      return this.connection
+      const was = this.connection
+      this.connection = { ...was, mode: c.body.mode, teamName: c.body.teamName ?? was.teamName, state: c.body.mode === 'direct-only' ? 'disabled' : 'connecting', detail: 'Applies after the server restarts.' }
+      // like the real server: the answer still has the old address; the new one is registered at the restart, so later reads have it
+      if (c.body.mode === 'self-relay' && c.body.relayUrl) this.connection.address = `https://${this.connection.teamName}.${new URL(c.body.relayUrl).hostname.split('.').slice(1).join('.')}`
+      else if (was.address && this.connection.teamName !== was.teamName) this.connection.address = was.address.replace(`//${was.teamName}.`, `//${this.connection.teamName}.`)
+      return { ...this.connection, address: was.address }
     },
     // like a server outside office mode (no automatic office updates)
     officeUpdateStatus: () => null,
     officeUpdateAction: () => fail('conflict', 409, '사무실 모드가 아니라 자동 업데이트가 없어요.'),
+    // like server/src/office/claude-mcp-notice.ts outside office mode: no Claude Code connections were removed, so no notice
+    officeClaudeMcpNotice: () => null,
     // ---------------- AI connections (like server/src/routes/credentials.ts) ----------------
-    listCredentials: () => ({ items: this.credentials.map((c) => this.credentialView(c)), memberOwn: this.credMemberOwn, sharedSubscriptions: this.credSharedSubscriptions, allowedKinds: ['anthropic-oauth', 'anthropic-api-key', 'chatgpt', 'openai-api-key'], pricesAsOf: '2026-10-22' }),
+    listCredentials: () => ({ items: this.credentials.map((c) => this.credentialView(c)), memberOwn: this.credMemberOwn, sharedSubscriptions: this.credSharedSubscriptions, allowedKinds: ['anthropic-oauth', 'anthropic-api-key', 'chatgpt', 'openai-api-key'], pricesAsOf: '2026-10-22', ...(this.hostSignIn ? { guestAiUnavailable: 'host_sign_in' as const } : {}) }),
     sealingKey: () => this.sealer.publicKey(),
     createCredential: async (c) => {
       return { status: 201, body: await this.addCredential(c.user, c.body, false) }
     },
     createMyCredential: async (c) => {
-      if (!this.credMemberOwn) fail('forbidden', 403)
+      if (!this.personalAllowed(c.user.id)) fail('forbidden', 403)
       return { status: 201, body: await this.addCredential(c.user, c.body, true) }
     },
     updateCredential: (c) => {
@@ -3403,19 +6164,24 @@ export class MockServer {
       if (c.body.sharedSubscriptions !== undefined) this.credSharedSubscriptions = c.body.sharedSubscriptions
       return { memberOwn: this.credMemberOwn, sharedSubscriptions: this.credSharedSubscriptions }
     },
-    myCredentials: (c) => ({ allowed: this.credMemberOwn, allowedKinds: ['anthropic-oauth', 'anthropic-api-key', 'chatgpt', 'openai-api-key'], items: this.credentials.filter((x) => x.owner?.id === c.user.id) }),
+    myCredentials: (c) => ({ allowed: this.personalAllowed(c.user.id), allowedKinds: ['anthropic-oauth', 'anthropic-api-key', 'chatgpt', 'openai-api-key'], items: this.credentials.filter((x) => x.owner?.id === c.user.id) }),
     startCredentialLogin: (c) => {
       if (!this.credSharedSubscriptions) fail('forbidden', 403)
       return { status: 202, body: this.startLogin(c.user, c.body.label, false, c.body.reconnectId, c.body.kind) }
     },
     startMyCredentialLogin: (c) => {
-      if (!this.credMemberOwn) fail('forbidden', 403)
+      if (!this.personalAllowed(c.user.id)) fail('forbidden', 403)
       return { status: 202, body: this.startLogin(c.user, c.body.label, true, c.body.reconnectId, c.body.kind) }
     },
     submitCredentialLoginCode: (c) => this.loginCode(c.params.id, c.user, c.body.sealed),
     submitMyCredentialLoginCode: (c) => this.loginCode(c.params.id, c.user, c.body.sealed),
     getCredentialLogin: (c) => this.loginOf(c.params.id, c.user),
     getMyCredentialLogin: (c) => this.loginOf(c.params.id, c.user),
+    // like the server (credentials/login.ts slot): taken or not, and until when at the latest; never whose
+    myCredentialLoginSlot: () => {
+      const running = [...this.credLogins.values()].find((x) => x.state === 'starting' || x.state === 'code' || x.state === 'checking')
+      return running ? { busy: true, expiresAt: running.expiresAt } : { busy: false }
+    },
     cancelCredentialLogin: (c) => { this.cancelLogin(c.params.id, c.user, true); return undefined },
     cancelMyCredentialLogin: (c) => { this.cancelLogin(c.params.id, c.user); return undefined },
 
@@ -3423,11 +6189,9 @@ export class MockServer {
     // e2e tests that need the other states answer these addresses themselves (test/e2e/drive.spec.ts).
     myDriveConnection: (c) => (this.driveClient === 'none'
       ? { configured: false, status: 'disabled', account: null, scopes: [], expiresAt: null, personalAllowed: this.driveMembers, teamShares: [] }
-      : { configured: true, status: 'disconnected', account: null, scopes: [], expiresAt: null, personalAllowed: this.driveMembers,
+      : { configured: true, status: 'disconnected', account: null, scopes: [], expiresAt: null, personalAllowed: this.driveMembers, hostedApp: this.googleOwn.hosted && !this.googleOwn.active,
           teamShares: this.driveShares.filter((x) => x.status === 'connected' && this.driveShareCovers(x, c.user)).map((x) => ({ id: x.id, name: x.name, folders: x.folders, wholeDrive: x.wholeDrive })) }),
-    authorizeDrive: (c) => {
-      // an owner or admin may start their own while members may not (docs/DECISIONS.md "W6")
-      if (!this.driveMembers && c.user.role === 'member') fail('forbidden', 403, 'drive_members_off')
+    authorizeDrive: () => {
       return { flowId: 'personal-flow', authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=synthetic', expiresAt: new Date(Date.now() + 600_000).toISOString() }
     },
     // the share sign-in (mock Google): pending once, then the synthetic account is back
@@ -3437,7 +6201,8 @@ export class MockServer {
       return { flowId: f!.id, state: f!.polls++ < 1 ? 'pending' : 'ready', account: { name: 'Admin Fixture', email: 'drive-admin@example.test' }, expiresAt: new Date(Date.now() + 600_000).toISOString(), reason: null }
     },
     cancelDriveFlow: () => { this.driveShareFlow = null; return undefined },
-    setDriveMembers: (c) => { this.driveMembers = c.body.on; return this.driveAdminStatus() },
+    // the old members' switch: changes nothing (docs/DECISIONS.md "No members' switch for connectors")
+    setDriveMembers: () => this.driveAdminStatus(),
     listDriveShares: () => ({ items: this.driveShares.map((x) => ({ ...x, usedBy: this.driveShareUsers(x) })) }),
     authorizeDriveShare: (c) => {
       this.driveShareFlow = { id: 'share-flow-' + uuidv7(), shareId: c.body.shareId ?? null, polls: 0 }
@@ -3497,20 +6262,191 @@ export class MockServer {
         if (!Array.isArray(j!.web!.redirect_uris) || !j!.web!.redirect_uris.includes(redirect)) fail('bad_request', 400, 'drive_client_redirect')
       }
       this.driveClient = 'app'
+      this.settleServiceRequests()
       return this.driveAdminStatus()
+    },
+
+    // the company's own Google app for all five (server/src/integrations/google-drive/own-app.ts): only where the
+    // hosting service is the Google sign-in; a file must list both return addresses, like the real server checks
+    googleOwnApp: () => this.googleOwnStatus(),
+    setGoogleOwnApp: (c) => {
+      const st = this.googleOwnStatus()
+      if (st.blocked || !st.returnAddresses) fail('conflict', 409, 'google_own_app_not_service', undefined, { reason: st.blocked ?? 'public_host' })
+      const own = (reason: string) => fail('bad_request', 400, `google_own_app_${reason}`, undefined, { reason })
+      if (c.body.file !== undefined) {
+        let j: { web?: { redirect_uris?: unknown; client_id?: unknown; client_secret?: unknown } } | null = null
+        try { j = JSON.parse(c.body.file) } catch { own('client_invalid') }
+        if (!j?.web || typeof j.web.client_id !== 'string' || typeof j.web.client_secret !== 'string') own('client_invalid')
+        const uris = Array.isArray(j!.web!.redirect_uris) ? j!.web!.redirect_uris : []
+        if (!uris.includes(st.returnAddresses!.drive)) own('client_redirect_drive')
+        if (!uris.includes(st.returnAddresses!.apps)) own('client_redirect_apps')
+      } else if (!/\.apps\.googleusercontent\.com$/.test(c.body.clientId ?? '')) own('client_invalid')
+      // the real server asks Google first: a client ID it does not know (here: one starting "unknown-") is refused
+      const id = c.body.file !== undefined ? (JSON.parse(c.body.file) as { web: { client_id: string } }).web.client_id : c.body.clientId ?? ''
+      if (id.startsWith('unknown-')) own('client_unknown')
+      this.googleOwn = { ...this.googleOwn, active: true, stale: false, by: { id: c.user.id, name: c.user.name }, at: now() }
+      this.googleApps.ownApp = true
+      this.googleSignInsEnded()
+      return this.googleOwnStatus()
+    },
+    removeGoogleOwnApp: () => {
+      if (this.googleOwn.active) {
+        this.googleOwn = { ...this.googleOwn, active: false, stale: false, by: null, at: null }
+        this.googleApps.ownApp = false
+        this.googleSignInsEnded()
+      }
+      return this.googleOwnStatus()
+    },
+
+    // Gmail, Google Calendar, Google Docs, Google Sheets (shared/src/api/google-apps.ts; test/mock/googleApps.ts)
+    myGoogleApps: (c) => this.googleApps.list(c.user.id),
+    authorizeGoogleApp: (c) => {
+      const app = this.googleApps.app(c.params.app) ? c.params.app as GoogleAppId : fail('not_found', 404)
+      return this.googleApps.authorize(app, c.user.id, { name: c.user.name, email: `${c.user.username}@example.test` }) ?? fail('forbidden', 403, 'google_app_unavailable')
+    },
+    googleAppFlow: (c) => this.googleApps.poll(c.params.app as GoogleAppId, c.params.id!, c.user.id) ?? fail('not_found', 404, 'google_app_flow_not_found'),
+    completeGoogleAppFlow: (c) => this.googleApps.complete(c.params.app as GoogleAppId, c.params.id!, c.user.id) ?? fail('not_found', 404, 'google_app_flow_not_found'),
+    cancelGoogleAppFlow: (c) => { this.googleApps.cancel(c.params.id!); return undefined },
+    updateGoogleApp: (c) => {
+      const a = this.googleApps.app(c.params.app)
+      const conn = a?.conns.get(c.user.id) ?? fail('not_found', 404, 'google_app_not_connected')
+      conn.writePolicy = c.body.writePolicy
+      return this.googleApps.view(c.params.app as GoogleAppId, c.user.id)
+    },
+    disconnectGoogleApp: (c) => (this.googleApps.app(c.params.app) ? this.googleApps.disconnect(c.params.app as GoogleAppId, c.user.id) : fail('not_found', 404)),
+    googleAppsAdminStatus: () => ({ apps: GOOGLE_APP_LIST.map((id) => this.googleApps.adminStatus(id, this.driveClient !== 'none')) }),
+    setGoogleAppClient: (c) => {
+      const app = this.googleApps.app(c.params.app) ?? fail('not_found', 404)
+      if (app.blocked) fail('forbidden', 403, 'google_app_blocked')
+      if (c.body.sameAsDrive) {
+        if (this.driveClient === 'none') fail('bad_request', 400, 'google_app_no_drive_app')
+        app.client = 'drive'
+      } else {
+        if (c.body.file !== undefined) {
+          let j: { web?: { redirect_uris?: unknown } } | null = null
+          try { j = JSON.parse(c.body.file) } catch { fail('bad_request', 400, 'google_client_invalid') }
+          if (!j?.web) fail('bad_request', 400, 'google_client_invalid')
+          if (!Array.isArray(j!.web!.redirect_uris) || !j!.web!.redirect_uris.includes('https://team.example.test/api/integrations/google-apps/callback')) fail('bad_request', 400, 'google_client_redirect')
+        }
+        app.client = 'app'
+      }
+      this.settleServiceRequests()
+      return this.googleApps.adminStatus(c.params.app as GoogleAppId, this.driveClient !== 'none')
+    },
+    // the account shared with the team (owners and admins; the route checks the role)
+    authorizeGoogleAppTeam: (c) => this.googleApps.authorizeTeam(this.gappId(c.params.app), c.user.id) ?? fail('conflict', 409, 'google_app_not_set_up'),
+    googleAppTeamFlow: (c) => this.googleApps.pollTeam(this.gappId(c.params.app), c.params.id!, c.user.id) ?? fail('not_found', 404, 'google_app_flow_not_found'),
+    cancelGoogleAppTeamFlow: (c) => { this.googleApps.cancel(c.params.id!); return undefined },
+    completeGoogleAppTeamFlow: (c) => {
+      const app = this.gappId(c.params.app)
+      if (c.body.create && this.googleApps.app(app)!.team) fail('conflict', 409, 'google_app_team_exists', undefined, { reason: 'team_exists' })
+      if (!this.googleApps.completeTeam(app, c.params.id!, { id: c.user.id, name: c.user.name })) fail('not_found', 404, 'google_app_flow_not_found')
+      return this.googleApps.adminStatus(app, this.driveClient !== 'none')
+    },
+    setGoogleAppTeam: (c) => {
+      const app = this.gappId(c.params.app)
+      if (!this.googleApps.setTeamAccess(app, c.body.access)) fail('not_found', 404, 'google_app_not_connected')
+      return this.googleApps.adminStatus(app, this.driveClient !== 'none')
+    },
+    removeGoogleAppTeam: (c) => {
+      const app = this.gappId(c.params.app)
+      if (c.query.id && c.query.id !== `team-${app}`) return { removed: false, revocation: 'not_needed' as const }
+      return this.googleApps.removeTeam(app)
+    },
+    setGoogleAppMembers: (c) => {
+      this.googleApps.app(c.params.app) ?? fail('not_found', 404)
+      // the old members' switch: changes nothing (docs/DECISIONS.md "No members' switch for connectors")
+      return this.googleApps.adminStatus(c.params.app as GoogleAppId, this.driveClient !== 'none')
+    },
+    // a member asks the owner and the admins to add an app (like server/src/integrations/service-requests.ts)
+    myServiceRequests: (c) => ({ items: this.serviceRequests.filter((r) => r.userId === c.user.id && !r.closedAt).map((r) => ({ service: r.service, askedAt: r.createdAt })) }),
+    askService: (c) => {
+      const service = c.body.service
+      if (!isRequestableService(service)) return fail('bad_request', 400, undefined, undefined, { reason: 'unknown_service' })
+      if (c.user.role !== 'member') fail('forbidden', 403, undefined, undefined, { reason: 'admin' })
+      this.settleServiceRequests()
+      const open = this.serviceRequests.find((r) => r.userId === c.user.id && r.service === service && !r.closedAt)
+      if (open) return { service, state: 'already' as const, askedAt: open.createdAt }
+      const st = this.serviceState(service, c.user.id)
+      if (st === 'available') fail('conflict', 409, undefined, undefined, { reason: 'can_connect' })
+      if (st === 'other') fail('conflict', 409, undefined, undefined, { reason: 'not_requestable' })
+      const day = new Date(Date.now() - 86_400_000).toISOString()
+      if (this.serviceRequests.filter((r) => r.userId === c.user.id && r.createdAt > day).length >= SERVICE_REQUESTS_PER_DAY) fail('rate_limited', 429, undefined, undefined, { reason: 'rate_limited' })
+      const at = now()
+      this.serviceRequests.push({ id: uuidv7(), userId: c.user.id, service, createdAt: at, closedAt: null, reason: null })
+      for (const a of this.users.filter((u) => (u.role === 'owner' || u.role === 'admin') && u.status === 'active')) {
+        // one notice per admin and app: a new ask arms it again (unread, now, on top)
+        const i = this.inbox.findIndex((n) => n.userId === a.id && n.kind === 'service_request' && n.service === service)
+        if (i >= 0) {
+          const [n] = this.inbox.splice(i, 1)
+          this.inbox.unshift({ ...n!, readAt: null, createdAt: at })
+          this.publish({ type: 'notice', data: { level: 'info', code: 'notifications.changed', message: '' } })
+        } else this.note(a.id, { kind: 'service_request', service })
+      }
+      return { service, state: 'sent' as const, askedAt: at }
+    },
+
+    withdrawService: (c) => {
+      for (const r of this.serviceRequests.filter((x) => x.userId === c.user.id && x.service === c.params.service && !x.closedAt)) { r.closedAt = now(); r.reason = null }
+      return undefined
+    },
+    teamServiceRequests: () => {
+      const by = new Map<string, { service: RequestableService; askers: { id: string; name: string }[]; askedAt: string }>()
+      for (const r of [...this.serviceRequests].filter((x) => !x.closedAt).sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {
+        const u = this.users.find((x) => x.id === r.userId)
+        if (!u || u.status !== 'active') continue
+        const x = by.get(r.service) ?? { service: r.service, askers: [], askedAt: r.createdAt }
+        x.askers.push({ id: u.id, name: u.name }); by.set(r.service, x)
+      }
+      return { items: [...by.values()] }
+    },
+    dismissServiceRequests: (c) => {
+      for (const r of this.serviceRequests.filter((x) => x.service === c.params.service && !x.closedAt)) { r.closedAt = now(); r.reason = null }
+      for (const n of this.inbox) if (n.kind === 'service_request' && n.service === c.params.service) n.readAt ??= now()
+      return undefined
     },
 
     // ---------------- external services (like server/src/routes/integrations.ts) ----------------
     listIntegrations: (c) => ({
       items: this.integrations.filter((x) => this.integrationAllows(x, c.user)).map((x) => this.integrationView(x, c.user)),
       personalAllowed: this.settings.personalIntegrations,
+      // like service.ts list: members' own apps and programs (the team's "Programs as connectors" switch)
+      localAllowed: this.settings.personalIntegrations && this.settings.localApps !== false,
+      // like server/src/integrations/connections/service.ts: the tools the team recommends ("팀 추천")
+      recommendedTools: this.settings.recommendedTools ?? [],
     }),
     createIntegration: (c) => {
       if (!this.settings.personalIntegrations) fail('forbidden', 403, '팀에서 개인 연결을 꺼 두었어요.')
       if (c.body.access) fail('validation', 400, '사용할 사람은 팀 연결에만 정해요.', { 'body.access': 'team connections only' })
       return { status: 201, body: this.addIntegration(c.user, c.body, 'personal') }
     },
-    updateIntegration: (c) => this.patchIntegration(c.user, c.params.id, c.body),
+    updateIntegration: (c) => { const r = this.patchIntegration(c.user, c.params.id, c.body); this.settleServiceRequests(); return r },
+    // like server/src/integrations/connections/icon.ts and routes/integrations.ts
+    integrationIcon: (c) => {
+      const x = this.integrations.find((y) => y.id === c.params.id && ((y.scope === 'team' && c.user.role !== 'member') || this.integrationAllows(y, c.user)))
+      const icon = x ? this.integrationIcons.get(x.id) : null
+      if (!icon) return new Response('Not found', { status: 404 })
+      return new Response(icon.bytes as unknown as BodyInit, { headers: { 'content-type': icon.type, 'cache-control': c.query.v === icon.version ? 'private, max-age=31536000, immutable' : 'private, no-cache', 'x-content-type-options': 'nosniff' } })
+    },
+    putIntegrationIcon: async (c) => {
+      const x = this.manageableIntegration(c.user, c.params.id!)
+      if (catalogAtUrl(x.url)) fail('conflict', 409)
+      const bytes = new Uint8Array(await c.req.arrayBuffer())
+      const r = bytes.byteLength > TEAM_ICON_MAX_BYTES ? ({ ok: false, problem: 'too_big' } as const) : checkTeamIcon(bytes, c.query.type)
+      if (!r.ok) {
+        const message = TEAM_ICON_TEXT[r.problem].ko
+        if (r.problem === 'too_big') fail('payload_too_large', 413, message)
+        throw new Fail('validation', 400, message, { body: r.problem }, { reason: r.problem })
+      }
+      this.integrationIcons.set(x.id, { bytes, type: r.type, version: sha256Hex(bytes).slice(0, 16) })
+      return this.integrationView(x, c.user)
+    },
+    deleteIntegrationIcon: (c) => {
+      const x = this.manageableIntegration(c.user, c.params.id!)
+      if (catalogAtUrl(x.url)) fail('conflict', 409)
+      this.integrationIcons.set(x.id, null)
+      return this.integrationView(x, c.user)
+    },
     deleteIntegration: (c) => {
       const x = this.manageableIntegration(c.user, c.params.id)
       this.integrations = this.integrations.filter((y) => y.id !== x.id)
@@ -3538,6 +6474,12 @@ export class MockServer {
       this.integrationFlows.set(flow.flowId, { flow, integrationId: x.id, userId: c.user.id, polls: 0 })
       return { flowId: flow.flowId, authorizationUrl: `https://auth.example.test/authorize?client_id=mock&state=${flow.flowId}`, expiresAt: flow.expiresAt }
     },
+    cancelIntegrationFlow: (c) => {
+      const f = this.integrationFlows.get(c.params.id)
+      if (!f || f.userId !== c.user.id) return fail('not_found', 404)
+      if (f.flow.state === 'pending') Object.assign(f.flow, { state: 'failed', reason: 'cancelled' })
+      return undefined
+    },
     integrationFlow: (c) => {
       const f = this.integrationFlows.get(c.params.id)
       if (!f || f.userId !== c.user.id) return fail('not_found', 404)
@@ -3552,14 +6494,47 @@ export class MockServer {
           f.flow.state = 'completed'
           // made from an admin's request: connected now that the member signed in
           for (const r of this.integrationRequests) if (r.integrationId === x.id && this.requestState(r) === 'waiting') Object.assign(r, { state: 'connected', endedAt: now() })
+          // a team connection that works now: members who asked for that listed service and may use it hear it is ready
+          this.settleServiceRequests()
         }
       }
       return f.flow
     },
     listTeamIntegrations: (c) => ({ items: this.integrations.filter((x) => x.scope === 'team').map((x) => this.integrationView(x, c.user)) }),
+    // programs on the team server (like routes/integrations.ts and service.ts createProgram / programState / controlProgram)
+    programsReady: () => ({ ready: this.programsReady && this.settings.localApps !== false }),
+    createProgramIntegration: async (c) => {
+      if (c.body.scope === 'team' && c.user.role === 'member') fail('forbidden', 403, '팀 전체가 쓰는 프로그램은 소유자나 관리자만 추가할 수 있어요.')
+      if (c.body.scope === 'personal' && !this.settings.personalIntegrations) fail('forbidden', 403, '팀에서 개인 연결을 꺼 두었어요.')
+      if (this.settings.localApps === false) fail('forbidden', 403, "팀에서 '프로그램을 커넥터로'를 꺼 두었어요. 관리자에게 알려 주세요.")
+      if (!this.programsReady) fail('unavailable', 503, '이 서버는 프로그램을 실행할 수 없어요.')
+      const names = [...new Set([...c.body.spec.env, ...c.body.spec.args.flatMap((a: string | { secret: string }) => (typeof a === 'string' ? [] : [a.secret]))])]
+      const values: Record<string, string> = {}
+      for (const v of c.body.values) values[v.name] = (await this.sealer.unseal(v.sealed, 'integration.secret').catch(() => fail('validation', 400, '보낸 값을 열 수 없어요.'))).trim()
+      const missing = names.filter((n) => !values[n])
+      if (missing.length) fail('validation', 400, `값이 필요해요: ${missing.join(', ')}`, { 'body.values': 'empty' })
+      return { status: 201, body: this.addProgram(c.user, { name: c.body.name, scope: c.body.scope, spec: { ...c.body.spec, runsOn: 'server' }, secret: names.length ? JSON.stringify(values) : null }) }
+    },
+    integrationProgram: (c) => {
+      const x = this.manageableIntegration(c.user, c.params.id)
+      if (x.local?.adapter !== 'mcp' || x.local.runsOn !== 'server') return fail('not_found', 404)
+      return this.programs.get(x.id) ?? { running: false, log: null }
+    },
+    controlIntegrationProgram: (c) => {
+      const x = this.manageableIntegration(c.user, c.params.id)
+      if (x.local?.adapter !== 'mcp' || x.local.runsOn !== 'server') return fail('not_found', 404)
+      // Stop changes nothing of the connection itself (service.ts controlProgram): not even its updatedAt
+      if (c.body.action === 'stop') this.programs.set(x.id, { running: false, log: null })
+      else {
+        this.programs.set(x.id, { running: true, log: null })
+        Object.assign(x, { status: 'connected', lastError: null, lastErrorReason: null, tools: FAKE_MCP_TOOLS.slice(0, 2).map((t) => ({ ...t, enabled: !x.disabledTools.includes(t.name) })), toolsUpdatedAt: now(), updatedAt: now() })
+      }
+      return this.integrationView(x, c.user)
+    },
     // like server/src/integrations/connections/requests.ts: only the member asked sees or answers a request; no key in it
-    listIntegrationRequests: (c) => ({ items: this.integrationRequests.filter((r) => r.user.id === c.user.id && this.requestState(r) === 'waiting').map((r) => this.requestView(r)) }),
-    getIntegrationRequest: (c) => this.requestView(this.myRequest(c.user, c.params.id)),
+    // a member's own view never names the admin who asked (requests.ts view forMember)
+    listIntegrationRequests: (c) => ({ items: this.integrationRequests.filter((r) => r.user.id === c.user.id && this.requestState(r) === 'waiting').map((r) => ({ ...this.requestView(r), requestedBy: null })) }),
+    getIntegrationRequest: (c) => ({ ...this.requestView(this.myRequest(c.user, c.params.id)), requestedBy: null }),
     completeIntegrationRequest: (c) => {
       const r = this.waitingRequest(this.myRequest(c.user, c.params.id))
       if (r.auth !== 'oauth' && !c.body.secret) fail('validation', 400, '키가 아직 없어요. 키를 넣어 주세요.', { 'body.secret': 'required' })
@@ -3574,12 +6549,13 @@ export class MockServer {
     declineIntegrationRequest: (c) => {
       const r = this.waitingRequest(this.myRequest(c.user, c.params.id))
       Object.assign(r, { state: 'declined', endedAt: now() })
-      return this.requestView(r)
+      return { ...this.requestView(r), requestedBy: null }
     },
     listTeamIntegrationRequests: () => ({ items: [...this.integrationRequests].reverse().sort((a, b) => Number(this.requestState(b) === 'waiting') - Number(this.requestState(a) === 'waiting')).map((r) => this.requestView(r)) }),
     createIntegrationRequest: (c) => {
       if (!this.settings.personalIntegrations) fail('conflict', 409, '지금은 직원이 개인 연결을 추가할 수 없어요.')
       const member = this.users.find((u) => u.id === c.body.userId && u.status === 'active') ?? fail('validation', 400, '이 팀에서 쓰고 있는 계정이 아니에요.', { 'body.userId': 'not an active account' })
+      if (member.role === 'guest') fail('validation', 400, '게스트에게는 연결을 요청할 수 없어요.', { 'body.userId': '게스트에게는 연결을 요청할 수 없어요.' })
       if (privateHost(new URL(c.body.url).hostname)) fail('validation', 400, '사내망이나 이 컴퓨터의 주소는 쓸 수 없어요.', { 'body.url': 'private or local address' })
       if (this.integrationRequests.some((r) => r.user.id === member.id && r.url === c.body.url && this.requestState(r) === 'waiting')) fail('conflict', 409, '이 사람에게 같은 주소로 보낸 요청이 아직 기다리고 있어요.')
       const at = Date.now()
@@ -3602,7 +6578,8 @@ export class MockServer {
         const mine = this.integrations.find((x) => x.templateId === t.id && x.ownerId === c.user.id)
         // never the team's app (like templates.ts listMine)
         const { access: _a, createdAt: _c, updatedAt: _u, oauthClient: _app, ...rest } = t
-        return { ...rest, url: new URL(t.url).origin + new URL(t.url).pathname, connection: mine ? this.integrationView(mine, c.user) : null }
+        // never who made it (templates.ts listMine: admins are never named to members)
+        return { ...rest, createdBy: null, url: new URL(t.url).origin + new URL(t.url).pathname, connection: mine ? this.integrationView(mine, c.user) : null }
       }),
     }),
     connectIntegrationTemplate: (c) => {
@@ -3684,7 +6661,7 @@ export class MockServer {
     disablePlugin: (c) => this.plugins.set(c.params.id, false) ?? fail('not_found', 404),
     rollbackPlugin: () => { throw new Fail('conflict', 409, undefined, undefined, { reason: 'no_rollback' }) },
     uninstallPlugin: (c) => { if (!this.plugins.remove(c.params.id)) fail('not_found', 404); return undefined },
-    createTeamIntegration: (c) => ({ status: 201, body: this.addIntegration(c.user, c.body, 'team') }),
+    createTeamIntegration: (c) => { const body = this.addIntegration(c.user, c.body, 'team'); this.settleServiceRequests(); return { status: 201, body } },
 
     // nothing connected, no scheduled tasks yet
     listConnected: () => ({ items: [] }),
@@ -3704,8 +6681,11 @@ export class MockServer {
       if (/budget/.test(x.title)) fail('budget_exceeded', 429, '오늘 AI 사용 한도를 다 썼어요. 내일 오전 12:00부터 다시 쓸 수 있어요. 더 필요하면 관리자에게 말해 주세요.')
       // the run is queued (running) when the answer comes and ends a moment later, with the chat.updated of its end, as
       // the server's turn does (chat/turn.ts finish: the result is written before the event)
-      const chat: Chat = { id: uuidv7(), projectId: x.projectId, title: `${x.title} · ${now().slice(0, 10)}`, engine: 'claude-code', model: null, createdAt: now(), updatedAt: now(), deletedAt: null, runState: 'queued' }
+      const chat: Chat = { id: uuidv7(), projectId: x.projectId, title: `${x.title} · ${now().slice(0, 10)}`, engine: 'claude-code', model: null, createdAt: now(), updatedAt: now(), deletedAt: null, runState: 'queued',
+        schedule: { id: x.id, title: x.title, templateId: x.templateId ?? null, outcome: null } }
       this.chats.push(chat)
+      const run: ScheduleRun = { id: uuidv7(), status: 'running', startedAt: now(), endedAt: null, chatId: chat.id, error: null }
+      this.scheduleRuns.set(x.id, [run, ...(this.scheduleRuns.get(x.id) ?? [])])
       this.publish({ type: 'chat.updated', data: { chatId: chat.id, change: 'created', chat } })
       x.lastChatId = chat.id
       x.running = true
@@ -3713,11 +6693,22 @@ export class MockServer {
         // a reset in between (the next test): nothing to end
         if (!this.schedules.includes(x)) return
         Object.assign(x, { running: false, lastOutcome: 'done', lastOutcomeAt: now() })
-        Object.assign(chat, { runState: 'idle', updatedAt: now() })
+        Object.assign(run, { status: 'done', endedAt: now() })
+        // an answer that finished is unseen until the person has the chat on screen (like the server, migration 252)
+        Object.assign(chat, { runState: 'idle', updatedAt: now(), unseen: true, schedule: { ...chat.schedule!, outcome: 'succeeded' } })
         this.publish({ type: 'chat.updated', data: { chatId: chat.id, change: 'updated', chat } })
       }, this.scheduleRunMs)
       const { userId: _, ...out } = x
       return { schedule: out, chatId: chat.id }
+    },
+    // like server/src/chat/schedules.ts runs: newest first, keyset paged, only the task's owner
+    listScheduleRuns: (c) => {
+      const x = this.schedules.find((y) => y.id === c.params.id && y.userId === c.user.id) ?? fail('not_found', 404)
+      const all = (this.scheduleRuns.get(x.id) ?? []).map((r) => ({ ...r, chatId: r.chatId && this.chats.some((ch) => ch.id === r.chatId && !ch.deletedAt) ? r.chatId : null }))
+      const from = c.query.cursor ? all.findIndex((r) => `${r.startedAt}|${r.id}` === c.query.cursor) + 1 : 0
+      const limit = Number(c.query.limit ?? 10)
+      const items = all.slice(from, from + limit)
+      return { items, nextCursor: from + limit < all.length ? `${items[items.length - 1]!.startedAt}|${items[items.length - 1]!.id}` : null }
     },
     // like server/src/chat/schedule-edit.ts: the checks of schedule_create, then the same card; only its answer saves
     scheduleEditCard: (c) => {
@@ -3734,7 +6725,7 @@ export class MockServer {
         const r = this.scheduleEditRequest(x, c.body)
         if (c.body.requestId !== r.requestId) throw new Fail('conflict', 409, '예약 작업이나 연결 서비스가 그 사이에 바뀌었어요. 카드를 다시 확인해 주세요.', undefined, { reason: 'schedule_card_changed' })
         if (!r.options.some((o) => o.value === c.body.answer)) fail('validation', 400, '이 확인은 카드의 버튼으로만 답할 수 있어요.')
-        if (c.body.answer !== 'cancel') Object.assign(x, { title: c.body.title.trim(), prompt: c.body.prompt.trim(), repeat: c.body.repeat, time: c.body.time, weekday: c.body.weekday ?? null, day: c.body.day ?? null, date: c.body.date ?? null,
+        if (c.body.answer !== 'cancel') Object.assign(x, { title: c.body.title.trim(), prompt: c.body.prompt.trim(), repeat: c.body.repeat, time: c.body.time, weekday: c.body.weekday ?? c.body.weekdays?.[0] ?? null, weekdays: c.body.weekdays ?? (c.body.weekday != null ? [c.body.weekday] : null), day: c.body.day ?? null, date: c.body.date ?? null, everyMinutes: c.body.everyMinutes ?? null, cron: c.body.cron ?? null,
           projectId: c.body.projectId, needsReview: false, reviewSince: null,
           ...(c.body.saveFolder !== undefined ? { saveFolder: c.body.saveFolder, saveLapsed: null } : {}),
           ...(c.body.saveSources ? { saveSources: (x.saveSources ?? []).filter((y) => c.body.saveSources!.includes(y.key)) } : {}),
@@ -3782,9 +6773,32 @@ export class MockServer {
     listScheduleTemplates: () => ({ items: [{ id: 'daily-file-index', version: 1, repeat: 'daily' }, { id: 'weekly-summary', version: 1, repeat: 'weekly' }], timeZone: 'Asia/Seoul' }),
     listNotifications: (c) => {
       const mine = this.inbox.filter((n) => n.userId === c.user.id)
-      return { items: mine.map((n) => this.inboxItem(n)), nextCursor: null, unreadCount: mine.filter((n) => !n.readAt).length }
+      // no room rows here (the specs that need them answer GET /api/notifications themselves); a chat-thread notice is a
+      // conversation row (the server's CHAT_THREAD_ROW): only=rooms has those alone, only=notices all the others
+      const items = mine.map((n) => this.inboxItem(n))
+      const thread = (x: { code: string }) => x.code === 'chat.thread_reply'
+      const unread = items.filter((x) => !x.readAt).length, threadUnread = items.filter((x) => !x.readAt && thread(x)).length
+      // 나를 부른 것: the server's callsUnreadCount, by the shared rule
+      const calls = items.filter((x) => !x.readAt && activityTabHas(x, 'calls')).length
+      return { items: c.query.only === 'rooms' ? items.filter(thread) : c.query.only === 'notices' ? items.filter((x) => !thread(x)) : items, nextCursor: null, unreadCount: unread, callsUnreadCount: calls, roomUnreadCount: threadUnread, noticeUnreadCount: unread - threadUnread }
     },
     getNotification: (c) => this.inboxItem(this.inbox.find((n) => n.id === c.params.id && n.userId === c.user.id) ?? fail('not_found', 404)),
+    // the server's rule (server/src/notifications/service.ts readAll): All every unread notice of mine, a tab its own
+    markAllNotificationsRead: (c) => {
+      let read = 0
+      for (const n of this.inbox) {
+        if (n.userId !== c.user.id || n.readAt) continue
+        const item = this.inboxItem(n)
+        const conversation = !!item.room || item.code === 'chat.thread_reply'
+        if (c.body.only === 'rooms' && !conversation) continue
+        if (c.body.only === 'notices' && conversation) continue
+        if (!activityTabHas(item, c.body.tab)) continue
+        n.readAt = now()
+        read++
+      }
+      if (read) this.publish({ type: 'notice', data: { level: 'info', code: 'notifications.changed', message: '' } })
+      return { read }
+    },
     markNotificationRead: (c) => {
       const n = this.inbox.find((x) => x.id === c.params.id && x.userId === c.user.id) ?? fail('not_found', 404)
       n.readAt ??= now()
@@ -3800,6 +6814,20 @@ export class MockServer {
       return this.notifyPrefs
     },
     getPushSettings: () => ({ configured: false, enabled: false, publicKey: null, subscriptionId: null }),
+    // like server/src/routes/push.ts: locked by the server's config; a custom address is saved only when it answers as a
+    // gateway (here: any https://<host> whose name does not start with "not-"; "down." answers nothing)
+    getPushGateway: () => this.pushGateway,
+    setPushGateway: (c) => {
+      if (this.pushGateway.lockedBy) fail('conflict', 409, undefined, undefined, { reason: 'locked' })
+      if (c.body.choice === 'custom') {
+        const m = /^https:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)\/?$/.exec((c.body.url ?? '').trim())
+        if (!m) fail('validation', 400, undefined, { 'body.url': 'address' }, { reason: 'address' })
+        if (m![1]!.startsWith('down.')) fail('validation', 400, undefined, { 'body.url': 'unreachable' }, { reason: 'unreachable' })
+        if (m![1]!.startsWith('not-')) fail('validation', 400, undefined, { 'body.url': 'not_gateway' }, { reason: 'not_gateway' })
+        this.pushGateway = { ...this.pushGateway, choice: 'custom', url: `https://${m![1]}` }
+      } else this.pushGateway = { ...this.pushGateway, choice: c.body.choice, url: null }
+      return this.pushGateway
+    },
     // ---------------- 내 스킬 가져오기 (shared/src/api/skill-shares.ts, docs/DECISIONS.md "SK") ----------------
     // The team connector is on here (GET /api/connectors/remote: configured, at this server's /mcp), so the welcome
     // step shows its Claude Code line. A share proposal is a fixed, realistic one whatever was sent (the server's
@@ -4000,9 +7028,15 @@ export class MockServer {
   /** a ChatGPT sign-in: the code after a moment, then the connection. A Claude sign-in: the authorize address after a
    * moment, then it waits for the pasted code (good-code#good-state connects, anything else is a wrong code). */
   startLogin(user: User, label: string, personal: boolean, reconnectId?: string, kind: CredentialLogin['kind'] = 'chatgpt'): CredentialLogin {
-    // one sign-in at a time (like the server): the owner or an admin is told whose it is and can stop it
+    // one sign-in at a time (like the server, credentials/login.ts): everyone hears when it ends at the latest; its
+    // starter gets its id to stop it; the owner or an admin (the admin door) is told whose it is and can stop it
     const running = [...this.credLogins.values()].find((x) => x.state === 'starting' || x.state === 'code' || x.state === 'checking')
-    if (running) fail('busy', 409, '다른 AI 로그인이 진행 중이에요. 하나씩만 할 수 있어요.', undefined, user.role !== 'member' && !personal ? { reason: 'login_busy', loginId: running.loginId, personal: running.personal, starter: this.users.find((u) => u.id === running.userId)?.name ?? '' } : undefined)
+    if (running) {
+      const mine = running.userId === user.id
+      const staff = user.role !== 'member' && !personal
+      fail('busy', 409, '다른 AI 로그인이 진행 중이에요. 하나씩만 할 수 있어요.', undefined, { reason: 'login_busy', expiresAt: running.expiresAt, ...(mine ? { mine: true } : {}),
+        ...(mine || staff ? { loginId: running.loginId, personal: running.personal } : {}), ...(staff ? { starter: this.users.find((u) => u.id === running.userId)?.name ?? '' } : {}) })
+    }
     const loginId = 'login' + uuidv7().replace(/-/g, '')
     const l = { loginId, kind, state: 'starting' as CredentialLogin['state'], url: null as string | null, code: null as string | null, expiresAt: new Date(Date.now() + 16 * 60_000).toISOString(), credential: null as Credential | null, reason: null as string | null, userId: user.id, personal, label, reconnectId }
     this.credLogins.set(loginId, l)
@@ -4014,16 +7048,20 @@ export class MockServer {
     setTimeout(() => { if (l.state !== 'starting') return; l.state = 'code'; l.url = 'https://auth.openai.com/codex/device'; l.code = 'WXYZ-12AB3'; pub() }, 150)
     setTimeout(() => {
       if (l.state !== 'code') return
-      if (!(personal ? this.credMemberOwn : this.credSharedSubscriptions)) { l.state = 'failed'; l.reason = 'policy_changed'; pub(); return }
+      if (!(personal ? this.personalAllowed(user.id) : this.credSharedSubscriptions)) { l.state = 'failed'; l.reason = 'policy_changed'; pub(); return }
       if (reconnectId) { const x = this.credentials.find((y) => y.id === reconnectId); if (x) { x.state = 'ok'; x.detail = null; l.credential = x } }
       else { const c = this.newCredential(user, 'chatgpt', label, personal, 'ok'); this.credentials.push(c); l.credential = c }
+      // like the server (credentials/store.ts connectionsChanged): open screens ask GET /api/engines again, then "done"
+      if (!personal) this.codexSignedIn = true
+      this.publish({ type: 'notice', data: { level: 'info', code: 'engine_choice_changed', message: '' } })
       l.state = 'done'; pub()
     }, 1200)
     return this.loginView(l)
   }
-  loginView(l: CredentialLogin & { userId: string; personal: boolean; label: string; reconnectId?: string }): CredentialLogin {
-    const { userId: _u, personal: _p, label: _l, reconnectId: _r, ...data } = l
-    return data
+  loginView(l: Omit<CredentialLogin, 'personal'> & { userId: string; personal: boolean; label: string; reconnectId?: string }): CredentialLogin {
+    const { userId: _u, personal, label: _l, reconnectId: _r, ...data } = l
+    // a person's own sign-in says so, as the server does (server/src/credentials/login.ts)
+    return personal ? { ...data, personal: true } : data
   }
   /** the Claude code the person pasted (sealed like a token, opened with the server's real sealing code) */
   async loginCode(id: string, user: User, sealed: SealedSecret): Promise<CredentialLogin> {
@@ -4063,7 +7101,9 @@ export class MockServer {
     const canManage = x.scope === 'personal' ? x.ownerId === u.id : u.role !== 'member'
     const { ownerId: _o, checks: _c, disabledTools: _d, ...rest } = x
     // like store.ts view: the own app is for whoever manages the connection (a template's app is the admin's)
-    return { ...rest, hasSecret: this.integrationSecrets.has(x.id), access: x.scope === 'team' && canManage ? x.access : null, canManage, oauthClient: canManage && !x.templateId ? x.oauthClient ?? null : null }
+    return { ...rest, iconVersion: this.integrationIcons.get(x.id)?.version ?? null, hasSecret: this.integrationSecrets.has(x.id), access: x.scope === 'team' && canManage ? x.access : null, canManage, oauthClient: canManage && !x.templateId ? x.oauthClient ?? null : null,
+      // like store.ts offByTeam: a member's own one (not from a template) while the team has them off
+      ...(x.scope === 'personal' && !x.templateId && !this.settings.personalIntegrations ? { personalOff: true as const } : {}) }
   }
   /** like service.ts appFrom / nextApp: an own app is for sign-in; an API's sign-in needs one with both addresses; the
    * secret is write-only (kept while the client ID stays). `changed`: another ID, secret, address or scope. */
@@ -4097,11 +7137,39 @@ export class MockServer {
     if (state !== 'waiting') throw new Fail('conflict', 409, '이 요청은 더 이상 기다리고 있지 않아요.', undefined, { state })
     return r
   }
+  /** the company's own Google app (GoogleOwnAppStatus): available on a hosted team only, as the hosting service is the
+   * Google sign-in there; never the client */
+  googleOwnStatus() {
+    const o = this.googleOwn
+    const counts = this.googleApps.signInCounts()
+    const blocked = o.hosted ? null : 'not_service' as const
+    const address = 'https://acme.example.com'
+    return {
+      available: blocked === null, blocked, active: o.active, stale: o.active && o.stale, canGoBack: o.canGoBack, setBy: o.active ? o.by : null, setAt: o.active ? o.at : null,
+      people: o.people ?? counts.people.size, shared: o.shared ?? this.driveShares.length + counts.teams,
+      returnAddresses: o.hosted ? { drive: `${address}/api/integrations/google-drive/callback`, apps: `${address}/api/integrations/google-apps/callback` } : null,
+    }
+  }
+  /** a new Google app: every sign-in made with the other one needs a new one (people's, the shared ones) */
+  googleSignInsEnded() {
+    this.googleApps.signInsEnded()
+    this.driveShares = this.driveShares.map((x) => ({ ...x, status: 'needs_reconnect' as const, reason: 'client_changed' as const }))
+  }
+  /** the status read's summary of the Drive shared with the team (the first that works, else the first): no folders */
+  driveTeamShare() {
+    const x = this.driveShares.find((y) => y.status === 'connected') ?? this.driveShares[0]
+    return x ? { id: x.id, name: x.name, account: x.account, status: x.status, usedBy: this.driveShareUsers(x), nobody: !x.access.everyone && !x.access.groups.length && !x.access.users.length } : null
+  }
   driveAdminStatus() {
+    if (this.googleOwn.hosted) {
+      // the hosting service sets it up (blocked "hosted"); with the company's app it is a client.json of the server's
+      return { configured: true, source: this.googleOwn.active ? 'server' as const : 'service' as const, canSetUp: false, blocked: 'hosted' as const, redirectUri: null,
+        connectedMembers: 0, membersCanConnect: this.driveMembers, sharesOn: this.driveShares.filter((x) => x.status === 'connected').length, teamShare: this.driveTeamShare() }
+    }
     const configured = this.driveClient !== 'none'
     return { configured, source: configured ? 'app' as const : 'none' as const, canSetUp: true, blocked: null,
       redirectUri: 'https://team.example.test/api/integrations/google-drive/callback', connectedMembers: 0,
-      membersCanConnect: this.driveMembers, sharesOn: configured ? this.driveShares.filter((x) => x.status === 'connected').length : 0 }
+      membersCanConnect: this.driveMembers, sharesOn: configured ? this.driveShares.filter((x) => x.status === 'connected').length : 0, teamShare: configured ? this.driveTeamShare() : null }
   }
   /** the speech provider the server reads: the admin's choice, else OpenRouter while the team's key is set, else off */
   speechNow(): 'off' | 'openrouter' | 'local' {
@@ -4113,6 +7181,8 @@ export class MockServer {
   driveShareCovers(x: MockDriveShare, u: User): boolean {
     return x.access.everyone || x.access.users.includes(u.id) || x.access.groups.some((g) => u.groupIds.includes(g))
   }
+  /** the Google app in the path, or not found */
+  gappId(raw: string | undefined): GoogleAppId { return this.googleApps.app(raw ?? '') ? raw as GoogleAppId : fail('not_found', 404) }
   driveShareUsers(x: MockDriveShare): number {
     return this.users.filter((u) => u.status === 'active' && this.driveShareCovers(x, u)).length
   }
@@ -4159,7 +7229,26 @@ export class MockServer {
     }
     if (body.secret && (body.auth === 'bearer' || body.auth === 'header')) this.integrationSecrets.set(x.id, body.secret)
     this.integrations.push(x)
+    // like icon.ts: a connection that is not a listed service gets the staged site icon (the server looks in the background)
+    if (this.connectorSiteIcon && !catalogAtUrl(x.url)) this.integrationIcons.set(x.id, { bytes: this.connectorSiteIcon, type: 'image/png', version: sha256Hex(this.connectorSiteIcon).slice(0, 16) })
     this.checkIntegration(x)
+    return this.integrationView(x, u)
+  }
+  /** a program on the team server, started and checked (like service.ts createProgram): two tools, running */
+  addProgram(u: User, o: { name: string; scope: 'personal' | 'team'; spec: Integration['local'] & object; secret: string | null; needsLook?: boolean }): Integration {
+    const slug = o.name.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12) || 'mcp'
+    const x: MockIntegration = {
+      id: uuidv7(), scope: o.scope, kind: 'local', name: o.name, slug, url: '', auth: 'none', authHeader: null, account: null, notes: null, writePolicy: 'ask',
+      status: o.needsLook ? 'error' : 'connected', lastError: o.needsLook ? connectionSay('program_crashed', 'ko') : null, lastErrorReason: o.needsLook ? 'program_crashed' : null,
+      tools: FAKE_MCP_TOOLS.slice(0, 2).map((t) => ({ ...t, enabled: true })), toolsUpdatedAt: now(),
+      access: o.scope === 'team' ? { everyone: true, groups: [], users: [] } : null, createdBy: { id: u.id, name: u.name }, createdAt: now(), updatedAt: now(), lastUsedAt: null,
+      ownerId: o.scope === 'personal' ? u.id : null, checks: 0, disabledTools: [], templateId: null, local: o.spec,
+    }
+    if (o.secret) this.integrationSecrets.set(x.id, o.secret)
+    this.integrations.push(x)
+    this.programs.set(x.id, o.needsLook
+      ? { running: false, log: 'npm warn exec The following package was not found and will be installed: @acme/files-mcp@2.4.1\nError: ACME_API_KEY=[hidden] was refused (401 Unauthorized)\n    at connect (/home/conn/.npm/_npx/acme/files-mcp/dist/index.js:41:11)' }
+      : { running: true, log: null })
     return this.integrationView(x, u)
   }
   patchIntegration(u: User, id: string, b: IntegrationPatch): Integration {
@@ -4202,11 +7291,13 @@ export class MockServer {
     const keyed = x.auth === 'bearer' || x.auth === 'header'
     const secret = this.integrationSecrets.get(x.id)
     x.checks++
-    const set = (status: Integration['status'], lastError: string | null) => Object.assign(x, { status, lastError })
-    if (new URL(x.url).hostname.startsWith('down.')) set('error', '서비스가 응답하지 않아요(502). 잠시 뒤 다시 확인해 주세요.')
+    // like the server: the reason in words (text.ts reasonText) and its code (lastErrorReason)
+    const set = (status: Integration['status'], lastError: string | null, lastErrorReason: string | null = null) => Object.assign(x, { status, lastError, lastErrorReason })
+    if (new URL(x.url).hostname.startsWith('down.')) set('error', '서비스가 오류로 답했어요(HTTP 502).', 'http_status')
+    else if (new URL(x.url).hostname.startsWith('slow.')) set('error', '서비스가 30초 안에 답하지 않았어요.', 'timeout')
     else if (x.auth === 'oauth' && !secret) set('needs_auth', null)
-    else if (keyed && !secret) set('error', '키가 없어요. 수정에서 키를 넣어 주세요.')
-    else if (keyed && secret === 'wrong-key') set('error', '서비스가 키를 거절했어요(401). 키를 확인해 주세요.')
+    else if (keyed && !secret) set('error', '키가 아직 없어요. 키를 넣어 주세요.', 'no_secret')
+    else if (keyed && secret === 'wrong-key') set('error', '키가 맞지 않아요. 키 전체를 복사했는지 확인해 주세요.', 'refused')
     else {
       set('connected', null)
       const host = new URL(x.url).hostname
@@ -4234,11 +7325,14 @@ export class MockServer {
     return {
       engines: [
         { id: 'claude-code' as const, label: 'Claude Code', enabled: true, authMode: 'local-login' as const, installed: true, version: '2.1.305', status: 'ok' as const, detail: null, models: [{ id: 'claude-sonnet', label: 'Sonnet' }, { id: 'claude-opus', label: 'Opus' }], checkedAt: now() },
-        { id: 'codex' as const, label: 'Codex', enabled: this.codexEnabled, authMode: 'local-login' as const, installed: true, version: '0.163.0', status: 'not_logged_in' as const, detail: 'Run `codex login --device-auth` on the server Mac.', models: [], checkedAt: now() },
+        this.codexSignedIn
+          ? { id: 'codex' as const, label: 'Codex', enabled: this.codexEnabled, authMode: 'local-login' as const, installed: true, version: '0.163.0', status: 'ok' as const, detail: null, models: [{ id: 'gpt-5.5', label: 'GPT-5.5' }], checkedAt: now() }
+          : { id: 'codex' as const, label: 'Codex', enabled: this.codexEnabled, authMode: 'local-login' as const, installed: true, version: '0.163.0', status: 'not_logged_in' as const, detail: 'Run `codex login --device-auth` on the server Mac.', models: [], checkedAt: now() },
         { id: 'api' as const, label: 'API', enabled: this.apiEngineEnabled, authMode: 'api-key' as const, installed: false, version: null, status: 'not_installed' as const, detail: 'Not set up yet. Enter the API address, model and key below.', models: [], checkedAt: now() },
       ],
       defaultEngine: this.settings.defaultEngine,
       defaultModel: this.settings.defaultModel,
+      defaultEffort: this.settings.defaultEffort ?? null,
       concurrency: this.settings.concurrency, concurrencyMax: this.cloud ? 3 : 16,
       accounts: [],
       memberChoice: this.memberChoice,
@@ -4248,6 +7342,16 @@ export class MockServer {
   }
 
   makeAttachment(chatId: string, name: string, data: Uint8Array, mime: string, user: User): Attachment {
+    if (this.peopleChats.has(chatId) || this.peopleShared.has(chatId)) {
+      // kept with the chat (server/src/chat/chat-files.ts): no team path; a JPEG's Exif (place, camera) cut out, and the
+      // answer says how many bytes arrived before that (Attachment.receivedSize, QA TC-2023)
+      const k = mime || mimeOf(name) || 'application/octet-stream'
+      const clean = withoutExif(data)
+      const kept: Attachment & { data: Uint8Array } = { id: uuidv7(), name, path: '', size: clean.byteLength, mime: k, kind: k.startsWith('image/') ? 'image' : /\.(txt|md)$/i.test(name) ? 'text' : 'other', source: 'chat', data: clean }
+      this.attachments.set(kept.id, kept)
+      const { data: _k, ...shown } = kept
+      return clean.byteLength !== data.byteLength ? { ...shown, receivedSize: data.byteLength } : shown
+    }
     const a: Attachment & { data: Uint8Array } = { id: uuidv7(), name, path: `users/${user.id}/.attachments/${chatId}/${name}`, size: data.byteLength, mime: mime || 'application/octet-stream', kind: mime.startsWith('image/') ? 'image' : mime.startsWith('audio/') ? 'audio' : 'other', data }
     this.attachments.set(a.id, a)
     this.putFile(a.path, data)
@@ -4266,10 +7370,18 @@ export class MockServer {
 
   transcribeJob(user: User): string {
     const id = uuidv7()
-    const job: Job = { id, kind: 'transcribe', status: 'running', progress: null, message: null, result: null, error: null, createdAt: now(), finishedAt: null }
-    this.jobs.set(id, job)
     const slow = this.transcribeProgress
-    if (slow) setTimeout(() => this.publish({ type: 'job.progress', data: { jobId: id, kind: 'transcribe', progress: slow.progress, message: slow.message } }), 50)
+    const wait = slow?.queuedMs ?? 0
+    const job: Job = { id, kind: 'transcribe', status: wait ? 'queued' : 'running', progress: null, message: null, result: null, error: null, createdAt: now(), finishedAt: null }
+    this.jobs.set(id, job)
+    // like the server: a job says when it starts (until then the box says it waits for its turn)
+    const started = () => {
+      job.status = 'running'
+      this.publish({ type: 'job.progress', data: { jobId: id, kind: 'transcribe', progress: null, message: null } })
+    }
+    if (wait) setTimeout(started, wait)
+    else started()
+    if (slow) setTimeout(() => this.publish({ type: 'job.progress', data: { jobId: id, kind: 'transcribe', progress: slow.progress, message: slow.message } }), wait + 50)
     setTimeout(() => {
       Object.assign(job, { status: 'done', progress: 1, result: { text: '받아쓴 문장입니다', language: 'ko', durationSec: 2 }, finishedAt: now() })
       this.publish({ type: 'job.done', data: { job } })
@@ -4281,28 +7393,37 @@ export class MockServer {
   // ---------------- HTTP ----------------
   routes = listEndpoints().map(({ name, ep }) => ({ name, ep, re: new RegExp('^' + ep.path.replace(/:([A-Za-z_]+)/g, '(?<$1>[^/]+)') + '$') }))
 
+  routeOf(method: string, p: string) {
+    return this.routes.filter((r) => r.ep.method === method && r.re.test(p)).sort((a, b) => a.ep.path.split(':').length - b.ep.path.split(':').length)[0]
+  }
+
   async handle(req: Request, dist: string): Promise<Response> {
     const url = new URL(req.url)
     const p = url.pathname
     if (p.startsWith('/__test/')) return this.testControl(p, req)
     if (!p.startsWith('/api/')) {
-      const res = serveWeb(req, { dist, dev: false, devPort: 0, teamIcon: () => this.teamIcon }) ?? new Response('no', { status: 404 })
+      // /sw.js is rewritten below, so it is asked for as plain text (the build's compressed copy is the same file)
+      const plain = p === '/sw.js' ? new Request(req, { headers: withoutHeader(req.headers, 'accept-encoding') }) : req
+      const res = serveWeb(plain, { dist, dev: false, devPort: 0, teamIcon: () => this.teamIcon }) ?? new Response('no', { status: 404 })
       return pageHeaders(p === '/sw.js' && res.ok ? await withoutWorkerBadge(res) : res)
     }
     this.log.push(`${req.method} ${p}`)
+    // Sign in with Google comes back to the Drive callback address (server/src/routes/drive.ts): its states first
+    if (p === '/api/integrations/google-drive/callback' && req.method === 'GET' && this.googleLogin.flows.has(url.searchParams.get('state') ?? '')) return this.googleReturn(req, url)
     // like the server's router: a path written out ("/api/intro-decks/builds") wins over one with a parameter there
     // ("/api/intro-decks/:id")
-    const route = this.routes.filter((r) => r.ep.method === req.method && r.re.test(p)).sort((a, b) => a.ep.path.split(':').length - b.ep.path.split(':').length)[0]
+    const route = this.routeOf(req.method, p)
     try {
       if (!route) return fail('not_found', 404)
       const h = this.handlers[route.name]
       if (!h) return fail('not_found', 404, `mock: ${route.name} not implemented`)
+      this.coverage.set(route.name, (this.coverage.get(route.name) ?? 0) + 1)
       if (req.method !== 'GET' && !req.headers.get(CSRF_HEADER)) fail('csrf', 403)
       const ep = route.ep as Endpoint
       const user = this.userOf(req)
       if (ep.auth !== 'public') {
         if (!user) fail('unauthorized', 401)
-        if (((ep.auth === 'admin' || ep.auth === 'admin-reauth') && user!.role === 'member') || ((ep.auth === 'owner' || ep.auth === 'owner-reauth') && user!.role !== 'owner')) fail('forbidden', 403)
+        if (((ep.auth === 'admin' || ep.auth === 'admin-reauth') && (user!.role === 'member' || user!.role === 'guest')) || ((ep.auth === 'owner' || ep.auth === 'owner-reauth') && user!.role !== 'owner')) fail('forbidden', 403)
         // like the server: a temporary password reaches only the endpoints that change it
         if (user!.mustChangePassword && !ep.allowWhilePasswordChange) fail('password_change_required', 403)
       }
@@ -4348,13 +7469,49 @@ export class MockServer {
 
   async testControl(p: string, req: Request): Promise<Response> {
     const body = (await req.json().catch(() => ({}))) as Json
+    if (p === '/__test/coverage') {
+      // {method, path}: a request the page's own route answered in the browser (an e2e spec's page.route, rooms-mock.ts),
+      // reported by test/e2e/coverage-report.ts so its endpoint counts too; without them: the counts so far
+      const route = typeof body.method === 'string' && typeof body.path === 'string' ? this.routeOf(body.method, body.path) : undefined
+      if (route) this.coverage.set(route.name, (this.coverage.get(route.name) ?? 0) + 1)
+      return body.path === undefined ? Response.json(Object.fromEntries(this.coverage)) : new Response(null, { status: route ? 204 : 404 })
+    }
     if (p === '/__test/reset') this.reset({ setup: !!body.setup, teamLocale: Locale.safeParse(body.teamLocale).data, usersFollowTeam: !!body.usersFollowTeam, mustChange: typeof body.mustChange === 'string' ? body.mustChange : undefined, withAdmin: !!body.withAdmin })
-    else if (p === '/__test/drop-ws') for (const ws of this.sockets) ws.close(WsClose.serviceRestart, 'restart')
+    else if (p === '/__test/chrome') {
+      // {username?, links: [{label, online?, lastSeenAt?, sites?, onlyListed?, allSites?, history?, available?, notConnected?}]}: that person's (else everyone's)
+      // linked browser profiles
+      // (appProfile: which profile of which computer, docs/decisions/20261201-device-facts-phase0.md)
+      const links = (Array.isArray(body.links) ? body.links : []) as { label: string; email?: string; browser?: string; appProfile?: string; online?: boolean; lastSeenAt?: string | null; sites?: string[]; onlyListed?: boolean; allSites?: boolean; history?: boolean; available?: boolean; notConnected?: 'no_app' | 'old_app' | 'unknown' }[]
+      for (const u of this.users.filter((x) => body.username === undefined || x.username === body.username)) {
+        // history / available / notConnected: as a newer server sends them (left out: as an older one)
+        this.chromeLinks.set(u.id, links.map((l, i) => ({ id: `chrome-${u.id}-${i}`, label: l.label, email: l.email ?? null, browser: l.browser ?? null, ...(l.appProfile ? { appProfile: l.appProfile } : {}), createdAt: now(), lastSeenAt: l.lastSeenAt ?? null, online: l.online === true, version: '0.1.0', sites: l.sites ?? [], onlyListed: l.onlyListed === true, allSites: l.allSites === true, allSitesOffered: true, ...(l.history !== undefined ? { history: l.history } : {}), ...(l.available !== undefined ? { available: l.available } : {}), ...(l.notConnected ? { notConnected: l.notConnected } : {}) })))
+      }
+    } else if (p === '/__test/browser-ask') {
+      // {username?, id?, kind?, always?, url?, profile?, client?}: an open question for that person (else the first user)
+      const u = this.users.find((x) => body.username === undefined ? true : x.username === body.username)
+      if (u) {
+        const id = typeof body.id === 'string' ? body.id : uuidv7()
+        const url = typeof body.url === 'string' ? body.url : 'https://example.com/'
+        const kind = body.kind === 'address' || body.kind === 'office' ? body.kind : 'site'
+        this.browserAsks.set(id, { userId: u.id, decision: null, view: {
+          id, client: { name: typeof body.client === 'string' ? body.client : 'Claude Code', connectedAt: now(), connectionId: 'conn-1' },
+          profile: typeof body.profile === 'string' ? body.profile : 'Work', host: new URL(url).hostname, url, kind,
+          always: body.always !== false, site: kind === 'site' ? new URL(url).hostname : null, ...(body.allSites === true ? { allSites: true, allProfiles: true } : {}), expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+        } })
+      }
+    } else if (p === '/__test/drop-ws') for (const ws of this.sockets) ws.close(WsClose.serviceRestart, 'restart')
+    else if (p === '/__test/file-list') this.fileList = { ...this.fileList, ...(body as Partial<FileListStatus>) }
     else if (p === '/__test/handover') {
       if (typeof body.flag === 'boolean') this.handover.flag = body.flag
       if (body.recovery !== undefined) this.handover.recovery = body.recovery as HandoverRecovery | null
       if (Array.isArray(body.connections)) this.handover.connections = body.connections as MockServer['handover']['connections']
       if (body.race === true) this.handover.race = true
+    }
+    else if (p === '/__test/typing' && req.method === 'GET') return Response.json({ sent: this.typingSent })
+    else if (p === '/__test/typing') {
+      // {roomId, threadRootId?, userId, typing}: someone else writes (or stopped) in that place
+      const frame = JSON.stringify(RoomTypingFrame.parse({ type: 'room.typing', roomId: body.roomId, threadRootId: body.threadRootId ?? null, userId: body.userId, typing: body.typing !== false }))
+      for (const ws of this.sockets) ws.send(frame)
     }
     else if (p === '/__test/presence' && req.method === 'GET') return Response.json({ sent: this.presenceSent })
     else if (p === '/__test/presence') {
@@ -4376,25 +7533,65 @@ export class MockServer {
       else this.statuses.delete(u.id)
       this.publish(PROFILE_CHANGED)
     }
+    else if (p === '/__test/status-clock') this.statusClock = body.at == null ? null : Date.parse(String(body.at))
     else if (p === '/__test/server-version') this.serverVersion = String(body.version)
     else if (p === '/__test/upload-delay') this.uploadDelayMs = Number(body.ms)
     else if (p === '/__test/file-rank' && req.method === 'GET') return Response.json(this.fileRankCalls)
+    else if (p === '/__test/organize' && req.method === 'GET') return Response.json({ calls: this.organizeCalls, organized: this.filesOrganized, formSkills: this.formSkillCalls })
+    else if (p === '/__test/organize') this.organize = { ai: (body.ai as typeof this.organize.ai | undefined) ?? 'done', project: (body.project as typeof this.organize.project | undefined) ?? null }
+    else if (p === '/__test/program') {
+      // a program on the team server (body.scope, body.name, body.needsLook), added by `as` (default the owner);
+      // {ready}: whether this server runs programs
+      if (body.ready !== undefined) this.programsReady = !!body.ready
+      if (typeof body.name === 'string') {
+        const owner = this.users.find((u) => (typeof body.as === 'string' ? u.username === body.as : u.role === 'owner')) ?? this.users[0]!
+        const i = this.addProgram(owner, { name: body.name, scope: body.scope === 'personal' ? 'personal' : 'team', needsLook: !!body.needsLook,
+          spec: { adapter: 'mcp', command: 'npx', args: ['-y', '@acme/files-mcp@2.4.1', '--api-key', { secret: 'API_KEY' }], env: ['ACME_REGION'], runsOn: 'server' }, secret: '{"API_KEY":"k","ACME_REGION":"eu"}' })
+        return Response.json({ id: i.id })
+      }
+    }
+    else if (p === '/__test/connector-icon') this.connectorSiteIcon = typeof body.png === 'string' ? new Uint8Array(Buffer.from(body.png, 'base64')) : null
+    else if (p === '/__test/site-icon') {
+      this.siteIcon = typeof body.png === 'string' ? new Uint8Array(Buffer.from(body.png, 'base64')) : null
+      this.siteIconAiMs = typeof body.aiMs === 'number' ? body.aiMs : null
+    }
     else if (p === '/__test/file-rank') this.fileRank = { ai: (body.ai as typeof this.fileRank.ai | undefined) ?? 'done', delayMs: Number(body.delayMs ?? 0) }
+    else if (p === '/__test/artifact-edit-pace') this.artifactEditMs = Number(body.ms ?? 1500)
     else if (p === '/__test/deck-pace') {
       this.deckPaceMs = Number(body.ms ?? 40)
       this.deckThumbs = body.thumbs !== false
       this.deckTier = body.tier === 'standard' || body.tier === 'deep' ? body.tier : 'quick'
     }
     else if (p === '/__test/cloud') this.cloud = body.on !== false
+    // {percent, roomsBytes?}: the 80 % / 95 % notice in every owner's and admin's Inbox (server/src/notifications/service.ts notifyStorageFilling)
+    else if (p === '/__test/storage-notice') for (const u of this.users.filter((x) => (x.role === 'owner' || x.role === 'admin') && x.status === 'active')) this.note(u.id, { kind: 'storage_filling', percent: Number(body.percent), roomsBytes: body.roomsBytes == null ? null : Number(body.roomsBytes) })
+    else if (p === '/__test/google-apps') { this.googleApps.control(body); this.settleServiceRequests() }
+    else if (p === '/__test/google-login') {
+      // {client?: 'here' | 'elsewhere' | null, account?: {sub, email}}: Sign in with Google (freshGoogleLogin)
+      if (body.client !== undefined) this.googleLogin.client = body.client === 'here' || body.client === 'elsewhere' ? body.client : null
+      if (body.account) this.googleLogin.account = body.account as { sub: string; email: string; hd?: string }
+      if (body.via === 'own' || body.via === 'service') this.googleLogin.via = body.via
+      if (typeof body.reason === 'string') this.googleLogin.reason = body.reason as typeof this.googleLogin.reason
+      if (typeof body.lockedOut === 'number') this.googleLogin.lockedOut = body.lockedOut
+    }
+    else if (p === '/__test/plugin-previous') this.plugins.control(body as { id: string; version: string; trusted: boolean; untrusted?: boolean })
+    else if (p === '/__test/member-welcome') {
+      this.memberWelcome = (body.welcome as MemberWelcome | null | undefined) ?? null
+      this.memberWelcomeHidden = null
+      this.organizeFilesRow = body.organizeFiles === true
+    }
+    else if (p === '/__test/drive-client') { this.driveClient = body.on === false ? 'none' : 'app'; this.settleServiceRequests() }
     else if (p === '/__test/popular-skills') this.popular = (body.items as { path: string; uses: number; users: number }[]) ?? []
+    else if (p === '/__test/often-asked') this.oftenAsked = { team: (body.team as string[] | undefined) ?? [], groups: (body.groups as Record<string, string[]> | undefined) ?? {} }
     else if (p === '/__test/team-goal') this.teamGoal = body.goal === null ? null : TeamGoal.parse(body.goal)
     else if (p === '/__test/result-suggestion') this.resultSuggestion = body.suggestion ? (body.suggestion as unknown as import('@mycel/shared/api').ResultSuggestion) : null
     else if (p === '/__test/html-pdf' && req.method === 'GET') return Response.json(this.htmlPdfCalls)
     else if (p === '/__test/html-pdf') this.htmlPdf = body.on !== false
     else if (p === '/__test/dev-env') {
       if (body.network === 'offline') this.devEnvTeam.network = 'offline'
+      this.devEnvFullTeamOff = body.fullTeamOff === true
       if (Array.isArray(body.sites)) this.devEnvSites.set(this.users[0]!.id, { sites: (body.sites as string[]).map((host) => ({ host, createdAt: now() })), full: false })
-      this.devEnv = body.srt ? { srt: { running: [], waiting: [] } } : {}
+      this.devEnv = { srt: { running: [], waiting: [] } }
     }
     else if (p === '/__test/pack-examples') this.packExamples = (body.examples as typeof this.packExamples | undefined) ?? {}
     else if (p === '/__test/packs-fail') this.packsFail = body.on !== false
@@ -4402,11 +7599,23 @@ export class MockServer {
     else if (p === '/__test/pack-install-fail') this.packInstallFails = Number(body.times ?? 1)
     else if (p === '/__test/share-hold') this.shareHold = body.on !== false
     else if (p === '/__test/skill-list') this.aiList = SkillsOverview.shape.aiList.parse(body)
+    else if (p === '/__test/last-restore') this.lastRestore = (body.last as unknown as import('@mycel/shared/api').LastRestore | null) ?? null
+    else if (p === '/__test/push-gateway') this.pushGateway = { ...this.pushGateway, ...(body as Partial<import('@mycel/shared/api').PushGatewaySetting>) }
     else if (p === '/__test/team-address') this.teamAddress = typeof body.address === 'string' ? body.address : null
+    else if (p === '/__test/google-own-app') {
+      const b = body as Partial<ReturnType<typeof MockServer.freshGoogleOwn>>
+      this.googleOwn = { ...this.googleOwn, ...b, ...(b.active && !b.at && !this.googleOwn.at ? { at: now() } : {}) }
+      this.googleApps.hosted = this.googleOwn.hosted
+      this.googleApps.ownApp = this.googleOwn.hosted && this.googleOwn.active
+      if (this.googleOwn.hosted) this.driveClient = 'app'
+      this.settleServiceRequests()
+    }
+    else if (p === '/__test/slack') this.slackOver = { admin: SlackAdmin.partial().parse(body.admin ?? {}), mine: MySlack.partial().parse(body.mine ?? {}) }
     else if (p === '/__test/connection') this.connection = { ...this.connection, ...(body as unknown as Partial<ConnectionStatus>) }
     else if (p === '/__test/speech-host') this.speechHost = { ...this.speechHost, ...(body as unknown as Partial<typeof this.speechHost>) }
     else if (p === '/__test/memory') this.memories.push({ id: uuidv7(), text: String(body.text), sourceChatId: null, createdAt: now() })
     else if (p === '/__test/ai-allowances') this.aiAllowances = ((body.items as unknown[]) ?? []).map((a) => AiAllowance.parse(a))
+    else if (p === '/__test/auto-mode') { if (body.team) this.settings.autoMode = body.team as 'off' | 'allowed' | 'default'; this.autoRecent = ((body.recent as unknown[]) ?? []) as MyAutoMode['recent'] }
     // a server event as the server would send it (a room's change card for a turn the spec's page.route answers; a
     // room's room.message.updated after a refused post)
     else if (p === '/__test/publish') this.publish(body.event as unknown as ServerEventInput)
@@ -4419,10 +7628,33 @@ export class MockServer {
         repeat: tpl === 'weekly-summary' ? 'weekly' : tpl ? 'daily' : (body.repeat as Schedule['repeat'] | undefined) ?? 'weekly', time: '09:00', weekday: tpl === 'daily-file-index' ? null : 1, day: null, date: null, projectId: null,
         enabled: body.enabled !== false, resumeBlockedReason: null, nextRunAt: body.enabled === false ? null : new Date(Date.now() + 86400_000).toISOString(), lastRunAt: null, lastChatId: null, needsReview: false, reviewSince: null,
         ...(tpl ? { templateId: tpl, templateVersion: 1, sourcePath: 'shared/회의록', outputPath: `users/${owner.id}/reports` } : {}),
+        // the kinds of server/src/chat/schedule-timing.ts, and the shared chat a task made there posts in
+        ...(Array.isArray(body.weekdays) ? { weekdays: body.weekdays as number[], weekday: (body.weekdays as number[])[0] ?? null } : {}),
+        ...(typeof body.everyMinutes === 'number' ? { everyMinutes: body.everyMinutes, date: now().slice(0, 10) } : {}),
+        ...(typeof body.cron === 'string' ? { cron: body.cron } : {}),
+        ...(body.postsIn && typeof body.postsIn === 'object' ? { postsIn: body.postsIn as { chatId: string; title: string } } : {}),
         // what its card lets runs save and send (server/src/chat/schedule-scope.ts): "saveFolder" and "lapsed" in the body
         ...(typeof body.saveFolder === 'string' ? { saveFolder: body.saveFolder, saveReaders: 30, saveLapsed: body.lapsed === true ? 'rules' as const : null,
           saveSources: [{ key: `user:${owner.id}`, kind: 'mine' as const, name: null }, { key: 'room:r1', kind: 'room' as const, name: '영업팀' }],
           personalSends: body.sends === true ? [{ name: '내 Notion', pins: ['일일 메모'] }] : [] } : {}) })
+      // its run history (`runs`: how many, a run a day back from now, every `failEvery`th one failed; `unread`: the newest
+      // run's answer not seen yet; `projectId`: the runs' chats are in that project), each run with its own chat
+      const made = this.schedules[this.schedules.length - 1]!
+      const n = typeof body.runs === 'number' ? body.runs : 0
+      const runs: ScheduleRun[] = []
+      for (let i = 0; i < n; i++) {
+        const at = new Date(Date.now() - (i + 1) * 86400_000 + 3600_000).toISOString(), end = new Date(Date.parse(at) + (95 + i * 40) * 1000).toISOString()
+        const failed = typeof body.failEvery === 'number' && i % body.failEvery === 0
+        const chat: Chat = { id: uuidv7(), projectId: typeof body.projectId === 'string' ? body.projectId : null, title: `${made.title} · ${at.slice(0, 10)}`, engine: 'claude-code', model: null, createdAt: at, updatedAt: end, deletedAt: null, runState: 'idle',
+          schedule: { id: made.id, title: made.title, templateId: made.templateId ?? null, outcome: failed ? 'failed' : 'succeeded' }, ...(i === 0 && body.unread === true ? { unseen: true as const } : {}), ...(failed ? { lastOutcome: 'error' as const } : {}) }
+        this.chats.push(chat)
+        runs.push({ id: uuidv7(), status: failed ? 'error' : 'done', startedAt: at, endedAt: end, chatId: chat.id, error: failed ? 'AI가 지금 답하지 못했어요. 잠시 뒤 다시 해 주세요.' : null })
+      }
+      if (n) {
+        this.scheduleRuns.set(made.id, runs)
+        const newest = runs[0]!
+        Object.assign(made, { lastRunAt: newest.startedAt, lastChatId: newest.chatId, lastOutcome: newest.status === 'done' ? 'done' : 'error', lastOutcomeAt: newest.endedAt })
+      }
     }
     else if (p === '/__test/schedule-review') {
       // a free-text task made before the schedule card: paused until its owner confirms it again
@@ -4442,13 +7674,75 @@ export class MockServer {
       this.publish({ type: 'queue.position', data: { chatId, messageId: assistant.id, turnId: assistant.turnId, position, epoch: this.epoch, revision: ++this.queueRevision } })
     }
     else if (p === '/__test/confidential') this.allConfidential = body.all === true
+    // a chat made and last used at another time (`at`, an ISO instant), for the history's date groups
+    // a chat.updated of a chat as it is, without Chat.forkParents (an older server's event, QA 11-27): the list keeps
+    // the parents it knows (lib/forkTree.ts withForkParents). `title`: a rename in it.
+    else if (p === '/__test/chat-updated-bare') {
+      const chat = this.chats.find((x) => x.id === String(body.chatId))
+      if (!chat) return Response.json({ ok: false }, { status: 404 })
+      if (typeof body.title === 'string') chat.title = body.title
+      const { forkParents: _p, ...bare } = chat
+      const owner = this.chatOwners.get(chat.id)
+      this.sharedSend((uid) => (!owner || uid === owner ? { type: 'chat.updated', data: { chatId: chat.id, change: 'updated', chat: bare } } : null))
+    }
+    else if (p === '/__test/chat-viewers') {
+      this.chatWatcherIds.set(String(body.chatId), Array.isArray(body.ids) ? body.ids.map(String) : [])
+    }
+    else if (p === '/__test/chat-at') {
+      const chat = this.chats.find((x) => x.id === String(body.chatId))
+      if (!chat || typeof body.at !== 'string') return Response.json({ ok: false }, { status: 404 })
+      chat.createdAt = body.at
+      chat.updatedAt = body.at
+    }
+    else if (p === '/__test/people-say') {
+      // someone else writes to people in a chat (a second window's words without one): {chatId, as (username), content, replyTo?}
+      const chat = this.chats.find((x) => x.id === String(body.chatId))
+      const u = this.users.find((x) => x.username === String(body.as))
+      if (!chat || !u) return Response.json({ ok: false }, { status: 404 })
+      // {count}: that many at once, "<content> 1", "<content> 2", … (a long history; no events: the page reads them)
+      if (Number(body.count) > 1) {
+        for (let i = 1; i <= Number(body.count); i++) this.peopleMsgs.push({ id: uuidv7(), chatId: chat.id, authorId: u.id, content: `${String(body.content)} ${i}`, mentions: [], clientId: uuidv7(), createdAt: now(), editedAt: null })
+        return Response.json({ ok: true })
+      }
+      const pm = { id: uuidv7(), chatId: chat.id, authorId: u.id, content: String(body.content), mentions: (body.mentions ?? []) as string[], ...(body.replyTo ? { replyTo: body.replyTo as { kind: 'message' | 'people'; id: string } } : {}), clientId: uuidv7(), createdAt: now(), editedAt: null }
+      this.peopleMsgs.push(pm)
+      this.publish({ type: 'chat.people', data: { chatId: chat.id, change: 'created', message: { ...this.peopleOut(pm, '-'), canEdit: false, canDelete: false } } })
+      return Response.json({ ok: true, id: pm.id })
+    }
+    else if (p === '/__test/people-chat') {
+      const chat = this.chats.find((x) => x.id === String(body.chatId))
+      if (!chat) return Response.json({ ok: false }, { status: 404 })
+      const by = this.users.find((u) => u.username === String(body.by ?? 'olga')) ?? this.users[0]!
+      this.peopleChats.add(chat.id)
+      chat.shared = { kind: 'people', by: { id: by.id, name: by.name }, audience: Number(body.audience ?? 3), answering: null, mine: true, canDelete: true, canUpload: true }
+    }
     else if (p === '/__test/speech') {
       this.settings.speechProvider = body.provider === 'openrouter' || body.provider === 'off' ? body.provider : 'local'
       this.speechKey = body.key ? { set: true, hint: 'mock', updatedAt: now() } : { set: false, hint: null, updatedAt: null }
       this.speechChosen = body.chosen !== false
     }
     else if (p === '/__test/transcribe-chats') return Response.json(this.transcribeChats)
-    else if (p === '/__test/transcribe-progress') this.transcribeProgress = { message: String(body.message), progress: typeof body.progress === 'number' ? body.progress : null, ms: Number(body.ms ?? 3000) }
+    else if (p === '/__test/piece-languages') {
+      if (typeof body.dropHint === 'boolean') this.pieceDropHint = body.dropHint
+      return Response.json(this.pieceLanguages)
+    }
+    else if (p === '/__test/transcribe-progress') this.transcribeProgress = { message: String(body.message), progress: typeof body.progress === 'number' ? body.progress : null, ms: Number(body.ms ?? 3000), queuedMs: Number(body.queuedMs ?? 0) }
+    else if (p === '/__test/ai-version') {
+      // a stored version of a file that an AI answer saved (POST {path, by, chatId?}): `chatId` only where the server would
+      // name the chat (the viewer may open it now: server/src/chat/version-chats.ts); without it, "by AI" alone.
+      // `current: true`: the file as it is now is that AI save (its history's current entry)
+      const path = String(body.path)
+      if (body.current) {
+        this.aiCurrent.set(path, typeof body.chatId === 'string' ? body.chatId : null)
+        return Response.json({ ok: true })
+      }
+      const by = this.users.find((u) => u.id === String(body.by)) ?? this.users[0]!
+      this.versions.push({
+        id: uuidv7(), path, version: this.versions.filter((v) => v.path === path).length + 1, sha256: crypto.randomUUID().replace(/-/g, '').padEnd(64, '0'), size: 30,
+        author: { id: by.id, name: by.name }, turnId: null, kind: 'edit', conflictPath: null, createdAt: now(), savedBy: { id: by.id, name: by.name }, savedTurnId: uuidv7(),
+        ...(typeof body.chatId === 'string' ? { savedChatId: body.chatId } : {}),
+      })
+    }
     else if (p === '/__test/file') {
       // a team file for a test (POST {path, text} or {path, base64}); its folders are made too
       const path = String(body.path)
@@ -4465,6 +7759,22 @@ export class MockServer {
       this.putFile(String(body.path), 'PK generated deck')
       this.downloadOnly.add(String(body.path))
     }
+    else if (p === '/__test/artifact-doc') {
+      // an artifact made from a template, saved as a team file (POST {path, kind?, title?, versions?, thumb?: base64}):
+      // listed with its mark, its thumbnail through GET /api/files/thumb, opened by the viewer /a/<id>
+      const path = String(body.path)
+      const parts = path.split('/')
+      for (let i = 1; i < parts.length; i++) { const d = parts.slice(0, i).join('/'); if (!this.files.has(d)) this.files.set(d, { type: 'folder', mtime: now() }) }
+      const kind = (['slides', 'document', 'dashboard', 'page'] as const).find((k) => k === body.kind) ?? 'slides'
+      const title = String(body.title ?? parts[parts.length - 1]!.replace(/\.[^.]+$/, ''))
+      this.putFile(path, JSON.stringify({ format: 1, kind, title }))
+      const me = this.users.find((u) => u.username === String(body.username ?? 'olga')) ?? this.users[0]!
+      const n = Math.max(1, Number(body.versions ?? 1))
+      const versions = Array.from({ length: n }, (_, i) => ({ version: i + 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: kind === 'page' ? [] : [title, '이번 주 요약', '다음 주 계획'].map((x, k) => mockSlidePage(title, x, k)), ...(kind === 'page' ? { free: { type: 'react' as const, source: MOCK_FREE_PAGE, language: null } } : {}) }))
+      const id = uuidv7().replace(/-/g, '').slice(0, 22)
+      this.artifactDocs.push({ id, chatId: '', userId: me.id, title, path, createdAt: now(), versions, kind, ...(typeof body.thumb === 'string' ? { thumb: new Uint8Array(Buffer.from(body.thumb, 'base64')) } : {}) })
+      return Response.json({ id })
+    }
     else if (p === '/__test/artifact') this.nextArtifact = { type: (['html', 'svg', 'react', 'mermaid'] as const).find((t) => t === body.type) ?? 'html', content: String(body.content) }
     else if (p === '/__test/skills') {
       // skill files: [{path, name, description}] (a name header each), e.g. skills/weekly.md or users/bob/skills/x.md
@@ -4473,22 +7783,114 @@ export class MockServer {
         this.putFile(f.path, `---\nname: ${f.name}\ndescription: ${f.description ?? ''}\n${f.title ? `metadata:\n  title: ${f.title}\n` : ''}---\n${f.name} steps\n`)
       }
     }
+    // a guest in a place (a room of POST /__test/rooms, or a project by id or name; `also`: their other place): signs in as `${id}` / `${id} password 1`
+    else if (p === '/__test/host-sign-in') {
+      this.hostSignIn = body.on !== false
+      return Response.json({ ok: true })
+    }
+    else if (p === '/__test/guest') {
+      const id = String(body.id ?? 'gina')
+      const pl = body.place as { kind: 'room' | 'project'; id?: string; name?: string }
+      const placeId = pl.kind === 'project' ? (this.projects.find((x) => x.id === pl.id || x.name === pl.name) ?? fail('validation', 400, 'no such project')).id : String(pl.id)
+      const u = this.addUser({ id, username: id, name: String(body.name ?? 'Gina'), role: 'guest', groupIds: [], localeChoice: (body.locale as Locale | undefined) ?? null }, `${id} password 1`)
+      this.makeGuest(u, { kind: pl.kind, id: placeId }, (body.ai as GuestAiChoice | undefined) ?? { mode: 'none' }, String(body.invitedBy ?? 'olga'))
+      // a removed guest (status disabled) and why they are not in their place; a Team AI whose account was deleted
+      if (body.status === 'disabled') u.status = 'disabled'
+      const g = this.guests.get(u.id)!
+      if (body.out === 'left' || body.out === 'trashed' || body.out === 'gone') g.out = body.out
+      if (body.teamAiGone === true) g.teamAiGone = true
+      // Team AI's use this month (tokens) and whether the limit is used up
+      if (typeof body.usedTokens === 'number') g.usedTokens = body.usedTokens
+      if (body.aiUsedUp === true) g.aiUsedUp = true
+      // left their place on their own (User.guest.leftThemselves: Admin says "Left", not "Removed")
+      if (body.leftThemselves === true) g.leftThemselves = true
+      // `also`: a place of the other kind besides (a guest in one group chat and one project)
+      const also = body.also as { kind: 'room' | 'project'; id?: string; name?: string } | undefined
+      if (also) {
+        const alsoId = also.kind === 'project' ? (this.projects.find((x) => x.id === also.id || x.name === also.name) ?? fail('validation', 400, 'no such project')).id : String(also.id)
+        g.also = { kind: also.kind, id: alsoId }
+        this.putGuestIn(u, g.also)
+      }
+      return Response.json({ id: u.id })
+    }
+    // the team's tokens per answer the invite's "about N answers" uses ({tokens, from: 'team' | 'default'})
+    else if (p === '/__test/answer-tokens') {
+      this.answerTokens = { tokens: Number(body.tokens), from: body.from === 'team' ? 'team' : 'default' }
+      return Response.json({ ok: true })
+    }
+    // a team AI account (an API key, checked), for the guest invite's Team AI choice
+    else if (p === '/__test/team-credential') {
+      const id = uuidv7()
+      this.credentials.push({ id, kind: 'anthropic-api-key', label: String(body.label ?? 'Team Claude'), scope: 'team', owner: null, assignments: [], priority: this.credentials.length, disabled: false, state: 'ok', detail: null, hint: 'abcd', planType: null, expiresAt: null, limitedUntil: null, checkedAt: now(), lastUsedAt: null, spendLimit: { usd: null, tokens: null, action: 'warn' }, month: { usd: 0, tokens: 0, requests: 0 }, createdAt: now() })
+      return Response.json({ id })
+    }
+    // POST /__test/invite-reason {token, reason, late?}: why an invite link does not work (InviteInfo.reason); late: only
+    // once it is accepted (its maker lost access while the form was filled in: the accept is 410 with the reason)
+    else if (p === '/__test/invite-reason') {
+      const i = this.invites.find((x) => x.token === body.token) ?? fail('not_found', 404)
+      if (body.late) (i as { lateReason?: string }).lateReason = String(body.reason)
+      else (i as { deadReason?: string }).deadReason = String(body.reason)
+    }
+    else if (p === '/__test/guest-limit') {
+      if ('guests' in body) this.guestCap = typeof body.guests === 'number' ? body.guests : null
+      if ('seatsFull' in body) this.seatsFull = body.seatsFull === true
+    }
     else if (p === '/__test/rooms') {
       // session markers (docs/DECISIONS.md): rooms as GET /api/rooms lists them (unread counts, "@", the AI waiting on
       // me); each one is sent like the server's room.updated
       this.rooms = (body.rooms as unknown[]).map((r) => Room.parse(r))
       for (const r of this.rooms) this.publish({ type: 'room.updated', data: { roomId: r.id, change: 'updated', room: r } })
     }
+    else if (p === '/__test/make-project') {
+      if (Array.isArray(body.stay)) this.makeProjectStay = new Set(body.stay as string[])
+      if (Array.isArray(body.blocked)) this.makeProjectBlocked = new Set(body.blocked as string[])
+      if (typeof body.hold === 'boolean') this.makeProjectHold = body.hold
+      if (body.release === true) { const run = this.makeProjectHeld; this.makeProjectHeld = null; run?.() }
+    }
+    else if (p === '/__test/widening') this.widening = (body.items as unknown[]).map((x) => WideningAnswer.parse(x))
     else if (p === '/__test/share-changed') {
       // something changed since the last "confirm" (someone joined, lost access): its key is stale
       this.shareEpoch++
     }
     else if (p === '/__test/restrict') this.restricted.set(String(body.path), (body.users as string[]) ?? [])
+    // a team project as another person made it (members only: the owner and admins are not in it unless chosen)
+    else if (p === '/__test/project') {
+      const by = this.users.find((u) => u.id === String(body.by ?? 'bob')) ?? fail('validation', 400, 'no such person')
+      // `personal`: one of `by`'s personal projects (users/<by>/projects/<name>, no members)
+      const personal = body.personal === true
+      const parent = personal ? `users/${by.id}/projects` : 'projects'
+      const folderPath = `${parent}/${String(body.name)}`
+      for (const d of [...(personal ? [`users/${by.id}`] : []), parent, folderPath]) if (!this.files.has(d)) this.files.set(d, { type: 'folder', mtime: now() })
+      if (!personal) this.projectMembers.set(folderPath, { creator: by.id, participants: (body.participants as { subjectType: 'group' | 'user'; subjectId: string }[] | undefined) ?? [], version: 1 })
+      const pr: Project = { id: uuidv7(), name: String(body.name), folderPath, instructions: String(body.instructions ?? ''), createdBy: { id: by.id, name: by.name }, createdAt: now(), canEdit: true }
+      this.projects.push(pr)
+      // made before the update to members-only projects (the card on Admin › Home, GET /api/projects/update-notice)
+      if (body.beforeUpdate === true) this.beforeUpdate.add(pr.id)
+      for (const [name, text] of Object.entries((body.files as Record<string, string> | undefined) ?? {})) this.putFile(`${folderPath}/${name}`, text)
+      // a chat of the caller there (`chatsOf`: whose, by id; their own chats stay theirs, also after they lose it)
+      for (const [uid, title] of (body.chats as [string, string][] | undefined) ?? []) {
+        const chat: Chat = { id: uuidv7(), projectId: pr.id, title, engine: 'claude-code', model: null, createdAt: now(), updatedAt: now(), deletedAt: null, runState: 'idle' }
+        this.chats.push(chat)
+        this.chatOwners.set(chat.id, uid)
+      }
+      return Response.json({ id: pr.id })
+    }
+    // a team project folder's other settings (ProjectAccess.otherRules) and how many inside a non-member may not read
+    else if (p === '/__test/project-rules') {
+      const pm = this.projectMembers.get(String(body.folder)) ?? fail('not_found', 404)
+      pm.others = (body.others as NonNullable<typeof pm.others> | undefined) ?? []
+      if (typeof body.hidden === 'number') pm.hidden = body.hidden
+      pm.version++
+    }
+    // a trashed project's folder purged from the trash: restoring it is refused (409 project_folder_purged)
+    else if (p === '/__test/project-purge') this.trashedProjects.set(String(body.id), null)
+    // a stored notice that someone joined a project (inbox), for `to`
+    else if (p === '/__test/project-joined') this.note(String(body.to), { kind: 'project_joined', joinerId: String(body.joiner), projectId: String(body.projectId) })
     else if (p === '/__test/managed') this.pluginManaged.add(String(body.path))
     else if (p === '/__test/revoke') {
       // like the server after a folder-rule change: the folder is gone for everyone, who get an access_changed notice
       this.revoked.add(String(body.path))
-      this.publish({ type: 'notice', data: { level: 'info', code: 'access_changed', message: String(body.path) } })
+      this.publish({ type: 'notice', data: { level: 'info', code: 'access_changed', message: String(body.path), access: { places: [{ name: String(body.path).slice(String(body.path).lastIndexOf('/') + 1), change: 'lost' }] } } })
     }
     return Response.json({ ok: true })
   }
@@ -4511,36 +7913,2272 @@ export class MockServer {
   // while they may restore it; deleting the project moves its shared chats to their creators' trash as chats of theirs
   // (unshared, without project; one whose creator cannot see the project goes for good), and the others hear they are
   // gone. POST /__test/revoke tells whoever stops seeing a shared chat (chat.updated 'deleted' with no chat).
-  sharedProjects = new Set<string>()
   sharedChats = new Map<string, { by: { id: string; name: string }; projectId: string; runner: string | null; waiting: boolean }>()
   /** who made each chat made here: a chat of one person is theirs alone, like chatFor (the handlers above have no owners) */
   chatOwners = new Map<string, string>()
   /** who put each shared chat in the trash (chats.deleted_by) */
   sharedDeletedBy = new Map<string, string>()
   sharedHolds = new Map<string, () => void>()
+  /** who has messages waiting in each shared chat and since when (server/src/chat/shared-waiting.ts; PUT
+   * /api/chats/:id/waiting): a send while someone else waited longer is refused (409 shared_chat_next) */
+  sharedWaitingPlaces = new Map<string, Map<string, { since: number; seen: number; count: number }>>()
+  /** the waiting places of a chat still refreshed within 45 s */
+  freshWaiting(chatId: string): Map<string, { since: number; seen: number; count: number }> {
+    const places = this.sharedWaitingPlaces.get(chatId) ?? new Map()
+    for (const [id, p] of places) if (Date.now() - p.seen > 45_000) places.delete(id)
+    return places
+  }
+  /** Chat.shared.waiting for `viewer`: how many other people have messages waiting */
+  othersWaiting(chatId: string, viewer: string): { waiting?: number } {
+    const n = [...this.freshWaiting(chatId).keys()].filter((id) => id !== viewer).length
+    return n ? { waiting: n } : {}
+  }
   /** (the layer is in place; set while the mock is made, after the handlers above) */
   readonly sharedInstalled = this.installSharedChats()
 
-  /** a project the caller may change (its creator or an admin), like routes/chats.ts mayEdit */
+  // ---------------- messages waiting for the running answer (docs/decisions/20261207-server-send-queue.md) ----------------
+  /** each person's waiting messages per chat (key `<chatId>:<userId>`), like server/src/chat/send-queue.ts: sent by the
+   * mock as ONE message through its own sendMessage when the chat's answer ends */
+  sendQueues = new Map<string, MockQueue>()
+  /** the mock's own send of waiting messages is on its way (not refused for waiting behind itself) */
+  queueSending = false
+  readonly sendQueueInstalled = this.installSendQueue()
+
+  /** my queue in a chat as the contract says it (only ever to me) */
+  queueView(chatId: string, userId: string): ChatQueue {
+    const q = this.sendQueues.get(`${chatId}:${userId}`)
+    return { chatId, items: (q?.items ?? []).map(({ attachmentIds: _a, after: _f, ...it }) => it), paused: q?.items.length ? q.paused : null, error: q?.items.length ? q.error : null }
+  }
+  /** chat.queue to the author's own windows only (never anyone else's) */
+  queueChanged(chatId: string, userId: string) {
+    const queue = this.queueView(chatId, userId)
+    this.sharedSend((uid) => (uid === userId ? { type: 'chat.queue', data: { chatId, queue } } : null))
+    // a shared chat: the others' count of people waiting (Chat.shared.waiting) may have changed; never what or whose
+    const chat = this.sharedChats.has(chatId) ? this.chats.find((c) => c.id === chatId && !c.deletedAt) : undefined
+    if (chat) this.publish({ type: 'chat.updated', data: { chatId, change: 'updated', chat } })
+  }
+  /** nothing runs in the chat (no answer streaming, nobody's turn in a shared chat) */
+  queueChatFree(chatId: string) {
+    return !this.messages.some((m) => m.chatId === chatId && m.status === 'streaming') && !this.sharedChats.get(chatId)?.runner
+  }
+  /** The chat is free: the first in line whose messages may go sends them (one editing holds only their own). */
+  queuePump(chatId: string) {
+    if (!this.queueChatFree(chatId)) return
+    const now = Date.now()
+    const next = [...this.sendQueues.values()].filter((q) => q.chatId === chatId && q.items.length && !q.paused && !(q.editingUntil && q.editingUntil > now)).sort((a, b) => a.since - b.since)[0]
+    if (next) this.queueSend(next)
+  }
+  /** The waiting messages under one lead go as one message (texts joined by a blank line, attachments together), with
+   * the clientMessageId `<first id>.<count>`, through the mock's normal send as the person. */
+  queueSend(q: MockQueue) {
+    const user = this.users.find((u) => u.id === q.userId)
+    if (!user) return
+    const lead = q.items[0]!.lead
+    const take: MockQueued[] = []
+    for (const it of q.items) { if (it.lead !== lead) break; take.push(it) }
+    const text = take.map((i) => i.content).filter((c) => c.trim()).join('\n\n')
+    const content = lead ? `${lead}\n\n${text}` : text
+    const attachmentIds = [...new Set(take.flatMap((i) => i.attachmentIds))]
+    q.items = q.items.slice(take.length)
+    // a send moves the sender to the back of the line while more of theirs wait
+    q.since = Date.now()
+    this.queueSending = true
+    try {
+      const out = this.handlers.sendMessage!({ user, params: { id: q.chatId }, query: {}, req: new Request('http://mock.local/'), body: { content, attachmentIds, clientMessageId: `${take[0]!.id}.${take.length}`, ...(take[0]!.after ? { after: take[0]!.after } : {}), ...(take.find((i) => i.replyTo)?.replyTo ? { replyTo: take.find((i) => i.replyTo)!.replyTo } : {}), ...(take.some((i) => i.mentions?.length) ? { mentions: [...new Set(take.flatMap((i) => i.mentions ?? []))] } : {}) } }) as { body: { userMessage: Message | null; assistantMessage: Message } }
+      // like the server (runtime.ts): the question and its answer to my windows, which did not send it themselves
+      if (out.body.userMessage) this.publish({ type: 'message.created', data: { chatId: q.chatId, message: out.body.userMessage } })
+      this.publish({ type: 'message.created', data: { chatId: q.chatId, message: out.body.assistantMessage } })
+    } catch (e) {
+      // someone else's turn began a moment ago (409): they wait for its end again; any other refusal pauses them with why
+      if (e instanceof Fail && e.status === 409) q.items = [...take, ...q.items]
+      else {
+        q.items = [...take, ...q.items]
+        q.paused = 'error'
+        q.error = e instanceof Error ? e.message : 'not sent'
+      }
+    } finally {
+      this.queueSending = false
+    }
+    this.queueChanged(q.chatId, q.userId)
+  }
+  /** An answer ended: the asker's own stopped or failed answer pauses their messages, unless they called stop-sends for
+   * it; then whoever is next goes when the chat is free. */
+  queueAnswerEnded(chatId: string, answer: Message) {
+    const asker = this.messages.find((m) => m.id === answer.parentId)?.author?.id
+    for (const q of this.sendQueues.values()) {
+      if (q.chatId !== chatId) continue
+      const anyway = q.stopAnswer === answer.id
+      if (q.stopAnswer === answer.id) q.stopAnswer = null
+      if (q.userId !== asker || !q.items.length || q.paused || anyway) continue
+      // their own next answer already runs (an Edit, a Regenerate): the messages wait for that one instead
+      if (!this.queueChatFree(chatId)) continue
+      if (answer.status === 'stopped' || answer.status === 'error') {
+        q.paused = answer.status
+        q.error = null
+        this.queueChanged(chatId, q.userId)
+      }
+    }
+    this.queuePump(chatId)
+  }
+
+  private installSendQueue() {
+    const h = this.handlers
+    const chatOf = (id: string) => { const c = this.chats.find((x) => x.id === id && !x.deletedAt); if (!c) fail('not_found', 404); return c! }
+    const mine = (chatId: string, userId: string): MockQueue => {
+      const key = `${chatId}:${userId}`
+      let q = this.sendQueues.get(key)
+      if (!q) this.sendQueues.set(key, (q = { chatId, userId, items: [], paused: null, error: null, since: Date.now(), editingUntil: null, stopAnswer: null }))
+      return q
+    }
+    const add = (q: MockQueue, b: AddQueuedBodyT, at = now()) => {
+      if (q.items.some((i) => i.id === b.id)) return
+      if (q.items.length >= (b.upload ? 50 : 10)) fail('conflict', 409, 'too many waiting', undefined, { reason: 'queue_full' })
+      const attachments = (b.attachmentIds ?? []).map((id) => this.attachments.get(id)).filter(Boolean).map((a) => { const { data: _d, ...rest } = a!; return rest })
+      if (!q.items.length) q.since = Date.now()
+      q.items.push({ id: b.id, content: b.content, attachments, attachmentIds: attachments.map((a) => a.id), createdAt: b.createdAt ?? at, ...(b.lead ? { lead: b.lead } : {}), ...(b.provenance ? { provenance: b.provenance } : {}), ...(b.after ? { after: b.after } : {}), ...(b.replyTo ? { replyTo: b.replyTo } : {}), ...(b.mentions?.length ? { mentions: b.mentions } : {}) })
+    }
+    h.listQueued = (c) => { chatOf(c.params.id!); return this.queueView(c.params.id!, c.user.id) }
+    h.addQueued = (c) => {
+      const chatId = c.params.id!
+      chatOf(chatId)
+      const q = mine(chatId, c.user.id)
+      const b = c.body as AddQueuedBodyT
+      const again = q.items.some((i) => i.id === b.id)
+      add(q, b)
+      // an upload of a browser's old stored queue never sends by itself; a message typed now means "send when done"
+      if (!again) {
+        if (b.upload) { if (!q.paused) q.paused = 'away' }
+        else { q.paused = null; q.error = null }
+      }
+      this.queueChanged(chatId, c.user.id)
+      this.queuePump(chatId)
+      return { status: 201, body: this.queueView(chatId, c.user.id) }
+    }
+    h.editQueued = (c) => {
+      const q = mine(c.params.id!, c.user.id)
+      const it = q.items.find((i) => i.id === c.params.itemId) ?? fail('not_found', 404)
+      it.content = (c.body as { content: string }).content
+      this.queueChanged(c.params.id!, c.user.id)
+      return this.queueView(c.params.id!, c.user.id)
+    }
+    h.removeQueued = (c) => {
+      const q = mine(c.params.id!, c.user.id)
+      q.items = q.items.filter((i) => i.id !== c.params.itemId)
+      this.queueChanged(c.params.id!, c.user.id)
+      return this.queueView(c.params.id!, c.user.id)
+    }
+    h.sendQueuedNow = (c) => {
+      const chatId = c.params.id!
+      chatOf(chatId)
+      const q = mine(chatId, c.user.id)
+      const extra = (c.body as { extra?: AddQueuedBodyT }).extra
+      if (extra) add(q, extra)
+      q.paused = null
+      q.error = null
+      this.queueChanged(chatId, c.user.id)
+      this.queuePump(chatId)
+      return this.queueView(chatId, c.user.id)
+    }
+    h.queueEditing = (c) => {
+      const q = mine(c.params.id!, c.user.id)
+      const itemId = (c.body as { itemId: string | null }).itemId
+      q.editingUntil = itemId ? Date.now() + 90_000 : null
+      // the edit ended: what it held may go now
+      if (!itemId) this.queuePump(c.params.id!)
+      return { status: 204, body: null }
+    }
+    h.queueStopSends = (c) => {
+      const running = this.messages.find((m) => m.chatId === c.params.id && m.status === 'streaming')
+      if (running) mine(c.params.id!, c.user.id).stopAnswer = running.id
+      return { status: 204, body: null }
+    }
+    // an answer's end, however it ended (each path publishes message.done): looked at once the turn's own clean-up ran
+    // a shared chat, first queued first sent: a send of mine while someone else's messages wait unpaused is refused
+    // (409 shared_chat_next, naming nobody; the page then queues it), and the others count them in Chat.shared.waiting
+    const others = (chatId: string, me: string) => [...this.sendQueues.values()].filter((q) => q.chatId === chatId && q.userId !== me && q.items.length && !q.paused)
+    const baseSend = h.sendMessage!
+    h.sendMessage = (c) => {
+      if (!this.queueSending && this.sharedChats.has(c.params.id!) && others(c.params.id!, c.user.id).length) fail('conflict', 409, '다른 사람의 메시지가 먼저 기다리고 있어요. 그다음에 보낼게요.', undefined, { reason: 'shared_chat_next' })
+      return baseSend(c)
+    }
+    const baseWaiting = this.othersWaiting.bind(this)
+    this.othersWaiting = (chatId, viewer) => {
+      const n = (baseWaiting(chatId, viewer).waiting ?? 0) + others(chatId, viewer).length
+      return n ? { waiting: n } : {}
+    }
+    const basePublish = this.publish.bind(this)
+    this.publish = (ev) => {
+      basePublish(ev)
+      if (ev.type !== 'message.done' || ev.data.message.role !== 'assistant') return
+      const gen = this.generation
+      const { chatId, message } = ev.data
+      setTimeout(() => { if (gen === this.generation) this.queueAnswerEnded(chatId, message) }, 0)
+    }
+    // the person's own new turn (an Edit, a Regenerate after a Stop) goes first, and what waits then waits for its answer
+    // (docs/decisions/20261129-cancel-sends-queued.md "Unchanged"), not for "Send now"
+    const ownTurn = (chatId: string, userId: string) => {
+      const q = this.sendQueues.get(`${chatId}:${userId}`)
+      if (!q?.items.length || (q.paused !== 'stopped' && q.paused !== 'error')) return
+      q.paused = null
+      q.error = null
+      this.queueChanged(chatId, userId)
+    }
+    const baseStart = this.startTurn.bind(this)
+    this.startTurn = (chatId, user, prompt, parentId) => { const a = baseStart(chatId, user, prompt, parentId); ownTurn(chatId, user.id); return a }
+    const baseShared = this.sharedTurn.bind(this)
+    this.sharedTurn = (chat, user, prompt, parentId) => { const a = baseShared(chat, user, prompt, parentId); ownTurn(chat.id, user.id); return a }
+    const baseReset = this.reset.bind(this)
+    this.reset = (o) => {
+      baseReset(o)
+      this.sendQueues.clear()
+    }
+    return true
+  }
+
+  // ---------------- list folders (server/src/chat/nav-folders.ts) ----------------
+  /** my list folders (each person's own; nobody else's is ever listed, counted or changed: 404) */
+  navFolders: { id: string; userId: string; kind: 'chats' | 'rooms'; name: string; position: number }[] = []
+  /** `${userId}:${chat or room id}` → the folder it is in, for that person */
+  navItems = new Map<string, string>()
+  readonly navFoldersInstalled = this.installNavFolders()
+
+  // ---------------- a team project's own chat room (server/src/rooms/project-room.ts, short) ----------------
+  // POST /api/projects/:id/room makes it the first time (named after the project); its members are the project's readers
+  // (sharedAudience), worked out on every read, so adding or removing someone on the project changes the room; each
+  // viewer's Room.project (canSave: write on the folder, not a guest) and Project.room. A file sent there lands in the
+  // project's Chat attachments folder (the uploads below, PR 2's rule: server/src/uploads/shared-chat.ts); deleting its
+  // message leaves the file there. Inside it Add people / Remove / Rename / Leave answer 403 project_room.
+  /** project id → its room's id */
+  projectRooms = new Map<string, string>()
+  /** a room file's team path in a project room (room file id → path) */
+  projectRoomFiles = new Map<string, string>()
+  /** files kept in a converted room's storage ("Only in this conversation") */
+  roomOnlyFiles = new Set<string>()
+  /** POST /__test/make-project: file names that stay, guests who block, and a held move */
+  makeProjectStay = new Set<string>()
+  makeProjectBlocked = new Set<string>()
+  makeProjectHold = false
+  makeProjectHeld: (() => void) | null = null
+  readonly projectRoomsInstalled = this.installProjectRooms()
+  /** the project of a project room */
+  projectOfRoom(roomId: string): Project | null {
+    for (const [pid, rid] of this.projectRooms) if (rid === roomId) return this.projects.find((p) => p.id === pid) ?? null
+    return null
+  }
+  /** a project room as `u` sees it, or null when they are not one of its people (or its project is in the trash) */
+  projectRoomFor(base: Room, u: User): Room | null {
+    const p = this.projectOfRoom(base.id)
+    if (!p) return base
+    const people = this.sharedAudience(p)
+    if (!people.some((x) => x.id === u.id)) return null
+    return Room.parse({ ...base, name: p.name, canRename: false, managerId: null, memberCount: people.length, peers: people.filter((x) => x.id !== u.id).slice(0, 4).map((x) => ({ id: x.id, name: x.name })),
+      projectRoom: true,
+      project: { id: p.id, name: p.name, folderPath: p.folderPath, canSave: u.role !== 'guest' && this.access(p.folderPath, u) === 'write', room: true,
+        attach: this.access(p.folderPath, u) !== 'write' ? 'read_only' : this.access(`${p.folderPath}/${CHAT_FILES_FOLDER[this.settings.defaultLocale as Locale] ?? CHAT_FILES_FOLDER.en}`, u) === 'write' ? 'ok' : 'folder',
+        leave: people.length > 1 ? 'yes' : 'last' } })
+  }
+  private installProjectRooms() {
+    const h = this.handlers
+    const over = (name: ApiName, fn: (c: Ctx, base: Handler) => unknown) => {
+      const base = h[name]!
+      h[name] = (c) => fn(c, base)
+    }
+    const baseReset = this.reset.bind(this)
+    this.reset = (o) => {
+      this.projectRooms = new Map()
+      this.projectRoomFiles = new Map()
+      this.roomOnlyFiles = new Set()
+      this.makeProjectStay = new Set()
+      this.makeProjectBlocked = new Set()
+      this.makeProjectHold = false
+      this.makeProjectHeld = null
+      return baseReset(o)
+    }
+    const roomOf = (c: Ctx) => {
+      const r = this.rooms.find((x) => x.id === c.params.id)
+      const mine = r && this.projectRoomFor(r, c.user)
+      return mine ?? fail('not_found', 404)
+    }
+    // what these four were before this layer
+    const previous = { uploadRoomFile: h.uploadRoomFile, sendRoomMessage: h.sendRoomMessage, deleteRoomMessage: h.deleteRoomMessage, roomFile: h.roomFile }
+    const inProjectRoom = (c: Ctx) => { if (this.projectOfRoom(c.params.id)) fail('forbidden', 403, undefined, undefined, { reason: 'project_room' }) }
+    h.openProjectRoom = (c) => {
+      const p = this.projects.find((x) => x.id === c.params.id && !x.inTrash)
+      if (!p || !this.projectSees(p, c.user)) fail('not_found', 404)
+      const segs = p!.folderPath.split('/')
+      if (segs.length !== 2 || segs[0] !== 'projects') fail('conflict', 409, undefined, undefined, { reason: 'project_not_linkable' })
+      let id = this.projectRooms.get(p!.id)
+      if (!id) {
+        id = uuidv7()
+        this.projectRooms.set(p!.id, id)
+        this.rooms.push(Room.parse({ id, kind: 'group', name: p!.name, canRename: false, managerId: null, groupId: null, memberCount: 0, peers: [], lastSeq: 0, unreadCount: 0, threadsUnread: 0, nextThreadId: null, mentioned: false, lastReadSeq: 0, lastMessage: null, muted: false, notify: { own: null, byDefault: 'mentions', level: 'mentions' }, createdAt: now(), activityAt: now() }))
+      }
+      // ?listed=1 (opened on purpose: "New project with", Create a channel's Make it a project): listed from the start
+      if (c.query.listed === '1') this.rooms = this.rooms.map((r) => (r.id === id ? { ...r, listed: true } : r))
+      return this.projectRoomFor(this.rooms.find((r) => r.id === id)!, c.user)
+    }
+    over('listRooms', (c, base) => {
+      const r = base(c) as { items: Room[] }
+      return { ...r, items: r.items.flatMap((x) => this.projectRoomFor(x, c.user) ?? []) }
+    })
+    over('getRoom', (c, base) => this.projectRoomFor(base(c) as Room, c.user) ?? fail('not_found', 404))
+    over('listRoomMembers', (c, base) => {
+      const p = this.projectOfRoom(c.params.id)
+      if (!p) return base(c)
+      const r = roomOf(c)
+      return { items: this.sharedAudience(p).map((u) => ({ user: { id: u.id, name: u.name }, joinedAt: r.createdAt })) }
+    })
+    // a project room's files as the server shows them now (rooms/file-refs.ts): in the team folder where they are, or
+    // "deleted" while not there (in the trash; a restore brings them back)
+    const fileNow = (f: RoomFile, u: User): RoomFile => {
+      const path = this.projectRoomFiles.get(f.id)
+      if (!path) return this.roomOnlyFiles.has(f.id) ? { ...f, roomOnly: true } : f
+      if (!this.files.has(path)) return { ...f, name: '', size: 0, teamFile: true, state: 'deleted' }
+      return this.access(path, u) === 'none' ? { ...f, name: '', size: 0, teamFile: true, state: 'unavailable' } : { ...f, teamFile: true, teamPath: path }
+    }
+    // a department's team room with a folder (docs/decisions/20261121-department-room-files.md): its uploads go to the
+    // group folder's Chat attachments, as a project room's go to the project's (server/src/rooms/files.ts teamPlaceFor)
+    const groupFolderOf = (roomId: string) => { const r = this.rooms.find((x) => x.id === roomId); return r?.kind === 'team' && r.groupFolder ? r.groupFolder : null }
+    over('listRoomMessages', (c, base) => {
+      if (!this.projectOfRoom(c.params.id) && !groupFolderOf(c.params.id)) return base(c)
+      roomOf(c)
+      const r = base(c) as { items: RoomMessage[] }
+      return { ...r, items: r.items.map((m) => ({ ...m, files: m.files.map((f) => fileNow(f, c.user)) })) }
+    })
+    over('getProject', (c, base) => {
+      const p = base(c) as Project
+      const id = this.projectRooms.get(p.id)
+      const r = id ? this.rooms.find((x) => x.id === id) : null
+      return r && p.member !== false && !p.inTrash ? { ...p, room: { id: r.id, unread: 0 } } : p
+    })
+    over('listProjects', (c, base) => {
+      const out = base(c) as { items: Project[] }
+      return { ...out, items: out.items.map((p) => { const id = this.projectRooms.get(p.id); return id && p.member !== false && !p.inTrash ? { ...p, room: { id, unread: 0 } } : p }) }
+    })
+    const sentFiles = new Map<string, RoomFile>()
+    // a plain room's file's bytes (kept with the room: GET /api/rooms/:id/files/:fileId reads them)
+    const sentBytes = new Map<string, { data: Uint8Array; mime: string }>()
+    // a file sent in a project room: into the project's Chat attachments folder (a read-only person: 403)
+    h.uploadRoomFile = async (c) => {
+      const r = roomOf(c)
+      const p = this.projectOfRoom(r.id)
+      const data = new Uint8Array(await c.file!.arrayBuffer())
+      const name = c.body.name ?? c.file!.name
+      const id = uuidv7()
+      const group = p ? null : groupFolderOf(r.id)
+      // a department's room: into the group folder's Chat attachments, unless the file is one a test keeps in the room
+      // (POST /__test/make-project {stay}: a wider folder rule, a narrowed Chat attachments, a read-only uploader), which
+      // stays in room storage, "Only in this conversation"
+      if (group) {
+        if (this.makeProjectStay.has(name)) {
+          this.roomOnlyFiles.add(id)
+          r.roomFiles = true
+          const base = this.rooms.find((x) => x.id === r.id)
+          if (base) base.roomFiles = true
+        } else {
+          const folder = `${group}/${CHAT_FILES_FOLDER[this.settings.defaultLocale as Locale] ?? CHAT_FILES_FOLDER.en}`
+          if (!this.files.has(folder)) this.files.set(folder, { type: 'folder', mtime: now() })
+          const dot = name.lastIndexOf('.')
+          let path = `${folder}/${name}`
+          for (let n = 2; this.files.has(path); n++) path = `${folder}/${dot > 0 ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : `${name} (${n})`}`
+          this.putFile(path, data)
+          this.projectRoomFiles.set(id, path)
+        }
+      }
+      if (p) {
+        const folder = `${p.folderPath}/${CHAT_FILES_FOLDER[this.settings.defaultLocale as Locale] ?? CHAT_FILES_FOLDER.en}`
+        if (this.access(folder, c.user) !== 'write') fail('forbidden', 403, undefined, undefined, { reason: 'shared_upload_read_only' })
+        if (!this.files.has(folder)) this.files.set(folder, { type: 'folder', mtime: now() })
+        const dot = name.lastIndexOf('.')
+        let path = `${folder}/${name}`
+        for (let n = 2; this.files.has(path); n++) path = `${folder}/${dot > 0 ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : `${name} (${n})`}`
+        this.putFile(path, data)
+        this.projectRoomFiles.set(id, path)
+      }
+      const mime = c.file!.type || mimeOf(name) || 'application/octet-stream'
+      const file: RoomFile = { id, name, size: data.byteLength, mime, kind: mime.startsWith('image/') ? 'image' : 'document', thumb: false }
+      sentFiles.set(id, file)
+      if (!p && !this.projectRoomFiles.has(id)) sentBytes.set(id, { data, mime })
+      return { status: 201, body: file }
+    }
+    h.sendRoomMessage = (c) => {
+      const room = this.rooms.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      if (!this.projectRoomFor(room, c.user)) fail('not_found', 404)
+      const list = this.roomMessages.get(room.id) ?? []
+      const seq = Math.max(room.lastSeq, 0, ...list.map((x) => x.seq)) + 1
+      const files = (c.body.fileIds as string[]).map((id) => sentFiles.get(id) ?? fail('validation', 400))
+      const message = RoomMessage.parse({ id: uuidv7(), roomId: room.id, seq, authorKind: 'user', author: { id: c.user.id, name: c.user.name }, askedBy: null, visibility: 'room', body: c.body.body, replyTo: null, mentions: c.body.mentions ?? [], files, createdAt: now(), editedAt: null, deletedAt: null })
+      list.push(message)
+      this.roomMessages.set(room.id, list)
+      Object.assign(room, { lastSeq: seq, lastReadSeq: seq, activityAt: message.createdAt, lastMessage: { id: message.id, seq, author: message.author, excerpt: message.body.slice(0, 120), fileCount: files.length, deleted: false, createdAt: message.createdAt } })
+      this.publish({ type: 'room.message', data: { roomId: room.id, message: { ...message, files: message.files.map((f) => fileNow(f, c.user)) } } })
+      return { status: 201, body: { ...message, files: message.files.map((f) => fileNow(f, c.user)) } }
+    }
+    // the message goes for everyone; in a project room its files stay in Chat attachments (D3)
+    h.deleteRoomMessage = (c) => {
+      const room = this.rooms.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      const list = this.roomMessages.get(room.id) ?? []
+      const m = list.find((x) => x.id === c.params.messageId && x.author?.id === c.user.id) ?? fail('not_found', 404)
+      const gone = RoomMessage.parse({ ...m, body: '', files: [], deletedAt: now() })
+      this.roomMessages.set(room.id, list.map((x) => (x.id === m.id ? gone : x)))
+      this.publish({ type: 'room.message', data: { roomId: room.id, message: gone } })
+      return { status: 204, body: null }
+    }
+    h.roomFile = (c) => {
+      const kept = sentBytes.get(c.params.fileId)
+      if (kept) return new Response(kept.data as unknown as BodyInit, { headers: { 'content-type': kept.mime } })
+      const path = this.projectRoomFiles.get(c.params.fileId)
+      const n = path ? this.files.get(path) : undefined
+      if (!n || n.type !== 'file') fail('not_found', 404)
+      return new Response(n!.data! as unknown as BodyInit, { headers: { 'content-type': mimeOf(path!) ?? 'application/octet-stream' } })
+    }
+    // ---- "Make it a project" (POST /api/rooms/:id/make-project, short: server/src/rooms/make-project.ts) ----
+    // A group chat of mine (not a project's room) becomes a team project: its members are the project's people, the room
+    // is renamed and becomes the project's chat room, and its files move to the project's Chat attachments (at once, or
+    // held until POST /__test/make-project {release: true} when {hold: true} was set: Room.filesMoving meanwhile). A file
+    // whose name is in {stay: [...]} stays in the room (RoomFile.roomOnly; the room's Files list then lists it:
+    // Room.roomFiles). {blocked: [userId]}: those members are guests in another place (409 guest_one_place).
+    // The members hash is the sorted member ids: a change of the room's peers since the read answers 409 members_changed.
+    const membersOf = (r: Room, u: User) => [{ id: u.id, name: u.name }, ...r.peers]
+    const hashOf = (ids: { id: string }[]) => ids.map((x) => x.id).sort().join(',')
+    const convertible = (c: Ctx) => {
+      if (c.user.role === 'guest') fail('not_found', 404)
+      const r = this.rooms.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      if (r!.kind !== 'group' || this.projectOfRoom(r!.id)) fail('conflict', 409, undefined, undefined, { reason: 'not_convertible' })
+      return r!
+    }
+    const folderFor = (name: string) => {
+      let n = name
+      for (let i = 2; this.files.has(`projects/${n}`) || this.projects.some((x) => x.folderPath === `projects/${n}`); i++) n = `${name}-${i}`
+      return n
+    }
+    const badName = (name: string) => (!name.trim() ? 'Enter a name.' : name.length > 100 ? 'The name is too long.' : /^(claude|agents|gemini|skill)\.md$/i.test(name.trim()) ? 'A project can’t have this name.' : undefined)
+    const roomFilesOf = (roomId: string) => (this.roomMessages.get(roomId) ?? []).filter((m) => !m.deletedAt && !m.event && m.visibility === 'room').flatMap((m) => m.files)
+    const finishMove = (r: Room, p: Project, actorId: string) => {
+      const folder = `${p.folderPath}/${CHAT_FILES_FOLDER[this.settings.defaultLocale as Locale] ?? CHAT_FILES_FOLDER.en}`
+      if (!this.files.has(folder)) this.files.set(folder, { type: 'folder', mtime: now() })
+      let moved = 0, kept = 0
+      for (const f of roomFilesOf(r.id)) {
+        const bytes = sentBytes.get(f.id)
+        if (this.makeProjectStay.has(f.name) || !bytes) { kept++; this.roomOnlyFiles.add(f.id); continue }
+        const dot = f.name.lastIndexOf('.')
+        let path = `${folder}/${f.name}`
+        for (let n = 2; this.files.has(path); n++) path = `${folder}/${dot > 0 ? `${f.name.slice(0, dot)} (${n})${f.name.slice(dot)}` : `${f.name} (${n})`}`
+        this.putFile(path, bytes.data)
+        this.projectRoomFiles.set(f.id, path)
+        sentBytes.delete(f.id)
+        moved++
+      }
+      delete r.filesMoving
+      if (kept) r.roomFiles = true
+      else delete r.roomFiles
+      const list = this.roomMessages.get(r.id) ?? []
+      const seq = Math.max(r.lastSeq, 0, ...list.map((x) => x.seq)) + 1
+      const line = RoomMessage.parse({ id: uuidv7(), roomId: r.id, seq, authorKind: 'user', author: null, askedBy: null, visibility: 'room', body: '', replyTo: null, mentions: [], files: [], createdAt: now(), editedAt: null, deletedAt: null, event: { type: 'project_files_moved', project: { id: p.id, name: p.name }, moved, kept } })
+      list.push(line)
+      this.roomMessages.set(r.id, list)
+      Object.assign(r, { lastSeq: seq })
+      this.publish({ type: 'room.message', data: { roomId: r.id, message: line } })
+      const actor = this.users.find((u) => u.id === actorId)
+      if (actor) this.publish({ type: 'room.updated', data: { roomId: r.id, change: 'updated', room: this.projectRoomFor(r, actor) } })
+    }
+    h.makeProjectInfo = (c) => {
+      const r = convertible(c)
+      const members = membersOf(r, c.user)
+      const suggestedName = r.name ?? r.peers.map((x) => x.name).join(', ')
+      const name = String(c.query.name ?? suggestedName).normalize('NFC').trim()
+      const folderName = folderFor(name)
+      const files = roomFilesOf(r.id)
+      const staying = files.filter((f) => this.makeProjectStay.has(f.name) || !sentBytes.has(f.id)).length
+      const nameError = badName(name)
+      return { suggestedName, members, guestsBlocked: members.filter((m) => this.makeProjectBlocked.has(m.id)), filesMoving: files.length - staying, filesStaying: staying, membersHash: hashOf(members), folderName, nameTaken: folderName !== name, ...(nameError ? { nameError } : {}) }
+    }
+    h.makeProject = (c) => {
+      const r = convertible(c)
+      if (c.user.role === 'member' && this.settings.projectCreators === 'admins') fail('forbidden', 403, undefined, undefined, { reason: 'projects_admins_only' })
+      const members = membersOf(r, c.user)
+      if (hashOf(members) !== c.body.membersHash) fail('conflict', 409, 'The people in this conversation changed.', undefined, { reason: 'members_changed' })
+      const guest = members.find((m) => this.makeProjectBlocked.has(m.id))
+      if (guest) fail('conflict', 409, undefined, undefined, { reason: 'guest_one_place', guestId: guest.id })
+      const name = String(c.body.name).normalize('NFC').trim()
+      const bad = badName(name)
+      if (bad) fail('validation', 400, bad)
+      const folderPath = `projects/${folderFor(name)}`
+      for (const d of ['projects', folderPath]) if (!this.files.has(d)) this.files.set(d, { type: 'folder', mtime: now() })
+      this.projectMembers.set(folderPath, { creator: c.user.id, participants: r.peers.map((x) => ({ subjectType: 'user' as const, subjectId: x.id })), version: 1 })
+      const p: Project = { id: uuidv7(), name, folderPath, instructions: '', createdBy: { id: c.user.id, name: c.user.name }, createdAt: now(), canEdit: true }
+      this.projects.push(p)
+      this.projectRooms.set(p.id, r.id)
+      r.name = name
+      const list = this.roomMessages.get(r.id) ?? []
+      const seq = Math.max(r.lastSeq, 0, ...list.map((x) => x.seq)) + 1
+      const line = RoomMessage.parse({ id: uuidv7(), roomId: r.id, seq, authorKind: 'user', author: { id: c.user.id, name: c.user.name }, askedBy: null, visibility: 'room', body: '', replyTo: null, mentions: [], files: [], createdAt: now(), editedAt: null, deletedAt: null, event: { type: 'project_made', project: { id: p.id, name } } })
+      list.push(line)
+      this.roomMessages.set(r.id, list)
+      Object.assign(r, { lastSeq: seq, lastReadSeq: seq, activityAt: line.createdAt, lastMessage: { id: line.id, seq, author: line.author, excerpt: '', fileCount: 0, deleted: false, createdAt: line.createdAt } })
+      this.publish({ type: 'room.message', data: { roomId: r.id, message: line } })
+      if (this.makeProjectHold) {
+        r.filesMoving = true
+        this.makeProjectHeld = () => finishMove(r, p, c.user.id)
+      } else finishMove(r, p, c.user.id)
+      return { status: 201, body: { project: this.sharedProjectOut(p, c.user), room: this.projectRoomFor(r, c.user) } }
+    }
+    // a project room's Files list: only the files kept in the room (Room.roomFiles), each roomOnly; none: 404
+    const baseList = h.listRoomFiles!
+    h.listRoomFiles = (c) => {
+      if (!this.projectOfRoom(c.params.id) && !groupFolderOf(c.params.id)) return baseList(c)
+      const r = roomOf(c)
+      if (!r.roomFiles) fail('not_found', 404)
+      const all = (this.roomMessages.get(r.id) ?? []).filter((m) => !m.deletedAt && !m.event && m.visibility === 'room').flatMap((m) => m.files.filter((f) => this.roomOnlyFiles.has(f.id)).map((file) => ({ m, file: { ...file, roomOnly: true as const } })))
+      return { items: all.map(({ m, file }) => ({ file, messageId: m.id, roomId: m.roomId, threadRootId: m.threadRootId ?? null, author: m.author, createdAt: m.createdAt })), nextCursor: null }
+    }
+    // the four above answer project rooms; any other room falls through to what was there, and where there was nothing
+    // they answer it too (a plain room's file is kept with the room: the room Files list spec sends and opens them;
+    // most specs answer rooms through page.route, which never reaches here)
+    for (const name of ['uploadRoomFile', 'sendRoomMessage', 'deleteRoomMessage', 'roomFile'] as const) {
+      const mine = h[name]!
+      const before = previous[name]
+      h[name] = (c) => (this.projectOfRoom(c.params.id) ? mine(c) : before ? before(c) : mine(c))
+    }
+    for (const name of ['inviteRoomMembers', 'removeRoomMember', 'leaveRoom'] as const) {
+      const base = h[name]
+      h[name] = (c) => { inProjectRoom(c); return base ? base(c) : fail('not_found', 404) }
+    }
+  }
+
+  // ---------------- chats shared with people and groups (server/src/chat/people-share.ts, short) ----------------
+  // A chat outside projects its creator shares with chosen people and groups: it rides on the shared chats' layer above
+  // (sharedChats with no project, so turns, authors and the 404 of everyone else work as there), with who it is shared
+  // with here. Test-only: POST /__test/chat-share {confirm?: {memoryAnswers?, fileAnswers?, accountAnswers?, places?,
+  // roomsUnseen?, unchecked?, earlierFiles?} | null (what the preview and a save's check say for adds that bring in new
+  // people until the next reset; a save of new people needs the key "ok:<the picks>", the preview's), fail?: n (the
+  // next n saves answer 500), previewFail?: n (the next n previews answer 503)}. A saved add leaves a "chat.shared" notice for each person who starts to see it.
+  peopleShared = new Map<string, { subjects: { subjectType: 'user' | 'group'; subjectId: string }[]; room?: string }>()
+  /** `${userId}:${chatId}`: hidden from that person's lists ("Hide from my list") */
+  peopleHidden = new Set<string>()
+  /** who was one of a chat's people (chat_audience_past): their link says "no longer shared with you" (QA TC-2009) */
+  peoplePast = new Map<string, Set<string>>()
+  peopleConfirm: { memoryAnswers?: number; fileAnswers?: number; accountAnswers?: number; places?: AnswerSharePlace[]; roomsUnseen?: boolean; unchecked?: number; earlierFiles?: number } | null = null
+  peopleFail = 0
+  peoplePreviewFail = 0
+  /** POST /__test/chat-share {filesNotCopied}: the next first share says this many earlier files could not go with it */
+  peopleNotCopied = 0
+  readonly peopleSharedInstalled = this.installPeopleShared()
+
+  /** everyone who sees a people-shared chat now: its creator, the active people listed and the active members of the
+   * groups listed */
+  peopleAudience(chatId: string): string[] {
+    const ps = this.peopleShared.get(chatId)
+    const s = this.sharedChats.get(chatId)
+    if (!ps || !s) return []
+    // its creator too, while their account is on (server/src/chat/chat-audience.ts peopleAudience)
+    const out = new Set(this.users.some((u) => u.id === s.by.id && u.status === 'active') ? [s.by.id] : [])
+    for (const x of ps.subjects) {
+      if (x.subjectType === 'user') { if (this.users.some((u) => u.id === x.subjectId && u.status === 'active')) out.add(x.subjectId) }
+      else for (const id of this.groups.find((g) => g.id === x.subjectId)?.memberIds ?? []) if (this.users.some((u) => u.id === id && u.status === 'active')) out.add(id)
+    }
+    // a side chat shared with its room (docs/decisions/20261202-side-chat-share-room.md): the room's people, never a guest
+    if (ps.room) for (const id of this.sideRoomPeople(ps.room) ?? []) out.add(id)
+    return [...out]
+  }
+
+  /** the people of a room (its manager and peers here), active and not guests; null: no such room */
+  sideRoomPeople(roomId: string): string[] | null {
+    const room = this.rooms.find((r) => r.id === roomId)
+    if (!room) return null
+    return [...new Set([...(room.managerId ? [room.managerId] : []), ...room.peers.map((p) => p.id)])].filter((id) => this.users.some((u) => u.id === id && u.status === 'active' && !(u as { guest?: boolean }).guest))
+  }
+
+  // ---------------- a member shares their own file (server/src/files/shares.ts, short; QA TC-3093) ----------------
+  // A file gets a /f/<id> link on first share or Copy link; it opens for whoever the folder rules let in and for the
+  // people and groups added (view only); everyone else gets "Ask for access", which the file's owner answers in Activity.
+  // The owner: users/<id>/… is that person's, a team file the person in `fileCreators` (none: the team owner and admins
+  // share it). Test-only: POST /__test/file-shares {} puts the fixtures in place (Olga's users/olga/notes.md shared with
+  // Bob at FILE_LINK_OPEN, users/olga/draft.md shared with nobody, Bob's secret/budget.md that Olga cannot open at
+  // FILE_LINK_ASK, a pending request from Bob on Olga's users/olga/report.md, and an Activity row of each other kind);
+  // {off: true}: members' sharing off; {limit: n}: the n+1th request answers 429.
+  fileLinks = new Map<string, string>()
+  fileGrants = new Map<string, { subjectType: 'user' | 'group'; subjectId: string; /** an artifact's file only (migration 372) */ edit?: boolean }[]>()
+  fileCreators = new Map<string, string>()
+  /** who added each grant and when ("<path>\u0000<type>:<id>"), for Shared with me's "who · when" */
+  fileGrantMeta = new Map<string, { by: string; at: string }>()
+  fileRequests: { id: string; linkId: string; path: string; userId: string; ownerId: string | null; note: string | null; at: string; state: 'pending' | 'approved' | 'declined' | 'closed' }[] = []
+  fileRequestLimit = Infinity
+  /** the offers of "nextstep …" answers (Step.fixes): who may run each, and the answer it is on */
+  stepFixes = new Map<string, { userId: string; messageId: string; left: number }>()
+  lastRemoveFileLinks: boolean | null = null
+  /** who ran a share step ("<messageId>:<stepId>"): its record (Step.shared) is theirs alone (chat/store.ts viewSteps) */
+  sharedBy = new Map<string, string>()
+  readonly fileSharesInstalled = this.installFileShares()
+
+  // ---------------- a member shares a folder in their own files (server/src/files/folder-shares.ts, short) ----------------
+  // Docs: docs/decisions/20261116-folder-share-server.md; the web part docs/AGENTS/plan/20261116-1330-folder-share-web.md.
+  // A folder at users/<me>/<name>/… (never the personal folder itself or a kept place) gets the file's row: a link id in
+  // fileLinks and its people in fileGrants, by the folder's path. Whatever is inside opens by the link and a path inside
+  // it (sub) for the people on it, view only; nested shares add up; a paused share opens for nobody until its owner
+  // resumes it. A removal answers an undo id (10 minutes, the remover only, once). Test-only: POST /__test/folder-shares
+  // {world?: Bob's folders (users/bob/Work with Plan.md, Budget.csv,
+  // Q4/Notes.md and a hidden file; users/bob/Drafts; users/bob/downloads), paused?: [path] (the folder on the server is not
+  // the one shared; the owner gets the notice), blocked?: {path: reason} (disk, run_active, project), wide?: the
+  // caller has Always allow on for wider saves, undoExpired?: every undo has expired}.
+  /** shared folders whose folder on the server is not the one shared: nobody opens them until the owner resumes */
+  folderPaused = new Set<string>()
+  folderBlocks = new Map<string, FolderShareBlock>()
+  folderWideSaves = false
+  shareUndos = new Map<string, { userId: string; path: string; grants: { subjectType: 'user' | 'group'; subjectId: string }[]; until: number; used: boolean }>()
+  readonly folderSharesInstalled = this.installFolderShares()
+  // ---------------- Ask for access on a chat's or project's link (server/src/chat/access-requests.ts, short) ----------
+  // GET /api/link-access/:kind/:id says open / no_access (canAsk, askedAt) / unknown and nothing of the chat or
+  // project; the ask goes to a chat's creator (a chat outside projects; a shared chat of a team project asks for its
+  // project), or a team project's creator (none active: the owner and admins). Share goes through the dialogs' own
+  // saves here too (putChatAudience, with its confirm; putProjectParticipants); Decline says nothing. Never for guests.
+  accessRequests: { id: string; kind: 'chat' | 'project'; targetId: string; userId: string; note: string | null; at: string; state: 'pending' | 'approved' | 'declined' | 'closed'; file?: { path: string; name: string } }[] = []
+  readonly accessRequestsInstalled = this.installAccessRequests()
+  // named app links (server/src/link-names/resolve.ts): each link named by asking the page's own mock answer as the
+  // caller (getChat, getProject without manage, getRoom, sharedFile open, tree for a folder, the file's own access); no
+  // access and not there both name nothing
+  readonly linkNamesInstalled = this.installLinkNames()
+  // ---------------- "Share the files from this chat too?" (docs/decisions/20261121-share-chat-files.md, short) ----------
+  // POST /__test/chat-made {chatId, files: [{path, content}], link?} records files a chat made in its creator's own folder
+  // (written to the tree; `link`: the answer links them). The creator's check and audience list the ones not in the chat
+  // yet with a key over them and their content; a save with withFiles copies them into the chat as chat files on its
+  // answer (origin 'shared-copy', from); {chatId, change: path} rewrites one (the press then asks again). The panel's
+  // file-access answers ask / asked / copy / no; an ask goes to the creator's Activity and [Add to the chat] copies it.
+  chatMade = new Map<string, { answerId: string; files: { path: string; v: number }[] }>()
+  readonly shareChatFilesInstalled = this.installShareChatFiles()
+  // ---------------- a chat's file edited in place, with versions (server chat/chat-file-edit.ts over ChatFiles P4) ----------
+  // A chain per chat file id (the root's: messages and links carry it), version 1 its first bytes. GET …/versions lists
+  // them (oldest first, the newest `head`) with canEdit (a text name of a chat shared with people, not one marked a
+  // project chat); PUT …/content and POST …/versions/:n/restore add a new head and send every message that carries it
+  // again (message.attachments: its tiles' "Updated by"); ?version=n reads an earlier one. Test-only:
+  // POST /__test/chat-file-hidden {fileId, from} (carried only by answers hidden from that person: 404 and left out of
+  // their messages, as the server's root-carrier rule); POST /__test/chat-file-project {chatId} (a project chat now:
+  // its chat files are read-only); POST /__test/chat-file-version {chatId, fileId, content, by, ai?} (someone else's or
+  // the AI's save).
+  chatFileChains = new Map<string, { id: string; version: number; data: Uint8Array; by: string; byName: string; at: string; ai?: true }[]>()
+  chatFileHidden = new Map<string, Set<string>>()
+  chatFileProject = new Set<string>()
+  readonly chatFileVersionsInstalled = this.installChatFileVersions()
+  /** last, over every layer's GET /api/chats/:id: a shared chat with my notice level and where it comes from (mine once
+   * I chose one, else the chat's kind; server/src/chat/message-notices.ts) */
+  readonly notifyLevelsInstalled = (() => {
+    const h = this.handlers
+    // every chat in an answer (one chat, a page, the Trina list's groups): a shared one with my level
+    const walk = (x: unknown, uid: string): unknown => {
+      if (Array.isArray(x)) return x.map((y) => walk(y, uid))
+      if (!x || typeof x !== 'object') return x
+      const o = x as Record<string, unknown>
+      if (typeof o.runState === 'string' && o.shared) return this.withLevel({ type: 'chat.updated', data: { chat: o as unknown as Chat } }, uid).data.chat
+      return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, walk(v, uid)]))
+    }
+    for (const name of ['getChat', 'listChats', 'listChatGroups'] as const) {
+      const base = h[name]!
+      h[name] = (c) => {
+        const out = base(c)
+        return out instanceof Promise ? out.then((x) => walk(x, c.user.id)) : walk(out, c.user.id)
+      }
+    }
+    return true
+  })()
+  private installChatFileVersions() {
+    const h = this.handlers
+    const TEXT = /\.(md|markdown|txt|csv|html?|json)$/i
+    const isKept = (chatId: string) => this.peopleChats.has(chatId) || this.peopleShared.has(chatId)
+    const carriers = (fileId: string) => this.messages.filter((m) => m.attachments.some((a) => a.id === fileId))
+    const chainOf = (chatId: string, fileId: string, userId: string) => {
+      const a = this.attachments.get(fileId)
+      if (!a || a.source !== 'chat' || !isKept(chatId) || this.chatFileHidden.get(fileId)?.has(userId)) return fail('not_found', 404)
+      let chain = this.chatFileChains.get(fileId)
+      if (!chain) {
+        const first = carriers(fileId)[0]
+        const by = first?.author ?? this.users.find((u) => u.id === (this.sharedChats.get(chatId)?.by.id ?? this.chatOwners.get(chatId))) ?? null
+        chain = [{ id: fileId, version: 1, data: a!.data as Uint8Array, by: by?.id ?? 'olga', byName: by?.name ?? 'Olga', at: first?.createdAt ?? now() }]
+        this.chatFileChains.set(fileId, chain)
+      }
+      return { a: a!, chain }
+    }
+    const out = (v: { id: string; version: number; data: Uint8Array; by: string; byName: string; at: string; ai?: true }, head: boolean, a: Attachment) =>
+      ({ id: v.id, version: v.version, name: a.name, size: v.data.byteLength, mime: a.mime, createdAt: v.at, by: v.by, byName: v.byName, ...(v.ai ? { ai: true as const } : {}), ...(head ? { head: true as const } : {}) })
+    const canEdit = (chatId: string, a: Attachment) => TEXT.test(a.name) && !this.chatFileProject.has(chatId) && !this.chats.find((x) => x.id === chatId)?.deletedAt
+    const put = (chatId: string, fileId: string, data: Uint8Array, who: { id: string; name: string }, ai?: true) => {
+      const { a, chain } = chainOf(chatId, fileId, who.id)
+      const head = chain[chain.length - 1]!
+      const v = { id: uuidv7(), version: head.version + 1, data, by: who.id, byName: who.name, at: now(), ...(ai ? { ai } : {}) }
+      chain.push(v)
+      // the root and the newest 19 (CHAT_FILE_VERSIONS_KEPT)
+      while (chain.length > 20) chain.splice(1, 1)
+      const updated = { by: v.by, byName: v.byName, at: v.at, version: v.version, ...(ai ? { ai } : {}) }
+      for (const m of carriers(fileId)) {
+        m.attachments = m.attachments.map((x) => (x.id === fileId ? { ...x, size: data.byteLength, updated } : x))
+        const ev = { type: 'message.attachments' as const, data: { chatId, messageId: m.id, attachments: m.attachments.map((x) => (({ fromSha256: _s, ...rest }) => rest)(x as Attachment & { fromSha256?: string })) } }
+        // to everyone in the chat but whom the file is hidden from (chat/chat-file-edit.ts tellChat)
+        if (this.peopleShared.has(chatId)) { const aud = this.peopleAudience(chatId); this.sharedSend((uid) => (aud.includes(uid) && !this.chatFileHidden.get(fileId)?.has(uid) ? ev : null)) }
+        else this.publish(ev)
+      }
+      return { a, chain, v, head }
+    }
+    h.chatFileVersions = (c) => {
+      const { a, chain } = chainOf(c.params.id!, c.params.fileId!, c.user.id)
+      return { items: chain.map((v, i) => out(v, i === chain.length - 1, a)), canEdit: canEdit(c.params.id!, a) }
+    }
+    h.saveChatFile = (c) => {
+      const { a } = chainOf(c.params.id!, c.params.fileId!, c.user.id)
+      if (!canEdit(c.params.id!, a)) fail('conflict', 409, "This file can't be edited here. Download it to edit it.", undefined, { reason: 'chat_file_read_only' })
+      const r = put(c.params.id!, c.params.fileId!, new TextEncoder().encode(String(c.body.content)), c.user)
+      return { version: out(r.v, true, r.a), beside: !!c.body.baseVersion && c.body.baseVersion !== r.head.id }
+    }
+    h.restoreChatFileVersion = (c) => {
+      const { a, chain } = chainOf(c.params.id!, c.params.fileId!, c.user.id)
+      if (!canEdit(c.params.id!, a)) fail('conflict', 409, "This file can't be edited here. Download it to edit it.", undefined, { reason: 'chat_file_read_only' })
+      const old = chain.find((v) => v.version === Number(c.params.version)) ?? fail('not_found', 404)
+      const r = put(c.params.id!, c.params.fileId!, old.data, c.user)
+      return { version: out(r.v, true, r.a), beside: false }
+    }
+    const baseFile = h.chatFile!
+    h.chatFile = (c) => {
+      if (this.chatFileHidden.get(c.params.fileId!)?.has(c.user.id)) fail('not_found', 404)
+      const chain = this.chatFileChains.get(c.params.fileId!)
+      if (!chain || c.query.thumb) return baseFile(c)
+      const { a } = chainOf(c.params.id!, c.params.fileId!, c.user.id)
+      const v = c.query.version ? chain.find((x) => x.version === Number(c.query.version)) ?? fail('not_found', 404) : chain[chain.length - 1]!
+      return new Response(v.data as unknown as BodyInit, { headers: { 'content-type': a.mime, 'content-disposition': c.query.download ? 'attachment' : 'inline' } })
+    }
+    // a file carried only by answers hidden from the viewer: left out of their messages (the server's attachmentsOf)
+    const baseList = h.listMessages!
+    h.listMessages = async (c) => {
+      const r = (await baseList(c)) as { items: Message[] }
+      if (!this.chatFileHidden.size) return r
+      return { ...r, items: r.items.map((m) => ({ ...m, attachments: m.attachments.filter((a) => !this.chatFileHidden.get(a.id)?.has(c.user.id)) })) }
+    }
+    const baseReset = this.reset.bind(this)
+    this.reset = (o) => { this.chatFileChains = new Map(); this.chatFileHidden = new Map(); this.chatFileProject = new Set(); baseReset(o) }
+    const baseControl = this.testControl.bind(this)
+    this.testControl = async (p, req) => {
+      if (p === '/__test/chat-file-hidden') {
+        const b = (await req.json()) as { fileId: string; from: string }
+        this.chatFileHidden.set(b.fileId, new Set([...(this.chatFileHidden.get(b.fileId) ?? []), b.from]))
+        return Response.json({ ok: true })
+      }
+      if (p === '/__test/chat-file-project') {
+        this.chatFileProject.add(((await req.json()) as { chatId: string }).chatId)
+        return Response.json({ ok: true })
+      }
+      if (p === '/__test/chat-file-version') {
+        const b = (await req.json()) as { chatId: string; fileId: string; content: string; by: string; ai?: true }
+        const u = this.users.find((x) => x.id === b.by) ?? fail('not_found', 404)
+        put(b.chatId, b.fileId, new TextEncoder().encode(b.content), u, b.ai)
+        return Response.json({ ok: true })
+      }
+      return baseControl(p, req)
+    }
+  }
+  private installShareChatFiles() {
+    const h = this.handlers
+    const ownerOf = (chatId: string) => this.sharedChats.get(chatId)?.by.id ?? this.chatOwners.get(chatId) ?? null
+    const copies = (chatId: string) => this.messages.filter((m) => m.chatId === chatId && m.role === 'assistant').flatMap((m) => m.attachments.filter((a) => a.origin === 'shared-copy') as (Attachment & { fromSha256?: string })[])
+    const pending = (chatId: string) => (this.chatMade.get(chatId)?.files ?? []).filter((f) => this.files.has(f.path) && !copies(chatId).some((a) => a.from === f.path && a.fromSha256 === sha(f)))
+    const sha = (f: { path: string; v: number }) => (f.v.toString(16) + '0'.repeat(64)).slice(0, 64)
+    const out = (fs: { path: string }[]) => fs.map((f) => ({ name: f.path.slice(f.path.lastIndexOf('/') + 1), place: ['내 파일', ...f.path.split('/').slice(2, -1)].join(' › '), size: this.files.get(f.path)?.data?.byteLength ?? 0 }))
+    const filesKey = (chatId: string) => `files:${pending(chatId).map((f) => `${f.path}@${f.v}`).join('|')}`
+    const copyAll = (chatId: string, list: { path: string; v: number }[]) => {
+      const made = this.chatMade.get(chatId)
+      const m = this.messages.find((x) => x.id === made?.answerId)
+      if (!m) return 0
+      for (const f of list) {
+        const n = this.files.get(f.path)!
+        const name = f.path.slice(f.path.lastIndexOf('/') + 1)
+        const mime = mimeOf(name) ?? 'application/octet-stream'
+        const a: Attachment & { data: Uint8Array } = { id: uuidv7(), name, path: '', size: n.data!.byteLength, mime, kind: /\.pdf$/i.test(name) ? 'pdf' : /\.(html?|md|txt)$/i.test(name) ? 'text' : 'other', source: 'chat', origin: 'shared-copy', from: f.path, fromSha256: sha(f), data: n.data! } as Attachment & { fromSha256: string; data: Uint8Array }
+        this.attachments.set(a.id, a)
+        const { data: _d, ...shown } = a
+        m.attachments = [...m.attachments, shown]
+      }
+      this.publish({ type: 'chat.updated', data: { chatId, change: 'updated', chat: this.chats.find((x) => x.id === chatId)! } })
+      return list.length
+    }
+    const baseControl = this.testControl.bind(this)
+    this.testControl = async (p, req) => {
+      if (p !== '/__test/chat-made') return baseControl(p, req)
+      const body = (await req.json().catch(() => ({}))) as { chatId: string; files?: { path: string; content: string }[]; change?: string; link?: boolean }
+      const answer = this.messages.find((m) => m.chatId === body.chatId && m.role === 'assistant')
+      if (!answer) return Response.json({ ok: false }, { status: 404 })
+      const rec = this.chatMade.get(body.chatId) ?? { answerId: answer.id, files: [] }
+      for (const f of body.files ?? []) {
+        this.putFile(f.path, /\.pdf$/i.test(f.path) ? makePdf([f.content]) : f.content)
+        rec.files.push({ path: f.path, v: 1 })
+      }
+      if (body.change) { const f = rec.files.find((x) => x.path === body.change); if (f) { f.v++; this.putFile(f.path, `changed ${f.v}`) } }
+      this.chatMade.set(body.chatId, rec)
+      if (body.link) answer.content = `견적서를 만들었어요.\n\n${rec.files.map((f) => `- [${f.path.slice(f.path.lastIndexOf('/') + 1)}](/files/view?path=${encodeURIComponent(f.path)})`).join('\n')}`
+      return Response.json({ ok: true })
+    }
+    const over = (name: ApiName, fn: (c: Ctx, base: Handler) => unknown) => {
+      const base = h[name]!
+      h[name] = (c) => fn(c, base)
+    }
+    // a copy's source path only for the chat's creator (server/src/chat/store.ts copyForViewer); never its sha256
+    over('listMessages', async (c, base) => {
+      const r = (await base(c)) as { items: Message[] }
+      const creator = ownerOf(c.params.id!) === c.user.id
+      return { ...r, items: r.items.map((m) => ({ ...m, attachments: m.attachments.map((a) => (a.origin === 'shared-copy' ? (({ fromSha256: _s, from, ...rest }) => (creator ? { ...rest, from } : rest))(a as Attachment & { fromSha256?: string }) : a)) })) }
+    })
+    over('getChatAudience', async (c, base) => {
+      const a = (await base(c)) as ChatAudience
+      const left = pending(c.params.id!)
+      return a.kind === 'people' && a.canEdit && left.length ? { ...a, madeFiles: out(left), madeFilesKey: filesKey(c.params.id!) } : a
+    })
+    over('previewChatAudience', async (c, base) => {
+      const r = (await base(c)) as { check: { added: number; madeFiles?: unknown }; previewKey: string }
+      const left = ownerOf(c.params.id!) === c.user.id || !this.peopleShared.has(c.params.id!) ? pending(c.params.id!) : []
+      return r.check.added && left.length ? { check: { ...r.check, madeFiles: out(left) }, previewKey: `${r.previewKey}#${filesKey(c.params.id!)}` } : r
+    })
+    over('putChatAudience', async (c, base) => {
+      const chatId = c.params.id!
+      const body = c.body as { subjects: { subjectType: string; subjectId: string }[]; confirmKey?: string; withFiles?: boolean }
+      const [k, fk] = (body.confirmKey ?? '').split('#')
+      const left = pending(chatId)
+      const empty = { added: 0, memoryAnswers: 0, fileAnswers: 0, accountAnswers: 0, places: [], otherPlaces: false, roomsUnseen: false, unchecked: 0 }
+      // already shared, the files alone
+      if (body.withFiles && this.peopleShared.has(chatId) && !fk) {
+        if (body.confirmKey !== filesKey(chatId)) return { status: 'confirm', check: { ...empty, ...(left.length ? { madeFiles: out(left) } : {}) }, confirmKey: filesKey(chatId), reason: body.confirmKey ? 'changed' : 'unchecked' }
+        const r = (await base({ ...c, body: { subjects: body.subjects } } as Ctx)) as Record<string, unknown>
+        const n = copyAll(chatId, left)
+        return { ...r, ...(n ? { filesAdded: n } : {}) }
+      }
+      // adding people: the key carries the files' own part
+      if (fk !== undefined && fk !== filesKey(chatId)) {
+        const p = (await h.previewChatAudience!({ ...c, body: { subjects: body.subjects } } as Ctx)) as { check: unknown; previewKey: string }
+        return { status: 'confirm', check: p.check, confirmKey: p.previewKey, reason: 'changed' }
+      }
+      // (a side chat's room mode passes through as it is: SideChatShareDialog)
+      if ((c.body as { room?: boolean }).room !== undefined) return base(c)
+      const r = (await base({ ...c, body: { subjects: body.subjects, ...(k ? { confirmKey: k } : {}) } } as Ctx)) as Record<string, unknown> & { status: string; confirmKey?: string; check?: Record<string, unknown> }
+      if (r.status === 'confirm') return left.length ? { ...r, check: { ...r.check, madeFiles: out(left) }, confirmKey: `${r.confirmKey}#${filesKey(chatId)}` } : r
+      const n = body.withFiles ? copyAll(chatId, left) : 0
+      return { ...r, ...(n ? { filesAdded: n } : {}) }
+    })
+    // the panel (server/src/chat/access-requests.ts fileView / fileRequest)
+    const rel = (p: string) => p.replace(/^\/+|\/+$/g, '')
+    const askable = async (c: Ctx, p: string) => {
+      await h.getChat!({ ...c, params: { id: c.params.id! } } as Ctx)
+      const chatId = c.params.id!
+      const owner = ownerOf(chatId)
+      if (!this.peopleShared.has(chatId) || !owner || owner === c.user.id) return null
+      const copy = [...copies(chatId)].reverse().find((a) => a.from === rel(p))
+      if (copy) return { copy, owner, made: null }
+      const made = pending(chatId).find((f) => f.path === rel(p))
+      return made ? { copy: null, owner, made } : null
+    }
+    const waitingAsk = (chatId: string, p: string, u: string) => this.accessRequests.find((r) => r.kind === 'chat' && r.targetId === chatId && r.file?.path === p && r.userId === u && r.state === 'pending')
+    // GET /api/files/moved (#334, components/FileMoved.tsx): the mock keeps no move history, so nothing is known: 'no'
+    // (the panel then shows its usual line)
+    h.moved = () => ({ status: 'no' })
+    // GET/POST /api/rooms/:id/messages/:messageId/file-access (QA S-120, components/RoomFileAsk.tsx): the mock keeps no
+    // file requests for room links, so nothing is offered ('no': the panel shows its usual line)
+    h.roomFileAccess = () => ({ status: 'no' })
+    h.requestRoomFile = () => fail('not_found', 404)
+    h.chatFileAccess = async (c) => {
+      const x = await askable(c, String(c.query.path ?? ''))
+      if (!x) return { status: 'no' }
+      if (x.copy) return { status: 'copy', fileId: x.copy.id, name: x.copy.name }
+      const by = this.users.find((u) => u.id === x.owner)?.name ?? ''
+      const name = x.made!.path.slice(x.made!.path.lastIndexOf('/') + 1)
+      const w = waitingAsk(c.params.id!, x.made!.path, c.user.id)
+      return w ? { status: 'asked', askedAt: w.at, by, name } : { status: 'ask', by, name }
+    }
+    h.requestChatFile = async (c) => {
+      const x = (await askable(c, String((c.body as { path: string }).path))) ?? fail('not_found', 404)
+      if (x.copy) return { status: 'open' }
+      const w = waitingAsk(c.params.id!, x.made!.path, c.user.id)
+      if (w) return { status: 'already', askedAt: w.at }
+      const r = { id: uuidv7(), kind: 'chat' as const, targetId: c.params.id!, userId: c.user.id, note: null, at: now(), state: 'pending' as const, file: { path: x.made!.path, name: x.made!.path.slice(x.made!.path.lastIndexOf('/') + 1) } }
+      this.accessRequests.push(r)
+      this.note(x.owner, { kind: 'access_request', code: 'access.requested', requestId: r.id })
+      return { status: 'sent', askedAt: r.at }
+    }
+    over('answerAccessRequest', async (c, base) => {
+      const r = this.accessRequests.find((x) => x.id === c.params.id)
+      if (!r?.file) return base(c)
+      if (ownerOf(r.targetId) !== c.user.id) fail('not_found', 404)
+      if (r.state !== 'pending') return { state: r.state }
+      if ((c.body as { answer: string }).answer === 'decline') { r.state = 'declined'; this.note(r.userId, { kind: 'access_request', code: 'access.answered', requestId: r.id }); return { state: 'declined' } }
+      const f = pending(r.targetId).find((x) => x.path === r.file!.path)
+      if (!f) { r.state = 'closed'; return { state: 'closed' } }
+      copyAll(r.targetId, [f])
+      r.state = 'approved'
+      this.note(r.userId, { kind: 'access_request', code: 'access.answered', requestId: r.id })
+      return { state: 'approved' }
+    })
+    const baseItem = this.inboxItem.bind(this)
+    this.inboxItem = (n) => {
+      if (n.kind !== 'access_request') return baseItem(n)
+      const r = this.accessRequests.find((x) => x.id === n.requestId)
+      if (!r?.file) return baseItem(n)
+      const base = { id: n.id, eventType: n.code, sourceId: n.id, code: n.code, createdAt: n.createdAt, readAt: n.readAt, chatId: null }
+      const title = this.chats.find((x) => x.id === r.targetId)?.title ?? null
+      if (n.code === 'access.answered') {
+        if (r.state !== 'approved') return { ...base, link: null, accessRequest: { kind: null, by: null, name: null, targetId: null, state: 'declined' as const } }
+        return { ...base, chatId: r.targetId, link: 'chat' as const, accessRequest: { kind: 'chat' as const, by: null, name: title, targetId: r.targetId, state: 'approved' as const, file: { name: r.file.name } } }
+      }
+      const may = ownerOf(r.targetId) === n.userId
+      return { ...base, link: null, accessRequest: { kind: 'chat' as const, by: this.users.find((u) => u.id === r.userId)?.name ?? null, name: title, targetId: r.targetId, file: { name: r.file.name }, requestId: r.id, state: r.state, ...(may && r.state === 'pending' ? { canAnswer: true as const } : {}) } }
+    }
+    const baseReset = this.reset.bind(this)
+    this.reset = (o) => { this.chatMade = new Map(); baseReset(o) }
+  }
+  private installLinkNames() {
+    const h = this.handlers
+    const ctxOf = (u: User, params: Record<string, string>, query: Record<string, string> = {}): Ctx => ({ user: u, params, query, body: undefined, req: new Request('http://mock.local/') })
+    h.linkNames = async (c) => {
+      const links = (c.body as { links: { kind: string; id: string }[] }).links
+      const seen = new Set<string>()
+      const items: { kind: string; id: string; name: string | null; folder?: true; room?: unknown }[] = []
+      for (const l of links) {
+        const key = `${l.kind}:${l.id}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        let named: { name: string | null; folder?: true; room?: unknown } = { name: null }
+        try {
+          if (l.kind === 'chat') named = { name: ((await h.getChat!(ctxOf(c.user, { id: l.id }))) as { title: string }).title }
+          else if (l.kind === 'project') named = { name: ((await h.getProject!(ctxOf(c.user, { id: l.id }))) as { name: string }).name }
+          else if (l.kind === 'room') {
+            const r = (await h.getRoom!(ctxOf(c.user, { id: l.id }))) as { kind: string; name: string | null; peers: unknown[]; memberCount: number }
+            named = { name: r.name ?? '', room: { kind: r.kind, name: r.name, peers: r.peers, memberCount: r.memberCount } }
+          } else if (l.kind === 'share' && c.user.role !== 'guest') {
+            const v = (await h.sharedFile!(ctxOf(c.user, { id: l.id }))) as { status: string; name?: string; kind?: string }
+            if (v.status === 'open') named = { name: v.name ?? null, ...(v.kind === 'folder' ? { folder: true as const } : {}) }
+          } else if ((l.kind === 'file' || l.kind === 'folder') && this.files.has(l.id) && this.access(l.id, c.user) !== 'none') {
+            named = { name: l.id.slice(l.id.lastIndexOf('/') + 1) }
+          }
+        } catch { named = { name: null } }
+        items.push({ kind: l.kind, id: l.id, ...named })
+      }
+      return { items }
+    }
+  }
+
+  fileOwner(path: string): string | null {
+    if (path.startsWith('users/')) return path.split('/')[1] ?? null
+    return this.fileCreators.get(path) ?? null
+  }
+  fileLinkOf(path: string): string {
+    for (const [id, p] of this.fileLinks) if (p === path) return id
+    const id = crypto.randomUUID().replace(/-/g, '').slice(0, 22)
+    this.fileLinks.set(id, path)
+    return id
+  }
+  grantedFile(path: string, u: User): boolean {
+    // "Everyone on the team" (FILE_SHARE_EVERYONE): every active member, never a guest
+    return (this.fileGrants.get(path) ?? []).some((x) => (x.subjectType === 'user' ? x.subjectId === u.id : x.subjectId === FILE_SHARE_EVERYONE ? u.role !== 'guest' && u.status === 'active' : u.groupIds.includes(x.subjectId)))
+  }
+  /** one Share press of several files (files/shares.ts shareMany): its files by path, and who pressed */
+  fileBatches = new Map<string, { byId: string; paths: string[] }>()
+  canShareFile(path: string, u: User): boolean {
+    if (u.role === 'guest' || this.access(path, u) !== 'write') return false
+    const owner = this.fileOwner(path)
+    if (owner === u.id) return u.role !== 'member' || this.settings.memberFileShares
+    return !path.startsWith('users/') && u.role !== 'member'
+  }
+  fileSharesView(path: string, u: User) {
+    const ownerId = this.fileOwner(path)
+    const owner = ownerId ? this.users.find((x) => x.id === ownerId) : undefined
+    const canShare = this.canShareFile(path, u)
+    // taking people off: whoever may share, and the file's owner always (files/shares.ts shareRight `stop`)
+    const canStop = canShare || (u.role !== 'guest' && ownerId === u.id)
+    const rows = (this.fileGrants.get(path) ?? []).flatMap((x): FileShareRow[] => {
+      const lvl = x.edit ? { edit: true as const } : {}
+      if (x.subjectType === 'group' && x.subjectId === FILE_SHARE_EVERYONE) return [{ subjectType: 'group' as const, subjectId: FILE_SHARE_EVERYONE, name: (u.localeChoice ?? this.settings.defaultLocale) === 'ko' ? '\ud300 \uc804\uccb4' : 'Everyone on the team', everyone: true as const, ...lvl }]
+      if (x.subjectType === 'group') { const g = this.groups.find((y) => y.id === x.subjectId); return g ? [{ subjectType: 'group' as const, subjectId: g.id, name: g.name, ...lvl }] : [] }
+      const p = this.users.find((y) => y.id === x.subjectId)
+      return p ? [{ subjectType: 'user' as const, subjectId: p.id, name: p.name, ...(p.status !== 'active' ? { inactive: true as const } : {}), ...lvl }] : []
+    })
+    const art = this.artifactDocs.find((d) => d.path === path)
+    const linkId = [...this.fileLinks].find(([, p]) => p === path)?.[0]
+    return {
+      path, link: linkId ? { id: linkId, url: fileLinkUrl(linkId) } : null, canShare, canStop,
+      owner: owner ? { id: owner.id, name: owner.name } : null, mine: ownerId === u.id, teamFile: !path.startsWith('users/'),
+      ...(u.role === 'member' && ownerId === u.id && !this.settings.memberFileShares ? { off: true as const } : {}),
+      people: canShare || this.grantedFile(path, u) || ownerId === u.id ? rows : [],
+      ...(art ? { artifact: { id: art.id } } : {}),
+    }
+  }
+  /** an edit grant reaching `u` on the file at `path` (files/shares.ts: an artifact's file only) */
+  editGrant(path: string, u: User): boolean {
+    return u.role !== 'guest' && (this.fileGrants.get(path) ?? []).some((x) => x.edit && (x.subjectType === 'user' ? x.subjectId === u.id : x.subjectId === FILE_SHARE_EVERYONE ? u.status === 'active' : u.groupIds.includes(x.subjectId)))
+  }
+
+  private installFileShares() {
+    const h = this.handlers
+    const fileAt = (path: string) => { const n = this.files.get(path); if (!n || n.type !== 'file') fail('not_found', 404); return n! }
+    const opens = (path: string, u: User) => u.role !== 'guest' && (this.access(path, u) !== 'none' || this.grantedFile(path, u))
+    h.fileLink = (c) => {
+      const path: string = c.body.path
+      const n = this.files.get(path)
+      if (!n || this.access(path, c.user) === 'none') fail('not_found', 404)
+      if (n!.type === 'folder') fail('validation', 400, undefined, undefined, { reason: 'is_folder' })
+      const id = this.fileLinkOf(path)
+      return { id, url: fileLinkUrl(id) }
+    }
+    h.fileShares = (c) => {
+      const path = c.query.path!
+      fileAt(path)
+      if (this.access(path, c.user) === 'none') fail('not_found', 404)
+      return this.fileSharesView(path, c.user)
+    }
+    h.putFileShares = (c) => {
+      const path: string = c.body.path
+      fileAt(path)
+      if (this.access(path, c.user) === 'none') fail('not_found', 404)
+      // (a call that only takes people off passes for the file's owner: files/shares.ts)
+      const stopOnly = !(c.body.add as unknown[]).length && this.fileOwner(path) === c.user.id && c.user.role !== 'guest'
+      if (!this.canShareFile(path, c.user) && !stopOnly) {
+        if (this.fileOwner(path) === c.user.id && !this.settings.memberFileShares) fail('forbidden', 403, 'Your team turned off sharing files for members.', undefined, { reason: 'file_shares_off' })
+        fail('forbidden', 403, 'Only the owner can share this file.', undefined, { reason: 'file_share_not_owner' })
+      }
+      const list = [...(this.fileGrants.get(path) ?? [])]
+      const key = (x: { subjectType: string; subjectId: string }) => `${x.subjectType}:${x.subjectId}`
+      // the edit level: an artifact's file only (files/shares.ts change)
+      const art = this.artifactDocs.some((d) => d.path === path)
+      const levels = (c.body.levels ?? []) as { subjectType: string; subjectId: string; edit: boolean }[]
+      if (!art && (levels.length || (c.body.add as { edit?: boolean }[]).some((x) => x.edit))) fail('validation', 400, 'Only an artifact can be shared with edit access. Other files are shared to view.', undefined, { reason: 'edit_artifact_only' })
+      for (const l of levels) { const i = list.findIndex((y) => key(y) === key(l)); if (i >= 0) list[i] = { ...list[i]!, edit: l.edit } }
+      for (const x of c.body.add as { subjectType: 'user' | 'group'; subjectId: string; edit?: boolean }[]) {
+        const u = x.subjectType === 'user' ? this.users.find((y) => y.id === x.subjectId) : null
+        if (x.subjectType === 'user' && (!u || u.role === 'guest')) fail('validation', 400, undefined, undefined, { reason: 'unknown_subject' })
+        if (list.some((y) => key(y) === key(x))) continue
+        list.push({ subjectType: x.subjectType, subjectId: x.subjectId, ...(art && x.edit ? { edit: true } : {}) })
+        this.fileGrantMeta.set(`${path}\u0000${key(x)}`, { by: c.user.id, at: now() })
+        const to = x.subjectType === 'user' ? [x.subjectId] : x.subjectId === FILE_SHARE_EVERYONE ? this.users.filter((y) => y.role !== 'guest' && y.status === 'active').map((y) => y.id) : this.groups.find((g) => g.id === x.subjectId)?.memberIds ?? []
+        for (const id of to) if (id !== c.user.id) { if (c.quiet) c.quiet.add(id); else this.note(id, { kind: 'file_share', code: 'file.shared', byId: c.user.id, path, linkId: this.fileLinkOf(path) }) }
+      }
+      const out = new Set((c.body.remove as { subjectType: string; subjectId: string }[]).map(key))
+      this.fileGrants.set(path, list.filter((x) => !out.has(key(x))))
+      if (list.length) this.fileLinkOf(path)
+      return this.fileSharesView(path, c.user)
+    }
+    // an AI share card's files as the caller may see them now (files/shares.ts cards): by link id; `gone` for anything
+    // the folder rules do not let them read
+    h.shareCards = (c) => ({
+      items: [...new Set(c.body.ids as string[])].map((id) => {
+        const path = this.fileLinks.get(id)
+        if (!path || !this.files.has(path) || this.access(path, c.user) === 'none') return { id, gone: true as const }
+        const v = this.fileSharesView(path, c.user)
+        if (!v.canShare && !v.canStop) return { id, gone: true as const }
+        return { id, path, name: path.slice(path.lastIndexOf('/') + 1), canShare: v.canShare, canStop: v.canStop, people: v.people }
+      }),
+    })
+    // a share step's record (Step.shared) and the names in its label are its runner's alone (chat/store.ts viewSteps)
+    const baseList = h.listMessages
+    h.listMessages = (c) => {
+      const out = baseList!(c) as { items: Message[] }
+      return { ...out, items: out.items.map((m) => (m.steps?.some((s) => s.shared) ? { ...m, steps: m.steps.map((s) => { if (!s.shared || this.sharedBy.get(`${m.id}:${s.id}`) === c.user.id) return s; const { shared: _sh, detail: _d, ...rest } = s; return { ...rest, label: s.label.split(' · ')[0]! } }) } : m)) }
+    }
+    // several files in one press (files/shares.ts shareMany): each as the PUT's add, refusals listed; one notice per person
+    h.shareFilesBatch = (c) => {
+      const add = c.body.add as { subjectType: 'user' | 'group'; subjectId: string }[]
+      const out = { shared: [] as string[], failed: [] as { path: string; message: string; reason?: string }[] }
+      const got = new Map<string, string[]>()
+      for (const path of c.body.paths as string[]) {
+        const quiet = new Set<string>()
+        try {
+          h.putFileShares!({ ...c, body: { path, add, remove: [] }, quiet } as never)
+          out.shared.push(path)
+          for (const id of quiet) got.set(id, [...(got.get(id) ?? []), path])
+        } catch (e) {
+          if (!(e instanceof Fail)) throw e
+          const reason = e.params?.reason
+          out.failed.push({ path, message: e.message, ...(typeof reason === 'string' ? { reason } : {}) })
+        }
+      }
+      let batch: string | null = null
+      for (const [id, paths] of got) {
+        if (paths.length === 1) { this.note(id, { kind: 'file_share', code: 'file.shared', byId: c.user.id, path: paths[0], linkId: this.fileLinkOf(paths[0]!) }); continue }
+        if (!batch) { batch = crypto.randomUUID().replace(/-/g, '').slice(0, 22); this.fileBatches.set(batch, { byId: c.user.id, paths: out.shared }) }
+        this.note(id, { kind: 'file_share', code: 'file.shared', byId: c.user.id, batchId: batch })
+      }
+      return out
+    }
+    h.sharedBatch = (c) => {
+      const b = this.fileBatches.get(c.params.id!)
+      const told = this.inbox.some((n) => n.userId === c.user.id && (n as { batchId?: string }).batchId === c.params.id)
+      if (!b || !told) fail('not_found', 404)
+      const files = b!.paths.filter((p) => this.files.has(p) && opens(p, c.user)).map((p) => ({ linkId: this.fileLinkOf(p), name: p.slice(p.lastIndexOf('/') + 1), size: this.files.get(p)!.data?.byteLength ?? 0 }))
+      return { by: this.users.find((u) => u.id === b!.byId)?.name ?? null, files }
+    }
+    // who shared it with `u` (files/shares.ts sharerFor): their grant by name when there is one, else (only when the
+    // folder does not let them read the file) the newest group or whole-team grant; null: none. `named`: by name.
+    const sharerOf = (path: string, u: User): { name: string | null; at: string; named: boolean } | null => {
+      const readable = this.access(path, u) !== 'none'
+      const reaching = (this.fileGrants.get(path) ?? []).filter((x) => (x.subjectType === 'user' ? x.subjectId === u.id : !readable && (x.subjectId === FILE_SHARE_EVERYONE ? u.role !== 'guest' && u.status === 'active' : u.groupIds.includes(x.subjectId))))
+      if (!reaching.length) return null
+      const named = reaching.filter((x) => x.subjectType === 'user')
+      const metas = (named.length ? named : reaching).map((x) => this.fileGrantMeta.get(`${path}\u0000${x.subjectType}:${x.subjectId}`) ?? { by: this.fileOwner(path) ?? '', at: '2026-11-01T09:00:00.000Z' })
+      const newest = metas.sort((a, b) => b.at.localeCompare(a.at))[0]!
+      return { name: this.users.find((x) => x.id === newest.by)?.name ?? null, at: newest.at, named: named.length > 0 }
+    }
+    // Files › Shared with me (files/shares.ts sharedWithMe, short): a file a grant gives me, not mine; a file the folder
+    // lets me read only when the grant is by name; the qualifying grant names who and when; the files shared by name
+    // first, then the group ones, each newest first; one page
+    h.sharedWithMe = (c) => {
+      if (c.user.role === 'guest') fail('forbidden', 403)
+      const items: { linkId: string; name: string; sharedBy: string | null; sharedAt: string; named: boolean }[] = []
+      for (const path of this.fileGrants.keys()) {
+        if (!this.files.has(path) || this.fileOwner(path) === c.user.id) continue
+        const by = sharerOf(path, c.user)
+        if (by) items.push({ linkId: this.fileLinkOf(path), name: path.slice(path.lastIndexOf('/') + 1), sharedBy: by.name, sharedAt: by.at, named: by.named })
+      }
+      items.sort((a, b) => Number(b.named) - Number(a.named) || b.sharedAt.localeCompare(a.sharedAt) || b.linkId.localeCompare(a.linkId))
+      return { items: items.slice(0, 50).map(({ named: _, ...i }) => i), next: null }
+    }
+    h.sharedFile = (c) => {
+      if (c.user.role === 'guest') fail('forbidden', 403)
+      const path = this.fileLinks.get(c.params.id!)
+      if (!path || !this.files.has(path)) return { status: 'unknown' }
+      if (opens(path, c.user)) {
+        // opening it marks my "shared with you" notice of it read (files/shares.ts page)
+        for (const x of this.inbox) if (x.userId === c.user.id && x.kind === 'file_share' && x.code === 'file.shared' && x.linkId === c.params.id && !x.readAt) x.readAt = now()
+        const n = this.files.get(path)!
+        const ownerId = this.fileOwner(path)
+        const by = ownerId === c.user.id ? null : sharerOf(path, c.user)?.name ?? null
+        return { status: 'open', name: path.slice(path.lastIndexOf('/') + 1), size: n.data?.byteLength ?? 0, mime: mimeOf(path) ?? null, sharedBy: by, mine: ownerId === c.user.id }
+      }
+      const waiting = this.fileRequests.find((r) => r.path === path && r.userId === c.user.id && r.state === 'pending')
+      const ownerId = this.fileOwner(path)
+      const owner = ownerId ? this.users.find((u) => u.id === ownerId) : undefined
+      const canAsk = !(owner?.role === 'member' && !this.settings.memberFileShares)
+      return { status: 'no_access', canAsk, askedAt: waiting?.at ?? null }
+    }
+    h.sharedFileDownload = (c) => {
+      const path = this.fileLinks.get(c.params.id!)
+      if (!path || !this.files.has(path) || !opens(path, c.user)) fail('not_found', 404)
+      const n = fileAt(path!)
+      const name = path!.slice(path!.lastIndexOf('/') + 1)
+      return new Response(n.data! as unknown as BodyInit, { headers: { 'content-type': mimeOf(path!) ?? 'application/octet-stream', 'content-length': String(n.data!.byteLength), 'content-disposition': `${c.query.disposition === 'inline' ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`, 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox; default-src 'none'" } })
+    }
+    // one-tap next steps (server/src/files/share-fixes.ts): once, only for the person the offer was made for
+    h.runShareFix = (c) => {
+      const o = this.stepFixes.get(c.params.id!)
+      if (!o || o.userId !== c.user.id) fail('not_found', 404)
+      for (const m of this.messages) for (const s of m.steps ?? []) for (const f of s.fixes ?? []) {
+        if (f.id !== c.params.id) continue
+        if (f.kind === 'share_project') return { state: f.state }
+        if (/refuse/i.test(f.file)) fail('forbidden', 403, 'Only the file\'s owner can share it.', undefined, { reason: 'file_share_not_owner' })
+        if (f.state === 'open') { f.state = 'done'; f.doneCount = f.kind === 'let_view' ? f.count : f.kind === 'ask_admin' ? 1 : f.count; if (o!.left) f.left = o!.left }
+        return { state: f.state, ...(f.doneCount !== undefined ? { doneCount: f.doneCount } : {}), ...(f.left ? { left: f.left } : {}) }
+      }
+      return fail('not_found', 404)
+    }
+    h.grantedFileLink = () => ({ id: null })
+    h.requestFileAccess = (c) => {
+      if (c.user.role === 'guest') fail('forbidden', 403)
+      const path = this.fileLinks.get(c.params.id!)
+      if (!path || !this.files.has(path)) fail('not_found', 404)
+      const ownerId = this.fileOwner(path!)
+      const owner = ownerId ? this.users.find((u) => u.id === ownerId) : undefined
+      if (owner?.role === 'member' && !this.settings.memberFileShares) fail('forbidden', 403, 'Your team turned off sharing files for members.', undefined, { reason: 'file_request_off' })
+      const waiting = this.fileRequests.find((r) => r.path === path && r.userId === c.user.id && r.state === 'pending')
+      if (waiting) return { status: 'already', askedAt: waiting.at }
+      if (this.fileRequests.filter((r) => r.userId === c.user.id).length >= this.fileRequestLimit) fail('rate_limited', 429, 'You asked too many times today. Try again tomorrow.')
+      const r = { id: uuidv7(), linkId: c.params.id!, path: path!, userId: c.user.id, ownerId, note: c.body.message ?? null, at: now(), state: 'pending' as const }
+      this.fileRequests.push(r)
+      const to = ownerId ? [ownerId] : this.users.filter((u) => u.role === 'owner' || u.role === 'admin').map((u) => u.id)
+      for (const id of to) this.note(id, { kind: 'file_share', code: 'file.access_requested', requestId: r.id })
+      return { status: 'sent', askedAt: r.at }
+    }
+    // the Share dialog's "Ask <owner>": a waiting request per person, answered by the owner as any other
+    h.askFileShareFor = (c) => {
+      if (c.user.role === 'guest') fail('not_found', 404)
+      const path = this.fileLinks.get(c.params.id!)
+      if (!path || !this.files.has(path)) fail('not_found', 404)
+      if (this.canShareFile(path!, c.user)) fail('conflict', 409, 'You can share this file yourself.', undefined, { reason: 'file_request_can_share' })
+      const ownerId = this.fileOwner(path!)
+      let asked = 0, already = 0
+      for (const userId of new Set<string>(c.body.people)) {
+        if (userId === c.user.id || !this.users.some((u) => u.id === userId && u.role !== 'guest')) continue
+        if (this.fileRequests.some((r) => r.path === path && r.userId === userId && r.state === 'pending')) { already++; continue }
+        const r = { id: uuidv7(), linkId: c.params.id!, path: path!, userId, ownerId, note: null, at: now(), state: 'pending' as const }
+        this.fileRequests.push(r)
+        asked++
+        const to = ownerId ? [ownerId] : this.users.filter((u) => u.role === 'owner' || u.role === 'admin').map((u) => u.id)
+        for (const id of to) this.note(id, { kind: 'file_share', code: 'file.access_requested', requestId: r.id })
+      }
+      return { asked, already }
+    }
+    h.answerFileRequest = (c) => {
+      const r = this.fileRequests.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      if (r.state !== 'pending') return { state: r.state }
+      if (!this.files.has(r.path)) { r.state = 'closed'; return { state: 'closed' } }
+      if (!this.canShareFile(r.path, c.user)) fail('forbidden', 403, 'Only the owner can share this file.', undefined, { reason: 'file_share_not_owner' })
+      if (c.body.answer === 'approve') {
+        r.state = 'approved'
+        const list = this.fileGrants.get(r.path) ?? []
+        if (!list.some((x) => x.subjectType === 'user' && x.subjectId === r.userId)) this.fileGrants.set(r.path, [...list, { subjectType: 'user', subjectId: r.userId }])
+        this.note(r.userId, { kind: 'file_share', code: 'file.shared', byId: c.user.id, path: r.path, linkId: r.linkId })
+      } else {
+        r.state = 'declined'
+        this.note(r.userId, { kind: 'file_share', code: 'file.access_answered' })
+      }
+      return { state: r.state }
+    }
+    const counts = () => {
+      const shared = [...this.fileGrants].filter(([, l]) => l.length)
+      return { files: shared.length, people: new Set(shared.flatMap(([, l]) => l.map((x) => `${x.subjectType}:${x.subjectId}`))).size }
+    }
+    h.fileSharesCount = () => counts()
+    h.removeAllFileShares = (c) => {
+      if (c.user.role !== 'owner') fail('forbidden', 403, undefined, undefined, { reason: 'owner_only' })
+      this.fileGrants.clear()
+      for (const r of this.fileRequests) if (r.state === 'pending') r.state = 'closed'
+      return counts()
+    }
+    // the move confirm also says how many people have files there by their link (files/shares.ts linkPeopleUnder)
+    const baseMove = h.move!
+    h.move = async (c) => {
+      try {
+        return await baseMove(c)
+      } catch (e) {
+        if (e instanceof Fail && e.params?.reason === 'audience_narrowed') {
+          const from: string = c.body.from
+          const people = new Set([...this.fileGrants].filter(([p]) => p === from || p.startsWith(from + '/')).flatMap(([, l]) => l.map((x) => `${x.subjectType}:${x.subjectId}`))).size
+          if (people) e.params = { ...e.params, linkPeople: people }
+        }
+        throw e
+      }
+    }
+    // the folder Share dialog: a change that takes access away also says how many people have files there by their
+    // link (FolderEditPreview.linkPeople), and its save removes those links when asked (removeFileLinks; the last
+    // save's value kept in `lastRemoveFileLinks` for tests: null when the field was not sent)
+    const linkPeopleUnder = (folder: string) => new Set([...this.fileGrants].filter(([p]) => folder === '' || p === folder || p.startsWith(folder + '/')).flatMap(([, l]) => l.map((x) => `${x.subjectType}:${x.subjectId}`))).size
+    const dropLinksUnder = (folder: string) => { for (const p of [...this.fileGrants.keys()]) if (folder === '' || p === folder || p.startsWith(folder + '/')) this.fileGrants.delete(p) }
+    const basePreview = h.previewFolderEdit!
+    h.previewFolderEdit = async (c) => {
+      const out = (await basePreview(c)) as FolderEditPreview
+      const people = out.less > 0 ? linkPeopleUnder(c.body.path) : 0
+      return people ? { ...out, linkPeople: people } : out
+    }
+    const basePut = h.putFolderRules!
+    h.putFolderRules = async (c) => {
+      const res = await basePut(c)
+      this.lastRemoveFileLinks = c.body.removeFileLinks ?? null
+      const f = this.folders.find((x) => x.id === c.params.id)
+      if (c.body.removeFileLinks === true && f) dropLinksUnder(f.path)
+      return res
+    }
+    const baseCreate = h.createFolder!
+    h.createFolder = async (c) => {
+      const res = await baseCreate(c)
+      this.lastRemoveFileLinks = c.body.removeFileLinks ?? null
+      if (c.body.removeFileLinks === true) dropLinksUnder(c.body.path)
+      return res
+    }
+    const baseItem = this.inboxItem.bind(this)
+    this.inboxItem = (n) => {
+      if (n.kind !== 'file_share') return baseItem(n)
+      const base = { id: n.id, eventType: n.code, sourceId: n.id, code: n.code, createdAt: n.createdAt, readAt: n.readAt, chatId: null }
+      const nameOf = (id: string | undefined) => (id ? this.users.find((u) => u.id === id)?.name ?? null : null)
+      if (n.code === 'file.access_answered') return { ...base, link: null, fileShare: { by: null, name: null, linkId: null } }
+      if (n.code === 'file.access_requested') {
+        const r = this.fileRequests.find((x) => x.id === n.requestId)
+        const viewer = this.users.find((u) => u.id === n.userId)
+        const there = !!r && this.files.has(r.path)
+        if (!r || !there) return { ...base, link: null, fileShare: { by: r ? nameOf(r.userId) : null, name: null, linkId: null, gone: true as const, ...(r ? { requestId: r.id, state: 'closed' as const } : {}) } }
+        return { ...base, link: null, fileShare: { by: nameOf(r.userId), name: r.path.slice(r.path.lastIndexOf('/') + 1), linkId: r.linkId, ...(r.note ? { note: r.note } : {}), requestId: r.id, state: r.state, ...(r.state === 'pending' && viewer && this.canShareFile(r.path, viewer) ? { canAnswer: true as const } : {}) } }
+      }
+      if (n.batchId) {
+        const b = this.fileBatches.get(n.batchId)
+        const viewer = this.users.find((u) => u.id === n.userId)
+        const open = b && viewer ? b.paths.filter((p) => this.files.has(p) && (this.access(p, viewer) !== 'none' || this.grantedFile(p, viewer))) : []
+        if (!open.length) return { ...base, sourceId: `b:${n.batchId}`, link: null, fileShare: { by: nameOf(n.byId), name: null, linkId: null, gone: true as const } }
+        return { ...base, sourceId: `b:${n.batchId}`, link: 'file' as const, fileShare: { by: nameOf(n.byId), name: null, linkId: null, count: open.length, batchId: n.batchId } }
+      }
+      const there = !!n.path && this.files.has(n.path)
+      if (!there) return { ...base, link: null, fileShare: { by: nameOf(n.byId), name: null, linkId: null, gone: true as const } }
+      return { ...base, link: n.linkId ? 'file' as const : null, fileShare: { by: nameOf(n.byId), name: n.path!.slice(n.path!.lastIndexOf('/') + 1), linkId: n.linkId ?? null } }
+    }
+    const baseReset = this.reset.bind(this)
+    this.reset = (o) => {
+      this.fileLinks = new Map()
+      this.fileGrants = new Map()
+      this.fileCreators = new Map()
+      this.fileGrantMeta = new Map()
+      this.fileRequests = []
+      this.fileRequestLimit = Infinity
+      this.lastRemoveFileLinks = null
+      this.fileBatches = new Map()
+      baseReset(o)
+    }
+    const baseControl = this.testControl.bind(this)
+    this.testControl = async (p, req) => {
+      if (p !== '/__test/file-shares') return baseControl(p, req)
+      // GET: what the last folder rules save sent as removeFileLinks (null: not sent)
+      if (req.method === 'GET') return Response.json({ lastRemoveFileLinks: this.lastRemoveFileLinks })
+      const body = (await req.json().catch(() => ({}))) as { off?: boolean; limit?: number; grants?: { path: string; to: string; by: string; at: string; text?: string }[] }
+      if (body.off) this.settings = { ...this.settings, memberFileShares: false }
+      // Shared with me's fixtures: a file shared by name by `by` at `at` (the file made when missing), with its notice
+      for (const g of body.grants ?? []) {
+        if (!this.files.has(g.path)) this.putFile(g.path, g.text ?? `# ${g.path.slice(g.path.lastIndexOf('/') + 1)}\n`)
+        this.fileGrants.set(g.path, [...(this.fileGrants.get(g.path) ?? []).filter((x) => !(x.subjectType === 'user' && x.subjectId === g.to)), { subjectType: 'user', subjectId: g.to }])
+        this.fileGrantMeta.set(`${g.path}\u0000user:${g.to}`, { by: g.by, at: g.at })
+        this.note(g.to, { kind: 'file_share', code: 'file.shared', byId: g.by, path: g.path, linkId: this.fileLinkOf(g.path) })
+      }
+      if (body.limit !== undefined) this.fileRequestLimit = body.limit
+      if (!this.files.has('users/olga/notes.md')) {
+        for (const d of ['users/bob']) this.files.set(d, { type: 'folder', mtime: now() })
+        this.putFile('users/olga/notes.md', '# Notes\n\nQuarter plan, first draft.\n')
+        this.putFile('users/olga/draft.md', '# Draft\n')
+        this.putFile('users/olga/report.md', '# Report\n')
+        this.putFile('secret/budget.md', '# Budget\n')
+        this.fileCreators.set('secret/budget.md', 'bob')
+        this.fileCreators.set('marketing/plan.md', 'olga')
+        this.fileLinks.set(FILE_LINK_OPEN, 'users/olga/notes.md')
+        this.fileLinks.set(FILE_LINK_ASK, 'secret/budget.md')
+        this.fileGrants.set('users/olga/notes.md', [{ subjectType: 'user', subjectId: 'bob' }])
+        const report = this.fileLinkOf('users/olga/report.md')
+        const r = { id: uuidv7(), linkId: report, path: 'users/olga/report.md', userId: 'bob', ownerId: 'olga', note: 'For the Monday review, please.', at: now(), state: 'pending' as const }
+        this.fileRequests.push(r)
+        this.note('olga', { kind: 'file_share', code: 'file.unshared_by_move', byId: 'bob', path: 'users/olga/notes.md', linkId: FILE_LINK_OPEN })
+        this.note('olga', { kind: 'file_share', code: 'file.access_answered' })
+        this.note('olga', { kind: 'file_share', code: 'file.shared', byId: 'bob', path: 'marketing/plan.md', linkId: this.fileLinkOf('marketing/plan.md') })
+        this.note('olga', { kind: 'file_share', code: 'file.access_requested', requestId: r.id })
+      }
+      return Response.json({ ok: true, open: FILE_LINK_OPEN, ask: FILE_LINK_ASK })
+    }
+  }
+
+  private installFolderShares() {
+    const h = this.handlers
+    type Sub = { subjectType: 'user' | 'group'; subjectId: string }
+    const key = (x: Sub) => `${x.subjectType}:${x.subjectId}`
+    const isFolder = (p: string) => this.files.get(p)?.type === 'folder'
+    const base = (p: string) => p.slice(p.lastIndexOf('/') + 1)
+    const reaches = (x: Sub, u: User) => u.role !== 'guest' && u.status === 'active' && (x.subjectType === 'user' ? x.subjectId === u.id : x.subjectId === FILE_SHARE_EVERYONE || u.groupIds.includes(x.subjectId))
+    /** the folders at or above `p` that can carry a share (users/<id>/<name>/… and deeper), nearest first */
+    const above = (p: string, self = true) => {
+      const segs = p.split('/')
+      const out: string[] = []
+      if (segs[0] !== 'users') return out
+      for (let n = self ? segs.length : segs.length - 1; n >= 3; n--) out.push(segs.slice(0, n).join('/'))
+      return out
+    }
+    const shared = (p: string) => isFolder(p) && (this.fileGrants.get(p)?.length ?? 0) > 0
+    /** the shared folder at or above `p` that lets `u` in (live, not paused), nearest first; null: none */
+    const grantFor = (p: string, u: User) => above(p).find((f) => isFolder(f) && !this.folderPaused.has(f) && (this.fileGrants.get(f) ?? []).some((x) => reaches(x, u))) ?? null
+    const ownerOf = (p: string) => p.split('/')[1] ?? ''
+    const blockOf = (p: string, u: User): FolderShareBlock | null => {
+      const segs = p.split('/')
+      if (segs[0] !== 'users') return 'team_folder'
+      if (segs.length < 3) return 'root'
+      if (segs[1] !== u.id || !offersFolderShare(p, u.id)) return 'system_place'
+      if (this.projects.some((x) => x.folderPath === p || x.folderPath.startsWith(p + '/') || p.startsWith(x.folderPath + '/'))) return 'project'
+      return this.folderBlocks.get(p) ?? null
+    }
+    const changed = () => this.publish({ type: 'notice', data: { level: 'info', code: 'file_shares_changed', message: '' } })
+    const holds = (p: string) => {
+      const kids = [...this.files.entries()].filter(([q]) => q.startsWith(p + '/') && !q.slice(p.length + 1).includes('/') && !base(q).startsWith('.'))
+      return { files: kids.filter(([, n]) => n.type === 'file').length, folders: kids.filter(([, n]) => n.type === 'folder').length, more: false }
+    }
+    const ownShares = (p: string) => {
+      const rows = [...this.fileGrants].filter(([q, l]) => q.startsWith(p + '/') && l.length && this.files.has(q)).sort(([a], [b]) => a.localeCompare(b))
+      if (!rows.length) return undefined
+      const people = new Set(rows.flatMap(([, l]) => l.map(key)))
+      return { files: rows.filter(([q]) => !isFolder(q)).length, folders: rows.filter(([q]) => isFolder(q)).length, people: people.size, names: rows.slice(0, 5).map(([q]) => ({ name: base(q), folder: isFolder(q) })) }
+    }
+    const through = (p: string, u: User) => {
+      if (ownerOf(p) !== u.id) return {}
+      const rows = above(p, false).filter((f) => shared(f) && !this.folderPaused.has(f))
+      return rows.length ? { through: rows.slice(0, 8).map((f) => ({ path: f, name: base(f), people: this.fileSharesView(f, u).people })) } : {}
+    }
+    const view = (p: string, u: User) => {
+      const b = this.fileSharesView(p, u)
+      if (ownerOf(p) !== u.id || !p.startsWith('users/')) return { path: p, link: null, canShare: false, owner: null, mine: false, teamFile: !p.startsWith('users/'), people: [], kind: 'folder' as const, blocked: 'team_folder' as const }
+      const block = blockOf(p, u)
+      const off = u.role === 'member' && !this.settings.memberFileShares
+      const own = ownShares(p)
+      return {
+        ...b, kind: 'folder' as const, canShare: !block && !off, ...(off ? { off: true as const } : {}),
+        people: block && block !== 'disk' && block !== 'run_active' ? [] : b.people,
+        ...(block ? { blocked: block } : {}), ...(this.folderPaused.has(p) && shared(p) ? { paused: true as const } : {}),
+        holds: holds(p), ...(own ? { ownShares: own } : {}), ...through(p, u), ...(this.folderWideSaves ? { wideSavesOn: true as const } : {}),
+      }
+    }
+    const saveUndo = (u: User, p: string, grants: Sub[]) => {
+      if (!grants.length) return null
+      const id = crypto.randomUUID().replace(/-/g, '').slice(0, 22)
+      const until = Date.now() + SHARE_UNDO_MS
+      this.shareUndos.set(id, { userId: u.id, path: p, grants: grants.map((x) => ({ subjectType: x.subjectType, subjectId: x.subjectId })), until, used: false })
+      return { id, until: new Date(until).toISOString() }
+    }
+    const placeRefusal = (block: FolderShareBlock): never => block === 'disk'
+      ? fail('validation', 400, 'Folders can\'t be shared on this server\'s disk. Share the files instead.', undefined, { reason: 'folder_share_disk', block })
+      : block === 'run_active'
+        ? fail('conflict', 409, 'A dev environment task of yours is running and can write in this folder. Stop it or wait until it ends, then share.', undefined, { reason: 'folder_share_run_active' })
+        : fail('validation', 400, 'This folder can\'t be shared.', undefined, { reason: 'folder_share_place', block })
+
+    // ---- the Share dialog's read and save ----
+    const baseShares = h.fileShares!
+    h.fileShares = (c) => {
+      const p = c.query.path!
+      if (!isFolder(p)) {
+        const r = baseShares(c) as ReturnType<MockServer['fileSharesView']>
+        return { ...r, ...through(p, c.user) }
+      }
+      if (this.access(p, c.user) === 'none') fail('not_found', 404)
+      return view(p, c.user)
+    }
+    const basePut = h.putFileShares!
+    h.putFileShares = (c) => {
+      const p: string = c.body.path
+      const add = (c.body.add ?? []) as Sub[]
+      const remove = (c.body.remove ?? []) as Sub[]
+      if (!isFolder(p)) {
+        // a file: Stop takes everyone off, and a removal answers its undo (the owner's, whatever the team switch says)
+        const held = [...(this.fileGrants.get(p) ?? [])]
+        const gone = c.body.stop ? held : held.filter((x) => remove.some((y) => key(y) === key(x)))
+        if (!add.length && gone.length && this.fileOwner(p) === c.user.id) {
+          this.fileGrants.set(p, held.filter((x) => !gone.some((y) => key(y) === key(x))))
+          changed()
+          return { ...this.fileSharesView(p, c.user), ...through(p, c.user), undo: saveUndo(c.user, p, gone)! }
+        }
+        const r = basePut({ ...c, body: { ...c.body, stop: undefined } }) as ReturnType<MockServer['fileSharesView']>
+        changed()
+        const u = gone.length ? saveUndo(c.user, p, gone) : null
+        return { ...r, ...through(p, c.user), ...(u ? { undo: u } : {}) }
+      }
+      if (this.access(p, c.user) === 'none') fail('not_found', 404)
+      if (!p.startsWith('users/')) fail('validation', 400, 'This is a folder.', undefined, { reason: 'is_folder' })
+      if (ownerOf(p) !== c.user.id) fail('forbidden', 403, 'Only the owner can share this folder.', undefined, { reason: 'file_share_not_owner' })
+      const block = blockOf(p, c.user)
+      if (c.body.resume) {
+        if (block && block !== 'run_active') placeRefusal(block)
+        this.folderPaused.delete(p)
+        changed()
+        return view(p, c.user)
+      }
+      const held = [...(this.fileGrants.get(p) ?? [])]
+      if (!add.length) {
+        const gone = c.body.stop ? held : held.filter((x) => remove.some((y) => key(y) === key(x)))
+        if (!gone.length) return view(p, c.user)
+        this.fileGrants.set(p, held.filter((x) => !gone.some((y) => key(y) === key(x))))
+        changed()
+        return { ...view(p, c.user), undo: saveUndo(c.user, p, gone)! }
+      }
+      if (block) placeRefusal(block)
+      if (c.user.role === 'member' && !this.settings.memberFileShares) fail('forbidden', 403, 'Your team turned off sharing files for members.', undefined, { reason: 'file_shares_off' })
+      if (this.folderPaused.has(p) && held.length) fail('conflict', 409, 'Sharing of this folder is paused. The folder on the server is not the one you shared. Resume it to share it again.', undefined, { reason: 'folder_share_paused' })
+      for (const x of add) {
+        const u = x.subjectType === 'user' ? this.users.find((y) => y.id === x.subjectId) : null
+        if (x.subjectType === 'user' && (!u || u.role === 'guest' || u.id === c.user.id)) fail('validation', 400, 'You can\'t share with that person.', undefined, { reason: 'unknown_subject' })
+        if (x.subjectType === 'group' && x.subjectId !== FILE_SHARE_EVERYONE && (!this.groups.some((g) => g.id === x.subjectId) || (c.user.role === 'member' && !c.user.groupIds.includes(x.subjectId)))) fail('validation', 400, 'You can\'t share with that group.', undefined, { reason: 'unknown_subject' })
+      }
+      const before = new Set(this.users.filter((u) => grantFor(p, u)).map((u) => u.id))
+      const fresh = add.filter((x) => !held.some((y) => key(y) === key(x)))
+      if (held.length + fresh.length > FILE_SHARE_MAX) fail('validation', 400, `A folder can be shared with at most ${FILE_SHARE_MAX} people and groups.`, undefined, { reason: 'file_share_full' })
+      const gone = held.filter((x) => remove.some((y) => key(y) === key(x)))
+      this.fileGrants.set(p, [...held.filter((x) => !gone.includes(x)), ...fresh])
+      for (const x of fresh) this.fileGrantMeta.set(`${p}\u0000${key(x)}`, { by: c.user.id, at: now() })
+      const linkId = this.fileLinkOf(p)
+      for (const u of this.users) if (u.id !== c.user.id && !before.has(u.id) && grantFor(p, u)) this.note(u.id, { kind: 'file_share', code: 'file.shared', byId: c.user.id, path: p, linkId, folder: 'shared' })
+      changed()
+      const undo = saveUndo(c.user, p, gone)
+      return { ...view(p, c.user), ...(undo ? { undo } : {}) }
+    }
+    h.undoFileShares = (c) => {
+      const s = this.shareUndos.get(c.body.id)
+      if (!s || s.userId !== c.user.id || s.used || s.until < Date.now() || !this.files.has(s.path)) fail('not_found', 404)
+      s!.used = true
+      const held = [...(this.fileGrants.get(s!.path) ?? [])]
+      let restored = 0, skipped = 0
+      for (const x of s!.grants) {
+        const ok = x.subjectType === 'user' ? this.users.some((u) => u.id === x.subjectId && u.status === 'active' && u.role !== 'guest') : x.subjectId === FILE_SHARE_EVERYONE || this.groups.some((g) => g.id === x.subjectId)
+        if (!ok || held.some((y) => key(y) === key(x))) { skipped++; continue }
+        held.push(x)
+        restored++
+      }
+      this.fileGrants.set(s!.path, held)
+      changed()
+      const v = isFolder(s!.path) ? view(s!.path, c.user) : { ...this.fileSharesView(s!.path, c.user), ...through(s!.path, c.user) }
+      return { ...v, restored, skipped }
+    }
+    const baseLink = h.fileLink!
+    h.fileLink = (c) => {
+      const p: string = c.body.path
+      if (!isFolder(p) || ownerOf(p) !== c.user.id || !p.startsWith('users/')) return baseLink(c)
+      const block = blockOf(p, c.user)
+      if (block) placeRefusal(block)
+      const id = this.fileLinkOf(p)
+      return { id, url: fileLinkUrl(id) }
+    }
+
+    // ---- the link page, its listing, entry and download ----
+    /** the path inside a shared folder: names only, never '.', '..', hidden or empty (as share-places.ts childSegs) */
+    const inside = (root: string, sub: unknown): string | null => {
+      if (typeof sub !== 'string') return null
+      if (sub === '') return root
+      const names = sub.split('/')
+      if (names.some((n) => n === '' || n === '.' || n === '..' || n.startsWith('.') || n.includes('\\'))) return null
+      return `${root}/${sub}`
+    }
+    /** the shared folder `id` opens `sub` for `u`: by its owner, or a live, unpaused share at or above it */
+    const openChild = (id: string, sub: unknown, u: User): { root: string; p: string } | null => {
+      const root = this.fileLinks.get(id)
+      if (!root || !isFolder(root) || u.role === 'guest') return null
+      if (this.folderPaused.has(root)) return null
+      const p = inside(root, sub)
+      if (!p || !this.files.has(p)) return null
+      if (ownerOf(root) === u.id) return { root, p }
+      return grantFor(p, u) && above(p).includes(root) ? { root, p } : null
+    }
+    const baseShared = h.sharedFile!
+    h.sharedFile = (c) => {
+      const root = this.fileLinks.get(c.params.id!)
+      if (!root || !isFolder(root)) return baseShared(c)
+      if (c.user.role === 'guest') fail('forbidden', 403)
+      if (openChild(c.params.id!, '', c.user)) {
+        for (const x of this.inbox) if (x.userId === c.user.id && x.kind === 'file_share' && x.code === 'file.shared' && x.linkId === c.params.id && !x.readAt) x.readAt = now()
+        const via = grantFor(root, c.user)
+        const meta = via ? (this.fileGrants.get(via) ?? []).filter((x) => reaches(x, c.user)).map((x) => this.fileGrantMeta.get(`${via}\u0000${key(x)}`)).find(Boolean) : null
+        const mine = ownerOf(root) === c.user.id
+        return { status: 'open', kind: 'folder', name: base(root), sharedBy: mine ? null : this.users.find((u) => u.id === (meta?.by ?? ownerOf(root)))?.name ?? null, mine }
+      }
+      const owner = this.users.find((u) => u.id === ownerOf(root))
+      const waiting = this.fileRequests.find((r) => r.path === root && r.userId === c.user.id && r.state === 'pending')
+      const canAsk = !this.folderPaused.has(root) && !!owner && !(owner.role === 'member' && !this.settings.memberFileShares)
+      return { status: 'no_access', canAsk, askedAt: waiting?.at ?? null }
+    }
+    h.sharedFolderList = (c) => {
+      const o = openChild(c.params.id!, c.query.sub ?? '', c.user)
+      if (!o || !isFolder(o.p)) fail('not_found', 404)
+      const { root, p } = o!
+      const items = [...this.files.entries()]
+        .filter(([q]) => q.startsWith(p + '/') && !q.slice(p.length + 1).includes('/') && !base(q).startsWith('.'))
+        .map(([q, n]) => ({ name: base(q), dir: n.type === 'folder', size: n.type === 'file' ? n.data!.byteLength : null, modifiedAt: n.mtime, mime: n.type === 'file' ? mimeOf(q) ?? null : null }))
+        .sort((a, b) => (a.dir !== b.dir ? (a.dir ? -1 : 1) : a.name.localeCompare(b.name)))
+      return { crumbs: [base(root), ...(p === root ? [] : p.slice(root.length + 1).split('/'))], items, next: null }
+    }
+    h.sharedFolderEntry = (c) => {
+      const o = openChild(c.params.id!, c.query.sub, c.user)
+      const n = o ? this.files.get(o.p) : undefined
+      if (!o || !n || n.type !== 'file') fail('not_found', 404)
+      return { name: base(o!.p), size: n!.data!.byteLength, mime: mimeOf(o!.p) ?? null }
+    }
+    const baseDownload = h.sharedFileDownload!
+    h.sharedFileDownload = (c) => {
+      const root = this.fileLinks.get(c.params.id!)
+      if (!root || !isFolder(root)) {
+        if (c.query.sub !== undefined) fail('not_found', 404)
+        return baseDownload(c)
+      }
+      const o = openChild(c.params.id!, c.query.sub, c.user)
+      const n = o ? this.files.get(o.p) : undefined
+      if (!o || !n || n.type !== 'file' || !c.query.sub) fail('not_found', 404)
+      const name = base(o!.p)
+      return new Response(n!.data! as unknown as BodyInit, { headers: { 'content-type': mimeOf(o!.p) ?? 'application/octet-stream', 'content-length': String(n!.data!.byteLength), 'content-disposition': `${c.query.disposition === 'inline' ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`, 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox; default-src 'none'" } })
+    }
+    const baseAsk = h.requestFileAccess!
+    h.requestFileAccess = (c) => {
+      const root = this.fileLinks.get(c.params.id!)
+      if (root && isFolder(root) && this.folderPaused.has(root)) fail('forbidden', 403, undefined, undefined, { reason: 'file_request_off' })
+      return baseAsk(c)
+    }
+
+    // ---- Shared with me, the Files listing's marks, the counts ----
+    const baseMine = h.sharedWithMe!
+    h.sharedWithMe = async (c) => {
+      const r = (await baseMine(c)) as { items: { linkId: string; name: string; sharedBy: string | null; sharedAt: string; kind?: 'folder' }[]; next: string | null }
+      const files = r.items.filter((i) => !isFolder(this.fileLinks.get(i.linkId) ?? ''))
+      const folders = [...this.fileGrants.keys()].filter((p) => isFolder(p) && ownerOf(p) !== c.user.id && !this.folderPaused.has(p) && (this.fileGrants.get(p) ?? []).some((x) => reaches(x, c.user))).map((p) => {
+        const g = (this.fileGrants.get(p) ?? []).filter((x) => reaches(x, c.user)).map((x) => this.fileGrantMeta.get(`${p}\u0000${key(x)}`) ?? { by: ownerOf(p), at: '2026-11-01T09:00:00.000Z' }).sort((a, b) => b.at.localeCompare(a.at))[0]!
+        return { linkId: this.fileLinkOf(p), name: base(p), sharedBy: this.users.find((u) => u.id === g.by)?.name ?? null, sharedAt: g.at, kind: 'folder' as const }
+      })
+      return { items: [...folders, ...files].sort((a, b) => b.sharedAt.localeCompare(a.sharedAt)), next: r.next }
+    }
+    const baseTree = h.tree!
+    h.tree = async (c) => {
+      const r = (await baseTree(c)) as TreeResponse
+      const p = r.path
+      if (!p.startsWith(`users/${c.user.id}`)) return r
+      const covered = above(p).some((f) => shared(f) && !this.folderPaused.has(f))
+      return { ...r, entries: r.entries.map((e) => ((this.fileGrants.get(e.path)?.length ?? 0) > 0 ? { ...e, shared: 'own' as const } : covered ? { ...e, shared: 'through' as const } : e)) }
+    }
+    // like server/src/team-files/service.ts move (askWiden): into a folder of the mover's own that they share, from a place
+    // its people could not open, is asked first (409 audience_widened with how many more people)
+    const baseMove = h.move!
+    h.move = (c) => {
+      const to: string = c.body.to
+      if (c.body.askWiden && !c.body.confirm && ownerOf(to) === c.user.id && to.startsWith('users/')) {
+        const added = this.users.filter((u) => u.id !== c.user.id && grantFor(parentOf(to), u) !== null && grantFor(c.body.from, u) === null).length
+        if (added > 0) throw new Fail('conflict', 409, undefined, undefined, { reason: 'audience_widened', viewersAdded: added })
+      }
+      return baseMove(c)
+    }
+    h.fileSharesCount = () => {
+      const rows = [...this.fileGrants].filter(([p, l]) => l.length && this.files.has(p))
+      return { files: rows.filter(([p]) => !isFolder(p)).length, people: new Set(rows.flatMap(([, l]) => l.map(key))).size, folders: rows.filter(([p]) => isFolder(p)).length }
+    }
+    const baseRemoveAll = h.removeAllFileShares!
+    h.removeAllFileShares = (c) => {
+      baseRemoveAll(c)
+      this.shareUndos.clear()
+      changed()
+      return h.fileSharesCount!(c)
+    }
+
+    // ---- notices: a folder shared with me; to its owner, paused ----
+    const baseItem = this.inboxItem.bind(this)
+    this.inboxItem = (n) => {
+      const item = baseItem(n)
+      const folder = (n as { folder?: 'shared' | 'paused' | 'ended' }).folder
+      if (n.kind !== 'file_share' || !folder || !item.fileShare || item.fileShare.gone) return item
+      if (folder === 'paused' && !this.folderPaused.has(n.path ?? '')) return { ...item, link: null, fileShare: { by: null, name: null, linkId: null, gone: true as const } }
+      return { ...item, ...(folder === 'ended' ? { link: null } : {}), fileShare: { ...item.fileShare, ...(folder !== 'shared' ? { by: null } : {}), folder } }
+    }
+    const baseMe = this.me.bind(this)
+    this.me = (u, sid) => {
+      const m = baseMe(u, sid)
+      // always true, as on the server (kept for builds from before; the web does not read it)
+      return { ...m, server: { ...m.server, folderShares: true as const } }
+    }
+    const baseReset = this.reset.bind(this)
+    this.reset = (o) => {
+      this.folderPaused = new Set()
+      this.folderBlocks = new Map()
+      this.folderWideSaves = false
+      this.shareUndos = new Map()
+      baseReset(o)
+    }
+    const baseControl = this.testControl.bind(this)
+    this.testControl = async (p, req) => {
+      if (p !== '/__test/folder-shares') return baseControl(p, req)
+      const body = (await req.json().catch(() => ({}))) as { world?: boolean; paused?: string[]; blocked?: Record<string, FolderShareBlock>; wide?: boolean; undoExpired?: boolean; grants?: { path: string; to: Sub; by: string; at?: string }[] }
+      if (body.wide !== undefined) this.folderWideSaves = body.wide
+      for (const [k, v] of Object.entries(body.blocked ?? {})) this.folderBlocks.set(k, v)
+      if (body.undoExpired) for (const s of this.shareUndos.values()) s.until = 0
+      if (body.world) {
+        for (const d of ['users/bob', 'users/bob/Work', 'users/bob/Work/Q4', 'users/bob/Drafts', 'users/bob/downloads']) this.files.set(d, { type: 'folder', mtime: '2026-11-12T09:00:00.000Z' })
+        this.putFile('users/bob/Work/Plan.md', '# Plan\n\nWhat we ship in Q4.\n')
+        this.putFile('users/bob/Work/Budget.csv', 'item,amount\nads,1200\ntools,300\n')
+        this.putFile('users/bob/Work/.hidden-notes.md', 'only Bob\n')
+        this.putFile('users/bob/Work/Q4/Notes.md', '# Q4 notes\n\nKick-off on Monday.\n')
+        this.putFile('users/bob/Drafts/Idea.md', '# Idea\n')
+        this.putFile('users/bob/downloads/report.pdf', '%PDF-1.4\n')
+      }
+      // a share made before (no notice): `to` on the folder at `path`, by `by`
+      for (const g of body.grants ?? []) {
+        this.fileGrants.set(g.path, [...(this.fileGrants.get(g.path) ?? []).filter((x) => key(x) !== key(g.to)), g.to])
+        this.fileGrantMeta.set(`${g.path}\u0000${key(g.to)}`, { by: g.by, at: g.at ?? now() })
+        this.fileLinkOf(g.path)
+      }
+      for (const f of body.paused ?? []) {
+        this.folderPaused.add(f)
+        this.note(ownerOf(f), { kind: 'file_share', code: 'file.unshared_by_move', path: f, linkId: this.fileLinkOf(f), folder: 'paused' })
+      }
+      changed()
+      return Response.json({ ok: true, links: Object.fromEntries([...this.fileLinks].filter(([, q]) => isFolder(q)).map(([id, q]) => [q, id])) })
+    }
+  }
+
+  private installAccessRequests() {
+    const h = this.handlers
+    const ctxOf = (u: User, params: Record<string, string>, body?: unknown, query: Record<string, string> = {}): Ctx => ({ user: u, params, query, body, req: new Request('http://mock.local/') })
+    const opens = async (kind: 'chat' | 'project', id: string, u: User) => {
+      try { await (kind === 'chat' ? h.getChat! : h.getProject!)(ctxOf(u, { id }, undefined, kind === 'project' ? { manage: '1' } : {})); return true } catch { return false }
+    }
+    const active = (id: string | undefined) => this.users.find((u) => u.id === id && u.status === 'active' && u.role !== 'guest')
+    const staff = () => this.users.filter((u) => u.status === 'active' && (u.role === 'owner' || u.role === 'admin'))
+    const projectAnswerers = (p: Project) => { const c = active(p.createdBy?.id); return c ? [c.id] : staff().map((u) => u.id) }
+    /** what a link's ask is about for `me` (null: unknown) */
+    const targetOf = (kind: 'chat' | 'project', id: string, me: User): { kind: 'chat' | 'project'; id: string; answerers: string[] } | null => {
+      if (kind === 'project') {
+        const p = this.projects.find((x) => x.id === id)
+        if (!p || p.inTrash) return null
+        if (p.folderPath.startsWith('users/')) return { kind, id, answerers: [] }
+        return { kind, id, answerers: me.role === 'owner' || me.role === 'admin' ? [] : projectAnswerers(p) }
+      }
+      const chat = this.chats.find((x) => x.id === id)
+      if (!chat || chat.deletedAt) return null
+      const shared = this.sharedChats.get(id)
+      if (chat.projectId) {
+        const p = this.projects.find((x) => x.id === chat.projectId)
+        if (!p || p.folderPath.startsWith('users/') || !shared) return { kind, id, answerers: [] }
+        return { kind: 'project', id: p.id, answerers: me.role === 'owner' || me.role === 'admin' ? [] : projectAnswerers(p) }
+      }
+      const owner = active(this.chatOwners.get(id) ?? shared?.by.id)
+      return { kind, id, answerers: owner ? [owner.id] : [] }
+    }
+    const waiting = (kind: string, id: string, userId: string) => this.accessRequests.find((r) => r.kind === kind && r.targetId === id && r.userId === userId && r.state === 'pending')
+    const kindOf = (k: string | undefined) => (k === 'chat' || k === 'project' ? k : fail('validation', 400, undefined, { 'params.kind': 'chat or project' }))
+    h.linkAccess = async (c) => {
+      if (c.user.role === 'guest') fail('forbidden', 403, undefined, undefined, { reason: 'access_request_off' })
+      const kind = kindOf(c.params.kind)
+      if (await opens(kind, c.params.id!, c.user)) return { status: 'open' }
+      const t = targetOf(kind, c.params.id!, c.user)
+      if (!t) return { status: 'unknown' }
+      const w = t.kind === kind ? waiting(t.kind, t.id, c.user.id) : undefined
+      return { status: 'no_access', canAsk: t.answerers.length > 0, askedAt: w?.at ?? null }
+    }
+    h.requestLinkAccess = async (c) => {
+      if (c.user.role === 'guest') fail('forbidden', 403, undefined, undefined, { reason: 'access_request_off' })
+      const kind = kindOf(c.params.kind)
+      if (await opens(kind, c.params.id!, c.user)) return { status: 'open' }
+      const t = targetOf(kind, c.params.id!, c.user) ?? fail('not_found', 404)
+      if (!t.answerers.length) fail('forbidden', 403, "You can't ask for access here. Ask the person who sent the link.", undefined, { reason: 'access_request_off' })
+      const w = waiting(t.kind, t.id, c.user.id)
+      if (w) return { status: 'already', askedAt: w.at }
+      const r = { id: uuidv7(), kind: t.kind, targetId: t.id, userId: c.user.id, note: c.body?.message ?? null, at: now(), state: 'pending' as const }
+      this.accessRequests.push(r)
+      for (const id of t.answerers) this.note(id, { kind: 'access_request', code: 'access.requested', requestId: r.id })
+      return { status: 'sent', askedAt: r.at }
+    }
+    const mayAnswer = (r: MockServer['accessRequests'][number], u: User) => {
+      if (r.kind === 'chat') return (this.chatOwners.get(r.targetId) ?? this.sharedChats.get(r.targetId)?.by.id) === u.id
+      const p = this.projects.find((x) => x.id === r.targetId)
+      return !!p && (p.createdBy?.id === u.id || u.role === 'owner' || u.role === 'admin')
+    }
+    h.answerAccessRequest = async (c) => {
+      const r = this.accessRequests.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      if (!mayAnswer(r, c.user)) fail('not_found', 404)
+      if (r.state !== 'pending') return { state: r.state }
+      const asker = this.users.find((u) => u.id === r.userId)
+      if (!asker || asker.status !== 'active') { r.state = 'closed'; return { state: 'closed' } }
+      if (await opens(r.kind, r.targetId, asker)) { r.state = 'approved'; return { state: 'approved' } }
+      if (c.body.answer === 'decline') {
+        r.state = 'declined'
+        this.note(r.userId, { kind: 'access_request', code: 'access.answered', requestId: r.id })
+        return { state: 'declined' }
+      }
+      if (r.kind === 'chat') {
+        const subjects = [...(this.peopleShared.get(r.targetId)?.subjects ?? []), { subjectType: 'user' as const, subjectId: r.userId }]
+        const out = (await h.putChatAudience!(ctxOf(c.user, { id: r.targetId }, { subjects, ...(c.body.confirmKey ? { confirmKey: c.body.confirmKey } : {}) }))) as { status: string; check?: unknown; confirmKey?: string }
+        if (out.status === 'confirm') return { state: 'confirm', check: out.check, confirmKey: out.confirmKey }
+      } else {
+        const a = (await h.getProjectAccess!(ctxOf(c.user, { id: r.targetId }))) as { participants: { subjectType: 'user' | 'group'; subjectId: string }[]; rulesHash: string }
+        await h.putProjectParticipants!(ctxOf(c.user, { id: r.targetId }, { participants: [...a.participants.map((x) => ({ subjectType: x.subjectType, subjectId: x.subjectId })), { subjectType: 'user', subjectId: r.userId }], expectedHash: a.rulesHash }))
+        this.note(r.userId, { kind: 'access_request', code: 'access.answered', requestId: r.id })
+      }
+      r.state = 'approved'
+      return { state: 'approved' }
+    }
+    const baseItem = this.inboxItem.bind(this)
+    this.inboxItem = (n) => {
+      if (n.kind !== 'access_request') return baseItem(n)
+      const base = { id: n.id, eventType: n.code, sourceId: n.id, code: n.code, createdAt: n.createdAt, readAt: n.readAt, chatId: null }
+      const r = this.accessRequests.find((x) => x.id === n.requestId)
+      const gone = { ...base, link: null, accessRequest: { kind: null, by: null, name: null, targetId: null, gone: true as const } }
+      if (!r) return gone
+      const nameOf = (kind: 'chat' | 'project', id: string) => (kind === 'chat' ? this.chats.find((x) => x.id === id)?.title : this.projects.find((x) => x.id === id)?.name) ?? null
+      if (n.code === 'access.answered') {
+        if (r.state !== 'approved' || r.kind !== 'project') return { ...base, link: null, accessRequest: { kind: null, by: null, name: null, targetId: null, state: 'declined' as const } }
+        return { ...base, link: 'project' as const, accessRequest: { kind: 'project' as const, by: null, name: nameOf('project', r.targetId), targetId: r.targetId, state: 'approved' as const } }
+      }
+      const viewer = this.users.find((u) => u.id === n.userId)
+      const may = !!viewer && mayAnswer(r, viewer)
+      return { ...base, link: null, accessRequest: { kind: r.kind, by: this.users.find((u) => u.id === r.userId)?.name ?? null, name: nameOf(r.kind, r.targetId), targetId: r.targetId, ...(r.note ? { note: r.note } : {}), requestId: r.id, state: r.state, ...(may && r.state === 'pending' ? { canAnswer: true as const } : {}) } }
+    }
+    const baseReset = this.reset.bind(this)
+    this.reset = (o) => { this.accessRequests = []; baseReset(o) }
+  }
+
+  private installPeopleShared() {
+    const h = this.handlers
+    const over = (name: ApiName, fn: (c: Ctx, base: Handler) => unknown) => {
+      const base = h[name]!
+      h[name] = (c) => fn(c, base)
+    }
+    const key = (s: readonly { subjectType: string; subjectId: string }[]) => s.map((x) => `${x.subjectType}:${x.subjectId}`).sort().join(',')
+    const chatOf = (id: string) => this.chats.find((x) => x.id === id) ?? fail('not_found', 404)
+    const inIt = (chatId: string, u: User) => this.peopleAudience(chatId).includes(u.id)
+
+    const baseView = this.sharedView.bind(this)
+    this.sharedView = (chat, viewer) => {
+      const ps = this.peopleShared.get(chat.id)
+      if (!ps) return baseView(chat, viewer)
+      const s = this.sharedChats.get(chat.id)!
+      const aud = this.peopleAudience(chat.id)
+      if (!aud.includes(viewer.id)) return null
+      const creator = s.by.id === viewer.id
+      // a group in it: how many see it only for its creator and admins (S8)
+      const hidden = ps.subjects.some((x) => x.subjectType === 'group') && !creator && viewer.role === 'member'
+      const { waiting: _w, unseen: _u, shared: _s, ...rest } = chat
+      const runner = s.runner && s.runner !== viewer.id ? this.users.find((u) => u.id === s.runner) : undefined
+      return {
+        ...rest,
+        ...(s.runner === viewer.id && s.waiting ? { waiting: true as const } : {}),
+        ...(runner && s.waiting ? { waitsFor: runner.name } : {}),
+        ...(chat.unseen && creator ? { unseen: true as const } : {}),
+        shared: {
+          kind: 'people' as const, by: s.by, audience: hidden ? 0 : aud.length, ...(hidden ? { audienceHidden: true as const } : {}),
+          answering: runner ? { name: runner.name, ...(s.waiting ? { waiting: true as const } : {}) } : null,
+          ...this.othersWaiting(chat.id, viewer.id),
+          mine: true, canDelete: creator, canUpload: !this.allConfidential,
+        },
+      }
+    }
+    const baseReset = this.reset.bind(this)
+    this.reset = (o) => {
+      this.peopleShared = new Map()
+      this.peopleHidden = new Set()
+      this.peoplePast = new Map()
+      this.peopleConfirm = null
+      this.peopleFail = 0
+      this.peopleNotCopied = 0
+      baseReset(o)
+    }
+    // a people-shared chat's chat.updated without the chat (deleted, purged): to everyone who sees it
+    const basePublish = this.publish.bind(this)
+    this.publish = (ev) => {
+      const chatId = (ev.data as { chatId?: unknown }).chatId
+      if (ev.type === 'chat.updated' && typeof chatId === 'string' && this.peopleShared.has(chatId) && !ev.data.chat) {
+        const aud = this.peopleAudience(chatId)
+        return this.sharedSend((uid) => (aud.includes(uid) ? ev : null))
+      }
+      return basePublish(ev)
+    }
+    const baseControl = this.testControl.bind(this)
+    this.testControl = async (p, req) => {
+      if (p !== '/__test/chat-share') return baseControl(p, req)
+      const body = (await req.json().catch(() => ({}))) as { confirm?: MockServer['peopleConfirm']; fail?: number; filesNotCopied?: number; previewFail?: number }
+      if (body.previewFail !== undefined) this.peoplePreviewFail = body.previewFail
+      if (body.confirm !== undefined) this.peopleConfirm = body.confirm
+      if (body.filesNotCopied !== undefined) this.peopleNotCopied = body.filesNotCopied
+      if (body.fail !== undefined) this.peopleFail = body.fail
+      return Response.json({ ok: true })
+    }
+
+    // my lists leave out what I hid (a search still finds it)
+    over('listChats', (c, base) => {
+      const out = base(c) as { items: Chat[]; nextCursor: string | null }
+      if (c.query.q?.trim()) return out
+      return { ...out, items: out.items.filter((x) => !this.peopleHidden.has(`${c.user.id}:${x.id}`)) }
+    })
+    // opening it brings it back (POST /api/chats/:id/seen)
+    over('markChatSeen', (c, base) => {
+      const out = base(c)
+      const k = `${c.user.id}:${c.params.id}`
+      if (this.peopleShared.has(c.params.id!) && this.peopleHidden.delete(k)) {
+        const v = this.sharedView(chatOf(c.params.id!), c.user)
+        if (v) this.sharedSend((uid) => (uid === c.user.id ? { type: 'chat.updated', data: { chatId: v.id, change: 'updated', chat: { ...v, shared: { ...v.shared!, ...this.sharedPeople(v.id, uid) } } } } : null))
+      }
+      return out
+    })
+    // never into a project (409 shared_chat_move, in its own words)
+    over('updateChat', (c, base) => {
+      if (this.peopleShared.has(c.params.id!) && c.body.projectId !== undefined && c.body.projectId !== chatOf(c.params.id!).projectId) {
+        if (!inIt(c.params.id!, c.user)) fail('not_found', 404)
+        fail('conflict', 409, CHAT_TEXT.chatShareMovePeople?.ko ?? '공유한 채팅은 프로젝트로 옮길 수 없어요.', { 'body.projectId': 'shared_chat_move' }, { reason: 'shared_chat_move' })
+      }
+      return base(c)
+    })
+
+    const rowsOf = (chatId: string, viewer: User) => {
+      const ps = this.peopleShared.get(chatId)!
+      const s = this.sharedChats.get(chatId)!
+      const full = s.by.id === viewer.id || viewer.role !== 'member'
+      return ps.subjects.flatMap((x): ChatAudience['subjects'] => {
+        if (x.subjectType === 'user') {
+          const u = this.users.find((y) => y.id === x.subjectId)
+          const inGroups = full ? ps.subjects.filter((g) => g.subjectType === 'group' && (viewer.role !== 'member' || !!this.groups.find((y) => y.id === g.subjectId)?.memberIds.includes(viewer.id)) && !!this.groups.find((y) => y.id === g.subjectId)?.memberIds.includes(x.subjectId)).map((g) => g.subjectId) : []
+          return u ? [{ subjectType: 'user' as const, subjectId: u.id, name: u.name, ...(inGroups.length ? { inGroups } : {}) }] : []
+        }
+        const g = this.groups.find((y) => y.id === x.subjectId)
+        if (!g) return []
+        const members = g.memberIds.filter((id) => this.users.some((u) => u.id === id && u.status === 'active')).length
+        return [{ subjectType: 'group' as const, subjectId: g.id, name: g.name, ...(full ? { members } : {}), ...(g.memberIds.includes(viewer.id) ? { mine: true as const } : {}) }]
+      })
+    }
+    const audienceOf = (chat: Chat, viewer: User): ChatAudience => {
+      const s = this.sharedChats.get(chat.id)
+      const ownerId = s?.by.id ?? this.chatOwners.get(chat.id) ?? viewer.id
+      const owner = this.users.find((u) => u.id === ownerId)
+      const by = { id: ownerId, name: owner?.name ?? ownerId }
+      // a side chat: its room, the only people it can be shared with
+      const people = chat.sideRoomId ? this.sideRoomPeople(chat.sideRoomId) : null
+      const roomRow = chat.sideRoomId ? this.rooms.find((r) => r.id === chat.sideRoomId) : undefined
+      const room = people && roomRow ? { room: { id: roomRow.id, name: roomRow.name ?? '', members: people.length, shared: !!this.peopleShared.get(chat.id)?.room } } : {}
+      if (!this.peopleShared.has(chat.id)) {
+        if (s) return { kind: 'project', canEdit: false, by, subjects: [] }
+        return { kind: 'private', canEdit: ownerId === viewer.id && !chat.projectId && (!chat.sideRoomId || !!people), by, subjects: [], ...room }
+      }
+      const groups = this.peopleShared.get(chat.id)!.subjects.some((x) => x.subjectType === 'group')
+      const full = ownerId === viewer.id || viewer.role !== 'member'
+      return { kind: 'people', canEdit: ownerId === viewer.id, by, subjects: rowsOf(chat.id, viewer), ...(!groups || full ? { count: this.peopleAudience(chat.id).length } : {}), ...room }
+    }
+    /** the chat as `u` may see it here: anyone else gets the 404 of a missing chat */
+    const sees = (chatId: string, u: User): Chat => {
+      const chat = chatOf(chatId)
+      if (chat.deletedAt) fail('not_found', 404)
+      if (this.peopleShared.has(chatId)) { if (!inIt(chatId, u)) fail('not_found', 404); return chat }
+      const s = this.sharedChats.get(chatId)
+      if (s) { if (!this.sharedView(chat, u)) fail('not_found', 404); return chat }
+      if ((this.chatOwners.get(chatId) ?? u.id) !== u.id) fail('not_found', 404)
+      return chat
+    }
+    h.getChatAudience = (c) => audienceOf(sees(c.params.id!, c.user), c.user)
+    // someone who was one of its people and does not see it now: the 404 says why (server/src/chat/shared.ts chatFor)
+    for (const name of ['getChat', 'listMessages'] as const) {
+      over(name, (c, base) => {
+        try { return base(c) } catch (e) {
+          const chat = this.chats.find((x) => x.id === c.params.id)
+          const was = !!chat && !chat.deletedAt && !chat.projectId && (this.chatOwners.get(chat.id) ?? this.sharedChats.get(chat.id)?.by.id) !== c.user.id && !!this.peoplePast.get(chat.id)?.has(c.user.id)
+          if (e instanceof Fail && e.status === 404 && was) fail('not_found', 404, '이 채팅은 더 이상 나와 공유되어 있지 않아요.', undefined, { reason: 'no_longer_shared' })
+          throw e
+        }
+      })
+    }
+    // the save and its dry run (the Share dialog's preview, QA TC-3092): one body, `dry` returns the check and its key
+    const putOrPreview = (c: Ctx & { body: { subjects: unknown[]; confirmKey?: string; room?: boolean } }, dry: boolean): unknown => {
+      const chat = sees(c.params.id!, c.user)
+      const no = (status: number, reason: string, message: string): never => fail(status === 400 ? 'validation' : 'conflict', status, message, undefined, { reason })
+      const s = this.sharedChats.get(chat.id)
+      const ownerId = s?.by.id ?? this.chatOwners.get(chat.id) ?? c.user.id
+      if (ownerId !== c.user.id) fail('forbidden', 403, '이 채팅을 볼 수 있는 사람은 채팅을 시작한 사람만 바꿀 수 있어요.', undefined, { reason: 'chat_share_creator_only' })
+      if (chat.projectId) {
+        const p = this.projects.find((x) => x.id === chat.projectId)
+        if (p?.folderPath.startsWith('users/')) no(409, 'project_personal', '개인 프로젝트의 채팅은 나만 봐요. 다른 사람과 공유하려면 채팅을 프로젝트 밖으로 옮겨 주세요.')
+        no(409, 'share_people_in_project', '프로젝트에 있는 채팅은 프로젝트 멤버와 공유돼요.')
+      }
+      if (c.body.room && !chat.sideRoomId) no(400, 'room_only_side_chat', '방 사람에게 공유는 대화 옆에서 연 채팅만 할 수 있어요.')
+      if (chat.sideRoomId) {
+        // a side chat: its room's people only (server/src/chat/people-share.ts room mode)
+        if ((c.body.subjects as unknown[]).length) no(409, 'side_chat', '대화 옆에서 연 채팅은 그 대화의 사람에게만 공유할 수 있어요.')
+        const ps0 = this.peopleShared.get(chat.id)
+        const people = this.sideRoomPeople(chat.sideRoomId)
+        if (c.body.room) {
+          if (!people) no(409, 'side_chat_room_gone', '이 옆 채팅의 방에 더 이상 있지 않아서 방 사람에게 공유할 수 없어요.')
+          if (ps0?.room) return dry ? { check: { added: 0, memoryAnswers: 0, fileAnswers: 0, accountAnswers: 0, places: [], otherPlaces: false, roomsUnseen: false, unchecked: 0 }, previewKey: '' } : { status: 'saved', chat: this.sharedView(chat, c.user)!, audience: audienceOf(chat, c.user) }
+          if (this.allConfidential || chat.confidential) no(409, 'safe_ops', '팀의 보안 설정 때문에 지금은 채팅을 새로 공유할 수 없어요.')
+          const gained = people!.filter((id) => id !== c.user.id)
+          const ask = this.peopleConfirm ?? {}
+          const check = { added: gained.length, memoryAnswers: ask.memoryAnswers ?? 0, fileAnswers: ask.fileAnswers ?? 0, accountAnswers: ask.accountAnswers ?? 0, places: ask.places ?? [], otherPlaces: false, roomsUnseen: !!ask.roomsUnseen, unchecked: ask.unchecked ?? 0 }
+          const k = `room:${chat.sideRoomId}`
+          if (dry) return { check, previewKey: gained.length ? k : '' }
+          if (gained.length && c.body.confirmKey !== k) return { status: 'confirm', check, confirmKey: k, reason: c.body.confirmKey === undefined ? 'unchecked' as const : 'changed' as const }
+          this.sharedChats.set(chat.id, { by: { id: c.user.id, name: c.user.name }, projectId: '', runner: null, waiting: false })
+          this.peopleShared.set(chat.id, { subjects: [], room: chat.sideRoomId })
+          const past = this.peoplePast.get(chat.id) ?? new Set<string>()
+          for (const id of gained) past.add(id)
+          this.peoplePast.set(chat.id, past)
+          this.publish({ type: 'chat.updated', data: { chatId: chat.id, change: 'updated', chat } })
+          return { status: 'saved', chat: this.sharedView(chat, c.user)!, audience: audienceOf(chat, c.user) }
+        }
+        if (!ps0) no(409, 'side_chat', '대화 옆에서 연 채팅은 그 대화의 사람에게만 공유할 수 있어요.')
+        if (dry) return { check: { added: 0, memoryAnswers: 0, fileAnswers: 0, accountAnswers: 0, places: [], otherPlaces: false, roomsUnseen: false, unchecked: 0 }, previewKey: '' }
+        const lost = this.peopleAudience(chat.id).filter((id) => id !== c.user.id)
+        for (const id of lost) this.sharedSend((uid) => (uid === id ? { type: 'chat.updated', data: { chatId: chat.id, change: 'deleted', chat: null } } : null))
+        this.peopleShared.delete(chat.id)
+        this.sharedChats.delete(chat.id)
+        this.sharedSend((uid) => (uid === c.user.id ? { type: 'chat.updated', data: { chatId: chat.id, change: 'updated', chat } } : null))
+        return { status: 'saved', chat, audience: audienceOf(chat, c.user) }
+      }
+      const wanted = (c.body.subjects as { subjectType: 'user' | 'group'; subjectId: string }[]).filter((x, i, all) => !(x.subjectType === 'user' && x.subjectId === c.user.id) && all.findIndex((y) => y.subjectType === x.subjectType && y.subjectId === x.subjectId) === i)
+      if (wanted.length > 100) no(400, 'audience_full', '채팅 하나는 사람과 부서를 합쳐 100개까지 공유할 수 있어요. 먼저 몇 개를 빼 주세요.')
+      const ps = this.peopleShared.get(chat.id)
+      const before = ps?.subjects ?? []
+      const added = wanted.filter((x) => !before.some((y) => y.subjectType === x.subjectType && y.subjectId === x.subjectId))
+      const removed = before.filter((x) => !wanted.some((y) => y.subjectType === x.subjectType && y.subjectId === x.subjectId))
+      if (dry && !added.length && !removed.length) return { check: { added: 0, memoryAnswers: 0, fileAnswers: 0, accountAnswers: 0, places: [], otherPlaces: false, roomsUnseen: false, unchecked: 0 }, previewKey: '' }
+      if (!added.length && !removed.length) {
+        if (!ps) no(400, 'needs_people', '이 채팅을 공유할 사람이나 부서를 하나 이상 골라 주세요.')
+        return { status: 'saved', chat: this.sharedView(chat, c.user)!, audience: audienceOf(chat, c.user) }
+      }
+      if (added.length && (this.allConfidential || chat.confidential)) no(409, 'safe_ops', '팀의 보안 설정 때문에 지금은 채팅을 새로 공유할 수 없어요.')
+      if (added.length && chat.runState !== 'idle') no(409, 'chat_busy', '답변이 아직 진행 중이에요. 끝난 뒤에 공유해 주세요.')
+      for (const x of added) {
+        const ok = x.subjectType === 'user' ? this.users.some((u) => u.id === x.subjectId && u.status === 'active') : this.groups.some((g) => g.id === x.subjectId && (c.user.role !== 'member' || g.memberIds.includes(c.user.id)))
+        if (!ok) no(400, 'unknown_subject', '고른 사람 중 팀에 없는 사람이 있거나, 고를 수 없는 부서가 있어요. 다시 골라 주세요.')
+      }
+      if (dry && this.peoplePreviewFail > 0) { this.peoplePreviewFail--; fail('unavailable', 503, 'preview failed on purpose') }
+      if (!dry && this.peopleFail > 0) { this.peopleFail--; fail('internal', 500, 'save failed on purpose') }
+      const was = new Set(ps ? this.peopleAudience(chat.id) : [c.user.id])
+      const resolve = (subjects: typeof wanted) => {
+        const out = new Set([c.user.id])
+        for (const x of subjects) {
+          if (x.subjectType === 'user') out.add(x.subjectId)
+          else for (const id of this.groups.find((g) => g.id === x.subjectId)?.memberIds ?? []) out.add(id)
+        }
+        return [...out].filter((id) => this.users.some((u) => u.id === id && u.status === 'active'))
+      }
+      const after = resolve(wanted)
+      const gained = after.filter((id) => !was.has(id))
+      const lost = [...was].filter((id) => !after.includes(id))
+      // taken out by name, still in through a group listed (QA TC-2264)
+      const afterGroups = wanted.filter((x) => x.subjectType === 'group').map((x) => this.groups.find((g) => g.id === x.subjectId)).filter((g): g is NonNullable<typeof g> => !!g)
+      const keptThrough = removed.filter((x) => x.subjectType === 'user' && after.includes(x.subjectId)).map((x) => ({
+        name: this.users.find((u) => u.id === x.subjectId)?.name ?? '',
+        groups: afterGroups.filter((g) => g.memberIds.includes(x.subjectId) && (c.user.role !== 'member' || g.memberIds.includes(c.user.id))).map((g) => g.name),
+      })).filter((k) => k.groups.length)
+      const k = `ok:${key(wanted)}`
+      const ask = this.peopleConfirm ?? {}
+      const check = { added: gained.length, memoryAnswers: ask.memoryAnswers ?? 0, fileAnswers: ask.fileAnswers ?? 0, accountAnswers: ask.accountAnswers ?? 0, places: ask.places ?? [], otherPlaces: false, roomsUnseen: !!ask.roomsUnseen, unchecked: ask.unchecked ?? 0, ...(!ps && ask.earlierFiles ? { earlierFiles: ask.earlierFiles } : {}) }
+      if (dry) return { check, previewKey: gained.length ? k : '' }
+      // a save that brings anyone in carries the key of the check (the preview's): else the check, nothing saved
+      if (gained.length && c.body.confirmKey !== k) return { status: 'confirm', check, confirmKey: k, reason: c.body.confirmKey === undefined ? 'unchecked' as const : 'changed' as const }
+      // who saw it, before or after (never its creator)
+      const past = this.peoplePast.get(chat.id) ?? new Set<string>()
+      for (const id of [...was, ...after]) if (id !== c.user.id) past.add(id)
+      this.peoplePast.set(chat.id, past)
+      // the people who lose it hear it is gone (its id alone), before the rows change
+      for (const id of lost) this.sharedSend((uid) => (uid === id ? { type: 'chat.updated', data: { chatId: chat.id, change: 'deleted', chat: null } } : null))
+      if (!wanted.length) {
+        this.peopleShared.delete(chat.id)
+        this.sharedChats.delete(chat.id)
+        for (const k2 of [...this.peopleHidden]) if (k2.endsWith(`:${chat.id}`)) this.peopleHidden.delete(k2)
+        this.sharedSend((uid) => (uid === c.user.id ? { type: 'chat.updated', data: { chatId: chat.id, change: 'updated', chat } } : null))
+        return { status: 'saved', chat, audience: audienceOf(chat, c.user) }
+      }
+      if (!ps) this.sharedChats.set(chat.id, { by: { id: c.user.id, name: c.user.name }, projectId: '', runner: null, waiting: false })
+      this.peopleShared.set(chat.id, { subjects: wanted })
+      for (const id of lost) this.peopleHidden.delete(`${id}:${chat.id}`)
+      const named = new Set(added.filter((x) => x.subjectType === 'user').map((x) => x.subjectId))
+      for (const id of gained) this.note(id, { kind: 'chat_shared', chatId: chat.id, byId: c.user.id, named: named.has(id) })
+      this.publish({ type: 'chat.updated', data: { chatId: chat.id, change: 'updated', chat } })
+      const notCopied = !ps ? this.peopleNotCopied : 0
+      if (!ps) this.peopleNotCopied = 0
+      return { status: 'saved', chat: this.sharedView(chat, c.user)!, audience: audienceOf(chat, c.user), ...(notCopied ? { filesNotCopied: notCopied } : {}), ...(keptThrough.length ? { keptThrough } : {}) }
+    }
+    h.putChatAudience = (c) => putOrPreview(c, false) as never
+    h.previewChatAudience = (c) => putOrPreview(c, true) as never
+    const hide = (c: Ctx, on: boolean) => {
+      const chat = sees(c.params.id!, c.user)
+      const s = this.sharedChats.get(chat.id)
+      if (!this.peopleShared.has(chat.id) || s?.by.id === c.user.id) fail('validation', 400, '내가 시작한 채팅은 목록에서 숨길 수 없어요.', undefined, { reason: 'chat_hide_creator' })
+      const k = `${c.user.id}:${chat.id}`
+      if (on) this.peopleHidden.add(k)
+      else this.peopleHidden.delete(k)
+      const v = this.sharedView(chat, c.user)!
+      this.sharedSend((uid) => (uid === c.user.id ? { type: 'chat.updated', data: { chatId: chat.id, change: on ? 'deleted' : 'updated', chat: on ? null : { ...v, shared: { ...v.shared!, ...this.sharedPeople(v.id, uid) } } } } : null))
+      return v
+    }
+    h.hideChat = (c) => hide(c, true)
+    h.unhideChat = (c) => hide(c, false)
+    // "Leave this chat" (server/src/chat/people-share.ts leaveChat): by name only; the creator can't
+    h.leaveChat = (c) => {
+      const chat = sees(c.params.id!, c.user)
+      const ps = this.peopleShared.get(chat.id)
+      if (!ps || this.sharedChats.get(chat.id)?.by.id === c.user.id) return fail('validation', 400, '직접 시작한 채팅에서는 나갈 수 없어요.', undefined, { reason: 'chat_leave_creator' })
+      // in it through a listed group only: the group is the creator's to take out
+      if (!ps.subjects.some((x) => x.subjectType === 'user' && x.subjectId === c.user.id)) return fail('conflict', 409, '부서를 통해 이 채팅에 들어와 있어요.', undefined, { reason: 'chat_leave_group' })
+      this.sharedSend((uid) => (uid === c.user.id ? { type: 'chat.updated', data: { chatId: chat.id, change: 'deleted', chat: null } } : null))
+      ps.subjects = ps.subjects.filter((x) => !(x.subjectType === 'user' && x.subjectId === c.user.id))
+      this.peopleHidden.delete(`${c.user.id}:${chat.id}`)
+      return { ok: true as const }
+    }
+    // the delete-account dialog's count: the person's people-shared chats someone else sees
+    h.userSharedChats = (c) => ({ sharedChats: [...this.peopleShared.entries()].filter(([id, ps]) => this.sharedChats.get(id)?.by.id === c.params.id && ps.subjects.length > 0).length })
+    // the widening list with a chat as its target: its creator only; POST /__test/widening's items
+    over('wideningAnswers', (c, base) => {
+      const target = c.body.target as { kind: string; chatId?: string }
+      if (target.kind !== 'chat') return base(c)
+      const chat = sees(target.chatId!, c.user)
+      if ((this.sharedChats.get(chat.id)?.by.id ?? this.chatOwners.get(chat.id)) !== c.user.id) fail('forbidden', 403, undefined, undefined, { reason: 'widening_not_allowed' })
+      const all = this.widening ?? []
+      const at = c.body.cursor ? Number(c.body.cursor) : 0
+      const n = c.body.limit ?? 20
+      return { total: all.length, totalCapped: false, items: all.slice(at, at + n), nextCursor: at + n < all.length ? String(at + n) : null }
+    })
+  }
+
+  private installNavFolders() {
+    const h = this.handlers
+    const over = (name: ApiName, fn: (c: Ctx, base: Handler) => unknown) => {
+      const base = h[name]!
+      h[name] = (c) => fn(c, base)
+    }
+    const baseReset = this.reset.bind(this)
+    this.reset = (o) => {
+      this.navFolders = []
+      this.navItems = new Map()
+      baseReset(o)
+    }
+    const mine = (c: Ctx, kind?: 'chats' | 'rooms') => this.navFolders.filter((f) => f.userId === c.user.id && (!kind || f.kind === kind)).sort((a, b) => a.position - b.position)
+    const folderOf = (c: Ctx, id: string) => this.navFolders.find((f) => f.id === id && f.userId === c.user.id) ?? fail('not_found', 404)
+    const key = (userId: string, id: string) => `${userId}:${id}`
+    const withFolder = <X extends { id: string }>(userId: string, x: X): X & { folderId?: string } => {
+      const f = this.navItems.get(key(userId, x.id))
+      const { folderId: _, ...rest } = x as X & { folderId?: string }
+      return (f ? { ...rest, folderId: f } : rest) as X & { folderId?: string }
+    }
+    // a chat of my history (the viewer's own list, server/src/chat/history-list.ts): a project chat and one shared with me
+    // too (owner 2026-11-22); never a room's side chat
+    const history = (c: Ctx) => new Set((h.listChats!({ ...c, query: {} }) as { items: Chat[] }).items.filter((x) => !x.deletedAt).map((x) => x.id))
+    const fileable = (x: Chat) => !x.deletedAt && !x.sideRoomId
+    const inFolder = (c: Ctx, f: { id: string; kind: string }) => {
+      if (f.kind !== 'chats') return this.rooms.filter((r) => !r.hidden && this.navItems.get(key(c.user.id, r.id)) === f.id)
+      const seen = history(c)
+      return this.chats.filter((x) => fileable(x) && seen.has(x.id) && this.navItems.get(key(c.user.id, x.id)) === f.id)
+    }
+    const newest = (list: Chat[]) => [...list].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id))
+    const out = (c: Ctx, f: (typeof this.navFolders)[number]) => {
+      const items = f.kind === 'chats' ? newest(inFolder(c, f) as Chat[]) : inFolder(c, f)
+      return { id: f.id, kind: f.kind, name: f.name, position: f.position, count: items.length, top: f.kind === 'chats' ? (items as Chat[]).filter((x) => !x.pinnedAt).slice(0, 3).map((x) => withFolder(c.user.id, x)) : [] }
+    }
+    const changed = (c: Ctx, kind: 'chats' | 'rooms') => this.sharedSend((uid) => (uid === c.user.id ? { type: 'navFolders.changed', data: { kind } } : null))
+    const renumber = (c: Ctx, kind: 'chats' | 'rooms') => mine(c, kind).forEach((f, i) => (f.position = i))
+    const nameKey = (s: string) => s.normalize('NFC').trim().toLowerCase()
+    const checkName = (c: Ctx, kind: 'chats' | 'rooms', name: string, except?: string) => {
+      const n = String(name ?? '').normalize('NFC').trim()
+      if (!n || [...n].length > 40) fail('validation', 400, undefined, { 'body.name': 'invalid' })
+      if (mine(c, kind).some((f) => f.id !== except && nameKey(f.name) === nameKey(n))) fail('conflict', 409, '이미 같은 이름의 폴더가 있어요.', { 'body.name': 'nav_folder_name_taken' }, { reason: 'nav_folder_name_taken' })
+      return n
+    }
+
+    h.listNavFolders = (c) => ({ items: mine(c).map((f) => out(c, f)) })
+    h.createNavFolder = (c) => {
+      const kind = c.body.kind as 'chats' | 'rooms'
+      if (mine(c, kind).length >= 30) fail('conflict', 409, '폴더는 30개까지 만들 수 있어요.', undefined, { reason: 'nav_folders_full' })
+      const f = { id: uuidv7(), userId: c.user.id, kind, name: checkName(c, kind, c.body.name), position: mine(c, kind).length }
+      this.navFolders.push(f)
+      changed(c, kind)
+      return { status: 201, body: out(c, f) }
+    }
+    h.updateNavFolder = (c) => {
+      const f = folderOf(c, c.params.id!)
+      f.name = checkName(c, f.kind, c.body.name, f.id)
+      changed(c, f.kind)
+      return out(c, f)
+    }
+    h.deleteNavFolder = (c) => {
+      const f = folderOf(c, c.params.id!)
+      this.navFolders = this.navFolders.filter((x) => x !== f)
+      for (const [k, v] of [...this.navItems]) if (v === f.id) this.navItems.delete(k)
+      renumber(c, f.kind)
+      changed(c, f.kind)
+      return { status: 204, body: null }
+    }
+    h.orderNavFolders = (c) => {
+      const kind = c.body.kind as 'chats' | 'rooms'
+      const list = mine(c, kind)
+      const ids = (c.body.ids as string[]).filter((id) => list.some((f) => f.id === id))
+      const ordered = [...ids.map((id) => list.find((f) => f.id === id)!), ...list.filter((f) => !ids.includes(f.id))]
+      ordered.forEach((f, i) => (f.position = i))
+      changed(c, kind)
+      return { items: mine(c).map((f) => out(c, f)) }
+    }
+    h.setChatFolder = (c) => {
+      const chat = this.chats.find((x) => x.id === c.params.id && !x.deletedAt && (this.sharedChats.has(x.id) || (this.chatOwners.get(x.id) ?? c.user.id) === c.user.id)) ?? fail('not_found', 404)
+      if (c.body.folderId && !history(c).has(chat.id)) fail('conflict', 409, '트리나 기록에 있는 채팅만 폴더에 넣을 수 있어요.', undefined, { reason: 'folder_not_in_history' })
+      const to = c.body.folderId as string | null
+      if (to && folderOf(c, to).kind !== 'chats') fail('not_found', 404)
+      if (to) this.navItems.set(key(c.user.id, chat.id), to)
+      else this.navItems.delete(key(c.user.id, chat.id))
+      const v = withFolder(c.user.id, chat)
+      this.sharedSend((uid) => (uid === c.user.id ? { type: 'chat.updated', data: { chatId: chat.id, change: 'updated', chat: v } } : null))
+      changed(c, 'chats')
+      return v
+    }
+    h.setRoomFolder = (c) => {
+      const room = this.rooms.find((r) => r.id === c.params.id) ?? fail('not_found', 404)
+      if (room.hidden) fail('conflict', 409, undefined, undefined, { reason: 'room_hidden' })
+      const to = c.body.folderId as string | null
+      if (to && folderOf(c, to).kind !== 'rooms') fail('not_found', 404)
+      if (to) this.navItems.set(key(c.user.id, room.id), to)
+      else this.navItems.delete(key(c.user.id, room.id))
+      changed(c, 'rooms')
+      return withFolder(c.user.id, room)
+    }
+    // each person's copy carries their own folder
+    over('listRooms', (c, base) => {
+      const r = base(c) as { items: Room[] }
+      return { ...r, items: r.items.map((x) => withFolder(c.user.id, x)) }
+    })
+    over('listChats', (c, base) => {
+      const r = base({ ...c, query: { ...c.query, folderId: '' } }) as { items: Chat[]; nextCursor: string | null }
+      let items = r.items.map((x) => withFolder(c.user.id, x))
+      if (c.query.folderId) items = items.filter((x) => x.folderId === c.query.folderId)
+      return { ...r, items }
+    })
+    // a continuation of a chat in one of my sections starts there too, while it has room (server chat/fork.ts)
+    over('forkChat', (c, base) => {
+      const out = base(c) as { status: number; body: Chat }
+      const f = this.navItems.get(key(c.user.id, c.params.id!))
+      if (f && [...this.navItems.values()].filter((v) => v === f).length < NAV_FOLDER_ITEMS_MAX) {
+        this.navItems.set(key(c.user.id, out.body.id), f)
+        changed(c, 'chats')
+      }
+      return { ...out, body: withFolder(c.user.id, out.body) }
+    })
+    over('listChatGroups', (c, base) => {
+      const g = base(c) as { pinned: Chat[]; other: { items: Chat[]; nextCursor: string | null }; projects: unknown[] }
+      const filed = (x: Chat) => !!this.navItems.get(key(c.user.id, x.id))
+      return {
+        ...g,
+        pinned: g.pinned.map((x) => withFolder(c.user.id, x)),
+        folders: mine(c, 'chats').map((f) => {
+          const o = out(c, f)
+          return { id: o.id, name: o.name, position: o.position, count: o.count, top: o.top, marked: [] }
+        }),
+        // a filed chat is in its section's group, not its project's (server/src/chat/chat-groups.ts place)
+        projects: (g.projects as { top: Chat[]; count: number }[]).map((p) => ({ ...p, top: p.top.filter((x) => !filed(x)), count: p.count - p.top.filter(filed).length })),
+        other: { ...g.other, items: g.other.items.filter((x) => !filed(x)) },
+      }
+    })
+    // a room's update carries each person's own folder (rooms/service.ts roomEvent)
+    const basePublish = this.publish.bind(this)
+    this.publish = (ev) => {
+      const room = ev.type === 'room.updated' ? (ev.data as { room?: Room | null }).room : null
+      if (!room || ![...this.navItems.keys()].some((k) => k.endsWith(`:${room.id}`))) return basePublish(ev)
+      return this.sharedSend((uid) => ({ ...ev, data: { ...ev.data, room: withFolder(uid, room) } }) as ServerEventInput)
+    }
+    return true
+  }
+
+  /** 404; to someone taken out of the project (or who left), with its name (server: noLongerMember, QA TC-1067) */
+  notFoundFor(projectId: string | undefined, userId: string): never {
+    const name = projectId ? this.formerMembers.get(`${projectId}:${userId}`) : undefined
+    return name ? fail('not_found', 404, `You're no longer a member of ${name}.`, undefined, { reason: 'no_longer_member', project: name }) : fail('not_found', 404)
+  }
+  projectTrashRows(u: User): TrashItem[] {
+    return this.projects.filter((p) => this.projectMayRestore(p, u)).map((p) => {
+      const m = this.trashMeta.get(p.id)!
+      return { id: m.trashId, originalPath: p.folderPath, size: 0, deletedBy: m.by, turnId: null, deletedAt: m.at, purgeAt: new Date(Date.parse(m.at) + 30 * 86_400_000).toISOString(), type: 'folder' as const, project: { id: p.id, name: p.name } }
+    })
+  }
+  /** A project the caller reads, or with `manage` one they manage (routes/chats.ts projectFor): else 404, the same
+   * answer as no project */
+  projectFor(c: Ctx, manage: boolean): Project {
+    const p = this.projects.find((x) => x.id === c.params.id)
+    if (!p || !(this.projectSees(p, c.user) || (manage && this.projectManages(p, c.user)))) this.notFoundFor(p?.id, c.user.id)
+    return p!
+  }
+  /** a project whose members the caller may change (its creator, the owner or an admin, also without being a member),
+   * like routes/chats.ts mayManage */
   projectToEdit(c: Ctx): Project {
-    const p = this.projects.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
-    if (this.access(p.folderPath, c.user) === 'none') fail('not_found', 404)
-    if (p.createdBy?.id !== c.user.id && c.user.role === 'member') fail('forbidden', 403, '프로젝트 이름·지침 수정과 삭제는 만든 사람과 관리자만 할 수 있어요.')
+    const p = this.projectFor(c, true)
+    if (!this.projectManages(p, c.user)) fail('forbidden', 403, '프로젝트 이름·지침 수정과 삭제는 만든 사람과 관리자만 할 수 있어요.')
     return p
   }
-  /** GET /api/projects/:id/access, from projectMembers (a project made before on another folder: not editable here) */
-  projectAccessOf(p: Project) {
+  /** The other settings of a project's own folder a members save takes out (`removeRules`): each must be one there that
+   * the members screen does not set, else 400 (chat/project-access.ts proposed) */
+  removedRules(pm: { others?: { path: string; subjectType: string; subjectId: string | null; access: string }[] }, p: Project, refs: unknown) {
+    const list = (Array.isArray(refs) ? refs : []) as { subjectType: string; subjectId: string | null }[]
+    return list.map((x, i) => (pm.others ?? []).find((r) => r.path === p.folderPath && r.subjectType === x.subjectType && (r.subjectId ?? null) === (x.subjectId ?? null)) ?? fail('validation', 400, '이 폴더에 없는 설정이에요.', { [`body.removeRules.${i}`]: 'not an other rule of this folder' }))
+  }
+  /** GET /api/projects/:id/access, from projectMembers (a project made before on another folder: not editable here).
+   * Settings on folders inside it only for someone who reads it; for anyone else counted (otherRulesHidden). */
+  projectAccessOf(p: Project, viewer: User) {
     const pm = this.projectMembers.get(p.folderPath)
     const userName = (id: string) => this.users.find((u) => u.id === id)?.name ?? ''
+    const subjectName = (r: { subjectType: string; subjectId: string | null }) => r.subjectType === 'user' ? userName(r.subjectId ?? '') : r.subjectType === 'group' ? this.groups.find((g) => g.id === r.subjectId)?.name ?? null : null
+    // a group's people who left it: on the group's row (server/src/chat/project-access.ts projectAccess `except`)
+    const groupOn = (id: string) => (pm?.participants ?? []).some((x) => x.subjectType === 'group' && this.users.find((u) => u.id === id)?.groupIds.includes(x.subjectId))
+    const except = (groupId: string) => (pm?.left ?? []).filter((id) => this.users.find((u) => u.id === id)?.groupIds.includes(groupId)).map((id) => ({ id, name: userName(id) }))
+    const left = (pm?.left ?? []).filter((id) => !groupOn(id)).map((id) => ({ id, name: userName(id) }))
     const participants = pm ? [
-      { subjectType: 'user' as const, subjectId: pm.creator, name: userName(pm.creator), creator: true },
-      ...pm.participants.map((x) => ({ ...x, name: x.subjectType === 'user' ? userName(x.subjectId) : this.groups.find((g) => g.id === x.subjectId)?.name ?? '' })),
+      ...(pm.creator ? [{ subjectType: 'user' as const, subjectId: pm.creator, name: userName(pm.creator), creator: true }] : []),
+      ...pm.participants.map((x) => {
+        const ex = x.subjectType === 'group' ? except(x.subjectId) : []
+        return { ...x, name: x.subjectType === 'user' ? userName(x.subjectId) : this.groups.find((g) => g.id === x.subjectId)?.name ?? '', ...(ex.length ? { except: ex } : {}) }
+      }),
     ] : []
-    return { editable: !!pm, participants, otherRules: [], rulesHash: pm ? `v${pm.version}` : 'v0', people: this.users.filter((u) => u.status === 'active' && this.access(p.folderPath, u) !== 'none').length }
+    const reads = this.projectSees(p, viewer)
+    const others = pm?.others ?? []
+    const otherRules = others.filter((r) => r.path === p.folderPath || reads).map((r) => ({ ...r, name: subjectName(r) }))
+    const hidden = (reads ? 0 : others.filter((r) => r.path !== p.folderPath).length) + (pm?.hidden ?? 0)
+    return { editable: !!pm && !p.inTrash, participants, otherRules, rulesHash: pm ? `v${pm.version}` : 'v0', people: this.sharedAudience(p).length, ...(hidden ? { otherRulesHidden: hidden } : {}), ...(left.length ? { left } : {}) }
   }
 
   sharedAudience(p: Project): User[] {
-    return this.users.filter((u) => u.status === 'active' && this.access(p.folderPath, u) !== 'none')
+    // while its folder is in the trash nobody reads it
+    return p.inTrash ? [] : this.users.filter((u) => u.status === 'active' && this.access(p.folderPath, u) !== 'none')
   }
   /** like server/src/chat/shared.ts Audiences.alone (Project.alone): nobody but `viewer` sees it as a member would
    * (role-blind), so anyone else is the owner or an admin */
@@ -4558,13 +10196,20 @@ export class MockServer {
   }
   sharedProjectOut(p: Project, viewer?: User): Project {
     const personal = p.folderPath.startsWith('users/')
-    const shareChats = !personal && this.sharedProjects.has(p.id)
+    // every team project shares its new chats (docs/DECISIONS.md "Team project chats shared by default")
+    const shareChats = !personal
     // who changes its members (server/src/chat/project-access.ts membersView): a team project made here (projectMembers),
     // in place, by its creator (while active) or an admin
     const pm = this.projectMembers.get(p.folderPath)
     const creator = this.users.find((u) => u.id === p.createdBy?.id && u.status === 'active')
-    const members = personal ? {} : { membersEditable: !!pm && !p.inTrash && !!viewer && this.sharedMayEdit(p, viewer), creatorChangesMembers: !!pm && !p.inTrash && !!creator }
-    return { ...p, shareChats, audience: this.sharedAudience(p).length,
+    const canManage = !!viewer && this.projectManages(p, viewer)
+    const members = personal ? {} : { membersEditable: !!pm && !p.inTrash && !!viewer && (this.sharedMayEdit(p, viewer) || canManage), creatorChangesMembers: !!pm && !p.inTrash && !!creator }
+    // the owner or an admin who manages it without reading it (or one in the trash): its name, creator and member count,
+    // nothing of its contents (routes/chats.ts projectOut)
+    if (viewer && !this.projectSees(p, viewer)) return { ...p, instructions: '', canEdit: false, member: false, canManage, shareChats, audience: this.sharedAudience(p).length, ...members }
+    // a member may leave it, the last one not (server/src/chat/project-leave.ts leaveState)
+    const leave = !personal && pm && !p.inTrash && viewer ? { leave: this.sharedAudience(p).some((u) => u.id !== viewer.id) ? 'yes' as const : 'last' as const } : {}
+    return { ...p, canManage, shareChats, audience: this.sharedAudience(p).length, ...leave,
       sharedChats: this.chats.filter((c) => c.projectId === p.id && !c.deletedAt && this.sharedChats.has(c.id)).length,
       ...(viewer && shareChats ? { chatUploads: this.sharedMayUpload(p, viewer) } : {}), ...members,
       // only for someone who may read its rules anyway (server/src/chat/project-access.ts membersView)
@@ -4583,36 +10228,39 @@ export class MockServer {
     const s = this.sharedChats.get(chat.id)
     if (!s) return chat
     const p = this.projects.find((x) => x.id === s.projectId)
-    if (!p || this.access(p.folderPath, viewer) === 'none') return null
+    if (!p || !this.projectSees(p, viewer)) return null
     const { waiting: _w, unseen: _u, shared: _s, ...rest } = chat
     const runner = s.runner && s.runner !== viewer.id ? this.users.find((u) => u.id === s.runner) : undefined
     return {
       ...rest,
       ...(s.runner === viewer.id && s.waiting ? { waiting: true as const } : {}),
+      ...(runner && s.waiting ? { waitsFor: runner.name } : {}),
       ...(chat.unseen && s.by.id === viewer.id ? { unseen: true as const } : {}),
       shared: {
         by: s.by,
         audience: this.sharedAudience(p).length,
         answering: runner ? { name: runner.name, ...(s.waiting ? { waiting: true as const } : {}) } : null,
+        ...this.othersWaiting(chat.id, viewer.id),
         mine: s.by.id === viewer.id || this.messages.some((m) => m.chatId === chat.id && m.role === 'user' && m.author?.id === viewer.id),
         canDelete: s.by.id === viewer.id || this.sharedMayEdit(p, viewer),
         canUpload: this.sharedMayUpload(p, viewer),
       },
     }
   }
-  /** Who wrote in a shared chat, for its project's page (chat/shared.ts chatPeople): the most recent writer first, at
-   * most 3, and how many */
-  sharedPeople(chatId: string): { people: { id: string; name: string }[]; peopleCount: number } {
+  /** The others who wrote in a shared chat, for `viewer`'s list rows (chat/shared.ts chatPeople): the most recent writer
+   * first, at most 3, never the viewer, and how many */
+  sharedPeople(chatId: string, viewer: string): { people: { id: string; name: string }[]; peopleCount: number } {
     const last = new Map<string, number>()
-    this.messages.forEach((m, i) => { if (m.chatId === chatId && m.role === 'user' && m.author) last.set(m.author.id, i) })
+    this.messages.forEach((m, i) => { if (m.chatId === chatId && m.role === 'user' && m.author && m.author.id !== viewer) last.set(m.author.id, i) })
     const ids = [...last].sort((a, b) => b[1] - a[1]).map(([id]) => id)
     return { people: ids.slice(0, 3).map((id) => ({ id, name: this.users.find((u) => u.id === id)?.name ?? id })), peopleCount: ids.length }
   }
   /** One event per window, each made for that window's person (null: none for them); seq goes on as for any event. */
   sharedSend(make: (userId: string) => ServerEventInput | null) {
     for (const ws of this.sockets) {
-      const ev = make(ws.data.user)
-      if (!ev) continue
+      const made = make(ws.data.user)
+      if (!made) continue
+      const ev = this.withLevel(made, ws.data.user)
       const full = { ...ev, seq: ++this.seq, at: Date.now() }
       ServerEvent.parse(full)
       ws.send(JSON.stringify(full))
@@ -4627,21 +10275,32 @@ export class MockServer {
     }
     const shared = (id: string | undefined) => (id ? this.sharedChats.get(id) : undefined)
     const chatOf = (id: string) => this.chats.find((x) => x.id === id) ?? fail('not_found', 404)
-    const view = (chat: Chat, u: User) => this.sharedView(chat, u) ?? fail('not_found', 404)
+    // every route of a shared chat answers as chat/shared.ts chatFor does: a project in the trash tells its members why,
+    // and someone taken out of its project (or who left) hears which project (QA TC-1067, TC-1403)
+    const view = (chat: Chat, u: User) => {
+      const v = this.sharedView(chat, u)
+      if (v) return v
+      const sc = this.sharedChats.get(chat.id)
+      const tp = sc ? project(sc) : undefined
+      if (tp?.inTrash && this.projectWasMember(tp, u)) fail('not_found', 404, undefined, undefined, { reason: 'project_in_trash', projectId: tp.id })
+      return tp && !chat.deletedAt ? this.notFoundFor(tp.id, u.id) : fail('not_found', 404)
+    }
     const nameOf = (id: string) => this.users.find((u) => u.id === id)?.name ?? ''
     const project = (s: { projectId: string }) => this.projects.find((p) => p.id === s.projectId)
 
     const baseReset = this.reset.bind(this)
     this.reset = (o) => {
       for (const release of this.sharedHolds.values()) release()
-      this.sharedProjects = new Set()
       this.sharedChats = new Map()
       this.chatOwners = new Map()
       this.sharedDeletedBy = new Map()
       this.sharedHolds = new Map()
+      this.sharedWaitingPlaces = new Map()
       baseReset(o)
     }
-    // the events of a shared chat: chat.updated to everyone who sees it (their own view), the rest to the runner
+    // the events of a shared chat: chat.updated to everyone who sees it (their own view); the answer's text, steps and
+    // end to everyone who sees it too (chat/live-answer.ts: a step without its detail, the end without usage); the rest
+    // (cards, queue positions) to the runner
     const basePublish = this.publish.bind(this)
     this.publish = (ev) => {
       const chatId = (ev.data as { chatId?: unknown }).chatId
@@ -4655,10 +10314,28 @@ export class MockServer {
           if (!u) return null
           if (!d.chat) return p && this.access(p.folderPath, u) !== 'none' ? ev : null
           const v = this.sharedView(d.chat, u)
-          return v ? ({ ...ev, data: { ...d, chat: v } } as ServerEventInput) : null
+          // the rows' faces come with chat.updated too (runtime.ts publishChat)
+          return v ? ({ ...ev, data: { ...d, chat: d.change === 'deleted' ? v : { ...v, shared: { ...v.shared!, ...this.sharedPeople(d.chat.id, uid) } } } } as ServerEventInput) : null
         })
       }
       const to = s.runner ?? s.by.id
+      // people messages go to everyone who sees the chat (server/src/chat/people-messages.ts)
+      if (ev.type === 'chat.people') {
+        const p = project(s)
+        const sees = new Set([s.by.id, ...(p ? this.sharedAudience(p).map((u) => u.id) : this.peopleAudience(chatId as string))])
+        return this.sharedSend((uid) => (sees.has(uid) ? ev : null))
+      }
+      if (ev.type === 'message.delta' || ev.type === 'message.step' || ev.type === 'message.done') {
+        const p = project(s)
+        const sees = new Set(p ? this.sharedAudience(p).map((u) => u.id) : [])
+        return this.sharedSend((uid) => {
+          if (uid === to) return ev
+          if (!sees.has(uid)) return null
+          if (ev.type === 'message.step') { const { detail: _d, ...step } = ev.data.step; return { ...ev, data: { ...ev.data, step } } }
+          if (ev.type === 'message.done') return { ...ev, data: { ...ev.data, message: { ...ev.data.message, usage: null } } }
+          return ev
+        })
+      }
       return this.sharedSend((uid) => (uid === to ? ev : null))
     }
     const baseControl = this.testControl.bind(this)
@@ -4687,10 +10364,8 @@ export class MockServer {
       const { shareChats, ...rest } = c.body as { shareChats?: boolean }
       if (shareChats !== undefined) {
         if (p.folderPath.startsWith('users/')) fail('conflict', 409, '개인 프로젝트의 채팅은 공유할 수 없어요.', { 'body.shareChats': 'project_personal' }, { reason: 'project_personal' })
-        if (shareChats && this.allConfidential) fail('conflict', 409, '안전 작업 모드에서는 채팅을 공유할 수 없어요.', { 'body.shareChats': 'safe_ops' }, { reason: 'safe_ops' })
-        if (p.inTrash) fail('conflict', 409, '폴더가 휴지통에 있는 프로젝트예요.', { 'body.shareChats': 'project_in_trash' }, { reason: 'project_in_trash' })
-        if (shareChats) this.sharedProjects.add(p.id)
-        else this.sharedProjects.delete(p.id)
+        // the switch is gone: off is refused, on is what it is already
+        if (!shareChats) fail('conflict', 409, "팀 프로젝트의 새 채팅은 언제나 멤버와 공유돼요. 나만 볼 채팅은 시작할 때 '나만 보기'를 켜 주세요.", { 'body.shareChats': 'share_chats_always' }, { reason: 'share_chats_always' })
       }
       return this.sharedProjectOut(base({ ...c, body: rest }) as Project, c.user)
     })
@@ -4698,10 +10373,18 @@ export class MockServer {
     // the project goes for good); everyone else who saw one hears it is gone
     over('deleteProject', (c, base) => {
       const pj = this.projects.find((x) => x.id === c.params.id)
+      // to the trash with its folder: its shared chats leave everyone's lists until it comes back
+      if (pj && this.projectMembers.has(pj.folderPath) && !pj.inTrash) {
+        const audience = this.sharedAudience(pj).map((u) => u.id)
+        const out = base(c)
+        for (const x of this.chats.filter((y) => y.projectId === pj.id && this.sharedChats.has(y.id))) this.sharedSend((uid) => (audience.includes(uid) ? { type: 'chat.updated', data: { chatId: x.id, change: 'deleted', chat: null } } : null))
+        return out
+      }
       const audience = pj ? this.sharedAudience(pj).map((u) => u.id) : []
       const shared = this.chats.filter((x) => x.projectId === c.params.id && this.sharedChats.has(x.id))
       const by = (x: Chat) => this.sharedChats.get(x.id)!.by.id
       const keeps = (x: Chat) => { const u = this.users.find((y) => y.id === by(x)); return !!pj && !!u && this.access(pj.folderPath, u) !== 'none' }
+      if (pj) this.projectFor(c, true)
       const kept = shared.filter(keeps)
       for (const x of shared) this.sharedSend((uid) => (audience.includes(uid) && !(kept.includes(x) && uid === by(x)) ? { type: 'chat.updated', data: { chatId: x.id, change: 'purged', chat: null } } : null))
       for (const x of kept) {
@@ -4729,16 +10412,48 @@ export class MockServer {
         if (!v) return []
         // the trash: its creator's, and the deleter's while they may restore it
         if (x.deletedAt) return v.shared!.by.id === c.user.id || (this.sharedDeletedBy.get(x.id) === c.user.id && v.shared!.canDelete) ? [v] : []
-        if (!c.query.projectId) return v.shared!.mine ? [v] : []
-        return [{ ...v, shared: { ...v.shared!, ...this.sharedPeople(x.id) } }]
+        // every list but the trash: the others who wrote in it (routes/chats.ts listChats)
+        const withPeople = { ...v, shared: { ...v.shared!, ...this.sharedPeople(x.id, c.user.id) } }
+        if (!c.query.projectId) return v.shared!.mine ? [withPeople] : []
+        return [withPeople]
       })
       return { ...out, items }
     })
+    // the Trina list's groups (server/src/chat/chat-groups.ts), from the viewer's own list: pinned › project › other (the
+    // mock has no list folders); the projects with activity in the last 14 days, at most 8; `marked` the rows that mark
+    h.listChatGroups = (c) => {
+      const all = (h.listChats!({ ...c, query: {} }) as { items: Chat[] }).items.filter((x) => !(!x.title && x.createdAt === x.updatedAt && x.runState === 'idle'))
+      const sees = (id: string | null) => { const p = id ? this.projects.find((x) => x.id === id) : undefined; return p && !p.inTrash && this.projectSees(p, c.user) ? p : undefined }
+      const newest = (list: Chat[]) => [...list].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id))
+      const pinned = all.filter((x) => x.pinnedAt).sort((a, b) => b.pinnedAt!.localeCompare(a.pinnedAt!))
+      const rest = newest(all.filter((x) => !x.pinnedAt))
+      const by = new Map<string, Chat[]>()
+      const other: Chat[] = []
+      for (const x of rest) { const p = sees(x.projectId); if (p) (by.get(p.id) ?? by.set(p.id, []).get(p.id)!).push(x); else other.push(x) }
+      const since = new Date(Date.now() - 14 * 86_400_000).toISOString(), fold = new Date(Date.now() - 7 * 86_400_000).toISOString()
+      const marks = (list: Chat[]) => list.filter((x) => x.waiting || x.unseen || x.runState !== 'idle').map((x) => ({ id: x.id, runState: x.runState, ...(x.waiting ? { waiting: x.waiting } : {}), ...(x.unseen ? { unseen: x.unseen } : {}), ...(x.lastOutcome ? { lastOutcome: x.lastOutcome } : {}) }))
+      const projects = [...by.entries()].filter(([, l]) => l[0]!.updatedAt >= since).sort((a, b) => b[1][0]!.updatedAt.localeCompare(a[1][0]!.updatedAt)).slice(0, 8)
+        .map(([id, l]) => ({ projectId: id, name: sees(id)!.name, lastActivityAt: l[0]!.updatedAt, folded: l[0]!.updatedAt < fold, count: l.length, top: l.slice(0, 3), marked: marks(l) }))
+      const visible = this.projects.filter((p) => !p.inTrash && this.projectSees(p, c.user))
+      // every project I can see with chats I can open there (the 프로젝트 panel's meta line): mine and its shared chats,
+      // also ones I never wrote in; never another person's private chat (server/src/chat/chat-groups.ts projectActivity)
+      const projectActivity = visible.flatMap((p) => {
+        const l = newest((h.listChats!({ ...c, query: { projectId: p.id, limit: '200' } }) as { items: Chat[] }).items.filter((x) => !x.deletedAt && !(!x.title && x.createdAt === x.updatedAt && x.runState === 'idle')))
+        return l.length ? [{ projectId: p.id, count: l.length, lastActivityAt: l[0]!.updatedAt }] : []
+      })
+      return { pinned, folders: [], projects, projectsMore: Math.max(0, visible.length - projects.length), other: { items: other.slice(0, 50), nextCursor: null }, projectActivity }
+    }
     over('createChat', (c, base) => {
       const out = base(c) as { status: number; body: Chat }
       this.chatOwners.set(out.body.id, c.user.id)
       const p = c.body.projectId ? this.projects.find((x) => x.id === c.body.projectId) : undefined
-      if (!p || !this.sharedProjects.has(p.id) || p.folderPath.startsWith('users/') || p.inTrash || this.allConfidential) return out
+      // a new chat is told to my windows, as the server does (routes/chats.ts createChat: publishChat 'created'), so the
+      // 트리나 list reads its groups again and shows the chat while its first answer runs
+      // a team project's new chat is shared unless it starts "Only me" (`private`)
+      if (!p || (c.body as { private?: boolean }).private || p.folderPath.startsWith('users/') || p.inTrash || this.allConfidential) {
+        this.sharedSend((userId) => (userId === c.user.id ? { type: 'chat.updated', data: { chatId: out.body.id, change: 'created', chat: out.body } } : null))
+        return out
+      }
       this.sharedChats.set(out.body.id, { by: { id: c.user.id, name: c.user.name }, projectId: p.id, runner: null, waiting: false })
       this.publish({ type: 'chat.updated', data: { chatId: out.body.id, change: 'created', chat: out.body } })
       return { ...out, body: view(out.body, c.user) }
@@ -4747,6 +10462,12 @@ export class MockServer {
       const x = base(c) as Chat
       if (othersPrivate(x.id, c.user)) fail('not_found', 404)
       return this.sharedChats.has(x.id) ? view(x, c.user) : x
+    })
+    // a fork is told to my windows only (routes/chats.ts forkChat: publishChat 'created')
+    over('forkChat', (c, base) => {
+      const out = base(c) as { status: number; body: Chat }
+      this.sharedSend((userId) => (userId === c.user.id ? { type: 'chat.updated', data: { chatId: out.body.id, change: 'created', chat: out.body } } : null))
+      return out
     })
     over('listMessages', (c, base) => {
       if (shared(c.params.id)) view(chatOf(c.params.id!), c.user)
@@ -4761,7 +10482,13 @@ export class MockServer {
     })
     over('updateChat', (c, base) => {
       const s = shared(c.params.id)
-      if (!s) return base(c)
+      if (!s) {
+        // my chat: my windows hear it (routes/chats.ts updateChat: publishChat), saying where it rows in my history
+        // (forkParents [] for a top-level row: chat/shared.ts liveChat)
+        const out = base(c) as Chat
+        this.sharedSend((userId) => (userId === c.user.id ? { type: 'chat.updated', data: { chatId: out.id, change: 'updated', chat: { ...out, forkParents: out.forkParents ?? [] } } } : null))
+        return out
+      }
       const chat = view(chatOf(c.params.id!), c.user)
       if (s.by.id !== c.user.id) fail('forbidden', 403, '공유 채팅의 이름과 엔진은 만든 사람만 바꿀 수 있어요.', undefined, { reason: 'shared_chat_creator' })
       if (c.body.projectId !== undefined && c.body.projectId !== chat.projectId) fail('conflict', 409, '공유 채팅은 다른 프로젝트로 옮길 수 없어요.', { 'body.projectId': 'shared_chat_move' }, { reason: 'shared_chat_move' })
@@ -4825,19 +10552,20 @@ export class MockServer {
     }
     over('uploadAttachment', async (c, base) => {
       const chatId = (c.body as { chatId?: string }).chatId
-      if (!shared(chatId)) return base(c)
+      // (a chat shared with people keeps the file with the chat: makeAttachment)
+      if (!shared(chatId) || this.peopleShared.has(chatId!)) return base(c)
       const data = new Uint8Array(await c.file!.arrayBuffer())
       await this.uploadAnswer()
       return { status: 201, body: saveShared(chatId!, c.body.name ?? c.file!.name, data, c.user) }
     })
     over('createUploadSession', (c, base) => {
       const target = c.body.target as { kind: string; chatId?: string }
-      if (target.kind === 'attachment' && shared(target.chatId)) uploadFolder(target.chatId!, c.user)
+      if (target.kind === 'attachment' && shared(target.chatId) && !this.peopleShared.has(target.chatId!)) uploadFolder(target.chatId!, c.user)
       return base(c)
     })
     over('completeUploadSession', async (c, base) => {
       const s = this.uploads.get(c.params.id!)
-      if (!s || s.target.kind !== 'attachment' || !shared(s.target.chatId)) return base(c)
+      if (!s || s.target.kind !== 'attachment' || !shared(s.target.chatId) || this.peopleShared.has(s.target.chatId)) return base(c)
       const out = await base(c) as { kind: 'attachment'; attachment: Attachment }
       // the base kept it as an upload of the person's own folder: it goes to the project folder instead
       const a = this.attachments.get(out.attachment.id)!
@@ -4853,11 +10581,12 @@ export class MockServer {
     }
     const mayContinue = (u: User, chatId: string) => {
       view(chatOf(chatId), u)
-      if (this.allConfidential) fail('conflict', 409, '안전 작업 모드라서 공유 채팅을 이어갈 수 없어요. 내 채팅에서 물어봐 주세요.', undefined, { reason: 'safe_ops' })
+      if (this.allConfidential) fail('conflict', 409, CHAT_TEXT.sharedChatSafeOps.ko, undefined, { reason: 'safe_ops' })
     }
-    const teamOnly = (ids: string[]) => {
+    // a chat shared with people takes its own files too (server routes/chats.ts sharedAttachment: source 'chat')
+    const teamOnly = (ids: string[], chatId?: string) => {
       const atts = ids.map((id) => this.attachments.get(id)).filter((a): a is NonNullable<typeof a> => !!a)
-      if (atts.some((a) => a.source !== 'team')) fail('conflict', 409, CHAT_TEXT.sharedChatUpload.ko, undefined, { reason: 'shared_chat_upload' })
+      if (atts.some((a) => a.source !== 'team' && !(a.source === 'chat' && chatId && this.peopleShared.has(chatId)))) fail('conflict', 409, CHAT_TEXT.sharedChatUpload.ko, undefined, { reason: 'shared_chat_upload' })
       return atts.map(({ data: _d, ...rest }) => rest)
     }
     const ownOnly = (m: Message | undefined, u: User) => {
@@ -4865,6 +10594,20 @@ export class MockServer {
     }
     const started = (user: Message | null, assistant: Message) => ({ status: 202, body: { userMessage: user ? this.view(user) : null, assistantMessage: this.view(assistant), turnId: assistant.turnId, queuePosition: 0, queueEpoch: this.epoch, queueRevision: this.queueRevision } })
 
+    /** how many of my messages wait in a shared chat (server/src/chat/shared-waiting.ts); the others hear how many */
+    h.putChatWaiting = (c) => {
+      const chatId = c.params.id!
+      mayContinue(c.user, chatId)
+      if (!shared(chatId)) return { status: 204, body: null }
+      const places = this.freshWaiting(chatId)
+      const old = places.get(c.user.id)
+      const n = Math.min(50, Number((c.body as { count: number }).count))
+      if (n) places.set(c.user.id, { since: old?.since ?? Date.now(), seen: Date.now(), count: n })
+      else places.delete(c.user.id)
+      this.sharedWaitingPlaces.set(chatId, places)
+      if (!!old !== !!n) this.publish({ type: 'chat.updated', data: { chatId, change: 'updated', chat: chatOf(chatId) } })
+      return { status: 204, body: null }
+    }
     over('sendMessage', (c, base) => {
       const s = shared(c.params.id)
       if (!s) return base(c)
@@ -4872,11 +10615,23 @@ export class MockServer {
       if (again) fail('conflict', 409)
       mayContinue(c.user, c.params.id!)
       notBusy(s, c.user)
+      // whoever has waited longer goes first (409 shared_chat_next, naming them)
+      const places = this.freshWaiting(c.params.id!)
+      const mine = places.get(c.user.id)?.since ?? Infinity
+      const first = [...places].filter(([id, p]) => id !== c.user.id && p.since < mine).sort((a, b) => a[1].since - b[1].since)[0]
+      if (first) fail('conflict', 409, '다른 사람의 메시지가 먼저 기다리고 있어요. 그다음에 보낼게요.', undefined, { reason: 'shared_chat_next' })
+      places.delete(c.user.id)
       const chat = chatOf(c.params.id!)
-      const attachments = teamOnly(c.body.attachmentIds as string[])
-      const parentId = c.body.parentId ?? this.activeLeaf.get(chat.id) ?? null
+      const attachments = teamOnly(c.body.attachmentIds as string[], c.params.id)
+      // `after` (a waiting message): the newest end of the branch through it
+      const newestUnder = (id: string): string => { let cur = id; for (;;) { const kids = this.messages.filter((m) => m.chatId === chat.id && m.parentId === cur); if (!kids.length) return cur; cur = kids.at(-1)!.id } }
+      const after = c.body.parentId === undefined && typeof c.body.after === 'string' ? (c.body.after as string) : null
+      const parentId = after ? newestUnder(after) : c.body.parentId ?? this.activeLeaf.get(chat.id) ?? null
       const user = this.message({ chatId: chat.id, role: 'user', parentId, content: c.body.content, attachments, author: { id: c.user.id, name: c.user.name } })
       ;(user as Message & { cmid?: string }).cmid = c.body.clientMessageId
+      // a group chat's quote (답장) and mentions, as the server keeps them
+      if (c.body.replyTo) { const q = this.quoteOf(chat.id, c.body.replyTo); if (!q) fail('not_found', 404); user.replyTo = q! }
+      if (c.body.mentions?.length) user.mentions = c.body.mentions
       return started(user, this.sharedTurn(chat, c.user, c.body.content, user.id))
     })
     over('regenerate', (c, base) => {
@@ -4915,45 +10670,25 @@ export class MockServer {
       return out
     })
 
-    // "프로젝트 사람들과 공유" (server/src/chat/share-chat.ts, short): a chat of mine in a team project that shares its
-    // chats. What its answers read (the recorded sources: "sources", "mine-source") that some of the project's other
-    // people cannot open makes it ask first (how many; the folders I may open, my own folder, more I cannot); a question
-    // with "memory" in it brings the memory note; `ask` asks first anyway. The key is stale after POST
-    // /__test/share-changed.
+    // "프로젝트 멤버와 공유" (server/src/chat/share-chat.ts, short): a chat of mine in a team project that shares its
+    // chats. The press is the approval: nothing it read holds it back; `ask` asks the one question first (how many). The
+    // key is stale after POST /__test/share-changed.
     const no = (reason: string, message: string): never => fail('conflict', 409, message, undefined, { reason })
     h.shareChat = (c) => {
       const chat = chatOf(c.params.id!)
-      if (this.sharedChats.has(chat.id)) { view(chat, c.user); no('already_shared', '이미 프로젝트 사람들과 공유한 채팅이에요.') }
+      if (this.sharedChats.has(chat.id)) { view(chat, c.user); no('already_shared', '이미 프로젝트 멤버와 공유한 채팅이에요.') }
       if (othersPrivate(chat.id, c.user) || chat.deletedAt) fail('not_found', 404)
-      if (this.allConfidential || chat.confidential) no('safe_ops', '안전 작업 모드이거나 기밀 대화라 공유할 수 없어요.')
+      if (this.allConfidential || chat.confidential) no('safe_ops', CHAT_TEXT.chatShareSafeOps.ko)
       const p = chat.projectId ? this.projects.find((x) => x.id === chat.projectId) : undefined
       if (!p || this.access(p.folderPath, c.user) === 'none') return no('project_not_sharing', '이 채팅은 채팅을 공유하는 팀 프로젝트에 있지 않아요. 그런 프로젝트로 옮긴 뒤에 공유해 주세요.')
       if (p.folderPath.startsWith('users/')) no('project_personal', '개인 프로젝트의 채팅은 공유할 수 없어요.')
       if (p.inTrash) no('project_in_trash', '이 프로젝트의 폴더가 휴지통에 있어요.')
-      if (!this.sharedProjects.has(p.id)) no('project_not_sharing', '이 채팅은 채팅을 공유하는 팀 프로젝트에 있지 않아요. 그런 프로젝트로 옮긴 뒤에 공유해 주세요.')
       if (chat.runState !== 'idle') no('chat_busy', '답변이 아직 진행 중이에요. 끝난 뒤에 공유해 주세요.')
       const others = this.sharedAudience(p).filter((u) => u.id !== c.user.id)
-      const msgs = this.messages.filter((m) => m.chatId === chat.id)
-      const blind = new Set<string>()
-      const places = new Map<string, AnswerSharePlace>()
-      let otherPlaces = false
-      for (const f of msgs.filter((m) => m.role === 'assistant').flatMap((m) => this.sources.get(m.id) ?? [])) {
-        const miss = others.filter((u) => this.access(f.path, u) === 'none')
-        if (!miss.length) continue
-        for (const u of miss) blind.add(u.id)
-        const place: AnswerSharePlace | null = f.path.startsWith(`users/${c.user.id}/`) ? { kind: 'mine' } : this.access(f.path, c.user) !== 'none' ? { kind: 'folder', path: f.path.split('/').slice(0, -1).join('/') } : null
-        if (place) places.set(JSON.stringify(place), place)
-        else otherPlaces = true
-      }
-      const memories = msgs.some((m) => m.role === 'user' && /memory/i.test(m.content))
       const confirmKey = `mock-share-${chat.id}-${this.shareEpoch}-${others.length}`
-      // `ask` (the title menu): the question first even when nothing applies
-      if ((blind.size || memories || c.body.ask || c.body.confirmKey !== undefined) && c.body.confirmKey !== confirmKey) {
-        return {
-          status: 'confirm', audience: others.length, memories, confirmKey,
-          provenance: blind.size ? { people: blind.size, places: [...places.values()], otherPlaces } : null,
-          ...(c.body.confirmKey !== undefined ? { reason: 'changed' as const } : {}),
-        }
+      // `ask` (the title menu): the one question first
+      if ((c.body.ask || c.body.confirmKey !== undefined) && c.body.confirmKey !== confirmKey) {
+        return { status: 'confirm', audience: others.length, confirmKey, ...(c.body.confirmKey !== undefined ? { reason: 'changed' as const } : {}) }
       }
       this.sharedChats.set(chat.id, { by: { id: c.user.id, name: c.user.name }, projectId: p.id, runner: null, waiting: false })
       chat.updatedAt = now()
@@ -5005,7 +10740,7 @@ export class MockServer {
       const requestId = `shared-read-${turnId}`
       const request: TurnRequest = {
         kind: 'ask_user', origin: 'server', requestId, allowText: false, multiple: false,
-        question: `AI가 finance/2026/q3.csv을(를) 읽으려고 해요. 이 채팅을 보는 프로젝트 사람 ${people.length}명 중 ${blind}명은 이곳을 볼 수 없어요. 읽으면 모두가 이 채팅에서 내용을 보게 돼요.`,
+        question: `AI가 finance/2026/q3.csv를 읽으려고 해요. 이 채팅을 보는 ${people.length}명 중 ${blind}명은 이곳을 열 수 없어요. 읽으면 찾은 내용이 이 채팅에 남아, 나중에 볼 수 있게 되는 사람을 포함해 이 채팅을 보는 모두가 보게 돼요.`,
         options: [{ label: '읽고 공유하기', value: 'share' }, { label: '읽지 않기', value: 'skip' }],
         expiresAt: new Date(Date.now() + 600_000).toISOString(),
       }
@@ -5021,14 +10756,21 @@ export class MockServer {
       this.sharedSend((uid) => (uid === user.id ? { type: 'turn.request.closed', data: { turnId, requestId, reason: 'answered' } } : null))
       pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat } })
       const yes = answer === 'share' || (Array.isArray(answer) && answer[0] === 'share')
-      put({ ...read, status: 'ok', endedAt: now(), ...(yes ? {} : { label: '프로젝트 사람 모두가 볼 수는 없는 곳이라 읽지 않았어요' }) })
-      text = yes ? '3분기 금액은 100이에요 (finance/2026/q3.csv).' : '그 파일은 읽지 않았어요. 프로젝트 사람 모두가 볼 수 있는 자료로만 답할게요.'
+      put({ ...read, status: 'ok', endedAt: now(), ...(yes ? {} : { label: '이 채팅을 보는 모두가 열 수 있는 곳이 아니라서 읽지 않았어요' }) })
+      text = yes ? '3분기 금액은 100이에요 (finance/2026/q3.csv).' : '그 파일은 읽지 않았어요. 프로젝트 멤버 모두가 볼 수 있는 자료로만 답할게요.'
     }
-    if (/hold/i.test(prompt) && !this.stopped.has(turnId)) await new Promise<void>((r) => this.sharedHolds.set(chatId, r))
+    const half = Math.ceil(text.length / 2)
+    // "hold": the first half is written before the answer waits, so the others see it as it is written
+    // (docs/decisions/20261118-shared-chat-live-answers.md)
+    const held = /hold/i.test(prompt) && !this.stopped.has(turnId)
+    if (held) {
+      pub({ type: 'message.delta', data: { chatId, messageId: assistant.id, offset: 0, text: text.slice(0, half) } })
+      assistant.content = text.slice(0, half)
+      await new Promise<void>((r) => this.sharedHolds.set(chatId, r))
+    }
     if (gen !== this.generation) return
     if (!this.stopped.has(turnId)) {
-      const half = Math.ceil(text.length / 2)
-      pub({ type: 'message.delta', data: { chatId, messageId: assistant.id, offset: 0, text: text.slice(0, half) } })
+      if (!held) pub({ type: 'message.delta', data: { chatId, messageId: assistant.id, offset: 0, text: text.slice(0, half) } })
       await sleep(30)
       pub({ type: 'message.delta', data: { chatId, messageId: assistant.id, offset: half, text: text.slice(half) } })
       assistant.content = text
@@ -5045,6 +10787,48 @@ export class MockServer {
     pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat } })
   }
 
+  /** a socket's data from its upgrade request (also used by web/demo/, which runs this mock in the browser) */
+  socketData(req: Request): WsData {
+    const url = new URL(req.url)
+    const user = this.userOf(req)
+    const after = url.searchParams.get('after')
+    return { user: user?.id ?? '', windowId: url.searchParams.get('windowId') ?? '', epoch: url.searchParams.get('epoch'), after: after === null ? null : Number(after) }
+  }
+
+  /** the WebSocket protocol's server side (hello / resume / reset, presence, ping), for Bun.serve and web/demo/ */
+  socketOpen(ws: MockSocket) {
+    if (!ws.data.user) { ws.close(WsClose.unauthorized, 'sign in'); return }
+    this.sockets.add(ws)
+    const hello = (resumed: boolean) => JSON.stringify({ type: 'hello', epoch: this.epoch, seq: this.seq, resumed, windowId: ws.data.windowId, serverVersion: this.serverVersion, pingIntervalMs: 20000 })
+    const { epoch, after } = ws.data
+    if (epoch && epoch !== this.epoch) {
+      ws.send(hello(false))
+      ws.send(JSON.stringify({ type: 'reset', epoch: this.epoch, seq: this.seq, reason: 'epoch_mismatch' }))
+    } else if (epoch && after !== null) {
+      const oldest = this.buffer[0]?.seq ?? this.seq + 1
+      if (after + 1 < oldest) {
+        ws.send(hello(false))
+        ws.send(JSON.stringify({ type: 'resync', epoch: this.epoch, seq: this.seq, reason: 'buffer_overflow' }))
+      } else {
+        ws.send(hello(true))
+        for (const b of this.buffer) if (b.seq > after) ws.send(b.text)
+      }
+    } else ws.send(hello(false))
+    // who is online or away: the whole list after the hello and any replay (server/src/realtime/presence.ts)
+    ws.send(JSON.stringify(PresenceFrame.parse({ type: 'presence', full: true, people: [...this.presence].map(([id, state]) => ({ id, state })) })))
+  }
+
+  socketMessage(ws: MockSocket, msg: string | Uint8Array) {
+    const f = JSON.parse(String(msg)) as { type: string; t?: number; state?: string; roomId?: string; threadRootId?: string | null; typing?: boolean }
+    if (f.type === 'ping') ws.send(JSON.stringify({ type: 'pong', t: f.t ?? 0 }))
+    if (f.type === 'room.typing') this.typingSent.push({ user: ws.data.user, roomId: String(f.roomId), threadRootId: f.threadRootId ?? null, typing: !!f.typing, at: Date.now() })
+    if (f.type === 'presence') this.presenceSent.push({ user: ws.data.user, windowId: ws.data.windowId, state: String(f.state) })
+  }
+
+  socketClose(ws: MockSocket) {
+    this.sockets.delete(ws)
+  }
+
   serve(port: number, dist: string) {
     const self = this
     return Bun.serve<WsData, never>({
@@ -5053,44 +10837,20 @@ export class MockServer {
       async fetch(req, server) {
         const url = new URL(req.url)
         if (url.pathname === WS_PATH) {
-          const user = self.userOf(req)
-          const after = url.searchParams.get('after')
-          const data: WsData = { user: user?.id ?? '', windowId: url.searchParams.get('windowId') ?? '', epoch: url.searchParams.get('epoch'), after: after === null ? null : Number(after) }
-          const ok = server.upgrade(req, { data, headers: { 'sec-websocket-protocol': 'mycel.v1' } })
+          const ok = server.upgrade(req, { data: self.socketData(req), headers: { 'sec-websocket-protocol': 'mycel.v1' } })
           return ok ? undefined : new Response('upgrade failed', { status: 400 })
         }
-        return self.handle(req, dist)
+        const res = await self.handle(req, dist)
+        if (!url.pathname.startsWith('/api/')) return res
+        // marks an answer of this server: an /api answer without it was given in the browser (test/e2e/coverage-report.ts)
+        const marked = new Response(res.body, res)
+        marked.headers.set(MOCK_ANSWER_HEADER, '1')
+        return marked
       },
       websocket: {
-        open(ws) {
-          if (!ws.data.user) return ws.close(WsClose.unauthorized, 'sign in')
-          self.sockets.add(ws)
-          const hello = (resumed: boolean) => JSON.stringify({ type: 'hello', epoch: self.epoch, seq: self.seq, resumed, windowId: ws.data.windowId, serverVersion: self.serverVersion, pingIntervalMs: 20000 })
-          const { epoch, after } = ws.data
-          if (epoch && epoch !== self.epoch) {
-            ws.send(hello(false))
-            ws.send(JSON.stringify({ type: 'reset', epoch: self.epoch, seq: self.seq, reason: 'epoch_mismatch' }))
-          } else if (epoch && after !== null) {
-            const oldest = self.buffer[0]?.seq ?? self.seq + 1
-            if (after + 1 < oldest) {
-              ws.send(hello(false))
-              ws.send(JSON.stringify({ type: 'resync', epoch: self.epoch, seq: self.seq, reason: 'buffer_overflow' }))
-            } else {
-              ws.send(hello(true))
-              for (const b of self.buffer) if (b.seq > after) ws.send(b.text)
-            }
-          } else ws.send(hello(false))
-          // who is online or away: the whole list after the hello and any replay (server/src/realtime/presence.ts)
-          ws.send(JSON.stringify(PresenceFrame.parse({ type: 'presence', full: true, people: [...self.presence].map(([id, state]) => ({ id, state })) })))
-        },
-        message(ws, msg) {
-          const f = JSON.parse(String(msg)) as { type: string; t?: number; state?: string }
-          if (f.type === 'ping') ws.send(JSON.stringify({ type: 'pong', t: f.t ?? 0 }))
-          if (f.type === 'presence') self.presenceSent.push({ user: ws.data.user, windowId: ws.data.windowId, state: String(f.state) })
-        },
-        close(ws) {
-          self.sockets.delete(ws)
-        },
+        open: (ws) => { self.socketOpen(ws) },
+        message: (ws, msg) => self.socketMessage(ws, msg),
+        close: (ws) => self.socketClose(ws),
       },
     })
   }
@@ -5098,7 +10858,7 @@ export class MockServer {
 
 function mimeOf(path: string): string | null {
   const e = path.toLowerCase().split('.').pop() ?? ''
-  return ({ md: 'text/markdown', csv: 'text/csv', txt: 'text/plain', html: 'text/html', png: 'image/png', jpg: 'image/jpeg', pdf: 'application/pdf', json: 'application/json' } as Record<string, string>)[e] ?? null
+  return ({ md: 'text/markdown', csv: 'text/csv', txt: 'text/plain', html: 'text/html', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf', json: 'application/json' } as Record<string, string>)[e] ?? null
 }
 
 type MockIntegration = Omit<Integration, 'hasSecret' | 'canManage'> & { ownerId: string | null; checks: number; disabledTools: string[] }
@@ -5113,7 +10873,7 @@ const FAKE_MCP_TOOLS: IntegrationTool[] = [
 const privateHost = (h: string) => h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal') || /^(127|10)\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || h === '[::1]'
 
 function defaultSettings(): TeamSettings {
-  return { teamName: 'Acme', defaultLocale: 'ko', defaultEngine: 'claude-code', defaultModel: null, concurrency: 2, updateChannel: 'stable', updateWindow: null, auditRetentionDays: 365, fileHistoryRetentionDays: 90, trashRetentionDays: 30, chatTrashRetentionDays: 7, timeZone: 'Asia/Seoul', browserAllowAll: true, personalIntegrations: true, aiVision: true, aiSubagents: true, roomAlwaysAllow: true, projectCreators: 'members', answerStepLimit: 150, speechProvider: 'local', speechModel: 'openai/whisper-large-v3-turbo', aiMediaTranscripts: null, introDeckTier: 'standard' }
+  return { teamName: 'Acme', defaultLocale: 'ko', defaultEngine: 'claude-code', defaultModel: null, concurrency: 2, updateChannel: 'stable', updateWindow: null, auditRetentionDays: 365, fileHistoryRetentionDays: 90, trashRetentionDays: 30, chatTrashRetentionDays: 7, timeZone: 'Asia/Seoul', browserAllowAll: true, webAllowAll: true, personalIntegrations: true, aiVision: true, aiSubagents: true, roomAlwaysAllow: true, projectCreators: 'members', guestFileMax: '100mb', memberFileShares: true, oftenAsked: true, answerStepLimit: 150, speechProvider: 'local', speechModel: 'openai/whisper-large-v3-turbo', aiMediaTranscripts: null, introDeckTier: 'standard', recommendedTools: [] }
 }
 
 /** What the real server's securityHeaders() middleware adds to every non-/api response (server/src/http/middleware.ts). */
@@ -5131,6 +10891,12 @@ function pageHeaders(res: Response): Response {
  * (`push.invalidate`, sent at every sign-out), so the worker served here gets no-op setAppBadge / clearAppBadge in
  * front of it and is otherwise the built file. Its badge logic is tested in test/unit/push-worker.test.ts. */
 const NO_WORKER_BADGE = "for (const k of ['setAppBadge', 'clearAppBadge']) if (typeof self.navigator?.[k] === 'function') Object.defineProperty(self.navigator, k, { configurable: true, value: async () => {} });\n"
+function withoutHeader(headers: Headers, name: string): Headers {
+  const h = new Headers(headers)
+  h.delete(name)
+  return h
+}
+
 async function withoutWorkerBadge(res: Response): Promise<Response> {
   const h = new Headers(res.headers)
   h.delete('content-length')
@@ -5202,3 +10968,15 @@ function officeFixtures(): [string, Uint8Array][] {
   return (office = out)
 }
 
+/** The file list's status on a new mock team: on, 1,240 files listed, 18 waiting, last run last night, the team AI
+ * account "Team Claude" signed in by Dana. */
+function mockFileList(): FileListStatus {
+  const night = new Date(); night.setHours(3, 12, 0, 0); if (night.getTime() > Date.now()) night.setDate(night.getDate() - 1)
+  const next = new Date(night.getTime() + 24 * 3600_000 - 70 * 60_000)
+  return {
+    enabled: true, forcedOff: false, running: false, listed: 1240, waiting: 18,
+    lastRun: { startedAt: night.toISOString(), endedAt: new Date(night.getTime() + 9 * 60_000).toISOString(), trigger: 'nightly', read: 96, stoppedBy: 'done' },
+    nextRunAt: next.toISOString(), problem: null,
+    signIn: { engine: 'claude-code', model: 'haiku', kind: 'team', label: 'Team Claude', by: 'Dana' },
+  }
+}

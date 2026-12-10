@@ -9,7 +9,8 @@
  *    not in the team page (a page served through the relay cannot answer the person's prompts)
  *  - office-network (private) addresses always need the person's approval, also for redirects and
  *    sub-requests (net-guard.ts)
- *  - password and payment-card fields refuse clicks and typing; script runs and network-body reads are logged every time (the
+ *  - password and payment-card fields are typed into like any other (what the person gave, like Claude:
+ *    docs/decisions/20261130-browser-like-claude.md); a result says such a field's kind and length, never its value; script runs and network-body reads are logged every time (the
  *    pane's activity log; only what needs the person now is shown over the page: common/pane-activity.ts)
  *  - site access "all" (the person's setting, unless the team turned the choice off): public websites need no
  *    question; office addresses still do. After a few site questions in a row the card says where that setting is.
@@ -17,20 +18,28 @@
  *
  * Each team has its own pane and its own session partition.
  */
-import { BaseWindow, BrowserWindow, WebContentsView, type Rectangle, type Session, type WebContents } from 'electron'
-import { parseBrowserToolInput, type BrowserToolInput, type ParsedBrowserCall } from '@mycel/shared'
-import type { BrowserCall, BrowserResult } from '@mycel/shared/api'
-import type { DesktopPaneState, DesktopPaneTab } from '@mycel/shared'
-import { errorResult, resultBytes, toBrowserResult, type PaneContent, type PaneResult } from '../../common/browser-result'
+import { siteToKeep } from '@mycel/shared/web-site'
+import { app as electronApp, BaseWindow, BrowserWindow, WebContentsView, type Rectangle, type Session, type WebContents } from 'electron'
+import { parseBrowserToolInput, type BrowserToolInput, type ParsedBrowserCall } from '@mycel/shared/browser-tools'
+import { BROWSER_UPLOAD_PATH, type BrowserCall, type BrowserResult } from '@mycel/shared/api/browser'
+import type { DesktopPaneState, DesktopPaneTab } from '@mycel/shared/desktop-bridge'
+import { errorResult, PendingAlways, resultBytes, toBrowserResult, withAlways, type PaneContent, type PaneResult } from '../../common/browser-result'
 import { MOD_BITS, parseKeyCombo, redactUrl, ToolError } from '../../common/input'
 import { RepeatPromptHint, sameSite, siteKey, SitePermissions, type PermissionDecision, type SiteAccess, type SiteScope, type SiteSettings } from '../../common/site-permissions'
 import { isNotice, type PaneActivity } from '../../common/pane-activity'
-import { BROWSER_TOOLS, IN_APP_BROWSER_UA_MARK, PRODUCT } from '@mycel/shared'
+import { BROWSER_TOOLS } from '@mycel/shared/browser-tools'
+import { IN_APP_BROWSER_UA_MARK } from '@mycel/shared/desktop-bridge'
+import { PRODUCT } from '@mycel/shared/product'
+import { WEB_ALLOW_ALL_WARNING_VERSION } from '@mycel/shared/web-allow-all'
 import { blockedMessage, blockedUrl, type BlockReason } from '../../common/browser-block'
 import { isBlankPage, RUNS_AI_SCRIPT } from '../../common/net-policy'
+import { paneGrab } from '../../common/pane-width'
+import { externalUrl } from '../../common/pane-chrome'
 import { HostClassifier } from './classify'
 import { installNetGuard, stopIfRebound } from './net-guard'
+import { clearSessionData, type ClearResult } from '../clear-session'
 import { debug } from '../debug'
+import { cleanUploadName, sha256Hex, uploadOrder, uploadRoot, UploadTemp, type UploadHow } from '../../common/upload-files'
 
 export interface PanePrompt {
   id: string
@@ -40,6 +49,8 @@ export interface PanePrompt {
   tool: string
   /** the third site question in a row: the card says where "Allow all websites" is (once per pane) */
   hint?: boolean
+  /** the site an Always keeps for the person (shared siteToKeep), named on the Always button; absent: this host only */
+  keepSite?: string
 }
 export type { PaneActivity } from '../../common/pane-activity'
 
@@ -61,6 +72,12 @@ export interface PaneHost {
   onKeys?(view: WebContentsView): void
   /** the person pressed a key or the mouse in a tab (not the AI's own clicks while it drives) */
   onPersonActed?(view: WebContentsView): void
+  /** the window's own views that stay above the browser (the find bar): the toolbar and the tab are not raised over them */
+  overlays?(): readonly WebContentsView[]
+  /** the pane placed its views (the window puts its overlays back on top) */
+  onLayout?(): void
+  /** GET a path of the team server through the team page's own session (file_upload's tickets) */
+  fetchTeam?(path: string, signal: AbortSignal): Promise<Response>
 }
 
 interface ConsoleEntry {
@@ -87,6 +104,19 @@ interface Tab {
   forceLeave?: boolean
   /** the AI ran javascript_tool in the current document: its requests to other sites are held back (net-guard.ts) */
   scripted?: boolean
+  /** a real page (not the empty about:blank a tab starts with) has committed: the tab is drawn from then on (layout) */
+  drawn?: boolean
+  /** its last page was stopped before anything of it came (load): 'timeout' it did not answer within the wait,
+   * 'stopped' the open was stopped (Stop, the call's deadline). The panel says so in place of the loading line, until
+   * the next page commits or loads */
+  failed?: { url: string; why: 'timeout' | 'stopped' }
+  /** file choosers are intercepted (while the AI drives: none opens over the person's screen) */
+  intercepting?: boolean
+  /** file_upload waits for the chooser its click opens (`frame`: the frame it opened in; `child`: an out-of-process
+   * frame of another site, reached through auto-attach) */
+  chooser?: (p: { backendNodeId: number; mode: string; frameId: string; child: boolean }) => void
+  /** out-of-process frames of the tab (Target.setAutoAttach): file choosers are intercepted there too while the AI drives */
+  frames?: Set<string>
 }
 /** The call being run (for prompts raised by the net guard during it). */
 interface CallCtx {
@@ -99,6 +129,8 @@ interface CallCtx {
   /** the person's answers during this call, sent along with the result (the server logs them in tool_events) */
   notes: string[]
 }
+
+interface FrameNode { frame: { id: string; url: string; securityOrigin?: string }; childFrames?: FrameNode[] }
 
 const MAX_LOG = 500
 /** one console entry / one URL kept in the logs at most this long (a page can log megabytes) */
@@ -116,6 +148,23 @@ const KEEP_RESULT_MS = 15 * 60_000
 /** longest a single call may run whatever deadline it carries (setTimeout overflows past 2^31 ms) */
 const MAX_CALL_MS = 30 * 60_000
 const PROMPT_TIMEOUT_MS = 180_000
+/** Opening a page (navigate, preview_start, the person's own address) waits at most this long. A site that never
+ * answers, or sends a page whose body never ends (a long poll, a stalled stream), settles neither did-finish-load nor
+ * did-fail-load: without a bound the call waited for the server's deadline (4 min) and the panel showed its loading
+ * line for ever (owner's report 2026-12-07, docs/decisions/20261207-app-browser-open-timeout.md). */
+export const OPEN_WAIT_MS = 30_000
+/** OPEN_WAIT_MS, or a shorter wait the desktop e2e sets (never in a packaged app) */
+function openWaitMs(): number {
+  const t = Number(process.env.MYCEL_DESKTOP_TEST_OPEN_WAIT_MS)
+  return !electronApp.isPackaged && t > 0 ? t : OPEN_WAIT_MS
+}
+/** after DOMContentLoaded, the page's load event gets this long more; then the open returns (the page is readable) */
+const DOM_GRACE_MS = 5_000
+/** one CDP command or page capture at most (a hung renderer never answers; javascript_tool's own limit is 30 s) */
+const CDP_WAIT_MS = 45_000
+/** how an open returned (load): its load event came, DOMContentLoaded came (the rest still loads), or it was stopped at
+ * the wait with what had arrived */
+type LoadOutcome = 'loaded' | 'ready' | 'stopped'
 const MOBILE_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36'
 const PRESETS: Record<string, { width: number; height: number; mobile: boolean } | null> = {
   mobile: { width: 375, height: 812, mobile: true },
@@ -124,7 +173,8 @@ const PRESETS: Record<string, { width: number; height: number; mobile: boolean }
 }
 /** isolated world for the desktop's own checks (the page cannot replace these functions) */
 const CHECK_WORLD = 1201
-/** password / payment-card fields (same rules as isPw in page-script.js): returns "password", "payment" or "" */
+/** password / payment-card fields (same rules as isPw in page-script.js): returns "password", "payment" or "" (a
+ * result about one says its kind and length, never the value) */
 const PW_CHECK = `(() => {
   const isPw = (el) => {
     if (!el || el.tagName !== 'INPUT') return '';
@@ -136,14 +186,10 @@ const PW_CHECK = `(() => {
     return '';
   };
   const deep = (el) => { while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement; return el; };
-  const at = (x, y) => { let el = document.elementFromPoint(x, y); while (el && el.shadowRoot) { const i = el.shadowRoot.elementFromPoint(x, y); if (!i || i === el) break; el = i; } return el; };
   return {
     focused: () => { const el = deep(document.activeElement); return { pw: isPw(el), inFrame: !!el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME') }; },
-    point: (x, y) => { const el = at(x, y); const label = el && el.closest ? el.closest('label') : null; return isPw(el) || (label ? isPw(label.control) : ''); },
   };
 })()`
-/** keys allowed while a password field has focus (they type nothing) */
-const SAFE_KEYS = new Set(['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'])
 
 
 const ok = (text: string, images: PaneContent[] = []): PaneResult => ({ content: [{ type: 'text', text }, ...images], isError: false })
@@ -153,10 +199,52 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     const t = setTimeout(resolve, ms)
     signal?.addEventListener('abort', () => (clearTimeout(t), resolve()), { once: true })
   })
-const PASSWORD_REFUSED = 'That is a password field. The AI may not type or click into password fields; ask the user to type it in the browser pane, then continue.'
-const PAYMENT_REFUSED = 'That is a payment card field (card number, expiry or security code). The AI may not type or click into it; ask the user to type it in the browser pane, then continue.'
+/** `p`, or a ToolError with `what` after `ms` (the call ends with words instead of waiting for its deadline) */
+function bounded<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let t: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    t = setTimeout(() => reject(new ToolError(what)), ms)
+  })
+  return Promise.race([p, late]).finally(() => clearTimeout(t))
+}
+/** file_upload's chooser step: the click's file picker comes this soon or not at all */
+const CHOOSER_WAIT_MS = 3000
+const FRAME_CHOOSER_SUPPRESSED = 'A file picker opened inside a frame of another site on this page and was closed without choosing anything: files are only attached to the page itself, never to an embedded frame of another site.'
+/**
+ * What a point of the top document lands on (isolated world), followed into frames of the top's own origin (srcdoc
+ * too) with the point moved by the frame's position, border and padding, down to the element that would get a click
+ * or a drop: 'ok', or 'frame' (a frame of another origin, an opaque one, or deeper than 8), 'embed' (a plug-in), 'none'.
+ * `mark` 'set' keeps that element (window.__uploadPoint, this world only); 'same' says 'moved' when it is not the one
+ * kept (the page moved something under the point between dragOver and drop).
+ */
+const POINT_OWNER = `((x, y, mark) => {
+  const top = location.origin;
+  if (top === 'null') return 'frame';
+  let doc = document, el = null;
+  for (let depth = 0; ; depth++) {
+    if (depth > 8) return 'frame';
+    el = doc.elementFromPoint(x, y);
+    while (el && el.shadowRoot) { const i = el.shadowRoot.elementFromPoint(x, y); if (!i || i === el) break; el = i; }
+    if (!el) return 'none';
+    const t = el.tagName;
+    if (t === 'EMBED' || t === 'OBJECT') return 'embed';
+    if (t !== 'IFRAME' && t !== 'FRAME') break;
+    let inner = null;
+    try { inner = el.contentDocument; if (!inner || inner.location.origin !== top) return 'frame'; } catch (e) { return 'frame'; }
+    const r = el.getBoundingClientRect(), cs = el.ownerDocument.defaultView.getComputedStyle(el);
+    x -= r.left + parseFloat(cs.borderLeftWidth || '0') + parseFloat(cs.paddingLeft || '0');
+    y -= r.top + parseFloat(cs.borderTopWidth || '0') + parseFloat(cs.paddingTop || '0');
+    doc = inner;
+  }
+  if (mark === 'set') window.__uploadPoint = el;
+  if (mark === 'same' && window.__uploadPoint !== el) return 'moved';
+  return 'ok';
+})`
+const CHOOSER_SUPPRESSED = 'A file picker opened on this page and was closed without choosing anything: the AI does not pick files in a picker. To attach files, call file_upload with the ref of that button or file field.'
 type SecretField = 'password' | 'payment'
 const asSecret = (v: unknown): SecretField | '' => (v === 'payment' ? 'payment' : v ? 'password' : '')
+/** what a result says it put into a secret field: its kind and length only */
+const secretTyped = (kind: SecretField, n: number) => `${n} character${n === 1 ? '' : 's'} into a ${kind === 'payment' ? 'payment card' : 'password'} field (not shown)`
 
 const reEscape = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /** the app's own token in Electron's User-Agent ("<app name>/<version>", the name as PRODUCT or package.json say) */
@@ -181,12 +269,20 @@ export class BrowserPane {
   private clockOffsetMs = 0
   /** private hosts the person opened themselves from the address bar this session */
   readonly userHosts = new Set<string>()
+  /** hosts the person answered "Always allow" to that the team server has not heard yet: they go with the next call's
+   * result, so the server keeps them as the person's own allowance on every computer
+   * (docs/decisions/20261125-one-site-always-desktop-browser.md) */
+  private pendingAlways = new PendingAlways()
+  /** the person signed in to the team page now (app-window.ts checkBrowserOwner): an Always belongs to who pressed it */
+  private owner: string | null = null
   /** office hosts let through for an allowed office page (net-guard.ts letThroughOffice) */
   readonly officeLetThrough = new Set<string>()
   readonly perms: SitePermissions
   private repeatHint = new RepeatPromptHint()
   readonly classifier: HostClassifier
   private disposed = false
+  /** file_upload's files on disk, by tab (common/upload-files.ts) */
+  readonly uploads: UploadTemp
 
   constructor(
     private host: PaneHost,
@@ -197,6 +293,10 @@ export class BrowserPane {
   ) {
     this.perms = new SitePermissions(saved)
     this.classifier = classifier
+    // one pane at a time: what an earlier run (or the last team's pane) left goes now
+    // under the app's own data folder (the person's alone), not the shared temp folder (/tmp on Linux)
+    this.uploads = new UploadTemp(uploadRoot(electronApp.getPath('userData'), PRODUCT.id))
+    this.uploads.sweep()
     this.pageScript = `window.__name = window.__name || ((f) => f);\n${pageScript}`
     // look like plain Chrome (sites flag "Electron/..." or the app name as an outdated browser), plus the
     // in-app browser mark the team server refuses (second line behind the team-address block)
@@ -235,36 +335,57 @@ export class BrowserPane {
     return this.isOpen
   }
 
-  /** the tab on screen (the pane open), not a popup window */
+  /** the tab on screen (the pane open, its first page drawn), not a popup window */
   shownTab(): WebContentsView | undefined {
     const t = this.isOpen ? this.activeTab() : undefined
-    return t && !t.popup && !t.wc.isDestroyed() ? t.view : undefined
+    return t && !t.popup && t.drawn && !t.wc.isDestroyed() ? t.view : undefined
   }
 
+  /**
+   * Place the toolbar view and the active tab. The toolbar view spans the whole pane and reaches paneGrab px to the
+   * left over the team page's edge: that strip is the edge's handle (transparent, common/pane-width.ts), so the
+   * toolbar view stays above the team page and the host strip. The active tab sits under the toolbar and above it; it
+   * is not drawn (setVisible false) until its first real page commits: before that the toolbar view's own neutral
+   * surface and loading state show there, never an empty white tab or a solid colour. The page is not framed or
+   * narrowed while the AI drives (the signal is in the toolbar; its row there moves the page down while it shows).
+   */
   private layout() {
     if (this.disposed || this.host.win.isDestroyed()) return
-    const win = this.host.win
-    const b = this.isOpen ? this.bounds : undefined
+    const views = this.host.win.contentView
+    const b = this.isOpen && this.bounds && this.bounds.width > 0 ? this.bounds : undefined
     const chrome = this.host.chrome
-    if (b && b.width > 0) {
-      if (!win.contentView.children.includes(chrome)) win.contentView.addChildView(chrome)
-      chrome.setBounds(b)
-    } else if (win.contentView.children.includes(chrome)) win.contentView.removeChildView(chrome)
-    // a 3px accent frame around the page while the AI drives it (the toolbar UI paints it behind the page)
-    const inset = this.driving > 0 ? 3 : 0
+    const tabViews = new Set([...this.tabs.values()].filter((t) => !t.popup).map((t) => t.view as unknown))
+    const overlays = new Set<unknown>(this.host.overlays?.() ?? [])
+    if (b) {
+      const at = views.children.indexOf(chrome)
+      // added, or raised over a view put above it meanwhile (the team page after the team list, the host strip)
+      if (at < 0 || views.children.slice(at + 1).some((v) => !tabViews.has(v) && !overlays.has(v))) {
+        if (at >= 0) debug('browser toolbar raised')
+        views.addChildView(chrome)
+      }
+      const grab = paneGrab(b.x)
+      chrome.setBounds({ x: b.x - grab, y: b.y, width: b.width + grab, height: b.height })
+    } else if (views.children.includes(chrome)) views.removeChildView(chrome)
     for (const t of this.tabs.values()) {
       if (t.popup) continue
-      const shown = b && b.width > 0 && t.id === this.activeId
-      if (shown) {
-        if (!win.contentView.children.includes(t.view)) win.contentView.addChildView(t.view)
-        t.view.setBounds({
-          x: b.x + inset,
-          y: b.y + this.toolbarHeight + inset,
-          width: Math.max(0, b.width - inset * 2),
-          height: Math.max(0, b.height - this.toolbarHeight - inset * 2),
-        })
-      } else if (win.contentView.children.includes(t.view)) win.contentView.removeChildView(t.view)
+      if (b && t.id === this.activeId) {
+        if (views.children.filter((v) => !overlays.has(v)).at(-1) !== t.view) {
+          if (views.children.includes(t.view)) debug('browser tab raised')
+          views.addChildView(t.view)
+        }
+        t.view.setBounds({ x: b.x, y: b.y + this.toolbarHeight, width: b.width, height: Math.max(0, b.height - this.toolbarHeight) })
+        const drawn = t.drawn === true
+        if (t.view.getVisible() !== drawn) t.view.setVisible(drawn)
+      } else if (views.children.includes(t.view)) views.removeChildView(t.view)
     }
+    this.host.onLayout?.()
+  }
+
+  /** The tab's first real page committed (or failed with an error page): draw it from now on. */
+  private drawTab(tab: Tab) {
+    if (tab.drawn || tab.popup) return
+    tab.drawn = true
+    this.layout()
   }
 
   state(): DesktopPaneState {
@@ -275,6 +396,7 @@ export class BrowserPane {
       active: t.id === this.activeId,
       loading: !t.wc.isDestroyed() && t.wc.isLoading(),
       ...(t.popup ? { popup: true } : {}),
+      ...(t.failed && !t.drawn ? { failed: { url: t.failed.url, why: t.failed.why } } : {}),
     }))
     return { open: this.isOpen, activeTabId: this.activeId, driving: this.driving > 0, tabs }
   }
@@ -284,7 +406,18 @@ export class BrowserPane {
   }
 
   private emitPrompts() {
-    this.host.onPrompts(this.prompts.map(({ id, scope, host, url, tool, hint }) => ({ id, scope, host, url, tool, ...(hint ? { hint } : {}) })))
+    this.host.onPrompts(this.prompts.map(({ id, scope, host, url, tool, hint, keepSite }) => ({ id, scope, host, url, tool, ...(hint ? { hint } : {}), ...(keepSite ? { keepSite } : {}) })))
+  }
+
+  /** The toolbar's page loaded again (app-window.ts): the questions waiting for the person are told once more. */
+  resendPrompts() {
+    this.emitPrompts()
+  }
+
+  /** The address of the tab on screen for the person's own browser (http/https only), or null. */
+  externalUrl(): string | null {
+    const t = this.activeTab()
+    return t && !t.popup && !t.wc.isDestroyed() ? externalUrl(t.wc.getURL()) : null
   }
 
   /** Log what happened; `topLevel`: it stopped a whole page load (decides whether it is shown over the page). */
@@ -348,9 +481,20 @@ export class BrowserPane {
       // a new document: the AI's script (and its timers) did not survive the navigation
       tab.scripted = false
       const host = siteKey(url)
-      if (host !== tab.host) tab.network.clear()
+      if (host !== tab.host) {
+        tab.network.clear()
+        // the files attached to the old site's page: that page is gone
+        if (tab.host) this.uploads.dropTab(id)
+      }
       tab.host = host
+      // a page came: no "did not open" line for the tab any more
+      if (!isBlankPage(url)) tab.failed = undefined
+      if (!isBlankPage(url)) this.drawTab(tab)
       refresh()
+    })
+    // an error page (no answer, refused): shown as before, in place of the empty tab
+    wc.on('did-fail-load', (_e, code, _desc, _url, isMainFrame) => {
+      if (isMainFrame && code !== -3) this.drawTab(tab)
     })
     wc.on('did-navigate-in-page', refresh)
     if (!popup) {
@@ -367,6 +511,7 @@ export class BrowserPane {
       if (tab.forceLeave) e.preventDefault()
     })
     wc.on('destroyed', () => {
+      this.uploads.dropTab(id)
       this.tabs.delete(id)
       if (this.activeId === id) this.activeId = [...this.tabs.values()].filter((t) => !t.popup).at(-1)?.id
       this.layout()
@@ -408,8 +553,33 @@ export class BrowserPane {
   private async instrument(tab: Tab) {
     const dbg = tab.wc.debugger
     if (!dbg.isAttached()) dbg.attach('1.3')
-    dbg.on('message', (_e, method, params: any) => {
+    tab.frames = new Set()
+    dbg.on('message', (_e, method, params: any, sessionId?: string) => {
+      // an out-of-process frame (another site's iframe): only its file choosers matter here (the AI never puts files
+      // there: a picker it opens is closed while the AI drives, and file_upload refuses it)
+      if (sessionId) {
+        if (method === 'Page.fileChooserOpened' && tab.frames?.has(sessionId)) {
+          if (tab.chooser) tab.chooser({ backendNodeId: params.backendNodeId, mode: String(params.mode ?? ''), frameId: String(params.frameId ?? ''), child: true })
+          else {
+            const c = this.currentCall()
+            if (c && !c.notes.includes(FRAME_CHOOSER_SUPPRESSED)) c.notes.push(FRAME_CHOOSER_SUPPRESSED)
+          }
+        }
+        return
+      }
       switch (method) {
+        case 'Target.attachedToTarget': {
+          if (params.targetInfo?.type !== 'iframe') break
+          const sid = String(params.sessionId)
+          tab.frames?.add(sid)
+          void tab.wc.debugger.sendCommand('Page.enable', {}, sid)
+            .then(() => (tab.intercepting ? tab.wc.debugger.sendCommand('Page.setInterceptFileChooserDialog', { enabled: true }, sid) : undefined))
+            .catch(() => {})
+          break
+        }
+        case 'Target.detachedFromTarget':
+          tab.frames?.delete(String(params.sessionId))
+          break
         case 'Runtime.consoleAPICalled':
           push(tab.console, {
             level: params.type === 'warning' ? 'warn' : params.type,
@@ -441,6 +611,15 @@ export class BrowserPane {
           if (e) e.status = `failed (${params.errorText})`
           break
         }
+        case 'Page.fileChooserOpened':
+          // file_upload's own click: it sets the files. Any other while the AI drives (a computer click on a file
+          // field): nothing is chosen, and the AI hears how to attach instead
+          if (tab.chooser) tab.chooser({ backendNodeId: params.backendNodeId, mode: String(params.mode ?? ''), frameId: String(params.frameId ?? ''), child: false })
+          else {
+            const c = this.currentCall()
+            if (c && !c.notes.includes(CHOOSER_SUPPRESSED)) c.notes.push(CHOOSER_SUPPRESSED)
+          }
+          break
         case 'Page.javascriptDialogOpening':
           // while the AI drives, a dialog would block every CDP call: alerts are accepted, confirm/prompt
           // dismissed (the AI reads what it said in the console); otherwise the person answers it
@@ -456,25 +635,92 @@ export class BrowserPane {
     await this.cdp(tab, 'Network.enable', { maxTotalBufferSize: 32 * 1024 * 1024, maxResourceBufferSize: 4 * 1024 * 1024 })
     await this.cdp(tab, 'Page.enable')
     await this.cdp(tab, 'Page.addScriptToEvaluateOnNewDocument', { source: this.pageScript })
+    // other sites' frames run in their own process: attached here so a file picker there is intercepted too while the
+    // AI drives (otherwise the system window would open over the person's screen)
+    await this.cdp(tab, 'Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: 'iframe' }, { exclude: true }] }).catch(() => {})
   }
 
   private cdp<T = any>(tab: Tab, method: string, params?: Record<string, unknown>): Promise<T> {
-    return tab.wc.debugger.sendCommand(method, params) as Promise<T>
+    return bounded(tab.wc.debugger.sendCommand(method, params) as Promise<T>, CDP_WAIT_MS, `The page did not respond within ${CDP_WAIT_MS / 1000} seconds (${method}); it may be busy or frozen. Try once more, or tell the user what you could not do.`)
   }
 
-  private async load(tab: Tab, url: string) {
-    try {
-      await tab.wc.loadURL(url)
-    } catch (e) {
-      // ERR_ABORTED: a redirect or the page navigating again; anything else is a real failure
-      const msg = String((e as Error).message ?? e)
-      if (/ERR_BLOCKED_BY_CLIENT/.test(msg)) {
-        throw new ToolError(
-          `Opening ${redactUrl(url)} was blocked: it led to an address the in-app browser may not open (the team's own address, this computer, or an office-network address the user did not allow).`,
-        )
-      }
-      if (!/ERR_ABORTED/.test(msg)) throw new ToolError(`Could not load ${url}: ${msg.split('\n')[0]}`)
+  /**
+   * Open `url` in the tab, bounded (OPEN_WAIT_MS): returns when the page finished loading, DOM_GRACE_MS after its
+   * DOMContentLoaded, or at the bound. At the bound the load is stopped (as the person's Esc: what arrived is parsed and
+   * readable). 'loaded': the load event came; 'ready': DOMContentLoaded came and the rest still loads (not stopped);
+   * 'stopped': the page committed and was stopped at the wait. One of which nothing came fails with a clear error and
+   * the panel says it did not open. `signal` (the call's Stop or deadline) stops a load still under way, too.
+   */
+  private async load(tab: Tab, url: string, signal?: AbortSignal, waitMs = openWaitMs()): Promise<LoadOutcome> {
+    const wc = tab.wc
+    tab.failed = undefined
+    let committed = false
+    let domTimer: ReturnType<typeof setTimeout> | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let onDom = () => {}
+    let onAbort = () => {}
+    const onNav = (_e: unknown, u: string) => {
+      if (!isBlankPage(u)) committed = true
     }
+    wc.on('did-navigate', onNav)
+    const outcome = await new Promise<'done' | 'dom' | 'timeout' | 'aborted' | Error>((resolve) => {
+      wc.loadURL(url).then(() => resolve('done'), (e) => resolve(e instanceof Error ? e : new Error(String(e))))
+      timer = setTimeout(() => resolve('timeout'), waitMs)
+      onDom = () => {
+        if (!domTimer) domTimer = setTimeout(() => resolve('dom'), DOM_GRACE_MS)
+      }
+      wc.on('dom-ready', onDom)
+      onAbort = () => resolve('aborted')
+      if (signal?.aborted) resolve('aborted')
+      else signal?.addEventListener('abort', onAbort, { once: true })
+    })
+    clearTimeout(timer)
+    clearTimeout(domTimer)
+    signal?.removeEventListener('abort', onAbort)
+    if (!wc.isDestroyed()) {
+      wc.off('did-navigate', onNav)
+      wc.off('dom-ready', onDom)
+    }
+    if (outcome === 'done' || outcome === 'dom') return outcome === 'done' ? 'loaded' : 'ready'
+    if (outcome === 'timeout' || outcome === 'aborted') {
+      if (wc.isDestroyed()) throw new ToolError('The tab was closed while the page was opening.')
+      const shown = redactUrl(url)
+      // a page that keeps loading (a body that never ends, a request that hangs): stopped, so the panel's loading line
+      // ends and what arrived is parsed
+      if (wc.isLoading()) wc.stop()
+      if (outcome === 'aborted') {
+        if (!committed) this.failTab(tab, url, 'stopped')
+        throw new ToolError(String((signal?.reason as Error)?.message ?? 'Stopped.'))
+      }
+      if (committed) return 'stopped'
+      this.failTab(tab, url, 'timeout')
+      throw new ToolError(
+        `The page did not open: ${shown} sent nothing to show within ${Math.round(waitMs / 1000)} seconds, so opening it was stopped (the site may be down, very slow, or not answering this browser). Nothing is on screen. Try it at most once more; if it fails again, stop and tell the user what failed and that they can open the page themselves in their own browser.`,
+      )
+    }
+    // ERR_ABORTED: a redirect or the page navigating again; anything else is a real failure
+    const msg = String(outcome.message ?? outcome)
+    if (/ERR_BLOCKED_BY_CLIENT/.test(msg)) {
+      throw new ToolError(
+        `Opening ${redactUrl(url)} was blocked: it led to an address the in-app browser may not open (the team's own address, this computer, or an office-network address the user did not allow).`,
+      )
+    }
+    if (!/ERR_ABORTED/.test(msg)) throw new ToolError(`Could not load ${url}: ${msg.split('\n')[0]}`)
+    return 'loaded'
+  }
+
+  /** the tab's page did not open: the panel says so (a tab whose page is drawn keeps showing it) */
+  private failTab(tab: Tab, url: string, why: 'timeout' | 'stopped') {
+    if (tab.drawn || tab.popup) return
+    tab.failed = { url: redactUrl(url), why }
+    this.emit()
+  }
+
+  /** what an open that returned before its page finished loading adds to the result */
+  private static partialNote(r: LoadOutcome): string {
+    if (r === 'ready') return `\nThe page is ready to read; some of its parts (pictures, ads, background requests) are still loading.`
+    if (r === 'stopped') return `\nThe page had not finished loading after ${Math.round(openWaitMs() / 1000)} seconds (a part of it never arrived), so loading was stopped; what arrived is on screen. Read it with read_page / get_page_text or take a screenshot; if what you need is missing, tell the user the page did not load completely.`
+    return ''
   }
 
   /** Let navigations started by an action finish. */
@@ -563,9 +809,9 @@ export class BrowserPane {
   /**
    * Another person signed in to this team, or the person signed out (common/browser-owner.ts): end running calls,
    * close every tab, forget allowed sites and kept results, and clear the pane's cookies, storage, cache and HTTP
-   * logins. The pane itself stays.
+   * logins. The pane itself stays. Says how the clear went (main/clear-session.ts).
    */
-  async resetForNewPerson() {
+  async resetForNewPerson(): Promise<ClearResult> {
     for (const p of [...this.prompts]) p.settle('deny')
     for (const c of this.calls.values()) this.cancelCtx(c, 'Another person signed in to the team page.')
     for (const t of Array.from(this.tabs.values())) {
@@ -586,19 +832,25 @@ export class BrowserPane {
     this.resultBytesKept = 0
     this.repeatHint = new RepeatPromptHint()
     this.officeLetThrough.clear()
+    // an Always the last person pressed never goes out under the next one
+    this.pendingAlways.clear()
+    // the files the AI attached for the last person
+    this.uploads.dropAll()
+    this.owner = null
     if (this.perms.resetForNewPerson()) this.host.onSavePermissions(this.perms.toJSON())
-    await Promise.all([
-      this.session.clearStorageData(),
-      this.session.clearCache(),
-      this.session.clearAuthCache(),
-    ])
+    // closed now, with the old person's tabs: not after the clear, which can end seconds later (a fresh profile's first
+    // check runs while the person signs in) and then closed the pane they had just opened (QA TC-940)
     this.hide()
+    // an explicit list and a time limit: a clear that never settles must not stop every later AI browser call
+    const cleared = await clearSessionData(this.session, 'in-app browser')
     this.emit()
+    return cleared
   }
 
   /** Close every tab (window closing / team switch): detached tabs would otherwise outlive the window. */
   dispose() {
     this.disposed = true
+    this.uploads.dropAll()
     for (const p of [...this.prompts]) p.settle('deny')
     for (const c of this.calls.values()) this.cancelCtx(c, 'The desktop app window closed.')
     for (const t of Array.from(this.tabs.values())) {
@@ -635,6 +887,9 @@ export class BrowserPane {
         clearTimeout(timer)
         this.emitPrompts()
         if (ctx && !ctx.cancelled) ctx.notes.push(decisionNote(req, d))
+        // kept for the team server until a call's result takes it (also an answer that came after its call ended, was
+        // stopped or ran out of time: the next result carries it)
+        if (d === 'always') this.pendingAlways.add(req.scope, req.host, this.owner)
         resolve(d)
       }
       const timer = setTimeout(() => settle('deny'), PROMPT_TIMEOUT_MS)
@@ -644,7 +899,8 @@ export class BrowserPane {
         return resolve('deny')
       }
       const hint = req.scope === 'site' && this.repeatHint.record(ctx?.turnId)
-      this.prompts.push({ id, ...req, ...(hint ? { hint } : {}), settle, callId: ctx?.callId })
+      const keepSite = req.scope === 'site' ? siteToKeep(req.host) : null
+      this.prompts.push({ id, ...req, ...(hint ? { hint } : {}), ...(keepSite ? { keepSite } : {}), settle, callId: ctx?.callId })
       this.emitPrompts()
     })
   }
@@ -682,10 +938,27 @@ export class BrowserPane {
     return false
   }
 
+  /** The result with the Always answers of the person signed in now that have not gone out yet (PendingAlways: each
+   * rides exactly one result). */
+  private takeAlways(r: BrowserResult): BrowserResult {
+    return withAlways(r, this.pendingAlways.take(this.owner))
+  }
+
+  /** Who is signed in to the team page now (app-window.ts after its identity check). */
+  setOwner(id: string | null) {
+    this.owner = id
+  }
+
   /** Record a decision for both the site and (when private) the office-network scope. */
   grant(scopes: SiteScope[], host: string, d: PermissionDecision, turnId?: string) {
     let changed = false
-    for (const s of scopes) changed = this.perms.grant(s, host, d, turnId) || changed
+    // one Always is one saved entry (one row in the allowed-sites list, one Delete). A public host without a port keeps
+    // the site its button named (siteToKeep, as the server does): it covers the host and its subdomains. A host with a
+    // port keeps host:port (a site entry has no port and would allow its other ports); no site to keep: this host.
+    for (const s of scopes) {
+      const site = d === 'always' && s === 'site' && !scopes.includes('private') && !/:\d+$/.test(host) ? siteToKeep(host) : null
+      changed = this.perms.grant(s, site ?? host, d, turnId) || changed
+    }
     if (changed) this.host.onSavePermissions(this.perms.toJSON())
   }
 
@@ -694,7 +967,7 @@ export class BrowserPane {
   }
 
   /**
-   * The person's site-access setting (pane ⚙, or Settings > Browser after the app's own confirmation): 'all' lets the
+   * The person's site-access setting (pane ⚙, or Settings > AI browser after the app's own confirmation): 'all' lets the
    * AI open public websites without asking. Refused (false) while the team does not allow 'all'.
    */
   setSiteAccess(v: SiteAccess): boolean {
@@ -707,9 +980,17 @@ export class BrowserPane {
     if (this.perms.setTeamPolicy(allowAll)) this.host.onSavePermissions(this.perms.toJSON())
   }
 
-  /** What the pane's settings panel and Settings > Browser show. */
+  /** The person's "Allow all websites" for web reads from the team server (Me.user.webAllowAll): its change from on to
+   * off turns this browser back to 'ask'; from off to on (the team allowing it) it opens every public site too. */
+  setPersonPolicy(on: boolean) {
+    if (this.perms.setPersonPolicy(on)) this.host.onSavePermissions(this.perms.toJSON())
+  }
+
+  /** What the pane's settings panel and Settings > AI browser show. */
   siteSettings(): SiteSettings {
-    return this.perms.settings()
+    // the "Allow all websites" window (app-window.ts requestAllowAll) shows this version of the risk sentence: the team
+    // page skips its own confirm only when it is the version the server asks for
+    return { ...this.perms.settings(), riskVersion: WEB_ALLOW_ALL_WARNING_VERSION }
   }
 
   /** "Clear all" in the allowed-sites list: every saved site and office address of this team. */
@@ -821,10 +1102,12 @@ export class BrowserPane {
     const parsed = parseBrowserToolInput(call.tool, call.args)
     if (!parsed.ok) return errorResult(call.callId, parsed.error)
     const ctx: CallCtx = { callId: call.callId, turnId: call.turnId, tool: call.tool, cancelled: false, abort: new AbortController(), notes: [] }
+    // what the person already allowed on the team server for this call (their sites for good, an address its card or
+    // their own message approved, office addresses): allowed for this answer here too, so the same site never asks twice
+    this.perms.allowForTurn(call.turnId, call.sites ?? [], call.office ?? [])
     debug('start', call.tool, call.callId)
     this.calls.set(call.callId, ctx)
     this.driving++
-    this.layout()
     this.emit()
     // the server stops waiting at the deadline; stop working on it too
     const deadline = setTimeout(() => this.cancelCtx(ctx, 'The browser call took too long and was stopped.'), Math.min(remaining, MAX_CALL_MS))
@@ -835,12 +1118,15 @@ export class BrowserPane {
       const work = parsed.call.tool === 'browser_batch' ? this.batch(ctx, parsed.call.input) : this.single(ctx, parsed.call)
       const r = await Promise.race([work, aborted])
       debug('end', call.tool, call.callId, r.isError ? `error: ${(r.content[0] as { text?: string })?.text?.slice(0, 300)}` : 'ok')
-      return toBrowserResult(call.callId, ctx.notes.length ? { ...r, content: [{ type: 'text', text: ctx.notes.join('\n') }, ...r.content] } : r)
+      const result = toBrowserResult(call.callId, ctx.notes.length ? { ...r, content: [{ type: 'text', text: ctx.notes.join('\n') }, ...r.content] } : r)
+      // a call that was stopped or ran out of time: its result does not reach the server, so its Always waits for the next
+      return ctx.cancelled ? result : this.takeAlways(result)
     } finally {
       clearTimeout(deadline)
       this.calls.delete(call.callId)
       this.driving = Math.max(0, this.driving - 1)
-      this.layout()
+      // the person drives again: their own file fields open the picker as usual
+      if (this.driving === 0) this.stopIntercepting()
       this.emit()
     }
   }
@@ -849,6 +1135,7 @@ export class BrowserPane {
     const { actions } = input
     if (actions.some((a) => a.name === 'browser_batch')) return err('browser_batch cannot be nested; list the sub-actions directly.')
     if (actions.some((a) => a.name === 'preview_start')) return err('preview_start is not batchable; call it on its own (or start the batch with navigate).')
+    if (actions.some((a) => a.name === 'file_upload')) return err('file_upload is not batchable; call it on its own.')
     const content: PaneContent[] = []
     for (let i = 0; i < actions.length; i++) {
       if (ctx.cancelled) return { content: [...content, { type: 'text', text: 'Stopped.' }], isError: true }
@@ -884,7 +1171,9 @@ export class BrowserPane {
         }
         checkedSite = siteKey(before)
       }
-      const result = await this.exec(ctx, tab, call)
+      // while the AI drives, a file picker never opens over the person's screen (file_upload takes the one it opens)
+      if (tab && kind === 'mutates-tab') await this.intercept(tab)
+      const result = await this.exec(ctx, tab, call, checkedSite)
       // a page that moved to another site while it was read (or photographed) must not hand that site's content
       // to the AI without the person's permission
       if (tab && checkedSite !== undefined && returnsPageData(call) && !tab.wc.isDestroyed()) {
@@ -916,7 +1205,8 @@ export class BrowserPane {
     throw new ToolError("The browser pane isn't open. Open it with preview_start or navigate and a url.")
   }
 
-  private async exec(ctx: CallCtx, tab: Tab | undefined, call: ParsedBrowserCall): Promise<PaneResult> {
+  /** `checkedSite`: the site single() permitted for this call (file_upload puts files only into a page of that site) */
+  private async exec(ctx: CallCtx, tab: Tab | undefined, call: ParsedBrowserCall, checkedSite?: string): Promise<PaneResult> {
     const need = () => {
       if (!tab) throw new ToolError("The browser pane isn't open. Open it with preview_start or navigate and a url.")
       return tab
@@ -926,8 +1216,8 @@ export class BrowserPane {
         const url = normalize(call.input.url)
         await this.permit(ctx, url, call.tool)
         const t = await this.createTab(undefined, true)
-        await this.load(t, url)
-        return ok(`Opened ${t.wc.getURL()} in the browser pane — tabId ${t.id}. Title: ${t.wc.getTitle()}`)
+        const how = await this.load(t, url, ctx.abort.signal)
+        return ok(`Opened ${t.wc.getURL()} in the browser pane — tabId ${t.id}. Title: ${t.wc.getTitle()}${BrowserPane.partialNote(how)}`)
       }
       case 'navigate': {
         const raw = call.input.url
@@ -942,12 +1232,13 @@ export class BrowserPane {
         await this.permit(ctx, url, call.tool)
         const t = tab ?? (await this.createTab(undefined, true))
         t.forceLeave = Boolean(call.input.force)
+        let how: LoadOutcome
         try {
-          await this.load(t, url)
+          how = await this.load(t, url, ctx.abort.signal)
         } finally {
           t.forceLeave = false
         }
-        return ok(`Navigated tab ${t.id} to ${t.wc.getURL()} — ${t.wc.getTitle()}`)
+        return ok(`Navigated tab ${t.id} to ${t.wc.getURL()} — ${t.wc.getTitle()}${BrowserPane.partialNote(how)}`)
       }
       case 'tabs_context': {
         const tabs = [...this.tabs.values()].map((t) => ({ tabId: t.id, origin: originOf(t.wc.getURL()), isActive: t.id === this.activeId }))
@@ -970,7 +1261,7 @@ export class BrowserPane {
       case 'read_page': {
         const t = need()
         const i = call.input
-        const r = await this.page(t, `tree(${JSON.stringify({ filter: i.filter === 'interactive' ? 'interactive' : 'all', depth: i.depth ?? 15, refId: i.ref_id, maxChars: i.max_chars ?? 50_000 })})`)
+        const r = await this.page(t, `tree(${JSON.stringify({ filter: i.filter === 'interactive' ? 'interactive' : 'all', depth: i.depth ?? 30, refId: i.ref_id, maxChars: i.max_chars ?? 50_000, hidden: i.include_hidden === true })})`)
         if (r.error) throw new ToolError(r.error)
         return ok(`${t.wc.getURL()} — ${t.wc.getTitle()}\n${r.text || '(no elements)'}`)
       }
@@ -989,15 +1280,10 @@ export class BrowserPane {
       case 'form_input': {
         const t = need()
         const { ref, value } = call.input
-        const secret = asSecret(await this.page(t, `passwordRef(${JSON.stringify(ref)})`))
-        if (secret) await this.refusePassword(t, secret)
         const r = await this.page(t, `setValue(${JSON.stringify(ref)}, ${JSON.stringify(value)})`)
-        if (!r.ok) {
-          const s2 = asSecret(r.password)
-          if (s2) this.activity(s2, t.host)
-          throw new ToolError(r.error)
-        }
-        return ok(`Set ${ref}${r.name ? ` "${r.name}"` : ''} to ${JSON.stringify(value)}`)
+        if (!r.ok) throw new ToolError(r.error)
+        const secret = asSecret(r.secret)
+        return ok(`Set ${ref}${r.name ? ` "${r.name}"` : ''} ${secret ? `: ${secretTyped(secret, String(value).length)}` : `to ${JSON.stringify(value)}`}`)
       }
       case 'javascript_tool': {
         const t = need()
@@ -1045,6 +1331,8 @@ export class BrowserPane {
         return this.resize(need(), call.input)
       case 'computer':
         return this.computer(ctx, need(), call.input)
+      case 'file_upload':
+        return this.upload(ctx, need(), call.input, checkedSite)
       case 'browser_batch':
         return err('browser_batch cannot be nested.')
     }
@@ -1059,7 +1347,7 @@ export class BrowserPane {
     return r.result?.value
   }
 
-  /** Password checks in an isolated world (the page cannot swap these functions out). */
+  /** Secret-field checks in an isolated world (the page cannot swap these functions out). */
   private async check<T>(tab: Tab, expr: string): Promise<T> {
     return (await tab.wc.executeJavaScriptInIsolatedWorld(CHECK_WORLD, [{ code: `${PW_CHECK}.${expr}` }])) as T
   }
@@ -1099,7 +1387,16 @@ export class BrowserPane {
       const y1 = fit(Math.max(region[1], region[3]), vp.height)
       rect = { x: x0, y: y0, width: Math.max(1, x1 - x0), height: Math.max(1, y1 - y0) }
     }
-    let img = await tab.wc.capturePage(rect)
+    // a tab whose page did not open: nothing to photograph (drawing it would cover the panel's "did not open" line)
+    if (!tab.drawn && !tab.popup && tab.failed) {
+      throw new ToolError(`Nothing is on screen: the page ${tab.failed.url} did not open${tab.failed.why === 'stopped' ? ' (opening it was stopped)' : ''}. Do not keep trying; tell the user what failed and that they can open it themselves in their own browser.`)
+    }
+    // a blank tab is not drawn yet (layout): draw it for the picture
+    if (!tab.drawn && !tab.popup) {
+      this.drawTab(tab)
+      await sleep(150)
+    }
+    let img = await bounded(tab.wc.capturePage(rect), CDP_WAIT_MS, `The screenshot did not come within ${CDP_WAIT_MS / 1000} seconds (the page may be frozen). Try read_page, or tell the user what you could not do.`)
     if (img.isEmpty()) throw new ToolError('The tab is not being drawn (it is in the background or the pane is hidden). Front it with tabs_select, or read it with read_page / get_page_text.')
     // screenshots in CSS pixels so coordinates match; zoom keeps device pixels for small text
     if (!rect) img = img.resize({ width: vp.width, height: vp.height })
@@ -1148,11 +1445,6 @@ export class BrowserPane {
     await this.cdp(tab, 'Input.dispatchKeyEvent', { type: 'keyUp', ...base })
   }
 
-  private async refusePassword(tab: Tab, kind: SecretField = 'password'): Promise<never> {
-    this.activity(kind, tab.host)
-    throw new ToolError(kind === 'payment' ? PAYMENT_REFUSED : PASSWORD_REFUSED)
-  }
-
   private async computer(ctx: CallCtx, tab: Tab, input: BrowserToolInput['computer']): Promise<PaneResult> {
     const action = input.action
     const modifiers = input.modifiers ? input.modifiers.split('+').reduce((m, k) => m | (MOD_BITS[k.trim().toLowerCase()] ?? 0), 0) : 0
@@ -1170,8 +1462,6 @@ export class BrowserPane {
       case 'double_click':
       case 'triple_click': {
         const p = await this.point(tab, input)
-        const secret = asSecret(await this.check<unknown>(tab, `point(${p.x}, ${p.y})`).catch(() => ''))
-        if (secret) await this.refusePassword(tab, secret)
         const count = action === 'double_click' ? 2 : action === 'triple_click' ? 3 : 1
         await this.click(tab, p, action === 'right_click' ? 'right' : 'left', count, modifiers)
         return ok(`${action.replace('_', ' ')} at (${Math.round(p.x)}, ${Math.round(p.y)})${p.name ? ` on "${p.name}"` : ''}`)
@@ -1184,9 +1474,8 @@ export class BrowserPane {
       case 'type': {
         if (typeof input.text !== 'string') throw new ToolError('type needs text.')
         const secret = await this.passwordFocused(tab)
-        if (secret) await this.refusePassword(tab, secret)
         await this.cdp(tab, 'Input.insertText', { text: input.text })
-        return ok(`Typed ${JSON.stringify(input.text)}`)
+        return ok(secret ? `Typed ${secretTyped(secret, input.text.length)}` : `Typed ${JSON.stringify(input.text)}`)
       }
       case 'key': {
         const text = input.text?.trim()
@@ -1196,11 +1485,7 @@ export class BrowserPane {
         if (keys.length * (input.repeat ?? 1) > MAX_KEY_PRESSES) {
           throw new ToolError(`At most ${MAX_KEY_PRESSES} key presses per call (keys × repeat); use type for text.`)
         }
-        const parsed = keys.map((k) => parseKeyCombo(k)) // throws on unknown keys before anything is pressed
-        if (parsed.some((p) => !SAFE_KEYS.has(p.def.key) || p.command)) {
-          const secret = await this.passwordFocused(tab)
-          if (secret) await this.refusePassword(tab, secret)
-        }
+        for (const k of keys) parseKeyCombo(k) // throws on unknown keys before anything is pressed
         const repeat = input.repeat ?? 1
         for (let i = 0; i < repeat; i++) {
           for (const k of keys) {
@@ -1245,6 +1530,180 @@ export class BrowserPane {
         return ok(`Waited ${sec}s`)
       }
     }
+  }
+
+  // ----------------------------------------------------------- file_upload
+
+  private async intercept(tab: Tab) {
+    if (tab.intercepting || tab.popup || tab.wc.isDestroyed()) return
+    tab.intercepting = true
+    await this.cdp(tab, 'Page.setInterceptFileChooserDialog', { enabled: true }).catch(() => { tab.intercepting = false })
+    // the frames of other sites too (their own sessions)
+    for (const sid of tab.frames ?? []) await tab.wc.debugger.sendCommand('Page.setInterceptFileChooserDialog', { enabled: true }, sid).catch(() => {})
+  }
+
+  private stopIntercepting() {
+    for (const t of this.tabs.values()) {
+      if (!t.intercepting) continue
+      t.intercepting = false
+      if (t.wc.isDestroyed()) continue
+      void this.cdp(t, 'Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {})
+      for (const sid of t.frames ?? []) void t.wc.debugger.sendCommand('Page.setInterceptFileChooserDialog', { enabled: false }, sid).catch(() => {})
+    }
+  }
+
+  /**
+   * file_upload (docs/decisions/20261126-browser-file-upload.md): fetch each ticket from the team server through the
+   * team page's session, check its size and sha256, write it to this computer's temp folder (common/upload-files.ts) and
+   * put the files into the page: the file field behind the ref (hidden ones too), else the file picker the ref's click
+   * opens (intercepted: no window opens), else a drop there. The site was allowed before this ran (single: permit).
+   */
+  private async upload(ctx: CallCtx, tab: Tab, input: BrowserToolInput['file_upload'], checkedSite: string | undefined): Promise<PaneResult> {
+    const fetchTeam = this.host.fetchTeam
+    if (!fetchTeam) throw new ToolError('This desktop app window cannot fetch team files. Ask the user to attach them in the page.')
+    if (!input.ref && !input.coordinate) throw new ToolError('file_upload needs ref (or coordinate) of the file field, or of the button or area that opens the file picker. Find it with read_page or find.')
+    if (input.ref && !(await this.page(tab, `describe(${JSON.stringify(input.ref)})`))) throw new ToolError(`No element ${input.ref} on the page (it may have changed). Call read_page or find again.`)
+    // the site the person allowed for this call (single: permit), never one the tab moved to since
+    if (checkedSite === undefined || siteKey(tab.wc.getURL()) !== checkedSite) throw new ToolError('The page moved to another site before the files came; nothing was attached. Take a screenshot and try again.')
+    const site = checkedSite
+    const got: { name: string; bytes: Uint8Array }[] = []
+    for (const f of input.files) {
+      if (ctx.cancelled) throw new ToolError('Stopped.')
+      const gone = new ToolError(`"${f.name}" could not be fetched from the team server (the user can no longer send it, or the call took too long); nothing was attached. Call file_upload again.`)
+      let res: Response
+      try { res = await fetchTeam(`${BROWSER_UPLOAD_PATH}/${encodeURIComponent(f.ticket)}`, ctx.abort.signal) } catch { throw gone }
+      if (!res.ok) throw gone
+      const said = res.headers.get('content-length')
+      if (said !== null && Number(said) !== f.size) throw new ToolError(`"${f.name}" did not arrive as the server sent it; nothing was attached. Call file_upload again.`)
+      const bytes = new Uint8Array(await res.arrayBuffer())
+      if (bytes.length !== f.size || sha256Hex(bytes) !== f.sha256) throw new ToolError(`"${f.name}" did not arrive as the server sent it (its size or checksum differs); nothing was attached. Call file_upload again.`)
+      got.push({ name: f.name, bytes })
+    }
+    if (tab.wc.isDestroyed() || siteKey(tab.wc.getURL()) !== site) throw new ToolError('The page moved to another site while the files came; nothing was attached. Take a screenshot and try again.')
+    const paths = this.uploads.write(ctx.callId, tab.id, got)
+    const names = got.map((f) => cleanUploadName(f.name))
+    let done: UploadHow | null = null
+    const tried: string[] = []
+    try {
+      for (const way of uploadOrder(input.how)) {
+        if (ctx.cancelled) throw new ToolError('Stopped.')
+        const r = await this.uploadBy(way, ctx, tab, input, paths, site)
+        if (r === true) { done = way; break }
+        tried.push(r)
+      }
+    } catch (e) {
+      this.uploads.dropCall(ctx.callId)
+      throw e
+    }
+    if (!done) {
+      this.uploads.dropCall(ctx.callId)
+      throw new ToolError(`Nothing was attached: ${tried.join('; ')}. Read the page again and give the ref of the file field or of the button that opens the file picker${input.how && input.how !== 'auto' ? ', or try without how' : ''}.`)
+    }
+    const n = paths.length
+    const via = done === 'input' ? "through the page's file field" : done === 'chooser' ? 'through the file picker the click opened' : 'as a drop on that spot'
+    const check = done === 'drop' ? ' A drop cannot be checked from here: take a screenshot to see whether the page took them.' : ' Take a screenshot to check they show in the page.'
+    return ok(`Attached ${n} file${n === 1 ? '' : 's'} to ${site} (${names.join(', ')}) ${via}.${check} The page's own button sends them; sending still needs the user's OK.`)
+  }
+
+  /** One way of putting the files in: true when they are in, else why not (the next way is tried). Throws to stop. */
+  private async uploadBy(way: UploadHow, ctx: CallCtx, tab: Tab, input: BrowserToolInput['file_upload'], paths: string[], site: string): Promise<true | string> {
+    const n = paths.length
+    /** right before the files go in: still the page of the site allowed for this call */
+    const samePage = () => {
+      if (tab.wc.isDestroyed() || siteKey(tab.wc.getURL()) !== site) throw new ToolError('The page moved to another site; nothing was attached. Take a screenshot and try again.')
+    }
+    let topOrigin = ''
+    try { topOrigin = new URL(tab.wc.getURL()).origin } catch { topOrigin = '' }
+    const otherFrame = 'Nothing was attached: that spot is inside a frame of another site embedded in the page (or a plug-in). Files are only attached to the page itself; ask the user to attach them there.'
+    const oneFile = () => new ToolError(`That file field takes one file, and this call has ${n}. Attach one file per call (when the page offers a new field after each), or ask the user to attach the rest.`)
+    const take = async (objectId: string): Promise<true | string> => {
+      const info: any = await this.cdp(tab, 'Runtime.callFunctionOn', { objectId, functionDeclaration: 'function () { const d = this.ownerDocument; return { multiple: !!this.multiple, disabled: !!this.disabled, file: this.tagName === "INPUT" && String(this.type).toLowerCase() === "file", origin: d && d.defaultView ? d.defaultView.location.origin : "" } }', returnByValue: true })
+      const v = info?.result?.value ?? {}
+      // a field of this page's own origin only (never a frame's of another origin)
+      if (!v.file || !topOrigin || v.origin !== topOrigin) throw new ToolError(otherFrame)
+      if (v.disabled) return 'the file field is turned off on the page right now'
+      if (!v.multiple && n > 1) throw oneFile()
+      samePage()
+      await this.cdp(tab, 'DOM.setFileInputFiles', { files: paths, objectId })
+      const back: any = await this.cdp(tab, 'Runtime.callFunctionOn', { objectId, functionDeclaration: 'function () { return this.files ? this.files.length : -1 }', returnByValue: true })
+      void this.cdp(tab, 'Runtime.releaseObject', { objectId }).catch(() => {})
+      return back?.result?.value === n ? true : 'the file field did not take the files'
+    }
+    const at = async (): Promise<{ x: number; y: number }> => {
+      if (input.ref) {
+        const c = await this.page(tab, `center(${JSON.stringify(input.ref)})`)
+        if (!c) throw new ToolError(`No element ${input.ref} on the page (it may have changed). Call read_page or find again.`)
+        await sleep(50)
+        return { x: c.x, y: c.y }
+      }
+      return { x: input.coordinate![0], y: input.coordinate![1] }
+    }
+    if (way === 'input') {
+      const has: any = await this.cdp(tab, 'Runtime.evaluate', { expression: 'Boolean(window.__claude)', returnByValue: true })
+      if (!has.result?.value) await this.cdp(tab, 'Runtime.evaluate', { expression: this.pageScript })
+      const c = input.coordinate
+      const expr = input.ref ? `window.__claude.uploadTarget(${JSON.stringify(input.ref)})` : `window.__claude.uploadTargetAt(${c![0]}, ${c![1]})`
+      const r: any = await this.cdp(tab, 'Runtime.evaluate', { expression: expr, returnByValue: false })
+      if (r.exceptionDetails || r.result?.subtype !== 'node' || !r.result.objectId) return 'no file field behind it'
+      return take(r.result.objectId)
+    }
+    const p = await at()
+    // a click or a drop goes to whatever frame is under the point: never one of another origin (security review of
+    // #652: a drop on an allowed page reached an embedded attacker.test frame)
+    const ownerAt = (mark: 'set' | 'same') => tab.wc.executeJavaScriptInIsolatedWorld(CHECK_WORLD, [{ code: `${POINT_OWNER}(${Number(p.x)}, ${Number(p.y)}, ${JSON.stringify(mark)})` }]).catch(() => 'frame')
+    const owner = await ownerAt('set')
+    if (owner !== 'ok' && owner !== 'none') throw new ToolError(otherFrame)
+    if (owner === 'none') return 'nothing is at that spot'
+    if (way === 'chooser') {
+      await this.intercept(tab)
+      if (!tab.intercepting) return 'file pickers cannot be taken over on this page'
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const opened = new Promise<{ backendNodeId: number; mode: string; frameId: string; child: boolean } | null>((resolve) => {
+        tab.chooser = resolve
+        timer = setTimeout(() => resolve(null), CHOOSER_WAIT_MS)
+        ctx.abort.signal.addEventListener('abort', () => resolve(null), { once: true })
+      })
+      try {
+        await this.click(tab, p, 'left', 1, 0)
+        const c = await opened
+        if (!c) return 'its click opened no file picker'
+        // the picker of this page's own document or a frame of the same origin, never another site's frame
+        if (c.child || !(await this.sameOriginFrame(tab, c.frameId, topOrigin))) throw new ToolError(otherFrame)
+        if (c.mode === 'selectSingle' && n > 1) throw oneFile()
+        const node: any = await this.cdp(tab, 'DOM.resolveNode', { backendNodeId: c.backendNodeId })
+        if (!node?.object?.objectId) return 'the file picker\'s field was gone'
+        return take(node.object.objectId)
+      } finally {
+        clearTimeout(timer)
+        tab.chooser = undefined
+      }
+    }
+    samePage()
+    const data = { items: [], files: paths, dragOperationsMask: 1 }
+    for (const type of ['dragEnter', 'dragOver'] as const) await this.cdp(tab, 'Input.dispatchDragEvent', { type, x: p.x, y: p.y, data })
+    // the page may move a frame under the point once the drag starts: the drop only onto the element checked above
+    const still = await ownerAt('same')
+    if (still !== 'ok') {
+      await this.cdp(tab, 'Input.dispatchDragEvent', { type: 'dragCancel', x: p.x, y: p.y, data }).catch(() => {})
+      throw new ToolError(still === 'moved' ? 'Nothing was attached: the page moved something under that spot while the files were being dropped. Take a screenshot and try again.' : otherFrame)
+    }
+    samePage()
+    await this.cdp(tab, 'Input.dispatchDragEvent', { type: 'drop', x: p.x, y: p.y, data })
+    return true
+  }
+
+  /** Is this frame of the tab's own process the top frame, or one of the top's origin? */
+  private async sameOriginFrame(tab: Tab, frameId: string, topOrigin: string): Promise<boolean> {
+    try {
+      const { frameTree } = await this.cdp<{ frameTree: FrameNode }>(tab, 'Page.getFrameTree')
+      if (frameTree.frame.id === frameId) return true
+      const find = (n: FrameNode): FrameNode['frame'] | undefined => {
+        for (const c of n.childFrames ?? []) { if (c.frame.id === frameId) return c.frame; const d = find(c); if (d) return d }
+        return undefined
+      }
+      const f = find(frameTree)
+      return !!f && !!topOrigin && (f.securityOrigin ?? '') === topOrigin
+    } catch { return false }
   }
 
   private async resize(tab: Tab, input: BrowserToolInput['resize_window']): Promise<PaneResult> {

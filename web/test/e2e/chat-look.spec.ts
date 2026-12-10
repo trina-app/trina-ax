@@ -6,6 +6,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { CSRF_HEADER } from '@mycel/shared/api'
 import { reset, signIn } from './helpers'
+import { tabBar } from './nav'
 
 const post = (page: Page, path: string, data: object) => page.request.post(path, { headers: { [CSRF_HEADER]: '1' }, data })
 
@@ -17,7 +18,8 @@ async function newProject(page: Page) {
 
 /** A chat named "Launch plan" with two questions answered. */
 async function chatWithTwoAnswers(page: Page, projectId?: string) {
-  const r = await post(page, '/api/chats', { ...(projectId ? { projectId } : {}), title: 'Launch plan' })
+  // in a team project: "Only me" (a shared chat never moves; docs/DECISIONS.md "Team project chats shared by default")
+  const r = await post(page, '/api/chats', { ...(projectId ? { projectId, private: true } : {}), title: 'Launch plan' })
   const id = ((await r.json()) as { id: string }).id
   await page.goto(`/c/${id}`)
   const input = page.getByTestId('composer-input')
@@ -31,30 +33,33 @@ async function chatWithTwoAnswers(page: Page, projectId?: string) {
 
 const NOTE = 'AI는 실수할 수 있어요. 중요한 내용은 확인해 주세요.'
 /** who sees a chat of one person (docs/DECISIONS.md "Who sees it, always"): after the note on a computer, alone on a phone */
-const ONLY_ME = '나만 봐요'
+// an open chat only I see: the full sentence (QA TC-1068)
+const ONLY_ME = '이 채팅은 나만 볼 수 있어요.'
 
-/** The box holds the text, the mic and the send key (the mic right before send, as in ChatGPT); attach and the engine
- * are in the row under it. */
+/** The box is one frame (QA TC-1400): the text on top, and one row under it inside the frame with + on the left and the
+ * engine, the mic and the send key on the right (the mic right before send, as in ChatGPT). Nothing but the note sits
+ * under the frame. */
 async function expectBoxLikeClaude(page: Page) {
   const box = page.getByTestId('composer')
-  const row = page.getByTestId('composer-controls')
+  const tools = box.getByTestId('composer-tools')
   await expect(box.getByTestId('composer-input')).toBeVisible()
-  await expect(box.getByTestId('send')).toBeVisible()
-  await expect(box.getByTestId('attach-button')).toHaveCount(0)
-  await expect(row.getByTestId('attach-button')).toBeVisible()
-  const mic = box.getByRole('button', { name: '음성 입력 (Space 길게)' })
+  for (const id of ['attach-button', 'engine-picker', 'send']) await expect(tools.getByTestId(id)).toBeVisible()
+  const mic = tools.getByRole('button', { name: '음성 입력 (Space 길게)' })
   await expect(mic).toBeVisible()
-  await expect(row.getByTestId('voice-button')).toHaveCount(0)
-  // right of the text, right before send
-  const [m, s, t] = [(await mic.boundingBox())!, (await box.getByTestId('send').boundingBox())!, (await box.getByTestId('composer-input').boundingBox())!]
-  expect(m.x).toBeGreaterThan(t.x + t.width - 1)
+  // nothing of the box's under it
+  for (const id of ['attach-button', 'engine-picker', 'voice-button']) await expect(page.getByTestId(id)).toHaveCount(1)
+  // + on the left; the engine, the mic and send on the right, in that order
+  const [a, e, m, s, t] = [(await tools.getByTestId('attach-button').boundingBox())!, (await tools.getByTestId('engine-picker').boundingBox())!, (await mic.boundingBox())!, (await tools.getByTestId('send').boundingBox())!, (await box.getByTestId('composer-input').boundingBox())!]
+  expect(a.x).toBeLessThan(t.x + 40)
+  expect(a.x + a.width).toBeLessThan(e.x)
+  expect(e.x + e.width).toBeLessThanOrEqual(m.x + 1)
   expect(m.x + m.width).toBeLessThanOrEqual(s.x + 1)
-  await expect(row.getByTestId('engine-picker')).toBeVisible()
+  // the row under the text, inside the frame
+  for (const c of [a, e, m, s]) expect(c.y).toBeGreaterThanOrEqual(t.y + t.height - 1)
+  const frame = (await box.boundingBox())!
+  expect(s.y + s.height).toBeLessThanOrEqual(frame.y + frame.height)
   // one line until there is more to say
-  expect((await box.getByTestId('composer-input').boundingBox())!.height).toBeLessThanOrEqual(50)
-  const rowTop = (await row.boundingBox())!.y
-  const boxBottom = (await box.boundingBox())!.y + (await box.boundingBox())!.height
-  expect(rowTop).toBeGreaterThanOrEqual(boxBottom - 1)
+  expect(t.height).toBeLessThanOrEqual(50)
 }
 
 async function audit(page: Page, where: string) {
@@ -101,18 +106,25 @@ test("the chat's name opens its link, rename and delete, after the project it is
   await expect(page.getByRole('heading', { level: 1, name: 'Launch plan' })).toBeVisible()
   const name = page.getByTestId('chat-menu')
   await name.click()
-  // "링크 복사" first (every made chat has it), then Rename
+  // "상단에 고정" first (anyone who sees the chat may pin it, TC-419), "링크 복사" (every made chat has it), then Rename
+  await expect(page.getByTestId('chat-pin')).toBeFocused()
+  await page.keyboard.press('ArrowDown')
   await expect(page.getByTestId('chat-copy-link')).toBeFocused()
   await page.keyboard.press('ArrowDown')
   await expect(page.getByTestId('chat-rename')).toBeFocused()
   await page.keyboard.press('ArrowDown')
-  // the chat is in a project: "Change project…" sits between Rename and Delete
+  // the chat is in a project: "Change project" sits between Rename and Delete
   await expect(page.getByTestId('chat-project-move')).toBeFocused()
-  await expect(page.getByTestId('chat-project-move')).toHaveText(/Change project…|프로젝트 바꾸기…/)
+  await expect(page.getByTestId('chat-project-move')).toHaveText(/Change project|프로젝트 바꾸기/)
+  // no Share in the menu: a chat only I see in a team project is shared with the header's Share; "Continue in a new
+  // chat" (components/chat/forkItems.tsx) comes before Delete
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByTestId('chat-fork')).toBeFocused()
   await page.keyboard.press('ArrowDown')
   await expect(page.getByTestId('chat-delete')).toBeFocused()
   await audit(page, 'chat menu')
   await page.keyboard.press('Escape')
+  await expect(page.getByTestId('chat-share')).toBeVisible()
   await expect(page.getByRole('menu')).toBeHidden()
   await expect(name).toBeFocused()
   // rename: the top line and the sidebar both follow
@@ -132,10 +144,10 @@ test("the chat's name opens its link, rename and delete, after the project it is
   await page.getByTestId('chat-delete').click()
   await page.getByTestId('dialog-confirm').click()
   await expect(page).toHaveURL(/\/$/)
-  await expect(page.getByText('기록을 삭제했어요.')).toBeVisible()
+  await expect(page.getByText('채팅을 삭제했어요.')).toBeVisible()
 })
 
-test('the message box is one line with a quiet send key, and the controls sit under it, on every page with the box', async ({ page }) => {
+test('the message box is one frame: the text on top, +, the engine, the mic and a round send key in a row under it, on every page with the box', async ({ page }) => {
   await reset(page)
   await signIn(page)
   // the new-chat page and a project's page use the same box
@@ -145,15 +157,17 @@ test('the message box is one line with a quiet send key, and the controls sit un
   await expectBoxLikeClaude(page)
   await chatWithTwoAnswers(page)
   await expectBoxLikeClaude(page)
-  // the send key: dim and off while the box is empty, on with text in it
+  // the send key: dim and off while the box is empty, the round accent key with text in it (components/composer/
+  // ComposerButtons.tsx SendButton, the same in every box since the composer shell)
   const send = page.getByTestId('send')
   await expect(send).toBeDisabled()
   await expect(send).toHaveClass(/text-faint/)
   await page.getByTestId('composer-input').fill('one more thing')
   await expect(send).toBeEnabled()
-  await expect(send).toHaveClass(/text-ink/)
-  // the note is in the row, between the controls, and says who sees the chat after it
-  await expect(page.getByTestId('composer-controls').getByTestId('composer-footer')).toHaveText(`${NOTE} ${ONLY_ME}`)
+  await expect(send).toHaveClass(/bg-accent/)
+  // the note is the one thing under the box (components/composer/ComposerShell.tsx footer), and says who sees the chat
+  // after it
+  await expect(page.getByTestId('composer-footer')).toHaveText(`${NOTE} ${ONLY_ME}`)
   await expect(page.getByText(NOTE)).toHaveCount(1)
   // while an answer runs, Stop takes the send key's place in the box
   await page.getByTestId('composer-input').fill('slow answer please, slow slow slow slow slow slow slow slow slow slow')
@@ -179,7 +193,7 @@ test('a file sent with a message is a small card with its name, type and size', 
   await expect(card.locator('svg')).toHaveCount(0)
 })
 
-test('on a phone the newest answer shows its actions, an older answer or my message after a tap, and the chat fits a phone', async ({ browser }) => {
+test('on a phone the newest answer shows its actions, an older answer or my message by a long press, and the chat fits a phone', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'ko-KR', baseURL: test.info().project.use.baseURL })
   const page = await ctx.newPage()
   await reset(page)
@@ -196,14 +210,17 @@ test('on a phone the newest answer shows its actions, an older answer or my mess
   await expect(mine.getByTestId('message-actions')).toHaveCSS('clip-path', 'inset(50%)')
   expect(await answers.first().ariaSnapshot()).toContain('button "다시 생성"')
   expect(await mine.ariaSnapshot()).toContain('button "메시지 수정"')
+  // a tap shows nothing: the long press opens the sheet (components/messages/MessageActions.tsx)
   await answers.first().getByText('first question').tap()
-  await expect(answers.first().getByTestId('answer-actions')).toHaveCSS('clip-path', 'none')
-  await expect(answers.first().getByTestId('answer-actions-tap')).toHaveCSS('clip-path', 'none')
-  await expect(answers.first().getByTestId('regenerate')).toBeVisible()
-  await mine.getByTestId('user-text').tap()
-  await expect(mine.getByTestId('message-actions-tap')).toHaveCSS('clip-path', 'none')
-  // the branch switch ("‹ 2 / 2 ›") always shows; the other actions still wait for the tap
-  await mine.getByTestId('edit-message').tap()
+  await expect(answers.first().getByTestId('answer-actions')).toHaveCSS('clip-path', 'inset(50%)')
+  const box = (await mine.getByTestId('user-text').boundingBox())!
+  const at = { pointerType: 'touch', isPrimary: true, clientX: box.x + 12, clientY: box.y + 10, bubbles: true }
+  await mine.getByTestId('user-text').dispatchEvent('pointerdown', at)
+  await page.waitForTimeout(650)
+  await mine.getByTestId('user-text').dispatchEvent('pointerup', at)
+  await page.waitForTimeout(450)
+  await page.getByRole('menu', { name: '메시지 메뉴' }).getByRole('menuitem', { name: '메시지 수정' }).click()
+  // the branch switch ("‹ 2 / 2 ›") always shows; the other actions stay in the sheet
   await page.getByTestId('edit-input').fill('first question, again')
   await page.getByTestId('edit-send').tap()
   await expect(page.locator('[data-testid="assistant-message"][data-status="done"]')).toHaveCount(1)
@@ -219,7 +236,7 @@ test('on a phone the newest answer shows its actions, an older answer or my mess
   await expect(page.getByTestId('composer-phone-footer')).toHaveText(ONLY_ME)
   expect((await page.getByTestId('composer-phone-footer').boundingBox())!.height).toBeLessThanOrEqual(26)
   await expect(page.getByTestId('chat-back')).toBeVisible()
-  await expect(page.getByTestId('menu-open')).toBeHidden()
+  await expect(tabBar(page)).toBeHidden()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await audit(page, 'chat on a phone')
   await ctx.close()

@@ -130,11 +130,14 @@ export class ScheduleCover {
   private aiName(s: ReadSource): string {
     const db = this.host.rt.db
     if (s.type === 'user' || s.type === 'room' || s.type === 'folder' || s.type === 'root') {
-      if (s.type === 'user' && s.via) return s.via === 'browser' ? 'a page of the in-app browser' : 'an answer of the user\'s own connected service'
+      if (s.type === 'user' && s.via) return s.via === 'browser' ? 'a page of the in-app browser' : s.via === 'terminal' ? 'the user\'s own desktop terminal' : 'an answer of the user\'s own connected service'
       return sourceForAi(db, s as ScopeSource, this.host.spec.userId)
     }
     if (s.type === 'integration') return `the team connection ${getRow(db, s.id)?.name ?? '?'}`
     if (s.type === 'drive_share') return 'a Google Drive shared with the team'
+    if (s.type === 'slack') return 'messages the user read in Slack'
+    if (s.type === 'chat') return 'files or comments in a shared chat'
+    if (s.type === 'chat_text') return 'messages of another chat'
     return `the name ${s.path}`
   }
 
@@ -264,8 +267,9 @@ export class ScheduleCover {
     if (!last?.sha256) return true
     try {
       const abs = path.join(this.host.rt.files.fx.root, ...rel.split('/'))
-      if (fs.lstatSync(abs).size > UNRECORDED_HASH_MAX) return true
-      return sha256Regular(abs) !== last.sha256
+      const st = fs.lstatSync(abs)
+      if (st.size > UNRECORDED_HASH_MAX) return true
+      return sha256Regular(abs, st) !== last.sha256
     } catch { return true }
   }
 

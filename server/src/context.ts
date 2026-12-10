@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { Database } from 'bun:sqlite'
 import { uuidv7 } from '@mycel/shared'
+import { setInternalErrorLog } from './tools/internal-error'
 import { anthropicGateway, DEFAULT_PROXY_PORT, gatewayHost, gatewayModelIds, isManaged, type AppConfig } from './app-config'
 import { resolveLayout } from './system/layout'
 import { defaultConfig, engineSandboxProfile, findCodexBin, type ServerConfig } from './config'
@@ -12,16 +13,23 @@ import { brokerOf, startCredentialMaintenance } from './credentials/maintenance'
 import { codexCatalogFor, lockedCatalogModels } from './engine/codex'
 import { FileService } from './files/service'
 import { trackSkillChanges } from './skills/changes'
+import { trackSkillVersions } from './skills/versions'
+import { startVersionNotes } from './skills/version-note'
+import { membersOnlyOnce } from './chat/members-only-once'
+import { markTeamShares } from './chat/team-shares'
 import type { Logger } from './log'
 import type { AppBindings } from './http/env'
 import { startServer, type Running } from './server'
 import type { LauncherSandbox } from './native'
+import { launcherHeldLogin } from './native'
 import { CLAUDE_CONNECT_HOSTS } from './proxy/connect'
+import { startRefreshTerminator } from './proxy/refresh-terminator'
 import { noSessions, nullRealtime, type Services } from './services'
 import { engineSockets, socketPathMessage, tooLongSockets, type SocketPathProblem } from './system/sockets'
 import pkg from '../package.json'
 import { hostKind } from './system/deployment'
 import { hostMessages } from './system/messages-linux'
+import { setManageDefault } from './auth/manage-context'
 
 /** Release builds set the version at bundle time (scripts/build-bundle.ts: --define process.env.MYCEL_BUILD_VERSION). */
 export const SERVER_VERSION: string = process.env.MYCEL_BUILD_VERSION || pkg.version
@@ -112,23 +120,36 @@ export async function startLocalCore(ctx: AppContext): Promise<Running> {
   const tunnel = officeLoginProxy(ctx)
   if (tunnel) {
     // office mode with the Mac user's login (security round 4b): the engine sandbox gets no network but the proxy port
-    // (no :443 to any address, no DNS), and Claude Code reaches Anthropic through the proxy's CONNECT tunnel, which
-    // opens only to CLAUDE_CONNECT_HOSTS for a running Claude turn's own processes
-    return startServer(cfg, { db: ctx.db, files: ctx.files, modelProxy: tunnel, launcher: { allowCmds, sessionRoots, ...(sandbox ? { sandbox: { ...sandbox, localCodex: !!codex, proxyPort: tunnel.port } } : {}) } })
+    // (no :443 to any address, no DNS). Claude Code's model requests go to the proxy's HTTP path, which checks every
+    // body like managed mode and forwards the engine's own login (TC-359); only the login refresh tunnels (CONNECT to
+    // CLAUDE_CONNECT_HOSTS for a running Claude turn's own processes)
+    // the refresh host also answers the Messages API: its tunnel ends at the refresh terminator, which passes the
+    // refresh only (TC-359)
+    let refresh: ReturnType<typeof startRefreshTerminator>
+    // the real refresh token stays with the launcher's Claude login broker; the engine holds a placeholder (TC-358)
+    const login = launcherHeldLogin(path.join(cfg.runDir, 'private', 'launcher.sock'))
+    try { refresh = startRefreshTerminator({ db: ctx.db, dir: path.join(tunnel.secretsDir, 'claude-refresh-ca'), log: tunnel.log, login }) } catch (e) {
+      throw new CoreUnavailableError(`the Claude sign-in renewal certificate could not be made (${(e as Error).message}): engines will not run without it`)
+    }
+    ctx.onClose(() => refresh.stop())
+    const modelProxy = { ...tunnel, refreshCaPem: refresh.caPem, connect: { ...tunnel.connect, terminate: { hosts: CLAUDE_CONNECT_HOSTS, dial: refresh.dial } } }
+    return startServer(cfg, { db: ctx.db, files: ctx.files, modelProxy, launcher: { allowCmds, sessionRoots, ...(sandbox ? { sandbox: { ...sandbox, localCodex: !!codex, proxyPort: tunnel.port } } : {}) } })
   }
   return startServer(cfg, { db: ctx.db, files: ctx.files, launcher: { allowCmds, sessionRoots, ...(sandbox ? { sandbox: { ...sandbox, localCodex: !!codex } } : {}) } })
 }
 
-/** Office mode with the Mac user's own Claude login: the proxy that carries the engines' HTTPS (CONNECT to the Claude
- * hosts only; no Claude HTTP path, no credential in it). null in every other mode. */
+/** Office mode with the Mac user's own Claude login: the proxy that carries the engines' traffic (the checked HTTP
+ * path with the engine's own login, TC-359; CONNECT to the login refresh host only; no credential in the proxy). null
+ * in every other mode. */
 export function officeLoginProxy(ctx: AppContext) {
   if (!ctx.config.office || ctx.config.engine.authMode !== 'local-login') return null
-  return { ...prodProxyBase(ctx), broker: null, connect: { claudeHosts: CLAUDE_CONNECT_HOSTS } }
+  return { ...prodProxyBase(ctx), broker: null, ownLogin: {}, connect: { claudeHosts: CLAUDE_CONNECT_HOSTS } }
 }
 
 
 function prodProxyBase(ctx: AppContext) {
-  return { port: ctx.config.engine.proxyPort ?? DEFAULT_PROXY_PORT, secretsDir: resolveLayout(ctx.config).secretsDir, log: ctx.log.child({ c: 'model-proxy' }) }
+  const inner = ctx.config.engine.proxyInnerPort
+  return { port: ctx.config.engine.proxyPort ?? DEFAULT_PROXY_PORT, ...(inner ? { innerPort: inner } : {}), secretsDir: resolveLayout(ctx.config).secretsDir, log: ctx.log.child({ c: 'model-proxy' }) }
 }
 
 /** The locked Codex catalog's models (the proxy's Codex path forwards only these): prod next to the installed engine,
@@ -157,6 +178,8 @@ export function createContext(o: ContextOptions): AppContext {
     ...(config.engine.agentRoot ? { agentRoot: config.engine.agentRoot } : {}),
     ...(config.engine.agentUid !== undefined ? { agentUid: config.engine.agentUid } : {}),
   })
+  // a tool call's internal error goes to this server's log with its reference (tools/internal-error.ts)
+  setInternalErrorLog(log)
   const closers: (() => void | Promise<void>)[] = []
   let core: Promise<Running> | null = null
   const ctx: AppContext = {
@@ -184,11 +207,23 @@ export function createContext(o: ContextOptions): AppContext {
   }
   // every change under skills/ is audited and announced to the owner and admins (skills/changes.ts)
   trackSkillChanges(ctx)
+  // and every saved change to a skill is its next version (v1, v2, …) with a "what changed" line (skills/versions.ts)
+  trackSkillVersions(ctx)
+  startVersionNotes()
+  // team projects are members only: once, what the owner and admins kept from reading every project by role goes
+  // (chat/members-only-once.ts)
+  void membersOnlyOnce(ctx)
+  // every team project shares its new chats; a rollback build may have turned the column off (chat/team-shares.ts)
+  try { markTeamShares(ctx.db, null, 'default') } catch (e) { ctx.log.warn('team project chat sharing not marked', { err: e }) }
   if (config.engine.authModeAlias) log.info(`authMode "${config.engine.authModeAlias}" is read as "managed"`)
   const gateway = anthropicGateway(config)
   if (gateway) log.info('engine.anthropicGateway: Claude requests go to the gateway, on its models only; Claude subscription connections are off', { gateway: gatewayHost(gateway), models: gatewayModelIds(gateway) })
   // managed mode: the older single token file / company keys / Codex login become AI connections (once), the daily
   // ChatGPT refresh and expiry notices run (credentials/maintenance.ts)
   if (isManaged(config)) startCredentialMaintenance(ctx)
+  // management outside any request or turn (a scheduled run, a recovery): an owner or admin manages by their role, as in
+  // a request; the step-up guards only the team's Google data (docs/decisions/20261207-step-up-google-data-only.md)
+  ctx.files.manageDefault = () => true
+  setManageDefault(db, ctx.files.manageDefault)
   return ctx
 }

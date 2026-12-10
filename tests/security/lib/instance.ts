@@ -3,6 +3,7 @@
 // on its own empty team folder and data folder. Nothing is seeded behind the API's back: the owner is created with
 // POST /api/setup, everyone else through the admin API, and every file through the file API, so what the tests
 // see is what a real team would see.
+import { mfaOffForTests } from '../../../server/src/auth/mfa'
 import fs from 'node:fs'
 import path from 'node:path'
 import { websocket } from 'hono/bun'
@@ -139,9 +140,6 @@ export async function startInstance(name: string): Promise<Instance> {
     teamRoot: team, dataDir, logDir: null, logLevel: 'error',
     engine: { authMode: 'local-login', modelUpstreams: { anthropic: up, openai: up + '/v1', chatgpt: up, openaiAuth: up } },
     relay: { url: null, teamName: null }, update: { channel: 'stable', feedUrl: null }, validateResponses: true, setupToken: SETUP_TOKEN,
-    // the room AI cases ask it with "@트리나 …" (AppConfig.roomAiMentions, off in a real server since #247), as
-    // tests/unit/a-lib.ts and tests/lib/c-app.ts
-    roomAiMentions: true,
   }
   const db = openDb(path.join(dataDir, 'app.db'))
   const bin = fakeEngineBin(path.join(base, 'bin'))
@@ -155,8 +153,10 @@ export async function startInstance(name: string): Promise<Instance> {
       return srv
     },
   })
+  // owners and admins sign in with a password only here (auth/mfa.ts; tests/unit/a-admin-mfa.test.ts tests the second factor)
+  mfaOffForTests.add(ctx)
   ctx.engineConfig.runDir = fs.mkdtempSync('/tmp/mycel-sec-')
-  configureChat(ctx, { engines: new StaticEngines(fakeEngines(bin, dataDir)), askUserTimeoutMs: 120_000, turnTimeoutMs: 120_000 })
+  configureChat(ctx, { engines: new StaticEngines(fakeEngines(bin, dataDir)), askUserTimeoutMs: 120_000, stallTimeoutMs: 120_000 })
   // the REAL session service (no test session module): cookies, CSRF and Origin checks as in production
   const app = await buildApp(ctx, [...ROUTE_MODULES])
   const server = Bun.serve({ port, hostname: '127.0.0.1', websocket, maxRequestBodySize: 60 * 1024 * 1024, fetch: (req, s) => app.fetch(req, { ip: '127.0.0.1', via: 'direct', server: s }) })

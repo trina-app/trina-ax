@@ -4,6 +4,7 @@
 // With SHOTS=1 it also takes the Inbox at 1440 and 390, light and dark, into $SHOTS_DIR (default test-results/inbox-rooms).
 import { expect, test, type Page } from '@playwright/test'
 import { reset, signIn } from './helpers'
+import { activityRows } from './nav'
 import { ROOM_ID, routeRoom, type MockMessage } from './rooms-mock'
 
 const id = (n: number) => `019a5f00-0000-7000-8000-${String(n).padStart(12, '0')}`
@@ -40,8 +41,11 @@ async function routeInbox(page: Page) {
   return state
 }
 
+/** the room after the thread's first message: long enough that the room opens far below it */
+const LATER: MockMessage[] = Array.from({ length: 40 }, (_, i) => ({ id: id(501 + i), author: [SEOYEON, JIHO][i % 2]!, body: `나중 메시지 ${i + 1}: 다른 이야기예요` }))
+
 async function routeThread(page: Page) {
-  return routeRoom(page, { kind: 'team', members: [MINJUN, SEOYEON, JIHO], messages: [{ id: ROOT, author: MINJUN, body: '다음 주 발표 시안, 어떻게 나눌까요?' }, ...REPLIES] })
+  return routeRoom(page, { kind: 'team', members: [MINJUN, SEOYEON, JIHO], messages: [{ id: ROOT, author: MINJUN, body: '다음 주 발표 시안, 어떻게 나눌까요?', extra: { thread: { replyCount: REPLIES.length, repliers: [MINJUN, SEOYEON, JIHO], lastReplyAt: ago(2), newReplies: false } } }, ...REPLIES, ...LATER] })
 }
 
 test('a thread row says who and where with the newest line and the count; a click opens the thread at the first unread reply and reads it', async ({ page }) => {
@@ -49,7 +53,19 @@ test('a thread row says who and where with the newest line and the count; a clic
   await signIn(page)
   const state = await routeInbox(page)
   await routeThread(page)
-  await page.goto('/settings/notifications')
+  // a computer: every notice is 활동's (the panel beside the rail, the one Activity), the conversation rows too
+  await page.goto('/activity')
+  const run = (await activityRows(page)).filter({ hasText: '주간 보고서 정리' })
+  await expect(run).toHaveAttribute('href', `/c/${id(500)}`)
+  await expect(run).toContainText('"주간 보고서 정리" 예약 작업이 끝났어요.')
+  await expect(run.locator('time')).toBeVisible()
+  await expect(page.getByRole('link', { name: /주간 보고서 정리/ })).toHaveCount(1)
+  // the panel has the five conversation rows beside the run, each with who and where
+  await expect(page.getByTestId('activity-panel').locator('[data-chip="conversation"]')).toHaveCount(5)
+  await expect(page.getByTestId('activity-panel').getByTestId('activity-panel-where').first()).toContainText('#디자인 리뷰 › 스레드')
+  // the page's rows in full (a phone's Activity): who, where, the line and the count
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/activity')
   const rows = page.getByTestId('notification-room-row')
   await expect(rows).toHaveCount(5)
   const first = rows.first()
@@ -66,24 +82,61 @@ test('a thread row says who and where with the newest line and the count; a clic
   await expect(rows.nth(3).getByTestId('notification-room-line')).toHaveText('@@전체: @전체 다음 주 화요일은 사무실이 쉬어요')
   await expect(rows.nth(4).getByTestId('notification-room-who')).toHaveText('트리나')
   await expect(rows.nth(4).getByTestId('notification-room-line')).toHaveText('요약: 이번 주 안에 시안 두 개를 정리하면 돼요')
-  // a scheduled run's row reads like them: the task by name, the time on the right, the whole row opens its result
-  // (no "결과 열기" under it, no date line); keyboard: one link with that name
-  const run = page.getByTestId('notification-chat-link')
-  await expect(run).toHaveAttribute('href', `/c/${id(500)}`)
-  await expect(run.getByTestId('notification-text')).toHaveText('"주간 보고서 정리" 예약 작업이 끝났어요.')
-  await expect(run.locator('time')).toBeVisible()
-  await expect(page.getByTestId('notifications-inbox')).not.toContainText('결과 열기')
-  await expect(page.getByRole('link', { name: /주간 보고서 정리/ })).toHaveCount(1)
-  const box = (await run.boundingBox())!, time = (await run.locator('time').boundingBox())!, rowTime = (await first.locator('time').boundingBox())!
-  expect(Math.abs(time.x + time.width - (rowTime.x + rowTime.width))).toBeLessThan(2)
-  expect(time.y - box.y).toBeLessThan(24)
-  // the click: the thread, the reply in the middle of it picked out and in sight, the notice read
-  await first.click()
+  // the app's own notice is listed with them (the one Activity)
+  await expect(page.getByTestId('notification-item')).toHaveCount(6)
+  // Activity reads like Slack's: the time right after the name, on the first line, in every row
+  const firstBox = (await first.boundingBox())!, rowTime = (await first.locator('time').boundingBox())!
+  expect(rowTime.y - firstBox.y).toBeLessThan(24)
+  // the click (a computer: the panel's row, 활동 still lit): the thread, the reply in the middle of it picked out and in
+  // sight, the notice read
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/activity')
+  await page.getByTestId('activity-panel').locator('[data-chip="conversation"]').filter({ hasText: '좋아요, 그럼 금요일까지' }).click()
+  await expect(page.getByTestId('rail-activity')).toHaveAttribute('aria-current', 'page')
   await expect(page).toHaveURL(new RegExp(`/rooms/${ROOM_ID}/t/${ROOT}\\?m=${TARGET.id}$`))
   const picked = page.getByTestId('room-thread').locator('[data-highlight]')
   await expect(picked).toContainText(TARGET.body)
   await expect(picked).toBeInViewport()
+  // only the place: no tinted background on the message (owner 2026-11-21)
+  expect(await picked.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
+  // the room in the middle: at the message the thread is under (40 later messages below it), lit, not at the bottom
+  // (docs/decisions/20261120-notif-open-parent-message.md)
+  const parent = page.getByTestId('room-scroller').locator('[data-highlight]')
+  await expect(parent).toContainText('다음 주 발표 시안, 어떻게 나눌까요?')
+  await expect(parent).toBeInViewport()
+  await expect(page.getByTestId('room-scroller').getByText(LATER.at(-1)!.body)).not.toBeInViewport()
   expect(state.reads).toEqual([id(1)])
+})
+
+test('a thread opened from the room leaves the room where it was; a push path to a message opens the room at it', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await reset(page)
+  await signIn(page)
+  await routeInbox(page)
+  await routeThread(page)
+  // the room at its newest; scrolled up to the thread's first message, its reply line opens the thread and the room does
+  // not move
+  await page.goto(`/rooms/${ROOM_ID}`)
+  const scroller = page.getByTestId('room-scroller')
+  await expect(scroller.getByText(LATER.at(-1)!.body)).toBeInViewport()
+  const line = scroller.locator(`[id="room-msg-${ROOT}"]`).getByTestId('room-thread-line')
+  await line.scrollIntoViewIfNeeded()
+  const before = await scroller.evaluate((el) => el.scrollTop)
+  await line.click()
+  await expect(page.getByTestId('room-thread')).toBeVisible()
+  await page.waitForTimeout(300)
+  expect(Math.abs((await scroller.evaluate((el) => el.scrollTop)) - before)).toBeLessThan(4)
+  await expect(scroller.locator('[data-highlight]')).toHaveCount(0)
+  // a phone notification's path: /rooms/<room>/t/<root>/m/<reply> is the thread at the reply, the room at its root
+  await page.goto(`/rooms/${ROOM_ID}/t/${ROOT}/m/${TARGET.id}`)
+  await expect(page).toHaveURL(new RegExp(`/rooms/${ROOM_ID}/t/${ROOT}\\?m=${TARGET.id}$`))
+  await expect(page.getByTestId('room-thread').locator('[data-highlight]')).toContainText(TARGET.body)
+  await expect(scroller.locator('[data-highlight]')).toBeInViewport()
+  // /rooms/<room>/m/<message>: the room at that message
+  await page.goto(`/rooms/${ROOM_ID}/m/${LATER[5]!.id}`)
+  await expect(page).toHaveURL(new RegExp(`/rooms/${ROOM_ID}\\?m=${LATER[5]!.id}$`))
+  await expect(scroller.locator('[data-highlight]')).toContainText(LATER[5]!.body)
+  await expect(scroller.locator('[data-highlight]')).toBeInViewport()
 })
 
 test('Inbox screenshots: 1440 and 390, light and dark', async ({ browser }) => {
@@ -97,7 +150,7 @@ test('Inbox screenshots: 1440 and 390, light and dark', async ({ browser }) => {
       await signIn(page)
       await routeInbox(page)
       await routeThread(page)
-      await page.goto('/settings/notifications')
+      await page.goto('/activity')
       await expect(page.getByTestId('notification-room-row')).toHaveCount(5)
       await page.waitForTimeout(300)
       await page.screenshot({ path: `${dir}/inbox-${name}-${scheme}.png` })

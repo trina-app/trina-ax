@@ -8,12 +8,14 @@
 //   store/sideChats.ts), with the file quoted when ✦ in the viewer's bar asked about it (its file_id goes with the
 //   question and the AI reads it with room_file). A step keeps it and quotes nothing new; "스레드로 돌아가기" at its top
 //   brings the file's thread back.
-// It starts on the side chat when the room page had it open (the rooms store's side), else on the thread. The bar's
+// It starts on the side chat when the room page shows it alone (the rooms store's side), else on the thread: also
+// when the page shows a thread beside the side chat, so a picture opened from that thread starts on its thread. The bar's
 // toggle hides and shows it; a panel's ✕ hides it too. For the side chat that is not a close (the same chat shows again,
 // in the column or a phone's sheet); closing the viewer after it showed the side chat is, also from the thread, unless
 // the room page has it open (the next ✦ opens it afresh: SideChatPanel.tsx viewerClosedOn). 400 px wide; the stage
 // beside it narrows from the right
-// (--viewer-col). A link in it that opens the side panel closes the viewer, which would cover the panel.
+// (--viewer-col). On a short screen (a phone turned sideways, under 500 px high: VIEWER_SHORT_QUERY) it starts hidden, so
+// the picture or player has the whole width (QA TC-7239); the toggle still shows it. A link in it that opens the side panel closes the viewer, which would cover the panel.
 // Phones (< 768 px, the phone app): the same column in a sheet over the viewer (ViewerSheet below), opened by the bar's
 // 💬 (the thread) or ✦ (Trina with the file quoted), about 70 % of the screen high; its handle drags it to the whole
 // height or down to close, a tap beside it or its ✕ closes it, and so does Back (its own history entry,
@@ -21,6 +23,7 @@
 import clsx from 'clsx'
 import { ChevronLeft } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { matchPath } from 'react-router-dom'
 import type { RoomMember, RoomMessage } from '@mycel/shared/api'
 import { closeImageViewer, sheetSnap, type RoomPlace } from '../../lib/imageViewer'
 import { getSidePanel } from '../../lib/sidePanel'
@@ -28,6 +31,7 @@ import { messageSeed } from '../../lib/sideChatAsk'
 import { aiName } from '../../lib/tabs'
 import { useT } from '../../i18n'
 import { useRooms } from '../../store/rooms'
+import { useMediaQuery } from '../ui'
 import { useMe } from '../../store/session'
 import { useRoomTitle } from './RoomIcon'
 import { RoomSideColumn } from './RoomSideColumn'
@@ -36,6 +40,11 @@ import { ThreadPanel } from './ThreadPanel'
 
 /** the column's width on computers */
 export const VIEWER_COLUMN_PX = 400
+/** a screen too short for the column beside the file (a phone on its side, 844 × 390): it starts hidden there */
+export const VIEWER_SHORT_QUERY = '(max-height: 500px)'
+
+/** Whether the column shows: as asked (the toggle, ✦, the thread), else as the screen gives (hidden when short). */
+export const columnShown = (asked: boolean | null, short: boolean): boolean => asked ?? !short
 
 export interface ViewerColumnState {
   /** shown (the bar's toggle) */
@@ -47,21 +56,25 @@ export interface ViewerColumnState {
   focus: boolean
 }
 
-/** The column's state for one opening of the viewer, starting as the room page's right side is. */
+/** The column's state for one opening of the viewer, starting as the room page's right side is: on the side chat when
+ * the page shows it without a thread. */
 export function useViewerColumn(roomId: string | null) {
-  const [state, setState] = useState<ViewerColumnState>(() => ({ open: true, show: roomId && useRooms.getState().side[roomId] === 'trina' ? 'trina' : 'thread', seed: null, focus: false }))
+  const short = useMediaQuery(VIEWER_SHORT_QUERY)
+  // `open` null: not asked yet in this opening, the screen decides (a phone turned sideways hides it)
+  const [asked, setState] = useState<Omit<ViewerColumnState, 'open'> & { open: boolean | null }>(() => ({ open: null, show: roomId && useRooms.getState().side[roomId] === 'trina' && !matchPath('/rooms/:roomId/t/:messageId', globalThis.location?.pathname ?? '') ? 'trina' : 'thread', seed: null, focus: false }))
   // this opening of the viewer showed the side chat: the viewer closing (or leaving the room's files) closes it, also
   // when the column is back on the thread
   const showed = useRef(false)
-  if (state.show === 'trina') showed.current = true
+  if (asked.show === 'trina') showed.current = true
   useEffect(() => () => { if (roomId && showed.current) viewerClosedOn(roomId) }, [roomId])
+  const state: ViewerColumnState = { ...asked, open: columnShown(asked.open, short) }
   return {
     state,
     /** the side chat, this asked about */
     ask: (seed: SideSeed) => setState({ open: true, show: 'trina', seed, focus: true }),
     /** the file's thread again */
     toThread: () => setState((s) => ({ ...s, open: true, show: 'thread' })),
-    toggle: () => setState((s) => ({ ...s, open: !s.open })),
+    toggle: () => setState((s) => ({ ...s, open: !columnShown(s.open, short) })),
     hide: () => setState((s) => ({ ...s, open: false })),
   }
 }
@@ -76,6 +89,8 @@ export function ViewerColumn({ place, state, onAsk, onThread, onHide, sheet = fa
   const room = useRooms((s) => s.rooms.find((r) => r.id === roomId) ?? null)
   const roomTitle = room ? title(room) : ''
   const roomMembers = useRooms((s) => s.members[roomId]) ?? NO_MEMBERS
+  // the room may not be open (a file opened from elsewhere, or its list dropped by a resync): read it when missing
+  useEffect(() => { void useRooms.getState().loadMembers(roomId) }, [roomId])
   const members = useMemo(() => roomMembers.map((m) => m.user), [roomMembers])
   const meId = useMe()?.user.id ?? null
   const name = aiName(t)
@@ -124,6 +139,7 @@ export function ViewerColumn({ place, state, onAsk, onThread, onHide, sheet = fa
           meId={meId}
           onClose={onHide}
           onAskTrina={(m: RoomMessage) => onAsk(messageSeed(m, name))}
+          onAskFile={onAsk}
           highlight={messageId !== rootId ? messageId : null}
           closeX={sheet}
         />
@@ -197,7 +213,7 @@ export function ViewerSheet({ onClose, children }: { onClose: () => void; childr
       <div
         ref={sheet}
         className={clsx(
-          'absolute inset-x-0 bottom-0 flex flex-col overflow-hidden rounded-t-2xl bg-surface text-ink shadow-xl starting:translate-y-full',
+          'absolute inset-x-0 bottom-0 flex flex-col overflow-hidden rounded-t-2xl bg-surface text-ink shadow-xl starting:translate-y-full [--typing-bg:var(--c-surface)]',
           drag === null && 'transition-[height,translate] duration-200 ease-out',
           full ? 'h-[calc(100%-var(--safe-top))]' : 'h-[70%] in-[.keyboard-open]:h-[calc(100%-var(--safe-top))]',
         )}

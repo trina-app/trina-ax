@@ -33,3 +33,37 @@ describe('managed notices', () => {
     expect(dismissNotice('x', [])).toEqual(['x'])
   })
 })
+
+describe('an open page keeps the notices current (a server move: "moves in about 5 minutes" → "moved")', () => {
+  test('reads again on the timer, when the tab comes back into view and once the server is back after the move', async () => {
+    const { keepNoticesCurrent, NOTICES_RELOAD_MS } = await import('../../src/lib/managedNotices')
+    const { onServerBack, useServerUpdating } = await import('../../src/lib/serverUpdating')
+    let loads = 0
+    let tick: (() => void) | null = null
+    let tickMs = 0
+    let visible: (() => void) | null = null
+    const stop = keepNoticesCurrent(() => { loads++ }, {
+      every: (fn, ms) => { tick = fn; tickMs = ms; return () => { tick = null } },
+      onVisible: (fn) => { visible = fn; return () => { visible = null } },
+      onServerBack,
+    })
+    expect(tickMs).toBe(NOTICES_RELOAD_MS)
+    tick!()
+    visible!()
+    expect(loads).toBe(2)
+    // the relay's maintenance page during the move, then the new server answers: one read, at once
+    useServerUpdating.setState({ updating: true })
+    expect(loads).toBe(2)
+    useServerUpdating.setState({ updating: false })
+    expect(loads).toBe(3)
+    // no update known: nothing to do
+    useServerUpdating.setState({ updating: false })
+    expect(loads).toBe(3)
+    stop()
+    expect(tick).toBeNull()
+    expect(visible).toBeNull()
+    useServerUpdating.setState({ updating: true })
+    useServerUpdating.setState({ updating: false })
+    expect(loads).toBe(3)
+  })
+})

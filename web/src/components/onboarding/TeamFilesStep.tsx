@@ -12,16 +12,20 @@
 //      it goes on across pages and guards a reload; the step reopens on its newest run, never on F1. Hand-picked and
 //      dropped files run the same way, skipping what is already there (no "(1)" copies). The run's first landed file
 //      records 팀 파일 done on the server (POST /api/onboarding/files/landed), whoever of the owners and admins started it.
+//   F6 the folder plan (OrganizeFiles.tsx, docs/DECISIONS.md "Setup 팀 파일: the AI proposes folders"): a run into 전사
+//      공유 that ended without a failure is read and sorted ("읽고 정리하는 중… n/N"), proposed as folders, applied on
+//      [이대로 정리]; nothing to sort ends on F5 as before. The start says so: "AI가 파일 내용을 읽고 정리해요".
 // A phone has no folder: [파일 직접 올리기] only. The list, the AI's answer and the ticks live in this tab while it stays
 // open (← 이전 and back, another page and back: no second AI call). The Files screen offers the same steps in a dialog to
 // owners and admins while the team folder holds no file (TeamFilesEntry).
 import clsx from 'clsx'
-import { Check, ChevronDown, CircleAlert, FolderOpen, Loader2, Search, Upload } from 'lucide-react'
+import { Check, CircleAlert, FolderOpen, FolderSearch, Loader2, Upload } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { useLocation } from 'react-router-dom'
 import { create } from 'zustand'
 import { SHARED_HOME, TEAM_FILES_LIMITS, teamHome, type TeamFileReason, type TreeResponse, type WelcomeProgress } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
-import { answersFileInputs, isDesktop } from '../../lib/desktop'
+import { answersFileInputs, desktop, isDesktop } from '../../lib/desktop'
 import { onFolderUploadsForgotten, taggedRun, useRuns, type Run } from '../../lib/folderRuns'
 import type { FolderPlan } from '../../lib/folderUpload'
 import { formatSize, intlTag } from '../../lib/format'
@@ -29,14 +33,23 @@ import { baseName } from '../../lib/paths'
 import { canPickHandle, canPickInput } from '../../lib/skillScan'
 import { allPersonal, dirFromEntry, dirFromFiles, dirFromHandle, findAlready, findDocs, forAi, groupDocs, mergeDocs, newPicks, rankEntries, tick, walkFolder, type DirEntryLike, type DirHandleLike, type LocalDoc, type WalkDir } from '../../lib/teamFiles'
 import { useFolderWords } from '../../lib/folderLabels'
-import { teamReach } from '../../lib/welcome'
+import { teamReach, wantsTeam } from '../../lib/welcome'
 import { currentLocale, t as tNow, useLocale, useT, type MessageKey } from '../../i18n'
 import { useMeStrict } from '../../store/session'
 import { toast } from '../../store/ui'
 import { useWelcome } from '../../store/welcome'
+import { useAiAccess } from '../../store/aiAccess'
 import { retryFolderUpload, startFolderUpload, stopFolderUpload, useFolderUploadsSettled } from '../FolderUploads'
 import { useTeamPrepared } from './TeamPrepared'
-import { Button, ErrorNote, Modal, useMediaQuery } from '../ui'
+import { failedReason, FindWorkFiles, lookAgainOf, rememberRunDocs, type Carry } from './FindWorkFiles'
+import { OpenAppLine } from './OpenAppLine'
+import { cloudName, workFilesBridge, type CarriedFile } from '../../lib/workFiles'
+import { hasResume, takeResume } from '../../lib/workFilesResume'
+import { TickFold, TickRow, TickSearch } from './TickList'
+import { beginOrganize, OrganizeView, organizeWanted, RESUMED, rememberLanded, resumeOrganize, useOrganize } from './OrganizeFiles'
+import { Button, buttonClass, ErrorNote, Modal, useMediaQuery } from '../ui'
+import { PhonePickButton, useDevicePick } from '../DevicePick'
+import { storagePlansAction } from '../StoragePlansLink'
 
 const L = TEAM_FILES_LIMITS
 const TAG = 'welcome-files' as const
@@ -50,11 +63,13 @@ const quietLink = 'font-medium text-ink underline decoration-line-strong underli
  * everyone in the team sees; on a team that started before, its group's folder), then the other groups' folders. `id`:
  * the group's id, or 'shared'. `groupId`: the group whose members see it (null: everyone in the team). `name`: the
  * folder in words ("전사 공유", a group's name); `who`: who sees it ("Acme", a group's name). */
-interface Place { id: string; groupId: string | null; name: string; who: string; folder: string }
+export interface Place { id: string; groupId: string | null; name: string; who: string; folder: string }
 
-/** The team's home as a place (the welcome row's team group: teamHome). `teamName`: the team, for shared/'s audience. */
-function homePlace(team: NonNullable<WelcomeProgress['teamGroup']>, teamName: string, shared: string): Place {
-  return team.home === SHARED_HOME ? { id: SHARED_HOME, groupId: null, name: shared, who: teamName, folder: SHARED_HOME }
+/** The team's home as a place (the welcome row's team group: teamHome). `teamName`: the team, for shared/'s audience.
+ * No team group recorded (the team's start failed when 회사 소개 was left, or has not run): shared/, which every team
+ * has from its first start (admin/folders.ts) and which needs no group, so the step is never left without a place. */
+export function homePlace(team: WelcomeProgress['teamGroup'] | undefined, teamName: string, shared: string): Place {
+  return !team || team.home === SHARED_HOME ? { id: SHARED_HOME, groupId: null, name: shared, who: teamName, folder: SHARED_HOME }
     : { id: team.id, groupId: team.id, name: team.name, who: team.name, folder: team.folder }
 }
 
@@ -62,8 +77,9 @@ function homePlace(team: NonNullable<WelcomeProgress['teamGroup']>, teamName: st
 
 type Note = 'noAi' | 'zero' | 'allPersonal' | null
 interface Draft {
-  /** what the step shows when it opens: its start, the list, or its upload run */
-  screen: 'start' | 'list' | 'run'
+  /** what the step shows when it opens: its start, the list, its upload run, or Find work files on this computer (the
+   * desktop app's look, FindWorkFiles.tsx) */
+  screen: 'start' | 'list' | 'run' | 'computer'
   /** F2 in progress (kept across pages: a walk or the AI's pick goes on while the person is elsewhere) */
   phase: 'idle' | 'reading' | 'looking' | 'ranking'
   count: number
@@ -79,9 +95,11 @@ interface Draft {
   tooBig: number
   /** the last pick held no document */
   empty: boolean
+  /** the last pick was a folder macOS keeps the app out of (its name): said instead of "empty" (QA TC-049) */
+  blocked: string | null
   placeId: string | null
 }
-const EMPTY: Draft = { screen: 'start', phase: 'idle', count: 0, docs: [], picks: null, note: null, already: new Set(), ticks: new Set(), baseline: new Set(), cut: false, tooBig: 0, empty: false, placeId: null }
+const EMPTY: Draft = { screen: 'start', phase: 'idle', count: 0, docs: [], picks: null, note: null, already: new Set(), ticks: new Set(), baseline: new Set(), cut: false, tooBig: 0, empty: false, blocked: null, placeId: null }
 const useDraft = create<Draft>(() => ({ ...EMPTY }))
 const patch = (p: Partial<Draft>) => useDraft.setState(p)
 /** moves on whenever a pick starts or is let go: an answer for an older one is dropped (no late answer) */
@@ -133,20 +151,25 @@ async function alreadyFor(docs: readonly LocalDoc[], base: string): Promise<Set<
   return there
 }
 
-/** A picked or dropped folder: walked (F2), then the AI's pick, then the list (F3). `add`: "폴더 더 고르기" (merged). */
-async function lookAt(dir: WalkDir, base: string, add: boolean) {
+/** A picked or dropped folder: walked (F2), then the AI's pick, then the list (F3). `add`: "폴더 더 고르기" (merged).
+ * `picked`: it came from the folder window (the desktop app can tell why such a folder showed nothing). */
+async function lookAt(dir: WalkDir, base: string, add: boolean, picked = false) {
   const g = ++generation
   stopLooking = false
   rankAbort?.abort()
   const before = useDraft.getState()
-  patch({ phase: 'looking', count: before.docs.length && add ? before.docs.length : 0, empty: false })
+  patch({ phase: 'looking', count: before.docs.length && add ? before.docs.length : 0, empty: false, blocked: null })
   const walked = await walkFolder(dir, { stopped: () => stopLooking, onProgress: (n) => { if (g === generation) patch({ count: (add ? before.docs.length : 0) + n }) } })
   if (g !== generation) return
   const docs = add ? mergeDocs(before.docs, walked.docs) : walked.docs
   const tooBig = (add ? before.tooBig : 0) + walked.tooBig
   if (!walked.docs.length && !walked.stopped) {
-    // nothing here: the start again (or the list as it was) with "이 폴더엔 문서가 없어요"
-    patch({ phase: 'idle', empty: true, ...(add && before.docs.length ? {} : { screen: 'start', tooBig: walked.tooBig }) })
+    // not one entry: in the desktop app on a Mac, macOS privacy may keep the app out of it (Documents, Desktop,
+    // Downloads after Don't Allow), which reads as an empty folder here; the app tells (a word, never the error's text)
+    const blocked = picked && walked.walked === 0 ? await macBlockedFolder(dir.name) : null
+    if (g !== generation) return
+    // nothing here: the start again (or the list as it was) with "이 폴더엔 문서가 없어요", or why macOS blocked it
+    patch({ phase: 'idle', empty: !blocked, blocked, ...(add && before.docs.length ? {} : { screen: 'start', tooBig: blocked ? 0 : walked.tooBig }) })
     return
   }
   const already = await alreadyFor(docs, base)
@@ -196,6 +219,18 @@ async function lookAt(dir: WalkDir, base: string, add: boolean) {
   patch({ ...common, picks, note: !picks ? 'noAi' : grouped.recommended.length ? null : 'zero', ticks, baseline })
 }
 
+/** The folder's name when the desktop app says macOS privacy keeps it out of that folder; null otherwise (a browser, an
+ * older desktop app, Windows, an empty folder, no answer). */
+async function macBlockedFolder(name: string): Promise<string | null> {
+  const ask = desktop()?.folderProblem
+  if (!ask) return null
+  try {
+    return (await ask(name)) === 'mac-blocked' ? name : null
+  } catch {
+    return null
+  }
+}
+
 /** [그만 보기] while Safari or Firefox read the folder: the page stops waiting (files that still arrive are let go). */
 function stopReading() {
   inputAsk++
@@ -216,9 +251,12 @@ function stopNow() {
 /** The step's upload run into `base` (F4/F5). The first file that lands records 팀 파일 done, once per run. */
 function startStepRun(plan: FolderPlan, base: string): Run {
   let reported = false
-  const run = startFolderUpload(plan, base, (view) => toast({ level: 'error', text: `${errorText(view.refusal, currentLocale(), tNow('error.network'))} ${tNow('files.folderUpload.stopped', { n: view.waiting })}` }), {
+  // every landed path: the folder plan sorts them once the run is done (OrganizeFiles.tsx)
+  const landed: string[] = []
+  const run = startFolderUpload(plan, base, (view) => toast({ level: 'error', text: `${errorText(view.refusal, currentLocale(), tNow('error.network'))} ${tNow('files.folderUpload.stopped', { n: view.waiting })}`, ...storagePlansAction(view.refusal) }), {
     tag: TAG,
     onLanded: (path) => {
+      landed.push(path)
       if (reported) return
       reported = true
       api.call(API.teamFilesLanded, { body: { path } }).then(
@@ -227,6 +265,7 @@ function startStepRun(plan: FolderPlan, base: string): Run {
       )
     },
   })
+  rememberLanded(run.view.id, landed)
   patch({ screen: 'run' })
   return run
 }
@@ -273,15 +312,37 @@ export function TeamFilesStep({ progress, busy: stepBusy, nextLabel, onDone, onS
   const narrow = useMediaQuery('(max-width: 767.98px)')
   const how = folderWindow()
   const phone = narrow || how === null
+  // the desktop app (Windows, the Mac app from the website) looks through Documents, Desktop and Downloads itself; the
+  // owner's files still go to the team home (review Q3: no My files first for the owner)
+  const computer = phone ? null : workFilesBridge(desktop())
   const team = progress.teamGroup
   const me = useMeStrict()
   const words = useFolderWords()
-  const home = team ? homePlace(team, me.team.name, words.name(SHARED_HOME, SHARED_HOME)) : null
+  const home = homePlace(team, me.team.name, words.name(SHARED_HOME, SHARED_HOME))
+  // the team's start did not go through when 회사 소개 was left (that failure never holds the owner there): tried again
+  // here, once, quietly; the files go to 전사 공유 either way (QA: step 4 had no picker, only "나중에 하기")
+  useEffect(() => {
+    if (!dialog && me.user.role === 'owner' && wantsTeam(useWelcome.getState().progress ?? progress)) void useWelcome.getState().setupTeam().catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const draft = useDraft()
   const run = useRuns((s) => s.tagged[TAG] ?? null)
+  /** Look again from the run (F5): the files found on this computer that failed changed or gone, ticked again in a new
+   * look; leaving that look goes back to the run */
+  const [carry, setCarry] = useState<Carry | undefined>(undefined)
+  const org = useOrganize()
+  const runStatus = run?.view.status
+  // a finished run that landed files in 전사 공유: the folder plan starts (once per run)
+  useEffect(() => {
+    if (organizeWanted(run)) void beginOrganize(run!, me.user.id)
+  }, [run, runStatus, org.runId])
+  // a plan the browser kept (a reload, another day): shown again, with no run of this tab behind it
+  useEffect(() => { if (!taggedRun(TAG)) void resumeOrganize(me.user.id) }, [me.user.id])
+  const resumed = !run && org.runId === RESUMED && (org.org.s === 'proposal' || org.org.s === 'result')
+  const organizing = !!run && org.runId === run.view.id && (org.org.s === 'reading' || org.org.s === 'proposal' || org.org.s === 'result')
   // the team's home, and other groups' folders (Admin's folder list knows which folder is whose); with shared/ as the
   // home the team group's own folder is not offered (shared/ is the team's place: the same people and more)
-  const [places, setPlaces] = useState<Place[]>(() => (home ? [home] : []))
+  const [places, setPlaces] = useState<Place[]>(() => [home])
   useEffect(() => {
     let live = true
     void Promise.all([api.call(API.listGroups), api.call(API.listFolders)]).then(([groups, folders]) => {
@@ -290,11 +351,22 @@ export function TeamFilesStep({ progress, busy: stepBusy, nextLabel, onDone, onS
         const f = folders.items.find((x) => x.groupId === g.id && x.exists)
         return f ? [{ id: g.id, groupId: g.id, name: g.name, who: g.name, folder: f.path }] : []
       })
-      setPlaces([...(home ? [home] : []), ...other])
+      setPlaces([home, ...other])
     }, () => {})
     return () => { live = false }
-  }, [team?.id, home?.id])
-  const place = places.find((p) => p.id === draft.placeId) ?? places[0] ?? null
+  }, [team?.id, home.id])
+  const place = places.find((p) => p.id === draft.placeId) ?? places[0] ?? home
+  const sharedName = words.name(SHARED_HOME, SHARED_HOME)
+  const sorted = useSortedHere(place.id === SHARED_HOME)
+  // no AI answers the person yet: the start says they pick the files themselves now (launch QA w13), not that AI picks
+  const noAi = useNoAiHere()
+  // back from "Restart <product>" on Find work files' Full Disk Access screen (lib/workFiles.ts saveResume): that screen
+  // again, which goes on by itself once the app has the access
+  const location = useLocation()
+  useEffect(() => {
+    if (computer && takeResume(me.user.id, 'team', location.pathname + location.search)) patch({ screen: 'computer', empty: false, blocked: null })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!computer, me.user.id, location.pathname, location.search])
   // the run is shown when the step opens with one and nothing else is under way here (F4/F5, never F1)
   useEffect(() => {
     const d = useDraft.getState()
@@ -325,7 +397,7 @@ export function TeamFilesStep({ progress, busy: stepBusy, nextLabel, onDone, onS
         input.current?.click()
         return
       }
-      void lookAt(dirFromHandle(h), place.folder, add)
+      void lookAt(dirFromHandle(h), place.folder, add, true)
       return
     }
     // Safari, Firefox, the desktop app: the browser reads the whole folder before the page hears of it; "폴더를 살펴보는
@@ -348,7 +420,7 @@ export function TeamFilesStep({ progress, busy: stepBusy, nextLabel, onDone, onS
     inputAsk++
     if (ignoreInput) { ignoreInput = false; return }
     const dir = dirFromFiles(list)
-    if (!dir || !place) { if (useDraft.getState().phase === 'reading') patch({ phase: 'idle', empty: !!place && list.length > 0 }); return }
+    if (!dir || !place) { if (useDraft.getState().phase === 'reading') patch({ phase: 'idle', empty: !!place && list.length > 0, blocked: null }); return }
     void lookAt(dir, place.folder, adding.current)
   }
   const pickFiles = async (list: File[]) => {
@@ -380,8 +452,11 @@ export function TeamFilesStep({ progress, busy: stepBusy, nextLabel, onDone, onS
     onDrop: drop,
   }
 
+  // a phone: "파일 직접 올리기" opens our sheet's device rows (components/DevicePick.tsx), never iOS's raw menu
+  const device = useDevicePick({ onFiles: (list) => void pickFiles(list), testIds: 'welcome-team-files', filesTestId: 'welcome-team-files-files-input', off: stepBusy })
   const inputs = (
     <>
+      {narrow && device.inputs}
       <input
         ref={input}
         type="file"
@@ -406,16 +481,36 @@ export function TeamFilesStep({ progress, busy: stepBusy, nextLabel, onDone, onS
 
   let body: ReactNode
   if (draft.phase !== 'idle') body = <Looking phase={draft.phase} count={draft.count} />
-  else if (draft.screen === 'run' && run) body = <RunView run={run} places={places} nextLabel={nextLabel} busy={stepBusy} phone={phone} onDone={onDone} onMore={phone ? null : () => void pickFolder(false)} />
+  else if (resumed) body = <OrganizeView uploaded={org.org.s === 'proposal' ? org.org.plan.rows.length : org.org.s === 'result' ? org.org.applied.moved.length : 0} teamGroupId={team?.id ?? null} nextLabel={nextLabel} busy={stepBusy} phone={phone} onDone={onDone} />
+  else if (draft.screen === 'run' && run && organizing) body = <OrganizeView uploaded={run.view.done} teamGroupId={team?.id ?? null} nextLabel={nextLabel} busy={stepBusy} phone={phone} onDone={onDone} />
+  else if (draft.screen === 'run' && run) {
+    body = <RunView run={run} places={places} nextLabel={nextLabel} busy={stepBusy} phone={phone} onDone={onDone} onMore={phone ? null : () => void pickFolder(false)}
+      onLookAgain={computer && place ? (files) => { setCarry({ files, why: 'again' }); patch({ screen: 'computer' }) } : null} />
+  }
+  else if (draft.screen === 'computer' && computer && place) {
+    body = (
+      <FindWorkFiles bridge={computer} rank="team" audience={place.who} placeName={t('welcome.files.homeFolder', { team: place.name })} phone={phone}
+        alreadyIn={(docs) => alreadyFor(docs, place.folder)}
+        carry={carry}
+        onAdd={(docs, _reasons, chosen) => { setCarry(undefined); const r = startStepRun({ files: docs.map((d) => ({ rel: `${d.pick}/${d.rel}`, size: d.size, open: d.open })), folders: [], unreadable: [], skipped: 0 }, place.folder); rememberRunDocs(r.run, docs, (d) => `${d.pick}/${d.rel}`, chosen) }}
+        onClose={() => { const back = !!carry && !!run; setCarry(undefined); patch({ screen: back ? 'run' : 'start' }) }} />
+    )
+  }
   else if (draft.screen === 'list' && draft.docs.length) body = <ListView draft={draft} places={places} place={place} phone={phone} busy={stepBusy} later={later} onAddFolder={() => void pickFolder(true)} onOtherFolder={() => void pickFolder(false)} />
   else if (phone) {
     body = (
       <div className="space-y-5">
-        <StepHead title={t('welcome.teamFiles.phoneTitle')} desc={t('welcome.teamFiles.phoneDesc')} />
-        {place ? <TeamReach team={place.who} groupId={place.groupId} /> : <p className="text-label text-muted">{t('welcome.teamFiles.noFolder')}</p>}
+        <StepHead title={t('welcome.teamFiles.phoneTitle')} desc={sorted ? t('welcome.teamFiles.phoneDescShared', { shared: sharedName }) : t('welcome.teamFiles.phoneDesc')} />
+        <TeamReach team={place.who} groupId={place.groupId} />
         {notes}
+        {/* a narrow Mac or Windows browser: the app finds the files (never on a real phone: components/onboarding/OpenAppLine.tsx) */}
+        <OpenAppLine />
         <div className="space-y-2">
-          {place && (
+          {narrow ? (
+            <PhonePickButton pick={device} label={t('welcome.teamFiles.pickFiles')} className={buttonClass({ variant: 'primary', className: 'w-full' })} inputs={false} wrapClassName="w-full" disabled={stepBusy} testId="welcome-team-files-pick-files">
+              <Upload size={14} aria-hidden /> {t('welcome.teamFiles.pickFiles')}
+            </PhonePickButton>
+          ) : (
             <Button variant="primary" className="w-full" disabled={stepBusy} onClick={() => filesInput.current?.click()} data-testid="welcome-team-files-pick-files">
               <Upload size={14} aria-hidden /> {t('welcome.teamFiles.pickFiles')}
             </Button>
@@ -430,28 +525,32 @@ export function TeamFilesStep({ progress, busy: stepBusy, nextLabel, onDone, onS
     const done = progress.steps.files === 'done' && !dialog
     body = (
       <div className="space-y-5">
-        <StepHead title={t('welcome.teamFiles.title')} desc={t('welcome.teamFiles.desc')} />
-        {place ? (
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-3">
-              {done && <Button variant="primary" className="max-sm:w-full" disabled={stepBusy} onClick={() => onDone(0)} data-testid="welcome-team-files-next">{nextLabel}</Button>}
-              <Button variant={done ? 'secondary' : 'primary'} className="max-sm:w-full" disabled={stepBusy} onClick={() => void pickFolder(false)} data-testid="welcome-team-files-pick">
-                <FolderOpen size={14} aria-hidden /> {t('welcome.teamFiles.pickFolder')}
+        <StepHead title={t('welcome.teamFiles.title')} desc={sorted ? t('welcome.teamFiles.descShared', { shared: sharedName }) : t(noAi ? 'welcome.teamFiles.descNoAi' : 'welcome.teamFiles.desc')} />
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-3">
+            {done && <Button variant="primary" className="max-sm:w-full" disabled={stepBusy} onClick={() => onDone(0)} data-testid="welcome-team-files-next">{nextLabel}</Button>}
+            {computer && (
+              <Button variant={done ? 'secondary' : 'primary'} className="max-sm:w-full" disabled={stepBusy} onClick={() => patch({ screen: 'computer', empty: false, blocked: null })} data-testid="welcome-team-files-computer">
+                <FolderSearch size={14} aria-hidden /> {t('files.findWork.entry')}
               </Button>
-            </div>
-            {draft.empty && <p className="text-sm text-ink" role="status" data-testid="welcome-team-files-empty">{t('welcome.teamFiles.empty')}</p>}
-            {draft.empty && draft.tooBig > 0 && <p className="text-label text-muted" data-testid="team-files-too-big">{t('welcome.teamFiles.tooBig', { n: draft.tooBig })}</p>}
-            <p className="text-label text-muted" data-testid="welcome-team-files-hint">{t(how === 'handle' && !isDesktop() ? (windows() ? 'welcome.teamFiles.hintChromeWindows' : 'welcome.teamFiles.hintChrome') : 'welcome.teamFiles.hintInput')}</p>
-            <TeamReach team={place.who} groupId={place.groupId} />
-            {notes}
+            )}
+            <Button variant={done || computer ? 'secondary' : 'primary'} className="max-sm:w-full" disabled={stepBusy} onClick={() => void pickFolder(false)} data-testid="welcome-team-files-pick">
+              <FolderOpen size={14} aria-hidden /> {t(draft.blocked ? 'welcome.teamFiles.otherFolder' : 'welcome.teamFiles.pickFolder')}
+            </Button>
           </div>
-        ) : <p className="text-label text-muted">{t('welcome.teamFiles.noFolder')}</p>}
+          {draft.empty && <p className="text-sm text-ink" role="status" data-testid="welcome-team-files-empty">{t('welcome.teamFiles.empty')}</p>}
+          {draft.blocked && <MacBlocked folder={draft.blocked} />}
+          {draft.empty && draft.tooBig > 0 && <p className="text-label text-muted" data-testid="team-files-too-big">{t('welcome.teamFiles.tooBig', { n: draft.tooBig })}</p>}
+          <p className="text-label text-muted" data-testid="welcome-team-files-hint">{t(how === 'handle' && !isDesktop() ? (windows() ? 'welcome.teamFiles.hintChromeWindows' : 'welcome.teamFiles.hintChrome') : 'welcome.teamFiles.hintInput')}</p>
+          {/* in a computer's browser, where the app's "Find work files on this computer" would be (lib/open-app.ts) */}
+          {!computer && <OpenAppLine />}
+          <TeamReach team={place.who} groupId={place.groupId} />
+          {notes}
+        </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {place ? (
-            <button type="button" className={clsx(quietLink, 'text-sm')} disabled={stepBusy} onClick={() => filesInput.current?.click()} data-testid="welcome-team-files-pick-files">
-              {t('welcome.teamFiles.pickFiles')}
-            </button>
-          ) : <span />}
+          <button type="button" className={clsx(quietLink, 'text-sm')} disabled={stepBusy} onClick={() => filesInput.current?.click()} data-testid="welcome-team-files-pick-files">
+            {t('welcome.teamFiles.pickFiles')}
+          </button>
           {!done && later}
         </div>
       </div>
@@ -460,7 +559,7 @@ export function TeamFilesStep({ progress, busy: stepBusy, nextLabel, onDone, onS
   // the start shows these in its own place; the list and the run under everything
   const below = draft.phase === 'idle' && ((draft.screen === 'run' && run) || (draft.screen === 'list' && draft.docs.length))
   return (
-    <div className={clsx('rounded-xl', over && 'ring-2 ring-accent/30 ring-offset-4 ring-offset-bg')} {...dropZone} data-testid="welcome-team-files" data-screen={draft.phase !== 'idle' ? 'looking' : draft.screen}>
+    <div className={clsx('rounded-xl', over && 'ring-2 ring-accent/30 ring-offset-4 ring-offset-bg')} {...dropZone} data-testid="welcome-team-files" data-screen={draft.phase !== 'idle' ? 'looking' : resumed || (draft.screen === 'run' && organizing) ? 'organize' : draft.screen}>
       {inputs}
       {body}
       {below && (skipped > 0 || error) && <div className="mt-3 space-y-2">{notes}</div>}
@@ -468,11 +567,34 @@ export function TeamFilesStep({ progress, busy: stepBusy, nextLabel, onDone, onS
   )
 }
 
+/** macOS privacy keeps the desktop app out of the picked folder: where to turn it on (QA TC-049). The way on is the
+ * step's own folder button, which reads [다른 폴더 고르기] then (on the list: "폴더 더 고르기"), no second button. */
+function MacBlocked({ folder }: { folder: string }) {
+  const t = useT()
+  return <p className="text-sm text-ink" role="status" data-testid="welcome-team-files-blocked">{t('welcome.teamFiles.macBlocked', { folder })}</p>
+}
+
+/** The start's promise (docs/DECISIONS.md "Setup 팀 파일: the AI proposes folders"): where the files go and that the AI
+ * reads them to sort them (the W6 "names only" rule ends at the upload), said in the step's description (one grey line
+ * less under the buttons); only while an AI answers the person (with none, the name rules sort without reading). */
+function useSortedHere(shared: boolean): boolean {
+  const ai = useAiAccess()
+  useEffect(() => { if (shared) void useAiAccess.getState().load() }, [shared])
+  return shared && ai.loaded && ai.usable
+}
+
+/** No AI answers the person (an answered read only: a failed one says nothing). */
+function useNoAiHere(): boolean {
+  const ai = useAiAccess()
+  useEffect(() => { void useAiAccess.getState().load() }, [])
+  return ai.loaded && ai.answered && !ai.usable
+}
+
 function StepHead({ title, desc }: { title: string; desc?: string }) {
   return (
     <div className="space-y-1">
-      <h2 className="text-lg font-semibold text-ink">{title}</h2>
-      {desc && <p className="text-sm text-balance text-muted">{desc}</p>}
+      <h2 className="text-display font-semibold text-ink">{title}</h2>
+      {desc && <p className="text-sm text-balance text-muted" data-testid="welcome-team-files-desc">{desc}</p>}
     </div>
   )
 }
@@ -486,7 +608,7 @@ function Looking({ phase, count }: { phase: Draft['phase']; count: number }) {
       {phase === 'ranking' && (
         <p className="flex items-center gap-1.5 text-sm text-muted"><Check size={14} className="text-ok" aria-hidden /> {t('welcome.teamFiles.looking', { n: count })}</p>
       )}
-      <h2 className="flex items-center gap-2 text-lg font-semibold text-ink" role="status" data-testid="welcome-team-files-looking-title">
+      <h2 className="flex items-center gap-2 text-display font-semibold text-ink" role="status" data-testid="welcome-team-files-looking-title">
         <Loader2 size={16} className="shrink-0 animate-spin text-accent-text" aria-hidden />
         {phase === 'reading' ? t('welcome.teamFiles.reading') : phase === 'looking' ? t('welcome.teamFiles.looking', { n: count }) : t('welcome.teamFiles.ranking', { n: count })}
       </h2>
@@ -537,7 +659,7 @@ function ListView({ draft, places, place, phone, busy, later, onAddFolder, onOth
   const upload = () => {
     if (!place || !ticks.size) return
     const chosen = draft.docs.filter((d) => ticks.has(d.key) && !draft.already.has(d.key))
-    startStepRun({ files: chosen.map((d) => ({ rel: `${d.pick}/${d.rel}`, file: d.file })), folders: [], unreadable: [], skipped: 0 }, place.folder)
+    startStepRun({ files: chosen.map((d) => ({ rel: `${d.pick}/${d.rel}`, size: d.size, open: d.open })), folders: [], unreadable: [], skipped: 0 }, place.folder)
   }
   const same = ticks.size > 0 && ticks.size === draft.baseline.size && [...ticks].every((k) => draft.baseline.has(k))
   const primary = ticks.size === 0 ? t('welcome.teamFiles.otherFolder') : same ? t('welcome.teamFiles.uploadPicked', { n: ticks.size }) : t('welcome.teamFiles.upload', { n: ticks.size })
@@ -551,38 +673,20 @@ function ListView({ draft, places, place, phone, busy, later, onAddFolder, onOth
     return [reason ? t(REASON[reason]) : null, where, formatSize(d.size, locale), date].filter(Boolean).join(' · ')
   }
   const row = (d: LocalDoc, i: number, o: { check?: boolean; personal?: boolean } = {}) => {
-    const id = `${ids}-${d.key}`
     const on = ticks.has(d.key)
     return (
-      <li key={d.key} className={clsx('flex items-start gap-3 border-line py-2.5', pad, i > 0 && 'border-t')} data-testid="team-file-row" data-key={d.key} data-checked={o.check === false ? undefined : String(on)}>
-        {o.check === false ? <Check size={16} className="mt-0.5 shrink-0 text-faint" aria-hidden /> : (
-          <input id={id} type="checkbox" checked={on} onChange={(e) => toggle(d.key, e.target.checked)} disabled={busy} className="touch-hit mt-0.5 size-4.5 shrink-0 accent-[var(--c-accent)] dark:[color-scheme:dark]" data-testid="team-file-check" />
-        )}
-        <label htmlFor={o.check === false ? undefined : id} className={clsx('min-w-0 flex-1', o.check !== false && 'cursor-pointer')}>
-          <span className="block truncate text-sm font-medium text-ink">{d.name}</span>
-          <span className="mt-0.5 block truncate text-label text-muted">{meta(d)}</span>
-          {o.personal && on && place && <span className="mt-0.5 block text-label text-warn" data-testid="team-file-personal-ticked">{t('welcome.teamFiles.personalTicked', { team: place.who })}</span>}
-        </label>
-      </li>
+      <TickRow key={d.key} id={`${ids}-${d.key}`} rowKey={d.key} name={d.name} meta={meta(d)} first={i === 0} pad={pad} disabled={busy}
+        checked={o.check === false ? undefined : on} onChange={(v) => toggle(d.key, v)}
+        note={o.personal && on && place ? <span className="mt-0.5 block text-label text-warn" data-testid="team-file-personal-ticked">{t('welcome.teamFiles.personalTicked', { team: place.who })}</span> : null} />
     )
   }
   const fold = (key: 'already' | 'personal' | 'more', label: string) => (
-    <button type="button" className={clsx('flex min-h-11 w-full items-center gap-1.5 border-t border-line py-2.5 text-left text-sm', pad, !phone && 'hover:bg-hover')}
-      aria-expanded={open[key]} aria-controls={`${ids}-${key}`} onClick={() => setOpen({ ...open, [key]: !open[key] })} data-testid={`team-files-${key}-toggle`}>
-      <span className="min-w-0 font-medium text-ink">{label}</span>
-      <ChevronDown size={16} className={clsx('ml-auto shrink-0 text-faint transition', open[key] && 'rotate-180')} aria-hidden />
-    </button>
+    <TickFold label={label} open={open[key]} onToggle={() => setOpen({ ...open, [key]: !open[key] })} controls={`${ids}-${key}`} pad={pad} phone={phone} testId={`team-files-${key}-toggle`} />
   )
   const moreRows = findDocs(g.more, q)
   const [qPersonal, setQPersonal] = useState('')
   const personalRows = findDocs(g.personal, qPersonal)
-  const search = (value: string, set: (v: string) => void, testId: string) => (
-    <label className={clsx('flex items-center gap-2 py-2', pad)}>
-      <Search size={14} className="shrink-0 text-faint" aria-hidden />
-      <input type="search" value={value} onChange={(e) => set(e.target.value)} placeholder={t('welcome.teamFiles.search')} aria-label={t('welcome.teamFiles.search')}
-        className="h-8 min-w-0 flex-1 rounded-md border border-field-border bg-surface px-2 text-sm text-ink" data-testid={testId} />
-    </label>
-  )
+  const search = (value: string, set: (v: string) => void, testId: string) => <TickSearch value={value} onChange={set} placeholder={t('welcome.teamFiles.search')} pad={pad} testId={testId} />
   const capRows = (list: LocalDoc[], render: (d: LocalDoc, i: number) => ReactNode) => (
     <>
       {list.slice(0, ROWS_SHOWN).map(render)}
@@ -595,6 +699,7 @@ function ListView({ draft, places, place, phone, busy, later, onAddFolder, onOth
       <StepHead title={title} desc={folderName ? t('welcome.teamFiles.listDesc', { folder: folderName }) : undefined} />
       {draft.note && <p className="text-sm text-ink" role="status" data-testid="welcome-team-files-note" data-note={draft.note}>{t(NOTE[draft.note])}</p>}
       {draft.empty && <p className="text-sm text-ink" role="status" data-testid="welcome-team-files-empty">{t('welcome.teamFiles.empty')}</p>}
+      {draft.blocked && <MacBlocked folder={draft.blocked} />}
       {draft.cut && <p className="text-label text-muted" data-testid="welcome-team-files-cut">{t('welcome.teamFiles.cut', { n: draft.docs.length })}</p>}
       <div className={frame}>
         {g.recommended.length > 0 && <ul aria-label={title} data-testid="team-files-recommended">{g.recommended.map((d, i) => row(d, i))}</ul>}
@@ -652,7 +757,7 @@ function ListView({ draft, places, place, phone, busy, later, onAddFolder, onOth
 }
 
 /** F4 while the run goes, F5 after: what went up, what did not, and the way on. */
-function RunView({ run, places, nextLabel, busy, phone, onDone, onMore }: { run: Run; places: Place[]; nextLabel: string; busy: boolean; phone: boolean; onDone: (n: number) => void; onMore: (() => void) | null }) {
+function RunView({ run, places, nextLabel, busy, phone, onDone, onMore, onLookAgain }: { run: Run; places: Place[]; nextLabel: string; busy: boolean; phone: boolean; onDone: (n: number) => void; onMore: (() => void) | null; onLookAgain: ((files: CarriedFile[]) => void) | null }) {
   const t = useT()
   const locale = useLocale()
   const v = run.view
@@ -663,10 +768,12 @@ function RunView({ run, places, nextLabel, busy, phone, onDone, onMore }: { run:
   const left = rows.filter((r) => r.state !== 'done')
   const failed = rows.filter((r) => r.state === 'failed')
   const notSent = rows.filter((r) => r.state === 'queued')
+  // files found on this computer that changed or went away since the look: a new look, them ticked again
+  const lookAgain = running || !onLookAgain ? [] : lookAgainOf(run.run)
   const reason = (r: (typeof rows)[number]) => {
     if (r.state === 'queued') return t('welcome.teamFiles.notSent')
     if (r.local === 'tooLarge') return t('files.folderUpload.tooLarge', { size: formatSize(L.fileBytes, locale) })
-    if (r.local === 'unreadable') return t('files.folderUpload.unreadable')
+    if (r.local === 'unreadable') return failedReason(r, t, locale)
     if (r.local) return t(`files.name.${r.local}`)
     return errorText(r.error, locale, t('error.network'))
   }
@@ -685,12 +792,14 @@ function RunView({ run, places, nextLabel, busy, phone, onDone, onMore }: { run:
     }
     if (!notSent.length && v.canRetry) return retryFolderUpload(run)
     const files = left.filter((r) => r.file && !r.local).map((r) => ({ rel: r.rel, file: r.file! }))
-    if (files.length) startStepRun({ files, folders: [], unreadable: [], skipped: 0 }, v.base)
+    if (files.length) return void startStepRun({ files, folders: [], unreadable: [], skipped: 0 }, v.base)
+    // files read only when they go (Find work files on this computer): the same run sends what is left
+    if (v.canRetry) retryFolderUpload(run)
   }
   const pct = (r: (typeof rows)[number]) => (r.state === 'done' ? 100 : r.size ? Math.min(99, Math.round((r.loaded / r.size) * 100)) : 0)
   return (
     <div className="space-y-4" data-testid="welcome-team-files-run" data-status={v.status}>
-      <h2 className="text-lg font-semibold text-ink" role="status" data-testid="welcome-team-files-run-title">
+      <h2 className="text-display font-semibold text-ink" role="status" data-testid="welcome-team-files-run-title">
         {running ? t('welcome.teamFiles.uploading', { k: v.done, n: v.total }) : t('welcome.teamFiles.done', { folder, n: v.done })}
       </h2>
       {(running || left.length > 0) && (
@@ -700,14 +809,27 @@ function RunView({ run, places, nextLabel, busy, phone, onDone, onMore }: { run:
               {r.state === 'done' ? <Check size={14} className="shrink-0 text-ok" aria-hidden /> : r.state === 'failed' ? <CircleAlert size={14} className="shrink-0 text-danger" aria-hidden />
                 : r.state === 'active' ? <Loader2 size={14} className="shrink-0 animate-spin text-faint" aria-hidden /> : <span className="size-3.5 shrink-0" aria-hidden />}
               <span className="min-w-0 flex-1 truncate text-ink">{baseName(r.rel)}</span>
-              {running && r.state !== 'failed' ? (
+              {running && r.state === 'active' && r.cloud ? (
+                <span className="max-w-[50%] shrink-0 truncate text-xs text-muted" data-testid="team-file-from-cloud">{t('files.findWork.fromCloudShort', { provider: cloudName(r.cloud, t) })}</span>
+              ) : running && r.state !== 'failed' ? (
                 <span className="h-1 w-20 shrink-0 overflow-hidden rounded bg-subtle" aria-hidden><span className="block h-full bg-accent transition-[width]" style={{ width: `${pct(r)}%` }} /></span>
               ) : r.state !== 'done' && <span className="max-w-[50%] shrink-0 truncate text-xs text-danger" title={reason(r)}>{reason(r)}</span>}
             </li>
           ))}
         </ul>
       )}
-      {!running && (failed.length > 0 || notSent.length > 0) && <ErrorNote onRetry={again}>{t('welcome.teamFiles.failed')}</ErrorNote>}
+      {!running && (failed.length > 0 || notSent.length > 0) && (
+        // only files a new look helps: no 다시 (it would read them again and fail the same way), Look again instead
+        <ErrorNote onRetry={lookAgain.length > 0 && lookAgain.length === failed.length && !notSent.length ? undefined : again}>
+          {t('welcome.teamFiles.failed')}
+          {lookAgain.length > 0 && (
+            <p className="mt-2 text-sm">
+              <button type="button" className={quietLink} onClick={() => onLookAgain?.(lookAgain)} data-testid="welcome-team-files-look-again">{t('files.findWork.again')}</button>
+              {' · '}{t('files.findWork.lookAgainHint')}
+            </p>
+          )}
+        </ErrorNote>
+      )}
       <div className={phone ? 'space-y-2' : 'flex flex-wrap items-center justify-between gap-3'}>
         {running ? (
           <button type="button" className={clsx(quietLink, 'text-sm')} onClick={() => void stopFolderUpload(run)} data-testid="welcome-team-files-stop-upload">{t('welcome.teamFiles.stopUpload')}</button>
@@ -796,7 +918,9 @@ export function TeamFilesEntry({ here }: { here: string }) {
   const admin = me.user.role === 'owner' || me.user.role === 'admin'
   const progress = useWelcome((s) => s.progress)
   const settled = useFolderUploadsSettled()
-  const [open, setOpen] = useState(false)
+  const location = useLocation()
+  // open again after "Restart <product>" on the step's Find work files (the step takes the note and shows that screen)
+  const [open, setOpen] = useState(() => hasResume(me.user.id, 'team', location.pathname + location.search))
   // the team's home: shared/ since docs/DECISIONS.md "Team folder basics", else the team group's folder
   const folder = progress?.teamGroup ? teamHome(progress.teamGroup) : null
   useEffect(() => {

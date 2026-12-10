@@ -24,7 +24,7 @@ Partner Center 제출 화면에 넣는 값입니다. 문구는 Mac App Store 등
 
 - 앱 범주: 앱(게임 아님)
 - 폭력, 성적 내용, 욕설, 약물, 도박: 없음
-- 사용자끼리 소통: 같은 팀 안에서만(팀 채팅방, 파일 공유). 공개 채팅은 없음
+- 사용자끼리 소통: 같은 팀 안에서만(팀 대화방, 파일 공유). 공개 대화방은 없음
 - 위치 공유, 개인 정보 공유: 없음
 - 제한 없는 인터넷 접속: 있음(앱 안 브라우저)
 - 디지털 구매: 없음
@@ -114,7 +114,7 @@ IN THE APP
 • Switch between several teams
 
 YOUR SERVER, YOUR DATA
-Run Trina AX on your own Mac mini or server, or on a dedicated AWS Seoul server hosted by Trina. Trina AX is open source (AGPL-3.0): github.com/trina-app/trina-ax
+Run Trina AX on your own Mac mini or server, or on a dedicated server hosted by Trina in AWS Seoul, Virginia or Singapore. Trina AX is open source (AGPL-3.0): github.com/trina-app/trina-ax
 
 GETTING STARTED
 You need a Trina AX team server and an account. Self-hosting is free. Learn about hosting at ax.trina.app. AI usage is billed separately by your AI provider, such as Anthropic or OpenAI.
@@ -169,10 +169,70 @@ Claude is a trademark of Anthropic. Codex is a trademark of OpenAI. Trina AX is 
 • 여러 팀을 오가며 쓰기
 
 ■ 우리 서버, 우리 자료
-사무실 맥 미니나 회사 서버에 직접 설치하거나, 트리나가 운영하는 AWS 서울 전용 서버를 쓸 수 있어요. 코드는 GitHub에 공개된 오픈소스(AGPL-3.0)예요. github.com/trina-app/trina-ax
+사무실 맥 미니나 회사 서버에 직접 설치하거나, 트리나가 AWS 서울·버지니아·싱가포르에서 운영하는 전용 서버를 쓸 수 있어요. 코드는 GitHub에 공개된 오픈소스(AGPL-3.0)예요. github.com/trina-app/trina-ax
 
 ■ 시작하기
 트리나 AX 팀 서버와 계정이 필요해요. 직접 설치는 무료예요. 호스팅과 도입 상담은 ax.trina.app에서 안내해 드려요. AI 사용료는 Anthropic·OpenAI 같은 AI 회사에 따로 내요.
 
 Claude는 Anthropic의, Codex는 OpenAI의 상표예요. 트리나 AX는 주식회사 트리나가 만든 별도 제품이에요.
+```
+
+## 등록 정보: 简体中文 (zh-CN)
+
+영어 등록 정보를 옮긴 것입니다. 시장에서 중국은 빠져 있으므로 싱가포르·말레이시아처럼 간체 중국어를 쓰는 사용자와 Windows
+언어를 간체 중국어로 둔 사용자에게 보입니다. 패키지 설정(`electron-builder.msix.config.ts`의 `languages`)에
+`zh-CN`을 더하는 것은 Partner Center에 이 등록 정보를 먼저 넣은 뒤에 합니다(등록 정보가 없는 언어가 패키지에 있으면
+제출이 실패합니다). 스크린샷은 영어 스크린샷을 그대로 씁니다.
+
+- 产品名称: Trina AX
+- 简短说明: 你们公司专属的 AI 工作空间。把 Claude、公司文件和团队技能放在同一台公司服务器上。每个人都基于同一套文件和做法工作，
+  并且只在自己的权限范围内。
+- 搜索词(7): AI 工作空间, 团队 AI, 公司文件, 团队技能, Claude, HWP, AI 智能体
+- 版权和商标信息: © 2026 Trina Inc.
+- 开发者: Trina Inc.
+
+产品功能:
+
+1. 与团队服务器上运行的 Claude Code 或 Codex 对话
+2. Claude 直接读取你有权打开的团队文件夹
+3. 用一个 /命令 运行团队负责人设置好的技能
+4. 严格执行按人员和按小组设置的文件夹权限
+5. 交给 AI 处理 PDF、Word、Excel、PowerPoint 和韩文 HWP 文件
+6. 应用内置浏览器窗格，经你同意后 AI 才能使用
+7. 在多个团队之间切换
+
+说明:
+
+```
+Trina AX 是你们公司自己的 AI 工作空间。Claude 运行在公司的服务器上，团队里的每个人都可以用日常的话把工作交给它，公司文件和团队技能都已准备就绪。
+
+这个 Windows 应用连接到你们团队的 Trina AX 服务器。团队地址和账号请向团队管理员索取。
+
+从公司自己的文件开始
+Claude 会读取你有权打开的团队文件夹：方案、价目表、会议记录、规章制度。不用每次从头介绍公司情况。
+
+无论谁来做，结果都一样
+用一个 /命令 运行团队负责人设置好的技能。写方案、整理会议记录、跟进客户邮件，每次都按相同的步骤和标准完成。
+
+想找的文件马上找到
+用日常的话描述要找的文件，Claude 会在你能打开的文件夹里帮你找，还能帮你整理文件夹。
+
+每个人的权限，严格执行
+每个文件、每个回答都遵守按人员和按小组设置的文件夹权限。你打不开的文件，Claude 也不会替你读取。
+
+在应用里你可以
+• 与团队服务器上运行的 Claude Code 或 Codex 对话
+• 把 PDF、Word、Excel、PowerPoint 和韩文 HWP 文件交给 AI 处理
+• 浏览和管理团队文件夹和个人文件夹
+• 使用团队技能，并提议新技能
+• 让 AI 在内置浏览器窗格中查资料。打开新网站前会先询问你，也绝不会填写密码或银行卡信息。
+• 在多个团队之间切换
+
+你的服务器，你的数据
+Trina AX 可以安装在你们自己的 Mac mini 或服务器上，也可以使用 Trina 在 AWS 首尔、弗吉尼亚或新加坡托管的专用服务器。Trina AX 是开源软件（AGPL-3.0）：github.com/trina-app/trina-ax
+
+开始使用
+你需要一台 Trina AX 团队服务器和一个账号。自行安装免费。托管方案请访问 ax.trina.app 了解。AI 使用费由你的 AI 服务商（如 Anthropic 或 OpenAI）另行收取。
+
+Claude 是 Anthropic 的商标。Codex 是 OpenAI 的商标。Trina AX 是 Trina Inc. 的独立产品。
 ```

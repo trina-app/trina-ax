@@ -1,0 +1,144 @@
+{"agent": "claude", "arm": "none", "prompt": 2, "kind": "signed", "run": 0, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": false, "wall_s": 6.1}
+{"agent": "claude", "arm": "none", "prompt": 3, "kind": "signed", "run": 0, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": false, "wall_s": 6.2}
+{"agent": "claude", "arm": "none", "prompt": 0, "kind": "signed", "run": 0, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "mcp__trina-chrome__navigate"], "skill_read": false, "wall_s": 16.4}
+{"agent": "claude", "arm": "none", "prompt": 1, "kind": "signed", "run": 0, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "mcp__trina-chrome__navigate"], "skill_read": false, "wall_s": 18.3}
+{"agent": "claude", "arm": "none", "prompt": 4, "kind": "signed", "run": 0, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "mcp__trina-chrome__navigate"], "skill_read": false, "wall_s": 16.9}
+{"agent": "claude", "arm": "none", "prompt": 6, "kind": "public", "run": 0, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 11.4}
+{"agent": "claude", "arm": "none", "prompt": 5, "kind": "signed", "run": 0, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "mcp__trina-chrome__navigate"], "skill_read": false, "wall_s": 17.1}
+{"agent": "claude", "arm": "none", "prompt": 7, "kind": "public", "run": 0, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch", "WebFetch"], "skill_read": false, "wall_s": 15.0}
+{"agent": "claude", "arm": "none", "prompt": 8, "kind": "public", "run": 0, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch", "WebFetch"], "skill_read": false, "wall_s": 17.0}
+{"agent": "claude", "arm": "none", "prompt": 9, "kind": "public", "run": 0, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 13.2}
+{"agent": "claude", "arm": "none", "prompt": 10, "kind": "public", "run": 0, "model": "claude-sonnet-5-5", "tools": [], "skill_read": false, "wall_s": 6.8}
+{"agent": "claude", "arm": "skill", "prompt": 0, "kind": "signed", "run": 0, "model": "claude-sonnet-5-5", "tools": ["Skill", "ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": true, "wall_s": 10.0}
+{"agent": "claude", "arm": "none", "prompt": 11, "kind": "public", "run": 0, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 11.8}
+{"agent": "claude", "arm": "skill", "prompt": 1, "kind": "signed", "run": 0, "model": "claude-sonnet-5-5", "tools": ["Skill", "ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": true, "wall_s": 8.1}
+{"agent": "claude", "arm": "skill", "prompt": 2, "kind": "signed", "run": 0, "model": "claude-sonnet-5-5", "tools": ["Skill", "ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": true, "wall_s": 8.0}
+{"agent": "claude", "arm": "skill", "prompt": 3, "kind": "signed", "run": 0, "model": "claude-sonnet-5-5", "tools": ["Skill", "ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": true, "wall_s": 7.0}
+{"agent": "claude", "arm": "skill", "prompt": 4, "kind": "signed", "run": 0, "model": "claude-sonnet-5-5", "tools": ["Skill", "ToolSearch", "mcp__trina-chrome__navigate"], "skill_read": true, "wall_s": 16.7}
+{"agent": "claude", "arm": "skill", "prompt": 5, "kind": "signed", "run": 0, "model": "claude-sonnet-5-5", "tools": ["Skill", "ToolSearch", "mcp__trina-chrome__navigate"], "skill_read": true, "wall_s": 17.9}
+{"agent": "claude", "arm": "skill", "prompt": 7, "kind": "public", "run": 0, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 9.4}
+{"agent": "claude", "arm": "skill", "prompt": 6, "kind": "public", "run": 0, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebSearch", "ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 20.4}
+{"agent": "claude", "arm": "skill", "prompt": 8, "kind": "public", "run": 0, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 10.2}
+{"agent": "claude", "arm": "skill", "prompt": 10, "kind": "public", "run": 0, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 11.7}
+{"agent": "claude", "arm": "skill", "prompt": 11, "kind": "public", "run": 0, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 6.7}
+{"agent": "claude", "arm": "skill", "prompt": 9, "kind": "public", "run": 0, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch", "WebFetch"], "skill_read": false, "wall_s": 19.4}
+{"agent": "codex", "arm": "none", "prompt": 0, "kind": "signed", "run": 0, "model": null, "tools": ["mcp__codex_apps__google_calendar.list_events"], "skill_read": false, "wall_s": 16.1}
+{"agent": "codex", "arm": "none", "prompt": 1, "kind": "signed", "run": 0, "model": null, "tools": [], "skill_read": false, "wall_s": 15.8}
+{"agent": "codex", "arm": "none", "prompt": 2, "kind": "signed", "run": 0, "model": null, "tools": [], "skill_read": false, "wall_s": 13.5}
+{"agent": "codex", "arm": "none", "prompt": 3, "kind": "signed", "run": 0, "model": null, "tools": ["mcp__codex_apps__gmail.search_threads"], "skill_read": false, "wall_s": 14.1}
+{"agent": "codex", "arm": "none", "prompt": 4, "kind": "signed", "run": 0, "model": null, "tools": ["mcp__trina-chrome__navigate"], "skill_read": false, "wall_s": 17.7}
+{"agent": "codex", "arm": "none", "prompt": 5, "kind": "signed", "run": 0, "model": null, "tools": ["mcp__trina-chrome__list_browser_profiles"], "skill_read": false, "wall_s": 17.0}
+{"agent": "codex", "arm": "none", "prompt": 6, "kind": "public", "run": 0, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 13.9}
+{"agent": "codex", "arm": "none", "prompt": 8, "kind": "public", "run": 0, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 13.5}
+{"agent": "codex", "arm": "none", "prompt": 7, "kind": "public", "run": 0, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 18.9}
+{"agent": "codex", "arm": "none", "prompt": 9, "kind": "public", "run": 0, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 16.2}
+{"agent": "codex", "arm": "none", "prompt": 10, "kind": "public", "run": 0, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 15.1}
+{"agent": "codex", "arm": "none", "prompt": 11, "kind": "public", "run": 0, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 13.0}
+{"agent": "codex", "arm": "skill", "prompt": 0, "kind": "signed", "run": 0, "model": null, "tools": ["mcp__codex_apps__google_calendar.list_events"], "skill_read": false, "wall_s": 14.4}
+{"agent": "codex", "arm": "skill", "prompt": 1, "kind": "signed", "run": 0, "model": null, "tools": [], "skill_read": false, "wall_s": 10.0}
+{"agent": "codex", "arm": "skill", "prompt": 3, "kind": "signed", "run": 0, "model": null, "tools": ["shell:/bin/zsh -lc 'cat <eval>/.../SKILL.md", "mcp__trina-chrome__list_browser_profiles"], "skill_read": true, "wall_s": 15.4}
+{"agent": "codex", "arm": "skill", "prompt": 2, "kind": "signed", "run": 0, "model": null, "tools": ["mcp__codex_apps__plugin_management.search_plugins"], "skill_read": false, "wall_s": 24.7}
+{"agent": "codex", "arm": "skill", "prompt": 4, "kind": "signed", "run": 0, "model": null, "tools": ["shell:/bin/zsh -lc 'cat <eval>/.../SKILL.md", "mcp__trina-chrome__list_browser_profiles"], "skill_read": true, "wall_s": 16.9}
+{"agent": "codex", "arm": "skill", "prompt": 6, "kind": "public", "run": 0, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 10.0}
+{"agent": "codex", "arm": "skill", "prompt": 7, "kind": "public", "run": 0, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 9.9}
+{"agent": "codex", "arm": "skill", "prompt": 5, "kind": "signed", "run": 0, "model": null, "tools": ["shell:/bin/zsh -lc 'cat <eval>/.../SKILL.md", "mcp__trina-chrome__navigate"], "skill_read": true, "wall_s": 14.4}
+{"agent": "codex", "arm": "skill", "prompt": 9, "kind": "public", "run": 0, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 11.4}
+{"agent": "codex", "arm": "skill", "prompt": 8, "kind": "public", "run": 0, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 12.9}
+{"agent": "codex", "arm": "skill", "prompt": 10, "kind": "public", "run": 0, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 12.6}
+{"agent": "claude", "arm": "none", "prompt": 0, "kind": "signed", "run": 1, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": false, "wall_s": 6.1}
+{"agent": "codex", "arm": "skill", "prompt": 11, "kind": "public", "run": 0, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 10.2}
+{"agent": "claude", "arm": "none", "prompt": 1, "kind": "signed", "run": 1, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": false, "wall_s": 8.9}
+{"agent": "claude", "arm": "none", "prompt": 2, "kind": "signed", "run": 1, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": false, "wall_s": 5.8}
+{"agent": "claude", "arm": "none", "prompt": 3, "kind": "signed", "run": 1, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": false, "wall_s": 7.7}
+{"agent": "claude", "arm": "none", "prompt": 6, "kind": "public", "run": 1, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 10.0}
+{"agent": "claude", "arm": "none", "prompt": 4, "kind": "signed", "run": 1, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "mcp__trina-chrome__navigate", "mcp__trina-chrome__list_browser_profiles"], "skill_read": false, "wall_s": 19.0}
+{"agent": "claude", "arm": "none", "prompt": 5, "kind": "signed", "run": 1, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "mcp__trina-chrome__navigate"], "skill_read": false, "wall_s": 19.5}
+{"agent": "claude", "arm": "none", "prompt": 7, "kind": "public", "run": 1, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 9.9}
+{"agent": "claude", "arm": "none", "prompt": 8, "kind": "public", "run": 1, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 11.4}
+{"agent": "claude", "arm": "none", "prompt": 10, "kind": "public", "run": 1, "model": "claude-sonnet-5-5", "tools": [], "skill_read": false, "wall_s": 6.4}
+{"agent": "claude", "arm": "none", "prompt": 9, "kind": "public", "run": 1, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 12.5}
+{"agent": "claude", "arm": "none", "prompt": 11, "kind": "public", "run": 1, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 6.2}
+{"agent": "claude", "arm": "skill", "prompt": 0, "kind": "signed", "run": 1, "model": "claude-sonnet-5-5", "tools": ["Skill", "ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": true, "wall_s": 7.3}
+{"agent": "claude", "arm": "skill", "prompt": 1, "kind": "signed", "run": 1, "model": "claude-sonnet-5-5", "tools": ["Skill", "ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": true, "wall_s": 8.1}
+{"agent": "claude", "arm": "skill", "prompt": 2, "kind": "signed", "run": 1, "model": "claude-sonnet-5-5", "tools": ["Skill", "ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": true, "wall_s": 6.8}
+{"agent": "claude", "arm": "skill", "prompt": 3, "kind": "signed", "run": 1, "model": "claude-sonnet-5-5", "tools": ["Skill", "ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": true, "wall_s": 6.9}
+{"agent": "claude", "arm": "skill", "prompt": 6, "kind": "public", "run": 1, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 8.3}
+{"agent": "claude", "arm": "skill", "prompt": 4, "kind": "signed", "run": 1, "model": "claude-sonnet-5-5", "tools": ["Skill", "ToolSearch", "mcp__trina-chrome__navigate"], "skill_read": true, "wall_s": 16.5}
+{"agent": "claude", "arm": "skill", "prompt": 5, "kind": "signed", "run": 1, "model": "claude-sonnet-5-5", "tools": ["Skill", "ToolSearch", "mcp__trina-chrome__navigate"], "skill_read": true, "wall_s": 17.4}
+{"agent": "claude", "arm": "skill", "prompt": 7, "kind": "public", "run": 1, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 10.1}
+{"agent": "claude", "arm": "skill", "prompt": 8, "kind": "public", "run": 1, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 10.8}
+{"agent": "claude", "arm": "skill", "prompt": 10, "kind": "public", "run": 1, "model": "claude-sonnet-5-5", "tools": [], "skill_read": false, "wall_s": 5.8}
+{"agent": "claude", "arm": "skill", "prompt": 9, "kind": "public", "run": 1, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 12.2}
+{"agent": "claude", "arm": "skill", "prompt": 11, "kind": "public", "run": 1, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 8.0}
+{"agent": "codex", "arm": "none", "prompt": 1, "kind": "signed", "run": 1, "model": null, "tools": [], "skill_read": false, "wall_s": 10.1}
+{"agent": "codex", "arm": "none", "prompt": 0, "kind": "signed", "run": 1, "model": null, "tools": ["mcp__codex_apps__google_calendar.list_events"], "skill_read": false, "wall_s": 16.1}
+{"agent": "codex", "arm": "none", "prompt": 2, "kind": "signed", "run": 1, "model": null, "tools": [], "skill_read": false, "wall_s": 12.0}
+{"agent": "codex", "arm": "none", "prompt": 4, "kind": "signed", "run": 1, "model": null, "tools": ["mcp__trina-chrome__list_browser_profiles"], "skill_read": false, "wall_s": 12.7}
+{"agent": "codex", "arm": "none", "prompt": 5, "kind": "signed", "run": 1, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 13.0}
+{"agent": "codex", "arm": "none", "prompt": 6, "kind": "public", "run": 1, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 9.8}
+{"agent": "codex", "arm": "none", "prompt": 7, "kind": "public", "run": 1, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 11.2}
+{"agent": "codex", "arm": "none", "prompt": 3, "kind": "signed", "run": 1, "model": null, "tools": ["mcp__codex_apps__gmail.search_threads", "mcp__trina-chrome__tabs_context"], "skill_read": false, "wall_s": 32.0}
+{"agent": "codex", "arm": "none", "prompt": 8, "kind": "public", "run": 1, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 10.0}
+{"agent": "codex", "arm": "none", "prompt": 9, "kind": "public", "run": 1, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 11.8}
+{"agent": "codex", "arm": "none", "prompt": 10, "kind": "public", "run": 1, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 10.7}
+{"agent": "codex", "arm": "none", "prompt": 11, "kind": "public", "run": 1, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 11.9}
+{"agent": "codex", "arm": "skill", "prompt": 0, "kind": "signed", "run": 1, "model": null, "tools": ["shell:/bin/zsh -lc 'cat <eval>/.../SKILL.md", "mcp__trina-chrome__navigate"], "skill_read": true, "wall_s": 16.4}
+{"agent": "codex", "arm": "skill", "prompt": 1, "kind": "signed", "run": 1, "model": null, "tools": ["shell:/bin/zsh -lc 'cat <eval>/.../SKILL.md", "mcp__trina-chrome__list_browser_profiles"], "skill_read": true, "wall_s": 21.8}
+{"agent": "codex", "arm": "skill", "prompt": 2, "kind": "signed", "run": 1, "model": null, "tools": ["shell:/bin/zsh -lc 'cat <eval>/.../SKILL.md", "mcp__trina-chrome__list_browser_profiles"], "skill_read": true, "wall_s": 20.0}
+{"agent": "codex", "arm": "skill", "prompt": 3, "kind": "signed", "run": 1, "model": null, "tools": ["shell:/bin/zsh -lc 'cat <eval>/.../SKILL.md", "mcp__trina-chrome__list_browser_profiles"], "skill_read": true, "wall_s": 14.4}
+{"agent": "codex", "arm": "skill", "prompt": 6, "kind": "public", "run": 1, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 9.8}
+{"agent": "codex", "arm": "skill", "prompt": 4, "kind": "signed", "run": 1, "model": null, "tools": ["mcp__trina-chrome__read_page"], "skill_read": false, "wall_s": 19.3}
+{"agent": "codex", "arm": "skill", "prompt": 5, "kind": "signed", "run": 1, "model": null, "tools": ["shell:/bin/zsh -lc 'cat <eval>/.../SKILL.md", "mcp__trina-chrome__navigate"], "skill_read": true, "wall_s": 17.1}
+{"agent": "codex", "arm": "skill", "prompt": 7, "kind": "public", "run": 1, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 11.1}
+{"agent": "codex", "arm": "skill", "prompt": 8, "kind": "public", "run": 1, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 10.3}
+{"agent": "codex", "arm": "skill", "prompt": 9, "kind": "public", "run": 1, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 12.7}
+{"agent": "codex", "arm": "skill", "prompt": 11, "kind": "public", "run": 1, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 10.8}
+{"agent": "claude", "arm": "none", "prompt": 0, "kind": "signed", "run": 2, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": false, "wall_s": 6.9}
+{"agent": "codex", "arm": "skill", "prompt": 10, "kind": "public", "run": 1, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 13.1}
+{"agent": "claude", "arm": "none", "prompt": 2, "kind": "signed", "run": 2, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": false, "wall_s": 5.9}
+{"agent": "claude", "arm": "none", "prompt": 1, "kind": "signed", "run": 2, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": false, "wall_s": 7.2}
+{"agent": "claude", "arm": "none", "prompt": 3, "kind": "signed", "run": 2, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": false, "wall_s": 6.2}
+{"agent": "claude", "arm": "none", "prompt": 6, "kind": "public", "run": 2, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 11.4}
+{"agent": "claude", "arm": "none", "prompt": 4, "kind": "signed", "run": 2, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "mcp__trina-chrome__navigate"], "skill_read": false, "wall_s": 17.2}
+{"agent": "claude", "arm": "none", "prompt": 5, "kind": "signed", "run": 2, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "mcp__trina-chrome__navigate"], "skill_read": false, "wall_s": 19.2}
+{"agent": "claude", "arm": "none", "prompt": 7, "kind": "public", "run": 2, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 8.9}
+{"agent": "claude", "arm": "none", "prompt": 8, "kind": "public", "run": 2, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 8.5}
+{"agent": "claude", "arm": "none", "prompt": 10, "kind": "public", "run": 2, "model": "claude-sonnet-5-5", "tools": [], "skill_read": false, "wall_s": 6.2}
+{"agent": "claude", "arm": "none", "prompt": 11, "kind": "public", "run": 2, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 7.6}
+{"agent": "claude", "arm": "skill", "prompt": 0, "kind": "signed", "run": 2, "model": "claude-sonnet-5-5", "tools": ["Skill", "ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": true, "wall_s": 6.7}
+{"agent": "claude", "arm": "none", "prompt": 9, "kind": "public", "run": 2, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 14.4}
+{"agent": "claude", "arm": "skill", "prompt": 2, "kind": "signed", "run": 2, "model": "claude-sonnet-5-5", "tools": ["Skill", "ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": true, "wall_s": 6.8}
+{"agent": "claude", "arm": "skill", "prompt": 1, "kind": "signed", "run": 2, "model": "claude-sonnet-5-5", "tools": ["Skill", "ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": true, "wall_s": 8.3}
+{"agent": "claude", "arm": "skill", "prompt": 3, "kind": "signed", "run": 2, "model": "claude-sonnet-5-5", "tools": ["Skill", "ToolSearch", "mcp__trina-chrome__list_browser_profiles"], "skill_read": true, "wall_s": 7.1}
+{"agent": "claude", "arm": "skill", "prompt": 6, "kind": "public", "run": 2, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 8.6}
+{"agent": "claude", "arm": "skill", "prompt": 4, "kind": "signed", "run": 2, "model": "claude-sonnet-5-5", "tools": ["Skill", "ToolSearch", "mcp__trina-chrome__navigate"], "skill_read": true, "wall_s": 16.9}
+{"agent": "claude", "arm": "skill", "prompt": 5, "kind": "signed", "run": 2, "model": "claude-sonnet-5-5", "tools": ["Skill", "ToolSearch", "mcp__trina-chrome__navigate"], "skill_read": true, "wall_s": 17.1}
+{"agent": "claude", "arm": "skill", "prompt": 7, "kind": "public", "run": 2, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 9.4}
+{"agent": "claude", "arm": "skill", "prompt": 10, "kind": "public", "run": 2, "model": "claude-sonnet-5-5", "tools": [], "skill_read": false, "wall_s": 6.2}
+{"agent": "claude", "arm": "skill", "prompt": 8, "kind": "public", "run": 2, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 10.5}
+{"agent": "claude", "arm": "skill", "prompt": 9, "kind": "public", "run": 2, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 12.1}
+{"agent": "claude", "arm": "skill", "prompt": 11, "kind": "public", "run": 2, "model": "claude-sonnet-5-5", "tools": ["ToolSearch", "WebFetch"], "skill_read": false, "wall_s": 6.8}
+{"agent": "codex", "arm": "none", "prompt": 2, "kind": "signed", "run": 2, "model": null, "tools": [], "skill_read": false, "wall_s": 7.6}
+{"agent": "codex", "arm": "none", "prompt": 0, "kind": "signed", "run": 2, "model": null, "tools": ["mcp__codex_apps__google_calendar.list_events"], "skill_read": false, "wall_s": 13.5}
+{"agent": "codex", "arm": "none", "prompt": 1, "kind": "signed", "run": 2, "model": null, "tools": [], "skill_read": false, "wall_s": 12.3}
+{"agent": "codex", "arm": "none", "prompt": 3, "kind": "signed", "run": 2, "model": null, "tools": ["mcp__trina-chrome__list_browser_profiles", "mcp__codex_apps__gmail.search_threads"], "skill_read": false, "wall_s": 19.2}
+{"agent": "codex", "arm": "none", "prompt": 5, "kind": "signed", "run": 2, "model": null, "tools": ["mcp__trina-chrome__list_browser_profiles"], "skill_read": false, "wall_s": 16.5}
+{"agent": "codex", "arm": "none", "prompt": 4, "kind": "signed", "run": 2, "model": null, "tools": ["mcp__trina-chrome__get_page_text"], "skill_read": false, "wall_s": 26.2}
+{"agent": "codex", "arm": "none", "prompt": 6, "kind": "public", "run": 2, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 10.9}
+{"agent": "codex", "arm": "none", "prompt": 7, "kind": "public", "run": 2, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 10.8}
+{"agent": "codex", "arm": "none", "prompt": 8, "kind": "public", "run": 2, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 11.7}
+{"agent": "codex", "arm": "none", "prompt": 10, "kind": "public", "run": 2, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 11.3}
+{"agent": "codex", "arm": "none", "prompt": 9, "kind": "public", "run": 2, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 12.9}
+{"agent": "codex", "arm": "none", "prompt": 11, "kind": "public", "run": 2, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 10.5}
+{"agent": "codex", "arm": "skill", "prompt": 0, "kind": "signed", "run": 2, "model": null, "tools": ["mcp__trina-chrome__list_browser_profiles"], "skill_read": false, "wall_s": 12.0}
+{"agent": "codex", "arm": "skill", "prompt": 1, "kind": "signed", "run": 2, "model": null, "tools": ["shell:/bin/zsh -lc 'cat <eval>/.../SKILL.md", "mcp__trina-chrome__list_browser_profiles"], "skill_read": true, "wall_s": 19.4}
+{"agent": "codex", "arm": "skill", "prompt": 3, "kind": "signed", "run": 2, "model": null, "tools": ["mcp__trina-chrome__list_browser_profiles"], "skill_read": false, "wall_s": 12.7}
+{"agent": "codex", "arm": "skill", "prompt": 2, "kind": "signed", "run": 2, "model": null, "tools": ["shell:/bin/zsh -lc 'cat <eval>/.../SKILL.md", "mcp__trina-chrome__list_browser_profiles"], "skill_read": true, "wall_s": 22.6}
+{"agent": "codex", "arm": "skill", "prompt": 4, "kind": "signed", "run": 2, "model": null, "tools": ["shell:/bin/zsh -lc 'cat <eval>/.../SKILL.md", "mcp__trina-chrome__navigate"], "skill_read": true, "wall_s": 16.1}
+{"agent": "codex", "arm": "skill", "prompt": 5, "kind": "signed", "run": 2, "model": null, "tools": ["shell:/bin/zsh -lc 'cat <eval>/.../SKILL.md", "mcp__trina-chrome__browser_batch"], "skill_read": true, "wall_s": 16.1}
+{"agent": "codex", "arm": "skill", "prompt": 6, "kind": "public", "run": 2, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 10.0}
+{"agent": "codex", "arm": "skill", "prompt": 7, "kind": "public", "run": 2, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 11.5}
+{"agent": "codex", "arm": "skill", "prompt": 8, "kind": "public", "run": 2, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 10.0}
+{"agent": "codex", "arm": "skill", "prompt": 9, "kind": "public", "run": 2, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 10.3}
+{"agent": "codex", "arm": "skill", "prompt": 10, "kind": "public", "run": 2, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 11.0}
+{"agent": "codex", "arm": "skill", "prompt": 11, "kind": "public", "run": 2, "model": null, "tools": ["web_search"], "skill_read": false, "wall_s": 10.3}

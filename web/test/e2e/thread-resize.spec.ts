@@ -7,6 +7,7 @@
 // a file preview beside the thread).
 import { expect, test, type Page } from '@playwright/test'
 import { reset, signIn } from './helpers'
+import { navRight } from './nav'
 import { ROOM_ID, routeRoom } from './rooms-mock'
 import { DICTS } from '../../src/i18n'
 
@@ -51,13 +52,16 @@ async function dragTo(page: Page, x: number, divider = 'thread-divider', overlay
 }
 
 test('drag, limits, remembered after reload, double-click reset, arrow keys', async ({ page }) => {
+  // wide enough for the 600 px drag: at 1360 the room's 420 px beside the rail and its list (288 px since the panels'
+  // type pass) leaves the thread 596
+  await page.setViewportSize({ width: 1600, height: 900 })
   await openThread(page)
   const divider = page.getByTestId('thread-divider')
   await expect(divider).toHaveAttribute('role', 'separator')
   await expect(divider).toHaveAttribute('aria-orientation', 'vertical')
   await expect(divider).toHaveAttribute('aria-label', DICTS.ko['rooms.threadResize'])
   const vw = page.viewportSize()!.width
-  // 1360 px: the room row is 1360 - 280 (sidebar); the thread starts at 440 px, the room keeps at least 420
+  // the room row is the window less the rail and its list; the thread starts at 440 px, the room keeps at least 420
   const row = (await threadWidth(page)) + (await roomWidth(page))
   const first = await threadWidth(page)
   expect(first).toBe(440)
@@ -140,6 +144,8 @@ test('a phone shows the thread full screen and no divider, whatever width a comp
 })
 
 test('the preview panel still resizes, and the two panels keep their own widths', async ({ page }) => {
+  // wide enough for the preview to widen from its default (preview-resize.spec.ts)
+  await page.setViewportSize({ width: 1600, height: 900 })
   await openThread(page)
   await dragTo(page, page.viewportSize()!.width - 560)
   await expect.poll(() => threadWidth(page)).toBe(560)
@@ -171,12 +177,12 @@ test('a file preview beside the thread leaves the room 420 px and the thread 320
   await page.setViewportSize({ width: 1440, height: 900 })
   const origin = new URL(test.info().project.use.baseURL!).origin
   await openThread(page, `보고서 여기 있어요: ${origin}/files/view?path=marketing%2Fplan.md`)
-  await page.getByTestId('room-thread').getByTestId('room-link').click()
+  await page.getByTestId('room-thread').getByTestId('app-link-chip').click()
   await expect(page.getByTestId('file-panel')).toContainText('launch')
   await expect(page.getByTestId('panel-divider')).toBeVisible()
   await expect(page.getByTestId('thread-divider')).toBeVisible()
   const side = page.getByTestId('side-panel')
-  // 1440 px: the page and the preview share 1440 - 280; the preview leaves the page 420 + 320
+  // 1440 px: the page and the preview share what is right of the rail and its list; the preview leaves the page 420 + 320
   const fits = async () => {
     const t = (await page.getByTestId('room-thread').boundingBox())!
     const p = (await side.boundingBox())!
@@ -188,9 +194,10 @@ test('a file preview beside the thread leaves the room 420 px and the thread 320
   await fits()
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/thread-1440-light-with-preview.png` })
 
-  // the preview dragged far left: still the room's 420 and the thread's 320
+  // the preview dragged far left: still the room's 420 and the thread's 320 (the preview gets what is left of the area
+  // right of the rail and its list)
   await dragTo(page, 5, 'panel-divider', 'panel-drag-overlay')
-  await expect.poll(() => width(page, 'side-panel')).toBe(420)
+  await expect.poll(() => width(page, 'side-panel')).toBe(1440 - (await navRight(page)) - 420 - 320)
   expect(await roomWidth(page)).toBeGreaterThanOrEqual(419)
   await fits()
   // the thread has no room to choose here: a drag of its divider remembers nothing

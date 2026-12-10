@@ -1,49 +1,63 @@
-// App frame: sidebar (drawer on phones), the page, and the right-hand panel (artifact / file preview / browser),
-// which is a full-screen sheet below 768 px. Also: connection banner, keyboard shortcuts, the new-version reload.
+// App frame: on a computer the rail and its one list panel (components/rail/RailColumns.tsx; docs/DECISIONS.md
+// "Computers: an icon rail with labels"), on a phone the tab bar (components/BottomTabs.tsx); the page, and the
+// right-hand panel (artifact / file preview / browser), which is a full-screen sheet below 768 px. Also: connection
+// banner, keyboard shortcuts, the new-version reload.
 import clsx from 'clsx'
-import { ShieldAlert, WifiOff, RefreshCw } from 'lucide-react'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { ShieldAlert } from 'lucide-react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { matchPath, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { useReportLooking } from './LookingReporter'
 import { PRODUCT } from '@mycel/shared'
+import { useOverlayEntry } from '../lib/backCloses'
 import { mayReloadNow } from '../lib/reload-guard'
 import { setNavigator } from '../lib/nav'
-import { closeSidePanel, escapeAction, expandable, keepsFilePanel, openArtifact, panelExpandedNow, setPanelExpanded, setSidePanel, typingOnPhone, usePanelExpanded, useSidePanel } from '../lib/sidePanel'
+import { closeSidePanel, escapeAction, expandable, getSidePanel, keepsFilePanel, openArtifact, panelExpandedNow, panelGuarded, setPanelExpanded, setSidePanel, typingOnPhone, usePanelExpanded, usePanelRefusals, useSidePanel } from '../lib/sidePanel'
+import { useImageViewer } from '../lib/imageViewer'
+import { newChatPath } from '../lib/newChat'
+import { searchShortcut } from '../lib/searchKeys'
+import { platform } from '../lib/pwa'
 import { useT } from '../i18n'
 import { useChats } from '../store/chats'
 import { useMe } from '../store/session'
 import { useAttention } from '../store/sessionMarkers'
 import { useUi } from '../store/ui'
+import { ConnectionBanner } from './ConnectionBanner'
 import OfficeUpdateBanner from './OfficeUpdateBanner'
 import ManagedNoticesBanner from './ManagedNoticesBanner'
 import ScheduleReviewBanner from './ScheduleReviewBanner'
 import SearchDialog from './SearchDialog'
-import Sidebar from './Sidebar'
 import { TeamInviteDialog } from './TeamMenu'
 import { BottomTabs } from './BottomTabs'
 import { PhoneTopBar } from './PhoneTopBar'
+import { TrinaDrawer } from './phone/TrinaDrawer'
 import { PhonePushAsk } from './settings/PushNotifications'
 import { WebPushAsk } from './WebPushAsk'
 import { useRoomsSync } from './rooms/useRoomsSync'
 import { ChunkErrorBoundary } from './ChunkErrorBoundary'
 import { DemoBar, useDemoInfo } from './demo/Demo'
-import { Spinner } from './ui'
+import { DemoLimitDialog } from './demo/FreeRoam'
+import { Spinner, useMediaQuery } from './ui'
 import SidePanelFrame from './SidePanelFrame'
+import { RailColumns } from './rail/RailColumns'
+import { PANEL_ID } from './panels/PanelFrame'
 const ArtifactPanel = lazy(() => import('./ArtifactPanel'))
 const FilePanel = lazy(() => import('./FilePanel'))
 const BrowserPanel = lazy(() => import('./BrowserPanel'))
 
 export default function Layout() {
   const t = useT()
-  const drawer = useUi((s) => s.drawerOpen)
-  const setDrawer = useUi((s) => s.setDrawer)
+  // what this window shows, told to the server for the AI's looking_at tool (the one place that reports it)
+  useReportLooking()
   const setSearchOpen = useUi((s) => s.setSearchOpen)
   const panel = useSidePanel()
-  // "크게 보기" (lib/sidePanel.ts): the panel takes the page's place beside the sidebar; the page stays mounted, hidden
+  // "크게 보기" (lib/sidePanel.ts): the panel takes the page's place beside the rail; the page stays mounted, hidden
   const big = usePanelExpanded() && expandable(panel)
+  // the image and file viewer (components/ImageViewer.tsx, over the whole window): the app under it is out of reach
+  const viewerOpen = !!useImageViewer()
   const navigate = useNavigate()
   const location = useLocation()
   const autoOpen = useChats((s) => s.autoOpen)
-  // the team chat rooms: the list (sidebar group, the phone tab's count) stays loaded while the app is open
+  // the team chat rooms: the list (the 대화 panel, the rail's and the phone tab's count) stays loaded while the app is open
   useRoomsSync()
 
   // banners raised by the server (e.g. a changed team skill) open app addresses through the router
@@ -52,26 +66,43 @@ export default function Layout() {
     return () => setNavigator(null)
   }, [navigate])
 
-  // keyboard: ⌘/Ctrl+K search, ⌘/Ctrl+Shift+O new chat, Esc: a big side panel back side by side, then closed
+  // keyboard: ⌘/Ctrl+K and ⌘/Ctrl+F search (lib/searchKeys.ts), ⌘/Ctrl+Shift+O new chat, Esc: a big side panel back
+  // side by side, then closed
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
-      if (mod && e.key.toLowerCase() === 'k') {
+      const ui = useUi.getState()
+      const box = document.querySelector<HTMLElement>('[data-testid="search-palette"]')
+      const panelNow = getSidePanel()
+      const key = searchShortcut(e, {
+        open: ui.searchOpen,
+        // another dialog (the image and file viewer is one too): ⌘F is left alone. Not a room's thread or side chat drawn
+        // as a sheet in a narrow window (pages/Room.tsx data-sheet): that is the conversation itself
+        dialog: !!document.querySelector('[role="dialog"]:not([data-testid="search-palette"]):not([data-sheet])'),
+        path: window.location.pathname,
+        reading: panelNow?.kind === 'file' || panelNow?.kind === 'artifact',
+        mac: platform() === 'mac' || platform() === 'ios',
+      })
+      if (key.do === 'open') {
         e.preventDefault()
-        setSearchOpen(true)
+        setSearchOpen(true, undefined, key.here)
+      } else if (key.do === 'focus') {
+        e.preventDefault()
+        const input = box?.querySelector<HTMLInputElement>('input[role="combobox"]')
+        input?.focus()
+        input?.select()
       } else if (mod && e.shiftKey && e.key.toLowerCase() === 'o') {
         e.preventDefault()
-        navigate('/')
+        navigate(newChatPath())
       } else if (e.key === 'Escape') {
-        const step = escapeAction({ dialog: !!document.querySelector('[role="dialog"]:not([data-drawer])'), drawer: useUi.getState().drawerOpen, expanded: panelExpandedNow() })
-        if (step === 'drawer') setDrawer(false)
-        else if (step === 'side-by-side') setPanelExpanded(false)
+        const step = escapeAction({ dialog: !!document.querySelector('[role="dialog"]'), expanded: panelExpandedNow() })
+        if (step === 'side-by-side') setPanelExpanded(false)
         else if (step === 'close') closeSidePanel()
       }
     }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
-  }, [navigate, setSearchOpen, setDrawer])
+  }, [navigate, setSearchOpen])
 
   // the AI started writing an artifact in the chat on screen, or saved an intro deck, a promo video or a card news: open
   // it (Claude parity). A new chat's first answer (the welcome steps' intro deck) can start before its page is on
@@ -82,7 +113,8 @@ export default function Layout() {
   useEffect(() => {
     if (!autoOpen) return
     if (location.pathname === `/c/${autoOpen.chatId}`) {
-      if (!typingOnPhone()) openArtifact(autoOpen.chatId, autoOpen.key)
+      // not over a file being edited with changes not saved (it would ask the person to discard them unasked)
+      if (!typingOnPhone() && !panelGuarded()) openArtifact(autoOpen.chatId, autoOpen.key)
       useChats.setState({ autoOpen: null })
     } else if (location.pathname.startsWith('/c/')) useChats.setState({ autoOpen: null })
   }, [autoOpen, location.pathname])
@@ -107,10 +139,35 @@ export default function Layout() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.pathname])
 
-  useEffect(() => setDrawer(false), [location.pathname, setDrawer])
-  // any move (the sidebar's Files, a folder link, a link to the page already open): side by side again, so the page
+  // phones: Back closes a full-screen side panel (file preview, artifact, browser), and only then leaves the page (QA
+  // TC-141, lib/backCloses.ts). A panel kept across a move (open in folder) holds a new entry on the new page
+  const phone = !useMediaQuery('(min-width: 768px)')
+  // a computer: the rail and its list panel; a phone: the tab bar
+  const rail = !phone
+  // whether the rail's list panel shows (RailColumns sets it while the rail is on): the skip link "목록으로" goes there
+  const [listShown, setListShown] = useState(false)
+  // a phone's panel makes the page inert, which takes the focus from what opened it: it goes back there when the panel
+  // closes (when nothing else took it meanwhile). The last focus inside the page is kept as it moves.
+  const covered = phone && !!panel
+  const lastFocus = useRef<HTMLElement | null>(null)
+  const wasCovered = useRef(false)
+  useLayoutEffect(() => {
+    const was = wasCovered.current
+    wasCovered.current = covered
+    if (covered || !was) return
+    const back = lastFocus.current
+    if (back?.isConnected && (document.activeElement === document.body || !document.activeElement)) back.focus({ preventScroll: true })
+  }, [covered])
+  // `refusals`: after a Back that was answered No the entry was used up, so a new one is held
+  const refusals = usePanelRefusals()
+  useOverlayEntry(!!panel, closeSidePanel, { at: `${location.key}:${refusals}` })
+  // any move (the rail's 파일, a folder link, a link to the page already open): side by side again, so the page
   // shows beside a panel it keeps. The image viewer's own history entry is not a move (lib/imageViewer.ts)
   useEffect(() => setPanelExpanded(false), [location.key])
+
+  // the page part that could not load (ChunkErrorBoundary onFailed), by its address: the phone's bars show there
+  const [failedAt, setFailedAt] = useState<string | null>(null)
+  const pageFailed = failedAt === location.pathname
 
   // the app is exactly the window: only the areas inside it scroll (index.css html.app-shell)
   useEffect(() => {
@@ -119,38 +176,35 @@ export default function Layout() {
   }, [])
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col" inert={viewerOpen || undefined} aria-hidden={viewerOpen || undefined} data-testid="app-layout">
       {/* a big side panel hides the page: the panel is what there is to skip to */}
       <a href={big ? '#side-panel' : '#main'} className="sr-only-focusable absolute top-2 left-2 z-[70] rounded bg-surface px-3 py-2 text-sm shadow">
         {t('a11y.skip')}
       </a>
+      {rail && listShown && (
+        <a href={`#${PANEL_ID}`} className="sr-only-focusable absolute top-2 left-2 z-[70] rounded bg-surface px-3 py-2 text-sm shadow" data-testid="skip-list">
+          {t('rail.skipList')}
+        </a>
+      )}
       <DemoOrDevBanner />
       <ConnectionBanner />
       <OfficeUpdateBanner />
       <ManagedNoticesBanner />
       <ScheduleReviewBanner />
       <div className="flex min-h-0 flex-1">
-        {/* sidebar: fixed column on wide screens, drawer below md. 280px at the default text size; it grows with a larger
-            one (Settings > Profile > 글자 크기) so its rows keep their words, up to 40% of a narrow window */}
-        <div className="hidden w-[min(17.5rem,40vw)] shrink-0 border-r border-line md:block">
-          <Sidebar />
-        </div>
-        {drawer && (
-          <div className="fixed inset-0 z-40 md:hidden" role="dialog" aria-modal="true" aria-label={t('sidebar.label')} data-drawer>
-            <div className="absolute inset-0 bg-black/40" onClick={() => setDrawer(false)} />
-            <div className="absolute inset-y-0 left-0 w-[84vw] max-w-xs bg-subtle pt-[var(--safe-top)] pb-[var(--safe-bottom)] shadow-xl">
-              <Sidebar />
-            </div>
-          </div>
-        )}
-        <main id="main" tabIndex={-1} className={clsx('flex min-w-0 flex-1 flex-col outline-none', big && 'md:hidden')}>
+        {/* a computer: the rail and its list panel (a phone has the tab bar at the bottom instead) */}
+        {rail && <RailColumns onList={setListShown} />}
+        {/* phones: a side panel (a file's preview, an artifact, the browser) is a full-screen sheet over the page, and the
+            page behind it is out of reach (no tap, scroll or focus goes there) until it closes */}
+        <main id="main" tabIndex={-1} onFocus={(e) => { if (e.target instanceof HTMLElement) lastFocus.current = e.target }} inert={covered || undefined} aria-hidden={covered || undefined} className={clsx('flex min-w-0 flex-1 flex-col outline-none', big && 'md:hidden')}>
           {/* a web browser not asked about notifications yet: one line, here on a computer (components/WebPushAsk.tsx) */}
           <WebPushAsk at="top" />
           {/* phones: where you are and one action at most (components/PhoneTopBar.tsx); not in a room or an AI chat */}
-          <PhoneTopBar />
+          <PhoneTopBar pageFailed={pageFailed} />
           <div className="min-h-0 flex-1">
-            {/* a page that cannot be loaded after a server update: here, with the sidebar still there (another page resets it) */}
-            <ChunkErrorBoundary resetKey={location.pathname}>
+            {/* a page that cannot be loaded after a server update: here, with the rail still there (another page resets it);
+                on a phone the top bar and the tab bar come back while it failed (a room's own header never came) */}
+            <ChunkErrorBoundary resetKey={location.pathname} onFailed={(f) => setFailedAt(f ? location.pathname : null)}>
               <Outlet />
             </ChunkErrorBoundary>
           </div>
@@ -159,11 +213,13 @@ export default function Layout() {
           <PhonePushAsk />
           <WebPushAsk at="bottom" />
           {/* phones: 트리나 · 대화 · 파일 · 나 (gone inside a room or an AI chat, whose message box needs the bottom) */}
-          <BottomTabs />
+          <BottomTabs pageFailed={pageFailed} />
+          {/* phones: the 트리나 tab's ☰ drawer (the AI's history) */}
+          <TrinaDrawer />
         </main>
         {panel && (
           // beside an open thread (a file a reply links to) the panel leaves the room and the thread their minimums
-          <SidePanelFrame besideThread={!!matchPath('/rooms/:roomId/t/:messageId', location.pathname)} expanded={big}>
+          <SidePanelFrame besideThread={!!(matchPath('/rooms/:roomId/t/:messageId', location.pathname) || matchPath('/c/:chatId/t/:messageId', location.pathname))} expanded={big}>
             <ChunkErrorBoundary resetKey={panel.kind === 'file' ? `file:${panel.key}` : panel.kind === 'artifact' ? `artifact:${panel.chatId}:${panel.artifactKey}:${panel.versionId ?? ''}` : panel.kind}>
               <Suspense fallback={<Spinner className="p-6" />}>
                 {panel.kind === 'artifact' && <ArtifactPanel chatId={panel.chatId} artifactKey={panel.artifactKey} versionId={panel.versionId} onClose={closeSidePanel} />}
@@ -177,6 +233,8 @@ export default function Layout() {
       <SearchDialog />
       {/* "Invite people" from the team menu or ⌘K (TeamMenu.tsx): one dialog for the window */}
       <TeamInviteDialog />
+      {/* a free-roam demo at its limit (components/demo/FreeRoam.tsx): one dialog for the window */}
+      <DemoLimitDialog />
       <UpdateWatcher />
       <AttentionTitle />
     </div>
@@ -206,24 +264,11 @@ function DevModeBanner() {
   )
 }
 
-/** "다시 연결 중" while the socket is down; after 30 s "팀 서버에 연결할 수 없음" (answers on screen stay). */
-function ConnectionBanner() {
-  const t = useT()
-  const conn = useUi((s) => s.conn)
-  if (conn !== 'reconnecting' && conn !== 'offline') return null
-  const offline = conn === 'offline'
-  return (
-    <div role="status" className={clsx('flex items-center justify-center gap-2 px-3 py-1.5 text-center text-xs font-medium', offline ? 'bg-danger-soft text-danger' : 'bg-warn-soft text-warn')} data-testid="conn-banner">
-      {offline ? <WifiOff size={14} aria-hidden /> : <RefreshCw size={14} className="animate-spin" aria-hidden />}
-      {offline ? t('conn.offline') : t('conn.reconnecting')}
-    </div>
-  )
-}
-
 /**
  * Session markers (docs/DECISIONS.md "Session markers"): while the tab is hidden its title starts with "(n) ", n = the
- * AI chats showing "?" or a new answer and the rooms that want me, each once (store/sessionMarkers.ts): the same number
- * as the dock badge. It counts chats and rooms, not events.
+ * AI chats showing "?" or a new answer (each once) plus, for each room that wants me, its unread messages (at least 1)
+ * when it is set to every message, else 1 (shared/src/api/attention.ts attentionCount;
+ * docs/decisions/20261120-push-every-message.md): the same number as the dock badge and the phone icon.
  */
 export function AttentionTitle() {
   const { n: count } = useAttention()

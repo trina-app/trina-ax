@@ -1,3 +1,4 @@
+import { touchActivity } from '../../system/activity'
 import fs from 'node:fs'
 import crypto from 'node:crypto'
 import { z } from 'zod'
@@ -7,10 +8,12 @@ import type { Principal } from '../../policy/access'
 import { audit } from '../../admin/audit'
 import { boundedBody } from '../../http/route'
 import { HttpError } from '../../http/errors'
+import { endConnectionAfter } from '../../http/tunnel'
 import { hash, OAuthError, secret } from './policy'
 import { remoteOAuthOf, type Grant, type RemoteOAuth } from './oauth'
 import { checkUploadTarget, fail, isOutcome, placeConnectorUpload, uploadFailure, uploadTmp, writeNotes, type UploadOutcome } from './upload'
 import { scopeSources, type ConnectorScope } from './scope'
+import { invalidInput } from './input'
 
 /** Public path of the one-time upload links (outside /api: no cookie session, no CSRF header; the token is the auth). */
 export const LINK_PATH = '/connector-uploads/'
@@ -49,7 +52,7 @@ type LinkRow = { hash: string; grant_id: string; user_id: string; path: string; 
  * with the read scope of the session that made the link (`scope`; the link keeps its key). */
 export function createUploadLink(ctx: AppContext, oauth: RemoteOAuth, grant: Grant, user: Principal, args: unknown, scope: ConnectorScope): UploadOutcome {
   const input = CreateUploadLinkInput.safeParse(args ?? {})
-  if (!input.success) return fail('Invalid tool input: send path (and optionally overwrite and size in bytes).')
+  if (!input.success) return fail(invalidInput(input.error, 'Send path (and optionally overwrite and size in bytes).'))
   const { path: filePath, size } = input.data, overwrite = input.data.overwrite === true
   if (size !== undefined && size > LINK_LIMITS.maxBytes) return fail(`File too large: an upload link takes at most ${mib(LINK_LIMITS.maxBytes)} MiB.`)
   try { oauth.rate('upload-link-grant', grant.id, LINK_LIMITS.perGrantPerMinute) } catch (e) {
@@ -97,7 +100,9 @@ const scopesOf = (g: Grant) => JSON.parse(g.scopes) as string[]
 export async function linkUpload(ctx: AppContext, request: Request, token: string, ip: string | null, oauth: RemoteOAuth = remoteOAuthOf(ctx)): Promise<Response> {
   let tmp: string | null = null
   try {
-    oauth.ingress('upload', ip)
+    // a live one-time link is the auth: it is not counted with anonymous traffic, so a flood cannot stop it
+    const liveLink = TOKEN.test(token) && (request.headers.get('origin') ?? oauth.origin) === oauth.origin && !!ctx.db.query('SELECT 1 FROM remote_mcp_upload_links WHERE hash=? AND used_at IS NULL AND expires_at>?').get(hash(token), oauth.now())
+    oauth.ingress('upload', ip, { shared: !liveLink })
     const origin = request.headers.get('origin')
     // curl sends no Origin. A browser page on another site must not use a link it saw.
     if (origin !== null && origin !== oauth.origin) return reply({ error: 'access_denied' }, 403)
@@ -111,9 +116,11 @@ export async function linkUpload(ctx: AppContext, request: Request, token: strin
     }
     const ended = () => { record(false, { reason: 'connection' }); return reply({ error: 'access_denied', message: 'The connection that made this link has ended or has no write permission. Reconnect and ask for a new link.' }, 403) }
     if (!live()) return ended()
+    // an upload through a live link is use of the team (system/activity.ts)
+    touchActivity()
     const tooLarge = (size?: number) => { record(false, { reason: 'too_large', ...(size === undefined ? {} : { size }) }); return reply({ error: 'too_large', message: `File too large: an upload link takes at most ${mib(link.max_bytes)} MiB.` }, 413) }
     const length = request.headers.get('content-length')
-    if (length !== null && Number(length) > link.max_bytes) return tooLarge(Number(length))
+    if (length !== null && Number(length) > link.max_bytes) { endConnectionAfter(request); return tooLarge(Number(length)) }
     // Stream to disk: never more than one network read in memory.
     tmp = uploadTmp(ctx)
     const sha = crypto.createHash('sha256'), fh = await fs.promises.open(tmp, 'wx', 0o600)

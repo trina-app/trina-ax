@@ -13,8 +13,10 @@ import { createHash, X509Certificate } from 'node:crypto'
 import dns from 'node:dns/promises'
 import https from 'node:https'
 import type { Session } from 'electron'
-import { CONNECT_INFO_PATH, ConnectInfo } from '@mycel/shared'
-import { CSRF_HEADER, DEV_SESSION_COOKIE, Health, SESSION_COOKIE, type LanFailureCode } from '@mycel/shared/api'
+import { CONNECT_INFO_PATH, ConnectInfo } from '@mycel/shared/desktop-bridge'
+import { CSRF_HEADER, DEV_SESSION_COOKIE, SESSION_COOKIE } from '@mycel/shared/api/common'
+import { DEV_MFA_DEVICE_COOKIE, MFA_DEVICE_COOKIE } from '@mycel/shared/api/auth'
+import { Health, type LanFailureCode } from '@mycel/shared/api/system'
 import { normalizeFingerprint, type DirectInfo } from '../common/teams'
 
 export type ProbeResult = 'ok' | 'mismatch' | 'unreachable' | 'timeout'
@@ -169,23 +171,28 @@ export function pinCertificates(ses: Session, pins: () => DirectInfo | null, onM
   })
 }
 
-/** Copy the sign-in cookie from one team origin to the other inside the team's partition. */
+/** Copy the sign-in cookie from one team origin to the other inside the team's partition, and the cookie of a device
+ * trusted to skip the authenticator code (server/src/auth/mfa.ts), so a sign-in at the other address needs no code
+ * either. */
 export async function mirrorSessionCookie(ses: Session, from: string, to: string): Promise<boolean> {
-  const names = [SESSION_COOKIE, DEV_SESSION_COOKIE]
-  const have = (await ses.cookies.get({ url: from })).find((c) => names.includes(c.name))
-  if (!have) return false
-  const secure = to.startsWith('https:')
-  const name = secure ? SESSION_COOKIE : DEV_SESSION_COOKIE
-  // __Host- cookies: Secure, Path=/, no Domain (host-only)
-  await ses.cookies.set({
-    url: to,
-    name,
-    value: have.value,
-    path: '/',
-    secure,
-    httpOnly: true,
-    sameSite: 'lax',
-    ...(have.expirationDate ? { expirationDate: have.expirationDate } : {}),
-  })
-  return true
+  const have = await ses.cookies.get({ url: from })
+  const copy = async (names: [string, string]) => {
+    const c = have.find((x) => names.includes(x.name))
+    if (!c) return false
+    const secure = to.startsWith('https:')
+    // __Host- cookies: Secure, Path=/, no Domain (host-only)
+    await ses.cookies.set({
+      url: to,
+      name: secure ? names[0] : names[1],
+      value: c.value,
+      path: '/',
+      secure,
+      httpOnly: true,
+      sameSite: 'lax',
+      ...(c.expirationDate ? { expirationDate: c.expirationDate } : {}),
+    })
+    return true
+  }
+  await copy([MFA_DEVICE_COOKIE, DEV_MFA_DEVICE_COOKIE])
+  return copy([SESSION_COOKIE, DEV_SESSION_COOKIE])
 }

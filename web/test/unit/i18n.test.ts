@@ -5,14 +5,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DEFAULT_LOCALE } from '@mycel/shared/api'
 import { localizeStep, PRODUCT } from '@mycel/shared'
-import { browserLocale, DICTS, format, koRo, LOCALES, pickLocale, placeholdersOf, translate } from '../../src/i18n'
+import { browserLocale, DICTS, format, joinPageLocale, koRo, LOCALES, pickLocale, placeholdersOf, translate } from '../../src/i18n'
 import { ko } from '../../src/i18n/ko'
 
 const placeholders = (s: string) => placeholdersOf(s)
 
 describe('translations', () => {
   test('account deletion describes private archive transfer without a fixed path', () => {
-    for (const loc of ['ko', 'en', 'id', 'ja', 'es'] as const) {
+    for (const loc of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       const body = translate(loc, 'members.removeBody', { days: 7 })
       expect(placeholders(DICTS[loc]['members.removeBody'])).toEqual(['days'])
       expect(body).not.toContain('users/')
@@ -21,9 +21,9 @@ describe('translations', () => {
     expect(translate('en', 'members.removeBody')).toContain('Only the owner can read')
   })
   test('chat trash and account deletion guidance show the team chat retention, not a fixed 7 days', () => {
-    for (const loc of ['ko', 'en', 'id', 'ja', 'es'] as const) {
+    for (const loc of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       for (const key of ['trash.desc', 'members.removeBody', 'chat.deleteBody', 'projects.deleteBodyShared'] as const) {
-        // the chat delete confirms name the trash by the sidebar's name for it (a rename there follows)
+        // the chat delete confirms name the trash by the Trina list's name for it (a rename there follows)
         const trash = key === 'chat.deleteBody' || key === 'projects.deleteBodyShared'
         expect(placeholders(DICTS[loc][key])).toEqual(trash ? ['days', 'trash'] : ['days'])
         expect(DICTS[loc][key]).not.toMatch(/\d/)
@@ -42,15 +42,19 @@ describe('translations', () => {
     expect(translate('id', 'chat.deleteBody', { days: 14 })).toContain('selama 14 hari')
   })
   test('file deletion guidance uses the team retention policy and each item’s saved date', () => {
-    for (const loc of ['ko', 'en', 'id', 'ja', 'es'] as const) {
-      for (const key of ['files.deleteBody', 'files.trashNote'] as const) {
-        expect(translate(loc, key)).not.toMatch(/\d/)
-        expect(placeholders(translate(loc, key))).toEqual([])
-      }
+    for (const loc of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
+      expect(translate(loc, 'files.deleteBody')).not.toMatch(/\d/)
+      expect(placeholders(translate(loc, 'files.deleteBody'))).toEqual([])
       expect(placeholders(DICTS[loc]['files.purgeAt'])).toEqual(['date'])
+      // the trash's one line: the team's retention as a number (QA TC-1040)
+      expect(placeholders(DICTS[loc]['files.trashNoteDays'])).toEqual(['days'])
+      expect(translate(loc, 'files.trashNoteDays', { days: 18 })).toContain('18')
+      expect(placeholders(DICTS[loc]['files.purgeIn'])).toEqual(['when'])
     }
     expect(translate('en', 'files.deleteBody')).toContain('retention period set by your team at the time of deletion')
-    expect(translate('en', 'files.trashNote')).toContain('Changing the retention period does not change dates for items already in the trash')
+    expect(translate('en', 'files.trashNoteDays', { days: 1 })).toBe("Items are removed for good 1 day after they're deleted.")
+    expect(translate('en', 'files.trashNoteDays', { days: 30 })).toBe("Items are removed for good 30 days after they're deleted.")
+    expect(translate('en', 'files.trashCopies', { n: 3 })).toBe('3 copies')
   })
   test('Korean engine guidance uses the translated owner role', () => {
     for (const key of ['engines.betaHint', 'engines.choiceDesc'] as const) {
@@ -108,14 +112,13 @@ describe('translations', () => {
     expect(pickLocale(null, null)).toBe('en')
     expect(DEFAULT_LOCALE).toBe('en')
     // pickers: English first, each language in its own language
-    expect(LOCALES).toEqual([{ id: 'en', label: 'English' }, { id: 'ko', label: '한국어' }, { id: 'id', label: 'Bahasa Indonesia' }, { id: 'ja', label: '日本語' }, { id: 'es', label: 'Español' }])
+    expect(LOCALES).toEqual([{ id: 'en', label: 'English' }, { id: 'ko', label: '한국어' }, { id: 'id', label: 'Bahasa Indonesia' }, { id: 'ja', label: '日本語' }, { id: 'es', label: 'Español' }, { id: 'zh', label: '简体中文' }])
   })
   test('English counts take the singular or the plural form', () => {
     expect(translate('en', 'steps.summary', { n: 1 })).toBe('1 step')
     expect(translate('en', 'steps.summary', { n: 3 })).toBe('3 steps')
     expect(translate('en', 'files.summary.conflicts', { n: 1 })).toBe('1 saved as a copy')
     expect(translate('en', 'members.days', { n: 1 })).toBe('1 day')
-    expect(translate('en', 'rules.losingLine', { name: 'Lee', paths: 'a/', n: 1 })).toBe('Lee: a/ (1 chat continues without what the AI read there before)')
     expect(translate('ko', 'steps.summary', { n: 1 })).toContain('1')
     expect(placeholdersOf('{n, plural, one {# day} other {# days}} {x}')).toEqual(['n', 'x'])
     // "1 steps" style texts: a count right before an English plural noun must use the plural form
@@ -123,22 +126,14 @@ describe('translations', () => {
   })
   // App review 2026-11-01: "1 uses · 1 people" on the Skills page. Any count, not only {n}, and "people" too.
   test('every count before a plural noun has its singular form (English, Spanish)', () => {
-    expect(translate('en', 'skills.popularCount', { uses: 1, users: 1 })).toBe('1 use · 1 person')
-    expect(translate('en', 'skills.popularCount', { uses: 5, users: 2 })).toBe('5 uses · 2 people')
-    expect(translate('es', 'skills.popularCount', { uses: 1, users: 1 })).toBe('1 uso · 1 persona')
-    expect(translate('es', 'skills.popularCount', { uses: 4, users: 3 })).toBe('4 usos · 3 personas')
-    expect(translate('ja', 'skills.popularCount', { uses: 1, users: 1 })).toBe('1回使用 · 1人')
-    expect(translate('ko', 'skills.popularCount', { uses: 1, users: 1 })).toBe('1회 · 1명')
-    expect(translate('id', 'skills.popularCount', { uses: 1, users: 1 })).toBe('1 kali · 1 orang')
-    expect(translate('en', 'home.frequentCount', { count: 1 })).toBe('1 time')
-    expect(translate('es', 'home.frequentCount', { count: 1 })).toBe('1 vez')
     expect(translate('en', 'files.shareBody', { n: 1 })).toBe('1 more person will see this file.')
     expect(translate('es', 'files.shareBody', { n: 1 })).toBe('1 persona más podrá ver este archivo.')
     expect(translate('en', 'files.narrowBody', { n: 1 })).toContain('means 1 other person can no longer see it')
     expect(translate('es', 'files.narrowBody', { n: 2 })).toContain('2 personas dejarán de poder verlo')
     expect(translate('en', 'projects.widenBody', { n: 1 })).toBe('1 more person will see this project.')
     expect(translate('es', 'projects.widenBody', { n: 2 })).toBe('2 personas más verán este proyecto.')
-    expect(translate('en', 'projects.whoCount', { n: 1 })).toBe('1 person sees it (owner and admins included)')
+    expect(translate('en', 'projects.whoMembers', { n: 1 })).toBe('1 person')
+    expect(translate('en', 'projects.loseAccess', { n: 1, names: 'Kim' })).toBe('1 person loses access: Kim')
     expect(translate('en', 'projects.narrowBody', { n: 2 })).toBe('2 people will no longer see this project.')
     expect(translate('en', 'projects.widenFilesOthers', { n: 1, m: 1 })).toBe('1 file (1 put there by other people)')
     expect(translate('en', 'notifications.unread', { count: 1 })).toBe('1 unread notification')
@@ -147,9 +142,15 @@ describe('translations', () => {
     expect(translate('es', 'picker.selected', { n: '1' })).toBe('Seleccionados: 1')
     expect(translate('en', 'credentials.month', { tokens: '1,204' })).toBe('Tokens this month: 1,204')
     // a bare {count} right before a plural noun: none left (limits that are never 1 and numbers written with
-    // separators, which no plural rule reads, are listed)
+    // separators, which no plural rule reads, are listed; welcome.ai.why and credentials.order are "{product} uses …", a verb, not a count)
     const bare = /\{\w+\} (?:more |other |unread )?(?:people|times|uses|files|items|rows|lines|notifications|questions|tokens|members|chats|skills|personas|veces|usos|archivos|elementos|filas|líneas|notificaciones|preguntas|seleccionados|caracteres)(?![\p{L}])/u
-    const notCounts = new Set(['preview.sheetRowsCut', 'ask.skillLines', 'composer.answerTooLong', 'memory.hint', 'memory.tooLong'])
+    const notCounts = new Set(['preview.sheetRowsCut', 'ask.skillLines', 'composer.answerTooLong', 'memory.hint', 'memory.tooLong', 'budgets.tokensPerDay', 'budgets.tokensPerMonth', 'budgets.usedTokensToday', 'budgets.usedTokensMonth',
+      // a guest's Team AI limit: an amount written compact ("5M"), never a bare 1
+      'guest.ai.tokens', 'guest.admin.upTo', 'guest.aiLimitTokens', 'welcome.ai.why', 'credentials.order',
+      // a group's name, not a count ("Design skills")
+      'skills.groupPlace',
+      // a message's text limit, written formatted ("200,000"), never a bare 1
+      'composer.pastedAsFile', 'composer.textTooLong'])
     for (const loc of ['en', 'es'] as const) for (const [k, v] of Object.entries(DICTS[loc])) expect({ loc, k, bare: !notCounts.has(k) && bare.test(v) }).toEqual({ loc, k, bare: false })
   })
   test('steps of older answers follow the language on screen', () => {
@@ -174,7 +175,7 @@ describe('translations', () => {
       expect({ f, korean: HANGUL.test(text), lang: /<html lang="(?!en")/.test(text) }).toEqual({ f, korean: false, lang: false })
     }
   })
-  test('Korean "(으)로" after a value follows how it is read: v1로, v3으로, 마케팅으로, 서울로; Latin keeps (으)로', () => {
+  test('Korean "(으)로" after a value follows how it is read: v1로, v3으로, 마케팅으로, 서울로; Latin by its last letters', () => {
     expect(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].map(koRo)).toEqual(['으로', '로', '로', '으로', '로', '로', '으로', '로', '로', '로'])
     expect(translate('ko', 'files.restoreTitle', { version: 1 })).toBe('v1로 되돌릴까요?')
     expect(translate('ko', 'files.restored', { version: 3 })).toBe('v3으로 되돌렸어요.')
@@ -182,10 +183,29 @@ describe('translations', () => {
     expect(translate('ko', 'files.moved', { path: 'shared/마케팅' })).toBe('shared/마케팅으로 옮겼어요.')
     expect(translate('ko', 'files.moved', { path: 'shared/서울' })).toBe('shared/서울로 옮겼어요.')
     expect(translate('ko', 'files.moved', { path: 'shared/자료' })).toBe('shared/자료로 옮겼어요.')
-    expect(translate('ko', 'files.moved', { path: 'marketing/archive' })).toBe('marketing/archive(으)로 옮겼어요.')
+    expect(translate('ko', 'files.moved', { path: 'marketing/archive' })).toBe('marketing/archive로 옮겼어요.')
     // other languages have no such marker; a value left unfilled stays as written
     expect(translate('en', 'files.restored', { version: 1 })).toBe('Restored v1.')
     expect(format('{x}(으)로', {}, 'ko')).toBe('{x}(으)로')
+  })
+  test('Korean particles after a service name read as it is said: Canva를, Notion을, Gmail이; unknown names by their last letters', () => {
+    expect(translate('ko', 'connectors.mcp.about', { name: 'Canva' })).toBe('Canva를 연결하면 AI가 내 계정으로 대화에서 사용해요.')
+    expect(translate('ko', 'connectors.mcp.about', { name: 'Notion' })).toBe('Notion을 연결하면 AI가 내 계정으로 대화에서 사용해요.')
+    expect(translate('ko', 'connectors.mcp.aboutTeam', { name: 'Figma' })).toMatch(/^Figma는 팀이/)
+    expect(translate('ko', 'connectors.mcp.aboutTeam', { name: 'Slack' })).toMatch(/^Slack은 팀이/)
+    expect(translate('ko', 'notifications.event.integration.templateNamed', { name: 'Gmail' })).toMatch(/^Gmail이 준비됐어요/)
+    expect(translate('ko', 'notifications.event.integration.templateNamed', { name: 'Linear' })).toMatch(/^Linear가 준비됐어요/)
+    expect(translate('ko', 'connectors.mcp.about', { name: 'Acmewidget' })).toMatch(/^Acmewidget을 연결하면/)
+    // a closing quote between the placeholder and the particle: the value decides, the quote stays
+    // (texts with a name people type put the particle after a fixed word instead: "'{folder}' 폴더를")
+    expect(format("'{folder}'을(를) 볼 수 있음", { folder: '마케팅' }, 'ko')).toBe("'마케팅'을 볼 수 있음")
+    expect(format("'{folder}'을(를) 볼 수 있음", { folder: '자료' }, 'ko')).toBe("'자료'를 볼 수 있음")
+    expect(format('"{q}"와(과) 맞는 파일', { q: 'Canva' }, 'ko')).toBe('"Canva"와 맞는 파일')
+    expect(translate('ko', 'folderAccess.teamViewsAbove', { team: 'Acme', folder: 'Budget Review' })).toBe("Acme의 모든 사용자가 'Budget Review' 폴더를 볼 수 있어요")
+    expect(translate('ko', 'projects.trashTitle', { name: 'QA-Budget Review' })).toBe("'QA-Budget Review' 프로젝트를 휴지통으로 옮길까요?")
+    // other languages carry no marks; a quote after an unfilled placeholder stays as written
+    expect(translate('en', 'connectors.mcp.about', { name: 'Canva' })).toBe('Connect Canva so the AI can use it in your chats with your own account.')
+    expect(format("'{x}'을(를)", {}, 'ko')).toBe("'{x}'을(를)")
   })
   test('a name that already ends with an honorific does not get a second one: 대표님, never 대표님님', () => {
     expect(translate('ko', 'home.greeting', { name: '대표님' })).toBe('대표님, 무엇을 도와드릴까요?')
@@ -200,21 +220,24 @@ describe('translations', () => {
     expect(translate('ko', 'goal.waitingMany', { name: '팀장님', n: 2, skill: "'광고 문구'는" })).toBe("팀장님 외 2명이 들어왔어요. '광고 문구'는 아직 써 보기 전이에요.")
     expect(format('{name}님', {}, 'ko')).toBe('{name}님')
     // with a space before the honorific ("{name} 님"), as in about 18 Korean and 9 Japanese texts
-    expect(translate('ko', 'rooms.aiAnsweredTo', { name: '대표님' })).toBe('대표님에게만 답했어요')
+    expect(translate('ko', 'accessView.summaryNone', { name: '대표님' })).toBe('대표님과 그 AI가 볼 수 있는 팀 폴더는 없어요.')
     expect(translate('ko', 'notifications.event.room.dmNamed', { name: '대표님' })).toBe('대표님이 메시지를 보냈어요.')
-    expect(translate('ko', 'rooms.aiAnsweredTo', { name: '김님희' })).toBe('김님희 님에게만 답했어요')
+    expect(translate('ko', 'accessView.summaryNone', { name: '김님희' })).toBe('김님희 님과 그 AI가 볼 수 있는 팀 폴더는 없어요.')
     expect(translate('ko', 'notifications.event.room.dmNamed', { name: '김님희' })).toBe('김님희 님이 메시지를 보냈어요.')
-    expect(translate('ko', 'rooms.aiAnsweredTo', { name: '이민준' })).toBe('이민준 님에게만 답했어요')
+    expect(translate('ko', 'accessView.summaryNone', { name: '이민준' })).toBe('이민준 님과 그 AI가 볼 수 있는 팀 폴더는 없어요.')
     // the particle after it follows the name's last sound: 씨 ends in a vowel
     expect(translate('ko', 'notifications.event.room.dmNamed', { name: '김민지 씨' })).toBe('김민지 씨가 메시지를 보냈어요.')
     expect(translate('ko', 'demo.start', { name: '김민지 씨' })).toBe('김민지 씨로 시작하기')
     expect(translate('ko', 'demo.start', { name: '대표님' })).toBe('대표님으로 시작하기')
+    // a file name ends in its extension (".md"), so no particle is glued to it: quotes instead (QA TC-483)
+    expect(translate('ko', 'welcome.organize.remove', { name: '3분기_영업_보고서.md' })).toBe("'3분기_영업_보고서.md' 그대로 두기")
+    expect(translate('en', 'welcome.organize.remove', { name: 'Q3 report.md' })).toBe('Leave Q3 report.md where it is')
     expect(translate('ja', 'accessView.who.person', { name: '田中様' })).toBe('田中様')
     expect(translate('ja', 'accessView.summaryNone', { name: '山田さん' })).toBe('山田さんとその AI が見られるチームフォルダーはありません。')
     expect(translate('ja', 'accessView.summaryNone', { name: '山田' })).toBe('山田 さんとその AI が見られるチームフォルダーはありません。')
     // English, Spanish and Indonesian add no honorific of their own: the name stays as it is
     expect(translate('en', 'home.greeting', { name: '대표님' })).toBe('How can I help you, 대표님?')
-    expect(translate('id', 'home.greeting', { name: 'Bapak Budi' })).toBe('Halo Bapak Budi, ada yang bisa aku bantu?')
+    expect(translate('id', 'home.greeting', { name: 'Bapak Budi' })).toBe('Halo Bapak Budi, ada yang bisa saya bantu?')
     expect(translate('es', 'home.greeting', { name: 'Sra. García' })).toBe('¿En qué puedo ayudarle, Sra. García?')
   })
   test('no Korean screen text outside the Korean dictionary (comments aside)', () => {
@@ -225,12 +248,15 @@ describe('translations', () => {
     // koEul); the honorifics a name may already end with are in shared/src/honorific.ts; the name of the invented company
     // the kept skills' examples are made on, by the example's language, not the screen's (EXAMPLES-PLAN; FLOW-v6 §2.2)
     const allowed: Record<string, RegExp> = {
-      [path.join('components', 'skills', 'SkillExampleViewer.tsx')]: /^export const EXAMPLE_COMPANY: Record<'ko' \| 'en', string> = \{ ko: '예시커피', en: 'Example Coffee' \}$/,
+      [path.join('components', 'skills', 'SkillExampleViewer.tsx')]: /^export const EXAMPLE_COMPANY: Record<Locale, string> = \{ ko: '예시커피', en: 'Example Coffee',/,
       'lib/paths.ts': /충돌 사본\|conflict copy\|salinan konflik/,
       'lib/teamGoal.ts': /^[^\uAC00-\uD7A3]*(?:[을를은는][^\uAC00-\uD7A3]*)+$/,
       'i18n/index.ts': /^[^\uAC00-\uD7A3]*(?:[으로을를][^\uAC00-\uD7A3]*)+$/,
       // 팀 파일's word lists, matched in file and folder names on the person's computer (not screen text)
-      'lib/teamFiles.ts': /^const (brandFolder|PERSONAL_KO|PERSONAL_KO_WHOLE|KEEP_WORDS) = /,
+      // the city names of the usual time zones in Korean (lib/time-zones.ts: Intl has none; a label table like the cloud console's)
+      // and the parts of the world that lead a zone's label in Korean when Intl names it in Latin letters (zoneLead AREA)
+      'lib/time-zones.ts': /^  ko: \{ (?:'Asia\/Seoul': '서울'|America: '아메리카'),/,
+      'lib/teamFiles.ts': /^const (brandFolder|PERSONAL_KO|PERSONAL_WHOLE|KEEP_WORDS) = /,
     }
     const files = fs.readdirSync(src, { recursive: true }).map(String).filter((f) => /\.tsx?$/.test(f) && f !== path.join('i18n', 'ko.ts'))
     for (const f of files) {
@@ -283,5 +309,22 @@ describe('browserLocale (first-run setup starts in the browser language)', () =>
     expect(browserLocale(['fr-FR', 'id-ID', 'en'])).toBe('id')
     expect(browserLocale(['fr-FR'])).toBeNull()
     expect(browserLocale(undefined)).toBeNull()
+  })
+})
+
+describe('joinPageLocale (launch walk P8: a join page speaks the language the person reads)', () => {
+  test('the invite language when the browser reads it, at any place in its list', () => {
+    expect(joinPageLocale('ko', ['en-US', 'ko-KR'])).toBe('ko')
+    expect(joinPageLocale('en', ['ko-KR', 'en'])).toBe('en')
+  })
+  test('else the browser\'s first language we have: a Korean reader of an English team reads Korean', () => {
+    expect(joinPageLocale('en', ['ko-KR'])).toBe('ko')
+    expect(joinPageLocale('en', ['fr-FR', 'ja-JP'])).toBe('ja')
+  })
+  test('else the invite language; nothing at all without either', () => {
+    expect(joinPageLocale('ko', ['fr-FR'])).toBe('ko')
+    expect(joinPageLocale(undefined, ['de-DE'])).toBeNull()
+    expect(joinPageLocale(undefined, ['zh-CN'])).toBe('zh')
+    expect(joinPageLocale(null, undefined)).toBeNull()
   })
 })

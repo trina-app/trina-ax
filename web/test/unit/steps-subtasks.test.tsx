@@ -1,6 +1,6 @@
 // Sub-tasks under an answer (docs/DECISIONS.md "Sub-agents"): a sub-agent's steps go under its "Sub-task" row; the
 // folded summary counts the answer's own steps; while a sub-agent works its latest step shows beneath its row; the
-// totals read "12 tool uses · 1m 20s" in each language. Apps that do not know Step.parentId show the flat list.
+// totals read "12 steps · 1m 20s" in each language. Apps that do not know Step.parentId show the flat list.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Locale, Step } from '@mycel/shared/api'
@@ -33,12 +33,12 @@ describe('sub-task steps', () => {
   })
 
   test('totals in five languages (plural forms where the language has them)', () => {
-    expect(subtaskStats({ toolUses: 12, ms: 80_400 }, t('en'))).toBe('12 tool uses · 1m 20s')
-    expect(subtaskStats({ toolUses: 1, ms: 4_000 }, t('en'))).toBe('1 tool use · 4s')
-    expect(subtaskStats({ toolUses: 12, ms: 80_400 }, t('ko'))).toBe('도구 12번 · 1분 20초')
-    expect(subtaskStats({ toolUses: 12, ms: 80_400 }, t('ja'))).toBe('ツール12回 · 1分20秒')
-    expect(subtaskStats({ toolUses: 1, ms: 80_400 }, t('es'))).toBe('1 uso de herramienta · 1 min 20 s')
-    expect(subtaskStats({ toolUses: 3 }, t('id'))).toBe('3 kali pakai alat')
+    expect(subtaskStats({ toolUses: 12, ms: 80_400 }, t('en'))).toBe('12 steps · 1m 20s')
+    expect(subtaskStats({ toolUses: 1, ms: 4_000 }, t('en'))).toBe('1 step · 4s')
+    expect(subtaskStats({ toolUses: 12, ms: 80_400 }, t('ko'))).toBe('12단계 · 1분 20초')
+    expect(subtaskStats({ toolUses: 12, ms: 80_400 }, t('ja'))).toBe('12ステップ · 1分20秒')
+    expect(subtaskStats({ toolUses: 1, ms: 80_400 }, t('es'))).toBe('1 paso · 1 min 20 s')
+    expect(subtaskStats({ toolUses: 3 }, t('id'))).toBe('3 langkah')
     expect(subtaskStats(undefined, t('en'))).toBe('')
     expect(subtaskStats({}, t('en'))).toBe('')
   })
@@ -52,7 +52,7 @@ describe('sub-task steps', () => {
     setLocale('en')
     const html = renderToStaticMarkup(<Steps steps={steps} streaming />)
     expect(html).toContain('Sub-task: Compare contracts')
-    expect(html).toContain('12 tool uses · 1m 20s')
+    expect(html).toContain('12 steps · 1m 20s')
     expect(html).toContain('data-testid="subtask-latest"')
     // the team's folders in words, the path in the tooltip
     expect(html).toContain('title="shared/">Search &quot;fee&quot; · Company-wide</span>')

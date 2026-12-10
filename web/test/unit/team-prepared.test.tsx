@@ -13,8 +13,9 @@
 // - no AI (a member): rows and 예시, no 써 보기 / 물어보기 / question;
 // - owners and admins: no filled button; nothing prepared: "스킬 넣기 · 팀 파일 넣기" (팀 스킬 with the ready-made skills
 //   unfolded, 파일), no question;
-// - a phone: a skill row's tap is 써 보기 and says so at its end, 예시 its own target; the files row is one row;
-// - a failed read: one "다시 불러오기", never the empty state; a skill change reads again;
+// - a phone: a skill chip's tap is 써 보기 and says so (named by what it shows), 예시 its own target; the files chip is one target;
+// - a failed read: the calm notice (components/LoadError.tsx), never red under the box and never the empty state; the
+//   connection: it reads again by itself and the block shows; a skill change reads again;
 // - the invite step's line: an empty team only, its links (the welcome steps' or the pages'), never for a member.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { act } from 'react'
@@ -26,7 +27,7 @@ import { EmptyTeamLine, InviteStep } from '../../src/components/onboarding/Invit
 import { useHandover } from '../../src/store/handover'
 import { skillsChanged } from '../../src/store/live'
 import { useSession } from '../../src/store/session'
-import { installDom, mount, removeDom, type FakeElement, type Mounted } from './dom-host'
+import { installDom, mount, removeDom, type Mounted } from './dom-host'
 import { packExample } from '../../../server/src/onboarding/skill-examples'
 
 const ko = (k: MessageKey, p?: Record<string, string | number>) => translate('ko', k, p)
@@ -45,6 +46,8 @@ const full = (o: Partial<Data> = {}): Data => ({ skills: [HUMANIZER, CARDS, VIDE
 // ---- the fake server
 let data: Data | null = full()
 let fails = 0
+/** how a failed read fails: the server's error, or no answer at all (the connection) */
+let failWith: 'server' | 'connection' = 'server'
 let reads = 0
 /** the folders a person can open (GET /api/files/tree at the top) */
 let folders: { name: string; path: string }[] = []
@@ -67,7 +70,11 @@ beforeAll(() => {
     const key = `${init?.method ?? 'GET'} ${url.pathname}`
     if (key === 'GET /api/skills/examples') {
       reads++
-      if (fails > 0) { fails--; return json(500, { error: { code: 'internal', message: 'down' } }) }
+      if (fails > 0) {
+        fails--
+        if (failWith === 'connection') throw new TypeError('Failed to fetch')
+        return json(500, { error: { code: 'internal', message: 'down' } })
+      }
       return json(200, data)
     }
     if (key === 'GET /api/files/tree') {
@@ -292,14 +299,16 @@ describe('a member', () => {
     } finally { await m.unmount() }
   })
 
-  test('a phone: a skill row\'s tap is 써 보기, 예시 is its own target; the files row is one row', async () => {
+  test('a phone: a skill chip\'s tap is 써 보기, 예시 is its own target; the files chip is one target', async () => {
     const m = await open({ phone: true })
     try {
       await m.until(() => m.find('team-prepared'), 'the block')
       const first = rows(m)[0]!
       const tap = first.querySelector('[data-testid="team-prepared-try"]')!
-      expect(tap.getAttribute('aria-label')).toBe(ko('home.prepared.tryNamed', { title: '자연스러운 글' }))
+      // named by what it shows (QA TC-253's chips): the title, its line and 써 보기
+      expect(tap.getAttribute('aria-label')).toBeNull()
       expect(tap.textContent).toContain('자연스러운 글')
+      expect(tap.textContent!.endsWith(ko('home.prepared.try'))).toBe(true)
       // the row says what its tap does, at its end (the first row's in the accent colour: the member's filled one)
       expect(tap.querySelector('[data-testid="team-prepared-try-label"]')!.textContent).toBe(ko('home.prepared.try'))
       expect(tap.querySelector('[data-testid="team-prepared-try-label"]')!.className).toContain('text-accent-text')
@@ -312,15 +321,19 @@ describe('a member', () => {
     } finally { await m.unmount() }
   })
 
-  test('a failed read: one "다시 불러오기" (no empty state); it reads again; a skill change reads again', async () => {
+  test('a failed read: the calm notice (never red, no empty state); 다시 시도 reads again; a skill change reads again', async () => {
     fails = 1
     data = full({ skills: [], teamFolder: null })
     const m = await open()
     try {
-      await m.until(() => m.find('team-prepared-retry'), 'the retry')
+      await m.until(() => m.find('load-error'), 'the notice')
       expect(m.find('team-prepared-ready')).toBeNull()
-      expect(m.get('team-prepared-retry').textContent).toBe(ko('home.prepared.retry'))
-      await m.click('team-prepared-retry')
+      expect(m.get('team-prepared-failed').contains(m.get('load-error'))).toBe(true)
+      expect(m.get('load-error').getAttribute('data-state')).toBe('failed')
+      expect(m.get('load-error').textContent).toContain(ko('conn.loadFailed'))
+      expect(m.container.querySelector('[role="alert"]')).toBeNull()
+      expect(m.get('load-error-retry').textContent).toBe(ko('common.retry'))
+      await m.click('load-error-retry')
       await m.until(() => m.find('team-prepared-ready'), 'the block after the retry')
       data = full()
       const was = reads
@@ -329,6 +342,25 @@ describe('a member', () => {
     } finally { await m.unmount() }
   })
 })
+
+test('no answer at all: "지금 연결이 안 돼요 · 다시 연결하는 중…"; it reads again by itself and the block shows', async () => {
+  fails = 1
+  failWith = 'connection'
+  data = full()
+  const m = await open()
+  try {
+    await m.until(() => m.find('load-error'), 'the notice')
+    expect(m.get('load-error').getAttribute('data-state')).toBe('connection')
+    expect(m.get('load-error').textContent).toContain(ko('conn.now'))
+    expect(m.get('load-error').textContent).toContain(ko('conn.retrying'))
+    // the next read (2 s) works: the rows, without a click
+    await m.until(() => m.find('team-prepared') && rows(m).length === 3, 'the rows', 4_000)
+    expect(m.find('load-error')).toBeNull()
+  } finally {
+    failWith = 'server'
+    await m.unmount()
+  }
+}, 10_000)
 
 describe('owners and admins', () => {
   test('the same rows, no filled button; nothing prepared: "스킬 넣기 · 팀 파일 넣기" and no question', async () => {
@@ -383,31 +415,18 @@ describe('the invite step\'s empty-team line', () => {
     } finally { await m.unmount() }
   })
 
-  test('the welcome steps\' invite step: the line above the message; gone while "이 사람이 팀장이에요" is ticked (the lead sets up), back when unticked', async () => {
+  test('the welcome steps\' invite step: the line above the message, and no "이 사람이 팀장이에요" even where the server offers it (owner 2026-11-11)', async () => {
     data = full({ skills: [], teamFolder: tf(0) })
     signIn('owner')
     useHandover.setState({ loaded: true, state: { flag: true, recovery: 'server', openLead: null, card: null, connections: [] } } as never)
-    /** a click on a checkbox turns it over before its handlers run (the browser's own step, which the fake DOM leaves out) */
-    const tick = async (m: Mounted, box: FakeElement) => {
-      const checked = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'checked')!
-      checked.set!.call(box, !checked.get!.call(box))
-      await m.click(box)
-    }
     const went: string[] = []
     const m = await mount(<MemoryRouter><InviteStep prepare onDone={() => {}} steps={{ skills: () => went.push('skills'), files: () => went.push('files') }} /></MemoryRouter>)
     try {
       await m.until(() => m.find('invite-empty-team'), 'the line')
-      expect(m.find('lead-flag')).not.toBeNull()
-      // above the team link's part, inside the invite step
-      const html = m.html()
-      expect(html.indexOf('data-testid="invite-empty-team"')).toBeGreaterThan(html.indexOf('data-testid="lead-flag"'))
+      expect(m.find('lead-flag')).toBeNull()
+      expect(m.html()).not.toContain('lead-flag')
       await m.click('invite-empty-skills')
       expect(went).toEqual(['skills'])
-      await tick(m, m.get('lead-flag-check'))
-      await m.until(() => m.find('lead-create'), 'the lead link part')
-      expect(m.find('invite-empty-team')).toBeNull()
-      await tick(m, m.get('lead-flag-check'))
-      await m.until(() => m.find('invite-empty-team'), 'the line again')
     } finally {
       await m.unmount()
       useHandover.getState().reset()

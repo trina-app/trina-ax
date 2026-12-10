@@ -13,9 +13,14 @@ import { createContext, useContext, useLayoutEffect, useMemo, useRef, type React
 import { useT } from '../i18n'
 import { useFileDrop } from './chat/ComposerFiles'
 
+/** The app's drop look on a small part that takes a file (the skills sheet's, the company's Google app file): a dashed
+ * outline around it while a file is over it. */
+export const dropOverCls = 'bg-accent-soft/70 outline-2 outline-offset-[10px] outline-accent/55 outline-dashed'
+
 /** A message box as a zone's target: what takes the files, and why it would take none of them now (or null). */
 export interface DropTarget {
-  files: (files: File[]) => void
+  /** `folders`: how many folders the drop held besides (left out: a folder is no attachment) */
+  files: (files: File[], folders?: number) => void
   refusal?: () => string | null
 }
 
@@ -34,7 +39,7 @@ export function useDropTarget(target: DropTarget): boolean {
 
 /** `target`: the zone's own box (the side chat's), else the box that registers inside it; `empty`: why nothing can be
  * attached while there is no box (default: no message can be sent here). */
-export function FileDropZone({ target, empty, className, children, ...rest }: { target?: DropTarget; empty?: string; className?: string; children: ReactNode } & Record<`data-${string}`, string | undefined>) {
+export function FileDropZone({ target, empty, className, children, ...rest }: { target?: DropTarget; empty?: string; className?: string; children: ReactNode; inert?: boolean } & Record<`data-${string}`, string | undefined>) {
   const t = useT()
   const attached = useRef<RefObject<DropTarget> | null>(null)
   const attach = useMemo<Attach>(() => (ref) => {
@@ -43,7 +48,7 @@ export function FileDropZone({ target, empty, className, children, ...rest }: { 
   }, [])
   const box = () => target ?? attached.current?.current ?? null
   const { drag, refusal, dropProps } = useFileDrop({
-    files: (all) => box()?.files(all),
+    files: (all, folders) => box()?.files(all, folders),
     refusal: () => {
       const b = box()
       return b ? (b.refusal?.() ?? null) : (empty ?? t('drop.noBox'))

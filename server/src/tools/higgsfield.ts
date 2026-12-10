@@ -11,10 +11,12 @@ import { z } from 'zod'
 import type { Locale } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { ToolError } from '../policy/errors'
+import { authorize } from '../policy/authorize'
+import { privateToMe } from '../files/share-readers'
 import { cardNext, cardReason, refusal } from '../policy/refusal'
 import { componentC } from '../team-files/component'
 import { placeProduced } from './make-file'
-import { inSkills } from '../skills/guard'
+import { inAnySkills } from '../skills/guard'
 import type { ToolRegistry } from './registry'
 import { downloadToFile, type DownloadOptions } from './download'
 import { egressOf } from './egress'
@@ -41,10 +43,10 @@ export const TEXT = {
   confirm: {
     ko: 'AI가 Higgsfield로 영상을 만들려고 해요. 팀 계정의 크레딧이 쓰이고, 아래 설명이 Higgsfield로 보내져요.\n\n길이 {duration}초 · {aspect} · {resolution}\n\n{prompt}',
     en: 'The AI wants to make a video with Higgsfield. This uses the team account\'s credits, and the description below is sent to Higgsfield.\n\n{duration} s · {aspect} · {resolution}\n\n{prompt}',
-    id: 'AI ingin membuat video dengan Higgsfield. Ini memakai kredit akun tim, dan deskripsi di bawah dikirim ke Higgsfield.\n\n{duration} dtk · {aspect} · {resolution}\n\n{prompt}', ja: "AIがHiggsfieldで動画を作成しようとしています。チームアカウントのクレジットを使用し、下の説明をHiggsfieldに送信します。\n\n{duration} s · {aspect} · {resolution}\n\n{prompt}", es: "La IA quiere crear un video con Higgsfield. Se usarán créditos de la cuenta del equipo y se enviará a Higgsfield la descripción siguiente.\n\n{duration} s · {aspect} · {resolution}\n\n{prompt}",
+    id: 'AI ingin membuat video dengan Higgsfield. Ini memakai kredit akun tim, dan deskripsi di bawah dikirim ke Higgsfield.\n\n{duration} dtk · {aspect} · {resolution}\n\n{prompt}', ja: "AIがHiggsfieldで動画を作成しようとしています。チームアカウントのクレジットを使用し、下の説明をHiggsfieldに送信します。\n\n{duration} s · {aspect} · {resolution}\n\n{prompt}", es: "La IA quiere crear un video con Higgsfield. Se usarán créditos de la cuenta del equipo y se enviará a Higgsfield la descripción siguiente.\n\n{duration} s · {aspect} · {resolution}\n\n{prompt}", zh: "AI 想用 Higgsfield 制作一段视频。这会使用团队账号的额度，并且下面的描述会发送给 Higgsfield。\n\n{duration} 秒 · {aspect} · {resolution}\n\n{prompt}",
   },
-  allow: { ko: '만들기', en: 'Make it', id: 'Buat', ja: "作成", es: "Crear" },
-  deny: { ko: '취소', en: 'Cancel', id: 'Batal', ja: "キャンセル", es: "Cancelar" },
+  allow: { ko: '만들기', en: 'Make it', id: 'Buat', ja: "作成", es: "Crear", zh: "制作" },
+  deny: { ko: '취소', en: 'Cancel', id: 'Batal', ja: "キャンセル", es: "Cancelar", zh: "取消" },
 } satisfies Record<string, Record<Locale, string>>
 
 const fill = (s: string, v: Record<string, string>) => s.replace(/\{(\w+)\}/g, (m, k: string) => v[k] ?? m)
@@ -116,9 +118,10 @@ export function registerHiggsfield(ctx: AppContext, reg: ToolRegistry): boolean 
       if (!key) throw new ToolError('Higgsfield is not set up on this server')
       if (!t.person) throw new ToolError('this tool only works inside a chat turn (the person confirms each video)')
       // a scheduled run: nobody is there to confirm the credits (not "the person did not allow"; policy/refusal.ts)
-      if (t.person.unattended) throw new ToolError(refusal({ done: 'No video was made and no credits were spent.', why: cardReason('unattended'), next: 'the user can ask for the video in a chat, where they confirm it' }))
+      // (the person's own Always for videos holds there: Rule A; the daily limit below still counts)
+      if (t.person.unattended && !t.person.alwaysOn?.('video')) throw new ToolError(refusal({ done: 'No video was made and no credits were spent.', why: cardReason('unattended'), next: 'the user can ask for the video in a chat, where they confirm it' }))
       // skills/ is for team skills and rules (skills/guard.ts): refused before any credits are spent
-      if (a.save_as && inSkills(a.save_as.replace(/^\/+/, ''))) throw new ToolError('videos cannot be saved in a skills folder (skills/, a group\'s or a project\'s: skills and rules people\'s AI follows); pick another folder')
+      if (a.save_as && inAnySkills(a.save_as.replace(/^\/+/, ''))) throw new ToolError('videos cannot be saved in a skills folder (skills/, a group\'s or a project\'s: skills and rules people\'s AI follows); pick another folder')
       const used = (ctx.db.query("SELECT count(*) AS n FROM tool_events WHERE user_id = ? AND tool = 'generate_video' AND ok = 1 AND at >= ?")
         .get(t.user.id, new Date(Date.now() - 24 * 3600_000).toISOString()) as { n: number }).n
       if (used >= daily) {
@@ -133,12 +136,26 @@ export function registerHiggsfield(ctx: AppContext, reg: ToolRegistry): boolean 
         }))
       }
       const L = t.person.locale
-      const end = await askConfirm(t.person, fill(TEXT.confirm[L], { duration: String(a.duration), aspect: a.aspect_ratio, resolution: a.resolution, prompt: a.prompt }), TEXT.allow[L], TEXT.deny[L])
+      const end = await askConfirm(t.person, fill(TEXT.confirm[L], { duration: String(a.duration), aspect: a.aspect_ratio, resolution: a.resolution, prompt: a.prompt }), TEXT.allow[L], TEXT.deny[L], { always: 'video' })
       if (end !== 'yes') {
         throw new ToolError(refusal({
           done: end === 'declined' ? 'The person did not allow this video, so no video was made and no credits were spent.' : 'No video was made and no credits were spent.',
           why: cardReason(end), next: end === 'declined' ? 'ask what to change' : cardNext(end),
         }))
+      }
+      // a path the AI chose (save_as): the wider-audience card before anything is made or spent, when more people can see
+      // it than what this chat read (a folder the person shares included), as make_file does. Outside a chat (nobody to
+      // ask) only a place nobody else reads. The default users/<id>/videos/ is never shared
+      if (a.save_as) {
+        const asked = a.save_as.replace(/\.mp4$/i, '') + '.mp4'
+        if (t.confirmWidening) {
+          const no = await t.confirmWidening(asked, [])
+          if (no) throw new ToolError(no)
+        } else {
+          let segs: string[] = []
+          try { segs = authorize(ctx.files.fx, ctx.files.rules(), t.user, asked, 'write', { mustExist: false, createDirs: true }).segs } catch { /* placeProduced reports it */ }
+          if (segs.length && !privateToMe(ctx.db, t.user.id, segs)) throw new ToolError('outside a chat a video is saved only where nobody else can see it: leave save_as out')
+        }
       }
       const r = await runHiggsfield({ key, endpoint, idempotencyKey: `${t.turnId ?? 'x'}-${Bun.hash(a.prompt + a.duration + a.aspect_ratio + a.resolution)}`, body: { prompt: a.prompt, duration: a.duration, aspect_ratio: a.aspect_ratio, resolution: a.resolution } })
       const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mycel-hf-'))
@@ -147,7 +164,7 @@ export function registerHiggsfield(ctx: AppContext, reg: ToolRegistry): boolean 
         // a local stand-in API (MYCEL_HIGGSFIELD_API, testing only) serves its result from a local address over http
         const size = await downloadVideo(r.videoUrl, tmp, { blockedIps: () => egressOf(ctx).ips, signal: t.signal, ...(process.env.MYCEL_HIGGSFIELD_API ? { httpsOnly: false, testAllow: () => true } : {}) })
         const target = (a.save_as?.replace(/\.mp4$/i, '') ?? `users/${t.user.id}/videos/${slug(a.prompt)}`) + '.mp4'
-        const made = await placeProduced(ctx, componentC(ctx).files, t, target.split('/').filter(Boolean), tmp, 'generate_video')
+        const made = await placeProduced(ctx, componentC(ctx).files, t, target.split('/').filter(Boolean), tmp, 'generate_video', undefined, { thisAnswerOnly: true })
         return {
           text: `Saved the video: ${made.path} (${(size / 1048576).toFixed(1)} MB, ${a.duration} s, ${a.aspect_ratio}, ${a.resolution}). Higgsfield request ${r.requestId}.`,
           summary: `generate_video -> ${made.path} (${size} B, request ${r.requestId})`,

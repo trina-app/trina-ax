@@ -11,8 +11,11 @@ import { TEAM_FILE_DRAG_TYPE } from './teamAttach'
 // ---------------- selection ----------------
 /** a navigation-only folder (access none) has no menu, so nothing to select */
 export const selectable = (e: FileEntry) => e.access !== 'none'
-/** move / trash: like the row menu's rename, move and trash */
-export const canChange = (e: FileEntry) => e.access === 'write'
+/** move / trash: like the row menu's rename, move and trash (not a folder the server marks fixed: a group's or a
+ * project's folder for a member, a personal folder; QA TC-224) */
+export const canChange = (e: FileEntry) => e.access === 'write' && !e.fixed
+/** writable but fixed: selected, it is left out of move and trash for that reason, not as read-only */
+export const isFixed = (e: FileEntry) => e.access === 'write' && !!e.fixed
 /** share (copy): files only, as the row menu offers it */
 export const canShare = (e: FileEntry) => e.type === 'file' && e.access !== 'none'
 
@@ -60,9 +63,38 @@ export interface Outcome {
 }
 
 /** lostViewers when the server refused a move because other people would lose sight of the item, else null */
+/** people who have a file under the item by its link (a narrowing move removes those links: files/shares.ts
+ * sharesNarrowedByMove), when the server refused a move into a personal folder for audience_narrowed, else 0 */
+export function linkPeopleBy(err: unknown): number {
+  if (!(err instanceof ApiError) || err.code !== 'conflict' || err.body.params?.reason !== 'audience_narrowed') return 0
+  return Number(err.body.params.linkPeople ?? 0)
+}
+
 export function narrowedBy(err: unknown): number | null {
   if (!(err instanceof ApiError) || err.code !== 'conflict' || err.body.params?.reason !== 'audience_narrowed') return null
   return Number(err.body.params.lostViewers ?? 0)
+}
+
+/** viewersAdded when the server refused a move out of a personal folder because more people would see the item
+ * (askWiden; QA TC-115), else null */
+export function widenedBy(err: unknown): number | null {
+  if (!(err instanceof ApiError) || err.code !== 'conflict' || err.body.params?.reason !== 'audience_widened') return null
+  return Number(err.body.params.viewersAdded ?? 0)
+}
+
+/**
+ * Send a change the server may refuse because it puts something into a folder its owner shares with more people
+ * (409 audience_widened: a restore, a copy or a move into a shared folder). On that answer the person is asked (`ask`
+ * with how many more people) and, on yes, it is sent again confirmed. A no throws the server's refusal.
+ */
+export async function sendWidening<R>(send: (confirm: boolean) => Promise<R>, ask: (viewersAdded: number) => Promise<boolean>): Promise<R> {
+  try {
+    return await send(false)
+  } catch (error) {
+    const n = widenedBy(error)
+    if (n === null || !(await ask(n))) throw error
+    return send(true)
+  }
 }
 
 /** the skills a move would turn on (a project's folder moved to projects/<name>: docs/DECISIONS.md "Project skills"),
@@ -72,18 +104,23 @@ export function projectSkillsOn(err: unknown): string[] | null {
   return String(err.body.params.skills ?? '').split('\n').filter(Boolean)
 }
 
-type MoveBody = { from: string; to: string; onExists: 'rename'; confirm?: boolean; skillsOk?: boolean }
+type MoveBody = { from: string; to: string; onExists: 'rename'; confirm?: boolean; skillsOk?: boolean; askWiden?: boolean }
 
 /**
  * POST /api/files/move for each item into `folder` (a name taken there gets "name (2)"). Items the server answers
  * audience_narrowed for are not moved yet; once all others are done the person is asked once for all of them (how many
- * items, and the most people any one of them would be hidden from), then those are moved with confirm.
+ * items, the most people any one of them would be hidden from, and how many people lose files they have by link: only
+ * those links make it more than a move Undo puts back), then those are moved with confirm and listed in `narrowed`
+ * (each item and where it went, for that Undo: docs/decisions/20261123-do-then-undo.md). With
+ * confirmWiden, items moved out of a personal folder to where more people would see them (audience_widened) are asked
+ * about the same way, once (QA TC-115).
  */
-export async function moveMany(items: readonly FileEntry[], folder: string, o: { move: (body: MoveBody) => Promise<unknown>; confirmNarrow: (count: number, lostViewers: number) => Promise<boolean>; confirmSkills?: (skills: string[]) => Promise<boolean> }): Promise<Outcome> {
-  const out: Outcome = { done: [], failed: [], declined: [] }
-  const narrowed: { entry: FileEntry; body: MoveBody; lost: number }[] = []
+export async function moveMany(items: readonly FileEntry[], folder: string, o: { move: (body: MoveBody) => Promise<unknown>; confirmNarrow: (count: number, lostViewers: number, linkPeople: number) => Promise<boolean>; confirmWiden?: (count: number, viewersAdded: number) => Promise<boolean>; confirmSkills?: (skills: string[]) => Promise<boolean> }): Promise<Outcome & { narrowed: { entry: FileEntry; path: string }[] }> {
+  const out: Outcome & { narrowed: { entry: FileEntry; path: string }[] } = { done: [], failed: [], declined: [], narrowed: [] }
+  const narrowed: { entry: FileEntry; body: MoveBody; lost: number; linked: number }[] = []
+  const widened: { entry: FileEntry; body: MoveBody; added: number }[] = []
   for (const entry of items) {
-    let body: MoveBody = { from: entry.path, to: joinPath(folder, entry.name), onExists: 'rename' }
+    let body: MoveBody = { from: entry.path, to: joinPath(folder, entry.name), onExists: 'rename', ...(o.confirmWiden ? { askWiden: true } : {}) }
     try {
       try {
         await o.move(body)
@@ -98,27 +135,34 @@ export async function moveMany(items: readonly FileEntry[], folder: string, o: {
       out.done.push(entry)
     } catch (error) {
       const lost = narrowedBy(error)
-      if (lost === null) out.failed.push({ entry, error })
-      else narrowed.push({ entry, body, lost })
+      const added = widenedBy(error)
+      if (lost !== null) narrowed.push({ entry, body, lost, linked: linkPeopleBy(error) })
+      else if (added !== null) widened.push({ entry, body, added })
+      else out.failed.push({ entry, error })
     }
   }
-  if (!narrowed.length) return out
-  if (!(await o.confirmNarrow(narrowed.length, Math.max(...narrowed.map((x) => x.lost))))) {
-    out.declined.push(...narrowed.map((x) => x.entry))
-    return out
-  }
-  for (const { entry, body } of narrowed) {
-    try {
-      await o.move({ ...body, confirm: true })
-      out.done.push(entry)
-    } catch (error) {
-      out.failed.push({ entry, error })
+  const confirmed = async (list: { entry: FileEntry; body: MoveBody }[], ask: () => Promise<boolean>, moved?: { entry: FileEntry; path: string }[]) => {
+    if (!list.length) return
+    if (!(await ask())) {
+      out.declined.push(...list.map((x) => x.entry))
+      return
+    }
+    for (const { entry, body } of list) {
+      try {
+        const r = await o.move({ ...body, confirm: true })
+        out.done.push(entry)
+        moved?.push({ entry, path: (r as { entry?: { path?: string } } | null)?.entry?.path ?? body.to })
+      } catch (error) {
+        out.failed.push({ entry, error })
+      }
     }
   }
+  await confirmed(narrowed, () => o.confirmNarrow(narrowed.length, Math.max(...narrowed.map((x) => x.lost)), Math.max(...narrowed.map((x) => x.linked))), out.narrowed)
+  await confirmed(widened, () => o.confirmWiden!(widened.length, Math.max(...widened.map((x) => x.added))))
   return out
 }
 
-type CopyBody = { from: string; to: string; onExists: 'rename'; dryRun?: boolean }
+type CopyBody = { from: string; to: string; onExists: 'rename'; dryRun?: boolean; confirm?: boolean }
 
 /**
  * Share by copying (POST /api/files/copy) each file into `folder`. First a dry run per file: when the copies would be
@@ -147,7 +191,8 @@ export async function shareMany(items: readonly FileEntry[], folder: string, o: 
   }
   for (const { entry, body } of ok) {
     try {
-      await o.copy(body)
+      // (the person said yes to more people seeing them: a copy into a folder its owner shares asks for that yes)
+      await o.copy(added > 0 ? { ...body, confirm: true } : body)
       out.done.push(entry)
     } catch (error) {
       out.failed.push({ entry, error })

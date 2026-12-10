@@ -136,10 +136,53 @@ describe('on the page and in the account', () => {
     useSession.getState().signedIn(me('small'))
     expect(root()).toBe('140%')
     expect(storedTextSize()).toBe('largest')
+    // (the save goes out a moment after the pick: lib/optimistic.ts sends each change after the one before it)
+    await new Promise((r) => setTimeout(r, 0))
     answer(Response.json(me('largest')))
     await saving
     // saved: the account's size counts again
     useSession.getState().signedIn(me('large'))
     expect(root()).toBe('112.5%')
+  })
+
+  test('a save that fails (offline) puts back the account\'s size and says so to the caller', async () => {
+    useSession.getState().signedIn(me('large'))
+    globalThis.fetch = (async () => { throw new TypeError('Failed to fetch') }) as unknown as typeof fetch
+    const saving = useSession.getState().setTextSize('largest')
+    expect(root()).toBe('140%')
+    await expect(saving).rejects.toThrow()
+    expect(root()).toBe('112.5%')
+    expect(storedTextSize()).toBe('large')
+    // nothing is left waiting: the next account read counts
+    useSession.getState().signedIn(me('small'))
+    expect(root()).toBe('90%')
+  })
+
+  test('an account with no size of its own: a failed save goes back to the size this device used before', async () => {
+    storeTextSize('larger')
+    useSession.getState().signedIn(me())
+    expect(root()).toBe('125%')
+    globalThis.fetch = (async () => { throw new TypeError('Failed to fetch') }) as unknown as typeof fetch
+    await expect(useSession.getState().setTextSize('small')).rejects.toThrow()
+    expect(root()).toBe('125%')
+    expect(storedTextSize()).toBe('larger')
+  })
+
+  test('an earlier save that fails does not undo a later pick still being saved', async () => {
+    useSession.getState().signedIn(me('large'))
+    const answers: ((r: Response | Error) => void)[] = []
+    globalThis.fetch = (() => new Promise<Response>((ok, no) => { answers.push((r) => (r instanceof Error ? no(r) : ok(r))) })) as unknown as typeof fetch
+    const first = useSession.getState().setTextSize('small')
+    const second = useSession.getState().setTextSize('largest')
+    // one save at a time, in the order of the picks (lib/optimistic.ts): the later one goes out after the earlier one
+    await new Promise((r) => setTimeout(r, 0))
+    answers[0]!(new TypeError('Failed to fetch'))
+    // an older pick refused under a newer one says nothing (only the newest is reported)
+    expect(await first).toBeUndefined()
+    expect(root()).toBe('140%')
+    await new Promise((r) => setTimeout(r, 0))
+    answers[1]!(Response.json(me('largest')))
+    await second
+    expect(root()).toBe('140%')
   })
 })

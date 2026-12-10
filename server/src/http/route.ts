@@ -1,23 +1,31 @@
 // Typed route registration: route modules implement contract endpoints (shared/src/api) with
 //   kit.handle(API.listChats, async ({ query, auth }) => ({ items, nextCursor }))
 // The kit validates params / query / body against the contract, enforces the endpoint's auth level and the
-// must-change-password gate, re-checks the password for owner-reauth endpoints, reads bodies with size limits,
+// must-change-password gate, re-checks the password (or a Google check) for owner-reauth endpoints, reads bodies with size limits,
 // and (when config.validateResponses) checks the response against the contract.
 import type { Context, Hono } from 'hono'
+import fs from 'node:fs'
+import path from 'node:path'
 import { z } from 'zod'
-import { isSchema, type BinaryBody, type Endpoint, type MultipartBody, type ParamsOf, type ParsedQueryOf, type StreamResponse, type EmptyResponse } from '@mycel/shared/api'
+import { API, isSchema, type BinaryBody, type Endpoint, type MultipartBody, type ParamsOf, type ParsedQueryOf, type StreamResponse, type EmptyResponse } from '@mycel/shared/api'
 import type { AppEnv } from './env'
 import { HttpError, fail } from './errors'
-import { msg } from '../auth/messages'
+import { GUEST_ENDPOINTS } from '../auth/guest-endpoints'
+import { PANEL_ENDPOINTS } from '../auth/panel-endpoints'
+import { requireReauth } from '../auth/reauth'
+import { removedSignIn } from '../auth/account-removal'
 import type { AuthInfo } from '../services'
 import type { AppContext } from '../context'
-import { demoGuard } from '../demo/guard'
+import { demoGuard, freeRoamBody, freeRoamFence, freeRoamRawFenced } from '../demo/guard'
+import { spoolMultipart, type SpooledFile } from './multipart'
+import { endConnectionAfter } from './tunnel'
+import { assertUploadType } from '../uploads/file-type'
 
 /** Default JSON body limit; endpoints that need more set it in BODY_LIMITS below (or via kit.handle options). */
 export const DEFAULT_JSON_LIMIT = 1024 * 1024
 
 type BodyIn<E extends Endpoint> = E extends Endpoint<any, any, any, infer B, any>
-  ? B extends MultipartBody<infer F> ? { fields: z.output<F>; file: File }
+  ? B extends MultipartBody<infer F> ? { fields: z.output<F>; file: SpooledFile }
   : B extends BinaryBody ? AsyncIterable<Uint8Array>
   : B extends z.ZodType ? z.output<B>
   : undefined
@@ -52,7 +60,8 @@ const zodFields = (prefix: string, err: z.ZodError): Record<string, string> => {
 /** Read a request body as a bounded stream of chunks (never more than maxBytes in total). */
 export async function* boundedBody(req: Request, maxBytes: number): AsyncIterable<Uint8Array> {
   const len = req.headers.get('content-length')
-  if (len !== null && Number(len) > maxBytes) fail('payload_too_large')
+  // refused before the body is read: what is still on its way ends with the connection (http/tunnel.ts)
+  if (len !== null && Number(len) > maxBytes) { endConnectionAfter(req); fail('payload_too_large') }
   if (!req.body) return
   let total = 0
   const reader = req.body.getReader()
@@ -61,7 +70,7 @@ export async function* boundedBody(req: Request, maxBytes: number): AsyncIterabl
       const { value, done } = await reader.read()
       if (done) return
       total += value.byteLength
-      if (total > maxBytes) fail('payload_too_large')
+      if (total > maxBytes) { endConnectionAfter(req); fail('payload_too_large') }
       yield value
     }
   } finally {
@@ -75,13 +84,24 @@ export async function readBoundedText(req: Request, maxBytes: number): Promise<s
   return new TextDecoder().decode(Buffer.concat(parts))
 }
 
+/** Voice input: sound and video files only (uploads/file-type.ts) */
+const AUDIO_UPLOADS = new Set<Endpoint>([API.transcribe, API.transcribePiece])
+/** Who may call it, and the admin step-up (auth/mfa.ts, docs/decisions/20261207-step-up-google-data-only.md): an
+ * endpoint tagged stepUp 'google-data' (the team's Google data connections) answers an owner's or admin's sign-in only
+ * after it passed a step-up (403, params.reason step_up_required: the web app opens the step-up dialog on a click, never
+ * for a background read), and so does one tagged 'method' (the person's own step-up methods changed with one already). Every other endpoint, and members and guests everywhere, are never asked. */
 export function enforceAuth(ep: Endpoint, auth: AuthInfo | null) {
   if (ep.auth === 'public') return
   if (!auth) fail('unauthorized')
   if (auth!.user.mustChangePassword && !ep.allowWhilePasswordChange) fail('password_change_required')
   const role = auth!.user.role
+  // a guest: only the endpoints of the guest allow-list (auth/guest-endpoints.ts), whatever their auth level
+  if (role === 'guest' && !GUEST_ENDPOINTS.has(ep)) fail('forbidden')
+  // a browser profile's side panel (chrome/panel.ts): only the panel's endpoints (auth/panel-endpoints.ts)
+  if (auth!.session.panel && !PANEL_ENDPOINTS.has(ep)) fail('forbidden')
   if ((ep.auth === 'admin' || ep.auth === 'admin-reauth') && role !== 'admin' && role !== 'owner') fail('forbidden')
   if ((ep.auth === 'owner' || ep.auth === 'owner-reauth') && role !== 'owner') fail('forbidden')
+  if ((ep.stepUp === 'google-data' || ep.stepUp === 'method') && auth!.session.stepUpNeeded) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
 }
 
 export class RouteKit {
@@ -95,6 +115,11 @@ export class RouteKit {
     this.ctx.implemented.set(key, this.module)
     this.app.on(ep.method, ep.path, async (c) => {
       const auth = c.get('auth')
+      // a sign-in that ended because its account was removed says so, to that sign-in's holder only (TC-1974)
+      // a guest's also says whether they left or were taken out, with the team's name (guest walkthrough S5/S6)
+      if (!auth && ep.auth !== 'public') { const why = removedSignIn(this.ctx, c.req.raw); if (why) fail('unauthorized', undefined, { params: { reason: 'account_removed', ...(why.guest ? { guest: why.guest, ...(why.team ? { team: why.team } : {}) } : {}) } }) }
+      // a free-roam demo (demo/guard.ts): what it fences is refused whoever asks, before the body is read
+      if (this.ctx.config.demo) freeRoamFence(this.ctx, ep, { locale: c.get('locale'), contentLength: c.req.header('content-length') ?? null })
       enforceAuth(ep, auth)
 
       const params = c.req.param() as ParamsOf<E>
@@ -106,7 +131,10 @@ export class RouteKit {
       }
 
       let body: unknown = undefined
+      /** a multipart upload's temp file: removed when the request ends, unless the handler moved it into place */
+      let spooled: SpooledFile | null = null
       const spec = ep.body
+      try {
       if (spec && isSchema(spec)) {
         const ct = c.req.header('content-type') ?? ''
         const text = await readBoundedText(c.req.raw, o.jsonLimit ?? DEFAULT_JSON_LIMIT)
@@ -119,33 +147,36 @@ export class RouteKit {
         if (!r.success) fail('validation', undefined, { fields: zodFields('body', r.error) })
         body = r.data
       } else if (spec && spec.kind === 'multipart') {
-        const len = c.req.header('content-length')
-        if (len !== undefined && Number(len) > spec.maxBytes + 64 * 1024) fail('payload_too_large')
-        if (!/^multipart\/form-data\b/i.test(c.req.header('content-type') ?? '')) fail('bad_request')
-        let form: FormData
-        try { form = await c.req.raw.formData() } catch { fail('bad_request') }
-        const file = form!.get('file')
-        if (!(file instanceof File)) fail('validation', undefined, { fields: { 'body.file': 'file part missing' } })
-        if ((file as File).size > spec.maxBytes) fail('payload_too_large')
-        const fields: Record<string, string> = {}
-        for (const [k, v] of form!.entries()) if (k !== 'file' && typeof v === 'string') fields[k] = v
-        const r = spec.fields.safeParse(fields)
+        // streamed to a temp file with the limit counted on the way, never read into memory whole (http/multipart.ts)
+        const form = await spoolMultipart(c.req.raw, { maxBytes: spec.maxBytes, dir: path.join(this.ctx.config.dataDir, 'uploads', 'tmp') }).catch((e: unknown) => {
+          // refused before the body was read to its end: what is still on its way must not be read for nothing, so the
+          // connection ends with this answer (Bun ignores the header alone: http/tunnel.ts endConnectionAfter)
+          c.header('Connection', 'close')
+          endConnectionAfter(c.req.raw)
+          throw e
+        })
+        spooled = form.file
+        if (!form.file) fail('validation', undefined, { fields: { 'body.file': 'file part missing' } })
+        const r = spec.fields.safeParse(form.fields)
         if (!r.success) fail('validation', undefined, { fields: zodFields('body', r.error) })
-        body = { fields: r.data, file }
+        // the file's type before anything else sees it (uploads/file-type.ts, CASA 5.2.1): under the name it is kept
+        // as (a `name` field, else the part's file name) and under the part's file name
+        const named = (r.data as { name?: unknown }).name
+        const file = form.file!
+        for (const n of new Set([typeof named === 'string' ? named : '', file.name])) assertUploadType(n, file.path, c.get('locale'), AUDIO_UPLOADS.has(ep) ? 'audio' : 'any')
+        body = { fields: r.data, file: form.file }
       } else if (spec && spec.kind === 'binary') {
         body = boundedBody(c.req.raw, spec.maxBytes)
       }
 
       // demo mode (MYCEL_DEMO): no owner password re-checks, the demo people's accounts stay as seeded
-      if (this.ctx.config.demo) demoGuard(this.ctx, ep, { params: params as Record<string, string>, body, auth, locale: c.get('locale') })
-
-      if (ep.auth === 'owner-reauth' || ep.auth === 'admin-reauth') {
-        const pw = (body as { password?: unknown } | undefined)?.password
-        if (typeof pw !== 'string' || !(await this.ctx.services.sessions.verifyPassword(auth!.user.id, pw, c.get('info')))) {
-          // in words: the bare 'forbidden' text ("you do not have permission") sent owners looking for a missing right
-          fail('forbidden', msg('wrongPassword', c.get('locale')), { fields: { 'body.password': 'wrong password' } })
-        }
+      if (this.ctx.config.demo) {
+        demoGuard(this.ctx, ep, { params: params as Record<string, string>, body, auth, locale: c.get('locale') })
+        freeRoamBody(this.ctx, ep, { body, locale: c.get('locale') })
       }
+
+      // the password again, or for an account without one a Google check this session just finished (auth/reauth.ts)
+      if (ep.auth === 'owner-reauth' || ep.auth === 'admin-reauth') await requireReauth(c, this.ctx, body)
 
       const out = await handler({ c, params, query, body: body as BodyIn<E>, auth: auth as AuthIn<E> })
       const res = ep.response
@@ -166,12 +197,20 @@ export class RouteKit {
         return out
       }
       return c.body(null, (ep.status ?? 204) as 204)
+      } finally {
+        if (spooled) fs.rmSync(spooled.path, { force: true })
+      }
     })
   }
 
   /** Off-contract routes (WebSocket upgrade, static files). Recorded so the coverage test knows about them. */
   raw(method: string, path: string, ...handlers: Parameters<Hono<AppEnv>['on']> extends [any, any, ...infer H] ? H : never): void {
     this.ctx.implemented.set(`${method} ${path}`, this.module)
+    // a free-roam demo answers none of them but the web app's, its WebSocket and the app links (demo/guard.ts)
+    if (freeRoamRawFenced(this.ctx, this.module)) {
+      ;(this.app.on as (m: string, p: string, ...h: unknown[]) => void)(method, path, () => new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } }))
+      return
+    }
     ;(this.app.on as (m: string, p: string, ...h: unknown[]) => void)(method, path, ...handlers)
   }
 }

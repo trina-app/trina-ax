@@ -43,6 +43,14 @@ export const AppState = z.object({
   /** starts of the pending version that died before becoming healthy */
   attempts: z.number().int().nonnegative(),
   history: z.array(UpdateHistoryEntry).max(50),
+  /** set by the bootstrap when it went forward to this version again because the version it had rolled back to could
+   * not read the database (exit 75); cleared when it is healthy */
+  forward: z.string().nullable().optional(),
+  /** set by the bootstrap when no version can run and it stopped starting the server; cleared when app/current changes */
+  blocked: z.object({ version: z.string(), since: z.string(), detail: z.string() }).nullable().optional(),
+  /** set by the bootstrap's watchdog when it stopped restarting a server that keeps hanging (3 restarts an hour);
+   * cleared by the server's next healthy answer (docs/decisions/20261127-restart.md) */
+  liveness: z.object({ gaveUp: z.boolean(), since: z.string(), detail: z.string() }).nullable().optional(),
 })
 export type AppState = z.infer<typeof AppState>
 export const emptyAppState = (): AppState => ({ format: 1, current: null, previous: null, pending: null, pendingSince: null, attempts: 0, history: [] })
@@ -80,8 +88,15 @@ export const StatusFile = z.object({
   /** every diagnostics check's id and result, no texts (the hosted service's TenantStatus.checks via admin.js
    * cloud-status). Absent from older servers. */
   checks: z.array(z.object({ id: z.string().max(64), status: z.enum(['ok', 'warn', 'fail', 'unknown']) })).max(100).optional(),
+  /** F2 sleep (server/src/system/activity.ts): open realtime connections, seconds since the last use, seconds to the
+   * next due schedule (null = none). Absent from older servers. */
+  activity: z.object({
+    connections: z.number().int().nonnegative(),
+    idleForSec: z.number().int().nonnegative(),
+    nextScheduleInSec: z.number().int().nonnegative().nullable(),
+  }).optional(),
   /** the team's default language: the menubar app's own words follow it (English when missing) */
-  locale: z.enum(['ko', 'en', 'id', 'ja', 'es']).optional(),
+  locale: z.enum(['ko', 'en', 'id', 'ja', 'es', 'zh']).optional(),
 })
 export type StatusFile = z.infer<typeof StatusFile>
 
@@ -92,6 +107,12 @@ export const RestorePending = z.object({
   backupId: z.string(),
   requestedAt: z.string(),
   requestedBy: z.string().nullable(),
+  /** when the backup was made (what Admin › System and the activity log say after the restore); older files have none */
+  backupCreatedAt: z.string().nullable().optional(),
+  /** the staged copy's reader level (db.ts requiredReaderLevel): mycel-ctl lets an older release start when it can read
+   * the copy the next start puts back (docs/BACKUP-RESTORE.md "Going back to the version before an update", QA
+   * TC-2859). Older files have none; older versions ignore it (zod drops unknown keys). */
+  readerLevel: z.number().int().positive().optional(),
 })
 export type RestorePending = z.infer<typeof RestorePending>
 

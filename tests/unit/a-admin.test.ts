@@ -4,6 +4,10 @@ import { SHARED_SUBSCRIPTIONS_KEY } from '../../server/src/credentials/policy'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
+/** the pinned Claude Code (versions.json): the fake engine prints it, so the admin screen calls it supported */
+const CLAUDE_PIN: string = JSON.parse(fs.readFileSync(path.join(import.meta.dir, '..', '..', 'versions.json'), 'utf8'))['claude-code']
+/** the pinned Codex CLI and the others verified with the same profile (engine/codex.ts) */
+const CODEX_PIN: string = JSON.parse(fs.readFileSync(path.join(import.meta.dir, '..', '..', 'versions.json'), 'utf8'))['codex-cli']
 import { recordSkillUse } from '../../server/src/admin/skill-usage'
 import { uuidv7 } from '@mycel/shared/api'
 import { buildApp } from '../../server/src/app'
@@ -16,6 +20,7 @@ import { OWNER_PW, addMember, harness, testConfig, withOwner, type Client, type 
 import { credentialsOf } from '../../server/src/credentials/store'
 import { addCred } from '../lib/credentials'
 import { checkEngine, engineEnv, T } from '../../server/src/admin/engines'
+import { CODEX_COMPATIBLE_VERSIONS } from '../../server/src/engine/codex'
 
 function fakeBin(dir: string, name: string, script: string): string {
   fs.mkdirSync(dir, { recursive: true })
@@ -34,8 +39,8 @@ describe('engines', () => {
     owner = await withOwner(h)
     admin = (await addMember(h, owner, { username: 'adam', role: 'admin' })).client
     bins = path.join(h.ctx.config.dataDir, '..', 'bins')
-    const claudeOk = fakeBin(bins, 'claude-ok', `case "$1" in --version) echo "2.1.305 (Claude Code)";; auth) echo '{"loggedIn": true, "authMethod": "claude.ai"}';; *) exit 2;; esac`)
-    const codexOk = fakeBin(bins, 'codex-ok', `case "$1" in --version) echo "codex-cli 0.163.0";; login) echo "Logged in using ChatGPT";; *) exit 2;; esac`)
+    const claudeOk = fakeBin(bins, 'claude-ok', `case "$1" in --version) echo "${CLAUDE_PIN} (Claude Code)";; auth) echo '{"loggedIn": true, "authMethod": "claude.ai"}';; *) exit 2;; esac`)
+    const codexOk = fakeBin(bins, 'codex-ok', `case "$1" in --version) echo "codex-cli ${CODEX_PIN}";; login) echo "Logged in using ChatGPT";; *) exit 2;; esac`)
     h.ctx.config.engine = { authMode: 'local-login', claudeBin: claudeOk, codexBin: codexOk }
     fs.mkdirSync(path.join(h.ctx.config.dataDir, 'engine'), { recursive: true }) // lockdown results
     // the dev catalog chat/engines.ts locks from the owner's models cache (one place: <data>/codex-catalog.json)
@@ -46,7 +51,7 @@ describe('engines', () => {
 
   test('installed + logged in + pinned version -> ok, with models; no model call is made', async () => {
     const r = await admin.call('GET', '/api/admin/engines')
-    expect(r.engines.map((e: any) => [e.id, e.status, e.version, e.authMode])).toEqual([['claude-code', 'ok', '2.1.305', 'local-login'], ['codex', 'ok', '0.163.0', 'local-login'], ['api', 'not_installed', null, 'api-key']])
+    expect(r.engines.map((e: any) => [e.id, e.status, e.version, e.authMode])).toEqual([['claude-code', 'ok', CLAUDE_PIN, 'local-login'], ['codex', 'ok', CODEX_PIN, 'local-login'], ['api', 'not_installed', null, 'api-key']])
     expect(r.engines[0].models.map((m: any) => m.id)).toEqual(['opus', 'sonnet', 'haiku'])
     expect(r.engines[1].models).toEqual([{ id: 'gpt-x', label: 'GPT-X' }])
     expect(r).toMatchObject({ defaultEngine: 'claude-code', defaultModel: null, concurrency: 3, accounts: [] })
@@ -54,16 +59,16 @@ describe('engines', () => {
   test('not installed, not logged in, other version, failed lockdown, timeouts', async () => {
     h.ctx.config.engine.claudeBin = '/nonexistent/claude'
     expect(await check('claude-code')).toMatchObject({ installed: false, status: 'not_installed', version: null })
-    h.ctx.config.engine.claudeBin = fakeBin(bins, 'claude-out', `case "$1" in --version) echo "2.1.305 (Claude Code)";; auth) echo '{"loggedIn": false}'; exit 1;; esac`)
+    h.ctx.config.engine.claudeBin = fakeBin(bins, 'claude-out', `case "$1" in --version) echo "${CLAUDE_PIN} (Claude Code)";; auth) echo '{"loggedIn": false}'; exit 1;; esac`)
     const out = await check('claude-code')
     expect(out).toMatchObject({ installed: true, status: 'not_logged_in' })
     expect(out.detail).toContain('claude')
     h.ctx.config.engine.claudeBin = fakeBin(bins, 'claude-new', `case "$1" in --version) echo "2.2.0 (Claude Code)";; auth) echo '{"loggedIn": true}';; esac`)
     expect(await check('claude-code')).toMatchObject({ status: 'version_unsupported', version: '2.2.0' })
-    h.ctx.config.engine.codexBin = fakeBin(bins, 'codex-out', `case "$1" in --version) echo "codex-cli 0.163.0";; login) echo "Not logged in"; exit 1;; esac`)
+    h.ctx.config.engine.codexBin = fakeBin(bins, 'codex-out', `case "$1" in --version) echo "codex-cli ${CODEX_PIN}";; login) echo "Not logged in"; exit 1;; esac`)
     expect(await check('codex')).toMatchObject({ status: 'not_logged_in' })
     h.ctx.config.engine.codexBin = path.join(bins, 'codex-ok')
-    fs.writeFileSync(path.join(h.ctx.config.dataDir, 'engine', 'lockdown-codex.json'), JSON.stringify({ ok: false, version: '0.163.0' }))
+    fs.writeFileSync(path.join(h.ctx.config.dataDir, 'engine', 'lockdown-codex.json'), JSON.stringify({ ok: false, version: CODEX_PIN }))
     expect(await check('codex')).toMatchObject({ status: 'lockdown_failed' })
     fs.writeFileSync(path.join(h.ctx.config.dataDir, 'engine', 'lockdown-codex.json'), JSON.stringify({ ok: false, version: '0.162.0' }))
     expect(await check('codex')).toMatchObject({ status: 'ok' }) // a stale result is not the installed version's verdict
@@ -73,7 +78,7 @@ describe('engines', () => {
   })
   test('verified Codex versions are supported; an unverified version still warns', async () => {
     try {
-      for (const version of ['0.163.0', '0.164.0', '0.165.0', '0.162.0']) {
+      for (const version of [CODEX_PIN, ...CODEX_COMPATIBLE_VERSIONS, '0.162.0']) {
         h.ctx.config.engine.codexBin = fakeBin(bins, 'codex-compatible', `case "$1" in --version) echo "codex-cli ${version}";; login) echo "Logged in using ChatGPT";; esac`)
         expect(await check('codex')).toMatchObject({ version, status: version === '0.162.0' ? 'version_unsupported' : 'ok' })
       }
@@ -82,7 +87,7 @@ describe('engines', () => {
   test('version diagnostics in every locale retain lockdown failures, including unknown versions', async () => {
     const result = path.join(h.ctx.config.dataDir, 'engine', 'lockdown-codex.json')
     try {
-      for (const version of ['0.163.0', '0.164.0', '0.165.0', '0.999.0']) {
+      for (const version of [CODEX_PIN, ...CODEX_COMPATIBLE_VERSIONS, '0.999.0']) {
         h.ctx.config.engine.codexBin = fakeBin(bins, 'codex-diagnostics', `case "$1" in --version) echo "codex-cli ${version}";; login) echo "Logged in using ChatGPT";; esac`)
         for (const locale of ['ko', 'en', 'id'] as const) {
           fs.rmSync(result, { force: true })
@@ -90,7 +95,7 @@ describe('engines', () => {
           const status = await checkEngine('codex', env, true, locale)
           expect(status.status).toBe(version === '0.999.0' ? 'version_unsupported' : 'ok')
           if (version === '0.999.0') {
-            for (const tested of ['0.163.0', '0.164.0', '0.165.0']) expect(status.detail).toContain(tested)
+            for (const tested of [CODEX_PIN, ...CODEX_COMPATIBLE_VERSIONS]) expect(status.detail).toContain(tested)
             expect(status.detail).not.toMatch(/\{\w+\}/)
           }
           for (const recorded of [version, null]) {
@@ -110,7 +115,7 @@ describe('engines', () => {
     try {
       const r = await check('claude-code')
       expect(r).toMatchObject({ authMode: 'managed', status: 'not_logged_in' })
-      expect(r.detail).toContain('AI 연결')
+      expect(r.detail).toContain('계정 추가')
       const cc = credentialsOf(h.ctx)
       setSetting(h.ctx.db, SHARED_SUBSCRIPTIONS_KEY, true) // this case explicitly exercises a shared team subscription
       const id = addCred(cc, 'anthropic-oauth', 'sk-ant-oat01-' + 'f'.repeat(40))
@@ -177,7 +182,8 @@ describe('settings, budgets, usage, audit', () => {
     expect(s).toMatchObject({ teamName: 'Acme', defaultLocale: 'ko', concurrency: 3, auditRetentionDays: 90, chatTrashRetentionDays: 7, browserAllowAll: true })
     expect((await admin.try('PATCH', '/api/admin/settings', { teamName: 'Other' })).status).toBe(403)
     expect((await admin.try('PATCH', '/api/admin/settings', { updateWindow: '25:00' })).status).toBe(400)
-    expect((await admin.call('PATCH', '/api/admin/settings', { updateWindow: '02:00-05:00', trashRetentionDays: 14 })).trashRetentionDays).toBe(14)
+    expect((await admin.call('PATCH', '/api/admin/settings', { updateWindow: '02:00-05:00' })).updateWindow).toBe('02:00-05:00')
+    expect((await owner.call('PATCH', '/api/admin/settings', { trashRetentionDays: 14 })).trashRetentionDays).toBe(14)
     expect((await owner.call('PATCH', '/api/admin/settings', { teamName: 'Acme Corp' })).teamName).toBe('Acme Corp')
     expect((await mem.client.call('GET', '/api/me')).team.name).toBe('Acme Corp')
     const a = await owner.call('GET', '/api/admin/audit?source=admin')
@@ -204,7 +210,7 @@ describe('settings, budgets, usage, audit', () => {
     expect(a.items.find((e: any) => e.action === 'settings.update' && e.detail.browserAllowAll === false)).toBeTruthy()
     // saving the same value again announces nothing; other settings do not announce it
     h.hub.events = []
-    await admin.call('PATCH', '/api/admin/settings', { browserAllowAll: false, trashRetentionDays: 15 })
+    await admin.call('PATCH', '/api/admin/settings', { browserAllowAll: false, introDeckTier: 'quick' })
     expect(announced()).toBe(0)
     // back on (the owner too)
     expect((await owner.call('PATCH', '/api/admin/settings', { browserAllowAll: true })).browserAllowAll).toBe(true)
@@ -213,10 +219,43 @@ describe('settings, budgets, usage, audit', () => {
   })
   test('chat retention is in Me for every member: the chat trash and account deletion texts show the saved value', async () => {
     expect((await mem.client.call('GET', '/api/me')).team.chatTrashRetentionDays).toBe(7)
-    expect((await admin.call('PATCH', '/api/admin/settings', { chatTrashRetentionDays: 3 })).chatTrashRetentionDays).toBe(3)
+    expect((await owner.call('PATCH', '/api/admin/settings', { chatTrashRetentionDays: 3 })).chatTrashRetentionDays).toBe(3)
     expect((await mem.client.call('GET', '/api/me')).team.chatTrashRetentionDays).toBe(3)
     expect((await owner.call('GET', '/api/me')).team.chatTrashRetentionDays).toBe(3)
-    expect((await admin.call('PATCH', '/api/admin/settings', { chatTrashRetentionDays: 7 })).chatTrashRetentionDays).toBe(7)
+    expect((await owner.call('PATCH', '/api/admin/settings', { chatTrashRetentionDays: 7 })).chatTrashRetentionDays).toBe(7)
+  })
+  test('file trash retention is in Me for every member: the project trash confirm names the saved value (QA TC-4971)', async () => {
+    const saved = (await owner.call('GET', '/api/admin/settings')).trashRetentionDays
+    expect((await mem.client.call('GET', '/api/me')).team.trashRetentionDays).toBe(saved)
+    expect((await owner.call('PATCH', '/api/admin/settings', { trashRetentionDays: 21 })).trashRetentionDays).toBe(21)
+    expect((await mem.client.call('GET', '/api/me')).team.trashRetentionDays).toBe(21)
+    expect((await owner.call('GET', '/api/me')).team.trashRetentionDays).toBe(21)
+    expect((await owner.call('PATCH', '/api/admin/settings', { trashRetentionDays: saved })).trashRetentionDays).toBe(saved)
+  })
+  test('retention periods and the update channel are the owner\'s: an admin is refused, the owner changes them, other settings stay the admin\'s', async () => {
+    // an admin who shortened them would have the nightly sweep erase the audit log and old file versions
+    const before = await owner.call('GET', '/api/admin/settings')
+    const tries: Record<string, unknown>[] = [{ auditRetentionDays: 7 }, { fileHistoryRetentionDays: 1 }, { trashRetentionDays: 1 }, { chatTrashRetentionDays: 1 }, { updateChannel: 'beta' }]
+    for (const body of tries) {
+      const r = await admin.try('PATCH', '/api/admin/settings', body)
+      expect(r.status).toBe(403)
+      expect(r.body.error.fields).toEqual({ [`body.${Object.keys(body)[0]}`]: 'owner only' })
+      expect(r.body.error.message).toBeTruthy()
+    }
+    // mixed with an allowed change: nothing of it is saved, and nothing is audited
+    expect((await admin.try('PATCH', '/api/admin/settings', { aiVision: false, auditRetentionDays: 7 })).status).toBe(403)
+    expect(await owner.call('GET', '/api/admin/settings')).toEqual(before)
+    const audited = (await owner.call('GET', '/api/admin/audit?source=admin')).items.filter((e: any) => e.action === 'settings.update' && ('auditRetentionDays' in e.detail || 'updateChannel' in e.detail || 'aiVision' in e.detail))
+    expect(audited).toEqual([])
+    // the same values again (a whole form saved by an admin) are fine
+    expect((await admin.call('PATCH', '/api/admin/settings', { auditRetentionDays: before.auditRetentionDays, updateChannel: before.updateChannel, trashRetentionDays: before.trashRetentionDays })).auditRetentionDays).toBe(before.auditRetentionDays)
+    // other team settings stay the admin's
+    expect((await admin.call('PATCH', '/api/admin/settings', { aiVision: false, answerStepLimit: 120 })).aiVision).toBe(false)
+    expect((await admin.call('PATCH', '/api/admin/settings', { aiVision: true })).aiVision).toBe(true)
+    // the owner changes each of them
+    const next = await owner.call('PATCH', '/api/admin/settings', { auditRetentionDays: 30, fileHistoryRetentionDays: 14, trashRetentionDays: 20, chatTrashRetentionDays: 5, updateChannel: 'beta' })
+    expect(next).toMatchObject({ auditRetentionDays: 30, fileHistoryRetentionDays: 14, trashRetentionDays: 20, chatTrashRetentionDays: 5, updateChannel: 'beta' })
+    await owner.call('PATCH', '/api/admin/settings', { auditRetentionDays: before.auditRetentionDays, fileHistoryRetentionDays: before.fileHistoryRetentionDays, trashRetentionDays: before.trashRetentionDays, chatTrashRetentionDays: before.chatTrashRetentionDays, updateChannel: before.updateChannel })
   })
   test('budgets: subjects checked, current spend shown, checkBudgets for proxy mode', async () => {
     const team = await admin.call('POST', '/api/admin/budgets', { subjectType: 'team', subjectId: null, period: 'month', limitUsd: 100, action: 'warn' })
@@ -243,7 +282,7 @@ describe('settings, budgets, usage, audit', () => {
     expect(u.totals).toEqual({ turns: 3, inputTokens: 1110, outputTokens: 555, costUsd: 2.75 })
     expect(u.rows.map((r: any) => [r.key, r.label, r.turns])).toEqual([['olga', 'Olga Owner', 1], [mem.id, 'MAX', 2]])
     expect((await admin.call('GET', '/api/admin/usage?groupBy=engine')).rows.map((r: any) => [r.key, r.turns])).toEqual([['claude-code', 2], ['codex', 1]])
-    expect((await admin.call('GET', '/api/admin/usage?groupBy=model')).rows.map((r: any) => r.label).sort()).toEqual(['(default)', 'gpt-x', 'sonnet'])
+    expect((await admin.call('GET', '/api/admin/usage?groupBy=model')).rows.map((r: any) => r.label).sort()).toEqual(['(default)', 'Claude Sonnet', 'gpt-x'])
     expect((await admin.call('GET', '/api/admin/usage?groupBy=group')).rows).toEqual([{ key: group, label: 'Ops', turns: 2, inputTokens: 110, outputTokens: 55, costUsd: 0.75 }])
     const from = new Date(Date.now() - 60 * 86_400_000).toISOString()
     const days = (await admin.call('GET', `/api/admin/usage?groupBy=day&from=${encodeURIComponent(from)}`)).rows

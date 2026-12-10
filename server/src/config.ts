@@ -27,9 +27,13 @@ export interface ServerConfig {
   authMode: AuthMode
   /** grep limits */
   grepTimeoutMs: number
-  /** per-turn write limits (disk-fill protection) */
+  /** per-turn write limits: a guard against an AI writing in a loop. The disk is kept by system/storage.ts
+   * assertStorageRoomForAI: the plan's guard on Linux or with a plan, elsewhere (a Mac without a plan) the simple floor
+   * of max(2 GB, 5%) free. A guest has the guest pair (files/turn-write-limits.ts) */
   maxWriteBytesPerTurn: number
   maxFilesWrittenPerTurn: number
+  guestMaxWriteBytesPerTurn: number
+  guestMaxFilesWrittenPerTurn: number
 }
 
 /** a release bundle's own tools (Linux bundle: rg, pandoc, typst, whisper-cli; macOS bundle: bun only): app/<v>/bin next
@@ -42,6 +46,13 @@ const BUNDLE_BIN = path.resolve(import.meta.dir, '..', '..', 'bin')
 export function bundledFontDir(): string | null {
   const dir = process.env.MYCEL_FONT_DIR || path.resolve(import.meta.dir, '..', '..', 'fonts')
   try { return fs.statSync(dir).isDirectory() ? fs.realpathSync(dir) : null } catch { return null }
+}
+
+/** The document skills a Linux bundle ships (resources/doc-skills, Apache-2.0: its README and SOURCE.json), or
+ * MYCEL_DOC_SKILLS_DIR (tests). Its real path, or null. */
+export function bundledDocSkillsDir(): string | null {
+  const dir = process.env.MYCEL_DOC_SKILLS_DIR || path.resolve(import.meta.dir, '..', '..', 'resources', 'doc-skills')
+  try { return fs.statSync(path.join(dir, 'SOURCE.json')).isFile() ? fs.realpathSync(dir) : null } catch { return null }
 }
 
 export function which(name: string, extra: string[] = []): string | null {
@@ -100,8 +111,11 @@ export function defaultConfig(over: Partial<ServerConfig> & { teamRoot: string; 
     claudeBin: which('claude', [path.join(os.homedir(), '.local', 'bin')]) ?? 'claude',
     authMode: 'local-login',
     grepTimeoutMs: 15000,
-    maxWriteBytesPerTurn: 50 * 1024 * 1024,
-    maxFilesWrittenPerTurn: 200,
+    // docs/decisions/20261118-limits-caps.md: Claude Code has no write cap per answer; these only stop a runaway loop
+    maxWriteBytesPerTurn: 1024 * 1024 * 1024,
+    maxFilesWrittenPerTurn: 2000,
+    guestMaxWriteBytesPerTurn: 50 * 1024 * 1024,
+    guestMaxFilesWrittenPerTurn: 200,
     ...over,
     teamRoot: fs.realpathSync(over.teamRoot),
   }

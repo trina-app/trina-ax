@@ -109,25 +109,101 @@ describe('the staged roll-out (tag message "Rollout: all", the manual run\'s inp
     expect(rolloutOf(`Rollout: all\n${NOTES}`, 'tag').rollout).toBe('all')
     expect(rolloutOf(NOTES, '').rollout).toBe('staged')
   })
-  test('the CLI rewrites the notes file and prints rollout= for $GITHUB_OUTPUT', async () => {
-    const f = path.join(T, 'notes.md')
-    fs.writeFileSync(f, `Rollout: all\n\n${NOTES}`)
+  test('the CLI only reads the tag message, writes the notes to --notes-out and prints rollout= for $GITHUB_OUTPUT', async () => {
+    const msg = path.join(T, 'tag-message.md')
+    const notes = path.join(T, 'notes.md')
+    fs.writeFileSync(msg, `Rollout: all\n\n${NOTES}`)
     const out: string[] = []
-    await main(['rollout', f, ''], (s) => out.push(s))
+    await main(['rollout', msg, '', '--notes-out', notes], (s) => out.push(s))
     expect(out.join('')).toBe('rollout=all\n')
-    expect(fs.readFileSync(f, 'utf8')).toBe(NOTES)
+    expect(fs.readFileSync(notes, 'utf8')).toBe(NOTES)
+    expect(fs.readFileSync(msg, 'utf8')).toBe(`Rollout: all\n\n${NOTES}`)
     out.length = 0
-    await main(['rollout', f], (s) => out.push(s))
+    await main(['rollout', notes], (s) => out.push(s))
     expect(out.join('')).toBe('rollout=staged\n')
+  })
+  test('checking a drafted tag message never changes it (0.5.20 was tagged without its "Rollout: all" line)', async () => {
+    const draft = path.join(T, 'tag-draft.txt')
+    const text = `${NOTES}\nRollout: all\n`
+    fs.writeFileSync(draft, text)
+    const out: string[] = []
+    await main(['rollout', draft], (s) => out.push(s))
+    await main(['rollout', draft, 'tag'], (s) => out.push(s))
+    expect(out.join('')).toBe('rollout=all\nrollout=all\n')
+    expect(fs.readFileSync(draft, 'utf8')).toBe(text)
+    await expect(main(['rollout', draft, '--notes-out', draft])).rejects.toThrow(/another file/)
+    await expect(main(['rollout', draft, '--notes-out'])).rejects.toThrow(/usage/)
+    expect(fs.readFileSync(draft, 'utf8')).toBe(text)
   })
   test('the workflow passes it from the tag message (or the input) to both feeds', () => {
     const wf = fs.readFileSync(path.join(ROOT, '.github/workflows/release.yml'), 'utf8')
-    expect(wf).toContain('bun scripts/release/release-ci.ts rollout notes/notes.md "$INPUT_ROLLOUT" | tee -a "$GITHUB_OUTPUT"')
+    expect(wf).toContain('bun scripts/release/release-ci.ts rollout notes/tag-message.md "$INPUT_ROLLOUT" --notes-out notes/notes.md | tee -a "$GITHUB_OUTPUT"')
     expect(wf).toContain('rollout: ${{ steps.notes.outputs.rollout }}')
     expect(wf).toContain('ROLLOUT: ${{ needs.prepare.outputs.rollout }}')
     const publishes = wf.split('\n').filter((l) => /bun scripts\/release\/publish(-server)?\.ts --channel/.test(l))
     expect(publishes.length).toBe(4)
     for (const l of publishes) expect(l.trim().endsWith('--rollout "$ROLLOUT"'), l).toBe(true)
+  })
+})
+
+describe('desktop downloads only (office_only) and the Mac runner', () => {
+  const wf = fs.readFileSync(path.join(ROOT, '.github/workflows/release.yml'), 'utf8')
+  const yaml = Bun.YAML.parse(wf) as { on: { workflow_dispatch: { inputs: Record<string, { type: string; default: unknown }> } }; jobs: Record<string, { if?: string; 'runs-on'?: string; steps?: { name?: string; if?: string; run?: string }[] }> }
+  const step = (job: string, name: string) => yaml.jobs[job]!.steps!.find((s) => s.name === name)!
+
+  test('a manual run can ask for the desktop downloads only; a tag push never does', () => {
+    expect(yaml.on.workflow_dispatch.inputs.office_only).toMatchObject({ type: 'boolean', default: false })
+    expect(yaml.jobs.test!.if).toBe('${{ !inputs.office_only }}')
+    expect(yaml.jobs['build-linux']!.if).toBe('${{ !inputs.office_only }}')
+    expect(yaml.jobs.publish!.if).toContain("(inputs.office_only || (needs.test.result == 'success' && needs.build-linux.result == 'success'))")
+  })
+  test('office_only never signs, publishes or rebuilds the Linux server release', () => {
+    for (const n of ['Unpack the Linux builds', 'Sign the Linux builds (manifest.sig; update archive and install kit)']) expect(step('publish', n).if, n).toBe('${{ !inputs.office_only }}')
+    expect(step('publish', 'Server feed (Linux)').if).toBe("needs.prepare.outputs.feed == 'true' && !inputs.office_only")
+    // the Linux files come from the published GitHub Release, for SHA256SUMS only
+    const dl = step('publish', 'The published Linux files (office_only)')
+    expect(dl.if).toBe('${{ inputs.office_only }}')
+    expect(dl.run).toContain("gh release download \"$TAG\"")
+    expect(dl.run).not.toMatch(/publish-server|release-ci\.ts sign-linux/)
+    // checked against the release's own signed SHA256SUMS, both kits there, and all before anything is published
+    expect(dl.run).toContain('bun scripts/release/release-ci.ts verify-sums published/SHA256SUMS')
+    expect(dl.run).toContain('for a in amd64 arm64')
+    const names = yaml.jobs.publish!.steps!.map((s) => s.name)
+    expect(names.indexOf('The published Linux files (office_only)')).toBeLessThan(names.indexOf('Office feed (zip + Windows installer)'))
+  })
+  test('the Linux desktop app rides along: built without secrets (office_only too), published only when it passed, never holding back the release', () => {
+    const job = yaml.jobs['build-linux-desktop']! as { if?: string; needs?: unknown; 'runs-on'?: string; environment?: unknown; steps?: { name?: string; run?: string; with?: Record<string, string> }[] }
+    expect(job.if).toBeUndefined()
+    expect(job.needs).toBe('prepare')
+    expect(job['runs-on']).toBe('ubuntu-24.04')
+    expect(job.environment).toBeUndefined()
+    expect(JSON.stringify(job)).not.toContain('secrets.')
+    const build = job.steps!.find((x) => x.run?.includes('dist:linux'))!
+    expect(build.run).toContain('bun run --cwd desktop dist:linux -- "-c.extraMetadata.version=$VERSION"')
+    expect(build.run).toContain('bun scripts/plugins/release-check.ts desktop/dist desktop/release')
+    expect(build.run).toContain('for y in latest-linux.yml latest-linux-arm64.yml')
+    const up = job.steps!.find((x) => x.with?.name === 'release-linux-desktop')!
+    for (const f of ['*-linux-amd64.deb', '*-linux-arm64.deb', '*-linux-x86_64.AppImage', '*-linux-arm64.AppImage', 'latest-linux.yml', 'latest-linux-arm64.yml']) expect(up.with!.path).toContain(`desktop/release/${f}`)
+    // publish waits for it but does not need it to pass; the office feed's condition never names it
+    const pub = yaml.jobs.publish! as { needs?: string[]; if?: string }
+    expect(pub.needs).toContain('build-linux-desktop')
+    expect(pub.if).not.toContain('build-linux-desktop')
+    expect(step('publish', 'Office feed (zip + Windows installer)').if).not.toContain('linux-desktop')
+    const feed = step('publish', 'Office feed (zip + Windows installer)').run!
+    // the Linux build is checked first (publish.ts --check-linux); one that fails is left out, never fails the feed step
+    expect(feed).toContain('if [ "${{ steps.desktop.outputs.linux_desktop }}" = true ]; then linux=(--linux in/release-linux-desktop); fi')
+    const which = step('publish', 'Which desktop builds are here').run!
+    expect(which).toContain('! bun scripts/release/publish.ts --check-linux in/release-linux-desktop --version "$VERSION"')
+    expect(which.indexOf('--check-linux')).toBeLessThan(which.indexOf('echo "linux_desktop=$LINUX_DESKTOP_OK" >> "$GITHUB_OUTPUT"'))
+    expect(wf.split('\n').filter((l) => /bun scripts\/release\/publish\.ts --channel/.test(l)).every((l) => l.includes('"${linux[@]}"'))).toBe(true)
+    expect(step('publish', 'Which desktop builds are here').run).toContain('build-linux-desktop did not pass: no Linux desktop app in this release')
+    expect(step('publish', 'SHA256SUMS and its signature').run).toContain('cp in/release-linux-desktop/*.deb in/release-linux-desktop/*.AppImage assets/')
+    const gh = step('github-release', 'Create the release (or add the files to it on a re-run)').run!
+    expect(gh).toContain('missing+=("Linux (desktop app)")')
+    expect(gh).toContain('[ "$LINUX_DESKTOP_OK" = true ]; then')
+  })
+  test('the office zip runner: the input, else the repository variable, else macos-15', () => {
+    expect(yaml.jobs['build-office']!['runs-on']).toBe("${{ inputs.mac_runner || vars.RELEASE_MAC_RUNNER || 'macos-15' }}")
   })
 })
 
@@ -257,6 +333,8 @@ describe('the feed Worker (scripts/release/worker.js)', () => {
     'apps/android/1.0.2/Trina-AX-1.0.2-android.apk': 'apk', 'apps/android/1.0.2/notes.txt': 'not an apk', 'apps/ios/1.0.2/a.apk': 'other',
     // present in the bucket, so only the Worker's own rule can refuse them
     'apps/android/latest/a.apk': 'alias', 'apps/android/1.0.2/sub/a.apk': 'deep', 'apps/android/1.0.2/A.APK': 'case', 'apps/a.apk': 'shallow',
+    'models/whisper/ggml-small-q8_0-49c8fb02.bin': 'model', 'models/whisper/ggml-small-q8_0.bin': 'no hash', 'models/whisper/sub/ggml-x-49c8fb02.bin': 'deep',
+    'models/other/ggml-x-49c8fb02.bin': 'other', 'models/whisper/ggml-small-q8_0-49C8FB02.bin': 'case', 'models/whisper/key-49c8fb02.bin': 'not ggml',
   }
   const env = { BUCKET: fakeBucket(objects) }
   const get = async (w: Awaited<ReturnType<typeof loadWorker>>, p: string, init: RequestInit = {}) => w.fetch(new Request(`https://feed.example${p}`, init), env)
@@ -291,6 +369,20 @@ describe('the feed Worker (scripts/release/worker.js)', () => {
     expect(await r.text()).toBe('apk')
     expect((await get(w, p, { headers: { range: 'bytes=1-2' } })).status).toBe(206)
     for (const bad of ['/apps/android/1.0.2/notes.txt', '/apps/ios/1.0.2/a.apk', '/apps/android/latest/a.apk', '/apps/android/1.0.2/', '/apps/android/1.0.2/sub/a.apk', '/apps/android/1.0.2/A.APK', '/apps/a.apk', '/apps/']) {
+      expect((await get(w, bad)).status, bad).toBe(404)
+    }
+    expect((await get(w, p, { method: 'PUT' })).status).toBe(405)
+  })
+
+  test('models/whisper/: the Windows app\'s speech model by name and sha prefix, immutable, with Range; nothing else', async () => {
+    const w = await loadWorker()
+    const p = '/models/whisper/ggml-small-q8_0-49c8fb02.bin'
+    const r = await get(w, p)
+    expect(r.status).toBe(200)
+    expect(r.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
+    expect(await r.text()).toBe('model')
+    expect((await get(w, p, { headers: { range: 'bytes=1-2' } })).status).toBe(206)
+    for (const bad of ['/models/whisper/ggml-small-q8_0.bin', '/models/whisper/sub/ggml-x-49c8fb02.bin', '/models/other/ggml-x-49c8fb02.bin', '/models/whisper/ggml-small-q8_0-49C8FB02.bin', '/models/whisper/key-49c8fb02.bin', '/models/whisper/', '/models/']) {
       expect((await get(w, bad)).status, bad).toBe(404)
     }
     expect((await get(w, p, { method: 'PUT' })).status).toBe(405)

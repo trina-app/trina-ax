@@ -3,13 +3,16 @@
 // token became a chat title on screen, 2026-10-28). The AI that answers then names the chat with the set_title tool
 // (tools.ts), offered only while the title is still automatic, in the chat's first two messages and never in a
 // scheduled run. A rename by the person ends that for good. Where a title came from is chats.title_source:
-// 'auto' | 'ai' | 'user' | 'schedule' | 'legacy' (made before the column existed; never renamed by the AI).
+// 'auto' | 'ai' | 'user' | 'schedule' | 'legacy' (made before the column existed; never renamed by the AI) | 'fork' (a
+// continuation's "<original> (이어서)", chat/fork.ts: its first new message replaces it with that message's placeholder
+// and makes it 'auto', chat/runtime.ts; copied messages never count as the chat's first ones,
+// docs/decisions/20261128-fork-retitle-first-message.md).
 import type { Database } from 'bun:sqlite'
-import { hideThreadRef, SIDE_CHAT_QUICK, sideQuickOf, sideQuoteOf, type Attachment } from '@mycel/shared/api'
+import { hideThreadRef, SIDE_CHAT_QUICK, sideQuickOf, sideQuoteOf, skillLabel, type Attachment } from '@mycel/shared/api'
 import { hasSecret, maskSecrets } from '@mycel/shared'
 import { HIDDEN } from '../integrations/connections/hide'
 
-/** Placeholder length in graphemes (the sidebar shows about this much). */
+/** Placeholder length in graphemes (a row of the Trina list shows about this much). */
 export const PLACEHOLDER_MAX = 40
 /** The AI's title: 2–60 characters. */
 export const AI_TITLE_MIN = 2
@@ -93,7 +96,8 @@ function lineTitle(line: string, known?: KnownSecrets): string | null {
 export function placeholderTitle(content: string, atts: Pick<Attachment, 'name' | 'source'>[] = [], known?: KnownSecrets, sideChat = false): string {
   const quote = sideChat ? sideQuoteOf(content) : null
   if (quote) {
-    const subject = quote.kind === 'file' ? quote.name : placeholderTitle(quote.text, [], known)
+    // (a thread line names no message: the question is the title)
+    const subject = quote.kind === 'file' ? quote.name : quote.kind === 'thread' ? '' : placeholderTitle(quote.text, [], known)
     const quick = sideQuickOf(quote.question)
     if (quick) return lineTitle(subject ? `${SIDE_CHAT_QUICK[quick.key].label[quick.locale]}: ${subject}` : SIDE_CHAT_QUICK[quick.key].label[quick.locale], known) ?? ''
     return placeholderTitle(quote.question.trim() ? quote.question : subject, atts, known)
@@ -141,18 +145,36 @@ export function cleanAiTitle(raw: string): AiTitle {
   return { ok: true, title: cutTitle(s, AI_TITLE_MAX) }
 }
 
-/** Whether this turn may name the chat (set_title): the title is still automatic, the chat is at its first or second
- * message, and nobody is reading along live in a scheduled run. */
+/** Whether this turn may name the chat (set_title): the title is still automatic (a continuation's "(이어서)" title
+ * too), the chat is at its first or second message of its own (a continuation's copied messages do not count), and
+ * nobody is reading along live in a scheduled run. */
 export function titleToolOffered(db: Database, chatId: string, clientKind: string | null): boolean {
   if (clientKind === 'schedule') return false
-  const r = db.query(`SELECT title_source AS s, (SELECT COUNT(*) FROM messages WHERE chat_id = chats.id AND role = 'user') AS n
+  const r = db.query(`SELECT title_source AS s, (SELECT COUNT(*) FROM messages WHERE chat_id = chats.id AND role = 'user' AND fork_copy = 0) AS n
     FROM chats WHERE id = ? AND deleted_at IS NULL`).get(chatId) as { s: string; n: number } | null
-  return !!r && r.s === 'auto' && r.n <= AI_TITLE_MESSAGES
+  // a continuation not named yet: only once it has a message of its own (a regenerated copied answer names nothing new)
+  return !!r && (r.s === 'auto' || (r.s === 'fork' && r.n >= 1)) && r.n <= AI_TITLE_MESSAGES
 }
 
 /** The AI's title, only while the title is still automatic (a rename by the person in the meantime wins). */
 export function setAiTitle(db: Database, chatId: string, title: string): boolean {
-  return db.query("UPDATE chats SET title = ?, title_source = 'ai' WHERE id = ? AND title_source = 'auto' AND deleted_at IS NULL").run(title, chatId).changes > 0
+  return db.query("UPDATE chats SET title = ?, title_source = 'ai' WHERE id = ? AND title_source IN ('auto', 'fork') AND deleted_at IS NULL").run(title, chatId).changes > 0
+}
+
+/** A chat started from a skill ("/card-news …", a skill chip or a skill's form) whose title is still the placeholder of
+ * that message: the skill's name people read ("Promo cards", shared skillLabel), never "/card-news" (owner
+ * 2026-11-11). The title stays automatic, so the AI may still name the chat (set_title); a rename by the person wins. */
+export function skillPlaceholderTitle(db: Database, chatId: string, skill: { name: string; title?: string | null }, alias?: string): string | null {
+  const r = db.query("SELECT title FROM chats WHERE id = ? AND title_source = 'auto' AND deleted_at IS NULL").get(chatId) as { title: string | null } | null
+  const fold = (x: string) => x.normalize('NFC').toLowerCase()
+  const current = fold(r?.title ?? '')
+  // the placeholder of "/<name> …" (or the skill's folder name, which runs it too): the name alone, or the name and
+  // the first words after it (cut: "…")
+  const started = (key: string) => { const slash = fold(`/${key}`); return current === slash || current.startsWith(`${slash} `) || current.startsWith(`${slash}…`) }
+  if (!r || !(started(skill.name) || (!!alias && started(alias)))) return null
+  const title = cutTitle(skillLabel(skill).replace(INVISIBLE, ' ').replace(/\s+/g, ' ').trim(), AI_TITLE_MAX)
+  if (!MEANINGFUL.test(title)) return null
+  return db.query("UPDATE chats SET title = ? WHERE id = ? AND title_source = 'auto' AND title = ? AND deleted_at IS NULL").run(title, chatId, r.title).changes > 0 ? title : null
 }
 
 export const TITLE_SCAN_KEY = 'chat.titleSecretScan'

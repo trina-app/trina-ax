@@ -123,6 +123,10 @@ export const EnrollRestore = z.object({
   credentialsKeyAge: AgeArmored.nullable(),
   /** verify only: what the restored copy must hold */
   expect: RestoreExpect.nullable(),
+  /** restore only, true only for a server move (a paid upgrade off the trial host, a host migration) whose newest backup
+   *  is the move's `final` backup of the stopped server: the restore keeps the sign-ins of that backup (admin.js
+   *  restore-artifacts --keep-sign-ins). Absent or false: every sign-in ends, as for any older copy. */
+  keepSignIns: z.boolean().optional(),
 })
 export type EnrollRestore = z.infer<typeof EnrollRestore>
 
@@ -150,7 +154,7 @@ export function enrollResponseProblem(mode: EnrollMode, r: EnrollResponse): stri
       if (!r.server || !r.relayRegistration || r.setupToken || !r.restore || r.restore.expect) return 'restore: server, relayRegistration and restore (without expect), no setupToken'
       break
     case 'verify':
-      if (r.server || r.relayRegistration || r.setupToken || !r.restore?.expect || r.restore.credentialsKeyAge) return 'verify: only restore with expect (no credentials key)'
+      if (r.server || r.relayRegistration || r.setupToken || !r.restore?.expect || r.restore.credentialsKeyAge || r.restore.keepSignIns) return 'verify: only restore with expect (no credentials key, no keepSignIns)'
       break
     case 'reattach':
       if (!r.server || !r.relayRegistration || r.setupToken || r.restore) return 'reattach: server and relayRegistration only'
@@ -169,7 +173,12 @@ export type EnrollErrorCode = z.infer<typeof EnrollErrorCode>
 /** What a restore test (mode verify) found: mycel-enroll writes it into enroll-status.json and ax-hostd hands it back
  * in the createTenant result (`verify`), where the control plane compares it with `expect`. schemaVersion is null when
  * the restored DB could not be opened. */
-export const EnrollVerify = z.object({ ok: z.boolean(), files: z.number().int(), bytes: z.number().int(), schemaVersion: z.number().int().nullable(), seconds: z.number() })
+export const EnrollVerify = z.object({
+  ok: z.boolean(), files: z.number().int(), bytes: z.number().int(), schemaVersion: z.number().int().nullable(), seconds: z.number(),
+  /** why the check failed (the team server's text, or the error of the check run); absent when it passed and from an
+   *  older mycel-enroll */
+  problem: z.string().max(500).optional(),
+})
 export type EnrollVerify = z.infer<typeof EnrollVerify>
 
 /** /run/ax/enroll-status.json, as mycel-enroll writes it (native/cmd/mycel-enroll/files.go statusFile); ax-hostd reads

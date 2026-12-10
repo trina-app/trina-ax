@@ -1,6 +1,7 @@
 // Onboarding stream E: the team invite link (server/src/auth/team-links.ts, shared/src/api/team-links.ts). Create,
 // re-show, replace and revoke; members only; uses, seats and expiry; the per-link rate limit; the token only in the
-// #fragment and only sealed at rest; the skill deep link checked against the new member's access; the owners' inbox.
+// #fragment and only sealed at rest; the link's skill checked against the new member's access (they land on Home all
+// the same: docs/DECISIONS.md "A new member lands on Home"); the owners' inbox.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -8,7 +9,6 @@ import path from 'node:path'
 import { Plan, setPlanForTests } from '../../server/src/system/limits'
 import { DEFAULT_LIMITS } from '../../server/src/auth/rate-limit'
 import { addMember, harness, withOwner, type Client, type Harness } from './a-lib'
-import { joinNext } from '../../web/src/lib/team-link'
 import { profilePrefill } from '@mycel/shared/api'
 
 const PW = 'tulip meadow 2026'
@@ -251,10 +251,97 @@ describe('joining', () => {
       const item = inbox.items.find((x: any) => x.code === 'team.joined' && x.sourceId === r.body.me.user.id)
       expect(item).toMatchObject({ eventType: 'team.joined', link: null, joined: { name: 'Joy Joiner' } })
     }
+    // the rest of the team sees one line in the everyone room, written as the new member
+    const room = ((await owner.call('GET', '/api/rooms')).items as any[]).find((x) => x.kind === 'all')
+    expect(((await owner.call('GET', `/api/rooms/${room.id}/messages`)).items as any[]).at(-1)).toMatchObject({ event: { type: 'joined' }, author: { id: r.body.me.user.id } })
     // the person who joined gets nothing about it
     const self = h.client({ ip: '10.9.3.3' })
     await self.login(r.body.me.user.username, PW)
     expect((await self.call('GET', '/api/notifications')).items.filter((x: any) => x.code === 'team.joined')).toEqual([])
+  })
+})
+
+describe('changing the groups of the open link (QA TC-458)', () => {
+  test('admins replace the groups; same address, uses and expiry; only people who join afterwards get them; audited', async () => {
+    const leads = await owner.call('POST', '/api/admin/groups', { name: 'Leads' })
+    const sales = await owner.call('POST', '/api/admin/groups', { name: 'Field Team' })
+    const { link } = await admin.call('POST', '/api/admin/team-link', { groupIds: [leads.id] })
+    const early = await join(tokenOf(link.url))
+    expect(early.status).toBe(201)
+    expect(early.body.me.groups.map((x: any) => x.id)).toEqual([leads.id])
+    // a member cannot
+    const m = await addMember(h, owner, { username: 'mo' })
+    expect((await m.client.try('PATCH', '/api/admin/team-link', { groupIds: [sales.id] })).status).toBe(403)
+    // an admin replaces them
+    const r = await admin.call('PATCH', '/api/admin/team-link', { groupIds: [sales.id] })
+    expect(r.link).toMatchObject({ id: link.id, url: link.url, groupIds: [sales.id], uses: 1, maxUses: link.maxUses, expiresAt: link.expiresAt, state: 'active' })
+    const row = h.ctx.db.query('SELECT token_hash FROM team_links WHERE id = ?').get(link.id) as { token_hash: string }
+    expect(row.token_hash).toBe(crypto.createHash('sha256').update(tokenOf(link.url)).digest('hex'))
+    const a = audits(h, 'team_link.update').at(-1)!
+    expect(a).toMatchObject({ actor_id: adminId, target: link.id })
+    expect(JSON.parse(a.detail)).toMatchObject({ groupIds: [sales.id], from: [leads.id] })
+    // the next join gets the new groups; the one before keeps theirs
+    const late = await join(tokenOf(link.url))
+    expect(late.body.me.groups.map((x: any) => x.id)).toEqual([sales.id])
+    const earlyUser = (await owner.call('GET', '/api/admin/users')).items.find((u: any) => u.id === early.body.me.user.id)
+    expect(earlyUser.groupIds).toEqual([leads.id])
+    // no groups at all
+    expect((await owner.call('PATCH', '/api/admin/team-link', { groupIds: [] })).link.groupIds).toEqual([])
+    expect((await join(tokenOf(link.url))).body.me.groups).toEqual([])
+  })
+
+  test('a join in flight while the groups change gets the groups of the moment it is written, not of when it started', async () => {
+    const before = await owner.call('POST', '/api/admin/groups', { name: 'Old Crew' })
+    const after = await owner.call('POST', '/api/admin/groups', { name: 'New Crew' })
+    const { link } = await owner.call('POST', '/api/admin/team-link', { groupIds: [before.id] })
+    // the join reads the link, then waits on the slow password hash; the admin changes the groups meanwhile
+    const pending = join(tokenOf(link.url))
+    await new Promise((r) => setTimeout(r, 5))
+    await owner.call('PATCH', '/api/admin/team-link', { groupIds: [after.id] })
+    const r = await pending
+    expect(r.status).toBe(201)
+    expect(r.body.me.groups.map((x: any) => x.id)).toEqual([after.id])
+    expect(JSON.parse(audits(h, 'team_link.join').at(-1)!.detail).groupIds).toEqual([after.id])
+  })
+
+  test('the replaced groups cannot open the link\'s skill: it is taken off (audited), not refused; Save with nothing changed writes nothing', async () => {
+    const g = await owner.call('POST', '/api/admin/groups', { name: 'Pitchers' })
+    const other = await owner.call('POST', '/api/admin/groups', { name: 'Others' })
+    await owner.call('POST', '/api/admin/folders', { path: 'skills/pitchers', limited: true, rules: [{ subjectType: 'group', subjectId: g.id, access: 'read' }] })
+    writeSkill(h, 'skills/pitchers/deck/SKILL.md', 'deck')
+    const { link } = await owner.call('POST', '/api/admin/team-link', { skillPath: 'skills/pitchers/deck/SKILL.md', groupIds: [g.id] })
+    expect(link.groupsChosen).toBe(false)
+    // the same groups: no write, no audit row
+    const n = audits(h, 'team_link.update').length
+    expect((await owner.call('PATCH', '/api/admin/team-link', { groupIds: [g.id] })).link.groupsChosen).toBe(false)
+    expect(audits(h, 'team_link.update').length).toBe(n)
+    // a skill asked for that the groups cannot open is still refused
+    expect((await owner.try('PATCH', '/api/admin/team-link', { groupIds: [other.id], skillPath: 'skills/pitchers/deck/SKILL.md' })).status).toBe(400)
+    // the link's own skill: taken off, so the wrong group can still be taken off the link
+    const r = await owner.call('PATCH', '/api/admin/team-link', { groupIds: [other.id] })
+    expect(r.link).toMatchObject({ groupIds: [other.id], skill: null, groupsChosen: true })
+    expect(JSON.parse(audits(h, 'team_link.update').at(-1)!.detail)).toMatchObject({ groupIds: [other.id], from: [g.id], skillPath: null, skillCleared: 'skills/pitchers/deck/SKILL.md' })
+  })
+
+  test('unknown groups are refused; a group deleted since drops out; no change on an expired or revoked link', async () => {
+    const temp = await owner.call('POST', '/api/admin/groups', { name: 'Temp' })
+    const keep = await owner.call('POST', '/api/admin/groups', { name: 'Keep' })
+    await owner.call('POST', '/api/admin/team-link', { groupIds: [temp.id, keep.id], expiresInDays: 7 })
+    const bad = await owner.try('PATCH', '/api/admin/team-link', { groupIds: ['01890a5d-ac96-7000-8000-000000000000'] })
+    expect(bad.status).toBe(400)
+    expect((await owner.call('GET', '/api/admin/team-link')).link.groupIds).toEqual([temp.id, keep.id])
+    await owner.call('DELETE', `/api/admin/groups/${temp.id}`)
+    // a skill-only change keeps the groups (the deleted one gone)
+    expect((await owner.call('PATCH', '/api/admin/team-link', {})).link.groupIds).toEqual([keep.id])
+    h.advance(7 * 86_400_000 + 1000)
+    try {
+      const r = await owner.try('PATCH', '/api/admin/team-link', { groupIds: [] })
+      expect(r.status).toBe(410)
+      expect(r.body.error.params.reason).toBe('expired')
+    } finally { h.advance(-(7 * 86_400_000 + 1000)) }
+    expect((await owner.call('GET', '/api/admin/team-link')).link.groupIds).toEqual([keep.id])
+    await owner.call('DELETE', '/api/admin/team-link')
+    expect((await owner.try('PATCH', '/api/admin/team-link', { groupIds: [] })).status).toBe(404)
   })
 })
 
@@ -279,14 +366,15 @@ describe('seats', () => {
     const full = await join(t)
     expect(full.status).toBe(409)
     expect(full.body.error.params.reason).toBe('seat_limit')
+    expect(full.body.error.params.changePlan).toBeUndefined() // the person joining is not told to change the plan
     expect((await owner.call('GET', '/api/admin/team-link')).link.uses).toBe(2)
     // no new link while every seat is taken
     expect((await owner.try('POST', '/api/admin/team-link', {})).body.error.params.reason).toBe('seat_limit')
   })
 })
 
-describe('skill deep link', () => {
-  test('a readable team skill: the new member lands on its form; a skill new members cannot read is refused', async () => {
+describe('the link\'s skill', () => {
+  test('a readable team skill: the new member still lands on Home; a skill new members cannot read is refused', async () => {
     setPlanForTests(null)
     writeSkill(h, 'skills/marketing/ad-copy/SKILL.md', 'ad-copy')
     const { link } = await owner.call('POST', '/api/admin/team-link', { skillPath: 'skills/marketing/ad-copy/SKILL.md' })
@@ -295,25 +383,26 @@ describe('skill deep link', () => {
     expect((await info(tokenOf(link.url))).body).toMatchObject({ skillName: 'ad-copy', skillTitle: 'ad-copy' })
     const r = await join(tokenOf(link.url))
     expect(r.status).toBe(201)
-    expect(r.body.next).toBe(`/skills?run=${encodeURIComponent('skills/marketing/ad-copy/SKILL.md')}`)
+    expect(r.body.next).toBeNull()
+    expect(r.body).not.toHaveProperty('skillBy')
     // not a skill, someone's personal skill, a missing file: refused
     for (const p of ['shared/x.md', `users/${adminId}/skills/mine/SKILL.md`, 'skills/nope/SKILL.md', '../etc/passwd']) {
       expect((await owner.try('POST', '/api/admin/team-link', { skillPath: p })).status).toBe(400)
     }
   })
 
-  test('a skill with a title: the card and the join page name it by its title, the deep link still by its path', async () => {
+  test('a skill with a title: the card and the join page\'s details name it by its title; the join goes Home', async () => {
     setPlanForTests(null)
     writeSkill(h, 'skills/marketing/ad-copy/SKILL.md', 'ad-copy', '광고 문구')
     const { link } = await owner.call('POST', '/api/admin/team-link', { skillPath: 'skills/marketing/ad-copy/SKILL.md' })
     expect(link.skill).toEqual({ path: 'skills/marketing/ad-copy/SKILL.md', name: 'ad-copy', title: '광고 문구' })
     expect((await info(tokenOf(link.url))).body).toMatchObject({ skillName: 'ad-copy', skillTitle: '광고 문구' })
-    expect((await join(tokenOf(link.url))).body.next).toBe(`/skills?run=${encodeURIComponent('skills/marketing/ad-copy/SKILL.md')}`)
+    expect((await join(tokenOf(link.url))).body.next).toBeNull()
   })
 
-  test('the folder rules decide: a group-only skill needs that group on the link, and a lost right drops the deep link', async () => {
+  test('the folder rules decide: a group-only skill needs that group on the link, and a lost right takes it off the join details', async () => {
     const g = await owner.call('POST', '/api/admin/groups', { name: 'Sales' })
-    const folder = await owner.call('POST', '/api/admin/folders', { path: 'skills/sales', rules: [{ subjectType: 'everyone', subjectId: null, access: 'none' }, { subjectType: 'group', subjectId: g.id, access: 'read' }] })
+    const folder = await owner.call('POST', '/api/admin/folders', { path: 'skills/sales', limited: true, rules: [{ subjectType: 'group', subjectId: g.id, access: 'read' }] })
     writeSkill(h, 'skills/sales/pitch/SKILL.md', 'pitch')
     const bad = await owner.try('POST', '/api/admin/team-link', { skillPath: 'skills/sales/pitch/SKILL.md' })
     expect(bad.status).toBe(400)
@@ -321,7 +410,7 @@ describe('skill deep link', () => {
     const { link } = await owner.call('POST', '/api/admin/team-link', { skillPath: 'skills/sales/pitch/SKILL.md', groupIds: [g.id] })
     expect((await info(tokenOf(link.url))).body.skillName).toBe('pitch')
     // the group loses the folder after the link was made: joining still works, but lands on Home
-    await owner.call('PUT', `/api/admin/folders/${folder.id}/rules`, { rules: [{ subjectType: 'everyone', subjectId: null, access: 'none' }] })
+    await owner.call('PUT', `/api/admin/folders/${folder.id}/rules`, { limited: true, rules: [] })
     expect((await info(tokenOf(link.url))).body).toMatchObject({ skillName: null, skillTitle: null })
     const r = await join(tokenOf(link.url))
     expect(r.status).toBe(201)
@@ -329,7 +418,7 @@ describe('skill deep link', () => {
     expect((await owner.call('GET', '/api/admin/team-link')).link.skill).toEqual({ path: 'skills/sales/pitch/SKILL.md', name: 'pitch', title: 'pitch' })
   })
 
-  test('a skill of a recommended pack (onboarding C): the new member lands on its form, and their own list carries it with its fields', async () => {
+  test('a skill of a recommended pack (onboarding C): the new member lands on Home, and their own list carries it with its fields', async () => {
     setPlanForTests(null)
     expect((await owner.try('POST', '/api/onboarding/packs/work/install')).status).toBe(200)
     expect((await owner.try('PUT', '/api/onboarding/profile', { website: 'https://www.acme.example/', oneLine: '', products: 'Paper planners', audience: 'Small offices', tone: ['friendly'], avoid: '', sources: [] })).status).toBe(200)
@@ -338,10 +427,9 @@ describe('skill deep link', () => {
     const c = h.client({ ip: '10.9.1.1' })
     const r = await join(tokenOf(link.url), { tokenMode: 'cookie' }, c)
     expect(r.status).toBe(201)
-    // the address the join page goes to (web/src/lib/team-link.ts joinNext keeps exactly this one)
-    const next = joinNext(r.body.next)
-    expect(next).toBe(`/skills?run=${encodeURIComponent(skillPath)}`)
-    const run = new URL(next, 'http://x').searchParams.get('run')
+    expect(r.body.next).toBeNull()
+    // the skill as Team skills opens it for that member (/skills?run=<path>)
+    const run = skillPath
     // what the Skills page's form reads as that member: the skill by that path, with its fields, the only one of its
     // name (so "/humanizer" runs it), and the company profile for the fields that ask for it
     const items = (await c.call('GET', '/api/skills')).items as { path: string; name: string; inputs?: { name: string; prefill?: string }[] }[]
@@ -358,8 +446,8 @@ describe('the token never travels in a path or query', () => {
   test('no team-link endpoint takes it in a path or a query', async () => {
     const { listEndpoints } = await import('@mycel/shared/api')
     const eps = listEndpoints().filter((x) => /team-link/.test(x.ep.path))
-    // make, show, change (PATCH), revoke, info, join
-    expect(eps.length).toBe(6)
+    // make, show, change (PATCH), revoke, info, join, join with Google (auth/google-signup.ts)
+    expect(eps.length).toBe(7)
     for (const { name, ep } of eps) expect({ name, param: ep.path.includes(':'), query: !!ep.query }).toEqual({ name, param: false, query: false })
   })
 

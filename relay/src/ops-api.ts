@@ -15,11 +15,12 @@ import {
 import {
   MAX_HOLD_TTL_SEC, OPS_MAX_BODY, OPS_REPLAY_MAX, OPS_REPLAY_WINDOW_MS, OPS_SCOPES, OPS_SIG_MAX_SKEW_MS, TEAM_ORIGINS,
   opsScopeFor, opsSigningString, parseClaimRequest, parseCreateTeamRequest, parseHoldRequest, parseKeyRequest,
-  parseMaintenanceRequest, parseNoticeRequest, parseOpsAuthorizationHeader, parseRenameRequest, parseSuspendRequest,
+  parseMaintenanceRequest, parseNoticeRequest, parseOpsAuthorizationHeader, parseRenameRequest, parseSleepRequest, parseSuspendRequest,
   type OperatorKey, type OperatorTeamInfo, type OpsErrorCode, type OpsScope, type OpsStats, type Parsed, type TeamOrigin,
 } from '@mycel/shared/cloud-protocol/relay-ops'
 import { teamAddress } from './config.ts'
 import { RegistryError, type TeamRow } from './registry.ts'
+import { ReplayCache } from './replay.ts'
 import type { RelayServer } from './relay.ts'
 
 export class OpsKeysError extends Error { name = 'OpsKeysError' }
@@ -30,15 +31,22 @@ export function parseOperatorKeys(text: string): OperatorKey[] {
   try { raw = JSON.parse(text) } catch { throw new OpsKeysError('operator-keys.json is not JSON') }
   if (!Array.isArray(raw)) throw new OpsKeysError('operator-keys.json must be an array')
   const seen = new Set<string>()
+  const seenKeys = new Map<string, string>()
   return raw.map((k, i) => {
     const o = k as Record<string, unknown>
     if (typeof o !== 'object' || o === null) throw new OpsKeysError(`key ${i}: not an object`)
     if (typeof o.keyId !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(o.keyId)) throw new OpsKeysError(`key ${i}: keyId`)
     if (seen.has(o.keyId)) throw new OpsKeysError(`key ${o.keyId}: listed twice`)
     seen.add(o.keyId)
-    if (typeof o.publicKey !== 'string' || !parsePublicKey(o.publicKey)) throw new OpsKeysError(`key ${o.keyId}: publicKey must be a base64 SPKI Ed25519 key`)
+    const pub = typeof o.publicKey === 'string' ? parsePublicKey(o.publicKey) : null
+    if (!pub) throw new OpsKeysError(`key ${o.keyId}: publicKey must be a base64 SPKI Ed25519 key`)
+    // one spelling per key: the replay cache is kept per public key, and a key under two ids would be two signers
+    const publicKey = pub.export({ format: 'der', type: 'spki' }).toString('base64')
+    const other = seenKeys.get(publicKey)
+    if (other !== undefined) throw new OpsKeysError(`key ${o.keyId}: the same publicKey is already listed as ${other}`)
+    seenKeys.set(publicKey, o.keyId)
     if (!Array.isArray(o.scopes) || !o.scopes.length || !o.scopes.every((s) => (OPS_SCOPES as readonly unknown[]).includes(s))) throw new OpsKeysError(`key ${o.keyId}: scopes must be some of ${OPS_SCOPES.join(', ')}`)
-    return { keyId: o.keyId, publicKey: o.publicKey, label: typeof o.label === 'string' ? o.label : '', scopes: o.scopes as OpsScope[] }
+    return { keyId: o.keyId, publicKey, label: typeof o.label === 'string' ? o.label : '', scopes: o.scopes as OpsScope[] }
   })
 }
 
@@ -55,8 +63,8 @@ export class OpsApi {
   private keys: OperatorKey[] = []
   private keysMtime = -1
   private keysError: string | null = null
-  /** signature -> time it may be used again (replay cache, memory only) */
-  private seen = new Map<string, number>()
+  /** signed requests seen within the whole clock window (memory only); OPS_REPLAY_MAX per operator public key */
+  private seen = new ReplayCache(Math.max(OPS_REPLAY_WINDOW_MS, 2 * OPS_SIG_MAX_SKEW_MS) + 1, OPS_REPLAY_MAX, 10 * OPS_REPLAY_MAX)
   readonly counters = { requests: 0, authFailures: 0, replays: 0, forbidden: 0 }
 
   private relay: RelayServer
@@ -124,12 +132,14 @@ export class OpsApi {
     if (!key) throw fail('unknown operator key')
     const now = this.now()
     if (Math.abs(now - auth.ts) > OPS_SIG_MAX_SKEW_MS) throw fail('request timestamp out of range (check the clock)')
-    if (!verifyB64(key.publicKey, opsSigningString(method, target, auth.ts, body), auth.sig)) throw fail('bad signature')
-    // replay: the same signed request again within the window (after the signature check: only real signatures are kept)
-    for (const [s, until] of this.seen) { if (until > now) break; this.seen.delete(s) }
-    if (this.seen.has(auth.sig)) { this.counters.replays++; throw new OpsFail(409, 'replayed', 'this signed request was already used; sign it again') }
-    if (this.seen.size >= OPS_REPLAY_MAX) { const first = this.seen.keys().next().value; if (first !== undefined) this.seen.delete(first) }
-    this.seen.set(auth.sig, now + OPS_REPLAY_WINDOW_MS)
+    const signed = opsSigningString(method, target, auth.ts, body)
+    if (!verifyB64(key.publicKey, signed, auth.sig)) throw fail('bad signature')
+    // replay: the same signed request again within the window, keyed on the signed message, not the base64 text (after
+    // the signature check: only real signatures are kept). Per public key (in one spelling, see parseOperatorKeys), not
+    // per keyId: the keyId is not signed, so the same key under another id must not make a copied call new again.
+    const verdict = this.seen.check(key.publicKey, signed, now)
+    if (verdict === 'replayed') { this.counters.replays++; throw new OpsFail(409, 'replayed', 'this signed request was already used; sign it again') }
+    if (verdict === 'full') throw new OpsFail(503, 'internal', 'too many signed requests just now, try again shortly')
     return key
   }
 
@@ -139,6 +149,7 @@ export class OpsApi {
       teamId: t.id, name: t.name, status: t.status, address: teamAddress(this.relay.cfg, t.name), lastHeartbeatAt: t.last_heartbeat_at,
       origin: t.origin, externalRef: t.external_ref, region: t.region, suspendReason: t.suspend_reason,
       maintenanceUntil: t.maintenance_until && Date.parse(t.maintenance_until) > this.now() ? t.maintenance_until : null,
+      sleepingSince: t.sleeping_since ?? null,
       online: live.online, conns: live.conns, lastConnectedAt: t.last_connected_at, lastVersion: t.last_version,
       memberCount: t.member_count === null || t.member_count === undefined ? null : Number(t.member_count), createdAt: t.created_at,
     }
@@ -249,7 +260,7 @@ export class OpsApi {
         if (!verifyB64(b.publicKey, keyRotationString(id, b.publicKey), b.newKeySig)) throw new OpsFail(401, 'bad_signature', 'the new key did not sign the rotation')
         return send(res, 200, this.info(reg.team(id)!))
       }
-      reg.rotateKey(id, b.publicKey, b.newKeySig)
+      reg.rotateKey(id, b.publicKey, b.newKeySig, { reuseOwn: true })
       this.relay.disconnectTeam(id, ControlClose.AUTH_FAILED, 'key rotated')
       this.audit(keyId, 'teams.key', id)
       return send(res, 200, this.info(reg.team(id)!))
@@ -281,6 +292,18 @@ export class OpsApi {
       changed()
       this.audit(keyId, 'teams.maintenance', id, b.untilMs === null ? 'off' : `until=${new Date(b.untilMs).toISOString()}`)
       return send(res, 204, null)
+    }
+    if (method === 'POST' && action === 'sleep') {
+      // F2: the control plane marks the team asleep just before it hibernates the VM (and awake again when a wake
+      // fails or is cancelled). Live connections stay: they drop when the VM sleeps; a connect clears the flag.
+      const b = take(parseSleepRequest(json))
+      const t = this.team(id)
+      if (!!t.sleeping_since !== b.sleeping) {
+        reg.setSleeping(id, b.sleeping)
+        changed()
+        this.audit(keyId, 'teams.sleep', id, b.sleeping ? 'on' : 'off')
+      }
+      return send(res, 200, this.info(reg.team(id)!))
     }
     if (method === 'POST' && action === 'notice') {
       const b = take(parseNoticeRequest(json))

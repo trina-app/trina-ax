@@ -1,18 +1,21 @@
 /* The desktop app's own screens: welcome / team list and the browser pane toolbar. The values are the web app's tokens
    (web/src/theme.edition.css, docs/DESIGN-SYSTEM.md): --bg = --c-canvas, --panel = --c-surface, --chrome = --c-subtle,
-   --hover = --c-hover, --text = --c-ink, --accent-ink = text on the accent, --accent-text = the accent as text,
+   --hover = --c-hover, --text = --c-ink, --muted = --c-muted, --faint = --c-faint, --accent-ink = text on the accent, --accent-text = the accent as text,
    --field-border = the edge of a field or a bordered button (>= 3:1), --warn-bg = --c-warn-soft. */
 :root {
   --bg: #fcfbf8;
   --panel: #ffffff;
   --text: #14110f;
   --muted: #514b45;
+  --faint: #6b645d;
   --line: #e9e3d8;
   --field-border: #8c8378;
   --hover: #eee8dd;
   --accent: #e8521a;
   --accent-ink: #14110f;
   --accent-text: #b8380a;
+  --accent-hover: #ff5b1f;
+  --accent-soft: #fdf0e8;
   --danger: #b42318;
   --warn: #8a5300;
   --warn-bg: #fdf3e2;
@@ -27,12 +30,15 @@
     --panel: #171412;
     --text: #f6f2ea;
     --muted: #b3aaa0;
+    --faint: #958c82;
     --line: #2c2723;
     --field-border: #776e64;
     --hover: #26211d;
     --accent: #ff6a33;
     --accent-ink: #14110f;
     --accent-text: #ff8a5c;
+    --accent-hover: #ff8352;
+    --accent-soft: #2b1a11;
     --danger: #ff8b7e;
     --warn: #f0b45a;
     --warn-bg: #2e2312;
@@ -80,10 +86,6 @@ button:disabled {
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
-}
-/* on the accent frame while the AI drives, the accent ring would not show */
-body.pane.driving :focus-visible {
-  outline-color: var(--accent-ink);
 }
 .sr-only {
   position: absolute;
@@ -147,50 +149,203 @@ h1 {
   min-height: 1.45em;
   margin: 8px 0 0;
 }
-.teams {
-  margin-top: 22px;
-  border-top: 1px solid var(--line);
-  padding-top: 14px;
+/* a sleeping trial team starting while it is added (welcome.ts waking) */
+.waking {
+  margin: 12px 0 0;
 }
-.teams h2 {
-  font-size: 13px;
-  color: var(--muted);
-  margin: 0 0 8px;
-  font-weight: 600;
-}
-.teams ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.teams li {
+.waking-title {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 0;
+  margin: 0;
+  font-weight: 600;
 }
-.teams .open {
-  flex: 1;
-  text-align: left;
+.waking-detail {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+/* the remembered teams: the web app's list rows (web/src/components/list/List.tsx ListRow, index.css text-row 15px,
+   text-meta 13px in --faint, an 8px rounded --hover fill); the row's own 12px inset reaches out past the card's text
+   column, so names line up with the heading */
+.teams h1 {
+  margin-bottom: 8px;
+}
+.teams ul {
+  list-style: none;
+  margin: 0 -12px;
+  padding: 0;
+}
+.teams li {
+  position: relative;
+}
+.team-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 44px 6px 12px;
   border: none;
+  border-radius: 8px;
   background: transparent;
-  padding: 6px 4px;
+  text-align: left;
+}
+.team-row:hover,
+.teams li.menu-open .team-row {
+  background: var(--hover);
+}
+.team-row:focus-visible {
+  outline-offset: -2px;
+}
+.team-row .initial {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--hover);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.team-row:hover .initial,
+.teams li.menu-open .initial {
+  background: var(--panel);
+}
+.team-row .words {
+  flex: 1;
   min-width: 0;
 }
-.teams .open .origin {
+.team-row .name,
+.team-row .origin {
   display: block;
-  color: var(--muted);
-  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.tag {
-  font-size: 11px;
-  border: 1px solid var(--accent);
-  color: var(--accent-text);
-  border-radius: 999px;
-  padding: 0 6px;
+.team-row .name {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 500;
+}
+.team-row .origin {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--faint);
+}
+/* the team open behind this screen: a quiet check and one word, not a badge */
+.team-row .current {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--faint);
+}
+/* another team's "Open": the plain outlined button (button above), smaller, inside the row's one button. It shows on
+   the row's hover or keyboard focus (always on a touch screen), so a resting list is not a column of buttons; the whole
+   row opens the team. Never the accent. */
+.team-row .open-pill {
+  flex: none;
+  padding: 3px 12px;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--text);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.team-row:hover .open-pill,
+.team-row:focus-visible .open-pill,
+.teams li.menu-open .open-pill {
+  opacity: 1;
+  border-color: var(--text);
+}
+/* the row's "···": at its right, faint until the row is hovered or focused (full on a touch screen) */
+.teams .more {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--faint);
+  opacity: 0.75;
+}
+.teams li:hover .more,
+.teams li:focus-within .more,
+.teams li.menu-open .more {
+  opacity: 1;
+}
+.teams .more:hover,
+.teams .more[aria-expanded='true'] {
+  background: var(--panel);
+  color: var(--text);
+}
+@media (pointer: coarse) {
+  .teams .more {
+    opacity: 1;
+    width: 44px;
+    height: 44px;
+    right: 2px;
+  }
+  .team-row {
+    min-height: 56px;
+    padding-right: 50px;
+  }
+  .team-row .open-pill {
+    padding: 6px 14px;
+    opacity: 1;
+  }
+  .action-row {
+    min-height: 56px;
+  }
+}
+.row-menu {
+  position: absolute;
+  right: 8px;
+  top: calc(100% - 4px);
+  z-index: 2;
+  min-width: 180px;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.14);
+}
+.row-menu button {
+  display: block;
+  width: 100%;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  padding: 6px 10px;
+  text-align: left;
+  color: var(--danger);
+}
+.row-menu button:hover,
+.row-menu button:focus-visible {
+  background: var(--hover);
+}
+/* "다른 팀에 들어가기": a small heading over the box when teams are listed */
+h2.another {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 24px 0 8px;
 }
 .confirm {
   background: var(--warn-bg);
@@ -207,22 +362,47 @@ h1 {
   flex-wrap: wrap;
 }
 
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 20px;
+}
+/* the language: a compact quiet control at the foot's right (a globe and the select, no visible label), the ghost
+   buttons' muted text and hover fill; its name "Language" is read out (welcome.ts languagePicker) */
 .language {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 18px;
-  font-size: 12px;
+  gap: 2px;
+  margin-right: -8px;
+  padding-left: 8px;
+  border-radius: 8px;
+  font-size: 13px;
   color: var(--muted);
 }
+.language:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+/* the keyboard ring goes round the whole control (globe and select), not the select alone */
+.language:has(select:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.language select:focus-visible {
+  outline: none;
+}
 .language select {
-  border: 1px solid var(--field-border);
-  border-radius: 6px;
-  padding: 3px 6px;
-  background: var(--bg);
+  min-height: 32px;
+  border: none;
+  border-radius: 8px;
+  padding: 5px 4px;
+  background: transparent;
   color: inherit;
   font: inherit;
+  cursor: pointer;
+  field-sizing: content;
 }
 
 /* a quiet text button (the help links under the box, the host strip's "other team") */
@@ -234,9 +414,41 @@ button.link {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-.help-links {
-  margin: 4px 0 0;
+/* the welcome screen's quiet actions (the two help views, Back): muted text, no border, no underline, the team rows'
+   hover fill; lighter than Continue and the rows. The 10px inset reaches out past the card's text column, so the words
+   line up with the box and the list. */
+button.ghost {
+  border: none;
+  background: transparent;
+  padding: 6px 10px;
+  min-height: 32px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 20px;
   color: var(--muted);
+  text-align: left;
+}
+button.ghost:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.help-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin: 0 -10px;
+}
+.foot button.ghost {
+  margin-left: -10px;
+}
+@media (pointer: coarse) {
+  button.ghost {
+    min-height: 44px;
+    padding: 12px 10px;
+  }
+  .language select {
+    min-height: 44px;
+  }
 }
 .steps {
   margin: 4px 0 18px;
@@ -249,6 +461,223 @@ button.link {
   color: var(--muted);
   font-size: 13px;
   margin: 14px 0 0;
+}
+
+/* S0's actions (welcome.ts start): one short list under the teams, in its own voice so it never reads as more teams
+   (docs/AGENTS/plan/20261127-1053-team-picker-polish-2.md): 40px rows, a bare line icon in the 28px tile's place (team
+   rows have a filled tile), a 14px title (team names are 15px), a faint chevron at the right (team rows have none).
+   The same 12px inset as the team rows, so icons and titles line up with the initials and names above. Create's "+"
+   tile is the screen's one accent; on the first run Create leads with a hairline outline and its short line. */
+.action-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 12px -12px 0;
+}
+.action-rows.after-teams {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+button.action-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+}
+button.action-row:hover {
+  background: var(--hover);
+}
+button.action-row:focus-visible {
+  outline-offset: -2px;
+}
+.action-row .tile {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+.action-row:hover .tile {
+  color: var(--text);
+}
+.action-row.icon-plus .tile {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.action-row .words {
+  flex: 1;
+  min-width: 0;
+}
+.action-row .name {
+  display: block;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+/* the demo: the least of the three, muted until pointed at */
+.action-row.quiet .name {
+  font-weight: 400;
+  color: var(--muted);
+}
+.action-row.quiet:hover .name {
+  color: var(--text);
+}
+/* the row goes somewhere: a faint chevron (the demo: an arrow out), darker on hover */
+.action-row .go {
+  flex: none;
+  display: flex;
+  color: var(--faint);
+}
+.action-row:hover .go {
+  color: var(--text);
+}
+/* the first run's Create: nothing above it to open, so it is the one thing to press; a hairline, not a coloured block */
+button.action-row.lead {
+  min-height: 60px;
+  padding: 9px 11px;
+  margin-bottom: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+button.action-row.lead:hover {
+  border-color: var(--field-border);
+}
+.action-row.lead .name {
+  font-size: 15px;
+  font-weight: 600;
+}
+/* the create row's short line: may wrap at a narrow window, never clipped */
+.action-row .sub-line {
+  display: block;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--faint);
+}
+/* a link-like text button inside a line ("Change", "Sign in", the terms) */
+button.inline {
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  color: var(--accent-text);
+  font-size: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.store-signin {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 10px 0 0;
+}
+
+/* the create screens (create.ts) */
+.create .field-label {
+  display: block;
+  font-weight: 600;
+  margin: 0 0 6px;
+}
+.create .or {
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+  margin: 0 0 10px;
+}
+.create .field input[type='email'] {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--bg);
+}
+.create input[type='text'] {
+  width: 100%;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--bg);
+}
+.slug-line {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+}
+.slug-edit {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 6px 0 0;
+}
+.slug-edit input[type='text'] {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  padding: 5px 8px;
+}
+.slug-domain {
+  color: var(--muted);
+  font-size: 13px;
+}
+.plan-title {
+  font-weight: 600;
+  margin: 10px 0 4px;
+}
+.plan {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.agree {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.agree input {
+  margin-top: 3px;
+}
+.legal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 6px 0 0 24px;
+  font-size: 13px;
+}
+.start-steps {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0 0;
+}
+.start-steps li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 10px;
+  color: var(--muted);
+}
+.start-steps li.done,
+.start-steps li.now {
+  color: var(--text);
+}
+.start-steps .dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+}
+.start-steps li.done .dot {
+  background: var(--accent);
+  border-color: var(--accent);
 }
 .confirm .host {
   font-weight: 600;
@@ -291,36 +720,186 @@ body.hostbar {
   margin-left: auto;
   font-size: 13px;
 }
+.hostbar-row.reading .label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.hostbar-row.reading .dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: hostbar-pulse 1.4s ease-in-out infinite;
+}
+@keyframes hostbar-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
 
-/* ---------------- browser pane toolbar ---------------- */
-body.pane {
-  background: var(--chrome);
+/* ---------------- find bar (Cmd/Ctrl+F) over the page it searches ---------------- */
+/* Its own small transparent view (main/find-bar.ts): the card leaves room around it for its shadow. */
+html:has(> body.findbar),
+body.findbar {
+  background: transparent;
   overflow: hidden;
 }
-body.pane.driving {
-  background: var(--accent);
+.findbar #root {
+  padding: 6px 6px 10px;
 }
-.splitter {
+.find-card {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 0 4px 0 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgb(20 17 15 / 0.12), 0 1px 3px rgb(20 17 15 / 0.08);
+}
+@media (prefers-color-scheme: dark) {
+  .find-card {
+    box-shadow: 0 4px 16px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.35);
+  }
+}
+.find-card:focus-within {
+  border-color: var(--field-border);
+}
+.find-field {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  border: none;
+  outline: none;
+  background: transparent;
+  padding: 0;
+  font-size: 14px;
+}
+.find-field::placeholder {
+  color: var(--faint);
+}
+.find-count {
+  flex: none;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.find-count[data-kind='none'] {
+  color: var(--danger);
+}
+.find-sep {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--line);
+}
+.find-btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+.find-btn svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.find-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+.find-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* ---------------- browser pane toolbar ---------------- */
+/* The view reaches var(--grab) px over the team page's right edge: transparent there (the team page shows through), the
+   edge handle's strip. #main is the pane itself: the toolbar, and under it the theme's own surface where the page goes
+   (seen until the tab's first page is drawn; never a solid accent colour). */
+html.pane,
+body.pane {
+  background: transparent;
+  overflow: hidden;
+}
+#main {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: var(--grab, 6px);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+/* the edge between the team page and the browser (like the web app's PanelDivider): a 1px line, a 2px accent line on
+   hover, focus and while dragging */
+.edge {
   position: fixed;
   left: 0;
   top: 0;
   bottom: 0;
-  width: 6px;
+  width: var(--grab, 6px);
   cursor: col-resize;
+  touch-action: none;
+  user-select: none;
   z-index: 3;
-  border: none;
-  border-radius: 0;
-  padding: 0;
-  background: transparent;
 }
-.splitter:hover,
-.splitter:focus-visible {
+.edge::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 1px;
   background: var(--line);
+  transition: background-color 0.12s, width 0.12s;
+}
+.edge:hover::after,
+.edge:focus-visible::after,
+.edge[data-dragging]::after {
+  width: 2px;
+  background: var(--accent);
+}
+.edge:focus-visible {
+  outline: none;
 }
 #toolbar {
+  position: relative;
+  flex: none;
   background: var(--chrome);
-  border-left: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
   padding: 6px 8px 6px 10px;
+}
+/* the AI is in control: a 2px accent line along the top of the page (in the toolbar's bottom edge, over its border,
+   so the page keeps its size) */
+body.driving #toolbar::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+}
+.stage {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 .tabs {
   display: flex;
@@ -389,41 +968,70 @@ body.pane.driving {
   padding: 4px 8px;
   background: var(--panel);
 }
+/* "Trina is using the browser": on the toolbar's own surface, a small pulsing accent dot (the row's one accent), plain
+   regular text, and Stop as an ordinary secondary button (no colour wash, no solid ink pill) */
 .driving-bar {
   display: none;
   align-items: center;
   gap: 8px;
   margin-top: 6px;
-  padding: 4px 8px;
-  border-radius: 8px;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-weight: 600;
+  min-height: 30px;
+  padding: 0 0 0 4px;
+  font-size: 13px;
 }
 body.driving .driving-bar {
   display: flex;
 }
 .driving-bar .dot {
+  flex: none;
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: currentColor;
-  animation: pulse 1.2s ease-in-out infinite;
+  background: var(--accent);
+  animation: ai-pulse 1.6s ease-out infinite;
 }
-.driving-bar button {
+.driving-bar .label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.driving-bar .stop {
+  flex: none;
   margin-left: auto;
-  padding: 2px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--field-border);
+  background: var(--panel);
   color: var(--text);
+  line-height: 1.2;
 }
-@keyframes pulse {
-  50% {
-    opacity: 0.3;
+.driving-bar .stop:hover {
+  background: var(--hover);
+}
+.driving-bar .stop-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: currentColor;
+}
+@keyframes ai-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent);
   }
 }
+/* the site question: an ordinary card (panel, 1px edge); "Allow once" is its one accent button */
 .prompt {
   margin-top: 8px;
   background: var(--panel);
-  border: 2px solid var(--accent);
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 10px 12px;
 }
@@ -433,6 +1041,7 @@ body.driving .driving-bar {
 }
 .prompt h2 {
   font-size: 14px;
+  font-weight: 600;
   margin: 0 0 4px;
   word-break: break-all;
 }
@@ -451,8 +1060,7 @@ body.driving .driving-bar {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 400;
-  opacity: 0.85;
+  color: var(--muted);
   font-size: 12px;
 }
 .prompt .more {
@@ -630,13 +1238,768 @@ body.driving .driving-bar {
   flex: 1;
   word-break: break-all;
 }
+/* no tab and the AI not at work: the page background, one muted line in the middle */
+.stage:has(> .empty) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
 .empty {
+  margin: 0;
   padding: 24px 16px;
+  max-width: 360px;
   color: var(--muted);
+  font-weight: 400;
   text-align: center;
 }
-/* the accent frame fills the empty pane while the AI drives: keep the text readable on it */
-body.pane.driving .empty {
+/* a page on its way, before it has drawn: one quiet line, not a colour */
+.loading {
+  margin: 0;
+  padding: 28px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+/* a page that did not open in time: the same quiet line, in words that wrap */
+.loading.failed {
+  max-width: 420px;
+  margin: 0 auto;
+  text-align: center;
+  line-height: 1.5;
+}
+.spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  border-top-color: var(--muted);
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------------- "Find work files on this computer" (consent.html, its own window) ---------------- */
+.consent-body {
+  background: var(--panel);
+  overflow: hidden;
+}
+.consent {
+  display: flex;
+  flex-direction: column;
+  max-height: 100vh;
+}
+.consent-head {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  padding: 24px 24px 16px;
+}
+.consent-mark {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.consent-mark .ic {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.consent-mark .ic-mark path:last-child {
+  fill: currentColor;
+  stroke: none;
+}
+.consent-head-text {
+  min-width: 0;
+}
+.consent-title {
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 600;
+  margin: 1px 0 4px;
+  overflow-wrap: anywhere;
+}
+.consent-sub {
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.consent-body-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 24px 4px;
+}
+.consent-places {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 4px 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+}
+.consent-place {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 0 14px;
+}
+.consent-place .ic,
+.consent-promise .ic {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.consent-place .ic {
+  margin-top: 9px;
+  color: var(--faint);
+}
+.consent-place-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 0;
+}
+.consent-place-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.consent-place-note {
+  color: var(--faint);
+  font-size: 13px;
+  line-height: 18px;
+}
+.consent-more {
+  margin: -8px 0 16px;
+  padding-left: 14px;
+  color: var(--faint);
+  font-size: 13px;
+}
+.consent-promises {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.consent-promise {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+.consent-promise .ic {
+  margin-top: 2.5px;
+  color: var(--accent-text);
+}
+.consent-promise.is-check .ic {
+  stroke-width: 2;
+}
+.consent-promise.is-ai .ic {
+  fill: currentColor;
+  stroke: none;
+}
+.consent-fine {
+  margin: 0 0 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--faint);
+  font-size: 12.5px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.consent-foot {
+  border-top: 1px solid transparent;
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 16px 24px 20px;
+}
+.consent-foot.is-over {
+  border-top-color: var(--line);
+}
+.consent-foot button {
+  height: 36px;
+  padding: 0 14px;
+  font-weight: 500;
+}
+.consent-foot button:hover {
+  background: var(--hover);
+}
+.consent-foot button.primary {
+  font-weight: 600;
+}
+.consent-foot button.primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+/* "Connect this program?" with value fields (local-confirm.html, its own window; the consent window's frame) */
+.lc-command {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  font: 12.5px/18px ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 120px;
+  overflow-y: auto;
+}
+.lc-program {
+  margin: 0 0 16px;
+  color: var(--faint);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.lc-fields {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 8px;
+}
+.lc-field {
+  display: grid;
+  gap: 4px;
+}
+.lc-field-name {
+  font: 600 12.5px/18px ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+.lc-field input {
+  min-width: 0;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--bg);
+}
+.lc-hint {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.consent-foot button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+:lang(ko) .consent {
+  /* Korean wraps by word; Japanese and Chinese wrap anywhere, as usual */
+  word-break: keep-all;
+}
+
+/* The run card and the folder panel (ui/terminal.ts, docs/decisions/20261206-terminal-pane-removed.md): the app's own
+   view over the team page, just above its composer (main/app-window.ts placeCard). One compact card, the page's own
+   tokens, Claude Code's order of buttons. The view itself is transparent: only the card draws. */
+html:has(> body.term),
+body.term {
+  overflow: hidden;
+  background: transparent;
+}
+.term #root {
+  /* room for the card's shadow inside the view */
+  padding: 4px 8px 12px;
+}
+.term #root:empty {
+  padding: 0;
+}
+:lang(ko) .rc-card {
+  word-break: keep-all;
+}
+.rc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--field-border);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 8px 24px -8px rgb(20 17 15 / 0.22), 0 2px 6px -2px rgb(20 17 15 / 0.12);
+  font-size: 13px;
+  line-height: 1.45;
+  /* the card's words are not text to select (a click on a row once selected it and the selection's colour looked
+     like a highlight, launch day 12-07); the exact line and paths keep user-select: text for copying */
+  user-select: none;
+}
+.rc-card[data-locked='true'] .rc-btn,
+.rc-card[data-locked='true'] .rc-choice {
+  cursor: default;
+}
+.rc-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.rc-icon,
+.rc-head-icon,
+.rc-btn-icon,
+.rc-risk-icon,
+.rc-chev,
+.rc-choice-icon,
+.rc-mode-check {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.rc-head-icon {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  color: var(--accent-text);
+}
+.rc-titles {
+  flex: 1;
+  min-width: 0;
+}
+.rc-title {
+  font-weight: 600;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.rc-where,
+.rc-note {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rc-note {
+  font-style: italic;
+}
+.rc-by {
+  color: var(--muted);
+  font-size: 11px;
+}
+.rc-queued {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.rc-code {
+  display: block;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--chrome);
+  color: var(--text);
+  font: 12px/1.45 ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
+}
+.rc-line {
+  /* at most 4 lines; the whole line is under Details */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+.rc-server {
+  font-style: italic;
+}
+.rc-risk {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--danger);
+  font-size: 12px;
+}
+.rc-risks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rc-risk-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.rc-values {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.rc-value {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--chrome);
+  color: var(--text);
+  font: 11.5px/1.45 ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.rc-more {
+  color: var(--muted);
+}
+.rc-risk-icon {
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+}
+.rc-sub,
+.rc-why,
+.rc-empty {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rc-details {
+  font-size: 12px;
+  color: var(--muted);
+}
+.rc-details summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  list-style: none;
+  border-radius: 6px;
+  padding: 1px 4px 1px 0;
+}
+.rc-details summary::-webkit-details-marker {
+  display: none;
+}
+.rc-details summary:hover {
+  color: var(--text);
+}
+.rc-chev {
+  width: 13px;
+  height: 13px;
+  transition: transform 120ms ease-out;
+}
+.rc-details[open] > summary .rc-chev {
+  transform: rotate(90deg);
+}
+.rc-details > :not(summary) {
+  margin-top: 6px;
+}
+.rc-rules > summary {
+  font-size: 11.5px;
+}
+.rc-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+}
+.rc-foot .rc-why {
+  flex: 1 1 220px;
+}
+.rc-foot-split {
+  justify-content: space-between;
+}
+.rc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.rc-actions-start {
+  justify-content: flex-start;
+}
+.rc-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.rc-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+.rc-btn:disabled {
+  opacity: 0.55;
+}
+.rc-primary {
+  background: var(--accent);
+  border-color: var(--accent);
   color: var(--accent-ink);
   font-weight: 600;
+}
+.rc-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+.rc-quiet {
+  border-color: transparent;
+  color: var(--muted);
+}
+.rc-small {
+  min-height: 26px;
+  padding: 2px 10px;
+  font-size: 12px;
+}
+.rc-btn-icon {
+  width: 14px;
+  height: 14px;
+}
+.rc-icon-btn {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.rc-icon-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.rc-icon-btn .rc-icon {
+  width: 16px;
+  height: 16px;
+}
+.rc-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  text-align: left;
+}
+.rc-link:hover {
+  color: var(--text);
+}
+.rc-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rc-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, max-content) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.rc-choice:hover:not(:disabled) {
+  border-color: var(--field-border);
+  background: var(--hover);
+}
+.rc-choice-icon {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+/* Auto mode's two modes (ui/terminal.ts autoCard): the name, its note muted under it, a check on the mode now */
+.rc-mode {
+  grid-template-columns: minmax(0, 1fr) 16px;
+  gap: 12px;
+  padding: 8px 10px;
+}
+.rc-mode[data-now] {
+  border-color: var(--field-border);
+}
+.rc-mode-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.rc-mode .rc-choice-name {
+  font-size: 13px;
+}
+.rc-mode-note {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rc-mode-check {
+  width: 16px;
+  height: 16px;
+  color: var(--accent-text);
+}
+.rc-choice-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rc-choice-path {
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+.rc-select {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+/* the folder panel */
+.rc-panel {
+  /* the view is as tall as the panel up to the window's room (main/app-window.ts panelRect); beyond that it scrolls */
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+}
+/* a capped panel scrolls; its rows never squeeze (a row with overflow: hidden would shrink and cut its Stop in half) */
+.rc-panel > * {
+  flex-shrink: 0;
+}
+.rc-path {
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--chrome);
+  color: var(--muted);
+  font: 12px/1.45 ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.rc-section {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.rc-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.rc-block-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.rc-sync-head,
+.rc-sync-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rc-sync-item {
+  justify-content: space-between;
+  margin-top: 3px;
+}
+.rc-sync-text {
+  flex: 1;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rc-run {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.rc-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.rc-dot-wait {
+  background: var(--warn);
+}
+.rc-run-text {
+  flex: 1;
+  min-width: 0;
+}
+.rc-run-words {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.rc-run-cmd {
+  display: block;
+  color: var(--muted);
+  font: 12px/1.45 ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rc-tag {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+.rc-wait {
+  color: var(--warn);
+}
+::selection {
+  background: var(--accent-soft);
+}
+@media (max-width: 520px) {
+  .rc-actions,
+  .rc-foot {
+    justify-content: stretch;
+  }
+  .rc-actions > .rc-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+  .rc-choice {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .rc-choice-path {
+    grid-column: 2;
+    text-align: left;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rc-chev {
+    transition: none;
+  }
 }

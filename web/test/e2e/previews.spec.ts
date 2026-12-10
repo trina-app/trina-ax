@@ -120,6 +120,81 @@ test('PDF, Excel, Word and PowerPoint previews render under the app CSP', async 
   expect(realErrors(errors)).toEqual([])
 })
 
+// A seal floats in a box of width 0 in docx-preview's page: the base style's img max-width made it 0 wide, so the panel
+// showed a stamped form with no seal while the file had it (QA TC-8342). Files stamped by the real editor.
+test.describe('a stamped Word form in the file panel', () => {
+  let dir: string
+  test.beforeAll(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'mycel-stamped-docx-'))
+    execFileSync('bun', [path.join(import.meta.dirname, '../../../tests/lib/stamped-docx.ts'), dir], { timeout: 20_000 })
+  })
+  test.afterAll(() => { if (dir) rmSync(dir, { recursive: true, force: true }) })
+
+  test('a floating picture placed from its paragraph is left where the renderer puts it', async ({ page }) => {
+    await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+    await signIn(page)
+    await page.goto('/files?path=marketing')
+    await page.getByTestId('files-input').setInputFiles(path.join(dir, 'stamp-from-paragraph.docx'))
+    const panel = await open(page, 'stamp-from-paragraph.docx')
+    const seal = panel.locator('.docx-wrapper img')
+    await expect(seal).toHaveCount(1, { timeout: 15_000 })
+    expect(await seal.evaluate((i) => (i.parentElement as HTMLElement).style.verticalAlign)).toBe('')
+  })
+
+  for (const place of ['over', 'after', 'next_to']) {
+    test(`shows the seal placed ${place}`, async ({ page }) => {
+      await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+      await signIn(page)
+      await page.goto('/files?path=marketing')
+      const name = `stamp-${place}.docx`
+      await page.getByTestId('files-input').setInputFiles(path.join(dir, name))
+      const panel = await open(page, name)
+      await expect(panel.locator('.docx-wrapper')).toContainText('김가나테스트', { timeout: 15_000 })
+      const seal = panel.locator('.docx-wrapper img')
+      await expect(seal).toHaveCount(1)
+      await expect.poll(() => seal.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBeGreaterThan(0)
+      if (process.env.STAMP_SHOTS) await panel.screenshot({ path: path.join(process.env.STAMP_SHOTS, `${place}.png`) })
+      const box = (await seal.boundingBox())!
+      expect(box.width).toBeGreaterThan(20)
+      expect(box.height).toBeGreaterThan(20)
+      // a seal over the mark is centred on its line, not below it (QA TC-8358; 1 mm is about 3.8 px at this zoom or less)
+      if (place === 'over') {
+        const line = (await panel.locator('.docx-wrapper p').filter({ hasText: '김가나테스트' }).boundingBox())!
+        expect(Math.abs(box.y + box.height / 2 - (line.y + line.height / 2))).toBeLessThan(4)
+      }
+    })
+  }
+})
+
+// The sheet preview draws the pictures anchored in a sheet (its drawing part) over their cells, not only the cells
+// (QA TC-8833). A quote sheet stamped by the real editor: a seal at D6.
+test.describe('a stamped spreadsheet in the file panel', () => {
+  let dir: string
+  test.beforeAll(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'mycel-stamped-xlsx-'))
+    execFileSync('bun', [path.join(import.meta.dirname, '../../../tests/lib/stamped-xlsx.ts'), dir], { timeout: 20_000 })
+  })
+  test.afterAll(() => { if (dir) rmSync(dir, { recursive: true, force: true }) })
+
+  test('shows the seal over the cell it is anchored to', async ({ page }) => {
+    await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+    await signIn(page)
+    await page.goto('/files?path=marketing')
+    await page.getByTestId('files-input').setInputFiles(path.join(dir, 'stamp.xlsx'))
+    const panel = await open(page, 'stamp.xlsx')
+    await expect(panel.locator('table')).toContainText('가나다테스트 주식회사')
+    const seal = panel.getByTestId('sheet-picture')
+    await expect(seal).toHaveCount(1)
+    await expect.poll(() => seal.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBeGreaterThan(0)
+    if (process.env.STAMP_SHOTS) await panel.screenshot({ path: path.join(process.env.STAMP_SHOTS, 'xlsx.png') })
+    const box = (await seal.boundingBox())!, cell = (await panel.locator('#sjs-D6').boundingBox())!
+    // 15 mm wide (about 57 px), its top left corner at the cell's
+    expect(box.width).toBeGreaterThan(40)
+    expect(Math.abs(box.x - cell.x)).toBeLessThan(3)
+    expect(Math.abs(box.y - cell.y)).toBeLessThan(3)
+  })
+})
+
 // pdf.js 6 draws scanned images (CCITT fax and JBIG2, JPEG 2000) with WebAssembly decoders and text in fonts a PDF
 // does not embed with CMap files, all from /assets/pdfjs-<version>/ (web/src/lib/pdfjs-assets.ts). Without them pdf.js
 // only logs a warning and the page stays blank or loses its text, so this looks at the drawn pixels, the text layer

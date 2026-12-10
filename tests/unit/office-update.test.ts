@@ -10,10 +10,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { decide, DEFAULT_FEED, fileUrl, manifestUrl, OFFICE_PRODUCT, publicKeyOf, signRelease, verifyRelease, type OfficeRelease } from '../../server/src/office/release'
 import {
-  checkLatestYml, deliverWindows, download, feedOf, nextRunAt, officeSchedule, patchUpdateState, readIndex, readUpdateState, runUpdate, scheduledRun, updatePlist, updateView,
+  checkLatestYml, deliverWindows, download, feedOf, fetchManifest, signedTextOf, nextRunAt, officeSchedule, patchUpdateState, readIndex, readUpdateState, runUpdate, scheduledRun, updatePlist, updateView,
   windowEnd, writeUpdateSettings, sha256File, type UpdateDeps,
 } from '../../server/src/office/update'
 import { viewText } from '../../server/src/office/update-cli'
+import { holdRollout, resumeRollout } from '../../server/src/system/rollout'
 import { Database } from 'bun:sqlite'
 import { settingsFrom } from '../../server/src/office/settings'
 import { officeUpdateHooks } from '../../server/src/routes/office-update'
@@ -368,6 +369,41 @@ describe('a whole update run (fake bundle, fake health)', () => {
     expect(fs.existsSync(path.join(home, 'app.failed'))).toBe(false)
   })
 
+  withZip('QA TC-335: the new version migrated the database past the old one and does not answer: no rollback, started again', async () => {
+    const migrated = (home: string) => {
+      fs.rmSync(path.join(home, 'data', 'app.db'))
+      const db = new Database(path.join(home, 'data', 'app.db'))
+      db.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT, min_compatible_reader INTEGER)')
+      db.exec("INSERT INTO schema_migrations VALUES (1, '001_a.sql', 1), (2, '002_b.sql', 2)")
+      db.close()
+    }
+    // the old app reads level 1 (no migrations shipped); the database needs 2
+    for (const [name, startsAgain] of [['run-tc335-ok', true], ['run-tc335-down', false]] as const) {
+      const home = makeHome(name, '0.2.0')
+      migrated(home)
+      const files = new Map<string, Uint8Array | string>()
+      publish(files, '0.3.0', makeZip('0.3.0'))
+      const f = fakeDeps(home, files)
+      f.down.add('0.3.0')
+      const exec = f.deps.exec!
+      f.deps.exec = async (cmd, o) => { if (startsAgain && cmd.some((c) => c.endsWith('office.js'))) f.down.clear(); return exec(cmd, o) }
+      const r = await runUpdate(home, { reason: 'now', deps: f.deps, ...short })
+      expect(f.calls).not.toContain('stop agents') // the rollback never started
+      expect(fs.readFileSync(path.join(home, 'app', 'VERSION'), 'utf8').trim()).toBe('0.3.0')
+      if (startsAgain) {
+        expect(r).toMatchObject({ kind: 'updated', version: '0.3.0' })
+        expect(readUpdateState(home).lastUpdate).toMatchObject({ to: '0.3.0', result: 'updated' })
+      } else {
+        expect(r.kind).toBe('failed')
+        expect(r.message).toContain('not rolled back (0.2.0 cannot start on it)')
+        expect(r.message).toContain(`office-install.sh from the ${PRODUCT.officeBundle}-0.3.0 zip or a newer one`)
+        expect(r.message).not.toContain(`${PRODUCT.officeBundle}-0.2.0 zip`)
+        // not marked as a version the nightly run skips: it is the one installed
+        expect(readUpdateState(home).failed).toEqual({})
+      }
+    }
+  })
+
   withZip('an installer that fails before changing anything: the old version is started again, app untouched', async () => {
     const home = makeHome('run-installfail', '0.2.0')
     const files = new Map<string, Uint8Array | string>()
@@ -486,6 +522,42 @@ describe('a whole update run (fake bundle, fake health)', () => {
     files2.set(manifestUrl(FEED, 'beta'), signRelease(release({ version: '0.3.0', publishedAt: f2.deps.now!().toISOString(), rollout: ramp }, [{ name, bytes: zip }]), keyPem))
     expect(await runUpdate(beta, { reason: 'schedule', deps: f2.deps, ...short })).toMatchObject({ kind: 'updated', version: '0.3.0' })
   })
+  withZip('a held release (hosting.ts hold): the nightly run leaves it and says so; an older copy of the list does not lift the hold; resume does', async () => {
+    const home = makeHome('run-held', '0.2.0')
+    writeUpdateSettings(home, { channel: 'stable' })
+    withInstallId(home, 'install-0')
+    const files = new Map<string, Uint8Array | string>()
+    const f = fakeDeps(home, files)
+    const now = f.deps.now!().getTime()
+    const zip = makeZip('0.3.0')
+    const name = `${PRODUCT.officeBundle}-0.3.0-mac.zip`
+    files.set(fileUrl(FEED, '0.3.0', name), zip)
+    // published 60 h ago: without the hold every office takes it now
+    const r0 = release({ version: '0.3.0', channel: 'stable', publishedAt: new Date(now - 60 * 3600_000).toISOString(), rollout: ramp }, [{ name, bytes: zip }])
+    const held = holdRollout(r0.rollout, new Date(now - 3600_000), 'crashes on start')
+    files.set(manifestUrl(FEED, 'stable'), signRelease({ ...r0, rollout: held }, keyPem))
+    const night = await runUpdate(home, { reason: 'schedule', deps: f.deps, ...short })
+    expect(night).toMatchObject({ kind: 'skipped', version: '0.3.0' })
+    expect(night.message).toBe(`the publisher paused 0.3.0 (since ${held.hold.at}: crashes on start); not installed until the roll-out resumes`)
+    expect(f.calls).toEqual([])
+    // "update now" neither (a bad release)
+    expect(await runUpdate(home, { reason: 'now', deps: f.deps, ...short })).toMatchObject({ kind: 'skipped', version: '0.3.0' })
+    expect(f.calls).toEqual([])
+    expect(readUpdateState(home).available).toMatchObject({ version: '0.3.0', turnAt: null, paused: true })
+    expect(updateView(home).available?.paused).toBe(true)
+    expect(viewText(updateView(home))).toContain('paused by the publisher')
+    expect(readUpdateState(home).seenHead).toEqual({ channel: 'stable', version: '0.3.0', changedAt: held.changedAt })
+    // the list from before the hold served again (validly signed): the nightly run still leaves it
+    files.set(manifestUrl(FEED, 'stable'), signRelease(r0, keyPem))
+    const replay = await runUpdate(home, { reason: 'schedule', deps: f.deps, ...short })
+    expect(replay).toMatchObject({ kind: 'skipped', version: '0.3.0' })
+    expect(replay.message).toContain('older copy of the 0.3.0 manifest')
+    expect(await runUpdate(home, { reason: 'now', deps: f.deps, ...short })).toMatchObject({ kind: 'skipped', version: '0.3.0' }) // "update now" neither
+    expect(f.calls).toEqual([])
+    // resumed: the ramp had ended, so it goes in
+    files.set(manifestUrl(FEED, 'stable'), signRelease({ ...r0, rollout: resumeRollout(held, r0.publishedAt, new Date(now)) }, keyPem))
+    expect(await runUpdate(home, { reason: 'schedule', deps: f.deps, ...short })).toMatchObject({ kind: 'updated', version: '0.3.0' })
+  })
 })
 
 // ---- the Windows app in data/downloads ------------------------------------------------------------------------
@@ -541,13 +613,35 @@ describe('the Windows installer for the desks (data/downloads, latest.yml, index
     expect(await deliverWindows(home, r, { fetch: fakeFetch(new Map()), log: () => {} })).toBeNull()
     // /downloads/latest.yml is served (electron-updater asks for it), other unlisted files are not
     const { serveDownload } = await import('../../server/src/routes/downloads')
-    const y = serveDownload(new Request('http://x/downloads/latest.yml'), '/latest.yml', dir)
+    const y = await serveDownload(new Request('http://x/downloads/latest.yml'), '/latest.yml', dir)
     expect(y.status).toBe(200)
     expect(await y.text()).toBe(yml)
     expect(y.headers.get('content-type')).toContain('yaml')
     fs.writeFileSync(path.join(dir, 'other.yml'), 'x')
-    expect(serveDownload(new Request('http://x/downloads/other.yml'), '/other.yml', dir).status).toBe(404)
-    expect(serveDownload(new Request('http://x/downloads/' + name), '/' + name, dir).status).toBe(200)
+    expect((await serveDownload(new Request('http://x/downloads/other.yml'), '/other.yml', dir)).status).toBe(404)
+    expect((await serveDownload(new Request('http://x/downloads/' + name), '/' + name, dir)).status).toBe(200)
+  })
+
+  test('the signed manifest the release came from goes next to the installer (<channel>.json, served), also when the installer is already there', async () => {
+    const home = makeHome('win-signed', '0.3.0')
+    const dir = path.join(home, 'data', 'downloads')
+    const exe = fakeExe()
+    const name = 'Team-AX-Setup-0.3.0-win-x64.exe'
+    const yml = latestYml('0.3.0', name, exe)
+    const signed = signRelease(release({ windows: { version: '0.3.0', installer: { file: name, url: fileUrl(FEED, '0.3.0', name), sha256: sha(exe), size: exe.byteLength }, latestYml: { file: 'latest.yml', url: fileUrl(FEED, '0.3.0', 'latest.yml'), sha256: sha(yml), size: Buffer.byteLength(yml) } } }), keyPem)
+    const files = new Map<string, Uint8Array | string>([[manifestUrl(FEED, 'beta'), signed], [fileUrl(FEED, '0.3.0', name), exe], [fileUrl(FEED, '0.3.0', 'latest.yml'), yml]])
+    const r = await fetchManifest(FEED, 'beta', { fetch: fakeFetch(files) }, KEYS)
+    expect(signedTextOf(r)).toEqual({ channel: 'beta', text: signed })
+    expect(await deliverWindows(home, r, { fetch: fakeFetch(files), log: () => {} })).toBe('0.3.0')
+    expect(fs.readFileSync(path.join(dir, 'beta.json'), 'utf8')).toBe(signed)
+    const { serveDownload } = await import('../../server/src/routes/downloads')
+    expect(await (await serveDownload(new Request('http://x/downloads/beta.json'), '/beta.json', dir)).text()).toBe(signed)
+    // an office that offered the installer before this change: the next run adds the manifest, nothing is downloaded
+    fs.rmSync(path.join(dir, 'beta.json'))
+    const seen: string[] = []
+    expect(await deliverWindows(home, r, { fetch: fakeFetch(files, seen), log: () => {} })).toBeNull()
+    expect(seen).toEqual([])
+    expect(fs.readFileSync(path.join(dir, 'beta.json'), 'utf8')).toBe(signed)
   })
 
   test('latest.yml must name exactly that installer with its sha512 and size', () => {
@@ -566,7 +660,7 @@ describe('Admin › System diagnostics in office mode', () => {
   test('"Updates" says the Mac updates itself, not that it needs a newer zip, in every language', async () => {
     const { M } = await import('../../server/src/system/messages')
     const t = M.updateOffice('0.2.18')
-    for (const l of ['ko', 'en', 'id', 'ja', 'es'] as const) {
+    for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       expect(t[l]).toContain('0.2.18')
       expect(t[l]).not.toContain('office-install.sh')
     }
@@ -789,10 +883,13 @@ describe('teamax update status', () => {
 })
 
 describe('desktop updater configuration', () => {
-  test('Windows packaged = electron-updater; Mac = notice; store builds and unpacked = off (tests can force a mode)', () => {
+  test('Windows packaged = electron-updater; Mac = notice; Linux: AppImage = electron-updater, .deb = notice; store builds and unpacked = off (tests can force a mode)', () => {
     expect(updateMode('win32', true)).toBe('auto-install')
-    expect(updateMode('darwin', true)).toBe('notice')
-    expect(updateMode('linux', true)).toBe('off')
+    expect(updateMode('darwin', true)).toBe('notice') // an unsigned dmg; the Developer ID build: g-mac-app.test.ts
+    expect(updateMode('linux', true)).toBe('notice') // the .deb (no APPIMAGE); more in g-linux-app.test.ts
+    expect(updateMode('linux', true, undefined, false, false, '/opt/x.AppImage')).toBe('auto-install')
+    expect(updateMode('linux', false)).toBe('off')
+    expect(updateMode('freebsd', true)).toBe('off')
     expect(updateMode('win32', false)).toBe('off')
     expect(updateMode('darwin', false, 'auto-install')).toBe('auto-install')
     expect(updateMode('darwin', true, undefined, true)).toBe('off') // the store updates it
@@ -829,7 +926,10 @@ describe('desktop updater configuration', () => {
     expect(pkg.devDependencies['electron-updater']).toMatch(/^\d+\.\d+\.\d+$/)
     expect(pkg.dependencies?.['electron-updater']).toBeUndefined()
     const main = fs.readFileSync(path.join(REPO, 'desktop', 'src', 'main', 'updater.ts'), 'utf8')
-    expect(main).toContain('autoInstallOnAppQuit = true')
+    // nothing installs before the signed release names the download (update-verify.ts): no install-on-quit of its own
+    expect(main).toContain('autoInstallOnAppQuit = false')
+    expect(main).not.toContain('autoInstallOnAppQuit = true')
+    expect(main).toContain("on('update-downloaded', (info) => void this.verifyDownload(")
     expect(main).toContain('disableDifferentialDownload = true')
     expect(main).toContain('allowDowngrade = false')
   })

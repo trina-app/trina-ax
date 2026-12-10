@@ -21,6 +21,8 @@ const upstream = Bun.serve({
   port: 0, hostname: '127.0.0.1',
   async fetch(req) {
     const key = req.headers.get('x-api-key') ?? ''
+    // the free check that confirms a refusal before it is marked (credentials/confirm.ts): GET /v1/models
+    if (req.method === 'GET') return (mode[key] ?? 'ok') === '401' ? Response.json({ type: 'error', error: { type: 'authentication_error' } }, { status: 401 }) : Response.json({ data: [] })
     const body = await req.json() as { messages: { content: string }[] }
     seen.push({ key, turn: body.messages[0]!.content })
     const m = mode[key] ?? 'ok'
@@ -56,7 +58,8 @@ describe('one turn, one connection', () => {
     }
     expect(seen.length).toBe(1000)
     expect(seen.every((s) => (s.turn === 'tA' ? s.key === KEY_A : s.key === KEY_B))).toBe(true)
-  })
+  }, 30_000) // 1,000 real requests through the proxy: about 1.5 s here, past 5 s in the Linux attack suite's Docker run;
+  // a timeout there also left requests running into S-6, which then saw them in `seen`
   test('the engine cannot choose: a key or account header it sends is dropped, the bound connection is used', async () => {
     seen.length = 0
     const r = await call(tok('tA', CA), 'tA', { authorization: 'Bearer ' + KEY_B, 'anthropic-account': CB })

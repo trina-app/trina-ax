@@ -1,10 +1,15 @@
 // The one API client of the web app: same-origin (served by the team server), cookie session, CSRF + window headers
 // added by ApiClient. Every call goes through the shared contract (`API.x`), so request and response shapes are the
 // server's own zod schemas.
-import { API, ApiClient, ApiError, ERROR_MESSAGES, LOCALE_HEADER, type ErrorCode, type Locale } from '@mycel/shared/api'
-import { currentLocale } from '../i18n'
+import { API, ApiClient, ApiError, ERROR_MESSAGES, LOCALE_HEADER, isDefaultErrorMessage, type ErrorCode, type Locale } from '@mycel/shared/api'
+import { SOURCE_CODE } from '@mycel/shared'
+import { APP_RETURN_HEADER, APP_RETURN_KEY_HEADER, appReturnKeyOf, appReturnPortOf } from '@mycel/shared/desktop-bridge'
+import { currentLocale, t, translate, type MessageKey } from '../i18n'
+import { desktop, noPurchaseLinks } from './desktop'
 import { downloadToApp, mobileApp, reportMobileError, sendFileToApp } from './mobile'
 import { xhrFetch } from './xhr'
+import { noteAnswer } from './serverUpdating'
+import { demoAnswerText } from './freeRoam'
 
 const WINDOW_KEY = 'mycel.windowId'
 
@@ -43,17 +48,139 @@ export function renewWindowId(): string {
 let windowIdValue = typeof window === 'undefined' ? randomId() : loadWindowId()
 export const windowId = () => windowIdValue
 
+/** The desktop app's return address for sign-in codes (DesktopBridge.codeReturn): its port goes with every call, so
+ * the server can send a sign-in's browser back to this app on its computer, whatever the browser (an app link needs a
+ * browser that opens apps). Asked once; an app from before, or none open: no header, the app link as before. */
+let appReturnPort: number | null = null
+/** and the app's key for this team (DesktopBridge.codeReturn.key: the sha256 of a secret only the app's main process
+ * sends, on its claim): a result the server holds for the app's code is then redeemed only by this app (server
+ * google-drive/app-return.ts). An app from before has none. */
+let appReturnKey: string | null = null
+/** settled once both are known (at most 1.5 s): the page's calls wait for it, so a Connect pressed right after the
+ * page opened already carries the key (a start without it would be held without the app's proof) */
+let appReturnReady: Promise<unknown> | null = null
+try {
+  const back = desktop()?.codeReturn
+  if (back) {
+    const both = Promise.allSettled([
+      back.port().then((p) => { appReturnPort = appReturnPortOf(p) }),
+      back.key ? back.key().then((k) => { appReturnKey = appReturnKeyOf(k) }) : null,
+    ])
+    appReturnReady = Promise.race([both, new Promise((r) => setTimeout(r, 1500))]).then(() => { appReturnReady = null })
+  }
+} catch { /* no bridge */ }
+
 /** A request that always carries the current window id (ApiClient reads it once, so wrap) and the language on screen
  * (the server uses it only without a session, so messages before sign-in match the page). */
 const inWindow = (init?: RequestInit): RequestInit => {
   const headers = new Headers(init?.headers)
   headers.set('x-mycel-window', windowIdValue)
   headers.set(LOCALE_HEADER, currentLocale())
+  if (appReturnPort) headers.set(APP_RETURN_HEADER, String(appReturnPort))
+  if (appReturnKey) headers.set(APP_RETURN_KEY_HEADER, appReturnKey)
   return { ...init, headers, credentials: 'same-origin' }
 }
-const fetchWithWindow = ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, inWindow(init))) as typeof fetch
+/** A store app (lib/desktop.ts noPurchaseLinks) says "the plan's seats are full" without the server's "change the plan:
+ * <account page>": the refusal that carries `changePlan` (server/src/system/limits.ts assertSeatFree) gets this app's
+ * words, and its manageUrl is dropped. Anything else, and every answer outside a store app, is returned as it came. */
+export async function storeSafeError(res: Response, store = noPurchaseLinks()): Promise<Response> {
+  if (!store || res.status !== 409) return res
+  let body: { error?: { code?: unknown; message?: unknown; params?: Record<string, unknown> } }
+  try { body = await res.clone().json() } catch { return res }
+  const e = body?.error
+  if (!e || e.code !== 'plan_limit' || e.params?.changePlan !== true) return res
+  const params = { ...e.params }
+  delete params.manageUrl
+  const limit = typeof params.limit === 'number' ? params.limit : 0
+  const fixed = { ...body, error: { ...e, message: t('plan.seatLimitStore', { limit }), params } }
+  const headers = new Headers(res.headers)
+  headers.delete('content-length')
+  return new Response(JSON.stringify(fixed), { status: res.status, statusText: res.statusText, headers })
+}
 
-export const api = new ApiClient({ baseUrl: '', fetch: fetchWithWindow, fetchWithProgress: (input, init, onSent) => xhrFetch(input, inWindow(init), onSent) })
+const writeListeners = new Set<() => void>()
+/** Told when a request of this window that may change something on the server (any method but GET and HEAD) is over,
+ * answered or not: what was read before may be old now (store/adminPeople.ts). Returns the unsubscribe. */
+export function onApiWrite(fn: () => void): () => void {
+  writeListeners.add(fn)
+  return () => { writeListeners.delete(fn) }
+}
+const afterWrite = async <R,>(init: RequestInit | undefined, run: () => Promise<R>): Promise<R> => {
+  const m = (init?.method ?? 'GET').toUpperCase()
+  if (m === 'GET' || m === 'HEAD') return run()
+  try { return await run() } finally { for (const fn of writeListeners) fn() }
+}
+
+const demoLimitListeners = new Set<() => void>()
+/** Told when a request is refused at a free-roam demo's limit (403, params.reason "demo_limit": a send, a skill run):
+ * store/demo.ts opens the limit dialog and stops the AI message boxes. Returns the unsubscribe. */
+export function onDemoLimit(fn: () => void): () => void {
+  demoLimitListeners.add(fn)
+  return () => { demoLimitListeners.delete(fn) }
+}
+const stepUpListeners = new Set<() => void>()
+/** Told when a request is refused because this owner's or admin's sign-in has not confirmed it's them yet (403,
+ * params.reason "step_up_required", server/src/http/route.ts; the admin step-up, server/src/auth/mfa.ts): store/session.ts
+ * reads /api/me again, so Me.session.stepUp says so and Admin shows the step-up screen (components/stepup/StepUp.tsx).
+ * Never a dialog for a read in the background, never a sign-out. Returns the unsubscribe. */
+export function onStepUpRequired(fn: () => void): () => void {
+  stepUpListeners.add(fn)
+  return () => { stepUpListeners.delete(fn) }
+}
+/** Tell the step-up listeners by hand: an admin read that answered member-shaped data (listGroups' `limited`). */
+export function noteStepUpRequired() {
+  for (const fn of stepUpListeners) fn()
+}
+const stepUpActionListeners = new Set<() => void>()
+/** Told when a change the person just asked for (a write sent within GESTURE_MS of a click or key press) is refused
+ * with step_up_required: components/stepup/StepUpDialog.tsx opens "Confirm it's you" right there (outside Admin, which
+ * shows its own step-up screen), so a refusal is never a dead end (QA 2026-12-05). Reads in the background and writes
+ * nobody asked for open nothing. Returns the unsubscribe. */
+export function onStepUpActionRefused(fn: () => void): () => void {
+  stepUpActionListeners.add(fn)
+  return () => { stepUpActionListeners.delete(fn) }
+}
+/** how long after a click or key press a write still counts as the person's own ask */
+export const GESTURE_MS = 10_000
+let lastGesture = 0
+/** a click or key press now (the listeners below; tests call it themselves) */
+export function markGesture() { lastGesture = Date.now() }
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pointerdown', markGesture, { capture: true, passive: true })
+  window.addEventListener('keydown', markGesture, { capture: true, passive: true })
+}
+/** a write the person asked for: not a read, and sent soon after their click or key press */
+const askedWrite = (init?: RequestInit) => {
+  const m = (init?.method ?? 'GET').toUpperCase()
+  return m !== 'GET' && m !== 'HEAD' && Date.now() - lastGesture < GESTURE_MS
+}
+/** a 403's body read once more for its reason (only 403: nothing else carries the demo limit or step_up_required) */
+function noteRefusal(res: Response, asked = false) {
+  if (res.status !== 403 || (!demoLimitListeners.size && !stepUpListeners.size && !stepUpActionListeners.size)) return
+  void res.clone().json().then((b: { error?: { params?: { reason?: unknown } } }) => {
+    const reason = b?.error?.params?.reason
+    if (reason === 'demo_limit') for (const fn of demoLimitListeners) fn()
+    if (reason === 'step_up_required') {
+      noteStepUpRequired()
+      if (asked) for (const fn of stepUpActionListeners) fn()
+    }
+  }, () => {})
+}
+
+// uploads (fetchWithProgress below) are not wrapped: no seat refusal comes that way
+// (an answer that says Trina is updating starts the window's wait for it: lib/serverUpdating.ts)
+const fetchWithWindow = (async (input: RequestInfo | URL, init?: RequestInit) => afterWrite(init, async () => {
+  // only in the desktop app, only until the bridge answered: no extra tick for any other call (a browser's sends
+  // keep their order)
+  if (appReturnReady) await appReturnReady
+  const asked = askedWrite(init)
+  const res = await fetch(input, inWindow(init))
+  noteAnswer(res)
+  noteRefusal(res, asked)
+  return storeSafeError(res)
+})) as typeof fetch
+
+export const api = new ApiClient({ baseUrl: '', fetch: fetchWithWindow, fetchWithProgress: (input, init, onSent) => afterWrite(init, () => xhrFetch(input, inWindow(init), onSent)) })
 export { API, ApiError }
 
 /** Network-level failure (offline, relay dropped, DNS): worth retrying, unlike an ApiError. */
@@ -61,26 +188,98 @@ export const isNetworkError = (e: unknown) => e instanceof TypeError || (e insta
 
 export const isApiError = (e: unknown, code?: ErrorCode): e is ApiError => e instanceof ApiError && (code === undefined || e.code === code)
 
+/** The connection, not the server's answer: no answer at all (isNetworkError), or a 502–504 `unavailable` with no
+ * reason of the server's own: the relay (the team server offline, restarting, busy, its link lost) or a proxy without
+ * the server's JSON. It passes by itself, so a list that could not be read tries again by itself
+ * (components/LoadError.tsx). A reason the server gives (a quarantined file, the queue draining) is not this. */
+export const isConnectionError = (e: unknown) =>
+  isNetworkError(e) || (e instanceof ApiError && e.code === 'unavailable' && e.status >= 502 && e.status <= 504 && (e.body.params?.reason === undefined || isTeamWaking(e) || isServerUpdating(e)))
+
+/** The relay says the team's server is starting after a pause (a free trial's server turns off when unused): not an
+ * error to fear. It is a connection error too (it passes by itself), but the words say "Resuming your team". */
+export const isTeamWaking = (e: unknown) => e instanceof ApiError && e.status === 503 && e.body.params?.reason === 'team_waking'
+
+/** Trina is updating (an update migrates the server's database, or the control plane updates a hosted team's server):
+ * a connection error too, it passes by itself, but the words say "Trina is updating" and what waits goes when it is
+ * back (lib/serverUpdating.ts). */
+export const isServerUpdating = (e: unknown) => e instanceof ApiError && e.status === 503 && e.body.params?.reason === 'updating'
+
 /**
  * Text for an error, in the UI language. Server messages are already in the user's language (tab 4), but before
  * sign-in the server only knows the page's language header, so codes are re-translated here; network failures get our own text.
  */
+/**
+ * A field problem the server's request check (zod, http/route.ts zodFields) wrote in English for developers, as one
+ * line in the UI language: a length, a number range, a count of items, an email or web address. Anything else (a
+ * handler's own detail such as "taken", a pattern) is null: the person never sees the developer's words.
+ */
+export function fieldHint(detail: string, locale: Locale = currentLocale()): string | null {
+  const t = (key: MessageKey, params?: Record<string, string | number>) => translate(locale, key, params)
+  const m = /^Too (small|big): expected (string|number|array|set) to (?:have|be) ([<>]=?)(-?\d+(?:\.\d+)?)(?: (?:characters?|items?))?$/.exec(detail.trim())
+  if (m) {
+    const [, way, kind, op, raw] = m
+    // an exclusive bound (">5") reads as the next whole number for lengths and counts
+    const n = Number(raw) + (kind !== 'number' && op === '>' ? 1 : kind !== 'number' && op === '<' ? -1 : 0)
+    if (kind === 'string') return way === 'small' ? (n <= 1 ? t('error.field.empty') : t('error.field.tooShort', { n })) : t('error.field.tooLong', { n })
+    // a strict bound (">0") reads "more than 0", never "0 or more"
+    if (kind === 'number') return t(op!.length === 1 ? (way === 'small' ? 'error.field.moreThan' : 'error.field.lessThan') : (way === 'small' ? 'error.field.tooSmall' : 'error.field.tooBig'), { n: raw! })
+    return way === 'small' ? (n <= 1 ? t('error.field.pickOne') : t('error.field.tooFew', { n })) : t('error.field.tooMany', { n })
+  }
+  if (/^Invalid email address$/i.test(detail.trim())) return t('error.field.email')
+  if (/^Invalid URL$/i.test(detail.trim())) return t('error.field.url')
+  return null
+}
+
+/** One field's problem from a refused request, for under that field: a handler's own message (already in the person's
+ * language), else the standard limit as fieldHint words, else the plain "check the input"; null when that field is
+ * fine. Never the server's English detail. */
+export function fieldProblem(e: unknown, field: string, locale: Locale = currentLocale()): string | null {
+  if (!(e instanceof ApiError) || e.code !== 'validation') return null
+  const detail = e.body.fields?.[field]
+  if (!detail) return null
+  if (e.message && !isDefaultErrorMessage('validation', e.message)) return e.message
+  return fieldHint(detail, locale) ?? ERROR_MESSAGES.validation?.[locale] ?? e.message
+}
+
 export function errorText(e: unknown, locale: Locale, networkText: string): string {
   if (e instanceof ApiError) {
+    // a free-roam demo's fence (server/src/demo/guard.ts): one short line, the same everywhere, not an error to fix
+    if (e.body.params?.reason === 'demo_fenced') return t('demo.free.fenced')
+    if (e.body.params?.reason === 'demo_busy') return t('demo.free.busy')
+    if (e.body.params?.reason === 'demo_rest') return demoAnswerText(e.body, t, locale) ?? t('demo.free.rest', { repo: SOURCE_CODE.repository })
+    // the admin step-up (server/src/auth/mfa.ts): one plain line each, never a bare "forbidden"
+    if (e.body.params?.reason === 'step_up_required') return translate(locale, inAdmin() ? 'stepUp.required' : 'stepUp.requiredHere')
+    // too many wrong codes: the real wait, never "shortly" (routes/auth.ts waitFail sends it in whole minutes)
+    if (e.body.params?.reason === 'step_up_locked' || e.body.params?.reason === 'step_up_wait') return translate(locale, 'stepUp.wait', { minutes: waitMinutes(e) })
     const known = ERROR_MESSAGES[e.code]
-    // handler-specific messages (e.g. "Someone else saved first.") are kept; default ones follow the UI language
-    const isDefault = known && Object.values(known).includes(e.message)
+    // handler-specific messages (e.g. "Someone else saved first.") are kept; default ones, older wordings included
+    // (a Korean default saved with an answer before 0.2.16), follow the UI language
+    const isDefault = !!known && isDefaultErrorMessage(e.code, e.message)
     if (e.code === 'validation' && e.body.fields) {
-      // a specific message is already in the person's language; the field detail is for developers (English)
+      // a specific message is already in the person's language; the field detail is for developers (English): only
+      // a standard limit becomes one line in the person's language, anything else is left out (re-QA 12-03 NEW-C-1)
       if (e.message && !isDefault) return e.message
       const first = Object.values(e.body.fields)[0]
-      return first ? `${known?.[locale] ?? e.message} (${first})` : known?.[locale] ?? e.message
+      const hint = first ? fieldHint(first, locale) : null
+      const base = known?.[locale] ?? e.message
+      return hint ? `${base} ${hint}` : base
     }
     return isDefault ? known[locale] : e.message || known?.[locale] || String(e.status)
   }
   if (isNetworkError(e)) return networkText
   if (e instanceof Error) return e.message
   return String(e)
+}
+
+/** The admin pages are on screen (their own step-up screen says the rest). */
+const inAdmin = () => typeof location !== 'undefined' && /^\/admin(\/|$)/.test(location.pathname)
+
+/** The wait of a refusal for too many wrong step-up codes, in whole minutes (at least 1). */
+export function waitMinutes(e: ApiError): number {
+  const m = Number(e.body.params?.minutes)
+  if (Number.isFinite(m) && m >= 1) return Math.round(m)
+  const s = Number(e.body.retryAfter)
+  return Number.isFinite(s) && s > 0 ? Math.max(1, Math.ceil(s / 60)) : 15
 }
 
 /** URL of a team file for <img>/<a> (same origin, cookie session). Download responses always carry
@@ -108,10 +307,31 @@ export async function fetchFileBlob(path: string, max = 60 * 1024 * 1024, signal
   return readBounded(res, max, o)
 }
 
+/** This sign-in's media key (Me.session.mediaKey; App.tsx keeps it in step with the session), or null. */
+let mediaKey: string | null = null
+export function setMediaKey(k: string | null) {
+  mediaKey = k
+}
+
 /** URL of a file sent in a room (the member check on every read): `download` as an attachment, `thumb` an image's small
- * preview. Inline, a page or script type comes as text with a sandbox CSP (never a page of this origin). */
+ * preview. Inline, a page or script type comes as text with a sandbox CSP (never a page of this origin). A thumbnail
+ * carries this sign-in's media key, so this browser keeps it for this sign-in only (a room file never changes;
+ * server/src/auth/media-key.ts); the next person on this browser gets other addresses. Only a thumbnail: it is only
+ * ever an <img>, never an address a link opens (which would stay in the browser's history). */
 export function roomFileUrl(roomId: string, fileId: string, query: { download?: '1'; thumb?: '1' } = {}): string {
-  return api.url(API.roomFile, { params: { id: roomId, fileId }, query })
+  return api.url(API.roomFile, { params: { id: roomId, fileId }, query: query.thumb && !query.download && mediaKey ? { ...query, k: mediaKey } : query })
+}
+
+/** URL of a file from the computer kept with a chat shared with people (Attachment source 'chat'; checked on every read:
+ * whoever sees the chat now): `download` as an attachment, `thumb` an image's small preview. */
+export function chatFileUrl(chatId: string, fileId: string, query: { download?: '1'; thumb?: '1'; version?: number } = {}): string {
+  return api.url(API.chatFile, { params: { id: chatId, fileId }, query })
+}
+
+/** A chat file's bytes for the preview panel, never more than `max` (readBounded). */
+export async function fetchChatFileBlob(chatId: string, fileId: string, max: number, signal?: AbortSignal, o: { truncate?: boolean; version?: number } = {}): Promise<Blob> {
+  const res = await api.call(API.chatFile, { params: { id: chatId, fileId }, signal, ...(o.version ? { query: { version: o.version } } : {}) })
+  return readBounded(res, max, o)
 }
 
 /** A room file's bytes for the preview panel, never more than `max` (readBounded; `truncate`: a text preview's start). */

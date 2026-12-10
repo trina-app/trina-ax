@@ -33,7 +33,7 @@ const exists = (rel: string) => fs.existsSync(path.join(h.team, ...rel.split('/'
 const read = (rel: string) => fs.readFileSync(path.join(h.team, ...rel.split('/')))
 
 beforeAll(async () => {
-  h = await startHarness({ name: 'c-make-file-html-pdf', askUserTimeoutMs: 5000, turnTimeoutMs: 60_000 })
+  h = await startHarness({ name: 'c-make-file-html-pdf', askUserTimeoutMs: 5000, stallTimeoutMs: 60_000 })
   bob = await h.ws('bob', { windowId: 'win-html-pdf-bob' })
   await bob.next('hello')
   // bob (finance) writes shared/ and groups/finance/, reads projects/falcon/, cannot read groups/marketing/
@@ -86,11 +86,33 @@ describe('make_file: an .html source becomes a PDF by printing', () => {
     expect(te.summary).toContain('from shared/quote/견적서.html 2 pages')
   })
 
-  prints('an existing PDF the AI did not read is kept: the new one is a conflict copy', async () => {
+  // 12-03, v0.35.0: the quote's PDF exported again went next to the old one as a copy, then the AI asked to put the copy
+  // in the trash (docs/decisions/20261207-ai-remake-replaces-unread-file.md)
+  prints('the PDF exported again in a new chat replaces the one the person made: a new version, no copy, no card', async () => {
+    const first = await turn(fake({ tool: 'make_file', args: { source: 'shared/quote/견적서.html', format: 'pdf', output: 'shared/quote/again.pdf' }, sayResult: true }), null)
+    expect(exists('shared/quote/again.pdf'), first.content).toBe(true)
+    const before = read('shared/quote/again.pdf')
+    put('shared/quote/견적서.html', QUOTE('<p>v2</p>'))
+    const r = await turn(fake({ tool: 'make_file', args: { source: 'shared/quote/견적서.html', format: 'pdf', output: 'shared/quote/again.pdf' }, sayResult: true }), null)
+    expect(r.cards.length).toBe(0)
+    expect(read('shared/quote/again.pdf').equals(before)).toBe(false)
+    expect(fs.readdirSync(path.join(h.team, 'shared/quote')).filter((n) => n.startsWith('again'))).toEqual(['again.pdf'])
+    expect(fileEventOf('shared/quote/again.pdf')!.action).toBe('update')
+    expect(h.ctx.db.query("SELECT kind FROM file_versions WHERE path = 'shared/quote/again.pdf'").all()).toEqual([{ kind: 'edit' }])
+    put('shared/quote/견적서.html', QUOTE())
+  })
+
+  prints('a PDF someone else wrote: one card before the write; no keeps it, yes replaces it as a new version', async () => {
     put('shared/quote/old.pdf', 'not read in this turn')
-    const r = await turn(fake({ tool: 'make_file', args: { source: 'shared/quote/견적서.html', format: 'pdf', output: 'shared/quote/old.pdf' }, sayResult: true }), null)
+    const no = await turn(fake({ tool: 'make_file', args: { source: 'shared/quote/견적서.html', format: 'pdf', output: 'shared/quote/old.pdf' }, sayResult: true }), 'deny')
+    expect(no.cards.map((c) => c.question)).toEqual(["'old.pdf'는 다른 사람이 마지막으로 바꾼 파일이에요. AI가 이 파일을 새 버전으로 바꾸려고 해요. 지금 내용은 버전 기록에 남아요. 바꿀까요?"])
     expect(read('shared/quote/old.pdf').toString()).toBe('not read in this turn')
-    expect(r.content).toContain("'shared/quote/old.pdf' already exists")
+    expect(no.content).toContain('Nothing was saved')
+    const yes = await turn(fake({ tool: 'make_file', args: { source: 'shared/quote/견적서.html', format: 'pdf', output: 'shared/quote/old.pdf' }, sayResult: true }), 'allow')
+    expect(yes.cards.length).toBe(1)
+    expect(read('shared/quote/old.pdf').subarray(0, 5).toString()).toBe('%PDF-')
+    expect(fs.readdirSync(path.join(h.team, 'shared/quote')).filter((n) => n.startsWith('old'))).toEqual(['old.pdf'])
+    expect(h.ctx.db.query("SELECT kind FROM file_versions WHERE path = 'shared/quote/old.pdf'").all()).toEqual([{ kind: 'edit' }])
   })
 
   test('refused for a page the person cannot read; nothing saved', async () => {
@@ -108,14 +130,10 @@ describe('make_file: an .html source becomes a PDF by printing', () => {
     expect(exists('shared/quote/x.docx') || exists('shared/quote/y.pdf')).toBe(false)
   })
 
-  prints('a picture outside the person\'s access is not loaded; one from a narrower folder makes the PDF wider, so the person is asked first', async () => {
+  prints('a picture outside the person\'s access is not loaded; one from a narrower team folder they can open is theirs to print wider: no card (docs/decisions/20261201-no-taint-cards.md)', async () => {
     put('shared/quote/mixed.html', QUOTE('<img src="../../groups/marketing/secret.png"><img src="../../groups/finance/chart.png">'))
-    const no = await turn(fake({ tool: 'make_file', args: { source: 'shared/quote/mixed.html', format: 'pdf', output: 'shared/quote/mixed.pdf' }, sayResult: true }), 'skip')
-    expect(no.cards.length).toBe(1)
-    expect(no.cards[0]!.question).toContain('groups/finance/')
-    expect(no.cards[0]!.question).not.toContain('groups/marketing')
-    expect(exists('shared/quote/mixed.pdf')).toBe(false)
-    const yes = await turn(fake({ tool: 'make_file', args: { source: 'shared/quote/mixed.html', format: 'pdf', output: 'shared/quote/mixed.pdf' }, sayResult: true }), 'save')
+    const yes = await turn(fake({ tool: 'make_file', args: { source: 'shared/quote/mixed.html', format: 'pdf', output: 'shared/quote/mixed.pdf' }, sayResult: true }), 'skip')
+    expect(yes.cards.length).toBe(0)
     expect(exists('shared/quote/mixed.pdf')).toBe(true)
     // the marketing picture: not loaded, said to the AI
     expect(yes.content).toMatch(/1 reference was not loaded .*groups\/marketing\/secret\.png/)

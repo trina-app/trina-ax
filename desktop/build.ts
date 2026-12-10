@@ -1,8 +1,9 @@
-// Bundle the desktop app into dist/: main process, the two preloads, the desktop's own screens and the injected
+// Bundle the desktop app into dist/: main process, the three preloads, the desktop's own screens and the injected
 // page script. `bun run build` (desktop/). Shared code (@mycel/shared, zod) is bundled; only electron is external.
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { PRODUCT } from '@mycel/shared'
+import { PRODUCT } from '@mycel/shared/product'
+import { BUNDLE_ENTRIES, COPIED, UI_PAGES } from './build-entries'
 import { parseKit } from './src/common/kit'
 import { ensureElectron } from './scripts/ensure-electron'
 import { reportReleaseNotices, writeReleaseNotices } from '../scripts/release-notices'
@@ -24,20 +25,12 @@ async function one(entry: string, outName: string, opts: Partial<Parameters<type
   }
 }
 
-await Promise.all([
-  one('src/main/main.ts', 'main.cjs', node),
-  one('src/preload/app.ts', 'preload-app.cjs', node),
-  one('src/preload/ui.ts', 'preload-ui.cjs', node),
-  one('src/ui/welcome.ts', 'ui/welcome.js', { target: 'browser', format: 'esm', minify: prod }),
-  one('src/ui/pane.ts', 'ui/pane.js', { target: 'browser', format: 'esm', minify: prod }),
-  one('src/ui/hostbar.ts', 'ui/hostbar.js', { target: 'browser', format: 'esm', minify: prod }),
-])
+await Promise.all(BUNDLE_ENTRIES.map(([entry, outName, target]) => one(entry, outName, target === 'node' ? node : { target: 'browser', format: 'esm', minify: prod })))
 // the screens' <title>: the product name from shared/src/product.ts (the one place it is written)
 const html = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-for (const f of ['welcome.html', 'pane.html', 'hostbar.html']) writeFileSync(join(out, 'ui', f), readFileSync(join(root, 'src/ui', f), 'utf8').replace(/__PRODUCT_NAME_HTML__/g, () => html(PRODUCT.displayName)))
-cpSync(join(root, 'src/ui/ui.css'), join(out, 'ui', 'ui.css'))
-cpSync(join(root, 'src/main/pane/page-script.js'), join(out, 'page-script.js'))
-// a kit build for one team (src/common/kit.ts): TEAMAX_KIT_TEAM=<team address> [TEAMAX_KIT_LOCALE=ko|en|id|ja|es]
+for (const f of UI_PAGES) writeFileSync(join(out, 'ui', f), readFileSync(join(root, 'src/ui', f), 'utf8').replace(/__PRODUCT_NAME_HTML__/g, () => html(PRODUCT.displayName)))
+for (const [from, to] of COPIED) cpSync(join(root, from), join(out, to))
+// a kit build for one team (src/common/kit.ts): TEAMAX_KIT_TEAM=<team address> [TEAMAX_KIT_LOCALE=ko|en|id|ja|es|zh]
 const kitEnv = { team: process.env.TEAMAX_KIT_TEAM || undefined, locale: process.env.TEAMAX_KIT_LOCALE || undefined }
 if (kitEnv.team || kitEnv.locale) {
   const kit = parseKit(kitEnv)
@@ -46,12 +39,18 @@ if (kitEnv.team || kitEnv.locale) {
   console.log(`kit: ${JSON.stringify(kit)}`)
 }
 await ensureElectron()
+// the terminal helper for this computer (dev runs and e2e; the dist scripts build every target): needs Go, else the
+// terminal says it is not available here (docs/decisions/20261130-desktop-terminal.md)
+if (!prod) {
+  const r = Bun.spawnSync(['bash', join(root, 'native/term/build.sh'), 'host'], { stdout: 'inherit', stderr: 'inherit' })
+  if (r.exitCode !== 0) console.warn('mycel-term not built: the terminal is off in this build')
+}
 reportReleaseNotices(writeReleaseNotices({
   repoRoot: join(root, '..'), artifactDir: out, version: pkg.version,
   // This JS stage is shared by macOS universal and Windows packaging; it is not a host binary inventory.
   target: 'portable', arch: 'any',
   kind: 'desktop', includeNative: false,
   // These devDependencies are bundled into main/preload/UI code; Electron itself is external.
-  roots: [{ directory: 'desktop', packages: ['@mycel/shared', 'zod', 'electron-updater'] }],
+  roots: [{ directory: 'desktop', packages: ['@mycel/shared', 'zod', 'electron-updater', '@xterm/headless'] }],
 }))
 console.log(`built ${out}`)

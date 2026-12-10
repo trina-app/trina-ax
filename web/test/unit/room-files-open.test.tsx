@@ -24,7 +24,7 @@ import { BEN, CY, ME, message, room } from './rooms-fixtures'
 const en = (k: Parameters<typeof translate>[1], p?: Record<string, string | number>) => translate('en', k, p)
 const locale = useLocaleStore.getState().locale
 beforeAll(() => { installDom(); useLocaleStore.setState({ locale: 'en' }) })
-afterEach(() => { closeSidePanel(); closeImageViewer(false) })
+afterEach(() => { closeSidePanel(); closeImageViewer() })
 afterAll(() => { removeDom(); useLocaleStore.setState({ locale }) })
 
 const team = room({ name: 'Marketing' })
@@ -97,7 +97,7 @@ test('a chip\'s name opens the file viewer, its icon downloads; a file with no p
   const pdf = file('acme-q4.pdf', { mime: 'application/pdf' })
   const zip = file('acme-assets.zip')
   const hwp = file('acme-form.hwp')
-  const huge = file('acme-scan.png', { kind: 'image', mime: 'image/png', size: 30 * 1024 * 1024 })
+  const huge = file('acme-scan.png', { kind: 'image', mime: 'image/png', size: 100 * 1024 * 1024 + 1 })
   const m = message({ roomId: team.id, seq: 1, author: BEN, body: '', files: [pdf, zip, hwp, huge] })
   expect([pdf, zip, hwp, huge].map(opensWithoutServer)).toEqual([true, false, false, false])
   expect([pdf, zip, hwp, huge].map((f) => roomNoPreview(f, null))).toEqual([null, 'unsupported', 'unsupported', 'large'])
@@ -173,7 +173,7 @@ test('a Hangul file has a preview only while the HWP preview is on, within what 
       expect(getSidePanel()).toBeNull()
     } finally {
       await page.unmount()
-      closeImageViewer(false)
+      closeImageViewer()
       useSession.setState({ status })
     }
   }

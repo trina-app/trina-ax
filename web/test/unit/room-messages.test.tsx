@@ -1,10 +1,10 @@
-// How a room's messages are shown (components/rooms/RoomMessages.tsx): another member's words as plain text (never
-// HTML), the @names they mention stand out, no read count anywhere, deleted and edited messages say so, one avatar and
+// How a room's messages are shown (components/rooms/RoomMessages.tsx): another member's words in Markdown (never
+// HTML; QA TC-072), the @names they mention stand out, no read count anywhere, deleted and edited messages say so, one avatar and
 // name per run of one author, a root's thread line, reactions, and a reply sent to the room too.
 import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { translate } from '../../src/i18n'
-import { previewConfirm, previewLine, previewReasons, RoomMessages, sameTimeAsAbove } from '../../src/components/rooms/RoomMessages'
+import { ANSWER_QUOTES, RoomMessages, sameTimeAsAbove } from '../../src/components/rooms/RoomMessages'
 import { groupRuns } from '../../src/lib/rooms'
 import { useRooms } from '../../src/store/rooms'
 import { FakeEvent, installDom, mount, removeDom } from './dom-host'
@@ -15,11 +15,11 @@ const R = uuidv7()
 const render = (ms: ReturnType<typeof message>[]) => renderToStaticMarkup(<RoomMessages roomId={R} messages={ms} pending={[]} meId={ME.id} members={[ME, BEN, CY]} onThread={() => {}} />)
 const count = (html: string, s: string) => html.split(s).length - 1
 
-test("another member's text stays text: HTML is escaped, line breaks kept, mentions marked", () => {
+test("another member's text: HTML is escaped, line breaks kept, mentions marked (Markdown: QA TC-072)", () => {
   const html = render([message({ roomId: R, seq: 1, body: '<img src=x onerror=alert(1)>\n@Cy Park look', mentions: [CY.id] })])
   expect(html).not.toContain('<img src=x')
-  expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
-  expect(html).toContain('whitespace-pre-wrap')
+  expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;<br/>')
+  expect(html).toContain('data-testid="message-markdown"')
   expect(html).toMatch(/<span class="font-medium text-accent-text">@Cy Park<\/span>/)
 })
 
@@ -64,105 +64,19 @@ test('phones: a run whose time reads like the one above shows no time; a new min
   expect(sameTimeAsAbove(days, minute)).toEqual([false, false])
 })
 
-// ---------------- the AI in a room (docs/DECISIONS.md "대화방의 트리나") ----------------
-test('an AI answer is shown like a chat answer without its steps: Markdown, who asked, the files it used', () => {
+// ---------------- the room AI's earlier answers (docs/DECISIONS.md "Room @트리나 code removed") ----------------
+test('an earlier AI answer is shown like a chat answer without its steps: Markdown, who asked', () => {
   const q = message({ roomId: R, seq: 1, author: ME, body: '@Trina what changed?' })
-  const a = message({ roomId: R, seq: 2, authorKind: 'ai', author: null, askedBy: ME, body: '## Changes\n\n- **one**', replyTo: { id: q.id, author: ME, excerpt: q.body, fileCount: 0, deleted: false }, sourceCount: 2 })
+  const a = message({ roomId: R, seq: 2, authorKind: 'ai', author: null, askedBy: ME, body: '## Changes\n\n- **one**', replyTo: { id: q.id, author: ME, excerpt: q.body, fileCount: 0, deleted: false } })
   const html = render([q, a])
   expect(html).toContain('<h2')
   expect(html).toContain('<strong>one</strong>')
   expect(html).toContain(translate('en', 'rooms.aiAskedBy', { name: 'Ada' }))
   expect(html).toContain(translate('en', 'rooms.aiName'))
-  expect(html).toContain(translate('en', 'sources.title', { n: 2 }))
   expect(html).not.toContain('data-testid="steps"')
-  // "@Trina" in the question stands out like a person's name; the answer has no quote block of its own
-  expect(html).toMatch(/<span class="font-medium text-accent-text">@Trina<\/span>/)
+  // "@Trina" in the question is plain text. The answer has no quote block of its own
+  expect(html).toContain('@Trina what changed?')
   expect(count(html, 'data-testid="message-quote"')).toBe(0)
-  expect(html).not.toContain('data-testid="room-ai-preview"')
-})
-
-test('a private preview says at its top that only I see it, with one text action and why in one plain line', () => {
-  const a = message({ roomId: R, seq: 3, authorKind: 'ai', author: null, askedBy: ME, visibility: 'private', body: 'mine only', preview: { folders: ['acme/finance', '', 'skills/marketing', 'shared/teams/finance'], personal: true, outside: true } })
-  const html = render([a]).replaceAll('&#x27;', "'")
-  expect(count(html, 'data-testid="room-ai-preview"')).toBe(1)
-  // the top line: mine only, in place of "asked by", with "Post to room…" on it as a text action (no framed button)
-  expect(html).toContain('data-testid="room-ai-private"')
-  expect(html).toContain(translate('en', 'rooms.aiPrivate'))
-  expect(html).not.toContain(translate('en', 'rooms.aiAskedBy', { name: 'Ada' }))
-  expect(html.indexOf('room-ai-private')).toBeLessThan(html.indexOf('mine only'))
-  const line = html.slice(html.indexOf('data-testid="room-ai-private"'))
-  const own = line.slice(0, line.indexOf('</p>'))
-  expect(count(own, '<button')).toBe(1)
-  expect(own).toContain('data-testid="room-ai-share"')
-  expect(own).toContain(`>${translate('en', 'rooms.aiPost')}<`)
-  expect(translate('ko', 'rooms.aiPost')).toBe('방에 올리기…')
-  expect(own).not.toContain('border-field-border')
-  expect(own).not.toContain('bg-accent')
-  // why, right under it and before the answer: one plain line, nothing named there (the confirm names the folders)
-  expect(html.indexOf('room-ai-preview')).toBeLessThan(html.indexOf('mine only'))
-  const note = html.slice(html.indexOf('data-testid="room-ai-preview"'))
-  expect(note.slice(note.indexOf('>') + 1, note.indexOf('</p>'))).toBe(translate('en', 'rooms.aiPrivateWhy'))
-  expect(html).not.toContain('acme/finance')
-  expect(html).not.toContain('marketing')
-  // nothing repeated under the answer; putting the preview away is in the "…" menu
-  expect(count(html, 'data-testid="room-ai-share"')).toBe(1)
-  expect(count(html, 'data-testid="message-menu"')).toBe(1)
-  expect(translate('ko', 'rooms.aiPrivateWhy')).toBe('방 사람 중 일부가 볼 수 없는 자료를 참고한 답이라 지금은 나만 보고 있어요.')
-})
-
-test('the confirm before posting names each folder I may open with how many cannot see it, never who, and the other reasons', () => {
-  const t = ((k: string, p?: Record<string, string | number>) => translate('en', k as never, p as never)) as never
-  const tk = ((k: string, p?: Record<string, string | number>) => translate('ko', k as never, p as never)) as never
-  // by the last part of the path, once each; the top of the team folder in words; the skills folders never named
-  const p = { folders: ['acme/finance', '', 'skills/marketing', 'shared/teams/finance'], unable: { 'acme/finance': 1, '': 3, 'shared/teams/finance': 2 }, personal: true, outside: true, joinedLater: ['Cy Park'] }
-  expect(previewReasons(p, tk, { others: 3 })).toEqual([
-    translate('ko', 'rooms.aiPostFolder', { folder: 'finance', n: 2 }),
-    translate('ko', 'rooms.aiPostFolderAll', { folder: translate('ko', 'rooms.aiRootFolder') }),
-    translate('ko', 'rooms.aiPostOtherFolders'),
-    translate('ko', 'rooms.aiPostMine'),
-    translate('ko', 'rooms.aiPostJoined', { names: 'Cy Park' }),
-    translate('ko', 'rooms.aiPostOutside'),
-  ])
-  expect(translate('ko', 'rooms.aiPostFolder', { folder: '단가표', n: 2 })).toBe('단가표 · 방 사람 중 2명은 못 봐요')
-  expect(JSON.stringify(previewReasons(p, t, { others: 3 }))).not.toContain('marketing')
-  expect(JSON.stringify(previewReasons(p, t, { others: 3 }))).not.toContain('acme/')
-  // a preview decided before the counts: "some people", no number
-  expect(previewReasons({ folders: ['acme/finance'], personal: false, outside: false }, t)).toEqual([translate('en', 'rooms.aiPostFolderSome', { folder: 'finance' })])
-  // a folder the asker cannot open themselves: one row, no name
-  expect(previewReasons({ folders: [], otherFolders: true, personal: false, outside: false }, t)).toEqual([translate('en', 'rooms.aiPostOtherFolders')])
-  expect(previewReasons(undefined, t)).toEqual([])
-})
-
-test('the confirm: who will see it, the rows, and a line when it went through a hidden earlier answer, also with no row left', () => {
-  const t = ((k: string, p?: Record<string, string | number>) => translate('ko', k as never, p as never)) as never
-  const withFolder = previewConfirm({ folders: ['groups/sales/prices'], unable: { 'groups/sales/prices': 2 }, personal: false, outside: false, earlier: true }, t, { others: 3 })
-  expect(withFolder).toEqual({ intro: translate('ko', 'rooms.aiPostIntro'), rows: [translate('ko', 'rooms.aiPostFolder', { folder: 'prices', n: 2 })], earlier: translate('ko', 'rooms.aiPostEarlier') })
-  // what the hidden answer used is readable by everyone now (an old hidden row): no row, but the line still says so,
-  // never "everyone will see it" as if nothing were behind it
-  const none = previewConfirm({ folders: [], personal: false, outside: false, earlier: true }, t, { others: 3 })
-  expect(none).toEqual({ intro: translate('ko', 'rooms.aiPostIntro'), rows: [], earlier: translate('ko', 'rooms.aiPostEarlierNone') })
-  // nothing named (an older preview): everyone would see it, no list
-  expect(previewConfirm(undefined, t)).toEqual({ intro: translate('ko', 'rooms.aiPrivateAll'), rows: [], earlier: null })
-  expect(previewConfirm({ folders: [], personal: true, outside: false }, t, { dm: true }).intro).toBe(translate('ko', 'rooms.aiPostIntroDm'))
-})
-
-test('the one line: the web alone has its own, a preview without reasons says everyone would see it', () => {
-  const t = ((k: string, p?: Record<string, string | number>) => translate('en', k as never, p as never)) as never
-  expect(previewLine({ folders: [], personal: false, outside: true }, t)).toBe(translate('en', 'rooms.aiPrivateWhyOutside'))
-  for (const p of [{ folders: ['acme/finance'], personal: false, outside: true }, { folders: [], personal: true, outside: false }, { folders: [], otherFolders: true, personal: false, outside: false }, { folders: [], personal: false, outside: false, joinedLater: ['Cy Park'] }, { folders: ['acme/x'], personal: false, outside: false, earlier: true as const }])
-    expect(previewLine(p, t)).toBe(translate('en', 'rooms.aiPrivateWhy'))
-  expect(previewLine({ folders: [], personal: false, outside: false }, t)).toBe(translate('en', 'rooms.aiPrivateAll'))
-  expect(previewLine(undefined, t)).toBe(translate('en', 'rooms.aiPrivateAll'))
-})
-
-test('in a 1:1 room the line and the confirm name the other person, never "the room"', () => {
-  const t = (k: string, v?: Record<string, string | number>) => translate('ko', k as never, v)
-  expect(previewLine({ folders: ['acme/finance'], personal: false, outside: false }, t as never, true)).toBe(translate('ko', 'rooms.aiPrivateWhyDm'))
-  expect(previewLine(undefined, t as never, true)).toBe(translate('ko', 'rooms.aiPrivateAllDm'))
-  expect(previewReasons({ folders: ['acme/finance'], unable: { 'acme/finance': 1 }, otherFolders: true, personal: true, outside: false }, t as never, { dm: true, others: 1 })).toEqual([
-    translate('ko', 'rooms.aiPostFolderDm', { folder: 'finance' }), translate('ko', 'rooms.aiPostOtherFoldersDm'), translate('ko', 'rooms.aiPostMineDm'),
-  ])
-  for (const k of ['rooms.aiPrivateWhyDm', 'rooms.aiPostFolderDm', 'rooms.aiPostOtherFoldersDm', 'rooms.aiPostMineDm', 'rooms.aiPrivateAllDm', 'rooms.aiPostIntroDm']) expect(translate('ko', k as never, { folder: 'x' })).not.toContain('방 사람')
 })
 
 test("an AI answer's team file links are chips only for files the viewer may open; the rest is plain text", () => {
@@ -175,25 +89,6 @@ test("an AI answer's team file links are chips only for files the viewer may ope
   expect(html).toContain('>notes<')
   // someone else's answer: no delete for a member
   expect(html).not.toContain('data-testid="message-delete"')
-})
-
-test("someone else's question answered privately says so under the question, naming only who asked", async () => {
-  // the server marks the question (RoomMessage.answeredPrivately): after a reload as well as live
-  const q = message({ roomId: R, seq: 1, author: BEN, body: '@Trina budget?', answeredPrivately: true })
-  const later = message({ roomId: R, seq: 2, author: CY, body: 'meanwhile' })
-  installDom()
-  const m = await mount(<RoomMessages roomId={R} messages={[q, later]} pending={[]} meId={ME.id} members={[ME, BEN, CY]} onThread={() => {}} />)
-  try {
-    const html = m.html()
-    expect(count(html, 'data-testid="room-ai-private-for"')).toBe(1)
-    expect(m.get('room-ai-private-for').textContent).toBe(translate('en', 'rooms.aiAnsweredTo', { name: 'Ben' }))
-    // right under the question, not at the end of the room
-    expect(html.indexOf('room-ai-private-for')).toBeLessThan(html.indexOf('meanwhile'))
-  } finally {
-    await m.unmount()
-    useRooms.getState().reset()
-    removeDom()
-  }
 })
 
 test('touch screens: no hover row on every message; a long press opens its menu (reactions, reply in thread, copy, edit and delete my own)', async () => {
@@ -224,26 +119,8 @@ test('touch screens: no hover row on every message; a long press opens its menu 
 })
 
 
-test('my stopped question says so under that question, not at the end of the room', async () => {
-  const q = message({ roomId: R, seq: 1, author: ME, body: '@Trina table please' })
-  const later = message({ roomId: R, seq: 2, author: BEN, body: 'meanwhile' })
-  installDom()
-  useRooms.setState({ ai: { [R]: { answering: 0, runs: [{ turnId: uuidv7(), roomId: R, questionId: q.id, state: 'stopped', position: 0, steps: [], error: null, createdAt: q.createdAt }] } } })
-  const m = await mount(<RoomMessages roomId={R} messages={[q, later]} pending={[]} meId={ME.id} members={[ME, BEN, CY]} onThread={() => {}} />)
-  try {
-    const html = m.html()
-    expect(count(html, 'data-testid="room-ai-ended"')).toBe(1)
-    expect(m.get('room-ai-ended').textContent).toContain(translate('en', 'rooms.aiStopped'))
-    expect(html.indexOf('room-ai-ended')).toBeLessThan(html.indexOf('meanwhile'))
-  } finally {
-    await m.unmount()
-    useRooms.getState().reset()
-    removeDom()
-  }
-})
-
 test('a room badge: "@" alone when it mentions me, grey for a muted room; a letter avatar is neutral, not the accent', async () => {
-  const { UnreadBadge } = await import('../../src/components/rooms/SidebarRooms')
+  const { UnreadBadge } = await import('../../src/components/nav/RoomsList')
   const { Avatar } = await import('../../src/components/Avatar')
   const { room } = await import('./rooms-fixtures')
   const loud = renderToStaticMarkup(<UnreadBadge room={room({ unreadCount: 2, mentioned: true })} testId="b" />)
@@ -257,15 +134,6 @@ test('a room badge: "@" alone when it mentions me, grey for a muted room; a lett
   const face = renderToStaticMarkup(<Avatar user={{ id: 'x', name: 'Ada' }} />)
   expect(face).toContain('>A<')
   expect(face).not.toContain('bg-accent')
-})
-
-test("a preview's folders the asker cannot open themselves are never named, only said to be there", () => {
-  const t = ((k: string, p?: Record<string, string | number>) => translate('en', k as never, p as never)) as never
-  expect(previewReasons({ folders: [], otherFolders: true, personal: false, outside: false }, t)).toEqual([translate('en', 'rooms.aiPostOtherFolders')])
-  // with one the person may open: that one is named with its count, the others are one row without names
-  expect(previewReasons({ folders: ['acme/finance'], unable: { 'acme/finance': 1 }, otherFolders: true, personal: false, outside: false }, t, { others: 2 })).toEqual([
-    translate('en', 'rooms.aiPostFolder', { folder: 'finance', n: 1 }), translate('en', 'rooms.aiPostOtherFolders'),
-  ])
 })
 
 test("a photo's thumbnail takes its own shape once loaded (an older row with a landscape size, a portrait thumbnail)", async () => {
@@ -306,9 +174,11 @@ test('a name changed since the messages were read shows at once: the directory h
     await act(async () => { usePeople.setState({ byId: { [BEN.id]: { id: BEN.id, name: 'Benjamin Park' } } as never }) })
     const html = m.html()
     // the run's name and the quote's; the @mention keeps the words Cy typed, still marked as a mention
-    expect(count(html, 'Benjamin Park')).toBe(2)
+    // (as words: Ben is in the directory now, so his photo, name and mention are also buttons named "About Benjamin
+    // Park", components/PersonCard.tsx)
+    expect(count(html, '>Benjamin Park<')).toBe(2)
     expect(html).not.toMatch(/>Ben</)
-    expect(html).toMatch(/<span class="[^"]*font-medium[^"]*">@Ben<\/span>/)
+    expect(html).toMatch(/<button[^>]*class="[^"]*font-medium[^"]*"[^>]*>@Ben<\/button>/)
   } finally {
     await m.unmount()
     usePeople.getState().reset()
@@ -380,7 +250,7 @@ test('a reply sent to the room too: marked as a thread reply in the timeline (a 
   expect(render([loud])).toContain('data-testid="room-thread-reply-mark"')
   // a reply has no thread of its own: no "reply in thread"
   expect(render([loud])).not.toContain('data-testid="message-thread"')
-  const inThread = renderToStaticMarkup(<RoomMessages roomId={R} messages={[loud]} pending={[]} meId={ME.id} members={[ME, BEN, CY]} variant="reply" threadRootId={root} />)
+  const inThread = renderToStaticMarkup(<RoomMessages roomId={R} messages={[loud]} pending={[]} meId={ME.id} members={[ME, BEN, CY]} variant="reply" />)
   expect(inThread).toContain(translate('en', 'rooms.alsoSent'))
   expect(inThread).not.toContain('room-thread-reply-mark')
   installDom()
@@ -437,12 +307,12 @@ test('reactions: a chip per emoji with its count, mine marked and pressed, who r
   }
 })
 
-test("a room's badge counts the threads I follow with new replies; '@' when one of them mentions me", async () => {
-  const { UnreadBadge } = await import('../../src/components/rooms/SidebarRooms')
+test("a room's badge counts its timeline, not the threads I follow with new replies (QA TC-5363); '@' when one of them mentions me", async () => {
+  const { UnreadBadge } = await import('../../src/components/nav/RoomsList')
   const { room } = await import('./rooms-fixtures')
-  expect(renderToStaticMarkup(<UnreadBadge room={room({ unreadCount: 0, threadsUnread: 2 })} testId="b" />)).toContain('<span aria-hidden="true">2</span>')
-  expect(renderToStaticMarkup(<UnreadBadge room={room({ unreadCount: 1, threadsUnread: 2 })} testId="b" />)).toContain('<span aria-hidden="true">3</span>')
-  expect(renderToStaticMarkup(<UnreadBadge room={room({ unreadCount: 0, threadsUnread: 1, mentioned: true })} testId="b" />)).toContain('<span aria-hidden="true">@</span>')
+  expect(renderToStaticMarkup(<UnreadBadge room={room({ kind: 'group', unreadCount: 0, threadsUnread: 2 })} testId="b" />)).toBe('')
+  expect(renderToStaticMarkup(<UnreadBadge room={room({ kind: 'group', unreadCount: 1, threadsUnread: 2 })} testId="b" />)).toContain('<span aria-hidden="true">1</span>')
+  expect(renderToStaticMarkup(<UnreadBadge room={room({ kind: 'group', unreadCount: 0, threadsUnread: 1, mentioned: true })} testId="b" />)).toContain('<span aria-hidden="true">@</span>')
 })
 
 test('an old answer hidden from me is one faint line: who asked it, no text, menu, reactions, thread or sources', () => {
@@ -463,21 +333,52 @@ test('an old answer hidden from me is one faint line: who asked it, no text, men
   expect(html).not.toContain('data-testid="reaction')
 })
 
-test('a quote of a hidden answer says so; a preview that used one offers to post only when what that used can be named', () => {
+test('a quote of a hidden answer says so', () => {
   const html = render([message({ roomId: R, seq: 5, body: 'old reply', replyTo: { id: uuidv7(), author: null, excerpt: '', fileCount: 0, deleted: true, withheld: true } })]).replaceAll('&#x27;', "'")
   expect(html).toContain(translate('en', 'rooms.withheldMessage'))
   expect(html).not.toContain(translate('en', 'rooms.deleted'))
-  const t = ((k: string, p?: Record<string, string | number>) => translate('en', k as never, p as never)) as never
-  // not postable (the server refuses it too): the reason alone, no button
-  expect(previewLine({ folders: [], personal: false, outside: false, hidden: true }, t)).toBe(translate('en', 'rooms.aiWhyHidden'))
-  expect(translate('ko', 'rooms.aiWhyHidden')).toBe('가려진 예전 답을 참고해서 방에 올릴 수 없어요.')
-  const refused = render([message({ roomId: R, seq: 6, body: 'an answer', authorKind: 'ai', author: null, askedBy: ME, visibility: 'private', preview: { folders: [], personal: false, outside: false, hidden: true } })]).replaceAll('&#x27;', "'")
-  expect(refused).toContain(translate('en', 'rooms.aiWhyHidden'))
-  expect(refused).not.toContain('data-testid="room-ai-share"')
-  // what the hidden answer was built on could be named: the plain line and the button, the folders in the confirm
-  const askable = render([message({ roomId: R, seq: 7, body: 'an answer', authorKind: 'ai', author: null, askedBy: ME, visibility: 'private', preview: { folders: ['groups/marketing'], unable: { 'groups/marketing': 1 }, personal: false, outside: false, earlier: true } })]).replaceAll('&#x27;', "'")
-  expect(askable).toContain(translate('en', 'rooms.aiPrivateWhy'))
-  expect(askable).not.toContain(translate('en', 'rooms.aiWhyHidden'))
-  expect(count(askable, 'data-testid="room-ai-share"')).toBe(1)
-  expect(askable).not.toContain('marketing')
+})
+
+test('an old private AI message (the server no longer lists one) has no preview line or post action', () => {
+  const html = render([message({ roomId: R, seq: 6, body: 'an answer', authorKind: 'ai', author: null, askedBy: ME, visibility: 'private' })])
+  expect(html).not.toContain('room-ai-private')
+  expect(html).not.toContain('room-ai-share')
+})
+
+test('an answer\'s own quotes go without the typography\'s marks: a shared answer in a thread, and the room\'s AI answer (QA 2026-11-11)', () => {
+  // the answer quotes a message with its own marks: the room added “ ” around them (“"…"”); the AI chat never did
+  const answer = '> "Let\'s move the review to 3 pm"\n\nBen asked to move the review.'
+  const note = 'FYI'
+  const root = message({ roomId: R, seq: 1, body: 'review at 2?' })
+  const html = render([
+    message({ roomId: R, seq: 2, author: ME, body: `${note}\n\n${answer}`, sharedAnswer: { at: note.length + 2, cut: false }, threadRootId: root.id }),
+    message({ roomId: R, seq: 3, body: answer, authorKind: 'ai', author: null, askedBy: BEN }),
+  ])
+  const wrappers = [...html.matchAll(/<div class="([^"]*\bprose\b[^"]*)"[^>]*>([\s\S]*?<blockquote>)/g)]
+  expect(wrappers.length).toBe(2)
+  for (const [, cls] of wrappers) for (const c of ANSWER_QUOTES.split(' ')) expect(cls!.replaceAll('&amp;', '&').split(' ')).toContain(c)
+  // the shared answer's quote is inside the "Trina's answer" figure; the words are the answer's, its marks once
+  const shared = /data-testid="room-shared-answer"[\s\S]*?<\/figure>/.exec(html)![0]
+  expect(shared).toContain('<blockquote>')
+  expect(shared).toContain('&quot;Let&#x27;s move the review to 3 pm&quot;')
+  expect(shared).not.toMatch(/[“”]/)
+})
+
+test('a post the AI made for a person mentions people for real: "@Name" in their line is marked, the quote is not (docs/decisions/20261118-ai-post-real-mentions.md)', () => {
+  // as the server stores post_to_room's message: the mentions in the person's line before the AI's quote
+  const head = '@Cy Park'
+  const answer = 'Forwarding a mail from the supplier. Ask @Ben too.'
+  const html = render([message({ roomId: R, seq: 1, author: ME, body: `${head}\n\n${answer}`, sharedAnswer: { at: head.length + 2, cut: false }, mentions: [CY.id] })])
+  const note = html.slice(0, html.indexOf('data-testid="room-shared-answer"'))
+  expect(note).toMatch(/<span class="font-medium text-accent-text">@Cy Park<\/span>/)
+  // inside the AI's quote a name is the AI's words: never marked (Ben is not mentioned either)
+  const quote = /data-testid="room-shared-answer"[\s\S]*?<\/figure>/.exec(html)![0]
+  expect(quote).toContain('Ask @Ben too.')
+  expect(quote).not.toContain('text-accent-text">@Ben')
+  // the same text with no mention stored (a button's share, an older post): plain
+  const plain = render([message({ roomId: R, seq: 1, author: ME, body: `${head}\n\n${answer}`, sharedAnswer: { at: head.length + 2, cut: false }, mentions: [] })])
+  expect(plain).not.toContain('text-accent-text">@Cy Park')
+  // "@everyone" the server kept (the asker wrote it): marked like a typed one
+  const all = render([message({ roomId: R, seq: 1, author: BEN, body: `@everyone\n\n${answer}`, sharedAnswer: { at: '@everyone'.length + 2, cut: false }, mentions: [], mentionsAll: true })])
+  expect(all).toContain('data-mention="all">@everyone</span>')
 })

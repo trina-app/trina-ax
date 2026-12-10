@@ -10,6 +10,8 @@ import { PRODUCT_NAMED_AFTER_AI, roomRefParts, roomRefTitle, type Room } from '@
 import { useT } from '../../i18n'
 import { deleteToken, insertRoomRef, keepPicked, matchRooms, roomMenuWanted, roomRefAt, tokenRanges, toWire, type PickedRoom, type TokenRange } from '../../lib/roomRefs'
 import { useRooms } from '../../store/rooms'
+import { roomsOffered } from '../../lib/rooms'
+import { useRoomsHidden } from '../../lib/teamChat'
 import { RoomIcon, useRoomTitle } from '../rooms/RoomIcon'
 import { scrollToShow } from './SkillMenu'
 
@@ -30,9 +32,11 @@ export function useRoomRefMenu({ text, setText, input, initial = [], enabled = t
   const lastCaret = useRef<number | null>(null)
   const at = useMemo(() => (caret === null ? null : roomRefAt(text, caret)), [text, caret])
   const wanted = roomMenuWanted({ enabled, at, closedFor, text })
-  // the rooms are the sidebar's list; read once when "#" is typed before it ever loaded (a phone opens no sidebar)
+  // the rooms are the 대화 list's (store/rooms.ts); read once when "#" is typed before it ever loaded
   useEffect(() => { if (wanted && !rooms.length) void loadRooms().catch(() => {}) }, [wanted, rooms.length, loadRooms])
-  const hits = useMemo(() => (wanted ? matchRooms(rooms, at!.query, title, 50) : []), [wanted, rooms, at, title])
+  // while the team hides its general rooms and DMs (lib/teamChat.ts): a project's own rooms only, as ShareToRoom
+  const roomsHidden = useRoomsHidden()
+  const hits = useMemo(() => (wanted ? matchRooms(roomsOffered(rooms, roomsHidden), at!.query, title, 50) : []), [wanted, rooms, at, title, roomsHidden])
   const open = hits.length > 0
   const ranges = useMemo(() => tokenRanges(text, picked), [text, picked])
   useEffect(() => setActive(0), [at?.start, at?.query])
@@ -188,7 +192,7 @@ export function RoomOptionLabel({ room, end }: { room: Room; end?: ReactNode }) 
 
 /** The tokens as the box shows them: a layer behind the text box with the same text, the tokens marked (the box's own
  * text is then transparent; its caret and a see-through selection stay). Same padding, size and wrapping as the box. */
-export function TokenLayer({ text, ranges, className, scrollTop }: { text: string; ranges: TokenRange[]; className: string; scrollTop: number }) {
+export function TokenLayer({ text, ranges, className, scrollTop }: { text: string; ranges: readonly Pick<TokenRange, 'start' | 'end'>[]; className: string; scrollTop: number }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => { if (ref.current) ref.current.scrollTop = scrollTop }, [scrollTop, text])
   const parts: { s: string; token: boolean }[] = []

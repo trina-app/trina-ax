@@ -8,7 +8,7 @@ import { act } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { RoomFileSearchPage, RoomSearchPage, uuidv7, type Chat, type Me, type Person, type RoomFileSearchHit, type RoomSearchHit } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
-import SearchDialog, { FILES_FEW, NAMED_FEW, roomFileHref, roomsAndPeople, titleFirst, wordSpans } from '../../src/components/SearchDialog'
+import SearchDialog, { FILES_FEW, HISTORY_FEW, NAMED_FEW, roomFileHref, roomsAndPeople, titleFirst, wordSpans } from '../../src/components/SearchDialog'
 import { usePeople } from '../../src/store/people'
 import { useRooms } from '../../src/store/rooms'
 import { useSession } from '../../src/store/session'
@@ -24,6 +24,7 @@ const me = { user: { id: ME.id, username: ME.id, name: ME.name, email: null, rol
 
 const chat = (title: string): Chat => ({ id: uuidv7(), projectId: null, title, engine: 'claude-code', model: null, createdAt: at(-100), updatedAt: at(-5), deletedAt: null, runState: 'idle' })
 const QUOTE = chat('견적서 초안'), MINUTES = chat('회의록 정리'), OTHER = chat('다른 기록')
+const MANY = Array.from({ length: 8 }, (_, i) => chat(`보고서 ${i + 1}`))
 const TEAM = room({ name: '견적 요청', activityAt: at(-1) })
 const DM = room({ kind: 'dm', name: null, peers: [BEN], memberCount: 2, groupId: null, activityAt: at(-2) })
 const PEOPLE: Person[] = [{ id: ME.id, name: ME.name }, { id: BEN.id, name: BEN.name }, { id: 'minhee', name: '김민희', title: '디자이너' }]
@@ -40,6 +41,9 @@ const gate = (name: string) => new Promise<void>((ok) => gates.set(name, ok))
 const open = (name: string) => act(async () => { gates.get(name)?.(); await new Promise((r) => setTimeout(r, 20)) })
 let hold = new Set<string>()
 const asked: string[] = []
+/** POST bodies (the ask row's new chat and its first message) */
+const posted: { path: string; body: unknown }[] = []
+const NEW_CHAT = chat('새 대화')
 let roomFiles: RoomFileSearchHit[] = []
 let teamFiles: { name: string; path: string; type: 'file' }[] = []
 
@@ -55,11 +59,13 @@ beforeAll(() => {
     const url = new URL(String(input), 'http://x')
     const q = url.searchParams.get('q') ?? ''
     asked.push(`${init?.method ?? 'GET'} ${url.pathname}${url.search}`)
+    if (init?.method === 'POST') posted.push({ path: url.pathname, body: typeof init.body === 'string' ? JSON.parse(init.body) : null })
+    if (init?.method === 'POST' && url.pathname === '/api/chats') return json(NEW_CHAT)
     const wait = async (name: string) => { if (hold.has(name)) await gate(name) }
     switch (url.pathname) {
       case '/api/chats':
         await wait(`chats:${q}`)
-        return json({ items: q.includes('견적') ? [QUOTE, OTHER] : q.includes('회의록') ? [MINUTES] : [], nextCursor: null })
+        return json({ items: q.includes('견적') ? [QUOTE, OTHER] : q.includes('회의록') ? [MINUTES] : q.includes('보고') ? MANY : [], nextCursor: null })
       case '/api/projects': return json({ items: [PROJECT] })
       case '/api/skills': case '/api/schedules': return json({ items: [] })
       case '/api/integrations': return json({ items: [], personalAllowed: false })
@@ -87,6 +93,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   asked.length = 0
+  posted.length = 0
   hold = new Set()
   for (const ok of gates.values()) ok()
   gates.clear()
@@ -131,6 +138,20 @@ describe('the helpers', () => {
     const many = Array.from({ length: 6 }, (_, i) => room({ name: `acme ${i}`, activityAt: at(-i) }))
     expect(roomsAndPeople(many, [], ME.id, 'acme', title).map((x) => x.name)).toEqual(['acme 0', 'acme 1', 'acme 2'].slice(0, NAMED_FEW))
     expect(roomsAndPeople(many, [], ME.id, '  ', title)).toEqual([])
+  })
+  test('a typing mistake in a word of a name: near names only when no name matches as typed, the closest first', () => {
+    const person = (id: string, name: string): Person => ({ id, name })
+    const people = [person('d', 'Alicea Kim'), person('a', 'Alice Kim'), person('b', 'Alicia Kimball'), person('c', 'Carol Park')]
+    const marketing = room({ name: '마케팅팀 주간 회의', activityAt: at(-3) })
+    // the closest first: "Alice" (one mistake, the whole word) before "Alicea" (one mistake in its start); "Alicia" is two
+    // mistakes from "alcie": not near
+    expect(roomsAndPeople([], people, ME.id, 'alcie kim', title).map((x) => x.name)).toEqual(['Alice Kim', 'Alicea Kim'])
+    expect(roomsAndPeople([], people, ME.id, 'kim alcie', title).map((x) => x.name)).toEqual(['Alice Kim', 'Alicea Kim'])
+    expect(roomsAndPeople([marketing], [], ME.id, '마케팅팁 주간', title).map((x) => x.name)).toEqual(['마케팅팀 주간 회의'])
+    // a name that matches as typed: no near ones with it; short words never near
+    expect(roomsAndPeople([], people, ME.id, 'alice', title).map((x) => x.name)).toEqual(['Alice Kim', 'Alicea Kim'])
+    expect(roomsAndPeople([], people, ME.id, 'alce kim', title).map((x) => x.name)).toEqual(['Alice Kim', 'Alicea Kim'])
+    expect(roomsAndPeople([], people, ME.id, 'kin', title)).toEqual([])
   })
   test('every word marked once; nothing marked when lower case changes the length', () => {
     expect(wordSpans('견적서를 보내드렸어요', ['보내', '견적서'])).toEqual([[0, 3], [5, 7]])
@@ -197,6 +218,35 @@ describe('a result of an older text', () => {
     expect(v.find('search-section-chats')).not.toBeNull()
     await v.settle(300)
     expect(asked.filter((x) => x.startsWith('GET /api/chats?')).length).toBe(before)
+    await v.unmount()
+  })
+})
+
+describe('what counts as the same search', () => {
+  test('A–Z in another case or a space more: the same for the server; another letter (é, É): another search, but the same team file names', async () => {
+    const { v, input } = await openPalette()
+    const count = (path: string) => asked.filter((x) => x.startsWith(`GET ${path}?`)).length
+    const settled = async () => { await v.settle(300) }
+    await v.type(input, 'Acme Budget')
+    await settled()
+    const chats = count('/api/chats'), names = count('/api/files/find'), files = count('/api/room-files')
+    expect([chats, names, files].every((n) => n >= 1)).toBe(true)
+    // the server's LIKE takes A–Z in any case; findFiles every letter: nothing asked again
+    // (a word again in another case is the same word: searchWords keeps the first)
+    for (const t of ['acme budget', 'ACME   budget', 'acme budget Budget']) {
+      await v.type(input, t)
+      await settled()
+    }
+    expect([count('/api/chats'), count('/api/files/find'), count('/api/room-files')]).toEqual([chats, names, files])
+    // "Été" and "été": two searches for the server's LIKE (it folds A–Z only), one for the team's file names
+    await v.type(input, 'Été')
+    await settled()
+    const afterUpper = [count('/api/chats'), count('/api/files/find'), count('/api/room-files')]
+    await v.type(input, 'été')
+    await settled()
+    expect(count('/api/chats')).toBe(afterUpper[0]! + 1)
+    expect(count('/api/room-files')).toBe(afterUpper[2]! + 1)
+    expect(count('/api/files/find')).toBe(afterUpper[1])
     await v.unmount()
   })
 })
@@ -308,5 +358,153 @@ describe('files sent in rooms', () => {
     expect(where).toHaveLength(1)
     expect(where[0]).toMatch(new RegExp(`^${ME.name} · ${ko('search.dm')} · Ben · `))
     await v.unmount()
+  })
+})
+
+describe('Ask Trina with the typed text (docs/decisions/20261130-past-chat-search.md)', () => {
+  const ask = (v: { find(id: string): FakeElement | null }) => v.find('search-section-ask')
+  const keyWith = (input: FakeElement, k: string, mod: 'metaKey' | 'ctrlKey') => act(async () => {
+    const ev = new FakeEvent('keydown', { bubbles: true, cancelable: true, key: k }) as FakeEvent & Record<string, boolean>
+    ev[mod] = true
+    ev.metaKey = mod === 'metaKey'; ev.ctrlKey = mod === 'ctrlKey'
+    input.dispatchEvent(ev)
+  })
+  const madeChat = () => posted.some((p) => p.path === '/api/chats')
+
+  test('the last row says the text; Enter still opens the top result and makes no chat', async () => {
+    const { v, input, key } = await openPalette()
+    await v.type(input, '견적서')
+    await v.until(() => v.find('search-section-chats'), 'the chats of 견적서')
+    const row = ask(v)!
+    expect(row.textContent).toContain('“견적서”')
+    const options = v.container.ownerDocument!.body.querySelectorAll('[role="option"]')
+    expect(options.at(-1)!.getAttribute('data-key')).toBe('act:ask')
+    // the old "Ask Trina" action is not there a second time
+    expect(options.filter((o) => o.getAttribute('data-key') === 'act:chat')).toHaveLength(0)
+    await v.settle(300)
+    await key('Enter')
+    expect(madeChat()).toBe(false)
+    expect(v.get('where').textContent).not.toBe('/')
+    await v.unmount()
+  })
+
+  test('⌘Enter asks from any row: a new chat of my own, the text as its first message, from search', async () => {
+    const { v, input } = await openPalette()
+    await v.type(input, '견적서')
+    await v.until(() => v.find('search-section-chats'), 'the chats of 견적서')
+    await keyWith(input, 'Enter', 'metaKey')
+    await v.until(() => v.get('where').textContent === `/c/${NEW_CHAT.id}` || null, 'the new chat')
+    const made = posted.find((p) => p.path === '/api/chats')!.body as { projectId: string | null }
+    expect(made.projectId ?? null).toBeNull()
+    await v.until(() => posted.find((p) => p.path === `/api/chats/${NEW_CHAT.id}/messages`) ?? null, 'the first message')
+    expect(posted.find((p) => p.path === `/api/chats/${NEW_CHAT.id}/messages`)!.body).toMatchObject({ content: '견적서', origin: 'search' })
+    await v.unmount()
+  })
+
+  test('while the searches are still coming, Enter on the ask row asks nothing', async () => {
+    hold = new Set(['chats:없는말', 'messages:없는말', 'find:없는말', 'roomfiles:없는말'])
+    const { v, input, key } = await openPalette()
+    await v.type(input, '없는말')
+    await v.until(() => ask(v), 'the ask row')
+    await key('Enter')
+    expect(madeChat()).toBe(false)
+    for (const g of ['chats:없는말', 'messages:없는말', 'find:없는말', 'roomfiles:없는말']) await open(g)
+    await v.settle(300)
+    // answered: Enter opens the top row (the Files search here), still no chat
+    await key('Enter')
+    expect(madeChat()).toBe(false)
+    await v.unmount()
+  })
+
+  test('not with a filter: the text is a search of rooms then', async () => {
+    const { v, input } = await openPalette()
+    await v.type(input, 'from:me 견적')
+    await v.settle(300)
+    expect(ask(v)).toBeNull()
+    await v.unmount()
+  })
+
+  test('a phone: the first row, asked only by a tap; the keyboard\'s Go key asks nothing', async () => {
+    const was = globalThis.matchMedia
+    ;(globalThis as { matchMedia: unknown }).matchMedia = (q: string) => ({ matches: q.includes('max-width: 767.98px'), addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
+    try {
+      const { v, input, key } = await openPalette()
+      await v.type(input, '견적서')
+      await v.until(() => v.find('search-section-chats'), 'the chats of 견적서')
+      await v.settle(300)
+      expect(v.container.ownerDocument!.body.querySelector('[role="option"]')!.getAttribute('data-key')).toBe('act:ask')
+      await key('Enter')
+      expect(madeChat()).toBe(false)
+      await act(async () => { (v.container.ownerDocument!.body.querySelector('[data-key="act:ask"]') as FakeElement).dispatchEvent(new FakeEvent('click', { bubbles: true, cancelable: true })) })
+      await v.until(() => v.get('where').textContent === `/c/${NEW_CHAT.id}` || null, 'the new chat')
+      await v.unmount()
+    } finally { (globalThis as { matchMedia: unknown }).matchMedia = was }
+  })
+})
+
+// re-QA 12-03 #59: 전체 showed 5 기록 rows of 15 and no way to the rest
+describe('기록 on 전체: the first few, then a row to all of them', () => {
+  test('more than HISTORY_FEW: a "show all" row opens the 기록 tab with every chat found', async () => {
+    const { v, input } = await openPalette()
+    await v.type(input, '보고서')
+    const section = await v.until(() => v.find('search-section-chats'), 'the chats of 보고서')
+    await v.until(() => section.textContent?.includes(ko('search.moreHistory', { n: '8' })), 'the show-all row')
+    const rows = rowsIn(section)
+    expect(rows.length).toBe(HISTORY_FEW + 1)
+    expect(rows[HISTORY_FEW]!.getAttribute('data-key')).toBe('chats:more')
+    await v.click(rows[HISTORY_FEW]!)
+    const all = await v.until(() => (v.find('search-section-chats') && rowsIn(v.find('search-section-chats')!).length === 8 ? v.find('search-section-chats') : null), 'all 8 in 기록')
+    expect(all!.textContent).toContain('보고서 8')
+    expect(all!.textContent).not.toContain(ko('search.moreHistory', { n: '8' }))
+    await v.unmount()
+  })
+
+  test('HISTORY_FEW or fewer: no extra row', async () => {
+    const { v, input } = await openPalette()
+    await v.type(input, '견적서')
+    const section = await v.until(() => v.find('search-section-chats'), 'the chats of 견적서')
+    await v.settle(100)
+    expect([...rowsIn(section)].map((r) => r.getAttribute('data-key'))).not.toContain('chats:more')
+    await v.unmount()
+  })
+})
+
+describe('the tabs (docs/decisions/20261209-simple-member-ui.md)', () => {
+  test('no 예약 작업 tab: scheduled tasks are in More', async () => {
+    const { v } = await openPalette()
+    await v.until(() => v.find('search-tab-all'), 'the tabs')
+    expect(v.find('search-tab-scheduled')).toBeNull()
+    expect(v.find('search-tab-rooms')).not.toBeNull()
+    await v.unmount()
+  })
+  test('the team hides its general rooms and DMs: the rooms type stays; a project room is found, a general room and its messages are not; a person opens their card', async () => {
+    const PROJ = room({ kind: 'group', name: '견적 프로젝트방', projectRoom: true, activityAt: at(-1) } as never)
+    useRooms.setState({ rooms: [TEAM, DM, PROJ], loaded: true })
+    useSession.setState({ status: { kind: 'signed-in', me: { ...me, team: { ...me.team, teamChat: 'hidden' } } } } as never)
+    try {
+      const { v, input } = await openPalette()
+      await v.until(() => v.find('search-tab-all'), 'the tabs')
+      expect(v.find('search-tab-rooms')).not.toBeNull()
+      await v.type(input, '견적')
+      const section = await v.until(() => v.find('search-section-people'), 'the project room')
+      expect(section.textContent).toContain('견적 프로젝트방')
+      // the general room "견적 요청" and its messages (the server's hits are in it) are not shown
+      expect(section.textContent).not.toContain('견적 요청')
+      await v.settle(300)
+      expect(v.find('search-section-messages')).toBeNull()
+      await v.unmount()
+      // a person (their DM is not listed): the row opens their card, with no Message, never the new-DM picker
+      const again = await openPalette()
+      await again.v.type(again.input, 'ben')
+      const people = await again.v.until(() => again.v.find('search-section-people'), 'Ben')
+      await again.v.click(rowsIn(people)[0]!)
+      await again.v.until(() => again.v.find('person-card'), 'the card')
+      expect(again.v.get('person-card-name').textContent).toBe(BEN.name)
+      expect(again.v.find('person-card-message')).toBeNull()
+      expect(again.v.find('picker-count')).toBeNull()
+      await again.v.unmount()
+    } finally {
+      useSession.setState({ status: { kind: 'signed-in', me } } as never)
+    }
   })
 })

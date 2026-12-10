@@ -49,7 +49,17 @@ test('step 1: first owner, language, groups, members (invite + direct), folder r
   await page.getByRole('textbox', { name: '아이디' }).fill(st.owner.username)
   await page.getByRole('textbox', { name: '비밀번호', exact: true }).fill(st.owner.password)
   await page.getByRole('button', { name: '팀 만들고 시작하기' }).click()
+  // a computer's browser is offered the desktop app first; in the browser the team setup's steps open
+  await page.getByTestId('open-app-browser').click()
+  await expect(page).toHaveURL(/\/welcome/)
+  // Home: the new owner's own My setup card from day one, the team setup's way back as its first row
+  // (docs/decisions/20261128-owner-personal-onboarding.md)
+  await page.goto(`${DIRECT}/`)
   await expect(page.getByTestId('composer-input')).toBeVisible()
+  await expect(page.getByTestId('member-welcome')).toHaveAttribute('data-kind', 'owner')
+  await expect(page.getByTestId('member-welcome-title')).toHaveText(`${st.owner.name.split(' ')[0]}님, 시작해 볼까요`)
+  await expect(page.getByTestId('member-welcome-setup')).toBeVisible()
+  await expect(page.getByTestId('welcome-resume')).toHaveCount(0)
 
   // sign out and in again (the login form, not only the setup session)
   await page.getByTestId('account-menu').click()
@@ -59,12 +69,12 @@ test('step 1: first owner, language, groups, members (invite + direct), folder r
 
   // language: English (saved on the account), then back to the team default (Korean)
   await page.goto(`${DIRECT}/settings`)
-  await expect(page.getByTestId('locale-team')).toHaveAttribute('aria-checked', 'true')
-  await page.getByTestId('locale-en').click()
+  await expect(page.getByTestId('profile-locale')).toHaveValue('team')
+  await page.getByTestId('profile-locale').selectOption('en')
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
-  await page.getByTestId('locale-team').click()
+  await page.getByTestId('profile-locale').selectOption('team')
   await expect(page.getByRole('heading', { name: '설정', exact: true })).toBeVisible()
 
   // groups
@@ -144,8 +154,8 @@ test('step 1: first owner, language, groups, members (invite + direct), folder r
   await page.getByTestId('rules-preview').click()
   await expect(page.getByTestId('rules-preview-result')).toBeVisible()
   await page.getByTestId('rules-save').click()
-  await expect(row('shared')).toContainText('모두: 읽기·쓰기')
-  await expect(row('groups/finance')).toContainText('finance 그룹: 읽기·쓰기')
+  await expect(row('shared')).toContainText('모두: 고칠 수 있음')
+  await expect(row('groups/finance')).toContainText('finance 그룹: 고칠 수 있음')
   await expect(row('groups/finance')).not.toContainText('모두')
 
   // "who sees what" for a proposed change: giving marketing read on groups/finance would let Alice in
@@ -427,7 +437,7 @@ async function openEditor(page: Page, base: string, path: string) {
   return panel
 }
 
-const conflictRows = (page: Page) => page.getByTestId('file-row').filter({ hasText: 'team-notes (충돌 사본' })
+const conflictRows = (page: Page) => page.getByTestId('file-row').filter({ hasText: 'team-notes (동시에 고친 사본' })
 
 test('step 5a: two people edit the same shared file at once: the later save becomes a conflict copy in Files', async ({ browser }) => {
   const st = readState()
@@ -444,13 +454,13 @@ test('step 5a: two people edit the same shared file at once: the later save beco
 
   await op.getByTestId('file-editor').fill(oText.replace('Next meeting: Monday', 'Next meeting: Tuesday'))
   await op.getByTestId('file-save').click()
-  await expect(o.page.getByText(/충돌 사본\(shared\/team-notes \(충돌 사본 - Olga/)).toBeVisible()
+  await expect(o.page.getByText(/충돌 사본\(shared\/team-notes \(동시에 고친 사본 - Olga/)).toBeVisible()
   await expect(op).toContainText('Next meeting: Tuesday')
 
   // both see the copy in Files (live update for alice: files.changed), the original kept alice's version
   await expect(conflictRows(o.page)).toHaveCount(before + 1)
   await a.page.goto(`${RELAYED}/files?path=shared`)
-  await expect(conflictRows(a.page).first()).toContainText('충돌 사본')
+  await expect(conflictRows(a.page).first()).toContainText('동시에 고친 사본')
   const orig = await api<{ content: string }>(a.page.request, RELAYED, 'GET', `/api/files/content?path=${encodeURIComponent(NOTES)}`)
   expect(orig.content).toContain('Status: in review')
   expect(orig.content).toContain('Next meeting: Monday')
@@ -463,7 +473,7 @@ test('step 5b: alice\'s AI edits the note it read while the owner saves it: the 
   const o = await as(browser, DIRECT, st.owner)
   const a = await as(browser, RELAYED, st.alice)
   await a.page.goto(`${RELAYED}/files?path=shared`)
-  const aiCopies = a.page.getByTestId('file-row').filter({ hasText: 'team-notes (충돌 사본 - Alice' })
+  const aiCopies = a.page.getByTestId('file-row').filter({ hasText: 'team-notes (동시에 고친 사본 - Alice' })
   const copiesBefore = await aiCopies.count()
   const op = await openEditor(o.page, DIRECT, NOTES)
   const text = await op.getByTestId('file-editor').inputValue()
@@ -486,10 +496,10 @@ test('step 5b: alice\'s AI edits the note it read while the owner saves it: the 
 
   expect(await waitAnswer(a.page, null)).toBe('done')
   const summary = lastAnswer(a.page).getByTestId('file-summary')
-  await expect(summary).toContainText('충돌 사본')
+  await expect(summary).toContainText('동시에 고친 사본')
   // the summary under the answer links the copy: it has the AI's change on top of the owner's version
   await summary.getByRole('button').first().click()
-  await summary.getByRole('button', { name: /team-notes \(충돌 사본 - Alice/ }).click()
+  await summary.getByRole('button', { name: /team-notes \(동시에 고친 사본 - Alice/ }).click()
   await expect(a.page.getByTestId('file-panel')).toContainText(wanted)
   await expect(a.page.getByTestId('file-panel')).toContainText('Next meeting: Wednesday')
   // the original kept the owner's save

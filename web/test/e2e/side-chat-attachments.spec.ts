@@ -63,7 +63,7 @@ test('the box: send is the room box\'s round ↑, named 보내기 with its toolt
   await page.emulateMedia({ colorScheme: 'light' })
   const side = await openSide(page)
   // the empty line says who sees the side chat; the line under the box is gone
-  await expect(side.getByTestId('side-chat-empty')).toContainText('이 대화는 나만 봐요')
+  await expect(side.getByTestId('side-chat-empty')).toContainText('묻고 답한 내용은 나만 봐요')
   await expect(side.getByText('나만 볼 수 있어요')).toHaveCount(0)
   const send = side.getByRole('button', { name: '보내기', exact: true })
   await expect(send).toHaveAttribute('data-testid', 'side-chat-send')
@@ -137,7 +137,9 @@ test('a PDF picked with 📎 goes with the question as a file card; ✕ takes a 
   const side = await openSide(page)
   await expect(side.getByTestId('side-chat-attach')).toHaveAccessibleName('파일 첨부')
   const pick = async (files: { name: string; mimeType: string; buffer: Buffer }[]) => {
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), side.getByTestId('side-chat-attach').click()])
+    // the + menu every message box has (composer/AttachMenu.tsx): this computer
+    await side.getByTestId('side-chat-attach').click()
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByTestId('attach-computer').click()])
     expect(chooser.isMultiple()).toBe(true)
     await chooser.setFiles(files)
   }

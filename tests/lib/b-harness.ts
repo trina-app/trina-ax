@@ -1,10 +1,11 @@
 // Component B test harness: the whole app (all route modules) on a real Bun server with WebSockets, the fixture
 // team folder, a header-based test session service, and the real launcher / gate / bridge running the fake engine
 // (tests/lib/b-fake-engine.ts) or the real engines.
+import { mfaOffForTests, mfaOnForTests, stepUpNeeded } from '../../server/src/auth/mfa'
 import fs from 'node:fs'
 import path from 'node:path'
 import { websocket } from 'hono/bun'
-import { API, ApiClient, CSRF_HEADER, WINDOW_HEADER, WS_PROTOCOL, uuidv7, type ClientKind, type ServerFrame } from '@mycel/shared/api'
+import { API, ApiClient, CSRF_HEADER, WINDOW_HEADER, WS_PROTOCOL, uuidv7, type ClientKind, type Locale, type ServerFrame } from '@mycel/shared/api'
 import { buildApp } from '../../server/src/app'
 import type { AppConfig } from '../../server/src/app-config'
 import { createContext, type AppContext } from '../../server/src/context'
@@ -17,19 +18,32 @@ import { insertRow } from '../../server/src/credentials/service'
 import { credentialsOf } from '../../server/src/credentials/store'
 import net from 'node:net'
 import type { AuthInfo, SessionService } from '../../server/src/services'
+import { verifyPassword } from '../../server/src/auth/passwords'
 import { configureChat, getChatRuntime, type ChatRuntimeOptions } from '../../server/src/chat/runtime'
 import { LocalEngines, StaticEngines, type EngineConfs } from '../../server/src/chat/engines'
 import { makeFixture, seed } from './fixtures'
 import { registerCTools } from '../../server/src/tools'
 import { WORK } from './env'
+import { setHostLookupForTests } from '../../server/src/realtime/private-net'
+
+// The made-up sites the tests browse (to.news.example.org, guide.example.dev, console.keysite.example …) never resolve.
+// Since the deep server review of 12-02 (P3-4) a name this server cannot look up asks the office-network question, so in
+// the tests the office check reads every name it has to look up as a public site (a public documentation address), as an
+// unresolvable name did before. Only that check: web fetch and egress keep the real lookup. The tests of the rule pass
+// their own resolver (tests/unit/deep-review-1202-security.test.ts).
+// (under `bun test` only: the hook refuses elsewhere, and tests/linux/run.ts runs the harness with `bun run`, where the
+// real lookup stays)
+if (process.env.NODE_ENV === 'test') setHostLookupForTests(async () => ['93.184.215.14'])
 
 export const FAKE_ENGINE_TS = path.join(import.meta.dir, 'b-fake-engine.ts')
 
-/** An executable the launcher can run (it only starts allow-listed absolute paths). */
+/** An executable the launcher can run (it only starts allow-listed absolute paths). Bun's runtime transpiler cache is
+ * off: Bun caches a source file over 50 KB (the fake engine is) under $HOME, and a turn's HOME must stay empty
+ * (codex-prod.test.ts "homeEmpty"), like the server's own Bun children (BUN_RUNTIME_TRANSPILER_CACHE_PATH=0). */
 export function fakeEngineBin(dir: string): string {
   const bin = path.join(dir, 'fake-engine')
   fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${FAKE_ENGINE_TS}" "$@"\n`, { mode: 0o755 })
+  fs.writeFileSync(bin, `#!/bin/sh\nBUN_RUNTIME_TRANSPILER_CACHE_PATH=0 exec "${process.execPath}" "${FAKE_ENGINE_TS}" "$@"\n`, { mode: 0o755 })
   return bin
 }
 
@@ -45,7 +59,7 @@ export function fakeEngines(bin: string, dataDir: string, codexBin: string = bin
   }
 }
 
-const people: Record<string, { id: string; name: string; role: 'owner' | 'admin' | 'member'; locale: 'ko' | 'en' | 'id' }> = {
+const people: Record<string, { id: string; name: string; role: 'owner' | 'admin' | 'member'; locale: Locale }> = {
   alice: { id: 'alice', name: 'Alice Kim', role: 'member', locale: 'en' },
   bob: { id: 'bob', name: 'Bob Lee', role: 'member', locale: 'ko' },
   carol: { id: 'carol', name: 'Carol Park', role: 'admin', locale: 'ko' },
@@ -54,7 +68,7 @@ const people: Record<string, { id: string; name: string; role: 'owner' | 'admin'
 }
 /** Someone who got an account during a test (a team link's join, say): from now on the test sessions sign them in by
  * `key` (x-test-user) as the account with this id. */
-export function addTestPerson(key: string, p: { id: string; name: string; role: 'owner' | 'admin' | 'member'; locale: 'ko' | 'en' | 'id' }) {
+export function addTestPerson(key: string, p: { id: string; name: string; role: 'owner' | 'admin' | 'member'; locale: Locale }) {
   people[key] = p
 }
 const sessionIds = new Map<string, string>()
@@ -72,6 +86,7 @@ export const testSessions: SessionService = {
     return a
   },
   async verifyPassword() { return false },
+  async verifyReauth() { return false },
 }
 /** Each test session is also a stored session row, as a real sign-in makes one: routes that read the caller's own
  * session (GET /api/me, and PATCH /api/me answering with it; Drive's flows bound to a session) see it exist. Without
@@ -86,10 +101,20 @@ const sessionModule: RouteModule = {
           const now = new Date().toISOString()
           ctx.db.query('INSERT OR IGNORE INTO sessions (id, user_id, token_hash, client, user_agent, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)')
             .run(a.session.id, a.user.id, `test-session-${a.session.id}`, a.session.client, now, now, new Date(Date.now() + 365 * 86400_000).toISOString())
+          // the step-up as a real sign-in carries it (auth/service.ts resolve): its session row's mfa_at
+          const mfaAt = (ctx.db.query('SELECT mfa_at FROM sessions WHERE id = ?').get(a.session.id) as { mfa_at: string | null } | null)?.mfa_at ?? null
+          if (stepUpNeeded(ctx, a.user.role, mfaAt)) a.session.stepUpNeeded = true
         }
         return a
       },
       verifyPassword: testSessions.verifyPassword,
+      // the people here have no password, so a re-check fails, unless a test gives one (password_hash): then the
+      // password is checked as a real sign-in checks it (an e-mail change in Settings › Profile needs it)
+      async verifyReauth(userId, sessionId, proof, info) {
+        const row = ctx.db.query('SELECT password_hash FROM users WHERE id = ?').get(userId) as { password_hash: string | null } | null
+        if (row?.password_hash && 'password' in proof && typeof proof.password === 'string') return verifyPassword(proof.password, row.password_hash)
+        return testSessions.verifyReauth(userId, sessionId, proof, info)
+      },
     }
   },
   register() {},
@@ -105,7 +130,7 @@ export interface Harness {
   api(user: string, o?: { window?: string; client?: ClientKind }): ApiClient
   /** raw request (status checks) */
   req(user: string | null, p: string, init?: RequestInit & { window?: string; client?: ClientKind }): Promise<Response>
-  ws(user: string, o?: { windowId?: string; epoch?: string; after?: number; client?: ClientKind; origin?: string | null; bearer?: boolean }): Promise<TestSocket>
+  ws(user: string, o?: { windowId?: string; epoch?: string; after?: number; client?: ClientKind; origin?: string | null; bearer?: boolean; pane?: number; userAgent?: string; query?: Record<string, string> }): Promise<TestSocket>
   rt(): ReturnType<typeof getChatRuntime>
   close(): Promise<void>
 }
@@ -142,6 +167,9 @@ export class TestSocket {
 
 export interface HarnessOptions extends ChatRuntimeOptions {
   name: string
+  /** keep the admin step-up on (server/src/auth/mfa.ts): owners and admins manage only from a sign-in whose session row
+   * has mfa_at (tests set it); off by default, so the chat tests manage as before */
+  stepUp?: boolean
   /** the server's logger (default: silent, or stdout with MYCEL_TEST_LOG); tests that read the log lines pass a sink */
   log?: import('../../server/src/log').Logger
   /** start the launcher with these extra allowed commands (real engines) */
@@ -188,12 +216,12 @@ export async function startHarness(o: HarnessOptions): Promise<Harness> {
   const fx = makeFixture(base)
   const dataDir = fx.data
   const dead = 'http://127.0.0.1:9'
-  const upstreams = { anthropic: o.realCore?.engine.modelUpstream ?? dead, openai: dead, chatgpt: dead, openaiAuth: dead, openrouter: dead + '/api/v1', ...o.upstreams }
+  const upstreams = { anthropic: o.realCore?.engine.modelUpstream ?? dead, openai: dead, chatgpt: dead, openaiAuth: dead, ...o.upstreams }
   const cfg: AppConfig = {
     mode: 'dev', configFile: null, listen: { host: '127.0.0.1', port: 0 }, tls: null, publicOrigins: [],
     teamRoot: fx.team, dataDir, logDir: null, logLevel: 'error',
     engine: o.realCore?.engine ? { modelUpstreams: upstreams, ...o.realCore.engine } : { authMode: 'local-login', modelUpstreams: upstreams },
-    relay: { url: null, teamName: null }, update: { channel: 'stable', feedUrl: null }, validateResponses: true, setupToken: null, roomAiMentions: true,
+    relay: { url: null, teamName: null }, update: { channel: 'stable', feedUrl: null }, validateResponses: true, setupToken: null,
     ...(o.realCore?.office ? { office: true } : {}),
   }
   const db = openDb(path.join(dataDir, 'app.db'))
@@ -221,6 +249,8 @@ export async function startHarness(o: HarnessOptions): Promise<Harness> {
     },
     }),
   })
+  // owners and admins manage without a step-up here (auth/mfa.ts; tests/unit/a-admin-step-up*.test.ts test it), unless asked
+  if (!o.stepUp) mfaOffForTests.add(ctx); else mfaOnForTests.add(ctx)
   // the team's AI connections (fake keys): every chat test's turns resolve one, like a production team
   const cc = credentialsOf(ctx)
   for (const k of o.credentials ?? [{ kind: 'anthropic-api-key' as const, secret: HARNESS_KEYS.anthropic, label: 'Harness Anthropic' }, { kind: 'openai-api-key' as const, secret: HARNESS_KEYS.openai, label: 'Harness OpenAI' }]) {
@@ -233,14 +263,15 @@ export async function startHarness(o: HarnessOptions): Promise<Harness> {
   const ownRunDir = !o.engineConfig?.runDir
   if (ownRunDir && !o.realCore) ctx.engineConfig.runDir = fs.mkdtempSync('/tmp/mycel-b-')
   if (o.engineConfig) Object.assign(ctx.engineConfig, o.engineConfig)
-  configureChat(ctx, { ...o, engines: o.realEngines || o.realCore ? new LocalEngines(ctx) : new StaticEngines(fakeEngines(bin, dataDir, codexBin)) })
+  configureChat(ctx, { presence: { warmupMs: 0 }, ...o, safetyCardsWait: o.safetyCardsWait ?? false, engines: o.realEngines || o.realCore ? new LocalEngines(ctx) : new StaticEngines(fakeEngines(bin, dataDir, codexBin)) })
   // test sessions last: init() runs in order, so they replace the real session service (component A)
   // web_fetch with the test's network options: registered just before the files module, which would register it without
   // (the first registration wins; the tools need the chat runtime, installed earlier)
   const modules = [...ROUTE_MODULES]
   if (o.fetch) modules.splice(modules.findIndex((m) => m.name === 'files'), 0, { name: 'test-fetch', owner: 'C', init(c) { registerCTools(c, { fetch: o.fetch }) }, register() {} })
   const app = await buildApp(ctx, [...modules, sessionModule])
-  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', websocket, maxRequestBodySize: 60 * 1024 * 1024, fetch: (req, s) => app.fetch(req, { ip: '127.0.0.1', via: 'test', server: s }) })
+  // idleTimeout as production's (server/src/main.ts): Bun's 10 s default cut long browser calls (ECONNRESET)
+  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', websocket, maxRequestBodySize: 60 * 1024 * 1024, idleTimeout: 120, fetch: (req, s) => app.fetch(req, { ip: '127.0.0.1', via: 'test', server: s }) })
   const url = `http://127.0.0.1:${server.port}`
   const headers = (user: string | null, w?: string, client?: ClientKind) => {
     const h: Record<string, string> = {}
@@ -266,9 +297,12 @@ export async function startHarness(o: HarnessOptions): Promise<Harness> {
       const q = new URLSearchParams({ windowId: w.windowId ?? 'win-' + crypto.randomUUID().slice(0, 8) })
       if (w.epoch !== undefined) q.set('epoch', w.epoch)
       if (w.after !== undefined) q.set('after', String(w.after))
+      if (w.pane !== undefined) q.set('pane', String(w.pane))
+      for (const [k, v] of Object.entries(w.query ?? {})) q.set(k, v)
       const h: Record<string, string> = w.bearer ? {} : headers(user, undefined, w.client)
       if (w.origin !== null && !w.bearer) h.origin = w.origin ?? url
       if (w.client && w.bearer) h['x-test-client'] = w.client
+      if (w.userAgent) h['user-agent'] = w.userAgent
       const protocols = [WS_PROTOCOL, ...(w.bearer ? [`mycel.bearer.test-${user}`] : [])]
       const sock = new WebSocket(`${url.replace('http', 'ws')}/api/ws?${q}`, { headers: h, protocols } as unknown as string[])
       const t = new TestSocket(sock)
@@ -290,4 +324,18 @@ export async function ask(h: Harness, sock: TestSocket, user: string, chatId: st
   const r = await h.api(user, { window: o.window, client: o.client }).call(API.sendMessage, { params: { id: chatId }, body: { content, clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] } })
   const done = await sock.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, o.ms ?? 20_000)
   return { started: r, done: done.data.message }
+}
+
+/**
+ * Everything the AI wrote in an answer, in order: the thinking steps' details (in a Korean, Japanese or Chinese answer
+ * text a tool call followed is a thinking step, docs/decisions/20261122-interim-text-not-answer.md, so a fake engine's
+ * `say`/`sayResult` before another call lands there), then the answer itself. For tests that check what a tool result
+ * or a note said, wherever the text ended up; a test about the answer itself reads the message's content.
+ */
+export function spokenText(h: Pick<Harness, 'ctx'>, messageId: string): string {
+  const row = h.ctx.db.query('SELECT content, steps FROM messages WHERE id = ?').get(messageId) as { content: string; steps: string | null } | null
+  if (!row) return ''
+  let steps: { kind?: string; detail?: string }[] = []
+  try { steps = JSON.parse(row.steps ?? '[]') } catch { steps = [] }
+  return [...steps.filter((s) => s.kind === 'thinking' && s.detail).map((s) => s.detail!), row.content].join('\n')
 }

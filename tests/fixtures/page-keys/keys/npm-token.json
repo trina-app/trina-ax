@@ -1,0 +1,6 @@
+{
+ "page": "npm-token",
+ "outline": "about:blank\n- generic [ref_1]\n  - main [ref_2]\n    - heading \"Access Tokens\" [ref_3] level=1\n    - generic \"Successfully created access token — copy it now, you won't be able to see it again.\" [ref_4]\n      - generic \"{{NPM}}\" [ref_5]",
+ "text": "Access Tokens\nSuccessfully created access token {{NPM}} — copy it now, you won't be able to see it again.",
+ "interactive": ""
+}

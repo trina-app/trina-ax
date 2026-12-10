@@ -3,8 +3,9 @@
 // up to the check's own limit (MCP_LIST_TIMEOUT_MS); one that stops sending fails at the idle limit. A connected server
 // whose check fails for now keeps the list saved before and stays connected, with the reason (Settings: "last check
 // failed"); so does one in an error that was only for now. A call that goes through clears that, and an error a failed
-// call left, never a needed sign-in. One deadline bounds the whole check. Tool calls keep their fixed 30 s, a turn
-// never waits for a check, and a step shows a short look at an MCP call's arguments (secrets hidden before the cut).
+// call left, never a needed sign-in. One deadline bounds the whole check. Tool calls have their own limits (a pause,
+// a whole call: c-integrations-slow-call.test.ts), a turn never waits for a check, and a step names an MCP call by the
+// connection and the tool, never its arguments.
 // The limits are small here (the net options tests may set), the code is the same.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { makeCApp, type CApp, type Person } from '../lib/c-app'
@@ -12,10 +13,9 @@ import { API_KEY, FakeServices } from '../lib/fake-services'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
 import { MCP_LIST_IDLE_MS, MCP_LIST_TIMEOUT_MS } from '../../server/src/integrations/connections/mcp'
 import { TIMEOUT_MS } from '../../server/src/integrations/connections/net'
-import { secretHider } from '../../server/src/integrations/connections/hide'
 import { getRow } from '../../server/src/integrations/connections/store'
 import { TEXT } from '../../server/src/integrations/connections/text'
-import { argsPreview, integrationToolProvider } from '../../server/src/integrations/connections/tools'
+import { integrationToolProvider } from '../../server/src/integrations/connections/tools'
 import { TurnFiles } from '../../server/src/files/service'
 import type { TurnToolContext } from '../../server/src/services'
 
@@ -23,12 +23,14 @@ setDefaultTimeout(30_000)
 
 /** a request (initialize, a tool call), a pause in a list, a whole check */
 const REQUEST_MS = 600, IDLE_MS = 400, LIST_MS = 3000
+/** a tool call's pause limit: well above the 350 ms gaps of a call that keeps coming (room for a slow CI runner) */
+const CALL_IDLE_MS = 1500
 
 let A: CApp, fake: FakeServices
 beforeAll(async () => {
   A = await makeCApp('c-integrations-slow-list')
   fake = new FakeServices()
-  integrationsOf(A.ctx, { net: { ...fake.net(), timeoutMs: REQUEST_MS, listIdleMs: IDLE_MS, listTimeoutMs: LIST_MS } })
+  integrationsOf(A.ctx, { net: { ...fake.net(), timeoutMs: REQUEST_MS, listIdleMs: IDLE_MS, listTimeoutMs: LIST_MS, callIdleMs: CALL_IDLE_MS, callTimeoutMs: LIST_MS } })
 })
 afterAll(async () => { fake?.stop(); await A?.close() })
 
@@ -50,7 +52,7 @@ function turn(user: Person) {
 
 test('the real limits: the list waits 30 s for a pause and 90 s in all (under the relay\'s 100 s), other requests 30 s; the words say so', () => {
   expect([TIMEOUT_MS, MCP_LIST_IDLE_MS, MCP_LIST_TIMEOUT_MS]).toEqual([30_000, 30_000, 90_000])
-  for (const L of ['en', 'ko', 'id', 'ja', 'es'] as const) {
+  for (const L of ['en', 'ko', 'id', 'ja', 'es', 'zh'] as const) {
     expect(TEXT.timeout[L]).toContain(String(MCP_LIST_IDLE_MS / 1000))
     expect(TEXT.list_timeout[L]).toContain(String(MCP_LIST_TIMEOUT_MS / 1000))
   }
@@ -76,7 +78,8 @@ describe('reading a slow tools/list', () => {
     fake.pace = { methods: ['tools/list'], pieces: 10, gapMs: 50, stallAfter: 3 }
     try {
       const { r, ms } = await create('Stalls', 'stall')
-      expect(r.body).toMatchObject({ status: 'error', lastError: TEXT.timeout.en, tools: [] })
+      // no answer in time says nothing about the key: "not checked yet" (docs/decisions/20261129-connector-honest-status.md)
+      expect(r.body).toMatchObject({ status: 'error', unconfirmed: true, lastError: TEXT.unconfirmedMcp.en.replace('{why}', TEXT.timeout.en), tools: [] })
       expect(stored(r.body.id)).toEqual({ status: 'error', last_error: 'timeout' })
       expect(ms).toBeGreaterThanOrEqual(IDLE_MS)
       expect(ms).toBeLessThan(LIST_MS)
@@ -88,7 +91,7 @@ describe('reading a slow tools/list', () => {
     fake.pace = { methods: ['tools/list'], pieces: 40, gapMs: 150 }
     try {
       const { r, ms } = await create('Endless', 'cap')
-      expect(r.body).toMatchObject({ status: 'error', lastError: TEXT.list_timeout.en })
+      expect(r.body).toMatchObject({ status: 'error', unconfirmed: true, lastError: TEXT.unconfirmedMcp.en.replace('{why}', TEXT.list_timeout.en) })
       expect(stored(r.body.id)).toEqual({ status: 'error', last_error: 'list_timeout' })
       expect(ms).toBeGreaterThanOrEqual(LIST_MS)
       expect(ms).toBeLessThan(LIST_MS + 2000)
@@ -106,10 +109,14 @@ describe('reading a slow tools/list', () => {
       // in the team's words too
       expect((await A.json('/api/integrations', { as: 'alice', headers: { 'accept-language': 'ko' } })).body.items.find((i: any) => i.id === id).status).toBe('connected')
     } finally { fake.pace = null }
-    // the service busy (HTTP 503): the same; refusing the key (HTTP 403): a sign-in is needed, not kept as connected
+    // the service busy (HTTP 503): the same; refusing this account (HTTP 403, no OAuth error code): not kept as
+    // connected, and not a sign-in to redo either (refusal.ts no_access); refusing the key (401): a sign-in is needed
     fake.listStatus = 503
     expect((await refresh(id)).r.body).toMatchObject({ status: 'connected', lastError: TEXT.http_status.en.replace('{status}', '503') })
     fake.listStatus = 403
+    expect((await refresh(id)).r.body).toMatchObject({ status: 'error' })
+    expect(stored(id)).toEqual({ status: 'error', last_error: 'no_access:403:busy' })
+    fake.listStatus = 401
     expect((await refresh(id)).r.body).toMatchObject({ status: 'needs_auth' })
     fake.listStatus = null
     expect((await refresh(id)).r.body).toMatchObject({ status: 'connected', lastError: null })
@@ -124,19 +131,25 @@ describe('reading a slow tools/list', () => {
     expect(stored(id)).toEqual({ status: 'connected', last_error: null })
   })
 
-  test('a tool call keeps its fixed limit: a slow answer fails and marks an error; a call that goes through clears it', async () => {
+  test('a tool call that stops sending fails at its pause limit and marks an error; a call that goes through clears it', async () => {
     const svc = integrationsOf(A.ctx)
-    // 3 pieces 350 ms apart: 700 ms, past REQUEST_MS, with no pause of IDLE_MS (the list's rule is not the calls')
+    A.ctx.db.query('UPDATE integrations SET last_used_at = NULL WHERE id = ?').run(id)
+    // 3 pieces 350 ms apart: 700 ms, past REQUEST_MS, with no pause of CALL_IDLE_MS: a call that keeps coming goes through
     fake.pace = { methods: ['tools/call'], pieces: 3, gapMs: 350 }
+    try { await svc.callTool(getRow(A.ctx.db, id)!, 's0', {}) } finally { fake.pace = null }
+    // one that stops after its first pieces: the pause limit
+    fake.pace = { methods: ['tools/call'], pieces: 10, gapMs: 50, stallAfter: 3 }
     try {
-      await expect(svc.callTool(getRow(A.ctx.db, id)!, 's0', {})).rejects.toThrow('did not answer within 30 seconds')
+      await expect(svc.callTool(getRow(A.ctx.db, id)!, 's0', {})).rejects.toThrow('sent nothing for 5 minutes')
     } finally { fake.pace = null }
-    expect(stored(id)).toEqual({ status: 'error', last_error: 'timeout' })
-    // an error that was only for now (the row of a connection the 30 s cut before): a check that fails for now too
+    expect(stored(id)).toEqual({ status: 'error', last_error: 'call_idle' })
+    // the call was tried: its details say when ("Last tried"), never "Not used yet" (QA retest 2026-11-12)
+    expect((A.ctx.db.query('SELECT last_used_at FROM integrations WHERE id = ?').get(id) as { last_used_at: string | null }).last_used_at).not.toBeNull()
+    // an error that was only for now (the row of a connection a stalled call cut before): a check that fails for now too
     // keeps the saved list and says so, it is not "Error"
     fake.pace = { methods: ['tools/list'], pieces: 10, gapMs: 50, stallAfter: 3 }
     try { expect((await refresh(id)).r.body).toMatchObject({ status: 'connected', lastError: TEXT.timeout.en }) } finally { fake.pace = null }
-    fake.pace = { methods: ['tools/call'], pieces: 3, gapMs: 350 }
+    fake.pace = { methods: ['tools/call'], pieces: 10, gapMs: 50, stallAfter: 3 }
     try { await expect(svc.callTool(getRow(A.ctx.db, id)!, 's0', {})).rejects.toThrow() } finally { fake.pace = null }
     await svc.callTool(getRow(A.ctx.db, id)!, 's0', {})
     expect(stored(id)).toEqual({ status: 'connected', last_error: null })
@@ -148,7 +161,7 @@ describe('reading a slow tools/list', () => {
     expect((await refresh(id)).r.body).toMatchObject({ status: 'error', lastError: TEXT.redirect.en.replace('{status}', '307') })
     fake.listStatus = null
     fake.pace = { methods: ['tools/list'], pieces: 10, gapMs: 50, stallAfter: 3 }
-    try { expect((await refresh(id)).r.body).toMatchObject({ status: 'error', lastError: TEXT.timeout.en }) } finally { fake.pace = null }
+    try { expect((await refresh(id)).r.body).toMatchObject({ status: 'error', unconfirmed: true, lastError: TEXT.unconfirmedMcp.en.replace('{why}', TEXT.timeout.en) }) } finally { fake.pace = null }
     expect((await refresh(id)).r.body).toMatchObject({ status: 'connected', lastError: null })
   })
 
@@ -166,7 +179,7 @@ describe('reading a slow tools/list', () => {
     const req = { method: 'GET', body: null, contentType: null }
     A.ctx.db.query("UPDATE integrations SET status='error', last_error='http_status:503' WHERE id=?").run(api.id)
     // the AI's path is not there: says nothing about the service
-    expect((await svc.apiRequest(getRow(A.ctx.db, api.id)!, `${fake.base}/api/v1/`, req)).status).toBe(404)
+    expect((await svc.apiRequest(getRow(A.ctx.db, api.id)!, `${fake.base}/api/v1/missing`, req)).status).toBe(404)
     expect(stored(api.id)).toEqual({ status: 'error', last_error: 'http_status:503' })
     expect((await svc.apiRequest(getRow(A.ctx.db, api.id)!, `${fake.base}/api/v1/tasks`, req)).status).toBe(200)
     expect(stored(api.id)).toEqual({ status: 'connected', last_error: null })
@@ -226,30 +239,18 @@ describe('reading a slow tools/list', () => {
     } finally { await checking; fake.pace = null }
   })
 
-  test('a step shows a short look at the arguments: a price check and the paid run it was for are told apart', () => {
+  test('a step names the connection, the tool in words and one key input; never a key or the other arguments (docs/decisions/20261124-step-key-input.md)', () => {
     const { tools } = turn('alice')
     const label = tools.get('my_studio__s0')!.label!
-    const quote = label({ model: 'z_image', prompt: 'a green leaf', get_cost: true }, 'en')
-    const paid = label({ model: 'z_image', prompt: 'a green leaf' }, 'en')
-    // flags and numbers first, so a long prompt never pushes them out
-    expect(quote).toBe('Studio · s0 (get_cost: true, model: "z_image", prompt: "a green leaf")')
-    expect(paid).toBe('Studio · s0 (model: "z_image", prompt: "a green leaf")')
-    expect(label({}, 'en')).toBe('Studio · s0')
-    const long = argsPreview({ prompt: 'a leaf\non white '.repeat(20), model: 'z_image', options: { size: '1k' }, refs: ['x'], count: 1, get_cost: true })
-    // texts in the AI's order, each cut to 40 characters
-    expect(long).toStartWith('count: 1, get_cost: true, prompt: "a leaf on white a leaf on white a leaf …", model: "z_image"')
-    expect(long.length).toBeLessThanOrEqual(100)
-    expect(long).not.toContain('\n')
-    expect(argsPreview({ options: { size: '1k' }, refs: ['x'], note: null })).toBe('note: null, options: {…}, refs: […]')
-    for (const nothing of [null, undefined, 'text', 3, ['a']]) expect(argsPreview(nothing)).toBe('')
-    // a stored secret is hidden in the whole text before it is cut (a cut one could not be found later); a text
-    // under a secret's name is not shown
     const secret = 'CANARY-' + 'k'.repeat(60)
-    const hidden = argsPreview({ note: `use ${secret} here`, api_key: 'typed-key', password: 'pw', max_tokens: 5 }, secretHider([secret]))
-    expect(hidden).toBe('max_tokens: 5, note: "use [hidden key] here", api_key: •••, password: •••')
-    expect(hidden).not.toContain('CANARY')
-    // a whole part of the name only
-    expect(argsPreview({ accessToken: 'a', 'x-api-key': 'b', user_password: 'c', passage: 'd', bypass: 'e', author: 'g' }))
-      .toBe('accessToken: •••, x-api-key: •••, user_password: •••, passage: "d", bypass: "e", author: "g"')
+    // the tool has no title of its own: its id in words, then the prompt (a key input by its name), nothing else
+    expect(label({ model: 'z_image', prompt: 'a green leaf', get_cost: true }, 'en')).toBe('Studio · S0 · "a green leaf"')
+    // a stored secret and a key never show, nor an argument no name says anything about
+    for (const args of [{ note: `use ${secret} here`, api_key: 'typed-key' }, { prompt: secret }, {}]) {
+      const l = label(args, 'en')
+      expect(l).toBe('Studio · S0')
+      for (const v of ['z_image', 'get_cost', 'CANARY', 'typed-key']) expect(l).not.toContain(v)
+    }
+    expect(label({ prompt: 'a green leaf' }, 'en', { bare: true })).toBe('Studio · S0')
   })
 })

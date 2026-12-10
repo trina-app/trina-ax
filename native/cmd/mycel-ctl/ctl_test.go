@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,10 +30,15 @@ import (
 // testBase builds <tmp>/base with root/, run/, app/versions/<from>, config/server.json, install.json and
 // firewall.conf.json, all owned by the test's uid (which plays root: rootUID).
 type testBase struct {
-	t        *testing.T
-	base     string
-	port     int
-	health   atomic.Value // version /api/health reports
+	t      *testing.T
+	base   string
+	port   int
+	health atomic.Value // version /api/health reports
+	// onHealth, when set, runs inside each /api/health request with the version about to be answered and how many
+	// requests got that version before (0 = the first). The caller (`update`) is waiting for this answer, so what the
+	// hook does happens at a known point of its loop: after it asked, before it reads state.json. Tests use it in place
+	// of a timer ("the bootstrap decides after 1.5 s"), which raced with the loop's own clock on a slow runner.
+	onHealth atomic.Pointer[func(v string, seen int)]
 	fakeBin  string
 	sysCalls string
 }
@@ -67,8 +73,23 @@ func newTestBase(t *testing.T, from string) *testBase {
 	must(t, err)
 	tb.port = ln.Addr().(*net.TCPAddr).Port
 	tb.health.Store(from)
+	var healthMu sync.Mutex
+	answered := map[string]int{}
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"ok":true,"version":%q}`, tb.health.Load().(string))
+		v := tb.health.Load().(string)
+		healthMu.Lock()
+		seen := answered[v]
+		answered[v]++
+		if f := tb.onHealth.Load(); f != nil {
+			(*f)(v, seen)
+		}
+		healthMu.Unlock()
+		if m, ok := strings.CutPrefix(v, "migrating:"); ok {
+			w.WriteHeader(503)
+			fmt.Fprintf(w, `{"ok":false,"status":"migrating","version":%q}`, m)
+			return
+		}
+		fmt.Fprintf(w, `{"ok":true,"version":%q}`, v)
 	})}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
@@ -86,6 +107,19 @@ func newTestBase(t *testing.T, from string) *testBase {
 	must(t, os.WriteFile(filepath.Join(tb.fakeBin, "nft"), []byte("#!/bin/sh\nif [ \"$1\" = -j ]; then cat '"+fixture+"'; exit 0; fi\nif [ \"$1\" = -f ]; then cat >/dev/null; [ -f '"+tb.fakeBin+"/nft-fail' ] && { echo 'Error: syntax'; exit 1; }; exit 0; fi\nexit 0\n"), 0o755))
 	must(t, os.WriteFile(filepath.Join(tb.fakeBin, "systemctl"), []byte("#!/bin/sh\necho \"$*\" >> '"+tb.sysCalls+"'\n"), 0o755))
 	return tb
+}
+
+// writeState replaces app/state.json the way the bootstrap does (a temporary file, then a rename): a reader never
+// sees a half-written file. os.WriteFile on the file itself empties it first, and `update` read that as "no state".
+func (tb *testBase) writeState(js string) {
+	tb.t.Helper()
+	f := filepath.Join(tb.base, "app/state.json")
+	// Error, not Fatal: tests call this from the health server's goroutine too
+	if err := os.WriteFile(f+".tmp", []byte(js), 0o644); err != nil {
+		tb.t.Error(err)
+	} else if err := os.Rename(f+".tmp", f); err != nil {
+		tb.t.Error(err)
+	}
 }
 
 func must(t *testing.T, err error) {
@@ -138,7 +172,7 @@ func TestFirewallApplyWritesStatus(t *testing.T) {
 	}
 	st, err := fwstatus.Read(filepath.Join(tb.base, "run/firewall.json"), os.Getuid())
 	must(t, err)
-	if err := st.Check(time.Now(), 990, 47821); err != nil || st.Rules != 10 || st.NftVersion != "1.1.3" || len(st.Sha256) != 64 {
+	if err := st.Check(time.Now(), 990, 47821); err != nil || st.Rules != 17 || st.NftVersion != "1.1.3" || len(st.Sha256) != 64 {
 		t.Fatalf("status %+v %v", st, err)
 	}
 	// nft refuses the rules: loaded false, exit 1, the launcher would refuse turns
@@ -290,6 +324,13 @@ func updateHooks(t *testing.T, tb *testBase, onSwitch func(v string)) {
 			return "", nil
 		}
 		u.restartSrv = func() error { return nil }
+		// the launcher is told before its restart; recorded with the systemctl calls (their order)
+		u.prepareLauncher = func(reason string) {
+			if f, err := os.OpenFile(tb.sysCalls, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+				f.WriteString("prepare-stop " + reason + "\n")
+				f.Close()
+			}
+		}
 		u.healthTimeout = 3 * time.Second
 	}
 	t.Cleanup(func() { updateTestHook = nil })
@@ -382,6 +423,110 @@ func TestUpdateFromBundle(t *testing.T) {
 	}
 	if mt := atSwitch.ModTime(); time.Since(mt) > time.Minute {
 		t.Fatalf("the staged folder was not touched before the switch: mtime %v", mt)
+	}
+}
+
+// the bootstrap rolls back, the old version cannot read the database, the bootstrap goes forward to the new one again
+// and it comes up: `update` reports ok, not rolled_back (no hold on a version that runs)
+func TestUpdateRollBackThenForwardIsOk(t *testing.T) {
+	tb := newTestBase(t, "0.1.0")
+	systemdRunDir = filepath.Join(t.TempDir(), "none")
+	t.Cleanup(func() { systemdRunDir = "/run/systemd/system" })
+	old := rollbackGrace
+	rollbackGrace = 2 * time.Second
+	t.Cleanup(func() { rollbackGrace = old })
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	k := base64.StdEncoding.EncodeToString(pub)
+	rb := `{"at":"x","from":"0.2.0","to":"0.1.0","result":"rolled_back","detail":"not healthy within 2m0s"}`
+	// No timers here: the bootstrap acts inside `update`'s own looks (one health request each, 0.5 s apart:
+	// rollbackGrace/4), so a look can never come a few ms before or after a step. Look 0 is the first after the switch.
+	//   look 3 (1.5 s or later): state.json says forward; `update` reads it in the same look and starts a new health
+	//           wait of 3 s
+	//   look 7 (3.5 s or later, past the grace of 2 s and the first health wait of 3 s): the new version answers,
+	//           2 s into the forward's wait of 3 s
+	// The timers this replaces (forward after 1.2 s, the answer 2 s later) failed in CI when a look and a step fell
+	// together (2026-11-11 and 11-12), and the state was written in place: a look could read an empty file.
+	var look atomic.Int32
+	look.Store(-1)
+	onHealth := func(string, int) {
+		if look.Load() < 0 {
+			return // before the switch
+		}
+		switch look.Load() {
+		case 3:
+			tb.writeState(`{"format":1,"current":"0.1.0","previous":null,"pending":null,"pendingSince":null,"attempts":0,"history":[` + rb + `],"forward":"0.2.0"}`)
+		case 6:
+			tb.health.Store("0.2.0") // from the next look on
+		}
+		look.Add(1)
+	}
+	tb.onHealth.Store(&onHealth)
+	updateHooks(t, tb, func(v string) {
+		tb.writeState(`{"format":1,"current":"0.1.0","previous":null,"pending":null,"pendingSince":null,"attempts":0,"history":[` + rb + `]}`)
+		look.Store(0)
+	})
+	arch := filepath.Join(t.TempDir(), "g.tar.zst")
+	mkArchive(t, signedBundle(t, "0.2.0", priv, "old launcher"), arch, nil)
+	code, out, _ := tb.ctl("", "update", "--bundle", arch, "--pubkey", k, "--json")
+	var r UpdateResult
+	json.Unmarshal([]byte(out), &r)
+	if code != 0 || r.Result != "ok" {
+		t.Fatalf("%d %+v", code, r)
+	}
+	// reported at the first answer of the new version (look 7), not earlier and not a look later
+	if n := look.Load(); n != 8 {
+		t.Fatalf("reported after %d looks, want 8", n)
+	}
+}
+
+// QA TC-278: the new version updates a large database for longer than the health wait and says so on /api/health:
+// `update` keeps waiting (up to the bootstrap's --migrate-timeout, read from the server unit) and reports ok;
+// "migrating" past it is still an error.
+func TestUpdateWaitsWhileMigrating(t *testing.T) {
+	tb := newTestBase(t, "0.1.0")
+	systemdRunDir = filepath.Join(t.TempDir(), "none")
+	systemdUnitDir = t.TempDir()
+	t.Cleanup(func() { systemdRunDir, systemdUnitDir = "/run/systemd/system", "/etc/systemd/system" })
+	unit := filepath.Join(systemdUnitDir, "mycel-server.service") // newTestBase's install.json id
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	k := base64.StdEncoding.EncodeToString(pub)
+	healAfter := 5 * time.Second // longer than the 3 s health wait updateHooks sets
+	updateHooks(t, tb, func(v string) {
+		tb.health.Store("migrating:" + v)
+		go func() { time.Sleep(healAfter); tb.health.Store(v) }()
+	})
+	arch := filepath.Join(t.TempDir(), "g.tar.zst")
+	mkArchive(t, signedBundle(t, "0.2.0", priv, "old launcher"), arch, nil)
+	code, out, errs := tb.ctl("", "update", "--bundle", arch, "--pubkey", k, "--json")
+	var r UpdateResult
+	json.Unmarshal([]byte(out), &r)
+	if code != 0 || r.Result != "ok" {
+		t.Fatalf("%d %+v %s", code, r, errs)
+	}
+	// bounded: migrating forever gives up at the bootstrap's --migrate-timeout (a drop-in's ExecStart wins over the unit's)
+	tb.health.Store("0.1.0")
+	must(t, os.WriteFile(unit, []byte("[Service]\nExecStart="+tb.base+"/root/mycel-bootstrap --app x --migrate-timeout 1h\n"), 0o644))
+	must(t, os.MkdirAll(unit+".d", 0o755))
+	must(t, os.WriteFile(filepath.Join(unit+".d", "10-wait.conf"), []byte("[Service]\nExecStart=\nExecStart="+tb.base+"/root/mycel-bootstrap --app x --migrate-timeout=4s\n"), 0o644))
+	healAfter = time.Hour
+	os.Remove(filepath.Join(tb.base, "app/current"))
+	os.Symlink("versions/0.1.0", filepath.Join(tb.base, "app/current"))
+	arch2 := filepath.Join(t.TempDir(), "h.tar.zst")
+	mkArchive(t, signedBundle(t, "0.3.0", priv, "old launcher"), arch2, nil)
+	began := time.Now()
+	code, out, _ = tb.ctl("", "update", "--bundle", arch2, "--pubkey", k, "--json")
+	if took := time.Since(began); code == 0 || took < 4*time.Second || took > 30*time.Second || !strings.Contains(out, "updating its database") {
+		t.Fatalf("migrating forever: %d after %v %s", code, took, out)
+	}
+}
+
+func TestExecStartArgv(t *testing.T) {
+	show := "{ path=/var/lib/mycel/root/mycel-bootstrap ; argv[]=/var/lib/mycel/root/mycel-bootstrap --app /var/lib/mycel/app --migrate-timeout 90m ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }\n"
+	if got := strings.Join(execStartArgv(show), " "); got != "/var/lib/mycel/root/mycel-bootstrap --app /var/lib/mycel/app --migrate-timeout 90m" {
+		t.Fatalf("%q", got)
+	}
+	if execStartArgv("") != nil || execStartArgv("\n") != nil {
+		t.Fatal("empty")
 	}
 }
 
@@ -484,4 +629,141 @@ func TestPreflightJudgement(t *testing.T) {
 		t.Fatal("versionAtLeast")
 	}
 	_ = strconv.Itoa
+}
+
+// QA TC-310: after `nft flush ruleset` the status file still says loaded; status reads the kernel's table, says
+// "not OK", and records it in the status file so the launcher refuses turns from the file too
+func TestStatusChecksTheLiveTable(t *testing.T) {
+	tb := newTestBase(t, "0.1.0")
+	if code, out, errs := tb.ctl("", "firewall", "apply"); code != 0 {
+		t.Fatalf("apply: %d %s %s", code, out, errs)
+	}
+	stderr := ""
+	read := func() Status {
+		t.Helper()
+		code, out, errs := tb.ctl("", "status", "--detail", "--json")
+		var s Status
+		if code != 0 || json.Unmarshal([]byte(out), &s) != nil {
+			t.Fatalf("status: %d %s %s", code, out, errs)
+		}
+		stderr = errs
+		return s
+	}
+	if s := read(); !s.FirewallOK || s.FirewallLive == nil || !*s.FirewallLive {
+		t.Fatalf("loaded table: %+v", s)
+	}
+	// the table is gone: nft list answers "No such file or directory", echoes the command and marks it with ^^^^^
+	must(t, os.WriteFile(filepath.Join(tb.fakeBin, "nft"), []byte("#!/bin/sh\nif [ \"$1\" = -j ]; then printf 'Error: No such file or directory\\nlist table inet mycel\\n                ^^^^^\\n' >&2; exit 1; fi\nexit 0\n"), 0o755))
+	s := read()
+	if s.FirewallOK || s.FirewallLive == nil || *s.FirewallLive || !strings.Contains(s.FirewallErr, "not loaded") || s.Firewall == nil || s.Firewall.Loaded {
+		t.Fatalf("flushed table: %+v", s)
+	}
+	// one plain line for Admin › Diagnostics; nft's whole answer goes to stderr (the timer's journal)
+	if s.FirewallErr != "the table is not in effect now: table inet mycel is not loaded" || *s.Firewall.Error != s.FirewallErr {
+		t.Fatalf("reason: %q", s.FirewallErr)
+	}
+	if !strings.Contains(stderr, "^^^^^") {
+		t.Fatalf("stderr: %q", stderr)
+	}
+	st, err := fwstatus.Read(filepath.Join(tb.base, "run/firewall.json"), os.Getuid())
+	must(t, err)
+	if st.Loaded || st.Check(time.Now(), 990, 47821) == nil {
+		t.Fatalf("status file still says loaded: %+v", st)
+	}
+	// the next status reads the failure from the file it wrote
+	if _, out, _ := tb.ctl("", "status"); !strings.Contains(out, "firewall: NOT OK (not loaded: the table is not in effect now") {
+		t.Fatalf("text:\n%s", out)
+	}
+}
+
+// QA TC-3523: the new version answers /api/health while the bootstrap still checks that the AI engine can start with
+// it (state.json keeps it pending). `update` waits for that: a version the bootstrap then rolls back is reported
+// rolled_back with the bootstrap's reason, one it keeps is ok.
+// The bootstrap decides while `update` waits for its third health answer of the new version, so `update` has seen
+// "healthy and pending" twice, and reads the decision right after an answer that still says the new version. For a
+// roll-back that is the order that used to be reported "ok": healthy, and no longer pending (CI, 2026-11-17: a 1.5 s
+// timer in this test met the loop's look at 1.5 s).
+func TestUpdateWaitsForTheEngineCheck(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		t.Run(fmt.Sprintf("kept %v", keep), func(t *testing.T) {
+			tb := newTestBase(t, "0.1.0")
+			systemdRunDir = filepath.Join(t.TempDir(), "none")
+			t.Cleanup(func() { systemdRunDir = "/run/systemd/system" })
+			old := rollbackGrace
+			rollbackGrace = time.Second
+			t.Cleanup(func() { rollbackGrace = old })
+			pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+			k := base64.StdEncoding.EncodeToString(pub)
+			why := "the AI engine cannot start with this version, so every AI answer would fail: bwrap: Can't find source path /var/lib/mycel/app/current/native/mycel-bridge: Permission denied"
+			// both are written in the health server's goroutine, under its lock, and read after `update` has returned
+			pendingLooks := 0
+			decided := false
+			onHealth := func(v string, seen int) {
+				if v != "0.2.0" {
+					return
+				}
+				if seen < 2 {
+					pendingLooks++
+					return
+				}
+				if decided {
+					return
+				}
+				decided = true
+				if keep {
+					tb.writeState(`{"format":1,"current":"` + v + `","previous":"0.1.0","pending":null,"pendingSince":null,"attempts":0,"history":[{"at":"x","from":"0.1.0","to":"` + v + `","result":"ok","detail":null}]}`)
+					return
+				}
+				b, _ := json.Marshal(why)
+				tb.writeState(`{"format":1,"current":"0.1.0","previous":null,"pending":null,"pendingSince":null,"attempts":0,"history":[{"at":"x","from":"` + v + `","to":"0.1.0","result":"rolled_back","detail":` + string(b) + `}]}`)
+				tb.health.Store("0.1.0") // the answers after this one are the old version's
+			}
+			tb.onHealth.Store(&onHealth)
+			updateHooks(t, tb, func(v string) {
+				tb.writeState(`{"format":1,"current":"0.1.0","previous":"0.1.0","pending":"` + v + `","pendingSince":"x","attempts":0,"history":[]}`)
+				tb.health.Store(v) // healthy at once, still pending
+			})
+			arch := filepath.Join(t.TempDir(), "g.tar.zst")
+			mkArchive(t, signedBundle(t, "0.2.0", priv, "old launcher"), arch, nil)
+			code, out, errs := tb.ctl("", "update", "--bundle", arch, "--pubkey", k, "--json")
+			var r UpdateResult
+			json.Unmarshal([]byte(out), &r)
+			if !decided || pendingLooks != 2 {
+				t.Fatalf("reported before the bootstrap settled (healthy and pending seen %d times, decided %v): %d %+v", pendingLooks, decided, code, r)
+			}
+			if keep {
+				if code != 0 || r.Result != "ok" {
+					t.Fatalf("%d %+v %s", code, r, errs)
+				}
+				return
+			}
+			if code != 10 || r.Result != "rolled_back" || r.Detail != why {
+				t.Fatalf("%d %+v %s", code, r, errs)
+			}
+		})
+	}
+}
+
+// The bootstrap's engine check never finishes (the version stays pending while it answers health): `update` gives up
+// at its deadline and says that, not "did not answer /api/health".
+func TestUpdateEngineCheckNotFinished(t *testing.T) {
+	tb := newTestBase(t, "0.1.0")
+	systemdRunDir = filepath.Join(t.TempDir(), "none")
+	t.Cleanup(func() { systemdRunDir = "/run/systemd/system" })
+	saved := engineCheckWait
+	engineCheckWait = time.Second
+	t.Cleanup(func() { engineCheckWait = saved })
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	k := base64.StdEncoding.EncodeToString(pub)
+	stf := filepath.Join(tb.base, "app/state.json")
+	updateHooks(t, tb, func(v string) {
+		os.WriteFile(stf, []byte(`{"format":1,"current":"0.1.0","previous":"0.1.0","pending":"`+v+`","pendingSince":"x","attempts":0,"history":[]}`), 0o644)
+		tb.health.Store(v)
+	})
+	arch := filepath.Join(t.TempDir(), "g.tar.zst")
+	mkArchive(t, signedBundle(t, "0.2.0", priv, "old launcher"), arch, nil)
+	code, out, errs := tb.ctl("", "update", "--bundle", arch, "--pubkey", k, "--json")
+	if code == 0 || !strings.Contains(out+errs, "AI engine check did not finish") || strings.Contains(out+errs, "did not answer /api/health") {
+		t.Fatalf("%d %s %s", code, out, errs)
+	}
 }

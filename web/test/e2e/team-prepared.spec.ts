@@ -15,7 +15,7 @@
 //   스킬 and back to 초대, hidden while "이 사람이 팀장이에요" is ticked; gone once the team has a skill.
 import { expect, test, type Page } from '@playwright/test'
 import { CSRF_HEADER } from '@mycel/shared/api'
-import { realErrors, reset, signIn, watchConsole } from './helpers'
+import { realErrors, reset, signIn, watchConsole, noSlack } from './helpers'
 
 const BOB = { username: 'bob', password: 'bob password 1' }
 const H = { [CSRF_HEADER]: '1' }
@@ -79,6 +79,12 @@ for (const width of [1440, 390] as const) {
         await expect(rows.first().getByTestId('team-prepared-try-label')).toHaveText('써 보기')
         await expect(rows.first().getByTestId('team-prepared-try-label')).toBeVisible()
         await expect(rows.nth(1).getByTestId('team-prepared-try-label')).toBeVisible()
+        // "써 보기" keeps a margin before the chip's end (or 예시's hairline), as the title does on the left
+        for (const row of await rows.all()) {
+          const tap = (await row.getByTestId('team-prepared-try').boundingBox())!
+          const label = (await row.getByTestId('team-prepared-try-label').boundingBox())!
+          expect(tap.x + tap.width - (label.x + label.width)).toBeGreaterThanOrEqual(8)
+        }
         // 예시 is its own 44px target at the row's end
         const box = await rows.nth(1).getByTestId('team-prepared-example').boundingBox()
         expect(box!.height).toBeGreaterThanOrEqual(44)
@@ -111,6 +117,7 @@ for (const width of [1440, 390] as const) {
       await expect(dialog).toContainText('카드뉴스')
       await dialog.getByRole('button', { name: '닫기' }).first().click()
       await expect(page.getByRole('dialog')).toHaveCount(0)
+      // (Home, a phone's 트리나 tab too)
       await expect(page).toHaveURL(/\/$/)
       await expect(block(page)).toBeVisible()
       // 예시: the viewer with the example; Esc back
@@ -170,7 +177,7 @@ for (const width of [1440, 390] as const) {
       await page.getByTestId('composer-input').fill('안녕하세요')
       await page.getByTestId('composer-input').press('Enter')
       await expect(page).toHaveURL(/\/c\//)
-      await page.goto('/')
+      await page.goto(phone ? '/new' : '/')
       await expect(block(page).getByTestId('team-prepared-skill')).toHaveCount(3)
       await expect(block(page).getByTestId('team-prepared-files')).toHaveCount(0)
       // a team skill run: the block is gone (the skills stay on 팀 스킬)
@@ -179,7 +186,7 @@ for (const width of [1440, 390] as const) {
       await page.getByTestId('composer-input').press('Enter')
       await expect(page).toHaveURL(/\/c\//)
       const read = page.waitForResponse((r) => r.url().includes('/api/skills/examples'))
-      await page.goto('/')
+      await page.goto(phone ? '/new' : '/')
       expect(((await (await read).json()) as { ranTeamSkill: boolean }).ranTeamSkill).toBe(true)
       await expect(page.getByTestId('composer-input')).toBeVisible()
       // (the answer has been read: the block would be on screen by now)
@@ -198,7 +205,7 @@ for (const width of [1440, 390] as const) {
       await block(page).getByTestId('team-prepared-add-skills').click()
       await expect(page).toHaveURL(/\/skills\?catalog=open$/)
       await expect(page.getByTestId('skill-catalog-toggle')).toHaveAttribute('aria-expanded', 'true')
-      await expect(page.getByTestId('skill-pack-row')).toHaveCount(4)
+      await expect(page.getByTestId('skill-pack-row')).toHaveCount(8)
       // with the skills in
       await reset(page)
       await prepare(page, { skills: true, files: true })
@@ -211,9 +218,10 @@ for (const width of [1440, 390] as const) {
   })
 }
 
-test('the invite step of an empty team: one line, the way to 내 스킬 and back to 초대; hidden while the lead box is ticked; gone with a skill', async ({ page }) => {
+test('the invite step of an empty team: one line, the way to 내 스킬 and back to 초대; no owner flag; gone with a skill', async ({ page }) => {
   const errors = watchConsole(page)
   await reset(page)
+  await noSlack(page)
   await signIn(page)
   await page.goto('/welcome')
   await page.getByTestId('welcome-profile').getByRole('button', { name: '나중에 하기' }).click()
@@ -237,11 +245,8 @@ test('the invite step of an empty team: one line, the way to 내 스킬 and back
   await expect(page.getByTestId('welcome-team-files')).toBeVisible()
   await page.getByTestId('welcome-later').click()
   await expect(page.getByTestId('invite-step')).toBeVisible()
-  // the lead will set up: no line while the box is ticked
-  await page.getByTestId('lead-flag-check').check()
-  await expect(line).toHaveCount(0)
-  await page.getByTestId('lead-flag-check').uncheck()
-  await expect(line).toBeVisible()
+  // no "이 사람이 팀장이에요" on this step (owner 2026-11-11)
+  await expect(page.getByTestId('lead-flag')).toHaveCount(0)
   // a skill in the team: no line
   await call(page, 'POST', '/api/onboarding/packs/work/install', { skills: ['humanizer'] })
   await page.reload()

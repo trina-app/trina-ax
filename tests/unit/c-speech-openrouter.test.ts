@@ -1,5 +1,5 @@
 // Voice input through OpenRouter (docs/DECISIONS.md "Voice input through OpenRouter"): the transcription job picks the
-// team's speech provider; 'openrouter' sends the audio (base64 JSON, zero data retention requested, DeepInfra then Groq) to
+// team's speech provider; 'openrouter' sends the audio (base64 JSON, zero data retention requested, the model's providers) to
 // a fake OpenRouter here (never the real one) and maps its answers and failures. No ffmpeg in most of these tests: wav
 // goes as is. The answers of the long-recording language check are shaped like OpenRouter's recorded ones (plans
 // stt-hosted-2026-11-01 results/: verbose_json segments with avg_logprob).
@@ -9,11 +9,13 @@ import { componentC } from '../../server/src/team-files/component'
 import { updateTeamSettings } from '../../server/src/admin/settings'
 import { credentialsOf } from '../../server/src/credentials/store'
 import { writeSpeechKey } from '../../server/src/credentials/speech-key'
-import { OPENROUTER_MAX_BYTES, OPENROUTER_STT_PROVIDERS, openRouterRouting, parseOpenRouter } from '../../server/src/jobs/openrouter-stt'
+import { ELEVENLABS_STT_PROVIDERS, OPENROUTER_MAX_BYTES, OPENROUTER_STT_PROVIDERS, openRouterRouting, parseOpenRouter, resetPlainJsonModelsForTests, speechProviders } from '../../server/src/jobs/openrouter-stt'
 import { languageCode } from '../../server/src/jobs/speech-language'
 import { setSetting } from '../../server/src/admin/settings'
 import { makeCApp, type CApp } from '../lib/c-app'
+import type { TranscribeConfig } from '../../server/src/jobs/transcribe'
 import { which } from '../../server/src/config'
+import { pieceWav } from '@mycel/shared/speech-pieces'
 
 const KEY = 'sk-or-v1-FAKE-TEST-KEY-CANARY-0123456789abcdef'
 
@@ -30,13 +32,15 @@ const fake = Bun.serve({
     return reply(body)
   },
 })
-let saved: { url: string; ffmpeg: string | null }
+let saved: { url: string; ffmpeg: string | null; mac: TranscribeConfig['mac'] }
 beforeAll(async () => {
   A = await makeCApp('c-speech-or')
   const t = C().transcribe
-  saved = { url: t.openRouterUrl, ffmpeg: t.ffmpegBin }
+  saved = { url: t.openRouterUrl, ffmpeg: t.ffmpegBin, mac: t.mac ?? null }
   t.openRouterUrl = `http://127.0.0.1:${fake.port}/api/v1/audio/transcriptions`
   t.ffmpegBin = null
+  // a server without ffmpeg as on Linux (an Apple silicon Mac decodes with its own programs: mac-local-speech.test.ts)
+  t.mac = null
   // the job speaks the person's language: English here, Korean in one test below
   A.ctx.db.query("UPDATE users SET locale = 'en' WHERE id = 'alice'").run()
 })
@@ -44,6 +48,7 @@ afterAll(async () => {
   const t = C().transcribe
   t.openRouterUrl = saved.url
   t.ffmpegBin = saved.ffmpeg
+  t.mac = saved.mac
   await A.close()
   fake.stop(true)
 })
@@ -63,6 +68,24 @@ async function run(bytes: Uint8Array, name = 'voice.wav', fields: Record<string,
   return (await C().jobs.wait(r.body.jobId))!
 }
 
+describe('a recording with no speech (QA TC-4581): no stray word, "Nothing was recognized" in the app', () => {
+  test('silence: nothing is sent, the job is done with no text', async () => {
+    const job = await run(pieceWav(new Float32Array(3 * 16000)))
+    expect(job.status, JSON.stringify(job.error)).toBe('done')
+    expect((job.result as { text: string }).text).toBe('')
+    expect(hits).toEqual([])
+  })
+  test('a beep heard as "Thank you." with a high no_speech_prob: no text', async () => {
+    reply = () => Response.json({ text: ' Thank you.', language: 'en', duration: 1, segments: [{ start: 0, end: 1, text: ' Thank you.', avg_logprob: -0.5, no_speech_prob: 0.8 }] })
+    try {
+      const job = await run(pieceWav(Float32Array.from({ length: 16000 }, (_, i) => 0.5 * Math.sin(2 * Math.PI * 1000 * i / 16000))))
+      expect(job.status, JSON.stringify(job.error)).toBe('done')
+      expect(job.result).toMatchObject({ text: '', segments: [] })
+      expect(hits).toHaveLength(1)
+    } finally { reply = () => Response.json({ text: 'hello' }) }
+  })
+})
+
 describe('speech provider', () => {
   test("default 'off': the job fails at once and OpenRouter is not called", async () => {
     updateTeamSettings(A.ctx.db, { speechProvider: 'off' })
@@ -81,7 +104,17 @@ describe('speech provider', () => {
 })
 
 describe('OpenRouter transcription', () => {
-  test('success with segments: the request carries the model, wav audio, language and zero data retention', async () => {
+  test('the default model is Scribe v2: only ElevenLabs, zero data retention', async () => {
+    reply = () => Response.json({ text: 'Hello team.', language: 'eng', duration: 1, segments: [{ start: 0, end: 1, text: 'Hello team.' }] })
+    const job = await run(wav())
+    expect(job.status, JSON.stringify(job.error)).toBe('done')
+    expect(hits.length).toBe(1)
+    expect(hits[0]!.body.model).toBe('elevenlabs/scribe-v2')
+    expect(hits[0]!.body.provider).toMatchObject({ zdr: true, data_collection: 'deny', only: ['elevenlabs'] })
+  })
+  test('success with segments (whisper chosen in Team settings): the request carries the model, wav audio, language and zero data retention', async () => {
+    updateTeamSettings(A.ctx.db, { speechModel: 'openai/whisper-large-v3-turbo' })
+    try {
     reply = () => Response.json({ text: ' 안녕하세요. 회의를 시작합니다. ', language: 'korean', duration: 3.2, segments: [{ start: 0, end: 1.5, text: ' 안녕하세요.' }, { start: 1.6, end: 3.2, text: '회의를 시작합니다.' }], usage: { cost: 0.0005 } })
     const bytes = wav()
     const job = await run(bytes, 'voice.wav', { language: 'ko' })
@@ -90,24 +123,125 @@ describe('OpenRouter transcription', () => {
     expect(hits.length).toBe(1)
     const h = hits[0]!
     expect(h.auth).toBe(`Bearer ${KEY}`)
+    // whisper turbo goes through DeepInfra then Groq
     expect(h.body.model).toBe('openai/whisper-large-v3-turbo')
     expect(h.body.input_audio.format).toBe('wav')
     expect(Buffer.from(h.body.input_audio.data, 'base64').equals(Buffer.from(bytes))).toBe(true)
     expect(h.body.language).toBe('ko')
     expect(h.body.response_format).toBe('verbose_json')
     expect(h.body.provider).toEqual({ zdr: true, data_collection: 'deny', order: ['deepinfra', 'groq'], only: ['deepinfra', 'groq'], allow_fallbacks: true })
+    } finally { updateTeamSettings(A.ctx.db, { speechModel: 'elevenlabs/scribe-v2' }) }
   })
-  test('the providers the request asks for are one constant (DeepInfra first, Groq when it is down, no other)', () => {
+  test('Scribe v2 chosen in Team settings: only ElevenLabs, without audio-event tags (whisper\'s list gave 404)', async () => {
+    updateTeamSettings(A.ctx.db, { speechModel: 'elevenlabs/scribe-v2' })
+    try {
+      reply = () => Response.json({ text: 'Hello team.', language: 'eng', duration: 1, segments: [{ start: 0, end: 1, text: 'Hello team.' }] })
+      const job = await run(wav())
+      expect(job.status, JSON.stringify(job.error)).toBe('done')
+      expect(hits[0]!.body.model).toBe('elevenlabs/scribe-v2')
+      expect(hits[0]!.body.provider).toEqual({ zdr: true, data_collection: 'deny', order: ['elevenlabs'], only: ['elevenlabs'], allow_fallbacks: true, options: { elevenlabs: { tag_audio_events: false } } })
+    } finally { updateTeamSettings(A.ctx.db, { speechModel: 'openai/whisper-large-v3-turbo' }) }
+  })
+  test('the providers the request asks for are constants per model (whisper: DeepInfra first, Groq when it is down; Scribe: ElevenLabs)', () => {
     expect(OPENROUTER_STT_PROVIDERS).toEqual(['deepinfra', 'groq'])
-    expect(openRouterRouting()).toEqual({ zdr: true, data_collection: 'deny', order: ['deepinfra', 'groq'], only: ['deepinfra', 'groq'], allow_fallbacks: true })
+    expect(ELEVENLABS_STT_PROVIDERS).toEqual(['elevenlabs'])
+    expect(speechProviders('openai/whisper-large-v3-turbo')).toEqual(['deepinfra', 'groq'])
+    expect(speechProviders('openai/whisper-large-v3')).toEqual(['deepinfra', 'groq'])
+    expect(speechProviders('elevenlabs/scribe-v2')).toEqual(['elevenlabs'])
+    // any other model: its own providers (whisper's list would leave OpenRouter no endpoint: 404)
+    for (const m of ['openai/gpt-transcribe', 'google/gemini-3.5-transcribe', 'openai/whisper-1', 'openai/gpt-4o-transcribe']) {
+      expect(speechProviders(m)).toBe(null)
+      expect(openRouterRouting(m)).toEqual({ zdr: true, data_collection: 'deny' })
+    }
+    const w = 'openai/whisper-large-v3-turbo'
+    expect(openRouterRouting(w)).toEqual({ zdr: true, data_collection: 'deny', order: ['deepinfra', 'groq'], only: ['deepinfra', 'groq'], allow_fallbacks: true })
+    expect(openRouterRouting('elevenlabs/scribe-v2')).toEqual({ zdr: true, data_collection: 'deny', order: ['elevenlabs'], only: ['elevenlabs'], allow_fallbacks: true, options: { elevenlabs: { tag_audio_events: false } } })
     // a fresh copy each time: nobody can change the next request's list through it
-    openRouterRouting().only.push('openai')
-    openRouterRouting().order.push('openai')
-    expect(openRouterRouting().only).toEqual(['deepinfra', 'groq'])
-    expect(openRouterRouting().order).toEqual(['deepinfra', 'groq'])
+    openRouterRouting(w).only!.push('openai')
+    openRouterRouting(w).order!.push('openai')
+    expect(openRouterRouting(w).only).toEqual(['deepinfra', 'groq'])
+    expect(openRouterRouting(w).order).toEqual(['deepinfra', 'groq'])
+    expect(OPENROUTER_STT_PROVIDERS).toEqual(['deepinfra', 'groq'])
+  })
+  test('a model that refuses verbose_json (400 naming it): the same request once more as json, and json from then on', async () => {
+    resetPlainJsonModelsForTests()
+    updateTeamSettings(A.ctx.db, { speechModel: 'elevenlabs/scribe-v2' })
+    try {
+      reply = (b) => (b?.response_format === 'verbose_json'
+        ? Response.json({ error: { message: 'response_format verbose_json is not supported for this model' } }, { status: 400 })
+        : Response.json({ text: 'Hello team.' }))
+      const job = await run(wav(), 'voice.wav', { language: 'en' })
+      expect(job.status, JSON.stringify(job.error)).toBe('done')
+      expect((job.result as { text: string }).text).toBe('Hello team.')
+      expect(hits.map((h) => h.body.response_format)).toEqual(['verbose_json', 'json'])
+      // the language and the routing stay
+      expect(hits[1]!.body.language).toBe('en')
+      expect(hits[1]!.body.provider.only).toEqual(['elevenlabs'])
+      hits.length = 0
+      await run(wav())
+      expect(hits.map((h) => h.body.response_format)).toEqual(['json'])
+    } finally { resetPlainJsonModelsForTests(); updateTeamSettings(A.ctx.db, { speechModel: 'openai/whisper-large-v3-turbo' }) }
+  })
+  test('whisper: a 400 that does not name the answer format keeps verbose_json (one request, the usual failure)', async () => {
+    resetPlainJsonModelsForTests()
+    updateTeamSettings(A.ctx.db, { speechModel: 'openai/whisper-large-v3-turbo' })
+    try {
+      reply = () => Response.json({ error: { message: 'invalid audio' } }, { status: 400 })
+      const job = await run(wav())
+      expect(job.status).toBe('failed')
+      expect(job.error!.message).toContain('HTTP 400')
+      expect(hits.map((h) => h.body.response_format)).toEqual(['verbose_json'])
+      hits.length = 0
+      reply = () => Response.json({ text: 'Hello team.' })
+      await run(wav())
+      expect(hits.map((h) => h.body.response_format)).toEqual(['verbose_json'])
+    } finally { updateTeamSettings(A.ctx.db, { speechModel: 'openai/whisper-large-v3-turbo' }) }
+  })
+  test('another model: any 400 to verbose_json goes once more as json; json is kept only after an answer', async () => {
+    resetPlainJsonModelsForTests()
+    updateTeamSettings(A.ctx.db, { speechModel: 'openai/gpt-transcribe' })
+    try {
+      // a bad sound: both fail, nothing remembered
+      reply = () => Response.json({ error: { message: 'invalid audio' } }, { status: 400 })
+      expect((await run(wav())).status).toBe('failed')
+      expect(hits.map((h) => h.body.response_format)).toEqual(['verbose_json', 'json'])
+      expect(hits[0]!.body.provider).toEqual({ zdr: true, data_collection: 'deny' })
+      hits.length = 0
+      // a model without structured answers, whatever its error says
+      reply = (b) => (b?.response_format === 'verbose_json' ? Response.json({ error: { message: 'Provider returned error' } }, { status: 400 }) : Response.json({ text: 'Hello team.' }))
+      const job = await run(wav())
+      expect(job.status, JSON.stringify(job.error)).toBe('done')
+      expect(hits.map((h) => h.body.response_format)).toEqual(['verbose_json', 'json'])
+      hits.length = 0
+      await run(wav())
+      expect(hits.map((h) => h.body.response_format)).toEqual(['json'])
+    } finally { resetPlainJsonModelsForTests(); updateTeamSettings(A.ctx.db, { speechModel: 'openai/whisper-large-v3-turbo' }) }
+  })
+  test('404 (no zero-data-retention endpoint for the model, or no such model): a clear failure naming another model, no second try', async () => {
+    updateTeamSettings(A.ctx.db, { speechModel: 'google/gemini-3.5-transcribe' })
+    try {
+      reply = () => Response.json({ error: { message: 'No endpoints found matching your data policy' } }, { status: 404 })
+      const job = await run(wav())
+      expect(job.status).toBe('failed')
+      expect(job.error!.message).toContain('zero data retention')
+      expect(job.error!.message).toContain('elevenlabs/scribe-v2')
+      expect(hits.length).toBe(1)
+    } finally { updateTeamSettings(A.ctx.db, { speechModel: 'openai/whisper-large-v3-turbo' }) }
+  })
+  test('a Scribe answer without whisper scores: the text is kept and nothing is sent twice', async () => {
+    updateTeamSettings(A.ctx.db, { speechModel: 'elevenlabs/scribe-v2' })
+    try {
+      reply = () => Response.json({ text: '안녕하세요. 회의를 시작합니다.', language: 'kor', duration: 3.2, segments: [{ start: 0, end: 3.2, text: '안녕하세요. 회의를 시작합니다.' }] })
+      const job = await run(wav())
+      expect(job.status, JSON.stringify(job.error)).toBe('done')
+      expect(job.result).toEqual({ text: '안녕하세요. 회의를 시작합니다.', language: 'ko', durationSec: 3.2, segments: [{ start: 0, end: 3.2, text: '안녕하세요. 회의를 시작합니다.' }] })
+      expect(hits.length).toBe(1)
+    } finally { updateTeamSettings(A.ctx.db, { speechModel: 'openai/whisper-large-v3-turbo' }) }
   })
   test('the answer\'s language as whisper\'s code: Groq\'s "Korean" / "English" are ko / en', async () => {
     expect(['Korean', 'English', 'japanese', ' Chinese ', 'ko', 'EN', 'haw', 'Cantonese', 'Mandarin'].map(languageCode)).toEqual(['ko', 'en', 'ja', 'zh', 'ko', 'en', 'haw', 'yue', 'zh'])
+    // ElevenLabs Scribe names it in ISO 639-3
+    expect(['kor', 'ENG', 'ind', 'jpn', 'cmn', 'yue', 'zsm'].map(languageCode)).toEqual(['ko', 'en', 'id', 'ja', 'zh', 'yue', 'ms'])
     expect([null, 5, '', 'Klingon', 'ko-KR'].map(languageCode)).toEqual([null, null, null, null, null])
     reply = () => Response.json({ text: 'Hello team.', language: 'English', duration: 1, segments: [{ start: 0, end: 1, text: 'Hello team.' }] })
     const job = await run(wav())

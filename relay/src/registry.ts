@@ -14,6 +14,12 @@ import {
 } from '@mycel/shared/relay-protocol'
 import { RENAME_REDIRECT_MS, normalizeClaimCode, type SuspendReason, type TeamOrigin } from '@mycel/shared/cloud-protocol/relay-ops'
 import { tx, type SqlDb } from './db.ts'
+import { ReplayCache } from './replay.ts'
+
+/** the replay check remembers at most this many calls per team (its own oldest dropped first: a team that floods
+ * never pushes out another team's) and this many in all (when full of live calls, new calls get 429) */
+const API_REPLAY_PER_TEAM = 1_000
+const API_REPLAY_MAX = 100_000
 
 export interface TeamRow {
   id: string
@@ -30,6 +36,8 @@ export interface TeamRow {
   suspend_reason: SuspendReason | null
   suspended_at: string | null
   maintenance_until: string | null
+  /** F2: the control plane put the team's VM to sleep at this time; cleared when the team server connects */
+  sleeping_since: string | null
 }
 export interface KeyRow { id: string; team_id: string; public_key: string; created_at: string; revoked_at: string | null }
 export interface ClaimRow { code_hash: string; name: string; external_ref: string; created_at: string; expires_at: string; used_at: string | null; team_id: string | null }
@@ -95,12 +103,14 @@ CREATE TABLE IF NOT EXISTS ops_audit (
   id TEXT PRIMARY KEY, at TEXT NOT NULL, key_id TEXT NOT NULL, action TEXT NOT NULL, team_id TEXT, detail TEXT
 );
 CREATE INDEX IF NOT EXISTS ops_audit_at ON ops_audit(at);`,
+  // F2 sleep: the control plane hibernated the team's VM (POST /ops/v1/teams/{id}/sleep); NULL = awake
+  `ALTER TABLE teams ADD COLUMN sleeping_since TEXT;`,
 ]
 export const REGISTRY_SCHEMA_VERSION = MIGRATIONS.length
 
 /** operator audit records are kept this long (control-plane D33: operator access records 2 years) */
 const AUDIT_KEEP_MS = 2 * 366 * 24 * 3600_000
-const TEAM_COLS = 'id, name, region, status, created_at, last_heartbeat_at, last_connected_at, last_version, member_count, origin, external_ref, suspend_reason, suspended_at, maintenance_until'
+const TEAM_COLS = 'id, name, region, status, created_at, last_heartbeat_at, last_connected_at, last_version, member_count, origin, external_ref, suspend_reason, suspended_at, maintenance_until, sleeping_since'
 
 const iso = (ms: number) => new Date(ms).toISOString()
 const hash = (s: string) => createHash('sha256').update(s).digest('hex')
@@ -138,6 +148,8 @@ export class Registry {
   private extraReserved: string[]
   private devNames: Set<string>
   private now: () => number
+  /** team-signed registry calls seen within the whole clock window (memory only) */
+  private apiSeen = new ReplayCache(2 * API_SIG_MAX_SKEW_MS + 1, API_REPLAY_PER_TEAM, API_REPLAY_MAX)
 
   constructor(db: SqlDb, o: RegistryOptions = {}) {
     this.db = db
@@ -345,7 +357,12 @@ export class Registry {
     if (!t || t.status === 'released') throw new RegistryError('not_found', 'no such team', 404)
     if (Math.abs(this.now() - ts) > API_SIG_MAX_SKEW_MS) throw new RegistryError('unauthorized', 'request timestamp out of range (check the clock)', 401)
     const k = this.currentKey(teamId)
-    if (!k || !verifyB64(k.public_key, apiSigningString(method, path, ts, body), sig)) throw new RegistryError('unauthorized', 'bad signature', 401)
+    const signed = apiSigningString(method, path, ts, body)
+    if (!k || !verifyB64(k.public_key, signed, sig)) throw new RegistryError('unauthorized', 'bad signature', 401)
+    // the same signed call again within the window (replay; keyed on the signed message, not the base64 text)
+    const verdict = this.apiSeen.check(teamId, signed, this.now())
+    if (verdict === 'replayed') throw new RegistryError('replayed', 'this signed request was already used; sign it again', 409)
+    if (verdict === 'full') throw new RegistryError('rate_limited', 'too many signed requests just now, try again shortly', 429)
     return t
   }
 
@@ -364,7 +381,8 @@ export class Registry {
 
   touchConnected(teamId: string, keyId: string): void {
     const at = iso(this.now())
-    this.db.prepare('UPDATE teams SET last_connected_at = ? WHERE id = ?').run(at, teamId)
+    // a connected team server is awake (F2): the sleep flag ends here
+    this.db.prepare('UPDATE teams SET last_connected_at = ?, sleeping_since = NULL WHERE id = ?').run(at, teamId)
     this.db.prepare('UPDATE team_keys SET last_seen_at = ? WHERE id = ?').run(at, keyId)
   }
 
@@ -381,17 +399,24 @@ export class Registry {
     })
   }
 
-  /** Replace the team's key. Proof: the new key signed keyRotationString (checked here); the caller checked the old key or the recovery code. */
-  rotateKey(teamId: string, publicKey: string, newKeySig: string): void {
+  /** Replace the team's key. Proof: the new key signed keyRotationString (checked here); the caller checked the old key or the recovery code.
+   *  reuseOwn (operator API only): a key this team had before becomes live again (the CP's restore rollback gives the
+   *  relay key back to the old team server after a failed restore). Without it any known key is refused. A key of
+   *  another team is always refused. The live key again with reuseOwn: no change.
+   *  keyRotationString has no time or nonce: with reuseOwn an operator could make an old key live again with its old
+   *  signature. The operator API is the CP only, and it sends a fresh proof from the team server (relay-key-proof). */
+  rotateKey(teamId: string, publicKey: string, newKeySig: string, opts: { reuseOwn?: boolean } = {}): void {
     const key = parsePublicKey(publicKey)
     if (!key) throw new RegistryError('invalid_request', 'publicKey must be a base64 SPKI Ed25519 key')
     if (!verifyB64(key, keyRotationString(teamId, publicKey), newKeySig)) throw new RegistryError('bad_signature', 'the new key did not sign the rotation', 401)
     tx(this.db, () => {
-      const other = this.db.prepare('SELECT team_id FROM team_keys WHERE public_key = ?').get(publicKey) as { team_id: string } | undefined
-      if (other) throw new RegistryError('key_in_use', 'this key is already registered', 409)
+      const known = this.db.prepare('SELECT id, team_id, revoked_at FROM team_keys WHERE public_key = ?').get(publicKey) as { id: string; team_id: string; revoked_at: string | null } | undefined
+      if (known && (known.team_id !== teamId || !opts.reuseOwn)) throw new RegistryError('key_in_use', 'this key is already registered', 409)
+      if (known && known.revoked_at === null) return
       const at = iso(this.now())
       this.db.prepare('UPDATE team_keys SET revoked_at = ? WHERE team_id = ? AND revoked_at IS NULL').run(at, teamId)
-      this.db.prepare('INSERT INTO team_keys (id, team_id, public_key, created_at) VALUES (?, ?, ?, ?)').run(randomUUID(), teamId, publicKey, at)
+      if (known) this.db.prepare('UPDATE team_keys SET revoked_at = NULL WHERE id = ?').run(known.id)
+      else this.db.prepare('INSERT INTO team_keys (id, team_id, public_key, created_at) VALUES (?, ?, ?, ?)').run(randomUUID(), teamId, publicKey, at)
     })
   }
 
@@ -420,6 +445,14 @@ export class Registry {
     const t = this.team(teamId)
     if (!t || t.status === 'released') throw new RegistryError('not_found', 'no such team', 404)
     this.db.prepare('UPDATE teams SET maintenance_until = ? WHERE id = ?').run(untilMs === null ? null : iso(untilMs), teamId)
+  }
+
+  /** F2 sleep flag: true = the VM sleeps from now (an existing time stays), false = awake. */
+  setSleeping(teamId: string, sleeping: boolean): void {
+    const t = this.team(teamId)
+    if (!t || t.status === 'released') throw new RegistryError('not_found', 'no such team', 404)
+    if (sleeping) this.db.prepare('UPDATE teams SET sleeping_since = COALESCE(sleeping_since, ?) WHERE id = ?').run(iso(this.now()), teamId)
+    else this.db.prepare('UPDATE teams SET sleeping_since = NULL WHERE id = ?').run(teamId)
   }
 
   /** Operator: reserve or block a name (hold_until null = forever). */

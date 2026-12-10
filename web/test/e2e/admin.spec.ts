@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { OWNER, realErrors, reset, signIn, watchConsole } from './helpers'
+import { openAdmin, showPanel, teamMenuButton } from './nav'
 import { DICTS, translate } from '../../src/i18n'
 import { PRODUCT } from '@mycel/shared'
 import { CSRF_HEADER, ERROR_MESSAGES } from '@mycel/shared/api'
@@ -9,8 +10,7 @@ test('admin screens: members, groups, folder rules with "who sees what", engines
   const errors = watchConsole(page)
   await signIn(page)
   // Admin is in the team menu on top of the sidebar (docs/DECISIONS.md "The team menu")
-  await page.getByTestId('team-menu').click()
-  await page.getByRole('menuitem', { name: '관리자' }).click()
+  await openAdmin(page)
   // Admin opens on Home; members are first in the menu after it
   await expect(page.getByTestId('admin-home')).toBeVisible()
   await page.getByRole('navigation', { name: '관리자' }).getByRole('link', { name: DICTS.ko['admin.members'], exact: true }).click()
@@ -95,29 +95,29 @@ test('admin screens: members, groups, folder rules with "who sees what", engines
   await page.getByTestId('group-save').click()
   await expect(page.getByTestId('group-list')).toContainText('영업팀')
 
-  // folder rules: preview before saving
+  // folder permissions: the list of folders with their own sharing; [Share] opens the Share dialog, which works out who
+  // gains before anything is saved
   await page.getByRole('link', { name: '폴더 권한' }).click()
-  const folderTree = page.getByTestId('folder-tree')
-  await expect(folderTree.locator('[data-path="finance"]')).toBeVisible()
-  // the new group's own folder is in the tree too (groups/영업팀): choose the finance folder and change its rules
-  await expect(folderTree.locator('[data-path="groups/영업팀"]')).toBeVisible()
-  await folderTree.locator('[data-path="finance"]').click()
-  await page.getByTestId('folder-detail-edit').click()
-  // the edit panel: everyone reads; the server works out who gains (Bob is not in 재무팀) before anything is saved
-  const panel = page.getByTestId('edit-panel')
-  await panel.getByTestId('edit-basic-read').click()
-  const result = panel.getByTestId('edit-result')
-  await expect(result).toHaveAttribute('data-ready', 'true')
-  await result.getByTestId('edit-show-people').click()
-  await expect(result.getByTestId('edit-more')).toContainText('Bob')
-  await expect(panel.getByTestId('edit-save')).toContainText('권한 늘어남')
-  await panel.getByTestId('edit-save').click()
+  const folderRow = (p: string) => page.getByTestId('folders-row').and(page.locator(`[data-path="${p}"]`))
+  await expect(folderRow('finance')).toBeVisible()
+  // the new group's own folder as it was made (only that group, Editor) is not shared differently, so not listed
+  await expect(folderRow('groups/영업팀')).toHaveCount(0)
+  await folderRow('finance').getByTestId('folders-share').click()
+  // the Share dialog: the team can view; the server works out who gains (Bob is not in 재무팀) before anything is saved
+  const panel = page.getByTestId('folder-access-panel')
+  await expect(panel).toHaveAttribute('data-path', 'finance')
+  await panel.getByTestId('sharing-general-select').selectOption('team')
+  await panel.getByTestId('sharing-general-role').selectOption('read')
+  await expect(page.getByTestId('sharing-outcome')).toContainText('Bob')
+  await page.getByTestId('sharing-save').click()
+  await expect(page.getByRole('dialog').filter({ hasText: translate('ko', 'folderAccess.confirmOpen', { n: 2 }) })).toBeVisible()
+  await page.getByTestId('dialog-confirm').click()
+  await page.getByTestId('sharing-done').click()
   await expect(panel).toHaveCount(0)
-  await expect(page.getByTestId('folder-detail').getByTestId('folder-rules')).toContainText('모두: 읽기')
-  await expect(folderTree.locator('[data-path="finance"]').getByTestId('tree-who')).toContainText('모두 · 읽기')
+  await expect(folderRow('finance').getByTestId('folders-row-who')).toContainText(translate('ko', 'folders.whoEveryone', { team: 'Acme', role: DICTS.ko['folderAccess.canView'] }))
 
   // engines: what is missing, in plain words
-  await page.getByTestId('admin-menu').getByRole('link', { name: 'AI 계정', exact: true }).click()
+  await page.getByTestId('admin-menu').getByRole('link', { name: 'AI 제공사', exact: true }).click()
   await expect(page.getByTestId('engine-card').first()).toContainText('연결됨')
   await expect(page.locator('[data-engine="codex"]').getByTestId('engine-detail')).toContainText('codex login --device-auth')
 
@@ -196,6 +196,12 @@ test('system: the relay connection asks for the team name; the official relay is
   await page.getByRole('dialog').getByRole('button', { name: '저장' }).click()
   await expect(page.getByText('저장했어요.')).toBeVisible()
   await expect(page.getByText('acme-sales')).toBeVisible()
+  // another relay: the address changes at the restart, then the page says what to tell the team, with a copy button
+  // (QA TC-1232); a rename alone says nothing, the apps follow it
+  await expect(page.getByTestId('connection-tell-team')).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByTestId('connection-tell-team')).toContainText('acme-sales.example.org')
+  await page.getByTestId('connection-tell-team').getByRole('button').click()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('https://acme-sales.example.org')
   // office network only needs no team name
   await page.getByRole('button', { name: '연결 방식 바꾸기' }).click()
   await mode.selectOption('direct-only')
@@ -206,17 +212,22 @@ test('system: the relay connection asks for the team name; the official relay is
 test('system: without the relay the Connection card names the public address the server has, not "office network only"', async ({ page }) => {
   await reset(page)
   const errors = watchConsole(page)
+  // the office network only (QA TC-485): no red "꺼짐" (nothing is off for the team) and the team address people type,
+  // as Settings › 앱 shows it (GET /api/me team.address)
+  expect((await page.request.post('/__test/team-address', { data: { address: 'http://192.168.1.2:19300' } })).ok()).toBeTruthy()
   await signIn(page)
   expect((await page.request.post('/__test/connection', { data: { mode: 'direct-only', address: null, state: 'disabled', detail: null, teamName: null, publicAddress: null } })).ok()).toBeTruthy()
   await page.goto('/admin/system')
   const line = page.getByTestId('connection-mode-name').locator('..')
   await expect(page.getByTestId('connection-mode-name')).toHaveText('사무실 안 직접 연결만')
-  await expect(line).toContainText('꺼짐')
+  await expect(page.getByTestId('connection-address')).toHaveText('http://192.168.1.2:19300')
+  await expect(line).not.toContainText('꺼짐')
   // a public address set up (tunnel.host / --public-host, or the server's own domain): the team connects from outside
   expect((await page.request.post('/__test/connection', { data: { publicAddress: 'team.example.com' } })).ok()).toBeTruthy()
   await page.reload()
   await expect(page.getByTestId('connection-mode-name')).toHaveText('공개 주소로 직접 연결')
   await expect(page.getByText('https://team.example.com')).toBeVisible()
+  await expect(page.getByTestId('connection-address')).toHaveCount(0)
   await expect(line).not.toContainText('꺼짐')
   await page.getByRole('button', { name: '연결 방식 바꾸기' }).click()
   await expect(page.getByTestId('connection-mode').locator('option')).toHaveText(['직접 운영하는 중계 서버', '공개 주소로 직접 연결'])
@@ -227,13 +238,68 @@ test('members cannot open admin screens', async ({ page }) => {
   await reset(page)
   await signIn(page, { username: 'bob', password: 'bob password 1' })
   await expect(page.getByRole('link', { name: '관리자' })).toHaveCount(0)
-  // no team menu either: a member's header is the team's name only
-  await expect(page.getByTestId('team-header')).toBeVisible()
-  await expect(page.getByTestId('team-menu')).toHaveCount(0)
+  // the team menu opens (Switch team, owner 2026-11-18) with no Invite or Admin item in it
+  await teamMenuButton(page).click()
+  await expect(page.getByTestId('team-menu-switch')).toBeVisible()
+  for (const item of ['team-menu-invite', 'team-menu-admin']) await expect(page.getByTestId(item)).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  // an /admin link says the page is for admins, with a way Home (QA TC-272), not a silent Home
   await page.goto('/admin/members')
+  await expect(page.getByTestId('admin-only')).toContainText('관리자만 볼 수 있어요')
+  await expect(page).toHaveURL(/\/admin\/members$/)
+  await page.getByTestId('admin-only-home').click()
   await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/$/)
   // and the API itself refuses (the hidden screens are only a convenience)
   expect((await page.request.get('/api/admin/users')).status()).toBe(403)
+})
+
+test('a disabled account: Admin Home and Members count the same active members; an unknown Admin address says "page not found" inside Admin', async ({ page }) => {
+  await reset(page)
+  const errors = watchConsole(page)
+  await signIn(page)
+  const csrf = { [CSRF_HEADER]: '1' }
+  expect((await page.request.post('/api/admin/users', { headers: csrf, data: { username: 'dan', name: 'Dan', role: 'member', groupIds: [], temporaryPassword: 'tiger4271x' } })).ok()).toBeTruthy()
+  expect((await page.request.patch('/api/admin/users/dan', { headers: csrf, data: { status: 'disabled' } })).ok()).toBeTruthy()
+  const users = (await (await page.request.get('/api/admin/users')).json()) as { items: { role: string; status: string }[] }
+  const active = users.items.filter((u) => u.role !== 'guest' && u.status === 'active').length
+  // audit 2026-12-02 #49: Home said 18 and Members 19 for the same team (one disabled account)
+  await page.goto('/admin')
+  await expect(page.getByTestId('admin-home-members')).toContainText(`${translate('ko', 'adminHome.members', { count: active })} · ${translate('ko', 'adminHome.disabled', { count: 1 })}`)
+  await page.goto('/admin/members')
+  await expect(page.getByTestId('members-count')).toHaveText(String(active))
+  await expect(page.getByTestId('members-table')).toContainText('Dan')
+  // audit #50: a typo'd address stays where it is and says so, in the Admin frame, with a way to Admin Home
+  await page.goto('/admin/zzz')
+  await expect(page.getByTestId('admin-not-found')).toContainText(DICTS.ko['notFound.title'])
+  await expect(page).toHaveURL(/\/admin\/zzz$/)
+  await expect(page.getByTestId('admin-menu')).toBeVisible()
+  await page.getByTestId('admin-not-found-home').click()
+  await expect(page).toHaveURL(/\/admin$/)
+  await expect(page.getByTestId('admin-home')).toBeVisible()
+  expect(realErrors(errors)).toEqual([])
+})
+
+test('system: the Mac App Store build shows the plan with no Manage plan link (App Review 3.1.1)', async ({ page }) => {
+  await reset(page)
+  // the Mac App Store build's desktop bridge, as far as this page reads it (the store flag)
+  await page.addInitScript(() => {
+    const noop = () => {}
+    ;(window as unknown as { mycelDesktop: unknown }).mycelDesktop = {
+      bridgeVersion: 1, appVersion: '0.4.0', platform: 'darwin', store: true,
+      browser: { run: async () => ({ ok: false, content: [] }), cancel: noop },
+      pane: { open: noop, close: noop, toggle: noop, getState: async () => ({ open: false, tabs: [], driving: false }), onState: () => noop },
+      connection: { get: async () => ({ route: 'remote', origin: location.origin, teamAddress: location.origin, fingerprintMismatch: false }), onChange: () => noop },
+      notify: noop, openTeams: noop, setLocale: noop,
+    }
+  })
+  await signIn(page)
+  expect((await page.request.post('/__test/cloud', { data: { on: true } })).ok()).toBeTruthy()
+  await page.goto('/admin/system')
+  const plan = page.getByTestId('plan-card')
+  await expect(plan).toContainText('12명 중')
+  await expect(plan.getByRole('link', { name: '요금제 관리' })).toHaveCount(0)
+  await expect(plan.locator('a[href*="billing"]')).toHaveCount(0)
+  await expect(plan.getByRole('link', { name: '지원' })).toHaveAttribute('href', 'mailto:support@teamax.example')
 })
 
 test('system: storage use with what uses it; Team AX Cloud shows the plan and leaves out what TreeSoop manages', async ({ page }) => {
@@ -246,6 +312,9 @@ test('system: storage use with what uses it; Team AX Cloud shows the plan and le
   await expect(storage).toContainText('80% 넘음')
   await expect(page.getByTestId('storage-bar')).toHaveAttribute('style', /width: 82%/)
   await expect(page.getByTestId('storage-breakdown')).toContainText('휴지통')
+  // files sent in conversations: one line of their own, one number (no names, conversations or people)
+  await expect(page.getByTestId('storage-part-rooms')).toContainText('대화에 보낸 파일')
+  await expect(page.getByTestId('storage-part-rooms')).toContainText('6.4 GB')
   await expect(storage).toContainText('휴지통 비우기')
   await expect(page.getByTestId('plan-card')).toHaveCount(0)
   await expect(page.getByTestId('managed-notices')).toHaveCount(0)
@@ -400,8 +469,8 @@ test('settings: the team turns sending images and PDF pages to the AI off', asyn
 })
 
 // "Turn video sound into text" (TeamSettings.aiMediaTranscripts, docs/DECISIONS.md "AI reads video and audio"): in the
-// voice input section; its default follows the speech provider (on for this server unless it is small, off for
-// OpenRouter), a provider picked in the form starts from its own default and the saved one gets the saved choice back
+// voice input section; its default follows the speech provider and the server (on for this server with 4 cores and
+// 8 GB, off for the team's own OpenRouter key on its own server), a provider picked in the form starts from its own default and the saved one gets the saved choice back
 test('settings: "Turn video sound into text" follows the speech provider until the admin chooses', async ({ page }) => {
   await reset(page)
   const errors = watchConsole(page)
@@ -427,7 +496,7 @@ test('settings: "Turn video sound into text" follows the speech provider until t
   // back to this server before saving: the admin's saved "off" stays off (QA L4: it went back to the default, on)
   await page.getByTestId('team-speech-provider').selectOption('local')
   await expect(sw).toHaveAttribute('data-on', 'false')
-  await expect(sw).toContainText('30초씩 나눠 바꾸는데')
+  await expect(sw).toContainText('녹음 전체를 글로 바꾸고')
   await expect(sw).not.toContainText('2분씩')
   // voice input off: no switch
   await page.getByTestId('team-speech-provider').selectOption('off')
@@ -435,16 +504,16 @@ test('settings: "Turn video sound into text" follows the speech provider until t
   expect(realErrors(errors)).toEqual([])
 })
 
-// a server with 2 cores or fewer transcribes slowly (QA 2026-11-01): the switch starts off there and says why
+// a server under 4 cores or 8 GB transcribes slowly (QA 2026-11-01; the owner's rule 2026-11-19): the switch starts off there and says why
 test('settings: on a small server "Turn video sound into text" starts off, with why and the measured speed', async ({ page }) => {
   await reset(page)
   const errors = watchConsole(page)
-  expect((await page.request.post('/__test/speech-host', { data: { cpuCores: 2, localSecPerSec: 1.2 } })).ok()).toBeTruthy()
+  expect((await page.request.post('/__test/speech-host', { data: { cpuCores: 2, bigEnough: false, memoryGb: 4, localSecPerSec: 1.2 } })).ok()).toBeTruthy()
   await signIn(page)
   await page.goto('/admin/settings')
   const sw = page.getByTestId('team-media-transcripts')
   await expect(sw).toHaveAttribute('data-on', 'false')
-  await expect(page.getByTestId('team-media-transcripts-small')).toContainText('이 서버에서는 소리를 글로 바꾸는 데 오래 걸려서 꺼 두었어요(CPU 코어 2개)')
+  await expect(page.getByTestId('team-media-transcripts-small')).toContainText('이 서버는 CPU 코어 2개, 메모리 4GB예요')
   await expect(page.getByTestId('team-media-transcripts-speed')).toContainText('소리 1분을 바꾸는 데 약 72초 걸려요')
   // the admin turns it on: saved as their choice, and the note about the default goes
   const saved = page.waitForRequest((r) => r.url().endsWith('/api/admin/settings') && r.method() === 'PATCH')
@@ -678,7 +747,8 @@ for (const locale of ['ko', 'en', 'id'] as const) {
     await page.getByTestId('delete-member-bob').click()
     await expect(page.getByRole('dialog')).toContainText(translate(locale, 'members.removeBody', { days: 5 }))
     await page.getByRole('dialog').getByRole('button', { name: t['common.cancel'], exact: true }).click()
-    const item = page.getByRole('listitem').filter({ hasText: 'Retention chat' })
+    // the chat's row in the 트리나 panel (the rail: Admin shows its own panel; the switch is in-app, no reload)
+    const item = (await showPanel(page, 'trina')).getByRole('listitem').filter({ hasText: 'Retention chat' })
     await item.hover()
     await item.getByRole('button', { name: t['chat.menu'], exact: true }).click()
     await item.getByRole('menuitem', { name: t['common.delete'] }).click()
@@ -879,7 +949,8 @@ test('the focus ring of the admin and settings menus is not cut off by the scrol
   }
   for (const size of [{ width: 1360, height: 860 }, { width: 390, height: 780 }]) {
     await page.setViewportSize(size)
-    await page.goto('/admin/folders')
+    // a phone: Admin's list (its rows are the menu there)
+    await page.goto(size.width < 768 ? '/admin' : '/admin/folders')
     await inside('폴더 권한')
     await page.screenshot({ path: process.env.RING_SHOTS ? `${process.env.RING_SHOTS}/admin-${size.width}.png` : undefined })
     // Settings is a dialog: its list is beside the section on a wide screen, on its own on a phone (/settings)

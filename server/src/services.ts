@@ -1,13 +1,19 @@
 // Cross-component service interfaces. Each component implements its service in its own folder and installs it in
 // its route module's init() (ctx.services.x = ...). Until then the app runs with the fallbacks below, which refuse
 // politely instead of pretending to work.
-import type { Attachment, ClientKind, ConnectionStatus, JobKind, Locale, Role, ServerEventInput } from '@mycel/shared/api'
+import type { Attachment, ClientKind, ConfirmDetail, ConnectionStatus, JobKind, Locale, Role, ServerEventInput } from '@mycel/shared/api'
 
 /** Who is calling (set by the session middleware for every request). */
 export interface AuthInfo {
   user: { id: string; username: string; name: string; role: Role; locale: Locale; mustChangePassword: boolean }
   /** expiresAt (ISO): when the session ends; the realtime hub closes the session's sockets then (no expiry: never) */
-  session: { id: string; client: ClientKind; expiresAt?: string; tempLogin?: boolean }
+  session: { id: string; client: ClientKind; expiresAt?: string; tempLogin?: boolean
+    /** a linked browser profile's side panel (chrome/panel.ts): the link's id. Such a session reaches only the panel's
+     * endpoints (auth/panel-endpoints.ts) */
+    panel?: string
+    /** an owner's or admin's sign-in that has not passed a step-up yet (auth/mfa.ts): the administrative interface does
+     * not answer it (http/route.ts enforceAuth, auth/mfa.ts canManage); everything else does */
+    stepUpNeeded?: boolean }
   /** cookie: CSRF header required on state-changing requests; bearer: not */
   via: 'cookie' | 'bearer'
 }
@@ -22,14 +28,22 @@ export interface RequestInfo {
   port?: number | null
   /** direct: came from the internet through the office public address (config.tunnel, http/tunnel.ts) */
   tunnel?: boolean
+  /** direct: came in on the office Tailscale listener (config.tailnet, office/tailscale.ts): a tailnet device, from
+   * anywhere */
+  tailnet?: boolean
 }
 
 /** Component A (server/src/auth/*). */
 export interface SessionService {
-  /** Read the session cookie / bearer token; null when absent, expired or revoked. Updates last_seen_at. */
-  resolve(req: Request, info: RequestInfo): Promise<AuthInfo | null>
+  /** Read the session cookie / bearer token; null when absent, expired or revoked. Updates last_seen_at. A browser
+   * profile's side-panel session (chrome/panel.ts) only with `panel` (deny by default: the contract routes the panel may
+   * call and the realtime socket pass it). */
+  resolve(req: Request, info: RequestInfo, o?: { panel?: boolean }): Promise<AuthInfo | null>
   /** owner-reauth endpoints: check the re-entered password (rate-limited like login) */
   verifyPassword(userId: string, password: string, info: RequestInfo): Promise<boolean>
+  /** every re-check (auth/reauth.ts): the password, or, for an account without one, the id of a Google check this
+   * session finished; wrong tries of either kind count on the person's re-check limit */
+  verifyReauth(userId: string, sessionId: string, proof: { password: string } | { reauthFlow: string }, info: RequestInfo): Promise<boolean>
 }
 
 /**
@@ -74,6 +88,8 @@ export interface RealtimeHub {
    * connection is closed with a WsClose code.
    */
   attach(conn: RealtimeConn, req: Request, info: RequestInfo): Promise<void>
+  /** open connections of every person (F2 sleep: an open web, desktop or mobile app keeps the team awake). Optional. */
+  openSockets?(): number
 }
 
 /** A server->client message channel (Bun ServerWebSocket, or a relay stream). */
@@ -109,6 +125,11 @@ export interface AttachmentStore {
   /** For a turn: like view(), but `changed` means a different content (compared by hash when size or time differ,
    * computed once per version); `moved`: another path than when attached. */
   check?(userId: string, atts: Attachment[]): Promise<Attachment[]>
+  /** A computer upload of the caller in this chat (users/<id>/.attachments/<chatId>/…, attached before the chat was
+   * shared) as a reference to that file (source 'team'), so a shared chat takes it as a team file of the sender's own
+   * folder: as the own-folder rule of a project chat says (no card in the asker's own project, else the read card), a copy kept with a chat shared with people (docs/decisions/
+   * 20261126-shared-chat-everything.md). Anything else comes back as it is. Optional for test doubles. */
+  asReference?(userId: string, chatId: string, a: Attachment): Promise<Attachment>
 }
 
 /** What a turn tool gets for one call (B builds it per turn). */
@@ -130,12 +151,25 @@ export interface TurnToolResult {
   isError?: boolean
   /** audit line for tool_events.summary (default: "<name> -> ok|error") */
   summary?: string
+  /** pictures the call saved, shown under its step by the chat (tools/registry.ts ToolResult.stepImages) */
+  stepImages?: { path: string; alt?: string; label?: string }[]
+  /** a scheduled task the call made, shown on its step with Pause and Delete (tools/registry.ts ToolResult.stepScheduled) */
+  stepScheduled?: { id: string; title: string; nextRunAt: string | null; quiet?: true }
+  /** what the call came back with, beside its step's line (Step.outcome), and a service's error in its own words (the
+   * step's detail, its secrets hidden): the person whose turn it is sees them, nobody else (ChatStore.viewSteps) */
+  stepOutcome?: import('@mycel/shared/api').StepOutcome & { detail?: string }
+  /** a connection this failed call used needs a new sign-in or key now (integrations/connections/tools.ts signInLost):
+   * the chat raises its connect card (chat/reconnect-card.ts) */
+  signInLost?: string
 }
 /**
  * A tool the engine can call besides the six file tools (as mcp__team__<name>). C registers make_file,
  * share_file, artifact, web_fetch; B registers remember, forget, ask_user and the browser tools.
  * Register in init(): (ctx.services.turnTools ??= []).push(tool)
  */
+/** A tool's own words on the room card (TurnTool.card). */
+export interface ToolCard { what: string; details: ConfirmDetail[] }
+
 export interface TurnTool {
   name: string
   description: string
@@ -144,16 +178,17 @@ export interface TurnTool {
   /** offered to this turn? (default: always) */
   available?(t: { userId: string; chatId: string; browser: boolean }): boolean
   call(args: unknown, t: TurnToolContext): Promise<TurnToolResult>
-  /** the step label under the answer ("AI PM · create_task"); default: shared/src/step-labels.ts by the tool name */
-  label?(args: unknown, locale: Locale): string
+  /** the step label under the answer ("AI PM · create_task"); default: shared/src/step-labels.ts by the tool name.
+   * `bare`: the tool's words without the call's key input (a card's question, which lists every value itself) */
+  label?(args: unknown, locale: Locale, o?: { bare?: boolean }): string
+  /** the room card's words for a call (chat/turn.ts confirmRoomChange, after a room read), where the shared ones would
+   * show its raw arguments (QA TC-233): what it does, for the card's question, and its details in words with the exact
+   * call one click away (ConfirmDetail.exact). null: the shared words. Words only: it decides nothing */
+  card?(args: unknown, locale: Locale): ToolCard | null
   /** a connection's tool (integrations/connections/tools.ts): does this call only read (true), or change something at
-   * the service, where the tool asks on its own card (false)? After a room read, a read goes on without the room card
-   * and a write asks on the connection's card alone (chat/turn.ts confirmRoomChange, TurnPerson.roomsSeen). Only the
-   * integrations provider's tools are taken at their word; any other tool keeps the room card */
+   * the service, where the tool asks on its own card (false)? Only the integrations provider's tools are taken at their
+   * word (chat/tools.ts ChatToolSet.readsOnly) */
   readOnly?: boolean | ((args: unknown) => boolean)
-  /** its reads still raise the room card after a room read: a read only by the AI's choice of method (api_request's GET
-   * or HEAD; some APIs change something on a GET), not by the service's own mark */
-  readsNeedCard?: boolean
   /** the connection a call changes something at (a write), else null (a read, or not a connection's tool): a scheduled
    * run that read a room skips the room card for it only when its task's card allowed it (chat/schedule-cover.ts) */
   sendsTo?(args: unknown): string | null
@@ -168,7 +203,36 @@ export interface TurnTool {
  */
 export interface TurnToolProvider {
   name: string
-  build(t: { userId: string; chatId: string; turnId: string; browser: boolean; scheduled: boolean }): { tools: TurnTool[]; prompt?: string | null; context?: string | null }
+  /** `seen`: outside content the prompt itself carries (a Slack thread asked from): put in the chat's read scope and
+   * marked as outside content by the turn once its session starts (chat/turn.ts) */
+  build(t: { userId: string; chatId: string; turnId: string; browser: boolean; desktop?: boolean; scheduled: boolean; shared?: SharedConnections }): { tools: TurnTool[]; prompt?: string | null; context?: string | null; seen?: import('./chat/read-scope').ReadSource[] }
+}
+
+/**
+ * A shared chat's turn (chat/turn.ts shared): its connection tools are built for the person whose turn it is, and every
+ * call asks `confirm` before anything is fetched (docs/decisions/20261118-shared-chat-connections.md). Only the
+ * integrations provider is built there; a provider that does not know this field is not.
+ */
+export interface SharedConnections {
+  /** the asker's language (the screen names in the AI's instructions) */
+  locale: Locale
+  /** the people who see the chat now (the person of the turn included), read again at every call */
+  audience(): string[]
+  /** someone who sees the chat now is a guest: no team connection is offered or run (guests have connectors off) */
+  guestHere(): boolean
+  /** Before a call: the people who see the chat but could not see what `sources` hold get the asker's card first (Allow
+   * once / Always allow / "<connector> 전체 항상 허용" / Cancel; only the asker sees it), and what the call brings in joins
+   * the answer's read record. `key`: the connection as it is now (version and account): "Allow" holds for that only. `bind`:
+   * what the person's Always for good is bound to (tool-allow.ts sharedBind; docs/decisions/20261122-connector-always-allow.md). Never
+   * covers a change at the service (its own card, gate). null: go on; else the refusal for the AI (nothing was fetched). */
+  confirm(c: { id: string; key: string; name: string; sources: import('./chat/read-scope').ReadSource[]; bind?: string }): Promise<string | null>
+  /** Team files the asker's call attaches (team-attach.ts), read by the chat's read check before they leave
+   * (docs/decisions/20261126-shared-chat-own-tools.md): someone here who cannot open one of them gets the asker's file
+   * read card first, and the files join the answer's read record. null: go on; else the refusal for the AI (nothing was
+   * sent). `step`: the call's own step, which a no turns into the plain line that says why. */
+  /** `step`: the tool whose step says why on a no; null for a sub-agent's call (TurnExec.runningStep finds only the
+   * main AI's steps) */
+  attach(paths: readonly string[], step: string | null): Promise<string | null>
 }
 
 export interface JobHandle {
@@ -216,6 +280,7 @@ export interface Services {
 export const noSessions: SessionService = {
   async resolve() { return null },
   async verifyPassword() { return false },
+  async verifyReauth() { return false },
 }
 export const nullRealtime: RealtimeHub = {
   publish() {}, publishEach() {}, disconnectUser() {}, disconnectSession() {}, forgetReplay() {},

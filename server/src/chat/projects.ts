@@ -3,14 +3,15 @@ import type { Database } from 'bun:sqlite'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { FileService } from '../files/service'
-import { atLeast, type Principal } from '../policy/access'
+import { atLeast, inProjectZone, type Principal } from '../policy/access'
 import { authorize } from '../policy/authorize'
 import { Denied, ToolError } from '../policy/errors'
-import { verifyChain } from '../policy/resolve'
+import { withDir } from '../policy/pinned'
 import { badSegment, foldKey, volumeKey } from '../policy/names'
 import { fail } from '../http/errors'
 import { tr } from './i18n'
 import type { Locale } from '@mycel/shared/api'
+import { isManager } from '../policy/access'
 
 export function folderAccess(files: FileService, user: Principal, folderPath: string) {
   return files.rules().access(user, folderPath === '' ? [] : folderPath.split('/'))
@@ -32,23 +33,72 @@ export const isPersonalFolder = (folder: string) => folder === 'users' || folder
  * project under users/<me>/ is only ever reachable by its owner.
  */
 export function mayEditProject(files: FileService, p: Principal, r: { folder_path: string; created_by: string | null }): boolean {
-  return canWrite(files, p, r.folder_path) && (isAdminRole(p) || r.created_by === p.id)
+  return canWrite(files, p, r.folder_path) && (isManager(p) || r.created_by === p.id)
 }
 
 /** What canSeeProject reads of a projects row. */
 export interface ProjectSight { folder_path: string; trashed_with: string | null }
 
 /**
- * Who sees a project (its name, instructions, chats in it, its instructions in their AI, its dev environment): whoever
- * can read its folder, while the folder is in place. While the folder (or a folder above it) is in the trash, or was
- * purged from there (`projects.trashed_with`, set by TeamFiles.remove()), only admins and the owner, who alone can
- * restore it (docs/DECISIONS.md "휴지통에 간 그룹·프로젝트·규칙 폴더"): the folder's rules went to the trash with it, so
- * its path falls back to the rules above, and may be another folder's by now. Decided by the project's own state,
- * never by looking up paths in the trash.
+ * Who sees a project's contents (its instructions, chats in it, its instructions in their AI, its dev environment):
+ * whoever can read its folder, while the folder is in place. For a team project in projects/<name> that means its
+ * members only: the owner and admins too only when they are members (policy/access.ts, the members-only zone). While
+ * the folder (or a folder above it) is in the trash, or was purged from there (`projects.trashed_with`, set by
+ * TeamFiles.remove()), nobody: the folder's rules went to the trash with it, so its path falls back to the rules above,
+ * and may be another folder's by now. Decided by the project's own state, never by looking up paths in the trash. The
+ * owner and admins still manage such a project (mayManageProject) and restore its folder.
  */
 export function canSeeProject(files: FileService, user: Principal, p: ProjectSight): boolean {
-  if (p.trashed_with !== null && !isAdminRole(user)) return false
+  // its contents (instructions, chats, files) while its folder is in the trash or purged: nobody, admins included
+  // (docs/DECISIONS.md "Project contents only for members"); the project itself stays the owner's and admins' to
+  // manage (mayManageProject)
+  if (p.trashed_with !== null) return false
   return canRead(files, user, p.folder_path)
+}
+
+/** A team project (not a personal one under users/<id>/). */
+export const isTeamProject = (p: Pick<ProjectSight, 'folder_path'>): boolean => !isPersonalFolder(p.folder_path)
+
+/**
+ * Who may manage a project without reading it (docs/DECISIONS.md "Project contents only for members"): see that it
+ * exists (name, creator, member count), its members (read, change, add themselves), rename it, delete it, restore its
+ * folder from the trash. The owner and admins for every team project, whatever its state; its creator while they may
+ * edit it (mayEditProject). Never its contents: those are canSeeProject's.
+ */
+export function mayManageProject(files: FileService, user: Principal, p: ProjectSight & { created_by: string | null }): boolean {
+  // the owner and admins manage every team project only from a stepped-up sign-in (auth/manage-context.ts)
+  if (isTeamProject(p) && isManager(user)) return true
+  return p.trashed_with === null && mayEditProject(files, user, p)
+}
+
+/**
+ * Who changes a project's members, for a person who may not, as the project's page says it (`view`: project-access.ts
+ * membersView; `membersEditable`: the person may, then null): its creator by name only where the page names them too
+ * (`creatorChangesMembers`: account active, still writes the folder, the folder theirs to change; web
+ * projects.membersByCreator), else "an admin". For a shared project chat's instructions (prompt.ts sharedSection).
+ * Scenario PRJ-03.project: a member was sent to a private chat that refuses them as well.
+ */
+export function projectMembersBy(db: Database, p: { created_by: string | null }, view: { membersEditable?: boolean; creatorChangesMembers?: boolean }): string | null {
+  if (view.membersEditable) return null
+  const u = view.creatorChangesMembers && p.created_by ? db.query("SELECT name FROM users WHERE id = ? AND status = 'active' AND deleted_at IS NULL").get(p.created_by) as { name: string } | null : null
+  const name = u?.name.replace(/\s+/g, ' ').replace(/[<>"]/g, ' ').trim().slice(0, 80)
+  return name ? `${name} (who made it) or an admin` : 'an admin'
+}
+
+/**
+ * A project that is still there, in projects/<name>, which this person (the owner or an admin) may add themselves to and
+ * does not read now: "only its members can use it now" (docs/DECISIONS.md "Projects from before the update: one card,
+ * Add me to these"). The Inbox notice and the Scheduled page say so of a task paused for it. Never its name or folder.
+ */
+export function membersOnlyNow(db: Database, files: FileService, userId: string, projectId: string): boolean {
+  try {
+    const r = db.query('SELECT folder_path, created_by, trashed_with FROM projects WHERE id = ?').get(projectId) as { folder_path: string; created_by: string | null; trashed_with: string | null } | null
+    if (!r || r.trashed_with !== null) return false
+    const segs = r.folder_path.split('/')
+    if (segs.length !== 2 || !inProjectZone(segs)) return false
+    const p = files.principal(userId)
+    return (p.role === 'owner' || p.role === 'admin') && mayManageProject(files, p, r) && !canSeeProject(files, p, r)
+  } catch { return false }
 }
 
 /**
@@ -77,6 +127,19 @@ export function assertFolderFree(db: Database, caseInsensitive: boolean, folder:
 
 /** Every folder a project uses: a new project folder's automatic name steps around them, as around folders rows. */
 export const projectPaths = (db: Database) => (db.query('SELECT folder_path FROM projects').all() as { folder_path: string }[]).map((r) => r.folder_path)
+
+/**
+ * The paths a new team project's folder in projects/ never takes: a folders row, another project's folder, and a folder
+ * in projects/ that saved file versions still name. A project deleted for good (or a folder gone some other way) leaves
+ * its files' versions under its old path; a new project there would let its members read them (docs/DECISIONS.md
+ * "Project contents only for members"), so the new one gets the next free name instead ("Name-2").
+ */
+export function takenProjectPaths(db: Database): string[] {
+  const kept = (db.query(`SELECT DISTINCT substr(p, 10, CASE WHEN instr(substr(p, 10), '/') > 0 THEN instr(substr(p, 10), '/') - 1 ELSE length(p) END) AS top
+    FROM (SELECT path AS p FROM file_versions UNION SELECT path_at_save AS p FROM file_versions WHERE path_at_save IS NOT NULL)
+    WHERE p LIKE 'projects/%'`).all() as { top: string }[]).filter((r) => r.top).map((r) => `projects/${r.top}`)
+  return [...(db.query('SELECT path FROM folders').all() as { path: string }[]).map((r) => r.path), ...projectPaths(db), ...kept]
+}
 
 /** Make sure the project folder exists (creating missing folders) and the person may write it. Returns the actual path. */
 export function ensureProjectFolder(files: FileService, user: Principal, folderPath: string, locale: Locale): string {
@@ -113,16 +176,9 @@ export function ensureProjectFolderEx(files: FileService, user: Principal, folde
     if (r.st && !r.st.isDirectory()) fail('validation', tr('projectFolderFile', locale), { fields: { 'body.folderPath': 'not a folder' } })
     return { path: r.rel, createdTop: null }
   }
-  let cur = files.fx.root
   let createdTop: string | null = null
-  for (let i = 0; i < r.segs.length; i++) {
-    cur = path.join(cur, r.segs[i]!)
-    if (i >= r.existing) {
-      verifyChain(files.fx.root, r.segs.slice(0, i + 1), true)
-      try { fs.mkdirSync(cur, { mode: 0o700 }); createdTop ??= cur } catch (e: any) { if (e.code !== 'EEXIST') throw e }
-    }
-  }
-  verifyChain(files.fx.root, r.segs)
+  // made one name at a time through held folders (policy/pinned.ts): a link swapped in on the way is refused
+  withDir(files.fx.root, r.segs, () => {}, { create: true, made: (segs) => { if (segs.length > r.existing) createdTop ??= path.join(files.fx.root, ...segs) } })
   return { path: r.rel, createdTop }
 }
 

@@ -15,6 +15,8 @@ import { act } from 'react'
 import type { Me } from '@mycel/shared/api'
 import { useLocaleStore } from '../../src/i18n'
 import { RoomComposer } from '../../src/components/rooms/RoomComposer'
+import { isBusy } from '../../src/lib/busy'
+import { reloadWouldLose } from '../../src/lib/reload-guard'
 import { RoomMessages } from '../../src/components/rooms/RoomMessages'
 import { roomDraftMentions, useRooms } from '../../src/store/rooms'
 import { useSession } from '../../src/store/session'
@@ -68,7 +70,7 @@ async function focus(box: FakeElement) {
 const setValue = Object.getOwnPropertyDescriptor(FakeElement.prototype, 'value')!.set!
 
 async function open() {
-  useSession.setState({ status: { kind: 'signed-in', me: { user: { id: ME.id, name: ME.name }, server: { roomAiMentions: true } } as unknown as Me } })
+  useSession.setState({ status: { kind: 'signed-in', me: { user: { id: ME.id, name: ME.name }, server: {} } as unknown as Me } })
   const r = room()
   sent = []
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -166,11 +168,10 @@ test('a name picked from the list is a token at once; what is sent mentions exac
     expect(box.selectionStart).toBe(11)
     expect(tokens(m)).toEqual(['person:@Minjaelee'])
     expect(layerText(m)).toBe(box.value)
-    await typeText(box, '민재님 좀 ')
-    await pick(m, box, '트리')
-    await typeText(box, '봐 줘')
+    await typeText(box, '민재님 좀 @트리나 봐 줘')
     expect(box.value).toBe('@Minjaelee 민재님 좀 @트리나 봐 줘')
-    expect(tokens(m)).toEqual(['person:@Minjaelee', 'ai:@트리나'])
+    // "@트리나" is text (docs/DECISIONS.md "Room @트리나 code removed")
+    expect(tokens(m)).toEqual(['person:@Minjaelee'])
     // the layer draws the same text as the box
     expect(layerText(m)).toBe(box.value)
     const body = await send(m)
@@ -266,13 +267,13 @@ test('a letter of a token replaced through a selection makes it plain text, and 
   }
 }, DOM_TEST_MS)
 
-test('a pasted "@name" is text, not a mention; "@트리나" pasted calls the AI as the server will, and stands out', async () => {
+test('a pasted "@name" is text, not a mention; so is "@트리나"', async () => {
   const { m, box } = await open()
   try {
     await pick(m, box, 'Cy')
     await edit(box, box.value.length, box.value.length, '@Minjaelee @Cy Park @트리나 요약', 'insertFromPaste')
     expect(box.value).toBe('@Cy Park @Minjaelee @Cy Park @트리나 요약')
-    expect(tokens(m)).toEqual(['person:@Cy Park', 'ai:@트리나'])
+    expect(tokens(m)).toEqual(['person:@Cy Park'])
     const body = await send(m)
     expect(body.mentions).toEqual([CY.id])
   } finally {
@@ -339,14 +340,14 @@ test('a Korean IME writing next to a token: no caret moves, no deletion of the t
   }
 }, DOM_TEST_MS)
 
-test("a Japanese IME taking back its own kana is the IME's, even where it spells an AI name", async () => {
+test("a Japanese IME taking back its own kana is the IME's; \"@トリナ\" is no token", async () => {
   const { m, box } = await open()
   try {
     await typeText(box, '@')
     await composition(box, 'compositionstart')
     await edit(box, 1, 1, 'トリナ', 'insertCompositionText')
-    expect(tokens(m)).toEqual(['ai:@トリナ'])
-    // Backspace inside the IME: ナ goes, not the whole "@トリナ"
+    expect(tokens(m)).toEqual([])
+    // Backspace inside the IME: ナ goes
     await edit(box, 3, 4, '', 'insertCompositionText', 4)
     await composition(box, 'compositionend')
     expect(box.value).toBe('@トリ')
@@ -375,8 +376,23 @@ test('a draft keeps its mentions when the box comes back', async () => {
   }
 }, DOM_TEST_MS)
 
+test('a reply typed in a room\'s box counts as a draft: the page does not reload by itself while it is there (QA TC-231)', async () => {
+  const { m, box } = await open()
+  try {
+    expect(isBusy('draft')).toBe(false)
+    await typeText(box, '내일 회의 자료 올려 주세요')
+    expect(isBusy('draft')).toBe(true)
+    expect(reloadWouldLose()).toBe(true)
+    await edit(box, 0, box.value.length, '', 'deleteContentBackward')
+    expect(isBusy('draft')).toBe(false)
+  } finally {
+    await m.unmount()
+  }
+  expect(isBusy('draft')).toBe(false)
+}, DOM_TEST_MS)
+
 test('the edit form: the mentions a message has stand out as on the message, and stay mentions while whole', async () => {
-  useSession.setState({ status: { kind: 'signed-in', me: { user: { id: ME.id, name: ME.name }, server: { roomAiMentions: true } } as unknown as Me } })
+  useSession.setState({ status: { kind: 'signed-in', me: { user: { id: ME.id, name: ME.name }, server: {} } as unknown as Me } })
   const r = room()
   const mine = message({ roomId: r.id, seq: 1, author: ME, body: '@Cy Park 확인 부탁해요 @Ben', mentions: [CY.id] })
   const patches: { body: string; mentions: string[] }[] = []
@@ -407,7 +423,7 @@ test('the edit form: the mentions a message has stand out as on the message, and
 }, DOM_TEST_MS)
 
 test('the edit form: a message with "\\r\\n" line breaks (another app) keeps its mentions through an edit', async () => {
-  useSession.setState({ status: { kind: 'signed-in', me: { user: { id: ME.id, name: ME.name }, server: { roomAiMentions: true } } as unknown as Me } })
+  useSession.setState({ status: { kind: 'signed-in', me: { user: { id: ME.id, name: ME.name }, server: {} } as unknown as Me } })
   const r = room()
   const mine = message({ roomId: r.id, seq: 1, author: ME, body: '안녕\r\n@Cy Park 확인', mentions: [CY.id] })
   const patches: { body: string; mentions: string[] }[] = []
@@ -432,6 +448,37 @@ test('the edit form: a message with "\\r\\n" line breaks (another app) keeps its
     await m.click('room-edit-save')
     await m.until(() => patches.length > 0, 'the edit', WAIT)
     expect(patches[0]).toEqual({ body: '안녕\n@Cy Park 확인!', mentions: [CY.id] })
+  } finally {
+    await m.unmount()
+  }
+}, DOM_TEST_MS)
+
+test('the edit form: an edit the server refuses opens again with the words typed and the person picked (store/rooms.ts edit)', async () => {
+  useSession.setState({ status: { kind: 'signed-in', me: { user: { id: ME.id, name: ME.name }, server: {} } as unknown as Me } })
+  const r = room()
+  const mine = message({ roomId: r.id, seq: 1, author: ME, body: '@Cy Park 확인', mentions: [CY.id] })
+  const patches: { body: string; mentions: string[] }[] = []
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input), 'http://team.localhost').pathname
+    if (init?.method === 'PATCH' && path === `/api/rooms/${r.id}/messages/${mine.id}`) {
+      patches.push(JSON.parse(String(init.body)))
+      return new Response(JSON.stringify({ error: { code: 'internal', message: 'no' } }), { status: 500, headers: { 'content-type': 'application/json' } })
+    }
+    return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no' } }), { status: 404, headers: { 'content-type': 'application/json' } })
+  }) as typeof fetch
+  const m = await mount(<RoomMessages roomId={r.id} messages={[mine]} pending={[]} meId={ME.id} members={[ME, BEN, CY]} onThread={() => {}} />)
+  try {
+    const box = await openEdit(m, '@Cy Park 확인')
+    Object.assign(box, { selectionStart: box.value.length, selectionEnd: box.value.length })
+    await typeText(box, ' ')
+    await pick(m, box, 'Ben')
+    await m.until(() => layerText(m) === '@Cy Park 확인 @Ben ', 'the picked name in the form', WAIT)
+    await m.click('room-edit-save')
+    await m.until(() => patches.length > 0, 'the edit', WAIT)
+    expect(patches[0]).toEqual({ body: '@Cy Park 확인 @Ben', mentions: [CY.id, BEN.id] })
+    // refused: the box is back with what was typed, Ben still a mention
+    await m.until(() => (m.find('room-edit-input') as Box | null)?.value === '@Cy Park 확인 @Ben ', 'the edit box again', WAIT)
+    await m.until(() => tokens(m).join() === 'person:@Cy Park,person:@Ben', 'the mentions again', WAIT)
   } finally {
     await m.unmount()
   }

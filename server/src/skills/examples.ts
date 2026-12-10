@@ -18,15 +18,17 @@ import { groupFolder } from '../admin/groups'
 import { teamDefaultLocale } from '../admin/settings'
 import { groupSkillsDir, isPersonalSkill, scanSkillsWithShadowed, type Skill } from '../chat/skills'
 import { readCompanyProfile } from '../onboarding/profile'
-import { CATALOG, packExample, packLocale, packSummary, SKILL_PACKS } from '../onboarding/skill-packs'
+import { CATALOG, isPackTitle, packExample, packSummary, packTitle, SKILL_PACKS, skillLocale } from '../onboarding/skill-packs'
 import { landingSkill, readWelcome } from '../onboarding/welcome'
 import { atLeast, type Principal } from '../policy/access'
 import { authorize } from '../policy/authorize'
 import { badSegment, hiddenEntry } from '../policy/names'
+import { lstatPinned, readdirTypesPinned, type DirEntry } from '../policy/pinned'
 
-/** The kept skills in the order a member meets them (FLOW-v6.3 §4.2): the one for their own text first, then the ones
- * with a topic, the company deck last (회사 소개서 remakes the company's own material). */
-export const MEMBER_ORDER = ['humanizer', 'card-news', 'promo-video', 'intro-deck'] as const
+/** The kept skills in the order a member meets them (FLOW-v6.3 §4.2): the one for their own text first, then the
+ * everyday office skills (docs/decisions/20261122-onboarding-everyday-skills.md), then the ones with a topic, the company
+ * deck last (회사 소개서 remakes the company's own material). */
+export const MEMBER_ORDER = ['humanizer', 'meeting-notes', 'team-report', 'customer-reply', 'contract-review', 'card-news', 'promo-video', 'intro-deck'] as const
 /** Entries the count looks at before it stops (a team folder of many folders and few files stays cheap). */
 export const COUNT_VISIT_MAX = 5000
 
@@ -52,10 +54,11 @@ export function countDocuments(ctx: Pick<AppContext, 'files'>, user: Principal, 
   let files = 0, visited = 0, more = false
   /** false: stop the whole walk */
   const walk = (segs: string[], abs: string): boolean => {
-    let dir: fs.Dir
-    try { dir = fs.opendirSync(abs) } catch { return true }
+    // the folder reached without a link at any step (policy/pinned.ts)
+    let ents: DirEntry[]
+    try { ents = readdirTypesPinned(abs) } catch { return true }
     try {
-      for (let e = dir.readSync(); e; e = dir.readSync()) {
+      for (const e of ents) {
         if (++visited > COUNT_VISIT_MAX) { more = true; return false }
         if (hiddenEntry(e.name, segs.length) || badSegment(e.name) || e.isSymbolicLink()) continue
         if (e.name.startsWith('.') || e.name.startsWith('~$') || isSystemName(e.name)) continue
@@ -63,7 +66,7 @@ export function countDocuments(ctx: Pick<AppContext, 'files'>, user: Principal, 
         if (skipped.has(fold(c.join('/')))) continue
         const at = path.join(abs, e.name)
         let st: fs.Stats
-        try { st = fs.lstatSync(at) } catch { continue }
+        try { st = lstatPinned(at) } catch { continue }
         if (st.isDirectory()) {
           if (rules.canList(user, c) && !walk(c, at)) return false
         } else if (st.isFile() && st.nlink === 1 && atLeast(rules.access(user, c), 'read')) {
@@ -71,7 +74,7 @@ export function countDocuments(ctx: Pick<AppContext, 'files'>, user: Principal, 
           files++
         }
       }
-    } catch { /* a folder that changed while it was read: what was counted stands */ } finally { try { dir.closeSync() } catch { /* closed */ } }
+    } catch { /* a folder that changed while it was read: what was counted stands */ }
     return true
   }
   walk(r.segs, r.abs)
@@ -155,11 +158,13 @@ export function teamPrepared(ctx: AppContext, userId: string, locale: Locale): T
     const at = `skills/${c.pack}/${c.name}/SKILL.md`
     const s = mine.find((x) => fold(x.path) === fold(at))
     if (!s) continue
-    const lang = packLocale(SKILL_PACKS[c.pack], team)
+    const lang = skillLocale(SKILL_PACKS[c.pack], c.name, team)
     // an example that cannot be read leaves the row without 예시, never without the row
     let example
-    try { example = packExample(lang, c.name) ?? undefined } catch { example = undefined }
-    kept.set(s.path, { s, out: { path: s.path, name: s.name, title: skillTitle(s), summary: packSummary(c.name, locale) || lineOf(skillSummary(s)), ...(example ? { example, locale: lang === 'ko' ? 'ko' : 'en' } : {}), source: c.source(lang) } })
+    try { example = packExample(lang, c.name, team) ?? undefined } catch { example = undefined }
+    // the name in the caller's language, like the one line, unless the team wrote a title of its own (QA TC-7963)
+    const title = isPackTitle(c.name, skillTitle(s)) ? packTitle(c.name, locale) : skillTitle(s)
+    kept.set(s.path, { s, out: { path: s.path, name: s.name, title, summary: packSummary(c.name, locale) || lineOf(skillSummary(s)), ...(example ? { example, locale: lang } : {}), source: c.source(lang) } })
   }
   const others = mine.filter((s) => !kept.has(s.path)).map((s): PreparedSkill => ({ path: s.path, name: s.name, title: skillTitle(s), summary: lineOf(skillSummary(s)) }))
   let landing: string | null = null

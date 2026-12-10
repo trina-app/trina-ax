@@ -23,7 +23,10 @@ describe('POST /api/files/copy', () => {
     expect(dry.status).toBe(201)
     expect(dry.body).toEqual({ viewersAdded: 4 }) // bob, carol, dana, erin
     expect(fs.existsSync(path.join(A.team, 'shared/todo.md'))).toBe(false)
-    const r = await copy('alice', { from: 'users/alice/todo.md', to: 'shared/todo.md' })
+    // without the person's yes: refused, from any client (QA audit 12-02 #65)
+    expect((await copy('alice', { from: 'users/alice/todo.md', to: 'shared/todo.md' })).status).toBe(409)
+    expect(fs.existsSync(path.join(A.team, 'shared/todo.md'))).toBe(false)
+    const r = await copy('alice', { from: 'users/alice/todo.md', to: 'shared/todo.md', confirm: true })
     expect(r.status).toBe(201)
     expect(r.body.path).toBe('shared/todo.md')
     expect(r.body.sha256).toBe(sha256hex(fs.readFileSync(path.join(A.team, 'users/alice/todo.md'))))
@@ -33,7 +36,7 @@ describe('POST /api/files/copy', () => {
     expect(ev.action).toBe('create')
     expect(JSON.parse(ev.detail)).toMatchObject({ sourcePaths: ['users/alice/todo.md'], widened: true })
     // the name is taken: "todo (2).md", like an upload
-    expect((await copy('alice', { from: 'users/alice/todo.md', to: 'shared/todo.md' })).body.path).toBe('shared/todo (2).md')
+    expect((await copy('alice', { from: 'users/alice/todo.md', to: 'shared/todo.md', confirm: true })).body.path).toBe('shared/todo (2).md')
   })
 
   test('a source the caller cannot read looks exactly like a missing one', async () => {
@@ -62,10 +65,10 @@ describe('POST /api/files/copy', () => {
   test('replace keeps the old content as a version; a stale baseSha256 saves a conflict copy instead', async () => {
     expect((await A.json('/api/files/content', { as: 'erin', ...jsonBody({ path: 'shared/plan.md', content: 'erin v1\n', baseSha256: null }, 'PUT') })).status).toBe(200)
     const base = sha256hex('erin v1\n')
-    const ok = await copy('alice', { from: 'users/alice/todo.md', to: 'shared/plan.md', onExists: 'replace', baseSha256: base })
+    const ok = await copy('alice', { from: 'users/alice/todo.md', to: 'shared/plan.md', onExists: 'replace', baseSha256: base, confirm: true })
     expect(ok.body.path).toBe('shared/plan.md')
     expect((await A.json('/api/files/history' + q({ path: 'shared/plan.md' }), { as: 'erin' })).body.items.length).toBe(1)
-    const stale = await copy('alice', { from: 'users/alice/drafts/newsletter-oct.md', to: 'shared/plan.md', onExists: 'replace', baseSha256: base })
+    const stale = await copy('alice', { from: 'users/alice/drafts/newsletter-oct.md', to: 'shared/plan.md', onExists: 'replace', baseSha256: base, confirm: true })
     expect(stale.status).toBe(201)
     expect(stale.body.path).not.toBe('shared/plan.md')
     expect(stale.body.path).toContain('shared/plan (')
@@ -75,7 +78,7 @@ describe('POST /api/files/copy', () => {
 
 describe('POST /api/projects/:id/share', () => {
   let pid = ''
-  test('a personal project becomes a team project: a new projects/<name> with its participants, the files copied in', async () => {
+  test('a personal project becomes a team project: a new projects/<name> with its participants, the folder moved onto it (a link moves as it is and still opens nothing)', async () => {
     const c = await A.json('/api/projects', { as: 'alice', ...jsonBody({ name: 'launch-notes', scope: 'personal', instructions: 'Use notes.md' }) })
     expect(c.status).toBe(201)
     pid = c.body.id
@@ -87,20 +90,30 @@ describe('POST /api/projects/:id/share', () => {
     expect((await A.json(`/api/projects/${pid}`, { as: 'erin' })).status).toBe(404)
     const marketing = [{ subjectType: 'group', subjectId: 'marketing' }]
     const dry = await A.json(`/api/projects/${pid}/share`, { as: 'alice', ...jsonBody({ participants: marketing, dryRun: true }) })
-    // erin only: a member's dry run leaves the owner and admins out (it never tells who is an admin; adminsApart)
-    expect(dry.body).toEqual({ viewersAdded: 1, adminsApart: true })
+    // erin only: the owner and admins see a team project only as members (docs/DECISIONS.md "Project contents only for
+    // members"), so there is nobody to leave out (no adminsApart; it never tells who is an admin)
+    expect(dry.body).toEqual({ viewersAdded: 1 })
     const r = await A.json(`/api/projects/${pid}/share`, { as: 'alice', ...jsonBody({ participants: marketing }) })
     expect(r.status).toBe(200)
     expect(r.body.folderPath).toBe('projects/launch-notes')
     expect((await A.json(`/api/projects/${pid}`, { as: 'erin' })).body.instructions).toBe('Use notes.md')
     expect((await read('erin', 'projects/launch-notes/notes.md')).status).toBe(200)
     expect((await read('erin', 'projects/launch-notes/sub/a.md')).status).toBe(200)
-    expect(fs.existsSync(path.join(A.team, 'projects/launch-notes/bob-link.md'))).toBe(false) // links are not copied
-    expect(fs.existsSync(path.join(dir, 'notes.md'))).toBe(true) // the personal folder stays
+    // the folder moved as it is (a move, as on the Files screen): the link with it, and nobody can open it there either
+    expect(fs.lstatSync(path.join(A.team, 'projects/launch-notes/bob-link.md')).isSymbolicLink()).toBe(true)
+    for (const who of ['alice', 'erin'] as const) expect((await read(who, 'projects/launch-notes/bob-link.md')).status).not.toBe(200)
+    // nothing left behind, nothing in the trash
+    expect(fs.existsSync(dir)).toBe(false)
+    expect(A.ctx.db.query('SELECT 1 FROM trash_items WHERE original_path = ?').get(c.body.folderPath)).toBeNull()
     expect((await A.json(`/api/projects/${pid}`, { as: 'bob' })).status).toBe(404)
+    // nor the owner or an admin, who are not its members
+    for (const who of ['carol', 'dana'] as const) {
+      expect((await A.json(`/api/projects/${pid}`, { as: who })).status).toBe(404)
+      expect((await read(who, 'projects/launch-notes/notes.md')).status).toBe(404)
+    }
   })
 
-  test('only a personal project, only its owner, only into projects/; 413 past the limits, nothing left behind', async () => {
+  test('only a personal project, only its owner, only into projects/; a big folder moves whole (a move has no copy limits)', async () => {
     expect((await A.json(`/api/projects/${pid}/share`, { as: 'alice', ...jsonBody({ participants: [] }) })).status).toBe(400) // now a team project
     const c = await A.json('/api/projects', { as: 'alice', ...jsonBody({ name: 'big', scope: 'personal' }) })
     const dir = path.join(A.team, ...c.body.folderPath.split('/'))
@@ -111,8 +124,9 @@ describe('POST /api/projects/:id/share', () => {
     }
     for (let i = 0; i <= 1000; i++) fs.writeFileSync(path.join(dir, `f${i}.md`), 'x')
     const big = await A.json(`/api/projects/${c.body.id}/share`, { as: 'alice', ...jsonBody({ participants: [] }) })
-    expect(big.status).toBe(413)
-    expect(fs.readdirSync(path.join(A.team, 'projects')).some((n) => n === 'big' || n.startsWith('.mycel-tmp-'))).toBe(false)
-    expect(A.ctx.db.query("SELECT 1 FROM folders WHERE path = 'projects/big'").get()).toBeNull()
+    expect(big.status).toBe(200)
+    expect(fs.readdirSync(path.join(A.team, 'projects/big')).length).toBe(1001)
+    expect(fs.existsSync(dir)).toBe(false)
+    expect(fs.readdirSync(path.join(A.team, 'projects')).some((n) => n.startsWith('.mycel-tmp-'))).toBe(false)
   })
 })

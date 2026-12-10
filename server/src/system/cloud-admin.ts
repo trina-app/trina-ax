@@ -7,8 +7,9 @@
 //   setup-status | setup-token-rotate
 //   cloud-backup prepare --kind daily|manual|pre-update|final [--local-id <id>]
 //   cloud-backup upload                      (stdin BackupUploadInput)
-//   archive --passphrase-random --upload     (stdin ExportInput: the whole team, age with a random passphrase)
-//   restore-artifacts --dir <downloaded, decrypted chain> --to <new folder>
+//   archive --passphrase-random --upload     (stdin ExportInput: the whole team, age with a random passphrase; with
+//                                            `zip`, also the plain ZIP for people, age to the control plane's key)
+//   restore-artifacts --dir <downloaded, decrypted chain> --to <new folder> [--keep-sign-ins]
 //   restore-verify --dir <…> --expect '{"files":N,"bytes":N,"schemaVersion":N}'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -25,8 +26,11 @@ import { loadOrCreateKey } from '../relay-client/registration'
 import { BackupError, BackupManager, BackupMeta, endSessions, inspectDbCopy, restoreTeamChain, vacuumInto, withoutHostingKey } from './backup'
 import type { InstallLayout } from './layout'
 import { walkTree } from './manifest'
+import { backupWalk } from './regenerable'
 import { ageEncrypt, ageEncryptTo, readFileChunks, writeAtomic, zstdCompress, zstdDecompress, type Bytes } from './streams'
 import { tarStream, type TarEntryInput } from './tar'
+import { teamExportEntries } from './team-export-zip'
+import { zipOut } from './zip-out'
 
 export class CloudAdminError extends Error { name = 'CloudAdminError' }
 
@@ -91,7 +95,7 @@ export function lastUploadedLocalId(dataDir: string): string | null {
  * Pick (or make) the local backup to take off-site and stage what is not a plain file yet (the DB copy, zstd).
  * manual / final: a new full backup now. daily / pre-update: `localId` if given (the control plane walks a chain),
  * else the newest local backup. Files: db.sqlite.zst, meta.json and, when the backup has the team folder,
- * team.tar.zst, manifest.json, deleted.json, dirs.json.
+ * team.tar.zst, manifest.json, deleted.json, dirs.json, and git.tar when it has folder sync histories.
  */
 export async function cloudBackupPrepare(o: { db: Database; dbFile: string; layout: InstallLayout; dataDir: string; version: string; log: Logger }, kind: 'daily' | 'manual' | 'pre-update' | 'final', localId: string | null): Promise<BackupPrepareResult & { totals: { files: number; bytes: number; schemaVersion: number } | null }> {
   const mgr = new BackupManager({ db: o.db, dbFile: o.dbFile, layout: o.layout, log: o.log, version: o.version })
@@ -122,6 +126,15 @@ export async function cloudBackupPrepare(o: { db: Database; dbFile: string; layo
   if (meta.team) {
     const dir = mgr.teamDir(meta.id)
     for (const n of ['team.tar.zst', 'manifest.json', 'deleted.json', 'dirs.json']) if (fs.existsSync(path.join(dir, n))) files[n] = path.join(dir, n)
+    // the folder sync histories (git bundles and refs.json in git/: system/backup.ts) as one plain tar: the bundles are
+    // packed already; a restore reads git.tar (sync/bundle.ts unbundleChain)
+    const git = path.join(dir, 'git')
+    let gitFiles: string[] = []
+    try { gitFiles = fs.readdirSync(git).filter((n) => fs.statSync(path.join(git, n)).isFile() && !n.endsWith('.partial')).sort() } catch { /* none */ }
+    if (gitFiles.length) {
+      files['git.tar'] = path.join(stage, 'git.tar')
+      if (!fs.existsSync(files['git.tar'])) await writeAtomic(tarStream([{ name: 'git', type: 'dir' as const }, ...gitFiles.map((n) => ({ name: `git/${n}`, type: 'file' as const, source: path.join(git, n) }))]), files['git.tar'])
+    }
     const manifest = JSON.parse(await fsp.readFile(path.join(dir, 'manifest.json'), 'utf8')) as Record<string, { s: number }>
     totals = { files: Object.keys(manifest).length, bytes: Object.values(manifest).reduce((a, e) => a + Math.max(0, e.s), 0), schemaVersion: meta.schemaVersion }
   }
@@ -218,16 +231,37 @@ export async function cloudBackupUpload(dataDir: string, input: unknown, o: Uplo
 
 // ------------------------------------------------------------------ export (the whole team, for the owner)
 
-/** The `archive` stream of admin.js (DB + team folder, tar.zst), encrypted with a random passphrase and uploaded. */
+/** letters and digits nobody mixes up when reading or typing them (no 0/o, 1/l/i) */
+const PASS_ALPHABET = '23456789abcdefghjkmnpqrstuvwxyz'
+
+/** A passphrase for an encrypted export: 8 groups of 5 (about 198 bits), e.g. "k7m2p-…". The dashes belong to it. */
+export function exportPassphrase(): string {
+  const groups: string[] = []
+  for (let g = 0; g < 8; g++) {
+    let s = ''
+    while (s.length < 5) {
+      const b = crypto.randomBytes(1)[0]!
+      if (b < 248) s += PASS_ALPHABET[b % 31] // 248 = 8 × 31: no bias
+    }
+    groups.push(s)
+  }
+  return groups.join('-')
+}
+
+/**
+ * The `archive` stream of admin.js (DB + team folder, tar.zst), encrypted with a random passphrase and uploaded. With
+ * `zip` in the input, then the plain ZIP for people (system/team-export-zip.ts) from the same database copy and team
+ * folder, encrypted to the control plane's one-time key and uploaded to its own URLs.
+ */
 export async function archiveUpload(o: { dbFile: string; teamRoot: string; dataDir: string }, input: unknown, up: UploadOptions = {}): Promise<ExportResult> {
   const req = ExportInput.parse(input)
-  const passphrase = crypto.randomBytes(32).toString('base64url')
+  const passphrase = exportPassphrase()
   const tmpDb = path.join(o.dataDir, `archive-${process.pid}.sqlite`)
   await vacuumInto(o.dbFile, tmpDb)
   try {
     // the export is the team's: nothing of the hosting service's own goes with it
     withoutHostingKey(tmpDb)
-    const tree = await walkTree(o.teamRoot, { exclude: ['.system/backups'] })
+    const tree = await walkTree(o.teamRoot, backupWalk)
     const entries: TarEntryInput[] = [
       { name: 'db', type: 'dir' }, { name: 'db/app.sqlite', type: 'file', source: tmpDb },
       { name: 'team', type: 'dir' },
@@ -235,7 +269,9 @@ export async function archiveUpload(o: { dbFile: string; teamRoot: string; dataD
       ...tree.files.map((f) => ({ name: `team/${f.rel}`, type: 'file' as const, source: f.abs })),
     ]
     const r = await uploadParts(ageEncrypt(zstdCompress(tarStream(entries)), passphrase), req.partSize, req.partUrls, up)
-    return { passphrase, size: r.size, sha256: r.sha256, parts: r.parts }
+    if (!req.zip) return { passphrase, size: r.size, sha256: r.sha256, parts: r.parts }
+    const z = await uploadParts(ageEncryptTo(zipOut(teamExportEntries({ dbFile: tmpDb, teamRoot: o.teamRoot })), [req.zip.recipient]), req.zip.partSize, req.zip.partUrls, up)
+    return { passphrase, size: r.size, sha256: r.sha256, parts: r.parts, zip: { size: z.size, sha256: z.sha256, parts: z.parts } }
   } finally {
     await fsp.rm(tmpDb, { force: true })
   }
@@ -243,10 +279,19 @@ export async function archiveUpload(o: { dbFile: string; teamRoot: string; dataD
 
 // ------------------------------------------------------------------ restore from off-site (mycel-enroll restore / verify)
 
+/** The backup ids of a chain.json: an array of ids (what mycel-enroll writes), or the object {format: 1, chain: [{backupId}]}
+ *  that mycel-enroll wrote before 2026-11-26. Anything else is an error (the caller then lists the folder). */
+export function chainIds(x: unknown): string[] {
+  if (Array.isArray(x) && x.every((v) => typeof v === 'string')) return x
+  const c = (x as { chain?: unknown } | null)?.chain
+  if (Array.isArray(c) && c.every((e) => typeof (e as { backupId?: unknown })?.backupId === 'string')) return c.map((e) => (e as { backupId: string }).backupId)
+  throw new CloudAdminError('chain.json is not a list of backup ids')
+}
+
 /** The chain in a downloaded folder: chain.json (oldest first) when present, else every <id>/meta.json by time. */
 async function chainOf(dir: string): Promise<{ id: string; dir: string; meta: BackupMeta }[]> {
   let ids: string[]
-  try { ids = JSON.parse(await fsp.readFile(path.join(dir, 'chain.json'), 'utf8')) as string[] } catch {
+  try { ids = chainIds(JSON.parse(await fsp.readFile(path.join(dir, 'chain.json'), 'utf8'))) } catch {
     ids = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(path.join(dir, d.name, 'meta.json'))).map((d) => d.name)
   }
   const items = await Promise.all(ids.map(async (id) => {
@@ -263,8 +308,14 @@ async function chainOf(dir: string): Promise<{ id: string; dir: string; meta: Ba
  * Rebuild `<to>/db/app.sqlite` and `<to>/team/` (the layout of restore-archive) from a downloaded, decrypted chain:
  * the DB of the newest backup (checked, every sign-in ended), the team folder from the full archive and every
  * incremental after it. `to` appears only when everything worked.
+ *
+ * `keepSignIns`: the hosting service's server move only (a paid upgrade off the trial host, an ops host migration;
+ * EnrollRestore.keepSignIns). Its newest backup is the `final` one, made from the stopped server after the freeze:
+ * nothing could sign out, revoke or change a password after it, so its sign-ins are the live ones and endSessions'
+ * reason (an older copy bringing ended sign-ins back) does not apply. Web, desktop, phone and the Chrome extension stay
+ * signed in. Every other restore ends them.
  */
-export async function restoreArtifacts(dir: string, to: string): Promise<{ restoredTo: string; files: number; bytes: number; schemaVersion: number }> {
+export async function restoreArtifacts(dir: string, to: string, o: { keepSignIns?: boolean } = {}): Promise<{ restoredTo: string; files: number; bytes: number; schemaVersion: number }> {
   const target = path.resolve(to)
   if (fs.existsSync(target)) throw new CloudAdminError(`${target} already exists`)
   const chain = await chainOf(dir)
@@ -273,7 +324,10 @@ export async function restoreArtifacts(dir: string, to: string): Promise<{ resto
   if (teamItems[0]!.meta.team!.base !== null) throw new CloudAdminError(`the chain does not start with a full archive (${teamItems[0]!.id} builds on ${teamItems[0]!.meta.team!.base})`)
   for (let i = 1; i < teamItems.length; i++) {
     const base = teamItems[i]!.meta.team!.base
-    if (base !== teamItems[i - 1]!.id) throw new CloudAdminError(`${teamItems[i]!.id} builds on ${base}, not on ${teamItems[i - 1]!.id}`)
+    // team.base is the backup's own (local) id; the folder may carry another id (an older mycel-enroll named the folders by
+    // the control plane's backup id), so the previous backup's meta.id counts too
+    const prev = teamItems[i - 1]!
+    if (base !== prev.meta.id && base !== prev.id) throw new CloudAdminError(`${teamItems[i]!.id} builds on ${base}, not on ${prev.meta.id}`)
   }
   const newest = chain.at(-1)!
   const tmp = `${target}.partial-${process.pid}`
@@ -285,7 +339,7 @@ export async function restoreArtifacts(dir: string, to: string): Promise<{ resto
     const dbFile = path.join(tmp, 'db', 'app.sqlite')
     await writeAtomic(zstdDecompress(readFileChunks(dbz)), dbFile)
     const { schemaVersion } = inspectDbCopy(dbFile)
-    endSessions(dbFile)
+    if (!o.keepSignIns) endSessions(dbFile)
     await restoreTeamChain(teamItems.map((c) => c.dir), path.join(tmp, 'team'))
     const tree = await walkTree(path.join(tmp, 'team'))
     await fsp.rename(tmp, target)

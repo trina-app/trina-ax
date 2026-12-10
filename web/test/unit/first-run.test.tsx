@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { DICTS, LOCALES, translate, useLocaleStore } from '../../src/i18n'
-import { teamAddressHost } from '../../src/lib/team-address'
+import { teamAddressHost, teamAddressShown } from '../../src/lib/team-address'
 import { TeamAddressRow } from '../../src/pages/Settings'
 import { AcceptInvite, TeamJoin } from '../../src/pages/Auth'
 import { installDom, mount, removeDom } from './dom-host'
@@ -81,6 +81,37 @@ describe('on screen', () => {
     }
   })
 
+  test('Settings › 앱: a server without a relay shows the address it is reached at with its port; http says the apps need https (QA TC-089)', async () => {
+    const copied: string[] = []
+    Object.defineProperty(g, 'navigator', { configurable: true, writable: true, value: { userAgent: 'test', clipboard: { writeText: async (s: string) => { copied.push(s) } } } })
+    const m = await mount(<TeamAddressRow address="https://192.168.1.2:19300" />)
+    try {
+      expect(m.get('apps-team-address-host').textContent).toBe('192.168.1.2:19300')
+      expect(m.html()).toContain(ko('apps.teamAddressHint'))
+      expect(m.html()).not.toContain(ko('apps.teamAddressHttpHint'))
+      await m.click(m.get('apps-team-address').querySelectorAll('button')[0]!)
+      await m.until(() => copied.length > 0, 'the copy')
+      expect(copied).toEqual(['https://192.168.1.2:19300'])
+    } finally { await m.unmount() }
+    copied.length = 0
+    const h = await mount(<TeamAddressRow address="http://192.168.1.2:19300" />)
+    try {
+      // http: shown with its scheme (a browser opens it, the apps refuse it), and the hint says so
+      expect(h.get('apps-team-address-host').textContent).toBe('http://192.168.1.2:19300')
+      expect(h.html()).toContain(ko('apps.teamAddressHttpHint'))
+      expect(h.html()).not.toContain(ko('apps.teamAddressHint'))
+      await h.click(h.get('apps-team-address').querySelectorAll('button')[0]!)
+      await h.until(() => copied.length > 0, 'the copy')
+      expect(copied).toEqual(['http://192.168.1.2:19300'])
+    } finally { await h.unmount() }
+    expect(teamAddressHost('https://acme-mac.tail1234.ts.net:8489')).toBe('acme-mac.tail1234.ts.net:8489')
+    // the team menu and the install pictures read it the same way
+    expect(teamAddressShown('https://192.168.1.2:19300')).toBe('192.168.1.2:19300')
+    expect(teamAddressShown('http://192.168.1.2:19300')).toBe('http://192.168.1.2:19300')
+    expect(teamAddressShown('HTTP://192.168.1.2:19300/x')).toBe('http://192.168.1.2:19300')
+    for (const bad of [undefined, '', 'acme', 'ftp://x.example']) expect(teamAddressShown(bad)).toBeNull()
+  })
+
   const where = <Route path="/login" element={<p data-testid="where">login</p>} />
 
   test('a used, expired or unknown invite: the reason, then "이미 가입했다면 로그인하세요" and a real sign-in button', async () => {
@@ -98,6 +129,17 @@ describe('on screen', () => {
         await m.until(() => m.find('where'), 'the sign-in page')
       } finally { await m.unmount() }
     }
+  })
+
+  test('an invite while every seat of the plan is taken: says so with the sign-in button, no form (QA TC-489)', async () => {
+    routes = { [`GET /api/invites/${TOKEN}`]: () => json(200, { teamName: 'Acme', role: 'member', expiresAt: '2026-11-15T00:00:00.000Z', valid: true, inviterName: null, full: true }) }
+    const m = await mount(<MemoryRouter initialEntries={[`/invite/${TOKEN}`]}><Routes><Route path="/invite/:token" element={<AcceptInvite />} />{where}</Routes></MemoryRouter>)
+    try {
+      await m.until(() => m.find('invalid-signin'), 'the sign-in button')
+      expect(m.get('invite-full').textContent).toBe(ko('invite.full'))
+      expect(m.html()).not.toContain(ko('invite.invalid'))
+      expect(m.find('join-form')).toBeNull()
+    } finally { await m.unmount() }
   })
 
   test('a team link that no longer works: the same sign-in button under its own reason', async () => {
@@ -133,14 +175,14 @@ describe('on screen', () => {
 })
 
 describe('"앱에서 열기" on the join pages (phase 2)', () => {
-  const at = (platform: 'ios' | 'android' | 'mac' | 'windows' | 'other', path = `/join#t=${TOKEN}`) => ({ scheme: 'trina-ax', origin: 'https://acme.trina.app', path, platform, androidPackage: 'app.trina.ax' })
+  const at = (platform: 'ios' | 'android' | 'mac' | 'windows' | 'linux' | 'other', path = `/join#t=${TOKEN}`) => ({ scheme: 'trina-ax', origin: 'https://acme.trina.app', path, platform, androidPackage: 'app.trina.ax' })
   test('the token goes only where our own app receives it: Android names the package, iPhone gets none', async () => {
     const { openInAppHref } = await import('../../src/lib/team-link')
     const enc = encodeURIComponent(`https://acme.trina.app/join#t=${TOKEN}`)
     // Android: an intent link with our package; no other app that claims trina-ax can take it
     expect(openInAppHref(at('android'))).toBe(`intent://open?url=${enc}#Intent;scheme=trina-ax;package=app.trina.ax;end`)
-    // the computer: the desktop app's scheme
-    for (const p of ['mac', 'windows'] as const) expect(openInAppHref(at(p))).toBe(`trina-ax://open?url=${enc}`)
+    // the computer: the desktop app's scheme (Linux too: the .deb's menu entry answers it, QA TC-5352)
+    for (const p of ['mac', 'windows', 'linux'] as const) expect(openInAppHref(at(p))).toBe(`trina-ax://open?url=${enc}`)
     expect(openInAppHref(at('mac', '/invite/abc'))).toBe('trina-ax://open?url=https%3A%2F%2Facme.trina.app%2Finvite%2Fabc')
     // iPhone: a custom scheme can be claimed by any app and names no package: no link with a token
     expect(openInAppHref(at('ios'))).toBeNull()
@@ -156,7 +198,7 @@ describe('"앱에서 열기" on the join pages (phase 2)', () => {
   })
   test('only in a web browser, and only with a link for this system', async () => {
     const { openInAppHref, openInAppShown } = await import('../../src/lib/team-link')
-    for (const p of ['android', 'mac', 'windows'] as const) expect(openInAppShown('web', openInAppHref(at(p)))).toBe(true)
+    for (const p of ['android', 'mac', 'windows', 'linux'] as const) expect(openInAppShown('web', openInAppHref(at(p)))).toBe(true)
     for (const p of ['ios', 'other'] as const) expect(openInAppShown('web', openInAppHref(at(p)))).toBe(false)
     for (const c of ['desktop', 'mobile'] as const) expect(openInAppShown(c, openInAppHref(at('mac')))).toBe(false)
     for (const { id } of LOCALES) expect({ id, ok: (id === 'ko' || !/[가-힣]/.test(DICTS[id]['auth.openInApp'])) && DICTS[id]['auth.openInApp'].length > 0 }).toEqual({ id, ok: true })

@@ -6,10 +6,16 @@
 // Fake engine through the real launcher; fixture: alice, erin = marketing; bob = finance; carol = admin; dana = owner.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { API, ApiError, type MemberEngineChoice } from '@mycel/shared/api'
+import fs from 'node:fs'
+import path from 'node:path'
+import { tr } from '../../server/src/chat/i18n'
+import { QUIET_CUT_NOTE } from '../../server/src/chat/prompt'
+import { textTokens } from '../../server/src/files/vision'
 import { ask, startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { canChooseEngine, filterEnginePrefs, HOSTED_FALLBACK_SET_KEY, LIMIT_FALLBACK_KEY, limitFallbackSetting, personalDefault, readyEngines, settleHostedFallback, turnEngine } from '../../server/src/admin/engine-choice'
 
 setDefaultTimeout(30_000)
+const LOCALES = ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
 const cm = () => 'cm-' + crypto.randomUUID()
 
@@ -103,8 +109,15 @@ describe('enforcement', () => {
     expect(ac).toMatchObject({ engine: 'codex', model: 'fake-2' })
     await h.api('dana').call(API.updateEngines, { body: { enabled: { codex: false } } })
     try {
-      expect(await status(send('carol', chat.id, { engine: 'codex' }))).toMatchObject({ status: 409, reason: 'engine_off' })
-      expect((await status(h.api('alice').call(API.createChat, { body: { engine: 'codex' } }))).status).toBe(409)
+      // an admin is told it is off for the team and where to turn it on; a member keeps "your admin turned it off" and
+      // never sees who the admins are (QA TC-234)
+      const admin = await status(send('carol', chat.id, { engine: 'codex' }))
+      expect(admin).toMatchObject({ status: 409, reason: 'engine_off' })
+      expect(LOCALES.map((l) => tr('engineOffAdmin', l))).toContain(admin.message!)
+      const member = await status(h.api('alice').call(API.createChat, { body: { engine: 'codex' } }))
+      expect(member).toMatchObject({ status: 409, reason: 'engine_off' })
+      expect(LOCALES.map((l) => tr('engineOff', l))).toContain(member.message!)
+      expect(tr('engineOffAdmin', 'en')).toBe('This AI is turned off for the team. Turn it on in Admin › AI providers, or pick another one.')
       expect((await h.api('carol').call(API.chatEngines)).engines.map((e) => e.id)).toEqual(['claude-code'])
     } finally {
       await h.api('dana').call(API.updateEngines, { body: { enabled: { codex: true } } })
@@ -123,9 +136,32 @@ describe('enforcement', () => {
       const { done } = await ask(h, alice, 'alice', chat.id, fake({ say: 'now claude' }))
       expect(done).toMatchObject({ status: 'done', engine: 'claude-code', content: 'now claude' })
       const note = done.steps.find((s) => s.tool === 'engine')
-      expect(note?.label).toBe('Codex is switched off; answering with the team default (Claude Code)')
+      // no engine names (docs/DECISIONS.md "Plain words in errors, cards and steps")
+      expect(note?.label).toBe("The AI picked for this chat is turned off, so your team's usual AI is answering")
       expect((await h.api('alice').call(API.getChat, { params: { id: chat.id } })).engine).toBe('claude-code')
     } finally {
+      await h.api('dana').call(API.updateEngines, { body: { enabled: { codex: true } } })
+    }
+  })
+
+  test('a guest the team default cannot answer gets the guest error alone, no step about which AI would answer (QA TC-7050)', async () => {
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    h.ctx.db.query("UPDATE chats SET engine = 'codex', model = 'fake-2' WHERE id = ?").run(chat.id)
+    await h.api('dana').call(API.updateEngines, { body: { enabled: { codex: false } } })
+    // alice a guest for this test, with her own sign-in (AI "own"); the team default runs on no managed proxy here
+    const confs = h.rt().engines.get()
+    const proxy = confs.claude?.modelProxy
+    if (confs.claude) confs.claude.modelProxy = undefined
+    h.ctx.db.query('UPDATE users SET guest = 1 WHERE id = ?').run('alice')
+    h.ctx.db.query("INSERT INTO guests (user_id, place_kind, place_id, ai, created_at) VALUES ('alice', 'room', 'r-guest', 'own', ?)").run(new Date().toISOString())
+    try {
+      const { done } = await ask(h, alice, 'alice', chat.id, fake({ say: 'never' }))
+      expect(done.error).toMatchObject({ params: { reason: 'guest_no_ai' } })
+      expect(done.steps.filter((s) => s.tool === 'engine')).toEqual([])
+    } finally {
+      h.ctx.db.query("DELETE FROM guests WHERE user_id = 'alice'").run()
+      h.ctx.db.query('UPDATE users SET guest = 0 WHERE id = ?').run('alice')
+      if (confs.claude) confs.claude.modelProxy = proxy
       await h.api('dana').call(API.updateEngines, { body: { enabled: { codex: true } } })
     }
   })
@@ -135,11 +171,11 @@ describe('enforcement', () => {
     const admin = { id: 'carol', role: 'admin' }
     const dm = () => null
     const chat = { engine: 'claude-code', model: 'opus' }
-    expect(turnEngine(h.ctx, member, chat, {}, 'en', dm)).toEqual({ engine: 'claude-code', model: 'opus' })
-    expect(turnEngine(h.ctx, member, chat, { engine: 'claude-code', model: 'opus' }, 'en', dm)).toEqual({ engine: 'claude-code', model: 'opus' })
+    expect(turnEngine(h.ctx, member, chat, {}, 'en', dm)).toEqual({ engine: 'claude-code', model: 'opus', effort: null })
+    expect(turnEngine(h.ctx, member, chat, { engine: 'claude-code', model: 'opus' }, 'en', dm)).toEqual({ engine: 'claude-code', model: 'opus', effort: null })
     expect(() => turnEngine(h.ctx, member, chat, { model: null }, 'en', dm)).toThrow()
-    expect(turnEngine(h.ctx, admin, chat, { engine: 'codex' }, 'en', dm)).toEqual({ engine: 'codex', model: null })
-    expect(turnEngine(h.ctx, admin, chat, { model: 'sonnet' }, 'en', dm)).toEqual({ engine: 'claude-code', model: 'sonnet' })
+    expect(turnEngine(h.ctx, admin, chat, { engine: 'codex' }, 'en', dm)).toEqual({ engine: 'codex', model: null, effort: null })
+    expect(turnEngine(h.ctx, admin, chat, { model: 'sonnet' }, 'en', dm)).toEqual({ engine: 'claude-code', model: 'sonnet', effort: null })
     expect(() => turnEngine(h.ctx, admin, chat, { model: '--evil' }, 'en', dm)).toThrow()
   })
 })
@@ -147,13 +183,13 @@ describe('enforcement', () => {
 describe('own default engine / model', () => {
   test('only for people who may pick; null clears it; a switched-off engine falls back to the team default', () => {
     h.ctx.db.query(`UPDATE users SET prefs = '{"engine":"codex","model":"fake-2"}' WHERE id IN ('alice', 'carol')`).run()
-    expect(personalDefault(h.ctx, { id: 'alice', role: 'member' })).toEqual({ engine: 'claude-code', model: null })
-    expect(personalDefault(h.ctx, { id: 'carol', role: 'admin' })).toEqual({ engine: 'codex', model: 'fake-2' })
+    expect(personalDefault(h.ctx, { id: 'alice', role: 'member' })).toEqual({ engine: 'claude-code', model: null, effort: null })
+    expect(personalDefault(h.ctx, { id: 'carol', role: 'admin' })).toEqual({ engine: 'codex', model: 'fake-2', effort: null })
     expect(filterEnginePrefs(h.ctx, { id: 'alice', role: 'member' }, { engine: 'codex', model: 'x' })).toEqual({})
     expect(filterEnginePrefs(h.ctx, { id: 'carol', role: 'admin' }, { engine: null, model: null })).toEqual({ engine: null, model: null })
     expect(() => filterEnginePrefs(h.ctx, { id: 'carol', role: 'admin' }, { model: '-x' })).toThrow()
     h.ctx.db.query(`INSERT OR REPLACE INTO settings (key, value) VALUES ('engines.enabled', '{"claude-code":true,"codex":false}')`).run()
-    expect(personalDefault(h.ctx, { id: 'carol', role: 'admin' })).toEqual({ engine: 'claude-code', model: null })
+    expect(personalDefault(h.ctx, { id: 'carol', role: 'admin' })).toEqual({ engine: 'claude-code', model: null, effort: null })
     h.ctx.db.query(`INSERT OR REPLACE INTO settings (key, value) VALUES ('engines.enabled', '{"claude-code":true,"codex":true}')`).run()
     h.ctx.db.query(`UPDATE users SET prefs = '{}' WHERE id IN ('alice', 'carol')`).run()
   })
@@ -196,7 +232,7 @@ describe('Claude limit -> Codex fallback', () => {
       const { started, done } = await ask(h, alice, 'alice', chat.id, fake({ claudeFail: 'rate limit exceeded' }, { say: 'from codex' }))
       expect(done).toMatchObject({ status: 'done', engine: 'codex', content: 'from codex' })
       expect(done.error).toBeNull()
-      expect(done.steps.find((s) => s.tool === 'engine')?.label).toBe('Claude Code usage limit reached; continuing with Codex')
+      expect(done.steps.find((s) => s.tool === 'engine')?.label).toBe('Usage limit reached; continuing with another AI')
       expect(h.ctx.db.query('SELECT engine FROM turns WHERE id = ?').get(started.turnId)).toEqual({ engine: 'codex' })
       const a = h.ctx.db.query("SELECT actor_id, detail FROM audit_log WHERE action = 'engine.limit_fallback' AND target = ?").get(started.turnId) as { actor_id: string; detail: string }
       expect(a.actor_id).toBe('alice')
@@ -210,6 +246,17 @@ describe('Claude limit -> Codex fallback', () => {
       expect(sys.done.engine).toBe('codex')
       expect(sys.done.content).toContain('team assistant')
       expect(sys.done.content).not.toContain('Agent tool')
+      // the skill tool cuts to Codex's limit once the turn moved there (10,000 tokens; Claude's 22,000 would be cut
+      // by Codex and lose the note to read on)
+      const skillAbs = path.join(h.ctx.config.teamRoot, 'skills/fallback-long/SKILL.md')
+      fs.mkdirSync(path.dirname(skillAbs), { recursive: true })
+      fs.writeFileSync(skillAbs, `---\nname: fallback-long\ndescription: d\n---\n${'F'.repeat(100_000)}\n`)
+      try {
+        const sk = await ask(h, alice, 'alice', (await h.api('alice').call(API.createChat, { body: {} })).id, fake({ claudeFail: 'rate limit exceeded' }, { tool: 'skill', args: { name: 'fallback-long' }, sayResult: true }))
+        expect(sk.done.engine).toBe('codex')
+        expect(sk.done.content).toContain(QUIET_CUT_NOTE)
+        expect(textTokens(sk.done.content)).toBeLessThanOrEqual(10_000)
+      } finally { fs.rmSync(path.dirname(skillAbs), { recursive: true, force: true }) }
       // other errors never switch
       const crash = await ask(h, alice, 'alice', chat.id, fake({ claudeFail: 'context window exceeded' }))
       expect(crash.done.engine).toBe('claude-code')

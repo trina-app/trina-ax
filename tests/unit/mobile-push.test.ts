@@ -4,7 +4,7 @@ import path from 'node:path'
 import { FileTransfers, MobileReceiver, onceEvery, PushRefused, StuckLoad, stillStuck, type TransferIO } from '../../mobile/src/bridge'
 import { currentDevice, leaveTeam, rememberDevice, retryRemovals, startRemovals, type DeviceDeps, type TeamDevice } from '../../mobile/src/device'
 import { readSessionCheck, sessionCheckScript } from '../../mobile/src/session-check'
-import { APPEARANCE_CAPABILITY, MOBILE_CAPABILITIES, PUSH_CAPABILITY, PUSH_PERMISSION_CAPABILITY, PUSH_REGISTERED_CAPABILITY, notificationPath, parseMessage, tappedNotificationPath, validConfig, validPushToken, type MobileConfig, type PushPermission, type PushToken } from '../../mobile/src/protocol'
+import { APPEARANCE_CAPABILITY, CHANGE_TEAM_CAPABILITY, LANGUAGE_CAPABILITY, PAGE_LOCALES, type PageLocale, MAX_SHARE_TEXT, MOBILE_CAPABILITIES, PUSH_CAPABILITY, PUSH_PERMISSION_CAPABILITY, PUSH_REGISTERED_CAPABILITY, SHARE_TEXT_CAPABILITY, notificationPath, parseMessage, tappedNotificationPath, validConfig, validPushToken, type MobileConfig, type PushPermission, type PushToken } from '../../mobile/src/protocol'
 import { DARK, LIGHT, NO_INSETS, frame, insetScript, isDark, padding, pageInsets } from '../../mobile/src/look'
 import { IOS_USAGE, offlineError, stringsFor } from '../../mobile/src/strings'
 import appConfig from '../../mobile/app.config'
@@ -85,6 +85,9 @@ test('a tapped notification may only open an id path on the current team', () =>
   expect(tappedNotificationPath({ path: '/rooms/r1' }, since / 1000 - 60, since)).toBeNull() // before this team was chosen
   expect(tappedNotificationPath({ path: 'https://evil.example' }, since + 5000, since)).toBeNull()
   expect(tappedNotificationPath(null, since + 5000, since)).toBeNull()
+  // a connection that needs a sign-in again opens its own page (server push-events.ts reconnectPushPath, QA TC-3053)
+  for (const p of ['/settings/connectors/mcp/0190f5a0-0000-7000-8000-0000000000d1', '/settings/connectors/gmail', '/settings/connectors/google-drive'])
+    expect(tappedNotificationPath({ path: p }, since + 5000, since)).toBe(p)
 })
 
 test('the path rule matches the push gateway contract when it exists', async () => {
@@ -94,7 +97,7 @@ test('the path rule matches the push gateway contract when it exists', async () 
   for (const p of ['/', '/rooms/abc_123', '//evil.example', '/rooms/../admin', '/rooms/a?x=1', '/rooms/a/', '/' + 'a'.repeat(200)]) expect(validPushPath(p)).toBe(notificationPath(p) !== null)
 })
 
-test('native screens speak Korean or English; offline is told apart from an unreachable team', () => {
+test('native screens speak the phone\'s language (English otherwise); offline is told apart from an unreachable team', () => {
   expect(stringsFor('ko').retry).toBe('다시 시도')
   expect(stringsFor('ko-KR').offlineTitle).toContain('인터넷')
   expect(stringsFor('en').retry).toBe('Try again')
@@ -106,6 +109,40 @@ test('native screens speak Korean or English; offline is told apart from an unre
   expect(Object.keys(IOS_USAGE.ko).sort()).toEqual(Object.keys(IOS_USAGE.en).sort())
 })
 
+test('a Chinese phone gets the Simplified Chinese screens, whatever its region or script', () => {
+  for (const code of ['zh', 'zh-Hans', 'zh-CN', 'zh-SG', 'zh-TW', 'zh-HK', 'zh_Hant', 'ZH']) expect(stringsFor(code).retry).toBe('重试')
+  for (const code of ['zu', 'zha', 'en', 'ja']) expect(stringsFor(code).retry).not.toBe('重试')
+  const zh = stringsFor('zh'), en = stringsFor('en')
+  expect(Object.keys(zh).sort()).toEqual(Object.keys(en).sort())
+  for (const [k, v] of Object.entries(zh)) {
+    expect(v, k).toMatch(/[\u4e00-\u9fff]/)
+    // the same {placeholders} as English
+    expect(v.match(/\{\w+\}/g) ?? [], k).toEqual(en[k as keyof typeof en].match(/\{\w+\}/g) ?? [])
+  }
+  expect(Object.keys(IOS_USAGE.zh).sort()).toEqual(Object.keys(IOS_USAGE.en).sort())
+})
+
+test('Indonesian, Japanese and Spanish phones get their own screens, with every key and {placeholder} of English', () => {
+  const en = stringsFor('en')
+  for (const [code, want] of [['id', 'Coba lagi'], ['id-ID', 'Coba lagi'], ['in', 'Coba lagi'], ['in_ID', 'Coba lagi'], ['ja', '再試行'], ['ja-JP', '再試行'], ['es', 'Volver a intentar'], ['es-419', 'Volver a intentar'], ['ES_es', 'Volver a intentar']] as const) expect(stringsFor(code).retry, code).toBe(want)
+  for (const code of ['ind', 'jav', 'est', 'eu']) expect(stringsFor(code), code).toBe(en)
+  // every page language has its own table (id, ja, es, ko, zh differ from English; en is English)
+  for (const locale of PAGE_LOCALES) {
+    const t = stringsFor(locale)
+    if (locale !== 'en') expect(t, locale).not.toBe(en)
+    expect(Object.keys(t).sort(), locale).toEqual(Object.keys(en).sort())
+    for (const [k, v] of Object.entries(t)) {
+      expect(v.trim(), `${locale}.${k}`).not.toBe('')
+      expect((v.match(/\{\w+\}/g) ?? []).sort(), `${locale}.${k}`).toEqual((en[k as keyof typeof en].match(/\{\w+\}/g) ?? []).sort())
+    }
+  }
+  // the house voice (scripts/check-i18n.ts voiceRules): Anda, usted, ordenador
+  for (const v of Object.values(stringsFor('id'))) expect(v).not.toMatch(/\b(?:kamu|kau|engkau|dirimu|milikmu|punyamu)\b/i)
+  for (const v of Object.values(stringsFor('es'))) expect(v).not.toMatch(/(?:^|[^\p{L}])(?:tu|tus|tú|contigo|puedes|quieres|tienes|necesitas|eres|estás|asegúrate|inténtalo)(?![\p{L}])|computadora/iu)
+  for (const v of Object.values(stringsFor('ja'))) expect(v).toMatch(/[\u3040-\u30ff\u4e00-\u9fff]/)
+  for (const locale of ['id', 'ja', 'es'] as const) expect(Object.keys(IOS_USAGE[locale]).sort(), locale).toEqual(Object.keys(IOS_USAGE.en).sort())
+})
+
 const env = { ...process.env }
 afterEach(() => { process.env = { ...env } })
 const mobileRoot = path.join(import.meta.dir, '../../mobile')
@@ -113,15 +150,18 @@ test('the Trina edition builds app.trina.ax for iPhone only, with usage strings,
   process.env.MYCEL_MOBILE_EDITION = 'trina'
   delete process.env.MYCEL_MOBILE_GOOGLE_SERVICES; delete process.env.MYCEL_MOBILE_BUILD_NUMBER
   const c = appConfig({ config: {}, projectRoot: mobileRoot } as never)
-  expect(c.name).toBe('Trina AX'); expect(c.version).toBe('1.0.3')
+  expect(c.name).toBe('Trina AX'); expect(c.version).toBe('1.0.17')
   expect(c.ios).toMatchObject({ bundleIdentifier: 'app.trina.ax', supportsTablet: false, buildNumber: '1', appleTeamId: 'YWW96288YY', infoPlist: { ITSAppUsesNonExemptEncryption: false } })
-  for (const key of ['NSCameraUsageDescription', 'NSMicrophoneUsageDescription', 'NSPhotoLibraryUsageDescription']) {
+  for (const key of ['NSCameraUsageDescription', 'NSMicrophoneUsageDescription', 'NSPhotoLibraryUsageDescription', 'NSSpeechRecognitionUsageDescription']) {
     expect(c.ios?.infoPlist?.[key]).toBeTruthy()
     expect((c.locales?.ko as { ios: Record<string, string> }).ios[key]).toMatch(/[가-힣]/)
+    expect((c.locales?.['zh-Hans'] as { ios: Record<string, string> }).ios[key]).toMatch(/[\u4e00-\u9fff]/)
+    for (const locale of ['id', 'ja', 'es'] as const) expect((c.locales?.[locale] as { ios: Record<string, string> }).ios[key], locale).toBe(IOS_USAGE[locale][key as keyof typeof IOS_USAGE.en])
   }
   expect(c.android).toMatchObject({ package: 'app.trina.ax', versionCode: 1 })
-  // camera and microphone for the team page as on iOS; no overlay windows
-  expect(c.android?.permissions).toEqual(['android.permission.CAMERA', 'android.permission.RECORD_AUDIO'])
+  // camera and microphone for the team page as on iOS, and the audio settings the WebView's microphone needs (QA
+  // TC-4740: without it getUserMedia failed with the microphone allowed); no overlay windows
+  expect(c.android?.permissions).toEqual(['android.permission.CAMERA', 'android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS'])
   expect(c.android?.blockedPermissions).toEqual(['android.permission.SYSTEM_ALERT_WINDOW'])
   expect(JSON.stringify(c.plugins)).toContain('"targetSdkVersion":36,"compileSdkVersion":37')
   expect(c.plugins).toContain('./plugins/release-signing.js')
@@ -193,6 +233,33 @@ test('leaving a team removes the device there; an unreachable team is retried at
   expect(JSON.parse(m.store.get('pending')!).map((d: TeamDevice) => d.deviceId)).toEqual(['dev_2', 'dev_3', 'dev_4', 'dev_5'])
 })
 
+test('a new registration with the same team removes the device this phone had there before (QA TC-835: one phone, one push)', async () => {
+  const calls: string[] = []; let online = true
+  const m = memory(async d => { calls.push(`${d.origin} ${d.deviceId}`); return online })
+  // app 1.0.2 registered; 1.0.3 asked to sign in again and the team gave a new device id: the old one is removed there
+  await rememberDevice(m.deps, dev('https://a.example', 'dev_old'))
+  await rememberDevice(m.deps, dev('https://a.example', 'dev_new'))
+  expect((await currentDevice(m.deps, 'https://a.example'))?.deviceId).toBe('dev_new')
+  expect(calls).toEqual([])
+  // the next app start (same team saved) removes it
+  await startRemovals(m.deps, 'https://a.example')
+  expect(calls).toEqual(['https://a.example dev_old']); expect(m.store.has('pending')).toBe(false)
+  // the same device again (the page registered once more in the same session): nothing is owed
+  await rememberDevice(m.deps, dev('https://a.example', 'dev_new')); await startRemovals(m.deps, 'https://a.example')
+  expect(calls).toHaveLength(1)
+  // the team cannot be reached: the old device stays owed for the next start; the new one is never owed
+  online = false
+  await rememberDevice(m.deps, dev('https://a.example', 'dev_3')); await startRemovals(m.deps, 'https://a.example')
+  expect(JSON.parse(m.store.get('pending')!).map((d: TeamDevice) => d.deviceId)).toEqual(['dev_new'])
+  expect((await currentDevice(m.deps, 'https://a.example'))?.deviceId).toBe('dev_3')
+  online = true; await startRemovals(m.deps, 'https://a.example')
+  expect(m.store.has('pending')).toBe(false)
+  // a registration with another team before the app left the first: the first team's device is owed, not lost
+  await rememberDevice(m.deps, dev('https://b.example', 'dev_b')); await leaveTeam(m.deps, 'https://a.example')
+  expect(calls.slice(-1)).toEqual(['https://a.example dev_3'])
+  expect((await currentDevice(m.deps, 'https://b.example'))?.deviceId).toBe('dev_b')
+})
+
 test('Android release signing comes from the environment only: no key, path or password is written into the build file', async () => {
   const { applyReleaseSigning } = await import('../../mobile/plugins/release-signing-gradle.js')
   const template = `android {\n    signingConfigs {\n        debug {\n            storeFile file('debug.keystore')\n        }\n    }\n    buildTypes {\n        debug {\n            signingConfig signingConfigs.debug\n        }\n        release {\n            // Caution!\n            signingConfig signingConfigs.debug\n            minifyEnabled false\n        }\n    }\n}\n`
@@ -262,6 +329,76 @@ test('appearance-v1: only a boolean look (and whether it follows the phone), onl
   const old = permissionApp('granted', config.capabilities)
   expect((await old.send('appearance', { dark: true }))?.ok).toBe(false)
   expect(old.looks).toEqual([])
+})
+
+test('language-v1: only one of the page languages, only with the capability; the app keeps the latest', async () => {
+  const msg = (over: object) => JSON.stringify({ v: 1, nonce: config.nonce, generation: 1, id: 'language-1', type: 'language', ...over })
+  expect(parseMessage(msg({ locale: 'id' }))).toMatchObject({ type: 'language', locale: 'id' })
+  for (const locale of PAGE_LOCALES) expect(parseMessage(msg({ locale }))?.type).toBe('language')
+  for (const bad of [{}, { locale: 'fr' }, { locale: 'ID' }, { locale: 'id-ID' }, { locale: 1 }, { locale: null }]) expect(parseMessage(msg(bad))).toBeNull()
+  const app = (capabilities: readonly string[], language?: (l: PageLocale) => void) => {
+    const receiver = new MobileReceiver('https://team.example', { ...config, capabilities }, new FileTransfers(io), async () => {}, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, language)
+    return (over: object = {}, source = 'https://team.example/settings') => receiver.receive(msg(over), source)
+  }
+  const heard: PageLocale[] = []
+  const send = app([...config.capabilities, LANGUAGE_CAPABILITY], l => { heard.push(l) })
+  expect(await send({ locale: 'id' })).toMatchObject({ ok: true, for: 'language' })
+  expect(await send({ locale: 'ja' })).toMatchObject({ ok: true, for: 'language' })
+  // another origin, an old nonce or a language the app does not know: no answer, nothing kept
+  expect(await send({ locale: 'es' }, 'https://evil.example/')).toBeNull()
+  expect(await send({ locale: 'es', nonce: 'b'.repeat(64) })).toBeNull()
+  expect(await send({ locale: 'fr' })).toBeNull()
+  expect(heard).toEqual(['id', 'ja'])
+  // an app that does not offer it (older store builds), or has no handler: refused
+  expect((await app(config.capabilities, l => { heard.push(l) })({ locale: 'es' }))?.ok).toBe(false)
+  expect((await app([...config.capabilities, LANGUAGE_CAPABILITY])({ locale: 'es' }))?.ok).toBe(false)
+  expect(heard).toEqual(['id', 'ja'])
+})
+
+test('share-text-v1: the phone\'s share sheet with a bounded text, only with the capability and the same checks (QA TC-271)', async () => {
+  const shared: string[] = []
+  const app = (capabilities: readonly string[], share?: (text: string) => Promise<void>) => {
+    const receiver = new MobileReceiver('https://team.example', { ...config, capabilities }, new FileTransfers(io), async () => {}, undefined, undefined, undefined, share)
+    return (over: object, source = 'https://team.example/welcome?step=invite') => receiver.receive(JSON.stringify({ v: 1, nonce: config.nonce, generation: 1, id: 'share-text-1', type: 'share-text', ...over }), source)
+  }
+  const text = 'Acme에 초대해요\nhttps://team.example/join#t=abc'
+  for (const bad of [{}, { text: '' }, { text: '   ' }, { text: 5 }, { text: 'x'.repeat(MAX_SHARE_TEXT + 1) }]) expect(parseMessage(JSON.stringify({ v: 1, nonce: config.nonce, generation: 1, id: 'share-text-1', type: 'share-text', ...bad }))).toBeNull()
+  expect(parseMessage(JSON.stringify({ v: 1, nonce: config.nonce, generation: 1, id: 'share-text-1', type: 'share-text', text }))?.type).toBe('share-text')
+  const send = app([...config.capabilities, SHARE_TEXT_CAPABILITY], async (t) => { shared.push(t) })
+  expect(await send({ text })).toMatchObject({ ok: true, for: 'share-text' })
+  expect(shared).toEqual([text])
+  // another origin or an old nonce: no answer, no sheet
+  expect(await send({ text }, 'https://evil.example/')).toBeNull()
+  expect(await send({ text, nonce: 'b'.repeat(64) })).toBeNull()
+  expect(shared).toEqual([text])
+  // an app without the capability (today's store builds) refuses: the page uses navigator.share or copies
+  expect((await app(config.capabilities, async (t) => { shared.push(t) })({ text }))?.ok).toBe(false)
+  expect((await app([...config.capabilities, SHARE_TEXT_CAPABILITY])({ text }))?.ok).toBe(false)
+  // a sheet that fails says so
+  expect((await app([...config.capabilities, SHARE_TEXT_CAPABILITY], async () => { throw new Error('no sheet') })({ text }))?.error).toBe('mobile_operation_failed')
+  expect(shared).toEqual([text])
+})
+
+test('change-team-v1: the 나 tab\'s "다른 팀으로 전환" opens the app\'s own "다른 팀에 연결" screen, only with the capability, at most once in a few seconds', async () => {
+  let shown = 0
+  const app = (capabilities: readonly string[], changeTeam?: () => void) => {
+    const receiver = new MobileReceiver('https://team.example', { ...config, capabilities }, new FileTransfers(io), async () => {}, undefined, undefined, undefined, undefined, undefined, changeTeam)
+    return (over: object = {}, source = 'https://team.example/settings') => receiver.receive(JSON.stringify({ v: 1, nonce: config.nonce, generation: 1, id: 'change-team-1', type: 'change-team', ...over }), source)
+  }
+  expect(parseMessage(JSON.stringify({ v: 1, nonce: config.nonce, generation: 1, id: 'change-team-1', type: 'change-team' }))?.type).toBe('change-team')
+  const send = app([...config.capabilities, CHANGE_TEAM_CAPABILITY], () => { shown++ })
+  expect(await send()).toMatchObject({ ok: true, for: 'change-team' })
+  expect(shown).toBe(1)
+  // again at once: refused (a page cannot keep covering itself with the app's screen)
+  expect((await send())?.ok).toBe(false)
+  // another origin or an old nonce: no answer, no screen
+  expect(await send({}, 'https://evil.example/')).toBeNull()
+  expect(await send({ nonce: 'b'.repeat(64) })).toBeNull()
+  expect(shown).toBe(1)
+  // an app without the capability (today's store builds): refused, and the page shows no row
+  expect((await app(config.capabilities, () => { shown++ })())?.ok).toBe(false)
+  expect((await app([...config.capabilities, CHANGE_TEAM_CAPABILITY])())?.ok).toBe(false)
+  expect(shown).toBe(1)
 })
 
 test('the look: the page says first, the phone before that; insets reach the page as CSS variables, even before it has a root', () => {
@@ -491,10 +628,74 @@ test('the reinstall sign-out is injected only after the bridge went on this team
   const app = fs.readFileSync(path.join(import.meta.dir, '../../mobile/App.tsx'), 'utf8')
   expect(app).toContain('async function loaded(url: string): Promise<boolean>')
   expect(app).toContain('ready.current = installed && !loadFailed.current')
-  expect(app).toContain('ready.current && sameTeam(address.origin, currentUrl.current) ? signOut?.script(address.origin, currentUrl.current) : null')
+  expect(app).toContain('ready.current && sameTeam(address.origin, currentUrl.current) ? signOut?.script(address.origin, currentUrl.current, address.origin + address.entryPath) : null')
   expect(app).toContain('if (signOut && sameTeam(address.origin, event.nativeEvent.url) && signOut.answer(event.nativeEvent.data)) return')
-  // one object for the launch (not a flag per team page)
-  expect(app).toContain('signOut={signOut.current}')
+  // one object for the launch (not a flag per team page); a team left without a confirmed sign-out gets its own
+  expect(app).toContain('signOut={owed.current?.origin === team.origin ? owed.current : signOut.current}')
+})
+
+test('leaving a team signs out of it (QA TC-369): the page clears and posts the sign-out, owed until the server answered', async () => {
+  const { leaveScript, readLeaveAnswer, ended, oweSignOut, owesSignOut, signedOut } = await import('../../mobile/src/leave')
+  const { ReinstallSignOut, signOutScript } = await import('../../mobile/src/install')
+  const a = 'https://a.example', b = 'https://b.example'
+  const js = leaveScript(a, 'tok-1')
+  // the team's own origin, the page's own session, its storage cleared before the request
+  expect(js).toContain(JSON.stringify(`${a}/api/auth/logout`))
+  expect(js).toContain("credentials:'same-origin'")
+  expect(js.indexOf('localStorage.clear()')).toBeLessThan(js.indexOf('fetch('))
+  for (const part of ['sessionStorage.clear()', 'document.cookie', 'caches.delete', 'indexedDB.deleteDatabase', 'unregister()']) expect(js).toContain(part)
+  expect(js).not.toContain('location.') // the page is going away: no navigation
+  // only this leave's answer is taken
+  expect(readLeaveAnswer(JSON.stringify({ mycelLeave: 'tok-1', status: 204 }), 'tok-1')).toBe(204)
+  expect(readLeaveAnswer(JSON.stringify({ mycelLeave: 'tok-0', status: 204 }), 'tok-1')).toBeNull()
+  expect(readLeaveAnswer(JSON.stringify({ mycelLeave: 'tok-1', status: 204 }), null)).toBeNull()
+  expect(readLeaveAnswer(JSON.stringify({ signOut: 'tok-1', status: 204 }), 'tok-1')).toBeNull()
+  expect(readLeaveAnswer('{"mycelLeave":', 'tok-1')).toBeNull()
+  expect([204, 401, 0, 503].map(ended)).toEqual([true, true, false, false])
+  // owed sign-outs: one per team, kept until the server answered
+  const store = new Map<string, string>()
+  const slot = { get: async () => store.get('s') ?? null, set: async (v: string | null) => { if (v === null) store.delete('s'); else store.set('s', v) } }
+  await oweSignOut(slot, a); await oweSignOut(slot, b); await oweSignOut(slot, a)
+  expect(JSON.parse(store.get('s')!)).toEqual([b, a])
+  expect(await owesSignOut(slot, a)).toBe(true)
+  await signedOut(slot, a)
+  expect(await owesSignOut(slot, a)).toBe(false)
+  await signedOut(slot, b)
+  expect(store.has('s')).toBe(false)
+  store.set('s', 'not json')
+  expect(await owesSignOut(slot, a)).toBe(false)
+  // the next visit to a team owed a sign-out: the reinstall sign-out, with the page's storage cleared too
+  const owed = new ReinstallSignOut(a, async () => {}, () => 't', true)
+  expect(owed.script(a, `${a}/`)).toContain('localStorage.clear()')
+  expect(signOutScript(a, 't')).not.toContain('localStorage.clear()')
+})
+
+test('App leave(): owed first, the page asked, the cookies cleared with or without an answer', () => {
+  const app = fs.readFileSync(path.join(import.meta.dir, '../../mobile/App.tsx'), 'utf8')
+  const leave = app.slice(app.indexOf('async function leave(origin: string)'), app.indexOf('const closeAdding'))
+  const order = ['leaveTeam(devices, origin)', 'leaving.current?.(origin)', 'if (ended(status)) await signedOut(leftSessions, origin)', 'await clearWebCookies()']
+  for (let i = 1; i < order.length; i++) expect(leave.indexOf(order[i])).toBeGreaterThan(leave.indexOf(order[i - 1]))
+  expect(leave.indexOf(order[0])).toBeGreaterThan(-1)
+  // the old team is left before the new team's page mounts (its cookies must not be cleared)
+  const connect = app.slice(app.indexOf('function connect('), app.indexOf('// Android: the status bar icons', app.indexOf('function connect(')))
+  expect(connect.indexOf('if (old) await leave(old)')).toBeLessThan(connect.indexOf('setTeam(address)'))
+  // owed before the new team is saved (an app stopped in between), taken back when the save fails; one switch at a time
+  expect(connect.indexOf('await oweForSwitch(leftSessions, old)')).toBeLessThan(connect.indexOf('await saveTeamUrl(address.origin)'))
+  expect(connect).toContain('catch (e) { await undo?.().catch(() => {}); throw e }')
+  expect(connect).toContain('return switching.current.run(async () => {')
+  // a switch that was busy: the link question and the box stay open and say so; a link that came meanwhile stays
+  expect(app).toContain('const ok = await connect(address); if (ok) setLink(l => l?.id === link.id ? null : l); return ok')
+  expect(app.match(/setError\(t\.stillSwitching\)/g)?.length).toBe(4)
+  expect(app).toContain('gate.clear(offer.id)')
+  // the answer is checked before the bridge sees the message, only from this team's page
+  expect(app).toContain("if (sameTeam(address.origin, event.nativeEvent.url) && leaveAsk.current.answer(event.nativeEvent.data)) return")
+  // while the switch waits for the sign-out, [Cancel], [Back to …] and Android back cancel nothing, so they are off
+  for (const id of ['setup-ask-cancel', 'setup-back']) expect(app).toMatch(new RegExp(`disabled=\\{busy\\}[^>]*testID="${id}"|testID="${id}"[^>]*disabled=\\{busy\\}`))
+  // ④'s Cancel is off while busy too, except while a starting team is waited for (up to 3 minutes): then it stops the wait
+  expect(app).toMatch(/disabled=\{busy && !waking\}[^>]*testID="link-cancel"/)
+  expect(app).toContain('if (busy) return true')
+  expect(app).toContain("if (!busyRef.current || wakingRef.current) no(); return true")
+  expect(app).toContain("TurboModuleRegistry.get<NetworkingModule>('Networking')")
 })
 
 test('a switch cut short (the new team saved, the old one not left yet): the old device is owed a removal at the next start', async () => {
@@ -572,14 +773,159 @@ test('the session check: the page answers GET /api/me with the check number; any
   const script = sessionCheckScript(7)
   expect(script).toContain("fetch('/api/me',{credentials:'same-origin'")
   expect(script).toContain('mycelSessionCheck:7')
-  expect(readSessionCheck(JSON.stringify({ mycelSessionCheck: 7, ok: true }), 7)).toBe(true)
-  expect(readSessionCheck(JSON.stringify({ mycelSessionCheck: 7, ok: false }), 7)).toBe(false)
-  expect(readSessionCheck(JSON.stringify({ mycelSessionCheck: 6, ok: true }), 7)).toBeNull() // an older check
-  for (const other of ['{"v":1,"type":"push-token"}', 'not json', JSON.stringify({ mycelSessionCheck: 7, ok: 'yes' }), 'x'.repeat(300)]) expect(readSessionCheck(other, 7)).toBeNull()
+  expect(script).toContain('status:r.status')
+  expect(script).toContain('status:0')
+  const ans = (status: unknown, n = 7) => readSessionCheck(JSON.stringify({ mycelSessionCheck: n, status }), 7)
+  expect(ans(200)).toBe('in')
+  expect(ans(204)).toBe('in')
+  // the team says no one is signed in
+  expect(ans(401)).toBe('out')
+  expect(ans(403)).toBe('out')
+  // a blip is not "signed out" (the owner, 2026-11-12: the team line under a signed-in Settings page on 4G)
+  for (const blip of [0, 429, 500, 502, 503, 504, 404]) expect(ans(blip)).toBe('unknown')
+  expect(ans(200, 6)).toBeNull() // an older check
+  for (const other of ['{"v":1,"type":"push-token"}', 'not json', JSON.stringify({ mycelSessionCheck: 7, status: '200' }), JSON.stringify({ mycelSessionCheck: 7, status: 2.5 }), JSON.stringify({ mycelSessionCheck: 7, ok: true }), 'x'.repeat(300)]) expect(readSessionCheck(other, 7)).toBeNull()
   // the footer follows the rule shared with the desktop (shared/src/team-link.ts hostLineNow): it waits for this check
   // (or 300 ms) before it shows, so a signed-in page does not jump; the check's answer counts as answered
   const app = fs.readFileSync(path.join(import.meta.dir, '../../mobile/App.tsx'), 'utf8')
   expect(app).toContain('const showFooter = hostLineNow({ path: pathname, signedIn, answered, waited })')
-  expect(app).toContain('if (session !== null) { setSignedIn(session); setAnswered(true); return }')
+  expect(app).toContain("if (session !== null) { if (session !== 'unknown') setSignedIn(session === 'in'); setAnswered(true); return }")
+  // back in the foreground: asked again
+  expect(app).toContain('if (ready.current) checkSession()')
   expect(app).toContain('if (!waitTimer.current) waitTimer.current = setTimeout(() => setWaited(true), 300)')
+})
+
+/** Runs a page script against a stand-in page: what it cleared, fetched, posted and where it went. `at`: the page's
+ * address, `session`: its session storage (what is left of it is in there afterwards). */
+async function runPage(script: string, status: number, at = 'https://a.example/join#t=abc', session = new Map<string, string>()) {
+  const log: string[] = []
+  let url = new URL(at)
+  const location = {
+    get href() { return url.href }, get pathname() { return url.pathname }, get search() { return url.search },
+    replace: (u: string) => log.push(`replace ${u}`), reload: () => log.push(`reload ${url.href}`),
+  }
+  const page = {
+    localStorage: { clear: () => log.push('localStorage') },
+    sessionStorage: { clear: () => { log.push('sessionStorage'); session.clear() }, getItem: (k: string) => session.get(k) ?? null, setItem: (k: string, v: string) => { session.set(k, v) } },
+    document: { cookie: '' }, caches: undefined, indexedDB: undefined, navigator: {},
+    fetch: async (u: string) => { log.push(`fetch ${u}`); if (!status) throw new Error('offline'); return { status } },
+    ReactNativeWebView: { postMessage: (m: string) => log.push(`post ${m}`) },
+    history: { state: { idx: 0 }, replaceState: (_s: unknown, _t: string, u: string) => { url = new URL(u, url); log.push(`address ${url.href}`) } },
+    location, URL,
+  }
+  const g = { ...page, window: page } as Record<string, unknown>
+  new Function(...Object.keys(g), script)(...Object.values(g))
+  await new Promise(r => setTimeout(r, 10))
+  return log
+}
+
+test('the sign-out owed to a team left keeps the invite page the person opened (no /login), the reinstall one goes to /login', async () => {
+  const { signOutScript } = await import('../../mobile/src/install')
+  const a = 'https://a.example'
+  // owed (wipe): 204 reloads the same page (/join#t=… or /invite/<token> stays), 401 leaves it as it is
+  const ok = await runPage(signOutScript(a, 't', true), 204)
+  expect(ok).toEqual(['localStorage', 'sessionStorage', `fetch ${a}/api/auth/logout`, 'post {"signOut":"t","status":204}', `reload ${a}/join#t=abc`])
+  const none = await runPage(signOutScript(a, 't', true), 401)
+  expect(none.some(l => l.startsWith('replace') || l === 'reload')).toBe(false)
+  const offline = await runPage(signOutScript(a, 't', true), 0)
+  expect(offline.at(-1)).toBe('post {"signOut":"t","status":0}')
+  // the reinstall sign-out is unchanged: the sign-in page on 204 and 401
+  expect((await runPage(signOutScript(a, 't'), 204)).at(-1)).toBe('replace /login')
+  expect((await runPage(signOutScript(a, 't'), 401)).at(-1)).toBe('replace /login')
+  // the leave script never navigates
+  const { leaveScript } = await import('../../mobile/src/leave')
+  expect((await runPage(leaveScript(a, 'x'), 204)).at(-1)).toBe('post {"mycelLeave":"x","status":204}')
+})
+
+test('the owed sign-out on a team link (/join#t=…) keeps the person on the join page: token kept, the link opened again after a 204', async () => {
+  const { signOutScript, ReinstallSignOut } = await import('../../mobile/src/install')
+  const { JOIN_TOKEN_KEY } = await import('../../mobile/src/leave')
+  const web = await import('../../web/src/lib/team-link')
+  expect(JOIN_TOKEN_KEY).toBe(web.JOIN_TOKEN_KEY)
+  const a = 'https://a.example', entry = `${a}/join#t=tok123`
+  // signed out: the join page took #t= out of the address into session storage; the wipe keeps that one key
+  const session = new Map([[JOIN_TOKEN_KEY, 'tok123'], ['mycel.window', 'w1']])
+  const joinPage = await runPage(signOutScript(a, 't', true, entry), 204, `${a}/join`, session)
+  expect([...session]).toEqual([[JOIN_TOKEN_KEY, 'tok123']])
+  // same page, only the #fragment differs: the address is set back first, then reloaded (a fragment change would not load)
+  expect(joinPage.slice(-2)).toEqual([`address ${entry}`, `reload ${entry}`])
+  // signed in, /join had sent the person Home: the link's page is opened again
+  expect((await runPage(signOutScript(a, 't', true, entry), 204, `${a}/`)).at(-1)).toBe(`replace ${entry}`)
+  expect((await runPage(signOutScript(a, 't', true, `${a}/invite/abc`), 204, `${a}/rooms`)).at(-1)).toBe(`replace ${a}/invite/abc`)
+  // no session (401): the page stays as it is, with the token still kept
+  const kept = new Map([[JOIN_TOKEN_KEY, 'tok123']])
+  const none = await runPage(signOutScript(a, 't', true, entry), 401, `${a}/join`, kept)
+  expect(none.some(l => l.startsWith('replace') || l.startsWith('reload') || l.startsWith('address'))).toBe(false)
+  expect(kept.get(JOIN_TOKEN_KEY)).toBe('tok123')
+  // the reinstall sign-out and the leave script still empty all of session storage
+  const { leaveScript } = await import('../../mobile/src/leave')
+  const all = new Map([[JOIN_TOKEN_KEY, 'x']])
+  await runPage(leaveScript(a, 'x'), 204, `${a}/`, all)
+  expect(all.size).toBe(0)
+  // the entry goes in only for the same team
+  const owed = new ReinstallSignOut(a, async () => {}, () => 't', true)
+  expect(owed.script(a, `${a}/join`, entry)).toContain(JSON.stringify(entry))
+  const other = new ReinstallSignOut(a, async () => {}, () => 't', true)
+  expect(other.script(a, `${a}/join`, 'https://evil.example/join#t=x')).not.toContain('evil.example')
+})
+
+test('one switch at a time: a second one answers false at once and runs nothing; the next one after it runs', async () => {
+  const { OneSwitch } = await import('../../mobile/src/leave')
+  const one = new OneSwitch(), ran: string[] = []
+  let finish = () => {}
+  const first = one.run(() => new Promise<void>(r => { ran.push('b'); finish = r }))
+  expect(one.busy).toBe(true)
+  expect(await one.run(async () => { ran.push('c') })).toBe(false)
+  finish()
+  expect(await first).toBe(true)
+  expect(await one.run(async () => { ran.push('c') })).toBe(true)
+  expect(ran).toEqual(['b', 'c'])
+  // a failed switch lets the next one run
+  await expect(one.run(async () => { throw new Error('save') })).rejects.toThrow('save')
+  expect(one.busy).toBe(false)
+})
+
+test('a failed save takes back only the sign-out this switch owed, never an older one', async () => {
+  const { oweForSwitch, owesSignOut, oweSignOut } = await import('../../mobile/src/leave')
+  const a = 'https://a.example', b = 'https://b.example'
+  const store = new Map<string, string>()
+  const slot = { get: async () => store.get('s') ?? null, set: async (v: string | null) => { if (v === null) store.delete('s'); else store.set('s', v) } }
+  // new: the undo removes it
+  await (await oweForSwitch(slot, a))()
+  expect(await owesSignOut(slot, a)).toBe(false)
+  // owed by an earlier switch (its server never answered): the undo keeps it, and the other entries too
+  await oweSignOut(slot, a); await oweSignOut(slot, b)
+  const undo = await oweForSwitch(slot, a)
+  expect(await owesSignOut(slot, a)).toBe(true)
+  await undo()
+  expect(await owesSignOut(slot, a)).toBe(true)
+  expect(await owesSignOut(slot, b)).toBe(true)
+})
+
+test('a leave sign-out always resolves: its answer, the wait running out, a newer one, the page going, a failed inject', async () => {
+  const { LeaveAsk } = await import('../../mobile/src/leave')
+  const a = 'https://a.example'
+  let n = 0
+  const ask = new LeaveAsk(() => `tok-${++n}`, 30)
+  const scripts: string[] = []
+  const first = ask.start(a, js => scripts.push(js))
+  expect(scripts[0]).toContain('"tok-1"')
+  // a forged token is no answer; the right one resolves with its status, once
+  expect(ask.answer(JSON.stringify({ mycelLeave: 'tok-0', status: 204 }))).toBe(false)
+  expect(ask.answer(JSON.stringify({ mycelLeave: 'tok-1', status: 204 }))).toBe(true)
+  expect(await first).toBe(204)
+  expect(ask.answer(JSON.stringify({ mycelLeave: 'tok-1', status: 204 }))).toBe(false)
+  // a newer start replaces the pending one, which resolves 0 (it never hung), and only the newer answer counts
+  const older = ask.start(a, () => {}), newer = ask.start(a, () => {})
+  expect(await older).toBe(0)
+  expect(ask.answer(JSON.stringify({ mycelLeave: 'tok-2', status: 204 }))).toBe(false)
+  expect(ask.answer(JSON.stringify({ mycelLeave: 'tok-3', status: 401 }))).toBe(true)
+  expect(await newer).toBe(401)
+  // no answer in time
+  expect(await ask.start(a, () => {})).toBe(0)
+  // the page went (TeamWeb unmounted)
+  const gone = ask.start(a, () => {}); ask.cancel()
+  expect(await gone).toBe(0)
+  // the inject failed
+  expect(await ask.start(a, () => { throw new Error('no page') })).toBe(0)
 })

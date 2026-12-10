@@ -39,10 +39,13 @@ Pulls if the host allows it. Behind a local `cloudflared` tunnel the peer is loo
 | | `RELAY_SILENCE_MS` | 45000 | half-open control connection limit |
 | | `RELAY_RESPONSE_TIMEOUT_MS` | 100000 | from the end of the request body to the response head |
 | | `RELAY_BODY_IDLE_MS` | 60000 | a request body that stops arriving is aborted (408) |
+| | `RELAY_CLIENT_STALL_MS` | 30000 | an answer the visitor stopped reading is cut (stream reset, socket closed); 0 = never |
+| | `RELAY_MAX_STREAMS_PER_IP` | half of `RELAY_MAX_STREAMS` (256) | HTTP streams one visitor (IPv4 address, IPv6 /64) may have open to one team; over it 503 `team_busy` at once; 0 = no cap. Needs the real visitor address: behind a local tunnel set `--trusted-proxies` |
 | | `RELAY_STALL_MS`, `RELAY_PONG_TIMEOUT_MS` | 5000, 10000 | stall probe |
 | | `RELAY_WINDOW` | 262144 | per-stream window |
 | | `RELAY_CLIENT_WS_CAP` | 4194304 | browser WebSocket backlog cap (close 1009) |
 | | `RELAY_RESERVED` | | extra reserved names, comma separated |
+| | `RELAY_SELF_NAMES` | `relay` | host labels that are the relay's own address (`relay.<domain>`), comma separated; a second relay under the same domain uses its own, e.g. `relay-us`. They are reserved as team names |
 | | `RELAY_GRACE_MS` | 10000 | SIGTERM: time for running HTTP streams |
 | `--open-registration` | `RELAY_OPEN_REGISTRATION` | 1 with `--dev`, else **0** | public self-registration with proof of work; 0 = only claim codes (and the operator API) |
 | `--tls-cert`, `--tls-key` | `RELAY_TLS_CERT`, `RELAY_TLS_KEY` | | the relay terminates TLS (Cloudflare Origin CA certificate, PEM) |
@@ -52,6 +55,10 @@ Pulls if the host allows it. Behind a local `cloudflared` tunnel the peer is loo
 | `--health-listen` | `RELAY_HEALTH_LISTEN` | | loopback `host:port` answering `/healthz` for THIS process (a/b deploy) |
 | | `RELAY_HSTS` | 1 | `Strict-Transport-Security: max-age=31536000` on team answers without one (https addresses only) |
 | | `RELAY_ACCOUNT_HOST`, `RELAY_STATUS_HOST` | account.treesoop.com, status.treesoop.com | named on the billing-suspension and cloud-offline pages |
+| | `RELAY_SENTRY_DSN`, `RELAY_SENTRY_ENV` | (off), production | error reports and the timers' check-ins to the operators' Sentry project ([deploy/README.md](deploy/README.md#error-reports-and-check-ins)) |
+| | `RELAY_WAKE_URL` | | F2 sleep: the control plane base URL (`https://cp.trina.app`; http only to loopback or a Tailscale address). Unset = off: a sleeping team gets the offline page |
+| | `RELAY_WAKE_KEY_FILE`, `RELAY_WAKE_KEY_ID` | | the relay's Ed25519 wake key (PEM PKCS#8) and its id; the control plane pins the public key |
+| | `RELAY_WAKE_HOLD_MS`, `RELAY_WAKE_PAGE_MS` | 20000, 2500 | a request for a sleeping team waits this long for it (API calls; browser page loads). A WebSocket never wakes a team: it is closed 1013 |
 
 SIGTERM: stop accepting, GOAWAY(restart) to team servers (they reconnect at once), 1012 to browser WebSockets (they
 resume), wait for running HTTP streams up to `RELAY_GRACE_MS`. On Linux the listener uses `reusePort`, so a new
@@ -91,13 +98,55 @@ recorded in the registry's `ops_audit` (key id, action, team id).
 | `GET /ops/v1/teams/:id`, `GET /ops/v1/teams?origin=&cursor=` | `OperatorTeamInfo` (online, connections, last version, …) | teams:read |
 | `POST …/:id/suspend` `{ reason }`, `POST …/:id/unsuspend` | billing / canceled show "check the payment"; others the plain page | teams:write |
 | `POST …/:id/maintenance` `{ untilMs \| null }` | "being updated" (503, Retry-After 30) while offline | teams:write |
+| `POST …/:id/sleep` `{ sleeping }` | F2: the VM sleeps (`sleepingSince` in `OperatorTeamInfo`); the next request wakes it. A team server that connects clears it | teams:write |
 | `PUT …/:id/key`, `PATCH …/:id` `{ name }`, `DELETE …/:id` | key rotation, rename (old address: 308 for 90 days), release | teams:write |
 | `POST …/:id/notice` `{ level, code, message }` | EVENT notice to the connected team server (409 when offline) | notice:write |
 | `POST /ops/v1/claims` `{ name, ttlSec ≤ 7 d, externalRef }`, `DELETE /ops/v1/claims/:externalRef` | claim code for the self-hosted add-on (`POST /teams` with `claimCode`, no proof of work) | claims:write |
 | `GET /ops/v1/stats` | counts | teams:read |
 
 `/metrics` (Prometheus text): team counts, online teams, control connections, streams, browser sockets, request and
-WebSocket outcomes, bytes, registrations by kind, operator API failures, event-loop p99, RSS. No team label anywhere.
+WebSocket outcomes (with `waking`), wake requests, bytes, registrations by kind, operator API failures, event-loop p99, RSS. No team label anywhere.
+
+## Sleeping teams (F2)
+
+The control plane puts an idle hosted trial team to sleep: its EC2 instance is stopped (it starts again in about a
+minute), or on another host its VM is suspended to disk. Paid teams do not sleep. Just before, it calls `POST /ops/v1/teams/:id/sleep
+{ "sleeping": true }`; the flag is in the registry (it survives a relay restart) and ends when the team server
+authenticates again. A request for a sleeping team with no live connection makes the relay ask the control plane to
+wake it:
+
+```
+POST <RELAY_WAKE_URL>/relay/v1/wake      {"teamId":"<relay team id>","reason":"http"|"ws"}
+Authorization: MycelRelayWake key=<RELAY_WAKE_KEY_ID>, ts=<ms>, sig=<base64 Ed25519 over wakeSigningString("/relay/v1/wake", ts, body)>
+-> 200 {"state":"waking"|"awake"|"busy"|"unknown","retryAfterSec":N[,"reason":"no_room"]}   reason: optional, busy only
+```
+
+At most one call per team per 10 s (requests in that time share the answer), 30 calls a minute in all, 5 s timeout;
+`ts` strictly increases per process. The log has the team id and the answer state only. Then:
+
+- browser page loads (GET/HEAD for HTML; under `/api/` only the connector OAuth and Google Drive callbacks): wait up to
+  `RELAY_WAKE_PAGE_MS`, forward when the team server is back, else the "Resuming your team…" page (503,
+  `x-relay-error: team_waking`). It reloads the same address after the control plane's `retryAfterSec`, kept to
+  3-20 s (20 for a stopped EC2 instance; Retry-After is the same; meta refresh, the address is not echoed), so
+  an OAuth callback arrives with its `code` and `state` once the server is awake.
+- other requests (API, POST, desktop and mobile apps): wait up to `RELAY_WAKE_HOLD_MS`, else 503
+  `{ error: { code: "unavailable", reason: "team_waking", retryAfter } }` with Retry-After (the control plane's value,
+  1-30 s). WebSockets: wait the same, else close 1013.
+- `busy` (no room on the host now): `team_busy` with the control plane's Retry-After, at once. `unknown` or an error:
+  the cloud offline page as before.
+- `busy` with `"reason": "no_room"` (the control plane keeps trying to wake the team by itself and emails its owners
+  when it is up): a calm "Your team will be back soon" page (page kind `team_no_room`) that says the team's owners get an email. Still 503
+  `x-relay-error: team_busy`, plus `x-relay-detail: no_room` (JSON: `reason: "team_busy"`, `detail: "no_room"`), so
+  the apps treat it as before. The page reloads itself after the control plane's `retryAfterSec`, kept to 60-300 s,
+  and Retry-After carries the same value, so an open page never asks more than once a minute. Any other `reason` value is ignored (plain busy).
+
+Connector webhooks and callbacks reach a sleeping team the same way (they are requests to its address). Push
+notifications are sent BY the team server, so nothing waits at the relay: the control plane wakes the VM before a due
+schedule or push retry (the team server reports both in its idle facts). Bots that open the address wake the VM too;
+the control plane does not count that as use, so the VM goes back to sleep on the next policy run.
+A woken EC2 server is a fresh boot and connects at once. A resumed VM (suspended to disk) reconnects when its relay
+client's silence limit runs out; the time-jump reconnect of the first F2 branch is not in: hosted teams on EC2 are
+stopped, not suspended.
 
 ## Registry API (on the relay's own address)
 

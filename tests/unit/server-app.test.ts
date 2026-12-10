@@ -45,6 +45,7 @@ const people: Record<string, AuthInfo> = {
 const fakeSessions: SessionService = {
   async resolve(req) { return people[req.headers.get('x-test-user') ?? ''] ?? null },
   async verifyPassword(_u, pw) { return pw === 'correct horse' },
+  async verifyReauth(_u, _s, p) { return 'password' in p && p.password === 'correct horse' },
 }
 
 // test-only endpoints exercising every RouteKit feature
@@ -228,15 +229,34 @@ describe('route registry', () => {
     const offContract = new Set([
       'GET *', 'GET /api/ws',
       // External OAuth/MCP protocols are tested through their raw contracts, not our app JSON API.
-      'GET /api/integrations/google-drive/callback', 'GET /api/integrations/oauth/callback',
+      'GET /api/integrations/google-drive/callback', 'GET /api/integrations/google-apps/callback', 'GET /api/integrations/oauth/callback',
+      // the client metadata document services fetch for a sign-in (tests/unit/c-integrations-approved-apps.test.ts)
+      'GET /api/integrations/oauth/client-metadata.json',
+      // the desktop app's page before a Drive sign-in in the system browser (tests/unit/c-drive-app-return.test.ts; matrix: P4_RAW_COVERED)
+      'GET /api/integrations/google-drive/go',
+      // a self-installed server's relay PUBLIC key, which the hosting service fetches to prove its address (no session on
+      // purpose; format: cloud-protocol GOOGLE_BROKER_KEY_PATH; tests/unit/c-drive-broker.test.ts; matrix: P4_RAW_COVERED)
+      'GET /api/integrations/google-broker/key',
       // Sign in with Slack's return (tests/unit/c-slack.test.ts; matrix: SLACK_RAW_COVERED)
       'GET /api/integrations/slack/oauth/callback',
+      // "Add to Slack"'s return from the hosting service (the official app; tests/unit/c-slack-official.test.ts; matrix: SLACK_RAW_COVERED)
+      'GET /api/integrations/slack/official/callback',
+      // Sign in with Google's return from the hosting service (hosted teams; tests/unit/a-google-login-broker.test.ts; matrix: GOOGLE_SIGNIN_RAW_COVERED)
+      'GET /api/auth/google/return',
       'GET /.well-known/oauth-protected-resource', 'GET /.well-known/oauth-protected-resource/mcp',
       'GET /.well-known/oauth-authorization-server', 'GET /oauth/authorize',
       'POST /oauth/register', 'POST /oauth/token', 'POST /oauth/revoke',
       'GET /mcp', 'POST /mcp', 'DELETE /mcp', 'PUT /connector-uploads/:token',
+      // the one-use download link (tests/unit/remote-mcp-download-link.test.ts)
+      'GET /connector-downloads/:token',
+      // a team file that an app on the computer downloads, one use (tests/unit/c-local-apps-shared.test.ts)
+      'GET /team-file-links/:token',
       // the platforms' own formats for the phone app's links (tests/unit/app-links.test.ts)
       'GET /.well-known/apple-app-site-association', 'GET /.well-known/assetlinks.json',
+      // an app's room address, its token the auth, and anything else under /in/ (tests/unit/b-room-apps-*.test.ts; matrix: ROOM_APPS_RAW_COVERED)
+      'POST /in/:token', 'ALL /in/*', 'ALL /in',
+      // the linked browser profiles' own socket (tests/unit/chrome-link.test.ts; matrix: CHROME_RAW_COVERED)
+      'GET /api/chrome/ws',
     ])
     for (const [k, mod] of ctx.implemented) if (mod !== 'test') expect(contract.has(k) || offContract.has(k), `${k} (${mod})`).toBe(true)
   })
@@ -325,12 +345,13 @@ describe('migrations', () => {
     expect(() => readMigrations(dir('dup', { '005_a_x.sql': '', '005_b_y.sql': '' }))).toThrow('two migrations with number 5')
   })
   test('every repo migration is numbered in its component\'s range (db.ts header, docs/WORKPLAN.md)', () => {
-    const range: Record<string, [number, number]> = { a: [100, 199], b: [200, 299], c: [300, 399], f: [600, 699], g: [700, 799] }
+    // B has a second range, 400–499, once 200–299 is full (docs/DECISIONS.md "B gets a second range, 400–499")
+    const ranges: Record<string, [number, number][]> = { a: [[100, 199]], b: [[200, 299], [400, 499]], c: [[300, 399]], f: [[600, 699]], g: [[700, 799]] }
     const wrong = readMigrations().filter((m) => {
       const c = /^\d{3}_([a-z])_/.exec(m.name)?.[1]
       if (c === undefined) return m.version > 99
-      const r = range[c]
-      return !r || m.version < r[0] || m.version > r[1]
+      const rs = ranges[c]
+      return !rs || !rs.some(([lo, hi]) => m.version >= lo && m.version <= hi)
     }).map((m) => m.name)
     expect(wrong).toEqual([])
   })

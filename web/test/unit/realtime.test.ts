@@ -119,6 +119,18 @@ describe('RealtimeClient', () => {
     expect(r.events.map((e) => e.seq)).toEqual([1, 2])
   })
 
+  test('navFolders.changed (docs/DECISIONS.md "List folders") is read and passed on; the stream goes on after it', () => {
+    const r = setup()
+    r.client.start()
+    const s = r.sockets[0]!
+    s.open()
+    s.recv(hello('E1', 0))
+    s.recv({ type: 'navFolders.changed', seq: 1, at: 0, data: { kind: 'rooms' } })
+    s.recv(delta(2, 0, 'Hi'))
+    expect(r.events.map((e) => [e.type, e.seq])).toEqual([['navFolders.changed', 1], ['message.delta', 2]])
+    expect(r.reloads).toEqual([])
+  })
+
   test('an event this page knows by name but cannot read (the server was updated under it): a reload of the state, at most one a minute', () => {
     const r = setup()
     r.client.start()
@@ -161,6 +173,19 @@ describe('RealtimeClient', () => {
     r.client.stop()
     r.timers.advance(UNREADABLE_RESYNC_EVERY_MS * 2)
     expect(r.reloads).toHaveLength(4)
+  })
+
+  test('inside the desktop app the in-app browser version goes along (pane=), so the server offers file_upload; none: no pane', () => {
+    const sockets: FakeSocket[] = []
+    const make = (pane: () => number) => new RealtimeClient({
+      baseUrl: 'ws://team.localhost', windowId: () => 'w1234567', renewWindowId: () => 'w7654321', pane,
+      createSocket: (url, p) => { const s = new FakeSocket(url, p); sockets.push(s); return s },
+      onEvent: () => {}, onReload: () => {}, timers: new FakeTimers(), random: () => 0.5,
+    })
+    make(() => 1).start()
+    make(() => 0).start()
+    expect(sockets[0]!.url).toBe('ws://team.localhost/api/ws?windowId=w1234567&pane=1')
+    expect(sockets[1]!.url).toBe('ws://team.localhost/api/ws?windowId=w1234567')
   })
 
   test('a resumed connection marks what the server replays (up to its hello seq) as a replay, nothing after it', () => {
@@ -249,6 +274,15 @@ describe('RealtimeClient', () => {
     expect(r.client.connState).toBe('signed-out')
   })
 
+  test('4428 (signed in, the code step left) stops too: the app asks /api/me and shows the step', () => {
+    const r = setup()
+    r.client.start()
+    r.sockets[0]!.drop(WsClose.signInStep)
+    r.timers.advance(60_000)
+    expect(r.sockets).toHaveLength(1)
+    expect(r.client.connState).toBe('signed-out')
+  })
+
   test('session.ended stops the client too', () => {
     const r = setup()
     r.client.start()
@@ -284,6 +318,22 @@ describe('RealtimeClient', () => {
     s.open()
     s.recv(hello('E1', 0))
     expect(r.client.connState).toBe('open')
+  })
+
+  test("the browser's offline event: the link is down at once (no ping wait), and it reconnects as after a drop", () => {
+    const r = setup()
+    r.client.start()
+    const s = r.sockets[0]!
+    s.open()
+    s.recv(hello('E1', 0))
+    r.client.lost()
+    expect(r.client.connState).toBe('reconnecting')
+    expect(s.readyState).toBe(3)
+    // a second offline event, or one while not open, changes nothing
+    r.client.lost()
+    expect(r.sockets).toHaveLength(1)
+    r.timers.advance(1000)
+    expect(r.sockets).toHaveLength(2)
   })
 
   test('app-level ping; no pong within the timeout = dead link, reconnect', () => {

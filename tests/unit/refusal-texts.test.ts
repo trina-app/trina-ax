@@ -5,13 +5,14 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { Locale } from '@mycel/shared/api'
 import {
-  cardEndShort, cardNext, cardReason, nameList, notFoundNext, readOnlyNote, reasonText, refusal, SCREEN, writeGranters, writeLimitText,
+  AI_NAME, cardEndShort, cardNext, cardReason, nameList, notFoundNext, readOnlyNote, reasonText, refusal, SCREEN, writeGranters, writeLimitText,
 } from '../../server/src/policy/refusal'
 import { readOnlyFor } from '../../server/src/chat/tools'
-import { buildTurnContext, buildTurnPrompt, confidentialRule, deleteRule, roomSection, sharedSection, type PromptInput } from '../../server/src/chat/prompt'
+import { buildTurnContext, buildTurnPrompt, confidentialRule, deleteRule, sharedSection, type PromptInput } from '../../server/src/chat/prompt'
 import { scheduledRunBlock } from '../../server/src/chat/schedules'
 import { roomRefsBlock } from '../../server/src/chat/turn'
 import { startHarness, type Harness } from '../lib/b-harness'
+import { DICTS } from '../../web/src/i18n'
 
 describe('refusal()', () => {
   test('the four parts in order: done, why, the extra line, the next step, the names', () => {
@@ -38,11 +39,22 @@ describe('refusal()', () => {
   test('a card that ended without a yes: never "did not allow" unless the person said no', () => {
     for (const end of ['timeout', 'unattended', 'ended'] as const) expect(reasonText(cardReason(end))).not.toContain('did not allow')
     expect(reasonText(cardReason('declined'))).toContain('did not allow')
+    // a card whose No has its own words: the AI is told the button the person pressed (QA TC-8340)
+    const pressed = reasonText(cardReason('declined', { pressed: '넣지 않기' }))
+    expect(pressed).toContain('pressed "넣지 않기"')
+    expect(pressed).toContain('call it exactly "넣지 않기"')
+    expect(pressed).not.toContain('did not allow')
+    expect(cardReason('timeout', { pressed: 'x' })).toEqual({ kind: 'timeout' })
     expect(cardEndShort('declined')).toBe('not allowed by the user')
     expect(cardEndShort('timeout')).toBe('no answer in time')
     expect(cardEndShort('unattended')).toBe('nobody to ask (scheduled run)')
     expect(cardNext('unattended')).toContain('in a chat, where they can answer the card')
-    expect(cardNext('timeout')).toBe('the user can ask again and answer the card')
+    expect(cardNext('timeout')).toContain('one short line that this was not done because the card got no answer')
+    // the answer goes on with the rest of the work (docs/decisions/20261201-card-never-alone.md)
+    expect(cardNext('timeout')).toContain('go on with any other part of the request')
+    expect(cardNext('timeout')).toContain('ask nothing more about it')
+    expect(reasonText(cardReason('timeout'))).toContain('Do not ask again in this answer')
+    expect(cardNext('ended')).toBe('the user can ask again and answer the card')
   })
 
   test('names: "A, B and C", at most three then "and N more"', () => {
@@ -54,16 +66,19 @@ describe('refusal()', () => {
   })
 
   test('screens by the names the app shows, in every app language', () => {
-    expect(Locale.options).toEqual(['ko', 'en', 'id', 'ja', 'es'])
-    const trash = { ko: '파일 › 휴지통', en: 'Files › Trash', id: 'File › Sampah', ja: 'ファイル › ゴミ箱', es: 'Archivos › Papelera' }
+    expect(Locale.options).toEqual(['ko', 'en', 'id', 'ja', 'es', 'zh'])
+    const trash = { ko: '드라이브 › 휴지통', en: 'Drive › Trash', id: 'Drive › Sampah', ja: 'ドライブ › ゴミ箱', es: 'Drive › Papelera', zh: '云盘 › 回收站' }
     for (const L of Locale.options) {
       expect(SCREEN.trash(L)).toContain(`"${trash[L]}"`)
       for (const s of Object.values(SCREEN)) expect(s(L).length).toBeGreaterThan(5)
     }
     expect(SCREEN.adminFolders('ko')).toBe('Admin › Folder permissions ("관리자 › 폴더 권한")')
-    expect(SCREEN.settingsMcp('ja')).toBe('Settings › Connected apps ("設定 › 連携サービス")')
+    expect(SCREEN.connectors('ja')).toBe('Settings › Connectors ("設定 › コネクター")')
+    expect(SCREEN.connectors('ko', 'Gmail')).toBe('Settings › Connectors › Gmail ("설정 › 커넥터 › Gmail")')
     expect(SCREEN.adminMcp('ko')).toBe('Admin › Connected apps ("관리자 › 연결한 서비스")')
-    expect(SCREEN.sideChat('ko')).toMatch(/^the room's side panel \("✦ .+에게 따로 묻기"\)$/)
+    expect(SCREEN.sideChat('ko')).toMatch(/^the room's side panel \("✦ .+에게 묻기 \(나만 봐요\)"\)$/)
+    // the same label as the ✦ button (web sideChat.open, PR #276), in every language
+    for (const L of Locale.options) expect(SCREEN.sideChat(L)).toBe(`the room's side panel ("✦ ${(DICTS[L] as Record<string, string>)['sideChat.open']!.replace('{name}', AI_NAME[L])}")`)
   })
 
   test('the write limits give their numbers and "continue" in the next message (B7)', () => {
@@ -133,11 +148,11 @@ describe('who can give access', () => {
   })
 
   // review of #273: in a shared chat the answer reaches everyone who sees it, not only the asker
-  test('a shared chat or a room: the creator is named only when everyone there may read the project folder', () => {
+  test('a shared chat: the creator is named only when everyone there may read the project folder', () => {
     const t = "Access denied: read-only folder: you cannot create files in 'projects/atlas'"
-    const exec = (o: { shared?: boolean; room?: boolean; everyone?: boolean | null }) => ({
+    const exec = (o: { shared?: boolean; everyone?: boolean | null }) => ({
       rt: { db, files: { rules: () => ({ access: () => 'read' }) } }, livePrincipal: () => ({ id: 'm', name: 'Member Moon', role: 'member', groups: [] }),
-      spec: { locale: 'en', userId: 'm' }, room: o.room ? { roomId: 'r' } : null, shared: o.shared ? { project: {} } : null,
+      spec: { locale: 'en', userId: 'm' }, shared: o.shared ? { project: {} } : null,
       roomReadable: o.everyone === null || o.everyone === undefined ? null : () => o.everyone!,
     }) as unknown as Parameters<typeof readOnlyFor>[0]
     expect(readOnlyFor(exec({}), t)).toContain("Pat Creator (the project's creator) or an admin can give it")
@@ -147,7 +162,6 @@ describe('who can give access', () => {
     expect(hidden).not.toContain('Pat Creator')
     expect(hidden).not.toContain('button under your answer')
     expect(readOnlyFor(exec({ shared: true, everyone: true }), t)).toContain("Pat Creator (the project's creator)")
-    expect(readOnlyFor(exec({ room: true, everyone: false }), t)).not.toContain('Pat Creator')
     // no reader check known: never named
     expect(readOnlyFor(exec({ shared: true, everyone: null }), t)).not.toContain('Pat Creator')
     // only a policy refusal's own text, never a tool's or a connection's that happens to say so
@@ -164,17 +178,25 @@ describe('the instructions say what each kind of chat cannot do, and where to do
     browser: false, tools: ['move_files', 'copy_files'], history: null, ...extra,
   })
 
-  test('a room: what is missing there, and the side panel or an own chat instead', () => {
-    const t = roomSection({ name: 'Sales', kind: 'team', members: 4, asker: 'Alice Kim' }, 'ko')
-    expect(t).toContain('Not available in a room: memories about Alice Kim, connected services (and connecting one), Google Drive, scheduled tasks, video generation, the browser')
-    expect(t).toContain('the room\'s side panel ("✦')
-    expect(t).toContain('do not just say you cannot')
+  test('"Continue in a chat only you see": the AI names the menu item by the app\'s own words, in every language', () => {
+    for (const L of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) expect(SCREEN.continuePrivately(L)).toBe(DICTS[L]['chat.continuePrivately'])
   })
 
-  test('a shared chat: what is missing there, and an own chat instead', () => {
+  test('a shared chat: nothing a member has is missing there; an own chat named where a search does not find something', () => {
     const t = sharedSection({ project: 'Atlas', audience: 3, asker: 'Alice Kim' }, 'ko')
-    expect(t).toContain('Not available in a shared chat: memories about Alice Kim, connected services (and connecting one), Google Drive, the browser, scheduled tasks, video generation and reading team chat rooms')
-    expect(t).toContain('a chat of their own (a new AI chat), where only Alice Kim sees the answer')
+    // everything SHARED_TOOLS leaves out (review S2), and always the way to a chat only they see, by its name in the
+    // person's language (docs/DECISIONS.md "Team project chats shared by default")
+    // nothing is listed as off for a member since docs/decisions/20261126-shared-chat-everything.md
+    expect(t).not.toContain('Not available in a shared chat')
+    expect(t).toContain("Everything you do in a chat only Alice Kim sees works here too")
+    // the way to a chat only they see, by its name in the person's language, is still said where something is not found
+    expect(t).toContain('"나만 보는 새 채팅에서 이어 하기"')
+    // a member's memories work here (docs/decisions/20261125-auto-memory-shared-chats.md); a guest's do not
+    expect(t).not.toContain('memories')
+    expect(sharedSection({ project: 'Atlas', audience: 3, asker: 'Guest Kim' }, 'ko', false, true)).toContain('Not available in a shared chat: memories about Guest Kim')
+    // scheduled tasks and videos work there (docs/decisions/20261118-shared-schedules-any-frequency.md)
+    expect(t).toContain('Scheduled tasks and videos work here. A scheduled task made here runs as Alice Kim, with Alice Kim\'s access, and posts each run\'s result in this chat')
+    expect(sharedSection({ project: 'Atlas', audience: 3, asker: 'Guest Kim' }, 'ko', false, true)).not.toContain('Scheduled tasks and videos work here')
   })
 
   test('a confidential chat: told, with which tools are off and why, in the instructions and a resumed session', () => {
@@ -190,7 +212,7 @@ describe('the instructions say what each kind of chat cannot do, and where to do
   test('deleting: the AI cannot, and says where the person can (bug 4)', () => {
     expect(deleteRule('ko')).toContain('You cannot delete files or folders in this chat.')
     expect(deleteRule('ko')).not.toContain('delete_files')
-    expect(deleteRule('ko')).toContain('the Files screen\'s trash ("파일 › 휴지통")')
+    expect(deleteRule('ko')).toContain('Drive\'s trash ("드라이브 › 휴지통")')
     // only where delete_files is not offered (a room, a shared chat, a sub-agent…); with it, its own rule (DELETE_RULE)
     expect(buildTurnPrompt(h.ctx.files, input())).toContain(deleteRule('ko'))
     expect(buildTurnContext(h.ctx.files, input({ locale: 'en' }))).toContain(deleteRule('en'))

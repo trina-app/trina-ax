@@ -6,6 +6,8 @@
 // - No project is made on an existing team folder any more (tests/security/r1-project-create.test.ts); projects older
 //   builds made there keep working and are made here as those builds made them (tests/lib/legacy-project.ts).
 // - Moving a chat into a project still needs read access to the project's folder.
+// - Inside projects/<name> the owner and admins act only as members (docs/DECISIONS.md "Project contents only for
+//   members"): an admin repoints only a project whose contents she read, at a folder she writes.
 // Fixture: alice, erin = marketing (groups/marketing write); bob = finance; carol = admin; dana = owner;
 // shared/ everyone write; projects/falcon: alice write, finance read (projects/ itself: no rule for members).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
@@ -29,6 +31,12 @@ const countOn = (p: string) => (A.ctx.db.query('SELECT COUNT(*) AS n FROM projec
 const staleProject = (id: string, name: string, folder: string) =>
   A.ctx.db.query("INSERT INTO projects (id, name, folder_path, instructions, created_by) VALUES (?, ?, ?, '', 'carol')").run(id, name, folder)
 const ok = async (r: Promise<{ status: number; body: any }>, status = 201) => { const x = await r; expect(x.status).toBe(status); return x.body }
+/** a rule for one person on a folder (a folders row, also for a folder that is not on disk, as older builds left them) */
+const ruleFor = (who: Who, folder: string) => {
+  let row = A.ctx.db.query('SELECT id FROM folders WHERE path = ?').get(folder) as { id: string } | null
+  if (!row) { row = { id: crypto.randomUUID() }; A.ctx.db.query('INSERT INTO folders (id, path) VALUES (?, ?)').run(row.id, folder) }
+  A.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?, ?, 'user', ?, 'write')").run(crypto.randomUUID(), row.id, who)
+}
 
 describe('one project per folder', () => {
   test('an older row that names a personal folder in another case is the same folder (case-insensitive volume)', async () => {
@@ -64,24 +72,35 @@ describe('one project per folder', () => {
   })
 
   test('an admin repoint onto a folder another project uses is 409; nothing is made for it', async () => {
-    const a = await ok(create('alice', { name: 'Alpha' }))
-    // b's folder is gone (only such a project is pointed again)
+    // carol is one of Alpha's people (she writes its folder, so she may point at it at all)
+    const a = await ok(create('alice', { name: 'Alpha', participants: [{ subjectType: 'user', subjectId: 'carol' }] }))
+    // b's folder is gone (only such a project is pointed again); carol was a member of it
     const b = '01900000-0000-7000-8000-00000000a00b'
     staleProject(b, 'Beta', 'projects/beta-gone')
+    ruleFor('carol', 'projects/beta-gone')
     const r = await patch('carol', b, { folderPath: a.folderPath })
     expect(r.status).toBe(409)
     expect(r.body.error.message).toContain('Alpha')
     expect(folderOf(b)).toBe('projects/beta-gone')
+    // the owner, no member of what it held, may not repoint it at all (it was hers to by her role): before any folder
+    // is looked at
     staleProject('01900000-0000-7000-8000-00000000a003', 'Ghost', 'projects/ghost')
-    const g = await patch('dana', b, { folderPath: 'projects/ghost' })
+    const d = await patch('dana', b, { folderPath: 'projects/ghost' })
+    expect([d.status, d.body.error.params.reason]).toEqual([403, 'project_not_member'])
+    ruleFor('carol', 'projects/ghost')
+    const g = await patch('carol', b, { folderPath: 'projects/ghost' })
     expect([g.status, g.body.error.params.reason]).toEqual([409, 'project_folder_missing'])
     expect(exists(A.team, 'projects/ghost')).toBe(false)
     fs.mkdirSync(path.join(A.team, 'projects/ghost'))
-    const taken = await patch('dana', b, { folderPath: 'projects/ghost' })
+    const taken = await patch('carol', b, { folderPath: 'projects/ghost' })
     expect([taken.status, taken.body.error.message.includes('Ghost')]).toEqual([409, true])
     expect(folderOf(b)).toBe('projects/beta-gone')
-    // the repoint itself still works
+    // not at a projects/<name> she does not write (no role there now)
     fs.mkdirSync(path.join(A.team, 'projects/beta-new'))
+    expect((await patch('carol', b, { folderPath: 'projects/beta-new' })).status).toBe(403)
+    expect(folderOf(b)).toBe('projects/beta-gone')
+    // the repoint itself still works
+    ruleFor('carol', 'projects/beta-new')
     expect((await patch('carol', b, { folderPath: 'projects/beta-new' })).status).toBe(200)
     expect(folderOf(b)).toBe('projects/beta-new')
   })
@@ -94,27 +113,60 @@ describe('one project per folder', () => {
     expect(r.status).toBe(200)
     expect(r.body.folderPath).toBe('projects/Share me-2')
     expect(exists(A.team, 'projects/Share me-2/a.md')).toBe(true)
+    // the files moved: no personal folder left, and nothing of it in the trash (no second copy to restore)
+    expect(exists(A.team, p.folderPath)).toBe(false)
+    expect(A.ctx.db.query("SELECT 1 FROM trash_items WHERE original_path = ? OR original_path LIKE ?").get(p.folderPath, p.folderPath + '/%')).toBeNull()
     // the old project did not come alive: no folder at its path, and it is still the only one naming it
     expect(exists(A.team, 'projects/Share me')).toBe(false)
     expect(folderOf('01900000-0000-7000-8000-00000000a004')).toBe('projects/Share me')
     expect(countOn('projects/Share me')).toBe(1)
   })
 
+  test('sharing moves everything in the folder, hidden files and a skills folder too: nothing stays behind, nothing goes to the trash', async () => {
+    const hidden = await ok(create('alice', { name: 'Move hidden', scope: 'personal', slug: 'move-hidden' }))
+    fs.writeFileSync(path.join(A.team, hidden.folderPath, 'a.md'), 'a\n')
+    fs.writeFileSync(path.join(A.team, hidden.folderPath, '.secret'), 's\n')
+    const h = await A.json(`/api/projects/${hidden.id}/share`, { as: 'alice', ...jsonBody({ participants: [] }) })
+    expect(h.status).toBe(200)
+    expect(exists(A.team, hidden.folderPath)).toBe(false)
+    expect(exists(A.team, h.body.folderPath + '/.secret')).toBe(true)
+    const skills = await ok(create('alice', { name: 'Move skills', scope: 'personal', slug: 'move-skills' }))
+    fs.mkdirSync(path.join(A.team, skills.folderPath, 'skills'), { recursive: true })
+    fs.writeFileSync(path.join(A.team, skills.folderPath, 'skills', 'x.md'), 'x\n')
+    const k = await A.json(`/api/projects/${skills.id}/share`, { as: 'alice', ...jsonBody({ participants: [], skillsOk: true }) })
+    expect(k.status).toBe(200)
+    expect(exists(A.team, skills.folderPath)).toBe(false)
+    expect(exists(A.team, k.body.folderPath + '/skills/x.md')).toBe(true)
+    for (const f of [hidden.folderPath, skills.folderPath]) expect(A.ctx.db.query('SELECT 1 FROM trash_items WHERE original_path = ?').get(f)).toBeNull()
+  })
+
+  test('sharing refuses a folder that holds another project (it would land below projects/<name>); nothing changes', async () => {
+    const outer = await ok(create('alice', { name: 'Outer', scope: 'personal', slug: 'outer' }))
+    fs.mkdirSync(path.join(A.team, outer.folderPath, 'inner'))
+    fs.writeFileSync(path.join(A.team, outer.folderPath, 'inner', 'i.md'), 'i\n')
+    legacyProject(A.ctx.db, A.team, 'alice', { id: '01900000-0000-7000-8000-00000000a020', name: 'Inner', folderPath: outer.folderPath + '/inner' })
+    const r = await A.json(`/api/projects/${outer.id}/share`, { as: 'alice', ...jsonBody({ participants: [] }) })
+    expect(r.status).toBe(409)
+    expect(r.body.error.params.reason).toBe('project_inside')
+    expect(exists(A.team, outer.folderPath + '/inner/i.md')).toBe(true)
+    expect(folderOf(outer.id)).toBe(outer.folderPath)
+    expect(exists(A.team, 'projects/Outer')).toBe(false)
+  })
+
   test('sharing: a project made on the new folder\'s path in the moment since is 409, and the folder goes again', async () => {
     const p = await ok(create('alice', { name: 'Share race', scope: 'personal', slug: 'share-race' }))
     fs.writeFileSync(path.join(A.team, p.folderPath, 'b.md'), 'b\n')
-    const files = componentC(A.ctx).files as unknown as { copyFolderInto: (...a: unknown[]) => unknown }
-    const real = files.copyFolderInto
-    files.copyFolderInto = (...a: unknown[]) => {
-      const out = real.apply(componentC(A.ctx).files, a)
+    const files = componentC(A.ctx).files as unknown as { moveFolderOnto: (...a: unknown[]) => unknown }
+    const real = files.moveFolderOnto
+    // a project made on the new folder's path after the route's own check: the move's transaction refuses it
+    files.moveFolderOnto = (...a: unknown[]) => {
       staleProject('01900000-0000-7000-8000-00000000a010', 'Raced', a[2] as string)
-      return out
+      return real.apply(componentC(A.ctx).files, a)
     }
     try {
       const r = await A.json(`/api/projects/${p.id}/share`, { as: 'alice', ...jsonBody({ participants: [] }) })
       expect(r.status).toBe(409)
-      expect(r.body.error.message).toContain('Raced')
-    } finally { files.copyFolderInto = real }
+    } finally { files.moveFolderOnto = real }
     expect(exists(A.team, 'projects/Share race')).toBe(false)
     expect(A.ctx.db.query("SELECT 1 FROM folders WHERE path = 'projects/Share race'").get()).toBeNull()
     expect(folderOf(p.id)).toBe(p.folderPath)

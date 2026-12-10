@@ -15,6 +15,7 @@ import { roomsOf } from '../../server/src/rooms/service'
 import { roomFilesOf } from '../../server/src/rooms/files'
 import { roomFilesSql, searchRoomFiles } from '../../server/src/rooms/search'
 import type { ReadSource } from '../../server/src/chat/read-scope'
+import { setHiddenAnswersCutover } from '../../server/src/chat/shared-answers'
 
 setDefaultTimeout(120_000)
 const cm = () => 'cm-' + crypto.randomUUID()
@@ -23,6 +24,9 @@ let h: Harness
 let clock = Date.now()
 beforeAll(async () => {
   h = await startHarness({ name: 'b-rooms-file-search' })
+  // the room answers here are judged by the rule for those from before the cutover (docs/DECISIONS.md "People who see
+  // a shared chat later: nothing new is hidden")
+  setHiddenAnswersCutover(h.ctx.db, '9999-12-31T00:00:00.000Z')
   const db = h.ctx.db
   db.exec('PRAGMA foreign_keys = OFF')
   for (const g of ['marketing', 'finance']) {
@@ -66,9 +70,8 @@ async function sendFiles(user: string, roomId: string, names: string[], extra: R
 const search = (user: string, q: string, extra: { cursor?: string; limit?: number } = {}) => h.api(user).call(API.searchRoomFiles, { query: { q, ...extra } }) as Promise<RoomFileSearchPage>
 const names = (p: RoomFileSearchPage) => p.items.map((i) => i.file.name)
 /** the raw JSON a search answers (to look for names that must never be in it) */
-const raw = async (user: string, q: string) => (await h.req(user, `/api/room-files?q=${encodeURIComponent(q)}`)).text()
+const raw = async (user: string, q: string, cursor?: string) => (await h.req(user, `/api/room-files?q=${encodeURIComponent(q)}${cursor ? `&cursor=${cursor}` : ''}`)).text()
 const EMPTY = { items: [], rooms: [], nextCursor: null }
-const folder = (p: string): ReadSource => ({ type: 'folder', id: (h.ctx.db.query('SELECT id FROM folders WHERE path = ?').get(p) as { id: string }).id })
 const next = (roomId: string) => (h.ctx.db.query('UPDATE rooms SET last_seq = last_seq + 1 WHERE id = ? RETURNING last_seq').get(roomId) as { last_seq: number }).last_seq
 /** a message straight into the database: a person's (a shared answer when `answerAt` is set), or a private preview */
 function put(roomId: string, author: string, body: string, o: { privateTo?: string; answerAt?: number } = {}): string {
@@ -160,7 +163,8 @@ describe('who finds a file', () => {
 
   test('an answer hidden from a later member: neither the files in its thread nor a shared answer\'s files', async () => {
     const { roomId, groupId } = await teamRoom(['alice', 'erin'])
-    const a = aiAnswer(roomId, 'alice', 'The brief says this', { sources: [folder('groups/marketing')] })
+    // (an older answer from alice's own folder: still hidden from a later member; a team folder would not be, rule b)
+    const a = aiAnswer(roomId, 'alice', 'The brief says this', { sources: [{ type: 'user', id: 'alice' }] })
     await sendFiles('erin', roomId, ['HIDDEN-FILE in its thread.pdf'], { threadRootId: a.answerId })
     // an answer alice sent from her own AI chat with a file attached; its chat did not say what it used
     const shared = put(roomId, 'alice', 'From my chat: the plan', { answerAt: 0 })
@@ -172,12 +176,11 @@ describe('who finds a file', () => {
     for (const q of ['HIDDEN-FILE', 'thread', 'shared']) expect(await raw('bob', q)).not.toMatch(/in its thread|shared answer/)
   })
 
-  test('a private preview\'s file only for its person; archived rooms, deleted messages and unsent uploads for nobody', async () => {
+  test('an old private preview\'s file, archived rooms, deleted messages and unsent uploads: for nobody', async () => {
     const chat = await groupChat('alice', ['bob', 'erin'])
     const preview = put(chat, 'alice', 'a preview', { privateTo: 'alice' })
     await attach('alice', chat, preview, 'PRIVATE-FILE preview.png')
-    expect(names(await search('alice', 'PRIVATE-FILE'))).toEqual(['PRIVATE-FILE preview.png'])
-    for (const u of ['bob', 'erin']) expect(await raw(u, 'PRIVATE-FILE')).not.toContain('preview.png')
+    for (const u of ['alice', 'bob', 'erin']) expect(await raw(u, 'PRIVATE-FILE')).not.toContain('preview.png')
     // an upload not sent yet, even its uploader's
     await upload('bob', chat, 'UNSENT-FILE draft.pdf')
     for (const u of ['alice', 'bob', 'erin']) expect(await search(u, 'UNSENT-FILE')).toEqual(EMPTY)
@@ -207,8 +210,28 @@ describe('how it matches', () => {
     expect(names(await search('erin', 'WORDS-FILE 견적서'.normalize('NFD')))).toEqual(['WORDS-FILE 견적서_초안.hwp'])
   })
 
+  test('a typing mistake in any word: near names when none holds every word, the closest first; who finds it unchanged', async () => {
+    const { roomId } = await teamRoom(['alice', 'erin'])
+    await sendFiles('alice', roomId, ['Quarterly report budget.xlsx', 'Quarterly budget reports.xlsx', '견적서 Sincere.pdf'])
+    for (const q of ['qaurterly report budget', 'quarterly reprot budget', 'quarterly report budgte']) {
+      const p = await search('erin', q)
+      expect(names(p), q).toEqual(['Quarterly report budget.xlsx', 'Quarterly budget reports.xlsx'])
+      expect(p.nextCursor).toBeNull()
+    }
+    expect(names(await search('erin', '견적서 sincre'))).toEqual(['견적서 Sincere.pdf'])
+    expect(names(await search('erin', '견젹서 sincere'))).toEqual(['견적서 Sincere.pdf'])
+    // every word must be there; short words never near
+    expect(await search('erin', 'quarterly reprot banana')).toEqual(EMPTY)
+    expect(await search('erin', 'qtr rpt')).toEqual(EMPTY)
+    // bob is not in the room: nothing, near or not
+    expect(await search('bob', 'quarterly reprot budget')).toEqual(EMPTY)
+    expect(await raw('bob', '견젹서 sincere')).not.toContain('Sincere')
+  })
+
   test('pages: newest first, two files of one message apart, no repeats, a cursor only at a file they see', async () => {
     const chat = await groupChat('alice', ['erin', 'carol'])
+    // a file bob sees, sent before all the others (his 1:1 with alice)
+    await sendFiles('alice', await dm('alice', 'bob'), ['PAGE-FILE early.txt'])
     // before bob: never his, so never a cursor of his
     for (let i = 0; i < 3; i++) await sendFiles('alice', chat, [`PAGE-FILE unseen ${i}.txt`])
     await h.api('alice').call(API.inviteRoomMembers, { params: { id: chat }, body: { userIds: ['bob'] } })
@@ -228,9 +251,21 @@ describe('how it matches', () => {
       expect(Number(c.f)).toBe((h.ctx.db.query('SELECT rowid AS n FROM room_files WHERE id = ?').get(last.file.id) as { n: number }).n)
       cursor = page.nextCursor
     }
-    expect(seen).toEqual(['PAGE-FILE 4.txt', 'PAGE-FILE 3.txt', 'PAGE-FILE 2b.txt', 'PAGE-FILE 2a.txt', 'PAGE-FILE 1.txt'])
+    expect(seen).toEqual(['PAGE-FILE 4.txt', 'PAGE-FILE 3.txt', 'PAGE-FILE 2b.txt', 'PAGE-FILE 2a.txt', 'PAGE-FILE 1.txt', 'PAGE-FILE early.txt'])
     // a cursor that is not one: refused
     expect((await h.req('bob', `/api/room-files?q=PAGE&cursor=${Buffer.from('{"f":"x"}').toString('base64url')}`)).status).toBe(400)
+    // a hand-made cursor at, just above and just below a file he does not see: the files he sees below it, never that
+    // one, and no cursor that names it (as message search, b-rooms-search.test.ts)
+    const unseenRow = (h.ctx.db.query("SELECT rowid AS n FROM room_files WHERE name = 'PAGE-FILE unseen 1.txt'").get() as { n: number }).n
+    const at = (n: number) => Buffer.from(JSON.stringify({ f: String(n) })).toString('base64url')
+    for (const q of ['PAGE-FILE', 'unseen', 'PAGE-FILE unseen', '1.txt', '.txt'])
+      for (const n of [unseenRow, unseenRow + 1, unseenRow - 1]) {
+        const p = await search('bob', q, { cursor: at(n) })
+        // what he sees below it comes back (the early file), never the unseen ones, and no further cursor
+        expect(names(p), `${q} ${n}`).toEqual(q === 'PAGE-FILE' || q === '.txt' ? ['PAGE-FILE early.txt'] : [])
+        expect(p.nextCursor).toBeNull()
+        expect(await raw('bob', q, at(n))).not.toContain('unseen')
+      }
   })
 
   test('20,000 files among 100,000 messages: newest first with no sort, a rare name read through once (timed; the plan)', async () => {

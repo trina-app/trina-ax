@@ -7,6 +7,7 @@
 // - DemoIntro / DemoQuestions: Home for a demo person: their one line (the demo content's intro) above the message box
 //   and their suggested questions under it; a tap sends one. Nothing else (no cards).
 // - DemoStart: the sign-in page's one action, "Alex Kim 님으로 시작하기"; the usual form is one quiet link away.
+import { APP } from '../../lib/provenance'
 import clsx from 'clsx'
 import { Check } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -17,18 +18,21 @@ import { errorText } from '../../lib/api'
 import { useChats } from '../../store/chats'
 import { hasSwitched, switchPersona, useDemo } from '../../store/demo'
 import { useMe, useMeStrict } from '../../store/session'
+import { isFreeRoam, mayBeDemoServer } from '../../lib/freeRoam'
 import { Button, Modal } from '../ui'
+import { FreeRoamBar } from './FreeRoam'
 
 const ROLE: Record<DemoPersona['key'], MessageKey> = { newHire: 'demo.persona.newHire', lead: 'demo.persona.lead', ceo: 'demo.persona.ceo' }
 
 /**
- * The demo info once it is loaded. Signed in, only a development server is asked (`me.server.dev`): a normal install
- * never gets the request. `ready`: it is known whether this is a demo (always, off a development server).
+ * The demo info once it is loaded. Signed in, only a server that may be a demo is asked (lib/freeRoam.ts
+ * mayBeDemoServer: a development server, or a free-roam demo, whose `me.server.dev` is false): a normal install never
+ * gets the request. `ready`: it is known whether this is a demo (always, off such a server).
  */
 export function useDemoInfo(): { ready: boolean; info: DemoInfo | null } {
   const me = useMe()
-  // signed out (the sign-in page) every server is asked once; signed in only a development server
-  const ask = !me || me.server.dev
+  // signed out (the sign-in page) every server is asked once; signed in only one that may be a demo
+  const ask = mayBeDemoServer(me)
   const info = useDemo((s) => s.info)
   const loaded = useDemo((s) => s.loaded)
   useEffect(() => {
@@ -49,6 +53,8 @@ export function DemoBar() {
   const { info } = useDemoInfo()
   const [open, setOpen] = useState(false)
   if (!info) return null
+  // a free-roam demo: its own bar (one person, nobody to switch to)
+  if (isFreeRoam(info)) return <FreeRoamBar info={info} />
   const me = info.current ? info.personas.find((p) => p.key === info.current) : undefined
   return (
     <>
@@ -57,7 +63,7 @@ export function DemoBar() {
           {t('demo.bar', { company: info.company })}
           {me?.name && <> · {t(ROLE[me.key])} {me.name}</>}
         </span>
-        <button type="button" onClick={() => setOpen(true)} className="shrink-0 rounded-md px-2 py-1 underline underline-offset-2 hover:bg-hover max-sm:min-h-8" data-testid="demo-switch">
+        <button type="button" onClick={() => setOpen(true)} className="shrink-0 rounded-md px-2 py-1 underline underline-offset-2 hover:bg-hover max-sm:relative max-sm:min-h-8 max-sm:before:absolute max-sm:before:-inset-y-1.5 max-sm:before:inset-x-0 max-sm:before:content-['']" data-testid="demo-switch">
           {t('demo.switch')}
         </button>
       </div>
@@ -119,7 +125,7 @@ function PersonaSheet({ info, onClose }: { info: DemoInfo; onClose: () => void }
 /** Home's heading for a demo person: who you are here, in one line. */
 export function DemoIntro({ persona }: { persona: DemoPersona }) {
   return (
-    <h1 className="mb-6 text-center text-[1.375rem] font-semibold tracking-tight sm:text-[1.625rem]" data-testid="demo-intro">
+    <h1 className="mb-6 text-center text-display font-semibold tracking-tight" data-testid="demo-intro">
       {persona.intro}
     </h1>
   )
@@ -140,7 +146,8 @@ export function DemoQuestions({ info, persona }: { info: DemoInfo; persona: Demo
     if (sending) return
     setSending(text)
     try {
-      const r = await send({ chatId: null, content: text, attachments: [], author: { id: me.user.id, name: me.user.name }, projectId: null })
+      // a demo's own question, sent as it is: not typed (lib/provenance.ts)
+      const r = await send({ chatId: null, content: text, provenance: APP, attachments: [], author: { id: me.user.id, name: me.user.name }, projectId: null })
       navigate(`/c/${r.chatId}`)
     } catch {
       setSending(null)

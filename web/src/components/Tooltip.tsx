@@ -6,15 +6,18 @@
 //
 // - Wraps exactly one element that takes a ref and pointer / focus / key handlers (a <button>, IconButton, a link). Its
 //   own handlers still run.
-// - Shows after 300 ms of a mouse or pen resting on it, at once when it gets keyboard focus (the browser's
+// - Shows after 500 ms of a mouse or pen resting on it, at once when it gets keyboard focus (the browser's
 //   :focus-visible: not the focus a click gives, nor a dialog's first button focused after a click opened it); hides on
 //   pointer leave, a click, blur, Esc (the Esc still reaches the page, e.g. to close a menu), any scroll, and while the
 //   element says it has a menu open (aria-expanded="true").
 // - Not while the element shows the same words itself (a button whose words a narrow window hides: the tip shows only
 //   when they are hidden).
-// - Never on touch: not for a finger, and not at all on a device without a fine pointer (phones, tablets).
-// - A small dark label (light in dark mode: the ink and surface tokens swap), above the element; below it when there is
-//   no room above, kept inside the window. Rendered into <body> (a portal), so no scroll box clips it and nothing moves.
+// - Never on touch: not for a finger, and not at all on a device without a fine pointer (phones, tablets). On a phone
+//   with a pen too (its any-pointer is fine), focus the last tap or click moved (a dialog focusing its first button) shows
+//   none: only focus after a key press does; and a tap or click anywhere takes a tip away (QA N5: a stuck "Close").
+// - A small label on the raised surface in ink (12px/500, a soft border and the popups' shadow: not the inverted chip it
+//   was, loud as a cream chip on a dark page; docs/decisions/20261209-ui-polish-t3-chrome.md), above the element; below
+//   it when there is no room above, kept inside the window. Rendered into <body> (a portal), so no scroll box clips it and nothing moves.
 // - role="tooltip". The element is described by it (aria-describedby) only when the tip says something its own name
 //   does not: by default when the element's aria-label does not already hold `label` (a row's "가나 더 보기" with the tip
 //   "더 보기" is not read twice), or always with `description`.
@@ -27,7 +30,7 @@ import { cloneElement, isValidElement, useCallback, useEffect, useId, useLayoutE
 import { createPortal } from 'react-dom'
 
 /** ms a mouse rests on the element before the tip shows */
-export const TOOLTIP_DELAY_MS = 300
+export const TOOLTIP_DELAY_MS = 500
 const GAP = 6
 const EDGE = 4
 
@@ -48,17 +51,36 @@ const finePointer = () => {
   try { return typeof window !== 'undefined' && !!window.matchMedia?.('(any-pointer: fine)').matches } catch { return false }
 }
 
+/** When the person last pressed a key and last pressed a pointer (finger, mouse, pen) anywhere on the page. */
+const lastInput = { key: 0, pointer: 0 }
+/** the page whose key and pointer presses are watched (once per page, from the first tooltip on it) */
+let watched: Document | null = null
+const watchInput = () => {
+  if (typeof document === 'undefined' || watched === document) return
+  watched = document
+  // a new page knows nothing of what was pressed on another
+  lastInput.key = 0
+  lastInput.pointer = 0
+  document.addEventListener('keydown', () => { lastInput.key = Date.now() }, true)
+  document.addEventListener('pointerdown', () => { lastInput.pointer = Date.now() }, true)
+}
+/** The last thing the person did was a tap or a click, not a key: focus now came from it (or from a script after it). */
+const afterPointer = () => lastInput.pointer > lastInput.key
+
 /** Focus the keyboard gave (or a script after a key): the browser's :focus-visible, where it knows it. */
 const keyboardFocus = (el: HTMLElement) => {
   try { return typeof CSS === 'undefined' || !CSS.supports?.('selector(:focus-visible)') || el.matches(':focus-visible') } catch { return true }
 }
 
 /** The element shows these words already: a part of it says the label and is drawn larger than the 1px box of the
- * screen-reader-only kind (`sr-only`, also `max-md:sr-only` at that width); `display: none` draws no box at all. */
+ * screen-reader-only kind (`sr-only`, also `max-md:sr-only` at that width), and whole: words cut with "…" at their box's
+ * width (`truncate`: a long file name on a room's file card) do not say it, so the tip shows the whole; `display: none`
+ * draws no box at all. */
 const saysIt = (el: HTMLElement | null, label: string) => {
   if (!el?.querySelectorAll) return false
   const drawn = (s: HTMLElement) => [...(s.getClientRects?.() ?? [])].some((r) => r.width > 1 && r.height > 1)
-  return [...el.querySelectorAll<HTMLElement>('span')].some((s) => s.textContent?.trim() === label.trim() && drawn(s))
+  const whole = (s: HTMLElement) => !(s.scrollWidth > s.clientWidth + 1)
+  return [...el.querySelectorAll<HTMLElement>('span')].some((s) => s.textContent?.trim() === label.trim() && drawn(s) && whole(s))
 }
 
 /** Where the tip goes: above the anchor, centred; below it when there is no room above; inside the window. */
@@ -94,7 +116,10 @@ export function Tooltip({ label, children, description = false, disabled = false
     if (!description && saysIt(anchor.current, label)) return
     setOpen(true)
   }, [disabled, label, description])
-  useEffect(() => () => clear(), [])
+  useEffect(() => {
+    watchInput()
+    return () => clear()
+  }, [])
   useEffect(() => { if (disabled) hide() }, [disabled, hide])
   // the control around it that takes the focus for it: its keyboard focus shows the tip too (not the focus a click
   // gives), its blur and a press on it hide it
@@ -102,7 +127,7 @@ export function Tooltip({ label, children, description = false, disabled = false
     const el = focusFrom?.current
     if (!el) return
     const focus = () => {
-      if (Date.now() - pointerAt.current > 500 && keyboardFocus(el)) { clear(); show() }
+      if (Date.now() - pointerAt.current > 500 && !afterPointer() && keyboardFocus(el)) { clear(); show() }
     }
     const down = () => {
       pointerAt.current = Date.now()
@@ -134,14 +159,16 @@ export function Tooltip({ label, children, description = false, disabled = false
     setPos({ top: p.top, left: p.left })
   }, [open, label])
 
-  // while it shows: Esc and any scroll take it away (Esc still goes on to the page)
+  // while it shows: Esc, any scroll and a tap or click anywhere take it away (Esc still goes on to the page)
   useEffect(() => {
     if (!open) return
     const key = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') hide() }
     document.addEventListener('keydown', key, true)
+    document.addEventListener('pointerdown', hide, true)
     window.addEventListener('scroll', hide, true)
     return () => {
       document.removeEventListener('keydown', key, true)
+      document.removeEventListener('pointerdown', hide, true)
       window.removeEventListener('scroll', hide, true)
     }
   }, [open, hide])
@@ -171,7 +198,7 @@ export function Tooltip({ label, children, description = false, disabled = false
     onFocus: (e: FocusEvent<HTMLElement>) => {
       p.onFocus?.(e)
       // focus from the keyboard (a click focuses too, right after its pointerdown: no tip for that)
-      if (Date.now() - pointerAt.current > 500 && keyboardFocus(e.currentTarget)) { clear(); show() }
+      if (Date.now() - pointerAt.current > 500 && !afterPointer() && keyboardFocus(e.currentTarget)) { clear(); show() }
     },
     onBlur: (e: FocusEvent<HTMLElement>) => {
       p.onBlur?.(e)
@@ -192,7 +219,7 @@ export function Tooltip({ label, children, description = false, disabled = false
             id={id}
             role="tooltip"
             className={clsx(
-              'pointer-events-none fixed z-[200] max-w-64 rounded-md bg-ink px-2 py-1 text-xs leading-snug font-medium break-words break-keep text-surface shadow-md transition-opacity duration-100 motion-reduce:transition-none',
+              'pointer-events-none fixed z-[200] max-w-64 rounded-md border border-line-soft bg-surface px-2 py-1 text-nano leading-snug font-medium break-words break-keep text-ink shadow-pop transition-opacity duration-100 motion-reduce:transition-none',
               pos ? 'opacity-100' : 'opacity-0',
             )}
             style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0 }}

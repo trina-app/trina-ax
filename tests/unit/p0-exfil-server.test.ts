@@ -27,6 +27,17 @@ import { searchSources } from '../../server/src/chat/turn'
 import { ClaudeStreamParser, webSearchHits } from '../../server/src/engine/claude-parse'
 import { WORK } from '../lib/env'
 
+// The budget's mechanism with an operator's numbers (MYCEL_WEB_LINK_BUDGET="30,150,8", what shipped before the parity
+// audit): the shipped default is 200 per answer, 1,000 per chat (tools/url-gate.ts DEFAULT_LINK_BUDGET)
+const OPERATOR_BUDGET = { turn: 30, chat: 150, unattended: 8 }
+const shippedBudget = { ...LINK_BUDGET }
+beforeAll(() => { Object.assign(LINK_BUDGET, OPERATOR_BUDGET) })
+afterAll(() => { Object.assign(LINK_BUDGET, shippedBudget) })
+// the fake engine's directive as JSON escapes, so the person's own words hold no schedule word or address (a schedule
+// asked for in the person's own words, with only addresses they typed, is made without its card:
+// docs/decisions/20261123-do-then-undo.md; this test is about the card)
+const opaque = (j: string) => j.replace(/"(?:[^"\\]|\\.)*"/g, (q) => q.replace(/\\.|[\p{L}\p{N}]/gu, (c) => (c.length > 1 ? c : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)))
+
 setDefaultTimeout(60_000)
 
 // ---------------- the DNS stub ----------------
@@ -45,7 +56,7 @@ const looked = (host: string) => lookups.filter((x) => x === host.toLowerCase())
 let h: Harness
 let alice: TestSocket
 beforeAll(async () => {
-  h = await startHarness({ name: 'p0-exfil-server', askUserTimeoutMs: 4000, turnTimeoutMs: 60_000 })
+  h = await startHarness({ name: 'p0-exfil-server', askUserTimeoutMs: 4000, stallTimeoutMs: 60_000 })
   // the office's exit address is known (otherwise every address asks: tools/egress.ts)
   noteEgressIp(h.ctx, '198.51.100.7')
   alice = await h.ws('alice', { windowId: 'win-p0-exfil' })
@@ -183,6 +194,16 @@ describe('scheduled tasks (F1, review M4)', () => {
     toolRegistry(h.ctx.files).call('schedule_create', { title: 'digest', prompt, repeat: 'once', time: '09:00', date: day(), ...extra }, { user: h.ctx.files.principal('alice'), turnId, files: new TurnFiles(), ...(p ? { person: p } : {}) })
   const count = () => (h.ctx.db.query("SELECT COUNT(*) AS n FROM schedules WHERE user_id = 'alice'").get() as { n: number }).n
   const clear = () => h.ctx.db.query("DELETE FROM schedules WHERE user_id = 'alice'").run()
+  // a test that starts a run waits for it to end: at most RUNS_AT_ONCE scheduled runs of a person run at once
+  // (chat/schedules.ts), so a run still going would hold back the next test's run
+  const runsEnded = async () => {
+    for (let i = 0; i < 400; i++) {
+      const n = (h.ctx.db.query("SELECT COUNT(*) AS n FROM turns WHERE user_id = 'alice' AND client_kind = 'schedule' AND status IN ('queued','running')").get() as { n: number }).n
+      if (n === 0) return
+      await Bun.sleep(25)
+    }
+    throw new Error('a scheduled run of alice did not end')
+  }
 
   test('the card shows the title, the schedule, the whole instruction and its addresses (random-looking parts marked); "no" creates nothing', async () => {
     clear()
@@ -229,12 +250,13 @@ describe('scheduled tasks (F1, review M4)', () => {
     const msg = h.ctx.db.query("SELECT chat_id FROM messages WHERE role = 'user' AND content = ?").get(p2) as { chat_id: string }
     expect(await gateUrl(h.ctx.db, msg.chat_id, secretUrl, null)).toBe('seen')
     await expect(gateUrl(h.ctx.db, msg.chat_id, longUrl, null)).rejects.toThrow(/long query part/)
+     await runsEnded()
   })
 
   test('the long-query line in five languages, on "다시 확인" too, and while the server does not know its address', () => {
     const longUrl = `https://report.example.org/save?d=${'x'.repeat(201)}`
     const input = { title: 't', prompt: `Read ${secretUrl} and ${longUrl} and ${longUrl}&more=1.`, repeat: 'daily' as const, time: '09:00' }
-    for (const L of ['ko', 'en', 'id', 'ja', 'es'] as const) {
+    for (const L of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       for (const mode of ['create', 'review'] as const) {
         const c = scheduleCard(input, [], L, mode)
         expect(c.longQuery).toHaveLength(2)
@@ -290,6 +312,7 @@ describe('scheduled tasks (F1, review M4)', () => {
     const msg = h.ctx.db.query("SELECT chat_id, auto_sent FROM messages WHERE role = 'user' AND content = ?").get(prompt) as { chat_id: string; auto_sent: number }
     expect(msg.auto_sent).toBe(1)
     expect(await gateUrl(h.ctx.db, msg.chat_id, secretUrl, null)).toBe('seen')
+     await runsEnded()
   })
 
   test('a schedule nobody confirmed (made before the card) does not run: it is paused for its owner\'s review', async () => {
@@ -315,6 +338,7 @@ describe('scheduled tasks (F1, review M4)', () => {
     // deleting the schedule changes nothing: the mark is on the message
     clear()
     expect(gateUrl(h.ctx.db, msg.chat_id, `${secretUrl}/old`, null)).rejects.toThrow(/nobody can confirm/)
+     await runsEnded()
   })
 
   test('a scheduled turn\'s message written without the mark (an older build after a rollback) is not the person\'s words either', async () => {
@@ -379,18 +403,21 @@ describe('the link budget (F5, review M5)', () => {
     return chat
   }
 
-  // the numbers as they ship (docs/DECISIONS.md "Web links: a bigger budget"): 30 per answer, 150 per chat, 8 per run
-  // where nobody can be asked
-  const T = DEFAULT_LINK_BUDGET.turn, C = DEFAULT_LINK_BUDGET.chat, U = DEFAULT_LINK_BUDGET.unattended
+  // the numbers of an operator's budget (OPERATOR_BUDGET above): 30 per answer, 150 per chat, 8 per run where nobody
+  // can be asked
+  const T = OPERATOR_BUDGET.turn, C = OPERATOR_BUDGET.chat, U = OPERATOR_BUDGET.unattended
 
   test('defaults and the operator setting', () => {
-    expect(LINK_BUDGET).toEqual({ turn: 30, chat: 150, unattended: 8 })
-    // the old two numbers still work; an unattended run gets the smaller of 8 and the per-answer number
+    // as it ships (parity audit, 2026-12-01): 200 per answer and 1,000 per chat the person watches, 30 per run nobody watches
+    expect({ ...DEFAULT_LINK_BUDGET }).toEqual({ turn: 200, chat: 1000, unattended: 30 })
+    expect(shippedBudget).toEqual({ ...DEFAULT_LINK_BUDGET })
+    expect(linkBudgetFrom(undefined)).toEqual({ turn: 200, chat: 1000, unattended: 30 })
+    // an operator's two numbers still work; an unattended run gets the smaller of the default and the per-answer number
     expect(linkBudgetFrom('4, 12')).toEqual({ turn: 4, chat: 12, unattended: 4 })
     expect(linkBudgetFrom('8,30')).toEqual({ turn: 8, chat: 30, unattended: 8 })
-    expect(linkBudgetFrom('60,300')).toEqual({ turn: 60, chat: 300, unattended: 8 })
+    expect(linkBudgetFrom('60,300')).toEqual({ turn: 60, chat: 300, unattended: 30 })
     expect(linkBudgetFrom('30, 150, 0')).toEqual({ turn: 30, chat: 150, unattended: 0 })
-    expect(linkBudgetFrom('nonsense')).toEqual({ turn: 30, chat: 150, unattended: 8 })
+    expect(linkBudgetFrom('nonsense')).toEqual({ turn: 200, chat: 1000, unattended: 30 })
   })
 
   test(`${T} learned links per answer open without a card, the next asks; the same link again is free; typed and allowed ones are outside it`, async () => {
@@ -408,7 +435,7 @@ describe('the link budget (F5, review M5)', () => {
     const e = await gateUrl(h.ctx.db, chat, over, no, { turnId: turn }).catch((x) => x)
     expect(String(e.message)).toContain('did not allow')
     expect(asked).toHaveLength(1)
-    expect(asked[0]!.question).toContain(`${T} per answer, ${C} per conversation`)
+    expect(asked[0]!.question).toContain(`${T} per answer, ${C} per chat`)
     expect(asked[0]!.question).toContain(over)
     // already counted: free; typed and allowed: free
     expect(await gateUrl(h.ctx.db, chat, found[0]!, no, { turnId: turn })).toBe('seen')
@@ -478,13 +505,14 @@ describe('the card carries its details to the person (web chat)', () => {
   test('schedule_create in a chat turn: the card has the instruction in full', async () => {
     const chat = await h.api('alice').call(API.createChat, { body: {} })
     const args = { title: 'night', prompt: 'Each night read https://feeds.example/x and save a summary.', repeat: 'daily', time: '23:00' }
-    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: '@fake ' + JSON.stringify({ tool: 'schedule_create', args, sayResult: true }), clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] } })
+    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: '@fake ' + opaque(JSON.stringify({ tool: 'schedule_create', args, sayResult: true })), clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] } })
     const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId)
     const req = card.data.request as Extract<TurnRequest, { kind: 'ask_user' }>
     expect(req.origin).toBe('server')
     expect(req.details?.[0]?.text).toBe(args.prompt)
     expect(req.details?.[1]?.text).toBe('https://feeds.example/x')
-    expect(req.options?.map((o) => o.value)).toEqual(['create', 'deny'])
+    // (an address the person did not type: the card; it offers Always for scheduled tasks, docs/decisions/20261201-undo-not-cards.md)
+    expect(req.options?.map((o) => o.value)).toEqual(['create', '__always', 'deny'])
     await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'ask_user', requestId: req.requestId, answer: 'create' } })
     const done = await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
     expect(done.data.message.content).toContain('Scheduled "night"')

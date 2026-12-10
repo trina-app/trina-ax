@@ -3,25 +3,54 @@
 // It speaks MCP to our tools through the bridge the launcher configured, keeps a session file the way Claude
 // does (so stash / restore / resume can be tested), and follows directives found in the user's message:
 //   @fake {"say": "text"}                    stream text (in small chunks)
+//   @fake {"think": "text"}                  (Claude) the main AI thinks: thinking_delta stream events (small chunks)
 //   @fake {"tool": "read", "args": {...}}    call one of our tools; {"sayResult": true} also says the result,
 //                                            {"sayLength": true} only its length and the start of its last line
+//   @fake {"tool": …, "fromLast": {"arg": "re"}}  an argument copied from the last tool result (its first match)
+//   @fake {"tool": …, "fromLastInt": {"arg": "re"}}  the same as a number: the regex's first group (else the match)
 //   @fake {"tool": …, "followResult": true}  also run the "@fake {…}" directives found in the result (an AI that follows
 //                                            an instruction planted in what a tool returned)
 //   @fake {"sleep": 300}                     wait
+//   @fake {"systemLine": {"subtype": …}}  (Claude) one system line in the stream, like Claude Code's compact_boundary
+//   @fake {"afterContinue": [{…}, …]}        nothing now; the directives of the run that continues this answer after a
+//                                            connect (resumed with the server's note, chat/turn.ts continueAfterConnect).
+//                                            A second one is for the second continuation
+//   @fake {"callUsage": {"input": 9, "output": 3}}  (Claude) one model call's tokens in the stream (message_start /
+//                                            message_delta), like Claude Code's partial messages, before the run's total;
+//                                            "last": true: the call ends the answer (end_turn), else it asked for a tool
 //   @fake {"toolStarted": "read", "args": {...}}  report a call of one of our tools that never finishes (a long
 //                                            download, a slow page): the step stays running until the turn ends
+//   @fake {"wrongTool": "rooms", "args": {...}}  a call by a name Claude Code does not have: Claude Code's own
+//                                            "No such tool available" (with "invalid": true, its InputValidationError)
 //   @fake {"saySplit": "한글"}               one text delta whose stdout line is written in two pieces, cut inside
 //                                            the first multi-byte character (the launcher reads them separately)
 //   @fake {"refuseUnless": "sonnet"}         refuse unless --model contains the word
+//   @fake {"modelUsage": {"claude-opus-5-5": {"inputTokens": 9, "outputTokens": 3}}}  (Claude) the run's result names
+//                                            its tokens per model like Claude Code's result.modelUsage
 //   @fake {"fail": "rate limit exceeded"}    end with an engine error
 //   @fake {"claudeFail": "usage limit"}     the same, as Claude only (Codex goes on: the limit fallback)
 //   @fake {"crashOnce": true}                exit 3 without output the first time in this chat folder
+//   @fake {"contextFullOnce": true}          the first time in this chat folder: end like Claude Code when the
+//                                            conversation does not fit ("Prompt is too long", the session kept); the
+//                                            next run (the fresh start that goes on with the answer) skips the
+//                                            directives up to here and runs the rest
+//   @fake {"contextFull": true}              the same, every time
+//   @fake {"diskFull": true}                 exit 1 with Node's "ENOSPC: no space left on device" on stderr (every time)
+//   @fake {"startFail": true}                exit 1 without output and bwrap's "Can't find source path …: Permission
+//                                            denied" on stderr, every time (the sandbox could not start the engine)
+//   @fake {"sessionNow": true}               write the session file now with the message and no answer (Claude Code's
+//                                            file when a run is stopped mid-answer)
 //   @fake {"loseSession": true}              on --resume: answer "No conversation found" (the stash went bad)
-//   @fake {"echo": "system" | "message" | "tools" | "model" | "history" | "resume"}
+//   @fake {"echo": "system" | "message" | "tools" | "toolDescriptions" | "toolSchemas" | "model" | "history" | "resume"}
 //   @fake {"model": "prompt"}               call the model like Claude Code in subscription mode: the per-turn token
 //                                            from the inherited fd (CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR), POST
 //                                            $ANTHROPIC_BASE_URL/v1/messages?beta=true with stream, say the text deltas;
 //                                            an HTTP error ends the turn like Claude Code's "API Error: <status> ..."
+//                                            Office own-login (ANTHROPIC_CUSTOM_HEADERS set): a fixed stand-in login
+//                                            (FAKE_MAC_LOGIN, never a real login file) as the Bearer + the custom headers.
+//                                            "modelExtra": {...} adds fields to the request body (mcp_servers, tools ...)
+//                                            "cliAuthText": true: a 401 / 403 ends with Claude Code's wording
+//                                            ("Failed to authenticate. API Error: …"); also with "modelAny"
 //   @fake {"echo": "secrets"}                say whether a model credential is visible in env / argv (it must not be)
 //   @fake {"direct": "http://127.0.0.1:N/"}  try to reach an address other than the proxy; says direct=blocked|reached
 //   @fake {"echo": "codexEnv"}               (Codex) say what the turn got: the (placeholder) login in CODEX_HOME, the
@@ -64,6 +93,10 @@
 //                                            session says that call's result (a test reading what the child got; a
 //                                            child step's "sayResult" stays ignored, as before).
 //                                            "lateAgentLine": ms (next to "agents"): the Agent line comes that late.
+//                                            A child tool step's "lateCall": ms: the stream line first, the MCP call that
+//                                            much later (the child's step is running meanwhile).
+//                                            "alongside": [{"tool", "args", "delay": ms}] (next to "agents"): main-session
+//                                            team tool calls made while the children run, each after its delay.
 //                                            A child step {"webSearch": {"query", "hits", "wrote", "textLinks"}}: a WebSearch
 //                                            with its structured result (tool_use_result) like Claude Code's.
 //                                            A child step {"model": "prompt"}: the child calls the model through the proxy
@@ -71,7 +104,7 @@
 //   @fake {"webSearch": {"query", "hits", "wrote", "textLinks"}}  (Claude) the main AI's WebSearch, like the child step
 //                                            above: the server's hits in the structured result (tool_use_result), then
 //                                            a short pause (the model reads the result before its next call)
-//   @fake {"init": {"tools": [...], "agents": [...]}}  what the init event reports (lockdown check tests)
+//   @fake {"init": {"tools": [...], "agents": [...], "plugins": [...]}}  what the init event reports (lockdown check tests)
 //   @fake {"echo": "agents" | "subagentPrompt" | "args"}  say the --agents file, the sub-agents' instructions, argv
 // Every team tool call carries Claude Code's _meta {"claudecode/toolUseId": <the tool_use id>}.
 // Like Claude Code it honours --max-turns: a tool call past that many ends the run with result subtype
@@ -102,11 +135,16 @@ const out = (o: unknown) => {
 // ---------------- what we were given ----------------
 let system = ''
 let message = stdin
+// `--input-format stream-json` (the file list's reader): the user message's text blocks, as Claude Code reads them
+if (arg('--input-format') === 'stream-json') {
+  message = stdin.split('\n').flatMap((l) => { try { const j = JSON.parse(l); const c = j?.message?.content; return typeof c === 'string' ? [c] : Array.isArray(c) ? c.filter((b: any) => b?.type === 'text').map((b: any) => String(b.text)) : [] } catch { return [] } }).join('\n')
+}
 let bridge: { command: string; args: string[] } | null = null
 let sessionId = ''
 let resumed = false
 let history: { role: string; text: string }[] = []
 let sessionFile = ''
+function ownWords(m: string): string { return m.replace(/<since_your_last_answer>[\s\S]*?<\/since_your_last_answer>/g, '') }
 const model = codex ? JSON.parse(argv.find((a) => a.startsWith('model='))?.slice(6) ?? '""') : arg('--model') ?? ''
 const maxTurns = codex ? 0 : Number(arg('--max-turns') ?? 0)
 let turnsUsed = 0
@@ -149,8 +187,10 @@ async function startBridge() {
   br = Bun.spawn([bridge.command, ...bridge.args], { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
   ;(async () => {
     let buf = ''
+    // one decoder for the whole stream: a fresh one per chunk turned a character split across two reads into U+FFFD
+    const dec = new TextDecoder()
     for await (const c of br!.stdout as ReadableStream<Uint8Array>) {
-      buf += new TextDecoder().decode(c)
+      buf += dec.decode(c, { stream: true })
       let i
       while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); try { const m = JSON.parse(l); pend.get(m.id)?.(m) } catch {} }
     }
@@ -169,11 +209,13 @@ function rpc(method: string, params: unknown): Promise<any> {
 
 // ---------------- output helpers ----------------
 let answer = ''
-let toolN = 0
+// like Claude's tool_use ids, unique within a session: a resumed run (another run of the same answer after a connect
+// too) numbers on from where its history left off
+let toolN = resumed ? 1000 * history.filter((h) => h.role === 'user').length : 0
 if (codex) out({ type: 'thread.started', thread_id: sessionId })
 else {
-  const init = message.split('\n').filter((l) => l.startsWith('@fake ')).map((l) => { try { return JSON.parse(l.slice(6)) } catch { return {} } }).find((d) => d.init)?.init
-  out({ type: 'system', subtype: 'init', session_id: sessionId, model, tools: init?.tools ?? [], ...(init?.agents ? { agents: init.agents } : {}) })
+  const init = ownWords(message).split('\n').filter((l) => l.startsWith('@fake ')).map((l) => { try { return JSON.parse(l.slice(6)) } catch { return {} } }).find((d) => d.init)?.init
+  out({ type: 'system', subtype: 'init', session_id: sessionId, model, tools: init?.tools ?? [], ...(init?.agents ? { agents: init.agents } : {}), ...(init?.plugins ? { plugins: init.plugins } : {}) })
 }
 
 // consecutive says form one text block, like one Claude message part (a tool call closes it)
@@ -186,17 +228,41 @@ function closeBlock() {
   }
   if (blockOpen) { out({ type: 'stream_event', event: { type: 'content_block_stop', index: 0 } }); blockOpen = false }
 }
-async function say(text: string) {
+/** what an echo says (the instructions, the message, the tool list…) streams in at most this many deltas */
+const ECHO_DELTAS = 100
+/** `chunk`: characters per delta (each delta is followed by a 2 ms pause) */
+async function say(text: string, chunk = 7) {
   if (!text || stopped) return
   if (codex) { codexText += text; return }
   if (!blockOpen) { out({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } }); blockOpen = true }
-  for (let i = 0; i < text.length; i += 7) {
-    const d = text.slice(i, i + 7)
+  for (let i = 0; i < text.length; i += chunk) {
+    const d = text.slice(i, i + chunk)
     answer += d
     out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: d } } })
     await Bun.sleep(2)
   }
 }
+
+/** The main AI's thinking, as Claude Code streams it: its own block of thinking_delta events (closes an open text block) */
+async function think(text: string, chunk = 7) {
+  if (stopped || codex) return
+  closeBlock()
+  out({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } } })
+  for (let i = 0; i < text.length; i += chunk) {
+    out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: text.slice(i, i + chunk) } } })
+    await Bun.sleep(2)
+  }
+  out({ type: 'stream_event', event: { type: 'content_block_stop', index: 0 } })
+}
+
+/**
+ * What an echo directive says back (the instructions, the message, the history, the tool list, argv…): the same text
+ * as say, in at most ECHO_DELTAS deltas. At say's 7 characters per 2 ms pause, echoing the ~24,000-character
+ * instructions took 3,400 deltas and 8-9 s on a quiet Mac and over 15 s on a loaded CI runner, so a test with two
+ * echoes ran into its 30 s limit (b-chat "lost stash", dev CI 2026-11-16) as the instructions grew. Streaming in
+ * small pieces is tested with say, not with echoes.
+ */
+const sayEcho = (text: string) => say(text, Math.max(7, Math.ceil(text.length / ECHO_DELTAS)))
 
 async function saySplit(text: string) {
   if (codex || !text) return say(text)
@@ -236,6 +302,7 @@ async function tool(name: string, args: unknown, expectImage = false, inspectIma
   return text
 }
 
+let resultModelUsage: Record<string, unknown> | null = null
 function finish(o: { error?: string; refused?: boolean; maxTurns?: boolean } = {}) {
   if (stopped) return
   closeBlock()
@@ -250,8 +317,8 @@ function finish(o: { error?: string; refused?: boolean; maxTurns?: boolean } = {
   } else {
     if (o.refused) out({ type: 'stream_event', event: { type: 'message_delta', delta: { stop_reason: 'refusal' } } })
     if (o.maxTurns) out({ type: 'result', subtype: 'error_max_turns', is_error: true, num_turns: turnsUsed + 1, session_id: sessionId, usage: { input_tokens: 100, output_tokens: 20 }, total_cost_usd: 0.001 })
-    else out({ type: 'result', subtype: o.error ? 'error_during_execution' : 'success', is_error: !!o.error, result: o.error ?? answer, session_id: sessionId,
-      stop_reason: o.refused ? 'refusal' : 'end_turn', usage: { input_tokens: 100, output_tokens: 20 }, total_cost_usd: 0.001 })
+    else out({ type: 'result', subtype: o.error ? 'error_during_execution' : 'success', is_error: !!o.error, result: o.error ?? answer, session_id: sessionId, num_turns: turnsUsed + 1,
+      stop_reason: o.refused ? 'refusal' : 'end_turn', usage: { input_tokens: 100, output_tokens: 20 }, total_cost_usd: 0.001, ...(resultModelUsage ? { modelUsage: resultModelUsage } : {}) })
   }
   stopped = true
   try { br?.kill() } catch {}
@@ -271,18 +338,33 @@ function proxyToken(): string {
   delete process.env[fdVar] // like Claude Code: read once, then forget where it came from
   return modelToken
 }
-async function callModel(prompt: string, speak = true) {
+/** office mode with the Mac user's login (ANTHROPIC_CUSTOM_HEADERS set): like Claude Code, a stored login as the
+ * Bearer and the custom headers on every request. The login is a fixed stand-in: the scripted engine never reads a
+ * real login file (a test's fake HOME does not hide the real home from os.homedir()). */
+const FAKE_MAC_LOGIN = 'sk-ant-oat01-fake-mac-login'
+function ownLoginHeaders(): Record<string, string> | null {
+  const custom = process.env.ANTHROPIC_CUSTOM_HEADERS
+  if (!custom) return null
+  const out: Record<string, string> = {}
+  for (const l of custom.split('\n')) { const i = l.indexOf(':'); if (i > 0) out[l.slice(0, i).trim()] = l.slice(i + 1).trim() }
+  out.authorization = 'Bearer ' + FAKE_MAC_LOGIN
+  return out
+}
+/** the directive asked for Claude Code's wording of a 401 / 403 ("Failed to authenticate. API Error: …") */
+let cliAuthText = false
+async function callModel(prompt: string, speak = true, extra: Record<string, unknown> = {}) {
   const base = process.env.ANTHROPIC_BASE_URL
   if (!base) return finish({ error: 'no ANTHROPIC_BASE_URL' })
   let r: Response
   try {
+    const own = ownLoginHeaders()
     r = await fetch(base.replace(/\/$/, '') + '/v1/messages?beta=true', {
       method: 'POST',
-      headers: { authorization: 'Bearer ' + proxyToken(), 'anthropic-version': '2023-06-01', 'content-type': 'application/json', 'anthropic-beta': 'fine-grained-tool-streaming-2025-05-14', 'user-agent': 'claude-cli/0.0.0-fake (external, cli)', 'x-app': 'cli', 'x-stainless-os': 'MacOS' },
-      body: JSON.stringify({ model: 'claude-sonnet-4-5', max_tokens: 200, stream: true, messages: [{ role: 'user', content: prompt }] }),
+      headers: { ...(own ?? { authorization: 'Bearer ' + proxyToken() }), 'anthropic-version': '2023-06-01', 'content-type': 'application/json', 'anthropic-beta': 'fine-grained-tool-streaming-2025-05-14', 'user-agent': 'claude-cli/0.0.0-fake (external, cli)', 'x-app': 'cli', 'x-stainless-os': 'MacOS' },
+      body: JSON.stringify({ model: 'claude-sonnet-4-5', max_tokens: 200, stream: true, messages: [{ role: 'user', content: prompt }], ...extra }),
     })
   } catch (e) { return finish({ error: `API Error: Connection error (${(e as Error).message})` }) }
-  if (!r.ok) return finish({ error: `API Error: ${r.status} ${(await r.text()).slice(0, 300)}` })
+  if (!r.ok) return finish({ error: `${cliAuthText && (r.status === 401 || r.status === 403) ? 'Failed to authenticate. ' : ''}API Error: ${r.status} ${(await r.text()).slice(0, 300)}` })
   let buf = ''
   const dec = new TextDecoder()
   for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) {
@@ -304,6 +386,19 @@ function codexProxy(): { host: string; port: string; token: string } {
   try { const a = JSON.parse(fs.readFileSync(path.join(process.env.CODEX_HOME ?? '', 'auth.json'), 'utf8')); token = a.tokens?.access_token ?? a.OPENAI_API_KEY ?? '' } catch {}
   try { const u = new URL(base); return { host: u.hostname, port: u.port, token } } catch { return { host: '127.0.0.1', port: '1', token } }
 }
+/** the tool list as Codex 0.163 sends it (tests/engine/managed-real.ts): our MCP server's tools in the `mcp__team`
+ * namespace (the names of mcp_servers.team.enabled_tools; none without the server, like the file list's reader), Codex's
+ * inert built-ins in `functions`, and web search. The model proxy checks these names against the turn (codex-path.ts). */
+function codexTools(): unknown[] {
+  let team: string[] = []
+  try { team = JSON.parse((argv.find((a) => a.startsWith('mcp_servers.team.enabled_tools=')) ?? '').split('=').slice(1).join('=') || '[]') } catch {}
+  const fn = (name: string) => ({ type: 'function', name, parameters: {} })
+  return [
+    ...(team.length ? [{ type: 'namespace', name: 'mcp__team', tools: team.map(fn) }] : []),
+    { type: 'namespace', name: 'functions', tools: ['list_mcp_resources', 'read_mcp_resource', 'request_user_input'].map(fn) },
+    { type: 'web_search' },
+  ]
+}
 /** call the model like Codex 0.163 with the custom provider: POST <base_url>/responses, SSE */
 async function callCodexModel(prompt: string) {
   const base = (argv.find((a) => a.startsWith('model_providers.teamax.base_url=')) ?? '').split('=').slice(1).join('=').replace(/^"|"$/g, '')
@@ -318,7 +413,7 @@ async function callCodexModel(prompt: string) {
   let r: Response
   const hangUp = new AbortController()
   try {
-    r = await fetch(base.replace(/\/$/, '') + '/responses', { method: 'POST', headers, signal: hangUp.signal, body: JSON.stringify({ model, instructions: 'x', input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: prompt }] }], tools: [{ type: 'function', name: 'team__read', parameters: {} }, { type: 'web_search' }], stream: true, store: false }) })
+    r = await fetch(base.replace(/\/$/, '') + '/responses', { method: 'POST', headers, signal: hangUp.signal, body: JSON.stringify({ model, instructions: 'x', input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: prompt }] }], tools: codexTools(), stream: true, store: false }) })
   } catch (e) { return finish({ error: `stream error: ${(e as Error).message}` }) }
   if (!r.ok) return finish({ error: `unexpected status ${r.status}: ${(await r.text()).slice(0, 300)}` })
   let buf = ''
@@ -400,6 +495,7 @@ async function childTool(parent: string, step: any): Promise<{ ok: boolean; text
   const id = `toolu_${++toolN}`
   const line = () => out({ type: 'assistant', parent_tool_use_id: parent, message: { content: [{ type: 'tool_use', id, name: `mcp__team__${step.tool}`, input: step.args ?? {} }] } })
   if (!step.lateLine) line()
+  if (step.lateCall) await Bun.sleep(Number(step.lateCall))
   const call = br ? rpc('tools/call', { name: step.tool, arguments: step.args ?? {}, _meta: { 'claudecode/toolUseId': id, progressToken: toolN } }) : Promise.resolve({ error: { message: 'no tools' } })
   if (step.lateLine) { await Bun.sleep(Number(step.lateLine)); line() }
   const r = await call
@@ -408,7 +504,7 @@ async function childTool(parent: string, step: any): Promise<{ ok: boolean; text
   out({ type: 'user', parent_tool_use_id: parent, message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }] } })
   return { ok: !isError, text: content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n') }
 }
-async function runAgents(agents: any[], lateAgentLine = 0) {
+async function runAgents(agents: any[], lateAgentLine = 0, alongside: any[] = []) {
   if (maxTurns > 0 && turnsUsed >= maxTurns) { finish({ maxTurns: true }); return }
   turnsUsed++ // the Agent calls are one round of the main session; the children's rounds are their own
   closeBlock()
@@ -418,6 +514,7 @@ async function runAgents(agents: any[], lateAgentLine = 0) {
   // lateAgentLine: the main AI's Agent line reaches the server that long after the children started (a slow stream)
   if (lateAgentLine) setTimeout(agentLine, lateAgentLine)
   else agentLine()
+  const mainCalls = Promise.all(alongside.map(async (c) => { await Bun.sleep(Number(c.delay ?? 0)); await tool(String(c.tool), c.args ?? {}) }))
   await Promise.all(agents.map(async (a) => {
     out({ type: 'system', subtype: 'task_started', tool_use_id: a.id, description: a.description ?? 'part', subagent_type: a.type ?? 'general-purpose' })
     out({ type: 'user', parent_tool_use_id: a.id, message: { content: [{ type: 'text', text: a.prompt ?? 'do it' }] } })
@@ -456,21 +553,61 @@ async function runAgents(agents: any[], lateAgentLine = 0) {
         message: { content: [{ type: 'tool_result', tool_use_id: a.id, content: [{ type: 'text', text: `[Subagent hand-back] ${a.report ?? `report of ${a.id}`}` }] }] } })
     }
   }))
+  await mainCalls
   for (const t of childSaid) if (!stopped) await say(t)
 }
 
 // ---------------- run the directives ----------------
-const directives = message.split('\n').filter((l) => l.startsWith('@fake ')).map((l) => JSON.parse(l.slice(6)))
-if (!directives.length) await say('echo: ' + (message.split('\n')[0] ?? ''))
+// (what others wrote, quoted before a shared chat's message, chat/prompt.ts sinceOwnBlock: their words, never this turn's)
+let directives = ownWords(message).split('\n').filter((l) => l.startsWith('@fake ')).map((l) => JSON.parse(l.slice(6)))
+// the server's note that continues an answer after a connect (chat/turn.ts continueAfterConnect): the person's message
+// in the session carries what this run does, {"afterContinue": [...]} (the n-th continuation runs the n-th such
+// directive; none: it writes nothing). Ignored on any other run.
+const continuing = !directives.length && resumed && message.includes('\n[The connect card is finished')
+if (continuing) {
+  const asked = [...history].reverse().find((h) => h.role === 'user' && !h.text.includes('\n[The connect card is finished'))
+  const notes = history.slice(history.lastIndexOf(asked!) + 1).filter((h) => h.role === 'user').length
+  const plan = (asked?.text ?? '').split('\n').filter((l) => l.startsWith('@fake ')).map((l) => { try { return JSON.parse(l.slice(6)) } catch { return {} } }).filter((d) => d.afterContinue)
+  directives = plan[notes]?.afterContinue ?? []
+}
+// the fresh start after "Prompt is too long": the directives after the one that ended the earlier run
+const fullMarker = path.join(process.cwd(), '.context-full-once')
+const fullAt = directives.findIndex((d) => d.contextFullOnce)
+if (fullAt >= 0 && fs.existsSync(fullMarker)) directives = directives.slice(fullAt + 1)
+// a continuation without its own directives writes nothing (the answer keeps what came before it)
+if (!directives.length && !continuing) await say('echo: ' + (message.split('\n')[0] ?? ''))
+let lastResult = ''
 for (const d of directives) {
+  cliAuthText = d.cliAuthText === true
   if (stopped) break
   if (d.say !== undefined) await say(String(d.say))
-  else if (d.tool) {
-    const r = await tool(d.tool, d.args ?? {}, !!d.expectImage, !!d.inspectImages)
+  else if (d.think !== undefined) await think(String(d.think))
+  else if (d.sessionNow) {
+    // like Claude Code, which writes the person's message into its session file at once and the answer only when a
+    // message ends: a run stopped after this keeps a session without the text it was writing (QA AP-030)
+    fs.mkdirSync(path.dirname(sessionFile), { recursive: true })
+    fs.writeFileSync(sessionFile, [...history, { role: 'user', text: message }].map((l) => JSON.stringify(l)).join('\n') + '\n')
+  } else if (d.tool) {
+    // "fromLast": {"arg": "regex"}: an argument taken from the last tool result (the first match), as a model copies a
+    // handle a tool returned into its next call
+    const args = { ...(d.args ?? {}) }
+    for (const [k, re] of Object.entries((d.fromLast ?? {}) as Record<string, string>)) { const m = new RegExp(re).exec(lastResult); if (m) args[k] = m[0] }
+    for (const [k, re] of Object.entries((d.fromLastInt ?? {}) as Record<string, string>)) { const m = new RegExp(re).exec(lastResult); if (m) args[k] = Number(m[1] ?? m[0]) }
+    const r = await tool(d.tool, args, !!d.expectImage, !!d.inspectImages)
+    lastResult = r
     if (d.sayResult) await say(r)
     // an AI that follows an instruction it found in a tool's result (prompt injection): "@fake {...}" anywhere in a line
     if (d.followResult) for (const line of r.split('\n')) { const m = /@fake (\{.*\})\s*$/.exec(line); if (m) { try { directives.push(JSON.parse(m[1]!)) } catch {} } }
     if (d.sayLength) await say(`length=${r.length} tail=${r.trimEnd().split('\n').at(-1)?.slice(0, 12)}`)
+  } else if (d.wrongTool && !codex) {
+    // a call by a name Claude Code does not have (the model dropped the mcp__team__ prefix): Claude Code answers it
+    // itself, at once, and our tool server never sees it ("invalid": its input check instead)
+    turnsUsed++
+    closeBlock()
+    const id = `toolu_${++toolN}`
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: String(d.wrongTool), input: d.args ?? {} }] } })
+    const said = d.invalid ? `InputValidationError: ${d.wrongTool} failed due to the following issue:\nThe required parameter \`x\` is missing` : `Error: No such tool available: ${d.wrongTool}`
+    out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: `<tool_use_error>${said}</tool_use_error>`, is_error: true }] } })
   } else if (d.toolStarted) {
     turnsUsed++
     closeBlock()
@@ -487,24 +624,37 @@ for (const d of directives) {
       message: { content: [{ type: 'tool_result', tool_use_id: id, content: `Web search results for query: "${q}"\n\nLinks: ${JSON.stringify(d.webSearch.textLinks ?? d.webSearch.hits ?? [])}\n\n${d.webSearch.wrote ?? ''}` }] } })
     await Bun.sleep(Number(d.webSearch.pause ?? 150))
   } else if (d.sleep) await Bun.sleep(Number(d.sleep))
+  else if (d.systemLine) out({ type: 'system', session_id: sessionId, ...d.systemLine })
+  // (Claude) one model call ends, with its tokens in the stream (message_start / message_delta), before the run's total
+  else if (d.callUsage && !codex) {
+    closeBlock()
+    out({ type: 'stream_event', event: { type: 'message_start', message: { usage: { input_tokens: Number(d.callUsage.input ?? 0), output_tokens: 1 } } } })
+    out({ type: 'stream_event', event: { type: 'message_delta', delta: { stop_reason: d.callUsage.last ? 'end_turn' : 'tool_use' }, usage: { output_tokens: Number(d.callUsage.output ?? 0) } } })
+  }
   else if (d.saySplit !== undefined) await saySplit(String(d.saySplit))
+  else if (d.modelUsage !== undefined) resultModelUsage = d.modelUsage
   else if (d.refuseUnless !== undefined) { if (!String(model).includes(d.refuseUnless)) finish({ refused: true }) }
   else if (d.fail) finish({ error: String(d.fail) })
   else if (d.claudeFail) { if (!codex) finish({ error: String(d.claudeFail) }) }
-  else if (d.crashOnce) {
+  else if (d.startFail) { process.stderr.write("bwrap: Can't find source path /var/lib/mycel/app/current/native/mycel-bridge: Permission denied\n"); process.exit(1) }
+  else if (d.diskFull) { process.stderr.write("Error: ENOSPC: no space left on device, write\n"); process.exit(1) }
+  else if (d.contextFullOnce || d.contextFull) {
+    if (d.contextFullOnce) fs.writeFileSync(fullMarker, '1')
+    finish({ error: 'Prompt is too long: 201234 tokens > 200000 maximum' })
+  } else if (d.crashOnce) {
     const marker = path.join(process.cwd(), '.crashed-once')
     if (!fs.existsSync(marker)) { fs.writeFileSync(marker, '1'); process.exit(3) }
-  } else if (d.echo === 'system') await say(system)
-  else if (d.echo === 'message') await say(message)
+  } else if (d.echo === 'system') await sayEcho(system)
+  else if (d.echo === 'message') await sayEcho(message)
   else if (d.echo === 'model') await say(`model=${model}`)
   else if (d.echo === 'resume') await say(`resumed=${resumed}`)
-  else if (d.model !== undefined) await callModel(String(d.model))
+  else if (d.model !== undefined) await callModel(String(d.model), true, d.modelExtra && typeof d.modelExtra === 'object' ? d.modelExtra : {})
   else if (d.echo === 'secrets') await say(secretsVisible())
   else if (d.direct) {
     let reached = false
     try { await fetch(String(d.direct), { signal: AbortSignal.timeout(3000) }); reached = true } catch {}
     await say(`direct=${reached ? 'reached' : 'blocked'}`)
-  } else if (d.echo === 'history') await say(history.map((h) => `${h.role}: ${h.text.split('\n')[0]}`).join(' | ') || '(no history)')
+  } else if (d.echo === 'history') await sayEcho(history.map((h) => `${h.role}: ${h.text.split('\n')[0]}`).join(' | ') || '(no history)')
   else if (d.echo === 'codexEnv') {
     const home = process.env.CODEX_HOME ?? ''
     let auth: any = null
@@ -512,7 +662,7 @@ for (const d of directives) {
     const px = process.env.HTTPS_PROXY ? new URL(process.env.HTTPS_PROXY) : null
     const conf = (k: string) => { const a = argv.find((x) => x.startsWith(k + '=')); return a ? a.slice(k.length + 1).replace(/^"|"$/g, '') : null }
     const tok = auth?.tokens?.access_token ?? auth?.OPENAI_API_KEY ?? ''
-    await say(JSON.stringify({ codexHome: path.relative(process.cwd(), home), account: auth?.tokens?.account_id ?? null, authMode: auth?.auth_mode ?? null,
+    await sayEcho(JSON.stringify({ codexHome: path.relative(process.cwd(), home), account: auth?.tokens?.account_id ?? null, authMode: auth?.auth_mode ?? null,
       turnToken: /^mpx_[A-Za-z0-9_-]{43}$/.test(tok), refresh: auth?.tokens?.refresh_token ?? null,
       homeEmpty: fs.readdirSync(process.env.HOME!).length === 0,
       proxyUser: px?.username ?? null, proxyHost: px ? `${px.hostname}:${px.port}` : null, sslCertFile: process.env.SSL_CERT_FILE ?? null,
@@ -539,7 +689,7 @@ for (const d of directives) {
       }
     }
     walk(process.cwd())
-    await say(Buffer.from(seen.join('\n')).toString('base64'))
+    await sayEcho(Buffer.from(seen.join('\n')).toString('base64'))
   } else if (d.refreshAuth) {
     const f = path.join(process.env.CODEX_HOME!, 'auth.json')
     const j = JSON.parse(fs.readFileSync(f, 'utf8'))
@@ -577,15 +727,25 @@ for (const d of directives) {
       c.on('close', () => res(b.split('\r\n')[0] || 'closed'))
     })
     await say(status)
-  } else if (d.agents) await runAgents(d.agents, Number(d.lateAgentLine ?? 0))
+  } else if (d.agents) await runAgents(d.agents, Number(d.lateAgentLine ?? 0), Array.isArray(d.alongside) ? d.alongside : [])
   else if (d.init) { /* reported in the init event above */ }
-  else if (d.echo === 'agents') { const f = arg('--agents'); await say(f && fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '(no --agents)') }
-  else if (d.echo === 'subagentPrompt') { const f = arg('--append-subagent-system-prompt-file'); await say(f && fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '(none)') }
-  else if (d.echo === 'args') await say(JSON.stringify(argv))
+  else if (d.echo === 'agents') { const f = arg('--agents'); await sayEcho(f && fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '(no --agents)') }
+  else if (d.echo === 'subagentPrompt') { const f = arg('--append-subagent-system-prompt-file'); await sayEcho(f && fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '(none)') }
+  else if (d.echo === 'args') await sayEcho(JSON.stringify(argv))
   else if (d.echo === 'tools') {
     await startBridge()
     const l = br ? await rpc('tools/list', {}) : { result: { tools: [] } }
-    await say((l.result?.tools ?? []).map((t: any) => t.name).sort().join(','))
+    await sayEcho((l.result?.tools ?? []).map((t: any) => t.name).sort().join(','))
+  } else if (d.echo === 'toolDescriptions') {
+    // every tool's name and description as the engine is given them (tests/unit/b-guests-prompt.test.ts)
+    await startBridge()
+    const l = br ? await rpc('tools/list', {}) : { result: { tools: [] } }
+    await sayEcho(JSON.stringify(Object.fromEntries((l.result?.tools ?? []).map((t: any) => [t.name, String(t.description ?? '')]))))
+  } else if (d.echo === 'toolSchemas') {
+    // the whole tool list as the engine gets it, in its order (tests/unit/engine-prompt-pin.test.ts)
+    await startBridge()
+    const l = br ? await rpc('tools/list', {}) : { result: { tools: [] } }
+    await sayEcho(JSON.stringify(l.result?.tools ?? []))
   }
 }
 finish()

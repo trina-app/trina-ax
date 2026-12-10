@@ -87,6 +87,63 @@ test('Members: title with the count, one line, Invite; search and the Role filte
   expect(realErrors(errors)).toEqual([])
 })
 
+test('Members: Invite links lists only the links that still work; no open link, no section; no guests, no Guests section', async ({ page, browser }) => {
+  await reset(page)
+  const errors = watchConsole(page)
+  await signIn(page)
+  // member links: one used, one past its date (the list's answer is changed below), one open
+  const used = await post(page, '/api/admin/invites', { role: 'member', groupIds: [] })
+  const old = await post(page, '/api/admin/invites', { role: 'member', groupIds: [] })
+  const open = await post(page, '/api/admin/invites', { role: 'member', groupIds: [] })
+  // and one the list's answer turns into a guest link whose project went to the trash (Invite.stopped)
+  const stopped = await post(page, '/api/admin/invites', { role: 'member', groupIds: [] })
+  const ctx = await browser.newContext()
+  const accepted = await ctx.request.post(new URL(`/api/invites/${used.token}/accept`, page.url()).toString(), { data: { username: 'kim', name: 'Kim', password: 'kim password 1' }, headers: { [CSRF_HEADER]: '1' } })
+  expect(accepted.ok()).toBeTruthy()
+  await ctx.close()
+  await page.route('**/api/admin/invites', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const r = await route.fetch()
+    const body = await r.json()
+    for (const i of body.items) if (i.id === old.invite.id) i.expiresAt = new Date(Date.now() - 3600_000).toISOString()
+    for (const i of body.items) if (i.id === stopped.invite.id) Object.assign(i, { role: 'guest', groupIds: [], guestPlace: { kind: 'project', id: stopped.invite.id, name: 'Trashed plan' }, stopped: 'place_gone' })
+    await route.fulfill({ response: r, json: body })
+  })
+  await page.goto('/admin/members')
+  const rows = page.getByTestId('invite-list').locator('li')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText(t['role.member'])
+  await expect(rows.first().getByRole('button', { name: t['members.revoke'], exact: true })).toBeVisible()
+  await expect(page.getByTestId('invite-links')).not.toContainText('Trashed plan')
+  // the team has no guests: no Guests section, not even an empty row
+  await expect(page.getByTestId('guests-section')).toHaveCount(0)
+  // the Role filter's Guests still says there are none
+  await page.getByTestId('member-role-filter').selectOption('guest')
+  await expect(page.getByTestId('guests-none')).toBeVisible()
+  await page.getByTestId('member-role-filter').selectOption('all')
+  // revoking the open one leaves no working link: the section goes
+  await rows.first().getByRole('button', { name: t['members.revoke'], exact: true }).click()
+  await expect(page.getByTestId('invite-links')).toHaveCount(0)
+  expect((await (await page.request.get('/api/admin/invites')).json()).items.map((i: { id: string }) => i.id)).not.toContain(open.invite.id)
+
+  // a team invite link past its date is not listed either (its popup says why and makes a new one)
+  await post(page, '/api/admin/team-link', {})
+  await page.reload()
+  await expect(page.getByTestId('team-link-row')).toBeVisible()
+  await page.route('**/api/admin/team-link', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const r = await route.fetch()
+    const body = await r.json()
+    body.link.state = 'expired'
+    await route.fulfill({ response: r, json: body })
+  })
+  await page.reload()
+  await expect(page.getByTestId('members-table')).toBeVisible()
+  await expect(page.getByTestId('team-link-row')).toHaveCount(0)
+  await expect(page.getByTestId('invite-links')).toHaveCount(0)
+  expect(realErrors(errors)).toEqual([])
+})
+
 test('Members: "Team invite link" opens a popup; make, copy, and the page lists it quietly', async ({ page }) => {
   await reset(page)
   const errors = watchConsole(page)
@@ -102,9 +159,9 @@ test('Members: "Team invite link" opens a popup; make, copy, and the page lists 
   await expect(dialog.getByTestId('team-link-uses-input')).toHaveAttribute('placeholder', '20')
   await dialog.getByTestId('team-link-create').click()
   // after making it, the popup shows the link with Copy
-  const url = (await dialog.getByTestId('team-link-url').innerText()).trim()
+  const url = ((await dialog.getByTestId('team-link-url').textContent()) ?? '').trim()
   expect(url).toMatch(/\/join#t=tl[0-9a-f]+$/)
-  await dialog.getByRole('button', { name: t['teamLink.copyLink'] }).first().click()
+  await dialog.getByRole('button', { name: t['rooms.menu.copyLink'] }).first().click()
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(url)
   // Done closes it, focus goes back to the button
   await page.getByTestId('team-link-done').click()
@@ -113,7 +170,7 @@ test('Members: "Team invite link" opens a popup; make, copy, and the page lists 
   // the page lists it in a quiet row: uses, Copy, and "…" (settings or turn off)
   const row = page.getByTestId('team-link-row')
   await expect(row).toContainText(translate('ko', 'teamLink.uses', { used: 0, max: 20 }))
-  await row.getByRole('button', { name: t['teamLink.copyLink'] }).click()
+  await row.getByRole('button', { name: t['rooms.menu.copyLink'] }).click()
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(url)
   // Esc closes the popup too
   await row.getByTestId('member-more').click()
@@ -153,16 +210,18 @@ test('Members: the owner changes a role in the row; others read it; the rest is 
   await expect(page.getByRole('status').filter({ hasText: t['teamLink.adminHint'] })).toBeVisible()
   await expect(bobRole).toHaveValue('member')
 
-  // "…": Folders they see for anyone; the actions only for people you manage
+  // "…": Folders they see and Usage limit for anyone; the actions only for people you manage
   await rowOf(page, 'Olga').getByTestId('member-more').click()
-  await expect(page.getByRole('menu').getByRole('menuitem')).toHaveText([t['accessView.membersLink']])
+  await expect(page.getByRole('menu').getByRole('menuitem')).toHaveText([t['accessView.membersLink'], t['budgets.memberMenu']])
   await page.keyboard.press('Escape')
   await expect(rowOf(page, 'Olga').getByTestId('member-more')).toBeFocused()
   await rowOf(page, 'Bob').getByTestId('member-more').click()
   const menu = page.getByRole('menu')
-  await expect(menu.getByRole('menuitem')).toHaveText([t['accessView.membersLink'], t['common.edit'], t['members.reset'], t['members.resetLinkButton'], t['members.disable'], t['common.delete']])
+  await expect(menu.getByRole('menuitem')).toHaveText([t['accessView.membersLink'], t['budgets.memberMenu'], t['common.edit'], t['members.reset'], t['members.resetLinkButton'], t['members.disable'], t['common.delete']])
   // arrow keys move through the items
   await expect(menu.getByRole('menuitem').first()).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByTestId('member-usage-limit-bob')).toBeFocused()
   await page.keyboard.press('ArrowDown')
   await expect(page.getByTestId('edit-member-bob')).toBeFocused()
   await page.keyboard.press('Enter')
@@ -217,14 +276,16 @@ test('Groups: title with the count, search, quiet rows; Edit and Delete in "…"
   expect(realErrors(errors)).toEqual([])
 })
 
-test('Folder permissions: the same header, with the by folder / by person switch under the line', async ({ page }) => {
+test('Folder permissions: the same header, with the Folders / What a person can open switch under the line', async ({ page }) => {
   await reset(page)
   await signIn(page)
   await page.goto('/admin/folders')
   const header = page.getByTestId('folders-header')
   await expect(header).toContainText(t['folders.pageDesc'])
-  await header.getByRole('tab', { name: t['accessView.byPerson'] }).click()
+  await expect(header.getByRole('tablist', { name: t['admin.folders'] }).getByRole('tab')).toHaveText([t['folders.tabFolders'], t['folders.tabPerson']])
+  await header.getByRole('tab', { name: t['folders.tabPerson'] }).click()
   await expect(page).toHaveURL(/view=people/)
+  await expect(page.getByTestId('access-person-search')).toBeVisible()
 })
 
 test('People pages at phone width: stacked rows, nothing sticks out', async ({ page }) => {
@@ -236,7 +297,14 @@ test('People pages at phone width: stacked rows, nothing sticks out', async ({ p
   await page.goto('/admin/members')
   await expect(page.getByTestId('members-list')).toBeVisible()
   await expect(page.getByTestId('members-table')).toHaveCount(0)
-  await expect(page.getByTestId('member-card-carol')).toContainText('carol@example.com')
+  // a compact row (components/CompactRow.tsx): the username on the second line when it is not the name; the email only
+  // when the search found the person by it
+  const carol = page.getByTestId('member-card-carol')
+  await expect(carol).toContainText('carol')
+  await expect(page.getByTestId('member-email-carol')).toHaveCount(0)
+  await page.getByTestId('member-search').fill('example.com')
+  await expect(page.getByTestId('member-email-carol')).toHaveText('carol@example.com')
+  await page.getByTestId('member-search').fill('')
   await expect(page.getByTestId('member-card-bob').getByTestId('member-role-bob')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(PHONE.width)
   await page.goto('/admin/groups')

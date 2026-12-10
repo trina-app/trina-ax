@@ -13,7 +13,7 @@ import { useSession } from '../../src/store/session'
 import { currentCount, startSessionMarkers, stopSessionMarkers, useSessionMarkers, WEB_BADGE_MS } from '../../src/store/sessionMarkers'
 import { badgeHintKey } from '../../src/components/settings/PushNotifications'
 import { ME, room } from './rooms-fixtures'
-import { MOBILE_CAPABILITIES, type MobileConfig } from '../../../mobile/src/protocol'
+import { BADGE_CAPABILITY, MOBILE_CAPABILITIES, type MobileConfig } from '../../../mobile/src/protocol'
 
 const chat = (o: Partial<Chat> = {}): Chat => ({ id: uuidv7(), projectId: null, title: 'Weekly report', engine: 'claude-code', model: null, createdAt: '2026-11-07T00:00:00.000Z', updatedAt: '2026-11-07T00:00:10.000Z', deletedAt: null, runState: 'idle', ...o })
 const settle = () => new Promise((r) => setTimeout(r, WEB_BADGE_MS + 30))
@@ -64,22 +64,23 @@ describe('the icon of an installed web app', () => {
     const c = chat({ unseen: true })
     useChats.setState({ chats: [c, chat({ waiting: true, runState: 'running' })] })
     useRooms.setState({ rooms: [room({ kind: 'dm', unreadCount: 2 }), room({ kind: 'team', unreadCount: 5 }), room({ kind: 'dm', unreadCount: 4, hidden: true })] })
-    expect(currentCount().n).toBe(3)
+    // two chats and the DM's two unread messages (each message counts: docs/decisions/20261120-push-every-message.md)
+    expect(currentCount().n).toBe(4)
     // a burst: nothing yet, then one call with the settled n
     expect(calls).toEqual(['clear'])
     await settle()
-    expect(calls).toEqual(['clear', 3])
+    expect(calls).toEqual(['clear', 4])
     // the same n again: no call
     useRooms.setState({ rooms: [...useRooms.getState().rooms] })
     await settle()
-    expect(calls).toEqual(['clear', 3])
+    expect(calls).toEqual(['clear', 4])
     useSessionMarkers.getState().setOnScreen(c.id)
     await settle()
-    expect(calls).toEqual(['clear', 3, 2])
+    expect(calls).toEqual(['clear', 4, 3])
     useChats.setState({ chats: [] })
     useRooms.setState({ rooms: [] })
     await settle()
-    expect(calls).toEqual(['clear', 3, 2, 'clear'])
+    expect(calls).toEqual(['clear', 4, 3, 'clear'])
   })
 
   test('n 0 with a plain team-room message unread: the browser\'s dot (no number); a muted room or reading it clears it', async () => {
@@ -108,9 +109,9 @@ describe('the icon of an installed web app', () => {
     stub('navigator', badging())
     useRooms.setState({ rooms: [room({ kind: 'dm', unreadCount: 2 })] })
     startSessionMarkers()
-    expect(calls).toEqual([1])
+    expect(calls).toEqual([2])
     stopSessionMarkers()
-    expect(calls).toEqual([1, 'clear'])
+    expect(calls).toEqual([2, 'clear'])
   })
 
   test('a browser with setAppBadge only: 0 is setAppBadge(0)', async () => {
@@ -134,7 +135,7 @@ describe('the icon of an installed web app', () => {
       answer = async () => {}
       useRooms.setState({ rooms: [room({ kind: 'dm', unreadCount: 2 }), room({ kind: 'dm', unreadCount: 1 }), room({ kind: 'dm', unreadCount: 1 })] })
       await settle()
-      expect(calls).toEqual([1, 2, 3])
+      expect(calls).toEqual([2, 3, 4])
       expect(unhandled).toEqual([])
     } finally { process.off('unhandledRejection', onUnhandled) }
   })
@@ -146,8 +147,45 @@ describe('the icon of an installed web app', () => {
     useRooms.setState({ rooms: [room({ kind: 'dm', unreadCount: 2 })] })
     startSessionMarkers()
     stopSessionMarkers()
-    expect(dock).toEqual([1, 0])
+    expect(dock).toEqual([2, 0])
     expect(calls).toEqual([])
+  })
+
+  test('inside the phone app with badge-v1: the same n goes to the app icon once a burst settles, 0 when it stops', async () => {
+    const config: MobileConfig = { protocol: 1, appVersion: '1.0.5', platform: 'ios', nonce: 'e'.repeat(64), generation: 1, capabilities: [...MOBILE_CAPABILITIES, BADGE_CAPABILITY] }
+    const sent: { type: string; count?: number }[] = []
+    const win: Record<string, unknown> = { matchMedia: () => ({ matches: false }), mycelMobile: { ...config }, ReactNativeWebView: { postMessage: (raw: string) => { sent.push(JSON.parse(raw)) } } }
+    win.top = win; win.self = win
+    stub('window', win)
+    stub('navigator', badging())
+    startSessionMarkers()
+    useSessionMarkers.setState({ visible: true, onScreen: null })
+    // a DM and a team room at its default: n is 2, the DM's two messages (the team room's plain message wants nobody)
+    useRooms.setState({ rooms: [room({ kind: 'dm', unreadCount: 2 }), room({ kind: 'team', unreadCount: 5 })] })
+    await settle()
+    const badges = () => sent.filter((m) => m.type === 'badge').map((m) => m.count)
+    expect(badges()).toEqual([0, 2])
+    // no web badge inside the app
+    expect(calls).toEqual([])
+    stopSessionMarkers()
+    await settle()
+    expect(badges()).toEqual([0, 2, 0])
+  })
+
+  test('the phone app\'s bridge comes after the markers started (an iPhone WebView with the Badging API): the app icon still gets n', async () => {
+    const config: MobileConfig = { protocol: 1, appVersion: '1.0.5', platform: 'ios', nonce: 'f'.repeat(64), generation: 1, capabilities: [...MOBILE_CAPABILITIES, BADGE_CAPABILITY] }
+    const sent: { type: string; count?: number }[] = []
+    const win: Record<string, unknown> = { matchMedia: () => ({ matches: false }), ReactNativeWebView: { postMessage: (raw: string) => { sent.push(JSON.parse(raw)) } } }
+    win.top = win; win.self = win
+    stub('window', win)
+    stub('navigator', badging())
+    startSessionMarkers()
+    useSessionMarkers.setState({ visible: true, onScreen: null })
+    // the bridge arrives (the app's load end), then something comes in
+    win.mycelMobile = { ...config }
+    useRooms.setState({ rooms: [room({ kind: 'dm', unreadCount: 1 }), room({ kind: 'group', unreadCount: 3 })] })
+    await settle()
+    expect(sent.filter((m) => m.type === 'badge').map((m) => m.count).at(-1)).toBe(4)
   })
 
   test('inside the phone app: no web badge (the app has its own)', () => {
@@ -182,7 +220,7 @@ describe('the settings line', () => {
     expect(at({ app: true })).toBeNull()
     expect(translate('ko', 'push.badgeHint.mac')).toBe("Dock 아이콘에 숫자가 안 보이면 시스템 설정 › 알림 › Trina AX에서 '앱 아이콘에 배지 표시'를 켜 주세요.")
     expect(translate('ko', 'push.badgeHint.windows')).toContain('작업 표시줄 앱에 배지 표시')
-    for (const l of ['ko', 'en', 'id', 'ja', 'es'] as const) for (const p of ['mac', 'windows', 'ios', 'other'] as const) {
+    for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) for (const p of ['mac', 'windows', 'ios', 'other'] as const) {
       expect(translate(l, `push.badgeHint.${p}`)).not.toMatch(/[{}]|push\.badgeHint/)
     }
   })

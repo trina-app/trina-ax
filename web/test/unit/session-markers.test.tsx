@@ -6,18 +6,20 @@
 // change with `notify`, never for the chat on screen, after the wait and only while it still holds; rooms by the
 // server's own notice mark and the room's "?", one per room. The desktop app's notification click opens the chat.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { uuidv7, type Chat, type Me, type Room, type ServerEvent, type TurnRequest } from '@mycel/shared/api'
+import { uuidv7, type Chat, type Me, type ServerEvent, type TurnRequest } from '@mycel/shared/api'
 import { useLocaleStore } from '../../src/i18n'
 import { roomLightsDot, roomWantsMe } from '../../src/lib/rooms'
-import { attentionCount, iconBadge, markerOf, stillWorthTelling, waitingOrRunning } from '../../src/lib/sessionMarkers'
+import { attentionCount, iconBadge, markedChats, markerOf, stillWorthTelling, waitingOrRunning } from '../../src/lib/sessionMarkers'
+import { sharedNote } from '../../src/lib/sharedNote'
 import { useChats } from '../../src/store/chats'
+import { useChatMentions } from '../../src/store/chatMentions'
 import { dispatch } from '../../src/store/live'
 import { useRooms } from '../../src/store/rooms'
 import { useSession } from '../../src/store/session'
 import { currentCount, readToken, sideChatOnScreen, startSessionMarkers, stopSessionMarkers, tellTiming, useSessionMarkers } from '../../src/store/sessionMarkers'
 import { useUi } from '../../src/store/ui'
 import { SessionMarker } from '../../src/components/chat/ChatState'
-import { UnreadBadge } from '../../src/components/rooms/SidebarRooms'
+import { UnreadBadge } from '../../src/components/nav/RoomsList'
 import { installDom, mount, removeDom } from './dom-host'
 import { BEN, ME, message, room } from './rooms-fixtures'
 
@@ -65,57 +67,118 @@ describe('one marker per row', () => {
   })
 })
 
+describe("the AI waits on someone else's card (Chat.waitsFor)", () => {
+  const base = { runState: 'idle', waitsFor: 'Alice' } as const
+  test('a still ring that needs nothing of me, in no count and not in the waiting filter', () => {
+    expect(markerOf(base)).toEqual({ kind: 'running', reason: 'someone' })
+    expect(markerOf({ ...base, runState: 'running' })).toEqual({ kind: 'running', reason: 'someone' })
+    expect(waitingOrRunning(base)).toBe(false)
+    expect(attentionCount([{ ...base, id: 'c1' }], []).n).toBe(0)
+  })
+  test('an unseen answer of mine still needs me: its marker, the count and the notice stay', () => {
+    const unseen = { ...base, id: 'c1', unseen: true as const }
+    expect(markerOf(unseen)).toEqual({ kind: 'new', reason: 'new' })
+    expect(markerOf({ ...unseen, lastOutcome: 'error' })).toEqual({ kind: 'ask', reason: 'error' })
+    expect(attentionCount([unseen], []).n).toBe(1)
+    expect(stillWorthTelling(unseen, { notify: 'answer', here: false })).toBe(true)
+    // on screen it is seen: the wait shows again
+    expect(markerOf(unseen, { here: true })).toEqual({ kind: 'running', reason: 'someone' })
+  })
+  test('the line says what Send does: it waits while their answer runs, and goes at once on a kept card', () => {
+    const shared = (answering: { name: string; waiting?: true } | null) => ({ shared: { answering } }) as never
+    expect(sharedNote({ ...(shared({ name: 'Alice', waiting: true }) as object), waitsFor: 'Alice' } as never)).toEqual({ key: 'chat.sharedWaiting', name: 'Alice' })
+    expect(sharedNote(shared({ name: 'Alice' }))).toEqual({ key: 'chat.sharedBusy', name: 'Alice' })
+    expect(sharedNote({ ...(shared(null) as object), waitsFor: 'Alice' } as never)).toEqual({ key: 'chat.sharedWaitingCanSend', name: 'Alice' })
+    expect(sharedNote(shared(null))).toBeNull()
+  })
+  test('my own card comes first', () => {
+    expect(markerOf({ ...base, waiting: true })).toEqual({ kind: 'ask', reason: 'card' })
+  })
+})
+
+describe("⌘K's Needs attention (QA TC-419)", () => {
+  test('every chat whose row shows a marker, with that marker: "?" first, then a new answer, then the ring; the latest first in each', () => {
+    const waits = ask({ title: 'waits', updatedAt: iso(5) })
+    const failed = chat({ title: 'failed', unseen: true, lastOutcome: 'error', updatedAt: iso(30) })
+    const fresh = chat({ title: 'new', unseen: true, updatedAt: iso(40) })
+    const older = chat({ title: 'older new', unseen: true, updatedAt: iso(20) })
+    const running = chat({ title: 'running', runState: 'running', updatedAt: iso(50) })
+    const queued = chat({ title: 'queued', runState: 'queued', updatedAt: iso(45) })
+    const idle = chat({ title: 'idle', updatedAt: iso(60) })
+    const got = markedChats([idle, running, older, waits, queued, fresh, failed])
+    expect(got.map((x) => [x.chat.title, x.marker.kind, x.marker.reason])).toEqual([
+      ['failed', 'ask', 'error'], ['waits', 'ask', 'card'], ['new', 'new', 'new'], ['older new', 'new', 'new'], ['running', 'running', 'running'], ['queued', 'running', 'queued'],
+    ])
+    // each is the row's own marker (markerOf), the one the Trina list shows
+    for (const x of got) expect(x.marker).toEqual(markerOf(x.chat)!)
+  })
+
+  test('the same view as the Trina list: the chat on screen shows no dot; a card open in this window is "?"', () => {
+    const fresh = chat({ unseen: true }), other = chat({ runState: 'running' })
+    expect(markedChats([fresh, other], { here: fresh.id }).map((x) => x.chat.id)).toEqual([other.id])
+    expect(markedChats([fresh, other], { cards: new Set([other.id]) }).map((x) => [x.chat.id, x.marker.kind])).toEqual([[other.id, 'ask'], [fresh.id, 'new']])
+  })
+})
+
 describe('the one count n', () => {
-  test('chats showing ? or a dot and rooms that want me, each once; running chats do not count; amber with a ?', () => {
+  test('chats showing ? or a dot (each once) and the unread messages of the rooms that want me; running chats do not count; amber with a ?', () => {
     const shown = chat({ unseen: true })
     const chats = [ask(), chat({ unseen: true }), chat({ runState: 'running' }), chat(), shown, chat({ unseen: true, lastOutcome: 'error' })]
     const rooms = [room({ kind: 'dm', unreadCount: 4 }), room({ kind: 'team', unreadCount: 12 }), room({ kind: 'all', unreadCount: 2, mentioned: true }), room({ kind: 'group', unreadCount: 3, muted: true })]
-    // the team room's 12 plain messages are not in n: they are the other unread rooms (the icon's dot at 0)
-    expect(attentionCount(chats, rooms)).toEqual({ n: 6, ask: true, chats: 4, chatAsk: true, unread: true })
+    // 4 chats + the DM's 4 messages + 1 for the everyone room (at 멘션만 a mention counts the room once, not the 2 its
+    // row shows: review of #108, finding 1); the team room's 12 plain messages are not in n: they are the other unread
+    // rooms (the icon's dot at 0)
+    expect(attentionCount(chats, rooms)).toEqual({ n: 9, ask: true, chats: 4, chatAsk: true, unread: true })
     // the chat on screen here is seen
-    expect(attentionCount(chats, rooms, { here: shown.id })).toMatchObject({ n: 5, chats: 3 })
+    expect(attentionCount(chats, rooms, { here: shown.id })).toMatchObject({ n: 8, chats: 3 })
     expect(attentionCount([chat({ unseen: true })], [])).toEqual({ n: 1, ask: false, chats: 1, chatAsk: false, unread: false })
-    // a room whose AI waits on me is a "?" (amber), counted once even with unread messages and a mention; not the ☰ part
-    expect(attentionCount([], [room({ kind: 'dm', unreadCount: 9, mentioned: true, aiWaits: true })])).toEqual({ n: 1, ask: true, chats: 0, chatAsk: false, unread: false })
+    // a room counts its unread messages, as its row's number (docs/decisions/20261120-push-every-message.md); never a
+    // "?", not the AI chats' part
+    expect(attentionCount([], [room({ kind: 'dm', unreadCount: 9, mentioned: true })])).toEqual({ n: 9, ask: false, chats: 0, chatAsk: false, unread: false })
     expect(attentionCount([], [])).toEqual({ n: 0, ask: false, chats: 0, chatAsk: false, unread: false })
+    // my unread thread mentions add to n (the 프로젝트 list's counts), never to the AI chats' part (트리나's mark)
+    expect(attentionCount([chat({ unseen: true })], [], { mentions: 2 })).toEqual({ n: 3, ask: false, chats: 1, chatAsk: false, unread: false })
   })
 
   test('unread rooms n does not count: a plain team-room message is n 0 with the dot; a room turned off or hidden never lights it', () => {
-    // a channel message without a mention, the room at its default (mentions only): unread in the sidebar, not in n
+    // a channel message without a mention, the room at its default (mentions only): unread in the 대화 list, not in n
     const plain = room({ kind: 'team', unreadCount: 2 })
     expect(attentionCount([], [plain])).toEqual({ n: 0, ask: false, chats: 0, chatAsk: false, unread: true })
     expect(iconBadge(attentionCount([], [plain]))).toBe('dot')
-    // the everyone room at its default, and a followed reply with "replies in threads I follow" off: the dot too
+    // the everyone room at its default, and a followed thread's reply (no number: QA TC-5363): the dot too
     expect(attentionCount([], [room({ kind: 'all', unreadCount: 1 })])).toMatchObject({ n: 0, unread: true })
-    expect(attentionCount([], [room({ kind: 'team', threadsUnread: 1 })], { threadReplies: false })).toMatchObject({ n: 0, unread: true })
+    expect(attentionCount([], [room({ kind: 'team', threadsUnread: 1 })])).toMatchObject({ n: 0, unread: true })
     // a muted room (끄기, older servers: muted only), my default "nothing" (level off without a level of its own), a hidden room: no dot
     expect(attentionCount([], [room({ kind: 'team', unreadCount: 2, muted: true })])).toMatchObject({ n: 0, unread: false })
     expect(attentionCount([], [room({ kind: 'team', unreadCount: 2, muted: true, notify: { own: 'off', byDefault: 'mentions', level: 'off' } })])).toMatchObject({ n: 0, unread: false })
     expect(attentionCount([], [room({ kind: 'dm', unreadCount: 2, notify: { own: null, byDefault: 'off', level: 'off' } })])).toMatchObject({ n: 0, unread: false })
     expect(attentionCount([], [room({ kind: 'team', unreadCount: 2, hidden: true })])).toMatchObject({ n: 0, unread: false })
     expect(iconBadge(attentionCount([], [room({ kind: 'team', unreadCount: 2, muted: true })]))).toBe(0)
-    // a mention: n 1, the number (never the dot)
+    // a mention in a room at 멘션만: n 1, not the row's number (all its unread messages once one mentions me: review of
+    // #108, finding 1), never the dot; the same room at 모든 메시지 counts its messages
     const mention = room({ kind: 'team', unreadCount: 2, mentioned: true })
     expect(attentionCount([], [mention])).toMatchObject({ n: 1, unread: false })
     expect(iconBadge(attentionCount([], [mention, plain]))).toBe(1)
+    expect(attentionCount([], [room({ kind: 'all', unreadCount: 300, mentioned: true })])).toMatchObject({ n: 1 })
+    expect(attentionCount([], [room({ kind: 'team', unreadCount: 2, notify: { own: 'all', byDefault: 'mentions', level: 'all' } })])).toMatchObject({ n: 2 })
+    // a mention only inside a followed thread (no number on the row): 1
+    expect(attentionCount([], [room({ kind: 'team', threadsUnread: 1, mentioned: true })])).toMatchObject({ n: 1 })
     // the room read: nothing
     expect(iconBadge(attentionCount([], [room({ kind: 'team' })]))).toBe(0)
     expect(roomLightsDot(room({ kind: 'team', unreadCount: 1, notify: { own: 'mentions', byDefault: 'mentions', level: 'mentions' } }))).toBe(true)
     expect(roomLightsDot(room({ kind: 'team' }))).toBe(false)
   })
 
-  test('a room wants me by my level for it (the server\'s notice rule): DMs and group chats by default, mentions, followed replies', () => {
+  test('a room wants me by my level for it: DMs and group chats by default, mentions (a followed reply only with a mention)', () => {
     expect(roomWantsMe(room({ kind: 'dm', unreadCount: 1 }))).toBe(true)
     expect(roomWantsMe(room({ kind: 'group', unreadCount: 1 }))).toBe(true)
     expect(roomWantsMe(room({ kind: 'team', unreadCount: 5 }))).toBe(false)
     expect(roomWantsMe(room({ kind: 'team', unreadCount: 5, mentioned: true }))).toBe(true)
-    expect(roomWantsMe(room({ kind: 'team', threadsUnread: 1 }))).toBe(true)
-    expect(roomWantsMe(room({ kind: 'team', threadsUnread: 1 }), false)).toBe(false)
+    expect(roomWantsMe(room({ kind: 'team', threadsUnread: 1 }))).toBe(false)
+    expect(roomWantsMe(room({ kind: 'team', threadsUnread: 1, mentioned: true }))).toBe(true)
     // the room's own level: 모든 메시지 for a team room, 끄기 for a DM (mentions included)
     expect(roomWantsMe(room({ kind: 'team', unreadCount: 2, notify: { own: 'all', byDefault: 'mentions', level: 'all' } }))).toBe(true)
     expect(roomWantsMe(room({ kind: 'dm', unreadCount: 2, mentioned: true, notify: { own: 'off', byDefault: 'all', level: 'off' } }))).toBe(false)
-    // its AI waiting on me always counts
-    expect(roomWantsMe(room({ kind: 'team', aiWaits: true, notify: { own: 'off', byDefault: 'mentions', level: 'off' } }))).toBe(true)
     expect(roomWantsMe(room({ kind: 'dm' }))).toBe(false)
   })
 
@@ -148,17 +211,12 @@ describe('the markers on screen', () => {
     expect(n).toMatch(/class="[^"]*\bsize-2\b[^"]*\bbg-accent\b/)
   })
 
-  test('a room\'s one badge: ? over @ over the count', async () => {
+  test('a room\'s one badge: @ over the count', async () => {
     const live = useLocaleStore.getState().locale
     useLocaleStore.setState({ locale: 'ko' })
     try {
-      const waits = await html(<UnreadBadge room={room({ kind: 'dm', unreadCount: 3, mentioned: true, aiWaits: true })} testId="b" />)
-      expect(waits).toContain('data-ai-waits=""')
-      expect(waits).toContain('>?<')
-      expect(waits).toContain('트리나가 내 답을 기다려요')
-      expect(waits).not.toContain('>@<')
       expect(await html(<UnreadBadge room={room({ unreadCount: 3, mentioned: true })} testId="b" />)).toContain('>@<')
-      expect(await html(<UnreadBadge room={room({ unreadCount: 3 })} testId="b" />)).toContain('>3<')
+      expect(await html(<UnreadBadge room={room({ kind: 'group', unreadCount: 3 })} testId="b" />)).toContain('>3<')
       expect(await html(<UnreadBadge room={room({ unreadCount: 0 })} testId="b" />)).toBe('<div></div>')
     } finally { useLocaleStore.setState({ locale: live }) }
   })
@@ -203,7 +261,7 @@ describe('this window: /seen, notifications and toasts', () => {
     useLocaleStore.setState({ locale: 'ko' })
     useChats.setState({ chats: [], requests: {}, chatsLoaded: true })
     useRooms.setState({ rooms: [], openRoomId: null, alerts: null })
-    useUi.setState({ toasts: [], drawerOpen: false })
+    useUi.setState({ toasts: [] })
     useSession.setState({ status: { kind: 'signed-in', me: { user: { id: ME.id, name: ME.name } } as Me } })
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const u = new URL(String(input), 'http://team.localhost')
@@ -240,7 +298,7 @@ describe('this window: /seen, notifications and toasts', () => {
     useSessionMarkers.setState({ visible: false, onScreen: null })
     useChats.getState().reset()
     useRooms.setState({ rooms: [], openRoomId: null, alerts: null })
-    useUi.setState({ toasts: [], drawerOpen: false })
+    useUi.setState({ toasts: [] })
     useLocaleStore.setState({ locale: live })
     useSession.getState().signedOut()
   })
@@ -307,6 +365,8 @@ describe('this window: /seen, notifications and toasts', () => {
     const put = (c: Chat, notify?: 'card' | 'answer') => { state.set(c.id, c); dispatch(updated(c, notify)) }
     onSeen = (id) => {
       const c = state.get(id)!
+      // a card waiting on me, seen now (Chat.askSeen, QA 12-04 #76)
+      if (c.waiting && !c.askSeen) return put({ ...c, askSeen: true })
       if (!c.unseen) return
       const next = { ...c }
       delete next.unseen
@@ -318,24 +378,26 @@ describe('this window: /seen, notifications and toasts', () => {
     useSessionMarkers.getState().setOnScreen(c.id)
     await wait(5)
     seenCalls = []
-    // a card every window shows opens (Chat.waiting, notify 'card'): no /seen for a card, nothing told on screen
+    // a card every window shows opens (Chat.waiting, notify 'card') on screen: one /seen marks it seen (Chat.askSeen:
+    // 트리나's mark stops counting it, QA 12-04 #76), the server's reply ends it; nothing told on screen
     dispatch(card(c))
     put({ ...c, waiting: true }, 'card')
-    await wait(20)
-    expect(seenCalls).toEqual([])
+    await wait(40)
+    expect(seenCalls).toEqual([c.id])
+    expect(useChats.getState().chats[0]!.askSeen).toBe(true)
     // a card this window shows alone (browser_site): the list says nothing, this window hears 'card'
     put({ ...c }, 'card')
     await wait(20)
-    expect(seenCalls).toEqual([])
+    expect(seenCalls).toEqual([c.id])
     // the card answered, the answer ends while the chat is on screen: one /seen, and the server's reply ends it
     put({ ...c, runState: 'idle', unseen: true, updatedAt: iso(30) }, 'answer')
     await wait(60)
-    expect(seenCalls).toEqual([c.id])
+    expect(seenCalls).toEqual([c.id, c.id])
     expect(useChats.getState().chats[0]!.unseen).toBeUndefined()
     // the next answer: one more
     put({ ...c, runState: 'idle', unseen: true, lastOutcome: 'error', updatedAt: iso(40) })
     await wait(60)
-    expect(seenCalls).toEqual([c.id, c.id])
+    expect(seenCalls).toEqual([c.id, c.id, c.id])
     expect(notified).toEqual([])
     expect(useUi.getState().toasts).toEqual([])
   })
@@ -381,7 +443,7 @@ describe('this window: /seen, notifications and toasts', () => {
     expect(notified).toEqual([])
     await wait(80)
     expect(notified).toEqual([{ title: '주간 보고 초안', body: '새 답', tag: `chat-${c.id}`, open: `/c/${c.id}` }])
-    // a computer: the sidebar shows, no toast
+    // a computer: the rail shows, no toast
     expect(useUi.getState().toasts).toEqual([])
     openCb!(`/c/${c.id}`)
     expect(went).toEqual([`/c/${c.id}`])
@@ -390,7 +452,7 @@ describe('this window: /seen, notifications and toasts', () => {
     expect(went).toEqual([`/c/${c.id}`])
   })
 
-  test('a card that opened: told with the question; on a phone with the drawer closed also a toast with [열기]', async () => {
+  test('a card that opened: told with the question; on a phone also a toast with [열기]', async () => {
     narrow = true
     const c = chat({ runState: 'running', title: '경쟁사 분석' })
     useChats.setState({ chats: [c] })
@@ -405,6 +467,26 @@ describe('this window: /seen, notifications and toasts', () => {
     expect(went).toEqual([`/c/${c.id}`])
   })
 
+  test('several chats wait on a phone: one notice at a time, the newest chat\'s (they covered the page: gap QA 2026-12-02)', async () => {
+    narrow = true
+    const a = chat({ runState: 'running', title: '팀 점심 계획' })
+    const b = chat({ runState: 'running', title: '주간 보고 알림' })
+    useChats.setState({ chats: [a, b] })
+    dispatch(card(a))
+    dispatch(updated({ ...a, waiting: true }, 'card'))
+    await wait(80)
+    dispatch(card(b))
+    dispatch(updated({ ...b, waiting: true }, 'card'))
+    await wait(80)
+    const toasts = useUi.getState().toasts
+    expect(toasts).toHaveLength(1)
+    expect(toasts[0]).toMatchObject({ text: '주간 보고 알림', action: { label: '열기' } })
+    toasts[0]!.action!.run()
+    expect(went).toEqual([`/c/${b.id}`])
+    // the desktop app still tells each chat on its own
+    expect(notified.map((n) => n.title)).toEqual(['팀 점심 계획', '주간 보고 알림'])
+  })
+
   test('a confidential chat: neither its title nor the AI\'s question leaves the page (review 10)', async () => {
     narrow = true
     const c = chat({ runState: 'running', title: '인수 협상 조건', confidential: true })
@@ -412,14 +494,13 @@ describe('this window: /seen, notifications and toasts', () => {
     dispatch(card(c, '매각 가격을 얼마로 할까요?'))
     dispatch(updated({ ...c, waiting: true }, 'card'))
     await wait(80)
-    expect(notified).toEqual([{ title: '기밀 대화', body: '답을 기다려요', tag: `chat-${c.id}`, open: `/c/${c.id}` }])
-    expect(useUi.getState().toasts[0]).toMatchObject({ text: '기밀 대화', detail: '답을 기다려요' })
+    expect(notified).toEqual([{ title: '기밀', body: '답을 기다려요', tag: `chat-${c.id}`, open: `/c/${c.id}` }])
+    expect(useUi.getState().toasts[0]).toMatchObject({ text: '기밀', detail: '답을 기다려요' })
     expect(JSON.stringify([notified, useUi.getState().toasts])).not.toContain('인수')
   })
 
-  test('no toast while the drawer is open (the sidebar shows); a failure and a pause say so', async () => {
-    narrow = true
-    useUi.setState({ drawerOpen: true })
+  test('no toast on a computer (the rail shows the marks); a failure and a pause say so', async () => {
+    narrow = false
     const a = chat({ runState: 'running' })
     const b = chat({ runState: 'running' })
     useChats.setState({ chats: [a, b] })
@@ -461,15 +542,20 @@ describe('this window: /seen, notifications and toasts', () => {
     expect(useUi.getState().toasts).toEqual([])
   })
 
-  test('the dock badge follows n (chats and rooms, each once), and clears when this window stops', async () => {
+  test('the dock badge follows n (chats once each, rooms by their unread messages), and clears when this window stops', async () => {
     expect(badges.at(-1)).toBe(0)
     const c = chat({ unseen: true })
     useChats.setState({ chats: [c, ask()] })
     useRooms.setState({ rooms: [room({ kind: 'dm', unreadCount: 2 }), room({ kind: 'team', unreadCount: 5 })] })
-    expect(currentCount()).toMatchObject({ n: 3, ask: true })
-    expect(badges.at(-1)).toBe(3)
+    expect(currentCount()).toMatchObject({ n: 4, ask: true })
+    expect(badges.at(-1)).toBe(4)
     useSessionMarkers.getState().setOnScreen(c.id)
-    expect(badges.at(-1)).toBe(2)
+    expect(badges.at(-1)).toBe(3)
+    // a thread mention of me (store/chatMentions.ts) is on the dock too, and goes when it is read
+    useChatMentions.setState({ byChat: new Map([['c-m', { chatId: 'c-m', count: 1, names: ['Ben'], ids: ['n1'] }]]) })
+    expect(badges.at(-1)).toBe(4)
+    useChatMentions.setState({ byChat: new Map() })
+    expect(badges.at(-1)).toBe(3)
     stopSessionMarkers()
     expect(badges.at(-1)).toBe(0)
   })
@@ -597,18 +683,54 @@ describe('this window: /seen, notifications and toasts', () => {
       expect(notified).toEqual([{ title: 'Zoe', body: '새 메시지가 왔어요', tag: `room-${other.id}`, open: `/rooms/${other.id}`, read: at(other.id) }])
     })
 
-    test('the room\'s AI waits on me (room.updated with aiWaits): told like a card, toast on a phone; not while I look at it', async () => {
-      narrow = true
-      const team = room({ kind: 'team', name: 'acme-design' })
-      const open = room({ kind: 'team', name: 'open-room' })
-      useRooms.setState({ rooms: [team, open], openRoomId: open.id })
-      const upd = (r: Room): ServerEvent => ({ type: 'room.updated', seq: ++seq, at: Date.now(), data: { roomId: r.id, change: 'updated', room: r } })
-      dispatch(upd({ ...team, aiWaits: true }))
-      dispatch(upd({ ...open, aiWaits: true }))
+  })
+
+  // a thread under a shared AI chat's answer (store/sessionMarkers.ts chatThreadEvent): the server's `notice` on the
+  // chat.thread event (chat/threads.ts sendReply) is told like a room's, one per thread, never while it is on screen
+  describe('threads under a shared chat\'s answer', () => {
+    const chatThread = (chatId: string, rootId: string, o: { notice?: 'mention' | 'reply'; change?: 'reply' | 'read' } = {}): ServerEvent => ({
+      type: 'chat.thread', seq: ++seq, at: Date.now(),
+      data: { chatId, rootId, change: o.change ?? 'reply', thread: null, ...(o.notice ? { notice: o.notice } : {}) },
+    } as ServerEvent)
+
+    test('a mention is told with the chat\'s title and opens the thread; a plain reply as a reply; nothing without a notice', async () => {
+      const c = chat({ title: 'Sincere 견적서' })
+      useChats.setState({ chats: [c] })
+      const root = uuidv7(), other = uuidv7()
+      dispatch(chatThread(c.id, root, { notice: 'mention' }))
+      dispatch(chatThread(c.id, other))
       await wait(80)
-      expect(notified).toEqual([{ title: 'acme-design', body: '트리나가 내 답을 기다려요', tag: `room-${team.id}`, open: `/rooms/${team.id}` }])
-      expect(useUi.getState().toasts.map((x) => x.text)).toEqual(['acme-design'])
-      expect(currentCount()).toMatchObject({ n: 2, ask: true, chats: 0 })
+      expect(notified).toEqual([{ title: 'Sincere 견적서', body: '스레드에서 나를 언급했어요.', tag: `chat-thread-${root}`, open: `/c/${c.id}/t/${root}` }])
+      notified = []
+      dispatch(chatThread(c.id, other, { notice: 'reply' }))
+      await wait(80)
+      expect(notified).toEqual([{ title: 'Sincere 견적서', body: '스레드에 답글이 달렸어요.', tag: `chat-thread-${other}`, open: `/c/${c.id}/t/${other}` }])
+    })
+
+    test('the thread on screen, read meanwhile or replies turned off: nothing; a mention still with replies off', async () => {
+      const c = chat()
+      useChats.setState({ chats: [c] })
+      const root = uuidv7()
+      // on screen in this window
+      stub('location', { pathname: `/c/${c.id}/t/${root}`, assign: () => {} })
+      dispatch(chatThread(c.id, root, { notice: 'mention' }))
+      await wait(80)
+      expect(notified).toEqual([])
+      stub('location', { pathname: '/', assign: () => {} })
+      // read on another device before the wait ends
+      dispatch(chatThread(c.id, root, { notice: 'mention' }))
+      dispatch(chatThread(c.id, root, { change: 'read' }))
+      await wait(80)
+      expect(notified).toEqual([])
+      // "Replies in threads I'm part of" off: a plain reply is quiet, a mention is told
+      useRooms.setState({ alerts: { threadReplies: false, quietHours: { on: false, start: '22:00', end: '08:00', weekends: false }, timeZone: 'Asia/Seoul' } })
+      dispatch(chatThread(c.id, root, { notice: 'reply' }))
+      await wait(80)
+      expect(notified).toEqual([])
+      dispatch(chatThread(c.id, root, { notice: 'reply' }))
+      dispatch(chatThread(c.id, root, { notice: 'mention' }))
+      await wait(80)
+      expect(notified.map((n) => n.body)).toEqual(['스레드에서 나를 언급했어요.'])
     })
   })
 })

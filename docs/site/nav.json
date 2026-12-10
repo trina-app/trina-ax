@@ -9,18 +9,20 @@
       { "title": "Core concepts", "pages": ["get-started/key-concepts"] }
     ] },
     { "title": "Use Trina AX", "groups": [
-      { "title": "Work with the AI", "pages": ["use/chats-and-projects", "use/team-skills", "use/mcp", "use/scheduled-tasks"] },
-      { "title": "Files and people", "pages": ["use/files-and-permissions", "use/usage-and-limits", "use/admin"] },
-      { "title": "Your account", "pages": ["use/settings-and-search"] }
+      { "title": "Work with the AI", "pages": ["use/chats-and-projects", "use/team-skills", "use/room-apps", "use/scheduled-tasks"] },
+      { "title": "Connect apps", "pages": ["use/connect-apps", "use/ai-accounts", "use/google-apps", "use/google-own-app", "use/slack", "use/mcp", "use/api-connections"] },
+      { "title": "Files and people", "pages": ["use/files-and-permissions", "use/find-work-files", "use/usage-and-limits", "use/admin", "use/guests"] },
+      { "title": "Your account", "pages": ["use/settings-and-search", "use/sign-in-with-google"] }
     ] },
     { "title": "Run and operate", "groups": [
-      { "title": "Set up", "pages": ["operate/install", "operate/configuration"] },
+      { "title": "Set up", "pages": ["operate/install", "operate/windows-pc", "operate/configuration", "operate/google-own-app-self-installed"] },
       { "title": "Keep it running", "pages": ["operate/updates-and-releases", "operate/backups", "operate/troubleshooting"] },
       { "title": "Security", "pages": ["operate/security"] }
     ] },
     { "title": "Developer guide", "groups": [
       { "title": "Understand the code", "pages": ["develop/architecture", "develop/repository-layout"] },
       { "title": "Make a change", "pages": ["develop/local-development", "develop/testing", "develop/i18n-and-design", "develop/contributing"] },
+      { "title": "Plugins", "pages": ["develop/plugins"] },
       { "title": "Releases", "pages": ["develop/versioning", "develop/core-and-trina"] }
     ] },
     { "title": "For AI agents", "groups": [

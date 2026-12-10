@@ -331,7 +331,7 @@ describe('locked down', () => {
   renders('interception alone, without the OS isolation (MYCEL_ISOLATION=none): nothing reaches this machine\'s TCP listener', () => {
     // a process of its own: the isolation is chosen once per process
     const r = Bun.spawnSync([process.execPath, path.join(import.meta.dir, '..', 'lib', 'html-pdf-interception.ts')], {
-      env: { ...process.env, MYCEL_ISOLATION: 'none', ...(BROWSER ? { MYCEL_HTML_PDF_BROWSER: BROWSER } : {}) }, timeout: 300_000,
+      env: { ...process.env, MYCEL_ISOLATION: 'none', NODE_ENV: 'test', MYCEL_HTML_PDF_TEST_NO_ISOLATION: '1', ...(BROWSER ? { MYCEL_HTML_PDF_BROWSER: BROWSER } : {}) }, timeout: 300_000,
     })
     const line = r.stdout.toString().trim().split('\n').pop()!
     const out = JSON.parse(line) as { isolation: string; cases: Record<string, string[]> }
@@ -374,6 +374,15 @@ describe('a browser that misbehaves', () => {
     const e = await run(fake('crash', `printf '{"id":1,"result":{"targ' >&4\nexit 3`))
     expect(e?.code).toBe('browser')
     expect(e?.message).toContain('stopped (3)')
+  })
+
+  // a write fails before the exit is seen (the browser closed its input, answered the first message, then stops): the
+  // print still names the exit and its stderr, not a bare "the browser closed" (queue runs dropped on this race, 12-08)
+  fakeTest('a write that fails before the exit: the browser stopped, with its message', async () => {
+    const e = await run(fake('nopipe', `exec 0<&- 3<&-\necho 'missing libnss3.so' >&2\nprintf '{"id":1,"result":{"targetId":"T"}}\\0' >&4\nsleep 0.3\nexit 3`))
+    expect(e?.code).toBe('browser')
+    expect(e?.message).toContain('stopped (3)')
+    expect(e?.message).toContain('missing libnss3.so')
   })
 
   fakeTest('not JSON, an answer to nothing asked, a forged error: no crash, the error ends the print', async () => {

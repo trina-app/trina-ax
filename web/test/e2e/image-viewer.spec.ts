@@ -7,8 +7,8 @@
 // granted by playwright.config.ts, never the computer's). A room's photo has its thread beside it on computers (the
 // viewer's column, room-file-viewer.spec.ts), so it is fitted to the stage left of it. The room is answered through
 // page.route as the team server sends it (rooms-mock.ts).
-// SHOTS_DIR=<folder>: the screenshots (1440 light fitted, 1440 dark zoomed, 390 light; 복사 at 1440 light and its toast at
-// 390 light) go there.
+// SHOTS_DIR=<folder>: the screenshots (1440 light fitted, 1440 dark zoomed, 390 light; 복사 at 1440 light: a phone's bar
+// has no 복사, QA TC-257) go there.
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
@@ -228,7 +228,7 @@ test('a click on the backdrop, ✕ and Back close it; Back stays on the room', a
   await expect(page.getByTestId('room-message')).toHaveCount(2)
 })
 
-test('the desktop app\'s 이미지 복사 gets the original: the viewer\'s picture is on the page, the one under the pointer', async ({ page }) => {
+test('the desktop app\'s 이미지 복사 gets the original: the viewer\'s picture is on the page, the one under the pointer (Shift+right-click; a plain one opens the app\'s menu, file-menu.spec.ts)', async ({ page }) => {
   await openRoom(page)
   await page.evaluate(() => {
     const w = window as unknown as { __menus: { tag: string; src: string; prevented: boolean }[] }
@@ -247,9 +247,12 @@ test('the desktop app\'s 이미지 복사 gets the original: the viewer\'s pictu
     return { tag: el?.tagName, testId: el?.dataset.testid, framed: window !== window.top }
   }, { x: box.x + box.width / 2, y: box.y + box.height / 2 })
   expect(top).toEqual({ tag: 'IMG', testId: 'image-viewer-original', framed: false })
+  await page.keyboard.down('Shift')
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' })
+  await page.keyboard.up('Shift')
   const menus = () => page.evaluate(() => (window as unknown as { __menus: { tag: string; src: string; prevented: boolean }[] }).__menus)
   await expect.poll(menus).toHaveLength(1)
+  await expect(page.getByRole('menu')).toHaveCount(0)
   expect((await menus())[0]).toMatchObject({ tag: 'IMG', prevented: false, src: expect.stringMatching(new RegExp(`/api/rooms/${ROOM_ID}/files/${SHOT_ID}$`)) })
   // the right-click did not zoom or close it
   await expect(viewer(page)).toBeVisible()
@@ -459,7 +462,8 @@ test('the room box\'s picture opens in the viewer from its own bytes, like the A
   await openRoom(page)
   // the upload is held: the picture is still only on this computer
   await page.route(new RegExp(`/api/rooms/${ROOM_ID}/files$`), () => {})
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByTestId('room-attach').click()])
+  await page.getByTestId('room-attach').click()
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByTestId('attach-computer').click()])
   await chooser.setFiles({ name: 'acme-draft.png', mimeType: 'image/png', buffer: ICON })
   await page.getByTestId('room-file-chip').getByTestId('picture-tile-open').click()
   await shown(page)
@@ -603,16 +607,5 @@ test.describe('screenshots on a phone (SHOTS_DIR)', () => {
     await shown(page)
     await page.waitForTimeout(300)
     await page.screenshot({ path: `${dir}/image-viewer-390-light.png` })
-  })
-  test('390 light, the toast after 복사', async ({ page }) => {
-    const dir = process.env.SHOTS_DIR
-    test.skip(!dir, 'only with SHOTS_DIR')
-    await openRoom(page)
-    await page.getByTestId('room-image').first().tap()
-    await shown(page)
-    await page.getByTestId('image-viewer-copy').tap()
-    await expect(page.getByTestId('toast').last()).toHaveText('이미지를 복사했어요')
-    await page.waitForTimeout(300)
-    await page.screenshot({ path: `${dir}/image-viewer-copy-toast-390-light.png` })
   })
 })

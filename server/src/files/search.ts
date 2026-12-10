@@ -8,16 +8,21 @@ import { atLeast, type Principal, type RuleSet } from '../policy/access'
 import { visiblePath, type FsCtx } from '../policy/authorize'
 import { ToolError } from '../policy/errors'
 import { walk } from '../policy/resolve'
+import { projectZoneFolders } from '../policy/zone'
 import { BackgroundTurn, ConverterStopped, extractText, isOffice, OFFICE_EXT, officeWorkersRecheck, type Tools } from './extract'
 import { inBackground } from '../tools/isolate'
-import { readRegular, sha256 } from './store'
+import { openToRead, readRegular, sha256 } from './store'
 import { readMaxBytes, rgThreads } from '../system/limits'
-import { isLegacyKorean, isUtf8 } from '@mycel/shared/text-encoding'
-import type { SourceLoc } from '@mycel/shared/api'
+import { cp949Text, isLegacyKorean, isUtf8 } from '@mycel/shared/text-encoding'
+import { isFileListName, type SourceLoc } from '@mycel/shared/api'
 import { locLabel, locsOfLines, structureOf } from './locations'
 import { makePlaceIndex, placesOfLines, readPlaceIndex, writePlaceIndex, type PlaceIndex } from './place-index'
+import { textTokens } from './vision'
+import type { OutputBudget } from './tool-budget'
+import { openDirPinned, openPinned, pinnedMode, readdirPinned, teamPathOf } from '../policy/pinned'
+import { Denied } from '../policy/errors'
 
-type Lang = 'ko' | 'en' | 'id' | 'ja' | 'es'
+type Lang = 'ko' | 'en' | 'id' | 'ja' | 'es' | 'zh'
 
 export const RG_BASE = ['--no-config', '--no-ignore', '--hidden', '--no-follow', '--one-file-system', '--max-filesize', '50M',
   '--regex-size-limit', '20M', '--dfa-size-limit', '50M', '--max-columns', '2000', '--max-columns-preview', '--no-messages']
@@ -29,13 +34,15 @@ const join = (s: string[]) => (s.length ? s.join('/') : '.')
 /** Allowed search roots under `base` for this user, plus the sub-folders inside them that must be skipped. */
 export function allowedRoots(fx: FsCtx, rules: RuleSet, user: Principal, base: string[]): { roots: string[]; excludes: string[] } {
   const acc = (s: string[]) => atLeast(rules.access(user, s), 'read')
-  // access can only change at a rule folder, at users/<x>, or at .system — collect those under base
+  // access can only change at a rule folder, at users/<x>, at .system, or (for the owner and admins) at each
+  // projects/<name> (the members-only zone, policy/zone.ts) — collect those under base
   const pts = new Map<string, string[]>()
   const add = (s: string[]) => { if (under(base, s)) pts.set(s.join('/'), s) }
-  for (const f of rules.ruleFolders()) if (f !== '') add(f.split('/'))
+  for (const f of rules.boundaryFolders()) if (f !== '') add(f.split('/'))
   add(['users', user.id])
   add(['.system'])
-  try { for (const n of fs.readdirSync(path.join(fx.root, 'users'))) add(['users', n]) } catch {}
+  try { for (const n of readdirPinned(path.join(fx.root, 'users'))) add(['users', n]) } catch {}
+  for (const z of projectZoneFolders(fx.root)) add(z)
   const sorted = [...pts.values()].sort((a, b) => a.length - b.length)
   const nearest = (p: string[]) => { let best = base; for (const q of sorted) if (under(q, p) && q.length > best.length) best = q; return best }
   const exists = (s: string[]) => { const w = walk(fx.root, s, false); return !w.problem && w.missing.length === 0 && w.actual.every((n, i) => n === s[i]) }
@@ -66,12 +73,209 @@ export interface RgRunOpts {
   /** a record longer than this (UTF-16 units) is dropped, also while it arrives, so one long line (a minified file)
    * never fills the memory. ripgrep's --json ignores --max-columns, so content mode needs this cap. */
   maxRecordChars?: number
+  /** a --json record over maxRecordChars: its type, path, line number, byte offset and match offsets (the line text
+   * itself is never held); without it, or when they cannot be read, the record is skipped (`skipped`) */
+  onLong?: (l: LongRecord) => boolean | void
   /** kill ripgrep when this signal aborts (the person started a newer search) */
   signal?: AbortSignal
 }
 
-/** Run rg; `onRecord` gets each NUL- or newline-terminated record; return false to stop (result cap). */
+/** What is kept of a --json record over the cap: from its head the type and path, from the part after the line text
+ * the line number, the byte offset of the line in the file and the first matches' byte offsets in the line. */
+export interface LongRecord { type: 'match' | 'context'; path: { text?: string; bytes?: string }; line: number; offset: number; subs: { start: number; end: number }[] }
+/** characters kept of an over-long record's head (type and path: paths are at most 4096 characters, escaped) */
+const LONG_HEAD = 16 * 1024
+/** characters kept after the line text (line number, byte offset, the first matches) */
+const LONG_META = 8 * 1024
+/** what follows the line text in a ripgrep --json record. Inside a JSON string a quote is always escaped, so `,"`
+ * never occurs in the line text and this marks the end of it */
+const LONG_MARK = '},"line_number":'
+const LONG_HEAD_RE = /^\{"type":"(match|context)","data":\{"path":(\{"(?:text|bytes)":"(?:[^"\\]|\\.)*"\})/
+/** The kept parts of an over-long record, or null when they do not read as one (it is then skipped). */
+export function longRecordOf(head: string, meta: string | null): LongRecord | null {
+  const h = LONG_HEAD_RE.exec(head)
+  if (!h || meta === null) return null
+  const m = /^\},"line_number":(\d+),"absolute_offset":(\d+),"submatches":\[/.exec(meta)
+  if (!m) return null
+  let path: LongRecord['path']
+  try { path = JSON.parse(h[2]!) } catch { return null }
+  const subs: LongRecord['subs'] = []
+  for (const s of meta.matchAll(/\},"start":(\d+),"end":(\d+)\}/g)) { subs.push({ start: Number(s[1]), end: Number(s[2]) }); if (subs.length >= 20) break }
+  return { type: h[1] as LongRecord['type'], path, line: Number(m[1]), offset: Number(m[2]), subs }
+}
+
+/**
+ * Run rg; `onRecord` gets each NUL- or newline-terminated record; return false to stop (result cap).
+ *
+ * In the team folder on Linux, ripgrep never names a folder it was given from the team root: a folder on the way could
+ * be swapped for a link to another group's folder between the permission check and the search (policy/pinned.ts). Each
+ * root is opened without a link at any step and searched from there (its working folder `/proc/<pid>/fd/<n>`, `.`; a
+ * root that is a file: `/proc/<pid>/fd/<n>` of the file opened), one ripgrep per root, and the paths it reports are
+ * put back as team paths. ripgrep follows no link inside (RG_BASE --no-follow).
+ */
 export async function runRg(rg: string, args: string[], cwd: string, sep: '\n' | '\0', onRecord: (r: string) => boolean | void, timeoutMs: number, o: RgRunOpts = {}): Promise<RgResult> {
+  const split = pinnedMode() === 'linux' ? splitRoots(cwd, args) : null
+  if (!split) return runRgOnce(rg, args, cwd, sep, onRecord, timeoutMs, o)
+  // an option this module does not know (it could take a value and hide the separator): never guessed
+  if ('unknown' in split) return { code: 2, killed: null, err: `ripgrep option not known to the team-folder search: ${split.unknown}`, skipped: 0 }
+  const until = Date.now() + timeoutMs
+  const all: RgResult = { code: 0, killed: null, err: '', skipped: 0 }
+  const codes: (number | null)[] = []
+  /** a root that could not be searched (anything but "not there"): said in `err` and as exit code 2, never silent */
+  const failed = (root: string, why: string) => { codes.push(2); all.err = (all.err + `root not searched: ${root}: ${why}\n`).slice(0, 2000) }
+  for (const root of split.roots) {
+    const left = until - Date.now()
+    if (left <= 0) { all.killed = 'timeout'; break }
+    if (o.signal?.aborted) { all.killed = 'abort'; break }
+    const rootArgs = rebaseGlobs(split.opts, root)
+    if (rootArgs === 'excluded') continue
+    let fd: number
+    const abs = path.join(cwd, ...(root === '.' ? [] : root.split('/')))
+    let file = false
+    try {
+      // a folder (or the team root itself); a root that is a file is opened as that file
+      try { fd = openDirPinned(abs) } catch (e: any) {
+        if (e?.code !== 'ENOTDIR') throw e
+        fd = openPinned(abs, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK)
+        if (!fs.fstatSync(fd).isFile()) { fs.closeSync(fd); failed(root, 'not a folder or a regular file'); continue }
+        file = true
+      }
+    } catch (e: any) {
+      // gone: as ripgrep says nothing of a root that is not there (--no-messages); anything else (a link now, no
+      // access, too many open files) is a failure the caller sees
+      if (e?.code !== 'ENOENT') failed(root, e instanceof Denied ? e.message : String(e?.code ?? e?.message ?? e))
+      continue
+    }
+    try {
+      const fdPath = `/proc/${process.pid}/fd/${fd}`
+      const back = recordRewriter(file ? { from: fdPath, to: root } : { from: '.', to: root === '.' ? '.' : root })
+      const r = await runRgOnce(rg, [...rootArgs, '--', file ? fdPath : '.'], file ? cwd : fdPath, sep, (rec) => {
+        const x = back.record(rec)
+        return x === null ? undefined : onRecord(x)
+      }, left, o.onLong ? { ...o, onLong: (l) => { const x = back.long(l); return x ? o.onLong!(x) : undefined } } : o)
+      all.skipped += r.skipped
+      if (r.err) all.err = (all.err + r.err).slice(0, 2000)
+      codes.push(r.code)
+      if (r.killed) { all.killed = r.killed; break }
+    } finally { fs.closeSync(fd) }
+  }
+  // as one ripgrep: 2 an error in any, 0 a match in any, else 1 (nothing matched); null: killed
+  all.code = codes.includes(2) ? 2 : codes.includes(0) ? 0 : codes.includes(null) ? null : 1
+  return all
+}
+
+/** ripgrep options that take a value (the next argument, or `--name=value`) */
+const RG_VALUE_OPTS = new Set(['-e', '--regexp', '-f', '--file', '-g', '--glob', '--iglob', '-t', '--type', '-T', '--type-not', '--type-add',
+  '-E', '--encoding', '-m', '--max-count', '-A', '--after-context', '-B', '--before-context', '-C', '--context', '--max-filesize',
+  '--regex-size-limit', '--dfa-size-limit', '-M', '--max-columns', '--sort', '--sortr', '-j', '--threads', '-d', '--max-depth',
+  '--engine', '--path-separator', '-r', '--replace'])
+/** ripgrep options without a value that the callers use */
+const RG_FLAGS = new Set(['--no-config', '--no-ignore', '--hidden', '--no-follow', '--one-file-system', '--max-columns-preview',
+  '--no-messages', '--files', '--null', '-i', '--ignore-case', '-s', '--case-sensitive', '-S', '--smart-case', '-F', '--fixed-strings',
+  '-U', '--multiline', '--multiline-dotall', '--json', '--count-matches', '-c', '--count', '--with-filename', '-H', '--no-filename',
+  '-l', '--files-with-matches', '--glob-case-insensitive', '-n', '--line-number', '-N', '--no-line-number', '--no-heading',
+  '-a', '--text', '-0', '-w', '--word-regexp', '-x', '--line-regexp', '-v', '--invert-match', '--pcre2', '-P', '-o', '--only-matching',
+  '--crlf', '--color=never', '--column', '--trim', '-q', '--quiet', '--stats'])
+
+type RgOpt = { name: string; value?: string; joined?: boolean }
+
+/**
+ * A ripgrep run in the team root, parsed: its options (each with its value: a pattern after -e is a value, never an
+ * option or the separator, whatever it reads) and the roots after the first `--` that is not a value. null: not the
+ * team root, or no roots (one plain run, from the team root itself). `unknown`: an option not known here.
+ */
+function splitRoots(cwd: string, args: string[]): { opts: RgOpt[]; roots: string[] } | { unknown: string } | null {
+  const t = teamPathOf(cwd)
+  if (!t || t.segs.length) return null
+  const opts: RgOpt[] = []
+  let i = 0
+  for (; i < args.length; i++) {
+    const a = args[i]!
+    if (a === '--') break
+    const eq = a.startsWith('--') ? a.indexOf('=') : -1
+    const name = eq > 0 ? a.slice(0, eq) : a
+    if (RG_VALUE_OPTS.has(name)) {
+      if (eq > 0) { opts.push({ name, value: a.slice(eq + 1), joined: true }); continue }
+      if (i + 1 >= args.length) return { unknown: `${a} without its value` }
+      opts.push({ name, value: args[++i]! })
+      continue
+    }
+    if (RG_FLAGS.has(a)) { opts.push({ name: a }); continue }
+    return { unknown: a }
+  }
+  if (i >= args.length - 1) return null
+  const roots = args.slice(i + 1).map((r) => r.replace(/^\.\//, '').replace(/\/+$/, '') || '.')
+  if (roots.some((r) => r.startsWith('/') || r.split('/').includes('..'))) return { unknown: 'a root outside the team folder' }
+  return { opts, roots }
+}
+
+/**
+ * The options of a run in the team root, for a run from `root`: an exclusion glob anchored at the team root (excludeArgs:
+ * `!<path>`, `!<path>/**`) is kept below `root` (its path made relative to it) and left out elsewhere; a glob without
+ * a slash (a name) stays; every other option goes as it was given. 'excluded': `root` itself is excluded.
+ */
+function rebaseGlobs(opts: readonly RgOpt[], root: string): string[] | 'excluded' {
+  const out: string[] = []
+  const pre = root === '.' ? '' : globEscape(root) + '/'
+  const emit = (o: RgOpt, value = o.value) => { if (value === undefined) out.push(o.name); else if (o.joined) out.push(`${o.name}=${value}`); else out.push(o.name, value) }
+  for (const o of opts) {
+    if (o.name !== '--glob' && o.name !== '-g' && o.name !== '--iglob') { emit(o); continue }
+    const g = o.value!
+    const neg = g.startsWith('!'), body = neg ? g.slice(1) : g
+    if (!body.includes('/') || !pre) { emit(o); continue }
+    // a path glob that is not an exclusion: matched against the path from the team root, so given as it was would
+    // match nothing below a root; the callers never make one (a person's path glob is matched in search.ts itself)
+    if (!neg) { emit(o, body.startsWith(pre) ? body.slice(pre.length) : g); continue }
+    const dir = body.replace(/\/\*\*$/, '')
+    if (pre.startsWith(dir + '/')) return 'excluded'
+    if (body.startsWith(pre)) emit(o, '!' + body.slice(pre.length))
+  }
+  return out
+}
+
+/** ripgrep's output from a run in a root, its paths put back as team paths (`from`: what ripgrep printed for the
+ * root, `.` or the descriptor's path; `to`: the root's team path). A record whose path is not text is dropped. */
+function recordRewriter(m: { from: string; to: string }) {
+  const json = (s: string) => JSON.stringify(s).slice(1, -1)
+  const fix = (p: string): string | null => {
+    if (m.from === '.') {
+      if (m.to === '.') return p
+      if (p.startsWith('./')) return `${m.to}/${p.slice(2)}`
+      return p === '.' ? m.to : null
+    }
+    return p === m.from ? m.to : p.startsWith(m.from + '/') ? m.to + p.slice(m.from.length) : null
+  }
+  const textKey = '"path":{"text":"'
+  return {
+    record(rec: string): string | null {
+      if (rec.startsWith('{')) {
+        // --json: the path is the first one in the record; a quote in the line text is always escaped
+        if (rec.includes('"path":{"bytes":"')) return null
+        const at = rec.indexOf(textKey)
+        if (at < 0) return rec
+        const start = at + textKey.length
+        const end = rec.indexOf('"', start)
+        const p = (() => { try { return JSON.parse(rec.slice(start - 1, end + 1)) as string } catch { return null } })()
+        const q = p === null ? null : fix(p)
+        return q === null ? null : rec.slice(0, start) + json(q) + rec.slice(end)
+      }
+      // a path first (--files, --files-with-matches, --null with a count after it), maybe after a newline
+      const nl = rec.startsWith('\n') ? '\n' : ''
+      const body = nl ? rec.slice(1) : rec
+      const z = body.indexOf('\0')
+      const p = z >= 0 ? body.slice(0, z) : body
+      const q = fix(p)
+      return q === null ? null : nl + q + (z >= 0 ? body.slice(z) : '')
+    },
+    long(l: LongRecord): LongRecord | null {
+      if (l.path.text === undefined) return null
+      const q = fix(l.path.text)
+      return q === null ? null : { ...l, path: { text: q } }
+    },
+  }
+}
+
+async function runRgOnce(rg: string, args: string[], cwd: string, sep: '\n' | '\0', onRecord: (r: string) => boolean | void, timeoutMs: number, o: RgRunOpts = {}): Promise<RgResult> {
   if (o.signal?.aborted) return { code: null, killed: 'abort', err: '', skipped: 0 }
   const p = Bun.spawn(rgArgv(rg, args), { cwd, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env: { PATH: '/usr/bin:/bin' } })
   let killed: RgResult['killed'] = null
@@ -82,28 +286,48 @@ export async function runRg(rg: string, args: string[], cwd: string, sep: '\n' |
   const dec = new TextDecoder()
   const cap = o.maxRecordChars ?? Infinity
   let buf = ''
-  /** true while the rest of an over-long record arrives; its text is dropped up to the next separator */
-  let skipping = false
+  /** while the rest of an over-long record arrives: its head, the part after its line text (once seen), and the last
+   * characters before (the mark can span two chunks); the line text itself is dropped up to the next separator */
+  let long: { head: string; meta: string | null; tail: string } | null = null
   let skipped = 0
+  /** an over-long record is done: to onLong (false: stop), or skipped */
+  const endLong = (l: { head: string; meta: string | null }) => {
+    const r = o.onLong ? longRecordOf(l.head, l.meta) : null
+    if (!r) { skipped++; return true }
+    return o.onLong!(r) !== false
+  }
+  /** more text of the over-long record (the separator not in it) */
+  const feedLong = (l: NonNullable<typeof long>, part: string) => {
+    if (l.meta !== null) { if (l.meta.length < LONG_META) l.meta += part.slice(0, LONG_META - l.meta.length); return }
+    const both = l.tail + part
+    const at = both.indexOf(LONG_MARK)
+    if (at >= 0) l.meta = both.slice(at, at + LONG_META)
+    else l.tail = both.slice(-LONG_MARK.length)
+  }
+  const startLong = (text: string) => { const l = { head: text.slice(0, LONG_HEAD), meta: null as string | null, tail: '' }; feedLong(l, text); return l }
   try {
     outer: for await (const chunk of p.stdout) {
       let s = dec.decode(chunk, { stream: true })
-      if (skipping) {
+      if (long) {
         const i = s.indexOf(sep)
+        feedLong(long, i < 0 ? s : s.slice(0, i))
         if (i < 0) continue
-        s = s.slice(i + 1); skipping = false
+        s = s.slice(i + 1)
+        const l = long; long = null
+        if (!endLong(l)) { killed = 'cap'; p.kill('SIGKILL'); break outer }
       }
       buf += s
       let i
       while ((i = buf.indexOf(sep)) >= 0) {
         const rec = buf.slice(0, i); buf = buf.slice(i + 1)
-        if (rec.length > cap) { skipped++; continue }
+        if (rec.length > cap) { if (!endLong(startLong(rec))) { killed = 'cap'; p.kill('SIGKILL'); break outer } continue }
         if (rec && onRecord(rec) === false) { killed = 'cap'; p.kill('SIGKILL'); break outer }
       }
-      if (buf.length > cap) { buf = ''; skipping = true; skipped++ }
+      if (buf.length > cap) { long = startLong(buf); buf = '' }
     }
   } catch {}
-  if (!killed && buf && !skipping) onRecord(buf)
+  if (!killed && long) endLong(long)
+  else if (!killed && buf) onRecord(buf)
   const code = await p.exited
   clearTimeout(t)
   o.signal?.removeEventListener('abort', onAbort)
@@ -152,12 +376,18 @@ function legacyKoreanHead(head: Buffer, size: number, wholeFile: () => Buffer): 
 /** Extracted text of .docx/.pptx/.xlsx/.pdf files, mirrored under <dataDir>/textcache/<path>.txt (server-only). */
 /** The text format of the cache. Change it when extractText gives other text for the same file (2: docx headers,
  * footers and comments, pptx notes and charts; 3: body lines that start like a section label are indented; 6: slide
- * labels, Word / Hangul headings, sheet ranges and `# row N` lines, OCR page breaks, files/locations.ts), so the
- * old text is made again. */
-export const TEXT_CACHE_VERSION = '6'
+ * labels, Word / Hangul headings, sheet ranges and `# row N` lines, OCR page breaks, files/locations.ts; 7: a Word
+ * title, subtitle, author and date, and spreadsheet formulas next to their values; 8: Word tracked changes and Excel
+ * charts, ooxml.ts), so the old text is made again. */
+export const TEXT_CACHE_VERSION = '8'
 /** older formats whose text is still right, only without the newer labels: kept at the update (grep goes on using it)
  * and made again in the background (OfficeCache.upgradeOld); any other older format is removed at start */
-const UPGRADABLE_VERSIONS = new Set(['5'])
+const UPGRADABLE_VERSIONS = new Set(['5', '6', '7'])
+/** the formats whose text format 7 changed (a Word or OpenDocument title; spreadsheet formulas) */
+const V7_CHANGED = new Set(['docx', 'odt', 'xlsx', 'xls', 'ods'])
+/** format 8 changed only the text of .docx and .xlsx files (tracked changes, charts): another file of format 7 is still
+ * current, so a PDF, deck or Hangul file is not made again */
+const CHANGED_IN_8 = /\.(?:docx|xlsx)$/i
 const VERSION_FILE = '.format-version' // cache files all end in .txt, so no file of the team folder has this name
 /** What the folder's version file says: the oldest format whose server may use the folder's text as its own. Format 6
  * text only adds label lines that a format-5 server reads as plain text (it parses none of them), so the file keeps
@@ -246,7 +476,12 @@ export class OfficeCache {
   }
   /** the file's cached text is of the current format (text kept from an upgradable older format is fresh, not current) */
   current(rel: string): boolean {
-    return (this.provenance(rel) as { format?: string } | null)?.format === TEXT_CACHE_VERSION
+    const format = (this.provenance(rel) as { format?: string } | null)?.format
+    // format 7 changed only Word and spreadsheet text, format 8 only .docx and .xlsx text: a PDF's or a deck's format-6
+    // or format-7 text (OCR included) is not made again
+    if (format === TEXT_CACHE_VERSION) return true
+    if (format === '7') return !CHANGED_IN_8.test(rel)
+    return format === '6' && !V7_CHANGED.has(rel.slice(rel.lastIndexOf('.') + 1).toLowerCase())
   }
   cachePath(rel: string) { return path.join(this.dir, rel + '.txt') }
   /** the place index of a large text (files/place-index.ts) */
@@ -260,7 +495,7 @@ export class OfficeCache {
     const meta = this.provenance(rel)
     if (!meta || meta.source !== sha256(source) || this.fx.quarantine?.hasHash(meta.source)) return null
     const abs = this.cachePath(rel)
-    const text = admission.read(abs, () => fs.lstatSync(abs))
+    const text = admission.read(abs, () => fs.lstatSync(abs), undefined, { serverOwned: true })
     return text && meta.text === sha256(text.bytes) ? { ...text, hash: meta.text } : null
   }
   fresh(rel: string, st: fs.Stats) {
@@ -392,7 +627,7 @@ export class OfficeCache {
       if (retry && this.now() < retry.next) return
       const lastTry = (retry?.tries ?? 0) + 1 >= OFFICE_RETRY_MAX
       let got: { bytes: Buffer; st: fs.Stats }
-      try { got = readRegular(abs, Math.min(50 * 1024 * 1024, readMaxBytes())) } catch (e) {
+      try { got = readRegular(abs, Math.min(50 * 1024 * 1024, readMaxBytes()), lst) } catch (e) {
         try { if (lst.isFile()) this.write(rel, '', lst); else fs.rmSync(this.cachePath(rel), { force: true }) } catch { fs.rmSync(this.cachePath(rel), { force: true }) }
         throw e
       }
@@ -568,11 +803,52 @@ export class OfficeCache {
   }
 }
 
-export interface SearchDeps { fx: FsCtx; rules: RuleSet; user: Principal; rg: string; timeoutMs: number; office: OfficeCache }
+export interface SearchDeps {
+  fx: FsCtx; rules: RuleSet; user: Principal; rg: string; timeoutMs: number; office: OfficeCache
+  /** files that are not on disk, already rendered for this person (the file list's _FILES.md, files/virtual.ts): team
+   * path -> text. grep searches them first, with the same ripgrep and output; a real file at such a path is left out */
+  virtual?: ReadonlyMap<string, string>
+  /** search only `virtual` (the path named one of them) */
+  virtualOnly?: boolean
+  /** folders left out of this search, with everything below them (a shared project chat's "/" leaves out the person's
+   * own folder: chat/search-path.ts SKIP_OWN) */
+  skip?: readonly string[]
+}
 
 function rootsFor(d: SearchDeps, baseSegs: string[], baseIsFile: boolean) {
-  if (baseIsFile) return { roots: visiblePath(d.fx, d.rules, d.user, baseSegs.join('/')) ? [baseSegs.join('/')] : [], excludes: [] }
-  return allowedRoots(d.fx, d.rules, d.user, baseSegs)
+  const skipped = (p: string) => !!d.skip?.some((s) => p === s || p.startsWith(s + '/'))
+  if (baseIsFile) { const f = baseSegs.join('/'); return { roots: visiblePath(d.fx, d.rules, d.user, f) && !skipped(f) ? [f] : [], excludes: [] } }
+  const r = allowedRoots(d.fx, d.rules, d.user, baseSegs)
+  if (!d.skip?.length) return r
+  return { roots: r.roots.filter((x) => !skipped(x)), excludes: [...r.excludes, ...d.skip] }
+}
+
+/** files over the size limit named in a grep result (the count says how many there are) */
+const BIG_NAMED_MAX = 5
+/**
+ * The files under `roots` that this person can see and that ripgrep skipped for size (over RG_MAX_FILE): a listing
+ * without --max-filesize, with the search's own name glob, path glob, type and exclusions. At most BIG_NAMED_MAX names;
+ * `count` is all of them (the listing stops at 20,000 files).
+ */
+async function bigFiles(d: SearchDeps, roots: string[], excludes: string[], f: { nameGlob: string | null; pathGlob: InstanceType<typeof Bun.Glob> | null; type?: string }, timeoutMs: number): Promise<{ names: string[]; count: number }> {
+  const names: string[] = []
+  let count = 0, seen = 0
+  const real = roots.filter((r) => fs.existsSync(path.join(d.fx.root, r)))
+  if (!real.length) return { names, count }
+  const base = RG_BASE.filter((_, i) => RG_BASE[i] !== '--max-filesize' && RG_BASE[i - 1] !== '--max-filesize')
+  const args = ['--files', '--null', ...base, ...(f.type ? ['--type', f.type] : []), '--glob-case-insensitive', ...(f.nameGlob ? ['--glob', f.nameGlob] : []), ...excludeArgs(excludes), '--', ...real]
+  await runRg(d.rg, args, d.fx.root, '\0', (rec) => {
+    if (++seen > 20_000) return false
+    const rel = strip(rec)
+    let st: fs.Stats
+    try { st = fs.lstatSync(path.join(d.fx.root, rel)) } catch { return }
+    if (!st.isFile() || st.size <= RG_MAX_FILE) return
+    if (f.pathGlob && !f.pathGlob.match(rel)) return
+    if (!visiblePath(d.fx, d.rules, d.user, rel)) return
+    count++
+    if (names.length < BIG_NAMED_MAX) names.push(rel)
+  }, timeoutMs)
+  return { names: names.sort(), count }
 }
 
 // ---------------- glob ----------------
@@ -619,28 +895,149 @@ export interface GrepOpts {
   /** place labels for the lines of documents ("p.12", "sheet '매출' A12:F12"; files/locations.ts) in this language;
    * without it, no labels (the file screen's content search) */
   lang?: Lang
+  /** the AI's grep: skip this many output lines first (to read on after a result stopped at its budget) */
+  offset?: number
+  /** the AI's grep: stop the output at this budget (Claude Code cuts a tool result over 25,000 tokens), with the
+   * offset that reads on */
+  budget?: OutputBudget
+  /** the AI's grep: name the files that were not searched because they are over RG_MAX_FILE (stats.big) */
+  reportBig?: boolean
 }
 
-/** the longest ripgrep --json record that grep reads (UTF-16 units); the line of a longer record is skipped
- * (stats.longSkipped), because --json gives the whole line and ignores --max-columns. The limit is on the record, not
- * on the line: each match and each JSON escape make the record longer, so a shorter line with very many matches or
- * escaped characters can also be skipped. */
+/** the longest ripgrep --json record that grep holds (UTF-16 units): --json gives the whole line and ignores
+ * --max-columns. A longer record is never held: its line is shown as the text around its matches, read from the file
+ * (longLineText, QA TC-4901; before, the line was skipped). Only a record whose parts cannot be read, or a line that no
+ * longer fits the file, is skipped (stats.longSkipped). The limit is on the record, not on the line: each match and
+ * each JSON escape make the record longer. */
 export const RG_MAX_RECORD_CHARS = 64 * 1024
+
+/** characters shown on each side of a match in a line over the record cap, and the most matches shown of one line */
+const LONG_WINDOW = 200
+const LONG_WINDOWS = 3
+/** characters shown of a context line (-A/-B/-C) over the record cap */
+const LONG_CONTEXT_HEAD = 300
+/** at most this many bytes of one match are shown in a long line */
+const LONG_MATCH_BYTES = 400
+const numEn = (n: number) => n.toLocaleString('en-US')
+/** bytes read at a time while a long line is measured */
+const LONG_CHUNK = 1024 * 1024
+
+/** The bytes ripgrep searched, by position: the file itself (ripgrep's offsets start after a UTF-8 BOM, which it
+ * strips, as read does), or text decoded first (legacy Korean, UTF-16) as a buffer. */
+/** `read` may reuse its buffer: a piece is used before the next read */
+export interface LongSource { size: number; read(pos: number, len: number): Buffer }
+export const bufferSource = (b: Buffer): LongSource => ({ size: b.length, read: (pos, len) => b.subarray(pos, Math.min(b.length, pos + len)) })
+/** a file read in pieces through `fd` (never whole) into one reused buffer, so each piece is valid until the next
+ * read; `base` bytes of a BOM are skipped */
+export function fdSource(fd: number, size: number, base: number): LongSource {
+  let scratch: Buffer | null = null
+  return {
+    size: size - base,
+    read(pos, len) {
+      const n = Math.max(0, Math.min(len, size - base - pos))
+      if (!scratch || scratch.length < n) scratch = Buffer.allocUnsafe(Math.max(n, 64 * 1024))
+      const buf = scratch
+      let got = 0
+      while (got < n) { const k = fs.readSync(fd, buf, got, n - got, base + pos + got); if (k <= 0) break; got += k }
+      return buf.subarray(0, got)
+    },
+  }
+}
+/** back to the start of a UTF-8 character inside `b` (relative positions) */
+const charStart = (b: Buffer, i: number) => { while (i > 0 && i < b.length && (b[i]! & 0xc0) === 0x80) i--; return i }
+const isHigh = (c: number) => c >= 0xd800 && c <= 0xdbff
+const isLow = (c: number) => c >= 0xdc00 && c <= 0xdfff
+/** the last `n` UTF-16 units of `s`, never starting inside a surrogate pair */
+const lastUnits = (s: string, n: number) => { let t = s.slice(-n); if (t && isLow(t.charCodeAt(0)) && t.length < s.length) t = t.slice(1); return t }
+/** the first `n` UTF-16 units of `s`, never ending inside a surrogate pair */
+const firstUnits = (s: string, n: number) => { let t = s.slice(0, n); if (t.length < s.length && t && isHigh(t.charCodeAt(t.length - 1))) t = t.slice(0, -1); return t }
+
+/**
+ * A line over the record cap (LongRecord) as grep shows it, from the very bytes ripgrep searched: the text around the
+ * first matches with their character positions in the line (UTF-16 units, as read's char_offset counts them) and the
+ * read call that shows more, or the head of a context line. The line is measured in pieces from its UTF-8 bytes
+ * (never decoded whole), so memory stays at one piece. Null when the record does not fit the file (it changed).
+ */
+export function longLineText(src: LongSource, l: LongRecord): { note: string; text: string } | null {
+  const ls = l.offset
+  if (ls >= src.size) return null
+  // one pass over the line: its end and the UTF-16 position of each match start (a 4-byte character is 2 units)
+  const starts = l.type === 'match' ? [...new Set(l.subs.map((s) => ls + s.start))].sort((x, y) => x - y) : []
+  const unitsAt = new Map<number, number>()
+  let units = 0, le = -1, si = 0
+  for (let pos = ls; le < 0 && pos < src.size; pos += LONG_CHUNK) {
+    const b = src.read(pos, LONG_CHUNK)
+    if (!b.length) break
+    for (let i = 0; i < b.length; i++) {
+      while (si < starts.length && starts[si] === pos + i) unitsAt.set(starts[si++]!, units)
+      const c = b[i]!
+      if (c === 10) { le = pos + i; break }
+      if ((c & 0xc0) !== 0x80) units += c >= 0xf0 ? 2 : 1
+    }
+  }
+  if (le < 0) le = src.size
+  let chars = units
+  if (le > ls && src.read(le - 1, 1)[0] === 13) { le--; chars-- }
+  if (l.type === 'context' || !starts.length) {
+    const piece = src.read(ls, Math.min(le - ls, LONG_CONTEXT_HEAD * 4))
+    const text = piece.toString('utf8')
+    const head = firstUnits(piece.length === le - ls ? text : text.replace(/\uFFFD+$/, ''), LONG_CONTEXT_HEAD)
+    return { note: `[line of ${numEn(chars)} characters, its start shown; read offset=${l.line} char_offset=${head.length} for the rest] `, text: head + (head.length < chars ? '…' : '') }
+  }
+  const parts: string[] = []
+  const at: number[] = []
+  let first = -1
+  let shownTo = -1
+  for (const sub of l.subs) {
+    if (parts.length >= LONG_WINDOWS) break
+    const ms = ls + sub.start
+    const u = unitsAt.get(ms)
+    if (u === undefined || ms > le || ms < shownTo) continue
+    const from = Math.max(ls, ms - LONG_WINDOW * 4)
+    const to = Math.min(le, ls + sub.end + LONG_WINDOW * 4, ms + LONG_MATCH_BYTES + LONG_WINDOW * 4)
+    const w = src.read(from, to - from)
+    const mStart = ms - from
+    const mEnd = charStart(w, Math.min(ls + sub.end, ms + LONG_MATCH_BYTES, to) - from)
+    // the window may start inside a character: from its next character on
+    let b0 = 0
+    while (b0 < mStart && (w[b0]! & 0xc0) === 0x80) b0++
+    const before = lastUnits(w.subarray(b0, mStart).toString('utf8'), LONG_WINDOW)
+    const match = w.subarray(mStart, mEnd).toString('utf8')
+    // ... and end inside one: a cut character decodes as U+FFFD, left out
+    const tail = to === le ? w.subarray(mEnd).toString('utf8') : w.subarray(mEnd).toString('utf8').replace(/\uFFFD+$/, '')
+    const after = firstUnits(tail, LONG_WINDOW)
+    const startsAt = u - before.length
+    const endsAt = u + match.length + after.length
+    if (first < 0) first = startsAt
+    at.push(u)
+    parts.push(`${startsAt > 0 ? '…' : ''}${before}${match}${after}${endsAt < chars ? '…' : ''}`)
+    shownTo = to
+  }
+  if (!parts.length) return null
+  const where = at.length === 1 ? `match at character ${numEn(at[0]!)}` : `matches at characters ${at.map(numEn).join(', ')}`
+  return { note: `[line of ${numEn(chars)} characters; ${where}; read offset=${l.line} char_offset=${first} to see more of it] `, text: parts.join(' … ') }
+}
 
 /** One matching line (content mode): the shown path, its 1-based line number and the line text; for a document line,
  * its page, sheet row, slide or section when known (files/locations.ts). */
+/** an over-long line for grep's handler: what ripgrep kept of it, the folder it searched and whether it decoded CP949 */
+interface LongHit { long: LongRecord; cwd: string; legacy: boolean }
+
 export interface GrepHit { path: string; line: number; text: string; loc?: SourceLoc }
 
 export async function grepFiles(d: SearchDeps, baseSegs: string[], baseIsFile: boolean, o: GrepOpts) {
   const { roots, excludes } = rootsFor(d, baseSegs, baseIsFile)
-  const stats = { roots: roots.length, excludes: excludes.length, filtered: 0, officePending: 0, officeNotQueued: 0, officeRetryLater: 0, longSkipped: 0 }
+  const stats = { roots: roots.length, excludes: excludes.length, filtered: 0, officePending: 0, officeNotQueued: 0, officeRetryLater: 0, longSkipped: 0, big: 0 }
   const hits: GrepHit[] = []
-  if (!roots.length) return { text: 'No matches', truncated: false, timedOut: false, stats, files: new Set<string>(), hits }
+  if (!roots.length && !d.virtual?.size) return { text: 'No matches', truncated: false, timedOut: false, stats, files: new Set<string>(), hits, big: [] as string[] }
   // user glob: basename-only globs go to ripgrep; globs with "/" are matched here against the result path
   if (o.glob?.startsWith('!')) throw new ToolError('negated globs are not supported')
   const pathGlob = o.glob && o.glob.includes('/') ? new Bun.Glob(o.glob) : null
   const nameGlob = o.glob && !o.glob.includes('/') ? o.glob : null
   const common: string[] = [...RG_BASE]
+  // paged results (the AI's grep: offset and budget) must come in the same order every call: ripgrep's threads give
+  // files in any order, so offset=N would skip some and repeat others
+  if (o.offset !== undefined || o.budget) common.push('--sort', 'path')
   if (o.type) common.push('--type', o.type)
   common.push(o.ignoreCase ? '-i' : '-s')
   if (o.fixed) common.push('-F')
@@ -654,9 +1051,12 @@ export async function grepFiles(d: SearchDeps, baseSegs: string[], baseIsFile: b
   /** files whose content (or the fact that they match) went into the result */
   const files = new Set<string>()
   const seen = new Map<string, boolean>()
+  const listFolders = new Set([...(d.virtual?.keys() ?? [])].map((k) => k.slice(0, Math.max(0, k.lastIndexOf('/')))))
+  const shadowed = (rel: string) => !!d.virtual?.size && isFileListName(rel.slice(rel.lastIndexOf('/') + 1)) && listFolders.has(rel.slice(0, Math.max(0, rel.lastIndexOf('/'))))
   const ok = (shown: string, real: string) => {
     if (!seen.has(real)) {
-      let v = !!visiblePath(d.fx, d.rules, d.user, real)
+      // a virtual file was rendered for this person: every line of it passed visiblePath already
+      let v = d.virtual?.has(real) || !!visiblePath(d.fx, d.rules, d.user, real)
       if (!v) stats.filtered++
       if (v && pathGlob && !pathGlob.match(shown)) v = false
       seen.set(real, v)
@@ -664,7 +1064,49 @@ export async function grepFiles(d: SearchDeps, baseSegs: string[], baseIsFile: b
     return seen.get(real)!
   }
   let truncated = false
-  const push = (s: string) => { if (out.length >= o.limit) { truncated = true; return false } out.push(s); return true }
+  /** output lines left out for `offset`; the result stopped at its budget (`budget`) */
+  let offsetSkipped = 0
+  let budgetCut = false
+  let usedChars = 0, usedTokens = 0
+  /** for each line of `out`: its file and its index in `hits` (-1: none), so a cut after the place labels keeps both right */
+  const meta: { real: string | null; hit: number }[] = []
+  /** true: shown; 'cut': shown cut, and the result is full (record it, then stop); false: the result is full (stop);
+   * null: left out for `offset` (go on) */
+  const push = (s: string, real: string | null = null): boolean | 'cut' | null => {
+    if (o.offset && offsetSkipped < o.offset) { offsetSkipped++; return null }
+    if (out.length >= o.limit) { truncated = true; return false }
+    if (o.budget) {
+      const t = textTokens(s) + 1
+      if (usedChars + s.length + 1 > o.budget.chars || usedTokens + t > o.budget.tokens) {
+        // one line longer than the whole budget: its start, so the result is never empty
+        truncated = true; budgetCut = true
+        // the start of it is shown: its file is read (files, hits) like any shown line
+        if (!out.length) { out.push(s.slice(0, Math.min(o.budget.chars, o.budget.tokens)).replace(/[\uD800-\uDBFF]$/, '') + ' … (line cut: read the file at this line for all of it)'); meta.push({ real, hit: -1 }); usedChars = o.budget.chars; return 'cut' }
+        return false
+      }
+      usedChars += s.length + 1; usedTokens += t
+    }
+    out.push(s); meta.push({ real, hit: -1 }); return true
+  }
+  /** The place labels (added after ripgrep) make lines longer: the lines past the budget are dropped again, with their
+   * files and hits, and the result says the offset that reads on from there. */
+  const reCut = () => {
+    if (!o.budget) return
+    let chars = 0, tokens = 0, keep = 0
+    for (; keep < out.length; keep++) {
+      const l = out[keep]!, c = l.length + 1, t = textTokens(l) + 1
+      if (keep > 0 && (chars + c > o.budget.chars || tokens + t > o.budget.tokens)) break
+      chars += c; tokens += t
+    }
+    if (keep >= out.length) return
+    out.length = keep; meta.length = keep; truncated = true; budgetCut = true
+    files.clear(); for (const x of meta) if (x.real) files.add(x.real)
+    hits.length = meta.reduce((n, x) => Math.max(n, x.hit + 1), 0)
+  }
+  /** what the end of a cut result says: the next call (budget), or narrow the search (head_limit) */
+  const cutNote = () => budgetCut
+    ? `\n... (this result stopped at its size limit after ${out.length} lines; for the next lines call grep again with the same arguments and offset=${(o.offset ?? 0) + out.length}, or narrow the path, glob or pattern)`
+    : `\n... (results cut at ${o.limit}; narrow the search${o.offset !== undefined || o.budget ? `, or call grep again with offset=${(o.offset ?? 0) + out.length}` : ''})`
   let last: { file: string; line: number } | null = null
   /** document lines of the result whose place label is added once ripgrep is done: index in `out` (and in `hits`) */
   const placed: { out: number; hit: number; real: string; line: number; sep: string; text: string }[] = []
@@ -676,30 +1118,67 @@ export async function grepFiles(d: SearchDeps, baseSegs: string[], baseIsFile: b
     return legacy.get(real) ?? false
   }
   // `keep` runs after the access check, so grep reads only files that this user can see
-  const handler = (map: (p: string) => { shown: string; real: string } | null, keep: (real: string) => boolean = () => true) => (rec: string) => {
+  /** the bytes ripgrep searched in one file, for an over-long line: read in pieces through the file (closed once
+   * grep is done), or decoded text (legacy Korean as pass 2 searched it, UTF-16) */
+  let longFile: { abs: string; legacy: boolean; src: LongSource | null; fd: number | null } | null = null
+  const closeLong = () => { if (longFile?.fd != null) try { fs.closeSync(longFile.fd) } catch {} longFile = null }
+  const longSource = (abs: string, legacy: boolean): LongSource | null => {
+    if (longFile?.abs === abs && longFile.legacy === legacy) return longFile.src
+    closeLong()
+    let src: LongSource | null = null, fd: number | null = null
+    try {
+      const o = openToRead(abs)
+      fd = o.fd
+      const size = o.st.size
+      const head = Buffer.alloc(Math.min(4, size)); fs.readSync(fd, head, 0, head.length, 0)
+      const utf16 = (head[0] === 0xff && head[1] === 0xfe) || (head[0] === 0xfe && head[1] === 0xff)
+      if (legacy || utf16) {
+        // ripgrep searched these as transcoded UTF-8 text: its offsets are of that text (at most RG_MAX_FILE bytes)
+        const bytes = readRegular(abs, RG_MAX_FILE).bytes
+        const t = legacy ? cp949Text(bytes) : new TextDecoder(head[0] === 0xff ? 'utf-16le' : 'utf-16be').decode(bytes)
+        src = t === null ? null : bufferSource(Buffer.from(t, 'utf8'))
+      } else src = fdSource(fd, size, head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf ? 3 : 0)
+    } catch { src = null }
+    longFile = { abs, legacy, src, fd }
+    return src
+  }
+  const handler = (map: (p: string) => { shown: string; real: string } | null, keep: (real: string) => boolean = () => true, virtualPass = false) => (rec: string | LongHit) => {
+    // a real file where this person has a virtual one (its name in any letter case): the virtual one stands in for it
+    const real = (m: { real: string } | null) => m && (virtualPass || !shadowed(m.real))
     if (o.mode === 'content') {
-      let j: any; try { j = JSON.parse(rec) } catch { return }
+      let j: any
+      if (typeof rec === 'string') { try { j = JSON.parse(rec) } catch { return } } else j = { type: rec.long.type, data: { path: rec.long.path, line_number: rec.long.line } }
       if (j.type !== 'match' && j.type !== 'context') return
       const raw = j.data.path.text ?? Buffer.from(j.data.path.bytes, 'base64').toString('utf8')
-      const m = map(raw); if (!m || !ok(m.shown, m.real) || !keep(m.real)) return
+      const m = map(raw); if (!m || !real(m) || !ok(m.shown, m.real) || !keep(m.real)) return
       const ln: number = j.data.line_number
-      const text = (j.data.lines.text ?? Buffer.from(j.data.lines.bytes ?? '', 'base64').toString('utf8')).replace(/\r?\n$/, '')
-      if (last && (last.file !== m.shown || ln > last.line + 1) && (o.before || o.after)) if (!push('--')) return false
+      let text: string, note = ''
+      if (typeof rec === 'string') text = (j.data.lines.text ?? Buffer.from(j.data.lines.bytes ?? '', 'base64').toString('utf8')).replace(/\r?\n$/, '')
+      else {
+        // a line over the record cap: the text around the match, read from the file ripgrep searched (after the checks)
+        const src = longSource(path.join(rec.cwd, raw), rec.legacy)
+        let w: ReturnType<typeof longLineText> = null
+        try { w = src ? longLineText(src, rec.long) : null } catch { w = null }
+        if (!w) { stats.longSkipped++; return }
+        text = w.text; note = w.note
+      }
+      if (last && (last.file !== m.shown || ln > last.line + 1) && (o.before || o.after)) { const sp = push('--'); if (sp === false || sp === 'cut') return false }
       last = { file: m.shown, line: ln }
       const sep = j.type === 'match' ? ':' : '-'
-      const pushed = push(o.lineNumbers ? `${m.shown}${sep}${ln}${sep}${text}` : `${m.shown}${sep}${text}`)
+      const pushed = push(o.lineNumbers ? `${m.shown}${sep}${ln}${sep}${note}${text}` : `${m.shown}${sep}${note}${text}`, m.real)
       if (pushed) {
         files.add(m.real)
-        if (j.type === 'match') hits.push({ path: m.shown, line: ln, text })
+        if (j.type === 'match') { hits.push({ path: m.shown, line: ln, text }); meta[out.length - 1]!.hit = hits.length - 1 }
         if (placing && structureOf(m.real)) placed.push({ out: out.length - 1, hit: j.type === 'match' ? hits.length - 1 : -1, real: m.real, line: ln, sep, text })
       }
-      return pushed
+      return pushed === true || pushed === null
     }
+    if (typeof rec !== 'string') return
     const parts = rec.split('\0')
-    const m = map(parts[0].replace(/^\n/, '')); if (!m || !ok(m.shown, m.real) || !keep(m.real)) return
-    const pushed = push(o.mode === 'count' ? `${m.shown}:${(parts[1] ?? '').trim()}` : m.shown)
+    const m = map(parts[0].replace(/^\n/, '')); if (!m || !real(m) || !ok(m.shown, m.real) || !keep(m.real)) return
+    const pushed = push(o.mode === 'count' ? `${m.shown}:${(parts[1] ?? '').trim()}` : m.shown, m.real)
     if (pushed) files.add(m.real)
-    return pushed
+    return pushed === true || pushed === null
   }
   const recSep: '\n' | '\0' = o.mode === 'files_with_matches' ? '\0' : '\n'
   // literal text is searched in NFC and NFD, so Korean text written in either form matches (macOS can write NFD)
@@ -713,9 +1192,12 @@ export async function grepFiles(d: SearchDeps, baseSegs: string[], baseIsFile: b
   const admittedTexts = new Map<string, string>()
   let admissionLimited = false
   let live = false
-  const run = async (args: string[], cwd: string, h: (rec: string) => boolean | void, timeoutMs: number, countSkips = true) => {
+  /** ripgrep's options for one pass in `cwd`: an over-long line goes to the handler with the folder it was found in */
+  const passOpts = (cwd: string, args: string[], h: (rec: string | LongHit) => boolean | void): RgRunOpts =>
+    o.mode === 'content' ? { ...rgOpts, onLong: (long) => h({ long, cwd, legacy: args.includes('--encoding') }) } : rgOpts
+  const run = async (args: string[], cwd: string, h: (rec: string | LongHit) => boolean | void, timeoutMs: number, countSkips = true) => {
     if (live) {
-      const r = await runRg(d.rg, args, cwd, recSep, h, timeoutMs, rgOpts)
+      const r = await runRg(d.rg, args, cwd, recSep, h, timeoutMs, passOpts(cwd, args, h))
       if (countSkips) stats.longSkipped += r.skipped
       return r
     }
@@ -772,7 +1254,7 @@ export async function grepFiles(d: SearchDeps, baseSegs: string[], baseIsFile: b
     }
     const left = until - Date.now()
     if (left <= 0) return { code: null, killed: 'timeout' as const, err: '', skipped: 0 }
-    const r = await runRg(d.rg, [...args.slice(0, args.indexOf('--')), '--', '.'], frozen, recSep, h, left, rgOpts)
+    const r = await runRg(d.rg, [...args.slice(0, args.indexOf('--')), '--', '.'], frozen, recSep, h, left, passOpts(frozen, args, h))
     if (countSkips) stats.longSkipped += r.skipped
     return r
   }
@@ -783,8 +1265,29 @@ export async function grepFiles(d: SearchDeps, baseSegs: string[], baseIsFile: b
   const started = Date.now()
   // strictTime: one deadline for the whole search; a pass that has no time left is not run (timedOut)
   const deadline = started + d.timeoutMs
-  const stopped = () => ({ text: (out.join('\n') || 'No matches') + '\n... (search stopped after the time limit)', truncated: true, timedOut: true, stats, files, hits })
+  const stopped = () => ({ text: (out.join('\n') || 'No matches') + '\n... (search stopped after the time limit)', truncated: true, timedOut: true, stats, files, hits, big: [] as string[] })
+  let virtualDir: string | null = null
   try {
+  // pass 0: the virtual files (file lists) first, so their lines lead the result: written for this one search into a
+  // private folder of the server's data, searched with the same ripgrep, paths shown as the team paths they stand for
+  if (d.virtual?.size) {
+    const staging = path.join(path.dirname(d.office.dir), 'search-inputs')
+    fs.mkdirSync(staging, { recursive: true, mode: 0o700 })
+    virtualDir = fs.mkdtempSync(path.join(staging, 'virtual-'))
+    for (const [rel, text] of d.virtual) {
+      const dst = path.join(virtualDir, ...rel.split('/'))
+      fs.mkdirSync(path.dirname(dst), { recursive: true, mode: 0o700 })
+      fs.writeFileSync(dst, text, { mode: 0o400, flag: 'wx' })
+    }
+    const vmap = (p: string) => { const r = strip(p); return d.virtual!.has(r) ? { shown: r, real: r } : null }
+    const vh = handler(vmap, () => true, true)
+    // a share of the time: the lists are small next to the team folder, and pass 1 gets its own
+    const r0 = await runRg(d.rg, [...common, '--glob-case-insensitive', ...(nameGlob ? ['--glob', nameGlob] : []), ...patArgs, '--', '.'], virtualDir, recSep, vh, Math.min(d.timeoutMs, 10_000), passOpts(virtualDir, [], vh))
+    if (r0.code === 2 && !r0.killed && !out.length && /regex|parse|error/i.test(r0.err)) throw new ToolError('invalid pattern: ' + r0.err.trim().split('\n').filter((l) => !/pcre2/i.test(l)).slice(-3).join(' ') + (/look-?around|backreference/i.test(r0.err) ? ' (look-around and backreferences are not supported)' : ''))
+    if (r0.killed === 'timeout') return stopped()
+  }
+  // nothing on disk to search (the path named a file list, or no folder of it is readable): never a ripgrep without roots
+  if (d.virtualOnly || !roots.length) return { text: (out.join('\n') || 'No matches') + (truncated ? cutNote() : ''), truncated, timedOut: false, stats, files, hits, big: [] as string[] }
   live = admission.emptyLedger()
   // The lease rules out quarantine on every DB connection until finally below.
   // Avoid per-result quarantine probes on the default, never-used product path.
@@ -807,8 +1310,10 @@ export async function grepFiles(d: SearchDeps, baseSegs: string[], baseIsFile: b
   if (!truncated && !o.type) {
     // strictTime: extraction that is not done at the deadline goes on in the background
     if (o.strictTime && deadline - Date.now() <= 0) return stopped()
+    // a later page (offset) extracts nothing before its answer: it reads the same office text as the page before it,
+    // so the order the offset counts in stays the same
     const ref = await d.office.refresh(d.rg, roots, excludes, (rel) => visiblePath(d.fx, d.rules, d.user, rel),
-      { budget: o.officeBudget ?? 40, signal: o.signal, owner: o.officeOwner, ...(o.strictTime ? { deadline } : {}) })
+      { budget: o.offset ? 0 : o.officeBudget ?? 40, signal: o.signal, owner: o.officeOwner, ...(o.strictTime ? { deadline } : {}) })
     stats.officePending = ref.pending
     stats.officeNotQueued = ref.notQueued
     stats.officeRetryLater = ref.retryLater
@@ -857,19 +1362,27 @@ export async function grepFiles(d: SearchDeps, baseSegs: string[], baseIsFile: b
       }
     }
   }
+  reCut()
   truncated ||= admissionLimited
   let text = out.join('\n') || 'No matches'
   if (admissionLimited) text += '\n' + (d.fx.quarantine ? safeText(d.fx.quarantine.db, d.user.id, 'searchLimit') : SAFE_OPS_TEXT.searchLimit.en)
-  else if (truncated) text += `\n... (results cut at ${o.limit}; narrow the search)`
+  else if (truncated) text += cutNote()
   if (stats.officePending) text += `\n(${stats.officePending} office documents are still being indexed; search again in a minute for complete results)`
   if (stats.officeNotQueued) text += `\n(${stats.officeNotQueued} office documents were not searched; they are not in the index queue yet; search again later)`
   if (stats.officeRetryLater) text += `\n(${stats.officeRetryLater} office documents were not searched: reading their text took too long (a busy server or a very complex file); search again in a few minutes)`
-  if (stats.longSkipped) text += `\n(${stats.longSkipped} very long lines were skipped (ripgrep record over ${RG_MAX_RECORD_CHARS / 1024} K characters))`
-  return { text, truncated, timedOut, stats, files, hits }
+  if (stats.longSkipped) text += `\n(${stats.longSkipped} very long matching lines could not be shown here (the file changed while it was searched); read those files with offset and char_offset)`
+  // files over the size limit were not searched: said with their names, and that read opens them (QA TC-4921)
+  // once per search (its first page): a later page does not list the folders again
+  const big = o.reportBig && !o.offset && !o.signal?.aborted ? await bigFiles(d, roots, excludes, { nameGlob, pathGlob, type: o.type }, Math.min(5_000, Math.max(1_000, deadline - Date.now()))) : { names: [], count: 0 }
+  stats.big = big.count
+  if (big.count) text += `\n(${big.count} file${big.count === 1 ? ' was' : 's were'} not searched because ${big.count === 1 ? 'it is' : 'they are'} over ${RG_MAX_FILE / 1024 / 1024} MB: ${big.names.join(', ')}${big.count > big.names.length ? ` and ${big.count - big.names.length} more` : ''}. Read ${big.count === 1 ? 'it' : 'them'} directly with read (offset and limit) to look inside.)`
+  return { text, truncated, timedOut, stats, files, hits, big: big.names }
   } finally {
     // runRg has reaped the consumer before release, including timeout/abort.
     // Failed cleanup retains the durable lease (fail closed).
     for (const dir of snapshots.values()) fs.rmSync(dir, { recursive: true, force: true })
+    if (virtualDir) fs.rmSync(virtualDir, { recursive: true, force: true })
     admission.close()
+    closeLong()
   }
 }

@@ -23,13 +23,14 @@ import { HttpError } from '../http/errors'
 import { componentC } from '../team-files/component'
 import { authorize } from '../policy/authorize'
 import { readRegular } from '../files/store'
-import { isOwnOutput, pretendardDir } from './files'
-import { deckHtml } from './html'
+import { pretendardDir } from '../artifacts/engine/fonts'
+import { isOwnOutput } from './files'
+import { deckHtml } from '../artifacts/engine/html'
 import type { SlideOut } from './layout'
 import { layoutDeck2, layoutSlide2 } from './layout2'
 import { lookFor2, reach } from './look'
-import { decodePng } from './png'
-import { accentFromPictures, renderSlidePngs, samplePictures } from './render'
+import { decodePng } from '../artifacts/engine/png'
+import { accentFromPictures, renderSlidePngs, samplePictures } from '../artifacts/engine/raster'
 import { findingsText, reviewDeck, reviewSlide, type Finding } from './review'
 import { checkOutline, checkSlide, docOf, readSources, withWeb, type BuildState, type Plan, type Sources } from './spec2'
 import { deckTier, TIERS } from './tiers'
@@ -131,7 +132,7 @@ function reader(ctx: AppContext, t: ToolCtx) {
   return (src: string): Uint8Array | null => {
     if (cache.has(src)) return cache.get(src)!
     let b: Uint8Array | null = null
-    try { const a = authorize(ctx.files.fx, ctx.files.rules(), t.user, src, 'read', { mustExist: true }); b = new Uint8Array(readRegular(a.abs, 20 * 1024 * 1024).bytes) } catch { b = null }
+    try { const a = authorize(ctx.files.fx, ctx.files.rules(), t.user, src, 'read', { mustExist: true }); b = new Uint8Array(readRegular(a.abs, 20 * 1024 * 1024, a.st).bytes) } catch { b = null }
     cache.set(src, b)
     return b
   }
@@ -172,7 +173,9 @@ async function drawSlide(ctx: AppContext, t: ToolCtx, id: string, plan: Plan, st
     const tr = st.treat[i] ?? {}
     if (fix && round < 2) {
       if (fix.fix === 'scrim' && tr.scrim !== 'strong') { st.treat[i] = { ...tr, scrim: 'strong' }; out = layoutSlide2(docOf(plan, st, st.notes), i, look); continue }
-      if ((fix.fix === 'ground' || fix.fix === 'scrim') && !tr.noPicture && (plan.stubs[i]!.kind === 'cover' || plan.stubs[i]!.kind === 'opening')) { st.treat[i] = { ...tr, noPicture: true }; out = layoutSlide2(docOf(plan, st, st.notes), i, look); continue }
+      // a picture the type still does not read on after the stronger scrim goes: the cover's and an opening's, and a
+      // spare picture behind the numbers or beside the about and the closing (layout2.ts spares)
+      if ((fix.fix === 'ground' || fix.fix === 'scrim') && !tr.noPicture && ['cover', 'opening', 'numbers', 'about', 'contact'].includes(plan.stubs[i]!.kind)) { st.treat[i] = { ...tr, noPicture: true }; out = layoutSlide2(docOf(plan, st, st.notes), i, look); continue }
     }
     fs.mkdirSync(buildDir(ctx, id), { recursive: true })
     fs.writeFileSync(slidePng(ctx, id, i), r.full[0]!)
@@ -264,7 +267,7 @@ export function runDeckStep(ctx: AppContext, a: IntroDeckStep, t: ToolCtx, o: We
 }
 
 /** Outside text reached the AI in this chat: `remember` asks first from now on (as after web_fetch or a Drive read). */
-const taint = (ctx: Pick<AppContext, 'db'>, chatId: string) => ctx.db.query('UPDATE chats SET session_tainted = 1 WHERE id = ?').run(chatId)
+const taint = (ctx: Pick<AppContext, 'db'>, chatId: string) => ctx.db.query('UPDATE chats SET session_tainted = 1, others_words = 1 WHERE id = ?').run(chatId)
 
 /** The `read` step's answer: the pages as quoted external data (web_fetch's wrapper), and the chat marked as having
  * read outside content. */

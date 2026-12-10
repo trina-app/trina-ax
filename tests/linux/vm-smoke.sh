@@ -198,6 +198,7 @@ check "mycel-enroll.service unit" grep -q '^ExecStart=/usr/local/sbin/mycel-enro
 check "var-lib-mycel.mount unit (label axdata)" grep -q '^What=/dev/disk/by-label/axdata' /etc/systemd/system/var-lib-mycel.mount
 check "mycel units require the data disk" grep -q '^RequiresMountsFor=/var/lib/mycel' /etc/systemd/system/mycel-server.service.d/10-ax-data.conf
 check "data-disk resize udev rule" grep -q 'ID_FS_LABEL}=="axdata"' /etc/udev/rules.d/90-axdata-resize.rules
+check "data-disk resize guard (axdata-resize)" bash -c '[[ -x /usr/local/sbin/axdata-resize ]] && grep -q /usr/local/sbin/axdata-resize /etc/udev/rules.d/90-axdata-resize.rules'
 check "data-disk grow at mount (axdata-grow.service)" bash -c '[[ -L /etc/systemd/system/var-lib-mycel.mount.wants/axdata-grow.service ]]'
 if [[ -x /usr/local/sbin/mycel-link ]]; then pass "mycel-link binary"
 elif ec2; then fail "mycel-link binary" "missing on EC2 (build-ami.sh --link-bin)"
@@ -212,6 +213,14 @@ else
   check "$BASE is an empty mount point (not enrolled yet)" empty_base
   if [[ "$KIT_STATE" == present ]]; then check "kit seed present" test -f "$SEED/root/VERSION"
   else skip "kit seed present" "template built with --allow-missing-kit (not for production)"; fi
+fi
+# ---- no inbound connection (Lightsail plan L11): mycel-ctl firewall apply loads an input chain with policy drop on a
+# hosted server. Only an enrolled VM has the table loaded (the firewall timer starts with the mycel units).
+if [[ $ENROLLED == 1 ]] && vm; then
+  check "inbound firewall: input chain policy drop (hosted)" bash -c 'nft list chain inet mycel input | grep -q "hook input priority filter; policy drop;"'
+  check "inbound firewall: no rule opens a tcp port" bash -c '! nft list chain inet mycel input | grep -q "tcp dport"'
+else
+  skip "inbound firewall" "not enrolled or a container (the table is loaded after enroll)"
 fi
 check "mycel units not enabled in the template" bash -c '[[ '"$ENROLLED"' == 1 ]] || ! ls /etc/systemd/system/*.wants/mycel-* 2>/dev/null | grep -v "/mycel-link\.service$" | grep -q .'
 

@@ -111,7 +111,7 @@ const ECHO_TOOLS = [
 ]
 
 beforeAll(async () => {
-  h = await startHarness({ name: 'c-integrations-echo', askUserTimeoutMs: 3000, turnTimeoutMs: 60_000, log: createLogger({ level: 'debug', sink: (l) => logs.push(l) }) })
+  h = await startHarness({ name: 'c-integrations-echo', askUserTimeoutMs: 3000, stallTimeoutMs: 60_000, log: createLogger({ level: 'debug', sink: (l) => logs.push(l) }) })
   sock = await h.ws('alice', { windowId: 'win-echo' })
   await sock.next('hello')
   fake = new FakeServices()
@@ -180,7 +180,7 @@ describe('a service that repeats the key, in real turns', () => {
     expect(t.text).toContain(`Location: https://svc.test/login?token=${HIDDEN}`)
     // hidden before the answer is cut for the AI: no first half of the key at the end
     const long = await direct('api_request', { connection: 'my_echo', method: 'GET', path: '/long' })
-    expect(long.text).toContain(`(cut to ${MAX_RESULT_CHARS} characters)`)
+    expect(long.text).toContain(`(characters 0-${MAX_RESULT_CHARS} of `)
     expect(long.text).toMatch(/L\[hidden key\n<\/external_data>$/)
     expect(leaked(long.text + long.summary, secrets())).toEqual([])
   })
@@ -219,7 +219,7 @@ describe('a service that repeats the key, in real turns', () => {
     const row = getRow(h.ctx.db, echo.id)!
     expect([row.status, row.last_error]).toEqual(['needs_auth', 'refused:401'])
     const listed = (await h.api('alice').call(API.listIntegrations, {})).items.find((i) => i.id === echo.id)!
-    expect(listed.lastError).toContain('HTTP 401')
+    expect(listed.lastError).toBe('The key is not right. Check that you copied the whole key.')
     expect(leaked(JSON.stringify(listed), secrets())).toEqual([])
     // the key again: connected
     expect((await h.api('alice').call(API.updateIntegration, { params: { id: echo.id }, body: { secret: ECHO_KEY } })).status).toBe('connected')

@@ -10,7 +10,7 @@ import { DECK2_KINDS, DECK_ACCENTS_MAX, DECK_FIGURE_FOR, DECK_STRUCTURAL, type D
 import type { WebPart } from './web'
 import type { AppContext } from '../context'
 import type { ToolCtx } from '../files/service'
-import { readCompanyProfile } from '../onboarding/profile'
+import { profileFactsJson, readCompanyProfile } from '../onboarding/profile'
 import { authorize } from '../policy/authorize'
 import { readRegular } from '../files/store'
 import { hasNumber, host, LOGO_MIN_PX, numbersIn, readPicture, signVariants, sourceText, spaced, squash } from '../promo-video/spec'
@@ -18,7 +18,7 @@ import { sanitizeAccent } from './accent'
 import { PIC_RULES, type DeckLogo, type PicInfo } from './layout'
 import { layoutSlide2, type DeckDoc2 } from './layout2'
 import { hueless, lookFor2, themeFor2 } from './look'
-import { isCutout } from './png'
+import { isCutout } from '../artifacts/engine/png'
 import { DECK_PICTURE_MIN_PX, logoLook, SUPERLATIVES, type OwnOutputs } from './spec'
 
 export interface Sources { text: string; tight: string; paths: string[]; parts: { path: string; text: string }[] }
@@ -133,7 +133,7 @@ export function slidePictures2(s: DeckSlide2): { where: string; path: string; fr
   return out
 }
 
-const LABEL: Record<Locale, string> = { ko: '출처', en: 'Source', id: 'Sumber', ja: '出典', es: 'Fuente' }
+const LABEL: Record<Locale, string> = { ko: '출처', en: 'Source', id: 'Sumber', ja: '出典', es: 'Fuente', zh: '来源' }
 /** The speaker notes: where each number and name on the slide stands in the sources, quoted. */
 export function notesFor2(s: DeckSlide2, parts: { path: string; text: string }[], lang: Locale): string[] {
   const tokens = new Set<string>()
@@ -162,7 +162,7 @@ export async function readSources(ctx: AppContext, t: ToolCtx, list: string[], p
   for (const raw of list) {
     try {
       const x = authorize(ctx.files.fx, ctx.files.rules(), t.user, raw.replace(/^\/+/, ''), 'read', { mustExist: true })
-      if (own(crypto.createHash('sha256').update(readRegular(x.abs, 60 * 1024 * 1024).bytes).digest('hex'))) problems.push(`source "${raw}" is an intro deck this tool made; name the material it was made from instead`)
+      if (own(crypto.createHash('sha256').update(readRegular(x.abs, 60 * 1024 * 1024, x.st).bytes).digest('hex'))) problems.push(`source "${raw}" is an intro deck this tool made; name the material it was made from instead`)
     } catch { /* sourceText said why */ }
   }
   return src
@@ -263,6 +263,7 @@ export function docOf(plan: Plan, st: BuildState, notes: string[][]): DeckDoc2 {
     logo: plan.logo, pattern: plan.pattern, seed: plan.seed,
     slides: st.slides.map((s, i) => s ?? placeholder(plan.stubs[i]!)),
     sections: plan.stubs.map((s) => s.section), pics: plan.pics, picNotes: plan.picNotes, accents: st.accents, treat: st.treat, notes,
+    planned: plan.stubs.flatMap((s) => (s.picture ? [s.picture] : [])),
   }
 }
 /** A stand-in for a slide not made yet (only so a slide's page number and neighbours are known). */
@@ -290,8 +291,8 @@ export function checkSlide(ctx: AppContext, t: ToolCtx, plan: Plan, src: Sources
   if (!fig && stub.figure && s.kind !== 'about' && s.kind !== 'proof') problems.push(where(`figure: the outline planned a ${stub.figure} here`))
   if (s.kind === 'about' && !fig && !(s.facts?.length)) problems.push(where('give a figure (hub, compare or figures) or the facts'))
   const profile = profileOf(ctx, t)
-  const profileText = profile ? spaced(JSON.stringify(profile)) : ''
-  const known = (x: string) => src.tight.includes(squash(x)) || (profile ? squash(JSON.stringify(profile)).includes(squash(x)) : false)
+  const profileText = profile ? spaced(profileFactsJson(profile)) : ''
+  const known = (x: string) => src.tight.includes(squash(x)) || (profile ? squash(profileFactsJson(profile)).includes(squash(x)) : false)
   // numbers, claims and headlines
   for (const [w, text] of slideTexts2(s)) {
     if (['email', 'phone', 'website'].includes(w)) continue

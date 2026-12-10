@@ -1,12 +1,14 @@
 // "대화방에 보내기" (shared/src/api/chats.ts shareAnswerToRoom, server/src/chat/answer-share.ts): a finished answer of my
 // own AI chat goes to a room I am in as my message (my note, then the answer; RoomMessage.sharedAnswer). Covered: who
 // may (my own chat only; not a room's AI session, a deleted chat, another chat's message; a room I am not in answers like
-// one that does not exist), what may be sent (a finished answer only), "confirm" when something applies: a row per linked
+// one that does not exist), what may be sent (a finished answer only), that the button sends on the press (docs/decisions/
+// 20261210-answer-share-just-sends.md), and through post_to_room's own checks (`ask`: prepareShare, shareChoice,
+// sendShare, the card that is the person's yes there) "confirm" when something applies: a row per linked
 // file (how many cannot open it; a file I cannot open is never named) with what may be attached, and one provenance line
 // (how many cannot see material it used, the places I may name myself, never who; the files of every answer on its
 // branch, the scope's other sources, an answer the scope does not describe, a disabled member), the hash rule (a copy
 // every member can open, saved on this branch, still there with that hash), the confirmKey (a member swapped for another
-// is a new key) and attaching (my access checked again, 10 files, 50 MB), older clients' confirm = that number, a long
+// is a new key) and attaching (my access checked again, 10 files, 50 MB), a long
 // answer cut with a line in my language, its file links per viewer, no mention and no room AI whatever its text says, no
 // edit, the same request again, a confidential conversation, the sending budget (the check too), and the audit row.
 // Chats, answers, their read scope and their turns' saves are written straight into the database (the fixture team: alice
@@ -19,11 +21,12 @@ import { API, ROOM_MESSAGE_MAX, SMALL_UPLOAD_MAX, uuidv7, type AnswerShareFile, 
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { roomsOf, SEND_BURST } from '../../server/src/rooms/service'
 import { roomFilesOf } from '../../server/src/rooms/files'
-import { answerCutLine, prepareShare, sendShare, shareChoice } from '../../server/src/chat/answer-share'
+import { answerCutLine, dropWhoCanOpen, prepareShare, renderedNow, sendShare, shareChoice } from '../../server/src/chat/answer-share'
 import { HttpError } from '../../server/src/http/errors'
 import { readMigrations } from '../../server/src/db'
 import { addSources, type ReadSource } from '../../server/src/chat/read-scope'
 import { SourceLog } from '../../server/src/files/sources'
+import { roomCopiesOf, roomCopyNote } from '../../server/src/chat/room-copies'
 
 setDefaultTimeout(60_000)
 const cm = () => 'cm-' + crypto.randomUUID()
@@ -106,9 +109,33 @@ async function share(user: string, a: { chatId: string; answerId: string }, body
   const text = await r.text()
   return { status: r.status, text, json: text ? JSON.parse(text) : undefined }
 }
+/** post_to_room's checks for the same answer (its card: prepareShare, shareChoice, sendShare), answered as the button
+ * answered before it sent on the press: "confirm" first when something applies, sent with its key (and the files asked
+ * for), or an older client's number. A refusal answers as the route would. */
+async function checked(user: string, a: { chatId: string; answerId: string }, body: Record<string, unknown>, L: 'en' | 'ko' = 'en') {
+  const content = (h.ctx.db.query('SELECT content FROM messages WHERE id = ?').get(a.answerId) as { content: string }).content
+  const b = { clientMessageId: cm(), ...body } as { roomId: string; clientMessageId: string; note?: string; threadRootId?: string; confirmKey?: string; confirm?: number; attach?: string[] }
+  const out = (v: unknown) => ({ status: 200, text: JSON.stringify(v), json: JSON.parse(JSON.stringify(v)) })
+  try {
+    const p = await prepareShare(h.ctx, user, a.chatId, { messageId: a.answerId, content }, { roomId: b.roomId, clientMessageId: b.clientMessageId, ...(b.note !== undefined ? { note: b.note.replace(/\s*\n\s*/g, ' ').trim() } : {}), ...(b.threadRootId ? { threadRootId: b.threadRootId } : {}) }, L)
+    if (p.status === 'sent') return out(p)
+    if (b.confirmKey === undefined && p.applies) return out((await shareChoice(h.ctx, user, p, p.offered)).confirm)
+    return out(await sendShare(h.ctx, user, p, { clientMessageId: b.clientMessageId, ...(b.threadRootId ? { threadRootId: b.threadRootId } : {}), ...(b.confirmKey !== undefined ? { confirmKey: b.confirmKey } : {}), ...(b.attach ? { attach: b.attach } : {}) }, L))
+  } catch (e) {
+    if (!(e instanceof HttpError)) throw e
+    const json = { error: e.body(L) }
+    return { status: e.status, text: JSON.stringify(json), json }
+  }
+}
+/** the answer as a person would see it, without `confirmKey`: that key is random base64url, so a short name such as
+ *  "Gus" can turn up in it by chance (v0.20.4 release run 46142076130); every other field is still searched */
+const shown = (r: { json?: unknown }) => JSON.stringify({ ...(r.json as Record<string, unknown>), confirmKey: undefined })
 const messagesAs = async (user: string, roomId: string) => (await h.api(user).call(API.listRoomMessages, { params: { id: roomId }, query: {} })).items as RoomMessage[]
 const folderId = (p: string) => (h.ctx.db.query('SELECT id FROM folders WHERE path = ?').get(p) as { id: string }).id
 const BRIEF = 'groups/marketing/campaign-brief.md'
+/** the file_events rows of `rel` say the AI's write tool made it (files/service.ts: detail { tool })
+ */
+const wrote = (rel: string) => h.ctx.db.query('UPDATE file_events SET detail = ? WHERE path = ?').run(JSON.stringify({ tool: 'write' }), rel)
 
 describe('who may share what', () => {
   test("only my own chat's finished answer, to a room I am in; everything else answers like nothing is there", async () => {
@@ -141,7 +168,7 @@ describe('sent when everyone in the room may read what it used', () => {
   test('my message: my note, then the answer; no mention; the others get it', async () => {
     const content = '## 요약\n\n- 마케팅 브리프 [brief](/files/view?path=groups/marketing/campaign-brief.md)\n- 용어집'
     const a = answer('alice', content, { read: [BRIEF, 'shared/glossary.md', 'skills/team-rules.md'] })
-    const r = await share('alice', a, { roomId: rooms.marketing, note: '  회의 전에\n봐 주세요  ' })
+    const r = await checked('alice', a, { roomId: rooms.marketing, note: '  회의 전에\n봐 주세요  ' })
     expect(r.status).toBe(200)
     expect(r.json.status).toBe('sent')
     expect(r.json.cut).toBe(false)
@@ -154,7 +181,7 @@ describe('sent when everyone in the room may read what it used', () => {
     const ev = await erinWs.next('room.message', (f) => f.data.message.id === m.id)
     expect(ev.data.message.sharedAnswer).toEqual(m.sharedAnswer)
     // no note: the answer starts the message
-    const plain = await share('alice', answer('alice', '짧은 답', { read: ['shared/glossary.md'] }), { roomId: rooms.marketing })
+    const plain = await checked('alice', answer('alice', '짧은 답', { read: ['shared/glossary.md'] }), { roomId: rooms.marketing })
     expect(plain.json.message.body).toBe('짧은 답')
     expect(plain.json.message.sharedAnswer).toEqual({ at: 0, cut: false })
     // audited: the room, how many could not read (none), not confirmed; no content, no names
@@ -165,7 +192,7 @@ describe('sent when everyone in the room may read what it used', () => {
 
   test('a room the answer read whose members are all in the target room: no question', async () => {
     // the everyone room's messages, shared into the marketing room (both of its members are in the everyone room)
-    const r = await share('alice', answer('alice', '전체 방 요약', { scope: [{ type: 'room', id: rooms.all }] }), { roomId: rooms.marketing })
+    const r = await checked('alice', answer('alice', '전체 방 요약', { scope: [{ type: 'room', id: rooms.all }] }), { roomId: rooms.marketing })
     expect(r.json.status).toBe('sent')
   })
 })
@@ -175,15 +202,16 @@ describe('"confirm" first when some member could not read what it used', () => {
     const a = answer('alice', '브리프 요약', { read: [BRIEF] })
     const body = { roomId: rooms.all, clientMessageId: cm() }
     const before = (await messagesAs('alice', rooms.all)).length
-    const r = await share('alice', a, body)
+    const r = await checked('alice', a, body)
     expect(r.status).toBe(200)
     // bob (finance) cannot read groups/marketing; carol and dana (admin, owner) and erin may. No linked file: no row
-    const marketing = { people: 1, places: [{ kind: 'folder', path: 'groups/marketing' }], otherPlaces: false }
+    // (with how many files read there count: the card's "1 file in Groups › marketing")
+    const marketing = { people: 1, places: [{ kind: 'folder', path: 'groups/marketing', files: 1 }], otherPlaces: false }
     expect(r.json).toEqual({ status: 'confirm', ...marketing, files: [], provenance: marketing, confirmKey: expect.any(String) })
-    for (const n of NAMES) expect(r.text).not.toContain(n)
+    for (const n of NAMES) expect(shown(r)).not.toContain(n)
     expect((await messagesAs('alice', rooms.all)).length).toBe(before)
-    // sent with the person's yes; audited as confirmed
-    const yes = await share('alice', a, { ...body, confirm: 1 })
+    // the button sends it on the press; audited as confirmed, with how many could not read it
+    const yes = await share('alice', a, { roomId: rooms.all })
     expect(yes.json.status).toBe('sent')
     expect((await messagesAs('alice', rooms.all)).length).toBe(before + 1)
     const row = h.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'room.answer_share' AND target = ?").get(yes.json.message.id) as { detail: string }
@@ -191,33 +219,33 @@ describe('"confirm" first when some member could not read what it used', () => {
   })
 
   test('my own folder is "mine"; a folder I cannot read myself is not named', async () => {
-    const mine = await share('alice', answer('alice', '내 메모', { read: ['users/alice/notes.md'] }), { roomId: rooms.marketing })
+    const mine = await checked('alice', answer('alice', '내 메모', { read: ['users/alice/notes.md'] }), { roomId: rooms.marketing })
     expect(mine.json).toMatchObject({ status: 'confirm', people: 1, places: [{ kind: 'mine' }], otherPlaces: false, files: [], provenance: { people: 1, places: [{ kind: 'mine' }], otherPlaces: false } })
     // the session read finance's folder (a rule changed since): erin cannot read it, and neither can I now
-    const fin = await share('alice', answer('alice', '예산', { scope: [{ type: 'folder', id: folderId('groups/finance') }] }), { roomId: rooms.all })
+    const fin = await checked('alice', answer('alice', '예산', { scope: [{ type: 'folder', id: folderId('groups/finance') }] }), { roomId: rooms.all })
     expect(fin.json).toMatchObject({ status: 'confirm', people: 1, places: [], otherPlaces: true, provenance: { people: 1, places: [], otherPlaces: true } })
     expect(fin.text).not.toContain('finance')
   })
 
   test('a 1:1 or a group conversation, a team room, and an older chat that read rooms', async () => {
     // the group chat of alice, bob and erin, shared into the everyone room: carol and dana were not in it; never named
-    const g = await share('alice', answer('alice', '그룹 대화 요약', { scope: [{ type: 'room', id: rooms.group }] }), { roomId: rooms.all })
+    const g = await checked('alice', answer('alice', '그룹 대화 요약', { scope: [{ type: 'room', id: rooms.group }] }), { roomId: rooms.all })
     expect(g.json).toMatchObject({ status: 'confirm', people: 2, places: [{ kind: 'conversation' }], otherPlaces: false, provenance: { people: 2, places: [{ kind: 'conversation' }] } })
     // the marketing room, shared into the DM with bob: by its group's name
-    const t = await share('alice', answer('alice', '마케팅 방 요약', { scope: [{ type: 'room', id: rooms.marketing }] }), { roomId: rooms.dmAliceBob })
+    const t = await checked('alice', answer('alice', '마케팅 방 요약', { scope: [{ type: 'room', id: rooms.marketing }] }), { roomId: rooms.dmAliceBob })
     expect(t.json).toMatchObject({ status: 'confirm', people: 1, places: [{ kind: 'room', name: 'Marketing' }], otherPlaces: false, provenance: { people: 1, places: [{ kind: 'room', name: 'Marketing' }] } })
     // the everyone room is '' (the DM's people are in it: shared there, no question)
-    expect((await share('alice', answer('alice', '전체 방', { scope: [{ type: 'room', id: rooms.all }] }), { roomId: rooms.dmAliceBob })).json.status).toBe('sent')
+    expect((await checked('alice', answer('alice', '전체 방', { scope: [{ type: 'room', id: rooms.all }] }), { roomId: rooms.dmAliceBob })).json.status).toBe('sent')
     // rooms were read before they were kept in the scope: nobody else is taken to have seen them
-    const old = await share('alice', answer('alice', '예전 대화', { roomsSeen: true, scope: [] }), { roomId: rooms.all })
+    const old = await checked('alice', answer('alice', '예전 대화', { roomsSeen: true, scope: [] }), { roomId: rooms.all })
     expect(old.json).toMatchObject({ status: 'confirm', people: 4, places: [{ kind: 'conversation' }], otherPlaces: false, provenance: { people: 4, places: [{ kind: 'conversation' }] } })
-    for (const r of [g, t, old]) for (const n of NAMES) expect(r.text).not.toContain(n)
+    for (const r of [g, t, old]) for (const n of NAMES) expect(shown(r)).not.toContain(n)
   })
 
   test('a DM: the other person cannot read a marketing file', async () => {
-    const r = await share('alice', answer('alice', '브리프', { read: [BRIEF] }), { roomId: rooms.dmAliceBob })
+    const r = await checked('alice', answer('alice', '브리프', { read: [BRIEF] }), { roomId: rooms.dmAliceBob })
     expect(r.json).toMatchObject({ status: 'confirm', people: 1, places: [{ kind: 'folder', path: 'groups/marketing' }], otherPlaces: false, provenance: { people: 1 } })
-    const yes = await share('alice', answer('alice', '브리프', { read: [BRIEF] }), { roomId: rooms.dmAliceBob, confirm: 1 })
+    const yes = await share('alice', answer('alice', '브리프', { read: [BRIEF] }), { roomId: rooms.dmAliceBob })
     // a DM is named in the audit log by its kind only
     const row = h.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'room.answer_share' AND target = ?").get(yes.json.message.id) as { detail: string }
     expect(JSON.parse(row.detail)).toEqual({ kind: 'dm', people: 1, confirmed: true, cut: false, files: 0 })
@@ -241,16 +269,16 @@ describe('what the answer may carry', () => {
 
   test('an answer of an earlier branch (the first message was edited): its scope is gone, so what it used is not all known', async () => {
     const c = edited('alice')
-    const old = await share('alice', c.old, { roomId: rooms.marketing })
+    const old = await checked('alice', c.old, { roomId: rooms.marketing })
     const unknown = { status: 'confirm', people: 1, places: [], otherPlaces: true, files: [], provenance: { people: 1, places: [], otherPlaces: true, unknown: true } }
     expect(old.json).toMatchObject(unknown)
     // the new branch's answer is described by the scope (nothing read): sent
-    expect((await share('alice', c.now, { roomId: rooms.marketing })).json.status).toBe('sent')
+    expect((await checked('alice', c.now, { roomId: rooms.marketing })).json.status).toBe('sent')
     // the old branch made active again (a branch switch): still not what the scope describes
     h.ctx.db.query('UPDATE chats SET active_leaf_id = ? WHERE id = ?').run(c.old.answerId, c.chatId)
-    expect((await share('alice', c.old, { roomId: rooms.marketing })).json).toMatchObject(unknown)
+    expect((await checked('alice', c.old, { roomId: rooms.marketing })).json).toMatchObject(unknown)
     // and the new branch's answer, now off the active branch, is not either
-    expect((await share('alice', c.now, { roomId: rooms.marketing })).json.status).toBe('confirm')
+    expect((await checked('alice', c.now, { roomId: rooms.marketing })).json.status).toBe('confirm')
   })
 
   test('the files of every answer above it on the branch count', async () => {
@@ -260,26 +288,17 @@ describe('what the answer may carry', () => {
     db.query("INSERT INTO messages (id, chat_id, parent_id, role, content, status) VALUES (?, ?, ?, 'user', '이어서', 'done')").run(q2, a.chatId, a.answerId)
     db.query("INSERT INTO messages (id, chat_id, parent_id, role, content, status) VALUES (?, ?, ?, 'assistant', '두 번째 답 (파일은 읽지 않음)', 'done')").run(a2, a.chatId, q2)
     db.query('UPDATE chats SET active_leaf_id = ? WHERE id = ?').run(a2, a.chatId)
-    const r = await share('alice', { chatId: a.chatId, answerId: a2 }, { roomId: rooms.all })
+    const r = await checked('alice', { chatId: a.chatId, answerId: a2 }, { roomId: rooms.all })
     expect(r.json).toMatchObject({ status: 'confirm', people: 1, places: [{ kind: 'folder', path: 'groups/marketing' }], otherPlaces: false, provenance: { people: 1 } })
   })
 
   test('a file the answer links to that some member cannot open is a row of its own, not a place it came from', async () => {
     // erin may list projects/falcon (its public/ part) but not open plan.md in it
     const text = '계획은 [plan](/files/view?path=projects/falcon/plan.md)에 있어요.'
-    const r = await share('alice', answer('alice', text), { roomId: rooms.marketing })
+    const r = await checked('alice', answer('alice', text), { roomId: rooms.marketing })
     expect(r.json).toMatchObject({ status: 'confirm', people: 1, files: [{ name: 'plan.md', path: 'projects/falcon/plan.md', missing: false, attach: 'yes', unable: 1 }], provenance: null })
     // a link to a place everyone may list: sent
-    expect((await share('alice', answer('alice', '[용어집](/files/view?path=shared/glossary.md)'), { roomId: rooms.marketing })).json.status).toBe('sent')
-  })
-
-  test('more people unable than I said yes to: asked again', async () => {
-    const a = answer('alice', '내 메모', { read: ['users/alice/notes.md'] })
-    const body = { roomId: rooms.all, clientMessageId: cm() }
-    // bob, carol, dana and erin
-    expect((await share('alice', a, body)).json).toMatchObject({ status: 'confirm', people: 4, places: [{ kind: 'mine' }], otherPlaces: false })
-    expect((await share('alice', a, { ...body, confirm: 3 })).json).toMatchObject({ status: 'confirm', people: 4 })
-    expect((await share('alice', a, { ...body, confirm: 4 })).json.status).toBe('sent')
+    expect((await checked('alice', answer('alice', '[용어집](/files/view?path=shared/glossary.md)'), { roomId: rooms.marketing })).json.status).toBe('sent')
   })
 
   test('a disabled member still in the room counts as unable', async () => {
@@ -288,17 +307,17 @@ describe('what the answer may carry', () => {
     const dm = uuidv7(), now = new Date().toISOString()
     db.query("INSERT INTO rooms (id, kind, dm_key, created_by, created_at, activity_at) VALUES (?, 'dm', 'alice|gus', 'alice', ?, ?)").run(dm, now, now)
     for (const u of ['alice', 'gus']) db.query('INSERT INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?)').run(dm, u, now)
-    const r = await share('alice', answer('alice', '용어집 요약', { read: ['shared/glossary.md'] }), { roomId: dm })
+    const r = await checked('alice', answer('alice', '용어집 요약', { read: ['shared/glossary.md'] }), { roomId: dm })
     expect(r.json).toMatchObject({ status: 'confirm', people: 1, places: [{ kind: 'folder', path: 'shared' }], otherPlaces: false, provenance: { people: 1 } })
-    for (const n of ['gus', 'Gus']) expect(r.text).not.toContain(n)
+    for (const n of ['gus', 'Gus']) expect(shown(r)).not.toContain(n)
     // an answer that used nothing: nothing to miss
-    expect((await share('alice', answer('alice', '안녕하세요'), { roomId: dm })).json.status).toBe('sent')
+    expect((await checked('alice', answer('alice', '안녕하세요'), { roomId: dm })).json.status).toBe('sent')
   })
 
   test('a confidential conversation (safe operations 1A) is never shared', async () => {
     const a = answer('alice', '기밀 답')
     h.ctx.db.query('INSERT INTO safe_ops_chats (chat_id, material) VALUES (?, 1)').run(a.chatId)
-    const r = await share('alice', a, { roomId: rooms.marketing })
+    const r = await checked('alice', a, { roomId: rooms.marketing })
     expect(r.status).toBe(409)
     expect(r.json.error.params.reason).toBe('confidential')
   })
@@ -324,16 +343,16 @@ describe('the false alarm: a quote of my own folder copied where the room reads 
 
   test('sent at once, no question: the room gets copies every member can open', async () => {
     const { a } = quoteAnswer('alice')
-    const r = await share('alice', a, { roomId: rooms.marketing, note: '견적 공유해요' })
+    const r = await checked('alice', a, { roomId: rooms.marketing, note: '견적 공유해요' })
     expect(r.json.status).toBe('sent')
     expect(r.json.message.openable).toHaveLength(2)
     expect(audit(r.json.message.id)).toEqual({ roomId: rooms.marketing, people: 0, confirmed: false, cut: false, files: 0 })
     // the everyone room too: the copies are in shared/, which everyone reads
-    expect((await share('alice', quoteAnswer('alice').a, { roomId: rooms.all })).json.status).toBe('sent')
+    expect((await checked('alice', quoteAnswer('alice').a, { roomId: rooms.all })).json.status).toBe('sent')
   })
 
   test('a scope written before this build (its "my folder" may be the browser or a connection): counted as before', async () => {
-    const r = await share('alice', quoteAnswer('alice', { listed: false }).a, { roomId: rooms.marketing })
+    const r = await checked('alice', quoteAnswer('alice', { listed: false }).a, { roomId: rooms.marketing })
     expect(r.json).toMatchObject({ status: 'confirm', files: [{ attach: 'no', unable: 0 }, { attach: 'no', unable: 0 }], provenance: { people: 1, places: [{ kind: 'mine' }], otherPlaces: false } })
   })
 
@@ -341,7 +360,7 @@ describe('the false alarm: a quote of my own folder copied where the room reads 
     for (const via of ['browser', 'connection'] as const) {
       const { a } = quoteAnswer('alice')
       addSources(h.ctx.db, a.chatId, [{ type: 'user', id: 'alice', via }])
-      const r = await share('alice', a, { roomId: rooms.marketing })
+      const r = await checked('alice', a, { roomId: rooms.marketing })
       expect(r.json).toMatchObject({ status: 'confirm', provenance: { people: 1, places: [{ kind: 'mine' }] } })
     }
   })
@@ -349,13 +368,13 @@ describe('the false alarm: a quote of my own folder copied where the room reads 
   test('a turn of the branch that never ended saved no source list: the scope\'s places count as they are', async () => {
     const { a } = quoteAnswer('alice')
     h.ctx.db.query("UPDATE turns SET status = 'interrupted' WHERE message_id = ?").run(a.answerId)
-    expect((await share('alice', a, { roomId: rooms.marketing })).json).toMatchObject({ status: 'confirm', provenance: { places: [{ kind: 'mine' }] } })
+    expect((await checked('alice', a, { roomId: rooms.marketing })).json).toMatchObject({ status: 'confirm', provenance: { places: [{ kind: 'mine' }] } })
   })
 
   test('an unlisted input of my own folder (an attachment, make_file\'s source) is not covered by the copy', async () => {
     const { a } = quoteAnswer('alice')
     addSources(h.ctx.db, a.chatId, [{ type: 'user', id: 'alice' }])
-    expect((await share('alice', a, { roomId: rooms.marketing })).json).toMatchObject({ status: 'confirm', provenance: { places: [{ kind: 'mine' }] } })
+    expect((await checked('alice', a, { roomId: rooms.marketing })).json).toMatchObject({ status: 'confirm', provenance: { places: [{ kind: 'mine' }] } })
   })
 })
 
@@ -370,11 +389,11 @@ describe('the hash rule', () => {
   }
 
   test('covered: the same content saved on this branch to a place every member can open, still there', async () => {
-    expect((await share('alice', noted({ saved: ({ id }) => [{ path: `shared/copies/${id}.md` }] }), { roomId: rooms.all })).json.status).toBe('sent')
+    expect((await checked('alice', noted({ saved: ({ id }) => [{ path: `shared/copies/${id}.md` }] }), { roomId: rooms.all })).json.status).toBe('sent')
   })
 
   test('a file read without a sha256 is never covered', async () => {
-    const r = await share('alice', noted({ readSha: false, saved: ({ id }) => [{ path: `shared/copies/${id}.md` }] }), { roomId: rooms.all })
+    const r = await checked('alice', noted({ readSha: false, saved: ({ id }) => [{ path: `shared/copies/${id}.md` }] }), { roomId: rooms.all })
     expect(r.json).toMatchObject({ status: 'confirm', provenance: { people: 4, places: [{ kind: 'mine' }] } })
   })
 
@@ -382,17 +401,17 @@ describe('the hash rule', () => {
     let at = ''
     const a = noted({ saved: ({ id }) => [{ path: (at = `shared/copies/${id}-changed.md`) }] })
     put(at, '누가 고쳤어요\n')
-    expect((await share('alice', a, { roomId: rooms.all })).json.status).toBe('confirm')
+    expect((await checked('alice', a, { roomId: rooms.all })).json.status).toBe('confirm')
     const b = noted({ saved: ({ id }) => [{ path: (at = `shared/copies/${id}-gone.md`) }] })
     fs.rmSync(path.join(h.ctx.files.fx.root, ...at.split('/')))
-    expect((await share('alice', b, { roomId: rooms.all })).json.status).toBe('confirm')
+    expect((await checked('alice', b, { roomId: rooms.all })).json.status).toBe('confirm')
   })
 
   test('every member must be able to open the copy: groups/marketing is not enough for the everyone room', async () => {
     const a = noted({ saved: ({ id }) => [{ path: `groups/marketing/copies/${id}.md` }] })
-    expect((await share('alice', a, { roomId: rooms.all })).json).toMatchObject({ status: 'confirm', provenance: { people: 4 } })
+    expect((await checked('alice', a, { roomId: rooms.all })).json).toMatchObject({ status: 'confirm', provenance: { people: 4 } })
     // the marketing room's members (erin) can: covered there
-    expect((await share('alice', a, { roomId: rooms.marketing })).json.status).toBe('sent')
+    expect((await checked('alice', a, { roomId: rooms.marketing })).json.status).toBe('sent')
   })
 
   test('the copy must be saved by a turn on this branch: a sibling answer\'s copy does not count', async () => {
@@ -405,21 +424,21 @@ describe('the hash rule', () => {
     const db = h.ctx.db, other = uuidv7()
     db.query("INSERT INTO messages (id, chat_id, parent_id, role, content, status) VALUES (?, ?, ?, 'assistant', '다른 답', 'done')").run(other, a.chatId, a.askId)
     saves({ chatId: a.chatId, answerId: other }, 'alice', [{ path: copy, sha256: s1 }])
-    expect((await share('alice', a, { roomId: rooms.all })).json.status).toBe('confirm')
+    expect((await checked('alice', a, { roomId: rooms.all })).json.status).toBe('confirm')
   })
 })
 
 describe('linked files: a row each, the switch, attaching', () => {
   test('a linked private file is a row: how many cannot open it, attach yes; never anyone\'s name', async () => {
     put('users/alice/report.md', '# 보고서\n')
-    const r = await share('alice', answer('alice', `보고서: ${link('users/alice/report.md')}`), { roomId: rooms.all })
+    const r = await checked('alice', answer('alice', `보고서: ${link('users/alice/report.md')}`), { roomId: rooms.all })
     expect(r.json).toMatchObject({ status: 'confirm', people: 4, files: [{ name: 'report.md', path: 'users/alice/report.md', missing: false, attach: 'yes', unable: 4 }], provenance: null })
     // (my own folder's path is mine to see)
-    for (const n of NAMES.filter((x) => x !== 'alice')) expect(r.text).not.toContain(n)
+    for (const n of NAMES.filter((x) => x !== 'alice')) expect(shown(r)).not.toContain(n)
   })
 
   test('a file I cannot open now is never named, gone or not mine: the same row, everyone else counted', async () => {
-    const r = await share('alice', answer('alice', `${link('groups/finance/budget.md')} ${link('shared/no-such-file.md')} ${link('shared/glossary.md')}`), { roomId: rooms.marketing })
+    const r = await checked('alice', answer('alice', `${link('groups/finance/budget.md')} ${link('shared/no-such-file.md')} ${link('shared/glossary.md')}`), { roomId: rooms.marketing })
     const hidden = { name: '', missing: true, attach: 'hidden', unable: 1 }
     expect(r.json.files).toEqual([hidden, hidden, { name: 'glossary.md', path: 'shared/glossary.md', missing: false, attach: 'no', unable: 0 }])
     expect(r.text).not.toContain('budget')
@@ -431,9 +450,9 @@ describe('linked files: a row each, the switch, attaching', () => {
     put(at, text)
     const a = answer('alice', `기획안: ${link(at)}`)
     const body = { roomId: rooms.all, clientMessageId: cm() }
-    const ask = await share('alice', a, body)
+    const ask = await checked('alice', a, body)
     expect(ask.json.files[0]).toMatchObject({ path: at, attach: 'yes', unable: 4 })
-    const sent = await share('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach: [at] })
+    const sent = await checked('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach: [at] })
     expect(sent.json.status).toBe('sent')
     const m = sent.json.message as RoomMessage
     expect(m.files.map((f) => f.name)).toEqual(['plan-attach.md'])
@@ -446,8 +465,8 @@ describe('linked files: a row each, the switch, attaching', () => {
     // the switch off: link only, nothing attached, the people who cannot open it counted
     const b = answer('alice', `기획안: ${link(at)}`)
     const body2 = { roomId: rooms.all, clientMessageId: cm() }
-    const ask2 = await share('alice', b, body2)
-    const linkOnly = await share('alice', b, { ...body2, confirmKey: ask2.json.confirmKey, attach: [] })
+    const ask2 = await checked('alice', b, body2)
+    const linkOnly = await checked('alice', b, { ...body2, confirmKey: ask2.json.confirmKey, attach: [] })
     expect(linkOnly.json.status).toBe('sent')
     expect(linkOnly.json.message.files).toEqual([])
     expect(audit(linkOnly.json.message.id)).toEqual({ roomId: rooms.all, people: 4, confirmed: true, cut: false, files: 0 })
@@ -462,9 +481,9 @@ describe('linked files: a row each, the switch, attaching', () => {
     const again = 'users/alice/./deck-attach.html'
     const a = answer('alice', `덱: ${link(at)} · 다시: [덱](/api/files/download?path=${again}) · 메모: ${link(other)}`)
     const body = { roomId: rooms.all, clientMessageId: cm() }
-    const ask = await share('alice', a, body)
+    const ask = await checked('alice', a, body)
     expect(ask.json.files.map((f: AnswerShareFile) => f.path)).toEqual([at, other])
-    const sent = await share('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach: [at] })
+    const sent = await checked('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach: [at] })
     const m = sent.json.message as RoomMessage
     const fileId = m.files[0]!.id
     const links = [{ path: at, fileId }, { path: again, fileId }]
@@ -514,8 +533,8 @@ describe('linked files: a row each, the switch, attaching', () => {
     const written = 'users/alice/./acme-quote-q4.html'
     const a = answer('alice', `견적: [견적서](/files/view?path=${written})`)
     const body = { roomId: rooms.all, clientMessageId: cm() }
-    const ask = await share('alice', a, body)
-    const sent = await share('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach: [rel] })
+    const ask = await checked('alice', a, body)
+    const sent = await checked('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach: [rel] })
     const m = sent.json.message as RoomMessage
     const r = await h.req('bob', `/api/rooms/${rooms.all}/messages`)
     const text = await r.text()
@@ -535,11 +554,28 @@ describe('linked files: a row each, the switch, attaching', () => {
     const made = answer('alice', '요약본을 만들었어요', { read: [BRIEF], scope: [], listed: true, saved: [{ path: at, sha256: put(at, text) }] })
     void made
     const a = answer('alice', `요약본: ${link(at)}`, { scope: [], listed: true })
-    const r = await share('alice', a, { roomId: rooms.all })
+    const r = await checked('alice', a, { roomId: rooms.all })
     // the row says who more would see it (the switch's caption); the line: bob cannot read groups/marketing
     expect(r.json).toMatchObject({ status: 'confirm', files: [{ name: 'made-summary.md', attach: 'yes', unable: 4 }], provenance: { people: 1, places: [{ kind: 'folder', path: 'groups/marketing' }] } })
     // in the marketing room everyone reads the brief: only the row
-    expect((await share('alice', a, { roomId: rooms.marketing })).json).toMatchObject({ files: [{ attach: 'yes', unable: 1 }], provenance: null })
+    expect((await checked('alice', a, { roomId: rooms.marketing })).json).toMatchObject({ files: [{ attach: 'yes', unable: 1 }], provenance: null })
+  })
+
+  test('the button: a file this answer made stays a link, no copy and no dialog (docs/decisions/20261210-answer-share-just-sends.md)', async () => {
+    const at = 'users/alice/room-notes-auto.md'
+    const a = answer('alice', `회의록 저장했어요: ${link(at)}`, { scope: [], listed: true, saved: [{ path: at, sha256: put(at, '# 회의록\n') }] })
+    wrote(at)
+    const r = await share('alice', a, { roomId: rooms.all })
+    expect(r.json.status).toBe('sent')
+    const m = r.json.message as RoomMessage
+    expect(m.files).toEqual([])
+    expect(audit(m.id)).toMatchObject({ confirmed: true, files: 0 })
+    // the answer read the marketing brief (bob cannot read it): sent all the same, on the press
+    const b = answer('alice', `요약: ${link('users/alice/room-notes-auto-2.md')}`, { read: [BRIEF], scope: [], listed: true, saved: [{ path: 'users/alice/room-notes-auto-2.md', sha256: put('users/alice/room-notes-auto-2.md', '# 요약\n') }] })
+    const sent = await share('alice', b, { roomId: rooms.all })
+    expect(sent.json.status).toBe('sent')
+    expect(audit((sent.json.message as RoomMessage).id)).toMatchObject({ people: expect.any(Number), confirmed: true, files: 0 })
+    expect(audit((sent.json.message as RoomMessage).id).people).toBeGreaterThan(0)
   })
 
   test('a linked file read by the answer and attached is left out of the line; link only, it counts', async () => {
@@ -547,25 +583,23 @@ describe('linked files: a row each, the switch, attaching', () => {
     const s1 = put(at, '# 읽은 파일\n')
     const a = answer('alice', `이 파일을 읽었어요: ${link(at)}`, { read: [{ path: at, sha256: s1 }], scope: [{ type: 'user', id: 'alice' }], listed: true })
     const body = { roomId: rooms.marketing, clientMessageId: cm() }
-    const r = await share('alice', a, body)
+    const r = await checked('alice', a, body)
     expect(r.json).toMatchObject({ status: 'confirm', files: [{ path: at, attach: 'yes', unable: 1 }], provenance: null })
     // an older client cannot attach: it is told about both, the file's place too
     expect(r.json.people).toBe(1)
-    expect(r.json.places).toEqual([{ kind: 'mine' }])
+    expect(r.json.places).toEqual([{ kind: 'mine', files: 1 }])
   })
 
   test('only files of this answer that may go: anything else is refused, nothing sent', async () => {
     put('users/alice/one.md', '1\n')
     const a = answer('alice', link('users/alice/one.md'))
     const body = { roomId: rooms.all, clientMessageId: cm() }
-    const ask = await share('alice', a, body)
+    const ask = await checked('alice', a, body)
     for (const attach of [['users/alice/todo.md'], ['shared/glossary.md'], ['groups/finance/budget.md'], ['users/alice/one.md', 'users/alice/../bob/x.md']]) {
-      const r = await share('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach })
+      const r = await checked('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach })
       expect(r.status).toBe(400)
     }
     expect(h.ctx.db.query('SELECT COUNT(*) n FROM room_messages WHERE client_id = ?').get(body.clientMessageId)).toEqual({ n: 0 })
-    // attach without a key (an older client's confirm): refused too
-    expect((await share('alice', a, { ...body, confirm: 4, attach: ['users/alice/one.md'] })).status).toBe(400)
   })
 
   test('at most 10 files, each at most 50 MB', async () => {
@@ -575,13 +609,12 @@ describe('linked files: a row each, the switch, attaching', () => {
     fs.truncateSync(path.join(h.ctx.files.fx.root, ...big.split('/')), SMALL_UPLOAD_MAX + 1)
     const a = answer('alice', [...paths, big].map((p) => link(p)).join('\n'))
     const body = { roomId: rooms.all, clientMessageId: cm() }
-    const ask = await share('alice', a, body)
+    const ask = await checked('alice', a, body)
     const rows = ask.json.files as AnswerShareFile[]
     expect(rows.map((f) => f.attach)).toEqual([...paths.map(() => 'yes' as const), 'too_big' as const])
-    // eleven at once: refused by the contract; the big one: not a file that may go
-    expect((await share('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach: paths })).status).toBe(400)
-    expect((await share('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach: [big] })).status).toBe(400)
-    const ten = await share('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach: paths.slice(0, 10) })
+    // the big one: not a file that may go (eleven at once is the contract's own refusal: ShareAnswerToRoomBody)
+    expect((await checked('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach: [big] })).status).toBe(400)
+    const ten = await checked('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach: paths.slice(0, 10) })
     expect(ten.json.status).toBe('sent')
     expect(roomFileCount(ten.json.message.id)).toBe(10)
     expect(audit(ten.json.message.id).files).toBe(10)
@@ -594,18 +627,18 @@ describe('linked files: a row each, the switch, attaching', () => {
     put('projects/falcon/attach-me.md', '# Falcon\n')
     const a = answer('alice', `팔콘: ${link('projects/falcon/attach-me.md')}`)
     const body = { roomId: rooms.marketing, clientMessageId: cm() }
-    const ask = await share('alice', a, body)
+    const ask = await checked('alice', a, body)
     expect(ask.json.files[0]).toMatchObject({ path: 'projects/falcon/attach-me.md', attach: 'yes', unable: 1 })
     // alice loses projects/falcon (her rule goes)
     const rule = db.query("SELECT r.* FROM folder_rules r JOIN folders f ON f.id = r.folder_id WHERE f.path = 'projects/falcon' AND r.subject_type = 'user' AND r.subject_id = 'alice'").get() as Record<string, unknown>
     db.query('DELETE FROM folder_rules WHERE id = ?').run(rule.id as string)
     try {
-      const again = await share('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach: ['projects/falcon/attach-me.md'] })
+      const again = await checked('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach: ['projects/falcon/attach-me.md'] })
       expect(again.json).toMatchObject({ status: 'confirm', files: [{ name: '', missing: true, attach: 'hidden' }] })
       expect(again.text).not.toContain('attach-me')
       expect(again.json.confirmKey).not.toBe(ask.json.confirmKey)
       // with the new key the file still cannot go
-      expect((await share('alice', a, { ...body, confirmKey: again.json.confirmKey, attach: ['projects/falcon/attach-me.md'] })).status).toBe(400)
+      expect((await checked('alice', a, { ...body, confirmKey: again.json.confirmKey, attach: ['projects/falcon/attach-me.md'] })).status).toBe(400)
       // and RoomFiles answers like a file that is not there
       await expect(roomFilesOf(h.ctx).fromTeamFile('alice', rooms.marketing, 'projects/falcon/attach-me.md')).rejects.toMatchObject({ code: 'not_found' })
       await expect(roomFilesOf(h.ctx).fromTeamFile('alice', rooms.marketing, 'projects/falcon/no-such.md')).rejects.toMatchObject({ code: 'not_found' })
@@ -626,18 +659,18 @@ describe('linked files: a row each, the switch, attaching', () => {
 
 describe('review: what the check does not read, does not miss, and what it costs', () => {
   test('a folder link: everyone may list it, no question; some may not, a row nobody attaches', async () => {
-    expect((await share('alice', answer('alice', `[폴더](/files/view?path=groups/marketing)`), { roomId: rooms.marketing })).json.status).toBe('sent')
-    const r = await share('alice', answer('alice', `[폴더](/files/view?path=groups/marketing)`), { roomId: rooms.all })
+    expect((await checked('alice', answer('alice', `[폴더](/files/view?path=groups/marketing)`), { roomId: rooms.marketing })).json.status).toBe('sent')
+    const r = await checked('alice', answer('alice', `[폴더](/files/view?path=groups/marketing)`), { roomId: rooms.all })
     expect(r.json).toMatchObject({ status: 'confirm', files: [{ name: 'marketing', path: 'groups/marketing', missing: false, attach: 'no', unable: 1 }], provenance: null })
     // a folder I cannot list reads like a missing file
-    const hidden = await share('alice', answer('alice', `[폴더](/files/view?path=groups/finance)`), { roomId: rooms.marketing })
+    const hidden = await checked('alice', answer('alice', `[폴더](/files/view?path=groups/finance)`), { roomId: rooms.marketing })
     expect(hidden.json.files).toEqual([{ name: '', missing: true, attach: 'hidden', unable: 1 }])
   })
 
   test('more links than rows: the rest is one row nothing is told about, so the last link is not sent unasked', async () => {
     const open = Array.from({ length: 100 }, (_, i) => { const p = `shared/overflow/g${i}.md`; put(p, `${i}\n`); return link(p) })
     put('users/alice/private-101.md', 'x\n')
-    const r = await share('alice', answer('alice', [...open, link('users/alice/private-101.md')].join('\n')), { roomId: rooms.marketing })
+    const r = await checked('alice', answer('alice', [...open, link('users/alice/private-101.md')].join('\n')), { roomId: rooms.marketing })
     expect(r.json.status).toBe('confirm')
     expect(r.json.files.length).toBeLessThanOrEqual(100)
     expect(r.json.files.at(-1)).toEqual({ name: '', missing: true, attach: 'hidden', unable: 1 })
@@ -651,8 +684,8 @@ describe('review: what the check does not read, does not miss, and what it costs
       const paths = Array.from({ length: 25 }, (_, i) => { const p = `users/bob/probe/f${i}.md`; put(p, `${i}\n`); return p })
       const a = answer('bob', paths.map((p) => link(p)).join('\n'))
       // 3 sends each (1 + 2 for links 11–25): six checks fit the burst of 20, the seventh does not
-      for (let i = 0; i < 6; i++) expect((await share('bob', a, { roomId: rooms.all })).json.status).toBe('confirm')
-      expect((await share('bob', a, { roomId: rooms.all })).status).toBe(429)
+      for (let i = 0; i < 6; i++) expect((await checked('bob', a, { roomId: rooms.all })).json.status).toBe('confirm')
+      expect((await checked('bob', a, { roomId: rooms.all })).status).toBe(429)
     } finally {
       // the budget refills between requests again for the tests after this one
       clock = t + 3_600_000
@@ -672,39 +705,35 @@ describe('review: what the check does not read, does not miss, and what it costs
     db.query("INSERT INTO turns (id, chat_id, user_id, engine, status, message_id) VALUES (?, ?, 'alice', 'claude-code', 'done', ?)").run(turnId, a.chatId, a.answerId)
     db.query("INSERT INTO file_events (turn_id, user_id, path, action, detail) VALUES (?, 'alice', ?, 'delete', ?)").run(turnId, own, JSON.stringify({ movedTo: to, folder: false }))
     db.query("INSERT INTO file_events (turn_id, user_id, path, action, detail) VALUES (?, 'alice', ?, 'create', ?)").run(turnId, to, JSON.stringify({ movedFrom: own, folder: false }))
-    expect((await share('alice', a, { roomId: rooms.all })).json.status).toBe('sent')
+    expect((await checked('alice', a, { roomId: rooms.all })).json.status).toBe('sent')
   })
 
   test("what made an attachable file is read only from my own chats: another person's chat tells nothing", async () => {
     // erin's AI read her conversations, then saved a file in groups/marketing that alice may open and bob may not
     const at = `groups/marketing/erin-made-${crypto.randomUUID().slice(0, 6)}.md`
     answer('erin', '만들었어요', { scope: [{ type: 'room', id: rooms.group }], saved: [{ path: at, sha256: put(at, '# erin\n') }] })
-    const r = await share('alice', answer('alice', `파일: ${link(at)}`, { scope: [], listed: true }), { roomId: rooms.all })
+    const r = await checked('alice', answer('alice', `파일: ${link(at)}`, { scope: [], listed: true }), { roomId: rooms.all })
     expect(r.json).toMatchObject({ status: 'confirm', files: [{ attach: 'yes', unable: 1 }], provenance: null })
     // made by my own confidential chat: what made it is not known
     const mine = `users/alice/conf-${crypto.randomUUID().slice(0, 6)}.md`
     const made = answer('alice', '만들었어요', { saved: [{ path: mine, sha256: put(mine, '# conf\n') }] })
     h.ctx.db.query('INSERT INTO safe_ops_chats (chat_id, material) VALUES (?, 1)').run(made.chatId)
-    const conf = await share('alice', answer('alice', `파일: ${link(mine)}`, { scope: [], listed: true }), { roomId: rooms.marketing })
+    const conf = await checked('alice', answer('alice', `파일: ${link(mine)}`, { scope: [], listed: true }), { roomId: rooms.marketing })
     expect(conf.json).toMatchObject({ status: 'confirm', provenance: { unknown: true } })
   })
 
-  test('my choice of files changes the line: asked again for that choice (not as a change), then it goes', async () => {
+  test('turning a file off sends with the same key (the card never names sources); a stale key is "changed"', async () => {
     const at = 'users/alice/read-choice.md'
     const s1 = put(at, '# 읽고 링크한 파일\n')
     const a = answer('alice', `읽었어요: ${link(at)}`, { read: [{ path: at, sha256: s1 }], scope: [{ type: 'user', id: 'alice' }], listed: true })
     const body = { roomId: rooms.marketing, clientMessageId: cm() }
-    const ask = await share('alice', a, body)
+    const ask = await checked('alice', a, body)
     expect(ask.json).toMatchObject({ status: 'confirm', provenance: null })
-    // the switch off: the file's place comes into the line
-    const choice = await share('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach: [] })
-    expect(choice.json).toMatchObject({ status: 'confirm', reason: 'choice', provenance: { people: 1, places: [{ kind: 'mine' }] } })
-    const sent = await share('alice', a, { ...body, confirmKey: choice.json.confirmKey, attach: [] })
+    const sent = await checked('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach: [] })
     expect(sent.json.status).toBe('sent')
     expect(sent.json.message.files).toEqual([])
-    // something changed meanwhile is "changed"
     const b = answer('alice', '내 메모', { read: ['users/alice/notes.md'] })
-    expect((await share('alice', b, { roomId: rooms.marketing, confirmKey: 'stale' })).json.reason).toBe('changed')
+    expect((await checked('alice', b, { roomId: rooms.marketing, confirmKey: 'stale' })).json.reason).toBe('changed')
   })
 
   test('a file seen with two contents in one turn is not taken as listed (the list keeps the last hash)', () => {
@@ -724,8 +753,8 @@ describe('the confirm key', () => {
     const g = (await h.api('alice').call(API.createRoom, { body: { kind: 'group', userIds: ['bob', 'erin'] } })).id
     const a = answer('alice', '내 메모 요약', { read: ['users/alice/notes.md'] })
     const body = { roomId: g, clientMessageId: cm() }
-    const one = await share('alice', a, body)
-    const two = await share('alice', a, body)
+    const one = await checked('alice', a, body)
+    const two = await checked('alice', a, body)
     expect(one.json).toMatchObject({ status: 'confirm', people: 2, provenance: { people: 2 } })
     expect(two.json.confirmKey).toBe(one.json.confirmKey)
     // a keyed hash: nothing in it can be read back
@@ -733,37 +762,27 @@ describe('the confirm key', () => {
     // erin leaves, carol joins: still two people who cannot see my folder
     db.query("DELETE FROM room_members WHERE room_id = ? AND user_id = 'erin'").run(g)
     db.query("INSERT INTO room_members (room_id, user_id, joined_at) VALUES (?, 'carol', ?)").run(g, new Date().toISOString())
-    const swapped = await share('alice', a, { ...body, confirmKey: one.json.confirmKey })
+    const swapped = await checked('alice', a, { ...body, confirmKey: one.json.confirmKey })
     expect(swapped.json).toMatchObject({ status: 'confirm', people: 2 })
     expect(swapped.json.confirmKey).not.toBe(one.json.confirmKey)
-    // an older client's count is the same, so it would go (its known limit); the new key sends
-    const sent = await share('alice', a, { ...body, confirmKey: swapped.json.confirmKey })
+    // the new key sends
+    const sent = await checked('alice', a, { ...body, confirmKey: swapped.json.confirmKey })
     expect(sent.json.status).toBe('sent')
     expect(audit(sent.json.message.id)).toEqual({ kind: 'group', people: 2, confirmed: true, cut: false, files: 0 })
   })
 
   test('a made-up key is refused like an old one', async () => {
-    const r = await share('alice', answer('alice', '내 메모', { read: ['users/alice/notes.md'] }), { roomId: rooms.marketing, confirmKey: 'x'.repeat(43) })
+    const r = await checked('alice', answer('alice', '내 메모', { read: ['users/alice/notes.md'] }), { roomId: rooms.marketing, confirmKey: 'x'.repeat(43) })
     expect(r.json.status).toBe('confirm')
   })
 
-  test('older clients: confirm = the number they were told still sends, nothing attached', async () => {
-    put('users/alice/old-client.md', 'old\n')
-    const a = answer('alice', `${link('users/alice/old-client.md')}`, { read: ['users/alice/notes.md'] })
-    const body = { roomId: rooms.all, clientMessageId: cm() }
-    const ask = await share('alice', a, body)
-    expect(ask.json.people).toBe(4)
-    const r = await share('alice', a, { ...body, confirm: ask.json.people })
-    expect(r.json.status).toBe('sent')
-    expect(r.json.message.files).toEqual([])
-  })
 })
 
 
 describe('what the room gets', () => {
   test('a long answer is cut to fit and ends with a line in my language', async () => {
     const long = Array.from({ length: 400 }, (_, i) => `${i}번째 줄: ${'가나다라마바사 '.repeat(4)}`).join('\n')
-    const en = await share('alice', answer('alice', long), { roomId: rooms.marketing, note: 'fyi' })
+    const en = await checked('alice', answer('alice', long), { roomId: rooms.marketing, note: 'fyi' })
     expect(en.json.cut).toBe(true)
     const m = en.json.message as RoomMessage
     expect(m.body.length).toBeLessThanOrEqual(ROOM_MESSAGE_MAX)
@@ -771,25 +790,25 @@ describe('what the room gets', () => {
     expect(m.body.endsWith(answerCutLine('en'))).toBe(true)
     expect(m.sharedAnswer).toEqual({ at: 5, cut: true })
     // bob writes in Korean: "…(이하 생략) 전체는 내 … 기록에서"
-    const ko = await share('bob', answer('bob', long), { roomId: rooms.dmAliceBob })
+    const ko = await checked('bob', answer('bob', long), { roomId: rooms.dmAliceBob }, 'ko')
     expect(ko.json.message.body.endsWith(answerCutLine('ko'))).toBe(true)
     expect(answerCutLine('ko')).toMatch(/^…\(이하 생략\) 전체는 내 .+ 기록에서$/)
   })
 
   test("its file links are offered to each viewer only for files they may open", async () => {
     const content = '참고: [brief](/files/view?path=groups/marketing/campaign-brief.md), [glossary](/api/files/download?path=shared/glossary.md)'
-    const r = await share('alice', answer('alice', content, { read: [BRIEF, 'shared/glossary.md'] }), { roomId: rooms.all, confirm: 1 })
+    const r = await share('alice', answer('alice', content, { read: [BRIEF, 'shared/glossary.md'] }), { roomId: rooms.all })
     const id = r.json.message.id
     const seen = async (u: string) => (await messagesAs(u, rooms.all)).find((x) => x.id === id)!
     expect((await seen('erin')).openable).toEqual([BRIEF, 'shared/glossary.md'])
     expect((await seen('bob')).openable).toEqual(['shared/glossary.md'])
     // the note is not looked at: a link there is mine, not the AI's
-    const noted = await share('alice', answer('alice', '답', { read: ['shared/glossary.md'] }), { roomId: rooms.marketing, note: '/files/view?path=shared/glossary.md' })
+    const noted = await checked('alice', answer('alice', '답', { read: ['shared/glossary.md'] }), { roomId: rooms.marketing, note: '/files/view?path=shared/glossary.md' })
     expect(noted.json.message.openable).toEqual([])
   })
 
   test('"@트리나", "@Name" or "@전체" in the answer calls nobody and starts no AI turn', async () => {
-    const r = await share('alice', answer('alice', '@트리나 회의록 정리해 줘\n@Erin Yoo 확인 부탁해요 @erin\n@전체 @everyone 공지'), { roomId: rooms.marketing, note: '@전체 보세요' })
+    const r = await checked('alice', answer('alice', '@트리나 회의록 정리해 줘\n@Erin Yoo 확인 부탁해요 @erin\n@전체 @everyone 공지'), { roomId: rooms.marketing, note: '@전체 보세요' })
     const m = r.json.message as RoomMessage
     expect(m.mentions).toEqual([])
     expect(m.mentionsAll).toBeUndefined()
@@ -804,7 +823,7 @@ describe('what the room gets', () => {
   })
 
   test('it cannot be edited; it can be deleted', async () => {
-    const r = await share('alice', answer('alice', '고칠 수 없는 답'), { roomId: rooms.marketing, note: '메모' })
+    const r = await checked('alice', answer('alice', '고칠 수 없는 답'), { roomId: rooms.marketing, note: '메모' })
     const id = r.json.message.id
     const edit = await h.req('alice', `/api/rooms/${rooms.marketing}/messages/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ body: '바꿔치기', mentions: [] }) })
     expect(edit.status).toBe(409)
@@ -821,8 +840,8 @@ describe('what the room gets', () => {
   test('the same request again is the first message', async () => {
     const a = answer('alice', '한 번만')
     const body = { roomId: rooms.marketing, clientMessageId: cm() }
-    const one = await share('alice', a, body)
-    const two = await share('alice', a, body)
+    const one = await checked('alice', a, body)
+    const two = await checked('alice', a, body)
     expect(two.json.status).toBe('sent')
     expect(two.json.message.id).toBe(one.json.message.id)
     expect(h.ctx.db.query('SELECT COUNT(*) n FROM room_messages WHERE client_id = ?').get(body.clientMessageId)).toEqual({ n: 1 })
@@ -840,7 +859,7 @@ describe("a reply in a message's thread (a side chat's answer: threadRootId)", (
   test('it goes into the thread, not the timeline: the same message, mark and audit; its author and the root\'s follow it', async () => {
     const root = await post('erin', rooms.marketing, '로고 시안 언제 나와요?')
     const a = answer('alice', '수요일까지 두 개 나와요.', { read: ['shared/glossary.md'] })
-    const r = await share('alice', a, { roomId: rooms.marketing, threadRootId: root.id })
+    const r = await checked('alice', a, { roomId: rooms.marketing, threadRootId: root.id })
     expect(r.status).toBe(200)
     expect(r.json.status).toBe('sent')
     const m = r.json.message as RoomMessage
@@ -866,7 +885,7 @@ describe("a reply in a message's thread (a side chat's answer: threadRootId)", (
     const first = await post('carol', rooms.all, '저도 궁금해요', { threadRootId: root.id })
     expect(noticesFor('dana', first.id)).toEqual(['room.dm'])
     await h.api('dana').call(API.markRoomThreadRead, { params: { id: rooms.all, messageId: root.id }, body: { seq: first.seq } })
-    const r = await share('alice', answer('alice', '목요일 오후에 배포해요.'), { roomId: rooms.all, threadRootId: root.id })
+    const r = await checked('alice', answer('alice', '목요일 오후에 배포해요.'), { roomId: rooms.all, threadRootId: root.id })
     expect(r.json.status).toBe('sent')
     const id = r.json.message.id as string
     expect(noticesFor('dana', id)).toEqual(['room.dm'])
@@ -901,7 +920,7 @@ describe("a reply in a message's thread (a side chat's answer: threadRootId)", (
       const refused = []
       for (let i = 0; i < SEND_BURST; i++) {
         for (const [roomId, threadRootId] of [[rooms.marketing, elsewhere.id], [rooms.marketing, reply.id], [rooms.marketing, gone.id], [rooms.group, line.id], [rooms.marketing, preview], [rooms.marketing, uuidv7()]] as const)
-          refused.push(await share('alice', a, { roomId, threadRootId }))
+          refused.push(await checked('alice', a, { roomId, threadRootId }))
       }
       for (const r of refused) {
         expect(r.status).toBe(409)
@@ -912,18 +931,18 @@ describe("a reply in a message's thread (a side chat's answer: threadRootId)", (
       // nothing was sent or audited, and the budget is whole: a real share still goes
       expect((await threadOf('alice', rooms.marketing, root.id)).length).toBe(before)
       expect(db.query("SELECT COUNT(*) n FROM audit_log WHERE action = 'room.answer_share' AND json_extract(detail, '$.roomId') = ? AND target IN (SELECT id FROM room_messages WHERE body = '보내지 않을 답')").get(rooms.marketing)).toEqual({ n: 0 })
-      expect((await share('alice', a, { roomId: rooms.marketing, threadRootId: root.id })).json.status).toBe('sent')
+      expect((await checked('alice', a, { roomId: rooms.marketing, threadRootId: root.id })).json.status).toBe('sent')
     } finally { rs.clock = () => (clock = t + 3_600_000) }
     // not an id at all: the body's own check
     expect((await share('alice', a, { roomId: rooms.marketing, threadRootId: 'not-an-id' })).status).toBe(400)
     // a room I am not in: 404 as without a thread, whatever the root
     const fin = await post('bob', rooms.finance, '재무 메시지')
-    expect((await share('alice', a, { roomId: rooms.finance, threadRootId: fin.id })).status).toBe(404)
+    expect((await checked('alice', a, { roomId: rooms.finance, threadRootId: fin.id })).status).toBe(404)
     // a member who joined after the root does not see it: refused the same way (a group chat sees from its join on)
     const g = (await h.api('alice').call(API.createRoom, { body: { kind: 'group', userIds: ['erin', 'dana'] } })).id
     const late = await post('alice', g, '캐럴이 오기 전 메시지')
     await h.api('alice').call(API.inviteRoomMembers, { params: { id: g }, body: { userIds: ['carol'] } })
-    const lateRefused = await share('carol', answer('carol', '늦게 온 사람의 답'), { roomId: g, threadRootId: late.id })
+    const lateRefused = await checked('carol', answer('carol', '늦게 온 사람의 답'), { roomId: g, threadRootId: late.id })
     expect(lateRefused.status).toBe(409)
     expect(lateRefused.json.error.params.reason).toBe('thread_root')
   })
@@ -932,7 +951,7 @@ describe("a reply in a message's thread (a side chat's answer: threadRootId)", (
     const root = await post('erin', rooms.marketing, '기밀 스레드')
     const a = answer('alice', '기밀 답')
     h.ctx.db.query('INSERT INTO safe_ops_chats (chat_id, material) VALUES (?, 1)').run(a.chatId)
-    const r = await share('alice', a, { roomId: rooms.marketing, threadRootId: root.id })
+    const r = await checked('alice', a, { roomId: rooms.marketing, threadRootId: root.id })
     expect(r.status).toBe(409)
     expect(r.json.error.params.reason).toBe('confidential')
     expect(await threadOf('erin', rooms.marketing, root.id)).toEqual([])
@@ -942,21 +961,21 @@ describe("a reply in a message's thread (a side chat's answer: threadRootId)", (
     const root = await post('dana', rooms.all, '브리프 요약 부탁해요')
     const a = answer('alice', '브리프 요약', { read: [BRIEF] })
     const body = { roomId: rooms.all, threadRootId: root.id, clientMessageId: cm() }
-    const ask = await share('alice', a, body)
+    const ask = await checked('alice', a, body)
     // bob (finance) cannot read groups/marketing: the same question as for the room
     expect(ask.json).toMatchObject({ status: 'confirm', people: 1, provenance: { people: 1, places: [{ kind: 'folder', path: 'groups/marketing' }] } })
     expect(await threadOf('dana', rooms.all, root.id)).toEqual([])
-    const yes = await share('alice', a, { ...body, confirmKey: ask.json.confirmKey })
+    const yes = await checked('alice', a, { ...body, confirmKey: ask.json.confirmKey })
     expect(yes.json.status).toBe('sent')
     expect(yes.json.message.threadRootId).toBe(root.id)
     expect(audit(yes.json.message.id)).toEqual({ roomId: rooms.all, people: 1, confirmed: true, cut: false, files: 0 })
     // asked, then the root goes before the yes: refused, nothing sent
     const root2 = await post('dana', rooms.all, '곧 지울 질문')
     const body2 = { roomId: rooms.all, threadRootId: root2.id, clientMessageId: cm() }
-    const ask2 = await share('alice', a, body2)
+    const ask2 = await checked('alice', a, body2)
     expect(ask2.json.status).toBe('confirm')
     expect((await h.req('dana', `/api/rooms/${rooms.all}/messages/${root2.id}`, { method: 'DELETE' })).status).toBeLessThan(300)
-    const late = await share('alice', a, { ...body2, confirmKey: ask2.json.confirmKey })
+    const late = await checked('alice', a, { ...body2, confirmKey: ask2.json.confirmKey })
     expect(late.status).toBe(409)
     expect(late.json.error.params.reason).toBe('thread_root')
     expect(h.ctx.db.query('SELECT COUNT(*) n FROM room_messages WHERE client_id = ?').get(body2.clientMessageId)).toEqual({ n: 0 })
@@ -966,17 +985,17 @@ describe("a reply in a message's thread (a side chat's answer: threadRootId)", (
     const root = await post('erin', rooms.marketing, '한 번만 보내 주세요')
     const a = answer('alice', '한 번만 가는 답')
     const click = { roomId: rooms.marketing, threadRootId: root.id, clientMessageId: cm() }
-    const one = await share('alice', a, click)
-    const again = await share('alice', a, click)
+    const one = await checked('alice', a, click)
+    const again = await checked('alice', a, click)
     expect(again.json.message.id).toBe(one.json.message.id)
     expect((await threadOf('erin', rooms.marketing, root.id)).length).toBe(1)
     // the same id after the message was deleted: still that message, deleted (the app never reuses an id across clicks)
     expect((await h.req('alice', `/api/rooms/${rooms.marketing}/messages/${one.json.message.id}`, { method: 'DELETE' })).status).toBeLessThan(300)
-    const stale = await share('alice', a, click)
+    const stale = await checked('alice', a, click)
     expect(stale.json.status).toBe('sent')
     expect(stale.json.message).toMatchObject({ id: one.json.message.id, deletedAt: expect.any(String), body: '' })
     // a new click is a new id: a new message
-    const two = await share('alice', a, { ...click, clientMessageId: cm() })
+    const two = await checked('alice', a, { ...click, clientMessageId: cm() })
     expect(two.json.message.id).not.toBe(one.json.message.id)
     expect(two.json.message.threadRootId).toBe(root.id)
   })
@@ -989,8 +1008,8 @@ describe('the sending budget', () => {
     rs.clock = () => t
     try {
       const a = answer('carol', '재무 메모', { read: ['users/carol/x.md'] })
-      for (let i = 0; i < SEND_BURST; i++) expect((await share('carol', a, { roomId: rooms.all })).json.status).toBe('confirm')
-      const over = await share('carol', a, { roomId: rooms.all })
+      for (let i = 0; i < SEND_BURST; i++) expect((await checked('carol', a, { roomId: rooms.all })).json.status).toBe('confirm')
+      const over = await checked('carol', a, { roomId: rooms.all })
       expect(over.status).toBe(429)
     } finally { rs.clock = () => (clock = t + 3_600_000) }
   })
@@ -1001,8 +1020,8 @@ describe('the sending budget', () => {
     const t = clock + 3_600_000
     rs.clock = () => t
     try {
-      for (let i = 0; i < SEND_BURST; i++) expect((await share('dana', answer('dana', `답 ${i}`), { roomId: rooms.all })).json.status).toBe('sent')
-      const over = await share('dana', answer('dana', '하나 더'), { roomId: rooms.all })
+      for (let i = 0; i < SEND_BURST; i++) expect((await checked('dana', answer('dana', `답 ${i}`), { roomId: rooms.all })).json.status).toBe('sent')
+      const over = await checked('dana', answer('dana', '하나 더'), { roomId: rooms.all })
       expect(over.status).toBe(429)
       expect(over.json.error).toMatchObject({ code: 'rate_limited', retryAfter: expect.any(Number) })
     } finally { rs.clock = () => (clock = t + 3_600_000) }
@@ -1029,9 +1048,9 @@ describe("the AI's post_to_room: the button's checks and results (prepareShare, 
     // the button: an answer, asked, then sent with the file
     const a = answer('alice', content, { read: [BRIEF] })
     const body = { roomId: rooms.all, clientMessageId: cm() }
-    const ask = await share('alice', a, body)
+    const ask = await checked('alice', a, body)
     expect(ask.json.status).toBe('confirm')
-    const button = await share('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach: [at] })
+    const button = await checked('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach: [at] })
     expect(button.json.status).toBe('sent')
     // the tool path: a twin answer (the same text and reads)
     const b = answer('alice', content, { read: [BRIEF] })
@@ -1069,7 +1088,7 @@ describe("the AI's post_to_room: the button's checks and results (prepareShare, 
     const c = answer('alice', '기밀 답')
     h.ctx.db.query('INSERT INTO safe_ops_chats (chat_id, material) VALUES (?, 1)').run(c.chatId)
     expect(await refusal(() => prepared(c, '기밀 답', rooms.marketing))).toEqual({ status: 409, reason: 'confidential' })
-    expect((await share('alice', c, { roomId: rooms.marketing })).json.error.params.reason).toBe('confidential')
+    expect((await checked('alice', c, { roomId: rooms.marketing })).json.error.params.reason).toBe('confidential')
     const a = answer('alice', '요약')
     expect(await refusal(() => prepared(a, '요약', rooms.finance))).toEqual({ status: 404, reason: null })
     expect(await refusal(() => prepared(a, '요약', rooms.marketing, { threadRootId: uuidv7() }))).toEqual({ status: 409, reason: 'thread_root' })
@@ -1094,4 +1113,214 @@ test('migration 261 is additive (reader 1): two columns an older build ignores',
   expect(statements).toEqual(['ALTER TABLE room_messages ADD COLUMN answer_at INTEGER', 'ALTER TABLE room_messages ADD COLUMN answer_cut INTEGER NOT NULL DEFAULT 0'])
   // every other message is none
   expect(h.ctx.db.query("SELECT COUNT(*) n FROM room_messages WHERE answer_at IS NOT NULL AND author_kind <> 'user'").get()).toEqual({ n: 0 })
+})
+
+describe('what the answer made beside the chat goes with it (QA TC-r2b-03)', () => {
+  /** an artifact version of `a`'s answer (or of another message), written as the artifact tool writes it */
+  const made = (a: { chatId: string; answerId: string }, o: { key: string; version?: number; type?: string; title?: string; content: string; messageId?: string }) => {
+    const id = uuidv7()
+    h.ctx.db.query('INSERT INTO artifacts (id, chat_id, message_id, key, version, type, title, language, content) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)')
+      .run(id, a.chatId, o.messageId ?? a.answerId, o.key, o.version ?? 1, o.type ?? 'html', o.title ?? null, o.content)
+    return id
+  }
+
+  test('the promo video (its page, no MP4 rendered here) goes as a file every member plays in the room; the toast counts it', async () => {
+    const a = answer('alice', '한빛상사 홍보 영상을 만들었어요.')
+    made(a, { key: 'promo-video', version: 1, title: '한빛상사 홍보 영상', content: '<!doctype html><p>v1</p>' })
+    made(a, { key: 'promo-video', version: 2, title: '한빛상사 홍보 영상', content: '<!doctype html><p>v2</p>' })
+    const r = await checked('alice', a, { roomId: rooms.all })
+    expect(r.json.status).toBe('sent')
+    const m = r.json.message as RoomMessage
+    expect(m.files.map((f) => f.name)).toEqual(['한빛상사 홍보 영상.html'])
+    // bob, another member, opens it from the room: the answer's newest version
+    const f = await h.req('bob', `/api/rooms/${rooms.all}/files/${m.files[0]!.id}`)
+    expect(f.status).toBe(200)
+    expect(await f.text()).toBe('<!doctype html><p>v2</p>')
+    expect((await messagesAs('bob', rooms.all)).find((x) => x.id === m.id)?.files.length).toBe(1)
+  })
+
+  test("only the answer's own artifacts: another answer's off the branch never rides along", async () => {
+    const a = answer('alice', '차트를 만들었어요.')
+    const other = answer('alice', '다른 대화')
+    made(a, { key: 'chart', type: 'svg', title: '분기별 매출', content: '<svg xmlns="http://www.w3.org/2000/svg"/>' })
+    made(a, { key: 'elsewhere', content: '<p>x</p>', messageId: other.answerId })
+    const r = await checked('alice', a, { roomId: rooms.all })
+    expect((r.json.message as RoomMessage).files.map((f) => f.name)).toEqual(['분기별 매출.svg'])
+  })
+
+  test('the confirm step names it (no switch), and the yes sends it with the linked file', async () => {
+    put('users/alice/plan-made.md', '# plan\n')
+    const a = answer('alice', `기획안: ${link('users/alice/plan-made.md')}`)
+    made(a, { key: 'promo-video', title: '영상', content: '<p>v</p>' })
+    const body = { roomId: rooms.all, clientMessageId: cm() }
+    const ask = await checked('alice', a, body)
+    expect(ask.json).toMatchObject({ status: 'confirm', artifacts: [{ name: '영상.html' }] })
+    const sent = await checked('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach: ['users/alice/plan-made.md'] })
+    expect((sent.json.message as RoomMessage).files.map((f) => f.name).sort()).toEqual(['plan-made.md', '영상.html'])
+  })
+
+  test('attaching fails: nothing is posted, and the answer says the file could not be attached (never "sent")', async () => {
+    const files = roomFilesOf(h.ctx)
+    const real = files.fromMade.bind(files)
+    files.fromMade = async () => { throw new HttpError('storage_full') }
+    try {
+      const a = answer('alice', '영상을 만들었어요.')
+      made(a, { key: 'promo-video', title: '실패 영상', content: '<p>v</p>' })
+      const before = (await messagesAs('bob', rooms.all)).length
+      const r = await checked('alice', a, { roomId: rooms.all })
+      expect(r.status).toBe(409)
+      expect(r.json.error.params).toMatchObject({ reason: 'artifact_attach', why: 'storage_full' })
+      expect(r.json.error.message).toContain('실패 영상.html')
+      expect((await messagesAs('bob', rooms.all)).length).toBe(before)
+    } finally { files.fromMade = real }
+  })
+
+  test('post_to_room: keys of artifacts on the branch go; own words carry none', async () => {
+    const a = answer('alice', '영상')
+    made(a, { key: 'promo-video', title: '브랜치 영상', content: '<p>b</p>' })
+    // the running answer below it (post_to_room in a later message)
+    const db = h.ctx.db
+    const ask2 = uuidv7(), next = uuidv7()
+    db.query("INSERT INTO messages (id, chat_id, parent_id, role, content, status) VALUES (?, ?, ?, 'user', '방에 올려줘', 'done')").run(ask2, a.chatId, a.answerId)
+    db.query("INSERT INTO messages (id, chat_id, parent_id, role, content, status) VALUES (?, ?, ?, 'assistant', '', 'streaming')").run(next, a.chatId, ask2)
+    db.query('UPDATE chats SET active_leaf_id = ? WHERE id = ?').run(next, a.chatId)
+    const p = await prepareShare(h.ctx, 'alice', a.chatId, { messageId: next, content: '홍보 영상이에요.', artifacts: ['promo-video'] }, { roomId: rooms.all, clientMessageId: cm() }, 'ko')
+    if (p.status !== 'prepared') throw new Error('not prepared')
+    expect(p.check.artifacts.map((x) => x.name)).toEqual(['브랜치 영상.html'])
+    const own = await prepareShare(h.ctx, 'alice', a.chatId, { messageId: next, content: '홍보 영상이에요.', artifacts: ['promo-video'] }, { roomId: rooms.all, clientMessageId: cm(), plain: true }, 'ko')
+    if (own.status !== 'prepared') throw new Error('not prepared')
+    expect(own.check.artifacts).toEqual([])
+    // without the key: nothing of the earlier answer goes
+    const none = await prepareShare(h.ctx, 'alice', a.chatId, { messageId: next, content: '홍보 영상이에요.' }, { roomId: rooms.all, clientMessageId: cm() }, 'ko')
+    if (none.status !== 'prepared') throw new Error('not prepared')
+    expect(none.check.artifacts).toEqual([])
+  })
+})
+
+describe("the AI's words about who may open something stay in the chat (QA TC-r2b-06)", () => {
+  test('a sentence saying only I can open it is left out of the room copy; the rest stays', async () => {
+    expect(dropWhoCanOpen('SVG 파일로 저장했습니다. 이 파일은 지금 저만 열 수 있습니다.\n\n4분기 숫자가 있으면 말씀해 주세요.')).toBe('SVG 파일로 저장했습니다.\n\n4분기 숫자가 있으면 말씀해 주세요.')
+    expect(dropWhoCanOpen('Saved it. Only you can open it for now. Want a PNG?')).toBe('Saved it. Want a PNG?')
+    expect(dropWhoCanOpen('- 다른 사람은 이 파일을 열 수 없어요.\n- 표는 3개예요.')).toBe('- 표는 3개예요.')
+    // a code block stays as written; a sentence about something else stays
+    expect(dropWhoCanOpen('```\nonly you can open it\n```')).toBe('```\nonly you can open it\n```')
+    expect(dropWhoCanOpen('회의실은 누구나 쓸 수 있어요.')).toBe('회의실은 누구나 쓸 수 있어요.')
+    const a = answer('alice', '차트를 저장했습니다. 이 파일은 지금 저만 열 수 있습니다.')
+    const r = await checked('alice', a, { roomId: rooms.all })
+    expect((r.json.message as RoomMessage).body).not.toContain('저만 열 수')
+    expect((r.json.message as RoomMessage).body).toContain('차트를 저장했습니다.')
+  })
+})
+
+describe('a room post is a copy made when it was sent (QA TC-r2u-21)', () => {
+  test('a file that went with a post: the room is found for a later change, the note says the room keeps the old version', async () => {
+    const at = 'users/alice/quote-copy.md'
+    put(at, '# 견적 30일\n')
+    const a = answer('alice', `견적: ${link(at)}`)
+    const body = { roomId: rooms.all, clientMessageId: cm() }
+    const ask = await checked('alice', a, body)
+    const sent = await checked('alice', a, { ...body, confirmKey: ask.json.confirmKey, attach: [at] })
+    expect(sent.json.status).toBe('sent')
+    const copies = roomCopiesOf(h.ctx.db, 'alice', [at, 'users/alice/never-posted.md'], 'ko')
+    expect(copies.map((c) => [c.path, c.rooms.map((r) => r.id)])).toEqual([[at, [rooms.all]]])
+    // bob sees the message too (a member): the same room for him; carol is in it as well
+    expect(roomCopiesOf(h.ctx.db, 'bob', [at], 'ko')[0]?.rooms.map((r) => r.id)).toEqual([rooms.all])
+    const note = roomCopyNote(copies, false)
+    expect(note).toContain('the room still shows that old version')
+    expect(note).toContain('never say the room\'s copy updates')
+    expect(note).toContain(at)
+    // a shared chat: the room is counted, not named
+    expect(roomCopyNote(copies, true)).toContain(`${at} (1 room)`)
+    expect(roomCopyNote([], false)).toBe('')
+    // the message deleted: no copy left in the room
+    h.ctx.db.query("UPDATE room_messages SET deleted_at = '2026-11-22T00:00:00Z' WHERE id = ?").run(sent.json.message.id)
+    expect(roomCopiesOf(h.ctx.db, 'alice', [at], 'ko')).toEqual([])
+  })
+})
+
+describe('dropWhoCanOpen leaves ordinary sentences alone (review)', () => {
+  test('only claims about who may open or see something go', () => {
+    for (const keep of ['Only you can approve this budget, so please reply by Friday.', '- Only the user can change the plan', '이 설정을 켜면 다른 팀원은 볼 수 없습니다.'])
+      expect(dropWhoCanOpen(keep)).toBe(keep)
+    expect(dropWhoCanOpen('Saved report.pdf for you. Only you can open report.pdf now.')).toBe('Saved report.pdf for you.')
+    expect(dropWhoCanOpen('이 파일은 다른 사람은 열 수 없어요. 표는 3개예요.')).toBe('표는 3개예요.')
+  })
+})
+
+describe('one press, one post, and no failure notes (QA TC-v2f-A3, TC-f2-c03/c04)', () => {
+  test('the button sends on the press: an older app\'s preview, a confirm or a key are ignored; it goes once', async () => {
+    const a = answer('alice', '요약이에요. 지금은 앨리스 님만 열 수 있어요.')
+    const body = { roomId: rooms.all, clientMessageId: cm() }
+    const before = (await messagesAs('bob', rooms.all)).length
+    const sent = await share('alice', a, { ...body, preview: true })
+    expect(sent.json.status).toBe('sent')
+    expect((sent.json.message as RoomMessage).body).toBe('요약이에요.')
+    // the same id again is the first message, whatever else the older app sends
+    const again = await share('alice', a, { ...body, confirmKey: 'whatever', confirm: 3 })
+    expect((again.json.message as RoomMessage).id).toBe((sent.json.message as RoomMessage).id)
+    expect((await messagesAs('bob', rooms.all)).length).toBe(before + 1)
+  })
+
+  test('an answer whose last step failed and that made nothing is never posted; one that made a file still goes', async () => {
+    const steps = JSON.stringify([{ id: 's1', kind: 'tool', tool: 'share_with_person', label: 'x', status: 'error', startedAt: '2026-11-22T00:00:00Z', endedAt: '2026-11-22T00:00:01Z' }])
+    const a = answer('alice', '아직 아무것도 공유되지 않았습니다.')
+    h.ctx.db.query('UPDATE messages SET steps = ? WHERE id = ?').run(steps, a.answerId)
+    const r = await share('alice', a, { roomId: rooms.all })
+    expect(r.status).toBe(409)
+    expect(r.json.error.params.reason).toBe('answer_failed')
+    const b = answer('alice', `표를 만들었어요: ${link('users/alice/made-fail.md')}`, { saved: [{ path: 'users/alice/made-fail.md', sha256: put('users/alice/made-fail.md', '# t\n') }] })
+    h.ctx.db.query('UPDATE messages SET steps = ? WHERE id = ?').run(steps, b.answerId)
+    expect((await share('alice', b, { roomId: rooms.all })).json.status).toBe('sent')
+    // a failed look-up the answer went on without is not a failure note
+    const c = answer('alice', '검색은 안 됐지만 아는 내용으로 정리했어요.')
+    h.ctx.db.query('UPDATE messages SET steps = ? WHERE id = ?').run(steps.replace('share_with_person', 'web_search'), c.answerId)
+    expect((await share('alice', c, { roomId: rooms.all })).json.status).toBe('sent')
+  })
+
+  test('"<name> 님만 열 수 있어요" is left out too (TC-f2-c03)', () => {
+    expect(dropWhoCanOpen('요약본을 만들었습니다. 내 파일 폴더에 있고 지금은 한지우 님만 열 수 있어요. 확인해 주세요.')).toBe('요약본을 만들었습니다. 확인해 주세요.')
+  })
+})
+
+describe('the video: MP4 when ready, else its page said so; content lines about one person stay (review of #363)', () => {
+  test('an MP4 not ready when the message goes: its page, marked asPage (the result and the toast say so)', () => {
+    const a = renderedNow(h.ctx, 'alice', { id: uuidv7(), key: 'promo-video', type: 'html', name: '영상.mp4', render: { page: '영상.html' } })
+    expect(a).toMatchObject({ name: '영상.html', asPage: true })
+    expect(a.render).toBeUndefined()
+    // nothing to render: as it is, not marked
+    expect(renderedNow(h.ctx, 'alice', { id: uuidv7(), key: 'chart', type: 'svg', name: 'c.svg' })).toEqual({ id: expect.any(String), key: 'chart', type: 'svg', name: 'c.svg' })
+  })
+
+  test('"<name>님만 볼 수 있는 자료" is content and stays; the AI\'s own note about a file goes', () => {
+    for (const keep of ['김대리님만 볼 수 있는 자료입니다.', '- 김대리님만 볼 수 있는 자료', '이 문서는 팀장님만 볼 수 있는 보고서를 요약했어요.'])
+      expect(dropWhoCanOpen(keep)).toBe(keep)
+    expect(dropWhoCanOpen('저장했어요. 이 파일은 지금 박준호 님만 볼 수 있습니다.')).toBe('저장했어요.')
+  })
+})
+
+describe('the name pattern after review', () => {
+  test('"지금 <name> 님만 볼 수 있어요." goes too', () => {
+    expect(dropWhoCanOpen('저장했어요. 지금 박준호 님만 볼 수 있어요.')).toBe('저장했어요.')
+  })
+})
+
+// docs/decisions/20261210-answer-share-just-sends.md: an older app still sends the key and the files it chose on its
+// confirm step. The button ignores both: the press sends, and no team file is copied into the room
+describe('older apps\' confirmKey and attach on the button', () => {
+  test('a valid key and a file the sender may attach: sent, nothing copied, links stay links', async () => {
+    const own = `users/alice/legacy-${uuidv7().slice(-6)}.md`
+    put(own, 'alice only\n')
+    const a = answer('alice', `See ${link(own)}`)
+    // the key and the offer as post_to_room's card would have given them (an older app's confirm step)
+    const c = await checked('alice', a, { roomId: rooms.group })
+    expect(c.json.status).toBe('confirm')
+    const offered = (c.json.files as { path?: string; attach: string }[]).filter((f) => f.attach === 'yes').map((f) => f.path!)
+    expect(offered).toEqual([own])
+    const r = await share('alice', a, { roomId: rooms.group, confirmKey: c.json.confirmKey, attach: offered, confirm: 2, preview: true })
+    expect(r.status).toBe(200)
+    expect(r.json.status).toBe('sent')
+    expect(roomFileCount(r.json.message.id)).toBe(0)
+    expect(r.json.message.files).toEqual([])
+    expect(r.json.message.body).toContain(encodeURI(own))
+  })
 })

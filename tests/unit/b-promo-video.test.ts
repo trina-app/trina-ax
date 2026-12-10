@@ -11,15 +11,23 @@ import path from 'node:path'
 import { API, PROMO_ARTIFACT_KEY, PromoVideoInput } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { waitFor } from '../lib/wait'
+import { makePng } from '../lib/images'
 import { charWidth, fitSize, textWidth, wrapLines } from '../../server/src/promo-video/metrics'
 import { contrast } from '../../server/src/promo-video/colors'
 import { fittingFamilies, paletteFor, usableBrand } from '../../server/src/promo-video/palette'
 import { DURATION, END_SETTLED, SETTLED, STARTS, fitDoc, segments, splitNumber, type VideoDoc } from '../../server/src/promo-video/layout'
 import { hasNumber, inBrandFolder, numbersIn, spaced, squash } from '../../server/src/promo-video/spec'
 import { artifactDocument, composition, renderDocument } from '../../server/src/promo-video/template'
-import { AUDIO_DIR, SOUNDS, audioCues } from '../../server/src/promo-video/audio'
+import { AUDIO_DIR, PROMO_AUDIO_SOURCES, PROMO_RENDER_FILES, SOUNDS, audioCues } from '../../server/src/promo-video/audio'
 import { logoTreatFromPixels } from '../../server/src/promo-video/logo'
-import { killTree, mp4Available, setRenderTimeoutForTests } from '../../server/src/promo-video/render'
+import { heavyJobs, setHeavyMemoryForTests } from '../../server/src/system/heavy-jobs'
+import { killTree, mp4Available, noFileReason, PROMO_FONT_PATH, RENDER_PICTURE_PIXELS, RENDER_PICTURE_SHORT, leafOom, renderCpus, renderFactor, renderTools, setRenderTimeoutForTests } from '../../server/src/promo-video/render'
+import { rawRgba, shrinkPicture } from '../../server/src/onboarding/brand-assets'
+import { imageSize } from '../../server/src/uploads/image'
+import { which } from '../../server/src/config'
+import { isolation } from '../../server/src/tools/isolate'
+import { REPO_ROOT } from '../../server/src/app-config'
+import { linuxBundleFiles } from '../../scripts/build-bundle'
 
 setDefaultTimeout(60_000)
 
@@ -327,6 +335,98 @@ describe('the promo_video tool and the MP4 (a real app, the fake engine)', () =>
     expect(grey).toContain('so the server used "mono"')
   })
 
+  test('a chat shared with a person: they may get its video too, while they may open every picture in it (QA TC-r2a-06)', async () => {
+    const chat = await h.api('dana').call(API.createChat, { body: {} })
+    await send('dana', chat.id, fake({ tool: 'promo_video', args: slots(), sayResult: true }))
+    const art = h.ctx.db.query('SELECT id FROM artifacts WHERE chat_id = ?').get(chat.id) as { id: string }
+    // not shared yet: not found for alice
+    expect((await h.req('alice', `/api/promo-videos/${art.id}`)).status).toBe(404)
+    h.ctx.db.query("UPDATE chats SET people_shared_at = datetime('now') WHERE id = ?").run(chat.id)
+    h.ctx.db.query("INSERT INTO chat_audience (chat_id, subject_type, subject_id, added_by, added_at) VALUES (?, 'user', 'alice', 'dana', datetime('now'))").run(chat.id)
+    const info = await h.api('alice').call(API.getPromoVideo, { params: { id: art.id } })
+    expect(info).toMatchObject({ artifactId: art.id, chatId: chat.id, mp4: { available: false, state: 'none' } })
+    // someone it is not shared with: still not found
+    expect((await h.req('erin', `/api/promo-videos/${art.id}`)).status).toBe(404)
+    // a picture only dana may open (her own folder): not alice's to get, the owner's still
+    fs.mkdirSync(path.join(h.team, 'users/dana'), { recursive: true })
+    fs.writeFileSync(path.join(h.team, 'users/dana/logo.png'), png(600, 160))
+    const row = h.ctx.db.query('SELECT spec FROM promo_videos WHERE artifact_id = ?').get(art.id) as { spec: string }
+    const spec = JSON.parse(row.spec)
+    spec.doc.logo = { ...spec.doc.logo, src: '/users/dana/logo.png' }
+    h.ctx.db.query('UPDATE promo_videos SET spec = ? WHERE artifact_id = ?').run(JSON.stringify(spec), art.id)
+    expect((await h.req('alice', `/api/promo-videos/${art.id}`)).status).toBe(404)
+    expect((await h.req('alice', `/api/promo-videos/${art.id}/mp4`)).status).toBe(404)
+    expect((await h.req('dana', `/api/promo-videos/${art.id}`)).status).toBe(200)
+    // a picture gone since (the owner's render leaves it out too): no reason to refuse
+    spec.doc.logo = { ...spec.doc.logo, src: '/shared/Brand/Images/gone.png' }
+    h.ctx.db.query('UPDATE promo_videos SET spec = ? WHERE artifact_id = ?').run(JSON.stringify(spec), art.id)
+    expect((await h.req('alice', `/api/promo-videos/${art.id}`)).status).toBe(200)
+    // shared no more: not found again
+    h.ctx.db.query('UPDATE promo_videos SET spec = ? WHERE artifact_id = ?').run(row.spec, art.id)
+    h.ctx.db.query('DELETE FROM chat_audience WHERE chat_id = ?').run(chat.id)
+    expect((await h.req('alice', `/api/promo-videos/${art.id}`)).status).toBe(404)
+  })
+
+  // AB4 F11 (the owner-flow A/B run): "제품사진으로" with the photo attached in a shared chat made the AI copy it into
+  // 전사 공유 (an unasked 16-person card), because only brand-folder pictures went in. A picture attached in the chat goes
+  // in as it is: the chat's people see it already (docs/decisions/20261123-ab4-asks-left.md)
+  test('a photo attached in a shared chat goes into the video as the chat\'s file: no team copy; the chat\'s people may play and get it, nobody else', async () => {
+    const chat = await h.api('dana').call(API.createChat, { body: {} })
+    await send('dana', chat.id, fake({ say: 'hello' }))
+    const subjects = [{ subjectType: 'user' as const, subjectId: 'alice' }]
+    let sh = await h.api('dana').call(API.putChatAudience, { params: { id: chat.id }, body: { subjects } })
+    if (sh.status === 'confirm') sh = await h.api('dana').call(API.putChatAudience, { params: { id: chat.id }, body: { subjects, confirmKey: sh.confirmKey } })
+    expect(sh.status).toBe('saved')
+    const form = new FormData()
+    form.set('chatId', chat.id)
+    form.set('file', new File([makePng(1600, 1200)], '제품사진.png'))
+    const res = await h.req('dana', '/api/uploads', { method: 'POST', body: form })
+    const up = await res.json() as { id: string; source: string; name: string }
+    expect([res.status, up.source]).toEqual([201, 'chat'])
+    const place = `chat:files/${up.id}/${up.name}`
+    const r = await h.api('dana').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ tool: 'promo_video', args: slots({ promise: { headline: ['See where the power', '*goes*'], picture: place } }), sayResult: true }), clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [up.id] } })
+    await waitFor(() => (h.ctx.db.query('SELECT status FROM messages WHERE id = ?').get(r.assistantMessage.id) as { status: string }).status !== 'streaming', { timeoutMs: 30_000 })
+    expect((h.ctx.db.query('SELECT content FROM messages WHERE id = ?').get(r.assistantMessage.id) as { content: string }).content).toContain('Made the promo video')
+    const art = h.ctx.db.query('SELECT id, content FROM artifacts WHERE chat_id = ?').get(chat.id) as { id: string; content: string }
+    // the page names the chat file by its place (the app fetches it for whoever looks); nothing was copied to a team folder
+    expect(art.content).toContain(`src="chat:files/${up.id}/`)
+    const named = (dir: string): string[] => { let out: string[] = []; let es: fs.Dirent[] = []; try { es = fs.readdirSync(dir, { withFileTypes: true }) } catch { return out } for (const e of es) { const p = path.join(dir, e.name); if (e.isDirectory()) out = out.concat(named(p)); else if (e.name.normalize('NFC') === '제품사진.png') out.push(p) } return out }
+    expect(named(path.join(h.team, 'shared'))).toEqual([])
+    // alice sees the chat: her player and the video's info; erin does not
+    expect((await h.req('alice', `/api/promo-videos/${art.id}`)).status).toBe(200)
+    expect((await h.req('alice', `/api/chats/${chat.id}/files/${up.id}`)).status).toBe(200)
+    expect((await h.req('erin', `/api/promo-videos/${art.id}`)).status).toBe(404)
+    // the safety check holds the photo now: not alice's to get (never a held file's bytes through the video)
+    const sha = (h.ctx.db.query('SELECT sha256 FROM chat_files WHERE id = ?').get(up.id) as { sha256: string }).sha256
+    const q = h.ctx.files.quarantine as unknown as { hasHash: (x: string) => boolean }
+    const real = q.hasHash.bind(q)
+    q.hasHash = (x: string) => x === sha || real(x)
+    try { expect((await h.req('alice', `/api/promo-videos/${art.id}`)).status).toBe(404) } finally { q.hasHash = real }
+    // the same chat file named from another chat of dana's: not a picture there (a chat's files are that chat's)
+    const other = await h.api('dana').call(API.createChat, { body: {} })
+    const elsewhere = await send('dana', other.id, fake({ tool: 'promo_video', args: slots({ promise: { headline: ['See where the power', '*goes*'], picture: place } }), sayResult: true }))
+    expect(elsewhere).toContain('is not a picture this person can open')
+    // the chat made private again: alice no longer sees it, nor its video
+    h.ctx.db.query('DELETE FROM chat_audience WHERE chat_id = ?').run(chat.id)
+    expect((await h.req('alice', `/api/promo-videos/${art.id}`)).status).toBe(404)
+  })
+
+  test('a photo attached in a chat only the person sees (their own upload) goes in too; another person\'s upload or folder does not', async () => {
+    const chat = await h.api('dana').call(API.createChat, { body: {} })
+    const form = new FormData()
+    form.set('chatId', chat.id)
+    form.set('file', new File([makePng(1600, 1200)], 'photo.png'))
+    const up = await (await h.req('dana', '/api/uploads', { method: 'POST', body: form })).json() as { id: string; path: string }
+    expect(up.path.startsWith('users/dana/.attachments/')).toBe(true)
+    const ok = await send('dana', chat.id, fake({ tool: 'promo_video', args: slots({ promise: { headline: ['See where the power', '*goes*'], picture: up.path } }), sayResult: true }))
+    expect(ok).toContain('Made the promo video')
+    // not the person's own upload (their other files, someone else's): the brand folder rule as before
+    fs.mkdirSync(path.join(h.team, 'users/dana/pics'), { recursive: true })
+    fs.writeFileSync(path.join(h.team, 'users/dana/pics/p.png'), png(1600, 1200))
+    const no = await send('dana', (await h.api('dana').call(API.createChat, { body: {} })).id, fake({ tool: 'promo_video', args: slots({ promise: { headline: ['See where the power', '*goes*'], picture: 'users/dana/pics/p.png' } }), sayResult: true }))
+    expect(no).toContain('is not in a brand folder')
+  })
+
   test('without a brand colour from the AI, the saved profile\'s first colour (the website reading\'s) chooses the style', async () => {
     await h.api('dana').call(API.saveCompanyProfile, { body: { website: 'acme.example', oneLine: 'Factory energy', products: '', audience: '', tone: [], avoid: '', sources: [], colors: ['#1f3a93', '#cad3fb'] } })
     const chat = await h.api('dana').call(API.createChat, { body: {} })
@@ -400,6 +500,48 @@ process.exit(1)
     } finally { process.env.MYCEL_HYPERFRAMES_DIR = path.join(hfDir, 'none') }
   })
 
+  test.if(process.platform === 'linux' && isolation() === 'bwrap' && process.getuid?.() !== 0 && fs.existsSync('/usr/bin/ffmpeg'))('the MP4 on a Linux team server: the CLI runs isolated (bwrap, the team folder out of reach); the person a chat is shared with downloads it too', async () => {
+    // a stand-in CLI run by this bun as "node": what the isolation gives it, and a small file where --output says
+    const root = path.join(hfDir, 'linux')
+    const cli = path.join(root, 'node_modules', 'hyperframes', 'bin')
+    fs.mkdirSync(cli, { recursive: true })
+    const browser = path.join(hfDir, 'chs', 'chrome-headless-shell')
+    fs.mkdirSync(path.dirname(browser), { recursive: true })
+    fs.writeFileSync(browser, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    fs.writeFileSync(path.join(cli, 'hyperframes.mjs'), `import fs from 'node:fs'
+const a = process.argv.slice(2), dir = a[1], out = a[a.indexOf('--output') + 1]
+if (!out.startsWith(dir + '/') || a[a.indexOf('--workers') + 1] !== '1') process.exit(5)
+if (process.env.HOME !== dir || process.env.HYPERFRAMES_NO_TELEMETRY !== '1' || process.env.PRODUCER_ENABLE_STREAMING_ENCODE !== 'false' || process.env.HYPERFRAMES_BROWSER_PATH !== ${JSON.stringify(fs.realpathSync(path.dirname(browser)))} + '/chrome-headless-shell') process.exit(6)
+let team = false
+try { fs.readdirSync(${JSON.stringify(h.team)}); team = true } catch {}
+if (team || !fs.existsSync(dir + '/index.html')) process.exit(7)
+fs.writeFileSync(out, 'MP4-LINUX')
+`)
+    const before = { ...process.env }
+    process.env.MYCEL_HYPERFRAMES_DIR = root
+    process.env.MYCEL_HYPERFRAMES_NODE = process.execPath
+    process.env.MYCEL_HTML_PDF_BROWSER = browser
+    try {
+      expect(mp4Available(h.ctx)).toBe(true)
+      const chat = await h.api('dana').call(API.createChat, { body: {} })
+      await send('dana', chat.id, fake({ tool: 'promo_video', args: slots(), sayResult: true }))
+      const id = (h.ctx.db.query('SELECT artifact_id FROM promo_videos WHERE chat_id = ?').get(chat.id) as { artifact_id: string }).artifact_id
+      h.ctx.db.query("UPDATE chats SET people_shared_at = datetime('now') WHERE id = ?").run(chat.id)
+      h.ctx.db.query("INSERT INTO chat_audience (chat_id, subject_type, subject_id, added_by, added_at) VALUES (?, 'user', 'alice', 'dana', datetime('now'))").run(chat.id)
+      // alice, whom the chat is shared with, sees the button and makes it herself
+      expect((await h.api('alice').call(API.getPromoVideo, { params: { id } })).mp4).toMatchObject({ available: true, why: null })
+      await h.api('alice').call(API.renderPromoVideo, { params: { id } })
+      expect(await waitFor(async () => (await h.api('alice').call(API.getPromoVideo, { params: { id } })).mp4.state === 'done', { timeoutMs: 30_000 })).toBe(true)
+      for (const who of ['alice', 'dana']) {
+        const res = await h.req(who, `/api/promo-videos/${id}/mp4`)
+        expect(res.status).toBe(200)
+        expect(await res.text()).toBe('MP4-LINUX')
+      }
+    } finally {
+      for (const k of ['MYCEL_HYPERFRAMES_DIR', 'MYCEL_HYPERFRAMES_NODE', 'MYCEL_HTML_PDF_BROWSER']) { if (before[k] === undefined) delete process.env[k]; else process.env[k] = before[k] }
+    }
+  })
+
   test('the trash keeps the MP4; purging the chat removes it and a cut-off part file, never another video\'s', async () => {
     const make = async () => {
       const chat = await h.api('dana').call(API.createChat, { body: {} })
@@ -466,22 +608,37 @@ setInterval(() => {}, 1000)
     }
   })
 
-  test.if(process.platform === 'darwin' && !!Bun.which('node'))('the time limit ends the render and the browser it started in a group of its own; the row says failed', async () => {
+  test.if(process.platform === 'darwin' && !!Bun.which('node'))('it waits while a conversion runs on a 4 GiB box (the panel says so), then the time limit ends the render and its browser; the row says failed, too long', async () => {
     const root = hanging('slow')
     process.env.MYCEL_HYPERFRAMES_DIR = root
     setRenderTimeoutForTests(1500)
+    setHeavyMemoryForTests(3922)
+    let office: (() => void) | null = await heavyJobs.acquire('office')
     try {
       const chat = await h.api('dana').call(API.createChat, { body: {} })
       await send('dana', chat.id, fake({ tool: 'promo_video', args: slots(), sayResult: true }))
       const id = (h.ctx.db.query('SELECT artifact_id FROM promo_videos WHERE chat_id = ?').get(chat.id) as { artifact_id: string }).artifact_id
-      expect((await h.api('dana').call(API.renderPromoVideo, { params: { id } })).mp4.state).toBe('rendering')
+      const asked = await h.api('dana').call(API.renderPromoVideo, { params: { id } })
+      expect(asked.mp4).toMatchObject({ state: 'rendering', waiting: true })
+      // nothing starts while the conversion holds the budget
+      await Bun.sleep(400)
+      expect(fs.existsSync(path.join(root, 'pids.json'))).toBe(false)
+      expect((await h.api('dana').call(API.getPromoVideo, { params: { id } })).mp4.waiting).toBe(true)
+      expect(heavyJobs.state().waiting).toEqual(['video'])
+      office(); office = null
       const p = await pidsOf(root)
+      expect((await h.api('dana').call(API.getPromoVideo, { params: { id } })).mp4).toMatchObject({ state: 'rendering', waiting: false })
       expect(await waitFor(async () => (await h.api('dana').call(API.getPromoVideo, { params: { id } })).mp4.state === 'failed', { timeoutMs: 20_000 })).toBe(true)
+      expect((await h.api('dana').call(API.getPromoVideo, { params: { id } })).mp4.failure).toBe('too_long')
       expect(await waitFor(() => !alive(p.cli) && !alive(p.browser), { timeoutMs: 10_000 })).toBe(true)
       expect(fs.existsSync(path.join(h.dataDir, 'promo-videos', `${id}.mp4`))).toBe(false)
+      // the budget is free again once the render's processes ended
+      expect(await waitFor(() => heavyJobs.state().running.length === 0, { timeoutMs: 5_000 })).toBe(true)
     } finally {
+      office?.()
       stop(root)
       setRenderTimeoutForTests(null)
+      setHeavyMemoryForTests(null)
       process.env.MYCEL_HYPERFRAMES_DIR = path.join(hfDir, 'none')
     }
   })
@@ -507,5 +664,126 @@ setInterval(() => {}, 1000)
       await h2.close().catch(() => {})
       process.env.MYCEL_HYPERFRAMES_DIR = path.join(hfDir, 'none')
     }
+  })
+})
+
+describe('where the MP4 is made (renderTools): a Linux team server with the list\'s video group, a development Mac', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mycel-rt-'))
+  const file = (rel: string, mode = 0o755) => { const p = path.join(root, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, '#!/bin/sh\n', { mode }); fs.chmodSync(p, mode); return p }
+  const node = file('node/bin/node'), cliFile = file('hf/node_modules/hyperframes/bin/hyperframes.mjs', 0o644)
+  const browser = file('chs/chrome-headless-shell'), ffmpeg = file('bin/ffmpeg')
+  const env = { MYCEL_HYPERFRAMES_NODE: node, MYCEL_HYPERFRAMES_DIR: path.join(root, 'hf'), MYCEL_HTML_PDF_BROWSER: browser }
+  const ctx = (c: object = {}) => ({ config: { mode: 'prod', deployment: 'hosted', office: false, ...c } }) as unknown as Parameters<typeof renderTools>[0]
+  const linux = (o: Partial<Parameters<typeof renderTools>[1]> = {}) => renderTools(ctx(), { platform: 'linux', env, isolation: 'bwrap', uid: 1000, ffmpeg: [ffmpeg], ...o })
+  afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+
+  test('hosted and production Linux: node, the CLI tree and the browser by their real paths, isolated', () => {
+    const r = linux()
+    expect('tools' in r && r.tools).toEqual({ node: fs.realpathSync(node), cli: fs.realpathSync(cliFile), dir: fs.realpathSync(path.join(root, 'hf')), browser: fs.realpathSync(browser), isolated: true })
+    expect('tools' in renderTools(ctx({ mode: 'dev', deployment: 'self' }), { platform: 'linux', env, isolation: 'bwrap', uid: 1000, ffmpeg: [ffmpeg] })).toBe(true)
+  })
+
+  test('a built Linux bundle holds everything the MP4 needs from the version folder (a source checkout hid this)', () => {
+    const files = linuxBundleFiles({ arch: 'arm64', codexVersion: '0.0.0', whisper: false, systemd: [] })
+    expect(files).toEqual(expect.arrayContaining([...PROMO_RENDER_FILES, PROMO_AUDIO_SOURCES]))
+    expect(PROMO_RENDER_FILES).toContain(path.relative(REPO_ROOT, PROMO_FONT_PATH))
+    for (const s of SOUNDS) expect(PROMO_RENDER_FILES).toContain(path.relative(REPO_ROOT, path.join(AUDIO_DIR, `${s.name}.m4a`)))
+    // a version folder with only the bundle's resources/ files: the MP4 is offered
+    const bundle = fs.mkdtempSync(path.join(os.tmpdir(), 'mycel-bundle-'))
+    try {
+      expect(linux({ root: bundle })).toEqual({ why: 'unsupported' })
+      const resources = files.filter((f) => f.startsWith('resources/promo-video/'))
+      for (const f of resources) { fs.mkdirSync(path.dirname(path.join(bundle, f)), { recursive: true }); fs.copyFileSync(path.join(REPO_ROOT, f), path.join(bundle, f)) }
+      expect('tools' in linux({ root: bundle })).toBe(true)
+      // one sound missing: not offered, rather than a render that fails
+      fs.rmSync(path.join(bundle, PROMO_RENDER_FILES.at(-1)!))
+      expect(linux({ root: bundle })).toEqual({ why: 'unsupported' })
+    } finally { fs.rmSync(bundle, { recursive: true, force: true }) }
+  })
+
+  test('why not, in the words the panel and the AI use', () => {
+    // no bwrap, or the server runs as root (the browser has no sandbox of its own), or an office server
+    expect(linux({ isolation: 'none' })).toEqual({ why: 'unsupported' })
+    expect(linux({ uid: 0 })).toEqual({ why: 'unsupported' })
+    expect(renderTools(ctx({ office: true }), { platform: 'linux', env, isolation: 'bwrap', uid: 1000, ffmpeg: [ffmpeg] })).toEqual({ why: 'unsupported' })
+    // the tools missing: before the update installs them
+    expect(linux({ env: { ...env, MYCEL_HYPERFRAMES_DIR: path.join(root, 'none') } })).toEqual({ why: 'not_installed' })
+    expect(linux({ env: { ...env, MYCEL_HYPERFRAMES_NODE: path.join(root, 'none') } })).toEqual({ why: 'not_installed' })
+    expect(linux({ env: { ...env, MYCEL_HTML_PDF_BROWSER: path.join(root, 'none') } })).toEqual({ why: 'not_installed' })
+    // the administrator turned the headless browser off (MYCEL_HTML_PDF_BROWSER=none): no MP4 either, and no promise
+    expect(linux({ env: { ...env, MYCEL_HTML_PDF_BROWSER: 'none' } })).toEqual({ why: 'unsupported' })
+    expect(linux({ ffmpeg: [path.join(root, 'none')] })).toEqual({ why: 'not_installed' })
+    // a CLI, or the tree it is in, that anyone may change is never run
+    fs.chmodSync(cliFile, 0o666)
+    try { expect(linux()).toEqual({ why: 'not_installed' }) } finally { fs.chmodSync(cliFile, 0o644) }
+    fs.chmodSync(path.join(root, 'hf'), 0o777)
+    try { expect(linux()).toEqual({ why: 'not_installed' }) } finally { fs.chmodSync(path.join(root, 'hf'), 0o755) }
+    // a production or office Mac: never (the CLI runs without isolation there)
+    expect(renderTools(ctx(), { platform: 'darwin', env })).toEqual({ why: 'unsupported' })
+    expect(renderTools(ctx({ mode: 'dev', deployment: 'self', office: true }), { platform: 'darwin', env })).toEqual({ why: 'unsupported' })
+    expect(noFileReason('not_installed')).toContain('not installed')
+    expect(noFileReason('too_small')).toContain('memory')
+  })
+})
+
+describe('the render within its memory (S/video, 1280 MiB): pictures at the size a frame needs, the render\'s own limits and CPUs', () => {
+  test('a picture is drawn for the render at most RENDER_PICTURE_SHORT on its short side and RENDER_PICTURE_PIXELS in all; a small one as it is', () => {
+    expect(renderFactor(1600, 1200)).toBe(1)
+    expect(renderFactor(1080, 1350)).toBe(1)
+    // a 12 MP and a 48 MP phone photo: 2133 × 1600
+    expect(Math.round(4032 * renderFactor(4032, 3024))).toBe(2133)
+    expect(Math.round(6048 * renderFactor(8064, 6048))).toBe(RENDER_PICTURE_SHORT)
+    // a long panorama keeps more of its short side, within the pixel cap
+    const f = renderFactor(12000, 3000)
+    expect(12000 * f * 3000 * f).toBeLessThanOrEqual(RENDER_PICTURE_PIXELS + 1)
+    expect(3000 * f).toBeGreaterThan(1200)
+  })
+
+  test('the render\'s CPUs: the first two this server may use, from any list the kernel writes; none with fewer', () => {
+    expect(renderCpus('Name:\tbun\nCpus_allowed_list:\t0-3\n')).toBe('0,1')
+    expect(renderCpus('Cpus_allowed_list:\t2,5-7\n')).toBe('2,5')
+    expect(renderCpus('Cpus_allowed_list:\t3\n')).toBeNull()
+    expect(renderCpus('nothing here')).toBeNull()
+  })
+
+  test('a render the kernel killed for memory is told apart from another failure (memory.events oom_kill)', () => {
+    const leaf = fs.mkdtempSync(path.join(os.tmpdir(), 'mycel-leaf-'))
+    const warned: string[] = []
+    const ctx = { log: { warn: (m: string) => warned.push(m) } } as unknown as Parameters<typeof leafOom>[1]
+    try {
+      fs.writeFileSync(path.join(leaf, 'memory.events'), 'low 0\nhigh 0\nmax 12\noom 1\noom_kill 0\n')
+      expect(leafOom(leaf, ctx)).toBe(false)
+      fs.writeFileSync(path.join(leaf, 'memory.events'), 'low 0\nhigh 0\nmax 155\noom 1\noom_kill 6\noom_group_kill 1\n')
+      fs.writeFileSync(path.join(leaf, 'memory.peak'), String(1280 * 1048576))
+      expect(leafOom(leaf, ctx)).toBe(true)
+      expect(warned).toEqual(['promo video render ran out of memory'])
+      expect(leafOom(path.join(leaf, 'gone'), ctx)).toBe(false)
+    } finally { fs.rmSync(leaf, { recursive: true, force: true }) }
+  })
+
+  test.skipIf(!which('ffmpeg') || isolation() === 'none')('shrinkPicture: a JPEG stays a JPEG, a PNG keeps its transparency, at the asked size', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mycel-shrink-'))
+    try {
+      const make = (name: string, filter: string) => {
+        const r = Bun.spawnSync([which('ffmpeg')!, '-loglevel', 'error', '-f', 'lavfi', '-i', filter, '-frames:v', '1', path.join(dir, name)])
+        expect(r.exitCode).toBe(0)
+        return fs.readFileSync(path.join(dir, name))
+      }
+      const jpg = make('a.jpg', 'testsrc2=s=3200x2400')
+      const j = await shrinkPicture(jpg, 'jpg', 3200, 2400, renderFactor(3200, 2400))
+      expect(j && { ext: j.ext, ...imageSize(j.bytes) }).toEqual({ ext: 'jpg', width: 2133, height: 1600 })
+      const png = make('l.png', 'color=c=0x0E5E4E@0.5:s=3000x3000,format=rgba')
+      const p = await shrinkPicture(png, 'png', 3000, 3000, renderFactor(3000, 3000))
+      expect(p && { ext: p.ext, ...imageSize(p.bytes) }).toEqual({ ext: 'png', width: 1600, height: 1600 })
+      const px = await rawRgba(p!.bytes, 'png', 4)
+      expect(Math.abs(px![3]! - 128)).toBeLessThan(8)
+      // a phone's portrait photo (stored landscape, EXIF orientation 6): the copy stands upright, as the browser showed
+      // the original, whatever ffmpeg's own handling of the tag (-noautorotate)
+      const tiff = Buffer.from([0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0])
+      const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0, 2 + 6 + tiff.length]), Buffer.from('Exif\0\0', 'latin1'), tiff])
+      const turned = Buffer.concat([jpg.subarray(0, 2), app1, jpg.subarray(2)])
+      const t = await shrinkPicture(turned, 'jpg', 3200, 2400, renderFactor(3200, 2400), 6)
+      expect(t && imageSize(t.bytes)).toEqual({ width: 1600, height: 2133 })
+    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   })
 })

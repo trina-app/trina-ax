@@ -2,6 +2,15 @@
 (function () {
   var base = document.body.dataset.base || ''
   var root = document.documentElement
+  // labels the script sets, in the page's language (the build writes the rest)
+  var LABELS = {
+    'zh-CN': { copied: '已复制', copyCode: '复制代码', hideToc: '隐藏“本页内容”', showToc: '显示“本页内容”', noResults: '没有结果' },
+    ko: { copied: '복사했어요', copyCode: '코드 복사', hideToc: '"이 페이지에서" 숨기기', showToc: '"이 페이지에서" 보기', noResults: '결과가 없어요' },
+    ja: { copied: 'コピーしました', copyCode: 'コードをコピー', hideToc: '「このページの内容」を隠す', showToc: '「このページの内容」を表示', noResults: '結果がありません' },
+    es: { copied: 'Copiado', copyCode: 'Copiar código', hideToc: 'Ocultar En esta página', showToc: 'Mostrar En esta página', noResults: 'Sin resultados' },
+    id: { copied: 'Disalin', copyCode: 'Salin kode', hideToc: 'Sembunyikan Di halaman ini', showToc: 'Tampilkan Di halaman ini', noResults: 'Tidak ada hasil' },
+  }
+  var T = LABELS[root.lang] || { copied: 'Copied', copyCode: 'Copy code', hideToc: 'Hide On this page', showToc: 'Show On this page', noResults: 'No results' }
   var $ = function (s, el) { return (el || document).querySelector(s) }
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)) }
   function store(k, v) { try { localStorage.setItem(k, v) } catch (e) {} }
@@ -25,6 +34,24 @@
     siteMenu.addEventListener('click', function (e) { if (e.target.closest('a')) setSiteMenu(false) })
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && siteMenu.dataset.open === 'true') { setSiteMenu(false); siteMenuBtn.focus() } })
   }
+  // the language menus (<details>): closed by a click elsewhere or Escape, as on ax.trina.app
+  var langMenus = $$('[data-lang-menu]')
+  if (langMenus.length) {
+    document.addEventListener('click', function (e) { langMenus.forEach(function (d) { if (d.open && !d.contains(e.target)) d.open = false }) })
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return
+      langMenus.forEach(function (d) { if (d.open) { d.open = false; var s = d.querySelector('summary'); if (s) s.focus() } })
+    })
+  }
+  // links in the header keep no focus from a mouse: Chrome focuses a link on press, and when the page stays (a Cmd or
+  // middle click that opens a new tab, a press dragged off, Back to this page) the next key press, even Shift or an
+  // arrow to scroll, shows its focus ring (the owner saw one around the logo, 2026-11-14). A link focused by Tab keeps it.
+  var dropMouseFocus = function () {
+    var a = document.activeElement
+    try { if (a && a.matches('.site-header a[href]') && !a.matches(':focus-visible')) a.blur() } catch (e) {}
+  }
+  document.addEventListener('pointerup', dropMouseFocus)
+  document.addEventListener('dragend', dropMouseFocus)
   var barSlot = $('.docs-tools[data-slot="bar"]'), rowSlot = $('.docs-tools[data-slot="row"]'), searchBox = $('.site-header .search')
   if (barSlot && rowSlot && searchBox) {
     var phone = matchMedia('(max-width: 900px)')
@@ -69,7 +96,7 @@
     navigator.clipboard.writeText(text).then(function () {
       var label = el.querySelector('span') || el
       var old = label.innerHTML
-      label.textContent = 'Copied'
+      label.textContent = T.copied
       setTimeout(function () { label.innerHTML = old }, 1500)
     }, function () {})
   }
@@ -152,8 +179,8 @@
     b.addEventListener('click', function () {
       if (!navigator.clipboard) return
       navigator.clipboard.writeText(b.parentElement.querySelector('pre').innerText).then(function () {
-        b.classList.add('done'); b.setAttribute('aria-label', 'Copied')
-        setTimeout(function () { b.classList.remove('done'); b.setAttribute('aria-label', 'Copy code') }, 1500)
+        b.classList.add('done'); b.setAttribute('aria-label', T.copied)
+        setTimeout(function () { b.classList.remove('done'); b.setAttribute('aria-label', T.copyCode) }, 1500)
       }, function () {})
     })
   })
@@ -162,7 +189,7 @@
   var tocToggle = $('.toc-toggle')
   function setToc(open) {
     document.body.classList.toggle('toc-collapsed', !open)
-    if (tocToggle) { tocToggle.setAttribute('aria-expanded', String(open)); tocToggle.setAttribute('aria-label', open ? 'Hide On this page' : 'Show On this page') }
+    if (tocToggle) { tocToggle.setAttribute('aria-expanded', String(open)); tocToggle.setAttribute('aria-label', open ? T.hideToc : T.showToc) }
   }
   if (tocToggle) {
     if (read('trina-docs-toc') === 'closed') setToc(false)
@@ -209,7 +236,7 @@
   function render() {
     list.innerHTML = ''
     if (!input.value.trim()) { list.hidden = true; input.setAttribute('aria-expanded', 'false'); return }
-    if (!results.length) { var li = document.createElement('li'); li.className = 'empty'; li.textContent = 'No results'; list.appendChild(li) }
+    if (!results.length) { var li = document.createElement('li'); li.className = 'empty'; li.textContent = T.noResults; list.appendChild(li) }
     results.forEach(function (doc, i) {
       var item = document.createElement('li'); item.setAttribute('role', 'option'); item.id = 'sr-' + i
       item.setAttribute('aria-selected', String(i === active))

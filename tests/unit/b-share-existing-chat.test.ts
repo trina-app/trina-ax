@@ -1,12 +1,15 @@
-// "프로젝트 사람들과 공유" (shared/src/api/chats.ts shareChat, server/src/chat/share-chat.ts): the creator of a private
-// chat in a team project that shares its chats makes it a shared chat after a one-time check of what it contains.
-// Covered: who may (the creator only; a team project with the setting on that they see) and every refusal; the check
-// over every branch (a source the whole audience reads is left out, the hash rule, a scope that does not describe every
-// answer, the memory note, places only where the creator may look, never who); the key (an old key after the audience
-// changed is asked again); after sharing (the others view and continue it, their turn and the creator's next one start a
+// "프로젝트 멤버와 공유" (shared/src/api/chats.ts shareChat, server/src/chat/share-chat.ts): the creator of a private
+// chat in a team project that shares its chats makes it a shared chat. The press is the approval (docs/decisions/
+// 20261210-answer-share-just-sends.md): nothing the chat used refuses or asks; with `ask` (the title menu) one plain
+// question comes first. Covered: who may (the creator only; a team project with the setting on that they see) and every
+// refusal; what the chat used is still worked out for the record (every branch, the hash rule, a scope that does not
+// describe every answer, memories: the audit row's counts) and never holds the share back, old room answers hidden from
+// a member included; the key (it binds who would see it: an old key after the audience changed is asked again); after
+// sharing (the others view and continue it, their turn and the creator's next one start a
 // fresh session, the read card applies to new reads, the rollback guard keeps it shared, the earlier steps show their
 // words alone to the others); the budget and the audit row. The project is projects/falcon: alice writes it, bob
-// (finance) reads it, carol (admin) and dana (owner) see everything; erin sees only its public/ folder.
+// (finance) reads it; carol (admin) and dana (owner) are not its members, so they do not read it either (docs/DECISIONS.md
+// "Project contents only for members"); erin sees only its public/ folder.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -19,6 +22,7 @@ import { addSources, type ReadSource } from '../../server/src/chat/read-scope'
 import { unshareUncheckedChats } from '../../server/src/chat/shared'
 import { getChatRuntime } from '../../server/src/chat/runtime'
 import { newAnswerRecord } from '../../server/src/chat/shared-answers'
+import { seenOnceShared } from '../../web/src/lib/sharedChat'
 
 setDefaultTimeout(60_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -32,7 +36,7 @@ const ws: Record<string, TestSocket> = {}
 let projectId: string
 let clock = Date.now()
 beforeAll(async () => {
-  h = await startHarness({ name: 'b-share-existing-chat', askUserTimeoutMs: 2500, turnTimeoutMs: 60_000 })
+  h = await startHarness({ name: 'b-share-existing-chat', askUserTimeoutMs: 2500, stallTimeoutMs: 60_000 })
   for (const u of ['alice', 'bob']) { ws[u] = await h.ws(u); await ws[u]!.next('hello') }
   const p = await oldProject(h, 'alice', { name: 'Falcon', folderPath: 'projects/falcon', instructions: '' })
   projectId = p.id
@@ -45,8 +49,8 @@ afterAll(async () => { for (const s of Object.values(ws)) s.close(); await h.clo
 const db = () => h.ctx.db
 const errOf = async (p: Promise<unknown>) => { try { await p } catch (e) { return e as ApiError } throw new Error('expected an error') }
 const reason = async (p: Promise<unknown>) => { const e = await errOf(p); return [e.status, e.body.params?.reason] }
-const share = (user: string, chatId: string, confirmKey?: string): Promise<ShareChatResult> =>
-  h.api(user).call(API.shareChat, { params: { id: chatId }, body: confirmKey ? { confirmKey } : {} })
+const share = (user: string, chatId: string, confirmKey?: string, ask?: boolean): Promise<ShareChatResult> =>
+  h.api(user).call(API.shareChat, { params: { id: chatId }, body: confirmKey ? { confirmKey } : ask ? { ask: true } : {} })
 const confirmOf = (r: ShareChatResult) => { if (r.status !== 'confirm') throw new Error(`expected a confirm, got ${r.status}`); return r }
 const send = (user: string, chatId: string, content: string, parentId?: string | null) =>
   h.api(user).call(API.sendMessage, { params: { id: chatId }, body: { content, clientMessageId: cm(), attachmentIds: [], ...(parentId !== undefined ? { parentId } : {}) } })
@@ -116,16 +120,16 @@ describe('who may share it', () => {
   })
 
   test('every refusal says why, and changes nothing', async () => {
-    // not in a project; the setting off; a personal project
+    // not in a project; a personal project (a team project's setting no longer matters: docs/DECISIONS.md "Team
+    // project chats shared by default", tests/unit/b-team-project-chats-shared.test.ts)
     expect(await reason(share('alice', dbChat('alice', { project: null })))).toEqual([409, 'project_not_sharing'])
-    const quiet = await oldProject(h, 'alice', { name: 'Quiet', folderPath: 'groups/marketing', instructions: '' })
-    expect(await reason(share('alice', dbChat('alice', { project: quiet.id })))).toEqual([409, 'project_not_sharing'])
     const mine = await h.api('alice').call(API.createProject, { body: { name: 'Mine', scope: 'personal', participants: [], instructions: '' } })
     expect(await reason(share('alice', dbChat('alice', { project: mine.id })))).toEqual([409, 'project_personal'])
-    // a project in the trash: the owner, who still sees it, is told so; a member does not see it any more
+    // a project in the trash: nobody reads it any more, the owner included (docs/DECISIONS.md "Project contents only
+    // for members"), so the owner is told what a member is: nothing about its setting
     db().query("UPDATE projects SET trashed_with = 'trash-1' WHERE id = ?").run(projectId)
     try {
-      expect(await reason(share('dana', dbChat('dana')))).toEqual([409, 'project_in_trash'])
+      expect(await reason(share('dana', dbChat('dana')))).toEqual([409, 'project_not_sharing'])
       expect(await reason(share('alice', dbChat('alice')))).toEqual([409, 'project_not_sharing'])
     } finally { db().query('UPDATE projects SET trashed_with = NULL WHERE id = ?').run(projectId) }
     // safe operations (1A), and a confidential chat
@@ -164,18 +168,19 @@ describe('who may share it', () => {
   })
 })
 
-// ---------------- the check ----------------
-describe('the check', () => {
+// ---------------- the press is the approval ----------------
+describe('what the chat used never holds it back', () => {
   test('nothing narrower than the project: shared at once (what everyone reads is left out)', async () => {
     const id = dbChat('alice', { scope: [{ type: 'folder', id: folderId('shared') }, { type: 'folder', id: folderId('projects/falcon') }], listed: true })
     dbAnswer(id, 'alice', null, 'from the glossary', { read: ['shared/glossary.md', 'projects/falcon/plan.md'] })
     const r = await share('alice', id)
     expect(r.status).toBe('shared')
-    if (r.status === 'shared') expect(r.chat.shared).toMatchObject({ by: { id: 'alice' }, audience: 4, mine: true })
+    // alice and bob: the owner and the admin are not members
+    if (r.status === 'shared') expect(r.chat.shared).toMatchObject({ by: { id: 'alice' }, audience: 2, mine: true })
     expect(sharedAt(id)).not.toBeNull()
   })
 
-  test('every branch counts: a read on a branch nobody has open still asks', async () => {
+  test('every branch counts in the record: a read on a branch nobody has open; the question says only how many', async () => {
     // real turns: one question, then two answers to the second one (an edit); the read is on the branch left behind
     const id = await movedChat()
     const first = await ask('alice', id, 'hello\n' + fake({ say: 'hi' }))
@@ -186,29 +191,34 @@ describe('the check', () => {
     const active = await messages('alice', id)
     expect(active.some((m) => m.content.includes(CANARY))).toBe(false)
     expect(active[0]!.id).toBe(first.started.userMessage!.id)
-    const r = confirmOf(await share('alice', id))
-    // bob cannot read groups/marketing; carol and dana can
-    expect(r).toMatchObject({ audience: 3, memories: false, provenance: { people: 1, places: [{ kind: 'folder', path: 'groups/marketing' }], otherPlaces: false } })
-    expect(r.provenance!.unknown).toBeUndefined()
+    // the title menu's question: how many, nothing about what it used
+    const r = confirmOf(await share('alice', id, undefined, true))
+    // bob only: carol and dana are not members and are not counted
+    expect(r).toEqual({ status: 'confirm', audience: 1, confirmKey: r.confirmKey })
     expect(NAMES.filter((n) => JSON.stringify(r).includes(n))).toEqual([])
     expect(sharedAt(id)).toBeNull()
     // the key: shared
     const ok = await share('alice', id, r.confirmKey)
     expect(ok.status).toBe('shared')
-    expect(audits(id)).toEqual([{ actor: 'alice', audience: 3, people: 1, unknown: false, memories: false, confirmed: true }])
+    // the dialog's number is the one the line under the box and the copy-link toast say (QA TC-070: 3 vs 4)
+    if (ok.status === 'shared') expect(seenOnceShared(r.audience)).toBe(ok.chat.shared!.audience)
+    // the answer that read it (on the branch left behind) is counted in the record
+    expect(audits(id)).toEqual([{ actor: 'alice', audience: 1, answers: 1, unchecked: 0, memories: false, confirmed: true }])
   })
 
-  test('my own folder is named as mine; a place I cannot look myself is not named', async () => {
+  test('my own folder and a place I cannot look myself: shared on the press, nothing named', async () => {
     const id = dbChat('alice', { scope: [{ type: 'user', id: 'alice' }, { type: 'folder', id: folderId('groups/marketing/salaries') }] })
     dbAnswer(id, 'alice', null, 'notes')
-    const r = confirmOf(await share('alice', id))
-    // users/alice: bob, carol and dana miss it; salaries: bob misses it, and alice cannot read it now
-    expect(r.provenance).toEqual({ people: 3, places: [{ kind: 'mine' }], otherPlaces: true })
+    const r = await share('alice', id)
+    expect(r.status).toBe('shared')
     expect(JSON.stringify(r)).not.toContain('salaries')
-    expect(NAMES.filter((n) => JSON.stringify(r).includes(n))).toEqual([])
+    // the record: bob saw it at the share; someone who comes later sees it only when they may read those places
+    const reads = (db().query('SELECT reads FROM shared_answer_reads WHERE chat_id = ?').all(id) as { reads: string }[]).map((x) => JSON.parse(x.reads))
+    expect(reads).toHaveLength(1)
+    expect(reads[0][0].c).toEqual(['alice', 'bob'])
   })
 
-  test('the hash rule: the same content saved in the project folder by a turn of this chat is left out, until it changes', async () => {
+  test('the hash rule (in the record): the same content saved in the project folder by a turn of this chat is left out, until it changes', async () => {
     const text = '# Quote\nunit price 12,000\n'
     const h1 = put('users/alice/quote.md', text)
     put('projects/falcon/quote.md', text)
@@ -217,63 +227,104 @@ describe('the check', () => {
     void a
     // the copy changed since: it counts again
     put('projects/falcon/quote.md', text + 'edited\n')
-    const r = confirmOf(await share('alice', id))
-    expect(r.provenance).toMatchObject({ people: 3, places: [{ kind: 'mine' }] })
+    const other = dbChat('alice', { scope: [{ type: 'user', id: 'alice' }], listed: true })
+    dbAnswer(other, 'alice', null, 'copied the quote', { read: [{ path: 'users/alice/quote.md', sha256: h1 }], saved: [{ path: 'projects/falcon/quote.md', sha256: h1 }] })
+    expect((await share('alice', other)).status).toBe('shared')
+    expect(audits(other)).toEqual([{ actor: 'alice', audience: 1, answers: 1, unchecked: 0, memories: false, confirmed: false }])
     put('projects/falcon/quote.md', text)
     expect((await share('alice', id)).status).toBe('shared')
-    expect(audits(id)).toEqual([{ actor: 'alice', audience: 3, people: 0, unknown: false, memories: false, confirmed: false }])
+    expect(audits(id)).toEqual([{ actor: 'alice', audience: 1, answers: 0, unchecked: 0, memories: false, confirmed: false }])
   })
 
-  test('a scope that does not describe every answer (the first message edited since): "not all known", everyone else counted', async () => {
+  test('a scope that does not describe every answer (the first message edited since): the older answers are unchecked in the record; shared at once', async () => {
     const id = dbChat('alice', { scope: [{ type: 'folder', id: folderId('shared') }], listed: true })
     dbAnswer(id, 'alice', null, 'old start')
     dbAnswer(id, 'alice', null, 'new start', { read: ['shared/glossary.md'] })
-    const r = confirmOf(await share('alice', id))
-    expect(r.provenance).toMatchObject({ people: 3, unknown: true, otherPlaces: true })
+    expect((await share('alice', id)).status).toBe('shared')
+    expect(audits(id)).toEqual([{ actor: 'alice', audience: 1, answers: 0, unchecked: 1, memories: false, confirmed: false }])
   })
 
-  test('personal memories in play: the memory note (and only that)', async () => {
+  test('it read team chat rooms without saying which, and old answers there are hidden from a member: shared on the press', async () => {
+    // (before 2026-12-10 this was a hard stop, share_hidden: docs/decisions/20261210-answer-share-just-sends.md)
+    const id = dbChat('alice', { scope: [{ type: 'folder', id: folderId('shared') }], listed: true })
+    dbAnswer(id, 'alice', null, 'from the room', { read: ['shared/glossary.md'] })
+    db().query('UPDATE chats SET rooms_seen = 1 WHERE id = ?').run(id)
+    const room = uuidv7()
+    // (only the row matters here: rooms/history.ts writes it for a real room; no room or message behind it)
+    db().exec('PRAGMA foreign_keys = OFF')
+    try { db().query("INSERT INTO room_hidden_answers (room_id, user_id, message_id, see_seq) VALUES (?, 'bob', ?, 1)").run(room, uuidv7()) } finally { db().exec('PRAGMA foreign_keys = ON') }
+    try {
+      expect((await share('alice', id)).status).toBe('shared')
+      // the record says not all of it is known: someone who sees the chat later does not get these answers by default
+      const reads = (db().query('SELECT reads FROM shared_answer_reads WHERE chat_id = ?').all(id) as { reads: string }[]).map((x) => JSON.parse(x.reads))
+      expect(reads[0][0]).toMatchObject({ c: ['alice', 'bob'], x: 1 })
+    } finally { db().query('DELETE FROM room_hidden_answers WHERE room_id = ?').run(room) }
+  })
+
+  test('older answers the scope does not describe while a personal connection or the in-app browser was on: in the record, shared at once', async () => {
+    // the in-app browser in one of them
+    const id = dbChat('alice', { scope: [{ type: 'folder', id: folderId('shared') }], listed: true })
+    dbAnswer(id, 'alice', null, 'looked it up', { steps: [{ id: 'n1', kind: 'tool', tool: 'navigate', label: 'Open page', status: 'ok', startedAt: at(), endedAt: at() }] })
+    dbAnswer(id, 'alice', null, 'new start', { read: ['shared/glossary.md'] })
+    expect((await share('alice', id)).status).toBe('shared')
+    expect(audits(id)).toEqual([{ actor: 'alice', audience: 1, answers: 1, unchecked: 0, memories: false, confirmed: false }])
+    // a personal Google Drive connected before them (the browser not used)
+    const other = dbChat('alice', { scope: [{ type: 'folder', id: folderId('shared') }], listed: true })
+    dbAnswer(other, 'alice', null, 'old start', { when: '2030-01-01T00:00:00.000Z' })
+    dbAnswer(other, 'alice', null, 'new start', { read: ['shared/glossary.md'] })
+    db().query(`INSERT INTO drive_connections (id, user_id, config_key, account, scopes, secret_enc, key_version, status, expires_at, created_at, updated_at)
+      VALUES ('dc-test', 'alice', 'k', 'alice@example.com', 'drive', 'x', 1, 'connected', '2099-01-01T00:00:00.000Z', '2020-01-01T00:00:00.000Z', '2020-01-01T00:00:00.000Z')`).run()
+    try {
+      const r = await share('alice', other)
+      expect(r.status).toBe('shared')
+      expect(JSON.stringify(r)).not.toContain('alice@example.com')
+      expect(audits(other)).toEqual([{ actor: 'alice', audience: 1, answers: 1, unchecked: 0, memories: false, confirmed: false }])
+    } finally { db().query("DELETE FROM drive_connections WHERE id = 'dc-test'").run() }
+  })
+
+  test('personal memories in play: in the record (never their words), shared at once', async () => {
     const id = dbChat('alice', { scope: [] })
     const memory = uuidv7()
     db().query("INSERT INTO memories (id, user_id, text, source, created_at) VALUES (?, 'alice', 'MEMORY-CANARY likes tea', 'user', ?)").run(memory, '2020-01-01T00:00:00.000Z')
     try {
       dbAnswer(id, 'alice', null, 'tea it is')
-      const r = confirmOf(await share('alice', id))
-      expect(r).toMatchObject({ memories: true, provenance: null, audience: 3 })
+      const r = await share('alice', id)
+      expect(r.status).toBe('shared')
       expect(JSON.stringify(r)).not.toContain('MEMORY-CANARY')
+      expect(audits(id)).toEqual([{ actor: 'alice', audience: 1, answers: 1, unchecked: 0, memories: true, confirmed: false }])
     } finally { db().query('DELETE FROM memories WHERE id = ?').run(memory) }
     // a memory deleted since the chat's first answer counts as one they had
     const later = dbChat('alice', { scope: [] })
     dbAnswer(later, 'alice', null, 'x')
     db().query("INSERT INTO audit_log (actor_id, action, target, at) VALUES ('alice', 'memory.delete', 'm-gone', ?)").run('2099-01-01T00:00:00.000Z')
-    try { expect(confirmOf(await share('alice', later)).memories).toBe(true) } finally { db().query("DELETE FROM audit_log WHERE target = 'm-gone'").run() }
-    // no memory and no deletion: shared at once
-    expect((await share('alice', later)).status).toBe('shared')
+    try {
+      expect((await share('alice', later)).status).toBe('shared')
+      expect(audits(later)).toEqual([{ actor: 'alice', audience: 1, answers: 1, unchecked: 0, memories: true, confirmed: false }])
+    } finally { db().query("DELETE FROM audit_log WHERE target = 'm-gone'").run() }
   })
 
   test('the key: an old key after the audience changed is asked again; the new one shares', async () => {
     const id = dbChat('alice', { scope: [{ type: 'user', id: 'alice' }] })
     dbAnswer(id, 'alice', null, 'mine')
-    const first = confirmOf(await share('alice', id))
-    expect(first.audience).toBe(3)
-    // erin joins finance: she reads the project now (the same people miss my folder, plus her)
+    const first = confirmOf(await share('alice', id, undefined, true))
+    // bob only: the owner and the admin are not members
+    expect(first.audience).toBe(1)
+    // erin joins finance: she reads the project now
     db().query("INSERT INTO group_members VALUES ('finance', 'erin')").run()
     try {
       const again = confirmOf(await share('alice', id, first.confirmKey))
-      expect(again).toMatchObject({ reason: 'changed', audience: 4, provenance: { people: 4 } })
+      expect(again).toEqual({ status: 'confirm', reason: 'changed', audience: 2, confirmKey: again.confirmKey })
       expect(again.confirmKey).not.toBe(first.confirmKey)
       expect(sharedAt(id)).toBeNull()
-      // a made-up key, and a key of another chat: the same
+      // a made-up key: the same
       expect(confirmOf(await share('alice', id, 'not-a-key')).reason).toBe('changed')
-      // a new message on any branch is a change too
+      // a new message by its creator is no change to the question (who would see it)
       dbAnswer(id, 'alice', null, 'another start')
-      const third = confirmOf(await share('alice', id, again.confirmKey))
-      expect(third.reason).toBe('changed')
-      expect((await share('alice', id, third.confirmKey)).status).toBe('shared')
+      expect((await share('alice', id, again.confirmKey)).status).toBe('shared')
     } finally { db().query("DELETE FROM group_members WHERE group_id = 'finance' AND user_id = 'erin'").run() }
   })
 
-  test('each check takes from the room-send budget (no free probe)', async () => {
+  test('each request takes from the room-send budget (no free probe)', async () => {
     const id = dbChat('alice', { scope: [{ type: 'user', id: 'alice' }] })
     dbAnswer(id, 'alice', null, 'mine')
     const rooms = roomsOf(h.ctx)
@@ -281,7 +332,7 @@ describe('the check', () => {
     const frozen = (clock += 10_000_000)
     rooms.clock = () => frozen
     try {
-      for (let i = 0; i < SEND_BURST; i++) await share('alice', id)
+      for (let i = 0; i < SEND_BURST; i++) await share('alice', id, undefined, true)
       const e = await errOf(share('alice', id))
       expect(e.status).toBe(429)
     } finally { rooms.clock = was }
@@ -307,9 +358,8 @@ describe('after sharing', () => {
       // her private session (its instructions hold her memories) resumes while the chat is hers
       expect((await ask('alice', id, fake({ echo: 'resume' }))).done.content).toBe('resumed=true')
       expect(fs.existsSync(path.join(h.ctx.config.dataDir, 'sessions', id))).toBe(true)
-      const r = confirmOf(await share('alice', id))
-      expect(r).toMatchObject({ memories: true, provenance: null })
-      expect((await share('alice', id, r.confirmKey)).status).toBe('shared')
+      expect((await share('alice', id)).status).toBe('shared')
+      expect(audits(id)).toEqual([{ actor: 'alice', audience: 1, answers: 2, unchecked: 0, memories: true, confirmed: false }])
       // the private session is forgotten: her next turn starts from the visible transcript, without her memories
       expect(db().query('SELECT engine_session_id AS s FROM chats WHERE id = ?').get(id)).toEqual({ s: null })
       expect(fs.existsSync(path.join(h.ctx.config.dataDir, 'sessions', id))).toBe(false)
@@ -328,7 +378,7 @@ describe('after sharing', () => {
       // the read card for a place bob cannot read, to the person asking
       const started = await send('alice', id, fake({ tool: 'read', args: { file_path: BRIEF }, sayResult: true }))
       const card = await ws.alice!.next('turn.request', (f) => f.data.turnId === started.turnId, 15_000)
-      expect((card.data.request as { question: string }).question).toContain('groups/marketing/')
+      expect((card.data.request as { question: string }).question).toContain('Groups › marketing')
       await h.api('alice').call(API.answerTurn, { params: { id: started.turnId }, body: { kind: 'ask_user', requestId: card.data.request.requestId, answer: 'skip' } })
       const done = await ws.alice!.next('message.done', (f) => f.data.messageId === started.assistantMessage.id, 30_000)
       expect(done.data.message.content).not.toContain(CANARY)
@@ -341,7 +391,10 @@ describe('after sharing', () => {
     const other = { id: 's3', kind: 'tool', tool: 'gmail_search', label: 'Gmail · from:boss', status: 'ok', startedAt: at(), endedAt: at() }
     const id = dbChat('alice', { scope: [] })
     const a = dbAnswer(id, 'alice', null, 'done', { steps: [step, remembered, other] })
+    // an answer with a remember step is weighed as one written with a memory (docs/decisions/20261122-auto-memory.md):
+    // in the record; the press shares it
     expect((await share('alice', id)).status).toBe('shared')
+    expect(audits(id)[0]).toMatchObject({ memories: true })
     const forBob = (await messages('bob', id)).find((m) => m.id === a.answerId)!
     expect(forBob.steps.map((s) => s.label)).toEqual(['파일 읽기', '기억하기', '작업'])
     // a tool of ours keeps its name; a connection's tool (named after the connection) loses it
@@ -362,18 +415,22 @@ describe('after sharing', () => {
     const later = dbAnswer(id, 'alice', early.answerId, 'after', { steps: [step('Fetch page · https://example.com', 'web_fetch')], checked: 1 })
     const forBob = await messages('bob', id)
     expect(forBob.find((m) => m.id === early.answerId)!.steps[0]!.label).toBe('파일 읽기')
-    expect(forBob.find((m) => m.id === later.answerId)!.steps[0]!.label).toBe('Fetch page · https://example.com')
+    // (a web address is what a site card asks about: its verb alone for anyone but the asker, ChatStore.viewSteps)
+    expect(forBob.find((m) => m.id === later.answerId)!.steps[0]!.label).toBe('웹 페이지 가져오기')
   })
 
   test('answers that ran dev environment commands are not all known', async () => {
     const id = dbChat('alice', { scope: [{ type: 'folder', id: folderId('shared') }], listed: true })
     dbAnswer(id, 'alice', null, 'ran it', { read: ['shared/glossary.md'], steps: [{ id: 'b1', kind: 'tool', tool: 'box_shell', label: 'Dev environment command · cat groups/finance/budget.md', status: 'ok', startedAt: at(), endedAt: at() }] })
-    expect(confirmOf(await share('alice', id)).provenance).toMatchObject({ people: 3, unknown: true })
+    const notAll = (chatId: string) => (db().query('SELECT reads FROM shared_answer_reads WHERE chat_id = ?').all(chatId) as { reads: string }[]).map((x) => JSON.parse(x.reads)[0].x)
+    expect((await share('alice', id)).status).toBe('shared')
+    expect(notAll(id)).toEqual([1])
     // a crash lost the step, the command's audit line is there
     const lost = dbChat('alice', { scope: [{ type: 'folder', id: folderId('shared') }], listed: true })
     const a = dbAnswer(lost, 'alice', null, 'ran it', { read: ['shared/glossary.md'] })
     db().query("INSERT INTO audit_log (actor_id, action, target, detail, at) VALUES ('alice', 'dev_env.command', ?, ?, ?)").run(projectId, JSON.stringify({ turnId: a.turnId, command: 'cat x' }), at())
-    expect(confirmOf(await share('alice', lost)).provenance).toMatchObject({ unknown: true })
+    expect((await share('alice', lost)).status).toBe('shared')
+    expect(notAll(lost)).toEqual([1])
   })
 
   test('an answer without a turn row (older data) counts as before the share: its steps are the words alone for others', async () => {
@@ -389,17 +446,18 @@ describe('after sharing', () => {
     // the first start was written first but dated later; the second start (whose session emptied the scope) dated earlier
     dbAnswer(id, 'alice', null, 'old start', { when: '2099-01-01T00:00:00.000Z' })
     dbAnswer(id, 'alice', null, 'new start', { read: ['shared/glossary.md'], when: '2020-01-01T00:00:00.000Z' })
-    expect(confirmOf(await share('alice', id)).provenance).toMatchObject({ unknown: true })
+    expect((await share('alice', id)).status).toBe('shared')
+    expect(audits(id)[0]).toMatchObject({ unchecked: 1 })
   })
 
   test('ask: the question first even when nothing applies; the key shares (and the audit says it was confirmed)', async () => {
     const id = dbChat('alice', { scope: [] })
     dbAnswer(id, 'alice', null, 'nothing narrow', { read: ['shared/glossary.md'] })
     const r = confirmOf(await h.api('alice').call(API.shareChat, { params: { id }, body: { ask: true } }))
-    expect(r).toMatchObject({ audience: 3, provenance: null, memories: false })
+    expect(r).toEqual({ status: 'confirm', audience: 1, confirmKey: r.confirmKey })
     expect(sharedAt(id)).toBeNull()
     expect((await share('alice', id, r.confirmKey)).status).toBe('shared')
-    expect(audits(id)).toEqual([{ actor: 'alice', audience: 3, people: 0, unknown: false, memories: false, confirmed: true }])
+    expect(audits(id)).toEqual([{ actor: 'alice', audience: 1, answers: 0, unchecked: 0, memories: false, confirmed: true }])
     // a key that is sent must be this state's, also when nothing applies: stale or made up, it asks again
     const other = dbChat('alice', { scope: [] })
     dbAnswer(other, 'alice', null, 'nothing narrow', { read: ['shared/glossary.md'] })
@@ -408,17 +466,19 @@ describe('after sharing', () => {
     db().query("INSERT INTO group_members VALUES ('finance', 'erin')").run()
     try {
       const again = confirmOf(await share('alice', other, k1))
-      expect(again).toMatchObject({ reason: 'changed', audience: 4, provenance: null })
+      expect(again).toMatchObject({ reason: 'changed', audience: 2 })
       expect(sharedAt(other)).toBeNull()
       expect((await share('alice', other, again.confirmKey)).status).toBe('shared')
     } finally { db().query("DELETE FROM group_members WHERE group_id = 'finance' AND user_id = 'erin'").run() }
   })
 
-  test('a move during the check: the chat is checked again for the project it is in, never shared into one nobody checked', async () => {
-    // nothing in it the Falcon people cannot read; erin, in the marketing project's people, cannot read projects/falcon
+  test('a move while what it used is worked out: worked out again for the project it is in, the record is that project\'s', async () => {
+    // nothing in it the Falcon people cannot read; erin, in the marketing project's people, cannot read projects/falcon,
+    // and neither can the owner and the admin, who see the marketing project (an ordinary team folder) by their role but
+    // are not members of Falcon (docs/DECISIONS.md "Project contents only for members")
     const id = dbChat('alice', { scope: [{ type: 'folder', id: folderId('projects/falcon') }], listed: true })
     dbAnswer(id, 'alice', null, 'the plan', { read: ['projects/falcon/plan.md'] })
-    const marketing = (db().query("SELECT id FROM projects WHERE folder_path = 'groups/marketing'").get() as { id: string }).id
+    const marketing = (await oldProject(h, 'alice', { name: 'Quiet', folderPath: 'groups/marketing', instructions: '' })).id
     await h.api('alice').call(API.updateProject, { params: { id: marketing }, body: { shareChats: true } })
     const store = getChatRuntime(h.ctx).store
     const chatRow = store.chatRow.bind(store)
@@ -429,12 +489,17 @@ describe('after sharing', () => {
       return chatRow(cid)
     }
     try {
-      const r = confirmOf(await share('alice', id))
-      expect(r).toMatchObject({ audience: 3, provenance: { people: 1, places: [{ kind: 'folder', path: 'projects/falcon' }] } })
-      expect(sharedAt(id)).toBeNull()
+      const r = await share('alice', id)
+      expect(r.status).toBe('shared')
+      expect((db().query('SELECT project_id AS p FROM chats WHERE id = ?').get(id) as { p: string }).p).toBe(marketing)
+      // the record names the marketing project's people (and alice), not Falcon's bob alone
+      const reads = (db().query('SELECT reads FROM shared_answer_reads WHERE chat_id = ?').all(id) as { reads: string }[]).map((x) => JSON.parse(x.reads))
+      expect(reads[0][0].c.length).toBe(4)
+      expect(audits(id)).toEqual([{ actor: 'alice', audience: 3, answers: 1, unchecked: 0, memories: false, confirmed: false }])
     } finally {
       store.chatRow = chatRow
-      await h.api('alice').call(API.updateProject, { params: { id: marketing }, body: { shareChats: false } })
+      // (as it was: an older build's project, the setting off)
+      db().query('UPDATE projects SET share_chats = 0 WHERE id = ?').run(marketing)
     }
   })
 

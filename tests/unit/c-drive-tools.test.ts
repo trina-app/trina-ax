@@ -55,7 +55,14 @@ test('unbound turns, revoked downloads, redirects and shortcut loops are refused
 test('Google exports use existing text and all-sheet spreadsheet converters with output limits', async () => {
   fake.blobs.set('doc', { owner: 'alice', name: 'Google document', mime: 'application/vnd.google-apps.document', bytes: new TextEncoder().encode('A Google document body') })
   const doc = await call('drive_read', { fileId: 'doc', maxChars: 8 }).result
-  expect(doc.isError).not.toBe(true); expect(doc.structured).toMatchObject({ text: 'A Google', truncated: true })
+  expect(doc.isError).not.toBe(true); expect(doc.structured).toMatchObject({ text: 'A Google', truncated: true, offset: 0, totalChars: 22 })
+  // TC-4984: a cut read says where to go on, and offset reads on from there to the end
+  expect(String((doc.structured as { next?: string }).next)).toContain('offset 8')
+  const rest = await call('drive_read', { fileId: 'doc', maxChars: 8, offset: 8 }).result
+  expect(rest.structured).toMatchObject({ text: ' documen', truncated: true, offset: 8 })
+  const end = await call('drive_read', { fileId: 'doc', offset: 16 }).result
+  expect(end.structured).toMatchObject({ text: 't body', truncated: false, offset: 16, totalChars: 22 })
+  expect((end.structured as { next?: string }).next).toBeUndefined()
   expect(fake.calls.some(c => c.url.includes('/doc/export?mimeType=text%2Fplain'))).toBe(true)
   const wb = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['first tab']]), 'One')
@@ -94,4 +101,25 @@ test('transient provider errors retry only a bounded number and never leak provi
   n = 0; fake.response = () => { n++; return Response.json({ error: 'CANARY-error' }, { status: 429 }) }
   const failure = await call('drive_list', {}).result
   expect(failure.isError).toBe(true); expect(n).toBe(3); expect(failure.text).not.toContain('CANARY')
+})
+// a shared chat (docs/decisions/20261126-shared-chat-everything.md): Drive works there for the asker behind their one
+// notice (ToolCtx.sharedService, chat/turn.ts confirmSharedService); a call without it (no shared chat's turn) is refused
+test('a shared chat: the Drive notice first; a no or no turn hook fetches nothing; a yes reads as the asker', async () => {
+  const chat = a.chat('alice'), turn = a.turn('alice', chat)
+  a.ctx.db.query('UPDATE chats SET people_shared_at = ? WHERE id = ?').run(new Date().toISOString(), chat)
+  const reg = toolRegistry(a.ctx.files)
+  const n = fake.calls.length
+  const bare = await reg.call('drive_read', { fileId: 'alice-file' }, a.toolCtx('alice', turn))
+  expect(bare.isError).toBe(true)
+  expect(fake.calls.length).toBe(n)
+  const asked: unknown[] = []
+  const no = await reg.call('drive_read', { fileId: 'alice-file' }, { ...a.toolCtx('alice', turn), sharedService: async (what, sources) => { asked.push({ what, sources }); return 'Nothing was fetched from Google Drive: the user did not go on.' } })
+  expect(no.isError).toBe(true)
+  expect(no.text).toContain('Nothing was fetched from Google Drive')
+  expect(fake.calls.length).toBe(n)
+  expect(asked).toEqual([{ what: 'drive', sources: [{ type: 'user', id: 'alice', via: 'connection' }] }])
+  const yes = await reg.call('drive_read', { fileId: 'alice-file' }, { ...a.toolCtx('alice', turn), sharedService: async () => null })
+  expect(yes.isError).not.toBe(true)
+  expect(yes.text).toContain('Alice private content')
+  expect(readScope(a.ctx.db, chat)).toEqual([{ type: 'user', id: 'alice', via: 'connection' }])
 })

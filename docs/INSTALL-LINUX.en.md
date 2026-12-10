@@ -1,8 +1,37 @@
 # Self-host on Linux
 
-[한국어](INSTALL-LINUX.md) · [IT checklist](for-admins.md)
+[한국어](INSTALL-LINUX.md) · [IT checklist](for-admins.md) · [On a Windows PC (WSL2)](INSTALL-WINDOWS.md)
 
 Use a dedicated server or VM. **systemd must be PID 1 and cgroup v2 must be available. A plain Docker container is not supported by this production installer.** Do not bypass those checks. For Docker, use the image and compose file in [INSTALL-DOCKER.md](INSTALL-DOCKER.md) instead (fewer limits than this install). A local demo is a separate development environment.
+
+## Steps at a glance
+
+Do these in order. Each one names the machine it runs on.
+
+1. **Server:** check the [Requirements](#requirements).
+2. **Server:** run the [Download, verify, check](#download-verify-check) block in a new, empty folder. It ends inside the
+   extracted kit folder (`TrinaAX-server-<version>-linux-<arch>`).
+3. **Server, in that kit folder:** run [Install](#install).
+4. **Your computer:** open the SSH tunnel and the setup page ([First run](#first-run)). Then create the owner and the team.
+
+Skip [Build a kit from source](#build-a-kit-from-source-developers): it is for developers only.
+
+## Install with your AI agent
+
+You can let an AI coding agent (Claude Code, Codex) do steps 1 to 3. Run the agent on the server, or on your computer
+when it can reach the server over SSH. Copy this prompt:
+
+```text
+Install Trina AX on this Linux server. Follow https://github.com/trina-app/trina-ax/blob/main/docs/INSTALL-LINUX.en.md
+- Use the latest signed release kit: run "Download, verify, check" in a new, empty folder, then "Install" inside the extracted kit folder.
+- Do not build from source. Never use --allow-unsigned.
+- Before each sudo command, tell me in one line what it does. If a check fails, stop and ask me.
+- Do not create the owner account. Do not show the setup code in this chat.
+- At the end, run "sudo mycel-ctl status" and summarize it. Then tell me the SSH tunnel command to run on my computer, the setup page address, and the command that shows the setup code.
+```
+
+You create the owner and the team yourself on the setup page. The agent reads the same guide as you, so check what it
+did before you invite people.
 
 ## Requirements
 
@@ -33,9 +62,73 @@ People join by pasting the invite link (or the team link) into the app's first s
 
 - **Desktop app**: needs a certificate the computer trusts. A self-signed certificate fails the first check.
 - **Phone app**: needs https with a certificate from a public certificate authority (self-signed certificates and user-installed authorities are not trusted), and `GET /api/health` must answer directly, without a redirect.
-- **Phone notifications** work only when the server sets `MYCEL_PUSH_GATEWAY`.
-- **The team address** is in Settings › Apps for everyone signed in, with a copy button.
+- **Phone notifications** go through Trina's push service (`https://push.trina.app`) by default. To turn them off, set `MYCEL_PUSH_GATEWAY=off` (or `''`); to use a gateway of your own, set it to that `https://` address. Without the variable, an owner or admin can also choose this in Settings › Notifications › Phone.
+- **The team address** is in Settings › Apps and about for everyone signed in, with a copy button.
 - **Tapped links**: the apps open `*.trina.app` invite links directly (universal links, app links). On a domain of your own a tapped link opens the browser; the join page's **Open in the app** (`trina-ax://open?url=…`) opens the desktop or phone app. Either way the app first asks "Connect to {host}?" and loads nothing before the answer.
+
+## Desktop app on Linux
+
+This part is about the team's desktop app on a Linux computer, not the server. It is built for x64 and arm64. Get it
+from the website's download page or from the [latest GitHub Release](https://github.com/trina-app/trina-ax/releases/latest),
+and pick by system:
+
+| File | For | Updates |
+|---|---|---|
+| `Trina-AX-<v>-linux-amd64.deb`, `Trina-AX-<v>-linux-arm64.deb` | Ubuntu 24.04, Debian 12 and 13 and systems built on them | the app says when a new version is out; install the new .deb over the old one |
+| `Trina-AX-<v>-linux-x86_64.AppImage`, `Trina-AX-<v>-linux-arm64.AppImage` | other distributions (Fedora, Arch, …) | by itself, from your team server, after the signed release names the file; it is replaced when the app quits |
+
+**The .deb** (open it in App Center, or from a terminal):
+
+```sh
+sudo apt install ./Trina-AX-<v>-linux-amd64.deb
+```
+
+It adds the app to the app grid, makes `trina-ax://` links (the web's **Open in the app**) open it, and installs an
+AppArmor profile (`/etc/apparmor.d/trina-ax`), so Chromium's sandbox can run where Ubuntu 24.04 blocks user namespaces.
+`sudo apt remove trina-ax` takes all of that away. Your data stays in `~/.config/Team AX`; delete that folder to
+remove it too.
+
+**The AppImage:**
+
+```sh
+chmod +x Trina-AX-<v>-linux-x86_64.AppImage
+./Trina-AX-<v>-linux-x86_64.AppImage
+```
+
+- **FUSE:** the AppImage mounts itself with FUSE's `fusermount3` (or `fusermount`). GNOME and KDE desktops have it; on a
+  minimal system install `fuse3` (`sudo dnf install fuse3` on Fedora, `sudo pacman -S fuse3` on Arch, `sudo apt install
+  fuse3` on Debian and Ubuntu). It needs no FUSE 2 library. AppImages of 0.5.18 and earlier still need FUSE 2: on Fedora
+  the `fuse` package (it brings `fusermount` and `fuse-libs`; `fuse-libs` alone is not enough), `fuse2` on Arch,
+  `libfuse2t64` on Ubuntu 24.04. They update themselves to the new kind.
+- **Sandbox:** the app runs only inside Chromium's sandbox. Where the system blocks user namespaces for programs without
+  an AppArmor profile (Ubuntu 24.04 and later), the AppImage cannot use it: the app says "Install the .deb instead" and
+  quits. Use the .deb there. An AppImage started with `--no-sandbox` by hand is refused the same way. Never start the
+  .deb's app with `--no-sandbox` either.
+- It adds no menu entry and no link handler. Use the .deb if you want `trina-ax://` links.
+- For self-updates, keep the file in a folder you can write to (for example `~/Applications`).
+
+**Keyring:** "Apps on your computer" keeps setting values (tokens, keys) in the system keyring through the Secret
+Service: GNOME Keyring or KWallet. Without one in your session (for example a bare window manager, or Xfce without
+`gnome-keyring`), the settings are not saved and the app says so; the connection still works without them. Your sign-in
+cookies are protected by the same keyring when there is one, as in Chrome. On a desktop Chromium does not recognise
+(for example sway or i3), Electron may skip a running keyring; start the app with
+`--password-store=gnome-libsecret` (or `kwallet6`) there.
+
+**Check a download** against the release's signed checksums (from a version's GitHub Release):
+
+```sh
+V=<version> # for example 0.5.18
+BASE="https://github.com/trina-app/trina-ax/releases/download/v$V"
+F="Trina-AX-$V-linux-amd64.deb"
+curl -fLO "$BASE/$F" -fLO "$BASE/SHA256SUMS" -fLO "$BASE/SHA256SUMS.sig"
+sha256sum --ignore-missing -c SHA256SUMS
+# the signature of SHA256SUMS, with this repository's release keys (needs Bun)
+git clone --depth 1 --branch "v$V" https://github.com/trina-app/trina-ax trina-ax-src
+bun trina-ax-src/scripts/release/release-ci.ts verify-sums SHA256SUMS
+```
+
+`verify-sums` checks `SHA256SUMS.sig` with the release keys in the source of that version, then every file listed in
+`SHA256SUMS` that is in the same folder. The in-app updates check the same release signature by themselves.
 
 ## Download, verify, check
 
@@ -65,56 +158,92 @@ sudo ./install-linux.sh check --from .
 
 A checksum detects download corruption; it is not independent proof of authenticity. The bundle verifier checks the embedded release signature, and the installer checks again. Do not use `--allow-unsigned` for published releases. Inspect the release/source and trust path before running downloaded programs.
 
-### Build a kit from source (development)
-
-On a Linux machine of the server's architecture with git, curl, unzip, xz-utils, zstd, build-essential, cmake, Go
-(`native/go.mod`) and Bun 1.3.12; Node.js is not needed:
-
-```sh
-git clone https://github.com/trina-app/trina-ax.git && cd trina-ax
-bun install --frozen-lockfile --ignore-scripts   # the server kit needs no package install scripts
-ARCHS=amd64 bash native/build.sh                  # ARCHS=arm64 on ARM
-bash scripts/linux/build-whisper.sh --arch amd64 --out dist/whisper
-bun run build:web
-bun scripts/build-bundle.ts --os linux --arch amd64 --version 0.2.9-dev.1 --whisper-dir dist/whisper --out dist/linux
-cd dist/linux && sudo ./install-linux.sh install --from . --allow-unsigned --engine claude
-```
-
-Without `--ignore-scripts`, `bun install` runs install scripts with bun's stand-in for `node`
-(`/tmp/bun-node-*/node`); if that points to a bun that was deleted, it stops with `node: command not found`
-(`electron-winstaller` exited with 127). Use `--ignore-scripts` or delete that folder. A self-built kit is unsigned,
-hence `--allow-unsigned`. Repair and update keep that setting: after moving to signed releases, turn it off with
-`sudo mycel-ctl allow-unsigned off` (installer: `--require-signed`). `sudo mycel-ctl status` and Admin › Diagnostics warn
-while it is on.
-
 ## Install
+
+Run this on the server, inside the extracted kit folder from the last step (`TrinaAX-server-<version>-linux-<arch>`, where `install-linux.sh` is):
 
 ```sh
 sudo ./install-linux.sh install --from . --engine claude --engine codex
 sudo mycel-ctl status
 ```
 
-The installer creates `axserver` and `axagent`, installs into `/var/lib/mycel`, configures sandbox/firewall and systemd units (`mycel-server`, `mycel-launcher`, firewall and update timers). It downloads pinned engine binaries. Default app port: 47820, loopback. `--id`, `--port`, `--proxy-port` and `--no-auto-update` are advanced options; preserve the same install identity when maintaining it. `--id` cannot be `system`, `user`, `machine` or `capsule` (systemd's own slices).
+The installer creates `axserver` and `axagent` (and, with the dev environment on, `axrun` for the AI's `box_shell` commands, which cannot reach the database, secrets or config; updates move existing servers to it on their own, see [the decision](decisions/20261202-devenv-run-account.md)), installs into `/var/lib/mycel`, configures sandbox/firewall and systemd units (`mycel-server`, `mycel-launcher`, firewall and update timers). It downloads pinned engine binaries; no kit or image Trina publishes contains Claude Code or Codex. A hosted server's image only records the engines, and `install-linux.sh engines` downloads them with the same checks at first boot ([decision](decisions/20261205-image-without-engines.md)); `sudo ./install-linux.sh engines` installs only the engines `root/install.json` names that are not on disk (stop the server first). Default app port: 47820, loopback. `--id`, `--port`, `--proxy-port` and `--no-auto-update` are advanced options; preserve the same install identity when maintaining it. `--id` cannot be `system`, `user`, `machine` or `capsule` (systemd's own slices).
 
 ### System packages
 
 The installer takes its system packages from one list in the kit (`app/<version>/root/packages.json`, `scripts/system/packages.json` in the repository). The hosted servers' image installs from the same list, so a default install has the same packages as a hosted server.
 
-- **Always** (also with `--minimal`): what the server itself uses: bubblewrap, nftables, poppler-utils, ffmpeg, libheif-examples and a few tools. The install stops when they cannot be installed or are older than the list's minimum version.
-- **By default** (left out with `--minimal`): CJK fonts (fonts-noto-cjk), the dev environment's tools (python3, git, build-essential, ripgrep, Debian's chromium …; packages only: the dev environment stays off until `scripts/dev-env/srt/install-srt.sh` turns it on) and the headless browser for HTML to PDF. When they cannot be installed the installer warns and goes on; `repair` tries again.
+- **Always** (also with `--minimal`): what the server itself uses: bubblewrap, nftables, git, poppler-utils, ffmpeg, libheif-examples and a few tools. The install stops when they cannot be installed or are older than the list's minimum version.
+- **By default** (left out with `--minimal`): CJK fonts (fonts-noto-cjk), LibreOffice and the Carlito and Caladea fonts that draw the pages of Word, PowerPoint and Excel files the AI looks at (Debian 13: at least the version with the DSA-6635-1 fix), the dev environment's tools (python3, build-essential, ripgrep, Debian's chromium …; packages only: the dev environment stays off until `scripts/dev-env/srt/install-srt.sh` turns it on) and the headless browser for HTML to PDF. When they cannot be installed the installer warns and goes on; `repair` tries again.
 - **The browser**: Chrome for Testing's `chrome-headless-shell` at the version and SHA-256 the list pins, in `/opt/trina/chrome-headless-shell/<version>/` with a `current` link, root-owned and writable by nobody else. `MYCEL_HTML_PDF_BROWSER` in `/etc/default/<id>` names it. A new version is downloaded (bounded: 8 minutes at most), checked and started once (`--version`) before `current` moves to it; if it does not start, the old one stays. The version before stays until the next switch (a print may still use it). A newer browser that another install on the machine put there is kept, unless the list revokes that version (`"revoked"`: a bad pin rolled back); then the sync switches back to the pin.
 - **Updates**: the list is a root file of every release (`root/packages.json`, its Linux part only), so a release that changes it is a root update; a change of only the office Mac's download is not. After the root files and the app are in, `mycel-ctl update` starts the sync (`packages.sh sync`: missing packages, then the browser) as a systemd unit of its own, `<id>-packages-sync.service`, and returns at once: a slow download never counts in the update's time. The sync writes the result to `root/packages.synced`, with the system it ran on (`/etc/os-release` and the machine-id: a reimaged server syncs again); `sudo mycel-ctl status` and Admin › System › Diagnostics ("System packages") show it. The update timer also syncs, in the update window, whenever that record is not of the list in `root/` (for example when an older `mycel-ctl` installed the release). A pending sync never makes the timer take a release the app takes by itself: the timer syncs beside it, without a download. An *incomplete* sync (a download or apt failed, dpkg's lock held for 5 minutes) is tried again by the timer after 6 hours; a *blocked* one needs you (not enough disk space, or a server that may not run apt unattended): the timer leaves it, and your own `sudo mycel-ctl update` or `sudo ./install-linux.sh repair` tries again. Unattended syncs run apt only on servers installed with this installer without `--skip-apt`, and on hosted servers; on a self-hosted server installed before the list they only report what is missing (blocked), and `repair` installs it. During a sync apt runs as a transient systemd unit of its own (`systemd-run`, log in `/var/log/trina-packages-apt.log`), so stopping the update job never interrupts dpkg; it waits for dpkg's lock, checks free space first, and installs the browser's libraries in a transaction of their own. A sync never holds up the app update and never fails it. Until the sync writes `MYCEL_HTML_PDF_BROWSER`, the server finds the browser at `/opt/trina/chrome-headless-shell/current/` by itself.
 - **Versions**: the distribution release is pinned (Debian 12 or 13, Ubuntu 24.04), and each package may have a minimum version that is checked after the install. The newest version of that release is installed, security updates included; exact versions are not pinned, because mirrors drop superseded versions.
 - `--minimal` is kept for `repair` and `update`; `--no-minimal` adds the default groups back. `--skip-apt` installs no packages (they must be there); the browser is still downloaded unless `--minimal`.
 
+### Behind an HTTP proxy
+
+Use this when the server reaches the internet only through a company proxy (checked on 2026-11-16 with squid on Debian 13, QA TC-2860). Replace `http://proxy.example:3128` with your proxy. The proxy must allow `CONNECT` to port 443 of these hosts: `cdn-aws.deb.debian.org` (or your distribution's mirror), `github.com`, `release-assets.githubusercontent.com`, `registry.npmjs.org`, `nodejs.org`, `storage.googleapis.com`, `pypi.org`, `files.pythonhosted.org`, `downloads.claude.ai`, `updates.trina.app`, and your AI provider (for example `api.anthropic.com`).
+
+1. apt: `sudo` does not pass your shell's proxy variables to apt. Give apt its own setting:
+
+   ```sh
+   printf 'Acquire::http::Proxy "http://proxy.example:3128";\nAcquire::https::Proxy "http://proxy.example:3128";\n' | sudo tee /etc/apt/apt.conf.d/95proxy
+   ```
+
+2. The installer: set the variables in your shell, then run it with `sudo -E` (without `-E`, `sudo` drops them and the engine and package downloads fail):
+
+   ```sh
+   export https_proxy=http://proxy.example:3128 http_proxy=http://proxy.example:3128 no_proxy=127.0.0.1,localhost
+   export HTTPS_PROXY=$https_proxy HTTP_PROXY=$http_proxy NO_PROXY=$no_proxy
+   sudo -E ./install-linux.sh install --from . --engine claude --engine codex
+   ```
+
+   Use `sudo -E` also for `repair`, `update` and `sudo -E mycel-ctl update`.
+
+3. The server: add the same variables to `/etc/default/mycel` (the server's environment file; `/etc/default/<id>` with `--id`), then restart the server. Keep `127.0.0.1,localhost` in `NO_PROXY`: the server talks to its own model proxy on 127.0.0.1.
+
+   ```sh
+   sudo tee -a /etc/default/mycel <<'ENV'
+   HTTPS_PROXY=http://proxy.example:3128
+   HTTP_PROXY=http://proxy.example:3128
+   NO_PROXY=127.0.0.1,localhost
+   https_proxy=http://proxy.example:3128
+   http_proxy=http://proxy.example:3128
+   no_proxy=127.0.0.1,localhost
+   ENV
+   sudo systemctl restart mycel-server
+   ```
+
+   Without this, the AI key check stays at "Checking…" and answers stay at "Thinking…". With it, the AI calls go through the proxy. The release feed check uses the same variables: if Admin › System says "Could not reach the update server", check that the proxy allows `updates.trina.app`.
+
+4. The root update timer (`mycel-update.service`) does not read `/etc/default/mycel`. Give it the proxy with a drop-in:
+
+   ```sh
+   sudo mkdir -p /etc/systemd/system/mycel-update.service.d
+   printf '[Service]\nEnvironment=HTTPS_PROXY=http://proxy.example:3128 NO_PROXY=127.0.0.1,localhost\n' | sudo tee /etc/systemd/system/mycel-update.service.d/proxy.conf
+   sudo systemctl daemon-reload
+   ```
+
+Not through the proxy yet: the server's check of its own public address (`https://updates.trina.app/ip`) and the web pages the AI opens connect directly. Behind a proxy that is the only way out, Admin › System says "Public address of the server: Not known": every web address the AI opens asks a person, and scheduled tasks open none. Admin › System says "Not checked yet" before the server's first check of the release feed, and "Could not reach the update server" when a check failed (for example when the proxy does not allow `updates.trina.app`).
+
 ## First run
 
-On your workstation open a local SSH tunnel: `ssh -L 47820:127.0.0.1:47820 <server>`. Read the setup code locally on the server from `/var/lib/mycel/setup/code` with administrative access; keep it private. Open the loopback setup page and enter the code. Create the owner, team name and language; verify the team timezone.
+The server has no screen, so you open the setup page from your own computer through an SSH tunnel:
+
+```sh
+# On the server: show the setup code (keep it private)
+sudo cat /var/lib/mycel/setup/code
+# On your computer: open the tunnel and leave this window open
+ssh -L 47820:127.0.0.1:47820 <server>
+# On your computer, in a browser: http://127.0.0.1:47820/setup?token=<setup code>
+```
+
+Then create the owner, team name and language; verify the team timezone. Once the owner exists the code is spent: the server deletes `data/setup-token`, and the next repair or update (or an uninstall that keeps the data) deletes `setup/code`.
 
 Then follow **permissions → AI connection → invite the team → first skill → first backup**:
 
 1. Admin → Groups/Folders: assign sources and verify access with two pilot accounts.
-2. Owner → Admin → AI providers: connect an authorized Claude or Codex account/API key. On fresh teams one company connection can serve the whole team by default; saved choices persist. Personal connections take priority; connection consent is separate. This setting is not permission under provider terms. Use HTTPS for credential setup.
+2. Owner → Admin → AI providers: connect an authorized Claude or Codex account/API key. New teams choose how to connect AI (an API key is listed first); subscription sharing (one plan for the whole team) is off until the owner or an admin turns it on, and saved choices persist. Personal connections take priority; connection consent is separate. This setting is not permission under provider terms. Use HTTPS for credential setup.
 3. Configure an HTTPS address before inviting colleagues. A separately installed tunnel/reverse proxy must reach `127.0.0.1:47820`; register its hostname with `sudo ./install-linux.sh repair --public-host team.example.com`. Tunnel credentials are managed outside this installer. Official relay registration needs an issued connection code; it is not a free hostname signup.
 4. Invite a small group, copy a [starter skill](../examples/README.md), and review its result against sources.
 5. Make a backup and practice [restore](BACKUP-RESTORE.md) before real rollout.
@@ -129,7 +258,7 @@ The update timer and `sudo mycel-ctl update` without `--version` install the fee
 
 A new stable release does not reach every server on the same night (staged roll-out): about 10% of servers take it automatically on the first day after it was published, about 50% on the second, and all of them from the third, so a bad release reaches few teams. Each server works out its turn itself from its install id (`MYCEL_INSTALL_ID`, else the id the app made) and a value chosen anew for every release, counted from the feed's signed `publishedAt`; the app's own updater, the update timer and office Macs keep the same rule, and a server installs in its next update window once its turn has come. A server whose install id cannot be read is in the last wave (100%). A release published while the previous one is still in its stages continues them, so several releases a few hours apart still reach every server within two days of the first. The beta channel, an urgent release (`urgent`) and an administrator's update (Admin › System › Update, `sudo mycel-ctl update`) do not wait. While a server waits, `sudo mycel-ctl status` says "this server's turn comes at …" and the app's update status (`GET /api/admin/update`) has `turnAt`. Servers on 0.4.0-beta.2 or older do not know the rule and take a release at once, as before.
 
-For manual updates, download and verify the new kit as above, then use `sudo ./install-linux.sh update --from .`. A startup failure can roll the app back; it does **not** undo database migrations or file changes. Do not assume an older binary can read every future database. Restore from a verified pre-update backup when needed, using a compatible release.
+For manual updates, download and verify the new kit as above, then use `sudo ./install-linux.sh update --from .`. An update (and `repair`) first installs everything new while the team server keeps running: the list's system packages, the headless browser, the Google Workspace library and any engine named with `--engine`. Only then does it stop the server, switch `app/current` and start it again, which usually takes well under a minute. The whole run can take up to about 10 minutes when a release adds many packages (the first update to 0.5 on a server installed with 0.4 adds about 1 GB: build tools, Chromium's libraries, CJK fonts and the browser) or when the network is slow. Later updates without new packages take a minute or two. `./install-linux.sh check --from .` lists what the kit installs and changes nothing. Before it installs anything, the installer checks the free space on the install folder's disk (the new version's copy, root's files, the copy of the database the server makes before it migrates, and a 512 MB margin). When it is short, it says "it needs about X GB free, it has Y GB" and stops with nothing changed, and the server keeps running. The new version is copied while the server runs, into a root-only folder (`.install-stage`). If anything fails after the server stopped, the installer puts `root/` back as it was (`root/VERSION` included), removes the version folder it added, starts the units that ran before and exits non-zero (QA TC-339: a full disk used to leave both units stopped). A failure after `app/current` switched, or in the last steps (engine firewall, units) of a run that does not switch, keeps the new root files, puts in units made from them if that step had not run, and starts the units again; an earlier run's half copy (`app/versions/<version>.partial`) is removed before the new copy; the bootstrap goes back to the previous version if the new one does not start. `sudo mycel-ctl update` checks the same way before it downloads and says how much space it needs and has. A startup failure can roll the app back; it does **not** undo database migrations or file changes. Do not assume an older binary can read every future database. To go back to the version before an update, follow [Going back to the version before an update](BACKUP-RESTORE.md#going-back-to-the-version-before-an-update-linux): turn automatic updates off, stage the database copy from just before the update, then `sudo mycel-ctl update --version <old version>` at once. A plain restart would start the new version and change the copy again. If an update stopped halfway (a reset or power cut while root programs were replaced), `sudo mycel-ctl status` says "AN UPDATE DID NOT FINISH": run the same command again. After an update from a kit, that is `sudo ./install-linux.sh update --from .` in the kit's folder; otherwise `sudo mycel-ctl update`. When the kit was newer than the feed, `sudo mycel-ctl update` alone cannot finish it and says so. This release's installer replaces `mycel-ctl` first, and so does `mycel-ctl update` from this release's `mycel-ctl` on, so then the check is there once anything changed. An update from 0.4.x through `mycel-ctl update` or the update timer still runs 0.4's `mycel-ctl` and its order; if it stops halfway, `sudo mycel-ctl update` still finishes it, because the feed's release is newer.
 
 ### Kept versions
 
@@ -147,14 +276,16 @@ Every update brings one version folder, `app/versions/<version>` (about 540 MB u
 
 The Windows desktop app updates only from its own team server's `/downloads/latest.yml` (every 4 hours; installed when
 the app quits). Fifteen minutes after the server starts (an update restarts it) and every 6 hours after that, a Linux
-server puts the Windows installer and `latest.yml` of the release it runs into `data/downloads`; Settings › Apps shows
+server puts the Windows installer and `latest.yml` of the release it runs into `data/downloads`; Settings › Apps and about shows
 the installer too, and the "Windows app" line of Admin › System › Diagnostics shows the last result. A server whose
 automatic updates are off (`--no-auto-update`, `update.auto: false`) asks the feed only when it starts, that is after
 you updated it.
 
 - Source: `office/<channel>.json` (signed) on the same feed as the server's. The signature, both files' size and
   SHA-256, and that `latest.yml` names exactly that installer are checked. An app newer than the server waits until
-  the server has that release.
+  the server has that release. The signed manifest goes next to the installer as `/downloads/<channel>.json`: the
+  Windows app installs an update only when that signed release names the file it downloaded (else it asks the
+  release feed, and installs nothing when neither matches).
 - One Windows installer is kept (about 110 MB; older ones are removed). Nothing is downloaded when the free space left
   afterwards would be under the team folder's write reserve (512 MB or 2% of the disk, whichever is larger). A newer
   installer put there by hand stays.
@@ -171,6 +302,17 @@ you updated it.
   instead (`office/<version>/<channel>.json`, kept on the feed for every release from 0.2.19 on).
 - Office mode (Mac) does the same with its own update agent. A hosted tenant does only the run after each start (the
   hosted service's update restarts it), from its own feed; its owner sees the result in Diagnostics.
+
+## Memory limit of the server
+
+The server unit (`<id>-server.service`) may use at most 75% of the machine's memory, without swap
+(`MemoryMax=75%`, `MemorySwapMax=0`). It is a safety net: if the server ever keeps memory it should have given back,
+the kernel ends it at that limit and it starts again within seconds, instead of the whole machine running out of memory
+and hanging. Normal use stays well below it (uploads, document converters and printing have their own smaller limits).
+The update that brings this changes the unit: it is a root update (the update timer, or `sudo mycel-ctl update`), and
+the limit applies at the latest when the server restarts. A hosted plan sets its own server limit, which wins (the
+"no swap" applies there too). To check:
+`systemctl show <id>-server -p MemoryMax`.
 
 ## Safe PowerPoint (safe operations 1A, optional)
 
@@ -193,7 +335,7 @@ System › Diagnostics shows "Safe PowerPoint (1A)": ready, or what is missing a
 
 ## Backup, restore, uninstall
 
-See [BACKUP-RESTORE.md](BACKUP-RESTORE.md) for DB-only restore, team files, encrypted archives, ownership and new-machine limits. Local backups are on the same disk and are not disaster recovery by themselves.
+See [BACKUP-RESTORE.md](BACKUP-RESTORE.md) for DB-only restore, team files, encrypted archives, going back after an update, and [a new server from the archive](BACKUP-RESTORE.md#linux-a-new-server-from-the-archive) when the old one is lost. Local backups are on the same disk and are not disaster recovery by themselves.
 
 ```sh
 sudo ./install-linux.sh uninstall
@@ -203,6 +345,32 @@ This removes services/app components while retaining data, and the `MYCEL_SAFE_O
 
 ## Troubleshooting and FAQ
 
-Use Admin → System → Diagnostics and `sudo mycel-ctl status`. Locally inspect `journalctl -u mycel-server -u mycel-launcher -n 100`; redact before sharing. If there is no systemd, use a suitable VM. Ubuntu sandbox/AppArmor problems should be repaired with the installer, not by disabling isolation. [Troubleshooting](TROUBLESHOOTING.md) · [FAQ](FAQ.md) · [Configuration](CONFIGURATION.md).
+Use Admin → System → Diagnostics and `sudo mycel-ctl status`. A server that runs but stops answering: the bootstrap asks `/api/health` every 30 seconds and counts 10 failures in a row (about 5 minutes) as a hang. It restarts the server (`watchdog:` lines in `journalctl -u mycel-server`), at most 3 times an hour (`"watchdog": {"kill": false}` in `server.json` makes it only log the hang, no restart needed), after which `sudo mycel-ctl status` says `SERVER HANGS` until the server answers again; restart it yourself then with `sudo systemctl restart mycel-server` ([Configuration](CONFIGURATION.md)). Locally inspect `journalctl -u mycel-server -u mycel-launcher -n 100`; redact before sharing. If there is no systemd, use a suitable VM. Ubuntu sandbox/AppArmor problems should be repaired with the installer, not by disabling isolation. [Troubleshooting](TROUBLESHOOTING.md) · [FAQ](FAQ.md) · [Configuration](CONFIGURATION.md).
 
 Source-built unsigned kits are an advanced development path: derive a unique `-dev` version from the source version, review the bundle and explicitly accept its unsigned status on a disposable host. They are not the normal update path. [Developer guide](DEVELOPMENT.md).
+
+When answers hang or the screen freezes, Admin → System → Health → **Restart…** (owners and admins) restarts **The AI only** (the launcher) or **All of Trina AX**, when answers finish (at most 10 minutes) or, for the owner, right away; at most 5 times an hour, each in the Activity log. Over SSH: `sudo systemctl restart mycel-server`.
+
+## Build a kit from source (developers)
+
+For developers only. To install a published release, use [Download, verify, check](#download-verify-check) and [Install](#install) instead.
+
+On a Linux machine of the server's architecture with git, curl, unzip, xz-utils, zstd, build-essential, cmake, Go
+(`native/go.mod`) and Bun 1.3.12; Node.js is not needed:
+
+```sh
+git clone https://github.com/trina-app/trina-ax.git && cd trina-ax
+bun install --frozen-lockfile --ignore-scripts   # the server kit needs no package install scripts
+ARCHS=amd64 bash native/build.sh                  # ARCHS=arm64 on ARM
+bash scripts/linux/build-whisper.sh --arch amd64 --out dist/whisper
+bun run build:web
+bun scripts/build-bundle.ts --os linux --arch amd64 --version 0.2.9-dev.1 --whisper-dir dist/whisper --out dist/linux
+cd dist/linux && sudo ./install-linux.sh install --from . --allow-unsigned --engine claude
+```
+
+Without `--ignore-scripts`, `bun install` runs install scripts with bun's stand-in for `node`
+(`/tmp/bun-node-*/node`); if that points to a bun that was deleted, it stops with `node: command not found`
+(`electron-winstaller` exited with 127). Use `--ignore-scripts` or delete that folder. A self-built kit is unsigned,
+hence `--allow-unsigned`. Repair and update keep that setting: after moving to signed releases, turn it off with
+`sudo mycel-ctl allow-unsigned off` (installer: `--require-signed`). `sudo mycel-ctl status` and Admin › Diagnostics warn
+while it is on.

@@ -8,7 +8,7 @@
 // not smaller than the disk: the real disk, as before.
 //
 // Levels: below 80% ok; from 80% the owner and admins are told (a notice, at most once per 24 h, audited as
-// storage.warn); from 90% diagnostics warn; from 95% diagnostics fail. Writes into the team folder are refused (507
+// storage.warn; and a notice kept in their Inbox at 80% and again at 95%, at most once per 24 h each); from 90% diagnostics warn; from 95% diagnostics fail. Writes into the team folder are refused (507
 // storage_full) when the free space minus the write would drop under max(512 MiB, 2% of the disk): AI write / edit /
 // make_file, file saves, uploads, chat attachments. The refusal applies where the resource limits apply (Linux, a plan:
 // system/limits.ts); a Mac keeps its own checks (upload sessions' 1 GB margin, backups' 2 GB) and behaviour.
@@ -21,11 +21,20 @@
 // cap of 2x the plan's bytes applies at all times. The real-disk check above still applies. When usage drops under the
 // limit writes work again at once. The grace state itself clears only under 80% of the plan's bytes, so a small dip
 // (a backup prune, a temporary file) does not give a new 7 days; an upgrade clears it too, because the cap rises.
-// Local backups count in `used`, so a full backup stops when the plan leaves no room for it (system/backup.ts), as on a
-// real disk of that size.
+//
+// With a plan, `used` is the team's data, not the disk (docs/decisions/20261207-storage-counts-team-data.md): the
+// team folder (with the AI chats' files and the files kept 30 days), the files in conversations, the folder sync's
+// history, file versions, the trash and the database file. The software we install (app versions, engines, root
+// binaries), models, local backups and the OS are ours and are not charged: a new Free team used to show 1.9 GB of
+// 5 GB with no files. The hourly measurement keeps team data and the disk's used bytes at that moment (TEAM_DATA_KEY);
+// in between, team data = that value + what the disk's use changed since (a new upload counts at once). Until the
+// first measurement, and without a plan (a Mac, self-hosted), `used` is statfs as before. The real disk's reserve
+// applies all the same, and the level shown is the worse of the plan's view and the real disk.
 //
 // What uses the space (Admin > System) is measured 5 minutes after start and then hourly, walking the folders with a
-// pause every 1000 entries: team (the team folder without .system), history (.system/history), trash (.system/trash),
+// pause every 1000 entries: team (the team folder without .system, with the AI chats' files and the files of deleted
+// chats and rooms kept 30 days: also shown as `kept`), rooms (the files sent in conversations, .system/rooms: one number,
+// never per person or conversation), projectHistory (the folder sync's repos, .system/git), history (.system/history), trash (.system/trash),
 // backups (.system/backups + data/backups), models (data/models), data (the rest of the server data), app (installed
 // versions), other (what is left: the engine folders the server account cannot read, the OS).
 import fs from 'node:fs'
@@ -37,6 +46,8 @@ import { ToolError } from '../policy/errors'
 import { getSetting, setSetting, teamTimeZone } from '../admin/settings'
 import { limitsActive, planDiskBytes, planManageUrl } from './limits'
 import { zonedParts } from './time-zone'
+import { cleanupAskedAt } from './storage-cleanup-asked'
+import { DISK_RESERVE_MAX, diskReserve, diskStat } from './disk-stat'
 
 const MIB = 1024 * 1024
 export const RESERVE_MIN_BYTES = 512 * MIB
@@ -47,12 +58,17 @@ export const FULL_PERCENT = 95
 const SNAPSHOT_MS = 30_000
 const ALERT_EVERY_MS = 24 * 3600_000
 export const ALERT_KEY = 'system.storageWarnAt'
+/** when the Inbox notice for 80 % / 95 % was last kept (ISO time), apart from the toast's ALERT_KEY */
+export const NOTICE_KEY = { 80: 'system.storageNoticeAt.80', 95: 'system.storageNoticeAt.95' } as const
 /** when usage first went over the plan's limit (ISO time; null or missing = not over) */
 export const GRACE_KEY = 'system.storageOverSince'
 /** when the owner and admins were last told that a grace period started (ISO time) */
 export const GRACE_TOLD_KEY = 'system.storageGraceToldAt'
 export const GRACE_MS = 7 * 24 * 3600_000
 export const HARD_CAP_FACTOR = 2
+/** the last measurement of the team's data: { at, teamBytes, diskUsedBytes } (diskUsedBytes: statfs used then) */
+export const TEAM_DATA_KEY = 'system.storageTeamData'
+export interface TeamDataMark { at: string; teamBytes: number; diskUsedBytes: number }
 
 export interface StatFs { bsize: number | bigint; blocks: number | bigint; bfree: number | bigint; bavail: number | bigint }
 export interface Snapshot { totalBytes: number; freeBytes: number; usedBytes: number; percent: number }
@@ -62,6 +78,36 @@ export function levelOf(percent: number): StorageLevel {
 }
 
 export function reserveBytes(total: number): number { return Math.max(RESERVE_MIN_BYTES, Math.floor(total * RESERVE_FRACTION)) }
+
+/** Where the Mac's rule decides (a Mac, dev, anything but a Linux production install: system/ops.ts): under this much
+ * free space answers, uploads and saves can fail and the disk check fails. The storage card uses it too, so the card
+ * never says "여유 있음" on a small disk the check below it calls almost full (QA TC-209). 5% of the disk, at least
+ * 10 GiB, capped at the reserve's own cap (disk-stat.ts DISK_RESERVE_MAX, 10 GiB) as diskReserve is: without the cap a
+ * 1.8 TB disk with 91 GB free (5% is 92 GB) showed as read-only in the ops checks while every AI write still worked. */
+export const ABSOLUTE_FLOOR_MIN = 10 * 1024 ** 3
+export function absoluteFloor(total: number): number { return Math.max(ABSOLUTE_FLOOR_MIN, Math.min(total * 0.05, DISK_RESERVE_MAX)) }
+
+/** An error from a full disk: ENOSPC / EDQUOT from the file system, SQLITE_FULL ("database or disk is full") from the
+ * database, also as the cause of another error. */
+export function isDiskFullError(e: unknown): boolean {
+  for (let x = e, depth = 0; x && typeof x === 'object' && depth < 4; x = (x as { cause?: unknown }).cause, depth++) {
+    const code = (x as { code?: unknown }).code
+    if (code === 'ENOSPC' || code === 'EDQUOT' || code === 'SQLITE_FULL') return true
+    if (DISK_FULL_TEXT.test(String((x as { message?: unknown }).message ?? ''))) return true
+  }
+  return false
+}
+/** what a process says when the disk is full (Node, libc, SQLite) */
+export const DISK_FULL_TEXT = /\bENOSPC\b|no space left on device|disk quota exceeded|database or disk is full/i
+
+/** Is one of these folders' disks (almost) out of space right now (fresh statfs)? For telling a crash apart from a
+ * full disk after the fact: under `floor` (64 MiB) nothing works reliably. */
+export function diskAlmostFull(paths: string[], floor = 64 * MIB, statfs: (p: string) => StatFs = (p) => diskStat(p)): boolean {
+  for (const p of paths) {
+    try { if (snapshotOf(statfs(p)).freeBytes < floor) return true } catch {}
+  }
+  return false
+}
 
 export function snapshotOf(s: StatFs): Snapshot {
   const b = Number(s.bsize)
@@ -79,6 +125,8 @@ export interface GuardStore { get(key: string): string | null; set(key: string, 
 interface GuardConf { root: string; statfs: (p: string) => StatFs; enforce: () => boolean; store: GuardStore; now: () => number }
 let guard: GuardConf | null = null
 let cached: { at: number; s: Snapshot } | null = null
+/** TEAM_DATA_KEY as last read or written (undefined: not read yet) */
+let mark: TeamDataMark | null | undefined
 
 function memoryStore(): GuardStore {
   const m = new Map<string, string>()
@@ -88,8 +136,40 @@ function memoryStore(): GuardStore {
 /** Set by the ops service at start (and by tests): which file system, how to read it, whether writes are refused,
  * where the grace state is kept (without a store: in memory only), the clock. */
 export function configureStorageGuard(c: { root: string; statfs?: (p: string) => StatFs; enforce?: () => boolean; store?: GuardStore; now?: () => number } | null) {
-  guard = c ? { root: c.root, statfs: c.statfs ?? ((p) => fs.statfsSync(p)), enforce: c.enforce ?? limitsActive, store: c.store ?? memoryStore(), now: c.now ?? Date.now } : null
+  guard = c ? { root: c.root, statfs: c.statfs ?? ((p) => diskStat(p)), enforce: c.enforce ?? limitsActive, store: c.store ?? memoryStore(), now: c.now ?? Date.now } : null
   cached = null
+  mark = undefined
+}
+
+export function parseTeamDataMark(v: string | null | undefined): TeamDataMark | null {
+  if (!v) return null
+  try {
+    const m = JSON.parse(v) as Partial<TeamDataMark>
+    const ok = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0
+    return ok(m.teamBytes) && ok(m.diskUsedBytes) && typeof m.at === 'string' ? { at: m.at, teamBytes: m.teamBytes!, diskUsedBytes: m.diskUsedBytes! } : null
+  } catch { return null }
+}
+
+/** The team's data now from the last measurement and the disk's used bytes now (see the top of this file). */
+export function teamDataFrom(m: TeamDataMark, diskUsedNow: number): number {
+  return Math.max(0, Math.round(m.teamBytes + diskUsedNow - m.diskUsedBytes))
+}
+
+/** Keep a measurement (StorageMonitor.measure). */
+export function setTeamDataMark(m: TeamDataMark) {
+  mark = m
+  guard?.store.set(TEAM_DATA_KEY, JSON.stringify(m))
+}
+
+function teamDataMark(): TeamDataMark | null {
+  if (mark === undefined) mark = guard ? parseTeamDataMark(guard.store.get(TEAM_DATA_KEY)) : null
+  return mark
+}
+
+/** What the plan counts: the team's data with a plan and a measurement, else statfs used. */
+export function teamUsed(real: Snapshot): number {
+  const m = planDiskBytes() !== null ? teamDataMark() : null
+  return m ? teamDataFrom(m, real.usedBytes) : real.usedBytes
 }
 
 /** statfs of the team folder (30 s cache); null when not configured or unreadable. */
@@ -106,12 +186,40 @@ function capOf(real: Snapshot): number | null {
   return plan !== null && plan < real.totalBytes ? plan : null
 }
 
-/** The view every reader uses: the plan's bytes as the total when the disk is larger. `used` stays the real value. */
+/** The view writes are judged by: the plan's bytes as the total when the disk is larger, `used` = what the plan counts
+ * (teamUsed). Else the real disk. */
 export function planView(real: Snapshot): Snapshot {
   const cap = capOf(real)
-  if (cap === null) return real
+  return cap === null ? real : viewOf(real, cap)
+}
+
+function viewOf(real: Snapshot, total: number): Snapshot {
+  const used = teamUsed(real)
   // 100 at most: at the hard cap the real ratio is 200 (StorageStatus.percent)
-  return { totalBytes: cap, usedBytes: real.usedBytes, freeBytes: Math.min(real.freeBytes, Math.max(0, cap - real.usedBytes)), percent: Math.min(100, Math.round((real.usedBytes / cap) * 1000) / 10) }
+  return { totalBytes: total, usedBytes: used, freeBytes: Math.min(real.freeBytes, Math.max(0, total - used)), percent: total > 0 ? Math.min(100, Math.round((used / total) * 1000) / 10) : 0 }
+}
+
+/** The view people see (the storage card, the control plane's figure): with a plan, the team's data of the plan's bytes
+ * (a plan not smaller than the disk too); without a plan the real disk, as planView. */
+export function shownView(real: Snapshot): Snapshot {
+  const plan = planDiskBytes()
+  return plan === null ? planView(real) : viewOf(real, plan)
+}
+
+/** The worse level of the view and the real disk: a disk filled by something the plan does not count still warns. */
+export function shownLevel(real: Snapshot): StorageLevel {
+  const a = levelOf(shownView(real).percent), b = levelOf(real.percent)
+  const rank = { ok: 0, warn: 1, high: 2, full: 3 } as const
+  return rank[a] >= rank[b] ? a : b
+}
+
+/** The team's data now for the control plane (admin.js cloud-status, run by mycel-ctl): null without a plan or a
+ * measurement, or when the disk cannot be read; mycel-ctl then reports statfs. */
+export function teamDataBytesNow(o: { get: (k: string) => string | null; teamRoot: string; statfs?: (p: string) => StatFs }): number | null {
+  if (planDiskBytes() === null) return null
+  const m = parseTeamDataMark(o.get(TEAM_DATA_KEY))
+  if (!m) return null
+  try { return teamDataFrom(m, snapshotOf((o.statfs ?? diskStat)(o.teamRoot)).usedBytes) } catch { return null }
 }
 
 /** The capped view of storageSnapshot (same cache). */
@@ -142,8 +250,9 @@ function syncOverSince(real: Snapshot): number | null {
   const since = readOverSince()
   if (cap === null) return since === null ? null : writeOverSince(null)
   const now = guard!.now()
-  if (since === null) return isOver(real.usedBytes, cap) ? writeOverSince(now) : null
-  if (real.usedBytes < cap * (WARN_PERCENT / 100)) return writeOverSince(null)
+  const used = teamUsed(real)
+  if (since === null) return isOver(used, cap) ? writeOverSince(now) : null
+  if (used < cap * (WARN_PERCENT / 100)) return writeOverSince(null)
   // written while the clock was ahead: the grace period must not grow by that error
   return since > now ? writeOverSince(now) : since
 }
@@ -154,8 +263,9 @@ function refusedBy(real: Snapshot, bytes: number, since: number | null, pending 
   if (real.freeBytes - bytes < reserveBytes(real.totalBytes)) return true
   const cap = capOf(real)
   if (cap === null) return false
-  if (real.usedBytes + bytes + pending > cap * HARD_CAP_FACTOR) return true
-  return isOver(real.usedBytes, cap) && since !== null && guard!.now() >= since + GRACE_MS
+  const used = teamUsed(real)
+  if (used + bytes + pending > cap * HARD_CAP_FACTOR) return true
+  return isOver(used, cap) && since !== null && guard!.now() >= since + GRACE_MS
 }
 
 /** Is there room for `bytes` more? null = not enforced here (a Mac without a plan, no guard). The write paths call this:
@@ -180,7 +290,7 @@ export function storageState(): { writesRefused: boolean; graceEndsAt: string | 
   const s = guard && storageSnapshot(true)
   if (!guard || !s) return { writesRefused: false, graceEndsAt: null }
   const cap = capOf(s)
-  const since = cap !== null && isOver(s.usedBytes, cap) ? readOverSince() : null
+  const since = cap !== null && isOver(teamUsed(s), cap) ? readOverSince() : null
   return { writesRefused: guard.enforce() && refusedBy(s, 0, since), graceEndsAt: since === null ? null : new Date(since + GRACE_MS).toISOString() }
 }
 
@@ -206,16 +316,38 @@ export function assertStorageRoom(bytes: number, pending = 0): void {
   throw new HttpError('storage_full', undefined, { params: { reason: 'storage_full', freeBytes: r.freeBytes, ...(url ? { manageUrl: url } : {}) } })
 }
 
-/** The AI's writes (write, edit, make_file): a tool error the AI can tell the person about. */
+/** A write path that must answer before it reads anything (POST /in/<token>, an app posting in a room: a vendor retries
+ * a 503): are writes refused now? The same rule as assertStorageRoom for a write of unknown, small size. */
+export function storageRefusesWrites(): boolean {
+  const r = storageRoom(0)
+  return !!r && !r.ok
+}
+
+/** Free space the AI's writes always leave where the plan's guard does not decide (a Mac without a plan: Office Mac,
+ * the desktop app): the one reserve of system/disk-stat.ts diskReserve, max(2 GiB, min(5% of the disk, 10 GiB))
+ * (docs/decisions/20261118-limits-caps.md) */
+export const simpleFloorBytes = diskReserve
+
+/** Is there room for `bytes` more by the simple floor (fresh statfs of the team folder)? null when no guard is set up or
+ * the disk cannot be read. */
+export function simpleRoom(bytes: number): boolean | null {
+  if (!guard) return null
+  const s = storageSnapshot(true)
+  if (!s) return null
+  return s.freeBytes - Math.max(0, bytes) >= simpleFloorBytes(s.totalBytes)
+}
+
+/** The AI's writes (write, edit, make_file): a tool error the AI can tell the person about. Where the plan's guard is
+ * off (storageRoom null), the simple floor still keeps the disk from filling up through one long answer. */
 export function assertStorageRoomForAI(bytes: number): void {
   const r = storageRoom(bytes)
-  if (!r || r.ok) return
+  if (r ? r.ok : simpleRoom(bytes) !== false) return
   throw new ToolError('the team\'s storage is full: nothing can be saved until space is freed (empty the trash or delete files; an admin sees the details in Admin > System)', 'storage_full')
 }
 
 // ---------------- the monitor (ops service) ----------------
 type Measure = StorageBreakdown
-const ZERO: Measure = { team: 0, history: 0, trash: 0, backups: 0, models: 0, data: 0, app: 0, other: 0 }
+const ZERO: Measure = { kept: 0, rooms: 0, projectHistory: 0, team: 0, history: 0, trash: 0, backups: 0, models: 0, data: 0, app: 0, other: 0 }
 
 /** Bytes on disk of a folder tree (lstat blocks × 512; links not followed), yielding every 1000 entries. */
 export async function treeBytes(dir: string, skip: (abs: string) => boolean = () => false): Promise<number> {
@@ -248,6 +380,11 @@ export interface MonitorOptions {
   now?: () => number
   /** tell the owner and admins (realtime notice); returns how many were told */
   notify: (message: Record<Locale, string>) => void
+  /** the Mac's absolute rule decides the disk check here (not a Linux production install): the card follows it */
+  absoluteRule?: () => boolean
+  /** keep a notice in the Inbox of the owner and admins (notifications/service.ts notifyStorageFilling): from 80 %, and
+   * again from 95 %, at most once per 24 h each; `roomsBytes` the files in conversations as last measured */
+  record?: (threshold: 80 | 95, percent: number, roomsBytes: number | null, at: string) => void
   /** storage.warn, or storage.grace when a grace period starts */
   audit: (detail: Record<string, unknown>, action?: 'storage.warn' | 'storage.grace') => void
 }
@@ -255,7 +392,7 @@ export interface MonitorOptions {
 const ALERT = {
   ko: (p: number) => `저장 공간을 ${p}% 쓰고 있어요. 휴지통을 비우거나 오래된 파일·버전을 정리해 주세요(관리자 > 시스템에서 항목별 사용량을 볼 수 있어요).`,
   en: (p: number) => `${p}% of the storage is used. Empty the trash or clean up old files and versions (Admin > System shows what uses the space).`,
-  id: (p: number) => `${p}% penyimpanan sudah terpakai. Kosongkan tempat sampah atau rapikan berkas dan versi lama (Admin > Sistem menunjukkan rinciannya).`, ja: (p: number) => `ストレージの${p}%を使用しています。ゴミ箱を空にするか、古いファイルやバージョンを整理してください（管理 > システムで容量の内訳を確認できます）。`, es: (p: number) => `Se usa el ${p}% del almacenamiento. Vacíe la papelera o elimine archivos y versiones antiguos (Administración > Sistema muestra qué ocupa espacio).`,
+  id: (p: number) => `${p}% penyimpanan sudah terpakai. Kosongkan tempat sampah atau rapikan berkas dan versi lama (Admin > Sistem menunjukkan rinciannya).`, ja: (p: number) => `ストレージの${p}%を使用しています。ゴミ箱を空にするか、古いファイルやバージョンを整理してください（管理 > システムで容量の内訳を確認できます）。`, es: (p: number) => `Se usa el ${p}% del almacenamiento. Vacíe la papelera o elimine archivos y versiones antiguos (Administración > Sistema muestra qué ocupa espacio).`, zh: (p: number) => `存储已用${p}%。请清空回收站或清理旧文件和旧版本（“管理 > 系统”中可以看到空间的使用情况）。`,
 }
 
 const GRACE_ALERT: Record<Locale, (date: string) => string> = {
@@ -264,6 +401,7 @@ const GRACE_ALERT: Record<Locale, (date: string) => string> = {
   id: (d) => `Penyimpanan melewati batas paket. Jika pemakaian belum di bawah batas pada ${d}, penyimpanan, unggahan, dan penulisan berkas AI ditolak setelah waktu itu. Membaca, mengunduh, dan menghapus tetap berfungsi, dan tidak ada data yang dihapus. Berkas yang dihapus tetap ada di tempat sampah dan masih dihitung, jadi kosongkan juga tempat sampah.`,
   ja: (d) => `ストレージがプランの上限を超えました。${d}までに使用量を上限より減らさないと、その後は保存、アップロード、AIによるファイル書き込みが拒否されます。読み取り、ダウンロード、削除は引き続き使え、データは削除されません。削除したファイルはゴミ箱に残って使用量に含まれるため、ゴミ箱も空にしてください。`,
   es: (d) => `El almacenamiento supera el límite del plan. Si el uso no baja del límite antes del ${d}, después de esa hora se rechazan los guardados, las cargas y las escrituras de archivos de la IA. Leer, descargar y eliminar siguen funcionando, y no se borra ningún dato. Los archivos eliminados quedan en la papelera y siguen contando, así que vacíe también la papelera.`,
+  zh: (d) => `存储已超出套餐限额。如果在${d}之前用量没有降到限额以下，从那时起保存、上传和 AI 写入文件都会被拒绝。查看、下载和删除仍可使用，不会删除任何数据。已删除的文件仍在回收站中并计入用量，所以也请清空回收站。`,
 }
 
 /** The grace period starts when writes are refused already: the hard cap, or the real disk. */
@@ -273,6 +411,7 @@ const REFUSED_ALERT: Record<Locale, string> = {
   id: 'Penyimpanan melewati batas paket: penyimpanan, unggahan, dan penulisan berkas AI ditolak. Membaca, mengunduh, dan menghapus tetap berfungsi, dan tidak ada data yang dihapus. Berkas yang dihapus tetap ada di tempat sampah dan masih dihitung, jadi kosongkan juga tempat sampah.',
   ja: 'ストレージがプランの上限を超えているため、保存、アップロード、AIによるファイル書き込みは拒否されます。読み取り、ダウンロード、削除は引き続き使え、データは削除されません。削除したファイルはゴミ箱に残って使用量に含まれるため、ゴミ箱も空にしてください。',
   es: 'El almacenamiento supera el límite del plan: se rechazan los guardados, las cargas y las escrituras de archivos de la IA. Leer, descargar y eliminar siguen funcionando, y no se borra ningún dato. Los archivos eliminados quedan en la papelera y siguen contando, así que vacíe también la papelera.',
+  zh: "存储已超出套餐限额：保存、上传和 AI 写入文件都会被拒绝。查看、下载和删除仍可使用，不会删除任何数据。已删除的文件仍在回收站中并计入用量，所以也请清空回收站。",
 }
 
 export class StorageMonitor {
@@ -288,9 +427,19 @@ export class StorageMonitor {
       const t = this.o.teamRoot, d = this.o.dataDir
       const sys = path.join(t, '.system')
       const m: Measure = { ...ZERO }
-      // the team's own files, and the files sent in its chat rooms (kept in .system/rooms, rooms/files.ts)
-      m.team = await treeBytes(t, (a) => a === sys) + await treeBytes(path.join(sys, 'rooms'))
+      // the team's own files and the AI chats' files (.system/chat-files)
+      // + the files of deleted chats and rooms, kept 30 days (chat-files-orphans, rooms-orphans): on the disk, so counted
+      // here (they would fall under "other") and told apart in `kept`
+      const kept = await treeBytes(path.join(sys, 'chat-files-orphans')) + await treeBytes(path.join(sys, 'rooms-orphans'))
+      m.team = await treeBytes(t, (a) => a === sys) + await treeBytes(path.join(sys, 'chat-files')) + kept
+      m.kept = kept
+      // the files sent in conversations (rooms/files.ts), a line of their own
+      const rooms = await treeBytes(path.join(sys, 'rooms'))
+      m.rooms = rooms
       m.history = await treeBytes(path.join(sys, 'history'))
+      // the folder sync's history repos (server/src/sync/), a line of their own
+      const projectHistory = await treeBytes(path.join(sys, 'git'))
+      m.projectHistory = projectHistory
       m.trash = await treeBytes(path.join(sys, 'trash'))
       m.backups = await treeBytes(path.join(sys, 'backups')) + await treeBytes(path.join(d, 'backups'))
       m.models = await treeBytes(path.join(d, 'models'))
@@ -298,10 +447,17 @@ export class StorageMonitor {
       m.app = this.o.appDir ? await treeBytes(this.o.appDir) : 0
       // the real value, not the capped view: "other" is what is left on the real disk
       const s = storageSnapshot(true)
-      const known = m.team + m.history + m.trash + m.backups + m.models + m.data + m.app
+      // m.kept is part of m.team
+      const known = m.team + rooms + projectHistory + m.history + m.trash + m.backups + m.models + m.data + m.app
       m.other = s ? Math.max(0, s.usedBytes - known) : 0
       this.breakdown = m
       this.measuredAt = new Date(this.now()).toISOString()
+      // what the plan counts (the top of this file): the team's own data and the database file
+      if (s) {
+        let db = 0
+        try { const st = fs.statSync(path.join(d, 'app.db')); db = st.blocks !== undefined ? st.blocks * 512 : st.size } catch {}
+        setTeamDataMark({ at: this.measuredAt, teamBytes: m.team + rooms + projectHistory + m.history + m.trash + db, diskUsedBytes: s.usedBytes })
+      }
     })().finally(() => { this.measuring = null }))
   }
 
@@ -317,7 +473,7 @@ export class StorageMonitor {
     const ends = new Date(since + GRACE_MS).toISOString()
     const at = timeIn(ends, teamTimeZone(this.o.db))
     this.o.audit({ percent: s.percent, freeBytes: s.freeBytes, totalBytes: s.totalBytes, graceEndsAt: ends }, 'storage.grace')
-    this.o.notify(refused ? REFUSED_ALERT : { ko: GRACE_ALERT.ko(at), en: GRACE_ALERT.en(at), id: GRACE_ALERT.id(at), ja: GRACE_ALERT.ja(at), es: GRACE_ALERT.es(at) })
+    this.o.notify(refused ? REFUSED_ALERT : { ko: GRACE_ALERT.ko(at), en: GRACE_ALERT.en(at), id: GRACE_ALERT.id(at), ja: GRACE_ALERT.ja(at), es: GRACE_ALERT.es(at), zh: GRACE_ALERT.zh(at) })
     return true
   }
 
@@ -331,27 +487,53 @@ export class StorageMonitor {
     const since = syncOverSince(real)
     // a state kept after a dip under the limit tells nobody: the team is not over now
     if (since !== null && isOver(s.usedBytes, s.totalBytes) && this.tellGrace(s, since, refusedBy(real, 0, since))) return true
-    if (levelOf(s.percent) === 'ok') return false
+    // the worse of what the plan counts and the real disk (shownLevel)
+    const percent = Math.max(shownView(real).percent, real.percent)
+    if (levelOf(percent) === 'ok') return false
+    this.keepNotice(percent)
     const last = getSetting<string>(this.o.db, ALERT_KEY)
     if (last && this.now() - Date.parse(last) < ALERT_EVERY_MS) return false
     setSetting(this.o.db, ALERT_KEY, new Date(this.now()).toISOString())
-    const p = Math.floor(s.percent)
+    const p = Math.floor(percent)
     this.o.audit({ percent: s.percent, freeBytes: s.freeBytes, totalBytes: s.totalBytes })
-    this.o.notify({ ko: ALERT.ko(p), en: ALERT.en(p), id: ALERT.id(p), ja: ALERT.ja(p), es: ALERT.es(p) })
+    this.o.notify({ ko: ALERT.ko(p), en: ALERT.en(p), id: ALERT.id(p), ja: ALERT.ja(p), es: ALERT.es(p), zh: ALERT.zh(p) })
     return true
+  }
+
+  /** From 80 %: a notice kept in the Inbox of the owner and admins, so one who was away still finds it (the toast only
+   * reaches who is online). Its own clock per threshold: 80 % today and 95 % an hour later are both told; each again at
+   * most once per 24 h while the disk stays there (a 95 % notice holds back the 80 % one too). The grace-period message
+   * above does not hold it back: it comes on the next check. */
+  private keepNotice(percent: number) {
+    // whole percent, as the storage card rounds it: the threshold and the words never disagree
+    const shown = Math.round(percent)
+    if (!this.o.record || shown < WARN_PERCENT) return
+    const threshold = shown >= FULL_PERCENT ? 95 : 80
+    const last = getSetting<string>(this.o.db, NOTICE_KEY[threshold])
+    if (last && this.now() - Date.parse(last) < ALERT_EVERY_MS) return
+    const at = new Date(this.now()).toISOString()
+    setSetting(this.o.db, NOTICE_KEY[threshold], at)
+    // a 95 % notice counts for 80 % too: a dip to 90 % the same day says nothing new
+    if (threshold === 95) setSetting(this.o.db, NOTICE_KEY[80], at)
+    this.o.record(threshold, shown, this.breakdown?.rooms ?? null, at)
   }
 
   /** GET /api/admin/storage */
   status(): StorageStatus {
     const state = storageState()
-    const s = cappedSnapshot() ?? { totalBytes: 0, freeBytes: 0, usedBytes: 0, percent: 0 }
+    const real = storageSnapshot()
+    // with a plan: the team's data of the plan's bytes (the top of this file)
+    const s = real ? shownView(real) : { totalBytes: 0, freeBytes: 0, usedBytes: 0, percent: 0 }
     const disk = planDiskBytes()
     return {
-      totalBytes: s.totalBytes, usedBytes: s.usedBytes, freeBytes: s.freeBytes, percent: s.percent, level: levelOf(s.percent),
+      totalBytes: s.totalBytes, usedBytes: s.usedBytes, freeBytes: s.freeBytes, percent: s.percent,
+      // where the disk check uses the absolute floor, under it the card says what the check says (QA TC-209)
+      level: s.totalBytes > 0 && this.o.absoluteRule?.() && s.freeBytes < absoluteFloor(s.totalBytes) ? 'full' : real ? shownLevel(real) : levelOf(s.percent),
       reserveBytes: reserveBytes(s.totalBytes),
       writesRefused: state.writesRefused, graceEndsAt: state.graceEndsAt,
       breakdown: this.breakdown, measuredAt: this.measuredAt,
       planDiskGiB: disk === null ? null : disk / 1024 ** 3,
+      cleanupAskedAt: cleanupAskedAt(this.o.db, new Date(this.now())),
     }
   }
 }

@@ -1,4 +1,4 @@
-// Settings > Apps: how to install the app (iPhone/iPad, Android, computer), each step with a picture
+// Settings > Apps and about: how to install the app (iPhone/iPad, Android, computer), each step with a picture
 // (InstallPictures.tsx). The steps for this device come first; the other devices' steps open under one "다른 기기"
 // line. On a computer the steps follow the browser: Chrome and Edge install from the address bar, Safari on a Mac from
 // File → Add to Dock, and Firefox cannot install a web app (one line says which browsers can). An installed app
@@ -44,7 +44,7 @@ export function InstallGuide() {
   const [here, ...others] = guideOrder(p)
   const push = <p className="mt-3 break-keep text-sm text-muted">{t('apps.pushStep', { button: t('push.enable') })}</p>
   const title = (key: MessageKey, mine: boolean) => (
-    <h3 className="text-sm font-semibold">
+    <h3 className="text-title-sm font-semibold">
       {t(key)}
       {/* phones: in words, not a badge */}
       {mine && (phone ? <span className="font-normal text-muted"> · {t('apps.thisDevice')}</span> : <Badge tone="accent" className="ml-2">{t('apps.thisDevice')}</Badge>)}

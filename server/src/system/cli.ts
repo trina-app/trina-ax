@@ -8,6 +8,8 @@
 //                                                its own as pre-update)
 //   list-backups                                 JSON list
 //   archive --out <file> [--password-stdin]      DB + team folder in one .tar.zst(.age) stream, for an external disk
+//   archive --zip --out <file.zip>               the plain ZIP for people: folders, chats as text and JSON, README.txt
+//                                                (system/team-export-zip.ts); not encrypted, not for restore-archive
 //   restore-archive --in <file> --to <dir> [--password-stdin]
 //                                                decrypt + unpack into a NEW folder; it appears only when the whole
 //                                                archive decrypted and unpacked cleanly and the DB passes its check
@@ -31,23 +33,31 @@
 //                                                (credentials.key.<N>) and remove the older one; JSON {rekeyed}
 //   drive-rekey                                  rotate personal Drive secrets in their dedicated key directory;
 //                                                retain older keys for backups/in-flight readers; JSON {rekeyed}
+//   google-broker-key [--json]                   for a self-installed server that signs in to Google through the hosting
+//                                                service: the relay public key (SPKI base64) and this server's public
+//                                                address, to register there (integrations/google-drive/broker.ts).
+//                                                Never the private key, and never makes one: exit 1 "start the
+//                                                server first" (JSON { error: "no_key" }) before the server made it.
+//                                                Plain text, or JSON { publicKey, address }
 //
 // For the hosted service's root tool (mycel-ctl / mycel-enroll, control-plane 3.5.3, system/cloud-admin.ts):
 //   relay-key [--sign-register <slug> <ts>] [--sign-rotate <teamId>] [--sign-reattach <tenantId> <teamId> <ts>]
 //   setup-status | setup-token-rotate
 //   cloud-backup prepare --kind daily|manual|pre-update|final [--local-id <id>] | cloud-backup upload  (stdin JSON)
-//   archive --passphrase-random --upload         the whole team, age with a random passphrase, to presigned URLs (stdin)
+//   archive --passphrase-random --upload         the whole team, age with a random passphrase, to presigned URLs (stdin);
+//                                                with `zip` in stdin also the plain ZIP, age to the CP's one-time key
 //   restore-artifacts --dir <chain> --to <dir>   rebuild db/ + team/ from a downloaded, decrypted off-site chain
 //   restore-verify --dir <chain> --expect JSON   the same into a throwaway folder, compared with the backup's totals
 //   cloud-status [--onboarding]                  the app's part of TenantStatus (system/cloud-tenant.ts)
+//   cloud-idle                                   F2 sleep facts from status.json (system/cloud-tenant.ts)
+//   mfa-reset --username U                       remove an owner's or admin's authenticator (lost phone), JSON;
+//                                                exit 3 "owner_recovery_locked" like reset-link
 //   reset-link [--username U]                    one-time reset link at publicOrigins[0] (the owner by default), JSON;
 //                                                exit 3 "owner_recovery_locked" for an owner or admin after a hosted
 //                                                handover until owner-recovery-claimed (admin/handover.ts)
 //   owner-recovery-claimed                       the new owner claimed recovery: owner and admin links again, JSON
 //   credentials-escrow-out --recipient age1…     the AI connections' key age-armored to the CP's escrow recipient
 //   hosted-speech-key < { key | null }           the hosting service's speech-to-text key (stdin only), JSON { ok, set }
-//   hosted-chat-key < { key, capUsd, endsAt, enabled } | { key: null }
-//                                                the hosting service's trial AI credit (stdin only), JSON { ok, set, usedUsd }
 //
 // For the root update timer (`mycel-ctl update --scheduled`, native/cmd/mycel-ctl/schedule.go):
 //   update-window                                the team's update window and time zone, one JSON line
@@ -62,18 +72,21 @@
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { loadAppConfig } from '../app-config'
+import { loadAppConfig, type AppConfig } from '../app-config'
 import { SERVER_VERSION, createContext } from '../context'
 import { Database } from 'bun:sqlite'
-import { openDb } from '../db'
+import { openDb, requiredReaderLevelOfFile } from '../db'
 import { createLogger, silentLogger } from '../log'
 import { BackupManager, endSessions, inspectDbCopy, vacuumInto, withoutHostingKey } from './backup'
 import { planInstallState } from './install-plan'
 import { ensureLanCert } from './lan-cert'
 import { resolveLayout } from './layout'
 import { walkTree } from './manifest'
+import { backupWalk } from './regenerable'
 import { ageDecrypt, ageEncrypt, isAgeFile, readFileChunks, writeAtomic, zstdCompress, zstdDecompress } from './streams'
 import { extractTar, tarStream, type TarEntryInput } from './tar'
+import { teamExportEntries } from './team-export-zip'
+import { zipOut } from './zip-out'
 import { compareVersions, UpdateManager } from './update'
 import { updateWindowAnswer } from './update-job'
 import { existingInstallId, getTeamSettings, teamTimeZone } from '../admin/settings'
@@ -85,11 +98,16 @@ import { archiveUpload, cloudBackupPrepare, cloudBackupUpload, relayKeyCommand, 
 import { makeCredCtx } from '../credentials/store'
 import { DriveStore } from '../integrations/google-drive/store'
 import { rekeyDrive } from '../integrations/google-drive/rekey'
+import { googleBrokerKey } from '../integrations/google-drive/broker'
 import { rekeyCredentials } from '../credentials/rekey'
-import { cloudStatus, credentialsEscrowOut, resetLinkBase, setHostedChatKey, setHostedSpeechKey } from './cloud-tenant'
+import { cloudIdle, cloudStatus, credentialsEscrowOut, resetLinkBase, setHostedSpeechKey } from './cloud-tenant'
+import { configurePlan } from './limits'
 import { createResetLink } from '../auth/accounts'
 import { clearRecoveryLock, resetLinkRefused } from '../admin/handover'
-import { installAuth } from '../auth/service'
+import { authOf, installAuth } from '../auth/service'
+import { resetMfa } from '../auth/mfa'
+import { audit } from '../admin/audit'
+import { notifyHosting, notifySignInChange, type HostingNoticeEvent } from '../notifications/service'
 
 async function stdinJson(): Promise<unknown> {
   const text = await new Response(Bun.stdin.stream()).text()
@@ -140,7 +158,9 @@ export async function main(argv: string[]): Promise<number> {
   const layout = resolveLayout(cfg)
   const out = (v: unknown) => console.log(JSON.stringify(v, null, 1))
   const dbFile = path.join(cfg.dataDir, 'app.db')
-  const updates = () => new UpdateManager({ appDir: layout.appDir, dataDir: cfg.dataDir, version: SERVER_VERSION, channel: cfg.update.channel, feedUrl: cfg.update.feedUrl, log })
+  const updates = () => new UpdateManager({ appDir: layout.appDir, dataDir: cfg.dataDir, version: SERVER_VERSION, channel: cfg.update.channel, feedUrl: cfg.update.feedUrl, log,
+    // `rollback` refuses a version that cannot read the database (QA TC-336); `switch` stays the administrator's choice
+    dbReaderLevel: () => requiredReaderLevelOfFile(dbFile) })
   const backups = () => {
     const db = openDb(dbFile)
     return { db, mgr: new BackupManager({ db, dbFile, layout, log, version: SERVER_VERSION }) }
@@ -160,18 +180,33 @@ export async function main(argv: string[]): Promise<number> {
     case 'archive': {
       if (args.includes('--upload')) {
         if (!args.includes('--passphrase-random')) throw new Error('archive --upload needs --passphrase-random (the passphrase is printed once)')
-        out(await archiveUpload({ dbFile, teamRoot: cfg.teamRoot, dataDir: cfg.dataDir }, await stdinJson()))
+        const r = await archiveUpload({ dbFile, teamRoot: cfg.teamRoot, dataDir: cfg.dataDir }, await stdinJson())
+        await hostingCopied(cfg, dbFile, 'hosting.export', { size: r.size, sha256: r.sha256 }, { event: 'hosting.exported' })
+        out(r)
         return 0
       }
       const dest = arg(args, '--out')
       if (!dest) throw new Error('archive needs --out <file>')
+      if (args.includes('--zip')) {
+        // the plain ZIP for people (folders, chats as text and JSON, README.txt): not encrypted, not for restoring
+        const tmpDb = path.join(cfg.dataDir, `archive-${process.pid}.sqlite`)
+        await vacuumInto(dbFile, tmpDb)
+        try {
+          withoutHostingKey(tmpDb)
+          const w = await writeAtomic(zipOut(teamExportEntries({ dbFile: tmpDb, teamRoot: cfg.teamRoot })), path.resolve(dest), 0o600)
+          out({ file: path.resolve(dest), size: w.size, sha256: w.sha256, encrypted: false })
+        } finally {
+          await fsp.rm(tmpDb, { force: true })
+        }
+        return 0
+      }
       const pw = await readPassword(args)
       const tmpDb = path.join(cfg.dataDir, `archive-${process.pid}.sqlite`)
       await vacuumInto(dbFile, tmpDb)
       try {
         // an archive leaves the server: the hosting service's key does not go with it
         withoutHostingKey(tmpDb)
-        const tree = await walkTree(cfg.teamRoot, { exclude: ['.system/backups'] })
+        const tree = await walkTree(cfg.teamRoot, backupWalk)
         const entries: TarEntryInput[] = [
           { name: 'db', type: 'dir' }, { name: 'db/app.sqlite', type: 'file', source: tmpDb },
           { name: 'team', type: 'dir' },
@@ -282,7 +317,14 @@ export async function main(argv: string[]): Promise<number> {
       return 0
     }
     case 'cloud-backup': {
-      if (args[0] === 'upload') { out(await cloudBackupUpload(cfg.dataDir, await stdinJson())); return 0 }
+      if (args[0] === 'upload') {
+        const input = await stdinJson()
+        const r = await cloudBackupUpload(cfg.dataDir, input)
+        // the daily offsite backup: one activity-log line per upload run, no notice (it would bury the Inbox every day)
+        await hostingCopied(cfg, dbFile, 'hosting.offsite_backup', { backup: (input as { localId?: unknown }).localId ?? null, files: r.files.length }, null)
+        out(r)
+        return 0
+      }
       if (args[0] !== 'prepare') throw new Error('cloud-backup prepare --kind K [--local-id ID] | cloud-backup upload < plan.json')
       const kind = arg(args, '--kind')
       if (kind !== 'daily' && kind !== 'manual' && kind !== 'pre-update' && kind !== 'final') throw new Error('--kind daily|manual|pre-update|final')
@@ -292,8 +334,9 @@ export async function main(argv: string[]): Promise<number> {
     }
     case 'restore-artifacts': {
       const dir = arg(args, '--dir'), to = arg(args, '--to')
-      if (!dir || !to) throw new Error('restore-artifacts needs --dir <downloaded chain> --to <new folder>')
-      out(await restoreArtifacts(path.resolve(dir), path.resolve(to)))
+      if (!dir || !to) throw new Error('restore-artifacts needs --dir <downloaded chain> --to <new folder> [--keep-sign-ins]')
+      // --keep-sign-ins: only mycel-enroll, when the hosting service's answer says the restore is a server move
+      out(await restoreArtifacts(path.resolve(dir), path.resolve(to), { keepSignIns: args.includes('--keep-sign-ins') }))
       return 0
     }
     case 'restore-verify': {
@@ -306,8 +349,14 @@ export async function main(argv: string[]): Promise<number> {
     // the hosted service's tenant commands that need the app (system/cloud-tenant.ts, run by mycel-ctl)
     case 'cloud-status': {
       const { db, mgr } = backups()
+      // the plan decides whether the team's data or statfs is reported (system/storage.ts teamDataBytesNow)
+      configurePlan({ file: layout.planFile })
       // --onboarding: add the team's first days (mycel-ctl status --json --onboarding; counted only when asked)
       try { out(cloudStatus({ db, config: cfg, dataDir: cfg.dataDir, statusDir: layout.statusDir, secretsDir: layout.secretsDir, backups: mgr.metas(), onboarding: args.includes('--onboarding') })) } finally { db.close() }
+      return 0
+    }
+    case 'cloud-idle': {
+      out(cloudIdle({ statusDir: layout.statusDir }))
       return 0
     }
     case 'reset-link': {
@@ -319,8 +368,8 @@ export async function main(argv: string[]): Promise<number> {
       try {
         const u = arg(args, '--username')
         const row = (u
-          ? ctx.db.query("SELECT id, status, role FROM users WHERE username = ? AND deleted_at IS NULL").get(u)
-          : ctx.db.query("SELECT id, status, role FROM users WHERE role = 'owner' AND deleted_at IS NULL ORDER BY (status = 'active') DESC, created_at LIMIT 1").get()) as { id: string; status: string; role: string } | null
+          ? ctx.db.query("SELECT id, status, CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role FROM users WHERE username = ? AND deleted_at IS NULL").get(u)
+          : ctx.db.query("SELECT id, status, CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role FROM users WHERE role = 'owner' AND deleted_at IS NULL ORDER BY (status = 'active') DESC, created_at LIMIT 1").get()) as { id: string; status: string; role: string } | null
         if (!row) throw new Error(u ? `no account "${u}"` : 'no owner yet')
         if (row.status !== 'active') throw new Error('that account is disabled')
         // 팀장 넘기기 (admin/handover.ts): after a transfer on a hosted team with handoverSafe, no link for an owner or an
@@ -336,6 +385,31 @@ export async function main(argv: string[]): Promise<number> {
       } finally { await ctx.close() }
       return 0
     }
+    // the control plane (tenant command mfa-reset, shared/src/cloud-protocol/tenant-commands.ts) and the operator: an owner
+    // or admin lost the authenticator and its recovery codes (auth/mfa.ts). JSON { ok, removed }
+    case 'mfa-reset': {
+      const u = arg(args, '--username')
+      if (!u) throw new Error('mfa-reset needs --username U')
+      const ctx = createContext({ config: cfg, db: openDb(dbFile), log: silentLogger })
+      ctx.onClose(() => ctx.db.close())
+      installAuth(ctx)
+      try {
+        const row = ctx.db.query("SELECT id, CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role FROM users WHERE username = ? AND deleted_at IS NULL").get(u) as { id: string; role: string } | null
+        if (!row) throw new Error(`no account "${u}"`)
+        // the same lock as reset-link (admin/handover.ts): after a hosted handover, removing an owner's or admin's
+        // authenticator is a second way back into the team, so it waits for owner-recovery-claimed too. Exit 3.
+        if (resetLinkRefused(ctx.db, row)) {
+          console.error('error: owner_recovery_locked: the team changed hands; owners and admins get no reset link or authenticator reset until the new owner claims recovery')
+          return 3
+        }
+        const removed = resetMfa(ctx.db, row.id)
+        authOf(ctx).endUserSessions(row.id, 'logout')
+        audit(ctx.db, { actor: null, action: 'auth.mfa_reset', target: row.id, detail: { via: 'ctl', had: removed } })
+        notifySignInChange(ctx, row.id, null, 'signin_mfa_reset', { alsoTarget: true, owners: true })
+        out({ ok: true, removed })
+      } finally { await ctx.close() }
+      return 0
+    }
     // the control plane: the new owner confirmed a recovery and billing contact in the product (its claim link), so
     // owner and admin reset links may go out again (to that contact). JSON { ok, cleared }
     case 'owner-recovery-claimed': {
@@ -346,19 +420,18 @@ export async function main(argv: string[]): Promise<number> {
     case 'credentials-escrow-out': {
       const r = arg(args, '--recipient')
       if (!r) throw new Error('credentials-escrow-out needs --recipient age1…')
-      out(await credentialsEscrowOut(layout.secretsDir, r))
+      const res = await credentialsEscrowOut(layout.secretsDir, r)
+      // no key yet: nothing was copied. The control plane takes this copy of every hosted team on day one (and after a
+      // rekey), so it is routine setup: an activity-log line only, no Inbox notice (launch QA 2026-12-07,
+      // docs/decisions/20261207-key-escrow-no-bell.md)
+      if (!('absent' in res)) await hostingCopied(cfg, dbFile, 'hosting.key_escrow', { keyVersion: res.keyVersion }, null)
+      out(res)
       return 0
     }
     case 'hosted-speech-key': {
       const input = await stdinJson()
       const db = openDb(dbFile)
       try { out(setHostedSpeechKey({ db, secretsDir: layout.secretsDir, config: cfg, log }, input)) } finally { db.close() }
-      return 0
-    }
-    case 'hosted-chat-key': {
-      const input = await stdinJson()
-      const db = openDb(dbFile)
-      try { out(setHostedChatKey({ db, secretsDir: layout.secretsDir, config: cfg, log }, input)) } finally { db.close() }
       return 0
     }
     // the root update timer's window (mycel-ctl update --scheduled): the same window and zone the app's own updater keeps
@@ -380,6 +453,21 @@ export async function main(argv: string[]): Promise<number> {
       finally { db.close() }
       return 0
     }
+    // the key and address the hosting service's operator registers for a self-installed server's Google sign-in
+    case 'google-broker-key': {
+      const r = googleBrokerKey(cfg.dataDir, cfg.tunnel?.host)
+      // read only: the server makes the key as its own account; a root run must not leave one it cannot read
+      if (!r.publicKey) {
+        const message = 'no relay key yet: start the server first (it makes the key), then run this again'
+        if (args.includes('--json')) out({ error: 'no_key', message, address: r.address })
+        else console.error(`error: ${message}`)
+        return 1
+      }
+      if (args.includes('--json')) { out(r); return 0 }
+      console.log(`public key: ${r.publicKey}`)
+      console.log(`address:    ${r.address ?? 'not set (set tunnel.host first: the hosting service sends people back only to this address)'}`)
+      return 0
+    }
     // AI connections: a new key for their secrets (credentials/rekey.ts)
     case 'credentials-rekey': {
       const db = openDb(dbFile)
@@ -390,8 +478,28 @@ export async function main(argv: string[]): Promise<number> {
       return 0
     }
     default:
-      console.error('usage: admin.js backup|list-backups|archive|restore-archive|restore-team|stage-restore|stage-update|switch|rollback|prune-versions|desktop-refresh|codex-login|codex-status|codex-logout|credentials-rekey|drive-rekey|lan-cert|install-state|compare-versions|relay-key|setup-status|setup-token-rotate|cloud-backup|restore-artifacts|restore-verify|cloud-status|reset-link|credentials-escrow-out|hosted-speech-key|hosted-chat-key|update-window (see server/src/system/cli.ts)')
+      console.error('usage: admin.js backup|list-backups|archive|restore-archive|restore-team|stage-restore|stage-update|switch|rollback|prune-versions|desktop-refresh|codex-login|codex-status|codex-logout|credentials-rekey|drive-rekey|google-broker-key|lan-cert|install-state|compare-versions|relay-key|setup-status|setup-token-rotate|cloud-backup|restore-artifacts|restore-verify|cloud-status|cloud-idle|reset-link|mfa-reset|credentials-escrow-out|hosted-speech-key|update-window (see server/src/system/cli.ts)')
       return 2
+  }
+}
+
+/**
+ * The hosting service took a copy of something that is the team's (QA TC-348): the AI connections' key, a full export
+ * or an offsite backup. One activity-log line (actor none = the hosting service, like reset-link) and, for the export
+ * only, a notice to the owners (Inbox, shown always; its source is the audit row). The key copy and the daily backup
+ * are routine hosting work and give no notice. Called after the copy was made, and never fails the command: the
+ * export's passphrase is printed only once, after this.
+ */
+async function hostingCopied(cfg: AppConfig, dbFile: string, action: 'hosting.key_escrow' | 'hosting.export' | 'hosting.offsite_backup', detail: Record<string, unknown>, notice: { event: HostingNoticeEvent; source?: string } | null): Promise<void> {
+  try {
+    const ctx = createContext({ config: cfg, db: openDb(dbFile), log: silentLogger })
+    ctx.onClose(() => ctx.db.close())
+    try {
+      const id = audit(ctx.db, { actor: null, action, detail })
+      if (notice) notifyHosting(ctx, notice.event, notice.source ?? String(id), { admins: false })
+    } finally { await ctx.close() }
+  } catch (e) {
+    console.error(`warning: the activity log line for ${action} could not be written: ${(e as Error).message}`)
   }
 }
 

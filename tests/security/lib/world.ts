@@ -17,7 +17,9 @@
 // Every private thing carries a canary string; a "deny" case also fails when its response contains one.
 import { API } from '@mycel/shared/api'
 import { componentC } from '../../../server/src/team-files/component'
-import { legacyProject } from '../../lib/legacy-project'
+import fs from 'node:fs'
+import path from 'node:path'
+import { legacyProject, legacyProjectFolder } from '../../lib/legacy-project'
 import { sealSecret } from '../../../web/src/lib/seal'
 import { SETUP_TOKEN, type Client, type Instance, type Socket } from './instance'
 
@@ -64,10 +66,19 @@ export const C = {
   dmMsg: 'SEC-DM-MSG-5b1',
   dmFileName: 'SEC-DM-FILE-8d2',
   // the AI's answer to alice in that DM, from her own folder: a private preview for alice only
-  dmAiPreview: 'SEC-DM-AIPREVIEW-3e7',
   // a group chat of alice, erin and frank (docs/DECISIONS.md "그룹 대화와 방 이름"): its message and its name are theirs
   groupMsg: 'SEC-GROUP-MSG-6c4',
   groupName: 'SEC-GROUP-NAME-2f9',
+  // the team project "Team plan" (alice + erin): what is in it is its members' only, never the owner's or an admin's
+  // (docs/DECISIONS.md "Project contents only for members")
+  teamFile: 'SEC-TEAM-FILE-4b8',
+  teamFileOld: 'SEC-TEAM-OLDVER-2c6',
+  teamName: 'SEC-TEAM-NAME-9d1',        // a file NAME inside it
+  teamSub: 'SEC-TEAM-SUB-7e3',          // a folder NAME inside it
+  teamTrashName: 'SEC-TEAM-TRASHED-1f5', // a trashed file name inside it
+  teamInstr: 'SEC-TEAM-INSTR-6a9',
+  teamChatMsg: 'SEC-TEAM-CHAT-3b2',     // a message in its shared chat
+  teamSkill: 'SEC-TEAM-SKILL-8c4',      // its project skill's description
 } as const
 
 export type Who = 'owner' | 'admin' | 'memberIn' | 'other' | 'memberOut' | 'pwchange' | 'anon'
@@ -91,14 +102,20 @@ export interface World {
     projAlice: string; projFalcon: string; projMkt: string; projShared: string; projTeam: string
     uploadAlice: string; jobAlice: string; jobSystem: string; aliceVersion: string; finVersion: string
     trashAlice: string; trashFin: string; aliceSession: string; invite: string; inviteToken: string; resetToken: string
+    /** a scheduled task of alice's (a template: no card), for her run history (listScheduleRuns) */
+    scheduleAlice: string
     budget: string; bobChat: string; suggestion: string
     teamCredential: string; aliceOwnCredential: string
     /** the DM of alice and erin, alice's message in it, a second one of hers to delete, and an image she sent */
     dmRoom: string; dmMsg: string; dmMsgDel: string; dmFile: string
-    /** alice's question to the AI in the DM (its turn) and the private preview it gave her */
-    dmAiTurn: string; dmAiPreview: string
     /** a group chat alice made with erin and frank (alice is its manager), and a second one only for leaving */
     groupRoom: string; groupLeaveRoom: string
+    /** the everyone room, a GitHub app the owner added there, and an Other app alice added in her DM with erin */
+    allRoom: string; allApp: string; dmApp: string
+    /** Team plan's shared chat, its trashed file and an old version of its plan.md */
+    teamChat: string; trashTeam: string; teamVersion: string
+    /** alice's chat shared with frank and its chat file (a chain of two versions) */
+    peopleChat: string; chatFile: string
   }
   sockets: Record<'alice' | 'bob' | 'carol' | 'dana' | 'erin', Socket>
 }
@@ -149,13 +166,18 @@ export async function buildWorld(inst: Instance, options: { sharedSubscriptions?
   const mk = await owner.ok('POST', '/api/admin/groups', { name: 'marketing', memberIds: ['alice', 'erin'] })
   const fin = await owner.ok('POST', '/api/admin/groups', { name: 'finance', memberIds: ['bob'] })
   const rule = (subjectType: string, subjectId: string | null, access: string) => ({ subjectType, subjectId, access })
-  await owner.ok('POST', '/api/admin/folders', { path: 'projects/falcon', create: true, rules: [rule('user', 'alice', 'write'), rule('group', fin.id, 'read')] })
-  await owner.ok('POST', '/api/admin/folders', { path: 'projects/atlas', create: true, rules: [rule('user', 'alice', 'write'), rule('group', fin.id, 'read')] })
-  await owner.ok('POST', '/api/admin/folders', { path: 'projects/falcon/public', create: true, rules: [rule('everyone', null, 'read')] })
+  // folders in projects/ with rules an admin set in Folder permissions, as builds before "Project contents only for
+  // members" let them (that screen refuses it now; tests/lib/legacy-project.ts)
+  legacyProjectFolder(inst.ctx.db, inst.team, 'projects/falcon', [{ subjectType: 'user', subjectId: 'alice', access: 'write' }, { subjectType: 'group', subjectId: fin.id, access: 'read' }], 'dana')
+  legacyProjectFolder(inst.ctx.db, inst.team, 'projects/atlas', [{ subjectType: 'user', subjectId: 'alice', access: 'write' }, { subjectType: 'group', subjectId: fin.id, access: 'read' }], 'dana')
+  legacyProjectFolder(inst.ctx.db, inst.team, 'projects/falcon/public', [{ subjectType: 'everyone', subjectId: null, access: 'read' }], 'dana')
+  // (limited, as the conversion makes it: everyone views there, nothing more from falcon; docs/DECISIONS.md "Folder
+  // access adds up like Google Drive (P2)")
+  inst.ctx.db.query("UPDATE folders SET limited = 1 WHERE path = 'projects/falcon/public'").run()
   const folderList = (await owner.ok('GET', '/api/admin/folders')).items as { id: string; path: string }[]
   const mktFolder = folderList.find((f) => f.path.startsWith('groups/') && f.path.includes('marketing'))!.path
   const finFolder = folderList.find((f) => f.path.startsWith('groups/') && f.path.includes('finance'))!.path
-  await owner.ok('POST', '/api/admin/folders', { path: `${mktFolder}/salaries`, create: true, rules: [rule('group', mk.id, 'none')] })
+  await owner.ok('POST', '/api/admin/folders', { path: `${mktFolder}/salaries`, create: true, limited: true, rules: [] })
   const folders = Object.fromEntries(((await owner.ok('GET', '/api/admin/folders')).items as { id: string; path: string }[]).map((f) => [f.path, f.id]))
 
   // ---------------- AI connections (sealed in the "browser" like the web app does) ----------------
@@ -178,12 +200,13 @@ export async function buildWorld(inst: Instance, options: { sharedSubscriptions?
   await save(carol, `${mktFolder}/salaries/2026.md`, `${C.salary}\n`)
   await save(alice, `${mktFolder}/brief.md`, `${C.mktBrief}\n`)
   await save(alice, 'projects/falcon/plan.md', `${C.falconPlan}\n`)
-  await save(dana, 'projects/falcon/public/announce.md', 'falcon public announcement\n')
+  // (nobody but the system writes there now: everyone reads it, alice too; written as an older build's admin did)
+  fs.writeFileSync(path.join(inst.team, 'projects', 'falcon', 'public', 'announce.md'), 'falcon public announcement\n', { mode: 0o600 })
   await save(dana, 'shared/readme.md', 'shared readme\n')
   await save(alice, 'projects/atlas/atlas.md', 'atlas notes\n')
   await save(carol, 'skills/team-rules.md', 'team rules\n')
   // skills: a team skill only the finance group reads, and a personal skill of alice
-  await owner.ok('POST', '/api/admin/folders', { path: 'skills/finance', create: true, rules: [rule('everyone', null, 'none'), rule('group', fin.id, 'read')] })
+  await owner.ok('POST', '/api/admin/folders', { path: 'skills/finance', create: true, limited: true, rules: [rule('group', fin.id, 'read')] })
   await save(carol, 'skills/finance/close.md', `---\nname: Month close\ndescription: ${C.finSkill}\n---\nclose the books\n`)
   await save(alice, 'users/alice/skills/mine.md', `---\nname: Alice own\ndescription: ${C.aliceSkill}\n---\nmy steps\n`)
   // trash
@@ -210,19 +233,35 @@ export async function buildWorld(inst: Instance, options: { sharedSubscriptions?
   const projShared = legacyProject(inst.ctx.db, inst.team, 'bob', { name: 'Shared', folderPath: 'shared', instructions: 'shared instructions' })
   // a team project alice made the way every new one is made: projects/<name>, alice and erin write, nobody else
   const projTeam = (await alice.ok('POST', '/api/projects', { name: 'Team plan', participants: [{ subjectType: 'user', subjectId: 'erin' }], instructions: '' })).id
+  // what is in Team plan: a file (two versions), a file name, a folder name, a trashed file, its instructions, a shared
+  // chat with a message, a project skill. Only alice and erin may ever see any of it
+  const TP = 'projects/Team plan'
+  await save(alice, `${TP}/plan.md`, `${C.teamFileOld}\n`)
+  await save(alice, `${TP}/plan.md`, `${C.teamFile}\n`)
+  await save(alice, `${TP}/${C.teamName}.md`, 'team name canary\n')
+  await alice.ok('POST', '/api/files/mkdir', { path: `${TP}/${C.teamSub}` })
+  await save(alice, `${TP}/${C.teamSub}/notes.md`, 'team sub notes\n')
+  await save(alice, `${TP}/${C.teamTrashName}.md`, 'x\n')
+  const trashTeam = (await alice.ok('DELETE', `/api/files?path=${encodeURIComponent(`${TP}/${C.teamTrashName}.md`)}`)).trashId
+  await save(alice, `${TP}/skills/plan-steps/SKILL.md`, `---\nname: Plan steps\ndescription: ${C.teamSkill}\n---\nthe steps\n`)
+  await alice.ok('PATCH', `/api/projects/${projTeam}`, { instructions: C.teamInstr, shareChats: true })
+  const teamChat = (await alice.ok('POST', '/api/chats', { title: 'team chat', projectId: projTeam })).id
+  const teamSent = await alice.ok('POST', `/api/chats/${teamChat}/messages`, { clientMessageId: cm(), attachmentIds: [], content: `${C.teamChatMsg}\n${fake({ say: 'noted' })}` })
+  await sockets.alice.next('message.done', (f) => f.data.messageId === teamSent.assistantMessage.id, 30_000)
+  const teamVersion = (await alice.ok('GET', `/api/files/history?path=${encodeURIComponent(`${TP}/plan.md`)}`)).items[0]?.id
   const chatA = (await alice.ok('POST', '/api/chats', { title: C.aliceChatTitle, projectId: projAlice })).id
   const att = await alice.ok('POST', '/api/uploads', undefined, { form: pngForm({ chatId: chatA, name: `${C.aliceAttName}.png` }, `${C.aliceAttName}.png`) })
   const aliceRef = (await alice.ok('POST', '/api/attachments/team-file', { chatId: chatA, path: `users/alice/${C.aliceFileName}.md` })).id
+  inst.ctx.db.query("UPDATE users SET prefs = json_set(COALESCE(prefs, '{}'), '$.autoMemory', 'off') WHERE id = 'alice' OR username = 'alice'").run()
   const sent = await alice.ok('POST', `/api/chats/${chatA}/messages`, {
-    clientMessageId: cm(), attachmentIds: [att.id], content: `${C.aliceMsg}\n` + fake(
+    clientMessageId: cm(), attachmentIds: [att.id], content: `${C.aliceMsg}\nplease remember this\n` + fake(
       { tool: 'artifact', args: { action: 'create', key: 'k1', type: 'html', title: 'secret artifact', content: `<p>${C.aliceArtifact}</p>` } },
       { tool: 'remember', args: { text: C.aliceMemory } },
       { say: C.aliceAnswer },
     ),
   })
-  // the message carries an attachment (outside content), so the server asks before `remember` keeps anything
-  const confirm = await sockets.alice.next('turn.request', (f) => f.data.turnId === sent.turnId, 30_000)
-  await alice.ok('POST', `/api/turns/${sent.turnId}/answer`, { kind: 'ask_user', requestId: confirm.data.request.requestId, answer: 'yes' })
+  // `remember` keeps it with no card, also after outside content (an attachment): the step has Undo
+  // (docs/decisions/20261201-undo-not-cards.md B6)
   await sockets.alice.next('message.done', (f) => f.data.messageId === sent.assistantMessage.id, 30_000)
   const artifact = (await alice.ok('GET', `/api/chats/${chatA}/artifacts`)).items[0].versions[0].id
   const memory = (await alice.ok('GET', '/api/memories')).items.find((m: any) => m.text.includes(C.aliceMemory))?.id
@@ -242,6 +281,19 @@ export async function buildWorld(inst: Instance, options: { sharedSubscriptions?
     requestConnect = c.data.request.requestId
   }
   const bobChat = (await bob.ok('POST', '/api/chats', { title: 'bob chat' })).id
+  // a chat of alice's shared with frank (the pwchange persona: locked out until he changes it), whose question carries a
+  // chat file with a second version (chat/chat-file-edit.ts): a real chain, for the versions / save / restore cases
+  const peopleChat = (await alice.ok('POST', '/api/chats', { title: 'people chat' })).id
+  const frankOnly = [{ subjectType: 'user', subjectId: 'frank' }]
+  const pv = await alice.ok('POST', `/api/chats/${peopleChat}/audience/preview`, { subjects: frankOnly })
+  await alice.ok('PUT', `/api/chats/${peopleChat}/audience`, { subjects: frankOnly, confirmKey: pv.previewKey })
+  const noteForm = new FormData()
+  noteForm.set('chatId', peopleChat)
+  noteForm.set('file', new File(['notes v1\n'], 'notes.md', { type: 'text/markdown' }))
+  const chatFile = (await alice.ok('POST', '/api/uploads', undefined, { form: noteForm })).id
+  const sentP = await alice.ok('POST', `/api/chats/${peopleChat}/messages`, { clientMessageId: cm(), attachmentIds: [chatFile], content: fake({ say: 'noted' }) })
+  await sockets.alice.next('message.done', (f) => f.data.messageId === sentP.assistantMessage.id, 30_000)
+  await alice.ok('PUT', `/api/chats/${peopleChat}/files/${chatFile}/content`, { content: 'notes v2\n' })
 
   // ---------------- uploads, jobs, sessions, invites ----------------
   const uploadAlice = (await alice.ok('POST', '/api/upload-sessions', { target: { kind: 'path', path: `users/alice/${C.aliceUploadName}.bin`, onExists: 'rename' }, size: 10, sha256: sha('0123456789') })).id
@@ -264,16 +316,21 @@ export async function buildWorld(inst: Instance, options: { sharedSubscriptions?
   const dmMsgDel = (await alice.ok('POST', `/api/rooms/${dmRoom}/messages`, { body: 'to delete', clientMessageId: cm() })).id
   const dmFile = (await alice.ok('POST', `/api/rooms/${dmRoom}/files`, undefined, { form: pngForm({}, `${C.dmFileName}.png`) })).id
   await alice.ok('POST', `/api/rooms/${dmRoom}/messages`, { body: '', fileIds: [dmFile], clientMessageId: cm() })
-  // the AI in the DM (docs/DECISIONS.md "대화방의 트리나"): alice's question reads her own folder, so the answer is a
-  // private preview that only she may see, post or stop
-  const dmAsk = await alice.ok('POST', `/api/rooms/${dmRoom}/messages`, { body: `@트리나 my todo\n${fake({ tool: 'read', args: { file_path: 'users/alice/todo.md' } }, { say: C.dmAiPreview })}`, clientMessageId: cm() })
-  const dmAiRun = await sockets.alice.next('room.ai.run', (f) => f.data.run.questionId === dmAsk.id && f.data.run.state === 'done', 30_000)
-  const dmAiPreview = (await alice.ok('GET', `/api/rooms/${dmRoom}/messages`)).items.find((m: any) => m.authorKind === 'ai' && m.replyTo?.id === dmAsk.id).id
 
   // ---------------- a group chat of alice (its manager), erin and frank ----------------
   const groupRoom = (await alice.ok('POST', '/api/rooms', { kind: 'group', userIds: ['erin', 'frank'], name: C.groupName })).id
   await alice.ok('POST', `/api/rooms/${groupRoom}/messages`, { body: `${C.groupMsg} agenda`, clientMessageId: cm() })
   const groupLeaveRoom = (await alice.ok('POST', '/api/rooms', { kind: 'group', userIds: ['erin', 'frank'] })).id
+
+  // ---------------- apps posting in rooms: one in the everyone room (the owner's), one in the DM of alice and erin ----------------
+  // (an app needs an internet address: the instance gets a public one from here on)
+  inst.ctx.config.publicOrigins = ['https://team.acme-corp.com']
+  const allRoom = ((await alice.ok('GET', '/api/rooms')).items as { id: string; kind: string }[]).find((r) => r.kind === 'all')!.id
+  const allApp = (await as.owner.ok('POST', `/api/rooms/${allRoom}/apps`, { kind: 'github' })).app.id
+  const dmApp = (await alice.ok('POST', `/api/rooms/${dmRoom}/apps`, { kind: 'other', name: 'Deploys' })).app.id
+
+  // a scheduled task of alice's own (a template needs no card); its run history is hers alone
+  const scheduleAlice = (await alice.ok('POST', '/api/schedule-templates', { requestId: crypto.randomUUID(), templateId: 'daily-file-index', version: 1, sourcePath: 'shared', outputPath: 'users/alice/reports', time: '09:00' })).id
 
   const desktop = { alice: inst.client('alice-desktop', { client: 'desktop', window: 'win-alice-desk' }), bob: inst.client('bob-desktop', { client: 'desktop', window: 'win-bob-desk' }) }
   await desktop.alice.login('alice', PW.alice, 'desktop')
@@ -287,7 +344,7 @@ export async function buildWorld(inst: Instance, options: { sharedSubscriptions?
       artifact, memory, attachment: att.id, aliceRef, projAlice, projFalcon, projMkt, projShared, projTeam, uploadAlice, jobAlice, jobSystem,
       aliceVersion, finVersion, trashAlice, trashFin, aliceSession, invite: inv.invite.id, inviteToken: inv.token,
       resetToken: reset.token, budget, bobChat, suggestion, teamCredential, aliceOwnCredential, dmRoom, dmMsg, dmMsgDel, dmFile,
-      dmAiTurn: dmAiRun.data.run.turnId, dmAiPreview, groupRoom, groupLeaveRoom,
+      groupRoom, groupLeaveRoom, teamChat, trashTeam, teamVersion, scheduleAlice, allRoom, allApp, dmApp, peopleChat, chatFile,
     },
   }
 }
@@ -295,4 +352,6 @@ export async function buildWorld(inst: Instance, options: { sharedSubscriptions?
 export const ALICE_PRIVATE = [C.aliceSkill, C.aliceFile, C.aliceFileOld, C.aliceFileName, C.aliceTrashName, C.aliceChatTitle, C.aliceMsg, C.aliceAnswer, C.aliceArtifact,
   C.aliceMemory, C.aliceQuestion, C.aliceAttName, C.aliceProjInstr, C.aliceUploadName, C.aliceTranscript]
 export const FINANCE_ONLY = [C.finSkill, C.finFile, C.finFileOld, C.finTrashName, C.finName]
+/** Team plan's contents: alice and erin only (never the owner or an admin) */
+export const TEAM_PLAN = [C.teamFile, C.teamFileOld, C.teamName, C.teamSub, C.teamTrashName, C.teamInstr, C.teamChatMsg, C.teamSkill]
 export const API_KEYS = Object.keys(API)

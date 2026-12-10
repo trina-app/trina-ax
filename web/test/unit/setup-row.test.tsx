@@ -1,9 +1,9 @@
 // The setup row (components/onboarding/SetupRow.tsx, docs/DECISIONS.md "W5 — Onboarding v5"): the owner's one way back
-// to the welcome steps from every page, in the sidebar above Recents (the ☰ drawer on a phone):
+// to the welcome steps from every page, at the top of every panel beside the rail (the 트리나 list on a phone):
 // - "설정 이어서 하기 · n/5" (the steps done; put off is not done) → /welcome, owner only; never on /welcome, once
 //   finished, or hidden; one step left here is named instead ("남은 일: 팀 파일"), the same words as a phone's Home row;
 // - ✕ hides it with an undo toast; while no AI answers, "AI 연결하기" opens the connect dialog, not on Home (its no-AI
-//   card); on a phone not on Home (Home's own quiet row), elsewhere yes;
+//   card); on a phone not on the new chat (/new: Home's own quiet row), elsewhere yes (the 트리나 list, /, among them);
 // - Admin › Home: its own checklist hides while the steps are unfinished; "시작 설정 다시 보기" brings a hidden row back.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { act } from 'react'
@@ -12,7 +12,6 @@ import { GENERAL_DECK_SKILL, type WelcomeProgress, type WelcomeUpdate } from '@m
 import { translate, useLocaleStore } from '../../src/i18n'
 import { SetupRow } from '../../src/components/onboarding/SetupRow'
 import { WelcomeResume } from '../../src/components/onboarding/WelcomeResume'
-import Sidebar from '../../src/components/Sidebar'
 import { OwnerSetup } from '../../src/pages/admin/OwnerChecklist'
 import { stepTotal } from '../../src/lib/welcome'
 import { useAiAccess } from '../../src/store/aiAccess'
@@ -105,9 +104,10 @@ describe('the setup row', () => {
     try {
       await m.until(() => m.find('setup-row-link'), 'the row')
       expect(m.get('setup-row').getAttribute('data-state')).toBe('resume')
-      expect(m.get('setup-row-link').textContent).toBe(`${translate('ko', 'setupRow.resume')}· 1/${stepTotal()}`)
+      // the step it opens, as the steps' bar numbers it (회사 소개 put off, 내 스킬 done: "3/5 팀 파일"), not the steps done
+      expect(m.get('setup-row-link').textContent).toBe(`${translate('ko', 'setupRow.resume')}· 3/${stepTotal()}`)
       expect(m.get('setup-row-link').textContent).toContain('설정 이어서 하기')
-      expect(m.get('setup-row-count').textContent).toBe('· 1/5')
+      expect(m.get('setup-row-count').textContent).toBe('· 3/5')
       expect(m.get('setup-row-link').getAttribute('href')).toBe('/welcome')
       // a left click (react-router's Link follows only button 0)
       const click = Object.assign(new FakeEvent('click', { bubbles: true, cancelable: true }), { button: 0 })
@@ -132,7 +132,8 @@ describe('the setup row', () => {
       calls = []
     }
     signIn('owner')
-    for (const [p, path] of [[half({ finishedAt: '2026-11-04T00:03:00.000Z' }), '/c/abc'], [half({ dismissedAt: '2026-11-04T00:02:00.000Z' }), '/c/abc'], [null, '/c/abc'], [half(), '/welcome']] as const) {
+    const allDone = { profile: 'done', result: null, skills: 'done', files: 'done', tools: 'done', invite: 'done' } as const
+    for (const [p, path] of [[half({ finishedAt: '2026-11-04T00:03:00.000Z', steps: allDone }), '/c/abc'], [half({ dismissedAt: '2026-11-04T00:02:00.000Z' }), '/c/abc'], [null, '/c/abc'], [half(), '/welcome']] as const) {
       progress = p
       const m = await row(path)
       try {
@@ -141,6 +142,20 @@ describe('the setup row', () => {
       useWelcome.getState().reset()
       useAiAccess.getState().reset()
     }
+  })
+
+  test('after the end with steps put off: "Still to do: …", which opens the first of them as itself; ✕ hides it', async () => {
+    signIn('owner')
+    progress = half({ finishedAt: '2026-11-04T00:03:00.000Z', steps: { profile: 'done', result: null, skills: 'done', files: 'skipped', tools: 'skipped', invite: 'done' } })
+    const m = await row('/c/abc')
+    try {
+      expect(await stateAt(m)).toBe('left')
+      expect(m.get('setup-row-link').textContent).toContain('남은 일 2개')
+      expect(m.find('setup-row-count')).toBeNull()
+      expect(m.find('setup-row-hide')).not.toBeNull()
+    } finally { await m.unmount() }
+    useWelcome.getState().reset()
+    useAiAccess.getState().reset()
   })
 
   test('a hidden row reads the progress once: page changes past the 5 s freshness read it again only while it shows', async () => {
@@ -211,15 +226,19 @@ describe('the setup row', () => {
     } finally { await m.unmount() }
   }, 20_000)
 
-  test('on a computer the row is on Home too (it replaces Home\'s row); on a phone not on Home, elsewhere in the drawer', async () => {
+  test('not on Home on a computer (Home\'s top row says it: docs/decisions/20261120-my-setup-card.md); on a phone not on the new chat (/new), elsewhere yes', async () => {
     signIn('owner')
     progress = half()
     let m = await row('/')
     try {
+      expect(await stateAt(m)).toBe(null)
+    } finally { await m.unmount() }
+    m = await row('/rooms')
+    try {
       expect(await stateAt(m)).toBe('resume')
     } finally { await m.unmount() }
     phoneWidth()
-    for (const [path, want] of [['/', null], ['/rooms', 'resume'], ['/c/abc', 'resume']] as const) {
+    for (const [path, want] of [['/new', null], ['/', 'resume'], ['/rooms', 'resume'], ['/c/abc', 'resume']] as const) {
       useWelcome.getState().reset()
       m = await row(path)
       try {
@@ -230,7 +249,7 @@ describe('the setup row', () => {
 
   // the recheck of onboarding v5: a phone's Home read "설정 이어서 하기 · 4/4" with 팀 파일 put off and 내 스킬 waiting
   // for a computer, as if nothing were left
-  test('with one step left here the row names it ("남은 일: 팀 파일"), no count; a phone\'s Home row and its drawer say the same; a computer counts the steps done', async () => {
+  test('with one step left here the row names it ("남은 일: 팀 파일"), no count; a phone\'s Home row and its 트리나 list say the same; a computer counts the steps done', async () => {
     signIn('owner')
     progress = half({ resultChatId: '01900000-0000-7000-8000-0000000000c1', skillsLater: true, steps: { profile: 'done', result: null, skills: 'skipped', files: 'skipped', tools: 'skipped', invite: 'done' } })
     phoneWidth()
@@ -239,10 +258,10 @@ describe('the setup row', () => {
       await m.until(() => m.find('welcome-resume-text'), 'Home\'s row')
       expect(m.get('welcome-resume-text').textContent).toBe('남은 일: 팀 파일')
     } finally { await m.unmount() }
-    // the drawer (anywhere but Home on a phone): the same words
+    // the row (anywhere but the new chat on a phone): the same words
     m = await row('/c/abc')
     try {
-      await m.until(() => m.find('setup-row-link'), 'the drawer\'s row')
+      await m.until(() => m.find('setup-row-link'), 'the row')
       expect(m.get('setup-row-link').textContent).toBe('남은 일: 팀 파일')
       expect(m.find('setup-row-count')).toBeNull()
     } finally { await m.unmount() }
@@ -253,16 +272,6 @@ describe('the setup row', () => {
     try {
       await m.until(() => m.find('setup-row-link'), 'the row')
       expect(m.get('setup-row-link').textContent).toBe('설정 이어서 하기· 2/5')
-    } finally { await m.unmount() }
-  }, 20_000)
-
-  test('it sits in the sidebar above Recents', async () => {
-    signIn('owner')
-    progress = half()
-    const m = await mount(<MemoryRouter initialEntries={['/c/abc']}><Sidebar /></MemoryRouter>)
-    try {
-      await m.until(() => m.find('setup-row') && m.find('recents-toggle'), 'the sidebar with the row')
-      expect(m.html().indexOf('data-testid="setup-row"')).toBeLessThan(m.html().indexOf('data-testid="recents-toggle"'))
     } finally { await m.unmount() }
   }, 20_000)
 })

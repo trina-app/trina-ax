@@ -38,6 +38,9 @@
 # The pinned headless browser for HTML to PDF (chrome-headless-shell of the one list, app/scripts/system/packages.json)
 # is downloaded once into <prefix>/browser (sha256 checked; outside app/, so an update downloads it again only when the
 # list pins another version). A failed download only warns: the server runs without HTML to PDF until the next update.
+# The document kit (the list's group doc-kit-mac: LibreOffice, the Python and Node libraries, srt, fonts; about 1.4 GB,
+# app/scripts/office/doc-kit.sh) goes the same way into <prefix>/kit: the AI builds Word, PowerPoint, Excel and PDF files
+# with it in a sandbox and looks at their pages. Without it the AI makes simpler documents (make_file).
 #
 # Checks: macOS 13+, not root, this Mac's architecture is in the bundle, Claude Code is installed and logged in
 # (`claude auth status`; not needed with --claude-token-file), no MCP settings in ~/.claude.json the server would remove
@@ -50,8 +53,14 @@
 # Settings → Apps (the newest per platform). ~/Downloads is looked at only for a platform those have nothing for, and
 # its file is offered only after you answer yes. A bundle built with --with-desktop carries desktop.sha256: then only
 # the installers it lists (same name and SHA-256) are offered. Later: <prefix>/teamax desktop add <file>.
+#
+# Exit code: 0 = installed and the server answers; 3 = installed, but the server did not answer within the wait (it may
+# still be starting: check with <prefix>/teamax status); 1 = stopped by a check, or it did not start.
 set -euo pipefail
 umask 022
+# when this run started: office.js install keeps its extra wait (QA TC-335) inside the updater's 10 minutes
+TEAMAX_INSTALLER_STARTED=$(date +%s)
+export TEAMAX_INSTALLER_STARTED
 
 SRC=$(cd "$(dirname "$0")" && pwd)
 PREFIX="$HOME/TeamAX"
@@ -138,6 +147,18 @@ else
 fi
 fi
 
+# ---- git for project sync: detect only. This installer has no root, so it never installs the tools (no
+# softwareupdate, no sudo). The server uses only the Command Line Tools' git (the same file as
+# dev-env/srt/install-srt-mac.sh). It never calls /usr/bin/git: without the tools that is a stub that opens a dialog
+# or exits 69. Without git, project sync is off and everything else works. ----
+CLT_GIT=${TEAMAX_TEST_CLT_GIT:-/Library/Developer/CommandLineTools/usr/bin/git}
+if [ -x "$CLT_GIT" ] && command -v xcode-select >/dev/null 2>&1 && xcode-select -p >/dev/null 2>&1 \
+  && GIT_V=$("$CLT_GIT" --version 2>/dev/null); then
+  say "project sync: $GIT_V"
+else
+  say "Project sync needs Apple's Command Line Tools: run xcode-select --install"
+fi
+
 # ---- this Mac account's ~/.claude.json (this Mac's own login only; docs/OFFICE.md 8, office test O3) ----
 # The server empties its MCP settings at every start and after every AI turn (an MCP server an AI turn planted there
 # would run outside the sandbox the next time `claude` runs here), keeping a copy in config/claude-mcp-backups. Say
@@ -200,6 +221,7 @@ if [ "$CHECK_ONLY" = 1 ]; then
   fi
   if [ -d "$PREFIX/app" ]; then say "would update $PREFIX/app (data/, team/, tls/, config/ kept)"; else say "would install into $PREFIX"; fi
   [ ! -f "$SRC/app/scripts/system/packages.json" ] || say "browser: the pinned chrome-headless-shell for HTML to PDF in $PREFIX/browser (downloaded when it is not there yet)"
+  [ ! -f "$SRC/app/scripts/office/doc-kit.sh" ] || say "documents: the document kit (LibreOffice, Python and Node libraries, fonts; about 450 MB download, 1.4 GB on disk) in $PREFIX/kit (downloaded when it is not there yet)"
   # read-only: compared with what $PREFIX already offers
   [ "$DESKTOP" = 0 ] || "$BUN_SRC" "$SRC/app/server/src/office.js" desktop --home "$PREFIX" add-from --dry-run "${DESKTOP_ARGS[@]}" | sed 's/^/  /'
   say "check only: nothing changed"
@@ -242,6 +264,17 @@ if browser_lib; then
   pk_browser_prepare "$BROWSER_DIR" "$BROWSER_PLAT" \
     || say "warning: the pinned headless browser for HTML to PDF was not downloaded (see above); an older one that runs stays"
 fi
+# ---- the document kit, part 1 (the same way: made and tested in <prefix>/kit/<key> while the server runs; a failure
+# only warns, and the next run of this installer, every automatic update, tries again) ----
+KIT_READY=0
+if [ "$BROWSER_LIB" = 1 ] && [ -f "$SRC/app/scripts/office/doc-kit.sh" ]; then
+  # shellcheck source=doc-kit.sh
+  . "$SRC/app/scripts/office/doc-kit.sh"
+  # shellcheck disable=SC2034 # packages.sh reads it
+  if [ "$UPDATE" = 1 ]; then PK_FETCH_BUDGET=300; else PK_FETCH_BUDGET=900; fi
+  if DK_SRC="$SRC/app" dk_prepare "$PREFIX" "$BROWSER_PLAT"; then KIT_READY=1
+  else say "warning: the document kit is not ready (see above): the AI makes simpler Word, PowerPoint and Excel files until the next update tries again"; fi
+fi
 
 # ---- stop a running installation before its program is replaced (the server and its cloudflared) ----
 launchctl bootout "gui/$(id -u)/$LABEL.tunnel" >/dev/null 2>&1 || true
@@ -277,10 +310,28 @@ if [ "$BROWSER_LIB" = 1 ]; then
   fi
 fi
 
+# ---- the document kit, part 2 (the server is stopped): current -> the kit part 1 made; the one before stays ----
+if [ "$KIT_READY" = 1 ]; then
+  KIT=$(dk_switch "$PREFIX") && say "documents: kit ready ($KIT)" || say "warning: the document kit could not be switched; the one before stays"
+fi
+
 # ---- agent ----
 INSTALL_ARGS=(install --home "$PREFIX")
 [ "$OPEN" = 1 ] || INSTALL_ARGS+=(--no-open)
-"$PREFIX/app/bin/bun" "$PREFIX/app/server/src/office.js" "${INSTALL_ARGS[@]}" || die "the server did not start; see $PREFIX/logs/office.log ($PREFIX/teamax logs)"
+# Exit codes of this step (and of this script): 0 = the server answers; 3 = it is installed and its LaunchAgent runs,
+# but it did not answer within the wait (a first start after a big update can take longer: QA TC-3761); 1 = it did not
+# start. 3 is not 0 on purpose: whoever runs this from a script must not take it for an install that answers, and the
+# setup link below is only right once it does. The automatic updater never gets 3 (office.js install returns 0 or 1
+# under it), so its rollback rule is unchanged.
+INSTALL_CODE=0
+"$PREFIX/app/bin/bun" "$PREFIX/app/server/src/office.js" "${INSTALL_ARGS[@]}" || INSTALL_CODE=$?
+if [ "$INSTALL_CODE" = 3 ]; then
+  echo "office-install: $VERSION is installed, but the server has not answered yet. It may still be starting." >&2
+  echo "office-install: wait a minute, then check: $PREFIX/teamax status" >&2
+  echo "office-install: when 'this Mac' says 'answers', the team is ready (a new team's first-run link: $PREFIX/teamax setup-link). Still no answer: $PREFIX/teamax logs" >&2
+  exit 3
+fi
+[ "$INSTALL_CODE" = 0 ] || die "the server did not start; see $PREFIX/logs/office.log ($PREFIX/teamax logs)"
 
 # ---- desktop app installers next to the bundle: offered under Settings → Apps (a failure is reported, not fatal) ----
 if [ "$DESKTOP" = 1 ]; then
@@ -296,7 +347,7 @@ PUBLIC=$(sed -n 's/^TEAMAX_PUBLIC_HOST=//p' "$PREFIX/config/office.env")
 cat <<EOF
 
 === 설치 끝 / installed: $VERSION ===
-명령 / command:  $PREFIX/teamax status | info | card | logs | restart | setup-link | reset-link | backup | public-address | desktop
+명령 / command:  $PREFIX/teamax status | info | card | logs | restart | setup-link | reset-link | backup | public-address | tailscale-address | desktop
 설치 가이드 / guide:  $PREFIX/app/docs/OFFICE.md${OFFICE_PDF:+ (PDF: 압축을 푼 폴더의 $OFFICE_PDF)}
 EOF
 if [ -n "$PUBLIC" ]; then

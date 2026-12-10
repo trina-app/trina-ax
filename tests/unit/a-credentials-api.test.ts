@@ -7,20 +7,21 @@
 // secret field, purpose, replay, key id), S-13 (redirects of the provider check are not followed).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { API, CREDENTIAL_KINDS, CUSTOM_ADDRESS_KINDS, type SealingKey } from '@mycel/shared/api'
-import { PRODUCT } from '../../shared/src/product'
 import { createLogger } from '../../server/src/log'
 import dns from 'node:dns/promises'
 import fs from 'node:fs'
 import { readApiEngine, writeApiEngine, apiEngineKeyPath } from '../../server/src/engine/api-agent'
 import { apiEngineFetch } from '../../server/src/system/egress'
 import { createCredential, replaceSecret } from '../../server/src/credentials/service'
-import { credentialsOf, markInvalid, markNeedsReconnect, noticeOwners } from '../../server/src/credentials/store'
+import { credentialsOf, getRow, markInvalid, markNeedsReconnect, metaOf, noticeOwners } from '../../server/src/credentials/store'
 import { sealSecret } from '../../web/src/lib/seal'
 import { addMember, harness, OWNER_PW, withOwner, type Client, type Harness } from './a-lib'
 
 // ---------------- fake providers ----------------
 const hits: { path: string; headers: Record<string, string> }[] = []
 let answer: Record<string, number> = {}
+/** a provider's error body for a path (else {ok}) */
+let bodies: Record<string, unknown> = {}
 let delayMs = 0
 const stolen: string[] = []
 const other = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch(req) { stolen.push(new URL(req.url).pathname); return new Response('ok') } })
@@ -32,7 +33,7 @@ const fake = Bun.serve({
     if (delayMs) await new Promise((r) => setTimeout(r, delayMs))
     const status = answer[u.pathname] ?? 200
     if (status === 307) return new Response(null, { status: 307, headers: { location: `http://127.0.0.1:${other.port}/steal` } })
-    return Response.json({ ok: status < 300 }, { status })
+    return Response.json(bodies[u.pathname] ?? { ok: status < 300 }, { status })
   },
 })
 const up = `http://127.0.0.1:${fake.port}`
@@ -96,7 +97,8 @@ describe('sealing key and sealed secrets (S-10)', () => {
 describe('adding connections (checked without spending tokens)', () => {
   test('shared subscriptions need an explicit owner choice and acknowledged risk', async () => {
     const initial = await owner.call('GET', '/api/admin/credentials')
-    expect(initial).toMatchObject({ memberOwn: true, sharedSubscriptions: PRODUCT.sharedSubscriptionsDefault })
+    // a team set up on a fresh server starts with sharing off (docs/decisions/20261206-api-key-first-default.md)
+    expect(initial).toMatchObject({ memberOwn: true, sharedSubscriptions: false })
     // an owner who switched sharing off: from here the explicit choice rules, whatever the edition default
     expect(await owner.call('PATCH', '/api/admin/credential-settings', { sharedSubscriptions: false })).toEqual({ memberOwn: true, sharedSubscriptions: false })
     hits.length = 0
@@ -206,6 +208,46 @@ describe('changing, checking, removing', () => {
     answer = {}
     expect((await admin.call('POST', `/api/admin/credentials/${id}/check`)).state).toBe('ok')
     expect((await member.client.try('POST', `/api/admin/credentials/${id}/check`)).status).toBe(403)
+  })
+  test('check again says what it found: connected, still refused (why), or no clear answer; a Claude 403 is never silent', async () => {
+    const path = '/v1/messages/count_tokens'
+    const err = (type: string, message: string) => ({ type: 'error', error: { type, message } })
+    const check = () => admin.call('POST', `/api/admin/credentials/${id}/check`)
+    try {
+      // refused (401): the provider's words are the reason and stay on the row
+      answer = { [path]: 401 }; bodies = { [path]: err('authentication_error', 'OAuth token has been revoked.') }
+      let r = await check()
+      expect(r).toMatchObject({ state: 'invalid', check: { outcome: 'refused', reason: 'authentication_error: OAuth token has been revoked.', why: 'authentication' } })
+      expect(r.providerError).toMatchObject({ status: 401, type: 'authentication_error', message: 'OAuth token has been revoked.' })
+      // still refused, but this check gets no clear answer (busy): unclear, never "still refused" (QA TC-9060)
+      answer = { [path]: 503 }; bodies = {}
+      r = await check()
+      expect(r).toMatchObject({ state: 'invalid', check: { outcome: 'unclear', reason: 'HTTP 503', why: 'overloaded' } })
+      expect(r.providerError).toMatchObject({ status: 401, type: 'authentication_error' })
+      // connected: ok, the saved answer goes
+      answer = {}; bodies = {}
+      r = await check()
+      expect(r).toMatchObject({ state: 'ok', check: { outcome: 'ok', reason: null, why: null }, providerError: null })
+      expect(metaOf(getRow(h.ctx.db, id)!).refusal).toBeUndefined()
+      // no clear answer (busy): nothing changes, try again later
+      answer = { [path]: 503 }; bodies = {}
+      r = await check()
+      expect(r).toMatchObject({ state: 'ok', check: { outcome: 'unclear', reason: 'HTTP 503' } })
+      // a Claude 403 about the account (its organization does not allow OAuth now): marked with its own code and words
+      answer = { [path]: 403 }; bodies = { [path]: err('permission_error', 'OAuth authentication is currently not allowed for this organization.') }
+      r = await check()
+      expect(r).toMatchObject({ state: 'invalid', check: { outcome: 'refused', why: 'org_oauth_blocked' } })
+      expect(r.check.reason).toContain('not allowed for this organization')
+      expect(r.detail).toMatch(/플랜이나 조직이 접속을 허용하지 않아요/)
+      expect(getRow(h.ctx.db, id)!.status_code).toBe('org_oauth_blocked')
+      // another Claude 403 (a region, an IP): reported as unclear with its words, nothing marked
+      answer = {}; bodies = {}
+      await check()
+      answer = { [path]: 403 }; bodies = { [path]: err('permission_error', 'Request not allowed') }
+      r = await check()
+      expect(r).toMatchObject({ state: 'ok', check: { outcome: 'unclear', reason: 'permission_error: Request not allowed', why: 'permission' } })
+      expect(getRow(h.ctx.db, id)!.status).toBe('ok')
+    } finally { answer = {}; bodies = {} }
   })
   test('remove: not a member; gone afterwards', async () => {
     expect((await member.client.try('DELETE', `/api/admin/credentials/${id}`)).status).toBe(403)
@@ -450,6 +492,18 @@ describe('admins change the team\'s AI like the owner; the owner is told, but no
     expect(await admin.call('PATCH', '/api/admin/credential-settings', { memberOwn: true })).toMatchObject({ memberOwn: true })
   })
   const PUBLIC = 'https://93.184.216.34/v1' // a literal public address: no DNS lookup in the test
+  // the settings page asks the model's server whether it takes pictures (engine/api-vision.ts, since #1338), up to 5 s per
+  // address and model: the literal public addresses of these tests answer "not found" at once, as a server that does not
+  // say would (a real host there is never reached; every other address goes through as before)
+  const realFetch = globalThis.fetch
+  beforeAll(() => {
+    globalThis.fetch = Object.assign((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (/^https?:\/\/(93\.184\.216\.\d+|[a-z-]+\.example)(:\d+)?\//.test(url)) return Promise.resolve(new Response('', { status: 404 }))
+      return realFetch(input, init)
+    }, realFetch)
+  })
+  afterAll(() => { globalThis.fetch = realFetch })
   test('an admin edits the API engine settings with their own password; the owner is told (host and model, never the key); the owner\'s own edit tells nobody', async () => {
     told.length = 0
     const keyText = 'engine-key-' + 'q'.repeat(24)
@@ -459,7 +513,7 @@ describe('admins change the team\'s AI like the owner; the owner is told, but no
     expect((await admin.try('PUT', '/api/admin/engines/api-config', { ...body, password: OWNER_PW })).status).toBe(403)
     expect(mine()).toHaveLength(0)
     const r = await admin.call('PUT', '/api/admin/engines/api-config', { ...body, password: adminPw })
-    expect(r).toEqual({ baseUrl: body.baseUrl, model: 'team-model', label: 'Team API', hasKey: true })
+    expect(r).toEqual({ baseUrl: body.baseUrl, model: 'team-model', label: 'Team API', hasKey: true, vision: { choice: null, detected: null } })
     expect(await admin.call('GET', '/api/admin/engines/api-config')).toEqual(r)
     expect(mine()).toHaveLength(1)
     expect(mine()[0]!.to).toEqual([ownerId])
@@ -661,7 +715,9 @@ describe('admins change the team\'s AI like the owner; the owner is told, but no
       await owner.call('PUT', '/api/admin/engines/api-config', { baseUrl: B, model: 'm', label: 'x', key: 'new-key-' + 'n'.repeat(20), password: OWNER_PW })
       await admin.call('POST', '/api/admin/engines/api/check')
       expect(seen.length).toBeGreaterThan(0)
-      expect(seen.every((x) => x.auth === 'Bearer new-key-' + 'n'.repeat(20))).toBe(true)
+      // (the picture probe, engine/api-vision.ts, asks the server's own info paths with no key at all)
+      expect(seen.filter((x) => x.auth !== null).length).toBeGreaterThan(0)
+      expect(seen.every((x) => x.auth === null || x.auth === 'Bearer new-key-' + 'n'.repeat(20))).toBe(true)
       expect(JSON.stringify(seen)).not.toContain(OLD)
       // or with the key removed: nothing is sent
       seen.length = 0

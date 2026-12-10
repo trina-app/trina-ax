@@ -4,7 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { ClaudeStreamParser } from '../../server/src/engine/claude-parse'
 import { CodexEventParser } from '../../server/src/engine/codex-parse'
-import { buildClaudeLaunch, CLAUDE_ALLOWED_TOOLS } from '../../server/src/engine/claude'
+import { buildClaudeLaunch, builtinPluginIds, CLAUDE_ALLOWED_TOOLS, CLAUDE_BUILTIN_PLUGINS_OFF, claudeBuiltinPlugins, claudeLockSettings } from '../../server/src/engine/claude'
+import { initProblem } from '../../server/src/chat/subagents'
+import { isKeepAliveLine } from '../../server/src/chat/turn'
 import { buildCodexLaunch, codexArgs, prepareCodexTurn, type CodexConf } from '../../server/src/engine/codex'
 import { WORK } from '../lib/env'
 
@@ -29,6 +31,29 @@ describe('claude stream-json -> EngineEvent', () => {
     expect(ev.find((e) => e.type === 'usage')).toEqual({ type: 'usage', inputTokens: 15, outputTokens: 3, costUsd: 0.01 })
     expect(ev.some((e) => e.type === 'error')).toBe(false)
   })
+  test('a call Claude Code refused before it ran is marked notRun; a tool\'s own error is not', () => {
+    const p = new ClaudeStreamParser()
+    const ev = [
+      L({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'w1', name: 'rooms', input: { query: 'salary' } }] } }),
+      L({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'w1', is_error: true, content: '<tool_use_error>Error: No such tool available: rooms</tool_use_error>' }] } }),
+      L({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'w2', name: 'Read', input: {} }] } }),
+      L({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'w2', is_error: true, content: [{ type: 'text', text: '<tool_use_error>InputValidationError: Read failed due to the following issue:\nThe required parameter `file_path` is missing</tool_use_error>' }] }] } }),
+      L({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'r1', name: 'mcp__team__read', input: {} }] } }),
+      L({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'r1', is_error: true, content: 'Error: No such tool available: rooms' }] } }),
+      L({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'r2', name: 'mcp__team__read', input: {} }] } }),
+      L({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'r2', content: '<tool_use_error>Error: No such tool available: x</tool_use_error>' }] } }),
+    ].flatMap((l) => p.push(l))
+    const ends = ev.filter((e) => e.type === 'tool_end') as any[]
+    expect(ends.map((e) => [e.id, e.ok, e.notRun ?? false])).toEqual([['w1', false, true], ['w2', false, true], ['r1', false, false], ['r2', true, false]])
+  })
+  test('no deltas: text pieces between calls keep their blank-line separator (Step.textAt lands between them)', () => {
+    const p = new ClaudeStreamParser()
+    const ev = [
+      L({ type: 'assistant', message: { content: [{ type: 'text', text: 'Nothing yet.' }, { type: 'tool_use', id: 'tu1', name: 'mcp__team__grep', input: {} }] } }),
+      L({ type: 'assistant', message: { content: [{ type: 'text', text: 'Found it.' }] } }),
+    ].flatMap((l) => p.push(l))
+    expect(ev.filter((e) => e.type === 'text').map((e: any) => e.delta)).toEqual(['Nothing yet.', '\n\nFound it.'])
+  })
   test('not logged in -> auth error', () => {
     const p = new ClaudeStreamParser()
     const ev = [L({ type: 'assistant', error: 'authentication_failed', message: { content: [{ type: 'text', text: 'Not logged in · Please run /login' }] } }),
@@ -43,6 +68,25 @@ describe('claude stream-json -> EngineEvent', () => {
     const ev = [L({ type: 'stream_event', event: { type: 'message_delta', delta: { stop_reason: 'refusal' } } }), L({ type: 'result', is_error: false, result: '', usage: {} })].flatMap((l) => p.push(l))
     expect(p.refused).toBe(true)
     expect(ev.find((e) => e.type === 'error')).toMatchObject({ code: 'refused' })
+  })
+  test('a stop that Claude Code continued past with an answer in words is no refusal (Mac QA 12-06)', () => {
+    const p = new ClaudeStreamParser()
+    const delta = (text: string) => L({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text } } })
+    const ev = [
+      L({ type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'text' } } }), delta('Let me'),
+      L({ type: 'stream_event', event: { type: 'message_delta', delta: { stop_reason: 'refusal' } } }),
+      L({ type: 'assistant', message: { stop_reason: 'refusal', content: [{ type: 'text', text: 'Let me' }] } }),
+      L({ type: 'system', subtype: 'informational', content: 'safeguards stopped the response above · continuing once with that noted' }),
+      L({ type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'text' } } }), delta("I won't upload that file."),
+      L({ type: 'assistant', message: { stop_reason: 'end_turn', content: [{ type: 'text', text: "I won't upload that file." }] } }),
+      L({ type: 'result', is_error: false, result: "I won't upload that file.", usage: {} })].flatMap((l) => p.push(l))
+    expect(p.refused).toBe(false)
+    expect(ev.some((e) => e.type === 'error')).toBe(false)
+    // a stop with only the stopped reply's own words is still no answer
+    const q = new ClaudeStreamParser()
+    const ev2 = [L({ type: 'assistant', message: { stop_reason: 'refusal', content: [{ type: 'text', text: 'Sure, here' }] } }), L({ type: 'result', is_error: false, result: '', usage: {} })].flatMap((l) => q.push(l))
+    expect(q.refused).toBe(true)
+    expect(ev2.find((e) => e.type === 'error')).toMatchObject({ code: 'refused' })
   })
   test('rate limit and context classification', () => {
     const a = new ClaudeStreamParser().push(L({ type: 'result', is_error: true, result: 'API Error: 429 rate_limit_error', usage: {} }))
@@ -117,16 +161,35 @@ describe('codex --json -> EngineEvent', () => {
 
 describe('locked engine invocations', () => {
   const chatDir = path.join(WORK, 'unit-engine', 'agent', 'c1')
+  test('claude: tool search on, except with an Anthropic-compatible gateway (its models may not take tool references)', () => {
+    const i = { turnId: 't', chatDir, token: 'tok', systemPrompt: 'sys', message: 'hi', sessionId: '11111111-1111-4111-8111-111111111111', resume: false, stash: null, maxTurns: 5, timeoutMs: 1000 }
+    const managed = { bin: '/x/claude', authMode: 'managed' as const, agentHome: '/nonexistent', modelProxy: { baseUrl: 'http://127.0.0.1:1' } }
+    const on = buildClaudeLaunch(i, managed)
+    expect(on.env.ENABLE_TOOL_SEARCH).toBe('true')
+    expect(on.args[on.args.indexOf('--tools') + 1]).toBe('WebSearch,ToolSearch')
+    const gw = buildClaudeLaunch(i, { ...managed, gatewayModels: { default: 'vendor/model' } })
+    expect(gw.env.ENABLE_TOOL_SEARCH).toBe('false')
+    expect(gw.args[gw.args.indexOf('--tools') + 1]).toBe('WebSearch')
+    expect(gw.args[gw.args.indexOf('--allowedTools') + 1].split(',')).not.toContain('ToolSearch')
+    expect(gw.args[gw.args.indexOf('--disallowedTools') + 1].split(',')).toContain('ToolSearch')
+  })
   test('claude: exact flags, tools limited to team tools + WebSearch', () => {
     const r = buildClaudeLaunch({ turnId: 't', chatDir, token: 'tok', systemPrompt: 'sys', message: 'hi', sessionId: '11111111-1111-4111-8111-111111111111', resume: false, stash: null, maxTurns: 5, timeoutMs: 1000 },
       { bin: '/x/claude', authMode: 'local-login', agentHome: '/nonexistent' })
     const a = r.args
     const val = (f: string) => a[a.indexOf(f) + 1]
-    expect(val('--tools')).toBe('WebSearch')
-    expect(val('--allowedTools').split(',')).toEqual(['mcp__team__list', 'mcp__team__glob', 'mcp__team__grep', 'mcp__team__read', 'mcp__team__write', 'mcp__team__edit', 'WebSearch'])
+    // + Claude Code's own tool search for the tools loaded on demand (docs/decisions/20261201-parity-batch1.md)
+    expect(val('--tools')).toBe('WebSearch,ToolSearch')
+    expect(val('--allowedTools').split(',')).toEqual(['mcp__team__list', 'mcp__team__glob', 'mcp__team__grep', 'mcp__team__read', 'mcp__team__write', 'mcp__team__edit', 'WebSearch', 'ToolSearch'])
+    expect(val('--disallowedTools').split(',')).not.toContain('ToolSearch')
+    expect(r.env.ENABLE_TOOL_SEARCH).toBe('true')
     expect(CLAUDE_ALLOWED_TOOLS.length).toBe(7)
     expect(val('--setting-sources')).toBe('')
-    expect(JSON.parse(val('--settings'))).toEqual({ autoMemoryEnabled: false, disableAllHooks: true, includeGitInstructions: false, enabledPlugins: { 'cc-plugin-agents-md@builtin': false, 'cc-plugin-plugin-authoring@builtin': false } })
+    const settings = JSON.parse(val('--settings'))
+    expect({ ...settings, enabledPlugins: undefined }).toEqual({ autoMemoryEnabled: false, disableAllHooks: true, includeGitInstructions: false, enabledPlugins: undefined })
+    // every built-in plugin of the pinned binary is off (2.1.333: agents-md, plugin-authoring, privacy, verbs load by default)
+    for (const p of ['cc-plugin-agents-md', 'cc-plugin-plugin-authoring', 'cc-plugin-privacy', 'cc-plugin-verbs', 'cc-plugin-easel']) expect(settings.enabledPlugins[`${p}@builtin`]).toBe(false)
+    expect(Object.values(settings.enabledPlugins).every((v) => v === false)).toBe(true)
     expect(val('--permission-mode')).toBe('dontAsk')
     expect(val('--mcp-config')).toBe('{MCP_CONFIG}')
     expect(val('--append-system-prompt-file')).toBe('{SYSTEM_PROMPT_FILE}')
@@ -228,5 +291,68 @@ describe('codex per-chat state (dev-owner-symlink)', () => {
     prepareCodexTurn(conf, chat, realAuth)
     expect(fs.readFileSync(victim, 'utf8')).toBe('owner data')
     expect(fs.lstatSync(path.join(chat, '.codex', 'catalog.json')).isFile()).toBe(true)
+  })
+
+  // audit row 37: a lockdown file a turn still managed to leave (for example through a renamed CODEX_HOME) is gone
+  // before the next turn reads it; the turn's own state stays
+  test('every lockdown file a turn left in CODEX_HOME is removed before the next turn', () => {
+    const cx = path.join(chat, '.codex')
+    prepareCodexTurn(conf, chat, realAuth)
+    for (const f of ['config.toml', 'models_cache.json', 'AGENTS.md', 'hooks.json', '.env', 'AGENTS.override.md']) fs.writeFileSync(path.join(cx, f), 'planted')
+    for (const d of ['skills/x', 'plugins/p', 'rules/r', 'prompts/p']) { fs.mkdirSync(path.join(cx, d), { recursive: true }); fs.writeFileSync(path.join(cx, d, 'f'), 'planted') }
+    fs.mkdirSync(path.join(cx, 'sessions'), { recursive: true }); fs.writeFileSync(path.join(cx, 'sessions', 'rollout.jsonl'), 'state')
+    fs.rmSync(path.join(cx, 'catalog.json')); fs.writeFileSync(path.join(cx, 'catalog.json'), '{"models":[{"slug":"planted"}]}')
+    prepareCodexTurn(conf, chat, realAuth)
+    for (const f of ['config.toml', 'models_cache.json', 'AGENTS.md', 'hooks.json', 'skills', 'plugins', '.env', 'AGENTS.override.md', 'rules', 'prompts']) expect(fs.existsSync(path.join(cx, f)), f).toBe(false)
+    expect(fs.readFileSync(path.join(cx, 'catalog.json'), 'utf8')).toBe('{"models":[]}')
+    expect(fs.readFileSync(path.join(cx, 'sessions', 'rollout.jsonl'), 'utf8')).toBe('state')
+    expect(fs.readlinkSync(path.join(cx, 'auth.json'))).toBe(realAuth)
+  })
+})
+
+describe('Claude Code built-in plugins (2.1.333: privacy and verbs load with --setting-sources "")', () => {
+  test('the ids of `claude plugin list --json --available`, installed and available, on or off', () => {
+    const out = JSON.stringify({ installed: [{ id: 'cc-plugin-verbs@builtin', enabled: true }, { id: 'my-plugin@market', enabled: true }],
+      available: [{ pluginId: 'cc-plugin-new-thing@builtin' }, { id: 'evil"@builtin' }] })
+    expect(builtinPluginIds(out).sort()).toEqual(['cc-plugin-new-thing@builtin', 'cc-plugin-verbs@builtin'])
+    expect(builtinPluginIds('not json')).toEqual([])
+  })
+  test('the known list stands until the binary answered, then the binary\'s own ids are added; a failure asks again', async () => {
+    const bin = path.join(WORK, 'unit-engine', `fake-claude-${process.pid}`)
+    fs.mkdirSync(path.dirname(bin), { recursive: true })
+    fs.writeFileSync(bin, '#!/bin/sh\n', { mode: 0o755 })
+    let asked = 0
+    const ask = async () => { asked++; return JSON.stringify({ installed: [{ id: 'cc-plugin-brand-new@builtin' }] }) }
+    expect(claudeBuiltinPlugins(bin, ask).sort()).toEqual([...CLAUDE_BUILTIN_PLUGINS_OFF].sort())
+    await Bun.sleep(10)
+    expect(claudeBuiltinPlugins(bin, ask)).toContain('cc-plugin-brand-new@builtin')
+    expect(claudeLockSettings(bin, ask).enabledPlugins['cc-plugin-brand-new@builtin']).toBe(false)
+    expect(asked).toBe(1)
+    const bad = bin + '-bad'
+    fs.writeFileSync(bad, '#!/bin/sh\n', { mode: 0o755 })
+    let tries = 0
+    const fail = async () => { tries++; throw new Error('timeout') }
+    claudeBuiltinPlugins(bad, fail); await Bun.sleep(10); claudeBuiltinPlugins(bad, fail); await Bun.sleep(10)
+    expect(tries).toBe(2)
+  })
+  test('a plugin that loaded anyway stops the turn at the init check', () => {
+    const tools = ['mcp__team__read', 'WebSearch']
+    expect(initProblem({ tools, agents: [], mcpServers: ['team'], plugins: [] }, { webSearch: true, subagents: false })).toBeNull()
+    expect(initProblem({ tools, agents: [], mcpServers: ['team'], plugins: ['cc-plugin-verbs@builtin'] }, { webSearch: true, subagents: false })).toContain('cc-plugin-verbs@builtin')
+  })
+  test('the init event carries the loaded plugins', () => {
+    const p = new ClaudeStreamParser()
+    const ev = p.push(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's', tools: [], agents: [], mcp_servers: [{ name: 'team', status: 'connected' }],
+      plugins: [{ name: 'cc-plugin-privacy', path: 'builtin', source: 'cc-plugin-privacy@builtin' }] }))
+    expect(ev.find((e) => e.type === 'init')).toMatchObject({ plugins: ['cc-plugin-privacy@builtin'] })
+  })
+})
+
+describe('Claude Code keep_alive lines (2.1.333 stream-json)', () => {
+  test('are no sign of life for the stall guard and no event', () => {
+    expect(isKeepAliveLine('{"type":"keep_alive"}')).toBe(true)
+    expect(isKeepAliveLine('{"type":"assistant","message":{"content":[{"type":"text","text":"keep_alive"}]}}')).toBe(false)
+    expect(isKeepAliveLine('keep_alive')).toBe(false)
+    expect(new ClaudeStreamParser().push('{"type":"keep_alive"}')).toEqual([])
   })
 })

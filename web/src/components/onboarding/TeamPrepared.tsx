@@ -4,7 +4,8 @@
 //   its title, its one line, [예시] (a kept skill's example, only when there is one) and [써 보기] (its form over Home;
 //   자연스러운 글 fills the box with "/humanizer 아래 글을 자연스럽게 다듬어 줘:" and a new line instead: its form has no box
 //   for the text; the box then waits for the person's text before it sends), then "팀 스킬 N개 더 ›". They stay until
-//   the person ran a team skill, however many chats they have.
+//   the person ran a team skill or has PREPARED_SKILL_CHATS chats (then Home's "what my group often asks" can take the
+//   place: docs/DECISIONS.md "Home: what my group often asks").
 // - Team files: while the person has no chats and the team folder holds documents they can read: "{folder} · 파일 n개"
 //   with [물어보기], which puts a question that names the folder in the box as people read it ("예시커피 폴더", never
 //   "groups/…"; names and types only, the brand folder and the skills folder left out as the count leaves them out,
@@ -15,14 +16,18 @@
 // One filled button for a member: the first skill's 써 보기, else 물어보기, else the ready question. Owners and admins get
 // no filled button here (the goal card or the setup row is the one thing on Home: docs/DECISIONS.md "Y") and, with
 // nothing prepared, "스킬 넣기 · 팀 파일 넣기" instead of a question (스킬 넣기 opens 팀 스킬 with the ready-made skills
-// unfolded). `readOnly` (a member under the no-AI card): the rows and 예시 only. Phones (below 768px): a skill row's tap
-// is 써 보기 (it says so at its end, as the files row says 물어보기), with 예시 as its own target at the row's end; the
-// files row is one row. The block reads again when skills, files or access change (once per burst of changes); a failed
-// read is one quiet "다시 불러오기", never the empty state. While its skill rows show, Home leaves 「자주 쓰는 스킬」 out.
+// unfolded). `readOnly` (a member under the no-AI card): the rows and 예시 only. Phones (below 768px; QA TC-253): one row
+// of chips above Home's docked box that scrolls sideways (components/SuggestionRow.tsx): a skill chip's tap is 써 보기 (it
+// says so beside the title, as the files chip says 물어보기), with 예시 as its own target at the chip's end; then the
+// files chip and "팀 스킬 N개 더 ›"; 스킬 넣기 and 팀 파일 넣기 are two chips too (no text links). The block reads again when skills, files or access change (once per burst of changes); a failed
+// read is the calm notice (components/LoadError.tsx, docs/DECISIONS.md "How we show errors": the connection reads again
+// by itself), never red under the box and never the empty state. While the block shows anything, Home leaves "what my
+// group often asks" out: one block under the box at a time.
 import clsx from 'clsx'
 import { ArrowUpLeft, ChevronRight } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { teamFolderPath } from '../../lib/newChat'
 import { labeledPath } from '@mycel/shared'
 import { WORK_HUMANIZER_SKILL, type FileChange, type Locale, type PackCatalogSkill, type PreparedSkill, type TeamPrepared as TeamPreparedData } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
@@ -33,12 +38,17 @@ import { useLocale, useT } from '../../i18n'
 import { accessChanged, filesChanged, reloadAsked, skillsChanged } from '../../store/live'
 import { isAdmin, useMeStrict } from '../../store/session'
 import { quietLink } from './SkillShareReview'
+import { CardHide, useCardHidden } from './CardHide'
 import { SkillExampleViewer } from '../skills/SkillExampleViewer'
 import { SkillFormDialog } from '../skills/SkillForm'
 import { Button, useMediaQuery } from '../ui'
+import { LoadError } from '../LoadError'
+import { chip, SuggestionRow } from '../SuggestionRow'
 
 /** Skill rows on Home before "팀 스킬 N개 더 ›". */
 export const PREPARED_SKILL_ROWS = 3
+/** The skill rows stay until a team skill ran, or until the person has this many chats. */
+export const PREPARED_SKILL_CHATS = 5
 const PHONE = '(max-width: 767.98px)'
 
 /** A file change the block cares about: a skill, the team's group folders, shared/ (the company start of a team that
@@ -50,45 +60,47 @@ const touches = (changes: FileChange[]) => changes.some((c) => [c.path, c.from].
 export const PREPARED_RELOAD_MS = 1500
 
 /** GET /api/skills/examples, read again when skills, team files or access change (as the skills list does), once per
- * burst of changes (PREPARED_RELOAD_MS). `enabled` false: not read. */
-export function useTeamPrepared(enabled = true, again: unknown = null): { data: TeamPreparedData | null; failed: boolean; reload: () => void } {
+ * burst of changes (PREPARED_RELOAD_MS). `enabled` false: not read. A failed read keeps `error` until a read works, so
+ * the notice stays while `reload` reads again (components/LoadError.tsx); `reload`'s promise settles with that read. */
+export function useTeamPrepared(enabled = true, again: unknown = null): { data: TeamPreparedData | null; failed: boolean; error: unknown; reload: () => Promise<void> } {
   const [data, setData] = useState<TeamPreparedData | null>(null)
-  const [failed, setFailed] = useState(false)
-  const [attempt, setAttempt] = useState(0)
+  const [error, setError] = useState<unknown>(null)
+  const loadRef = useRef<(() => Promise<void>) | null>(null)
   useEffect(() => {
     if (!enabled) return
     let live = true, generation = 0
     let timer: ReturnType<typeof setTimeout> | null = null
     const load = () => {
       const g = ++generation
-      api.call(API.skillExamples).then(
-        (d) => { if (live && g === generation) { setData(d); setFailed(false) } },
-        () => { if (live && g === generation) setFailed(true) },
+      return api.call(API.skillExamples).then(
+        (d) => { if (live && g === generation) { setData(d); setError(null) } },
+        (e: unknown) => { if (live && g === generation) setError(e ?? new Error('failed')) },
       )
     }
     const later = () => {
       if (timer) clearTimeout(timer)
-      timer = setTimeout(() => { timer = null; if (live) load() }, PREPARED_RELOAD_MS)
+      timer = setTimeout(() => { timer = null; if (live) void load() }, PREPARED_RELOAD_MS)
     }
-    load()
+    loadRef.current = load
+    void load()
     const offs = [skillsChanged.on(later), accessChanged.on(later), reloadAsked.on(later), filesChanged.on((c) => { if (touches(c)) later() })]
-    return () => { live = false; if (timer) clearTimeout(timer); for (const off of offs) off() }
-  }, [enabled, attempt, again])
-  return { data, failed, reload: () => { setFailed(false); setAttempt((n) => n + 1) } }
+    return () => { live = false; loadRef.current = null; if (timer) clearTimeout(timer); for (const off of offs) off() }
+  }, [enabled, again])
+  return { data, failed: error !== null, error, reload: () => loadRef.current?.() ?? Promise.resolve() }
 }
 
 /** The team folder as people read it: "groups/Acme/회사 자료" → "Acme › 회사 자료", "shared" → "전사 공유" (the top
  * folders' words, shared/src/folder-labels.ts). */
-export const folderLabel = (path: string, locale: Locale = 'ko') => (path.startsWith('groups/') ? path.slice('groups/'.length).split('/').join(' › ') : labeledPath(path, locale, null, ' › '))
+export const folderLabel = (path: string, locale: Locale = 'en') => (path.startsWith('groups/') ? path.slice('groups/'.length).split('/').join(' › ') : labeledPath(path, locale, null, ' › '))
 
 /** 물어보기's question: the folder by the name people read ("예시커피 폴더"), the brand folder (`without[0]`, its name in
  * the team's language) and the skills folder left out in words, as the count leaves them out. */
-export const filesQuestion = (t: (k: 'home.prepared.filesAsk', p: Record<string, string>) => string, f: Pick<NonNullable<TeamPreparedData['teamFolder']>, 'path' | 'without'>, locale: Locale = 'ko') =>
+export const filesQuestion = (t: (k: 'home.prepared.filesAsk', p: Record<string, string>) => string, f: Pick<NonNullable<TeamPreparedData['teamFolder']>, 'path' | 'without'>, locale: Locale = 'en') =>
   t('home.prepared.filesAsk', { folder: folderLabel(f.path, locale), brand: f.without[0] ?? '' })
 
 /** What the block shows for this person (the rules above), apart from the data load. Exported for its test. */
-export function preparedView(d: TeamPreparedData, o: { firstTime: boolean; admin: boolean; readOnly: boolean }) {
-  const skills = d.ranTeamSkill ? [] : d.skills
+export function preparedView(d: TeamPreparedData, o: { firstTime: boolean; admin: boolean; readOnly: boolean; chats?: number }) {
+  const skills = d.ranTeamSkill || (o.chats ?? 0) >= PREPARED_SKILL_CHATS ? [] : d.skills
   const rows = skills.slice(0, PREPARED_SKILL_ROWS)
   const files = o.firstTime && d.teamFolder && d.teamFolder.files > 0 ? d.teamFolder : null
   const empty = !rows.length && !files
@@ -104,41 +116,48 @@ export function preparedView(d: TeamPreparedData, o: { firstTime: boolean; admin
 export interface TeamPreparedProps {
   /** the person has no chats yet: the files row and the ready question can show */
   firstTime: boolean
+  /** how many chats the person has: the skill rows end at PREPARED_SKILL_CHATS */
+  chats?: number
   /** puts a request in the message box (never sends it); `waits`: it needs the person's own text after it, and this
    * line says so under the box while the box holds only the request (nothing is sent meanwhile) */
   onCompose: (text: string, waits?: string) => void
   /** no AI answers the person (a member under the no-AI card): rows and 예시 only */
   readOnly?: boolean
-  /** whether skill rows show, once that is known (false after a failed read): Home leaves 「자주 쓰는 스킬」 out while they
-   * do, so two lists of skills never sit side by side */
-  onSkillRows?: (shown: boolean) => void
+  /** whether the block shows anything, once that is known (false after a failed read): Home leaves "what my group often
+   * asks" out while it does, so one block sits under the box at a time */
+  onShown?: (shown: boolean) => void
 }
 
-export function TeamPrepared({ firstTime, onCompose, readOnly = false, onSkillRows }: TeamPreparedProps) {
+export function TeamPrepared({ firstTime, chats = 0, onCompose, readOnly = false, onShown }: TeamPreparedProps) {
   const t = useT()
   const locale = useLocale()
   const me = useMeStrict()
   const admin = isAdmin(me)
   const phone = useMediaQuery(PHONE)
   const ids = useId()
-  const { data, failed, reload } = useTeamPrepared()
+  const { data, failed, error, reload } = useTeamPrepared()
   const [running, setRunning] = useState<PreparedSkill | null>(null)
   const [viewing, setViewing] = useState<PreparedSkill | null>(null)
   const exampleButtons = useRef(new Map<string, HTMLButtonElement>())
-  const skillRows = data ? preparedView(data, { firstTime, admin, readOnly }).rows.length > 0 : failed ? false : null
+  // its "Hide" (owner 2026-11-20: every Home onboarding card can be closed), kept on the server
+  const card = useCardHidden('preparedCard')
+  const shown = card.hidden ? false : data ? preparedView(data, { firstTime, admin, readOnly, chats }).shown : failed ? false : null
   useEffect(() => {
-    if (skillRows !== null) onSkillRows?.(skillRows)
+    if (shown !== null) onShown?.(shown)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [skillRows])
+  }, [shown])
+  if (card.hidden) return null
   if (failed && !data) {
+    // the calm notice (the connection: it reads again by itself, and the block shows when a read works); never red
+    // under the box, and never the empty state
     return (
-      <p className="mt-6 text-center text-label text-muted" data-testid="team-prepared-failed">
-        <button type="button" className={clsx(quietLink, 'touch-hit')} onClick={reload} data-testid="team-prepared-retry">{t('home.prepared.retry')}</button>
-      </p>
+      <div className="mt-6" data-testid="team-prepared-failed">
+        <LoadError error={error} onRetry={reload} soft what="team-prepared" />
+      </div>
     )
   }
   if (!data) return null
-  const v = preparedView(data, { firstTime, admin, readOnly })
+  const v = preparedView(data, { firstTime, admin, readOnly, chats })
   if (!v.shown) return null
 
   const tryIt = (s: PreparedSkill) => {
@@ -152,7 +171,8 @@ export function TeamPrepared({ firstTime, onCompose, readOnly = false, onSkillRo
     <button
       ref={(el) => { if (el) exampleButtons.current.set(s.path, el); else exampleButtons.current.delete(s.path) }}
       type="button"
-      className={clsx(quietLink, 'shrink-0 text-label max-md:flex max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-center max-md:px-3', !phone && 'touch-hit')}
+      // phones: the chip's end, behind a hairline, plain words (no underline)
+      className={clsx(quietLink, 'shrink-0 text-label max-md:flex max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-center max-md:self-stretch max-md:border-l max-md:border-line max-md:px-3 max-md:text-muted max-md:no-underline', !phone && 'touch-hit')}
       aria-haspopup="dialog"
       aria-label={t('skillPack.exampleNamed', { title: s.title })}
       onClick={() => setViewing(s)}
@@ -166,31 +186,63 @@ export function TeamPrepared({ firstTime, onCompose, readOnly = false, onSkillRo
 
   return (
     <section
-      className="mt-6 md:rounded-2xl md:border md:border-line md:px-4 md:py-3"
+      className="mt-6 max-md:mt-2 max-md:mb-1 md:rounded-2xl md:border md:border-line md:px-4 md:py-3"
       aria-labelledby={`${ids}-title`}
       data-testid="team-prepared"
       data-state={v.ready ? 'ready' : v.add ? 'add' : 'prepared'}
       data-primary={v.primary ?? undefined}
     >
-      <h2 id={`${ids}-title`} className="mb-1 text-sm font-semibold max-md:px-3">{heading}</h2>
-      {(v.rows.length > 0 || v.files) && (
-        <ul className="md:divide-y md:divide-line" data-testid="team-prepared-rows">
+      {/* phones: a small heading over the one row */}
+      <div className="mb-1 flex items-center justify-between gap-3 max-md:mb-0 max-md:pb-1.5">
+        <h2 id={`${ids}-title`} className="min-w-0 text-list-head font-semibold text-list-head-ink">{heading}</h2>
+        <CardHide onClick={card.hide} label={t('homeCards.hidePrepared', { title: heading })} testId="team-prepared-hide" className="max-md:-my-3" />
+      </div>
+      {phone && (v.rows.length > 0 || v.files) && (
+        <SuggestionRow testId="team-prepared-rows">
           {v.rows.map((s, i) => {
             const filled = v.primary === 'skill' && i === 0
-            return phone ? (
-              <li key={s.path} className="flex items-center" data-testid="team-prepared-skill" data-path={s.path} data-primary={filled || undefined}>
+            return (
+              <li key={s.path} className={clsx(chip, 'w-72 items-stretch hover:bg-surface')} data-testid="team-prepared-skill" data-path={s.path} data-primary={filled || undefined}>
                 {readOnly ? (
-                  <div className="min-w-0 flex-1 px-3 py-1.5"><SkillText s={s} /></div>
+                  <div className="flex min-w-0 flex-1 items-center px-3 py-2"><SkillText s={s} /></div>
                 ) : (
-                  <button type="button" onClick={() => tryIt(s)} aria-label={t('home.prepared.tryNamed', { title: s.title })} className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-3 py-1.5 text-left transition hover:bg-hover" data-testid="team-prepared-try">
+                  // named by what it shows (the title, its line, 써 보기), so what is read out is what is seen
+                  <button type="button" onClick={() => tryIt(s)} className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-2xl px-3 py-2 text-left transition hover:bg-hover" data-testid="team-prepared-try">
                     <SkillText s={s} />
-                    {/* what the tap does, as the files row says 물어보기 */}
-                    <span className={clsx('shrink-0 text-label font-medium', filled ? 'text-accent-text' : 'text-muted')} aria-hidden data-testid="team-prepared-try-label">{t('home.prepared.try')}</span>
+                    {/* what the tap does, as the files chip says 물어보기 */}
+                    <span className={clsx('shrink-0 self-start text-label leading-5 font-medium', filled ? 'text-accent-text' : 'text-muted')} data-testid="team-prepared-try-label">{t('home.prepared.try')}</span>
                   </button>
                 )}
                 {example(s)}
               </li>
-            ) : (
+            )
+          })}
+          {v.files && (
+            <li className="flex shrink-0" data-testid="team-prepared-files" data-primary={v.primary === 'files' || undefined}>
+              {readOnly ? (
+                <p className={clsx(chip, 'px-3 text-sm hover:bg-surface')}><span className="font-medium text-ink">{t('home.prepared.files')}</span><span className="text-muted"> · {count(v.files)}</span></p>
+              ) : (
+                <button type="button" onClick={() => askFiles(v.files!)} className={clsx(chip, 'gap-2 px-3 text-sm')} data-testid="team-prepared-ask">
+                  <span className="whitespace-nowrap"><span className="font-medium text-ink">{t('home.prepared.files')}</span><span className="text-muted"> · {count(v.files)}</span></span>
+                  <span className={clsx('shrink-0 text-label font-medium', v.primary === 'files' ? 'text-accent-text' : 'text-muted')}>{t('home.prepared.ask')}</span>
+                </button>
+              )}
+            </li>
+          )}
+          {v.more > 0 && (
+            <li className="flex shrink-0">
+              <Link to="/skills" className={clsx(chip, 'gap-0.5 px-3 text-label whitespace-nowrap text-muted')} data-testid="team-prepared-more">
+                {t('home.prepared.more', { n: v.more })} <ChevronRight size={14} aria-hidden />
+              </Link>
+            </li>
+          )}
+        </SuggestionRow>
+      )}
+      {!phone && (v.rows.length > 0 || v.files) && (
+        <ul className="md:divide-y md:divide-line" data-testid="team-prepared-rows">
+          {v.rows.map((s, i) => {
+            const filled = v.primary === 'skill' && i === 0
+            return (
               <li key={s.path} className="flex min-h-11 items-center gap-3 py-1.5" data-testid="team-prepared-skill" data-path={s.path} data-primary={filled || undefined}>
                 <span className="w-32 shrink-0 truncate text-sm font-medium text-ink" title={s.title}>{s.title}</span>
                 <span className="min-w-0 flex-1 truncate text-label text-muted" title={s.summary}>{s.summary}</span>
@@ -205,23 +257,12 @@ export function TeamPrepared({ firstTime, onCompose, readOnly = false, onSkillRo
           })}
           {v.more > 0 && (
             <li className="md:py-1.5">
-              <Link to="/skills" className="inline-flex min-h-11 items-center gap-0.5 rounded-lg text-label text-muted transition hover:text-ink max-md:px-3 md:min-h-8" data-testid="team-prepared-more">
+              <Link to="/skills" className="inline-flex min-h-11 items-center gap-0.5 rounded-lg text-label text-muted transition hover:text-ink md:min-h-8" data-testid="team-prepared-more">
                 {t('home.prepared.more', { n: v.more })} <ChevronRight size={14} aria-hidden />
               </Link>
             </li>
           )}
-          {v.files && (phone ? (
-            <li data-testid="team-prepared-files" data-primary={v.primary === 'files' || undefined}>
-              {readOnly ? (
-                <p className="flex min-h-11 items-center px-3 text-sm"><span className="min-w-0 flex-1 truncate"><span className="font-medium text-ink">{t('home.prepared.files')}</span><span className="text-muted"> · {count(v.files)}</span></span></p>
-              ) : (
-                <button type="button" onClick={() => askFiles(v.files!)} aria-label={t('home.prepared.askNamed')} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-sm transition hover:bg-hover" data-testid="team-prepared-ask">
-                  <span className="min-w-0 flex-1 truncate"><span className="font-medium text-ink">{t('home.prepared.files')}</span><span className="text-muted"> · {count(v.files)}</span></span>
-                  <span className={clsx('shrink-0 text-label font-medium', v.primary === 'files' ? 'text-accent-text' : 'text-muted')} aria-hidden>{t('home.prepared.ask')}</span>
-                </button>
-              )}
-            </li>
-          ) : (
+          {v.files && (
             <li className="flex min-h-11 items-center gap-3 py-1.5" data-testid="team-prepared-files" data-primary={v.primary === 'files' || undefined}>
               <span className="w-32 shrink-0 text-sm font-medium text-ink">{t('home.prepared.files')}</span>
               <span className="min-w-0 flex-1 truncate text-label text-muted" title={v.files.path}>{folderLabel(v.files.path, locale)} · {count(v.files)}</span>
@@ -231,17 +272,24 @@ export function TeamPrepared({ firstTime, onCompose, readOnly = false, onSkillRo
                 </Button>
               )}
             </li>
-          ))}
+          )}
         </ul>
       )}
       {v.ready && <ReadyQuestion hasProfile={data.hasProfile} onCompose={onCompose} />}
-      {v.add && (
-        <p className="py-1.5 text-label text-muted max-md:px-3" data-testid="team-prepared-add">
+      {v.add && (phone ? (
+        // phones: two chips (not underlined words), the same two ways
+        <div className="flex gap-2 text-label text-muted" data-testid="team-prepared-add">
+          <Link to={SKILL_CATALOG} className={clsx(chip, 'px-3')} data-testid="team-prepared-add-skills">{t('home.prepared.addSkills')}</Link>
+          <span className="sr-only"> · </span>
+          <Link to={teamFolderPath()} className={clsx(chip, 'px-3')} data-testid="team-prepared-add-files">{t('home.prepared.addFiles')}</Link>
+        </div>
+      ) : (
+        <p className="py-1.5 text-label text-muted" data-testid="team-prepared-add">
           <Link to={SKILL_CATALOG} className={clsx(quietLink, 'touch-hit')} data-testid="team-prepared-add-skills">{t('home.prepared.addSkills')}</Link>
           <span aria-hidden> · </span>
-          <Link to="/files" className={clsx(quietLink, 'touch-hit')} data-testid="team-prepared-add-files">{t('home.prepared.addFiles')}</Link>
+          <Link to={teamFolderPath()} className={clsx(quietLink, 'touch-hit')} data-testid="team-prepared-add-files">{t('home.prepared.addFiles')}</Link>
         </p>
-      )}
+      ))}
       {running && <SkillFormDialog path={running.path} onClose={() => setRunning(null)} />}
       {viewing?.example && <SkillExampleViewer skill={asCatalog(viewing)} onClose={() => setViewing(null)} returnTo={exampleButtons.current.get(viewing.path) ?? null} />}
     </section>

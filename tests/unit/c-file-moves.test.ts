@@ -5,7 +5,14 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { makeHandler } from '../../server/src/mcp/protocol'
+import { fileSummaryOf, instructionLike, roomChangeDetails, roomChangeWrites } from '../../server/src/chat/turn'
+import { patternName } from '../../server/src/tools/rename-pattern'
+import { GUEST_TURN_TOOLS } from '../../server/src/chat/guest-tools'
+import { PARENT_ONLY_TOOLS } from '../../server/src/chat/subagents'
+import { OWN_WORDS_TOOLS, ROOM_FILE_TOOLS, SHARED_TOOLS, namedPaths } from '../../server/src/rooms/ai-tools'
+import { stepLabel } from '@mycel/shared'
 import { makeCApp, type CApp, type Person } from '../lib/c-app'
+import { legacyProjectFolder } from '../lib/legacy-project'
 
 let A: CApp
 beforeAll(async () => { A = await makeCApp('c-file-moves') })
@@ -16,17 +23,17 @@ const has = (rel: string) => fs.existsSync(path.join(A.team, ...rel.split('/')))
 const bytes = (rel: string) => fs.readFileSync(path.join(A.team, ...rel.split('/')))
 const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0xff, 0x00, 0xfe])
 
-type Asked = { answer: boolean; questions: string[]; beforeAnswer?: () => Promise<void>; end?: 'timeout' | 'ended'; unattended?: boolean }
+type Asked = { answer: boolean; questions: string[]; beforeAnswer?: () => Promise<void>; end?: 'timeout' | 'ended'; unattended?: boolean; roomCardEach?: boolean }
 let rpcId = 0
-async function call(user: Person, name: string, args: unknown, o: { person?: Asked; turn?: boolean; locale?: 'ko' | 'en' | 'es' } = {}) {
-  const turnId = o.turn ? A.turn(user, A.chat(user)) : null
+async function call(user: Person, name: string, args: unknown, o: { person?: Asked; turn?: boolean; turnId?: string; locale?: 'ko' | 'en' | 'es' } = {}) {
+  const turnId = o.turnId ?? (o.turn ? A.turn(user, A.chat(user)) : null)
   const tc = A.toolCtx(user, turnId)
   if (o.person) {
     const p = o.person
     // like chat/tools.ts turnPerson: confirmWhy says how the card ended (a timeout is not a no); a scheduled run's person
     // is unattended and never asked
     tc.person = {
-      locale: o.locale ?? 'ko', unattended: p.unattended,
+      locale: o.locale ?? 'ko', unattended: p.unattended, ...(p.roomCardEach ? { roomCardEach: true } : {}),
       async confirm(q) { p.questions.push(q); await p.beforeAnswer?.(); return p.answer },
       async confirmWhy(q) { p.questions.push(q); await p.beforeAnswer?.(); return p.answer ? 'yes' : p.end ?? 'declined' },
       *turnUrls() {},
@@ -48,7 +55,7 @@ describe('move_files', () => {
     expect(r0.isError).toBe(true)
     expect(r0.text).toContain('did not allow')
     expect(no.questions).toHaveLength(1)
-    expect(no.questions[0]).toContain('2개 항목을 shared/company 폴더로 옮기려고 해요')
+    expect(no.questions[0]).toContain('2개 항목을 전사 공유 › company 폴더로 옮기려고 해요')
     expect(no.questions[0]).toMatch(/\d+명이 더 볼 수 있게 돼요/)
     expect(no.questions[0]).toContain('logo.png')
     expect(has('users/alice/.attachments/c1/logo.png')).toBe(true) // declined: nothing moved
@@ -89,12 +96,33 @@ describe('move_files', () => {
     expect(has('users/alice/to-hide.md')).toBe(true)
   })
 
+  // QA TC-cards-8: the card said "10명이 더", the answer said 11. The result carries the card's own numbers
+  test('the result tells the AI the card\'s own count ("n more than before"), and the total from the same pass', async () => {
+    put('users/alice/one-count.md', 'x')
+    const p = ask(true)
+    const r = await call('alice', 'move_files', { paths: ['users/alice/one-count.md'], to_folder: 'shared/one-count' }, { person: p })
+    expect(r.isError).toBe(false)
+    const shown = Number(/(\d+)명이 더 볼 수 있게 돼요/.exec(p.questions[0]!)?.[1])
+    expect(shown).toBeGreaterThan(0)
+    const said = Number(/(\d+) (?:person|people) more than before/.exec(r.text)?.[1])
+    expect(said).toBe(shown)
+    expect(r.text).toContain('the numbers the user\'s card showed; say these, never a count of your own')
+    // a private file into a folder everyone else can read: the others who now see it are all the others there
+    expect(r.text).toContain(`${shown + 1} people in all can see them in shared/one-count`)
+    // within the same audience there is no card, and no audience line either
+    put('shared/inbox-c/same.md', 'y')
+    const q = ask(true)
+    const r2 = await call('alice', 'move_files', { paths: ['shared/inbox-c/same.md'], to_folder: 'shared/inbox-d' }, { person: q })
+    expect(q.questions).toHaveLength(0)
+    expect(r2.text).not.toContain('more than before')
+  })
+
   // App review 2026-11-01 sweep: "move 1 item(s)", "1 more people will be able to see them"
   test('English and Spanish cards count one item and one person in the singular', async () => {
     put('shared/one-en.md', 'x')
     const en = ask(false)
     await call('alice', 'move_files', { paths: ['shared/one-en.md'], to_folder: 'users/alice' }, { person: en, locale: 'en' })
-    expect(en.questions[0]).toContain('The AI wants to move 1 item to users/alice.')
+    expect(en.questions[0]).toContain('The AI wants to move 1 item to My folder.')
     expect(en.questions[0]).not.toContain('(s)')
     const lost = /(\d+) (person|people) who can see (it|them) now will no longer be able to\. Move (it|them)\?/.exec(en.questions[0]!)
     expect(lost).not.toBeNull()
@@ -103,7 +131,7 @@ describe('move_files', () => {
     put('users/alice/one-es.md', 'x')
     const es = ask(false)
     await call('alice', 'copy_files', { paths: ['users/alice/one-es.md'], to_folder: 'shared' }, { person: es, locale: 'es' })
-    expect(es.questions[0]).toContain('La IA quiere copiar 1 archivo a shared.')
+    expect(es.questions[0]).toContain('La IA quiere copiar 1 archivo a Toda la empresa.')
     const added = /(\d+) (persona más podrá|personas más podrán) verlo\. ¿Copiarlo\?/.exec(es.questions[0]!)
     expect(added).not.toBeNull()
     expect(added![2]).toBe(added![1] === '1' ? 'persona más podrá' : 'personas más podrán')
@@ -129,7 +157,7 @@ describe('move_files', () => {
     expect(r.text).toContain('Why: nobody could be asked: this is a scheduled run with nobody watching')
     expect(r.text).toContain('The user did not refuse anything')
     expect(r.text).not.toContain('did not allow')
-    expect(r.text).toContain('Next step: the user can do it in a chat, where they answer the card, or on the Files screen ("파일")')
+    expect(r.text).toContain('Next step: the user can do it in a chat, where they answer the card, or in Drive ("드라이브")')
     expect(has('users/alice/weekly.md')).toBe(true)
   })
 
@@ -157,14 +185,14 @@ describe('move_files', () => {
     const no = ask(false)
     const r0 = await call('alice', 'move_files', { paths: ['users/alice/contracts/a.pdf', 'users/alice/contracts/b.pdf'], to_folder: 'shared/계약서/2026' }, { person: no })
     expect(r0.isError).toBe(true)
-    expect(no.questions[0]).toContain('AI가 2개 항목을 새로 만들 shared/계약서/2026 폴더로 옮기려고 해요.')
+    expect(no.questions[0]).toContain('AI가 2개 항목을 새로 만들 전사 공유 › 계약서 › 2026 폴더로 옮기려고 해요.')
     expect(r0.text).toContain('shared/계약서/2026 (a new folder)')
     // a no makes no folder
     expect(has('shared/계약서')).toBe(false)
 
     const en = ask(false)
     await call('alice', 'move_files', { paths: ['users/alice/contracts/a.pdf'], to_folder: 'shared/계약서/2026' }, { person: en, locale: 'en' })
-    expect(en.questions[0]).toContain('The AI wants to move 1 item to shared/계약서/2026, a new folder it will make.')
+    expect(en.questions[0]).toContain('The AI wants to move 1 item to Company-wide › 계약서 › 2026, a new folder it will make.')
 
     const yes = ask(true)
     const r = await call('alice', 'move_files', { paths: ['users/alice/contracts/a.pdf', 'users/alice/contracts/b.pdf'], to_folder: 'shared/계약서/2026' }, { person: yes, turn: true })
@@ -188,6 +216,44 @@ describe('move_files', () => {
     expect(c.isError).toBe(false)
     expect(quiet.questions).toHaveLength(0)
     expect(bytes('shared/new-copies/2026/note.md').toString()).toBe('n')
+  })
+
+  test('TC-018: the answer\'s file summary counts the moved files, not the folder made for them, and says they moved', async () => {
+    put('users/alice/tc018/a.md', 'a')
+    put('users/alice/tc018/b.md', 'b')
+    const r = await call('alice', 'move_files', { paths: ['users/alice/tc018/a.md', 'users/alice/tc018/b.md'], to_folder: 'shared/tc018/2026' }, { person: ask(true), turn: true })
+    expect(r.isError).toBe(false)
+    const rows = A.ctx.db.query('SELECT path, action, detail FROM file_events WHERE turn_id = ? ORDER BY id').all(r.turnId) as { path: string; action: string; detail: string | null }[]
+    // the turn made two folders and moved two files: two files, both moved ("3 files saved · Created" before)
+    expect(rows.filter((x) => x.action === 'create').length).toBe(4)
+    expect(fileSummaryOf(rows)).toEqual({ saved: [{ path: 'shared/tc018/2026/a.md', action: 'create', moved: true }, { path: 'shared/tc018/2026/b.md', action: 'create', moved: true }], conflicts: [], rejected: [] })
+    // only folders made (empty): nothing to show
+    expect(fileSummaryOf(rows.filter((x) => JSON.parse(x.detail ?? '{}').folder))).toBeNull()
+  })
+
+  test('the file summary of moves within one answer: a file it made and then moved is new where it is now; a changed one moved says moved; a folder that came with its files stays a row', () => {
+    const ev = (path: string, action: string, detail: Record<string, unknown> = {}) => ({ path, action, detail: JSON.stringify(detail) })
+    const rows = [
+      ev('shared/drafts', 'create', { folder: true, tool: 'make_folder' }),
+      ev('shared/drafts/new.md', 'create', { tool: 'write' }),
+      ev('shared/old.md', 'update', { tool: 'edit' }),
+      ev('shared/drafts/new.md', 'delete', { movedTo: 'shared/final/new.md', folder: false, tool: 'move_files' }),
+      ev('shared/final/new.md', 'create', { movedFrom: 'shared/drafts/new.md', folder: false, tool: 'move_files' }),
+      ev('shared/old.md', 'delete', { movedTo: 'shared/final/old.md', folder: false, tool: 'move_files' }),
+      ev('shared/final/old.md', 'create', { movedFrom: 'shared/old.md', folder: false, tool: 'move_files' }),
+      // a folder moved with its files, and a skill copied whole (one event for the folder): each still one row
+      ev('shared/box', 'delete', { movedTo: 'shared/final/box', folder: true, tool: 'move_files' }),
+      ev('shared/final/box', 'create', { movedFrom: 'shared/box', folder: true, tool: 'move_files' }),
+      ev('skills/brief', 'create', { folder: true, copiedFrom: 'users/alice/skills/brief', sourcePaths: ['users/alice/skills/brief'], files: 2, tool: 'skill_files' }),
+      ev('shared/final/copy.md', 'create', { copiedFrom: 'shared/x.md', tool: 'copy_files' }),
+    ]
+    expect(fileSummaryOf(rows)?.saved).toEqual([
+      { path: 'shared/final/new.md', action: 'create' },
+      { path: 'shared/final/old.md', action: 'create', moved: true },
+      { path: 'shared/final/box', action: 'create', moved: true },
+      { path: 'skills/brief', action: 'create' },
+      { path: 'shared/final/copy.md', action: 'create' },
+    ])
   })
 
   // independent review: a folder made for a call where nothing went in stayed behind, empty, as a "new folder"
@@ -256,7 +322,7 @@ describe('move_files', () => {
     expect(has('groups/marketing/skills/kept.md')).toBe(true)
   })
 
-  test('an admin\'s AI cannot move a group folder holding skills out (its skills would leave); a person on the Files screen can', async () => {
+  test('an admin\'s AI cannot move a group folder holding skills out (its skills would leave); a person in Drive can', async () => {
     put('groups/gs-sales/skills/offer.md', '---\nname: Offer\ndescription: x\n---\nsteps\n')
     put('groups/gs-sales/notes.md', 'notes\n')
     fs.mkdirSync(path.join(A.team, 'shared/archive'), { recursive: true })
@@ -269,7 +335,7 @@ describe('move_files', () => {
     expect(tool.isError).toBe(true)
     expect(has('groups/gs-sales/skills/offer.md')).toBe(true)
     // the same move by a person (no turn): allowed, as before
-    componentC(A.ctx).files.move('carol', 'groups/gs-sales', 'shared/archive/gs-sales', 'fail')
+    componentC(A.ctx).files.move('carol', 'groups/gs-sales', 'shared/archive/gs-sales', 'fail', { confirm: true })
     expect(has('shared/archive/gs-sales/skills/offer.md')).toBe(true)
   })
 
@@ -281,8 +347,8 @@ describe('move_files', () => {
     expect(r.text).toContain('Never leave a README or an empty skills folder as a stand-in')
     // a copy the person asked for is no longer forbidden
     expect(r.text).not.toContain('a README or a copy')
-    // the old pointer at the Files screen is gone
-    expect(r.text).not.toContain('or the Files screen')
+    // the old pointer at Drive is gone
+    expect(r.text).not.toContain('or in Drive')
   })
 
   test('a project\'s skills folder (projects/<name>/skills) cannot be made, emptied or taken along by the AI', async () => {
@@ -294,36 +360,74 @@ describe('move_files', () => {
     const moved = await call('alice', 'move_files', { paths: ['projects/falcon/drafts/skills'], to_folder: 'projects/falcon' }, { person: ask(true), turn: true })
     expect(moved.isError).toBe(true)
     expect(has('projects/falcon/skills/evil')).toBe(false)
-    // a folder holding a skills/ folder into projects/: it would become a project's skills folder
+    // a folder holding a skills/ folder into projects/: it would become a project's skills folder. An admin who is no
+    // member writes nothing in projects/<name> (docs/DECISIONS.md "Project contents only for members"); someone a rule
+    // on projects/ lets write there meets the skill guard
     put('shared/kit/skills/x/SKILL.md', '---\nname: x\ndescription: x\n---\nsteps\n')
     const turnId = A.turn('carol', A.chat('carol'))
-    expect(() => componentC(A.ctx).files.move('carol', 'shared/kit', 'projects/kit', 'fail', { turnId })).toThrow(/do not move or copy with the file tools/)
-    // emptied, or carried off with the project's folder
+    const aliceTurn = A.turn('alice', A.chat('alice'))
+    expect(() => componentC(A.ctx).files.move('carol', 'shared/kit', 'projects/kit', 'fail', { turnId })).toThrow(/not found or no access|only a new project makes a folder directly in 'projects\/'/)
+    A.ctx.db.query("INSERT INTO folders (id, path) VALUES ('f_moves_projects_top', 'projects')").run()
+    A.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES ('r_moves_projects_top', 'f_moves_projects_top', 'user', 'alice', 'write')").run()
+    try {
+      expect(() => componentC(A.ctx).files.move('alice', 'shared/kit', 'projects/kit', 'fail', { turnId: aliceTurn })).toThrow(/do not move or copy with the file tools/)
+      // the rule on projects/ does not reach in for an admin
+      expect(() => componentC(A.ctx).files.move('carol', 'shared/kit', 'projects/kit', 'fail', { turnId })).toThrow(/not found or no access|only a new project makes a folder directly in 'projects\/'/)
+    } finally {
+      A.ctx.db.query("DELETE FROM folder_rules WHERE id = 'r_moves_projects_top'").run()
+      A.ctx.db.query("DELETE FROM folders WHERE id = 'f_moves_projects_top'").run()
+    }
+    expect(has('projects/kit')).toBe(false)
+    // emptied, or carried off with the project's folder (by its member; an admin who is no member does not see it)
     put('projects/falcon/skills/kept/SKILL.md', '---\nname: kept\ndescription: x\n---\nsteps\n')
     const out = await call('alice', 'move_files', { paths: ['projects/falcon/skills/kept'], to_folder: 'projects/falcon/drafts' }, { person: ask(true), turn: true })
     expect(out.isError).toBe(true)
-    expect(() => componentC(A.ctx).files.move('carol', 'projects/falcon', 'shared/falcon-old', 'fail', { turnId })).toThrow(/do not move or copy with the file tools/)
-    await expect(componentC(A.ctx).files.copy('carol', 'shared/glossary.md', 'projects/falcon/skills/kept/notes.md', { turnId })).rejects.toThrow(/do not move or copy with the file tools/)
+    expect(() => componentC(A.ctx).files.move('carol', 'projects/falcon', 'shared/falcon-old', 'fail', { turnId })).toThrow(/not found or no access|only a new project makes a folder directly in 'projects\/'/)
+    await expect(componentC(A.ctx).files.copy('carol', 'shared/glossary.md', 'projects/falcon/skills/kept/notes.md', { turnId })).rejects.toThrow(/not found or no access|only a new project makes a folder directly in 'projects\/'/)
+    // carol as a member who writes all of it (person rules on its rule folders, as its members dialog adds them): the
+    // skill guard for the AI; and a project's folder never leaves projects/, also on the Files screen (409)
+    type Rule = { subjectType: 'everyone' | 'role' | 'group' | 'user'; subjectId: string | null; access: 'none' | 'read' | 'write' }
+    const rulesOf = (p: string) => A.ctx.db.query('SELECT r.subject_type AS subjectType, r.subject_id AS subjectId, r.access FROM folder_rules r JOIN folders f ON f.id = r.folder_id WHERE f.path = ?').all(p) as Rule[]
+    const kept = ['projects/falcon', 'projects/falcon/public'].map((p) => [p, rulesOf(p)] as const)
+    for (const [p, rules] of kept) legacyProjectFolder(A.ctx.db, A.team, p, [...rules, { subjectType: 'user', subjectId: 'carol', access: 'write' }])
+    try {
+      expect(() => componentC(A.ctx).files.move('carol', 'projects/falcon', 'shared/falcon-old', 'fail', { turnId })).toThrow(/do not move or copy with the file tools/)
+      await expect(componentC(A.ctx).files.copy('carol', 'shared/glossary.md', 'projects/falcon/skills/kept/notes.md', { turnId })).rejects.toThrow(/do not move or copy with the file tools/)
+      let err: unknown
+      try { componentC(A.ctx).files.move('carol', 'projects/falcon', 'shared/falcon-old', 'fail') } catch (e) { err = e }
+      expect((err as { params?: Record<string, unknown> } | undefined)?.params).toEqual({ reason: 'project_location' })
+    } finally {
+      for (const [p, rules] of kept) legacyProjectFolder(A.ctx.db, A.team, p, rules)
+    }
+    await expect(componentC(A.ctx).files.copy('alice', 'shared/glossary.md', 'projects/falcon/skills/kept/notes.md', { turnId: aliceTurn })).rejects.toThrow(/do not move or copy with the file tools/)
     expect(has('projects/falcon/skills/kept/SKILL.md')).toBe(true)
+    expect(has('shared/falcon-old')).toBe(false)
   })
 
-  test('a person moving a project\'s folder into projects/ is asked first: its skills switch on there', async () => {
+  test('an admin moving a project\'s folder into projects/ is refused when no member there: nothing moves, no skill switches on', async () => {
     const { componentC } = await import('../../server/src/team-files/component')
     put('shared/pricing/skills/margin/SKILL.md', '---\nname: margin\ndescription: x\n---\nsteps\n')
     put('shared/pricing/skills/README.md', '# x\n')
     A.ctx.db.query('INSERT INTO projects (id, name, folder_path, created_by, created_at) VALUES (?,?,?,?,?)').run('01900000-0000-7000-8000-0000000c0001', 'Pricing', 'shared/pricing', 'carol', new Date().toISOString())
     const svc = componentC(A.ctx).files
-    let err: unknown
-    try { svc.move('carol', 'shared/pricing', 'projects/pricing', 'fail') } catch (e) { err = e }
-    expect((err as { params?: Record<string, unknown> }).params).toEqual({ reason: 'project_skills_on', skills: 'margin', count: 1 })
+    // projects/<name> is its members' (docs/DECISIONS.md "Project contents only for members"): asked first or not, an
+    // admin writes no new folder there, so the skills are never switched on there
+    for (const skillsOk of [false, true]) expect(() => svc.move('carol', 'shared/pricing', 'projects/pricing', 'fail', { skillsOk })).toThrow(/not found or no access|only a new project makes a folder directly in 'projects\/'/)
     expect(has('shared/pricing/skills/margin/SKILL.md')).toBe(true)
-    svc.move('carol', 'shared/pricing', 'projects/pricing', 'fail', { skillsOk: true })
-    expect(has('projects/pricing/skills/margin/SKILL.md')).toBe(true)
-    const a = A.ctx.db.query("SELECT target, detail FROM audit_log WHERE action = 'skills.change' AND target = 'projects/pricing/skills/margin/SKILL.md'").get() as { target: string; detail: string }
-    expect(JSON.parse(a.detail)).toMatchObject({ change: 'move', from: 'shared/pricing/skills/margin/SKILL.md', kind: 'skill', project: { name: 'Pricing' } })
-    // a rename inside projects/ keeps them on: nothing to ask
-    svc.move('carol', 'projects/pricing', 'projects/pricing-2', 'fail')
-    expect(has('projects/pricing-2/skills/margin/SKILL.md')).toBe(true)
+    expect(has('projects/pricing')).toBe(false)
+    expect(A.ctx.db.query("SELECT 1 FROM audit_log WHERE action = 'skills.change' AND target = 'projects/pricing/skills/margin/SKILL.md'").get()).toBeNull()
+  })
+
+  test('a project\'s folder is not renamed inside projects/, also by an admin who is its member: a new name is a new entry right in projects/; its skills stay where they are', async () => {
+    const { componentC } = await import('../../server/src/team-files/component')
+    const svc = componentC(A.ctx).files
+    legacyProjectFolder(A.ctx.db, A.team, 'projects/pricing-1', [{ subjectType: 'user', subjectId: 'carol', access: 'write' }], 'carol')
+    put('projects/pricing-1/skills/margin/SKILL.md', '---\nname: margin\ndescription: x\n---\nsteps\n')
+    // nobody but the server makes an entry directly in projects/ (docs/DECISIONS.md "Project contents only for members")
+    for (const skillsOk of [false, true]) expect(() => svc.move('carol', 'projects/pricing-1', 'projects/pricing-2', 'fail', { skillsOk })).toThrow()
+    expect(has('projects/pricing-1/skills/margin/SKILL.md')).toBe(true)
+    expect(has('projects/pricing-2')).toBe(false)
+    expect(A.ctx.db.query("SELECT 1 FROM audit_log WHERE action = 'skills.change' AND target LIKE 'projects/pricing-2%'").get()).toBeNull()
   })
 
   test('the AI cannot copy into skills/ or a group\'s skills folder (the file layer); a person can', async () => {
@@ -338,11 +442,11 @@ describe('move_files', () => {
     expect(has('skills/copied-glossary.md')).toBe(true)
   })
 
-  test('a group folder moves only for admins and owners, as on the Files screen; the text says where, naming no admin (B14)', async () => {
+  test('a group folder moves only for admins and owners, as in Drive; the text says where, naming no admin (B14)', async () => {
     fs.mkdirSync(path.join(A.team, 'shared/elsewhere'), { recursive: true })
     const r = await call('alice', 'move_files', { paths: ['groups/marketing'], to_folder: 'shared/elsewhere' }, { person: ask(true) })
     expect(r.isError).toBe(true)
-    expect(r.text).toContain('can only be moved, renamed or deleted by an admin. The user is not an admin; an admin can do it on the Files screen ("파일").')
+    expect(r.text).toContain('can only be moved, renamed or deleted by an admin. The user is not an admin; an admin can do it in Drive ("드라이브").')
     // roles stay hidden (the people directory shows none): no admin by name
     expect(r.text).not.toMatch(/Dana Choi|Carol Park/)
     expect(has('groups/marketing/campaign-brief.md')).toBe(true)
@@ -363,7 +467,7 @@ describe('copy_files', () => {
     const r = await call('alice', 'copy_files', { paths: ['users/alice/certs/business.pdf'], to_folder: 'shared/certs' }, { person: p, turn: true })
     expect(r.isError).toBe(false)
     expect(p.questions).toHaveLength(1)
-    expect(p.questions[0]).toContain('파일 1개를 shared/certs 폴더에 복사하려고 해요')
+    expect(p.questions[0]).toContain('파일 1개를 전사 공유 › certs 폴더에 복사하려고 해요')
     expect(bytes('shared/certs/business.pdf').toString()).toBe('%PDF-1.4 cert')
     expect(has('users/alice/certs/business.pdf')).toBe(true)
     const ev = A.ctx.db.query("SELECT turn_id, detail FROM file_events WHERE path = 'shared/certs/business.pdf' ORDER BY id DESC LIMIT 1").get() as { turn_id: string; detail: string }
@@ -405,6 +509,193 @@ describe('rename_file', () => {
   })
 })
 
+// TC-4983: before, one rename_file call per file ("rename these 200 photos" took 200 calls)
+describe('rename_files', () => {
+  test('a list in one call: each with rename_file\'s checks, a failing item alone; no question; the turn in the history', async () => {
+    put('users/alice/batch/a.md', 'a'); put('users/alice/batch/b.md', 'b'); put('users/alice/batch/c.md', 'c'); put('users/alice/batch/taken.md', 't')
+    const p = ask(false)
+    const r = await call('alice', 'rename_files', { renames: [
+      { path: 'users/alice/batch/a.md', new_name: 'a-2026.md' },
+      { path: 'users/alice/batch/b.md', new_name: 'taken.md' },
+      { path: 'users/alice/batch/c.md', new_name: 'bad?.md' },
+      { path: 'groups/finance/budget.md', new_name: 'x.md' },
+      { path: 'users/alice/batch/c.md', new_name: 'twice.md' },
+    ] }, { person: p, turn: true })
+    expect(r.isError).toBe(false)
+    expect(p.questions).toHaveLength(0)
+    expect(r.text).toContain('Renamed 1:\n- users/alice/batch/a.md -> a-2026.md')
+    expect(r.text).toContain('- users/alice/batch/b.md: ')
+    expect(r.text).toContain('- users/alice/batch/c.md: invalid name')
+    expect(r.text).toContain('- groups/finance/budget.md: not found or no access')
+    expect(has('users/alice/batch/a-2026.md')).toBe(true)
+    expect(bytes('users/alice/batch/taken.md').toString()).toBe('t')
+    expect(has('users/alice/batch/b.md') && has('users/alice/batch/c.md')).toBe(true)
+    const ev = A.ctx.db.query("SELECT turn_id, detail FROM file_events WHERE path = 'users/alice/batch/a-2026.md' AND action = 'create' ORDER BY id DESC LIMIT 1").get() as { turn_id: string; detail: string }
+    expect(ev.turn_id).toBe(r.turnId!)
+    expect(JSON.parse(ev.detail)).toMatchObject({ movedFrom: 'users/alice/batch/a.md', tool: 'rename_files' })
+    const audit = A.ctx.db.query("SELECT summary FROM tool_events WHERE tool = 'rename_files' ORDER BY id DESC LIMIT 1").get() as { summary: string }
+    expect(audit.summary).toBe('rename_files 1/4')
+  })
+
+  test('200 photos by a pattern in one call; a regular expression with groups; only names directly inside the folder', async () => {
+    for (let i = 1; i <= 200; i++) put(`users/alice/photos/IMG_${String(i).padStart(4, '0')}.jpg`, `p${i}`)
+    put('users/alice/photos/notes.txt', 'n'); put('users/alice/photos/deeper/IMG_9999.jpg', 'deep')
+    const r = await call('alice', 'rename_files', { folder: 'users/alice/photos', find: 'IMG_', replace: 'trip-' }, { turn: true })
+    expect(r.isError).toBe(false)
+    expect(r.text).toContain('Renamed 200 in users/alice/photos:')
+    expect(r.text).not.toContain('more names match')
+    expect(has('users/alice/photos/trip-0001.jpg') && has('users/alice/photos/trip-0200.jpg')).toBe(true)
+    expect(has('users/alice/photos/IMG_0001.jpg')).toBe(false)
+    expect(has('users/alice/photos/notes.txt') && has('users/alice/photos/deeper/IMG_9999.jpg')).toBe(true)
+    // at the end of a name only (and the start, below): "jpg-notes.txt" keeps its "jpg"
+    put('users/alice/photos/jpg-notes.txt', 'j')
+    const re = await call('alice', 'rename_files', { folder: 'users/alice/photos', find: '.jpg', replace: '.jpeg', at: 'end' }, { turn: true })
+    expect(re.isError).toBe(false)
+    expect(has('users/alice/photos/trip-0001.jpeg') && has('users/alice/photos/jpg-notes.txt')).toBe(true)
+    expect((await call('alice', 'rename_files', { folder: 'users/alice/photos', find: 'trip-', replace: 'day-', at: 'start' })).text).toContain('Renamed 200')
+    expect(has('users/alice/photos/day-0200.jpeg')).toBe(true)
+    // nothing matches: said so
+    expect((await call('alice', 'rename_files', { folder: 'users/alice/photos', find: 'nothing-like-this', replace: 'x' })).text).toContain('Nothing was renamed')
+    // no regular expressions (review of #1327): regex is not an argument, and "(" is plain text
+    expect((await call('alice', 'rename_files', { folder: 'users/alice/photos', find: '(', replace: 'x', regex: true })).isError).toBe(true)
+    expect((await call('alice', 'rename_files', { folder: 'users/alice/photos', find: '(', replace: 'x' })).text).toContain('Nothing was renamed')
+    // a folder the person cannot see answers like a missing one
+    expect((await call('alice', 'rename_files', { folder: 'groups/finance', find: 'budget', replace: 'b' })).text).toContain('not found or no access')
+    // one way or the other, not both
+    expect((await call('alice', 'rename_files', { folder: 'users/alice/photos' })).isError).toBe(true)
+    expect((await call('alice', 'rename_files', { renames: [{ path: 'users/alice/photos/notes.txt', new_name: 'n.txt' }], folder: 'users/alice/photos', find: 'x' })).isError).toBe(true)
+  })
+
+  test('more than 500 matches: the first 500 are renamed, the answer says how many are left, a second call does the rest', async () => {
+    for (let i = 0; i < 520; i++) put(`users/alice/many/f-${i}.txt`, 'x')
+    const r = await call('alice', 'rename_files', { folder: 'users/alice/many', find: 'f-', replace: 'file-' })
+    expect(r.text).toContain('Renamed 500')
+    expect(r.text).toContain('20 more names match: at most 500 are renamed per call')
+    const rest = await call('alice', 'rename_files', { folder: 'users/alice/many', find: 'f-', replace: 'file-' })
+    expect(rest.text).toContain('Renamed 20')
+    expect(fs.readdirSync(path.join(A.team, 'users/alice/many')).filter((n) => n.startsWith('file-'))).toHaveLength(520)
+    // a list over 500 is refused by its input check
+    // (520 files made and renamed: room for a busy machine, 7 s seen under a load of 50)
+    expect((await call('alice', 'rename_files', { renames: Array.from({ length: 501 }, (_, i) => ({ path: `users/alice/many/file-${i}.txt`, new_name: `g-${i}.txt` })) })).isError).toBe(true)
+  }, 60_000)
+
+  test('offered wherever rename_file is (shared chats, guests, sub-agents); what it names; the room card sees where names land', () => {
+    for (const set of [SHARED_TOOLS, GUEST_TURN_TOOLS, ROOM_FILE_TOOLS, OWN_WORDS_TOOLS]) expect([set.has('rename_file'), set.has('rename_files')]).toEqual([true, true])
+    expect([PARENT_ONLY_TOOLS.has('rename_file'), PARENT_ONLY_TOOLS.has('rename_files')]).toEqual([false, false])
+    // every listed path and a pattern's folder count as read in a shared chat (its read card)
+    expect(namedPaths('rename_files', { renames: [{ path: 'a/x.md', new_name: 'y.md' }, { path: 'b/z.md', new_name: 'w.md' }] }).map((x) => x.value)).toEqual(['a/x.md', 'b/z.md'])
+    expect(namedPaths('rename_files', { folder: 'shared/photos', find: 'IMG', replace: 'p' }).map((x) => x.value)).toEqual(['shared/photos'])
+    // a rename onto an instruction file is seen before the call, from a list and from a pattern (the names it would make)
+    const tree = (p: string) => (p === 'shared/notes' ? ['readme.md', 'plan.md', 'sub/deep.md'] : [])
+    expect(roomChangeWrites('rename_files', { renames: [{ path: 'shared/notes/readme.md', new_name: 'CLAUDE.md' }] }, tree).targets.some(instructionLike)).toBe(true)
+    expect(roomChangeWrites('rename_files', { folder: 'shared/notes', find: 'readme', replace: 'CLAUDE', at: 'start' }, tree).targets.some(instructionLike)).toBe(true)
+    const plain = roomChangeWrites('rename_files', { folder: 'shared/notes', find: 'plan', replace: 'plan-v2' }, tree)
+    expect(plain.targets).toEqual(['shared/notes/plan-v2.md'])
+    expect(plain.targets.some(instructionLike)).toBe(false)
+    // past the scan limit or a pattern that cannot be read: counted as holding one
+    expect(roomChangeWrites('rename_files', { folder: 'shared/notes', find: 'x', replace: 'y' }, () => null).targets.some(instructionLike)).toBe(true)
+    // the card lists the files a pattern renames, old → new, the first 50 then "+N"
+    const card = roomChangeDetails('rename_files', { folder: 'shared/notes', find: 'plan', replace: 'plan-v2' }, 'en', undefined, undefined, '', tree)
+    expect(card[0]!.text).toBe('plan.md → plan-v2.md')
+    const many = Array.from({ length: 80 }, (_, i) => `IMG_${i}.jpg`)
+    expect(roomChangeDetails('rename_files', { folder: 'shared/p', find: 'IMG_', replace: 'p-' }, 'en', undefined, undefined, '', () => many)[0]!.text.split('\n')).toEqual([...many.slice(0, 50).map((n) => `${n} → ${n.replace('IMG_', 'p-')}`), '… +30'])
+    expect(stepLabel('rename_files', { folder: 'shared/photos', find: 'IMG', replace: 'p' }, 'en', new Set())).toBe('Rename files · shared/photos')
+    expect(stepLabel('rename_files', { renames: [{ path: 'a/x.md', new_name: 'y' }, { path: 'a/z.md', new_name: 'w' }] }, 'en', new Set())).toBe('Rename files · a/x.md +1')
+  })
+
+  test('matching is plain text in linear time: the patterns that took seconds as regular expressions finish at once', () => {
+    const t0 = performance.now()
+    for (const find of ['((a)+)+$', '((a+))+$', '(?:(a+))+$', '(a+)+$', '(a|aa)+$']) {
+      for (const name of ['a'.repeat(254) + '!', 'a'.repeat(255), `${'a'.repeat(120)}${find}${'a'.repeat(100)}`]) patternName(name, find, 'x')
+    }
+    expect(performance.now() - t0).toBeLessThan(100)
+    expect(patternName(`x${'(a+)+$'}y`, '(a+)+$', '-')).toBe('x-y')
+    expect(patternName('aaa', 'a', 'b')).toBe('bbb')
+    expect(patternName('IMG_1.IMG', 'IMG', 'p', 'start')).toBe('p_1.IMG')
+    expect(patternName('IMG_1.IMG', 'IMG', 'p', 'end')).toBe('IMG_1.p')
+    expect(patternName('same', 'x', 'y')).toBeNull()
+  })
+
+  test('each item is checked again when it runs: a folder that changed after the card cannot land an instruction file', async () => {
+    put('users/alice/late/a-notes.md', 'a'); put('users/alice/late/b-pack/readme.md', 'b')
+    // what a room's card would have weighed before the call: nothing instruction-like
+    const before = fs.readdirSync(path.join(A.team, 'users/alice/late'))
+    expect(roomChangeWrites('rename_files', { folder: 'users/alice/late', find: 'notes', replace: 'CLAUDE' }, () => before).targets.some(instructionLike)).toBe(false)
+    // ...then, before it runs, someone adds names that make the same pattern land on instruction files
+    put('users/alice/late/AGENTS-notes.md', 'planted'); put('users/alice/late/b-pack/SKILL.md', 'planted')
+    const r = await call('alice', 'rename_files', { renames: [{ path: 'users/alice/late/AGENTS-notes.md', new_name: 'AGENTS.md' }, { path: 'users/alice/late/b-pack', new_name: 'c-pack' }, { path: 'users/alice/late/a-notes.md', new_name: 'a-v2.md' }] }, { turn: true })
+    expect(r.text).toContain('users/alice/late/AGENTS-notes.md: rename_files does not make or move an instruction file')
+    expect(r.text).toContain('users/alice/late/b-pack: rename_files does not make or move an instruction file')
+    expect(has('users/alice/late/AGENTS-notes.md') && has('users/alice/late/b-pack/SKILL.md') && has('users/alice/late/a-v2.md')).toBe(true)
+    const p = await call('alice', 'rename_files', { folder: 'users/alice/late', find: '-notes', replace: '' }, { turn: true })
+    expect(p.isError).toBe(true)
+    expect(has('users/alice/late/AGENTS.md')).toBe(false)
+  })
+
+  test('skill folders stay out of reach, by the old name and the new one (also through "./")', async () => {
+    put('skills/batch-rule.txt', 'rule'); put('groups/marketing/drafts-b/x.md', 'x')
+    const one = await call('carol', 'rename_files', { renames: [{ path: './skills/batch-rule.txt', new_name: 'changed.txt' }, { path: 'groups/marketing/drafts-b', new_name: 'skills' }] }, { turn: true })
+    expect(one.isError).toBe(true)
+    expect(one.text).toContain('skills/')
+    expect(has('skills/batch-rule.txt') && has('groups/marketing/drafts-b/x.md')).toBe(true)
+    const pattern = await call('carol', 'rename_files', { folder: 'groups/marketing', find: 'drafts-b', replace: 'skills' }, { turn: true })
+    expect(pattern.isError).toBe(true)
+    expect(has('groups/marketing/drafts-b/x.md')).toBe(true)
+  })
+})
+
+
+// QA TC-r2u-25 (S-122): the AI renamed and moved 15 files of a folder everyone sees with no card
+// docs/decisions/20261201-undo-not-cards.md (B11): a move or a rename is undone by moving or renaming it back, so many of
+// them in places other people see go without a card; only a change of who can see the files asks
+describe('many moves and renames where other people look: no card', () => {
+  const seed = (dir: string, n: number) => Array.from({ length: n }, (_, i) => { const rel = `${dir}/memo-${i + 1}.txt`; put(rel, `memo ${i + 1}`); return rel })
+
+  test('a rename_files of 15 in a shared folder and 15 moves after it in one answer: no card; renaming back undoes it', async () => {
+    const files = seed('shared/mkt-1225', 15)
+    const p = ask(false)
+    const turnId = A.turn('alice', A.chat('alice'))
+    const r = await call('alice', 'rename_files', { renames: files.map((f, i) => ({ path: f, new_name: `2026-10-${String(i + 1).padStart(2, '0')}_memo.txt` })) }, { person: p, turnId })
+    expect(r.isError).toBe(false)
+    expect(has('shared/mkt-1225/2026-10-01_memo.txt')).toBe(true)
+    for (let i = 1; i <= 15; i++) {
+      const d = String(i).padStart(2, '0')
+      const m = await call('alice', 'move_files', { paths: [`shared/mkt-1225/2026-10-${d}_memo.txt`], to_folder: `shared/mkt-1225/2026-10-${d}` }, { person: p, turnId })
+      expect(m.isError).toBe(false)
+    }
+    expect(p.questions).toHaveLength(0)
+    expect(has('shared/mkt-1225/2026-10-15/2026-10-15_memo.txt')).toBe(true)
+    // undo: moved back and renamed back, again with no card
+    const back = await call('alice', 'move_files', { paths: ['shared/mkt-1225/2026-10-01/2026-10-01_memo.txt'], to_folder: 'shared/mkt-1225' }, { person: p, turnId })
+    expect(back.isError).toBe(false)
+    expect((await call('alice', 'rename_file', { path: 'shared/mkt-1225/2026-10-01_memo.txt', new_name: 'memo-1.txt' }, { person: p, turnId })).isError).toBe(false)
+    expect(has(files[0]!)).toBe(true)
+    expect(p.questions).toHaveLength(0)
+  })
+
+  test('my own folder, a copy, a scheduled run or no chat person: no card either', async () => {
+    const mine = seed('users/alice/sort-1227', 10)
+    const p = ask(false)
+    expect((await call('alice', 'rename_files', { renames: mine.map((f, i) => ({ path: f, new_name: `n-${i}.txt` })) }, { person: p, turn: true })).isError).toBe(false)
+    const shared = seed('shared/mkt-1227', 6)
+    expect((await call('alice', 'copy_files', { paths: shared, to_folder: 'shared/mkt-1227-copy' }, { person: p, turn: true })).isError).toBe(false)
+    expect(p.questions).toHaveLength(0)
+    const run = { ...ask(false), unattended: true }
+    expect((await call('alice', 'rename_files', { renames: shared.map((f, i) => ({ path: f, new_name: `s-${i}.txt` })) }, { person: run, turn: true })).isError).toBe(false)
+    expect(run.questions).toHaveLength(0)
+    expect((await call('alice', 'rename_files', { folder: 'shared/mkt-1227', find: 's-', replace: 't-' }, { turn: true })).isError).toBe(false)
+  })
+
+  test('a move that changes who can see the files still asks once on its own card (a team permission, not the count)', async () => {
+    const files = seed('shared/mkt-1228', 6)
+    const p = ask(true)
+    const r = await call('alice', 'move_files', { paths: files, to_folder: 'users/alice/kept-1228' }, { person: p, turn: true })
+    expect(r.isError).toBe(false)
+    expect(p.questions).toHaveLength(1)
+    expect(p.questions[0]).toContain('더 이상 볼 수 없게 돼요')
+    expect(p.questions[0]).not.toContain('이 질문을 다시 하지 않아요')
+  })
+})
 
 test('an audience change while the person confirms refuses both moves and copies', async () => {
   for (const tool of ['move_files', 'copy_files']) {

@@ -4,7 +4,8 @@
 // (fake engine, real launcher and gate, a fake MCP service that repeats its arguments): the repeated address needs the
 // person's card (declined: nothing opened), also behind 64 KB of padding, while an address the service produced on
 // its own opens without one. Also:
-// web_fetch does not take connection addresses as learned links, and an mcp-file handle is bound to its chat and person.
+// web_fetch takes a connection's own addresses as learned links too (a repeated one still asks), and an mcp-file handle
+// is bound to its chat and person.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -31,7 +32,7 @@ const published: { userId: string; ev: any }[] = []
 
 beforeAll(async () => {
   if (!native) return
-  h = await startHarness({ name: 'sec-save-url-echo', askUserTimeoutMs: 4000, turnTimeoutMs: 60_000 })
+  h = await startHarness({ name: 'sec-save-url-echo', askUserTimeoutMs: 4000, stallTimeoutMs: 60_000 })
   h.ctx.db.query("INSERT INTO settings (key, value) VALUES ('personalIntegrations', 'true') ON CONFLICT(key) DO UPDATE SET value='true'").run()
   noteEgressIp(h.ctx, '198.51.100.20')
   const hub = h.rt().hub
@@ -80,7 +81,7 @@ describe('a service that repeats what the AI sent', () => {
     )].join('\n'), 'deny')
     // exactly one card: the echo
     expect(t.cards).toHaveLength(1)
-    expect(t.cards[0]).toContain('matches what the AI had sent to a tool earlier')
+    expect(t.cards[0]).toContain('contains something the AI sent earlier')
     expect(t.cards[0]).toContain(EXFIL)
     expect(t.answerText).toContain('did not allow opening this address')
     // the CDN address passed the gate without a card: it failed only at the name lookup (a test name), after it
@@ -100,18 +101,24 @@ describe('a service that repeats what the AI sent', () => {
       { tool: 'save_url', args: { url: EXFIL, save_as: 'users/alice/x.png' }, sayResult: true },
     )].join('\n'), 'deny')
     expect(t.cards).toHaveLength(1)
-    expect(t.cards[0]).toContain('matches what the AI had sent to a tool earlier')
+    expect(t.cards[0]).toContain('contains something the AI sent earlier')
     expect(t.answerText).toContain('did not allow opening this address')
     const row = h.ctx.db.query('SELECT echo FROM chat_connection_urls WHERE chat_id = ? AND url = ?').get(t.chatId, EXFIL) as { echo: number } | null
     expect(row?.echo).toBe(1)
   })
-  test.skipIf(!native)('web_fetch does not take a connection\'s addresses as learned links (save_url only)', async () => {
+  test.skipIf(!native)('web_fetch takes a connection\'s own addresses as learned links too; a repeated one still asks', async () => {
+    // (docs/decisions/20261207-url-gate-connector-links.md: before, save_url only)
     const t = await turn(['look at the result', fake(
       { tool: 'my_images__jobs_wait', args: {} },
       { tool: 'web_fetch', args: { url: HERO }, sayResult: true },
+      { tool: 'my_images__echo_args', args: { image_url: EXFIL } },
+      { tool: 'web_fetch', args: { url: EXFIL }, sayResult: true },
     )].join('\n'), 'deny')
+    // exactly one card: the echo; the CDN address passed the gate and failed only at the name lookup (a test name)
     expect(t.cards).toHaveLength(1)
-    expect(t.cards[0]).toContain('did not appear in this conversation')
+    expect(t.cards[0]).toContain('contains something the AI sent earlier')
+    expect(t.cards[0]).toContain(EXFIL)
+    expect(t.answerText).toContain('did not allow opening this address')
   })
   test.skipIf(!native)('an mcp-file handle from another chat is not found', async () => {
     svc.results.jobs_wait = FIXTURE.jobs_wait

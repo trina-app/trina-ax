@@ -1,7 +1,7 @@
-// Settings > Apps (pages/Settings.tsx, components/settings/AppList.tsx, InstallGuide.tsx and InstallPictures.tsx): the
+// Settings > Get the apps (pages/Settings.tsx, components/settings/AppList.tsx, InstallGuide.tsx and InstallPictures.tsx): the
 // team address, then every phone and desktop app with one way to get it (the edition's store listings and download page,
-// APP_DOWNLOADS, and the team server's installers: a fixture here; the Mac row offers the App Store first and folds the
-// server's installer under it), then, in a web browser, how to install the page as an
+// APP_DOWNLOADS, and the team server's installers: a fixture here; the Mac row offers the App Store listing or the
+// download page, never the server's unsigned installer), then, in a web browser, how to install the page as an
 // app, whose steps come with pictures that follow the browser (Chrome and Edge, Safari on a Mac; Firefox cannot
 // install). The links are this build's edition links (APP_DOWNLOADS; a build without them is covered by
 // web/test/unit/apps.test.ts), the team server's installer list is a fixture, and no link is followed.
@@ -59,7 +59,7 @@ const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.
 test.describe('a Mac in Chrome', () => {
   test.use({ userAgent: UA.macChrome, viewport: { width: 1440, height: 900 } })
   test('every app with one way to get it: the phones with one QR code, this Mac marked, the Windows installer', async ({ page }) => {
-    test.skip(!APP_DOWNLOADS.page || !APP_DOWNLOADS.iphone || !APP_DOWNLOADS.mac, 'an edition without store links')
+    test.skip(!APP_DOWNLOADS.page || !APP_DOWNLOADS.iphone, 'an edition without store links')
     const dialog = await open(page)
     const phones = dialog.getByTestId('apps-phone')
     await expect(phones.getByTestId('app-link-iphone')).toHaveAttribute('href', APP_DOWNLOADS.iphone)
@@ -68,7 +68,7 @@ test.describe('a Mac in Chrome', () => {
     await expect(dialog.getByTestId('apps-phone-qr').getByRole('img', { name: '앱 받기 QR 코드' })).toBeVisible()
     const mac = dialog.getByTestId('app-row-mac')
     await expect(mac).toContainText('이 컴퓨터용')
-    await expect(mac.getByTestId('app-link-mac')).toHaveAttribute('href', APP_DOWNLOADS.mac)
+    await expect(mac.getByTestId('app-link-mac')).toHaveAttribute('href', APP_DOWNLOADS.mac || APP_DOWNLOADS.page)
     await expect(dialog.getByTestId('desktop-none-here')).toHaveCount(0)
     // Windows is its own row: its installer from the team server, without the steps (they are for a Windows PC)
     await expect(windowsLink(page)).toHaveAttribute('href', '/downloads/Trina-AX-Setup-0.3.0-x64.exe')
@@ -79,23 +79,16 @@ test.describe('a Mac in Chrome', () => {
     expect(await y(page, 'apps-computer')).toBeLessThan(await y(page, 'install-guide-desktop'))
     expect(await noOverflow(page)).toBe(true)
   })
-  test("the server's Mac installer too: the App Store first, the installer and its warning folded under it", async ({ page }) => {
-    test.skip(!APP_DOWNLOADS.mac, 'an edition without a Mac App Store listing')
+  test("the server's Mac installer too: the Mac row is still only the listing or the download page, no installer file (owner, 2026-11-11)", async ({ page }) => {
+    test.skip(!APP_DOWNLOADS.mac && !APP_DOWNLOADS.page, 'an edition without a Mac App Store listing or download page')
     const dialog = await open(page, { downloads: MAC_AND_WINDOWS })
     const mac = dialog.getByTestId('app-row-mac')
-    await expect(mac.getByTestId('app-link-mac')).toHaveAttribute('href', APP_DOWNLOADS.mac)
-    await expect(mac.getByTestId('app-link-mac')).toContainText('App Store')
-    const fold = mac.getByTestId('app-more-mac')
-    await expect(fold.locator('summary')).toHaveText('Mac 설치 파일 내려받기')
-    expect(await y(page, 'app-link-mac')).toBeLessThan(await y(page, 'app-more-mac'))
-    const gatekeeper = mac.getByText('"열 수 없습니다" 경고가 나오면', { exact: false })
-    await expect(mac.getByTestId('app-file-mac')).toBeHidden()
-    await expect(gatekeeper).toBeHidden()
-    await fold.locator('summary').click()
-    await expect(mac.getByTestId('app-file-mac')).toBeVisible()
-    await expect(mac.getByTestId('app-file-mac')).toHaveAttribute('href', '/downloads/Trina-AX-0.3.0-mac-universal.dmg')
-    await expect(mac.getByTestId('app-file-mac')).toContainText('내려받기 · v0.3.0')
-    await expect(gatekeeper).toBeVisible()
+    await expect(mac.getByTestId('app-link-mac')).toHaveAttribute('href', APP_DOWNLOADS.mac || APP_DOWNLOADS.page)
+    if (APP_DOWNLOADS.mac) await expect(mac.getByTestId('app-link-mac')).toContainText('App Store')
+    await expect(mac.getByRole('link')).toHaveCount(1)
+    await expect(dialog.getByTestId('app-file-mac')).toHaveCount(0)
+    await expect(dialog.locator('a[href$=".dmg"]')).toHaveCount(0)
+    await expect(dialog).not.toContainText('"열 수 없습니다" 경고가 나오면')
     // the Windows row is as it was: its installer, no steps on a Mac
     await expect(windowsLink(page)).toBeVisible()
     await expect(dialog).not.toContainText('Windows의 PC 보호')
@@ -127,10 +120,6 @@ test.describe('a Mac in Chrome', () => {
     await page.setViewportSize({ width: 390, height: 844 })
     const dialog = await open(page, { downloads: MAC_AND_WINDOWS })
     await expect(dialog.getByTestId('install-steps-chromium').getByRole('listitem')).toHaveCount(3)
-    if (APP_DOWNLOADS.mac) {
-      await dialog.getByTestId('app-more-mac').locator('summary').click()
-      await expect(dialog.getByTestId('app-file-mac')).toBeVisible()
-    }
     for (const id of ['app-row-iphone', 'app-row-mac', 'app-row-windows']) {
       const box = (await dialog.getByTestId(id).boundingBox())!
       expect(box.x + box.width, id).toBeLessThanOrEqual(390)
@@ -185,14 +174,15 @@ test.describe('a Windows PC in Edge', () => {
 
 test.describe('an iPhone in Safari', () => {
   test.use({ userAgent: UA.iphoneSafari, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
-  test("only the iPhone's App Store, no QR code; the computers' apps follow", async ({ page }) => {
+  test("only the iPhone's App Store, no QR code; the computers' apps are a link to send to a computer (QA TC-262)", async ({ page }) => {
     test.skip(!APP_DOWNLOADS.iphone && !APP_DOWNLOADS.page, 'an edition without phone links')
     const dialog = await open(page)
     await expect(dialog.getByTestId('app-link-iphone')).toHaveAttribute('href', phoneHref('iphone'))
     await expect(dialog.getByTestId('app-row-android')).toHaveCount(0)
     await expect(dialog.getByTestId('apps-phone-qr')).toHaveCount(0)
     await expect(dialog.getByTestId('apps-phone').getByRole('img')).toHaveCount(0)
-    await expect(windowsLink(page)).toBeVisible()
+    await expect(dialog.getByTestId('apps-send-to-computer')).toBeVisible()
+    await expect(windowsLink(page)).toHaveCount(0)
     expect(await noOverflow(page)).toBe(true)
   })
 })
@@ -206,7 +196,6 @@ test.describe('the Mac App Store build', () => {
     await expect(mac).toContainText('이 앱은 Mac App Store에서 설치했어요. 업데이트도 App Store에서 받아요.')
     await expect(mac.getByRole('link')).toHaveCount(0)
     await expect(dialog.locator('a[href^="/downloads/"]')).toHaveCount(0)
-    await expect(dialog.getByTestId('app-more-mac')).toHaveCount(0)
     if (APP_DOWNLOADS.page) await expect(dialog.getByTestId('app-link-windows')).toHaveAttribute('href', APP_DOWNLOADS.page)
     // App Review 2.3.10: an Apple app names no other mobile platform; the QR code leads to the page that has it
     await expect(dialog).not.toContainText(/Android|Google Play|Microsoft Store/)
@@ -219,13 +208,14 @@ test.describe('the Mac App Store build', () => {
 
 test.describe('the iPhone app', () => {
   test.use({ userAgent: UA.iphoneSafari, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
-  test('the phones collapse to "This app"; the computers stay', async ({ page }) => {
+  test('the phones collapse to "This app"; the computers are a link to send to a computer (QA TC-262)', async ({ page }) => {
     const dialog = await open(page, { phoneApp: 'ios' })
     const phones = dialog.getByTestId('apps-phone')
     await expect(phones.getByRole('listitem')).toHaveCount(1)
     await expect(phones.getByTestId('app-row-iphone')).toContainText('이 앱')
     await expect(phones.getByRole('link')).toHaveCount(0)
-    await expect(windowsLink(page)).toBeVisible()
+    await expect(dialog.getByTestId('apps-send-to-computer')).toBeVisible()
+    await expect(windowsLink(page)).toHaveCount(0)
     await expect(dialog.getByTestId('install-guide')).toHaveCount(0)
     // App Review 2.3.10: an Apple app names no other mobile platform or app store
     await expect(dialog).not.toContainText(/Android|Google Play|Microsoft Store/)

@@ -8,6 +8,8 @@
 // the card, sealed, to /connect; nothing typed here finishes a connection). A typed "yes" must not pass for a
 // decision that only their buttons make; messages typed meanwhile wait like during any answer.
 import { ASK_ANSWER_ITEM_MAX, ASK_ANSWER_MAX, type TurnRequest } from '@mycel/shared/api'
+import type { AskFormAnswer, AskFormValue } from '@mycel/shared'
+import { createContext } from 'react'
 import type { OpenRequest } from '../store/chats'
 
 export type AskUserRequest = Extract<TurnRequest, { kind: 'ask_user' }>
@@ -26,6 +28,11 @@ export function composerQuestion(requests: Readonly<Record<string, OpenRequest>>
   return first
 }
 
+/** The request id the message box on screen answers now (composerQuestion), given by the views that show both the
+ * card and an answering box (the full chat, the side chat); null elsewhere (a room's AI status, Settings, a read-only
+ * chat). That card leaves typing to the box: one place to type an answer, one secrets line (TRINA-24). */
+export const BoxAnswers = createContext<string | null>(null)
+
 /** An open card in this chat that only its own buttons answer (a server safety check, a browser site, connecting a
  * service). */
 export function choiceWaiting(requests: Readonly<Record<string, OpenRequest>>, chatId: string): boolean {
@@ -36,8 +43,14 @@ export function choiceWaiting(requests: Readonly<Record<string, OpenRequest>>, c
  * The answer a message typed in the message box gives: the text, as the person's own answer (like typing in the
  * card's own box). On a question that takes several answers, the options already ticked on the card go along.
  */
-export function composerAnswer(request: AskUserRequest, picked: readonly string[], text: string): string | string[] {
+export function composerAnswer(request: AskUserRequest, picked: readonly string[], text: string): string | string[] | AskFormValue {
   const own = text.trim()
+  // a card that asks several things (shared/src/ask-questions.ts): the text answers the whole card; what is already
+  // picked on it goes along, per question (the server writes the text that names each question with its answer)
+  if (request.questions && request.questions.length > 1) {
+    const answers = formOf(request.requestId)
+    return { form: request.questions.map((_, i) => { const a = answers[i]; return Array.isArray(a) ? [...a] : (a as string | null | undefined) ?? null }), ...(own ? { extra: own } : {}) }
+  }
   if (!request.multiple) return own
   const valid = new Set((request.options ?? []).map((o) => o.value))
   return [...picked.filter((v) => valid.has(v)), own]
@@ -59,3 +72,12 @@ export function rememberPicks(requestId: string, picked: readonly string[]) {
 }
 export const forgetPicks = (requestId: string) => void picks.delete(requestId)
 export const picksOf = (requestId: string): readonly string[] => picks.get(requestId) ?? []
+
+/** a card that asks several things: each question's answer so far (AskForm keeps it current while it is open) */
+const forms = new Map<string, readonly AskFormAnswer[]>()
+export function rememberForm(requestId: string, answers: readonly AskFormAnswer[]) {
+  if (answers.some((a) => (Array.isArray(a) ? a.length > 0 : !!a))) forms.set(requestId, answers)
+  else forms.delete(requestId)
+}
+export const forgetForm = (requestId: string) => void forms.delete(requestId)
+export const formOf = (requestId: string): readonly AskFormAnswer[] => forms.get(requestId) ?? []

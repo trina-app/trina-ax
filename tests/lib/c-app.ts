@@ -7,6 +7,7 @@ import { uuidv7, type Role, type ServerEventInput } from '@mycel/shared/api'
 import { buildApp } from '../../server/src/app'
 import type { AppConfig } from '../../server/src/app-config'
 import { createContext, type AppContext } from '../../server/src/context'
+import { mfaOffForTests } from '../../server/src/auth/mfa'
 import { openDb } from '../../server/src/db'
 import type { AppEnv } from '../../server/src/http/env'
 import { silentLogger } from '../../server/src/log'
@@ -63,11 +64,13 @@ export async function makeCApp(name: string, extra: RouteModule[] = [], o: { sta
     mode: 'dev', configFile: null, listen: { host: '127.0.0.1', port: 0 }, tls: null, publicOrigins: [],
     teamRoot: fx.team, dataDir: fx.data, logDir: null, logLevel: 'error',
     engine: { authMode: 'local-login' }, relay: { url: null, teamName: null }, update: { channel: 'stable', feedUrl: null },
-    validateResponses: true, setupToken: null, roomAiMentions: true,
+    validateResponses: true, setupToken: null,
   }
   const db = openDb(path.join(fx.data, 'app.db'))
   seed(db)
   const ctx = createContext({ config: cfg, db, log: silentLogger, ...(o.startCore ? { startCore: o.startCore } : {}) })
+  // the admin step-up (server/src/auth/mfa.ts) is the MFA tests' to check: these tests manage without one
+  mfaOffForTests.add(ctx)
   const hub = new RecordingHub()
   const roles = new Map((db.query('SELECT id, role, name FROM users').all() as { id: string; role: Role; name: string }[]).map((u) => [u.id, u]))
   const sessions: RouteModule = {
@@ -81,6 +84,7 @@ export async function makeCApp(name: string, extra: RouteModule[] = [], o: { sta
           return { user: { id: u.id, username: u.id, name: u.name, role: u.role, locale: 'en', mustChangePassword: false }, session: { id: uuidv7(), client: 'web' }, via: 'cookie' } satisfies AuthInfo
         },
         async verifyPassword() { return false },
+        async verifyReauth() { return false },
       }
       c.services.realtime = hub
     },

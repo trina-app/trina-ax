@@ -3,15 +3,19 @@
 // and the row is there when they come back. The work itself is lib/folderUpload.ts.
 import { FolderUp, Loader2, X } from 'lucide-react'
 import { UPLOAD_SESSION_MAX } from '@mycel/shared/api'
+import { myUploadMaxNow } from '../store/session'
 import { api, API, errorText } from '../lib/api'
 import { FolderUpload, type FolderFailure, type FolderPlan, type FolderUploadCalls } from '../lib/folderUpload'
 import { useRuns, type Run } from '../lib/folderRuns'
 import { formatSize } from '../lib/format'
+import { workReadReason } from '../lib/workFiles'
 import { useFolderWords } from '../lib/folderLabels'
 import { baseName } from '../lib/paths'
 import { cancelUpload, uploadFile, uploadLabel } from '../lib/upload'
+import { FromCloudLine } from './FromCloud'
 import { useLocale, useT } from '../i18n'
-import { Button, IconButton } from './ui'
+import { Button, IconButton, ProgressBar } from './ui'
+import { StoragePlansLink, storagePlansUrl } from './StoragePlansLink'
 
 /** one failed path per line, at most this many; the rest are counted */
 const FAILURES_SHOWN = 5
@@ -30,10 +34,12 @@ useRuns.subscribe((s) => {
   else window.removeEventListener('beforeunload', stay)
 })
 
+const fileMax = () => myUploadMaxNow(UPLOAD_SESSION_MAX)
 const target = (path: string) => ({ kind: 'path', path, onExists: 'rename' }) as const
 
 const calls: FolderUploadCalls = {
-  maxFileSize: UPLOAD_SESSION_MAX,
+  // a guest: the team's guest limit, as it is when the folder is dropped
+  get maxFileSize() { return fileMax() },
   mkdir: (path, signal) => api.call(API.mkdir, { body: { path }, signal }),
   isFolder: (path, signal) => api.call(API.tree, { query: { path, limit: 1 }, signal }).then(() => true, () => false),
   upload: (file, path, signal, onProgress) => uploadFile(file, target(path), { client: api, signal, onProgress }),
@@ -54,15 +60,18 @@ function settle(run: FolderUpload, ended: Promise<void>) {
 }
 
 /** Start a folder upload into `base`. `tag`: a screen that comes back to it (folderRuns.ts RunTag); `onLanded`: each file
- * the server took, with where it is now (the welcome step records itself done with the first). */
-export function startFolderUpload(plan: FolderPlan, base: string, onRefused: Run['onRefused'], o: { tag?: Run['tag']; onLanded?: (path: string) => void } = {}): Run {
+ * the server took, with where it is now and whether it was a file of the person's that was there already (`kept`: the
+ * server made nothing new; the welcome step records itself done with the first); `onMade`: each folder the run made. */
+export function startFolderUpload(plan: FolderPlan, base: string, onRefused: Run['onRefused'], o: { tag?: Run['tag']; onLanded?: (path: string, kept: boolean) => void; onMade?: (path: string) => void } = {}): Run {
+  // onMade: the folders this run made (Find work files' Undo takes back only what the run made)
+  const withMade: FolderUploadCalls = o.onMade ? { ...calls, onMade: o.onMade } : calls
   const own: FolderUploadCalls = o.onLanded
-    ? { ...calls, upload: async (file, path, signal, onProgress) => {
+    ? { ...withMade, upload: async (file, path, signal, onProgress) => {
       const r = await calls.upload(file, path, signal, onProgress) as Awaited<ReturnType<typeof uploadFile>>
-      if (r.kind === 'path') { try { o.onLanded!(r.entry.path) } catch { /* the upload itself went */ } }
+      if (r.kind === 'path') { try { o.onLanded!(r.entry.path, r.entry.kept === true) } catch { /* the upload itself went */ } }
       return r
     } }
-    : calls
+    : withMade
   const run: FolderUpload = new FolderUpload(plan, base, own, () =>
     useRuns.setState((s) => {
       const tagged = o.tag && s.tagged[o.tag]?.run === run ? { ...s.tagged, [o.tag]: { ...s.tagged[o.tag]!, view: run.view } } : s.tagged
@@ -119,8 +128,11 @@ function FolderRow({ item, here }: { item: Run; here: string }) {
   // the row says the end and each failure aloud (a refusal has its own alert below)
   const said = running ? (v.failed ? `${title}: ${failed}` : '') : `${title}: ${t('files.folderUpload.ended', { done: v.done, total: v.total })}${v.failed ? ` ${failed}` : ''}`
   const reason = (f: FolderFailure) => {
+    // a file of Find work files: the desktop app's reason (changed or gone since the look …), not the browser's (TC-219)
+    const why = workReadReason(f.error, t)
+    if (why) return why
     if (f.local === 'unreadable') return t('files.folderUpload.unreadable')
-    if (f.local === 'tooLarge') return t('files.folderUpload.tooLarge', { size: formatSize(UPLOAD_SESSION_MAX, locale) })
+    if (f.local === 'tooLarge') return t('files.folderUpload.tooLarge', { size: formatSize(fileMax(), locale) })
     if (f.local) return t(`files.name.${f.local}`)
     return errorText(f.error, locale, t('error.network'))
   }
@@ -131,16 +143,18 @@ function FolderRow({ item, here }: { item: Run; here: string }) {
   return (
     <li className="space-y-1 text-xs" data-testid="folder-upload">
       <span role="status" className="sr-only" data-testid="folder-upload-said">{said}</span>
-      <div className="flex items-center gap-2">
+      {/* a phone: the counts go to a line of their own, so 다시 시도 and ✕ stay on the row (QA TC-223: the counts pushed
+          다시 시도 off a 390 px screen) */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
         {running ? <Loader2 size={13} className="shrink-0 animate-spin text-accent-text" aria-hidden /> : v.status === 'done' ? <span className="text-ok">✓</span> : <FolderUp size={13} className="shrink-0 text-danger" aria-hidden />}
         <span className="min-w-0 flex-1 truncate font-medium">
           {v.base !== here && <span className="font-normal text-faint">{words.name(v.base, baseName(v.base)) || t('files.root')}/</span>}
           {title}
         </span>
-        <span className="shrink-0 text-faint" data-testid="folder-upload-counts">
+        <span className="shrink-0 text-faint max-sm:order-last max-sm:basis-full max-sm:pl-5" data-testid="folder-upload-counts">
           {t('files.folderUpload.files', { done: v.done, total: v.total })} · {t('files.folderUpload.bytes', { done: formatSize(v.bytesDone, locale), total: formatSize(v.bytesTotal, locale) })}
         </span>
-        {v.failed > 0 && <span className="shrink-0 text-danger" data-testid="folder-upload-failed">{t('files.folderUpload.failed', { n: v.failed })}</span>}
+        {v.failed > 0 && <span className="shrink-0 text-danger max-sm:order-last max-sm:pl-5" data-testid="folder-upload-failed">{t('files.folderUpload.failed', { n: v.failed })}</span>}
         {v.canRetry && (
           <Button size="sm" onClick={() => settle(run, run.retry())} data-testid="folder-upload-retry">
             {t('common.retry')}
@@ -151,11 +165,10 @@ function FolderRow({ item, here }: { item: Run; here: string }) {
         </IconButton>
       </div>
       {running && (
-        <div className="h-1 overflow-hidden rounded bg-subtle" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={v.name ?? t('files.folderUpload.label')}>
-          <div className="h-full bg-accent transition-[width]" style={{ width: `${pct}%` }} />
-        </div>
+        <ProgressBar value={pct / 100} label={v.name ?? t('files.folderUpload.label')} />
       )}
-      {running && now && (
+      {running && now?.cloud && <FromCloudLine active={[now]} className="truncate text-faint" />}
+      {running && now && !now.cloud && (
         <p className="truncate text-faint">
           {now.name} · {uploadLabel(now, t)}
         </p>
@@ -164,6 +177,7 @@ function FolderRow({ item, here }: { item: Run; here: string }) {
       {v.refusal !== null && (
         <p className="text-danger" role="alert" data-testid="folder-upload-refusal">
           {errorText(v.refusal, locale, t('error.network'))} {t('files.folderUpload.stopped', { n: v.waiting })}
+          {' '}<StoragePlansLink url={storagePlansUrl(v.refusal)} />
         </p>
       )}
       {v.failures.length > 0 && (

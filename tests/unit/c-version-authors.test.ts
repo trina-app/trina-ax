@@ -162,7 +162,7 @@ describe('moves, renames and copies in the history', () => {
   test('moved out of a personal folder: others do not see what happened in there, nor its path', async () => {
     const own = 'users/alice/draft.md'
     expect((await save('alice', own, 'draft', null)).status).toBe(200)
-    const r = await A.json('/api/files/move', { ...jsonBody({ from: own, to: 'shared/moves/draft.md' }), as: 'alice' })
+    const r = await A.json('/api/files/move', { ...jsonBody({ from: own, to: 'shared/moves/draft.md', confirm: true }), as: 'alice' })
     expect(r.status).toBe(200)
     const hb = await history('bob', 'shared/moves/draft.md')
     expect(hb.events.map((e: any) => [e.kind, e.from])).toEqual([['moved', null]])
@@ -180,13 +180,13 @@ describe('a file moved out of a restricted team folder, then the folder renamed 
   const kinds = (h: any) => h.events.map((e: any) => [e.kind, e.from])
   beforeAll(async () => {
     const db = A.ctx.db
-    db.query("INSERT INTO folders (id, path) VALUES ('f_sec_fin', 'shared/sec-fin')").run()
+    db.query("INSERT INTO folders (id, path, limited) VALUES ('f_sec_fin', 'shared/sec-fin', 1)").run()
     db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES ('r_sec_fin_g', 'f_sec_fin', 'group', 'finance', 'write'), ('r_sec_fin_e', 'f_sec_fin', 'everyone', null, 'none')").run()
     fs.mkdirSync(path.join(A.team, 'shared/sec-fin'), { recursive: true })
     fs.writeFileSync(path.join(A.team, 'shared/sec-fin/keep.md'), 'keep')
     expect((await save('bob', inside, 'b1', null)).status).toBe(200)
     expect((await save('bob', inside, 'b2', 'b1')).status).toBe(200)
-    expect((await A.json('/api/files/move', { ...jsonBody({ from: inside, to: out }), as: 'bob' })).status).toBe(200)
+    expect((await A.json('/api/files/move', { ...jsonBody({ from: inside, to: out, confirm: true }), as: 'bob' })).status).toBe(200)
   })
 
   test('while the folder is in place: a non-member sees only the move, with no old path', async () => {

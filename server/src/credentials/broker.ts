@@ -3,18 +3,19 @@
 // proxy never picks a connection from anything the engine sends (headers, account ids): token -> row -> connection.
 // Every request reads the connection again, so switching it off or removing it stops the next request (T15), and its
 // 401 / long 429 state belongs to that connection only (one subscription at its limit does not stop the others).
-import type { CredentialKind } from '@mycel/shared/api'
+import { DEMO_CACHE_READ_WEIGHT, DEMO_CACHE_WRITE_WEIGHT, type CredentialKind } from '@mycel/shared/api'
 import { audit } from '../admin/audit'
-import { anthropicGateway, type AnthropicGatewayConf, type ModelUpstreams } from '../app-config'
+import { anthropicGateway, isFreeRoam, type AnthropicGatewayConf, type ModelUpstreams } from '../app-config'
 import type { ProxyTurnEvent } from '../proxy/model-proxy'
 import { ensureFresh } from './chatgpt-tokens'
+import { confirmRefusal, type SeenRefusal } from './confirm'
 import { ctAll, fmtTime } from './i18n'
-import { costOf, setUnknownPriceHook, type ClaudeUsage, type OpenAiUsage } from './prices'
+import { costOf, estimateOf, setUnknownPriceHook, type ClaudeUsage, type OpenAiUsage } from './prices'
 import { candidates, familyOfKind, teamCredentialSummary, type Family } from './resolve'
-import { memberOwnAllowed } from './policy'
+import { personalConnectionsAllowed } from './policy'
 import {
-  admins, getRow, markInvalid, notifyOnce, ownerAndAdminsPlusOwnerOf, secretOf, teamDay, unusable,
-  type CredCtx, type CredRow, type Secrets,
+  getRow, markInvalid, markNoCredit, notifyAboutConnection, secretOf, teamDay, unusable,
+  type CredCtx, type CredRow, type ProviderAnswer, type Secrets,
 } from './store'
 
 export type Injection =
@@ -33,14 +34,23 @@ export interface CredentialBroker {
   /** engine.anthropicGateway: the anthropic family goes there (upstreams.anthropic), on its models only (the proxy's
    * allow-list); absent or null = Anthropic */
   readonly gateway?: AnthropicGatewayConf | null
+  /** a free-roam demo instance (app-config.ts isFreeRoam): its one AI connection is a stand-in the gate swaps for the
+   * real one, so no answer of the upstream marks it (proxy/model-proxy.ts) */
+  readonly freeRoam?: boolean
   /** the connection bound to this token, if it can be used now, and what to put on the request */
   forRequest(t: TokenBinding, want: Family): Promise<ForRequest>
-  /** the upstream answered 401. API keys and Claude tokens: marked refused ('refused'). ChatGPT: refreshed once (or
-   * already refreshed by another request): 'retry' = send again with the new token; 'refused' = the sign-in is gone
-   * (marked needs_reconnect); 'temporary' = the refresh failed for now (nothing changed). */
+  /** the upstream answered 401. API keys and Claude tokens: confirmed by one free check first (confirm.ts): 'refused' =
+   * marked; 'temporary' = the check passed, nothing marked. ChatGPT: refreshed once (or already refreshed by another
+   * request): 'retry' = send again with the new token; 'refused' = the sign-in is gone (marked needs_reconnect);
+   * 'temporary' = the refresh failed for now (nothing changed). */
   onUnauthorized(credentialId: string, sentAccess: string): Promise<'retry' | 'refused' | 'temporary'>
-  /** refused for good (after a retry still 401, or a plan without Codex) */
-  markInvalid(credentialId: string, code: string, upstreamStatus: number | null): void
+  /** a 401 or an account-level 403 of an API key or a Claude token on a model request sent at `sentAt` (ms): one free
+   * check before anything is marked (confirm.ts confirmRefusal). 'passed' = nothing marked, the engine should retry */
+  confirmRefusal(credentialId: string, sentAt: number, seen: SeenRefusal): Promise<'passed' | 'marked'>
+  /** refused for good (after a retry still 401, or a plan without Codex); `error`: the provider's answer, cleaned */
+  markInvalid(credentialId: string, code: string, upstreamStatus: number | null, error?: ProviderAnswer | null): void
+  /** an API key out of credit (Anthropic's billing answer): held out for a while, shown as out of credit */
+  onNoCredit(credentialId: string): void
   /** a long limit (subscription 5-hour / weekly, out of credit): no request goes out on it until then */
   onLongLimit(credentialId: string, until: Date, code?: string): void
   /** usage of one request: the turn's totals, the connection's day, last used; cost from the price table */
@@ -58,12 +68,26 @@ const LIMIT_AUDIT_MS = 10 * 60_000
 
 export function createBroker(cc: CredCtx): CredentialBroker {
   const gateway = anthropicGateway(cc.config)
+  const freeRoam = isFreeRoam(cc.config)
   setUnknownPriceHook((model) => {
     audit(cc.db, { actor: null, action: 'credential.unknown_price', target: null, detail: { model: model.slice(0, 100) } })
     cc.log.warn('a model has no price: its cost is counted at the most expensive price of its family', { model: model.slice(0, 100), ...(gateway ? { hint: 'engine.anthropicGateway.prices' } : {}) })
   })
   const limitAudited = new Map<string, number>()
-  const add = cc.db.query("UPDATE turns SET input_tokens = input_tokens + ?, output_tokens = output_tokens + ?, cost_usd = COALESCE(cost_usd, 0) + ?, usage_source = 'proxy' WHERE id = ?")
+  // the proxy's count is authoritative: what the engine reported for the turn so far (chat/turn.ts recordUsage, written
+  // while the answer runs) is replaced by the first request the proxy counts, never added to it
+  const add = cc.db.query(`UPDATE turns SET input_tokens = (CASE WHEN usage_source = 'proxy' THEN input_tokens ELSE 0 END) + ?,
+    output_tokens = (CASE WHEN usage_source = 'proxy' THEN output_tokens ELSE 0 END) + ?,
+    cost_usd = (CASE WHEN usage_source = 'proxy' THEN COALESCE(cost_usd, 0) ELSE 0 END) + ?,
+    est_cost_usd = (CASE WHEN usage_source = 'proxy' THEN COALESCE(est_cost_usd, 0) ELSE 0 END) + ?, usage_source = 'proxy' WHERE id = ?`)
+  // usage by model (turn_models, migration 456): the same rule per model. The first proxied request of a turn drops the
+  // rows the engine reported for it (chat/turn.ts recordModelUsage), later ones add to the proxy's rows; the engine
+  // never writes once a proxy row exists, so no token is counted twice
+  const dropEngineModels = cc.db.query("DELETE FROM turn_models WHERE turn_id = ? AND source = 'engine'")
+  const addModel = cc.db.query(`INSERT INTO turn_models (turn_id, model, source, requests, input_tokens, output_tokens, cost_usd, est_cost_usd)
+    SELECT ?1, ?2, 'proxy', 1, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM turns WHERE id = ?1)
+    ON CONFLICT(turn_id, model) DO UPDATE SET source = 'proxy', requests = requests + 1, input_tokens = input_tokens + excluded.input_tokens,
+      output_tokens = output_tokens + excluded.output_tokens, cost_usd = cost_usd + excluded.cost_usd, est_cost_usd = est_cost_usd + excluded.est_cost_usd`)
   const day = cc.db.query(`INSERT INTO credential_usage_daily (credential_id, day, requests, input_tokens, output_tokens, cost_usd) VALUES (?, ?, 1, ?, ?, ?)
     ON CONFLICT(credential_id, day) DO UPDATE SET requests = requests + 1, input_tokens = input_tokens + excluded.input_tokens, output_tokens = output_tokens + excluded.output_tokens, cost_usd = cost_usd + excluded.cost_usd`)
   const used = cc.db.query('UPDATE engine_credentials SET last_used_at = ?, checked_at = COALESCE(checked_at, ?) WHERE id = ?')
@@ -72,6 +96,7 @@ export function createBroker(cc: CredCtx): CredentialBroker {
   return {
     upstreams: cc.upstreams,
     gateway,
+    freeRoam,
 
     async forRequest(t, want) {
       if (!t.credentialId || t.family !== want) return fail(403, 'permission_error', 'this token is not bound to an AI connection of this kind', { type: 'auth' })
@@ -88,7 +113,7 @@ export function createBroker(cc: CredCtx): CredentialBroker {
           const secs = Math.max(1, Math.ceil((Date.parse(u.retryAt!) - now.getTime()) / 1000))
           return fail(403, 'permission_error', 'subscription_limited', { type: 'rate_limit', retryAt: u.retryAt, credentialId: row.id }, secs)
         }
-        const reason = u.why === 'invalid' || u.why === 'expired' ? 'invalid' : u.why === 'needs_reconnect' ? 'needs_reconnect' : u.why === 'over_limit' ? 'over_limit' : 'gone'
+        const reason = u.why === 'invalid' || u.why === 'expired' ? 'invalid' : u.why === 'needs_reconnect' ? 'needs_reconnect' : u.why === 'over_limit' ? 'over_limit' : u.why === 'no_credit' ? 'no_credit' : 'gone'
         return fail(403, 'permission_error', `credential_${reason}`, { type: 'credential', credentialId: row.id, reason })
       }
       if (row.kind === 'chatgpt') {
@@ -114,16 +139,20 @@ export function createBroker(cc: CredCtx): CredentialBroker {
     async onUnauthorized(credentialId, sentAccess) {
       const row = getRow(cc.db, credentialId)
       if (!row) return 'refused'
-      if (row.kind !== 'chatgpt') { markInvalid(cc, credentialId, 'upstream_401', 401); return 'refused' }
+      if (row.kind !== 'chatgpt') return (await confirmRefusal(cc, credentialId, cc.now(), { status: 401, code: 'upstream_401', error: null })) === 'passed' ? 'temporary' : 'refused'
       // A late 401 must not start new maintenance after the owner withdrew permission.
       // An already-running refresh still persists rotated tokens; forRequest checks permission before use.
       if (unusable(cc.db, row, new Date(cc.now()), cc.allowedKinds)
-        || row.owner_user_id !== null && !memberOwnAllowed(cc.db)) return 'refused'
+        || row.owner_user_id !== null && !personalConnectionsAllowed(cc.db, row.owner_user_id)) return 'refused'
       const f = await ensureFresh(cc, credentialId, { force: true, sentAccess })
       return f.ok ? 'retry' : f.permanent ? 'refused' : 'temporary'
     },
 
-    markInvalid(credentialId, code, upstreamStatus) { markInvalid(cc, credentialId, code, upstreamStatus) },
+    confirmRefusal(credentialId, sentAt, seen) { return confirmRefusal(cc, credentialId, sentAt, seen) },
+
+    markInvalid(credentialId, code, upstreamStatus, error) { markInvalid(cc, credentialId, code, upstreamStatus, { error }) },
+
+    onNoCredit(credentialId) { markNoCredit(cc, credentialId) },
 
     onLongLimit(credentialId, until, code) {
       const row = getRow(cc.db, credentialId)
@@ -138,7 +167,7 @@ export function createBroker(cc: CredCtx): CredentialBroker {
       }
       // the owner and admins hear about it when it leaves the family without a usable team connection
       if (teamCredentialSummary(cc.db, familyOfKind(row.kind), cc.allowedKinds, new Date(cc.now())).usable === 0 || row.owner_user_id) {
-        notifyOnce(cc, credentialId, { level: 'warn', code: 'credential_limited', message: { ko: ctAll('nLimited', { label: row.label, time: fmtTime(iso, 'ko') }).ko, en: ctAll('nLimited', { label: row.label, time: fmtTime(iso, 'en') }).en, id: ctAll('nLimited', { label: row.label, time: fmtTime(iso, 'id') }).id, ja: ctAll('nLimited', { label: row.label, time: fmtTime(iso, 'ja') }).ja, es: ctAll('nLimited', { label: row.label, time: fmtTime(iso, 'es') }).es }, link: '/admin/credentials' }, row.owner_user_id ? ownerAndAdminsPlusOwnerOf(cc, row) : admins(cc.db))
+        notifyAboutConnection(cc, row, { level: 'warn', code: 'credential_limited', message: { ko: ctAll('nLimited', { label: row.label, time: fmtTime(iso, 'ko') }).ko, en: ctAll('nLimited', { label: row.label, time: fmtTime(iso, 'en') }).en, id: ctAll('nLimited', { label: row.label, time: fmtTime(iso, 'id') }).id, ja: ctAll('nLimited', { label: row.label, time: fmtTime(iso, 'ja') }).ja, es: ctAll('nLimited', { label: row.label, time: fmtTime(iso, 'es') }).es, zh: ctAll('nLimited', { label: row.label, time: fmtTime(iso, 'zh') }).zh }, link: '/admin/credentials' })
       }
     },
 
@@ -150,14 +179,26 @@ export function createBroker(cc: CredCtx): CredentialBroker {
       let input: number, output: number
       if (familyOfKind(row.kind) === 'anthropic') {
         const u = usage as ClaudeUsage
-        input = n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens)
+        // a free-roam demo's limit weighs a cache read at DEMO_CACHE_READ_WEIGHT and a cache write at
+        // DEMO_CACHE_WRITE_WEIGHT (admin/budgets.ts demoLimitState): what the demo counts is the visitor's questions, not
+        // the instructions read again from the cache nor a fresh copy's system prompt and tools written to it (its
+        // first question). demo-gate's daily cap still counts cache writes fully.
+        const cacheRead = freeRoam ? n(u.cache_read_input_tokens) * DEMO_CACHE_READ_WEIGHT : n(u.cache_read_input_tokens)
+        const cacheWrite = freeRoam ? n(u.cache_creation_input_tokens) * DEMO_CACHE_WRITE_WEIGHT : n(u.cache_creation_input_tokens)
+        input = Math.round(n(u.input_tokens) + cacheRead + cacheWrite)
         output = n(u.output_tokens)
       } else {
         const u = usage as OpenAiUsage
         input = n(u.input_tokens); output = n(u.output_tokens)
       }
       const now = new Date(cc.now())
-      add.run(input, output, cost, turnId)
+      // a subscription request adds 0 to the money spent, and its API list price to the estimate (est_cost_usd)
+      const est = estimateOf(row.kind, model, usage)
+      cc.db.transaction(() => {
+        add.run(input, output, cost, est, turnId)
+        dropEngineModels.run(turnId)
+        addModel.run(turnId, (model || 'unknown').slice(0, 200), input, output, cost, est)
+      })()
       day.run(credentialId, teamDay(cc.db, now), input, output, cost)
       used.run(now.toISOString(), now.toISOString(), credentialId)
       const userId = (cc.db.query('SELECT user_id FROM turns WHERE id = ?').get(turnId) as { user_id: string } | null)?.user_id
@@ -165,6 +206,8 @@ export function createBroker(cc: CredCtx): CredentialBroker {
     },
 
     succeeded(credentialId) {
+      // it answers again: a later refusal is checked afresh, not marked as "refused again after a passed check"
+      ;(cc.extra.confirm as { passedAt?: Map<string, number> } | undefined)?.passedAt?.delete(credentialId)
       cc.db.query('UPDATE engine_credentials SET checked_at = ? WHERE id = ? AND checked_at IS NULL').run(new Date(cc.now()).toISOString(), credentialId)
     },
   }

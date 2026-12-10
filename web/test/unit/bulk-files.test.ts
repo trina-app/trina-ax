@@ -5,7 +5,7 @@
 // a chat), and where it may be dropped.
 import { describe, expect, test } from 'bun:test'
 import { ApiError, type FileEntry } from '@mycel/shared/api'
-import { canChange, canShare, chatDraggable, clickSelect, dragPayload, dragSet, dropRefusal, failureList, FILES_MOVE_DRAG_TYPE, moveMany, narrowedBy, projectSkillsOn, selectable, selectionState, shareMany, toggleAll, trashMany } from '../../src/lib/bulkFiles'
+import { canChange, canShare, chatDraggable, clickSelect, dragPayload, dragSet, dropRefusal, failureList, FILES_MOVE_DRAG_TYPE, isFixed, moveMany, narrowedBy, projectSkillsOn, sendWidening, widenedBy, selectable, selectionState, shareMany, toggleAll, trashMany } from '../../src/lib/bulkFiles'
 import { TEAM_FILE_DRAG_TYPE } from '../../src/lib/teamAttach'
 
 const entry = (path: string, o: Partial<FileEntry> = {}): FileEntry => ({ name: path.slice(path.lastIndexOf('/') + 1), path, type: 'file', size: 1, mtime: '2026-10-28T00:00:00.000Z', mime: null, access: 'write', ...o })
@@ -46,6 +46,22 @@ describe('selection', () => {
     expect(canShare(entry('x', { access: 'read' }))).toBe(true)
     expect(canShare(entry('x', { type: 'folder' }))).toBe(false)
   })
+
+  test("a folder the server marks fixed (a member's group folder, a personal folder) is not moved, trashed or dragged to move (QA TC-224)", () => {
+    const group = entry('groups/sales', { type: 'folder', fixed: 'admin' })
+    const own = entry('users/mina', { type: 'folder', fixed: 'always' })
+    const plain = entry('groups/sales/plain', { type: 'folder' })
+    expect(canChange(group)).toBe(false)
+    expect(canChange(own)).toBe(false)
+    expect(canChange(plain)).toBe(true)
+    expect(isFixed(group)).toBe(true)
+    expect(isFixed(plain)).toBe(false)
+    // read-only stays read-only, not fixed
+    expect(isFixed(entry('x', { type: 'folder', access: 'read', fixed: 'admin' }))).toBe(false)
+    expect(dragPayload([group], group)).toBeNull()
+    expect(dropRefusal([group], { path: 'shared', access: 'write' })).toBe('nothing')
+    expect(dropRefusal([group, plain], { path: 'shared', access: 'write' })).toBeNull()
+  })
 })
 
 describe('moveMany', () => {
@@ -53,16 +69,17 @@ describe('moveMany', () => {
 
   test('items that would become private are asked about once, then only those move with confirm', async () => {
     const calls: { from: string; to: string; confirm?: boolean }[] = []
-    const asked: [number, number][] = []
+    const asked: [number, number, number][] = []
     const r = await moveMany(items, 'users/me', {
       move: async (body) => {
         calls.push(body)
         if (!body.confirm && body.from !== 'm/a.png') throw narrowing(body.from === 'm/b.pdf' ? 2 : 3)
         return {}
       },
-      confirmNarrow: async (count, lost) => (asked.push([count, lost]), true),
+      confirmNarrow: async (count, lost, linked) => (asked.push([count, lost, linked]), true),
     })
-    expect(asked).toEqual([[2, 3]])
+    // (no link shares among them: 0, so the Files screen moves them without asking and offers Undo)
+    expect(asked).toEqual([[2, 3, 0]])
     expect(calls.map((c) => [c.from, c.to, !!c.confirm])).toEqual([
       ['m/a.png', 'users/me/a.png', false],
       ['m/b.pdf', 'users/me/b.pdf', false],
@@ -72,6 +89,18 @@ describe('moveMany', () => {
     ])
     expect(r.done.map((e) => e.path)).toEqual(['m/a.png', 'm/b.pdf', 'm/c.pdf'])
     expect(r.failed).toEqual([])
+    // the ones made private, with where they went: what the toast's Undo moves back
+    expect(r.narrowed.map((x) => [x.entry.path, x.path])).toEqual([['m/b.pdf', 'users/me/b.pdf'], ['m/c.pdf', 'users/me/c.pdf']])
+  })
+
+  test('the most people who lose files by link is passed on (those moves still ask: Undo cannot bring the links back)', async () => {
+    const linked = (lost: number, people: number) => new ApiError(409, { code: 'conflict', message: 'narrowed', params: { reason: 'audience_narrowed', lostViewers: lost, linkPeople: people } })
+    const asked: number[] = []
+    await moveMany(items, 'users/me', {
+      move: async (body) => { if (!body.confirm) throw body.from === 'm/a.png' ? linked(1, 4) : narrowing(2); return { entry: { path: body.to } } },
+      confirmNarrow: async (_c, _l, people) => (asked.push(people), true),
+    })
+    expect(asked).toEqual([4])
   })
 
   test('"no" leaves those where they were; other errors are failures and ask nothing', async () => {
@@ -89,6 +118,28 @@ describe('moveMany', () => {
     expect(r.done).toEqual([])
     expect(r.declined.map((e) => e.path)).toEqual(['m/b.pdf', 'm/c.pdf'])
     expect(r.failed.map((f) => [f.entry.path, f.error])).toEqual([['m/a.png', forbidden]])
+  })
+
+  test('out of my personal folder to where more people see it (QA TC-115): askWiden is sent, the person is asked once, then those move with confirm', async () => {
+    const widening = (n: number) => new ApiError(409, { code: 'conflict', message: 'widened', params: { reason: 'audience_widened', viewersAdded: n } })
+    expect(widenedBy(widening(3))).toBe(3)
+    expect(widenedBy(narrowing(3))).toBeNull()
+    const calls: { from: string; confirm?: boolean; askWiden?: boolean }[] = []
+    const asked: [number, number][] = []
+    const r = await moveMany([entry('users/me/a.md'), entry('users/me/b.md'), entry('users/me/c.md')], 'projects/p', {
+      move: async (body) => { calls.push(body); if (!body.confirm && body.from !== 'users/me/c.md') throw widening(body.from === 'users/me/a.md' ? 2 : 4); return {} },
+      confirmNarrow: async () => { throw new Error('nothing narrows here') },
+      confirmWiden: async (count, n) => (asked.push([count, n]), true),
+    })
+    expect(asked).toEqual([[2, 4]])
+    expect(calls.every((c) => c.askWiden === true)).toBe(true)
+    expect(r.done.map((e) => e.path).sort()).toEqual(['users/me/a.md', 'users/me/b.md', 'users/me/c.md'])
+    // "no": those stay; without confirmWiden (an older caller) askWiden is not sent at all
+    const no = await moveMany([entry('users/me/a.md')], 'projects/p', { move: async (body) => { if (!body.confirm) throw widening(1); return {} }, confirmNarrow: async () => true, confirmWiden: async () => false })
+    expect(no.declined.map((e) => e.path)).toEqual(['users/me/a.md'])
+    const plain: { askWiden?: boolean }[] = []
+    await moveMany([entry('users/me/a.md')], 'projects/p', { move: async (body) => (plain.push(body), {}), confirmNarrow: async () => true })
+    expect(plain[0]!.askWiden).toBeUndefined()
   })
 
   test('a project\'s folder into projects/: its skills switch on, so that item is asked about by name, then moved with skillsOk', async () => {
@@ -231,3 +282,36 @@ describe('drag and drop', () => {
     expect(chatDraggable(passage)).toBe(false)
   })
 })
+
+// a folder its owner shares (folder sharing, second security review of PR 3, H-B): the server asks for the person's
+// yes on a copy or a restore into it (409 audience_widened) whatever the client did before
+describe('copies and restores into a shared folder', () => {
+  const widening = (n: number) => new ApiError(409, { code: 'conflict', message: 'widened', params: { reason: 'audience_widened', viewersAdded: n } })
+  test('shareMany sends the copies confirmed once the person said yes to more people seeing them', async () => {
+    const bodies: { confirm?: boolean; dryRun?: boolean }[] = []
+    await shareMany([entry('u/a.png')], 'users/me/Work', {
+      copy: async (body) => { bodies.push(body); return body.dryRun ? { viewersAdded: 2 } : { path: body.to, sha256: 'x' } },
+      confirmShare: async () => true,
+    })
+    expect(bodies.map((b) => [!!b.dryRun, !!b.confirm])).toEqual([[true, false], [false, true]])
+    // nobody more: no confirm sent
+    const plain: { confirm?: boolean }[] = []
+    await shareMany([entry('u/a.png')], 'users/me/Private', { copy: async (body) => { plain.push(body); return body.dryRun ? { viewersAdded: 0 } : { path: body.to, sha256: 'x' } }, confirmShare: async () => true })
+    expect(plain.map((b) => !!b.confirm)).toEqual([false, false])
+  })
+  test('sendWidening: a 409 audience_widened asks with the count, then sends again confirmed; a no throws it', async () => {
+    const sent: boolean[] = []
+    const asked: number[] = []
+    const send = async (confirm: boolean) => { sent.push(confirm); if (!confirm) throw widening(3); return 'ok' }
+    expect(await sendWidening(send, async (n) => (asked.push(n), true))).toBe('ok')
+    expect([sent, asked]).toEqual([[false, true], [3]])
+    sent.length = 0
+    await expect(sendWidening(send, async () => false)).rejects.toBeInstanceOf(ApiError)
+    expect(sent).toEqual([false])
+    // any other refusal is not asked about
+    let askedOther = false
+    await expect(sendWidening(async () => { throw new Error('x') }, async () => (askedOther = true))).rejects.toThrow('x')
+    expect(askedOther).toBe(false)
+  })
+})
+

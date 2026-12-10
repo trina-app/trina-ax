@@ -7,17 +7,20 @@
 //     (7, 14 or 30 days); every join still takes a seat (system/limits.ts), checked inside the write;
 //   - join attempts through one link are rate-limited from anywhere (rate-limit.ts perLink), on top of the per-IP limit
 //     on unknown tokens;
-//   - each join is audited and told to the owners (and the link's maker) in their inbox;
+//   - each join is audited and told to the owners (and the link's maker) in their inbox, and the everyone room gets a
+//     "{name} joined" line (rooms/service.ts memberJoined);
 //   - it works only while its maker could still make it (an active owner or admin), like an invite;
 //   - only one link is open: making a new one, or revoking, ends the old token for good (a new link = a new token);
 //   - the token is in the address's #fragment and reaches the server only in a POST body.
-// A link may name a team skill: someone who joins lands on it (its form) when they can open it, else on Home. The
-// starter a link could carry before (team files and "내 할 일 정리해 줘" for 할 일 정리, docs/DECISIONS.md "M") is gone
+// A link may name a team skill: the invite message names it; someone who joins still lands on Home (docs/DECISIONS.md
+// "A new member lands on Home"). The starter a link could carry before (team files and "내 할 일 정리해 줘" for 할 일 정리, docs/DECISIONS.md "M") is gone
 // with that skill (docs/DECISIONS.md "DS3"); its column stays in old databases and is no longer read or written.
 // The token is kept sealed at rest (token_enc, credentials/vault.ts AES-256-GCM with a key file in
 // <secrets>/team-links/) beside its sha256 (token_hash, the lookup), so the admin can copy the same link again later:
 // a link already posted in a chat must keep working when the leader comes back for it.
 import path from 'node:path'
+import { projectJoinsOfNewAccount } from '../chat/project-joins'
+import { captureState } from '../admin/folders'
 import type { Context } from 'hono'
 import type { Database } from 'bun:sqlite'
 import {
@@ -34,27 +37,28 @@ import { audit } from '../admin/audit'
 import { getSetting, getTeamSettings, setSetting } from '../admin/settings'
 import { landingSkill, readWelcome } from '../onboarding/welcome'
 import { readSkill } from '../chat/skills'
-import { skillMakerName } from '../skills/author'
 import { Vault } from '../credentials/vault'
 import { notifyTeamJoined, notifyTemplateOffers } from '../notifications/service'
+import { roomsOf } from '../rooms/service'
+import { recordJoin } from '../onboarding/member-welcome'
 import { newMemberAi } from '../credentials/access'
 import { getChatRuntime } from '../chat/runtime'
 import type { Principal } from '../policy/access'
 import { authorize, visiblePath } from '../policy/authorize'
 import { assertSeatFree, seatLimit, seatsUsed } from '../system/limits'
 import { resolveLayout } from '../system/layout'
-import { linkBase, viaOf } from './accounts'
+import { insertAccount, joinedBefore, linkBase, viaOf, type JoinEnd, type Joiner, type NewCredential } from './accounts'
 import { msg, weakPasswordMessage, type MessageKey } from './messages'
 import { hashPassword, hashToken, newToken, passwordProblem } from './passwords'
 import { linkKey, tokenIpKeys } from './rate-limit'
 import { authOf } from './service'
-import { deriveUserId, ensurePersonalFolder, existingGroups, getUser, insertUser, userRef, usernameTaken } from './users'
+import { deriveUserId, ensurePersonalFolder, existingGroups, getUser, userRef, usernameTaken } from './users'
 
 const DAY_MS = 86_400_000
 const SEAL_KIND = 'team-link'
 const aadOf = (id: string) => `team-link:${id}`
 
-const KEYS = { expired: 'teamLinkExpired', used_up: 'teamLinkUsedUp', revoked: 'teamLinkRevoked', full: 'teamLinkFull', tooMany: 'teamLinkTooMany', overPlan: 'teamLinkOverPlan', skillNotForNew: 'teamLinkSkillNotForNew', noKey: 'teamLinkNoKey' } as const satisfies Record<string, MessageKey>
+const KEYS = { expired: 'teamLinkExpired', used_up: 'teamLinkUsedUp', revoked: 'teamLinkRevoked', full: 'teamLinkFull', tooMany: 'teamLinkTooMany', overPlan: 'teamLinkOverPlan', skillNotForNew: 'teamLinkSkillNotForNew', noKey: 'teamLinkNoKey', notOpen: 'teamLinkNotOpen' } as const satisfies Record<string, MessageKey>
 const say = (k: keyof typeof KEYS, locale: Locale, n?: number) => msg(KEYS[k], locale).replace('{n}', String(n ?? ''))
 const problemText = (p: TeamLinkProblem, locale: Locale) => say(p === 'stopped' ? 'revoked' : p, locale)
 
@@ -144,13 +148,21 @@ function toTeamLink(c: Context<AppEnv>, ctx: AppContext, r: Row, viewer: Princip
     } catch { /* key file gone or changed: the admin makes a new link */ }
   }
   return {
-    id: r.id, url, groupIds: parseIds(r.group_ids),
+    // groups deleted since the link was made are not shown: nobody who joins gets them (insertUser takes existing ones)
+    id: r.id, url, groupIds: existingGroups(ctx.db, parseIds(r.group_ids)),
     skill: r.skill_path ? skillOf(viewer && teamSkill(ctx, viewer, r.skill_path), r.skill_path) : null,
     maxUses: r.max_uses, uses: r.uses, createdBy: userRef(ctx.db, r.created_by), createdAt: r.created_at, expiresAt: r.expires_at,
     state: stateOf(ctx.db, r, authOf(ctx).now()),
     limitedUntil: limitedUntil(ctx, r.id),
     memberAi: memberAiOf(ctx, parseIds(r.group_ids)),
+    groupsChosen: groupsChosen(ctx.db, r.id),
   }
+}
+
+/** An admin replaced this link's groups (Admin › Members, an audited `team_link.update` with `from`): the welcome steps
+ * then no longer add the team's group back to it (web TeamLinkPanel linkDiffers). */
+function groupsChosen(db: Database, id: string): boolean {
+  return !!db.query("SELECT 1 FROM audit_log WHERE action = 'team_link.update' AND target = ? AND json_valid(detail) AND json_type(detail, '$.from') = 'array' LIMIT 1").get(id)
 }
 
 /** What AI someone joining with these groups has (the invite message's "본인 AI 계정이 필요해요"); a read that fails
@@ -220,10 +232,17 @@ export function createTeamLink(c: Context<AppEnv>, ctx: AppContext, b: z.output<
 }
 
 /**
- * PATCH /api/admin/team-link: what the open link leads to, keeping its address (a link already posted keeps working):
- * its skill, and groups added to it (never removed: people who joined keep theirs, and a narrower link would only be a
- * new link). The skill is checked against someone joining with the link's groups after the change. The welcome steps'
- * invite uses it when a link is already out, so people who join land on the skill the steps point at.
+ * PATCH /api/admin/team-link: what the open link leads to, keeping its address, uses and expiry (a link already posted
+ * keeps working): its skill, and its groups. `groupIds` replaces them (Admin › Members, QA TC-458: a link made with the
+ * wrong group put everyone who joined in it); `addGroupIds` adds (the welcome steps' invite). Either way only people
+ * who join after the change get the new groups: nobody's groups change here. Unknown group ids are refused; groups
+ * deleted since the link was made drop out. Groups are not changed on a link that has expired or stopped (a new link
+ * is the answer there). The skill is checked against someone joining with the link's groups after the change: a skill
+ * asked for here that they could not open is refused (as when making a link); the link's own skill that the replaced
+ * groups can no longer open is taken off (people then land on Home) and the answer shows it gone. Refusing there would
+ * leave the admin unable to take a wrong group off a link whose skill only that group opens (the case of TC-458), and
+ * a link that opens nothing is better than one that puts everyone in the wrong group. A change that changes nothing is
+ * not written or audited.
  */
 export function updateTeamLink(c: Context<AppEnv>, ctx: AppContext, b: z.output<typeof UpdateTeamLinkBody>): TeamLinkResponse {
   const auth = c.get('auth')!
@@ -231,11 +250,19 @@ export function updateTeamLink(c: Context<AppEnv>, ctx: AppContext, b: z.output<
   const add = b.addGroupIds ?? []
   const added = existingGroups(ctx.db, add)
   if (added.length !== new Set(add).size) fail('validation', msg('unknownGroups', locale), { fields: { 'body.addGroupIds': 'unknown group' } })
+  const replace = b.groupIds ? existingGroups(ctx.db, b.groupIds) : null
+  if (replace && b.groupIds && replace.length !== new Set(b.groupIds).size) fail('validation', msg('unknownGroups', locale), { fields: { 'body.groupIds': 'unknown group' } })
   const done = ctx.db.transaction(() => {
     const r = openRow(ctx.db)
     if (!r) return false
-    const groups = [...new Set([...existingGroups(ctx.db, parseIds(r.group_ids)), ...added])]
+    const before = existingGroups(ctx.db, parseIds(r.group_ids))
+    if (replace) {
+      const s = stateOf(ctx.db, r, authOf(ctx).now())
+      if (s === 'expired' || s === 'stopped') fail('gone', say('notOpen', locale), { params: { reason: s } })
+    }
+    const groups = [...new Set([...(replace ?? before), ...added])]
     let skillPath = r.skill_path
+    let skillCleared: string | null = null
     if (b.skillPath !== undefined) {
       if (b.skillPath === null) skillPath = null
       else {
@@ -243,9 +270,15 @@ export function updateTeamLink(c: Context<AppEnv>, ctx: AppContext, b: z.output<
         if (!s) fail('validation', say('skillNotForNew', locale), { fields: { 'body.skillPath': 'not readable for a new member' } })
         skillPath = s!.path
       }
+    } else if (replace && skillPath && !teamSkill(ctx, newMember(groups), skillPath)) {
+      skillCleared = skillPath
+      skillPath = null
     }
+    const same = (a: string[], z: string[]) => a.length === z.length && a.every((x) => z.includes(x))
+    // nothing changes (Save pressed on the same groups): no write, no audit row
+    if (same(groups, parseIds(r.group_ids)) && skillPath === r.skill_path) return true
     ctx.db.query('UPDATE team_links SET group_ids = ?, skill_path = ? WHERE id = ? AND revoked_at IS NULL').run(JSON.stringify(groups), skillPath, r.id)
-    audit(ctx.db, { actor: auth.user.id, action: 'team_link.update', target: r.id, detail: { groupIds: groups, ...(added.length ? { added } : {}), skillPath } })
+    audit(ctx.db, { actor: auth.user.id, action: 'team_link.update', target: r.id, detail: { groupIds: groups, ...(replace ? { from: before } : {}), ...(added.length ? { added } : {}), skillPath, ...(skillCleared ? { skillCleared } : {}) } })
     return true
   }).immediate()
   if (!done) fail('not_found')
@@ -333,21 +366,51 @@ export function teamLinkInfo(c: Context<AppEnv>, ctx: AppContext, token: string)
   if (!r) { guard.fail(); return fail('not_found') }
   const problem = problemOf(ctx.db, r, authOf(ctx).now())
   const skill = !problem && r.skill_path ? teamSkill(ctx, newMember(existingGroups(ctx.db, parseIds(r.group_ids))), r.skill_path) : null
-  return { teamName: getTeamSettings(ctx.db).teamName, valid: problem === null, problem, expiresAt: r.expires_at, skillName: skill?.name ?? null, skillTitle: skill?.title ?? null }
+  // who made the link, only while it works ("{inviter} invited you to {team}")
+  const inviterName = problem === null && r.created_by ? getUser(ctx.db, r.created_by)?.name ?? null : null
+  return { teamName: getTeamSettings(ctx.db).teamName, valid: problem === null, problem, expiresAt: r.expires_at, skillName: skill?.name ?? null, skillTitle: skill?.title ?? null, inviterName }
 }
-
-class UsernameTaken extends Error {}
 
 /** POST /api/team-link/join (public): a member account in the link's groups, signed in. */
 export async function joinTeamLink(c: Context<AppEnv>, ctx: AppContext, b: z.output<typeof JoinTeamLinkBody>): Promise<JoinTeamLinkResponse> {
   const a = authOf(ctx)
   const locale = c.get('locale')
   const info = c.get('info')
+  const { r, hold } = linkAttempt(c, ctx, b.token, b.username)
+  const weak = passwordProblem(b.password, { username: b.username })
+  if (weak) fail('validation', weakPasswordMessage(weak, locale), { fields: { 'body.password': weak } })
+  const passwordHash = await hashPassword(b.password)
+  const done = joinWithLink(ctx, r.id, { username: b.username, name: b.name, locale: b.locale ?? null }, { passwordHash }, info)
+  if (!done.ok) {
+    if (done.why === 'taken') return fail('conflict', msg('usernameTaken', locale), { fields: { 'body.username': 'taken' } })
+    if (done.why === 'full') return fail('plan_limit', say('full', locale), { params: { reason: 'seat_limit', limit: seatLimit() ?? 0 } })
+    // 'connected' comes only with a Google account
+    const why = done.why === 'connected' ? 'revoked' : done.why
+    return fail('gone', problemText(why, locale), { params: { reason: why } })
+  }
+  // a join that worked does not count toward the link's limit (its uses cap those): a big team joining at once is not
+  // turned away, only failed and refused attempts add up
+  hold.release()
+  afterLinkJoin(ctx, r.created_by, done.id, done.groups)
+  // a new member lands on Home and its welcome card, never on a skill form, even when the link names a skill: the invite
+  // message names it (docs/DECISIONS.md "A new member lands on Home"). `next` stays in the answer for older apps
+  const signed = a.signIn(c, done.id, b.client, b.tokenMode)
+  return { ...signed, next: null }
+}
+
+/**
+ * A join's checks before the slow part (the password hash, or the trip to Google: auth/google-signup.ts): a known token
+ * (unknown ones count per address), the per-link limit (every attempt counts from anywhere, so a link posted in a big
+ * chat cannot be used to hammer the server or to try usernames; the caller gives it back once the join worked), a link
+ * that lets people in now, a free username.
+ */
+function linkAttempt(c: Context<AppEnv>, ctx: AppContext, token: string, username: string | undefined): { r: Row; hold: { release(): void } } {
+  const a = authOf(ctx)
+  const locale = c.get('locale')
+  const info = c.get('info')
   const guard = tokenGuard(ctx, info.ip)
-  const r = rowByToken(ctx.db, b.token)
+  const r = rowByToken(ctx.db, token)
   if (!r) { guard.fail(); return fail('not_found') }
-  // every attempt through this link counts from anywhere, before the slow password hash, so a link posted in a big
-  // chat cannot be used to hammer the server or to try usernames; only a join that worked is taken back below
   const hold = a.limiter.hold([linkKey(r.id)])
   if (hold.wait > 0) {
     if (a.firstInMinute(`rl-link:${r.id}`)) audit(ctx.db, { actor: null, action: 'team_link.rate_limited', target: r.id, detail: { ip: info.ip, via: viaOf(info) } })
@@ -356,54 +419,62 @@ export async function joinTeamLink(c: Context<AppEnv>, ctx: AppContext, b: z.out
   const before = problemOf(ctx.db, r, a.now())
   if (before === 'full') fail('plan_limit', say('full', locale), { params: { reason: 'seat_limit', limit: seatLimit() ?? 0 } })
   if (before) fail('gone', problemText(before, locale), { params: { reason: before } })
-  if (usernameTaken(ctx.db, b.username)) fail('conflict', msg('usernameTaken', locale), { fields: { 'body.username': 'taken' } })
-  const weak = passwordProblem(b.password, { username: b.username })
-  if (weak) fail('validation', weakPasswordMessage(weak, locale), { fields: { 'body.password': weak } })
-  const passwordHash = await hashPassword(b.password)
-  const groups = existingGroups(ctx.db, parseIds(r.group_ids))
-  let id = ''
-  const tx = ctx.db.transaction((): TeamLinkProblem | 'ok' => {
+  if (username !== undefined && usernameTaken(ctx.db, username)) fail('conflict', msg('usernameTaken', locale), { fields: { 'body.username': 'taken' } })
+  return { r, hold }
+}
+
+/** POST /api/team-link/google's checks before Google (auth/google-signup.ts): joinTeamLink's own. The start counts on
+ * the link's limit like a join; Google's return gives it back once the account is made and keeps it for a refusal (the
+ * hold, for a start that never reaches Google). Only the link's id goes on with the flow, never its token. */
+export function linkForGoogle(c: Context<AppEnv>, ctx: AppContext, token: string, username: string | undefined): { id: string; hold: { release(): void } } {
+  const { r, hold } = linkAttempt(c, ctx, token, username)
+  return { id: r.id, hold }
+}
+
+/**
+ * The one write that makes a member from the team link: joinTeamLink with a password, Google's return of a join started
+ * with Google (auth/google-signup.ts). Inside it: an already connected Google account (accounts.ts joinedBefore: they
+ * sign in, nothing used up), a free username, the link checked again (it may have been revoked, replaced, used up or
+ * its maker demoted during the slow hash or the trip to Google; two joins at once must not both take the last use or
+ * the last seat), one use taken, the account always a member in the link's groups as they are now (an admin may change
+ * them meanwhile, Admin › Members, QA TC-458: a join in flight must not land in the groups just taken off). What
+ * follows the join runs after the commit (afterLinkJoin).
+ */
+export function joinWithLink(ctx: AppContext, linkId: string, who: Joiner, cred: NewCredential, info: { ip: string | null; via: string; tunnel?: boolean; tailnet?: boolean }): JoinEnd<{ createdBy: string | null }, TeamLinkProblem> {
+  const a = authOf(ctx)
+  return ctx.db.transaction((): JoinEnd<{ createdBy: string | null }, TeamLinkProblem> => {
+    const known = joinedBefore(ctx.db, cred)
+    if (known) return known
     const now = a.now()
     const at = new Date(now).toISOString()
-    if (usernameTaken(ctx.db, b.username)) throw new UsernameTaken()
-    // checked again inside the write: the link may have been revoked, replaced, used up or its maker demoted during
-    // the (slow) hash, and two joins at once must not both take the last use or the last seat
-    const fresh = ctx.db.query(`SELECT ${COLS} FROM team_links WHERE id = ?`).get(r.id) as Row | null
-    if (!fresh) return 'revoked'
+    if (usernameTaken(ctx.db, who.username)) return { ok: false, why: 'taken' }
+    const fresh = ctx.db.query(`SELECT ${COLS} FROM team_links WHERE id = ?`).get(linkId) as Row | null
+    if (!fresh) return { ok: false, why: 'revoked' }
     const why = problemOf(ctx.db, fresh, now)
-    if (why) return why
-    if (ctx.db.query('UPDATE team_links SET uses = uses + 1 WHERE id = ? AND revoked_at IS NULL AND uses < max_uses AND expires_at > ?').run(r.id, at).changes !== 1) return 'used_up'
-    id = deriveUserId(ctx.db, b.username, ctx.files.fx.root)
+    if (why) return { ok: false, why }
+    if (ctx.db.query('UPDATE team_links SET uses = uses + 1 WHERE id = ? AND revoked_at IS NULL AND uses < max_uses AND expires_at > ?').run(linkId, at).changes !== 1) return { ok: false, why: 'used_up' }
+    const groups = existingGroups(ctx.db, parseIds(fresh.group_ids))
+    const id = deriveUserId(ctx.db, who.username, ctx.files.fx.root)
     // always a member: a team link has no role of its own
-    insertUser(ctx.db, { id, username: b.username, name: b.name, passwordHash, role: 'member', locale: b.locale ?? null, mustChangePassword: false, groupIds: groups })
-    audit(ctx.db, { actor: id, action: 'team_link.join', target: r.id, detail: { userId: id, role: 'member', groupIds: groups, uses: fresh.uses + 1, maxUses: fresh.max_uses, ip: info.ip, via: viaOf(info) } })
-    return 'ok'
-  })
-  let result: TeamLinkProblem | 'ok'
-  try { result = tx.immediate() } catch (e) {
-    if (e instanceof UsernameTaken) fail('conflict', msg('usernameTaken', locale), { fields: { 'body.username': 'taken' } })
-    throw e
-  }
-  if (result! === 'full') fail('plan_limit', say('full', locale), { params: { reason: 'seat_limit', limit: seatLimit() ?? 0 } })
-  if (result! !== 'ok') fail('gone', problemText(result!, locale), { params: { reason: result! } })
-  // a join that worked does not count toward the link's limit (its uses cap those): a big team joining at once is not
-  // turned away, only failed and refused attempts add up
-  hold.release()
+    insertAccount(ctx.db, { id, username: who.username, name: who.name, email: 'google' in cred ? cred.google.email : null, role: 'member', locale: who.locale, mustChangePassword: false, groupIds: groups }, cred, at)
+    // with Google: that it was Google, never the address
+    audit(ctx.db, { actor: id, action: 'team_link.join', target: linkId, detail: { userId: id, role: 'member', groupIds: groups, uses: fresh.uses + 1, maxUses: fresh.max_uses, ip: info.ip, via: viaOf(info), ...('google' in cred ? { method: 'google' } : {}) } })
+    return { ok: true, id, groups, createdBy: fresh.created_by }
+  }).immediate()
+}
+
+/** After joinWithLink's commit: the personal folder, the welcome card, project joins, notices, the everyone room. */
+export function afterLinkJoin(ctx: AppContext, createdBy: string | null, id: string, groups: string[]): void {
   ensurePersonalFolder(ctx.files.fx.root, id)
+  // who invited them (the link's maker: the welcome card's "{inviter} invited you"). First, so the template notice
+  // below waits until the person opens Connected apps (onboarding/member-welcome.ts)
+  recordJoin(ctx, { userId: id, via: 'team_link', invitedBy: createdBy })
+  // team projects this new person sees through their groups: audited, their members told (chat/project-joins.ts)
+  if (groups.length) projectJoinsOfNewAccount(ctx, id, id, captureState(ctx.db))
   notifyTemplateOffers(ctx, { userId: id })
   // the owners hear about every join, and so does the admin who made the link
   const owners = (ctx.db.query("SELECT id FROM users WHERE role = 'owner' AND status = 'active' AND deleted_at IS NULL").all() as { id: string }[]).map((u) => u.id)
-  notifyTeamJoined(ctx, r.created_by ? [...owners, r.created_by] : owners, id)
-  // the skill the link names, only when the new member can open it now (the folder rules decide, not the link)
-  const me = viewerOf(ctx, id)
-  const found = r.skill_path && me ? teamSkill(ctx, me, r.skill_path) : null
-  const skill = found ? { path: found.path, name: found.name, title: found.title } : null
-  // who made the skill (its file's first version; none for a starter pack's own text): the line above its form
-  // (docs/DECISIONS.md "S — The lead's way becomes a team skill")
-  const skillBy = skill ? skillMakerName(ctx.db, skill.path)?.name ?? null : null
-  // every skill lands on its form, a skill without fields too, whose box starts with the skill's own example (shared
-  // skillExample; docs/DECISIONS.md "W5"), never a chat with "이 방식대로 해 줘"
-  const signed = a.signIn(c, id, b.client, b.tokenMode)
-  return { ...signed, next: skill ? `/skills?run=${encodeURIComponent(skill.path)}` : null, skillBy }
+  notifyTeamJoined(ctx, createdBy ? [...owners, createdBy] : owners, id)
+  // and one line in the everyone room, so the rest of the team can say hello (rooms/service.ts memberJoined)
+  roomsOf(ctx).memberJoined(id)
 }
-

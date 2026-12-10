@@ -1,19 +1,40 @@
 // App-wide middleware, in order: request context -> security headers -> session -> CSRF -> (routes) -> access log.
 import type { Context, MiddlewareHandler } from 'hono'
-import { isInAppBrowserUserAgent } from '@mycel/shared'
-import { CSRF_HEADER, DEFAULT_LOCALE, LOCALE_HEADER, asLocale, uuidv7, type Locale } from '@mycel/shared/api'
+import { APP_RETURN_HEADER, APP_RETURN_KEY_HEADER, isInAppBrowserUserAgent } from '@mycel/shared'
+import { API, CSRF_HEADER, DEFAULT_LOCALE, LOCALE_HEADER, WINDOW_HEADER, asLocale, uuidv7, type Locale } from '@mycel/shared/api'
+import { chromeExtensionIds } from '@mycel/shared/chrome-native'
 import { teamDefaultLocale } from '../admin/settings'
 import type { AppEnv } from './env'
 import { fail } from './errors'
 import type { AppContext } from '../context'
+import type { AuthInfo } from '../services'
+import { touchActivity } from '../system/activity'
+import { noteAppReturn } from '../integrations/google-drive/app-return'
+import { panelMayRequest } from '../auth/panel-endpoints'
+import { applyTrustedDevice } from '../auth/step-up'
+import { runManaging } from '../auth/manage-context'
+import { canManage } from '../auth/mfa'
 
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS'])
 
-/** Request path for logs: one-time secrets in the path (invite and password reset links: the API and the web pages
- * /invite/<token>, /reset-password/<token> that the links open) are replaced by "***". */
-export function loggablePath(p: string): string {
-  return p.replace(/^(\/(?:api\/(?:invites|password-resets)|invite|reset-password|api\/connectors\/remote\/requests|connector-uploads)\/)[^/]+/, '$1***')
+/** Has the team an app in a room (the /in/ exemption holds only then)? */
+function hasRoomApps(ctx: AppContext): boolean {
+  try { return !!ctx.db.query('SELECT 1 FROM room_apps LIMIT 1').get() } catch { return false }
 }
+
+/** Request path for logs: secrets in the path (invite and password reset links: the API and the web pages
+ * /invite/<token>, /reset-password/<token> that the links open; an app's room address /in/<token>; a file_upload ticket
+ * /api/browser/uploads/<ticket> and /api/chrome/uploads/<ticket>; an app's team file link /team-file-links/<token>) are
+ * replaced by
+ * "***". */
+export function loggablePath(p: string): string {
+  // an app's address may carry a token in its query too (a service that adds ?token=…): /in/ never logs a query
+  if (/^\/in(\/|\?|$)/.test(p)) p = p.replace(/\?.*$/s, '')
+  return p.replace(/^(\/(?:api\/(?:invites|password-resets)|invite|reset-password|api\/connectors\/remote\/requests|api\/browser\/uploads|api\/chrome\/uploads|connector-uploads|connector-downloads|team-file-links|in)\/)[^/]+/, '$1***')
+}
+
+/** An app's room address (rooms/apps/inbound.ts): POST /in/<a well-formed token>. */
+export const isAppInbound = (method: string, path: string) => method === 'POST' && /^\/in\/tax_in_[A-Za-z0-9_-]{43}$/.test(path)
 
 /**
  * Set a response header after the handler ran WITHOUT re-wrapping the response. Hono's c.header() on a finished
@@ -37,6 +58,17 @@ export function anonymousLocale(ctx: AppContext, header: string | undefined): Lo
   try { return teamDefaultLocale(ctx.db) } catch { return DEFAULT_LOCALE }
 }
 
+/** The language of a signed-in request's messages: the account's, except on the sign-in step a session goes through
+ * before the app opens (a forced password change). There the screen still
+ * shows the language picked on the sign-in page (web store/session.ts applyMe keeps it until the step is done), so its
+ * errors follow the screen's language header, as before sign-in (QA 12-04 NEW-C-5: a wrong code on the English code
+ * screen answered in the account's Korean). */
+export function signedInLocale(auth: AuthInfo, header: string | undefined): Locale {
+  const atSignInStep = auth.user.mustChangePassword
+  const picked = atSignInStep && header && header.length <= 16 ? asLocale(header) : null
+  return picked ?? auth.user.locale
+}
+
 /** request id, transport info, logger, default locale. Client-sent X-Forwarded-For / CF-Connecting-IP / X-Real-IP
  * are never read here: the real IP comes only from whoever called app.fetch (socket peer, relay OPEN metadata, or
  * CF-Connecting-IP of a request that came through the office public address: http/tunnel.ts decides that). */
@@ -44,7 +76,7 @@ export function requestContext(ctx: AppContext): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const requestId = uuidv7()
     c.set('requestId', requestId)
-    const info = { ip: c.env?.ip ?? null, via: c.env?.via ?? 'direct', port: c.env?.port ?? null, ...(c.env?.tunnel ? { tunnel: true } : {}) } as const
+    const info = { ip: c.env?.ip ?? null, via: c.env?.via ?? 'direct', port: c.env?.port ?? null, ...(c.env?.tunnel ? { tunnel: true } : {}), ...(c.env?.tailnet ? { tailnet: true } : {}) } as const
     c.set('info', info)
     c.set('log', ctx.log.child({ rid: requestId }))
     c.set('auth', null)
@@ -62,7 +94,9 @@ export function securityHeaders(): MiddlewareHandler<AppEnv> {
     await next()
     setHeader(c, 'X-Content-Type-Options', 'nosniff')
     // the office public address is https only (Cloudflare's certificate): browsers stay on https for this name
-    if (c.get('info')?.tunnel) setHeader(c, 'Strict-Transport-Security', 'max-age=31536000')
+    // the Tailscale address too: a public certificate (Let's Encrypt), and the listener is TLS only
+    const info = c.get('info')
+    if (info?.tunnel || info?.tailnet) setHeader(c, 'Strict-Transport-Security', 'max-age=31536000')
     // OAuth callbacks carry one-use codes: retain an explicit, stricter route policy.
     if (c.res.headers.get('Referrer-Policy') !== 'no-referrer') setHeader(c, 'Referrer-Policy', 'same-origin')
     if (c.req.path.startsWith('/api/')) {
@@ -100,12 +134,31 @@ export function hostAllowed(host: string | null | undefined, allowed: readonly s
 
 /** The public origins a direct request may name (CSRF Origin, WebSocket Origin): with a Host allow-list (office
  * mode) only those of the listener's own port, so the office port never accepts http://localhost:<app port>. */
-export function originsFor(config: AppContext['config'], info: { via: string; port?: number | null; tunnel?: boolean }): string[] {
+export function originsFor(config: AppContext['config'], info: { via: string; port?: number | null; tunnel?: boolean; tailnet?: boolean }): string[] {
   // through the office public address only that address (never the LAN or localhost origins)
   if (info.via === 'direct' && info.tunnel && config.tunnel) return [`https://${config.tunnel.host}`]
+  // on the Tailscale listener only the Tailscale origin (on port 443 it has no port, so the port filter below would
+  // drop it); nothing at all when the config has no Tailscale address
+  if (info.via === 'direct' && info.tailnet) return config.tailnet ? [tailnetOriginOf(config.tailnet)] : []
   if (info.via !== 'direct' || info.port == null || !config.allowedHosts?.length) return config.publicOrigins
   return config.publicOrigins.filter((o) => { try { return portOf(new URL(o).host) === info.port } catch { return false } })
 }
+
+/** https://<Tailscale name>[:port] (no port for 443, as a browser writes the origin) */
+export function tailnetOriginOf(t: { host: string; port: number }): string {
+  return `https://${t.host}${t.port === 443 ? '' : `:${t.port}`}`
+}
+
+/** Host headers the Tailscale listener answers: <name>:<port>, and the bare <name> on 443 (browsers leave the default
+ * port out). Lower case, exact: no other name, no address. */
+export function tailnetHostAllowed(host: string | null | undefined, t: { host: string; port: number } | null | undefined): boolean {
+  if (!t || !host) return false
+  const h = host.toLowerCase()
+  return h === `${t.host}:${t.port}` || (t.port === 443 && h === t.host)
+}
+
+/** The Tailscale IPv4 range (100.64.0.0/10) */
+export const TAILNET_PEERS = ['100.64.0.0/10']
 
 const V4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/
 const v4n = (ip: string) => { const m = V4.exec(ip); return m ? m.slice(1).reduce((n, o) => ((n << 8) | Number(o)) >>> 0, 0) : null }
@@ -138,8 +191,9 @@ export function inCidrs(ip: string | null | undefined, cidrs: readonly string[])
  * (socket peer: the loopback port or the office-network TLS port) with any other Host, a Host of the other
  * listener's port, or no Host at all gets 421. A web page whose name an attacker re-points at the office Mac (DNS
  * rebinding) still sends its own name as Host, so it never reaches the API or the cookies' origin. config.allowedPeers
- * keeps the office port to the office subnet (a VPN peer gets 403). Relayed requests are routed by the relay's own
- * host check.
+ * keeps the office port to the office subnet (a VPN peer gets 403). The office Tailscale listener (config.tailnet) has
+ * its own rule: tailnet peers (100.64.0.0/10) and Host <name>[:port] only. Relayed requests are routed by the relay's
+ * own host check.
  */
 export function hostCheck(ctx: AppContext): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
@@ -151,7 +205,18 @@ export function hostCheck(ctx: AppContext): MiddlewareHandler<AppEnv> {
         if (c.req.method !== 'GET' && c.req.method !== 'HEAD') return c.text('Use https\n', 403)
         return c.redirect(c.req.url, 308) // c.req.url is already https://<host>/...
       }
-      if (blocked) return c.text('Forbidden: this address is not open to your network\n', 403)
+      // an app's room address is reached by services from anywhere (Sentry, GitHub, Google): exempt from the country and
+      // network lists while the team has an app (owner decision 8); https is still required, and unknown addresses get
+      // a stricter limit there (rooms/apps/limits.ts)
+      if (blocked && !(isAppInbound(c.req.method, c.req.path) && hasRoomApps(ctx))) return c.text('Forbidden: this address is not open to your network\n', 403)
+      await next()
+      return
+    }
+    if (info.via === 'direct' && info.tailnet) {
+      // the office Tailscale listener (bound to the Tailscale address only): tailnet peers and its own name only. Not
+      // peerAllowed: that lets loopback through, and nothing on this listener is the Mac itself
+      if (!inCidrs(info.ip, TAILNET_PEERS)) return c.text('Forbidden: this address answers only the devices of the tailnet\n', 403)
+      if (!tailnetHostAllowed(c.req.header('host'), ctx.config.tailnet)) return c.text('Misdirected request: this server answers only on its own addresses\n', 421)
       await next()
       return
     }
@@ -186,6 +251,9 @@ export function publicAddressRefusal(t: AppContext['config']['tunnel'], ip: stri
   return null
 }
 
+/** POST /api/me/computer (routes/people.ts): no activity for the sleep policy */
+const COMPUTER_REPORT_API = '/api/me/computer'
+
 /** Resolve the session (cookie or bearer) through the session service of component A. The desktop app's in-app
  * browser (the pane the AI drives) marks its User-Agent; it never gets the team server, signed in or not (tab 5
  * "앱 안 브라우저 분리": the desktop blocks team addresses, this is the second fence). */
@@ -194,15 +262,26 @@ export function session(ctx: AppContext): MiddlewareHandler<AppEnv> {
     if (isInAppBrowserUserAgent(c.req.header('user-agent'))) fail('unauthorized')
     if (c.req.path.startsWith('/api/')) {
       try {
-        const auth = await ctx.services.sessions.resolve(c.req.raw, c.get('info'))
+        // a browser profile's side panel (chrome/panel.ts) is signed in only on its own endpoints (auth/panel-endpoints.ts;
+        // enforceAuth checks the endpoint itself again): anywhere else it is as if it were not signed in
+        const auth = await ctx.services.sessions.resolve(c.req.raw, c.get('info'), { panel: panelMayRequest(c.req.method, c.req.path) })
         c.set('auth', auth)
-        if (auth) c.set('locale', auth.user.locale)
+        // the desktop app's computer report (every 30 s while it is open) is not use of the team (system/activity.ts: an
+        // app left open is not), so it never keeps a trial team's server awake
+        if (auth) { c.set('locale', signedInLocale(auth, c.req.header(LOCALE_HEADER))); if (c.req.path !== COMPUTER_REPORT_API) touchActivity() }
+        // the desktop app's return address for sign-in codes (google-drive/app-return.ts heldLink): its session only
+        if (auth) noteAppReturn(auth.session, c.req.header(APP_RETURN_HEADER), c.req.header(APP_RETURN_KEY_HEADER))
+        // a trusted device slides with any use and steps an owner's or admin's sign-in up (auth/step-up.ts)
+        if (auth) applyTrustedDevice(ctx, c, auth, (ctx.services.sessions as { now?: () => number }).now?.() ?? Date.now())
       } catch (e) {
         c.get('log').error('session lookup failed', { err: e })
         c.set('auth', null)
       }
     }
-    await next()
+    // the request runs as its caller managing or not (auth/manage-context.ts): the in-process management checks read it
+    const auth = c.get('auth')
+    if (auth) await runManaging({ userId: auth.user.id, manage: canManage(auth) }, () => next())
+    else await next()
   }
 }
 
@@ -221,9 +300,14 @@ export function originAllowed(origin: string, requestUrl: string, allowed: strin
  * invite / setup forms): the custom header must be present, Sec-Fetch-Site must not say cross-site, and an Origin,
  * when sent, must be this server or a configured public origin.
  */
+const CHROME_REDEEM_PATH = API.chromeRedeem.path
+
 export function csrf(ctx: AppContext): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
-    if (!SAFE.has(c.req.method) && c.req.path.startsWith('/api/') && c.get('auth')?.via !== 'bearer') {
+    // the linked Chrome's redeem (chrome/store.ts) comes from the extension's own origin and carries its own proof (a
+    // one-time code and the secret only that extension holds): no cookie is read there, so there is nothing to forge.
+    // The same for the side panel's sign-in (chrome/panel.ts): its proof is the link token, never a cookie
+    if (!SAFE.has(c.req.method) && c.req.path.startsWith('/api/') && c.get('auth')?.via !== 'bearer' && c.req.path !== CHROME_REDEEM_PATH && c.req.path !== API.chromePanelSession.path) {
       if (!c.req.header(CSRF_HEADER)) fail('csrf')
       if (c.req.header('sec-fetch-site') === 'cross-site') fail('csrf')
       const origin = c.req.header('origin')
@@ -231,5 +315,58 @@ export function csrf(ctx: AppContext): MiddlewareHandler<AppEnv> {
       if (origin === 'null') fail('csrf')
     }
     await next()
+  }
+}
+
+/**
+ * The browser extension's redeem without host access (docs/decisions/20261128-chrome-app-led-linking.md): a profile
+ * linked through the desktop app has no permission for the team's address, so its fetch of POST /api/chrome/redeem is
+ * a cross-origin request. Only that path, only an extension origin, never with cookies (no Allow-Credentials): the
+ * request carries its own proof (a one-time code and the secret only that extension holds), so answering it to any
+ * extension adds nothing a script could not already do with curl.
+ */
+const EXTENSION_ORIGIN = /^chrome-extension:\/\/[a-p]{32}$/
+/** the extension's own ids (the store's, Edge's, the unpacked build's fixed dev id) */
+const PANEL_ORIGINS = new Set(chromeExtensionIds(true).map((id) => `chrome-extension://${id}`))
+/**
+ * And the side panel of a linked profile (docs/decisions/20261129-chrome-side-panel.md): its panel-session request and
+ * the panel's endpoints (auth/panel-endpoints.ts), from the extension's own origin only, with a bearer token only, never
+ * with cookies. The bearer token is the boundary (the dev id's key is public); this only lets the page read the answer.
+ */
+const PANEL_SESSION_PATH = API.chromePanelSession.path
+/** And the popup's check that the page in front is a team before it offers it (chrome-extension/src/pairing.ts
+ * probeTeam): GET /api/health from the extension's own ids, read without cookies. It answers anyone with curl anyway. */
+const HEALTH_PATH = API.health.path
+/** And file_upload's files for a linked Chrome (chrome-extension/src/tools.ts upload, docs/decisions/20261209-chrome-upload-cors.md):
+ * GET /api/chrome/uploads/<ticket> (one segment) from the extension's own ids, with a bearer token only, never with
+ * cookies. A profile linked through the desktop app has no host access to the team's address, so this fetch is
+ * cross-origin there; the route keeps its own rules (the link token, the person's single-use ticket, 404 for every
+ * failure). */
+const UPLOAD_PATH = new RegExp(`^${API.chromeUpload.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/:[A-Za-z]+/g, '[^/]+')}$`)
+export function chromeExtensionCors(): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const origin = c.req.header('origin') ?? ''
+    if (!EXTENSION_ORIGIN.test(origin)) return next()
+    const preflight = c.req.method === 'OPTIONS'
+    const redeem = c.req.path === CHROME_REDEEM_PATH
+    const panel = !redeem && PANEL_ORIGINS.has(origin) && (c.req.path === PANEL_SESSION_PATH
+      || panelMayRequest(preflight ? (c.req.header('access-control-request-method') ?? '') : c.req.method, c.req.path))
+      && (preflight ? /\bauthorization\b/i.test(c.req.header('access-control-request-headers') ?? '') : /^Bearer\s/i.test(c.req.header('authorization') ?? ''))
+    const health = !redeem && !panel && PANEL_ORIGINS.has(origin) && c.req.method === 'GET' && c.req.path === HEALTH_PATH
+    const upload = !redeem && !panel && !health && PANEL_ORIGINS.has(origin) && UPLOAD_PATH.test(c.req.path)
+      && (preflight
+        ? c.req.header('access-control-request-method') === 'GET' && /\bauthorization\b/i.test(c.req.header('access-control-request-headers') ?? '')
+        : c.req.method === 'GET' && /^Bearer\s/i.test(c.req.header('authorization') ?? ''))
+    if (!redeem && !panel && !health && !upload) return next()
+    if (preflight) {
+      return new Response(null, { status: 204, headers: redeem
+        ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Max-Age': '600', Vary: 'Origin' }
+        : upload
+        ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET', 'Access-Control-Allow-Headers': 'authorization', 'Access-Control-Max-Age': '600', Vary: 'Origin' }
+        : { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE', 'Access-Control-Allow-Headers': `authorization, content-type, ${WINDOW_HEADER.toLowerCase()}, ${LOCALE_HEADER.toLowerCase()}`, 'Access-Control-Max-Age': '600', Vary: 'Origin' } })
+    }
+    await next()
+    c.res.headers.set('Access-Control-Allow-Origin', origin)
+    c.res.headers.append('Vary', 'Origin')
   }
 }

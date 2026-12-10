@@ -15,7 +15,9 @@ import { sessionCookie } from '../../server/src/auth/service'
 import { ipKeys, limitIp, RateLimiter, tokenIpKeys } from '../../server/src/auth/rate-limit'
 import { hostAllowed, originsFor, peerAllowed } from '../../server/src/http/middleware'
 import { peerIp } from '../../server/src/main'
-import { agentPlist, archiveSummary, backupSummary, configure, helperOrigins, portProblems, prepare, swapInRestore } from '../../server/src/office/cli'
+import { agentPlist, agentStatusLines, archiveSummary, backupSummary, configure, helperOrigins, portProblems, prepare, startAgent, swapInRestore } from '../../server/src/office/cli'
+import { AGENT_PROGRAM_TEXT, agentCommand, ensureAgentProgram, loginItemState } from '../../server/src/office/login-item'
+import { updatePlist } from '../../server/src/office/update'
 import { deskCard, HELPER_PATHS, helperFetch, windowsThumbprint, type HelperState } from '../../server/src/office/helper'
 import { allowedHosts, allowedPeers, cidr, deskOrigins, officePaths, parseAllowFrom, parseEnvFile, serverConfig, settingsFrom } from '../../server/src/office/settings'
 import { caConstraintsFor, certNames, dnsPermitted, ensureOfficeTls, ipPermitted, lanInfo, normIp, PRIVATE_V4, serverCertProblem, tldWideConstraint, tlsPaths, wantedNames } from '../../server/src/office/tls'
@@ -23,6 +25,7 @@ import { parseTeamAddress } from '../../desktop/src/common/address'
 import { bundleManifest, missingFromStage } from '../../scripts/build-office'
 import { connectionStatus } from '../../server/src/system/connection'
 import { M } from '../../server/src/system/messages'
+import { PRODUCT } from '@mycel/shared'
 import { harness, type Harness } from './a-lib'
 import { WORK } from '../lib/env'
 
@@ -517,6 +520,71 @@ describe('teamax command', () => {
 })
 
 describe('LaunchAgent and restore', () => {
+  // QA TC-3451: the Mac showed 'Software from "Jarred Sumner"' (bun's signer) under Login Items
+  test('the agents run <home>/bin/<product name>, which starts app/bin/bun; without the bundle they run bun as before', () => {
+    const home = path.join(BASE, 'login-item-home')
+    fs.mkdirSync(path.join(home, 'app', 'bin'), { recursive: true })
+    expect(ensureAgentProgram(home)).toBeNull() // no app/bin/bun: a checkout
+    expect(agentCommand(home)).toBe(path.join(home, 'app', 'bin', 'bun'))
+    const s0 = settingsFrom(home, {})
+    expect(updatePlist(s0, '/usr/bin:/bin')).toContain(`<array><string>${home}/app/bin/bun</string><string>${home}/app/server/src/office.js</string><string>update</string>`)
+    // a stand-in for bun that prints its arguments
+    fs.writeFileSync(path.join(home, 'app', 'bin', 'bun'), '#!/bin/sh\nprintf "%s|" "$0" "$@"\n', { mode: 0o755 })
+    const file = ensureAgentProgram(home)!
+    expect(file).toBe(path.join(home, 'bin', PRODUCT.displayName))
+    expect(fs.statSync(file).mode & 0o777).toBe(0o755)
+    expect(fs.readFileSync(file, 'utf8')).toBe(AGENT_PROGRAM_TEXT)
+    const ino = fs.statSync(file).ino
+    expect(ensureAgentProgram(home)).toBe(file) // unchanged: not written again
+    expect(fs.statSync(file).ino).toBe(ino)
+    expect(agentCommand(home)).toBe(file)
+    const run = Bun.spawnSync([file, 'office.js', 'run', '--home', 'a b'], { cwd: os.tmpdir() })
+    expect(run.exitCode).toBe(0)
+    expect(run.stdout.toString()).toBe(`${home}/bin/../app/bin/bun|office.js|run|--home|a b|`)
+    const s = settingsFrom(home, {})
+    expect(agentPlist(s, file)).toContain(`<array><string>${file}</string><string>${home}/app/server/src/office.js</string><string>run</string>`)
+    expect(updatePlist(s, '/usr/bin:/bin')).toContain(`<array><string>${file}</string><string>${home}/app/server/src/office.js</string><string>update</string><string>run</string>`)
+    // a product name that is not one plain file name never becomes a path
+    for (const bad of ['a/b', '../x', '.hidden', ' x', '']) { expect(ensureAgentProgram(home, bad)).toBeNull(); expect(agentCommand(home, bad)).toBe(path.join(home, 'app', 'bin', 'bun')) }
+    // the file cannot be written (a folder has its name): no error, the agents run bun itself
+    fs.mkdirSync(path.join(home, 'bin', 'taken'))
+    expect(ensureAgentProgram(home, 'taken')).toBeNull()
+    expect(agentCommand(home, 'taken')).toBe(path.join(home, 'app', 'bin', 'bun'))
+  })
+  test('login item state: 1 = on, 2 = switched off; no answer, an error or another system claim nothing', () => {
+    const calls: string[][] = []
+    const ans = (code: number | null, out: string) => (cmd: string[]) => { calls.push(cmd); return { code, out } }
+    expect(loginItemState('/a/x.plist', ans(0, '1\n'), 'darwin')).toBe('on')
+    expect(calls[0]!.slice(0, 3)).toEqual(['/usr/bin/osascript', '-l', 'JavaScript'])
+    expect(calls[0]!.at(-1)).toBe('/a/x.plist') // the path is an argument, never part of the script
+    expect(loginItemState('/a/x.plist', ans(0, '2\n'), 'darwin')).toBe('off')
+    for (const [code, out] of [[0, '0'], [0, '3'], [0, ''], [1, '2'], [null, '']] as const) expect(loginItemState('/a/x.plist', ans(code, out), 'darwin')).toBe('unknown')
+    expect(loginItemState('/a/x.plist', () => { throw new Error('no osascript') }, 'darwin')).toBe('unknown')
+    expect(loginItemState('/a/x.plist', ans(0, '2'), 'linux')).toBe('unknown')
+  })
+  test('teamax status and start say when the owner switched the job off in System Settings, and only then', () => {
+    const home = path.join(BASE, 'login-item-status')
+    fs.mkdirSync(home, { recursive: true })
+    const plistFile = path.join(home, 'office.plist')
+    fs.writeFileSync(plistFile, agentPlist(settingsFrom(home, {}), path.join(home, 'bin', PRODUCT.displayName)))
+    const base = { plistFile, home, pid: null }
+    expect(agentStatusLines({ ...base, installed: false, loaded: false, state: () => 'off' })).toEqual(['not installed'])
+    expect(agentStatusLines({ ...base, installed: true, loaded: true, pid: 7, state: () => 'off' })).toEqual(['running (pid 7)'])
+    expect(agentStatusLines({ ...base, installed: true, loaded: false, state: () => 'on' })).toEqual(['installed, stopped (teamax start)'])
+    expect(agentStatusLines({ ...base, installed: true, loaded: false, state: () => 'unknown' })).toEqual(['installed, stopped (teamax start)'])
+    const off = agentStatusLines({ ...base, installed: true, loaded: false, state: () => 'off' })
+    expect(off[0]).toBe('installed, switched off in System Settings')
+    expect(off[1]).toContain(`${PRODUCT.displayName} is switched off in this Mac's settings, so the team server does not start.`)
+    expect(off[1]).toContain(`System Settings > General > Login Items & Extensions > "Allow in the Background", switch on every ${PRODUCT.displayName} entry (an older installation shows it as "Jarred Sumner" or bun), then run: ${home}/teamax start`)
+    expect(off[1]).toContain('시스템 설정 > 일반 > 로그인 항목 및 확장 프로그램')
+    expect(off[1]).not.toMatch(/launchctl|LaunchAgent|plist|bootstrap/)
+    // start: launchd's error stays unless the job is switched off
+    const fails = { start: (): string => { throw new Error('launchctl bootstrap failed: 5: Input/output error') } }
+    expect(() => startAgent(fails, plistFile, home, () => 'on')).toThrow('launchctl bootstrap failed')
+    expect(() => startAgent(fails, plistFile, home, () => 'unknown')).toThrow('launchctl bootstrap failed')
+    expect(() => startAgent(fails, plistFile, home, () => 'off')).toThrow(/is switched off in this Mac's settings/)
+    expect(startAgent({ start: () => 'started' }, plistFile, home, () => 'off')).toBe('started')
+  })
   test('agent: own label, runs office.js run, kept alive, logs to logs/office.log', () => {
     const s = settingsFrom('/Users/x/TeamAX', { TEAMAX_LABEL: 'app.team-ax.office', TEAMAX_CLAUDE_BIN: '/Users/x/.local/bin/claude' })
     const text = agentPlist(s, '/Users/x/TeamAX/app/bin/bun')
@@ -600,10 +668,15 @@ describe('office-install.sh / office-uninstall.sh dry paths', () => {
     fs.writeFileSync(path.join(B, 'app', 'server', 'src', 'office.js'), `const { main } = await import(${JSON.stringify(path.join(REPO, 'server', 'src', 'office', 'cli.ts'))}); process.exit(await main(process.argv.slice(2)))\n`)
     for (const f of ['office-install.sh', 'office-uninstall.sh']) fs.copyFileSync(path.join(REPO, 'scripts', 'office', f), path.join(B, f))
   })
+  // a launchctl that knows no agent: the scripts must not see (or boot out) this Mac's own LaunchAgents, such as a real
+  // office installation's app.team-ax.office, which made check-only print "in use by this installation's running agent"
+  const noLaunchd = path.join(BASE, 'no-launchd')
   const run = (script: string, args: string[], env: Record<string, string> = {}) => {
+    fs.mkdirSync(noLaunchd, { recursive: true })
+    fs.writeFileSync(path.join(noLaunchd, 'launchctl'), '#!/bin/sh\nexit 113\n', { mode: 0o755 })
     const p = Bun.spawnSync(['bash', path.join(B, script), ...args], {
       stdout: 'pipe', stderr: 'pipe',
-      env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: path.join(BASE, 'fakehome'), TEAMAX_TEST_UNAME: 'Darwin', TEAMAX_TEST_OSVERSION: '15.1', TEAMAX_TEST_ARCH: 'arm64', ...env },
+      env: { HOME: path.join(BASE, 'fakehome'), TEAMAX_TEST_UNAME: 'Darwin', TEAMAX_TEST_OSVERSION: '15.1', TEAMAX_TEST_ARCH: 'arm64', ...env, PATH: `${noLaunchd}:${env.PATH ?? '/usr/bin:/bin:/usr/sbin:/sbin'}` },
     })
     return { code: p.exitCode, out: p.stdout.toString() + p.stderr.toString() }
   }
@@ -656,6 +729,57 @@ describe('office-install.sh / office-uninstall.sh dry paths', () => {
     expect(long.code).not.toBe(0)
     expect(long.out).toMatch(/longer than macOS allows/)
     expect(fs.existsSync(prefix)).toBe(false)
+  })
+
+  test('git for project sync: detect only; the line when the tools are missing; never softwareupdate, sudo or the /usr/bin/git stub', () => {
+    // fake programs on PATH that leave a mark when they run: none of git, softwareupdate and sudo may run
+    const bin = path.join(BASE, 'gitbin'), marks = path.join(BASE, 'git-marks')
+    fs.mkdirSync(bin, { recursive: true })
+    for (const p of ['git', 'softwareupdate', 'sudo']) fs.writeFileSync(path.join(bin, p), `#!/bin/sh\necho ${p} >> "${marks}"\nexit 69\n`, { mode: 0o755 })
+    const xcodeSelect = (code: number) => fs.writeFileSync(path.join(bin, 'xcode-select'), `#!/bin/sh\n[ "$1" = -p ] && echo /Library/Developer/CommandLineTools\nexit ${code}\n`, { mode: 0o755 })
+    const cltGit = (name: string, body: string) => { const f = path.join(BASE, name); fs.writeFileSync(f, `#!/bin/sh\n${body}\n`, { mode: 0o755 }); return f }
+    const good = cltGit('clt-git-ok', '[ "$1" = --version ] && echo "git version 2.39.5 (Apple Git-154)"')
+    const stub = cltGit('clt-git-69', 'exit 69')
+    const line = "Project sync needs Apple's Command Line Tools: run xcode-select --install"
+    const env = (git: string) => ({ TEAMAX_CLAUDE_BIN: fakeClaude(true), TEAMAX_TEST_CLT_GIT: git, PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin` })
+    // Every case runs the installer's own git block (the lines under its "# ---- git for project sync" header), not
+    // the whole --check-only run: that one starts the bundled bun 3-4 times (configure, claude-mcp, check-ports,
+    // desktop), about 1.5 s each run on a CI runner, so four runs went past the 5 s test limit. One whole run below
+    // shows that missing tools never stop the installer.
+    const full = fs.readFileSync(path.join(B, 'office-install.sh'), 'utf8').split('\n')
+    const start = full.findIndex((l) => l.startsWith('# ---- git for project sync'))
+    const end = full.findIndex((l, i) => i > start && l.startsWith('# ----'))
+    expect(start).toBeGreaterThan(0)
+    expect(end).toBeGreaterThan(start)
+    const block = ['say() { echo "office-install: $*"; }', ...full.slice(start, end)].join('\n')
+    const detect = (git: string) => {
+      const p = Bun.spawnSync(['bash', '-c', block], { stdout: 'pipe', stderr: 'pipe', env: { HOME: path.join(BASE, 'fakehome'), ...env(git) } })
+      return { code: p.exitCode, out: p.stdout.toString() + p.stderr.toString() }
+    }
+    const cases: [number, string, boolean][] = [
+      [0, good, true], // the tools are there
+      [0, path.join(BASE, 'no-clt-git'), false], // no tools
+      [0, stub, false], // exit 69 counts as no git
+      [2, good, false], // xcode-select -p fails
+    ]
+    for (const [xs, git, has] of cases) {
+      xcodeSelect(xs)
+      const r = detect(git)
+      expect(r.code, `${xs} ${git}`).toBe(0)
+      expect(r.out.includes(line), `${xs} ${git}`).toBe(!has)
+      if (has) expect(r.out).toContain('project sync: git version 2.39.5')
+    }
+    // the whole installer with no git at all (the stub that exits 69): it says so and goes on, never a stop
+    xcodeSelect(0)
+    const r = run('office-install.sh', ['--prefix', prefix, '--lan-port', '18443', '--app-port', '18430', '--check-only', '--no-desktop'], env(stub))
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toContain(line)
+    expect(r.out).toContain('check only: nothing changed')
+    expect(fs.existsSync(marks)).toBe(false)
+    // and in the source: no softwareupdate, no /usr/bin/git outside comments
+    const src = fs.readFileSync(path.join(REPO, 'scripts', 'office', 'office-install.sh'), 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
+    expect(src).not.toContain('softwareupdate')
+    expect(src.replaceAll('/Library/Developer/CommandLineTools/usr/bin/git', '')).not.toContain('/usr/bin/git')
   })
 
   test('uninstall refuses a folder that is not an installation, and the home folder itself', () => {

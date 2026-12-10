@@ -21,11 +21,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -55,12 +57,13 @@ type tenant struct {
 	in *Install
 	fs *flag.FlagSet
 	// hooks (tests): run admin.js, restart / signal the server, count running turns
-	admin      func(stdin []byte, timeout time.Duration, args ...string) ([]byte, error)
-	restart    func() (bool, error)
-	hup        func()
-	liveTurns  func() (int, error)
-	sleep      func(time.Duration)
-	asServerFn func(stdin []byte, args ...string) error
+	admin         func(stdin []byte, timeout time.Duration, args ...string) ([]byte, error)
+	restart       func() (bool, error)
+	serverStarted func() (time.Time, bool)
+	hup           func()
+	liveTurns     func() (int, error)
+	sleep         func(time.Duration)
+	asServerFn    func(stdin []byte, args ...string) ([]byte, error)
 }
 
 // tenantTestHook lets tests replace the parts that need a real server, launcher or systemd.
@@ -95,9 +98,10 @@ func (t *tenant) open(args []string) (int, error) {
 	t.in = in
 	t.admin = t.runAdmin
 	t.restart = t.restartServer
+	t.serverStarted = t.serverStartedAtSystemd
 	t.hup = t.hupServer
 	t.liveTurns = func() (int, error) { return (&updater{e: t.e, in: t.in}).launcherLiveTurns() }
-	t.asServerFn = t.asServer
+	t.asServerFn = t.asServerOut
 	if tenantTestHook != nil {
 		tenantTestHook(t)
 	}
@@ -189,9 +193,10 @@ type adminExit struct {
 
 func (a adminExit) Error() string { return a.msg }
 
-// errOwnerRecoveryLocked: reset-link after a handover on a hosted team with handoverSafe, until owner-recovery-claimed
-// (admin.js exit 3). mycel-ctl exits 3 too, so the control plane can tell it from a failure (TENANT_COMMANDS reset-link).
-var errOwnerRecoveryLocked = errors.New("owner_recovery_locked: the team changed hands; owners and admins get no reset link until the new owner claims recovery")
+// errOwnerRecoveryLocked: reset-link or mfa-reset for an owner or admin after a handover on a hosted team with
+// handoverSafe, until owner-recovery-claimed (admin.js exit 3). mycel-ctl exits 3 too, so the control plane can tell it
+// from a failure (TENANT_COMMANDS reset-link, mfa-reset).
+var errOwnerRecoveryLocked = errors.New("owner_recovery_locked: the team changed hands; owners and admins get no reset link or authenticator reset until the new owner claims recovery")
 
 type limitedBuffer struct {
 	b   *bytes.Buffer
@@ -241,23 +246,31 @@ func (t *tenant) hupServer() {
 
 // asServer runs this program again as the server account (server-write / server-config-merge).
 func (t *tenant) asServer(stdin []byte, args ...string) error {
+	_, err := t.asServerOut(stdin, args...)
+	return err
+}
+
+// asServerOut is asServer that also returns what the program printed on stdout (at most 64 KiB).
+func (t *tenant) asServerOut(stdin []byte, args ...string) ([]byte, error) {
 	srv, err := lookupAccount(t.in.ServerUser)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	self, err := os.Executable()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	cmd := exec.Command(self, append(args, "--base", t.e.base)...)
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	cmd.Dir = "/"
 	cmd.Stdin = bytes.NewReader(stdin)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(srv.uid), Gid: uint32(srv.gid), Groups: []uint32{}}}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%s as %s: %v %s", args[0], t.in.ServerUser, err, strings.TrimSpace(string(out)))
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &limitedBuffer{b: &out, max: 64 << 10}, &limitedBuffer{b: &errb, max: 64 << 10}
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("%s as %s: %v %s", args[0], t.in.ServerUser, err, strings.TrimSpace(out.String()+" "+errb.String()))
 	}
-	return nil
+	return out.Bytes(), nil
 }
 
 // ---------------------------------------------------------------- the commands
@@ -328,7 +341,7 @@ func cmdSetServerConfig(e *env, args []string) (int, error) {
 	if err := checkServerConfigPatch(m); err != nil {
 		return 1, err
 	}
-	if err := t.asServerFn(raw, "server-config-merge"); err != nil {
+	if _, err := t.asServerFn(raw, "server-config-merge"); err != nil {
 		return 1, err
 	}
 	restarted, err := t.restart()
@@ -417,7 +430,7 @@ func cmdRelayRegistrationSet(e *env, args []string) (int, error) {
 		return 1, fmt.Errorf("relayRegistration: a field is not valid")
 	}
 	file, _ := json.Marshal(r)
-	if err := t.asServerFn(append(file, '\n'), "server-write", "--file", "data/relay/registration.json"); err != nil {
+	if _, err := t.asServerFn(append(file, '\n'), "server-write", "--file", "data/relay/registration.json"); err != nil {
 		return 1, err
 	}
 	if _, err := t.restart(); err != nil {
@@ -468,10 +481,13 @@ func (t *tenant) waitIdle(max time.Duration) (bool, int) {
 	}
 }
 
-// idle-wait --max S: { idle, running } once no answer runs, or after S seconds.
+// idle-wait --max S [--activity]: { idle, running } once no answer runs, or after S seconds. With --activity (F2 sleep)
+// it adds what admin.js cloud-idle reads from status/status.json: { sleepable, idleForSec, connections,
+// nextScheduleInSec }. sleepable needs no running answer here too; an admin.js failure is "not sleepable".
 func cmdIdleWait(e *env, args []string) (int, error) {
 	t := newTenant(e, "idle-wait")
 	max := t.fs.Int("max", 600, "seconds")
+	activity := t.fs.Bool("activity", false, "add the sleep facts")
 	if c, err := t.open(args); err != nil {
 		return c, err
 	}
@@ -479,7 +495,30 @@ func cmdIdleWait(e *env, args []string) (int, error) {
 		return 2, usageError{"--max 0-3600"}
 	}
 	idle, running := t.waitIdle(time.Duration(*max) * time.Second)
-	return t.out(map[string]any{"idle": idle, "running": running})
+	if !*activity {
+		return t.out(map[string]any{"idle": idle, "running": running})
+	}
+	o := map[string]any{"idle": idle, "running": running, "sleepable": false, "idleForSec": nil, "connections": nil, "nextScheduleInSec": nil}
+	if raw, err := t.admin(nil, 15*time.Second, "cloud-idle"); err == nil {
+		var a struct {
+			Fresh             bool `json:"fresh"`
+			Sleepable         bool `json:"sleepable"`
+			IdleForSec        *int `json:"idleForSec"`
+			Connections       *int `json:"connections"`
+			NextScheduleInSec *int `json:"nextScheduleInSec"`
+		}
+		if json.Unmarshal(bytes.TrimSpace(raw), &a) == nil && a.Fresh {
+			nonNeg := func(p *int) any {
+				if p == nil || *p < 0 {
+					return nil
+				}
+				return *p
+			}
+			o["idleForSec"], o["connections"], o["nextScheduleInSec"] = nonNeg(a.IdleForSec), nonNeg(a.Connections), nonNeg(a.NextScheduleInSec)
+			o["sleepable"] = a.Sleepable && idle && running == 0 && a.IdleForSec != nil
+		}
+	}
+	return t.out(o)
 }
 
 // prepare-stop --grace S: wait for running answers up to S seconds, then stop the server and the launcher.
@@ -566,6 +605,31 @@ func cmdResetLink(e *env, args []string) (int, error) {
 		a = append(a, "--username", *username)
 	}
 	raw, err := t.admin(nil, 30*time.Second, a...)
+	if err != nil {
+		var ae adminExit
+		if errors.As(err, &ae) && ae.code == 3 {
+			return 3, errOwnerRecoveryLocked
+		}
+		return 1, err
+	}
+	return t.passOn(raw)
+}
+
+// mfa-reset --username U: { ok, removed } (admin.js mfa-reset). An owner or admin lost every two-step verification method
+// (server/src/auth/mfa.ts resetMfa): their methods, trusted devices and sign-ins end, and they set up a new one the next
+// time they open the admin pages. The control plane's tenant command (TENANT_COMMANDS mfa-reset), and an operator on the
+// VM after the identity check of docs/MFA-RESET.md: sudo mycel-ctl mfa-reset --username U. Exit 3
+// (owner_recovery_locked) for an owner or admin after a hosted handover, as reset-link.
+func cmdMfaReset(e *env, args []string) (int, error) {
+	t := newTenant(e, "mfa-reset")
+	username := t.fs.String("username", "", "the account")
+	if c, err := t.open(args); err != nil {
+		return c, err
+	}
+	if *username == "" || !usernameRE.MatchString(*username) {
+		return 2, usageError{"--username U"}
+	}
+	raw, err := t.admin(nil, 30*time.Second, "mfa-reset", "--username", *username)
 	if err != nil {
 		var ae adminExit
 		if errors.As(err, &ae) && ae.code == 3 {
@@ -672,13 +736,94 @@ func cmdHostedSpeechKeySet(e *env, args []string) (int, error) {
 	return t.out(map[string]any{"ok": true, "set": *r.Set})
 }
 
-// hosted-chat-key-set < { key: "sk-or-…", capUsd, endsAt, enabled } | { key: null }: the hosting service's trial AI
-// credit for this team (its chats are answered before it connects an AI of its own), kept by admin.js hosted-chat-key
-// encrypted with the credentials vault. An OpenRouter key (orKeyRE): the app answers with it on its own API engine,
-// never in Claude Code, so a direct Anthropic key is refused here already. The key goes only on admin.js's stdin: never
-// in an argument, an error or the answer { ok, set, usedUsd }. No restart: the server reads it at its next turn.
-func cmdHostedChatKeySet(e *env, args []string) (int, error) {
-	t := newTenant(e, "hosted-chat-key-set")
+// errorReportName is the server's error report switch (server/src/system/error-reports.ts): a Sentry project key.
+const errorReportName = "MYCEL_ERROR_REPORT_URL"
+
+// sentryDsnRE: a Sentry project key, https://<public key>@<host>[:port][/<prefix>...]/<project id> (shared/src/cloud-
+// protocol SentryDsn, the shape shared/src/sentry-report.ts parseDsn reads). The whole value must match: it goes on
+// a line of the server's environment file, so a newline, quote, backslash, space or "=" could add other variables.
+var sentryDsnRE = regexp.MustCompile(`^https://[A-Za-z0-9]{1,128}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,9}(:[0-9]{1,5})?(/[A-Za-z0-9_-]{1,64}){0,4}/[0-9]{1,20}$`)
+
+// errorReportsIdleWait: how long error-reports-set waits for running answers before it restarts the server.
+var errorReportsIdleWait = 60 * time.Second
+
+// defaultsChangedAt: when /etc/default/<id> last changed: the file's mtime, or the folder's when the file is gone
+// (null removed its last line; the folder's mtime then is at least the removal).
+func defaultsChangedAt(id string) (time.Time, bool) {
+	if st, err := os.Stat(filepath.Join(defaultsDir, id)); err == nil {
+		return st.ModTime(), true
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return time.Time{}, false
+	}
+	st, err := os.Stat(defaultsDir)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return st.ModTime(), true
+}
+
+// serverStartedAtSystemd: when the server unit's main process started (its MainPID's start in /proc/<pid>/stat plus
+// the boot time in /proc/stat); false without systemd, without a running server or when it cannot be read.
+func (t *tenant) serverStartedAtSystemd() (time.Time, bool) {
+	if !t.systemd() {
+		return time.Time{}, false
+	}
+	out, err := exec.Command(t.e.systemctl, "show", "-p", "MainPID", "--value", t.in.ID+"-server.service").Output()
+	if err != nil {
+		return time.Time{}, false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil || pid <= 0 {
+		return time.Time{}, false
+	}
+	return procStartTime("/proc", pid)
+}
+
+// procStartTime reads a process's start from <proc>/<pid>/stat (field 22, clock ticks after boot; USER_HZ is 100 on
+// Linux) and <proc>/stat (btime, the boot time in seconds).
+func procStartTime(proc string, pid int) (time.Time, bool) {
+	b, err := os.ReadFile(filepath.Join(proc, strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return time.Time{}, false
+	}
+	s := string(b)
+	i := strings.LastIndexByte(s, ')')
+	if i < 0 {
+		return time.Time{}, false
+	}
+	f := strings.Fields(s[i+1:])
+	if len(f) < 20 {
+		return time.Time{}, false
+	}
+	ticks, err := strconv.ParseInt(f[19], 10, 64)
+	if err != nil {
+		return time.Time{}, false
+	}
+	st, err := os.ReadFile(filepath.Join(proc, "stat"))
+	if err != nil {
+		return time.Time{}, false
+	}
+	for _, l := range strings.Split(string(st), "\n") {
+		if v, ok := strings.CutPrefix(l, "btime "); ok {
+			bt, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			if err != nil {
+				return time.Time{}, false
+			}
+			return time.Unix(bt, 0).Add(time.Duration(ticks) * 10 * time.Millisecond), true
+		}
+	}
+	return time.Time{}, false
+}
+
+// error-reports-set < { url: "<Sentry key>" | null }: the hosting service's error report key for this team server,
+// one MYCEL_ERROR_REPORT_URL line in /etc/default/<id> (the server unit's environment; every other line stays). null
+// takes the line away. The same value again changes nothing (changed false), so the hosting service may send it as
+// often as it likes, for example after a reimage wrote the file again. The server is restarted, once no answer has
+// run for up to 60 s, on a change or when it started before the file last changed (an earlier call found it busy);
+// otherwise restarted is false and the server reads it at its next start or the next resend.
+// The key is never in an argument, an error or the answer { ok, changed, restarted }.
+func cmdErrorReportsSet(e *env, args []string) (int, error) {
+	t := newTenant(e, "error-reports-set")
 	if c, err := t.open(args); err != nil {
 		return c, err
 	}
@@ -686,67 +831,308 @@ func cmdHostedChatKeySet(e *env, args []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	raw, ok := m["key"]
-	if !ok {
-		return 1, fmt.Errorf("stdin must be { key, capUsd, endsAt, enabled } or { key: null }")
+	if len(m) != 1 || m["url"] == nil {
+		return 1, fmt.Errorf("stdin must be { url }")
 	}
-	var in []byte
-	if string(bytes.TrimSpace(raw)) == "null" {
-		if len(m) != 1 {
-			return 1, fmt.Errorf("stdin must be { key: null } to take the key away")
-		}
-		in = []byte(`{"key":null}`)
-	} else {
-		if len(m) != 4 {
-			return 1, fmt.Errorf("stdin must be { key, capUsd, endsAt, enabled }")
-		}
-		var key string
-		if json.Unmarshal(raw, &key) != nil || !orKeyRE.MatchString(key) {
-			return 1, fmt.Errorf("key: not an OpenRouter key")
-		}
-		// a JSON number (not a string or null), passed on as it was written
-		capUsd := json.RawMessage(bytes.TrimSpace(m["capUsd"]))
-		var f float64
-		if string(capUsd) == "null" || json.Unmarshal(capUsd, &f) != nil {
-			return 1, fmt.Errorf("capUsd: a number of dollars")
-		}
-		if f < 0 || f > 1000 {
-			return 1, fmt.Errorf("capUsd: 0 to 1000 dollars")
-		}
-		var endsAt string
-		if json.Unmarshal(m["endsAt"], &endsAt) != nil {
-			return 1, fmt.Errorf("endsAt: an ISO time")
-		}
-		if _, err := time.Parse(time.RFC3339Nano, endsAt); err != nil {
-			return 1, fmt.Errorf("endsAt: an ISO time")
-		}
-		var enabled bool
-		if string(bytes.TrimSpace(m["enabled"])) == "null" || json.Unmarshal(m["enabled"], &enabled) != nil {
-			return 1, fmt.Errorf("enabled: true or false")
-		}
-		in, _ = json.Marshal(map[string]any{"key": key, "capUsd": capUsd, "endsAt": endsAt, "enabled": enabled})
+	var url *string
+	if json.Unmarshal(m["url"], &url) != nil {
+		return 1, fmt.Errorf("url: a string or null")
 	}
-	out, err := t.admin(in, 30*time.Second, "hosted-chat-key")
+	if url != nil && (len(*url) > 1000 || !sentryDsnRE.MatchString(*url)) {
+		return 1, fmt.Errorf("url: not a Sentry project key")
+	}
+	changed, err := setDefaultsLine(t.in.ID, errorReportName, url)
+	if err != nil {
+		return 1, fmt.Errorf("/etc/default/%s: %v", t.in.ID, err)
+	}
+	return t.out(map[string]any{"ok": true, "changed": changed, "restarted": t.restartForDefaults("error-reports-set", changed)})
+}
+
+// restartForDefaults restarts the server after a change of /etc/default/<id>, once no answer has run for up to
+// errorReportsIdleWait. Also without a change when the running server started before the file's last change (an
+// earlier call found it busy, or another writer changed the file): it still runs with the old values. Busy or a failed
+// restart: false (the server reads the file at its next start, or at the next resend).
+func (t *tenant) restartForDefaults(cmd string, changed bool) bool {
+	stale := false
+	if !changed {
+		if started, ok := t.serverStarted(); ok {
+			if at, ok := defaultsChangedAt(t.in.ID); ok && started.Before(at) {
+				stale = true
+			}
+		}
+	}
+	if !changed && !stale {
+		return false
+	}
+	if idle, running := t.waitIdle(errorReportsIdleWait); !idle {
+		fmt.Fprintf(t.e.stderr, "%s: %d answers still running, the server reads the change at its next start\n", cmd, running)
+		return false
+	}
+	restarted, err := t.restart()
+	if err != nil {
+		fmt.Fprintf(t.e.stderr, "%s: %v; the server reads the change at its next start\n", cmd, err)
+		return false
+	}
+	return restarted
+}
+
+// The room email mail service (server/src/rooms/apps/mail/client.ts mailInConfig): two lines of /etc/default/<id>.
+const (
+	mailInURLName    = "MYCEL_MAIL_IN_URL"
+	mailInDomainName = "MYCEL_MAIL_IN_DOMAIN"
+)
+
+// mailInOriginRE and mailInDomainRE: the contract's MailInOrigin and MailInDomain (shared/src/cloud-protocol
+// tenant-commands.ts). The whole value must match: it goes on a line of the server's environment file.
+var (
+	mailInOriginRE = regexp.MustCompile(`^https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?){1,9}(?::[0-9]{1,5})?$`)
+	mailInDomainRE = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,9}[a-z]{2,63}$`)
+)
+
+// mail-in-set < { url, domain } | { url: null, domain: null }: the hosting service's mail service for room email
+// (docs/runbooks/room-email-mailbox.md), the MYCEL_MAIL_IN_URL and MYCEL_MAIL_IN_DOMAIN lines of /etc/default/<id>
+// (every other line stays). Both null take both lines away. The same values again change nothing (changed false). The
+// server is restarted as for error-reports-set. The answer is { ok, changed, restarted }.
+func cmdMailInSet(e *env, args []string) (int, error) {
+	t := newTenant(e, "mail-in-set")
+	if c, err := t.open(args); err != nil {
+		return c, err
+	}
+	_, m, err := t.stdinJSON(4 << 10)
+	if err != nil {
+		return 1, err
+	}
+	if len(m) != 2 || m["url"] == nil || m["domain"] == nil {
+		return 1, fmt.Errorf("stdin must be { url, domain }")
+	}
+	var url, domain *string
+	if json.Unmarshal(m["url"], &url) != nil || json.Unmarshal(m["domain"], &domain) != nil {
+		return 1, fmt.Errorf("url, domain: strings, or both null")
+	}
+	if (url == nil) != (domain == nil) {
+		return 1, fmt.Errorf("url and domain: both, or both null")
+	}
+	if url != nil && (len(*url) > 300 || !mailInOriginRE.MatchString(*url)) {
+		return 1, fmt.Errorf("url: not https://<lower-case host>[:port]")
+	}
+	if domain != nil && (len(*domain) > 253 || !mailInDomainRE.MatchString(*domain)) {
+		return 1, fmt.Errorf("domain: not a lower-case DNS name")
+	}
+	c1, err := setDefaultsLine(t.in.ID, mailInURLName, url)
+	if err != nil {
+		return 1, fmt.Errorf("/etc/default/%s: %v", t.in.ID, err)
+	}
+	c2, err := setDefaultsLine(t.in.ID, mailInDomainName, domain)
+	if err != nil {
+		return 1, fmt.Errorf("/etc/default/%s: %v", t.in.ID, err)
+	}
+	changed := c1 || c2
+	return t.out(map[string]any{"ok": true, "changed": changed, "restarted": t.restartForDefaults("mail-in-set", changed)})
+}
+
+// githubAppFile: where the server reads its GitHub App (server/src/integrations/github/app.ts githubAppFile, the
+// Linux layout's <base>/secrets), relative to the base.
+const githubAppFile = "secrets/integrations/github/app.json"
+
+// The GitHub App's values (shared/src/cloud-protocol GitHubAppFile). app.ts reads the same names with rules at least
+// this wide; the secret is printable ASCII without spaces, so the file (written without HTML escapes) stays below
+// app.ts's 16 KiB.
+var (
+	githubClientIDRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+	githubSecretRE   = regexp.MustCompile(`^[!-~]+$`) // and at most 4096 (Go's regexp repeats at most 1000)
+	githubSlugRE     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,99}$`)
+)
+
+// githubApp is the file's shape (field order fixed, so the same values always give the same bytes).
+type githubApp struct {
+	ClientID     string `json:"clientId"`
+	ClientSecret string `json:"clientSecret"`
+	Slug         string `json:"slug,omitempty"`
+}
+
+// parseGitHubApp checks one GitHubAppFile: exactly these keys, each a string that matches its rule.
+func parseGitHubApp(m map[string]json.RawMessage) (githubApp, error) {
+	var a githubApp
+	for k := range m {
+		if k != "clientId" && k != "clientSecret" && k != "slug" {
+			return a, fmt.Errorf("stdin must be { clientId, clientSecret, slug? }")
+		}
+	}
+	str := func(k string) (string, bool) {
+		var v string
+		raw, ok := m[k]
+		return v, ok && json.Unmarshal(raw, &v) == nil
+	}
+	var ok bool
+	if a.ClientID, ok = str("clientId"); !ok || !githubClientIDRE.MatchString(a.ClientID) {
+		return a, fmt.Errorf("clientId: not a GitHub App client ID")
+	}
+	if a.ClientSecret, ok = str("clientSecret"); !ok || len(a.ClientSecret) > 4096 || !githubSecretRE.MatchString(a.ClientSecret) {
+		return a, fmt.Errorf("clientSecret: 1 to 4096 printable characters without spaces")
+	}
+	if _, has := m["slug"]; has {
+		if a.Slug, ok = str("slug"); !ok || !githubSlugRE.MatchString(a.Slug) {
+			return a, fmt.Errorf("slug: not a GitHub App name")
+		}
+	}
+	return a, nil
+}
+
+// github-app-set < { clientId, clientSecret, slug? }: the hosting service's GitHub App for this team server's GitHub
+// connector, written to <base>/secrets/integrations/github/app.json by the server account (file 0600, folder 0700,
+// replaced atomically, never through a link). The server reads the file at each request: no restart. The same values
+// again change nothing (changed false), so the hosting service may send it as often as it likes.
+// The secret is never in an argument, an error or the answer { ok, changed }.
+func cmdGitHubAppSet(e *env, args []string) (int, error) {
+	t := newTenant(e, "github-app-set")
+	if c, err := t.open(args); err != nil {
+		return c, err
+	}
+	// 32 KiB: a secret of 4096 characters is up to six times that once escaped (\u003c)
+	_, m, err := t.stdinJSON(32 << 10)
+	if err != nil {
+		return 1, err
+	}
+	app, err := parseGitHubApp(m)
+	if err != nil {
+		return 1, err
+	}
+	// no HTML escaping (json.Marshal writes < > & as 6 bytes each): the file stays below app.ts's 16 KiB
+	var file bytes.Buffer
+	enc := json.NewEncoder(&file)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(app); err != nil {
+		return 1, err
+	}
+	if file.Len() > 16<<10 {
+		return 1, fmt.Errorf("the app file would be over 16 KiB")
+	}
+	raw, err := t.asServerFn(file.Bytes(), "server-write", "--file", githubAppFile)
 	if err != nil {
 		return 1, err
 	}
 	var r struct {
-		OK      bool     `json:"ok"`
-		Set     *bool    `json:"set"`
-		UsedUsd *float64 `json:"usedUsd"`
+		Changed *bool `json:"changed"`
 	}
-	if json.Unmarshal(bytes.TrimSpace(out), &r) != nil || !r.OK || r.Set == nil || r.UsedUsd == nil || *r.UsedUsd < 0 {
-		return 1, errNoJSONOut
+	if json.Unmarshal(bytes.TrimSpace(raw), &r) != nil || r.Changed == nil {
+		return 1, fmt.Errorf("server-write did not say whether the file changed")
 	}
-	return t.out(map[string]any{"ok": true, "set": *r.Set, "usedUsd": *r.UsedUsd})
+	return t.out(struct {
+		OK      bool `json:"ok"`
+		Changed bool `json:"changed"`
+	}{true, *r.Changed})
+}
+
+// microsoftAppFile: where the server reads its Microsoft app (server/src/integrations/microsoft/app.ts
+// microsoftAppFile), relative to the base.
+const microsoftAppFile = "secrets/integrations/microsoft/app.json"
+
+// The Microsoft app's values (shared/src/cloud-protocol MicrosoftAppFile): a GUID client ID, a secret of printable
+// ASCII without spaces, and an optional tenant (common, organizations or a directory's GUID; no personal accounts). app.ts reads
+// the same names with the same rules.
+var (
+	microsoftGUIDRE   = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	microsoftTenantRE = regexp.MustCompile(`^(common|organizations|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
+)
+
+// microsoftApp is the file's shape (field order fixed, so the same values always give the same bytes).
+type microsoftApp struct {
+	ClientID     string `json:"clientId"`
+	ClientSecret string `json:"clientSecret"`
+	Tenant       string `json:"tenant,omitempty"`
+}
+
+// parseMicrosoftApp checks one MicrosoftAppFile: exactly these keys, each a string that matches its rule.
+func parseMicrosoftApp(m map[string]json.RawMessage) (microsoftApp, error) {
+	var a microsoftApp
+	for k := range m {
+		if k != "clientId" && k != "clientSecret" && k != "tenant" {
+			return a, fmt.Errorf("stdin must be { clientId, clientSecret, tenant? }")
+		}
+	}
+	str := func(k string) (string, bool) {
+		var v string
+		raw, ok := m[k]
+		return v, ok && json.Unmarshal(raw, &v) == nil
+	}
+	var ok bool
+	if a.ClientID, ok = str("clientId"); !ok || !microsoftGUIDRE.MatchString(a.ClientID) {
+		return a, fmt.Errorf("clientId: not a Microsoft application (client) ID")
+	}
+	if a.ClientSecret, ok = str("clientSecret"); !ok || len(a.ClientSecret) > 4096 || !githubSecretRE.MatchString(a.ClientSecret) {
+		return a, fmt.Errorf("clientSecret: 1 to 4096 printable characters without spaces")
+	}
+	if _, has := m["tenant"]; has {
+		if a.Tenant, ok = str("tenant"); !ok || !microsoftTenantRE.MatchString(a.Tenant) {
+			return a, fmt.Errorf("tenant: common, organizations or a directory ID")
+		}
+	}
+	return a, nil
+}
+
+// microsoft-app-set < { clientId, clientSecret, tenant? }: the hosting service's Microsoft app for this team server's
+// Microsoft 365 connector, written like github-app-set's file (server account, 0600, folder 0700, atomic, never
+// through a link) to <base>/secrets/integrations/microsoft/app.json. No restart; the same values again change nothing.
+// The secret is never in an argument, an error or the answer { ok, changed }.
+func cmdMicrosoftAppSet(e *env, args []string) (int, error) {
+	t := newTenant(e, "microsoft-app-set")
+	if c, err := t.open(args); err != nil {
+		return c, err
+	}
+	_, m, err := t.stdinJSON(32 << 10)
+	if err != nil {
+		return 1, err
+	}
+	app, err := parseMicrosoftApp(m)
+	if err != nil {
+		return 1, err
+	}
+	return writeServerAppFile(t, microsoftAppFile, app)
+}
+
+// writeServerAppFile writes one app file through server-write (as github-app-set) and answers { ok, changed }.
+func writeServerAppFile(t *tenant, target string, app any) (int, error) {
+	var file bytes.Buffer
+	enc := json.NewEncoder(&file)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(app); err != nil {
+		return 1, err
+	}
+	if file.Len() > 16<<10 {
+		return 1, fmt.Errorf("the app file would be over 16 KiB")
+	}
+	raw, err := t.asServerFn(file.Bytes(), "server-write", "--file", target)
+	if err != nil {
+		return 1, err
+	}
+	var r struct {
+		Changed *bool `json:"changed"`
+	}
+	if json.Unmarshal(bytes.TrimSpace(raw), &r) != nil || r.Changed == nil {
+		return 1, fmt.Errorf("server-write did not say whether the file changed")
+	}
+	return t.out(struct {
+		OK      bool `json:"ok"`
+		Changed bool `json:"changed"`
+	}{true, *r.Changed})
 }
 
 // ---------------------------------------------------------------- as the server account
 
+// serverWriteTarget: a file server-write may replace, its mode, and its folder's mode (0 = leave an existing folder's
+// mode as it is).
+type serverWriteTarget struct{ mode, dirMode os.FileMode }
+
 // serverWriteTargets: the only files server-write may replace (relative to the base).
-var serverWriteTargets = map[string]os.FileMode{"data/relay/registration.json": 0o600}
+var serverWriteTargets = map[string]serverWriteTarget{
+	"data/relay/registration.json": {mode: 0o600},
+	githubAppFile:                  {mode: 0o600, dirMode: 0o700},
+	microsoftAppFile:               {mode: 0o600, dirMode: 0o700},
+}
 
 // cmdServerWrite (internal, run as the server account by asServer): replace one allowed file atomically with stdin.
+// Prints {"changed":false} and writes nothing when the file already holds these bytes with its mode, else
+// {"changed":true}. Never prints what it writes.
 func cmdServerWrite(e *env, args []string) (int, error) {
 	fs := flag.NewFlagSet("server-write", flag.ContinueOnError)
 	e.flags(fs)
@@ -754,7 +1140,7 @@ func cmdServerWrite(e *env, args []string) (int, error) {
 	if err := fs.Parse(args); err != nil {
 		return 2, usageError{err.Error()}
 	}
-	mode, ok := serverWriteTargets[*file]
+	tg, ok := serverWriteTargets[*file]
 	if !ok || os.Geteuid() == 0 {
 		return 2, usageError{"internal: an allowed file, as the server account"}
 	}
@@ -763,10 +1149,36 @@ func cmdServerWrite(e *env, args []string) (int, error) {
 		return 1, err
 	}
 	p := filepath.Join(e.base, *file)
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return 1, err
 	}
-	return 0, writeOwnFile(p, b, mode)
+	if tg.dirMode != 0 {
+		var st unix.Stat_t
+		if err := unix.Lstat(dir, &st); err != nil {
+			return 1, err
+		}
+		if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+			return 1, fmt.Errorf("%s is not a folder", dir)
+		}
+		if os.FileMode(st.Mode&0o7777) != tg.dirMode {
+			if err := os.Chmod(dir, tg.dirMode); err != nil {
+				return 1, err
+			}
+		}
+	}
+	if cur, err := readOwnFile(p, 1<<20); err == nil && bytes.Equal(cur, b) {
+		var st unix.Stat_t
+		if unix.Lstat(p, &st) == nil && os.FileMode(st.Mode&0o7777) == tg.mode && st.Nlink == 1 {
+			fmt.Fprintln(e.stdout, `{"changed":false}`)
+			return 0, nil
+		}
+	}
+	if err := writeOwnFile(p, b, tg.mode); err != nil {
+		return 1, err
+	}
+	fmt.Fprintln(e.stdout, `{"changed":true}`)
+	return 0, nil
 }
 
 // cmdServerConfigMerge (internal, as the server account): merge the checked patch into config/server.json, keeping

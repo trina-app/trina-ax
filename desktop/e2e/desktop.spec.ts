@@ -1,11 +1,12 @@
 // Desktop app end to end: the real Electron app (dist/), real browser pane over CDP, fake team servers that speak
 // the shared WebSocket contract (browser.call -> browser.ack / browser.result), and a fixture website.
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication } from '@playwright/test'
 import { PRODUCT } from '@mycel/shared'
-import {
-  ACME, activityLog, addTeam, answer, BAD, bindWindow, BETA, call, cancel, chrome, close, LAN, launch, newTurn, newUserData, OFFICE_SITE, result, run, SHOP, siteHits, skew, tabPage, teamPage, text, view, welcome, signIn } from './helpers'
+import { ACME, activityLog, addTeam, answer, BAD, bindWindow, BETA, call, cancel, chrome, close, LAN, launch, newTurn, newUserData, OFFICE_SITE, result, run, SHOP, siteHits, skew, tabPage, teamPage, text, view, welcome, signIn, stopLeftoverApps } from './helpers'
+
+stopLeftoverApps()
 
 const refOf = (s: string, label: string) => {
   const line = s.split('\n').find((l) => l.includes(label))
@@ -82,7 +83,70 @@ test.describe('team address and window', () => {
       await close(app)
     }
   })
-  test('an unreachable team server shows the offline screen with retry and the team list', async () => {
+  test('an office address whose certificate is not installed on this computer says so, with the certificate page; nothing is connected (QA TC-3452)', async () => {
+    const userData = newUserData('en')
+    const app = await launch(userData)
+    try {
+      const w = await welcome(app)
+      // the fake office server's own https address: its certificate is signed by nothing this computer trusts
+      await w.locator('#address').fill('https://127.0.0.1:19154')
+      await w.getByRole('button', { name: 'Continue', exact: true }).click()
+      await expect(w.getByTestId('address-error')).toHaveText('This computer does not have the office certificate yet, so the app cannot check the team server. Open http://127.0.0.1:19153 in a web browser, or follow the desk card, install the certificate, then try again.')
+      await expect(w.getByTestId('address-error')).not.toContainText('internet')
+      // not remembered, not opened, and no "connect anyway"
+      await expect(w.getByTestId('team')).toHaveCount(0)
+      await expect(w.getByRole('button', { name: 'Connect', exact: true })).toHaveCount(0)
+      expect(existsSync(join(userData, 'teams.json')) ? teamsJson(userData).teams : []).toEqual([])
+      expect(app.windows().some((p) => p.url().startsWith('https://127.0.0.1:19154'))).toBe(false)
+      // a closed port is still "cannot reach"
+      await w.locator('#address').fill('https://127.0.0.1:19159')
+      await w.getByRole('button', { name: 'Continue', exact: true }).click()
+      await expect(w.getByTestId('address-error')).toHaveText('Cannot reach the team server. Check the address and your internet connection.')
+    } finally {
+      await close(app)
+    }
+  })
+
+  test('the artifact receiver opened as the whole page (an opaque origin at the team address) gets no bridge (QA TC-220)', async () => {
+    const app = await launch(newUserData())
+    try {
+      const page = await addTeam(app, 'acme.localhost:19151', ACME)
+      await expect(page.locator('#bridge')).toHaveText('desktop')
+      await page.goto(`${ACME}/sandbox/frame`)
+      await expect(page.locator('#frame')).toHaveText('frame')
+      expect(await page.evaluate(() => window.origin)).toBe('null')
+      expect(await page.evaluate(() => typeof (window as any).mycelDesktop)).toBe('undefined')
+      // the team page itself keeps it
+      await page.goto(`${ACME}/`)
+      await expect(page.locator('#bridge')).toHaveText('desktop')
+      expect(await page.evaluate(() => typeof (window as any).mycelDesktop.setBadgeCount)).toBe('function')
+    } finally {
+      await close(app)
+    }
+  })
+
+  test('the "isn\'t answering" line goes when the team it names is removed (QA of #990)', async () => {
+    const userData = newUserData()
+    const id = 'a1b2c3d4e5f60718'
+    writeFileSync(join(userData, 'teams.json'), JSON.stringify({ version: 1, lastTeamId: id, teams: [{ id, origin: 'http://gone.localhost:19159', label: '데모 팀', addedAt: new Date().toISOString(), lastOpenedAt: null, direct: null }] }))
+    const app = await launch(userData)
+    try {
+      const w = await welcome(app)
+      await expect(w.getByTestId('address-error')).toContainText('gone.localhost:19159')
+      const row = w.getByTestId('team')
+      await row.getByRole('button', { name: /메뉴$/ }).click()
+      await row.getByRole('menuitem', { name: /목록에서 지우기/ }).click()
+      await w.getByTestId('remove-confirm').getByRole('button', { name: '지우기' }).click()
+      // the last team is gone: a plain "Join your team", no line about a team that is no longer there
+      await expect(w.getByTestId('team')).toHaveCount(0)
+      await expect(w.getByTestId('address-error')).toHaveText('')
+      await expect(w.locator('#address')).toBeVisible()
+    } finally {
+      await close(app)
+    }
+  })
+
+  test('an unreachable team server: the team list at start (on this computer), the offline screen with retry when opened', async () => {
     const userData = newUserData()
     let app = await launch(userData)
     try {
@@ -97,6 +161,14 @@ test.describe('team address and window', () => {
     app = await launch(userData)
     try {
       const w = await welcome(app)
+      // opened by the app itself at start, on this computer (a dev server left in the settings, 0.5.7 DMG): the
+      // first-run screen with the team list and a line, never the offline card as the first screen
+      await expect(w.getByTestId('address-error')).toHaveText('이 컴퓨터의 gone.localhost:19159 서버가 응답하지 않아요. 팀을 고르거나 새로 참여하세요.')
+      await expect(w.getByTestId('offline')).toHaveCount(0)
+      await expect(w.locator('#address')).toBeVisible()
+      await expect(w.getByTestId('team')).toHaveCount(1)
+      // the person opens it: now the offline card with [다시 시도], as for any team
+      await w.getByTestId('team-open').click() // the whole row opens the team (#974)
       await expect(w.getByTestId('offline')).toContainText('팀 서버에 연결할 수 없어요')
       await expect(w.getByTestId('offline')).toContainText('http://gone.localhost:19159')
       await w.getByRole('button', { name: '다시 시도' }).click()
@@ -110,7 +182,65 @@ test.describe('team address and window', () => {
   })
 })
 
+test.describe('switching team (owner 2026-11-15)', () => {
+  /** the host strip above the team page: attached to the window, and its height */
+  const strip = (app: ElectronApplication) => app.evaluate(({ BaseWindow }) => {
+    const v = BaseWindow.getAllWindows()[0]?.contentView.children.find((c: any) => c.webContents?.getURL().endsWith('/hostbar.html')) as Electron.WebContentsView | undefined
+    return v ? v.getBounds().height : 0
+  })
+  test('a sign-in page that draws its own line drops the strip; every switch opens the team screen, no menu', async () => {
+    const app = await launch(newUserData())
+    try {
+      await addTeam(app, 'acme.localhost:19151', ACME)
+      await addTeam(app, 'beta.localhost:19152', BETA)
+      const beta = await view(app, (u) => u.startsWith(BETA))
+      // signed out on a sign-in path: the app's strip shows the address
+      await beta.evaluate(() => history.pushState(null, '', '/login'))
+      await expect.poll(() => strip(app)).toBe(36)
+      // the page draws the address and "Switch team" under its card: the strip goes, also after a reload (no jump), and
+      // comes back when the page says it no longer draws it
+      await beta.evaluate(() => (window as any).mycelDesktop.hostLine(true))
+      await expect.poll(() => strip(app)).toBe(0)
+      await beta.reload()
+      await beta.evaluate(() => history.pushState(null, '', '/login'))
+      await expect.poll(() => strip(app)).toBe(0)
+      await beta.evaluate(() => (window as any).mycelDesktop.hostLine(false))
+      await expect.poll(() => strip(app)).toBe(36)
+      await beta.evaluate(() => (window as any).mycelDesktop.hostLine(true))
+      // off the sign-in paths the page's word does not hide the strip
+      await beta.evaluate(() => { history.pushState(null, '', '/signin'); (window as any).mycelDesktop.hostLine(true) })
+      await expect.poll(() => strip(app)).toBe(36)
+      // "Switch team" (and an older page's teamMenu): the team screen with the list, never a menu under the pointer
+      await app.evaluate(({ Menu }) => {
+        ;(globalThis as any).__popups = 0
+        const popup = Menu.prototype.popup
+        Menu.prototype.popup = function (this: Electron.Menu, ...a: any[]) { (globalThis as any).__popups++; return popup.apply(this, a as any) }
+      })
+      for (const how of ['openTeams', 'teamMenu'] as const) {
+        await beta.evaluate((how) => (window as any).mycelDesktop[how](), how)
+        const w = await welcome(app)
+        await expect(w.getByTestId('team')).toHaveCount(2)
+        await expect(w.getByRole('button', { name: '돌아가기' })).toBeVisible()
+        await w.getByRole('button', { name: '돌아가기' }).click()
+        // back on the team it came from
+        await expect.poll(() => app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]!.contentView.children.map((c: any) => new URL(c.webContents?.getURL() ?? 'about:blank').host).filter((h: string) => h && h !== 'app'))).toContain('beta.localhost:19152')
+        await expect.poll(() => app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]!.contentView.children.some((c: any) => c.webContents?.getURL().endsWith('/welcome.html')))).toBe(false)
+      }
+      expect(await app.evaluate(() => (globalThis as any).__popups)).toBe(0)
+      // a team in the list opens it
+      await beta.evaluate(() => (window as any).mycelDesktop.openTeams())
+      await (await welcome(app)).getByTestId('team').filter({ hasText: 'acme' }).getByTestId('team-open').click()
+      await teamPage(app, ACME)
+    } finally {
+      await close(app)
+    }
+  })
+})
+
 test.describe('browser tools over the team WebSocket', () => {
+  // one app for the group, and later tests use what earlier ones left (the pane open, allowed sites): a retry must
+  // run the whole group again from beforeAll, never one test in a fresh app
+  test.describe.configure({ mode: 'serial' })
   let app: ElectronApplication
   test.beforeAll(async () => {
     app = await launch(newUserData())
@@ -148,25 +278,30 @@ test.describe('browser tools over the team WebSocket', () => {
     expect(text(await run(ACME, 'get_page_text'))).toContain('Proto Shop')
   })
 
-  test('password fields refuse clicks, typing and form_input, and the person sees it', async () => {
+  // like Claude (docs/decisions/20261130-browser-like-claude.md): what the person gave is typed into a password
+  // field; a result says only its length, the page outline never shows the value, nothing is put over the page
+  test('password fields take what the person gave: clicks, typing and form_input; the value is never shown back', async () => {
     const tab = await tabPage(app, (u) => u.startsWith(SHOP))
     const tree = text(await run(ACME, 'read_page', { filter: 'interactive' }))
     const pw = refOf(tree, '비밀번호')
     const otp = refOf(tree, 'OTP')
-    for (const r of [await run(ACME, 'form_input', { ref: pw, value: 'hunter2' }), await run(ACME, 'form_input', { ref: otp, value: '123456' }), await run(ACME, 'computer', { action: 'left_click', ref: pw })]) {
-      expect(r.result.ok).toBe(false)
-      expect(text(r)).toContain('password field')
-    }
-    // focused by the page (or the person): typing is refused, Tab still works
-    await tab.evaluate(() => document.getElementById('pw')!.focus())
-    const typed = await run(ACME, 'computer', { action: 'type', text: 'hunter2' })
-    expect(typed.result.ok).toBe(false)
+    const set = await run(ACME, 'form_input', { ref: pw, value: 'hunter22' })
+    expect(set.result.ok, text(set)).toBe(true)
+    expect(text(set)).toContain('8 characters into a password field (not shown)')
+    expect(text(set)).not.toContain('hunter22')
+    const code = await run(ACME, 'form_input', { ref: otp, value: '123456' })
+    expect(code.result.ok, text(code)).toBe(true)
+    expect(text(code)).not.toContain('123456')
+    expect((await run(ACME, 'computer', { action: 'left_click', ref: pw })).result.ok).toBe(true)
+    await tab.evaluate(() => { const el = document.getElementById('pw') as HTMLInputElement; el.value = ''; el.focus() })
+    const typed = await run(ACME, 'computer', { action: 'type', text: 'hunter22' })
+    expect(typed.result.ok, text(typed)).toBe(true)
+    expect(text(typed)).not.toContain('hunter22')
     expect((await run(ACME, 'computer', { action: 'key', text: 'Tab' })).result.ok).toBe(true)
-    expect(await tab.evaluate(() => (document.getElementById('pw') as HTMLInputElement).value)).toBe('')
+    expect(await tab.evaluate(() => [(document.getElementById('pw') as HTMLInputElement).value, (document.getElementById('otp') as HTMLInputElement).value])).toEqual(['hunter22', '123456'])
+    expect(text(await run(ACME, 'read_page', { filter: 'interactive' }))).not.toContain('hunter22')
     const c = await chrome(app)
-    // needs the person now: the one line over the page (and the log)
-    await expect(c.getByTestId('notice')).toHaveAttribute('data-kind', 'password')
-    await expect((await activityLog(app)).locator('[data-kind="password"]').first()).toBeVisible()
+    await expect(c.getByTestId('notice')).toHaveCount(0)
   })
 
   test('console, network bodies, scripts (always shown), screenshots, viewport emulation', async () => {
@@ -279,6 +414,9 @@ test.describe('browser tools over the team WebSocket', () => {
 })
 
 test.describe('what the in-app browser never opens', () => {
+  // one app for the group, and later tests use what earlier ones left (the pane open, allowed sites): a retry must
+  // run the whole group again from beforeAll, never one test in a fresh app
+  test.describe.configure({ mode: 'serial' })
   let app: ElectronApplication
   test.beforeAll(async () => {
     app = await launch(newUserData())
@@ -452,10 +590,84 @@ test.describe('office network and allowed sites', () => {
       await (await view(app, (u) => u.startsWith(BETA))).evaluate(() => (window as any).mycelDesktop.openTeams())
       const w = await welcome(app)
       const acmeRow = w.getByTestId('team').filter({ hasText: 'acme' })
-      await acmeRow.getByRole('button', { name: /목록에서 지우기/ }).click()
+      // the open team: a quiet "지금 사용 중" on its row only
+      await expect(w.getByTestId('team').filter({ hasText: 'beta' }).getByTestId('team-current')).toHaveText('지금 사용 중')
+      await expect(acmeRow.getByTestId('team-current')).toHaveCount(0)
+      // every other team shows a visible "열기"; the row's one button is named "acme 열기" for screen readers
+      await expect(acmeRow.getByTestId('team-open-pill')).toHaveText('열기')
+      await expect(w.getByTestId('team').filter({ hasText: 'beta' }).getByTestId('team-open-pill')).toHaveCount(0)
+      await expect(acmeRow.getByRole('button', { name: /열기$/ })).toHaveCount(1)
+      await acmeRow.getByRole('button', { name: /메뉴$/ }).click()
+      await acmeRow.getByRole('menuitem', { name: /목록에서 지우기/ }).click()
       await w.getByTestId('remove-confirm').getByRole('button', { name: '지우기' }).click()
       await expect(w.getByTestId('team')).toHaveCount(1)
       expect(teamsJson(userData).teams.map((x) => x.origin)).toEqual([BETA])
+    } finally {
+      await close(app)
+    }
+  })
+})
+
+// What opens by itself never waits on the hosting console's "Create a team for free" check (GET /api/app/v1/me): here
+// the console accepts the connection and never answers. A remembered team opens at start, a link at start is asked
+// about (④) at once, and a link from a second start reaches the running app's ④.
+test.describe('opens by itself while the console does not answer', () => {
+  let hang: import('node:net').Server
+  let port = 0
+  test.beforeAll(async () => {
+    const net = await import('node:net')
+    hang = net.createServer(() => { /* accept, never answer */ })
+    await new Promise<void>((r) => hang.listen(0, '127.0.0.1', r))
+    port = (hang.address() as import('node:net').AddressInfo).port
+  })
+  test.afterAll(() => { hang?.close() })
+  const slow = () => ({ MYCEL_CONSOLE_ORIGIN: `http://127.0.0.1:${port}` })
+  const LINK = 'trina-ax://open?url=' + encodeURIComponent('https://newteam.example.com/')
+
+  test('a remembered team opens at start', async () => {
+    const userData = newUserData()
+    let app = await launch(userData, slow())
+    try {
+      await addTeam(app, 'acme.localhost:19151', ACME)
+    } finally {
+      await close(app)
+    }
+    app = await launch(userData, slow())
+    try {
+      const page = await teamPage(app, ACME)
+      await expect(page.locator('#team')).toHaveText('Acme')
+    } finally {
+      await close(app)
+    }
+  })
+
+  test('a link at start is asked about at once; a link from a second start reaches the running app', async () => {
+    const userData = newUserData()
+    let app = await launch(userData, slow(), [LINK])
+    try {
+      const w = await welcome(app)
+      await expect(w.getByTestId('link-ask')).toBeVisible({ timeout: 5000 })
+      await expect(w.getByTestId('link-ask')).toContainText('newteam.example.com')
+      await w.getByTestId('link-cancel').click()
+      await addTeam(app, 'acme.localhost:19151', ACME)
+    } finally {
+      await close(app)
+    }
+    // the remembered team is open; a second start with a link hands it to this app (Windows and Linux: its command line)
+    app = await launch(userData, slow())
+    try {
+      await teamPage(app, ACME)
+      const { spawn } = await import('node:child_process')
+      const electronPath = (await import('electron')).default as unknown as string
+      const second = spawn(electronPath, [join(import.meta.dirname, '..', 'dist/main.cjs'), LINK], {
+        env: { ...process.env, MYCEL_DESKTOP_USER_DATA: userData, ...slow() }, stdio: 'ignore',
+      })
+      try {
+        const w = await welcome(app)
+        await expect(w.getByTestId('link-ask')).toBeVisible({ timeout: 15_000 })
+      } finally {
+        if (second.exitCode === null) second.kill('SIGKILL')
+      }
     } finally {
       await close(app)
     }
@@ -488,6 +700,36 @@ test.describe('office direct connection', () => {
       await expect.poll(() => direct.evaluate(() => fetch('/test/whoami').then((r) => r.json()))).toEqual({ session: 'from-relay', secure: true })
     } finally {
       await close(app)
+    }
+  })
+
+  test('the window gaining focus while the pinned LAN team opens at start never sends it back to the list', async () => {
+    // CI 2026-11-27: the window's focus at start ran the office-address check while the page was still about:blank;
+    // it loaded `https://127.0.0.1:19154blank/` (-300), and the start failure of a team on this computer showed the list
+    const userData = newUserData()
+    let app = await launch(userData)
+    try {
+      await welcome(app).then((w) => w.getByRole('textbox', { name: '초대 링크 또는 팀 주소' }).fill('lan.localhost:19156'))
+      await (await welcome(app)).getByRole('button', { name: '들어가기' }).click()
+      await view(app, (u) => u.startsWith('https://127.0.0.1:19154'), 30_000)
+    } finally {
+      await close(app)
+    }
+    for (let round = 0; round < 3; round++) {
+      app = await launch(userData)
+      try {
+        // focus, again and again, from the first moment the window exists until the team page is on screen
+        await app.evaluate(({ BaseWindow }) => {
+          const t = setInterval(() => { const w = BaseWindow.getAllWindows()[0]; if (w) w.emit('focus') }, 5)
+          setTimeout(() => clearInterval(t), 4000)
+        })
+        const direct = await view(app, (u) => u.startsWith('https://127.0.0.1:19154'), 30_000)
+        await expect.poll(() => direct.evaluate(() => (window as any).testState?.connection?.route)).toBe('direct')
+        expect(app.windows().some((p) => /blank\/?$/.test(p.url()) && p.url().startsWith('https://'))).toBe(false)
+        await expect((await welcome(app)).getByTestId('address-error').filter({ hasText: /\S/ })).toHaveCount(0)
+      } finally {
+        await close(app)
+      }
     }
   })
 

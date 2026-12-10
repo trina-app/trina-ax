@@ -13,9 +13,12 @@ import { openDb } from '../../server/src/db'
 import { silentLogger } from '../../server/src/log'
 import { resolveLayout } from '../../server/src/system/layout'
 import { Plan, setPlanForTests } from '../../server/src/system/limits'
-import { configureStorageGuard } from '../../server/src/system/storage'
+import { configureStorageGuard, GRACE_KEY, setTeamDataMark, storageRoom, storageState, TEAM_DATA_KEY } from '../../server/src/system/storage'
+import { setNoticesForTests } from '../../server/src/system/managed'
+import { DiskSpaceUnknown } from '../../server/src/system/disk-stat'
 import { M } from '../../server/src/system/messages'
-import { engineStatusMessages, hostMessages } from '../../server/src/system/messages-linux'
+import { engineStatusMessages, hostMessages, ML } from '../../server/src/system/messages-linux'
+import { runsOnWsl } from '../../server/src/system/wsl'
 import { OpsService } from '../../server/src/system/ops'
 import { launcherStatus } from '../../server/src/native'
 import { T as ENGINE_T } from '../../server/src/admin/engines'
@@ -50,7 +53,7 @@ describe('wording', () => {
     'subscriptionRejected', 'modelProxy', 'modelProxyOk', 'modelProxyPortInUse', 'modelProxyNotStarted', 'engineCodexLogin', 'engineCheckFailed', 'queue', 'queueDetail', 'queueLong',
     'firewall', 'firewallOk', 'firewallMissing', 'firewallStale', 'firewallOff', 'sandbox', 'sandboxOk', 'sandboxMissing', 'cronDeny', 'cronDenyOk', 'cronDenyMissing',
     'launcher', 'launcherOk', 'launcherDown', 'launcherNotRunning', 'launcherDenied', 'launcherTimeout', 'sockets', 'socketsOk', 'socketsTooLong', 'lan', 'lanOk', 'lanFailed',
-    'backups', 'backupNone', 'backupOld', 'backupOk', 'backupFailed', 'backupNoSpace', 'restoreFailed', 'update', 'updateOk', 'updateRolledBack', 'releaseSig', 'releaseUnsigned', 'releaseSigned',
+    'backups', 'backupNone', 'backupOld', 'backupOk', 'backupFailed', 'backupNoSpace', 'restoreFailed', 'restoreFolderRules', 'update', 'updateOk', 'updateRolledBack', 'goBackBounced', 'releaseSig', 'releaseUnsigned', 'releaseSigned',
     'exitAddress', 'exitAddressKnown', 'exitAddressKnownRelay', 'exitAddressUnknown', 'exitAddressOff']
   for (const host of ['linux', 'hosted'] as const) {
     test(`${host}: no Mac, launchctl, pbpaste or /Library in what it can show`, () => {
@@ -61,6 +64,21 @@ describe('wording', () => {
       for (const [k, s] of Object.entries(render(eng))) expect(MAC_WORDS.test(s), `${host} engine ${k}: ${s}`).toBe(false)
     })
   }
+  test('a Linux server inside WSL: no "office network" advice (its NAT reaches only this PC), the Windows guide instead', () => {
+    // WSL QA 2026-11-28: the check said the team could connect "only from the office network"
+    const OFFICE = /office network|사무실|jaringan kantor|社内|red interna|办公室|install-linux/i
+    const wsl = hostMessages('linux', { id: 'mycel', base: '/var/lib/mycel', wsl: true })
+    const plain = hostMessages('linux', { id: 'mycel', base: '/var/lib/mycel' })
+    for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
+      expect(wsl.relayOff[l], l).not.toMatch(OFFICE)
+      expect(wsl.relayOff[l], l).toContain('docs/INSTALL-WINDOWS.md')
+      expect(wsl.relayOffline[l], l).not.toMatch(OFFICE)
+      expect(plain.relayOff[l], l).toContain('install-linux.sh')
+    }
+    // a hosted server never takes the WSL words
+    expect(hostMessages('hosted', { id: 'mycel', base: '/var/lib/mycel', wsl: true }).relayOff).toEqual(hostMessages('hosted', { id: 'mycel', base: '/var/lib/mycel' }).relayOff)
+    expect(runsOnWsl('darwin')).toBe(false)
+  })
   test('Linux names its commands; Team AX Cloud points at the admin screens or support, never at a server shell', () => {
     const lin = hostMessages('linux', { id: 'mycel-a', base: '/var/lib/mycel-a' })
     expect(lin.launcherNotRunning(null, null).ko).toContain('sudo systemctl restart mycel-a-launcher')
@@ -69,7 +87,14 @@ describe('wording', () => {
     expect(lin.engineSetupToken.en).toContain('sudo /var/lib/mycel-a/root/set-claude-token < token-file')
     const hosted = render(hostMessages('hosted', { id: 'mycel', base: '/var/lib/mycel' }) as unknown as Record<string, unknown>)
     for (const k of ['launcherNotRunning.ko', 'firewallMissing.en', 'engineSetupToken.en', 'engineCodexLogin.ko']) expect(hosted[k]).not.toMatch(/sudo|systemctl|journalctl|mycel-ctl/)
-    expect(hosted['engineSetupToken.en']).toContain('Admin > AI engines')
+    expect(hosted['engineSetupToken.en']).toContain('Admin > AI providers')
+    // QA TC-3000: no hint, in any language or host, sends people to the old AI engines page (an "Admin > …" path;
+    // "AI engine" as a word for the engine itself is fine)
+    const OLD_PAGE = /(Admin|관리자|管理|Administración) (>|›) (AI engines|AI 엔진|Mesin AI|AIエンジン|Motores de IA|AI 引擎)/
+    for (const h of ['linux', 'hosted'] as const) {
+      const all = { ...render(hostMessages(h, { id: 'mycel', base: '/var/lib/mycel' }) as unknown as Record<string, unknown>), ...render({ ...ENGINE_T, ...engineStatusMessages(h, '/var/lib/mycel') }) }
+      for (const [k, s] of Object.entries(all)) expect(OLD_PAGE.test(String(s)), `${h} ${k}: ${s}`).toBe(false)
+    }
     expect(hosted['launcherDown.ko']).toContain('호스팅 지원팀')
   })
 })
@@ -187,8 +212,33 @@ describe('diagnostics of an installed Linux server', () => {
     expect((await check({}, 'pf_anchor'))!.detail).toContain('mycel-firewall.timer')
     fw({ loaded: false, error: 'nft: table busy' })
     expect((await check({}, 'pf_anchor'))!.detail).toContain('nft: table busy')
+    // nft's whole answer from an older mycel-ctl: one plain line, no echoed command or "^^^^^" (QA TC-310 retest)
+    fw({ loaded: false, error: 'the table is not in effect now: table inet mycel is not loaded (nft list: Error: No such file or directory\nlist table inet mycel\n                ^^^^^)' })
+    const raw = (await check({}, 'pf_anchor'))!.detail!
+    expect(raw).toContain('(the table is not in effect now: table inet mycel is not loaded)')
+    expect(raw).not.toMatch(/\^|\n|Error:|nft list/)
     fw({})
     expect(await check({}, 'pf_anchor')).toMatchObject({ status: 'ok', detail: '7 nftables rules (the engine account reaches 127.0.0.1:47821 only)' })
+  })
+  test('firewall: the file says loaded, the launcher finds the rules not in effect (QA TC-310)', async () => {
+    const saved = status
+    try {
+      fw({})
+      status = { ...saved!, firewall: { loaded: true, at: null, live: true } }
+      expect((await check({}, 'pf_anchor'))!.status).toBe('ok')
+      status = { ...saved!, firewall: { loaded: true, at: null, live: false, liveProblem: 'a loopback connection to a port other than the model proxy went through' } }
+      const c = (await check({}, 'pf_anchor'))!
+      expect(c.status).toBe('fail')
+      expect(c.detail).toContain("network protection (its nftables rules) is off right now")
+      expect(c.detail).toContain('sudo mycel-ctl firewall apply')
+      expect(c.detail).toContain('went through')
+      const h = (await check({ hosted: true }, 'pf_anchor'))!
+      expect(h.status).toBe('fail')
+      expect(h.detail).not.toMatch(/sudo|mycel-ctl|nft|loopback/)
+      // a launcher from before the live test leaves it out: the file decides
+      status = { ...saved!, firewall: { loaded: true, at: null } }
+      expect((await check({}, 'pf_anchor'))!.status).toBe('ok')
+    } finally { status = saved }
   })
   test('launcher and its sandbox report', async () => {
     expect(await check({}, 'launcher')).toMatchObject({ status: 'ok' })
@@ -297,9 +347,22 @@ describe('diagnostics of an installed Linux server', () => {
     expect(hd.checks.find((c) => c.id === 'update')!.detail).toContain('the hosting provider installs updates')
     for (const c of hd.checks) expect(`${c.detail ?? ''}`).not.toMatch(/sudo |systemctl|journalctl/)
   })
+  test('a restore that kept the backup\'s folder permissions asks for a check; one that kept today\'s says nothing (QA TC-195)', async () => {
+    fw({})
+    const rr = path.join(base, 'data', 'restore-result.json')
+    const at = new Date().toISOString()
+    try {
+      fs.writeFileSync(rr, JSON.stringify({ ok: true, backupId: 'b', at, folderRules: 'backup' }))
+      const c = await check({}, 'restore')
+      expect(c?.status).toBe('warn')
+      expect(c?.detail).toContain('Admin › Folder permissions')
+      fs.writeFileSync(rr, JSON.stringify({ ok: true, backupId: 'b', at, folderRules: 'kept' }))
+      expect(await check({}, 'restore')).toBeUndefined()
+    } finally { fs.rmSync(rr, { force: true }) }
+  })
   test('a plan limit is a warning, a full real disk a failure: the control plane rolls an update back on a failure', async () => {
     const GiB = 1024 ** 3
-    const plan = (diskGiB: number) => Plan.parse({ format: 1, plan: 'free', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB, maxActiveMembers: 3 })
+    const plan = (diskGiB: number) => Plan.parse({ format: 1, plan: 'small', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB, maxActiveMembers: 3 })
     let used = 0
     const statfs = spyOn(fs, 'statfsSync').mockImplementation((() => {
       const b = 80 * GiB / 4096, free = (80 * GiB - used) / 4096
@@ -319,9 +382,34 @@ describe('diagnostics of an installed Linux server', () => {
       expect((await status()).team).toBe('warn')
       used = 79.8 * GiB // the real disk is near full
       expect((await status()).team).toBe('fail')
+      // the team's data over the plan (a grace period runs) and the real disk at 96%: still a failure, the one signal
+      // of a physically full disk the control plane's operator alert gets (resources.diskUsed is the team's data)
+      used = 77 * GiB
+      setTeamDataMark({ at: new Date().toISOString(), teamBytes: 6 * GiB, diskUsedBytes: 77 * GiB })
+      storageRoom(0)
+      expect(storageState().graceEndsAt).toBeString()
+      expect((await status()).team).toBe('fail')
+      used = 40 * GiB // under 95% of the real disk: the grace period's warning
+      setTeamDataMark({ at: new Date().toISOString(), teamBytes: 6 * GiB, diskUsedBytes: 40 * GiB })
+      expect((await status()).team).toBe('warn')
+      ctx.db.query("DELETE FROM settings WHERE key IN (?, ?)").run(TEAM_DATA_KEY, GRACE_KEY)
       setPlanForTests(plan(100)) // a disk grow failed
       used = 11 * GiB
       expect(await status()).toMatchObject({ team: 'ok', plan: 'warn' })
+      // the hosting service says it is moving the server (notices.json serverMove): a step still ahead, never a warning
+      const iso = (min: number) => new Date(Date.now() + min * 60_000).toISOString()
+      const move = (state: 'waiting' | 'moving' | 'failed', expectedBy: string | null) =>
+        setNoticesForTests({ format: 1, issuedAt: iso(0), notices: [], serverMove: { state, since: iso(-3), expectedBy } })
+      const row = async () => (await o.diagnostics('ko')).checks.find((x) => x.id === 'disk.plan')!
+      for (const st of ['waiting', 'moving'] as const) {
+        move(st, iso(12))
+        expect(await row()).toMatchObject({ status: 'unknown', pending: 'scheduled' })
+        expect((await row()).detail).toContain('결제가 끝났어요. 더 큰 서버로 옮기는 중이에요')
+      }
+      move('failed', iso(-1))
+      expect(await row()).toMatchObject({ status: 'warn' })
+      expect((await row()).pending).toBeUndefined()
+      setNoticesForTests(undefined)
       fs.mkdirSync(path.dirname(lastError), { recursive: true })
       fs.writeFileSync(lastError, JSON.stringify({ at: new Date().toISOString(), message: 'no room', reason: 'plan_space' }))
       expect((await status()).backups).toBe('warn')
@@ -331,8 +419,69 @@ describe('diagnostics of an installed Linux server', () => {
       fs.rmSync(lastError, { force: true })
       statfs.mockRestore()
       setPlanForTests(undefined)
+      setNoticesForTests(undefined)
       configureStorageGuard(null)
     }
+  })
+  test('the Mac rule: a big disk 95% full is low, not read-only; under 10 GiB free it is read-only (absoluteFloor capped)', async () => {
+    const GiB = 1024 ** 3
+    let total = 0, free = 0
+    const statfs = spyOn(fs, 'statfsSync').mockImplementation((() => ({ type: 0, bsize: 4096, blocks: total / 4096, bfree: free / 4096, bavail: free / 4096, files: 0, ffree: 0 })) as unknown as typeof fs.statfsSync)
+    const layout = resolveLayout(ctx.config, { MYCEL_INSTALL_BASE: base, MYCEL_LABEL: 'mycel' }, 'linux')
+    const mac = new OpsService(ctx, { layout, platform: 'darwin', engines: async () => [], launcherStatus: async () => status, procSysDir: procSys, atDir: path.join(root, 'etc') })
+    const team = async () => (await mac.diagnostics('en')).checks.find((c) => c.id === 'disk.team')!
+    try {
+      // 1.8 TB with 85 GB free: 5% would be 90 GB (read-only before the cap), the cap keeps the floor at 10 GiB
+      total = 1.8e12; free = 85e9
+      expect((await team()).status).toBe('warn')
+      expect((await team()).detail).not.toBe(M.diskReadOnly(free).en)
+      free = 9 * GiB
+      expect((await team()).status).toBe('fail')
+      // a small disk keeps its 10 GiB floor (QA TC-209)
+      total = 100 * GiB; free = 9.5 * GiB
+      expect((await team()).status).toBe('fail')
+    } finally { statfs.mockRestore(); configureStorageGuard(null) }
+  })
+  test('free space that cannot be read (QA TC-3099): a disk warning, and the rest of the report still comes', async () => {
+    fw({})
+    const statfs = spyOn(fs, 'statfsSync').mockImplementation((() => { throw new DiskSpaceUnknown('could not read the free disk space of x') }) as unknown as typeof fs.statfsSync)
+    try {
+      const d = await ops().diagnostics('en')
+      for (const id of ['disk.team', 'disk.data']) {
+        const c = d.checks.find((x) => x.id === id)!
+        expect(c.status).toBe('warn')
+        expect(c.detail).toBe(M.diskUnknown.en)
+      }
+      expect(d.checks.find((x) => x.id === 'sandbox')).toBeDefined()
+    } finally { statfs.mockRestore(); configureStorageGuard(null) }
+  })
+  test('one Linux disk unreadable (QA TC-3099, TC-3383): the other keeps its storage level, the unreadable one warns', async () => {
+    fw({})
+    const L = resolveLayout(ctx.config, { MYCEL_INSTALL_BASE: base, MYCEL_LABEL: 'mycel' }, 'linux')
+    expect(L.teamRoot.startsWith(L.dataDir) || L.dataDir.startsWith(L.teamRoot)).toBe(false)
+    const GiB = 1024 ** 3
+    const b = 80 * GiB / 4096
+    const half = { type: 0, bsize: 4096, frsize: 4096, blocks: b, bfree: b / 2, bavail: b / 2, files: 0, ffree: 0 }
+    const run = async (unreadable: string) => {
+      const statfs = spyOn(fs, 'statfsSync').mockImplementation(((p: string) => {
+        if (String(p).startsWith(unreadable)) throw new DiskSpaceUnknown(`could not read the free disk space of ${unreadable}`)
+        return half
+      }) as unknown as typeof fs.statfsSync)
+      try {
+        const c = (await ops().diagnostics('en')).checks
+        return { team: c.find((x) => x.id === 'disk.team')!, data: c.find((x) => x.id === 'disk.data')! }
+      } finally { statfs.mockRestore(); configureStorageGuard(null) }
+    }
+    // the Linux level check (ML.storage / ML.storageOk), not the Mac-style one the old gate fell back to
+    const levelOk = { label: ML.storage.en, status: 'ok', detail: ML.storageOk(40 * GiB, 50).en }
+    const unknown = { label: ML.storage.en, status: 'warn', detail: M.diskUnknown.en }
+    const dataOff = await run(L.dataDir)
+    expect(dataOff.team).toMatchObject(levelOk)
+    expect(dataOff.data).toMatchObject(unknown)
+    // the other way round: the team disk unreadable, the data disk readable
+    const teamOff = await run(L.teamRoot)
+    expect(teamOff.team).toMatchObject(unknown)
+    expect(teamOff.data).toMatchObject(levelOk)
   })
   test('the public exit address (QA 0.2.12 N5): unknown, turned off, known by family or by the relay; never the address itself', async () => {
     const env = 'MYCEL_EXIT_ADDRESS_CHECK'

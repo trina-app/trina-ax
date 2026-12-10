@@ -4,9 +4,10 @@
 // never sees the key. Or they decline it. A link the admin sent (?request=<id>) opens the request here, or says what
 // became of it. The admin chooses the address, so the member is told plainly where their key or sign-in goes (the
 // host, in bold) before they enter it. Server: server/src/integrations/connections/requests.ts.
-import { Inbox, LogIn, Plug } from 'lucide-react'
+import { BadgeCheck, Inbox, LogIn, Plug } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
+import { officialService } from '@mycel/shared'
 import type { Integration, IntegrationRequest, WritePolicy } from '@mycel/shared/api'
 import { api, API, errorText, isApiError } from '../../lib/api'
 import { formatDateTime } from '../../lib/format'
@@ -15,6 +16,7 @@ import { mobileApp } from '../../lib/mobile'
 import { useLocale, useT, type MessageKey } from '../../i18n'
 import { notificationsChanged } from '../../store/live'
 import { toast } from '../../store/ui'
+import { peekCached, rememberCached } from '../../store/listCache'
 import { Button, Field, Modal, confirmDialog, inputCls } from '../ui'
 import { Choices, Warning } from './IntegrationDialog'
 import { reserveSignInWindow } from './IntegrationRow'
@@ -28,12 +30,15 @@ const ENDED: Record<Exclude<IntegrationRequest['state'], 'waiting'>, MessageKey>
 
 /** The waiting requests, above the member's own connections. `onConnected`: a connection was made from one (a sign-in
  * next: in the window reserved during the click, null when none could open). `version` changes: load again. */
+const REQUESTS_KEY = 'connectors:requests'
 export function MyRequests({ onConnected, version }: { onConnected: (i: Integration, signIn: { window: Window | null } | null) => void; version: number }) {
   const t = useT()
   const locale = useLocale()
   const location = useLocation()
   const navigate = useNavigate()
-  const [items, setItems] = useState<IntegrationRequest[]>([])
+  // as this window last read them (store/listCache.ts): shown at once on a visit after the first
+  const [items, setItems] = useState<IntegrationRequest[]>(() => peekCached<IntegrationRequest[]>(REQUESTS_KEY) ?? [])
+  useEffect(() => { rememberCached(REQUESTS_KEY, items) }, [items])
   const [open, setOpen] = useState<IntegrationRequest | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const gen = useRef(0)
@@ -100,7 +105,7 @@ export function MyRequests({ onConnected, version }: { onConnected: (i: Integrat
       )}
       {items.length > 0 && (
         <>
-          <h3 id="integrations-asked" className="text-sm font-semibold">
+          <h3 id="integrations-asked" className="text-title-sm font-semibold">
             {t('integrations.asked.title')}
           </h3>
           <p className="mt-0.5 mb-2 text-xs text-muted">{t('integrations.asked.hint')}</p>
@@ -114,7 +119,7 @@ export function MyRequests({ onConnected, version }: { onConnected: (i: Integrat
                     <span className="text-xs text-muted">{t(r.kind === 'mcp' ? 'integrations.kind.mcp' : 'integrations.kind.http')}</span>
                   </p>
                   <p className="mt-0.5 text-xs break-all text-faint">{r.url}</p>
-                  <p className="mt-1 text-xs text-muted">{t('integrations.asked.by', { name: r.requestedBy?.name ?? '?', date: formatDateTime(r.expiresAt, locale) })}</p>
+                  <p className="mt-1 text-xs text-muted">{t('integrations.asked.by', { date: formatDateTime(r.expiresAt, locale) })}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1 max-sm:w-full max-sm:pl-7">
                   <Button size="sm" variant="primary" onClick={() => setOpen(r)} data-testid="integration-asked-connect">
@@ -133,7 +138,7 @@ export function MyRequests({ onConnected, version }: { onConnected: (i: Integrat
         <OwnKeyDialog
           src={open}
           title={t('integrations.asked.dialogTitle', { name: open.name })}
-          intro={t('integrations.asked.dialogIntro', { by: open.requestedBy?.name ?? '?' })}
+          intro={t('integrations.asked.dialogIntro')}
           submit={(body) => api.call(API.completeIntegrationRequest, { params: { id: open.id }, body })}
           onClose={() => { setOpen(null); void load() }}
           onDecline={async () => { if (await decline(open)) setOpen(null) }}
@@ -188,6 +193,8 @@ export function OwnKeyDialog({ src: r, title, intro, submit, onClose, onDecline,
   const [busy, setBusy] = useState(false)
   const key = r.auth !== 'oauth'
   const host = new URL(r.url).host
+  /** the address is exactly the official one of a service in the app's list (https, host and path) */
+  const official = officialService(r.url)
   const phone = !!mobileApp()
   const signInNext = !key && !phone
   const keyError = server.secret !== undefined ? server.secret ?? t('integrations.error.field') : submitted && key && !secret.trim() ? t('integrations.error.key') : secret.trim().length > 8000 ? t('integrations.error.keyLong') : null
@@ -258,11 +265,20 @@ export function OwnKeyDialog({ src: r, title, intro, submit, onClose, onDecline,
             <p className="mt-0.5 whitespace-pre-wrap break-words text-faint">{r.notes}</p>
           </div>
         )}
-        <div data-testid="integration-answer-host-warning">
-          <Warning>
-            <WithHost host={host} text={(h) => t(key ? 'integrations.asked.sendsKey' : 'integrations.asked.sendsSignIn', { host: h, name: r.name })} />
-          </Warning>
-        </div>
+        {/* the official address of a service in the app's list (shared/src/service-catalog.ts) needs no caution, only
+            the fact; any other address is the one to check before a key or a sign-in goes there */}
+        {official ? (
+          <p className="flex items-start gap-2 text-xs text-muted" data-testid="integration-answer-official">
+            <BadgeCheck size={14} className="mt-0.5 shrink-0 text-accent-text" aria-hidden />
+            <span><WithHost host={host} text={(h) => t(key ? 'integrations.asked.officialKey' : 'integrations.asked.officialSignIn', { host: h, name: official.name })} /></span>
+          </p>
+        ) : (
+          <div data-testid="integration-answer-host-warning">
+            <Warning>
+              <WithHost host={host} text={(h) => t(key ? 'integrations.asked.sendsKey' : 'integrations.asked.sendsSignIn', { host: h, name: r.name })} />
+            </Warning>
+          </div>
+        )}
         {key ? (
           <Field label={t('integrations.field.key')} hint={t('integrations.field.keyHint')} error={keyError}>
             <input className={inputCls} type="password" autoComplete="off" spellCheck={false} value={secret} data-autofocus onChange={(e) => { setSecret(e.target.value); setServer((s) => ({ ...s, secret: undefined })); setError(null) }} data-testid="integration-answer-key" />
@@ -277,7 +293,8 @@ export function OwnKeyDialog({ src: r, title, intro, submit, onClose, onDecline,
           error={server.writePolicy !== undefined ? server.writePolicy ?? t('integrations.error.field') : null}
           options={(['ask', 'deny'] as const).map((p) => ({ value: p, label: t(`integrations.write.${p}`), desc: t(`integrations.write.${p}.desc`), testId: `integration-answer-write-${p}` }))}
         />
-        <p className="text-xs text-faint">{t('integrations.asked.mineNote')}</p>
+        {/* a key is stored for the person (and the service receives it); a sign-in happens on the service's own page */}
+        <p className="text-xs text-faint" data-testid="integration-answer-mine-note">{key ? t('integrations.asked.mineNote') : t('integrations.asked.mineNoteSignIn', { name: r.name })}</p>
         {error && (
           <p role="alert" className="text-sm text-danger" data-testid="integration-answer-error">
             {error}

@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import { ApiError, INTEGRATION_TOOLS_MAX, IntegrationInput, IntegrationPatch, type Integration } from '@mycel/shared/api'
 import {
-  appPatch, audienceOf, authorizationUrl, authOf, canSignIn, covers, storedSecretStays, dropsSecret, emptyForm, formFrom, formFromTemplate, lastCheckNote, methodsFor, needsKey, normalAccess, sameAccess, serverFieldErrors, splitByScope, toInput, toPatch, toolsShortfall, urlProblem, usesApp, validate, withKind,
+  appPatch, audienceOf, authorizationUrl, authOf, canSignIn, computerSignIn, covers, flowReasonKey, storedSecretStays, dropsSecret, emptyForm, formFrom, formFromTemplate, lastCheckNote, methodsFor, needsKey, normalAccess, sameAccess, serverFieldErrors, signInOffered, splitByScope, toInput, toPatch, toolsShortfall, urlProblem, usesApp, validate, withKind,
   type IntegrationForm,
 } from '../../src/lib/integrations'
 import { DICTS, translate } from '../../src/i18n'
@@ -270,7 +270,7 @@ describe('the tool list in Settings', () => {
     // the server stopped reading the list with pages left: "1,000 of more than 1,000", never "check again"
     expect(toolsShortfall(connection({ kind: 'mcp', tools: tools(INTEGRATION_TOOLS_MAX), toolsTotal: INTEGRATION_TOOLS_MAX, toolsTotalMore: true }))).toBe('integrations.toolsCappedMore')
     expect(toolsShortfall(connection({ kind: 'mcp', tools: tools(40), toolsTotal: 40, toolsTotalMore: true }))).toBe('integrations.toolsCappedMore')
-    for (const d of Object.values(DICTS)) for (const k of ['integrations.toolsStale', 'integrations.toolsCapped', 'integrations.toolsCappedMore', 'integrations.tools', 'integrations.toolsOf', 'integrations.toolsOfMore'] as const) expect(d[k]).toBeTruthy()
+    for (const d of Object.values(DICTS)) for (const k of ['integrations.toolsStale', 'integrations.toolsCapped', 'integrations.toolsCappedMore'] as const) expect(d[k]).toBeTruthy()
     expect(DICTS.ko['integrations.toolsStale']).toContain('다시 확인')
   })
 })
@@ -286,4 +286,44 @@ describe('a connection whose last check failed', () => {
     for (const d of Object.values(DICTS)) for (const k of ['integrations.checkFailedKept', 'integrations.lastCheckFailed'] as const) expect(d[k]).toContain('{reason}')
     for (const d of Object.values(DICTS)) expect(d['integrations.checkFailedKept']).toContain('{date}')
   })
+})
+
+test('TC-020: why a sign-in failed, in words in every language; an unknown code is the plain "could not sign in", never the code', () => {
+  expect(flowReasonKey('client')).toBe('integrations.signIn.reason.client')
+  expect(flowReasonKey('client_template')).toBe('integrations.signIn.reason.clientTemplate')
+  expect(flowReasonKey('denied')).toBe('integrations.signIn.reason.denied')
+  // QA TC-3859: Cancel or Deny at the service is a stopped sign-in, with the way to try again
+  expect(translate('en', 'integrations.signIn.reason.denied')).toBe('The sign-in was stopped at the service. To connect, sign in again and allow it to connect.')
+  expect(flowReasonKey('changed')).toBe('integrations.signIn.reason.changed')
+  expect(flowReasonKey('superseded')).toBe('integrations.signIn.reason.superseded')
+  expect(flowReasonKey('exchange')).toBe('integrations.signIn.reason.exchange')
+  expect(flowReasonKey('invalid')).toBe('integrations.signIn.reason.exchange')
+  expect(flowReasonKey('something_new')).toBe('integrations.signIn.failed')
+  expect(flowReasonKey(null)).toBe('integrations.signIn.failed')
+  // a refused Client ID or Secret says where to look: the Secret under Advanced (고급), in that screen's own words
+  for (const l of Object.keys(DICTS) as (keyof typeof DICTS)[]) {
+    const words = translate(l, 'integrations.signIn.reason.client')
+    expect(words).toContain(translate(l, 'integrations.advanced'))
+    expect(words).not.toMatch(/\b(client|exchange|invalid_client)\b/)
+    // a template's app: the member cannot see it, so the words send them to whoever set it up, not to Advanced
+    const theirs = translate(l, 'integrations.signIn.reason.clientTemplate')
+    expect(theirs).not.toContain(translate(l, 'integrations.advanced'))
+    expect(theirs).not.toMatch(/\b(client_template|invalid_client)\b/)
+  }
+})
+
+// QA TC-4794: one rule for Sign in on a connection's page, in Settings and Admin alike
+test('Sign in is offered to whoever manages it; Settings (read-only) only for a sign-in only this computer app can do', () => {
+  const desk = connection({ auth: 'oauth', scope: 'team', hasSecret: false, status: 'needs_auth', lastErrorReason: 'oauth_desktop_only' })
+  const at = { phone: false, computer: true }
+  expect(signInOffered(desk, at)).toBe(true)
+  expect(signInOffered(desk, { ...at, readOnly: true })).toBe(true)
+  expect(signInOffered(desk, { ...at, readOnly: true, computer: false })).toBe(false)
+  expect(signInOffered(desk, { ...at, computer: false })).toBe(true)
+  expect(signInOffered(desk, { ...at, phone: true })).toBe(false)
+  expect(signInOffered({ ...desk, canManage: false }, at)).toBe(false)
+  expect(signInOffered({ ...desk, personalOff: true }, at)).toBe(false)
+  expect(signInOffered({ ...desk, lastErrorReason: 'sign_in' }, { ...at, readOnly: true })).toBe(false)
+  expect(computerSignIn({ ...desk, hasSecret: true }, true)).toBe(false)
+  expect(computerSignIn(desk, false)).toBe(false)
 })

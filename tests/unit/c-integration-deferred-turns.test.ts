@@ -82,15 +82,15 @@ describe('the same two tools for every engine and sub-agent', () => {
     expect(allowed).toEqual(expect.arrayContaining(['mcp__team__find_tools', 'mcp__team__call_tool']))
     expect(studioNames(allowed)).toEqual([])
     // the instructions list the tools to look up within their budget
-    expect(system).toContain('- Studio (personal connection, MCP server): 186 tools, not loaded')
+    expect(system).toContain('- Studio (personal connection): 186 tools, not loaded')
     expect(system).toContain(`- ${TOOL_150}\n`)
     // #150 found with its schema, and run: its answer is external data
     expect(found).toContain(`## ${FULL}`)
     expect(found).toContain('"video_url"')
     expect(ran).toContain('<external_data source="Studio">')
     expect(svc.calls.slice(before).map((c) => [c.name, c.args])).toEqual([[TOOL_150, ARGS]])
-    expect(r.steps.find((s) => s.tool === 'find_tools')).toMatchObject({ label: 'Find tools "analyze video retention"', status: 'ok' })
-    expect(r.steps.find((s) => s.tool === 'call_tool')).toMatchObject({ label: `Studio · ${TOOL_150} (video_url: "https://v.example/clip.mp4", focus: "retention")`, status: 'ok' })
+    expect(r.steps.find((s) => s.tool === 'find_tools')).toMatchObject({ label: 'Find features "analyze video retention"', status: 'ok' })
+    expect(r.steps.find((s) => s.tool === 'call_tool')).toMatchObject({ label: 'Studio · Video analysis · v.example/clip.mp4', status: 'ok' })
     expect(events(r.turnId, 'call_tool').map((e) => e.summary.split(' (')[0])).toEqual([`${FULL} -> ok`])
     // the model proxy's names for this turn
     const row = h.ctx.db.query('SELECT tools FROM proxy_tokens WHERE turn_id = ? ORDER BY rowid DESC LIMIT 1').get(r.turnId) as { tools: string } | null
@@ -241,7 +241,7 @@ describe("a mid-sized connection over Claude Code's 10% line (MAX_TURN_TOOL_CHAR
     expect(mine(fns, 'notes')).toHaveLength(3)
     expect(mine(fns, 'mid')).toEqual([])
     expect(fns).toEqual(expect.arrayContaining(['find_tools', 'call_tool']))
-    expect(String(seen[0].messages[0].content)).toContain('- Mid (personal connection, MCP server): 12 tools, not loaded')
+    expect(String(seen[0].messages[0].content)).toContain('- Mid (personal connection): 12 tools, not loaded')
     expect(svc.calls.slice(before).map((c) => [c.name, c.args])).toEqual([[MID.slice('my_mid__'.length), midArgs]])
   })
 })

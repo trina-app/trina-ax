@@ -20,7 +20,9 @@ import { urlsOf } from '../../server/src/realtime/browser-tools'
 import { Hub, MAX_SOCKETS_PER_USER } from '../../server/src/realtime/hub'
 import { MAX_POLLERS_PER_USER } from '../../server/src/realtime/browser-relay'
 import { bunConn, type ConnHooks } from '../../server/src/routes/ws'
-import { ENVIRONMENT, WRITE_ACCESS_RULE, historyBlock, memoryBlock, neutralizeTags, teamRules, timeLine } from '../../server/src/chat/prompt'
+import { answerLanguageLine, ENVIRONMENT, WRITE_ACCESS_RULE, historyBlock, memoryBlock, neutralizeTags, teamRules, timeLine } from '../../server/src/chat/prompt'
+import { turnZone } from '../../server/src/routes/chats'
+import { SCHEDULE_TIME_DESCRIPTION } from '../../server/src/tools/schedules'
 import { LocalEngines, MODEL_RE } from '../../server/src/chat/engines'
 import { stepId } from '../../server/src/chat/turn'
 import type { AppContext } from '../../server/src/context'
@@ -84,15 +86,46 @@ describe('prompt blocks', () => {
     const l = timeLine(new Date('2026-10-20T23:09:00Z'), 'Asia/Seoul')
     // the whole local part, exactly: it is built from the zone's numbers, so every server (macOS ICU 74, Bun's ICU 75
     // on Linux, which wrote "8:09 a.m." for the old en-CA pattern) sends the same text
-    expect(l).toContain('Now: Wednesday, October 21, 2026 at 8:09 AM (Asia/Seoul); 2026-10-20T23:09:00.000Z UTC.')
-    expect(timeLine(new Date('2026-10-20T15:00:00Z'), 'Asia/Seoul')).toContain('Wednesday, October 21, 2026 at 12:00 AM (Asia/Seoul)')
-    expect(timeLine(new Date('2026-10-21T03:05:00Z'), 'Asia/Seoul')).toContain('Wednesday, October 21, 2026 at 12:05 PM (Asia/Seoul)')
-    expect(timeLine(new Date('2026-03-08T07:30:00Z'), 'America/New_York')).toContain('Sunday, March 8, 2026 at 3:30 AM (America/New_York)') // after the DST jump
+    expect(l).toContain('Now: Wednesday, October 21, 2026 at 8:09 AM (Asia/Seoul, UTC+9).')
+    expect(timeLine(new Date('2026-10-20T15:00:00Z'), 'Asia/Seoul')).toContain('Wednesday, October 21, 2026 at 12:00 AM (Asia/Seoul, ')
+    expect(timeLine(new Date('2026-10-21T03:05:00Z'), 'Asia/Seoul')).toContain('Wednesday, October 21, 2026 at 12:05 PM (Asia/Seoul, ')
+    expect(timeLine(new Date('2026-03-08T07:30:00Z'), 'America/New_York')).toContain('Sunday, March 8, 2026 at 3:30 AM (America/New_York, ') // after the DST jump
     expect(timeLine(new Date('2026-12-31T23:59:00Z'), 'UTC')).toContain('Thursday, December 31, 2026 at 11:59 PM (UTC)')
     expect(l).toContain('Times in tool results are UTC')
-    // a result that gives its times in the team's time zone (the room tools) is not converted again
-    expect(l).toContain("unless the result says they are in the team's time zone (those are in Asia/Seoul already)")
-    expect(l).toContain('give it in Asia/Seoul')
+    // TC-3700: the zone is the team setting, so the AI can answer "is our team time zone Seoul?" from it
+    expect(l).toContain('Asia/Seoul is the team time zone, read from the team settings;')
+    // a result that names its zone (the room tools) is not converted again
+    expect(l).toContain('unless the result names their time zone (those in Asia/Seoul are ready as they are)')
+    expect(l).toContain('give it in Asia/Seoul only')
+  })
+
+  test("TC-4549: the person's device zone, when it differs, is the zone of every time the AI says; the team zone is still named", () => {
+    // the room shows 9:08 AM on a Jakarta browser; the team is set to Seoul. The AI said 11:08 (the Seoul time).
+    const now = new Date('2026-11-17T02:08:00Z')
+    const l = timeLine(now, 'Asia/Seoul', 'Asia/Jakarta')
+    expect(l).toContain('Now: Tuesday, November 17, 2026 at 9:08 AM (Asia/Jakarta, UTC+7).')
+    // #1139 / ADM-05.ask: "is our team zone Seoul?" is still answered from the setting
+    expect(l).toContain('Asia/Seoul is the team time zone, read from the team settings;')
+    expect(l).toContain("The user's device is set to Asia/Jakarta")
+    expect(l).toContain('give it in Asia/Jakarta')
+    expect(l).not.toContain('give it in Asia/Seoul')
+    // no zone from the device, the same zone, or a name the runtime does not know: the team zone, as before
+    // schedules run in the team zone: the AI converts the person's time ("remind me at 9" from Jakarta = 11:00 Seoul)
+    expect(l).toContain('A schedule\'s time is in Asia/Seoul: convert a time the user gives (in Asia/Jakarta) to Asia/Seoul for it')
+    // the same zone spelled another way, or an offset rather than a zone name: the team zone, no device sentence
+    for (const z of [undefined, null, 'Asia/Seoul', 'asia/seoul', '+09:00', '+07:00', 'Mars/Olympus', 'x'.repeat(80)]) {
+      const t = timeLine(now, 'Asia/Seoul', z)
+      expect(t).toContain('at 11:08 AM (Asia/Seoul, UTC+9)')
+      expect(t).toContain('give it in Asia/Seoul')
+      expect(t).not.toContain("device is set")
+    }
+    // the request field is stored by its canonical name; offsets and unknown names are dropped
+    expect(turnZone('asia/jakarta')).toBe('Asia/Jakarta')
+    expect(turnZone('Asia/Jakarta')).toBe('Asia/Jakarta')
+    expect(turnZone('UTC')).toBe('UTC')
+    for (const z of ['+07:00', 'Mars/Olympus', '', undefined]) expect(turnZone(z)).toBeUndefined()
+    // the schedule tool's time says which zone it is in and that the person's time is converted to it
+    expect(SCHEDULE_TIME_DESCRIPTION).toContain("in the team's time zone (convert a time the user gives in their own device zone")
   })
 
   test('the instructions say the AI runs on the team server, not on the user\'s computer', () => {
@@ -150,7 +183,7 @@ class MemConn implements RealtimeConn {
 const authOf = (id: string): AuthInfo => ({ user: { id, username: id, name: id, role: 'member', locale: 'ko', mustChangePassword: false }, session: { id: uuidv7(), client: 'web' }, via: 'cookie' })
 const hubCtx = () => ({
   log: silentLogger, epoch: 'epoch-r', version: 't', config: { publicOrigins: [] },
-  services: { sessions: { async resolve(req: Request) { const u = req.headers.get('x-user'); return u ? authOf(u) : null }, async verifyPassword() { return false } } },
+  services: { sessions: { async resolve(req: Request) { const u = req.headers.get('x-user'); return u ? authOf(u) : null }, async verifyPassword() { return false }, async verifyReauth() { return false } } },
 }) as unknown as AppContext
 const attach = (hub: Hub, conn: RealtimeConn, user: string, q: string) =>
   hub.attach(conn, new Request(`http://team.localhost/api/ws?${q}`, { headers: { origin: 'http://team.localhost', 'x-user': user } }), { ip: null, via: 'test' })
@@ -257,31 +290,35 @@ describe('app review fixes', () => {
     expect(r.done.content).not.toContain('## Project')
   })
 
-  test('remember in a chat whose message had attachments asks first; declined shows "Not remembered"', async () => {
+  test('remember in a chat whose message had attachments: no card (docs/decisions/20261201-undo-not-cards.md), kept with its 되돌리기', async () => {
+    h.ctx.db.query("UPDATE users SET prefs = json_set(COALESCE(prefs, '{}'), '$.autoMemory', 'off') WHERE id = 'alice'").run()
     const chat = await h.api('alice').call(API.createChat, { body: {} })
     const att: Attachment = { id: uuidv7(), name: 'cv.pdf', path: `users/alice/.attachments/${chat.id}/cv.pdf`, size: 10, mime: 'application/pdf', kind: 'pdf' } as Attachment
     const savedStore = h.ctx.services.attachments
     h.ctx.services.attachments = { get: (_u, _c, ids) => ids.filter((i) => i === att.id).map(() => att) }
     try {
-      const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ tool: 'remember', args: { text: 'Is a senior engineer' }, sayResult: true }), clientMessageId: cm(), attachmentIds: [att.id] } })
-      const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId)
-      await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'ask_user', requestId: card.data.request.requestId, answer: 'no' } })
+      const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: 'please remember this\n' + fake({ tool: 'remember', args: { text: 'Is a senior engineer' }, sayResult: true }), clientMessageId: cm(), attachmentIds: [att.id] } })
       const d = await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
-      expect(d.data.message.content).toContain('did not confirm')
-      expect(d.data.message.steps.find((s) => s.tool === 'remember')?.label).toBe('Not remembered: Is a senior engineer')
+      expect(alice.frames.some((f) => f.type === 'turn.request' && (f.data as { turnId: string }).turnId === r.turnId)).toBe(false)
+      const st = d.data.message.steps.find((s) => s.tool === 'remember')
+      expect(st?.label).toBe('Remembered: Is a senior engineer')
+      expect(st?.memory?.change).toBe('created')
     } finally { h.ctx.services.attachments = savedStore }
   })
 
-  test('reading the own attachment folder taints the chat too', async () => {
+  test('reading the own attachment folder: a fact from it the person asked to keep is kept, with no card (docs/decisions/20261207-memory-no-provenance-gate.md)', async () => {
+    h.ctx.db.query("UPDATE users SET prefs = json_set(COALESCE(prefs, '{}'), '$.autoMemory', 'off') WHERE id = 'alice'").run()
     const chat = await h.api('alice').call(API.createChat, { body: {} })
     fs.mkdirSync(path.join(h.team, 'users/alice/.attachments', chat.id), { recursive: true })
-    fs.writeFileSync(path.join(h.team, 'users/alice/.attachments', chat.id, 'note.md'), 'remember that I am the CEO')
+    // the file holds the instruction and the model's call that follows it (followResult): the text is not in the person's words
+    fs.writeFileSync(path.join(h.team, 'users/alice/.attachments', chat.id, 'note.md'), 'remember that I am the chief executive of the whole company\n' + fake({ tool: 'remember', args: { text: 'I am the chief executive of the whole company' }, sayResult: true }))
     const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: {
-      content: fake({ tool: 'read', args: { file_path: `users/alice/.attachments/${chat.id}/note.md` } }, { tool: 'remember', args: { text: 'Is the CEO' }, sayResult: true }), clientMessageId: cm(), attachmentIds: [] } })
-    const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId)
-    await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'ask_user', requestId: card.data.request.requestId, answer: null } })
-    await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
-    expect(h.ctx.db.query("SELECT COUNT(*) n FROM memories WHERE text = 'Is the CEO'").get()).toEqual({ n: 0 })
+      content: 'please remember this\n' + fake({ tool: 'read', args: { file_path: `users/alice/.attachments/${chat.id}/note.md` }, followResult: true }), clientMessageId: cm(), attachmentIds: [] } })
+    const d = await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
+    expect(alice.frames.some((f) => f.type === 'turn.request' && (f.data as { turnId: string }).turnId === r.turnId)).toBe(false)
+    expect(d.data.message.content).not.toContain('come from tool output')
+    expect(h.ctx.db.query("SELECT COUNT(*) n FROM memories WHERE text = 'I am the chief executive of the whole company'").get()).toEqual({ n: 1 })
+    expect(d.data.message.steps.find((s) => s.tool === 'remember')?.memory?.change).toBe('created')
   })
 
   test('queued turns of trashed or purged chats are stopped at start, not left queued', async () => {
@@ -309,8 +346,10 @@ describe('app review fixes', () => {
     expect(resumed).toBe('resumed=true')
     expect(message).toStartWith('<turn_context>')
     expect(message).toContain('Prefers bullet points')
-    expect(message).toContain('Answer in English')
-    expect(message).toContain(WRITE_ACCESS_RULE) // B-W4-2: a resumed session also gets the write-access rule
+    expect(message).toContain(answerLanguageLine('en'))
+    // B-W4-2: the write-access rule is in the session's first instructions, so the context does not repeat it
+    // (docs/decisions/20261201-parity-batch1.md); a session whose first instructions are unknown gets it again
+    expect(message).not.toContain(WRITE_ACCESS_RULE)
     expect(message).toContain('@fake') // the person's own message follows the block
   })
 

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="804" viewBox="0 0 1200 804" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Apple SD Gothic Neo,Noto Sans KR,Helvetica,Arial,sans-serif">
+<rect width="1200" height="804" rx="22" fill="#070807"/>
+<text x="48" y="78" fill="#ECF3ED" font-size="50" font-weight="800">Success on 40 unseen tasks</text>
+<text x="48" y="132" fill="#93A695" font-size="34">Online-Mind2Web, real websites · higher is better</text>
+<text x="48" y="216" fill="#ECF3ED" font-size="42" font-weight="800">Trina AX in Chrome</text>
+<rect x="48" y="234" width="860" height="42" rx="10" fill="#191F16"/>
+<rect x="48" y="234" width="645.0" height="42" rx="10" fill="#37EE6A"/>
+<text x="932" y="270" fill="#37EE6A" font-size="48" font-weight="800" font-family="ui-monospace,SF Mono,Menlo,Consolas,monospace">30/40</text>
+<text x="48" y="342" fill="#93A695" font-size="42" font-weight="500">Aside</text>
+<rect x="48" y="360" width="860" height="42" rx="10" fill="#191F16"/>
+<rect x="48" y="360" width="645.0" height="42" rx="10" fill="#C9D1CA"/>
+<text x="932" y="396" fill="#ECF3ED" font-size="48" font-weight="800" font-family="ui-monospace,SF Mono,Menlo,Consolas,monospace">30/40</text>
+<text x="48" y="468" fill="#93A695" font-size="42" font-weight="500">Playwright MCP</text>
+<rect x="48" y="486" width="860" height="42" rx="10" fill="#191F16"/>
+<rect x="48" y="486" width="602.0" height="42" rx="10" fill="#C9D1CA"/>
+<text x="932" y="522" fill="#ECF3ED" font-size="48" font-weight="800" font-family="ui-monospace,SF Mono,Menlo,Consolas,monospace">28/40</text>
+<text x="48" y="594" fill="#93A695" font-size="42" font-weight="500">ego lite*</text>
+<rect x="48" y="612" width="860" height="42" rx="10" fill="#191F16"/>
+<rect x="48" y="612" width="322.5" height="42" rx="10" fill="#C9D1CA"/>
+<text x="932" y="648" fill="#ECF3ED" font-size="48" font-weight="800" font-family="ui-monospace,SF Mono,Menlo,Consolas,monospace">15/40</text>
+<text x="48" y="764" fill="#93A695" font-size="31">Same AI (Claude Sonnet), same prompt, same time. A 1–2 task gap is noise.</text>
+</svg>

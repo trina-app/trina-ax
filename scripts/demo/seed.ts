@@ -4,8 +4,8 @@
 //   member alice   (Alice, 마케팅)  member bob    (Bob, 재무)       password of all four: teamax-demo-1
 //
 // Groups 마케팅 and 재무 (each gets groups/<name>/ with write access for its members), extra folder rules
-// (groups/재무/급여 hidden from the 재무 group, so only admin1 and dion see the payroll; projects/신제품-출시 written by
-// 마케팅 and read by 재무), the project "신제품 출시", and the sample files in scripts/demo/files (Korean meeting notes,
+// (groups/재무/급여 limited with no rules, so only admin1 and dion see the payroll), the project "신제품 출시" (its
+// members: 마케팅; a project's contents are its members' only), and the sample files in scripts/demo/files (Korean meeting notes,
 // an xlsx, a docx, a PDF, a team rule in skills/). Everything goes through the public REST API, the same calls the
 // admin screens make.
 //
@@ -31,7 +31,7 @@ export const DEMO_TEAM_NAME = '데모 팀'
 export const DEMO_FILES = path.join(import.meta.dir, 'files')
 
 export interface DemoPerson { username: string; name: string; role: 'owner' | 'admin' | 'member'; group: string | null }
-type Level = 'none' | 'read' | 'write'
+type Level = 'read' | 'write'
 /** A folder rule of a demo company, by name: resolved to ids while seeding. */
 export type DemoRule = { group: string; access: Level } | { user: string; access: Level } | { everyone: true; access: Level }
 /** Everything one demo team is made of. The first person is the owner. */
@@ -39,8 +39,9 @@ export interface DemoCompany {
   teamName: string
   people: DemoPerson[]
   groups: { name: string; description: string }[]
-  /** folder rules beyond the group folders (the folder is made with its rules when it is missing) */
-  rules: { path: string; rules: DemoRule[]; why: string }[]
+  /** folder rules beyond the group folders (the folder is made with its rules when it is missing). `limited`: Limit
+   * access (nothing from the folders above reaches it; docs/DECISIONS.md "Folder access adds up like Google Drive (P2)") */
+  rules: { path: string; rules: DemoRule[]; limited?: boolean; why: string }[]
   /** sample files: <filesDir>/<team path> */
   filesDir: string
   /** who uploads a sample file (so the file history and the audit show different people) */
@@ -48,6 +49,8 @@ export interface DemoCompany {
   /** files from elsewhere in the repository: team path and source file (e.g. a skill pack's SKILL.md) */
   extraFiles?: { rel: string; source: string }[]
   project?: { name: string; folderPath: string; instructions: string }
+  /** more team projects (a demo content's `projects`), each made by `by` (default: the owner) with its members */
+  projects?: { name: string; folderPath: string; instructions: string; by?: string; members: ({ group: string } | { user: string })[] }[]
   /** the company profile (회사 소개), saved by the owner as the admin screen does */
   profile?: CompanyProfileInput
   /** team settings the owner sets (Admin › 팀 설정) */
@@ -72,8 +75,8 @@ export const DEMO_COMPANY: DemoCompany = {
   people: DEMO_PEOPLE,
   groups: DEMO_GROUPS,
   rules: [
-    { path: 'groups/재무/급여', rules: [{ group: '재무', access: 'none' }], why: '재무 group: none (only admins and the owner see the payroll)' },
-    { path: 'projects/신제품-출시', rules: [{ group: '마케팅', access: 'write' }, { group: '재무', access: 'read' }], why: '마케팅 write, 재무 read' },
+    { path: 'groups/재무/급여', rules: [], limited: true, why: 'limited, no rules (only admins and the owner see the payroll)' },
+    { path: 'projects/신제품-출시', rules: [{ group: '마케팅', access: 'write' }], why: '마케팅 write (the project\'s members)' },
   ],
   filesDir: DEMO_FILES,
   uploaderOf(rel) {
@@ -194,6 +197,13 @@ export async function seedDemo(o: SeedOptions): Promise<SeedResult> {
     }
     result.people.push({ username: p.username, role: p.role, created: !existing })
   }
+  // the owner in a group too (a demo content's owner.group: the CEO in #Marketing)
+  if (first.group) {
+    const me = (await owner.call(API.me)).user
+    // (the owner's own account is not changed with updateUser: the group's members are)
+    const g = (await owner.call(API.listGroups)).items.find((x) => x.id === groupId(first.group!))!
+    if (!g.memberIds.includes(me.id)) await owner.call(API.updateGroup, { params: { id: g.id }, body: { memberIds: [...g.memberIds, me.id] } })
+  }
   const ruleOf = (r: DemoRule): FolderRuleInput => {
     if ('group' in r) return { subjectType: 'group', subjectId: groupId(r.group), access: r.access }
     if ('user' in r) {
@@ -216,22 +226,38 @@ export async function seedDemo(o: SeedOptions): Promise<SeedResult> {
       log(`project ${co.project.name} created`)
     }
   }
+  // a demo content's projects, each made by its person (it shows as theirs) with its members
+  if (co.projects?.length) {
+    const have = new Set((await owner.call(API.listProjects, { query: { manage: '1' } })).items.map((p) => p.name))
+    for (const p of co.projects) {
+      if (have.has(p.name)) continue
+      const by = p.by && tokens.has(p.by) ? as(tokens.get(p.by)!) : owner
+      const creator = p.by ?? first.username
+      const participants = p.members
+        .filter((m) => !('user' in m && m.user === creator))
+        .map((m) => ruleOf({ ...m, access: 'write' })).map((r) => ({ subjectType: r.subjectType as 'group' | 'user', subjectId: r.subjectId! }))
+      await by.call(API.createProject, { body: { name: p.name, folderPath: p.folderPath, instructions: p.instructions, participants } })
+      log(`project ${p.name} created by ${creator}`)
+    }
+  }
 
-  // 5. folder rules beyond the group folders. A folder that has rules already (a project's: its writers and everyone
-  // none) gets the ones it misses (재무 read on the project), the rest it keeps.
+  // 5. folder rules beyond the group folders. A folder that has rules already gets the ones it misses, the rest it keeps.
+  // A project's folder is left alone: its members were set when the project was made (step 4), and Admin › Folder
+  // permissions does not change a project's folder (docs/DECISIONS.md "Project contents only for members").
   const folders = new Map((await owner.call(API.listFolders)).items.map((f) => [f.path, f]))
   const same = (a: { subjectType: string; subjectId: string | null }, b: { subjectType: string; subjectId: string | null }) => a.subjectType === b.subjectType && a.subjectId === b.subjectId
-  for (const r of co.rules) {
+  const projectFolders = new Set([...(co.project ? [co.project.folderPath] : []), ...(co.projects ?? []).map((p) => p.folderPath)])
+  for (const r of co.rules.filter((x) => !projectFolders.has(x.path))) {
     const f = folders.get(r.path)
     const rules = r.rules.map(ruleOf)
     if (!f) {
       const parent = path.posix.dirname(r.path)
       if (parent !== '.') await mkdirs(owner, parent)
-      await owner.call(API.createFolder, { body: { path: r.path, create: true, rules } })
-    } else if (!f.rules.length) await owner.call(API.putFolderRules, { params: { id: f.id }, body: { rules } })
+      await owner.call(API.createFolder, { body: { path: r.path, create: true, rules, ...(r.limited ? { limited: true } : {}) } })
+    } else if (!f.rules.length) await owner.call(API.putFolderRules, { params: { id: f.id }, body: { rules, limited: !!r.limited || !!f.limited, ...(f.rulesHash ? { expectedHash: f.rulesHash } : {}) } })
     else {
       const missing = rules.filter((w) => !f.rules.some((x) => same(x, w)))
-      if (missing.length) await owner.call(API.putFolderRules, { params: { id: f.id }, body: { rules: [...f.rules.map((x) => ({ subjectType: x.subjectType, subjectId: x.subjectId, access: x.access }) as FolderRuleInput), ...missing] } })
+      if (missing.length || (r.limited && !f.limited)) await owner.call(API.putFolderRules, { params: { id: f.id }, body: { rules: [...f.rules.map((x) => ({ subjectType: x.subjectType, subjectId: x.subjectId, access: x.access }) as FolderRuleInput), ...missing], limited: !!r.limited || !!f.limited, ...(f.rulesHash ? { expectedHash: f.rulesHash } : {}) } })
     }
     result.rules.push(`${r.path}: ${r.why}`)
   }
@@ -243,12 +269,25 @@ export async function seedDemo(o: SeedOptions): Promise<SeedResult> {
     ...(o.filesDir ? [] : co.extraFiles ?? []),
   ]
   for (const { rel, source } of files) {
-    const folder = path.posix.dirname(rel)
+    let folder = path.posix.dirname(rel)
     const name = path.posix.basename(rel)
     let by = co.uploaderOf(rel)
+    // users/<username>/…: that person's own files (Files › Personal), in users/<their id>/, uploaded only by them
+    const own = /^users\/([^/]+)\//.exec(rel)?.[1]
+    if (own) {
+      const id = users.get(own)?.id
+      if (!id || !tokens.has(own)) { log(`skipped ${rel}: ${own} cannot sign in`); continue }
+      by = own
+      folder = `users/${id}${folder.slice(`users/${own}`.length)}`
+    }
     if (!tokens.has(by)) by = first.username
     const client = as(tokens.get(by)!)
-    await mkdirs(owner, folder)
+    // the personal folder is there with the account; only the folders inside it are made, by its person
+    if (own) await mkdirs(client, folder, 2)
+    // a project's folder: its uploader, a member (the owner sees no project it is not in: docs/DECISIONS.md "Project
+    // contents only for members"; the free-roam team's owner is not in Marketing's launch project)
+    else if (folder.startsWith('projects/')) await mkdirs(client, folder, 1)
+    else await mkdirs(owner, folder)
     const data = fs.readFileSync(source)
     try {
       await client.call(API.upload, { body: { fields: { folder, name, onExists: 'fail' }, file: new Blob([data]), filename: name } })
@@ -304,9 +343,9 @@ function listFileEntries(dir: string): { rel: string; abs: string }[] {
 }
 
 /** Create every missing folder of `folder` (the upload endpoint needs an existing target folder). */
-async function mkdirs(client: ApiClient, folder: string) {
+async function mkdirs(client: ApiClient, folder: string, from = 0) {
   const parts = folder.split('/')
-  for (let i = 1; i <= parts.length; i++) {
+  for (let i = from + 1; i <= parts.length; i++) {
     const p = parts.slice(0, i).join('/')
     try { await client.call(API.mkdir, { body: { path: p } }) } catch (e) { if (!conflict(e)) throw e }
   }

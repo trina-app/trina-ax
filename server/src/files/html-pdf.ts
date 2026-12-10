@@ -35,7 +35,9 @@ import { REPO_ROOT } from '../app-config'
 import { bundledFontDir } from '../config'
 import { dirBytes, isolatedCommand, isolation, makeWorkDir, treeRssKiB } from '../tools/isolate'
 import { killPrintLeaf, makePrintLeaf, PRINT_ONE_MIB, printCgroup, printCgroupState, printLeafPeak } from '../system/cgroups'
+import { sanitizePdfLinks } from './pdf-links'
 import { killTree } from '../system/kill-tree'
+import { HeavyJobError, heavyJobs } from '../system/heavy-jobs'
 
 /** The address the page has in the browser: a reserved name (RFC 2606) that never resolves. */
 export const ORIGIN = 'https://html-pdf.invalid'
@@ -61,10 +63,14 @@ export type HtmlPdfLimits = typeof HTML_PDF_LIMITS
 /** renders running at the same time on the server at most; more wait */
 export const RENDER_PARALLEL = 2
 /** In Linux production prints run in their own cgroup (system/cgroups.ts S/print, never the converters'), which holds
- * one or two of them by the machine's memory; elsewhere two. */
-export const renderParallel = (): number => {
+ * one or two of them by the machine's memory; elsewhere two. MYCEL_RENDER_PARALLEL (1 or 2; the Docker entrypoint
+ * writes 1, docs/decisions/20261124-doc-kit-docker.md) lowers it where nothing else limits a render's memory: a
+ * container has no cgroup per render, so a print and a Word, PowerPoint or Excel page view go one at a time there. */
+export const renderParallel = (env: Record<string, string | undefined> = process.env): number => {
   const p = printCgroup()
-  return p ? Math.max(1, Math.min(RENDER_PARALLEL, p.parallel)) : RENDER_PARALLEL
+  const n = p ? Math.max(1, Math.min(RENDER_PARALLEL, p.parallel)) : RENDER_PARALLEL
+  const cap = Number(env.MYCEL_RENDER_PARALLEL)
+  return Number.isInteger(cap) && cap >= 1 ? Math.min(n, cap) : n
 }
 /** the print's OOM score in its leaf: under memory pressure in the server's cgroup the browser goes before the
  * converters (500) and the server */
@@ -140,7 +146,7 @@ export function findPdfBrowser(env: NodeJS.ProcessEnv = process.env, platform: N
   const ok = (p: string | undefined | null): string | null => (isExe(p) && trustedBrowser(p) ? fs.realpathSync(p) : null)
   const explicit = env.MYCEL_HTML_PDF_BROWSER
   if (explicit === 'none') return null
-  if (explicit) return ok(explicit)
+  if (explicit) return isExe(explicit) && trustedBrowser(explicit, undefined, rootOwnerUids(explicit, env)) ? fs.realpathSync(explicit) : null
   if (platform === 'linux') { const r = ok(pinned); if (r) return r }
   const hyper = ok(env.HYPERFRAMES_BROWSER_PATH) ?? ok(hyperframesBrowser(home))
   if (hyper) return hyper
@@ -166,13 +172,37 @@ const SHARED_DIRS = new Set(['/', '/bin', '/sbin', '/usr', '/usr/bin', '/usr/sbi
   '/opt/homebrew/lib', '/opt/homebrew/libexec', '/opt/homebrew/opt', '/opt/homebrew/Cellar', '/private/tmp', '/tmp', '/var/tmp', '/Applications',
   '/usr/lib/x86_64-linux-gnu', '/usr/lib/aarch64-linux-gnu'])
 /**
+ * The uids that stand for root when checking `bin`: 0, and the kernel's overflow uid only in the free-roam demo's
+ * per-instance bwrap (the demo gate's Linux host), a user namespace that does not map root, where every file of root shows as the
+ * overflow uid. All of these must hold, else 0 only:
+ * - MYCEL_SANDBOX_ROOT_UNMAPPED names an absolute folder (the operator's, e.g. /opt/trina-demo) that root owns on the
+ *   host: the operator vouches for it, since another unmapped account's files would show as the same uid;
+ * - `bin` is the explicit MYCEL_HTML_PDF_BROWSER (same real path), and that real path is inside the folder: never a
+ *   browser of the fallback list (the pinned path, HyperFrames', Debian's);
+ * - "/" itself is seen here as owned by the overflow uid.
+ */
+export function rootOwnerUids(bin: string, env: NodeJS.ProcessEnv = process.env, read: (p: string) => string = (p) => fs.readFileSync(p, 'utf8'),
+  ownerOfRoot: () => number = () => fs.statSync('/').uid, real: (p: string) => string = (p) => fs.realpathSync(p)): number[] {
+  const dir = env.MYCEL_SANDBOX_ROOT_UNMAPPED?.replace(/\/+$/, '')
+  const explicit = env.MYCEL_HTML_PDF_BROWSER
+  if (!dir || !path.isAbsolute(dir) || path.normalize(dir) !== dir || dir === '' || !explicit || explicit === 'none') return [0]
+  try {
+    const r = real(bin)
+    if (r !== real(explicit) || !r.startsWith(dir + '/')) return [0]
+    const overflow = Number(read('/proc/sys/kernel/overflowuid').trim())
+    if (!Number.isInteger(overflow) || overflow <= 0) return [0]
+    return ownerOfRoot() === overflow ? [0, overflow] : [0]
+  } catch { return [0] }
+}
+
+/**
  * A browser the server may run: its binary and every folder from it up to the root (through its own folder,
  * browserHome: an app bundle's Contents/MacOS and Contents included) are owned by root or the server's account and
  * nobody else can write them, and its own folder is not a shared one such as /usr/bin. Anyone who could change those
  * files could run code as the server account inside the isolation, and the macOS profile lets the browser exec every
  * file of its folder.
  */
-export function trustedBrowser(bin: string, uid = process.getuid?.() ?? -1): boolean {
+export function trustedBrowser(bin: string, uid = process.getuid?.() ?? -1, rootUids: readonly number[] = [0]): boolean {
   try {
     const real = fs.realpathSync(bin)
     const home = browserHome(real)
@@ -181,7 +211,7 @@ export function trustedBrowser(bin: string, uid = process.getuid?.() ?? -1): boo
     // not theirs there; the browser's own folder and those inside it never
     const owned = (p: string, sticky = false) => {
       const st = fs.statSync(p)
-      return (st.uid === 0 || st.uid === uid) && (!(st.mode & 0o022) || (sticky && !!(st.mode & 0o1000)))
+      return (rootUids.includes(st.uid) || st.uid === uid) && (!(st.mode & 0o022) || (sticky && !!(st.mode & 0o1000)))
     }
     if (!owned(real)) return false
     const inside = (d: string) => d === home || d.startsWith(home + '/')
@@ -234,8 +264,25 @@ function pump() {
   }
 }
 
-/** A render slot for `user`: one per person, renderParallel() on the server; the caller must call the returned release. */
-export function renderSlot(user: string, signal?: AbortSignal): Promise<() => void> {
+/** How long a print or a conversion waits for the heavy-job budget (a video render or another conversion holds it) before
+ * it tells the AI the server is busy: a usual render on a 2-core server ends well within it (3–7 minutes measured), a
+ * slow one at its own limit (promo-video/render.ts renderTimeLimitMs, 9 minutes) does not keep a turn waiting that long. */
+export const HEAVY_WAIT_MAX_MS = 6 * 60_000
+
+/** A render slot for `user` (one per person, renderParallel() on the server) and then room in the server's heavy-job
+ * budget (system/heavy-jobs.ts: on a box under 6 GiB, no MP4 render or other conversion beside it). Always in this
+ * order, never the budget first (no wait cycle with another print). The caller must call the returned release. */
+export async function renderSlot(user: string, signal?: AbortSignal, kind: 'print' | 'office' = 'print'): Promise<() => void> {
+  const release = await printSlot(user, signal)
+  try {
+    const heavy = await heavyJobs.acquire(kind, { signal, maxWaitMs: HEAVY_WAIT_MAX_MS })
+    return () => { heavy(); release() }
+  } catch (e) {
+    release()
+    throw e instanceof HeavyJobError ? new HtmlPdfError(e.code, e.message) : e
+  }
+}
+function printSlot(user: string, signal?: AbortSignal): Promise<() => void> {
   return new Promise((resolve, reject) => {
     let done = false
     const release = () => { if (done) return; done = true; running--; runningUsers.delete(user); pump() }
@@ -254,6 +301,19 @@ export function renderSlot(user: string, signal?: AbortSignal): Promise<() => vo
     waiting.push(w)
   })
 }
+/** A render slot now or null (never waits): for a web page drawn for its text (tools/page-render.ts), which shares the
+ * prints' limit and cgroup and is skipped when the server is busy. It never goes before a print that waits. Each call
+ * counts as its own person (`key` unique per draw). */
+export function tryRenderSlot(key: string): (() => void) | null {
+  if (running >= renderParallel() || waiting.length || runningUsers.has(key)) return null
+  // the heavy-job budget too (a video render or a conversion runs: skipped like a busy print queue)
+  const heavy = heavyJobs.tryAcquire('print')
+  if (!heavy) return null
+  running++
+  runningUsers.set(key, 1)
+  let done = false
+  return () => { if (done) return; done = true; heavy(); running--; runningUsers.delete(key); pump() }
+}
 /** tests: the queue's state */
 export const _queueForTest = () => ({ running, waiting: waiting.length })
 
@@ -266,7 +326,7 @@ export const _queueForTest = () => ({ running, waiting: waiting.length })
  * (the subprocess, which closes it when the child exits, and a socket over it, which closes it again when collected), so
  * a later print whose pipe had taken the number lost it and its browser quit.
  */
-class Cdp {
+export class Cdp {
   private next = 1
   private pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>()
   private listeners = new Map<string, ((params: any, sessionId?: string) => void)[]>()
@@ -275,6 +335,9 @@ class Cdp {
   closed: Error | null = null
   /** called when the protocol breaks (a message over `maxMessage`): the render fails at once */
   onFatal: (e: HtmlPdfError) => void = () => {}
+  /** called when a message cannot be written (the browser has gone, or is going): the render waits for its exit and
+   * reports that. Unset, the protocol closes at once with "the browser closed" */
+  onWriteFailed: (() => void) | null = null
   /** `write` sends one message and gives the moment it has left the server (the pipe took it); `maxMessage`: the
    * largest message taken; a larger one closes the protocol with `tooLarge()` and nothing more is kept */
   constructor(private w: (s: string) => Promise<unknown>, private maxMessage: number, private tooLarge: () => HtmlPdfError) {}
@@ -314,7 +377,8 @@ class Cdp {
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve, reject })
       this.flushed = this.w(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }) + '\0').catch(() => {
-        this.close(new HtmlPdfError('browser', 'the browser closed'))
+        if (this.onWriteFailed) this.onWriteFailed()
+        else this.close(new HtmlPdfError('browser', 'the browser closed'))
       })
     })
   }
@@ -336,7 +400,7 @@ export interface HtmlPdfRequest {
   page: string
   /** A team file the page refers to (its team path, decoded and normalized), or null when it may not be used: the
    * caller's authorize path for the person, plus its own rules. Only called for image, stylesheet and font paths. */
-  asset: (teamPath: string, maxBytes: number) => Buffer | null
+  asset: (teamPath: string, maxBytes: number) => Buffer | null | Promise<Buffer | null>
   /** font folders the browser may use besides the system's (Linux: given to fontconfig; read-only in the isolation) */
   fonts?: string[]
   /** where the work folder is made (the server's data folder) */
@@ -440,8 +504,9 @@ function fontsConf(work: string, dirs: string[]): string {
 }
 
 /** The browser's command line: headless, no sandbox of its own (the isolation is the sandbox; it cannot make namespaces
- * inside bwrap), nothing in the background, a host resolver that resolves nothing, JavaScript off, the DevTools pipes. */
-export function browserArgs(work: string): string[] {
+ * inside bwrap), nothing in the background, a host resolver that resolves nothing, JavaScript off (on only for a web page
+ * read for its text, whose every request the server answers: tools/page-render.ts), the DevTools pipes. */
+export function browserArgs(work: string, o: { scripts?: boolean } = {}): string[] {
   return [
     '--headless', '--remote-debugging-pipe', '--no-sandbox', '--no-zygote', '--disable-gpu', '--disable-dev-shm-usage',
     `--user-data-dir=${path.join(work, 'profile')}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions',
@@ -449,7 +514,7 @@ export function browserArgs(work: string): string[] {
     '--disable-domain-reliability', '--disable-client-side-phishing-detection', '--disable-breakpad', '--disable-crash-reporter',
     '--no-proxy-server', '--dns-prefetch-disable', '--host-resolver-rules=MAP * ~NOTFOUND', '--mute-audio', '--hide-scrollbars',
     '--disable-site-isolation-trials', '--disable-features=IsolateOrigins,site-per-process,Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,DialMediaRouteProvider',
-    '--blink-settings=scriptEnabled=false', '--metrics-recording-only', '--password-store=basic', '--use-mock-keychain',
+    ...(o.scripts ? [] : ['--blink-settings=scriptEnabled=false']), '--metrics-recording-only', '--password-store=basic', '--use-mock-keychain',
     'about:blank',
   ]
 }
@@ -472,11 +537,61 @@ export async function renderHtmlPdf(req: HtmlPdfRequest): Promise<HtmlPdfResult>
 
 async function printIn(work: string, req: HtmlPdfRequest, L: HtmlPdfLimits): Promise<HtmlPdfResult> {
   const started = Date.now()
+  // The largest message the browser may send: its events carry the page's own addresses, a data: picture inside the
+  // page included (a 10 MB page can make a 10 MB event), so twice the page limit and room to spare, and never less
+  // than one read of the PDF stream (1 MiB in base64) needs.
+  const maxMessage = Math.max(8 * 1024 * 1024, 2 * L.maxHtmlBytes + 4 * 1024 * 1024)
+  const { value, usage } = await runBrowser(work, {
+    browser: req.browser, fonts: req.fonts, signal: req.signal, limits: L, maxMessage, scripts: false, noIsolationTestPrint: noIsolationTestPrint(),
+    tooLarge: () => new HtmlPdfError('protocol', `the browser sent a message larger than ${Math.round(maxMessage / 1024 / 1024)} MB; the page is too large to print`),
+    timeoutText: `printing took longer than ${Math.round(L.timeoutMs / 1000)} s`, memoryText: 'the page needs too much memory to print',
+  }, (c, race) => printPage(c, race, req, L, started))
+  if (usage) value.usage = usage
+  return value
+}
+
+/** How runBrowser starts the browser and when it stops it. */
+export interface BrowserRun {
+  browser: string
+  fonts?: string[]
+  signal?: AbortSignal
+  limits: Pick<HtmlPdfLimits, 'timeoutMs' | 'maxRssMiB' | 'maxWorkBytes'>
+  /** the largest protocol message taken (Cdp), and the error past it */
+  maxMessage: number
+  tooLarge: () => HtmlPdfError
+  /** JavaScript on (browserArgs): only for a web page read for its text (tools/page-render.ts), never for a print */
+  scripts: boolean
+  timeoutText: string
+  memoryText: string
+  /** printIn only, from its test hatch (noIsolationTestPrint()): a print may run without the isolation. Ignored when
+   * `scripts` is on. */
+  noIsolationTestPrint?: boolean
+}
+
+/** html-pdf.test.ts's check of the interception alone: a test process that says so prints without the isolation. Read
+ * by printIn only, never by the shared runBrowser, so a JavaScript-on page render cannot reach it. */
+const noIsolationTestPrint = () => process.env.NODE_ENV === 'test' && process.env.MYCEL_HTML_PDF_TEST_NO_ISOLATION === '1'
+export type BrowserUsage = { memoryMiB?: number; pids?: number }
+
+/**
+ * The locked-down headless browser of the top of this file, for `body` to drive over the DevTools protocol: in the
+ * converters' isolation (no network, an empty work folder), in a cgroup leaf of its own in Linux production, with the
+ * time, memory and disk limits, and killed with every process it started when `body` ends, fails or is stopped. `race`
+ * ends with the run's failure (time, memory, abort). Throws HtmlPdfError.
+ */
+export async function runBrowser<T>(work: string, o: BrowserRun, body: (cdp: Cdp, race: <X>(x: Promise<X>) => Promise<X>) => Promise<T>): Promise<{ value: T; usage?: BrowserUsage }> {
+  const L = o.limits
+  // never without the isolation (it is the browser's sandbox and its "no network") and never as root, whoever called
+  // with whichever browser
+  // (only a print, JavaScript off, may run without it: html-pdf.test.ts's check of the interception alone, printIn's
+  // test hatch; a JavaScript-on browser never)
+  if (isolation() === 'none' && !(o.noIsolationTestPrint === true && !o.scripts)) throw new HtmlPdfError('unavailable', 'the converter isolation is missing on this server, so no browser runs here')
+  if (rootRefused()) throw new HtmlPdfError('unavailable', 'a browser is never run as root')
   // the file trustedBrowser looks at is the file that runs: resolved once, checked, and run by that path
   let browser: string
-  try { browser = fs.realpathSync(req.browser) } catch { throw new HtmlPdfError('unavailable', 'the browser is not installed') }
-  if (!trustedBrowser(browser)) throw new HtmlPdfError('unavailable', 'the browser is not in a folder only root or the server can change')
-  const fonts = (req.fonts ?? []).filter((d) => { try { return fs.statSync(d).isDirectory() } catch { return false } })
+  try { browser = fs.realpathSync(o.browser) } catch { throw new HtmlPdfError('unavailable', 'the browser is not installed') }
+  if (!trustedBrowser(browser, undefined, rootOwnerUids(browser))) throw new HtmlPdfError('unavailable', 'the browser is not in a folder only root or the server can change')
+  const fonts = (o.fonts ?? []).filter((d) => { try { return fs.statSync(d).isDirectory() } catch { return false } })
   const home = browserHome(browser)
   // Chromium on macOS keeps its temporary files in the user's temp folder, which the isolation hides, unless
   // MAC_CHROMIUM_TMPDIR names another one (base/files/file_util_apple.mm)
@@ -498,10 +613,10 @@ async function printIn(work: string, req: HtmlPdfRequest, L: HtmlPdfLimits): Pro
   let watch: ReturnType<typeof setInterval> | undefined
   let onAbort: (() => void) | undefined
   let cdp: Cdp | undefined
-  let result: HtmlPdfResult | undefined
+  let result: { value: T; usage?: BrowserUsage } | undefined
   try {
     const { argv, env: fullEnv } = isolatedCommand({
-      cmd: shell, args: ['-c', BROWSER_SHELL, browser, ...browserArgs(work)], workDir: work, readPaths: [home, ...fonts], helpersIn: home, execAlso,
+      cmd: shell, args: ['-c', BROWSER_SHELL, browser, ...browserArgs(work, { scripts: o.scripts })], workDir: work, readPaths: [home, ...fonts], helpersIn: home, execAlso,
       browserProfile: true, ...(leaf ? { cgroupLeaf: { dir: leaf, oomScoreAdj: PRINT_OOM_SCORE_ADJ } } : {}), env, timeoutMs: L.timeoutMs, background: false, cpuThreads: 2,
     })
     // its own process group: the time limit, an abort and the end of the render kill it with every helper it started
@@ -509,39 +624,41 @@ async function printIn(work: string, req: HtmlPdfRequest, L: HtmlPdfLimits): Pro
     const sink = proc.stdin
     // one message out; the promise is the moment the pipe has taken it (the next large one waits for it, printPage)
     const write = async (s: string) => { sink.write(s); await sink.flush() }
-    // The largest message the browser may send: its events carry the page's own addresses, a data: picture inside the
-    // page included (a 10 MB page can make a 10 MB event), so twice the page limit and room to spare, and never less
-    // than one read of the PDF stream (1 MiB in base64) needs.
-    const maxMessage = Math.max(8 * 1024 * 1024, 2 * L.maxHtmlBytes + 4 * 1024 * 1024)
-    const c = cdp = new Cdp(write, maxMessage, () => new HtmlPdfError('protocol', `the browser sent a message larger than ${Math.round(maxMessage / 1024 / 1024)} MB; the page is too large to print`))
+    const c = cdp = new Cdp(write, o.maxMessage, o.tooLarge)
     let stderr = ''
     let finish!: () => void
     const failed = new Promise<never>((_, reject) => { finish = () => reject(failure) })
     failed.catch(() => {})
     const fail = (e: HtmlPdfError) => { if (!failure) { failure = e; c.close(e); finish() } }
     c.onFatal = fail
-    void (async () => {
-      try { for await (const ch of proc.stdout) c.read(Buffer.from(ch)) } catch { /* ended */ }
-      // the pipe ended: the exit (and its code, the error worth telling) usually follows at once
+    // a pipe ended (its output) or broke (a write to it failed): the exit, with its code and stderr (the error worth
+    // telling), usually follows at once, so wait for it before failing with less. A write fails first when the browser
+    // exits before reading; closing at once lost the exit's message
+    const gone = async () => {
       await Promise.race([proc.exited, wait(1000)])
       if (proc.exitCode === null && proc.signalCode === null) fail(new HtmlPdfError('browser', 'the browser closed its pipe'))
+    }
+    c.onWriteFailed = () => { void gone() }
+    void (async () => {
+      try { for await (const ch of proc.stdout) c.read(Buffer.from(ch)) } catch { /* ended */ }
+      await gone()
     })()
     void (async () => {
       const dec = new TextDecoder()
       try { for await (const ch of proc.stderr) if (stderr.length < 16 * 1024) stderr += dec.decode(ch, { stream: true }) } catch { /* ended */ }
     })()
     void proc.exited.then((code) => fail(new HtmlPdfError('browser', `the browser stopped (${code ?? proc.signalCode}): ${stderr.trim().split('\n').slice(-2).join(' ').slice(0, 300)}`)))
-    timer = setTimeout(() => fail(new HtmlPdfError('timeout', `printing took longer than ${Math.round(L.timeoutMs / 1000)} s`)), L.timeoutMs)
+    timer = setTimeout(() => fail(new HtmlPdfError('timeout', o.timeoutText)), L.timeoutMs)
     // memory of the browser's processes, and the work folder (Chromium writes its profile and temporary files there;
     // macOS has no file size limit for it)
     watch = setInterval(() => {
-      if (proc.pid) void treeRssKiB(proc.pid).then((kib) => { if (kib > L.maxRssMiB * 1024) fail(new HtmlPdfError('memory', 'the page needs too much memory to print')) })
+      if (proc.pid) void treeRssKiB(proc.pid).then((kib) => { if (kib > L.maxRssMiB * 1024) fail(new HtmlPdfError('memory', o.memoryText)) })
       if (dirBytes(work) > L.maxWorkBytes) fail(new HtmlPdfError('too_large', 'the print needs too much disk space'))
     }, 250)
     onAbort = () => fail(new HtmlPdfError('aborted', 'stopped'))
-    req.signal?.addEventListener('abort', onAbort, { once: true })
-    const race = <T>(x: Promise<T>) => Promise.race([x, failed])
-    result = await printPage(c, race, req, L, started)
+    o.signal?.addEventListener('abort', onAbort, { once: true })
+    const race = <X>(x: Promise<X>) => Promise.race([x, failed])
+    result = { value: await body(c, race) }
     return result
   } catch (e) {
     if (failure) throw failure
@@ -550,7 +667,7 @@ async function printIn(work: string, req: HtmlPdfRequest, L: HtmlPdfLimits): Pro
   } finally {
     clearTimeout(timer)
     clearInterval(watch)
-    if (onAbort) req.signal?.removeEventListener('abort', onAbort)
+    if (onAbort) o.signal?.removeEventListener('abort', onAbort)
     if (!failure) failure = new HtmlPdfError('aborted', 'done')
     cdp?.close(failure)
     if (p) {
@@ -578,6 +695,7 @@ async function printPage(cdp: Cdp, race: <T>(x: Promise<T>) => Promise<T>, req: 
   const pageUrl = `${ORIGIN}/${encodePath(req.page)}`
   /** each team file once (base64), whatever address it was asked by */
   const assets = new Map<string, { b64: string; mime: string } | null>()
+  const loading = new Map<string, Promise<{ b64: string; mime: string } | null>>()
   const blocked = new Set<string>()
   let assetBytes = 0
   /** bytes handed to the browser, every repeat counted, and requests answered: a page that asks for one picture under
@@ -641,13 +759,23 @@ async function printPage(cdp: Cdp, race: <T>(x: Promise<T>) => Promise<T>, req: 
       if (!mime || !['Image', 'Stylesheet', 'Font'].includes(e.resourceType)) return refuse()
       let a = assets.get(team)
       if (a === undefined) {
-        a = null
-        if (assets.size < L.maxAssets) {
-          let bytes: Buffer | null = null
-          try { bytes = req.asset(team, L.maxAssetBytes) } catch { bytes = null }
-          if (bytes && bytes.length <= L.maxAssetBytes && assetBytes + bytes.length <= L.maxAssetsBytes) { assetBytes += bytes.length; a = { b64: bytes.toString('base64'), mime } }
-        }
-        assets.set(team, a)
+        // one read per file, also when the page asks for it twice at once (asset() may answer later: a chat place's file,
+        // tools/make-file.ts printPlaceHtml): the second request waits for the first one's read
+        let p = loading.get(team)
+        if (!p) {
+          const room = assets.size + loading.size < L.maxAssets
+          p = (async () => {
+            if (!room) return null
+            let bytes: Buffer | null = null
+            try { bytes = await req.asset(team, L.maxAssetBytes) } catch { bytes = null }
+            if (bytes && bytes.length <= L.maxAssetBytes && assetBytes + bytes.length <= L.maxAssetsBytes) { assetBytes += bytes.length; return { b64: bytes.toString('base64'), mime } }
+            return null
+          })()
+          loading.set(team, p)
+          a = await p
+          assets.set(team, a)
+          loading.delete(team)
+        } else a = await p
       }
       if (!a || sent + a.b64.length * 0.75 > L.maxSentBytes) return refuse()
       return fulfill(a.mime, a.b64, Math.round(a.b64.length * 0.75))
@@ -692,8 +820,12 @@ async function printPage(cdp: Cdp, race: <T>(x: Promise<T>) => Promise<T>, req: 
   const pages = pdfPageCount(pdf)
   if (pages > L.maxPages) throw new HtmlPdfError('pages', `the page prints to more than ${L.maxPages} PDF pages`)
   if (!pdf.subarray(0, 5).equals(Buffer.from('%PDF-')) || pages < 1) throw new HtmlPdfError('browser', 'the browser did not produce a PDF')
+  // the browser turned the page's <a href> into link annotations: any that leaves the file for other than the web or
+  // mail (file:, a share, javascript:, ms-msdt:, a relative path) is made inert before the PDF is saved (TC-4949)
+  let safe: Buffer = pdf
+  try { const s = await sanitizePdfLinks(pdf); safe = Buffer.from(s.bytes) } catch (e) { throw new HtmlPdfError('browser', `the PDF's links could not be checked (${String((e as Error).message).slice(0, 80)})`) }
   return {
-    pdf, pages, assets: [...assets.entries()].filter(([, a]) => a).map(([p]) => p),
+    pdf: safe, pages, assets: [...assets.entries()].filter(([, a]) => a).map(([p]) => p),
     blocked: [...blocked].slice(0, 20), blockedCount: blocked.size, scripts: hasScripts(html), ms: Date.now() - started,
   }
 }

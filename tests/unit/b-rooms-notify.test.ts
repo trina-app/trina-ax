@@ -46,6 +46,8 @@ async function setup() {
   const all = mine.find((r) => r.kind === 'all')
   const dm = await mia.client.call('POST', '/api/rooms', { kind: 'dm', userId: nora.id })
   const chat = await mia.client.call('POST', '/api/rooms', { kind: 'group', userIds: [nora.id, otto.id] })
+  // nora and otto open it once: their "added you" line (room.added) is read, so the counts below are the messages' alone
+  for (const c of [nora.client, otto.client]) await c.call('POST', `/api/rooms/${chat.id}/read`, { seq: 0 })
   /** nora's unread notices of a room, by code (quiet ones marked) */
   const notices = (roomId: string, uid = nora.id) => (h.ctx.db.query('SELECT event_type, quiet FROM room_notices WHERE user_id = ? AND room_id = ? AND read_at IS NULL ORDER BY created_at, id').all(uid, roomId) as { event_type: string; quiet: number }[])
     .map((r) => r.event_type + (r.quiet ? ' (quiet)' : ''))
@@ -68,7 +70,9 @@ test('preferences: the room default, thread replies and quiet hours; strict; the
   const got = await nora.client.call('GET', '/api/notification-preferences')
   expect(got).toEqual({
     scheduleSuccess: true, scheduleFailure: true, connectionReconnect: true, skillSuggestions: true,
+    // replies in threads: off by default since 2026-11-22 (a thread rings only on a mention, migration 437)
     roomMessages: true, roomLevel: 'direct', roomThreadReplies: true, messagePreview: true, quietHours: { on: false, start: '22:00', end: '08:00', weekends: false },
+    chatAnswers: true, phoneWhen: 'away', chatShares: true, fileShares: true,
   })
   // the message preview (default on) is saved like the rest
   expect(await prefs(nora.client, { messagePreview: false })).toMatchObject({ messagePreview: false })
@@ -207,16 +211,29 @@ test('notices: replies in threads I follow (and the switch for them), mentions i
   const threadNotices = (roomId: string, uid = nora.id) => (h.ctx.db.query('SELECT n.event_type FROM room_notices n JOIN room_messages m ON m.id = n.source_id WHERE n.user_id = ? AND n.room_id = ? AND n.read_at IS NULL AND m.thread_root_id IS NOT NULL').all(uid, roomId) as { event_type: string }[]).map((r) => r.event_type)
   const readThread = async (roomId: string, rootId: string, c: Client = nora.client) => c.call('POST', `/api/rooms/${roomId}/messages/${rootId}/thread/read`, { seq: 999 })
   // nora wrote the root: she follows its thread
+  const quiet = (roomId: string, uid = nora.id) => (h.ctx.db.query('SELECT n.event_type, n.quiet FROM room_notices n JOIN room_messages m ON m.id = n.source_id WHERE n.user_id = ? AND n.room_id = ? AND n.read_at IS NULL AND m.thread_root_id IS NOT NULL ORDER BY n.event_type').all(uid, roomId) as { event_type: string; quiet: number }[]).map((r) => `${r.event_type}:${r.quiet}`)
   const root = await send(nora.client, team.id, 'root by nora')
+  // the switch on: a followed reply rings (a notice that may be pushed)
+  await prefs(nora.client, { roomThreadReplies: true })
   await reply(mia.client, team.id, root.id, 'first reply')
-  expect(threadNotices(team.id)).toEqual(['room.dm'])
+  expect(quiet(team.id)).toEqual(['room.dm:0'])
   await readThread(team.id, root.id)
-  // the switch off: a followed reply is quiet, a mention in a reply is not
+  // the switch off (on by default since 2026-11-23): a followed reply is still a row in Mentions & threads, quiet (never
+  // pushed or rung); a mention in a reply rings
   await prefs(nora.client, { roomThreadReplies: false })
   await reply(mia.client, team.id, root.id, 'second reply')
-  expect(threadNotices(team.id)).toEqual([])
+  expect(quiet(team.id)).toEqual(['room.dm:1'])
+  // …listed in Activity's Threads, but never counted: she turned these off (one Activity, the rail and the 나 tab count
+  // unreadCount; docs/AGENTS/plan/20261126-0835-one-activity-followups.md)
+  const inbox = async () => (await nora.client.call('GET', '/api/notifications')) as { items: { code: string; room?: { id: string; thread?: string | null } }[]; unreadCount: number; roomUnreadCount: number }
+  const off = await inbox()
+  expect(off.items.some((x) => x.room?.id === team.id && x.room?.thread === root.id)).toBe(true)
+  expect(off.unreadCount).toBe(0)
+  expect(off.roomUnreadCount).toBe(0)
   await reply(mia.client, team.id, root.id, '@NORA look', { mentions: [nora.id] })
-  expect(threadNotices(team.id)).toEqual(['room.mention'])
+  expect(quiet(team.id)).toEqual(['room.dm:1', 'room.mention:0'])
+  // the mention in a reply counts
+  expect((await inbox()).unreadCount).toBe(1)
   await readThread(team.id, root.id)
   await prefs(nora.client, { roomThreadReplies: true })
   // the room at 끄기: no reply notifies
@@ -291,9 +308,9 @@ test('quiet hours: notices are kept but marked quiet, never pushed; the team\'s 
     now = Date.now() + 40
     await p.tick(); await p.tick()
     expect(web).toEqual([{ notificationId: expect.any(String), subscriptionId: expect.any(String), code: 'room.dm' }])
-    // and a run that is not quiet holds back the next notice as before
+    // and a message out of quiet hours is a notice (and a push) of its own, as every message
     await send(mia.client, dm.id, 'morning again')
-    expect(notices(dm.id)).toEqual(['room.dm (quiet)', 'room.dm'])
+    expect(notices(dm.id)).toEqual(['room.dm (quiet)', 'room.dm', 'room.dm'])
     await readAll(dm.id)
     // quiet hours that do not hold this moment, and weekends left off: pushed
     updateTeamSettings(h.ctx.db, { timeZone: 'Asia/Seoul' })

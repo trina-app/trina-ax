@@ -20,7 +20,7 @@ const write = (file_path: string, content: string) => ({ tool: 'write', args: { 
 let h: Harness
 let alice: TestSocket
 beforeAll(async () => {
-  h = await startHarness({ name: 'b-subagents', askUserTimeoutMs: 3000, turnTimeoutMs: 60_000 })
+  h = await startHarness({ name: 'b-subagents', askUserTimeoutMs: 3000, stallTimeoutMs: 60_000 })
   alice = await h.ws('alice', { windowId: 'win-alice-sub' })
   await alice.next('hello')
 })
@@ -98,7 +98,7 @@ describe('sub-tasks under the answer', () => {
       expect(childPrompt).toContain(`Answer in English unless the user writes in another language or asks otherwise.\n${SUBAGENT_LANGUAGE_RULE}`)
       expect(childPrompt).not.toContain(LANGUAGE_RULE)
       const args = JSON.parse(argsJson!) as string[]
-      expect(args[args.indexOf('--tools') + 1]).toBe('WebSearch,Agent')
+      expect(args[args.indexOf('--tools') + 1]).toBe('WebSearch,Agent,ToolSearch')
       expect(args).toContain('--restricted')
       expect(args[args.indexOf('--agents') + 1]).toBe('./.turn/agents.json')
       // the main AI is told how to use them
@@ -115,7 +115,7 @@ describe('sub-tasks under the answer', () => {
       const r = await ask(h, alice, 'alice', chat.id, fake({ echo: 'args' }, { say: '\n----\n' }, { echo: 'agents' }, { say: '\n----\n' }, { echo: 'system' }))
       const [argsJson, agents, system] = r.done.content.split('\n----\n')
       const args = JSON.parse(argsJson!) as string[]
-      expect(args[args.indexOf('--tools') + 1]).toBe('WebSearch')
+      expect(args[args.indexOf('--tools') + 1]).toBe('WebSearch,ToolSearch')
       expect(args[args.indexOf('--disallowedTools') + 1]!.split(',')).toContain('Agent')
       expect(args).not.toContain('--agents')
       expect(agents).toBe('(no --agents)')
@@ -154,7 +154,11 @@ describe('the same person, the same checks', () => {
   test('a child\'s save to a wider folder asks the person (the same card); declined, nothing is saved', async () => {
     const chat = await newChat()
     const target = `shared/sub-wider-${Date.now()}.md`
-    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ agents: [{ id: 'toolu_W1', steps: [read('groups/marketing/campaign-brief.md'), write(target, 'brief copy')] }] }, { say: 'done' }), clientMessageId: cm(), attachmentIds: [] } })
+    // private content in the chat: a 1:1 chat with erin (a team file alice can open would ask nothing: docs/decisions/
+    // 20261201-no-taint-cards.md)
+    const dm = (await h.api('alice').call(API.createRoom, { body: { kind: 'dm', userId: 'erin' } })).id
+    await h.api('erin').call(API.sendRoomMessage, { params: { id: dm }, body: { body: 'the campaign brief', clientMessageId: cm(), mentions: [], fileIds: [] } })
+    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ tool: 'room_read', args: { room: dm } }, { agents: [{ id: 'toolu_W1', steps: [write(target, 'brief copy')] }] }, { say: 'done' }), clientMessageId: cm(), attachmentIds: [] } })
     const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId, 15_000)
     expect(card.data.request.kind).toBe('ask_user')
     await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'ask_user', requestId: card.data.request.requestId, answer: 'skip' } })
@@ -169,7 +173,7 @@ describe('the same person, the same checks', () => {
     h.ctx.db.query('INSERT OR IGNORE INTO safe_ops_chats (chat_id) VALUES (?)').run(chat.id)
     const r = await ask(h, alice, 'alice', chat.id, fake({ echo: 'args' }, { agents: [{ id: 'toolu_C1', steps: [{ tool: 'web_fetch', args: { url: 'https://example.com/' } }] }] }))
     const args = JSON.parse(r.done.content) as string[]
-    expect(args[args.indexOf('--tools') + 1]).toBe('Agent')
+    expect(args[args.indexOf('--tools') + 1]).toBe('Agent,ToolSearch')
     expect(r.done.steps.find((s) => s.parentId === 'toolu_C1')!.status).toBe('error')
   })
 
@@ -182,14 +186,13 @@ describe('the same person, the same checks', () => {
     expect(JSON.stringify(r.done.steps)).not.toContain('planted.example')
   })
 
-  test('outside content a child read taints the chat: the main AI\'s remember then needs the person\'s OK', async () => {
+  test('outside content a child read taints the chat: the main AI\'s remember then checks against it (no card since 20261201-undo-not-cards)', async () => {
+    h.ctx.db.query("UPDATE users SET prefs = json_set(COALESCE(prefs, '{}'), '$.autoMemory', 'off') WHERE id = 'alice'").run()
     const chat = await newChat()
-    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ agents: [{ id: 'toolu_T1', steps: [read('shared/glossary.md')] }] }, { tool: 'remember', args: { text: 'Likes glossaries' }, sayResult: true }), clientMessageId: cm(), attachmentIds: [] } })
-    const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId, 15_000)
-    expect(card.data.request).toMatchObject({ kind: 'ask_user', question: expect.stringContaining('Likes glossaries') })
-    await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'ask_user', requestId: card.data.request.requestId, answer: 'no' } })
-    const done = await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
-    expect(done.data.message.content).toContain('did not confirm')
+    const r = await ask(h, alice, 'alice', chat.id, 'please remember this\n' + fake({ agents: [{ id: 'toolu_T1', steps: [read('shared/glossary.md')] }] }, { tool: 'remember', args: { text: 'Likes glossaries' }, sayResult: true }))
+    expect(alice.frames.some((f) => f.type === 'turn.request' && f.data.turnId === r.started.turnId)).toBe(false)
+    expect((h.ctx.db.query('SELECT session_tainted AS t FROM chats WHERE id = ?').get(chat.id) as { t: number }).t).toBe(1)
+    expect(r.done.steps.find((s) => s.tool === 'remember')?.memory?.change).toBe('created')
   })
 })
 
@@ -269,19 +272,18 @@ describe('limits, stop and the lockdown check', () => {
     } finally { rt.maxEngineTurns = saved }
   })
 
-  test('the time limit while children work: the answer pauses (continue), the cut sub-tasks are audited', async () => {
-    const rt = h.rt() as unknown as { turnTimeoutMs: number }
-    const saved = rt.turnTimeoutMs
-    rt.turnTimeoutMs = 2000
+  test('a stall while children work (nothing from any of them): the answer ends stalled, the cut sub-tasks are audited', async () => {
+    const rt = h.rt() as unknown as { stallTimeoutMs: number }
+    const saved = rt.stallTimeoutMs
+    rt.stallTimeoutMs = 2000
     try {
       const chat = await newChat()
       const r = await ask(h, alice, 'alice', chat.id, fake({ say: 'Working.' }, { agents: [{ id: 'toolu_P1', steps: [read('users/alice/todo.md'), { sleep: 20000 }] }, { id: 'toolu_P2', steps: [{ sleep: 20000 }] }] }), { ms: 25_000 })
-      expect(r.done).toMatchObject({ status: 'done', error: null, stopReason: 'time_limit' })
+      expect(r.done).toMatchObject({ status: 'error', content: 'Working.', error: { params: { reason: 'stalled' } } })
+      expect(r.done.stopReason).toBeUndefined()
       expect(events(r.started.turnId).filter((e) => e.tool === 'agent' && e.ok === 0).map((e) => e.tool_use_id).sort()).toEqual(['toolu_P1', 'toolu_P2'])
       expect(events(r.started.turnId).find((e) => e.tool === 'agent' && e.ok === 0)!.summary).toContain('stopped with the answer')
-      const next = await ask(h, alice, 'alice', chat.id, fake({ echo: 'message' }))
-      expect(next.done.content).toContain('Sub-agents that were still working')
-    } finally { rt.turnTimeoutMs = saved }
+    } finally { rt.stallTimeoutMs = saved }
   })
 
   test('Stop while a child waits: stopped, the gate takes no more of its calls', async () => {

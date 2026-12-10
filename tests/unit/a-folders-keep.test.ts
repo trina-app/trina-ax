@@ -11,7 +11,8 @@ import { folderKeep, isParkedRow, isTeamDefaultFolder } from '../../server/src/a
 import { addMember, harness, withOwner, type Client, type Harness } from './a-lib'
 
 const everyone = (access: 'none' | 'read' | 'write') => ({ subjectType: 'everyone', subjectId: null, access })
-const SKILLS_DEFAULT = [everyone('read'), { subjectType: 'role', subjectId: 'admin', access: 'write' }]
+// (the managed marker role admin: write is kept by the server; the API takes no role rules)
+const SKILLS_DEFAULT = [everyone('read')]
 
 describe('which rows are kept (folder-keep.ts, also the mock server\'s)', () => {
   test('shared/ and skills/ as the volume compares names; subfolders and look-alikes are ordinary', () => {
@@ -58,9 +59,14 @@ describe('folder rows that stay', () => {
   test('the list says which rows stay and why', async () => {
     const by = Object.fromEntries((await listed()).map((f) => [f.path, f.keep]))
     expect(by).toMatchObject({ shared: 'team', skills: 'team', 'groups/Sales': 'group' })
-    const p = await admin.call('POST', '/api/admin/folders', { path: 'projects/plain', rules: [everyone('read')] })
+    const p = await admin.call('POST', '/api/admin/folders', { path: 'teams/plain', rules: [everyone('read')] })
     expect(p.keep).toBeNull()
     expect((await admin.try('DELETE', `/api/admin/folders/${p.id}`)).status).toBe(204)
+    // a folder in projects/ is not this screen's (docs/DECISIONS.md "Project contents only for members")
+    const pr = await admin.try('POST', '/api/admin/folders', { path: 'projects/plain', rules: [everyone('read')] })
+    expect(pr.status).toBe(409)
+    expect(pr.body.error.params.reason).toBe('project_members_only')
+    expect(rowId('projects/plain')).toBeNull()
   })
 
   test('shared/ and skills/: removing the row or all its rules is refused, and the message says how to keep them to admins', async () => {
@@ -73,7 +79,7 @@ describe('folder rows that stay', () => {
       const d = await admin.try('DELETE', `/api/admin/folders/${id}`)
       expect(d.status, p).toBe(409)
       expect(d.body.error.message).toBe(msg('teamFolderKeepsRules', 'ko'))
-      expect(d.body.error.message).toContain('"모두: 권한 없음"')
+      expect(d.body.error.message).toContain('액세스 제한')
       const put = await owner.try('PUT', `/api/admin/folders/${id}/rules`, { rules: [] })
       expect(put.status, p).toBe(400)
       expect(put.body.error.message).toBe(msg('teamFolderKeepsRules', 'ko'))
@@ -88,14 +94,14 @@ describe('folder rows that stay', () => {
     await admin.call('PATCH', '/api/me', { locale: 'en' })
     expect((await admin.try('DELETE', `/api/admin/folders/${rowId('shared')}`)).body.error.message).toBe(msg('teamFolderKeepsRules', 'en'))
     await admin.call('PATCH', '/api/me', { locale: null })
-    // what the message says works: "Everyone: No access" leaves skills/ to the owner and admins
-    await admin.call('PUT', `/api/admin/folders/${rowId('skills')}/rules`, { rules: [everyone('none')] })
+    // what the message says works: Limit access with no rules leaves skills/ to the owner and admins
+    await admin.call('PUT', `/api/admin/folders/${rowId('skills')}/rules`, { rules: [], limited: true })
     expect(access(alice.id, 'skills/rules.md')).toBe('none')
     expect(access('adam', 'skills/rules.md')).toBe('write')
-    await admin.call('PUT', `/api/admin/folders/${rowId('skills')}/rules`, { rules: SKILLS_DEFAULT })
+    await admin.call('PUT', `/api/admin/folders/${rowId('skills')}/rules`, { rules: SKILLS_DEFAULT, limited: false })
     expect(access(alice.id, 'skills/rules.md')).toBe('read')
     // a subfolder of skills/ is an ordinary row: it falls back to skills/
-    const sub = await admin.call('POST', '/api/admin/folders', { path: 'skills/finance', rules: [everyone('none')] })
+    const sub = await admin.call('POST', '/api/admin/folders', { path: 'skills/finance', rules: [], limited: true })
     expect((await admin.try('DELETE', `/api/admin/folders/${sub.id}`)).status).toBe(204)
     expect(access(alice.id, 'skills/finance/close.md')).toBe('read')
   })
@@ -199,9 +205,9 @@ describe('folder rows that stay', () => {
   })
 
   test('a row parked with a trashed folder: not listed, not edited, not removed; it comes back with the folder', async () => {
-    const f = await admin.call('POST', '/api/admin/folders', { path: 'projects/vault', create: true, rules: [{ subjectType: 'user', subjectId: alice.id, access: 'write' }] })
-    await alice.client.call('PUT', '/api/files/content', { path: 'projects/vault/plan.md', content: 'plan\n', baseSha256: null })
-    const { trashId } = await owner.call('DELETE', '/api/files?path=projects%2Fvault')
+    const f = await admin.call('POST', '/api/admin/folders', { path: 'teams/vault', create: true, rules: [{ subjectType: 'user', subjectId: alice.id, access: 'write' }] })
+    await alice.client.call('PUT', '/api/files/content', { path: 'teams/vault/plan.md', content: 'plan\n', baseSha256: null })
+    const { trashId } = await owner.call('DELETE', '/api/files?path=teams%2Fvault')
     const parked = h.ctx.db.query('SELECT path FROM folders WHERE id = ?').get(f.id) as { path: string }
     expect(parked.path.startsWith('.system/trash/')).toBe(true)
     expect((await listed()).some((x) => x.id === f.id || x.path.startsWith('.system'))).toBe(false)
@@ -211,11 +217,11 @@ describe('folder rows that stay', () => {
     }
     expect(rulesOf(h.ctx.db, f.id)).toEqual([{ subjectType: 'user', subjectId: alice.id, access: 'write' }])
     // the trash restores it with its rules, and it is an ordinary row again
-    expect((await owner.call('POST', `/api/files/trash/${trashId}/restore`)).entry.path).toBe('projects/vault')
+    expect((await owner.call('POST', `/api/files/trash/${trashId}/restore`)).entry.path).toBe('teams/vault')
     const back = (await listed()).find((x) => x.id === f.id)!
-    expect(back.path).toBe('projects/vault')
-    expect(access(alice.id, 'projects/vault/plan.md')).toBe('write')
-    expect(access(bob.id, 'projects/vault/plan.md')).toBe('none')
+    expect(back.path).toBe('teams/vault')
+    expect(access(alice.id, 'teams/vault/plan.md')).toBe('write')
+    expect(access(bob.id, 'teams/vault/plan.md')).toBe('none')
     expect((await admin.try('DELETE', `/api/admin/folders/${f.id}`)).status).toBe(204)
   })
 
@@ -224,7 +230,8 @@ describe('folder rows that stay', () => {
     // takes its place (it changes nobody's access)
     await admin.call('PUT', `/api/admin/folders/${rowId('skills')}/rules`, { rules: [{ subjectType: 'group', subjectId: sales, access: 'write' }] })
     await admin.call('PUT', '/api/admin/skill-managers', { subjectType: 'group', subjectId: sales, path: 'skills', enabled: false })
-    expect(rulesAt('skills')).toEqual([{ subjectType: 'role', subjectId: 'admin', access: 'write' }])
+    expect(rulesAt('skills')).toEqual([])
+    expect(h.ctx.db.query("SELECT subject_type, subject_id, access FROM folder_rules WHERE folder_id = ?").all(rowId('skills')!)).toEqual([{ subject_type: 'role', subject_id: 'admin', access: 'write' }])
     await admin.call('PUT', `/api/admin/folders/${rowId('skills')}/rules`, { rules: SKILLS_DEFAULT })
     // a subfolder made only for a manager goes again when it is turned off (dropFolderRow)
     await admin.call('PUT', '/api/admin/skill-managers', { subjectType: 'user', subjectId: bob.id, path: 'skills/hr', enabled: true })

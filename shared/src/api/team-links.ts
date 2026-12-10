@@ -14,7 +14,7 @@ import { Uuid7 } from '../ids'
 import { IsoTime } from './common'
 import { endpoint, empty } from './endpoint'
 import { UserRef } from './entities'
-import { AcceptInviteBody, LoginResponse } from './auth'
+import { AcceptInviteBody, GoogleJoinBody, GoogleStart, LoginResponse } from './auth'
 
 /** how long a new link works, in days (default: TEAM_LINK_DEFAULT_DAYS, the trial's length) */
 export const TEAM_LINK_DAYS = [7, 14, 30] as const
@@ -39,8 +39,8 @@ export const TeamLink = z.object({
    * a new one to copy it again */
   url: z.string().nullable(),
   groupIds: z.array(Uuid7),
-  /** the team skill new members land on after joining (`/skills?run=<path>`); name and title null when the viewer
-   * cannot read it any more. `title`: the name people read (its metadata title, else its name; absent from an older
+  /** the team skill the link names (the invite message names it; people who join land on Home: docs/DECISIONS.md "A new
+   * member lands on Home"); name and title null when the viewer cannot read it any more. `title`: the name people read (its metadata title, else its name; absent from an older
    * server), for the card and the ready-made message */
   skill: z.object({ path: z.string(), name: z.string().nullable(), title: z.string().nullable().optional() }).nullable(),
   maxUses: z.number().int().positive(),
@@ -52,10 +52,13 @@ export const TeamLink = z.object({
   /** too many join attempts through it lately (the per-link limit): it refuses everyone until then; a new link is not
    * limited. null or absent: not limited */
   limitedUntil: IsoTime.nullable().optional(),
-  /** what AI a person who joins through it has (docs/DECISIONS.md "W5"): `ready` (a team connection, the hosted trial
-   * or a managed engine answers them), `connect_own` (each person signs in to their own AI: the invite message says
+  /** what AI a person who joins through it has (docs/DECISIONS.md "W5"): `ready` (a team connection or a managed
+   * engine answers them), `connect_own` (each person signs in to their own AI: the invite message says
    * "본인 AI 계정이 필요해요"), `ask_owner` (nothing answers them yet). Absent from an older server */
   memberAi: z.enum(['ready', 'connect_own', 'ask_owner']).optional(),
+  /** an admin chose this link's groups after making it (PATCH `groupIds`): the welcome steps no longer add the team's
+   * group to it. Absent from an older server */
+  groupsChosen: z.boolean().optional(),
 })
 export type TeamLink = z.infer<typeof TeamLink>
 
@@ -78,14 +81,18 @@ export const CreateTeamLinkBody = z.object({
 })
 export type CreateTeamLinkBody = z.input<typeof CreateTeamLinkBody>
 
-/** Change what the open link leads to, keeping its address: its skill, and groups added to it (never removed: people
- * who joined keep theirs). The welcome steps' invite uses it when a link is already out. */
+/** Change what the open link leads to, keeping its address, uses and expiry: its skill, and its groups (`groupIds`
+ * replaces them, Admin › Members; `addGroupIds` adds, the welcome steps' invite). Only people who join after the change
+ * get the new groups: people who joined keep theirs. */
 export const UpdateTeamLinkBody = z.object({
   skillPath: z.string().min(1).max(1024).nullable().optional(),
   /** ignored: the starter is gone (docs/DECISIONS.md "DS3"); still accepted so a tab opened on an older app, which sends
    * `starter: null`, gets no 400. Remove in the release after the next one */
   starter: z.unknown().optional(),
   addGroupIds: z.array(Uuid7).max(100).optional(),
+  /** the groups everyone who joins from now on gets (replaces the link's groups; [] = no groups). Refused while the
+   * link has expired or stopped */
+  groupIds: z.array(Uuid7).max(100).optional(),
 }).strict()
 export type UpdateTeamLinkBody = z.input<typeof UpdateTeamLinkBody>
 
@@ -101,19 +108,28 @@ export const TeamLinkInfo = z.object({
   /** null while valid */
   problem: TeamLinkProblem.nullable(),
   expiresAt: IsoTime,
-  /** the skill the link names, when someone joining with the link's groups can open it */
+  /** the skill the link names, when someone joining with the link's groups can open it. Kept only for older apps,
+   * whose join page names it; this app's join page no longer does (docs/DECISIONS.md "A new member lands on Home") */
   skillName: z.string().nullable(),
-  /** the same skill as people read its name (its metadata title, else its name); absent from an older server */
+  /** the same skill as people read its name (its metadata title, else its name); absent from an older server. Kept only
+   * for older apps, as skillName */
   skillTitle: z.string().nullable().optional(),
+  /** who made the link ("{inviter} invited you to {team}"), only while it is valid; null: not known any more. Absent
+   * from an older server */
+  inviterName: z.string().nullable().optional(),
+  /** the page may offer "Join with Google" (startGoogleJoin; server/src/auth/google-signup.ts): the link works and
+   * Google can sign in at this address. Absent: no button */
+  googleSignUp: z.literal(true).optional(),
 })
 export type TeamLinkInfo = z.infer<typeof TeamLinkInfo>
 
 export const JoinTeamLinkBody = AcceptInviteBody.extend({ token: TeamLinkToken })
 export const JoinTeamLinkResponse = LoginResponse.extend({
-  /** where the new member goes first: `/skills?run=<path>` when the link names a skill they can read, else null (Home) */
+  /** where the new member goes first: always null now (Home, docs/DECISIONS.md "A new member lands on Home"). Kept, and
+   * still sent, because an older app requires it; earlier servers sent `/skills?run=<path>` for the link's skill */
   next: z.string().nullable(),
-  /** who made the link's skill (the name of the person whose save made its file's first version), for the line above
-   * its form: "{by}님이 만든 팀 스킬이에요". null or absent: not known, a starter pack skill, or no skill */
+  /** no longer sent (an earlier server named who made the link's skill, for the line above its form); kept optional so
+   * an answer from an older server still reads */
   skillBy: z.string().nullable().optional(),
 })
 export type JoinTeamLinkResponse = z.infer<typeof JoinTeamLinkResponse>
@@ -121,8 +137,11 @@ export type JoinTeamLinkResponse = z.infer<typeof JoinTeamLinkResponse>
 export const TEAM_LINKS = {
   getTeamLink: endpoint({ method: 'GET', path: '/api/admin/team-link', auth: 'admin', owner: 'A', response: TeamLinkResponse, summary: 'The open team invite link (address to copy again, uses, expiry, state) and the seats.' }),
   createTeamLink: endpoint({ method: 'POST', path: '/api/admin/team-link', auth: 'admin', owner: 'A', status: 201, body: CreateTeamLinkBody, response: TeamLinkResponse, summary: 'Make the team invite link (members only); the open one before it stops working.' }),
-  updateTeamLink: endpoint({ method: 'PATCH', path: '/api/admin/team-link', auth: 'admin', owner: 'A', body: UpdateTeamLinkBody, response: TeamLinkResponse, summary: 'Change the open team link\'s skill, or add groups to it; its address stays the same.' }),
+  updateTeamLink: endpoint({ method: 'PATCH', path: '/api/admin/team-link', auth: 'admin', owner: 'A', body: UpdateTeamLinkBody, response: TeamLinkResponse, summary: 'Change the open team link\'s skill or groups (for people who join from now on); its address stays the same.' }),
   revokeTeamLink: endpoint({ method: 'DELETE', path: '/api/admin/team-link', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Turn the team invite link off; its address never works again (a new link has a new token).' }),
   teamLinkInfo: endpoint({ method: 'POST', path: '/api/team-link/info', auth: 'public', owner: 'A', body: TeamLinkInfoBody, response: TeamLinkInfo, summary: 'What a team invite link is for (team, still valid or why not). The token comes in the body, never in the path.' }),
   joinTeamLink: endpoint({ method: 'POST', path: '/api/team-link/join', auth: 'public', owner: 'A', status: 201, body: JoinTeamLinkBody, response: JoinTeamLinkResponse, summary: 'Create a member account with the team invite link and sign in (rate-limited per link; the owners are told).' }),
+  // Join with Google (server/src/auth/google-signup.ts): the same checks as a join, then Google; its return makes the
+  // account or signs in the person this Google account already belongs to
+  startGoogleJoin: endpoint({ method: 'POST', path: '/api/team-link/google', auth: 'public', owner: 'A', body: GoogleJoinBody, response: GoogleStart, summary: 'Start joining with the team invite link and a Google account instead of a password: Google\'s address to open (rate-limited per link).' }),
 } as const

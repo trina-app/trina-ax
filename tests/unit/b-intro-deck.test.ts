@@ -19,16 +19,17 @@ import { readZip } from '../../server/src/files/zip-write'
 import { extractText } from '../../server/src/files/extract'
 import { which } from '../../server/src/config'
 import { contrast } from '../../server/src/promo-video/colors'
-import { fitText, labelCase, ROLES, SLACK, width } from '../../server/src/intro-deck/text'
+import { fitText, labelCase, ROLES, SLACK, width } from '../../server/src/artifacts/engine/text'
 import { colourClass, fittingThemes, lookFor, themeFor } from '../../server/src/intro-deck/theme'
 import { cropFor, layoutDeck, PIC_RULES, type DeckDoc, type DeckLogo, type DeckOut, type Focus, type PicInfo, type SlideOut } from '../../server/src/intro-deck/layout'
 import { layoutDeck2 } from '../../server/src/intro-deck/layout2'
-import { deckHtml, esc } from '../../server/src/intro-deck/html'
-import { buildPptx } from '../../server/src/intro-deck/pptx'
-import { decodePng, encodePng, isCutout } from '../../server/src/intro-deck/png'
-import { buildTypst, lit } from '../../server/src/intro-deck/typst'
+import { deckHtml, esc } from '../../server/src/artifacts/engine/html'
+import { buildPptx } from '../../server/src/artifacts/engine/pptx'
+import { decodePng, encodePng, isCutout } from '../../server/src/artifacts/engine/png'
+import { buildTypst, lit } from '../../server/src/artifacts/engine/typst'
 import { checkDeckInput, orderProblems, slideTexts, SUPERLATIVES } from '../../server/src/intro-deck/spec'
-import { forgetIntroDecks, isOwnOutput, pdfAvailable, pretendardDir } from '../../server/src/intro-deck/files'
+import { forgetIntroDecks, isOwnOutput, pdfAvailable } from '../../server/src/intro-deck/files'
+import { pretendardDir } from '../../server/src/artifacts/engine/fonts'
 import { deckToPromoInput } from '../../server/src/intro-deck/promo'
 
 setDefaultTimeout(60_000)
@@ -737,12 +738,12 @@ function checkPptx(bytes: Uint8Array, out: DeckOut, o: { lang: Locale; title: st
   expect([...names].filter((n) => /^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(n))).toHaveLength(N)
   const pres = xml.get('ppt/presentation.xml')!
   expect(all(pres, 'p:sldId').map((s) => relsOf.get('ppt/presentation.xml')!.get(s.attrs['r:id']!))).toEqual(out.slides.map((_, i) => `ppt/slides/slide${i + 1}.xml`))
-  const LANG = { ko: 'ko-KR', en: 'en-US', id: 'id-ID', ja: 'ja-JP', es: 'es-ES' }[o.lang]
-  const charset = { ko: '-127', ja: '-128', en: '0', id: '0', es: '0' }[o.lang]
-  for (const [n, buf] of zip.map((e) => [e.name, raw(e.name)] as const)) if (/\.xml$/.test(n)) expect(buf.toString('utf8'), n).not.toContain('charset="-122"')
+  const LANG = { ko: 'ko-KR', en: 'en-US', id: 'id-ID', ja: 'ja-JP', es: 'es-ES', zh: 'zh-CN' }[o.lang]
+  const charset = { ko: '-127', ja: '-128', zh: '-122', en: '0', id: '0', es: '0' }[o.lang]
+  for (const [n, buf] of zip.map((e) => [e.name, raw(e.name)] as const)) if (o.lang !== 'zh' && /\.xml$/.test(n)) expect(buf.toString('utf8'), n).not.toContain('charset="-122"')
   out.slides.forEach((s, i) => {
     const sx = xml.get(`ppt/slides/slide${i + 1}.xml`)!
-    // every run in the team's language with the right East Asian charset (Hangul −127, never the Chinese −122)
+    // every run in the team's language with the right East Asian charset (Hangul −127, the Chinese −122 only in a Chinese deck)
     const rprs = [...all(sx, 'a:rPr'), ...all(sx, 'a:endParaRPr')]
     expect(rprs.length).toBeGreaterThan(0)
     for (const r of rprs) {
@@ -1021,6 +1022,17 @@ describe('the intro deck with real team files (a real app, the fake engine)', ()
       expect(q).toContain('slides[1] (about) statement: the number "34" is not in the sources')
       expect(q).toContain('slides[1] (about) facts[0].value: the number "2010" is not in the sources')
       expect(q).not.toContain('"48"')
+      // the time the profile was saved is not a fact of the company, nor is a brand colour's code: a profile saved in
+      // 2010 with the colour "#34ab10" allows neither number (this test failed in CI whenever it ran during minute 34
+      // of an hour: the save time stood in the text the numbers were looked up in)
+      const file = path.join(h.team, 'skills/company-profile.json')
+      const saved = fs.readFileSync(file, 'utf8')
+      try {
+        fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(saved), updatedAt: '2010-03-04T12:00:56.000Z', colors: ['#1e4620', '#34ab10'] }))
+        const r = (await problems(withSlide(1, (s) => ({ ...s, statement: '고객사 34곳에 부품을 만듭니다', facts: [{ label: '설립', value: '2010년' }] }) as DeckSlide))).join('\n')
+        expect(r).toContain('statement: the number "34" is not in the sources')
+        expect(r).toContain('facts[0].value: the number "2010" is not in the sources')
+      } finally { fs.writeFileSync(file, saved) }
     })
 
     test('names as written (NFKC, spaces aside): customers, certifications, people; a quote word for word', async () => {
@@ -1180,12 +1192,30 @@ describe('the intro deck with real team files (a real app, the fake engine)', ()
       expect(h.ctx.db.query('SELECT count(*) AS n FROM intro_decks WHERE chat_id = ?').get(chat)).toEqual({ n: 2 })
     })
 
-    test('the info and the downloads only for the chat\'s owner; the PDF hidden where typst is missing', async () => {
+    test('the info and the downloads for whoever may open the chat and its pictures; the PDF hidden where typst is missing', async () => {
       const { chat, id } = await make()
       const info = await h.api('dana').call(API.getIntroDeck, { params: { id } })
       expect(info).toEqual({ artifactId: id, chatId: chat, title: '아크메정밀 회사 소개서', theme: 'ink', slides: 6, pptx: true, pdf: pdfAvailable() })
       for (const p of ['', '/pptx', '/pdf']) expect((await h.req('alice', `/api/intro-decks/${id}${p}`)).status, p).toBe(404)
       expect((await h.req('dana', '/api/intro-decks/nope')).status).toBe(404)
+      // shared with alice: she sees it in the chat, so she may download it too (QA TC-r2a-06); not with a picture only
+      // dana may open (her own folder), nor once it is shared no more
+      h.ctx.db.query("UPDATE chats SET people_shared_at = datetime('now') WHERE id = ?").run(chat)
+      h.ctx.db.query("INSERT INTO chat_audience (chat_id, subject_type, subject_id, added_by, added_at) VALUES (?, 'user', 'alice', 'dana', datetime('now'))").run(chat)
+      expect(await h.api('alice').call(API.getIntroDeck, { params: { id } })).toEqual(info)
+      expect((await h.req('alice', `/api/intro-decks/${id}/pptx`)).status).toBe(200)
+      expect((await h.req('erin', `/api/intro-decks/${id}`)).status).toBe(404)
+      const spec0 = (h.ctx.db.query('SELECT spec FROM intro_decks WHERE artifact_id = ?').get(id) as { spec: string }).spec
+      const own = JSON.parse(spec0)
+      own.doc.pics['users/dana/secret.png'] = { width: 10, height: 10 }
+      fs.mkdirSync(path.join(h.team, 'users/dana'), { recursive: true })
+      fs.writeFileSync(path.join(h.team, 'users/dana/secret.png'), 'x')
+      h.ctx.db.query('UPDATE intro_decks SET spec = ? WHERE artifact_id = ?').run(JSON.stringify(own), id)
+      expect((await h.req('alice', `/api/intro-decks/${id}`)).status).toBe(404)
+      expect((await h.req('dana', `/api/intro-decks/${id}`)).status).toBe(200)
+      h.ctx.db.query('UPDATE intro_decks SET spec = ? WHERE artifact_id = ?').run(spec0, id)
+      h.ctx.db.query('DELETE FROM chat_audience WHERE chat_id = ?').run(chat)
+      expect((await h.req('alice', `/api/intro-decks/${id}`)).status).toBe(404)
       const prev = process.env.MYCEL_TYPST_BIN
       process.env.MYCEL_TYPST_BIN = ''
       try {

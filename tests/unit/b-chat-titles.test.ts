@@ -1,13 +1,13 @@
 // Chat titles (server/src/chat/title.ts, docs/DECISIONS.md "Chat titles"): the placeholder from the first message
 // skips addresses, code, markdown and secrets (the founder's pasted admin token became a chat title, 2026-10-28); the
-// answering AI names the chat with set_title, live in the sidebar and header (chat.updated), only while the title is
+// answering AI names the chat with set_title, live in the Trina list and header (chat.updated), only while the title is
 // automatic, in the chat's first two messages, never in a scheduled run, never after the person renamed it.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { API, SIDE_CHAT_QUICK, sideQuickOf, sideQuoteOf, threadRefToken, type Step } from '@mycel/shared/api'
 import { MIGRATIONS_DIR, migrate, openDb, readMigrations } from '../../server/src/db'
-import { AI_TITLE_MAX, PLACEHOLDER_MAX, TITLE_SCAN_KEY, cleanAiTitle, graphemes, hideTitle, maskStoredTitles, placeholderTitle } from '../../server/src/chat/title'
+import { AI_TITLE_MAX, PLACEHOLDER_MAX, TITLE_SCAN_KEY, cleanAiTitle, graphemes, hideTitle, maskStoredTitles, placeholderTitle, skillPlaceholderTitle } from '../../server/src/chat/title'
 import { HIDDEN } from '../../server/src/integrations/connections/hide'
 import { ask, startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { WORK } from '../lib/env'
@@ -108,6 +108,15 @@ describe('placeholder from the first message', () => {
     expect(placeholderTitle('> Sam · Nov 9, 2026, 7:04 PM\n> Venue sent the exhibitor rules.\n\nWhat do we need to change?')).toBe('Sam · Nov 9, 2026, 7:04 PM')
     expect(sideQuoteOf('> to be or not to be\nthat is the question')).toBeNull()
   })
+
+  test('a question with a thread line (the box\'s "Looking at this thread" chip): the question, never the line', () => {
+    const line = `> 🧵 Sam · Nov 9, 2026, 7:04 PM${threadRefToken('019a5f00-0000-7000-8000-000000000501')}`
+    expect(sideQuoteOf(`${line}\n\nWhat was decided?`)).toEqual({ kind: 'thread', author: 'Sam', at: 'Nov 9, 2026, 7:04 PM', question: 'What was decided?' })
+    expect(placeholderTitle(`${line}\n\nWhat was decided?`, [], undefined, true)).toBe('What was decided?')
+    // files alone: the file's name, not who started the thread
+    expect(placeholderTitle(`${line}\n\n`, [{ name: 'shot.png', source: 'upload' }], undefined, true)).toBe('shot.png')
+    expect(placeholderTitle(`${line}\n\n`, [], undefined, true)).toBe('')
+  })
 })
 
 describe("the AI's title", () => {
@@ -178,11 +187,41 @@ describe('existing chats', () => {
   })
 })
 
+describe('a chat started from a skill (owner 2026-11-11)', () => {
+  test("the slash placeholder becomes the skill's name people read; anything else stays", () => {
+    const db = openDb(':memory:')
+    try {
+      db.query("INSERT INTO users (id, username, name, role) VALUES ('alice','alice','Alice','member')").run()
+      const chat = (id: string, title: string, source = 'auto') => db.query("INSERT INTO chats (id, user_id, title, title_source) VALUES (?, 'alice', ?, ?)").run(id, title, source)
+      const title = (id: string) => (db.query('SELECT title FROM chats WHERE id = ?').get(id) as { title: string }).title
+      const promo = { name: 'card-news', title: 'Promo cards' }
+      chat('alone', '/card-news')
+      chat('words', '/card-news autumn sale for the shop')
+      chat('cut', '/card-news ' + 'x'.repeat(10) + '…')
+      chat('alias', '/promo-folder autumn')
+      chat('other', 'Plan for /card-news')
+      chat('renamed', '/card-news', 'user')
+      chat('named', '/card-news', 'ai')
+      chat('untitled', '/quote-maker')
+      expect(skillPlaceholderTitle(db, 'alone', promo)).toBe('Promo cards')
+      expect(skillPlaceholderTitle(db, 'words', promo)).toBe('Promo cards')
+      expect(skillPlaceholderTitle(db, 'cut', promo)).toBe('Promo cards')
+      expect(skillPlaceholderTitle(db, 'alias', promo, 'promo-folder')).toBe('Promo cards')
+      for (const id of ['other', 'renamed', 'named']) expect(skillPlaceholderTitle(db, id, promo)).toBeNull()
+      // no metadata title: the folder name as words, never "/quote-maker"
+      expect(skillPlaceholderTitle(db, 'untitled', { name: 'quote-maker', title: 'quote-maker' })).toBe('quote maker')
+      expect([title('alone'), title('words'), title('other'), title('renamed'), title('named')]).toEqual(['Promo cards', 'Promo cards', 'Plan for /card-news', '/card-news', '/card-news'])
+      // twice: the second finds nothing to change
+      expect(skillPlaceholderTitle(db, 'alone', promo)).toBeNull()
+    } finally { db.close() }
+  })
+})
+
 describe('set_title in real turns', () => {
   let h: Harness
   let alice: TestSocket
   beforeAll(async () => {
-    h = await startHarness({ name: 'b-chat-titles', askUserTimeoutMs: 3000, turnTimeoutMs: 60_000 })
+    h = await startHarness({ name: 'b-chat-titles', askUserTimeoutMs: 3000, stallTimeoutMs: 60_000 })
     alice = await h.ws('alice', { windowId: 'win-titles-1' })
     await alice.next('hello')
   })
@@ -262,6 +301,122 @@ describe('set_title in real turns', () => {
     expect((await h.api('alice').call(API.getChat, { params: { id: chat.id } })).title).toBe('Quarterly numbers review')
   })
 
+  test("a chat started with \"/card-news\" is called by the skill's name live, not its slash name", async () => {
+    fs.mkdirSync(path.join(h.team, 'skills/card-news'), { recursive: true })
+    fs.writeFileSync(path.join(h.team, 'skills/card-news/SKILL.md'), '---\nname: card-news\ndescription: Promo cards for social posts\nmetadata:\n  title: Promo cards\n---\nMake cards.\n')
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    const sent = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: '/card-news autumn sale\n' + fake({ say: 'ok' }), clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] } })
+    await alice.next('chat.updated', (f) => f.data.chatId === chat.id && f.data.chat?.title === 'Promo cards', 20_000)
+    await alice.next('message.done', (f) => f.data.messageId === sent.assistantMessage.id, 20_000)
+    expect((await h.api('alice').call(API.getChat, { params: { id: chat.id } })).title).toBe('Promo cards')
+    expect(source(chat.id)).toBe('auto')
+  })
+
+  // a continuation ("새 채팅에서 이어 하기", chat/fork.ts) is named by its first new message as a new chat is
+  // (docs/decisions/20261128-fork-retitle-first-message.md): three continuations of one chat no longer all read
+  // "<original> (이어서)"
+  const fork = (chatId: string) => h.api('alice').call(API.forkChat, { params: { id: chatId }, body: {} })
+  const named = async (engine?: 'codex') => {
+    const chat = await h.api('alice').call(API.createChat, { body: engine ? { engine } : {} })
+    await ask(h, alice, 'alice', chat.id, 'launch plan\n' + fake({ tool: 'set_title', args: { title: 'Launch plan' }, sayResult: true }))
+    expect((await h.api('alice').call(API.getChat, { params: { id: chat.id } })).title).toBe('Launch plan')
+    return chat
+  }
+  const SUFFIXED = ['Launch plan (continued)', 'Launch plan (이어서)']
+
+  test('a continuation keeps "(이어서)" until its first new message, then gets that message\'s placeholder and the AI\'s title live, under its original', async () => {
+    const orig = await named()
+    const f = await fork(orig.id)
+    expect(SUFFIXED).toContain(f.title)
+    expect(source(f.id)).toBe('fork')
+    expect(f.forkParents).toEqual([orig.id])
+    // nothing changes before the first new message
+    const before = await h.api('alice').call(API.getChat, { params: { id: f.id } })
+    expect(before.title).toBe(f.title)
+    expect(before.forkedFrom).toEqual({ title: 'Launch plan', chatId: orig.id })
+
+    const content = '예산 표 만들어줘\n' + fake({ echo: 'tools' }, { say: ' | ' }, { tool: 'set_title', args: { title: '예산 표' }, sayResult: true }, { say: ' | ' }, { echo: 'system' })
+    const sent = await h.api('alice').call(API.sendMessage, { params: { id: f.id }, body: { content, clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] } })
+    // the placeholder replaces the whole title (no "(이어서)" kept); the row stays under its original (forkParents)
+    const placeholder = await alice.next('chat.updated', (x) => x.data.chatId === f.id && x.data.chat?.title === '예산 표 만들어줘')
+    expect(placeholder.data.chat!.forkParents).toEqual([orig.id])
+    const live = await alice.next('chat.updated', (x) => x.data.chatId === f.id && x.data.chat?.title === '예산 표', 20_000)
+    expect(live.data.chat!.forkParents).toEqual([orig.id])
+    const done = await alice.next('message.done', (x) => x.data.messageId === sent.assistantMessage.id, 20_000)
+    const [offered, result, system] = done.data.message.content.split(' | ')
+    expect(offered!.split(',')).toContain('set_title')
+    expect(JSON.parse(result!)).toEqual({ ok: true, title: '예산 표' })
+    expect(system).toContain('carried over from an earlier chat')
+    expect(source(f.id)).toBe('ai')
+    const after = await h.api('alice').call(API.getChat, { params: { id: f.id } })
+    expect(after.title).toBe('예산 표')
+    // the line back still names the original; the history tree does not read titles
+    expect(after.forkedFrom).toEqual({ title: 'Launch plan', chatId: orig.id })
+    expect(after.forkParents).toEqual([orig.id])
+    const list = (await h.api('alice').call(API.listChats, { query: {} })).items
+    expect(list.find((c) => c.id === f.id)?.forkParents).toEqual([orig.id])
+    // the original is not renamed
+    expect((await h.api('alice').call(API.getChat, { params: { id: orig.id } })).title).toBe('Launch plan')
+  })
+
+  test('a continuation counts only its own messages: a greeting first, the AI names it with the second, not the third', async () => {
+    const f = await fork((await named()).id)
+    const first = await ask(h, alice, 'alice', f.id, 'hello\n' + fake({ echo: 'tools' }))
+    expect(tools(first.done.content)).toContain('set_title')
+    expect((await h.api('alice').call(API.getChat, { params: { id: f.id } })).title).toBe('hello')
+    expect(source(f.id)).toBe('auto')
+    const second = await ask(h, alice, 'alice', f.id, fake({ echo: 'tools' }, { say: ' | ' }, { tool: 'set_title', args: { title: 'Pricing page' }, sayResult: true }))
+    expect(tools(second.done.content)).toContain('set_title')
+    expect((await h.api('alice').call(API.getChat, { params: { id: f.id } })).title).toBe('Pricing page')
+    const third = await ask(h, alice, 'alice', f.id, fake({ echo: 'tools' }))
+    expect(tools(third.done.content)).not.toContain('set_title')
+  })
+
+  test('a continuation the person renamed keeps its name: no placeholder, no set_title', async () => {
+    const f = await fork((await named()).id)
+    await h.api('alice').call(API.updateChat, { params: { id: f.id }, body: { title: '내 이어서' } })
+    expect(source(f.id)).toBe('user')
+    const r = await ask(h, alice, 'alice', f.id, '다음 단계 알려줘\n' + fake({ echo: 'tools' }))
+    expect(tools(r.done.content)).not.toContain('set_title')
+    expect((await h.api('alice').call(API.getChat, { params: { id: f.id } })).title).toBe('내 이어서')
+  })
+
+  test('a continuation of a Codex chat is named through the same tool', async () => {
+    const f = await fork((await named('codex')).id)
+    expect(f.engine).toBe('codex')
+    const r = await ask(h, alice, 'alice', f.id, 'hiring numbers\n' + fake({ tool: 'set_title', args: { title: 'Hiring numbers' }, sayResult: true }))
+    expect(JSON.parse(r.done.content)).toEqual({ ok: true, title: 'Hiring numbers' })
+    expect((await h.api('alice').call(API.getChat, { params: { id: f.id } })).title).toBe('Hiring numbers')
+    expect(source(f.id)).toBe('ai')
+  })
+
+  test('a continuation renamed while its first message is on the way (the chat row read before the send\'s awaits) keeps the new name', async () => {
+    const f = await fork((await named()).id)
+    const rt = h.rt()
+    const stale = rt.store.chatRow(f.id)!
+    expect(stale.title_source).toBe('fork')
+    await h.api('alice').call(API.updateChat, { params: { id: f.id }, body: { title: '내 이름' } })
+    const started = rt.createTurn({ chat: stale, userId: 'alice', locale: 'ko', windowId: null, clientKind: null, engine: stale.engine as never, model: stale.model,
+      user: { parentId: stale.active_leaf_id, content: '다음 단계\n' + fake({ echo: 'tools' }), attachments: [], clientMessageId: 'cm-' + crypto.randomUUID() } })
+    await waitFor(() => (h.ctx.db.query('SELECT status FROM messages WHERE id = ?').get(started.assistantMessage.id) as { status: string }).status !== 'streaming', { timeoutMs: 30_000 })
+    expect((await h.api('alice').call(API.getChat, { params: { id: f.id } })).title).toBe('내 이름')
+    expect(source(f.id)).toBe('user')
+    const answer = h.ctx.db.query('SELECT content FROM messages WHERE id = ?').get(started.assistantMessage.id) as { content: string }
+    expect(tools(answer.content)).not.toContain('set_title')
+  })
+
+  test('regenerating a copied answer in a continuation names nothing: no placeholder, no set_title', async () => {
+    const orig = await h.api('alice').call(API.createChat, { body: {} })
+    await ask(h, alice, 'alice', orig.id, 'launch plan\n' + fake({ echo: 'tools' }))
+    const f = await fork(orig.id)
+    const copied = (await h.api('alice').call(API.listMessages, { params: { id: f.id }, query: {} })).items.find((m) => m.role === 'assistant')!
+    const r = await h.api('alice').call(API.regenerate, { params: { id: f.id, messageId: copied.id }, body: {} })
+    const done = await alice.next('message.done', (x) => x.data.messageId === r.assistantMessage.id, 20_000)
+    expect(tools(done.data.message.content)).not.toContain('set_title')
+    expect((await h.api('alice').call(API.getChat, { params: { id: f.id } })).title).toBe(f.title)
+    expect(source(f.id)).toBe('fork')
+  })
+
   test('a scheduled run is not offered set_title and keeps its title', async () => {
     const rt = h.rt()
     const now = new Date()
@@ -280,7 +435,7 @@ describe('set_title in real turns', () => {
 // without a WebSocket: the titles as the HTTP API shows them
 describe('QA SEC-16 through the API', () => {
   let h: Harness
-  beforeAll(async () => { h = await startHarness({ name: 'b-chat-titles-sec16', turnTimeoutMs: 60_000 }) })
+  beforeAll(async () => { h = await startHarness({ name: 'b-chat-titles-sec16', stallTimeoutMs: 60_000 }) })
   afterAll(async () => { await h.close() })
 
   test('QA SEC-16: the test key is not in the title of the list, search, one chat or a rename (B-W47-3, B-W5-1)', async () => {

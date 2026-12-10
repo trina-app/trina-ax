@@ -21,6 +21,7 @@ import { setSetting } from '../../server/src/admin/settings'
 import { createLogger } from '../../server/src/log'
 import type { SocketLauncher } from '../../server/src/native'
 import { sealSecret } from '../../web/src/lib/seal'
+import { engineStatusCache } from '../../server/src/admin/engines'
 import { waitFor } from '../lib/wait'
 
 setDefaultTimeout(60_000)
@@ -101,6 +102,11 @@ describe('Claude sign-in for the team', () => {
   let id = ''
   test('the address reaches its starter only; the pasted code gives a verified connection; nothing stays behind', async () => {
     dialed.length = 0; checks.length = 0
+    // Admin › AI providers checked Claude Code before (no connection then): that check is kept for 10 minutes
+    const engines = engineStatusCache(h.ctx)
+    await engines.get('claude-code', true, 'en')
+    expect(engines.peek('claude-code')).not.toBeNull()
+    const seen = dana.frames.length // only what this sign-in sends counts below
     const start = await team('Team Claude')
     expect(start).toMatchObject({ kind: 'anthropic-oauth', state: 'starting', url: null, code: null })
     const w = await waiting(dana, start.loginId)
@@ -114,6 +120,14 @@ describe('Claude sign-in for the team', () => {
     expect(done.state).toBe('done')
     expect(done.credential).toMatchObject({ kind: 'anthropic-oauth', label: 'Team Claude', scope: 'team', state: 'ok' })
     id = done.credential!.id
+    // the sign-in made a connection: the engine's old "sign-in needed" is dropped (the next read checks again) and every
+    // open screen is told to ask again, before the person sees "done"
+    expect(engines.peek('claude-code')).toBeNull()
+    const mine = dana.frames.slice(seen)
+    const doneAt = mine.findIndex((f) => f.type === 'credential.login' && (f.data as CredentialLogin).loginId === start.loginId && (f.data as CredentialLogin).state === 'done')
+    const told = mine.findIndex((f) => f.type === 'notice' && (f.data as { code?: string }).code === 'engine_choice_changed')
+    expect(told).toBeGreaterThanOrEqual(0); expect(told).toBeLessThan(doneAt)
+    for (const s of [alice, bob]) await s.next('notice', (f) => (f.data as { code?: string }).code === 'engine_choice_changed')
     const row = getRow(h.ctx.db, id)!
     expect(secretOf(credentialsOf(h.ctx), row as never)).toEqual({ token: FAKE_CLAUDE_TOKEN })
     expect(row.expires_at).not.toBeNull()
@@ -414,13 +428,14 @@ describe('Claude sign-in started by an admin', () => {
   test('a start while one runs: the owner or an admin is told whose it is (and can stop it); a member is not; the owner or an admin stops any, a member\'s own too (and the member is told)', async () => {
     const s = await team('Forgotten', { userId: 'carol' })
     await waiting(carol, s.loginId)
-    // one at a time: the owner starting hears whose it is, its kind and how to stop it; a member hears only that it is busy
+    // one at a time: the owner starting hears whose it is, its kind and how to stop it; a member hears only that it is busy and until when
     const busy = await startOver('dana', 'Owner wants it')
     expect(busy.status).toBe(409)
     expect(((await busy.json()) as { error: { code: string; params?: unknown } }).error).toMatchObject({ code: 'busy', params: { reason: 'login_busy', loginId: s.loginId, personal: false, starter: 'Carol Park' } })
     const own409 = await h.req('alice', '/api/me/credential-logins', { method: 'POST', headers: json, body: JSON.stringify({ kind: 'anthropic-oauth', label: 'mine', acknowledgedPlanNotice: true }) })
     expect(own409.status).toBe(409)
-    expect(((await own409.json()) as { error: { params?: unknown } }).error.params).toBeUndefined()
+    // a member hears when it ends at the latest (QA TC-2581), never whose it is or its id
+    expect(((await own409.json()) as { error: { params?: unknown } }).error.params).toEqual({ reason: 'login_busy', expiresAt: s.expiresAt })
     expect((await h.req('alice', `/api/admin/credential-logins/${s.loginId}`, { method: 'DELETE' })).status).toBe(403)
     expect((await h.req('dana', `/api/admin/credential-logins/${s.loginId}`, { method: 'DELETE' })).status).toBe(204)
     expect((await final(carol, s.loginId)).state).toBe('cancelled')
@@ -531,6 +546,25 @@ describe('Claude sign-in started by an admin', () => {
     // an active admin gets past the role check (this empty file is then refused for what it is)
     expect(store('carol')).toEqual({ ok: false, reason: 'incomplete' })
   })
+})
+
+test('a sign-in started from the owner\'s Welcome window (no step-up) stores only the team\'s FIRST connection, checked in the write itself (two starts at once, the ChatGPT device code finishing later)', () => {
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url')
+  const account = 'acc-window-' + Date.now()
+  const idToken = `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64({ email: 'owner@example.com', exp: Math.floor(Date.now() / 1000) + 3600, 'https://api.openai.com/auth': { chatgpt_plan_type: 'plus', chatgpt_account_id: account, chatgpt_user_id: 'u-1' } })}.c2ln`
+  const authJson = JSON.stringify({ tokens: { id_token: idToken, access_token: 'at-' + account, refresh_token: 'r', account_id: account }, last_refresh: new Date().toISOString() })
+  const store = (firstTeamOnly: boolean) => (logins() as unknown as { storeChatgpt(l: unknown, json: string): { ok: boolean; reason?: string; id?: string } }).storeChatgpt({ userId: 'carol', personal: false, label: 'window', assignments: [], priority: 100, reconnectId: null, firstTeamOnly }, authJson)
+  const teamRows = () => (h.ctx.db.query('SELECT COUNT(*) AS n FROM engine_credentials WHERE owner_user_id IS NULL').get() as { n: number }).n
+  // the team has a connection already (made by the tests above, or one put here): the window's sign-in stores nothing
+  if (!teamRows()) h.ctx.db.query("INSERT INTO engine_credentials (id, kind, label, owner_user_id, secret_enc, fingerprint) VALUES ('01900000-0000-7000-8000-0000000000f1', 'anthropic-api-key', 'k', NULL, 'x', 'fp-window-test')").run()
+  const before = teamRows()
+  expect(store(true)).toEqual({ ok: false, reason: 'policy_changed' })
+  expect(teamRows()).toBe(before)
+  // the same sign-in from a confirmed sign-in (no window) stores it
+  const ok = store(false)
+  expect(ok.ok).toBe(true)
+  expect(teamRows()).toBe(before + 1)
+  h.ctx.db.query('DELETE FROM engine_credentials WHERE id = ?').run(ok.id!)
 })
 
 test('the stand-in refuses to run without a terminal (so the launcher\'s own terminal is what the tests above use)', () => {

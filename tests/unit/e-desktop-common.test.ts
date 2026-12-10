@@ -1,29 +1,32 @@
 // Pure parts of the desktop app: team addresses, the team list, site permissions (with site access "all", the team's
 // policy over it and the repeated-question hint), result shaping, key input, bridge sender checks, the bridge's store
-// flag, the Settings > Browser channels, the team page's file chooser in the store build, the right-click menu,
+// flag, the Settings > AI browser channels, the team page's file chooser in the store build, the right-click menu,
 // quitting and the UI strings (desktop/src/common/*).
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
-import { asksOutside, firstRunLinks, healthVerdict, linkFromArgv, LINK_SCHEME, readDesktopLink, hostOf, INSTALL_DOCS, isGatewayDown, isLoopbackHost, isSignInPath, originOf, parseTeamAddress, teamLabel, TEAM_DOMAIN } from '../../desktop/src/common/address'
+import { appLinkOpens, answersAgain, asksOutside, certTrouble, desktopPagePath, googleSignInCode, healthVerdict, officeCertPage, offlineRetryDelay, OFFLINE_RETRY_MS, linkFromArgv, LINK_SCHEME, readDesktopLink, retypablePath, startupLinkTarget, hostOf, isGatewayDown, isLoopbackHost, isSignInPath, onThisComputer, originOf, parseTeamAddress, teamLabel, TEAM_DOMAIN } from '../../desktop/src/common/address'
+import { resumePage } from '../../desktop/src/common/update-guard'
+import { claimPage, consoleOrigin, createLinks, DEMO_URL, freePlanLines, noticeAction, noticeForError, offerFromProbe, oldSetupPage, PRICING_URL, startSteps, teamHost, CREATE_NOTICES } from '../../desktop/src/common/create-team'
 import { errorResult, MAX_ITEMS, toBrowserResult } from '../../desktop/src/common/browser-result'
 import { asUiLocale, DEFAULT_UI_LOCALE, STRINGS, t, UI_LOCALES, type UiKey, type UiLocale } from '../../desktop/src/common/i18n'
 import { parseKeyCombo, redactUrl } from '../../desktop/src/common/input'
 import { NO_KIT, parseKit } from '../../desktop/src/common/kit'
 import { RepeatPromptHint, REPEAT_HINT_WINDOW_MS, siteKey, SitePermissions } from '../../desktop/src/common/site-permissions'
+import { applyMePolicy } from '../../desktop/src/common/me-policy'
 import { blockedUrl } from '../../desktop/src/common/browser-block'
 import { acceptFilter, answersFileChoosers, openDialogChoice } from '../../desktop/src/common/file-chooser'
 import { browserOwnerChange } from '../../desktop/src/common/browser-owner'
 import { publicRequestVerdict, responseSourceVerdict } from '../../desktop/src/common/net-policy'
-import { addTeam, compareVersions, emptyTeams, normalizeFingerprint, partitionFor, readTeams, removeTeam, sortedTeams, touchTeam, updateTeam } from '../../desktop/src/common/teams'
+import { addTeam, compareVersions, dataDirName, emptyTeams, normalizeFingerprint, partitionFor, readTeams, removeTeam, sortedTeams, touchTeam, updateTeam } from '../../desktop/src/common/teams'
 import { isOwnUiUrl, isTrustedAppSender, UI_ORIGIN } from '../../desktop/src/common/trust'
 import { BrowserResult } from '../../shared/src/api/browser'
 import { PRODUCT } from '@mycel/shared'
 import { SERVICE_HOSTS } from '@mycel/shared/service-hosts'
 import { PLURAL_PATTERN, pluralNames } from '@mycel/shared/plural'
 import { browserAction } from '../../desktop/src/common/browser-action'
-import { contextMenuItems, isTeamPage, saveableImage, type ContextFacts, type ContextItem } from '../../desktop/src/common/context-menu'
+import { CLIPBOARD_PNG_MAX, CLIPBOARD_PNG_SIDE, clipboardPng, contextMenuItems, isTeamPage, saveableImage, type ContextFacts, type ContextItem } from '../../desktop/src/common/context-menu'
 
 describe('team addresses', () => {
   test('a bare team name becomes <name>.treesoop.com over https', () => {
@@ -103,7 +106,65 @@ describe('first run: what the team address answered, the help screens, the host 
     // a 404 from something that is not the relay, or a page that is not the health answer
     expect(health(404, null, false)).toEqual({ ok: false, error: 'notTeamServer' })
     expect(health(200, null, false)).toEqual({ ok: false, error: 'notTeamServer' })
+    expect(t('ko', 'err.short_name')).toContain('macmini.local:8443')
     expect(t('ko', 'err.teamUnknown', { name: 'acme' })).toBe("'acme' 팀을 찾지 못했어요. 철자를 확인하거나 초대 링크를 붙여 넣어 주세요.")
+  })
+  test('TC-3452: an office certificate that is not installed here is said as that, with where to get it; the check stays strict', () => {
+    // what Electron's net.request gives when no authority this computer trusts signed the certificate
+    expect(certTrouble(new Error('net::ERR_CERT_AUTHORITY_INVALID'))).toBe('untrusted')
+    for (const code of ['ERR_CERT_COMMON_NAME_INVALID', 'ERR_CERT_DATE_INVALID', 'ERR_CERT_REVOKED', 'ERR_CERT_WEAK_KEY', 'ERR_CERT_INVALID'])
+      expect(certTrouble(new Error(`net::${code}`))).toBe('invalid')
+    // not the certificate: "cannot reach" as before
+    for (const e of [new Error('net::ERR_CONNECTION_REFUSED'), new Error('net::ERR_NAME_NOT_RESOLVED'), new Error('net::ERR_INTERNET_DISCONNECTED'), new Error('net::ERR_SSL_PROTOCOL_ERROR'), new Error('timeout'), new Error(''), null, undefined, 7, { message: 'net::ERR_CERT_AUTHORITY_INVALID' }, 'XERR_CERT_AUTHORITY_INVALID'])
+      expect(certTrouble(e)).toBeNull()
+    // the certificate page: plain http one port below, only for an office address with a port
+    expect(officeCertPage('https://192.168.0.10:8443')).toBe('http://192.168.0.10:8442')
+    expect(officeCertPage('https://10.0.0.5:9443')).toBe('http://10.0.0.5:9442')
+    expect(officeCertPage('https://macmini.local:8443')).toBe('http://macmini.local:8442')
+    expect(officeCertPage('https://[fd00::1]:8443')).toBe('http://[fd00::1]:8442')
+    for (const o of ['https://192.168.0.10', 'https://team.example.com:8443', `https://acme.${TEAM_DOMAIN}`, 'https://8.8.8.8:8443', 'http://192.168.0.10:8443', 'https://192.168.0.10:1', 'garbage', ''])
+      expect(officeCertPage(o)).toBeNull()
+    for (const l of Object.keys(STRINGS) as UiLocale[]) {
+      const withPage = t(l, 'err.certUntrusted', { page: 'http://192.168.0.10:8442' })
+      expect(withPage).toContain('http://192.168.0.10:8442')
+      expect(withPage).not.toContain('{page}')
+      for (const k of ['err.certUntrusted', 'err.certUntrustedNoPage', 'err.certInvalid'] as const) expect(STRINGS[l][k]).not.toBe(STRINGS[l]['err.unreachable'])
+      expect(STRINGS[l]['err.certUntrustedNoPage']).not.toContain('{')
+    }
+    expect(t('en', 'err.certUntrusted', { page: 'http://192.168.0.10:8442' })).toBe('This computer does not have the office certificate yet, so the app cannot check the team server. Open http://192.168.0.10:8442 in a web browser, or follow the desk card, install the certificate, then try again.')
+    expect(t('en', 'err.certUntrusted', { page: 'x' })).not.toMatch(/internet/i)
+    // nothing here lets a connection past a certificate error: the app's one certificate rule is the pinned office
+    // certificate of a team already joined (main/direct.ts, its probe and its verify proc), and the add-team check
+    // only reads the error
+    const main = ['app-window.ts', 'main.ts', 'security.ts', 'direct.ts'].map((f) => readFileSync(join(import.meta.dir, '../../desktop/src/main', f), 'utf8'))
+    expect(main.slice(0, 3).join('\n')).not.toMatch(/certificate-error|ignore-certificate-errors|allow-insecure-localhost|rejectUnauthorized|setCertificateVerifyProc\(/)
+    expect(main[3]!.match(/setCertificateVerifyProc\(/g)?.length).toBe(1)
+    expect(main[3]!.match(/rejectUnauthorized/g)?.length).toBe(1)
+    const win = main[0]!
+    expect(win).toMatch(/const trouble = certTrouble\(e\)\n\s+return trouble \? failCert\(trouble\) : fail\('unreachable'\)/)
+  })
+  test('TC-3453: the cannot-reach card looks again by itself after 5, 10, 20 and then every 30 s; only the team server\'s own answer opens the team', () => {
+    expect([0, 1, 2, 3, 4, 50].map(offlineRetryDelay)).toEqual([5_000, 10_000, 20_000, 30_000, 30_000, 30_000])
+    expect([-1, NaN, Infinity].map(offlineRetryDelay)).toEqual([5_000, 30_000, 30_000])
+    expect(Math.max(...OFFLINE_RETRY_MS)).toBeLessThanOrEqual(30_000)
+    expect(answersAgain(o, { status: 200, location: null, relayError: null, bodyOk: true })).toBe(true)
+    // the relay's or a tunnel's page while the server is off: not back
+    expect(answersAgain(o, { status: 503, location: null, relayError: 'team_offline', bodyOk: false })).toBe(false)
+    expect(answersAgain(o, { status: 530, location: null, relayError: null, bodyOk: false })).toBe(false)
+    for (const status of [502, 503, 504]) expect(answersAgain(o, { status, location: null, relayError: null, bodyOk: false })).toBe(false)
+    // anything else is not the team server back: another page, a paused or renamed team, and a sleeping trial team
+    // (the app's own look never wakes it)
+    expect(answersAgain(o, { status: 404, location: null, relayError: null, bodyOk: false })).toBe(false)
+    expect(answersAgain(o, { status: 200, location: null, relayError: null, bodyOk: false })).toBe(false)
+    expect(answersAgain(o, { status: 403, location: null, relayError: 'team_suspended', bodyOk: false })).toBe(false)
+    expect(answersAgain(o, { status: 308, location: `https://acme-corp.${TEAM_DOMAIN}/api/health`, relayError: null, bodyOk: false })).toBe(false)
+    expect(answersAgain(o, { status: 503, location: null, relayError: 'team_waking', bodyOk: false })).toBe(false)
+    for (const l of Object.keys(STRINGS) as UiLocale[]) expect(STRINGS[l]['offline.auto'].length).toBeGreaterThan(5)
+    // it stops when the card is left, and the person's own Try again takes over
+    const win = readFileSync(join(import.meta.dir, '../../desktop/src/main/app-window.ts'), 'utf8')
+    expect(win).toMatch(/showWelcome\(\) \{\n\s+this\.stopOfflineWatch\(\)/)
+    expect(win).toMatch(/private disposeTeam\(\) \{\n\s+clearInterval\(this\.recheckTimer\)\n\s+this\.stopOfflineWatch\(\)/)
+    expect(win).toMatch(/leftOffline\(\) \{\n\s+this\.stopOfflineWatch\(\)/)
   })
   test('a redirect is never followed by the network stack: only a relay rename to another name under the team domain', () => {
     // the health check reads the 3xx itself (app-window.ts fetchHealth: net.request with redirect 'manual')
@@ -115,15 +176,22 @@ describe('first run: what the team address answered, the help screens, the host 
       expect(health(302, null, false, away)).toEqual({ ok: false, error: 'notTeamServer' })
     expect(healthVerdict('http://acme.localhost:19883', { status: 308, location: 'http://acme-co.localhost:19883/api/health', relayError: null, bodyOk: false })).toEqual({ ok: false, rename: 'http://acme-co.localhost:19883' })
     // a rename is asked before the new address is remembered, and followed once only
-    expect(win).toMatch(/if \(!v\.ok && 'rename' in v\) return fail\('notTeamServer'\)/)
+    const check = readFileSync(join(import.meta.dir, '../../desktop/src/common/address.ts'), 'utf8')
+    expect(check).toMatch(/if \(!v\.ok && 'rename' in v\) return \{ ok: false, error: 'notTeamServer' \}/)
     expect(win).toMatch(/if \(origin !== p\.origin && !known\) return \{ ok: false, error: 'renamed'/)
-    expect(t('ko', 'err.renamed', { host: 'acme-corp.trina.app' })).toBe('팀 주소가 acme-corp.trina.app(으)로 바뀌었어요. 새 주소로 연결할까요?')
+    expect(t('ko', 'err.renamed', { host: 'acme-corp.trina.app' })).toBe('팀 주소가 acme-corp.trina.app으로 바뀌었어요. 새 주소로 연결할까요?')
   })
   test('the host strip: the sign-in pages, and every page until /api/me answers for a signed-in person; in punycode', () => {
     for (const p of ['/login', '/join', '/setup', '/invite/abc', '/reset-password/abc']) expect(isSignInPath(p)).toBe(true)
     for (const p of ['/', '/chats/1', '/invite', '/joined', '/settings/apps']) expect(isSignInPath(p)).toBe(false)
     const win = readFileSync(join(import.meta.dir, '../../desktop/src/main/app-window.ts'), 'utf8')
-    expect(win).toContain('const top = hostLineNow({ path: this.pagePath, signedIn: this.signedIn, answered: this.meAnswered, waited: this.stripWaited }) ? HOSTBAR_HEIGHT : 0')
+    expect(win).toContain('return !pageLine && hostLineNow({ path: this.pagePath, signedIn: this.signedIn, answered: this.meAnswered, waited: this.stripWaited })')
+    // the same strip says "Trina is reading N files" while Find work files reads added files (never over the host line)
+    expect(win).toContain('const top = this.hostLine() || this.reading ? HOSTBAR_HEIGHT : 0')
+    // a team whose sign-in pages draw the address under the card (DesktopBridge.hostLine) gets no strip, only on the
+    // sign-in paths, until another team is opened (owner 2026-11-15)
+    expect(win).toContain('const pageLine = this.pageHostLine && isSignInPath(this.pagePath)')
+    expect(win).toMatch(/this\.stripTimer = undefined\n\s*this\.pageHostLine = false/)
     // no jump on a signed-in open: the strip waits up to 300 ms for /api/me (a sign-in page shows it at once); a new
     // team page starts the wait again, and an answer (signed in or not) ends it
     expect(win).toContain('const HOSTBAR_WAIT_MS = 300')
@@ -138,14 +206,72 @@ describe('first run: what the team address answered, the help screens, the host 
     expect(hostOf('http://acme.localhost:19883')).toBe('acme.localhost:19883')
     expect(parseTeamAddress('https://bücher.de')).toMatchObject({ ok: true, host: 'xn--bcher-kva.de' })
   })
-  test('"no team yet" links: no signup in the Mac App Store build, and its docs link has no pricing', () => {
-    expect(firstRunLinks({ macAppStore: false, korean: true })).toEqual({ signup: `https://${SERVICE_HOSTS.accountHost}/`, docs: INSTALL_DOCS })
-    const mas = firstRunLinks({ macAppStore: true, korean: true })
-    expect(mas.signup).toBeNull()
-    expect(mas.docs).toBe('https://github.com/trina-app/trina-ax/blob/main/docs/INSTALL-LINUX.md')
-    expect(firstRunLinks({ macAppStore: true, korean: false }).docs).toEndWith('/docs/INSTALL-LINUX.en.md')
-    // the store build's page links no plans, no signup and not the product site (which has both)
-    for (const f of ['docs/INSTALL-LINUX.md', 'docs/INSTALL-LINUX.en.md']) expect(readFileSync(join(import.meta.dir, '../..', f), 'utf8')).not.toMatch(/#pricing|\/signup|account\.trina\.app|https:\/\/ax\.trina\.app/i)
+  test('first-run links: the demo in every build; no plans in the Mac App Store build (App Review 3.1.1)', () => {
+    const console = `https://${SERVICE_HOSTS.accountHost}`
+    expect(createLinks({ macAppStore: false, console })).toEqual({ demo: 'https://demo.trina.app', pricing: 'https://ax.trina.app/pricing', console })
+    expect(createLinks({ macAppStore: true, console })).toEqual({ demo: DEMO_URL, pricing: null, console })
+    expect(PRICING_URL).toBe('https://ax.trina.app/pricing')
+    // the store build's notices offer nothing that makes, starts or buys a team: no plans, no console, no resume, retry
+    // or waiting list; opening an owned team stays
+    for (const n of CREATE_NOTICES) {
+      const a = noticeAction(n, true)
+      expect(['plans', 'console', 'resume', 'retry', 'waitlist']).not.toContain(a as string)
+    }
+    expect(noticeAction('freeUsed', false)).toBe('plans')
+    expect(noticeAction('freeUsed', true)).toBeNull()
+    expect(noticeAction('hasTeam', true)).toBe('open')
+    // the main process hides the create row, the console and the pricing link in the store build
+    const main = readFileSync(join(import.meta.dir, '../../desktop/src/main/main.ts'), 'utf8')
+    expect(main).toContain("ipcMain.on('ui:create-start', (e) => fromShell(e) && !storeScreens && createTeam?.start())")
+    expect(main).toContain("kind === 'console' && !storeScreens ? links.console")
+    expect(main).toContain('const storeScreens = process.mas === true || (dev && process.env.MYCEL_DESKTOP_TEST_STORE')
+    const welcomeUi = readFileSync(join(import.meta.dir, '../../desktop/src/ui/welcome.ts'), 'utf8')
+    expect(welcomeUi).toContain("const rows = () => state.offer === 'yes' && !state.store")
+    // the create flow never sends a store sign-in's token to create, resume, retry or the waiting list
+    const flow = readFileSync(join(import.meta.dir, '../../desktop/src/main/create-team.ts'), 'utf8')
+    expect(flow).toContain("if (v.screen !== 'name' || v.busy || this.o.store) return")
+    expect(flow).toContain('if (!team || this.o.store) return')
+    expect(flow).toContain('if (this.o.store) return\n')
+  })
+  test('the console: the account host; a development run may name 127.0.0.1 over http or another https host', () => {
+    const fallback = `https://${SERVICE_HOSTS.accountHost}`
+    expect(consoleOrigin({ packaged: false, env: {} })).toBe(fallback)
+    expect(consoleOrigin({ packaged: false, env: { MYCEL_CONSOLE_ORIGIN: 'http://127.0.0.1:19140' } })).toBe('http://127.0.0.1:19140')
+    expect(consoleOrigin({ packaged: false, env: { MYCEL_CONSOLE_ORIGIN: 'https://console.example.test' } })).toBe('https://console.example.test')
+    for (const bad of ['http://localhost:1', 'http://example.com', 'https://u:p@example.com', 'https://example.com/path', 'javascript:alert(1)', 'nope'])
+      expect(consoleOrigin({ packaged: false, env: { MYCEL_CONSOLE_ORIGIN: bad } })).toBe(fallback)
+    // a packaged app never takes it
+    expect(consoleOrigin({ packaged: true, env: { MYCEL_CONSOLE_ORIGIN: 'http://127.0.0.1:19140' } })).toBe(fallback)
+    // the console without the flow (404) keeps the first screen as it was; 401 offers it; anything else is not known
+    expect(offerFromProbe(401)).toBe('yes')
+    expect(offerFromProbe(404)).toBe('no')
+    for (const s of [null, 200, 500, 502, 302]) expect(offerFromProbe(s)).toBe('unknown')
+  })
+  test('the owner claim address: the team own origin, exactly /app-setup#c=<43>, else nothing is opened', () => {
+    const claim = 'Zm9vYmFyYmF6cXV4MDEyMzQ1Njc4OWFiY2RlZmdoaWo'
+    const team = 'https://acme.trina.app'
+    expect(claimPage(`${team}/app-setup#c=${claim}`, team)).toBe(`/app-setup#c=${claim}`)
+    for (const bad of [`https://evil.example/app-setup#c=${claim}`, `${team}/app-setup?x=1#c=${claim}`, `${team}/app-setup#c=${claim}&x=1`, `${team}/app-setup#c=${claim.slice(1)}`, `${team}/setup#c=${claim}`, `https://u:p@acme.trina.app/app-setup#c=${claim}`, 'garbage', ''])
+      expect(claimPage(bad, team)).toBeNull()
+    // an older team server's setup link: on the team's own origin only
+    expect(oldSetupPage(`${team}/setup#t=abc`, team)).toBe('/setup#t=abc')
+    expect(oldSetupPage('https://evil.example/setup#t=abc', team)).toBeNull()
+    expect(oldSetupPage(undefined, team)).toBeNull()
+  })
+  test('the create screens: the plan lines, the steps, the address and each refusal its own line', () => {
+    expect(freePlanLines({ maxActiveMembers: 3, maxConcurrency: 1, diskGB: 5, termsUrl: 'https://x.test/t', privacyUrl: 'https://x.test/p', termsVersion: '1' }).map((l) => l.key))
+      .toEqual(['create.planMembers', 'create.planAnswers', 'create.planDisk', 'create.planSleeps'])
+    expect(freePlanLines({ maxActiveMembers: null, maxConcurrency: 1, diskGB: 5, termsUrl: 'https://x.test/t', privacyUrl: 'https://x.test/p', termsVersion: '1' })[0]).toEqual({ key: 'create.planMembersAny' })
+    expect(startSteps(0)).toEqual(['later', 'later', 'later'])
+    expect(startSteps(2)).toEqual(['done', 'now', 'later'])
+    expect(startSteps(4)).toEqual(['done', 'done', 'done'])
+    expect(teamHost('acme')).toBe(`acme.${SERVICE_HOSTS.teamDomain}`)
+    const lines = ['free_not_allowed', 'capacity_full', 'free_awake_limit', 'waitlist', 'network_limit', 'email_unverified', 'no_free_region'].map(noticeForError)
+    expect(new Set(lines).size).toBe(lines.length)
+    expect(lines).not.toContain('failed')
+    expect(noticeForError('slug_unavailable')).toBeNull()
+    expect(noticeForError('something_new')).toBe('failed')
+    for (const l of Object.keys(STRINGS) as UiLocale[]) for (const n of ['notice.awakeLimit', 'notice.capacityFull'] as const) expect(STRINGS[l][n]).not.toMatch(/mail/i)
   })
   test('the first connect to an address the hosted service does not run asks once', () => {
     const ask = (typed: string, known = false, confirmed = false) => { const p = parseTeamAddress(typed); if (!p.ok) throw new Error(p.error); return asksOutside({ hosted: p.hosted, dev: p.dev, known, confirmed }) }
@@ -183,6 +309,12 @@ describe('links from outside (trina-ax://open?url=…) and screen ④', () => {
       expect(readDesktopLink(link(inner))).toEqual({ ok: false, error: 'insecure' })
     expect(parseTeamAddress('http://127.0.0.1:19100')).toMatchObject({ ok: true, dev: true })
   })
+  // the web offers "Continue in the app" by the same shared rule (web/src/lib/team-link.ts appLinkOffered;
+  // docs/decisions/20261128-loopback-no-open-in-app.md): what the app opens is exactly what the web may offer
+  test('readDesktopLink opens a team link exactly where the shared appLinkOpens says the web may offer it', () => {
+    for (const origin of [`https://acme.${TEAM_DOMAIN}`, 'https://team.example.com', 'https://192.168.0.10:8443', 'http://team.example.com', 'http://127.0.0.1:47820', 'https://127.0.0.1:8443', 'http://localhost:5173', 'https://localhost', 'https://[::1]', 'https://[::ffff:127.0.0.1]', 'https://0.0.0.0', 'http://acme.localhost:19100'])
+      expect({ origin, opens: readDesktopLink(link(`${origin}/invite/K-PTTVic_Q_pfdW4-06s4zsJJlKEInlO2rHLV9HryGk`))?.ok === true }).toEqual({ origin, opens: appLinkOpens(origin) })
+  })
   test('a crafted link cannot load http to another machine, javascript:, file:, data:, user:password, or hide its host', () => {
     expect(readDesktopLink(link('http://evil.example'))).toEqual({ ok: false, error: 'insecure' })
     expect(readDesktopLink(link(`https://${TEAM_DOMAIN}@evil.example`))).toEqual({ ok: false, error: 'credentials' })
@@ -203,6 +335,120 @@ describe('links from outside (trina-ax://open?url=…) and screen ④', () => {
       `${LINK_SCHEME}://open/x?url=${enc('https://acme.trina.app')}`, `other://open?url=${enc('https://acme.trina.app')}`, `https://acme.${TEAM_DOMAIN}/join#t=0INpvAqjFG3OhdmwH4CfCuxr-mz7rx3dLOr1tEwbB7E`, 'x'.repeat(5000)])
       expect(readDesktopLink(raw)).toBeNull()
   })
+  test('a link that starts the closed app opens its page on a known team, else it is left to screen 4', () => {
+    const team = `https://acme.${TEAM_DOMAIN}`
+    const id = '019a5c3e-7b2d-7c11-9f00-3a1b2c3d4e5f'
+    const teams = [{ id: 't1', origin: `https://other.${TEAM_DOMAIN}` }, { id: 't2', origin: team }]
+    const raw = (inner: string) => `${LINK_SCHEME}://open?url=${encodeURIComponent(inner)}`
+    expect(startupLinkTarget(raw(`${team}/c/${id}`), teams)).toEqual({ id: 't2', path: `/c/${id}` })
+    expect(startupLinkTarget(raw(`${team}/rooms/${id}?m=${id}`), teams)).toEqual({ id: 't2', path: `/rooms/${id}?m=${id}` })
+    expect(startupLinkTarget(raw(`https://new.${TEAM_DOMAIN}/c/${id}`), teams)).toBeNull()
+    expect(startupLinkTarget(raw(team), teams)).toBeNull()
+    expect(startupLinkTarget(raw(`${team}/settings`), teams)).toBeNull()
+    expect(startupLinkTarget(null, teams)).toBeNull()
+    expect(startupLinkTarget(raw(`${team}/c/${id}`), [])).toBeNull()
+    // the link as it comes on a command line
+    expect(startupLinkTarget(linkFromArgv(['/opt/app', '--no-sandbox', raw(`${team}/c/${id}`)]), teams)?.id).toBe('t2')
+  })
+  test('a chat, room or project page inside the link (QA TC-2266): fixed routes with id-shaped parts only', () => {
+    const team = `https://acme.${TEAM_DOMAIN}`
+    const id = '019a5c3e-7b2d-7c11-9f00-3a1b2c3d4e5f'
+    const page = (inner: string) => desktopPagePath(link(inner))
+    expect(page(`${team}/c/${id}`)).toEqual({ origin: team, path: `/c/${id}` })
+    expect(page(`${team}/c/${id}/`)).toEqual({ origin: team, path: `/c/${id}` })
+    expect(page(`${team}/rooms/${id}`)).toEqual({ origin: team, path: `/rooms/${id}` })
+    expect(page(`${team}/rooms/${id}/t/${id}?m=${id}`)).toEqual({ origin: team, path: `/rooms/${id}/t/${id}?m=${id}` })
+    expect(page(`${team}/projects/${id}`)).toEqual({ origin: team, path: `/projects/${id}` })
+    expect(page(`https://team.example.com/c/${id}`)).toEqual({ origin: 'https://team.example.com', path: `/c/${id}` })
+    // the host part is the URL parser's (lower case, no default port)
+    expect(page(`https://ACME.${TEAM_DOMAIN}:443/c/${id}`)).toEqual({ origin: team, path: `/c/${id}` })
+    // a query and fragment are dropped, except a room's one ?m=<id>
+    expect(page(`${team}/c/${id}?next=https://evil.example#x`)).toEqual({ origin: team, path: `/c/${id}` })
+    expect(page(`${team}/c/${id}?m=${id}`)).toEqual({ origin: team, path: `/c/${id}` })
+    expect(page(`${team}/rooms/${id}?m=${id}&x=1`)).toEqual({ origin: team, path: `/rooms/${id}` })
+    expect(page(`${team}/rooms/${id}?m=..%2Fadmin`)).toEqual({ origin: team, path: `/rooms/${id}` })
+    // the join pages keep their own path (④ asks first); a page that is not one of these opens the team's start
+    expect(page(`${team}/join#t=0INpvAqjFG3OhdmwH4CfCuxr-mz7rx3dLOr1tEwbB7E`)).toBeNull()
+    for (const path of ['/', '', '/settings', '/admin/people', '/files', '/files/view?path=a', '/c', '/c/', '/rooms', '/projects/x/files', '/skills', '/login', '/c/a/b', `/c/${'a'.repeat(65)}`,
+      // encoded and normalized tricks: the path must be written as the parser reads it, ids are [A-Za-z0-9_-]
+      '//evil.example/c/x', '//c/x', '/c//x', '/c/x/../../admin', `/c/../c/${id}`, `/c/./${id}`, '/c/%2e%2e', '/c/%2Fevil.example', '/c/x%00', '/c/x%0a', '/c/a.b', '/c/a@evil.example',
+      '/c/x\\..\\admin', '\\evil.example/c/x', '/c/\u0000x', '/c/x\ty', '/c/x\ny', '/c/ｘ', '/c/x;y', '/c/x:y', '/C/x', '/rooms/x/t/', '/rooms/x/t/y/z'])
+      expect(page(team + path)).toBeNull()
+    // nothing that readDesktopLink refuses: another scheme, http, user:password, this machine, a host hidden by a backslash
+    for (const inner of [`http://acme.${TEAM_DOMAIN}/c/${id}`, `https://u:p@acme.${TEAM_DOMAIN}/c/${id}`, `https://${TEAM_DOMAIN}@evil.example/c/${id}`, `https://127.0.0.1/c/${id}`, `https://localhost/c/${id}`,
+      `javascript:alert(1)//acme.${TEAM_DOMAIN}/c/${id}`, `file:///c/${id}`, `data:text/html,/c/${id}`, `//evil.example/c/${id}`])
+      expect(page(inner)).toBeNull()
+    // a backslash ends the host (evil.example), and that page path is then not written as the parser reads it
+    expect(page(`https://evil.example\\@acme.${TEAM_DOMAIN}/c/${id}`)).toBeNull()
+    expect(desktopPagePath(`${LINK_SCHEME}://open?url=${enc(`${team}/c/${id}`)}&next=/x`)).toBeNull()
+    expect(desktopPagePath(`other://open?url=${enc(`${team}/c/${id}`)}`)).toBeNull()
+    expect(desktopPagePath(`${team}/c/${id}`)).toBeNull()
+  })
+  test('the page opens only on a team the app already has, by exact origin; any other link goes to ④', () => {
+    const win = readFileSync(join(import.meta.dir, '../../desktop/src/main/app-window.ts'), 'utf8')
+    const start = win.indexOf('  private openLinkedPage(raw: string): boolean {')
+    // the method alone (it ends at its own closing brace): the menu's openPage after it may load a page of a known team
+    const opener = win.slice(start, win.indexOf('\n  }\n', start) + 4)
+    expect(opener).toContain('const page = desktopPagePath(raw)')
+    expect(opener).toContain('this.teams.teams.find((x) => x.origin === page.origin)')
+    expect(opener).toContain('if (!page || !known) return false')
+    expect(opener).not.toMatch(/addTeam|fetch|loadURL/)
+    // (then a Google sign-in's code for the team on screen, which loads only that window: docs/decisions/20261122-google-login-apps.md)
+    expect(win).toMatch(/offerLink\(raw: string\) \{\n\s*if \(this\.openLinkedPage\(raw\)\) return\n(?:\s*\/\/.*\n)*\s*const google = this\.app \? googleSignInCode\(raw, \[this\.team\?\.origin, this\.currentOrigin\]\) : null\n\s*if \(google\) return void this\.openGoogleReturn\(google\)\n\s*const p = readDesktopLink\(raw\)/)
+  })
+  test('the one-time sign-in link (web "Continue in the Mac app") opens its page; only in a link from outside', () => {
+    const code = 'Zm9vYmFyYmF6cXV4MDEyMzQ1Njc4OWFiY2RlZmdoaWo'
+    expect(code).toHaveLength(43)
+    const team = `https://acme.${TEAM_DOMAIN}`
+    expect(readDesktopLink(link(`${team}/app-signin#c=${code}`))).toMatchObject({ ok: true, host: `acme.${TEAM_DOMAIN}`, hosted: true, entryPath: `/app-signin#c=${code}` })
+    // the code's shape: newToken exactly, the code alone in the fragment, no query
+    for (const inner of [`${team}/app-signin#c=${code}x`, `${team}/app-signin#c=${code.slice(1)}`, `${team}/app-signin#c=${code}&x=1`, `${team}/app-signin?c=${code}`, `${team}/app-signin?x=1#c=${code}`, `${team}/app-signin`])
+      expect(readDesktopLink(link(inner))).toEqual({ ok: false, error: 'link' })
+    // the outer link with a fragment of its own is no link (the code must be inside url=)
+    expect(readDesktopLink(`${link(`${team}/app-signin`)}#c=${code}`)).toBeNull()
+    // never this machine, never http
+    expect(readDesktopLink(link(`https://127.0.0.1/app-signin#c=${code}`))).toEqual({ ok: false, error: 'insecure' })
+    expect(readDesktopLink(link(`http://acme.${TEAM_DOMAIN}/app-signin#c=${code}`))).toEqual({ ok: false, error: 'insecure' })
+    // the first-run box refuses it (typed or pasted), so a code never opens the team's start in its place
+    expect(parseTeamAddress(`${team}/app-signin#c=${code}`)).toEqual({ ok: false, error: 'invalid' })
+    // it is never a page link (opened at once without ④): it always goes through ④
+    expect(desktopPagePath(link(`${team}/app-signin#c=${code}`))).toBeNull()
+    // the "renamed" answer's next address goes back through the box: the team's start then
+    expect(retypablePath(`/app-signin#c=${code}`)).toBe('/')
+    expect(retypablePath('/invite/abc')).toBe('/invite/abc')
+    // an update restart never opens it again
+    expect(resumePage('t1', `${team}/app-signin#c=${code}`, [team])).toBeNull()
+    expect(resumePage('t1', `${team}/app-signin`, [team])).toBeNull()
+    // the address shows on that page in the app
+    expect(isSignInPath('/app-signin')).toBe(true)
+    // a page that failed to load is logged without its fragment
+    const win = readFileSync(join(import.meta.dir, '../../desktop/src/main/app-window.ts'), 'utf8')
+    expect(win).toContain("debug('team page failed to load', code, url.split('#')[0])")
+  })
+  test('a new team owner setup page (/app-setup#c=<claim>) is never read from a link: only the create flow opens it', () => {
+    const claim = 'Zm9vYmFyYmF6cXV4MDEyMzQ1Njc4OWFiY2RlZmdoaWo'
+    const team = `https://acme.${TEAM_DOMAIN}`
+    // a claim in a link would make whoever opens it the owner of the sender's team, signed in as them
+    expect(readDesktopLink(link(`${team}/app-setup#c=${claim}`))).toEqual({ ok: false, error: 'invalid' })
+    for (const inner of [`${team}/app-setup#c=${claim}x`, `${team}/app-setup#c=${claim.slice(1)}`, `${team}/app-setup#c=${claim}&x=1`, `${team}/app-setup?c=${claim}`, `${team}/app-setup?x=1#c=${claim}`, `${team}/app-setup`, `${team}/APP-SETUP/#c=${claim}`])
+      expect(readDesktopLink(link(inner))).toEqual({ ok: false, error: 'invalid' })
+    // the sign-in link still works from outside
+    expect(readDesktopLink(link(`${team}/app-signin#c=${claim}`))).toMatchObject({ ok: true, entryPath: `/app-signin#c=${claim}` })
+    expect(readDesktopLink(`${link(`${team}/app-setup`)}#c=${claim}`)).toBeNull()
+    expect(readDesktopLink(link(`http://acme.${TEAM_DOMAIN}/app-setup#c=${claim}`))).toEqual({ ok: false, error: 'insecure' })
+    // the first-run box refuses it, typed or pasted
+    expect(parseTeamAddress(`${team}/app-setup#c=${claim}`)).toEqual({ ok: false, error: 'invalid' })
+    expect(desktopPagePath(link(`${team}/app-setup#c=${claim}`))).toBeNull()
+    expect(retypablePath(`/app-setup#c=${claim}`)).toBe('/')
+    // an update restart never opens it again; the address shows on it
+    expect(resumePage('t1', `${team}/app-setup#c=${claim}`, [team])).toBeNull()
+    expect(resumePage('t1', `${team}/APP-SETUP`, [team])).toBeNull()
+    expect(isSignInPath('/app-setup')).toBe(true)
+    // the create flow never logs the claim address: only the team origin
+    const flow = readFileSync(join(import.meta.dir, '../../desktop/src/main/create-team.ts'), 'utf8')
+    expect(flow).toContain("debug('create: opening the new team', origin)")
+    expect(flow.match(/debug\(/g)?.length).toBe(1)
+  })
   test('the link in a command line (Windows, Linux; a second instance)', () => {
     const l = link('https://acme.trina.app/invite/K-PTTVic_Q_pfdW4-06s4zsJJlKEInlO2rHLV9HryGk')
     expect(linkFromArgv(['/Applications/X.app/Contents/MacOS/X', '--allow-file-access-from-files', l])).toBe(l)
@@ -213,26 +459,30 @@ describe('links from outside (trina-ax://open?url=…) and screen ④', () => {
   test('every link goes through ④: the handlers only offer it, and only the answer connects', () => {
     const main = readFileSync(join(import.meta.dir, '../../desktop/src/main/main.ts'), 'utf8')
     const win = readFileSync(join(import.meta.dir, '../../desktop/src/main/app-window.ts'), 'utf8')
-    expect(main).toMatch(/app\.on\('open-url', \(e, url\) => \{\n\s*e\.preventDefault\(\)\n\s*onLink\(url\)/)
-    expect(main).toMatch(/const link = linkFromArgv\(argv\)\n\s*if \(link\) onLink\(link\)/)
+    expect(main).toMatch(/app\.on\('open-url', \(e, url\) => \{\n\s*e\.preventDefault\(\)\n\s*linkLog\('open-url', url\)\n\s*onLink\(url\)/)
+    expect(main).toMatch(/const link = linkFromArgv\(argv\)\n\s*linkLog\('second-instance', link\)\n\s*if \(link\) onLink\(link\)/)
     // onLink and the launch link reach the window only through offerLink
-    const onLink = main.slice(main.indexOf('function onLink('), main.indexOf("app.on('open-url'"))
+    const onLink = main.slice(main.indexOf('function onLink('), main.indexOf("if (primary) app.on('open-url'"))
     expect(onLink).toContain('win.offerLink(url)')
     expect(onLink).not.toMatch(/addTeam|openTeam|loadURL/)
     // offerLink fetches nothing; answerLink connects only with the gate's offer
     const offer = win.slice(win.indexOf('  offerLink(raw: string) {'), win.indexOf('  async answerLink('))
     expect(offer).not.toMatch(/fetch|addTeam|openTeam|loadURL/)
-    expect(win).toMatch(/const offer = this\.linkGate\.answer\(yes, host, Date\.now\(\)\)[\s\S]{0,200}if \(!offer\) return null[\s\S]{0,80}return this\.addTeam\(offer\.origin \+ offer\.entryPath, true\)/)
+    // a link to the start of the team on screen (a Google sign-in's "Back to the app") only brings the window forward
+    expect(offer).toMatch(/if \(this\.app && this\.mode !== 'offline' && isShownTeamStart\(raw, this\.team\?\.origin\)\) return\n/)
+    expect(win).toMatch(/const offer = this\.linkGate\.answer\(yes, host, Date\.now\(\)\)[\s\S]{0,200}if \(!offer\) return null[\s\S]{0,300}return this\.addTeam\(offer\.origin, true, offer\.entryPath\)/)
     // ④ counts from when the screen says it is up, and a team view taking over drops a waiting link
     expect(win).toContain('this.linkGate.shown(id, Date.now())')
-    expect(win).toMatch(/async openTeam\(id: string, entryPath = '\/'\) \{[\s\S]{0,200}this\.linkGate\.clear\(\)/)
+    expect(win).toMatch(/async openTeam\(id: string, entryPath = '\/', o: \{ startup\?: boolean \} = \{\}\) \{[\s\S]{0,300}this\.linkGate\.clear\(\)/)
     const welcome = readFileSync(join(import.meta.dir, '../../desktop/src/ui/welcome.ts'), 'utf8')
     expect(welcome).toContain('ui.welcome.linkShown(link.id)')
     // [연결] is off until ④ has been on screen as long as the gate wants (no click that silently does nothing)
     expect(welcome).toContain('const LINK_READY_MS = 650')
     expect(welcome).toContain('disabled: busy || !linkReady,')
     // a development run never takes the scheme over by itself
-    expect(main).toContain("if (app.isPackaged) app.setAsDefaultProtocolClient(LINK_SCHEME)")
+    // (and on Linux only the .deb: common/linux.ts registersLinkHandler, tests/unit/e-desktop-linux.test.ts)
+    expect(main).toContain("if (primary && registersLinkHandler(linuxStart)) app.setAsDefaultProtocolClient(LINK_SCHEME)")
+    expect(main).toContain("const linuxStart = { platform: process.platform, packaged: app.isPackaged, env: process.env }")
   })
   test('the dmg, Mac App Store and Microsoft Store builds declare the scheme', async () => {
     const base = (await import('../../desktop/electron-builder.config')).default as { protocols?: { name: string; schemes: string[] }[] }
@@ -245,9 +495,120 @@ describe('links from outside (trina-ax://open?url=…) and screen ④', () => {
     }
     expect(readFileSync(join(import.meta.dir, '../../editions/trina/microsoft-store/build-resources/appxmanifest.xml'), 'utf8')).toContain('${extensions}')
   })
+  test('the Windows uninstaller removes the link handler the app wrote, only when it points into the install folder (QA TC-383)', async () => {
+    const base = (await import('../../desktop/electron-builder.config')).default as { directories: { buildResources: string }; nsis: { include?: string; perMachine?: boolean } }
+    // named, so a missing file fails the build; per-user install stays (the app writes the handler under HKCU)
+    expect(base.nsis.include).toBe('installer.nsh')
+    expect(base.nsis.perMachine).toBe(false)
+    const nsh = readFileSync(join(import.meta.dir, '../../desktop', base.directories.buildResources, base.nsis.include!), 'utf8')
+    const code = nsh.split('\n').filter((l) => !l.trimStart().startsWith(';')).join('\n')
+    // the one scheme the app registers (every setAsDefaultProtocolClient call in the main process uses LINK_SCHEME)
+    expect(LINK_SCHEME).toBe(PRODUCT.linkScheme)
+    expect(code).toContain(`!define MYCEL_LINK_SCHEME "${PRODUCT.linkScheme}"`)
+    const main = readFileSync(join(import.meta.dir, '../../desktop/src/main/main.ts'), 'utf8')
+    const calls = main.match(/setAsDefaultProtocolClient\([^,)]+/g) ?? []
+    expect(calls.length).toBeGreaterThan(0)
+    for (const c of calls) expect(c).toBe('setAsDefaultProtocolClient(LINK_SCHEME')
+    // electron-builder inserts customUnInstall into the uninstall section; an update (old uninstaller, --updated) keeps the key
+    const macro = code.match(/!macro customUnInstall\n([\s\S]*?)!macroend/)?.[1] ?? ''
+    expect(macro).toMatch(/^\s*\$\{ifNot\} \$\{isUpdated\}\n/)
+    expect(macro).toContain('ReadRegStr $0 HKCU "Software\\Classes\\${MYCEL_LINK_SCHEME}\\shell\\open\\command" ""')
+    // the command must start with "<install dir>\ (Electron writes "<exe>" "%1"), or the key is someone else's and stays
+    expect(macro).toContain('StrCpy $1 "$\\"$INSTDIR\\"')
+    expect(macro).toMatch(/StrLen \$2 \$1\n\s*StrCpy \$3 \$0 \$2\n\s*\$\{if\} \$3 == \$1\n\s*DeleteRegKey HKCU "Software\\Classes\\\$\{MYCEL_LINK_SCHEME\}"\n\s*\$\{endIf\}/)
+    // two deletes only: the link key above and the Chrome pairing host key (#992), each only when it points into
+    // $INSTDIR; registers the uninstaller still uses come back as they were
+    expect(code.match(/DeleteRegKey|DeleteRegValue/g)).toEqual(['DeleteRegKey', 'DeleteRegKey'])
+    const host = code.match(/!macro mycelRemoveChromeHost ROOT\n([\s\S]*?)!macroend/)?.[1] ?? ''
+    expect(host).toMatch(/StrCpy \$1 "\$INSTDIR\\"\n\s*StrLen \$2 \$1\n\s*StrCpy \$3 \$0 \$2\n\s*\$\{if\} \$3 == \$1\n\s*DeleteRegKey HKCU "\$\{ROOT\}\\\$\{MYCEL_CHROME_HOST\}"\n\s*\$\{endIf\}/)
+    expect(macro.indexOf('!insertmacro mycelRemoveChromeHost')).toBeGreaterThan(macro.indexOf('Push $3'))
+    expect(macro.indexOf('!insertmacro mycelRemoveChromeHost')).toBeLessThan(macro.indexOf('Pop $3'))
+    for (const r of ['$0', '$1', '$2', '$3']) expect(macro.indexOf(`Push ${r}`)).toBeLessThan(macro.indexOf(`Pop ${r}`))
+  })
+  test('the Windows uninstaller removes voice input\'s downloaded model (not on an update), and nothing else of the user\'s', async () => {
+    const base = (await import('../../desktop/electron-builder.config')).default as { directories: { buildResources: string }; nsis: { include?: string } }
+    const nsh = readFileSync(join(import.meta.dir, '../../desktop', base.directories.buildResources, base.nsis.include!), 'utf8')
+    const code = nsh.split('\n').filter((l) => !l.trimStart().startsWith(';')).join('\n')
+    // the folder the app downloads into (main/whisper-dictation.ts whisperModelDir): %LOCALAPPDATA%\<data dir>\models\whisper
+    expect(code).toContain(`!define MYCEL_DATA_DIR "${PRODUCT.desktopDataDir}"`)
+    expect(PRODUCT.desktopDataDir.trim()).not.toBe('')
+    const { whisperModelDir } = await import('../../desktop/src/main/whisper-dictation')
+    expect(whisperModelDir({ LOCALAPPDATA: 'L' }, 'R', PRODUCT.desktopDataDir)).toBe(join('L', PRODUCT.desktopDataDir, 'models', 'whisper'))
+    const macro = code.match(/!macro customUnInstall\n([\s\S]*?)!macroend/)?.[1] ?? ''
+    const inside = macro.slice(macro.indexOf('${ifNot} ${isUpdated}'), macro.lastIndexOf('${endIf}'))
+    // one recursive delete, of exactly that folder; its parents only when empty (RMDir without /r); all inside the
+    // "not an update" branch, so an update keeps the model
+    expect(code.match(/RMDir[^\n]*/g)).toEqual([
+      'RMDir /r "$LOCALAPPDATA\\${MYCEL_DATA_DIR}\\models\\whisper"',
+      'RMDir "$LOCALAPPDATA\\${MYCEL_DATA_DIR}\\models"',
+      'RMDir "$LOCALAPPDATA\\${MYCEL_DATA_DIR}"',
+    ])
+    for (const l of code.match(/RMDir[^\n]*/g)!) expect(inside).toContain(l)
+    // (the one Delete is Send to's own shortcut: desktop-send-to.test.ts)
+    expect(code.replace('Delete "$APPDATA\\Microsoft\\Windows\\SendTo\\${MYCEL_SENDTO_NAME}.lnk"', '')).not.toMatch(/Delete\s|\$APPDATA|\$INSTDIR\\models/)
+  })
   test('④ strings name the host and never the page', () => {
     expect(t('ko', 'link.title', { host: 'acme.trina.app' })).toBe('acme.trina.app에 연결할까요?')
     expect(t('ko', 'link.body')).toBe('직접 받은 링크가 맞을 때만 연결하세요.')
+  })
+})
+
+describe('Sign in with Google: the code comes back for the team on screen (docs/decisions/20261122-google-login-apps.md)', () => {
+  const code = 'Abc_def-0123456789abcdefghijklmnopqrstuvwxy'
+  const team = `https://acme.${TEAM_DOMAIN}`
+  const lan = 'https://192.168.1.20:8443'
+  const link = (inner: string, fragment = `#code=${code}`) => `${LINK_SCHEME}://open?${new URLSearchParams({ url: inner })}${fragment}`
+  test('the team page /login/google with the code only in the fragment, for the team on screen', () => {
+    expect(code).toHaveLength(43)
+    expect(googleSignInCode(link(`${team}/login/google`), [team, team])).toBe(code)
+    // the window shows the office address: the link still names the team address Google returned to
+    expect(googleSignInCode(link(`${team}/login/google`), [team, lan])).toBe(code)
+    // another team, or no team on screen
+    expect(googleSignInCode(link(`https://other.${TEAM_DOMAIN}/login/google`), [team, team])).toBeNull()
+    expect(googleSignInCode(link(`${team}/login/google`), [null, undefined])).toBeNull()
+  })
+  test('nothing else: another page, a query, the code in the query, a short code, a second key, plain http', () => {
+    for (const raw of [
+      link(`${team}/`), link(`${team}/login`), link(`${team}/login/google/`), link(`${team}/login/google?x=1`),
+      link(`${team}/login/google#code=${code}`, ''), link(`${team}/login/google`, '#code=short'),
+      link(`${team}/login/google`, `#code=${code}&next=/x`), link(`${team}/LOGIN/GOOGLE`),
+      link(`http://acme.${TEAM_DOMAIN}/login/google`), link('https://127.0.0.1:8443/login/google'),
+      `${LINK_SCHEME}://open?url=${encodeURIComponent(`${team}/login/google`)}&x=1#code=${code}`,
+      `other://open?${new URLSearchParams({ url: `${team}/login/google` })}#code=${code}`,
+    ]) expect(googleSignInCode(raw, [team, team])).toBeNull()
+  })
+  test('the link goes the usual way otherwise; an update restart never reopens the page; the bridge says it can', () => {
+    // read as a link it is a bad one (a fragment on the app link): never a team load through screen ④
+    expect(readDesktopLink(link(`${team}/login/google`))).toBeNull()
+    expect(resumePage('t1', `${team}/login/google`, [team])).toBeNull()
+    expect(resumePage('t1', `${team}/login`, [team])).toEqual({ teamId: 't1', path: '/login' })
+    const main = readFileSync(join(import.meta.dir, '../../desktop/src/main/main.ts'), 'utf8')
+    expect(main.slice(main.indexOf("ipcMain.on('bridge:info'"), main.indexOf("ipcMain.handle('bridge:browser-run'"))).toContain('googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION')
+    const preload = readFileSync(join(import.meta.dir, '../../desktop/src/preload/app.ts'), 'utf8')
+    expect(preload).toContain('...(info?.googleSignIn ? { googleSignIn: info.googleSignIn } : {})')
+    // the window opens the page itself, at the address it shows, before any other reading of the link; never logs the code
+    const win = readFileSync(join(import.meta.dir, '../../desktop/src/main/app-window.ts'), 'utf8')
+    const offer = win.slice(win.indexOf('  offerLink(raw: string) {'), win.indexOf('  /** ④ is on screen for this offer'))
+    expect(offer.indexOf('googleSignInCode(raw, [this.team?.origin, this.currentOrigin])')).toBeGreaterThan(0)
+    expect(offer.indexOf('googleSignInCode(')).toBeLessThan(offer.indexOf('readDesktopLink(raw)'))
+    const open = win.slice(win.indexOf('  private openGoogleReturn(code: string) {'), win.indexOf("  /** The host strip's state:"))
+    expect(open).toContain('const app = this.app, origin = this.currentOrigin || this.team?.origin')
+    expect(open).toContain('loadURL(`${origin}${GOOGLE_APP_RETURN_PATH}#code=${code}`)')
+    expect(open).not.toMatch(/handoffLog\([^)]*\$\{code\}/)
+    expect(open).not.toMatch(/fetch|addTeam|openTeam/)
+  })
+})
+
+describe('a first start on a Mac that ran a dev build (0.5.7 DMG opened on localhost:19100)', () => {
+  test('a development run keeps its own settings folder; the installed app keeps the old name', () => {
+    expect(dataDirName(PRODUCT.desktopDataDir, true)).toBe(PRODUCT.desktopDataDir)
+    expect(dataDirName(PRODUCT.desktopDataDir, false)).not.toBe(PRODUCT.desktopDataDir)
+    expect(dataDirName('Team AX', false)).toBe('Team AX (dev)')
+  })
+  test('a team on this computer falls back to the team list at start; a real team does not', () => {
+    for (const o of ['http://localhost:19100', 'http://acme.localhost:19161', 'http://LOCALHOST:19100', 'https://localhost']) expect({ o, r: onThisComputer(o) }).toEqual({ o, r: true })
+    // the Office Mac's own server (scripts/install-macos.sh, 127.0.0.1:47820) is a real team that may still be starting
+    for (const o of ['http://127.0.0.1:47820', 'http://127.0.0.1:19100', 'http://[::1]:19100', 'https://acme.trina.app', 'https://qa.trina.app', 'https://192.168.1.5:8443', 'https://mini.local:8443', 'not a url', '']) expect({ o, r: onThisComputer(o) }).toEqual({ o, r: false })
   })
 })
 
@@ -324,7 +685,7 @@ describe('site permissions', () => {
   })
 })
 
-describe('site access "all", the team policy and Settings > Browser', () => {
+describe('site access "all", the team policy and Settings > AI browser', () => {
   test('the value survives a save and a restart; older files (no siteAccess / no policy) read as ask / allowed', () => {
     const p = new SitePermissions()
     expect(p.setSiteAccess('all')).toBe(true)
@@ -360,6 +721,65 @@ describe('site access "all", the team policy and Settings > Browser', () => {
     expect(restarted.siteAccess).toBe('ask')
     expect(restarted.setSiteAccess('all')).toBe(true)
     expect(restarted.siteAccess).toBe('all')
+  })
+
+  test('the person\'s "Allow all websites" on the team server (Me.user.webAllowAll): followed both ways', () => {
+    // on from the server opens every public site in this browser too, while the team allows it (docs/DECISIONS.md
+    // "Always allow on every card")
+    const p = new SitePermissions()
+    expect(p.setPersonPolicy(true)).toBe(true)
+    expect(p.siteAccess).toBe('all')
+    expect(p.isAllowed('site', 'shop.test')).toBe(true)
+    expect(p.isAllowed('private', 'nas.local')).toBe(false) // office-network addresses still ask
+    expect(p.setPersonPolicy(true)).toBe(false) // the same value again: nothing to save
+    expect(p.toJSON()).toEqual({ always: [], privateAlways: [], siteAccess: 'all', teamAllowsAll: true, personAllowsAll: true })
+    // the team does not allow "all": on from the server leaves it asking
+    const off = new SitePermissions()
+    off.setTeamPolicy(false)
+    expect(off.setPersonPolicy(true)).toBe(true)
+    expect(off.siteAccess).toBe('ask')
+    // turned off elsewhere (Settings on the web, the team): back to ask
+    expect(p.setPersonPolicy(false)).toBe(true)
+    expect(p.siteAccess).toBe('ask')
+    expect(p.toJSON()).toEqual({ always: [], privateAlways: [], siteAccess: 'ask', teamAllowsAll: true })
+    // an "all" saved before the server value existed (or never seen on): an absent or false value does not narrow it
+    const legacy = new SitePermissions({ always: [], privateAlways: [], siteAccess: 'all' })
+    expect(legacy.setPersonPolicy(false)).toBe(false)
+    expect(legacy.siteAccess).toBe('all')
+    // the last value survives a restart: an off that comes after it still narrows
+    const seen = new SitePermissions({ siteAccess: 'all', personAllowsAll: true })
+    const restarted = new SitePermissions(JSON.parse(JSON.stringify(seen.toJSON())))
+    expect(restarted.toJSON()).toMatchObject({ siteAccess: 'all', personAllowsAll: true })
+    expect(restarted.setPersonPolicy(false)).toBe(true)
+    expect(restarted.siteAccess).toBe('ask')
+    // junk in the file is "not seen on"
+    expect(new SitePermissions({ siteAccess: 'all', personAllowsAll: 'yes' as never }).setPersonPolicy(false)).toBe(false)
+    // another person signing in forgets it
+    const other = new SitePermissions({ siteAccess: 'all', personAllowsAll: true })
+    other.resetForNewPerson()
+    expect(other.toJSON()).not.toHaveProperty('personAllowsAll')
+  })
+
+  test('the window applies GET /api/me (common/me-policy.ts, AppWindow.fetchTeamInfo): an off narrows, an on widens, an older server changes nothing', () => {
+    const p = new SitePermissions({ always: [], privateAlways: [] })
+    const pane = { setTeamPolicy: (v: boolean) => { p.setTeamPolicy(v) }, setPersonPolicy: (v: boolean) => { p.setPersonPolicy(v) } }
+    // the person turned it on here (the app's window) and on the server
+    expect(p.setSiteAccess('all')).toBe(true)
+    applyMePolicy(pane, { team: { browserAllowAll: true }, user: { webAllowAll: true } })
+    expect(p.siteAccess).toBe('all')
+    // switched off elsewhere: this browser asks again
+    applyMePolicy(pane, { team: { browserAllowAll: true }, user: {} })
+    expect(p.siteAccess).toBe('ask')
+    // on again on the server: this browser opens every site again
+    applyMePolicy(pane, { team: { browserAllowAll: true }, user: { webAllowAll: true } })
+    expect(p.siteAccess).toBe('all')
+    // a browser set to "all" here with the server value never on (older server, or before this release): left as it is
+    const q = new SitePermissions({ always: [], privateAlways: [], siteAccess: 'all' })
+    applyMePolicy({ setTeamPolicy: (v) => { q.setTeamPolicy(v) }, setPersonPolicy: (v) => { q.setPersonPolicy(v) } }, { team: {}, user: {} })
+    expect(q.siteAccess).toBe('all')
+    // the team's policy off still turns it back
+    applyMePolicy({ setTeamPolicy: (v) => { q.setTeamPolicy(v) }, setPersonPolicy: (v) => { q.setPersonPolicy(v) } }, { team: { browserAllowAll: false }, user: {} })
+    expect(q.siteAccess).toBe('ask')
   })
 
   test('"all" covers public sites only: office-network, this computer and the team address still ask or stay blocked', () => {
@@ -515,13 +935,22 @@ describe('key input and URL redaction', () => {
 describe('bridge senders', () => {
   const origins = ['https://acme.treesoop.com', 'https://127.0.0.1:8443']
   test('only the top frame of the app view at a team origin is trusted', () => {
-    expect(isTrustedAppSender({ url: 'https://acme.treesoop.com/chats/1', isTop: true, isAppView: true }, origins)).toBe(true)
-    expect(isTrustedAppSender({ url: 'https://127.0.0.1:8443/', isTop: true, isAppView: true }, origins)).toBe(true)
-    expect(isTrustedAppSender({ url: 'https://acme.treesoop.com/', isTop: false, isAppView: true }, origins)).toBe(false)
-    expect(isTrustedAppSender({ url: 'https://acme.treesoop.com/', isTop: true, isAppView: false }, origins)).toBe(false)
-    expect(isTrustedAppSender({ url: 'https://evil.treesoop.com/', isTop: true, isAppView: true }, origins)).toBe(false)
-    expect(isTrustedAppSender({ url: 'about:srcdoc', isTop: true, isAppView: true }, origins)).toBe(false)
+    const acme = 'https://acme.treesoop.com'
+    expect(isTrustedAppSender({ url: 'https://acme.treesoop.com/chats/1', origin: acme, isTop: true, isAppView: true }, origins)).toBe(true)
+    expect(isTrustedAppSender({ url: 'https://127.0.0.1:8443/', origin: 'https://127.0.0.1:8443', isTop: true, isAppView: true }, origins)).toBe(true)
+    expect(isTrustedAppSender({ url: 'https://acme.treesoop.com/', origin: acme, isTop: false, isAppView: true }, origins)).toBe(false)
+    expect(isTrustedAppSender({ url: 'https://acme.treesoop.com/', origin: acme, isTop: true, isAppView: false }, origins)).toBe(false)
+    expect(isTrustedAppSender({ url: 'https://evil.treesoop.com/', origin: 'https://evil.treesoop.com', isTop: true, isAppView: true }, origins)).toBe(false)
+    expect(isTrustedAppSender({ url: 'about:srcdoc', origin: acme, isTop: true, isAppView: true }, origins)).toBe(false)
     expect(isTrustedAppSender(null, origins)).toBe(false)
+  })
+
+  test('a page at the team address whose document has an opaque origin (a sandbox CSP: /sandbox/frame as the whole page) is not trusted (QA TC-220)', () => {
+    expect(isTrustedAppSender({ url: 'https://acme.treesoop.com/sandbox/frame', origin: 'null', isTop: true, isAppView: true }, origins)).toBe(false)
+    // the URL and the document must agree; an unknown or empty document origin fails closed
+    expect(isTrustedAppSender({ url: 'https://acme.treesoop.com/', origin: 'https://127.0.0.1:8443', isTop: true, isAppView: true }, origins)).toBe(false)
+    expect(isTrustedAppSender({ url: 'https://acme.treesoop.com/', origin: '', isTop: true, isAppView: true }, origins)).toBe(false)
+    expect(isTrustedAppSender({ url: 'https://acme.treesoop.com/', origin: '://', isTop: true, isAppView: true }, origins)).toBe(false)
   })
 
   test('own screens are recognised by scheme and host', () => {
@@ -530,7 +959,7 @@ describe('bridge senders', () => {
     expect(isOwnUiUrl(`${UI_ORIGIN.replace('app', 'evil')}/x`)).toBe(false)
   })
 
-  test('the team page hears whether this is a Mac App Store build (store: Settings > Apps then offers no installer)', () => {
+  test('the team page hears whether this is a Mac App Store build (store: Settings > Get the apps then offers no installer)', () => {
     const main = readFileSync(join(import.meta.dir, '../../desktop/src/main/main.ts'), 'utf8')
     const info = main.slice(main.indexOf("ipcMain.on('bridge:info'"), main.indexOf("ipcMain.handle('bridge:browser-run'"))
     expect(info).toContain('fromApp(e) ?')
@@ -538,6 +967,20 @@ describe('bridge senders', () => {
     // always a boolean on the page; a team page from before the flag ignores it, a newer page reads a missing one as false
     const preload = readFileSync(join(import.meta.dir, '../../desktop/src/preload/app.ts'), 'utf8')
     expect(preload).toContain('store: info?.store === true')
+  })
+
+  // QA 0202: a new team's first screen (/app-setup) was English in a Korean app (the page knew only its own choice)
+  test("the team page hears the app's language when someone chose one, never the default English as a choice", () => {
+    const main = readFileSync(join(import.meta.dir, '../../desktop/src/main/main.ts'), 'utf8')
+    const info = main.slice(main.indexOf("ipcMain.on('bridge:info'"), main.indexOf("ipcMain.handle('bridge:browser-run'"))
+    expect(info).toContain('locale: chosenLocale()')
+    const chosen = main.slice(main.indexOf('const chosenLocale = '), main.indexOf('function setUiLocale('))
+    expect(chosen).toContain('uiPicked ? locale() : store?.loadLocale() ?? kit.locale ?? null')
+    expect(chosen).not.toContain('DEFAULT_UI_LOCALE')
+    const set = main.slice(main.indexOf('function setUiLocale('), main.indexOf('// ----------------------------------------------------------- own screens'))
+    expect(set.indexOf('uiPicked = true')).toBeLessThan(set.indexOf('if (next === locale()) return'))
+    const preload = readFileSync(join(import.meta.dir, '../../desktop/src/preload/app.ts'), 'utf8')
+    expect(preload).toContain("...(typeof info?.locale === 'string' ? { locale: info.locale } : {})")
   })
 })
 
@@ -585,8 +1028,8 @@ describe('UI strings', () => {
 
   test('ko, en and id have exactly the same keys and no empty strings', () => {
     const keys = Object.keys(STRINGS.ko).sort()
-    for (const l of ['en', 'id', 'ja', 'es'] as const) expect(Object.keys(STRINGS[l]).sort()).toEqual(keys)
-    for (const l of ['ko', 'en', 'id', 'ja', 'es'] as const) for (const k of keys) expect((STRINGS[l] as Record<string, string>)[k].length).toBeGreaterThan(0)
+    for (const l of ['en', 'id', 'ja', 'es', 'zh'] as const) expect(Object.keys(STRINGS[l]).sort()).toEqual(keys)
+    for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) for (const k of keys) expect((STRINGS[l] as Record<string, string>)[k].length).toBeGreaterThan(0)
   })
 
   test('placeholders are the same in every language', () => {
@@ -597,6 +1040,7 @@ describe('UI strings', () => {
       expect(ph(STRINGS.id[k])).toBe(ph(STRINGS.ko[k]))
       expect(ph(STRINGS.ja[k])).toBe(ph(STRINGS.en[k]))
       expect(ph(STRINGS.es[k])).toBe(ph(STRINGS.en[k]))
+      expect(ph(STRINGS.zh[k])).toBe(ph(STRINGS.en[k]))
     }
   })
 
@@ -606,12 +1050,14 @@ describe('UI strings', () => {
     expect(asUiLocale('in')).toBe('id')
     expect(asUiLocale('ja-JP')).toBe('ja')
     expect(asUiLocale('es-MX')).toBe('es')
+    for (const tag of ['zh', 'zh-CN', 'zh-Hans', 'zh-SG', 'zh-TW', 'zh-HK', 'zh_Hans_CN']) expect(asUiLocale(tag)).toBe('zh')
     expect(asUiLocale('fr-FR')).toBeNull()
     expect(asUiLocale({ locale: 'ko' })).toBeNull()
     expect(asUiLocale('ko'.padEnd(40, 'x'))).toBeNull()
-    expect(UI_LOCALES.map((l) => l.label)).toEqual(['English', '한국어', 'Bahasa Indonesia', '日本語', 'Español'])
-    for (const l of ['en', 'id', 'ja', 'es'] as const) for (const [k, v] of Object.entries(STRINGS[l])) expect({ l, k, korean: /[\uAC00-\uD7A3]/.test(v) }).toEqual({ l, k, korean: false })
+    expect(UI_LOCALES.map((l) => l.label)).toEqual(['English', '한국어', 'Bahasa Indonesia', '日本語', 'Español', '简体中文'])
+    for (const l of ['en', 'id', 'ja', 'es', 'zh'] as const) for (const [k, v] of Object.entries(STRINGS[l])) expect({ l, k, korean: /[\uAC00-\uD7A3]/.test(v) }).toEqual({ l, k, korean: false })
     expect(t('en', 'perm.site.title', { host: 'shop.test' })).toBe('The AI wants to use shop.test')
+    expect(t('zh', 'perm.site.title', { host: 'shop.test' })).toBe('AI 想要使用shop.test')
     expect(t('ko', 'err.notTeamServer')).toBe(`이 주소는 ${PRODUCT.displayName} 팀 서버가 아니에요.`)
   })
 })
@@ -691,8 +1137,17 @@ describe("the team page's file chooser (Mac App Store build)", () => {
     expect(answer).toContain('const opened = documents')
     expect(answer.indexOf('if (!sameDocument()) return')).toBeGreaterThan(answer.indexOf('r.canceled'))
     expect(answer.indexOf('if (!sameDocument()) return')).toBeLessThan(answer.indexOf("'DOM.setFileInputFiles'"))
-    // the in-app browser pane does not get it
-    expect(readFileSync(join(import.meta.dir, '../../desktop/src/main/pane/pane.ts'), 'utf8')).not.toContain('setInterceptFileChooserDialog')
+    // the in-app browser pane does not get this answer: there file choosers are intercepted only while the AI drives
+    // (file_upload takes the one its click opens, any other is closed: docs/decisions/20261126-browser-file-upload.md)
+    // and the person's own clicks open the system's picker as before
+    const pane = readFileSync(join(import.meta.dir, '../../desktop/src/main/pane/pane.ts'), 'utf8')
+    expect(pane).not.toContain('showOpenDialog')
+    // on: intercept() and a frame of another site attached while it is on; off: stopIntercepting(). Never answered with
+    // a dialog of the app's own
+    const turns = [...pane.matchAll(/'Page\.setInterceptFileChooserDialog', \{ enabled: (\w+)[^}]*\}/g)].map((m) => m[1])
+    expect(turns.filter((x) => x === 'false').length).toBe(2)
+    expect(turns.length).toBe(5)
+    expect(pane).toContain('if (this.driving === 0) this.stopIntercepting()')
   })
 })
 
@@ -792,6 +1247,35 @@ describe('the right-click menu (team page and own screens)', () => {
     expect(menu).toContain('saveImage: () => teamPage() && saveableImage(p.srcURL, o.allowedOrigins()) && wc.downloadURL(p.srcURL)')
     expect(readFileSync(join(import.meta.dir, '../../desktop/src/main/pane/pane.ts'), 'utf8')).not.toContain('context-menu')
   })
+  // 이미지 복사 through the app (DesktopBridge.copyImage, web/src/lib/copyImage.ts): the PNG bytes the team page read
+  // itself, nothing fetched by the app; anything else refused
+  test('the clipboard takes only PNG bytes of a sane size from the team page', () => {
+    const header = (w: number, h: number) => {
+      const b = new Uint8Array(64)
+      b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
+      new DataView(b.buffer).setUint32(16, w)
+      new DataView(b.buffer).setUint32(20, h)
+      return b
+    }
+    const png = header(40, 30)
+    expect(clipboardPng(png)).toBe(png)
+    // a small file that claims a huge picture is not decoded
+    expect(clipboardPng(header(CLIPBOARD_PNG_SIDE + 1, 10))).toBeNull()
+    expect(clipboardPng(header(10, 0))).toBeNull()
+    expect(clipboardPng(png.slice(0, 20))).toBeNull()
+    const jpeg = png.slice()
+    jpeg.set([0xff, 0xd8, 0xff])
+    expect(clipboardPng(jpeg)).toBeNull()
+    for (const x of ['iVBORw0KGgo=', [0x89, 0x50], null, undefined, new ArrayBuffer(64), { length: 64 }]) expect(clipboardPng(x)).toBeNull()
+    const big = new Uint8Array(CLIPBOARD_PNG_MAX + 1)
+    big.set(png.subarray(0, 24))
+    expect(clipboardPng(big)).toBeNull()
+    const main = readFileSync(join(import.meta.dir, '../../desktop/src/main/main.ts'), 'utf8')
+    const handler = main.slice(main.indexOf("ipcMain.handle('bridge:copy-image'"), main.indexOf("ipcMain.handle('bridge:folder-problem'"))
+    expect(handler).toContain('fromApp(e) ? clipboardPng(bytes) : null')
+    for (const word of [/fetch\(/, /net\.request/, /downloadURL/, /loadURL/]) expect(handler).not.toMatch(word)
+    expect(readFileSync(join(import.meta.dir, '../../desktop/src/preload/app.ts'), 'utf8')).toContain("copyImage: (png) => ipcRenderer.invoke('bridge:copy-image'")
+  })
 })
 
 describe('quitting', () => {
@@ -806,5 +1290,45 @@ describe('quitting', () => {
     // asked again from a new task: a quit asked while Electron still handles the held-back one is ignored
     expect(willQuit).toContain('setTimeout(() => app.quit(), 0)')
     expect(willQuit.match(/app\.quit\(\)/g)).toHaveLength(1)
+  })
+})
+
+describe('the Mac dmg window', () => {
+  test('opens on the Trina background with the two icons over its spots', async () => {
+    type Dmg = { background: string; window?: unknown; iconSize: number; contents: { x: number; y: number; type: string; path?: string }[] }
+    const base = (await import('../../desktop/electron-builder.config')).default as { dmg: Dmg }
+    const dmg = base.dmg
+    const size = (f: string) => {
+      const b = readFileSync(join(import.meta.dir, '../../desktop', f))
+      return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) }
+    }
+    // electron-builder joins background.png with background@2x.png (same name + @2x) into one retina TIFF
+    expect(dmg.background).toBe('build-resources/background.png')
+    const one = size(dmg.background), two = size(dmg.background.replace('.png', '@2x.png'))
+    expect(two).toEqual({ w: one.w * 2, h: one.h * 2 })
+    // electron-builder makes the window the picture's size, title bar (32 points on macOS 26) included: no `window`, and
+    // the picture is the 420 points of art plus 32
+    expect(dmg.window).toBeUndefined()
+    expect(one).toEqual({ w: 660, h: 420 + 32 })
+    // the app on the left, Applications on the right, on the art's two spots (scripts/dmg-background.svg), icons 144 points
+    expect(dmg.contents).toEqual([
+      { x: 170, y: 210, type: 'file' },
+      { x: 490, y: 210, type: 'link', path: '/Applications' },
+    ])
+    expect(dmg.iconSize).toBe(144)
+    expect((base.dmg as Dmg & { iconTextSize?: number }).iconTextSize).toBe(13)
+    const svg = readFileSync(join(import.meta.dir, '../../desktop/scripts/dmg-background.svg'), 'utf8')
+    expect(svg).toContain(`viewBox="0 0 ${one.w} ${one.h}"`)
+    // the SVG's notes name the same two spots (keeps its comment true)
+    for (const c of dmg.contents) expect(svg).toContain(`(${c.x},${c.y})`)
+    // the drawn chevron: three marks at the icons' height, all between the two icons (144 points wide)
+    const [app, apps] = dmg.contents
+    const marks = [...svg.matchAll(/<path d="M(\d+) (\d+) L(\d+) (\d+) L\d+ \d+"/g)].map((m) => ({ x0: +m[1], tip: +m[3], y: +m[4] }))
+    expect(marks).toHaveLength(3)
+    for (const m of marks) {
+      expect(m.y).toBe(app.y)
+      expect(m.x0).toBeGreaterThan(app.x + 72)
+      expect(m.tip).toBeLessThan(apps.x - 72)
+    }
   })
 })

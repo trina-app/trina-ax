@@ -1,49 +1,78 @@
-// The chat's title in the chat header, as a menu (main's TitleMenu): Rename, "Move to project…" ("Change project…"
-// whenever the chat is in a project, also one the person can no longer see), "프로젝트 사람들과 공유…" for a chat of
-// one person in a project whose new chats are shared (components/chat/ShareChat.tsx: the server's check, then a confirm
-// when one comes back), Delete. The move item is here so that it works on a phone too, where the header has no room for
+// The chat's title in the chat header, as a menu (main's TitleMenu): "상단에 고정" / "고정 해제" first, the row menu's own
+// item, icon and call (components/chat/chatMenuItems.tsx; docs/DECISIONS.md "Pinned chats": anyone who sees the chat),
+// then Rename, "Move to project" ("Change project"
+// whenever the chat is in a project, also one the person can no longer see), Delete. The move item is here so that it works on a phone too, where the header has no room for
 // more buttons. "링크 복사" (the chat's address, for whoever may open it) is first, and is there for every chat that
 // has been made, so the title is a menu even when the person may change nothing.
 // A shared project chat (docs/DECISIONS.md "Shared project chats") offers only what the person may do: rename for its
 // creator, delete for its creator or a project editor, never a move (it stays in its project) and never a share (it is
-// shared). With nothing to offer the title is a plain heading.
-import { FolderInput, Link2, Pencil, Trash2, Users } from 'lucide-react'
-import { useState } from 'react'
+// shared). With nothing to offer the title is a plain heading. A shared chat also offers "Continue in a chat only you
+// see" (docs/decisions/20261126-chat-fork.md): a new chat only I see in the same project with this conversation so far,
+// where my memories and apps work (the AI points here when asked for one in a shared chat); my own chat "Fork", and a
+// fork under a chat "Detach to top level" (docs/decisions/20261126-chat-fork-tree.md, components/chat/forkItems.tsx).
+// No "Share" here any more: it is the button at the top right of the chat's header (docs/DECISIONS.md "Share in the title
+// row"; pages/Chat.tsx, components/HeaderShare.tsx), one place for it. A chat someone shared with me offers "Hide from my list" (its creator never hides it) and "Leave this chat", and "Continue in a chat
+// only you see" makes the copy outside projects.
+// "Open in the app" (QA TC-2266; lib/team-link.ts pageOpenInAppHref) opens this chat in the desktop app, in a computer's
+// web browser on macOS or Windows only (not at phone width, not inside the apps); a room's and a project's menus have it too.
+// The items and their order are the one list's (components/menus/entityMenu.tsx; docs/decisions/20261126-shared-menus.md).
+import { PRODUCT } from '@mycel/shared'
 import type { Chat } from '@mycel/shared/api'
 import { useT } from '../../i18n'
 import { useMe } from '../../store/session'
-import { useProjects } from '../../store/projects'
-import { TitleMenu, type TitleMenuItem } from '../TitleMenu'
-import { mayShareChat, ShareChatFlow } from './ShareChat'
+import { mayHideChat, mayLeaveChat } from '../../lib/sharedChat'
+import { clientKind } from '../../lib/desktop'
+import { platform } from '../../lib/pwa'
+import { pageOpenInAppHref } from '../../lib/team-link'
+import { useMediaQuery } from '../ui'
+import { TitleMenu } from '../TitleMenu'
+import { menuItem, orderMenu } from '../menus/entityMenu'
 import { useCopyChatLink } from './copyChatLink'
+import { moveLabel } from './ChatProject'
+import { useForkItems } from './forkItems'
 
-type MenuChat = Pick<Chat, 'projectId'> & Partial<Pick<Chat, 'id' | 'shared' | 'confidential' | 'deletedAt'>>
+type MenuChat = Pick<Chat, 'projectId'> & Partial<Pick<Chat, 'id' | 'title' | 'shared' | 'confidential' | 'deletedAt' | 'pinnedAt' | 'sideRoomId' | 'schedule' | 'muted' | 'notifyLevel' | 'forkParents'>>
 
-export function ChatTitleMenu({ chat, title, onRename, onMove, onDelete }: { chat: MenuChat; title: string; onRename?: () => void; onMove?: () => void; onDelete?: () => void }) {
+export function ChatTitleMenu({ chat, title, compact, linkInShare = false, onPin, onNotify, onMute, onRename, onMove, onDelete, onFork, onDetach, onHide, onLeave }: { chat: MenuChat; title: string; compact?: boolean
+  /** Share (its dialog has "Copy link") is in the header for me: no second "Copy link" here */
+  linkInShare?: boolean; onPin?: () => void; onNotify?: () => void; onMute?: () => void; onRename?: () => void; onMove?: () => void; onDelete?: () => void; onFork?: () => void; onDetach?: () => void; onHide?: () => void; onLeave?: () => void }) {
   const t = useT()
-  const safeOps = !!useMe()?.server.allChatsConfidential
-  // the project as this window knows it (store/projects.ts; the header's project name keeps it fresh)
-  const project = useProjects((s) => (chat.projectId ? s.byId[chat.projectId] : undefined))
-  const [sharing, setSharing] = useState(false)
+  const me = useMe()
+  const forkItems = useForkItems(chat, { testId: 'chat', onFork, onDetach })
   const copyLink = useCopyChatLink()
-  const share = !!chat.id && mayShareChat(chat, project, safeOps)
-  const items: TitleMenuItem[] = [
-    ...(chat.id ? [{ label: t('rooms.menu.copyLink'), icon: <Link2 size={14} aria-hidden />, onSelect: () => void copyLink({ id: chat.id!, shared: chat.shared }), testId: 'chat-copy-link' }] : []),
-    ...(onRename ? [{ label: t('chat.rename'), icon: <Pencil size={14} aria-hidden />, onSelect: onRename, testId: 'chat-rename' }] : []),
-    ...(onMove ? [{ label: t(chat.projectId ? 'chat.project.change' : 'chat.project.add'), icon: <FolderInput size={14} aria-hidden />, onSelect: onMove, testId: 'chat-project-move' }] : []),
-    ...(share ? [{ label: t('chat.shareChat.menu'), icon: <Users size={14} aria-hidden />, onSelect: () => setSharing(true), testId: 'chat-share' }] : []),
-    ...(onDelete ? [{ label: t('common.delete'), icon: <Trash2 size={14} aria-hidden />, onSelect: onDelete, danger: true, testId: 'chat-delete' }] : []),
-  ]
+  const phone = useMediaQuery('(max-width: 767.98px)')
+  // "Open in the app": my own chats only; a shared chat's menu is kept short (docs/decisions/
+  // 20261210-group-chat-polish.md); its project's menu and a room's still have it
+  const appHref = chat.id && !chat.deletedAt && !chat.shared ? pageOpenInAppHref({ scheme: PRODUCT.linkScheme, origin: typeof location === 'undefined' ? '' : location.origin, path: `/c/${chat.id}`, platform: platform(), client: clientKind(), phone }) : null
+  // the one list's order (components/menus/entityMenu.tsx), as the row's "···"
+  const items = orderMenu([
+    ...(chat.id && onPin ? [menuItem(t, chat.pinnedAt ? 'unpin' : 'pin', { onSelect: onPin, testId: chat.pinnedAt ? 'chat-unpin' : 'chat-pin' })] : []),
+    // a shared chat is a group chat: "Notifications" opens my level for it, all, mentions or off (docs/decisions/
+    // 20261210-shared-chat-group-chat.md; GroupChat.tsx ChatNotifyMenu), in place of Mute; also a project's chat
+    // (only where it is a group chat: shared with someone else, not a room's side chat: Chat.tsx groupView)
+    ...(chat.id && chat.shared && !chat.deletedAt && onNotify ? [menuItem(t, 'notify', { onSelect: onNotify, testId: 'chat-notify' })] : []),
+    // a room's side chat shared with people keeps its old "Mute this chat" / "Unmute this chat" (chat/message-notices.ts)
+    ...(chat.id && chat.shared && !chat.projectId && !chat.deletedAt && !onNotify && onMute ? [menuItem(t, chat.muted ? 'unmute' : 'mute', { onSelect: onMute, testId: chat.muted ? 'chat-unmute' : 'chat-mute' })] : []),
+    ...(chat.id && !linkInShare ? [menuItem(t, 'copyLink', { onSelect: () => void copyLink({ id: chat.id!, shared: chat.shared, projectId: chat.projectId, confidential: chat.confidential, deletedAt: chat.deletedAt, sideRoomId: chat.sideRoomId }), testId: 'chat-copy-link' })] : []),
+    ...(appHref ? [menuItem(t, 'openInApp', { onSelect: () => { location.href = appHref }, testId: 'chat-open-in-app' })] : []),
+    ...(onRename ? [menuItem(t, 'rename', { onSelect: onRename, testId: 'chat-rename' })] : []),
+    ...(onMove ? [menuItem(t, 'move', { label: t(moveLabel(chat)), onSelect: onMove, testId: 'chat-project-move' })] : []),
+    // Fork (my own chat) or "Continue in a chat only you see" (a shared one), and Detach to top level for a fork under a
+    // chat (components/chat/forkItems.tsx: only where the server forks it; a guest only in their own project's chat
+    // while they have AI)
+    ...forkItems,
+    // one of "Hide from my list" and "Leave" (docs/decisions/20261210-group-chat-polish.md): Hide, which everyone it
+    // reached may do; Leave is in the who-sees dialog (the line under the box: ChatShareDialog's footer), and here only
+    // where Hide is not offered
+    ...(onHide && me && mayHideChat(chat, me.user.id) ? [menuItem(t, 'hide', { onSelect: onHide, testId: 'chat-hide' })] : []),
+    ...(onLeave && me && mayLeaveChat(chat, me.user.id) && !(onHide && mayHideChat(chat, me.user.id)) ? [menuItem(t, 'leave', { label: t('chat.leave'), onSelect: onLeave, testId: 'chat-leave' })] : []),
+    ...(onDelete ? [menuItem(t, 'delete', { onSelect: onDelete, testId: 'chat-delete' })] : []),
+  ])
   if (!items.length)
     return (
-      <h1 className="min-w-0 truncate px-1.5 font-medium text-ink" data-testid="chat-title">
+      <h1 className="min-w-0 truncate px-1.5 font-medium text-ink" title={title} data-testid="chat-title">
         {title}
       </h1>
     )
-  return (
-    <>
-      <TitleMenu name={title} heading="chat-title" testId="chat-menu" items={items} />
-      {sharing && chat.id && <ShareChatFlow chatId={chat.id} ask onClose={() => setSharing(false)} />}
-    </>
-  )
+  return <TitleMenu name={title} heading="chat-title" testId="chat-menu" items={items} compact={compact} />
 }

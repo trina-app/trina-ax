@@ -35,7 +35,7 @@ test('run now: a new chat now, the schedule stays; a paused task says it does no
   await expect(item.getByTestId('schedule-paused-hint')).toHaveText('꺼진 동안에는 예약 시각이 와도 실행되지 않아요.')
   // run now while paused: it runs once, stays paused; the run is in the history, linked to its chat
   await item.getByTestId('schedule-run-now').click()
-  const toast = page.getByText('지금 실행했어요. 결과는 새 기록에 남아요.')
+  const toast = page.getByText('지금 실행했어요. 결과는 새 채팅에 남아요.')
   await expect(toast).toBeVisible()
   await expect(sw).not.toBeChecked()
   await expect(item.getByTestId('schedule-run-link')).toHaveAttribute('href', /\/c\/[0-9a-f-]+$/)
@@ -53,7 +53,7 @@ test('run now: a new chat now, the schedule stays; a paused task says it does no
   expect(realErrors(errors)).toEqual([])
 })
 
-test('the Last run block: one heading, the run on its way after Run now, then its result, without a reload; rooms by name', async ({ page }) => {
+test('the Runs list: one heading, the run on its way after Run now, then its result, without a reload; rooms by name', async ({ page }) => {
   await reset(page)
   const errors = watchConsole(page)
   // a room the owner is in and one they are not in, named in the instruction by id as the AI writes it
@@ -65,7 +65,7 @@ test('the Last run block: one heading, the run on its way after Run now, then it
   const item = await open(page, '영업 대화 요약')
   const instructions = item.getByTestId('schedule-instructions')
   await expect(instructions).toContainText('#영업팀')
-  await expect(instructions).toContainText('참여하지 않은 대화방')
+  await expect(instructions).toContainText('참여하지 않은 대화')
   await expect(instructions).not.toContainText(SALES)
   await expect(instructions).not.toContainText(HR)
   // a copy of the instruction gives the ids a run reads, never a name
@@ -79,13 +79,15 @@ test('the Last run block: one heading, the run on its way after Run now, then it
   await expect(history).toContainText('아직 실행한 적이 없어요.')
   await item.getByTestId('schedule-run-now').click()
   // on its way: said once, under the one heading, linked to its chat
-  await expect(history.getByTestId('schedule-outcome')).toHaveAttribute('data-outcome', 'running')
+  const run = history.getByTestId('schedule-run-link')
+  await expect(run).toHaveAttribute('data-outcome', 'running')
   await expect(history).toContainText('실행 중')
-  await expect(history.getByTestId('schedule-run-link')).toHaveAttribute('href', /\/c\/[0-9a-f-]+$/)
-  // it ends: the block follows (the run's chat.updated), no reload
-  await expect(history.getByTestId('schedule-outcome')).toHaveAttribute('data-outcome', 'done')
-  await expect(history.getByTestId('schedule-outcome')).toHaveText(/^성공 · /)
-  expect((await history.innerText()).split('마지막 실행').length - 1).toBe(1)
+  await expect(run).toHaveAttribute('href', /\/c\/[0-9a-f-]+$/)
+  // it ends: the row follows (the run's chat.updated), no reload; one row, one heading
+  await expect(run).toHaveAttribute('data-outcome', 'done')
+  await expect(run).toContainText(/성공 · \d+/)
+  await expect(run).toHaveCount(1)
+  expect((await history.innerText()).split('실행 기록').length - 1).toBe(1)
   // the list card reads the room by name too
   await page.goto('/scheduled')
   const card = page.getByTestId('schedule-item').filter({ hasText: '영업 대화 요약' })
@@ -148,7 +150,8 @@ test('edit: the same schedule card as creation (a long-query address listed apar
   await expect(dialog).toHaveCount(0)
   await expect(page.getByText('예약 작업을 바꿨어요.')).toBeVisible()
   await expect(item).toContainText('매일 회의록 요약')
-  await expect(item.getByTestId('schedule-repeats')).toContainText('매일 08:30')
+  // on the reader's clock with the team's time as a note when the browser is not in Seoul (audit 2026-12-02 A3)
+  await expect(item.getByTestId('schedule-repeats')).toContainText(/매일 08:30|서울 시간 08:30/)
   const log = (await (await page.request.post('/__test/log')).json()) as string[]
   expect(log.filter((l) => /^(POST|PUT) \/api\/schedules\/[^/]+(\/edit)?$/.test(l)).map((l) => l.split(' ')[0] + (l.endsWith('/edit') ? ' edit' : ''))).toEqual(['POST edit', 'POST edit', 'POST edit', 'PUT'])
   // the refused past date is the one 400
@@ -171,4 +174,48 @@ test('edit a template: its time and folders only, no card', async ({ page }) => 
   await expect(dialog).toHaveCount(0)
   await expect(item.getByTestId('schedule-repeats')).toContainText('07:15')
   await expect(item.getByTestId('schedule-repeats')).toContainText('수요일')
+})
+
+test('edit: several weekdays, the last day of the month, every few hours, cron (docs/decisions/20261118-shared-schedules-any-frequency.md)', async ({ page }) => {
+  await reset(page)
+  await task(page, { postsIn: { chatId: 'chat-shared-1', title: '팔콘 주간 회의' } })
+  await signIn(page)
+  const item = await open(page)
+  // a task made in a shared chat says where it posts
+  await expect(item.getByTestId('schedule-posts-in')).toContainText('팔콘 주간 회의')
+  await page.getByTestId('schedule-menu').click()
+  await page.getByTestId('schedule-edit').click()
+  const dialog = page.getByRole('dialog', { name: '예약 작업 수정' })
+  // weekly: day chips, Monday on; add Thursday
+  const thu = dialog.getByTestId('schedule-edit-weekday-4')
+  await expect(dialog.getByTestId('schedule-edit-weekday-1')).toHaveAttribute('aria-pressed', 'true')
+  await thu.click()
+  await expect(thu).toHaveAttribute('aria-pressed', 'true')
+  await new AxeBuilder({ page }).include('[role="dialog"]').analyze().then((r) => expect(r.violations.map((v) => v.id)).toEqual([]))
+  await dialog.getByTestId('schedule-edit-check').click()
+  await expect(dialog.getByTestId('ask-card')).toContainText('일정: 매주 월요일 및 목요일 09:00')
+  await dialog.getByTestId('schedule-edit-back').click()
+  // the last day of the month
+  await dialog.getByTestId('schedule-edit-repeat').selectOption('monthly')
+  await dialog.getByTestId('schedule-edit-day').selectOption('last')
+  await dialog.getByTestId('schedule-edit-check').click()
+  await expect(dialog.getByTestId('ask-card')).toContainText('일정: 매월 마지막 날 09:00')
+  await dialog.getByTestId('schedule-edit-back').click()
+  // every 3 hours
+  await dialog.getByTestId('schedule-edit-repeat').selectOption('interval')
+  await dialog.getByTestId('schedule-edit-every').fill('3')
+  await dialog.getByTestId('schedule-edit-unit').selectOption('hours')
+  await dialog.getByTestId('schedule-edit-check').click()
+  await expect(dialog.getByTestId('ask-card')).toContainText('180분마다')
+  await dialog.getByTestId('schedule-edit-back').click()
+  // cron: no time field; a cron schedule with four parts cannot be checked
+  await dialog.getByTestId('schedule-edit-repeat').selectOption('cron')
+  await expect(dialog.getByTestId('schedule-edit-time')).toHaveCount(0)
+  await dialog.getByTestId('schedule-edit-cron').fill('*/30 9-18 * *')
+  await expect(dialog.getByTestId('schedule-edit-check')).toBeDisabled()
+  await dialog.getByTestId('schedule-edit-cron').fill('*/30 9-18 * * 1-5')
+  await dialog.getByTestId('schedule-edit-check').click()
+  await dialog.getByTestId('ask-card').getByRole('button', { name: '바꾸기', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(item.getByTestId('schedule-repeats')).toContainText('*/30 9-18 * * 1-5')
 })

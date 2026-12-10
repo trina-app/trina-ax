@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { OWNER, reset, signIn, watchConsole } from './helpers'
+import { newChatButton, signOut } from './nav'
 import { PRODUCT } from '@mycel/shared'
 import { PRODUCT_NAMED_AFTER_AI } from '@mycel/shared/api'
 import { DICTS } from '../../src/i18n'
@@ -28,7 +29,7 @@ test.describe('first-run setup in an English browser', () => {
     const account = page.getByRole('group', { name: '내 계정 · 팀장' })
     await expect(account.getByLabel('비밀번호 확인')).toHaveCount(0)
     await expect(page.getByTestId('setup-section-team').getByLabel('팀 이름')).toBeVisible()
-    await page.getByLabel('설치 토큰').fill('setup-token-0123456789')
+    await page.getByLabel('설정 코드').fill('setup-token-0123456789')
     await page.getByTestId('setup-team').fill('Acme Korea')
     await account.getByLabel('내 이름').fill('Kim Owner')
     await account.getByLabel('아이디').fill('kim')
@@ -39,52 +40,64 @@ test.describe('first-run setup in an English browser', () => {
     await page.getByRole('button', { name: '팀 만들고 시작하기' }).click()
     // the new team's owner goes to the welcome steps first (pages/Welcome.tsx); the sidebar's setup row then offers to
     // continue them on every other page (docs/DECISIONS.md "W5")
+    // a Mac or Windows browser (Playwright's Desktop Chrome says Windows) is first offered the desktop app (pages/OpenApp.tsx)
+    await expect(page).toHaveURL(/\/open-app$/)
+    await page.getByTestId('open-app-browser').click()
     await expect(page).toHaveURL(/\/welcome$/)
     // five steps (도구 연결 and the invite counted), and nothing above the first (no team question: every team gets its
     // start when it is left); no setup row on the steps themselves
     await expect(page.getByTestId('welcome-progress')).toContainText('1/5 회사 소개')
-    await expect(page.getByTestId('welcome-progress')).toContainText('4/5 도구 연결')
+    await expect(page.getByTestId('welcome-progress')).toContainText('4/5 팀 도구')
     await expect(page.getByTestId('welcome-progress')).toContainText('5/5 팀원 초대')
     await expect(page.getByTestId('welcome-pack-line')).toHaveCount(0)
     await expect(page.getByTestId('setup-row')).toHaveCount(0)
     await page.goto('/')
     await expect(page.getByRole('heading', { name: /Kim Owner님/ })).toBeVisible()
-    // a computer: the sidebar's row stands for the steps (Home has no row of its own there)
-    await expect(page.getByTestId('setup-row-link')).toContainText('설정 이어서 하기')
-    await expect(page.getByTestId('setup-row-count')).toHaveText('· 0/5')
-    await expect(page.getByTestId('welcome-resume')).toHaveCount(0)
+    // Home's top row stands for the steps, on a computer too (docs/decisions/20261120-my-setup-card.md); the sidebar's
+    // row hides on Home then
+    await expect(page.getByTestId('welcome-resume-text')).toContainText('설정 이어서 하기')
+    // the step it opens, the bar's "1/5 회사 소개" (one number on both)
+    await expect(page.getByTestId('welcome-resume-text')).toContainText('· 1/5')
+    await expect(page.getByTestId('setup-row')).toHaveCount(0)
     // the steps are the owner's checklist while unfinished: Admin › Home's own checklist hides
     await expect(page.getByTestId('owner-checklist')).toHaveCount(0)
     await page.goto('/admin')
     await expect(page.getByTestId('owner-checklist')).toHaveCount(0)
     await expect(page.getByTestId('owner-setup')).toHaveCount(0)
-    // ✕ hides the row (undo in its toast); Admin › Home's "시작 설정 다시 보기" brings it back
-    await page.getByTestId('setup-row-hide').click()
-    await expect(page.getByTestId('setup-row')).toHaveCount(0)
+    // ✕ hides the row (undo in its toast); Admin › Home's "시작 설정 다시 보기" brings it back. On Home the ✕ is the top
+    // row's; the list panels' row is the same record (another page shows it again)
+    await page.goto('/')
+    await page.getByTestId('welcome-resume-hide').click()
+    await expect(page.getByTestId('welcome-resume')).toHaveCount(0)
+    await page.goto('/admin')
     await page.getByTestId('owner-setup-show').click()
-    await expect(page.getByTestId('setup-row-link')).toBeVisible()
     await expect(page.getByTestId('owner-setup')).toHaveCount(0)
+    await page.goto('/')
+    await expect(page.getByTestId('welcome-resume-link')).toBeVisible()
     // the owner has no language of their own: "team default (한국어)" is the chosen one
     await page.goto('/settings/profile')
-    await expect(page.getByTestId('locale-team')).toHaveAttribute('aria-checked', 'true')
-    await expect(page.getByTestId('locale-team')).toContainText('팀 기본값 (한국어)')
+    await expect(page.getByTestId('profile-locale')).toHaveValue('team')
+    await expect(page.getByTestId('profile-locale').locator('option[value=\"team\"]')).toContainText('팀 기본값 (한국어)')
   })
 
   test('first-run setup left in English makes an English team', async ({ page }) => {
     await reset(page, { setup: true, teamLocale: 'en' })
     await page.goto('/')
-    await page.getByLabel('Setup token').fill('setup-token-0123456789')
+    await page.getByLabel('Setup code').fill('setup-token-0123456789')
     await page.getByTestId('setup-team').fill('Acme')
     await page.getByLabel('Your name').fill('Kim Owner')
     await page.getByLabel('Username').fill('kim')
     await page.getByLabel('Password', { exact: true }).fill('a long password 1')
     await page.getByRole('button', { name: 'Create team and start' }).click()
+    // a Mac or Windows browser (Playwright's Desktop Chrome says Windows) is first offered the desktop app (pages/OpenApp.tsx)
+    await expect(page).toHaveURL(/\/open-app$/)
+    await page.getByTestId('open-app-browser').click()
     await expect(page).toHaveURL(/\/welcome$/)
     await expect(page.getByTestId('welcome-progress')).toBeVisible()
     await page.goto('/')
     await expect(page.getByRole('heading', { name: 'How can I help you, Kim Owner?' })).toBeVisible()
     // the sidebar under the Settings dialog speaks English too
-  await expect(page.getByTestId('new-chat')).toContainText(askAi('en'))
+  await expect(await newChatButton(page)).toContainText(askAi('en'))
   })
 })
 
@@ -93,20 +106,23 @@ test.describe('first-run setup in an English browser', () => {
 test('the owner who left the steps lands on them when signing in again (a phone too); 나중에 하기 stays Home; a link elsewhere is kept', async ({ page, browser }) => {
   await reset(page, { setup: true })
   await page.goto('/')
-  await page.getByLabel('설치 토큰').fill('setup-token-0123456789')
+  await page.getByLabel('설정 코드').fill('setup-token-0123456789')
   await page.getByTestId('setup-team').fill('Acme')
   await page.getByTestId('setup-name').fill('Kim Owner')
   await page.getByTestId('setup-username').fill('kim')
   await page.getByTestId('setup-password').fill('a long password 1')
   await page.getByTestId('setup-submit').click()
+  // a Mac or Windows browser (Playwright's Desktop Chrome says Windows) is first offered the desktop app (pages/OpenApp.tsx)
+  await expect(page).toHaveURL(/\/open-app$/)
+  await page.getByTestId('open-app-browser').click()
   await expect(page).toHaveURL(/\/welcome$/)
   // the first visit starts the progress on the server
   await expect(page.getByTestId('welcome-progress')).toContainText('1/5 회사 소개')
-  // the same tab: Home stays Home (the steps were on screen here), the sidebar's setup row leads back
+  // the same tab: Home stays Home (the steps were on screen here), Home's top row leads back
   await page.goto('/')
-  await expect(page.getByTestId('setup-row-link')).toBeVisible()
+  await expect(page.getByTestId('welcome-resume-link')).toBeVisible()
   await page.reload()
-  await expect(page.getByTestId('setup-row-link')).toBeVisible()
+  await expect(page.getByTestId('welcome-resume-link')).toBeVisible()
   await expect(page).not.toHaveURL(/\/welcome/)
   const signInAs = async (p: typeof page, path = '/') => {
     await p.goto(path)
@@ -120,12 +136,12 @@ test('the owner who left the steps lands on them when signing in again (a phone 
   await signInAs(p2)
   await expect(p2).toHaveURL(/\/welcome$/)
   await expect(p2.getByTestId('welcome-progress')).toContainText('1/5 회사 소개')
-  // opening Home again in that tab: Home, with the setup row
+  // opening Home again in that tab: Home, with the setup's row at the top
   await p2.goto('/')
-  await expect(p2.getByTestId('setup-row-link')).toBeVisible()
+  await expect(p2.getByTestId('welcome-resume-link')).toBeVisible()
   await expect(p2).not.toHaveURL(/\/welcome/)
   // the row leads back to the step
-  await p2.getByTestId('setup-row-link').click()
+  await p2.getByTestId('welcome-resume-link').click()
   await expect(p2).toHaveURL(/\/welcome$/)
   await expect(p2.getByTestId('welcome-progress')).toContainText('1/5 회사 소개')
   await desk.close()
@@ -133,7 +149,8 @@ test('the owner who left the steps lands on them when signing in again (a phone 
   const phone = await browser.newContext({ locale: 'ko-KR', viewport: { width: 390, height: 844 } })
   const p3 = await phone.newPage()
   await signInAs(p3)
-  await expect(p3).toHaveURL(/\/welcome$/)
+  // its first step has an entry of its own on a phone (Back steps through them)
+  await expect(p3).toHaveURL(/\/welcome(\?step=[a-z]+)?$/)
   await phone.close()
   // a link to somewhere else is kept: signed out on /files, signing in goes there
   const link = await browser.newContext({ locale: 'ko-KR' })
@@ -150,12 +167,15 @@ test.describe('first-run setup in a browser in Jakarta', () => {
   test('the team\'s time zone starts as the browser\'s', async ({ page }) => {
     await reset(page, { setup: true, teamLocale: 'en' })
     await page.goto('/')
-    await page.getByLabel('Setup token').fill('setup-token-0123456789')
+    await page.getByLabel('Setup code').fill('setup-token-0123456789')
     await page.getByTestId('setup-team').fill('Acme')
     await page.getByLabel('Your name').fill('Kim Owner')
     await page.getByLabel('Username').fill('kim')
     await page.getByLabel('Password', { exact: true }).fill('a long password 1')
     await page.getByRole('button', { name: 'Create team and start' }).click()
+    // a Mac or Windows browser (Playwright's Desktop Chrome says Windows) is first offered the desktop app (pages/OpenApp.tsx)
+    await expect(page).toHaveURL(/\/open-app$/)
+    await page.getByTestId('open-app-browser').click()
     await expect(page).toHaveURL(/\/welcome$/)
     await expect(page.getByTestId('welcome-progress')).toBeVisible()
     await page.goto('/admin/settings')
@@ -176,8 +196,7 @@ test('wrong password shows the error; sign out returns to the sign-in page', asy
   await page.getByTestId('login-submit').click()
   // back to where the person wanted to go
   await expect(page).toHaveURL(/\/files/)
-  await page.getByTestId('account-menu').click()
-  await page.getByTestId('logout').click()
+  await signOut(page)
   await expect(page).toHaveURL(/\/login/)
   expect(errors.filter((e) => !/401|status of 4\d\d/.test(e))).toEqual([])
 })
@@ -198,7 +217,7 @@ test('an invite link creates an account', async ({ page, browser }) => {
   // the username rule is checked while typing (a space, "!"), not by a browser bubble after the button
   await p2.getByTestId('invite-username').fill('new bie!')
   await expect(p2.getByTestId('invite-username')).toHaveAttribute('aria-invalid', 'true')
-  await expect(p2.getByRole('alert')).toContainText('영문·숫자와')
+  await expect(p2.getByRole('alert')).toContainText('띄어쓰기 없이')
   await p2.getByTestId('invite-username').fill('newbie')
   await expect(p2.getByTestId('invite-username')).not.toHaveAttribute('aria-invalid', 'true')
   await p2.getByTestId('invite-password').fill('another password 1')
@@ -207,19 +226,52 @@ test('an invite link creates an account', async ({ page, browser }) => {
   // the used link is now invalid
   await p2.context().clearCookies()
   await p2.goto(link)
-  await expect(p2.getByText('만료됐거나 이미 사용됐어요')).toBeVisible()
+  await expect(p2.getByText('이미 사용한 초대 링크예요')).toBeVisible()
   await other.close()
+})
+
+test('an invite opens in the team language and offers the browser language, saved to the new account', async ({ page, browser }) => {
+  await reset(page)
+  await signIn(page)
+  await page.goto('/admin/members')
+  await page.getByTestId('invite-new').click()
+  await page.getByTestId('invite-create').click()
+  const link = await page.getByTestId('secret-value').innerText()
+  // an Indonesian browser: the team's Korean stays, with one line in Indonesian offering Indonesian
+  const other = await browser.newContext({ locale: 'id-ID' })
+  const p2 = await other.newPage()
+  await p2.goto(link)
+  await expect(p2.getByRole('heading', { name: 'Acme 팀에 참여하기' })).toBeVisible()
+  const offer = p2.getByTestId('invite-browser-language')
+  await expect(offer).toHaveText('Lihat halaman ini dalam Bahasa Indonesia')
+  await offer.getByRole('button').click()
+  await expect(p2.getByTestId('auth-locale')).toHaveValue('id')
+  await expect(p2.getByTestId('invite-browser-language')).toHaveCount(0)
+  await p2.getByTestId('invite-name').fill('New Person')
+  await p2.getByTestId('invite-username').fill('newbie')
+  await p2.getByTestId('invite-password').fill('another password 1')
+  await p2.getByTestId('invite-submit').click()
+  await p2.goto('/settings/profile')
+  await expect(p2.getByTestId('profile-locale')).toHaveValue('id')
+  await other.close()
+  // a Korean browser (the team's language) is offered nothing
+  const same = await browser.newContext({ locale: 'ko-KR' })
+  const p3 = await same.newPage()
+  await p3.goto(link)
+  await expect(p3.getByTestId('auth-locale')).toHaveValue('ko')
+  await expect(p3.getByTestId('invite-browser-language')).toHaveCount(0)
+  await same.close()
 })
 
 test('language switch to English and Indonesian', async ({ page }) => {
   await reset(page)
   await signIn(page)
   await page.goto('/settings/profile')
-  await page.getByTestId('locale-en').click()
+  await page.getByTestId('profile-locale').selectOption('en')
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
   // the sidebar under the Settings dialog speaks English too
-  await expect(page.getByTestId('new-chat')).toContainText(askAi('en'))
-  await page.getByTestId('locale-id').click()
+  await expect(await newChatButton(page)).toContainText(askAi('en'))
+  await page.getByTestId('profile-locale').selectOption('id')
   await expect(page.getByRole('heading', { name: 'Pengaturan' })).toBeVisible()
   await expect(page.locator('html')).toHaveAttribute('lang', 'id')
 })
@@ -230,7 +282,7 @@ test('the sign-in page shows the team default, a pick on it is kept in this brow
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
   await expect(page.getByTestId('auth-locale')).toHaveValue('en')
   // each language is named in its own language
-  await expect(page.getByTestId('auth-locale').locator('option')).toHaveText(['English', '한국어', 'Bahasa Indonesia', '日本語', 'Español'])
+  await expect(page.getByTestId('auth-locale').locator('option')).toHaveText(['English', '한국어', 'Bahasa Indonesia', '日本語', 'Español', '简体中文'])
   await page.getByTestId('auth-locale').selectOption('id')
   await expect(page.getByRole('heading', { name: 'Masuk' })).toBeVisible()
   await page.reload()
@@ -244,21 +296,21 @@ test('the sign-in page shows the team default, a pick on it is kept in this brow
   await page.getByTestId('login-password').fill(OWNER.password)
   await page.getByTestId('login-submit').click()
   // the sidebar under the Settings dialog speaks English too
-  await expect(page.getByTestId('new-chat')).toContainText(askAi('en'))
+  await expect(await newChatButton(page)).toContainText(askAi('en'))
 })
 
 test('personal setting: team default, an own language, back to the team default; an admin change reaches followers', async ({ page }) => {
   await reset(page, { teamLocale: 'en', usersFollowTeam: true })
   await signIn(page)
   await page.goto('/settings/profile')
-  await expect(page.getByTestId('locale-team')).toHaveAttribute('aria-checked', 'true')
-  await expect(page.getByTestId('locale-team')).toHaveText('Team default (English)')
-  await page.getByTestId('locale-ko').click()
+  await expect(page.getByTestId('profile-locale')).toHaveValue('team')
+  await expect(page.getByTestId('profile-locale').locator('option[value=\"team\"]')).toHaveText('Team default (English)')
+  await page.getByTestId('profile-locale').selectOption('ko')
   await expect(page.getByRole('heading', { name: '설정' })).toBeVisible()
-  await expect(page.getByTestId('locale-ko')).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByTestId('profile-locale')).toHaveValue('ko')
   await page.reload()
   await expect(page.getByRole('heading', { name: '설정' })).toBeVisible()
-  await page.getByTestId('locale-team').click()
+  await page.getByTestId('profile-locale').selectOption('team')
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')
   // the admin sets the team default to Indonesian: olga follows it at once
@@ -267,7 +319,7 @@ test('personal setting: team default, an own language, back to the team default;
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.locator('html')).toHaveAttribute('lang', 'id')
   await page.goto('/settings/profile')
-  await expect(page.getByTestId('locale-team')).toHaveText('Bawaan tim (Bahasa Indonesia)')
+  await expect(page.getByTestId('profile-locale').locator('option[value=\"team\"]')).toHaveText('Bawaan tim (Bahasa Indonesia)')
 })
 
 test('a language picked before sign-in becomes the account’s own, also through the forced password change', async ({ page }) => {
@@ -292,7 +344,27 @@ test('a language picked before sign-in becomes the account’s own, also through
   await expect(page.getByRole('heading', { name: 'Bob님, 무엇을 도와드릴까요?' })).toBeVisible()
   // saved to the account: it survives a reload and shows as bob's own choice
   await page.goto('/settings/profile')
-  await expect(page.getByTestId('locale-ko')).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByTestId('profile-locale')).toHaveValue('ko')
+})
+
+test('a link opened with a temporary password: after the new password, the page it asked for (not Home)', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true, mustChange: 'bob' })
+  // a link from a chat app that needs signing in (a Slack "link your account" link works the same way)
+  await page.goto('/scheduled')
+  await expect(page).toHaveURL(/\/login\?next=%2Fscheduled$/)
+  await page.getByTestId('login-username').fill('bob')
+  await page.getByTestId('login-password').fill('bob password 1')
+  await page.getByTestId('login-submit').click()
+  await expect(page).toHaveURL(/\/password\?next=%2Fscheduled$/)
+  // signed in, still to change it: an address opened now goes along too; one that holds a token never does
+  await page.goto('/invite/abcdefghijklmnop')
+  await expect(page).toHaveURL(/\/password$/)
+  await page.goto('/scheduled')
+  await expect(page).toHaveURL(/\/password\?next=%2Fscheduled$/)
+  await page.getByTestId('password-new').fill('a brand new password 2')
+  await page.getByTestId('password-new2').fill('a brand new password 2')
+  await page.getByTestId('password-submit').click()
+  await expect(page).toHaveURL(/\/scheduled$/)
 })
 
 test('an error on the sign-in page stays after a language switch; signing out shows the team default again', async ({ page }) => {
@@ -313,8 +385,7 @@ test('an error on the sign-in page stays after a language switch; signing out sh
   await page.getByTestId('login-submit').click()
   await expect(page.getByRole('button', { name: askAi('ko') })).toBeVisible()
   // signed out, the sign-in page is in this browser's pick (English), not olga's language
-  await page.getByTestId('account-menu').click()
-  await page.getByTestId('logout').click()
+  await signOut(page)
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
 })
 
@@ -329,7 +400,7 @@ test('open windows of people who follow the team switch when an admin changes th
   await page.getByRole('button', { name: 'Save' }).click()
   // the other window was not reloaded
   await expect(other.getByRole('heading', { name: '설정' })).toBeVisible()
-  await expect(other.getByTestId('locale-team')).toHaveText('팀 기본값 (한국어)')
+  await expect(other.getByTestId('profile-locale').locator('option[value=\"team\"]')).toHaveText('팀 기본값 (한국어)')
 })
 
 // The app shell is available (as with Electron's cached reload), but account lookup cannot reach the server.
@@ -357,6 +428,53 @@ for (const locale of ['ko', 'en', 'id'] as const) {
   })
 }
 
+// The offline page asks again by itself: no tap needed once the server answers.
+test('the offline page retries by itself and goes back to the chat when the server answers', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  await signIn(page)
+  await page.route('**/api/me', route => route.abort('internetdisconnected'))
+  await page.reload()
+  await expect(page.getByTestId('cant-reach')).toBeVisible()
+  await page.unroute('**/api/me')
+  // no click: the next quiet try (every few seconds) brings the app back
+  await expect(page.getByTestId('composer-input')).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByTestId('cant-reach')).toHaveCount(0)
+})
+
+// A stopped trial server starts in about a minute: the relay answers a retryable 503 (x-relay-error: team_waking).
+// The app says "Resuming your team" with a spinner, not "Can't reach", and comes back by itself.
+test('a starting team shows "Resuming your team", not an error, and opens by itself', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  await signIn(page)
+  await page.route('**/api/me', route => route.fulfill({
+    status: 503,
+    headers: { 'content-type': 'application/json', 'x-relay-error': 'team_waking', 'retry-after': '4' },
+    body: JSON.stringify({ error: { code: 'unavailable', message: 'Resuming your team…', reason: 'team_waking', retryAfter: 4 } }),
+  }))
+  await page.reload()
+  const waking = page.getByTestId('team-waking')
+  await expect(waking).toBeVisible()
+  await expect(waking).toContainText('Resuming your team')
+  await expect(page.getByText('about a minute')).toBeVisible()
+  await expect(page.getByTestId('cant-reach')).toContainText('Resuming your team')
+  await expect(page.getByText("Can't reach the team server")).toHaveCount(0)
+  await page.screenshot({ path: process.env.WAKE_SHOT_DIR ? `${process.env.WAKE_SHOT_DIR}/wake-web-${test.info().project.name}.png` : test.info().outputPath('wake-web.png') })
+  await page.unroute('**/api/me')
+  await expect(page.getByTestId('composer-input')).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByTestId('team-waking')).toHaveCount(0)
+})
+
+test('the offline page asks at once when the network comes back', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  await signIn(page)
+  await page.route('**/api/me', route => route.abort('internetdisconnected'))
+  await page.reload()
+  await expect(page.getByTestId('cant-reach')).toBeVisible()
+  await page.unroute('**/api/me')
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect(page.getByTestId('composer-input')).toBeVisible({ timeout: 3_000 })
+})
+
 test('recovery does not replace an old login pick or pass a previous account language to another person', async ({ page }) => {
   await reset(page, { teamLocale: 'en', usersFollowTeam: true })
   await page.goto('/login')
@@ -365,25 +483,24 @@ test('recovery does not replace an old login pick or pass a previous account lan
   await page.reload()
   await signIn(page)
   await page.goto('/settings/profile')
-  await page.getByTestId('locale-ko').click()
-  await expect(page.getByTestId('locale-ko')).toHaveAttribute('aria-checked', 'true')
+  await page.getByTestId('profile-locale').selectOption('ko')
+  await expect(page.getByTestId('profile-locale')).toHaveValue('ko')
   await page.route('**/api/me', route => route.abort('internetdisconnected'))
   await page.reload()
   await expect(page.getByRole('button', { name: '다시 시도', exact: true })).toBeVisible()
   expect(await page.evaluate(() => localStorage.getItem('mycel.locale'))).toBe('id')
   await page.unroute('**/api/me')
   await page.getByRole('button', { name: '다시 시도', exact: true }).click()
-  await expect(page.getByTestId('locale-ko')).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByTestId('profile-locale')).toHaveValue('ko')
   // Settings is a dialog over the page: close it to reach the account menu
   await page.keyboard.press('Escape')
-  await page.getByTestId('account-menu').click()
-  await page.getByTestId('logout').click()
+  await signOut(page)
   await expect(page.getByRole('heading', { name: 'Masuk' })).toBeVisible()
   expect(await page.evaluate(() => localStorage.getItem('mycel.recentLocale'))).toBeNull()
   await signIn(page, { username: 'bob', password: 'bob password 1' })
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')
   await page.goto('/settings/profile')
-  await expect(page.getByTestId('locale-team')).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByTestId('profile-locale')).toHaveValue('team')
 })
 
 test('recovery language is isolated by team origin', async ({ page, context, baseURL }) => {

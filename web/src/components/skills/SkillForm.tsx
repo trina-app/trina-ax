@@ -18,14 +18,15 @@
 // person typed; and while no AI answers this person (GET /api/me/ai-access) the run button's place holds the one
 // connect / ask line the message box shows (AiAccessBanner: 내 AI 연결하기, 팀장에게 알리기, or the owner's AI 연결하기),
 // so the form never runs into a failed answer. Filling the message box ("/" menu, `onCompose`) is unchanged.
+import { prefilled } from '../../lib/provenance'
 import clsx from 'clsx'
 import { ChevronDown, Play } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { SKILL_INPUT_TEXT_MAX, SKILL_INPUT_VALUE_MAX, isChoice, skillExample, skillSummary, type SkillInfo, type SkillInput } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
-import { composeSkillMessage, initialValues, loadPrefill, missingRequired, skillRunBy, withPrefill } from '../../lib/skillForm'
-import { clearMadeBy, heldMadeBy } from '../../lib/starter'
+import { useTeamPlace } from '../../lib/teamPlace'
+import { composeSkillMessage, initialValues, loadPrefill, missingRequired, skillRunBy, formBase, withPrefill, type Prefill } from '../../lib/skillForm'
 import { rememberChat } from '../../lib/teamAttach'
 import { useLocale, useT } from '../../i18n'
 import { useAiAccess } from '../../store/aiAccess'
@@ -45,21 +46,20 @@ type Props = {
   /** the skip button's words (default "건너뛰기"; the welcome steps say "나중에 하기") */
   skipLabel?: string
   /** hand the message back instead of starting a chat (the message box's "/" menu) */
-  onCompose?: (message: string) => void
+  /** fills the message box instead of running: the message and the app's words of it (lib/provenance.ts) */
+  onCompose?: (message: string, written: string) => void
   /** the skill as the person's list has it, once that list loaded (the dialog names it by its title) */
   onSkill?: (skill: SkillInfo) => void
   /** false: no skill description above the fields (the welcome steps say what it does in their own heading) */
   description?: boolean
   /** the run button's words (default "실행"; the welcome steps say "광고 문구 만들기") */
   runLabel?: string
-  /** who made this team skill, for a member who just joined to use it (docs/DECISIONS.md "S"): one line on top,
-   * "지훈님이 만든 팀 스킬이에요 · 이 채팅은 민지님만 봐요" */
-  by?: string | null
 }
 
-export function SkillForm({ path, skill: given, onDone, onSkip, skipLabel, onCompose, onSkill, description = true, runLabel, by }: Props) {
+export function SkillForm({ path, skill: given, onDone, onSkip, skipLabel, onCompose, onSkill, description = true, runLabel }: Props) {
   const t = useT()
   const locale = useLocale()
+  const place = useTeamPlace()
   const me = useMeStrict()
   const navigate = useNavigate()
   const send = useChats((s) => s.send)
@@ -68,6 +68,8 @@ export function SkillForm({ path, skill: given, onDone, onSkip, skipLabel, onCom
   const [values, setValues] = useState<Record<string, string>>({})
   const [free, setFreeState] = useState('')
   const typed = useRef(new Set<string>())
+  /** the company profile's values as loaded (what the form filled in: the app's words, lib/skillForm.ts formBase) */
+  const prefillRef = useRef<Prefill>({})
   /** the free box as the person changed it (the skill's example never replaces that) */
   const freeTyped = useRef(false)
   const setFree = (v: string) => { freeTyped.current = true; setFreeState(v) }
@@ -117,7 +119,7 @@ export function SkillForm({ path, skill: given, onDone, onSkip, skipLabel, onCom
   useEffect(() => {
     if (!inputs.some((i) => i.prefill)) return
     let live = true
-    void loadPrefill(me.team.name).then((prefill) => { if (live && Object.keys(prefill).length) setValues((v) => withPrefill(inputs, prefill, v, typed.current)) })
+    void loadPrefill(me.team.name).then((prefill) => { if (live) prefillRef.current = prefill; if (live && Object.keys(prefill).length) setValues((v) => withPrefill(inputs, prefill, v, typed.current)) })
     return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [skill?.path, !!skill?.inputs])
@@ -150,12 +152,14 @@ export function SkillForm({ path, skill: given, onDone, onSkip, skipLabel, onCom
       return
     }
     const message = composeSkillMessage(skill.name, inputs, values, free)
-    if (onCompose) { onCompose(message); return }
+    // the app's words of it: what the form started with (lib/provenance.ts); only the person's changes count as typed
+    const written = formBase(skill.name, inputs, withPrefill(inputs, prefillRef.current, initialValues(inputs), new Set()), example ?? '')
+    if (onCompose) { onCompose(message, written); return }
     setBusy(true)
     setError(null)
     try {
       const choose = canChooseEngine(me)
-      const r = await send({ chatId: null, content: message, attachments: [], author: { id: me.user.id, name: me.user.name }, projectId: null, engine: choose ? me.user.prefs.engine : undefined, model: choose ? me.user.prefs.model ?? null : undefined })
+      const r = await send({ chatId: null, content: message, provenance: prefilled(written), attachments: [], author: { id: me.user.id, name: me.user.name }, projectId: null, engine: choose ? me.user.prefs.engine : undefined, model: choose ? me.user.prefs.model ?? null : undefined })
       rememberChat(me.user.id, r.chatId)
       if (onDone) onDone(r.chatId)
       else navigate(`/c/${r.chatId}`)
@@ -189,10 +193,9 @@ export function SkillForm({ path, skill: given, onDone, onSkip, skipLabel, onCom
   const advanced = inputs.filter((i) => i.advanced)
   return (
     <form onSubmit={(e) => void submit(e)} noValidate className="space-y-3" data-testid="skill-form" data-path={skill.path}>
-      {by && <p className="text-sm text-muted" data-testid="skill-form-by">{t('skillForm.madeBy', { by, name: me.user.name })}</p>}
-      {description && !by && skill.description && <p className="text-sm text-muted">{skillSummary(skill)}</p>}
+      {description && skill.description && <p className="text-sm text-muted">{skillSummary(skill)}</p>}
       {loadError && <ErrorNote>{loadError}</ErrorNote>}
-      {clash && <p role="alert" className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn" data-testid="skill-form-clash">{t('skillForm.sameName', { name: skill.name, path: clash.path })}</p>}
+      {clash && <p role="alert" className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn" data-testid="skill-form-clash">{t('skillForm.sameName', { name: skill.name, path: place(clash.path) })}</p>}
       {inputs.filter((i) => !i.advanced).map(field)}
       {advanced.length > 0 && (
         <div>
@@ -211,7 +214,7 @@ export function SkillForm({ path, skill: given, onDone, onSkip, skipLabel, onCom
           <textarea value={free} onChange={(e) => setFree(e.target.value)} rows={3} maxLength={SKILL_INPUT_TEXT_MAX} placeholder={t('skillForm.requestHint')} className={`${inputCls} h-auto min-h-16 resize-y py-2`} data-testid="skill-input-free" />
         </Field>
       )}
-      <p className="text-xs text-faint">{onCompose ? t('skillForm.noSecrets') : `${t('skillForm.noSecrets')} ${t('skillForm.newChat')}`}</p>
+      {!onCompose && <p className="text-xs text-faint">{t('skillForm.newChat')}</p>}
       {error && <ErrorNote>{error}</ErrorNote>}
       {noAi ? (
         // the one line the message box shows, in the run button's place (its own button connects or asks the owner)
@@ -246,7 +249,7 @@ function ChoiceField({ id, input, label, value, error, onChange }: { id: string;
             <label
               key={o.value}
               className={clsx(
-                'relative inline-flex min-h-9 cursor-pointer items-center rounded-full border px-3.5 text-sm transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent',
+                'relative inline-flex min-h-9 cursor-pointer items-center rounded-full border px-3.5 text-sm transition has-focus-visible:ring-2 has-focus-visible:ring-accent',
                 on ? 'border-accent bg-accent-soft font-medium text-accent-text' : 'border-line text-ink hover:bg-hover',
               )}
               data-testid={`skill-choice-${input.name}-${o.value}`}
@@ -277,18 +280,14 @@ function ChoiceField({ id, input, label, value, error, onChange }: { id: string;
  * title, else the command people type: "/quote-maker 실행", as the Team skills row and the "/" menu name it, never
  * the folder name as words): from `skill` or the person's list once it loaded; until then nothing more than "스킬 실행" for a
  * bare path (a link after joining), so the folder name ("ad-copy") never flashes first. */
-export function SkillFormDialog({ path, skill, onClose, onCompose }: { path: string; skill?: SkillInfo; onClose: () => void; onCompose?: (message: string) => void }) {
+export function SkillFormDialog({ path, skill, onClose, onCompose }: { path: string; skill?: SkillInfo; onClose: () => void; onCompose?: (message: string, written: string) => void }) {
   const t = useT()
-  const me = useMeStrict()
   const [loaded, setLoaded] = useState<SkillInfo | null>(null)
-  // a member who just joined with a link to a team skill a person made: who made it, until this form goes away
-  const [by] = useState(() => (onCompose ? null : heldMadeBy(me.user.id, path)))
-  useEffect(() => () => { if (by) clearMadeBy(me.user.id) }, [by, me.user.id])
   // only the skill of this path (a dialog kept open while its path changes never shows the one before)
   const shown = (loaded?.path === path ? loaded : null) ?? skill
   return (
     <Modal open onClose={onClose} width={560} title={shown ? t('skillForm.title', { name: shown.title?.trim() && shown.title.trim() !== shown.name ? shown.title.trim() : `/${shown.name}` }) : t('skillForm.titlePlain')}>
-      <SkillForm path={path} skill={skill} onSkill={setLoaded} onCompose={onCompose ? (m) => { onCompose(m); onClose() } : undefined} by={by} />
+      <SkillForm path={path} skill={skill} onSkill={setLoaded} onCompose={onCompose ? (m, w) => { onCompose(m, w); onClose() } : undefined} />
     </Modal>
   )
 }

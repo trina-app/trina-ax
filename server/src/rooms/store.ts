@@ -2,8 +2,8 @@
 // member row: someone who is not in the room gets nothing, whatever their role (an admin or the owner too).
 //
 // What a member sees: messages after where they see the room from (seesFrom: a team room's or the everyone room's whole
-// history, a group chat or 1:1 from their join on), and of those the ones for the whole room or private to them
-// (visibility 'private', visible_to: the AI's previews), but not the old answers hidden from them (room_hidden_answers,
+// history, a group chat or 1:1 from their join on), and of those the ones for the whole room (visibility 'room'; the old
+// room AI's unposted 'private' previews are nobody's since its code was removed), but not the old answers hidden from them (room_hidden_answers,
 // rooms/history.ts: a later member who could not open what an answer used) nor what is in their threads.
 //
 // Event lines (room_messages.event, docs/DECISIONS.md "그룹 대화와 방 이름"): a rename, people invited, someone left or
@@ -17,14 +17,21 @@
 // shared/src/api/rooms.ts RoomReactionEmoji), counted for current members only, never anywhere else.
 import type { Database } from 'bun:sqlite'
 import { getPreferences, type Preferences } from '../notifications/preferences'
+import { loadPrincipal, RuleSet } from '../policy/access'
 import { roomNotifyOut } from './alerts'
-import { answerFilePaths, RoomEventLine, ROOM_QUOTE_EXCERPT_MAX, ROOM_REACTION_NAMES, type Room, type RoomFile, type RoomKind, type RoomLastMessage, type RoomMember, type RoomMessage, type RoomQuote, type RoomReaction, type RoomThreadSummary, type UserRef } from '@mycel/shared/api'
+import { parseStored, unescapeMarkdown } from './apps/card'
+import { iconsOf } from './apps/icon'
+import { linkPreviewsFor, prepareLinkPreviews, type LinkPrep } from './link-previews'
+import { eventProjectsFor, projectForViewer, type EventProjectView } from './project-link'
+import { isListedProjectRoom, isProjectRoom, NOT_HELD_SQL } from './project-room'
+import { filesMovingIn, hasRoomStoredFiles, roomOnlyAmong } from './team-place'
+import { answerFilePaths, RoomEventLine, ROOM_QUOTE_EXCERPT_MAX, ROOM_REACTION_NAMES, type Room, type RoomFile, type RoomKind, type RoomLastMessage, type RoomMember, type RoomMessage, type RoomQuote, type RoomReaction, type RoomThreadSummary, type UserRef, RoomAppKind, RoomAppPreset, type RoomAppRef } from '@mycel/shared/api'
 
 export const MAX_UNREAD = 999
 const EXCERPT_QUOTE = ROOM_QUOTE_EXCERPT_MAX
 const EXCERPT_LIST = 120
 
-export interface RoomRow { id: string; kind: RoomKind; group_id: string | null; dm_key: string | null; created_by: string | null; created_at: string; last_seq: number; activity_at: string; archived_at: string | null; name: string | null }
+export interface RoomRow { id: string; kind: RoomKind; group_id: string | null; dm_key: string | null; created_by: string | null; created_at: string; last_seq: number; activity_at: string; archived_at: string | null; name: string | null; /** the team category (migration 429); absent from rows made in code or read with named columns */ category_id?: string | null }
 /** muted / notify_level: my level for the room (rooms/alerts.ts ownLevel; notify_level is absent from rows made in code).
  * hidden_at: when I hid the room from my own lists (docs/DECISIONS.md "대화 숨기기"); null or absent: shown */
 /** visible_from_seq: the room's last seq when they joined (the floor of their read position); history_from_seq: where
@@ -46,6 +53,13 @@ export interface MessageRow {
   answer_at: number | null; answer_cut: number
   /** "@전체": it mentions every member who can see it (never its sender); absent from rows made in code */
   mentions_all?: number
+  /** a message an app posted (rooms/apps, migration 299): the app (no foreign key: a removed app's id stays), its card
+   * as JSON (with the app's name and kind then), and whether it was posted quiet (no unread, no notice, not the list's
+   * line); absent from rows made in code */
+  app_id?: string | null; app_card?: string | null; app_quiet?: number
+  /** a person's message: the previews its sender removed and the snapshots they chose to show (migration 402,
+   * rooms/link-previews.ts); absent from rows made in code */
+  link_previews?: string | null
 }
 /** An event line as stored: user ids, never names (they are read when it is shown). */
 export type EventData =
@@ -54,9 +68,21 @@ export type EventData =
   | { type: 'added'; userIds: string[] }
   | { type: 'left' }
   | { type: 'removed'; userId: string }
-export interface FileRow { id: string; room_id: string; user_id: string | null; message_id: string | null; name: string; size: number; mime: string; kind: RoomFile['kind']; width: number | null; height: number | null; sha256: string; thumb: number; created_at: string }
+  | { type: 'joined' }
+  /** a private channel linked to a team project, or unlinked (rooms/project-link.ts): the project by id, its name read
+   * per viewer when shown (only to someone who can open it) */
+  | { type: 'project_linked'; projectId: string }
+  | { type: 'project_unlinked'; projectId: string }
+  /** a linked channel became the project's chat room at the upgrade (rooms/project-room.ts settleLinked): by the system */
+  | { type: 'project_room'; projectId: string }
+  /** the author made this conversation the project (POST /api/rooms/:id/make-project, rooms/make-project.ts); `by` the
+   * same person, kept in the line itself */
+  | { type: 'project_made'; projectId: string; by: string | null }
+  /** its files finished moving to the project's Chat attachments (rooms/file-moves.ts): by the system */
+  | { type: 'project_files_moved'; projectId: string; moved: number; kept: number }
+export interface FileRow { id: string; room_id: string; user_id: string | null; message_id: string | null; name: string; size: number; mime: string; kind: RoomFile['kind']; width: number | null; height: number | null; sha256: string; thumb: number; created_at: string; team_path?: string | null; team_stamp?: string | null }
 
-export const MSG_COLS = 'id, room_id, seq, author_kind, author_id, asked_by, visibility, visible_to, body, reply_to_id, mentions, client_id, created_at, edited_at, deleted_at, event, thread_root_id, thread_root_seq, also_in_room, mentions_all, answer_at, answer_cut'
+export const MSG_COLS = 'id, room_id, seq, author_kind, author_id, asked_by, visibility, visible_to, body, reply_to_id, mentions, client_id, created_at, edited_at, deleted_at, event, thread_root_id, thread_root_seq, also_in_room, mentions_all, answer_at, answer_cut, app_id, app_card, app_quiet, link_previews'
 /** Does the message on room_messages `m` mention the person `?` (picked by name, or "@전체" by someone else)? */
 export const MENTIONS_SQL = '(EXISTS(SELECT 1 FROM json_each(m.mentions) j WHERE j.value = ?) OR (m.mentions_all = 1 AND (m.author_id IS NULL OR m.author_id <> ?)))'
 
@@ -68,7 +94,7 @@ export const memberRow = (db: Database, roomId: string, userId: string): MemberR
   db.query(`SELECT ${MEMBER_COLS} FROM room_members m WHERE m.room_id = ? AND m.user_id = ?`).get(roomId, userId) as MemberRow | null
 /** Is this person in the room now? (the realtime hub asks before it replays a room event) */
 export const isRoomMember = (db: Database, roomId: string, userId: string): boolean =>
-  !!db.query('SELECT 1 FROM room_members m JOIN rooms r ON r.id = m.room_id WHERE m.room_id = ? AND m.user_id = ? AND r.archived_at IS NULL').get(roomId, userId)
+  !!db.query(`SELECT 1 FROM room_members m JOIN rooms r ON r.id = m.room_id WHERE m.room_id = ? AND m.user_id = ? AND r.archived_at IS NULL AND ${NOT_HELD_SQL('r')}`).get(roomId, userId)
 export const members = (db: Database, roomId: string): MemberRow[] => db.query(`SELECT ${MEMBER_COLS} FROM room_members m WHERE m.room_id = ?`).all(roomId) as MemberRow[]
 export const messageRow = (db: Database, roomId: string, id: string): MessageRow | null =>
   db.query(`SELECT ${MSG_COLS} FROM room_messages WHERE id = ? AND room_id = ?`).get(id, roomId) as MessageRow | null
@@ -78,11 +104,9 @@ export const messageRow = (db: Database, roomId: string, id: string): MessageRow
 const pathChecks = new WeakMap<Database, (userId: string) => (rel: string) => boolean>()
 /** `check(userId)` gives one viewer's test for a list of messages (their access loaded once, each path once). */
 export function setRoomPathCheck(db: Database, check: (userId: string) => (rel: string) => boolean) { pathChecks.set(db, check) }
+/** One viewer's test of the team files they may open (none set: undefined, nothing opens). */
+export const pathCheckFor = (db: Database, userId: string): ((rel: string) => boolean) | undefined => pathChecks.get(db)?.(userId)
 
-/** Does the AI wait on this member in this room: a question of theirs shows a card for their answer (rooms/ai.ts sets it
- * for the server's database; Room.aiWaits, docs/DECISIONS.md "Session markers"). Without one, never. */
-const aiWaiting = new WeakMap<Database, (roomId: string, userId: string) => boolean>()
-export function setRoomAiWaiting(db: Database, check: (roomId: string, userId: string) => boolean) { aiWaiting.set(db, check) }
 
 /** The seq that decides who sees a message: its own, or for a thread reply its root's (a thread follows its root). */
 export const seenSeq = (m: Pick<MessageRow, 'seq'> & { thread_root_seq?: number | null }) => m.thread_root_seq ?? m.seq
@@ -103,28 +127,28 @@ export function isHiddenFor(db: Database, m: Pick<SeeMessage, 'id' | 'room_id'> 
  * hidden old answers or in its thread)? */
 export function canSee(db: Database, m: SeeMessage, member: SeeMember): boolean {
   if (seenSeq(m) <= seesFrom(member)) return false
-  // a private preview is its person's, and only from their join on: one of theirs from before they left and joined again
-  // was never judged for the room's history (rooms/history.ts walks what went to the room)
-  if (m.visibility !== 'room') return m.visible_to === member.user_id && seenSeq(m) > member.visible_from_seq
+  // an unposted private preview of the old room AI is nobody's to see since its code was removed (docs/DECISIONS.md
+  // "Room @트리나 code removed"): the row stays, unlisted
+  if (m.visibility !== 'room') return false
   return member.has_hidden === 0 || !isHiddenFor(db, m, member.user_id)
 }
 /** The same as SQL on room_messages `m`; its parameters are seeArgs(member). `m.seq > ?` first: a reply's seq is above
  * its root's, so it adds nothing to the rule and lets the (room_id, seq) index start where the member sees from. The
  * hidden answers: one primary-key probe per row (room_id, user_id, message_id), for the message and for its root,
  * skipped for a member none of whose old answers is hidden (has_hidden 0). */
-export const SEE_SQL = "m.seq > ? AND COALESCE(m.thread_root_seq, m.seq) > ? AND (m.visibility = 'room' OR (m.visible_to = ? AND COALESCE(m.thread_root_seq, m.seq) > ?)) AND (? = 0 OR NOT EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = m.room_id AND h.user_id = ? AND h.message_id IN (m.id, m.thread_root_id)))"
+export const SEE_SQL = "m.seq > ? AND COALESCE(m.thread_root_seq, m.seq) > ? AND m.visibility = 'room' AND (? = 0 OR NOT EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = m.room_id AND h.user_id = ? AND h.message_id IN (m.id, m.thread_root_id)))"
 /** The timeline's and a thread's listings only (same parameters): a hidden answer itself stays in the list, where
  * messagesOut shows it as one line without its content; what is in its thread does not. */
-export const LIST_SQL = "m.seq > ? AND COALESCE(m.thread_root_seq, m.seq) > ? AND (m.visibility = 'room' OR (m.visible_to = ? AND COALESCE(m.thread_root_seq, m.seq) > ?)) AND (? = 0 OR NOT EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = m.room_id AND h.user_id = ? AND h.message_id = m.thread_root_id))"
-/** The order of SEE_SQL's (and LIST_SQL's) parameters, once: where they see from, the person, their join, whether to
- * look for hidden answers. seeArgs gives values; SEE_MEMBER_SQL the same as columns. */
-const seeParts = <F, U, J, P>(from: F, user: U, joined: J, probe: P) => [from, from, user, joined, probe, user] as const
-export const seeArgs = (member: SeeMember) => seeParts(seesFrom(member), member.user_id, member.visible_from_seq, member.has_hidden === 0 ? 0 : 1)
+export const LIST_SQL = "m.seq > ? AND COALESCE(m.thread_root_seq, m.seq) > ? AND m.visibility = 'room' AND (? = 0 OR NOT EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = m.room_id AND h.user_id = ? AND h.message_id = m.thread_root_id))"
+/** The order of SEE_SQL's (and LIST_SQL's) parameters, once: where they see from, whether to look for hidden answers,
+ * the person. seeArgs gives values; SEE_MEMBER_SQL the same as columns. */
+const seeParts = <F, U, P>(from: F, user: U, probe: P) => [from, from, probe, user] as const
+export const seeArgs = (member: SeeMember) => seeParts(seesFrom(member), member.user_id, member.has_hidden === 0 ? 0 : 1)
 /** SEE_SQL for messages of many rooms at once: the member's values read from a joined room_members row `mm` of the
  * message's room (seesFrom as COALESCE; hidden answers always looked for). The same rule, filled from seeParts: a search
  * across rooms (rooms/search.ts) decides in SQL, so what it counts, skips and points a cursor at is only what they see. */
 export const SEE_MEMBER_SQL = (() => {
-  const cols: readonly string[] = seeParts('COALESCE(mm.history_from_seq, mm.visible_from_seq)', 'mm.user_id', 'mm.visible_from_seq', '1')
+  const cols: readonly string[] = seeParts('COALESCE(mm.history_from_seq, mm.visible_from_seq)', 'mm.user_id', '1')
   let i = 0
   const sql = SEE_SQL.replace(/\?/g, () => cols[i++] ?? '?')
   if (i !== cols.length) throw new Error('SEE_SQL and seeParts are out of step')
@@ -136,13 +160,24 @@ export const TIMELINE_SQL = '(m.thread_root_id IS NULL OR m.also_in_room = 1)'
  * line. A deleted one keeps the replies it has; new ones need it not deleted (Rooms.send). */
 export const threadable = (m: Pick<MessageRow, 'thread_root_id' | 'visibility' | 'event'>) => !m.thread_root_id && m.visibility === 'room' && !m.event
 
-function refsOf(db: Database, ids: Iterable<string | null>): Map<string, UserRef> {
+/** People by id as rooms name them (UserRef), the ones still there. */
+export function refsOf(db: Database, ids: Iterable<string | null>): Map<string, UserRef> {
   const want = [...new Set([...ids].filter((x): x is string => !!x))]
   const out = new Map<string, UserRef>()
   if (!want.length) return out
   for (const r of db.query(`SELECT id, name FROM users WHERE id IN (${want.map(() => '?').join(',')})`).all(...want) as { id: string; name: string }[]) out.set(r.id, { id: r.id, name: r.name })
   return out
 }
+
+/** Of these authors, the ones whose account is turned off or removed (RoomMessage.authorLeft): 'guest' or 'member' */
+export function leftOf(db: Database, ids: Iterable<string | null>): Map<string, 'member' | 'guest'> {
+  const want = [...new Set([...ids].filter((x): x is string => !!x))]
+  const out = new Map<string, 'member' | 'guest'>()
+  if (!want.length) return out
+  for (const r of db.query(`SELECT id, guest FROM users WHERE id IN (${want.map(() => '?').join(',')}) AND (status <> 'active' OR deleted_at IS NOT NULL)`).all(...want) as { id: string; guest: number }[]) out.set(r.id, r.guest ? 'guest' : 'member')
+  return out
+}
+const leftField = (left: Map<string, 'member' | 'guest'>, authorId: string | null) => { const l = authorId ? left.get(authorId) : undefined; return l ? { authorLeft: l } : {} }
 
 const excerpt = (s: string, max: number) => (s.length > max ? s.slice(0, max - 1) + '…' : s)
 /** A long message for the AI: its start and its end, the middle said to be left out (a request at the end of a long
@@ -165,21 +200,42 @@ export function parseEvent(s: string | null): EventData | null {
       case 'created': case 'added': return { type: v.type, userIds: ids(v.userIds) }
       case 'renamed': return { type: 'renamed', name: typeof v.name === 'string' ? v.name : null }
       case 'left': return { type: 'left' }
+      case 'joined': return { type: 'joined' }
       case 'removed': return typeof v.userId === 'string' ? { type: 'removed', userId: v.userId } : null
+      case 'project_linked': case 'project_unlinked': case 'project_room': return typeof v.projectId === 'string' ? { type: v.type, projectId: v.projectId } : null
+      case 'project_made': return typeof v.projectId === 'string' ? { type: 'project_made', projectId: v.projectId, by: typeof v.by === 'string' ? v.by : null } : null
+      case 'project_files_moved': {
+        const n = (x: unknown) => (typeof x === 'number' && Number.isInteger(x) && x >= 0 ? x : null)
+        const moved = n(v.moved), kept = n(v.kept)
+        return typeof v.projectId === 'string' && moved !== null && kept !== null ? { type: 'project_files_moved', projectId: v.projectId, moved, kept } : null
+      }
     }
   } catch { /* not an event this build reads */ }
   return null
 }
 const eventUserIds = (e: EventData | null): string[] => (!e ? [] : e.type === 'created' || e.type === 'added' ? e.userIds : e.type === 'removed' ? [e.userId] : [])
-/** The event line as the app gets it: the people by name as they are now (an account that is gone is left out). */
-function eventOut(e: EventData, people: Map<string, UserRef>): RoomEventLine {
+/** A project line's project for one viewer, from the one resolver (rooms/project-link.ts eventProjectsFor): named and
+ * linked only while they can open it; in the trash or deleted said so (RoomEventLine's EventProject). */
+function projectOut(v: EventProjectView | undefined): Pick<Extract<RoomEventLine, { type: 'project_linked' }>, 'project' | 'projectGone'> {
+  if (v?.state === 'open') return { project: { id: v.id, name: v.name, ...(v.folder ? { folder: v.folder } : {}) } }
+  if (v?.state === 'trash') return { project: null, projectGone: { state: 'trash', name: v.name } }
+  if (v?.state === 'deleted') return { project: null, projectGone: { state: 'deleted' } }
+  return { project: null }
+}
+
+/** The event line as the app gets it: the people by name as they are now (an account that is gone is left out); a
+ * project as it is now for this viewer (`projects`, rooms/project-link.ts eventProjectsFor). */
+function eventOut(e: EventData, people: Map<string, UserRef>, projects: Map<string, EventProjectView> = new Map()): RoomEventLine {
   const refs = (ids: string[]) => ids.map((id) => people.get(id)).filter((x): x is UserRef => !!x)
   switch (e.type) {
     case 'created': return { type: 'created', users: refs(e.userIds) }
     case 'added': return { type: 'added', users: refs(e.userIds) }
     case 'renamed': return { type: 'renamed', name: e.name }
     case 'left': return { type: 'left' }
+    case 'joined': return { type: 'joined' }
     case 'removed': return { type: 'removed', user: people.get(e.userId) ?? null }
+    case 'project_linked': case 'project_unlinked': case 'project_room': case 'project_made': return { type: e.type, ...projectOut(projects.get(e.projectId)) }
+    case 'project_files_moved': return { type: 'project_files_moved', ...projectOut(projects.get(e.projectId)), moved: e.moved, kept: e.kept }
   }
 }
 
@@ -188,8 +244,34 @@ export const fileOut = (f: FileRow): RoomFile => ({
   ...(f.width ? { width: f.width } : {}), ...(f.height ? { height: f.height } : {}), thumb: !!f.thumb,
 })
 
+/** How a room file kept in the team folder (room_file_refs: a project room's file) is shown to one viewer (rooms/
+ * file-refs.ts RoomFileRefs.view: checked now, as a member who reads its path; rooms/service.ts sets it for the server's
+ * database). Without one, such a file is "unavailable" to everyone (fails closed). */
+const refViews = new WeakMap<Database, (viewerId: string) => (f: FileRow) => RoomFile>()
+export function setRoomRefView(db: Database, view: (viewerId: string) => (f: FileRow) => RoomFile) { refViews.set(db, view) }
+/** The room files as `viewerId` sees them, in order: a room-stored file as it was sent (fileOut; "Only in this
+ * conversation", roomOnly, in a room whose files otherwise go to a team folder: rooms/team-place.ts roomHasTeamPlace),
+ * one kept in the team folder as it is now for them (a member of its room the caller checked). */
+export function filesOutFor(db: Database, rows: readonly FileRow[], viewerId: string): RoomFile[] {
+  if (!rows.length) return []
+  const refs = new Set<string>()
+  for (let i = 0; i < rows.length; i += 500) {
+    const part = rows.slice(i, i + 500)
+    for (const r of db.query(`SELECT room_file_id FROM room_file_refs WHERE room_file_id IN (${part.map(() => '?').join(',')})`).all(...part.map((f) => f.id)) as { room_file_id: string }[]) refs.add(r.room_file_id)
+  }
+  // a room-stored file of a room whose files otherwise go to a team folder (rooms/team-place.ts): "Only in this
+  // conversation", unless it is on its way there
+  const kinds = new Map<string, RoomRow['kind'] | null>()
+  const kindOf = (id: string) => { if (!kinds.has(id)) kinds.set(id, (db.query('SELECT kind FROM rooms WHERE id = ?').get(id) as { kind: RoomRow['kind'] } | null)?.kind ?? null); return kinds.get(id)! }
+  const only = roomOnlyAmong(db, rows.filter((f) => !refs.has(f.id) && !!f.message_id), kindOf)
+  const stored = (f: FileRow): RoomFile => (only.has(f.id) ? { ...fileOut(f), roomOnly: true } : fileOut(f))
+  if (!refs.size) return rows.map(stored)
+  const view = refViews.get(db)?.(viewerId)
+  return rows.map((f) => (!refs.has(f.id) ? stored(f) : view ? view(f) : { id: f.id, name: '', size: 0, mime: 'application/octet-stream', kind: 'other', thumb: false, teamFile: true, state: 'unavailable' }))
+}
+
 /** The rows of a list that are hidden from `viewer` (one of their hidden old answers, or in its thread). */
-function hiddenAmong(db: Database, rows: readonly MessageRow[], viewer: Pick<MemberRow, 'user_id'>): Set<string> {
+export function hiddenAmong(db: Database, rows: readonly MessageRow[], viewer: Pick<MemberRow, 'user_id'>): Set<string> {
   const keys = [...new Set(rows.flatMap((r) => (r.thread_root_id ? [r.id, r.thread_root_id] : [r.id])))]
   if (!viewer.user_id || !keys.length) return new Set()
   const out = new Set<string>()
@@ -203,15 +285,18 @@ function hiddenAmong(db: Database, rows: readonly MessageRow[], viewer: Pick<Mem
 /** Messages as `viewer` sees them (all rows must be visible to them already, or listed by LIST_SQL). An old answer hidden
  * from them (rooms/history.ts), or anything in its thread, goes as one line: who and when, never its text, files,
  * sources, links, reactions or thread (RoomMessage.withheld). */
-export function messagesOut(db: Database, all: readonly MessageRow[], viewer: MemberRow): RoomMessage[] {
+/** `links`: the message links' previews (rooms/link-previews.ts): read here (default), shared by the caller (one live
+ * event to every member: prepareLinkPreviews once), or false for a reader that never shows them (search, the AI). */
+export function messagesOut(db: Database, all: readonly MessageRow[], viewer: MemberRow, links?: LinkPrep | null | false): RoomMessage[] {
   if (!all.length) return []
   const withheld = hiddenAmong(db, all, viewer)
   const rows = withheld.size ? all.filter((r) => !withheld.has(r.id)) : all
-  const out = rows.length ? shownOut(db, rows, viewer) : []
+  const out = rows.length ? shownOut(db, rows, viewer, links === false ? null : links === undefined ? prepareLinkPreviews(db, rows) : links) : []
   if (!withheld.size) return out
   const shown = new Map(out.map((m) => [m.id, m]))
   const people = refsOf(db, all.filter((r) => withheld.has(r.id)).flatMap((r) => [r.author_kind === 'ai' ? null : r.author_id, r.asked_by]))
-  return all.map((r) => shown.get(r.id) ?? withheldOut(db, r, viewer, people))
+  const left = leftOf(db, all.filter((r) => withheld.has(r.id) && r.author_kind !== 'ai').map((r) => r.author_id))
+  return all.map((r) => shown.get(r.id) ?? { ...withheldOut(db, r, viewer, people), ...(r.author_kind === 'ai' ? {} : leftField(left, r.author_id)) })
 }
 
 /** One hidden answer as the viewer gets it: who wrote or asked it and when; an AI answer keeps the question it answers
@@ -232,14 +317,17 @@ function withheldOut(db: Database, r: MessageRow, viewer: MemberRow, people: Map
 }
 
 /** Messages as `viewer` sees them, none hidden from them. */
-function shownOut(db: Database, rows: readonly MessageRow[], viewer: MemberRow): RoomMessage[] {
+function shownOut(db: Database, rows: readonly MessageRow[], viewer: MemberRow, links: LinkPrep | null): RoomMessage[] {
   const ids = rows.map((r) => r.id)
   const files = new Map<string, RoomFile[]>()
-  for (const f of db.query(`SELECT * FROM room_files WHERE message_id IN (${ids.map(() => '?').join(',')}) ORDER BY created_at, id`).all(...ids) as FileRow[]) {
+  const fileRows = db.query(`SELECT * FROM room_files WHERE message_id IN (${ids.map(() => '?').join(',')}) ORDER BY position, created_at, id`).all(...ids) as FileRow[]
+  // a project room's file (kept in the team folder) as this viewer may see it now
+  const shown = filesOutFor(db, fileRows, viewer.user_id)
+  fileRows.forEach((f, i) => {
     const l = files.get(f.message_id!) ?? []
-    l.push(fileOut(f))
+    l.push(shown[i]!)
     files.set(f.message_id!, l)
-  }
+  })
   const replyIds = [...new Set(rows.map((r) => r.reply_to_id).filter((x): x is string => !!x))]
   const quotes = new Map<string, MessageRow>()
   if (replyIds.length) for (const q of db.query(`SELECT ${MSG_COLS} FROM room_messages WHERE room_id = ? AND id IN (${replyIds.map(() => '?').join(',')})`).all(rows[0]!.room_id, ...replyIds) as MessageRow[]) quotes.set(q.id, q)
@@ -254,30 +342,21 @@ function shownOut(db: Database, rows: readonly MessageRow[], viewer: MemberRow):
   const replyRoots = [...new Set(rows.map((r) => r.thread_root_id).filter((x): x is string => !!x))]
   const followed = new Set(replyRoots.length ? (db.query(`SELECT root_id FROM room_thread_follows WHERE user_id = ? AND root_id IN (${replyRoots.map(() => '?').join(',')})`).all(viewer.user_id, ...replyRoots) as { root_id: string }[]).map((r) => r.root_id) : [])
   const people = refsOf(db, [...rows.flatMap((r) => [r.author_id, r.asked_by]), ...[...quotes.values()].map((q) => q.author_id), ...[...events.values()].flatMap(eventUserIds)])
+  // (S-110: a removed guest's old messages read "정하늘 · 게스트 · 나감", not a plain name)
+  const left = leftOf(db, rows.filter((r) => !r.event).map((r) => r.author_id))
+  // the projects the page's project lines name, as they are now for this viewer (one resolver: eventProjectsFor)
+  const linkIds = [...events.values()].flatMap((e) => ('projectId' in e ? [e.projectId] : []))
+  const projects = linkIds.length ? eventProjectsFor(db, linkIds, viewer.user_id) : undefined
   // answers people sent from their own AI chat with files attached: which of the answer's links each copy stands for
   const attached = attachedLinksOn(db, rows.filter((r) => sharedAnswerOf(r) && files.has(r.id)), files)
-  // AI answers (rooms/ai.ts): their source count, and for the person who asked a private preview, why it is private
-  const ai = rows.filter((r) => r.author_kind === 'ai').map((r) => r.id)
-  // the file links of AI answers, and of answers people sent from their own AI chat (sharedAnswerOf), per viewer
-  const opens = ai.length || rows.some((r) => sharedAnswerOf(r)) ? pathChecks.get(db)?.(viewer.user_id) : undefined
-  const sourceCounts = new Map<string, number>()
-  const previews = new Map<string, NonNullable<RoomMessage['preview']>>()
-  if (ai.length) {
-    const marks = ai.map(() => '?').join(',')
-    for (const c of db.query(`SELECT message_id, COUNT(*) n FROM room_message_sources WHERE message_id IN (${marks}) GROUP BY message_id`).all(...ai) as { message_id: string; n: number }[]) sourceCounts.set(c.message_id, c.n)
-    for (const t of db.query(`SELECT answer_id, decision FROM room_ai_turns WHERE answer_id IN (${marks})`).all(...ai) as { answer_id: string; decision: string | null }[]) {
-      try {
-        const d = JSON.parse(t.decision ?? 'null')
-        const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x: unknown): x is string => typeof x === 'string') : [])
-        const unable = d?.unable && typeof d.unable === 'object' ? Object.fromEntries(Object.entries(d.unable as Record<string, unknown>).filter((e): e is [string, number] => Number.isInteger(e[1]) && (e[1] as number) >= 0)) : null
-        if (d) previews.set(t.answer_id, { folders: strings(d.folders), ...(d.otherFolders ? { otherFolders: true } : {}), personal: !!d.personal, outside: !!d.outside, joinedLater: strings(d.joinedLater), ...(d.hidden ? { hidden: true as const } : {}),
-          ...(d.earlier && !d.hidden ? { earlier: true as const } : {}), ...(unable ? { unable } : {}) })
-      } catch { /* no reason shown */ }
-    }
-  }
-  // questions whose answer stayed private to their author (rooms/ai.ts): the others see that it was answered, no more
-  const asked = rows.filter((r) => r.author_kind === 'user' && !r.event && !r.deleted_at && r.author_id !== viewer.user_id).map((r) => r.id)
-  const answeredPrivately = new Set(asked.length ? (db.query(`SELECT question_id FROM room_ai_turns WHERE status = 'private' AND question_id IN (${asked.map(() => '?').join(',')})`).all(...asked) as { question_id: string }[]).map((t) => t.question_id) : [])
+  // the room AI's earlier answers (author_kind 'ai'), and answers people sent from their own AI chat (sharedAnswerOf):
+  // the file links of each, for the files this viewer may open
+  const ai = rows.some((r) => r.author_kind === 'ai')
+  const opens = ai || rows.some((r) => sharedAnswerOf(r)) ? pathChecks.get(db)?.(viewer.user_id) : undefined
+  // messages apps posted (rooms/apps): the app as it is now (or as it was, once removed) and its card
+  const apps = appRefsOf(db, rows)
+  // the messages they link to, as this viewer may see them (rooms/link-previews.ts)
+  const previews = linkPreviewsFor(db, links, rows, viewer)
   return rows.map((r): RoomMessage => {
     const ev = events.get(r.id)
     if (r.event) {
@@ -286,7 +365,7 @@ function shownOut(db: Database, rows: readonly MessageRow[], viewer: MemberRow):
       return {
         id: r.id, roomId: r.room_id, seq: r.seq, authorKind: 'user', author: ev && r.author_id ? people.get(r.author_id) ?? null : null, askedBy: null,
         visibility: 'room', body: '', replyTo: null, mentions: [], files: [], createdAt: r.created_at, editedAt: null, deletedAt: null,
-        event: ev ? eventOut(ev, people) : { type: 'unknown' },
+        event: ev ? eventOut(ev, people, projects) : { type: 'unknown' },
       }
     }
     let replyTo: RoomQuote | null = null
@@ -296,7 +375,9 @@ function shownOut(db: Database, rows: readonly MessageRow[], viewer: MemberRow):
       // them) shows no content; a hidden answer says so (withheld)
       const shown = q && canSee(db, q, viewer) && !q.deleted_at && !q.event
       const hidden = !shown && !!q && !q.deleted_at && !q.event && isHiddenFor(db, q, viewer.user_id)
-      replyTo = { id: r.reply_to_id, author: shown && q.author_id ? people.get(q.author_id) ?? null : null, excerpt: shown ? excerpt(q.body, EXCERPT_QUOTE) : '', fileCount: shown ? quoteFiles.get(q.id) ?? 0 : 0, deleted: !shown, ...(hidden ? { withheld: true as const } : {}) }
+      // a quoted app message (rooms/apps): its plain text (the body escapes Markdown marks and addresses) and the app
+      const qApp = shown && q.app_card ? appRefsOf(db, [q]).get(q.id) : undefined
+      replyTo = { id: r.reply_to_id, author: shown && q.author_id ? people.get(q.author_id) ?? null : null, excerpt: shown ? excerpt(qApp ? unescapeMarkdown(q.body).replace(/<(https:\/\/[^>\s]+)>/g, '$1').replace(/\s+/g, ' ').trim() : q.body, EXCERPT_QUOTE) : '', fileCount: shown ? quoteFiles.get(q.id) ?? 0 : 0, deleted: !shown, ...(hidden ? { withheld: true as const } : {}), ...(qApp ? { app: qApp } : {}) }
     }
     const thread = threads.get(r.id)
     const reacted = reactions.get(r.id)
@@ -304,6 +385,7 @@ function shownOut(db: Database, rows: readonly MessageRow[], viewer: MemberRow):
     return {
       id: r.id, roomId: r.room_id, seq: r.seq, authorKind: r.author_kind,
       author: r.author_id ? people.get(r.author_id) ?? null : null,
+      ...(r.author_id && people.has(r.author_id) ? leftField(left, r.author_id) : {}),
       askedBy: r.asked_by ? people.get(r.asked_by) ?? null : null,
       visibility: r.visibility,
       body: r.deleted_at ? '' : r.body,
@@ -312,15 +394,16 @@ function shownOut(db: Database, rows: readonly MessageRow[], viewer: MemberRow):
       ...(r.mentions_all && !r.deleted_at ? { mentionsAll: true } : {}),
       files: r.deleted_at ? [] : files.get(r.id) ?? [],
       createdAt: r.created_at, editedAt: r.edited_at, deletedAt: r.deleted_at,
-      ...(r.author_kind === 'ai' && !r.deleted_at ? { sourceCount: sourceCounts.get(r.id) ?? 0, openable: openableFor(opens, r.body) } : {}),
+      ...(r.author_kind === 'ai' && !r.deleted_at ? { openable: openableFor(opens, r.body) } : {}),
       // an answer of the author's own AI chat: the links of its answer part, for the files this viewer may open
       ...(shared ? { sharedAnswer: shared, openable: openableFor(opens, r.body.slice(shared.at)), ...(attached.get(r.id)?.length ? { attachedLinks: attached.get(r.id)! } : {}) } : {}),
-      // only the person it is private to ever gets this (canSee: nobody else is sent a private message at all)
-      ...(r.author_kind === 'ai' && r.visibility === 'private' && r.visible_to === viewer.user_id && previews.has(r.id) ? { preview: previews.get(r.id)! } : {}),
-      ...(answeredPrivately.has(r.id) ? { answeredPrivately: true } : {}),
       ...(r.thread_root_id ? { threadRootId: r.thread_root_id, ...(r.also_in_room ? { alsoInRoom: true as const } : {}), ...(followed.has(r.thread_root_id) ? { following: true as const } : {}) } : {}),
       ...(thread ? { thread } : {}),
       ...(reacted?.length ? { reactions: reacted } : {}),
+      // the id the author's app sent it with, to the author only: a send whose answer was lost is matched to it
+      ...(r.author_kind === 'user' && r.client_id && r.author_id === viewer.user_id ? { clientMessageId: r.client_id } : {}),
+      ...appOut(apps, r),
+      ...(previews.get(r.id) ? { linkPreviews: previews.get(r.id)! } : {}),
     }
   })
 }
@@ -331,24 +414,22 @@ export function threadSummaries(db: Database, roomId: string, rootIds: readonly 
   const out = new Map<string, RoomThreadSummary>()
   if (!rootIds.length) return out
   const marks = rootIds.map(() => '?').join(',')
-  // (a private reply of theirs only from their join on, as canSee)
-  const see = "m.deleted_at IS NULL AND m.event IS NULL AND (m.visibility = 'room' OR (m.visible_to = ? AND m.thread_root_seq > ?))"
-  const vfs = viewer.visible_from_seq
+  const see = "m.deleted_at IS NULL AND m.event IS NULL AND m.visibility = 'room'"
   const counts = db.query(`SELECT m.thread_root_id root, COUNT(*) n, MAX(m.created_at) last FROM room_messages m WHERE m.room_id = ? AND m.thread_root_id IN (${marks}) AND ${see} GROUP BY m.thread_root_id`)
-    .all(roomId, ...rootIds, viewer.user_id, vfs) as { root: string; n: number; last: string }[]
+    .all(roomId, ...rootIds) as { root: string; n: number; last: string }[]
   if (!counts.length) return out
   const roots = counts.map((c) => c.root)
   const rm = roots.map(() => '?').join(',')
   // the people who replied, the latest first (the AI has no author: it is not one of them)
   const by = db.query(`SELECT m.thread_root_id root, m.author_id uid, MAX(m.seq) s FROM room_messages m WHERE m.room_id = ? AND m.thread_root_id IN (${rm}) AND ${see}
-    AND m.author_kind = 'user' AND m.author_id IS NOT NULL GROUP BY m.thread_root_id, m.author_id`).all(roomId, ...roots, viewer.user_id, vfs) as { root: string; uid: string; s: number }[]
+    AND m.author_kind = 'user' AND m.author_id IS NOT NULL GROUP BY m.thread_root_id, m.author_id`).all(roomId, ...roots) as { root: string; uid: string; s: number }[]
   const repliers = new Map<string, { uid: string; s: number }[]>()
   for (const b of by) (repliers.get(b.root) ?? repliers.set(b.root, []).get(b.root)!).push(b)
   const top = new Map([...repliers].map(([root, l]) => [root, l.sort((a, b) => b.s - a.s).slice(0, 3).map((x) => x.uid)]))
   const people = refsOf(db, [...top.values()].flat())
   // (a reply sent to the room too is new in the timeline, not here: threadsUnread)
   const fresh = new Set((db.query(`SELECT f.root_id FROM room_thread_follows f WHERE f.user_id = ? AND f.root_id IN (${rm}) AND EXISTS (SELECT 1 FROM room_messages m
-    WHERE m.thread_root_id = f.root_id AND m.seq > f.last_read_seq AND m.also_in_room = 0 AND ${see} AND (m.author_id IS NULL OR m.author_id <> ?))`).all(viewer.user_id, ...roots, viewer.user_id, vfs, viewer.user_id) as { root_id: string }[]).map((r) => r.root_id))
+    WHERE m.thread_root_id = f.root_id AND m.seq > f.last_read_seq AND m.also_in_room = 0 AND ${see} AND (m.author_id IS NULL OR m.author_id <> ?))`).all(viewer.user_id, ...roots, viewer.user_id) as { root_id: string }[]).map((r) => r.root_id))
   for (const c of counts) {
     out.set(c.root, { replyCount: c.n, lastReplyAt: c.last, repliers: (top.get(c.root) ?? []).map((id) => people.get(id)).filter((x): x is UserRef => !!x), newReplies: fresh.has(c.root) })
   }
@@ -388,7 +469,7 @@ export function sharedAnswerOf(r: Pick<MessageRow, 'author_kind' | 'deleted_at' 
   return { at: Math.min(Math.max(0, r.answer_at), r.body.length), cut: !!r.answer_cut }
 }
 
-/** A shared answer as an AI reads it (rooms/reader.ts, rooms/ai.ts): the person's note, then the answer marked as
+/** A shared answer as an AI reads it (rooms/reader.ts): the person's note, then the answer marked as
  * their AI's words, so another AI does not take it as the person's own. */
 export function sharedAnswerText(body: string, at: number): string {
   const note = body.slice(0, at).trim()
@@ -432,7 +513,7 @@ export function attachedLinksOf(scope: string | null, answerPart: string, fileId
 }
 
 /** The team files an AI answer names that this viewer may open now. */
-function openableFor(check: ((rel: string) => boolean) | undefined, body: string): string[] {
+export function openableFor(check: ((rel: string) => boolean) | undefined, body: string): string[] {
   if (!check) return []
   return answerFilePaths(body).filter((p) => { try { return check(p) } catch { return false } })
 }
@@ -440,21 +521,44 @@ function openableFor(check: ((rel: string) => boolean) | undefined, body: string
 /** The rooms list line: the newest message of the timeline `viewer` can see. */
 function lastMessage(db: Database, roomId: string, viewer: MemberRow): RoomLastMessage | null {
   // event lines are not what the room's list line shows, nor replies that stay in their thread
-  const m = db.query(`SELECT ${MSG_COLS} FROM room_messages m WHERE m.room_id = ? AND ${SEE_SQL} AND ${TIMELINE_SQL} AND m.event IS NULL ORDER BY m.seq DESC LIMIT 1`).get(roomId, ...seeArgs(viewer)) as MessageRow | null
+  // nor an app's quiet lines (rooms/apps: Quiet, the paused line)
+  const m = db.query(`SELECT ${MSG_COLS} FROM room_messages m WHERE m.room_id = ? AND ${SEE_SQL} AND ${TIMELINE_SQL} AND m.event IS NULL AND m.app_quiet = 0 ORDER BY m.seq DESC LIMIT 1`).get(roomId, ...seeArgs(viewer)) as MessageRow | null
   if (!m) return null
   const author = m.author_id ? refsOf(db, [m.author_id]).get(m.author_id) ?? null : null
   const files = m.deleted_at ? 0 : (db.query('SELECT COUNT(*) n FROM room_files WHERE message_id = ?').get(m.id) as { n: number }).n
-  return { id: m.id, seq: m.seq, author, excerpt: m.deleted_at ? '' : excerpt(m.body.replace(/\s+/g, ' ').trim(), EXCERPT_LIST), fileCount: files, deleted: !!m.deleted_at, createdAt: m.created_at }
+  const app = m.app_card ? appRefsOf(db, [m]).get(m.id) : undefined
+  // an app's message: its plain text (the body escapes Markdown marks: rooms/apps/card.ts)
+  const text = app ? unescapeMarkdown(m.body) : m.body
+  return { id: m.id, seq: m.seq, author, excerpt: m.deleted_at ? '' : excerpt(text.replace(/\s+/g, ' ').trim(), EXCERPT_LIST), fileCount: files, deleted: !!m.deleted_at, createdAt: m.created_at, ...(app ? { app } : {}) }
 }
 
-/** Unread messages of the timeline for `viewer`: after their read position, theirs to see, not their own, not deleted,
- * no event line, no reply that stays in its thread. */
+/** unreadCount reads at most this many messages for its number (one more than it can answer). */
+const UNREAD_COUNTED = MAX_UNREAD + 1
+/** Unread messages of the timeline on room_messages `m` (parameters: room, read position, seeArgs, the person): after
+ * their read position, theirs to see, not their own, not deleted, no event line, no reply that stays in its thread. */
+const UNREAD_SQL = `m.room_id = ? AND m.seq > ? AND ${SEE_SQL} AND ${TIMELINE_SQL} AND m.deleted_at IS NULL AND m.event IS NULL AND m.app_quiet = 0 AND (m.author_id IS NULL OR m.author_id <> ?)`
+/** Is one of them a mention of the person? Read from where they are mentioned, never the room's messages (reading every
+ * unread message for it took 120-170 ms at 300k, TC-4796): the messages that pick them (room_message_mentions, kept by
+ * triggers from room_messages.mentions: migration 416), then the ones that mention everyone (the partial index
+ * room_messages_mention_all). Each candidate is checked by the whole rule (UNREAD_SQL and MENTIONS_SQL). Parameters:
+ * room, person, read position, then UNREAD_SQL's, then the person twice (UNREAD_MENTION_PICKED_SQL); UNREAD_SQL's, then
+ * the person twice (UNREAD_MENTION_ALL_SQL). Exported for their query plan guards. */
+export const UNREAD_MENTION_PICKED_SQL = `SELECT 1 FROM room_message_mentions x CROSS JOIN room_messages m ON m.room_id = x.room_id AND m.seq = x.seq
+  WHERE x.room_id = ? AND x.user_id = ? AND x.seq > ? AND ${UNREAD_SQL} AND ${MENTIONS_SQL} LIMIT 1`
+export const UNREAD_MENTION_ALL_SQL = `SELECT 1 FROM room_messages m WHERE ${UNREAD_SQL} AND m.mentions_all = 1 AND ${MENTIONS_SQL} LIMIT 1`
+/** Unread messages of the timeline for `viewer` (UNREAD_SQL), counted up to MAX_UNREAD, and whether one mentions them. */
 export function unreadCount(db: Database, roomId: string, viewer: MemberRow): { n: number; mentioned: boolean } {
   const from = Math.max(viewer.last_read_seq, viewer.visible_from_seq)
-  const r = db.query(`SELECT COUNT(*) n, MAX(${MENTIONS_SQL}) men FROM room_messages m
-    WHERE m.room_id = ? AND m.seq > ? AND ${SEE_SQL} AND ${TIMELINE_SQL} AND m.deleted_at IS NULL AND m.event IS NULL AND (m.author_id IS NULL OR m.author_id <> ?)`)
-    .get(viewer.user_id, viewer.user_id, roomId, from, ...seeArgs(viewer), viewer.user_id) as { n: number; men: number | null }
-  return { n: Math.min(MAX_UNREAD, r.n), mentioned: !!r.men }
+  const args = [roomId, from, ...seeArgs(viewer), viewer.user_id]
+  // counted up to UNREAD_COUNTED only: the answer stops at MAX_UNREAD, and a person far behind in a big room made every
+  // read count the whole rest of it (TC-4772)
+  const r = db.query(`SELECT COUNT(*) n, MAX(men) men FROM (SELECT ${MENTIONS_SQL} men FROM room_messages m WHERE ${UNREAD_SQL} LIMIT ${UNREAD_COUNTED})`)
+    .get(viewer.user_id, viewer.user_id, ...args) as { n: number; men: number | null }
+  // a mention past those rows still counts: looked for in the rest only when they had none
+  const mentioned = !!r.men || (r.n >= UNREAD_COUNTED && (
+    !!db.query(UNREAD_MENTION_PICKED_SQL).get(roomId, viewer.user_id, from, ...args, viewer.user_id, viewer.user_id)
+    || !!db.query(UNREAD_MENTION_ALL_SQL).get(...args, viewer.user_id, viewer.user_id)))
+  return { n: Math.min(MAX_UNREAD, r.n), mentioned }
 }
 
 /** The newest position of the timeline `viewer` can see (an event line's too), 0 for none: the room's own counter would
@@ -474,10 +578,10 @@ export function threadsUnread(db: Database, roomId: string, viewer: MemberRow): 
   const rows = db.query(`SELECT f.root_id, MAX(m.seq) newest, MAX(${MENTIONS_SQL}) men
     FROM room_thread_follows f CROSS JOIN room_messages root ON root.id = f.root_id CROSS JOIN room_messages m ON m.thread_root_id = f.root_id AND m.seq > f.last_read_seq
     WHERE f.user_id = ? AND f.room_id = ? AND root.room_id = ? AND root.seq > ? AND m.room_id = ? AND m.also_in_room = 0
-      AND m.deleted_at IS NULL AND m.event IS NULL AND (m.visibility = 'room' OR m.visible_to = ?) AND (m.author_id IS NULL OR m.author_id <> ?)
+      AND m.deleted_at IS NULL AND m.event IS NULL AND m.app_quiet = 0 AND m.visibility = 'room' AND (m.author_id IS NULL OR m.author_id <> ?)
       AND NOT EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = root.room_id AND h.user_id = f.user_id AND h.message_id IN (root.id, m.id))
     GROUP BY f.root_id ORDER BY newest DESC LIMIT ${THREADS_LOOKED_AT}`)
-    .all(viewer.user_id, viewer.user_id, viewer.user_id, roomId, roomId, seesFrom(viewer), roomId, viewer.user_id, viewer.user_id) as { root_id: string; newest: number; men: number | null }[]
+    .all(viewer.user_id, viewer.user_id, viewer.user_id, roomId, roomId, seesFrom(viewer), roomId, viewer.user_id) as { root_id: string; newest: number; men: number | null }[]
   return { n: Math.min(MAX_UNREAD, rows.length), next: rows[0]?.root_id ?? null, mentioned: rows.some((r) => !!r.men) }
 }
 
@@ -493,13 +597,23 @@ export const groupName = (db: Database, room: Pick<RoomRow, 'kind' | 'group_id'>
 /** May this person rename the room: a group chat's members; a team room's and the everyone room's members who are owner
  * or admin; nobody in a DM (its name is the other person). Membership is checked by the caller. */
 export function mayRename(db: Database, room: Pick<RoomRow, 'kind'>, userId: string): boolean {
-  if (room.kind === 'group') return true
+  // a guest never renames their one place (Room.canRename false, so the room info shows no pencil: guest walkthrough M2)
+  if (room.kind === 'group') return !db.query('SELECT 1 FROM users WHERE id = ? AND guest = 1').get(userId)
   if (room.kind === 'dm') return false
   return isOwnerOrAdmin(db, userId)
 }
 /** An owner or an admin (an account that is active). */
 export const isOwnerOrAdmin = (db: Database, userId: string): boolean =>
   !!db.query("SELECT 1 FROM users WHERE id = ? AND role IN ('owner', 'admin') AND status = 'active' AND deleted_at IS NULL").get(userId)
+
+/** May this person manage the apps of a room they are in (rooms/apps, docs/DECISIONS.md "Apps posting in rooms"): in a
+ * team room and the everyone room its owners and admins; in a 1:1 or a group chat any of its members (no admins
+ * there) but a guest (QA TC-1922: a guest reaches no apps route, so they neither delete an app's message nor are told
+ * about its pauses or leavers). Membership is checked by the caller. */
+export function mayManageApps(db: Database, room: Pick<RoomRow, 'kind'>, userId: string): boolean {
+  if (room.kind === 'dm' || room.kind === 'group') return !db.query('SELECT 1 FROM users WHERE id = ? AND guest = 1').get(userId)
+  return isOwnerOrAdmin(db, userId)
+}
 
 /** A group chat's manager (방장), computed, never stored: its maker while they are still in it (rooms.created_by, cleared
  * when they leave, are taken out or their account goes), else the member who joined first (then by id). null for the
@@ -521,8 +635,28 @@ export function roomNaming(db: Database, room: RoomRow, viewerId: string): Pick<
   return { name, memberCount, peers: peers.map((p) => ({ id: p.id, name: p.name })) }
 }
 
-/** `prefs`: the viewer's notification preferences when the caller has them (a list of rooms), else read here. */
-export function roomOut(db: Database, room: RoomRow, viewer: MemberRow, prefs: Preferences = getPreferences(db, viewer.user_id)): Room {
+/** A team room's group folder (its folders row's path, e.g. `groups/leads`) when this person may open it: the folder
+ * rules as the Files page judges a folder (RuleSet.canList, the same test as listing it), no other path. null for the
+ * other kinds, a group without a folder and someone the rules keep out (Room.groupFolder, the header's Files button;
+ * docs/decisions/20261116-room-group-folder-button.md). `rules`: the caller's set when it judges many rooms at once. */
+export function groupFolderFor(db: Database, room: Pick<RoomRow, 'kind' | 'group_id'>, userId: string, rules?: () => RuleSet): string | null {
+  if (room.kind !== 'team' || !room.group_id) return null
+  const f = (db.query('SELECT f.path FROM groups g JOIN folders f ON f.id = g.folder_id WHERE g.id = ?').get(room.group_id) as { path: string } | null)?.path
+  if (!f) return null
+  const who = loadPrincipal(db, userId)
+  if (!who) return null
+  return (rules ? rules() : RuleSet.load(db)).canList(who, f.split('/')) ? f : null
+}
+
+/** The folder rules read once, when a team room first needs them (a list or a fan-out of rooms: groupFolderFor). */
+export function rulesOnce(db: Database): () => RuleSet {
+  let rules: RuleSet | undefined
+  return () => (rules ??= RuleSet.load(db))
+}
+
+/** `prefs`: the viewer's notification preferences when the caller has them (a list of rooms), else read here. `rules`:
+ * the folder rules when the caller judges many rooms at once (groupFolderFor). */
+export function roomOut(db: Database, room: RoomRow, viewer: MemberRow, prefs: Preferences = getPreferences(db, viewer.user_id), rules?: () => RuleSet): Room {
   const { name, memberCount, peers } = roomNaming(db, room, viewer.user_id)
   const unread = unreadCount(db, room.id, viewer)
   const threads = threadsUnread(db, room.id, viewer)
@@ -530,17 +664,55 @@ export function roomOut(db: Database, room: RoomRow, viewer: MemberRow, prefs: P
   const since = viewer.joined_at > room.created_at ? viewer.joined_at : room.created_at
   // the viewer's own pin: each member's copy of the room carries theirs only
   const pinned = pinOf(db, room.id, viewer)
+  // and the viewer's own list folder (chat/nav-folders.ts): none while hidden, and only one filed during this membership
+  const folder = folderOf(db, room.id, viewer)
+  // the team-wide category it is in (rooms/categories.ts): the same for every member
+  const category = room.category_id !== undefined ? room.category_id : ((db.query('SELECT category_id FROM rooms WHERE id = ?').get(room.id) as { category_id: string | null } | null)?.category_id ?? null)
+  const groupFolder = groupFolderFor(db, room, viewer.user_id, rules)
+  // a project's own chat room (rooms/project-room.ts): the project for a viewer who can open it; its name, people and
+  // alert default follow the project
+  const projectRoom = room.kind === 'group' && isProjectRoom(db, room.id)
+  const project = projectRoom ? projectForViewer(db, room, viewer.user_id, rules, memberCount) : undefined
+  // a room whose files go to a team folder (rooms/team-place.ts: a project's chat room, a department's room with a
+  // folder): whether it still holds files of its own (its Files list), and whether files of a conversation made a
+  // project are still moving (rooms/file-moves.ts)
+  const roomFiles = (projectRoom || room.kind === 'team') && hasRoomStoredFiles(db, room)
+  const filesMoving = projectRoom && filesMovingIn(db, room.id)
+  const listed = projectRoom && isListedProjectRoom(db, room.id)
   return {
-    id: room.id, kind: room.kind, name, canRename: mayRename(db, room, viewer.user_id), managerId: managerOf(db, room), groupId: room.kind === 'team' ? room.group_id : null, memberCount,
+    id: room.id, kind: room.kind, name, canRename: !projectRoom && mayRename(db, room, viewer.user_id), managerId: projectRoom ? null : managerOf(db, room), canManageApps: mayManageApps(db, room, viewer.user_id), groupId: room.kind === 'team' ? room.group_id : null, memberCount,
     peers,
     unreadCount: unread.n, threadsUnread: threads.n, nextThreadId: threads.next, mentioned: unread.mentioned || threads.mentioned,
     lastReadSeq: Math.max(viewer.last_read_seq, viewer.visible_from_seq), lastSeq: Math.max(lastSeqFor(db, room.id, viewer), viewer.visible_from_seq),
-    lastMessage: last, muted: !!viewer.muted, notify: roomNotifyOut(room.kind, viewer, prefs), createdAt: room.created_at,
+    lastMessage: last, muted: !!viewer.muted, notify: roomNotifyOut(room.kind, viewer, prefs, projectRoom), createdAt: room.created_at,
     activityAt: last && last.createdAt > since ? last.createdAt : since,
-    ...(aiWaiting.get(db)?.(room.id, viewer.user_id) ? { aiWaits: true as const } : {}),
     ...(viewer.hidden_at ? { hidden: true as const } : {}),
     ...(pinned ? { pinnedAt: pinned } : {}),
+    ...(folder ? { folderId: folder } : {}),
+    ...(category ? { categoryId: category } : {}),
+    ...(dmPeerGone(db, room) ? { gone: true as const } : {}),
+    ...(groupFolder ? { groupFolder } : {}),
+    ...(project ? { project } : {}),
+    ...(projectRoom ? { projectRoom: true as const } : {}),
+    ...(roomFiles ? { roomFiles: true as const } : {}),
+    ...(filesMoving ? { filesMoving: true as const } : {}),
+    ...(listed ? { listed: true as const } : {}),
   }
+}
+
+/** A DM whose other person was deleted from the team (their account is a tombstone, users.deleted_at): readable, closed to
+ * new messages. Never a group or team room: those go on without them. */
+export function dmPeerGone(db: Database, room: Pick<RoomRow, 'id' | 'kind'>): boolean {
+  if (room.kind !== 'dm') return false
+  return !!db.query('SELECT 1 FROM room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? AND u.deleted_at IS NOT NULL LIMIT 1').get(room.id)
+}
+
+/** The list folder this member keeps the room in (Room.folderId; docs/DECISIONS.md "List folders"), or null: never while
+ * they hide it, never a row from before they joined (the rule of chat/nav-folders.ts VISIBLE_ROOM_ITEMS). */
+export function folderOf(db: Database, roomId: string, viewer: Pick<MemberRow, 'user_id' | 'joined_at' | 'hidden_at'>): string | null {
+  if (viewer.hidden_at || !viewer.user_id) return null
+  const row = db.query("SELECT folder_id, added_at FROM nav_folder_items WHERE user_id = ? AND room_id = ? AND kind = 'rooms'").get(viewer.user_id, roomId) as { folder_id: string; added_at: string } | null
+  return row && row.added_at >= viewer.joined_at ? row.folder_id : null
 }
 
 /** When this member pinned the room to the top of their 대화 list (docs/DECISIONS.md "Pinned conversations"), or null.
@@ -561,4 +733,41 @@ export const hideable = (kind: RoomKind) => kind !== 'group'
 export function membersOut(db: Database, roomId: string): RoomMember[] {
   return (db.query(`SELECT u.id, u.name, m.joined_at FROM room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? ORDER BY u.name, u.id`)
     .all(roomId) as { id: string; name: string; joined_at: string }[]).map((r) => ({ user: { id: r.id, name: r.name }, joinedAt: r.joined_at }))
+}
+
+/** The apps of these messages (rooms/apps), as a message shows its sender: the name and kind the app had when it posted
+ * (a rename never changes what was said before), and its id while the app is there (null once removed). Messages that
+ * no app posted are not in it. */
+export function appRefsOf(db: Database, rows: readonly Pick<MessageRow, 'id' | 'app_id' | 'app_card' | 'app_quiet'>[]): Map<string, RoomAppRef> {
+  const out = new Map<string, RoomAppRef>()
+  const mine = rows.filter((r) => r.app_card)
+  if (!mine.length) return out
+  const ids = [...new Set(mine.map((r) => r.app_id).filter((x): x is string => !!x))]
+  // live apps, with who added it while they are in the team (the sender's popover: "Set up by …")
+  const live = new Map(ids.length ? (db.query(`SELECT a.id, a.kind, a.preset, u.id by_id, u.name by_name FROM room_apps a LEFT JOIN users u ON u.id = a.created_by AND u.deleted_at IS NULL
+    WHERE a.id IN (${ids.map(() => '?').join(',')})`).all(...ids) as { id: string; kind: string; preset: string | null; by_id: string | null; by_name: string | null }[]).map((a) => [a.id, a]) : [])
+  // a plain Other app's own icon now (apps/icon.ts): a new one shows on its past messages too; a removed app has none
+  const icons = iconsOf(db, [...live.values()].filter((a) => a.kind === 'other' && !a.preset).map((a) => a.id))
+  for (const r of mine) {
+    const stored = parseStored(r.app_card ?? null)
+    if (!stored) continue
+    const kind = stored.app.kind as RoomAppKind
+    out.set(r.id, {
+      id: r.app_id && live.has(r.app_id) ? r.app_id : null, name: stored.app.name, kind: RoomAppKind.safeParse(kind).success ? kind : 'other',
+      // the service of a preset app (its logo), when this build knows it
+      ...(kind === 'other' && RoomAppPreset.safeParse(stored.app.preset).success ? { preset: stored.app.preset as RoomAppPreset } : {}),
+      ...(r.app_id && icons.has(r.app_id) ? { icon: icons.get(r.app_id)! } : {}),
+      by: (() => { const l = r.app_id ? live.get(r.app_id) : undefined; return l?.by_id && l.by_name ? { id: l.by_id, name: l.by_name } : null })(),
+      ...(r.app_quiet ? { quiet: true as const } : {}), ...(stored.example ? { example: true as const } : {}),
+    })
+  }
+  return out
+}
+
+/** A message's app fields (none for a person's message): the app and its card; a deleted one keeps its sender only. */
+function appOut(apps: Map<string, RoomAppRef>, r: MessageRow): Pick<RoomMessage, 'app' | 'appCard'> {
+  const app = apps.get(r.id)
+  if (!app) return {}
+  const card = r.deleted_at ? null : parseStored(r.app_card ?? null)?.card
+  return { app, ...(card ? { appCard: card } : {}) }
 }

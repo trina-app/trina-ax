@@ -30,14 +30,13 @@ export function topicParticle(word: string): string {
   return v === null ? '' : v ? '는' : '은'
 }
 
-/** A skill's name quoted in this language, without a particle: '광고 문구' · 「広告コピー」 · 'Ad copy'. */
-export const skillQuote = (locale: string, name: string): string => locale === 'ja' ? `「${name}」` : `'${name}'`
+/** A skill's name quoted in this language, without a particle: '광고 문구' · 「広告コピー」 · “广告文案” · 'Ad copy'. */
+export const skillQuote = (locale: string, name: string): string => locale === 'ja' ? `「${name}」` : locale === 'zh' ? `“${name}”` : `'${name}'`
 
 /** A skill's name quoted as the object of a sentence in this language: '광고 문구'를 · 「広告コピー」 · 'Ad copy'. */
 export function quotedSkill(locale: string, name: string): string {
   if (locale === 'ko') return `'${name}'${objectParticle(name)}`
-  if (locale === 'ja') return `「${name}」`
-  return `'${name}'`
+  return skillQuote(locale, name)
 }
 
 /** A skill's name quoted as the topic ("'광고 문구'는 아직이에요"), or the words for any team skill when there is none
@@ -45,7 +44,7 @@ export function quotedSkill(locale: string, name: string): string {
 export function skillTopic(locale: string, name: string | null, any: string): string {
   if (name === null) return locale === 'ko' ? `${any}${topicParticle(any)}` : any
   if (locale === 'ko') return `'${name}'${topicParticle(name)}`
-  return locale === 'ja' ? `「${name}」` : `'${name}'`
+  return skillQuote(locale, name)
 }
 
 /** "아직 아무도 안 들어왔어요" waits this many days from the goal's start (docs/DECISIONS.md "W5"): on day 0 the owner
@@ -80,8 +79,38 @@ export const skillRunUrl = (base: string, path: string | null) => `${base.replac
 
 /** [다시 보내기]: "민지님, '광고 문구' 한 번 눌러 보세요: <link>"; to several people, without a name. */
 export function resendText(t: T, locale: string, o: { first: string; more: number; skill: string | null; url: string }): string {
-  const skill = o.skill === null ? t('goal.anySkill') : locale === 'ja' ? `「${o.skill}」` : `'${o.skill}'`
+  const skill = o.skill === null ? t('goal.anySkill') : skillQuote(locale, o.skill)
   return o.more ? t('goal.resendMany', { skill, url: o.url }) : t('goal.resendOne', { name: o.first, skill, url: o.url })
+}
+
+/** How many of the team's skills the goal's title names (owner 2026-11-11: two to four; three keeps it to one line). */
+export const GOAL_TITLE_SKILLS = 3
+
+/** The skill names the goal's title invites people to make things with: the goal's own skill first (the one people
+ * run, or the team link's), then the team's other skills in the order Home lists them, each once, by the name people
+ * read (never a folder name, never the owner's intro deck: `skip` paths). At most GOAL_TITLE_SKILLS. */
+export function goalTitleSkills(first: string | null, skills: readonly { path: string; name: string }[], skip: readonly string[] = []): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const name of [first, ...skills.filter((s) => !skip.includes(s.path)).map((s) => s.name)]) {
+    const key = name?.trim().normalize('NFC').toLowerCase()
+    if (!name || !key || seen.has(key)) continue
+    seen.add(key)
+    out.push(name.trim())
+    if (out.length === GOAL_TITLE_SKILLS) break
+  }
+  return out
+}
+
+/** The goal's title: how many people (the leader is one of them, so "people", never "teammates") use the team's own
+ * skills this week, naming a few of them as the owner chose on 2026-11-11 ("3 people using 'Ad copy', 'Quotes', and
+ * 'Promo cards' this week"); without a skill to name, "3 people using a team skill this week". The count and the days
+ * follow it, small. */
+export function goalTitleText(t: T, locale: string, names: readonly string[], target: number): string {
+  if (names.length === 0) return t('goal.title', { target })
+  const quoted = names.map((n) => skillQuote(locale, n))
+  const skills = locale === 'ko' ? quoted.join(', ') : locale === 'ja' ? quoted.join('') : new Intl.ListFormat(locale, { type: 'conjunction' }).format(quoted)
+  return t('goal.titleSkills', { skills, target })
 }
 
 /** "2/3" up to the target, then "4명" (more people than the goal needs). */

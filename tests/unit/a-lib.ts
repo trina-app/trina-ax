@@ -5,11 +5,13 @@ import path from 'node:path'
 import type { Hono } from 'hono'
 import type { AppConfig } from '../../server/src/app-config'
 import { buildApp } from '../../server/src/app'
+import { configureChat } from '../../server/src/chat/runtime'
 import { createContext, type AppContext } from '../../server/src/context'
 import { openDb } from '../../server/src/db'
 import type { AppEnv } from '../../server/src/http/env'
 import { silentLogger } from '../../server/src/log'
 import { authOf, type AuthService } from '../../server/src/auth/service'
+import { mfaOffForTests, mfaOnForTests } from '../../server/src/auth/mfa'
 import type { RealtimeConn, RealtimeHub } from '../../server/src/services'
 import { WORK } from '../lib/env'
 
@@ -24,8 +26,7 @@ export function testConfig(name: string, over: Partial<AppConfig> = {}, o: { reu
     mode: 'dev', configFile: null, listen: { host: '127.0.0.1', port: 19110 }, tls: null, publicOrigins: [],
     teamRoot: path.join(dir, 'team'), dataDir: path.join(dir, 'data'), logDir: null, logLevel: 'error',
     engine: { authMode: 'local-login' }, relay: { url: null, teamName: null }, update: { channel: 'stable', feedUrl: null },
-    // the room AI tests ask it with "@트리나 …" (AppConfig.roomAiMentions, off in a real server): on here unless a test says
-    validateResponses: true, setupToken: SETUP_TOKEN, roomAiMentions: true, ...over,
+    validateResponses: true, setupToken: SETUP_TOKEN, ...over,
   }
 }
 
@@ -58,12 +59,18 @@ export interface Harness {
   close(): Promise<void>
 }
 
-export async function harness(name: string, over: Partial<AppConfig> = {}, o: { reuse?: boolean; log?: import('../../server/src/log').Logger } = {}): Promise<Harness> {
+/** o.mfa: true or 'default', the step-up of a real server (auth/mfa.ts: owners and admins pass a second factor before
+ * the administrative interface); off by default so the tests of other features manage without one */
+export async function harness(name: string, over: Partial<AppConfig> = {}, o: { reuse?: boolean; log?: import('../../server/src/log').Logger; mfa?: boolean | 'default' } = {}): Promise<Harness> {
   const cfg = testConfig(name, over, o)
   const db = openDb(path.join(cfg.dataDir, 'app.db'))
   const ctx = createContext({ config: cfg, db, log: o.log ?? silentLogger })
+  // o.mfa: the step-up explicitly ON for this server, as MYCEL_ADMIN_STEP_UP=on does (it is off by default for now)
+  if (!o.mfa) mfaOffForTests.add(ctx); else mfaOnForTests.add(ctx)
   ctx.onClose(() => db.close())
   const hub = new RecordingHub()
+  // no presence warm-up in tests: it holds phone pushes for 15 s after a start (notifications/away.ts)
+  configureChat(ctx, { presence: { warmupMs: 0 } })
   const app = await buildApp(ctx)
   ctx.services.realtime = hub
   const auth = authOf(ctx)
@@ -94,6 +101,9 @@ export class ApiFail extends Error {
 /** Keeps a session like a browser (cookie) or an app (bearer). */
 export class Client {
   cookie: string | null = null
+  /** the trusted device cookie (auth/mfa.ts): kept across sign-ins of this client, like a browser keeps it; copy it to
+   * another client to sign in again "on the same device" */
+  device: string | null = null
   token: string | null = null
   lastHeaders: Headers | null = null
   constructor(private h: Harness, private o: { ip?: string | null; base?: string; via?: 'direct' | 'relay' | 'test'; port?: number } = {}) {}
@@ -102,13 +112,15 @@ export class Client {
     const headers: Record<string, string> = { ...extra }
     if (body !== undefined) headers['content-type'] = 'application/json'
     if (method !== 'GET' && !('x-mycel-csrf' in extra)) headers['x-mycel-csrf'] = '1'
-    if (this.cookie) headers.cookie = this.cookie
+    if (this.cookie || this.device) headers.cookie = [this.cookie, this.device].filter(Boolean).join('; ')
     if (this.token) headers.authorization = `Bearer ${this.token}`
     const res = await this.h.fetch(p, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), ip: this.o.ip, base: this.o.base, via: this.o.via, port: this.o.port })
     for (const sc of res.headers.getSetCookie()) {
       const [pair] = sc.split(';')
       const [k, v] = pair!.split('=')
+      // a free-roam demo sets __Host-sid on plain http too (auth/service.ts FREE_ROAM_SESSION_COOKIE)
       if (k === '__Host-sid' || k === 'mycel-dev-sid') this.cookie = v ? `${k}=${v}` : null
+      if (k === '__Host-mfa_device' || k === 'mycel-dev-mfa_device') this.device = v ? `${k}=${v}` : null
     }
     this.lastHeaders = res.headers
     return res

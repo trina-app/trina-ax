@@ -54,6 +54,21 @@ export const TenantOnboarding = z.strictObject({
   goalReached: z.boolean(),
 })
 export type TenantOnboarding = z.infer<typeof TenantOnboarding>
+/** idle-wait output; the fields after `running` come only with --activity (F2 sleep). */
+export const IdleWaitResult = z.object({
+  idle: z.boolean(),
+  running: z.number().int(),
+  sleepable: z.boolean().optional(),
+  /** seconds since the last signed-in request, open connection or running answer (null = unknown) */
+  idleForSec: z.number().int().nonnegative().nullable().optional(),
+  /** open realtime connections (web, desktop and mobile apps) */
+  connections: z.number().int().nonnegative().nullable().optional(),
+  /** seconds until the next enabled schedule is due (0 = due now), null = none */
+  nextScheduleInSec: z.number().int().nonnegative().nullable().optional(),
+})
+export type IdleWaitResult = z.infer<typeof IdleWaitResult>
+/** a team is not sleepable when a schedule is due within this many seconds (plan §1 "What idle means") */
+export const SLEEP_SCHEDULE_GUARD_SEC = 15 * 60
 
 /** What `status` reports (60 s, ax-hostd → control plane). No conversation, file name, person, mail, IP or token. */
 export const TenantStatus = z.strictObject({
@@ -85,6 +100,9 @@ export const TenantStatus = z.strictObject({
   resources: z.strictObject({
     memCurrent: z.number().nonnegative(), memMax: z.number().nonnegative(), oomKills: z.number().int().nonnegative(),
     cpuPressureSome10: z.number().nonnegative(), ioPressureSome10: z.number().nonnegative(),
+    /** diskUsed: the bytes the plan counts, the team's data (admin.js cloud-status teamDataBytes, server/src/system/
+     * storage.ts), not the software on the disk; statfs used of the data disk when the server has no figure yet (no
+     * plan, no measurement, an older server). diskTotal: statfs of the data disk */
     diskUsed: z.number().nonnegative(), diskTotal: z.number().nonnegative(),
   }),
   update: z.strictObject({ running: z.boolean(), step: z.string().regex(/^[a-z0-9_-]{1,40}$/).nullable() }),
@@ -95,6 +113,17 @@ export const TenantStatus = z.strictObject({
 })
 export type TenantStatus = z.infer<typeof TenantStatus>
 
+/**
+ * The `TenantStatus.checks` ids that are `fail` on a freshly installed hosted team that nobody has set up yet (no AI
+ * connection added): the team server's diagnostics (server/src/system/ops.ts) say so, and `overall` is `fail` because
+ * of them. Empty since 0.38.4: a team without an AI connection is in setup, not failing (its engine checks are
+ * `unknown`, DiagnosticCheck.pending 'setup'); servers before it still report `engine.claude-code` as `fail`. The control plane's update gate (Trina Cloud rule F-14) must not read these as a broken update: it rolls
+ * back only on checks that were not failing before the update. tests/unit/fresh-team-failing-checks.test.ts runs the
+ * diagnostics of such a team and fails when this list and the diagnostics disagree: a new check that fails on a fresh
+ * team goes here, and the control plane is told.
+ */
+export const FRESH_TEAM_FAILING_CHECKS: readonly string[] = Object.freeze([])
+
 /** set-server-config: the server.json keys the control plane may change (anything else is refused). publicOrigins
  * follow HttpsUrl like everywhere in these contracts: https, http only to this machine (dev / tests). */
 export const ServerConfigPatch = z.strictObject({
@@ -103,7 +132,7 @@ export const ServerConfigPatch = z.strictObject({
   engine: z.strictObject({ credentialKinds: z.array(CredentialKind).min(1).max(4) }).optional(),
 }).refine((p) => p.relay !== undefined || p.publicOrigins !== undefined || p.engine !== undefined, 'nothing to change')
 
-/** An OpenRouter API key ("sk-or-v1-…"). It is only ever in hosted-speech-key-set's and hosted-chat-key-set's stdin. */
+/** An OpenRouter API key ("sk-or-v1-…"). It is only ever in hosted-speech-key-set's stdin. */
 export const OpenRouterApiKey = z.string().regex(/^sk-or-[A-Za-z0-9_-]{16,200}$/)
 /** hosted-speech-key-set's stdin: the OpenRouter key the hosting service gives this team for speech-to-text (hosted
  * voice input and video sound, the plan's free hours a team a month: PlanFile speechFreeHours, else 10, counted by
@@ -112,19 +141,70 @@ export const OpenRouterApiKey = z.string().regex(/^sk-or-[A-Za-z0-9_-]{16,200}$/
 export const HostedSpeechKeyInput = z.strictObject({ key: OpenRouterApiKey.nullable() })
 export type HostedSpeechKeyInput = z.infer<typeof HostedSpeechKeyInput>
 
-/** hosted-chat-key-set's stdin: the trial AI credit the hosting service gives this team, so its chats are answered
- * before it connects an AI of its own. `key` is an OpenRouter API key made for this team (its own key limit as the
- * backstop): the app answers with it on its own API engine and one Claude Haiku model, never in Claude Code, whose
- * terms do not allow a key the hosting service pays for. A direct Anthropic key is refused. `capUsd` the dollars the
- * team may spend with it in all (counted by the app across key rotations; raise it to give more), `endsAt` when it
- * stops, `enabled` false to pause it without taking the key away. `{ key: null }` takes it away. The app keeps the
- * key encrypted with its credentials vault and never shows, logs or audits it; any AI connection the team or a
- * person adds always comes first. */
-export const HostedChatKeyInput = z.union([
-  z.strictObject({ key: OpenRouterApiKey, capUsd: z.number().min(0).max(1000), endsAt: IsoTime, enabled: z.boolean() }),
-  z.strictObject({ key: z.null() }),
+/** A Sentry project key (DSN): https://<public key>@<host>[:port][/<prefix>...]/<project id>, the shape
+ * shared/src/sentry-report.ts parseDsn reads. The whole value must match (mycel-ctl checks the same pattern): it becomes
+ * a line of the team server's environment file, so a newline, quote, backslash, space or "=" is refused. */
+export const SentryDsn = z.string().max(1000).regex(/^https:\/\/[A-Za-z0-9]{1,128}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,9}(:[0-9]{1,5})?(\/[A-Za-z0-9_-]{1,64}){0,4}\/[0-9]{1,20}$/)
+/** error-reports-set's stdin: the hosting service's error report key for this team server (the server's
+ * MYCEL_ERROR_REPORT_URL, trina-ax docs/decisions/20261119-hosted-error-reports.md), or null to take it away. */
+export const ErrorReportsInput = z.strictObject({ url: SentryDsn.nullable() })
+export type ErrorReportsInput = z.infer<typeof ErrorReportsInput>
+/** error-reports-set's answer. changed: the environment file changed (false when it already held this value, or none
+ * for null, so the same input may be sent again at any time). restarted: the server was restarted to read it, once no
+ * answer has run for up to 60 s. That happens on a change, and also without one when the running server started before
+ * the file last changed (an earlier call found it busy), so a resend finishes what a busy call left; false otherwise
+ * (busy: it reads the value at its next start, or at the next resend). */
+export const ErrorReportsResult = z.object({ ok: z.literal(true), changed: z.boolean(), restarted: z.boolean() })
+export type ErrorReportsResult = z.infer<typeof ErrorReportsResult>
+
+/** The mail service's https origin for room email (the team server's MYCEL_MAIL_IN_URL, server/src/rooms/apps/mail/
+ * client.ts): https://<lower-case DNS name>[:port], no path. mycel-ctl checks the same pattern: the value becomes a line
+ * of the team server's environment file, so a newline, quote, backslash, space or "=" is refused. */
+export const MailInOrigin = z.string().max(300).regex(/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?){1,9}(?::[0-9]{1,5})?$/)
+/** The domain of the room addresses (the team server's MYCEL_MAIL_IN_DOMAIN): a lower-case DNS name, as client.ts reads it. */
+export const MailInDomain = z.string().max(253).regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,9}[a-z]{2,63}$/)
+/** mail-in-set's stdin: the hosting service's mail service for room email (trina-ax docs/runbooks/room-email-mailbox.md),
+ * both values, or both null to take them away. A team server needs both, else it has no Email. Turned on per team by
+ * the hosting service; the team's admin switch "Let rooms get email" still decides. */
+export const MailInSetInput = z.union([
+  z.strictObject({ url: MailInOrigin, domain: MailInDomain }),
+  z.strictObject({ url: z.null(), domain: z.null() }),
 ])
-export type HostedChatKeyInput = z.infer<typeof HostedChatKeyInput>
+export type MailInSetInput = z.infer<typeof MailInSetInput>
+/** mail-in-set's answer: as ErrorReportsResult (changed: a line of the environment file changed; restarted: the server
+ * was restarted to read it, once no answer has run for up to 60 s, also on a resend after an earlier busy call). */
+export const MailInSetResult = ErrorReportsResult
+export type MailInSetResult = z.infer<typeof MailInSetResult>
+
+/** github-app-set's stdin: the GitHub App the team server's GitHub connector signs in through (trina-ax
+ * server/src/integrations/github/app.ts reads it from <secrets>/integrations/github/app.json; its rules are at least
+ * this wide). slug: the app's name in github.com/apps/<slug>. The secret is printable ASCII without spaces. It is only
+ * ever on stdin: never an argument, never in the answer. */
+export const GitHubAppFile = z.strictObject({
+  clientId: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/),
+  clientSecret: z.string().regex(/^[!-~]{1,4096}$/),
+  slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/).optional(),
+})
+export type GitHubAppFile = z.infer<typeof GitHubAppFile>
+/** github-app-set's answer. changed: the file changed (false when it already held these values, so the same input may
+ * be sent again at any time). The server reads the file at each request: no restart. */
+export const GitHubAppResult = z.object({ ok: z.literal(true), changed: z.boolean() })
+export type GitHubAppResult = z.infer<typeof GitHubAppResult>
+
+/** microsoft-app-set's stdin: the Microsoft (Entra) app the team server's Microsoft 365 connector signs in through
+ * (trina-ax server/src/integrations/microsoft/app.ts reads it from <secrets>/integrations/microsoft/app.json; its rules
+ * are at least this wide). clientId: the application (client) ID, a GUID. tenant: the authority's tenant (default
+ * common). The secret is printable ASCII without spaces, only ever on stdin. */
+const MicrosoftGuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
+export const MicrosoftAppFile = z.strictObject({
+  clientId: MicrosoftGuid,
+  clientSecret: z.string().regex(/^[!-~]{1,4096}$/),
+  tenant: z.union([z.enum(['common', 'organizations']), MicrosoftGuid]).optional(),
+})
+export type MicrosoftAppFile = z.infer<typeof MicrosoftAppFile>
+/** microsoft-app-set's answer: as GitHubAppResult (the server reads the file at each request: no restart) */
+export const MicrosoftAppResult = GitHubAppResult
+export type MicrosoftAppResult = z.infer<typeof MicrosoftAppResult>
 
 export const BackupKindArg = z.enum(['daily', 'manual', 'pre-update', 'final'])
 
@@ -155,12 +235,21 @@ export const UploadedFile = z.object({ name: BackupFileName, size: z.number().in
 export const BackupUploadResult = z.object({ files: z.array(UploadedFile).min(1) })
 export type BackupUploadResult = z.infer<typeof BackupUploadResult>
 
-export const ExportInput = z.object({ partSize: PartSize, partUrls: PartUrls })
+export const ExportInput = z.object({
+  partSize: PartSize, partUrls: PartUrls,
+  /** also the plain ZIP for people (folders, chats as text and JSON, README.txt), age-encrypted to this one-time
+   * recipient of the control plane, which decrypts it only while a signed-in owner downloads it. An older team
+   * server ignores the key and answers without `zip`. */
+  zip: z.object({ recipient: AgeRecipient, partSize: PartSize, partUrls: PartUrls }).optional(),
+})
 export type ExportInput = z.infer<typeof ExportInput>
 export const ExportResult = z.object({
-  /** random passphrase of the age (scrypt) file; the control plane shows it to the owner once */
+  /** random passphrase of the age (scrypt) file; the control plane shows it to the owner once. Since the plain ZIP:
+   * eight groups of five from 23456789abcdefghjkmnpqrstuvwxyz joined by "-" (no 0/o, 1/l/i to mix up) */
   passphrase: z.string().min(20).max(200),
   size: z.number().int().nonnegative(), sha256: Sha256Hex, parts: z.array(UploadedPart).min(1),
+  /** the encrypted plain ZIP, when the input asked for it */
+  zip: z.object({ size: z.number().int().nonnegative(), sha256: Sha256Hex, parts: z.array(UploadedPart).min(1) }).optional(),
 })
 export type ExportResult = z.infer<typeof ExportResult>
 
@@ -189,7 +278,18 @@ export const TENANT_COMMANDS = {
   'set-server-config': { args: NoArgs, stdin: ServerConfigPatch, output: z.object({ ok: z.literal(true), restarted: z.boolean() }), timeoutSec: 120 },
   'relay-registration-set': { args: NoArgs, stdin: z.strictObject({ relayRegistration: RelayRegistrationFile }), output: Ok, timeoutSec: 120 },
   'relay-key-proof': { args: z.strictObject({ teamId: RelayTeamId }), stdin: null, output: z.object({ publicKey: Ed25519PublicKeyB64, sig: SignatureB64 }), timeoutSec: 15 },
-  'idle-wait': { args: z.strictObject({ max: z.number().int().min(0).max(3600) }), stdin: null, output: z.object({ idle: z.boolean(), running: z.number().int() }), timeoutSec: (a) => Number(a.max ?? 0) + 30 },
+  /** idle = no answer runs (reimage, resize and reboot wait on it). With `activity` (F2 sleep, a newer mycel-ctl) the
+   * output adds the facts the control plane's sleep policy needs: open web/desktop/mobile connections, seconds since
+   * the last signed-in request, open socket or running answer, and seconds to the next due schedule. Durations, not
+   * times: the guest clock can be behind after a resume. sleepable = no answer, no connection, no schedule in 15 min,
+   * and the server's status is fresh. An older mycel-ctl refuses --activity (usage error): the control plane reads
+   * that as "not sleepable". */
+  'idle-wait': { args: z.strictObject({ max: z.number().int().min(0).max(3600), activity: z.literal(true).optional() }), stdin: null, output: IdleWaitResult, timeoutSec: (a) => Number(a.max ?? 0) + 30 },
+  /** grow the data disk's ext4 file system to its block device's size, online (resize2fs; nothing to do when they
+   * match). The hosting service calls it after it made the disk bigger (a trial team that starts to pay) when the
+   * file system still shows the old size; the image's udev rule normally grows it already. Sizes: statfs of the data
+   * folder before and after. */
+  'data-grow': { args: NoArgs, stdin: null, output: z.object({ grown: z.boolean(), beforeBytes: z.number().int().nonnegative(), afterBytes: z.number().int().nonnegative() }), timeoutSec: 120 },
   'prepare-stop': { args: z.strictObject({ grace: z.number().int().min(0).max(3600) }), stdin: null, output: z.object({ stopped: z.boolean() }), timeoutSec: (a) => Number(a.grace ?? 0) + 60 },
   update: { args: z.strictObject({ version: Version }), stdin: null, output: UpdateResult, timeoutSec: 1800 },
   /** localId: a given local backup (the control plane walks an incremental chain back to its full archive) */
@@ -203,14 +303,25 @@ export const TENANT_COMMANDS = {
     args: z.union([z.strictObject({ owner: z.literal(true) }), z.strictObject({ username: AccountUsername })]),
     stdin: null, output: z.object({ url: HttpsUrl, expiresAt: IsoTime }), timeoutSec: 30,
   },
+  /** an owner or admin lost the authenticator app and the recovery codes (trina-ax server/src/auth/mfa.ts, CASA 3.3.1):
+   * remove it and end the person's sign-ins; they add a new one at their next sign-in. `removed`: there was one. Exit 3,
+   * stdout empty (owner_recovery_locked) for an owner or admin under the same handover lock as reset-link. */
+  'mfa-reset': { args: z.strictObject({ username: AccountUsername }), stdin: null, output: z.object({ ok: z.literal(true), removed: z.boolean() }), timeoutSec: 30 },
   /** the new owner of a hosted team claimed recovery (a recovery and billing contact) in the console: reset links for
    * owners and admins may go out again (trina-ax docs/DECISIONS.md W6 "Hosted teams"). `cleared`: there was a lock. */
   'owner-recovery-claimed': { args: NoArgs, stdin: null, output: z.object({ ok: z.literal(true), cleared: z.boolean() }), timeoutSec: 30 },
   /** the hosting service's speech-to-text key (HostedSpeechKeyInput); `set`: whether the server holds one now */
   'hosted-speech-key-set': { args: NoArgs, stdin: HostedSpeechKeyInput, output: z.object({ ok: z.literal(true), set: z.boolean() }), timeoutSec: 30 },
-  /** the hosting service's trial AI credit (HostedChatKeyInput); `set`: whether the server holds a key now, `usedUsd`:
-   * what the team has spent of the credit so far (the app's count) */
-  'hosted-chat-key-set': { args: NoArgs, stdin: HostedChatKeyInput, output: z.object({ ok: z.literal(true), set: z.boolean(), usedUsd: z.number().nonnegative() }), timeoutSec: 30 },
+  /** the hosting service's error report key (ErrorReportsInput, ErrorReportsResult). Idempotent: send it again when
+   * unsure (a reimage or restore writes the environment file anew). It waits up to 60 s for running answers. */
+  'error-reports-set': { args: NoArgs, stdin: ErrorReportsInput, output: ErrorReportsResult, timeoutSec: 120 },
+  /** the hosting service's GitHub App (GitHubAppFile, GitHubAppResult). Idempotent: send it again when unsure. */
+  'github-app-set': { args: NoArgs, stdin: GitHubAppFile, output: GitHubAppResult, timeoutSec: 30 },
+  /** the hosting service's Microsoft app (MicrosoftAppFile, MicrosoftAppResult). Idempotent: send it again when unsure. */
+  'microsoft-app-set': { args: NoArgs, stdin: MicrosoftAppFile, output: MicrosoftAppResult, timeoutSec: 30 },
+  /** the hosting service's mail service for room email (MailInSetInput, MailInSetResult): MYCEL_MAIL_IN_URL and
+   * MYCEL_MAIL_IN_DOMAIN in the environment file. Idempotent: send it again when unsure. Waits up to 60 s for running answers. */
+  'mail-in-set': { args: NoArgs, stdin: MailInSetInput, output: MailInSetResult, timeoutSec: 120 },
   'setup-token-rotate': { args: NoArgs, stdin: null, output: z.object({ setupToken: z.string().regex(/^[A-Za-z0-9_-]{24,128}$/) }), timeoutSec: 120 },
   /** keyAge decrypts to the key file's line: "<base64 32 bytes>" for version 1, "credentials.key.<N> <base64>" for a
    * later version (after credentials-rekey). The control plane keeps it as is and hands it back in

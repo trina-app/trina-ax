@@ -2,12 +2,12 @@
 
 > Your company's own AI workspace: company files, reusable team skills and folder permissions.
 
-Hosting: free 14-day trial, then a monthly plan; AI usage is billed separately by the account you connect. Current prices and enquiries: https://ax.trina.app/#pricing
-Hosted in AWS Seoul. Self-hosted software is free; infrastructure and operations are separate.
+Hosting: a Free plan (up to 3 people, 5 GB, AWS Seoul; the server sleeps when nobody uses it and opens in about 10 seconds; the team is paused after 30 days with no use), or a paid monthly plan (Starter, Team, Business: up to 5, 15 or 40 people); AI usage is billed separately by the account you connect. Current prices and enquiries: https://ax.trina.app/#pricing
+Paid plans are hosted in AWS Seoul, Virginia or Singapore. Self-hosted software is free; infrastructure and operations are separate.
 Latest release: https://github.com/trina-app/trina-ax/releases/latest
 Update feed: https://updates.trina.app (Linux server and office Mac).
 
-Fresh teams allow shared subscriptions by default; saved choices persist. Eligible personal connections take priority; connection-level consent still applies. Software settings are not provider permission. Use only authorized accounts/plans.
+Fresh teams start with a company API key: shared subscriptions stay off until the owner or an admin turns them on; teams made before 0.39.0 keep their saved choice. Eligible personal connections take priority; connection-level consent still applies. Software settings are not provider permission. Use only authorized accounts/plans.
 Files/chats are stored on the server, but selected context goes to model providers. Server operators can read stored data. Revoked access does not retract earlier answers.
 
 - [Team guide](docs/for-teams.md)
@@ -15,6 +15,7 @@ Files/chats are stored on the server, but selected context goes to model provide
 - [Model-free local demo](docs/QUICKSTART.md)
 - [Skills and fictional inputs](examples/README.md)
 - [Linux install](docs/INSTALL-LINUX.en.md)
+- [Windows PC install (WSL2)](docs/INSTALL-WINDOWS.md)
 - [Office Mac](docs/OFFICE.en.md)
 - [Backup and restore](docs/BACKUP-RESTORE.md)
 - [Security and permissions](docs/security-and-permissions.md)

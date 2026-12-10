@@ -1,34 +1,31 @@
-// One external-service connection in a list (Settings > External services, Admin > External services): one line with
-// the name, kind or what is wrong (it failed, or, connected, its last check failed), its state, and in Admin whether
-// nobody or not the admin looking at it may use it. A click opens the
-// rest: the address, which tool list the AI keeps using, the stored key or signed-in account (never the key itself),
-// last use, the MCP server's tools (with a switch each for whoever manages it, like Claude's connector tools: a tool
-// turned off is not offered to the AI, server/src/integrations/connections/tools.ts; tools the service adds later are
-// on), and for people who manage it check again / sign in / edit / delete. Signing in stays on the line while it is what
-// the connection needs. Signing in (MCP OAuth) opens the service's page in a window reserved during the click and polls
-// the flow until the server has the tokens.
-import clsx from 'clsx'
-import { Check, ChevronDown, ChevronRight, Globe, LogIn, Pencil, RefreshCw, Trash2, Waypoints } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+// What every external-service connection's page needs (ConnectionPage.tsx; Settings › Connectors and Admin ›
+// Connectors): signing in at the service (MCP OAuth: the service's page opens in a window reserved during the click, and
+// the flow is polled until the server has the tokens), check again, delete, a tool on or off, the person's own Always
+// allow ended, what follows a save (useIntegrationActions); who may use a team connection as one chip (AudienceChip);
+// and the panel of a sign-in under way (SignInPanel). The connection's own line in a list was ConnectorsView.tsx
+// ConnectorRow; its page with these actions is ConnectionPage.tsx (until 2026-11-13 an expandable row here).
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { adminAllowsDomains } from '@mycel/shared'
 import type { Group, Integration, IntegrationAccess, IntegrationFlow, User } from '@mycel/shared/api'
-import { api, API, errorText } from '../../lib/api'
-import { connectorFor } from '../../lib/connectors'
-import { formatDateTime } from '../../lib/format'
-import { audienceOf, authorizationUrl, canSignIn, lastCheckNote, STATUS_TONE, toolsShortfall } from '../../lib/integrations'
+import { api, API, ApiError, errorText, isApiError } from '../../lib/api'
+import { closeSignInReturn, desktop, openSignInReturn } from '../../lib/desktop'
 import { mobileApp } from '../../lib/mobile'
+import { audienceOf, authorizationUrl, awayFromComputer, flowReasonKey, forThisComputer, signInReturnHost } from '../../lib/integrations'
+import { openSignInWindow, reserveSignInWindow as reserveWindow, signInPlace } from '../../lib/driveSignIn'
+import { CopySignInLink } from './CopySignInLink'
 import { useLocale, useT } from '../../i18n'
+import { SIGN_IN_WAIT_MINUTES, useWaitLimit } from '../../lib/signInWait'
+import { optimistic, optimisticPending, optimisticPendingKeys } from '../../lib/optimistic'
 import { toast } from '../../store/ui'
-import { ConnectorLogo } from './ConnectorsView'
-import { Badge, Button, IconButton, Switch, confirmDialog } from '../ui'
-import { Tooltip } from '../Tooltip'
+import { checkIconFile } from '../../lib/team-icon'
+import { Badge, Button, LinkButton, WaitLine, buttonClass, confirmDialog } from '../ui'
 
 /** A blank window opened during the click (a window opened later, after the server answers, is blocked as a popup).
- * The phone app has no sign-in return yet: no window there. */
+ * The phone app has no sign-in return yet: no window there. Nor in the desktop app, whose window handler refuses a blank
+ * window: there the sign-in page opens in the system browser once its address is known (lib/driveSignIn.ts). */
 export function reserveSignInWindow(): Window | null {
-  if (mobileApp()) return null
-  const w = window.open('about:blank', '_blank')
-  if (w) w.opener = null
-  return w
+  return reserveWindow(signInPlace())
 }
 
 export interface SignInState {
@@ -36,23 +33,45 @@ export interface SignInState {
   flowId: string | null
   url: string | null
   state: IntegrationFlow['state'] | 'starting'
+  /** why it failed, in words for the person (never the server's code) */
   reason: string | null
+  /** the person came back to this page while it was still waiting (the window may have been closed): the panel says
+   * it has not finished, with 다시 시도 and 취소, instead of "finish in the new window" (QA TC-205). Not from
+   * window.closed: a sign-in page with a Cross-Origin-Opener-Policy makes an open window read as closed. */
+  away?: boolean
+  /** the service lets people sign in only from an app on their computer, and this is the web or the phone app
+   * (oauth_desktop_only): the panel links the desktop app's download instead of Try again */
+  desktopOnly?: boolean
+  /** the service offers no sign-in for apps (oauth_unsupported, oauth_no_registration): the chat card offers 키로 연결하기 */
+  noSignIn?: boolean
 }
 
 const WAITING = new Set<SignInState['state']>(['starting', 'pending', 'exchanging'])
 
-/** Signing in at one connection's service at a time: start (with a window reserved during the click), poll, cancel. */
-export function useSignIn(onCompleted: (id: string) => void) {
+/** Signing in at one connection's service at a time: start (with a window reserved during the click), poll, cancel.
+ * `onGone`: the connection is not there any more (404: its template changed or went while the page was open); the
+ * row's failed state is not kept, the caller reads the list again. */
+export function useSignIn(onCompleted: (id: string) => void, onGone?: () => void) {
   const t = useT()
   const locale = useLocale()
   const [s, setS] = useState<SignInState | null>(null)
   const popup = useRef<Window | null>(null)
+  // the desktop app's one-time return address of the sign-in under way (lib/desktop.ts openSignInReturn), if it uses one
+  const returnPort = useRef<number | null>(null)
+  const dropReturn = () => {
+    closeSignInReturn(returnPort.current)
+    returnPort.current = null
+  }
   const generation = useRef(0)
   const done = useRef(onCompleted)
   done.current = onCompleted
+  const goneRef = useRef(onGone)
+  goneRef.current = onGone
   useEffect(() => () => {
     generation.current++
     popup.current?.close()
+    dropReturn()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const waiting = !!s?.flowId && (s.state === 'pending' || s.state === 'exchanging')
   useEffect(() => {
@@ -67,6 +86,7 @@ export function useSignIn(onCompleted: (id: string) => void) {
         if (f.state === 'completed') {
           popup.current?.close()
           popup.current = null
+          dropReturn()
           setS(null)
           done.current(id)
           return
@@ -74,7 +94,9 @@ export function useSignIn(onCompleted: (id: string) => void) {
         if (f.state === 'failed' || f.state === 'expired') {
           popup.current?.close()
           popup.current = null
-          setS((x) => (x && x.flowId === flowId ? { ...x, state: f.state, reason: f.reason } : x))
+          dropReturn()
+          // the server's reason is a code: shown in words (never the code itself)
+          setS((x) => (x && x.flowId === flowId ? { ...x, state: f.state, reason: f.state === 'failed' ? t(flowReasonKey(f.reason)) : null } : x))
           return
         }
         setS((x) => (x && x.flowId === flowId && x.state !== f.state ? { ...x, state: f.state } : x))
@@ -86,9 +108,13 @@ export function useSignIn(onCompleted: (id: string) => void) {
       if (active && g === generation.current) timer = setTimeout(poll, 1500)
     }
     timer = setTimeout(poll, 1000)
+    // back on this page with the sign-in not done: it may have been closed (the poll goes on: one finished late completes)
+    const back = () => setS((x) => (x && x.flowId === flowId && WAITING.has(x.state) && !x.away ? { ...x, away: true } : x))
+    window.addEventListener('focus', back)
     return () => {
       active = false
       clearTimeout(timer)
+      window.removeEventListener('focus', back)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s?.flowId, waiting])
@@ -99,9 +125,30 @@ export function useSignIn(onCompleted: (id: string) => void) {
     if (popup.current && popup.current !== reserved) popup.current.close()
     popup.current = reserved !== undefined ? reserved : reserveSignInWindow()
     setS({ id, flowId: null, url: null, state: 'starting', reason: null })
+    dropReturn()
     try {
-      const r = await api.call(API.authorizeIntegration, { params: { id }, body: {} })
+      // in the desktop app: a return address on this computer, for a service that takes only that (Canva, Intercom,
+      // Square); the server uses it only when the service refuses the team's own address, and says so (loopback).
+      // Opened for every sign-in in the desktop app and closed as soon as the answer says it is not used: asking the
+      // server first would cost a second sign-in try at the service (another registration there, another of the 20
+      // tries an hour) for Canva and the like; a local address that lives a second costs nothing, and the app keeps
+      // one at most (a newer open or a close always ends the older one, desktop/src/common/sign-in-return.ts)
+      const port = await openSignInReturn()
+      if (g !== generation.current) return closeSignInReturn(port)
+      returnPort.current = port
+      const r = await api.call(API.authorizeIntegration, { params: { id }, body: port ? { loopbackPort: port } : {} })
       if (g !== generation.current) return
+      // the service needs no sign-in and works without one: the server made it a connection with no sign-in, so there
+      // is no page to open (QA TC-4771); it reads as connected, like a sign-in that finished
+      if ('connected' in r) {
+        popup.current?.close()
+        popup.current = null
+        dropReturn()
+        setS(null)
+        done.current(id)
+        return
+      }
+      if (!r.loopback) dropReturn()
       let url: string
       try {
         url = authorizationUrl(r.authorizationUrl)
@@ -112,53 +159,144 @@ export function useSignIn(onCompleted: (id: string) => void) {
         return
       }
       setS({ id, flowId: r.flowId, url, state: 'pending', reason: null })
-      if (popup.current && !popup.current.closed) popup.current.location.replace(url)
+      openSignInWindow(signInPlace(), popup.current, url)
     } catch (e) {
       if (g !== generation.current) return
       popup.current?.close()
       popup.current = null
-      setS({ id, flowId: null, url: null, state: 'failed', reason: errorText(e, locale, t('error.network')) })
+      dropReturn()
+      if (isApiError(e, 'not_found') && goneRef.current) {
+        setS(null)
+        goneRef.current()
+        return
+      }
+      const code = e instanceof ApiError ? e.body.params?.reason : undefined
+      const desktopOnly = code === 'oauth_desktop_only'
+      const noSignIn = code === 'oauth_unsupported' || code === 'oauth_no_registration'
+      setS({ id, flowId: null, url: null, state: 'failed', reason: errorText(e, locale, t('error.network')), ...(desktopOnly ? { desktopOnly } : {}), ...(noSignIn ? { noSignIn } : {}) })
     }
   }
 
+  /** the flow on the server too, while it still waits: a window left open cannot finish it afterwards (QA TC-1417) */
+  // One the service already answered (being exchanged) is not stopped by it: the flow is read again after, and one that
+  // ended connected says so (the list reads it again) instead of the screen saying cancelled or timed out.
+  const drop = (flowId: string | null | undefined, id: string | undefined) => {
+    if (!flowId) return
+    void (async () => {
+      try { await api.call(API.cancelIntegrationFlow, { params: { id: flowId } }) } catch { /* it expires there by itself */ }
+      try {
+        const f = await api.call(API.integrationFlow, { params: { id: flowId } })
+        if (f.state === 'completed' && id) { setS((x) => (x && x.flowId === flowId ? null : x)); done.current(id) }
+      } catch { /* gone: nothing more to say */ }
+    })()
+  }
   const cancel = () => {
     generation.current++
     popup.current?.close()
     popup.current = null
+    dropReturn()
+    if (s && WAITING.has(s.state)) drop(s.flowId, s.id)
     setS(null)
   }
+  // waiting too long (the window was closed, or left): the wait ends as timed out, with Try again and Close
+  useWaitLimit(waiting, s?.flowId, () => {
+    if (!s?.flowId) return
+    generation.current++
+    popup.current?.close()
+    popup.current = null
+    dropReturn()
+    drop(s.flowId, s.id)
+    setS((x) => (x && x.flowId === s.flowId ? { ...x, state: 'expired', reason: null } : x))
+  })
 
   return { state: s, start, cancel }
 }
 
 /** Check again, delete, sign in, and what follows a save, for a list of connections (`add` / `replace`: one is new or
  * came back changed; `reload`: fetch the list again). */
-export function useIntegrationActions({ add, replace, reload }: { add: (i: Integration) => void; replace: (i: Integration) => void; reload: () => void }) {
+export function useIntegrationActions({ add, replace: put, reload }: { add: (i: Integration) => void; replace: (i: Integration) => void; reload: () => void }) {
+  // an app on the computer as this computer found it, whatever answer brings the row (lib/integrations.ts forThisComputer)
+  const replace = (i: Integration) => put(forThisComputer(i))
   const t = useT()
   const locale = useLocale()
   const [checking, setChecking] = useState<string | null>(null)
-  // one tool on or off for the AI (a second click while its request is on its way is ignored)
-  const switching = useRef(new Set<string>())
+  /** a connection that is not there any more (404: an admin changed or deleted the template it was made from while
+   * this page was open): say so and read the lists again, instead of "not found" on a row that stays */
+  const goneNow = () => {
+    toast({ level: 'info', text: t('integrations.gone') })
+    reload()
+  }
+  const gone = (e: unknown) => {
+    if (!isApiError(e, 'not_found')) return false
+    goneNow()
+    return true
+  }
+  // one tool on or off for the AI, at once (lib/optimistic.ts), one queue per tool: a refusal puts back what the server
+  // last had for that tool; an answer keeps another tool still on its way as on screen
+  const toolKey = (id: string, name: string) => `integration:${id}:tool:${name}`
+  // the connection as setTool last put it on screen while one of its tools is on its way, else as the page gives it
+  const latest = useRef<Integration | null>(null)
   const setTool = async (i: Integration, name: string, enabled: boolean) => {
-    const key = `${i.id}\n${name}`
-    if (switching.current.has(key)) return
-    switching.current.add(key)
+    const busy = optimisticPendingKeys((k) => k.startsWith(`integration:${i.id}:tool:`)).length > 0
+    if (!busy || latest.current?.id !== i.id) latest.current = i
+    const put = (x: Integration, on: (tool: Integration['tools'][number]) => boolean) => {
+      const next = { ...x, tools: x.tools.map((tool) => ({ ...tool, enabled: on(tool) })) }
+      latest.current = next
+      replace(next)
+    }
+    const shown = (tool: Integration['tools'][number]) => tool.enabled !== false
+    const r = await optimistic({
+      key: toolKey(i.id, name), from: shown(i.tools.find((x) => x.name === name) ?? { enabled: true } as Integration['tools'][number]), to: enabled,
+      show: (v) => put(latest.current?.id === i.id ? latest.current : i, (tool) => (tool.name === name ? v : shown(tool))),
+      send: () => api.call(API.setIntegrationTool, { params: { id: i.id }, body: { name, enabled } }),
+      confirmed: (x) => x.tools.find((tool) => tool.name === name)?.enabled !== false,
+      settle: (x) => {
+        const cur = latest.current?.id === i.id ? latest.current : i
+        put(x, (tool) => (tool.name !== name && optimisticPending(toolKey(i.id, tool.name)) ? shown(cur.tools.find((y) => y.name === tool.name) ?? tool) : shown(tool)))
+      },
+      failText: false,
+    })
+    if (r.ok || !r.newest || gone(r.error)) return
+    toast({ level: 'error', text: errorText(r.error, locale, t('error.network')) })
+  }
+  /** end the person's own Always allow, so the connection's changes ask again: their own connection's write rule back
+   * to "ask"; on a team connection only their own choice (never the team's rule) */
+  const askAgain = async (i: Integration) => {
     try {
-      replace(await api.call(API.setIntegrationTool, { params: { id: i.id }, body: { name, enabled } }))
+      replace(i.scope === 'team'
+        ? await api.call(API.stopAlwaysAllow, { params: { id: i.id } })
+        : await api.call(API.updateIntegration, { params: { id: i.id }, body: { writePolicy: 'ask' } }))
+      toast({ level: 'success', text: t('integrations.alwaysAllow.stopped', { name: i.name }) })
     } catch (e) {
+      if (gone(e)) return
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
-    } finally {
-      switching.current.delete(key)
     }
   }
-  const refresh = async (i: Integration) => {
+  const refresh = async (i: Pick<Integration, 'id'>) => {
     setChecking(i.id)
     try {
-      const r = await api.call(API.refreshIntegration, { params: { id: i.id }, body: {} })
+      // an app on the computer: this computer's own check (lib/integrations.ts forThisComputer)
+      const r = forThisComputer(await api.call(API.refreshIntegration, { params: { id: i.id }, body: {} }))
       replace(r)
       // connected with a reason: the check failed, the tools saved before stay (the row says so)
       toast(r.status === 'connected' && !r.lastError ? { level: 'success', text: t('integrations.checked') } : { level: 'warn', text: t('integrations.checkFailed') })
     } catch (e) {
+      if (gone(e)) return
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+    } finally {
+      setChecking(null)
+    }
+  }
+  /** a program on the team server: Stop (it starts again at its next call), or Restart (cleared, started and checked) */
+  const program = async (i: Pick<Integration, 'id' | 'name'>, action: 'stop' | 'restart') => {
+    setChecking(i.id)
+    try {
+      const r = await api.call(API.controlIntegrationProgram, { params: { id: i.id }, body: { action } })
+      replace(r)
+      toast(action === 'stop' ? { level: 'success', text: t('programs.stopped', { name: i.name }) }
+        : r.status === 'connected' && !r.lastError ? { level: 'success', text: t('integrations.checked') } : { level: 'warn', text: t('integrations.checkFailed') })
+    } catch (e) {
+      if (gone(e)) return
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
     } finally {
       setChecking(null)
@@ -169,28 +307,64 @@ export function useIntegrationActions({ add, replace, reload }: { add: (i: Integ
     if (!ok) return
     try {
       await api.call(API.deleteIntegration, { params: { id: i.id } })
-      toast({ level: 'success', text: t('integrations.deleted') })
+      // an app on this computer: its program ends with it
+      if (i.kind === 'local') desktop()?.localApps?.stop(i.id)
+      // a key stays valid at the service until it is deleted there
+      toast({ level: 'success', text: t(i.auth === 'bearer' || i.auth === 'header' ? 'integrations.deletedKey' : 'integrations.deleted') })
       reload()
     } catch (e) {
+      if (gone(e)) return
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
     }
   }
   const signIn = useSignIn(() => {
     toast({ level: 'success', text: t('integrations.signIn.done') })
     reload()
-  })
+  }, goneNow)
   /** the dialog saved `i`: show it, then sign in at the service (in the window reserved during the click) or say how
    * the check went: connected, sign-in still to do, or saved but failing (the row says why) */
   const saved = (i: Integration, next: { window: Window | null } | null, created: boolean) => {
     if (created) add(i)
     else replace(i)
+    // a new sign-in connection of my own may have replaced my oldest one still waiting for its first sign-in (the
+    // server's makeRoom, QA TC-3048): the list again, so no removed row stays on screen
+    if (created && i.scope === 'personal' && i.auth === 'oauth') reload()
     if (next && i.status === 'needs_auth') return void signIn.start(i.id, next.window)
     next?.window?.close()
-    if (i.status === 'error') toast({ level: 'warn', text: t('integrations.savedWithError') })
+    if (i.unconfirmed) toast({ level: 'info', text: t('integrations.savedUnconfirmed') })
+    else if (i.status === 'error' && !awayFromComputer(i)) toast({ level: 'warn', text: t('integrations.savedWithError') })
     else if (i.status === 'needs_auth') toast({ level: 'info', text: t('integrations.savedNeedsSignIn') })
     else toast({ level: 'success', text: created ? t('integrations.connected') : t('common.saved') })
   }
-  return { checking, refresh, remove, signIn, saved, setTool }
+  // an app on this computer whose check stopped waiting for the desktop app's "Connect this program?": Connect pressed
+  // there later checks it again here, without Check again (DesktopBridge.localApps.onConfirmed)
+  const refreshRef = useRef(refresh)
+  refreshRef.current = refresh
+  useEffect(() => desktop()?.localApps?.onConfirmed?.((c) => { if (c && typeof c.id === 'string') void refreshRef.current({ id: c.id }) }), [])
+  /** the connection's own icon (a connection that is not a listed service, docs/decisions/20261129-connector-icons.md):
+   * a picture the person chose (the team logo's checks first, the server's are the ones that count), or Remove (the
+   * letter, and the server does not look for one again) */
+  const setIcon = async (i: Integration, file: File) => {
+    const ok = await checkIconFile(file)
+    if (!ok.ok) return void toast({ level: 'error', text: t(`teamIcon.problem.${ok.problem}`) })
+    try {
+      replace(await api.call(API.putIntegrationIcon, { params: { id: i.id }, query: { type: ok.type }, body: file }))
+      toast({ level: 'success', text: t('connectors.icon.saved') })
+    } catch (e) {
+      if (gone(e)) return
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+    }
+  }
+  const removeIcon = async (i: Integration) => {
+    try {
+      replace(await api.call(API.deleteIntegrationIcon, { params: { id: i.id } }))
+      toast({ level: 'success', text: t('connectors.icon.removed') })
+    } catch (e) {
+      if (gone(e)) return
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+    }
+  }
+  return { checking, refresh, program, remove, signIn, saved, setTool, askAgain, setIcon, removeIcon }
 }
 
 export type IntegrationActions = ReturnType<typeof useIntegrationActions>
@@ -213,204 +387,44 @@ export function AudienceChip({ access, groups, users }: { access: IntegrationAcc
   )
 }
 
-export function IntegrationRow({ i, actions, onEdit, readOnly, state, audience, alert, extra }: {
-  i: Integration
-  actions: IntegrationActions
-  onEdit: () => void
-  /** no managing here, even for whoever may (Settings' "From <team>": an admin manages them in Admin › Connectors) */
-  readOnly?: boolean
-  /** what this person gets, on the right instead of the connection's state (Settings' "From <team>": Ready, Off for you) */
-  state?: ReactNode
-  /** right after the name (Admin: who may use it, AudienceChip) */
-  audience?: ReactNode
-  /** a warning that stays on the line, not in the details (Admin: nobody may use it, or not the admin looking at it) */
-  alert?: ReactNode
-  /** more lines under the details (Admin: who may use it) */
-  extra?: ReactNode
-}) {
-  const t = useT()
-  const locale = useLocale()
-  const [details, setDetails] = useState(false)
-  const [open, setOpen] = useState(false)
-  const detailsId = useId()
-  const toolsId = useId()
-  const manage = i.canManage && !readOnly
-  const flow = actions.signIn.state?.id === i.id ? actions.signIn.state : null
-  const checking = actions.checking === i.id
-  const phone = !!mobileApp()
-  const KindIcon = i.kind === 'mcp' ? Waypoints : Globe
-  const listed = connectorFor(i.url)
-  // the line under the name: what a known service does ("Search, read and update your pages…"), the kind ("MCP server",
-  // "API") only for one added by its address, which only owners and admins add (docs/DECISIONS.md "Plain words for
-  // members")
-  const kindLabel = listed ? t(`integrations.catalog.${listed.id}`) : t(i.kind === 'mcp' ? 'integrations.kind.mcp' : 'integrations.kind.http')
-  const off = i.tools.filter((x) => x.enabled === false).length
-  const short = toolsShortfall(i)
-  const note = lastCheckNote(i)
-  const failing = !!i.lastError && i.status !== 'connected'
-  const meta: string[] = []
-  if (i.auth === 'bearer' || i.auth === 'header') meta.push(t(i.hasSecret ? 'integrations.keySaved' : 'integrations.keyMissing'))
-  if (i.auth === 'oauth' && i.hasSecret) meta.push(i.account ? t('integrations.account', { account: i.account }) : t('integrations.signedIn'))
-  meta.push(i.lastUsedAt ? t('integrations.lastUsed', { date: formatDateTime(i.lastUsedAt, locale) }) : t('integrations.neverUsed'))
-  const signInButton = manage && canSignIn(i) && !phone && !flow && (
-    <Button size="sm" variant={i.status === 'needs_auth' ? 'primary' : 'secondary'} className="shrink-0" onClick={() => void actions.signIn.start(i.id)} data-testid="integration-signin-start">
-      <LogIn size={14} aria-hidden /> {t(i.hasSecret ? 'integrations.signInAgain' : 'integrations.signIn')}
-    </Button>
-  )
-  return (
-    <li className="py-1" data-testid="integration-row" data-name={i.name} data-scope={i.scope} data-status={i.status}>
-      <div className="flex items-center gap-1">
-        <button
-          type="button"
-          aria-expanded={details}
-          aria-controls={details ? detailsId : undefined}
-          onClick={() => setDetails((v) => !v)}
-          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg p-2 text-left hover:bg-hover"
-          data-testid="integration-toggle"
-        >
-          {listed ? <ConnectorLogo c={listed} className="size-9" /> : (
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-line bg-subtle text-muted">
-              <KindIcon size={16} aria-hidden />
-            </span>
-          )}
-          <span className="min-w-0 flex-1">
-            <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span className="max-w-full truncate text-sm font-medium" title={i.name}>{i.name}</span>
-              {audience}
-              {i.writePolicy === 'allow' && <Badge tone="warn">{t('integrations.write.allow')}</Badge>}
-              {alert}
-            </span>
-            <span className={clsx('mt-0.5 block truncate text-xs', failing ? 'text-danger' : note ? 'text-warn' : 'text-muted')} title={i.lastError ?? undefined}>
-              {i.lastError ?? kindLabel}
-            </span>
-          </span>
-          {state ?? (i.status === 'connected' ? (
-            <Tooltip label={t('integrations.status.connected')}>
-              <span className="flex shrink-0 items-center text-ok">
-                <Check size={16} aria-hidden />
-                <span className="sr-only">{t('integrations.status.connected')}</span>
-              </span>
-            </Tooltip>
-          ) : (
-            // beside a sign-in button a phone's width goes to the name: the button says the same
-            <Badge tone={STATUS_TONE[i.status]} className={clsx('shrink-0', signInButton && 'max-sm:hidden')}>{t(`integrations.status.${i.status}`)}</Badge>
-          ))}
-          <ChevronDown size={15} className={clsx('shrink-0 text-faint transition-transform', details && 'rotate-180')} aria-hidden />
-        </button>
-        {i.status === 'needs_auth' && signInButton}
-      </div>
-      {flow && <SignInPanel flow={flow} onRetry={() => void actions.signIn.start(i.id)} onCancel={actions.signIn.cancel} />}
-      {details && (
-        <div id={detailsId} className="pr-2 pb-3 pl-2 sm:pl-14" data-testid="integration-details">
-          <p className="text-xs break-all text-faint">{i.url}</p>
-          {failing && (
-            <p className="mt-1 text-xs break-words text-danger" data-testid="integration-error">
-              {i.lastError}
-            </p>
-          )}
-          {note && (
-            <p className="mt-1 text-xs break-words text-warn" data-testid="integration-check-failed">
-              {t(note.key, { reason: note.reason, date: note.date ? formatDateTime(note.date, locale) : '' })}
-            </p>
-          )}
-          <p className="mt-1 text-xs text-muted" data-testid="integration-meta">
-            {meta.join(' · ')}
-          </p>
-          {i.writePolicy === 'deny' && <p className="mt-1"><Badge>{t('integrations.write.deny')}</Badge></p>}
-          {manage && canSignIn(i) && phone && <p className="mt-1 text-xs text-muted">{t('integrations.signIn.phone')}</p>}
-          {extra}
-          {manage && (
-            <div className="mt-2 flex flex-wrap items-center gap-1">
-              {i.status !== 'needs_auth' && signInButton}
-              <Button size="sm" disabled={checking} onClick={() => void actions.refresh(i)} data-testid="integration-refresh">
-                <RefreshCw size={14} className={clsx(checking && 'animate-spin')} aria-hidden /> {t('integrations.refresh')}
-              </Button>
-              <IconButton label={t('integrations.edit', { name: i.name })} onClick={onEdit} data-testid="integration-edit">
-                <Pencil size={15} />
-              </IconButton>
-              <IconButton label={t('integrations.delete', { name: i.name })} danger onClick={() => void actions.remove(i)} data-testid="integration-delete">
-                <Trash2 size={15} />
-              </IconButton>
-            </div>
-          )}
-          {i.kind === 'mcp' && (i.tools.length > 0 || i.status === 'connected') && (
-            <div className="mt-2">
-              <button type="button" aria-expanded={open} aria-controls={toolsId} onClick={() => setOpen((v) => !v)} className="inline-flex items-center gap-1 rounded text-xs font-medium text-accent-text hover:underline" data-testid="integration-tools-toggle">
-                {open ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
-                {short ? t(short === 'integrations.toolsCappedMore' ? 'integrations.toolsOfMore' : 'integrations.toolsOf', { n: i.tools.length, total: i.toolsTotal! }) : t('integrations.tools', { n: i.tools.length })}
-                {off > 0 && <span className="font-normal text-muted" data-testid="integration-tools-off"> · {t('integrations.toolsOff', { n: off })}</span>}
-              </button>
-              {open && (
-                <div id={toolsId} className="mt-2">
-                  {!i.tools.length ? (
-                    <p className="text-xs text-faint">{t('integrations.noTools')}</p>
-                  ) : (
-                    <ul className="divide-y divide-line rounded-lg border border-line" data-testid="integration-tools">
-                      {i.tools.map((x) => {
-                        const on = x.enabled !== false
-                        return (
-                          <li key={x.name} className="flex items-start gap-3 px-3 py-2 text-xs" data-testid="integration-tool" data-read-only={x.readOnly ? 'true' : 'false'} data-enabled={on ? 'true' : 'false'}>
-                            <div className="min-w-0 flex-1">
-                              <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                <span className={clsx('font-medium break-all', on ? 'text-ink' : 'text-muted')}>{x.title || x.name}</span>
-                                {x.title && x.title !== x.name && <code className="break-all text-faint">{x.name}</code>}
-                                {x.readOnly && <Badge tone="ok">{t('integrations.readOnly')}</Badge>}
-                                {!on && !manage && <Badge>{t('integrations.toolOff')}</Badge>}
-                              </p>
-                              {x.description && <p className="mt-0.5 line-clamp-3 break-words text-muted">{x.description}</p>}
-                            </div>
-                            {manage && (
-                              <span className="shrink-0 pt-0.5">
-                                {/* never disabled while saving: a disabled control loses keyboard focus (setTool ignores a second click) */}
-                                <Switch checked={on} hideLabel label={t('integrations.toolSwitch', { name: x.title || x.name })}
-                                  onChange={(v) => void actions.setTool(i, x.name, v)} testId="integration-tool-switch" />
-                              </span>
-                            )}
-                          </li>
-                        )
-                      })}
-                    </ul>
-                  )}
-                  <p className="mt-1.5 text-xs text-faint">
-                    {short && <span className="block" data-testid="integration-tools-capped">{t(short, { n: i.tools.length, total: i.toolsTotal! })}</span>}
-                    {i.tools.length > 0 && `${t(manage ? 'integrations.toolsSwitchHint' : 'integrations.toolsManagedHint')} `}
-                    {t('integrations.toolsHint')}
-                    {i.toolsUpdatedAt && ` ${t('integrations.toolsChecked', { date: formatDateTime(i.toolsUpdatedAt, locale) })}`}
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-    </li>
-  )
-}
-
-function SignInPanel({ flow, onRetry, onCancel }: { flow: SignInState; onRetry: () => void; onCancel: () => void }) {
+/** `name`: the connection's (the phone app's "Connect Canva on a computer."); `phone`: in the phone app, which has no
+ * desktop download to offer from here (QA TC-262: computer-only steps say "on a computer"); `url`: the connection's
+ * address (a service whose admins allow domains gets a line on its "blocked this domain" page, QA TC-4770) */
+export function SignInPanel({ flow, onRetry, onCancel, name, url, phone = !!mobileApp() }: { flow: SignInState; onRetry: () => void; onCancel: () => void; name?: string; url?: string; phone?: boolean }) {
   const t = useT()
   const failed = !WAITING.has(flow.state)
   return (
-    <div className="mx-2 mt-1 mb-2 space-y-2 rounded-xl border border-line bg-subtle p-3 text-sm sm:ml-14" data-testid="integration-signin">
+    <div className="space-y-2 rounded-xl border border-line px-3 py-2 text-sm" data-testid="integration-signin">
       {failed ? (
         <p role="alert" className="text-danger">
           {flow.state === 'expired' ? t('integrations.signIn.expired') : flow.reason || t('integrations.signIn.failed')}
         </p>
       ) : (
-        <p role="status">{t('integrations.signIn.waiting')}</p>
+        // a spinner and how long it can take (QA TC-2132): the wait ends by itself (useWaitLimit)
+        <WaitLine text={t(flow.away ? 'integrations.signIn.notFinished' : 'integrations.signIn.waiting')} hint={<>{t('connect.wait.limit', { n: SIGN_IN_WAIT_MINUTES })}<CopySignInLink url={flow.url} testId="integration-signin-copy-link" /></>} testId="integration-signin-wait" />
       )}
+      {!failed && name && url && adminAllowsDomains(url) && <p className="text-xs break-words text-faint" data-testid="integration-signin-domains">{t('integrations.signIn.domainBlocked', { name, host: signInReturnHost(flow.url) })}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {!failed && flow.url && (
-          <a href={flow.url} target="_blank" rel="noopener noreferrer" className="text-sm text-accent-text underline">
+          <LinkButton variant="primary" size="sm" href={flow.url}>
             {t('integrations.signIn.open')}
-          </a>
+          </LinkButton>
         )}
-        {failed && (
-          <Button size="sm" onClick={onRetry}>
+        {/* a service that takes only an app on the computer: the way there is the desktop app, not another try here (the
+            phone app says to connect it on a computer) */}
+        {failed && flow.desktopOnly && phone ? (
+          name ? <span className="text-muted" data-testid="integration-signin-on-computer">{t('integrations.onComputer', { name })}</span> : null
+        ) : failed && flow.desktopOnly ? (
+          <Link to="/settings/about" className={buttonClass({ variant: 'primary', size: 'sm' })} data-testid="integration-signin-desktop">
+            {t('integrations.signIn.getDesktop')}
+          </Link>
+        ) : (
+          // always: a window closed before it finished needs a way back (QA TC-1417)
+          <Button size="sm" onClick={onRetry} data-testid="integration-signin-retry">
             {t('common.retry')}
           </Button>
         )}
-        <Button size="sm" variant="ghost" onClick={onCancel}>
+        <Button size="sm" variant="ghost" onClick={onCancel} data-testid="integration-signin-cancel">
           {failed ? t('common.close') : t('common.cancel')}
         </Button>
       </div>

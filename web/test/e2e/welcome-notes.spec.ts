@@ -7,7 +7,8 @@
 // 파일, 도구 연결 (put off here), 팀원 초대. With nothing shared the invite names no skill (docs/DECISIONS.md "DS3"), the
 // end screen offers 홈으로 only (no kept skill in the team); a member who joins lands on Home.
 import { expect, test, type Page } from '@playwright/test'
-import { realErrors, reset, signIn, watchConsole } from './helpers'
+import { realErrors, reset, signIn, watchConsole, noSlack } from './helpers'
+import { phoneHome } from './nav'
 
 const doc = (name: string, text: string) => ({ name, mimeType: 'text/markdown', buffer: Buffer.from(text) })
 
@@ -27,6 +28,7 @@ const brandFiles = async (page: Page) => {
 test('회사 소개 saves the profile and puts the brand materials in, starting nothing; the steps go on to 도구 연결 and the invite; the invite names no skill; a member lands on Home', async ({ page, browser }) => {
   const errors = watchConsole(page)
   await reset(page)
+  await noSlack(page)
   await signIn(page)
   await page.goto('/welcome')
   await expect(page.getByTestId('welcome-progress')).toContainText('1/5 회사 소개')
@@ -56,7 +58,7 @@ test('회사 소개 saves the profile and puts the brand materials in, starting 
   await page.getByTestId('welcome-profile-continue').click()
   // the steps go on at once: 2/5 내 스킬; no deck chat, no skill went in
   await expect(page.locator('[data-step="skills"]')).toBeVisible()
-  await expect(page.getByTestId('welcome-progress')).toContainText('2/5 내 스킬')
+  await expect(page.getByTestId('welcome-progress')).toContainText('2/5 스킬')
   await expect(page.getByTestId('welcome-brand-failed')).toHaveCount(0)
   expect(((await (await page.request.get('/api/chats')).json()).items as unknown[]).length).toBe(chatsBefore)
   await expect(page.getByRole('navigation').getByRole('link', { name: /우리 회사 소개서/ })).toHaveCount(0)
@@ -64,10 +66,10 @@ test('회사 소개 saves the profile and puts the brand materials in, starting 
   const progress = (await (await page.request.get('/api/onboarding/welcome')).json()).progress
   expect(progress.resultChatId).toBeNull()
   expect(progress.steps.profile).toBe('done')
-  // the way back: the setup row, at 1/5, to 내 스킬
+  // the way back: Home's top row at the step it opens, "2/5" as the steps' bar says 내 스킬
   await page.goto('/')
-  await expect(page.getByTestId('setup-row-count')).toHaveText('· 1/5')
-  await page.getByTestId('setup-row-link').click()
+  await expect(page.getByTestId('welcome-resume-text')).toContainText('· 2/5')
+  await page.getByTestId('welcome-resume-link').click()
   await expect(page).toHaveURL(/\/welcome$/)
   await expect(page.locator('[data-step="skills"]')).toBeVisible()
   // ← 이전 to 회사 소개: the same line; saving again only fills in what is missing
@@ -83,26 +85,26 @@ test('회사 소개 saves the profile and puts the brand materials in, starting 
   await expect(page.getByTestId('welcome-team-files')).toBeVisible()
   await page.getByTestId('welcome-later').click()
   await expect(page.getByTestId('welcome-tools')).toBeVisible()
-  await expect(page.getByTestId('welcome-progress')).toContainText('4/5 도구 연결')
+  await expect(page.getByTestId('welcome-progress')).toContainText('4/5 팀 도구')
   await page.getByTestId('welcome-later').click()
   await expect(page.getByTestId('invite-step')).toBeVisible()
   await expect(page.getByTestId('welcome-progress')).toContainText('5/5 팀원 초대')
-  await expect(page.getByTestId('team-link-message')).toContainText('Acme에 함께하자고 초대했어요')
-  await expect(page.getByTestId('team-link-message')).not.toContainText('스킬을 같이 써 보자고')
-  await expect(page.getByTestId('team-link-message')).not.toContainText('회사 소개서')
+  await expect(page.getByTestId('team-link-message')).toHaveValue(/Acme에 초대할게요/)
+  await expect(page.getByTestId('team-link-message')).not.toHaveValue(/스킬부터 같이 써 봐요/)
+  await expect(page.getByTestId('team-link-message')).not.toHaveValue(/회사 소개서/)
   await expect(page.getByTestId('team-link-copy-message')).toHaveText('메시지 복사')
   await expect(page.getByTestId('team-link-create')).toHaveCount(0)
-  const url = (await page.getByTestId('team-link-message').innerText()).trim().split(' ').at(-1)!
+  const url = (await page.getByTestId('team-link-message').inputValue()).trim().split('\n').at(-1)!
   expect(url).toMatch(/\/join#t=tl[0-9a-f]+$/)
   const link = (await (await page.request.get('/api/admin/team-link')).json()).link
   expect(link.skill).toBeNull()
   await page.getByTestId('invite-step-done').click()
-  // 준비 끝났어요: no deck line, no kept skill in the team: 홈으로 the one button
-  await expect(page.getByTestId('welcome-done')).toContainText('준비 끝났어요')
+  // 준비 끝났어요: the steps summed up, no first result: 내 설정 시작 the one button
+  await expect(page.getByTestId('welcome-done')).toContainText('거의 다 됐어요')
   await expect(page.getByTestId('welcome-done')).not.toContainText('회사 소개서')
   await expect(page.getByTestId('welcome-done-try')).toHaveCount(0)
   await expect(page.getByTestId('welcome-done-make')).toHaveCount(0)
-  await expect(page.getByTestId('welcome-done-home')).toHaveText('홈으로')
+  await expect(page.getByTestId('welcome-done-home')).toHaveText('내 설정 시작')
   await expect(page.getByTestId('setup-row')).toHaveCount(0)
 
   // a member joins with the link and lands on Home (the link names no skill)
@@ -130,7 +132,7 @@ test('회사 소개 saves the profile and puts the brand materials in, starting 
   expect(realErrors(errors)).toEqual([])
 })
 
-test('a phone: 회사 소개 saves; 내 스킬 says own skills go in on a computer and is put off; 도구 연결 is walked past and put off; the end screen once; Home has nothing left', async ({ page }) => {
+test('a phone: 회사 소개 saves; the skills step is put off; 도구 연결 is walked past and put off; the end screen once; Home has nothing left', async ({ page }) => {
   const errors = watchConsole(page)
   await page.setViewportSize({ width: 390, height: 844 })
   await reset(page)
@@ -140,21 +142,23 @@ test('a phone: 회사 소개 saves; 내 스킬 says own skills go in on a comput
   await expect(page.getByTestId('welcome-brand-line')).toBeVisible()
   await page.getByTestId('welcome-profile-continue').click()
   // without files: the server's 회사 소개.md
-  // 내 스킬 on a phone: one line that own skills go in on a computer (no folder button); 나중에 하기 puts the step off
-  await expect(page.getByTestId('skills-phone-own')).toBeVisible()
+  // the skills step on a phone: the skills Trina prepared, nothing about own skills; 나중에 하기 puts the step off
+  await expect(page.getByTestId('skill-packs')).toBeVisible()
+  await expect(page.getByTestId('skills-phone-own')).toHaveCount(0)
   await expect(page.getByTestId('skills-find')).toHaveCount(0)
   await page.getByTestId('skills-later').click()
   await expect(page.getByTestId('welcome-team-files')).toBeVisible()
   await page.getByTestId('welcome-later').click()
-  // straight to the invite: 도구 연결 is for a computer, recorded as put off; ← 이전 goes to 팀 파일
+  // straight to the invite: 도구 연결 is for a computer, recorded as put off and not counted on the phone (4/4, QA
+  // TC-271); the bar's ‹ goes to 팀 파일
   await expect(page.getByTestId('invite-step')).toBeVisible()
-  await expect(page.getByTestId('welcome-progress-phone')).toHaveText('5/5 팀원 초대')
-  await page.getByTestId('welcome-back').click()
+  await expect(page.getByTestId('welcome-bar-title')).toHaveText('4단계 중 4단계: 팀원 초대')
+  await page.getByTestId('welcome-bar-back').click()
   await expect(page.getByTestId('welcome-team-files')).toBeVisible()
   await page.getByTestId('welcome-later').click()
   await expect(page.getByTestId('invite-step')).toBeVisible()
   await page.getByTestId('invite-step-done').click()
-  await expect(page.getByTestId('welcome-done')).toContainText('준비 끝났어요')
+  await expect(page.getByTestId('welcome-done')).toContainText('거의 다 됐어요')
   expect(await brandFiles(page)).toEqual(['회사 소개.md'])
   const progress = (await (await page.request.get('/api/onboarding/welcome')).json()).progress
   expect(progress.steps.tools).toBe('skipped')
@@ -165,7 +169,10 @@ test('a phone: 회사 소개 saves; 내 스킬 says own skills go in on a comput
   expect(progress.skillsLater).toBeFalsy()
   expect(progress.doneShownAt).toBeTruthy()
   // Home on a phone: nothing left to resume, and no line that 내 스킬 waits for a computer
+  // (a phone's Home is the 트리나 tab with the new chat's box, where those lines would be)
   await page.getByTestId('welcome-done-home').click()
+  await expect(phoneHome(page)).toBeVisible()
+  await expect(page.getByTestId('setup-row')).toHaveCount(0)
   await expect(page.getByTestId('composer-input')).toBeVisible()
   await expect(page.getByTestId('welcome-resume')).toHaveCount(0)
   await expect(page.getByTestId('welcome-skills-computer')).toHaveCount(0)

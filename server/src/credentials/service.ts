@@ -3,7 +3,7 @@
 // connections (adding and replacing need no password: every kind has a fixed provider address); admins see and re-check; a member manages only
 // their own connections, and only while the team allows them. Secrets arrive sealed (seal.ts) and are checked
 // without spending tokens (validate.ts). Audit details hold kinds, labels, hints (last 4) and plans, never a secret.
-import type { Credential, CredentialAssignment, CredentialKind, DuplicateCredentialParams, Locale, SealPurpose, SpendLimit } from '@mycel/shared/api'
+import type { CheckCredentialResponse, CheckWhy, Credential, CredentialAssignment, CredentialKind, DuplicateCredentialParams, Locale, SealPurpose, SpendLimit } from '@mycel/shared/api'
 import { anthropicGateway, gatewayHost } from '../app-config'
 import { audit } from '../admin/audit'
 import { setSetting } from '../admin/settings'
@@ -11,15 +11,17 @@ import { newId } from '../db'
 import { fail } from '../http/errors'
 import { ct, ctAll } from './i18n'
 import { candidates, familyOfKind, MEMBER_OWN_KEY, memberOwnAllowed } from './resolve'
-import { SHARED_SUBSCRIPTIONS_KEY, sharedSubscriptionsAllowed } from './policy'
+import { personalConnectionsAllowed, SHARED_SUBSCRIPTIONS_KEY, sharedSubscriptionsAllowed } from './policy'
 import { SealError } from './seal'
 import {
-  ASSIGNEES_GONE, CLAUDE_TOKEN_LIFETIME_MS, fingerprintOf, getRow, listRows, mainSecret, metaOf, noticeMember, noticeOwners, otherGateway, secretOf, SUBSCRIPTION, toCredential, writeSecret,
+  ASSIGNEES_GONE, CLAUDE_TOKEN_LIFETIME_MS, CLEAR_REFUSAL, fingerprintOf, getRow, listRows, mainSecret, markInvalid, markRecovered, metaOf, NO_CREDIT, noticeMember, noticeOwners, otherGateway, secretOf, SUBSCRIPTION, toCredential, writeSecret,
   type CredCtx, type CredMeta, type CredRow, type Secrets,
 } from './store'
-import { formatProblem, verifySecret } from './validate'
+import { checkWhy, formatProblem, verifySecret } from './validate'
 import { ensureFresh } from './chatgpt-tokens'
+import { checkOnce } from './confirm'
 import { forgetSignIn, recordSignIn } from '../auth/team-sign-ins'
+import { FILE_TOKEN_KEY, removeTokenFile } from '../proxy/subscription'
 
 type ApiKind = Exclude<CredentialKind, 'chatgpt'>
 const secretOfKind = (kind: ApiKind, s: string): Secrets[ApiKind] => (kind === 'anthropic-oauth' ? { token: s } : { key: s })
@@ -64,7 +66,7 @@ export function duplicateOf(cc: CredCtx, kind: CredentialKind, fp: string, excep
  * can send it again with moveFrom). Never any part of the secret (not even the last 4).
  */
 export function duplicateConflict(cc: CredCtx, dup: CredRow, actor: string, locale: Locale, o: { movable?: boolean } = {}): never {
-  const role = (cc.db.query('SELECT role FROM users WHERE id = ?').get(actor) as { role: string } | null)?.role
+  const role = (cc.db.query(`SELECT CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role FROM users WHERE id = ?`).get(actor) as { role: string } | null)?.role
   const admin = role === 'owner' || role === 'admin'
   const label = dup.label
   if (dup.owner_user_id === actor) {
@@ -115,7 +117,7 @@ export interface CreateInput {
 
 function checkCreatePolicy(cc: CredCtx, i: CreateInput, locale: Locale) {
   if (!i.ownerUserId && SUBSCRIPTION.has(i.kind) && !sharedSubscriptionsAllowed(cc.db)) fail('forbidden', ct('sharedSubscriptionsOff', locale))
-  if (i.ownerUserId && (!memberOwnAllowed(cc.db) || i.ownerUserId !== i.actor)) fail('forbidden', ct('memberOwnOff', locale))
+  if (i.ownerUserId && (i.ownerUserId !== i.actor || !personalConnectionsAllowed(cc.db, i.ownerUserId))) fail('forbidden', ct('memberOwnOff', locale))
 }
 
 /** POST /api/admin/credentials, POST /api/me/credentials (the secret already unsealed). With moveFrom (a team connection
@@ -195,7 +197,7 @@ export async function createCredential(cc: CredCtx, i: CreateInput, locale: Loca
  */
 function personalGuard(cc: CredCtx, row: CredRow, actor: string, op: 'disable' | 'delete' | 'other', locale: Locale) {
   if (!row.owner_user_id || row.owner_user_id === actor) return
-  const role = (id: string) => (cc.db.query('SELECT role FROM users WHERE id = ?').get(id) as { role: string } | null)?.role
+  const role = (id: string) => (cc.db.query(`SELECT CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role FROM users WHERE id = ?`).get(id) as { role: string } | null)?.role
   if (role(actor) === 'owner') return
   if (role(actor) === 'admin' && role(row.owner_user_id) === 'member' && (op === 'disable' || op === 'delete')) return
   fail('forbidden', ct('personalNotYours', locale))
@@ -216,13 +218,15 @@ export async function replaceSecret(cc: CredCtx, id: string, secret: string, act
   const check = await verifySecret(cc, kind, secret)
   if (check.result === 'refused') fail('validation', ct(kind === 'anthropic-oauth' ? 'refusedClaude' : 'refusedKey', locale), { fields: { 'body.sealed': 'refused by the provider' } })
   const now = cc.now()
-  const meta = metaOf(row)
+  // a new token or key: the saved answer of an old refusal goes (store.ts CredMeta.refusal)
+  const { refusal: _old, ...meta } = metaOf(row)
   cc.db.transaction(() => { ensure?.(); if (!row.owner_user_id) recordSignIn(cc.db, 'team_ai', id, actor, new Date(now).toISOString()); writeSecret(cc, id, kind, secretOfKind(kind, secret), {
     fingerprint: fingerprintOf(secret), hint: hintOf(kind, secret), status: 'ok', status_code: null, limited_until: null,
     checked_at: check.result === 'ok' ? new Date(now).toISOString() : null,
     ...(kind === 'anthropic-oauth' ? { expires_at: new Date(now + CLAUDE_TOKEN_LIFETIME_MS).toISOString(), meta: JSON.stringify({ ...meta, issuedAt: new Date(now).toISOString() }) } : {}),
     // the new key is for where Claude requests go now (an Anthropic key's connection can take a gateway's key, and back)
     ...(kind === 'anthropic-api-key' ? { meta: JSON.stringify({ ...meta, gateway }) } : {}),
+    ...(kind === 'openai-api-key' ? { meta: JSON.stringify(meta) } : {}),
   }) })()
   const r = getRow(cc.db, id)!
   audit(cc.db, { actor, action: 'credential.secret_replaced', target: id, detail: { kind, ...(r.hint ? { hint: r.hint } : {}), verified: check.result === 'ok' } })
@@ -291,37 +295,77 @@ export function deleteCredential(cc: CredCtx, id: string, actor: string, onlyOwn
   cc.db.query('DELETE FROM engine_credentials WHERE id = ?').run(id)
   forgetSignIn(cc.db, 'team_ai', id)
   cc.cache.delete(id)
-  audit(cc.db, { actor, action: 'credential.delete', target: id, detail: { kind: row.kind, label: row.label, scope: row.owner_user_id ? 'personal' : 'team' } })
+  // the token file (root/set-claude-token, office --claude-token-file) this connection was imported from goes too: the
+  // owner removed the token, so it must not stay readable on disk (QA 2026-11-16). Only when the file holds this token.
+  let tokenFile = false
+  if (row.kind === 'anthropic-oauth' && !row.owner_user_id && cc.secretsDir) {
+    try {
+      tokenFile = removeTokenFile(cc.secretsDir, row.fingerprint)
+      // the file is gone: the same token stored again later is a new import, not "already imported"
+      if (tokenFile) setSetting(cc.db, FILE_TOKEN_KEY, { id: null, fp: null })
+    } catch (e) { cc.log.error('could not remove the Claude token file of a deleted AI connection', { err: e }) }
+  }
+  audit(cc.db, { actor, action: 'credential.delete', target: id, detail: { kind: row.kind, label: row.label, scope: row.owner_user_id ? 'personal' : 'team', ...(tokenFile ? { tokenFile: 'removed' } : {}) } })
   if (!row.owner_user_id) noticeOwners(cc, actor, 'removed', row.label)
   else noticeMember(cc, row.owner_user_id, actor, 'personal_removed', row.label)
 }
 
-/** POST /api/admin/credentials/:id/check: ask the provider again (no tokens spent). */
-export async function checkCredential(cc: CredCtx, id: string, actor: string, locale: Locale): Promise<Credential> {
+/**
+ * POST /api/admin/credentials/:id/check: ask the provider again (no tokens spent) and say what this check found
+ * (CheckCredentialResponse.check): `ok`, `refused` (with the provider's message, or the state's line) or `unclear` (no
+ * clear answer: busy, unreachable, timed out, a Claude 403 that is not about the account; nothing changed). The outcome
+ * is this check's own answer, never the state the account had before (QA TC-9060: a refused account whose check could
+ * not reach the provider is `unclear`, not "still refused"). A Claude account-level 403 marks it (org_oauth_blocked /
+ * plan_ended) with the provider's answer, like a 401; it is never silent. `why` is the plain reason (validate.ts checkWhy).
+ */
+export async function checkCredential(cc: CredCtx, id: string, actor: string, locale: Locale): Promise<CheckCredentialResponse> {
   const row = getRow(cc.db, id)
   if (!row) return fail('not_found')
   let result: 'ok' | 'unverified' | 'invalid' = 'unverified'
   let upstreamStatus: number | null = null
+  /** the provider's own words, for the reason */
+  let said: string | null = null
+  let why: CheckWhy | null = null
   const now = new Date(cc.now()).toISOString()
   if (row.kind === 'chatgpt') {
     // a ChatGPT sign-in is checked by refreshing it: a refresh token the provider still takes
     const f = await ensureFresh(cc, id, { force: true })
     result = f.ok ? 'ok' : f.permanent ? 'invalid' : 'unverified'
-    if (f.ok) cc.db.query('UPDATE engine_credentials SET checked_at = ? WHERE id = ?').run(now, id)
+    if (f.ok) {
+      cc.db.query('UPDATE engine_credentials SET checked_at = ? WHERE id = ?').run(now, id)
+      // refused with a 401 after its refresh: a refresh the provider takes now brings it back (the same rule as the
+      // others' check). A plan without Codex (usage_not_included) stays: a refresh says nothing about the plan.
+      if (row.status === 'invalid' && row.status_code === 'upstream_401') markRecovered(cc, id)
+    } else {
+      if (!f.permanent) said = f.reason
+      const http = /^http_(\d{3})$/.exec(f.reason)
+      why = checkWhy({ type: f.reason, status: http ? Number(http[1]) : null })
+    }
   } else if (!cc.allowedKinds.has(row.kind) || otherGateway(row, cc.allowedKinds)) {
     // off on this server (a Claude subscription token or an Anthropic key while the gateway is on): nothing is sent
   } else {
-    const s = secretOf(cc, row as CredRow & { kind: ApiKind })
-    if (s) {
-      const v = await verifySecret(cc, row.kind as ApiKind, mainSecret(row.kind, s))
-      upstreamStatus = v.upstreamStatus
-      result = v.result === 'refused' ? 'invalid' : v.result
-      if (v.result === 'ok') cc.db.query("UPDATE engine_credentials SET status = 'ok', status_code = NULL, checked_at = ?, updated_at = ? WHERE id = ?").run(now, now, id)
-      else if (v.result === 'refused') cc.db.query("UPDATE engine_credentials SET status = 'invalid', status_code = 'upstream_' || ?, updated_at = ? WHERE id = ?").run(String(v.upstreamStatus), now, id)
-    }
+    const v = await checkOnce(cc, row)
+    upstreamStatus = v.upstreamStatus
+    said = v.error ? [v.error.type, v.error.message].filter(Boolean).join(': ') || null : null
+    result = v.result === 'refused' || v.result === 'blocked' ? 'invalid' : v.result
+    if (v.result !== 'ok') why = checkWhy({ code: v.code, type: v.error?.type, message: v.error?.message, status: v.upstreamStatus, unreachable: v.unreachable })
+    // an out-of-credit hold (store.ts NO_CREDIT) ends with it: the admin re-checks after adding credit, and a key that
+    // is still out of credit is held again by its next request. Never left as a bare limit (rate_limited, the Codex
+    // fallback). Other limits keep their end time. The saved answer of a refusal goes too.
+    if (v.result === 'ok') cc.db.query(`UPDATE engine_credentials SET status = 'ok', limited_until = CASE WHEN status_code = '${NO_CREDIT}' THEN NULL ELSE limited_until END, status_code = NULL, meta = ${CLEAR_REFUSAL}, checked_at = ?, updated_at = ? WHERE id = ?`).run(now, now, id)
+    // the admin pressed it: no notice to tell them, the Activity log and the row say it
+    else if (result === 'invalid') markInvalid(cc, id, v.code ?? `upstream_${v.upstreamStatus}`, v.upstreamStatus, { error: v.error, quiet: true })
   }
   audit(cc.db, { actor, action: 'credential.check', target: id, detail: { result, upstreamStatus } })
-  return toCredential(cc, getRow(cc.db, id)!, locale)
+  const c = toCredential(cc, getRow(cc.db, id)!, locale)
+  const refusedNow = ['invalid', 'needs_reconnect', 'expired'].includes(c.state)
+  // refused: this check was refused, or it passed and the account still stays refused (a ChatGPT plan without Codex:
+  // a refresh says nothing about the plan). Any other answer (none, timeout, busy, an unclear 403) is unclear.
+  const outcome = result === 'invalid' || (result === 'ok' && refusedNow) ? 'refused' : result === 'ok' ? 'ok' : 'unclear'
+  const reason = outcome === 'ok' ? null
+    : outcome === 'refused' ? (said ?? c.detail)
+    : (said ?? (upstreamStatus !== null ? `HTTP ${upstreamStatus}` : null))
+  return { ...c, check: { outcome, reason, why: outcome === 'ok' ? null : why } }
 }
 
 export function setMemberOwn(cc: CredCtx, on: boolean, actor: string) {

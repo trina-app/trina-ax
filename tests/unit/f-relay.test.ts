@@ -177,7 +177,7 @@ describe('HTTP through the relay', () => {
 
 describe('WebSockets through the relay', () => {
   function open(path: string, protocols?: string[]) {
-    const ws = new WebSocket(teamUrl(PORT, 'acme-co', path).replace('http', 'ws'), { protocols, headers: { origin: `http://acme-co.localhost:${PORT}`, cookie: 'sid=abc' } } as never)
+    const ws = new WebSocket(teamUrl(PORT, 'acme-co', path).replace('http', 'ws'), { protocols, headers: { origin: `http://acme-co.localhost:${PORT}`, cookie: 'mycel-dev-sid=abc; other=1' } } as never)
     const msgs: (string | ArrayBuffer)[] = []
     const closed = new Promise<{ code: number; reason: string }>((r) => { ws.onclose = (e) => r({ code: e.code, reason: e.reason }) })
     const opened = new Promise<void>((r, j) => { ws.onopen = () => r(); ws.onerror = () => j(new Error('ws error')) })
@@ -186,12 +186,12 @@ describe('WebSockets through the relay', () => {
     return { ws, msgs, closed, opened }
   }
 
-  test('subprotocol chosen by the team side, cookies and Origin forwarded, text / binary / large messages', async () => {
+  test('subprotocol chosen by the team side, the session cookie (only) and Origin forwarded, text / binary / large messages', async () => {
     const c = open('/api/ws?windowId=abcdefgh', ['mycel.bearer.tok', 'mycel.v1'])
     await c.opened
     expect(c.ws.protocol).toBe('mycel.v1')
     await until(() => c.msgs.length >= 1)
-    expect(JSON.parse(c.msgs[0] as string)).toEqual({ type: 'hello', protocol: 'mycel.v1', origin: `http://acme-co.localhost:${PORT}`, cookie: 'sid=abc' })
+    expect(JSON.parse(c.msgs[0] as string)).toEqual({ type: 'hello', protocol: 'mycel.v1', origin: `http://acme-co.localhost:${PORT}`, cookie: 'mycel-dev-sid=abc' })
     c.ws.send('ping')
     c.ws.send(new Uint8Array([1, 2, 3]))
     c.ws.send('big:300000')
@@ -271,6 +271,15 @@ describe('control connections', () => {
       return fetch(`${R.base}${p}`, { method, headers: { authorization: authorizationHeader(t.teamId, ts, signB64(k, apiSigningString(method, p, ts, text))), 'content-type': 'application/json' }, body: text || undefined })
     }
     expect((await call('POST', `/teams/${t.teamId}/heartbeat`, { version: '0.1.0', members: 3 })).status).toBe(200)
+    // the same signed call sent again is a replay (409), a freshly signed one works
+    const hb = `/teams/${t.teamId}/heartbeat`
+    const hbBody = JSON.stringify({ version: '0.1.0', members: 4 })
+    const hbTs = Date.now()
+    const hbAuth = authorizationHeader(t.teamId, hbTs, signB64(key, apiSigningString('POST', hb, hbTs, hbBody)))
+    const send = () => fetch(`${R.base}${hb}`, { method: 'POST', headers: { authorization: hbAuth, 'content-type': 'application/json' }, body: hbBody })
+    expect((await send()).status).toBe(200)
+    const replay = await send()
+    expect([replay.status, ((await replay.json()) as { error: { code: string } }).error.code]).toEqual([409, 'replayed'])
     expect((await fetch(`${R.base}/teams/${t.teamId}`)).status).toBe(401)
     const c = client({ url: R.ws, teamId: t.teamId, kp: t.kp, fetch: app })
     await until(() => c.state.state === 'connected')

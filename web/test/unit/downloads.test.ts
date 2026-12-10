@@ -17,7 +17,7 @@ const bridge = (o: { store?: boolean; platform?: string } = {}) => ({ bridgeVers
 /** a build without store listings or a download page (self-hosted, another edition) */
 const NONE = { page: '', iphone: '', android: '', mac: '', windows: '' }
 type Props = Parameters<typeof ComputerApps>[0]
-/** the Desktop app part of Settings › Apps in a web browser on `here`, or in a (store) desktop app */
+/** the Desktop app part of Settings › Get the apps in a web browser on `here`, or in a (store) desktop app */
 const computer = (o: Partial<Omit<Props, 'client'>> & { here?: AppClient['here']; kind?: AppClient['kind']; store?: boolean } = {}) => {
   const { here = 'mac', kind = o.store ? 'desktop' : 'web', store = false, ...rest } = o
   return renderToStaticMarkup(createElement(ComputerApps, { links: NONE, downloads: 'none', owner: false, ...rest, client: { kind, here, store } }))
@@ -33,7 +33,7 @@ describe('desktop downloads', () => {
     expect(parseDownloads(null)).toEqual([])
     expect(parseDownloads({ items: 'x' })).toEqual([])
   })
-  test("Settings > Apps on a Mac with only the Windows app (no store listing): the Mac row says so, Windows is its own row", () => {
+  test("Settings > Get the apps on a Mac with only the Windows app (no store listing): the Mac row says so, Windows is its own row", () => {
     const l = currentLocale()
     const browserTab = computer({ downloads: [win], installHere: true })
     expect(browserTab).toContain(translate(l, 'apps.noMacApp'))
@@ -95,7 +95,10 @@ describe('desktop downloads', () => {
     for (const l of ['ko', 'en', 'id'] as const) {
       expect(DICTS[l]['apps.noDownloadsYet']).not.toMatch(/팀장|owner/i)
       expect(DICTS[l]['apps.noDownloadsOwner']).toContain('office-install.sh')
-      expect(DICTS[l]['apps.noDownloadsOwner']).toContain('teamax desktop add')
+      // no office path with the core product's name in it (QA TC-262: "~/TeamAX/teamax desktop add")
+      expect(DICTS[l]['apps.noDownloadsOwner']).not.toMatch(/TeamAX|teamax/)
+      expect(DICTS[l]['apps.noDownloadsOwnerWindows']).toContain('office-install.sh')
+      expect(DICTS[l]['apps.noDownloadsOwnerWindows']).not.toMatch(/TeamAX|teamax/)
     }
   })
 
@@ -104,7 +107,7 @@ describe('desktop downloads', () => {
     expect(offeredDownloads([win], true)).toEqual([])
     expect(offeredDownloads([win, mac], false)).toEqual([win, mac])
   })
-  test('Settings > Apps in a store build: its row is "This app" with the App Store line (no installer, steps, empty state or skeleton)', () => {
+  test('Settings > Get the apps in a store build: its row is "This app" with the App Store line (no installer, steps, empty state or skeleton)', () => {
     const l = currentLocale()
     const states: Props['downloads'][] = [null, 'none', [win, mac]]
     for (const downloads of states) for (const owner of [true, false]) {
@@ -133,7 +136,7 @@ describe('desktop downloads', () => {
       expect(view).not.toContain('/downloads/')
       expect(view).not.toContain('app-row-mac')
     }
-    for (const l of ['ko', 'en', 'id', 'ja', 'es'] as const) {
+    for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       expect(DICTS[l]['apps.windowsStore']).toContain('Microsoft Store')
       expect(DICTS[l]['apps.windowsStore']).not.toMatch(/\.exe|SmartScreen/)
     }
@@ -141,7 +144,7 @@ describe('desktop downloads', () => {
   test("the owner's empty state names what this server does: an office Mac's command, a Linux server's feed or folder, nothing to run on the hosted service (Diagnostics when its feed should have brought it)", () => {
     const view = (o: Partial<Props>) => computer({ owner: true, here: 'windows', ...o })
     const host = new URL(RELEASE_CHANNEL.feed).host
-    expect(view({})).toContain('teamax desktop add')
+    expect(view({})).toContain('office-install.sh')
     const feed = view({ server: 'feed' })
     expect(feed).toContain(translate(currentLocale(), 'apps.noDownloadsFeed'))
     expect(feed).toContain(host)
@@ -159,7 +162,7 @@ describe('desktop downloads', () => {
     expect(hostedFeed).toContain('Diagnostics')
     expect(hostedFeed).not.toMatch(/teamax|desktop-refresh|INSTALL-LINUX|office-install/)
     for (const server of ['office', 'feed', 'folder', 'hosted', 'hosted-feed'] as const) expect(view({ server, owner: false })).toBe(`<p class="text-sm text-muted">${translate(currentLocale(), 'apps.noDownloads')}</p>`)
-    for (const l of ['ko', 'en', 'id', 'ja', 'es'] as const) expect(DICTS[l]['apps.noDownloadsOwnerHosted']).not.toMatch(/trina_admin|desktop-refresh|INSTALL-LINUX/)
+    for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) expect(DICTS[l]['apps.noDownloadsOwnerHosted']).not.toMatch(/trina_admin|desktop-refresh|INSTALL-LINUX/)
     // what /api/me says picks the hint: a hosted tenant never gets a self-installed server's hint
     expect(downloadsSourceOf({ deployment: 'hosted', windowsApp: 'feed' })).toBe('hosted-feed')
     expect(downloadsSourceOf({ deployment: 'hosted' })).toBe('hosted')
@@ -167,7 +170,7 @@ describe('desktop downloads', () => {
     expect(downloadsSourceOf({ deployment: 'self', windowsApp: 'feed' })).toBe('feed')
     expect(downloadsSourceOf({ deployment: 'self', windowsApp: 'folder' })).toBe('folder')
     expect(downloadsSourceOf({})).toBe('office') // an office Mac, or an older server
-    for (const l of ['ko', 'en', 'id', 'ja', 'es'] as const) {
+    for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       expect(translate(l, 'apps.noDownloadsOwnerFeed', { feed: host })).toContain(host)
       expect(DICTS[l]['apps.noDownloadsOwnerLinux']).toContain('desktop-refresh --from')
     }
@@ -191,7 +194,7 @@ describe('desktop downloads', () => {
     expect(answersFileInputs(bridge())).toBe(false)
   })
   test('the line shown instead names the App Store, in every language, and no .dmg', () => {
-    for (const l of ['ko', 'en', 'id', 'ja', 'es'] as const) {
+    for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       expect(DICTS[l]['apps.macStore']).toContain('App Store')
       expect(DICTS[l]['apps.macStore']).not.toContain('.dmg')
     }

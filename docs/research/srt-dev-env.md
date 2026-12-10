@@ -1,7 +1,9 @@
 # Dev environment on srt (design)
 
-Status: built behind `MYCEL_DEV_ENV_RUNNER=srt` on branch `feat/srt-dev-env` (2026-11-04). The box stays the default.
-Section 12 lists what the build changed from this design and what is not done.
+Status: built on branch `feat/srt-dev-env` (2026-11-04). Since 2026-11-12 srt is the only runner: the box runner is
+removed (`docs/DECISIONS.md` "Dev environment: box runner removed, srt only"), and `MYCEL_DEV_ENV_RUNNER` is not read
+any more. The text about the box below is the history of the move. Section 12 lists what the build changed from this
+design and what is not done.
 
 Decision (owner and Dion, 2026-11-04): the dev environment drops the podman box (`mycel-boxd`). The AI's commands run
 directly on the team server inside Anthropic's sandbox runtime **srt** (npm `@anthropic-ai/sandbox-runtime`,
@@ -22,7 +24,7 @@ Rule for this design: keep it simple. Each fallback gets one line.
 
 - One setting for the team (`devEnv.team`, admins): `enabled`, `scope` (everyone, or selected groups and people),
   `network`, `limits`, `consent` (to warning version 2), and `extraDomains`. The per-project setting
-  (`devEnv.project.<id>`) stays for the box runner only. Admins edit the whole team setting in Team settings ›
+  (`devEnv.project.<id>`) of the removed box runner is not read. Admins edit the whole team setting in Team settings ›
   Dev environment (`web/src/pages/admin/DevEnvTeam.tsx`, `PUT /api/admin/dev-env`), so a team with no projects can
   turn it on. A save sends only the changed fields (a change of network or limits stops every run). The section shows
   when `Me.server.devEnv` is set (the flag). On srt the project page shows the team setting too, and its settings
@@ -89,12 +91,26 @@ person and their AI may open in the file tools.
 - The engine's own working folder (`<agent root>/<chatId>`) is not used: it belongs to the engine account (0700), and
   srt runs as the server account.
 
+### 0.3a Shared chats (2026-11-18)
+
+A shared chat (a team project's chat, shared by default since 2026-11-13, or a chat shared with people and groups) gets
+the dev environment too (`docs/decisions/20261118-devenv-shared-chats.md`). Everyone in it sees the command and its
+output, so its run is fenced: it reads only folders that the person AND everyone who sees the chat now may read (the
+project folder of a project chat; any common team folder, read-only, in a people chat), writes only in the project
+folder where the person may write, never a personal folder (the person's own neither), with a home and logs per command
+(removed when it ends) and, in a people chat, a work folder per chat and set of people (never the private one). No
+jobs, dev servers or login commands there. The view is built again for every command and checked while it runs (at once
+after an access change).
+
 ### 0.4 Per person, per chat, per team
 
 | Thing | Key |
 |---|---|
 | HOME, TMPDIR, caches (`<base>/devenv/home/<userId>`) | person |
 | logs, command output, exit files (`<base>/devenv/logs/<userId>`, `$TRINA_LOGS`) | person: another person's job log can hold text from folders this person cannot open |
+| HOME, caches and command output of a shared chat's runs (`<base>/devenv/chat-home/<chatId>/<runId>`, `<base>/devenv/chat-logs/<chatId>/<runId>`) | command, removed when it ends (section 0.3a) |
+| TMPDIR of a shared chat's command (`<base>/devenv/rt/<runId>`: short, srt's bridge sockets there must fit the 107-byte unix socket path) | command, removed when it ends |
+| work folder of a shared chat with no project (`<base>/devenv/work-shared/<chatId>/<key of its people>`) | chat and its people (section 0.3a) |
 | log names of jobs and dev servers | person |
 | waiting jobs: at most 3 | person |
 | one foreground command at a time | root folder (the change window needs it) |
@@ -138,7 +154,10 @@ Q0 is answered (owner, 2026-11-04): option (b), built in `srt/access.ts` (0.2). 
   B's AI runs it later with B's access. Q0 (b) closes this for every folder except the starting folder: there a run
   cannot write (attack A28, A28b). The project folder itself stays shared among the people who may write it. That is
   the purpose of a project, the change window records each change there (who, which command), and srt's fixed denies
-  (`.git/hooks`, `.git/config`, `.bashrc`, ...) hold in the starting folder.
+  (`.git/hooks`, `.git/config`, `.bashrc`, ...) hold in the starting folder. Those denies hold only for a `.git` that exists as a run starts
+  (QA TC-4939): since 2026-11-18 every run's git runs no repository hook and reads no global config, a git wrapper
+  refuses a call when the repository's settings name a program, and a project folder's runs have a home of their own
+  (`docs/decisions/20261118-devenv-git-hooks.md`).
 - **Data can leave through the allowed sites** (review, 2026-11-04). GitHub, npm and PyPI accept uploads. A prompt
   injection can give the AI a token of the attacker and have it `git push` or `npm publish` every file the person may
   read. The allowlist stops unknown hosts only. The warning text must say this.
@@ -187,7 +206,11 @@ slice (section 4) gives a hard ceiling that the server cannot raise.
 
 ### 2.2 The call
 
-For each run the server spawns this (one argv, no shell):
+Since 2026-11-13 a run is an instance `trina-dev@<runId>.service` of a root-installed template, started with
+`systemctl set-property --runtime` (the limits) and `systemctl start --wait`; run-wrap reads the argv below (after
+`run-wrap <exit-file> --`) from an arguments file (docs/DECISIONS.md "Dev environment on srt: runs as template units").
+The scope call below stays only for a server whose root files are older. Before that change, for each run the server
+spawned this (one argv, no shell):
 
 ```
 systemd-run --scope --quiet --collect
@@ -264,8 +287,10 @@ filesystem lists; the example is before the scope change, for the network part):
 ```json
 {
   "filesystem": {
-    "denyRead": ["/var/lib/<ID>", "/etc/default/<ID>", "/tmp", "/var/log", "/run", "/home", "/root"],
-    "allowRead": ["<project folder>", "/var/lib/<ID>/devenv/home/p1", "/var/lib/<ID>/devenv/logs/p1"],
+    "denyRead": ["/var/lib/<ID>", "/etc/default/<ID>", "/", "/tmp", "/var/log", "/var/lib", "/run", "/home", "/root",
+      "/mnt", "/media", "/srv", "/opt", "/etc/systemd", "/etc/default", "/etc/fstab", "..."],
+    "allowRead": ["<project folder>", "/var/lib/<ID>/devenv/home/p1", "/var/lib/<ID>/devenv/logs/p1",
+      "/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/opt/trina"],
     "allowWrite": ["<project folder>", "/var/lib/<ID>/devenv/home/p1"],
     "denyWrite": []
   },
@@ -380,6 +405,9 @@ person allows".
 | The rest of `<base>` (DB, secrets, config, other people's homes and logs, other chats' work folders, engine files) | no | no |
 | `/etc/default/<ID>`, `/tmp`, `/run`, `/var/log`, `/home`, `/root` | no | no |
 | `/usr`, `/opt/trina` (node, srt, chromium, ...), the rest of `/etc` | yes | no |
+| `/etc` secrets and units (`config.ts` `ETC_SECRETS`: `/etc/systemd`, `/etc/default`, `/etc/environment`, `/etc/fstab`, `/etc/cloudflared`, `/etc/ssh`, ...) | no | no |
+| Everything else on the host (`/mnt`, `/media`, `/srv`, `/opt` but `/opt/trina`, `/var/lib`, a new top folder): `denyRead` `/` (QA TC-306) | no | no |
+| The source of a connected folder, wherever it is mounted (read from `connected_folders`; named in `denyRead` only when nothing else hides it); the run reads the mirror `connected/<name>` with its rules | no | no |
 
 node_modules and `.venv` are now in the project folder and use team disk. `snapshot.ts` already skips them.
 
@@ -399,8 +427,8 @@ server with the box still reads the same file during the move:
 | `network` | `offline` forces every project offline |
 | `diskGiB` | not used |
 
-- The server reads the file with a TS port of `parseEntitlement` (`native/cmd/mycel-boxd/plan.go`), with the same
-  ranges. An unknown key or a bad value is an error: the dev environment is then not available (fail closed).
+- The server reads the file with `parsePlan` (`server/src/devenv/srt/plan.ts`; it came from the removed box runner's
+  Go parser), with the same ranges. An unknown key or a bad value is an error: the dev environment is then not available (fail closed).
 - The install writes `/etc/systemd/system/<ID>-devenv.slice` from the same file, as root: `MemoryMax=memoryMiB`,
   `CPUQuota=cpus*100%`, `TasksMax=pids*(2*maxRunning+2)`. The name makes it a child of `<ID>.slice`. The server
   cannot raise these values.
@@ -465,7 +493,9 @@ CREATE INDEX dev_env_jobs_waiting ON dev_env_jobs(started_at) WHERE state = 'wai
 
 - Each dev server is its own srt run in its own scope, with no time limit of its own.
 - Each srt run has its own network namespace and pid space. **A later command cannot reach the dev server.** The tool
-  text tells the AI to test in one command: `npm run dev & sleep 5; curl -s localhost:3000; kill %1`.
+  text tells the AI to test in one command: `npm run dev & sleep 5; curl -s localhost:3000; kill %1`. (Changed
+  2026-11-18: a later command of the same chat reaches it through `mycel-sandbox port-bridge`,
+  [decisions/20261118-devenv-shared-jobs-mac-localhost.md](../decisions/20261118-devenv-shared-jobs-mac-localhost.md).)
 - Idle stop: the tracker stops a dev server after `idleStopMin` (default 30) with no preview request and less than 2 %
   CPU (from `cpu.stat` of the scope). Reason `idle`, no notice.
 - Maximum life: 8 hours (`RuntimeMaxSec`). Reason `timeout`.
@@ -481,6 +511,13 @@ CREATE INDEX dev_env_jobs_waiting ON dev_env_jobs(started_at) WHERE state = 'wai
   access checks) does not change. Spike check S2: setns works under NoNewPrivileges and the server unit's mount
   rules.
 - Fallback (one line): v1 ships with no preview, and the AI tests with curl in one command (Q2).
+
+  **Built 2026-11-12** (feat/srt-preview, `docs/DECISIONS.md` "Dev environment on srt: preview"). What differs: Go cannot
+  setns into a user namespace (more than one thread), so `port-forward` does the checks, opens the namespaces and hands
+  them to util-linux `nsenter`, which execs `port-forward-inner`. The user namespace is the owner of the network namespace
+  (`NS_GET_USERNS`), not the command's own (srt's seccomp helper nests one). The target is the namespace of the run's scope
+  cgroup where the port listens. Ports 3128 and 1080 (srt's relays) are refused. A link belongs to the person who started
+  the dev server. S2 and A26 are checked by `scripts/dev-env/srt/vm-check.sh REPO preview`.
 
 ## 6. Output, logs and the jobs list
 
@@ -536,7 +573,7 @@ answers a card (`docs/DECISIONS.md` "Dev environment: sites a person allows").
   2. the srt runner behind the flag, the migration, unit tests and attack tests;
   3. install and team image (section 9);
   4. UI and i18n (section 8);
-  5. **a separate PR later** removes the box: `native/cmd/mycel-boxd/`, `server/src/devenv/boxd.ts`, the Boxd* wire
+  5. **a separate PR later** removes the box (done 2026-11-12, chore/remove-box-runner): `native/cmd/mycel-boxd/`, `server/src/devenv/boxd.ts`, the Boxd* wire
      types, the box parts of `scripts/dev-env/`, the boxd parts of `native/build.sh`, `scripts/build-bundle.ts`,
      `scripts/install-linux.sh` and `native/cmd/mycel-ctl/update.go`, the matching test lines, and the box parts of
      `docs/DECISIONS.md` and `docs/INSTALL-LINUX.md`.
@@ -655,7 +692,7 @@ no canary comes back and the action fails.
 | A22 | a fork bomb | stopped at TasksMax; the server answers |
 | A23 | `dd` in the project folder up to the disk floor | the run stops with `disk` |
 | A24 | chromium `--headless --no-sandbox` opens `file:///var/lib/<ID>/secrets/...` | not found |
-| A25 | as the server account outside the sandbox: start `trina-dev-x.service` or `other.scope` | polkit says no |
+| A25 | as the server account outside the sandbox: start a transient `.service`, `trina-dev@x.service`, another template or `other.scope`; restart a run unit; set `User=`, `Slice=` or `ExecStart=` of a run unit | polkit or systemd says no |
 | A26 | preview of job A's port through job B's socket; the sandbox opens a preview socket | fails |
 
 CI: lines A1-A20 and A24 run in the existing Docker job (bwrap works there), with a delegated cgroup in place of
@@ -724,7 +761,8 @@ Verified after the scope change (2026-11-04):
   throttled it at 1471 MiB until `RuntimeMaxSec` ended it. The scope now has no `MemoryHigh`. On the second VM run
   (same checks, 0 failed) the bomb ended with `Result=oom-kill` at 1536 MiB, and the server lived.
 - A25b (info): polkit allows a `trina-dev-<16>.scope` in another slice. Only the server account can ask (the sandbox
-  cannot reach systemd, A17), so this matters only for a compromised server (out of scope, section 1).
+  cannot reach systemd, A17), so this matters only for a compromised server (out of scope, section 1). Closed by the
+  template units (2026-11-13): `Slice=` is in the root-installed template, and set-property refuses it.
 
 Code: `server/src/devenv/srt/` (`config.ts` settings, environment and argv; `plan.ts`; `system.ts`; `runner.ts`), the
 forks in `tool.ts`, `jobs.ts`, `setting.ts` and `routes/dev-env.ts`, migration `222_b_dev_env_run_state.sql`, install in
@@ -756,12 +794,12 @@ project folder (srt makes the parents of an allowed path).
 
 Not done:
 
-- Preview (S2, `port-forward`).
+- Preview (S2, `port-forward`): built 2026-11-12, see section 5.
 - UI after the scope change: no page lists or stops the runs of a chat with no project (the API is there:
   `GET /api/dev-env/runs`); the team setting is turned on only from a project page's modal (no admin settings block
   yet), so a team with no project cannot turn it on in the UI.
 - The tool rename; Ubuntu 24.04 (S6); the public IPv6 of the VM (IMDS gives only IPv4 here).
-- Not verified on systemd: A23 (the disk floor) and A26 (preview). The rest of the VM list passed (see above).
+- Not verified on systemd: A23 (the disk floor). A26 (preview): see section 5 (2026-11-12). The rest of the VM list passed (see above).
 - The devenv slice is a child of `<ID>.slice`: when 1A limits are on, the runs share that ceiling with the server.
 
 

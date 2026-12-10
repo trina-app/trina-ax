@@ -6,6 +6,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Database } from 'bun:sqlite'
 import { API, uuidv7, type Project } from '@mycel/shared/api'
+import { isZoneTop } from '../../server/src/policy/access'
+import { setFolderAccess } from './folder-access'
 
 export interface OldProjectInput { name: string; folderPath: string; instructions?: string; id?: string }
 
@@ -24,6 +26,9 @@ export function legacyProject(db: Database, team: string, by: string, o: OldProj
       .run(id, o.name, o.folderPath, instructions, by, new Date().toISOString(), by, instructions)
     if (o.folderPath !== '' && !personal && !db.query('SELECT 1 FROM folders WHERE path = ?').get(o.folderPath))
       db.query('INSERT INTO folders (id, path, created_at) VALUES (?,?,?)').run(uuidv7(), o.folderPath, new Date().toISOString())
+    // a project's folder in projects/ is limited since folder access adds up (the conversion limits every one)
+    const row = db.query('SELECT id, limited FROM folders WHERE path = ?').get(o.folderPath) as { id: string; limited: number } | null
+    if (row && !row.limited && isZoneTop(o.folderPath)) setFolderAccess(db, row.id, (db.query('SELECT subject_type AS subjectType, subject_id AS subjectId, access FROM folder_rules WHERE folder_id = ?').all(row.id) as OldFolderRule[]).filter((r) => r.access !== 'none'), by, { limited: true })
   })()
   return id
 }
@@ -32,4 +37,23 @@ export function legacyProject(db: Database, team: string, by: string, o: OldProj
 export async function oldProject(h: { ctx: { db: Database }; team: string; api(user: string): { call: (e: typeof API.getProject, a: { params: { id: string } }) => Promise<Project> } }, by: string, o: OldProjectInput): Promise<Project> {
   const id = legacyProject(h.ctx.db, h.team, by, o)
   return h.api(by).call(API.getProject, { params: { id } })
+}
+
+export interface OldFolderRule { subjectType: 'everyone' | 'role' | 'group' | 'user'; subjectId: string | null; access: 'none' | 'read' | 'write' }
+
+/**
+ * A folder at or inside projects/<name> with its rules, as builds before "Project contents only for members" let an
+ * admin make one in Admin › Folder permissions (that screen refuses it now: a project's members change on its page).
+ * The folder is made on disk when missing; the rules replace the folder's own. Returns the folders row id.
+ */
+export function legacyProjectFolder(db: Database, team: string, folderPath: string, rules: readonly OldFolderRule[], by: string | null = null): string {
+  fs.mkdirSync(path.join(team, ...folderPath.split('/')), { recursive: true, mode: 0o700 })
+  const now = new Date().toISOString()
+  let row = db.query('SELECT id FROM folders WHERE path = ?').get(folderPath) as { id: string } | null
+  db.transaction(() => {
+    if (!row) { row = { id: uuidv7() }; db.query('INSERT INTO folders (id, path, created_at) VALUES (?,?,?)').run(row.id, folderPath, now) }
+    // (the rules as tests wrote them before folder access added up: tests/lib/folder-access.ts says what they mean now)
+    setFolderAccess(db, row.id, rules, by)
+  })()
+  return row!.id
 }

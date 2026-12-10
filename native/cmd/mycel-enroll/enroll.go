@@ -30,6 +30,7 @@ type Paths struct {
 	StatusFile        string // /run/ax/enroll-status.json
 	Base              string // /var/lib/mycel
 	Seed              string // /usr/lib/mycel/seed-base
+	Kit               string // /usr/lib/mycel/kit: the kit the image keeps ("" = no engines step)
 	DefaultFile       string // /etc/default/mycel
 	CloudInitDisabled string // /etc/cloud/cloud-init.disabled
 	ServerUser        string // axserver
@@ -57,6 +58,8 @@ type Enroller struct {
 	Getenv        func(string) string
 	Out           io.Writer
 	RetryDeadline time.Duration
+	// EngineDeadline bounds the engines step (downloads included): a clear failure before ax-hostd gives up on the enroll
+	EngineDeadline time.Duration
 	// StatusHook (tests) sees every status written
 	StatusHook func(statusFile)
 
@@ -146,7 +149,15 @@ func (e *Enroller) cloud(mode *string) error {
 		if !exists(filepath.Join(e.P.Base, "root", "VERSION")) {
 			return fail("kit_incomplete", "reattach: %s holds no install (root/VERSION missing)", e.P.Base)
 		}
+		if exists(filepath.Join(e.P.Base, seedMarker)) {
+			return fail("kit_incomplete", "reattach: the kit copy onto %s never finished (%s)", e.P.Base, seedMarker)
+		}
 		e.kitVersion = e.readKitVersion()
+		// the data disk normally has them already (installed at the team's first boot): then this changes nothing
+		e.setStep("engines", *mode)
+		if err := e.engines(); err != nil {
+			return err
+		}
 		e.setStep("apply", *mode)
 		if err := e.writeDefaults(); err != nil {
 			return err
@@ -161,6 +172,14 @@ func (e *Enroller) cloud(mode *string) error {
 	e.setStep("seed", *mode)
 	if err := e.seed(); err != nil {
 		return err
+	}
+	// before the one-time token is used: a server that cannot get its engines fails here, and the team is not enrolled.
+	// A restore test (verify) never starts the server and needs none.
+	if cfg.Mode != "verify" {
+		e.setStep("engines", *mode)
+		if err := e.engines(); err != nil {
+			return err
+		}
 	}
 
 	var relay *relayKey
@@ -282,19 +301,42 @@ func (e *Enroller) checkURL(raw string) error {
 // ---------- seed ----------
 
 // seed copies the kit the template build staged on the OS disk into an empty BASE (a new data disk). An existing install
-// (root/VERSION present: a retried enroll, a self-host that installed directly) is left alone.
+// (root/VERSION present: a retried enroll, a self-host that installed directly) is left alone, unless the marker says
+// the copy onto it never finished (seed.go).
 func (e *Enroller) seed() error {
-	if exists(filepath.Join(e.P.Base, "root", "VERSION")) {
+	marker := filepath.Join(e.P.Base, seedMarker)
+	if exists(filepath.Join(e.P.Base, "root", "VERSION")) && !exists(marker) {
 		e.kitVersion = e.readKitVersion()
 		return nil
 	}
 	if !exists(filepath.Join(e.P.Seed, "root", "VERSION")) {
 		return fail("kit_incomplete", "no Team AX install in %s and no seed in %s (the image was built without the kit)", e.P.Base, e.P.Seed)
 	}
-	// cp -a keeps owners, modes, links and times (the seed was made by the kit installer with the fixed uids)
+	if exists(marker) {
+		fmt.Fprintf(e.Out, "mycel-enroll: seed: an earlier copy into %s did not finish, copying again\n", e.P.Base)
+	}
+	if err := writeSeedMarker(e.P.Base); err != nil {
+		return fail("seed_failed", "mark %s: %v", e.P.Base, err)
+	}
+	t0 := e.Now()
+	fmt.Fprintf(e.Out, "mycel-enroll: seed: start (%s -> %s)\n", e.P.Seed, e.P.Base)
+	// read every file once with many readers first: on EC2 the seed's blocks come from S3 on the first read, and a
+	// block once read stays on the volume, so the copy below reads at disk speed (seed.go defaultSeedReaders)
+	if n := e.seedReaders(); n > 0 {
+		st := readAhead(e.P.Seed, n)
+		fmt.Fprintf(e.Out, "mycel-enroll: seed: read ahead %d files, %d bytes in %.1fs (%d readers, %d errors)\n",
+			st.Files, st.Bytes, e.Now().Sub(t0).Seconds(), n, st.Errors)
+	}
+	t1 := e.Now()
+	// cp -a keeps owners, modes, links, hard links, times, ACLs and xattrs (file capabilities after the chown); the
+	// seed was made by the kit installer with the fixed uids. Over a half copy it replaces what is there.
 	if _, err := e.Run.Run(context.Background(), "cp", []string{"-a", e.P.Seed + "/.", e.P.Base + "/"}, nil); err != nil {
 		return fail("seed_failed", "copy the kit into %s: %v", e.P.Base, err)
 	}
+	if err := clearSeedMarker(e.P.Seed, e.P.Base); err != nil {
+		return fail("seed_failed", "finish the copy into %s: %v", e.P.Base, err)
+	}
+	fmt.Fprintf(e.Out, "mycel-enroll: seed: copied in %.1fs, %.1fs in all\n", e.Now().Sub(t1).Seconds(), e.Now().Sub(t0).Seconds())
 	e.kitVersion = e.readKitVersion()
 	return nil
 }
@@ -332,6 +374,74 @@ func (e *Enroller) serverAccount() error {
 	return nil
 }
 
+// ---------- engines ----------
+
+// engineRetryWaits: the pauses before the second and third run of the installer (each run already tries a failed
+// download again itself, curl --retry 3)
+var engineRetryWaits = []time.Duration{10 * time.Second, 30 * time.Second}
+
+// engines installs the AI engines the install names (Claude Code, Codex) when they are not on the data disk yet. An
+// image never carries an engine binary (Claude Code is not ours to hand out; docs/decisions/20261205-image-without-engines.md):
+// the kit the image keeps downloads the pinned versions with the same checks as every Linux install
+// (install-linux.sh engines: the host's engine cache or the official address, pinned SHA-256 and size, ELF, --version
+// as the engine account). The launcher refuses to start without its engine, so this runs before the units start.
+func (e *Enroller) engines() error {
+	if e.P.Kit == "" {
+		return nil
+	}
+	script := filepath.Join(e.P.Kit, "install-linux.sh")
+	if !exists(script) {
+		fmt.Fprintf(e.Out, "mycel-enroll: engines: no kit at %s, nothing to install\n", e.P.Kit)
+		return nil
+	}
+	limit := e.EngineDeadline
+	if limit <= 0 {
+		limit = 3 * time.Minute
+	}
+	t0 := e.Now()
+	deadline := t0.Add(limit)
+	var last error
+	for try := 1; ; try++ {
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		out, err := e.Run.Run(ctx, "bash", []string{script, "engines", "--from", e.P.Kit}, nil)
+		cancel()
+		if err == nil {
+			fmt.Fprintf(e.Out, "mycel-enroll: engines: %s (%.1fs)\n", lastLine(string(out)), e.Now().Sub(t0).Seconds())
+			return nil
+		}
+		last = err
+		if try > len(engineRetryWaits) || e.Now().Add(engineRetryWaits[try-1]).After(deadline) {
+			break
+		}
+		fmt.Fprintf(e.Out, "mycel-enroll: engines: try %d failed, again in %s: %s\n", try, engineRetryWaits[try-1], tailOf(last, 300))
+		e.Sleep(engineRetryWaits[try-1])
+	}
+	return fail("engine_download_failed", "the AI engines could not be downloaded and installed (install-linux.sh engines, %.0fs): %s",
+		e.Now().Sub(t0).Seconds(), tailOf(last, 700))
+}
+
+// lastLine: the last non-empty line of a program's output
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+// tailOf: the end of a failed command's stderr (the installer says why on its last lines), at most n bytes
+func tailOf(err error, n int) string {
+	var ce *CmdError
+	s := err.Error()
+	if errors.As(err, &ce) {
+		s = strings.TrimSpace(ce.Stderr)
+		if s == "" {
+			s = ce.Error()
+		}
+	}
+	if len(s) > n {
+		s = "…" + s[len(s)-n:]
+	}
+	return s
+}
+
 // ---------- start ----------
 
 func (e *Enroller) start() error {
@@ -357,6 +467,9 @@ func (e *Enroller) start() error {
 
 // ---------- standalone (self-host) ----------
 
+// setupTokenTTL: how long a first-setup token works (the team server's SETUP_TOKEN_TTL_MS)
+const setupTokenTTL = 48 * time.Hour
+
 func (e *Enroller) standalone() error {
 	e.step = "data-disk"
 	if err := e.dataDisk(false, true); err != nil {
@@ -369,11 +482,20 @@ func (e *Enroller) standalone() error {
 	if err := e.seed(); err != nil {
 		return err
 	}
+	e.step = "engines"
+	if err := e.engines(); err != nil {
+		return err
+	}
 	e.step = "apply"
 	tokFile := filepath.Join(e.P.Base, "data", "setup-token")
 	token := ""
 	if b, err := os.ReadFile(tokFile); err == nil {
 		token = strings.TrimSpace(string(b))
+		// a first-setup token is valid 48 hours from when it was written (the team server refuses an older one, CASA
+		// 1.1.2: trina-ax server/src/auth/accounts.ts refreshSetupToken): never print one that has run out, make a new one
+		if st, err := os.Stat(tokFile); err == nil && e.Now().Sub(st.ModTime()) >= setupTokenTTL {
+			token = ""
+		}
 	}
 	if token == "" {
 		t, err := randomToken(24)

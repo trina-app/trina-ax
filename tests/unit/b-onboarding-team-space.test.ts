@@ -107,7 +107,7 @@ test('a group the steps did not make is never taken over; a recorded group delet
   const { owner, ownerId } = await setup()
   // an admin made a group named like the team before, with a rule on another folder
   const made = await owner.call('POST', '/api/admin/groups', { name: 'acme', memberIds: [] })
-  await owner.call('POST', '/api/admin/folders', { path: 'shared/finance', rules: [{ subjectType: 'everyone', subjectId: null, access: 'none' }, { subjectType: 'group', subjectId: made.id, access: 'write' }] })
+  await owner.call('POST', '/api/admin/folders', { path: 'shared/finance', limited: true, rules: [{ subjectType: 'group', subjectId: made.id, access: 'write' }] })
   const r = await owner.call('POST', '/api/onboarding/welcome/team')
   // a group of its own beside it: "Acme 2", the owner in it; the admin's group keeps its members and rules
   const g = r.progress.teamGroup
@@ -133,7 +133,9 @@ test('"자료 없이" finishes the steps: what is open is put off, done stays do
   const { owner } = await setup()
   await owner.call('PATCH', '/api/onboarding/welcome', { step: { id: 'profile', state: 'done' } })
   const p = (await owner.call('PATCH', '/api/onboarding/welcome', { finish: true })).progress
-  expect(p.steps).toEqual({ profile: 'done', result: 'skipped', skills: 'skipped', files: 'skipped', tools: 'skipped', invite: 'skipped' })
+  // the invite is put off too, but ada and mia are already in the team, so it is recorded done (#918: a put-off step
+  // done elsewhere stops being named)
+  expect(p.steps).toEqual({ profile: 'done', result: 'skipped', skills: 'skipped', files: 'skipped', tools: 'skipped', invite: 'done' })
   expect(p.finishedAt).toBeString()
   // the same again keeps the time
   expect((await owner.call('PATCH', '/api/onboarding/welcome', { finish: true })).progress.finishedAt).toBe(p.finishedAt)

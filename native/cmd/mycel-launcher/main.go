@@ -3,7 +3,7 @@
 // another account without root, so it asks this program over launcher.sock (only the server uid may connect).
 //
 // Protocol (JSON lines): server sends one LaunchRequest (see shared/src/engine.ts) and may later send
-// {"op":"kill"}; closing the connection before the exit event counts as kill. The launcher answers {"ev":"started","pid","pgid"}, then {"ev":"stdout"|"stderr","b64"} chunks,
+// {"op":"kill"} (or, for a turn that asked for it, {"op":"input"} lines: input.go); closing the connection before the exit event counts as kill. The launcher answers {"ev":"started","pid","pgid"}, then {"ev":"stdout"|"stderr","b64"} chunks,
 // then {"ev":"exit","code","signal","session"}. The engine runs in a new session (setsid) so its process group
 // id = session id = engine pid; the whole group is killed when the turn ends.
 //
@@ -21,8 +21,8 @@
 // goes to the engine on a pipe inherited as fd 3 (CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR=3, Claude Code reads it once
 // and drops the variable), never in argv or the environment: every process of the engine account can read another's
 // environment (KERN_PROCARGS2, not filterable by the sandbox). ANTHROPIC_BASE_URL is set from --proxy-port (the
-// root-owned LaunchDaemon arguments), not from the server's request, and credential variables in the request's
-// environment are dropped.
+// root-owned LaunchDaemon arguments), not from the server's request (a request that names it gets the proxy's address;
+// office own-login, TC-359), and credential variables in the request's environment are dropped.
 package main
 
 import (
@@ -42,6 +42,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -180,8 +181,10 @@ type request struct {
 	SessionCollect *sessCollect `json:"sessionCollect"`
 	TimeoutMs      int64        `json:"timeoutMs"`
 	Stdin          string       `json:"stdin"`
-	Files          []fileSpec   `json:"files"`
-	ModelToken     *struct {
+	// keep the engine's stdin open after Stdin for {"op":"input"} lines (input.go); absent: Stdin, then end of file
+	StdinOpen  bool       `json:"stdinOpen"`
+	Files      []fileSpec `json:"files"`
+	ModelToken *struct {
 		Kind  string `json:"kind"`
 		Value string `json:"value"`
 	} `json:"modelToken"`
@@ -237,7 +240,12 @@ var (
 	localCodex = flag.Bool("local-codex", false, "sandbox, with --local-login: also allow the account's ~/.codex/auth.json and ~/.codex/packages")
 	// the server starts this launcher itself (dev / local-login) and holds our stdin open: when the server dies, even
 	// by kill -9, the pipe closes and we stop every turn and exit instead of staying behind as an orphan
-	exitWithParent = flag.Bool("exit-with-parent", false, "stop all turns and exit when stdin closes (the starting server is gone)")
+	// with --local-login and a sandbox profile: the Claude login broker (keychain.go) keeps its socket and the engines'
+	// `security` link here; default <folder of --tools-sock>/kc (its parent folders are open to engines already)
+	keychainDir = flag.String("keychain-dir", "", "with --local-login and --sandbox-profile: folder of the Claude login broker (default <tools-sock folder>/kc)")
+	// tests only: a JSON file {service: value} stands in for the login keychain (the real one is never opened)
+	keychainTestStore = flag.String("keychain-test-store", "", "tests only: JSON file that stands in for the login keychain")
+	exitWithParent    = flag.Bool("exit-with-parent", false, "stop all turns and exit when stdin closes (the starting server is gone)")
 )
 
 // stopAllAndExit ends every live turn (SIGTERM to its process group, SIGKILL after 5 s) and exits.
@@ -327,6 +335,11 @@ func engineCommandWith(cmdPath string, args []string, chat, sessDir string, so s
 		"USER_HOME":   resolvePath(accountHome),
 		"SESSION_DIR": resolvePath(filepath.Clean(sessDir)),
 		"LOGIN_TTY":   so.tty,
+		// the Claude login broker (keychain.go): only for the account's own login, never a sign-in
+		"KEYCHAIN_DIR": "",
+	}
+	if ll == "1" {
+		params["KEYCHAIN_DIR"] = kcDir
 	}
 	text, err := os.ReadFile(*sandboxProfile)
 	if err != nil {
@@ -459,6 +472,23 @@ func main() {
 			os.Exit(2)
 		}
 	}
+	if *localLogin && *sandboxProfile != "" {
+		// the engines' Claude login goes through the broker; /usr/bin/security and the keychain are closed to them
+		dir := *keychainDir
+		if dir == "" {
+			dir = filepath.Join(filepath.Dir(resolvePath(*toolsSock)), "kc")
+		}
+		var store kcStore
+		if *keychainTestStore != "" {
+			store = fileStore{path: *keychainTestStore}
+		}
+		// office mode (a model proxy with its refresh terminator): the engine sees a placeholder refresh token
+		if err := startKeychainBroker(dir, resolvePath(*bridgePath), store, *proxyPort > 0); err != nil {
+			fmt.Fprintln(os.Stderr, "mycel-launcher: Claude login broker:", err)
+			os.Exit(2)
+		}
+		kcDir = resolvePath(dir)
+	}
 	if *dedicated {
 		if err := checkDedicated(); err != nil {
 			fmt.Fprintln(os.Stderr, "mycel-launcher:", err)
@@ -471,6 +501,7 @@ func main() {
 	if *exitWithParent {
 		go func() { _, _ = io.Copy(io.Discard, os.Stdin); stopAllAndExit() }()
 	}
+	endOnSignal()          // ending.go: SIGTERM / SIGINT end the turns with a confirmed exit, then the launcher exits
 	clearSignInLeftovers() // claudelogin.go: folders of sign-ins an earlier launcher did not finish
 	_ = os.Remove(*listen)
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: *listen, Net: "unix"})
@@ -535,8 +566,20 @@ func serve(c *net.UnixConn) {
 			forgetChat(line, o)
 		}
 		return
+	case "prepare-stop": // ending.go
+		prepareStop(line, o)
+		return
+	case "restart": // ending.go: Admin's "AI only" restart
+		restartOp(o)
+		return
+	case "sandbox-check": // enginecheck.go: the bootstrap, after an update
+		sandboxCheckOp(o)
+		return
 	case "codex-status":
 		codexStatus(o)
+		return
+	case "claude-refresh-token", "claude-refresh-rotated": // keychain.go: the proxy's refresh terminator (server only)
+		kcRefreshOp(probe.Op, line, o)
 		return
 	case "codex-logout":
 		codexLogout(o)
@@ -621,6 +664,22 @@ func allowedSessionDir(chatDir, dir string) bool {
 }
 
 func run(req *request, o *out, r *bufio.Reader) error {
+	stopping := make(chan struct{}, 1)
+	var stopFired atomic.Bool
+	stop := func() {
+		stopFired.Store(true)
+		select {
+		case stopping <- struct{}{}:
+		default:
+		}
+	}
+	// an orderly stop of the launcher ends this turn too and says why in its exit event; while it stops (or a
+	// prepare-stop holds) nothing of a new turn starts (ending.go)
+	tid, closing := turns.add(stop, stopFired.Load, time.Now())
+	if closing != "" {
+		return fmt.Errorf("launcher_stopping: %s", closing)
+	}
+	defer turns.done(tid) // after the exit event below: a stop waits for it
 	ok := false
 	for _, a := range allowCmd {
 		if a == req.Cmd {
@@ -740,13 +799,8 @@ func run(req *request, o *out, r *bufio.Reader) error {
 		return fmt.Errorf("bad session collect path")
 	}
 
-	stopping := make(chan struct{}, 1)
-	stop := func() {
-		select {
-		case stopping <- struct{}{}:
-		default:
-		}
-	}
+	feed := newStdinFeed(req.StdinOpen)
+	defer feed.close()
 	go func() { // control messages from the server
 		for {
 			l, err := r.ReadBytes('\n')
@@ -758,8 +812,24 @@ func run(req *request, o *out, r *bufio.Reader) error {
 				return
 			}
 			var m map[string]any
-			if json.Unmarshal(l, &m) == nil && m["op"] == "kill" {
+			if json.Unmarshal(l, &m) != nil {
+				continue
+			}
+			switch m["op"] {
+			case "kill":
 				stop()
+			case "input": // input.go: one checked line for the running engine
+				line, _ := m["line"].(string)
+				ans := map[string]any{"ev": "input", "ok": true}
+				if id, ok := m["id"].(string); ok && len(id) <= 64 {
+					ans["id"] = id // the server matches the answer to its line
+				}
+				if why := feed.push(line); why != "" {
+					ans["ok"], ans["error"] = false, why
+				}
+				o.send(ans)
+			case "close-input":
+				feed.close()
 			}
 		}
 	}()
@@ -827,8 +897,16 @@ func run(req *request, o *out, r *bufio.Reader) error {
 		// Codex's own refresh goes to the proxy, which refuses it (the server refreshes; credentials D10)
 		env = append(env, fmt.Sprintf("CODEX_REFRESH_TOKEN_URL_OVERRIDE=http://127.0.0.1:%d/codex/oauth/token", *proxyPort))
 	}
+	// ANTHROPIC_BASE_URL is only ever the model proxy of --proxy-port: a request may ask for it (office mode with the
+	// Mac user's own login sends Claude Code's model requests to the proxy's checked HTTP path, TC-359), never name
+	// another address
+	wantBaseURL := false
 	for k, v := range req.Env {
-		if secretEnv[k] || (*proxyPort > 0 && k == "ANTHROPIC_BASE_URL") {
+		if *proxyPort > 0 && k == "ANTHROPIC_BASE_URL" {
+			wantBaseURL = true
+			continue
+		}
+		if secretEnv[k] {
 			continue
 		}
 		v = rel(subst.Replace(v))
@@ -858,9 +936,16 @@ func run(req *request, o *out, r *bufio.Reader) error {
 		tokenRead = pr
 		req.ModelToken = nil
 		env = append(env, fdVar+"=3")
-		if *proxyPort > 0 {
-			env = append(env, fmt.Sprintf("ANTHROPIC_BASE_URL=http://127.0.0.1:%d", *proxyPort))
-		}
+		wantBaseURL = true
+	}
+	// a Claude turn with the account's own login reads it through the broker (keychain.go), not /usr/bin/security
+	// (not a Codex turn, not one with a model proxy token: those never use the account's own Claude login)
+	kcTurn := kcDir != "" && !localCodexTurn && req.CodexHome == nil && !req.CodexAuth && tokenRead == nil
+	if kcTurn {
+		env = kcEnv(env)
+	}
+	if wantBaseURL && *proxyPort > 0 {
+		env = append(env, fmt.Sprintf("ANTHROPIC_BASE_URL=http://127.0.0.1:%d", *proxyPort))
 	}
 	closeToken := func() {
 		if tokenRead != nil {
@@ -896,11 +981,15 @@ func run(req *request, o *out, r *bufio.Reader) error {
 	pid := cmd.Process.Pid
 	live.add(pid)
 	defer live.del(pid)
+	if kcTurn {
+		kcTurns.add(pid)
+		defer kcTurns.del(pid)
+	}
 	o.send(map[string]any{"ev": "started", "pid": pid, "pgid": pid})
 	te.started(pid, stop) // Linux: disk watch
 	killGroup := func(sig syscall.Signal) { _ = syscall.Kill(-pid, sig) }
 
-	go func() { _, _ = stdin.Write([]byte(req.Stdin)); _ = stdin.Close() }()
+	go feed.run(stdin, req.Stdin) // input.go: the request's text, then (stdinOpen) the server's input lines
 	var once sync.Once
 	var wg sync.WaitGroup
 	pump := func(name string, f interface{ Read([]byte) (int, error) }) {
@@ -954,6 +1043,8 @@ func run(req *request, o *out, r *bufio.Reader) error {
 	}
 	killGroup(syscall.SIGKILL)   // nothing of this turn survives (bridge, stray children)
 	sigName = te.finish(sigName) // Linux: cgroup.kill; "oom" / "disk_limit"
+	// "update" / "shutdown": an orderly stop of the launcher ended it (ending.go)
+	sigName = turns.exitSignal(tid, sigName, exitCode(werr), werr)
 	if *dedicated {
 		live.del(pid)
 		me := os.Getpid()

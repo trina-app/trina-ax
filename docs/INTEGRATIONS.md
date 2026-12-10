@@ -8,14 +8,21 @@ The AI can use services outside the team server with a person's or the team's ow
   tool, `api_request`, that can only call addresses under that connection's address. An API that signs in with OAuth
   (NAVER WORKS …) signs in with your own app instead of a key ("Your own app" below).
 
-Google Drive keeps its own integration ([GOOGLE-DRIVE.md](GOOGLE-DRIVE.md)), shown in Settings › App connectors as a
+Google Drive keeps its own integration ([GOOGLE-DRIVE.md](GOOGLE-DRIVE.md)), shown in Settings › Connectors as a
 card whose Connect goes straight to Google (`web/src/components/integrations/DriveConnector.tsx`; the old
 `/settings/drive` leads there), and so does asking the AI from Slack ([SLACK.md](SLACK.md)). App connectors are the
 apps this server's AI uses with a person's own account (`web/src/lib/connectors.ts` `APP_CONNECTORS`, one card each).
-Admin › App connectors shows whether the server has a Google client and how many members are connected, and an admin
+Admin › Connected apps shows whether the server has a Google client and how many members are connected, and an admin
 can set the client up there. These connections are the other direction from the "connectors" of
-`server/src/connectors/remote-mcp` (outside AI apps such as Claude using this server's files), which are Settings › AI
-apps and Admin › Use from other AI apps.
+`server/src/connectors/remote-mcp` (outside AI apps such as Claude using this server's files), which are Settings › Trina AX MCP
+and Admin › Trina AX MCP.
+
+Gmail, Google Calendar, Google Docs and Google Sheets are built-in connectors too
+([GOOGLE-APPS.md](GOOGLE-APPS.md)): a card each, one Google sign-in per app, the tools of the Google Workspace MCP
+server this server runs on 127.0.0.1. Each person's connection is a personal row here with `google_app` set: every rule
+below (sealed tokens, the write card, scheduled runs, per-tool switches, audit) applies, except that it is hidden from
+this list and its own page manages it, it may be set to Always allow by its owner, and its calls go only to that local
+server.
 
 ## App connectors (the other direction)
 
@@ -34,16 +41,21 @@ team app changes them only after its own confirmation, which an outside model ca
 읽고 쓰기").
 
 - Consent: the person chooses, whatever the app asked (MCP clients ask for the 401 header's `mcp:read` only). Reading
-  is always granted, `offline_access` when asked; **파일 쓰기** (`mcp:write`) is a checkbox for everyone, ticked at the
+  and `offline_access` (a refresh token, so the connection stays until disconnected) are always granted, asked or not; **파일 쓰기** (`mcp:write`) is a checkbox for everyone, ticked at the
   start only when the app asked for it; **대화 읽기** (`mcp:rooms`) is ticked at the start, **대화 쓰기**
   (`mcp:rooms.write`) unticked and only with reading (a page without these boxes grants neither); `mcp:admin` comes
   with every new connection of an active owner or admin (no
   box; one line on the page says so), never a member's. The token's `scope` names exactly what was granted, and a
-  refresh can only narrow it, so an earlier connection without `mcp:admin` connects again (Settings › Use from other AI apps says so).
+  refresh can only narrow it, so an earlier connection without `mcp:admin` connects again (Settings › Trina AX MCP says so).
 - `upload_file`: base64 bytes in the call, at most 20 MiB, in practice files up to about 50 KB.
 - `create_upload_link`: a one-time `PUT <origin>/connector-uploads/<token>` URL for a larger file (at most 50 MiB,
   10 minutes, one path). Claude Code runs `curl -T "<local file>" "<url>"`. The permissions are checked when the link
   is made and again when the file arrives.
+- `create_download_link` (`mcp:read`): the mirror, a `GET <origin>/connector-downloads/<token>` URL for a team file's
+  exact bytes (any type, any size the person may read; 10 minutes, at most 3 GETs). Claude Code runs
+  `curl -o "<local file>" "<url>"`, changes the file locally and puts it back with `create_upload_link` (overwrite).
+  The read check runs when the link is made and on every GET; a changed file, lost access or an ended connection
+  gives 404. `read` with `raw: true` gives a small UTF-8 text file's exact text (one read, about 28,000 characters).
 - `share_skills` (내 스킬 가져오기, docs/DECISIONS.md "SK"): Claude Code sends the person's own Claude skills (from
   `~/.claude/skills`, the projects' `.claude/skills` it knows and `~/.claude/commands`), the names of those it left out
   (plugin skills, a skill with a key: names only), CLAUDE.md as text and its remote MCP servers (https addresses only, no
@@ -73,7 +85,7 @@ back), `server/src/routes/integrations.ts`, migration
 
 | | Personal | Team |
 | --- | --- | --- |
-| Made by | the member (Settings › External services) | an admin (Admin › External services) |
+| Made by | the member (Settings › Connectors) | an admin (Admin › Connected apps) |
 | Used by | that member, in their own chats only | the people its rules name: everyone, groups, people |
 | Managed by | the member; nobody else sees it, admins and the owner included | admins |
 | Ends | when the member deletes it or their account is deleted | when an admin deletes it |
@@ -91,15 +103,15 @@ back), `server/src/routes/integrations.ts`, migration
 A template is a service an admin registers once for the team, without a key; each member it is for connects it with
 their own key or sign-in. One shared team key would let everyone's AI act with the key owner's rights, and the service
 would log every call under that one person; a template keeps each call under its member's own rights. In Admin › Connected apps,
-"Add connection" (and a Discover card's +) asks who connects: **For the team (one key)**, a team connection as above,
-the default; or **Template: each member connects their own**, which takes the kind, name, address, sign-in method (an
+"Add connection" (and a Discover card's +) asks who connects: **One for the team**, a team connection as above,
+the default; or **Each member's own** (a template), which takes the kind, name, address, sign-in method (an
 API key with its header, or OAuth), who it is for (everyone, groups, people; admins only when named) and an optional
 note, and never a key or a write rule. The address may not have a query or a fragment (`?…`, `#…`): it goes with every
 member's key, so a key there would reach every member and the service would log their calls under its owner. The
 name reaches every member's AI, so it may not hold hidden or direction-changing characters, a double quote or control
 characters (and the note no hidden characters).
 
-- The members it is for see it in Settings › Connected apps under `From <team>`. **Connect your account** opens the same
+- The members it is for see it under Settings › Connectors in **Your connectors**, with a Team label and **Connect**, which opens the same
   dialog as an admin's request: the address, where the key goes (the host in bold), their key or a sign-in next, and
   the write rule (ask or refuse). The app sends back the template's version as the member saw it: a template that changed since is
   refused (409, "This template changed") and shown again as it is now. It becomes their own (personal) connection, made through the same create path as one they add
@@ -122,8 +134,12 @@ characters (and the note no hidden characters).
   Its maker is not told about their own template, someone who connected it already is not told, and
   `integration_template_offers` keeps a second notice from coming after the first is past its 30 days. When a new
   address, sign-in method or header drops a member's key, that member gets "Reconnect <name>"
-  (`integration.template_reconnect`, one per change). Both open Settings › Connected apps with the template's Connect
-  (`?template=<id>`); they carry its id and name only while it is still for that person, never an address or a key.
+  (`integration.template_reconnect`, one per change). Both open Settings › Connectors with the template's Connect
+  (`?template=<id>`) only while it is still for that person; they carry its id, name and `signIn` (a sign-in template:
+  "sign in again with your own account", else "enter your own key again") while it is there, never an address or a
+  key. A member whose connection went because the template is no longer for them (the admin narrowed who it is for,
+  alone or with a new address, or they left its group) gets one "You no longer have access to <name>" (the same table
+  and event type, source `<template>.left.<connection>`, `templateLeft`), with no link and no "connect it again".
 - In a chat, the AI is told which templates for this person are not connected yet (or whose key stopped working) and
   offers the connect card for them (`connect_service` with `template`, or found by the address the AI filled in). The
   card says "Connect your own key for <name>" and connects through the template's own path (`templates.ts connect`):
@@ -165,27 +181,99 @@ advances the safe-operations policy generation); web: `web/src/components/integr
 ## Asking a member to connect
 
 Some services log every call as the person whose key it is, so that key belongs in the member's personal connection.
-An admin cannot add a personal connection for someone else. Instead, Admin › External services › "Requests to members"
+An admin cannot add a personal connection for someone else. Instead, Admin › Connected apps › "Ask a member to connect"
 sends one member a request with the service filled in (kind, name, address, key or sign-in, the key's header, usage
 notes for an API). The member gets an inbox entry and a banner, and the admin can copy a link
-(`/settings/integrations?request=<id>`; only that member, signed in, can open it). In Settings › External services the
+(`/settings/connectors?request=<id>`; only that member, signed in, can open it). In Settings › Connectors the
 member connects it with their own key or signs in, which creates their personal connection through the same path as
 one they add themselves, or declines it. The admin sees the state (waiting, connected, declined, withdrawn, expired
-after 7 days) and can withdraw a waiting request; the admin never sees the key or the member's connection. Code:
+after 7 days) and can withdraw a waiting request; the admin never sees the key or the member's connection. A guest is
+never asked: the picker leaves guests out, the server refuses one (400 under the person), and a request sent to a guest
+before that ends as withdrawn once, when the server starts (QA TC-2948). Code:
 `server/src/integrations/connections/requests.ts`, migrations `220_b_integration_request_notices.sql` and
 `331_c_integration_requests.sql`. Decisions: [DECISIONS.md](DECISIONS.md) "Asking a member to connect a service as
 their own".
+
+## A member asks for an app
+
+The other direction: a member who opens an app the team has not set up (Google Drive, Gmail, Google Calendar, Google
+Docs, Google Sheets: the apps an admin sets up once for everyone; since QA TC-133 also every listed service) taps **Ask admin to add it** on its page, like an app
+request in Slack. It takes the place of the Connect button that could not work and of the "not set up" line; afterwards
+the page says "Request sent" (also when opened again while the request is open), and the app's card says so too.
+
+- Only those five ids, only while the app is not set up (`POST /api/integrations/service-requests {service}`). The
+  server refuses any other name (400 `unknown_service`: no free text from a member reaches an admin), an app the member
+  can connect already (409 `can_connect`), one an admin turned off for members or this computer cannot run (409
+  `not_requestable`; also a setup that is not the admins' to make: a hosted team's, an operator's file), and owners
+  and admins (403: they set it up themselves). (Listed MCP services: see below.)
+- One open request per member and app; asking again while it is open answers `already` and sends nothing. At most 10
+  new requests per member a day (429). Audited `service_request.ask`.
+- The owner and the admins get one notice per app in Activity (`service.request`, table `service_request_notices`),
+  armed again (unread, on top) by each new ask: "Alice asked to add Gmail", "Erin and 2 others asked to add Gmail". Its
+  row opens the app's setup in Admin › Connected apps. The names are read when the inbox is shown. The 30-second check
+  keeps these notices with whoever is an owner or admin now: someone who no longer is loses them, someone who became one
+  gets those of the apps asked for now.
+- Once members can connect the app (an admin set it up; also a setup made
+  elsewhere, checked every 30 seconds; not while the hosting service's Google review lets only its test users in), the
+  requests close, the admins' notice counts as read and says "Added", and each
+  member who asked gets one notice that it is ready (`service.ready`), which opens its page. Inbox only, never an OS
+  push. Requests also close after 30 days, or when their member leaves or becomes an owner or admin; then they may ask
+  again.
+- **Every listed service too** (QA TC-133): Notion, Linear and the rest of `shared/src/service-catalog.ts`, by their
+  ids (never an address or a name a member types). Such a service is added for a member once a team connection to its
+  official address exists that they may use: their request closes as 'added' with the 'service.ready' notice (checked
+  when a team connection is made or changed, and on the 30-second check), and asking again is `can_connect`. A member
+  who may add their own connections keeps Connect on the page; the ask for the team's is a line under it. A member's
+  own connection to the service does not stop the ask.
+- **Taking it back:** "Cancel request" under "Request sent" (`DELETE /api/integrations/service-requests/:service`, one's
+  own only; audited `service_request.withdraw`). It still counts toward the 10 a day.
+- **Admin › Connected apps, "Asked by members":** one line per app or service with open requests (who asked), **Add** (a
+  Google one: its page; a listed service: "Connect for the team") and **Dismiss** (`POST
+  /api/admin/service-requests/:service/dismiss`: closes them; each member who asked gets one quiet notice
+  (`service.closed`, never an admin's name) that it was closed and that they may ask again, as after the 30 days (QA
+  TC-2946, migration 353); audited `service_request.dismiss`). `GET /api/admin/service-requests` lists them. A request taken back or dismissed is closed
+  with no reason (`closed_reason` NULL), so no migration. The notice of a listed service opens its page in Admin ›
+  Connectors.
+- Nothing a member gets names an admin. Code: `server/src/integrations/service-requests.ts`,
+  `service-request-notices.ts`, migration `343_c_service_requests.sql`; web `components/integrations/AskAdmin.tsx`.
+  Decisions: [DECISIONS.md](DECISIONS.md) "A member asks an admin to add an app".
 
 ## Connecting from a chat
 
 A person says in a chat "connect Higgsfield" (or Notion, Linear, GitHub, any MCP server or HTTP API, or their Google
 Drive). The AI looks up the service's official address itself, fills in the connection with the `connect_service`
 tool, and the chat shows a card. The person does one thing on the card: paste the key, sign in, or press Connect. They
-never have to open Settings. Code: `server/src/chat/connect-service.ts` (the tool and the card's endpoint),
+never have to open Settings. A key whose check could not tell closes the card as saved and the AI confirms it with a
+real read call (see "Not checked yet" below). With a browser in the chat (the desktop app's, a Chrome profile, an app on
+the computer that drives a browser) the AI does it all itself, with no card: it opens the service's key page, signs in,
+makes a new key, keeps it with `capture_key` and passes the handle as `capturedKey` (see "The AI makes the key" below).
+A card always comes with one plain sentence of the AI before it, and the AI says only what the result says
+(docs/decisions/20261201-ai-moves-web-key.md). Code: `server/src/chat/connect-service.ts` (the tool and the card's endpoint),
 `POST /api/turns/:id/connect` (`server/src/routes/chats.ts`), the card in the web app. Contract: `ConnectServiceInput`
 (`shared/src/tools.ts`), `ConnectServiceRequest` (`shared/src/api/ws.ts`), `TurnConnectBody` / `TurnConnectResult`
 (`shared/src/api/chats.ts`).
 
+- **A known service only at its official address.** For a service in the app's list (`shared/src/service-catalog.ts`,
+  the Discover list) the card says "Official {name} address" only for exactly its official address (https, host and
+  path). Its name, a look-alike ("Nоtion", "노션") or a name holding it, at any other address (a self-hosted GitLab, a
+  made-up address) is an unknown service named by its host, with a warning and the host in bold; it is not refused.
+  Any address that is not a listed service's official one (another official address of it, such as Atlassian's v1 or
+  Canva's documented one, counts as official) gets one line beside its host in bold, unless the card is an admin's
+  template or a reconnect: "This address is not in Trina's list of apps. Check that it matches the address in the
+  service's official docs." / "트리나 앱 목록에 없는 주소예요. 이 서비스의 공식 문서에 나온 주소와 같은지 확인해 주세요."
+  (`connect.unlisted`). The person can still connect. A listed name at another address gets the more exact line in its
+  place: "This is not {name}'s official address. {name}'s official address is {official}. …" (`connect.notOfficial`).
+  Owner decision 2026-11-24, docs/decisions/20261124-connect-card-unlisted.md.
+  A service the person already uses is not connected twice: a working one gets no card, their own that needs a
+  sign-in or key gets a card for that same connection (`reconnect`). A team connection is never named to someone who
+  may not use it. docs/DECISIONS.md "The chat's connect card trusts the app's list".
+- **The AI makes the key.** `capture_key` (`server/src/chat/captured-keys.ts`) reads the tab itself (or the newest page an
+  app on the computer returned) and keeps the key it shows in a handle: in the server's memory only, for one answer of
+  one person, 10 minutes at most, gone once it connected. The AI hears its length and site. `connect_service` with
+  `capturedKey` saves the connection through the card's own path (`connectSecret`), with no card, when the address is
+  on the key's own site (same registrable domain) or a listed service's official address; anywhere else the card shows,
+  its first line saying why (`connect.lead`), and the person pastes. A key the service does not take: nothing new is
+  kept and the AI says the service's reason. docs/decisions/20261201-ai-moves-web-key.md.
 - **The key never reaches the AI.** It is not in the tool's input or result, the steps, the audit lines
   (`tool_events`), the engine's session file, the logs, the realtime events, the admin audit or any error text. The
   card seals it in the browser for the purpose `'integration.secret'` (the same sealing as AI connections) and sends it
@@ -233,25 +321,101 @@ never have to open Settings. Code: `server/src/chat/connect-service.ts` (the too
   private, personal connections off, a team connection asked for by a member, a connection to the same address that
   the person (or the team) already has (its name and state), the team limit, Google Drive not set up on this server
   (an admin or the operator has to set it up), Google Drive already connected.
+- **Signing in again to one's own connection** (QA TC-127): when the person's own connection (not one from a template,
+  not a Google app) needs a new sign-in or key, the AI's list of connections names its id, and `connection` (or the
+  connection's own address filled in) opens the card for it ("Sign in again to …", `reconnect`): the sign-in or key
+  goes to that connection, the limit does not count it, and "Not now" leaves it as it is.
 - **Sign-in services** are added first; the card then runs the usual sign-in (`POST /api/integrations/:id/authorize`)
   and, once it finished, tells the server ("done"), which checks the connection before telling the AI. The card says
   that signing in opens a sign-in page in a new window, to check that it is the service the person expects, and that
   the AI never sees the password; it does not name whose page it is, since the sign-in server comes from the address's
   own metadata. Done before the card connected anything says so. Google Drive uses its own sign-in
   ([GOOGLE-DRIVE.md](GOOGLE-DRIVE.md)) inside the card, then "done" the same way.
+- **Google for the team** (#253, as the welcome tools step and Admin › Connected apps): an owner's or admin's Drive
+  card also has Connect for the team (`teamOffer`), which opens the same dialog (`DriveShareDialog`, through
+  `web/src/components/integrations/GoogleTeam.tsx`). Gmail, Calendar, Docs and Sheets get a card (`target:
+  'google_app'`) where the app can be connected and is not connected for the person. An owner or admin
+  (`googleAppTeamCard`): Connect for the team (`GoogleAppTeamDialog`), or their own on the app's page, then "I've
+  connected it". No one gets this card on a Slack, scheduled or server-started turn (nobody is there to press it): the AI gets the app's
+  next step in words. A member (`googleAppOwnCard`, no `teamOffer`): "Connect my
+  Gmail" to the same page, then "I've connected it"; on a phone, a line to connect on a computer. A card that closes
+  without that press reports the app's state as it is then (connected, Not now, or no answer). A working team Drive share or
+  the team's shared Google account the person may use counts as connected: no card. "Done" reads the role again; a team
+  connection an admin made that leaves them out ends the card as "connected for the team", with the way to add
+  themselves. Connect for the team is not in the phone app (no Google sign-in there).
+- **A pasted command or config** (decision [20261206-paste-connect](decisions/20261206-paste-connect.md), PR-5). A person
+  pastes `npx …`, `uvx …`, `docker run …`, `claude mcp add …`, `codex mcp add …` or an `mcpServers` block (or points to a
+  README) and says "add this" / "붙여줘": the AI calls `connect_service` with `pasted` (alone, never with an address)
+  and never runs it with a shell. The server parses it (`shared/src/connect/paste.ts`) and shows one card
+  (`target: 'program'`, `server/src/chat/connect-paste.ts`, `web/src/components/chat/ProgramConnectCard.tsx`): the exact
+  command with each secret as ••••, where it runs (this computer, only from the desktop app; or the team server, when
+  it has the dev environment), who uses it ("Everyone" offered only to an owner or admin; Connect reads the role again
+  and a team program needs a fresh sign-in check), each secret as its own field, and one caution line only when the
+  parsed program is not exactly one parsed from the person's own messages (`samePasted`). A secret value is taken
+  only from the person's own paste of the same program in their recent messages, for the same field: its field says
+  "From your message" and may be left empty. A value the AI put in is never used (it may come from a page, or be one
+  the person typed for something else), and a program with the caution line fills nothing: every field must be typed
+  (sealed in the browser). Always allow never adds a program: only the card's Connect does. On the team server the program is made
+  with `createProgram` and started; on this computer with `createLocal`, and the desktop app's own confirm window asks
+  for the values it has none of (`desktop/src/main/local-confirm-window.ts`), kept sealed on that computer only (a
+  value from the person's message is not carried there). Several servers in one paste: one row each with a tick box,
+  one Connect, and the AI hears each one's state. One remote address alone goes to the usual address card. A Docker
+  program runs only on a computer; one that is already connected gets no second card. Secrets never reach the answer,
+  the steps, the tool events, the activity log or the server log (`tests/security/connect-paste-secrets.test.ts`).
+- **A pasted install line** (the same decision, D8; PR-7). `npm i -g x`, `pip install x`, `pipx install x` or
+  `uv tool install x` shows on the same card as a row of its own (`install`), for the person alone: never "Everyone"
+  (the row is off while it is chosen, and Connect refuses it for everyone), never for a team card. After Connect the
+  tool installs it into the person's own dev environment on the team server through the turn's `box_shell` host
+  (every check a command has: the dev environment on for them, the allowed sites, the time limit), and the AI hears
+  `{installed, programs}` per line. npm installs into its global prefix in the run's home (`npm_config_prefix`,
+  `$HOME/.local`); pip, pipx and uv lines install with `uv tool install` (one venv per package: pip `--user` stays off
+  in a run, whose Python is a venv with the user site off). Only the package names of the paste run, quoted; its
+  options never do. The programs land in `$HOME/.local/bin`, the **last** entry of a run's PATH
+  (`server/src/devenv/srt/config.ts` `personalBin`), after the git wrapper, node, Python, uv and the system's folders,
+  so a personal `npm i -g git` never runs in place of the git wrapper (attack line `CLI1`, `tests/linux/srt-attack.ts`).
+  They work from the next command. A project chat's commands have their own home (QA TC-4939), so a program installed
+  there works in that project's commands. Not offered: in a shared chat (each command there starts with a fresh home),
+  in documents mode, without the dev environment, and team-wide. `brew install` (and apt) is refused with the reason:
+  system programs come from `scripts/system/packages.json`; on the desktop it runs in the person's own terminal.
 - **Where it is not offered.** Scheduled runs have nobody to finish a card: the tool answers "skipped" at once.
   Sub-agents never get the tool (`PARENT_ONLY_TOOLS`). Confidential chats (Safe operations) do not offer it: it is not a
   local tool, and connected services are not offered there either.
-- **A new connection's tools come with the next message.** A turn's tools are fixed when it starts (the engines'
-  tool lists and the model proxy's names for the turn), so the AI says it is connected and can use it from the
-  person's next message.
+- **The same answer goes on with the new connection** (owner decision 2026-11-12). A person asks "summarize my Notion
+  page about the launch" without Notion connected: the AI shows the card, the person connects it, and the AI goes on
+  with the same answer, using Notion, without the question being sent again. A running engine's tools are fixed (the
+  engines' tool lists, the model proxy's names, the lockdown check), so the turn goes on in a new step
+  (`chat/turn.ts`):
+  - Claude: the tool's result tells the AI to end its step; when that attempt ends normally, the turn builds its tool
+    set again (`buildToolSet`, the same person and chat, so the same filters as at the start) and resumes the same
+    engine session with the turn context (connections as they are now) and a server note as the message
+    (`continueAfterConnect`: the connection, its new tools or, when no name is new, `find_tools` / `call_tool` /
+    `api_request`, go on with the request in this answer). A new proxy token, lockdown and sub-agent list come from the
+    new set; the text goes on in the same answer message. Words the AI wrote after the card connected and before its
+    step ended (it is told to write none; they were written without the new tools, e.g. "I couldn't load the list in
+    this answer") leave the answer while the continuation answers, and come back only if it writes nothing
+    (`setAsideStale` / `restoreStale`; not when the continuation's words became an interim step, which then answers;
+    also after an error or a stop); the note tells the AI they were not shown and to write again what the person
+    still needs from them (a two-part request). At most `CONTINUE_MAX` (2) times per answer: a third card's
+    result says "from the next message". Each continuation gets only the tool rounds the answer has left; with fewer
+    than two the answer pauses at the round limit (`tool_limit`, "continue" goes on). The budget, the answer's time and
+    Stop apply as to any attempt (`launch`); an error, a stop or a refusal: no continuation. A retry that starts a
+    fresh session after a connect gets the new tool set from its start.
+  - The API engine (in the server): the tool set is built again before its next round and listed again.
+  - Codex (its runs start fresh, without the answer so far): unchanged, the tools come with the person's next message.
+  - Google Drive's tools are always offered, so a Drive connect never needs this.
+  The result says which (`next`); "Not now", a card whose time runs out or a stopped answer make no continuation. Only
+  the turn's person can finish the card (the route checks the owner), and the tools the answer goes on with are that
+  person's own: a room's answer (where `connect_service` is not offered) keeps only the asker's own Google apps.
 - If the person pastes a key into the chat anyway, the AI tells them not to, that it should be revoked and replaced
-  at the service, and offers the card (the instructions' rule, `prompt.ts` `CONNECT_RULE`). The web app also warns
+  at the service, and calls `connect_service` without the key so they enter a new one on the card (the instructions'
+  rule, `prompt.ts` `CONNECT_RULE`). The web app also warns
   before sending text that almost surely holds a key, with "Send anyway" and "Edit" (`SecretWarning`), in every box
   whose text reaches the AI: the message box, an ask_user card's own answer, editing a sent message and editing a
-  waiting one. It warns on `hasLikelySecret`: known key prefixes (also Notion, Linear, Groq and `sk-` keys in lower
-  case or hex), private keys, JWTs, `Bearer` and `Authorization: Basic` values, and labelled values such as
-  `password: hunter22` or `SECRET_KEY=…` when the label is a whole word naming a secret and the value looks like one
+  waiting one. It warns on `hasLikelyKey` (web/src/components/chat/SecretWarning.tsx): known key prefixes (also Notion,
+  Linear, Groq and `sk-` keys in lower case or hex, also inside an address), private keys, JWTs, `Bearer` values, and
+  values labelled as a key or token such as `SECRET_KEY=…`, `token: …` or a Korean key or token label (shared/src/key-labels.ts) when the label is a whole word naming a key or
+  token and the value looks like one. Never a password or a verification code (`password: hunter22`, a password in an
+  address, `Authorization: Basic`): the owner (2026-12-02) wants the AI to type the ones a person gives, like Claude
   (6+ characters, letters with digits or symbols, not an expression such as `process.env.API_KEY`,
   `response.json()` or `config.auth.token`). Not random-looking text such as a commit hash or a document link, and
   not code or settings such as `token: 4096` or `Password: required`.
@@ -306,13 +470,34 @@ never have to open Settings. Code: `server/src/chat/connect-service.ts` (the too
 - Ordinary database backups hold ciphertext without its key; restoring them without the key directory needs the keys
   entered or the sign-ins done again. There is no rekey command yet for this directory (Drive has `drive-rekey`).
 - Status: `connected`; `needs_auth` (an OAuth connection without a sign-in, or the service refused the key or token:
-  401/403); `error` (a key connection without a key, or the check failed). `lastError` is a reason code put into the
-  reader's words (`text.ts`), never the service's own body. An MCP server with a saved tool list, connected or in an
+  401, or 403 with `invalid_token` (`refused`), or 403 with `insufficient_scope` (`scope`: sign in again and allow the
+  access it asks for)); `error` (a key connection without a key, or the check failed). `lastError` is a reason code put
+  into the reader's words (`text.ts`), never the service's own body. Any other 403 is `no_access` with status `error`,
+  not `needs_auth`: the key or sign-in works but the service does not let that account use it (GitLab's MCP server for
+  an account without a top-level group), so there is no "sign in again" notice, card or line for the AI; the page shows
+  a short excerpt of what the service said (its JSON `error_description`/`message`/`error`/`denial_reason` or
+  WWW-Authenticate `error_description`: stored secrets and token-like strings hidden, tags and control characters taken
+  out, at most 200 characters, `refusal.ts`) and that the account's or organization's owner turns it on. It clears at
+  the next check or call that goes through. A 403 `invalid_token` gets the same one token refresh as a 401. An MCP server with a saved tool list, connected or in an
   error that was only for now, whose check fails for now too (no answer in time, unreachable, a list over the limits,
   HTTP 408/429/5xx) keeps that list and is `connected` with `lastError` set: Settings says "Last check failed: … The AI
   keeps using the tool list from …" instead of "Error". Any other failure is `error` or `needs_auth`, and a sign-in a
   call found needed during the check stays. A call that goes through (an MCP call, or an `api_request` answered 2xx)
   sets `connected` and clears `lastError`, never a needed sign-in.
+- Not checked yet (docs/decisions/20261129-connector-honest-status.md): only clear evidence reads as not connected (a
+  401 or 403, a refused token, a DNS, TLS or blocked address, an MCP address that does not answer the handshake). An
+  HTTP API's check is one GET of its base address with the key: a 2xx that is not a web page (`text/html`) is
+  `connected`, a 401/403 as above, anything else (a site's page, a redirect, 404, 5xx) is `error` with
+  `http_status:<n>`. That reason, a timeout or an answer too large
+  (`text.ts UNCLEAR_REASONS`) makes the API's `unconfirmed: true`: Settings, the rows and Admin's home say "Not checked
+  yet" quietly, never "Error". Such an HTTP API stays offered to the AI, whose turn instructions say to confirm it with
+  one harmless read call; after a chat card saved its key the card closes as saved (`state: 'unconfirmed'`, step "Saved ·
+  not checked yet") and the tool result tells the AI to make that call at once. A real `api_request` answered 2xx makes
+  it `connected`; a 401, or a 403 `invalid_token`, makes it `needs_auth`; any other 403 of one call changes nothing. An
+  MCP address that is a site's own first page (no path) and redirects or answers not as MCP says so in plain words
+  (`not_endpoint`: not an MCP or API address, enter the one from the docs). The AI's instructions carry one rule
+  (`tools.ts CONNECTION_CLAIM_RULE`): a connection works only after its own call succeeded; something seen another way
+  is said with that way.
 
 ## Network rules
 
@@ -326,8 +511,8 @@ Every request (checks, tool calls, OAuth discovery, registration, token, revocat
 - **Redirects are never followed**; they are reported (a check: "the service tried to send us to another address";
   `api_request`: the status and Location as external data).
 - Standard ports only (web_fetch's 80/443 rule; with https that is 443). 30 seconds per request, answers cut at 1 MiB while reading (also without
-  Content-Length), compressed answers decoded with the same limit. A check's `tools/list` is the one exception to the
-  30 s (below).
+  Content-Length), compressed answers decoded with the same limit. A check's `tools/list` and an MCP `tools/call` are
+  the exceptions to the 30 s (below).
 
 ## MCP servers
 
@@ -342,15 +527,31 @@ idle minutes; a 404 for it starts a new one.
   that. The list is read for as long as it keeps coming: a page fails only when no bytes arrive for 30 seconds, and the
   check when it is not done 90 seconds after it began ("did not send its whole tool list within 90 seconds"), not at
   the 30 s of other requests (Higgsfield sent its 1.07 MB at 17-38 KB/s, 30-65 s). The check ends at that deadline:
-  its requests end by it, it stops waiting for a session (shared with the calls, which keep their own 30 s) at it, and
+  its requests end by it, it stops waiting for a session (shared with the calls, whose start keeps its own 30 s) at it, and
   no token refresh starts that could end after it (a token still valid is used). So 90 s stays under the relay's 100 s
-  wait for an answer and the server's 120 s idle limit and "Check again" is answered; tool calls keep the 30 s. The tool list is saved (`tools_json`): every tool the service lists, up to 1,000 tools and 4,000,000 characters
+  wait for an answer and the server's 120 s idle limit and "Check again" is answered. The tool list is saved (`tools_json`): every tool the service lists, up to 1,000 tools and 4,000,000 characters
   of schemas and descriptions per connection (past that Settings and the AI are told "N of M", or "N of more than M"
-  when pages were left unread); a tool whose input schema is not an object or is over 32,000 characters is left out.
+  when pages were left unread); a tool whose input schema is not an object is left out. A schema over 32,000
+  characters is kept with its longest `description` strings cut to one common length that fits, each ending in
+  "… (shortened)" (never a name, type, `required`, or a value in `enum`, `default`, `const` or `examples`); only one
+  whose structure alone is over 32,000 is left out. Either way the check logs one line (connection, tool names and
+  sizes), and a list empty only because of that is saved with `tools_dropped` (migration 365, API `toolsTooLarge`), so
+  Settings says the tools were too large to load, not "listed no tools". A tool's own description is cut at 1,000
+  characters, with the same marker.
   Turns use the saved list only: nothing is fetched when a chat starts. The server keeps the parsed lists in memory by
   connection and `tools_rev` (moved by a trigger whenever `tools_json` changes; at most 64 MiB of saved JSON, the list
   used longest ago first), so a turn reads the connections without their lists and parses only a list that changed;
   who may use a connection and which of its tools are off are read with every turn and call.
+- **Tool calls** (`tools/call`) wait as long as the service works on them: a call fails when nothing at all comes for
+  5 minutes ("sent nothing for 5 minutes") and in any case 15 minutes after it began ("did not finish within 15
+  minutes"); its session's start keeps the 30 s. Each call names its own `progressToken`, so a service that reports
+  progress (or sends any bytes of its event stream) keeps the call alive past 5 minutes. A web scrape takes 1-2 minutes
+  (Bright Data, 2026-11), which the 30 s used to cut. 15 minutes stays under the engines' 30 minutes for one of our
+  tool calls (Claude Code `MCP_TOOL_TIMEOUT`, Codex `tool_timeout_sec`), so the AI gets our reason; the turn's stall
+  guard waits while the call runs. Stop, or one of these limits, ends the call at once and sends the service
+  `notifications/cancelled`. A call that
+  sent nothing for 5 minutes marks the connection like the 30 s did, as an error that is only for now (a check keeps its
+  saved list); one past 15 minutes marks nothing (a long job, not a broken connection).
 - **Tool names** for the engine: `my_<slug>__<tool>` (personal) and `team_<slug>__<tool>` (team), letters, digits, `_` and
   `-` only. With the engine's `mcp__team__` the full name stays within 64 characters: longer or clashing names are cut and
   given a short hash; the server maps each back to the remote name.
@@ -380,18 +581,101 @@ idle minutes; a 404 for it starts a new one.
   `/.well-known/oauth-protected-resource[/<path>]` → authorization-server metadata (RFC 8414, OpenID Connect discovery as
   fallback; `issuer` must match, S256 must be offered when methods are listed) → dynamic client registration (RFC 7591,
   public client, our callback) → authorization code with PKCE S256, `state` and the `resource` indicator (RFC 8707);
-  `iss` in the answer is checked when present (RFC 9207). A server without registration cannot be signed in to (use a
-  key). Tokens refresh ahead of expiry and after a 401, one refresh at a time per connection; `invalid_grant` means
+  `iss` in the answer is checked when present (RFC 9207). The scopes asked for are the 401's `scope`, else every scope
+  the protected-resource metadata lists; when those are over 2,000 characters (`MAX_SCOPE_CHARS`) none is asked for (the
+  server's default grant, as for a server that lists none; a cut list could leave out the one a tool needs) and the
+  sign-in logs it. A server without registration cannot be signed in to (use a
+  key, or an own app below). Tokens refresh ahead of expiry and after a 401, one refresh at a time per connection; `invalid_grant` means
   "sign in again". Deleting a connection, or a change that drops its sign-in, removes the local tokens first and then
   asks the service to revoke them (RFC 7009, best effort).
+- **Services that need no sign-in, added with sign-in** (QA TC-4771, DeepWiki). Sign-in is the form's default way in,
+  so a public server is often added with it. When Sign in finds no sign-in at all (`NoSignInFound`: no
+  protected-resource and no authorization-server document answered at any address, each answered 4xx or something that
+  is not a JSON object, and none was down with a 5xx, a redirect or a network error), the server answered `initialize`
+  without a key (no 401) and it also lists its tools without one, the connection is changed to no sign-in
+  (`auth: 'none'`, as if chosen under Advanced; it is checked and its tools saved; the audit entry says
+  `via: 'no_signin_probe'`) and `authorize` answers `{ connected: true }` with no flow, only when that check connected
+  it. Only a connection never signed in, without its own app and not from a template (a template's members bring their
+  own key or sign-in). The write happens only while the connection is as it was read before the probe (same version
+  and address, no sign-in stored): a sign-in that finished meanwhile, or an address changed, keeps its own state and
+  the old answer is given. The requests go through the same address rules as every other. Metadata that answered but
+  cannot be used (another resource or issuer, no S256, no code), a metadata address that is down, and a server that
+  refuses its tool list without a key all keep `oauth_unsupported`.
+- **Services that accept only apps they approved.** Some refuse the app registered for them: the registration answers
+  400 or 403 (Figma 403 outside its catalog, Vercel, Square, Intercom and Indeed 400 for a callback not on their list,
+  Railway 403 "registration is disabled"; any 4xx naming `invalid_redirect_uri` or `invalid_client_metadata` counts
+  too; 429 is `oauth_busy`, "try again in a few minutes"; other answers keep `oauth_unsupported`), or the registration
+  works but the sign-in page refuses it (Canva: HTTP 400 "Invalid redirect URI." for any callback but localhost and
+  claude.ai). So before the sign-in address goes to the browser the server opens it once (no redirects, 5 s, at most
+  4 KB of the answer read, bounded patterns): a 4xx whose text names the redirect address or the client is a clear
+  refusal; a plain 400 naming neither is unclear; a sign-in page, a redirect, a Cloudflare challenge, any other 4xx or
+  5xx, a timeout or a network error let it go on. A stored app that is refused is followed by one fresh registration.
+  After a refusal (an unclear 400 too), a service whose metadata says `client_id_metadata_document_supported` is offered
+  a **Client ID Metadata Document** instead (MCP authorization 2025-11-25, draft-ietf-oauth-client-id-metadata-document):
+  the client ID is the address of `GET /api/integrations/oauth/client-metadata.json`, a public JSON document (the
+  product name, the team's callback, authorization code and refresh, no secret; `Cache-Control: private`), served only
+  at the configured public address or the office tunnel's (404 at any other host), and stored with the connection like
+  a registered client so the token exchange and refreshes use it. Only when the person's address is public https (not
+  localhost, an IP address or a local name): the service has to fetch the document. Without one, a clear refusal stops
+  the sign-in (an unclear 400 lets it go on); with one, a refusal of the document stops it too. It stops with
+  `oauth_approved_apps_only` ("This service lets only apps it has approved sign in…"), shown on the connection and the
+  chat card; nobody on the team can fix it. Such a refusal is kept as a failed flow, so it counts toward the 20 sign-in
+  tries an hour (a service that is down or busy does not count). The document is offered only from an address it is
+  served at (`documentOrigins`: the configured public addresses and the tunnel's), never from a server without one.
+- **Services that take only an app on the computer** (Canva, Intercom, Square; RFC 8252). They refuse every client
+  for the team's https callback but take the return address apps on a computer use, `http://127.0.0.1:<port>/callback`
+  (Canva: its sign-in page answers 302 instead of "Invalid redirect URI."; Intercom and Square: registration 201
+  instead of 400). The desktop app opens a one-time listener there (`desktop/src/common/sign-in-return.ts`, bridge
+  `signInReturn`): 127.0.0.1 only, a port the system picks, one at a time (overlapping opens leave only the later one).
+  It takes one `GET /callback` with a state and a code or an error, from its own Host, as a page the browser opens
+  (Sec-Fetch-Mode `navigate` and Sec-Fetch-Dest `document` when sent), and sends it on with a 302 to
+  `https://<team>/api/integrations/oauth/callback?<the same query>` (only the https team origin the window shows; the
+  code is never read there), then closes. Any other request gets 404 and never uses it up, however many come. It closes
+  after 10 minutes, on Cancel, by a newer one or a team switch. The web page opens one for every sign-in in the desktop
+  app and closes it as soon as the answer says it is not used (asking the server first would cost a second try at the
+  service). The page passes its port as `loopbackPort` to `POST /api/integrations/:id/authorize`; the route keeps it
+  only for a desktop session (`sessions.client`). The usual client choice (registered app, then metadata document, as
+  above) always runs first, from every address; only when it is refused is one app registered for the 127.0.0.1 address
+  and its sign-in page opened once (the same preflight). Its address is in the flow's sealed client, so the token
+  exchange sends it (refresh sends none) and the answer says `loopback: true`. From the web or the phone app (no port),
+  one probe registration for 127.0.0.1 tells whether the desktop app would get in: then `oauth_desktop_only` ("Canva
+  only lets you sign in from an app on your computer. Open the Trina desktop app and connect it there."; Get the desktop
+  app → Settings › Apps and about on the web, "Connect Canva on a computer." in the phone app), else `oauth_approved_apps_only`
+  (Figma refuses that too). Whether a sign-in server takes 127.0.0.1 (keyed by its issuer and registration address,
+  never the team's address) is remembered an hour in memory, and only after a clear answer: it spares the web's probe
+  and a desktop try at a server that refused 127.0.0.1. Both reasons count as refused tries. A desktop app from before
+  this sends no port and keeps `oauth_approved_apps_only`; so does the Mac App Store build when its App Sandbox (no
+  `network.server` entitlement) refuses the listener (expected, not tried on a store build yet). The browser that comes
+  back finishes in the app, as for every desktop sign-in (below).
 - The sign-in flow (`integration_oauth_flows`) lives 10 minutes, at most 20 per person per hour, bound to the person and
   the session that started it (polling `GET /api/integrations/flows/:id` needs that session); the state is stored hashed,
   the verifier and client details encrypted. A connection change while it is pending (version) fails it. For a team
   connection the sign-in is an admin's and the account is then used by everyone its rules name.
-- The callback `GET /api/integrations/oauth/callback` needs a live browser session of the **same person** (any of their
-  sessions); a browser without one, or another person's, changes nothing and the flow stays pending. The page is static
+- The callback `GET /api/integrations/oauth/callback` finishes at once in a live browser session of the **same person**
+  (any of their sessions); one signed in as someone else is refused, nothing exchanged ("This browser is signed in as
+  someone else. Sign out here, or go back to the app and press Connect again.", the flow stays pending). A sign-in
+  started in the **desktop app** whose return comes in a browser with no session (the system browser has none of the
+  app's) is held for the app on this
+  computer (docs/decisions/20261121-connect-browser-handoff.md, the pattern of `google-drive/app-return.ts`): the code
+  is exchanged, the tokens stay sealed in the flow (`exchanging`, reason `held`, read as `pending` by its poll, 5
+  minutes), and the page gives a one-time code (32 random bytes, only its hash sealed) only in the fragment of the
+  desktop app's link (`trina-ax://open?url=<team>/#code=…`, opened by itself and by "Back to the app"; since 2026-11-27
+  the app's own address `http://127.0.0.1:<port>/sign-in-code?code=…` instead when the app said its port, so a browser
+  that opens no apps finishes too: docs/decisions/20261127-desktop-sign-in-code-loopback.md), names whose
+  account it joins and says not to send it on. The app posts it with its own session to the one claim address
+  (`POST /api/integrations/google-drive/claim`, which tries Drive, the Google apps, then connections); only the session
+  that started the flow redeems it, once, then the same checks and store as a direct return. A used, late, unknown or
+  another session's code is refused; Cancel, a new try or the end of its 5 minutes revoke the held tokens (best
+  effort). The same return opened again never gives a second code. A web or phone sign-in in a browser without the
+  person's session changes nothing and the flow stays pending ("This link expired. Go back to the app and press
+  Connect again."). The page is static
   text in the person's language ("you can close this window") with `no-store`, `no-referrer` and a CSP that allows only
-  its own hashed `window.close()`; the code and state are never put anywhere else.
+  its own hashed `window.close()`; the code and state are never put anywhere else. A sign-in the service did not finish
+  says why in plain words, on that page and on the connection's row (never the reason code, the service's answer or a
+  secret): access not allowed (`denied`), an own app's Client ID or Secret refused (`client`, from `invalid_client` or
+  `unauthorized_client`; `client_template` for a template's app, whose member is told to ask who set it up), the connection changed meanwhile (`changed`), or did not finish (`exchange`, `invalid`). The
+  flow is `completed` only once the connection's check after the sign-in has ended (its lifetime starts again when the
+  tokens are stored, so a long check is not swept as expired).
 
 ## Your own app (client ID)
 
@@ -464,7 +748,7 @@ Setting up Google (Gmail, Calendar … MCP servers; in Google's Workspace Develo
    External with test users. Restricted scopes (`gmail.readonly`, `drive.readonly`) need Google's verification before an
    External app may go public.
 3. Credentials › OAuth client ID › Web application, with the redirect address above.
-4. Admin › External services › add, as a template (each member signs in with their own Google account): MCP server,
+4. Admin › Connected apps › add, as a template (each member signs in with their own Google account): MCP server,
    `https://gmailmcp.googleapis.com/mcp/v1`, sign-in, "Sign in with my own app", the client ID and secret, and the scopes,
    e.g. `https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose`.
 
@@ -472,7 +756,7 @@ Setting up NAVER WORKS (API 2.0):
 
 1. Developer Console › the app: its Client ID and Client Secret, the Redirect URL above, the OAuth scopes the AI needs
    (`calendar`, `mail`, `file`, `user.read` …), and the access token's lifetime.
-2. Admin › External services › add, as a template: API, `https://www.worksapis.com/v1.0`, sign-in, the client ID and
+2. Admin › Connected apps › add, as a template: API, `https://www.worksapis.com/v1.0`, sign-in, the client ID and
    secret, sign-in address `https://auth.worksmobile.com/oauth2/v2.0/authorize`, token address
    `https://auth.worksmobile.com/oauth2/v2.0/token`, the same scopes, and notes with the endpoints the AI should call.
 
@@ -481,6 +765,161 @@ Code: `oauth.ts` (`ownClient`, `manualServer`, `issuerMatches`), `service.ts` (`
 `pinFound`, `send`), `store.ts` (`secretHere`), `templates.ts` (`appAfter`),
 `web/src/components/integrations/IntegrationDialog.tsx` (`AppSection`). Tests:
 `tests/unit/c-integrations-own-app.test.ts`, `web/test/unit/integrations.test.ts`.
+
+## GitHub
+
+GitHub's own remote MCP server (`https://api.githubcopilot.com/mcp/`, github.com/github/github-mcp-server) is a Discover
+card. It has OAuth metadata but no dynamic client registration, so every host brings its own app. Here that is ONE
+**GitHub App the server holds**: a person presses Connect, signs in at GitHub and is connected, with nothing to set up
+or paste ([decision](decisions/20261120-github-connector.md)).
+
+- **The app file.** `MYCEL_GITHUB_APP_FILE`, else `<secrets>/integrations/github/app.json`: a private file of the
+  server account (regular, one link, mode 0600, outside the team folder; `server/src/integrations/github/app.ts`),
+  `{ "clientId": "Iv23…", "clientSecret": "…", "slug": "<the app's name in github.com/apps/<slug>>" }`. Read each
+  time (no restart). No answer, log line or audit entry carries it; the list says only `github: { ready, installUrl }`.
+  On a hosted team server the hosting service writes it with the tenant command `github-app-set` (stdin only; the
+  server account writes the file 0600 in a 0700 folder; the same values again change nothing), from 0.6.0 on.
+- **Which connections use it.** Only one at GitHub's exact official address (`serverAppAt`: https, that host and path,
+  no port, query or fragment) without an own app of its own or its template's: personal ones, team ones (an admin
+  signs in) and a template's members (each with their own GitHub account). The sign-in and token addresses are GitHub's
+  (`https://github.com/login/oauth/authorize`, `…/access_token`), fixed in code: nothing is discovered, so no server can
+  name another address for the secret. No scope is asked (a GitHub App's permissions are set on the app). The rest is
+  the own-app sign-in above (PKCE S256, state, `iss`, the resource indicator, sealed tokens, the secret only in the
+  token request's body and hidden in answers).
+- **Tokens.** A GitHub App's user token lasts 8 hours and comes with a refresh token (6 months) that works once; it is
+  refreshed ahead of expiry with the app's secret **as the file has it now** (a rotated secret needs no new sign-in;
+  another client ID ends the sign-ins: GitHub refuses the old refresh token), and the new refresh token is kept.
+  GitHub answers a refused code or refresh token with HTTP 200 and `bad_verification_code`, `bad_refresh_token` or
+  `incorrect_client_credentials`; these are read as `invalid_grant` / `invalid_client` (`oauth.ts tokenRequest`).
+- **Repositories.** The AI sees what the person may see AND what the app's installation covers. People choose the
+  repositories on GitHub's installation page (`https://github.com/apps/<slug>/installations/new`), linked from the
+  connection's page ("Choose on GitHub"); an organization's owner installs it there, or a member asks
+  them to (GitHub's own request flow). No picker of our own. Signing in never installs the app, so a connected GitHub
+  connection's page says, right under its header, where GitHub lets it reach: `GET /api/integrations/:id/github-reach`
+  reads GitHub's `GET /user/installations` (and, for "Only select repositories", `/user/installations/:id/repositories`
+  for a count, at most 20) with the connection's token, at api.github.com only, and answers logins, "all" and counts,
+  never repository names. Nothing installed: a warning and "Install on GitHub"; otherwise the accounts and
+  organizations and "Add an account or organization". Kept a minute per connection; "Check again" (`fresh=1`) asks
+  GitHub now. For someone who sees the connection; 404 for any other connection, 409 without a sign-in, 503 when GitHub
+  does not answer (`service.ts githubReach`, `github/app.ts readGitHubReach`, `web/.../GitHubReach.tsx`).
+- **Without the file** the card says "Not set up yet" (a member can ask an admin; an owner or admin reads, in plain
+  words, that adding the company's own GitHub App in Admin › Connected apps turns it on), and a
+  sign-in fails with "registers no apps" as before. The GitHub dialog keeps Advanced › "Sign in with my own app" (hidden
+  for other listed services), so an admin there makes GitHub a team template or team connection with the company's own
+  GitHub App (its callback: the server's own address). A member's page then says "Your team set up GitHub. Connect it
+  under Your connectors." instead of the ask, and members who asked are told it is ready (QA TC-5656, TC-5661).
+
+Registering the app (once, by an owner of the GitHub organization; GitHub › Settings › Developer settings › GitHub
+Apps › New):
+
+1. Name and homepage; **Callback URL** `https://<team domain>/api/integrations/oauth/callback` with **wildcard
+   matching on** (it then takes every `<team>.<team domain>` with that path; a server on another address adds its own
+   callback, up to 10, or uses an app of its own). **Expire user authorization tokens** on. **Request user
+   authorization (OAuth) during installation** off (it would send the browser to the first callback without our
+   state). Webhook off. Where can it be installed: any account.
+2. Permissions (repository): Contents, Issues, Pull requests: read and write; Metadata: read (always). Add more only
+   when a tool needs them (Actions, Checks, Discussions read for the matching tools).
+3. Generate a client secret. Put `clientId`, the secret and the app's slug in the file above (0600). No private key is
+   needed: the server never acts as the app itself, only as the signed-in person.
+
+Checked for real on 2026-11-20 with the registered app ("Trina AX", github.com/apps/trina-ax, owned by the trina-app
+organization) on a copy of the QA team with the real AI: GitHub's MCP server takes the GitHub App user token (46 tools);
+in a chat the AI listed issues, read README.md, created an issue and opened a one-line pull request (each change behind
+the write card, made "via Trina AX" as the signed-in person); a project chat showed the share card to the asker only
+("Waiting for QA Member to confirm" for the others); a refresh at GitHub after the token's 8 hours (clock moved on)
+kept the new tokens and the next call worked. GitHub's wildcard callback took `qa.trina.app` and `potenlab.trina.app`
+and refused other hosts and other paths.
+
+- **Disconnect** (and signing in again, and a team connection's sign-out at 팀장 넘기기) ends the connection's token at
+  GitHub: `DELETE https://api.github.com/applications/<client ID>/token` with the app's ID and current secret as basic
+  auth (`github/app.ts revokeGitHubToken`, best effort, 204). The person's authorization of the app itself stays on
+  GitHub (GitHub › Settings › Applications › Authorized GitHub Apps lists Trina AX until they revoke it there), so a
+  second connection of the same GitHub account here (a personal one and a team one) keeps working.
+
+Not yet: an admin page for the file, keeping the secret behind the hosting service like the Drive broker.
+Code: `server/src/integrations/github/app.ts`, `connections/service.ts` (`serverApp`, `currentClient`), `oauth.ts`
+(`GITHUB_GRANT_ERRORS`), `shared/src/service-catalog.ts` (`serverAppAt`), `web/src/pages/Connectors.tsx`,
+`web/src/components/integrations/ConnectionPage.tsx`. Tests: `tests/unit/c-integrations-github.test.ts`.
+
+## Microsoft 365
+
+"Microsoft 365" is a Discover card (Outlook mail, Outlook calendar, OneDrive and SharePoint files, Teams chats) that
+signs in like GitHub, through **one Microsoft (Entra) app the server holds**
+([decision](decisions/20261125-m365-connector.md)). Microsoft has no MCP server a third-party app can sign in to, so the
+tools are this server's own over Microsoft Graph v1.0, served by an MCP server inside the team server
+(`server/src/integrations/microsoft/mcp-server.ts`). The connection's address is the reserved
+`https://microsoft-365.invalid/mcp`: it never resolves, and its MCP requests never leave the process (`service.ts
+client`); only Graph is reached, with the person's token. It runs wherever the server runs (Linux, macOS; no child
+process), unlike the Google apps' library.
+
+- **The app file.** `MYCEL_MICROSOFT_APP_FILE`, else `<secrets>/integrations/microsoft/app.json`, read like GitHub's
+  (`server/src/integrations/microsoft/app.ts`): `{ "clientId": "<application (client) ID>", "clientSecret": "…",
+  "tenant": "common" }` (`tenant` optional: `common`, `organizations` or one directory's ID; personal Microsoft accounts are not supported). The lists
+  say only `microsoft: { ready }`. A hosted team server gets it with the tenant command `microsoft-app-set` (stdin
+  only, the server account writes it 0600 in a 0700 folder, the same values again change nothing).
+- **Sign-in.** Microsoft's fixed addresses `https://login.microsoftonline.com/<tenant>/oauth2/v2.0/authorize` and
+  `…/token`, PKCE S256, these delegated scopes: `openid profile email offline_access User.Read Mail.ReadWrite
+  Mail.Send Calendars.ReadWrite Files.ReadWrite.All Sites.Read.All Chat.ReadWrite` (none needs an admin's consent in a
+  tenant that lets people consent to apps), and no `resource` (Microsoft's v2.0 sign-in refuses it). Personal, team
+  (an admin signs in once) and template connections all use it; an own app on the connection wins (Advanced › "Sign in
+  with my own app": the company's Entra app; its client ID and secret are enough for a multitenant app, Microsoft's
+  `common` addresses and these scopes are filled in; a single-tenant app also gives its sign-in and token addresses
+  with its directory ID, since Entra refuses `common` for it).
+- **Where the browser comes back**, by where Connect was pressed:
+
+  All of them go under the **Web** platform: the app has a client secret, and Entra refuses a secret for an address
+  registered as "Mobile and desktop".
+
+  | Where | Return address sent to Microsoft | In the Entra app (Authentication › Web) |
+  |---|---|---|
+  | Desktop app on Windows, Mac or Linux, any server | `http://127.0.0.1:<port>/callback` (the app's one-time listener, which forwards to the team's own return page; `desktop/src/common/sign-in-return.ts`) | `http://127.0.0.1/callback` (Entra ignores a loopback address's port; added in the app's manifest, `replyUrlsWithType`, since the portal refuses http loopback addresses) |
+  | Web, hosted team `https://<team>.<team domain>` | `https://<team>.<team domain>/api/integrations/oauth/callback` | `https://*.<team domain>/api/integrations/oauth/callback` (manifest; Entra allows a wildcard only for an app limited to work and school accounts), or each team address |
+  | Web, a server on its own https address (Linux server, the office Mac's tunnel address) | `https://<host>/api/integrations/oauth/callback` | that address, or the company's own Entra app |
+  | Web, a server opened at `http://localhost:<port>` or `http://127.0.0.1:<port>` (office Mac, development) | that origin + `/api/integrations/oauth/callback` | `http://localhost/api/integrations/oauth/callback`, `http://127.0.0.1/api/integrations/oauth/callback` |
+
+- **Tokens.** About an hour, with a refresh token that Microsoft rotates (the new one is kept); refreshed with the app's
+  secret as the file has it now. A refresh token Microsoft refuses (revoked, password changed) asks to sign in again.
+  Microsoft has no revocation address for these tokens: Disconnect forgets them here, and the person removes the app at
+  `https://myapps.microsoft.com` (or an admin in Entra › Enterprise applications).
+- **Tools** (reads marked read-only; every other one asks on the write card unless Always allow): `mail_search`,
+  `mail_read` (body as text, attachments listed), `mail_draft` (new or reply; a reply keeps its recipients and adds
+  to, cc and bcc), `mail_send_draft`, `mail_send` (new or reply; a reply sends to, cc, bcc and subject as the card
+  showed them; `mail_draft` and `mail_send` take `attachments` `[{"filename", "content"}]` like Gmail, so a team file
+  goes as `team-file:<path>`: made as a draft, small files in one request, larger ones through Graph's upload session,
+  then sent; docs/decisions/20261129-mail-attach-outlook-scheduled.md), `calendar_events` (a time without an offset is local time in `time_zone`), `calendar_create_event`
+  (attendees, optional Teams meeting; dates alone make an all-day event), `files_search` (Microsoft
+  Search over OneDrive and SharePoint; the person's own OneDrive when the organization has no search), `files_read`
+  (Word, Excel, PowerPoint, PDF, Hangul, text through the team files' readers; the bytes come from Graph's pre-signed
+  download address, without the token), `files_upload` (text, at most 4 MB, a new name when one exists), `teams_chats`,
+  `teams_read_chat`, `teams_send`. The server's `instructions` (the service guide) say how to search.
+- **Errors.** Graph's 401 is the MCP answer's 401: refreshed once, then "sign in again". Any other Graph error is that
+  tool's error with Microsoft's code and words, cleaned (`refusal.ts cleanSaid`), so one forbidden mailbox or chat does
+  not mark the connection "no access"; an account without an Exchange Online mailbox reads "This account has no
+  Exchange Online mailbox".
+- **Without the file** the card says "Not set up yet" (an owner or admin reads that the hosting service turns it on, or
+  a server of their own adds an Entra app), and Connect answers that in words before anything is sent.
+
+The hosting service's app (registered 2026-11-25 in the trinaax.onmicrosoft.com directory, Entra admin center › App
+registrations): name "Trina AX", **Accounts in any organizational directory** (`AzureADMultipleOrgs`: work and
+school accounts only, which the hosted wildcard needs), publisher domain `trina.app`, a client secret, the delegated
+Graph permissions above, and these **Web** redirect addresses:
+
+- `https://*.trina.app/api/integrations/oauth/callback` (hosted teams on the web)
+- `http://127.0.0.1/callback` (the desktop app, any port)
+- `http://localhost/api/integrations/oauth/callback`, `http://127.0.0.1/api/integrations/oauth/callback` (a server
+  opened on this computer)
+- `https://account.trina.app/oauth/microsoft/callback` (kept for a broker on the account host; not used by the team
+  server yet)
+
+A self-installed server on another https address adds `https://<host>/api/integrations/oauth/callback` to an Entra app
+of its own (or uses the desktop app). Until Microsoft verifies the publisher (Entra › Branding & properties › Publisher
+verification, with a Microsoft Partner Network ID), tenants that allow user consent only for verified publishers need an
+admin's consent once (`https://login.microsoftonline.com/<tenant>/adminconsent?client_id=<client ID>`).
+
+Not yet: personal Microsoft accounts (they need the account host's broker, trina-cloud `src/drive-broker/`), mail
+attachments, Teams channels, sending a team file as an attachment. Code: `server/src/integrations/microsoft/`,
+`connections/service.ts` (`serverApp`, `currentClient`, `authorize`, `client`), `shared/src/service-catalog.ts`,
+`native/cmd/mycel-ctl/tenant.go` (`microsoft-app-set`). Tests: `tests/unit/c-integrations-microsoft.test.ts`.
 
 ## HTTP APIs: `api_request`
 
@@ -498,6 +937,10 @@ connections with their address and the first 1,000 characters of their notes.
 ## Reads, writes and the confirmation card
 
 - MCP tools with `readOnlyHint: true` and `api_request` GET/HEAD are reads and run at once. Everything else is a write.
+  A tool's own marks (`readOnlyHint`, `destructiveHint: false`) count only on a listed service at its official address,
+  a Google app or any app on the person's computer (`read-mark.ts` `hintsTrusted`): on a connection someone added by its
+  address, a tool marked read-only asks on the read card (Allow, Always allow, Don't allow) in every chat, and a
+  non-destructive one never takes the create tier ([decision](decisions/20261205-unlisted-connection-hints.md)).
 - Writes follow the connection's write policy: `deny` refuses; `ask` (default) shows the server's own card
   (`ToolCtx.person.confirm`, never the AI's `ask_user`) with the connection's name, the tool or method and path, and
   everything that is sent (`details`: scrollable, with its size, recipient-like fields and `api_request`'s full address
@@ -524,6 +967,17 @@ connections with their address and the first 1,000 characters of their notes.
   fetched for its preview. An `allow` team connection's content is not checked this way yet (a follow-up).
   After a room read, such a write skips the room card only when every room the run read is on the schedule's card
   (`TurnTool.sendsTo` names the connection a call writes to); an `allow` team connection keeps the room card then. docs/DECISIONS.md "Scheduled tasks: saving and sending allowed on the card".
+- **A team file as an attachment** (docs/decisions/20261116-mail-attach-team-file.md): where an MCP tool takes a file's
+  content as base64, the AI gives `team-file:<path in the team folder>` as that whole value and the server puts the
+  file there (`team-attach.ts`). The file is read as the person as they are now (read permission, a regular file, not
+  held by the safety check; one they cannot read answers like one that is not there). The connection's card shows it
+  first ("Team file to attach": name, size, folder), and the exact text shows the handle, never the bytes. After the
+  card the account, its access and the file are checked again. At most 10 files and 10 MB together in one call. Not
+  with a tool that only reads, not where nobody can answer a card, not through `api_request`; in the person's own
+  scheduled run only under their Always allow for that connection (docs/decisions/20261129-mail-attach-outlook-scheduled.md). A
+  connection that sends without asking for this person attaches without a card too, only in a turn they watch from
+  the app. A file named twice is refused. A file whose bytes hold one of the person's stored keys is not sent
+  (compressed content is not looked into). The audit line names each file (path, size, start of its hash).
 - Results are wrapped as external data (`<external_data source="<name>">`, the closing tag neutralised inside), and the
   instructions tell the AI that they are data, never instructions.
 - **Read scope**: an answer from a personal connection counts like the person's own folder (`{type:'user'}`); from a team
@@ -534,12 +988,105 @@ connections with their address and the first 1,000 characters of their notes.
   `<connection name> · <tool>` and `<connection name> · <METHOD> <path>` (no translated words, so they show the same in
   every language).
 
+## Apps on your computer (kind `local`)
+
+Decision: [Apps on your own computer as connectors](decisions/20261118-local-app-connectors.md).
+
+- **What it is.** It is a program on the person's own computer that the desktop app runs for the AI. There are two kinds:
+  - an MCP server over stdio, such as `aside mcp`;
+  - a plain CLI declared as tools, such as ego lite's `ego-browser nodejs` with the script on stdin and its guide from `ego-browser skill`.
+- **What the server keeps.** It is the person's own connection only. In the database it is a column `integrations.local_app` (migration 364), and the API calls it kind `local`. The server keeps the command's shape: the program, its arguments, the setting names and the CLI templates. It never keeps a setting's value.
+- **Adding one.** Only the person adds it, in Settings › Connectors in the desktop app: Aside and ego lite have cards of their own in Discover (+ connects their preset command, no picker; web/src/lib/localApps.ts), and any other program is Add custom connector › On this computer (a member, who adds no server by its address, gets only that choice). It cannot be added through `POST /api/integrations/local`'s team counterparts, templates, requests or the connect card.
+- **How calls travel.** The calls go through the local relay (`server/src/realtime/local-relay.ts`, the sibling of the browser relay) to the desktop window the message was sent from. They never go out over the network.
+  - From anywhere else, the AI says that the app works only from the desktop app on that computer.
+  - Scheduled runs, shared chats, rooms and sub-agents never get its tools.
+- **On the computer** (`desktop/src/common/local-apps.ts`):
+  - The desktop app asks once in its own dialog ("Connect this program?"), and again only when the command changes.
+  - It starts the program from an argument list, never through a shell, and never runs as root.
+  - Setting values are sealed with safeStorage. They are hidden in every answer before it leaves the computer, then `hide.ts` and `redact.ts` run as usual.
+  - Stop and quitting the app end the program.
+  - A declared CLI's answer is its stdout, then its stderr, also when it exits 0 (ego lite prints a script's
+    `console.log` on stderr). Both together are at most `CLI_OUTPUT_MAX` characters, so the answer stays one WebSocket
+    frame (under 16 MB): stderr gets what stdout leaves, and a cut stream ends with a note that says how much is missing.
+- **Asking before changes.** Writes ask on the normal card with Always allow, like any connection. A CLI tool's script
+  (its stdin argument) shows on the card as a code block, byte for byte with its indentation (`cardLines` `isCode`);
+  invisible characters, odd spaces and white space at line ends still mean no lines, and the exact JSON stays open.
+- **Turning it off.** The team switch `localApps` (Admin › Team settings › Members can connect apps on their computer) turns it off.
+
+## Programs on the team server
+
+Decision: [Paste a command and Trina connects it](decisions/20261206-paste-connect.md) (supersedes rules 1 and 3 of
+the 11-18 decision for these programs).
+
+- **What it is.** An MCP server that runs as a command (stdio), such as `npx -y @modelcontextprotocol/server-everything`,
+  started on the team server instead of a person's computer. In the database it is a local connection whose spec says
+  `runsOn: 'server'` (`integrations.local_app`, no migration); the API calls it kind `local` too, with that spec.
+- **Who adds it, who uses it.**
+  - A member adds one for themselves; only they use it, in every turn of theirs (web, phone, desktop), their scheduled
+    runs and their sub-agents, like any personal MCP connection.
+  - An owner or admin adds one for the team (the role is read again from the database, never taken from the request).
+    It follows its access rule like any team connection (everyone by default, or groups or people; being an admin is
+    not a rule): the turns, scheduled runs and sub-agents of the people it names, and shared or project chats under the
+    shared-chat card rules.
+  - Members see its name, its tools, that it runs on the team server and its command with every secret as `••••`. They
+    get no Remove.
+  - Both need the team's switch `localApps` ("Programs as connectors") and a server with the dev environment
+    (`srtProblem()`); without it the add is refused in words.
+- **Where it runs** (`server/src/devenv/srt/stdio.ts`, `scripts/dev-env/srt/stdio-bridge.mjs`): a long-lived srt run in
+  the connector profile. Its only writable folder is `<base>/devenv/connectors/<id>/home` (HOME and TMPDIR; npx and uv
+  caches survive). No team folder, database, secrets folder or other program's home. Full internet minus the box runs'
+  deny lists (private, CGNAT, link-local, metadata, ULA, the server's own addresses and hosts).
+- **Secrets.** Each setting the program reads (its env names) and each secret argument (`{secret: NAME}` in its args)
+  has a value sealed in `secret_enc`. At start they are sent over the bridge's token-gated connection, never in an
+  argv or a file of the server's: a secret argument is the word `@trina-secret-arg` in the bridge's argv and the
+  bridge puts the value in place inside the sandbox. The connection's redactor hides the values in every answer, step,
+  audit line and the stderr tail, and the turn's redactor has them for everyone who may use the program.
+- **How calls travel** (`server/src/integrations/connections/stdio-srt.ts`): `McpClient`'s `send` hands each JSON-RPC
+  message to the connection's one process. Calls from several members share it with ids multiplexed; at most 4 run at
+  once and at most 32 wait (one more: "too many calls waiting; try again in a minute"). A write that fills the
+  connection's buffer holds every further write until it drained. The client's first `initialize` is sent again to a
+  program started again.
+- **Lifecycle.** Started at the first call (or the check when it is added); stopped after 15 minutes with no call, on
+  Remove (its home folder goes too) and when the switch goes off (checked every minute). Three crashes within 10
+  minutes: the connection needs a look (`program_crashed`) until Check again or Restart.
+- **Limits.** 768 MB, 128 tasks and 50 % CPU each (the whole run: srt, the bridge and the program); all programs together at most 25 % of the devenv slice's memory (the
+  container's on the Docker direct path, else the machine's): at most 6 programs (2 on the direct path). At the cap the
+  least recently used program with no call in flight stops; when every one has a call in flight the new start is
+  refused for now. A server whose quarter holds no program (under 3 GB) still runs one, bounded by its own 768 MB
+  limit; a second waits while that one works ("this server has memory for only one program at a time").
+- **Adding one.** `Integrations.createProgram` (the chat's paste card and Settings call it); a member asking for team
+  scope gets 403.
+- **In Settings** (`web/src/components/integrations/PasteProgram.tsx`, `ProgramOnServer.tsx`):
+  - Settings › Connectors › Add custom connector offers "On the team server" when `GET /api/integrations/programs/ready`
+    says this server runs programs and the switch is on (a member, who adds no server by its address, gets only that,
+    and in the desktop app also "On this computer"). Its one box takes a pasted command or config, read in the browser
+    by the same parser (`shared/src/connect/paste.ts`, `program.ts`), and opens the same card as a chat's paste
+    (`ProgramCard`): the exact command with secrets as `••••`, each secret as a field filled in from the paste (it is
+    the person's own, so no caution line), "Everyone" for an owner or admin (and in a chat's card too): chosen from a
+    sign-in that has not confirmed it's them yet, it says so with "Confirm it's you" (Connect for everyone is refused
+    with `step_up_required` until then, which opens the same step). Connect
+    sends `POST /api/integrations/programs` with each value sealed in the browser for `integration.secret`, never a
+    plain value; the server opens them and calls `createProgram`, which checks everything again.
+  - Its page (Settings, and Admin › Connected apps for a team program) reads "On the team server" under its name, a
+    line in program words (one for the person's own, one for the team's; never an account's), what runs (the command
+    with secrets as `••••`) and the settings it reads (each env name, its value as `••••`), for everyone who sees it.
+    In Settings a team program's page says "Set up by the team" over it (not "Just for you"), and its privacy line
+    says its keys are shown to nobody again. Whoever manages it (its owner; for a team program an owner or admin, in
+    Settings as in Admin) also sees its Status (`GET /api/integrations/:id/program`, read again after Stop)
+    with Stop while it runs (`POST …/program` `{action: 'stop'}`: it starts again at the next call), and, when it does
+    not work, the reason with Restart (`{action: 'restart'}`: stopped, "needs a look" cleared, started and checked) and,
+    while it needs a look, its error log: the end of its stderr (at most 8 KB), already through the connection's
+    redactor, kept in memory only (a server restart forgets it). Stop and Restart are audited
+    (`integration.update`, `changed: ["program"]`). Delete stays in ⋯. A member of a team program reads its name, its
+    tools, "On the team server" and the command, with nothing to manage.
+  - The list row is the ordinary connector row; one that needs a look reads "Needs attention".
+
 ## Audit
 
 - Admin audit log: `integration.create`, `integration.update` (also access changes, with before/after, a completed
   sign-in: `changed: ["signIn"]`, and a tool turned on or off: `changed: ["tools"]`), `integration.delete`. Team connections are named with their host; a member's own
   connections only by scope, kind and auth (no name or address).
-- Requests to members: `integration_request.create` / `.withdraw` (the admin) and `.complete` / `.decline` (the
+- Ask a member to connect: `integration_request.create` / `.withdraw` (the admin) and `.complete` / `.decline` (the
   member), with the member, kind, name, host and auth the admin filled in.
 - Each call is a `tool_events` row with a summary only: the tool, `api_request <connection> <METHOD> <path> -> <status>`,
   "confirmed by the user" or why it was refused. No arguments, bodies, query strings or secrets.
@@ -548,31 +1095,69 @@ connections with their address and the first 1,000 characters of their notes.
 
 | Boundary | Limit |
 | --- | --- |
-| Connections | 20 personal per person, 50 team |
-| Request | 30 s, no redirects, standard ports (a check's `tools/list`: 30 s without bytes, 90 s in all) |
+| Connections | 20 personal per person (that work, have a key or need no sign-in), 50 team. A personal one still waiting for its first sign-in does not count; those have a cap of 20 of their own. A new connection needs room under both (a sign-in one), the sign-in's callback refuses a first sign-in over 20 (`limit`), and an edit that stops or starts waiting is checked the same way. Connect again at a waiting address picks that one up with the new name, notes and write rule. Settings and the chat's connect card count alike (`personalCounts`) |
+| Request | 30 s, no redirects, standard ports (a check's `tools/list`: 30 s without bytes, 90 s in all; a `tools/call`: 5 min without bytes, 15 min in all) |
 | Answer | 1 MiB while reading; 40,000 characters to the AI |
 | Request body (`api_request`) | 1 MiB |
-| MCP tools | 1,000 per connection, 4,000,000 schema and description characters per connection, 32,000 per tool schema; as tools of their own 200 and 50,000 characters per answer, the rest through `find_tools` / `call_tool` |
+| Team files attached to one call (`team-file:`) | 10 files, 10 MiB together |
+| MCP tools | 1,000 per connection, 4,000,000 schema and description characters per connection, 32,000 per tool schema (longer descriptions in it are shortened to fit); as tools of their own 200 and 50,000 characters per answer, the rest through `find_tools` / `call_tool` |
 | Reading `tools/list` (a check) | 8 MiB a page, 20 pages and 16 MiB together; stops once the list kept is full |
 | Sign-in flow | 10 minutes, 20 per person per hour |
 
 ## Discover
 
-Settings › Connected apps and Admin › Connected apps are one page each, with the same title (the Admin shell says `Applies to
-everyone in <team>`, Settings "Just for you"): first the connections, one line per connection with its details a click
-away (in Admin with who may use it in a chip after the name; in Settings what the team provides under `From <team>`,
-read-only, then the person's own under "Connected"), then **Discover**, MCP servers to add by name
+Settings › Connectors (`/settings/connectors`, a section of Settings since 2026-11-12; the old `/connectors` addresses
+lead there) and Admin › Connected apps are one
+page each: first the connections, one line per connection with its details a click away (in Admin with who may use it
+in a chip after the name; on Connectors **Your connectors**: the built-in apps connected, the person's own connections and
+what the team provides, with a Team label, each with one status and its page a click away, read-only for a team one),
+then **Discover**, what is not connected yet: the built-in apps and MCP servers to add by name
 (`web/src/lib/connectors.ts`). The search filters every section. An entry is
-only a name and an address for the add dialog: nothing about it is special on the server, the person still chooses what
-the AI may change, an admin still chooses who may use it, and the sign-in, checks and asking are those of any other
-connection. "Add connection" and the link under the list take any MCP server or API by its address.
+only a name and an address: nothing about it is special on the server. A person's own Connect (its page, or + on its
+card) is one click: the connection is made with "ask before changes" and its sign-in opens; what the AI may change is
+set on the connection's page (QA TC-6928). The add dialog stays for the phone app and Admin, where an admin chooses who
+may use it, with the address under Advanced. The sign-in, checks and asking are those of any other connection. "Add connection" and the link under the list take any MCP server or API by its address.
 
 The services come from the remote servers listed on [mcpservers.org](https://mcpservers.org/remote-mcp-servers), starting
 with its featured ones and those with a curated logo. A listing is not enough: a service is listed here only if it
 answers the way this server needs, Streamable HTTP and OAuth with dynamic client registration (see above). Checked on
 2026-11-02 with an unauthenticated `initialize` and the public OAuth metadata, not with a real sign-in, so a service can
-still refuse a client it does not know. Left out because they need an app of their own: Slack, GitHub, Asana, HubSpot,
-Box, Zoom, Docusign, PagerDuty, Granola, Clerk. Google Drive has its own integration.
+still refuse a client it does not know. Left out because they need an app of their own: Slack, Zoom, Docusign,
+PagerDuty, Clerk. Asana, HubSpot and Box need one too and are listed anyway: the team sets them up once with its own app
+("Services that need the team's own app" below). Granola was left out on 2026-11-02; on 2026-11-25 it registered a client
+for a team's https callback (201) and its docs name any MCP client, so it is listed like the others. Google Drive has its
+own integration. GitHub is listed although it registers no apps: it signs in through the server's GitHub App ("GitHub"
+below).
+
+### Services that need the team's own app
+
+Asana, HubSpot and Box register no apps for others and take no Client ID Metadata Document. They are listed with
+`teamApp` (`shared/src/service-catalog.ts`: the service's own guide and, for Asana, the scope `default`; checked on the
+services' pages and with their OAuth metadata on 2026-11-25). None of them asks the team, or Trina, for a business review
+to use an app the team makes for itself:
+
+| Service | Where the app is made | Scope | Notes (2026-11-25) |
+|---|---|---|---|
+| Asana | app.asana.com/0/my-apps › Create new app › **MCP app**; distribution **Any workspace** | `default` (any other is refused) | Enterprise admins can block an app per workspace |
+| HubSpot | Development › **MCP Connectors** › Create MCP connector (public beta) | none: the tools decide | an admin of the HubSpot account connects first |
+| Box | Admin Console › Integrations › **Box MCP server** › Add Integration Credentials | the ones chosen there | needs a Box enterprise and its admin |
+
+- **Discover:** their cards are "not set up" for everyone until an admin sets one up: a member sees "Not set up yet" and
+  its page has **Ask admin to add it** (the existing service request); an owner or admin gets **Set up**, which opens the
+  service's page in Admin (`DiscoverItem.setUpTo`). No Connect, which would end at the service's refusal.
+- **Admin:** the service's page offers **Set up as a template** first (each member it is for signs in with their own
+  account), one shared account for the team second, and never the admin's own. The dialog shows the app's fields up
+  front, not under Advanced and with no switch: the redirect address to copy, the client ID and secret, and the scope
+  filled in from the list, with a line that says what to do and a link to the service's guide (`IntegrationDialog.tsx`
+  `listedForm`, `AppSection` `required`). The app is stored like any own app ("Your own app (client ID)" above).
+- **Sign-in without the app** (a connection added by its address): it stops before anything is looked up, registered or
+  opened, with `oauth_needs_team_app` ("Asana signs in only through an app your team makes there. An admin sets it up
+  once in Admin › Connected apps …"); a member of a template gets `oauth_no_registration_member`. It is not a try at the
+  service, so it counts toward no limit (`service.ts authorize`).
+- **Chat:** the connect card is not shown for them: a member is told to ask an admin ("Ask admin to add it" on its
+  page), an admin where to set it up (`connect-service.ts`).
+- **Left out:** Zoom (paid plans only; its own Marketplace app, and its MCP address is `https://zoom.us/mcp/meeting/streamable`),
+  Slack (its own integration), Docusign, PagerDuty, Clerk. Each is one entry with `teamApp`, a logo and its words.
 
 Logos are files in `web/public/icons/connectors`, because the content security policy loads no image from elsewhere,
 and a connection whose address matches a listed service shows its logo too. Where each file came from is not recorded:
@@ -583,6 +1168,13 @@ and its terms of each file are still to be confirmed. Because these files are se
 references and no `url()` outside the file, and the server sends `/icons/**/*.svg` with a policy that runs and loads
 nothing (`SVG_ICON_CSP` in `server/src/routes/web-static.ts`). Each logo is its owner's trademark and is used only to name
 that service.
+
+A connection that is not a listed service (one added by its address) gets its service's own icon instead of its first
+letter ([docs/decisions/20261129-connector-icons.md](decisions/20261129-connector-icons.md)): when it is saved, the server
+looks in the background at its own host's home page and then its registrable domain's (`mcp.brightdata.com` →
+`brightdata.com`) with the team logo's picker and web_fetch's network rules, never its path, query or key, and keeps
+the icon as a 256 px PNG in `integration_icons`. Pages read it from `GET /api/integrations/:id/icon?v=` (our own bytes,
+for whoever sees the connection); whoever manages the connection can upload or remove one on its page.
 
 ## Not in phase 1
 
@@ -598,4 +1190,8 @@ server with sessions and event streams, an OAuth authorization server with regis
 one without registration for own apps (`/mcp-own`, client secrets checked) and a REST API signed in at with OAuth,
 a REST API, and endpoints and MCP tools that repeat the key they got; reached through web_fetch's test-only address
 allowance), and the real-turn test at the end of
-`tests/unit/i-wiring.test.ts`. No real service is contacted.
+`tests/unit/i-wiring.test.ts`. No real service is contacted. `tests/unit/c-integrations-approved-apps.test.ts` adds a
+service that accepts only approved apps (`/mcp-strict`) and runs the client choice over every listed service's recorded
+metadata (`tests/fixtures/connectors/sign-in-metadata.json`). `bun run check:connectors` (`CONNECTOR_NETWORK=1`, never
+in the unit run) asks the real listed addresses: a 401 to an initialize without a sign-in, then the metadata as
+`discover` reads it. It registers nothing.

@@ -37,7 +37,8 @@ export async function start(args: string[]) {
   }), { mode: 0o600 })
   // Do not inherit a production config, alternate data directory or provider credentials.
   const env = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => v !== undefined && !/^(MYCEL_|TEAM_AX_|ANTHROPIC_|OPENAI_|CLAUDE_|CODEX_)/.test(k))) as Record<string, string>
-  Object.assign(env, { MYCEL_CONFIG: config, MYCEL_HOST: '127.0.0.1', MYCEL_LOG_LEVEL: 'error', TEAM_AX_DEV_DIR: home, TEAM_AX_DEV_PORT: String(o.port), NO_COLOR: '1' })
+  // this computer only: the evaluator signs in as the owner with no authenticator app (server/src/auth/mfa.ts devNoMfa)
+  Object.assign(env, { MYCEL_DEV_NO_MFA: '1', MYCEL_CONFIG: config, MYCEL_HOST: '127.0.0.1', MYCEL_LOG_LEVEL: 'error', TEAM_AX_DEV_DIR: home, TEAM_AX_DEV_PORT: String(o.port), NO_COLOR: '1' })
   const child = Bun.spawn([process.execPath, 'scripts/dev.ts', '--no-relay'], { cwd: path.resolve(import.meta.dir, '../..'), env, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })
   let stopping = false
   const stop = () => { stopping = true; child.kill('SIGTERM') }

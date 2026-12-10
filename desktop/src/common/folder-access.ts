@@ -47,7 +47,31 @@ export interface FolderSystem {
   realpath(path: string): Promise<string>
   /** the folder's identity, links followed */
   identity(path: string): Promise<FolderIdentity>
+  /** Lists the folder's first entry and nothing more (macOS only, after a pick: FolderGrants.problem). Rejects with the
+   * file system's error (EPERM when macOS privacy keeps the app out of Documents, Desktop or Downloads). Optional: a
+   * system without it never reports a problem. */
+  readable?(path: string): Promise<void>
+  /** Windows: the system's own names for its folders (%SystemRoot%, %ProgramFiles%, %ProgramData%, %APPDATA% …) that a
+   * share under a name of its own must not lead into (opensHome shares). Optional: home's drive gives the usual ones. */
+  systemFolders?(): string[]
 }
+
+/**
+ * Why a picked folder gave the team page nothing to read, for the page's own words (shared/src/desktop-bridge.ts
+ * folderProblem): 'mac-blocked', macOS privacy keeps the app out of it (the person said Don't Allow, or Files and Folders
+ * has the app off). The page reads only an empty folder then and would say "이 폴더엔 문서가 없어요" (QA TC-049).
+ */
+export type FolderProblem = 'mac-blocked'
+
+/** A read error macOS privacy (TCC) gives: EPERM, or EACCES, on macOS only. Never the error's own text. */
+export function macBlocked(err: unknown, platform: string): boolean {
+  if (platform !== 'darwin') return false
+  const code = (err as { code?: unknown } | null)?.code
+  return code === 'EPERM' || code === 'EACCES'
+}
+
+/** How long the page's question waits for the readability check (a slow network folder): then no problem is told. */
+export const FOLDER_PROBLEM_MS = 5000
 
 /** what Electron sends with a 'fileSystem' request (PermissionRequest + FilesystemPermissionRequest) */
 export interface FolderRequest {
@@ -104,6 +128,32 @@ export function isUncPath(path: string, platform: string): boolean {
   return platform === 'win32' && /^[\\/]{2}/.test(path)
 }
 
+/** A Windows device path (\\?\…, \\.\…): a drive, a volume or a share under another name; never a folder a person
+ * picks. Checked on a pick as written too (main/work-files.ts pickFolder, pickRoot): realpath drops the prefix. */
+export function isDevicePath(path: string, platform: string): boolean {
+  return platform === 'win32' && /^[\\/]{2}[?.](?:[\\/]|$)/.test(path)
+}
+
+/**
+ * A network path that may be picked as a share (\\nas\company\Sales, and a mapped drive that resolves to one), or why
+ * not. Refused, whatever the server: a device path; a drive's or the system's admin share (C$, ADMIN$, IPC$, PRINT$),
+ * which opens a drive's top, the profile folders or Windows itself under another name; WSL's own (\\wsl$,
+ * \\wsl.localhost: a Linux home, not a share); a path with no share name. Anything else still goes through opensHome's
+ * name and identity checks (a share of the profile or of a folder above it) and pickRefused (the apps' data, the
+ * system's folders on a share of a drive's top).
+ */
+export function refusedShare(path: string, platform: string): boolean {
+  if (platform !== 'win32' || !isUncPath(path, platform)) return false
+  if (isDevicePath(path, platform)) return true
+  const [host = '', share = ''] = path.replace(/^[\\/]+/, '').split(/[\\/]+/)
+  const h = host.toLowerCase()
+  // Windows drops trailing dots and spaces from a name ("C$." is C$)
+  const s = share.toLowerCase().replace(/[. ]+$/, '')
+  if (!h || !s || /[?*]/.test(h) || h === '.' || h === '..') return true
+  if (h === 'wsl$' || h === 'wsl.localhost') return true
+  return /^[a-z]\$$/.test(s) || s === 'admin$' || s === 'ipc$' || s === 'print$'
+}
+
 /** The folder and each folder above it, up to the root. */
 function withParents(path: string, platform: string): string[] {
   const p = platform === 'win32' ? win32 : posix
@@ -125,16 +175,21 @@ const unknownIdentity = (id: FolderIdentity) => id.dev === 0n || id.ino === 0n
  * written and with links resolved, against home as written, resolved and, on macOS, under the Data volume's name;
  * Windows and macOS without case) and by identity (the pick's device and file number against home's and each folder
  * above it: a mapped drive, a share of the profile, a junction or a subst drive onto home). Anything that cannot be
- * told counts as opening home: no home, a network path on Windows, a realpath or stat that fails or takes too long, an
- * identity of 0.
+ * told counts as opening home: no home, a home on a network path, a realpath or stat that fails or takes too long, an
+ * identity of 0. A network path on Windows counts as home too, without asking the network, unless `o.shares`: the
+ * person's own pick in the system's folder window ("Choose a folder…" in find work files, main/work-files.ts), where a
+ * NAS or company share must work. Then a share goes through the same checks (the network is asked: the person's pick
+ * already reached it), and a device path, an admin share or WSL's stays refused, as written and resolved (refusedShare).
  */
-export async function opensHome(path: string, sys: FolderSystem, platform: string): Promise<boolean> {
+export async function opensHome(path: string, sys: FolderSystem, platform: string, o: { shares?: boolean } = {}): Promise<boolean> {
   try {
     const home = sys.home()
     if (!home || !path) return true
-    if (isUncPath(path, platform) || isUncPath(home, platform)) return true
+    if (isUncPath(home, platform)) return true
+    if (isUncPath(path, platform) && (!o.shares || refusedShare(path, platform))) return true
     const [realPath, realHome] = await Promise.all([sys.realpath(path), sys.realpath(home)])
     if (!realPath || !realHome) return true
+    if (o.shares && refusedShare(realPath, platform)) return true
     // by name
     const homes = new Set<string>()
     for (const h of [home, realHome]) {
@@ -154,10 +209,73 @@ export async function opensHome(path: string, sys: FolderSystem, platform: strin
     const above = [...new Set([...withParents(home, platform), ...withParents(realHome, platform)])]
     const [pick, ...homeIds] = await Promise.all([sys.identity(path), ...above.map((a) => sys.identity(a))])
     if (!pick || unknownIdentity(pick) || homeIds.some((h) => !h || unknownIdentity(h))) return true
-    return homeIds.some((h) => h.dev === pick.dev && h.ino === pick.ino)
+    if (homeIds.some((h) => h.dev === pick.dev && h.ino === pick.ino)) return true
+    // a share keeps its own names after realpath (the server resolves its links): what it leads into is told by identity
+    if (o.shares && isUncPath(realPath, platform)) return await shareLeadsAside(realPath, [home, realHome], sys)
+    return false
   } catch {
     return true
   }
+}
+
+/** Windows' folders a share under a name of its own, or a folder a walk reaches through a reparse point, must not be:
+ * Windows, the program folders, ProgramData, the recycle bin and recovery folders of home's drive, the person's AppData
+ * (and Roaming, Local, LocalLow), and the system's own names for these (FolderSystem.systemFolders). */
+function guardedFolders(homes: string[], sys: FolderSystem): Set<string> {
+  const guarded = new Set<string>()
+  for (const h of homes) {
+    const drive = win32.parse(h).root
+    if (drive) for (const n of ['Windows', 'Windows\\System32', 'Program Files', 'Program Files (x86)', 'ProgramData', '$Recycle.Bin', 'System Volume Information', 'Recovery', 'PerfLogs']) guarded.add(win32.join(drive, n))
+    for (const n of ['AppData', 'AppData\\Roaming', 'AppData\\Local', 'AppData\\LocalLow']) guarded.add(win32.join(h, n))
+  }
+  for (const f of sys.systemFolders?.() ?? []) if (f && !isUncPath(f, 'win32')) guarded.add(f)
+  return guarded
+}
+
+/**
+ * The identities a walk must not reach through a reparse point or, on a network share, at all (common/work-files.ts
+ * scanRoots guard): home and every folder above it (as written and resolved: the drive's top, C:\Users), and on Windows
+ * the guarded system folders (guardedFolders). Only what can be told is listed: a folder whose lookup fails, is late
+ * or gives 0 is left out (only a match refuses there), and no home, or a home on a network path, gives none.
+ */
+export async function guardedIdentities(sys: FolderSystem, platform: string): Promise<FolderIdentity[]> {
+  const home = sys.home()
+  if (!home || isUncPath(home, platform)) return []
+  const realHome = await sys.realpath(home).catch(() => home)
+  const homes = isUncPath(realHome, platform) ? [home] : [...new Set([home, realHome])]
+  const folders = new Set(homes.flatMap((h) => withParents(h, platform)))
+  if (platform === 'win32') for (const g of guardedFolders(homes, sys)) folders.add(g)
+  const ids = await Promise.all([...folders].map((f) => sys.identity(f).catch(() => null)))
+  return ids.filter((id): id is FolderIdentity => !!id && !unknownIdentity(id))
+}
+
+/**
+ * A share under a name of its own (\\pc\Everyone for C:\Users, \\pc\Roam for AppData, a junction on a share that the
+ * server resolves) leads into a folder pickRefused would refuse by its local name: the pick or a folder above it, up to
+ * the share's top, has the identity of Windows, a program folder, ProgramData or the person's AppData, or of the folder
+ * that holds home (C:\Users) while the folder below it is not the person's own or Public. Only the pick's own server
+ * and this computer's folders are asked. A pick or a folder above it that cannot be told counts as leading aside; a
+ * system folder this computer does not have is left out. Not caught: a junction on a share made to lead deeper into one
+ * of these (AppData\Roaming\Microsoft) or into another person's profile; Windows' own permissions keep other profiles.
+ */
+async function shareLeadsAside(realPath: string, homes: string[], sys: FolderSystem): Promise<boolean> {
+  const chain = withParents(realPath, 'win32')
+  const guarded = guardedFolders(homes, sys)
+  const users = [...new Set(homes.map((h) => win32.dirname(win32.normalize(h))))]
+  const own = new Set([...homes.map((h) => win32.basename(win32.normalize(h)).toLowerCase()), 'public'])
+  const maybe = (p: string) => sys.identity(p).catch(() => null)
+  const [ids, guardIds, userIds] = await Promise.all([Promise.all(chain.map((c) => sys.identity(c))), Promise.all([...guarded].map(maybe)), Promise.all(users.map(maybe))])
+  const same = (a: FolderIdentity | null, b: FolderIdentity) => !!a && !unknownIdentity(a) && a.dev === b.dev && a.ino === b.ino
+  for (const [i, id] of ids.entries()) {
+    if (!id || unknownIdentity(id)) return true
+    if (guardIds.some((g) => same(g, id))) return true
+    if (userIds.some((u) => same(u, id))) {
+      // the folder holding home itself was refused above; below it only the person's own folder or Public
+      const below = i > 0 ? win32.basename(chain[i - 1]!).toLowerCase() : ''
+      if (!own.has(below)) return true
+    }
+  }
+  return false
 }
 
 /** The folders picked in one team session's window while the app runs, by origin, for the person signed in. */
@@ -167,6 +285,8 @@ export class FolderGrants {
   private owner: string | null = null
   /** bumped by every change of person: a pick still being checked when the person changes is not remembered */
   private generation = 0
+  /** each origin's newest pick on macOS: its folder's name and whether macOS let the app read it (problem) */
+  private readonly lastPick = new Map<string, { name: string; problem: Promise<FolderProblem | null> }>()
 
   constructor(
     private readonly platform: string,
@@ -184,7 +304,40 @@ export class FolderGrants {
     let folders = this.picked.get(origin)
     if (!folders) this.picked.set(origin, (folders = new Set()))
     folders.add(folderKey(d.filePath, this.platform))
+    this.probe(origin, d.filePath)
     return true
+  }
+
+  /** macOS: does the app itself get into the picked folder (its first entry only)? Not on Windows or Linux. */
+  private probe(origin: string, path: string) {
+    if (this.platform !== 'darwin' || !this.sys.readable) {
+      this.lastPick.delete(origin)
+      return
+    }
+    const problem = this.sys.readable(path).then(
+      () => null,
+      (e: unknown): FolderProblem | null => (macBlocked(e, this.platform) ? 'mac-blocked' : null),
+    )
+    this.lastPick.set(origin, { name: posix.basename(folderKey(path, this.platform)).normalize('NFC'), problem })
+  }
+
+  /**
+   * The page found nothing to read in the folder it picked last (by the folder's name, as its handle gives it): why,
+   * when macOS kept the app out of it ('mac-blocked'); null for anything else (an empty folder, another origin, another
+   * folder, not macOS, no answer in FOLDER_PROBLEM_MS).
+   */
+  async problem(requestingOrigin: string, name: string, allowedOrigins: readonly string[], waitMs = FOLDER_PROBLEM_MS): Promise<FolderProblem | null> {
+    const origin = originOf(requestingOrigin)
+    if (!origin || !allowedOrigins.includes(origin)) return null
+    const last = this.lastPick.get(origin)
+    if (!last || !name || last.name !== name.normalize('NFC')) return null
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<null>((done) => { timer = setTimeout(() => done(null), waitMs) })
+    try {
+      return await Promise.race([last.problem, late])
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   /** A read: the origin is still allowed, and the folder (or one it is inside) was picked for that origin. */
@@ -202,6 +355,7 @@ export class FolderGrants {
     const change = browserOwnerChange(this.owner, me)
     if (change.clear) {
       this.picked.clear()
+      this.lastPick.clear()
       this.generation++
     }
     this.owner = change.owner
@@ -221,4 +375,17 @@ export async function restrictedFolderAction(d: RestrictedFolder, allowedOrigins
   const path = folderKey(d.path, platform)
   if (!roots.some((r) => r && folderKey(r, platform) === path)) return 'deny'
   return (await opensHome(d.path, sys, platform)) ? 'deny' : 'allow'
+}
+
+/**
+ * Why a folder restrictedFolderAction refused was refused, for the message the app shows (main/app-window.ts): the
+ * page only gets an AbortError, the same as Cancel, so it said nothing and the person did not know why (QA TC-219).
+ * 'home': the home folder or a folder that holds it (or one whose place cannot be told: opensHome counts it as home);
+ * 'blocked': anything else Chromium blocks (~/Library, system folders). null: no message, the refusal stays silent:
+ * not a folder picked by the team page's top frame at an allowed origin (another page never raises the app's dialogs).
+ */
+export async function refusedFolderReason(d: RestrictedFolder, allowedOrigins: readonly string[], platform: string, sys: FolderSystem): Promise<'home' | 'blocked' | null> {
+  const origin = originOf(d.origin)
+  if (!d.isTopFrame || !d.isDirectory || !d.path || !origin || !allowedOrigins.includes(origin)) return null
+  return (await opensHome(d.path, sys, platform)) ? 'home' : 'blocked'
 }

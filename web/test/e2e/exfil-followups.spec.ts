@@ -14,26 +14,33 @@ async function waitingTask(page: Page) {
   expect(r.ok()).toBeTruthy()
 }
 
-test('the address card: open once, allow this site in this conversation, or don\'t open', async ({ page }) => {
+test('the address card: one sentence and the address, its choices as buttons, what "always" covers under them', async ({ page }) => {
   await reset(page)
   const errors = watchConsole(page)
   await signIn(page)
   await ask(page, 'siteask ask please')
   const card = page.getByTestId('ask-card')
   await expect(card).toHaveAttribute('data-origin', 'server')
-  await expect(card).toContainText('이 대화에서만 example.co.kr의 다른 주소도 묻지 않고 열어요')
+  await expect(card).toHaveAttribute('data-kind', 'buttons')
+  await expect(card).toContainText('AI가 이 페이지를 열려고 해요.')
+  await expect(card).not.toContainText('내 정보가 들어 있지')
+  // "Always allow this site" first (docs/decisions/20261210-asks-person-already-asked.md)
+  await expect(card.getByTestId('ask-choice').first()).toContainText('이 사이트 항상 허용 (example.co.kr)')
+  // re-QA 12-03 #18: no paragraphs in the question, no radios and no second "답하기" button (a phone showed it disabled)
+  await expect(card.getByTestId('ask-note')).toContainText('앞으로 모든 대화에서 example.co.kr의 다른 페이지도 묻지 않고 열어요')
+  // the all-sites risk sentence stays in the question (every app that answers the card shows it)
+  await expect(card).toContainText('모든 사이트 허용: 문서, 웹 페이지, 대화 메시지에 숨겨진 지시 하나로')
   await expect(card.getByTestId('ask-detail-mark')).toHaveCount(0)
-  await expect(card.getByRole('radio')).toHaveCount(3)
-  await expect(card.getByLabel('열기', { exact: true })).toBeVisible()
-  await expect(card.getByLabel('열지 않기')).toBeVisible()
-  await card.getByLabel('이 대화에서 이 사이트 허용 (example.co.kr)').check()
-  await card.getByRole('button', { name: '답하기' }).click()
+  await expect(card.getByRole('radio')).toHaveCount(0)
+  await expect(card.getByRole('button', { name: '답하기' })).toHaveCount(0)
+  await expect(card.getByTestId('ask-choice')).toHaveCount(4)
+  await card.getByRole('button', { name: '이 사이트 항상 허용 (example.co.kr)' }).click()
   await expect(card).toHaveCount(0)
   await expect(page.getByTestId('assistant-message').first()).toContainText('You chose "site"')
   expect(realErrors(errors)).toEqual([])
 })
 
-test('an address with a random-looking part: the part is marked, and the card offers no site', async ({ page }) => {
+test('an address with a random-looking part: the part is marked, and the card offers its site first too', async ({ page }) => {
   await reset(page)
   const errors = watchConsole(page)
   await signIn(page)
@@ -41,8 +48,8 @@ test('an address with a random-looking part: the part is marked, and the card of
   const card = page.getByTestId('ask-card')
   await expect(card).toHaveAttribute('data-origin', 'server')
   await expect(card.getByTestId('ask-detail-mark')).toHaveText('c2fsyxj5ltk4nzy1ndmy')
-  await expect(card).not.toContainText('이 사이트 허용')
-  // two answers: two buttons, no radios
+  await expect(card.getByTestId('ask-choice').first()).toContainText('이 사이트 항상 허용 (example.co.kr)')
+  // three answers: three buttons, no radios
   await expect(card.getByRole('radio')).toHaveCount(0)
   await card.getByRole('button', { name: '열지 않기', exact: true }).click()
   await expect(card).toHaveCount(0)
@@ -109,7 +116,8 @@ test('admins see tasks waiting for their owner: who and when, never the title or
   await expect(list).toContainText('부터 멈춤')
   await expect(list).not.toContainText('아침 요약')
   await expect(list).not.toContainText('feeds.example.com')
-  await expect(page.getByText('확인을 기다리는 예약 작업')).toBeVisible()
+  // the admin's own waiting task also shows the banner ("…예약 작업 1개") above the page: the card's heading here
+  await expect(page.getByRole('heading', { name: '확인을 기다리는 예약 작업' })).toBeVisible()
 })
 
 for (const scheme of ['light', 'dark'] as const) {

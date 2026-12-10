@@ -44,7 +44,7 @@ let alice: TestSocket
 beforeAll(async () => {
   const u = `http://127.0.0.1:${up.port}`
   h = await startHarness({
-    name: 'b-cred-failover', turnTimeoutMs: 60_000, upstreams: { anthropic: u, openai: u + '/v1' },
+    name: 'b-cred-failover', stallTimeoutMs: 60_000, upstreams: { anthropic: u, openai: u + '/v1' },
     credentials: [...[1, 2, 3, 4].map((n) => ({ kind: 'anthropic-api-key' as CredentialKind, secret: K(n), label: `K${n}`, priority: n * 10 })), { kind: 'openai-api-key' as CredentialKind, secret: OKEY, label: 'O', priority: 10 }],
   })
   alice = await h.ws('alice', { windowId: 'win-alice-fo' }); await alice.next('hello')
@@ -55,6 +55,18 @@ const reset = () => { modes = {}; hits.length = 0; h.ctx.db.query("UPDATE engine
 const newChat = () => h.api('alice').call(API.createChat, { body: { engine: 'claude-code' } })
 
 describe('switching connections inside a turn', () => {
+  test('a switch after a full-conversation start: the new session\'s note has what the answer wrote since (limits audit 2 #13)', async () => {
+    reset()
+    modes[K(1)] = '429'
+    const { done } = await ask(h, alice, 'alice', (await newChat()).id, fake({ say: 'Part one.' }, { contextFullOnce: true }, { say: 'Second part.' }, { modelAny: 'hi' }, { echo: 'message' }), { ms: 30_000 })
+    expect(done.status).toBe('done')
+    expect(done.content).toContain('answer by KEY2')
+    expect(done.steps.some((s) => s.tool === 'context')).toBe(true)
+    expect(done.steps.some((s) => s.tool === 'engine')).toBe(true)
+    // the note of the session after the switch: built then, with the text written after the first fresh start
+    const notes = done.content.split('<answer_so_far>').slice(1)
+    expect(notes.at(-1)).toContain('Second part.')
+  })
   test('the first connection at its limit: the next one answers, with a step, a notice and an audit entry', async () => {
     reset()
     modes[K(1)] = '429'
@@ -62,7 +74,7 @@ describe('switching connections inside a turn', () => {
     expect(done.status).toBe('done')
     expect(done.content).toContain('answer by KEY2')
     expect(hits).toEqual([K(1), K(2)])
-    expect(done.steps.some((s) => s.tool === 'engine' && /another AI connection|다른 AI 연결/.test(s.label))).toBe(true)
+    expect(done.steps.some((s) => s.tool === 'engine' && /another AI account|다른 AI 계정/.test(s.label))).toBe(true)
     await alice.next('notice', (f) => f.data.code === 'engine_credential_switch', 5000)
     const a = h.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'engine.credential_switch' AND target = ?").get(started.turnId) as { detail: string }
     expect(JSON.parse(a.detail)).toEqual({ from: idOf('K1'), to: idOf('K2'), reason: 'limited' })

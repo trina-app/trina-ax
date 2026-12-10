@@ -2,6 +2,7 @@
 // folder they cannot see, an old settings link, and a chat whose AI waits for an answer while they are elsewhere.
 import { expect, test, type Page } from '@playwright/test'
 import { reset, signIn } from './helpers'
+import { chatList } from './nav'
 
 const BOB = { username: 'bob', password: 'bob password 1' }
 
@@ -66,7 +67,7 @@ test('a chat whose AI waits for an answer shows "?" at the end of its row, and a
   await page.getByTestId('send').click()
   await expect(page.getByTestId('ask-card')).toBeVisible()
   // session markers (docs/DECISIONS.md): one marker per row, the reason as its name; the card's "?" stays on screen
-  const row = page.getByRole('navigation').getByRole('listitem').filter({ has: page.getByTestId('marker-ask') })
+  const row = (await chatList(page)).getByRole('listitem').filter({ has: page.getByTestId('marker-ask') })
   await expect(row).toHaveCount(1)
   await expect(row.getByRole('img', { name: '어느 분기를 볼까요?' })).toBeVisible()
   await expect(row.getByTestId('chat-marker')).toHaveCount(1)
@@ -76,8 +77,7 @@ test('a chat whose AI waits for an answer shows "?" at the end of its row, and a
   await expect(page).toHaveTitle(/^[^(]/)
   // answered: the "?" goes, and the answer that ends on screen is never "new"
   const card = page.getByTestId('ask-card')
-  await card.getByLabel('4분기').check()
-  await card.getByRole('button', { name: '답하기' }).click()
+  await card.getByRole('button', { name: '4분기', exact: true }).click()
   await expect(page.getByTestId('marker-ask')).toHaveCount(0)
   await expect(page.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done', { timeout: 20_000 })
   await expect(page.getByTestId('chat-marker')).toHaveCount(0)
@@ -103,7 +103,7 @@ test('when an admin takes a folder away, the open files screen says so in words 
   await expect(page.getByTestId('file-row').first()).toBeVisible()
   await page.request.post('/__test/revoke', { data: { path: 'marketing' } })
   // a sentence, not the bare folder list the server sends as data
-  await expect(page.getByText('폴더 권한이 바뀌었어요: marketing')).toBeVisible()
+  await expect(page.getByText('이제 “marketing” 폴더를 열 수 없어요.')).toBeVisible()
   await expect(page.getByText('이 폴더에 대한 권한이 바뀌었어요.', { exact: false })).toBeVisible()
   await expect(page).toHaveURL(/\/files$/)
 })
@@ -161,6 +161,9 @@ test('a message the server refuses says why under it (a used-up usage limit), wi
   await expect(failed).toContainText('보내지 못했어요.')
   await expect(failed).toContainText('오늘 AI 사용 한도를 다 썼어요')
   await expect(failed.getByRole('button', { name: '다시 보내기' })).toBeVisible()
+  // a used-up limit is a known state, told calmly: a status line, never an alert (QA TC-2491)
+  await expect(failed).toHaveAttribute('data-limit', 'true')
+  await expect(failed).toHaveAttribute('role', 'status')
 })
 
 test('the forced password screen lets someone at a shared desk leave for another account', async ({ page }) => {

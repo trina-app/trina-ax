@@ -1,14 +1,50 @@
 // Pure helpers of the team chat rooms ("대화방" v1, shared/src/api/rooms.ts): a room's title, runs of one author's
 // messages, event lines, and @mentions (the "@name" being typed, the members that fit it, and the parts of a sent
 // text). No React, no requests: unit tested in test/unit/rooms-lib.test.ts.
-import { ROOM_AI_NAMES, ROOM_MENTIONS_MAX, roomAiCalled, roomAiMentions, type Room, type RoomAiRun, type RoomEventLine, type RoomMessage, type Step, type UserRef } from '@mycel/shared/api'
+import { isUuid7, roomCounts, roomLightsDot, roomNoticeWanted, roomUnread, roomWantsMe, ROOM_MENTIONS_MAX, type CountedRoomFields, type Room, type RoomEventLine, type RoomMessage, type UserRef } from '@mycel/shared/api'
 
 /** The words a title falls back to: `all` for the everyone room, `gone` for a DM whose other person is gone, and for an
  * unnamed group chat its other members ("가, 나, 다 외 2명"; `alone` when nobody else is left). */
 export interface TitleWords { all: string; gone: string; names?: (names: string, more: number) => string; sep?: string; alone?: string }
 
+/** From this many members (me included) a message with "@전체" asks before it goes (components/rooms/RoomComposer.tsx),
+ * unless the person said "Don't ask again" (prefs.mentionAllAsk). */
+export const MENTION_ALL_CONFIRM = 10
+
 /** How many of a group chat's other members its title names before "외 N명". */
 export const TITLE_NAMES = 3
+
+/** A group room with a name of its own is a private channel (listed under Channels with a lock); one with no name is a
+ * group DM, titled by its people (docs/decisions/20261117-named-groups-private-channels.md). Renaming moves it. */
+export const isPrivateChannel = (room: Pick<Room, 'kind' | 'name'>): boolean => room.kind === 'group' && !!room.name?.trim()
+
+/** A team project's own chat room (docs/decisions/20261120-project-is-room.md), for every member (Room.projectRoom; a
+ * member who cannot open the project's folder now has no Room.project). Its people are the project's, its name is the
+ * project's, and its files go to the project: no Add people, Remove, Rename, Leave or guest invites in it. */
+export const isProjectRoom = (room: Partial<Pick<Room, 'project' | 'projectRoom'>>): boolean => !!room.projectRoom || !!room.project?.room
+
+/** The rooms a picker offers (the "#" list, Send to room, the share sheet, Settings › Connectors' "Add to a
+ * conversation"): every one, or while the team hides its general rooms and DMs (lib/teamChat.ts) a project's own rooms
+ * only (docs/decisions/20261209-simple-member-ui.md). */
+export function roomsOffered<R extends Partial<Pick<Room, 'project' | 'projectRoom'>>>(rooms: readonly R[], roomsHidden: boolean): R[] {
+  return roomsHidden ? rooms.filter((r) => isProjectRoom(r)) : [...rooms]
+}
+
+/** The room's Files button in its header (docs/decisions/20261121-department-room-files.md): a room whose files go to a
+ * team folder (a project's room, by projectRoom even for a member who cannot open the project; a department's team
+ * room with a folder I can open) shows it only while it holds files of its own (Room.roomFiles); every other room
+ * always. The server answers 404 for a project room's list. */
+export const roomFilesButtonShown = (room: Partial<Pick<Room, 'project' | 'projectRoom' | 'kind' | 'groupFolder' | 'roomFiles'>>): boolean =>
+  isProjectRoom(room) || (room.kind === 'team' && !!room.groupFolder) ? !!room.roomFiles : true
+
+/** A project room's project, as I can open it now; null for every other room (and for a member who cannot open it). */
+export const projectRoomOf = (room: Partial<Pick<Room, 'project'>>): NonNullable<Room['project']> | null => (room.project?.room ? room.project : null)
+
+/** Shown in the 대화 lists: a project's chat room once it has a message (until then it is reached from the project), or
+ * at once when it was made on purpose (Room.listed: a conversation made a project, "New project with"), or while it is
+ * the room on screen. */
+export const listedRoom = (room: Partial<Pick<Room, 'project' | 'projectRoom' | 'lastMessage' | 'listed' | 'id'>>, openId: string | null = null): boolean =>
+  !isProjectRoom(room) || !!room.lastMessage || !!room.listed || room.id === openId
 
 /** The room's own name when it has one; else team: the group's name; all: the app's word for everyone; dm: the other
  * person (peers[0]); group: the other members (the first TITLE_NAMES of peers, then how many more). */
@@ -27,8 +63,10 @@ export function roomTitle(room: Pick<Room, 'kind' | 'name' | 'peers'> & Partial<
 /** The words of an event line (lib, not React: the component passes t). `person` puts a language's honorific after a
  * name ("{name}님"), `quote` puts a room name in the language's quotes. */
 export interface EventWords {
-  t: (key: 'rooms.event.invited' | 'rooms.event.invitedMore' | 'rooms.event.renamed' | 'rooms.event.renamedBack' | 'rooms.event.left' | 'rooms.event.removed' | 'rooms.event.unknown' | 'rooms.event.person' | 'rooms.event.quoted' | 'rooms.nameSep', params?: Record<string, string | number>) => string
+  t: (key: 'rooms.event.invited' | 'rooms.event.invitedMore' | 'rooms.event.renamed' | 'rooms.event.renamedBack' | 'rooms.event.left' | 'rooms.event.joined' | 'rooms.event.removed' | 'rooms.event.unknown' | ProjectEventKey | 'rooms.event.projectMade' | 'rooms.event.projectMadeUnnamed' | 'rooms.event.filesMoved' | 'rooms.event.filesMovedUnnamed' | 'rooms.event.filesMovedKept' | 'rooms.event.filesMovedKeptUnnamed' | 'rooms.event.person' | 'rooms.event.quoted' | 'rooms.nameSep', params?: Record<string, string | number>) => string
   nameOf: (u: UserRef | null) => string
+  /** the Chat attachments folder's name in the reader's language (CHAT_FILES_FOLDER; shared/src/folder-labels.ts chatFilesWord), for the files' move line */
+  folder?: string
 }
 /** "가나님이 다라님, 마바님을 초대했어요": every name but the last gets the language's honorific here, the last one the
  * text's own (so a name that ends with 님 already gets no second one, and the particle after it fits); past TITLE_NAMES
@@ -47,11 +85,64 @@ export function eventText(e: RoomEventLine, author: UserRef | null, w: EventWord
       return e.name ? w.t('rooms.event.renamed', { actor, name: w.t('rooms.event.quoted', { name: e.name }) }) : w.t('rooms.event.renamedBack', { actor })
     case 'left':
       return w.t('rooms.event.left', { actor })
+    case 'joined':
+      return w.t('rooms.event.joined', { actor })
     case 'removed':
       return w.t('rooms.event.removed', { actor, name: w.nameOf(e.user) })
+    // a line that names a project (docs/decisions/20261119-channel-project-link.md, 20261120-project-is-room.md): the
+    // project as it is now for this viewer (eventProjectOf): named while they can open it, "(in the trash)", "a deleted
+    // project", else "a project"; project_room is written by the server, so no actor
+    case 'project_linked':
+    case 'project_unlinked':
+    case 'project_room': {
+      const p = eventProjectOf(e)
+      const k = projectEventKey(e)
+      return p.state === 'open' || p.state === 'trash' ? w.t(k, { actor, name: p.name }) : w.t(k, { actor })
+    }
+    // a conversation made a project by the author (docs/decisions/20261121-make-project-from-room.md): the project's
+    // name for a viewer who can open it, else without a name
+    case 'project_made': {
+      const p = eventProjectOf(e)
+      return p.state === 'open' ? w.t('rooms.event.projectMade', { actor, name: p.name }) : w.t('rooms.event.projectMadeUnnamed', { actor })
+    }
+    // its files' move ended (written by the server): how many went to the project's Chat attachments, and only when
+    // some stayed, how many stayed in the conversation
+    case 'project_files_moved': {
+      const folder = w.folder ?? 'Chat attachments'
+      const name = eventProjectOf(e)
+      // the folder the files are in: the "-2" one when another project had the name (QA TC-6953)
+      const n = name.state === 'open' ? (e.project?.folder ?? name.name) : null
+      if (e.kept > 0) return n ? w.t('rooms.event.filesMovedKept', { n: e.moved, m: e.kept, name: n, folder }) : w.t('rooms.event.filesMovedKeptUnnamed', { n: e.moved, m: e.kept, folder })
+      return n ? w.t('rooms.event.filesMoved', { n: e.moved, name: n, folder }) : w.t('rooms.event.filesMovedUnnamed', { n: e.moved, folder })
+    }
     case 'unknown':
       return w.t('rooms.event.unknown')
   }
+}
+
+/** An event line that names a project. */
+export type ProjectEventLine = Extract<RoomEventLine, { type: 'project_linked' | 'project_unlinked' | 'project_room' }>
+type ProjectLineType = ProjectEventLine['type']
+const LINE_WORD = { project_linked: 'projectLinked', project_unlinked: 'projectUnlinked', project_room: 'projectRoom' } as const satisfies Record<ProjectLineType, string>
+export type ProjectEventKey = `rooms.event.${(typeof LINE_WORD)[ProjectLineType]}${'' | 'Named' | 'Trash' | 'Deleted'}`
+
+/** The project a line names, as the server read it for me now (server/src/rooms/project-link.ts eventProjectsFor, the
+ * one resolver): 'open' its name now and a link; 'trash' its name now as plain text; 'deleted'; 'hidden' I cannot
+ * open it ("a project": never a name, so never a renamed one). An older server's line is 'open' or 'hidden'. */
+export type EventProject = { state: 'open'; id: string; name: string } | { state: 'trash'; name: string } | { state: 'deleted' } | { state: 'hidden' }
+export function eventProjectOf(e: Pick<ProjectEventLine, 'project' | 'projectGone'>): EventProject {
+  if (e.project) return { state: 'open', id: e.project.id, name: e.project.name }
+  const g = e.projectGone
+  if (g?.state === 'trash') return g.name ? { state: 'trash', name: g.name } : { state: 'hidden' }
+  if (g?.state === 'deleted') return { state: 'deleted' }
+  return { state: 'hidden' }
+}
+
+/** The words of a project line for the project as it is now: named (open), named "(in the trash)", "a deleted
+ * project", or neutral ("a project"). */
+export function projectEventKey(e: ProjectEventLine): ProjectEventKey {
+  const s = eventProjectOf(e).state
+  return `rooms.event.${LINE_WORD[e.type]}${s === 'open' ? 'Named' : s === 'trash' ? 'Trash' : s === 'deleted' ? 'Deleted' : ''}`
 }
 
 /** Messages of one author close together share one avatar, name and time: a new run after another author, a pause
@@ -64,26 +155,58 @@ export function localDayKey(iso: string): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-export interface MessageRun {
+/** What runs are cut by: a room message, or a reply in the thread under a shared chat's AI answer
+ * (components/chat/ChatThreadPanel.tsx), which has no AI author and no event lines. */
+export interface RunItem {
+  id: string
+  createdAt: string
+  author: { id: string } | null
+  authorKind?: RoomMessage['authorKind']
+  askedBy?: { id: string } | null
+  event?: unknown
+  /** foldDeleted: this deleted message stands for these deleted ones (itself first), shown as one quiet line */
+  deletedRun?: readonly string[]
+}
+
+/**
+ * Deleted messages one after another, on one day, as one line "3 messages deleted" (QA audit 12-02 #68: four
+ * "This message was deleted" rows, each with a face and a name). The first of them stays, carrying the run's ids
+ * (`deletedRun`: the list keeps an anchor for each, so a quote's jump still lands); the others go. One with replies in
+ * a thread stays a row of its own (its thread line is still needed), as do a single deleted message and an event line.
+ */
+export function foldDeleted<M extends RunItem & { deletedAt?: string | null; withheld?: unknown; thread?: { replyCount: number } | null }>(messages: readonly M[], dayOf: (iso: string) => string = localDayKey): (M & { deletedRun?: readonly string[] })[] {
+  const gone = (m: M) => !!m.deletedAt && !m.event && !m.withheld && !(m.thread && m.thread.replyCount > 0)
+  const out: (M & { deletedRun?: readonly string[] })[] = []
+  for (let i = 0; i < messages.length; ) {
+    const m = messages[i]!
+    let j = i + 1
+    if (gone(m)) while (j < messages.length && gone(messages[j]!) && dayOf(messages[j]!.createdAt) === dayOf(m.createdAt)) j++
+    out.push(j - i > 1 ? { ...m, deletedRun: messages.slice(i, j).map((x) => x.id) } : m)
+    i = j
+  }
+  return out
+}
+
+export interface MessageRun<M extends RunItem = RoomMessage> {
   /** the first message's id */
   key: string
-  messages: RoomMessage[]
+  messages: M[]
   /** the first run of its day (the list shows the date above it) */
   newDay: boolean
 }
 
-const authorKey = (m: RoomMessage) => (m.authorKind === 'ai' ? `ai:${m.askedBy?.id ?? ''}` : `user:${m.author?.id ?? ''}`)
+const authorKey = (m: RunItem) => (m.authorKind === 'ai' ? `ai:${m.askedBy?.id ?? ''}` : `user:${m.author?.id ?? ''}`)
 
 /** Cut the messages (oldest first) into runs of one author. An event line is a run of its own and ends the one before
  * it (the next message starts a new run with its name and time). */
-export function groupRuns(messages: RoomMessage[], dayOf: (iso: string) => string = localDayKey): MessageRun[] {
-  const runs: MessageRun[] = []
-  let prev: RoomMessage | null = null
+export function groupRuns<M extends RunItem>(messages: readonly M[], dayOf: (iso: string) => string = localDayKey): MessageRun<M>[] {
+  const runs: MessageRun<M>[] = []
+  let prev: M | null = null
   let prevDay: string | null = null
   for (const m of messages) {
     const day = dayOf(m.createdAt)
     const sameDay = day === prevDay
-    const joins = prev !== null && sameDay && !prev.event && !m.event && authorKey(prev) === authorKey(m) && (m.author !== null || m.authorKind === 'ai') && Date.parse(m.createdAt) - Date.parse(prev.createdAt) <= RUN_GAP_MS
+    const joins = prev !== null && sameDay && !prev.event && !m.event && !prev.deletedRun && !m.deletedRun && authorKey(prev) === authorKey(m) && (m.author !== null || m.authorKind === 'ai') && Date.parse(m.createdAt) - Date.parse(prev.createdAt) <= RUN_GAP_MS
     if (joins) runs.at(-1)!.messages.push(m)
     else runs.push({ key: m.id, messages: [m], newDay: !sameDay })
     prev = m
@@ -93,14 +216,22 @@ export function groupRuns(messages: RoomMessage[], dayOf: (iso: string) => strin
 }
 
 /** The "@word" being typed right before the caret: where its "@" is and what follows it. null: the caret is not in one
- * ("a@b" in an address is not a mention; a space or a new line ends it). */
-export function mentionAt(text: string, caret: number): { start: number; query: string } | null {
+ * ("a@b" in an address is not a mention; a new line ends it). A space ends it too, unless one of `names` (the people the
+ * list offers) starts with what was typed: "@QA Mem" still finds "QA Member", a name of two words (QA M7: the list
+ * closed at the first space, so a full name typed out was sent as plain text and mentioned nobody). */
+export function mentionAt(text: string, caret: number, names: readonly string[] = []): { start: number; query: string } | null {
   const before = text.slice(0, caret)
   const at = before.lastIndexOf('@')
   if (at < 0) return null
   if (at > 0 && !/\s/.test(before[at - 1]!)) return null
   const query = before.slice(at + 1)
-  if (/\s/.test(query) || query.length > 40) return null
+  if (query.length > 40 || query.includes('\n')) return null
+  if (/\s/.test(query)) {
+    const q = query.toLocaleLowerCase()
+    if (!names.some((n) => n.toLocaleLowerCase().startsWith(q))) return null
+    // a whole name and a space after it ("@QA Member "): done typing it, not the start of a longer one (Enter sends)
+    if (/\s$/.test(q) && names.some((n) => n.toLocaleLowerCase() === q.trimEnd())) return null
+  }
   return { start: at, query }
 }
 
@@ -123,41 +254,22 @@ export function insertMention(text: string, start: number, caret: number, name: 
 /** A text with "\n" line breaks only, as a text area gives it back. */
 export const lineBreaks = (text: string) => text.replace(/\r\n?/g, '\n')
 
-/** Where a mention's "@" may stand: at the start, or after a space or an opening mark (the server's "@트리나" check,
- * shared roomAiMentions, and mentionParts go by the same rule). */
+/** Where a mention's "@" may stand: at the start, or after a space or an opening mark (the server's "@전체" check,
+ * shared roomMentionAllIn, and mentionParts go by the same rule). */
 export const mentionCanStart = (text: string, at: number) => at === 0 || /[\s([{"'“‘]/.test(text[at - 1] ?? '')
 
 /** A person picked from the "@" list (or "@전체": id ALL_MENTION_ID, name the word it was written with), and where their
  * "@name" went in the message box. */
 export interface PickedMention { start: number; end: number; id: string; name: string }
-/** A mention as the message box shows it: a person the message will notify, everyone in the room ("@전체"), or the AI it
- * will ask ("@트리나"). */
-export interface MentionToken { start: number; end: number; kind: 'person' | 'all' | 'ai'; id: string }
+/** A mention as the message box shows it: a person the message will notify, or everyone in the room ("@전체"). */
+export interface MentionToken { start: number; end: number; kind: 'person' | 'all'; id: string }
 
 /** The mentions in a message box, which are what is sent: the picked people whose "@name" is still whole where it was put
- * and may start a mention there (a letter typed right before it pauses it); with `ai`, every "@<AI name>" the server
- * will take as a call (roomAiMentions with those people's names: a person of that name wins). Text that only looks like
- * a mention (pasted, typed without the list, a picked name broken by an edit) is plain text: it notifies nobody. */
-export function mentionTokens(text: string, picked: readonly PickedMention[], ai: boolean): MentionToken[] {
+ * and may start a mention there (a letter typed right before it pauses it). Text that only looks like a mention
+ * (pasted, typed without the list, a picked name broken by an edit) is plain text: it notifies nobody. */
+export function mentionTokens(text: string, picked: readonly PickedMention[]): MentionToken[] {
   const whole = picked.filter((p) => p.name && p.end === p.start + p.name.length + 1 && text.startsWith(`@${p.name}`, p.start) && mentionCanStart(text, p.start))
-  // "@전체" is no person: the server's AI check never hears its word
-  const everyone = whole.filter((p) => p.id === ALL_MENTION_ID)
-  let kept = whole.filter((p) => p.id !== ALL_MENTION_ID)
-  // a person's "@name" that an AI name runs past ("@트리" + "나"): the call wins, as on the sent message; the server
-  // asks the AI and the person is not sent (a person whose name goes past the AI name keeps it: roomAiMentions). The
-  // calls are then counted with the names that are sent, as the server counts them
-  let calls = ai ? roomAiMentions(text, kept.map((p) => p.name)) : []
-  for (let i = 0; i < 3 && ai; i++) {
-    const next = kept.filter((p) => !calls.some((r) => r.start < p.end && p.start < r.end))
-    if (next.length === kept.length) break
-    kept = next
-    calls = roomAiMentions(text, kept.map((p) => p.name))
-  }
-  const tokens: MentionToken[] = [
-    ...kept.map((p) => ({ start: p.start, end: p.end, kind: 'person' as const, id: p.id })),
-    ...everyone.filter((p) => !calls.some((r) => r.start < p.end && p.start < r.end)).map((p) => ({ start: p.start, end: p.end, kind: 'all' as const, id: ALL_MENTION_ID })),
-    ...calls.map((r) => ({ start: r.start, end: r.end, kind: 'ai' as const, id: AI_MENTION_ID })),
-  ]
+  const tokens: MentionToken[] = whole.map((p) => (p.id === ALL_MENTION_ID ? { start: p.start, end: p.end, kind: 'all' as const, id: ALL_MENTION_ID } : { start: p.start, end: p.end, kind: 'person' as const, id: p.id }))
   return tokens.sort((a, b) => a.start - b.start)
 }
 
@@ -181,6 +293,10 @@ export function mentionsIn(text: string, people: { id: string; name: string }[])
   }
   return out
 }
+
+/** The class of a mention: the accent colour; mine on a soft background (as RoomMessages drew it before). One look for
+ * a message's Markdown (lib/messageMarkdown.ts) and plain words (components/rooms/MessageText.tsx MentionedText). */
+export const mentionClass = (strong?: boolean) => ['font-medium', 'text-accent-text', ...(strong ? ['rounded', 'bg-accent-soft', 'px-0.5'] : [])]
 
 /** A sent text cut into plain parts and the "@name"s of the people it mentions (the longest name wins where one name
  * starts another). Only shown as text: another member's words are never HTML. */
@@ -211,19 +327,42 @@ export function newestSeq(messages: RoomMessage[]): number {
   return messages.at(-1)?.seq ?? 0
 }
 
-/** A room's count for me: its unread messages, and the threads I follow there with replies I have not read (each one
- * thing to read). Thread replies never count otherwise (docs/DECISIONS.md "스레드와 반응"). */
-export const roomUnread = (r: Pick<Room, 'unreadCount'> & Partial<Pick<Room, 'threadsUnread'>>) => r.unreadCount + (r.threadsUnread ?? 0)
-
-/** The total for the 대화 tab: every room's own badge, added; a muted room's never (its badge is grey), nor a hidden
- * one's (docs/DECISIONS.md "대화 숨기기": what comes for me brings it back first, and then it counts). */
-export function totalUnread(rooms: (Pick<Room, 'unreadCount' | 'muted'> & Partial<Pick<Room, 'threadsUnread' | 'hidden'>>)[]): number {
-  return rooms.reduce((n, r) => n + (r.muted || r.hidden ? 0 : roomUnread(r)), 0)
+/** How far the room is read as it is on screen now (0: nothing to mark). The read position covers every message up to
+ * it, so it only moves over messages that were loaded and came into sight (QA TC-155):
+ * - nothing while a page is on its way or failed: the list may hold only messages that came meanwhile (a room opened
+ *   from a notice, its first page still loading), with the unread ones before them not shown yet;
+ * - nothing while unread messages are older than the pages loaded (more unread than one page): marking the newest
+ *   would read the ones never loaded too. Scrolling up to them loads them, and then it reads;
+ *   (a seq the timeline never lists, a reply kept in its thread, right after the read position at a page's edge waits
+ *   the same way: the safe side);
+ * - else the newest message whose top has come into sight (`inSight`), so a reader scrolled up reads up to there.
+ * A window around an older message (a search result) reads nothing: its newest is not the room's. */
+export function readUpTo(th: { messages: RoomMessage[]; nextCursor: string | null; newerCursor?: string | null; loading: boolean; error: unknown }, lastReadSeq: number, inSight: (m: RoomMessage) => boolean): number {
+  if (th.loading || th.error || th.newerCursor || !th.messages.length) return 0
+  if (th.nextCursor && th.messages[0]!.seq > lastReadSeq + 1) return 0
+  for (let i = th.messages.length - 1; i >= 0; i--) {
+    const m = th.messages[i]!
+    if (m.seq <= lastReadSeq) return 0
+    if (inSight(m)) return m.seq
+  }
+  return 0
 }
 
-/** The rooms my lists show: the ones I did not hide, and the room on screen whatever it is. */
-export const shownInLists = <R extends Pick<Room, 'id'> & Partial<Pick<Room, 'hidden'>>>(rooms: R[], openId: string | null = null): R[] =>
-  rooms.filter((r) => !r.hidden || r.id === openId)
+/** Every room's own number, added (messages, not rooms; the 대화 tab and the rail count conversations instead:
+ * components/rail/railBadges.ts chatsMark), by roomCounts: a room that does not count adds nothing (a muted room's badge
+ * is grey; plain messages in a room at 멘션만 have no number), nor a hidden one (docs/DECISIONS.md "대화 숨기기": what comes
+ * for me brings it back first, and then it counts). */
+export function totalUnread(rooms: (CountedRoomFields & Partial<Pick<Room, 'hidden'>>)[]): number {
+  return rooms.reduce((n, r) => {
+    const c = roomCounts(r)
+    return n + (c.counts && !r.hidden ? c.number : 0)
+  }, 0)
+}
+
+/** The rooms my lists show: the ones I did not hide (a project's chat room once it has a message: listedRoom), and the
+ * room on screen whatever it is. */
+export const shownInLists = <R extends Pick<Room, 'id'> & Partial<Pick<Room, 'hidden' | 'project' | 'projectRoom' | 'lastMessage' | 'listed'>>>(rooms: R[], openId: string | null = null): R[] =>
+  rooms.filter((r) => (!r.hidden || r.id === openId) && listedRoom(r, openId))
 
 type Pinnable = Pick<Room, 'id'> & Partial<Pick<Room, 'pinnedAt'>>
 /** My pinned rooms (docs/DECISIONS.md "Pinned conversations"), the most recently pinned first. */
@@ -232,34 +371,18 @@ export const pinnedRooms = <R extends Pinnable>(rooms: R[]): R[] => rooms.filter
  * order they came (by latest activity). */
 export const pinnedFirst = <R extends Pinnable>(rooms: R[]): R[] => [...pinnedRooms(rooms), ...rooms.filter((r) => !r.pinnedAt)]
 
-/** A room's one badge: "?" while its AI waits on me (docs/DECISIONS.md "Session markers"), else "@" when one of the
- * unread messages (or followed replies) mentions me (the count would read as a count of mentions), else the count. */
-export const roomBadge = (r: Pick<Room, 'unreadCount' | 'mentioned'> & Partial<Pick<Room, 'threadsUnread' | 'aiWaits'>>) => (r.aiWaits ? '?' : r.mentioned ? '@' : badgeText(roomUnread(r)))
-
-/** Does this room want me (docs/DECISIONS.md "Session markers"): its AI waits on me (a card of my own question), or
- * something unread there is for me by my level for the room (Room.notify, shared room-alerts.ts: the same rule the
- * server's notices follow): an @mention, a reply in a thread I follow ("내가 참여한 스레드의 답글" on), or any message of
- * a room at 모든 메시지 (by default: DMs and group chats). Nothing from a room at 끄기. Plain unread messages in a team
- * room or the everyone room at its default only make the row bold, as in Slack. Counted once in the one count n. An
- * older server without levels: muted is 끄기, DMs and group chats are 모든 메시지. */
-export function roomWantsMe(r: Pick<Room, 'kind' | 'unreadCount' | 'mentioned' | 'muted'> & Partial<Pick<Room, 'threadsUnread' | 'aiWaits' | 'notify' | 'hidden'>>, threadReplies = true): boolean {
-  // a room I hid wants nothing of me: whatever is for me brings it back first (the server decides it)
-  if (r.hidden) return false
-  if (r.aiWaits) return true
-  const level = levelOf(r)
-  if (level === 'off' || roomUnread(r) <= 0) return false
-  return r.mentioned || (threadReplies && (r.threadsUnread ?? 0) > 0) || (level === 'all' && r.unreadCount > 0)
+/** A room's one badge (roomCounts): "@" when one of the unread messages (or followed replies) mentions me (the count
+ * would read as a count of mentions), else its number of unread messages of the timeline (a followed thread's reply is
+ * not one: docs/decisions/20261119-room-unread-after-read.md); '' when it has none (plain messages in a room at 멘션만:
+ * the row is only bold). */
+export const roomBadge = (r: CountedRoomFields) => {
+  const c = roomCounts(r)
+  return c.mention ? '@' : c.number > 0 ? badgeText(c.number) : ''
 }
-/** My level for the room (Room.notify.level); an older server without levels: muted is 끄기, DMs and group chats are 모든
- * 메시지, team rooms and the everyone room mentions. */
-const levelOf = (r: Pick<Room, 'kind' | 'muted'> & Partial<Pick<Room, 'notify'>>) =>
-  r.notify?.level ?? (r.muted ? 'off' : r.kind === 'team' || r.kind === 'all' ? 'mentions' : 'all')
 
-/** The room has unread messages (or followed replies) and I neither hid it nor turned it off (끄기: its own level, or my
- * default "nothing"): the Mac Dock's dot while nothing wants me (docs/DECISIONS.md "The Dock's dot for unread rooms"). */
-export function roomLightsDot(r: Pick<Room, 'kind' | 'unreadCount' | 'muted'> & Partial<Pick<Room, 'threadsUnread' | 'notify' | 'hidden'>>): boolean {
-  return !r.hidden && levelOf(r) !== 'off' && roomUnread(r) > 0
-}
+// roomCounts, roomWantsMe, roomNoticeWanted, roomLightsDot and roomUnread: shared/src/api/attention.ts (the server counts a phone push's
+// badge with them)
+export { roomCounts, roomLightsDot, roomNoticeWanted, roomUnread, roomWantsMe }
 
 /** Who put a reaction there, for its tooltip: the names given ("가나, 다라"), then how many more ("외 3명"). */
 export function reactionWho(r: { count: number; users: { name: string }[] }, w: { sep: string; more: (names: string, n: number) => string }): string {
@@ -291,8 +414,47 @@ export function plainLine(md: string): string {
 export function threadOpening(roomId: string, rootId: string, open: { threadId: string | null; fromRoom: boolean }): { path: string; replace: boolean; state: { fromRoom: boolean } } {
   return { path: `/rooms/${roomId}/t/${rootId}`, replace: !!open.threadId, state: { fromRoom: open.threadId ? open.fromRoom : true } }
 }
+/** The message a room's own timeline goes to and picks out (components/rooms/RoomMessages.tsx `highlight`): with no
+ * thread open, the one a link points at (?m=: an Activity row, a search result, a message link); with a thread open from
+ * a link, an Activity row or a push tap, the thread's first message, so the room shows the message the thread is under
+ * beside it, as Slack does (a push names no ?m=: the thread's address is enough); none for a thread opened by a click in
+ * this room (`openedHere`: that message is in sight already, and the room stays as it was). */
+export function timelineTarget(o: { threadId: string | null; target: string | null; openedHere: boolean }): string | null {
+  if (!o.threadId) return o.target
+  return o.openedHere ? null : o.threadId
+}
+/** A phone notification's path to a message (/rooms/<room>[/t/<root>]/m/<message>: server/src/notifications/push-events.ts
+ * roomPath) as the app's own address: the room or the thread at that message (?m=). An id that is not one: the room or
+ * the thread alone (the page says what it says about a bad thread). */
+export function pushedMessagePath(roomId: string, rootId: string | null, messageId: string): string {
+  const room = `/rooms/${encodeURIComponent(roomId)}${rootId ? `/t/${encodeURIComponent(rootId)}` : ''}`
+  return isUuid7(messageId) && messageId !== rootId ? `${room}?m=${encodeURIComponent(messageId)}` : room
+}
+/** Whether a list picks out (scrolls to and lights) `highlight` now: once for each place in the history that points at
+ * it (`navKey`: the router's location key), so coming back to that place (closing a thread opened from it, Back) leaves
+ * the reader where they scrolled, and a link or a notice clicked again (a new place) picks it out again. `seen` holds
+ * what was picked out already, for the life of the list. */
+export function highlightNow(seen: Set<string>, highlight: string | null, navKey: string | null): boolean {
+  if (!highlight) return false
+  const k = `${navKey ?? ''} ${highlight}`
+  if (seen.has(k)) return false
+  seen.add(k)
+  return true
+}
+/** An address's query without the message a link picked out (?m=), the rest kept as it was: "" when nothing is left. */
+export function withoutTarget(search: string): string {
+  const q = new URLSearchParams(search)
+  if (!q.has('m')) return search
+  q.delete('m')
+  const rest = q.toString()
+  return rest ? `?${rest}` : ''
+}
 /** Closing it: one step back when the room is that step, else to the room in place of the thread. */
 export const threadClosing = (roomId: string, fromRoom: boolean): -1 | { path: string; replace: true } => (fromRoom ? -1 : { path: `/rooms/${roomId}`, replace: true })
+
+/** The line of a room with no messages yet: "Send the first one" only where a message can be sent. A DM whose other
+ * person left the team is read-only (no message box, pages/Room.tsx), so it says just "No messages." (QA TC-1973). */
+export const roomEmptyKey = (room: Partial<Pick<Room, 'gone'>> | null | undefined) => (room?.gone ? 'rooms.emptyReadOnly' as const : 'rooms.empty' as const)
 
 /** "99+" past 99, like the Inbox count. */
 export const badgeText = (n: number) => (n > 99 ? '99+' : String(n))
@@ -301,27 +463,12 @@ export const badgeText = (n: number) => (n > 99 ? '99+' : String(n))
  * loadAround.) */
 export const TARGET_PAGES = 10
 
-// ---------------- the AI in a room (docs/DECISIONS.md "대화방의 트리나") ----------------
-/** The AI's entry in the "@" list fits the query when one of its names starts with it ("" too: it comes first). */
-export function aiMatches(query: string): boolean {
-  const q = query.toLocaleLowerCase()
-  return ROOM_AI_NAMES.some((n) => n.toLocaleLowerCase().startsWith(q))
-}
-
-/** The "@<AI name>" in a message, as pseudo-mentions for mentionParts (so they stand out like a person's). */
-export function aiMentionNames(body: string, people: { name: string }[] = []): { id: string; name: string }[] {
-  if (!roomAiCalled(body, people.map((p) => p.name))) return []
-  return ROOM_AI_NAMES.map((name) => ({ id: AI_MENTION_ID, name }))
-}
-export const AI_MENTION_ID = '@ai'
-
 // ---------------- "@전체" (docs/DECISIONS.md "@전체") ----------------
 /** "@전체" in the "@" list and in the box (no person has this id: user ids start with a letter or a digit). */
 export const ALL_MENTION_ID = '@all'
 /** Slack's words, which find "@전체" in the "@" list in every language too (beside each language's own word). */
 const MENTION_ALL_ALIASES = ['all', 'channel', 'everyone', 'みんな']
-/** "@전체"'s entry in the "@" list fits the query when one of its words starts with it ("" too: it comes right after the
- * AI). `words`: each language's word for it (rooms.mentionAll). */
+/** "@전체"'s entry in the "@" list fits the query when one of its words starts with it ("" too: it comes first). `words`: each language's word for it (rooms.mentionAll). */
 export function allMatches(query: string, words: readonly string[]): boolean {
   const q = query.toLocaleLowerCase()
   return [...words, ...MENTION_ALL_ALIASES].some((w) => w.toLocaleLowerCase().startsWith(q))
@@ -333,46 +480,10 @@ export const allMentionNames = (m: { mentionsAll?: boolean }, words: readonly st
 export const mentionsMe = (m: { mentions: readonly string[]; mentionsAll?: boolean; author?: { id: string } | null }, meId: string | null | undefined) =>
   !!meId && (m.mentions.includes(meId) || (!!m.mentionsAll && m.author?.id !== meId))
 
-/** A run of mine in its place: by turn id; steps the newer copy lacks (a state change carries none) are kept. */
-export function withRun(runs: RoomAiRun[], run: RoomAiRun): RoomAiRun[] {
-  const i = runs.findIndex((r) => r.turnId === run.turnId)
-  if (i < 0) return [...runs, run]
-  const prev = runs[i]!
-  const next = { ...run, steps: run.steps.length ? run.steps : prev.steps }
-  return runs.map((r, j) => (j === i ? next : r))
-}
 
-/** A step of one of my runs: replaced by id, or added at the end. */
-export function withRunStep(runs: RoomAiRun[], turnId: string, step: Step): RoomAiRun[] {
-  return runs.map((r) => {
-    if (r.turnId !== turnId) return r
-    const i = r.steps.findIndex((s) => s.id === step.id)
-    return { ...r, state: r.state === 'queued' ? 'running' : r.state, position: 0, steps: i < 0 ? [...r.steps, step] : r.steps.map((s, j) => (j === i ? step : s)) }
-  })
-}
-
-/** queue.position of a run of mine (0: it runs now). */
-export function withRunPosition(runs: RoomAiRun[], turnId: string, position: number): RoomAiRun[] {
-  return runs.map((r) => (r.turnId === turnId && (r.state === 'queued' || r.state === 'running') ? { ...r, state: position > 0 ? 'queued' : 'running', position } : r))
-}
-
-/** Is the run still working (its block shows the steps and Stop)? */
-export const runActive = (r: Pick<RoomAiRun, 'state'>) => r.state === 'queued' || r.state === 'running'
-
-/** What my question's answer is doing now, in plain words (the room shows no search patterns or paths): finding files,
- * reading a document (its name without folders or extension), looking at the web, or working. */
-export type RoomStepWords = { kind: 'find' } | { kind: 'read'; name: string } | { kind: 'web' } | { kind: 'work' }
-const FIND_TOOLS = new Set(['glob', 'grep', 'list', 'find_skills'])
-export function roomStepWords(step: Pick<Step, 'kind' | 'tool' | 'label'>): RoomStepWords {
-  if (step.kind === 'web_search' || step.tool === 'web_fetch' || step.tool === 'save_url') return { kind: 'web' }
-  if (step.tool && FIND_TOOLS.has(step.tool)) return { kind: 'find' }
-  // a file of the room read by the AI (room_file, "<verb> · <name>"): said like a team file read
-  if (step.tool === 'read' || step.tool === 'room_file') {
-    // "<verb> · <path>": the file's own name, without its folders and extension
-    const i = step.label.lastIndexOf(' · ')
-    const file = i < 0 ? '' : (step.label.slice(i + 3).split('/').filter(Boolean).at(-1) ?? '')
-    const name = file.replace(/\.[A-Za-z0-9]{1,8}$/, '').trim()
-    return name ? { kind: 'read', name } : { kind: 'find' }
-  }
-  return { kind: 'work' }
+/** "who: what" for a room's row; an app's card whose text starts with the app's name already says it once (audit 12-02
+ * #69: "QA1130 Notice: QA1130 Notice: …"). */
+export function previewLine(who: string | null, what: string): string {
+  if (!who) return what
+  return what === who || what.startsWith(`${who}:`) ? what : `${who}: ${what}`
 }

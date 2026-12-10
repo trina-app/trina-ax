@@ -1,4 +1,4 @@
-// shared/src/app-downloads.ts and scripts/edition-apps.ts: where an edition's apps are (Settings › Apps).
+// shared/src/app-downloads.ts and scripts/edition-apps.ts: where an edition's apps are (Settings › Get the apps).
 import { describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'

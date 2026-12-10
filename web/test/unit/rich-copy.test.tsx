@@ -19,6 +19,11 @@ describe('answer HTML', () => {
     expect(out).toContain('</tbody></table>')
   })
 
+  test('a copied answer keeps a Korean range as typed: one tilde is not strike (QA TC-r2a-02)', () => {
+    const out = html('3~12초: 핵심 팁 1~2개 ~~취소~~')
+    expect(out).toContain('3~12초: 핵심 팁 1~2개 <del>취소</del>')
+  })
+
   test('headings, bold, italics, strikethrough, lists, task lists, quotes and rules', () => {
     const out = html('## 요약\n\n각 일정을 **마일스톤(◆)**으로 *표시*하고 ~~취소~~\n\n- one\n- two\n\n1. first\n2. second\n\n- [x] done\n- [ ] todo\n\n> quoted\n\n---')
     expect(out).toContain('<h2>요약</h2>')
@@ -122,4 +127,13 @@ describe('writeRich: both flavours on the clipboard', () => {
     expect(plain).toEqual([data.plain])
     expect(await writeRich(data, { clipboard: null, ClipboardItem: null, copyEvent: () => false })).toBe(false)
   })
+})
+
+test('an answer with a table of millions of cells is not rendered for the clipboard (its plain text is copied)', () => {
+  const wide = 'a|'.repeat(1500) + '\n' + '-|'.repeat(1500) + '\n' + 'x\n'.repeat(998)
+  const t = performance.now()
+  expect(() => html(wide)).toThrow()
+  expect(() => html(wide.replace(/\n/g, '\r'))).toThrow()
+  expect(performance.now() - t).toBeLessThan(200)
+  expect(html('|a|b|\r\n|-|-|\r\n|1|2|')).toContain('<table')
 })

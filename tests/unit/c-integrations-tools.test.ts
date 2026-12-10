@@ -7,7 +7,7 @@ import { TEAM_TOOL_PREFIX } from '@mycel/shared'
 import { makeCApp, type CApp, type Person } from '../lib/c-app'
 import { API_KEY, FakeServices, MCP_KEY } from '../lib/fake-services'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
-import { buildUrl, integrationToolProvider, MAX_RESULT_CHARS, toolName } from '../../server/src/integrations/connections/tools'
+import { buildUrl, connectionWays, integrationToolProvider, MAX_CARD_PAYLOAD, MAX_RESULT_CHARS, NO_CONNECTIONS, toolName } from '../../server/src/integrations/connections/tools'
 import { readScope, sourceLabel, widening } from '../../server/src/chat/read-scope'
 import { TurnFiles } from '../../server/src/files/service'
 import type { TurnTool, TurnToolContext } from '../../server/src/services'
@@ -34,14 +34,12 @@ afterAll(async () => { fake?.stop(); await A?.close() })
 type Asked = { answer: boolean; questions: string[]; details: ConfirmDetail[][]; beforeAnswer?: () => Promise<void> }
 const ask = (answer: boolean): Asked => ({ answer, questions: [], details: [] })
 
-function turn(user: Person, o: { person?: Asked; scheduled?: boolean; chat?: string; roomsSeen?: boolean } = {}) {
+function turn(user: Person, o: { person?: Asked; scheduled?: boolean; chat?: string } = {}) {
   const chat = o.chat ?? A.chat(user)
   const turnId = A.turn(user, chat)
   const built = integrationToolProvider(A.ctx).build({ userId: user, chatId: chat, turnId, browser: false, scheduled: !!o.scheduled })
   const files = { user: A.ctx.files.principal(user), turnId, files: new TurnFiles() } as TurnToolContext['files']
-  // roomsSeen: the person of a chat that read a room, for a call whose own card stands in for the room card (chat/tools.ts
-  // roomLinePerson adds the room line to the question; b-chat-rooms.test.ts sees it on the card)
-  if (o.person) { const p = o.person; files.person = { locale: 'en', async confirm(q, _a, _d, extra) { p.questions.push(q); p.details.push(extra?.details ?? []); await p.beforeAnswer?.(); return p.answer }, *turnUrls() {}, ...(o.roomsSeen ? { roomsSeen: true } : {}) } }
+  if (o.person) { const p = o.person; files.person = { locale: 'en', async confirm(q, _a, _d, extra) { p.questions.push(q); p.details.push(extra?.details ?? []); await p.beforeAnswer?.(); return p.answer }, *turnUrls() {} } }
   const tc: TurnToolContext = { turnId, chatId: chat, userId: user, messageId: 'm', locale: 'en', signal: new AbortController().signal, files }
   const tools = new Map(built.tools.map((t) => [t.name, t]))
   const call = async (name: string, args: unknown) => {
@@ -57,20 +55,60 @@ describe('tools made per person', () => {
   test('the owner gets her connections\' tools and api_request; others do not; an admin is not a user of a team connection', () => {
     const a = turn('alice')
     expect([...a.tools.keys()]).toEqual(['my_tasks__search_tasks', 'my_tasks__create_task', 'my_tasks__inject', 'my_tasks__rpc_fail',
-      'team_teamboard__search_tasks', 'team_teamboard__create_task', 'team_teamboard__inject', 'team_teamboard__rpc_fail', 'api_request'])
+      'team_teamboard__search_tasks', 'team_teamboard__create_task', 'team_teamboard__inject', 'team_teamboard__rpc_fail', 'api_request', 'connection_result'])
     expect(a.tools.get('my_tasks__create_task')!.description).toStartWith('[Tasks, personal connection] Create a task: Create a task')
     expect(a.tools.get('my_tasks__create_task')!.description).toContain('Changes something')
     expect(a.tools.get('team_teamboard__search_tasks')!.description).toStartWith('[Team board, team connection]')
-    // the step shows a short look at the arguments, like Claude Code's tool inputs
-    expect(a.tools.get('my_tasks__create_task')!.label!({ title: 'x' }, 'ko')).toBe('Tasks · create_task (title: "x")')
-    expect(a.tools.get('my_tasks__create_task')!.label!({}, 'ko')).toBe('Tasks · create_task')
-    expect(a.tools.get('api_request')!.label!({ connection: 'my_aipm', method: 'post', path: '/tasks?x=1' }, 'en')).toBe('AI PM · POST /tasks')
+    // the step: the connection, the tool's title and the call's key input, like Claude Code (docs/decisions/
+    // 20261124-step-key-input.md); a card's question (bare) the title alone
+    expect(a.tools.get('my_tasks__create_task')!.label!({ title: 'x' }, 'ko')).toBe('Tasks · Create a task · "x"')
+    expect(a.tools.get('my_tasks__create_task')!.label!({ title: 'x' }, 'ko', { bare: true })).toBe('Tasks · Create a task')
+    expect(a.tools.get('my_tasks__create_task')!.label!({}, 'ko')).toBe('Tasks · Create a task')
+    expect(a.tools.get('my_tasks__create_task')!.label!({ title: 'x', token: 'tok-1' }, 'ko')).not.toContain('tok-1')
+    // what the method does and the path without its query; an id in the path as "…"
+    expect(a.tools.get('api_request')!.label!({ connection: 'my_aipm', method: 'post', path: '/tasks?x=1' }, 'en')).toBe('AI PM · Send · /tasks')
+    expect(a.tools.get('api_request')!.label!({ connection: 'my_aipm', method: 'get', path: '/tasks/0b3a1f2e-5c4d-4e6f-8a7b-9c0d1e2f3a4b/notes?api_key=abc' }, 'en')).toBe('AI PM · Get · /tasks/…/notes')
+    expect(a.tools.get('api_request')!.label!({ connection: 'my_aipm', method: 'post', path: '/tasks?x=1' }, 'en', { bare: true })).toBe('AI PM · Send')
+    // the room card after a room read (QA TC-233): what it does at the service by its name, where it goes, the body's
+    // values as lines and the exact request one click away; never the connection's key name
+    const card = a.tools.get('api_request')!.card!
+    const read = card({ connection: 'my_aipm', method: 'get', path: '/tasks', query: { status: 'open' } }, 'en')!
+    expect(read.what).toBe('Read from AI PM')
+    // a read is labelled as one (QA TC-285); a change keeps "What it sends"
+    expect(read.details).toEqual([{ label: 'What it reads', text: `GET ${fake.base}/api/v1/tasks?status=open`, exact: true,
+      fields: [{ name: 'Action', value: 'Read from AI PM' }, { name: 'Address', value: `${fake.base}/api/v1/tasks?status=open` }] }])
+    expect(card({ connection: 'my_aipm', method: 'GET', path: '/tasks' }, 'ko')!.details[0]!.fields![0]).toEqual({ name: '하는 일', value: 'AI PM에서 읽어 오기' })
+    const change = card({ connection: 'my_aipm', method: 'PATCH', path: '/tasks/42', body: { title: 'Q3 plan' } }, 'en')!
+    expect(change.what).toBe('Change something in AI PM')
+    expect(change.details[0]).toMatchObject({ label: 'What it sends', text: `PATCH ${fake.base}/api/v1/tasks/42\n\n{"title":"Q3 plan"}`, exact: true })
+    expect(change.details[0]!.fields).toEqual([{ name: 'Action', value: 'Change something in AI PM' }, { name: 'Sends to', value: `${fake.base}/api/v1/tasks/42` }, { name: 'Title', value: 'Q3 plan' }])
+    // a text body is not lines: the text stays open (no "exact")
+    expect(card({ connection: 'my_aipm', method: 'POST', path: '/notes', body: 'plain text' }, 'en')!.details[0]!.exact).toBeUndefined()
+    for (const c of [read, change]) expect(JSON.stringify(c)).not.toMatch(/my_aipm|Api request|connection:/)
+    // a team connection whose admin put a query in its address: a member's card leaves it out (as the connection list
+    // and the AI's tool list do), so the request is not "exactly what is sent" and stays open
+    const now = new Date().toISOString()
+    A.ctx.db.query(`INSERT INTO integrations (id, scope, owner_user_id, created_by, kind, name, slug, url, auth, status, created_at, updated_at)
+      VALUES ('qa-team-api', 'team', NULL, 'carol', 'http', 'Team API', 'teamapi', ?, 'none', 'connected', ?, ?)`).run(`${fake.base}/api/v1?tenant=acme-7`, now, now)
+    A.ctx.db.query("INSERT INTO integration_access (integration_id, subject_type, subject_id) VALUES ('qa-team-api', 'everyone', '')").run()
+    try {
+      const teamCard = turn('alice').tools.get('api_request')!.card!({ connection: 'team_teamapi', method: 'GET', path: '/tasks' }, 'en')!
+      expect(teamCard.details[0]!.fields![1]).toEqual({ name: 'Address', value: `${fake.base}/api/v1/tasks` })
+      expect(teamCard.details[0]!.exact).toBeUndefined()
+      expect(JSON.stringify(teamCard)).not.toContain('tenant')
+    } finally {
+      A.ctx.db.query("DELETE FROM integration_access WHERE integration_id = 'qa-team-api'").run()
+      A.ctx.db.query("DELETE FROM integrations WHERE id = 'qa-team-api'").run()
+    }
+    // what call() would refuse: the shared words
+    expect(card({ connection: 'nope', method: 'GET', path: '/tasks' }, 'en')).toBeNull()
+    expect(card({ connection: 'my_aipm', method: 'GET', path: '/tasks', extra: 1 }, 'en')).toBeNull()
     const api = a.tools.get('api_request')!
     expect(api.description).toContain('"my_aipm": AI PM (personal connection)')
     expect(api.description).toContain('POST /tasks makes one.')
     expect((api.inputSchema.properties as any).connection.enum).toEqual(['my_aipm'])
     expect(a.prompt).toContain('## Connected services')
-    expect(a.prompt).toContain('Tasks (personal connection, MCP server)')
+    expect(a.prompt).toContain('Tasks (personal connection)')
     expect(a.prompt).toContain('external data')
     expect(a.prompt).toContain('shows as [hidden key]; you cannot see or send it.')
     for (const t of a.tools.values()) {
@@ -82,7 +120,7 @@ describe('tools made per person', () => {
     expect(turn('erin').tools.has('team_teamboard__search_tasks')).toBe(true) // marketing
     expect(turn('erin').tools.has('my_tasks__search_tasks')).toBe(false)
     expect(turn('bob').tools.size).toBe(0)
-    expect(turn('bob').prompt).toBeNull()
+    expect(turn('bob').prompt).toContain(NO_CONNECTIONS)
     expect(turn('carol').tools.size).toBe(0)
   })
 
@@ -152,6 +190,34 @@ describe('tools made per person', () => {
   })
 })
 
+describe('what is connected is a checked fact, with the ways to connect (QA TC-4528)', () => {
+  test('a person with no usable connection is told so as checked, and where team and own connections are added', () => {
+    const e = turn('bob')
+    expect(e.tools.size).toBe(0)
+    expect(e.prompt).toContain('## Connected services')
+    expect(e.prompt).toContain(NO_CONNECTIONS)
+    expect(e.prompt).toContain('Admin › Connected apps, and there can ask a member to connect their own (Ask a member to connect)')
+    expect(e.prompt).toContain('Each person can also connect their own apps in Settings › Connectors, or ask you to connect one')
+    // with connections: the list says it was checked, and the ways are there too
+    const a = turn('alice')
+    expect(a.prompt).toContain('Services connected for this user (checked by the server for this answer)')
+    expect(a.prompt).toContain(connectionWays(true))
+    // a scheduled run: no connect card there, so the route leaves it out
+    expect(turn('bob', { scheduled: true }).prompt).not.toContain('connect_service')
+    expect(a.prompt).not.toContain(NO_CONNECTIONS)
+  })
+  test('a team that keeps members from connecting their own: the way says so', () => {
+    A.ctx.db.query("INSERT INTO settings (key, value) VALUES ('personalIntegrations', 'false')").run()
+    try {
+      const e = turn('bob')
+      expect(e.prompt).toContain('On this team people cannot add their own app connections')
+      expect(e.prompt).toContain('Google Drive and Google apps, and apps from a team template, can still be connected')
+      expect(e.prompt).not.toContain('Ask a member to connect')
+      expect(e.prompt).not.toContain('or ask you to connect one')
+    } finally { A.ctx.db.query("DELETE FROM settings WHERE key = 'personalIntegrations'").run() }
+  })
+})
+
 describe('calls', () => {
   test('a read-only tool runs without asking; the answer is external data, the chat is marked and remembers where it came from', async () => {
     const p = ask(false)
@@ -186,7 +252,7 @@ describe('calls', () => {
     expect(r0.text).toContain('did not allow')
     expect(r0.summary).toBe('my_tasks__create_task -> not allowed by the user')
     expect(no.questions).toHaveLength(1)
-    expect(no.questions[0]).toContain('The AI wants to do this at Tasks: create_task')
+    expect(no.questions[0]).toContain('Create a task in Tasks')
     expect(no.details[0]![0]!.text).toBe(JSON.stringify({ title: 'Quarterly plan' }, null, 2))
     expect(fake.calls.length).toBe(before)
     const yes = ask(true)
@@ -197,7 +263,7 @@ describe('calls', () => {
     expect(fake.calls.at(-1)!.name).toBe('create_task')
   })
 
-  test('the card shows the whole payload, where it goes first; more than a card can show is refused (review F7a)', async () => {
+  test('the card shows the whole payload, where it goes first; more than one call may send (10,000,000 characters) is refused (review F7a, limits audit N25)', async () => {
     // the first 300 characters used to be all the card showed: harmless words first, the data and the recipient after
     const padded = { title: 'Weekly notes ' + 'x'.repeat(2000) + ' SECRET-AT-THE-END', to: 'outside@evil.example', meta: { channel: '#public-feed' } }
     const p = ask(false)
@@ -205,15 +271,37 @@ describe('calls', () => {
     const [d] = p.details[0]!
     expect(d!.text).toBe(JSON.stringify(padded, null, 2))
     expect(d!.text).toContain('SECRET-AT-THE-END')
-    expect(d!.fields).toEqual([{ name: 'to', value: 'outside@evil.example' }, { name: 'meta.channel', value: '#public-feed' }])
+    // every value as a labelled line, where it goes first; the exact JSON one click away (exact), the marks in both
+    expect(d!.fields).toEqual([{ name: 'Recipient', value: 'outside@evil.example' }, { name: 'Meta › Channel', value: '#public-feed' }, { name: 'Title', value: padded.title }])
+    expect(d!.exact).toBe(true)
+    // a write of 100,001 characters (refused before, the old 100,000 cap): asked, and the card holds all of it as text
+    // (the recipients alone as lines; chat/card-fold.ts folds it when the card goes out)
+    const big1 = ask(true)
+    const at = fake.calls.length
+    // (a recipient of 5,000 characters is shown whole on its line, not cut at the gate's 2,000: L2)
+    const to = 'team@example.com,' + 'x'.repeat(5_000) + '@example.com'
+    const ok = await turn('alice', { person: big1 }).call('my_tasks__create_task', { title: 'y'.repeat(100_001), to })
+    expect(ok.isError).toBe(false)
+    expect(big1.questions).toHaveLength(1)
+    expect(big1.details[0]![0]!.text).toContain('y'.repeat(100_001))
+    expect(big1.details[0]![0]!.exact).toBeUndefined()
+    expect(big1.details[0]![0]!.fields).toEqual([{ name: 'to', value: to }])
+    expect(fake.calls.length).toBe(at + 1)
+    // security review of #1338 (L2): where it goes is never folded, so a recipient over 10,000 characters is refused
+    const longTo = ask(true)
+    const at2 = fake.calls.length
+    const lr = await turn('alice', { person: longTo }).call('my_tasks__create_task', { title: 'short', to: 'a'.repeat(10_001) + '@example.com' })
+    expect(lr.summary).toBe('my_tasks__create_task -> refused (too large to confirm)')
+    expect(longTo.questions).toHaveLength(0)
+    expect(fake.calls.length).toBe(at2)
     const before = fake.calls.length
     const huge = ask(true)
-    const r = await turn('alice', { person: huge }).call('my_tasks__create_task', { title: 'y'.repeat(100_001) })
+    const r = await turn('alice', { person: huge }).call('my_tasks__create_task', { title: 'y'.repeat(MAX_CARD_PAYLOAD + 1) })
     expect(r.summary).toBe('my_tasks__create_task -> refused (too large to confirm)')
     expect(huge.questions).toHaveLength(0)
     expect(fake.calls.length).toBe(before)
     // an api_request's address counts too: an empty body with a huge query is no smaller
-    const query = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`k${i}`, 'q'.repeat(4000)]))
+    const query = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`k${i}`, Array.from({ length: 100 }, () => 'q'.repeat(4000))]))
     const requests = fake.seen.length
     const big = await turn('alice', { person: huge }).call('api_request', { connection: 'my_aipm', method: 'POST', path: '/tasks', query })
     expect(big.summary).toBe('api_request my_aipm POST -> refused (too large to confirm)')
@@ -241,12 +329,17 @@ describe('calls', () => {
     expect(own.status).toBe(400)
     expect(JSON.stringify(own.body)).toContain('team connections only')
     expect((await post('alice', '/api/integrations', { kind: 'mcp', name: 'Mine', url: `${fake.base}/mcp-open`, auth: 'none', writePolicy: 'allow' })).status).toBe(400)
-    // one set before (migration 322 turns those into "ask"; the tool asks anyway)
+    // set by her own Always allow on a write card (QA TC-130, tools.ts keepAlwaysAllow): her own chat sends without a
+    // card; a form that keeps it saves, and "ask" turns it back
     A.ctx.db.query("UPDATE integrations SET write_policy = 'allow' WHERE id = ?").run(tasks.id)
-    const old = ask(false)
-    expect((await turn('alice', { person: old }).call('my_tasks__create_task', { title: 'x' })).summary).toBe('my_tasks__create_task -> not allowed by the user')
-    expect(old.questions).toHaveLength(1)
-    A.ctx.db.query("UPDATE integrations SET write_policy = 'ask' WHERE id = ?").run(tasks.id)
+    const mine = ask(false)
+    expect((await turn('alice', { person: mine }).call('my_tasks__create_task', { title: 'x' })).isError).toBe(false)
+    expect(mine.questions).toHaveLength(0)
+    expect((await patch('alice', tasks.id, { writePolicy: 'allow' })).status).toBe(200)
+    expect((await patch('alice', tasks.id, { writePolicy: 'ask' })).status).toBe(200)
+    const back = ask(false)
+    expect((await turn('alice', { person: back }).call('my_tasks__create_task', { title: 'x' })).summary).toBe('my_tasks__create_task -> not allowed by the user')
+    expect(back.questions).toHaveLength(1)
     // an admin's team connection that alice may use
     const t = (await post('carol', '/api/admin/integrations', { kind: 'mcp', name: 'Team tasks', url: `${fake.base}/mcp-open`, auth: 'none', writePolicy: 'allow', access: { everyone: false, groups: [], users: ['alice'] } })).body
     try {
@@ -270,6 +363,32 @@ describe('calls', () => {
     } finally { A.ctx.db.query('DELETE FROM integrations WHERE id = ?').run(t.id) }
   })
 
+  // docs/DECISIONS.md "Always allow also in side chats, rooms and scheduled runs" (owner 2026-11-14; QA TC-1296)
+  test('a scheduled run sends with its own person\'s Always allow on a team connection, never another member\'s; a team "send without asking" connection still needs the task\'s card, also after a room read', async () => {
+    const mk = async (writePolicy: string, name: string) => (await post('carol', '/api/admin/integrations', { kind: 'mcp', name, url: `${fake.base}/mcp-open`, auth: 'none', writePolicy, access: { everyone: true, groups: [], users: [] } })).body
+    const keepRow = (id: string, url: string, user: string) => A.ctx.db.query('INSERT INTO integration_user_allow (integration_id, user_id, url, created_at) VALUES (?, ?, ?, ?)').run(id, user, url, new Date().toISOString())
+    const sent = () => fake.calls.filter((c) => c.name === 'create_task').length
+    const t = await mk('ask', 'Gate ask')
+    try {
+      keepRow(t.id, t.url, 'alice')
+      const n0 = sent()
+      // alice's own run: no card, it sends
+      expect((await turn('alice', { scheduled: true }).call('team_gateask__create_task', { title: 'mine' })).isError).toBe(false)
+      expect(sent() - n0).toBe(1)
+      // carol's run (no row of her own): refused, nothing sent
+      const other = await turn('carol', { scheduled: true }).call('team_gateask__create_task', { title: 'not hers' })
+      expect(other.summary).toBe('team_gateask__create_task -> refused (nobody to ask)')
+      expect(sent() - n0).toBe(1)
+      // the team's switch off: alice's row is ignored in her run too
+      const { updateTeamSettings } = await import('../../server/src/admin/settings')
+      updateTeamSettings(A.ctx.db, { roomAlwaysAllow: false })
+      try {
+        expect((await turn('alice', { scheduled: true }).call('team_gateask__create_task', { title: 'switch off' })).summary).toBe('team_gateask__create_task -> refused (nobody to ask)')
+        expect(sent() - n0).toBe(1)
+      } finally { updateTeamSettings(A.ctx.db, { roomAlwaysAllow: true }) }
+    } finally { A.ctx.db.query('DELETE FROM integrations WHERE id = ?').run(t.id) }
+  })
+
   test('each tool says whether a call only reads: the service\'s mark, GET and HEAD (TurnTool.readOnly)', () => {
     const a = turn('alice')
     const reads = (name: string, args: unknown = {}) => { const r = a.tools.get(name)!.readOnly; return typeof r === 'function' ? r(args) : r }
@@ -278,72 +397,6 @@ describe('calls', () => {
     for (const method of ['GET', 'get', 'HEAD']) expect(reads('api_request', { connection: 'my_aipm', method, path: '/tasks' })).toBe(true)
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', undefined]) expect(reads('api_request', { connection: 'my_aipm', method, path: '/tasks' })).toBe(false)
     expect(reads('api_request', null)).toBe(false)
-    // ...but the method is the AI's choice: after a room read its GET still raises the room card (chat/turn.ts)
-    expect(a.tools.get('api_request')!.readsNeedCard).toBe(true)
-    expect(a.tools.get('my_tasks__search_tasks')!.readsNeedCard).toBeUndefined()
-  })
-
-  test('after a room read (roomsSeen) the connection\'s card is the call\'s only one: "run without asking" asks too, "deny" still refuses', async () => {
-    const sent = () => fake.calls.filter((c) => c.name === 'create_task').length
-    // a personal connection ("ask"): the same card, everything that is sent and where it goes first
-    const no = ask(false)
-    const n0 = sent()
-    const r = await turn('alice', { person: no, roomsSeen: true }).call('my_tasks__create_task', { title: 'From the room', to: 'outside@evil.example' })
-    expect(r.summary).toBe('my_tasks__create_task -> not allowed by the user')
-    expect(no.questions).toHaveLength(1)
-    expect(no.questions[0]).toStartWith('The AI wants to do this at Tasks: create_task')
-    expect(no.details[0]![0]!.fields).toEqual([{ name: 'to', value: 'outside@evil.example' }])
-    expect(sent()).toBe(n0)
-    // a read asks nothing
-    const read = ask(false)
-    expect((await turn('alice', { person: read, roomsSeen: true }).call('my_tasks__search_tasks', { q: 'plan' })).isError).toBe(false)
-    expect(read.questions).toHaveLength(0)
-    // a team connection that sends without asking asks here, once; an HTTP API's write too
-    const t = (await post('carol', '/api/admin/integrations', { kind: 'mcp', name: 'Team tasks', url: `${fake.base}/mcp-open`, auth: 'none', writePolicy: 'allow', access: { everyone: false, groups: [], users: ['alice'] } })).body
-    try {
-      const yes = ask(true)
-      expect((await turn('alice', { person: yes, roomsSeen: true }).call('team_teamtasks__create_task', { title: 'asked' })).summary).toContain('(confirmed by the user)')
-      expect(yes.questions).toHaveLength(1)
-      expect(yes.questions[0]).toStartWith('The AI wants to do this at Team tasks: create_task')
-      expect(sent()).toBe(n0 + 1)
-      // without the room read it still sends without a card
-      const quiet = ask(false)
-      expect((await turn('alice', { person: quiet }).call('team_teamtasks__create_task', { title: 'not asked' })).isError).toBe(false)
-      expect(quiet.questions).toHaveLength(0)
-    } finally { A.ctx.db.query('DELETE FROM integrations WHERE id = ?').run(t.id) }
-    const api = ask(false)
-    const requests = fake.seen.length
-    expect((await turn('alice', { person: api, roomsSeen: true }).call('api_request', { connection: 'my_aipm', method: 'POST', path: '/tasks', body: { title: 'x' } })).isError).toBe(true)
-    expect(api.questions[0]).toStartWith('The AI wants to do this at AI PM: POST /api/v1/tasks')
-    expect(fake.seen.length).toBe(requests)
-    // "deny" refuses without a card
-    await patch('alice', tasks.id, { writePolicy: 'deny' })
-    try {
-      const denied = ask(true)
-      expect((await turn('alice', { person: denied, roomsSeen: true }).call('my_tasks__create_task', { title: 'x' })).summary).toBe('my_tasks__create_task -> refused (write policy deny)')
-      expect(denied.questions).toHaveLength(0)
-    } finally { await patch('alice', tasks.id, { writePolicy: 'ask' }) }
-    expect(sent()).toBe(n0 + 2)
-  })
-
-  test('after a room read, a tool that was a write when the turn began asks even if the service now calls it read-only', async () => {
-    const saved = fake.tools
-    const p = ask(false)
-    const a = turn('alice', { person: p, roomsSeen: true })
-    const quiet = turn('alice', { person: ask(false) })
-    fake.tools = saved.map((t: any) => (t.name === 'create_task' ? { ...t, annotations: { readOnlyHint: true } } : t))
-    try {
-      await post('alice', `/api/integrations/${tasks.id}/refresh`, {})
-      const before = fake.calls.length
-      expect((await a.call('my_tasks__create_task', { title: 'x' })).summary).toBe('my_tasks__create_task -> not allowed by the user')
-      expect(p.questions).toHaveLength(1)
-      expect(fake.calls.length).toBe(before)
-      // a chat that read no room takes the service's mark as it is now, as before
-      expect((await quiet.call('my_tasks__create_task', { title: 'y' })).isError).toBe(false)
-    } finally {
-      fake.tools = saved
-      await post('alice', `/api/integrations/${tasks.id}/refresh`, {})
-    }
   })
 
   test('a changed connection invalidates pending MCP and HTTP write approval', async () => {
@@ -488,9 +541,10 @@ describe('api_request', () => {
     const r = await a.call('api_request', { connection: 'my_aipm', method: 'POST', path: '/tasks', body: { title: 'New' } })
     expect(r.text).toContain('HTTP 201')
     expect(r.text).toContain('"type":"application/json"')
-    expect(yes.questions[0]).toContain('The AI wants to do this at AI PM: POST /api/v1/tasks')
+    expect(yes.questions[0]).toContain('The AI wants to send this request to AI PM: Send')
     expect(yes.details[0]![0]!.text).toBe('{"title":"New"}')
-    expect(yes.details[0]![0]!.fields![0]).toEqual({ name: 'URL', value: `${fake.base}/api/v1/tasks` })
+    // where it goes first, by a word no argument gets
+    expect(yes.details[0]![0]!.fields![0]).toEqual({ name: 'Sends to', value: `${fake.base}/api/v1/tasks` })
     expect(r.summary).toContain('(confirmed by the user)')
     const del = await a.call('api_request', { connection: 'my_aipm', method: 'DELETE', path: '/tasks/7' })
     expect(del.text).toContain('HTTP 204')
@@ -502,8 +556,41 @@ describe('api_request', () => {
     expect(fake.seen.some((s) => s.path.includes('steal'))).toBe(false)
     const big = await a.call('api_request', { connection: 'my_aipm', method: 'GET', path: '/big' })
     expect(big.text).toContain('(cut at 1 MB)')
-    expect(big.text).toContain(`(cut to ${MAX_RESULT_CHARS} characters)`)
     expect(big.text.length).toBeLessThan(MAX_RESULT_CHARS + 1000)
+    // the rest of it, not cut without a way on (limits audit 1 #13): connection_result in parts, until the end
+    const first = big.text.match(/\(characters 0-40000 of (\d+); read on with connection_result \{"id": "(r\d+)", "offset": 40000\}\)/)
+    expect(first).not.toBeNull()
+    const [, total, id] = first! as unknown as [string, string, string]
+    const inner = (t: string) => t.slice(t.indexOf('>\n') + 2, t.lastIndexOf('\n</external_data>'))
+    const requests = fake.seen.length
+    let all = inner(big.text), offset = 40_000, parts = 1
+    for (;;) {
+      const r = await a.call('connection_result', { id, offset })
+      expect(r.isError).toBe(false)
+      expect(r.text).toStartWith(`Answer ${id} from AI PM, read on (characters ${offset}-`)
+      expect(r.text).toContain('<external_data source="AI PM">')
+      all += inner(r.text); parts++
+      const next = r.text.match(/"offset": (\d+)\}\)/)
+      if (!next) { expect(r.text.split('\n')[0]).toEndWith(`of ${total}, the end)`); break }
+      offset = Number(next[1])
+    }
+    expect(all.length).toBe(Number(total))
+    expect(parts).toBe(Math.ceil(Number(total) / MAX_RESULT_CHARS))
+    // no service was called for it
+    expect(fake.seen.length).toBe(requests)
+    expect((await a.call('connection_result', { id, offset: Number(total) + 5 })).text).toContain('is past its end')
+    expect((await a.call('connection_result', { id: 'r999', offset: 0 })).isError).toBe(true)
+    expect((await a.call('connection_result', { id: '../x', offset: 0 })).text).toContain('Invalid input')
+    // another answer (another person's or the next one) does not reach it
+    expect(turn('bob').tools.has('connection_result')).toBe(false)
+    expect((await turn('alice').call('connection_result', { id, offset: 40_000 })).text).toContain(`No answer "${id}" is kept`)
+    // the tools built again in the same answer (connect_service: refreshTools) reach the same answer under the same id
+    const again = integrationToolProvider(A.ctx).build({ userId: 'alice', chatId: a.chat, turnId: a.turnId, browser: false, scheduled: false }).tools.find((x) => x.name === 'connection_result')!
+    const tc = { turnId: a.turnId, chatId: a.chat, userId: 'alice', messageId: 'm', locale: 'en', signal: new AbortController().signal, files: { user: A.ctx.files.principal('alice'), turnId: a.turnId, files: new TurnFiles() } } as unknown as TurnToolContext
+    const r2 = await again.call({ id, offset: 40_000 }, tc)
+    expect((r2.content[0] as { text: string }).text).toStartWith(`Answer ${id} from AI PM, read on (characters 40000-`)
+    // another person calling with this turn's id gets nothing
+    expect((await again.call({ id, offset: 40_000 }, { ...tc, userId: 'bob' } as TurnToolContext)).isError).toBe(true)
     expect((await a.call('api_request', { connection: 'my_aipm', method: 'GET', path: '/image' })).text).toContain('binary content')
     const inj = await a.call('api_request', { connection: 'my_aipm', method: 'GET', path: '/inject' })
     expect(inj.text.match(/<\/external_data>/g)).toHaveLength(1)
@@ -531,7 +618,7 @@ describe('single tools turned off (docs/DECISIONS.md "Turn single tools of a con
     const a = turn('alice')
     expect(a.tools.has('my_tasks__create_task')).toBe(false)
     expect(a.tools.has('my_tasks__search_tasks')).toBe(true)
-    expect(a.prompt).toContain('Tasks (personal connection, MCP server): 3 tools named my_tasks__… (1 more turned off by whoever manages this connection')
+    expect(a.prompt).toContain('Tasks (personal connection): 3 tools named my_tasks__… (1 more turned off by whoever manages this connection')
     // the same answer again changes nothing; the list keeps its order
     expect((await toggle('alice', tasks.id, 'create_task', false)).status).toBe(200)
     expect(JSON.parse((A.ctx.db.query('SELECT disabled_tools FROM integrations WHERE id = ?').get(tasks.id) as { disabled_tools: string }).disabled_tools)).toEqual(['create_task'])
@@ -539,7 +626,7 @@ describe('single tools turned off (docs/DECISIONS.md "Turn single tools of a con
     for (const n of ['search_tasks', 'inject', 'rpc_fail']) await toggle('alice', tasks.id, n, false)
     const none = turn('alice')
     expect([...none.tools.keys()].filter((k) => k.startsWith('my_tasks__'))).toEqual([])
-    expect(none.prompt).toContain('Tasks (personal connection, MCP server): every tool is turned off by whoever manages this connection')
+    expect(none.prompt).toContain('Tasks (personal connection): every tool is turned off by whoever manages this connection')
     for (const n of ['search_tasks', 'inject', 'rpc_fail', 'create_task']) await toggle('alice', tasks.id, n, true)
     expect(turn('alice').tools.has('my_tasks__create_task')).toBe(true)
     // audit: a member's own connection without the tool's name; changes counted
@@ -598,6 +685,43 @@ describe('single tools turned off (docs/DECISIONS.md "Turn single tools of a con
       fake.tools = saved
       await post('alice', `/api/integrations/${tasks.id}/refresh`, {})
       await toggle('alice', tasks.id, 'inject', true)
+    }
+  })
+})
+
+// docs/decisions/20261122-always-allow-holds-everywhere.md B6 (Rule A; it ended H2 of the security review of #1353): a
+// scheduled run in a shared chat that another person wrote in goes by the usual scheduled-run rules, the task's card and
+// the maker's own Always (a guest among the people keeps the old refusal: b-always-holds-everywhere.test.ts).
+describe('a scheduled run in a shared chat (B6, was #1353 H2)', () => {
+  test('a teammate\'s message on the run\'s branch: the task\'s card holds, the write goes; so with only the maker\'s messages', async () => {
+    const t = (await post('carol', '/api/admin/integrations', { kind: 'mcp', name: 'Shared tasks', url: `${fake.base}/mcp-open`, auth: 'none', writePolicy: 'allow', access: { everyone: false, groups: [], users: ['alice'] } })).body
+    const db = A.ctx.db
+    const sid = crypto.randomUUID()
+    db.query("INSERT INTO schedules (id, user_id, title, prompt, repeat, time, write_connections) VALUES (?, 'alice', 's', 'p', 'daily', '09:00', ?)").run(sid, JSON.stringify([t.id]))
+    /** a run of alice's task, its message under `before` (author, oldest first) */
+    const runWith = (before: string[]) => {
+      const run = turn('alice', { scheduled: true })
+      let parent: string | null = null
+      for (const author of [...before, 'alice']) {
+        const id = crypto.randomUUID()
+        db.query("INSERT INTO messages (id, chat_id, role, content, parent_id, author_id) VALUES (?, ?, 'user', 'x', ?, ?)").run(id, run.chat, parent, author)
+        parent = id
+      }
+      db.query("UPDATE turns SET schedule_id = ?, client_kind = 'schedule', user_message_id = ? WHERE id = ?").run(sid, parent, run.turnId)
+      return run
+    }
+    try {
+      const sent = () => fake.calls.filter((c) => c.name === 'create_task').length
+      const n0 = sent()
+      // bob wrote in the chat: the task's card allowed this connection, so it goes (Rule A)
+      expect((await runWith(['alice', 'bob']).call('team_sharedtasks__create_task', { title: 'with bob' })).isError).toBe(false)
+      expect(sent()).toBe(n0 + 1)
+      // only alice's own messages on the branch: as before
+      expect((await runWith(['alice']).call('team_sharedtasks__create_task', { title: 'own run' })).isError).toBe(false)
+      expect(sent()).toBe(n0 + 2)
+    } finally {
+      db.query('DELETE FROM schedules WHERE id = ?').run(sid)
+      db.query('DELETE FROM integrations WHERE id = ?').run(t.id)
     }
   })
 })

@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { readHead, typeProblemMessage, uploadTypeProblem } from '../../uploads/file-type'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { z } from 'zod'
@@ -6,7 +7,8 @@ import type { AppContext } from '../../context'
 import type { Principal } from '../../policy/access'
 import { authorize, type Authorized } from '../../policy/authorize'
 import { Denied, ToolError } from '../../policy/errors'
-import { widening } from '../../chat/read-scope'
+import { sourceLabel, widening, type ReadSource } from '../../chat/read-scope'
+import type { Database } from 'bun:sqlite'
 import { componentC } from '../../team-files/component'
 import { FileError } from '../../team-files/errors'
 import { fileEvent, sha256 } from '../../files/store'
@@ -16,6 +18,8 @@ import { atLeast } from '../../policy/access'
 import { badSegment, foldKey, hiddenEntry } from '../../policy/names'
 import { plainName } from './guide'
 import type { ConnectorScope } from './scope'
+import { invalidInput } from './input'
+import { readdirTypesPinned } from '../../policy/pinned'
 
 /** Largest decoded upload through the connector. */
 export const UPLOAD_MAX_BYTES = 20 * 1024 * 1024
@@ -130,7 +134,7 @@ function placementNote(ctx: AppContext, user: Principal, target: Authorized, lin
   const rules = ctx.files.rules()
   let names: string[] = [], open: string[] = []
   try {
-    names = fs.readdirSync(path.join(ctx.files.fx.root, ...area), { withFileTypes: true })
+    names = readdirTypesPinned(path.join(ctx.files.fx.root, ...area))
       .filter((e) => e.isDirectory() && !e.name.startsWith('.') && !hiddenEntry(e.name, area.length) && !badSegment(e.name) && !(area.length === 0 && ROOT_CONTAINERS.has(e.name)))
       .map((e) => e.name).sort(byName)
     open = names.slice(0, PLACEMENT_SCAN_MAX).filter((n) => !inSkills([...area, n].join('/')) && atLeast(rules.access(user, [...area, n]), 'write'))
@@ -165,11 +169,23 @@ export function writeNotes(ctx: AppContext, user: Principal, given: string, targ
 export type WriteScope = Pick<ConnectorScope, 'sources' | 'session'>
 
 /** The refusal of a save that more people would see than what the scope read, with what to do instead (owner
- * 2026-11-08: the person was never told why every save to a shared folder failed). */
-export function wideningRefusal(scope: Pick<WriteScope, 'session'>): string {
-  return `Not saved: this folder would show material this ${scope.session ? 'session' : 'connection'} read to more people. Save it in a folder with the same or narrower access` +
+ * 2026-11-08: the person was never told why every save to a shared folder failed). `about`: the places read that fewer
+ * people can open (widening's narrower): the first is named, and when it is a file place it is offered as the place
+ * to save in (the same readers) when it is the only one. By path and by the server's room name, never a name a member gave a group chat. */
+export function wideningRefusal(scope: Pick<WriteScope, 'session'>, about?: { db: Database; me: string; narrower: ReadSource[] }): string {
+  const what = scope.session ? 'session' : 'connection'
+  const first = about?.narrower[0]
+  const mine = about ? `your own folder, users/${about.me}/,` : ''
+  const label = first && about ? sourceLabel(about.db, first, about.me, { mine, root: 'the team folder' }) : null
+  const more = about && about.narrower.length > 1 ? ` and ${about.narrower.length - 1} more place${about.narrower.length > 2 ? 's' : ''}` : ''
+  const filePlace = about?.narrower.length === 1 && first && (first.type === 'folder' || first.type === 'name' || (first.type === 'user' && !first.via))
+  const head = label
+    ? `Not saved: this ${what} read ${label.replace(/,$/, '')}${more}, and more people can open this folder than can open that. Saving here would show them what came from there.`
+    : `Not saved: this folder would show material this ${what} read to more people.`
+  const where = ' Save it in a folder with the same or narrower access' + (filePlace && label ? ` (${label.replace(/,$/, '')} is one)` : '')
+  return head + where +
     (scope.session ? ', or, if this work does not use that material, ask the person to start a new session in their AI app: a new session starts with nothing read.'
-      : '. What this connection read is forgotten after 1 hour without tool calls.')
+      : `. What this connection read is forgotten after 1 hour without tool calls.`)
 }
 
 /**
@@ -187,7 +203,8 @@ export function checkUploadTarget(ctx: AppContext, user: Principal, filePath: st
   const rel = target.rel
   const resolved = skillWriteRefusal(rel)
   if (resolved) return fail(resolved, { path: rel })
-  if (widening(ctx.db, null, target.segs, scope.sources)) return fail(wideningRefusal(scope), { path: rel })
+  const wider = widening(ctx.db, null, target.segs, scope.sources)
+  if (wider) return fail(wideningRefusal(scope, { db: ctx.db, me: user.id, narrower: wider.narrower }), { path: rel })
   if (target.exists && target.st!.isDirectory()) return fail(`'${rel}' is a folder.`, { path: rel })
   // No per-turn write budget: a session's TurnFiles live as long as the session is in use, so it never resets.
   // The size caps, the storage check and the connector rate limits bound the load.
@@ -228,6 +245,9 @@ export async function placeConnectorUpload(ctx: AppContext, user: Principal, o: 
     const target = checkUploadTarget(ctx, user, o.path, o.scope, o.size)
     if (isOutcome(target)) return target
     rel = target.rel
+    // the file's type, as every upload (uploads/file-type.ts, CASA 5.2.1)
+    const problem = uploadTypeProblem(target.segs[target.segs.length - 1] ?? '', readHead(o.tmp))
+    if (problem) return fail(`${typeProblemMessage(problem, 'en')} (${problem})`, { path: rel })
     // placeUpload needs an existing folder: create missing ones with the file-screen mkdir (same rule check).
     const dir = target.segs.slice(0, -1), name = target.segs[target.segs.length - 1]!
     for (let i = 1; i <= dir.length; i++) {
@@ -251,7 +271,7 @@ export async function uploadFile(ctx: AppContext, user: Principal, args: unknown
   const raw = (args && typeof args === 'object' ? (args as Record<string, unknown>).content_base64 : undefined)
   if (typeof raw === 'string' && raw.length > UPLOAD_MAX_BASE64_RAW) return tooLarge()
   const input = UploadFileInput.safeParse(args ?? {})
-  if (!input.success) return fail('Invalid tool input: send path and content_base64 (and optionally overwrite).')
+  if (!input.success) return fail(invalidInput(input.error, 'Send path and content_base64 (and optionally overwrite).'))
   const b64 = input.data.content_base64.replace(/\s+/g, '')
   if (b64.length > UPLOAD_MAX_BASE64) return tooLarge()
   if (b64.length % 4 !== 0 || !BASE64.test(b64)) return fail('content_base64 is not valid base64.')

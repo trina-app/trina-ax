@@ -21,7 +21,8 @@ import { confidentialTurn, externalSearch } from "../safe-ops/confidential"
 import type { Database } from 'bun:sqlite'
 import type { CredentialBroker } from '../credentials/broker'
 import { isCreditLimit } from '../credentials/store'
-import { overBudget, retryAfterSeconds, apiError, expectedAnswer, unreachable, toolPolicyOf, type ProxyTurnEvent, type TokenRow } from './model-proxy'
+import { providerError } from './anthropic-refusal'
+import { aliveSignal, overBudget, retryAfterSeconds, apiError, expectedAnswer, unreachable, toolPolicyOf, teamToolAllowed, type ProxyTurnEvent, type ToolPolicy, type TokenRow } from './model-proxy'
 
 export interface CodexPathDeps {
   db: Database
@@ -92,6 +93,67 @@ function checkTools(tools: unknown, depth = 0): string | null {
     if (type === 'web_search') (t as Record<string, unknown>).external_web_access = false
   }
   return null
+}
+
+/** Codex 0.163's own functions that stay on in the locked profile (engine/codex.ts): MCP resource reads and a question
+ * to the person, none of which reaches outside the turn. The real-Codex check (tests/engine/managed-real.ts) holds a
+ * new Codex to this same list before the engine follows it. */
+export const CODEX_BUILTIN_TOOLS: ReadonlySet<string> = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource', 'request_user_input'])
+/** Codex's standalone web search function (namespace `web`, engine/codex.ts supports_standalone_web_search) */
+const CODEX_WEB_TOOLS: ReadonlySet<string> = new Set(['run'])
+/** the namespace Codex puts our MCP server's tools in (mcp_servers.team) */
+const TEAM_NAMESPACE = 'mcp__team'
+
+/** The tool lists of a Responses request: the top-level `tools` and every `tools` array inside `input` (the
+ * `additional_tools` item of a "responses lite" model, checkContent), as deep as checkContent reads. */
+function toolLists(b: Record<string, unknown>): unknown[][] {
+  const out: unknown[][] = []
+  if (Array.isArray(b.tools)) out.push(b.tools)
+  const walk = (v: unknown, depth: number) => {
+    if (depth > 64 || !v || typeof v !== 'object') return
+    if (Array.isArray(v)) { for (const x of v) walk(x, depth + 1); return }
+    const o = v as Record<string, unknown>
+    if (Array.isArray(o.tools)) out.push(o.tools)
+    for (const [k, x] of Object.entries(o)) if (k !== 'tools' && k !== 'type' && typeof x === 'object' && x !== null) walk(x, depth + 1)
+  }
+  walk(b.input, 0)
+  return out
+}
+
+/**
+ * The tool names a Codex turn's model request may carry, as checkToolNames does for Claude (M1): our team tools in
+ * the `mcp__team` namespace on the turn's exact list (bookkeeping tools on any turn), Codex's inert built-ins
+ * (namespace `functions`), and only with web search its `web.run` and `web_search` tools. A flat function counts by
+ * the same names (`mcp__team__<tool>`, a built-in's own name). Any other namespace, a namespace in a namespace or any
+ * other name is outside the lockdown. Runs after checkResponsesRequest (the tool kinds). null = fine, else why not.
+ */
+export function checkCodexToolNames(body: unknown, policy: ToolPolicy): string | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null
+  const teamOk = teamToolAllowed(policy)
+  const bad: string[] = []
+  const fnName = (f: Record<string, unknown>) => (f.type === 'function' && typeof f.name === 'string' ? f.name : null)
+  for (const list of toolLists(body as Record<string, unknown>)) {
+    for (const t of list as Record<string, unknown>[]) {
+      if (!t || typeof t !== 'object') { bad.push(String(t)); continue }
+      if (t.type === 'web_search') { if (!policy.webSearch) bad.push('web_search'); continue }
+      if (t.type === 'namespace') {
+        const ns = typeof t.name === 'string' ? t.name : ''
+        const allowed = ns === TEAM_NAMESPACE ? teamOk : ns === 'functions' ? (n: string) => CODEX_BUILTIN_TOOLS.has(n)
+          : ns === 'web' && policy.webSearch ? (n: string) => CODEX_WEB_TOOLS.has(n) : null
+        const fns = Array.isArray(t.tools) ? (t.tools as Record<string, unknown>[]) : []
+        if (!allowed) { bad.push(`${ns || 'namespace'}.*`); continue }
+        for (const f of fns) {
+          const n = f && typeof f === 'object' ? fnName(f) : null
+          if (n === null || !allowed(n)) bad.push(`${ns}.${n ?? String((f as { type?: unknown })?.type)}`)
+        }
+        continue
+      }
+      const n = fnName(t)
+      if (n !== null && (CODEX_BUILTIN_TOOLS.has(n) || (n.startsWith(TEAM_NAMESPACE + '__') && teamOk(n.slice(TEAM_NAMESPACE.length + 2))))) continue
+      bad.push(n ?? String(t.type))
+    }
+  }
+  return bad.length ? `tools outside the lockdown: ${bad.slice(0, 10).map((x) => x.slice(0, 60)).join(', ')}` : null
 }
 
 /** null = forward (the body is changed in place: store false); else why the request is refused */
@@ -239,6 +301,14 @@ export async function handleCodex(req: Request, url: URL, d: CodexPathDeps): Pro
     d.refused(row, refused)
     return apiError(403, 'permission_error', `refused by the team server: ${refused}`)
   }
+  // the lockdown of the turn's tools by exact name, as on the Claude path (checkToolNames, M1): the answer stops
+  const outside = search ? null : checkCodexToolNames(parsed, toolPolicyOf(row))
+  if (outside) {
+    d.refused(row, outside)
+    d.log?.warn('model request refused: tools outside the lockdown', { turn: row.turn_id, reason: outside })
+    d.onTurnEvent?.(row.turn_id, { type: 'lockdown', reason: outside })
+    return apiError(403, 'permission_error', `refused by the team server: ${outside}`)
+  }
   // a page named by its address: nothing goes upstream, and the model is told what to use instead (a 403 would give
   // it only "aborted", and it would try again)
   const addresses = search ? searchAddresses(parsed) : []
@@ -287,6 +357,8 @@ export async function handleCodex(req: Request, url: URL, d: CodexPathDeps): Pro
     } catch { return null }
   }
 
+  // when it went out: a 401 of a request sent before a passed check belongs to that check (credentials/confirm.ts)
+  const sentAt = Date.now()
   let up = await send(cred)
   if (!up) return unreachable(req)
   if (up.status >= 300 && up.status < 400) {
@@ -303,7 +375,7 @@ export async function handleCodex(req: Request, url: URL, d: CodexPathDeps): Pro
     return apiError(status === 401 ? 403 : 429, status === 401 ? 'permission_error' : 'rate_limit_error', `the model service answered ${status} to this web search`)
   }
   if (up.status === 401) {
-    await up.body?.cancel().catch(() => {})
+    const first = await up.text().catch(() => '')
     if (cred.kind === 'chatgpt') {
       // one refresh (or the one another request just did), then one more try with the new access token
       const r = await d.broker.onUnauthorized(cred.credentialId, cred.inject.type === 'chatgpt' ? cred.inject.accessToken : '')
@@ -321,9 +393,21 @@ export async function handleCodex(req: Request, url: URL, d: CodexPathDeps): Pro
       up = await send(c2)
       if (!up) return unreachable(req)
     }
+    if (up.status === 401 && cred.kind === 'openai-api-key') {
+      // an OpenAI key: one free check (GET /models) before it is marked; it passes -> nothing marked, Codex retries the
+      // 503 on the same key (a refusal again marks it)
+      const r = await d.broker.confirmRefusal(cred.credentialId, sentAt, { status: 401, code: 'upstream_401', error: providerError(401, first) })
+      if (r === 'passed') {
+        d.log?.warn('model proxy: a 401 of an AI connection was not confirmed by its free check; Codex retries', { turn: row.turn_id, credential: cred.credentialId })
+        return apiError(503, 'api_error', 'the AI account is being checked again; try again')
+      }
+      d.onTurnEvent?.(row.turn_id, { type: 'credential', credentialId: cred.credentialId, reason: 'invalid' })
+      return apiError(403, 'permission_error', 'credential_invalid')
+    }
     if (up.status === 401) {
-      await up.body?.cancel().catch(() => {})
-      d.broker.markInvalid(cred.credentialId, 'upstream_401', 401)
+      // ChatGPT after its refresh and one retry: the refresh was the confirming check
+      const text = await up.text().catch(() => '')
+      d.broker.markInvalid(cred.credentialId, 'upstream_401', 401, providerError(401, text))
       d.onTurnEvent?.(row.turn_id, { type: 'credential', credentialId: cred.credentialId, reason: 'invalid' })
       // 403, not 401: Codex answers a 401 by refreshing its own (placeholder) login
       return apiError(403, 'permission_error', 'credential_invalid')
@@ -408,12 +492,14 @@ export async function handleCodex(req: Request, url: URL, d: CodexPathDeps): Pro
   if (up.status < 300 && up.body && sse) {
     // pass the stream through as it arrives
     const reader = up.body.getReader()
+    const alive = aliveSignal(row.turn_id, d.onTurnEvent)
     const stream = new ReadableStream<Uint8Array>({
       async pull(ctl) {
         try {
           const { value, done: end } = await reader.read()
           if (end) { done(); ctl.close(); return }
           ctl.enqueue(value)
+          alive()
           scan(value)
         } catch (e) { done(); ctl.error(e) }
       },

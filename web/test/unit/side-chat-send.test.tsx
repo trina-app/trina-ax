@@ -5,25 +5,24 @@
 // quotes something (a follow-up keeps the thread; a file or a message without a thread is the room; an older chat
 // without tokens is the room only). The control: "Send to room", or "Send to thread" with ▾ for the room; one click
 // sends at once (one request however many clicks while it goes), then "✓ Sent to … · View" with the focus on View and
-// a status line, kept for the session; the server's "confirm" opens only the confirm step with the target, 취소 gives
-// the focus back; a thread that is gone is one line under the answer and the room is offered; ids per click (reused
-// only for the confirm and a try again after no answer); never in a confidential chat; no toast.
+// a status line, kept for the session, and no toast (the click is the yes: docs/decisions/
+// 20261210-answer-share-just-sends.md; an older server that still asks first: a toast says so); a thread that is gone is one line under the answer and the room is offered; ids
+// per click (reused only for a try again after no answer); never in a confidential chat.
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
-import { act } from 'react'
 import { MemoryRouter } from 'react-router-dom'
-import { hideThreadRef, SIDE_CHAT_SEND, threadRefOf, threadRefToken, uuidv7, type Me } from '@mycel/shared/api'
+import { hideThreadRef, nearestThreadOf, SIDE_CHAT_SEND, sideQuoteOf, threadLineOf, threadRefOf, threadRefToken, uuidv7, type Me } from '@mycel/shared/api'
 import { AssistantMessage, UserMessage } from '../../src/components/chat/Messages'
-import { SideChatPanel, withQuote } from '../../src/components/rooms/SideChatPanel'
+import { SideChatPanel, withQuote, withThread } from '../../src/components/rooms/SideChatPanel'
 import type { SentHere } from '../../src/components/rooms/SendHere'
 import { translate, useLocaleStore } from '../../src/i18n'
 import { messageSeed } from '../../src/lib/sideChatAsk'
-import { keepThreadRef, quotedOf, sendTargets, type SendTarget } from '../../src/lib/sideChatSend'
+import { keepThreadRef, quotedOf, sendTargets, shownQuestion, type SendTarget } from '../../src/lib/sideChatSend'
 import { useChats } from '../../src/store/chats'
 import { useRooms } from '../../src/store/rooms'
 import { useSession } from '../../src/store/session'
 import { useSideChats } from '../../src/store/sideChats'
 import { useUi } from '../../src/store/ui'
-import { FakeEvent, installDom, mount, removeDom, type FakeElement, type Mounted } from './dom-host'
+import { installDom, mount, removeDom, type FakeElement, type Mounted } from './dom-host'
 import { CHAT, msg } from './fixtures'
 import { at, BEN, ME, message, room } from './rooms-fixtures'
 
@@ -104,6 +103,70 @@ test('the nearest earlier question that quotes something decides; a follow-up ke
   expect(sendTargets([q('q1', quoteOf(ROOT, 'x')), a('a1-again')]).get('a1-again')?.rootId).toBe(ROOT)
 })
 
+// ---------------- the thread line (the box's "Looking at this thread" chip) ----------------
+test('a thread line: the thread\'s id with who and when, no message text; read back as a thread, never as a quoted message or a file', () => {
+  const line = withThread({ rootId: ROOT, author: 'Ben', at: '2026-11-05T09:00:00.000Z' }, 'what was decided?', time)
+  expect(line).toBe(`> 🧵 Ben · Nov 5, 9:00 AM${threadRefToken(ROOT)}\n\nwhat was decided?`)
+  expect(threadRefOf(line)).toBe(ROOT)
+  expect(threadLineOf(line)).toEqual({ line: `> 🧵 Ben · Nov 5, 9:00 AM${threadRefToken(ROOT)}`, rootId: ROOT, author: 'Ben', at: 'Nov 5, 9:00 AM', question: 'what was decided?' })
+  expect(sideQuoteOf(line)).toEqual({ kind: 'thread', author: 'Ben', at: 'Nov 5, 9:00 AM', question: 'what was decided?' })
+  // a name with a line break cannot end the line early
+  expect(withThread({ rootId: ROOT, author: 'Be\nn', at: 'x' }, 'q', time).split('\n')).toHaveLength(3)
+  // files alone with the chip on: the line and nothing under it
+  expect(threadLineOf(withThread({ rootId: ROOT, author: 'Ben', at: 'x' }, '', time))?.question).toBe('')
+  // not a thread line: no id, a quoted message under the header, a file, a line further down
+  expect(threadLineOf('> 🧵 Ben · Nov 5\n\nq')).toBeNull()
+  expect(threadLineOf(`> 🧵 Ben · Nov 5${threadRefToken(ROOT)}\n> its text\n\nq`)).toBeNull()
+  expect(threadLineOf('> 📎 brief.pdf (file_id f-1 in this room)\n\nq')).toBeNull()
+  expect(threadLineOf(`hello\n> 🧵 Ben · Nov 5${threadRefToken(ROOT)}\n\nq`)).toBeNull()
+  expect(sideQuoteOf(quoteOf(ROOT, 'logo drafts?'))?.kind).toBe('message')
+  expect(sideQuoteOf('> 📎 brief.pdf (file_id f-1 in this room)\n\nq')?.kind).toBe('file')
+})
+
+test('a thread line counts for its own question only: the chip off (or the thread closed) is the room again; a quote still carries on', () => {
+  const lineOf = (root: string, ask: string) => withThread({ rootId: root, author: 'Ben', at: 'x' }, ask, time)
+  const t = sendTargets([
+    q('q1', lineOf(ROOT, 'what was decided?')), a('a1'),
+    q('q2', lineOf(ROOT, 'shorter')), a('a2'),
+    // the chip taken off: no line
+    q('q3', 'and in the room?'), a('a3'),
+    q('q4', 'more'), a('a4'),
+    // another thread open beside the chat
+    q('q5', lineOf(ROOT2, 'this one?')), a('a5'),
+    // a quoted message carries on, as before
+    q('q6', quoteOf(ROOT, 'logo drafts?')), a('a6'),
+    q('q7', 'shorter'), a('a7'),
+    q('q8', lineOf(ROOT2, 'back to the thread')), a('a8'),
+    q('q9', 'and now?'), a('a9'),
+  ])
+  expect(['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8', 'a9'].map((id) => t.get(id)?.rootId ?? null)).toEqual([ROOT, ROOT, null, null, ROOT2, ROOT, ROOT, ROOT2, null])
+  // who started the thread, without the line's mark (the confirm step and the menu name it)
+  expect(t.get('a1')).toEqual({ rootId: ROOT, head: 'Ben · Nov 5, 9:00 AM', text: '' })
+  // the same rule for the AI's post_to_room (shared nearestThreadOf: the questions above an answer, the nearest first)
+  expect(nearestThreadOf([lineOf(ROOT, 'q')])).toBe(ROOT)
+  expect(nearestThreadOf(['and in the room?', lineOf(ROOT, 'q')])).toBeNull()
+  expect(nearestThreadOf(['shorter', quoteOf(ROOT, 'x'), lineOf(ROOT2, 'q')])).toBe(ROOT)
+  expect(nearestThreadOf(['shorter', '> 📎 brief.pdf (file_id f-1 in this room)\n\nq', lineOf(ROOT2, 'q')])).toBeNull()
+  expect(nearestThreadOf(['plain', 'plainer'])).toBeNull()
+})
+
+test('a question with a thread line is copied and edited without it, and an edit keeps it', () => {
+  const original = withThread({ rootId: ROOT, author: 'Ben', at: 'x' }, 'what was decided?', time)
+  expect(shownQuestion(original, true)).toBe('what was decided?')
+  expect(keepThreadRef('what was decided, in Korean?', original, true)).toBe(original.replace('what was decided?', 'what was decided, in Korean?'))
+  expect(threadRefOf(keepThreadRef('anything else', original, true))).toBe(ROOT)
+  // a quoted message as before: shown without its token
+  expect(shownQuestion(quoteOf(ROOT, 'logo drafts?'), true)).toBe(hideThreadRef(quoteOf(ROOT, 'logo drafts?')))
+  expect(shownQuestion('plain', true)).toBe('plain')
+  // a chat that is no side chat shows no mark for such a line: typed by hand there, it stays as typed in copy and edit
+  expect(shownQuestion(original)).toBe(hideThreadRef(original))
+  expect(keepThreadRef(hideThreadRef(original), original)).toBe(original)
+  // who started the thread is gone: the line is the time alone, and still a thread line
+  const noName = withThread({ rootId: ROOT, author: '', at: 'x' }, 'q', time)
+  expect(noName).toBe(`> 🧵 Nov 5, 9:00 AM${threadRefToken(ROOT)}\n\nq`)
+  expect(threadLineOf(noName)).toMatchObject({ rootId: ROOT, author: 'Nov 5, 9:00 AM', at: '', question: 'q' })
+})
+
 test('an edit keeps the token while the quote\'s header line is the same; a quote rewritten or taken out leaves it', () => {
   const original = quoteOf(ROOT, 'logo drafts?')
   const shown = hideThreadRef(original)
@@ -145,7 +208,6 @@ let calls: { body: Record<string, unknown> }[] = []
 let answers: ({ status?: number; body: unknown } | 'network' | 'hold' | 'hold-network')[] = []
 let release: () => void = () => {}
 const sent = (o: { threadRootId?: string; cut?: boolean } = {}) => ({ status: 'sent', cut: !!o.cut, message: message({ roomId: team.id, seq: 20, author: ME, body: 'answer', sharedAnswer: { at: 0, cut: !!o.cut }, ...(o.threadRootId ? { threadRootId: o.threadRootId } : {}) }) })
-const confirmAnswer = { status: 'confirm', people: 3, places: [], otherPlaces: false, files: [{ name: 'logo-v2.png', path: 'users/ada/logo-v2.png', missing: false, attach: 'yes', unable: 3 }], provenance: null, confirmKey: 'k1' }
 function serve() {
   calls = []
   let n = 0
@@ -184,7 +246,6 @@ async function answerWith(target: SendTarget | null, o: { shareable?: boolean; i
 const thread: SendTarget = { rootId: ROOT, head: 'Ben · Nov 5, 9:00 AM', text: 'logo drafts by Friday?' }
 const body = (m: Mounted) => m.container.ownerDocument!.body
 const active = (m: Mounted) => m.container.ownerDocument!.activeElement
-const dialogTitle = (m: Mounted) => body(m).querySelector('[role="dialog"]')!.querySelector('h2')!.textContent
 
 test('no thread: "Send to room" sends at once; then "✓ Sent to room · View", the focus on View, said; View opens it; no toast', async () => {
   serve()
@@ -251,58 +312,25 @@ test('a thread: "Send to thread" sends there; cut says so; ▾ has one item, "Se
   }
 })
 
-test('the server asks first: only the confirm step, with the thread\'s message; yes sends with the same id; 취소 gives the focus back and the next click is a new id', async () => {
+test('an older server that still asks first: nothing went, a toast says so, and the next click is a new id', async () => {
   serve()
-  answers = [{ body: confirmAnswer }, { body: confirmAnswer }, { body: sent({ threadRootId: ROOT }) }]
-  const { m } = await answerWith(thread)
-  try {
-    await m.click('send-here-thread')
-    await m.until(() => body(m).querySelector('[data-testid="share-room-confirm"]'), 'the confirm step')
-    // no list, no search, no note: the target, the file row with its switch on, the primary button focused
-    expect(body(m).querySelector('[data-testid="share-room-list"]')).toBeNull()
-    expect(body(m).querySelector('[data-testid="share-room-note"]')).toBeNull()
-    expect(dialogTitle(m)).toBe(SIDE_CHAT_SEND.thread.en)
-    expect(m.get('share-room-to').textContent).toContain('Design review')
-    expect(m.get('share-room-thread').textContent).toBe('Ben · Nov 5, 9:00 AMlogo drafts by Friday?')
-    expect(m.get('share-room-confirm-send').textContent).toBe(en('shareRoom.sendAttached'))
-    expect(active(m)).toBe(m.get('share-room-confirm-send'))
-    // 취소: closed, the focus back on the control, nothing sent
-    await m.click('share-room-back')
-    expect(body(m).querySelector('[data-testid="share-room-confirm"]')).toBeNull()
-    await m.until(() => active(m) === m.get('send-here-thread'), 'the focus back on the control')
-    // a new click: a new id; asked, then yes: the same id with the key and the file
-    await m.click('send-here-thread')
-    await m.until(() => body(m).querySelector('[data-testid="share-room-confirm"]'), 'the confirm step again')
-    await m.click('share-room-confirm-send')
-    await m.until(() => m.find('send-here-sent'), 'the sent line')
-    expect(calls).toHaveLength(3)
-    expect(calls[1]!.body.clientMessageId).not.toBe(calls[0]!.body.clientMessageId)
-    expect(calls[2]!.body).toEqual({ roomId: team.id, threadRootId: ROOT, confirmKey: 'k1', attach: ['users/ada/logo-v2.png'], clientMessageId: calls[1]!.body.clientMessageId })
-    expect(body(m).querySelector('[data-testid="share-room-confirm"]')).toBeNull()
-    await m.until(() => active(m) === m.get('send-here-view'), 'the focus on View')
-  } finally {
-    await m.unmount()
-  }
-})
-
-test('Esc closes the confirm step too', async () => {
-  serve()
-  answers = [{ body: confirmAnswer }]
+  answers = [{ body: { status: 'confirm', people: 3, places: [], otherPlaces: false, files: [], provenance: null, confirmKey: 'k1' } }, { body: sent() }]
   const { m } = await answerWith(null)
   try {
     await m.click('send-here-room')
-    await m.until(() => body(m).querySelector('[data-testid="share-room-confirm"]'), 'the confirm step')
-    expect(dialogTitle(m)).toBe(SIDE_CHAT_SEND.room.en)
-    expect(m.find('share-room-thread')).toBeNull()
-    await act(async () => { active(m)!.dispatchEvent(new FakeEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })) })
-    expect(body(m).querySelector('[data-testid="share-room-confirm"]')).toBeNull()
-    await m.until(() => active(m) === m.get('send-here-room'), 'the focus back on the control')
+    await m.until(() => useUi.getState().toasts.length > 0, 'the toast')
+    expect(useUi.getState().toasts.at(-1)).toMatchObject({ level: 'warn', text: en('shareRoom.olderServer') })
+    expect(m.find('send-here-sent')).toBeNull()
+    expect(body(m).querySelector('[role="dialog"]')).toBeNull()
+    await m.click('send-here-room')
+    await m.until(() => m.find('send-here-sent'), 'sent')
+    expect(calls[1]!.body.clientMessageId).not.toBe(calls[0]!.body.clientMessageId)
   } finally {
     await m.unmount()
   }
 })
 
-test('a thread that is gone: one line under the answer, the room offered instead (for the session); no toast', async () => {
+test('a thread that is gone: one line under the answer (no toast), the room offered instead (for the session)', async () => {
   serve()
   answers = [{ status: 409, body: { error: { code: 'conflict', message: 'gone', params: { reason: 'thread_root' } } } }, { body: sent() }]
   const id = uuidv7()
@@ -377,26 +405,6 @@ test('the keyboard: ▾ opens its menu, Enter on its item sends to the room', as
     await m.click(item)
     await m.until(() => m.find('send-here-sent'), 'sent')
     expect(calls[0]!.body.threadRootId).toBeUndefined()
-  } finally {
-    await m.unmount()
-  }
-})
-
-test('the confirm step stays while its yes is on its way (Esc does nothing then): one message, one id', async () => {
-  serve()
-  answers = [{ body: confirmAnswer }, 'hold']
-  const { m } = await answerWith(thread)
-  try {
-    await m.click('send-here-thread')
-    await m.until(() => body(m).querySelector('[data-testid="share-room-confirm"]'), 'the confirm step')
-    await m.click('share-room-confirm-send')
-    await m.settle()
-    await act(async () => { active(m)!.dispatchEvent(new FakeEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })) })
-    expect(body(m).querySelector('[data-testid="share-room-confirm"]')).not.toBeNull()
-    release()
-    await m.until(() => m.find('send-here-sent'), 'sent')
-    expect(calls).toHaveLength(2)
-    expect(calls[1]!.body.clientMessageId).toBe(calls[0]!.body.clientMessageId)
   } finally {
     await m.unmount()
   }

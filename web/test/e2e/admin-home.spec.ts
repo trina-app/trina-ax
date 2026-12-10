@@ -1,17 +1,19 @@
 // Admin: Home first (what needs attention, then one card per area), a grouped menu that stays put while a page
 // scrolls, and explanations kept to one line with "More" (pages/admin/AdminLayout.tsx, Home.tsx, common.tsx OneLine).
 import { expect, test, type Page } from '@playwright/test'
+import { PRODUCT } from '@mycel/shared'
 import { CSRF_HEADER } from '@mycel/shared/api'
 import { DICTS, type MessageKey } from '../../src/i18n'
 import { turnWhen } from '../../src/lib/updateTurn'
 import { realErrors, reset, signIn, watchConsole } from './helpers'
+import { openAdmin } from './nav'
 
 const t = DICTS.en
 
 const MENU: [MessageKey, MessageKey[]][] = [
-  ['admin.group.people', ['admin.members', 'admin.groups', 'admin.folders']],
-  // the owner (this test signs in as the owner) also has Slack, owner-only (AdminLayout MENU)
-  ['admin.group.connections', ['admin.providers', 'admin.integrations', 'aiApps.title', 'admin.plugins', 'slack.admin.title']],
+  ['admin.group.people', ['admin.members', 'admin.groups', 'admin.folders', 'admin.signIn']],
+  // Slack is not a menu item (owner 2026-11-12): the owner finds it in Connected apps (Integrations.tsx)
+  ['admin.group.connections', ['admin.providers', 'admin.integrations', 'aiApps.title', 'admin.plugins']],
   ['admin.group.activity', ['admin.usage', 'admin.audit']],
   ['admin.group.team', ['admin.settings', 'admin.system']],
 ]
@@ -31,8 +33,7 @@ test('admin opens on Home: problems first, then one card per area, each opening 
   // a team service still waiting for its sign-in
   const made = await page.request.post('/api/admin/integrations', { headers: { [CSRF_HEADER]: '1' }, data: { kind: 'mcp', name: 'Notion', url: 'https://mcp.notion.com/mcp', auth: 'oauth', access: { everyone: true, groups: [], users: [] } } })
   expect(made.status()).toBe(201)
-  await page.getByTestId('team-menu').click()
-  await page.getByRole('menuitem', { name: t['sidebar.admin'], exact: true }).click()
+  await openAdmin(page)
   await expect(page).toHaveURL(/\/admin$/)
   // the menu's title is the team's ("Acme admin", with its logo)
   await expect(page.getByRole('heading', { level: 1, name: t['admin.teamTitle'].replace('{team}', 'Acme') })).toBeVisible()
@@ -43,7 +44,8 @@ test('admin opens on Home: problems first, then one card per area, each opening 
   await expect(menu.getByRole('link', { name: t['admin.home'], exact: true })).toHaveAttribute('aria-current', 'page')
   for (const [group, items] of MENU) {
     const g = menu.getByRole('group', { name: t[group] })
-    await expect(g.getByRole('link')).toHaveText(items.map((k) => t[k]))
+    // a label may name the product ("{product} MCP"): as the menu shows it
+    await expect(g.getByRole('link')).toHaveText(items.map((k) => t[k].replace('{product}', PRODUCT.displayName)))
     await expect(g.getByText(t[group], { exact: true })).toBeVisible()
   }
 
@@ -100,9 +102,28 @@ test('an engine nobody set up is no problem while another answers; the default o
   await expect(page.getByTestId('admin-home-providers')).toContainText('1 to fix')
 
   // a broken engine is listed even when it is not the default
-  engines = (b) => ({ ...b, engines: b.engines.map((e) => (e.id === 'codex' ? { ...e, status: 'version_unsupported' } : e)) })
+  engines = (b) => ({ ...b, engines: b.engines.map((e) => (e.id === 'codex' ? { ...e, status: 'error' } : e)) })
   await page.reload()
-  await expect(attention.getByRole('link', { name: `Codex: ${t['engines.status.version_unsupported']}` })).toBeVisible()
+  await expect(attention.getByRole('link', { name: `Codex: ${t['engines.status.error']}` })).toBeVisible()
+
+  // an untested version still answers: not on Home (no line, nothing to fix), and Claude alone on it is no "No AI";
+  // Diagnostics (Admin › System) names it with its detail, and AI providers says Connected without the version text
+  const pinned = 'This version has not been tested (pinned: 2.1.300; lockdown-tested: 2.1.300).'
+  engines = (b) => ({ ...b, engines: b.engines.map((e) => (e.id === 'claude-code' ? { ...e, status: 'version_unsupported', detail: pinned } : e)) })
+  await page.reload()
+  await expect(page.getByTestId('admin-home-providers')).toContainText('Default: Claude Code')
+  await expect(page.getByTestId('admin-home-providers')).not.toContainText('to fix')
+  await expect(page.getByText(t['engines.status.version_unsupported'])).toHaveCount(0)
+  await expect(page.getByTestId('attention-no-engine')).toHaveCount(0)
+  await page.goto('/admin/system')
+  const check = page.getByTestId('diagnostics').locator('li', { hasText: `Claude Code: ${t['engines.status.version_unsupported']}` })
+  await expect(check).toContainText(pinned)
+  await page.goto('/admin/providers')
+  const claude = page.locator('[data-engine="claude-code"]')
+  await expect(claude).toContainText(t['engines.status.ok'])
+  await expect(claude).not.toContainText(t['engines.status.version_unsupported'])
+  await expect(claude).not.toContainText('pinned')
+  await page.goto('/admin')
 
   // a set-up API engine whose key is refused is broken, not unused: listed
   engines = (b) => ({ ...b, engines: b.engines.map((e) => (e.id === 'api' ? { ...e, enabled: true, installed: true, status: 'not_logged_in' } : e)) })
@@ -164,7 +185,7 @@ test('Claude only waits for a limit to end, Codex and the API engine were never 
   await expect(page.getByTestId('admin-home-providers')).toContainText('1 to fix')
 })
 
-test('nothing to fix: Home says so in one line; an unknown admin page goes to Home', async ({ page }) => {
+test('nothing to fix: Home says so in one line; an unknown admin page says so, with a way to Home', async ({ page }) => {
   await start(page)
   await dismissHwp(page)
   await page.route('**/api/admin/engines', async (r) => {
@@ -181,11 +202,34 @@ test('nothing to fix: Home says so in one line; an unknown admin page goes to Ho
     const body = await res.json()
     await r.fulfill({ response: res, json: { ...body, checks: body.checks.map((c: object) => ({ ...c, status: 'ok' })) } })
   })
+  // an unknown admin page: "page not found" inside Admin (audit 2026-12-02 #50), its link goes to Home
   await page.goto('/admin/nothing-here')
+  await expect(page.getByTestId('admin-not-found')).toBeVisible()
+  await page.getByTestId('admin-not-found-home').click()
   await expect(page).toHaveURL(/\/admin$/)
   await expect(page.getByTestId('admin-all-good')).toHaveText(t['adminHome.allGood'])
   await expect(page.getByTestId('admin-attention')).toHaveCount(0)
   await expect(page.getByTestId('admin-home-system')).toContainText(t['adminHome.checksOk'])
+})
+
+test('a failed server check an admin can act on is on Home; the server\'s internals (socket paths) are in Diagnostics only', async ({ page }) => {
+  await start(page)
+  await dismissHwp(page)
+  await page.route('**/api/admin/diagnostics', async (r) => {
+    const res = await r.fetch()
+    const body = await res.json()
+    await r.fulfill({ response: res, json: { ...body, checks: [...body.checks.map((c: object) => ({ ...c, status: 'ok' })),
+      { id: 'sockets', group: 'engines', label: 'AI engine socket paths', status: 'fail', detail: '/tmp/x.sock (120)' },
+      { id: 'backups', group: 'backups', label: 'Backups', status: 'fail', detail: 'The last backup failed.' }] } })
+  })
+  await page.goto('/admin')
+  const attention = page.getByTestId('admin-attention')
+  await expect(attention.getByTestId('attention-check-backups')).toHaveText('Backups')
+  await expect(attention.getByTestId('attention-check-sockets')).toHaveCount(0)
+  await expect(page.getByText('AI engine socket paths')).toHaveCount(0)
+  await expect(page.getByTestId('admin-home-system')).toContainText('Backups')
+  await page.goto('/admin/system')
+  await expect(page.getByTestId('diagnostics')).toContainText('AI engine socket paths')
 })
 
 test('people who cannot use AI are named first, and the AI connections card counts them', async ({ page }) => {
@@ -211,23 +255,43 @@ test('an area that cannot be read says so on its card; the others still show', a
   await expect(page.getByTestId('admin-home-providers')).toContainText('Default: Claude Code')
 })
 
-test('the admin menu stays where it is while the page scrolls, on a wide screen and on a phone', async ({ page }) => {
+test('the admin menu stays where it is while the page scrolls on a wide screen; on a phone the page\'s bar does', async ({ page }) => {
   await start(page)
   for (const size of [{ width: 1360, height: 640 }, { width: 390, height: 700 }]) {
     await page.setViewportSize(size)
-    // Team settings, with the team's AI settings at its end: the longest admin page
-    await page.goto('/admin/settings')
+    const phone = size.width < 768
+    // Team settings, with the team's AI settings at its end: the longest admin page (a phone: its AI engine group, one
+    // page of its own there, pages/admin/teamSettingsGroups.ts)
+    await page.goto(phone ? '/admin/settings/ai' : '/admin/settings')
     await expect(page.getByTestId('engine-choice')).toBeVisible()
-    const menu = page.getByTestId('admin-menu')
+    const menu = page.getByTestId(phone ? 'phone-page-bar' : 'admin-menu')
     const before = (await menu.boundingBox())!
     const content = page.getByTestId('admin-content')
     expect(await content.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
     await content.evaluate((el) => el.scrollTo(0, el.scrollHeight))
     await expect.poll(() => content.evaluate((el) => el.scrollTop)).toBeGreaterThan(100)
     expect((await menu.boundingBox())!.y).toBe(before.y)
+    if (phone) {
+      await expect(page.getByTestId('admin-bar-title')).toHaveText(t['teamSettings.group.engine'])
+      await expect(page.getByTestId('admin-back')).toBeInViewport()
+      continue
+    }
     await expect(menu.getByRole('link', { name: t['admin.settings'], exact: true })).toBeInViewport()
     await expect(menu.getByRole('link', { name: t['admin.home'], exact: true })).toBeAttached()
   }
+})
+
+test('a short window: the menu brings the current page\'s row into view', async ({ page }) => {
+  await start(page)
+  // short enough that the menu scrolls whatever the fonts; Team settings is in its last group
+  await page.setViewportSize({ width: 1360, height: 440 })
+  await page.goto('/admin/settings')
+  const menu = page.getByTestId('admin-menu')
+  expect(await menu.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+  await expect(menu.getByRole('link', { name: t['admin.settings'], exact: true })).toBeInViewport()
+  // another page from the menu: its row too
+  await menu.getByRole('link', { name: t['admin.home'], exact: true }).click()
+  await expect(menu.getByRole('link', { name: t['admin.home'], exact: true })).toBeInViewport()
 })
 
 test('a long explanation stays on one line until "More" opens it', async ({ page }) => {
@@ -253,7 +317,7 @@ test('a new version is an attention item for the owner; a failed update status i
   await answerUpdate(page, () => ({ json: NEW_STATUS }))
   await page.goto('/admin')
   const row = page.getByTestId('attention-update')
-  await expect(row.getByRole('link', { name: t['adminHome.update.off'].replace('{version}', '0.3.0') })).toHaveAttribute('href', '/admin/system')
+  await expect(row.getByRole('link', { name: t['adminHome.update.off'].replace('{version}', '0.3.0') })).toHaveAttribute('href', '/admin/system/updates')
 
   // managed (hosted) installs are updated by the provider: no item
   await page.unroute('**/api/admin/update')
@@ -331,6 +395,20 @@ test('automatic updates on: the item says when it installs, with no button; a re
   await page.goto('/admin')
   await expect(page.getByTestId('attention-update')).toContainText(t['adminHome.update.rolloutNever'].replace('{version}', '0.3.0'))
   await expect(page.getByTestId('attention-update').getByRole('button', { name: t['adminHome.update.install'] })).toBeVisible()
+  // a release the publisher paused (hold 'paused', server/src/system/rollout.ts): says so, and offers no install (the
+  // server refuses it), automatic updates on or off
+  for (const json of [{ ...auto, hold: 'paused', turnAt: null }, { ...NEW_STATUS, auto: false, hold: 'paused' }, { ...auto, needsRoot: true, hold: 'paused', turnAt: null }]) {
+    await page.unroute('**/api/admin/update')
+    await answerUpdate(page, () => ({ json }))
+    await page.goto('/admin')
+    await expect(page.getByTestId('attention-update')).toContainText(t['adminHome.update.paused'].replace('{version}', '0.3.0').replace('{product}', PRODUCT.displayName))
+    await expect(page.getByTestId('attention-update').getByRole('button', { name: t['adminHome.update.install'] })).toHaveCount(0)
+    // Admin › System says the same and offers no install either (QA TC-361: it showed "New version" and Install update)
+    await page.goto('/admin/system/updates')
+    await expect(page.getByTestId('update-paused')).toHaveText(t['adminHome.update.paused'].replace('{version}', '0.3.0').replace('{product}', PRODUCT.displayName))
+    await expect(page.getByRole('button', { name: t['system.installUpdate'] })).toHaveCount(0)
+    await expect(page.getByTestId('update-needs-root')).toHaveCount(0)
+  }
   // a release that needs root waits for this server's turn too: the update timer installs it then; never by itself: the command
   {
     const turnAt = new Date(Date.now() + 3 * 86_400_000).toISOString()
@@ -351,7 +429,8 @@ test('automatic updates on: the item says when it installs, with no button; a re
   await answerUpdate(page, () => ({ json: { ...auto, hold: 'failed' } }))
   await page.goto('/admin')
   await expect(page.getByTestId('attention-update')).toContainText(t['adminHome.update.failed'].replace('{version}', '0.3.0'))
-  await expect(page.getByTestId('attention-update').getByRole('button', { name: t['adminHome.update.install'] })).toBeVisible()
+  // a version on hold: the same retry as Admin › System's ("Try this version again"), not "Install now"
+  await expect(page.getByTestId('attention-update').getByRole('button')).toHaveText([t['system.retryShort']])
 
   // needs root: the update timer installs it; no button
   await page.unroute('**/api/admin/update')
@@ -364,7 +443,7 @@ test('automatic updates on: the item says when it installs, with no button; a re
   await answerUpdate(page, () => ({ json: { ...auto, needsRoot: true, hold: 'root_failed' } }))
   await page.goto('/admin')
   await expect(page.getByTestId('attention-update')).toContainText(t['adminHome.update.rootFailed'].replace('{version}', '0.3.0'))
-  await expect(page.getByTestId('attention-update')).toHaveAttribute('href', '/admin/system')
+  await expect(page.getByTestId('attention-update')).toHaveAttribute('href', '/admin/system/updates')
   await page.unroute('**/api/admin/update')
   await answerUpdate(page, () => ({ json: { ...NEW_STATUS, needsRoot: true } }))
   await page.goto('/admin')
@@ -396,8 +475,11 @@ test('the HWP plugin to-do shows with a button to the plugin, and "not needed" k
   const row = page.getByTestId('attention-after-hwp-plugin')
   await expect(row).toContainText(t['adminHome.after.hwp-plugin'])
   await row.getByRole('button', { name: t['adminHome.after.hwp-plugin.go'] }).click()
-  await expect(page).toHaveURL(/\/admin\/plugins\?focus=app\.trina\.hwp-preview$/)
-  await expect(page.locator('[data-plugin="app.trina.hwp-preview"]').first()).toBeFocused()
+  // the plugin's page has its own address (TC-267); the to-do's ?focus= leads there
+  await expect(page).toHaveURL(/\/admin\/plugins\/app\.trina\.hwp-preview$/)
+  // the link opens the plugin's own page
+  await expect(page.getByTestId('plugin-detail')).toHaveAttribute('data-plugin', 'app.trina.hwp-preview')
+  await expect(page.getByTestId('plugin-back')).toBeFocused()
 
   await page.goto('/admin')
   await page.getByTestId('attention-after-hwp-plugin').getByRole('button', { name: t['adminHome.after.dismiss.label'].replace('{todo}', t['adminHome.after.hwp-plugin']) }).click()
@@ -446,4 +528,108 @@ test('an admin who is not the owner does not ask for the update status', async (
   await expect(page.getByTestId('admin-home-members')).toBeVisible()
   await expect(page.getByTestId('admin-home-system')).toBeVisible()
   expect(asked).toEqual([])
+})
+
+// QA TC-360 (docs/DECISIONS.md "Projects from before the update: one card, Add me to these"): the owner who lost team
+// projects at the update to members-only projects gets one card naming them, Add me to these (asks first, then she is
+// in all of them) and a dismiss; on a phone the same card is in the Admin list. Members get none.
+for (const vp of [{ name: '1440', size: { width: 1440, height: 900 } }, { name: '390', size: { width: 390, height: 844 } }]) {
+  test(`projects from before the update: one card, Add me to these, dismiss (${vp.name})`, async ({ page }) => {
+    const errors = watchConsole(page)
+    await page.setViewportSize(vp.size)
+    await start(page)
+    await dismissHwp(page)
+    const ids: Record<string, string> = {}
+    for (const [name, beforeUpdate] of [['Falcon', true], ['Harbor', true], ['Comet', false]] as const) {
+      const made = await page.request.post('/__test/project', { data: { name, by: 'bob', beforeUpdate, files: { 'plan.md': 'plan' } } })
+      ids[name] = ((await made.json()) as { id: string }).id
+    }
+    await page.goto('/admin')
+    const card = page.getByTestId('admin-old-projects')
+    await expect(card).toBeVisible()
+    await expect(card.getByRole('heading')).toHaveText('2 projects from before the update are for their members only now')
+    await expect(page.getByTestId('admin-old-projects-names')).toHaveText('Falcon, Harbor')
+    await expect(card).toContainText(t['adminHome.oldProjects.body'])
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    // the dismiss is a 44px target on a phone
+    if (vp.size.width < 768) expect((await page.getByTestId('admin-old-projects-dismiss').boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    await page.getByTestId('admin-old-projects-add').click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByRole('heading')).toHaveText('Add yourself to 2 projects?')
+    await expect(dialog).toContainText(t['projects.addMeBody'])
+    await dialog.getByTestId('dialog-confirm').click()
+    await expect(card).toHaveCount(0)
+    // she is in the two, and only those
+    const mine = ((await (await page.request.get('/api/projects')).json()) as { items: { name: string }[] }).items.map((p) => p.name).sort()
+    expect(mine).toEqual(['Falcon', 'Harbor'])
+    await page.goto(`/projects/${ids.Falcon}`)
+    await expect(page.getByTestId('composer-input')).toBeVisible()
+    await page.goto(`/projects/${ids.Comet}`)
+    await expect(page.getByTestId('project-members-only')).toBeVisible()
+    expect(realErrors(errors)).toEqual([])
+  })
+}
+
+test('projects from before the update: the dismiss keeps it closed; a member never gets the card', async ({ page }) => {
+  await start(page)
+  await dismissHwp(page)
+  await page.request.post('/__test/project', { data: { name: 'Falcon', by: 'bob', beforeUpdate: true } })
+  await page.goto('/admin')
+  await expect(page.getByTestId('admin-old-projects')).toBeVisible()
+  await page.getByTestId('admin-old-projects-dismiss').click()
+  await expect(page.getByTestId('admin-old-projects')).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByTestId('admin-home-members')).toBeVisible()
+  await expect(page.getByTestId('admin-old-projects')).toHaveCount(0)
+  // still not a member: the dismiss changes nothing else
+  expect(((await (await page.request.get('/api/projects')).json()) as { items: unknown[] }).items).toHaveLength(0)
+  // a member asks: nothing
+  await page.context().clearCookies()
+  await signIn(page, { username: 'bob', password: 'bob password 1' })
+  expect(((await (await page.request.get('/api/projects/update-notice')).json()) as { items: unknown[] }).items).toEqual([])
+})
+
+// QA TC-1509: with tasks running, Install update asks: wait for them (the default) or update now anyway (force); an
+// update that already waits says so on Admin › System and can go on now.
+test('updating with tasks running: wait or update now anyway; an update that waits says so', async ({ page }) => {
+  await start(page)
+  let status: Record<string, unknown> = { ...NEW_STATUS, running: 2, waiting: null }
+  await answerUpdate(page, () => ({ json: status }))
+  const sent: Record<string, unknown>[] = []
+  await page.route('**/api/admin/update', (r) => {
+    if (r.request().method() !== 'POST') return r.fallback()
+    sent.push(r.request().postDataJSON())
+    return r.fulfill({ status: 202, json: { jobId: 'job-upd' } })
+  })
+  await page.route('**/api/jobs/job-upd', (r) => r.fulfill({ json: { id: 'job-upd', kind: 'update', status: 'running', progress: null, message: 'An update is waiting for 2 running tasks to finish', result: null, error: null, createdAt: new Date().toISOString(), finishedAt: null } }))
+  await page.goto('/admin/system/updates')
+  await page.getByRole('button', { name: t['system.installUpdate'] }).click()
+  const dialog = page.getByRole('dialog', { name: t['system.installUpdate'] })
+  await expect(dialog.getByTestId('update-running')).toContainText('2 tasks are running now')
+  await expect(dialog.getByTestId('reauth-confirm')).toHaveText(t['system.updateWait'])
+  await dialog.getByTestId('reauth-password').fill('pw')
+  await dialog.getByTestId('update-anyway').click()
+  await expect.poll(() => sent.length).toBe(1)
+  expect(sent[0]).toMatchObject({ version: '0.3.0', force: true })
+
+  // an update that waits (this server's own): the line, and "Update now anyway" sends force
+  status = { ...NEW_STATUS, running: 1, waiting: { since: new Date().toISOString(), until: new Date(Date.now() + 1_800_000).toISOString(), skippable: true } }
+  await page.goto('/admin/system/updates')
+  await expect(page.getByTestId('update-waiting')).toHaveText('An update is waiting for 1 running task to finish.')
+  await page.getByTestId('update-waiting-anyway').click()
+  const anyway = page.getByRole('dialog', { name: t['system.updateAnyway'] })
+  await anyway.getByTestId('reauth-password').fill('pw')
+  await anyway.getByTestId('reauth-confirm').click()
+  await expect.poll(() => sent.length).toBe(2)
+  expect(sent[1]).toMatchObject({ force: true })
+
+  // root's update waits (not this server's): the line, no button; no task running: no line
+  status = { ...NEW_STATUS, running: 1, waiting: { since: new Date().toISOString(), until: new Date(Date.now() + 1_800_000).toISOString(), skippable: false } }
+  await page.goto('/admin/system/updates')
+  await expect(page.getByTestId('update-waiting')).toBeVisible()
+  await expect(page.getByTestId('update-waiting-anyway')).toHaveCount(0)
+  status = { ...NEW_STATUS, running: 0, waiting: { since: new Date().toISOString(), until: new Date().toISOString(), skippable: false } }
+  await page.goto('/admin/system/updates')
+  await expect(page.getByTestId('system-update')).toBeVisible()
+  await expect(page.getByTestId('update-waiting')).toHaveCount(0)
 })

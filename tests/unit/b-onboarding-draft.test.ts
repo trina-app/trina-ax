@@ -125,6 +125,21 @@ describe('draft rules (no server)', () => {
     expect(parseDraftAnswer('```json\n{"oneLine": "", "products": "", "tone": []}\n```', SITE)).toBeNull()
     expect(parseDraftAnswer('```json\n[1, 2]\n```', SITE)).toBeNull()
   })
+
+  test('the one-line intro is always filled when the draft names products (the invite introduces the team with it)', () => {
+    // the instructions ask for it from the products and customers when the pages do not say it in one sentence
+    for (const scope of [SITE, TEXT_SCOPE]) expect(draftSystemPrompt(scope, { locale: 'en' })).toContain('Always fill it when you filled products or audience')
+    // an answer that left it out anyway: the first line of the products, with the products' excerpt as its source
+    const p = parseDraftAnswer(JSON.stringify({ oneLine: '', products: '- Quiet desk fans for small offices\n- Fan repairs', audience: 'Small offices',
+      sources: [{ field: 'products', url: '', excerpt: 'quiet desk fans' }] }), TEXT_SCOPE)
+    expect(p?.oneLine).toBe('Quiet desk fans for small offices')
+    expect(p?.sources).toEqual([{ field: 'products', url: '', excerpt: 'quiet desk fans' }, { field: 'oneLine', url: '', excerpt: 'quiet desk fans' }])
+    // a given line is kept as it is; with no products there is nothing to write it from
+    expect(parseDraftAnswer(JSON.stringify({ oneLine: 'Acme makes fans.', products: 'Fans' }), TEXT_SCOPE)?.oneLine).toBe('Acme makes fans.')
+    expect(parseDraftAnswer(JSON.stringify({ oneLine: '', products: '', audience: 'Small offices' }), TEXT_SCOPE)?.oneLine).toBe('')
+    // at most the field's length
+    expect([...(parseDraftAnswer(JSON.stringify({ products: 'x'.repeat(400) }), TEXT_SCOPE)?.oneLine ?? '')].length).toBe(120)
+  })
 })
 
 describe('the page lines of a draft answer (no server)', () => {
@@ -314,12 +329,13 @@ describe('draft turns', () => {
 
   test('from pasted text: no tool at all (only the refused team file tools are listed), the text after the request line', async () => {
     fetched.length = 0
-    const text = 'Acme makes quiet desk fans for small offices.\n' + fake({ echo: 'tools' }, { say: '\n=====\n' }, { tool: 'read', args: { file_path: 'skills/team-rules.md' }, sayResult: true }, { say: '\n=====\n' }, { echo: 'message' })
+    const text = 'Acme makes quiet desk fans for small offices.\n' + fake({ tool: 'read', args: { file_path: 'skills/team-rules.md' }, sayResult: true }, { say: '\n=====\n' }, { echo: 'tools' }, { say: '\n=====\n' }, { echo: 'message' })
     const r = await h.api('carol').call(API.startProfileDraft, { body: { text } })
     expect(r).toMatchObject({ website: '', site: null })
     await settled('carol', r.chatId)
     const msgs = await h.api('carol').call(API.listMessages, { params: { id: r.chatId } })
-    const [tools, read, message] = msgs.items.at(-1)!.content.split('\n=====\n')
+    // (the read first: text before a call in a Korean-language turn is interim, docs/decisions/20261122-interim-text-not-answer.md)
+    const [read, tools, message] = msgs.items.at(-1)!.content.split('\n=====\n')
     expect(tools).toBe('edit,glob,grep,list,read,write')
     expect(read).toContain('team files are not available here')
     expect(message).toContain('Acme makes quiet desk fans for small offices.')
@@ -352,7 +368,8 @@ describe('draft turns', () => {
       expect(plain.tools).toContain('preview_start')
       expect(plain.policy).toMatchObject({ agent: true, webSearch: true })
       const draft = await sendDesk(chatId)
-      expect(draft.builtins).toBe('')
+      // no built-in tool but Claude Code's tool search, which reads only the turn's own tools (docs/decisions/20261201-parity-batch1.md)
+      expect(draft.builtins).toBe('ToolSearch')
       expect(draft.agents).toBe(false)
       expect(draft.tools).toEqual(['edit', 'glob', 'grep', 'list', 'read', 'web_fetch', 'write'])
       expect(draft.policy.agent).toBe(false)
@@ -387,8 +404,6 @@ describe('draft turns', () => {
         expect(ids, q).not.toContain(chatId)
       }
       expect(await list('초안')).toEqual([plain.id])
-      const frequent = await h.api('carol').call(API.frequentQuestions)
-      expect(frequent.items.filter((x) => x.question.includes('acme.co.kr'))).toEqual([])
       // read by id as before
       expect((await settled('carol', r.chatId)).status).toBe('done')
       expect((await h.api('carol').call(API.getChat, { params: { id: r.chatId } })).id).toBe(r.chatId)
@@ -454,7 +469,9 @@ describe('draft turns with the real web_fetch (a local server stands in for the 
     expect(parts[4]).toContain('Only pages of acme.example')
     expect(parts.join('\n')).not.toContain('EVIL-CANARY')
     expect(parts.join('\n')).not.toContain('TEAM-CANARY')
-    expect(hits).toEqual(['www.acme.example/', 'www.acme.example/about', 'www.acme.example/go'])
+    // the two almost empty pages each had their site's sitemap read (the same host only, tools/page-data.ts)
+    expect(hits.filter((x) => !x.endsWith('/sitemap.xml'))).toEqual(['www.acme.example/', 'www.acme.example/about', 'www.acme.example/go'])
+    expect([...new Set(hits.filter((x) => x.endsWith('/sitemap.xml')))]).toEqual(['www.acme.example/sitemap.xml'])
     expect(sock.frames.some((f) => f.type === 'turn.request')).toBe(false)
     sock.close()
   })

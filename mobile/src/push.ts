@@ -1,6 +1,7 @@
 // Native push: the OS permission prompt and the phone's APNs/FCM device token. Nothing here talks to a server; the
 // signed-in web page receives the token through the bridge (push-token-v1) and registers it with its own team.
 import Constants from 'expo-constants'
+import { requireOptionalNativeModule } from 'expo'
 import { fetch } from 'expo/fetch'
 import * as SecureStore from 'expo-secure-store'
 import * as Application from 'expo-application'
@@ -11,12 +12,16 @@ import { parseTeamAddress } from './address'
 import type { DeviceDeps, Slot } from './device'
 import * as Crypto from 'expo-crypto'
 import { LABEL_ITEM, LABEL_SERVICE, LabelStore } from './labels'
+import { secureSlot } from './secure'
 import { tappedNotificationPath, type PushEnvironment, type PushPermission, type PushToken } from './protocol'
 import { permissionFrom } from './permission'
+import { AppBadge, askBadgeAgain, PERMISSION_REQUEST, setsIconNumber, SYNC_CODE } from './badge'
 
 export const CHANNEL_ID = 'default'
 // set once this app has asked the OS (src/permission.ts: Android tells "not asked yet" from "turned off" by it)
-const ASKED = 'team-ax.push-asked'
+const ASKED = secureSlot('team-ax.push-asked')
+// set once this app has asked iOS for the icon number after notifications were already on (src/badge.ts askBadgeAgain)
+const ASKED_BADGE = secureSlot('team-ax.push-badge-asked')
 let asking: Promise<PushToken> | null = null
 
 /** Built with push: iOS always (aps-environment entitlement); Android only when the build has an FCM config file. */
@@ -39,7 +44,7 @@ export async function notificationPermission(): Promise<PushPermission> {
   if (!pushBuilt()) throw new PushRefused('push_unavailable')
   const status = await Notifications.getPermissionsAsync()
   const askedBefore = Platform.OS === 'android' && status.status !== 'granted' && status.canAskAgain
-    && (await SecureStore.getItemAsync(ASKED).catch(() => null) === '1' || !!(await devices.current.get().catch(() => null)))
+    && (await ASKED.get().catch(() => null) === '1' || !!(await devices.current.get().catch(() => null)))
   return permissionFrom({ status: status.status, canAskAgain: status.canAskAgain, android: Platform.OS === 'android', askedBefore })
 }
 
@@ -63,11 +68,18 @@ export function devicePushToken(channelName: string): Promise<PushToken> {
     // Android 13+ shows the permission dialog only once a channel exists.
     if (Platform.OS === 'android') await Notifications.setNotificationChannelAsync(CHANNEL_ID, { name: channelName, importance: Notifications.AndroidImportance.HIGH })
     let status = await Notifications.getPermissionsAsync()
-    await SecureStore.setItemAsync(ASKED, '1').catch(() => {})
+    await ASKED.set('1').catch(() => {})
     // Not 'undetermined' only: Android 13+ reports 'denied' (canAskAgain) before the first question, because
     // notifications are off until the person allows them. iOS says canAskAgain=false once the person has answered.
-    if (status.status !== 'granted' && status.canAskAgain) status = await Notifications.requestPermissionsAsync({ ios: { allowAlert: true, allowBadge: false, allowSound: true } })
+    // The icon number is asked for with the rest (QA TC-408: it was not, so iOS never showed one).
+    if (status.status !== 'granted' && status.canAskAgain) status = await Notifications.requestPermissionsAsync(PERMISSION_REQUEST)
     if (status.status !== 'granted') throw new PushRefused('push_denied')
+    // An iPhone that said yes before this app asked for the number: asked once more; iOS shows no second dialog and
+    // keeps the person's answer (Settings › Notifications › Badges turns it on there)
+    if (askBadgeAgain({ ios: Platform.OS === 'ios', status: status.status, allowsBadge: status.ios?.allowsBadge, askedBadge: await ASKED_BADGE.get().catch(() => null) === '1' })) {
+      await ASKED_BADGE.set('1').catch(() => {})
+      await Notifications.requestPermissionsAsync(PERMISSION_REQUEST).catch(() => null)
+    }
     let token: Notifications.DevicePushToken
     try { token = await Notifications.getDevicePushTokenAsync() } catch {
       console.log('push: the OS gave no device token; push stays off')
@@ -80,10 +92,20 @@ export function devicePushToken(channelName: string): Promise<PushToken> {
 }
 
 /** In the foreground the web app already shows new things live: keep the notification in the list, no banner/sound.
- * The web app plays its own room sound while it is on screen (web/src/lib/roomSound.ts), so the open app has one. */
+ * The web app plays its own room sound while it is on screen (web/src/lib/roomSound.ts), so the open app has one, and
+ * sets the icon's number itself (badge-v1: its own count, the newest), so a push's number does not replace it. */
 export function quietForeground() {
   // Never let notifications break the app (an Android build without FCM has no push at all).
-  try { Notifications.setNotificationHandler({ handleNotification: async () => ({ shouldShowBanner: false, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false }) }) }
+  // a silent sync (an iPhone's number after reads elsewhere) is never listed; on an iPhone with modules/push-sync the
+  // notices it lists leave Notification Center here too (iOS may hand the open app a sync with a number as a
+  // notification to present rather than, or as well as, to the app delegate; removing twice changes nothing)
+  try {
+    Notifications.setNotificationHandler({ handleNotification: async (n) => {
+      const data = n.request.content.data
+      if (data?.code === SYNC_CODE && typeof data.clear === 'string') void pushSyncModule?.clear(data.clear).catch(() => false)
+      return { shouldShowBanner: false, shouldShowList: data?.code !== SYNC_CODE, shouldPlaySound: false, shouldSetBadge: false }
+    } })
+  }
   catch { console.log('push: notification handler unavailable') }
 }
 
@@ -107,31 +129,46 @@ function listenForTaps(teamSince: () => number, device: () => string | null, ope
   return () => sub.remove()
 }
 
-/** Changing team or signing out: notifications of that team or account (they may name people) must not stay on screen. */
-export function forgetDelivered() { void Notifications.dismissAllNotificationsAsync().catch(() => {}) }
+/** The app icon's number (badge-v1, src/badge.ts). Never throws: a build or launcher without badges changes nothing.
+ * iPhone only (setsIconNumber): on Android setBadgeCountAsync is never called, not even with 0, and the launcher counts
+ * the notifications in the tray. */
+export const appBadge = new AppBadge(async n => { if (pushBuilt() && setsIconNumber(Platform.OS)) await Notifications.setBadgeCountAsync(n) })
 
-/** The keychain item the notification extension reads (src/labels.ts): only on an iPhone build with the extension (the
- * edition's shared keychain group in extra.pushLabels), readable after the phone's first unlock (the extension runs
- * while it is locked), never in a backup or on another phone. null: no extension, so no names in notifications. */
+/** The iPhone's native sync handler is in this build (modules/push-sync): it removes the delivered notifications a silent
+ * sync lists, in the background or while the app is open, with no JS (src/badge.ts takesClear). */
+const pushSyncModule = Platform.OS === 'ios' ? requireOptionalNativeModule<{ clear(list: string): Promise<boolean> }>('PushSync') : null
+export const pushSyncNative = pushSyncModule !== null
+
+/** Changing team or signing out: notifications of that team or account (they may name people) must not stay on screen,
+ * and its number goes from the icon (an iPhone's; on Android the cleared tray clears the launcher's count). */
+export function forgetDelivered() { void Notifications.dismissAllNotificationsAsync().catch(() => {}); void appBadge.clear() }
+
+/** The label item (src/labels.ts). iPhone: the keychain item the notification extension reads, only on a build with the
+ * extension (the edition's shared keychain group in extra.pushLabels), readable after the phone's first unlock (the
+ * extension runs while it is locked), never in a backup or on another phone. Android: the app's own module
+ * (modules/push-label), whose messaging service reads it; encrypted with a key in the Android Keystore, so never readable
+ * from a backup or on another phone. null: no extension or module, so no names in notifications. */
 export const labels: LabelStore | null = (() => {
+  if (!pushBuilt()) return null
+  const deps = { random: () => Crypto.getRandomBytesAsync(32), sha256Hex: (text: string) => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, text, { encoding: Crypto.CryptoEncoding.HEX }) }
+  if (Platform.OS === 'android') {
+    const native = requireOptionalNativeModule<{ getItem(): Promise<string | null>; setItem(value: string | null): Promise<void> }>('PushLabel')
+    return native ? new LabelStore({ slot: { get: () => native.getItem(), set: value => native.setItem(value) }, ...deps }) : null
+  }
   const setup = Constants.expoConfig?.extra?.pushLabels as { accessGroup?: unknown } | null | undefined
   const accessGroup = typeof setup?.accessGroup === 'string' && /^[A-Z0-9]{10}\.[a-z0-9.]+\.notifications$/.test(setup.accessGroup) ? setup.accessGroup : null
-  if (Platform.OS !== 'ios' || !accessGroup || !pushBuilt()) return null
+  if (Platform.OS !== 'ios' || !accessGroup) return null
   const options: SecureStore.SecureStoreOptions = { keychainService: LABEL_SERVICE, accessGroup, keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY }
   const slot: Slot = {
     get: () => SecureStore.getItemAsync(LABEL_ITEM, options),
     set: value => value === null ? SecureStore.deleteItemAsync(LABEL_ITEM, options) : SecureStore.setItemAsync(LABEL_ITEM, value, options),
   }
-  return new LabelStore({ slot, random: () => Crypto.getRandomBytesAsync(32), sha256Hex: text => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, text, { encoding: Crypto.CryptoEncoding.HEX }) })
+  return new LabelStore({ slot, ...deps })
 })()
 
-const slot = (key: string): Slot => ({
-  get: () => SecureStore.getItemAsync(key),
-  set: value => value === null ? SecureStore.deleteItemAsync(key) : SecureStore.setItemAsync(key, value),
-})
 /** The device registered with the current team and the removals owed to teams left (src/device.ts). */
 export const devices: DeviceDeps = {
-  current: slot('team-ax.push-device'), pending: slot('team-ax.push-pending'), now: Date.now,
+  current: secureSlot('team-ax.push-device'), pending: secureSlot('team-ax.push-pending'), now: Date.now,
   // POST /api/push/devices/<id>/remove with the removal key: no session (the team was left), done unless the server
   // could not be reached or failed (5xx / 429), which leaves it owed for the next app start.
   async remove(d) {

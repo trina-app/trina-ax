@@ -133,17 +133,13 @@ test('a chip opens its file in the viewer: the page only in the sandbox frame, a
   // a room file has only the download (and the side panel): no "ask AI", "open in Files" or edit (not a team file)
   await expect(viewer(page).getByTestId('file-ask-ai')).toHaveCount(0)
   await expect(viewer(page).getByTestId('file-edit')).toHaveCount(0)
-  await expect(viewer(page).getByRole('button', { name: '파일 화면에서 열기' })).toHaveCount(0)
+  await expect(viewer(page).getByRole('button', { name: '드라이브에서 열기' })).toHaveCount(0)
   await audit(page, 'viewer with a page')
   // the PDF, the next one in the room (the step goes on through the message's files)
   await page.keyboard.press('ArrowRight')
   await expect(page.getByRole('dialog', { name: '파일 보기: acme-handbook.pdf' })).toBeVisible()
   await expect(viewer(page).locator('.react-pdf__Page canvas').first()).toBeVisible({ timeout: 15_000 })
-  // the photo, on the picture stage
-  await page.keyboard.press('ArrowRight')
-  await expect(page.getByRole('dialog', { name: '이미지 보기: acme-logo.png' })).toBeVisible()
-  await expect(page.getByTestId('image-viewer-original')).toHaveAttribute('data-state', 'shown')
-  // Markdown
+  // Markdown (the message's photo is shown above its files, so it comes before the page: below)
   await page.keyboard.press('ArrowRight')
   await expect(viewer(page).getByRole('heading', { name: 'acme 회의 메모' })).toBeVisible()
   await audit(page, 'viewer with Markdown')
@@ -155,16 +151,19 @@ test('a chip opens its file in the viewer: the page only in the sandbox frame, a
   expect(isRoomDownload(zip, 505)).toBe(true)
   await page.keyboard.press('Escape')
   await expect(viewer(page)).toHaveCount(0)
-  // the photo from its thumbnail: the image viewer, as before
+  // the photo from its thumbnail: the image viewer, as before, on the picture stage; → the page after it
   await page.getByTestId('room-image').click()
   await expect(page.getByRole('dialog', { name: '이미지 보기: acme-logo.png' })).toBeVisible()
+  await expect(page.getByTestId('image-viewer-original')).toHaveAttribute('data-state', 'shown')
+  await page.keyboard.press('ArrowRight')
+  await expect(page.getByRole('dialog', { name: '파일 보기: acme-deck.html' })).toBeVisible()
   await page.keyboard.press('Escape')
   // the bytes the viewer drew were read through the room, inline; the zip's never
   expect(served).toEqual(expect.arrayContaining(['acme-deck.html', 'acme-handbook.pdf', 'acme-logo.png?thumb=1', 'acme-logo.png', 'acme-notes.md']))
   expect(served).not.toContain('acme-assets.zip')
 })
 
-test("a right-click on a photo reaches the browser's own menu (Copy Image): on the message and on the viewer's original", async ({ page }) => {
+test("a right-click on a photo opens the app's menu; Shift+right-click reaches the browser's own (Copy Image): on the message and on the viewer's original", async ({ page }) => {
   await openRoom(page)
   // registered last on the window: what the app did with the right-click by the time it got there (then no menu here)
   await page.evaluate(() => {
@@ -177,15 +176,20 @@ test("a right-click on a photo reaches the browser's own menu (Copy Image): on t
     })
   })
   const menus = () => page.evaluate(() => (window as unknown as { __menus: { tag: string; src: string; prevented: boolean }[] }).__menus)
-  // the thumbnail: the picture itself under the pointer (nothing covers it), the menu not taken
+  // a plain right-click: the app's own menu (components/FileMenu.tsx); the app took it, so it never reaches the browser
   await page.getByTestId('room-image').locator('img').click({ button: 'right' })
+  await expect(page.getByRole('menu')).toBeVisible()
+  expect(await menus()).toHaveLength(0)
+  await page.keyboard.press('Escape')
+  // with Shift, the thumbnail: the picture itself under the pointer (nothing covers it), the menu not taken
+  await page.getByTestId('room-image').locator('img').click({ button: 'right', modifiers: ['Shift'] })
   await expect.poll(menus).toHaveLength(1)
   expect((await menus())[0]).toMatchObject({ tag: 'IMG', prevented: false, src: expect.stringContaining(`/files/${id(503)}?thumb=1`) })
   // the image viewer shows the original, read through the room: copying there copies the original
   await page.getByTestId('room-image').click()
   const original = page.getByTestId('image-viewer-original')
   await expect(original).toHaveAttribute('data-state', 'shown')
-  await original.click({ button: 'right' })
+  await original.click({ button: 'right', modifiers: ['Shift'] })
   await expect.poll(menus).toHaveLength(2)
   expect((await menus())[1]).toMatchObject({ tag: 'IMG', prevented: false, src: expect.stringMatching(new RegExp(`/files/${id(503)}$`)) })
 })
@@ -194,6 +198,9 @@ test('download from the chip, the viewer and the panel', async ({ page }) => {
   await openRoom(page)
   const dl = chip(page, 'acme-handbook.pdf').getByTestId('room-file-download')
   await expect(dl).toHaveAccessibleName('acme-handbook.pdf 내려받기')
+  // on the card's hover (its actions fade in), then on the icon for its tooltip
+  await chip(page, 'acme-handbook.pdf').hover()
+  await expect(chip(page, 'acme-handbook.pdf').getByTestId('room-file-actions')).toHaveCSS('opacity', '1')
   await dl.hover()
   await expect(page.getByRole('tooltip')).toHaveText('내려받기')
   const [fromChip] = await Promise.all([page.waitForEvent('download'), dl.click()])
@@ -243,7 +250,7 @@ test('a member who can open the team file gets the team file itself', async ({ p
   expect(req).toBeTruthy()
   await expect(page.frameLocator('[data-testid="file-panel"] [data-testid="sandbox-frame"]').locator('h1')).toHaveText('acme 덱 (팀 파일)')
   // a team file: "open in Files" is there
-  await expect(panel(page).getByRole('button', { name: '파일 화면에서 열기' })).toBeVisible()
+  await expect(panel(page).getByRole('button', { name: '드라이브에서 열기' })).toBeVisible()
 })
 
 test('a Hangul file opens as pages in the viewer and the panel while the HWP preview is on; off, its card', async ({ page }) => {

@@ -1,21 +1,28 @@
 // Who sees a team project (docs/DECISIONS.md "Projects live only in projects/", "Project members in one panel"): the
 // member picker of the project create, share and members dialogs, and the count line under it. People come from the
 // people directory (/api/people, every member may read it: a name and a title); groups ("부서" in Korean copy) are a
-// member's own groups (Me.groups) and, for admins, every group (Admin › Groups). The creator, the owner and admins
-// always see the project: the line says so. The count is the server's (POST /api/projects/access-preview), so it
-// matches who really sees it. It leads with the project's own people ("멤버 3명") and puts the owner and admins after it:
-// with their number for the owner and admins (`split`), without one for a member's new project (`adminsApart`: the count
-// must not tell who is an admin).
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Search, User, Users, X } from 'lucide-react'
+// member's own groups (Me.groups) and, for admins, every group (Admin › Groups). The creator always sees the project.
+// Each row shows who it is the way the people list does (docs/DECISIONS.md "The member picker shows faces"): a person's
+// picture and title (the directory's, which every member reads), a group's mark and, only for admins (who read every
+// group's members in Admin › Groups), how many active people it holds and up to 3 of their faces; a member's own groups
+// say "내 부서" instead, since members do not read who is in a group.
+// The count is the server's (POST /api/projects/access-preview), so it matches who really sees it: its members ("멤버
+// 3명"), the owner and admins only when they are members (docs/DECISIONS.md "Project contents only for members": no part
+// for the owner and admins by role any more).
+import { GuestTagFor } from './GuestTag'
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ChevronDown, Search, Users, X } from 'lucide-react'
 import clsx from 'clsx'
-import type { AudienceSplit, Group, ProjectAccessPreview, ProjectParticipant } from '@mycel/shared/api'
+import type { Group, ProjectAccessPreview, ProjectParticipant, ProjectPerson, SubjectType } from '@mycel/shared/api'
+import { ApiError } from '@mycel/shared/api'
 import { api, API } from '../lib/api'
 import { useT } from '../i18n'
 import { usePeopleList } from '../store/people'
 import { isAdmin, useMe } from '../store/session'
-import { byRoleLine } from '../lib/whoByRole'
 import { IconButton } from './ui'
+import { Avatar, type AvatarUser } from './Avatar'
+import { FaceStack } from './FaceStack'
+import { ListRow } from './list/List'
 
 export const participantKey = (x: { subjectType: string; subjectId: string }) => `${x.subjectType}:${x.subjectId}`
 export const sameParticipants = (a: readonly ProjectParticipant[], b: readonly ProjectParticipant[]) => {
@@ -23,8 +30,21 @@ export const sameParticipants = (a: readonly ProjectParticipant[], b: readonly P
   return ka.size === new Set(b.map(participantKey)).size && b.every((x) => ka.has(participantKey(x)))
 }
 
-/** A person or group the picker can show: its name, and for a person the directory's title (two people of one name). */
-export interface ParticipantOption extends ProjectParticipant { name: string; title?: string }
+/** A person or group the picker can show: its name, and for a person the directory's title (two people of one name) and
+ * photo version. A group: `members`, its active people, only for an admin (who reads them in Admin › Groups); `mine`, I
+ * am in it. */
+export interface ParticipantOption extends ProjectParticipant {
+  name: string
+  /** the words after the name instead of a group's kind (a file's "Everyone on the team": "Everyone in the team, also
+   * people who join later") */
+  kind?: string
+  /** listed before the others where it shows (a file's "Everyone on the team") */
+  first?: boolean
+  title?: string
+  avatarVersion?: number
+  members?: readonly AvatarUser[]
+  mine?: boolean
+}
 
 const NO_EXTRA: readonly ParticipantOption[] = []
 /** What the picker offers: groups (a member's own; every group for admins), then the active people, both by name. */
@@ -40,9 +60,15 @@ export function useParticipantOptions(extra: readonly ParticipantOption[] = NO_E
     return () => { live = false }
   }, [admin])
   return useMemo(() => {
-    const groups = (admin ? allGroups ?? [] : me?.groups ?? []).map((g) => ({ subjectType: 'group' as const, subjectId: g.id, name: g.name }))
-    const persons = (people ?? []).map((p) => ({ subjectType: 'user' as const, subjectId: p.id, name: p.name, ...(p.title ? { title: p.title } : {}) }))
+    const mine = new Set((me?.groups ?? []).map((g) => g.id))
+    const byId = new Map((people ?? []).map((p) => [p.id, p]))
+    const groups: ParticipantOption[] = admin
+      // an admin: who is in it, the active people only (the directory's, once read: no "0 people" before it), by name
+      ? (allGroups ?? []).map((g) => ({ subjectType: 'group', subjectId: g.id, name: g.name, mine: mine.has(g.id), ...(people ? { members: g.memberIds.flatMap((id) => byId.get(id) ?? []).sort(byName) } : {}) }))
+      : (me?.groups ?? []).map((g) => ({ subjectType: 'group', subjectId: g.id, name: g.name, mine: true }))
+    const persons = (people ?? []).map((p) => ({ subjectType: 'user' as const, subjectId: p.id, name: p.name, ...(p.title ? { title: p.title } : {}), ...(p.avatarVersion ? { avatarVersion: p.avatarVersion } : {}) }))
     const out = new Map<string, ParticipantOption>()
+    // a person named only by `extra` (a member switched off, not in the directory) keeps the letter
     for (const x of [...groups.sort(byName), ...persons.sort(byName), ...extra]) if (!out.has(participantKey(x))) out.set(participantKey(x), x)
     return [...out.values()]
   }, [admin, allGroups, me, people, extra])
@@ -68,10 +94,12 @@ export function MembersField({ label, children }: { label: string; children: Rea
  * person or group with a rule set in Admin › Folder permissions; the tag says why), then the groups and people chosen,
  * each with × to take them out. With `current` (the members saved now: the members dialog) a row added since is marked
  * 새로 and a row taken out stays, struck through, with 되돌리기 until the save. Focusing the search lists everyone who
- * can be added, typing narrows it, and the results take the list's place (on a phone's sheet too) until one is added,
+ * can be added (and the ones already in, marked 추가됨), typing narrows it, and the results take the list's place (on a phone's sheet too) until one is added,
  * Esc, or focus leaves the picker (the search is cleared then). After × or 되돌리기 the keyboard stays on the row.
+ * `groupPeople` (the members dialog: GET …/people's groups): a group row says how many people it holds and opens to
+ * list them. `notes`: words a row's second line ends with (a group's "except Kim": people in it who left the project).
  */
-export function ParticipantPicker({ options, value, onChange, fixed = new Map(), current, testId = 'project-participants' }: {
+export function ParticipantPicker({ options, value, onChange, fixed = new Map(), current, groupPeople, notes, placeholder, exclude, phoneTags, unavailable, removeTip, readOnly = false, hideEmpty = false, testId = 'project-participants' }: {
   options: readonly ParticipantOption[]
   value: readonly ProjectParticipant[]
   onChange: (v: ProjectParticipant[]) => void
@@ -79,10 +107,33 @@ export function ParticipantPicker({ options, value, onChange, fixed = new Map(),
   fixed?: ReadonlyMap<string, string>
   /** the members as saved now: rows show what the save changes */
   current?: readonly ProjectParticipant[]
+  /** group id → the people in the project it holds */
+  groupPeople?: ReadonlyMap<string, readonly ProjectPerson[]>
+  /** key → words at the end of the row's second line */
+  notes?: ReadonlyMap<string, string>
+  /** the search's words ("Add by name or group" by default; a chat's Share dialog: "Add people and groups") */
+  placeholder?: string
+  /** keys never offered in the results (a chat's Share dialog: me, who is always in it) */
+  exclude?: ReadonlySet<string>
+  /** key → a short tag a phone shows instead of the row's whole tag (a chat's Share dialog: "You" for "You · Started
+   * this chat") */
+  phoneTags?: ReadonlyMap<string, string>
+  /** key → a result that cannot be added (a guest in another place: "In the 'Quote prep' room"): shown greyed out with
+   * those words and no Add, with `action` beside it (the owner's and admins' "Make team member") */
+  unavailable?: ReadonlyMap<string, { text: string; action?: ReactNode }>
+  /** words after the ×'s name in its tooltip (a chat's Share dialog: "What they've already seen stays seen.") */
+  removeTip?: string
+  /** who is in it, without the search and without × (someone else's shared chat) */
+  readOnly?: boolean
+  /** nothing under the search while nobody is picked (a file's Share dialog: who has it is listed apart) */
+  hideEmpty?: boolean
   testId?: string
 }) {
   const t = useT()
   const [q, setQ] = useState('')
+  // the group rows opened to show their people
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
+  const toggle = (id: string) => setOpened((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -101,7 +152,8 @@ export function ParticipantPicker({ options, value, onChange, fixed = new Map(),
   const byKey = useMemo(() => new Map(options.map((x) => [participantKey(x), x])), [options])
   const picked = new Set(value.map(participantKey))
   const before = current ? new Set(current.map(participantKey)) : null
-  const searching = open
+  const searching = open && !readOnly
+  const bare = hideEmpty && !searching && !value.length && !fixed.size && !current?.length
 
   // fixed ones in their order, then the chosen and the ones taken out before saving: groups, then people, by name
   const rows: ParticipantOption[] = []
@@ -110,14 +162,12 @@ export function ParticipantPicker({ options, value, onChange, fixed = new Map(),
     const x = byKey.get(k)
     if (x && !seen.has(k)) { seen.add(k); rows.push(x) }
   }
-  const rank = (x: ParticipantOption) => (fixed.has(participantKey(x)) ? 0 : 1)
+  const rank = (x: ParticipantOption) => (fixed.has(participantKey(x)) ? 0 : x.first ? 1 : 2)
   rows.sort((a, b) => rank(a) - rank(b) || (rank(a) === 0 ? 0 : a.subjectType === b.subjectType ? byName(a, b) : a.subjectType === 'group' ? -1 : 1))
 
   const needle = fold(q)
-  const results = options.filter((x) => {
-    const k = participantKey(x)
-    return !picked.has(k) && !fixed.has(k) && (!needle || fold(x.name).includes(needle) || fold(x.title ?? '').includes(needle))
-  })
+  const results = options.filter((x) => !exclude?.has(participantKey(x)) && (!needle || fold(x.name).includes(needle) || fold(x.title ?? '').includes(needle)))
+  const isIn = (x: ParticipantOption) => picked.has(participantKey(x)) || fixed.has(participantKey(x))
 
   const add = (x: ParticipantOption) => {
     onChange([...value, { subjectType: x.subjectType, subjectId: x.subjectId }])
@@ -135,7 +185,28 @@ export function ParticipantPicker({ options, value, onChange, fixed = new Map(),
     onChange([...value, { subjectType: x.subjectType, subjectId: x.subjectId }])
     setFocusTo(`participant-remove-${x.subjectType}-${x.subjectId}`)
   }
-  const sub = (x: ParticipantOption) => [x.subjectType === 'group' ? t('projects.groupTag') : x.title, fixed.get(participantKey(x))].filter(Boolean).join(' · ')
+  const meId = useMe()?.user.id
+  /** a person's short tags: 나 for me (one word, projects.youTag, everywhere: QA TC-1084) and the fixed tag (나, 만든 사람) */
+  const tags = (x: ParticipantOption) => {
+    const tag = fixed.get(participantKey(x))
+    const you = x.subjectType === 'user' && x.subjectId === meId && tag !== t('projects.youTag') && t('projects.youTag')
+    return [you, tag].filter(Boolean).join(' · ')
+  }
+  /** the words after the name: a person's title, a group's kind (with how many people when that may be read; `n`: how
+   * many of them are in the project, the members dialog's), then the tags unless the row shows them on its own
+   * (`inline`: the members list, which puts the tags at the row's right; `withNote`: false where the row draws the note
+   * itself, noteOf) */
+  const sub = (x: ParticipantOption, n?: number, inline = false, withNote = true) => {
+    const count = n ?? x.members?.length
+    const kind = x.kind ?? (x.subjectType !== 'group' ? x.title : count !== undefined ? t('projects.groupCount', { n: count }) : x.mine ? t('projects.groupMine') : t('projects.groupTag'))
+    return [kind, !inline && tags(x), withNote && notes?.get(participantKey(x))].filter(Boolean).join(' · ')
+  }
+
+  /** a group's "except Kim" in the list: after the second line on desktop, on its own wrapped line on a phone (never cut) */
+  const noteOf = (x: ParticipantOption, lead: string) => {
+    const note = notes?.get(participantKey(x))
+    return note ? <>{lead && <span className="max-sm:hidden"> · </span>}<span className="max-sm:block max-sm:whitespace-normal max-sm:break-words">{note}</span></> : null
+  }
 
   return (
     <div
@@ -147,7 +218,7 @@ export function ParticipantPicker({ options, value, onChange, fixed = new Map(),
       // Esc closes the results first (from the search or a result); the dialog stays open
       onKeyDown={(e) => { if (e.key === 'Escape' && searching) { e.preventDefault(); close(); focusQuiet(input.current) } }}
     >
-      <label htmlFor={searchId} className="flex items-center gap-2 border-b border-line px-2.5">
+      {!readOnly && <label htmlFor={searchId} className={clsx('flex items-center gap-2 px-2.5', !bare && 'border-b border-line')}>
         <Search size={14} className="shrink-0 text-faint" aria-hidden />
         <input
           ref={input}
@@ -158,140 +229,221 @@ export function ParticipantPicker({ options, value, onChange, fixed = new Map(),
           onFocus={() => { if (!quiet.current) setOpen(true) }}
           onClick={() => setOpen(true)}
           onKeyDown={(e) => { if (e.key === 'ArrowDown') setOpen(true) }}
-          placeholder={t('projects.participantsSearch')}
-          aria-label={t('projects.participantsSearch')}
+          placeholder={placeholder ?? t('projects.participantsSearch')}
+          aria-label={placeholder ?? t('projects.participantsSearch')}
           autoComplete="off"
           data-testid={`${testId}-search`}
         />
-      </label>
+      </label>}
       {searching ? (
         // the box keeps the focus on a click anywhere in the results (a row, the padding, the scrollbar): the list stays
         // until the add
-        <ul className="p-1 text-sm sm:max-h-72 sm:overflow-y-auto" aria-label={t('projects.searchResults')} onMouseDown={(e) => e.preventDefault()} data-testid={`${testId}-results`}>
+        <ul className="p-1 sm:max-h-72 sm:overflow-y-auto" aria-label={t('projects.searchResults')} onMouseDown={(e) => e.preventDefault()} data-testid={`${testId}-results`}>
           {results.map((x) => {
-            const s = sub(x)
+            const added = isIn(x)
+            const away = added ? undefined : unavailable?.get(participantKey(x))
+            if (away)
+              return (
+                <ListRow
+                  key={participantKey(x)}
+                  face
+                  icon={<Face x={x} />}
+                  name={<span className="flex min-w-0 items-baseline gap-1.5 text-muted"><span className="truncate">{x.name}</span><GuestTagFor userId={x.subjectId} /></span>}
+                  // the place wraps rather than being cut beside the button on a phone
+                  meta={<span className="block whitespace-normal break-keep">{away.text}</span>}
+                  actions={away.action}
+                  li={{ 'data-testid': `participant-elsewhere-${x.subjectType}-${x.subjectId}` }}
+                />
+              )
             return (
-              <li key={participantKey(x)}>
-                <button
-                  type="button"
-                  onClick={() => add(x)}
-                  className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-hover sm:min-h-10"
-                  data-testid={`participant-add-${x.subjectType}-${x.subjectId}`}
-                >
-                  <RowIcon group={x.subjectType === 'group'} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate">{x.name}</span>
-                    {s && <span className="block truncate text-xs text-faint">{s}</span>}
+              <ListRow
+                key={participantKey(x)}
+                onClick={() => add(x)}
+                disabled={added}
+                face
+                icon={<Face x={x} />}
+                name={x.subjectType === 'user' ? <span className="flex min-w-0 items-baseline gap-1.5"><span className="truncate">{x.name}</span><GuestTagFor userId={x.subjectId} /></span> : x.name}
+                meta={sub(x) || undefined}
+                end={
+                  <span className="flex shrink-0 items-center gap-2.5 self-center">
+                    {x.members && x.members.length > 0 && <FaceStack people={x.members} count={x.members.length} size={28} testId={`participant-faces-${x.subjectId}`} />}
+                    <span className={clsx('text-meta font-medium', added ? 'text-faint' : 'text-accent-text')}>{added ? t('projects.added') : t('projects.add')}</span>
                   </span>
-                  <span className="shrink-0 text-xs font-medium text-accent-text">{t('projects.add')}</span>
-                </button>
-              </li>
+                }
+                testId={`participant-add-${x.subjectType}-${x.subjectId}`}
+                link={{ 'data-added': added ? '' : undefined }}
+              />
             )
           })}
-          {!results.length && <li className="px-2 py-2 text-faint">{t('projects.participantsNone')}</li>}
+          {!results.length && <li className="px-3 py-2 text-sm text-faint">{t('projects.participantsNone')}</li>}
         </ul>
-      ) : (
-        <ul className="p-1 text-sm sm:max-h-72 sm:overflow-y-auto" aria-label={t('projects.participants')}>
+      ) : bare ? null : (
+        <ul className="p-1 sm:max-h-72 sm:overflow-y-auto" aria-label={t('projects.participants')}>
           {rows.map((x) => {
             const k = participantKey(x)
             const tag = fixed.get(k)
             const out = !!before && before.has(k) && !picked.has(k)
             const fresh = !!before && !before.has(k) && picked.has(k)
-            const s = sub(x)
+            const inside = x.subjectType === 'group' ? groupPeople?.get(x.subjectId) : undefined
+            // one line per person (as a chat app's member list): the name and 새로, then its title or group kind in
+            // small faint words on the same line (cut first when long), the tags at the row's right, × or 되돌리기 beside it. A group with a
+            // note (the members dialog's "except Kim": people in it who left the project) keeps those words on a second
+            // line, where the names have the row's width (QA TC-1402)
+            const s = sub(x, inside?.length, true, false)
+            const role = tags(x)
+            const open = opened.has(x.subjectId)
+            // (a note, or a description given in words (x.kind): on the second line, wrapped, never cut: QA TC-3839)
+            const below = !!notes?.get(k) || !!x.kind
             return (
-              <li key={k} className="flex min-h-11 items-center gap-2.5 rounded-md px-2 py-1.5 sm:min-h-10" data-testid={`participant-${x.subjectType}-${x.subjectId}`} data-state={tag !== undefined ? 'fixed' : out ? 'removed' : fresh ? 'new' : 'member'}>
-                <RowIcon group={x.subjectType === 'group'} />
-                {/* the name on one line; the title, the group tag and the tag under it */}
-                <span className="min-w-0 flex-1">
-                  <span className={clsx('block truncate', out && 'text-faint line-through')}>{x.name}</span>
-                  {(s || fresh) && (
-                    <span className="block truncate text-xs text-faint">
-                      {s}
-                      {fresh && <>{s && ' · '}<span className="font-medium text-accent-text">{t('projects.newTag')}</span></>}
-                    </span>
-                  )}
-                </span>
-                {tag === undefined && (out ? (
-                  <button type="button" className="touch-hit shrink-0 rounded-md px-2 py-1 text-xs font-medium text-accent-text hover:bg-hover" onClick={() => undo(x)} aria-label={t('projects.undoRemoveLabel', { name: x.name })} data-testid={`participant-undo-${x.subjectType}-${x.subjectId}`}>
-                    {t('projects.undoRemove')}
-                  </button>
-                ) : (
-                  <IconButton label={t('projects.removeMember', { name: x.name })} onClick={() => remove(x)} className="touch-hit shrink-0" data-testid={`participant-remove-${x.subjectType}-${x.subjectId}`}>
-                    <X size={14} aria-hidden />
-                  </IconButton>
-                ))}
-              </li>
+              <Fragment key={k}>
+                <ListRow
+                  face
+                  icon={<Face x={x} />}
+                  name={
+                    <>
+                      <span className={clsx(out && 'text-faint line-through')}>{x.name}</span>
+                      {x.subjectType === 'user' && <GuestTagFor userId={x.subjectId} className="ml-1.5" />}
+                      {fresh && <span className="ml-1.5 text-meta font-medium text-accent-text">{t('projects.newTag')}</span>}
+                      {s && !below && <span className="ml-1.5 text-meta font-normal text-faint">{s}</span>}
+                    </>
+                  }
+                  // the note wraps on its own line on a phone, never cut (noteOf, QA TC-1402)
+                  meta={below ? <>{s}{noteOf(x, s)}</> : undefined}
+                  metaWrap={below}
+                  nameTitle={[x.name, s].filter(Boolean).join(' · ')}
+                  // a phone: the short tag ("You"), the whole one in the tooltip and the accessible name (never cut)
+                  tag={role && phoneTags?.has(k) ? <><span className="sm:hidden">{phoneTags.get(k)}<span className="sr-only"> · {role}</span></span><span className="max-sm:hidden">{role}</span></> : role || undefined}
+                  tagTitle={role && phoneTags?.has(k) ? role : undefined}
+                  tagTestId={`participant-tags-${x.subjectType}-${x.subjectId}`}
+                  // a group with its people known (the members dialog): the row opens to list them
+                  {...(inside ? {
+                    onClick: () => toggle(x.subjectId),
+                    expanded: open,
+                    end: <ChevronDown size={14} className={clsx('shrink-0 self-center text-faint transition-transform motion-reduce:transition-none', open && 'rotate-180')} aria-hidden />,
+                    testId: `participant-group-toggle-${x.subjectId}`,
+                    link: { 'aria-controls': `${testId}-group-${x.subjectId}` },
+                  } : {})}
+                  li={{ 'data-testid': `participant-${x.subjectType}-${x.subjectId}`, 'data-state': tag !== undefined ? 'fixed' : out ? 'removed' : fresh ? 'new' : 'member' }}
+                  actions={tag === undefined && !readOnly ? (out ? (
+                    <button type="button" className="touch-hit shrink-0 rounded-md px-2 py-1 text-xs font-medium text-accent-text hover:bg-hover" onClick={() => undo(x)} data-testid={`participant-undo-${x.subjectType}-${x.subjectId}`}>
+                      {/* (its name starts with the words it shows: "Undo · Keep Bob") */}
+                      {t('common.undo')}<span className="sr-only"> · {t('projects.undoRemoveLabel', { name: x.name })}</span>
+                    </button>
+                  ) : (
+                    <IconButton label={t('projects.removeMember', { name: x.name })} tip={removeTip ? `${t('projects.removeMember', { name: x.name })} · ${removeTip}` : true} onClick={() => remove(x)} className="touch-hit shrink-0" data-testid={`participant-remove-${x.subjectType}-${x.subjectId}`}>
+                      <X size={14} aria-hidden />
+                    </IconButton>
+                  )) : undefined}
+                />
+                {inside && (
+                  <li hidden={!open}>
+                    <ul id={`${testId}-group-${x.subjectId}`} className="pt-1 pb-1 pl-[calc(1.375rem+var(--spacing-list-face))]" aria-label={x.name} data-testid={`participant-group-people-${x.subjectId}`}>
+                      {open && inside.map((u) => (
+                        <li key={u.id} className="flex min-h-7 items-center gap-2 text-xs text-muted">
+                          <Avatar user={u} size={18} />
+                          <span className="min-w-0 truncate">{u.name}</span>
+                        </li>
+                      ))}
+                      {open && !inside.length && <li className="text-xs text-faint">{t('projects.groupNobody')}</li>}
+                    </ul>
+                  </li>
+                )}
+              </Fragment>
             )
           })}
-          {!rows.length && <li className="px-2 py-2 text-faint">{t('projects.membersNone')}</li>}
+          {!rows.length && <li className="px-3 py-2 text-sm text-faint">{t('projects.membersNone')}</li>}
         </ul>
       )}
     </div>
   )
 }
 
-const RowIcon = ({ group }: { group: boolean }) =>
-  group ? <Users size={14} className="shrink-0 text-faint" aria-hidden /> : <User size={14} className="shrink-0 text-faint" aria-hidden />
+/** a row's face, in the list's icon box: a person's picture (or letter), a group's mark */
+const Face = ({ x }: { x: ParticipantOption }) =>
+  x.subjectType === 'group' ? <Users /> : <Avatar user={{ id: x.subjectId, name: x.name, avatarVersion: x.avatarVersion }} size="fill" />
 
 /**
- * Who would see it (the server's count; the last one stays while it counts again; the names are the list above it),
- * the project's own people first (docs/DECISIONS.md "Who sees it: the project's own people first"):
- * - the owner and admins (`split`): "멤버 3명 · 팀장·관리자 2명도 볼 수 있어요", the role part only when there is one;
- * - a member's new project (`adminsApart`, #304: the count is the caller and the people chosen): "멤버 2명 ·
- *   팀장·관리자도 볼 수 있어요", the role part without a number;
- * - a member who manages an existing project gets the total only: "5명이 봐요 (팀장·관리자 포함)" (a split beside it
- *   would tell them how many see it only by role).
- * No owner's or admin's name anywhere.
+ * Who would see it (the server's count; the last one stays while it counts again; the names are the list above it):
+ * "멤버 3명", for everyone (docs/DECISIONS.md "Project contents only for members": a team project is its members', the
+ * owner and admins included only as members, so there is no part for them by role). No owner's or admin's name anywhere.
  */
 export function AccessSummary({ count, testId = 'project-access-summary' }: { count: AccessCount | null; testId?: string }) {
   const t = useT()
   const last = useRef<AccessCount | null>(null)
   if (count !== null) last.current = count
   const c = count ?? last.current
-  const w = c && accessWords(t, c)
   return (
     <p className={clsx('text-xs leading-5 break-keep text-muted', count === null && c !== null && 'opacity-60')} aria-live="polite" data-testid={testId}>
-      {!w ? t('projects.whoCounting') : (
-        <>
-          {w.lead}
-          {w.role && <span className="text-faint" data-testid={`${testId}-role`}>{' · '}{w.role}</span>}
-        </>
-      )}
+      {!c ? t('projects.whoCounting') : accessWords(t, c)}
     </p>
   )
 }
 
-/** The count line's two parts: the people there by the project, then (quieter) the owner and admins by role. */
-export function accessWords(t: ReturnType<typeof useT>, c: AccessCount): { lead: string; role: string | null } {
-  if (c.split) return { lead: t('projects.whoMembers', { n: c.split.direct }), role: byRoleLine(t, c.split.byRole, 'project') }
-  if (c.adminsApart) return { lead: t('projects.whoMembers', { n: c.n }), role: byRoleLine(t, 'any', 'project') }
-  return { lead: t('projects.whoCount', { n: c.n }), role: null }
+/** The count line: the project's members ("멤버 3명"). */
+export function accessWords(t: ReturnType<typeof useT>, c: AccessCount): string {
+  return t('projects.whoMembers', { n: c.n })
 }
 
-/** The server's count for the line under the picker: `adminsApart` when the owner and admins are left out of it (a
- * member's new project), `split` the count apart (the owner and admins only). */
-export interface AccessCount { n: number; adminsApart: boolean; split?: AudienceSplit }
+/** How long the count waits after the last pick before it asks the server (QA TC-1408). */
+export const ACCESS_COUNT_DEBOUNCE_MS = 400
 
-/** How many people would see the project with these participants (the server's dry run), asked again 300 ms after the
- * last change; null while asking or when it failed. */
-export function useAccessCount(participants: readonly ProjectParticipant[], o: { projectId?: string; enabled: boolean }): AccessCount | null {
+/** The server's count for the line under the picker; `hiddenAnswers`: the answers of its shared chats the people who
+ * gain it would start seeing although they used places some of them can't open (the widening warning) */
+export interface AccessCount { n: number; hiddenAnswers?: number
+  /** the whole dry run these counts came from, and the participants it was for (`for`: their key): the Members dialog
+   * shows what the people added would see in place and saves in one press when its own check still says the same */
+  preview?: ProjectAccessPreview; for?: string }
+
+/** How many people would see the project with these participants (the server's dry run; `removeRules`: other settings
+ * of its folder taken out too), asked again 400 ms after the last change (QA TC-1408: the dry run also counts the
+ * answers the people added would start seeing, a walk of the project's shared chats); null while asking. When the dry
+ * run fails (past its 60 a minute, 429) the last count comes back, with no error: the widening warning that reads it
+ * stays (QA TC-1695); null only when no count came yet. */
+export function useAccessCount(participants: readonly ProjectParticipant[], o: { projectId?: string; enabled: boolean; removeRules?: readonly RuleRef[] }): AccessCount | null {
   const [n, setN] = useState<AccessCount | null>(null)
+  const last = useRef<AccessCount | null>(null)
+  // a refused dry run asks again by itself (after the server's Retry-After), so the kept count is soon the picks' own
+  const [retry, setRetry] = useState(0)
   const key = participants.map(participantKey).sort().join(',')
+  const removing = (o.removeRules ?? []).map(ruleKey).sort().join(',')
   useEffect(() => {
     if (!o.enabled) return
     let live = true
-    setN(null)
+    let again: ReturnType<typeof setTimeout> | undefined
+    if (!retry) setN(null)
     const h = setTimeout(() => {
-      api.call(API.previewProjectAccess, { body: { participants: [...participants], ...(o.projectId ? { projectId: o.projectId } : {}) } }).then((r) => live && setN({ n: r.people, adminsApart: !!r.adminsApart, ...(r.split ? { split: r.split } : {}) }), () => {})
-    }, 300)
-    return () => { live = false; clearTimeout(h) }
+      api.call(API.previewProjectAccess, { body: { participants: [...participants], ...(o.projectId ? { projectId: o.projectId } : {}), ...(o.removeRules?.length ? { removeRules: [...o.removeRules] } : {}) } }).then((r) => {
+        if (!live) return
+        last.current = { n: r.people, ...(r.hiddenAnswers ? { hiddenAnswers: r.hiddenAnswers } : {}), preview: r, for: `${key}|${removing}` }
+        setN(last.current)
+      }, (e) => {
+        if (!live) return
+        setN(last.current)
+        // only a refusal that passes (the limit, a server busy or starting) is asked again, a few times
+        const passing = e instanceof ApiError && (e.status === 429 || e.status >= 500 || e.body.retryAfter !== undefined)
+        if (!passing || retry >= 8) return
+        const wait = e.body.retryAfter
+        again = setTimeout(() => { if (live) setRetry((x) => x + 1) }, Math.min(60, Math.max(1, wait ?? 15)) * 1000)
+      })
+    }, ACCESS_COUNT_DEBOUNCE_MS)
+    return () => { live = false; clearTimeout(h); clearTimeout(again) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, o.projectId, o.enabled])
+  }, [key, removing, o.projectId, o.enabled, retry])
+  // new picks start the retries over
+  useEffect(() => { setRetry(0) }, [key, removing, o.projectId])
   return n
 }
 
-/** The widening confirm's lines: who gains it, and what they will see (only what there is). */
+/** Another setting on a project's own folder (a person or group who only reads, an everyone or role setting), taken
+ * out from the members dialog (PUT …/participants `removeRules`). */
+export interface RuleRef { subjectType: SubjectType; subjectId: string | null }
+export const ruleKey = (r: { subjectType: string; subjectId: string | null }) => `${r.subjectType}:${r.subjectId ?? ''}`
+
+/** The widening confirm's lines: who gains it, and what they will see (only what there is). Asked by someone who
+ * manages the project without being a member (`contentsHidden`): no numbers, only that they will see its files and
+ * chats. */
 export function widenLines(t: ReturnType<typeof useT>, p: ProjectAccessPreview): string[] {
+  if (p.contentsHidden) return [t('projects.othersSee')]
   return [
     ...(p.files ? [p.othersFiles ? t('projects.widenFilesOthers', { n: p.files, m: p.othersFiles }) : t('projects.widenFiles', { n: p.files })] : []),
     ...(p.sharedChats ? [t('projects.widenChats', { n: p.sharedChats })] : []),

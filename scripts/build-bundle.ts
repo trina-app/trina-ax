@@ -6,7 +6,8 @@
 // Output (<out>):
 //   app/<version>/          the version folder the installer / an update puts in app/versions/<version>:
 //                           bin/bun, server/src/{main.js,admin.js,account.js,office-worker.js}, server/migrations/,
-//                           native/{mycel-gate,mycel-bridge}, web/ (when web/dist exists), RELEASE_NOTES.md,
+//                           native/{mycel-gate,mycel-bridge}, web/ (when web/dist exists), resources/docs/help-index.json
+//                           (the docs the AI's docs tool searches), RELEASE_NOTES.md,
 //                           manifest.json (+ manifest.sig when signed)
 //   <version>.tar.zst       the same folder packed, for POST /api/admin/update / `admin.js stage-update`
 //   root/                   the root-owned files (installed only by scripts/install-macos.sh, never by an update):
@@ -30,6 +31,8 @@
 // Only on a Linux machine of the bundle's arch (assertLinuxHost). Output (<out>): the install kit tree — install-linux.sh, VERSION, product.env, app/<version>/
 // with bin/{bun,rg,pandoc,typst,whisper-cli[,whisper-cli-v2]} (scripts/linux/downloads.ts; whisper from the CI build),
 // fonts/ (Noto Sans CJK Regular and Bold for make_file PDFs, scripts/linux/downloads.ts LINUX_FONTS),
+// resources/promo-video/ (the font and sounds the promo video's MP4 reads), resources/docs/help-index.json (the docs the AI's docs
+// tool searches),
 // native/{mycel-gate,mycel-bridge,mycel-safeops,mycel-ocr}, server/, web/, root/ (the root-owned programs, inside the version folder
 // so the signed manifest covers them and `mycel-ctl update` can take them from a verified bundle), engines.lock.json,
 // engines/codex-<v>.model_catalog.json, RELEASE_NOTES.md, manifest.json (+ manifest.sig) — plus
@@ -37,6 +40,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { assertNoCommonJsUpng, pdfLibBundlePlugins } from '../server/src/files/bundle-pins'
 import { packBundle, packTimeMs, signManifest, writeManifest } from '../server/src/system/bundle'
 import { walkTree } from '../server/src/system/manifest'
 import { gzipCompress, writeAtomic } from '../server/src/system/streams'
@@ -49,6 +53,9 @@ import { stageHwp } from './hwp-bundle'
 import { assertNoPluginPayload, stagePluginCatalog } from './plugins/release-check'
 import { BUNDLED_FONTS, RELEASE_NOTICE_FILES, writeReleaseNotices, reportReleaseNotices } from './release-notices'
 import { flatFile, linuxList } from './system/packages'
+import { PROMO_AUDIO_SOURCES, PROMO_RENDER_FILES } from '../server/src/promo-video/audio'
+import { HELP_INDEX_FILE } from '../server/src/docs-help/data'
+import { stageDocsHelp } from './docs/help-index'
 
 const REPO = path.resolve(import.meta.dir, '..')
 export type BundleArch = 'arm64' | 'amd64' | 'universal'
@@ -95,6 +102,8 @@ export async function buildBundle(o: { version: string; out: string; signKey?: s
   if (o.notes) fs.copyFileSync(o.notes, path.join(dir, 'RELEASE_NOTES.md'))
   await stageHwp(REPO, dir, arch === 'universal' ? ['darwin-arm64', 'darwin-x64'] : [arch === 'amd64' ? 'darwin-x64' : 'darwin-arm64'])
   stagePluginCatalog(REPO, dir)
+  // the app's docs for the AI's docs tool (trina_docs), the ones of this version (server/src/docs-help/)
+  stageDocsHelp(dir)
   assertNoPluginPayload(dir)
   const notices = writeReleaseNotices({ repoRoot: REPO, artifactDir: dir, version: o.version, target: 'darwin', arch, kind: 'bundle', includeWeb: fs.existsSync(web) })
   reportReleaseNotices(notices)
@@ -130,8 +139,11 @@ async function buildServerEntries(dir: string, version: string): Promise<void> {
       naming: out,
       define: { 'process.env.MYCEL_BUILD_VERSION': JSON.stringify(version) },
       minify: false,
+      plugins: pdfLibBundlePlugins(),
     })
     if (!res.success) throw new Error(res.logs.map(String).join('\n'))
+    // a PNG decoder bundled as CommonJS would fail every PDF image: stop the release here (bundle-pins.ts)
+    for (const o of res.outputs) assertNoCommonJsUpng(o.path)
   }
 }
 
@@ -197,10 +209,10 @@ export const LINUX_NATIVE = ['mycel-gate', 'mycel-bridge', 'mycel-safeops'] as c
  * (native/cmd/mycel-ctl/safeops.go safeOpsCopies, the same list) install them; publish-server.ts counts a change to
  * one of them as a root change (needsRoot). */
 export const LINUX_ROOT_COPIES = ['native/mycel-safeops', 'bin/pandoc'] as const
-/** native/bin/linux-<arch>/ programs that go to app/<v>/root/ (installed root-owned into <base>/root/). mycel-boxd, the
- * dev environment's root helper, runs only from there, never from a version folder (the server account owns those), and
- * only on a server with its service (scripts/dev-env/install-trial.sh): without the service the file changes nothing. */
-export const LINUX_ROOT_NATIVE = ['mycel-bootstrap', 'mycel-launcher', 'mycel-sandbox', 'mycel-ctl', 'mycel-boxd'] as const
+/** native/bin/linux-<arch>/ programs that go to app/<v>/root/ (installed root-owned into <base>/root/) */
+export const LINUX_ROOT_NATIVE = ['mycel-bootstrap', 'mycel-launcher', 'mycel-sandbox', 'mycel-ctl'] as const
+/** scripts/dev-env/srt files the server kit carries (root/dev-env-srt/): the install files of the image's stage */
+export const LINUX_DEV_ENV_SRT_FILES = ['install-srt.sh', 'uninstall-srt.sh', 'package.json', 'package-lock.json', 'run-wrap', 'stdio-bridge.mjs', 'put-unit-helper.sh', 'srt-full.mjs', 'devenv.rules.in', 'devenv.slice.in', 'devenv-run.service.in', 'README.md', 'node-libs.package.json', 'node-libs.package-lock.json'] as const
 /** repository scripts -> app/<v>/root/<name> (scripts/linux/* are scripts/install-linux.sh's helpers) */
 export const LINUX_ROOT_SCRIPTS: readonly (readonly [string, string])[] = [
   ['scripts/linux/account.sh', 'mycel-account'],
@@ -213,6 +225,17 @@ export const LINUX_ROOT_SCRIPTS: readonly (readonly [string, string])[] = [
   // packages.json is written as the list's Linux copy (packages.ts linuxList), so a Mac-only change is not
   ['scripts/system/packages.json', 'packages.json'],
   ['scripts/system/packages.sh', 'packages.sh'],
+  // the dev environment on srt (scripts/dev-env/srt): install-linux.sh runs root's copy <base>/root/dev-env-srt/install-srt.sh
+  // on a self-hosted Debian 13 server, and `mycel-ctl update` runs the new copy when srt is on. The same files as the
+  // image's stage (scripts/image/build-ami.sh SRT_FILES), and the list and its reader in dev-env-srt/system/, where
+  // install-srt.sh looks first (its system/ next to it). Root runs them, so they are root files, never the app's.
+  ...LINUX_DEV_ENV_SRT_FILES.map((f) => [`scripts/dev-env/srt/${f}`, `dev-env-srt/${f}`] as const),
+  ['scripts/system/packages.json', 'dev-env-srt/system/packages.json'],
+  ['scripts/system/packages.sh', 'dev-env-srt/system/packages.sh'],
+  // the promo video's HyperFrames CLI (the list's video group): packages.sh installs it with npm ci from this lock
+  // (pk_video_install; the sync reads <base>/root/hyperframes/), so a changed lock is a root change too
+  ['scripts/promo-video/hyperframes/package.json', 'hyperframes/package.json'],
+  ['scripts/promo-video/hyperframes/package-lock.json', 'hyperframes/package-lock.json'],
 ]
 /** executables among the root files (the rest are read: templates, sourced helpers, the catalog locker run by bun) */
 const LINUX_ROOT_EXEC = new Set<string>([...LINUX_ROOT_NATIVE, 'mycel-account', 'set-claude-token'])
@@ -277,6 +300,13 @@ export const whisperFiles = (arch: LinuxArch) => (arch === 'amd64' ? ['whisper-c
 /** Every file a Linux version folder must hold (relative paths; the server's own files are checked by name). */
 /** `web`: the web app is in the bundle (web/dist was built; a strict bundle always has it), and with it the fonts that
  * come only with the web app (BUNDLED_FONTS `withWeb`), whose notices are then required too. */
+/** resources/doc-skills as SOURCE.json lists it */
+export function docSkillBundleFiles(): string[] {
+  const dir = path.join(REPO, 'resources', 'doc-skills')
+  const { files } = JSON.parse(fs.readFileSync(path.join(dir, 'SOURCE.json'), 'utf8')) as { files: Record<string, string> }
+  return ['SOURCE.json', 'README.md', ...Object.keys(files)].map((f) => `resources/doc-skills/${f}`)
+}
+
 export function linuxBundleFiles(o: { arch: LinuxArch; codexVersion: string; whisper: boolean; systemd: string[]; web?: boolean }): string[] {
   return [
     ...RELEASE_NOTICE_FILES,
@@ -289,6 +319,12 @@ export function linuxBundleFiles(o: { arch: LinuxArch; codexVersion: string; whi
     ...BUNDLED_FONTS.filter((b) => !b.withWeb || o.web !== false).flatMap((b) => b.files.map((f) => `licenses/${b.id}/${f}`)),
     // the official plugin list (metadata only); the HWP renderer, its font and plugin packages are never in a bundle
     'resources/plugins/catalog.json',
+    // the document skills a run uses (server/src/devenv/doc-skills.ts), with their licence, source and our changes
+    ...docSkillBundleFiles(),
+    // the app's docs for the AI's docs tool (scripts/docs/help-index.ts)
+    HELP_INDEX_FILE,
+    // what the promo video's MP4 reads from the version folder (promo-video/render.ts offers it only with all of them)
+    ...PROMO_RENDER_FILES, PROMO_AUDIO_SOURCES,
     // every entry point built (main.js and the workers)
     ...ENTRIES.map(([, out]) => `server/src/${out}`),
     ...LINUX_ROOT_NATIVE.map((n) => `root/${n}`),
@@ -382,11 +418,26 @@ export async function buildLinuxBundle(o: {
     fs.chmodSync(path.join(dir, 'fonts', f), 0o644)
   }
 
+  // the document skills (docSkillBundleFiles)
+  for (const f of docSkillBundleFiles()) {
+    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true })
+    fs.copyFileSync(path.join(REPO, f), path.join(dir, f))
+    fs.chmodSync(path.join(dir, f), 0o644)
+  }
+
+  // the promo video's font and sounds, with the sounds' sources and licences: the MP4 render reads them from here
+  for (const f of [...PROMO_RENDER_FILES, PROMO_AUDIO_SOURCES]) {
+    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true })
+    fs.copyFileSync(path.join(REPO, f), path.join(dir, f))
+    fs.chmodSync(path.join(dir, f), 0o644)
+  }
+
   // root-owned programs and the installer's helpers, inside the signed version folder (spec 3.6.1)
   const root = path.join(dir, 'root')
   fs.mkdirSync(path.join(root, 'systemd'), { recursive: true })
   for (const b of LINUX_ROOT_NATIVE) fs.copyFileSync(path.join(nativeDir, b), path.join(root, b))
   for (const [src, dst] of LINUX_ROOT_SCRIPTS) {
+    fs.mkdirSync(path.dirname(path.join(root, dst)), { recursive: true })
     if (fs.existsSync(path.join(REPO, src))) fs.copyFileSync(path.join(REPO, src), path.join(root, dst))
     else missing.push(src)
   }
@@ -395,11 +446,17 @@ export async function buildLinuxBundle(o: {
     fs.writeFileSync(path.join(root, 'packages.json'), linuxList(fs.readFileSync(path.join(REPO, 'scripts', 'system', 'packages.json'), 'utf8')))
     fs.writeFileSync(path.join(root, 'packages.flat'), flatFile(fs.readFileSync(path.join(root, 'packages.json'), 'utf8')))
   }
+  // install-srt.sh's copy of the list: the same Linux copy as root/packages.json
+  if (fs.existsSync(path.join(root, 'dev-env-srt', 'system', 'packages.json'))) {
+    fs.writeFileSync(path.join(root, 'dev-env-srt', 'system', 'packages.json'), linuxList(fs.readFileSync(path.join(REPO, 'scripts', 'system', 'packages.json'), 'utf8')))
+  }
   const unitDir = path.join(REPO, 'scripts', 'linux', 'systemd')
   const units = fs.existsSync(unitDir) ? fs.readdirSync(unitDir).filter((f) => f.endsWith('.in')).sort() : []
   if (!units.length) missing.push('scripts/linux/systemd/*.in')
   for (const u of units) fs.copyFileSync(path.join(unitDir, u), path.join(root, 'systemd', u))
   for (const f of fs.readdirSync(root)) if (fs.statSync(path.join(root, f)).isFile()) fs.chmodSync(path.join(root, f), LINUX_ROOT_EXEC.has(f) ? 0o755 : 0o644)
+  // the srt files are read or run with bash by root (install-linux.sh, mycel-ctl update): no exec bit needed
+  for (const d of [path.join(root, 'dev-env-srt'), path.join(root, 'dev-env-srt', 'system')]) if (fs.existsSync(d)) for (const f of fs.readdirSync(d)) if (fs.statSync(path.join(d, f)).isFile()) fs.chmodSync(path.join(d, f), 0o644)
   for (const u of units) fs.chmodSync(path.join(root, 'systemd', u), 0o644)
 
   // engines (downloaded by the installer, never bundled: D11), notes, web (the system packages: root/packages.json)
@@ -417,6 +474,8 @@ export async function buildLinuxBundle(o: {
 
   await stageHwp(REPO, dir, [arch === 'amd64' ? 'linux-x64' : 'linux-arm64'])
   stagePluginCatalog(REPO, dir)
+  // the app's docs for the AI's docs tool (trina_docs), the ones of this version (server/src/docs-help/)
+  stageDocsHelp(dir)
   assertNoPluginPayload(dir)
   const notices = writeReleaseNotices({ repoRoot: REPO, artifactDir: dir, version: o.version, target: 'linux', arch, kind: 'bundle', includeWeb: fs.existsSync(web) })
   reportReleaseNotices(notices)

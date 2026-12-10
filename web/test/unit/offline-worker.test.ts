@@ -21,7 +21,9 @@ function worker(network: () => Promise<Response>) {
   }
 }
 
-test('the navigation fallback is self-contained, uncached, localized and reports only a bounded language to desktop', async () => {
+// The page reads the desktop app's language and never writes it: it has no language picker, and a language pushed from
+// here (the device's, when nothing was stored) turned a Korean app on an English Mac English while a team slept.
+test('the navigation fallback is self-contained, uncached, localized and only reads the desktop app\'s language', async () => {
   const w = worker(async () => { throw new TypeError('offline') })
   const response = await w.fetch('/')!
   expect(response.status).toBe(503)
@@ -51,12 +53,48 @@ test('the navigation fallback is self-contained, uncached, localized and reports
       expect(nodes.title!.textContent).toBe(DICTS[locale]['conn.cantReach'])
       expect(nodes.hint!.textContent).toBe(DICTS[locale]['conn.cantReachHint'])
       expect(nodes.retry!.textContent).toBe(DICTS[locale]['common.retry'])
-      expect(reported).toEqual([locale])
+      expect(reported).toEqual([])
       nodes.retry!.onclick!()
       expect(reloads).toBe(1)
     }
   }
+  // nothing stored: the desktop app's own language (bounded like the stored ones) before the device's; a stored one wins
+  for (const [recent, app, expected] of [
+    [null, 'ko', 'ko'], [null, 'ja-JP', 'ja'], ['id', 'ko', 'id'], [null, 'fr', 'en'], [null, '<script>alert(1)</script>', 'en'], [null, undefined, 'en'],
+  ] as const) {
+    const nodes = Object.fromEntries(['title', 'hint', 'retry'].map(key => [key, { textContent: '', onclick: undefined as (() => void) | undefined }]))
+    const document = { documentElement: { lang: '' }, getElementById: (key: string) => nodes[key] }
+    const reported: string[] = []
+    vm.runInNewContext(script, {
+      document, location: { reload: () => {} }, navigator: { languages: ['en-US'], language: 'en-US' },
+      window: { mycelDesktop: { ...(app === undefined ? {} : { locale: app }), setLocale: (l: string) => reported.push(l) } },
+      localStorage: { getItem: (key: string) => key === 'mycel.recentLocale' ? recent : null },
+    })
+    expect(document.documentElement.lang).toBe(expected)
+    expect(nodes.title!.textContent).toBe(DICTS[expected]['conn.cantReach'])
+    expect(reported).toEqual([])
+  }
+  expect(script).not.toContain('setLocale')
   expect(w.cached).toEqual([])
+})
+
+test('with nothing stored on the device the offline page follows the phone\'s own language (QA TC-207)', async () => {
+  const w = worker(async () => { throw new TypeError('offline') })
+  const html = await (await w.fetch('/')!).text()
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)![1]!
+  for (const [recent, languages, expected] of [
+    [null, ['ko-KR', 'en-US'], 'ko'], [null, ['fr-FR', 'ja-JP'], 'ja'], [null, ['fr-FR'], 'en'], [null, [], 'en'],
+    ['en', ['ko-KR'], 'en'], // a language chosen on this device still wins
+  ] as const) {
+    const nodes = Object.fromEntries(['title', 'hint', 'retry'].map(key => [key, { textContent: '', onclick: undefined as (() => void) | undefined }]))
+    const document = { documentElement: { lang: '' }, getElementById: (key: string) => nodes[key] }
+    vm.runInNewContext(script, {
+      document, location: { reload: () => {} }, window: {}, navigator: { languages, language: languages[0] },
+      localStorage: { getItem: (key: string) => key === 'mycel.recentLocale' ? recent : null },
+    })
+    expect(document.documentElement.lang).toBe(expected)
+    expect(nodes.title!.textContent).toBe(DICTS[expected]['conn.cantReach'])
+  }
 })
 
 test('normal 503 documents pass through and index, API and chat data never enter the static cache', async () => {

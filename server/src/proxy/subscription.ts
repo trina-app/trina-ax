@@ -20,6 +20,8 @@ export const SETUP_TOKEN_LIFETIME_MS = 365 * 24 * 3600_000
 /** diagnostics warn this long before that */
 export const SETUP_TOKEN_WARN_MS = 14 * 24 * 3600_000
 export const TOKEN_RE = /^sk-ant-oat\d{2}-[A-Za-z0-9_-]{20,1000}$/
+/** settings row: the connection made from the token file and that token's fingerprint (credentials/migrate.ts) */
+export const FILE_TOKEN_KEY = 'credentials.fileToken'
 /** settings row: the upstream answered 401 for the token with this fingerprint */
 export const REJECTED_KEY = 'subscription_token_rejected'
 
@@ -47,6 +49,26 @@ export class TokenReader {
     this.cache = { key, value }
     return value
   }
+}
+
+/**
+ * Remove the token file when it holds the token with fingerprint `fp` (the AI connection made from it was deleted in
+ * Admin › AI providers): its bytes are overwritten with zeros, then it is unlinked, so the token is not left on disk
+ * (QA 2026-11-16: the file stayed after the delete). A file with another token (a newer one put in since), a link or
+ * anything that is not a regular file is left. Returns whether it was removed.
+ */
+export function removeTokenFile(secretsDir: string, fp: string): boolean {
+  const file = tokenFile(secretsDir)
+  const token = new TokenReader(file).read()
+  if (!token || fingerprint(token) !== fp) return false
+  const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW)
+  try {
+    const size = fs.fstatSync(fd).size
+    if (size > 0) fs.writeSync(fd, Buffer.alloc(size), 0, size, 0)
+    fs.fsyncSync(fd)
+  } finally { fs.closeSync(fd) }
+  fs.unlinkSync(file)
+  return true
 }
 
 export type TokenState = 'missing' | 'malformed' | 'ok' | 'expiring' | 'expired' | 'invalid'
@@ -84,6 +106,8 @@ export type ProxyState = 'starting' | 'listening' | 'port_in_use' | 'stopped'
 export interface ProxyServiceOptions {
   db: Database
   port: number
+  /** the proxy's internal port (ProxyOpts.innerPort; config engine.proxyInnerPort) */
+  innerPort?: number
   /** the team's AI connections; null = no model path on this proxy (503), CONNECT tunnels only (office local-login,
    * the ChatGPT sign-in) */
   broker: CredentialBroker | null
@@ -91,11 +115,17 @@ export interface ProxyServiceOptions {
   codexModels?: () => string[]
   secretsDir: string
   peerCheck?: ProxyOpts['peerCheck']
-  /** CONNECT tunnels through the same port (office local-login Claude, the ChatGPT sign-in process) */
+  /** CONNECT tunnels through the same port (office local-login Claude's login refresh, the ChatGPT sign-in process) */
   connect?: ProxyOpts['connect']
+  /** office local-login: Claude turns' requests carry the Mac user's own login (ProxyOpts.ownLogin) */
+  ownLogin?: ProxyOpts['ownLogin']
+  /** office local-login: the CA the engine trusts for its login refresh, which the proxy reads (./refresh-terminator.ts) */
+  refreshCaPem?: string
   log?: { warn(msg: string, f?: Record<string, unknown>): void; info(msg: string, f?: Record<string, unknown>): void; debug?(msg: string, f?: Record<string, unknown>): void }
   /** why a turn was stopped (ProxyOpts.stopReason) */
   stopReason?: ProxyOpts['stopReason']
+  /** fits the pictures of each Claude request (ProxyOpts.fitImages) */
+  fitImages?: ProxyOpts['fitImages']
   /** bind retry (design tab 1 "리슨": every 10 s, no restart loop) */
   retryMs?: number
 }
@@ -115,6 +145,8 @@ export class ModelProxyService {
 
   /** the AI connections behind this proxy (null: none, see ProxyServiceOptions.broker) */
   get broker() { return this.o.broker }
+  /** office local-login: the CA certificate of the login refresh terminator (the turn's NODE_EXTRA_CA_CERTS) */
+  get refreshCaPem() { return this.o.refreshCaPem ?? null }
 
   get ready() { return this.state === 'listening' }
   get baseUrl() { return `http://127.0.0.1:${this.port}` }
@@ -128,11 +160,14 @@ export class ModelProxyService {
     if (this.state === 'stopped') return this
     this.started = startModelProxy({
       db: this.o.db, port: this.o.port, broker: this.o.broker,
+      ...(this.o.innerPort ? { innerPort: this.o.innerPort } : {}),
       ...(this.o.codexModels ? { codexModels: this.o.codexModels } : {}),
       ...(this.o.log ? { log: this.o.log } : {}),
       peerCheck: this.o.peerCheck,
       ...(this.o.stopReason ? { stopReason: this.o.stopReason } : {}),
       ...(this.o.connect ? { connect: this.o.connect } : {}),
+      ...(this.o.ownLogin ? { ownLogin: this.o.ownLogin } : {}),
+      ...(this.o.fitImages ? { fitImages: this.o.fitImages } : {}),
       onTurnEvent: (turnId, ev) => this.listeners.get(turnId)?.(ev),
     }).then((p) => {
       if (this.state === 'stopped') { void p.stop(); return }

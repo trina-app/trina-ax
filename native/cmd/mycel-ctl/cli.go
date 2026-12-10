@@ -13,16 +13,17 @@
 //	mycel-ctl verify-bundle DIR|FILE [--allow-unsigned] [--pubkey K]...
 //	mycel-ctl status [--json]
 //	mycel-ctl apply-plan < plan.json
-//	mycel-ctl update [--version V | --bundle FILE] [--only-if-needs-root] [--scheduled] [--json] [--max-wait 600]
+//	mycel-ctl update [--version V | --bundle FILE] [--only-if-needs-root] [--scheduled] [--json] [--max-wait 1800 (600 hosted)]
 //	mycel-ctl render-units [--templates DIR] [--out DIR]
 //	mycel-ctl safe-ops on|off|status [--json] [--no-restart] [--max-wait S]
 //	mycel-ctl auto-update on|off|status [--json] [--no-restart] [--max-wait S]
 //	mycel-ctl allow-unsigned on|off|status [--json] [--no-restart] [--max-wait S]
 //	mycel-ctl codex-login
+//	mycel-ctl devenv-acl setup|run <runId>|done <runId>|giveback-all|probe (the dev environment's run account)
 //	mycel-ctl supervise
 //	mycel-ctl notices-set | set-server-config | relay-registration-set | relay-key-proof | idle-wait | prepare-stop |
-//	          backup-prepare | backup-upload | export | reset-link | owner-recovery-claimed | setup-token-rotate | credentials-escrow-out |
-//	          hosted-speech-key-set | hosted-chat-key-set
+//	          backup-prepare | backup-upload | export | reset-link | mfa-reset | owner-recovery-claimed | setup-token-rotate | credentials-escrow-out |
+//	          hosted-speech-key-set | error-reports-set | github-app-set | microsoft-app-set | mail-in-set
 //	          (the hosted service's tenant commands, tenant.go)
 package main
 
@@ -77,19 +78,22 @@ const usage = `usage: mycel-ctl <command> [--base /var/lib/mycel]
   verify-bundle DIR|FILE                 check a release (manifest + signature); FILE = <v>-linux-<arch>.tar.zst
   status [--json]                        versions, units, firewall, plan, disk, health, update history
   apply-plan < plan.json                 install a resource plan and apply it to the units
-  update [--version V|--bundle FILE]     update root files and the app (--only-if-needs-root, --scheduled, --json, --max-wait 600)
+  update [--version V|--bundle FILE]     update root files and the app (--only-if-needs-root, --scheduled, --json, --max-wait 1800 (600 hosted))
   render-units [--templates D] [--out D] write the systemd units from root/systemd/*.in
   safe-ops on|off|status                 safe operations 1A: flag, root-owned programs, bounded <id>.slice, restart
   auto-update on|off|status              automatic updates: the update timer, the app's own updates (install.json, server.json)
   allow-unsigned on|off|status           accept unsigned versions (development builds) or signed releases only; units, restart
   codex-login                            sign the engine account in to Codex (device code)
+  devenv-acl setup|run|done|giveback-all the dev environment's run account: ACLs on the team folder (install-srt.sh, run units)
   supervise                              run firewall, launcher and server without systemd (tests, not supported)
 tenant commands of the hosted service (ax-hostd, control-plane 3.5.3; every one takes --json and prints one JSON object):
   status --json | apply-plan | update --version V | notices-set | set-server-config | relay-registration-set
-  relay-key-proof --team-id T | idle-wait --max S | prepare-stop --grace S | backup-prepare --kind K [--local-id ID]
-  backup-upload | export | reset-link --owner|--username U (exit 3: owner_recovery_locked) | owner-recovery-claimed
-  setup-token-rotate | credentials-escrow-out --recipient R
-  hosted-speech-key-set | hosted-chat-key-set (the key on stdin only)`
+  relay-key-proof --team-id T | idle-wait --max S [--activity] | prepare-stop --grace S | backup-prepare --kind K [--local-id ID]
+  backup-upload | export | reset-link --owner|--username U (exit 3: owner_recovery_locked) | mfa-reset --username U (exit 3) | owner-recovery-claimed
+  setup-token-rotate | credentials-escrow-out --recipient R | data-grow
+  hosted-speech-key-set (the key on stdin only) | error-reports-set (the error report key on stdin only)
+  github-app-set (the GitHub App on stdin only) | microsoft-app-set (the Microsoft app on stdin only)
+  mail-in-set (the room email mail service on stdin)`
 
 // run is the whole program; main() (Linux) exits with its result.
 func run(args []string) int { return runEnv(newEnv(), args) }
@@ -147,6 +151,8 @@ func runEnv(e *env, args []string) int {
 		code, err = cmdIdleWait(e, rest)
 	case "prepare-stop":
 		code, err = cmdPrepareStop(e, rest)
+	case "data-grow":
+		code, err = cmdDataGrow(e, rest)
 	case "backup-prepare":
 		code, err = cmdBackupPrepare(e, rest)
 	case "backup-upload":
@@ -155,6 +161,8 @@ func runEnv(e *env, args []string) int {
 		code, err = cmdExport(e, rest)
 	case "reset-link":
 		code, err = cmdResetLink(e, rest)
+	case "mfa-reset":
+		code, err = cmdMfaReset(e, rest)
 	case "owner-recovery-claimed":
 		code, err = cmdOwnerRecoveryClaimed(e, rest)
 	case "setup-token-rotate":
@@ -163,12 +171,20 @@ func runEnv(e *env, args []string) int {
 		code, err = cmdCredentialsEscrowOut(e, rest)
 	case "hosted-speech-key-set":
 		code, err = cmdHostedSpeechKeySet(e, rest)
-	case "hosted-chat-key-set":
-		code, err = cmdHostedChatKeySet(e, rest)
+	case "error-reports-set":
+		code, err = cmdErrorReportsSet(e, rest)
+	case "github-app-set":
+		code, err = cmdGitHubAppSet(e, rest)
+	case "microsoft-app-set":
+		code, err = cmdMicrosoftAppSet(e, rest)
+	case "mail-in-set":
+		code, err = cmdMailInSet(e, rest)
 	case "server-write": // internal: re-executed as the server account (tenant.go asServer)
 		code, err = cmdServerWrite(e, rest)
 	case "server-config-merge": // internal: re-executed as the server account
 		code, err = cmdServerConfigMerge(e, rest)
+	case "devenv-acl": // the dev environment's run account (devenvacl.go): install-srt.sh and the run template
+		code, err = cmdDevenvACL(e, rest)
 	case "-h", "--help", "help":
 		fmt.Fprintln(e.stdout, usage)
 		return 0

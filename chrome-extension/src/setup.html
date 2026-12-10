@@ -1,0 +1,14 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="popup.css">
+  <style>body{width:auto;min-height:100vh}main{max-width:560px;margin:0 auto;padding:28px 20px}h1{font-size:19px;line-height:1.3}ol.steps{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:8px;color:var(--text)}.state{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);border-radius:10px;color:var(--text)}.state .dot{margin-top:5px}.state .state-text{color:var(--text)}.state.ok{border-color:var(--ok)}.state.error{border-color:var(--stop)}.state.error .dot{background:var(--stop)}.foot{display:flex;flex-wrap:wrap;gap:4px 16px}.wait .dot{animation:pulse 1.2s ease-in-out infinite}@keyframes pulse{50%{opacity:.3}}@media (prefers-reduced-motion:reduce){.wait .dot{animation:none}}</style>
+</head>
+<body>
+  <main id="app" aria-live="polite"></main>
+  <script type="module" src="setup-page.js"></script>
+</body>
+</html>

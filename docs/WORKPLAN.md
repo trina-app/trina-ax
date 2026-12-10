@@ -2,7 +2,7 @@
 
 여러 에이전트가 같은 저장소(`main`)에서 동시에 일한다. 충돌을 없애는 원칙은 하나: **파일마다 주인이 하나**다.
 남의 파일을 고쳐야 하면 고치지 말고, 자기 파일에 새로 만들거나(새 스키마 파일, 새 마이그레이션) 주인에게 맡긴다.
-설계 기준은 설계서(Claude Docs, 탭 1–8)이고, 설계서에 없는 결정은 `docs/DECISIONS.md`에 적는다.
+설계 기준은 설계서(Claude Docs, 탭 1–8)이고, 설계서에 없는 결정은 `docs/decisions/<YYYYMMDD>-<topic>.md`에 한 파일씩 적는다(2026-11-16 전의 결정은 `docs/DECISIONS.md`).
 
 제품 표시 이름은 **Team AX**(`PRODUCT.displayName`), 코드 id는 `mycel`(`PRODUCT.id`, 폴더·소켓·환경 변수 `MYCEL_*`)이다.
 
@@ -74,7 +74,7 @@ CI(`.github/workflows/ci.yml`): typecheck(웹·데스크톱 포함), native 빌�
 - 연결: `/api/ws?windowId=<창 id>[&epoch=<E>&after=<N>]`, 쿠키 세션(모바일 껍데기는 subprotocol `mycel.bearer.<token>`, 기본 `mycel.v1`). 서버는 Origin을 확인한다.
 - 서버 → `hello {epoch, seq, resumed}`; epoch가 다르면 `reset`, 버퍼에서 밀려났으면 `resync` → 클라이언트는 REST로 다시 받는다.
 - 서버 → `presence {full, people: [{id, state}]}`(접속 상태, seq 없음·다시 보내지 않음): hello 뒤 전체 목록, 그다음 바뀐 사람만(docs/DECISIONS.md "접속 상태").
-- 이벤트 `{type, seq, at, data}`: `message.created/delta/step/done`, `queue.position`, `artifact.updated`, `chat.updated`, `files.changed`, `turn.request`, `turn.request.closed`, `job.progress/done`, `browser.call/cancel`, `memory.changed`, `notice`, `session.ended`.
+- 이벤트 `{type, seq, at, data}`: `message.created/delta/step/done`, `queue.position`, `turn.busy`, `artifact.updated`, `chat.updated`, `files.changed`, `turn.request`, `turn.request.closed`, `job.progress/done`, `browser.call/cancel`, `memory.changed`, `notice`, `session.ended`.
 - `message.delta.offset`은 답변 본문의 글자 위치. REST로 받은 본문 길이보다 앞이면 버린다(0.3초마다 DB 저장).
 - 클라이언트 → `ping`, `browser.ack`, `browser.result`, `presence {state: active|idle}`(이 창을 쓰는 중인지, 바뀔 때와 hello 뒤에만). 닫기 코드 `WsClose`(4401 로그인 필요 → 재연결 금지, 4409 다른 곳에서 같은 창 연결, 1012 서버 재시작 → 재연결).
 - 재연결: 0–1초 무작위 후 1·2·4…초, 최대 약 10초.
@@ -141,9 +141,10 @@ export const chatsRoutes: RouteModule = {
   D·E는 서버 DB를 쓰지 않는다. 범위 안에서 다음 번호를 쓴다(예: `101_a_login_attempts.sql`, `201_b_queue.sql`).
   B는 200–299가 다 차면 400–499를 쓴다.
 - dev에 올라간 번호는 바꾸지 않는다. 번호가 겹치면 나중 브랜치가 병합 전에 자기 번호를 바꾼다(이미 그 번호를 실행한 DB는 새 파일을 건너뛴다).
+- `bun run check:migrations`(CI의 정적 검사, `scripts/check-migrations.ts`)가 이를 확인한다: 같은 번호의 파일 둘, 컴포넌트 범위 밖 번호, 그리고 PR에서는 기준 브랜치에 없는 새 번호가 그 컴포넌트의 기준 브랜치 최고 번호보다 크지 않은 경우에 실패한다. 번호 사이의 빈 자리는 괜찮다. 로컬에서는 `MIGRATIONS_BASE=origin/dev bun run check:migrations`.
 - 자기 범위와 001–099의 테이블에만 기대고, **추가만** 한다: 새 테이블, 기본값 있거나 NULL 가능한 새 열, 인덱스. 이름 바꾸기·테이블 다시 만들기·열 삭제 금지. SQL은 항상 열 이름을 적는다(`SELECT *`·위치 INSERT 금지). 새 테이블의 FK는 `ON DELETE CASCADE`.
 - 이전 버전이 읽을 수 없는 변경을 꼭 해야 하면 파일 첫 줄들에 `-- min_compatible_reader: N`을 쓰고 `db.ts`의 `SCHEMA_READER_LEVEL`을 N으로 올린다(기반과 상의). 서버는 더 새 reader가 필요한 DB를 열지 않는다(복원 안내).
-- 데이터가 있는 DB에 새 마이그레이션을 적용하기 전에 `<data>/backups/pre-migrate-*.db`(VACUUM INTO)가 생긴다.
+- 데이터가 있는 DB에 새 마이그레이션을 적용하기 전에 `<data>/backups/pre-migrate-*.db`(VACUUM INTO)가 생긴다. 같은 스키마의 이전 사본은 새 사본으로 대체된다. 복사와 마이그레이션은 자식 프로세스에서 돌고, 그동안 `/api/health`는 503 `status: "migrating"`으로 답한다(`server/src/system/migrate-start.ts`; 부트스트랩은 최대 `--migrate-timeout` 60분 기다린다).
 
 ## 5. 컴포넌트와 소유
 
@@ -157,7 +158,7 @@ export const chatsRoutes: RouteModule = {
 - 관리자도 다른 사람의 대화·메모리를 볼 수 없다. "다른 사람으로 로그인" 없음. 비밀번호 초기화는 감사 기록.
 
 ### B — server-chat-realtime (포트 19120–19129)
-- 소유: `server/src/routes/chats.ts`, `routes/ws.ts`, `routes/memories.ts`, `routes/browser.ts`, `server/src/chat/*`, `server/src/realtime/*`, 대기열, 엔진 통합(`server/src/engine/*`의 확장은 B가 맡는다), `shared/src/api/chats.ts`·`memories.ts`·`ws.ts`·`browser.ts`, 마이그레이션 200–299, `tests/unit/b-*.test.ts`.
+- 소유: `server/src/routes/chats.ts`, `routes/ws.ts`, `routes/memories.ts`, `routes/browser.ts`, `server/src/chat/*`, `server/src/realtime/*`, `server/src/docs-help/*`(AI의 앱 문서 도구 trina_docs, 데이터는 G의 `scripts/docs/help-index.ts`가 번들에 넣는다), 대기열, 엔진 통합(`server/src/engine/*`의 확장은 B가 맡는다), `shared/src/api/chats.ts`·`memories.ts`·`ws.ts`·`browser.ts`, 마이그레이션 200–299, `tests/unit/b-*.test.ts`.
 - 구현: 채팅·메시지(트리: `parent_id`, `chats.active_leaf_id`, `branch`), 대기열(동시 실행 수 = 설정 `concurrency`, `queue.position`), 턴 실행(`ctx.core()` + `TurnExec`, `server/src/chat/turn.ts`; stage 1의 `TurnRunner`는 실제 엔진 시험용으로 `tests/lib/stage1-runner.ts`에 있다), 0.3초마다 DB 저장, `message.*` 이벤트, 중지, 다시 생성·수정(팀 폴더 변경은 되돌리지 않음), 답변 아래 파일 요약(`file_events`), `ask_user`(`turn.request` → `POST /api/turns/:id/answer`), 메모리(remember/forget 도구 + REST), 프로젝트, `RealtimeHub`(사용자별 seq·epoch·링 버퍼·resync/reset·20초 프로토콜 핑·느린 클라이언트 4408), 브라우저 중계(`browser.call`을 턴을 보낸 창으로, `callId`로 중복 제거, 끊긴 동안의 호출 재전송, 롱폴링 대체 경로), 엔진에 브라우저 도구 노출(입력 스키마는 E가 `shared/src/browser-tools.ts`에 정의).
 - 아티팩트 도구 호출 처리(저장·`artifact.updated`)는 C의 서비스(`server/src/tools/artifact*`)를 부른다.
 
@@ -169,7 +170,7 @@ export const chatsRoutes: RouteModule = {
 - 소유: `web/` 전부, `server/src/routes/web.ts`(빌드된 웹 제공, SPA 대체), `tests/unit/d-*`·`web/` 안의 시험.
 - React + Vite(Saram `web/` d315378에서 복사해 가져오기: 채팅 UI, KaTeX·Mermaid·스트리밍 마크다운 보정, 아티팩트 패널 + 샌드박스 iframe, 파일 미리보기, 답변 복사, 이미지 썸네일), Supabase 제거, 문구는 ko/en/id 번역 파일(기본 한국어), 표시 이름 `PRODUCT.displayName`.
 - `ApiClient`와 `ws.ts` 프로토콜만 쓴다. Vite 개발 서버 19140, `/api`(WebSocket 포함)를 19100으로 프록시. `web/package.json`에 `dev`/`build` 스크립트를 넣으면 `bun run dev`가 함께 띄운다.
-- 화면: 로그인·초대 수락·첫 설정(`/setup?token=`), 사이드바, 채팅, 오른쪽 패널, 프로젝트, 파일, 메모리, 설정, 관리자 화면들(5번 탭). PWA(모바일).
+- 화면: 로그인·초대 수락·첫 설정(`/setup?token=`), 왼쪽 메뉴와 목록, 채팅, 오른쪽 패널, 프로젝트, 파일, 메모리, 설정, 관리자 화면들(5번 탭). PWA(모바일).
 
 ### E — desktop (포트 19150–19159)
 - 소유: `desktop/` 전부, `shared/src/browser-tools.ts`(브라우저 도구 입력 스키마, 새 파일), `tests/unit/e-*`.
@@ -190,7 +191,7 @@ export const chatsRoutes: RouteModule = {
 - `shared/src/api/index.ts`: 새 그룹 파일을 만들 때 import·spread·export 한 줄씩만.
 - `server/src/services.ts`: 인터페이스에 메서드를 **추가**할 때만, 기본값(fallback)도 같이.
 - `server/src/app.ts`, `main.ts`, `context.ts`, `http/*`, `routes/index.ts`, `db.ts`: 기반 파일. 꼭 필요하면 작은 단위로 고치고 커밋 메시지에 이유를 적는다.
-- `docs/DECISIONS.md`: 누구나 자기 절(`## A …` 등)을 추가해 결정을 적는다.
+- `docs/DECISIONS.md`: 2026-11-16 전 결정의 보관본. 절을 더하지 않는다. 새 결정은 `docs/decisions/<YYYYMMDD>-<topic>.md`에 새 파일로 적는다([docs/decisions/README.md](decisions/README.md)).
 
 ## 7. 커밋
 

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"filippo.io/age"
@@ -124,9 +125,32 @@ func (e *Enroller) fetchChain(ri *restoreInfo, ids []age.Identity, staging strin
 			files++
 			total += n
 		}
+		// The server checks the chain with the backups' own ids: each meta.json has the id the server gave the backup
+		// (its local id, for example 20261126T143736Z-daily) and team.base names the local id it builds on. The control
+		// plane's backup id is another id. So the folder and the chain.json entry use the local id from meta.json
+		// (found on staging 2026-11-27: "<cp id> builds on <local id>, not on <cp id>").
+		if localID, err := backupLocalID(filepath.Join(dir, "meta.json")); err != nil {
+			return 0, 0, fail("restore_failed", "%s/meta.json: %v", b.BackupID, err)
+		} else if localID != b.BackupID {
+			to := filepath.Join(staging, localID)
+			if _, err := os.Lstat(to); err == nil {
+				return 0, 0, fail("restore_failed", "two backups of the chain have the local id %q", localID)
+			}
+			if err := os.Rename(dir, to); err != nil {
+				return 0, 0, fail("restore_failed", "%v", err)
+			}
+			entry.BackupID = localID
+		}
 		chain = append(chain, entry)
 	}
-	cj, _ := json.MarshalIndent(map[string]any{"format": 1, "chain": chain}, "", "  ")
+	// chain.json is what the server's admin.js restore-artifacts reads (server/src/system/cloud-admin.ts chainOf): a JSON
+	// array of backup ids, oldest first. Every server version reads only that shape; an object here made every
+	// restore fail with "ids.map is not a function" (found on staging 2026-11-26).
+	chainIDs := make([]string, 0, len(chain))
+	for _, c := range chain {
+		chainIDs = append(chainIDs, c.BackupID)
+	}
+	cj, _ := json.MarshalIndent(chainIDs, "", "  ")
 	if err := os.WriteFile(filepath.Join(staging, "chain.json"), append(cj, '\n'), 0o600); err != nil {
 		return 0, 0, fail("restore_failed", "%v", err)
 	}
@@ -233,8 +257,35 @@ func (e *Enroller) restore(r *enrollResponse, ot *oneTimeIdentity) error {
 	if _, _, err := e.fetchChain(ri, ids, staging); err != nil {
 		return err
 	}
-	if _, err := e.adminJS("restore-artifacts", "--dir", staging, "--to", e.P.Base); err != nil {
+	// restore-artifacts builds <out>/db/app.sqlite + <out>/team into a folder that must not exist yet (the same rule
+	// as restore-verify; it ends sessions in the restored database unless the CP marked the restore a server move). The folder is in dataDir. BASE itself is
+	// root-owned: only this root process can put team/ in place.
+	dataDir, teamRoot, err := e.serverDirs()
+	if err != nil {
+		return fail("restore_failed", "%v", err)
+	}
+	out := filepath.Join(dataDir, ".restore-out")
+	clean := func() {
+		_ = osRemoveAll(out)
+		// restoreArtifacts builds in <out>.partial-<pid>: a crash there leaves it behind
+		if m, _ := filepath.Glob(out + ".partial-*"); m != nil {
+			for _, p := range m {
+				_ = osRemoveAll(p)
+			}
+		}
+	}
+	clean()
+	defer clean()
+	args := []string{"restore-artifacts", "--dir", staging, "--to", out}
+	if ri.KeepSignIns {
+		// a server move: the backup is the stopped server's last state, so its sign-ins are the live ones
+		args = append(args, "--keep-sign-ins")
+	}
+	if _, err := e.adminJS(args...); err != nil {
 		return err
+	}
+	if err := swapInRestored(out, dataDir, teamRoot, time.Now().UTC().Format("20060102T150405Z")); err != nil {
+		return fail("restore_failed", "%v", err)
 	}
 	if ri.CredentialsKeyAge != nil && *ri.CredentialsKeyAge != "" {
 		key, err := decryptAgeText(*ri.CredentialsKeyAge, ot.id)
@@ -306,10 +357,11 @@ func (e *Enroller) verifyRestore(r *enrollResponse, ot *oneTimeIdentity) (*verif
 	out, err := e.adminJS(args...)
 	res := &verifyResult{OK: err == nil, Files: files, Bytes: total}
 	var rep struct {
-		OK            *bool  `json:"ok"`
-		Files         *int64 `json:"files"`
-		Bytes         *int64 `json:"bytes"`
-		SchemaVersion *int64 `json:"schemaVersion"`
+		OK            *bool   `json:"ok"`
+		Files         *int64  `json:"files"`
+		Bytes         *int64  `json:"bytes"`
+		SchemaVersion *int64  `json:"schemaVersion"`
+		Problem       *string `json:"problem"`
 	}
 	if json.Unmarshal(bytes.TrimSpace(out), &rep) == nil {
 		if rep.OK != nil {
@@ -322,7 +374,14 @@ func (e *Enroller) verifyRestore(r *enrollResponse, ot *oneTimeIdentity) (*verif
 			res.Bytes = *rep.Bytes
 		}
 		res.SchemaVersion = rep.SchemaVersion
+		if rep.Problem != nil {
+			res.Problem = *rep.Problem
+		}
 	}
+	if !res.OK && res.Problem == "" && err != nil {
+		res.Problem = err.Error()
+	}
+	res.Problem = truncate(res.Problem, 500)
 	res.Seconds = e.Now().Sub(t0).Seconds()
 	if err != nil {
 		if f, ok := err.(*failure); ok && f.Code == "restore_unsupported" {
@@ -331,4 +390,141 @@ func (e *Enroller) verifyRestore(r *enrollResponse, ot *oneTimeIdentity) (*verif
 	}
 	// a verify that ran but found a problem is still a finished enroll: the result carries ok=false
 	return res, nil
+}
+
+// serverDirs: dataDir and teamRoot from BASE/config/server.json (apply has written it), else BASE/data and BASE/team.
+// A server.json that is there but cannot be read is an error: the restore must not go to a guessed place.
+func (e *Enroller) serverDirs() (string, string, error) {
+	dataDir, teamRoot := filepath.Join(e.P.Base, "data"), filepath.Join(e.P.Base, "team")
+	path := filepath.Join(e.P.Base, "config", "server.json")
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return dataDir, teamRoot, nil
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("read %s: %v", path, err)
+	}
+	var c struct {
+		DataDir  string `json:"dataDir"`
+		TeamRoot string `json:"teamRoot"`
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		return "", "", fmt.Errorf("%s is not valid JSON: %v", path, err)
+	}
+	if filepath.IsAbs(c.DataDir) {
+		dataDir = c.DataDir
+	}
+	if filepath.IsAbs(c.TeamRoot) {
+		teamRoot = c.TeamRoot
+	}
+	return dataDir, teamRoot, nil
+}
+
+// swapInRestored puts <out>/db/app.sqlite in place of <dataDir>/app.db and <out>/team in place of teamRoot. What was
+// there stays next to it as *.before-restore-<stamp>; the engine session stashes (data/sessions) of the replaced
+// database are moved aside too. It is the office restore's swap (swapInRestore, server/src/office/cli.ts) without
+// its endSessions (restore-artifacts did it) and setup token removal (restore mode writes no setup token). Runs before
+// the units start: nothing has the database open. When the team folder cannot be put in place, the database swap is
+// undone, so the VM never has a restored database with the old team folder.
+func swapInRestored(out, dataDir, teamRoot, stamp string) error {
+	incoming := filepath.Join(out, "db", "app.sqlite")
+	inTeam := filepath.Join(out, "team")
+	if !exists(incoming) || !exists(inTeam) {
+		return fmt.Errorf("restore-artifacts left no db/app.sqlite or team/ in %s", out)
+	}
+	// a rename does not cross file systems: refuse before anything moves
+	if ok, err := sameDevice(out, filepath.Dir(teamRoot)); err != nil || !ok {
+		return fmt.Errorf("%s and %s are not on one file system (%v)", out, teamRoot, err)
+	}
+	db := filepath.Join(dataDir, "app.db")
+	oldDb := db + ".before-restore-" + stamp
+	hadDb := exists(db)
+	if hadDb {
+		if err := os.Rename(db, oldDb); err != nil {
+			return fmt.Errorf("move the old database aside: %v", err)
+		}
+	}
+	for _, sfx := range []string{"-wal", "-shm"} {
+		_ = os.Remove(db + sfx)
+	}
+	if err := os.Rename(incoming, db); err != nil {
+		return fmt.Errorf("put the restored database in place: %v", err)
+	}
+	if err := os.Chmod(db, 0o600); err != nil {
+		return fmt.Errorf("chmod %s: %v", db, err)
+	}
+	undoDb := func() {
+		_ = os.Remove(db)
+		if hadDb {
+			_ = os.Rename(oldDb, db)
+		}
+	}
+	oldTeam := teamRoot + ".before-restore-" + stamp
+	hadTeam := exists(teamRoot)
+	if hadTeam {
+		if err := os.Rename(teamRoot, oldTeam); err != nil {
+			undoDb()
+			return fmt.Errorf("move the old team folder aside: %v", err)
+		}
+	}
+	if err := os.Rename(inTeam, teamRoot); err != nil {
+		if hadTeam {
+			_ = os.Rename(oldTeam, teamRoot)
+		}
+		undoDb()
+		return fmt.Errorf("put the restored team folder in place: %v", err)
+	}
+	if err := os.Chmod(teamRoot, 0o700); err != nil {
+		return fmt.Errorf("chmod %s: %v", teamRoot, err)
+	}
+	if stashes := filepath.Join(dataDir, "sessions"); exists(stashes) {
+		_ = os.Rename(stashes, stashes+".before-restore-"+stamp)
+	}
+	return nil
+}
+
+// sameDevice: a and b are on one file system (rename works between them).
+func sameDevice(a, b string) (bool, error) {
+	sa, err := os.Stat(a)
+	if err != nil {
+		return false, err
+	}
+	sb, err := os.Stat(b)
+	if err != nil {
+		return false, err
+	}
+	da, okA := sa.Sys().(*syscall.Stat_t)
+	db, okB := sb.Sys().(*syscall.Stat_t)
+	if !okA || !okB {
+		return true, nil
+	}
+	return da.Dev == db.Dev, nil
+}
+
+// backupLocalID reads the "id" of a backup's meta.json: the id the team server gave the backup, which the next
+// backup's team.base names. It must be a safe folder name.
+func backupLocalID(metaFile string) (string, error) {
+	b, err := os.ReadFile(metaFile)
+	if err != nil {
+		return "", err
+	}
+	var m struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return "", err
+	}
+	if !safeNameRE.MatchString(m.ID) {
+		return "", fmt.Errorf("bad backup id %q", m.ID)
+	}
+	return m.ID, nil
+}
+
+// truncate keeps at most n runes of s (the status file and the control plane keep a short text)
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
 }

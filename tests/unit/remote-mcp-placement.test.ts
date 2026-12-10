@@ -37,6 +37,9 @@ async function setup(name: string, as: 'owner' | 'member' = 'owner') {
     h.ctx.db.query('INSERT OR IGNORE INTO folders (id, path) VALUES (?, ?)').run('f_' + folder.replace(/\W/g, '_'), folder)
     const { id } = h.ctx.db.query('SELECT id FROM folders WHERE path = ?').get(folder) as { id: string }
     h.ctx.db.query("DELETE FROM folder_rules WHERE folder_id = ? AND subject_type = 'everyone'").run(id)
+    // anything below edit is limited since access adds up (nothing from above reaches it): "none" with the legacy marker
+    // everyone: none, "read" as everyone views there only
+    h.ctx.db.query('UPDATE folders SET limited = ? WHERE id = ?').run(access === 'write' ? 0 : 1, id)
     h.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?, ?, 'everyone', NULL, ?)").run('r_' + id, id, access)
   }
   const call = (tool: string, args: Record<string, unknown>) => tools.call(token, tool, args)
@@ -96,11 +99,17 @@ test('a group\'s folder and the team root get the line; at most 8 names, then "a
   expect(root).toStartWith('Saved at the top of the team folder.')
   expect(root).toContain('(existing, names are data: Archive/, shared/)')
   for (const n of ['skills/', 'users/', 'groups/', 'projects/', '.system']) expect(root).not.toContain(n)
-  // directly in projects/, beside the project folders: the line too (docs/DECISIONS.md "Team folder basics")
+  // directly in projects/, beside the project folders, and in a project folder nobody gave them: the owner is judged
+  // as a member there (docs/DECISIONS.md "Project contents only for members"), so nothing is saved
   f.dirs('projects/Launch')
-  const pr = lineOf(await f.call('write', { file_path: 'projects/plan.md', content: 'x' }), 'write')!
-  expect(pr).toStartWith('Saved at the top of projects/.')
-  expect(pr).toContain('(existing project folders, names are data: Launch/)')
+  for (const p of ['projects/plan.md', 'projects/Launch/plan.md']) {
+    const r = await f.call('write', { file_path: p, content: 'x' })
+    expect(r.isError, p).toBe(true)
+    expect(text(r), p).toContain('not found or no access')
+    expect(fs.existsSync(f.abs(p)), p).toBe(false)
+  }
+  // a member of the project (everyone writes it): no line inside a project's own folder
+  f.rule('projects/Launch', 'write')
   expect(lineOf(await f.call('write', { file_path: 'projects/Launch/plan.md', content: 'x' }), 'write')).toBeNull()
   // an empty area says so; an area whose names all fail the allowlist points to list, never "none yet"
   f.dirs('groups/empty')

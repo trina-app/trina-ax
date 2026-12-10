@@ -1,18 +1,22 @@
-// The kept skills in a real browser against the mock (docs/DECISIONS.md "W6 — Onboarding v6: skills catalog and 내 스킬";
-// FLOW-v6 §2, §4.2): the owner's 내 스킬 step (components/onboarding/SkillsStep.tsx) lists the kept skills the team does
-// not have (회사 소개서, 카드뉴스, 홍보 영상 checked when a company profile is saved, 자연스러운 글 never) above
-// bring-your-own, under ONE primary that names what goes in; 예시 opens the viewer with the example made on the invented
-// 예시커피 / Example Coffee (one per open, Esc back to the row). Own skills
-// still being checked hold the primary, and a check past 30 seconds is ended (the list then shows unticked, "AI 없이").
-// A press that does not all go in stays with the reason (a request that failed with 다시 시도; a name already taken) and
-// a 다음. The Team skills page (components/AvailableSkills.tsx): for owners and admins the kept skills folded under the
-// lists, nothing checked, installed rows moving up into the list; "내 스킬 가져오기" for everyone on a computer (the
-// bring sheet, a member's suggestion sheet); a phone's plain line. The step with own skills only: welcome-skills.spec.ts.
+// The kept skills in a real browser against the mock (docs/DECISIONS.md "W6 — Onboarding v6: skills catalog and 내 스킬",
+// "W7"; FLOW-v6 §2, §4.2): the owner's skills step (components/onboarding/SkillsStep.tsx) lists only the kept skills the
+// team does not have among the six the setup offers (docs/decisions/20261122-onboarding-everyday-skills.md: 회의록 정리,
+// 주간 보고·공지, 고객 답장, 자연스러운 글 checked; 계약서 검토 and 회사 소개서 not; 카드뉴스 and 홍보 영상 only on Team skills),
+// under ONE primary that names what goes in; nothing there brings own skills (no folder button, no hidden-folder hint,
+// no Claude Code line). 예시 opens the viewer with the example made on the invented 예시커피 / Example Coffee (one per
+// open, Esc back to the row). A press that does not all go in stays with the reason (a request that failed with 다시
+// 시도; a name already taken) and a 다음. The Team skills page (components/AvailableSkills.tsx): for owners and admins
+// the kept skills folded under the lists, nothing checked, installed rows moving up into the list; "내 스킬 가져오기"
+// for everyone on a computer (the bring sheet, where a check past 30 seconds is ended and the list shows unticked, "AI
+// 없이"; a member's suggestion sheet); a phone's plain line. The whole setup walk: welcome-skills.spec.ts.
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { PRODUCT } from '@mycel/shared'
 import { CSRF_HEADER, PRODUCT_NAMED_AFTER_AI } from '@mycel/shared/api'
-import { DICTS } from '../../src/i18n'
+import { DICTS, translate, type MessageKey, type Params } from '../../src/i18n'
 import { realErrors, reset, signIn, watchConsole } from './helpers'
+import { openTrinaRow } from './nav'
+
+const ko = (k: MessageKey, p?: Params) => translate('ko', k, p)
 
 /** the product as the catalog and the sources name it beside "트리나에게 묻기" (web/src/lib/tabs.ts namedProduct) */
 const NAMED = PRODUCT_NAMED_AFTER_AI ? DICTS.ko['rooms.aiName'] : PRODUCT.displayName
@@ -21,9 +25,13 @@ const BOB = { username: 'bob', password: 'bob password 1' }
 const H = { [CSRF_HEADER]: '1' }
 /** a saved company profile (what 회사 소개 saves): the visual kept skills come checked */
 const PROFILE = { website: 'https://acme.example/', oneLine: 'Acme는 조용한 책상 선풍기를 만들어요', products: '책상 선풍기', audience: '작은 사무실', tone: [], avoid: '', sources: [] }
-/** the kept skills in the catalog's order, with their Korean titles */
-const KEPT = ['intro-deck', 'card-news', 'promo-video', 'humanizer']
-const TITLES = ['회사 소개서', '카드뉴스', '홍보 영상', '자연스러운 글']
+/** the six skills the setup step offers, in the catalog's order, with their Korean titles */
+const KEPT = ['meeting-notes', 'team-report', 'customer-reply', 'contract-review', 'humanizer', 'intro-deck']
+const TITLES = ['회의록 정리', '주간 보고·공지', '고객 답장', '계약서 검토', '자연스러운 글', '회사 소개서']
+/** the ones checked when the step first shows them */
+const CHECKED = ['meeting-notes', 'team-report', 'customer-reply', 'humanizer']
+/** every kept skill (Team skills' fold), in the catalog's order */
+const ALL_TITLES = [...TITLES, '카드뉴스', '홍보 영상']
 
 /** A .claude folder with two skills (welcome-skills.spec.ts has the full one). */
 const TREE = {
@@ -52,9 +60,9 @@ async function stubFolderWindow(page: Page) {
   }, TREE)
 }
 
-/** The owner on 2/4 내 스킬 with all four kept skills offered: 회사 소개 put off (no deck), with or without a saved
+/** The owner on 2/4 내 스킬 with all six setup skills offered: 회사 소개 put off (no deck), with or without a saved
  * profile. The mock's team start may still put the visual three in (an older mock, like the server before W6): they are
- * taken out and the step opened again, so the step offers all four either way. */
+ * taken out and the step opened again, so the step offers all six either way. */
 async function toSkillsStep(page: Page, o: { profile?: boolean } = {}) {
   await signIn(page)
   if (o.profile) expect((await page.request.put('/api/onboarding/profile', { headers: H, data: PROFILE })).ok()).toBeTruthy()
@@ -64,15 +72,21 @@ async function toSkillsStep(page: Page, o: { profile?: boolean } = {}) {
   await post(page, '/__test/rmdir', { path: 'skills/general' })
   await page.reload()
   await expect(page.getByTestId('skills-step')).toBeVisible()
-  await expect(page.getByTestId('skill-packs').getByTestId('skill-pack-row')).toHaveCount(4)
+  await expect(page.getByTestId('skill-packs').getByTestId('skill-pack-row')).toHaveCount(6)
 }
 
 const packRow = (root: Page | Locator, name: string) => root.locator(`[data-testid="skill-pack-row"][data-name="${name}"]`)
 const checks = (root: Locator) => root.getByTestId('skill-pack-check').evaluateAll((xs) => xs.map((x) => (x as HTMLInputElement).checked))
 const progress = async (page: Page) => (await (await page.request.get('/api/onboarding/welcome')).json()).progress
+/** nothing of the own-skills way in is on the step (docs/DECISIONS.md "W7") */
+async function noOwnPart(page: Page) {
+  for (const id of ['skills-own', 'skills-find', 'skills-hint', 'skills-promise', 'skills-cc', 'skills-phone-own']) await expect(page.getByTestId(id)).toHaveCount(0)
+  await expect(page.getByTestId('skills-step')).not.toContainText('.claude')
+  await expect(page.getByTestId('skills-step')).not.toContainText('내 스킬 가져오기')
+}
 const inTeam = async (page: Page) => ((await (await page.request.get('/api/onboarding/packs')).json()).skills as { name: string; inTeam: boolean }[]).filter((s) => s.inTeam).map((s) => s.name)
 
-test('내 스킬 with a company profile: four kept skills, the visual three checked; 예시 with ‹ › and Esc; one press puts them in; 이전 shows 다음', async ({ page }) => {
+test('내 스킬 with a company profile: the six setup skills, four checked, no card news or video; 예시 with Esc; one press puts them in; 이전 shows 다음', async ({ page }) => {
   const errors = watchConsole(page)
   await reset(page)
   await toSkillsStep(page, { profile: true })
@@ -81,45 +95,44 @@ test('내 스킬 with a company profile: four kept skills, the visual three chec
   await expect(packs.getByRole('heading', { name: `${NAMED}가 준비한 스킬` })).toBeVisible()
   await expect(packs.getByTestId('skill-pack-title')).toHaveText(TITLES)
   expect(await packs.getByTestId('skill-pack-row').evaluateAll((rs) => rs.map((r) => r.getAttribute('data-name')))).toEqual(KEPT)
-  await expect(packs.getByTestId('skill-pack-line')).toHaveCount(4)
-  await expect(packRow(packs, 'intro-deck').getByTestId('skill-pack-line')).toHaveText('회사 소개로 6~10장짜리 소개서를 만들어요')
-  expect(await checks(packs)).toEqual([true, true, true, false])
-  // one primary naming what goes in; 나중에 하기 beside it; the own part under it with its folder button
+  await expect(packs.getByTestId('skill-pack-line')).toHaveCount(6)
+  await expect(packRow(packs, 'meeting-notes').getByTestId('skill-pack-line')).toHaveText('회의 메모나 녹음 대본으로 결정 사항과 담당·기한이 붙은 할 일을 정리해요')
+  await expect(packRow(packs, 'card-news')).toHaveCount(0)
+  await expect(packRow(packs, 'promo-video')).toHaveCount(0)
+  expect(await checks(packs)).toEqual(KEPT.map((n) => CHECKED.includes(n)))
+  // one primary naming what goes in; 나중에 하기 beside it; only the skills Trina prepared, no own skills
   const primary = page.getByTestId('skills-primary')
   await expect(primary).toHaveAttribute('data-state', 'put')
-  await expect(primary).toHaveText('회사 소개서·카드뉴스·홍보 영상 넣기')
+  await expect(primary).toHaveText(ko('welcome.skills.putN', { n: 4 }))
   await expect(page.getByTestId('skills-later')).toBeVisible()
-  await expect(page.getByTestId('skills-own').getByRole('heading', { name: '내 스킬 가져오기' })).toBeVisible()
-  await expect(page.getByTestId('skills-find')).toBeVisible()
-  await expect(page.getByTestId('skills-hint')).toBeVisible()
-  await expect(page.getByTestId('skills-promise')).toHaveText('고른 폴더의 스킬만 읽어요 · 넣기 전에 목록을 먼저 보여 드려요')
-  // a check moves the words: 자연스러운 글 too → four items, counted
-  await packRow(packs, 'humanizer').getByTestId('skill-pack-check').check()
-  await expect(primary).toHaveText('팀에 넣기 · 4개')
-  await packRow(packs, 'humanizer').getByTestId('skill-pack-check').uncheck()
-  await expect(primary).toHaveText('회사 소개서·카드뉴스·홍보 영상 넣기')
+  await noOwnPart(page)
+  // a check moves the words: 계약서 검토 too → five items, counted
+  await packRow(packs, 'contract-review').getByTestId('skill-pack-check').check()
+  await expect(primary).toHaveText(ko('welcome.skills.putN', { n: 5 }))
+  await packRow(packs, 'contract-review').getByTestId('skill-pack-check').uncheck()
+  await expect(primary).toHaveText(ko('welcome.skills.putN', { n: 4 }))
 
-  // 예시: that row's example, one per open (the picture the skill made on the invented 예시커피; no stepping to the next
-  // row), Esc closes and the focus goes back to that row's 예시
-  await packRow(packs, 'card-news').getByTestId('skill-pack-example').click()
+  // 예시: that row's example, one per open (the minutes the skill made from the invented 예시커피 memo; no stepping to the
+  // next row), with its Apache-2.0 source and the link to the original; Esc closes and the focus goes back to its 예시
+  await packRow(packs, 'meeting-notes').getByTestId('skill-pack-example').click()
   const viewer = page.getByTestId('skill-example')
-  await expect(viewer).toHaveAttribute('data-name', 'card-news')
+  await expect(viewer).toHaveAttribute('data-name', 'meeting-notes')
   await expect(viewer).toHaveAttribute('data-state', 'shown')
-  const picture = viewer.getByTestId('skill-example-image')
-  await expect(picture).toHaveAttribute('src', '/skill-examples/ko/card-news.webp')
-  await expect(picture).toBeVisible()
-  expect(await picture.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1280)
+  await expect(viewer.getByTestId('skill-example-body').locator('blockquote')).toContainText('지훈: 겨울 블렌드 샘플 50봉 금요일까지')
+  await expect(viewer.getByTestId('skill-example-body')).toContainText('겨울 블렌드 샘플 50봉 볶아 두기')
   await expect(viewer).not.toContainText('예시를 준비하고 있어요')
   await expect(viewer.getByTestId('skill-example-fictional')).toHaveText("가상의 회사 '예시커피'로 만든 예시예요. 우리 팀 자료로 쓰면 결과도 우리 회사 것으로 나와요.")
-  await expect(viewer.getByTestId('skill-example-source')).toHaveText(`${NAMED} 팀이 만들었어요`)
-  await expect(page.getByRole('dialog')).toContainText("'카드뉴스' 예시")
+  await expect(viewer.getByTestId('skill-example-source')).toHaveAttribute('data-kind', 'adapted')
+  await expect(viewer.getByTestId('skill-example-source')).toContainText('Apache-2.0')
+  await expect(viewer.getByTestId('skill-example-original')).toHaveAttribute('href', /^https:\/\/github\.com\/anthropics\/knowledge-work-plugins\/tree\/0e0fcacddcc892eb92a1b7873ff9d68159c47571\//)
+  await expect(page.getByRole('dialog')).toContainText("'회의록 정리' 예시")
   await expect(viewer.getByTestId('skill-example-next')).toHaveCount(0)
   await expect(viewer.getByTestId('skill-example-prev')).toHaveCount(0)
   await page.keyboard.press('ArrowRight')
-  await expect(viewer).toHaveAttribute('data-name', 'card-news')
+  await expect(viewer).toHaveAttribute('data-name', 'meeting-notes')
   await page.keyboard.press('Escape')
   await expect(viewer).toHaveCount(0)
-  await expect(packRow(packs, 'card-news').getByTestId('skill-pack-example')).toBeFocused()
+  await expect(packRow(packs, 'meeting-notes').getByTestId('skill-pack-example')).toBeFocused()
   await packRow(packs, 'humanizer').getByTestId('skill-pack-example').click()
   await expect(viewer).toHaveAttribute('data-name', 'humanizer')
   // the before → after text, drawn in the page: the AI-sounding notice quoted, its rewrite under it
@@ -133,19 +146,19 @@ test('내 스킬 with a company profile: four kept skills, the visual three chec
   await expect(viewer).toHaveCount(0)
   await expect(packRow(packs, 'humanizer').getByTestId('skill-pack-example')).toBeFocused()
   // the checks never moved
-  expect(await checks(packs)).toEqual([true, true, true, false])
+  expect(await checks(packs)).toEqual(KEPT.map((n) => CHECKED.includes(n)))
 
   // the press: all in → a toast and 3/4 팀 파일; the server recorded 내 스킬 done
   await primary.click()
-  await expect(page.getByTestId('toast').filter({ hasText: '스킬 3개를 팀에 넣었어요' })).toBeVisible()
+  await expect(page.getByTestId('toast').filter({ hasText: '스킬 4개를 팀에 넣었어요' })).toBeVisible()
   await expect(page.getByTestId('welcome-team-files')).toBeVisible()
   expect((await progress(page)).steps.skills).toBe('done')
-  expect(await inTeam(page)).toEqual(['intro-deck', 'card-news', 'promo-video'])
-  // ← 이전: only the one still missing, unchecked (a revisit checks nothing); the primary is 다음, no 나중에 하기
+  expect(await inTeam(page)).toEqual(CHECKED)
+  // ← 이전: only the two still missing, unchecked (a revisit checks nothing); the primary is 다음, no 나중에 하기
   await page.getByTestId('welcome-back').click()
   await expect(page.getByTestId('skills-step')).toBeVisible()
-  await expect(packs.getByTestId('skill-pack-row')).toHaveCount(1)
-  await expect(packRow(packs, 'humanizer').getByTestId('skill-pack-check')).not.toBeChecked()
+  await expect(packs.getByTestId('skill-pack-row')).toHaveCount(2)
+  expect(await checks(packs)).toEqual([false, false])
   await expect(primary).toHaveAttribute('data-state', 'next')
   await expect(primary).toHaveText('다음: 팀 파일 가져오기')
   await expect(page.getByTestId('skills-later')).toHaveCount(0)
@@ -154,30 +167,23 @@ test('내 스킬 with a company profile: four kept skills, the visual three chec
   expect(realErrors(errors)).toEqual([])
 })
 
-test('내 스킬, own skills and a kept one: the primary waits while they are checked; past 30 seconds the list shows unticked; one own + 카드뉴스 → "카드뉴스·주간 업무 보고 넣기" (own skills named too), both go in', async ({ page }) => {
+test('Team skills › 내 스킬 가져오기 (owner, during the setup): a check past 30 seconds is ended and the list shows unticked; a ticked own skill goes in', async ({ page }) => {
   const errors = watchConsole(page)
   // the page's own clock (time still runs): the 30 seconds are skipped instead of waited for
   await page.clock.install()
   await stubFolderWindow(page)
   await reset(page)
   await toSkillsStep(page)
-  // no profile: nothing checked, so no primary yet
-  const packs = page.getByTestId('skill-packs')
-  expect(await checks(packs)).toEqual([false, false, false, false])
-  const primary = page.getByTestId('skills-primary')
-  await expect(primary).toHaveCount(0)
-  await expect(page.getByTestId('skills-later')).toBeVisible()
+  // the step brings no own skills: they go in from Team skills
+  await noOwnPart(page)
+  await openTrinaRow(page, 'skills')
+  await page.getByTestId('skill-bring').click()
+  await expect(page.getByTestId('bring-sheet')).toBeVisible()
   // the AI's check of the folder held (the mock answers checking until the page ends it)
   await post(page, '/__test/share-hold', { on: true })
-  await page.getByTestId('skills-find').click()
+  await page.getByTestId('bring-find').click()
   const review = page.getByTestId('skill-review')
   await expect(review).toHaveAttribute('data-status', 'checking')
-  await expect(primary).toHaveAttribute('data-state', 'checking')
-  await expect(primary).toHaveText('내 스킬 살펴보는 중…')
-  await expect(primary).toBeDisabled()
-  // a kept skill checked meanwhile does not free the primary
-  await packRow(packs, 'card-news').getByTestId('skill-pack-check').check()
-  await expect(primary).toHaveAttribute('data-state', 'checking')
   // 30 seconds on screen: the page ends the check (stop-check); the list shows with nothing ticked
   const stopped = page.waitForRequest((r) => r.method() === 'POST' && /^\/api\/skill-shares\/[^/]+\/stop-check$/.test(new URL(r.url()).pathname))
   await page.clock.fastForward('00:31')
@@ -185,21 +191,17 @@ test('내 스킬, own skills and a kept one: the primary waits while they are ch
   await expect(review).toHaveAttribute('data-status', 'ready')
   await expect(page.getByTestId('skill-review-no-ai')).toHaveText('AI 없이 찾았어요 · 직접 골라 주세요')
   await expect(review.getByRole('checkbox', { checked: true })).toHaveCount(0)
-  await expect(review.locator('[data-testid="skill-row"][data-name="weekly-report"]')).toBeVisible()
-  // only 카드뉴스 so far: named
-  await expect(primary).toHaveAttribute('data-state', 'put')
-  await expect(primary).toHaveText('카드뉴스 넣기')
+  const share = page.getByTestId('skills-share')
+  await expect(share).toBeDisabled()
   await review.locator('[data-testid="skill-row"][data-name="weekly-report"]').getByTestId('skill-check').check()
-  await expect(primary).toHaveText('카드뉴스·주간 업무 보고 넣기')
-  await primary.click()
-  // own first, then the kept one: both in, one toast, 팀 파일
-  await expect(page.getByTestId('toast').filter({ hasText: '스킬 2개를 팀에 넣었어요' })).toBeVisible()
-  await expect(page.getByTestId('welcome-team-files')).toBeVisible()
+  await expect(share).toHaveText('팀에 넣기 · 1개')
+  await share.click()
+  await expect(page.getByTestId('skills-done')).toBeVisible()
   const names = ((await (await page.request.get('/api/skills')).json()).items as { name: string }[]).map((s) => s.name)
-  expect(names).toEqual(expect.arrayContaining(['weekly-report', 'card-news']))
+  expect(names).toContain('weekly-report')
   expect(names).not.toContain('meeting-notes')
-  expect(await inTeam(page)).toEqual(['card-news'])
-  expect((await progress(page)).steps.skills).toBe('done')
+  await page.getByTestId('skills-done-next').click()
+  await expect(page.getByTestId('bring-sheet')).toHaveCount(0)
   expect(realErrors(errors)).toEqual([])
 })
 
@@ -219,9 +221,9 @@ test('내 스킬, a request that fails: the note with 다시 시도, the primary
   await expect(primary).toHaveText('다음: 팀 파일 가져오기')
   expect(await inTeam(page)).toEqual([])
   await failed.getByRole('button', { name: '다시 시도' }).click()
-  await expect(page.getByTestId('toast').filter({ hasText: '스킬 3개를 팀에 넣었어요' })).toBeVisible()
+  await expect(page.getByTestId('toast').filter({ hasText: '스킬 4개를 팀에 넣었어요' })).toBeVisible()
   await expect(page.getByTestId('welcome-team-files')).toBeVisible()
-  expect(await inTeam(page)).toEqual(['intro-deck', 'card-news', 'promo-video'])
+  expect(await inTeam(page)).toEqual(CHECKED)
   expect((await progress(page)).steps.skills).toBe('done')
   // the one failed request (500) is the browser's log line, and no other
   expect(realErrors(errors).filter((e) => !/status of 500/.test(e))).toEqual([])
@@ -232,16 +234,16 @@ test('내 스킬, a name already taken: that one stays out with why, the others 
   const errors = watchConsole(page)
   await reset(page)
   await toSkillsStep(page, { profile: true })
-  // after the rows showed, another team skill takes the name 카드뉴스 uses
-  await post(page, '/__test/file', { path: 'skills/mine/card-news/SKILL.md', text: '---\nname: card-news\ndescription: 우리 팀 카드뉴스\n---\n# 우리 팀 카드뉴스\n' })
+  // after the rows showed, another team skill takes the name 고객 답장 uses
+  await post(page, '/__test/file', { path: 'skills/mine/customer-reply/SKILL.md', text: '---\nname: customer-reply\ndescription: 우리 팀 고객 답장\n---\n# 우리 팀 고객 답장\n' })
   const primary = page.getByTestId('skills-primary')
-  await expect(primary).toHaveText('회사 소개서·카드뉴스·홍보 영상 넣기')
+  await expect(primary).toHaveText(ko('welcome.skills.putN', { n: 4 }))
   await primary.click()
   const packs = page.getByTestId('skill-packs')
   await expect(page.getByTestId('skill-pack-taken')).toHaveText('1개는 넣지 못했어요 · 같은 이름의 스킬이 이미 있어요')
-  await expect(packRow(packs, 'card-news')).toHaveAttribute('data-state', 'out')
-  await expect(packRow(packs, 'card-news')).toContainText('같은 이름의 스킬이 이미 있어요')
-  for (const name of ['intro-deck', 'promo-video']) {
+  await expect(packRow(packs, 'customer-reply')).toHaveAttribute('data-state', 'out')
+  await expect(packRow(packs, 'customer-reply')).toContainText('같은 이름의 스킬이 이미 있어요')
+  for (const name of ['meeting-notes', 'team-report', 'humanizer']) {
     await expect(packRow(packs, name)).toHaveAttribute('data-state', 'in')
     await expect(packRow(packs, name)).toContainText('팀에 넣었어요')
   }
@@ -249,8 +251,8 @@ test('내 스킬, a name already taken: that one stays out with why, the others 
   await expect(page.getByTestId('toast').filter({ hasText: '팀에 넣었어요' })).toHaveCount(0)
   await expect(primary).toHaveAttribute('data-state', 'next')
   await expect(primary).toHaveText('다음: 팀 파일 가져오기')
-  // the server kept the team's own 카드뉴스 and put the other two in
-  expect((await (await page.request.get(`/api/files/tree?path=${encodeURIComponent('skills/general')}`)).json()).entries.map((e: { name: string }) => e.name).sort()).toEqual(['intro-deck', 'promo-video'])
+  // the server kept the team's own 고객 답장 and put the other three in
+  expect((await (await page.request.get(`/api/files/tree?path=${encodeURIComponent('skills/work')}`)).json()).entries.map((e: { name: string }) => e.name).sort()).toEqual(['humanizer', 'meeting-notes', 'team-report'])
   expect((await progress(page)).steps.skills).toBe('done')
   await primary.click()
   await expect(page.getByTestId('welcome-team-files')).toBeVisible()
@@ -264,7 +266,7 @@ test('Team skills (owner): the kept skills folded under the list, nothing checke
   await page.goto('/skills')
   const fold = page.getByTestId('skill-catalog')
   const toggle = page.getByTestId('skill-catalog-toggle')
-  await expect(toggle).toHaveText(`${NAMED}가 준비한 스킬 · 4개 더`)
+  await expect(toggle).toHaveText(`${NAMED}가 준비한 스킬 · 8개 더`)
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await expect(fold.getByTestId('skill-pack-row')).toHaveCount(0)
   // the search box hides it; emptied, it is back
@@ -272,11 +274,11 @@ test('Team skills (owner): the kept skills folded under the list, nothing checke
   await expect(fold).toHaveCount(0)
   await page.getByTestId('skill-search').fill('')
   await expect(toggle).toBeVisible()
-  // open: the four, nothing checked, the button counts what is
+  // open: all eight (card news and the promo video too), nothing checked, the button counts what is
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  await expect(fold.getByTestId('skill-pack-title')).toHaveText(TITLES)
-  expect(await checks(fold)).toEqual([false, false, false, false])
+  await expect(fold.getByTestId('skill-pack-title')).toHaveText(ALL_TITLES)
+  expect(await checks(fold)).toEqual(ALL_TITLES.map(() => false))
   const install = page.getByTestId('skill-catalog-install')
   await expect(install).toHaveText('팀에 넣기 · 0개')
   await expect(install).toBeDisabled()
@@ -289,17 +291,16 @@ test('Team skills (owner): the kept skills folded under the list, nothing checke
   const list = page.getByTestId('skill-list')
   await expect(list.locator('[data-testid="skill-row"][data-path="skills/general/card-news/SKILL.md"]')).toBeVisible()
   await expect(list.locator('[data-testid="skill-row"][data-path="skills/work/humanizer/SKILL.md"]')).toBeVisible()
-  await expect(toggle).toHaveText(`${NAMED}가 준비한 스킬 · 2개 더`)
-  await expect(fold.getByTestId('skill-pack-title')).toHaveText(['회사 소개서', '홍보 영상'])
+  await expect(toggle).toHaveText(`${NAMED}가 준비한 스킬 · 6개 더`)
+  await expect(fold.getByTestId('skill-pack-title')).toHaveText(['회의록 정리', '주간 보고·공지', '고객 답장', '계약서 검토', '회사 소개서', '홍보 영상'])
   // 접기, open again, the rest in: the fold is gone
   await page.getByTestId('skill-catalog-fold').click()
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await toggle.click()
-  expect(await checks(fold)).toEqual([false, false])
-  await packRow(fold, 'intro-deck').getByTestId('skill-pack-check').check()
-  await packRow(fold, 'promo-video').getByTestId('skill-pack-check').check()
+  expect(await checks(fold)).toEqual([false, false, false, false, false, false])
+  for (const n of ['meeting-notes', 'team-report', 'customer-reply', 'contract-review', 'intro-deck', 'promo-video']) await packRow(fold, n).getByTestId('skill-pack-check').check()
   await install.click()
-  await expect(page.getByTestId('toast').filter({ hasText: '스킬 2개를 넣었어요.' }).last()).toBeVisible()
+  await expect(page.getByTestId('toast').filter({ hasText: '스킬 6개를 넣었어요.' })).toBeVisible()
   await expect(fold).toHaveCount(0)
   await expect(list.locator('[data-testid="skill-row"][data-path^="skills/general/"]')).toHaveCount(3)
   // 내 스킬 가져오기 (an owner): the bring sheet, its folder button
@@ -339,7 +340,7 @@ test('Team skills (owner): a catalog that does not load says so with 다시 시�
   await expect(viewer).toHaveAttribute('data-state', 'shown')
   await expect(viewer.getByTestId('skill-example-image')).toBeVisible()
   await expect(viewer.getByTestId('skill-example-image')).toHaveAttribute('src', '/skill-examples/ko/intro-deck.webp')
-  await expect(viewer.getByTestId('skill-example-fictional')).toHaveText("가상의 회사 '예시커피'로 만든 예시예요. 우리 팀 자료로 쓰면 결과도 우리 회사 것으로 나와요.")
+  await expect(viewer.getByTestId('skill-example-fictional')).toHaveText("가상의 회사 '숲틈'으로 만든 예시예요. 우리 팀 자료로 쓰면 결과도 우리 회사 것으로 나와요.")
   await page.keyboard.press('Escape')
   await packRow(fold, 'card-news').getByTestId('skill-pack-example').click()
   await expect(viewer).toHaveAttribute('data-name', 'card-news')
@@ -371,12 +372,13 @@ test('Team skills (owner): a catalog that does not load says so with 다시 시�
 
 test('Team skills, an English team: the English examples (Example Coffee); 자연스러운 글 names the open-source original it was adapted from, in a new tab', async ({ page }) => {
   const errors = watchConsole(page)
-  await reset(page, { teamLocale: 'en' })
+  // the owner reads the app in English too: the names follow the viewer's language (QA TC-7963)
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
   await signIn(page)
   await page.goto('/skills')
   await page.getByTestId('skill-catalog-toggle').click()
   const fold = page.getByTestId('skill-catalog')
-  await expect(fold.getByTestId('skill-pack-title')).toHaveText(['Company profile', 'Promo cards', 'Promo video', 'Natural writing'])
+  await expect(fold.getByTestId('skill-pack-title')).toHaveText(['Meeting notes', 'Reports & announcements', 'Customer replies', 'Contract review', 'Natural writing', 'Company slide deck', 'Promo cards', 'Promo video'])
   await packRow(fold, 'humanizer').getByTestId('skill-pack-example').click()
   const viewer = page.getByTestId('skill-example')
   await expect(viewer).toHaveAttribute('data-name', 'humanizer')
@@ -399,6 +401,30 @@ test('Team skills, an English team: the English examples (Example Coffee); 자�
   await expect(viewer.getByTestId('skill-example-image')).toHaveAttribute('src', '/skill-examples/en/promo-video.webp')
   await expect(viewer.getByTestId('skill-example-source')).toHaveAttribute('data-kind', 'team')
   await expect(viewer.getByTestId('skill-example-original')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  // the intro deck: made on its own invented company, Soopteum
+  await packRow(fold, 'intro-deck').getByTestId('skill-pack-example').click()
+  await expect(viewer).toHaveAttribute('data-state', 'shown')
+  await expect(viewer.getByTestId('skill-example-image')).toHaveAttribute('src', '/skill-examples/en/intro-deck.webp')
+  await expect(viewer.getByTestId('skill-example-fictional')).toContainText('Soopteum')
+  expect(realErrors(errors)).toEqual([])
+})
+
+test('Team skills, a team in Japanese, Chinese, Spanish or Indonesian: the intro deck example in the team\'s own language, on Soopteum', async ({ page }) => {
+  const errors = watchConsole(page)
+  for (const team of ['ja', 'zh', 'es', 'id'] as const) {
+    await reset(page, { teamLocale: team })
+    await signIn(page)
+    await page.goto('/skills')
+    await page.getByTestId('skill-catalog-toggle').click()
+    const fold = page.getByTestId('skill-catalog')
+    await packRow(fold, 'intro-deck').getByTestId('skill-pack-example').click()
+    const viewer = page.getByTestId('skill-example')
+    await expect(viewer).toHaveAttribute('data-state', 'shown')
+    await expect(viewer.getByTestId('skill-example-image')).toHaveAttribute('src', `/skill-examples/${team}/intro-deck.webp`)
+    await expect(viewer.getByTestId('skill-example-fictional')).toContainText('Soopteum')
+    await page.keyboard.press('Escape')
+  }
   expect(realErrors(errors)).toEqual([])
 })
 
@@ -431,32 +457,32 @@ test('Team skills (member): no catalog; 내 스킬 가져오기 opens the sugges
 test.describe('a phone (390 × 844, dark)', () => {
   test.use({ viewport: { width: 390, height: 844 }, colorScheme: 'dark' })
 
-  test('내 스킬: the rows with their one line, one line that own skills go in on a computer, the primary full width and working; Team skills says the same in one line', async ({ page }) => {
+  test('the skills step: the rows with their one line, nothing about own skills, the primary full width and working; Team skills says own skills go in on a computer', async ({ page }) => {
     const errors = watchConsole(page)
     await reset(page)
     await toSkillsStep(page, { profile: true })
     const packs = page.getByTestId('skill-packs')
     await expect(packs.getByTestId('skill-pack-title')).toHaveText(TITLES)
     // each row keeps its one line on a phone too
-    await expect(packs.getByTestId('skill-pack-line')).toHaveCount(4)
-    await expect(packRow(packs, 'card-news').getByTestId('skill-pack-line')).toHaveText('회사 소개로 정사각형 카드 5장을 만들어요')
-    expect(await checks(packs)).toEqual([true, true, true, false])
-    await expect(page.getByTestId('skills-phone-own')).toHaveText('쓰던 스킬은 컴퓨터에 있어요 · 컴퓨터의 팀 스킬 › 내 스킬 가져오기에서 넣어요')
-    await expect(page.getByTestId('skills-find')).toHaveCount(0)
+    await expect(packs.getByTestId('skill-pack-line')).toHaveCount(6)
+    await expect(packRow(packs, 'customer-reply').getByTestId('skill-pack-line')).toHaveText('고객 문의나 불만에 보낼 정중한 답장 초안을 써요')
+    expect(await checks(packs)).toEqual(KEPT.map((n) => CHECKED.includes(n)))
+    await noOwnPart(page)
     const primary = page.getByTestId('skills-primary')
-    await expect(primary).toHaveText('회사 소개서·카드뉴스·홍보 영상 넣기')
+    await expect(primary).toHaveText(ko('welcome.skills.putN', { n: 4 }))
     const [p, s] = [await primary.boundingBox(), await page.getByTestId('skills-step').boundingBox()]
     expect(Math.round(p!.width)).toBe(Math.round(s!.width))
     // nothing wider than the screen
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
-    // the examples on a phone, dark: the tallest picture (the video's frames) fits the sheet; the text in the page's
-    // own colours, as wide as the screen at most
-    await packRow(packs, 'promo-video').getByTestId('skill-pack-example').click()
+    // the examples on a phone, dark: the minutes with their to-do table fit the sheet (the page does not scroll
+    // sideways); the text in the page's own colours, as wide as the screen at most
+    await packRow(packs, 'meeting-notes').getByTestId('skill-pack-example').click()
     const viewer = page.getByTestId('skill-example')
     await expect(viewer).toHaveAttribute('data-state', 'shown')
-    const pic = (await viewer.getByTestId('skill-example-image').boundingBox())!
-    expect(pic.x).toBeGreaterThanOrEqual(0)
-    expect(pic.x + pic.width).toBeLessThanOrEqual(390)
+    const minutes = (await viewer.getByTestId('skill-example-body').boundingBox())!
+    expect(minutes.x).toBeGreaterThanOrEqual(0)
+    expect(minutes.x + minutes.width).toBeLessThanOrEqual(390)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
     await page.keyboard.press('Escape')
     await expect(viewer).toHaveCount(0)
     await packRow(packs, 'humanizer').getByTestId('skill-pack-example').click()
@@ -467,7 +493,7 @@ test.describe('a phone (390 × 844, dark)', () => {
     await page.keyboard.press('Escape')
     await expect(viewer).toHaveCount(0)
     await primary.click()
-    await expect(page.getByTestId('toast').filter({ hasText: '스킬 3개를 팀에 넣었어요' })).toBeVisible()
+    await expect(page.getByTestId('toast').filter({ hasText: '스킬 4개를 팀에 넣었어요' })).toBeVisible()
     await expect(page.getByTestId('welcome-team-files')).toBeVisible()
     expect((await progress(page)).steps.skills).toBe('done')
     // Team skills on a phone: the plain line, no button

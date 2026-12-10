@@ -13,7 +13,9 @@ import type { AppContext } from '../context'
 import { fail } from '../http/errors'
 import { installSkillPack, onVisualSkillInstall, skillPackCatalog } from '../onboarding/skill-packs'
 import { ensureBrand } from '../onboarding/welcome-result'
-import { readWelcome, updateWelcome } from '../onboarding/welcome'
+import { inViewerLanguage } from '../onboarding/skill-examples'
+import { teamDefaultLocale } from '../admin/settings'
+import { readWelcome, updateWelcome, welcomeOpened } from '../onboarding/welcome'
 import type { RouteModule } from './module'
 
 /** The brand materials before a visual skill goes in, on the team owner's own press only (see above). One function, so
@@ -28,7 +30,7 @@ function recordInWelcome(ctx: AppContext, user: { id: string; role: string }): v
   if (user.role !== 'owner') return
   try {
     const p = readWelcome(ctx)
-    if (p && !p.finishedAt && p.steps.skills !== 'done') updateWelcome(ctx, user.id, { step: { id: 'skills', state: 'done' } })
+    if (p && welcomeOpened(ctx) && !p.finishedAt && p.steps.skills !== 'done') updateWelcome(ctx, user.id, { step: { id: 'skills', state: 'done' } })
   } catch (err) {
     ctx.log.warn('welcome step not recorded after a pack install', { err })
   }
@@ -40,7 +42,10 @@ export const onboardingPacksRoutes: RouteModule = {
     onVisualSkillInstall(brandBeforeVisual)
     kit.handle(API.listSkillPacks, ({ c, auth }) => {
       try { ctx.files.principal(auth.user.id) } catch { return fail('forbidden') }
-      return skillPackCatalog(ctx, auth.user.id, c.get('locale'))
+      // the examples in the caller's own language when there is one (the text the team gets stays the team's)
+      const viewer = c.get('locale')
+      const catalog = skillPackCatalog(ctx, auth.user.id, viewer)
+      return { ...catalog, skills: inViewerLanguage(catalog.skills, viewer, teamDefaultLocale(ctx.db)) }
     })
     kit.handle(API.installSkillPack, ({ params, body, auth }) => {
       const id = SkillPackId.safeParse(params.id)

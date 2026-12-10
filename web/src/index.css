@@ -4,6 +4,10 @@
 /* dark mode follows the .dark class on <html> (lib/theme.ts: light / dark / system) */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* The focus ring is the keyboard's only (lib/inputModality.ts): after a mouse click or a tap, <html data-input="pointer">
+   and nothing a focus-visible: class draws shows; after Tab it does. The base rule below follows the same. */
+@custom-variant focus-visible (&:focus-visible:where(:root:not([data-input="pointer"]) *));
+
 /* Semantic colour tokens. Text on canvas/surface keeps ≥ 4.5:1; focus rings, strong borders and the edge of a text
    field ≥ 3:1 (WCAG 2.2 AA, 1.4.11). --c-line is for cards and dividers (decoration, softer); --c-field-border is the
    edge of inputs, selects and text areas, ≥ 3:1 against canvas, surface and subtle (test/unit/field-contrast.test.ts). */
@@ -34,6 +38,19 @@
   --c-code-bg: #1e1d1b;
   --c-code-ink: #ece9e3;
   --c-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 16px -6px rgb(0 0 0 / 0.08);
+  /* Popups (menus, the AI picker, tooltips, toasts, dialogs; docs/decisions/20261209-ui-polish-t3-chrome.md): one long,
+     soft shadow with a hairline ring, so a popup lifts off the page in both looks (Tailwind's shadow-lg, 10 % black, did
+     not show on a dark canvas), and a soft border of the ink at 10 % (computed where .dark sits, so it follows the look) */
+  --c-shadow-pop: 0 16px 40px -18px rgb(0 0 0 / 22%), 0 0 0 1px rgb(0 0 0 / 6%);
+  --c-line-soft: color-mix(in srgb, var(--c-ink) 10%, transparent);
+  /* the person's own message in an AI chat: a step darker than c-subtle in light, so it shows on the canvas (at least
+     1.15:1; c-faint on it still 4.5:1), c-subtle in dark */
+  --c-bubble: #eee8dd;
+  /* the ✦ Trina side panel's fill (components/rooms/SideChatPanel.tsx): a warm wash of the brand, so the private side
+     chat reads as its own surface beside the room and its thread. Made from the edition's own tokens (computed on :root,
+     where .dark sits): c-accent-soft with 2 % of c-accent here, c-accent-soft itself in dark (the .dark block below).
+     c-faint on it 5.1:1 (light) and 5.05:1 (dark). */
+  --c-aside: color-mix(in srgb, var(--c-accent) 2%, var(--c-accent-soft));
 }
 
 .dark {
@@ -61,6 +78,9 @@
   --c-code-bg: #141311;
   --c-code-ink: #ece9e3;
   --c-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 16px -6px rgb(0 0 0 / 0.5);
+  --c-shadow-pop: 0 18px 44px -18px rgb(0 0 0 / 80%), 0 0 0 1px rgb(255 255 255 / 8%);
+  --c-bubble: var(--c-subtle);
+  --c-aside: var(--c-accent-soft);
 }
 
 @theme {
@@ -69,20 +89,82 @@
   --font-sans: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", Roboto, system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 
+  /* Computers read at the phone's sizes too (docs/DESIGN-SYSTEM.md "Typography"): body and rows 15px, meta, times and
+     hints 13px, badges 12px, nothing else under 13px. Tailwind's text-xs and text-sm are raised here, at the root, so
+     every screen follows without a class change; text-base stays 16px. */
+  --text-xs: 0.8125rem; /* 13/18 */
+  --text-xs--line-height: calc(1.125 / 0.8125);
+  --text-sm: 0.9375rem; /* 15/22 */
+  --text-sm--line-height: calc(1.375 / 0.9375);
   /* The app's own type sizes next to Tailwind's text-xs / text-sm / text-base: reading (answers, messages, the message
      boxes), label (field labels, steps, small buttons), micro (tab labels, dates, counts), nano (badges) and code (code
      blocks and the file editor; code-sm: diffs and card details; code-file: the plain-text file preview). No
      --line-height companions: each keeps the line height around it, as the px sizes they replace did. Phones get one
-     step up (the @media block below); leading-reading is the line of room messages and the message boxes. In rem, as
+     step up in reading, label, base and code, and keep xs, sm and micro (the @media block below); leading-reading is the line
+     of room messages and the message boxes. In rem, as
      Tailwind's own, so the person's text size (lib/textSize.ts: the root font size) scales them; the px are at 기본. */
-  --text-reading: 0.9375rem; /* 15px */
+  --text-reading: 1rem; /* 16px */
   --text-label: 0.8125rem; /* 13px */
-  --text-micro: 0.6875rem; /* 11px */
-  --text-nano: 0.625rem; /* 10px */
+  --text-micro: 0.8125rem; /* 13px */
+  --text-nano: 0.75rem; /* 12px */
   --text-code: 0.8125rem; /* 13px */
   --text-code-sm: 0.75rem; /* 12px */
   --text-code-file: 0.78125rem; /* 12.5px */
-  --leading-reading: 1.5rem;
+  --leading-reading: 1.625rem; /* 26px */
+  /* Heading levels (docs/DESIGN-SYSTEM.md "Typography"), each at 600 with its own line: `text-title-sm` 17/24 for a
+     dialog's, a card's and a settings section's title and a room's or a side panel's header name; `text-title` 20/28
+     for a page's title (PageHeader, an admin page's header); `text-display` 24/32 (22/30 on phones) for an empty
+     screen's or a setup step's heading and a project's name; `text-hero` 30/38 (26/34 on phones) for the home
+     greeting only. At least 3px between levels, so the level shows; a heading never takes a px size of its own. */
+  --text-title-sm: 1.0625rem; /* 17/24 */
+  --text-title-sm--line-height: 1.5rem;
+  --text-title-sm--font-weight: 600;
+  --text-title: 1.25rem; /* 20/28 */
+  --text-title--line-height: 1.75rem;
+  --text-title--font-weight: 600;
+  --text-display: 1.5rem; /* 24/32 */
+  --text-display--line-height: 2rem;
+  --text-display--font-weight: 600;
+  --text-hero: 1.875rem; /* 30/38 */
+  --text-hero--line-height: 2.375rem;
+  --text-hero--font-weight: 600;
+  /* The list panels' type (the rail's panels: 트리나, 대화, 프로젝트, 파일, 활동; the phone lists and drawer that share
+     their rows; docs/DESIGN-SYSTEM.md "Typography": row, list-heading, meta): `text-row` 15px for every row, a section's header and the fixed rows
+     on top; `text-meta` 13px for a row's second line and tags (a project's "나만 · 3시간 전", a chat's project); `h-row`
+     30px, a row's height on a computer (taller on phones and touch screens: 40–44px); `pl-row-indent` 30px, a section's rows indented
+     so their icon starts under the header's words (the header's ▸ box 24px + its 6px gap). Text colour ladder for rows:
+     `text-ink` (unread, the open row, headers and the fixed rows) › `text-muted` (a read row) › `text-faint` (meta).
+     Since 2026-12-09 (docs/decisions/20261209-ui-polish-t3-chrome.md) a computer's rows are one size, 14px, in 32px rows
+     with 2px between them, and a section's header is a quiet label (13px/500 muted) above them; phones keep their own
+     (the block below). */
+  --text-row: 0.875rem; /* 14px */
+  --text-row--line-height: 1.25rem;
+  --text-meta: 0.8125rem; /* 13px */
+  --text-meta--line-height: 1.125rem;
+  --spacing-row: 2rem; /* 32px */
+  --spacing-row-indent: 1.875rem; /* 30px */
+  /* the shared list pieces (components/list/List.tsx: ListRow, ListIcon, ListSection, ListHeading), on a computer; a
+     phone's values are in the block after the phone sizes below, so every list (the panels, the phone tabs 대화 · 프로젝트
+     · 파일 · 나 and the drawer) changes in one place */
+  --spacing-row-min: 2rem; /* a ListRow's least height: 32px */
+  --spacing-row-page: 3rem; /* a page's main list (ListRow scale="page": a project's 트리나 기록, 팀 스킬): 48px on a
+     computer and a phone, not the panels' 32px (docs/DECISIONS.md "Page lists: page density") */
+  /* the Trina history's row names (ListRow scale="history": nav/ChatItem.tsx, a task's folded runs): 14px on a computer,
+     as the other rows since 2026-12-09 (a step under their 15px before), in the rows' own 32px (docs/decisions/20261121-trina-history-like-rooms.md); a
+     phone uses the phone row size (the block below) */
+  --text-row-history: 0.875rem; /* 14px */
+  --text-row-history--line-height: 1.25rem; /* 20px */
+  --spacing-list-icon: 1rem; /* a row's icon box: the bare 16px icon */
+  --spacing-list-glyph: 1rem; /* the icon inside it */
+  --spacing-list-face: 1.75rem; /* a row's icon box when it holds people's pictures (the member picker): 28px */
+  --text-list-face: 0.75rem; /* a person's letter on a picture that fills that box (Avatar size="fill") */
+  --color-list-icon-bg: transparent;
+  --color-row-read: var(--c-muted); /* a read row's name */
+  --font-weight-row-read: 400;
+  --text-list-head: 0.8125rem; /* a section's header: 13px, a label above the 14px rows */
+  --text-list-head--line-height: 1.125rem;
+  --color-list-head-ink: var(--c-muted);
+  --font-weight-list-head: 500;
   /* A message box's slot for a control beside the text (the clip, "+", the mic, send) and the recording bar: one text
      line's box, the reading line with 8px (py-2) above and below. The row is bottom-aligned and each control sits
      centred in its slot, so with one line the buttons and the text share one centre, and with more lines the buttons
@@ -104,6 +186,7 @@
   --color-accent-ink: var(--c-accent-ink);
   --color-accent-soft: var(--c-accent-soft);
   --color-accent-text: var(--c-accent-text);
+  --color-aside: var(--c-aside);
   --color-danger: var(--c-danger);
   --color-danger-soft: var(--c-danger-soft);
   --color-warn: var(--c-warn);
@@ -112,7 +195,25 @@
   --color-ok-soft: var(--c-ok-soft);
   --color-code-bg: var(--c-code-bg);
   --color-code-ink: var(--c-code-ink);
+  --color-line-soft: var(--c-line-soft);
+  --color-bubble: var(--c-bubble);
+
+  /* Motion (docs/decisions/20261209-ui-polish-t3-chrome.md): a popup (a menu, the AI picker, a dialog, settings, search)
+     opens from 98 % and transparent over 150ms on a soft ease-out; its scrim fades in over 150ms; a toast rises 8px and
+     fades in over 200ms. Opening only: a popup that closes goes at once, so nothing waits on it. Under reduced motion
+     the global rule below makes each 0.01ms. `scale` (not `transform`): a popup that places itself with translate or a
+     transform keeps it. */
+  --ease-out-soft: cubic-bezier(.32, .72, 0, 1);
+  --animate-pop-in: pop-in 150ms var(--ease-out-soft) backwards;
+  --animate-scrim-in: scrim-in 150ms ease-out backwards;
+  --animate-toast-in: toast-in 200ms var(--ease-out-soft) backwards;
+  @keyframes pop-in { from { opacity: 0; scale: .98; } to { opacity: 1; scale: 1; } }
+  @keyframes scrim-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes toast-in { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: 0 0; } }
 }
+
+/* a popup's lift (--c-shadow-pop): menus, the AI picker, tooltips, toasts and dialogs */
+@utility shadow-pop { box-shadow: var(--c-shadow-pop); }
 
 /* Safe areas (status bar, notch, home indicator, Android's navigation bar): the page draws under them and pads itself,
    so its own backgrounds fill them in either look. env() is what iOS and recent Android WebViews report; the phone app
@@ -134,17 +235,37 @@ html, body { height: 100%; }
    the areas inside it do (a hidden screen-reader label positioned against the page could otherwise make it scroll) */
 html.app-shell, html.app-shell body { overflow: hidden; overscroll-behavior: none; }
 html.app-shell #root { position: relative; overflow: clip; }
+/* No zoom of the whole page in the phone app and the installed app (lib/pageZoom.ts sets data-page-zoom; a browser tab
+   keeps its own zoom): one or two fingers scroll, a pinch or a double tap does nothing to the page. touch-action only
+   narrows down the tree, so nothing inside opens the page's zoom again. A viewer that zooms on its own marks its surface
+   data-own-zoom: the whole gesture goes to its handlers (components/ImageViewer.tsx's stage). */
+html[data-page-zoom='off'] { touch-action: pan-x pan-y; }
+[data-own-zoom] { touch-action: none; }
 #root { height: var(--app-h, 100dvh); }
 body { background: var(--c-canvas); color: var(--c-ink); -webkit-font-smoothing: antialiased; }
 /* Korean wraps between words, not in the middle of one ("정|한"); a very long unbroken run still wraps instead of
-   overflowing. Elements that set their own word-break (break-all, overflow-wrap:anywhere) keep it. */
+   overflowing. Elements that set their own word-break (break-all, overflow-wrap:anywhere) keep it. On another screen
+   language, people's Korean words (messages, answers, Activity lines) get the same rule where they are drawn
+   (lib/koreanWords.ts koreanKeep: QA audit 12-02 #67, "부탁드|려요" on an English screen); text with Chinese or
+   Japanese in it keeps breaking between characters. */
 :lang(ko) body { word-break: keep-all; overflow-wrap: break-word; }
-::selection { background: var(--c-accent-soft); }
+/* Chinese takes the Simplified Chinese system face first: Apple SD Gothic Neo and Noto Sans KR draw Han characters in
+   their Korean shapes and lack many simplified ones (PingFang SC on Apple devices, Microsoft YaHei on Windows) */
+:root:lang(zh) { --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", "Segoe UI", Roboto, system-ui, sans-serif; }
+/* Japanese takes a Japanese face first: in Apple SD Gothic Neo / Noto Sans KR the full-width marks （）：？ get Korean
+   metrics and ・ is drawn as a narrow middle dot (QA TC-2525) */
+:root:lang(ja) { --font-sans: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", Meiryo, "Noto Sans JP", "Noto Sans CJK JP", "Segoe UI", Roboto, system-ui, sans-serif; }
+/* Selected text uses the browser's and system's own colour (the usual blue), on every surface: the app's tint was almost
+   the page's own colour and the hovered row's (QA TC-4592). No ::selection background or colour here (a unit test keeps
+   it so); the page declares color-scheme (index.html, lib/theme.ts) so a dark page gets the dark system selection. */
 /* components/TokenTextarea.tsx: while the box has text, its own letters are not drawn. The layer over it draws them,
    its tokens in colour, and the one under it only the tokens' backgrounds; the box's caret, selection (see-through, so a
    token's background shows under it), an IME's background, spell check and placeholder are in between. */
 textarea[data-token-input]:not(:placeholder-shown) { -webkit-text-fill-color: transparent; }
-textarea[data-token-input]::selection { -webkit-text-fill-color: transparent; background: color-mix(in srgb, var(--c-accent) 24%, transparent); }
+/* an empty box's hint stays on one line, cut at the end, so the box does not grow from it (the largest text size on a
+   phone, a wide system font); a transcription job's label (aria-busy) still wraps and grows the box (RoomComposer) */
+textarea[data-token-input]:placeholder-shown:not([aria-busy]) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+textarea[data-token-input]::selection { -webkit-text-fill-color: transparent; background: Highlight; }
 [data-token-layer="back"] > div, [data-token-layer="back"] [data-token] { color: transparent !important; }
 [data-token-box]:not([data-composing]) > [data-token-layer="front"] [data-token] { background: none !important; box-shadow: none !important; }
 /* While an IME writes, the box paints its own letters, so the IME's underline (drawn in their colour) shows; the front
@@ -157,24 +278,13 @@ textarea[data-token-input]::selection { -webkit-text-fill-color: transparent; ba
   [data-token-layer] { visibility: hidden; }
 }
 /* The AI chat's message box with "#" room tokens (components/chat/RoomRefMenu.tsx): a layer behind it draws the text,
-   so its own is transparent; the caret stays, and the selection lets that text show through. */
+   so its own is transparent; the caret stays, and the selection lets that text show through: the system's selection
+   colour at 75% (an opaque one would hide the text behind it). */
 .room-ref-field { color: transparent; caret-color: var(--c-ink); }
-.room-ref-field::selection { color: transparent; background: color-mix(in srgb, var(--c-accent) 26%, transparent); }
+.room-ref-field::selection { color: transparent; background: color-mix(in srgb, Highlight 75%, transparent); }
 
-/* The online-status dot on a picture (components/Presence.tsx; docs/DECISIONS.md "접속 상태"): a 2 px ring in the
-   colour behind the picture, as Slack draws it; a row sets --presence-bg to its own (its hover, the current row). Online
-   is filled with the "ok" green (3:1 and more against every background here, in both looks); away is hollow: the same
-   background inside a ring of --c-faint. Filled, hollow or none: the state does not hang on the colour alone. */
-.presence-dot { --presence-ring: var(--presence-bg, var(--c-canvas)); box-shadow: 0 0 0 2px var(--presence-ring); }
-.presence-dot[data-presence-dot='online'] { background: var(--c-ok); }
-.presence-dot[data-presence-dot='away'] { background: var(--presence-ring); box-shadow: inset 0 0 0 2px var(--c-faint), 0 0 0 2px var(--presence-ring); }
-@media (forced-colors: active) {
-  .presence-dot { forced-color-adjust: none; box-shadow: 0 0 0 2px Canvas; }
-  .presence-dot[data-presence-dot='online'] { background: CanvasText; }
-  .presence-dot[data-presence-dot='away'] { background: Canvas; box-shadow: inset 0 0 0 2px CanvasText, 0 0 0 2px Canvas; }
-}
-
-/* Phones (below 768px, where the phone top bar and the tabs show): every text size one step up, to the phone floor
+/* Phones (below 768px, where the phone top bar and the tabs show): the text sizes at the phone floor (xs, sm and micro as
+   on computers, the others one step up; badges stay 11px; display and hero one step down, title-sm and title the same)
    (docs/DESIGN-SYSTEM.md "Typography"): body and rows 15px, labels 14px, meta, times and hints 13px, code 13px, badges
    11px, nothing else under 13px. Width, not the pointer: a narrow window on a computer is laid out as a phone, so it
    reads as one. Every screen follows it, admin too (its tables keep their secondary columns for wide screens). Check it
@@ -194,20 +304,56 @@ textarea[data-token-input]::selection { -webkit-text-fill-color: transparent; ba
     --text-nano: 0.6875rem; /* 11px */
     --text-code-sm: 0.8125rem; /* 13px */
     --text-code-file: 0.8125rem; /* 13px */
+    --text-display: 1.375rem; /* 22/30 */
+    --text-display--line-height: 1.875rem;
+    --text-hero: 1.625rem; /* 26/34 */
+    --text-hero--line-height: 2.125rem;
   }
 }
 
-/* iOS Safari zooms into fields under 16px and stays zoomed: touch screens get 16px fields, or 1rem where the person's
-   text size makes that larger. The message boxes keep the reading size where it is larger (17px on phones). */
-@media (hover: none) and (pointer: coarse) {
+/* The shared lists on phones (components/list/List.tsx), sized like iOS Settings and Slack's phone app: names 16px / 22px,
+   read ones in ink at 400 (unread and the open row 600; the second line carries what is new), an icon in a 32px round
+   tile with an 18px glyph, rows at least 48px (a tap target stays 44px or more), people's pictures 32px, a section's
+   header small and grey above its rows (iOS style), rows not indented under it. Only the list tokens, not the type
+   scale. (17px / 500 with 40px tiles and 56px rows until 2026-11-13 read heavy on a real phone.) */
+@media (max-width: 767.98px) {
+  :root {
+    --text-row: 1rem; /* 16px */
+    --text-row--line-height: 1.375rem; /* 22px */
+    --spacing-row-indent: 0.75rem; /* the rows' own 12px: no extra indent */
+    --spacing-row-min: 3rem; /* 48px */
+    /* the Trina history's row names: the same as every phone list row */
+    --text-row-history: var(--text-row);
+    --text-row-history--line-height: var(--text-row--line-height);
+    --spacing-list-icon: 2rem; /* 32px */
+    --spacing-list-glyph: 1.125rem; /* 18px */
+    --spacing-list-face: 2rem; /* 32px, as the icon box */
+    --text-list-face: 0.875rem; /* 14px */
+    --color-list-icon-bg: var(--c-hover);
+    --color-row-read: var(--c-ink);
+    --font-weight-row-read: 400;
+    --text-list-head: 0.8125rem; /* 13px */
+    --text-list-head--line-height: 1.125rem;
+    --color-list-head-ink: var(--c-faint);
+    --font-weight-list-head: 600;
+  }
+}
+
+/* iOS Safari zooms into fields under 16px and stays zoomed: touch screens and phone widths (where the phone layout
+   starts, as above) get 16px fields, or 1rem where the person's text size makes that larger. The message boxes keep the
+   reading size where it is larger (17px on phones), and so do larger fields (a search dialog's box). */
+@media (hover: none) and (pointer: coarse), (max-width: 767.98px) {
   input, textarea, select { font-size: max(16px, 1rem); }
   textarea.text-reading { font-size: max(16px, var(--text-reading)); }
+  input.text-lg, textarea.text-lg { font-size: max(16px, var(--text-lg)); }
 }
 
 /* one visible focus style everywhere (3:1 against both themes) */
 /* (in the base layer, so a field inside a framed box can turn it off with outline-none and let the box show focus) */
 @layer base {
-  :focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+  /* (never after a mouse click or a tap: lib/inputModality.ts) */
+  :where(:root:not([data-input="pointer"])) :focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+  :where(:root[data-input="pointer"]) :focus-visible { outline: none; }
 }
 
 /* Every single-choice <select> draws its own arrow, 0.75em in from the right edge. The browser's own arrow sits on the
@@ -244,12 +390,46 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--c-accent); }
   }
 }
 
+/* touch-hit-placed: the same 44px box for a control already placed with absolute/fixed (a field's clear button): it
+   keeps its own position and place, only the ::after is added. */
+@utility touch-hit-placed {
+  @media (max-width: 767.98px) {
+    &::after { content: ""; position: absolute; top: 50%; left: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
+  }
+}
+
+/* touch-hit-start: the same 44px box for a control with something tappable just before it (a message's name beside its
+   photo): 44px high around its middle, and from its start as wide as it is or 44px, so it never reaches back over the
+   control before it. Drawn over what follows it (z-index 1: a message's text starts right under its name, and a later
+   positioned row would take those taps). Truncate goes on a child: a box that clips would cut the tap box. */
+@utility touch-hit-start {
+  @media (max-width: 767.98px) {
+    position: relative;
+    &::after { content: ""; position: absolute; z-index: 1; top: 50%; inset-inline-start: 0; width: max(100%, 44px); height: max(100%, 44px); transform: translateY(-50%); }
+  }
+}
+
+/* A continuation's row under the chat it came from (lib/forkTree.ts; docs/decisions/20261127-fork-in-history.md): the
+   Trina history (nav/ChatItem.tsx) and a project's chat list (pages/Projects.tsx ProjectChatRow). One level, 28px in, the
+   whole row (its hover too) moved in, and one small "└" in front of it, as the Claude app's session list. In a list with
+   dividers (a project's page) no divider between a chat and its continuations: the tree reads as one. */
+.tree-row { position: relative; margin-inline-start: 1.75rem; }
+.tree-row::before {
+  content: ""; position: absolute; inset-inline-start: -0.9375rem; top: 0; height: 50%; width: 0.5rem; pointer-events: none;
+  border-inline-start: 1px solid var(--color-line-strong); border-bottom: 1px solid var(--color-line-strong); border-end-start-radius: 3px;
+}
+li:has(+ li.tree-row) { border-bottom-color: transparent; }
+
 /* A row that scrolls sideways (useEdgeFade in components/ui.tsx): an edge with more behind it fades out, in both
    themes (a mask, not a colour), and a tab scrolled into view keeps a margin from the edge instead of sitting cut. */
 .edge-fade { --fade: 1.75rem; scroll-padding-inline: 2rem; }
 .edge-fade[data-fade-end] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--fade)), transparent); mask-image: linear-gradient(to right, #000 calc(100% - var(--fade)), transparent); }
 .edge-fade[data-fade-start] { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade)); mask-image: linear-gradient(to right, transparent, #000 var(--fade)); }
 .edge-fade[data-fade-start][data-fade-end] { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent); mask-image: linear-gradient(to right, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent); }
+/* A row of chips that runs to the screen's edge (components/SuggestionRow.tsx): the end fades faster, so the chip the
+   edge cuts reads as "more this way", not as a clipped chip (re-QA 12-03 #57: "Sheets 만…" still read as cut off). */
+.edge-fade-steep[data-fade-end] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--fade)), rgb(0 0 0 / .2) calc(100% - var(--fade) / 2), transparent calc(100% - .5rem)); mask-image: linear-gradient(to right, #000 calc(100% - var(--fade)), rgb(0 0 0 / .2) calc(100% - var(--fade) / 2), transparent calc(100% - .5rem)); }
+.edge-fade-steep[data-fade-start][data-fade-end] { -webkit-mask-image: linear-gradient(to right, transparent .5rem, rgb(0 0 0 / .2) calc(var(--fade) / 2), #000 var(--fade), #000 calc(100% - var(--fade)), rgb(0 0 0 / .2) calc(100% - var(--fade) / 2), transparent calc(100% - .5rem)); mask-image: linear-gradient(to right, transparent .5rem, rgb(0 0 0 / .2) calc(var(--fade) / 2), #000 var(--fade), #000 calc(100% - var(--fade)), rgb(0 0 0 / .2) calc(100% - var(--fade) / 2), transparent calc(100% - .5rem)); }
 
 .sr-only-focusable:not(:focus) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
@@ -267,9 +447,20 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--c-accent); }
   animation: deck-shimmer 1.8s ease-in-out infinite;
 }
 
+/* A message a tapped quote jumps to (pages/Chat.tsx jumpTo; docs/decisions/20261210-shared-chat-group-chat.md "jumps and
+   highlights"): lit with a soft background for about 1.5 s, then it fades (`data-flash` goes after 1.6 s). Reduced motion:
+   the light stays as long as the attribute, with no fade. An answer a link or a notice opens (`data-focused`) has no
+   look: only the place (owner 2026-11-21). */
+@keyframes flash-light { 0%, 65% { background-color: var(--c-accent-soft); box-shadow: 0 0 0 .5rem var(--c-accent-soft); } 100% { background-color: transparent; box-shadow: 0 0 0 .5rem transparent; } }
+[data-message-id][data-flash] { border-radius: .75rem; animation: flash-light 1.5s ease-out forwards; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
   .deck-shimmer { background-image: none; }
+  /* a popup's open (animate-pop-in, -scrim-in, -toast-in; any variant): none at all. A 0.01ms one still draws its first
+     frame (transparent, at 98 %) until the next one, where a screen reader's or a test's first look lands */
+  [class*="animate-pop-in"], [class*="animate-scrim-in"], [class*="animate-toast-in"] { animation: none !important; }
+  [data-message-id][data-flash] { animation: none !important; background-color: var(--c-accent-soft); box-shadow: 0 0 0 .5rem var(--c-accent-soft); }
 }
 
 /* Answer typography: Tailwind typography wired to our tokens (both themes). */
@@ -292,6 +483,10 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--c-accent); }
   --tw-prose-td-borders: var(--c-line);
 }
 
+/* an AI answer's body text (components/Markdown.tsx size "answer"): the ink at 92 %, a touch softer than titles and bold
+   words, which stay full ink */
+.answer.answer-reading { --tw-prose-body: color-mix(in srgb, var(--c-ink) 92%, transparent); }
+
 /* highlight.js tokens (code blocks are always dark). Comments are upright: Hangul has no italic, and the browser's
    slanted Hangul reads badly. */
 .hljs-comment, .hljs-quote { color: #8b8579; }
@@ -310,3 +505,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--c-accent); }
 /* docx-preview pages on a neutral background */
 .docx-host .docx-wrapper { background: var(--c-subtle); padding: 12px; }
 .docx-host .docx-wrapper > section { margin: 0 auto 12px; box-shadow: var(--c-shadow); }
+/* a floating picture (wrapNone: a seal over a name): docx-preview draws it in a box of width 0, where the base style's
+   img max-width of 100% made it 0 wide (QA TC-8342). It also drops "behind the text", so multiply keeps the words readable */
+.docx-host .docx-wrapper div[style*="width: 0px"] > img { max-width: none; mix-blend-mode: multiply; }
+

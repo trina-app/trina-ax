@@ -12,7 +12,9 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +31,10 @@ type FirewallConf struct {
 	ServerPort         int      `json:"serverPort"`
 	Deployment         string   `json:"deployment"`
 	ServerAllowPrivate []string `json:"serverAllowPrivate"`
+	// RunUID: the dev environment's run account (axrun), 0 for none. Not in the file: read from the run template that
+	// install-srt.sh writes (runTemplateUID), so an older mycel-ctl still reads a newer firewall.conf.json. Its packets
+	// go through server_out like the server's (review finding 3: srt's proxy and an escaped run are this uid).
+	RunUID int `json:"-"`
 }
 
 func parseFirewallConf(b []byte) (*FirewallConf, error) {
@@ -99,15 +105,20 @@ func privateResolvers(resolvConf string) []netip.Addr {
 	return out
 }
 
-// rulesText is the whole nft transaction (spec 3.4.1). Every rule starts with `meta skuid X jump`: packets without a
-// socket (kernel RST/ICMP/NDP) never match skuid, so they and every other account fall through to policy accept.
+// rulesText is the whole nft transaction (spec 3.4.1). Every output rule starts with `meta skuid X jump`: packets
+// without a socket (kernel RST/ICMP/NDP) never match skuid, so they and every other account fall through to the
+// output chain's policy accept. A hosted server also gets the input chain (inputChain).
 // The leading `table … {}` + `delete table …` makes the replace atomic even when the table does not exist yet.
 func rulesText(c *FirewallConf, resolvers []netip.Addr) string {
 	var b strings.Builder
 	t := "inet " + c.ID
 	fmt.Fprintf(&b, "table %s {}\ndelete table %s\ntable %s {\n", t, t, t)
 	fmt.Fprintf(&b, "  chain output {\n    type filter hook output priority filter; policy accept;\n")
-	fmt.Fprintf(&b, "    meta skuid %d jump engine_out\n    meta skuid %d jump server_out\n  }\n", c.EngineUID, c.ServerUID)
+	fmt.Fprintf(&b, "    meta skuid %d jump engine_out\n    meta skuid %d jump server_out\n", c.EngineUID, c.ServerUID)
+	if c.RunUID > 0 {
+		fmt.Fprintf(&b, "    meta skuid %d jump server_out\n", c.RunUID)
+	}
+	fmt.Fprintf(&b, "  }\n")
 	fmt.Fprintf(&b, "  chain engine_out {\n")
 	fmt.Fprintf(&b, "    oifname \"lo\" ip daddr 127.0.0.1 tcp dport %d accept\n", c.ProxyPort)
 	fmt.Fprintf(&b, "    meta l4proto tcp counter reject with tcp reset\n")
@@ -135,9 +146,31 @@ func rulesText(c *FirewallConf, resolvers []netip.Addr) string {
 		fmt.Fprintf(&b, "    ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 } counter reject with icmpx type admin-prohibited\n")
 		fmt.Fprintf(&b, "    ip6 daddr { fc00::/7, fe80::/10 } counter reject with icmpx type admin-prohibited\n")
 	}
-	fmt.Fprintf(&b, "  }\n}\n")
+	fmt.Fprintf(&b, "  }\n")
+	if c.Deployment == "hosted" {
+		b.WriteString(inputChain)
+	}
+	fmt.Fprintf(&b, "}\n")
 	return b.String()
 }
+
+// inputChain: a hosted team server takes no inbound connection (Lightsail plan L11, section 6.3). It dials out to the
+// relay, the control plane and hostd (ax-link); the server listens on 127.0.0.1 only. On Lightsail the private network
+// 172.26/16 of all instances in the account is not filtered, so this chain is the only control between team servers.
+// It accepts loopback, replies to our own connections, the ICMP errors that path MTU discovery needs, IPv6 neighbour
+// discovery and router advertisements (IPv6 and the Amazon time server fd00:ec2::123 need them), and DHCPv4/v6
+// replies. All else is dropped (IPv4 and IPv6). A self-install gets no input chain: its owner runs the host firewall.
+const inputChain = `  chain input {
+    type filter hook input priority filter; policy drop;
+    iifname "lo" accept
+    ct state established,related accept
+    icmp type { destination-unreachable, time-exceeded, parameter-problem } accept
+    icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept
+    udp sport 67 udp dport 68 accept
+    ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
+    counter drop
+  }
+`
 
 func cmdFirewall(e *env, args []string) (int, error) {
 	pos, rest := positional(args)
@@ -183,7 +216,38 @@ func loadFirewallConf(e *env) (*FirewallConf, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseFirewallConf(b)
+	c, err := parseFirewallConf(b)
+	if err != nil {
+		return nil, err
+	}
+	c.RunUID = runTemplateUID(filepath.Join(systemdUnitDir, "trina-dev@.service"), c)
+	return c, nil
+}
+
+// runTemplateUID: the run account of the dev environment's run template (scripts/dev-env/srt/devenv-run.service.in,
+// "# run-uid=N" next to "# install=<id>"), when the template is this install's and names an account other than the
+// server and the engine. 0: none (no template, an older one that runs as the server account, another install's).
+func runTemplateUID(file string, c *FirewallConf) int {
+	b, err := readRootFile(file, 64<<10)
+	if err != nil {
+		return 0
+	}
+	mine, uid := false, 0
+	for _, l := range strings.Split(string(b), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "# install="+c.ID {
+			mine = true
+		}
+		if v, ok := strings.CutPrefix(l, "# run-uid="); ok {
+			if n, err := strconv.Atoi(v); err == nil {
+				uid = n
+			}
+		}
+	}
+	if !mine || uid < 1 || uid > 65534 || uid == c.ServerUID || uid == c.EngineUID {
+		return 0
+	}
+	return uid
 }
 
 func (e *env) statusFile() string { return e.base + "/run/firewall.json" }
@@ -230,7 +294,7 @@ func verifyAndRecord(e *env, c *FirewallConf, text string) (*fwstatus.Status, er
 	out, err := runNft(e, nil, "-j", "list", "table", "inet", c.ID)
 	var s *fwstatus.Status
 	if err != nil {
-		s = failStatus(c, e.now(), "nft list: "+strings.TrimSpace(out))
+		s = failStatus(c, e.now(), "nft list: "+nftReason(e, out))
 	} else if v, err := checkTable([]byte(out), c); err != nil {
 		s = failStatus(c, e.now(), err.Error())
 	} else {
@@ -247,6 +311,26 @@ func verifyAndRecord(e *env, c *FirewallConf, text string) (*fwstatus.Status, er
 	return s, nil
 }
 
+// firewallLiveCheck reads the table the kernel holds now and checks it like `firewall apply` does, without writing
+// anything (`mycel-ctl status`). The returned configuration is nil when it could not be read.
+func firewallLiveCheck(e *env) (*FirewallConf, error) {
+	c, err := loadFirewallConf(e)
+	if err != nil {
+		return nil, err
+	}
+	out, err := runNft(e, nil, "-j", "list", "table", "inet", c.ID)
+	if err != nil {
+		if why := nftReason(e, out); why != "No such file or directory" {
+			return c, fmt.Errorf("table inet %s is not loaded (nft list: %s)", c.ID, why)
+		}
+		return c, fmt.Errorf("table inet %s is not loaded", c.ID)
+	}
+	if _, err := checkTable([]byte(out), c); err != nil {
+		return c, err
+	}
+	return c, nil
+}
+
 func firewallRemove(e *env) (int, error) {
 	c, err := loadFirewallConf(e)
 	if err != nil {
@@ -258,6 +342,22 @@ func firewallRemove(e *env) (int, error) {
 	_ = os.Remove(e.statusFile())
 	fmt.Fprintln(e.stdout, "removed table inet "+c.ID)
 	return 0, nil
+}
+
+// nftReason is nft's error as one plain line for the status file and Admin › Diagnostics ("Error: No such file or
+// directory", not the echoed command and its "^^^^^" marker below it, QA TC-310). The whole answer goes to stderr (the
+// firewall timer's journal) when there is more than that line.
+func nftReason(e *env, out string) string {
+	out = strings.TrimSpace(out)
+	line, _, more := strings.Cut(out, "\n")
+	if more && e.stderr != nil {
+		fmt.Fprintf(e.stderr, "nft: %s\n", out)
+	}
+	line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "Error:"))
+	if line == "" {
+		return "no answer"
+	}
+	return line
 }
 
 func runNft(e *env, stdin []byte, args ...string) (string, error) {
@@ -282,7 +382,8 @@ type tableFacts struct {
 var nftVersionRe = regexp.MustCompile(`^[0-9][0-9.]*`)
 
 // checkTable reads `nft -j list table inet <id>`: the output chain is a filter hook with policy accept, jumps the
-// engine uid to engine_out, and engine_out accepts exactly the proxy port and ends in reject.
+// engine uid to engine_out, and engine_out accepts exactly the proxy port and ends in reject. A hosted table also has
+// the input chain: a filter hook with policy drop, and no rule in it accepts a tcp/udp port other than DHCP's.
 func checkTable(js []byte, c *FirewallConf) (tableFacts, error) {
 	var doc struct {
 		Nftables []map[string]json.RawMessage `json:"nftables"`
@@ -298,7 +399,8 @@ func checkTable(js []byte, c *FirewallConf) (tableFacts, error) {
 		Expr  []expr `json:"expr"`
 	}
 	var outputHook, outputAccept bool
-	var jumpEngine, acceptProxy, engineReject bool
+	var inputHook, inputDrop bool
+	var jumpEngine, acceptProxy, engineReject, jumpRun bool
 	engineRules := 0
 	for _, item := range doc.Nftables {
 		if m, ok := item["metainfo"]; ok {
@@ -321,6 +423,10 @@ func checkTable(js []byte, c *FirewallConf) (tableFacts, error) {
 				outputHook = cc.Type == "filter" && cc.Hook == "output"
 				outputAccept = cc.Policy == "accept"
 			}
+			if cc.Table == c.ID && cc.Name == "input" {
+				inputHook = cc.Type == "filter" && cc.Hook == "input"
+				inputDrop = cc.Policy == "drop"
+			}
 		}
 		r, ok := item["rule"]
 		if !ok {
@@ -336,6 +442,17 @@ func checkTable(js []byte, c *FirewallConf) (tableFacts, error) {
 		case "output":
 			if matchSkuid(rr.Expr, c.EngineUID) && strings.Contains(s, `"jump"`) && strings.Contains(s, `"engine_out"`) {
 				jumpEngine = true
+			}
+			if c.RunUID > 0 && matchSkuid(rr.Expr, c.RunUID) && strings.Contains(s, `"jump"`) && strings.Contains(s, `"server_out"`) {
+				jumpRun = true
+			}
+		case "input":
+			// only the shapes of inputChain may accept: a rule that opens a port (tcp/udp dport other than the
+			// DHCP client ports) fails the check
+			if strings.Contains(s, `"accept"`) {
+				if dport, ok := matchAnyDport(rr.Expr); ok && dport != 68 && dport != 546 {
+					return f, fmt.Errorf("input chain accepts inbound port %d", dport)
+				}
 			}
 		case "engine_out":
 			engineRules++
@@ -356,10 +473,14 @@ func checkTable(js []byte, c *FirewallConf) (tableFacts, error) {
 		return f, fmt.Errorf("table inet %s has no output filter chain with policy accept", c.ID)
 	case !jumpEngine:
 		return f, fmt.Errorf("output chain does not send uid %d to engine_out", c.EngineUID)
+	case c.RunUID > 0 && !jumpRun:
+		return f, fmt.Errorf("output chain does not send the dev environment's run account (uid %d) to server_out", c.RunUID)
 	case !acceptProxy:
 		return f, fmt.Errorf("engine_out does not allow 127.0.0.1:%d", c.ProxyPort)
 	case !engineReject || engineRules < 3:
 		return f, fmt.Errorf("engine_out does not end in reject")
+	case c.Deployment == "hosted" && (!inputHook || !inputDrop):
+		return f, fmt.Errorf("table inet %s has no input filter chain with policy drop (a hosted server takes no inbound connection)", c.ID)
 	}
 	return f, nil
 }
@@ -392,6 +513,18 @@ func matchSkuid(ex []map[string]json.RawMessage, uid int) bool {
 
 // matchDport: the tcp dport of a `tcp dport N` match.
 func matchDport(ex []map[string]json.RawMessage) (int, bool) {
+	return matchDportOf(ex, "tcp")
+}
+
+// matchAnyDport: the dport of a `tcp dport N` or `udp dport N` match (a set or range counts as -1: never allowed).
+func matchAnyDport(ex []map[string]json.RawMessage) (int, bool) {
+	if n, ok := matchDportOf(ex, "tcp"); ok {
+		return n, true
+	}
+	return matchDportOf(ex, "udp")
+}
+
+func matchDportOf(ex []map[string]json.RawMessage, proto string) (int, bool) {
 	for _, x := range ex {
 		m, ok := x["match"]
 		if !ok {
@@ -406,13 +539,14 @@ func matchDport(ex []map[string]json.RawMessage) (int, bool) {
 			} `json:"left"`
 			Right json.RawMessage `json:"right"`
 		}
-		if json.Unmarshal(m, &mm) != nil || mm.Left.Payload.Field != "dport" || mm.Left.Payload.Protocol != "tcp" {
+		if json.Unmarshal(m, &mm) != nil || mm.Left.Payload.Field != "dport" || mm.Left.Payload.Protocol != proto {
 			continue
 		}
 		var n int
 		if json.Unmarshal(mm.Right, &n) == nil {
 			return n, true
 		}
+		return -1, true
 	}
 	return 0, false
 }

@@ -12,18 +12,21 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { readdirPinned, readFilePinned, withDir } from '../policy/pinned'
 import type { Locale, SkillLevel, SkillMoveOptions, SkillMoveTarget } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { audit } from '../admin/audit'
 import { atLeast, type Principal } from '../policy/access'
 import { authorize } from '../policy/authorize'
 import { foldKey } from '../policy/names'
-import { checkSkill, groupSkillRoots, isPersonalSkill, isSkillManifest, listGroupSkills, listSkills, listTeamSkills, liveProjectRoots, personalSkillsDir, projectOfFolder, projectSkillSections, readSkill, sameSkillName, SKILL_NAME_MAX, SKILL_NAME_RE, skillFolder, skillTier, widerSkillsNamed, type Skill } from '../chat/skills'
+import { originAuto, withOrigin } from './personal-guard'
+import { checkSkill, groupSkillRoots, isPersonalSkill, isSkillManifest, listGroupSkills, listSkills, listTeamSkills, liveProjectRoots, personalSkillsDir, projectOfFolder, projectSkillSections, readSkill, sameSkillName, isSkillName, skillNameNFC, skillFolder, skillTier, widerSkillsNamed, type Skill, movableGroupSkillRoots, SKILL_NAME_MAX, SKILL_NAME_RE } from '../chat/skills'
 import { mayEditProject } from '../chat/projects'
 import { HttpError } from '../http/errors'
 import { componentC } from '../team-files/component'
 import { activePeople } from '../team-files/service'
 import { SKILLS_DIR, skillRootOf } from './guard'
+import { mayChangeSkill, skillAtPath } from './versions'
 import { SKILL_TEXT, st } from './text'
 const st_ = st
 
@@ -69,7 +72,8 @@ export function levelOfPath(ctx: AppContext, user: Principal, rel: string): Leve
     const p = projectOfFolder(ctx.db, root.folder)
     return p ? { level: 'project', root: p.root, folder: p.folder, project: { id: p.id, name: p.name } } : null
   }
-  const g = groupSkillRoots(ctx.db, user).find((x) => foldKey(rel).startsWith(foldKey(x.root) + '/'))
+  // the owner and admins also have the skills of groups they are not in (to move them back or elsewhere)
+  const g = movableGroupSkillRoots(ctx.db, user).find((x) => foldKey(rel).startsWith(foldKey(x.root) + '/'))
   return g ? { level: 'group', root: g.root, group: { id: g.id, name: g.name } } : null
 }
 
@@ -80,7 +84,8 @@ export function levelsOf(ctx: AppContext, user: Principal): Level[] {
     .map((p): Level => ({ level: 'project', root: p.root, folder: p.folder, project: { id: p.id, name: p.name } }))
   return [
     { level: 'team', root: SKILLS_DIR },
-    ...groupSkillRoots(ctx.db, user).map((g): Level => ({ level: 'group', root: g.root, group: { id: g.id, name: g.name } })),
+    // the owner and admins may move a skill into any group (they write every folder); members only into their own
+    ...movableGroupSkillRoots(ctx.db, user).map((g): Level => ({ level: 'group', root: g.root, group: { id: g.id, name: g.name } })),
     ...projects,
     { level: 'personal', root: personalSkillsDir(user.id) },
   ]
@@ -158,7 +163,7 @@ export function skillAt(ctx: AppContext, user: Principal, rel: string): { skill:
   const level = levelOfPath(ctx, user, rel)
   if (!level) return null
   if (level.level === 'project' && !atLeast(ctx.files.rules().access(user, level.folder.split('/')), 'read')) return null
-  const skill = readSkill(ctx.files, user, rel, level.level === 'project' ? { project: { id: level.project.id, name: level.project.name, folderPath: level.folder } } : {})
+  const skill = readSkill(ctx.files, user, rel, level.level === 'project' ? { project: { id: level.project.id, name: level.project.name, folderPath: level.folder } } : { anyGroup: true })
   return skill ? { skill, level } : null
 }
 
@@ -173,21 +178,22 @@ function skillFiles(ctx: AppContext, user: Principal, from: string, L: Locale): 
   const walk = (rel: string) => {
     const r = authorize(ctx.files.fx, ctx.files.rules(), user, rel, 'read')
     const st = fs.lstatSync(r.abs)
-    if (st.isSymbolicLink()) throw new HttpError('conflict', 'a link in the skill folder')
-    if (st.isDirectory()) { for (const n of fs.readdirSync(r.abs).sort()) walk(`${r.rel}/${n}`); return }
+    if (st.isSymbolicLink()) throw new HttpError('conflict', st_('moveLink', L), { params: { reason: 'skill_link' } })
+    if (st.isDirectory()) { for (const n of readdirPinned(r.abs).sort()) walk(`${r.rel}/${n}`); return }
     if (!st.isFile()) return
     if (st.nlink > 1) throw new HttpError('conflict', st_('moveHardLink', L, { path: r.rel }), { params: { reason: 'skill_hard_link' } })
-    if (out.length >= MOVE_MAX_FILES || (total += st.size) > MOVE_MAX_BYTES) throw new HttpError('payload_too_large', 'too many files', { params: { reason: 'skill_too_large' } })
-    const bytes = fs.readFileSync(path.join(root, ...r.rel.split('/')))
+    if (out.length >= MOVE_MAX_FILES || (total += st.size) > MOVE_MAX_BYTES) throw new HttpError('payload_too_large', st_('moveTooLarge', L), { params: { reason: 'skill_too_large' } })
+    const bytes = readFilePinned(path.join(root, ...r.rel.split('/')))
     out.push({ path: r.rel, size: bytes.length, sha: crypto.createHash('sha256').update(bytes).digest('hex'), bytes })
   }
   walk(from)
   return out
 }
 
-/** A copy's name: what the skill parser takes as a SKILL.md folder's name (chat/skills.ts SKILL_NAME_RE, at most
- * SKILL_NAME_MAX): lowercase letters and digits in words joined by single hyphens. */
-export const copyNameOk = (name: string) => name.length <= SKILL_NAME_MAX && SKILL_NAME_RE.test(name)
+/** A copy's or a renamed skill folder's name: what the skill parser takes as a SKILL.md folder's name (chat/skills.ts
+ * isSkillName: lowercase letters in any language and digits in words joined by single hyphens, at most SKILL_NAME_MAX),
+ * in NFC as the parser compares it. */
+export const copyNameOk = (name: string) => isSkillName(skillNameNFC(name))
 
 /** SKILL.md (or a single-file skill) with its header's name set to `name`; null when it has no header name. Only the
  * name changes: its line, and the indented lines under it when the name was written as a block (`name: >-`). The
@@ -217,6 +223,9 @@ export interface MovePlan {
   files: FileHash[]
   /** the entry file's text as it would be at the target (a renamed copy: its name line changed), from the hashed bytes */
   text: string
+  /** the entry's `origin: auto` line goes at the target: a skill moved or copied into a person's own folder is theirs
+   * (docs/decisions/20261125-auto-personal-skills.md: only a skill Trina made there itself is changed without a card) */
+  dropsOrigin: boolean
   fromPeople: number
   toPeople: number
   /** who has it (or, for a copy, either one) afterwards */
@@ -250,7 +259,7 @@ function widerSameName(ctx: AppContext, user: Principal, name: string, except: s
 /** The skills already at level `l` (for the name check), as `user` sees them. */
 function skillsAtLevel(ctx: AppContext, user: Principal, l: Level): Skill[] {
   if (l.level === 'team') return listTeamSkills(ctx.files, user)
-  if (l.level === 'group') return listGroupSkills(ctx.files, user, l.group.id)
+  if (l.level === 'group') return listGroupSkills(ctx.files, user, l.group.id, { anyGroup: true })
   if (l.level === 'project') return listSkills(ctx.files, user, { project: { id: l.project.id, name: l.project.name, folderPath: l.folder } }).filter((s) => s.project?.id === l.project.id)
   return listSkills(ctx.files, user).filter((s) => isPersonalSkill(s.path))
 }
@@ -284,8 +293,11 @@ export function planMove(ctx: AppContext, user: Principal, have: { skill: Skill;
   if (!copy && rules.access(user, source.split('/')) !== 'write') block('moveNoWrite', { where: levelFolder(from, L) })
   if (to.level === 'project' && !manifest) block('moveNotFolder', { name: skill.name })
   if (to.level !== 'personal' && rules.access(user, target.split('/')) !== 'write') block('moveNoWrite', { where: levelFolder(to, L) })
+  // (after the folder rules, which say more when they refuse) a team's or group's skill moves only for who approves changes to it (the one rule: skills/versions.ts
+  // mayChangeSkill; a group member who writes the folder proposes instead). A copy leaves it as it is
+  if (!copy && (from.level === 'team' || from.level === 'group')) { const s = skillAtPath(ctx, skill.path); if (s && !mayChangeSkill(ctx, user, s)) block('moveNotApprover') }
   // a copy lands without the folder rules inside the skill's folder: its restricted files would reach more people
-  if (copy && manifest && rules.ruleFolders().some((f) => foldKey(f).startsWith(foldKey(source) + '/'))) block('copyRuled', { name: skill.name })
+  if (copy && manifest && rules.boundaryFolders().some((f) => foldKey(f).startsWith(foldKey(source) + '/'))) block('copyRuled', { name: skill.name })
   // a skills folder that is not there yet (a project's first skill, a person's first own skill) is free: runMove makes it
   // a name that cannot be made there (a folder of the same name in other letter case, a look-alike) is taken too; the
   // person's rights to write there were checked above
@@ -308,6 +320,8 @@ export function planMove(ctx: AppContext, user: Principal, have: { skill: Skill;
     else if (!loads?.ok || loads.name !== o.name) block('copyNotLoadable', { name: skill.name, as: o.name })
     else text = renamed
   }
+  const dropsOrigin = to.level === 'personal' && isSkillManifest(skill.path) && originAuto(text)
+  if (dropsOrigin) text = withOrigin(text, false)
   // at a wider level than a project, a project skill of that name the person sees is hidden for those who get this one
   let shadows: string | null = null
   if (to.level !== 'project') {
@@ -323,7 +337,7 @@ export function planMove(ctx: AppContext, user: Principal, have: { skill: Skill;
   // any of these between the card and the move refuses it: runMove, runCopy)
   const token = crypto.createHash('sha256').update(JSON.stringify({ copy, name, source, target, files: files.map((f) => [f.path, f.sha]), readers: readerIds, editors: editorIds })).digest('hex').slice(0, 64)
   return {
-    skill, from, to, copy, name, source, target, entry, files, text, fromPeople: a.size, toPeople: b.size, afterPeople: copy ? new Set([...a, ...b]).size : b.size,
+    skill, from, to, copy, name, source, target, entry, files, text, dropsOrigin, fromPeople: a.size, toPeople: b.size, afterPeople: copy ? new Set([...a, ...b]).size : b.size,
     gained: gainedIds.length, lost: lostIds.length, gainedIds, lostIds, editors: eb.size, editorsGained: editorsGainedIds.length, editorsGainedIds, readerIds, editorIds,
     fromEditorIds: [...ea].sort(), shadows, blocked, token,
   }
@@ -368,7 +382,8 @@ function replan(ctx: AppContext, user: Principal, rel: string, to: SkillLevel, t
   // the target's skills folder may not be there yet: made now (it has no rules of its own, so its folder's rules apply)
   const parent = plan.target.split('/').slice(0, -1)
   authorize(ctx.files.fx, ctx.files.rules(), user, parent.join('/'), 'write', { mustExist: false, createDirs: true })
-  fs.mkdirSync(path.join(ctx.files.fx.root, ...parent), { recursive: true, mode: 0o700 })
+  // made one name at a time through held folders (policy/pinned.ts): a link on the way is refused
+  withDir(ctx.files.fx.root, parent, () => {}, { create: true })
   return plan
 }
 
@@ -381,6 +396,11 @@ export function runMove(ctx: AppContext, userId: string, rel: string, to: SkillL
   const user = ctx.files.principal(userId)
   const plan = replan(ctx, user, rel, to, token, L, {})
   componentC(ctx).files.move(userId, plan.source, plan.target, 'fail', { confirm: true, turnId: o.turnId ?? null, tool: o.tool ?? 'skill_move', skillMove: true })
+  // into the person's own folder: the moved SKILL.md loses its origin line (it is theirs now); the bytes the card showed
+  if (plan.dropsOrigin) {
+    const moved = readFilePinned(path.join(ctx.files.fx.root, ...plan.entry.split('/')))
+    ctx.files.humanSave(userId, plan.entry, Buffer.from(withOrigin(moved.toString('utf8'), false), 'utf8'), crypto.createHash('sha256').update(moved).digest('hex'))
+  }
   audit(ctx.db, {
     actor: userId, action: 'skills.move', target: plan.to.level === 'personal' ? plan.skill.path : plan.entry,
     detail: { name: plan.skill.name, from: side(plan.from, plan.fromPeople, plan.skill.path), to: side(plan.to, plan.toPeople, plan.entry), gained: plan.gained, lost: plan.lost, editors: plan.editors, editorsGained: plan.editorsGained, files: plan.files.length, byAi: !!o.turnId, turnId: o.turnId ?? null },
@@ -397,7 +417,8 @@ export function runCopy(ctx: AppContext, userId: string, rel: string, to: SkillL
   const plan = replan(ctx, user, rel, to, token, L, { copy: true, name: o.name })
   const manifest = isSkillManifest(plan.skill.path)
   const entryFile = plan.files.find((f) => f.path === plan.skill.path) ?? plan.files.find((f) => foldKey(f.path) === foldKey(plan.skill.path))
-  const renamed = plan.name !== plan.skill.name
+  // (a copy into the person's own folder also loses the origin line: plan.dropsOrigin)
+  const renamed = plan.name !== plan.skill.name || plan.dropsOrigin
   // the bytes this plan hashed (never read again), the entry with its name line changed for a renamed copy
   const out = plan.files.map((f) => ({ segs: manifest ? f.path.slice(plan.source.length + 1).split('/') : [], bytes: f === entryFile && renamed ? Buffer.from(plan.text, 'utf8') : f.bytes }))
   componentC(ctx).files.writeSkillCopy(userId, plan.from.level === 'personal' ? null : plan.source, plan.target, out, { folder: manifest, turnId: o.turnId ?? null, tool: o.tool ?? 'skill_copy' })

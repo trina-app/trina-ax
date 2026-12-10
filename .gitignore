@@ -18,3 +18,9 @@ AuthKey_*.p8
 
 # the 트리나 demo content lives in the private trina-ax-core (editions/trina/demo); never commit a copy here
 /editions/trina/demo/
+docs/features.generated.json
+.claude/projects/
+dist-demo*/
+
+# Bun's stray build artefacts (once an 87 MB one was committed)
+*.bun-build

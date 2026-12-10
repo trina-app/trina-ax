@@ -1,7 +1,7 @@
-// "이 방에서는 항상 허용" (docs/DECISIONS.md "대화방에서 새 파일은 미리 허용"): the person who asked @트리나 in a room lets it
-// make new team files in one folder and its subfolders there, without the room's change card, for 30 days (migration
+// "이 방에서는 항상 허용" (docs/DECISIONS.md "대화방에서 새 파일은 미리 허용"): in a ✦ side chat that read its own room, the person
+// lets the AI make new team files in one folder and its subfolders there, without the room's change card, for 30 days (migration
 // 266, room_ai_grants). A grant only skips that person's card: the folder rules, the skill-write card, the
-// wider-audience card and where the answer goes are decided as before. The calls a grant may cover (new files and files
+// wider-audience card are decided as before. The calls a grant may cover (new files and files
 // the same answer made, never skills or instruction files, never a top folder) are chosen in chat/turn.ts; this module
 // keeps the rows and checks, every time one is used, that nothing it was given under has changed:
 // - 30 days have not passed;
@@ -26,6 +26,7 @@ import { getTeamSettings } from '../admin/settings'
 import { newId, nowIso } from '../db'
 import { loadPrincipal, type Principal, type RuleSet } from '../policy/access'
 import { authorize, type FsCtx } from '../policy/authorize'
+import { readersAt, shareReaders } from '../files/share-readers'
 import { members, memberRow, roomAuditRef, roomOut, roomRow, type RoomRow } from './store'
 
 /** how long a grant lasts */
@@ -40,7 +41,7 @@ export const grantsOn = (db: Database): boolean => getTeamSettings(db).roomAlway
 
 /** Every active person with their groups (the people a folder's rules decide for). */
 function activePeople(db: Database): Principal[] {
-  const users = db.query("SELECT id, name, role FROM users WHERE status = 'active' AND deleted_at IS NULL ORDER BY id").all() as { id: string; name: string; role: Principal['role'] }[]
+  const users = db.query("SELECT id, name, CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role FROM users WHERE status = 'active' AND deleted_at IS NULL ORDER BY id").all() as { id: string; name: string; role: Principal['role'] }[]
   const groups = new Map<string, string[]>()
   for (const m of db.query('SELECT group_id, user_id FROM group_members ORDER BY group_id').all() as { group_id: string; user_id: string }[]) groups.set(m.user_id, [...(groups.get(m.user_id) ?? []), m.group_id])
   return users.map((u) => ({ ...u, groups: groups.get(u.id) ?? [] }))
@@ -50,13 +51,16 @@ function activePeople(db: Database): Principal[] {
  * what access, like tools/file-moves.ts compares audiences (identities, never names, leave this module). People with no
  * access are left out: a new account that cannot open the folder changes nothing. */
 export function folderAudience(db: Database, rules: RuleSet, segs: readonly string[]): string {
-  const rows = activePeople(db).flatMap((p) => { const a = rules.access(p, segs); return a === 'none' ? [] : [`${p.id}\u0000${a}`] }).sort()
+  // (a folder share's people read it too: files/share-readers.ts)
+  const shared = shareReaders(db, segs)
+  const rows = activePeople(db).flatMap((p) => { const r = rules.access(p, segs); const a = r === 'none' && shared.has(p.id) ? 'read' : r; return a === 'none' ? [] : [`${p.id}\u0000${a}`] }).sort()
   return crypto.createHash('sha256').update(JSON.stringify(rows)).digest('hex')
 }
 
 /** The active people who may read `segs` (the wider-audience check's target readers, chat/turn.ts widenNeed). */
 export function readersOf(db: Database, rules: RuleSet, segs: readonly string[]): string[] {
-  return activePeople(db).filter((p) => rules.access(p, segs) !== 'none').map((p) => p.id)
+  // the folder rules, and a folder share's people when `segs` is inside one (files/share-readers.ts)
+  return [...readersAt(db, rules, segs, activePeople(db))]
 }
 
 /** Which folder on disk `segs` (actual names) is: its device and inode, so a folder renamed away and another made with
@@ -71,7 +75,7 @@ export function folderId(fx: FsCtx, segs: readonly string[]): string | null {
 /** A folder below `from` (exclusive) on the way to `to` (inclusive) that has folder rules of its own: coverage stops
  * there. Both are actual names, `from` a prefix of `to`. */
 export function ruledBetween(rules: RuleSet, from: readonly string[], to: readonly string[]): boolean {
-  const ruled = new Set(rules.ruleFolders())
+  const ruled = new Set(rules.boundaryFolders())
   for (let n = from.length + 1; n <= to.length; n++) if (ruled.has(to.slice(0, n).join('/'))) return true
   return false
 }
@@ -192,21 +196,12 @@ export function grantFor(db: Database, fx: FsCtx, rules: RuleSet, o: { userId: s
 }
 
 /** A call this answer's [이번만 허용] for its folder let through without a card: audited like a grant's use (`once`, no
- * grant), so the room's answer names its file too (grantMadeFiles). `rooms`: the room of a room session, or the rooms
- * the person's own chat read (`chat`: docs/DECISIONS.md "대화방을 읽은 뒤 카드 줄이기"); several are named under `rooms`,
+ * grant). `rooms`: the rooms the person's own chat read (`chat`: docs/DECISIONS.md "대화방을 읽은 뒤 카드 줄이기"); several are named under `rooms`,
  * each as roomAuditRef names it. */
 export function auditOnceUse(db: Database, o: { userId: string; rooms: readonly string[]; folder: string; segs: readonly string[]; tool: string; turnId: string | null; chat?: boolean }) {
   const refs = o.rooms.map((id) => roomRow(db, id)).filter((r): r is RoomRow => !!r).map(roomAuditRef)
   if (!refs.length) return
   audit(db, { actor: o.userId, action: 'room.ai_grant_use', target: null, detail: { ...(refs.length === 1 ? refs[0] : { rooms: refs }), folder: o.folder, path: o.segs.join('/'), tool: o.tool, turnId: o.turnId, once: true, ...(o.chat ? { chat: true } : {}) } })
-}
-
-/** The files this answer saved without a card through a grant or its own [이번만 허용] (its room.ai_grant_use rows whose
- * file the turn then created or changed), in the order they were used: the room's answer names them (rooms/ai.ts). */
-export function grantMadeFiles(db: Database, turnId: string): string[] {
-  const rows = db.query(`SELECT json_extract(a.detail, '$.path') path FROM audit_log a WHERE a.action = 'room.ai_grant_use' AND json_extract(a.detail, '$.turnId') = ?1
-    AND EXISTS (SELECT 1 FROM file_events e WHERE e.turn_id = ?1 AND e.path = json_extract(a.detail, '$.path') AND e.action IN ('create', 'update')) ORDER BY a.id`).all(turnId) as { path: string | null }[]
-  return [...new Set(rows.map((r) => r.path).filter((p): p is string => !!p))]
 }
 
 /** This person's grants for Settings › 트리나에게 허용한 것: only rooms they are in now (not archived), each room as they

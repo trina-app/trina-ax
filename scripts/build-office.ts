@@ -2,7 +2,7 @@
 // git, Go, Node, Homebrew or GitHub access.
 //
 //   bun scripts/build-office.ts [--version x.y.z] [--out dist/office] [--no-pandoc] [--keep-stage]
-//                               [--with-desktop | --desktop-prebuilt]
+//                               [--whisper <whisper-cli> | --no-whisper] [--with-desktop | --desktop-prebuilt]
 //                               [--guide <pdf>] [--desk-guide <pdf>] [--team-host <host>]
 //
 // Output: <out>/<officeBundle>-<version>-mac.zip, containing <officeBundle>-<version>/ (PRODUCT, shared/src/product.ts):
@@ -12,10 +12,15 @@
 //   app/docs/OFFICE.md (the runbook; the person at the office has no copy of the repository)
 //   app/VERSION, app/teamax (control command), app/versions.json, app/product.env (the product's names for the
 //   shell scripts: scripts/product-env.ts)
-//   app/bin/darwin-arm64/{bun,rg,pandoc,cloudflared}  app/bin/darwin-amd64/{…}   (the installer keeps this Mac's one)
+//   app/bin/darwin-arm64/{bun,rg,pandoc,cloudflared,whisper-cli}  app/bin/darwin-amd64/{bun,rg,pandoc,cloudflared}
+//   (the installer keeps this Mac's one; whisper-cli only for Apple silicon: --whisper, the Developer ID signed and
+//   notarized build of .github/workflows/mac-whisper.yml, checked by scripts/release/mac-whisper.ts checkWhisper. Its
+//   sha256 is in app/licenses/manifest.json with the other programs, and the zip's in the signed release manifest.
+//   Without it (--no-whisper, or neither flag: a warning) Apple silicon offices get voice input only with a key)
 //   app/native/bin/darwin-{arm64,amd64}/{mycel-gate,mycel-bridge,mycel-launcher,mycel-safeops,mycel-ocr}
 //   app/server/src/{main.js,office.js,admin.js,accounts.js}, app/server/migrations/*.sql
 //   app/scripts/macos/engine.sb, app/web/dist/
+//   app/resources/docs/help-index.json (the docs the AI's docs tool searches, scripts/docs/help-index.ts)
 // Needs `ARCHS="arm64 amd64" bash native/build.sh` and the web build first (the package script runs both).
 // The desktop app installers are NOT in the zip (110–200 MB each). --with-desktop builds them (desktop: dist:win and
 // dist:mac, the universal dmg; TEAMAX_KIT_TEAM / TEAMAX_KIT_LOCALE make one team's kit build) and copies them next to
@@ -29,11 +34,15 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { assertNoCommonJsUpng, pdfLibBundlePlugins } from '../server/src/files/bundle-pins'
 import { inspectInstaller, MANIFEST } from '../server/src/office/desktop'
 import { PRODUCT, productEnv } from '../shared/src/product'
 import { stageHwp } from './hwp-bundle'
 import { assertNoPluginPayload, stagePluginCatalog } from './plugins/release-check'
+import { HELP_INDEX_FILE } from '../server/src/docs-help/data'
+import { stageDocsHelp } from './docs/help-index'
 import { RELEASE_NOTICE_FILES, writeReleaseNotices, reportReleaseNotices } from './release-notices'
+import { checkWhisper } from './release/mac-whisper'
 
 const REPO = path.resolve(import.meta.dir, '..')
 const ARCHS = [{ dir: 'darwin-arm64', bun: 'aarch64', rg: 'aarch64', pandoc: 'arm64', cf: 'arm64' }, { dir: 'darwin-amd64', bun: 'x64', rg: 'x86_64', pandoc: 'x86_64', cf: 'amd64' }] as const
@@ -77,6 +86,9 @@ const ENTRIES: [string, string][] = [
   ['server/src/safe-ops/deck-worker.ts', 'deck-worker.js'],
   ['server/src/files/hwp-preflight.ts', 'hwp-preflight.js'],
 ]
+/** where the Apple silicon whisper-cli goes (the installer copies app/bin/darwin-arm64/ to app/bin/, which the server's
+ * which() looks in first: server/src/config.ts BUNDLE_BIN) */
+export const WHISPER_IN_ZIP = 'app/bin/darwin-arm64/whisper-cli'
 /** native helpers per architecture (native/build.sh) */
 const NATIVE = ['mycel-gate', 'mycel-bridge', 'mycel-launcher', 'mycel-safeops', 'mycel-ocr']
 
@@ -84,22 +96,39 @@ const NATIVE = ['mycel-gate', 'mycel-bridge', 'mycel-launcher', 'mycel-safeops',
  * office-install.sh reads and copies, and what the installed server runs. Checked after staging, before the zip is
  * made, so a copy step that went missing stops the build here instead of the install at the office. The guide PDFs
  * stay out (a build without them only warns). */
-export function bundleManifest(o: { pandoc: boolean; desktop: boolean }): string[] {
+export function bundleManifest(o: { pandoc: boolean; desktop: boolean; whisper?: boolean }): string[] {
   return [
     'office-install.sh', 'office-uninstall.sh', '설치-먼저-읽기.txt', ...(o.desktop ? [MANIFEST] : []),
     // the official plugin list (metadata only); never the HWP renderer, its font or a plugin package
     'app/resources/plugins/catalog.json',
+    // the app's docs for the AI's docs tool (scripts/docs/help-index.ts)
+    `app/${HELP_INDEX_FILE}`,
     'app/VERSION', 'app/product.env', 'app/teamax', 'app/versions.json', 'app/docs/OFFICE.md', 'app/docs/OFFICE.en.md',
     ...RELEASE_NOTICE_FILES.map(f => `app/${f}`),
     ...ARCHS.flatMap((a) => [
       ...['bun', 'rg', 'cloudflared', ...(o.pandoc ? ['pandoc'] : [])].map((b) => `app/bin/${a.dir}/${b}`),
       ...NATIVE.map((b) => `app/native/bin/${a.dir}/${b}`),
     ]),
+    // voice input and recordings on Apple silicon (docs/decisions/20261116-mac-local-speech.md); Intel Macs get none
+    ...(o.whisper ? [WHISPER_IN_ZIP] : []),
     ...ENTRIES.map(([, out]) => `app/server/src/${out}`), 'app/server/migrations/',
     'app/scripts/macos/engine.sb', 'app/web/dist/index.html',
     // the one list of packages and its reader: office-install.sh installs the pinned chrome-headless-shell from it
     'app/scripts/system/packages.json', 'app/scripts/system/packages.sh',
+    // the document kit (scripts/office/doc-kit.sh, group doc-kit-mac): its script, the srt and Node library locks it
+    // installs with npm ci, and the document skills a run reads (resources/doc-skills, SOURCE.json lists them)
+    ...OFFICE_DOC_KIT_FILES.map((f) => `app/${f}`), ...officeDocSkillFiles().map((f) => `app/${f}`),
   ]
+}
+
+/** the document kit's files in app/ (office-install.sh sources doc-kit.sh; doc-kit.sh runs npm ci of the locks) */
+export const OFFICE_DOC_KIT_FILES = ['scripts/office/doc-kit.sh', 'scripts/dev-env/srt/package.json', 'scripts/dev-env/srt/package-lock.json',
+  'scripts/dev-env/srt/node-libs.package.json', 'scripts/dev-env/srt/node-libs.package-lock.json'] as const
+/** resources/doc-skills as its SOURCE.json lists it (the same files a Linux bundle carries: build-bundle.ts docSkillBundleFiles) */
+export function officeDocSkillFiles(): string[] {
+  const dir = path.join(REPO, 'resources', 'doc-skills')
+  const { files } = JSON.parse(fs.readFileSync(path.join(dir, 'SOURCE.json'), 'utf8')) as { files: Record<string, string> }
+  return ['SOURCE.json', 'README.md', ...Object.keys(files)].map((f) => `resources/doc-skills/${f}`)
 }
 
 /** the entries of `manifest` the stage folder lacks */
@@ -204,6 +233,8 @@ export async function buildOffice(o: {
   guide?: string; deskGuide?: string
   /** that team's internet address for 설치-먼저-읽기.txt (default: the team.example.com example) */
   teamHost?: string
+  /** the signed whisper-cli for Apple silicon (mac-whisper.yml); null: none in this zip */
+  whisper?: string | null
 }) {
   if (!/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,49}$/.test(o.version)) throw new Error(`bad version ${o.version}`)
   if (process.platform !== 'darwin') throw new Error('build the office bundle on a Mac (ditto, codesign)')
@@ -211,6 +242,8 @@ export async function buildOffice(o: {
     if (!fs.existsSync(path.join(REPO, 'native', 'bin', a.dir, b))) throw new Error(`native/bin/${a.dir}/${b} missing: run ARCHS="arm64 amd64" bash native/build.sh`)
   }
   if (!fs.existsSync(path.join(REPO, 'web', 'dist', 'index.html'))) throw new Error('web/dist missing: run bun run --cwd web build')
+  // before anything is built: a whisper-cli that is not the signed Apple silicon build stops here
+  const whisperSha = o.whisper ? checkWhisper(o.whisper) : null
 
   const name = `${PRODUCT.officeBundle}-${o.version}`
   const stage = path.join(o.out, name)
@@ -223,8 +256,11 @@ export async function buildOffice(o: {
     const res = await Bun.build({
       entrypoints: [path.join(REPO, entry)], target: 'bun', outdir: path.join(stage, '.build'), naming: '[name].js', minify: false,
       define: { 'process.env.MYCEL_BUILD_VERSION': JSON.stringify(o.version) },
+      plugins: pdfLibBundlePlugins(),
     })
     if (!res.success) throw new Error(res.logs.map(String).join('\n'))
+    // a PNG decoder bundled as CommonJS would fail every PDF image: stop the build here (bundle-pins.ts)
+    for (const f of res.outputs) assertNoCommonJsUpng(f.path)
     fs.renameSync(res.outputs[0]!.path, path.join(app, 'server', 'src', out))
   }
   fs.rmSync(path.join(stage, '.build'), { recursive: true, force: true })
@@ -234,6 +270,11 @@ export async function buildOffice(o: {
   fs.copyFileSync(path.join(REPO, 'scripts', 'macos', 'engine.sb'), path.join(app, 'scripts', 'macos', 'engine.sb'))
   fs.mkdirSync(path.join(app, 'scripts', 'system'), { recursive: true })
   for (const f of ['packages.json', 'packages.sh']) fs.copyFileSync(path.join(REPO, 'scripts', 'system', f), path.join(app, 'scripts', 'system', f))
+  for (const f of [...OFFICE_DOC_KIT_FILES, ...officeDocSkillFiles()]) {
+    fs.mkdirSync(path.dirname(path.join(app, f)), { recursive: true })
+    fs.copyFileSync(path.join(REPO, f), path.join(app, f))
+    fs.chmodSync(path.join(app, f), 0o644)
+  }
   fs.cpSync(path.join(REPO, 'web', 'dist'), path.join(app, 'web', 'dist'), { recursive: true })
   fs.copyFileSync(path.join(REPO, 'versions.json'), path.join(app, 'versions.json'))
 
@@ -256,6 +297,13 @@ export async function buildOffice(o: {
     }
   }
 
+  if (o.whisper) {
+    const dest = path.join(stage, WHISPER_IN_ZIP)
+    fs.copyFileSync(o.whisper, dest)
+    fs.chmodSync(dest, 0o755)
+    if (sha256(dest) !== whisperSha) throw new Error('whisper-cli changed while it was copied')
+  } else console.warn('warning: no whisper-cli in this zip (--whisper <the mac-whisper.yml build>): Apple silicon offices get voice input only with an OpenRouter key')
+
   // scripts
   const scripts = path.join(REPO, 'scripts', 'office')
   fs.copyFileSync(path.join(scripts, 'teamax'), path.join(app, 'teamax'))
@@ -273,17 +321,19 @@ export async function buildOffice(o: {
 
   await stageHwp(REPO, app, ['darwin-arm64', 'darwin-x64'])
   stagePluginCatalog(REPO, app)
+  // the app's docs for the AI's docs tool (trina_docs), the ones of this version (server/src/docs-help/)
+  stageDocsHelp(app)
   assertNoPluginPayload(stage)
   const notices = writeReleaseNotices({ repoRoot: REPO, artifactDir: app, version: o.version, target: 'darwin', arch: 'universal', kind: 'office', includeWeb: true })
   reportReleaseNotices(notices)
-  const lack = missingFromStage(stage, bundleManifest({ pandoc: o.pandoc, desktop: !!o.desktop?.length }))
+  const lack = missingFromStage(stage, bundleManifest({ pandoc: o.pandoc, desktop: !!o.desktop?.length, whisper: !!o.whisper }))
   if (lack.length) throw new Error(`the bundle is incomplete: ${lack.join(', ')}`)
 
   const zip = path.join(o.out, `${name}-mac.zip`)
   fs.rmSync(zip, { force: true })
   sh(['/usr/bin/ditto', '-c', '-k', '--keepParent', '--norsrc', stage, zip])
   if (!o.keepStage) fs.rmSync(stage, { recursive: true, force: true })
-  return { zip, size: fs.statSync(zip).size, sha256: sha256(zip), stage: o.keepStage ? stage : null, notices: { publicClear: false, pending: notices.pending.length, manifest: 'app/licenses/manifest.json' } }
+  return { zip, size: fs.statSync(zip).size, sha256: sha256(zip), whisper: whisperSha, stage: o.keepStage ? stage : null, notices: { publicClear: false, pending: notices.pending.length, manifest: 'app/licenses/manifest.json' } }
 }
 
 /** The desktop installers desktop/release has (built first unless `build` is false), copied into `out` under the names
@@ -323,9 +373,12 @@ if (import.meta.main) {
   const desktop = withDesktop || prebuilt ? desktopInstallers({ out, build: withDesktop }) : null
   const guide = arg('--guide'), deskGuide = arg('--desk-guide')
   const teamHost = (arg('--team-host') ?? process.env.TEAMAX_KIT_TEAM ?? '').trim().toLowerCase() || undefined
+  const whisper = arg('--whisper')
+  if (whisper && process.argv.includes('--no-whisper')) throw new Error('give --whisper or --no-whisper, not both')
   const r = await buildOffice({
     version, out, pandoc: !process.argv.includes('--no-pandoc'), keepStage: process.argv.includes('--keep-stage'), desktop: desktop ?? undefined,
     guide: guide ? path.resolve(guide) : undefined, deskGuide: deskGuide ? path.resolve(deskGuide) : undefined, teamHost,
+    whisper: whisper ? path.resolve(whisper) : null,
   })
   console.log(JSON.stringify({ ...r, ...(desktop ? { desktop } : {}) }, null, 1))
 }

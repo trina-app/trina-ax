@@ -1,56 +1,142 @@
-// Admin › Connectors (/admin/connectors; MCP and App connectors were two pages before, their addresses lead here). The
-// Admin shell says whose these are ("Applies to everyone in <team>" above every Admin page, AdminLayout.tsx); the title
-// is the same noun as Settings'. One page: first, under "Connected", the team's connections (company accounts),
-// templates and requests, each with who may use it in a chip after its name (the whole team, groups, people). Admins
-// manage them all but use one in their own chats only when the rule includes them, so each row says so. Members'
-// personal connections are not listed (nobody but the owner can use those). Then Discover: Google Drive first (its page:
-// on or not, how many members use it, the one-time Google setup), then known MCP services; a card opens its page, whose
-// Connect adds it with one team key and whose ⌄ makes it a template. Nothing connected yet: Discover right under the
-// title. The search filters both sections. "Add" takes any MCP server or API by its address, either for the team with
-// one key or as a template each member connects with their own key (components/integrations/TemplatesView.tsx). Its ⌄
-// menu also asks one member to connect a service as their own (a popup, components/integrations/RequestDialog.tsx); such
-// a request is a row in the same list while it waits, and for a while after it was declined or expired. ?drive=1 (a
-// notice, the old App connectors address) opens Google Drive's page.
-import { Plus, Send } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import type { DriveAdminStatus, Group, Integration, IntegrationRequest, IntegrationTemplate, User } from '@mycel/shared/api'
+// Admin › Connectors (/admin/connectors; MCP and App connectors were two pages before, their addresses lead here), in the
+// same layout as the Connectors page (pages/Connectors.tsx), with what only an admin does inside it. The Admin shell says
+// whose these are ("Applies to everyone in <team>" above every Admin page, AdminLayout.tsx). On top the title, the
+// search and Add (any MCP server or API by its address, for the team with one key or as a template each member connects
+// with their own key; its ⌄ also asks one member to connect a service as their own, RequestDialog.tsx). Then two
+// sections, one line each:
+// - **Connected**: the Google connectors that are on (members may connect their own, or a Drive is shared with the
+//   team), the team's connections (a warning on the line when nobody may use one, or not the admin looking), its
+//   templates (TemplatesView.tsx) and the requests to members while they wait (and for a while after).
+// - **Discover**: what is not on yet: Google Drive, Gmail, Google Calendar, Google Docs, Google Sheets, then the listed
+//   MCP services (lib/connectors.ts), the first ten and Show all. A row opens its page; its + sets a Google one up (or
+//   opens its page) and adds a listed service for the team.
+// - **Slack** (the owner and admins; the team's own Slack app is the owner's alone, Slack.tsx): a row in Connected
+//   once it is added, with its state (On, Off, Needs attention; Reconnect after the app was removed in Slack), else a card in Discover after
+//   the Google ones. Until 2026-11-12 it was an Admin menu item of its own (/admin/slack leads to its page now).
+// Pages, each its own address: a Google connector's (/admin/connectors/<id>, GoogleAdminPage.tsx: the member's page with
+// Team settings; the old ?drive=1 and ?app=gmail lead there, AdminLayout.tsx), Slack's (/admin/connectors/slack,
+// Slack.tsx: Add to Slack or its own app's steps, its status, Turn off, Remove), a listed service's
+// (ConnectionPage.tsx ListedServicePage: Connect ⌄ for the team or as a template; once the team has a connection to it,
+// that connection's page) and a team connection's (/admin/connectors/mcp/<id>, ConnectionPage: check again, edit and
+// delete in ⋯, its tools, and Team settings with who may use it). Members' personal connections are not listed (nobody but the owner can use
+// those).
+import { Check, Plus, Send } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { SLACK, type DriveAdminStatus, type GoogleAppAdminStatus, type GoogleAppId, type GoogleAppView, type GoogleOwnAppStatus, type Group, type Integration, type IntegrationRequest, type IntegrationTemplate, type RequestableService, type SlackAdmin, type User } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
-import { APP_CONNECTORS, appConnectorLogo, type Connector } from '../../lib/connectors'
-import { canonicalService, covers, isEmptyAccess, NOBODY, type RequestForm } from '../../lib/integrations'
+import { connectionIconUrl } from '../../lib/connectionLogo'
+import { connectorFor, connectorHref, connectorLogo, connectorTeamApp, CONNECTORS, isConnected, servesAt, SLACK_ADMIN_PATH, SLACK_APP, slackLogo, teamAboutKey, type Connector } from '../../lib/connectors'
+import { connectionRowStatus, covers, isEmptyAccess, NOBODY, onTeamServer, type RequestForm } from '../../lib/integrations'
+import { builtInLogo, builtInName, BUILT_IN_ORDER, fits, isGoogleApp, type BuiltInId } from '../../lib/googleApps'
 import { useT } from '../../i18n'
-import { useMeStrict } from '../../store/session'
+import { isOwner, useMeStrict } from '../../store/session'
 import { reloadAsked } from '../../store/live'
-import { Badge, EmptyState } from '../../components/ui'
-import { ConnectorDetail, ConnectorDiscover, ConnectorsHeader, discoverHits, goToSection, matchesQuery, sectionTitleCls, SplitAction, useSectionIds } from '../../components/integrations/ConnectorsView'
-import { DriveAdminDetail, driveAdminLine, driveAdminOn, DriveSetupDialog } from '../../components/integrations/DriveConnector'
-import { DriveAdminSettings } from '../../components/integrations/DriveShares'
+import { Badge, EmptyState, useMediaQuery } from '../../components/ui'
+import { ConnectorRow, ConnectorsHeader, DiscoverCard, DISCOVER_FIRST, goToSection, matchesQuery, sectionTitleCls, SplitAction, useSectionIds, type DiscoverItem, type RowStatus } from '../../components/integrations/ConnectorsView'
+import { driveAdminLine, driveAdminOn, DriveSetupDialog } from '../../components/integrations/DriveConnector'
+import { googleAppAdminLine, googleAppAdminOn, GoogleAppSetupDialog } from '../../components/integrations/GoogleAppAdmin'
+import { DriveAdminPage, GoogleAppAdminPage } from '../../components/integrations/GoogleAdminPage'
 import { IntegrationDialog } from '../../components/integrations/IntegrationDialog'
 import { RequestDialog, RequestRow, requestFormOf, shownRequests, useTeamRequests } from '../../components/integrations/RequestDialog'
-import { AudienceChip, IntegrationRow, useIntegrationActions } from '../../components/integrations/IntegrationRow'
+import { useIntegrationActions } from '../../components/integrations/IntegrationRow'
+import { ConnectionPage, ListedServicePage } from '../../components/integrations/ConnectionPage'
 import { TemplateRow } from '../../components/integrations/TemplatesView'
 import { toast } from '../../store/ui'
-import { Loadable, useLoad } from './common'
+import { Loadable, SettingRow, SettingsSection, useLoad } from './common'
+import { useAdminBar, useUpTo } from './phoneBar'
+import { MemberAsks, useMemberAsks } from '../../components/integrations/MemberAsks'
+import AdminSlack from './Slack'
+import { showSlackCard, slackAdded, slackView, useSlackRecheck } from '../../lib/slackState'
+import { useAdminGroups, useAdminUsers } from '../../store/adminPeople'
+
+type Open = { kind: 'drive' } | { kind: 'gapp'; id: GoogleAppId } | { kind: 'slack' } | { kind: 'listed'; c: Connector } | { kind: 'team'; id: string }
+
+/** Slack's row on the right: added (on, connecting, off, a problem or a connection that does not come), or removed in
+ * Slack (Reconnect: Add to Slack again). The same reading as Slack's page (lib/slackState.ts). */
+export const slackRowStatus = (s: SlackAdmin): RowStatus => slackView(s).row
 
 export default function AdminIntegrations() {
   const t = useT()
   const me = useMeStrict()
   const state = useLoad(async () => (await api.call(API.listTeamIntegrations)).items)
-  const groups = useLoad(async () => (await api.call(API.listGroups)).items)
-  const users = useLoad(async () => (await api.call(API.listUsers)).items)
+  const groups = useAdminGroups()
+  const users = useAdminUsers()
   // an older server has no templates: the page works without them
   const templates = useLoad(async () => { try { return (await api.call(API.listTeamIntegrationTemplates)).items } catch { return [] as IntegrationTemplate[] } })
   // toList: opened from Discover or while a connector's page is open; once added, the page shows the list with it
-  const [dialog, setDialog] = useState<{ existing?: Integration; template?: IntegrationTemplate; connector?: Connector; startAs?: 'team' | 'template'; toList?: boolean } | null>(null)
+  // pick: Add first lists the Discover apps not connected yet, a custom app by its address last (QA TC-189)
+  const [dialog, setDialog] = useState<{ existing?: Integration; template?: IntegrationTemplate; connector?: Connector; startAs?: 'team' | 'template'; toList?: boolean; pick?: boolean } | null>(null)
+  /** adding a listed service: one for the team; one that signs in only through the team's own app as a template */
+  const addDialog = (c: Connector) => ({ connector: c, toList: true, ...(connectorTeamApp(c) ? { startAs: 'template' as const } : {}) })
   // Google Drive on this server (an older server has no such address: Drive is then left out)
   const drive = useLoad(async () => { try { return await api.call(API.driveAdminStatus) } catch { return null as DriveAdminStatus | null } })
   const [driveSetup, setDriveSetup] = useState(false)
-  // a connector's page, opened from Discover (or ?drive=1): it takes the place of the list until its way back
-  const [open, setOpen] = useState<{ kind: 'drive' } | { kind: 'mcp'; c: Connector } | null>(null)
-  const [params, setParams] = useSearchParams()
+  // Gmail, Google Calendar, Google Docs and Google Sheets on this server (an older server has none): set up per card
+  const gapps = useLoad(async () => { try { return (await api.call(API.googleAppsAdminStatus)).apps } catch { return [] as GoogleAppAdminStatus[] } })
+  // Slack: the owner and admins (an older server refuses admins); it fails quietly (no row)
+  const owner = isOwner(me)
+  const slack = useLoad(async () => { try { return await api.call(SLACK.slackAdmin, { query: { origin: window.location.origin } }) } catch { return null as SlackAdmin | null } })
+  // Team settings' "Members can add their own connections": off, the admin's own ("Just for me") is refused too
+  const personal = useLoad(async () => { try { return (await api.call(API.listIntegrations)).personalAllowed } catch { return true } })
+  // the admin's own view of them (Connectors'), for each page's tools
+  const views = useLoad(async () => { try { return (await api.call(API.myGoogleApps)).apps } catch { return [] as GoogleAppView[] } })
+  // the company's own Google app for all five Google pages (an older server has none: no row). After a change every
+  // Google status is read again: the shared rows ask to reconnect, the cards follow the new app
+  const ownApp = useLoad(async () => { try { return await api.call(API.googleOwnApp) } catch { return null as GoogleOwnAppStatus | null } })
+  const reloadDrive = drive.reload, reloadGapps = gapps.reload, reloadViews = views.reload, setOwnApp = ownApp.setData
+  const ownAppProps = useMemo(() => ({
+    status: ownApp.data,
+    onChange: (st: GoogleOwnAppStatus) => { setOwnApp(st); void reloadDrive(); void reloadGapps(); void reloadViews() },
+  }), [ownApp.data, setOwnApp, reloadDrive, reloadGapps, reloadViews])
+  const [gappSetup, setGappSetup] = useState<GoogleAppId | null>(null)
+  const setGapp = (st: GoogleAppAdminStatus) => gapps.setData((a) => a?.map((x) => (x.id === st.id ? st : x)) ?? a)
+  // a page: /admin/connectors/<id> (a Google connector, a listed service) or /admin/connectors/mcp/<id> (a team
+  // connection), in place of the list; the way back returns to the list
+  const { sub, item } = useParams()
+  // the Google statuses read again on every move between the list and a page (not on the first draw, which just read
+  // them), so a card the list shows as On is On on its page too: the hosting service's answer can change meanwhile
+  // (WSL QA 2026-11-28: Gmail On in the list, Not set up on its page)
+  const firstSub = useRef(true)
+  useEffect(() => {
+    if (firstSub.current) { firstSub.current = false; return }
+    void reloadDrive(); void reloadGapps()
+  }, [sub, reloadDrive, reloadGapps])
+  // connecting: read again until it is connected (or a problem), as Slack's page does
+  useSlackRecheck(sub ? null : slack.data, slack.reload)
+  const navigate = useNavigate()
+  const upTo = useUpTo()
+  const open: Open | null = !sub ? null
+    : sub === 'google-drive' ? { kind: 'drive' }
+      : isGoogleApp(sub) ? { kind: 'gapp', id: sub }
+        : sub === SLACK_APP.id ? { kind: 'slack' }
+        : sub === 'mcp' ? (item ? { kind: 'team', id: item } : null)
+          : (() => { const c = CONNECTORS.find((x) => x.id === sub); return c ? { kind: 'listed' as const, c } : null })()
+  const pathOf = (o: Open) => (o.kind === 'drive' ? '/admin/connectors/google-drive' : o.kind === 'gapp' ? `/admin/connectors/${o.id}` : o.kind === 'slack' ? SLACK_ADMIN_PATH : o.kind === 'listed' ? `/admin/connectors/${o.c.id}` : `/admin/connectors/mcp/${o.id}`)
+  const setOpen = (o: Open | null) => {
+    if (!o) { if (sub) upTo('/admin/connectors'); return }
+    navigate(pathOf(o))
+  }
+  // an address of a connector this page does not know (a typo, an old link), or a team connection that is gone: the list
+  const teamGone = open?.kind === 'team' && !!state.data && !state.data.some((i) => i.id === open.id)
+  useEffect(() => { if ((sub && !open) || teamGone) navigate('/admin/connectors', { replace: true }) }, [sub, open, teamGone, navigate])
+  // the phone's bar names the connector whose page this is
+  const teamOpen = open?.kind === 'team' ? state.data?.find((i) => i.id === open.id) : undefined
+  useAdminBar(open ? (open.kind === 'drive' || open.kind === 'gapp' ? builtInName(open.kind === 'drive' ? 'google-drive' : open.id) : open.kind === 'slack' ? SLACK_APP.name : open.kind === 'listed' ? open.c.name : teamOpen?.name ?? '') : null)
   const requests = useTeamRequests()
+  // what members asked to have added (QA TC-133), read again when the team's list changes
+  const memberAsks = useMemberAsks(state.data?.length)
+  const addAsked = (s: RequestableService) => {
+    if (s === 'google-drive') return setOpen({ kind: 'drive' })
+    if (isGoogleApp(s)) return setOpen({ kind: 'gapp', id: s })
+    const c = CONNECTORS.find((x) => x.id === s)
+    if (c) setDialog(addDialog(c))
+  }
   const [ask, setAsk] = useState<{ initial?: RequestForm } | null>(null)
+  // Discover's apps with a setup of their own (Google's, Slack) not on yet, as the list below last drew them
+  const setupFirst = useRef<{ id: string; name: string; logo: string; onPick: () => void }[]>([])
   const [query, setQuery] = useState('')
+  const [all, setAll] = useState(false)
   const reloadList = state.reload
   const reload = useCallback(() => void reloadList(), [reloadList])
   useEffect(() => reloadAsked.on(() => void reloadList()), [reloadList])
@@ -61,22 +147,31 @@ export default function AdminIntegrations() {
   })
   const person = { id: me.user.id, groupIds: me.groups.map((g) => g.id) }
   const ids = useSectionIds()
-  useEffect(() => {
-    if (params.get('drive') !== '1') return
-    setOpen({ kind: 'drive' })
-    setParams((p) => { p.delete('drive'); return p }, { replace: true })
-  }, [params, setParams])
-  const DRIVE = APP_CONNECTORS[0]
-  // back from a connector's page: where it was opened from
-  const back = () => { setOpen(null); goToSection(ids.discover) }
+  const phone = useMediaQuery('(max-width: 767.98px)')
+  // a connector's page: its way back to this list
+  const adminList = { to: '/admin/connectors', name: t('admin.integrations') }
   // added from Discover (or from Add over a connector's page): the search is cleared (it was looking for what the new
   // row may not match) and the keyboard goes to the list the new row is in (once it is there: a template comes with the
-  // list loaded again), since the button that opened the dialog is gone
+  // list loaded again), since the button that opened the dialog is gone. From an effect, so it runs after the commit
+  // that closes the dialog: the dialog's focus trap gives the keyboard back to its opener when it closes, and a heading
+  // focused before that commit lost it to the opener, then to nothing when the opener went (QA TC-4807)
+  const [toConnected, setToConnected] = useState(0)
+  useEffect(() => { if (toConnected) goToSection(ids.connected) }, [toConnected, ids.connected])
   const added = (toList: boolean | undefined, listed?: Promise<unknown>) => {
     if (!toList) return
     setOpen(null)
     setQuery('')
-    void Promise.resolve(listed).then(() => goToSection(ids.connected))
+    void Promise.resolve(listed).then(() => setToConnected((n) => n + 1))
+  }
+  /** what needs the admin's attention stays on the line: nobody may use it, or the admin cannot */
+  const accessWarning = (i: Integration) => {
+    const nobody = isEmptyAccess(i.access ?? NOBODY)
+    const notMine = !nobody && !covers(i.access, person)
+    return (nobody || notMine) ? (
+      <span className="inline-flex shrink-0" data-testid="integration-access-warning">
+        <Badge tone="warn">{t(nobody ? 'integrations.users.nobody' : 'integrations.users.notMe')}</Badge>
+      </span>
+    ) : null
   }
   return (
     <>
@@ -84,90 +179,166 @@ export default function AdminIntegrations() {
         title={t('admin.integrations')}
         query={query}
         onQuery={(q) => { setQuery(q); setOpen(null) }}
-        onAdd={() => setDialog({ toList: !!open })}
+        // a phone: adding a service by its address (kind, sign-in, headers) is a computer's job; Discover's line says so
+        onAdd={phone ? undefined : () => setDialog({ toList: !!open, pick: true })}
         moreAdd={[
-          { label: t('integrations.addTeam'), icon: <Plus size={15} aria-hidden />, onSelect: () => setDialog({ toList: !!open }), testId: 'integration-add-team' },
+          { label: t('integrations.addTeam'), icon: <Plus size={15} aria-hidden />, onSelect: () => setDialog({ toList: !!open, pick: true }), testId: 'integration-add-team' },
           { label: t('integrations.requests.add'), icon: <Send size={15} aria-hidden />, onSelect: () => setAsk({}), testId: 'integration-request-add' },
         ]}
       />
-      <Loadable state={state}>
+      {/* Slack's page reads its own state, so it does not wait for the list */}
+      {open?.kind === 'slack' ? <AdminSlack onChange={(st) => slack.setData(st)} /> : <Loadable state={state}>
         {(list) => {
           const tpls = templates.data ?? []
           const d = drive.data
-          if (open?.kind === 'drive' && d) return (
-            <DriveAdminDetail status={d} onSetUp={() => setDriveSetup(true)} onBack={back}>
-              <DriveAdminSettings status={d} onStatus={(st) => drive.setData(st)} />
-            </DriveAdminDetail>
+          if (open?.kind === 'drive' && d) return <DriveAdminPage status={d} onSetUp={() => setDriveSetup(true)} onStatus={(st) => drive.setData(st)} ownApp={ownAppProps} />
+          const gs = open?.kind === 'gapp' ? gapps.data?.find((x) => x.id === open.id) : undefined
+          if (gs) return <GoogleAppAdminPage status={gs} view={views.data?.find((x) => x.id === gs.id)} onSetUp={() => setGappSetup(gs.id)} onStatus={setGapp} ownApp={ownAppProps} />
+          /** a team connection's page: ⋯ (check again, edit, delete), its tools, and Team settings with who may use it */
+          const teamPage = (i: Integration) => (
+            <ConnectionPage list={adminList} i={i} actions={actions} onEdit={() => setDialog({ existing: i })}
+              about={t(onTeamServer(i) ? 'programs.aboutTeam' : 'connectors.mcp.aboutTeam', { name: i.name })}>
+              <div className="border-t border-line" data-testid="team-settings">
+                <SettingsSection title={t('connectors.teamSettings')}>
+                  <SettingRow heading title={t('connectors.whoCanUse')} testId="team-who"
+                    desc={<AccessLine i={i} groups={groups.data ?? []} users={users.data ?? []} notMe={!covers(i.access, person)} />} />
+                </SettingsSection>
+              </div>
+            </ConnectionPage>
           )
-          if (open?.kind === 'mcp') {
+          if (open?.kind === 'listed') {
             const c = open.c
-            const have = [...list, ...tpls].find((i) => canonicalService(i.url) === canonicalService(c.url))
-            const tools = list.find((i) => canonicalService(i.url) === canonicalService(c.url))?.tools.map((x) => x.name)
+            // the team's own connection to it: its page; a template only: Connected
+            const conn = list.find((i) => servesAt(c, i.url))
+            if (conn) return teamPage(conn)
+            const have = tpls.find((i) => servesAt(c, i.url))
             return (
-              <ConnectorDetail testId="connector-detail" logo={`/icons/connectors/${c.logo}`} name={c.name} line={t(`integrations.catalog.${c.id}`)} official onBack={back}
-                action={have ? <span className="text-sm text-ok" data-testid="connector-detail-added">{t('drive.status.connected')}</span> : (
-                  <SplitAction label={t('aiApps.connect')} testId="connector-connect" onPrimary={() => setDialog({ connector: c, toList: true })}
+              <ListedServicePage list={adminList} c={c} state={have ? 'template' : 'available'}
+                actions={have ? <span className="flex items-center gap-1 text-xs text-ok" data-testid="connector-detail-added"><Check size={14} aria-hidden />{t('drive.status.connected')}</span> : (
+                  // QA TC-134: one click for the team (one shared key, the admin picks who), or a template each member
+                  // connects, or the admin's own connection (their Settings › Connectors)
+                  // Asana, HubSpot, Box (connectorTeamApp): the team's own app, as a template first (each member signs in
+                  // with their own account); one shared account for the team second; never the admin's own (it would
+                  // need the app too: a template is how the team's app reaches everyone, the admin included)
+                  connectorTeamApp(c) ? (
+                    <SplitAction label={t('connectors.connectTemplate')} menuLabel={t('connectors.connectMore')} testId="connector-connect" onPrimary={() => setDialog(addDialog(c))}
+                      items={[{ label: t('connectors.connectTeam'), onSelect: () => setDialog({ connector: c, toList: true }), testId: 'connector-connect-team' }]} />
+                  ) : (
+                  <SplitAction label={t('connectors.connectTeam')} menuLabel={t('connectors.connectMore')} testId="connector-connect" onPrimary={() => setDialog({ connector: c, toList: true })}
                     items={[
-                      { label: t('connectors.connectTeam'), onSelect: () => setDialog({ connector: c, toList: true }), testId: 'connector-connect-team' },
                       { label: t('connectors.connectTemplate'), onSelect: () => setDialog({ connector: c, startAs: 'template', toList: true }), testId: 'connector-connect-template' },
+                      ...(personal.data !== false ? [{ label: t('connectors.justForMe'), onSelect: () => navigate(connectorHref(c.id)), testId: 'connector-connect-mine' }] : []),
                     ]} />
+                  )
                 )}
-                description={t('connectors.mcp.about', { name: c.name })} tools={tools} />
+                about={t(teamAboutKey(c), { name: c.name })} />
             )
           }
-          // a Google client alone is "Ready to set up", not on: on is members connecting their own, or a share
-          const driveCard = d ? [{ id: DRIVE.id, name: DRIVE.name, logo: appConnectorLogo(DRIVE), line: d.configured && !driveAdminOn(d) ? t('driveAdmin.ready') : driveAdminLine(t, d), state: driveAdminOn(d) ? 'added' as const : 'available' as const }] : []
-          const reqs = shownRequests(requests.list)
-          const q = query.trim().toLocaleLowerCase()
-          const shown = [...list].filter((i) => matchesQuery(i, query)).sort((a, b) => a.name.localeCompare(b.name))
-          const shownTpls = tpls.filter((x) => !q || x.name.toLocaleLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name))
-          const shownReqs = reqs.filter((r) => !q || `${r.name} ${r.url} ${r.user.name}`.toLocaleLowerCase().includes(q))
-          const rows = shown.length + shownTpls.length + shownReqs.length
-          if (q && !rows && !discoverHits(t, query, driveCard).count) return <EmptyState title={t('integrations.noMatch', { q: query.trim() })} />
-          // nothing connected yet: no heading and no empty box, Discover leads under the line above
+          if (open?.kind === 'team') return teamOpen ? teamPage(teamOpen) : null
+
+          const q = query.trim()
+          // Google Drive and the Google apps this server knows: on (set up: everyone may connect their own; Connected) or
+          // not yet (Discover)
+          const builtIns: (DiscoverItem & { on: boolean })[] = BUILT_IN_ORDER.flatMap((id: BuiltInId): (DiscoverItem & { on: boolean })[] => {
+            const openIt = () => setOpen(id === 'google-drive' ? { kind: 'drive' } : { kind: 'gapp', id })
+            if (id === 'google-drive') {
+              if (!d) return []
+              const on = driveAdminOn(d)
+              return [{ id, name: builtInName(id), logo: builtInLogo(id), line: driveAdminLine(t, d), on, state: on ? 'added' as const : 'available' as const,
+                onOpen: openIt, onAdd: () => { openIt(); if (d.canSetUp && !d.configured) setDriveSetup(true) } }]
+            }
+            const g = gapps.data?.find((x) => x.id === id)
+            if (!g) return []
+            const on = googleAppAdminOn(g)
+            return [{ id, name: builtInName(id), logo: builtInLogo(id), line: googleAppAdminLine(t, g), on, state: on ? 'added' as const : 'available' as const,
+              onOpen: openIt, onAdd: () => { openIt(); if (g.canSetUp && !g.configured) setGappSetup(id) } }]
+          })
+          // Slack: added, a row in Connected; not yet, a card in Discover after the Google ones
+          const sl = slack.data
+          const openSlack = () => setOpen({ kind: 'slack' })
+          const slackLine = t('slack.admin.desc')
+          // Connected: one line each, by name; then the templates and the requests
+          const rows: { name: string; row: ReactNode }[] = [
+            ...builtIns.filter((b) => b.on && fits(q, b.name)).map((b) => ({ name: b.name, row: (
+              <ConnectorRow key={b.id} id={b.id} logo={b.logo} name={b.name} status="on" onOpen={b.onOpen} />
+            ) })),
+            ...(sl && slackAdded(sl) && fits(q, SLACK_APP.name, slackLine) ? [{ name: SLACK_APP.name, row: (
+              <ConnectorRow key={SLACK_APP.id} id={SLACK_APP.id} logo={slackLogo} name={SLACK_APP.name} status={slackRowStatus(sl)} onOpen={openSlack} />
+            ) }] : []),
+            ...list.filter((i) => matchesQuery(i, query)).map((i) => {
+              const c = connectorFor(i.url)
+              return { name: i.name, row: (
+                <ConnectorRow key={i.id} id={i.id} logo={c ? connectorLogo(c) : connectionIconUrl(i)} name={i.name} note={accessWarning(i)} testId="team-connection"
+                  status={connectionRowStatus(i)}
+                  onOpen={() => setOpen({ kind: 'team', id: i.id })} />
+              ) }
+            }),
+          ].sort((a, b) => a.name.localeCompare(b.name))
+          const shownTpls = tpls.filter((x) => fits(q, x.name)).sort((a, b) => a.name.localeCompare(b.name))
+          const shownReqs = shownRequests(requests.list).filter((r) => fits(q, r.name, r.url, r.user.name))
+          const connected = rows.length + shownTpls.length + shownReqs.length
+          // Discover: what is not on yet, the Google ones first; the listed services the team has not connected
+          const urls = [...list, ...tpls].map((i) => i.url)
+          const listed: DiscoverItem[] = CONNECTORS.filter((c) => !isConnected(c, urls)).map((c) => ({
+            id: c.id, name: c.name, line: t(`integrations.catalog.${c.id}`), logo: connectorLogo(c), state: 'available' as const,
+            onOpen: () => setOpen({ kind: 'listed', c }), onAdd: () => setDialog(addDialog(c)),
+          }))
+          // an admin gets the card only where Add to Slack is offered (the team's own app is the owner's to set up)
+          const slackCard: DiscoverItem[] = sl && showSlackCard(sl, { admin: true, owner })
+            ? [{ id: SLACK_APP.id, name: SLACK_APP.name, line: slackLine, logo: slackLogo, state: 'available', onOpen: openSlack, onAdd: openSlack }] : []
+          // the same apps with their own setup lead Add's list (QA TC-189 review)
+          setupFirst.current = [...builtIns.filter((b) => !b.on), ...slackCard].map((b) => ({ id: b.id, name: b.name, logo: b.logo, onPick: b.onAdd }))
+          const cards = [...builtIns.filter((b) => !b.on), ...slackCard, ...listed].filter((c) => fits(q, c.name, c.line))
+          const shownCards = q || all ? cards : cards.slice(0, DISCOVER_FIRST)
+          if (q && !connected && !cards.length) return <EmptyState title={t('integrations.noMatch', { q })} />
           return (
-            <>
-              {rows > 0 && (
+            <div className="space-y-8 pb-10">
+              {!q && <MemberAsks asks={memberAsks} onAdd={addAsked} />}
+              {/* nothing connected yet: no heading and no empty box, Discover leads under the title */}
+              {connected > 0 && (
                 <section aria-labelledby={ids.connected} data-testid="team-connected">
                   <h3 id={ids.connected} tabIndex={-1} className={`mb-1 ${sectionTitleCls}`}>{t('connectors.connected')}</h3>
-                  <ul className="-mx-2 divide-y divide-line" data-testid="team-integrations">
-                    {shownTpls.map((x) => (
-                      <TemplateRow key={x.id} tpl={x} groups={groups.data} users={users.data} onEdit={() => setDialog({ template: x })} onDeleted={() => void templates.reload()} />
-                    ))}
-                    {shown.map((i) => {
-                      // what needs the admin's attention stays on the line: nobody may use it, or the admin cannot
-                      const nobody = isEmptyAccess(i.access ?? NOBODY)
-                      const notMine = !nobody && !covers(i.access, person)
-                      return (
-                        <IntegrationRow
-                          key={i.id}
-                          i={i}
-                          actions={actions}
-                          onEdit={() => setDialog({ existing: i })}
-                          audience={<AudienceChip access={i.access ?? NOBODY} groups={groups.data} users={users.data} />}
-                          alert={(nobody || notMine) && (
-                            <span className="inline-flex" data-testid="integration-access-warning">
-                              <Badge tone="warn">{t(nobody ? 'integrations.users.nobody' : 'integrations.users.notMe')}</Badge>
-                            </span>
-                          )}
-                          extra={<AccessLine i={i} groups={groups.data ?? []} users={users.data ?? []} />}
-                        />
-                      )
-                    })}
-                    {shownReqs.map((r: IntegrationRequest) => (
-                      <RequestRow key={r.id} r={r} onWithdraw={() => void requests.withdraw(r)} onAskAgain={() => setAsk({ initial: requestFormOf(r) })} />
-                    ))}
-                  </ul>
+                  <ul data-testid="connected-apps">{rows.map((x) => x.row)}</ul>
+                  {(shownTpls.length > 0 || shownReqs.length > 0) && (
+                    <ul className="-mx-2 divide-y divide-line border-t border-line" data-testid="team-integrations">
+                      {shownTpls.map((x) => (
+                        <TemplateRow key={x.id} tpl={x} groups={groups.data} users={users.data} onEdit={() => setDialog({ template: x })} onDeleted={() => void templates.reload()} />
+                      ))}
+                      {shownReqs.map((r: IntegrationRequest) => (
+                        <RequestRow key={r.id} r={r} onWithdraw={() => void requests.withdraw(r)} onAskAgain={() => setAsk({ initial: requestFormOf(r) })} />
+                      ))}
+                    </ul>
+                  )}
                 </section>
               )}
-              <ConnectorDiscover titleId={ids.discover} className={rows > 0 ? 'mt-6 border-t border-line pt-6' : undefined} connected={[...list, ...tpls]} query={query}
-                onAdd={(c) => setDialog({ connector: c, toList: true })} onCustom={() => setDialog({ toList: true })}
-                builtIns={driveCard} onOpenBuiltIn={() => setOpen({ kind: 'drive' })} onAddBuiltIn={() => { setOpen({ kind: 'drive' }); if (d?.canSetUp && !d.configured) setDriveSetup(true) }}
-                onOpen={(c) => setOpen({ kind: 'mcp', c })} />
-            </>
+              {cards.length > 0 && (
+                <section aria-labelledby={ids.discover} data-testid="connector-discover">
+                  <div className="mb-1 flex items-center gap-2">
+                    <h3 id={ids.discover} tabIndex={-1} className={sectionTitleCls} data-testid="connector-discover-title">{q ? t('connectors.results') : t('connectors.discover')}</h3>
+                    {!q && cards.length > DISCOVER_FIRST && (
+                      // a text link; on a phone 44 px tall (and at least as wide), still without a box
+                      <button type="button" className="touch-hit ml-auto text-sm text-muted hover:text-ink max-md:inline-flex max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-end" aria-expanded={all} onClick={() => setAll((v) => !v)} data-testid="connector-show-all">
+                        {all ? t('connectors.showLess') : t('connectorsPage.showAll', { count: cards.length })}
+                      </button>
+                    )}
+                  </div>
+                  <ul className="grid gap-x-6 sm:grid-cols-2" data-testid="connector-list">
+                    {shownCards.map((c) => <DiscoverCard key={c.id} c={c} admin />)}
+                  </ul>
+                  <p className="mt-5 text-sm text-muted" data-testid="connector-not-listed">
+                    {t('integrations.discover.customHint')}{' '}
+                    {phone ? <span data-testid="connector-custom-note">{t('admin.onComputerAdd')}</span> : (
+                      <button type="button" className="font-medium text-accent-text underline underline-offset-2" onClick={() => setDialog({ toList: true })} data-testid="connector-custom">
+                        {t('integrations.discover.custom')}
+                      </button>
+                    )}
+                  </p>
+                </section>
+              )}
+            </div>
           )
         }}
-      </Loadable>
+      </Loadable>}
       {ask && (
         <RequestDialog
           users={users.data ?? []}
@@ -179,12 +350,17 @@ export default function AdminIntegrations() {
       {driveSetup && drive.data && (
         <DriveSetupDialog status={drive.data} onClose={() => setDriveSetup(false)} onSaved={(st) => { drive.setData(st); setDriveSetup(false) }} />
       )}
+      {gappSetup && gapps.data?.find((x) => x.id === gappSetup) && (
+        <GoogleAppSetupDialog status={gapps.data.find((x) => x.id === gappSetup)!} onClose={() => setGappSetup(null)} onSaved={(st) => { setGapp(st); setGappSetup(null) }} />
+      )}
       {dialog && (
         <IntegrationDialog
           scope="team"
           existing={dialog.existing}
           template={dialog.template}
           connector={dialog.connector}
+          others={dialog.pick ? setupFirst.current : undefined}
+          choices={dialog.pick ? CONNECTORS.filter((c) => !isConnected(c, [...(state.data ?? []), ...(templates.data ?? [])].map((i) => i.url))) : undefined}
           startAs={dialog.startAs}
           onClose={() => setDialog(null)}
           onSavedTemplate={() => {
@@ -197,6 +373,7 @@ export default function AdminIntegrations() {
           onSaved={(i, next) => {
             setDialog(null)
             actions.saved(i, next, !dialog.existing)
+            void memberAsks.reload()
             added(dialog.toList)
           }}
         />
@@ -206,19 +383,21 @@ export default function AdminIntegrations() {
 }
 
 /** "Used by: Finance, Bob" and who added it, in the details. Whether nobody or not the admin may use it is on the line. */
-function AccessLine({ i, groups, users }: { i: Integration; groups: Group[]; users: User[] }) {
+/** Who may use a team connection (or "Nobody can use it yet"), who added it, and when the admin looking at it is not
+ * among them, that it is not in their chats. Changed in Edit. */
+function AccessLine({ i, groups, users, notMe }: { i: Integration; groups: Group[]; users: User[]; notMe: boolean }) {
   const t = useT()
   const a = i.access ?? NOBODY
-  if (isEmptyAccess(a) && !i.createdBy) return null
   const names = [
     ...a.groups.map((id) => groups.find((g) => g.id === id)?.name ?? '?'),
     ...a.users.map((id) => users.find((u) => u.id === id)?.name ?? '?'),
   ]
   const who = a.everyone ? t('integrations.access.everyone') : names.join(', ')
   return (
-    <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" data-testid="integration-access-line">
-      {!isEmptyAccess(a) && <span className="text-muted">{t('integrations.users', { who })}</span>}
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="integration-access-line">
+      {isEmptyAccess(a) ? <span className="text-warn" data-testid="integration-access-warning">{t('integrations.users.nobody')}</span> : <span>{t('integrations.users', { who })}</span>}
       {i.createdBy && <span className="text-faint">{t('integrations.createdBy', { name: i.createdBy.name })}</span>}
-    </p>
+      {!isEmptyAccess(a) && notMe && <span className="text-warn" data-testid="integration-not-me">{t('integrations.users.notMe')}</span>}
+    </span>
   )
 }

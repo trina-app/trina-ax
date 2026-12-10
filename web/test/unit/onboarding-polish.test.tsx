@@ -4,13 +4,13 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
-import { skillTitle, type PopularSkills, type SkillInfo, type TeamLinkResponse } from '@mycel/shared/api'
+import { skillTitle, type SkillInfo, type TeamLinkResponse } from '@mycel/shared/api'
 import { translate, useLocaleStore, type MessageKey, type Params } from '../../src/i18n'
+import { formatUntil } from '../../src/lib/format'
 import { teamLinkMessage } from '../../src/lib/team-link'
 import { namedProduct } from '../../src/lib/tabs'
 import { TeamLinkView } from '../../src/components/onboarding/TeamLinkPanel'
 import { InviteStep } from '../../src/components/onboarding/InviteStep'
-import { PopularSkillsList } from '../../src/components/PopularSkills'
 import { matchSkills } from '../../src/components/chat/SkillMenu'
 import { OwnerChecklist } from '../../src/pages/admin/OwnerChecklist'
 import { installDom, mount, removeDom } from './dom-host'
@@ -39,37 +39,20 @@ describe('a skill by its title', () => {
 
   test('the ready-made message and the link\'s lines name the skill by its title; an older answer without one, by name', () => {
     const html = renderToStaticMarkup(<TeamLinkView data={link()} inviter="김팀장" team="Acme" groups={[]} skills={null} busy={false} onCreate={noop} onRevoke={noop} />)
-    expect(teamLinkMessage(ko, { name: '김팀장', team: 'Acme', url: URL_, skill: '광고 문구' })).toBe(`김팀장님이 ${namedProduct(ko).product}에서 Acme에 함께하자고 초대했어요. '광고 문구' 스킬을 같이 써 보자고 해요. 링크로 바로 들어올 수 있어요: ${URL_}`)
-    expect(html).toContain(esc(teamLinkMessage(en, { name: '김팀장', team: 'Acme', url: URL_, skill: '광고 문구' })))
+    expect(teamLinkMessage(ko, { until: formatUntil(link().link!.expiresAt, 'ko'), name: '김팀장', team: 'Acme', url: URL_, skill: '광고 문구' })).toContain(`${namedProduct(ko).product}에서 Acme에 초대할게요.`)
+    expect(teamLinkMessage(ko, { until: formatUntil(link().link!.expiresAt, 'ko'), name: '김팀장', team: 'Acme', url: URL_, skill: '광고 문구' })).toContain("우리 팀용으로 '광고 문구' 스킬을 준비해 뒀어요.")
+    expect(html).toContain(esc(teamLinkMessage(en, { until: formatUntil(link().link!.expiresAt, 'en'), name: '김팀장', team: 'Acme', url: URL_, skill: '광고 문구' })))
     expect(html).toContain('data-testid="team-link-skill-name">광고 문구<')
     expect(html).not.toContain('ad-copy')
     const older = renderToStaticMarkup(<TeamLinkView data={link({ skill: { path: AD.path, name: 'ad-copy' } })} inviter="김팀장" team="Acme" groups={[]} skills={null} busy={false} onCreate={noop} onRevoke={noop} />)
     // without a title: the folder name as words (shared skillLabel), never the raw 'ad-copy'
-    expect(older).toContain(esc("'ad copy' skill"))
+    expect(older).toContain(esc("'ad copy' for us"))
   })
 
   test('the link form\'s skill picker lists titles', () => {
     const html = renderToStaticMarkup(<TeamLinkView data={{ link: null, seats: { used: 1, limit: null } }} inviter="김팀장" team="Acme" groups={[]} skills={[AD, PLAIN]} busy={false} onCreate={noop} onRevoke={noop} />)
     expect(html).toContain(`<option value="${AD.path}">광고 문구</option>`)
     expect(html).toContain(`<option value="${PLAIN.path}">weekly</option>`)
-  })
-
-  test('Home\'s frequent skills: the title and the description without the repeated lead; choosing still writes "/ad-copy "', async () => {
-    const result: PopularSkills = { items: [{ ...AD, uses: 3, users: 2 }], days: 30 }
-    const html = renderToStaticMarkup(<MemoryRouter><PopularSkillsList result={result} onChoose={noop} /></MemoryRouter>)
-    expect(html).toContain('>광고 문구</button>')
-    expect(html).toContain('>알릴 제품과 실을 곳을 받아 3안을 써요.</p>')
-    expect(html).not.toContain('ad-copy')
-    installDom()
-    try {
-      const chosen: string[] = []
-      const m = await mount(<MemoryRouter><PopularSkillsList result={result} onChoose={(p) => chosen.push(p)} /></MemoryRouter>)
-      try {
-        const button = m.container.querySelector('button')!
-        await m.click(button)
-        expect(chosen).toEqual(['/ad-copy '])
-      } finally { await m.unmount() }
-    } finally { removeDom() }
   })
 
   test('the "/" menu finds a skill by its title too', () => {
@@ -81,43 +64,52 @@ describe('a skill by its title', () => {
 })
 
 describe('the team link on a phone: one primary action, no boxes', () => {
-  test('"메시지 복사" is the only primary; the link is plain text with quiet "링크만 복사" and "QR 코드"; the message a quote', () => {
+  test('"메시지 복사" is the only primary; the link one quiet line with "링크 복사" in it and the QR code beside it; the message a quote', () => {
     const html = renderToStaticMarkup(<TeamLinkView data={link()} inviter="김팀장" team="Acme" groups={[]} skills={null} busy={false} onCreate={noop} onRevoke={noop} />)
     const buttons = [...html.matchAll(/<button[^>]*>/g)].map((b) => b[0])
     expect(buttons.filter((b) => b.includes('bg-accent '))).toHaveLength(1)
     expect(buttons.find((b) => b.includes('bg-accent '))).toContain('data-testid="team-link-copy-message"')
     expect(html).toContain(` ${en('teamLink.copyMessage')}</button>`)
-    expect(ko('teamLink.copyLink')).toBe('링크만 복사')
-    expect(html).toContain(` ${en('teamLink.copyLink')}</button>`)
+    expect(ko('rooms.menu.copyLink')).toBe('링크 복사')
+    expect(html).toContain(` ${en('rooms.menu.copyLink')}</button>`)
     expect(buttons.find((b) => b.includes('team-link-copy-link'))).toContain('text-muted')
     expect(buttons.find((b) => b.includes('team-link-qr'))).toContain('text-muted')
-    // the link and the message have no frame of their own (a hairline beside the quote only)
-    expect(/<p[^>]*data-testid="team-link-url"/.exec(html)?.[0]).not.toContain('border')
-    expect(/<blockquote[^>]*data-testid="team-link-message"/.exec(html)?.[0]).toContain('border-l-2')
-    expect(/<blockquote[^>]*data-testid="team-link-message"/.exec(html)?.[0]).not.toContain('rounded')
-    // the facts as quiet lines: uses, expiry, the skill; the member note without a badge
+    // the link: one line on a tint, cut with "…" (the whole address in its title), no border; the message no frame (a
+    // hairline beside the quote only)
+    const urlEl = /<span[^>]*data-testid="team-link-url"[^>]*>/.exec(html)?.[0] ?? ''
+    expect(urlEl).toContain('font-mono')
+    expect(html).toContain('min-w-0 truncate')
+    expect(urlEl).toContain(`title="${URL_}"`)
+    expect(urlEl).not.toContain('border')
+    expect(/<button[^>]*data-testid="team-link-qr"[^>]*>/.exec(html)?.[0]).toContain(`aria-label="${en('members.qr')}"`)
+    // the message: editable in place on the link line's tint, no border (a frame near a phone's edge reads as tight)
+    const field = /<textarea[^>]*data-testid="team-link-message"[^>]*>/.exec(html)?.[0] ?? ''
+    expect(field).toContain('bg-subtle')
+    expect(field).not.toMatch(/\bborder\b/)
+    // the facts as one aligned list (label, value; no frame): uses, expiry, the skill, groups, the role without a badge
     expect(html).toContain(`data-testid="team-link-uses">${en('teamLink.uses', { used: 0, max: 20 })}<`)
-    expect(html).toContain(en('teamLink.memberNote'))
-    expect(html).not.toContain('<dl')
+    expect(/<dl[^>]*data-testid="team-link-facts"[^>]*>/.exec(html)?.[0]).not.toContain('border')
+    expect(html).toContain(`<dt class="text-muted">${en('teamLink.roleLabel')}</dt><dd class="text-ink" data-testid="team-link-role">${en('teamLink.roleMember')}</dd>`)
     // the date says what it is in every language ("Works until Nov 18, …", "사용 기한 …까지")
-    expect(html).toContain(`${en('teamLink.expiresLabel')} <span class="text-ink" data-testid="team-link-expires">`)
+    expect(html).toContain(`<dt class="text-muted">${en('teamLink.expiresLabel')}</dt><dd class="text-ink" data-testid="team-link-expires">`)
   })
 
-  test('the groups line: the names; how many while the groups load; "no group" only on a team that has groups', () => {
+  test('the Groups row: the names; how many while the groups load; "None" (QA TC-458)', () => {
     const G = { id: '01900000-0000-7000-8000-0000000000aa', name: '디자인팀' }
     const html = (l: TeamLinkResponse, groups: { id: string; name: string }[]) =>
       renderToStaticMarkup(<TeamLinkView data={l} inviter="김팀장" team="Acme" groups={groups as never} skills={null} busy={false} onCreate={noop} onRevoke={noop} />)
     expect(html(link({ groupIds: [G.id] }), [G])).toContain('data-testid="team-link-groups">디자인팀<')
     expect(html(link({ groupIds: [G.id] }), [])).toContain('data-testid="team-link-groups">1<')
-    expect(html(link(), [G])).toContain(en('members.noGroups'))
-    expect(html(link(), [])).not.toContain(en('members.noGroups'))
+    expect(html(link(), [G])).toContain(`data-testid="team-link-groups">${en('teamLink.groupsNone')}<`)
+    expect(html(link(), [])).toContain(`data-testid="team-link-groups">${en('teamLink.groupsNone')}<`)
   })
 
   test('two skills that read the same are told apart in the picker', () => {
     const twin: SkillInfo = { path: 'skills/광고-문구.md', name: '광고 문구', description: '' }
     const html = renderToStaticMarkup(<TeamLinkView data={{ link: null, seats: { used: 1, limit: null } }} inviter="김팀장" team="Acme" groups={[]} skills={[AD, twin]} busy={false} onCreate={noop} onRevoke={noop} />)
-    expect(html).toContain(`>광고 문구 · ${AD.path}</option>`)
-    expect(html).toContain(`>광고 문구 · ${twin.path}</option>`)
+    // by where each is, in place words (QA TC-8922)
+    expect(html).toContain('>광고 문구 · Team skills › marketing › ad-copy › SKILL.md</option>')
+    expect(html).toContain('>광고 문구 · Team skills › 광고-문구.md</option>')
   })
 
   test('the invite step\'s "다 했어요" is not a second primary; the link waits folded under "링크 관리"', async () => {
@@ -139,9 +131,12 @@ describe('the team link on a phone: one primary action, no boxes', () => {
         // the rest is one quiet "링크 관리" row, folded; opened, still one primary and no "링크 끄기"
         expect(m.get('team-link-manage').getAttribute('class')).toContain('text-muted')
         expect(m.get('team-link-manage').textContent).toContain(ko('teamLink.manage'))
+        // the link box and the facts wait in the fold (the message ends with the link)
         expect(m.find('team-link-url')).toBeNull()
+        expect(m.find('team-link-facts')).toBeNull()
         await m.click('team-link-manage')
         expect(m.find('team-link-url')).not.toBeNull()
+        expect(m.find('team-link-facts')).not.toBeNull()
         expect(m.find('team-link-revoke')).toBeNull()
         expect([...m.html().matchAll(/<button[^>]*>/g)].map((b) => b[0]).filter((b) => b.includes('bg-accent '))).toHaveLength(1)
         // no new frame: the fold adds no border of its own

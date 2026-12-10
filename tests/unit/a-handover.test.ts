@@ -111,6 +111,10 @@ describe('the lead flag', () => {
     expect(JSON.parse(a.detail!)).toMatchObject({ role: 'member', leadHint: true })
     const s = await t.owner.call('GET', '/api/admin/handover')
     expect(s).toMatchObject({ flag: true, openLead: { inviteId: r.invite.id, leadFor: '김팀장 대표님' }, card: null })
+    // the join page can say ownership will be offered: the public info carries the fact, and only on a lead link
+    expect(await t.h.client().call('GET', `/api/invites/${r.token}`)).toMatchObject({ valid: true, lead: true })
+    const plain = await t.owner.call('POST', '/api/admin/invites', { role: 'member', groupIds: [], expiresInHours: 24 })
+    expect((await t.h.client().call('GET', `/api/invites/${plain.token}`)).lead).toBeUndefined()
   })
 
   test('one open lead invite: a new one stops the old link in the same write', async () => {
@@ -354,6 +358,66 @@ describe('a hosted team', () => {
       expect(db2.query("SELECT COUNT(*) n FROM audit_log WHERE action = 'owner.recovery_claimed'").get()).toEqual({ n: 1 })
     } finally { db2.close() }
   })
+
+  test('mfa-reset honors the same lock in admin.js and the account CLI: owners and admins refused (exit 3, authenticator and sign-ins kept), members and guests not', () => {
+    const base = path.join(WORK, `handover-mfa-cli-${process.pid}`)
+    fs.rmSync(base, { recursive: true, force: true })
+    fs.mkdirSync(path.join(base, 'team'), { recursive: true })
+    fs.mkdirSync(path.join(base, 'data'), { recursive: true })
+    const cfgFile = path.join(base, 'server.json')
+    const dbFile = path.join(base, 'data', 'app.db')
+    fs.writeFileSync(cfgFile, JSON.stringify({ mode: 'dev', dataDir: path.join(base, 'data'), teamRoot: path.join(base, 'team'), publicOrigins: ['https://acme.example.com'] }))
+    const db = openDb(dbFile)
+    db.query("INSERT INTO users (id, username, name, role) VALUES ('mina', 'mina', 'Mina', 'owner'), ('olga', 'olga', 'Olga', 'admin'), ('kim', 'kim', 'Kim', 'member')").run()
+    db.query("INSERT INTO users (id, username, name, role, guest) VALUES ('gil', 'gil', 'Gil', 'member', 1)").run()
+    const now = new Date().toISOString(), later = new Date(Date.now() + 86_400_000).toISOString()
+    for (const id of ['mina', 'olga', 'kim', 'gil']) {
+      db.query("INSERT INTO user_mfa (user_id, secret_enc, created_at, enabled_at) VALUES (?, 'x', ?, ?)").run(id, now, now)
+      db.query("INSERT INTO sessions (id, user_id, token_hash, client, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, 'web', ?, ?, ?)").run(`s-${id}`, id, `h-${id}`, now, now, later)
+    }
+    db.query("INSERT INTO settings (key, value) VALUES ('handover.recoveryLock', ?)").run(JSON.stringify({ since: now, transferId: 't1' }))
+    db.close()
+    const spawn = (file: string, args: string[]) => {
+      const p = Bun.spawnSync([process.execPath, path.resolve(import.meta.dir, '../../server/src', file), ...args], { env: { ...process.env, MYCEL_CONFIG: cfgFile, MYCEL_MODE: 'dev' } })
+      return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() }
+    }
+    const adminJs = (...a: string[]) => spawn('system/cli.ts', a)
+    const account = (...a: string[]) => spawn('auth/cli.ts', a)
+    const kept = (id: string) => {
+      const d = openDb(dbFile)
+      try {
+        return {
+          mfa: (d.query('SELECT COUNT(*) n FROM user_mfa WHERE user_id = ?').get(id) as { n: number }).n,
+          sessions: (d.query('SELECT COUNT(*) n FROM sessions WHERE user_id = ?').get(id) as { n: number }).n,
+          audits: (d.query("SELECT COUNT(*) n FROM audit_log WHERE action = 'auth.mfa_reset' AND target = ?").get(id) as { n: number }).n,
+        }
+      } finally { d.close() }
+    }
+    for (const run of [adminJs, account]) {
+      for (const u of ['mina', 'olga']) {
+        const r = run('mfa-reset', '--username', u)
+        expect(r.code).toBe(3)
+        expect(r.out).toBe('')
+        expect(r.err).toContain('owner_recovery_locked')
+        expect(kept(u)).toEqual({ mfa: 1, sessions: 1, audits: 0 })
+      }
+    }
+    // the account CLI's reset-link: the same exit 3
+    expect(account('reset-link', '--username', 'olga').code).toBe(3)
+    // a member and a guest are not under the lock
+    expect(adminJs('mfa-reset', '--username', 'kim').code).toBe(0)
+    expect(kept('kim')).toEqual({ mfa: 0, sessions: 0, audits: 1 })
+    expect(account('mfa-reset', '--username', 'gil').code).toBe(0)
+    expect(kept('gil')).toEqual({ mfa: 0, sessions: 0, audits: 1 })
+    // after the claim: allowed again
+    expect(JSON.parse(adminJs('owner-recovery-claimed').out)).toEqual({ ok: true, cleared: true })
+    const after = adminJs('mfa-reset', '--username', 'olga')
+    expect(after.code).toBe(0)
+    expect(JSON.parse(after.out)).toMatchObject({ ok: true, removed: true })
+    expect(kept('olga')).toEqual({ mfa: 0, sessions: 0, audits: 1 })
+    expect(account('mfa-reset', '--username', 'mina').code).toBe(0)
+    expect(kept('mina')).toEqual({ mfa: 0, sessions: 0, audits: 1 })
+  })
 })
 
 describe('the lead join is pushed to the owner\'s devices, only while the card holds', () => {
@@ -456,7 +520,9 @@ describe('after the security review', () => {
     const t = await team('handover-names')
     try {
       const inv = await t.owner.call('POST', '/api/admin/invites', { leadFor: '박민준 대표님' })
-      await join(t.h, inv.token, 'rtl.name', '박\u202e민준\u200b')
+      // the API refuses such a name now (shared/src/name-chars.ts); one saved before that rule still loads
+      const joined = await join(t.h, inv.token, 'rtl.name', '박민준')
+      t.h.ctx.db.query('UPDATE users SET name = ? WHERE id = ?').run('박\u202e민준\u200b', joined.id)
       const s = await t.owner.call('GET', '/api/admin/handover')
       expect(s.card.user.name).toBe('박민준')
       expect((await handoverItems(t.owner))[0].handover.user.name).toBe('박민준')
@@ -612,6 +678,26 @@ describe('after the third review', () => {
       expect(await retryPendingEnds(t.h.ctx)).toBe(0)
       expect((await t.owner.try('POST', '/api/admin/handover/end-pending', { transferId: row.id })).status).toBe(404)
       expect(db.query('SELECT COUNT(*) n FROM engine_credentials').get()).toEqual({ n: 1 })
+    } finally { await t.h.close() }
+  })
+})
+
+describe('nothing is ended unless asked (QA TC-3095)', () => {
+  test('a transfer without `end` keeps every connection made with the owner\'s own accounts', async () => {
+    const t = await team('handover-keep-default')
+    try {
+      const db = t.h.ctx.db
+      const now = new Date().toISOString()
+      db.query("INSERT INTO engine_credentials (id, kind, label, owner_user_id, secret_enc, key_version, fingerprint, meta, created_by, created_at, updated_at) VALUES ('cred-mine', 'anthropic-oauth', 'Claude', NULL, 'x', 1, 'fp', '{}', 'olga', ?, ?)").run(now, now)
+      db.query("INSERT INTO team_sign_ins (kind, target_id, user_id, at) VALUES ('team_ai', 'cred-mine', 'olga', ?)").run(now)
+      expect((await t.owner.call('GET', '/api/admin/handover')).connections.map((c: any) => c.id)).toEqual(['cred-mine'])
+      const m = await addMember(t.h, t.owner, { username: 'mina' })
+      const r = await t.owner.call('POST', '/api/admin/transfer-ownership', { userId: m.id, password: OWNER_PW })
+      expect(r.ended).toEqual([])
+      expect(owners(t.h)).toEqual([m.id])
+      expect(db.query("SELECT id FROM engine_credentials").all()).toEqual([{ id: 'cred-mine' }])
+      expect(JSON.parse((db.query('SELECT to_end FROM owner_transfers').get() as { to_end: string }).to_end)).toEqual([])
+      expect(audits(t.h, 'owner.transfer.disconnect')).toEqual([])
     } finally { await t.h.close() }
   })
 })

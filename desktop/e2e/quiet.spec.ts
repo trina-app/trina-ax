@@ -3,16 +3,21 @@
 //  - static.licdn.com was never treated as office network: it was the hold on a page the AI ran script in
 //    (common/net-policy.ts), logged under the office-network label. Now it is its own kind ("offsite") in the log.
 //  - routine events (script runs, held-back requests, a page's office / this-computer sub-requests) only go to the
-//    activity log; one dismissible line over the page at most, for a stopped page load or a password field
+//    activity log; one dismissible line over the page at most, for a stopped page load
 //  - "Allow all websites" in the pane settings: public sites open without asking; office addresses still ask
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication } from '@playwright/test'
-import { ACME, activityLog, addTeam, answer, ATTACKER, bindWindow, call, chrome, close, launch, newTurn, newUserData, OFFICE_SITE, result, run, SHOP, siteHits, tabPage, teamPage, text, signIn } from './helpers'
+import { ACME, activityLog, addTeam, answer, ATTACKER, bindWindow, call, chrome, close, launch, newTurn, newUserData, OFFICE_SITE, result, run, SHOP, siteHits, tabPage, teamPage, text, signIn, stopLeftoverApps } from './helpers'
+
+stopLeftoverApps()
 
 const prompts = async (app: ElectronApplication) => (await chrome(app)).getByTestId('permission-prompt').count()
 
 test.describe('quiet browsing', () => {
+  // one app for the group, and later tests use what earlier ones left (the pane open, allowed sites): a retry must
+  // run the whole group again from beforeAll, never one test in a fresh app
+  test.describe.configure({ mode: 'serial' })
   let app: ElectronApplication
   test.beforeAll(async () => {
     app = await launch(newUserData())
@@ -34,6 +39,11 @@ test.describe('quiet browsing', () => {
 
     const c = await chrome(app)
     await expect(c.getByTestId('activity-count')).toBeVisible()
+    // a screen reader hears the count with the button's name, and which tab each × closes
+    const unseen = (await c.getByTestId('activity-count').innerText()).trim()
+    await expect(c.getByTestId('activity-button')).toHaveAccessibleName(`활동 기록 (${unseen})`)
+    const tab = c.getByTestId('pane-tab').first()
+    await expect(tab.locator('button.x')).toHaveAccessibleName(`탭 닫기: ${(await tab.locator('button.title').innerText()).trim()}`)
     await expect(c.getByTestId('notice')).toHaveCount(0)
     await expect(c.locator('.activity')).toHaveCount(0) // the old stacked banners
     const log = await activityLog(app)
@@ -43,6 +53,7 @@ test.describe('quiet browsing', () => {
     // a public site is never reported as the office network
     await expect(log.locator('[data-kind="blocked"]', { hasText: 'attacker.test' })).toHaveCount(0)
     await expect(c.getByTestId('activity-count')).toHaveCount(0) // seen
+    await expect(c.getByTestId('activity-button')).toHaveAccessibleName('활동 기록')
     await c.getByTestId('activity-button').click()
     await expect(c.getByTestId('activity')).toHaveCount(0)
   })
@@ -82,26 +93,23 @@ test.describe('quiet browsing', () => {
     expect(await siteHits('/rebind-probe.js')).toBe(before)
   })
 
-  test('payment-card fields are refused like password fields, and the person sees it', async () => {
+  test('payment-card fields take what the person gave (like Claude); a result never shows the value, nothing over the page', async () => {
     const nav = await run(ACME, 'navigate', { url: `${SHOP}/pay.html` })
     expect(nav.result.ok, text(nav)).toBe(true)
     const tree = text(await run(ACME, 'read_page', { filter: 'interactive' }))
     const ref = (label: string) => /\[(ref_\d+)\]/.exec(tree.split('\n').find((l) => l.includes(label)) ?? '')?.[1]
     expect((await run(ACME, 'form_input', { ref: ref('배송 메모'), value: '문 앞' })).result.ok).toBe(true)
-    for (const label of ['카드 번호', '보안코드']) {
-      const r = await run(ACME, 'form_input', { ref: ref(label), value: '4242424242424242' })
-      expect(r.result.ok).toBe(false)
-      expect(text(r)).toContain('payment card field')
-    }
+    const r = await run(ACME, 'form_input', { ref: ref('카드 번호'), value: '4242424242424242' })
+    expect(r.result.ok, text(r)).toBe(true)
+    expect(text(r)).toContain('into a payment card field (not shown)')
+    expect(text(r)).not.toContain('4242424242424242')
     const tab = await tabPage(app, (u) => u.startsWith(`${SHOP}/pay.html`))
-    await tab.evaluate(() => document.getElementById('cc')!.focus())
-    const typed = await run(ACME, 'computer', { action: 'type', text: '4242' })
-    expect(typed.result.ok).toBe(false)
-    expect(text(typed)).toContain('payment card field')
-    expect(await tab.evaluate(() => [(document.getElementById('cc') as HTMLInputElement).value, (document.getElementById('cvc') as HTMLInputElement).value])).toEqual(['', ''])
+    await tab.evaluate(() => document.getElementById('cvc')!.focus())
+    const typed = await run(ACME, 'computer', { action: 'type', text: '424' })
+    expect(typed.result.ok, text(typed)).toBe(true)
+    expect(await tab.evaluate(() => [(document.getElementById('cc') as HTMLInputElement).value, (document.getElementById('cvc') as HTMLInputElement).value])).toEqual(['4242424242424242', '424'])
     const c = await chrome(app)
-    await expect(c.getByTestId('notice')).toHaveAttribute('data-kind', 'payment')
-    await c.getByTestId('notice').getByRole('button').click()
+    await expect(c.getByTestId('notice')).toHaveCount(0)
   })
 
   test('an AI page load refused before it starts (the team address) leaves a line in the log', async () => {

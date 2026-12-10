@@ -129,6 +129,7 @@ func scheduledHooks(t *testing.T, tb *testBase, r *schedRun) {
 	updateTestHook = func(u *updater) {
 		u.e.now = r.clock.now
 		u.sleep = r.clock.sleep
+		u.prepareLauncher = func(string) {} // never the real one (it runs this binary as the server account)
 		u.liveTurns = func() (int, error) {
 			r.calls++
 			if r.turns == nil {
@@ -206,6 +207,10 @@ func TestScheduledUpdateKeepsTheTeamWindow(t *testing.T) {
 	if tb.file("root/mycel-launcher") != "old launcher" || currentVersion(tb.base) != "0.2.18" {
 		t.Fatal("something changed outside the window")
 	}
+	// the skip's reason is kept for the app's update status (root/update-last.json, updatelast.go)
+	if l := readLast(&env{base: tb.base}); l == nil || l.Result != "skipped" || l.Code != "ok" || l.Reason != "outside the update window 03:00-05:00 Asia/Seoul" || !l.Scheduled || !l.OnlyIfNeedsRoot || l.From != "0.2.18" || l.At.IsZero() {
+		t.Fatalf("root/update-last.json: %+v", l)
+	}
 
 	// 03:10 KST, nothing running: root files and app
 	f = newFeedServer(t)
@@ -219,6 +224,9 @@ func TestScheduledUpdateKeepsTheTeamWindow(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(tb.base, "root/update-deferred.json")); err == nil {
 		t.Fatal("deferred record left after an update")
+	}
+	if l := readLast(&env{base: tb.base}); l == nil || l.Result != "installed" || l.To != "0.2.19" || !strings.HasPrefix(l.Reason, "updated root files and the app from 0.2.18 to 0.2.19") {
+		t.Fatalf("root/update-last.json after the update: %+v", l)
 	}
 	// a UTC team: 03:10 UTC is its window, 03:10 KST is not
 	f = newFeedServer(t)
@@ -411,7 +419,7 @@ func TestScheduledUpdateNothingToDo(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(tb.base, "root/update-deferred.json"), []byte(`{"version":"0.2.19","since":"2026-11-01T00:00:00Z","turns":1}`), 0o644))
 	r := &schedRun{clock: at("2026-11-01T18:10:00Z"), window: "03:00-05:00", zone: "Asia/Seoul", turns: func(int) int { return 5 }}
 	scheduledHooks(t, tb, r)
-	if code, res := tb.scheduled(t, f); code != 0 || !res.Skipped || res.Detail != "release 0.2.19 does not change root files" || r.calls != 0 {
+	if code, res := tb.scheduled(t, f); code != 0 || !res.Skipped || !strings.HasPrefix(res.Detail, "release 0.2.19 does not change root files, so it is left to the app's own hourly check (when its automatic updates are on") || r.calls != 0 {
 		t.Fatalf("%d %+v", code, res)
 	}
 	if readDeferred(&env{base: tb.base}) != nil {
@@ -469,7 +477,7 @@ func TestRootSince(t *testing.T) {
 	f = newFeedServer(t)
 	publishSince(t, f, "/server/stable.json", "0.2.19", false, "0.2.18")
 	tb, switched = feedBase(t, f, "0.2.18", "0.2.18")
-	if code, r := tb.update(t, "--only-if-needs-root", "--pubkey", f.key); code != 0 || !r.Skipped || r.Detail != "release 0.2.19 does not change root files" || *switched != "" {
+	if code, r := tb.update(t, "--only-if-needs-root", "--pubkey", f.key); code != 0 || !r.Skipped || r.Detail != "release 0.2.19 does not change root files, so it is left to the app's own hourly check (when its automatic updates are on)" || *switched != "" {
 		t.Fatalf("root at rootSince: %d %+v", code, r)
 	}
 	// root files that already match a newer release: root/VERSION moves up, so the next check does not come back
@@ -870,7 +878,10 @@ func TestScheduledUpdateShortHoldBeforeRootFiles(t *testing.T) {
 		t.Fatalf("0.2.20: %d", code)
 	}
 	must(t, os.Remove(filepath.Join(tb.base, "app/current")))
-	must(t, os.Symlink("versions/0.2.20", filepath.Join(tb.base, "app/current"))) // say an administrator got 0.2.20 in, then wants 0.2.18 back
+	must(t, os.Symlink("versions/0.2.20", filepath.Join(tb.base, "app/current"))) // say an administrator got the 0.2.20 app in, then wants 0.2.18 back
+	// its root files are not in yet, so the hold of 0.2.20 is not over (a hold of the version that runs, root files and
+	// all, is: TestScheduledUpdateDropsHoldOfTheRunningVersion)
+	must(t, os.WriteFile(filepath.Join(tb.base, "root/VERSION"), []byte("0.2.18\n"), 0o644))
 	tb.health.Store("0.2.20")
 	if code, _ := tb.update(t, "--version", "0.2.18", "--pubkey", f.key); code == 0 {
 		t.Fatal("the roll-back was meant to fail")
@@ -894,7 +905,7 @@ func TestScheduledUpdateRetriesWhatItHeld(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(tb.base, "root/mycel-ctl"), []byte("ctl"), 0o755))
 	r := &schedRun{clock: at("2026-11-01T18:10:00Z"), window: "03:00-05:00", zone: "Asia/Seoul"}
 	scheduledHooks(t, tb, r)
-	if code, res := tb.scheduled(t, f); code != 0 || !res.Skipped || res.Detail != "release 0.2.21 does not change root files" || f.downloaded() != 0 {
+	if code, res := tb.scheduled(t, f); code != 0 || !res.Skipped || !strings.HasPrefix(res.Detail, "release 0.2.21 does not change root files, so it is left to the app's own hourly check (when its automatic updates are on") || f.downloaded() != 0 {
 		t.Fatalf("no record: %d %+v", code, res)
 	}
 	b, _ := json.Marshal(failedUpdate{Version: "0.2.21", Result: "rolled_back", At: at("2026-10-31T18:10:00Z").t, Failures: 1, Until: at("2026-11-01T14:10:00Z").t, RootIn: true})
@@ -982,8 +993,29 @@ func TestRootJobForOldApps(t *testing.T) {
 		if code != 0 || r.Skipped != c.skipped || r.RootUpdated != c.rootUpd || (c.skipped != (*switched == "")) {
 			t.Fatalf("app %s root %s: %d %+v switched %q", c.app, c.root, code, r, *switched)
 		}
-		if c.skipped && (r.Detail != "release 0.2.20 does not change root files" || f.downloaded() != 0) {
+		if c.skipped && (!strings.HasPrefix(r.Detail, "release 0.2.20 does not change root files, so") || f.downloaded() != 0) {
 			t.Fatalf("app %s root %s: %+v", c.app, c.root, r)
 		}
+	}
+}
+
+// QA TC-334: 0.4.0's updater left a hold of the release that now runs (it reported rolled_back while the bootstrap went
+// forward again). The next check, inside the window or not, drops it with a note; it never says the release waits.
+func TestScheduledUpdateDropsHoldOfTheRunningVersion(t *testing.T) {
+	f := newFeedServer(t)
+	publishSince(t, f, "/server/stable.json", "0.2.21", true, "0.2.21")
+	tb, _ := feedBase(t, f, "0.2.21", "0.2.21")
+	updateTestHook = nil
+	defaultsDir = t.TempDir()
+	t.Cleanup(func() { defaultsDir = "/etc/default" })
+	must(t, os.WriteFile(filepath.Join(tb.base, "app/state.json"), []byte(`{"format":1,"current":"0.2.21","previous":null,"pending":null,"history":[]}`+"\n"), 0o640))
+	b, _ := json.Marshal(failedUpdate{Version: "0.2.21", Result: "rolled_back", At: at("2026-11-01T18:10:00Z").t, Failures: 1, Until: at("2026-11-02T14:10:00Z").t, RootIn: true})
+	must(t, os.WriteFile(filepath.Join(tb.base, "root/update-failed.json"), b, 0o644))
+	// 13:30 KST: outside the window
+	r := &schedRun{clock: at("2026-11-02T04:30:00Z"), window: "03:00-05:00", zone: "Asia/Seoul"}
+	scheduledHooks(t, tb, r)
+	code, res := tb.scheduled(t, f)
+	if code != 0 || !res.Skipped || readFailed(&env{base: tb.base}) != nil || len(res.Notes) != 1 || !strings.Contains(res.Notes[0], "release 0.2.21 runs here and answers") {
+		t.Fatalf("%d %+v", code, res)
 	}
 }

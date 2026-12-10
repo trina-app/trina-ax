@@ -5,21 +5,32 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { API } from '@mycel/shared/api'
+import { API, type ClientKind } from '@mycel/shared/api'
 import { ask, startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { waitFor } from '../lib/wait'
 import { FakeServices, MCP_KEY } from '../lib/fake-services'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
 import { hwpPluginOn, setHwpPlugin } from '../lib/hwp-plugin'
 import { employmentForm } from '../lib/hwpx'
+import { HWP_PLUGIN_HINT, HWPX_GUIDE } from '../../server/src/chat/hwpx-guide'
+import { labeledPath } from '@mycel/shared'
+import { mp4Available } from '../../server/src/promo-video/render'
+
+// a team path as the cards say it (server/src/chat/place-words.ts; docs/DECISIONS.md "Plain words in errors, cards and steps")
+const W = (p: string) => labeledPath(p.replace(/\/+$/, ''), 'en', 'alice', ' › ')
 
 setDefaultTimeout(30_000)
+// the harness's session carries whatever client the test names; the app list in ClientKind has no Slack (a Slack turn arrives by the connector)
+const SLACK = 'slack' as unknown as ClientKind
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
 
 let h: Harness
 let alice: TestSocket
 beforeAll(async () => {
-  h = await startHarness({ name: 'i-wiring', askUserTimeoutMs: 3000, turnTimeoutMs: 60_000 })
+  // A card stays open for askUserTimeoutMs from the moment it is made. The tests below answer it a few awaits later, and
+  // on a loaded CI runner those awaits can take more than the old 3 s: the card then expired before the answer and the turn
+  // ended without the refusal under test. No test here needs a card to expire, so it stays open as long as the stall guard.
+  h = await startHarness({ name: 'i-wiring', askUserTimeoutMs: 60_000, stallTimeoutMs: 60_000 })
   // edit_hwp and make_file .hwpx come with the HWP plugin (tools/hwp-writing.ts): on, but where a test turns it off
   hwpPluginOn(h.ctx)
   alice = await h.ws('alice', { windowId: 'win-i-main' })
@@ -31,7 +42,10 @@ describe('B turns use C tools', () => {
   test('a web turn is offered the file tools, B tools and every C tool (set_title: a new chat\'s first message)', async () => {
     const chat = await h.api('alice').call(API.createChat, { body: {} })
     const r = await ask(h, alice, 'alice', chat.id, fake({ echo: 'tools' }))
-    expect(r.done.content.split(',')).toEqual(['artifact', 'ask_user', 'change_project_members', 'connect_service', 'copy_files', 'delete_files', 'edit', 'edit_files', 'edit_hwp', 'find_skills', 'forget', 'glob', 'grep', 'intro_deck', 'list', 'make_file', 'move_files', 'move_skill', 'post_to_room', 'promo_video', 'read', 'remember', 'rename_file', 'room_file', 'room_read', 'rooms', 'save_room_file', 'save_url', 'schedule_create', 'schedule_delete', 'schedule_list', 'set_title', 'share_file', 'skill', 'skill_files', 'web_fetch', 'write'])
+    // save_promo_video only where this server can render the MP4 (promo-video/render.ts mp4Available: a Mac dev server)
+    const offered: string[] = r.done.content.split(',')
+    expect(offered.includes('save_promo_video')).toBe(mp4Available(h.ctx))
+    expect(offered.filter((n) => n !== 'save_promo_video')).toEqual(['artifact', 'artifact_doc', 'ask_user', 'change_folder_access', 'change_project_members', 'comment_docx', 'connect_service', 'copy_files', 'delete_files', 'edit', 'edit_files', 'edit_hwp', 'edit_office', 'edit_pdf', 'find_skills', 'forget', 'glob', 'grep', 'intro_deck', 'list', 'looking_at', 'make_file', 'make_zip', 'merge_pdfs', 'move_files', 'move_skill', 'my_folders', 'post_to_room', 'promo_video', 'promo_video_versions', 'query_data', 'read', 'remember', 'rename_file', 'rename_files', 'resize_images', 'room_file', 'room_read', 'rooms', 'save_connector_file', 'save_room_file', 'save_url', 'schedule_create', 'schedule_delete', 'schedule_list', 'search_chats', 'set_title', 'share_file', 'share_folder', 'share_with_person', 'shared_with_me', 'skill', 'skill_files', 'split_pdf', 'stamp_pdf', 'stop_sharing', 'todo_write', 'trina_docs', 'unzip_file', 'web_fetch', 'who_can_open', 'write'])
   })
 
   test('Hangul writing follows the HWP plugin in a turn: off, no edit_hwp and no .hwpx in the instructions, make_file .hwpx refused before any card; on again, both back', async () => {
@@ -50,8 +64,11 @@ describe('B turns use C tools', () => {
       expect(tools!.split(',')).toContain('make_file')
       expect(tools!.split(',')).not.toContain('edit_hwp')
       expect(system).toContain('To produce Word / PowerPoint / Excel / PDF files')
-      expect(system).not.toContain('hwpx')
+      // no Hangul format or guide, only where to get it (docs/decisions/20261125-hwp-plugin-hint.md)
+      expect(system).not.toContain('Hangul (.hwpx)')
+      expect(system).not.toContain(HWPX_GUIDE)
       expect(system).not.toContain('edit_hwp')
+      expect(system).toContain(HWP_PLUGIN_HINT.trim())
       expect(made).toContain('Making or filling Hangul documents (HWP, HWPX) needs the HWP plugin')
       expect(alice.frames.some((f) => f.type === 'turn.request' && f.data.turnId === r.started.turnId)).toBe(false)
       expect(fs.existsSync(path.join(h.team, 'shared', 'hwp-report.hwpx'))).toBe(false)
@@ -64,6 +81,7 @@ describe('B turns use C tools', () => {
     expect(tools!.split(',')).toContain('edit_hwp')
     expect(system).toContain('Hangul (.hwpx)')
     expect(system).toContain('use edit_hwp')
+    expect(system).not.toContain(HWP_PLUGIN_HINT.trim())
   })
 
   test('turned off during a turn: the next edit_hwp is refused before any card, nothing written', async () => {
@@ -72,8 +90,12 @@ describe('B turns use C tools', () => {
     fs.writeFileSync(path.join(h.team, ...form.split('/')), employmentForm())
     const chat = await h.api('alice').call(API.createChat, { body: {} })
     // on when the turn starts (edit_hwp is in its list); after reading a personal file, a new file in shared/ would ask
-    // the person first (a wider audience)
-    const sent = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake(
+    // the person first (a wider audience).
+    // The turn must stand still on its ask_user card while the plugin is turned off. Only a turn of these apps keeps the
+    // card inside the tool call (open-questions.ts questionsWaitInCall); on the web the call returns at once and the turn
+    // runs on to edit_hwp, which then raced the test's "turn it off" and, on a loaded runner, won it (plugin still on, so a
+    // second card instead of the refusal). A Slack turn waits for the answer, so the order no longer depends on speed.
+    const sent = await h.api('alice', { client: SLACK }).call(API.sendMessage, { params: { id: chat.id }, body: { content: fake(
       { tool: 'read', args: { file_path: form } },
       { tool: 'ask_user', args: { question: 'Go on?', options: [{ label: 'Yes', value: 'yes' }] } },
       { tool: 'edit_hwp', args: { file_path: form, changes: [{ find: '{{발급일}}', replace: '2026년 11월 4일' }], output: 'shared/hwp-filled' }, sayResult: true },
@@ -99,7 +121,7 @@ describe('B turns use C tools', () => {
       const first = await ask(h, alice, 'alice', chat.id, fake({ echo: 'resume' }, SEP, { echo: 'system' }))
       const [resumed1, system] = first.done.content.split(' | ')
       expect(resumed1).toBe('resumed=false')
-      expect(system).not.toContain('hwpx')
+      expect(system).not.toContain('Hangul (.hwpx)')
       setHwpPlugin(h.ctx, true)
       // the message last: it holds this very text, separators included
       const second = await ask(h, alice, 'alice', chat.id, fake({ echo: 'resume' }, SEP, { echo: 'tools' }, SEP, { echo: 'message' }))
@@ -146,7 +168,8 @@ describe('B turns use C tools', () => {
       { tool: 'make_file', args: {}, sayResult: true },
     ))
     const [ok, hidden, bad] = r.done.content.split(' | ')
-    expect(ok).toContain('/files/view?path=shared%2Fglossary.md')
+    // a file's preview link is its /f/<id> link (TC-3093)
+    expect(ok).toMatch(/\/f\/[A-Za-z0-9_-]{22}/)
     expect(hidden).toMatch(/denied|not found/i)
     expect(bad).toContain('Invalid input')
   })
@@ -173,7 +196,7 @@ describe('C attachments in B messages', () => {
     const chat = await h.api('alice').call(API.createChat, { body: {} })
     const form = new FormData()
     form.set('chatId', chat.id)
-    form.set('file', new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])], 'seal.png', { type: 'image/png' }))
+    form.set('file', new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])], 'seal.png', { type: 'image/png' }))
     const up = await h.req('alice', '/api/uploads', { method: 'POST', body: form })
     expect(up.status).toBe(201)
     const att = await up.json() as { id: string; path: string }
@@ -183,12 +206,12 @@ describe('C attachments in B messages', () => {
     const req = card.data.request
     if (req.kind !== 'ask_user') throw new Error(`expected the server's ask_user card, got ${req.kind}`)
     expect(req.origin).toBe('server')
-    expect(req.question).toContain('shared/company')
+    expect(req.question).toContain(W('shared/company'))
     expect(req.question).toContain('seal.png')
     await h.api('alice').call(API.answerTurn, { params: { id: sent.turnId }, body: { kind: 'ask_user', requestId: card.data.request.requestId, answer: 'allow' } })
     const done = await alice.next('message.done', (f) => f.data.messageId === sent.assistantMessage.id, 20_000)
     expect(done.data.message.content).toContain('-> shared/company/seal.png')
-    expect(fs.readFileSync(path.join(h.team, 'shared', 'company', 'seal.png'))).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]))
+    expect(fs.readFileSync(path.join(h.team, 'shared', 'company', 'seal.png'))).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]))
     expect(fs.existsSync(path.join(h.team, ...att.path.split('/')))).toBe(false)
     expect(done.data.message.steps.map((s) => s.label)).toContain('Move files · shared/company')
   })
@@ -254,7 +277,7 @@ describe('external-service connections in a turn', () => {
       const req = card.data.request
       if (req.kind !== 'ask_user') throw new Error(`expected the server's ask_user card, got ${req.kind}`)
       expect(req.origin).toBe('server')
-      expect(req.question).toContain('The AI wants to do this at Tasks: create_task')
+      expect(req.question).toContain('Create a task in Tasks')
       // everything that is sent travels with the card, in full (docs/DECISIONS.md "Outbound web channels")
       expect(req.details?.[0]?.text).toBe(JSON.stringify({ title: 'Quarterly plan' }, null, 2))
       await h.api('alice').call(API.answerTurn, { params: { id: sent.turnId }, body: { kind: 'ask_user', requestId: req.requestId, answer: 'allow' } })
@@ -265,10 +288,72 @@ describe('external-service connections in a turn', () => {
       expect(result).toContain('created task "Quarterly plan"')
       expect(result).toContain('<external_data source="Tasks">')
       expect(services.calls.at(-1)).toMatchObject({ name: 'create_task', args: { title: 'Quarterly plan' } })
-      expect(done.data.message.steps.map((s) => s.label)).toContain('Tasks · create_task (title: "Quarterly plan")')
+      // the step names the service, the tool's title and its key input (docs/decisions/20261124-step-key-input.md)
+      expect(done.data.message.steps.map((s) => s.label)).toContain('Tasks · Create a task · "Quarterly plan"')
       const audit = h.ctx.db.query('SELECT summary, ok FROM tool_events WHERE turn_id = ? AND tool = ?').get(sent.turnId, 'my_tasks__create_task') as { summary: string; ok: number }
       expect(audit).toEqual({ summary: 'my_tasks__create_task -> ok (29 chars) (confirmed by the user)', ok: 1 })
       expect(JSON.stringify(done.data.message)).not.toContain(MCP_KEY)
+      await h.api('alice').call(API.deleteIntegration, { params: { id: c.id } })
+    } finally { services.stop() }
+  })
+
+  // owner 2026-11-24: about 50 rows of "Bright Data · Search Engine" with no query or result. Each call's step names its
+  // key input and says what came back, like Claude Code (docs/decisions/20261124-step-key-input.md)
+  test('a connection\'s step names its key input and what came back; never a key', async () => {
+    const services = new FakeServices()
+    try {
+      integrationsOf(h.ctx, { net: services.net() })
+      const c = await h.api('alice').call(API.createIntegration, { body: { kind: 'mcp', name: 'Tasks', url: `${services.base}/mcp-key`, auth: 'bearer', secret: MCP_KEY, writePolicy: 'ask' } })
+      services.results.search_tasks = { content: [{ type: 'text', text: JSON.stringify({ results: [{ t: 'a' }, { t: 'b' }, { t: 'c' }], next: null }) }] }
+      const chat = await h.api('alice').call(API.createChat, { body: {} })
+      const sent = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ tool: 'my_tasks__search_tasks', args: { q: 'YC Korea founders 2025', api_key: 'CANARY-step-key-77' } }, { tool: 'my_tasks__rpc_fail', args: {} }, { say: 'done' }), clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] } })
+      const done = await alice.next('message.done', (f) => f.data.messageId === sent.assistantMessage.id, 20_000)
+      const steps = done.data.message.steps
+      const search = steps.find((s) => s.tool === 'my_tasks__search_tasks')!
+      expect(search.label).toBe('Tasks · Search tasks · "YC Korea founders 2025"')
+      expect(search.outcome).toEqual({ count: 3 })
+      // its end that is the key input, for a narrow screen's second line
+      expect(search.key).toBe(' · "YC Korea founders 2025"')
+      const failed = steps.find((s) => s.tool === 'my_tasks__rpc_fail')!
+      expect(failed.status).toBe('error')
+      expect(failed.outcome?.end).toBe('failed')
+      expect(JSON.stringify(done.data.message)).not.toContain('CANARY-step-key-77')
+      expect(JSON.stringify(done.data.message)).not.toContain(MCP_KEY)
+      // as stored, too
+      const stored = (await h.api('alice').call(API.listMessages, { params: { id: chat.id }, query: {} })).items.find((m) => m.id === sent.assistantMessage.id)!.steps
+      expect(stored.find((s) => s.tool === 'my_tasks__search_tasks')).toMatchObject({ label: search.label, outcome: { count: 3 } })
+      await h.api('alice').call(API.deleteIntegration, { params: { id: c.id } })
+    } finally { services.stop() }
+  })
+
+  // the same everywhere a step comes from: Codex, a sub-task's own calls, a scheduled run (the owner, 2026-11-24)
+  test('the key input and what came back: Codex, a sub-task and a scheduled run too', async () => {
+    const services = new FakeServices()
+    try {
+      integrationsOf(h.ctx, { net: services.net() })
+      const c = await h.api('alice').call(API.createIntegration, { body: { kind: 'mcp', name: 'Tasks', url: `${services.base}/mcp-key`, auth: 'bearer', secret: MCP_KEY, writePolicy: 'ask' } })
+      services.results.search_tasks = { content: [{ type: 'text', text: JSON.stringify([{ t: 'a' }, { t: 'b' }]) }] }
+      const call = (q: string) => ({ tool: 'my_tasks__search_tasks', args: { q } })
+      const run = async (chat: { id: string }, content: string) => {
+        const sent = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content, clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] } })
+        return (await alice.next('message.done', (f) => f.data.messageId === sent.assistantMessage.id, 30_000)).data.message.steps
+      }
+      // Codex (its MCP calls come as mcp_tool_call items)
+      const codex = await run(await h.api('alice').call(API.createChat, { body: { engine: 'codex' } }), fake(call('codex founders'), { say: 'ok' }))
+      expect(codex.find((s) => s.tool === 'my_tasks__search_tasks')).toMatchObject({ label: 'Tasks · Search tasks · "codex founders"', outcome: { count: 2 } })
+      // a sub-task's own calls, under it, each result on its own call's step by the call's id (the second call's stream
+      // line comes after its result: kept until the step is there)
+      const sub = await run(await h.api('alice').call(API.createChat, { body: {} }), fake({ agents: [{ id: 'a1', type: 'general-purpose', description: 'look up', steps: [call('sub one'), { ...call('sub two'), lateLine: 500 }] }] }, { say: 'ok' }))
+      const kids = sub.filter((s) => s.parentId && s.tool === 'my_tasks__search_tasks')
+      expect(kids.map((s) => s.label).sort()).toEqual(['Tasks · Search tasks · "sub one"', 'Tasks · Search tasks · "sub two"'])
+      for (const k of kids) expect(k.outcome).toEqual({ count: 2 })
+      // a scheduled run
+      const sch = h.rt().schedules.create('alice', { title: 'Founders check', prompt: fake(call('scheduled founders'), { say: 'ok' }), repeat: 'daily', time: '09:00' }, undefined,
+        { allowedUrls: [], writeConnections: [], save: null, sources: [], personalSends: [] })
+      const { chatId } = h.rt().schedules.runNow('alice', sch.id)
+      await waitFor(() => { const t = h.ctx.db.query('SELECT status FROM turns WHERE chat_id = ?').get(chatId) as { status: string } | null; return !!t && ['done', 'error', 'stopped', 'interrupted'].includes(t.status) }, { timeoutMs: 60_000 })
+      const m = h.ctx.db.query("SELECT steps FROM messages WHERE chat_id = ? AND role = 'assistant' ORDER BY rowid DESC LIMIT 1").get(chatId) as { steps: string }
+      expect(JSON.parse(m.steps).find((s: { tool?: string }) => s.tool === 'my_tasks__search_tasks')).toMatchObject({ label: 'Tasks · Search tasks · "scheduled founders"', outcome: { count: 2 } })
       await h.api('alice').call(API.deleteIntegration, { params: { id: c.id } })
     } finally { services.stop() }
   })

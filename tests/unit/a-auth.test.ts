@@ -6,6 +6,14 @@ import { DEFAULT_LIMITS } from '../../server/src/auth/rate-limit'
 import { passwordProblem, temporaryPassword } from '../../server/src/auth/passwords'
 import { weakPasswordMessage } from '../../server/src/auth/messages'
 import { OWNER_PW, SETUP_TOKEN, addMember, harness, withOwner, type Client, type Harness } from './a-lib'
+import { resolveLayout } from '../../server/src/system/layout'
+import { installId, updateTeamSettings } from '../../server/src/admin/settings'
+import { ownerRecoveryUrl } from '../../server/src/auth/accounts'
+import { HOSTED_BROKER_ORIGIN } from '../../server/src/integrations/google-drive/broker'
+import { SERVICE_HOSTS } from '@mycel/shared/service-hosts'
+import type { AppConfig } from '../../server/src/app-config'
+import { FIELD_MESSAGES, type Locale } from '@mycel/shared/api'
+import { NAME_FORBIDDEN_FIELD } from '@mycel/shared'
 const SEALED = { kid: '0123456789abcdef', epk: 'A'.repeat(87), iv: 'A'.repeat(16), ct: 'A'.repeat(40) } // well-formed, never opened
 
 // argon2id with 64 MiB per hash, 4 at a time (auth/passwords.ts): the rate-limit cases hash dozens of passwords and take
@@ -18,11 +26,16 @@ describe('first-run setup', () => {
     h = await harness('setup')
     fs.mkdirSync(h.ctx.config.dataDir, { recursive: true })
     fs.writeFileSync(path.join(h.ctx.config.dataDir, 'setup-token'), SETUP_TOKEN + '\n')
+    // the installer's copy for the administrator (sudo cat <base>/setup/code), next to another setup file it keeps
+    const setupDir = resolveLayout(h.ctx.config).setupDir
+    fs.mkdirSync(setupDir, { recursive: true })
+    fs.writeFileSync(path.join(setupDir, 'code'), SETUP_TOKEN + '\n')
+    fs.writeFileSync(path.join(setupDir, 'lan-cert.sha256'), 'x\n')
   })
   afterAll(() => h.close())
 
   test('status says setup is needed while no user exists', async () => {
-    expect(await h.client().call('GET', '/api/setup')).toEqual({ needed: true, teamName: null, defaultLocale: 'en' })
+    expect(await h.client().call('GET', '/api/setup')).toEqual({ needed: true, teamName: null, defaultLocale: 'en', ownerRecoveryUrl: null })
   })
   test('wrong token and weak passwords are refused', async () => {
     const c = h.client()
@@ -30,9 +43,9 @@ describe('first-run setup', () => {
     const bad = await c.try('POST', '/api/setup', { setupToken: 'x'.repeat(32), teamName: 'Acme', owner })
     expect(bad.status).toBe(403)
     // before setup there is no team default yet: English (a Korean page sends its language and gets Korean)
-    expect(bad.body.error.message).toContain('setup token')
+    expect(bad.body.error.message).toContain('setup code')
     const badKo = await c.try('POST', '/api/setup', { setupToken: 'x'.repeat(32), teamName: 'Acme', owner }, { 'x-mycel-locale': 'ko' })
-    expect(badKo.body.error.message).toContain('설정 토큰')
+    expect(badKo.body.error.message).toContain('설정 코드')
     const weak = await c.try('POST', '/api/setup', { setupToken: SETUP_TOKEN, teamName: 'Acme', owner: { ...owner, password: 'password123' } })
     expect(weak.status).toBe(400)
     expect(weak.body.error.fields['body.owner.password']).toContain('common')
@@ -48,20 +61,141 @@ describe('first-run setup', () => {
     const body = (await res.json()) as any
     expect(body.token).toBeUndefined()
     expect(body.me.user).toMatchObject({ id: 'olga', username: 'Olga', role: 'owner', mustChangePassword: false })
-    expect(body.me.team).toEqual({ name: 'Acme', defaultLocale: 'en', browserAllowAll: true, iconVersion: null, voiceInput: false, chatTrashRetentionDays: 7, projectCreators: 'members' })
+    expect(body.me.team).toEqual({ name: 'Acme', defaultLocale: 'en', browserAllowAll: true, webAllowAll: true, iconVersion: null, voiceInput: false, chatTrashRetentionDays: 7, trashRetentionDays: 30, projectCreators: 'members', autoMode: 'allowed' })
     const me = await c.call('GET', '/api/me')
     expect(me.user.id).toBe('olga')
+    // the team's switch for Always allow off: the session says so, and the connector pages say it asks again after
+    // something from outside (QA TC-2944); on (the default): absent
+    expect(me.team.alwaysAllowOff).toBeUndefined()
+    updateTeamSettings(h.ctx.db, { roomAlwaysAllow: false })
+    try { expect((await c.call('GET', '/api/me')).team.alwaysAllowOff).toBe(true) }
+    finally { updateTeamSettings(h.ctx.db, { roomAlwaysAllow: true }) }
     for (const d of ['shared', 'skills', 'groups', 'projects', 'users/olga']) expect(fs.statSync(path.join(h.ctx.files.fx.root, d)).isDirectory()).toBe(true)
     const folders = await c.call('GET', '/api/admin/folders')
     const rules = Object.fromEntries(folders.items.map((f: any) => [f.path, f.rules.map((r: any) => `${r.subjectType}:${r.subjectId}:${r.access}`).sort()]))
-    expect(rules).toEqual({ shared: ['everyone:null:write'], skills: ['everyone:null:read', 'role:admin:write'] })
+    // (skills/ also carries the managed marker role admin: write, which the API does not show)
+    expect(rules).toEqual({ shared: ['everyone:null:write'], skills: ['everyone:null:read'] })
+    expect(h.ctx.db.query("SELECT 1 FROM folder_rules r JOIN folders f ON f.id = r.folder_id WHERE f.path = 'skills' AND r.subject_type = 'role' AND r.subject_id = 'admin' AND r.access = 'write'").get()).not.toBeNull()
     expect(fs.existsSync(path.join(h.ctx.config.dataDir, 'setup-token'))).toBe(false)
+    // QA TC-211: the administrator's copy of the spent code goes too; the folder's other files stay
+    const setupDir = resolveLayout(h.ctx.config).setupDir
+    expect(fs.existsSync(path.join(setupDir, 'code'))).toBe(false)
+    expect(fs.existsSync(path.join(setupDir, 'lan-cert.sha256'))).toBe(true)
     expect(h.ctx.config.setupToken).toBeNull()
   })
   test('cannot run twice; status now shows the team', async () => {
     const r = await h.client().try('POST', '/api/setup', { setupToken: SETUP_TOKEN, teamName: 'Evil', owner: { username: 'mallory', name: 'M', password: OWNER_PW } })
     expect(r.status).toBe(409)
-    expect(await h.client().call('GET', '/api/setup')).toEqual({ needed: false, teamName: null, defaultLocale: 'en' }) // round 4: no team name to anonymous visitors
+    expect(await h.client().call('GET', '/api/setup')).toEqual({ needed: false, teamName: null, defaultLocale: 'en', ownerRecoveryUrl: null }) // round 4: no team name to anonymous visitors
+  })
+})
+
+// GET /api/setup from the internet does not say whether the team is set up yet (owner, 2026-11-11, TC-194): through the
+// relay only a visitor with the setup token (the setup link) learns that setup is needed; this server and the office
+// network see the real answer (installers, demo scripts). The office internet address: office-tunnel.test.ts.
+describe('setup status through the relay', () => {
+  let h: Harness
+  const relay = (ip = '203.0.113.7') => h.client({ via: 'relay', ip })
+  const TOKEN = 'x-mycel-setup-token'
+  beforeAll(async () => { h = await harness('setup-relay') })
+  afterAll(() => h.close())
+
+  test('signed out without the token: needed is false, as for a team that is set up', async () => {
+    expect(await relay().call('GET', '/api/setup')).toEqual({ needed: false, teamName: null, defaultLocale: 'en', ownerRecoveryUrl: null })
+    // a relay that reports a loopback client (a relay on this machine) is still the relay
+    expect((await relay('127.0.0.1').call('GET', '/api/setup')).needed).toBe(false)
+    // a wrong token: false too
+    expect((await relay().call('GET', '/api/setup', undefined, { [TOKEN]: 'x'.repeat(32) })).needed).toBe(false)
+  })
+  test('this server and the office network see that setup is needed, without a token', async () => {
+    expect((await h.client({ via: 'direct', ip: '127.0.0.1' }).call('GET', '/api/setup')).needed).toBe(true)
+    expect((await h.client({ via: 'direct', ip: '192.168.1.50' }).call('GET', '/api/setup')).needed).toBe(true)
+    expect((await h.client({ via: 'test', ip: '127.0.0.1' }).call('GET', '/api/setup')).needed).toBe(true)
+  })
+  test('POST with a made-up token: the same 403 before and after setup through the relay (not a 409)', async () => {
+    const owner = { username: 'olga', name: 'Olga', password: OWNER_PW }
+    before = await relay('198.51.100.40').try('POST', '/api/setup', { setupToken: 'y'.repeat(32), teamName: 'Acme', owner })
+    expect(before.status).toBe(403)
+    expect(before.body.error.code).toBe('forbidden')
+  })
+  let before: { status: number; body: any }
+  test('with the setup token the setup page still opens through the relay, and setup works there', async () => {
+    const c = relay('198.51.100.9')
+    expect(await c.call('GET', '/api/setup', undefined, { [TOKEN]: SETUP_TOKEN })).toEqual({ needed: true, teamName: null, defaultLocale: 'en', ownerRecoveryUrl: null })
+    const r = await c.raw('POST', '/api/setup', { setupToken: SETUP_TOKEN, teamName: 'Acme', locale: 'en', owner: { username: 'olga', name: 'Olga', password: OWNER_PW } })
+    expect(r.status).toBe(201)
+    // set up: the spent token says false like any other, and so does every other way in
+    expect((await relay('198.51.100.9').call('GET', '/api/setup', undefined, { [TOKEN]: SETUP_TOKEN })).needed).toBe(false)
+    expect((await relay().call('GET', '/api/setup')).needed).toBe(false)
+    expect((await h.client({ via: 'direct', ip: '127.0.0.1' }).call('GET', '/api/setup')).needed).toBe(false)
+  })
+  test('after setup: the relay still answers a made-up token with the same counted 403; this server keeps the 409', async () => {
+    const owner = { username: 'mallory', name: 'M', password: OWNER_PW }
+    const after = await relay('198.51.100.40').try('POST', '/api/setup', { setupToken: 'y'.repeat(32), teamName: 'Acme', owner })
+    // the same answer but for the request id
+    const same = (r: { status: number; body: any }) => [r.status, { ...r.body.error, requestId: undefined }]
+    expect(same(after)).toEqual(same(before))
+    // the spent token is no different
+    expect(same(await relay('198.51.100.41').try('POST', '/api/setup', { setupToken: SETUP_TOKEN, teamName: 'Acme', owner }))).toEqual(same(before))
+    expect((await h.client({ via: 'direct', ip: '127.0.0.1' }).try('POST', '/api/setup', { setupToken: 'y'.repeat(32), teamName: 'Acme', owner })).status).toBe(409)
+  })
+})
+
+describe('setup status through the relay: wrong tokens are limited like on POST /api/setup', () => {
+  let h: Harness
+  beforeAll(async () => { h = await harness('setup-relay-limit') })
+  afterAll(() => h.close())
+
+  test('after the limit even the right token gets a 429 from that address; another address is not affected', async () => {
+    const c = h.client({ via: 'relay', ip: '203.0.113.20' })
+    for (let i = 0; i < DEFAULT_LIMITS.perTokenIp; i++) expect((await c.call('GET', '/api/setup', undefined, { 'x-mycel-setup-token': `guess-${i}`.padEnd(32, 'x') })).needed).toBe(false)
+    const r = await c.try('GET', '/api/setup', undefined, { 'x-mycel-setup-token': SETUP_TOKEN })
+    expect(r.status).toBe(429)
+    // no token, no count and no refusal: a plain visit still gets the sign-in page's answer
+    expect((await c.call('GET', '/api/setup')).needed).toBe(false)
+    expect((await h.client({ via: 'relay', ip: '198.51.100.30' }).call('GET', '/api/setup', undefined, { 'x-mycel-setup-token': SETUP_TOKEN })).needed).toBe(true)
+  })
+  test('POST /api/setup through the relay shares the limit: over it, a 429 before any setup state is looked at', async () => {
+    const r = await h.client({ via: 'relay', ip: '203.0.113.20' }).try('POST', '/api/setup', { setupToken: SETUP_TOKEN, teamName: 'Acme', owner: { username: 'olga', name: 'Olga', password: OWNER_PW } })
+    expect(r.status).toBe(429)
+  })
+})
+
+// A hosted team's owner who forgot the password resets it on the hosting console (QA TC-6062): GET /api/setup names the
+// console's fixed /recover page, the same for every team, never this team's host, slug, install id or a token.
+describe('setup status: owner recovery page', () => {
+  const HOST = 'acme-recovery.trina.test'
+  let hosted: Harness
+  let self: Harness
+  beforeAll(async () => {
+    hosted = await harness('setup-recovery-hosted', { deployment: 'hosted', publicOrigins: [`https://${HOST}`] } as Partial<AppConfig>)
+    self = await harness('setup-recovery-self', { tunnel: { host: HOST, allowFrom: [], countries: [] } } as Partial<AppConfig>)
+    await withOwner(hosted)
+    await withOwner(self)
+  })
+  afterAll(() => { hosted.close(); self.close() })
+
+  test('hosted: the console origin + /recover only, on every way in', async () => {
+    const want = `https://${SERVICE_HOSTS.accountHost}/recover`
+    for (const via of ['relay', 'direct', 'test'] as const) {
+      const s = await hosted.client({ via, ip: '203.0.113.70' }).call('GET', '/api/setup')
+      expect(s.ownerRecoveryUrl).toBe(want)
+      const u = new URL(s.ownerRecoveryUrl)
+      expect(u.pathname).toBe('/recover')
+      expect(u.search).toBe('')
+      expect(u.hash).toBe('')
+    }
+    // nothing team-specific in the whole answer: no host, slug, install id or setup token
+    const raw = JSON.stringify(await hosted.client({ via: 'relay', ip: '203.0.113.71' }).call('GET', '/api/setup'))
+    for (const secret of [HOST, 'acme-recovery', installId(hosted.ctx.db), SETUP_TOKEN]) expect(raw).not.toContain(secret)
+  })
+  test('the Drive broker setting does not decide it', () => {
+    expect(ownerRecoveryUrl({ deployment: 'hosted' } as AppConfig)).toBe(`${HOSTED_BROKER_ORIGIN}/recover`)
+    expect(ownerRecoveryUrl({ deployment: 'hosted' } as AppConfig, null)).toBeNull()
+  })
+  test('self-installed (with a public address of its own): null', async () => {
+    expect((await self.client({ via: 'relay', ip: '203.0.113.72' }).call('GET', '/api/setup')).ownerRecoveryUrl).toBeNull()
+    expect(ownerRecoveryUrl({} as AppConfig)).toBeNull()
   })
 })
 
@@ -147,6 +281,29 @@ describe('sign-in and sessions', () => {
     expect((await c.try('GET', '/api/me')).status).toBe(401)
     expect(h.ctx.db.query('SELECT 1 FROM sessions WHERE id = ?').get(sid)).toBeNull()
   })
+  test('a name with a line break or an invisible character is refused in plain words; one saved before the rule still loads', async () => {
+    const c = h.client()
+    await c.login('olga', OWNER_PW)
+    const before = (await c.call('GET', '/api/me')).user
+    for (const name of ['Olga\nhttps://evil.example/x', 'Olga\u2028x', 'Ol\u200bga', 'Olga\u202ex', 'Ol\u0007ga']) {
+      for (const [method, p] of [['PATCH', '/api/me'], ['PATCH', '/api/me/profile']] as const) {
+        const r = await c.try(method, p, { name })
+        expect(r.status).toBe(400)
+        expect(r.body.error.code).toBe('validation')
+        expect(r.body.error.message).toBe(FIELD_MESSAGES[NAME_FORBIDDEN_FIELD][before.locale as Locale])
+      }
+    }
+    // the person's language
+    await c.call('PATCH', '/api/me', { locale: 'ko' })
+    expect((await c.try('PATCH', '/api/me', { name: 'Olga\nx' })).body.error.message).toBe(FIELD_MESSAGES[NAME_FORBIDDEN_FIELD].ko)
+    await c.call('PATCH', '/api/me', { locale: before.localeChoice })
+    // names people write keep working: letters of any script, an emoji sequence with its joiner, spaces at the ends trimmed
+    for (const name of ['김 올가', 'Olga \u{1F469}\u200d\u{1F4BB}', '  Olga O  ']) expect((await c.call('PATCH', '/api/me', { name })).user.name).toBe(name.trim())
+    // a name saved before the rule is read as it is
+    h.ctx.db.query('UPDATE users SET name = ? WHERE id = ?').run('Olga\nOld', before.id)
+    expect((await c.call('GET', '/api/me')).user.name).toBe('Olga\nOld')
+    await c.call('PATCH', '/api/me', { name: before.name })
+  })
   test('PATCH /api/me merges preferences', async () => {
     const c = h.client()
     await c.login('olga', OWNER_PW)
@@ -168,6 +325,61 @@ describe('sign-in and sessions', () => {
     // a step this version does not know (stored by a later one) reads as none and hides nothing else
     const id = (await c.call('GET', '/api/me')).user.id
     h.ctx.db.query('UPDATE users SET prefs = ? WHERE id = ?').run(JSON.stringify({ theme: 'dark', textSize: 'huge' }), id)
+    expect((await c.call('GET', '/api/me')).user.prefs).toEqual({ theme: 'dark' })
+  })
+
+  test('my lists\' folds are kept on the account, beside the other preferences (docs/decisions/20261116-collapsible-chat-sections.md)', async () => {
+    const c = h.client()
+    await c.login('olga', OWNER_PW)
+    const id = (await c.call('GET', '/api/me')).user.id
+    h.ctx.db.query('UPDATE users SET prefs = ? WHERE id = ?').run(JSON.stringify({ theme: 'dark' }), id)
+    const folds = { 'section:chats:team': 'folded', 'room-folder:0193b6a2-7c1d-7000-8000-000000000001': 'folded', 'section:projects:other': 'open' }
+    let me = await c.call('PATCH', '/api/me', { prefs: { listFolds: folds } })
+    expect(me.user.prefs).toEqual({ theme: 'dark', listFolds: folds })
+    // another device (a second sign-in) reads them
+    const other = h.client()
+    await other.login('olga', OWNER_PW)
+    expect((await other.call('GET', '/api/me')).user.prefs.listFolds).toEqual(folds)
+    // a later save of another preference keeps them; a new map replaces the old one whole
+    me = await c.call('PATCH', '/api/me', { prefs: { theme: 'light' } })
+    expect(me.user.prefs.listFolds).toEqual(folds)
+    me = await c.call('PATCH', '/api/me', { prefs: { listFolds: { 'section:chats:team': 'open' } } })
+    expect(me.user.prefs.listFolds).toEqual({ 'section:chats:team': 'open' })
+    // refused: a value that is not open/folded, a key that is not a fold key, more than 200 folds
+    expect((await c.try('PATCH', '/api/me', { prefs: { listFolds: { 'section:chats:team': 'hidden' } } })).status).toBe(400)
+    expect((await c.try('PATCH', '/api/me', { prefs: { listFolds: { '<b>': 'open' } } })).status).toBe(400)
+    const many = Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`room-folder:f${i}`, 'folded']))
+    expect((await c.try('PATCH', '/api/me', { prefs: { listFolds: many } })).status).toBe(400)
+    // null: forgotten
+    me = await c.call('PATCH', '/api/me', { prefs: { listFolds: null } })
+    expect(me.user.prefs.listFolds).toBeUndefined()
+    // a stored value that does not read reads as none and hides nothing else
+    h.ctx.db.query('UPDATE users SET prefs = ? WHERE id = ?').run(JSON.stringify({ theme: 'dark', listFolds: { x: 1 } }), id)
+    expect((await c.call('GET', '/api/me')).user.prefs).toEqual({ theme: 'dark' })
+  })
+
+  test('"Don\'t ask again" on the @everyone question is my own preference, on every device; null asks again (QA TC-4864)', async () => {
+    const c = h.client()
+    await c.login('olga', OWNER_PW)
+    const id = (await c.call('GET', '/api/me')).user.id
+    h.ctx.db.query('UPDATE users SET prefs = ? WHERE id = ?').run(JSON.stringify({ theme: 'dark' }), id)
+    let me = await c.call('PATCH', '/api/me', { prefs: { mentionAllAsk: 'off' } })
+    expect(me.user.prefs).toEqual({ theme: 'dark', mentionAllAsk: 'off' })
+    const other = h.client()
+    await other.login('olga', OWNER_PW)
+    expect((await other.call('GET', '/api/me')).user.prefs.mentionAllAsk).toBe('off')
+    // another preference saved later keeps it
+    me = await c.call('PATCH', '/api/me', { prefs: { theme: 'light' } })
+    expect(me.user.prefs.mentionAllAsk).toBe('off')
+    // only 'off' or null
+    expect((await c.try('PATCH', '/api/me', { prefs: { mentionAllAsk: 'on' } })).status).toBe(400)
+    expect((await c.try('PATCH', '/api/me', { prefs: { mentionAllAsk: true } })).status).toBe(400)
+    // null (Settings › "Ask before notifying everyone" on): asked again
+    me = await c.call('PATCH', '/api/me', { prefs: { mentionAllAsk: null } })
+    expect(me.user.prefs.mentionAllAsk).toBeUndefined()
+    expect((await other.call('GET', '/api/me')).user.prefs).toEqual({ theme: 'light' })
+    // a stored value that does not read reads as absent (asks) and hides nothing else
+    h.ctx.db.query('UPDATE users SET prefs = ? WHERE id = ?').run(JSON.stringify({ theme: 'dark', mentionAllAsk: 'never' }), id)
     expect((await c.call('GET', '/api/me')).user.prefs).toEqual({ theme: 'dark' })
   })
 })
@@ -218,15 +430,27 @@ describe('password change and forced change', () => {
     expect((await h.client().try('POST', '/api/auth/login', { username: 'paul', password: m.password })).status).toBe(401)
     await h.client().login('paul', 'purple new garden 99')
   })
-  test('disabling an account ends its sessions now; sign-in then fails like a wrong password', async () => {
+  test('disabling an account ends its sessions now; its right password then hears the truth, a wrong one the usual words (QA TC-2582)', async () => {
     const m = await addMember(h, owner, { username: 'dora' })
     h.hub.events = []
     await owner.call('PATCH', `/api/admin/users/${m.id}`, { status: 'disabled' })
     expect(h.hub.events).toContainEqual({ kind: 'disconnectUser', target: m.id, data: 'disabled' })
     expect((await m.client.try('GET', '/api/me')).status).toBe(401)
+    // the right password: who can switch it back on (it still opens nothing: no session)
     const r = await h.client().try('POST', '/api/auth/login', { username: 'dora', password: m.password })
     expect(r.status).toBe(401)
-    expect(r.body.error.message).toContain('아이디 또는 비밀번호')
+    expect(r.body.error.message).toBe('이 계정은 꺼져 있어요. 팀장이나 관리자에게 물어봐 주세요.')
+    expect(r.body.error.params).toEqual({ reason: 'account_off' })
+    expect(r.headers.get('set-cookie')).toBeNull()
+    expect(r.body.me).toBeUndefined()
+    // a wrong password for it, and a username nobody has: the same generic words, no reason (nothing says who exists)
+    const wrong = await h.client().try('POST', '/api/auth/login', { username: 'dora', password: 'not her password 1' })
+    const nobody = await h.client().try('POST', '/api/auth/login', { username: 'nobody-here', password: m.password })
+    for (const x of [wrong, nobody]) {
+      expect(x.status).toBe(401)
+      expect(x.body.error.message).toContain('아이디 또는 비밀번호')
+      expect(x.body.error.params).toBeUndefined()
+    }
   })
   test('password rule: 8-128 characters, not the username, not a common one; nothing else', () => {
     expect(passwordProblem('short12')).toBe('at least 8 characters')
@@ -282,6 +506,19 @@ describe('rate limits (per account and per real client IP)', () => {
     // success cleared the account's failures
     expect((await attempt('amy', 'wrong password!', '198.51.100.9')).status).toBe(401)
     expect((await attempt('amy', 'apple orange tree 11', '198.51.100.9')).status).toBe(200)
+  })
+  test('a switched-off account: its right password still counts toward the account limit (QA TC-2582)', async () => {
+    h.advance(DEFAULT_LIMITS.windowMs + 1000)
+    const m = await addMember(h, owner, { username: 'cleo', password: 'calm river stone 33' })
+    await owner.call('PATCH', `/api/admin/users/${m.id}`, { status: 'disabled' })
+    for (let i = 0; i < DEFAULT_LIMITS.perAccount; i++) {
+      const r = await attempt('cleo', 'calm river stone 33', `198.51.100.${50 + i}`)
+      expect(r.status).toBe(401)
+      expect(((await r.json()) as any).error.params).toEqual({ reason: 'account_off' })
+    }
+    // locked like any account: the same 429 for the right and a wrong password, nothing more said
+    expect((await attempt('cleo', 'calm river stone 33', '198.51.100.99')).status).toBe(429)
+    expect((await attempt('cleo', 'wrong password!', '198.51.100.98')).status).toBe(429)
   })
   test('one IP is limited across accounts; X-Forwarded-For / CF-Connecting-IP are ignored; other IPs still work', async () => {
     h.advance(DEFAULT_LIMITS.windowMs + 1000)

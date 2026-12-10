@@ -109,7 +109,7 @@ describe('a task nobody confirmed never runs (unknown = paused)', () => {
     legacy('alice', { enabled: 0 })
     h.rt().schedules.pauseForReview(h.rt().schedules.list('alice')[0]!)
     const r = await toolRegistry(h.ctx.files).call('schedule_list', {}, { user: h.ctx.files.principal('alice'), turnId: null, files: new TurnFiles() })
-    expect(r.text).toContain('paused until the user confirms it again in Scheduled tasks in the sidebar')
+    expect(r.text).toContain('paused until the user confirms it again on the Scheduled page')
   })
 
   test('confirmed tasks and templates run as before', async () => {
@@ -161,8 +161,13 @@ describe('"다시 확인": the same card, resuming is the confirmation', () => {
     clear('alice')
     const id = legacy('alice', { enabled: 0 })
     const { request: r } = await reviewCard('alice', id)
+    // the button's words are that button (card-answer.ts): "keep" by its label
+    const keepLabel = r.kind === 'ask_user' ? r.options!.find((o) => o.value === 'keep')!.label : ''
+    expect(await confirm('alice', id, r.requestId, ` ${keepLabel.toUpperCase()} `)).toMatchObject({ enabled: false, needsReview: true })
     expect(await confirm('alice', id, r.requestId, 'keep')).toMatchObject({ enabled: false, needsReview: true })
-    expect((await failure(confirm('alice', id, r.requestId, 'yes please'))).code).toBe('validation')
+    const typed = await failure(confirm('alice', id, r.requestId, 'yes please'))
+    expect(typed.code).toBe('validation')
+    expect(typed.message).toContain(`"${keepLabel}"`)
     const stale = await failure(confirm('alice', id, 'schedule-review-0000', 'resume'))
     expect(stale.code).toBe('conflict')
     expect(stale.body.params).toMatchObject({ reason: 'schedule_card_changed' })

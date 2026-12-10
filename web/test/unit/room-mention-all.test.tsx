@@ -6,7 +6,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { act } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { Me, Room, UserRef } from '@mycel/shared/api'
+import { uuidv7, type Me, type Room, type UserRef } from '@mycel/shared/api'
 import { LOCALES, translate, useLocaleStore } from '../../src/i18n'
 import { RoomComposer } from '../../src/components/rooms/RoomComposer'
 import { RoomMessages } from '../../src/components/rooms/RoomMessages'
@@ -19,25 +19,26 @@ import { FakeElement, FakeEvent, installDom, mount as mountInDom, removeDom, typ
 import { BEN, CY, ME, message, room } from './rooms-fixtures'
 
 const ko = (k: Parameters<typeof translate>[1], p?: Parameters<typeof translate>[2]) => translate('ko', k, p)
+const en = (k: Parameters<typeof translate>[1], p?: Parameters<typeof translate>[2]) => translate('en', k, p)
 
 describe('the words and the tokens (lib/rooms.ts)', () => {
   test('each language\'s word and Slack\'s find it; a person\'s name does not', () => {
-    expect([...MENTION_ALL_WORDS].sort()).toEqual(['everyone', 'semua', 'todos', '전체', '全員'].sort())
+    expect([...MENTION_ALL_WORDS].sort()).toEqual(['everyone', 'semua', 'todos', '전체', '全員', '所有人'].sort())
     // the word each language's "@" list writes is one the server takes (ROOM_MENTION_ALL_WORDS)
     for (const l of LOCALES) expect({ l: l.id, known: MENTION_ALL_WORDS.includes(translate(l.id, 'rooms.mentionAll')) }).toEqual({ l: l.id, known: true })
-    for (const q of ['', '전', '전체', 'all', 'AL', 'channel', 'chan', 'every', 'everyone', 'Everyone', '全員', 'todos', 'semua']) expect({ q, hit: allMatches(q, MENTION_ALL_WORDS) }).toEqual({ q, hit: true })
+    for (const q of ['', '전', '전체', 'all', 'AL', 'channel', 'chan', 'every', 'everyone', 'Everyone', '全員', 'todos', 'semua', '所有人']) expect({ q, hit: allMatches(q, MENTION_ALL_WORDS) }).toEqual({ q, hit: true })
     for (const q of ['Ben', 'mia', '전체요', 'alle']) expect({ q, hit: allMatches(q, MENTION_ALL_WORDS) }).toEqual({ q, hit: false })
   })
 
   test('a picked "@전체" is a token of its own kind and goes as the flag, never as a person', () => {
     const picked = [{ start: 0, end: 3, id: ALL_MENTION_ID, name: '전체' }, { start: 4, end: 8, id: BEN.id, name: BEN.name }]
-    const tokens = mentionTokens('@전체 @Ben 봐요', picked, true)
+    const tokens = mentionTokens('@전체 @Ben 봐요', picked)
     expect(tokens).toEqual([{ start: 0, end: 3, kind: 'all', id: ALL_MENTION_ID }, { start: 4, end: 8, kind: 'person', id: BEN.id }])
     expect(tokenMentions(tokens)).toEqual([BEN.id])
     expect(tokenMentionsAll(tokens)).toBe(true)
     // broken by an edit, or only typed: no flag
-    expect(tokenMentionsAll(mentionTokens('@전채 봐요', picked.slice(0, 1), true))).toBe(false)
-    expect(tokenMentionsAll(mentionTokens('@전체 봐요', [], true))).toBe(false)
+    expect(tokenMentionsAll(mentionTokens('@전채 봐요', picked.slice(0, 1)))).toBe(false)
+    expect(tokenMentionsAll(mentionTokens('@전체 봐요', []))).toBe(false)
   })
 
   test('a sent message: its "@전체" in any language stands out; it mentions everyone but its sender', () => {
@@ -63,7 +64,8 @@ describe('the sound', () => {
     expect(ring({ message: { mentionsAll: true, author: ME } })).toBe(false)
     expect(ring({ room: { kind: 'team', muted: false, notify: { own: 'off', byDefault: 'mentions', level: 'off' } }, message: { mentionsAll: true } })).toBe(false)
     const quiet = { threadReplies: true, quietHours: { on: true, start: '00:00', end: '23:59', weekends: true }, timeZone: 'UTC' }
-    expect(ring({ alerts: quiet, message: { mentionsAll: true } })).toBe(false)
+    // a fixed Wednesday noon, never the real clock: the window ends at 23:59, so at 23:59:30 UTC the real "now" is outside it
+    expect(ring({ alerts: quiet, now: Date.parse('2026-11-04T12:00:00Z'), message: { mentionsAll: true } })).toBe(false)
   })
 })
 
@@ -72,6 +74,8 @@ const locale = useLocaleStore.getState().locale
 const status = useSession.getState().status
 const realFetch = globalThis.fetch
 let sent: { body: string; mentions: string[]; mentionsAll?: boolean }[] = []
+/** PATCH /api/me bodies (my preferences) */
+let saved: { prefs: Record<string, unknown> }[] = []
 const live = new Set<Mounted>()
 /** a wait for something the page does (never a fixed time), well inside each test's own time (DOM_TEST_MS) */
 const WAIT = 4000
@@ -103,8 +107,9 @@ const setValue = Object.getOwnPropertyDescriptor(FakeElement.prototype, 'value')
 type Box = FakeElement & { value: string; selectionStart: number; selectionEnd: number }
 
 /** the box of a room of this kind with these members, me signed in with this role */
-async function open(o: { kind?: Room['kind']; role?: 'owner' | 'admin' | 'member'; members?: UserRef[]; aiMentions?: boolean } = {}) {
-  useSession.setState({ status: { kind: 'signed-in', me: { user: { id: ME.id, name: ME.name, role: o.role ?? 'member' }, server: o.aiMentions === false ? {} : { roomAiMentions: true } } as unknown as Me } })
+async function open(o: { kind?: Room['kind']; role?: 'owner' | 'admin' | 'member'; members?: UserRef[]; prefs?: Record<string, unknown> } = {}) {
+  useSession.setState({ status: { kind: 'signed-in', me: { user: { id: ME.id, name: ME.name, role: o.role ?? 'member', prefs: o.prefs ?? {} }, server: {} } as unknown as Me } })
+  saved = []
   const members = o.members ?? [ME, BEN, CY]
   const r = room({ kind: o.kind ?? 'team', ...(o.kind === 'dm' || o.kind === 'all' || o.kind === 'group' ? { groupId: null, name: null } : {}), memberCount: members.length })
   sent = []
@@ -114,6 +119,16 @@ async function open(o: { kind?: Room['kind']; role?: 'owner' | 'admin' | 'member
       const b = JSON.parse(String(init.body))
       sent.push(b)
       return new Response(JSON.stringify(message({ roomId: r.id, seq: 9, author: ME, body: b.body, mentions: b.mentions, ...(b.mentionsAll ? { mentionsAll: true } : {}) })), { status: 201, headers: { 'content-type': 'application/json' } })
+    }
+    if (init?.method === 'PATCH' && path === '/api/me') {
+      const b = JSON.parse(String(init.body))
+      saved.push(b)
+      const cur = useSession.getState().status
+      const prefs = { ...(cur.kind === 'signed-in' ? cur.me.user.prefs : {}), ...b.prefs }
+      // a whole account, as the server answers (the client checks its shape)
+      const me = { user: { id: ME.id, username: ME.id, name: ME.name, email: null, role: o.role ?? 'member', locale: 'ko', localeChoice: null, mustChangePassword: false, prefs }, groups: [],
+        team: { name: 'Acme', defaultLocale: 'ko' }, session: { id: uuidv7(), client: 'web', expiresAt: '2026-12-04T00:00:00.000Z' }, server: { version: '0', dev: false, timeZone: 'Asia/Seoul' } }
+      return new Response(JSON.stringify(me), { status: 200, headers: { 'content-type': 'application/json' } })
     }
     return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no' } }), { status: 404, headers: { 'content-type': 'application/json' } })
   }) as typeof fetch
@@ -161,12 +176,14 @@ async function openEdit(m: Mounted, text: string): Promise<Box> {
 }
 const people = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `p${i + 1}`, name: `사람${i + 1}` }))
 
-test('the row right under the AI: its word and how many it notifies; found by any word, not by a person\'s name', async () => {
+test('the first row: its word and how many it notifies; found by any word, not by a person\'s name', async () => {
   const { m, box } = await open()
   await typeText(box, '@')
   await m.until(() => m.find('mention-menu'), 'the @ list', WAIT)
-  expect(rows(m)).toEqual([`ai:${ko('rooms.aiName')}${ko('rooms.aiMention')}`, `all:전체${ko('rooms.mentionAllHint', { n: 2 })}`, 'BBen', 'CCy Park'])
-  expect(ko('rooms.mentionAllHint', { n: 2 })).toBe('이 방의 2명에게 알림')
+  expect(rows(m)).toEqual([`all:전체${ko('rooms.mentionAllHint', { n: 2 })}`, 'BBen', 'CCy Park'])
+  // everyone but me (QA N3: the header's "멤버 3명" counts me too, so the words say "다른")
+  expect(ko('rooms.mentionAllHint', { n: 2 })).toBe('이 대화의 다른 2명에게 알림')
+  expect(en('rooms.mentionAllHint', { n: 2 })).toBe('notify the other 2 people here')
   for (const q of ['all', 'channel', 'everyone', '전체']) {
     await act(async () => { setValue.call(box, ''); box.setSelectionRange(0, 0); box.dispatchEvent(new FakeEvent('input', { bubbles: true })); box.dispatchEvent(new FakeEvent('keyup', { bubbles: true })) })
     await typeText(box, '@' + q)
@@ -179,8 +196,8 @@ test('the row right under the AI: its word and how many it notifies; found by an
   expect(rows(m)).toEqual(['BBen'])
 }, DOM_TEST_MS)
 
-test('the server takes no "@트리나" (Me.server.roomAiMentions absent, the default since the side chat): no AI row in the "@" list', async () => {
-  const { m, box } = await open({ aiMentions: false })
+test('"@트리나" is text: no AI row in the "@" list', async () => {
+  const { m, box } = await open()
   await typeText(box, '@')
   await m.until(() => m.find('mention-menu'), 'the @ list', WAIT)
   expect(rows(m)).toEqual([`all:전체${ko('rooms.mentionAllHint', { n: 2 })}`, 'BBen', 'CCy Park'])
@@ -232,6 +249,21 @@ test('picked it is a token and the message goes with mentionsAll; pasted it is t
   expect(sent[1]!.mentionsAll).toBeUndefined()
 }, DOM_TEST_MS)
 
+test('a name of two words typed out keeps the list (QA M7): Enter picks it and the message mentions them', async () => {
+  const { m, box } = await open()
+  await typeText(box, 'Hello, @Cy')
+  await typeText(box, ' ')
+  await typeText(box, 'Pa')
+  await m.until(() => rows(m).length > 0, 'the @ list after the space', WAIT)
+  expect(rows(m)).toEqual(['CCy Park'])
+  expect(await key(box, 'Enter')).toBe(false)
+  await m.settle()
+  expect(box.value).toBe('Hello, @Cy Park ')
+  await m.click('room-send')
+  await m.until(() => sent.length > 0, 'the send', WAIT)
+  expect(sent[0]).toMatchObject({ body: 'Hello, @Cy Park', mentions: ['cy'] })
+}, DOM_TEST_MS)
+
 test('10 people or more: the send asks first, in one line in the box (취소 keeps the text; 보내기, Enter or the button send)', async () => {
   const members = [ME, ...people(11)]
   const { m, box } = await open({ members })
@@ -271,6 +303,62 @@ test('10 people or more: the send asks first, in one line in the box (취소 kee
   await m.until(() => sent.length === 3, 'a plain send', WAIT)
 }, DOM_TEST_MS)
 
+test('"Don\'t ask again" (QA TC-4864): ticked and sent, it is saved as my preference and the next "@전체" goes with no question', async () => {
+  const { m, box } = await open({ members: [ME, ...people(11)] })
+  const pickAll = async () => {
+    await typeText(box, '@all')
+    await m.until(() => rows(m)[0]?.startsWith('all:'), 'the row', WAIT)
+    await key(box, 'Enter')
+    await m.settle()
+    await typeText(box, '공지')
+  }
+  expect(ko('rooms.mentionAllNoAsk')).toBe('더 이상 묻지 않기')
+  expect(en('rooms.mentionAllNoAsk')).toBe("Don't ask again")
+  await pickAll()
+  await m.click('room-send')
+  expect(m.get('room-mention-all-no-ask').textContent).toContain(ko('rooms.mentionAllNoAsk'))
+  // not ticked: 취소 saves nothing, and the tick starts empty again
+  const tick = () => m.get('room-mention-all-no-ask').querySelector('input') as unknown as FakeElement & { checked: boolean }
+  expect(tick().checked).toBe(false)
+  await act(async () => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(tick()), 'checked')!.set!.call(tick(), true) })
+  await m.click(tick())
+  expect(tick().checked).toBe(true)
+  await m.click('room-mention-all-send')
+  await m.until(() => sent.length === 1 && saved.length === 1, 'the send and the save', WAIT)
+  expect(saved[0]).toEqual({ prefs: { mentionAllAsk: 'off' } })
+  await m.until(() => { const st = useSession.getState().status; return st.kind === 'signed-in' && st.me.user.prefs.mentionAllAsk === 'off' }, 'the account', WAIT)
+  // the next one: sent at once, nothing asked
+  await pickAll()
+  await m.click('room-send')
+  await m.until(() => sent.length === 2, 'the second send', WAIT)
+  expect(sent[1]).toMatchObject({ mentionsAll: true })
+  expect(m.find('room-mention-all-confirm')).toBeNull()
+  expect(saved).toHaveLength(1)
+}, DOM_TEST_MS)
+
+test('the preference already off (any room, any device): no question; Cancel without the tick saves nothing', async () => {
+  const off = await open({ members: [ME, ...people(11)], prefs: { mentionAllAsk: 'off' } })
+  await typeText(off.box, '@전체')
+  await off.m.until(() => rows(off.m)[0]?.startsWith('all:'), 'the row', WAIT)
+  await key(off.box, 'Enter')
+  await off.m.settle()
+  await off.m.click('room-send')
+  await off.m.until(() => sent.length === 1, 'the send', WAIT)
+  expect(off.m.find('room-mention-all-confirm')).toBeNull()
+  await off.m.unmount()
+  const { m, box } = await open({ members: [ME, ...people(11)] })
+  await typeText(box, '@전체')
+  await m.until(() => rows(m)[0]?.startsWith('all:'), 'the row', WAIT)
+  await key(box, 'Enter')
+  await m.settle()
+  await m.click('room-send')
+  await m.click('room-mention-all-cancel')
+  await m.click('room-send')
+  await m.click('room-mention-all-send')
+  await m.until(() => sent.length === 1, 'the send', WAIT)
+  expect(saved).toEqual([])
+}, DOM_TEST_MS)
+
 test('fewer than 10: no question', async () => {
   const { m, box } = await open({ members: [ME, ...people(8)] })
   await typeText(box, '@전체')
@@ -299,7 +387,7 @@ test('a DM has no row; the everyone room has it for owners and admins only', asy
 }, DOM_TEST_MS)
 
 test('a sent message: "@전체" stands out as a mention of me (not for its sender); the edit form keeps it', async () => {
-  useSession.setState({ status: { kind: 'signed-in', me: { user: { id: ME.id, name: ME.name, role: 'member' }, server: { roomAiMentions: true } } as unknown as Me } })
+  useSession.setState({ status: { kind: 'signed-in', me: { user: { id: ME.id, name: ME.name, role: 'member' }, server: {} } as unknown as Me } })
   const r = room()
   const theirs = message({ roomId: r.id, seq: 1, author: BEN, body: '@everyone 3pm', mentionsAll: true })
   const html = renderToStaticMarkup(<RoomMessages roomId={r.id} messages={[theirs]} pending={[]} meId={ME.id} members={[ME, BEN, CY]} onThread={() => {}} />)
@@ -333,4 +421,19 @@ test('a sent message: "@전체" stands out as a mention of me (not for its sende
   await typeText(box2, ' @')
   await m2.until(() => m2.find('mention-menu'), 'the @ list', WAIT)
   expect(rows(m2).some((x) => x.startsWith('all:'))).toBe(false)
+}, DOM_TEST_MS)
+
+test('a sent "@트리나" is plain text, in a thread too', async () => {
+  const r = room()
+  const said = message({ roomId: r.id, seq: 1, author: BEN, body: '@트리나 hello' })
+  const reply = message({ roomId: r.id, seq: 2, author: BEN, body: '@트리나 hi', threadRootId: said.id })
+  useSession.setState({ status: { kind: 'signed-in', me: { user: { id: ME.id, name: ME.name, role: 'member' }, server: {} } as unknown as Me } })
+  for (const variant of [undefined, 'reply' as const]) {
+    const m = await mount(variant ? <RoomMessages roomId={r.id} messages={[reply]} pending={[]} meId={ME.id} members={[ME, BEN, CY]} variant="reply" /> : <RoomMessages roomId={r.id} messages={[said]} pending={[]} meId={ME.id} members={[ME, BEN, CY]} />)
+    await m.settle()
+    const html = m.html()
+    await m.unmount()
+    expect(html).toMatch(/@트리나 h/)
+    expect(/<span class="font-medium text-accent-text"[^>]*>@트리나<\/span>/.test(html)).toBe(false)
+  }
 }, DOM_TEST_MS)

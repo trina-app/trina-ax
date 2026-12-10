@@ -89,7 +89,8 @@ describe('grounded links (B-API-2)', () => {
     ], async () => ({ result: { content: [{ type: 'text', text: `Saved people/alice/deck.pptx. Link for the user: [deck.pptx](${real})` }] } }))
     expect(r.bodies[0].messages[0].content).toBe(`sys\n\n${API_GROUNDING_RULES}`)
     expect(API_GROUNDING_RULES).toMatch(/copying it exactly/)
-    expect(API_GROUNDING_RULES).toMatch(/If you do not know, say so/)
+    // "state facts only when a tool, a file or the user gave them" is the every-engine NO_INVENT_RULE now (chat/prompt.ts)
+    expect(API_GROUNDING_RULES).not.toMatch(/State facts/)
     expect(r.bodies[1].messages.at(-1).content).toContain(`copy them exactly; there are no other links to these files):\n- ${real}`)
   })
 
@@ -194,11 +195,12 @@ describe('a chat turn with the api engine keeps only real team links', () => {
     const name = conflictCopyName('Report.pptx', 'Budi', new Date(2026, 9, 29, 9, 5))
     mkdirSync(path.join(h.team, 'shared'), { recursive: true })
     writeFileSync(path.join(h.team, 'shared', name), 'x')
-    const real = fileShareUrl(`shared/${name}`, 'preview')
-    const madeUp = fileShareUrl('shared/Report (final).pptx', 'preview')
+    // (a download link: a file's preview link is its /f/<id> link since TC-3093, which keeps no name)
+    const real = fileShareUrl(`shared/${name}`, 'download')
+    const madeUp = fileShareUrl('shared/Report (final).pptx', 'download')
     const before = seen.length
     script.push(
-      sse({ calls: [{ id: 'c1', name: 'share_file', args: JSON.stringify({ path: `shared/${name}`, mode: 'preview' }) }] }),
+      sse({ calls: [{ id: 'c1', name: 'share_file', args: JSON.stringify({ path: `shared/${name}`, mode: 'download' }) }] }),
       sse({ text: [`Open [Report.pptx](${real.slice(0, 30)}`, `${real.slice(30)}) or [this](${madeUp}).`] }),
     )
     const chat = await h.api('alice').call(API.createChat, { body: { engine: 'api' as EngineId } })

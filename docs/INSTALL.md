@@ -9,8 +9,9 @@ Updated on 2026-10-21 for commit `19d3002` (the production-path integration) on 
 ## Historical validation notes (2026-10-21)
 
 The table below records the original Mac validation session, not current release availability. Published kits and
-installers are listed in [GitHub Releases](https://github.com/trina-app/trina-ax/releases); the Mac desktop DMG is
-still pending Apple signing and notarization. Later feature and test records are in [DECISIONS.md](DECISIONS.md).
+installers are listed in [GitHub Releases](https://github.com/trina-app/trina-ax/releases). Since 0.5.6 the Mac desktop
+DMG is signed with a Developer ID certificate and notarized by Apple, so it opens without a warning and updates itself
+from the team server. Later feature and test records are in [DECISIONS.md](DECISIONS.md) and, since 2026-11-16, in [decisions/](decisions/README.md).
 
 | | Status |
 |---|---|
@@ -19,7 +20,7 @@ still pending Apple signing and notarization. Later feature and test records are
 | Production install (`scripts/install-macos.sh`): role accounts, LaunchDaemons, sandbox, pf, Claude chats on the owner's `claude setup-token` token | **Not verified on a real install.** Done in code and tests (as the current user), but never run as the real role accounts and no Anthropic answer through the proxy has been seen; run the role-account test first (2.0) |
 | Codex in production | For everyone, through the team's AI connections (2.3a); checked with the real `codex` against a fake model service only, not yet with a real ChatGPT / OpenAI account (spike S1, an open owner task) |
 | Public team address `<team>.trina.app` | Not available: the production relay is not running |
-| Signed and notarized apps (Mac, menubar, Windows) | Not available: apps are unsigned, so the OS warns on first launch |
+| Signed and notarized apps (Mac, menubar, Windows) | Mac desktop app: signed and notarized since 0.5.6 (no warning on first launch). The menubar app and the Windows app are still unsigned, so the OS warns on first launch. The release workflow can sign the Windows installer with the company's SSL.com code signing certificate (eSigner); it turns on with one repository variable ([RELEASE-CI.md](RELEASE-CI.md) 11) |
 | Reaching a dev-mode server from another computer or phone | Not possible: the server listens on 127.0.0.1 only. Use **office mode** instead |
 | Desktop apps (Mac, Windows) on other computers | Not possible yet: they need the public team address; today they connect only on the server Mac itself |
 | Phones | Production office address only; not tested |
@@ -62,7 +63,7 @@ xcode-select --install          # a dialog opens: click Install and wait (10–2
 # asks for the admin password; run the indented "Next steps" lines it prints, then open a new terminal
 brew install go node gh ripgrep pandoc poppler typst ffmpeg whisper-cpp     # 10–30 min
 curl -fsSL https://bun.sh/install | bash -s "bun-v1.3.12"
-curl -fsSL https://claude.ai/install.sh | bash -s 2.1.305     # the pinned version
+curl -fsSL https://claude.ai/install.sh | bash -s 2.1.333     # the pinned version
 claude            # sign in with a Claude Pro/Max account, then quit
 brew install --cask codex && codex login                      # optional: Codex
 ```
@@ -76,15 +77,15 @@ Allow 30–60 minutes for the tools on a fresh Mac.
 | Node | **24+** (26.12.1 pinned for production) | the relay only. Without it `bun run dev` prints "relay skipped" and the direct address still works |
 | ripgrep, pandoc, poppler, typst | | file search, Office/PDF text, PDF output |
 | ffmpeg, whisper-cpp | | voice input. ffmpeg converts recordings. whisper-cpp is only for the speech provider "On this server" (downloads a ~490 MB model on first use). Voice input is off by default; saving the team's OpenRouter key in Admin › Team settings › Voice input turns it on (about $0.1 per hour of recording), or an admin picks this server, which needs both tools |
-| Claude Code | **2.1.305** (pinned; the lockdown tests run against it) | the Claude engine |
+| Claude Code | **2.1.333** (pinned; the lockdown tests run against it) | the Claude engine |
 | Codex CLI (optional) | 0.163.0 | the Codex engine. Use Homebrew (`brew install --cask codex`) or OpenAI's standalone installer; the npm package's `codex.js` wrapper is refused by the production installer |
 | Git | | clone the public repository (1.2); GitHub CLI is optional |
 
 Check: `bun --version` prints `1.3.12`, `node --version` prints v24 or later, `claude --version` prints
-`2.1.305 (Claude Code)`.
+`2.1.333 (Claude Code)`.
 
 Claude Code updates itself. Once it has moved past the pin, Admin → AI providers shows "Unsupported version"
-(`version_unsupported`); dev chats still work. Reinstall the pin with `curl -fsSL https://claude.ai/install.sh | bash -s 2.1.305`
+(`version_unsupported`); dev chats still work. Reinstall the pin with `curl -fsSL https://claude.ai/install.sh | bash -s 2.1.333`
 before a production install, because the installer copies whatever version it is given and does not warn.
 
 ### 1.2 Clone and build
@@ -134,7 +135,7 @@ The setup link sits inside that JSON log line, before the closing `)`. Debug lin
 
 **Your own team.** Open the `http://127.0.0.1:19100/setup?token=…` link from the log. The setup token field is
 hidden when the token is in the URL. "Create your team" has two groups:
-- **Team**: the team name and the **Team language** (English, 한국어, Bahasa Indonesia, 日本語 or Español). The
+- **Team**: the team name and the **Team language** (English, 한국어, Bahasa Indonesia, 日本語, Español or 简体中文). The
   initial suggestion can follow the browser; confirm the intended team default. Picking one also switches the screen.
 - **Your account · Owner**: your name, username (letters, digits and `. _ @ -`, 2–64 characters) and password (at
   least 8 characters). There is one password field; **Show password** shows what you typed.
@@ -153,8 +154,8 @@ them is `teamax-demo-1`; sign in at `http://localhost:19100`. Running it again o
 with a different owner.
 
 **Check.** The home screen shows the yellow "Development mode: no OS isolation…" banner and a **Before you start**
-list. Follow permissions → AI connection → invite the team → first skill → first backup. In **Admin → AI
-engines**, Claude Code shows "Connected" with the owner's subscription login. Send "hello" in a new chat.
+list. Follow permissions → AI connection → invite the team → first skill → first backup. In **Admin → AI providers**,
+Claude Code shows "Connected" with the owner's subscription login. Send "hello" in a new chat.
 
 **Language.**
 - Each person: their name at the bottom left → **Settings → Profile → Language**.
@@ -275,13 +276,13 @@ scripts/install-macos.sh --check --from dist/release --allow-unsigned \
 
 ```
 install: check passed: bundle 0.1.0 (arm64) from dist/release
-install: engine claude: …/claude/versions/2.1.305 -> /Library/Application Support/mycel/app/engines/claude/<sha12>/claude (engine.claudeBin)
+install: engine claude: …/claude/versions/2.1.333 -> /Library/Application Support/mycel/app/engines/claude/<sha12>/claude (engine.claudeBin)
 install: engine codex: …/bin/codex -> /Library/Application Support/mycel/app/engines/codex/<sha12>/codex (engine.codexBin)
 install: version: no install found at /Library/Application Support/mycel (or not readable without root): fresh install of 0.1.0
 install: ports: http 127.0.0.1:47820, office TLS 0.0.0.0:8443, model proxy 127.0.0.1:47821; accounts _axserver / _axagent; id mycel
 ```
 
-Check that the `engine claude` line names 2.1.305; if Claude Code updated itself, reinstall the pin first (1.1).
+Check that the `engine claude` line names 2.1.333; if Claude Code updated itself, reinstall the pin first (1.1).
 
 Then install with the same choice:
 
@@ -356,8 +357,10 @@ What it creates:
 
 Running the installer again with the **same** bundle repairs the install. With a **newer** bundle it switches
 `app/current` to it, like an in-app update: the running version stays in `app/versions` as the roll-back version
-(Admin → System → Update → Roll back), and if the new version does not answer within 120 s or crashes 3 times the
-bootstrap goes back to the old one by itself; the installer then exits 1 and says so. An **older** bundle is only
+(Admin → System → Update → Go back; not offered when the old version cannot read the database the new one updated, see
+[Going back to the version before an update](BACKUP-RESTORE.md#going-back-to-the-version-before-an-update-linux)), and if the new version does not answer within 120 s or crashes 3 times the
+bootstrap goes back to the old one by itself (a version that is still updating a large database answers "migrating"
+and gets up to 60 minutes, `--migrate-timeout`); the installer then exits 1 and says so. An **older** bundle is only
 staged (warning); the running version stays, and the staged one is kept for a day (switch to it within that day:
 `admin.js switch <version> --restart`). The server keeps only what roll-back uses: ten minutes after it starts and then
 hourly it removes the version folders other than the current one, the previous one (`state.json`), the newest staged
@@ -388,7 +391,7 @@ them in the browser; nothing on the server's command line is needed.
 - One connection serves the whole team. Connections can be assigned to groups or people, ordered, given a monthly
   limit, switched off. When one hits its limit or is refused, the answer continues on the next one of the same engine.
 - Members can add their own connections (Settings > AI providers) by default; the owner can disable them.
-  Eligible personal connections take priority. On fresh Trina teams, one company connection can serve the whole team by default; existing saved choices persist. Connection-level consent still applies. This software setting is not permission under provider terms; use only authorized accounts and plans.
+  Eligible personal connections take priority. New Trina teams choose how to connect AI (an API key is listed first); subscription sharing (one Claude or ChatGPT plan for the whole team) is off until the owner or an admin turns it on, and existing saved choices persist. Connection-level consent still applies. This software setting is not permission under provider terms; use only authorized accounts and plans.
 
 server.json (`engine`), for operators:
 
@@ -396,7 +399,7 @@ server.json (`engine`), for operators:
 |---|---|
 | `authMode` | `"managed"` (AI connections behind the model proxy). `"subscription"` and `"proxy"` are read as `"managed"`; this release's installer still writes `"subscription"` so a rollback starts. `"local-login"`: dev / office with the Mac's own login. |
 | `credentialKinds` | the kinds this server allows, default all four: `["anthropic-oauth","anthropic-api-key","chatgpt","openai-api-key"]`. The hosted cloud's enrollment may write `["anthropic-api-key","openai-api-key"]`: subscription kinds then cannot be added and existing ones show as "off on this server" (never deleted). |
-| `modelUpstreams` | tests only: `{ "anthropic", "openai", "chatgpt", "openaiAuth", "openrouter" }` addresses (https, or http to 127.0.0.1). `modelUpstream` is the older name of `anthropic`; `openrouter` is where a hosted trial credit's answers go (default `https://openrouter.ai/api/v1`). |
+| `modelUpstreams` | tests only: `{ "anthropic", "openai", "chatgpt", "openaiAuth" }` addresses (https, or http to 127.0.0.1). `modelUpstream` is the older name of `anthropic`. |
 | `anthropicGateway` | Claude Code on another company's models through an Anthropic-compatible address (OpenRouter, DeepSeek, Kimi, GLM): `{ "baseUrl", "models": { "default", "opus"?, "sonnet"?, "haiku"? }, "label"?, "prices"? }`. Only those model ids are forwarded; Claude subscription connections (and Claude API keys added for Anthropic) are off while it is set. Not with `modelUpstreams.anthropic`. [Configuration](CONFIGURATION.md#anthropic-compatible-gateway). |
 
 Rotating the key of the stored secrets: `admin.js credentials-rekey` (same `sudo -u _axserver … admin.js` form as
@@ -426,7 +429,7 @@ otherwise be stored half, reported as stored for a year, and refused on the firs
 - No restart: legacy connection import checks the file periodically (up to five minutes); it does not reread it for every model request.
 - Diagnostics then show Claude Code as "Signed in (setup-token)". They also say when the token is older than a year
   (expired), expires within 14 days, or was refused by Claude (revoked or pasted wrong; admins also get a notice).
-- Replace the token before its displayed expiry or if the provider revokes it. `--remove` removes the legacy token file; also review any imported connection in Admin → AI providers.
+- Replace the token before its displayed expiry or if the provider revokes it. `--remove` removes the legacy token file; also review any imported connection in Admin → AI providers. Deleting the imported connection in Admin → AI providers also removes the token file (overwritten, then deleted) when the file still holds that token.
 
 ### 2.5 Codex login for the engine account (older setup)
 
@@ -492,6 +495,7 @@ Whoever can administer the server Mac can recover the owner; the Mac admin passw
 A="/Library/Application Support/mycel/root/mycel-account"
 sudo "$A" list-owners                  # who the owner is
 sudo "$A" reset-link [--username U]    # one-time link, 24 h; a new link cancels the previous one
+sudo "$A" mfa-reset --username U      # an owner or admin lost the authenticator app and the recovery codes
 sudo "$A" status
 ```
 
@@ -502,7 +506,7 @@ owner's other sessions are signed out. The tool runs the bundled account CLI as 
 
 | Where | What it shows |
 |---|---|
-| Admin → AI providers | Claude Code and Codex: "AI connections" with how many can be used now; "No AI connection. Add one in Admin > AI connections." until one is added (2.3a) or imported (2.4, 2.5). |
+| Admin → AI providers | Claude Code and Codex: "AI connections" with how many can be used now; "This engine has no AI account yet. Add one with 'Add account' below." until one is added (2.3a) or imported (2.4, 2.5). |
 | Admin → AI providers, under each engine | Each connection with its state (OK, limit reached, needs reconnect, …), this month's use and cost. |
 | Admin → System → Diagnostics | Claude Code: "Signed in (setup-token)" once the token is stored, or why not (missing, expired, refused). Model proxy: listening on 127.0.0.1:47821. Codex: a warning until 2.5 (the launcher reports the engine account's login), then "Signed in". pf, sandbox, launcher, cron.deny and Time Machine: real checks. Release signature: a warning (unsigned). |
 | A chat | Without an AI connection for that engine: "There is no AI connection for this engine. Let your admin know." With one: the engine answers. |
@@ -524,6 +528,33 @@ cd ~/trina-ax && sudo scripts/install-macos.sh --from dist/release --allow-unsig
 ```
 
 For the launcher alone, `sudo launchctl kickstart -k system/app.treesoop.mycel.launcher` is enough.
+
+### 2.7a Dev environment (the AI's commands on this Mac)
+
+The installer turns on the dev environment by default (docs/DECISIONS.md "Dev environment on a Mac team server"). The
+AI's `box_shell` commands then run on this Mac in srt's macOS sandbox (Seatbelt), each run as one of the hidden dev
+accounts `_axdev1` ... `_axdev8` (one account for one run at a time), never as the server account.
+
+- What it adds: `/opt/trina` (node 22, Python 3.13 and srt, pinned with sha256 in `scripts/system/packages.json`), the
+  dev accounts and their group `_axdev`, `/etc/sudoers.d/<id>-devenv` (the server account may start
+  `/opt/trina/devenv/run-wrap-mac` as a dev account, nothing else), an ACL on `team/` and `devenv/`, and pf rules (no dev
+  account reaches the server's ports; nothing from outside the Mac reaches a run's port 47901-47908).
+- It needs the internet once (node, Python, srt). A failure is a warning: the server runs without it. Run the installer
+  again to retry.
+- git, make and cc come from Apple's Command Line Tools. Without them a run has no git: install them with
+  `xcode-select --install` and run the installer again. ffmpeg and chromium are not installed on a Mac (a run uses
+  Homebrew's if this Mac has them in `/opt/homebrew`).
+- Project sync keeps a synced folder's history in git, and on a Mac it uses only the Command Line Tools' git
+  (`/Library/Developer/CommandLineTools/usr/bin/git`, never the `/usr/bin/git` stub). When the tools are not there,
+  the installer tries `softwareupdate` for them (at most 20 minutes, before it stops the server). A failure is a
+  warning: project sync stays off and everything else works.
+- Limits: all runs together at most half of the Mac's memory, each run at most its memory limit (a watchdog ends it),
+  at most `(kern.maxproc - 1200) / 8` processes per run, the time limits of the dev environment. There is no CPU quota:
+  runs get a lower priority (nice 10).
+- Off: `sudo scripts/install-macos.sh ... --no-dev-env` removes it and keeps it off for later repairs; `--dev-env` turns
+  it on again. `--dev-slots N` sets the number of dev accounts (2-16). `scripts/uninstall-macos.sh` removes it with the
+  server; `--delete-data` also deletes `devenv/` (the runs' homes and logs).
+- Office mode (no sudo) has no dev environment: it cannot make a separate account.
 
 ### 2.8 Menubar app (optional)
 
@@ -579,13 +610,13 @@ another office computer), verifying certificate trust, and signing in as the own
 different origin from `127.0.0.1:47820`. Check: the member shows up in Admin → Members & invites once they join.
 
 Alternatives:
-- **Add directly**: the temporary password field comes pre-filled with an easy one (a word and digits, e.g. `tiger4271`); keep it or type your own (8+ characters). At first sign-in the member only chooses a new password (the temporary one is not asked again); a temporary password stops working after 7 days.
+- **Add directly**: the temporary password field comes pre-filled with an easy one (a word and digits, e.g. `tiger4271`); keep it or type your own (8+ characters). At first sign-in the member only chooses a new password (the temporary one is not asked again); a temporary password stops working after 48 hours.
 - **Reset password** (key icon): a new temporary password (pre-filled, editable) the member must change at their next sign-in.
 - **Reset link** (person-with-key icon): a one-time link, valid for 24 hours, that you copy and hand over (no email).
   The member opens it and picks a new password, which signs them out everywhere else. A new link cancels the old
   one. The owner's own password is reset only on the server Mac (`bun run dev admin reset-link` in dev).
 
-**Mac desktop source build (advanced).** No Mac desktop DMG is published. A locally built client accepts loopback HTTP for evaluation and publicly trusted HTTPS team addresses for remote access. The office ZIP is the server bundle, not this client.
+**Mac desktop source build (advanced).** Releases since 0.5.6 publish a signed, notarized Mac DMG (`Trina-AX-<version>-mac-universal.dmg`); use it unless you need your own build. A locally built client accepts loopback HTTP for evaluation and publicly trusted HTTPS team addresses for remote access. The office ZIP is the server bundle, not this client.
 1. Build it:
    ```sh
    bun run dist:mac            # = cd desktop && bun run dist:mac
@@ -618,8 +649,12 @@ connection" with the count. A server with no team address (office network only) 
 cd desktop && bun run dist:win
 ```
 
-This writes `desktop/release/Trina-AX-Setup-<version>-win-x64.exe`; it builds on a Mac. It is unsigned, so SmartScreen
-warns: click **More info → Run anyway**. The same address rules apply.
+This writes `desktop/release/Trina-AX-Setup-<version>-win-x64.exe`; it builds on a Mac. A local build is unsigned, so
+SmartScreen warns: click **More info → Run anyway**. A Windows 11 PC with Smart App Control on blocks an unsigned
+installer with no such button (tested 2026-11-15 on Windows 11 build 26200): use the browser there until the installer
+is signed. The same address rules apply. Release installers are signed in CI with the company's SSL.com certificate once it
+is switched on ([RELEASE-CI.md](RELEASE-CI.md) 11): Windows then shows the company as the publisher, and SmartScreen stops
+warning once the release has enough downloads.
 
 **Offer the apps in the product.** Put the installers and an `index.json` in `<data>/downloads/`. Members then see
 them under **Settings → Apps → Desktop app** (signed-in people only: `/downloads/*` needs a session, with Range for
@@ -712,7 +747,10 @@ sudo -u _axserver env MYCEL_CONFIG="$B/config/server.json" "$B/app/current/bin/b
 The bootstrap can restore the prior app after startup failure (120 seconds without a response or three crashes). This does not restore database or team-file state; use a compatible release and the pre-update backup for data recovery. Full role-account replacement-host recovery has not been validated here.
 
 **Backups.**
-- Nightly after 03:00, kept 14 days: a full backup every 7 days, incremental in between.
+- Nightly at 03:00 in the team's time zone (or the team's window start on a hosted server), or as soon as the server
+  is on after a night it missed; the first one right after install. Kept 14 days (a plan file's
+  `localBackupRetentionDays` changes it; Admin › System › Backups says the number): a full backup every 7 days,
+  incremental in between.
 - **Back up now** is in Admin → System → Backups.
 - Backups hold the database and the team folder. Restoring one in Admin → System → Backups restores the
   **database only** (accounts, chats, settings) and asks for your password; the team files stay as they are. To get
@@ -778,13 +816,14 @@ queue, pf, sandbox, launcher, cron.deny, Time Machine, backups, update and relea
 | "The AI connection (model proxy) is not ready" | Production: see "Model proxy" in Diagnostics; the server retries binding every 10 s |
 | Engine "not logged in" (dev) | Run `claude` or `codex login` as the same macOS user, then refresh in Admin → AI providers |
 | "relay skipped: it needs Node 24+" | Install Node 24+ (26 recommended); the direct address still works |
-| Admin → AI providers: "Unsupported version" | Claude Code is not 2.1.305 (it updated itself). Dev chats still work; for production reinstall the pin (1.1) and run the installer again with `--engine claude=…` |
+| Admin → AI providers: "Unsupported version" | Claude Code is not 2.1.333 (it updated itself). Dev chats still work; for production reinstall the pin (1.1) and run the installer again with `--engine claude=…` |
 | An `admin.js` command ends with `error: An unknown error occurred (Unexpected)` | It was started from a folder `_axserver` cannot enter; start it with `cd / &&` (2.5) |
 | Diagnostics say to run "Repair firewall" / "Reinstall" in the menubar app | Those menubar actions do not exist yet; run the installer again (2.7) |
 | Port in use | `lsof -nP -iTCP:<port> -sTCP:LISTEN`. Dev: 19100, 19161, 19140 (with `--vite`). Production: 47820, 8443, 47821 |
 | Diagnostics: "The AI launcher is not running" | Run the command it shows; if it stops again read `/Library/Logs/mycel/crash/launcher.log` (2.7) |
 | Relay "Not registered" | `relay.teamName` missing in `server.json`, or the name is taken or reserved |
 | Owner password forgotten | Dev: `bun run dev admin reset-link`. Production: `sudo "/Library/Application Support/mycel/root/mycel-account" reset-link` (2.6a) |
+| An owner or admin lost the authenticator app and the recovery codes | Production: `sudo "/Library/Application Support/mycel/root/mycel-account" mfa-reset --username U` (2.6a); they add a new one at the next sign-in |
 | Claude token expiry (1 year) | Repeat 2.4; diagnostics warn 14 days before (counted from when the token was stored) |
 | "The team's Claude subscription is not connected yet" | Production: store the token (2.4) |
 | "The AI connection has a problem" + admin notice "token was refused" | Production: the token was revoked, expired or stored incomplete; make a new one and store it (2.4, with `tr -d '[:space:]'`) |

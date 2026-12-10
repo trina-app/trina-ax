@@ -1,10 +1,11 @@
 import { z } from 'zod'
 
-/** model_not_found, endpoint_unreachable, provider_error, output_limit: the API engine (server/src/engine/api-agent.ts) only */
+/** model_not_found, endpoint_unreachable, provider_error, output_limit, provider_busy (the provider's own 429): the API
+ * engine (server/src/engine/api-agent.ts) only */
 /** totals of one sub-agent (Claude Code AgentOutput / task_progress): tool calls, working time, tokens */
 export const AgentStats = z.object({ toolUses: z.number().int().nonnegative().optional(), ms: z.number().nonnegative().optional(), tokens: z.number().int().nonnegative().optional() })
 export type AgentStats = z.infer<typeof AgentStats>
-export const EngineErrorCode = z.enum(['auth', 'rate_limit', 'context', 'timeout', 'refused', 'crash', 'model_not_found', 'endpoint_unreachable', 'provider_error', 'output_limit'])
+export const EngineErrorCode = z.enum(['auth', 'rate_limit', 'context', 'timeout', 'refused', 'crash', 'model_not_found', 'endpoint_unreachable', 'provider_error', 'output_limit', 'provider_busy'])
 export const EngineEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('text'), delta: z.string() }),
   z.object({ type: z.literal('thinking'), delta: z.string() }),
@@ -16,20 +17,36 @@ export const EngineEvent = z.discriminatedUnion('type', [
    * the engine's structured result gives them (Claude Code's tool_use_result): the search server's own, never text a
    * model wrote (server/src/chat/turn.ts searchSources); a sub-agent's search alike. agent: what the sub-agent of an
    * Agent call did (Claude Code's AgentOutput; absent when it failed: its result is then a plain string). searchAction:
-   * what a Codex web search did when it was not a query (its item's action: a result opened, or looked inside) */
+   * what a Codex web search did when it was not a query (its item's action: a result opened, or looked inside). notRun:
+   * the engine refused the call before any tool ran (Claude Code: a tool name it does not have, input it rejected): the
+   * AI's own slip, which it tries again; no step is shown for it (server/src/chat/turn.ts). autoBlocked: Claude Code's
+   * auto mode review refused the call (docs/decisions/20261206-terminal-auto-mode.md): its reason as Claude Code gave it
+   * (a category such as "[Destructive or Unwanted Actions]" and a sentence); no tool ran, the AI goes on */
   z.object({ type: z.literal('tool_end'), id: z.string(), ok: z.boolean(), summary: z.string().optional(), output: z.string().optional(),
     sources: z.array(z.object({ title: z.string(), url: z.string() })).optional(), parentId: z.string().optional(), agent: AgentStats.optional(),
-    searchAction: z.enum(['open', 'find']).optional() }),
+    searchAction: z.enum(['open', 'find']).optional(), notRun: z.literal(true).optional(), autoBlocked: z.string().max(2000).optional() }),
   /** a sub-agent is still working (Claude Code system/task_progress): its totals so far; id = the Agent call's id */
   z.object({ type: z.literal('agent_progress'), id: z.string(), stats: AgentStats }),
   /** the engine's own report of what it was started with (Claude Code system/init): checked against the lockdown */
-  z.object({ type: z.literal('init'), tools: z.array(z.string()), agents: z.array(z.string()), mcpServers: z.array(z.string()).optional() }),
+  z.object({ type: z.literal('init'), tools: z.array(z.string()), agents: z.array(z.string()), mcpServers: z.array(z.string()).optional(), plugins: z.array(z.string()).optional() }),
   z.object({ type: z.literal('session'), sessionId: z.string() }),
+  /** the main AI's session was compacted (Claude Code's compact_boundary / microcompact_boundary system line): it no
+   * longer holds all the text it saw earlier (server/src/chat/carried-reads.ts) */
+  z.object({ type: z.literal('compacted') }),
   /** costUnknown: the provider gave no cost and the model has no list price (never recorded as free); requestId: the
-   * provider's id of the request (OpenRouter's generation id), for the log */
-  z.object({ type: z.literal('usage'), inputTokens: z.number(), outputTokens: z.number(), costUsd: z.number().optional(), costUnknown: z.boolean().optional(), requestId: z.string().optional() }),
+   * provider's id of the request (OpenRouter's generation id), for the log; running: one model call's tokens while
+   * the run goes on (Claude Code's stream), an estimate the run's own total replaces when it comes; continues: the run
+   * goes on after this call (it asked for a tool, or it was a sub-agent's; Claude Code, the API engine), so a used-up budget may stop it there */
+  z.object({ type: z.literal('usage'), inputTokens: z.number(), outputTokens: z.number(), costUsd: z.number().optional(), costUnknown: z.boolean().optional(), requestId: z.string().optional(), running: z.boolean().optional(), continues: z.boolean().optional(),
+    /** the model that answered (a running call's message_start model; the API engine's model) */
+    model: z.string().max(200).optional(),
+    /** a run's total split by model (Claude Code result.modelUsage; input = input + cache read + cache creation) */
+    byModel: z.array(z.object({ model: z.string().max(200), inputTokens: z.number(), outputTokens: z.number(), costUsd: z.number().optional() })).max(20).optional() }),
   /** status: the provider's HTTP status, when there was one */
-  z.object({ type: z.literal('error'), code: EngineErrorCode, message: z.string(), status: z.number().int().optional() }),
+  /** retryAt: a limit's reset time as the engine itself told it (Claude Code's rate_limit_event resetsAt, "limit
+   * reached|<epoch>"), server/src/chat/turn.ts limitError; weekly: the engine said a weekly (or longer) limit without a
+   * time. Absent: not known. */
+  z.object({ type: z.literal('error'), code: EngineErrorCode, message: z.string(), status: z.number().int().optional(), retryAt: z.string().optional(), weekly: z.literal(true).optional() }),
   /** the engine stopped at the per-answer limit of tool rounds (Claude Code --max-turns: the team's answerStepLimit;
    * the API engine's rounds):
    * not an error, the answer so far stands and the person may continue (server/src/chat/turn.ts stopReason) */
@@ -67,8 +84,12 @@ export const LaunchRequest = z.object({
   /** collect the session file (dir/name or one level below dir) after the turn; removeDir deletes dir afterwards */
   sessionCollect: z.object({ dir: z.string(), name: z.string(), removeDir: z.boolean() }).optional(),
   timeoutMs: z.number().int().positive(),
-  /** written to the engine's stdin, then stdin is closed */
+  /** written to the engine's stdin, then stdin is closed (unless stdinOpen) */
   stdin: z.string(),
+  /** keep the engine's stdin open after `stdin`: the server may then write {"op":"input","line"} lines into it, each one
+   * plain-text user message checked by the launcher too (native/cmd/mycel-launcher/input.go). Only a launcher whose
+   * status lists "input" in `ops` knows it; an older one ignores the flag and closes stdin as before. */
+  stdinOpen: z.literal(true).optional(),
   /** extra files written under chatDir before the run (e.g. a per-turn engine config) */
   files: z.array(z.object({ rel: z.string(), content: z.string() })).optional(),
   /** per-turn model proxy token. The launcher hands it to the engine on an inherited pipe (fd 3, read once by Claude
@@ -95,6 +116,9 @@ export const LaunchEvent = z.discriminatedUnion('ev', [
    * grew past the turn disk limit; the launcher emptied it) — linux-runtime spec 3.3.7 */
   z.object({ ev: z.literal('exit'), code: z.number(), signal: z.string().optional(), session: z.object({ b64: z.string() }).optional() }),
   z.object({ ev: z.literal('error'), message: z.string() }),
+  /** the answer to an {"op":"input"} line: taken, or refused with why (input.go). SocketLauncher keeps it for its
+   * input() promise; it never reaches the turn's event stream */
+  z.object({ ev: z.literal('input'), id: z.string().optional(), ok: z.boolean(), error: z.string().optional() }),
   /** something the server should audit (e.g. a refreshed Codex login that was not written back) */
   z.object({ ev: z.literal('note'), message: z.string() }),
 ])
@@ -111,6 +135,12 @@ export const LauncherStatus = z.object({
   /** "bwrap" | "sandbox-exec" | "none" */
   sandbox: z.string(),
   liveTurns: z.number().int().nonnegative().optional(),
+  /** the launcher stops or is about to (an update's prepare-stop, SIGTERM, a restart): it refuses new turns; "update" | "update-root" | "shutdown" | "restart" */
+  stopping: z.string().optional(),
+  /** requests this launcher knows besides turns that a server looks for: "restart" (Admin's "AI only" restart,
+   * docs/decisions/20261127-restart.md), "input" (lines into a running engine's stdin: LaunchRequest.stdinOpen). Absent
+   * from older launchers. */
+  ops: z.array(z.string()).optional(),
   dedicated: z.boolean().optional(),
   bwrapVersion: z.string().nullable().optional(),
   /** Landlock ABI the kernel offers (0 = none) */
@@ -122,6 +152,8 @@ export const LauncherStatus = z.object({
   seccomp: z.boolean().optional(),
   /** "allowed" | "denied" */
   listen: z.string().optional(),
+  /** "private": every turn has its own network namespace (only the model proxy forwarded); older launchers leave it out */
+  net: z.string().optional(),
   kernel: z.string().optional(),
   /** "delegated" | "none" | "off" */
   cgroup: z.string().optional(),
@@ -129,7 +161,10 @@ export const LauncherStatus = z.object({
   plan: z.string().optional(),
   turnMemoryMaxMiB: z.number().int().optional(),
   planError: z.string().optional(),
-  firewall: z.object({ loaded: z.boolean(), at: z.string().nullable().optional(), rules: z.number().int().optional(), problem: z.string().optional() }).nullable().optional(),
+  /** run/firewall.json as the launcher reads it; `live`: whether the rules are in effect right now (the launcher's test
+   * as the engine account before each turn, QA TC-310), `liveProblem` why not. Launchers before it leave both out. */
+  firewall: z.object({ loaded: z.boolean(), at: z.string().nullable().optional(), rules: z.number().int().optional(), problem: z.string().optional(),
+    live: z.boolean().optional(), liveProblem: z.string().optional() }).nullable().optional(),
 }).passthrough()
 export type LauncherStatus = z.infer<typeof LauncherStatus>
 /** {"op":"forget","chatId"}: delete <agent root>/<chatId> (the server cannot: the folder is the engine account's).

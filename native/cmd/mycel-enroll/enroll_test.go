@@ -10,6 +10,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -37,12 +39,14 @@ type call struct {
 
 // fakeRunner records every command and simulates the few system tools mycel-enroll uses. cp runs for real.
 type fakeRunner struct {
-	mu        sync.Mutex
-	t         *testing.T
-	calls     []call
-	labelDev  string            // what `blkid -L axdata` prints ("" = exit 2)
-	probe     map[string]string // `blkid -p DEV` output ("" or missing = exit 2, no signature)
-	lsblk     string
+	mu       sync.Mutex
+	t        *testing.T
+	calls    []call
+	labelDev string            // what `blkid -L axdata` prints ("" = exit 2)
+	probe    map[string]string // `blkid -p DEV` output ("" or missing = exit 2, no signature)
+	lsblk    string
+	// engineFn answers `bash <kit>/install-linux.sh engines --from <kit>` (nil = success)
+	engineFn  func(args []string) ([]byte, error)
 	mounted   *bool
 	adminFn   func(args []string) ([]byte, error)
 	failNames map[string]error
@@ -80,7 +84,7 @@ func (f *fakeRunner) Run(ctx context.Context, name string, args []string, stdin 
 	case name == "mount":
 		*f.mounted = true
 		return nil, nil
-	case name == "systemctl":
+	case name == "systemctl", name == "udevadm":
 		return nil, nil
 	case name == "runuser":
 		if f.adminFn != nil {
@@ -89,6 +93,11 @@ func (f *fakeRunner) Run(ctx context.Context, name string, args []string, stdin 
 		return nil, nil
 	case strings.HasSuffix(name, "/root/mycel-ctl"):
 		return []byte(`{"ok":true}`), nil
+	case name == "bash" && len(args) == 4 && strings.HasSuffix(args[0], "/install-linux.sh") && args[1] == "engines":
+		if f.engineFn != nil {
+			return f.engineFn(args)
+		}
+		return []byte("install: engine claude: 2.1.333 (d8b4eb85b7df)\ninstall: engines: done\n"), nil
 	}
 	f.t.Fatalf("unexpected command %s %v", name, args)
 	return nil, nil
@@ -228,7 +237,8 @@ type fakeCP struct {
 	teamID   *age.X25519Identity
 	objects  map[string][]byte // name -> stored (encrypted) bytes
 	badSha   bool
-	kinds    any // engine.credentialKinds in the answer (nil = absent)
+	kinds    any  // engine.credentialKinds in the answer (nil = absent)
+	keep     bool // restore.keepSignIns in the answer (a server move)
 	verify   map[string]any
 }
 
@@ -320,8 +330,11 @@ func (cp *fakeCP) enroll(w http.ResponseWriter, r *http.Request) {
 		}
 		idAge := ageEncrypt(cp.t, []byte(cp.teamID.String()+"\n"), rcpt, true)
 		var objs []map[string]any
-		for _, name := range []string{"db.sqlite.age", "team.tar.zst.age"} {
-			b := cp.objects[name]
+		for _, name := range []string{"meta.json.age", "db.sqlite.age", "team.tar.zst.age"} {
+			b, ok := cp.objects[name]
+			if !ok {
+				continue
+			}
 			sum := sha256.Sum256(b)
 			sha := hex.EncodeToString(sum[:])
 			if cp.badSha && name == "team.tar.zst.age" {
@@ -337,6 +350,9 @@ func (cp *fakeCP) enroll(w http.ResponseWriter, r *http.Request) {
 		key := bytes.Repeat([]byte{7}, 32)
 		if mode == "restore" {
 			restore["credentialsKeyAge"] = base64.StdEncoding.EncodeToString(ageEncrypt(cp.t, key, rcpt, false))
+			if cp.keep {
+				restore["keepSignIns"] = true
+			}
 		} else {
 			restore["credentialsKeyAge"] = nil
 			restore["expect"] = map[string]any{"files": 2, "bytes": 10, "schemaVersion": 105}
@@ -365,7 +381,7 @@ func TestNewMode(t *testing.T) {
 	h.e.StatusHook = func(s statusFile) { steps = append(steps, s.State+":"+s.Step) }
 	must(t, h.e.Main())
 
-	want := []string{"running:read-config", "running:data-disk", "running:seed", "running:relay-key", "running:enroll", "running:apply", "running:start", "running:done", "ok:done"}
+	want := []string{"running:read-config", "running:data-disk", "running:seed", "running:engines", "running:relay-key", "running:enroll", "running:apply", "running:start", "running:done", "ok:done"}
 	if strings.Join(steps, ",") != strings.Join(want, ",") {
 		t.Fatalf("status transitions\n got %v\nwant %v", steps, want)
 	}
@@ -582,32 +598,50 @@ func TestBadConfigRefused(t *testing.T) {
 func TestRestoreMode(t *testing.T) {
 	h := newHarness(t)
 	cp := newFakeCP(t)
+	cp.addObject("meta.json.age", []byte(`{"format":1,"id":"20261126T000000Z-full","kind":"daily","scope":"full"}`))
 	cp.addObject("db.sqlite.age", []byte("SQLITE-DB"))
 	cp.addObject("team.tar.zst.age", []byte("TEAM"))
 	h.useCP(cp)
 	h.writeEnroll("restore", cp.srv.URL)
 	h.mounted = true
-	var sawStaging string
+	// a fresh VM: an empty database and team folder that the restore replaces
+	must(t, os.MkdirAll(filepath.Join(h.e.P.Base, "data"), 0o700))
+	must(t, os.MkdirAll(filepath.Join(h.e.P.Base, "team", ".system"), 0o700))
+	must(t, os.WriteFile(filepath.Join(h.e.P.Base, "data", "app.db"), []byte("EMPTY-DB"), 0o600))
+	must(t, os.WriteFile(filepath.Join(h.e.P.Base, "data", "app.db-wal"), []byte("WAL"), 0o600))
+	var sawStaging, sawOut string
 	h.run.adminFn = func(args []string) ([]byte, error) {
-		// runuser -u axserver -- env -i … bun admin.js restore-artifacts --dir D --to BASE
+		// runuser -u axserver -- env -i … bun admin.js restore-artifacts --dir D --to <dataDir>/.restore-out
 		if args[0] != "-u" || args[1] != "axserver" || args[2] != "--" || args[3] != "env" || args[4] != "-i" {
 			t.Fatalf("not run as the server account: %v", args)
 		}
 		i := indexOf(args, "restore-artifacts")
-		if i < 0 || !strings.HasSuffix(args[i-1], "admin.js") || args[i+1] != "--dir" || args[i+3] != "--to" || args[i+4] != h.e.P.Base {
-			t.Fatalf("admin args %v", args)
+		if i < 0 || !strings.HasSuffix(args[i-1], "admin.js") || args[i+1] != "--dir" || args[i+3] != "--to" || len(args) != i+5 {
+			t.Fatalf("admin args %v (an ordinary restore ends every sign-in: no --keep-sign-ins)", args)
 		}
+		// as the real command (server/src/system/cloud-admin.ts restoreArtifacts): the target must not exist, and
+		// it holds db/app.sqlite + team/ when it succeeds
+		out := args[i+4]
+		if exists(out) {
+			return nil, fmt.Errorf("%s already exists", out)
+		}
+		must(t, os.MkdirAll(filepath.Join(out, "db"), 0o700))
+		must(t, os.MkdirAll(filepath.Join(out, "team", "Docs"), 0o700))
+		must(t, os.WriteFile(filepath.Join(out, "db", "app.sqlite"), []byte("RESTORED-DB"), 0o600))
+		must(t, os.WriteFile(filepath.Join(out, "team", "Docs", "a.md"), []byte("RESTORED-TEAM"), 0o600))
+		sawOut = out
 		sawStaging = args[i+2]
-		db, err := os.ReadFile(filepath.Join(sawStaging, "bk_0001", "db.sqlite"))
+		db, err := os.ReadFile(filepath.Join(sawStaging, "20261126T000000Z-full", "db.sqlite"))
 		if err != nil || string(db) != "SQLITE-DB" {
 			t.Fatalf("decrypted db: %q %v", db, err)
 		}
-		team, _ := os.ReadFile(filepath.Join(sawStaging, "bk_0001", "team.tar.zst"))
+		team, _ := os.ReadFile(filepath.Join(sawStaging, "20261126T000000Z-full", "team.tar.zst"))
 		chain, _ := os.ReadFile(filepath.Join(sawStaging, "chain.json"))
-		if string(team) != "TEAM" || !strings.Contains(string(chain), `"bk_0001"`) {
-			t.Fatalf("team %q chain %s", team, chain)
+		var ids []string
+		if string(team) != "TEAM" || json.Unmarshal(chain, &ids) != nil || len(ids) != 1 || ids[0] != "20261126T000000Z-full" {
+			t.Fatalf("team %q chain %s (want the JSON array of the backups' own ids, the folders renamed to them)", team, chain)
 		}
-		if h.chowned[filepath.Join(sawStaging, "bk_0001", "db.sqlite")] != [2]int{990, 990} {
+		if h.chowned[filepath.Join(sawStaging, "20261126T000000Z-full", "db.sqlite")] != [2]int{990, 990} {
 			t.Fatal("staging not given to the server account")
 		}
 		return nil, nil
@@ -628,6 +662,18 @@ func TestRestoreMode(t *testing.T) {
 	if sawStaging == "" || exists(sawStaging) {
 		t.Fatal("restore-artifacts not called or staging left behind")
 	}
+	if sawOut == "" || exists(sawOut) {
+		t.Fatal("restore-artifacts output left behind")
+	}
+	if h.read("data/app.db") != "RESTORED-DB" || h.read("team/Docs/a.md") != "RESTORED-TEAM" || exists(filepath.Join(h.e.P.Base, "data", "app.db-wal")) {
+		t.Fatal("restored database or team folder not put in place")
+	}
+	if m, _ := filepath.Glob(filepath.Join(h.e.P.Base, "data", "app.db.before-restore-*")); len(m) != 1 {
+		t.Fatalf("old database not kept aside: %v", m)
+	}
+	if m, _ := filepath.Glob(filepath.Join(h.e.P.Base, "team.before-restore-*")); len(m) != 1 {
+		t.Fatalf("old team folder not kept aside: %v", m)
+	}
 	key := filepath.Join(h.e.P.Base, "secrets", "credentials.key")
 	if h.read("secrets/credentials.key") != base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))+"\n" || modeOf(t, key) != 0o600 || h.chowned[key] != [2]int{990, 990} {
 		t.Fatal("credentials.key not written right")
@@ -640,9 +686,45 @@ func TestRestoreMode(t *testing.T) {
 	}
 }
 
+// A server move (the CP's final backup of the stopped server, restore.keepSignIns): restore-artifacts keeps the sign-ins.
+func TestRestoreMoveKeepsSignIns(t *testing.T) {
+	h := newHarness(t)
+	cp := newFakeCP(t)
+	cp.keep = true
+	cp.addObject("meta.json.age", []byte(`{"format":1,"id":"20261126T000000Z-full","kind":"manual","scope":"full"}`))
+	cp.addObject("db.sqlite.age", []byte("SQLITE-DB"))
+	cp.addObject("team.tar.zst.age", []byte("TEAM"))
+	h.useCP(cp)
+	h.writeEnroll("restore", cp.srv.URL)
+	h.mounted = true
+	must(t, os.MkdirAll(filepath.Join(h.e.P.Base, "data"), 0o700))
+	must(t, os.MkdirAll(filepath.Join(h.e.P.Base, "team"), 0o700))
+	var saw []string
+	h.run.adminFn = func(args []string) ([]byte, error) {
+		i := indexOf(args, "restore-artifacts")
+		if i < 0 {
+			t.Fatalf("admin args %v", args)
+		}
+		saw = args[i:]
+		out := args[i+4]
+		must(t, os.MkdirAll(filepath.Join(out, "db"), 0o700))
+		must(t, os.MkdirAll(filepath.Join(out, "team"), 0o700))
+		must(t, os.WriteFile(filepath.Join(out, "db", "app.sqlite"), []byte("RESTORED-DB"), 0o600))
+		return nil, nil
+	}
+	must(t, h.e.Main())
+	if len(saw) != 6 || saw[5] != "--keep-sign-ins" {
+		t.Fatalf("a move must keep the sign-ins: %v", saw)
+	}
+	if h.read("data/app.db") != "RESTORED-DB" || h.status().State != "ok" {
+		t.Fatal("restore did not finish")
+	}
+}
+
 func TestRestoreShaMismatch(t *testing.T) {
 	h := newHarness(t)
 	cp := newFakeCP(t)
+	cp.addObject("meta.json.age", []byte(`{"format":1,"id":"20261126T000000Z-full","kind":"daily","scope":"full"}`))
 	cp.addObject("db.sqlite.age", []byte("SQLITE-DB"))
 	cp.addObject("team.tar.zst.age", []byte("TEAM"))
 	cp.badSha = true
@@ -668,6 +750,7 @@ func TestRestoreShaMismatch(t *testing.T) {
 func TestVerifyMode(t *testing.T) {
 	h := newHarness(t)
 	cp := newFakeCP(t)
+	cp.addObject("meta.json.age", []byte(`{"format":1,"id":"20261126T000000Z-full","kind":"daily","scope":"full"}`))
 	cp.addObject("db.sqlite.age", []byte("SQLITE-DB"))
 	cp.addObject("team.tar.zst.age", []byte("TEAM"))
 	h.useCP(cp)
@@ -694,6 +777,35 @@ func TestVerifyMode(t *testing.T) {
 	}
 	if exists(filepath.Join(h.e.P.Base, "data", "relay", "team-key.pem")) || exists(filepath.Join(h.e.P.Base, "data", ".restore-verify")) {
 		t.Fatal("verify left a relay key or the scratch data")
+	}
+}
+
+func TestVerifyModeKeepsProblem(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		out  string
+		err  error
+		want string
+	}{
+		{"server text", `{"ok":false,"files":1,"bytes":4,"schemaVersion":105,"problem":"files 1, expected 2"}`, errors.New("exit status 1"), "files 1, expected 2"},
+		{"no answer", ``, errors.New("exit status 2: no such command"), "exit status 2: no such command"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			cp := newFakeCP(t)
+			cp.addObject("meta.json.age", []byte(`{"format":1,"id":"20261126T000000Z-full","kind":"daily","scope":"full"}`))
+			cp.addObject("db.sqlite.age", []byte("SQLITE-DB"))
+			cp.addObject("team.tar.zst.age", []byte("TEAM"))
+			h.useCP(cp)
+			h.writeEnroll("verify", cp.srv.URL)
+			h.mounted = true
+			h.run.adminFn = func(args []string) ([]byte, error) { return []byte(c.out), c.err }
+			must(t, h.e.Main())
+			st := h.status()
+			if st.Verify == nil || st.Verify.OK || !strings.Contains(st.Verify.Problem, c.want) {
+				t.Fatalf("verify status %+v", st.Verify)
+			}
+		})
 	}
 }
 
@@ -765,6 +877,15 @@ func TestStandalone(t *testing.T) {
 	must(t, h.e.Main())
 	if strings.TrimSpace(h.read("data/setup-token")) != tok || strings.Contains(h.read("config/server.json"), `"anthropic-oauth"`) {
 		t.Fatal("second standalone run changed the token or the kinds")
+	}
+	// a token written more than 48 hours ago is never printed: a new one replaces it
+	old := time.Now().Add(-49 * time.Hour)
+	must(t, os.Chtimes(filepath.Join(h.e.P.Base, "data", "setup-token"), old, old))
+	h.out.Reset()
+	must(t, h.e.Main())
+	fresh := strings.TrimSpace(h.read("data/setup-token"))
+	if fresh == tok || len(fresh) != 32 || strings.Contains(h.out.String(), tok) || !strings.Contains(h.out.String(), "token="+fresh) {
+		t.Fatalf("an expired setup token was kept or printed:\n%s", h.out.String())
 	}
 }
 
@@ -910,5 +1031,162 @@ func TestCredentialsKeyFile(t *testing.T) {
 		if _, _, err := credentialsKeyFile([]byte(bad)); err == nil {
 			t.Fatalf("%q accepted", bad)
 		}
+	}
+}
+
+func TestRestoreServerDirs(t *testing.T) {
+	h := newHarness(t)
+	cfg := filepath.Join(h.e.P.Base, "config", "server.json")
+	must(t, os.MkdirAll(filepath.Dir(cfg), 0o700))
+	// no server.json: BASE/data and BASE/team
+	_ = os.Remove(cfg)
+	if d, tr, err := h.e.serverDirs(); err != nil || d != filepath.Join(h.e.P.Base, "data") || tr != filepath.Join(h.e.P.Base, "team") {
+		t.Fatalf("default dirs %q %q %v", d, tr, err)
+	}
+	must(t, os.WriteFile(cfg, []byte(`{"dataDir":"/srv/x/data","teamRoot":"/srv/x/team","listen":{}}`), 0o600))
+	if d, tr, err := h.e.serverDirs(); err != nil || d != "/srv/x/data" || tr != "/srv/x/team" {
+		t.Fatalf("dirs from server.json %q %q %v", d, tr, err)
+	}
+	// a broken server.json is an error, not a guess
+	must(t, os.WriteFile(cfg, []byte(`{"dataDir":`), 0o600))
+	if _, _, err := h.e.serverDirs(); err == nil {
+		t.Fatal("broken server.json accepted")
+	}
+}
+
+func TestSwapInRestoredUndoesTheDatabase(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the read-only folder this test uses")
+	}
+	base := t.TempDir()
+	data, team, out := filepath.Join(base, "data"), filepath.Join(base, "team"), filepath.Join(base, "data", ".restore-out")
+	must(t, os.MkdirAll(filepath.Join(out, "db"), 0o700))
+	must(t, os.MkdirAll(filepath.Join(out, "team"), 0o700))
+	must(t, os.WriteFile(filepath.Join(out, "db", "app.sqlite"), []byte("NEW"), 0o600))
+	must(t, os.WriteFile(filepath.Join(data, "app.db"), []byte("OLD"), 0o600))
+	must(t, os.MkdirAll(filepath.Join(team, "Docs"), 0o700))
+	// BASE read-only (as root-owned BASE for a non-root process): the team folder cannot move after the database swap
+	must(t, os.Chmod(base, 0o555))
+	defer os.Chmod(base, 0o755)
+	if err := swapInRestored(out, data, team, "T"); err == nil {
+		t.Fatal("swap in a read-only BASE succeeded")
+	}
+	if b, _ := os.ReadFile(filepath.Join(data, "app.db")); string(b) != "OLD" || !exists(filepath.Join(team, "Docs")) {
+		t.Fatalf("old database or team folder not back: %q", b)
+	}
+}
+
+// ---------- engines (the image carries none: install-linux.sh engines at first boot) ----------
+
+// withKit gives the harness the image's kit folder with an install-linux.sh
+func (h *harness) withKit() string {
+	h.t.Helper()
+	kit := filepath.Join(h.root, "kit")
+	must(h.t, os.MkdirAll(kit, 0o755))
+	must(h.t, os.WriteFile(filepath.Join(kit, "install-linux.sh"), []byte("#!/bin/bash\n"), 0o755))
+	h.e.P.Kit = kit
+	return kit
+}
+
+func TestEnginesStepRunsTheKitInstallerBeforeTheToken(t *testing.T) {
+	h := newHarness(t)
+	cp := newFakeCP(t)
+	h.useCP(cp)
+	h.writeEnroll("new", cp.srv.URL)
+	h.mounted = true
+	kit := h.withKit()
+	must(t, h.e.Main())
+	calls := h.run.named("bash")
+	if len(calls) != 1 || strings.Join(calls[0].args, " ") != filepath.Join(kit, "install-linux.sh")+" engines --from "+kit {
+		t.Fatalf("engines call %+v", calls)
+	}
+	// it ran before the enroll call: the fake CP saw the request after the engines were in
+	if len(cp.requests) != 1 {
+		t.Fatalf("enroll requests %d", len(cp.requests))
+	}
+	if !strings.Contains(h.out.String(), "mycel-enroll: engines: install: engines: done") {
+		t.Fatalf("output %q", h.out.String())
+	}
+}
+
+func TestEnginesStepFailsClearlyAndNeverEnrolls(t *testing.T) {
+	h := newHarness(t)
+	cp := newFakeCP(t)
+	h.useCP(cp)
+	h.writeEnroll("new", cp.srv.URL)
+	h.mounted = true
+	h.withKit()
+	tries := 0
+	h.run.engineFn = func(args []string) ([]byte, error) {
+		tries++
+		return nil, &CmdError{Name: "bash", Code: 1, Stderr: "install: warning: something earlier\ncurl: (6) Could not resolve host: downloads.claude.ai\ninstall: downloading https://downloads.claude.ai/claude-code-releases/2.1.333/linux-x64/claude failed: this server must reach downloads.claude.ai over https (curl's reason is above)\n"}
+	}
+	err := h.e.Main()
+	if err == nil {
+		t.Fatal("enroll went on without engines")
+	}
+	if tries != 3 {
+		t.Fatalf("tries %d, want 3", tries)
+	}
+	if fmt.Sprint(h.sleeps) != "[10s 30s]" {
+		t.Fatalf("sleeps %v", h.sleeps)
+	}
+	st := h.status()
+	if st.State != "failed" || st.Step != "engines" || st.Error == nil || st.Error.Code != "engine_download_failed" ||
+		!strings.Contains(st.Error.Message, "must reach downloads.claude.ai") {
+		t.Fatalf("status %+v error %+v", st, st.Error)
+	}
+	// the one-time token is not spent: a new VM can enroll with it
+	if len(cp.requests) != 0 {
+		t.Fatalf("enroll was called %d times", len(cp.requests))
+	}
+	if len(h.run.named("systemctl")) != 0 {
+		t.Fatal("units started without engines")
+	}
+}
+
+func TestEnginesStepStopsAtTheDeadline(t *testing.T) {
+	h := newHarness(t)
+	cp := newFakeCP(t)
+	h.useCP(cp)
+	h.writeEnroll("new", cp.srv.URL)
+	h.mounted = true
+	h.withKit()
+	h.e.EngineDeadline = 20 * time.Second // no room for the 30 s pause before a third try
+	tries := 0
+	h.run.engineFn = func(args []string) ([]byte, error) {
+		tries++
+		return nil, &CmdError{Name: "bash", Code: 1, Stderr: "install: x"}
+	}
+	if h.e.Main() == nil || tries != 2 {
+		t.Fatalf("tries %d", tries)
+	}
+}
+
+func TestEnginesStepWithoutKit(t *testing.T) {
+	// no kit folder (an image built before the kit was kept): nothing to run
+	h := newHarness(t)
+	cp := newFakeCP(t)
+	h.useCP(cp)
+	h.writeEnroll("new", cp.srv.URL)
+	h.mounted = true
+	h.e.P.Kit = filepath.Join(h.root, "no-kit")
+	must(t, h.e.Main())
+	if len(h.run.named("bash")) != 0 {
+		t.Fatal("ran an installer that is not there")
+	}
+}
+
+func TestEnginesStepStandalone(t *testing.T) {
+	h := newHarness(t)
+	h.e.O.Standalone = true
+	h.e.O.DataDevice = "none"
+	h.withKit()
+	h.run.engineFn = func(args []string) ([]byte, error) {
+		return nil, &CmdError{Name: "bash", Code: 1, Stderr: "install: no network"}
+	}
+	err := h.e.Main()
+	if err == nil || !strings.Contains(err.Error(), "engine_download_failed") || !strings.Contains(err.Error(), "no network") {
+		t.Fatalf("err %v", err)
 	}
 }

@@ -4,19 +4,23 @@
 import { describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import {
   checkTeamName, keyRotationString as relayRotate, registerSigningString as relayRegister, verifyB64,
 } from '@mycel/shared/relay-protocol'
 import {
-  EnrollFile, EnrollRequest, EnrollResponse, NoticesFile, OPS_SCOPES, OpsClaimRequestSchema, OpsCreateTeamRequestSchema,
+  EnrollFile, EnrollRequest, EnrollResponse, ErrorReportsResult, GitHubAppFile, GitHubAppResult, NoticesFile, OPS_SCOPES, OpsClaimRequestSchema, OpsCreateTeamRequestSchema,
   OpsHoldRequestSchema, OpsKeyRequestSchema, OpsMaintenanceRequestSchema, OpsNoticeRequestSchema, OpsRenameRequestSchema,
   OpsSuspendRequestSchema, PlanFile, PlanResources, CredentialKind, CLOUD_DEFAULT_CREDENTIAL_KINDS, ReleaseFeed, RelayRegistrationFile, TENANT_COMMANDS, TeamSlug, TenantOnboarding, TenantStatus, EnrollStatus,
   canonicalJson, enrollResponseProblem, keyRotationString, onlySnapshotRollback, opsScopeFor, parseClaimRequest,
   parseCreateTeamRequest, parseHoldRequest, parseKeyRequest, parseMaintenanceRequest, parseNoticeRequest,
-  parseOpsAuthorizationHeader, parseRenameRequest, parseSuspendRequest, registerSigningString, tenantCommandArgv,
+  parseOpsAuthorizationHeader, parseRenameRequest, parseSuspendRequest, registerSigningString, SentryDsn, tenantCommandArgv,
   tenantCommandProblem, tenantCommandTimeoutSec, type EnrollResponseInput, type TenantCommandName,
 } from '@mycel/shared/cloud-protocol'
 import { CredentialKind as ApiCredentialKind, Username as ApiUsername } from '@mycel/shared/api'
+import { parseDsn } from '@mycel/shared/sentry-report'
+import { parseGitHubApp } from '../../server/src/integrations/github/app'
+import { parseMicrosoftApp } from '../../server/src/integrations/microsoft/app'
 import { buildVectors } from '../../shared/src/cloud-protocol/vectors.ts'
 import { VECTORS_FILE, vectorsText } from '../../scripts/cloud-protocol-vectors.ts'
 
@@ -72,12 +76,55 @@ describe('cloud-protocol: tenant commands', () => {
     expect(tenantCommandProblem('idle-wait', { max: { $gt: 1 } }, null)).not.toBeNull()
     expect(tenantCommandProblem('reset-link', { owner: true, username: 'kim' }, null)).not.toBeNull()
   })
-  test('the fifteen commands of control-plane 3.5.3, the hosting service\'s speech key and trial AI credit, and the owner recovery claim', () => {
+  test('the fifteen commands of control-plane 3.5.3, the hosting service\'s speech and error report keys, GitHub and Microsoft apps and mail service, the owner recovery claim and the data disk grow', () => {
     expect(Object.keys(TENANT_COMMANDS).sort()).toEqual([
-      'apply-plan', 'backup-prepare', 'backup-upload', 'credentials-escrow-out', 'export', 'hosted-chat-key-set', 'hosted-speech-key-set', 'idle-wait', 'notices-set',
+      'apply-plan', 'backup-prepare', 'backup-upload', 'credentials-escrow-out', 'data-grow', 'error-reports-set', 'export', 'github-app-set', 'hosted-speech-key-set', 'idle-wait', 'mail-in-set', 'mfa-reset', 'microsoft-app-set', 'notices-set',
       'owner-recovery-claimed', 'prepare-stop', 'relay-key-proof', 'relay-registration-set', 'reset-link', 'set-server-config', 'setup-token-rotate',
       'status', 'update',
     ])
+  })
+  test('mail-in-set: every value the gate lets through is one the team server reads (mailInConfig)', async () => {
+    const { mailInConfig } = await import('../../server/src/rooms/apps/mail/client')
+    for (const v of V.tenantCommands.allowed.filter((c) => c.command === 'mail-in-set')) {
+      const s = v.stdin as { url: string | null; domain: string | null }
+      expect(tenantCommandProblem('mail-in-set', {}, s)).toBeNull()
+      if (s.url) expect(mailInConfig({ MYCEL_MAIL_IN_URL: s.url, MYCEL_MAIL_IN_DOMAIN: s.domain! })).toEqual({ origin: s.url, domain: s.domain! })
+    }
+    expect(TENANT_COMMANDS['mail-in-set'].output.safeParse({ ok: true, changed: true, restarted: false }).success).toBe(true)
+  })
+  test('error-reports-set: every key the gate lets through is one parseDsn reads; the answer shape', () => {
+    const urls = V.tenantCommands.allowed.filter((c) => c.command === 'error-reports-set').map((c) => (c.stdin as { url: string | null }).url)
+    expect(urls).toContain(null)
+    for (const u of urls) if (u !== null) expect(parseDsn(u)).not.toBeNull()
+    for (const u of ['https://0000000000000000aaaaaaaaaaaaaaaa@errors.example.invalid/1 ', 'https://0000000000000000aaaaaaaaaaaaaaaa@errors.example.invalid/1=2', "https://0000000000000000aaaaaaaaaaaaaaaa@errors.example.invalid/1'", 'https://0000000000000000aaaaaaaaaaaaaaaa:pw@errors.example.invalid/1', 'https://0000000000000000aaaaaaaaaaaaaaaa@errors.example.invalid/../1']) {
+      expect(SentryDsn.safeParse(u).success).toBe(false)
+    }
+    expect(ErrorReportsResult.safeParse({ ok: true, changed: false, restarted: false }).success).toBe(true)
+    expect(ErrorReportsResult.safeParse({ ok: true, changed: true }).success).toBe(false)
+    expect(tenantCommandArgv('error-reports-set', {})).toEqual(['error-reports-set', '--json'])
+    expect(tenantCommandTimeoutSec('error-reports-set', {})).toBe(120)
+  })
+  test('microsoft-app-set: every app the gate lets through is one the server reads (and every one it refuses, the server refuses too)', () => {
+    const apps = V.tenantCommands.allowed.filter((c) => c.command === 'microsoft-app-set').map((c) => c.stdin)
+    expect(apps.length).toBeGreaterThan(1)
+    for (const a of apps) expect(parseMicrosoftApp(a)).toEqual(a as never)
+    for (const r of V.tenantCommands.refused.filter((c) => c.command === 'microsoft-app-set' && c.stdin && Object.keys(c.args).length === 0)) expect(parseMicrosoftApp(r.stdin)).toBeNull()
+    expect(tenantCommandArgv('microsoft-app-set', {})).toEqual(['microsoft-app-set', '--json'])
+    expect(tenantCommandTimeoutSec('microsoft-app-set', {})).toBe(30)
+  })
+  test('github-app-set: every app the gate lets through is one the server reads, its file far below 16 KiB; the answer shape', () => {
+    const apps = V.tenantCommands.allowed.filter((c) => c.command === 'github-app-set').map((c) => c.stdin)
+    expect(apps.length).toBeGreaterThan(1)
+    for (const a of apps) expect(parseGitHubApp(a)).toEqual(a as never)
+    const big = { clientId: 'x'.repeat(128), clientSecret: '"'.repeat(4096), slug: 'a'.repeat(100) }
+    expect(GitHubAppFile.safeParse(big).success).toBe(true)
+    expect(parseGitHubApp(big)).not.toBeNull()
+    expect(Buffer.byteLength(JSON.stringify(big) + '\n')).toBeLessThan(16_384)
+    for (const s of ['tab\there', 'é', '\u0000', ' lead']) expect(GitHubAppFile.safeParse({ clientId: 'Iv1.x', clientSecret: s }).success).toBe(false)
+    expect(GitHubAppResult.safeParse({ ok: true, changed: false }).success).toBe(true)
+    expect(GitHubAppResult.safeParse({ ok: true }).success).toBe(false)
+    expect(tenantCommandArgv('github-app-set', {})).toEqual(['github-app-set', '--json'])
+    expect(tenantCommandTimeoutSec('github-app-set', {})).toBe(30)
   })
   test('argv and timeouts', () => {
     for (const a of V.tenantCommandArgv) expect(tenantCommandArgv(a.command as TenantCommandName, a.args as never)).toEqual(a.argv)
@@ -179,6 +226,12 @@ describe('cloud-protocol: enroll', () => {
     const verify = EnrollResponse.parse({ ...base, server: null, relayRegistration: null, setupToken: null, restore })
     expect(enrollResponseProblem('verify', verify)).toBeNull()
     expect(enrollResponseProblem('restore', verify)).not.toBeNull()
+    // a server move's restore keeps the sign-ins (keepSignIns); a restore test never carries it; older answers lack it
+    const moved = EnrollResponse.parse({ ...base, setupToken: null, restore: { ...restore, credentialsKeyAge: armored, expect: null, keepSignIns: true } })
+    expect(moved.restore?.keepSignIns).toBe(true)
+    expect(enrollResponseProblem('restore', moved)).toBeNull()
+    expect(enrollResponseProblem('verify', EnrollResponse.parse({ ...base, server: null, relayRegistration: null, setupToken: null, restore: { ...restore, keepSignIns: true } }))).toMatch(/keepSignIns/)
+    expect('keepSignIns' in verify.restore!).toBe(false)
   })
 })
 
@@ -274,7 +327,7 @@ describe('cloud-protocol: relay operator API', () => {
   })
   test('Node loads relay-ops.ts directly (type stripping, no build step)', () => {
     if (!Bun.which('node')) return
-    const p = Bun.spawnSync(['node', '--disable-warning=ExperimentalWarning', '-e', `import(${JSON.stringify(path.join(DIR, 'relay-ops.ts'))}).then((m) => console.log(m.opsSigningString('get', '/ops/v1/stats', 1, '')))`])
+    const p = Bun.spawnSync(['node', '--disable-warning=ExperimentalWarning', '-e', `import(${JSON.stringify(pathToFileURL(path.join(DIR, 'relay-ops.ts')).href)}).then((m) => console.log(m.opsSigningString('get', '/ops/v1/stats', 1, '')))`])
     expect(p.exitCode).toBe(0)
     expect(p.stdout.toString()).toContain('mycel-relay-ops-v1\nGET\n/ops/v1/stats\n1\ne3b0c442')
   })

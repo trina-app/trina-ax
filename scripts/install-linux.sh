@@ -5,6 +5,8 @@
 #   sudo ./install-linux.sh install   --from <kit> [--engine claude[=FILE]] [--engine codex[=FILE]] [options]
 #   sudo ./install-linux.sh update    --from <newer kit>          (= install; switches app/current to the new version)
 #   sudo ./install-linux.sh repair    [--from <kit>]              (install again with the arguments in root/install.json)
+#   sudo ./install-linux.sh engines   [--from <kit>]              (only the engines root/install.json names that are not
+#                                                                  on disk yet: the first boot of a hosted image)
 #   sudo ./install-linux.sh uninstall [--purge] [--keep-logins]   (default: the team folder, data and config stay)
 #        ./install-linux.sh check     --from <kit> [...]          (no root: checks the system and the kit, changes nothing)
 #
@@ -14,6 +16,8 @@
 #                         checked; hosted tenants copy it from the host's read-only cache /var/cache/mycel-engines.
 #                         With FILE that ELF executable is used (version checked against the pin: hosted refuses a
 #                         different one, self-install warns). An engine installed earlier and not named stays.
+#                         With --image-mode nothing is downloaded and FILE is refused: an image never carries an
+#                         engine. The engines are recorded and `install-linux.sh engines` fetches them at first boot.
 #   --id ID               product id: /var/lib/<id>, unit names <id>-*.service, nft table inet <id> (default mycel)
 #   --server-user NAME    server account (default axserver; required with a non-default --id)
 #   --agent-user NAME     engine account (default axagent; required with a non-default --id)
@@ -46,13 +50,21 @@
 #                         installs the default groups, the same as the hosted image: CJK fonts, the dev environment's
 #                         tools (nothing is turned on: scripts/dev-env/srt/install-srt.sh does that) and the pinned
 #                         headless browser for HTML to PDF in /opt/trina/chrome-headless-shell (MYCEL_HTML_PDF_BROWSER
-#                         in /etc/default/<id>). Kept for repair / update; --no-minimal turns the default groups back on.
+#                         in /etc/default/<id>) and the Google Workspace library for Gmail, Calendar, Docs and Sheets
+#                         (a Python venv in /opt/trina/python/workspace-mcp) and the promo video's MP4 (node and the
+#                         pinned HyperFrames CLI in /opt/trina/hyperframes). Kept for repair / update; --no-minimal
+#                         turns the default groups back on.
+#   --dev-env             turn on the dev environment on srt (scripts/dev-env/srt/install-srt.sh, run from root's copy
+#                         <base>/root/dev-env-srt/): the AI's commands run in a sandbox on this server. The default on a
+#                         self-install on Debian 13 with the default groups and systemd; elsewhere it is off (Ubuntu
+#                         24.04: its systemd 255 cannot limit the run scopes with polkit; Debian 12). Team admins turn it off in the
+#                         team settings. Kept for repair / update; --no-dev-env turns it off (uninstall-srt.sh)
 #   --skip-apt            do not install distribution packages (they must already be there; the browser is still
 #                         downloaded unless --minimal)
 #   --image-mode          install only, for a template build (scripts/image/customize.sh: virt-customize, no running
 #                         systemd): install the files and the units, but enable and start nothing, write no setup code,
 #                         load no engine firewall, wait for no health. Live-kernel checks only warn (the booted VM runs
-#                         them again). Implies --hosted.
+#                         them again). Implies --hosted. The engines named are not downloaded (see --engine).
 #   --no-systemd          no systemd here (a test container): write everything but the units and print how to run
 #                         `mycel-ctl supervise` instead (not supported for real use)
 #   uninstall: --purge also deletes the data, the team folder and the accounts; --keep-logins keeps agent/codex-auth
@@ -75,9 +87,9 @@ ENGINE_CACHE=/var/cache/mycel-engines
 
 CMD=${1:-}
 case "$CMD" in
-  install|update|repair|uninstall|check) shift ;;
+  install|update|repair|engines|uninstall|check) shift ;;
   -h|--help|"") awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;;
-  *) echo "install: unknown command $CMD (install, update, repair, uninstall, check)" >&2; exit 2 ;;
+  *) echo "install: unknown command $CMD (install, update, repair, engines, uninstall, check)" >&2; exit 2 ;;
 esac
 
 ID=mycel SRV_USER="" AGT_USER="" PORT=47820 PROXY_PORT=47821 TLS_PORT=0
@@ -85,12 +97,21 @@ FROM="" HOSTED=0 PLAN="" CODEX_MODELS="" ALLOW_UNSIGNED=0 AUTO_UPDATE=1 SKIP_APT
 IMAGE_MODE=0 MINIMAL=0
 PUBLIC_HOST="" APP_CONNECTORS="" DRIVE_CLIENT=""   # "" = not given: keep what server.json has
 ENGINES=()
+DEV_ENV=""  # the dev environment on srt: 1 / 0 as given (or kept in install.json), "" = the default for this system
 SET=()   # options given on the command line (repair/update keep the rest from install.json)
 WARNINGS=()
 die() { echo "install: $*" >&2; exit 1; }
 say() { echo "install: $*"; }
 warn() { WARNINGS+=("$*"); echo "install: warning: $*" >&2; }
 val() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
+# reader_level <version folder>: the highest `-- min_compatible_reader: N` in the first lines of its migrations (1 when
+# none says more), the level that version reads (server/src/system/update.ts bundleReaderLevel)
+reader_level() {
+  local l
+  l=$(awk 'FNR <= 10 && /^--[ \t]*min_compatible_reader:[ \t]*[0-9]+[ \t]*$/ { gsub(/[^0-9]/, ""); if ($0 + 0 > m) m = $0 + 0 } END { print (m > 1 ? m : 1) }' "$1"/server/migrations/*.sql 2>/dev/null)
+  case "$l" in '' | *[!0-9]*) l=1 ;; esac
+  echo "$l"
+}
 while [ $# -gt 0 ]; do
   case "$1" in
     --from) val "$@"; FROM=$2; shift 2 ;;
@@ -113,6 +134,8 @@ while [ $# -gt 0 ]; do
     --no-app-connectors) APP_CONNECTORS=0; SET+=(appconn); shift ;;
     --google-drive-client) val "$@"; DRIVE_CLIENT=$2; shift 2 ;;
     --skip-apt) SKIP_APT=1; shift ;;
+    --dev-env) DEV_ENV=1; SET+=(devenv); shift ;;
+    --no-dev-env) DEV_ENV=0; SET+=(nodevenv); shift ;;
     --minimal) MINIMAL=1; SET+=(minimal); shift ;;
     --no-minimal) MINIMAL=0; SET+=(nominimal); shift ;;
     --no-systemd) SYSTEMD=0; SET+=(nosystemd); shift ;;
@@ -127,8 +150,11 @@ given() { local s; for s in ${SET[@]+"${SET[@]}"}; do [ "$s" = "$1" ] && return 
 ! { given auto && given noauto; } || die "--auto-update and --no-auto-update exclude each other"
 ! { given signed && given unsigned; } || die "--require-signed and --allow-unsigned exclude each other"
 ! { given minimal && given nominimal; } || die "--minimal and --no-minimal exclude each other"
+! { given devenv && given nodevenv; } || die "--dev-env and --no-dev-env exclude each other"
 ! { given auto && given hosted; } || die "--auto-update is for self-installs; the hosted service updates its tenants"
 [ "$IMAGE_MODE" = 0 ] || [ "$CMD" = install ] || die "--image-mode is for install only (a template build)"
+# the image installs no engine, so a catalog for one would be lost; the first boot installs the kit's locked catalog
+[ "$IMAGE_MODE" = 0 ] || [ -z "$CODEX_MODELS" ] || die "--codex-models does not go with --image-mode: the image installs no engine (the first boot uses the kit's locked catalog)"
 
 [ "$(uname -s)" = Linux ] || die "Linux only (macOS: scripts/install-macos.sh)"
 [ "$CMD" = check ] || [ "$(id -u)" = 0 ] || die "run as root (sudo), or \`$0 check --from <kit>\` to only check"
@@ -137,7 +163,7 @@ BASE="/var/lib/$ID"
 
 # ---- repair / update: the arguments of the earlier install (root/install.json, root-owned) ----
 INSTALL_JSON="$BASE/root/install.json"
-if [ "$CMD" = repair ] || [ "$CMD" = update ] || [ "$CMD" = uninstall ]; then
+if [ "$CMD" = repair ] || [ "$CMD" = update ] || [ "$CMD" = engines ] || [ "$CMD" = uninstall ]; then
   if [ -f "$INSTALL_JSON" ] && [ ! -L "$INSTALL_JSON" ] && [ "$(stat -c %U "$INSTALL_JSON")" = root ]; then
     j() { sed -n "s/^[[:space:]]*\"$1\":[[:space:]]*\"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}[[:space:]]*$/\1/p" "$INSTALL_JSON" | head -n 1; }
     given srv || SRV_USER=$(j serverUser)
@@ -152,6 +178,7 @@ if [ "$CMD" = repair ] || [ "$CMD" = update ] || [ "$CMD" = uninstall ]; then
     given minimal || given nominimal || { [ "$(j minimal)" = true ] && MINIMAL=1; }
     given pubhost || { h=$(j publicHost); [ "$h" = null ] || PUBLIC_HOST=$h; }
     given appconn || case "$(j appConnectors)" in true) APP_CONNECTORS=1 ;; false) APP_CONNECTORS=0 ;; esac
+    given devenv || given nodevenv || case "$(j devEnv)" in true) DEV_ENV=1 ;; false) DEV_ENV=0 ;; esac
   elif [ "$CMD" != uninstall ]; then
     die "$CMD: no earlier install of $ID ($INSTALL_JSON missing); use install"
   fi
@@ -211,9 +238,9 @@ stop_units() {
     systemctl stop "$u" >/dev/null 2>&1 || true
   done
 }
-kill_accounts() {  # every process of both accounts (repair runs; nothing may race the installer)
+kill_accounts() {  # every process of both accounts and of the dev environment's run account (repair runs; nothing may race the installer)
   local u uid _
-  for u in "$SRV_USER" "$AGT_USER"; do
+  for u in "$SRV_USER" "$AGT_USER" $(devenv_run_user); do
     uid=$(id -u "$u" 2>/dev/null) || continue
     for _ in 1 2 3 4 5 6 7 8 9 10; do
       pkill -KILL -u "$uid" >/dev/null 2>&1 || true
@@ -222,6 +249,16 @@ kill_accounts() {  # every process of both accounts (repair runs; nothing may ra
     done
     ! pgrep -u "$uid" >/dev/null 2>&1 || die "processes of $u keep running; stop them and run the installer again"
   done
+}
+# the dev environment's run account (scripts/dev-env/srt/install-srt.sh makes it; one dev environment per machine): its
+# runs are this install's when the run template is
+devenv_run_user() {
+  grep -qsx "# install=$ID" /etc/systemd/system/trina-dev@.service && getent passwd axrun >/dev/null && echo axrun || true
+}
+drop_spent_setup_code() {  # the team has its owner: the server deleted data/setup-token, so root's copy is spent too
+  # (11-11 code audit, row 120: setup/code stayed after setup and after an uninstall without --purge). Before the
+  # owner exists (no database yet, or the token still there) it stays: it is the way to set the team up.
+  if [ -f "$BASE/data/app.db" ] && [ ! -e "$BASE/data/setup-token" ]; then rm -f "$BASE/setup/code"; fi
 }
 
 # =====================================================================================================================
@@ -235,14 +272,29 @@ if [ "$CMD" = uninstall ]; then
   for u in "${UNITS[@]}"; do rm -f "$UNIT_DIR/$u"; done
   have_systemd && { systemctl daemon-reload || true; systemctl reset-failed >/dev/null 2>&1 || true; }
   kill_accounts
-  # the engine firewall table (the launcher is gone, so nothing runs as the engine account)
-  if command -v nft >/dev/null 2>&1; then nft delete table inet "$ID" >/dev/null 2>&1 || true; fi
   KEEP_AUTH=""
   if [ "$KEEP_LOGINS" = 1 ] && [ "$PURGE" = 0 ] && [ -d "$BASE/agent/codex-auth" ] && [ ! -L "$BASE/agent" ] && [ ! -L "$BASE/agent/codex-auth" ]; then
     KEEP_AUTH="$BASE/.codex-auth-kept"
     rm -rf "$KEEP_AUTH"; mv -T "$BASE/agent/codex-auth" "$KEEP_AUTH"
   fi
-  rm -rf "$BASE/app" "$BASE/root" "$BASE/run" "$BASE/run-launcher" "$BASE/agent" "$BASE/status" "$BASE/.install-tmp"
+  # the dev environment on srt (install-srt.sh, by install-linux.sh or by hand): its drop-in, polkit rule, slice and
+  # /opt/trina programs go with the install; its run data in <base>/devenv goes with --purge
+  if grep -qs MYCEL_DEV_ENV_RUNNER=srt "$UNIT_DIR/$ID-server.service.d/dev-env.conf"; then
+    U="$BASE/root/dev-env-srt/uninstall-srt.sh"
+    if [ -f "$U" ] && [ ! -L "$U" ] && [ "$(stat -c %U "$U")" = root ]; then
+      # the units are gone: it gives the run account's files back to this server account (not with --purge: the data
+      # goes) and leaves the firewall and the server alone (it ran `firewall apply` and loaded the table again after it was deleted: T2, 2026-12-03)
+      UARGS=(--id "$ID"); if [ "$PURGE" = 1 ]; then UARGS+=(--purge); else UARGS+=(--server-user "$SRV_USER"); fi
+      bash "$U" "${UARGS[@]}" || warn "uninstall-srt.sh failed; the dev environment's files may stay (scripts/dev-env/srt/uninstall-srt.sh)"
+    else
+      warn "the dev environment on srt stays (no root copy of uninstall-srt.sh): run scripts/dev-env/srt/uninstall-srt.sh --id $ID"
+    fi
+  fi
+  # the engine firewall table, after the dev environment (nothing runs as the engine account or the run account now)
+  if command -v nft >/dev/null 2>&1; then nft delete table inet "$ID" >/dev/null 2>&1 || true; fi
+  rmdir "$UNIT_DIR/$ID-server.service.d" 2>/dev/null || true  # only when empty (uninstall-srt.sh leaves the folder)
+  rm -rf "$BASE/app" "$BASE/root" "$BASE/run" "$BASE/run-launcher" "$BASE/agent" "$BASE/status" "$BASE/.install-tmp" \
+    "$BASE/.install-stage" "$BASE/.install-root-old" "$BASE/.install-root-old.new" "$BASE/.install-root-failed"
   if [ -n "$KEEP_AUTH" ]; then
     mkdir -m 700 "$BASE/agent"; mv -T "$KEEP_AUTH" "$BASE/agent/codex-auth"
     # root-owned until a reinstall gives it back (no deleted uid owns the login)
@@ -252,6 +304,7 @@ if [ "$CMD" = uninstall ]; then
   if [ "$PURGE" = 1 ]; then
     rm -rf "$BASE"
   elif [ -d "$BASE" ]; then
+    drop_spent_setup_code
     # folders and single-link files only: a hard link the server account made to some other file must not be chowned
     for d in data team config secrets setup; do
       [ -d "$BASE/$d" ] && [ ! -L "$BASE/$d" ] && find "$BASE/$d" \( -type d -o \( -type f -links 1 \) \) -exec chown -h root:root {} +
@@ -306,20 +359,20 @@ fi
 # ---- the kit: repair without --from takes the installed version, copied and verified in a root-only folder ----
 ITMP="$BASE/.install-tmp"
 RKIT="$BASE/.install-kit"
-if [ "$CMD" = repair ] && [ -z "$FROM" ]; then
+if { [ "$CMD" = repair ] || [ "$CMD" = engines ]; } && [ -z "$FROM" ]; then
   # the installed copy is used only when it verifies as a signed release (below, without --allow-unsigned), also on an
   # install that accepts unsigned versions: a signed version there is as trustworthy as anywhere
   CURV=$(readlink "$BASE/app/current" 2>/dev/null | sed -n 's#^versions/\([0-9A-Za-z][0-9A-Za-z.+_-]*\)$#\1#p')
-  [ -n "$CURV" ] || die "repair: app/current names no version; give --from <kit>"
-  [ -x "$BASE/root/mycel-ctl" ] && [ "$(stat -c %U "$BASE/root/mycel-ctl")" = root ] || die "repair: root/mycel-ctl missing; give --from <kit>"
-  [ ! -L "$BASE" ] && [ ! -L "$BASE/app" ] && [ ! -L "$BASE/app/versions" ] && [ ! -L "$BASE/app/versions/$CURV" ] || die "repair: a link in the install folder; give --from <kit>"
+  [ -n "$CURV" ] || die "$CMD: app/current names no version; give --from <kit>"
+  [ -x "$BASE/root/mycel-ctl" ] && [ "$(stat -c %U "$BASE/root/mycel-ctl")" = root ] || die "$CMD: root/mycel-ctl missing; give --from <kit>"
+  [ ! -L "$BASE" ] && [ ! -L "$BASE/app" ] && [ ! -L "$BASE/app/versions" ] && [ ! -L "$BASE/app/versions/$CURV" ] || die "$CMD: a link in the install folder; give --from <kit>"
   trap 'rm -rf "$RKIT"' EXIT
   rm -rf "$RKIT"; mkdir -m 700 "$RKIT"
   mkdir -p "$RKIT/app"
   # a root-only copy first: the server account can change app/versions, never this copy (verified, then installed)
   cp -a --no-preserve=ownership "$BASE/app/versions/$CURV" "$RKIT/app/$CURV"
   chown -R root:root "$RKIT"
-  "$BASE/root/mycel-ctl" verify-bundle "$RKIT/app/$CURV" >/dev/null || die "repair: the installed version $CURV is not a signed release that verifies against the release key (an unsigned build cannot be checked: root cannot trust it); give --from <kit>"
+  "$BASE/root/mycel-ctl" verify-bundle "$RKIT/app/$CURV" >/dev/null || die "$CMD: the installed version $CURV is not a signed release that verifies against the release key (an unsigned build cannot be checked: root cannot trust it); give --from <kit>"
   printf '%s\n' "$CURV" > "$RKIT/VERSION"
   FROM="$RKIT"
 fi
@@ -346,8 +399,6 @@ for f in mycel-bootstrap mycel-launcher mycel-sandbox mycel-ctl mycel-account se
   [ -f "$KROOT/$f" ] || die "$KROOT/$f missing (not a Linux kit? bun scripts/build-bundle.ts --os linux)"
 done
 for f in bin/bun bin/pandoc server/src/main.js server/src/admin.js server/src/account.js server/src/office-worker.js native/mycel-gate native/mycel-bridge native/mycel-safeops; do [ -f "$BUNDLE/$f" ] || die "$BUNDLE/$f missing"; done
-# root/mycel-boxd is not in the list above: a repair without --from uses the installed version, and a version from before
-# the kit had mycel-boxd has no such file (every kit from now on has it: build-bundle.ts LINUX_ROOT_NATIVE)
 if [ "$ALLOW_UNSIGNED" = 0 ] && [ ! -f "$BUNDLE/manifest.sig" ]; then die "the kit is not signed (use --allow-unsigned for development builds)"; fi
 
 # ---- 1) system checks (also `check`) ----
@@ -357,12 +408,25 @@ OSID=$(. /etc/os-release && echo "${ID:-}"); OSVER=$(. /etc/os-release && echo "
 OS_OK=0
 case "$OSID:$OSVER" in debian:12|debian:13|ubuntu:24.04) OS_OK=1 ;; esac
 [ "$OS_OK" = 1 ] || die "unsupported system $OSID $OSVER: Debian 12/13 or Ubuntu 24.04 only (spec 1)"
+# ---- the dev environment on srt: on or off for this install (DEVENV_ON), and why not (DEVENV_WHY). A hosted server gets it
+# from its image (scripts/image/files/mycel-devenv-boot, by plan); a self-install runs install-srt.sh after the server
+# answers (step 15). install-srt.sh supports Debian 13 and Ubuntu 24.04 (runs are instances of a root-installed
+# template unit, so polkit gets the unit name on systemd 255; AppArmor: srt's apply-seccomp inherits <ID>-bwrap).
+DEVENV_ON=0 DEVENV_WHY=""
+if [ "$HOSTED" = 1 ]; then
+  { given devenv || given nodevenv; } && die "--dev-env and --no-dev-env are for self-installs; a hosted server's plan decides"
+elif [ "$DEV_ENV" = 0 ]; then DEVENV_WHY="off (--no-dev-env)"
+elif [ "$MINIMAL" = 1 ]; then DEVENV_WHY="off: --minimal leaves out its tools (the default groups)"
+elif [ "$SYSTEMD" = 0 ]; then DEVENV_WHY="off: it needs systemd (its slice and polkit rule)"
+elif [ "$OSID:$OSVER" != debian:13 ] && [ "$OSID:$OSVER" != ubuntu:24.04 ]; then DEVENV_WHY="off: install-srt.sh supports Debian 13 and Ubuntu 24.04 only (this is $OSID $OSVER)"
+else DEVENV_ON=1; fi
+[ "$DEV_ENV" != 1 ] || [ "$DEVENV_ON" = 1 ] || [ "$HOSTED" = 1 ] || die "--dev-env: the dev environment is ${DEVENV_WHY#off: }"
 MACH=$(uname -m)
 case "$MACH" in x86_64) ARCH=amd64 ;; aarch64) ARCH=arm64 ;; *) die "unsupported processor $MACH (x86_64 or aarch64)" ;; esac
 if [ "$ARCH" = amd64 ] && ! grep -qw sse4_2 /proc/cpuinfo; then die "this x86_64 processor has no SSE4.2 (bun and Claude Code need it; in a VM use CPU type x86-64-v2 or host)"; fi
 # image mode: a check of the live kernel only warns (the build runs in a chroot or appliance; the booted VM checks again)
 imgwarn() { if [ "$IMAGE_MODE" = 1 ]; then warn "image mode: $*"; else die "$*"; fi; }
-if [ "$SYSTEMD" = 1 ] && [ "$IMAGE_MODE" = 0 ] && ! have_systemd; then die "no systemd here; use --no-systemd (test containers only)"; fi
+if [ "$SYSTEMD" = 1 ] && [ "$IMAGE_MODE" = 0 ] && ! have_systemd; then die "no systemd here: Trina AX needs a Linux server or VM with systemd. A plain Docker container is not supported (docs/site/operate/install.md). Test containers only: --no-systemd"; fi
 [ "$(stat -fc %T /sys/fs/cgroup 2>/dev/null)" = cgroup2fs ] || imgwarn "cgroup v2 (unified) is required; /sys/fs/cgroup is $(stat -fc %T /sys/fs/cgroup 2>/dev/null || echo missing)"
 
 # ---- 2) the kit's programs are ELF for this processor; the kit verifies (manifest + release signature) ----
@@ -377,7 +441,6 @@ elf_arch() {
   case "$mach" in 3e00) echo amd64 ;; b700) echo arm64 ;; *) echo "elf-$mach" ;; esac
 }
 KIT_ELFS=("$BUNDLE/bin/bun" "$BUNDLE/native/mycel-gate" "$BUNDLE/native/mycel-bridge" "$KROOT/mycel-bootstrap" "$KROOT/mycel-launcher" "$KROOT/mycel-sandbox" "$KROOT/mycel-ctl")
-[ ! -f "$KROOT/mycel-boxd" ] || KIT_ELFS+=("$KROOT/mycel-boxd")
 for f in "${KIT_ELFS[@]}"; do
   a=$(elf_arch "$f")
   [ "$a" = "$ARCH" ] || die "${f#"$FROM"/} is $a, this server is $ARCH: use the $ARCH kit"
@@ -427,11 +490,28 @@ elif [ "$MINIMAL" = 1 ]; then
   warn "this kit has no list of system packages (root/packages.json): --minimal changes nothing"
 fi
 
+# an engine on disk: app/engines/<name>/current names a <sha12> folder that holds the program (no links on the way)
+engine_present() {  # name
+  local t
+  t=$(readlink "$BASE/app/engines/$1/current" 2>/dev/null || true)
+  [[ "$t" =~ ^[0-9a-f]{12}$ ]] && [ ! -L "$BASE/app/engines/$1" ] && [ -f "$BASE/app/engines/$1/$t/$1" ] && [ ! -L "$BASE/app/engines/$1/$t/$1" ]
+}
+# `engines`: the engines root/install.json names whose program is not on disk. A hosted image records them without
+# downloading them (--image-mode); mycel-enroll runs this at first boot, before any unit starts.
+if [ "$CMD" = engines ]; then
+  [ ${#ENGINES[@]} -eq 0 ] || die "engines takes no --engine: it installs the engines $INSTALL_JSON names"
+  for name in $(sed -n 's/^[[:space:]]*"engines":[[:space:]]*\[\([^]]*\)\].*$/\1/p' "$INSTALL_JSON" | head -n 1 | tr -d '" ' | tr ',' ' '); do
+    case "$name" in claude|codex) ;; *) die "$INSTALL_JSON: unknown engine \"$name\"" ;; esac
+    engine_present "$name" || ENGINES+=("$name")
+  done
+fi
 # engine requests: NAME or NAME=FILE
 CLAUDE_REQ="" CODEX_REQ="" CLAUDE_FILE="" CODEX_FILE=""
 for spec in ${ENGINES[@]+"${ENGINES[@]}"}; do
   name=${spec%%=*} file=""
   case "$spec" in *=*) file=${spec#*=}; [ -n "$file" ] || die "--engine $name= names no file" ;; esac
+  # an image is published: it never carries an engine (Claude Code is not ours to hand out), not even one given here
+  [ -z "$file" ] || [ "$IMAGE_MODE" = 0 ] || die "--image-mode: an image carries no engine binary; give --engine $name without a file (it is downloaded at first boot)"
   case "$name" in
     claude) [ -z "$CLAUDE_REQ" ] || die "--engine claude given twice"; CLAUDE_REQ=1; CLAUDE_FILE=$file ;;
     codex) [ -z "$CODEX_REQ" ] || die "--engine codex given twice"; CODEX_REQ=1; CODEX_FILE=$file ;;
@@ -447,6 +527,140 @@ for spec in ${ENGINES[@]+"${ENGINES[@]}"}; do
   fi
 done
 
+download() {  # url sha256 size out
+  local url=$1 sha=$2 size=$3 out=$4 host
+  [[ "$url" =~ ^https://[A-Za-z0-9./_+%-]+$ ]] || die "engines.lock.json: bad address $url"
+  # bounded: a host that does not answer, or a download that stalls, fails here with curl's reason (mycel-enroll tries
+  # again and reports it); a slow line still finishes
+  curl --proto =https --proto-redir =https --tlsv1.2 -fsSL --retry 3 --connect-timeout 30 --speed-limit 51200 --speed-time 120 \
+    -o "$out" "$url" || { host=${url#https://}; die "downloading $url failed: this server must reach ${host%%/*} over https (curl's reason is above)"; }
+  [ "$(sha256sum "$out" | cut -d' ' -f1)" = "$sha" ] || { rm -f "$out"; die "$url: SHA-256 does not match engines.lock.json"; }
+  if [[ "$size" =~ ^[1-9][0-9]*$ ]] && [ "$(stat -c %s "$out")" != "$size" ]; then rm -f "$out"; die "$url: size does not match engines.lock.json"; fi
+}
+from_cache() {  # name sha256 file-name out: the host's read-only engine cache (hosted tenants, spec 3.5.2)
+  local c="$ENGINE_CACHE/$1/${2:0:12}/$3"
+  [ -f "$c" ] && [ ! -L "$c" ] || return 1
+  cp "$c" "$4" && [ "$(sha256sum "$4" | cut -d' ' -f1)" = "$2" ] || { rm -f "$4"; return 1; }
+}
+# the pinned engines named without FILE: $DL_WORK/engine-<name>, a Linux program of this arch (step 8 installs it).
+# --image-mode downloads none: an image never carries an engine (install_engines records them for the first boot).
+fetch_engines() {
+  local name req src stage sha url size member
+  [ "$IMAGE_MODE" = 0 ] || return 0
+  for name in claude codex; do
+    if [ "$name" = claude ]; then req=$CLAUDE_REQ src=$CLAUDE_FILE; else req=$CODEX_REQ src=$CODEX_FILE; fi
+    [ -n "$req" ] && [ -z "$src" ] || continue
+    stage="$DL_WORK/engine-$name"
+    sha=$(lockget "$name" sha256) url=$(lockget "$name" url) size=$(lockget "$name" size)
+    if [ "$name" = claude ]; then
+      from_cache claude "$sha" claude "$stage" || download "$url" "$sha" "$size" "$stage"
+    else
+      member=$(lockget codex member)
+      [[ "$member" =~ ^[A-Za-z0-9._-]+$ ]] || die "engines.lock.json: bad codex member name"
+      if ! from_cache codex "$sha" codex "$stage"; then
+        download "$url" "$sha" "$size" "$DL_WORK/codex.tar.gz"
+        mkdir -m 700 "$DL_WORK/codex-x"
+        tar -xzf "$DL_WORK/codex.tar.gz" -C "$DL_WORK/codex-x" --no-same-owner --no-same-permissions "$member" || die "codex: $member not in the release archive"
+        [ -f "$DL_WORK/codex-x/$member" ] && [ ! -L "$DL_WORK/codex-x/$member" ] || die "codex: $member is not a file"
+        mv "$DL_WORK/codex-x/$member" "$stage"; rm -rf "$DL_WORK/codex-x" "$DL_WORK/codex.tar.gz"
+      fi
+    fi
+    [ "$(elf_arch "$stage")" = "$ARCH" ] || die "engine $name: the download is not a Linux $ARCH program"
+  done
+}
+# the engine's version, as the engine account inside bwrap with no network (root never runs an engine)
+engine_version() {  # path
+  runuser -u "$AGT_USER" -- /usr/bin/env -i PATH=/usr/bin:/bin bwrap --unshare-all --die-with-parent --new-session \
+    --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin \
+    --ro-bind /etc/ld.so.cache /etc/ld.so.cache --ro-bind "$1" /engine --proc /proc --dev /dev --tmpfs /tmp \
+    --setenv HOME /tmp --setenv TMPDIR /tmp --setenv DISABLE_AUTOUPDATER 1 --chdir /tmp -- /engine --version 2>/dev/null \
+    | head -n 1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true
+}
+# install_engines: the engines named (downloaded by fetch_engines, or --engine FILE) into app/engines, and CLAUDE_CMD /
+# CODEX_CMD for the config and the launcher. --image-mode installs none: it records them at their current path, and
+# `install-linux.sh engines` (mycel-enroll, first boot) puts the program there before any unit starts.
+install_engines() {
+  local name req src cmd pin stage ftype sha dir got t deferred cat_rel c
+  CLAUDE_CMD="" CODEX_CMD=""
+  for name in claude codex; do
+    deferred=0
+    if [ "$name" = claude ]; then req=$CLAUDE_REQ src=$CLAUDE_FILE; else req=$CODEX_REQ src=$CODEX_FILE; fi
+    cmd="$BASE/app/engines/$name/current/$name"
+    pin=$(lockget "$name" version)
+    if [ -n "$req" ] && [ -z "$src" ] && [ "$IMAGE_MODE" = 1 ]; then
+      deferred=1
+      say "engine $name $pin: not in the image; downloaded and checked at first boot (install-linux.sh engines)"
+    elif [ -n "$req" ]; then
+      stage="$ITMP/engine-$name"; rm -f "$stage"
+      if [ -n "$src" ]; then
+        cp "$src" "$stage"
+        if [ "$name" = claude ]; then
+          # a dynamically linked Claude Code must use the glibc loader (no musl build on a glibc system, no wrapper)
+          ftype=$(file -bL "$stage" 2>/dev/null || true)
+          case "$ftype" in
+            *"dynamically linked"*) case "$ftype" in *"interpreter /lib64/ld-linux-x86-64.so.2"*|*"interpreter /lib/ld-linux-aarch64.so.1"*) ;; *) die "engine claude: $src is not linked against this system's glibc loader ($ftype)" ;; esac ;;
+          esac
+        fi
+      else
+        # downloaded and checked by fetch_engines (6b: before the stop)
+        mv "$DL_WORK/engine-$name" "$stage"
+      fi
+      sha=$(sha256sum "$stage" | cut -c1-12)
+      dir="$BASE/app/engines/$name/$sha"
+      mk "$SRV_USER" "$AGT_GRP" 750 "$BASE/app/engines/$name"
+      mk "$SRV_USER" "$AGT_GRP" 750 "$dir"
+      put "$stage" "$SRV_USER" "$AGT_GRP" 750 "$dir/$name"
+      rm -f "$stage"
+      sync "$dir/$name" || die "engine $name: writing it to the disk failed"
+      # a folder: some file systems refuse fsync on one (EINVAL), as fsyncPath in the server tolerates; warn, go on
+      sync "$dir" "$BASE/app/engines/$name" || warn "engine $name: syncing its folders failed (the file system may not sync folders)"
+      got=$(engine_version "$dir/$name")
+      if [ -n "$pin" ] && [ "$got" != "$pin" ]; then
+        # image mode: the version check runs the engine in bwrap, and the build has no user namespaces. A download (or
+        # cache copy) already matched the pinned SHA-256, so an empty answer only warns; a wrong version still stops.
+        if [ "$IMAGE_MODE" = 1 ] && [ -z "$got" ] && [ -z "$src" ]; then
+          warn "image mode: engine $name: --version cannot run here (no user namespaces); the file matched the pinned SHA-256 of $pin"
+        elif [ "$HOSTED" = 1 ]; then die "engine $name: version ${got:-unknown}, the kit pins $pin (hosted tenants run only the pinned version)"
+        else warn "engine $name: version ${got:-unknown}, the kit pins $pin (the lockdown tests ran with $pin)"; fi
+      fi
+      nolink "$BASE/app/engines/$name"
+      # a rename of a new link: app/engines/<name>/current is never missing, not even for a moment or after a power loss
+      rm -f "$BASE/app/engines/$name/.current-install"
+      ln -s "$sha" "$BASE/app/engines/$name/.current-install"
+      chown -h "$SRV_USER:$AGT_GRP" "$BASE/app/engines/$name/.current-install"
+      mv -f -T "$BASE/app/engines/$name/.current-install" "$BASE/app/engines/$name/current"
+      sync "$BASE/app/engines/$name" || warn "engine $name: syncing app/engines/$name after the switch failed (the file system may not sync folders)"
+      say "engine $name: ${got:-version unknown} ($sha)"
+    else
+      if engine_present "$name"; then
+        say "engine $name: keeping the one installed earlier ($(readlink "$BASE/app/engines/$name/current"))"
+      else
+        cmd=""
+      fi
+    fi
+    if [ "$name" = claude ]; then CLAUDE_CMD=$cmd; else CODEX_CMD=$cmd; fi
+    if [ "$name" = codex ] && [ -n "$cmd" ] && [ "$deferred" = 0 ]; then
+      # the locked model catalog next to Codex (no shell, no code mode, no apply_patch for any model)
+      dir="$BASE/app/engines/codex/$(readlink "$BASE/app/engines/codex/current")"
+      if [ -n "$CODEX_MODELS" ]; then
+        [ -f "$CODEX_MODELS" ] && [ ! -L "$CODEX_MODELS" ] || die "--codex-models: $CODEX_MODELS is not a file"
+        CAT_MJS=""
+        for c in "$(dirname "$0")/macos/codex-catalog.mjs" "$(dirname "$0")/linux/codex-catalog.mjs" "$FROM/codex-catalog.mjs" "$KROOT/codex-catalog.mjs"; do [ -f "$c" ] && { CAT_MJS=$(cd "$(dirname "$c")" && pwd -P)/$(basename "$c"); break; }; done
+        [ -n "$CAT_MJS" ] || die "--codex-models needs codex-catalog.mjs (scripts/macos/ in the repository)"
+        cp "$CODEX_MODELS" "$ITMP/models_cache.json"
+        kitbun "$CAT_MJS" "$ITMP/models_cache.json" "$ITMP/model_catalog.json" >/dev/null || die "could not lock the Codex model catalog from $CODEX_MODELS"
+        put "$ITMP/model_catalog.json" "$SRV_USER" "$AGT_GRP" 640 "$dir/model_catalog.json"
+      elif [ -n "$req" ] || [ ! -f "$dir/model_catalog.json" ]; then
+        cat_rel=$(lockget codex modelCatalog)
+        if [ -n "$cat_rel" ] && [[ "$cat_rel" =~ ^[A-Za-z0-9._/-]+$ ]] && [[ "$cat_rel" != *..* ]] && [ -f "$BUNDLE/$cat_rel" ]; then
+          put "$BUNDLE/$cat_rel" "$SRV_USER" "$AGT_GRP" 640 "$dir/model_catalog.json"
+        elif [ ! -f "$dir/model_catalog.json" ]; then
+          warn "no Codex model catalog (the kit has none; pass --codex-models <models_cache.json>); Codex turns stay off until there is one"
+        fi
+      fi
+    fi
+  done
+}
 if [ "$CMD" = check ]; then
   say "check: system $OSID $OSVER $ARCH, cgroup v2$([ "$SYSTEMD" = 1 ] && echo ", systemd")"
   say "check: kit $VERSION ($ARCH) from $FROM verifies$([ "$ALLOW_UNSIGNED" = 1 ] && echo " (unsigned allowed)")"
@@ -460,6 +674,10 @@ if [ "$CMD" = check ]; then
     if pk_artifacts "$PROFILE" | grep -qx chrome-headless-shell; then
       say "check: browser chrome-headless-shell $(pk_art chrome-headless-shell "linux-$ARCH" version) -> $PK_OPT/chrome-headless-shell (MYCEL_HTML_PDF_BROWSER in /etc/default/$ID)"
     fi
+    for PY in $(pk_pythons "$PROFILE"); do say "check: python $PY $(pk_py "$PY" version) -> $PK_OPT/python/$PY (a venv; pip installs the list's wheels by sha256)"; done
+    if pk_artifacts "$PROFILE" | grep -qx hyperframes; then
+      say "check: video node $(pk_art node "linux-$ARCH" version) -> $PK_OPT/node, HyperFrames $(pk_art hyperframes any version) -> $PK_OPT/hyperframes (npm ci from the pinned lock)"
+    fi
   fi
   if PF=$("$CTL_KIT" preflight "${PREFLIGHT_ARGS[@]}" 2>&1); then say "check: preflight ok: $(printf '%s' "$PF" | tr -d '\n' | cut -c1-400)"
   else
@@ -472,6 +690,7 @@ if [ "$CMD" = check ]; then
     if [ -n "$f" ]; then say "check: engine $n: $f -> $BASE/app/engines/$n/<sha12>/$n (pinned version $(lockget "$n" version))"
     else say "check: engine $n $(lockget "$n" version): download $(lockget "$n" url) (sha256 $(lockget "$n" sha256 | cut -c1-12)…)"; fi
   done
+  say "check: packages, the browser, Python programs and engines are installed while a running server keeps running; it stops only to switch versions"
   CUR_T=$(readlink "$BASE/app/current" 2>/dev/null || true)
   case "$CUR_T" in
     versions/"$VERSION") say "check: version $VERSION is installed: repair" ;;
@@ -481,7 +700,192 @@ if [ "$CMD" = check ]; then
   say "check: id $ID ($DEPLOYMENT), accounts $SRV_USER / $AGT_USER, http 127.0.0.1:$PORT, model proxy 127.0.0.1:$PROXY_PORT, TLS $([ "$TLS_PORT" = 0 ] && echo off || echo "0.0.0.0:$TLS_PORT")"
   exit 0
 fi
+# ---- `engines`: the missing engines only (above); nothing else changes and no unit is stopped. The launcher refuses to
+# start without its engine program, so mycel-enroll runs this at first boot before it starts the units. ----
+if [ "$CMD" = engines ]; then
+  if [ -z "$CLAUDE_REQ$CODEX_REQ" ]; then say "engines: every engine $INSTALL_JSON names is on disk"; exit 0; fi
+  { id -u "$SRV_USER" && id -u "$AGT_USER"; } >/dev/null 2>&1 || die "engines: the accounts $SRV_USER and $AGT_USER do not exist (run install)"
+  # root writes into app/engines, which the server account owns: only while none of its processes (or the engine
+  # account's) runs, as install does after its stop (safe-fs.sh). At first boot nothing runs yet.
+  for u in "$SRV_USER" "$AGT_USER"; do
+    ! pgrep -u "$u" >/dev/null 2>&1 || die "engines: processes of $u run; stop the server first: sudo systemctl stop $ID-server.service $ID-launcher.service, then run this again and start them"
+  done
+  SRV_GRP=$SRV_USER; AGT_GRP=$AGT_USER
+  # shellcheck disable=SC2034  # used by safe-fs.sh
+  SAFE_ROOTS=("$BASE")
+  # shellcheck source=linux/safe-fs.sh
+  . "$KROOT/safe-fs.sh"
+  rm -rf "$ITMP"; mkdir -m 700 "$ITMP"; chown root:root "$ITMP"
+  # an earlier run that was killed (mycel-enroll's deadline) left its downloads: root-only folders of this installer,
+  # half an hour old (never those of an installer that runs now)
+  find /var/tmp -maxdepth 1 -type d -name 'mycel-install.*' -user root -mmin +30 -exec rm -rf {} + 2>/dev/null || true
+  DL_WORK=$(mktemp -d /var/tmp/mycel-install.XXXXXX)
+  trap 'rm -rf "$KIT_WORK" "$RKIT" "$ITMP" "$DL_WORK"' EXIT
+  fetch_engines
+  mk "$SRV_USER" "$AGT_GRP" 750 "$BASE/app/engines"
+  install_engines
+  say "engines: done"
+  exit 0
+fi
 trap 'rm -rf "$KIT_WORK" "$RKIT" "$ITMP"' EXIT
+
+# BEGIN update space and rollback
+# QA TC-339: an update with about 1 GB free stopped both units, ran out of space copying the new version, and exited
+# with the units stopped, root/VERSION at the new version while the old app was current, and a half copy filling the
+# disk. Now: free space is checked before anything stops, the new version is copied while the server still runs, and a
+# failure after the stop puts root's files back and starts the units that ran before.
+# tests/unit/install-linux-space.test.ts runs the text between BEGIN and END.
+STAGE="$BASE/.install-stage"        # root-only (700): the new version, copied while the server runs
+ROOT_OLD="$BASE/.install-root-old"  # root/ as it was before step 7 (hard links: no space), put back by a failure
+PHASE=running WAS_ACTIVE=() DEST_NEW=0 OLD_CURRENT="" UNITS_DONE=0
+dev_of() { stat -c %d "$1" 2>/dev/null; }
+# the nearest folder of PATH that exists (a fresh install has no $BASE yet)
+existing_dir() { local p=$1; while [ ! -d "$p" ]; do p=$(dirname "$p"); done; printf '%s\n' "$p"; }
+kb_of() { local s=0 f; for f in "$@"; do [ -e "$f" ] || continue; s=$(( s + $(du -sk "$f" | cut -f1) )); done; echo "$s"; }
+free_kb() { df -Pk "$(existing_dir "$1")" | awk 'NR==2 {print $4}'; }
+gb() { awk -v k="$1" 'BEGIN { printf "%.1f GB", k / 1048576 }'; }
+# need_space PATH KB: refuse before anything changed when the file system of PATH has less than KB plus a margin free
+SPACE_MARGIN_KB=$(( 512 * 1024 ))
+need_space() {
+  local have need=$(( $2 + SPACE_MARGIN_KB ))
+  have=$(free_kb "$1" 2>/dev/null) || have=""
+  [[ "$have" =~ ^[0-9]+$ ]] || die "cannot read the free space of $1 (df); nothing was changed"
+  [ "$have" -ge "$need" ] && return 0
+  local what="the server keeps running"; [ "$CMD" = install ] && what="nothing was installed"
+  die "not enough free space for $VERSION on the disk of $1: it needs about $(gb "$need") free, it has $(gb "$have"). Nothing was changed and $what. Free some space (old backups in Admin › System › Backups, apt's cache: sudo apt-get clean) and run it again."
+}
+# need_on PATH KB: KB more is written on the file system of PATH (check_space adds them up per file system)
+declare -A NEED_KB=() NEED_AT=()
+need_on() { local d; d=$(dev_of "$(existing_dir "$1")"); NEED_KB[$d]=$(( ${NEED_KB[$d]:-0} + $2 )); NEED_AT[$d]=${NEED_AT[$d]:-$1}; }
+check_space() { local d; for d in "${!NEED_KB[@]}"; do need_space "${NEED_AT[$d]}" "${NEED_KB[$d]}"; done; }
+# space_for_version: what this run writes on each file system (need_on): the version (a fresh copy), root's files (the
+# old ones stay until the end, for a roll-back), engines from another disk or from --engine FILE, and the copy of the
+# database the server makes before it migrates. A half copy an earlier run left (app/versions/<v>.partial) is removed
+# after the stop: it counts as free.
+space_for_version() {
+  local f
+  NEED_KB=() NEED_AT=()
+  need_on "$BASE/app/versions" $(( $(kb_of "$BUNDLE") - $(kb_of "$BASE/app/versions/$VERSION.partial") ))
+  need_on "$BASE" $(( - $(kb_of "$STAGE") ))   # a stage a killed run left: removed before the copy
+  need_on "$BASE/root" "$(kb_of "$KROOT" "$BUNDLE/bin/pandoc" "$BUNDLE/native/mycel-safeops")"
+  for f in "$CLAUDE_FILE" "$CODEX_FILE"; do [ -z "$f" ] || need_on "$BASE/app/engines" "$(kb_of "$f")"; done
+  for f in "${DL_WORK:-/nonexistent}"/engine-*; do
+    [ ! -f "$f" ] || [ "$(dev_of "$f")" = "$(dev_of "$(existing_dir "$BASE/app/engines")")" ] || need_on "$BASE/app/engines" "$(kb_of "$f")"
+  done
+  need_on "$BASE/data" "$(kb_of "$BASE/data/app.db")"
+  # (the copy is made in $STAGE, on the install folder's disk: a second disk for app/ needs it on both)
+  [ "$(dev_of "$(existing_dir "$BASE")")" = "$(dev_of "$(existing_dir "$BASE/app/versions")")" ] || need_on "$BASE" "$(kb_of "$BUNDLE")"
+}
+# drop_stale: what a run that did not finish left on the disk, removed before the copy needs the space (QA TC-339: an
+# installer before this check left app/versions/<v>.partial filling the disk, so every new run ran out of space again).
+# The partial of the version this run installs is never used by the server; links are not followed (rm -rf removes a
+# link itself) and a version folder behind a link is left alone. After the update lock: a `mycel-ctl update` that ran
+# has finished with its own <v>.partial.
+drop_stale() {
+  rm -rf "$STAGE"
+  if [ -d "$BASE/app/versions" ] && [ ! -L "$BASE/app" ] && [ ! -L "$BASE/app/versions" ] && [ -e "$BASE/app/versions/$VERSION.partial" ]; then
+    rm -rf "$BASE/app/versions/$VERSION.partial"
+    say "removed app/versions/$VERSION.partial, left by an earlier run that did not finish"
+  fi
+}
+# refresh_units: a failure after the root files changed and before step 13 put the new units in: the units are rendered
+# from the root files in place, so the new root programs never start from the old units' flags (best effort)
+# shellcheck disable=SC2317  # (called by on_exit, which runs from the EXIT trap)
+refresh_units() {
+  local d f r=1
+  [ "$SYSTEMD" = 1 ] && [ "$UNITS_DONE" = 0 ] && [ -x "$BASE/root/mycel-ctl" ] || return 0
+  d=$(mktemp -d) || return 1
+  if "$BASE/root/mycel-ctl" render-units --base "$BASE" --out "$d" >/dev/null 2>&1; then
+    r=0
+    for f in "$d"/*; do [ -f "$f" ] && install -m 644 "$f" "$UNIT_DIR/$(basename "$f")" && chown root:root "$UNIT_DIR/$(basename "$f")" || r=1; done
+    [ "$r" = 1 ] || systemctl daemon-reload >/dev/null 2>&1 || r=1
+  fi
+  rm -rf "$d"
+  return "$r"
+}
+# The units that run now, so a failure starts exactly these again (an admin's stopped unit stays stopped).
+record_active() {
+  have_systemd || return 0
+  local u
+  for u in "$ID-firewall.timer" "$ID-launcher.service" "$ID-server.service" "$ID-update.timer"; do
+    # (a unit that is still starting counts: seen in a VM, the launcher a moment after an earlier start)
+    case "$(systemctl is-active "$u" 2>/dev/null || true)" in active|activating|reloading) WAS_ACTIVE+=("$u") ;; esac
+  done
+}
+# root/ before step 7 changes it: every file there is replaced by a rename or by `install` (which unlinks first), so
+# hard links keep the old files at no extra space
+# (made under another name and renamed when complete: a copy that stopped half way is never put back)
+keep_root() {
+  rm -rf "$ROOT_OLD" "$ROOT_OLD.new"
+  [ -d "$BASE/root" ] && [ ! -L "$BASE/root" ] || return 0
+  if ! cp -al "$BASE/root" "$ROOT_OLD.new"; then rm -rf "$ROOT_OLD.new"; die "keeping a copy of $BASE/root failed"; fi
+  mv -T "$ROOT_OLD.new" "$ROOT_OLD"
+}
+# The EXIT trap of an install, update or repair. Before the stop, and once the units run again at the end (PHASE=started),
+# it only cleans up. In between, a failure:
+# - before app/current switched (PHASE=stopped): root/ goes back to the copy (root/VERSION too), the new version folder
+#   this run made and the staged copy are removed, and the units that ran start again on the version that ran;
+# - after the switch (PHASE=switched), or once the last steps began without a switch (PHASE=committed: the engine
+#   firewall, config and units are of the new root files): root/ stays new (the new version needs it), units rendered
+#   from it when step 13 had not put them in yet, and the units start again; after a switch the bootstrap goes back to
+#   the previous version by itself when the new one does not start.
+# A second Ctrl-C or a closed SSH session while it puts things back is ignored: it never leaves root/ half swapped.
+# shellcheck disable=SC2317  # (it runs from the EXIT trap)
+on_exit() {
+  local rc=$? u started=()
+  trap '' INT TERM HUP PIPE
+  set +e
+  if [ "$rc" -ne 0 ] && { [ "$PHASE" = stopped ] || [ "$PHASE" = switched ] || [ "$PHASE" = committed ]; }; then
+    local units_note=""
+    [ "$PHASE" = stopped ] || refresh_units || units_note=" (the units could not be rendered from the new root files: run the installer again)"
+    if [ "$PHASE" = stopped ]; then
+      if [ -d "$ROOT_OLD" ]; then
+        rm -rf "$BASE/.install-root-failed"
+        if mv -T "$BASE/root" "$BASE/.install-root-failed" 2>/dev/null && mv -T "$ROOT_OLD" "$BASE/root"; then
+          rm -rf "$BASE/.install-root-failed"
+        else
+          [ -d "$BASE/root" ] || mv -T "$BASE/.install-root-failed" "$BASE/root"
+          echo "install: putting back $BASE/root failed; run the installer again (repair)" >&2
+        fi
+      fi
+      rm -rf "${DEST:-/nonexistent}.partial"
+      if [ "$DEST_NEW" = 1 ] && [ -n "${DEST:-}" ] && [ "$(readlink "$BASE/app/current" 2>/dev/null)" != "versions/$VERSION" ]; then rm -rf "$DEST"; fi
+    fi
+    if have_systemd; then
+      for u in ${WAS_ACTIVE[@]+"${WAS_ACTIVE[@]}"}; do systemctl start "$u" >/dev/null 2>&1 && started+=("$u"); done
+    fi
+    if [ "$PHASE" = stopped ]; then
+      echo "install: the $CMD did not finish (exit $rc). $BASE/root is as it was$([ -n "$OLD_CURRENT" ] && echo " and ${OLD_CURRENT#versions/} is still the app")$([ ${#started[@]} -gt 0 ] && echo "; started again: ${started[*]}"). See the message above, then run it again." >&2
+    else
+      if [ "$PHASE" = switched ]; then
+        echo "install: the $CMD did not finish after the switch to $VERSION (exit $rc)$([ ${#started[@]} -gt 0 ] && echo "; started again: ${started[*]} (the server goes back to ${OLD_CURRENT#versions/} by itself if $VERSION does not start)")$units_note. See the message above." >&2
+      else
+        echo "install: the $CMD did not finish in its last steps (exit $rc): the root files of $VERSION stay$([ ${#started[@]} -gt 0 ] && echo "; started again: ${started[*]}")$units_note. See the message above, then run it again." >&2
+      fi
+    fi
+    [ ${#started[@]} -eq ${#WAS_ACTIVE[@]} ] || echo "install: not every unit started again: sudo systemctl start ${WAS_ACTIVE[*]}" >&2
+  fi
+  rm -rf "$KIT_WORK" "$RKIT" "$ITMP" "${DL_WORK:-}" "$STAGE" "$ROOT_OLD" "$ROOT_OLD.new"
+  exit "$rc"
+}
+# stage_version: the kit's version copied to $STAGE/$VERSION (a root-only folder: the server account cannot reach it
+# while its processes run), owned by the server account, on the disk. Step 9 renames it into app/versions.
+stage_version() {
+  rm -rf "$STAGE"; mkdir -m 700 "$STAGE"; chown root:root "$STAGE"
+  cp -a --no-preserve=ownership "$BUNDLE" "$STAGE/$VERSION" || { rm -rf "$STAGE"; die "copying $VERSION to $STAGE failed (is the disk full?)"; }
+  chown -R "$SRV_USER:$SRV_GRP" "$STAGE/$VERSION"
+  # the modes mycel-ctl's copyTree gives (folders 755, programs 755, other files 644), never the kit's own: the launcher
+  # and the engine sandbox (another account) read app/current/native, and `repair` copies an installed version whose
+  # files an app-only update of 0.5.6/0.5.7 left 0640/0750 (server umask 027)
+  find "$STAGE/$VERSION" -type d -exec chmod 755 {} +
+  find "$STAGE/$VERSION" -type f -perm /111 -exec chmod 755 {} +
+  find "$STAGE/$VERSION" -type f ! -perm /111 -exec chmod 644 {} +
+  # on disk before it gets its name (QA TC-279): after a power loss, a version whose files never reached the disk fails
+  # the bootstrap's check, the server rolls back to the version before, which may not read the migrated DB, and stops.
+  # sync -f: one syncfs of the file system with the new version, not an fsync per file.
+  sync -f "$STAGE/$VERSION" || { rm -rf "$STAGE"; die "writing $VERSION to the disk failed"; }
+}
+# END update space and rollback
 
 # ---- 2b) public address, app connectors and the Google Drive client: checked before anything changes ----
 # (runs on every install / repair / update; the server account still runs here, so its files are read with O_NOFOLLOW,
@@ -536,6 +940,10 @@ fs.writeFileSync(e.MYCEL_I_OUT, JSON.stringify(out, null, 2) + "\n", { mode: 0o6
   rm -f "$KIT_WORK/drive-in.json"
 fi
 
+# ---- 2c) free space for the new version, before packages and downloads use any (QA TC-339; again before the stop) ----
+space_for_version
+check_space
+
 # ---- 3) distribution packages: the list's groups for this system (root/packages.json). The always groups stop the
 # install when they cannot be installed or are below their floor; the default groups (not with --minimal) only warn:
 # the server runs without them, and a repair tries again. ----
@@ -554,7 +962,12 @@ if [ "$LIST_OK" = 1 ]; then
   fi
   SYNC_RESULT=ok SYNC_DETAIL=""
   if [ "$SKIP_APT" = 0 ]; then
+    # apt prints nothing here: on a new server this step takes several minutes (LibreOffice, fonts, the browser's
+    # libraries) and looked hung (QA on WSL2, 2026-11-27); a line every minute says it still runs
+    # shellcheck disable=SC2034 # packages.sh reads it (pk__heartbeat)
+    PK_APT_HEARTBEAT=60
     say "installing packages: ${PKGS[*]}"
+    say "(on a new server the packages take several minutes; a line every minute shows that it is still working)"
     pk_apt_install -- "${PKGS[@]}" || die "apt-get install failed (see above)"
     for batch in browser rest; do
       if [ "$batch" = browser ]; then B=(${BPKGS[@]+"${BPKGS[@]}"}); else B=(${EXTRA[@]+"${EXTRA[@]}"}); fi
@@ -628,6 +1041,14 @@ elif [ "$RESTRICT_USERNS" = 1 ]; then
   say "AppArmor: bwrap may already create user namespaces here (another profile allows it); no profile added"
 fi
 userns_ok || imgwarn "bwrap cannot create a user namespace as an unprivileged account (kernel.unprivileged_userns_clone=0, user.max_user_namespaces=0, a container without nesting, or an AppArmor profile in the way)"
+# every turn gets its own network namespace (QA TC-309): mycel-sandbox needs CAP_SYS_ADMIN + CAP_NET_ADMIN of the
+# turn's user namespace from bwrap. A distribution profile that strips them (e.g. a bwrap-userns-restrict AppArmor
+# profile) would make every turn fail; say so now, in plain words
+netns_ok() { runuser -u nobody -- bwrap --unshare-user --unshare-pid --disable-userns --die-with-parent --cap-drop ALL \
+  --cap-add CAP_SYS_ADMIN --cap-add CAP_NET_ADMIN --ro-bind / / --proc /proc --dev /dev unshare -n true >/dev/null 2>&1; }
+if userns_ok && ! netns_ok; then
+  imgwarn "bwrap cannot give an AI turn its own network here (an AppArmor or SELinux policy removes namespace capabilities from bwrap's sandbox); every answer would fail. Allow /usr/bin/bwrap user namespaces without restriction (see /etc/apparmor.d/$ID-bwrap)"
+fi
 # nftables works here (a container needs CAP_NET_ADMIN in its own network namespace)
 { nft add table inet mycel_probe && nft delete table inet mycel_probe; } >/dev/null 2>&1 || imgwarn "nft cannot add a table (needs nf_tables and CAP_NET_ADMIN in this network namespace)"
 if PF=$("$CTL_KIT" preflight "${PREFLIGHT_ARGS[@]}" 2>&1); then
@@ -675,6 +1096,8 @@ ensure_account() {  # name comment home
   [ "$(id -gn "$name")" = "$name" ] || die "$name's primary group is $(id -gn "$name"), not $name"
   loginctl disable-linger "$name" >/dev/null 2>&1 || true
 }
+# axrun is the dev environment's run account (scripts/dev-env/srt/install-srt.sh): never the server's or the engine's
+[ "$SRV_USER" != axrun ] && [ "$AGT_USER" != axrun ] || die "axrun is the dev environment's run account; give --server-user and --agent-user other names"
 ensure_account "$SRV_USER" "$PRODUCT_NAME server ($ID)" "$BASE/data"
 ensure_account "$AGT_USER" "$PRODUCT_NAME AI engine ($ID)" "$BASE/agent/home"
 # the engine account is in no other group (the server reaches it only through run-launcher's group ownership)
@@ -684,7 +1107,7 @@ SRV_GRP=$SRV_USER; AGT_GRP=$AGT_USER
 AGT_GID=$(id -g "$AGT_USER")
 say "accounts: $SRV_USER=$SRV_UID $AGT_USER=$AGT_UID"
 
-# ---- stop the units and every process of both accounts before touching their folders ----
+# ---- wait for an update that runs ----
 # an update that holds root/.update.lock (mycel-ctl update) is replacing root files: wait for it instead of racing it
 # (as long as the update job may take: TimeoutStartSec=2h)
 # (the lock stays with this installer until it exits; stop_units then stops an update job that is still only waiting)
@@ -694,6 +1117,64 @@ if [ -d "$BASE/root" ] && [ ! -L "$BASE/root" ] && command -v flock >/dev/null 2
   exec 9<"$BASE/root/.update.lock"   # flock(2) needs no write access
   flock -n 9 || { say "waiting for an update that is running (mycel-ctl update)"; flock -w 7200 9 || die "an update (mycel-ctl update) is still running after 2 hours; run the installer again when it is done"; }
 fi
+# ---- 6b) the slow steps, while the server still runs: an update or a repair stops it only for the switch ----
+# The distribution packages are in (3). Here the pinned headless browser and the list's Python programs are downloaded,
+# built and started once next to the versions in use (packages.sh prepares them in folders of their own and leaves
+# current as it is), and the engines named with --engine are downloaded and checked. After the stop below, steps 7b and 8
+# only switch to them, so a slow mirror or download does not add to the time the team server is down.
+# (After the update lock above: a `mycel-ctl update` that runs finishes first and cannot switch these away.)
+# Root-only, on disk (/tmp may be a small tmpfs); removed when the installer ends.
+DL_WORK=$(mktemp -d /var/tmp/mycel-install.XXXXXX)
+trap on_exit EXIT
+# a signal (Ctrl-C, a closed SSH session) goes through the same trap: the units are never left stopped
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+PY_NOT_READY=" "
+VIDEO_READY=0
+if [ "$LIST_OK" = 1 ]; then
+  if pk_artifacts "$PROFILE" | grep -qx chrome-headless-shell; then
+    say "browser: preparing chrome-headless-shell $(pk_art chrome-headless-shell "linux-$ARCH" version) while the server runs"
+    pk_browser_prepare "$PK_OPT/chrome-headless-shell" "linux-$ARCH" || { warn "the pinned headless browser was not installed (see above)"; SYNC_RESULT=$(pk_worse "$SYNC_RESULT" incomplete); }
+  fi
+  # (a repair without --from reads the installed version's packages.sh, which may be older than this script: without
+  # pk_python_prepare, step 7b builds the venv as before)
+  if declare -F pk_python_prepare >/dev/null; then
+    for PY in $(pk_pythons "$PROFILE"); do
+      say "python: preparing $PY $(pk_py "$PY" version) while the server runs"
+      # not in a subshell: pk_python_install below knows what this run built (PK_PY_PREPARED)
+      pk_python_prepare "$PK_OPT/python/$PY" "$PY" || PY_NOT_READY+="$PY "
+    done
+  fi
+  # the promo video's node and HyperFrames CLI (the video group; a repair with an older packages.sh has no pk_video_*)
+  if pk_artifacts "$PROFILE" | grep -qx hyperframes && declare -F pk_video_prepare >/dev/null; then
+    say "video: preparing node and HyperFrames $(pk_art hyperframes any version) while the server runs"
+    # not in a subshell: pk_video_install below knows what this run built (PK_HF_PREPARED)
+    if pk_video_prepare "$PK_OPT/hyperframes" "linux-$ARCH"; then VIDEO_READY=1; else warn "the promo video's MP4 tools were not installed (see above)"; fi
+  fi
+fi
+fetch_engines
+
+# ---- free space again (the packages and downloads above took some), then the new version copied while the server
+# still runs (QA TC-339). Nothing has stopped yet, so a refusal changes nothing. ----
+drop_stale
+space_for_version
+check_space
+# The copy: in a root-only folder of the install folder (the server account owns app/versions, and its processes still
+# run: root copies and chowns only where they cannot reach), renamed into app/versions after the stop. A first install
+# (no install folder yet) copies after the stop, as before.
+STAGED=0
+if [ -d "$BASE" ] && [ ! -L "$BASE" ] && [ "$(stat -c %u "$BASE")" = 0 ]; then
+  say "copying $VERSION while the server runs"
+  stage_version
+  STAGED=1
+fi
+
+# ---- stop the units and every process of both accounts before touching their folders ----
+# from here on a failure starts the units that run now again (on_exit)
+OLD_CURRENT=$(readlink "$BASE/app/current" 2>/dev/null || true)
+rm -rf "$ROOT_OLD" "$ROOT_OLD.new" "$BASE/.install-root-failed"   # (an earlier run that was killed: never put back a copy from then)
+record_active
+PHASE=stopped
 stop_units
 kill_accounts
 
@@ -736,6 +1217,7 @@ mk "$SRV_USER" "$AGT_GRP" 2750 "$BASE/run/tools"
 # (macOS gives new files the folder's group by itself.)
 mk "$AGT_USER" "$SRV_GRP" 2750 "$BASE/run-launcher"
 mk root root 755 "$BASE/root"
+keep_root
 
 # ---- 7) root-owned files ----
 # root/VERSION names the kit the root programs came from. An older kit (re-run to repair after in-app updates) leaves
@@ -747,77 +1229,66 @@ if [[ "$ROOT_V" =~ ^[0-9A-Za-z][0-9A-Za-z.+_-]{0,49}$ ]] && [ "$(kitbun "$ADMIN_
   ROOT_KEEP=1
   warn "the root programs (bootstrap, launcher, sandbox helper, mycel-ctl) stay at $ROOT_V, newer than this kit ($VERSION); to go back, uninstall (the data is kept) and install $VERSION"
 fi
-# BEGIN boxd restart
+# BEGIN box runner retire
 # native/cmd/mycel-ctl/update_test.go runs the text between BEGIN and END.
-BOXD_SOCK=/run/mycel-boxd/boxd.sock
-boxd_sum() { if [ -f "$BASE/root/mycel-boxd" ]; then sha256sum "$BASE/root/mycel-boxd" | cut -d' ' -f1; fi; }
-# Says why boxes do not work, or nothing. The unit is Type=simple, so `systemctl restart` is done when the process starts,
-# and the socket file of the old process stays until boxd ends its checks: ask boxd. boxd takes this request from root.
-boxd_problem() {
-  python3 -I - "$BOXD_SOCK" <<'BOXD_ASK'
-import json, socket, sys, time
-end = time.time() + 30
-while True:
-    try:
-        s = socket.socket(socket.AF_UNIX)
-        s.settimeout(5)
-        s.connect(sys.argv[1])
-        s.sendall(b'{"op":"status"}\n')
-        st = json.loads(s.makefile().readline())
-        if st.get("ev") == "status" and not st.get("available"):
-            print("boxes are not available:", st.get("reason"))
-        break
-    except (OSError, ValueError):
-        if time.time() > end:
-            print("no answer on", sys.argv[1])
-            break
-        time.sleep(0.5)
-BOXD_ASK
+# The box runner of the dev environment is gone (docs/DECISIONS.md "Dev environment: box runner removed, srt only"). The
+# same step as retireBoxRunner in native/cmd/mycel-ctl/update.go: the service of scripts/dev-env/install-trial.sh (up to
+# v0.5.0-beta.1), its drop-in of the team server (only when it names the box socket and not srt: install-srt.sh writes
+# the same file) and root/mycel-boxd go. The team server is stopped here (stop_units) and starts after the
+# daemon-reload below. The box state stays: box folders were mounts of project folders, and a delete through a mount
+# deletes team files (docs/INSTALL-LINUX.md "Removed: the box runner"). Every step is a warning, never a stop.
+box_mounts() { findmnt -rn -o TARGET 2>/dev/null | grep -E "^($BASE/boxd|$BASE/boxd-storage|/var/lib/mycel-boxd|/run/mycel-boxd)(/|\$)" | sort -r || true; }
+retire_box_runner() {
+  local unit="$UNIT_DIR/mycel-boxd.service" dropin="$UNIT_DIR/$ID-server.service.d/dev-env.conf" done=0 p m left=""
+  if [ "$SYSTEMD" = 1 ] && have_systemd && [ -f "$unit" ]; then
+    systemctl disable --now mycel-boxd.service >/dev/null 2>&1 || warn "mycel-boxd.service did not stop"
+    # the boxes run in the box account's own systemd session, not in the service; their mounts are host mounts
+    if id mycel-devbox >/dev/null 2>&1; then
+      runuser -u mycel-devbox -- env XDG_RUNTIME_DIR="/run/user/$(id -u mycel-devbox)" podman rm -af -t 5 >/dev/null 2>&1 \
+        || warn "the boxes of mycel-devbox did not stop"
+    fi
+    for m in $(box_mounts); do umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null || true; done
+    [ -z "$(box_mounts)" ] || warn "box mounts are still there: $(box_mounts | tr '\n' ' '). Do not delete below them; reboot, then remove the box state"
+    rm -f "$unit" /usr/local/sbin/mycel-boxd && done=1
+    systemctl reset-failed mycel-boxd.service >/dev/null 2>&1 || true
+    say "the box runner of the dev environment is removed: mycel-boxd.service and its boxes are stopped and its unit file is gone"
+  fi
+  if [ -f "$dropin" ] && grep -qs MYCEL_BOXD_SOCK "$dropin" && ! grep -qs MYCEL_DEV_ENV_RUNNER=srt "$dropin"; then
+    rm -f "$dropin"; rmdir "$(dirname "$dropin")" 2>/dev/null || true; done=1
+    warn "the dev environment is off: $dropin turned on the removed box runner. To use the dev environment, install srt: scripts/dev-env/srt/install-srt.sh"
+  fi
+  rm -f "$BASE/root/mycel-boxd"
+  [ "$done" = 1 ] || return 0
+  for p in "$BASE/boxd" "$BASE/boxd-storage" /var/lib/mycel-boxd /var/lib/mycel-boxd-trial /home/mycel-devbox; do [ ! -e "$p" ] || left="$left $p"; done
+  [ -z "$left" ] || warn "the box state stays:$left (and the account mycel-devbox). docs/INSTALL-LINUX.md \"Removed: the box runner\" says how to remove it"
 }
-# The same rule as restartBoxd in native/cmd/mycel-ctl/update.go: a start of boxd stops the boxes that run, so only a
-# changed program comes here, and only a service that runs this file restarts. A service that an administrator stopped
-# stays stopped; a failed one restarts. Without this step the old process runs on from a deleted file. The team server
-# is stopped here (stop_units) and starts after this step. The server works without boxes, so a failure is a warning.
-boxd_restart() {  # the boxd_sum from before the install
-  local unit="$UNIT_DIR/mycel-boxd.service" out why
-  [ "$SYSTEMD" = 1 ] && have_systemd && [ -f "$unit" ] || return 0
-  [ "$1" != "$(boxd_sum)" ] || return 0
-  case $'\n'"$(cat "$unit")" in
-    *$'\n'"ExecStart=$BASE/root/mycel-boxd "*) ;;
-    *) warn "mycel-boxd.service does not run $BASE/root/mycel-boxd, so it keeps the old program: run scripts/dev-env/install-trial.sh again"; return 0 ;;
-  esac
-  if [ "$(systemctl is-active mycel-boxd.service 2>/dev/null || true)" = inactive ]; then
-    say "mycel-boxd.service is stopped, so it stays stopped: its next start runs the new mycel-boxd"
-    return 0
-  fi
-  if ! out=$(systemctl restart mycel-boxd.service 2>&1); then
-    warn "restart of mycel-boxd.service failed, so boxes may not work: $out (journalctl -u mycel-boxd, then \`sudo systemctl restart mycel-boxd\`)"
-    return 0
-  fi
-  why=$(boxd_problem 2>&1 || true)
-  if [ -n "$why" ]; then
-    warn "mycel-boxd.service restarted, but boxes may not work: $why (journalctl -u mycel-boxd)"
-    return 0
-  fi
-  say "mycel-boxd changed: mycel-boxd.service restarted; boxes that ran have stopped and start again at their next use"
-}
-# END boxd restart
+# END box runner retire
 rootfile() {  # mode name
   if [ "$ROOT_KEEP" = 1 ] && [ -f "$BASE/root/$2" ] && [ ! -L "$BASE/root/$2" ]; then return 0; fi
   nolink "$BASE/root/$2"
   install -o root -g root -m "$1" "$KROOT/$2" "$BASE/root/$2" || die "installing root/$2 failed"
 }
-for f in mycel-bootstrap mycel-launcher mycel-sandbox mycel-ctl mycel-account set-claude-token; do rootfile 755 "$f"; done
-# the dev environment's root helper. It runs only from here, never from a version folder (the server account owns those),
-# and only when scripts/dev-env/install-trial.sh added its service: this file alone changes nothing. A kit without it (a
-# repair from an older installed version) leaves the file in place.
-BOXD_BEFORE=$(boxd_sum)
-[ ! -f "$KROOT/mycel-boxd" ] || rootfile 755 mycel-boxd
-boxd_restart "$BOXD_BEFORE"
+# mycel-ctl first (as in mycel-ctl update, update.go ctlProgram): a reset after any root program changed then leaves the
+# new mycel-ctl, whose `status` says "AN UPDATE DID NOT FINISH" (0.4.0's has no such check; QA TC-340 retest). The new
+# mycel-ctl works with the old programs and units until the rest are in.
+for f in mycel-ctl mycel-bootstrap mycel-launcher mycel-sandbox mycel-account set-claude-token; do rootfile 755 "$f"; done
+retire_box_runner
 rootfile 644 safe-fs.sh
 # the one list of system packages, its flat copy and its reader: `mycel-ctl update` syncs this machine to them
 # (packages.sh sync) and compares root/packages.synced with the list. A kit from before the list has none.
 for f in packages.json packages.flat packages.sh; do [ ! -f "$KROOT/$f" ] || rootfile 644 "$f"; done
+# the promo video's HyperFrames lock (the sync of the video group installs from root/hyperframes/)
+if [ -f "$KROOT/hyperframes/package-lock.json" ]; then
+  mk root root 755 "$BASE/root/hyperframes"
+  for f in hyperframes/package.json hyperframes/package-lock.json; do rootfile 644 "$f"; done
+fi
+# the dev environment's install files (root/dev-env-srt/, a kit since this change): root runs install-srt.sh and
+# uninstall-srt.sh from this root-owned copy only, never from app/ (the server account's)
+if [ -d "$KROOT/dev-env-srt" ]; then
+  mk root root 755 "$BASE/root/dev-env-srt"
+  mk root root 755 "$BASE/root/dev-env-srt/system"
+  for f in "$KROOT"/dev-env-srt/* "$KROOT"/dev-env-srt/system/*; do [ -f "$f" ] && rootfile 644 "${f#"$KROOT"/}"; done
+fi
 # the unit templates go with the root programs (mycel-ctl render-units and update read them from root/systemd/)
 mk root root 755 "$BASE/root/systemd"
 for t in firewall.service firewall.timer launcher.service server.service update.service update.timer slice; do rootfile 644 "systemd/$t.in"; done
@@ -860,7 +1331,7 @@ install -o root -g root -m 644 "$ITMP/firewall.conf.json" "$BASE/root/firewall.c
 if [ "$LIST_OK" = 1 ]; then
   BROWSER_V=""
   if pk_artifacts "$PROFILE" | grep -qx chrome-headless-shell; then
-    pk_browser_prepare "$PK_OPT/chrome-headless-shell" "linux-$ARCH" || { warn "the pinned headless browser was not installed (see above)"; SYNC_RESULT=$(pk_worse "$SYNC_RESULT" incomplete); }
+    # (downloaded and tested in 6b: here only current moves; a version that is not ready leaves one that runs)
     if BROWSER=$(pk_browser_switch "$PK_OPT/chrome-headless-shell" "linux-$ARCH"); then
       pk_set_env "/etc/default/$ID" MYCEL_HTML_PDF_BROWSER "$BROWSER" || die "writing /etc/default/$ID failed"
       BROWSER_V=$(pk__current_version "$PK_OPT/chrome-headless-shell")
@@ -873,114 +1344,31 @@ if [ "$LIST_OK" = 1 ]; then
   else
     pk_set_env "/etc/default/$ID" MYCEL_HTML_PDF_BROWSER "" || die "writing /etc/default/$ID failed"
   fi
+  # the list's Python programs (default groups): a venv each in /opt/trina/python/<name>, current -> the pinned one. The
+  # server finds the program there by itself; a failure only warns (Gmail, Calendar, Docs and Sheets stay off)
+  # (built in 6b; one that failed there is not built again while the server is stopped: a current that runs stays)
+  for PY in $(pk_pythons "$PROFILE"); do
+    if [[ "$PY_NOT_READY" != *" $PY "* ]] && PYPATH=$(pk_python_install "$PK_OPT/python/$PY" "$PY"); then say "python: $PY $(pk_py "$PY" version) ($PYPATH)"
+    else
+      warn "$PY was not installed (see above), so what needs it stays off; \`sudo $0 repair\` tries again"
+      SYNC_RESULT=$(pk_worse "$SYNC_RESULT" incomplete) SYNC_DETAIL="${SYNC_DETAIL:+$SYNC_DETAIL; }$PY not installed"
+    fi
+  done
+  # the promo video's MP4 (the video group): built in 6b, only switched here. The server finds node and the CLI in
+  # /opt/trina by itself; a failure only warns (the chat says the MP4 cannot be made here)
+  if pk_artifacts "$PROFILE" | grep -qx hyperframes && declare -F pk_video_install >/dev/null; then
+    if [ "$VIDEO_READY" = 1 ] && VIDEO=$(pk_video_install "$PK_OPT/hyperframes" "linux-$ARCH"); then say "video: HyperFrames $(pk_art hyperframes any version) ($VIDEO)"
+    else
+      warn "the promo video's MP4 stays off (see above); \`sudo $0 repair\` tries again"
+      SYNC_RESULT=$(pk_worse "$SYNC_RESULT" incomplete) SYNC_DETAIL="${SYNC_DETAIL:+$SYNC_DETAIL; }hyperframes not installed"
+    fi
+  fi
   pk_write_synced "$BASE/root/packages.synced" "$(pk_sha256 "$KROOT/packages.json")" "$SYNC_RESULT" "$SYNC_DETAIL" "$BROWSER_V" \
     || die "writing $BASE/root/packages.synced failed"
 fi
 
 # ---- 8) engines: app/engines/<name>/<sha12>/<name>, current -> <sha12> ----
-download() {  # url sha256 size out
-  local url=$1 sha=$2 size=$3 out=$4
-  [[ "$url" =~ ^https://[A-Za-z0-9./_+%-]+$ ]] || die "engines.lock.json: bad address $url"
-  curl --proto =https --proto-redir =https --tlsv1.2 -fsSL --retry 3 -o "$out" "$url" || die "downloading $url failed"
-  [ "$(sha256sum "$out" | cut -d' ' -f1)" = "$sha" ] || { rm -f "$out"; die "$url: SHA-256 does not match engines.lock.json"; }
-  if [[ "$size" =~ ^[1-9][0-9]*$ ]] && [ "$(stat -c %s "$out")" != "$size" ]; then rm -f "$out"; die "$url: size does not match engines.lock.json"; fi
-}
-from_cache() {  # name sha256 file-name out: the host's read-only engine cache (hosted tenants, spec 3.5.2)
-  local c="$ENGINE_CACHE/$1/${2:0:12}/$3"
-  [ -f "$c" ] && [ ! -L "$c" ] || return 1
-  cp "$c" "$4" && [ "$(sha256sum "$4" | cut -d' ' -f1)" = "$2" ] || { rm -f "$4"; return 1; }
-}
-# the engine's version, as the engine account inside bwrap with no network (root never runs an engine)
-engine_version() {  # path
-  runuser -u "$AGT_USER" -- /usr/bin/env -i PATH=/usr/bin:/bin bwrap --unshare-all --die-with-parent --new-session \
-    --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin \
-    --ro-bind /etc/ld.so.cache /etc/ld.so.cache --ro-bind "$1" /engine --proc /proc --dev /dev --tmpfs /tmp \
-    --setenv HOME /tmp --setenv TMPDIR /tmp --setenv DISABLE_AUTOUPDATER 1 --chdir /tmp -- /engine --version 2>/dev/null \
-    | head -n 1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true
-}
-CLAUDE_CMD="" CODEX_CMD=""
-for name in claude codex; do
-  if [ "$name" = claude ]; then req=$CLAUDE_REQ src=$CLAUDE_FILE; else req=$CODEX_REQ src=$CODEX_FILE; fi
-  cmd="$BASE/app/engines/$name/current/$name"
-  pin=$(lockget "$name" version)
-  if [ -n "$req" ]; then
-    stage="$ITMP/engine-$name"; rm -f "$stage"
-    if [ -n "$src" ]; then
-      cp "$src" "$stage"
-      if [ "$name" = claude ]; then
-        # a dynamically linked Claude Code must use the glibc loader (no musl build on a glibc system, no wrapper)
-        ftype=$(file -bL "$stage" 2>/dev/null || true)
-        case "$ftype" in
-          *"dynamically linked"*) case "$ftype" in *"interpreter /lib64/ld-linux-x86-64.so.2"*|*"interpreter /lib/ld-linux-aarch64.so.1"*) ;; *) die "engine claude: $src is not linked against this system's glibc loader ($ftype)" ;; esac ;;
-        esac
-      fi
-    else
-      sha=$(lockget "$name" sha256) url=$(lockget "$name" url) size=$(lockget "$name" size)
-      if [ "$name" = claude ]; then
-        from_cache claude "$sha" claude "$stage" || download "$url" "$sha" "$size" "$stage"
-      else
-        member=$(lockget codex member)
-        [[ "$member" =~ ^[A-Za-z0-9._-]+$ ]] || die "engines.lock.json: bad codex member name"
-        if ! from_cache codex "$sha" codex "$stage"; then
-          download "$url" "$sha" "$size" "$ITMP/codex.tar.gz"
-          mkdir -m 700 "$ITMP/codex-x"
-          tar -xzf "$ITMP/codex.tar.gz" -C "$ITMP/codex-x" --no-same-owner --no-same-permissions "$member" || die "codex: $member not in the release archive"
-          [ -f "$ITMP/codex-x/$member" ] && [ ! -L "$ITMP/codex-x/$member" ] || die "codex: $member is not a file"
-          mv "$ITMP/codex-x/$member" "$stage"; rm -rf "$ITMP/codex-x" "$ITMP/codex.tar.gz"
-        fi
-      fi
-      [ "$(elf_arch "$stage")" = "$ARCH" ] || die "engine $name: the download is not a Linux $ARCH program"
-    fi
-    sha=$(sha256sum "$stage" | cut -c1-12)
-    dir="$BASE/app/engines/$name/$sha"
-    mk "$SRV_USER" "$AGT_GRP" 750 "$BASE/app/engines/$name"
-    mk "$SRV_USER" "$AGT_GRP" 750 "$dir"
-    put "$stage" "$SRV_USER" "$AGT_GRP" 750 "$dir/$name"
-    rm -f "$stage"
-    got=$(engine_version "$dir/$name")
-    if [ -n "$pin" ] && [ "$got" != "$pin" ]; then
-      # image mode: the version check runs the engine in bwrap, and the build has no user namespaces. A download (or
-      # cache copy) already matched the pinned SHA-256, so an empty answer only warns; a wrong version still stops.
-      if [ "$IMAGE_MODE" = 1 ] && [ -z "$got" ] && [ -z "$src" ]; then
-        warn "image mode: engine $name: --version cannot run here (no user namespaces); the file matched the pinned SHA-256 of $pin"
-      elif [ "$HOSTED" = 1 ]; then die "engine $name: version ${got:-unknown}, the kit pins $pin (hosted tenants run only the pinned version)"
-      else warn "engine $name: version ${got:-unknown}, the kit pins $pin (the lockdown tests ran with $pin)"; fi
-    fi
-    nolink "$BASE/app/engines/$name"
-    rm -f "$BASE/app/engines/$name/current"
-    ln -s "$sha" "$BASE/app/engines/$name/current"
-    chown -h "$SRV_USER:$AGT_GRP" "$BASE/app/engines/$name/current"
-    say "engine $name: ${got:-version unknown} ($sha)"
-  else
-    t=$(readlink "$BASE/app/engines/$name/current" 2>/dev/null || true)
-    if [[ "$t" =~ ^[0-9a-f]{12}$ ]] && [ ! -L "$BASE/app/engines/$name" ] && [ -f "$BASE/app/engines/$name/$t/$name" ] && [ ! -L "$BASE/app/engines/$name/$t/$name" ]; then
-      say "engine $name: keeping the one installed earlier ($t)"
-    else
-      cmd=""
-    fi
-  fi
-  if [ "$name" = claude ]; then CLAUDE_CMD=$cmd; else CODEX_CMD=$cmd; fi
-  if [ "$name" = codex ] && [ -n "$cmd" ]; then
-    # the locked model catalog next to Codex (no shell, no code mode, no apply_patch for any model)
-    dir="$BASE/app/engines/codex/$(readlink "$BASE/app/engines/codex/current")"
-    if [ -n "$CODEX_MODELS" ]; then
-      [ -f "$CODEX_MODELS" ] && [ ! -L "$CODEX_MODELS" ] || die "--codex-models: $CODEX_MODELS is not a file"
-      CAT_MJS=""
-      for c in "$(dirname "$0")/macos/codex-catalog.mjs" "$(dirname "$0")/linux/codex-catalog.mjs" "$FROM/codex-catalog.mjs" "$KROOT/codex-catalog.mjs"; do [ -f "$c" ] && { CAT_MJS=$(cd "$(dirname "$c")" && pwd -P)/$(basename "$c"); break; }; done
-      [ -n "$CAT_MJS" ] || die "--codex-models needs codex-catalog.mjs (scripts/macos/ in the repository)"
-      cp "$CODEX_MODELS" "$ITMP/models_cache.json"
-      kitbun "$CAT_MJS" "$ITMP/models_cache.json" "$ITMP/model_catalog.json" >/dev/null || die "could not lock the Codex model catalog from $CODEX_MODELS"
-      put "$ITMP/model_catalog.json" "$SRV_USER" "$AGT_GRP" 640 "$dir/model_catalog.json"
-    elif [ -n "$req" ] || [ ! -f "$dir/model_catalog.json" ]; then
-      cat_rel=$(lockget codex modelCatalog)
-      if [ -n "$cat_rel" ] && [[ "$cat_rel" =~ ^[A-Za-z0-9._/-]+$ ]] && [[ "$cat_rel" != *..* ]] && [ -f "$BUNDLE/$cat_rel" ]; then
-        put "$BUNDLE/$cat_rel" "$SRV_USER" "$AGT_GRP" 640 "$dir/model_catalog.json"
-      elif [ ! -f "$dir/model_catalog.json" ]; then
-        warn "no Codex model catalog (the kit has none; pass --codex-models <models_cache.json>); Codex turns stay off until there is one"
-      fi
-    fi
-  fi
-done
+install_engines
 [ -n "$CLAUDE_CMD$CODEX_CMD" ] || die "no engine: give --engine claude and/or --engine codex"
 ENGINE_ARGS=""
 [ -n "$CLAUDE_CMD" ] && ENGINE_ARGS+="--allow-cmd $CLAUDE_CMD"
@@ -989,11 +1377,15 @@ ENGINE_ARGS=""
 # ---- 9) server version (fresh copy, chown only what root just copied), app/current and state.json ----
 DEST="$BASE/app/versions/$VERSION"
 nolink "$DEST"
-rm -rf "$DEST.partial"; cp -a --no-preserve=ownership "$BUNDLE" "$DEST.partial"
-chown -R "$SRV_USER:$SRV_GRP" "$DEST.partial"
-find "$DEST.partial" -type d -exec chmod 755 {} +
-chmod -R go-w "$DEST.partial"
+[ -e "$DEST" ] || DEST_NEW=1
+# (copied before the stop when it could be, and on disk already: stage_version)
+[ "$STAGED" = 1 ] || stage_version
+# a rename on the same disk; an app/ on another disk gets a copy, synced before it gets its name
+rm -rf "$DEST.partial"; mv -T "$STAGE/$VERSION" "$DEST.partial"
+sync -f "$DEST.partial" || die "writing $DEST to the disk failed"
 rm -rf "$DEST"; mv -T "$DEST.partial" "$DEST"
+# folders from here on warn instead of stopping: the rename is done, and some file systems refuse fsync on a folder
+sync "$BASE/app/versions" || warn "syncing $BASE/app/versions failed (the file system may not sync folders)"
 CUR_T=$(readlink "$BASE/app/current" 2>/dev/null || true)
 CUR=""
 if [[ "$CUR_T" =~ ^versions/([0-9A-Za-z][0-9A-Za-z.+_-]{0,49})$ ]] && [ -L "$BASE/app/current" ] && [ -f "$BASE/app/$CUR_T/manifest.json" ]; then
@@ -1009,20 +1401,35 @@ ACTION=$(kitbun "$ADMIN_JS" install-state --current "$CUR" --version "$VERSION" 
 case "$ACTION" in
   init|switch)
     nolink "$BASE/app"
-    rm -f "$BASE/app/current"
-    ln -s "versions/$VERSION" "$BASE/app/current"
-    chown -h "$SRV_USER:$SRV_GRP" "$BASE/app/current"
+    # a rename of a new link (as mycel-bootstrap and the in-app update switch): app/current is never missing
+    rm -f "$BASE/app/.current-install"
+    ln -s "versions/$VERSION" "$BASE/app/.current-install"
+    chown -h "$SRV_USER:$SRV_GRP" "$BASE/app/.current-install"
+    mv -f -T "$BASE/app/.current-install" "$BASE/app/current"
     RUNNING=$VERSION
+    # a failure from here on keeps the new root files (the new version needs them) and starts the units again
+    [ "$ACTION" = init ] || PHASE=switched
     [ "$ACTION" = switch ] && say "switching $CUR -> $VERSION ($CUR stays for roll-back; the server goes back to it by itself if $VERSION does not start)"
     ;;
   repair) RUNNING=$CUR ;;
   older)
     RUNNING=$CUR
-    warn "this kit ($VERSION) is older than the installed $CUR, so $CUR keeps running; $VERSION is staged in app/versions"
+    # an older image tag (Docker) or kit: say plainly whether that version could run at all. A version below the reader
+    # level of the running one's migrations cannot open the database it updated (exit 75), so neither Go back nor this
+    # kit brings it back; only the backup made before the update does (QA TC-336)
+    if [ "$(reader_level "$BASE/app/versions/$VERSION")" -lt "$(reader_level "$BASE/app/versions/$CUR")" ]; then
+      warn "this kit ($VERSION) is older than the installed $CUR, so $CUR keeps running. $VERSION cannot read the database $CUR has updated: to go back to it, restore the backup made before the update (docs/BACKUP-RESTORE.md#going-back-to-the-version-before-an-update-linux; in Docker, a copy of the whole volume from before the update, started with the older tag); otherwise use the $CUR kit or image"
+    else
+      warn "this kit ($VERSION) is older than the installed $CUR, so $CUR keeps running; $VERSION is staged in app/versions"
+    fi
     ;;
   *) die "unexpected plan: $ACTION" ;;
 esac
 put "$ITMP/state.json" "$SRV_USER" "$SRV_GRP" 640 "$BASE/app/state.json"
+# app/current and state.json on disk before the server starts on them
+# warnings, not a stop: app/current has switched already, and stopping here would leave the server down
+sync "$BASE/app/state.json" || warn "writing $BASE/app/state.json to the disk failed"
+sync "$BASE/app" || warn "syncing $BASE/app failed (the file system may not sync folders)"
 
 # ---- office-network TLS certificate (only with --tls-port) ----
 if [ "$TLS_PORT" != 0 ]; then
@@ -1098,6 +1505,7 @@ if [ "$IMAGE_MODE" = 0 ] && [ ! -f "$BASE/setup/code" ] && { [ ! -f "$BASE/data/
   rm -f "$ITMP/code"
   unset CODE
 fi
+drop_spent_setup_code
 
 # root/install.json: the arguments of this install (repair / update / uninstall read them)
 ENG_JSON=""
@@ -1123,7 +1531,8 @@ cat > "$ITMP/install.json" <<EOF
   "minimal": $(jbool "$MINIMAL"),
   "skipApt": $(jbool "$SKIP_APT"),
   "publicHost": $(if [ -n "$PUBLIC_HOST" ] && [ "$PUBLIC_HOST" != none ]; then echo "\"$PUBLIC_HOST\""; else echo null; fi),
-  "appConnectors": $(case "$APP_CONNECTORS" in 1) echo true ;; 0) echo false ;; *) echo null ;; esac)
+  "appConnectors": $(case "$APP_CONNECTORS" in 1) echo true ;; 0) echo false ;; *) echo null ;; esac),
+  "devEnv": $(case "$DEV_ENV" in 1) echo true ;; 0) echo false ;; *) echo null ;; esac)
 }
 EOF
 install -o root -g root -m 644 "$ITMP/install.json" "$INSTALL_JSON"
@@ -1132,6 +1541,8 @@ if { [ -n "$PUBLIC_HOST" ] || [ -n "$APP_CONNECTORS" ]; } && [ -f "/etc/default/
 fi
 
 # ---- 12) the engine firewall: loaded before any engine can run, or no install ----
+# from here on the firewall, the units and config are of the new root files: a failure keeps them (on_exit)
+[ "$PHASE" = switched ] || PHASE=committed
 # (image mode: no engine runs in the build; $ID-firewall.service loads it at boot, before the launcher)
 if [ "$IMAGE_MODE" = 1 ]; then
   say "image mode: engine firewall not loaded ($ID-firewall.service loads it at boot)"
@@ -1142,9 +1553,23 @@ fi
 
 # ---- 13) systemd units: rendered by mycel-ctl from root/systemd/*.in and root/install.json (one renderer for the
 # installer, `mycel-ctl update` and `supervise`, so they never disagree on the launcher's sandbox flags) ----
-if [ "$HOSTED" = 0 ] && ! grep -qw landlock /sys/kernel/security/lsm 2>/dev/null; then
-  warn "this kernel has no Landlock in its LSM list: the launcher (--landlock required) will refuse every turn; use a Debian 13 / Ubuntu 24.04 kernel (or add lsm=...,landlock)"
-fi
+# Landlock as the launcher sees it: the sandbox helper's own probe (landlock_create_ruleset), not the LSM list in
+# /sys/kernel/security/lsm, which WSL2 and some containers and VMs do not mount while Landlock works there (QA on a
+# Windows 11 PC, WSL2 Debian 13, 2026-11-27: ABI 7, and the old check warned that every turn would be refused)
+# BEGIN landlock check
+landlock_abi() {  # SANDBOX-HELPER: the Landlock ABI version the kernel offers (0: none, or the probe did not answer)
+  local out
+  out=$("$1" probe 2>/dev/null) || { echo 0; return 0; }
+  if [[ "$out" =~ \"landlockAbi\":[[:space:]]*([0-9]+) ]]; then echo "${BASH_REMATCH[1]}"; else echo 0; fi
+}
+landlock_check() {  # SANDBOX-HELPER: a warning when the kernel offers no Landlock
+  local abi
+  abi=$(landlock_abi "$1")
+  [ "$abi" -ge 1 ] 2>/dev/null && return 0
+  warn "this kernel offers no Landlock (mycel-sandbox probe: landlockAbi $abi): the launcher (--landlock required) will refuse every turn; use a Debian 13 / Ubuntu 24.04 kernel (or add lsm=...,landlock)"
+}
+# END landlock check
+if [ "$HOSTED" = 0 ]; then landlock_check "$BASE/root/mycel-sandbox"; fi
 mkdir -m 700 "$ITMP/units"
 RU=$("$BASE/root/mycel-ctl" render-units --base "$BASE" --out "$ITMP/units" 2>&1) || die "rendering the units failed: $(printf '%s' "$RU" | tail -n 3 | tr '\n' ' ')"
 for u in "${UNITS[@]}"; do
@@ -1157,6 +1582,7 @@ if [ "$SYSTEMD" = 1 ]; then
   fi
   mkdir -p "$UNIT_DIR"
   for f in "$ITMP/units"/*; do install -o root -g root -m 644 "$f" "$UNIT_DIR/$(basename "$f")"; done
+  UNITS_DONE=1
   # (image mode: no running systemd; the booted VM reads the units)
   if have_systemd; then systemctl daemon-reload; fi
   # both units are stopped (above): stopping their empty slice makes systemd create it again with the limits it has now
@@ -1178,7 +1604,7 @@ ln -sfn "$BASE/root/mycel-ctl" "$CTL_LINK"
 JD="/etc/systemd/journald.conf.d/$ID.conf"
 if [ "$HOSTED" = 1 ] || ! grep -qs '^[[:space:]]*SystemMaxUse=' /etc/systemd/journald.conf /etc/systemd/journald.conf.d/*.conf 2>/dev/null || [ -f "$JD" ]; then
   mkdir -p /etc/systemd/journald.conf.d
-  printf '# %s (%s): the server and launcher log to journald only (spec D4)\n[Journal]\nSystemMaxUse=200M\nMaxRetentionSec=14day\n' "$PRODUCT_NAME" "$ID" > "$ITMP/journald.conf"
+  printf '# %s (%s): the server and launcher log to journald only (spec D4)\n[Journal]\nSystemMaxUse=100M\nMaxRetentionSec=14day\n' "$PRODUCT_NAME" "$ID" > "$ITMP/journald.conf"
   if ! cmp -s "$ITMP/journald.conf" "$JD"; then
     install -o root -g root -m 644 "$ITMP/journald.conf" "$JD"
     have_systemd && { systemctl restart systemd-journald >/dev/null 2>&1 || true; }
@@ -1204,15 +1630,58 @@ systemctl restart "$ID-firewall.timer" || die "starting $ID-firewall.timer faile
 [ "$AUTO_UPDATE" = 1 ] && { systemctl restart "$ID-update.timer" || warn "starting $ID-update.timer failed"; }
 systemctl restart "$ID-launcher.service" || die "starting $ID-launcher failed (journalctl -u $ID-launcher -n 50)"
 systemctl restart "$ID-server.service" || die "starting $ID-server failed (journalctl -u $ID-server -n 50)"
+# the units run (step 15 reports what they run): nothing for on_exit to put back or start
+PHASE=started
 
 # ---- 15) wait until the server answers with the version app/current points to ----
 WAIT=60; [ "$ACTION" = switch ] && WAIT=180
 say "waiting for the server on 127.0.0.1:$PORT ($RUNNING)"
+# the dev environment on srt (self-installs): install-srt.sh restarts the server on its first run (and on a re-run only
+# when something changed), so it runs once the server answers. A failure keeps the server running without it.
+# install-srt.sh and uninstall-srt.sh restart the server: wait until it answers again
+dev_env_wait() {
+  local i
+  for i in $(seq 1 60); do curl -fsS --max-time 3 "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1 && return 0; sleep 1; done
+  warn "the server did not answer within 60 s after the dev environment changed; see journalctl -u $ID-server -n 100"
+}
+dev_env_step() {
+  local ins="$BASE/root/dev-env-srt/install-srt.sh" uns="$BASE/root/dev-env-srt/uninstall-srt.sh"
+  local dropin="$UNIT_DIR/$ID-server.service.d/dev-env.conf"
+  [ "$HOSTED" = 0 ] && [ "$IMAGE_MODE" = 0 ] || return 0
+  if [ "$DEVENV_ON" = 0 ]; then
+    if [ "$DEV_ENV" = 0 ] && grep -qs MYCEL_DEV_ENV_RUNNER=srt "$dropin" && [ -f "$uns" ]; then
+      say "turning the dev environment off (--no-dev-env): uninstall-srt.sh"
+      if bash "$uns" --id "$ID"; then dev_env_wait; else warn "uninstall-srt.sh failed; retry: sudo bash $uns --id $ID"; fi
+    fi
+    say "dev environment: $DEVENV_WHY"
+    return 0
+  fi
+  if [ ! -f "$ins" ]; then warn "the dev environment is not turned on: this kit has no root/dev-env-srt (an older kit)"; return 0; fi
+  say "turning the dev environment on (srt): sudo bash $ins --id $ID"
+  if ! bash "$ins" --id "$ID"; then
+    warn "the dev environment could not be turned on; the server runs without it. Retry: sudo bash $ins --id $ID"
+    return 0
+  fi
+  dev_env_wait
+  say "dev environment on (srt). Team admins turn it off in the team settings; --no-dev-env removes it from this server"
+}
+# BEGIN wsl check
+# inside WSL on a Windows PC: the kernel says so in its release string (as server/src/system/wsl.ts reads it)
+on_wsl() { grep -qiE 'microsoft|wsl' "${MYCEL_OSRELEASE:-/proc/sys/kernel/osrelease}" 2>/dev/null; }
+# END wsl check
 done_ok() {
+  dev_env_step
   say "installed $ID $RUNNING ($DEPLOYMENT; server $SRV_USER, engine $AGT_USER)"
   if [ -f "$BASE/setup/code" ] && [ -e "$BASE/data/setup-token" ]; then
-    say "first-run setup: the code is in $BASE/setup/code (sudo cat $BASE/setup/code). This server has no screen: from your"
-    say "  computer run ssh -L $PORT:127.0.0.1:$PORT <this server>, then open http://127.0.0.1:$PORT/setup?token=<code>"
+    if on_wsl; then
+      # a WSL server on a Windows PC (scripts/windows/install-wsl-server.ps1): its browser reaches 127.0.0.1 itself, and
+      # the setup script puts the code on the clipboard; no ssh, no sudo (Windows QA 2026-11-28)
+      say "first-run setup: open http://127.0.0.1:$PORT/setup on this PC. The setup code is on the clipboard, or in"
+      say "  PowerShell: wsl -d ${WSL_DISTRO_NAME:-TrinaAX} --cd / -u root -- cat $BASE/setup/code"
+    else
+      say "first-run setup: the code is in $BASE/setup/code (sudo cat $BASE/setup/code). This server has no screen: from your"
+      say "  computer run ssh -L $PORT:127.0.0.1:$PORT <this server>, then open http://127.0.0.1:$PORT/setup?token=<code>"
+    fi
   fi
   say "AI login: claude setup-token (anywhere), then sudo $BASE/root/set-claude-token < token.txt; Codex: sudo $CTL_LINK codex-login"
   say "owner password recovery: sudo $BASE/root/mycel-account reset-link; status: sudo $CTL_LINK status"
@@ -1223,10 +1692,16 @@ for _ in $(seq 1 "$WAIT"); do
   H=$(curl -fsS --max-time 3 "http://127.0.0.1:$PORT/api/health" 2>/dev/null || true)
   if [ -n "$H" ]; then
     case "$H" in
-      *"\"version\":\"$RUNNING\""*) done_ok ;;
+      *"\"version\":\"$RUNNING\""*)
+        # the bootstrap keeps a pending version only once the AI engine can start with it too (QA TC-3523,
+        # native/cmd/mycel-bootstrap/enginecheck.go): while app/state.json still has it pending, it may go back yet
+        if [ "$ACTION" = switch ] && grep -qs "\"pending\": *\"$(printf '%s' "$RUNNING" | sed 's/[][\.*^$]/\\&/g')\"" "$BASE/app/state.json"; then
+          ENGINE_CHECK=1; sleep 1; continue
+        fi
+        done_ok ;;
       *)
         GOT=$(printf '%s' "$H" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
-        [ "$ACTION" = switch ] && die "$VERSION did not become healthy, so the server went back to ${GOT:-the previous version}; see journalctl -u $ID-server -n 100"
+        [ "$ACTION" = switch ] && die "$VERSION did not become healthy (or the AI engine could not start with it), so the server went back to ${GOT:-the previous version}; the reason: sudo $CTL_LINK status; see journalctl -u $ID-server -n 100"
         warn "the server answers as version ${GOT:-?}, not $RUNNING (an update was pending?)"
         done_ok
         ;;
@@ -1234,4 +1709,5 @@ for _ in $(seq 1 "$WAIT"); do
   fi
   sleep 1
 done
+[ "${ENGINE_CHECK:-0}" = 1 ] && die "$RUNNING answers, but the AI engine check after the switch did not finish within $WAIT s; the server keeps or rolls back $RUNNING when it does. See sudo $CTL_LINK status and journalctl -u $ID-server -n 100"
 die "the server did not answer within $WAIT s; see journalctl -u $ID-server -n 100"

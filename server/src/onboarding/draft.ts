@@ -13,7 +13,7 @@
 // contract. The person edits it and saves it with PUT: the AI never writes the profile.
 import type { Database } from 'bun:sqlite'
 import { PRODUCT } from '@mycel/shared'
-import { normalizeWebsite, PROFILE_DRAFT_PAGES_MAX, PROFILE_DRAFT_STEPS_MAX, PROFILE_LIMITS, type CompanyProfileInput, type Locale, type ProfileDraftPage, type ProfileDraftPageReason, type ProfileDraftStarted, type ProfileDraftState, type StartProfileDraft } from '@mycel/shared/api'
+import { normalizeWebsite, profileLineFrom, PROFILE_DRAFT_PAGES_MAX, PROFILE_DRAFT_STEPS_MAX, PROFILE_LIMITS, type CompanyProfileInput, type Locale, type ProfileDraftPage, type ProfileDraftPageReason, type ProfileDraftStarted, type ProfileDraftState, type StartProfileDraft } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import type { Logger } from '../log'
 import type { AuthInfo } from '../services'
@@ -249,7 +249,8 @@ export function draftSystemPrompt(s: DraftScope, o: { locale: Locale; history?: 
     ? [
       `## Reading the website`,
       `- Your only tool is web_fetch. Team files, memories, web search and every other tool are not available in this chat.`,
-      `- Read at most ${DRAFT_PAGES_MAX} pages, all on ${site}${s.web?.prefix ? ' (this address and pages under it only: the platform holds other people\'s pages too)' : ' (or its subdomains)'}: first the address the user gave (${s.website}), then up to ${DRAFT_PAGES_MAX - 1} pages linked from it that describe the company, its products or services, or its customers (for example about, company, products, services, brand). Use only links that appear on the pages; do not guess addresses. Other sites are refused.`,
+      `- Read at most ${DRAFT_PAGES_MAX} pages, all on ${site}${s.web?.prefix ? ' (this address and pages under it only: the platform holds other people\'s pages too)' : ' (or its subdomains)'}: first the address the user gave (${s.website}), then up to ${DRAFT_PAGES_MAX - 1} pages linked from it that describe the company, its products or services, or its customers (for example about, company, products, services, brand). Use only links that appear on the pages (a list of pages from the site's sitemap.xml that web_fetch adds counts too); do not guess addresses. Other sites are refused.`,
+      `- A site that draws its pages with scripts may come back as the drawn page, or, when it could not be drawn, as what its own markup says about it (its description, social card, structured data, embedded text). That text is the page's own: use it and quote it like the rest of the page.`,
       `- If a page cannot be read, say nothing about it and use the others. If none can be read, answer with every field empty.`,
     ]
     : [
@@ -274,7 +275,7 @@ export function draftSystemPrompt(s: DraftScope, o: { locale: Locale; history?: 
     s.source === 'website'
       ? `- name: the company's name as the site writes it, from the page title or the site's name (at most ${PROFILE_LIMITS.name} characters), without a tagline or the page's own title. Empty when the pages do not show one.`
       : `- name: the company's name as the text writes it (at most ${PROFILE_LIMITS.name} characters). Empty when the text does not say.`,
-    `- oneLine: what the company does, in one sentence (at most ${PROFILE_LIMITS.oneLine} characters).`,
+    `- oneLine: what the company does, in one sentence (at most ${PROFILE_LIMITS.oneLine} characters). Always fill it when you filled products or audience: when the ${s.source === 'website' ? 'pages do' : 'text does'} not say it in one sentence, write one plain sentence from what ${s.source === 'website' ? 'they say' : 'it says'} about its products or services and its customers, adding nothing ${s.source === 'website' ? 'they do' : 'it does'} not say (its source is the excerpt of those products or customers). The team's invitations introduce the team with this line.`,
     `- products: its products or services (at most ${PROFILE_LIMITS.products} characters).`,
     `- audience: who its customers are (at most ${PROFILE_LIMITS.audience} characters).`,
     `- tone: how the company itself writes, as up to ${PROFILE_LIMITS.toneCount} short words (each at most ${PROFILE_LIMITS.toneItem} characters), judged only from the pages' own wording.`,
@@ -308,7 +309,19 @@ export function parseDraftAnswer(text: string, s: DraftScope): CompanyProfileInp
   // colours are the server's (what it found on the pages, GET's `assets`), never the AI's
   const p = cleanProfile(raw && typeof raw === 'object' ? { ...(raw as object), website: s.website, colors: undefined } : raw, sourceOk)
   if (!p) return null
-  return profileEmpty({ ...p, website: '' }) ? null : p
+  return profileEmpty({ ...p, website: '' }) ? null : withOneLine(p)
+}
+
+/** The one-line intro is never left empty when the draft says what the company sells (the team's invitations introduce
+ * the team with it, and the review's field would read "not found"): an answer that left it out, against the
+ * instructions, gets the first line of its products, with the products' excerpt as its source. */
+export function withOneLine(p: CompanyProfileInput): CompanyProfileInput {
+  if (p.oneLine.trim()) return p
+  const oneLine = profileLineFrom(p.products)
+  if (!oneLine) return p
+  const from = p.sources.find((x) => x.field === 'products')
+  const rest = p.sources.filter((x) => x.field !== 'oneLine')
+  return { ...p, oneLine, sources: from && rest.length < PROFILE_LIMITS.sources ? [...rest, { ...from, field: 'oneLine' }] : rest }
 }
 
 const TEXT: Record<'askWebsite' | 'askText' | 'title' | 'badWebsite' | 'oneOf' | 'noAttachments', Record<Locale, string>> = {
@@ -318,6 +331,7 @@ const TEXT: Record<'askWebsite' | 'askText' | 'title' | 'badWebsite' | 'oneOf' |
     id: 'Berkas tidak bisa dilampirkan di obrolan draf profil perusahaan. Kirim alamat situs web atau teks saja.',
     ja: '会社紹介の下書きの会話にはファイルを添付できません。ホームページのアドレスか文章で送ってください。',
     es: 'No se pueden adjuntar archivos en un chat de borrador del perfil de la empresa. Envíe la dirección del sitio web o un texto.',
+    zh: '公司介绍草稿对话中不能添加附件。请改为发送网址或文字。',
   },
   askWebsite: {
     ko: '회사 홈페이지를 읽고 회사 소개 초안을 만들어 주세요.',
@@ -325,6 +339,7 @@ const TEXT: Record<'askWebsite' | 'askText' | 'title' | 'badWebsite' | 'oneOf' |
     id: 'Baca situs web perusahaan kami dan buat draf profil perusahaan.',
     ja: '会社のホームページを読んで、会社紹介の下書きを作ってください。',
     es: 'Lea el sitio web de nuestra empresa y redacte un borrador del perfil de la empresa.',
+    zh: '请阅读我们的公司网站，起草公司介绍。',
   },
   askText: {
     ko: '아래 글로 회사 소개 초안을 만들어 주세요.',
@@ -332,14 +347,16 @@ const TEXT: Record<'askWebsite' | 'askText' | 'title' | 'badWebsite' | 'oneOf' |
     id: 'Buat draf profil perusahaan kami dari teks di bawah ini.',
     ja: '以下の文章から会社紹介の下書きを作ってください。',
     es: 'Redacte un borrador del perfil de nuestra empresa con el texto de abajo.',
+    zh: '请根据下面的文字起草公司介绍。',
   },
-  title: { ko: '회사 소개 초안', en: 'Company profile draft', id: 'Draf profil perusahaan', ja: '会社紹介の下書き', es: 'Borrador del perfil de la empresa' },
+  title: { ko: '회사 소개 초안', en: 'Company profile draft', id: 'Draf profil perusahaan', ja: '会社紹介の下書き', es: 'Borrador del perfil de la empresa', zh: '公司介绍草稿' },
   badWebsite: {
     ko: '홈페이지 주소를 확인해 주세요. 예: acme.example 또는 https://www.acme.example',
     en: 'Check the website address. Example: acme.example or https://www.acme.example',
     id: 'Periksa alamat situs web. Contoh: acme.example atau https://www.acme.example',
     ja: 'ホームページのアドレスを確認してください。例: acme.example または https://www.acme.example',
     es: 'Revise la dirección del sitio web. Ejemplo: acme.example o https://www.acme.example',
+    zh: '请检查网址。例如：acme.example 或 https://www.acme.example',
   },
   oneOf: {
     ko: '홈페이지 주소나 회사 소개 글 중 하나를 넣어 주세요.',
@@ -347,6 +364,7 @@ const TEXT: Record<'askWebsite' | 'askText' | 'title' | 'badWebsite' | 'oneOf' |
     id: 'Isi alamat situs web atau teks tentang perusahaan, salah satu saja.',
     ja: 'ホームページのアドレスか会社紹介の文章のどちらかを入力してください。',
     es: 'Indique la dirección del sitio web o un texto sobre la empresa, solo uno de los dos.',
+    zh: '请提供网址或一段介绍公司的文字。',
   },
 }
 
@@ -375,14 +393,18 @@ export function startProfileDraft(ctx: AppContext, rt: ChatRuntime, auth: AuthIn
   if (hasSite === hasText) throw new HttpError('validation', TEXT.oneOf[locale], { fields: { body: 'website_or_text' } })
   let scope: Omit<DraftScope, 'chatId' | 'web'>
   let content: string
+  // what the person typed into the form (chat/typed-text.ts): the website or the text, never the server's ask above it
+  let own: string
   if (hasSite) {
     const w = draftWebsite(body.website!)
     if (!w) throw new HttpError('validation', TEXT.badWebsite[locale], { fields: { 'body.website': 'invalid' } })
     scope = { source: 'website', website: w.website, site: w.site }
     content = `${TEXT.askWebsite[locale]}\n${w.website}`
+    own = w.website
   } else {
     scope = { source: 'text', website: '', site: null }
     content = `${TEXT.askText[locale]}\n\n${body.text!.trim()}`
+    own = body.text!.trim()
   }
   const b = budgetBlock(ctx.db, auth.user.id, locale)
   if (b) throw new HttpError('budget_exceeded', b.message)
@@ -398,9 +420,9 @@ export function startProfileDraft(ctx: AppContext, rt: ChatRuntime, auth: AuthIn
   const chat = rt.store.chatRow(id)!
   const te = turnEngine(ctx, auth.user, chat, {}, locale, (e) => rt.defaultModelFor(e))
   try {
-    rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: null, clientKind: auth.session.client, engine: te.engine, model: te.model,
+    rt.createTurn({ chat, userId: auth.user.id, sessionId: auth.session.id, locale: rt.userLocale(auth.user.id), windowId: null, clientKind: auth.session.client, engine: te.engine, model: te.model,
       ...(te.substitutedFrom ? { substitutedFrom: te.substitutedFrom } : {}),
-      user: { parentId: null, content, attachments: [], clientMessageId: `onb-${id}` } })
+      user: { parentId: null, content, attachments: [], clientMessageId: `onb-${id}` }, typed: own })
   } catch (e) {
     // queue full, server draining: no empty chat stays behind
     ctx.db.query('DELETE FROM chats WHERE id = ?').run(id)
@@ -419,7 +441,7 @@ export function profileDraftState(ctx: AppContext, rt: ChatRuntime, userId: stri
   const answer = leaf?.role === 'assistant' ? leaf : null
   // the pages of the latest answer as the server opened or refused them (no page text), for the person who asked only
   const steps = answer ? draftPages(ctx.db, answer.id, answer.status !== 'streaming') : []
-  const base = { website: scope.website, draft: null, error: null, steps, writing: false, ...(scope.source === 'website' ? { assets: brandAssetsOf(ctx.db, chat.id) } : {}) }
+  const base = { website: scope.website, draft: null, error: null, steps, writing: false, ...(scope.source === 'website' ? { assets: brandAssetsOf(ctx.db, chat.id, ctx.engineConfig.dataDir) } : {}) }
   if (!answer || answer.status === 'streaming') {
     const exec = answer ? rt.execForMessage(answer.id) : undefined
     return { ...base, status: 'running', writing: !!exec?.profileDraft?.pages?.writing(exec.content) }

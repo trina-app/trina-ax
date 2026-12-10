@@ -4,8 +4,8 @@ import type { DesktopBridge } from '@mycel/shared'
 import { BrowserRelay, NO_PANE_ERROR } from '../../src/lib/browserRelay'
 import { dateBucket, formatDateTime, formatRelative, formatSize, localDay } from '../../src/lib/format'
 import { baseName, crumbs, isConflictCopy, isInside, joinPath, nameProblem, parentPath } from '../../src/lib/paths'
-import { iconKind, previewKind, previewLimit, PREVIEW_TEXT_MAX } from '../../src/lib/preview'
-import { errorText, PreviewTooLargeError, readBounded } from '../../src/lib/api'
+import { iconKind, previewFits, previewKind, previewLimit, PREVIEW_TEXT_MAX } from '../../src/lib/preview'
+import { errorText, fieldHint, fieldProblem, PreviewTooLargeError, readBounded } from '../../src/lib/api'
 import { safeHref } from '../../src/lib/safeLinks'
 import { useJobs, waitForJob } from '../../src/store/jobs'
 
@@ -32,6 +32,8 @@ describe('paths', () => {
   })
   test('conflict copies are recognized', () => {
     expect(isConflictCopy('plan (충돌 사본 - Bob 2026-10-21 10.00).md')).toBe(true)
+    expect(isConflictCopy('plan (동시에 고친 사본 - Bob 2026-11-22 10.00).md')).toBe(true)
+    expect(isConflictCopy('plan (edited at the same time - Bob 2026-11-22 10.00).md')).toBe(true)
     expect(isConflictCopy('plan.md')).toBe(false)
   })
 })
@@ -138,6 +140,32 @@ describe('jobs', () => {
     expect(j.status).toBe('done')
     expect(n).toBe(3)
   })
+  test('a poll while the job waits or runs shows its status (the socket is down)', async () => {
+    const id = uuidv7()
+    const states: Job['status'][] = ['queued', 'running', 'done']
+    let n = 0
+    const seen: (Job['status'] | undefined)[] = []
+    const j = await waitForJob(id, { pollMs: 5, fetchJob: async () => { seen.push(useJobs.getState().jobs[id]?.status); return job(id, states[n++]!) } })
+    expect(j.status).toBe('done')
+    expect(seen).toEqual([undefined, 'queued', 'running'])
+  })
+  test('an older REST answer never puts a started job back to waiting, nor over the socket\'s label', () => {
+    const id = uuidv7()
+    useJobs.getState().seen(job(id, 'queued'))
+    expect(useJobs.getState().jobs[id]!.status).toBe('queued')
+    useJobs.getState().progress(id, 'transcribe', 0.4, 'downloading') // the start / progress event
+    useJobs.getState().seen({ ...job(id, 'queued'), message: 'stale' }) // a GET read before it started, answered late
+    expect(useJobs.getState().jobs[id]).toMatchObject({ status: 'running', progress: 0.4, message: 'downloading' })
+  })
+  test('the first look is right away, not after pollMs', async () => {
+    const id = uuidv7()
+    let n = 0
+    void waitForJob(id, { pollMs: 10_000, fetchJob: async () => { n++; return job(id, 'queued') } })
+    await Bun.sleep(20)
+    expect(n).toBe(1)
+    expect(useJobs.getState().jobs[id]!.status).toBe('queued')
+    useJobs.getState().done(job(id, 'done'))
+  })
   test('abort rejects', async () => {
     const ctrl = new AbortController()
     const p = waitForJob(uuidv7(), { pollMs: 10_000, signal: ctrl.signal, fetchJob: async () => job('x', 'running') })
@@ -169,16 +197,26 @@ describe('previews read a bounded amount', () => {
     const big = await readBounded(new Response(stream(20_000), { headers: { 'content-length': '20000' } }), 10_000, { truncate: true })
     expect(big.size).toBe(10_001)
   })
-  test('limits per kind (tab 5)', () => {
-    expect(previewLimit('pdf')).toEqual({ max: 50 * 1024 * 1024, truncate: false })
-    expect(previewLimit('image')).toEqual({ max: 20 * 1024 * 1024, truncate: false })
-    expect(previewLimit('html')).toEqual({ max: PREVIEW_TEXT_MAX, truncate: true })
+  test('limits per kind (docs/decisions/20261118-audit2-web-limits.md)', () => {
+    // a PDF is read whole up to 50 MB and streamed past it; pictures are drawn whole up to 100 MB; Office stays 50 MB
+    expect(previewLimit('pdf')).toEqual({ max: 50 * 1024 * 1024, truncate: false, stream: true })
+    expect(previewLimit('image')).toEqual({ max: 100 * 1024 * 1024, truncate: false, stream: false })
+    expect(previewLimit('docx')).toEqual({ max: 50 * 1024 * 1024, truncate: false, stream: false })
+    expect(previewLimit('html')).toEqual({ max: PREVIEW_TEXT_MAX, truncate: true, stream: false })
+    // audio and video always play from the address: nothing is read whole, no size is too large
     for (const name of ['clip.webm', 'clip.mp4', 'recording.m4a']) {
-      expect(previewLimit(previewKind(name)!)).toEqual({ max: 60 * 1024 * 1024, truncate: false })
+      expect(previewLimit(previewKind(name)!)).toEqual({ max: 0, truncate: false, stream: true })
     }
   })
-  test('media allows exactly 60 MB and refuses one byte more, with or without Content-Length', async () => {
-    const { max } = previewLimit(previewKind('clip.webm')!)
+  test('no size is too large for audio, video or a PDF; pictures and Office files keep a limit', () => {
+    const GB = 1024 ** 3
+    for (const name of ['film.mp4', 'talk.mov', 'call.m4a', 'scan.pdf']) expect(previewFits(previewKind(name)!, 4 * GB)).toBe(true)
+    expect(previewFits('image', 100 * 1024 * 1024)).toBe(true)
+    expect(previewFits('image', 100 * 1024 * 1024 + 1)).toBe(false)
+    expect(previewFits('pptx', 50 * 1024 * 1024 + 1)).toBe(false)
+  })
+  test('a read allows exactly its max and refuses one byte more, with or without Content-Length', async () => {
+    const { max } = previewLimit('pdf')
     expect((await readBounded(new Response(stream(max, 1024 * 1024), {
       headers: { 'content-length': String(max) },
     }), max)).size).toBe(max)
@@ -244,8 +282,29 @@ describe('local data per person', () => {
     expect(readDraft('budi', 'new', s)).toBe('')
     s.setItem(UPLOADS_KEY, '{}')
     s.setItem('mycel.theme', 'dark')
-    clearLocalData(s)
-    expect([...s.m.keys()]).toEqual(['mycel.theme'])
+    // the phone's saved tab stacks (sessionStorage) go too
+    const { TAB_STACKS_KEY } = await import('../../src/lib/localData')
+    const session = new Mem()
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, writable: true, value: session })
+    try {
+      session.setItem(TAB_STACKS_KEY, '{}')
+      // and the ones saved under the tabs before 프로젝트 (QA TC-255), never read again
+      session.setItem('mycel.tabStacks', '{}')
+      // the company profile review kept for a reload (ProfileStep keep)
+      session.setItem('mycel.profileDraft.olga', '{}')
+      session.setItem('mycel.keepMe', '1')
+      expect(TAB_STACKS_KEY).not.toBe('mycel.tabStacks')
+      clearLocalData(s)
+      expect([...s.m.keys()]).toEqual(['mycel.theme'])
+      expect(session.getItem(TAB_STACKS_KEY)).toBeNull()
+      expect(session.getItem('mycel.tabStacks')).toBeNull()
+      expect(session.getItem('mycel.profileDraft.olga')).toBeNull()
+      expect(session.getItem('mycel.keepMe')).toBe('1')
+    } finally {
+      if (before) Object.defineProperty(globalThis, 'sessionStorage', before)
+      else delete (globalThis as { sessionStorage?: unknown }).sessionStorage
+    }
   })
 })
 
@@ -254,9 +313,34 @@ describe('errorText', () => {
   test('a specific server message is shown as is; the English field detail is not appended', () => {
     expect(errorText(validation('더 안전한 비밀번호를 정해 주세요. 아이디가 들어간 비밀번호는 쓸 수 없습니다.', { 'body.password': 'must not contain the username' }), 'ko', 'net')).toBe('더 안전한 비밀번호를 정해 주세요. 아이디가 들어간 비밀번호는 쓸 수 없습니다.')
   })
-  test('the default validation message follows the UI language and names the field problem', () => {
+  test('the default validation message follows the UI language; a developer detail is never shown', () => {
     const e = validation(ERROR_MESSAGES.validation!.en, { 'body.name': 'too long' })
-    expect(errorText(e, 'ko', 'net')).toBe(`${ERROR_MESSAGES.validation!.ko} (too long)`)
+    expect(errorText(e, 'ko', 'net')).toBe(ERROR_MESSAGES.validation!.ko)
+  })
+  test('a standard limit of the request check reads in the UI language (re-QA 12-03 NEW-C-1: a 5-digit code)', () => {
+    const short = validation(ERROR_MESSAGES.validation!.en, { 'body.code': 'Too small: expected string to have >=6 characters' })
+    expect(errorText(short, 'ko', 'net')).toBe(`${ERROR_MESSAGES.validation!.ko} 6자 이상 입력해 주세요.`)
+    expect(errorText(short, 'en', 'net')).toBe(`${ERROR_MESSAGES.validation!.en} Use at least 6 characters.`)
+    for (const l of ['ko', 'en', 'ja', 'es', 'id', 'zh'] as const) expect(errorText(short, l, 'net')).not.toMatch(/Too small|expected/)
+  })
+  test('fieldHint: lengths, numbers, items, email and URL; anything else is left out', () => {
+    expect(fieldHint('Too big: expected string to have <=200 characters', 'en')).toBe('Use at most 200 characters.')
+    expect(fieldHint('Too small: expected string to have >=1 characters', 'en')).toBe("This can't be empty.")
+    expect(fieldHint('Too big: expected number to be <=1440', 'ko')).toBe('1440 이하로 입력해 주세요.')
+    expect(fieldHint('Too small: expected number to be >=5', 'en')).toBe('Use 5 or more.')
+    expect(fieldHint('Too small: expected number to be >0', 'en')).toBe('Use more than 0.')
+    expect(fieldHint('Too big: expected array to have <=50 items', 'en')).toBe('At most 50 at a time.')
+    expect(fieldHint('Too small: expected array to have >=1 items', 'en')).toBe('Choose at least one.')
+    expect(fieldHint('Invalid email address', 'ko')).toBe('이메일 주소 형식이 아니에요.')
+    expect(fieldHint('Invalid URL', 'en')).toBe("That isn't a web address.")
+    for (const raw of ['taken', 'Invalid string: must match pattern /^a$/', 'Invalid input: expected string, received number', 'wrong code']) expect(fieldHint(raw, 'en')).toBeNull()
+  })
+  test('fieldProblem: one field, in words; a handler message as it is; nothing for another field', () => {
+    const e = validation(ERROR_MESSAGES.validation!.en, { 'body.title': 'Too big: expected string to have <=120 characters', 'body.cron': 'Invalid string: must match pattern /x/' })
+    expect(fieldProblem(e, 'body.title', 'en')).toBe('Use at most 120 characters.')
+    expect(fieldProblem(e, 'body.cron', 'ko')).toBe(ERROR_MESSAGES.validation!.ko)
+    expect(fieldProblem(e, 'body.prompt', 'en')).toBeNull()
+    expect(fieldProblem(validation('이름이 이미 있어요.', { 'body.name': 'taken' }), 'body.name', 'ko')).toBe('이름이 이미 있어요.')
   })
 })
 

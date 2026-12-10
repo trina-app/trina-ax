@@ -110,12 +110,28 @@ export function stopRoomSound() {
   sound = null
 }
 
+/** A person's message in a chat shared with people that gave me a notice (the chat.updated event's `notice`: the server
+ * decided my settings, quiet hours and mute): the room sound, unless this window shows that chat while I look at it. */
+export function chatMessageSound(chatId: string, notice: { messageId: string } | undefined, replay: boolean) {
+  if (!sound || !notice) return
+  const onScreen = () => lookingAt() && typeof location !== 'undefined' && (location.pathname === `/c/${chatId}` || location.pathname.startsWith(`/c/${chatId}/`))
+  void sound.notice(notice.messageId, onScreen, replay).catch(() => {})
+}
+
 /** A room.message reached this window (store/live.ts dispatch, after the rooms store took it). */
 export function roomMessageSound(roomId: string, message: RoomMessage, replay: boolean) {
   if (!sound) return
   const room = useRooms.getState().rooms.find((r) => r.id === roomId) ?? null
   const st = useSession.getState().status
   void sound.message(roomId, message, room, st.kind === 'signed-in' ? st.me.user.id : null, replay, useRooms.getState().alerts).catch(() => {})
+}
+
+/** A chat.thread event that gave me a notice (store/live.ts dispatch): the room sound, unless this window shows that
+ * thread while I look at it. */
+export function chatThreadSound(ev: { chatId: string; rootId: string; reply?: { id: string }; notice?: 'mention' | 'reply' }, replay: boolean) {
+  if (!sound || !ev.notice || !ev.reply) return
+  const onScreen = () => lookingAt() && typeof location !== 'undefined' && location.pathname === `/c/${ev.chatId}/t/${ev.rootId}`
+  void sound.notice(ev.reply.id, onScreen, replay).catch(() => {})
 }
 
 // ---------------- the switch ----------------

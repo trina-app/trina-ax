@@ -2,9 +2,9 @@
 // - the menu by kind: 알림 설정, 이름 바꾸기 for those who may, 링크 복사, then a group chat's 대화방 나가기, a DM's 대화
 //   숨기기, a team room's and the everyone room's 숨기기, a hidden room's 다시 보이기; 알림 설정 opens the room's levels;
 //   이름 바꾸기 is the info's name field in a prompt; hiding is sent, shown at once and put back when the server refuses;
-// - hidden rooms stay out of the sidebar's five, "더 보기" and its pill, the 대화 tab's count, the one count n and the
-//   room sound; the conversations page lists them under "숨긴 대화 N" with 다시 보이기;
-// - a sidebar row's "⋯" and its right-click; a long press on a row of the 대화 list opens the menu with the room's name
+// - hidden rooms stay out of the lists, the 대화 tab's count, the one count n and the room sound; the conversations page
+//   lists them under "숨긴 대화 N" with 다시 보이기;
+// - a 대화 list row's "⋯" and its right-click; a long press on a row of the 대화 list opens the menu with the room's name
 //   on top (a sheet on a phone), and the finger lifting opens no room.
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
@@ -13,7 +13,7 @@ import { translate, useLocaleStore } from '../../src/i18n'
 import { BottomTabs } from '../../src/components/BottomTabs'
 import { DialogHost } from '../../src/components/ui'
 import { RoomMenu, roomMenuActions, roomLink } from '../../src/components/rooms/RoomMenu'
-import { hiddenUnread, SidebarRooms } from '../../src/components/rooms/SidebarRooms'
+import { RoomRow } from '../../src/components/nav/RoomsList'
 import { shownInLists, roomWantsMe, totalUnread } from '../../src/lib/rooms'
 import { attentionCount } from '../../src/lib/sessionMarkers'
 import { shouldRing } from '../../src/lib/roomSound'
@@ -86,9 +86,9 @@ describe('the menu by kind', () => {
     expect(roomMenuActions({ kind: 'dm', hidden: true })).toEqual(['notify', 'copyLink', 'show'])
     // a group chat is left, never hidden, even if a server marked one
     expect(roomMenuActions({ kind: 'group', hidden: true })).toEqual(['pin', 'notify', 'copyLink', 'leave'])
-    // 이름 바꾸기 after 알림 설정, for those who may (Room.canRename: never a DM)
-    expect(roomMenuActions({ kind: 'group', canRename: true })).toEqual(['pin', 'notify', 'rename', 'copyLink', 'leave'])
-    expect(roomMenuActions({ kind: 'team', canRename: true })).toEqual(['pin', 'notify', 'rename', 'copyLink', 'hide'])
+    // 이름 바꾸기 after 링크 복사 (the one list: docs/decisions/20261126-shared-menus.md), for those who may (Room.canRename: never a DM)
+    expect(roomMenuActions({ kind: 'group', canRename: true })).toEqual(['pin', 'notify', 'copyLink', 'rename', 'leave'])
+    expect(roomMenuActions({ kind: 'team', canRename: true })).toEqual(['pin', 'notify', 'copyLink', 'rename', 'hide'])
     expect(roomMenuActions({ kind: 'all', canRename: false })).toEqual(['pin', 'notify', 'copyLink', 'hide'])
     expect(roomLink('019a5f00-0000-7000-8000-00000000a001', 'https://acme.trina.app')).toBe('https://acme.trina.app/rooms/019a5f00-0000-7000-8000-00000000a001')
   })
@@ -100,7 +100,10 @@ describe('the menu by kind', () => {
     const Menu = ({ id }: { id: string }) => <RoomMenu room={useRooms((s) => s.rooms.find((r) => r.id === id)!)} />
     const words = [ko('rooms.menu.notify'), ko('rooms.menu.copyLink')]
     const pin = ko('chat.pin')
-    const want = [[pin, words[0], ko('rooms.info.rename'), words[1], ko('rooms.info.leave')], [pin, ...words, ko('rooms.menu.hideDm')], [pin, ...words, ko('rooms.menu.hide')], [pin, ...words, ko('rooms.menu.hide')]]
+    // "앱 추가" (docs/DECISIONS.md "Apps posting in rooms"): any member of a group chat or a DM; a team room's and the
+    // everyone room's only for owners and admins (this person is a member)
+    const apps = ko('roomApps.menuAdd')
+    const want = [[pin, ...words, ko('chat.rename'), apps, ko('rooms.info.leavePrivate')], [pin, ...words, apps, ko('chat.hide')], [pin, ...words, ko('chat.hide')], [pin, ...words, ko('chat.hide')]]
     for (const [i, r] of rs.entries()) {
       const m = await mount(<MemoryRouter><Menu id={r.id} /></MemoryRouter>)
       try {
@@ -121,13 +124,13 @@ describe('the menu by kind', () => {
           expect(sent.find((s) => s.key === `PUT /api/rooms/${r.id}/hidden`)!.body).toEqual({ hidden: true })
           // the same menu now offers it back
           await m.click('room-menu')
-          expect(menuItems(m)).toEqual([...words, ko('rooms.menu.show')])
+          expect(menuItems(m)).toEqual([...words, apps, ko('rooms.menu.show')])
         }
       } finally { await m.unmount() }
     }
   })
 
-  test('이름 바꾸기: the info\'s name field in a prompt (its hint, the name an empty field goes back to); saved, and empty goes back', async () => {
+  test('이름 바꾸기 of a private channel (a named group room): a name is required, so it stays a channel', async () => {
     useSession.setState({ status: { kind: 'signed-in', me } } as never)
     const r = room({ kind: 'group', name: 'Plan', canRename: true, groupId: null, peers: [BEN, CY] })
     useRooms.setState({ rooms: [r], loaded: true })
@@ -138,15 +141,36 @@ describe('the menu by kind', () => {
       await m.click('room-menu-rename')
       const input = await m.until(() => m.find('dialog-input'), 'the prompt')
       expect(input.getAttribute('value') ?? (input as unknown as { value: string }).value).toBe('Plan')
-      // empty shows the members' names, as the info's field does
-      expect(input.getAttribute('placeholder')).toBe(`${BEN.name}, ${CY.name}`)
-      expect(body(m).textContent).toContain(ko('rooms.info.nameHintGroup'))
+      expect(body(m).textContent).toContain(ko('rooms.info.nameLabelPrivate'))
+      // no way back to an unnamed group DM from here
       await m.type(input, '  ')
-      expect(m.get('dialog-confirm').getAttribute('disabled')).toBeNull()
+      expect(m.get('dialog-confirm').getAttribute('disabled')).not.toBeNull()
+      await m.type(input, 'Launch')
       await m.click('dialog-confirm')
       await m.until(() => sent.find((x) => x.key === `PATCH /api/rooms/${r.id}`), 'the PATCH')
-      expect(sent.find((x) => x.key === `PATCH /api/rooms/${r.id}`)!.body).toEqual({ name: null })
-      await m.until(() => useRooms.getState().rooms[0]!.name === null, 'the server\'s copy')
+      expect(sent.find((x) => x.key === `PATCH /api/rooms/${r.id}`)!.body).toEqual({ name: 'Launch' })
+    } finally { await m.unmount() }
+  })
+
+  test('a group DM (no name) offers "Turn into a private channel" in place of 이름 바꾸기: the name it is given moves it to Channels', async () => {
+    useSession.setState({ status: { kind: 'signed-in', me } } as never)
+    const r = room({ kind: 'group', name: null, canRename: true, groupId: null, peers: [BEN, CY] })
+    useRooms.setState({ rooms: [r], loaded: true })
+    renamed = (name) => ({ ...r, name })
+    const m = await mount(<MemoryRouter><RoomMenu room={r} /><DialogHost /></MemoryRouter>)
+    try {
+      await m.click('room-menu')
+      expect(menuItems(m)).toContain(ko('rooms.menu.makePrivate'))
+      expect(menuItems(m)).toContain(ko('rooms.info.leave'))
+      await m.click('room-menu-rename')
+      const input = await m.until(() => m.find('dialog-input'), 'the prompt')
+      expect(body(m).textContent).toContain(ko('rooms.menu.makePrivateBody'))
+      expect(m.get('dialog-confirm').getAttribute('disabled')).not.toBeNull()
+      await m.type(input, 'Launch')
+      await m.click('dialog-confirm')
+      await m.until(() => sent.find((x) => x.key === `PATCH /api/rooms/${r.id}`), 'the PATCH')
+      expect(sent.find((x) => x.key === `PATCH /api/rooms/${r.id}`)!.body).toEqual({ name: 'Launch' })
+      await m.until(() => useRooms.getState().rooms[0]!.name === 'Launch', 'the server\'s copy')
     } finally { await m.unmount() }
   })
 
@@ -215,15 +239,14 @@ describe('a row\'s 알림 설정 and its sheet', () => {
 })
 
 describe('hidden rooms count nowhere', () => {
-  const hiddenDm = room({ kind: 'dm', name: null, peers: [CY], unreadCount: 4, mentioned: true, hidden: true, aiWaits: true, notify: { own: null, byDefault: 'all', level: 'all' } })
+  const hiddenDm = room({ kind: 'dm', name: null, peers: [CY], unreadCount: 4, mentioned: true, hidden: true, notify: { own: null, byDefault: 'all', level: 'all' } })
   const shown = room({ kind: 'dm', name: null, peers: [BEN], unreadCount: 2, notify: { own: null, byDefault: 'all', level: 'all' } })
 
   test('the 대화 tab, the one count n, a room that wants me, the sound', () => {
     expect(totalUnread([hiddenDm, shown])).toBe(2)
     expect(roomWantsMe(hiddenDm)).toBe(false)
     expect(roomWantsMe(shown)).toBe(true)
-    expect(attentionCount([], [hiddenDm, shown]).n).toBe(1)
-    expect(hiddenUnread([shown, hiddenDm].filter((r) => !r.hidden))).toEqual({ n: 2, mentioned: false, muted: false })
+    expect(attentionCount([], [hiddenDm, shown]).n).toBe(2)
     expect(shownInLists([hiddenDm, shown]).map((r) => r.id)).toEqual([shown.id])
     // the room on screen stays in the lists, hidden or not
     expect(shownInLists([hiddenDm, shown], hiddenDm.id)).toHaveLength(2)
@@ -238,39 +261,28 @@ describe('hidden rooms count nowhere', () => {
     const m = await mount(<MemoryRouter initialEntries={['/rooms']}><BottomTabs /></MemoryRouter>)
     try {
       expect(m.get('tab-chats-unread').getAttribute('data-ai-waits')).toBeNull()
-      expect(m.get('tab-chats-unread').textContent).toContain('2')
+      // one conversation (the shown one), the hidden one left out
+      expect(m.get('tab-chats-unread').textContent).toStartWith('1')
     } finally { await m.unmount() }
   })
 
-  test('the sidebar: not in the five, not in "더 보기" or its pill; "모든 대화" leads to them, also below an opened list', async () => {
+  test('a row of the 대화 list: its "⋯" named after the room; a right-click opens it', async () => {
     useSession.setState({ status: { kind: 'signed-in', me } } as never)
-    // seven shown rooms (two behind "더 보기", nothing unread) and one hidden with the newest message and unread mentions
-    const list: Room[] = [room({ kind: 'dm', name: null, peers: [CY], hidden: true, unreadCount: 5, mentioned: true, activityAt: at(0) }),
-      ...Array.from({ length: 7 }, (_, i) => room({ name: `방 ${i + 1}`, activityAt: at(i + 1) }))]
-    useRooms.setState({ rooms: list, loaded: true, failed: null })
-    try { localStorage.removeItem('mycel.sidebar.roomsAll') } catch { /* none */ }
-    const m = await mount(<MemoryRouter initialEntries={['/']}><SidebarRooms onNavigate={() => {}} /></MemoryRouter>)
+    const r = room({ name: '방 1', activityAt: at(1) })
+    useRooms.setState({ rooms: [r], loaded: true, failed: null })
+    const m = await mount(<MemoryRouter initialEntries={['/']}><ul><RoomRow room={r} onNavigate={() => {}} /></ul></MemoryRouter>)
     try {
-      expect(body(m).querySelectorAll('[data-testid="sidebar-room"]').map((x) => x.textContent)).toEqual(['방 1', '방 2', '방 3', '방 4', '방 5'])
-      expect(m.get('rooms-more').textContent).toContain(ko('sidebar.showMore', { n: 2 }))
-      expect(m.find('rooms-more-unread')).toBeNull()
-      expect(m.find('rooms-all')).toBeNull()
-      await m.click('rooms-more')
-      expect(body(m).querySelectorAll('[data-testid="sidebar-room"]')).toHaveLength(7)
-      // opened: the hidden one is still not here, and the way to it is
-      expect(m.get('rooms-all').getAttribute('href')).toBe('/rooms')
-      // each row has its "⋯", named after the room; a right-click opens it
-      const row = body(m).querySelectorAll('[data-testid="sidebar-room-row"]')[0]!
+      const row = m.get('sidebar-room-row')
       expect(row.querySelector('[data-testid="sidebar-room-menu"]')!.getAttribute('aria-label')).toBe(ko('rooms.menu.rowLabel', { name: '방 1' }))
       const e = new FakeEvent('contextmenu', { bubbles: true, cancelable: true })
       await m.settle(0)
       row.querySelector('[data-testid="sidebar-room"]')!.dispatchEvent(e)
-      await m.until(() => menuItems(m).length === 4, 'the menu')
+      await m.until(() => menuItems(m).length === 5, 'the menu')
       expect(e.defaultPrevented).toBe(true)
-      expect(menuItems(m)).toEqual([ko('chat.pin'), ko('rooms.menu.notify'), ko('rooms.menu.copyLink'), ko('rooms.menu.hide')])
+      // Move to section second, under Pin (docs/decisions/20261121-personal-sidebar-sections.md)
+      expect(menuItems(m)).toEqual([ko('chat.pin'), ko('sidebarSections.moveTo'), ko('rooms.menu.notify'), ko('rooms.menu.copyLink'), ko('chat.hide')])
     } finally {
       await m.unmount()
-      try { localStorage.removeItem('mycel.sidebar.roomsAll') } catch { /* none */ }
     }
   })
 })
@@ -287,6 +299,7 @@ describe('the conversations page', () => {
   )
 
   test('"숨긴 대화 N" at the end, folded; opened: each with 다시 보이기, which is sent and brings the row back', async () => {
+    wide = false
     useSession.setState({ status: { kind: 'signed-in', me } } as never)
     const hid = room({ kind: 'dm', name: null, peers: [CY], hidden: true, groupId: null })
     useRooms.setState({ rooms: [room({ name: '디자인' }), hid], loaded: true, failed: null })
@@ -311,6 +324,23 @@ describe('the conversations page', () => {
     }
   })
 
+  test('a phone: the panel\'s sections in its order (전체 first); someone with no 1:1 or group yet gets the quiet start line', async () => {
+    wide = false
+    useSession.setState({ status: { kind: 'signed-in', me } } as never)
+    const dm = room({ kind: 'dm', name: null, peers: [CY], groupId: null })
+    useRooms.setState({ rooms: [dm, room({ name: '개발팀' }), room({ kind: 'all', name: null })], loaded: true, failed: null })
+    const m = await mount(page())
+    try {
+      const sections = body(m).querySelectorAll('[data-testid="rooms-section"]')
+      expect(sections.map((x) => x.getAttribute('data-section'))).toEqual(['team', 'dm'])
+      expect(sections[0]!.querySelectorAll('[data-testid="rooms-row"]')).toHaveLength(2)
+      expect(m.find('rooms-start-hint')).toBeNull()
+      useRooms.setState({ rooms: [room({ kind: 'all', name: null })] })
+      await m.until(() => m.find('rooms-start-hint'), 'the start line')
+      expect(m.get('rooms-start-hint').textContent).toBe(ko('rooms.startHint'))
+    } finally { await m.unmount() }
+  })
+
   test('a phone: a long press on a row opens its menu with the room\'s name on top; the finger lifting opens no room', async () => {
     wide = false
     useSession.setState({ status: { kind: 'signed-in', me } } as never)
@@ -323,8 +353,9 @@ describe('the conversations page', () => {
       press('pointerdown')
       await m.settle(600)
       press('pointerup')
-      await m.until(() => menuItems(m).length === 4, 'the sheet')
-      expect(menuItems(m)).toEqual([ko('chat.pin'), ko('rooms.menu.notify'), ko('rooms.menu.copyLink'), ko('rooms.menu.hide')])
+      await m.until(() => menuItems(m).length === 5, 'the sheet')
+      // the phone's sheet has Move to section too, second (the computer's row "⋯" has it in the same place)
+      expect(menuItems(m)).toEqual([ko('chat.pin'), ko('sidebarSections.moveTo'), ko('rooms.menu.notify'), ko('rooms.menu.copyLink'), ko('chat.hide')])
       expect(m.get('menu-sheet-title').textContent).toBe('개발팀')
       // the click that follows the finger lifting is no tap on the row
       await m.click(row)

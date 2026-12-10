@@ -26,7 +26,7 @@ const editFiles = (file_paths: string[], old_string: string, new_string: string,
 let h: Harness
 const socks: Record<string, TestSocket> = {}
 beforeAll(async () => {
-  h = await startHarness({ name: 'b-edit-files', askUserTimeoutMs: 4000, turnTimeoutMs: 60_000 })
+  h = await startHarness({ name: 'b-edit-files', askUserTimeoutMs: 4000, stallTimeoutMs: 60_000 })
   for (const u of ['alice', 'dana']) { socks[u] = await h.ws(u, { windowId: `win-ef-${u}` }); await socks[u]!.next('hello') }
 })
 afterAll(async () => { for (const s of Object.values(socks)) s.close(); await h?.close() })
@@ -115,10 +115,13 @@ describe('edit_files', () => {
   })
 
   test('saving where more people see it: the wider-audience card, once for the folder, as for separate edits', async () => {
-    put('users/alice/private-plan.md', 'secret plan\n'); put('shared/bulk/x.md', 'owner: nobody\n'); put('shared/bulk/y.md', 'owner: nobody\n')
+    // private content: a 1:1 chat with erin (alice's own files are hers to put anywhere: docs/decisions/20261201-no-taint-cards.md)
+    const dm = (await h.api('alice').call(API.createRoom, { body: { kind: 'dm', userId: 'erin' } })).id
+    await h.api('erin').call(API.sendRoomMessage, { params: { id: dm }, body: { body: 'secret plan', clientMessageId: cm(), mentions: [], fileIds: [] } })
+    put('shared/bulk/x.md', 'owner: nobody\n'); put('shared/bulk/y.md', 'owner: nobody\n')
     const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
     const sent = await h.api('alice').call(API.sendMessage, { params: { id: chat }, body: { clientMessageId: cm(), attachmentIds: [], content: fake(
-      read('users/alice/private-plan.md'), read('shared/bulk/x.md'), read('shared/bulk/y.md'), editFiles(['shared/bulk/x.md', 'shared/bulk/y.md'], 'owner: nobody', 'owner: alice')) } })
+      { tool: 'room_read', args: { room: dm } }, read('shared/bulk/x.md'), read('shared/bulk/y.md'), editFiles(['shared/bulk/x.md', 'shared/bulk/y.md'], 'owner: nobody', 'owner: alice')) } })
     const card = await socks.alice!.next('turn.request', (f) => f.data.turnId === sent.turnId)
     expect(asCard(card.data.request).origin).toBe('server')
     await h.api('alice').call(API.answerTurn, { params: { id: sent.turnId }, body: { kind: 'ask_user', requestId: card.data.request.requestId, answer: 'save' } })

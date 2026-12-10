@@ -91,7 +91,7 @@ const fake: SrtSystem = {
     const r: FakeRun = { spec, state: 'active', resolve }
     runs.set(spec.runId, r)
     queueMicrotask(() => {
-      const m = /^echo (.*)$/.exec(spec.command)
+      const m = /^echo (.*)$/.exec(spec.command.split('\n').pop()!)
       if (!m) return
       fs.appendFileSync(spec.stdoutFile, m[1] + '\n'); fs.writeFileSync(spec.exitFile, '0\n'); r.state = 'gone'; resolve({ code: 0, signal: null })
     })
@@ -132,7 +132,6 @@ async function until(f: () => boolean, ms = 3000) {
 
 beforeAll(async () => {
   process.env.MYCEL_DEV_ENV = '1'
-  process.env.MYCEL_DEV_ENV_RUNNER = 'srt'
   h = await startHarness({ name: 'dev-env-queue' })
   devBase = fs.mkdtempSync(path.join(os.tmpdir(), 'srt-queue-'))
   setSrtSystem(fake, { base: devBase, id: 'mycel', plan: plan(1) })
@@ -147,7 +146,7 @@ beforeAll(async () => {
 })
 afterAll(async () => {
   setSrtSystem(null)
-  for (const k of ['MYCEL_DEV_ENV', 'MYCEL_DEV_ENV_RUNNER']) delete process.env[k]
+  delete process.env.MYCEL_DEV_ENV
   await h.close()
   fs.rmSync(devBase, { recursive: true, force: true })
 })
@@ -242,6 +241,42 @@ describe('commands wait in the queue (no "busy")', () => {
     expect(rows().filter((x) => x.foreground === 1)).toEqual([])
     expect(runs.size).toBe(1)
   })
+  describe('a second command in the same project', () => {
+    const falcon = { id: '', folderPath: 'projects/falcon', name: 'Falcon' }
+    test('waits for the first with a plain line, holds no team slot, and runs when the first ends', async () => {
+      setSrtSystem(fake, { base: devBase, id: 'mycel', plan: plan(2) })
+      falcon.id = falconId
+      const first = shell('alice', chatFalcon, undefined, falcon).call({ command: 'sleep' })
+      await until(() => active().length === 1)
+      const second = shell('alice', chatFalcon, undefined, falcon).call({ command: 'echo second' })
+      await until(() => steps.length === 1)
+      expect(steps[0]!.run).toMatchObject({ kind: 'command', state: 'waiting', position: null, why: 'project' })
+      // no ticket and no slot: another person's command in another folder runs at once
+      expect(rows().filter((x) => x.foreground === 1)).toEqual([])
+      expect(out(await shell('bob', chatB).call({ command: 'echo other' }))).toContain('other')
+      expect(active().length).toBe(1)
+      finish(active()[0]!.spec.runId)
+      expect(out(await first)).toContain('Exit code 0.')
+      const r = await second
+      expect(out(r)).toContain('second')
+      expect(steps.at(-1)!.run).toMatchObject({ id: steps[0]!.run.id, state: 'started' })
+    })
+    test('stopping the turn while it waits for the project: nothing runs, the step says cancelled', async () => {
+      setSrtSystem(fake, { base: devBase, id: 'mycel', plan: plan(2) })
+      falcon.id = falconId
+      const first = shell('alice', chatFalcon, undefined, falcon).call({ command: 'sleep' })
+      await until(() => active().length === 1)
+      const ac = new AbortController()
+      const second = shell('alice', chatFalcon, ac.signal, falcon).call({ command: 'echo never' })
+      await until(() => steps.length === 1)
+      ac.abort()
+      expect(out(await second)).toContain('did not run')
+      expect(steps.at(-1)!.run).toMatchObject({ state: 'cancelled' })
+      expect(rows().filter((x) => x.foreground === 1)).toEqual([])
+      finish(active()[0]!.spec.runId)
+      await first
+    })
+  })
 })
 
 describe('cancel', () => {
@@ -281,9 +316,9 @@ describe('cancel', () => {
     const p = shell('alice', chatFalcon, undefined, { id: falconId, folderPath: 'projects/falcon', name: 'Falcon' }).call({ command: 'echo mine' })
     await until(() => steps.length === 1)
     const id = steps[0]!.run.id
-    await h.api('bob').call(API.devEnvBox, { params: { id: falconId }, body: { action: 'stop' } })
+    await h.api('bob').call(API.devEnvStop, { params: { id: falconId } })
     expect(rows().find((r) => r.id === id)).toMatchObject({ state: 'waiting', foreground: 1 })
-    await h.api('alice').call(API.devEnvBox, { params: { id: falconId }, body: { action: 'stop' } })
+    await h.api('alice').call(API.devEnvStop, { params: { id: falconId } })
     expect(out(await p)).toContain('cancelled this command')
     expect(rows().some((r) => r.id === id)).toBe(false)
   })
@@ -354,7 +389,7 @@ describe('a restart of the server', () => {
     finish(runIdOf(rows().find((r) => r.name === 'long')!.unit))
     await pollSrt(h.ctx)
     expect(rows().find((r) => r.name === 'next')!.state).not.toBe('waiting')
-    expect([...runs.values()].some((r) => r.spec.command === 'echo lost')).toBe(false)
+    expect([...runs.values()].some((r) => r.spec.command.split('\n').pop() === 'echo lost')).toBe(false)
     expect(publish.filter((x) => x.user === 'erin')).toEqual([])
     expect(runResultsForAI(h.ctx, 'erin', chatE)).toEqual([])
   })

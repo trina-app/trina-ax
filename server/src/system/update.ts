@@ -25,10 +25,11 @@ import type { UpdateStatus } from '@mycel/shared/api'
 import { AppState, BundleManifest, BundleSignature, emptyAppState } from '@mycel/shared/install'
 import { SCHEMA_READER_LEVEL } from '../db'
 import type { Logger } from '../log'
-import { readFileChunks, writeAtomic, zstdDecompress } from './streams'
+import { fsyncPath, fsyncTree, readFileChunks, writeAtomic, zstdDecompress } from './streams'
 import { extractTar } from './tar'
 import { RELEASE_KEYS } from './release-keys'
-import { FeedRollout } from './rollout'
+import { changedMs, FeedRollout, newerHeadSeen } from './rollout'
+import { DOWNLOAD_IDLE_MS, downloadDeadline, downloadTotalMs } from '../http/download-deadline'
 
 /** Ed25519 release public keys (base64, raw 32 bytes): system/release-keys.ts. */
 export const RELEASE_PUBLIC_KEYS: readonly string[] = RELEASE_KEYS
@@ -82,6 +83,73 @@ export function verifySignature(data: Uint8Array, sigJson: string, keys: readonl
     return crypto.verify(null, data, ed25519Key(k), Buffer.from(s.sig, 'base64'))
   }
   return false
+}
+
+/**
+ * Give a version folder the modes mycel-ctl's copyTree / repairTree give it (native/cmd/mycel-ctl/update.go), whatever
+ * the umask and the archive's modes: folders 0755, files 0755 when the owner can execute them and 0644 otherwise.
+ * Symbolic links are left alone (and never followed). Only what differs is changed; returns how many entries changed.
+ * Synchronous: start-up runs it before the server listens (repairVersionModes); a version is a few thousand entries.
+ */
+export function setVersionModes(root: string): number {
+  let changed = 0
+  let failed: unknown = null
+  const fix = (p: string, st: fs.Stats) => {
+    const want = st.isDirectory() ? 0o755 : (st.mode & 0o111 ? 0o755 : 0o644)
+    if ((st.mode & 0o7777) === want) return
+    // one entry this account cannot change (root-owned) must not leave the rest of the tree as it was
+    try { fs.chmodSync(p, want); changed++ } catch (e) { failed ??= e }
+  }
+  const walk = (dir: string) => {
+    for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!d.isDirectory() && !d.isFile()) continue
+      const p = path.join(dir, d.name)
+      const st = fs.lstatSync(p)
+      if (st.isDirectory()) { fix(p, st); walk(p) } else if (st.isFile()) fix(p, st)
+    }
+  }
+  const st = fs.lstatSync(root)
+  if (!st.isDirectory()) return 0
+  fix(root, st)
+  walk(root)
+  if (failed) throw failed
+  return changed
+}
+
+/**
+ * Heal the version folders in `<appDir>/versions` an earlier app-only update left unreadable to the engine account
+ * (0.5.6/0.5.7 staged them under the server's umask 027: 0750 folder, 0640/0750 files, so no AI turn could start).
+ * main.ts runs it first thing on a Linux install, before migrations and before anything listens, so the bootstrap's
+ * health check never sees a version the launcher cannot read: the version that runs now was staged by the previous
+ * version's code. Versions kept for Go back are healed too. Only folders this account owns; staging and .partial
+ * folders and links are skipped; a failure is logged, never fatal.
+ */
+export function repairVersionModes(appDir: string | null | undefined, log: Logger): number {
+  if (!appDir) return 0
+  const versions = path.join(appDir, 'versions')
+  let names: string[]
+  try { names = fs.readdirSync(versions) } catch { return 0 }
+  const uid = process.getuid?.()
+  let changed = 0
+  // the launcher passes through app/versions too (stage() would make a missing one 0750 under the umask)
+  try {
+    const st = fs.lstatSync(versions)
+    if (st.isDirectory() && (uid === undefined || st.uid === uid) && (st.mode & 0o7777) !== 0o755) { fs.chmodSync(versions, 0o755); changed++ }
+  } catch (e) { log.warn('could not repair the modes of app/versions', { err: e }) }
+  for (const n of names) {
+    if (n.startsWith('.') || n.endsWith('.partial')) continue
+    const dir = path.join(versions, n)
+    try {
+      const st = fs.lstatSync(dir)
+      if (!st.isDirectory() || (uid !== undefined && st.uid !== uid)) continue
+      const c = setVersionModes(dir)
+      if (c > 0) log.warn('version folder modes repaired', { version: n, entries: c })
+      changed += c
+    } catch (e) {
+      log.warn('could not repair the modes of a version folder', { version: n, err: e })
+    }
+  }
+  return changed
 }
 
 export interface VerifyOptions { keys: readonly string[]; allowUnsigned: boolean }
@@ -151,6 +219,10 @@ export const ReleaseFeed = z.object({
    * root/VERSION older than it needs the root update, one at it or newer does not, whatever needsRoot says (that is
    * for the updaters of 0.2.18 and older then; releaseNeedsRoot) */
   rootSince: z.string().optional(),
+  /** the reader level of this release's build (scripts/release/publish-server.ts: the highest min_compatible_reader
+   * among its migrations, which is its SCHEMA_READER_LEVEL, db.ts): it opens a database that needs that level or less.
+   * A server whose database needs more never takes it (releaseCanRead). Read leniently: absent or unreadable = unknown */
+  minReaderRequired: z.number().int().min(1).optional().catch(undefined),
 })
 export type ReleaseFeed = z.infer<typeof ReleaseFeed>
 
@@ -189,8 +261,13 @@ export interface UpdateManagerOptions {
   fetch?: typeof fetch
   /** how long one feed request may take (default 10 s); a host that drops packets must not hang the check */
   feedTimeoutMs?: number
+  /** tests: shorter bundle download deadlines (default http/download-deadline.ts: 120 s without data, 10 min + 250 KB/s) */
+  downloadIdleMs?: number
+  downloadTotalMs?: number
   /** the root-owned folder of the install (root/VERSION: the root files' version, releaseNeedsRoot); null in dev */
   rootDir?: string | null
+  /** the reader level the database needs now (db.ts requiredReaderLevel); absent: not checked (a Go back is offered) */
+  dbReaderLevel?: () => number
 }
 
 interface CheckRecord { at: string; feed: ReleaseFeed | null; error: string | null }
@@ -223,6 +300,9 @@ export class UpdateManager {
   needsRoot(feed: Pick<ReleaseFeed, 'needsRoot' | 'rootSince'>): boolean { return releaseNeedsRoot(feed, this.rootVersion()) }
   private stateFile() { return path.join(this.o.appDir!, 'state.json') }
   private checkFile() { return path.join(this.o.dataDir, 'update-check.json') }
+  /** the newest head a hold or resume changed (system/rollout.ts changedAt) seen on this feed: kept apart from the last
+   * check, so heads of other versions in between cannot make an older copy of it count again */
+  private seenFile() { return path.join(this.o.dataDir, 'update-seen-head.json') }
 
   readState(): AppState {
     if (!this.o.appDir) return emptyAppState()
@@ -231,7 +311,11 @@ export class UpdateManager {
 
   private writeState(s: AppState) {
     const tmp = this.stateFile() + '.tmp'
-    fs.writeFileSync(tmp, JSON.stringify(s, null, 2) + '\n', { mode: 0o640 })
+    const fd = fs.openSync(tmp, 'w', 0o640)
+    try {
+      fs.writeSync(fd, JSON.stringify(s, null, 2) + '\n')
+      fs.fsyncSync(fd)
+    } finally { fs.closeSync(fd) }
     fs.renameSync(tmp, this.stateFile())
   }
 
@@ -253,7 +337,9 @@ export class UpdateManager {
   status(): UpdateStatus {
     const st = this.readState()
     let available: UpdateStatus['available'] = null
-    const newer = this.stagedVersions().filter((v) => compareVersions(v, this.o.version) > 0).sort(compareVersions).at(-1)
+    // a staged copy that cannot open the database (a try that rolled back left it) is not offered: its button would only
+    // be refused; the feed's release says what waits (hold cannot_read)
+    const newer = this.stagedVersions().filter((v) => compareVersions(v, this.o.version) > 0 && this.canRead(v)).sort(compareVersions).at(-1)
     if (newer) {
       const dir = path.join(this.versionsDir(), newer)
       let notes = ''
@@ -268,11 +354,32 @@ export class UpdateManager {
     }
     const prev = st.previous && st.previous !== this.o.version && this.stagedVersions().includes(st.previous) ? st.previous : null
     const needsRoot = !!(available && chk?.feed && chk.feed.version === available.version && this.needsRoot(chk.feed))
-    return { current: this.o.version, channel: this.o.channel, available, lastCheckedAt: chk?.at ?? null, previous: prev, feed: this.feedUsable, needsRoot }
+    return { current: this.o.version, channel: this.o.channel, available, lastCheckedAt: chk?.at ?? null, previous: prev, ...(prev ? { previousNeedsRestore: !this.canRead(prev) } : {}), feed: this.feedUsable, needsRoot, ...(this.feedUsable && chk?.error ? { checkFailed: true } : {}) }
+  }
+
+  /** Can this staged version open the database as it is now? Its bundle's highest min_compatible_reader is its reader
+   * level (each raise of SCHEMA_READER_LEVEL comes with a migration that declares it, db.ts); the database needs the
+   * highest of its applied migrations. Unknown (no check given): yes. QA TC-336: 0.4.0 (level 4) was offered after
+   * 0.5.0 had migrated to level 6, and only bounced back. */
+  canRead(version: string): boolean {
+    if (!this.o.appDir || !this.o.dbReaderLevel) return true
+    return bundleReaderLevel(path.join(this.versionsDir(), version)) >= this.o.dbReaderLevel()
+  }
+
+  /** Can this release open the database as it is now? A database migrated by a build of a higher reader level (a dev
+   * build, 0.5.3-dev.x at level 7, under a stable 0.5.3 at level 6 that sorts after it) is refused by it at start
+   * (exit 75), and the bootstrap rolls back: installing it only restarts the server for nothing. The feed's
+   * minReaderRequired says the release's level; a copy staged here says it too (canRead). Unknown: yes. */
+  releaseCanRead(f: Pick<ReleaseFeed, 'version' | 'minReaderRequired'>): boolean {
+    if (!this.o.dbReaderLevel) return true
+    if (f.minReaderRequired !== undefined && f.minReaderRequired < this.o.dbReaderLevel()) return false
+    return !this.stagedVersions().includes(f.version) || this.canRead(f.version)
   }
 
   /** The last verified feed check (null = never checked or it failed). */
   lastFeed(): ReleaseFeed | null { return this.lastCheck()?.feed ?? null }
+  /** why the last look at the feed failed (offline, HTTP error, a signature that does not verify); null: it worked */
+  lastCheckError(): string | null { return this.lastCheck()?.error ?? null }
 
   /** Unpack a bundle archive (.tar.zst) into app/versions/<version> after verifying it. */
   async stage(archive: string): Promise<BundleManifest> {
@@ -281,15 +388,25 @@ export class UpdateManager {
     await fsp.mkdir(staging, { recursive: true, mode: 0o755 })
     try {
       await extractTar(zstdDecompress(readFileChunks(archive)), staging)
+      // the server runs with umask 027 (native/cmd/mycel-ctl/supervise_linux.go, server.service.in): mkdir and the
+      // unpacked files took it, so the folder came out 0750 and its files 0640/0750 (0.5.7 on potenlab). The launcher and
+      // the engine sandbox run as another account and bind app/current/native/mycel-bridge: every AI turn failed.
+      setVersionModes(staging)
       const m = await verifyBundleDir(staging, { keys: this.keys, allowUnsigned: this.allowUnsigned })
       const dest = path.join(this.versionsDir(), m.version)
       if (fs.existsSync(dest)) {
         await verifyBundleDir(dest, { keys: this.keys, allowUnsigned: this.allowUnsigned }) // already there and intact
+        setVersionModes(dest) // staged by an older version under the umask
         await fsp.rm(staging, { recursive: true, force: true })
         return m
       }
-      // folders readable by the engine account? No: versions/ is the server's; only app/engines is shared.
+      // versions/ is the server's, but the launcher and the engine sandbox (another account) read app/current/native:
+      // setVersionModes above, as mycel-ctl's copyTree does on the root path
+      // on disk before it gets its name: after a power loss, a version folder whose files never reached the disk fails
+      // the bootstrap's check and the server rolls back to a version that may not read the migrated DB (QA TC-279)
+      await fsyncTree(staging)
       await fsp.rename(staging, dest)
+      await fsyncPath(this.versionsDir())
       this.o.log.info('update staged', { version: m.version })
       return m
     } catch (e) {
@@ -326,6 +443,7 @@ export class UpdateManager {
     fs.rmSync(tmp, { force: true })
     fs.symlinkSync(path.join('versions', version), tmp)
     fs.renameSync(tmp, path.join(this.o.appDir, 'current'))
+    await fsyncPath(this.o.appDir) // state.json and app/current: the restart that follows must find both after a power loss
     this.o.log.info('update switched', { from, to: version })
     return { from, to: version }
   }
@@ -334,6 +452,7 @@ export class UpdateManager {
   async rollBack(): Promise<{ from: string; to: string }> {
     const prev = this.status().previous
     if (!prev) throw new UpdateError('there is no previous version to go back to')
+    if (!this.canRead(prev)) throw new UpdateError(`version ${prev} cannot read the database ${this.o.version} has updated; going back to it needs the backup made before the update (docs/BACKUP-RESTORE.md#going-back-to-the-version-before-an-update-linux)`)
     return this.switchTo(prev)
   }
 
@@ -350,7 +469,27 @@ export class UpdateManager {
         f(this.o.feedUrl + '.sig', { redirect: 'error', signal }).then(async (r) => { if (!r.ok) throw new UpdateError(`feed signature: HTTP ${r.status}`); return r.text() }),
       ])
       if (!verifySignature(body, sig, this.keys)) throw new UpdateError('release feed signature does not verify')
-      rec.feed = ReleaseFeed.parse(JSON.parse(Buffer.from(body).toString('utf8')))
+      const got = ReleaseFeed.parse(JSON.parse(Buffer.from(body).toString('utf8')))
+      // an older copy of a head this server has already seen changed (a hold or resume, system/rollout.ts changedAt):
+      // not taken, so a copy served again cannot lift a hold (the last verified feed stands)
+      let seen: { url?: string; version?: string; changedAt?: string } | null = null
+      try { seen = JSON.parse(fs.readFileSync(this.seenFile(), 'utf8')) } catch {}
+      const seenHere = seen && seen.url === this.o.feedUrl && typeof seen.version === 'string' ? { version: seen.version, rollout: { changedAt: seen.changedAt } } : null
+      if (seenHere && newerHeadSeen(seenHere, got)) {
+        this.o.log.warn('update check: the feed answered with an older copy of this release; not taken', { version: got.version, changedAt: got.rollout?.changedAt ?? null, seen: seen!.changedAt ?? null })
+        throw new UpdateError(`the feed answered with an older copy of release ${got.version} (a newer one, changed ${seen!.changedAt}, was seen)`)
+      }
+      // kept until a newer version's changed head: an older version's head served in between does not reset it
+      if (got.rollout?.changedAt && (!seenHere || compareVersions(got.version, seenHere.version) > 0 || (got.version === seenHere.version && changedMs(got.rollout) > changedMs(seenHere.rollout)))) {
+        // a record that cannot be written loses the protection only, never the check
+        const tmp = `${this.seenFile()}.tmp-${process.pid}`
+        try {
+          fs.mkdirSync(this.o.dataDir, { recursive: true, mode: 0o700 })
+          fs.writeFileSync(tmp, JSON.stringify({ url: this.o.feedUrl, version: got.version, changedAt: got.rollout.changedAt }), { mode: 0o600 })
+          fs.renameSync(tmp, this.seenFile())
+        } catch (e) { fs.rmSync(tmp, { force: true }); this.o.log.warn('update check: the seen head could not be kept', { error: String(e).slice(0, 200) }) }
+      }
+      rec.feed = got
     } catch (e) {
       rec.error = (e as Error).message
       // a failed look is not news that the release is gone: the record keeps the last verified feed (the return value stays null)
@@ -369,12 +508,21 @@ export class UpdateManager {
     const b = feed.bundles.find((x) => x.os === os && x.arch === arch)
     if (!b) throw new UpdateError(`release ${feed.version} has no bundle for ${os}-${arch}`)
     if (!b.url.startsWith('https://')) throw new UpdateError('bundle URL must be https')
-    const r = await (this.o.fetch ?? fetch)(b.url, { redirect: 'follow' })
-    if (!r.ok || !r.body) throw new UpdateError(`download: HTTP ${r.status}`)
+    // a connection that stops sending would hold the update job, and with it the system operations lock (backup,
+    // restore, export, update), until a restart: it throws DownloadStalled after DOWNLOAD_IDLE_MS without data or
+    // downloadTotalMs in all (writeAtomic removes the partial file)
+    const dl = downloadDeadline({ idleMs: this.o.downloadIdleMs ?? DOWNLOAD_IDLE_MS, totalMs: this.o.downloadTotalMs ?? downloadTotalMs(b.size) })
     const file = path.join(this.o.dataDir, 'updates', `${feed.version}.tar.zst`)
-    let n = 0
-    const body = r.body as unknown as AsyncIterable<Uint8Array>
-    const w = await writeAtomic((async function* () { for await (const c of body) { n += c.byteLength; if (n > b.size) throw new UpdateError('download larger than announced'); progress(n / b.size); yield c } })(), file)
+    let w: { size: number; sha256: string }
+    try {
+      const r = await (this.o.fetch ?? fetch)(b.url, { redirect: 'follow', signal: dl.signal })
+      if (!r.ok || !r.body) throw new UpdateError(`download: HTTP ${r.status}`)
+      let n = 0
+      const body = r.body as unknown as AsyncIterable<Uint8Array>
+      w = await writeAtomic((async function* () { for await (const c of body) { dl.tick(); n += c.byteLength; if (n > b.size) throw new UpdateError('download larger than announced'); progress(n / b.size); yield c } })(), file)
+    } catch (e) {
+      throw dl.stalled() ?? e
+    } finally { dl.done() }
     if (w.sha256 !== b.sha256) { await fsp.rm(file, { force: true }); throw new UpdateError('download does not match the release hash') }
     try { return await this.stage(file) } finally { await fsp.rm(file, { force: true }) }
   }

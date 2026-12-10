@@ -11,12 +11,15 @@ import type { Database } from 'bun:sqlite'
 import type { CredentialKind } from '@mycel/shared/api'
 import type { AllowedKinds } from '../app-config'
 import { memberOwnAllowed } from './policy'
+import { guestAiOf, guestHasBlockBudget } from './guest-ai'
 export { MEMBER_OWN_KEY, memberOwnAllowed } from './policy'
 import { isCreditLimit, ROW_COLS, SUBSCRIPTION, unusable, type CredRow, type Unusable } from './store'
 
 export type Family = 'anthropic' | 'openai'
 export type CredEngine = 'claude-code' | 'codex'
 export const FAMILY_OF: Record<CredEngine, Family> = { 'claude-code': 'anthropic', codex: 'openai' }
+/** The AI connections an engine's turn runs on: Claude Code's or Codex's; the API engine on none (its own key). */
+export const credEngineOf = (e: import('@mycel/shared/api').EngineId): CredEngine | null => (e === 'codex' ? 'codex' : e === 'api' ? null : 'claude-code')
 export const KINDS_OF: Record<Family, CredentialKind[]> = { anthropic: ['anthropic-oauth', 'anthropic-api-key'], openai: ['chatgpt', 'openai-api-key'] }
 export const familyOfKind = (k: CredentialKind): Family => (k === 'anthropic-oauth' || k === 'anthropic-api-key' ? 'anthropic' : 'openai')
 
@@ -31,6 +34,17 @@ export type Resolution =
  * person's own (someone not there yet: a person who will join through the team link with its groups) */
 export function candidates(db: Database, userId: string, engine: CredEngine, exclude?: ReadonlySet<string>, groupsOf?: readonly string[]): { row: CredRow; tier: Tier }[] {
   const kinds = KINDS_OF[FAMILY_OF[engine]]
+  // a guest: only what their guests row allows (credentials/guest-ai.ts), never assignments, groups or team-wide
+  const guest = guestAiOf(db, userId)
+  if (guest) {
+    if (guest.ai === 'none') return []
+    if (guest.ai === 'team' && (!guest.teamCredentialId || !guestHasBlockBudget(db, userId))) return []
+    const rows = (guest.ai === 'own'
+      ? db.query(`SELECT ${ROW_COLS} FROM engine_credentials WHERE owner_user_id = ? AND kind IN (${kinds.map(() => '?').join(',')})`).all(userId, ...kinds)
+      : db.query(`SELECT ${ROW_COLS} FROM engine_credentials WHERE id = ? AND owner_user_id IS NULL AND kind IN (${kinds.map(() => '?').join(',')})`).all(guest.teamCredentialId, ...kinds)) as CredRow[]
+    return rows.filter((row) => !exclude?.has(row.id)).map((row) => ({ row, tier: (guest.ai === 'own' ? 'own' : 'user') as Tier }))
+      .sort((a, b) => a.row.priority - b.row.priority || a.row.created_at.localeCompare(b.row.created_at) || a.row.id.localeCompare(b.row.id))
+  }
   const memberOwn = memberOwnAllowed(db)
   const groups = new Set(groupsOf ?? (db.query('SELECT group_id FROM group_members WHERE user_id = ?').all(userId) as { group_id: string }[]).map((g) => g.group_id))
   const rows = db.query(`SELECT ${ROW_COLS} FROM engine_credentials WHERE kind IN (${kinds.map(() => '?').join(',')})`).all(...kinds) as CredRow[]
@@ -126,6 +140,18 @@ export function credentialBackAt(db: Database, userId: string, engine: CredEngin
     if (b && (best === null || b.at < best)) best = b.at
   }
   return best === null ? null : new Date(best).toISOString()
+}
+
+/**
+ * A family with no usable connection that only waits for a limit to end (a rate or usage limit, or the monthly
+ * limit): set up, and back by itself. One that was refused, expired, needs a new sign-in or is out of credit beside it
+ * is a problem (waiting does not bring those back: an admin has to act); one switched off or not allowed here is not.
+ * Admin > Providers and the diagnostics (`mycel-ctl status`) use this one rule: the diagnostics said fail for a
+ * subscription at its usage limit while Admin said limited (QA on WSL2, 2026-11-27).
+ */
+const NEEDS_ADMIN: ReadonlySet<Unusable> = new Set<Unusable>(['invalid', 'needs_reconnect', 'expired', 'no_credit'])
+export function onlyWaitingForLimit(reasons: readonly Unusable[]): boolean {
+  return reasons.some((w) => w === 'limited' || w === 'over_limit') && !reasons.some((w) => NEEDS_ADMIN.has(w))
 }
 
 /** usable team (not personal) connections of a family: Admin > AI engines and the diagnostics */

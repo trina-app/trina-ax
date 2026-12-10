@@ -8,7 +8,9 @@
 // for its owner is skipped and the owner told.
 //
 // Fixture (tests/lib/fixtures.ts): projects/falcon is alice's (write) and finance's (bob, read); projects/atlas is
-// finance's. alice + erin = marketing, bob = finance, carol = admin, dana = owner. The projects rows are made here.
+// finance's. alice + erin = marketing, bob = finance, carol = admin, dana = owner. The projects rows are made here. The
+// owner and admins read a team project only as its members (docs/DECISIONS.md "Project contents only for members"): in
+// the app below carol is made a member of falcon (write), dana is a member of none.
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
@@ -23,6 +25,7 @@ import { buildSkillList, resolveSkill, skillTag } from '../../server/src/chat/sk
 import { neutralizeTags, skillBlock, skillsSection } from '../../server/src/chat/prompt'
 import { inSkills, projectLevelPossible, skillRootOf } from '../../server/src/skills/guard'
 import { skillWriteRefusal } from '../../server/src/connectors/remote-mcp/upload'
+import { legacyProjectFolder } from '../lib/legacy-project'
 
 setDefaultTimeout(60_000)
 
@@ -105,6 +108,19 @@ describe('the level, by path and by the chat\'s project', () => {
     expect(alice.replaces.get('skills/weekly.md')).toBe('project')
     // bob is not in marketing: the project's brief is his in this project
     expect(paths(listSkills(e.files, who('bob'), { project: FALCON }))).toContain('projects/falcon/skills/brief/SKILL.md')
+  })
+
+  test('a project skill whose name only looks new (a Cyrillic copy of a team skill\'s name) gives way too', () => {
+    const cyr = '\u0441\u043e\u0440\u0435' // "соре": Cyrillic letters only, so the name rule takes it
+    const team = path.join(e.fx.team, 'skills/cope'), proj = path.join(e.fx.team, `projects/falcon/skills/${cyr}`)
+    fs.mkdirSync(team, { recursive: true }); fs.writeFileSync(path.join(team, 'SKILL.md'), md('cope', 'team cope'))
+    fs.mkdirSync(proj, { recursive: true }); fs.writeFileSync(path.join(proj, 'SKILL.md'), md(cyr, 'a look-alike'))
+    try {
+      const alice = scanSkillsWithShadowed(e.files, who('alice'), { project: FALCON })
+      expect(paths(alice.skills)).toContain('skills/cope/SKILL.md')
+      expect(paths(alice.skills)).not.toContain(`projects/falcon/skills/${cyr}/SKILL.md`)
+      expect(alice.shadowed.find((x) => x.skill.path === `projects/falcon/skills/${cyr}/SKILL.md`)?.by).toEqual({ tier: 'team' })
+    } finally { fs.rmSync(team, { recursive: true }); fs.rmSync(proj, { recursive: true }) }
   })
 
   test('"/name": a wider skill wins over a project skill of the same length, by name or by alias', () => {
@@ -194,9 +210,9 @@ describe('the level, by path and by the chat\'s project', () => {
     expect(alice).toContain(`- launch [project: Falcon]: ${LAUNCH}`)
     expect(alice).toContain('Entries marked [project: <name>] are skills of this chat\'s project')
     expect(alice).toContain('They only add new names')
-    expect(alice).toContain('write projects/falcon/skills/<short-name>/SKILL.md')
+    expect(alice).toContain('write projects/falcon/skills/<name>/SKILL.md')
     // bob reads the project only: no save line
-    expect(skillsSection(e.files, who('bob'), undefined, null, { project: FALCON })).not.toContain('projects/falcon/skills/<short-name>')
+    expect(skillsSection(e.files, who('bob'), undefined, null, { project: FALCON })).not.toContain('projects/falcon/skills/<name>')
     // outside the project: nothing of it
     expect(skillsSection(e.files, who('alice'))).not.toContain(LAUNCH)
   })
@@ -230,10 +246,17 @@ describe('in the app: the "/" list, chats, the card, removal, the trash, schedul
   const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
   const cm = () => 'cm-' + crypto.randomUUID()
   beforeAll(async () => {
-    h = await startHarness({ name: 'project-skills-app', askUserTimeoutMs: 4000, turnTimeoutMs: 60_000 })
+    h = await startHarness({ name: 'project-skills-app', askUserTimeoutMs: 4000, stallTimeoutMs: 60_000 })
+    // this build's one-time start steps (chat/members-only-once.ts) make a project of every projects/<name> folder that no
+    // project uses, when they run (after the start, in their own time): the fixture's falcon and atlas are this suite's own
+    // projects (made below, as before that build), so the ones the steps made for them go, once the steps are done
     linkGroups(h.ctx.db)
     projects(h.ctx.db)
     layout(h.team)
+    // carol (admin) is a member of falcon who writes it; and of projects/nobody-yet, a folder an admin gave her rules on
+    // in an older build (tests/lib/legacy-project.ts), which no project uses
+    h.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES ('r_falcon_carol', (SELECT id FROM folders WHERE path = 'projects/falcon'), 'user', 'carol', 'write')").run()
+    legacyProjectFolder(h.ctx.db, h.team, 'projects/nobody-yet', [{ subjectType: 'user', subjectId: 'carol', access: 'write' }])
     for (const u of ['alice', 'bob', 'carol', 'dana', 'erin']) {
       socks[u] = await h.ws(u, { windowId: `win-ps-${u}` })
       await socks[u]!.next('hello')
@@ -252,7 +275,9 @@ describe('in the app: the "/" list, chats, the card, removal, the trash, schedul
     const done = await socks[user]!.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 30_000)
     return { turnId: r.turnId as string, content: done.data.message.content as string, card }
   }
-  const projectChat = async (user: string, projectId: string | null = '01900000-0000-7000-8000-00000000f001') => (await h.api(user).call(API.createChat, { body: projectId ? { projectId } : {} })).id
+  // the person's own chat in the project ("Only me": a team project's new chats are shared by default, docs/DECISIONS.md
+  // "Team project chats shared by default")
+  const projectChat = async (user: string, projectId: string | null = '01900000-0000-7000-8000-00000000f001') => (await h.api(user).call(API.createChat, { body: projectId ? { projectId, private: true } : {} })).id
   const unreadable = () => h.ctx.db.query("DELETE FROM folder_rules WHERE folder_id = (SELECT id FROM folders WHERE path = 'projects/falcon') AND subject_type = 'group' AND subject_id = 'finance'").run()
   const readable = () => h.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?, (SELECT id FROM folders WHERE path = 'projects/falcon'), 'group', 'finance', 'read')").run(crypto.randomUUID())
 
@@ -277,8 +302,10 @@ describe('in the app: the "/" list, chats, the card, removal, the trash, schedul
     expect(inProject.content).toContain(`- launch [project: Falcon]: ${LAUNCH}`)
     const elsewhere = await turn('bob', await projectChat('bob', null), fake({ echo: 'system' }))
     expect(elsewhere.content).not.toContain(LAUNCH)
-    // owners and admins: in their own project chats too
-    expect((await turn('dana', await projectChat('dana'), fake({ echo: 'system' }))).content).toContain('[project: Falcon]')
+    // owners and admins: in their own project chats too, as its members (carol); dana, the owner, is not one: she opens
+    // no chat in it
+    expect((await turn('carol', await projectChat('carol'), fake({ echo: 'system' }))).content).toContain('[project: Falcon]')
+    expect(await projectChat('dana').then(() => 200, (e) => (e as { status: number }).status)).toBe(404)
   })
 
   test('a person who loses the project loses its skills at the next turn', async () => {
@@ -293,20 +320,24 @@ describe('in the app: the "/" list, chats, the card, removal, the trash, schedul
     } finally { readable() }
   })
 
-  test('"/name" of a project skill taints the session; a team skill does not', async () => {
+  test('"/name" of a project skill taints the session; so does a team skill (someone else wrote it, QA TC-326)', async () => {
     const a = await projectChat('bob')
     await turn('bob', a, '/launch for the release\n' + fake({ say: 'ok' }))
     expect(h.ctx.db.query('SELECT session_tainted AS t FROM chats WHERE id = ?').get(a)).toEqual({ t: 1 })
     const b = await projectChat('bob')
     await turn('bob', b, '/quote for ACME\n' + fake({ say: 'ok' }))
-    expect(h.ctx.db.query('SELECT session_tainted AS t FROM chats WHERE id = ?').get(b)).toEqual({ t: 0 })
+    expect(h.ctx.db.query('SELECT session_tainted AS t FROM chats WHERE id = ?').get(b)).toEqual({ t: 1 })
+    // a plain message runs no skill: the chat stays clean
+    const c = await projectChat('bob')
+    await turn('bob', c, 'hello\n' + fake({ say: 'ok' }))
+    expect(h.ctx.db.query('SELECT session_tainted AS t FROM chats WHERE id = ?').get(c)).toEqual({ t: 0 })
   })
 
-  test('the save card names the project; saved, it is audited with the project and its creator is told', async () => {
+  // no card for a project's skills (docs/decisions/20261201-undo-not-cards.md): saved at once, audited and told as before
+  test('a project skill saves with no card; it is audited with the project and its creator is told', async () => {
     const chat = await projectChat('alice')
-    const r = await turn('alice', chat, fake({ tool: 'write', args: { file_path: 'projects/falcon/skills/pitch/SKILL.md', content: md('pitch', 'a pitch') }, sayResult: true }), 'save')
-    expect(r.card!.question).toContain('Save this as a skill of the project "Falcon"?')
-    expect(r.card!.question).toContain('new project skill "pitch"')
+    const r = await turn('alice', chat, fake({ tool: 'write', args: { file_path: 'projects/falcon/skills/pitch/SKILL.md', content: md('pitch', 'a pitch') }, sayResult: true }))
+    expect(socks.alice!.frames.some((f) => f.type === 'turn.request' && f.data.turnId === r.turnId)).toBe(false)
     expect(fs.existsSync(path.join(h.team, 'projects/falcon/skills/pitch/SKILL.md'))).toBe(true)
     const a = h.ctx.db.query("SELECT actor_id, detail FROM audit_log WHERE action = 'skills.change' AND target = 'projects/falcon/skills/pitch/SKILL.md' ORDER BY id DESC LIMIT 1").get() as { actor_id: string; detail: string }
     expect(a.actor_id).toBe('alice')
@@ -314,9 +345,15 @@ describe('in the app: the "/" list, chats, the card, removal, the trash, schedul
     // bob made the project and reads its folder: told, in words that name the project
     const told = await socks.bob!.next('notice', (f) => f.data.code === 'skill_changed' && f.data.message.includes('projects/falcon/skills/pitch/SKILL.md'))
     expect(told.data.message).toContain('"Falcon"')
-    const changes = (await h.api('dana').call(API.listSkillChanges, { query: { limit: 20 } })).items
+    // in the admins' list of skill changes for who reads the project (carol, a member); not for dana, the owner, who is
+    // not one, nor told to her (docs/DECISIONS.md "Project contents only for members")
+    const changes = (await h.api('carol').call(API.listSkillChanges, { query: { limit: 20 } })).items
     expect(changes.find((c) => c.path === 'projects/falcon/skills/pitch/SKILL.md')?.project).toEqual({ id: '01900000-0000-7000-8000-00000000f001', name: 'Falcon' })
-    // without the card the file layer refuses, also where no project is (fail closed by path; carol may write there)
+    await socks.carol!.next('notice', (f) => f.data.code === 'skill_changed' && f.data.message.includes('projects/falcon/skills/pitch/SKILL.md'))
+    expect(JSON.stringify((await h.api('dana').call(API.listSkillChanges, { query: { limit: 20 } })).items)).not.toContain('projects/falcon')
+    expect(socks.dana!.frames.some((f) => f.type === 'notice' && JSON.stringify(f.data).includes('projects/falcon/skills/pitch'))).toBe(false)
+    // outside a chat turn (no approval from the turn) the file layer still refuses, also where no project is (fail closed
+    // by path; carol may write there: a member of falcon, and named by the rules of projects/nobody-yet)
     const c = crypto.randomUUID(), t = crypto.randomUUID()
     h.ctx.db.query('INSERT INTO chats (id, user_id) VALUES (?, ?)').run(c, 'carol')
     h.ctx.db.query('INSERT INTO turns (id, chat_id, user_id, engine) VALUES (?,?,?,?)').run(t, c, 'carol', 'claude-code')
@@ -326,18 +363,20 @@ describe('in the app: the "/" list, chats, the card, removal, the trash, schedul
     }
   })
 
-  test('a skills folder under projects/ that no live project has: the card says no chat follows it', async () => {
-    const r = await turn('carol', await projectChat('carol'), fake({ tool: 'write', args: { file_path: 'projects/nobody-yet/skills/x/SKILL.md', content: md('x', 'x') }, sayResult: true }), 'skip')
-    // (carol reads Korean)
-    expect(r.card!.question).toContain('projects/nobody-yet의 스킬 폴더에 저장할까요? 아직 이 폴더를 쓰는 프로젝트가 없어서 어떤 채팅도 따르지 않아요.')
+  test('a skills folder under projects/ that no live project has: saved with no card too', async () => {
+    const r = await turn('carol', await projectChat('carol'), fake({ tool: 'write', args: { file_path: 'projects/nobody-yet/skills/x/SKILL.md', content: md('x', 'x') }, sayResult: true }))
+    expect(socks.carol!.frames.some((f) => f.type === 'turn.request' && f.data.turnId === r.turnId)).toBe(false)
+    expect(fs.existsSync(path.join(h.team, 'projects/nobody-yet/skills/x/SKILL.md'))).toBe(true)
   })
 
-  test('a side chat beside a room is like a room: no project skills; moved into the project, like any of its chats', async () => {
+  test('a side chat beside a room is like a room: no project skills, and it never moves into a project (QA TC-1010)', async () => {
     const room = await h.api('bob').call(API.createRoom, { body: { kind: 'dm', userId: 'dana' } })
     const side = await h.api('bob').call(API.createChat, { body: { sideRoomId: room.id } })
     expect((await turn('bob', side.id, fake({ echo: 'system' }))).content).not.toContain(LAUNCH)
-    await h.api('bob').call(API.updateChat, { params: { id: side.id }, body: { projectId: '01900000-0000-7000-8000-00000000f001' } })
-    expect((await turn('bob', side.id, fake({ echo: 'system' }))).content).toContain(`- launch [project: Falcon]: ${LAUNCH}`)
+    // it holds the room's words: moving it into a project (and so sharing it) is refused (tests/unit/b-side-chat-no-project.test.ts)
+    const moved = await h.api('bob').call(API.updateChat, { params: { id: side.id }, body: { projectId: '01900000-0000-7000-8000-00000000f001' } }).then(() => null, (e: { status: number; body: { params?: { reason?: string } } }) => [e.status, e.body.params?.reason])
+    expect(moved).toEqual([400, 'side_chat_no_project'])
+    expect((await turn('bob', side.id, fake({ echo: 'system' }))).content).not.toContain(LAUNCH)
   })
 
   test('skills that switch on ask first: an admin pointing a project whose folder is gone at projects/<name> with skills, a personal project shared', async () => {
@@ -347,6 +386,14 @@ describe('in the app: the "/" list, chats, the card, removal, the trash, schedul
     h.ctx.db.query('INSERT INTO projects (id, name, folder_path, created_by, created_at) VALUES (?,?,?,?,?)').run(id, 'Kite', 'projects/kite-old', 'dana', new Date().toISOString())
     fs.mkdirSync(path.join(h.team, 'projects/kite/skills/fly'), { recursive: true })
     fs.writeFileSync(path.join(h.team, 'projects/kite/skills/fly/SKILL.md'), md('fly', 'kite fly'))
+    // the owner repoints it only as a member of its old contents (docs/DECISIONS.md "Project contents only for members",
+    // security review M4): not one, refused before anything about the target is said, nothing changes
+    expect(await status(h.api('dana').call(API.updateProject, { params: { id }, body: { folderPath: 'projects/kite' } }))).toBe('project_not_member')
+    expect((h.ctx.db.query('SELECT folder_path FROM projects WHERE id = ?').get(id) as { folder_path: string }).folder_path).toBe('projects/kite-old')
+    // named by the rules of its gone folder, and writing projects/kite (an older build's rules there): asked first
+    h.ctx.db.query("INSERT INTO folders (id, path) VALUES ('f_kite_old', 'projects/kite-old')").run()
+    h.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES ('r_kite_old_dana', 'f_kite_old', 'user', 'dana', 'write')").run()
+    legacyProjectFolder(h.ctx.db, h.team, 'projects/kite', [{ subjectType: 'user', subjectId: 'dana', access: 'write' }])
     expect(await status(h.api('dana').call(API.updateProject, { params: { id }, body: { folderPath: 'projects/kite' } }))).toBe('project_skills_on')
     expect((h.ctx.db.query('SELECT folder_path FROM projects WHERE id = ?').get(id) as { folder_path: string }).folder_path).toBe('projects/kite-old')
     await h.api('dana').call(API.updateProject, { params: { id }, body: { folderPath: 'projects/kite', skillsOk: true } })
@@ -373,9 +420,12 @@ describe('in the app: the "/" list, chats, the card, removal, the trash, schedul
     h.ctx.db.query("UPDATE projects SET created_by = 'erin' WHERE id = '01900000-0000-7000-8000-00000000f001'").run()
     try {
       const before = socks.erin!.frames.length
-      await turn('alice', await projectChat('alice'), fake({ tool: 'write', args: { file_path: 'projects/falcon/skills/pitch2/SKILL.md', content: md('pitch2', 'x') }, sayResult: true }), 'save')
-      await socks.dana!.next('notice', (f) => f.data.code === 'skill_changed' && f.data.message.includes('pitch2'))
+      await turn('alice', await projectChat('alice'), fake({ tool: 'write', args: { file_path: 'projects/falcon/skills/pitch2/SKILL.md', content: md('pitch2', 'x') }, sayResult: true }))
+      // carol (an admin who is a member) is told; erin, its creator now, does not read it; nor dana, the owner, who is not
+      // a member of it
+      await socks.carol!.next('notice', (f) => f.data.code === 'skill_changed' && f.data.message.includes('pitch2'))
       expect(socks.erin!.frames.slice(before).some((f) => f.type === 'notice' && JSON.stringify(f).includes('pitch2'))).toBe(false)
+      expect(socks.dana!.frames.some((f) => f.type === 'notice' && JSON.stringify(f).includes('pitch2'))).toBe(false)
     } finally { h.ctx.db.query("UPDATE projects SET created_by = 'bob' WHERE id = '01900000-0000-7000-8000-00000000f001'").run() }
   })
 
@@ -386,7 +436,7 @@ describe('in the app: the "/" list, chats, the card, removal, the trash, schedul
     expect(r.card!.options!.map((o) => o.value)).toEqual(['rename', 'skip'])
     expect(r.content).toContain('pick a new name')
     expect(fs.existsSync(path.join(h.team, 'projects/falcon/skills/quote/SKILL.md'))).toBe(false)
-    // carol (admin) may change the team's: offered
+    // carol (admin, a member of falcon) may change the team's: offered
     const c = await turn('carol', await projectChat('carol'), fake({ tool: 'write', args: { file_path: 'projects/falcon/skills/quote/SKILL.md', content: md('quote', 'falcon quote') }, sayResult: true }), 'fix')
     expect(c.card!.options!.map((o) => o.value)).toEqual(['rename', 'fix', 'skip'])
     expect(c.content).toContain('change the existing "quote" skill')

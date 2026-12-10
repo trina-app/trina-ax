@@ -1,7 +1,8 @@
 // The 7-day team goal on Home for owners and admins (docs/DECISIONS.md "G — The 7-day team goal" and "Y — Home shows
-// one thing at a time"; contract shared/src/api/onboarding-goal.ts): the title names the skill, "7일 안에 3명이 '광고
-// 문구' 써 보기 · 1/3 · 5일 남음" ("같은 스킬" while there is none; a skill without a title by its folder name as words,
-// shared skillLabel), ONE line of what to do next and ONE button. Someone joined and has not run a team skill: "민지님이
+// one thing at a time"; contract shared/src/api/onboarding-goal.ts): the title invites people to make documents with
+// colleagues with a few of this team's own skills (owner 2026-11-11), "동료와 함께 문서 만들어 보기: '광고 문구', '견적
+// 만들기', '카드뉴스' · 1/3 · 5일 남음" with the count small (the plain invitation while there is no skill; a skill
+// without a title by its folder name as words, shared skillLabel), ONE line of what to do next and ONE button. Someone joined and has not run a team skill: "민지님이
 // 들어왔어요. '광고 문구'는 아직 써 보기 전이에요." [다시 보내기] (copies a nudge with the skill form's link; never
 // "들어왔지만": the goal's skill may have changed after they joined, docs/DECISIONS.md "W5"); one more person: "한 명만 더
 // 쓰면 달성이에요."; nobody joined, from the third day: "아직 아무도 안 들어왔어요." — those two with [초대 문구 복사] (the
@@ -16,53 +17,72 @@
 // like the folders row: the title with the progress and the days left, which opens the next step and its button in
 // place (never [다시 보내기] on phones); reached: "달성했어요 · names" and the way to hide it. From 768px a card.
 import clsx from 'clsx'
-import { Check, CheckCircle2, ChevronDown, Copy, Plus, Target, UserPlus, X } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { Check, CheckCircle2, ChevronDown, Copy, Plus, Target, UserPlus } from 'lucide-react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { GENERAL_DECK_SKILL, skillLabel, type TeamGoal, type TeamLinkResponse } from '@mycel/shared/api'
-import { api, API } from '../../lib/api'
+import { api, API, isConnectionError } from '../../lib/api'
+import { useAutoRetry } from '../../lib/autoRetry'
 import { SKILL_CATALOG } from '../../lib/nav'
-import { teamLinkMessage } from '../../lib/team-link'
-import { goalNext, goalNextText, goalProgressText, resendText, runnerNames, skillQuote, skillRunUrl } from '../../lib/teamGoal'
+import { formatUntil } from '../../lib/format'
+import { inviteNeedsOwnAi, teamLinkMessage } from '../../lib/team-link'
+import { goalNext, goalNextText, goalProgressText, goalTitleSkills, goalTitleText, resendText, runnerNames, skillRunUrl } from '../../lib/teamGoal'
 import { showResume } from '../../lib/welcome'
-import { useLocale, useT } from '../../i18n'
+import { translate, useLocale, useT, type MessageKey, type Params } from '../../i18n'
 import { isOwner, useMe, useMeStrict } from '../../store/session'
 import { useWelcome } from '../../store/welcome'
-import { Button, IconButton, Modal, useCopy, useMediaQuery } from '../ui'
+import { useAiAccess } from '../../store/aiAccess'
+import { Button, Modal, useCopy, useMediaQuery } from '../ui'
 import { InviteStep } from './InviteStep'
+import { useMessageWords } from './TeamLinkPanel'
 import { useTeamPrepared } from './TeamPrepared'
+import { CardHide, useCardHidden } from './CardHide'
 
 /** The router state of the [팀원 초대] that goes to the welcome steps while they are unfinished: /welcome opens on its
  * invite step (pages/Welcome.tsx reads it), not where the steps would resume. */
 export const INVITE_STEP_STATE = { step: 'invite' } as const
 
-/** "달성했어요" dismissed in this browser, per team (its start) */
+/** "달성했어요" dismissed in this browser by an earlier version, per team (its start): still read, never written */
 const doneKey = (startedAt: string) => `mycel.teamGoalDone.${startedAt}`
 const readDone = (startedAt: string) => { try { return localStorage.getItem(doneKey(startedAt)) === '1' } catch { return false } }
 
 /** The goal card on Home (owners and admins; Home decides when): loads the goal and shows nothing when there is none,
- * the load failed, or "달성했어요" was dismissed in this browser. */
-export function HomeGoal() {
+ * the load failed, or "달성했어요" was dismissed in this browser. A load the connection failed (Home opened while it was
+ * down, QA TC-231) is read again by itself, at once when the live connection is back (lib/autoRetry.ts, as LoadError
+ * does), and a failed read keeps the card it had. */
+/** `onShown`: whether the card is on screen, once the goal was read (or could not be: false); Home hides the owner's
+ * "Ready in your team" while it is (one thing on Home, fix/onboarding-after-setup). */
+export function HomeGoal({ onShown }: { onShown?: (shown: boolean) => void } = {}) {
   const me = useMeStrict()
   const [goal, setGoal] = useState<TeamGoal | null>(null)
-  const [dismissed, setDismissed] = useState(false)
+  const [read, setRead] = useState(false)
+  // the connection failed the last read: it reads again until one works
+  const [failed, setFailed] = useState(false)
+  const live = useRef(false)
+  const load = useCallback(() => api.call(API.getTeamGoal).then(
+    (r) => { if (live.current) { setGoal(r.goal); setFailed(false); setRead(true) } },
+    (e) => { if (live.current) { setFailed(isConnectionError(e)); setRead(true) } },
+  ), [])
   useEffect(() => {
-    let live = true
-    api.call(API.getTeamGoal).then((r) => live && setGoal(r.goal), () => live && setGoal(null))
-    return () => { live = false }
-  }, [me.user.id])
-  if (!goal || (goal.state === 'reached' && (dismissed || readDone(goal.startedAt)))) return null
-  const dismiss = () => {
-    try { localStorage.setItem(doneKey(goal.startedAt), '1') } catch { /* this tab only */ }
-    setDismissed(true)
-  }
-  return <GoalCard goal={goal} onDismiss={dismiss} />
+    live.current = true
+    void load()
+    return () => { live.current = false }
+  }, [load, me.user.id])
+  useAutoRetry(failed, load)
+  // the open goal's "Hide" (owner 2026-11-20): kept on the server, the same in the app and the browser
+  const card = useCardHidden('goalCard')
+  const hidden = !goal || card.hidden || (goal.state === 'reached' && readDone(goal.startedAt))
+  useEffect(() => { if (read) onShown?.(!hidden) }, [read, hidden, onShown])
+  if (hidden) return null
+  // "달성했어요" hidden: the same server-kept hide as the open card's (a browser that hid it before keeps it hidden)
+  const dismiss = () => card.hide()
+  return <GoalCard goal={goal} onDismiss={dismiss} onHide={card.hide} />
 }
 
 /** The card itself, without loading the goal (tests render it as it is). `link`: the team invite link when known
  * (undefined: the card reads it). `hasSkills`: whether the team has a team skill, when known (undefined: the card reads
  * it; until it knows, and when the read fails, it shows what it shows with skills). */
-export function GoalCard({ goal, onDismiss, link: given, hasSkills: givenSkills }: { goal: TeamGoal; onDismiss: () => void; link?: TeamLinkResponse | null; hasSkills?: boolean }) {
+export function GoalCard({ goal, onDismiss, onHide, link: given, hasSkills: givenSkills }: { goal: TeamGoal; onDismiss: () => void; onHide?: () => void; link?: TeamLinkResponse | null; hasSkills?: boolean }) {
   const t = useT()
   const locale = useLocale()
   const me = useMe()
@@ -76,8 +96,14 @@ export function GoalCard({ goal, onDismiss, link: given, hasSkills: givenSkills 
   const phone = useMediaQuery('(max-width: 767.98px)')
   const [shown, setShown] = useState(false)
   const nextId = useId()
-  // the team's skills, as the owner can run them (personal ones left out); read again as skills change
-  const prepared = useTeamPrepared(givenSkills === undefined && goal.state === 'open').data
+  // "본인 AI 계정이 필요해요" only while something is connected (lib/team-link.ts inviteNeedsOwnAi)
+  const aiUsable = useAiAccess((s) => s.usable)
+  useEffect(() => { void useAiAccess.getState().load() }, [])
+  // the team's skills, as the owner can run them (personal ones left out); read again as skills change. The title names
+  // a few of them, so it is read while the goal is open
+  const prepared = useTeamPrepared(goal.state === 'open').data
+  // [초대 문구 복사] copies the invite step's message: the team's "About us" line, in the team's language
+  const words = useMessageWords(me?.team.defaultLocale ?? null, goal.state === 'open')
   const noSkills = givenSkills === undefined ? !!prepared && prepared.skills.length === 0 : !givenSkills
   useEffect(() => {
     if (given !== undefined || goal.state !== 'open') return
@@ -97,7 +123,7 @@ export function GoalCard({ goal, onDismiss, link: given, hasSkills: givenSkills 
             <span className={phone ? 'font-medium' : 'font-semibold'}>{t('goal.reachedTitle')}</span>
             {skill && <span className="text-muted" data-testid="team-goal-names"> · {runnerNames(skill.people, skill.runners)}</span>}
           </h2>
-          <IconButton label={t('common.hide')} onClick={onDismiss} className="touch-hit" data-testid="team-goal-dismiss"><X size={15} aria-hidden /></IconButton>
+          <CardHide onClick={onDismiss} label={t('homeCards.hideGoal')} testId="team-goal-dismiss" className={phone ? 'mr-1' : undefined} />
         </div>
       </section>
     )
@@ -129,7 +155,10 @@ export function GoalCard({ goal, onDismiss, link: given, hasSkills: givenSkills 
       const text = resendText(t, locale, { first: next.first, more: next.more, skill: named?.name ?? null, url: skillRunUrl(base, named?.path ?? null) })
       action = <CopyAction text={text} label={t('goal.resend')} testId="team-goal-resend" quiet={noSkills} />
     } else if (open) {
-      const message = teamLinkMessage(t, { name: me?.user.name ?? '', team: me?.team.name ?? '', url: open.url!, skill: linkName, ownAi: open.memberAi === 'connect_own' })
+      const wl = words?.locale
+      const mt = wl ? (k: MessageKey, p?: Params) => translate(wl, k, p) : t
+      const until = formatUntil(open.expiresAt, wl ?? locale)
+      const message = teamLinkMessage(mt, { name: me?.user.name ?? '', team: me?.team.name ?? '', url: open.url!, until, skill: linkName, about: words?.about ?? null, ownAi: inviteNeedsOwnAi(open.memberAi, aiUsable) })
       action = <CopyAction text={message} label={t('goal.copyInvite')} testId="team-goal-copy-invite" quiet={noSkills} />
     } else {
       // setup unfinished: the owner's own invite step in the welcome steps, not a second invite dialog; an admin who is
@@ -142,16 +171,21 @@ export function GoalCard({ goal, onDismiss, link: given, hasSkills: givenSkills 
       )
     }
   }
-  // the skill by name when there is one ("7일 안에 3명이 '견적 만들기' 써 보기"), else "같은 스킬"
-  const titleText = named ? t('goal.titleSkill', { days: goal.days, target: goal.target, skill: skillQuote(locale, named.name) }) : t('goal.title', { days: goal.days, target: goal.target })
+  // how many people use the team's skills this week, naming a few of this team's own skills (the goal's one first; owner
+  // 2026-11-11), never the intro deck; the count and the days follow it, small
+  const deckPaths = [GENERAL_DECK_SKILL, ...(welcome?.general?.introDeckPath ? [welcome.general.introDeckPath] : [])]
+  const titleNames = goalTitleSkills(named?.name ?? null, (prepared?.skills ?? []).map((p) => ({ path: p.path, name: skillLabel({ name: p.name, title: p.title }) })), deckPaths)
+  const titleText = goalTitleText(t, locale, titleNames, goal.target)
   const title = <span className={phone ? 'font-medium text-ink' : 'font-semibold'}>{titleText}</span>
   // phones: the counts as the row's second line, so a wrap never leaves "남음" alone
   const counts = phone
     ? <span className="block text-xs text-muted tabular-nums" data-testid="team-goal-progress">{progress} · {t('goal.daysLeft', { n: goal.daysLeft })}</span>
-    : <span className="text-muted tabular-nums" data-testid="team-goal-progress"> · {progress} · {t('goal.daysLeft', { n: goal.daysLeft })}</span>
+    : <span className="text-xs whitespace-nowrap text-muted tabular-nums" data-testid="team-goal-progress"> · {progress} · {t('goal.daysLeft', { n: goal.daysLeft })}</span>
   const nextLine = <p className={clsx('text-sm text-muted text-pretty', !phone && 'mt-1')} data-testid="team-goal-next" data-next={noSkills ? 'noSkills' : next.kind}>{noSkills ? noSkillsText(t, next) : goalNextText(t, locale, next, named?.name ?? null)}</p>
   // phones never get [다시 보내기]
   const phoneAction = next.kind !== 'waiting' && action
+  // the quiet "Hide" of every Home onboarding card (CardHide.tsx, as the member welcome card's)
+  const hide = onHide && <CardHide onClick={onHide} label={t('homeCards.hideGoal')} testId="team-goal-hide" />
   return (
     <section className={frame} aria-labelledby="team-goal-title" data-testid="team-goal" data-state="open">
       {phone ? (
@@ -167,12 +201,15 @@ export function GoalCard({ goal, onDismiss, link: given, hasSkills: givenSkills 
           {/* in line with the title's text (12px padding, the 16px icon and its 10px gap) */}
           <div id={nextId} hidden={!shown} className="pr-3 pb-2 pl-[38px]">
             {nextLine}
-            {(addSkills || phoneAction) && <div className="mt-3 flex flex-wrap gap-2">{addSkills}{phoneAction}</div>}
+            {(addSkills || phoneAction || hide) && <div className="mt-3 flex flex-wrap items-center gap-2">{addSkills}{phoneAction}{hide && <span className="ml-auto">{hide}</span>}</div>}
           </div>
         </>
       ) : (
         <>
-          <h2 id="team-goal-title" className="text-sm">{title}{counts}</h2>
+          <div className="flex items-start gap-3">
+            <h2 id="team-goal-title" className="min-w-0 flex-1 text-sm">{title}{counts}</h2>
+            {hide}
+          </div>
           {nextLine}
           <div className="mt-3 flex min-h-8 flex-wrap gap-2">{addSkills}{action}</div>
         </>

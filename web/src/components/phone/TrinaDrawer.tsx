@@ -1,0 +1,159 @@
+// The phone 트리나 tab's drawer (below 768 px; ☰ in the top bar on Home, components/PhoneTopBar.tsx), as it was before
+// the navigation redesign (the owner, 2026-11-13: "the phone 트리나 tab must be identical to how it was before"; docs/
+// DECISIONS.md "Phones: Home like the AI apps, the history behind ☰"): the AI's name with the product's mark on top, then
+// 검색, 예약 작업 and 팀 스킬 (back since 더보기 went: docs/decisions/20261210-remove-more-menu.md), then "트리나 기록" (it folds; my pins, then the whole history by date: 오늘, 어제 …,
+// nav/HistoryList.tsx; no filter and no sections of my own since docs/decisions/20261209-simple-member-ui.md), and at the bottom my status and 삭제한 기록. It closes when a page opens and
+// on Back (lib/backCloses.ts), on Esc, and with a tap beside it.
+import { useMe } from '../../store/session'
+import { useFreeRoam } from '../../store/demo'
+import { isGuestMe } from '../../lib/guests'
+import clsx from 'clsx'
+import { BookMarked, CalendarClock, ChevronDown, Search, Smile, Trash2 } from 'lucide-react'
+import { useEffect, useId, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
+import { create } from 'zustand'
+import { useT } from '../../i18n'
+import { useOverlayEntry } from '../../lib/backCloses'
+import { badgeText } from '../../lib/rooms'
+import { aiName } from '../../lib/tabs'
+import { useSkillsWaiting } from '../../store/skillsWaiting'
+import { useUi } from '../../store/ui'
+import { HistoryList } from '../nav/HistoryList'
+import { useChatPeek } from '../nav/ChatItem'
+import { SetupRow } from '../onboarding/SetupRow'
+import { CountPill } from '../CountPill'
+import { ListRow } from '../list/List'
+import { openStatusDialog, useMyStatusWords } from '../StatusMessage'
+
+/** whether the drawer is open (☰ opens it) */
+export const useTrinaDrawer = create<{ open: boolean; setOpen: (v: boolean) => void }>((set) => ({ open: false, setOpen: (open) => set({ open }) }))
+
+const OPEN_KEY = 'mycel.sidebar.recents'
+const readOpen = () => {
+  try {
+    return localStorage.getItem(OPEN_KEY) !== 'closed'
+  } catch {
+    return true
+  }
+}
+
+export function TrinaDrawer() {
+  const t = useT()
+  const open = useTrinaDrawer((s) => s.open)
+  const setOpen = useTrinaDrawer((s) => s.setOpen)
+  const { pathname } = useLocation()
+  // a page opened from it (or anywhere) closes it
+  useEffect(() => setOpen(false), [pathname, setOpen])
+  useOverlayEntry(open, () => setOpen(false))
+  // Esc closes it (a keyboard on a tablet)
+  useEffect(() => {
+    if (!open) return
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  }, [open, setOpen])
+  if (!open) return null
+  return (
+    <div className="fixed inset-0 z-40 md:hidden" role="dialog" aria-modal="true" aria-label={t('sidebar.label')} data-drawer data-testid="trina-drawer">
+      <div className="absolute inset-0 bg-black/40" onClick={() => setOpen(false)} />
+      <div className="absolute inset-y-0 left-0 w-[84vw] max-w-xs bg-subtle pt-[var(--safe-top)] pb-[var(--safe-bottom)] shadow-xl">
+        <DrawerBody close={() => setOpen(false)} />
+      </div>
+    </div>
+  )
+}
+
+function DrawerBody({ close }: { close: () => void }) {
+  const t = useT()
+  const guest = isGuestMe(useMe())
+  // a free-roam demo: no scheduled tasks (server/src/demo/guard.ts refuses them as background work)
+  const freeRoam = useFreeRoam()
+  // how many wait for my review, as the computer's panel shows it (store/skillsWaiting.ts)
+  const waiting = useSkillsWaiting(!guest)
+  const setSearchOpen = useUi((s) => s.setSearchOpen)
+  const peek = useChatPeek()
+  const listId = useId()
+  const [recentsOpen, setRecentsOpen] = useState(readOpen)
+  const toggle = () =>
+    setRecentsOpen((v) => {
+      try {
+        localStorage.setItem(OPEN_KEY, v ? 'closed' : 'open')
+      } catch {
+        /* not kept */
+      }
+      return !v
+    })
+  const [scrolled, setScrolled] = useState(false)
+  const { pathname } = useLocation()
+  const here = (path: string) => pathname === path || pathname.startsWith(`${path}/`)
+  return (
+    <nav aria-label={t('sidebar.label')} className="flex h-full w-full flex-col bg-subtle">
+      {/* the drawer is the AI's history: the AI's one name there, as on its tab, with the product's mark */}
+      <div className="flex items-center gap-2 px-4 pt-3.5 pb-2">
+        <Link to="/" onClick={close} className="flex items-center gap-2 text-sm font-semibold tracking-tight">
+          <img src="/favicon.svg" alt="" aria-hidden className="size-5 shrink-0 rounded-md" data-testid="sidebar-logo-phone" />
+          <span>{aiName(t)}</span>
+        </Link>
+      </div>
+      {/* the lists' rows (components/list/List.tsx): a phone's 48px, 16px words, a 32px round tile */}
+      <ul className="px-2">
+        {/* search takes the drawer's place (and its history entry): Back closes search and shows the page */}
+        <ListRow
+          onClick={() => {
+            close()
+            setSearchOpen(true)
+          }}
+          icon={<Search aria-hidden />}
+          name={t('sidebar.search')}
+          testId="drawer-search"
+        />
+        {/* scheduled tasks and the team's skills: not a guest's (components/GuestView.tsx) */}
+        {!guest && !freeRoam && <ListRow to="/scheduled" selected={here('/scheduled')} onClick={close} icon={<CalendarClock aria-hidden />} name={t('sidebar.scheduled')} testId="nav-scheduled" />}
+        {!guest && <ListRow to="/skills" selected={here('/skills')} onClick={close} icon={<BookMarked aria-hidden />} name={t('sidebar.skills')} end={waiting > 0 ? <CountPill text={badgeText(waiting)} label={t('skills.waitingReview', { n: waiting })} testId="nav-skills-count" /> : undefined} testId="nav-skills" />}
+      </ul>
+      <div
+        className={clsx('scroll-thin mt-4 min-h-0 flex-1 overflow-y-auto overscroll-contain border-t px-2 pb-2', scrolled ? 'border-line' : 'border-transparent')}
+        onScroll={(e) => {
+          peek.hide()
+          setScrolled(e.currentTarget.scrollTop > 0)
+        }}
+        data-testid="sidebar-scroll"
+      >
+        <SetupRow onNavigate={close} />
+        <div className="flex items-center justify-between gap-1 pt-2 pr-1 pl-3" data-testid="recents-head">
+          <h2 className="min-w-0 truncate text-sm font-semibold whitespace-nowrap text-ink">
+            <button type="button" aria-expanded={recentsOpen} aria-controls={listId} onClick={toggle} className="flex min-h-11 items-center gap-1 rounded hover:text-muted" data-testid="recents-toggle">
+              {t('sidebar.aiChats', { name: aiName(t) })}
+              <ChevronDown size={14} className={clsx('text-faint transition-transform', !recentsOpen && '-rotate-90')} aria-hidden />
+            </button>
+          </h2>
+        </div>
+        <div id={listId} hidden={!recentsOpen}>
+          {recentsOpen && <HistoryList onNavigate={close} peek={peek} />}
+        </div>
+      </div>
+      {peek.card}
+      {/* my status (the computer's account menu has it) and 삭제한 기록, at the end of the history */}
+      <ul className="border-t border-line p-2">
+        <StatusRow onOpen={close} />
+        <ListRow to="/trash" selected={here('/trash')} onClick={close} icon={<Trash2 aria-hidden />} name={t('sidebar.trash')} testId="nav-trash" />
+      </ul>
+    </nav>
+  )
+}
+
+function StatusRow({ onOpen }: { onOpen: () => void }) {
+  const t = useT()
+  const mine = useMyStatusWords()
+  return (
+    <ListRow
+      onClick={(e) => {
+        onOpen()
+        openStatusDialog(e.currentTarget)
+      }}
+      icon={mine ? <span className="leading-none">{mine.emoji}</span> : <Smile aria-hidden />}
+      name={mine ? mine.words : t('status.set')}
+      testId="my-status-row"
+    />
+  )
+}

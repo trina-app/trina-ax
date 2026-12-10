@@ -16,6 +16,7 @@ import { buildWorld, freshClient, PW, WHO, type World } from './lib/world'
 import { allCases } from './lib/cases'
 import { routeCoverage } from './lib/coverage'
 import { judge } from './lib/matrix'
+import { roomAppsOf } from '../../server/src/rooms/apps/service'
 
 setDefaultTimeout(180_000)
 const REPO = path.resolve(import.meta.dir, '..', '..') // worktree root
@@ -57,12 +58,16 @@ describe('permission matrix: every route x every persona', () => {
   const run = (k: (typeof cases)[number]) => test(`${k.label} [${k.exp}]`, async () => {
     // auth-flow / session-mutating routes run on a throwaway client so they cannot swap or destroy the shared
     // persona's session (login, accept-invite, logout, reauth); everything else uses the shared persona client.
+    // the room-app "10 apps an hour" limit is per person and lives in memory: the cases that add apps (and the one that
+    // adds six to try the presets) would use it up within one run, so each case starts with an empty window (test
+    // fixture only; the limit itself is checked in tests/unit/b-room-apps*.test.ts)
+    for (const m of ['added', 'examples', 'iconChanges']) (roomAppsOf(inst.ctx) as unknown as Record<string, Map<string, number[]>>)[m]!.clear()
     const client = k.skipPositive ? await freshClient(W, k.who) : W.as[k.who]
     const r = await k.run(client, W)
     const problems = judge(k, r)
     if (k.exp === 'allow' && !isGet(k) && !k.skipPositive && (r.status === 401 || r.status === 403)) problems.push(`legit ${k.who} refused by the permission check: ${r.status} ${r.text.slice(0, 160)}`)
     // for an allowed write, a non-permission failure (404/409 from an earlier write, reauth) is not a matrix problem
-    if (k.exp === 'allow' && !isGet(k)) { const i = problems.indexOf(problems.find((p) => p.startsWith('expected allow')) ?? ''); if (i >= 0) problems.splice(i, 1) }
+    if (k.exp === 'allow' && (!isGet(k) || (k.allowNotFound && r.status === 404))) { const i = problems.indexOf(problems.find((p) => p.startsWith('expected allow')) ?? ''); if (i >= 0) problems.splice(i, 1) }
     try { await k.check?.(r, W) } catch (e) { problems.push((e as Error).message) }
     if (k.todo) { expect(problems, `this case should be failing (documents finding: ${k.todo})`).not.toEqual([]); return }
     expect(problems, problems.join(' | ')).toEqual([])
@@ -174,11 +179,14 @@ describe('shared project chat x every persona', () => {
       inst.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?, ?, 'user', 'bob', 'read')").run(crypto.randomUUID(), falcon.id)
     await W.as.memberIn.ok('PATCH', `/api/projects/${W.ids.projFalcon}`, { shareChats: true })
     chat = (await W.as.memberIn.ok('POST', '/api/chats', { projectId: W.ids.projFalcon })).id
-    await W.as.memberIn.ok('PATCH', `/api/projects/${W.ids.projFalcon}`, { shareChats: false })
+    // (no switch to turn off since 2026-11-13: a team project always shares its new chats, docs/DECISIONS.md "Team
+    // project chats shared by default")
     await W.as.memberIn.ok('POST', `/api/chats/${chat}/messages`, { clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [], content: `${CANARY}\n@fake ` + JSON.stringify({ say: 'shared ok' }) })
     for (let i = 0; i < 100 && (await W.as.memberIn.get(`/api/chats/${chat}`)).json.runState !== 'idle'; i++) await Bun.sleep(100)
   })
-  const sees = new Set(['memberIn', 'memberOut', 'owner', 'admin'])
+  // its audience: who reads projects/falcon (alice, bob); the owner and admins only as members (docs/DECISIONS.md
+  // "Project contents only for members")
+  const sees = new Set(['memberIn', 'memberOut'])
   for (const who of WHO) {
     test(`${who}: view ${sees.has(who) ? 'allowed' : 'refused'}, continue and manage as the design says`, async () => {
       // a fresh sign-in: the matrix's writes above may have ended a persona's shared session

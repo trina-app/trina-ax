@@ -15,6 +15,7 @@ import { ja } from '../src/i18n/ja'
 import { es } from '../src/i18n/es'
 import { id } from '../src/i18n/id'
 import { ko } from '../src/i18n/ko'
+import { zh } from '../src/i18n/zh'
 import { RECENT_LOCALE_KEY, SIGN_IN_LOCALE_KEY, recoveryLocale } from '../src/i18n/recovery-locale'
 
 const PWA_DIR = path.resolve(import.meta.dirname, '../pwa')
@@ -50,18 +51,22 @@ export function pwaFile(name: keyof typeof PWA_FILES, build = 'dev'): string {
   if (name === 'sw.js') {
     if (!/^[a-z0-9]{1,32}$/.test(build)) throw new Error(`sw.js: bad build id ${build}`)
     text = text.replace('__STATIC_BUILD__', build)
+    // The offline page only reads languages: what this origin stored, then the desktop app's own (mycelDesktop.locale),
+    // then the device's. It never calls mycelDesktop.setLocale: it has no language picker, and a guess pushed from here
+    // (the device language when nothing was stored) turned a Korean app on an English Mac English while a team slept.
     // JSON is embedded inside an HTML script inside a JS template literal: escape each boundary.
-    const messages = Object.fromEntries(Object.entries({ ko, en, id, ja, es }).map(([locale, dict]) => [locale, {
+    const messages = Object.fromEntries(Object.entries({ ko, en, id, ja, es, zh }).map(([locale, dict]) => [locale, {
       title: dict['conn.cantReach'], hint: dict['conn.cantReachHint'], retry: dict['common.retry'],
     }]))
     const script = `(() => {
       const read = key => { try { return (${asLocale.toString()})(localStorage.getItem(key)) } catch { return null } };
-      const locale = (${recoveryLocale.toString()})(read(${JSON.stringify(RECENT_LOCALE_KEY)}), read(${JSON.stringify(SIGN_IN_LOCALE_KEY)}));
+      const app = (() => { try { return (${asLocale.toString()})(window.mycelDesktop?.locale) } catch { return null } })();
+      const device = (() => { try { for (const l of navigator.languages || [navigator.language]) { const x = (${asLocale.toString()})(l); if (x) return x } } catch {} return null })();
+      const locale = (${recoveryLocale.toString()})(read(${JSON.stringify(RECENT_LOCALE_KEY)}), read(${JSON.stringify(SIGN_IN_LOCALE_KEY)}), app || device);
       const messages = ${JSON.stringify(messages).replace(/</g, '\\u003c')};
       document.documentElement.lang = locale;
       for (const key of ['title', 'hint', 'retry']) document.getElementById(key).textContent = messages[locale][key];
       document.getElementById('retry').onclick = () => location.reload();
-      try { window.mycelDesktop?.setLocale?.(locale) } catch {}
     })();`
     text = text.replace('__OFFLINE_TITLE__', () => jsText(html(en['conn.cantReach'])))
       .replace('__OFFLINE_HINT__', () => jsText(html(en['conn.cantReachHint'])))

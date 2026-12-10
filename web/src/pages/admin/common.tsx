@@ -1,39 +1,48 @@
 // Small helpers shared by the admin screens.
 import clsx from 'clsx'
-import { Building2, Search } from 'lucide-react'
+import { Building2, LogIn, Search } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
-import { errorText } from '../../lib/api'
+import type { Locale } from '@mycel/shared/api'
+import { ApiError, errorText } from '../../lib/api'
 import { useLocale, useT } from '../../i18n'
-import { useMeStrict } from '../../store/session'
+import { useMe, useMeStrict } from '../../store/session'
+import { canGoogleCheck, googleCheck, GoogleCheckError, needsGoogleCheck } from '../../lib/googleCheck'
 import { toast } from '../../store/ui'
-import { Button, ErrorNote, Field, Modal, Skeleton, StickyHeader, inputCls } from '../../components/ui'
+import { Button, Field, Modal, Skeleton, StickyHeader, inputCls, useMediaQuery } from '../../components/ui'
+import { LoadError } from '../../components/LoadError'
 
 /** Team settings, scrolled to Usage limits (TeamAiSettings.tsx reads #ai-limits). */
 export const USAGE_LIMITS_LINK = '/admin/settings#ai-limits'
 
+/** `error`: the failure in words (kept until a read works); `cause`: what was thrown, for Loadable's notice. */
 export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
   const t = useT()
   const locale = useLocale()
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [cause, setCause] = useState<unknown>(null)
   const reload = useCallback(async () => {
     try {
       setData(await fn())
       setError(null)
+      setCause(null)
     } catch (e) {
       setError(errorText(e, locale, t('error.network')))
+      setCause(e)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps)
   useEffect(() => {
     void reload()
   }, [reload])
-  return { data, error, reload, setData }
+  return { data, error, cause, reload, setData }
 }
 
-export function Loadable<T>({ state, children, lines = 4 }: { state: { data: T | null; error: string | null; reload: () => Promise<void> }; children: (d: T) => ReactNode; lines?: number }) {
-  if (state.error) return <ErrorNote onRetry={() => void state.reload()}>{state.error}</ErrorNote>
-  if (state.data === null) return <Skeleton lines={lines} />
+/** A read that failed: the connection gets the calm notice that reads again by itself, anything else the red note with
+ * the server's words (components/LoadError.tsx). */
+export function Loadable<T>({ state, children, lines = 4, skeleton }: { state: { data: T | null; error: string | null; cause?: unknown; reload: () => Promise<void> }; children: (d: T) => ReactNode; lines?: number; skeleton?: ReactNode }) {
+  if (state.error) return <LoadError error={state.cause} text={state.error} onRetry={state.reload} />
+  if (state.data === null) return skeleton ?? <Skeleton lines={lines} />
   return <>{children(state.data)}</>
 }
 
@@ -127,7 +136,7 @@ export function useOneAtATime<K>() {
  */
 /** "Applies to everyone in <team>": above every Admin page (AdminLayout.tsx), the pair of Settings' "Just for you"
  * (SettingsDialog.tsx), in the same size and colour. The shell says whose a page is, so the titles keep the same nouns
- * as Settings' (Connectors, Providers, AI apps). */
+ * as Settings' (Connectors, AI providers, AI apps). */
 export function AdminScope() {
   const t = useT()
   const me = useMeStrict()
@@ -139,15 +148,42 @@ export function AdminScope() {
   )
 }
 
-export function AdminPageHeader({ title, desc, actions, children, controls, testId, className, still }: { title: ReactNode; desc?: ReactNode; actions?: ReactNode; children?: ReactNode; controls?: ReactNode; testId?: string; className?: string; still?: boolean }) {
+/** A page's title row. `wrapDesc`: the line under the title wraps in full (a line that says what the numbers mean, like
+ * Usage's time zone and as-of time), where the other pages keep it to one line with More. */
+export function AdminPageHeader({ title, desc, actions, children, controls, testId, className, still, wrapDesc }: { title: ReactNode; desc?: ReactNode; actions?: ReactNode; children?: ReactNode; controls?: ReactNode; testId?: string; className?: string; still?: boolean; wrapDesc?: boolean }) {
+  const phone = useMediaQuery('(max-width: 767.98px)')
+  if (phone) {
+    // A phone (docs/DECISIONS.md "Admin and Settings on phones"): the bar above says the page's name (AdminLayout's
+    // PhonePageBar), so the title is for screen readers only; the line keeps two lines (More) with the page's buttons
+    // under it (PageActions: one, the rest under its ⌄); only the search and filters row stays at the top while the page
+    // scrolls (the whole header stuck took a third of the screen)
+    return (
+      <>
+        <div className={clsx('mb-3', className)} data-testid={testId}>
+          <h2 className="sr-only">{title}</h2>
+          {children && <div className="mb-2 flex flex-wrap items-center gap-2">{children}</div>}
+          {/* the line on its own (two lines, then More), the buttons under it: beside them it was cut to a few words */}
+          {desc && (wrapDesc
+            ? <p className="text-xs break-keep text-muted" data-testid={testId ? `${testId}-desc` : undefined}>{desc}</p>
+            : <OneLine className="text-xs text-muted" twoOnPhone testId={testId ? `${testId}-desc` : undefined}>{desc}</OneLine>)}
+          {actions && <div className={clsx('flex flex-wrap items-center gap-2', desc && 'mt-2.5')} data-testid={testId ? `${testId}-actions` : undefined}>{actions}</div>}
+        </div>
+        {controls && (
+          <StickyHeader className="mb-3 flex flex-wrap items-center gap-2 py-2" testId={testId ? `${testId}-controls` : undefined}>
+            {controls}
+          </StickyHeader>
+        )}
+      </>
+    )
+  }
   const body = (
     <>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-        <h2 className="flex items-center text-lg font-semibold tracking-tight">{title}</h2>
+        <h2 className="flex items-center text-title font-semibold tracking-tight">{title}</h2>
         {children}
         {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
-      {desc && <OneLine className="mt-1 text-xs text-muted" twoOnPhone>{desc}</OneLine>}
+      {desc && (wrapDesc ? <p className="mt-1 text-xs break-keep text-muted">{desc}</p> : <OneLine className="mt-1 text-xs text-muted" twoOnPhone>{desc}</OneLine>)}
       {/* the People pages' search and filters, under the line (like the Claude Console's Members) */}
       {controls && <div className="mt-3 flex flex-wrap items-center gap-2">{controls}</div>}
     </>
@@ -167,10 +203,26 @@ export function CountBadge({ n, testId }: { n: number | null | undefined; testId
   )
 }
 
-/** A search box for a list on the page (it filters what is already loaded), in the height of the filter pills. */
-export function SearchBox({ value, onChange, label, testId, className }: { value: string; onChange: (v: string) => void; label: string; testId?: string; className?: string }) {
+/** A search box for a list on the page (it filters what is already loaded), in the height of the filter pills. `end`:
+ * a button inside the field at its end (a phone's Filters icon, components/PhoneFilters.tsx): the field then takes the
+ * whole row (QA TC-379). */
+export function SearchBox({ value, onChange, label, testId, className, end }: { value: string; onChange: (v: string) => void; label: string; testId?: string; className?: string; end?: ReactNode }) {
+  const frame = 'flex h-9 min-w-0 items-center rounded-lg border border-line bg-surface text-sm focus-within:border-accent focus-within:ring-1 focus-within:ring-accent max-md:min-h-11 max-md:flex-1'
+  if (end)
+    return (
+      // the label holds the field only (a button inside a label would be its second control)
+      <div className={clsx(frame, 'w-full basis-full')} data-testid={testId ? `${testId}-field` : undefined}>
+        <SearchLabel value={value} onChange={onChange} label={label} testId={testId} className="flex-1 self-stretch" />
+        {/* 44 px to tap: over the field's own 1 px frame, so the field stays 44 px tall */}
+        <span className="-my-px flex shrink-0">{end}</span>
+      </div>
+    )
+  return <SearchLabel value={value} onChange={onChange} label={label} testId={testId} className={clsx(frame, className)} />
+}
+
+function SearchLabel({ value, onChange, label, testId, className }: { value: string; onChange: (v: string) => void; label: string; testId?: string; className?: string }) {
   return (
-    <label className={clsx('flex h-9 min-w-0 items-center gap-2 rounded-lg border border-line bg-surface px-3 text-sm focus-within:border-accent focus-within:ring-1 focus-within:ring-accent max-sm:min-h-10 max-sm:w-full', className)}>
+    <label className={clsx('flex min-w-0 items-center gap-2 px-3', className)}>
       <Search size={15} className="shrink-0 text-faint" aria-hidden />
       <input
         type="search"
@@ -201,19 +253,30 @@ export const matches = (q: string, locale: string, ...texts: (string | null | un
 const FlatCards = createContext(false)
 export const FlatCardsProvider = FlatCards.Provider
 
+/** The name the phone's bar shows for this page (a group of Team settings on a phone): a section or card with the same
+ * title keeps it for screen readers only, so the name is not said twice on screen. */
+const BarTitle = createContext<string | null>(null)
+export const BarTitleProvider = BarTitle.Provider
+const useInBar = (title: ReactNode) => {
+  const bar = useContext(BarTitle)
+  return bar !== null && title === bar
+}
+
 /** headingRef: the title takes the focus (tabIndex -1) when a list has no row left to focus, see useFocusAfterRemove.
  * No title, no line and no buttons: the card has no header row (the page header above names it).
- * flat: below the md width no frame, a section that ends with a hairline (like the team invite link on Members), for a
- * page whose cards would stack frame on frame on a phone. Its content must not reach into the card's padding. */
-export function Card({ title, actions, children, desc, headingRef, testId, flat }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; desc?: ReactNode; headingRef?: Ref<HTMLHeadingElement>; testId?: string; flat?: boolean }) {
+ * flat: below the md width no frame, a section that ends with a hairline (none after the page's last), for a page whose
+ * cards would stack frame on frame on a phone (Slack, Settings › AI providers). Its content must not reach into
+ * the card's padding. */
+export function Card({ title, actions, children, desc, headingRef, testId, flat, id }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; desc?: ReactNode; headingRef?: Ref<HTMLHeadingElement>; testId?: string; flat?: boolean; id?: string }) {
   const head = title || desc || actions
+  const inBar = useInBar(title)
   if (useContext(FlatCards)) {
     return (
-      <section className="border-t border-line py-6 first:border-t-0 first:pt-2" data-testid={testId}>
+      <section id={id} className="scroll-mt-24 border-t border-line py-6 first:border-t-0 first:pt-2" data-testid={testId}>
         {head && (
           <header className="mb-3 flex flex-wrap items-start gap-x-4 gap-y-2">
             <div className="min-w-0 flex-1 max-sm:basis-full">
-              {title && <h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className="text-base font-medium">{title}</h2>}
+              {title && <h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className={clsx('text-title-sm font-semibold', inBar && 'sr-only')}>{title}</h2>}
               {desc && <p className="mt-1 text-sm text-muted">{desc}</p>}
             </div>
             {actions}
@@ -224,13 +287,13 @@ export function Card({ title, actions, children, desc, headingRef, testId, flat 
     )
   }
   return (
-    <section className={clsx('mb-6 rounded-2xl border border-line bg-surface', flat && 'max-md:rounded-none max-md:border-x-0 max-md:border-t-0 max-md:bg-transparent max-md:pb-6')} data-testid={testId}>
+    <section id={id} className={clsx('mb-6 rounded-2xl border border-line bg-surface', flat && 'max-md:rounded-none max-md:border-x-0 max-md:border-t-0 max-md:bg-transparent max-md:pb-6 max-md:last:border-b-0')} data-testid={testId}>
       {head && (
         <header className={clsx('flex flex-wrap items-center gap-2 border-b border-line px-4 py-3', flat && 'max-md:border-b-0 max-md:px-0 max-md:pt-0')}>
           {/* a phone: the title and its line take the whole row and the buttons go under them, so the line is not cut
               to a few words */}
           <div className="min-w-0 flex-1 max-sm:basis-full">
-            {title && <h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className="text-sm font-semibold">{title}</h2>}
+            {title && <h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className="text-title-sm font-semibold">{title}</h2>}
             {desc && <OneLine className="mt-0.5 text-xs text-muted" twoOnPhone>{desc}</OneLine>}
           </div>
           {actions}
@@ -267,7 +330,7 @@ export function OneLine({ children, className, testId, twoOnPhone }: { children:
         {children}
       </p>
       {(cut || open) && (
-        <button type="button" aria-expanded={open} className="shrink-0 font-medium text-muted underline-offset-2 hover:text-ink hover:underline" onClick={() => setOpen(!open)}>
+        <button type="button" aria-expanded={open} className="touch-hit shrink-0 font-medium text-muted underline-offset-2 hover:text-ink hover:underline" onClick={() => setOpen(!open)}>
           {t(open ? 'common.less' : 'common.more')}
         </button>
       )}
@@ -291,30 +354,153 @@ export function SecretBox({ label, value, note, testId = 'secret-value', large }
   )
 }
 
-/** Ask for the owner's password again (update / restore / connection / owner transfer). */
-export function ReauthDialog({ title, body, confirm, danger, onClose, onConfirm }: { title: string; body: React.ReactNode; confirm: string; danger?: boolean; onClose: () => void; onConfirm: (password: string) => Promise<void> }) {
+/**
+ * The words for a password (or a Google check) the server refused (owner-reauth / admin-reauth: 403 with
+ * fields['body.password'] or fields['body.reauthFlow']), to show in the dialog; null for any other error (that one is
+ * a toast).
+ */
+export function passwordRefusal(e: unknown, locale: Locale): string | null {
+  return e instanceof ApiError && (e.body.fields?.['body.password'] || e.body.fields?.['body.reauthFlow']) ? errorText(e, locale, '') : null
+}
+
+/** What a re-check sends, spread into the request's body (shared ReauthFields): the password again, or, for an account
+ * without one, the id of a Google check (lib/googleCheck.ts). */
+export type ReauthProof = { password: string } | { reauthFlow: string }
+
+/**
+ * The re-check of the signed-in person, for a dialog or a form (ReauthInput shows it): the password field, or for an
+ * account without a password the Google line. `proof()` gives what to send, or null when there is none (its words are
+ * in `error`); call it in the press itself, before anything is awaited: it may open the Google window.
+ */
+export function useReauth() {
   const t = useT()
+  const locale = useLocale()
+  const google = needsGoogleCheck(useMe())
+  const inApp = google && !canGoogleCheck()
   const [pw, setPw] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [waiting, setWaiting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const abort = useRef<AbortController | null>(null)
+  // a dialog closed while Google waits: stop asking (and close the Google window)
+  useEffect(() => () => abort.current?.abort(), [])
+  const words = (e: unknown) => e instanceof GoogleCheckError ? t(e.reason === 'blocked' ? 'reauth.google.blocked' : 'reauth.google.failed') : errorText(e, locale, t('error.network'))
+  const proof = (): Promise<ReauthProof | null> => {
+    setError(null)
+    if (!google) return Promise.resolve({ password: pw })
+    if (inApp) return Promise.resolve(null)
+    const a = new AbortController()
+    abort.current = a
+    const run = googleCheck(a.signal)
+    setWaiting(true)
+    return run.then((reauthFlow) => ({ reauthFlow }), (e: unknown) => {
+      if (!(e instanceof GoogleCheckError && e.reason === 'cancelled')) setError(words(e))
+      return null
+    }).finally(() => setWaiting(false))
+  }
+  return {
+    google, inApp, pw, setPw, waiting, error, setError, proof,
+    /** something can be sent: a password typed, or a Google check that can run here */
+    ready: google ? !inApp : !!pw,
+    cancel: () => abort.current?.abort(),
+  }
+}
+export type Reauth = ReturnType<typeof useReauth>
+
+/** The re-check in a dialog or a form: "Enter your password again", or for an account without one what the Google
+ * check does (or, in the apps, that it needs a browser). */
+export function ReauthInput({ r, inputRef, testId = 'reauth-password', autoFocus = true, onEnter }: { r: Reauth; inputRef?: Ref<HTMLInputElement>; testId?: string; autoFocus?: boolean; onEnter?: () => void }) {
+  const t = useT()
+  if (r.google) {
+    const line = r.inApp ? 'reauth.google.inBrowser' : r.waiting ? 'reauth.google.waiting' : 'reauth.google.body'
+    return (
+      <div className="flex items-start gap-2 rounded-lg border border-line bg-subtle px-3 py-2 text-sm" data-testid="reauth-google">
+        <LogIn size={16} className="mt-0.5 shrink-0 text-muted" aria-hidden />
+        <div className="min-w-0">
+          <p className="font-medium">{t('reauth.google.title')}</p>
+          <p className="text-muted" aria-live="polite">{t(line)}</p>
+          {r.error && <p role="alert" className="mt-1 text-danger" data-testid="reauth-google-error">{r.error}</p>}
+        </div>
+      </div>
+    )
+  }
+  return (
+    <Field label={t('system.passwordAgain')} error={r.error ?? undefined}>
+      <input ref={inputRef} data-autofocus={autoFocus ? true : undefined} data-testid={testId} className={inputCls} type="password" autoComplete="current-password" value={r.pw} onChange={(e) => { r.setPw(e.target.value); r.setError(null) }} onKeyDown={onEnter ? (e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) onEnter() } : undefined} />
+    </Field>
+  )
+}
+
+/**
+ * Run a ReauthDialog's request: `{ value }` when it worked, `{ refused }` with the words for a refused password (give
+ * them back to the dialog, which stays open), null for any other error (toasted; close the dialog).
+ */
+export function useReauthCall() {
+  const t = useT()
+  const locale = useLocale()
+  return async <T,>(fn: () => Promise<T>): Promise<{ value: T } | { refused: string } | null> => {
+    try {
+      return { value: await fn() }
+    } catch (e) {
+      const refused = passwordRefusal(e, locale)
+      if (refused) return { refused }
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+      return null
+    }
+  }
+}
+
+/**
+ * Ask for the person's password again (update / restore / connection / owner transfer). `onConfirm` may give back the
+ * words for a refused password (passwordRefusal): they show under the field, the dialog stays open and the field is
+ * selected for another try (QA TC-221: restore closed the dialog and the owner started over). An account without a
+ * password (made with Google) confirms with Google instead: the press opens Google in a new window, and the request
+ * goes once Google confirmed (docs/decisions/20261122-google-reauth.md); in the apps it needs a browser (one's own
+ * account deletion too: docs/decisions/20261124-google-signin-security.md).
+ */
+/** `alt`: a second way to go on with the same password (the update's "Update now anyway" beside "Wait, then update") */
+export function ReauthDialog({ title, body, confirm, danger, alt, onClose, onConfirm }: { title: string; body: React.ReactNode; confirm: string; danger?: boolean; alt?: { label: string; testId: string; onConfirm: (proof: ReauthProof) => Promise<string | null | void> }; onClose: () => void; onConfirm: (proof: ReauthProof) => Promise<string | null | void> }) {
+  const t = useT()
+  const r = useReauth()
+  const [busy, setBusy] = useState<'main' | 'alt' | null>(null)
+  const input = useRef<HTMLInputElement>(null)
+  // called in the press: proof() may open the Google window there
+  const go = (confirmWith: (proof: ReauthProof) => Promise<string | null | void>, which: 'main' | 'alt') => {
+    const proof = r.proof()
+    setBusy(which)
+    void (async () => {
+      const p = await proof
+      if (!p) { setBusy(null); return }
+      const refused = await confirmWith(p)
+      setBusy(null)
+      if (refused) {
+        r.setError(refused)
+        input.current?.focus()
+        input.current?.select()
+      }
+    })()
+  }
+  const close = () => { r.cancel(); onClose() }
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={close}
       title={title}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={close}>
             {t('common.cancel')}
           </Button>
+          {alt && (
+            <Button variant="secondary" busy={busy === 'alt'} disabled={!r.ready || !!busy} data-testid={alt.testId} onClick={() => go(alt.onConfirm, 'alt')}>
+              {alt.label}
+            </Button>
+          )}
           <Button
             variant={danger ? 'danger' : 'primary'}
-            busy={busy}
-            disabled={!pw}
-            onClick={async () => {
-              setBusy(true)
-              await onConfirm(pw)
-              setBusy(false)
-            }}
+            busy={busy === 'main'}
+            disabled={!r.ready || !!busy}
+            data-testid="reauth-confirm"
+            onClick={() => go(onConfirm, 'main')}
           >
             {confirm}
           </Button>
@@ -322,9 +508,7 @@ export function ReauthDialog({ title, body, confirm, danger, onClose, onConfirm 
       }
     >
       <div className="mb-3 text-sm text-muted">{body}</div>
-      <Field label={t('system.passwordAgain')}>
-        <input data-autofocus className={inputCls} type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} />
-      </Field>
+      <ReauthInput r={r} inputRef={input} />
     </Modal>
   )
 }
@@ -333,11 +517,12 @@ export function ReauthDialog({ title, body, confirm, danger, onClose, onConfirm 
  * `actions`: a button beside the heading (Add limit). `headingRef`: the heading takes the focus when a link opens the
  * page at this group (#ai-limits). */
 export function SettingsSection({ title, desc, actions, children, testId, id, headingRef }: { title: ReactNode; desc?: ReactNode; actions?: ReactNode; children: ReactNode; testId?: string; id?: string; headingRef?: Ref<HTMLHeadingElement> }) {
+  const inBar = useInBar(title)
   return (
     <section id={id} className="scroll-mt-24 border-t border-line py-6 first:border-t-0 first:pt-2" data-testid={testId} aria-labelledby={id ? `${id}-title` : undefined}>
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
-          <h2 id={id ? `${id}-title` : undefined} ref={headingRef} tabIndex={headingRef ? -1 : undefined} className="text-base font-medium focus:outline-none">{title}</h2>
+          <h2 id={id ? `${id}-title` : undefined} ref={headingRef} tabIndex={headingRef ? -1 : undefined} className={clsx('text-title-sm font-semibold focus:outline-none', inBar && 'sr-only')}>{title}</h2>
           {desc && <div className="mt-1 text-sm text-muted">{desc}</div>}
         </div>
         {actions}
@@ -347,37 +532,5 @@ export function SettingsSection({ title, desc, actions, children, testId, id, he
   )
 }
 
-/**
- * One setting as one row: its name, a short line on what it does under it, and the control on the right (stacked on a
- * phone). `id` is the control's id: the name labels it and the line describes it. `more`: the longer details, behind
- * "Learn more" (kept in the page, hidden, so the row reads short). `heading`: the name is a heading, for a row whose
- * control is not one field (the team logo). `below`: under the line, always shown (an error, a state).
- */
-export function SettingRow({ id, title, desc, more, control, below, heading, testId, attrs }: {
-  id?: string; title: ReactNode; desc?: ReactNode; more?: ReactNode; control?: ReactNode; below?: ReactNode; heading?: boolean; testId?: string; attrs?: Record<string, string>
-}) {
-  const t = useT()
-  const [open, setOpen] = useState(false)
-  const descId = id ? `${id}-desc` : undefined
-  return (
-    <div className="flex flex-col gap-3 py-4 sm:flex-row sm:items-start sm:gap-8" data-testid={testId} {...attrs}>
-      <div className="min-w-0 flex-1">
-        {heading ? <h3 className="text-sm font-medium text-ink">{title}</h3> : <label htmlFor={id} className="text-sm font-medium text-ink">{title}</label>}
-        {(desc || more) && (
-          <div className="mt-1 text-sm text-muted">
-            {desc && <span id={descId}>{desc}</span>}
-            {desc && more && ' '}
-            {more && (
-              <button type="button" aria-expanded={open} className="font-medium whitespace-nowrap text-muted underline-offset-2 hover:text-ink hover:underline" onClick={() => setOpen(!open)} data-testid={testId ? `${testId}-more` : undefined}>
-                {t(open ? 'common.less' : 'teamSettings.learnMore')}
-              </button>
-            )}
-          </div>
-        )}
-        {more && <div hidden={!open} className="mt-2 max-w-prose text-xs leading-relaxed text-faint">{more}</div>}
-        {below}
-      </div>
-      {control && <div className="flex shrink-0 justify-start sm:justify-end sm:pt-0.5">{control}</div>}
-    </div>
-  )
-}
+/** One setting as one row: the shared settings row (components/settings/SettingRow.tsx), kept importable from here. */
+export { SettingRow } from '../../components/settings/SettingRow'

@@ -5,14 +5,16 @@ import { describe, expect, test } from 'bun:test'
 import { createHash, generateKeyPairSync, sign, verify, type KeyObject } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import {
-  PUSH_GATEWAY_ERRORS, parsePushGatewayAuthorization, parsePushGatewaySend, pushGatewayAuthorization,
-  pushGatewaySigningString, validPushPath, validPushToken,
+  PUSH_GATEWAY_ERRORS, PUSH_SYNC_CODE, parsePushGatewayAuthorization, parsePushGatewaySend, pushGatewayAuthorization,
+  pushGatewaySigningString, validPushBadge, validPushPath, validPushToken,
 } from '../../shared/src/cloud-protocol/push-gateway.ts'
 import { TEXT } from '../../server/src/notifications/text.ts'
-import { clientBucket, createGateway, type GatewayEnv, type LogLine } from '../../push-gateway/src/gateway.ts'
+import { clientBucket, createGateway, PROVIDER_MAX_BYTES, providerBytes, type GatewayEnv, type LogLine } from '../../push-gateway/src/gateway.ts'
 import { memoryState } from '../../push-gateway/src/state.ts'
 import { EVENT_TEXT, alertBody } from '../../push-gateway/src/text.ts'
+import { gatewayReportsFrom } from '../../push-gateway/src/report.ts'
 
 // ------------------------------------------------------------------ fixtures
 
@@ -56,7 +58,7 @@ function signedRequest(team: Team, text: string | Uint8Array<ArrayBuffer>, ts: n
   })
 }
 
-interface Call { url: string; method: string; headers: Headers; body: string }
+interface Call { url: string; method: string; headers: Headers; body: string; signal?: AbortSignal | null }
 type Responder = (c: Call, n: number) => Response | Promise<Response>
 
 const json = (status: number, v: unknown) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } })
@@ -66,26 +68,31 @@ const defaultResponder: Responder = (c) => {
   return new Response(null, { status: 200, headers: { 'apns-id': 'x' } })
 }
 
-function harness(o: { env?: Partial<GatewayEnv>; respond?: Responder; blocked?: Set<string>; replaceEnv?: GatewayEnv } = {}) {
+function harness(o: { env?: Partial<GatewayEnv>; respond?: Responder; blocked?: Set<string>; replaceEnv?: GatewayEnv; fcmTimeoutMs?: number; failed?: (e: unknown) => void } = {}) {
   const calls: Call[] = []
   const logs: LogLine[] = []
+  /** credential alarms (error reports when PUSH_GATEWAY_SENTRY_DSN is set) */
+  const alarms: string[] = []
   const clock = { t: T0 }
   const mem = memoryState({ blocked: o.blocked })
   const respond = o.respond ?? defaultResponder
   const gw = createGateway(o.replaceEnv ?? { ...ENV, ...o.env }, {
     fetch: async (url, init) => {
-      const c: Call = { url, method: init?.method ?? 'GET', headers: new Headers(init?.headers), body: String(init?.body ?? '') }
+      const c: Call = { url, method: init?.method ?? 'GET', headers: new Headers(init?.headers), body: String(init?.body ?? ''), signal: init?.signal }
       calls.push(c)
       return respond(c, calls.length)
     },
     now: () => clock.t,
     log: (l) => logs.push(l),
     state: mem.state,
+    fcmTimeoutMs: o.fcmTimeoutMs,
+    alarm: (provider, reason) => alarms.push(`${provider}:${reason}`),
+    failed: o.failed,
   })
   const handle = (req: Request, ip = IP) => gw.handle(req, ip)
   const send = (text: string, team: Team = TEAM, opts?: Parameters<typeof signedRequest>[3]) => handle(signedRequest(team, text, clock.t, opts))
   const apnsCalls = () => calls.filter((c) => c.url.includes('push.apple.com'))
-  return { gw, handle, calls, logs, clock, mem, send, apnsCalls }
+  return { gw, handle, calls, logs, clock, mem, send, apnsCalls, alarms }
 }
 
 async function expectError(r: Response, error: keyof typeof PUSH_GATEWAY_ERRORS) {
@@ -123,7 +130,14 @@ describe('push gateway contract', () => {
       { path: '//x' }, { path: '/rooms/../x' }, { path: '/rooms/x?y=1' }, { path: '/rooms/' }, { path: 'https://example.test/x' },
       { path: `/${'a'.repeat(200)}` }, { ttlSeconds: -1 }, { ttlSeconds: 86_401 }, { ttlSeconds: 1.5 }, { ttlSeconds: '60' }, { ttlSeconds: null },
       { tag: '' }, { tag: 'dev 42' }, { tag: 'x'.repeat(101) }, { tag: 42 }, { tag: null }, { tag: 'dev/42' },
+      { badge: -1 }, { badge: 10_000 }, { badge: 1.5 }, { badge: '3' }, { badge: null }, { badge: Number.NaN }, { badge: true },
+      // label: Android only, and only `true`
+      { label: true }, { label: false }, { label: 1 }, { label: 'true' }, { label: null },
     ]
+    expect(parsePushGatewaySend(JSON.parse(android({ label: true })))?.label).toBe(true)
+    expect(parsePushGatewaySend(JSON.parse(android({ label: false })))).toBeNull()
+    // the app icon's number: a whole number from 0 to 9999, nothing else
+    for (const b of [0, 1, 9999]) expect(parsePushGatewaySend({ ...ok, badge: b })?.badge).toBe(b)
     expect(parsePushGatewaySend({ ...ok, tag: 'x'.repeat(100) })?.tag).toBe('x'.repeat(100))
     for (const b of bad) expect(parsePushGatewaySend({ ...ok, ...b })).toBeNull()
     // android tokens are FCM registration tokens, always the production environment
@@ -160,7 +174,7 @@ describe('push gateway contract', () => {
     const file = path.resolve(import.meta.dir, '../../shared/src/cloud-protocol/push-gateway.ts')
     expect(fs.readFileSync(file, 'utf8')).not.toMatch(/^\s*(import|export .* from)\b/m)
     if (!Bun.which('node')) return
-    const p = Bun.spawnSync(['node', '--disable-warning=ExperimentalWarning', '-e', `import(${JSON.stringify(file)}).then((m) => console.log(m.pushGatewaySigningString(1, 'ab'), m.PUSH_GATEWAY_ERRORS.token_invalid))`])
+    const p = Bun.spawnSync(['node', '--disable-warning=ExperimentalWarning', '-e', `import(${JSON.stringify(pathToFileURL(file).href)}).then((m) => console.log(m.pushGatewaySigningString(1, 'ab'), m.PUSH_GATEWAY_ERRORS.token_invalid))`])
     expect(p.exitCode).toBe(0)
     expect(p.stdout.toString()).toBe('mycel-push-v1\nPOST\n/v1/send\n1\nab 410\n')
   })
@@ -389,14 +403,16 @@ describe('push gateway: APNs', () => {
     expect(sandbox!.headers.get('authorization')).toBe(auth) // the token is reused
   })
 
-  test('only room notices are mutable; the generic alert is the fallback and no name or new field reaches APNs', async () => {
+  test('only room notices and a chat shared by name are mutable; the generic alert is the fallback and no name or new field reaches APNs', async () => {
     const h = harness()
-    for (const [i, code] of ['room.dm', 'room.mention', 'schedule.success', 'connection.reconnect', 'chat.reply', 'roomx.dm'].entries()) await expectOk(await h.send(body({ notificationId: `m${i}`, code, locale: 'en', tag: 'dev_7' })))
+    for (const [i, code] of ['room.dm', 'room.mention', 'schedule.success', 'connection.reconnect', 'chat.reply', 'roomx.dm', 'chat.shared', 'chat.shared_x'].entries()) await expectOk(await h.send(body({ notificationId: `m${i}`, code, locale: 'en', tag: 'dev_7' })))
     const sent = h.apnsCalls().map(c => JSON.parse(c.body) as { aps: Record<string, unknown>; body: Record<string, string> })
-    expect(sent.map(p => p.aps['mutable-content'] ?? null)).toEqual([1, 1, null, null, null, null])
+    expect(sent.map(p => p.aps['mutable-content'] ?? null)).toEqual([1, 1, null, null, null, null, 1, null])
     // what the phone shows when the extension gets no answer (or the app has none): today's words, unchanged
     expect(sent[0]!.aps.alert).toEqual({ title: 'Trina AX', body: 'You have a new message' })
     expect(sent[1]!.aps.alert).toEqual({ title: 'Trina AX', body: 'You have a new message' })
+    // a chat shared by name: its own generic line, never who or which chat (the extension asks the team for who)
+    expect(sent[6]!.aps.alert).toEqual({ title: 'Trina AX', body: 'Someone shared a chat with you.' })
     for (const p of sent) {
       expect(Object.keys(p).sort()).toEqual(['aps', 'body'])
       expect(Object.keys(p.aps).filter(k => k !== 'mutable-content').sort()).toEqual(['alert', 'sound'])
@@ -404,6 +420,17 @@ describe('push gateway: APNs', () => {
     }
     // the contract has no field for a name: a team server cannot send one
     await expectError(await h.send(body({ notificationId: 'm9', code: 'room.dm', title: '민준 · #마케팅' })), 'invalid_body')
+  })
+
+  test('badge: the number goes to aps.badge (0 too, it clears the icon), and only when the request has one', async () => {
+    const h = harness()
+    await expectOk(await h.send(body({ notificationId: 'b1', badge: 7 })))
+    await expectOk(await h.send(body({ notificationId: 'b2', badge: 0, code: 'schedule.success' })))
+    await expectOk(await h.send(body({ notificationId: 'b3' })))
+    const sent = h.apnsCalls().map(c => JSON.parse(c.body) as { aps: Record<string, unknown>; body: Record<string, string> })
+    expect(sent.map(p => p.aps.badge ?? null)).toEqual([7, 0, null])
+    // a number only: nothing about what it counts reaches APNs or the app's data
+    for (const p of sent) expect(Object.keys(p.body).sort()).toEqual(['code', 'notificationId'])
   })
 
   test('the provider token is reused for at most 50 minutes; long ids collapse by their hash; APP_TITLE', async () => {
@@ -486,18 +513,45 @@ describe('push gateway: FCM', () => {
         token: ANDROID_TOKEN,
         notification: { title: 'Trina AX', body: '接続のために再ログインが必要です。' },
         // flat strings and no key named "body" (Android would read a JSON "body" as expo-notifications' own format)
-        data: { notificationId: 'n1', code: 'connection.reconnect', path: '/rooms/abc123', device: 'dev-7' },
+        data: { notificationId: 'n1', code: 'connection.reconnect', path: '/rooms/abc123', device: 'dev-7', tag: 'n1' },
         android: { priority: 'HIGH', ttl: '600s', collapse_key: 'n1', notification: { channel_id: 'default', tag: 'n1' } },
       },
     })
     h.clock.t += 3600_000 - 61_000
     await expectOk(await h.send(android({ notificationId: 'n2' })))
+    expect(JSON.parse(h.calls[2]!.body).message.android.notification).toEqual({ channel_id: 'default', tag: 'n2' })
     expect(h.calls.length).toBe(3) // the cached token
-    expect(JSON.parse(h.calls[2]!.body).message.data).toEqual({ notificationId: 'n2', code: 'room.message' })
+    expect(JSON.parse(h.calls[2]!.body).message.data).toEqual({ notificationId: 'n2', code: 'room.message', tag: 'n2' })
     expect(JSON.parse(h.calls[2]!.body).message.android.ttl).toBe('0s')
     h.clock.t += 2000
     await expectOk(await h.send(android({ notificationId: 'n3' })))
     expect(h.calls.map((c) => c.url.includes('oauth2'))).toEqual([true, false, false, true, false])
+  })
+
+  test('label: a room notice or a shared chat goes data-only, with the generic words in data; other codes keep the notification block', async () => {
+    const h = harness()
+    await expectOk(await h.send(android({ notificationId: 'n1', code: 'room.dm', locale: 'en', path: '/rooms/abc123', tag: 'dev-7', ttlSeconds: 600, label: true })))
+    const sent = (i: number) => JSON.parse(h.calls[i]!.body).message
+    expect(sent(1)).toEqual({
+      token: ANDROID_TOKEN,
+      // no `notification` block: Android starts the app's messaging service, which names who and where
+      data: { notificationId: 'n1', code: 'room.dm', path: '/rooms/abc123', device: 'dev-7', title: 'Trina AX', message: expect.any(String), channelId: 'default', tag: 'n1' },
+      android: { priority: 'HIGH', ttl: '600s', collapse_key: 'n1' },
+    })
+    expect(sent(1).data.message.length).toBeGreaterThan(0)
+    expect('body' in sent(1).data).toBe(false)
+    await expectOk(await h.send(android({ notificationId: 'n2', code: 'chat.shared', label: true })))
+    expect(sent(2).notification).toBeUndefined()
+    expect(sent(2).data.channelId).toBe('default')
+    // a code the app never names keeps the old shape even with label
+    await expectOk(await h.send(android({ notificationId: 'n3', code: 'schedule.success', label: true })))
+    expect(sent(3).notification).toBeDefined()
+    expect(sent(3).data).toEqual({ notificationId: 'n3', code: 'schedule.success', tag: 'n3' })
+    expect(sent(3).android.notification).toEqual({ channel_id: 'default', tag: 'n3' })
+    // without label (an app from before it): the notification block as before
+    await expectOk(await h.send(android({ notificationId: 'n4', code: 'room.dm' })))
+    expect(sent(4).notification).toBeDefined()
+    expect(sent(4).data).toEqual({ notificationId: 'n4', code: 'room.dm', tag: 'n4' })
   })
 
   test('UNREGISTERED and an invalid registration token: 410; 5xx, 429, OAuth failure: 502', async () => {
@@ -521,9 +575,162 @@ describe('push gateway: FCM', () => {
     await expectError(await oauthDown.send(android()), 'provider_error')
     expect(oauthDown.calls.filter((c) => c.url.startsWith('https://fcm.')).length).toBe(0)
   })
+
+  test('a hanging FCM or OAuth call ends within the time limit as 502 and frees the dedupe entry: the retry sends (TC-387)', async () => {
+    // a provider that never answers; only the gateway's abort signal ends the call (like fetch does)
+    const hang = (c: Call) => new Promise<Response>((_, reject) => {
+      if (!c.signal) return // no signal: hangs for ever, the test times out
+      c.signal.addEventListener('abort', () => reject(c.signal!.reason), { once: true })
+    })
+    for (const where of ['https://fcm.', 'https://oauth2.']) {
+      let stuck = true
+      const h = harness({ fcmTimeoutMs: 50, respond: (c, n) => (stuck && c.url.startsWith(where) ? hang(c) : defaultResponder(c, n)) })
+      const started = performance.now()
+      await expectError(await h.send(android()), 'provider_error')
+      expect(performance.now() - started).toBeLessThan(2000)
+      expect(h.calls.every((c) => c.signal instanceof AbortSignal)).toBe(true)
+      // the team server's retry (same notificationId) is sent, not answered as a duplicate
+      stuck = false
+      await expectOk(await h.send(android()))
+      expect(h.calls.filter((c) => c.url.startsWith('https://fcm.')).length).toBe(where === 'https://fcm.' ? 2 : 1)
+      expect(h.logs.map((l) => l.outcome)).toEqual(['provider_error', 'sent'])
+    }
+  })
+
+  test('an FCM error answer whose body stops after the headers ends within the limit as 502', async () => {
+    const stalled = (c: Call) => new Response(new ReadableStream<Uint8Array>({
+      start(ctl) {
+        ctl.enqueue(new TextEncoder().encode('{"error":{"status":"UNAVA'))
+        c.signal?.addEventListener('abort', () => ctl.error(c.signal!.reason), { once: true })
+      },
+    }), { status: 503, headers: { 'content-type': 'application/json' } })
+    const h = harness({ fcmTimeoutMs: 50, respond: (c, n) => (c.url.startsWith('https://fcm.') ? stalled(c) : defaultResponder(c, n)) })
+    const started = performance.now()
+    await expectError(await h.send(android()), 'provider_error')
+    expect(performance.now() - started).toBeLessThan(2000)
+  })
+
+  test('the default FCM time limit is shorter than the team server\'s 10 s wait', async () => {
+    const { FCM_TIMEOUT_MS } = await import('../../push-gateway/src/fcm.ts')
+    const service = fs.readFileSync(path.resolve(import.meta.dir, '../../server/src/notifications/push-service.ts'), 'utf8')
+    expect(service).toContain('this.o.requestTimeoutMs??10_000')
+    expect(service).toContain('this.o.now()+(attempts===1?30_000:120_000)') // the first retry comes 30 s later
+    expect(FCM_TIMEOUT_MS).toBeLessThan(10_000)
+  })
 })
 
 // ------------------------------------------------------------------ configuration, text, logs
+
+describe('push gateway: badge', () => {
+  test('contract: an optional whole number from 0 to 9999; absent stays absent (an older team server)', () => {
+    for (const n of [0, 1, 42, 9999]) expect(validPushBadge(n)).toBe(true)
+    for (const n of [-1, 10_000, 0.5, '1', null, undefined, Number.POSITIVE_INFINITY]) expect(validPushBadge(n)).toBe(false)
+    expect(parsePushGatewaySend(JSON.parse(body()))).not.toHaveProperty('badge')
+  })
+
+  test('a bad badge is refused as a bad body, before anything is sent', async () => {
+    const h = harness()
+    await expectError(await h.send(body({ badge: -1 })), 'invalid_body')
+    await expectError(await h.send(body({ badge: 10_000 })), 'invalid_body')
+    expect(h.apnsCalls().length).toBe(0)
+  })
+})
+
+describe('push gateway: FCM badge', () => {
+  test('badge: accepted, but not sent to FCM (launchers add up each notification\'s count); never in data', async () => {
+    const h = harness()
+    await expectOk(await h.send(android({ notificationId: 'b1', badge: 12 })))
+    await expectOk(await h.send(android({ notificationId: 'b2', badge: 0 })))
+    const sends = h.calls.filter(c => c.url.includes('fcm.googleapis.com')).map(c => JSON.parse(c.body).message)
+    expect(sends[0].android.notification).toEqual({ channel_id: 'default', tag: 'b1' })
+    expect(sends[1].android.notification).toEqual({ channel_id: 'default', tag: 'b2' })
+    // data.tag is the notice id (the app's sync finds a notification shown while it was open by it), never a number
+    for (const m of sends) expect(Object.keys(m.data).sort()).toEqual(['code', 'notificationId', 'tag'])
+  })
+})
+
+// A silent sync (contract "Sync", docs/AGENTS/plan/20261123-0705-phone-badge-sync.md): after reads on another device
+describe('push gateway: sync', () => {
+  const sync = (o: Record<string, unknown> = {}) => body({ notificationId: 's1', code: PUSH_SYNC_CODE, sync: true, ...o })
+  const androidSync = (o: Record<string, unknown> = {}) => android({ notificationId: 's1', code: PUSH_SYNC_CODE, sync: true, ...o })
+  test('the contract: only with its own code, never with a path or a label; a number only for an iPhone, ids for both', () => {
+    const ok = JSON.parse(sync({ badge: 3 }))
+    expect(parsePushGatewaySend(ok)).toMatchObject({ sync: true, badge: 3 })
+    for (const bad of [{ sync: false }, { sync: 'yes' }, { code: 'room.dm' }, { path: '/rooms/a' }]) expect(parsePushGatewaySend({ ...ok, ...bad })).toBeNull()
+    // an iPhone sync may list the read notice ids (push-clear-v1), with or without a number; never with a path or label
+    expect(parsePushGatewaySend({ ...ok, clear: ['n1', 'n2'] })).toMatchObject({ platform: 'ios', sync: true, badge: 3, clear: ['n1', 'n2'] })
+    expect(parsePushGatewaySend(JSON.parse(sync({ clear: ['n1'] })))).toMatchObject({ platform: 'ios', clear: ['n1'] })
+    for (const bad of [{ path: '/rooms/a' }, { label: true }, { clear: 'n1' }, { clear: ['bad id'] }, { clear: Array.from({ length: 41 }, (_, i) => `n${i}`) }]) expect(parsePushGatewaySend({ ...ok, clear: ['n1'], ...bad })).toBeNull()
+    // its code without sync, or ids without sync: refused (it would show the fallback line)
+    const plain = JSON.parse(body())
+    expect(parsePushGatewaySend({ ...plain, code: PUSH_SYNC_CODE })).toBeNull()
+    expect(parsePushGatewaySend({ ...plain, clear: ['n1'] })).toBeNull()
+    const a = JSON.parse(androidSync({ clear: ['n1', 'n2'] }))
+    expect(parsePushGatewaySend(a)).toMatchObject({ platform: 'android', sync: true, clear: ['n1', 'n2'] })
+    for (const bad of [{ badge: 2 }, { label: true }, { clear: 'n1' }, { clear: ['bad id'] }, { clear: Array.from({ length: 41 }, (_, i) => `n${i}`) }]) expect(parsePushGatewaySend({ ...a, ...bad })).toBeNull()
+  })
+
+  test('APNs: no alert, no sound, no ids; the number and content-available, priority 5, collapsed, now or never', async () => {
+    const h = harness()
+    await expectOk(await h.send(sync({ badge: 2, tag: 'dev-1', ttlSeconds: 86400 })))
+    await expectOk(await h.send(sync({ notificationId: 's2' })))
+    const [a, b] = h.apnsCalls()
+    expect(JSON.parse(a!.body)).toEqual({ aps: { badge: 2, 'content-available': 1 }, body: { notificationId: 's1', code: PUSH_SYNC_CODE, device: 'dev-1' } })
+    expect(a!.headers.get('apns-push-type')).toBe('alert')
+    expect(a!.headers.get('apns-priority')).toBe('5')
+    expect(a!.headers.get('apns-collapse-id')).toBe('phone.sync')
+    // expiry 0 even when the request asked for a day: a sync never waits at Apple in a real alert's place
+    expect(a!.headers.get('apns-expiration')).toBe('0')
+    expect(JSON.parse(b!.body).aps).toEqual({ 'content-available': 1 })
+    expect(b!.headers.get('apns-push-type')).toBe('background')
+  })
+
+  test('APNs: an iPhone sync with ids puts them in body.clear ("id,id"), still silent; ids alone go as a background push', async () => {
+    const h = harness()
+    await expectOk(await h.send(sync({ badge: 1, tag: 'dev-1', clear: ['n1', 'n2'] })))
+    await expectOk(await h.send(sync({ notificationId: 's2', clear: ['n3'] })))
+    const [a, b] = h.apnsCalls()
+    expect(JSON.parse(a!.body)).toEqual({ aps: { badge: 1, 'content-available': 1 }, body: { notificationId: 's1', code: PUSH_SYNC_CODE, device: 'dev-1', clear: 'n1,n2' } })
+    expect(a!.headers.get('apns-push-type')).toBe('alert')
+    expect(JSON.parse(b!.body)).toEqual({ aps: { 'content-available': 1 }, body: { notificationId: 's2', code: PUSH_SYNC_CODE, clear: 'n3' } })
+    for (const c of [a!, b!]) {
+      expect(c.headers.get('apns-priority')).toBe('5')
+      expect(c.headers.get('apns-expiration')).toBe('0')
+      expect(c.headers.get('apns-collapse-id')).toBe('phone.sync')
+      expect(c.body).not.toMatch(/alert|sound|mutable/)
+    }
+    expect(b!.headers.get('apns-push-type')).toBe('background')
+  })
+
+  test('FCM: data-only, NORMAL priority, no title or line, ids joined', async () => {
+    const h = harness()
+    await expectOk(await h.send(androidSync({ tag: 'dev-1', clear: ['n1', 'n2'], ttlSeconds: 600 })))
+    const m = JSON.parse(h.calls.find((c) => c.url.includes('fcm.googleapis.com'))!.body).message
+    expect(m).toEqual({ token: ANDROID_TOKEN, data: { notificationId: 's1', code: PUSH_SYNC_CODE, device: 'dev-1', clear: 'n1,n2' }, android: { priority: 'NORMAL', ttl: '600s' } })
+  })
+
+  test('syncs have their own, smaller per-phone limit (4 a minute); a full sync bucket leaves the real pushes theirs', async () => {
+    const h = harness()
+    for (let i = 0; i < 4; i++) await expectOk(await h.send(sync({ notificationId: `s${i}` })))
+    await expectError(await h.send(sync({ notificationId: 's4' })), 'rate_limited')
+    await expectOk(await h.send(body({ notificationId: 'real-1' })))
+    h.clock.t += 60_000
+    await expectOk(await h.send(sync({ notificationId: 's5' })))
+  })
+
+  test('what the provider would get must fit 4096 bytes: a long token with many ids is refused before anything is sent', async () => {
+    const h = harness()
+    const ids = Array.from({ length: 40 }, (_, i) => `${'x'.repeat(95)}${String(i).padStart(5, '0')}`)
+    await expectError(await h.send(android({ token: 'A'.repeat(3000), notificationId: 's1', code: PUSH_SYNC_CODE, sync: true, clear: ids })), 'body_too_large')
+    expect(h.calls).toEqual([])
+    expect(providerBytes(JSON.parse(androidSync({ clear: ['n1'] })), { title: 't', body: 'b' })).toBeLessThan(PROVIDER_MAX_BYTES)
+    // an iPhone's ids count in the APNs payload: as many as the team server sends next to a 200-character token fit
+    const fit = Math.min(40, Math.floor((3000 - 200) / 103))
+    const iosMsg = JSON.parse(sync({ token: 'a'.repeat(200), badge: 9999, tag: 'd'.repeat(100), notificationId: 'i'.repeat(100), clear: ids.slice(0, fit) }))
+    expect(providerBytes(iosMsg, { title: 't', body: 'b' })).toBeLessThan(PROVIDER_MAX_BYTES)
+    expect(providerBytes(iosMsg, { title: 't', body: 'b' })).toBeGreaterThan(providerBytes({ ...iosMsg, clear: undefined }, { title: 't', body: 'b' }) + 2000)
+  })
+})
 
 describe('push gateway: configuration, text and logs', () => {
   test('a platform without credentials is 503 not_configured', async () => {
@@ -546,7 +753,12 @@ describe('push gateway: configuration, text and logs', () => {
   })
 
   test('generic text only: the event texts are the team server\'s; room./chat. say "new message", the rest "new notification"', () => {
-    for (const code of ['schedule.success', 'schedule.failure', 'connection.reconnect'] as const) expect(EVENT_TEXT[code]).toEqual(TEXT[code])
+    for (const code of ['schedule.success', 'schedule.failure', 'connection.reconnect', 'chat.answer_done', 'chat.shared', 'room_app.paused', 'file.shared', 'chat.thread_reply', 'file.access_requested'] as const) expect(EVENT_TEXT[code]).toEqual(TEXT[code])
+    expect(alertBody('chat.shared', 'ko')).toBe('누군가 채팅을 공유했어요.')
+    expect(alertBody('file.access_requested', 'en')).toBe('Someone asked to open a file.')
+    expect(alertBody('file.access_requested', 'ko')).toBe('누군가 파일을 열게 해 달라고 요청했어요.')
+    expect(alertBody('room_app.paused', 'en')).toBe('An app in a conversation was paused for today.')
+    expect(alertBody('chat.answer_done', 'en')).toBe('Trina replied in your chat.')
     expect(alertBody('room.message', 'id')).toBe('Ada pesan baru')
     expect(alertBody('chat.mention', 'es')).toBe('Tienes un mensaje nuevo')
     expect(alertBody('schedule.success', 'en')).toBe('A scheduled task completed.')
@@ -578,3 +790,116 @@ describe('push gateway: configuration, text and logs', () => {
     for (const c of h.calls) if (c.headers.get('authorization')?.startsWith('bearer ')) expect(text).not.toContain(c.headers.get('authorization')!.slice(7, 40))
   })
 })
+
+// ------------------------------------------------------------------ error reports (report.ts)
+
+describe('push gateway: our credentials refused are reported, dead device tokens are not', () => {
+  test('APNs: a refused provider token, key, team or topic alarms with its reason; a dead device does not', async () => {
+    const cases: [number, string | null, string[]][] = [
+      [403, 'InvalidProviderToken', ['apns:InvalidProviderToken']], [403, 'MissingProviderToken', ['apns:MissingProviderToken']],
+      [400, 'TopicDisallowed', ['apns:TopicDisallowed']], [400, 'BadTopic', ['apns:BadTopic']], [403, 'BadCertificate', ['apns:BadCertificate']],
+      [403, null, ['apns:http_403']],
+      // one phone: not an operator problem
+      [410, 'Unregistered', []], [410, null, []], [400, 'BadDeviceToken', []],
+      // Apple's own trouble or a busy device: logged as 502, not a credential alarm
+      [500, 'InternalServerError', []], [503, 'ServiceUnavailable', []], [429, 'TooManyRequests', []], [400, 'PayloadTooLarge', []],
+    ]
+    for (const [status, reason, want] of cases) {
+      const h = harness({ respond: () => new Response(reason ? JSON.stringify({ reason }) : null, { status }) })
+      await h.send(body())
+      expect({ status, reason, alarms: h.alarms }).toEqual({ status, reason, alarms: want })
+    }
+    // ExpiredProviderToken once is renewed silently; for a token signed just now it is our key's fault
+    const once = harness({ respond: (c, n) => (n === 1 ? json(403, { reason: 'ExpiredProviderToken' }) : defaultResponder(c, n)) })
+    await expectOk(await once.send(body()))
+    expect(once.alarms).toEqual([])
+    const always = harness({ respond: () => json(403, { reason: 'ExpiredProviderToken' }) })
+    await always.send(body())
+    expect(always.alarms).toEqual(['apns:ExpiredProviderToken'])
+    // a key that cannot be read
+    const badKey = harness({ env: { APNS_PRIVATE_KEY: '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----' } })
+    await expectError(await badKey.send(body()), 'provider_error')
+    expect(badKey.alarms).toEqual(['apns:key_unreadable'])
+  })
+
+  test('FCM: a refused service account alarms; UNREGISTERED, a bad token and SENDER_ID_MISMATCH do not', async () => {
+    const fcmError = (status: number, s: string, message: string, errorCode?: string) => json(status, {
+      error: { code: status, message, status: s, details: errorCode ? [{ '@type': 'type.googleapis.com/google.firebase.fcm.v1.FcmError', errorCode }] : [] },
+    })
+    const cases: [Response, string[]][] = [
+      [fcmError(401, 'UNAUTHENTICATED', 'Request had invalid authentication credentials.'), ['fcm:UNAUTHENTICATED']],
+      [fcmError(403, 'PERMISSION_DENIED', 'Permission denied on resource project.'), ['fcm:PERMISSION_DENIED']],
+      [fcmError(401, 'UNAUTHENTICATED', 'Auth error from APNS or Web Push Service', 'THIRD_PARTY_AUTH_ERROR'), ['fcm:THIRD_PARTY_AUTH_ERROR']],
+      [new Response('forbidden', { status: 403 }), ['fcm:http_403']],
+      [fcmError(404, 'NOT_FOUND', 'Requested entity was not found.', 'UNREGISTERED'), []],
+      [fcmError(400, 'INVALID_ARGUMENT', 'The registration token is not a valid FCM registration token', 'INVALID_ARGUMENT'), []],
+      [fcmError(403, 'PERMISSION_DENIED', 'SenderId mismatch', 'SENDER_ID_MISMATCH'), []],
+      [fcmError(500, 'INTERNAL', 'Internal error', 'INTERNAL'), []],
+      [fcmError(429, 'RESOURCE_EXHAUSTED', 'Quota', 'QUOTA_EXCEEDED'), []],
+    ]
+    for (const [res, want] of cases) {
+      const h = harness({ respond: (c, n) => (c.url.startsWith('https://fcm.') ? res.clone() : defaultResponder(c, n)) })
+      await h.send(android())
+      expect(h.alarms).toEqual(want)
+    }
+    // the OAuth exchange refused (a deleted or disabled key) alarms; Google's 5xx does not
+    // only 400, 401 and 403 are a refusal: a 429 (Google busy) or 404 is not
+    for (const [status, want] of [[400, ['fcm:oauth_400']], [401, ['fcm:oauth_401']], [403, ['fcm:oauth_403']], [429, []], [404, []], [503, []]] as const) {
+      const h = harness({ respond: (c, n) => (c.url.includes('oauth2') ? json(status, { error: 'invalid_grant' }) : defaultResponder(c, n)) })
+      await expectError(await h.send(android()), 'provider_error')
+      expect(h.alarms).toEqual([...want])
+    }
+    // a service account that is set but cannot be read alarms once, at start
+    const broken = harness({ env: { FCM_SERVICE_ACCOUNT: '{"type":"service_account"}' } })
+    expect(broken.alarms).toEqual(['fcm:service_account_invalid'])
+  })
+
+  test('a send that throws is answered 500 internal and handed to the report', async () => {
+    const failures: unknown[] = []
+    const h = harness({ failed: (e) => failures.push(e) })
+    const throwing = Object.assign(Object.create(h.mem.state) as typeof h.mem.state, { admitKey: async () => { throw new TypeError('state broke') } })
+    const gw = createGateway(ENV, { fetch: async () => new Response(null), now: () => h.clock.t, log: () => {}, state: throwing, failed: (e) => failures.push(e) })
+    const r = await gw.handle(signedRequest(TEAM, body(), h.clock.t), IP)
+    await expectError(r, 'internal')
+    expect(failures.length).toBe(1)
+    expect((failures[0] as Error).message).toBe('state broke')
+  })
+
+  test('gatewayReportsFrom: no key, no reporter, no alarm; with a key an alarm is one event without tokens or keys', async () => {
+    expect(gatewayReportsFrom({}, { build: 'abc' })).toEqual({ reporter: null, invalid: false })
+    expect(gatewayReportsFrom({ PUSH_GATEWAY_SENTRY_DSN: '  ' }, { build: 'abc' })).toEqual({ reporter: null, invalid: false })
+    expect(gatewayReportsFrom({ PUSH_GATEWAY_SENTRY_DSN: 'not a key' }, { build: 'abc' })).toEqual({ reporter: null, invalid: true })
+
+    const posts: { url: string; body: string }[] = []
+    const fake = async (url: string, init: RequestInit) => { posts.push({ url, body: String(init.body) }); return new Response(null, { status: 200 }) }
+    const reports = gatewayReportsFrom({ PUSH_GATEWAY_SENTRY_DSN: 'https://0123abcd@o1.ingest.example.test/42', PUSH_GATEWAY_SENTRY_ENV: 'staging' }, { build: 'abcdef012345', fetch: fake, now: () => T0 })
+    // the real path: APNs refuses our key while a team sends to a phone
+    const h = harness({ respond: () => json(403, { reason: 'InvalidProviderToken' }) })
+    const gw = createGateway(ENV, {
+      fetch: async () => json(403, { reason: 'InvalidProviderToken' }), now: () => h.clock.t, log: () => {}, state: h.mem.state, alarm: reports.alarm,
+    })
+    await gw.handle(signedRequest(TEAM, body(), h.clock.t), IP)
+    await gw.handle(signedRequest(TEAM, body({ notificationId: 'n2' }), h.clock.t), IP)
+    await reports.reporter!.flush(1000)
+    expect(posts.length).toBe(1) // the same refusal again is not sent twice
+    // a revoked key fails every send: an hour later the same refusal is still held out (one event an hour, not a minute)
+    let clock = T0
+    const later = gatewayReportsFrom({ PUSH_GATEWAY_SENTRY_DSN: 'https://0123abcd@o1.ingest.example.test/42' }, { build: 'x', fetch: fake, now: () => clock })
+    later.alarm!('fcm', 'oauth_400')
+    clock = T0 + 59 * 60_000
+    later.alarm!('fcm', 'oauth_400')
+    clock = T0 + 60 * 60_000
+    later.alarm!('fcm', 'oauth_400')
+    await later.reporter!.flush(1000)
+    expect(posts.length).toBe(3)
+    expect(posts[0]!.url).toBe('https://o1.ingest.example.test/api/42/envelope/')
+    const event = JSON.parse(posts[0]!.body.split('\n')[2]!)
+    expect(event.release).toBe('push-gateway@abcdef012345')
+    expect(event.environment).toBe('staging')
+    expect(event.tags).toEqual({ provider: 'apns', reason: 'InvalidProviderToken' })
+    expect(event.exception.values[0].type).toBe('CredentialRejected')
+    expect(event.exception.values[0].value).toBe("APNs refused the gateway's credentials")
+    for (const s of [IOS_TOKEN, TEAM.pub, TEAM.keyId, IP, 'room.message', 'n1', ENV.APNS_KEY_ID!, ENV.APNS_TEAM_ID!, 'BEGIN']) expect(posts[0]!.body).not.toContain(s)
+  })
+})
+

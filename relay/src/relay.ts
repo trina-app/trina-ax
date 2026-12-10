@@ -28,9 +28,10 @@ import { handleRegistryApi } from './api.ts'
 import type { RelayLog } from './log.ts'
 import { renderMetrics, type MetricsSource } from './metrics.ts'
 import { OpsApi } from './ops-api.ts'
-import { DEFAULT_PAGE_LINKS, PAGE_RETRY_AFTER, PAGE_STATUS, htmlPage, pageMessage, pickLang, type PageKind, type PageLinks } from './pages.ts'
-import { ipInRanges, unmapIp } from './proxies.ts'
+import { DEFAULT_PAGE_LINKS, PAGE_DETAIL, PAGE_RETRY_AFTER, PAGE_STATUS, RELAY_ERROR_OF, headTooBigResponse, htmlPage, noRoomRetrySec, pageMessage, wakingRefreshSec, pickLang, type PageKind, type PageLinks } from './pages.ts'
+import { ipInRanges, unmapIp, visitorKey } from './proxies.ts'
 import type { KeyRow, Registry, TeamRow } from './registry.ts'
+import { WakeClient, type WakeAnswer } from './wake.ts'
 
 export const RELAY_VERSION = '0.2.0'
 /** biggest WebSocket message (one control-connection message carries one frame; a little room for batching) */
@@ -48,6 +49,16 @@ const NOTIFY_EVERY_MS = 60_000
 const NAME_CACHE_MS = 2000
 /** a previous instance counts as "live" (owner notified on takeover) if it sent anything this recently */
 const LIVE_INSTANCE_MS = 25_000
+/**
+ * Biggest request head the public listener reads (Node's default is 16 KB). Every team address shares the parent
+ * domain, so a page on one team address can leave cookies on the parent (Domain=<parent>) that the browser then sends
+ * to every other team address; 16 KB of them took every team offline in that browser (QA TC-346). Room for that,
+ * the cookies the relay then drops before the team server sees them (teamRequestHeaders); a head bigger than this
+ * gets a page that says how to remove them (headTooBigResponse), never a bare 400 (a request line over this size gets
+ * the same page; browsers never send one). Memory: a connection still sending its head holds at most this much for
+ * headersTimeout (30 s); in production only Cloudflare reaches the listener (Authenticated Origin Pulls).
+ */
+export const MAX_REQUEST_HEAD = 128 * 1024
 
 interface Ctl {
   ws: WebSocket
@@ -81,9 +92,19 @@ interface TeamState {
   rejected: number
   /** a live previous instance was replaced: tell the new one once it is connected */
   replacedPrevious: string | null
+  /** open HTTP streams per visitor (visitorKey of the client address; memory only, never logged) */
+  perVisitor: Map<string, number>
 }
 
-interface StreamTrack { s: Stream; ctl: Ctl; waitingHeadSince: number | null }
+interface StreamTrack {
+  s: Stream
+  ctl: Ctl
+  waitingHeadSince: number | null
+  /** HTTP: the visitor's answer, the last time the visitor's socket took a chunk of it, and how to cut it */
+  res?: http.ServerResponse
+  lastTake?: number
+  cut?: () => void
+}
 
 export interface RelayStats {
   uptimeS: number
@@ -103,6 +124,8 @@ export class RelayServer {
   /** loopback health of this process (RELAY_HEALTH_LISTEN) */
   private healthServer: http.Server | null = null
   readonly ops: OpsApi
+  /** F2: asks the control plane to wake sleeping hosted teams (RELAY_WAKE_URL); null = off */
+  wake: WakeClient | null = null
   /** where the cloud pages send people (account console, status page) */
   pageLinks: PageLinks = { ...DEFAULT_PAGE_LINKS }
   /** browser WebSockets (messages up to the client cap) */
@@ -120,9 +143,10 @@ export class RelayServer {
   private registerHits = new Map<string, number[]>()
   readonly counters = {
     ctlConnects: 0, ctlDrops: 0, silentDrops: 0, stallDrops: 0, authFail: 0, replaced: 0,
-    http: 0, httpOffline: 0, ws: 0, wsOffline: 0, notifications: 0,
-    httpSuspended: 0, httpUnknown: 0, httpMaintenance: 0, httpRedirect: 0, wsSuspended: 0, wsUnknown: 0,
-    bytesIn: 0, bytesOut: 0, regPow: 0, regClaim: 0, regOperator: 0, tlsClientErrors: 0,
+    http: 0, httpOffline: 0, ws: 0, wsOffline: 0, notifications: 0, httpWaking: 0, wsWaking: 0,
+    httpSuspended: 0, httpUnknown: 0, httpMaintenance: 0, httpRedirect: 0, httpVisitorLimit: 0, clientStalls: 0,
+    wsSuspended: 0, wsUnknown: 0,
+    bytesIn: 0, bytesOut: 0, regPow: 0, regClaim: 0, regOperator: 0, tlsClientErrors: 0, headTooBig: 0,
   }
 
   constructor(cfg: RelayConfig, registry: Registry, log: RelayLog) {
@@ -148,13 +172,14 @@ export class RelayServer {
       this.server = https.createServer({
         cert: fs.readFileSync(cfg.tls.cert), key: fs.readFileSync(cfg.tls.key),
         ...(clientCa ? { ca: clientCa, requestCert: true, rejectUnauthorized: true } : {}),
-        minVersion: 'TLSv1.2',
+        minVersion: 'TLSv1.2', maxHeaderSize: MAX_REQUEST_HEAD,
       }, onReq) as unknown as http.Server
       this.server.on('tlsClientError', () => { this.counters.tlsClientErrors++ })
     } else {
-      this.server = http.createServer(onReq)
+      this.server = http.createServer({ maxHeaderSize: MAX_REQUEST_HEAD }, onReq)
     }
     this.ops = new OpsApi(this, cfg.operatorKeysFile)
+    if (cfg.wake) this.wake = new WakeClient({ url: cfg.wake.url, keyFile: cfg.wake.keyFile, keyId: cfg.wake.keyId, log })
     this.server.requestTimeout = 0
     this.server.headersTimeout = 30_000
     this.server.keepAliveTimeout = 65_000
@@ -165,7 +190,29 @@ export class RelayServer {
         try { (socket as Duplex).destroy() } catch {}
       })
     })
-    this.server.on('clientError', (_e, socket) => { try { socket.end('HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n') } catch {} })
+    // sockets answered with the head-too-big page and still being read: Node keeps feeding the rest of the head to its
+    // failed parser, which raises clientError again; ignore those (the drain timer closes the socket)
+    const draining = new WeakSet<object>()
+    this.server.on('clientError', (e: NodeJS.ErrnoException, socket) => {
+      if (draining.has(socket)) return
+      // an answer to an earlier request on this connection is still going out: an error page now would be read as its
+      // answer (pipelining), so just close
+      if (e.code === 'ECONNRESET' || !socket.writable || (socket as Duplex & { _httpMessage?: unknown })._httpMessage) { socket.destroy(); return }
+      try {
+        if (e.code === 'HPE_HEADER_OVERFLOW') {
+          this.counters.headTooBig++
+          // the rest of the head is still on its way: closing with unread input resets the connection and the browser
+          // shows a connection error instead of the page. Read and drop it for a moment, then close.
+          draining.add(socket)
+          let dropped = 0
+          socket.on('data', (d: Buffer) => { dropped += d.length; if (dropped > 1024 * 1024) socket.destroy() })
+          socket.resume()
+          socket.end(headTooBigResponse(this.cfg.hsts ? HSTS : null))
+          setTimeout(() => socket.destroy(), 3000).unref()
+        }
+        else socket.end('HTTP/1.1 400 Bad Request\r\nconnection: close\r\ncontent-length: 0\r\n\r\n')
+      } catch { socket.destroy() }
+    })
   }
 
   async listen(): Promise<number> {
@@ -228,7 +275,7 @@ export class RelayServer {
     return {
       teams: this.registry.counts(), teamsOnline: live.online, ctlConnections: live.conns, openStreams: streams,
       clientWebsockets: this.clientSockets.size,
-      counters: { ...this.counters, opsRequests: this.ops.counters.requests, opsAuthFailures: this.ops.counters.authFailures + this.ops.counters.replays },
+      counters: { ...this.counters, opsRequests: this.ops.counters.requests, opsAuthFailures: this.ops.counters.authFailures + this.ops.counters.replays, ...(this.wake?.counters ?? {}) },
     }
   }
 
@@ -327,7 +374,7 @@ export class RelayServer {
   private teamName(req: http.IncomingMessage): { name: string; domain: string } | null {
     for (const domain of this.cfg.domains) {
       const name = teamFromHost(req.headers.host ?? '', domain)
-      if (name !== null) return name === 'relay' ? null : { name, domain }
+      if (name !== null) return (this.cfg.selfNames ?? ['relay']).includes(name) ? null : { name, domain }
     }
     return null
   }
@@ -377,8 +424,26 @@ export class RelayServer {
       this.counters.httpSuspended++
       return this.sendPage(req, res, row.suspend_reason === 'billing' || row.suspend_reason === 'canceled' ? 'team_suspended_billing' : 'team_suspended')
     }
-    const ctl = await this.connFor(row.id, req)
+    const visitor = visitorKey(this.clientIp(req) ?? 'unknown')
+    if (this.overVisitorCap(row.id, visitor)) return this.refuseOverCap(req, res)
+    // only a person wakes a team: a browser page load, a request with a cookie or a token (the apps, the connector), not
+    // a scanner, a link preview or an uptime check (each would keep an idle trial running)
+    const sleeping = mayWake(req) ? this.startWake(row, 'http') : null
+    const navigation = isNavigation(req)
+    const ctl = await this.connFor(row.id, req, sleeping ? { holdMs: navigation ? this.cfg.wake!.pageMs : this.cfg.wake!.holdMs, stop: sleeping.stop } : undefined)
     if (res.destroyed || req.destroyed) return
+    if (!ctl && sleeping) {
+      // F2: the VM sleeps. Waking: the browser gets the reloading page, everything else a retryable 503
+      const a = sleeping.answered()
+      // limited: this relay asked for too many wakes this minute; the page reloads and asks again
+      if (!a || a.state === 'waking' || a.state === 'awake' || a.state === 'limited') {
+        this.counters.httpWaking++
+        return this.sendPage(req, res, 'team_waking', null, { html: navigation, retryAfter: navigation ? wakingRefreshSec(a?.retryAfterSec) : Math.max(1, Math.min(a?.retryAfterSec ?? 3, 30)) })
+      }
+      // busy with the no_room hint: the control plane keeps trying and emails the owners; a calm page, reloads >= 60 s
+      if (a.state === 'busy' && a.reason === 'no_room') { this.counters.httpOffline++; return this.sendPage(req, res, 'team_no_room', null, { html: navigation, retryAfter: noRoomRetrySec(a.retryAfterSec) }) }
+      if (a.state === 'busy') { this.counters.httpOffline++; return this.sendPage(req, res, 'team_busy', null, { html: navigation, retryAfter: a.retryAfterSec }) }
+    }
     if (!ctl) {
       const t = this.teams.get(row.id)
       if (row.maintenance_until && Date.parse(row.maintenance_until) > Date.now()) {
@@ -391,22 +456,40 @@ export class RelayServer {
     }
     const meta = this.meta(req, 'http')
     if (!meta) { res.shouldKeepAlive = false; return this.sendPage(req, res, 'bad_request') }
-    this.proxyHttp(req, res, ctl, meta)
+    // again after the wait: requests that waited for a free stream must not all get one past the cap
+    if (this.overVisitorCap(row.id, visitor)) return this.refuseOverCap(req, res)
+    this.proxyHttp(req, res, ctl, meta, visitor)
   }
 
-  /** A live control connection for the team; waits up to the restart hold for one to appear. */
-  private async connFor(teamId: string, req: http.IncomingMessage): Promise<Ctl | null> {
+  /**
+   * One visitor (address; IPv6 by /64) may hold only part of a team's streams: 1,100 connections from one machine that
+   * never read their answers took all 1,024 streams of a team and nobody else could open it (QA TC-199).
+   */
+  private overVisitorCap(teamId: string, visitor: string): boolean {
+    return this.cfg.maxStreamsPerIp > 0 && (this.teams.get(teamId)?.perVisitor.get(visitor) ?? 0) >= this.cfg.maxStreamsPerIp
+  }
+
+  private refuseOverCap(req: http.IncomingMessage, res: http.ServerResponse): void {
+    this.counters.httpVisitorLimit++
+    res.shouldKeepAlive = false
+    this.sendPage(req, res, 'team_busy')
+  }
+
+  /** A live control connection for the team; waits up to the restart hold for one to appear. `wake` (F2, a sleeping
+   * team): wait at least holdMs, and stop at once when `stop` resolves (the control plane cannot wake it). */
+  private async connFor(teamId: string, req: http.IncomingMessage, wake?: { holdMs: number; stop: Promise<unknown> }): Promise<Ctl | null> {
     const now = Date.now()
     const t = this.teams.get(teamId)
     let c = t ? this.pick(t) : null
     if (c) return c
-    const holdUntil = Math.max(this.startedAt + this.cfg.holdMs, (t?.offlineAt ?? 0) + this.cfg.holdMs, t && t.conns.size ? now + this.cfg.holdMs : 0)
+    const holdUntil = Math.max(this.startedAt + this.cfg.holdMs, (t?.offlineAt ?? 0) + this.cfg.holdMs, t && t.conns.size ? now + this.cfg.holdMs : 0, wake ? now + wake.holdMs : 0)
     if (holdUntil <= now) return null
     const ts = this.teamState(teamId, '')
     return new Promise<Ctl | null>((resolve) => {
+      let stopped = false
       const done = () => {
         c = this.pick(ts)
-        if (!c && Date.now() < holdUntil && !req.destroyed) return
+        if (!c && Date.now() < holdUntil && !req.destroyed && !stopped) return
         clearTimeout(timer)
         ts.waiters.delete(done)
         req.off('close', done)
@@ -415,7 +498,23 @@ export class RelayServer {
       const timer = setTimeout(() => { ts.waiters.delete(done); req.off('close', done); resolve(this.pick(ts)) }, holdUntil - now)
       ts.waiters.add(done)
       req.once('close', done)
+      wake?.stop.then(() => { stopped = true; done() })
     })
+  }
+
+  /**
+   * F2: a team the control plane put to sleep and that has no live connection: ask for a wake (shared per team for
+   * 10 s). `stop` resolves when the answer says the hold is useless (busy, unknown, error); `answered` is the answer
+   * once it is in, else null (still waiting: treated as waking). null = not sleeping, or waking is off.
+   */
+  private startWake(row: TeamRow, reason: 'http' | 'ws'): { stop: Promise<unknown>; answered: () => WakeAnswer | null } | null {
+    if (!this.wake || !row.sleeping_since) return null
+    const t = this.teams.get(row.id)
+    if (t && this.pick(t)) return null
+    let got: WakeAnswer | null = null
+    const p = this.wake.wake(row.id, reason).then((a) => { got = a; return a })
+    const stop = p.then((a) => (a.state === 'waking' || a.state === 'awake' ? new Promise(() => {}) : a))
+    return { stop, answered: () => got }
   }
 
   private pick(t: TeamState): Ctl | null {
@@ -431,30 +530,33 @@ export class RelayServer {
   private teamState(id: string, name: string): TeamState {
     let t = this.teams.get(id)
     if (!t) {
-      t = { id, name, instance: null, conns: new Set(), offlineAt: null, waiters: new Set(), bytesIn: 0, bytesOut: 0, streams: 0, lastNotify: new Map(), rejected: 0, replacedPrevious: null }
+      t = { id, name, instance: null, conns: new Set(), offlineAt: null, waiters: new Set(), bytesIn: 0, bytesOut: 0, streams: 0, lastNotify: new Map(), rejected: 0, replacedPrevious: null, perVisitor: new Map() }
       this.teams.set(id, t)
     }
     if (name) t.name = name
     return t
   }
 
-  sendPage(req: http.IncomingMessage, res: http.ServerResponse, kind: PageKind, offlineForMs: number | null = null): void {
+  sendPage(req: http.IncomingMessage, res: http.ServerResponse, kind: PageKind, offlineForMs: number | null = null, o: { html?: boolean; retryAfter?: number } = {}): void {
     if (res.headersSent) { res.destroy(); return }
     const lang = pickLang(req.headers)
     const status = PAGE_STATUS[kind]
-    const wantsHtml = !(req.url ?? '').startsWith('/api/') && /text\/html/.test(req.headers.accept ?? '')
-    const extra: Record<string, string> = { 'cache-control': 'no-store', 'x-relay-error': kind }
-    const retryAfter = status === 503 ? PAGE_RETRY_AFTER[kind] ?? 5 : null
+    // a browser page load asks for text/html; Sec-Fetch-Dest: document covers a navigation whose Accept header was stripped
+    const wantsHtml = o.html ?? (!(req.url ?? '').startsWith('/api/') && (/text\/html/.test(req.headers.accept ?? '') || req.headers['sec-fetch-dest'] === 'document'))
+    // a page kind that is a variant of another keeps that one's code (RELAY_ERROR_OF: apps match x-relay-error)
+    const relayError = RELAY_ERROR_OF[kind] ?? kind, detail = PAGE_DETAIL[kind]
+    const extra: Record<string, string> = { 'cache-control': 'no-store', 'x-relay-error': relayError, ...(detail ? { 'x-relay-detail': detail } : {}) }
+    const retryAfter = status === 503 ? o.retryAfter ?? PAGE_RETRY_AFTER[kind] ?? 5 : null
     if (retryAfter !== null) extra['retry-after'] = String(retryAfter)
     if (this.cfg.hsts && this.teamName(req)) extra['strict-transport-security'] = HSTS
     if (wantsHtml) {
       res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...extra })
-      res.end(htmlPage(kind, lang, offlineForMs, this.pageLinks))
+      res.end(htmlPage(kind, lang, offlineForMs, this.pageLinks, kind === 'team_waking' || kind === 'team_no_room' ? retryAfter : null))
       return
     }
     // codes from the app's ErrorCode list (shared/src/api/common.ts), so the web client handles relay answers alike
     const code = kind === 'team_unknown' || kind === 'not_found' ? 'not_found' : kind === 'team_suspended' || kind === 'team_suspended_billing' ? 'forbidden' : kind === 'bad_request' || kind === 'request_timeout' ? 'bad_request' : 'unavailable'
-    sendJson(res, status, { error: { code, message: pageMessage(kind, lang, offlineForMs), reason: kind, ...(retryAfter !== null ? { retryAfter } : {}) } }, extra)
+    sendJson(res, status, { error: { code, message: pageMessage(kind, lang, offlineForMs), reason: relayError, ...(detail ? { detail } : {}), ...(retryAfter !== null ? { retryAfter } : {}) } }, extra)
   }
 
   /**
@@ -469,7 +571,7 @@ export class RelayServer {
       path: req.url ?? '/',
       host: (req.headers.host ?? '').toLowerCase(),
       proto: this.cfg.publicProto,
-      headers: forwardRequestHeaders(req.rawHeaders, kind),
+      headers: teamRequestHeaders(req.rawHeaders, kind, this.cfg.publicProto),
       clientIp: this.clientIp(req),
     }
     try {
@@ -483,13 +585,14 @@ export class RelayServer {
 
   // ------------------------------------------------------------------ HTTP proxy
 
-  private proxyHttp(req: http.IncomingMessage, res: http.ServerResponse, ctl: Ctl, meta: OpenMeta): void {
+  private proxyHttp(req: http.IncomingMessage, res: http.ServerResponse, ctl: Ctl, meta: OpenMeta, visitor: string): void {
     this.counters.http++
     const team = ctl.team!
     const s = ctl.mux!.open(meta)
-    const track: StreamTrack = { s, ctl, waitingHeadSince: null }
+    const track: StreamTrack = { s, ctl, waitingHeadSince: null, res, lastTake: Date.now() }
     this.tracks.add(track)
     team.streams++
+    team.perVisitor.set(visitor, (team.perVisitor.get(visitor) ?? 0) + 1)
     const t0 = Date.now()
     let reqBytes = 0
     let resBytes = 0
@@ -526,6 +629,9 @@ export class RelayServer {
       clearIdle()
       this.tracks.delete(track)
       team.streams--
+      const left = (team.perVisitor.get(visitor) ?? 1) - 1
+      if (left > 0) team.perVisitor.set(visitor, left)
+      else team.perVisitor.delete(visitor)
       team.bytesIn += reqBytes
       team.bytesOut += resBytes
       this.counters.bytesIn += reqBytes
@@ -584,10 +690,21 @@ export class RelayServer {
       }
     }
     // response DATA -> client. Window goes back only once the client socket took the bytes.
+    // Every chunk the visitor's socket takes is progress; the sweep cuts an answer whose waiting bytes made none for
+    // clientStallMs (a visitor that stopped reading holds a team stream and relay buffers until then, not forever).
+    const took = () => { track.lastTake = Date.now() }
     s.onData = (b) => {
       resBytes += b.byteLength
-      if (res.write(b)) s.consumed(b.byteLength)
+      // nothing was waiting for this visitor (an answer that paused, e.g. a stream of events): the clock starts now
+      if (!res.writableLength) track.lastTake = Date.now()
+      if (res.write(b, took)) s.consumed(b.byteLength)
       else owed += b.byteLength
+    }
+    track.cut = () => {
+      this.counters.clientStalls++
+      if (!s.done) s.rst(RstCode.CANCEL, 'visitor stopped reading')
+      res.destroy()
+      finish()
     }
     res.on('drain', () => { if (owed) { const n = owed; owed = 0; s.consumed(n) } })
     s.onEnd = () => {
@@ -629,8 +746,11 @@ export class RelayServer {
     const { row } = this.lookupName(host.name)
     if (!row) { this.counters.wsUnknown++; rawHttp(socket, 404); return }
     if (row.status === 'suspended') { this.counters.wsSuspended++; rawHttp(socket, 403); return }
+    // an open or reconnecting socket is no use: it never wakes a stopped team (the apps would wake it again at every
+    // stop). The next real request does (mayWake); the socket is closed 1013 until the server is back.
     const ctl = await this.connFor(row.id, req)
     if (socket.destroyed) return
+    if (!ctl && row.sleeping_since) this.counters.wsWaking++
     if (!ctl) {
       // browsers can't read a status on a failed upgrade: accept, then close 1013 so the client knows why
       this.counters.wsOffline++
@@ -875,6 +995,7 @@ export class RelayServer {
     t.conns.add(c)
     this.counters.ctlConnects++
     this.registry.touchConnected(row.id, key.id)
+    if (row.sleeping_since) this.nameCache.delete(row.name)
     const wasOffline = t.offlineAt
     t.offlineAt = null
     const ok: AuthOk = {
@@ -948,6 +1069,12 @@ export class RelayServer {
         c.mux.ping()
       }
     }
+    // visitors that stopped reading their answer: cut it (frees the team stream, the socket and its buffers)
+    if (this.cfg.clientStallMs > 0) {
+      for (const tr of this.tracks) {
+        if (tr.res && tr.res.writableLength > 0 && now - (tr.lastTake ?? now) > this.cfg.clientStallMs) tr.cut?.()
+      }
+    }
     // registry changes: suspended teams and rotated keys lose their connections
     if (++this.sweeps % 5 === 0) {
       for (const t of this.teams.values()) {
@@ -999,10 +1126,66 @@ export function hostOnlyCookie(v: string): string {
   return v.split(';').filter((part, i) => i === 0 || !/^\s*domain\s*=/i.test(part)).join(';')
 }
 
+/**
+ * Cookies a team server is sent: the ones only this team address can have set. A `__Host-` cookie has no Domain by
+ * the browser's own rule, so another team's page cannot plant or overwrite one; the session cookie is __Host-sid
+ * (shared/src/api/common.ts). Plain-http dev relays also keep the dev session cookie (browsers refuse __Host- without
+ * Secure). Everything else in the Cookie header (cookies left on the parent domain by any page under it) is dropped:
+ * the team server reads none of it, and a pile of it no longer pushes the request over the size the team server takes.
+ */
+// a copy of DEV_SESSION_COOKIE in shared/src/api/common.ts (that module brings zod; a unit test keeps the two equal)
+export const DEV_SESSION_COOKIE = 'mycel-dev-sid'
+export function teamCookie(values: readonly string[], proto: 'http' | 'https'): string | null {
+  const keep: string[] = []
+  for (const v of values) {
+    for (const part of v.split(';')) {
+      const c = part.trim()
+      const eq = c.indexOf('=')
+      const name = eq < 0 ? c : c.slice(0, eq).trim()
+      if (name.startsWith('__Host-') || (proto === 'http' && name === DEV_SESSION_COOKIE)) keep.push(c)
+    }
+  }
+  return keep.length ? keep.join('; ') : null
+}
+
+/** The request headers a team server gets: forwardRequestHeaders, with one Cookie header of teamCookie only. */
+export function teamRequestHeaders(raw: readonly string[], kind: 'http' | 'ws', proto: 'http' | 'https'): HeaderList {
+  const cookies: string[] = []
+  const out: HeaderList = []
+  for (const [k, v] of forwardRequestHeaders(raw, kind)) {
+    if (k === 'cookie') cookies.push(v)
+    else out.push([k, v])
+  }
+  const cookie = teamCookie(cookies, proto)
+  if (cookie !== null) out.push(['cookie', cookie])
+  return out
+}
+
 /** An error's code or class name only: messages can quote request details (header names, values) the log must not hold. */
 function errorName(e: unknown): string {
   if (!(e instanceof Error)) return 'unknown'
   return (e as Error & { code?: string }).code ?? e.name
+}
+
+/** A browser page load (F2 waking page): GET/HEAD that asks for HTML. Under /api/ only the provider callbacks
+ * (connector OAuth, Google Drive) are pages: a browser lands on them from the provider with the code in the query. */
+const CALLBACK_PATHS = new Set(['/api/integrations/oauth/callback', '/api/integrations/google-drive/callback'])
+/** Paths that browsers and crawlers fetch on their own: never a reason to wake a team */
+const PROBE_PATHS = new Set(['/robots.txt', '/favicon.ico', '/apple-touch-icon.png', '/apple-touch-icon-precomposed.png', '/.well-known/security.txt'])
+/** A request that may wake a sleeping team: a real browser's page load (Sec-Fetch-Mode: navigate, which crawlers and
+ *  link previews do not send), or a request with a cookie or an Authorization header (a signed-in web page, the
+ *  desktop and phone apps, the connector). Not HEAD, not the probe paths. */
+export function mayWake(req: Pick<http.IncomingMessage, 'method' | 'url' | 'headers'>): boolean {
+  if (req.method === 'HEAD' || req.method === 'OPTIONS') return false
+  if (PROBE_PATHS.has((req.url ?? '/').split('?')[0]!)) return false
+  return req.headers['sec-fetch-mode'] === 'navigate' || !!req.headers.cookie || !!req.headers.authorization
+}
+
+export function isNavigation(req: Pick<http.IncomingMessage, 'method' | 'url' | 'headers'>): boolean {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return false
+  const p = (req.url ?? '/').split('?')[0]!
+  const html = req.headers['sec-fetch-mode'] === 'navigate' || /text\/html/.test(req.headers.accept ?? '')
+  return html && (!p.startsWith('/api/') || CALLBACK_PATHS.has(p))
 }
 
 function bodyless(req: http.IncomingMessage): boolean {

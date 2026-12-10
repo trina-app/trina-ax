@@ -6,6 +6,7 @@
 // recommendation, no AI. A phone uploads hand-picked files only. The Files screen offers the same steps in a dialog.
 import { expect, test, type Page } from '@playwright/test'
 import { realErrors, reset, signIn, watchConsole } from './helpers'
+import { openPlace } from './nav'
 
 type Node = { size?: number; at?: string } | { [name: string]: Node }
 /** a company folder: forms, an intro, minutes, a payroll file (personal), a big video folder, things never listed */
@@ -63,6 +64,37 @@ async function toFiles(page: Page) {
 }
 const tree = async (page: Page, path: string) => ((await (await page.request.get(`/api/files/tree?path=${encodeURIComponent(path)}`)).json()).entries ?? []) as { name: string; type: string }[]
 
+// QA (owner, 2026-11-14): on a fresh team whose start did not go through when 회사 소개 was left (no team group, no other
+// group), 팀 파일 showed only "나중에 하기". The step tries the start again and offers 전사 공유 whatever comes of it.
+test('the team\'s start failed on 회사 소개: 팀 파일 still offers the folder and the upload into 전사 공유, and tries the start again', async ({ page }) => {
+  let calls = 0
+  await page.route('**/api/onboarding/welcome/team', (r) => {
+    calls++
+    return calls === 1 ? r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'internal', message: 'boom' } }) }) : r.fallback()
+  })
+  await reset(page)
+  await signIn(page)
+  await toFiles(page)
+  await expect(page.getByTestId('welcome-team-files-pick')).toHaveText('폴더 고르기')
+  await expect(page.getByTestId('welcome-team-files-pick-files')).toBeVisible()
+  await expect(page.getByTestId('welcome-files-who')).toContainText('Acme')
+  // the step asked again, and this time the team group was made
+  await expect.poll(() => calls).toBe(2)
+  await expect.poll(async () => (await (await page.request.get('/api/onboarding/welcome')).json()).progress.teamGroup?.home).toBe('shared')
+})
+
+test('the team\'s start keeps failing: hand-picked files still go up into 전사 공유', async ({ page }) => {
+  await page.route('**/api/onboarding/welcome/team', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'internal', message: 'boom' } }) }))
+  await reset(page)
+  await signIn(page)
+  await toFiles(page)
+  await expect(page.getByTestId('welcome-team-files-pick')).toBeVisible()
+  await page.getByTestId('welcome-team-files-input').setInputFiles([doc('견적서 양식.md')])
+  // it went up into 전사 공유: the folder plan for 전사 공유 starts (welcome-organize.spec.ts), and the run recorded the step
+  await expect(page.getByTestId('organize-proposal')).toContainText('전사 공유')
+  expect((await (await page.request.get('/api/onboarding/welcome')).json()).progress.steps.files).toBe('done')
+})
+
 test('F1 → F2 → F3 (the AI\'s picks ticked, personal apart, nothing of it sent) → one confirm → F4/F5; 팀 파일 recorded by the run; a second pick finds them "이미 있어요"', async ({ page }) => {
   const errors = watchConsole(page)
   await stubPicker(page)
@@ -108,7 +140,7 @@ test('F1 → F2 → F3 (the AI\'s picks ticked, personal apart, nothing of it se
   await personal.getByTestId('team-file-check').uncheck()
   await page.getByTestId('team-files-more-toggle').click()
   await expect(page.getByTestId('team-files-more')).toContainText('misc.txt')
-  await expect(page.getByTestId('team-files-too-big')).toHaveText('50MB가 넘는 파일 1개는 파일 화면에서 올려요')
+  await expect(page.getByTestId('team-files-too-big')).toHaveText('50MB가 넘는 파일 1개는 드라이브에서 올려요')
   await page.getByTestId('team-files-more').getByTestId('team-file-check').check()
   await expect(page.getByTestId('welcome-team-files-upload')).toHaveText('5개 올리기')
   await page.getByTestId('team-files-more').getByTestId('team-file-check').uncheck()
@@ -119,16 +151,17 @@ test('F1 → F2 → F3 (the AI\'s picks ticked, personal apart, nothing of it se
   await page.getByTestId('skills-later').click()
   await expect(page.getByTestId('welcome-team-files-list')).toBeVisible()
   expect(await (await page.request.get('/__test/file-rank')).json()).toHaveLength(1)
-  // one confirm: up as a run of the file screen, each folder's own name first; F5 says where
+  // one confirm: up as a run of the file screen, each folder's own name first; then the folder plan (welcome-organize.spec.ts)
   await page.getByTestId('welcome-team-files-upload').click()
-  await expect(page.getByTestId('welcome-team-files-run-title')).toHaveText('전사 공유 폴더에 4개를 올렸어요')
+  await expect(page.getByTestId('organize-proposal')).toBeVisible()
   expect((await tree(page, 'shared/회사 자료')).map((e) => e.name).sort()).toEqual(['2026 견적서 양식.xlsx', '규정', '회사 소개서_2026.pdf', '회의'].sort())
   expect((await tree(page, 'shared/회사 자료/회의')).map((e) => e.name)).toEqual(['10월 주간 회의록.docx'])
   // the run recorded 팀 파일 done on the server (not the page's PATCH)
   expect((await (await page.request.get('/api/onboarding/welcome')).json()).progress.steps.files).toBe('done')
-  await expect(page.getByTestId('welcome-team-files-next')).toHaveText('다음: 도구 연결')
-  await page.getByTestId('welcome-team-files-next').click()
+  // "나중에" on the plan: on to the next step, the files where they went up
+  await page.getByTestId('organize-later').click()
   await expect(page.getByTestId('welcome-tools')).toBeVisible()
+  expect((await tree(page, 'shared/회사 자료')).map((e) => e.name)).toContain('2026 견적서 양식.xlsx')
   // back from 도구 연결: F5 from the run in this tab; 폴더 더 고르기 with the same folder: what went up is "이미 있어요"
   await page.getByTestId('welcome-back').click()
   await expect(page.getByTestId('welcome-team-files-run-title')).toHaveText('전사 공유 폴더에 4개를 올렸어요')
@@ -150,7 +183,7 @@ test('leaving during F4 and coming back shows the run, never F1; the same files 
   await expect(page.getByTestId('welcome-team-files-run-title')).toContainText('올리는 중 ·')
   await expect(page.getByTestId('welcome-team-files-stop-upload')).toHaveText('그만 올리기')
   // another page while it runs: the run goes on there
-  await page.getByTestId('nav-files').click()
+  await openPlace(page, 'files')
   await expect(page).toHaveURL(/\/files/)
   await page.getByTestId('setup-row-link').click()
   await expect(page).toHaveURL(/\/welcome$/)
@@ -216,7 +249,7 @@ test('the Files screen on a computer offers the steps in a dialog while the team
   await expect(page.getByTestId('welcome-team-files-pick-files')).toHaveText('파일 직접 올리기')
   // nothing wider than the phone
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
-  await page.getByTestId('welcome-team-files-input').setInputFiles([doc('견적 양식.md')])
+  await page.getByTestId('welcome-team-files-input').setInputFiles([doc('견적 메모.md')])
   await expect(page.getByTestId('welcome-team-files-run-title')).toHaveText('전사 공유 폴더에 1개를 올렸어요')
   await page.getByTestId('welcome-team-files-next').click()
   await expect(page.getByTestId('invite-step')).toBeVisible()

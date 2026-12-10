@@ -13,7 +13,10 @@
 // - A migration that an older build cannot live with declares `-- min_compatible_reader: N` in its first lines.
 //   Every build knows its SCHEMA_READER_LEVEL; at start it refuses a DB whose applied migrations need a newer
 //   reader (the owner must restore the pre-update backup instead). Default for a migration: 1.
-// - Before applying migrations to a DB that already has data, a copy is made with VACUUM INTO.
+// - Before applying migrations to a DB that already has data, a copy is made with VACUUM INTO. A new copy replaces
+//   older ones of the same schema (a failed try of the same update left them; the new one has the newer data), and
+//   half-written copies of processes that are gone (.pending-migration-<pid>-*) are removed. On a large DB the copy and
+//   the migrations take minutes: the server answers /api/health "migrating" meanwhile (system/migrate-start.ts).
 // - Pending migrations are applied together in one transaction that holds the write lock (BEGIN IMMEDIATE): a
 //   process that opens the file at the same moment waits and then finds nothing left to do; a failing migration
 //   leaves the DB exactly as it was.
@@ -26,11 +29,16 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { uuidv7 } from '@mycel/shared'
 import type { Logger } from './log'
+import { runPostMigrationSteps, stepsPending } from './db-steps'
 
 export const MIGRATIONS_DIR = path.join(import.meta.dir, '..', 'migrations')
 /** Raise when this build stops understanding DBs written by older releases' assumptions (see header). 5: group chats
- * and event lines in rooms (250_b_group_rooms.sql). 6: thread replies in rooms (251_b_room_threads.sql). */
-export const SCHEMA_READER_LEVEL = 6
+ * and event lines in rooms (250_b_group_rooms.sql). 6: thread replies in rooms (251_b_room_threads.sql). 7: folder
+ * access adds up like Google Drive (121_a_folder_limited.sql; an older build reads the converted rules deepest-wins). 8:
+ * guests (122_a_guests.sql; an older build reads a guest as a full member; 123_a_guest_place_return.sql, which changes
+ * its table, carries the same level). 9: versions of chat files (432_b_chat_file_versions.sql; an older build reads a
+ * version as an upload never sent, and its sweep deletes it a day later). */
+export const SCHEMA_READER_LEVEL = 9
 
 export class SchemaTooNewError extends Error {
   constructor(public needed: number, public have: number, public migration: string) {
@@ -70,8 +78,17 @@ export function openDb(file: string, o: OpenDbOptions = {}): Database {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
   const db = new Database(file, { create: true, strict: true })
   // busy_timeout first: switching a new file to WAL needs a moment of exclusive access, and another process may be
-  // opening the same file right now
-  db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;')
+  // opening the same file right now. SQLite answers that switch "database is locked" at once, without the busy
+  // handler, when two connections race for the exclusive lock (it does not wait where waiting could deadlock), so the
+  // switch alone is tried again for as long as busy_timeout would have waited
+  db.exec('PRAGMA busy_timeout = 5000')
+  for (const until = Date.now() + 5000; ;) {
+    try { db.exec('PRAGMA journal_mode = WAL'); break } catch (e) {
+      if (!/database is locked|SQLITE_BUSY/i.test(String((e as Error)?.message ?? e)) || Date.now() > until) { db.close(); throw e }
+      Bun.sleepSync(20 + Math.floor(Math.random() * 30))
+    }
+  }
+  db.exec('PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;')
   if (file !== ':memory:') try { fs.chmodSync(file, 0o600) } catch {}
   try {
     migrate(db, { ...o, backupDir: file === ':memory:' ? undefined : (o.backupDir ?? path.join(path.dirname(file), 'backups')) })
@@ -89,7 +106,9 @@ export function migrate(db: Database, o: OpenDbOptions = {}) {
   const before = appliedVersions(db)
   // before applying anything: when a pending migration then fails ("duplicate column"), the reason is in the log
   if (before && o.log) for (const r of renamedMigrations(db, all)) o.log.warn(renamedMessage(r, before), { ...r })
-  if (before && before.size && o.backupDir && all.some((m) => !before.has(m.version))) {
+  // (a post-migration step with work to do counts as pending too: a restored or hand-copied database that an older
+  // build wrote is converted once, and the copy comes first as for a file)
+  if (before && before.size && o.backupDir && (all.some((m) => !before.has(m.version)) || stepsPending(db))) {
     checkReadable(db, readerLevel)
     backupBeforeMigrate(db, o.backupDir, before)
   }
@@ -109,7 +128,27 @@ export function migrate(db: Database, o: OpenDbOptions = {}) {
         .run(m.version, m.name, new Date().toISOString(), m.minCompatibleReader)
     }
     checkReadable(db, readerLevel)
+    // after every pending file, in the same transaction: the steps that read or rewrite tables of several components
+    // (db-steps.ts: the one-time folder access conversion). A step that throws rolls the files back with it
+    runPostMigrationSteps(db)
   })
+}
+
+/** How many migrations a start would apply to a database that already has data (the slow case: the copy first), else
+ * 0. A read-only look without the lock; any problem (no file, unreadable) is 0 and left to openDb. */
+export function pendingMigrationCount(file: string, migrationsDir?: string): number {
+  if (file === ':memory:' || !fs.existsSync(file)) return 0
+  let db: Database | null = null
+  try {
+    db = new Database(file, { readonly: true })
+    const before = appliedVersions(db)
+    if (!before?.size) return 0
+    return readMigrations(migrationsDir).filter((m) => !before.has(m.version)).length
+  } catch {
+    return 0
+  } finally {
+    db?.close()
+  }
 }
 
 /** Versions recorded in schema_migrations, or null when the table does not exist yet. */
@@ -179,6 +218,25 @@ export function checkReadable(db: Database, readerLevel: number) {
   if (row && row.r > readerLevel) throw new SchemaTooNewError(row.r, readerLevel, row.name)
 }
 
+/** The reader level this database needs: the highest min_compatible_reader of its applied migrations (1 when none
+ * says more). A build whose SCHEMA_READER_LEVEL is below it refuses to start on it (exit 75). */
+export function requiredReaderLevel(db: Database): number {
+  try {
+    const r = db.query('SELECT MAX(min_compatible_reader) AS r FROM schema_migrations').get() as { r: number | null } | null
+    return Math.max(1, r?.r ?? 1)
+  } catch { return 1 }
+}
+
+/** requiredReaderLevel of a database file, opened read-only (admin.js rollback beside the running server: no
+ * migration, no write). 1 when it cannot be read. */
+export function requiredReaderLevelOfFile(file: string): number {
+  let db: Database | null = null
+  try {
+    db = new Database(file, { readonly: true })
+    return requiredReaderLevel(db)
+  } catch { return 1 } finally { db?.close() }
+}
+
 export function schemaInfo(db: Database): { applied: number; maxVersion: number } {
   const r = db.query('SELECT COUNT(*) AS n, COALESCE(MAX(version), 0) AS v FROM schema_migrations').get() as { n: number; v: number }
   return { applied: r.n, maxVersion: r.v }
@@ -191,7 +249,9 @@ function backupBeforeMigrate(db: Database, dir: string, expectedVersions: Set<nu
   const out = path.join(dir, `pre-migrate-${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}-${suffix}.db`)
   // SQLite requires a nonexistent VACUUM target. A private staging directory protects the
   // copy until its permissions and schema have been checked, without precreating that file.
-  const staging = fs.mkdtempSync(path.join(dir, '.pending-migration-'))
+  removeStaleStaging(dir)
+  // the pid in the name: a later start removes it when this process was killed during the copy (removeStaleStaging)
+  const staging = fs.mkdtempSync(path.join(dir, `${STAGING_PREFIX}${process.pid}-`))
   const partial = path.join(staging, 'snapshot.db')
   try {
     db.query('VACUUM INTO ?').run(partial)
@@ -208,8 +268,64 @@ function backupBeforeMigrate(db: Database, dir: string, expectedVersions: Set<nu
     if (!matches) return
     fs.chmodSync(partial, 0o600)
     fs.renameSync(partial, out)
+    removeSameSchemaCopies(dir, out, expectedVersions, path.dirname(db.filename))
   } finally {
     fs.rmSync(staging, { recursive: true, force: true })
+  }
+}
+
+const STAGING_PREFIX = '.pending-migration-'
+const PRE_MIGRATE_FILE = /^pre-migrate-[A-Za-z0-9._-]+\.db$/
+/** a staging folder without a pid in its name (older builds) is left this long: its process may still be copying */
+const STAGING_UNNAMED_GRACE_MS = 6 * 3600_000
+
+function processAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' }
+}
+
+/** Staging folders of copies whose process is gone (killed during the copy: a roll-back after a health timeout). Each
+ * holds a partial copy as large as the database. */
+function removeStaleStaging(dir: string) {
+  let names: string[] = []
+  try { names = fs.readdirSync(dir) } catch { return }
+  for (const n of names) {
+    if (!n.startsWith(STAGING_PREFIX)) continue
+    const m = /^(\d+)-/.exec(n.slice(STAGING_PREFIX.length))
+    const f = path.join(dir, n)
+    // this process's own pid: a killed earlier start that had it too (pids repeat in a container); ours comes next
+    const pid = m ? Number(m[1]) : 0
+    try {
+      if (m ? pid !== process.pid && processAlive(pid) : Date.now() - fs.statSync(f).mtimeMs < STAGING_UNNAMED_GRACE_MS) continue
+      fs.rmSync(f, { recursive: true, force: true })
+    } catch { /* another process removed it first */ }
+  }
+}
+
+/** The copy just made replaces older copies of the same schema (the same applied migrations): earlier tries of this
+ * update that did not finish (the newest copy has the newer data). Only copies whose name sorts before this one's (the
+ * name starts with the time): processes copying at the same moment never remove each other's, the last one stays.
+ * A copy made before the last restore (<data>/restore-result.json, system/backup.ts) stays: the database went back to
+ * older data since, so that copy may hold data the new one lacks. Copies of other schemas go by the backup retention
+ * (system/backup.ts prune). */
+function removeSameSchemaCopies(dir: string, keep: string, versions: Set<number>, dataDir: string) {
+  let names: string[] = []
+  try { names = fs.readdirSync(dir) } catch { return }
+  const mine = path.basename(keep)
+  let restoredAt = 0
+  try { restoredAt = fs.statSync(path.join(dataDir, 'restore-result.json')).mtimeMs } catch {}
+  for (const n of names) {
+    const f = path.join(dir, n)
+    if (!PRE_MIGRATE_FILE.test(n) || n >= mine) continue
+    try { if (fs.statSync(f).mtimeMs <= restoredAt) continue } catch { continue }
+    let same = false
+    try {
+      const copy = new Database(f, { readonly: true })
+      try {
+        const v = appliedVersions(copy)
+        same = !!v && v.size === versions.size && [...versions].every((x) => v.has(x))
+      } finally { copy.close() }
+    } catch { continue } // unreadable: not ours to judge
+    if (same) for (const x of [f, `${f}-wal`, `${f}-shm`]) fs.rmSync(x, { force: true })
   }
 }
 

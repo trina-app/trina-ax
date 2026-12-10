@@ -5,11 +5,20 @@
 // write-only here: no response ever carries them (only `hasSecret`).
 // Not the "connectors" of remote-mcp.ts: those are the other direction (claude.ai using this server's files).
 import { z } from 'zod'
+import { RecommendedTools } from './team-tools'
 import { IsoTime } from './common'
-import { endpoint, empty } from './endpoint'
+import { binary, endpoint, empty, stream } from './endpoint'
+import { TEAM_ICON_MAX_BYTES, TEAM_ICON_VERSION_RE } from '../team-icon'
+import { LocalAppSpec, LocalIntegrationInput, LocalIntegrationPatch, LocalMcpSpec } from './local-apps'
+import { SealedSecret } from './credentials'
 
-export const IntegrationKind = z.enum(['mcp', 'http'])
+/** mcp: an MCP server over https; http: a plain HTTP API with a key; local: an app on the person's own computer that the
+ * desktop app runs (local-apps.ts; always the person's own connection, never a team one, a template or a request) */
+export const IntegrationKind = z.enum(['mcp', 'http', 'local'])
 export type IntegrationKind = z.infer<typeof IntegrationKind>
+/** what a team connection, a template, a request and the address form take: a service on the internet only */
+export const RemoteIntegrationKind = z.enum(['mcp', 'http'])
+export type RemoteIntegrationKind = z.infer<typeof RemoteIntegrationKind>
 export const IntegrationScope = z.enum(['personal', 'team'])
 export type IntegrationScope = z.infer<typeof IntegrationScope>
 /** none; bearer = "Authorization: Bearer <key>"; header = "<authHeader>: <key>"; oauth = sign in at the service (an MCP
@@ -82,11 +91,25 @@ export const OAuthClientView = z.object({
 })
 export type OAuthClientView = z.infer<typeof OAuthClientView>
 /** sign-in at an HTTP API needs your own app with its addresses (there is nothing to find them from) */
-const oauthFits = (v: { kind: IntegrationKind; auth: IntegrationAuth; oauthClient?: OAuthClientInput | null }) =>
+const oauthFits = (v: { kind: RemoteIntegrationKind; auth: IntegrationAuth; oauthClient?: OAuthClientInput | null }) =>
   v.auth !== 'oauth' || v.kind === 'mcp' || !!v.oauthClient?.tokenUrl
 const clientFits = (v: { auth?: IntegrationAuth; oauthClient?: OAuthClientInput | null }) => !v.oauthClient || v.auth === undefined || v.auth === 'oauth'
 const OAUTH_HTTP = { message: 'sign-in at an API needs your own app with its sign-in and token addresses', path: ['oauthClient'] }
 const CLIENT_OAUTH = { message: 'an app is for sign-in (oauth)', path: ['oauthClient'] }
+
+/** An app on the computer as one of its owner's computers last found it (docs/decisions/20261201-device-facts-phase0.md):
+ * key "c:<computer id>" or "os:<system>", the computer's plain name, its state and the reason's code. */
+export const IntegrationDeviceState = z.object({
+  key: z.string(),
+  name: z.string(),
+  os: z.enum(['mac', 'windows', 'linux', 'ios', 'android', 'chromeos']).nullable(),
+  status: IntegrationStatus,
+  reason: z.string().nullable(),
+  /** the reason in words, as lastError says it */
+  error: z.string().nullable(),
+  checkedAt: z.string(),
+})
+export type IntegrationDeviceState = z.infer<typeof IntegrationDeviceState>
 
 export const Integration = z.object({
   id: z.string(),
@@ -109,6 +132,13 @@ export const Integration = z.object({
   status: IntegrationStatus,
   /** why the last check failed, in words a person can act on (never a secret or a raw server body) */
   lastError: z.string().nullable(),
+  /** the code of why the last check failed ('timeout', 'refused', 'unreachable', …; server/src/integrations/connections/
+   * text.ts Reason), so a page can say it in one line with the one next step for its reader. Older servers omit it. */
+  lastErrorReason: z.string().nullable().optional(),
+  /** status 'error' whose last check or call got no clear answer (an unexpected HTTP status, a timeout): "not checked
+   * yet", never "not connected"; lastError says how it gets checked (an HTTP API by the AI's first real call). Absent
+   * otherwise and on older servers (docs/decisions/20261129-connector-honest-status.md). */
+  unconfirmed: z.literal(true).optional(),
   tools: z.array(IntegrationTool),
   /** how many tools the service offers when that is more than `tools` holds: over INTEGRATION_TOOLS_MAX, or a list
    * an older server saved (it kept 100 at most; checking the connection again saves them all); absent when `tools` is
@@ -117,6 +147,9 @@ export const Integration = z.object({
   /** true: the service offers more than `toolsTotal` (the server stopped reading its list with pages left: the list it
    * keeps was full, or it read 20 pages or 16 MiB), how many more is not known: "1,000 of more than 1,000 tools" */
   toolsTotalMore: z.literal(true).optional(),
+  /** how many tools the service listed that the last check left out because their input schema was too large to keep
+   * even with its descriptions shortened; absent when none. An empty `tools` with this set is not "listed no tools" */
+  toolsTooLarge: z.number().int().positive().optional(),
   toolsUpdatedAt: IsoTime.nullable(),
   /** team connections only (null for personal ones, and for people who may use but not manage it) */
   access: IntegrationAccess.nullable(),
@@ -133,14 +166,35 @@ export const Integration = z.object({
    * when the service registers the app itself, for people who only use it, and on a member's connection made from a
    * template (the template's app). Older servers omit it. */
   oauthClient: OAuthClientView.nullable().optional(),
+  /** a team connection whose changes the caller chose to send without asking (Always allow on a write card, QA
+   * TC-130): their own choice, not the team's rule; it still asks after the chat read something from outside. Older
+   * servers omit it. */
+  alwaysAllowedByMe: z.boolean().optional(),
+  /** the caller's own connection, kept but not used in chats and not signed in again, while the team has "Members can
+   * add their own connections" off (not one from a template, not a Google app). Absent otherwise and on older servers. */
+  personalOff: z.literal(true).optional(),
+  /** kind 'local': what runs on the computer, for its owner (never a setting's value: only their names). Older servers
+   * omit it. */
+  local: LocalAppSpec.optional(),
+  /** kind 'local', for its owner: each computer's own state, newest check first (absent: none kept yet, older servers).
+   * The desktop app shows its own computer's; `status` stays connected while any computer is */
+  devices: z.array(IntegrationDeviceState).optional(),
+  /** the service's icon of a connection that is not a listed service (docs/decisions/20261129-connector-icons.md): its
+   * version, for GET /api/integrations/:id/icon?v=<version>; null: none (the letter tile). Older servers omit it. */
+  iconVersion: z.string().regex(TEAM_ICON_VERSION_RE).nullable().optional(),
 })
 export type Integration = z.infer<typeof Integration>
+
+/** PUT /api/integrations/:id/icon: the picture's type (PNG, JPEG or WebP; checked against its bytes) */
+export const IntegrationIconQuery = z.object({ type: z.string().min(1).max(100) })
+/** GET /api/integrations/:id/icon: the version the page asks for (cached for good when it is the current one) */
+export const IntegrationIconGetQuery = z.object({ v: z.string().max(32).optional() })
 
 const Name = z.string().trim().min(1).max(60)
 const Notes = z.string().max(4000)
 /** A new connection. slug: derived from the name when missing. secret: the key (auth bearer / header); write-only. */
 export const IntegrationInput = z.object({
-  kind: IntegrationKind,
+  kind: RemoteIntegrationKind,
   name: Name,
   slug: Slug.optional(),
   url: ServiceUrl,
@@ -183,10 +237,41 @@ export const IntegrationFlow = z.object({
 })
 export type IntegrationFlow = z.infer<typeof IntegrationFlow>
 
+/** What a GitHub connection signed in through the server's GitHub App can reach (docs/INTEGRATIONS.md "GitHub"): the
+ * accounts and organizations where the app is installed AND the signed-in person can see, as GitHub answers its
+ * `GET /user/installations`. `repos`: the number of repositories chosen there, or null for "All repositories" (and for
+ * an installation whose count GitHub did not give). `more`: GitHub listed more installations than are shown. Logins and
+ * counts only, never repository names or tokens. `installUrl`: the app's installation page (null when the server does
+ * not know its address). */
+export const GitHubReach = z.object({
+  installations: z.array(z.object({
+    account: z.string().max(100),
+    kind: z.enum(['user', 'organization']),
+    all: z.boolean(),
+    repos: z.number().int().nonnegative().nullable(),
+  })).max(100),
+  more: z.boolean(),
+  installUrl: z.string().url().nullable(),
+})
+export type GitHubReach = z.infer<typeof GitHubReach>
+
 export const IntegrationList = z.object({
   items: z.array(Integration),
   /** the team lets members add their own connections (TeamSettings.personalIntegrations) */
   personalAllowed: z.boolean(),
+  /** the team lets members add apps on their own computer (TeamSettings.localApps, and personalAllowed). Older servers
+   * omit it. */
+  localAllowed: z.boolean().optional(),
+  /** the tools the team recommends, first in Settings › Connectors (TeamSettings.recommendedTools, shared/src/api/
+   * team-tools.ts); nothing is gated by it. Older servers omit it (none). */
+  recommendedTools: RecommendedTools.optional(),
+  /** GitHub (docs/INTEGRATIONS.md "GitHub"): whether this server holds a GitHub App, so Connect signs in at GitHub with
+   * nothing to set up, and the app's installation page, where people choose the repositories it may see (null: the app
+   * has no known address). Older servers omit it. */
+  github: z.object({ ready: z.boolean(), installUrl: z.string().url().nullable() }).optional(),
+  /** Microsoft 365 (docs/decisions/20261125-m365-connector.md): whether this server holds a Microsoft app, so Connect
+   * signs in at Microsoft with nothing to set up. Older servers omit it. */
+  microsoft: z.object({ ready: z.boolean() }).optional(),
 })
 export type IntegrationList = z.infer<typeof IntegrationList>
 
@@ -205,7 +290,7 @@ export type IntegrationRequestState = z.infer<typeof IntegrationRequestState>
 const Person = z.object({ id: z.string(), name: z.string() })
 export const IntegrationRequest = z.object({
   id: z.string(),
-  kind: IntegrationKind,
+  kind: RemoteIntegrationKind,
   name: z.string(),
   url: z.string(),
   /** never 'none': the point of a request is the member's own key or sign-in */
@@ -215,7 +300,8 @@ export const IntegrationRequest = z.object({
   notes: z.string().nullable(),
   /** the member asked to connect it */
   user: Person,
-  /** the admin who asked (null: that account is gone) */
+  /** the admin who asked, in an admin's list only (null: that account is gone, or the member's own view, which never
+   * names an admin: docs/DECISIONS.md "Admins are never named") */
   requestedBy: Person.nullable(),
   state: IntegrationRequestState,
   createdAt: IsoTime,
@@ -232,7 +318,7 @@ export type IntegrationRequest = z.infer<typeof IntegrationRequest>
  * (the member's own, as for any personal connection) and no access rule (a personal connection is its owner's only). */
 export const IntegrationRequestInput = z.object({
   userId: z.string().min(1).max(200),
-  kind: IntegrationKind,
+  kind: RemoteIntegrationKind,
   name: Name,
   url: ServiceUrl,
   auth: z.enum(['bearer', 'header', 'oauth']),
@@ -265,7 +351,7 @@ export const INTEGRATION_TEMPLATES_MAX = 50
 
 export const IntegrationTemplate = z.object({
   id: z.string(),
-  kind: IntegrationKind,
+  kind: RemoteIntegrationKind,
   name: z.string(),
   url: z.string(),
   /** never 'none': the point of a template is each member's own key or sign-in */
@@ -287,7 +373,7 @@ export const IntegrationTemplate = z.object({
 export type IntegrationTemplate = z.infer<typeof IntegrationTemplate>
 
 export const IntegrationTemplateInput = z.object({
-  kind: IntegrationKind,
+  kind: RemoteIntegrationKind,
   name: Name,
   url: ServiceUrl,
   auth: z.enum(['bearer', 'header', 'oauth']),
@@ -323,13 +409,15 @@ export const MyIntegrationTemplate = z.object({
   id: z.string(),
   /** sent back when connecting: a template that changed since (its address above all) is refused with 409 */
   version: z.number().int().positive(),
-  kind: IntegrationKind,
+  kind: RemoteIntegrationKind,
   name: z.string(),
   /** the address without its query (where my key or sign-in will go) */
   url: z.string(),
   auth: z.enum(['bearer', 'header', 'oauth']),
   authHeader: z.string().nullable(),
   notes: z.string().nullable(),
+  /** always null: a member is never told which admin made it (docs/DECISIONS.md "Admins are never named"); kept so
+   * older clients still read the list */
   createdBy: Person.nullable(),
   connection: Integration.nullable(),
 })
@@ -353,16 +441,49 @@ export type IntegrationTemplateMember = z.infer<typeof IntegrationTemplateMember
 export const IntegrationTemplateAnswer = IntegrationRequestAnswer.extend({ version: z.number().int().positive() }).strict()
 export type IntegrationTemplateAnswer = z.infer<typeof IntegrationTemplateAnswer>
 
+// ---------------- programs on the team server (docs/decisions/20261206-paste-connect.md) ----------------
+/** Settings › Connectors' "Paste a command or config" (web PasteProgram.tsx): one program the browser read with the
+ * shared parser (shared/src/connect/program.ts), its command with each secret argument by name, and each value sealed in
+ * the browser for 'integration.secret' on its own. 'team': an owner or admin from a stepped-up sign-in, for everyone. */
+export const ProgramIntegrationInput = z.object({
+  name: z.string().trim().min(1).max(60),
+  spec: LocalMcpSpec,
+  scope: z.enum(['personal', 'team']),
+  values: z.array(z.object({ name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/), sealed: SealedSecret })).max(40),
+}).strict()
+export type ProgramIntegrationInput = z.infer<typeof ProgramIntegrationInput>
+/** What a program on the team server does now, for whoever manages it: running or stopped, and when it needs a look
+ * (it stopped three times in 10 minutes) the end of what it wrote as errors, with every secret hidden. `log` is null
+ * when there is none (it is kept in memory only: a server restart forgets it). */
+export const ProgramState = z.object({ running: z.boolean(), log: z.string().nullable() })
+export type ProgramState = z.infer<typeof ProgramState>
+
 export const INTEGRATIONS = {
   listIntegrations: endpoint({ method: 'GET', path: '/api/integrations', auth: 'user', owner: 'C', response: IntegrationList, summary: 'My personal connections and the team connections I may use. Never a key or token.' }),
   createIntegration: endpoint({ method: 'POST', path: '/api/integrations', auth: 'user', owner: 'C', status: 201, body: IntegrationInput, response: Integration, summary: 'A personal connection (403 when the team turned personal connections off). Checked right away; status says how it went.' }),
   updateIntegration: endpoint({ method: 'PATCH', path: '/api/integrations/:id', auth: 'user', owner: 'C', body: IntegrationPatch, response: Integration, summary: 'Change a connection: the owner of a personal one, an admin for a team one. A new address drops the stored key.' }),
   deleteIntegration: endpoint({ method: 'DELETE', path: '/api/integrations/:id', auth: 'user', owner: 'C', response: empty, status: 204, summary: 'Delete a connection (OAuth: revocation is tried, the local tokens go first).' }),
+  createLocalIntegration: endpoint({ method: 'POST', path: '/api/integrations/local', auth: 'user', owner: 'C', status: 201, body: LocalIntegrationInput, response: Integration, summary: 'An app on my own computer (docs/decisions/20261118-local-app-connectors.md): the command\'s shape only, never a setting\'s value. Always a personal connection; 403 when the team turned these or personal connections off. Checked right away through this desktop window (x-mycel-window), whose app asks once on the computer before it runs anything.' }),
+  updateLocalIntegration: endpoint({ method: 'PATCH', path: '/api/integrations/:id/local', auth: 'user', owner: 'C', body: LocalIntegrationPatch, response: Integration, summary: 'Change what an app on my computer runs (its owner only). A new command asks again on the computer before it runs.' }),
+  programsReady: endpoint({ method: 'GET', path: '/api/integrations/programs/ready', auth: 'user', owner: 'C', response: z.object({ ready: z.boolean() }), summary: 'Whether this team server can run programs as connectors now (its dev environment is installed and the team switch "Programs as connectors" is on). Never says why not.' }),
+  createProgramIntegration: endpoint({ method: 'POST', path: '/api/integrations/programs', auth: 'user', owner: 'C', status: 201, body: ProgramIntegrationInput, response: Integration, summary: 'A program on the team server (an MCP server over stdio in its own sandbox), from Settings\' paste box: its command and each value sealed for integration.secret. personal: mine; team: an owner or admin from a stepped-up sign-in, for everyone. Checked right away (its tools). 403 when the team switch or members\' own connections are off; 503 when this server cannot run programs.' }),
+  integrationProgram: endpoint({ method: 'GET', path: '/api/integrations/:id/program', auth: 'user', owner: 'C', response: ProgramState, summary: 'A program on the team server, for whoever manages it: running or stopped, and its error log (secrets hidden) while it needs a look. 404 for any other connection.' }),
+  controlIntegrationProgram: endpoint({ method: 'POST', path: '/api/integrations/:id/program', auth: 'user', owner: 'C', body: z.object({ action: z.enum(['stop', 'restart']) }).strict(), response: Integration, summary: 'Stop a program on the team server now (it starts again at its next call), or restart it: stopped, "needs a look" cleared, started and checked again. Whoever manages it; audited.' }),
   refreshIntegration: endpoint({ method: 'POST', path: '/api/integrations/:id/refresh', auth: 'user', owner: 'C', body: z.object({}), response: Integration, summary: 'Check the connection now; MCP: save its current tool list.' }),
-  authorizeIntegration: endpoint({ method: 'POST', path: '/api/integrations/:id/authorize', auth: 'user', owner: 'C', body: z.object({}), response: z.object({ flowId: z.string(), authorizationUrl: z.string().url(), expiresAt: IsoTime }), summary: 'Start signing in at the service (OAuth with PKCE) in a browser window: an MCP server, or an API with your own app.' }),
+  // loopbackPort: the desktop app's one-time return address on 127.0.0.1 (DesktopBridge.signInReturn), used only from a
+  // desktop session and only for a service that refuses the team's https address (Canva, Intercom, Square); loopback:
+  // the sign-in goes through it (the app keeps it open, else closes it)
+  authorizeIntegration: endpoint({ method: 'POST', path: '/api/integrations/:id/authorize', auth: 'user', owner: 'C', body: z.object({ loopbackPort: z.number().int().min(1024).max(65535).optional() }), response: z.union([z.object({ flowId: z.string(), authorizationUrl: z.string().url(), expiresAt: IsoTime, loopback: z.boolean().optional() }), z.object({ connected: z.literal(true) })]), summary: 'Start signing in at the service (OAuth with PKCE) in a browser window: an MCP server, or an API with your own app. From the desktop app, loopbackPort names its return address on this computer for services that take only that. `connected`: an MCP server that offers no sign-in and works without one; it is now a connection with no sign-in, and there is nothing to open.' }),
+  githubReach: endpoint({ method: 'GET', path: '/api/integrations/:id/github-reach', auth: 'user', owner: 'C', query: z.object({ fresh: z.literal('1').optional() }).strict(), response: GitHubReach, summary: 'A GitHub connection signed in through the server\'s GitHub App: the accounts and organizations where the app is installed and the signed-in GitHub account can see (GitHub\'s own answer, read with the connection\'s token at api.github.com), and the app\'s installation page. Kept a minute; `fresh=1` asks GitHub again (after installing there). Someone who may use the connection; 404 for any other connection; 409 when it needs a sign-in; 503 when GitHub did not answer.' }),
+  stopAlwaysAllow: endpoint({ method: 'DELETE', path: '/api/integrations/:id/always-allow', auth: 'user', owner: 'C', response: Integration, summary: 'Ask again before the AI changes something at a team connection: ends my own Always allow there (never the team\'s rule).' }),
+  // the service icon of a connection that is not a listed service (server/src/integrations/connections/icon.ts)
+  integrationIcon: endpoint({ method: 'GET', path: '/api/integrations/:id/icon', auth: 'user', owner: 'C', query: IntegrationIconGetQuery, response: stream(false), summary: 'The connection\'s service icon (a PNG found on the service\'s own website when it was saved, or uploaded), for people who see the connection; 404 when it has none (show the letter tile). Never fetched from outside on this request.' }),
+  putIntegrationIcon: endpoint({ method: 'PUT', path: '/api/integrations/:id/icon', auth: 'user', owner: 'C', query: IntegrationIconQuery, body: binary(TEAM_ICON_MAX_BYTES), response: Integration, summary: 'Upload the connection\'s icon (whoever manages it): PNG, JPEG or WebP up to 1 MiB, 32–4096 px a side, stored as a square 256 px PNG; replaces a found one; audited.' }),
+  deleteIntegrationIcon: endpoint({ method: 'DELETE', path: '/api/integrations/:id/icon', auth: 'user', owner: 'C', response: Integration, summary: 'Remove the connection\'s icon (whoever manages it): the letter tile shows, and the icon is not looked for again; audited.' }),
   setIntegrationTool: endpoint({ method: 'POST', path: '/api/integrations/:id/tools', auth: 'user', owner: 'C', body: z.object({ name: z.string().min(1).max(200), enabled: z.boolean() }).strict(), response: Integration, summary: 'Turn one tool of an MCP connection on or off for the AI (whoever manages the connection). New tools are on.' }),
   integrationFlow: endpoint({ method: 'GET', path: '/api/integrations/flows/:id', auth: 'user', owner: 'C', response: IntegrationFlow, summary: 'Poll a sign-in started by this same session.' }),
-  listTeamIntegrations: endpoint({ method: 'GET', path: '/api/admin/integrations', auth: 'admin', owner: 'C', response: z.object({ items: z.array(Integration) }), summary: 'Every team connection, with who may use it.' }),
+  cancelIntegrationFlow: endpoint({ method: 'DELETE', path: '/api/integrations/flows/:id', auth: 'user', owner: 'C', response: empty, status: 204, summary: 'Cancel a sign-in started by this same session that is still waiting: the service\'s answer to it is refused afterwards.' }),
+  listTeamIntegrations: endpoint({ method: 'GET', path: '/api/admin/integrations', auth: 'admin', owner: 'C', response: z.object({ items: z.array(Integration), github: IntegrationList.shape.github, microsoft: IntegrationList.shape.microsoft }), summary: 'Every team connection, with who may use it.' }),
   createTeamIntegration: endpoint({ method: 'POST', path: '/api/admin/integrations', auth: 'admin', owner: 'C', status: 201, body: IntegrationInput, response: Integration, summary: 'A team connection; access says who may use it (default: nobody until set).' }),
   listIntegrationRequests: endpoint({ method: 'GET', path: '/api/integration-requests', auth: 'user', owner: 'C', response: RequestList, summary: 'Requests from admins to connect a service as my own connection, still waiting for me.' }),
   getIntegrationRequest: endpoint({ method: 'GET', path: '/api/integration-requests/:id', auth: 'user', owner: 'C', response: IntegrationRequest, summary: 'One request to me, in any state (404 for anyone else, admins included).' }),

@@ -2,6 +2,7 @@
 // remember / forget / ask_user / browser_* (component B) register here. The MCP handler (mcp/protocol.ts) lists
 // them after the six file tools and routes tools/call to them. A registry belongs to one FileService (= one
 // server instance), so tests with several apps in one process don't mix tools.
+import { internalErrorText } from './internal-error'
 import { z } from 'zod'
 import type { FileService, ToolCtx, ToolOutput } from '../files/service'
 import { Denied, ToolError } from '../policy/errors'
@@ -10,7 +11,16 @@ import { toolErrorText } from '../safe-ops/strings'
 export interface ToolResult extends ToolOutput {
   /** machine-readable result (contract output of the tool) for server-side callers and tests; the engine gets `text` */
   structured?: Record<string, unknown>
+  /** pictures this call saved that the chat shows under its step by itself (Step.images), so the AI never retypes their
+   * paths as Markdown (a mistyped one showed the 1080x1080 banner twice and the story size never, 11-22). Chat turns only */
+  stepImages?: StepImage[]
+  /** a scheduled task this call made: its step shows it with Pause and Delete (Step.scheduled). Chat turns only */
+  stepScheduled?: StepScheduled
 }
+/** Step.scheduled as a tool gives it (shared/src/api/entities.ts) */
+export interface StepScheduled { id: string; title: string; nextRunAt: string | null; quiet?: true }
+/** a saved team picture shown under a step: its path, alt text and the words under it ("1080x1920") */
+export interface StepImage { path: string; alt?: string; label?: string }
 
 export interface ToolDef<I extends z.ZodType = z.ZodType> {
   name: string
@@ -76,9 +86,11 @@ export class ToolRegistry {
     try {
       return await t.run(parsed.data, ctx)
     } catch (e) {
-      if (e instanceof Denied) return { text: 'Access denied: ' + e.message, isError: true, summary: `${what} -> denied: ${e.message}`.slice(0, 1000) }
-      if (e instanceof ToolError) return { text: 'Error: ' + (this.files?toolErrorText(this.files.db,ctx.user.id,e):e.message), isError: true, summary: `${what} -> error: ${e.message}`.slice(0, 1000) }
-      return { text: 'Error: internal error', isError: true, summary: `${what} -> internal: ${String((e as Error)?.message ?? e).slice(0, 200)}` }
+      // a file that was moved or put in the trash: the refusal says so (files/moved.ts), never only "not found"
+      const moved = (m: string) => this.files ? this.files.withMovedNote(ctx.user, m, ctx.turnId) : m
+      if (e instanceof Denied) return { text: 'Access denied: ' + moved(e.message), isError: true, summary: `${what} -> denied: ${e.message}`.slice(0, 1000) }
+      if (e instanceof ToolError) return { text: 'Error: ' + moved(this.files?toolErrorText(this.files.db,ctx.user.id,e):e.message), isError: true, summary: `${what} -> error: ${e.message}`.slice(0, 1000) }
+      return { text: internalErrorText(name, e, { turnId: ctx.turnId, userId: ctx.user.id }), isError: true, summary: `${what} -> internal: ${String((e as Error)?.message ?? e).slice(0, 200)}` }
     }
   }
 }

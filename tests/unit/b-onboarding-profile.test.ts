@@ -5,8 +5,9 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { API, PROFILE_BLOCK_MAX, PROFILE_LIMITS, profilePrefill, type CompanyProfileInput } from '@mycel/shared/api'
-import { getTeamSettings } from '../../server/src/admin/settings'
+import { PRODUCT } from '@mycel/shared'
+import { API, PROFILE_BLOCK_MAX, PROFILE_LIMITS, profileName, profilePrefill, type CompanyProfileInput } from '@mycel/shared/api'
+import { getTeamSettings, setSetting } from '../../server/src/admin/settings'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { buildSubagentPrompt, buildTurnContext, buildTurnPrompt, companyProfileBlock, teamRuleFiles, type PromptInput } from '../../server/src/chat/prompt'
 import { listSkills, skillIssues } from '../../server/src/chat/skills'
@@ -28,9 +29,13 @@ const input = (user: string): PromptInput => {
 
 beforeAll(async () => {
   h = await startHarness({ name: 'b-onboarding-profile' })
-  // bob may not read skills/ at all (a 'none' rule for him): he gets neither the profile nor its block
+  // bob may not read skills/ at all: skills/ limited, the other members named (access adds up, so a "none" rule for
+  // him is a limit that names who keeps it): he gets neither the profile nor its block
   const f = h.ctx.db.query("SELECT id FROM folders WHERE path = 'skills'").get() as { id: string }
-  h.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?, ?, 'user', 'bob', 'none')").run(newId(), f.id)
+  h.ctx.db.query('UPDATE folders SET limited = 1 WHERE id = ?').run(f.id)
+  h.ctx.db.query("DELETE FROM folder_rules WHERE folder_id = ? AND subject_type = 'everyone'").run(f.id)
+  h.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?, ?, 'everyone', NULL, 'none')").run(newId(), f.id)
+  for (const u of ['alice', 'erin']) h.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?, ?, 'user', ?, 'read')").run(newId(), f.id, u)
 })
 afterAll(async () => { await h?.close() })
 
@@ -145,14 +150,26 @@ describe('company profile API', () => {
   })
 
   test('the company name: the profile\'s own first in the block and the prefill, else the team\'s name', async () => {
-    const team = getTeamSettings(h.ctx.db).teamName
-    expect(team).toBeTruthy()
-    // a profile without a name (saved before the field existed, or left empty): the team's name stands in
+    // a profile without a name (saved before the field existed, or left empty), on a team that never named itself (the
+    // setting's default is the product's name): no company name at all, never "Company name: <product>" (review
+    // finding 1 on #105)
+    expect(getTeamSettings(h.ctx.db).teamName).toBe(PRODUCT.displayName)
     await h.api('carol').call(API.saveCompanyProfile, { body: profile() })
     expect((await h.api('alice').call(API.getCompanyProfile)).profile!.name).toBe('')
     let block = companyProfileBlock(h.ctx.files, h.ctx.files.principal('alice'))
-    expect(block.split('\n')[2]).toBe(`Company name: ${team}`)
+    expect(block).not.toContain('Company name:')
+    expect(profilePrefill((await h.api('alice').call(API.getCompanyProfile)).profile, PRODUCT.displayName)['company.name']).toBeUndefined()
+    expect(profileName({ name: '' }, `  ${PRODUCT.displayName} `)).toBe('')
+    // a team with its own name: that name stands in
+    const team = 'Acme Team'
+    setSetting(h.ctx.db, 'teamName', team)
+    try {
+      block = companyProfileBlock(h.ctx.files, h.ctx.files.principal('alice'))
+      expect(block.split('\n')[2]).toBe(`Company name: ${team}`)
+    } finally { setSetting(h.ctx.db, 'teamName', PRODUCT.displayName) }
     expect(profilePrefill((await h.api('alice').call(API.getCompanyProfile)).profile, team)['company.name']).toBe(team)
+    // the profile's own name wins even when it is the product's (a company may really be called that)
+    expect(profileName({ name: PRODUCT.displayName }, team)).toBe(PRODUCT.displayName)
     // its own name, cleaned to one line, wins everywhere
     await h.api('carol').call(API.saveCompanyProfile, { body: profile({ name: '  Acme\nFans ', sources: [{ field: 'name', url: 'https://www.acme.example/', excerpt: 'Acme Fans' }] }) })
     const saved = (await h.api('alice').call(API.getCompanyProfile)).profile!
@@ -189,5 +206,19 @@ describe('company profile API', () => {
     const lines = profileFactLines(full, Infinity)
     expect(lines).toHaveLength(7)
     expect(lines.join('\n').length).toBeLessThanOrEqual(PROFILE_BLOCK_MAX)
+  })
+
+  test('a long profile (TC-4980): 8,000 characters reach the AI, the long fields take a real description', async () => {
+    expect(PROFILE_BLOCK_MAX).toBe(8000)
+    const before = fs.existsSync(file()) ? fs.readFileSync(file(), 'utf8') : null
+    try {
+      // 2,500 + 1,200 + 800 characters: refused before (400 / 300 / 300 per field, 2,000 in all)
+      const long = profile({ products: 'p'.repeat(2500), audience: 'c'.repeat(1200), avoid: 'v'.repeat(800) })
+      expect((await h.req('carol', '/api/onboarding/profile', json(long))).status).toBe(200)
+      const block = companyProfileBlock(h.ctx.files, h.ctx.files.principal('alice'))
+      expect(block).toContain('Products and services: ' + 'p'.repeat(2500) + '\n')
+      expect(block).toContain('Customers: ' + 'c'.repeat(1200) + '\n')
+      expect(block).toContain('Expressions to avoid: ' + 'v'.repeat(800))
+    } finally { if (before !== null) fs.writeFileSync(file(), before) }
   })
 })

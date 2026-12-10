@@ -1,11 +1,10 @@
-// The composer's mic: shown when voice input is on (or the server is older), hidden for members when it is off, and a
-// hint to the setting for admins and the owner. Rooms: blocked while every chat is confidential and voice input goes
+// The composer's mic: shown when voice input is on (or the server is older), hidden for everyone when it is off. Rooms: blocked while every chat is confidential and voice input goes
 // out. Holding Space and a finger on the mic (lib/voiceInput.ts): the 400 ms threshold, repeats, IME keys, an empty
 // box against one with text, letting go early, Esc, the window losing the focus, the 5-minute cap, the permission
 // question; the transcription job's own label.
 import { describe, expect, test } from 'bun:test'
-import { micState, SPEECH_SETTINGS_PATH, voiceBlockedHere, voiceBlockedInRoom } from '../../src/lib/voice'
-import { CAP_MS, DRAG_CANCEL_PX, HOLD_MS, jobLabel, VoiceInput, WARN_MS, type KeyLike, type VoiceDeps, type VoiceNote } from '../../src/lib/voiceInput'
+import { micState, voiceBlockedHere, voiceBlockedInRoom } from '../../src/lib/voice'
+import { CAP_MS, DRAG_CANCEL_PX, HOLD_MS, jobLabel, jobWaiting, VoiceInput, WARN_MS, type KeyLike, type VoiceDeps, type VoiceNote } from '../../src/lib/voiceInput'
 
 const me = (role: 'owner' | 'admin' | 'member', voiceInput?: boolean) => ({ user: { role }, team: { name: 'T', defaultLocale: 'en' as const, ...(voiceInput === undefined ? {} : { voiceInput }) } })
 
@@ -17,11 +16,17 @@ describe('mic visibility', () => {
     expect(micState(me('member'))).toBe('on')
     expect(micState(null)).toBe('on')
   })
-  test('off: members do not see it, admins and the owner get a hint to Admin > Team settings', () => {
-    expect(micState(me('member', false))).toBe('hidden')
-    expect(micState(me('admin', false))).toBe('adminHint')
-    expect(micState(me('owner', false))).toBe('adminHint')
-    expect(SPEECH_SETTINGS_PATH).toBe('/admin/settings#speech')
+  test('off (it can\'t be used on this server): nobody sees it, owners and admins included', () => {
+    for (const r of ['owner', 'admin', 'member'] as const) expect(micState(me(r, false))).toBe('hidden')
+  })
+})
+
+describe('mic visibility for a guest', () => {
+  test('a guest never sees the mic (the server refuses a guest\'s recording), whatever the team\'s switch says', () => {
+    const guest = (voiceInput?: boolean) => ({ user: { role: 'guest' as const }, team: { name: 'T', defaultLocale: 'en' as const, ...(voiceInput === undefined ? {} : { voiceInput }) } })
+    expect(micState(guest(true))).toBe('hidden')
+    expect(micState(guest())).toBe('hidden')
+    expect(micState(guest(false))).toBe('hidden')
   })
 })
 
@@ -52,7 +57,7 @@ describe('rooms', () => {
 })
 
 // The hold-Space and finger moves (lib/voiceInput.ts), on a clock of their own.
-function rig(o: { blocked?: boolean; granted?: boolean; slowStart?: boolean; failStart?: unknown; busyElsewhere?: boolean } = {}) {
+function rig(o: { blocked?: boolean; granted?: boolean; slowStart?: boolean; failStart?: unknown; busyElsewhere?: boolean; live?: boolean } = {}) {
   let now = 0
   let next = 1
   const timers = new Map<number, { at: number; fn: () => void }>()
@@ -60,7 +65,17 @@ function rig(o: { blocked?: boolean; granted?: boolean; slowStart?: boolean; fai
   const notes: (VoiceNote | null)[] = []
   let gate: { resolve: () => void; reject: (e: unknown) => void } | null = null
   const jobs: { signal: AbortSignal; resolve: (s: string) => void; reject: (e: unknown) => void }[] = []
+  /** a live recording's wait for its last pieces (settle) */
+  const settles: { signal: AbortSignal; resolve: (heard: boolean) => void; reject: (e: unknown) => void }[] = []
   const deps: VoiceDeps = {
+    settle: (signal) =>
+      o.live
+        ? new Promise<boolean>((resolve, reject) => {
+            log.push('settle')
+            settles.push({ signal, resolve, reject })
+            signal.addEventListener('abort', () => reject(new Error('aborted')))
+          })
+        : null,
     start: () => {
       log.push('start')
       if (o.failStart) return Promise.reject(o.failStart)
@@ -108,7 +123,7 @@ function rig(o: { blocked?: boolean; granted?: boolean; slowStart?: boolean; fai
     now = end
     await flush()
   }
-  return { v, log, notes, jobs, advance, flush, open: () => gate!.resolve(), refuse: (e: unknown) => gate!.reject(e) }
+  return { v, log, notes, jobs, settles, advance, flush, open: () => gate!.resolve(), refuse: (e: unknown) => gate!.reject(e) }
 }
 type Key = KeyLike & { prevented: boolean }
 const key = (k: string, more: Partial<KeyLike> = {}): Key => {
@@ -492,5 +507,64 @@ describe('a transcription job\'s own label', () => {
     expect(jobLabel({ message: '받아쓰는 중', progress: null })).toBe('받아쓰는 중')
     expect(jobLabel({ message: null, progress: 0.5 })).toBeNull()
     expect(jobLabel(undefined)).toBeNull()
+  })
+  test('a job that has not started waits for its turn (TC-154 F1): not "transcribing" yet', () => {
+    expect(jobWaiting({ status: 'queued' })).toBe(true)
+    expect(jobWaiting({ status: 'running' })).toBe(false)
+    expect(jobWaiting({ status: 'done' })).toBe(false)
+    expect(jobWaiting(undefined)).toBe(false) // not heard of yet (most jobs start at once): transcribing
+  })
+})
+
+describe('a live recording (voice input through OpenRouter)', () => {
+  test('✓ waits for the last pieces (no upload, no job); words heard: inserted, the box focused', async () => {
+    const r = rig({ live: true })
+    r.v.click()
+    await r.flush()
+    expect(r.v.phase).toBe('recording')
+    void r.v.finish()
+    await r.flush()
+    expect(r.v.phase).toBe('transcribing')
+    expect(r.log).toEqual(['start', 'stop', 'settle'])
+    r.settles[0]!.resolve(true)
+    await r.flush()
+    expect(r.v.phase).toBe('idle')
+    expect(r.v.live).toBe('inserted')
+    expect(r.log).not.toContain('transcribe')
+    expect(r.notes.filter(Boolean)).toEqual([])
+  })
+  test('nothing heard: the "nothing was recognized" note, as a whole recording says', async () => {
+    const r = rig({ live: true })
+    r.v.click()
+    await r.flush()
+    void r.v.finish()
+    await r.flush()
+    r.settles[0]!.resolve(false)
+    await r.flush()
+    expect(r.notes.at(-1)).toEqual({ kind: 'empty' })
+  })
+  test('a refusal (free hours used up): its sentence under the box', async () => {
+    const r = rig({ live: true })
+    r.v.click()
+    await r.flush()
+    void r.v.finish()
+    await r.flush()
+    const e = new Error('used up')
+    r.settles[0]!.reject(e)
+    await r.flush()
+    expect(r.v.phase).toBe('idle')
+    expect(r.notes.at(-1)).toEqual({ kind: 'error', error: e })
+  })
+  test('Esc while the last pieces come: the wait is aborted, no note', async () => {
+    const r = rig({ live: true })
+    r.v.click()
+    await r.flush()
+    void r.v.finish()
+    await r.flush()
+    r.v.windowKeyDown(key('Escape'), { ours: true })
+    await r.flush()
+    expect(r.settles[0]!.signal.aborted).toBe(true)
+    expect(r.v.phase).toBe('idle')
+    expect(r.notes.filter(Boolean)).toEqual([])
   })
 })

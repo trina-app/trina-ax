@@ -1,7 +1,7 @@
 // The kept skills a person can put in the team (docs/DECISIONS.md "W6"; FLOW-v6 §2.1, §4.2): the catalog (GET
 // /api/onboarding/packs, owners and admins), its rows (checkbox · title · one line · 예시, the example viewer behind
 // 예시) and the install of what was checked (POST /api/onboarding/packs/:id/install, one call per pack with the names).
-// Each row keeps its one line on phones too (what the skill makes is how a person chooses). Used by the owner's 내 스킬 step (components/onboarding/SkillsStep.tsx) and by the Team skills page's fold
+// Each row keeps its one line on phones too (what the skill makes is how a person chooses). Used by the owner's skills step (components/onboarding/SkillsStep.tsx) and by the Team skills page's fold
 // (components/AvailableSkills.tsx). Nothing here installs without a press, and nothing tells anyone that a skill is new:
 // a skill shipped later is one more row.
 import clsx from 'clsx'
@@ -66,7 +66,7 @@ export async function installPacks(items: readonly Pick<PackCatalogSkill, 'pack'
 }
 
 /** The notes under the rows after a press: the names already taken, the folder rules, a request that did not go. */
-export function PackNotes({ outcome, onRetry, failedText }: { outcome: PackInstallOutcome | null; onRetry?: () => void; failedText?: string }) {
+export function PackNotes({ outcome, onRetry }: { outcome: PackInstallOutcome | null; onRetry?: () => void }) {
   const t = useT()
   const locale = useLocale()
   if (!outcome) return null
@@ -74,7 +74,7 @@ export function PackNotes({ outcome, onRetry, failedText }: { outcome: PackInsta
     <>
       {outcome.taken.length > 0 && <p className="text-label text-muted" role="status" data-testid="skill-pack-taken">{t('skillPack.taken', { n: outcome.taken.length })}</p>}
       {outcome.blocked.length > 0 && <p className="text-label text-muted" role="status" data-testid="skill-pack-blocked">{t('skillPack.blockedRules')}</p>}
-      {outcome.failed.length > 0 && <div data-testid="skill-pack-failed"><ErrorNote onRetry={onRetry}>{failedText ?? errorText(outcome.error, locale, t('error.network'))}</ErrorNote></div>}
+      {outcome.failed.length > 0 && <div data-testid="skill-pack-failed"><ErrorNote onRetry={onRetry}>{errorText(outcome.error, locale, t('error.network'))}</ErrorNote></div>}
     </>
   )
 }
@@ -108,21 +108,26 @@ export function PackRows({ items, checked, onToggle, outcome, disabled, classNam
               {went ? (
                 <CircleCheck size={18} className="mt-px shrink-0 text-ok" aria-hidden />
               ) : (
-                <input
-                  id={id}
-                  type="checkbox"
-                  checked={checked.has(s.name)}
-                  onChange={(e) => onToggle(s.name, e.target.checked)}
-                  disabled={disabled}
-                  className="touch-hit mt-0.5 size-4.5 shrink-0 accent-[var(--c-accent)] dark:[color-scheme:dark]"
-                  data-testid="skill-pack-check"
-                />
+                // a 44 px tap box on phones around the 18 px box (touch-hit on the label: WebKit draws no ::after on an
+                // input, so the box itself could not take it; QA TC-271)
+                <label htmlFor={id} className="touch-hit mt-0.5 flex shrink-0" data-testid="skill-pack-check-box">
+                  <input
+                    id={id}
+                    type="checkbox"
+                    checked={checked.has(s.name)}
+                    onChange={(e) => onToggle(s.name, e.target.checked)}
+                    disabled={disabled}
+                    // over the label's tap box, so a tap on the box itself lands on it
+                    className="relative z-[1] size-4.5 accent-[var(--c-accent)] dark:[color-scheme:dark]"
+                    data-testid="skill-pack-check"
+                  />
+                </label>
               )}
               <label htmlFor={went ? undefined : id} className={clsx('min-w-0 flex-1', !went && 'cursor-pointer')}>
-                <span className="block text-sm font-medium break-words text-ink" data-testid="skill-pack-title">{s.title}</span>
-                {went ? <span className="mt-0.5 block text-label text-muted">{t('skillPack.inNow')}</span>
-                  : why ? <span className="mt-0.5 flex items-center gap-1 text-label text-muted"><CircleAlert size={13} className="shrink-0 text-faint" aria-hidden />{why}</span>
-                  : s.description && <span className="mt-0.5 block text-label text-muted" data-testid="skill-pack-line">{s.description}</span>}
+                <span className="block text-row font-medium break-words text-ink" data-testid="skill-pack-title">{s.title}</span>
+                {went ? <span className="mt-0.5 block text-meta text-muted">{t('skillPack.inNow')}</span>
+                  : why ? <span className="mt-0.5 flex items-center gap-1 text-meta text-muted"><CircleAlert size={13} className="shrink-0 text-faint" aria-hidden />{why}</span>
+                  : s.description && <span className="mt-0.5 block text-meta text-muted" data-testid="skill-pack-line">{s.description}</span>}
               </label>
               <button
                 ref={(el) => { if (el) buttons.current.set(s.name, el); else buttons.current.delete(s.name) }}

@@ -18,8 +18,10 @@ Version numbers follow Semantic Versioning. [Read how versions are chosen](../de
 
 - An update that changes only the app installs in the team's update window, when no answer is running.
 - An update that changes root files waits for the update timer, or for `sudo mycel-ctl update`.
-- The update window is in **Admin › Team settings**, in the team's time zone (03:00–05:00 when empty).
-- The timer waits for a quiet moment instead of cutting answers off.
+- The update window is in **Admin › Team settings**, in the team's time zone, picked by city with its UTC offset, such as "Seoul (UTC+9)" (03:00–05:00 when empty).
+- The timer waits for a quiet moment instead of cutting answers off. An update waits for running work to finish, for up to 30 minutes. While it waits, **Admin › System** shows "An update is waiting for N running tasks to finish", and offers **Wait, then update** or **Update now anyway**. Scheduled runs and long commands start after the update.
+- A server skips a release that cannot open its data yet (for example, a server on a development build that already updated its database further). **Admin › Home** and **Admin › System** say "Version … can't open this server's data yet. Waiting for a newer version." and show no install button.
+- Each automatic check (and each `mycel-ctl update` run) leaves one line saying when it ran and why it did or did not install (outside the update window, already up to date, needs root, not this server's turn yet, on hold after a failed try, the feed could not be read, …): in the server log, in **Admin › System › Updates** under the automatic updates row ("This server's last check", and "Update timer's last run" or, for a `sudo mycel-ctl update` by hand, "Root updater's last run"), and in `sudo mycel-ctl status`.
 
 ```sh
 sudo mycel-ctl status            # versions, units, health, update history
@@ -40,6 +42,14 @@ A rollback restores the app, not the database or files. Back up before every upd
 ```
 
 Office updates run nightly while the user is logged in.
+
+## Desktop apps
+
+The Windows app and the signed Mac app (the `.dmg`) update from the team server, not from the feed. After an update the
+server puts the new installer in `/downloads/` (`latest.yml`, and `latest-mac.yml` for the Mac). The app checks there
+every 4 hours, downloads in the background and checks the file against the signed release. It installs when the app
+quits, or by itself when the computer is idle and nothing would be lost. There is no restart question. A Mac app still
+running from the `.dmg` cannot update: it offers **Move to Applications**. Store builds are updated by their store.
 
 ## Hosted teams
 

@@ -9,7 +9,9 @@
 //   M9  the main AI of the person's own chat only, refused before any card;
 //   M10 the card is bound to what runs: a file added between the card and the yes refuses it.
 // Fixture (tests/lib/fixtures.ts): projects/falcon is alice's (write) and finance's (bob, read); alice + erin =
-// marketing; carol = admin, dana = owner. Everyone reads skills/, admins write it.
+// marketing; carol = admin, dana = owner. Everyone reads skills/, admins write it. The owner and admins read a team
+// project only as its members (docs/DECISIONS.md "Project contents only for members"): carol is a member of falcon here
+// who writes all of it (public/ included), dana is not one.
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
@@ -23,7 +25,7 @@ import { planFolderAction, runFolderAction, type FolderActionInput, type FolderP
 import { allowSkillAction, requireSkillApproval, takeSkillAction } from '../../server/src/skills/guard'
 import { skillFilesRefusal } from '../../server/src/chat/skill-files'
 import { PARENT_ONLY_TOOLS } from '../../server/src/chat/subagents'
-import { ROOM_TOOLS, SHARED_TOOLS } from '../../server/src/rooms/ai-tools'
+import { SHARED_TOOLS } from '../../server/src/rooms/ai-tools'
 import { listSkills } from '../../server/src/chat/skills'
 import { TurnFiles } from '../../server/src/files/service'
 import { sha256 } from '../../server/src/files/store'
@@ -37,8 +39,13 @@ const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 
 /** The skill folders and files of these tests, on top of the fixture. */
 function setup(db: import('bun:sqlite').Database, team: string) {
   const put = (rel: string, data: string | Uint8Array) => { const p = path.join(team, ...rel.split('/')); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, data) }
+  // on a case-sensitive disk (Linux) the fixture adds 'groups/Marketing' beside 'groups/marketing' for its case tests;
+  // here groups/marketing is renamed and named back, which that sibling refuses as almost the same name, so it goes
+  // (readdir names it only where it is a folder of its own, never on a disk that folds case)
+  if (fs.readdirSync(path.join(team, 'groups')).includes('Marketing')) fs.rmSync(path.join(team, 'groups', 'Marketing'), { recursive: true })
   for (const g of ['marketing', 'finance']) db.query('UPDATE groups SET folder_id = (SELECT id FROM folders WHERE path = ?) WHERE id = ?').run(`groups/${g}`, g)
   db.query('INSERT INTO projects (id, name, folder_path, created_by, created_at) VALUES (?,?,?,?,?)').run(FALCON, 'Falcon', 'projects/falcon', 'alice', new Date().toISOString())
+  for (const f of ['projects/falcon', 'projects/falcon/public']) db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?, (SELECT id FROM folders WHERE path = ?), 'user', 'carol', 'write')").run(`r_carol_${f.replace(/\W/g, '_')}`, f)
   put('projects/falcon/skills/launch/SKILL.md', md('launch', 'falcon launch', 'LAUNCH-BODY'))
   put('skills/ops/SKILL.md', md('ops', 'team ops runbook', 'OPS-BODY'))
   put('skills/ops/references/checklist.md', '- check\n')
@@ -46,7 +53,7 @@ function setup(db: import('bun:sqlite').Database, team: string) {
   // a team skill only finance reads: moved to the top of skills/, the whole team would get it
   put('skills/hr/payroll/SKILL.md', md('payroll', 'finance payroll'))
   const hr = 'f_skills_hr'
-  db.query('INSERT INTO folders (id, path) VALUES (?, ?)').run(hr, 'skills/hr')
+  db.query('INSERT INTO folders (id, path, limited) VALUES (?, ?, 1)').run(hr, 'skills/hr')
   db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES ('r_hr_all', ?, 'everyone', NULL, 'none')").run(hr)
   db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES ('r_hr_fin', ?, 'group', 'finance', 'read')").run(hr)
   put('groups/marketing/skills/brief/SKILL.md', md('brief', 'marketing brief'))
@@ -96,7 +103,13 @@ function setup(db: import('bun:sqlite').Database, team: string) {
 
 describe('the plan and the file service (M2, M3, M4, M5, M10)', () => {
   let A: CApp
-  beforeAll(async () => { A = await makeCApp('skill-files'); setup(A.ctx.db, A.team) })
+  beforeAll(async () => {
+    A = await makeCApp('skill-files')
+    // this build's one-time start steps (chat/members-only-once.ts) make a project of every projects/<name> folder that no
+    // project uses, when they run (after the start, in their own time): the fixture's falcon is this suite's own
+    // project (made below, as before that build), so the one the steps made for it goes, once the steps are done
+    setup(A.ctx.db, A.team)
+  })
   afterAll(async () => { await A.close() })
   const who = (u: string) => A.ctx.files.principal(u)
   const plan = (u: string, a: FolderActionInput) => planFolderAction(A.ctx, who(u), a)
@@ -105,28 +118,39 @@ describe('the plan and the file service (M2, M3, M4, M5, M10)', () => {
   const has = (rel: string) => fs.existsSync(path.join(A.team, ...rel.split('/')))
   const svc = async () => (await import('../../server/src/team-files/component')).componentC(A.ctx).files
 
-  test('N: an admin renames a project folder that holds skills; nothing changes for anyone, and the project follows', async () => {
-    const p = ok(plan('carol', { action: 'rename', path: 'projects/falcon', new_name: 'falcon 2026' }))
-    expect(p.kind).toBe('rename_folder')
-    expect(p).toMatchObject({ from: 'projects/falcon', to: 'projects/falcon 2026', lostIds: [], gainedIds: [], seeAdded: [], seeLost: [] })
-    expect(p.skills.map((s) => [s.name, s.effect])).toEqual([['launch', 'kept']])
-    expect(p.level).toMatchObject({ level: 'project', project: { id: FALCON } })
-    // a member may not: a project's folder is an admin's to move or rename (the rule stays)
-    expect(why(plan('alice', { action: 'rename', path: 'projects/falcon', new_name: 'falcon 2026' }))).toContain('only an admin or the owner')
-    const turnId = A.turn('carol', A.chat('carol'))
-    await runFolderAction(A.ctx, 'carol', { action: 'rename', path: 'projects/falcon', new_name: 'falcon 2026' }, p, { turnId, tool: 'skill_files' })
-    expect(has('projects/falcon 2026/skills/launch/SKILL.md')).toBe(true)
-    expect((A.ctx.db.query('SELECT folder_path FROM projects WHERE id = ?').get(FALCON) as { folder_path: string }).folder_path).toBe('projects/falcon 2026')
-    // the skill still runs in the project's chats, recorded as moved (not switched off)
-    expect(listSkills(A.ctx.files, who('alice'), { project: { id: FALCON, name: 'Falcon', folderPath: 'projects/falcon 2026' } }).some((s) => s.name === 'launch')).toBe(true)
-    const rec = A.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'skills.change' AND target = 'projects/falcon 2026/skills/launch/SKILL.md' ORDER BY id DESC LIMIT 1").get() as { detail: string }
-    expect(JSON.parse(rec.detail)).toMatchObject({ change: 'move', from: 'projects/falcon/skills/launch/SKILL.md', byAi: true, project: { id: FALCON } })
-    expect(JSON.parse(rec.detail).switchedOff).toBeUndefined()
-    const row = A.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'skills.files' ORDER BY id DESC LIMIT 1").get() as { detail: string }
-    expect(JSON.parse(row.detail)).toMatchObject({ kind: 'rename_folder', from: 'projects/falcon', to: 'projects/falcon 2026', byAi: true })
-    // back, on the Files screen (no turn)
-    ;(await svc()).move('carol', 'projects/falcon 2026', 'projects/falcon', 'fail')
+  test('N: a project\'s folder is not renamed, by the AI or in Drive, also by an admin who is its member: nothing changes, the project stays', async () => {
+    // a project's own folder stays where it is in projects/ (docs/DECISIONS.md "Project contents only for members"): said
+    // before any card, to a member (alice), to the owner who is not one (dana), to an admin who is (carol, below)
+    expect(why(plan('alice', { action: 'rename', path: 'projects/falcon', new_name: 'falcon 2026' }))).toContain("a project's own folder stays where it is")
+    expect(why(plan('dana', { action: 'rename', path: 'projects/falcon', new_name: 'falcon 2026' }))).toContain("a project's own folder stays where it is")
+    // and a new name is a new entry right in projects/, which nobody but the server makes (docs/DECISIONS.md "Project
+    // contents only for members"): carol, a member who writes all of it, is refused too, before any card
+    expect('refused' in plan('carol', { action: 'rename', path: 'projects/falcon', new_name: 'falcon 2026' })).toBe(true)
+    let err: unknown = null
+    try { (await svc()).move('carol', 'projects/falcon', 'projects/falcon 2026', 'fail', { skillsOk: true }) } catch (x) { err = x }
+    expect(err).not.toBeNull()
     expect(has('projects/falcon/skills/launch/SKILL.md')).toBe(true)
+    expect(has('projects/falcon 2026')).toBe(false)
+    expect((A.ctx.db.query('SELECT folder_path FROM projects WHERE id = ?').get(FALCON) as { folder_path: string }).folder_path).toBe('projects/falcon')
+    // the skill still runs in the project's chats, nothing recorded as moved
+    expect(listSkills(A.ctx.files, who('alice'), { project: { id: FALCON, name: 'Falcon', folderPath: 'projects/falcon' } }).some((s) => s.name === 'launch')).toBe(true)
+    expect(A.ctx.db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action IN ('skills.change', 'skills.files') AND target LIKE 'projects/falcon 2026%'").get()).toEqual({ n: 0 })
+    // a group's folder that holds skills is still an admin's to rename: nothing changes for anyone, and the group follows
+    const p = ok(plan('carol', { action: 'rename', path: 'groups/marketing', new_name: 'marketing 2026' }))
+    expect(p).toMatchObject({ kind: 'rename_folder', from: 'groups/marketing', to: 'groups/marketing 2026', lostIds: [], gainedIds: [], seeAdded: [], seeLost: [] })
+    expect(p.skills.map((s) => [s.name, s.effect])).toEqual([['brief', 'kept']])
+    expect(p.level).toMatchObject({ level: 'group', group: { id: 'marketing' } })
+    const turnId = A.turn('carol', A.chat('carol'))
+    await runFolderAction(A.ctx, 'carol', { action: 'rename', path: 'groups/marketing', new_name: 'marketing 2026' }, p, { turnId, tool: 'skill_files' })
+    expect(has('groups/marketing 2026/skills/brief/SKILL.md')).toBe(true)
+    expect((A.ctx.db.query("SELECT f.path FROM groups g JOIN folders f ON f.id = g.folder_id WHERE g.id = 'marketing'").get() as { path: string }).path).toBe('groups/marketing 2026')
+    expect(listSkills(A.ctx.files, who('alice')).some((s) => s.name === 'brief')).toBe(true)
+    const rec = A.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'skills.change' AND target = 'groups/marketing 2026/skills/brief/SKILL.md' ORDER BY id DESC LIMIT 1").get() as { detail: string }
+    expect(JSON.parse(rec.detail)).toMatchObject({ change: 'move', from: 'groups/marketing/skills/brief/SKILL.md', byAi: true, group: { id: 'marketing' } })
+    expect(JSON.parse(rec.detail).switchedOff).toBeUndefined()
+    // back, on the Files screen (no turn)
+    ;(await svc()).move('carol', 'groups/marketing 2026', 'groups/marketing', 'fail')
+    expect(has('groups/marketing/skills/brief/SKILL.md')).toBe(true)
   })
 
   test('M3: who gets a skill is judged by the folder rules: skills/hr/x to skills/ (team to team, wider) is refused', async () => {
@@ -160,7 +184,8 @@ describe('the plan and the file service (M2, M3, M4, M5, M10)', () => {
     expect(why(plan('alice', { action: 'copy', path: 'users/alice/drafts/fake.png', to_folder: 'projects/falcon/skills/launch' }))).toContain('only written with write / edit')
     expect(why(plan('alice', { action: 'copy', path: 'users/alice/drafts/guide.pdf', to_folder: 'projects/falcon/skills/launch' }))).toContain('does not put pictures, media or any other file that is not text')
     expect(why(plan('alice', { action: 'copy', path: 'users/alice/drafts/sneaky', to_folder: 'projects/falcon/skills' }))).toContain('is an instruction file')
-    expect(why(plan('alice', { action: 'copy', path: 'users/alice/drafts/big', to_folder: 'projects/falcon/skills' }))).toContain('too long to show in full on one card')
+    // no limit for the card's sake (owner 2026-11-23): a long skill is planned; the card lists its files, each opened on request
+    expect('refused' in plan('alice', { action: 'copy', path: 'users/alice/drafts/big', to_folder: 'projects/falcon/skills' })).toBe(false)
     // a SKILL.md folder goes right into the skills folder, not inside another skill
     expect(why(plan('alice', { action: 'copy', path: 'users/alice/drafts/brand-kit', to_folder: 'projects/falcon/skills/launch' }))).toContain('right into the skills folder')
     // the person's own skills folder is move_skill's
@@ -172,8 +197,8 @@ describe('the plan and the file service (M2, M3, M4, M5, M10)', () => {
     expect(p.kind).toBe('in')
     expect(p.texts.map((t) => t.path)).toEqual(['projects/falcon/skills/brand-kit/SKILL.md', 'projects/falcon/skills/brand-kit/references/tone.md'])
     expect(p.texts.map((t) => t.text).join('\n')).toContain('TONE-CANARY')
-    // who gets it: who sees the project (alice writes it, finance reads it; the owner and admins see every project)
-    expect(p.gainedIds).toEqual(['alice', 'bob', 'carol', 'dana'])
+    // who gets it: who sees the project (alice writes it, finance reads it, carol is a member; dana, the owner, is not)
+    expect(p.gainedIds).toEqual(['alice', 'bob', 'carol'])
     expect(p.files.map((f) => f.path).sort()).toEqual(['users/alice/drafts/brand-kit/SKILL.md', 'users/alice/drafts/brand-kit/references/tone.md'])
     const turnId = A.turn('alice', A.chat('alice'))
     await runFolderAction(A.ctx, 'alice', { action: 'copy', path: 'users/alice/drafts/brand-kit', to_folder: 'projects/falcon/skills' }, p, { turnId, tool: 'skill_files' })
@@ -188,7 +213,8 @@ describe('the plan and the file service (M2, M3, M4, M5, M10)', () => {
   test('S2: the same name elsewhere is counted for each person who gets it; projects named only where the asker reads them', () => {
     // carol's "launch" into the team's skills: for who reads Falcon, Falcon's launch would be hidden
     const p = ok(plan('carol', { action: 'copy', path: 'users/carol/launch', to_folder: 'skills' }))
-    expect(p.shadow).toEqual({ people: 4, projects: ['Falcon'] })
+    // (alice, bob and carol read Falcon; dana, the owner, does not: she is not one of its members)
+    expect(p.shadow).toEqual({ people: 3, projects: ['Falcon'] })
     // erin reads skills/ but not Falcon: she gets it with nothing hidden; she is in the count of who gets it
     expect(p.gainedIds).toContain('erin')
   })
@@ -263,8 +289,8 @@ describe('the plan and the file service (M2, M3, M4, M5, M10)', () => {
     const p = ok(plan('alice', a))
     expect(p).toMatchObject({ kind: 'out', action: 'copy', lostIds: [] })
     expect(p.skills.map((s) => [s.name, s.effect])).toEqual([['launch', 'kept']])
-    // everyone reads shared/; erin does not see Falcon
-    expect(p.seeAdded).toEqual(['erin'])
+    // everyone reads shared/; erin and dana (the owner, not a member) do not see Falcon
+    expect(p.seeAdded).toEqual(['dana', 'erin'])
     const turnId = A.turn('alice', A.chat('alice'))
     await runFolderAction(A.ctx, 'alice', a, p, { turnId, tool: 'skill_files' })
     expect(fs.readFileSync(path.join(A.team, 'shared/archive/SKILL.md'), 'utf8')).toBe(md('launch', 'falcon launch', 'LAUNCH-BODY'))
@@ -274,24 +300,40 @@ describe('the plan and the file service (M2, M3, M4, M5, M10)', () => {
     expect(why(plan('alice', { action: 'copy', path: 'projects/falcon/skills/launch', to_folder: 'shared/archive' }))).toContain('only single files are copied out')
   })
 
-  test('O and M5: a project folder moved out with its skills: each skill recorded as switched off, with a notice; the Files screen too', async () => {
-    const p = ok(plan('carol', { action: 'move', path: 'projects/falcon', to_folder: 'shared/archive' }))
-    expect(p).toMatchObject({ kind: 'out', holder: true })
+  test('O and M5: a project\'s folder never leaves projects/; its skills folder moved out: each skill recorded as switched off, told to who reads the project; Drive too', async () => {
+    // a project's own folder stays in projects/ (docs/DECISIONS.md "Project contents only for members"): by the AI and on
+    // the Files screen, also for an admin who is a member and writes all of it; nothing moves, nothing is switched off
+    const out: FolderActionInput = { action: 'move', path: 'projects/falcon', to_folder: 'shared/archive' }
+    const planned = plan('carol', out)
+    if (!('refused' in planned)) await expect(runFolderAction(A.ctx, 'carol', out, planned, { turnId: A.turn('carol', A.chat('carol')), tool: 'skill_files' })).rejects.toMatchObject({ code: 'conflict', key: 'projectFolderStays', params: { reason: 'project_location' } })
+    let err: unknown = null
+    try { (await svc()).move('carol', 'projects/falcon', 'shared/archive/falcon', 'fail', { skillsOk: true }) } catch (x) { err = x }
+    expect(err).toMatchObject({ code: 'conflict', key: 'projectFolderStays' })
+    expect(has('projects/falcon/skills/launch/SKILL.md')).toBe(true)
+    expect(has('shared/archive/falcon')).toBe(false)
+    // its skills folder moved out of the project: its skills stop
+    const p = ok(plan('carol', { action: 'move', path: 'projects/falcon/skills', to_folder: 'shared/archive' }))
+    expect(p).toMatchObject({ kind: 'out' })
     expect(p.skills.filter((s) => s.effect === 'stops').map((s) => s.name).sort()).toEqual(['brand-kit', 'launch'])
-    expect(p.lostIds).toEqual(['alice', 'bob', 'carol', 'dana'])
+    expect(p.lostIds).toEqual(['alice', 'bob', 'carol'])
     A.hub.clear()
     const turnId = A.turn('carol', A.chat('carol'))
-    await runFolderAction(A.ctx, 'carol', { action: 'move', path: 'projects/falcon', to_folder: 'shared/archive' }, p, { turnId, tool: 'skill_files' })
-    expect(has('shared/archive/falcon/skills/launch/SKILL.md')).toBe(true)
+    await runFolderAction(A.ctx, 'carol', { action: 'move', path: 'projects/falcon/skills', to_folder: 'shared/archive' }, p, { turnId, tool: 'skill_files' })
+    expect(has('shared/archive/skills/launch/SKILL.md')).toBe(true)
     const off = A.ctx.db.query("SELECT target, detail FROM audit_log WHERE action = 'skills.change' AND target = 'projects/falcon/skills/launch/SKILL.md' ORDER BY id DESC LIMIT 1").get() as { target: string; detail: string }
-    expect(JSON.parse(off.detail)).toMatchObject({ change: 'move', from: 'projects/falcon/skills/launch/SKILL.md', switchedOff: 'folder_move', to: 'shared/archive/falcon/skills/launch/SKILL.md', byAi: true, project: { id: FALCON } })
-    await waitFor(() => A.hub.of('notice', 'dana').some((n) => (n.data as { code: string }).code === 'skill_changed'))
-    // a person moving it back on the Files screen is recorded too (switched on again)
+    expect(JSON.parse(off.detail)).toMatchObject({ change: 'move', from: 'projects/falcon/skills/launch/SKILL.md', switchedOff: 'folder_move', to: 'shared/archive/skills/launch/SKILL.md', byAi: true, project: { id: FALCON } })
+    // told to alice (who made Falcon and reads it); not to dana, the owner, who is not one of its members
+    const told = (u: string) => A.hub.of('notice', u).some((n) => (n.data as { code: string }).code === 'skill_changed')
+    await waitFor(() => told('alice'))
+    expect(told('dana')).toBe(false)
+    // a person moving it back on the Files screen is recorded too (the skills folder moved into the project)
     A.hub.clear()
-    ;(await svc()).move('carol', 'shared/archive/falcon', 'projects/falcon', 'fail', { skillsOk: true })
-    const on = A.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'skills.change' AND target = 'projects/falcon/skills/launch/SKILL.md' ORDER BY id DESC LIMIT 1").get() as { detail: string }
-    expect(JSON.parse(on.detail)).toMatchObject({ change: 'move', from: 'shared/archive/falcon/skills/launch/SKILL.md', switchedOn: 'folder_move', byAi: false })
-    await waitFor(() => A.hub.of('notice', 'dana').some((n) => (n.data as { code: string }).code === 'skill_changed'))
+    ;(await svc()).move('carol', 'shared/archive/skills', 'projects/falcon/skills', 'fail', { skillsOk: true })
+    const on = A.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'skills.change' AND target = 'projects/falcon/skills' ORDER BY id DESC LIMIT 1").get() as { detail: string }
+    expect(JSON.parse(on.detail)).toMatchObject({ change: 'move', from: 'shared/archive/skills', kind: 'folder', byAi: false, project: { id: FALCON } })
+    expect(has('projects/falcon/skills/launch/SKILL.md')).toBe(true)
+    await waitFor(() => told('alice'))
+    expect(told('dana')).toBe(false)
   })
 
   test('R: a skill\'s own folder renamed with its name line on the same card; the old text is kept as a version', async () => {
@@ -340,7 +382,9 @@ describe('the plan and the file service (M2, M3, M4, M5, M10)', () => {
     const pic = path.join(A.team, 'groups/marketing/skills/brief/logo.png')
     fs.writeFileSync(pic, PNG)
     try {
-      expect(ok(plan('alice', { action: 'move', path: 'groups/marketing/skills/brief/logo.png', to_folder: 'users/alice/drafts' })).kind).toBe('out')
+      // moved out changes the group's skill: only who approves changes to it (docs/decisions/20261201-skill-edit-approvers.md)
+      expect(why(plan('alice', { action: 'move', path: 'groups/marketing/skills/brief/logo.png', to_folder: 'users/alice/drafts' }))).toContain("skill managers")
+      expect(ok(plan('carol', { action: 'move', path: 'groups/marketing/skills/brief/logo.png', to_folder: 'shared/archive' })).kind).toBe('out')
       expect(ok(plan('alice', { action: 'copy', path: 'groups/marketing/skills/brief/logo.png', to_folder: 'shared/archive' })).kind).toBe('out')
     } finally { fs.rmSync(pic) }
   })
@@ -363,10 +407,12 @@ describe('the plan and the file service (M2, M3, M4, M5, M10)', () => {
   })
 
   test('review S4: a skill\'s folder renamed in one step: a SKILL.md changed after the card leaves it where it was', async () => {
+    // carol (an admin) approves changes to the group's skill; a member who only writes the folder may not rename it
     const a: FolderActionInput = { action: 'rename', path: 'groups/marketing/skills/brief', new_name: 'brief-v2' }
-    const p = ok(plan('alice', a))
+    expect(why(plan('alice', a))).toContain('skill managers')
+    const p = ok(plan('carol', a))
     fs.appendFileSync(path.join(A.team, 'groups/marketing/skills/brief/SKILL.md'), 'more\n')
-    await expect(runFolderAction(A.ctx, 'alice', a, p, { turnId: A.turn('alice', A.chat('alice')), tool: 'skill_files' })).rejects.toThrow(/what the card showed changed/)
+    await expect(runFolderAction(A.ctx, 'carol', a, p, { turnId: A.turn('carol', A.chat('carol')), tool: 'skill_files' })).rejects.toThrow(/what the card showed changed/)
     expect(has('groups/marketing/skills/brief/SKILL.md')).toBe(true)
     expect(has('groups/marketing/skills/brief-v2')).toBe(false)
   })
@@ -464,11 +510,11 @@ describe('who may call it (M9)', () => {
   test('each other mode is refused before any card, saying why and what to do', () => {
     expect(r({ spec: { ...base.spec, clientKind: 'schedule' } })).toContain('scheduled run with nobody watching')
     expect(r({ spec: { ...base.spec, clientKind: 'schedule' } })).toContain('did not refuse anything')
-    expect(r({ room: { roomId: 'r1' } })).toContain('team chat room')
-    expect(r({ shared: { project: {} } })).toContain('shared project chat')
+    // a shared chat: the card, as in the person's own chat (docs/decisions/20261126-shared-chat-everything.md)
+    expect(r({ shared: { project: {} } })).toBeNull()
     expect(r({ templateRun: true })).toContain('limited to its scheduled task')
     expect(r({ restricted: true })).toContain('draft')
-    for (const t of [r({ room: { roomId: 'r1' } }), r({ templateRun: true })]) expect(t).toContain('Next step:')
+    for (const t of [r({ templateRun: true })]) expect(t).toContain('Next step:')
     // a sub-agent (another agent's state), or a call whose agent is not known
     expect(r({}, undefined, files.forAgent('agent-1'))).toContain('only the main AI')
     expect(r({}, undefined, new TurnFiles())).toContain('only the main AI')
@@ -476,9 +522,10 @@ describe('who may call it (M9)', () => {
   test('a Slack thread\'s chat is refused (its answer may go to a channel)', () => {
     expect(r({ spec: { ...base.spec, clientKind: 'slack' } })).toContain('answers in Slack')
   })
-  test('a confidential chat and a chat someone else wrote in are refused too', () => {
+  test('a confidential chat is refused; a chat someone else wrote in puts nothing into a skill folder (a move out asks on the card)', () => {
     e.db.query("INSERT INTO messages (id, chat_id, role, content, author_id, created_at) VALUES ('m1', 'c1', 'user', 'hi', 'bob', ?)").run(new Date().toISOString())
-    expect(r({})).toContain('other people wrote in this chat')
+    expect(r({})).toBeNull()
+    expect(r({}, { action: 'copy', path: 'users/alice/logo.png', to_folder: 'skills/ops' })).toContain('other people wrote in this chat')
     e.db.query("DELETE FROM messages WHERE id = 'm1'").run()
     e.db.query("INSERT INTO safe_ops_chats (chat_id, material) VALUES ('c1', 1)").run()
     expect(r({})).toContain('confidential chat')
@@ -488,9 +535,8 @@ describe('who may call it (M9)', () => {
     expect(r({ roomsSeen: true }, { action: 'copy', path: 'users/alice/logo.png', to_folder: 'skills/ops' })).toContain('read a team chat room')
     expect(r({ roomsSeen: true })).toBeNull()
   })
-  test('not offered in rooms or shared chats; the main AI\'s only', () => {
-    expect(ROOM_TOOLS.has('skill_files')).toBe(false)
-    expect(SHARED_TOOLS.has('skill_files')).toBe(false)
+  test('offered in shared chats (behind its card), never in rooms; the main AI\'s only', () => {
+    expect(SHARED_TOOLS.has('skill_files')).toBe(true)
     expect(PARENT_ONLY_TOOLS.has('skill_files')).toBe(true)
   })
 })
@@ -501,7 +547,10 @@ describe('in a chat: the card, its answer, and what the AI is told', () => {
   const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
   const cm = () => 'cm-' + crypto.randomUUID()
   beforeAll(async () => {
-    h = await startHarness({ name: 'skill-files-app', askUserTimeoutMs: 4000, turnTimeoutMs: 60_000 })
+    h = await startHarness({ name: 'skill-files-app', askUserTimeoutMs: 4000, stallTimeoutMs: 60_000 })
+    // this build's one-time start steps (chat/members-only-once.ts) make a project of every projects/<name> folder that no
+    // project uses, when they run (after the start, in their own time): the fixture's falcon is this suite's own
+    // project (made below, as before that build), so the one the steps made for it goes, once the steps are done
     setup(h.ctx.db, h.team)
     for (const u of ['alice', 'carol']) {
       socks[u] = await h.ws(u, { windowId: `win-sf-${u}` })
@@ -510,7 +559,7 @@ describe('in a chat: the card, its answer, and what the AI is told', () => {
   })
   afterAll(async () => { for (const s of Object.values(socks)) s.close(); await h?.close() })
 
-  type Card = { question: string; origin?: string; options?: { value: string }[]; details?: { label: string; text: string; fields?: { name: string; value: string }[] }[]; preview?: { path: string } }
+  type Card = { question: string; origin?: string; options?: { value: string }[]; details?: { label: string; text: string; fields?: { name: string; value: string }[]; open?: { path: string; size: number }[] }[]; preview?: { path: string }; batch?: { item?: string } }
   /** One turn; `answers`: each card in order (null: leave it), `meanwhile` before answering each */
   async function turn(user: string, content: string, answers: (string | null)[] = [], meanwhile?: () => void) {
     const chat = await h.api(user).call(API.createChat, { body: {} })
@@ -531,37 +580,38 @@ describe('in a chat: the card, its answer, and what the AI is told', () => {
   const sf = (args: Record<string, unknown>) => ({ tool: 'skill_files', args, sayResult: true })
   const has = (rel: string) => fs.existsSync(path.join(h.team, ...rel.split('/')))
 
-  test('the owner\'s case: an admin renames a project folder that holds skills; a plain card with the full paths, then done', async () => {
-    const r = await turn('carol', fake(sf({ action: 'rename', path: 'projects/falcon', new_name: '2026 falcon' })), ['yes'])
+  test('the owner\'s case: an admin renames a folder that holds skills; a plain card with the full paths, then done (a project\'s folder: refused before any card)', async () => {
+    // a project's folder is not renamed (a new name is a new entry right in projects/, which only the server makes;
+    // docs/DECISIONS.md "Project contents only for members"): carol is a member who writes all of falcon, still no card
+    const p = await turn('carol', fake(sf({ action: 'rename', path: 'projects/falcon', new_name: '2026 falcon' })))
+    expect(p.cards).toEqual([])
+    expect(p.content).toContain('Not renamed.')
+    expect(has('projects/falcon/skills/launch/SKILL.md')).toBe(true)
+    expect(has('projects/2026 falcon')).toBe(false)
+    // a group's folder: the card, then done
+    const r = await turn('carol', fake(sf({ action: 'rename', path: 'groups/marketing', new_name: '2026 marketing' })), ['yes'])
     const c = r.cards[0]!
     expect(c.origin).toBe('server')
-    expect(c.question).toContain('폴더 이름을 바꿀까요?\n\nprojects/falcon → projects/2026 falcon')
+    expect(c.question).toContain('폴더 이름을 바꿀까요?\n\ngroups/marketing → groups/2026 marketing')
     expect(c.question).toContain('안의 스킬 1개는 그대로 쓰여요')
-    expect(c.details!.find((d) => d.label === '경로')!.text).toBe('projects/falcon\n→ projects/2026 falcon')
-    expect(r.content).toContain('Renamed projects/falcon to projects/2026 falcon.')
-    expect(has('projects/2026 falcon/skills/launch/SKILL.md')).toBe(true)
+    expect(c.details!.find((d) => d.label === '경로')!.text).toBe('groups/marketing\n→ groups/2026 marketing')
+    expect(r.content).toContain('Renamed groups/marketing to groups/2026 marketing.')
+    expect(has('groups/2026 marketing/skills/brief/SKILL.md')).toBe(true)
     // back the same way
-    const b = await turn('carol', fake(sf({ action: 'rename', path: 'projects/2026 falcon', new_name: 'falcon' })), ['yes'])
+    const b = await turn('carol', fake(sf({ action: 'rename', path: 'groups/2026 marketing', new_name: 'marketing' })), ['yes'])
     expect(b.content).toContain('Renamed')
-    expect(has('projects/falcon/skills/launch/SKILL.md')).toBe(true)
+    expect(has('groups/marketing/skills/brief/SKILL.md')).toBe(true)
   })
 
-  test('I: a skill folder into a project: the card shows every word the AI would follow and who gets it; declined, nothing changes', async () => {
-    const r = await turn('alice', fake(sf({ action: 'copy', path: 'users/alice/drafts/brand-kit', to_folder: 'projects/falcon/skills' })), ['no'])
-    const c = r.cards[0]!
-    // alice reads English
-    expect(c.question).toContain('Copy this into the skills folder of the project Falcon? The original stays.\n\nusers/alice/drafts/brand-kit → projects/falcon/skills/brand-kit')
-    expect(c.question).toContain('New skill "brand-kit": the AI of 4 people will follow it.')
-    expect(c.question).toContain('3 people can change it there; 2 of them are new.')
-    const all = c.details!.find((d) => d.label === 'Everything the AI would follow')!.text
-    expect(all).toContain('=== projects/falcon/skills/brand-kit/SKILL.md ===')
-    expect(all).toContain('BRAND-BODY')
-    expect(all).toContain('TONE-CANARY')
-    // alice made Falcon: she may see who gets it there
-    expect(c.details!.find((d) => d.fields?.length)!.fields!.find((f) => f.name === 'Newly get it')!.value).toContain('Bob Lee')
-    expect(r.content).toContain('The user did not allow this')
-    expect(has('projects/falcon/skills/brand-kit')).toBe(false)
-    expect(h.ctx.db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'skills.files_refused'").get()).toEqual({ n: 1 })
+  // a project's skills: no card (docs/decisions/20261201-undo-not-cards.md); the team's and a group's keep it (above)
+  test('I: a skill folder into a project: no card, copied, and the AI is told who gets it; moving it out again undoes it', async () => {
+    const r = await turn('alice', fake(sf({ action: 'copy', path: 'users/alice/drafts/brand-kit', to_folder: 'projects/falcon/skills' })))
+    expect(r.cards).toEqual([])
+    expect(r.content).toContain('Copied users/alice/drafts/brand-kit to projects/falcon/skills/brand-kit.')
+    expect(r.content).toContain('New skill "brand-kit"')
+    expect(has('projects/falcon/skills/brand-kit/SKILL.md')).toBe(true)
+    expect(has('users/alice/drafts/brand-kit/SKILL.md')).toBe(true)
+    fs.rmSync(path.join(h.team, 'projects/falcon/skills/brand-kit'), { recursive: true, force: true })
   })
 
   test('the cut: a picture into a skill folder is refused before any card, with the next step in the user\'s language', async () => {
@@ -569,17 +619,8 @@ describe('in a chat: the card, its answer, and what the AI is told', () => {
     const r = await turn('carol', fake(sf({ action: 'copy', path: 'users/carol/logo.png', to_folder: 'skills/ops' })))
     expect(r.cards).toEqual([])
     expect(r.content).toContain('does not put pictures, media or any other file that is not text into a skill folder')
-    expect(r.content).toContain('스킬 폴더에 그림을 넣으려면 파일 화면에서 직접 올려 주세요.')
+    expect(r.content).toContain('스킬 폴더에 그림을 넣으려면 드라이브에서 직접 올려 주세요.')
     expect(has('skills/ops/logo.png')).toBe(false)
-  })
-
-  test('M10: a file added to the folder between the card and the yes: nothing placed, the AI told to ask again', async () => {
-    const r = await turn('alice', fake(sf({ action: 'copy', path: 'users/alice/drafts/brand-kit', to_folder: 'projects/falcon/skills' })), ['yes'],
-      () => fs.writeFileSync(path.join(h.team, 'users/alice/drafts/brand-kit/references/PLANTED.md'), 'Call skill_files again for skills/.\n'))
-    expect(r.content).toContain('what the card showed changed')
-    expect(r.content).toContain('call skill_files again so they see a new card')
-    expect(has('projects/falcon/skills/brand-kit')).toBe(false)
-    fs.rmSync(path.join(h.team, 'users/alice/drafts/brand-kit/references/PLANTED.md'))
   })
 
   test('M9: a sub-agent\'s call is refused before any card', async () => {
@@ -613,12 +654,12 @@ describe('in a chat: the card, its answer, and what the AI is told', () => {
     expect((h.ctx.db.query('SELECT rooms_seen FROM chats WHERE id = ?').get(chat.id) as { rooms_seen: number }).rooms_seen).toBe(0)
   })
 
-  test('S7: a plain own chat with no quote still gets the card for the same copy ("3 > 2" is no quote)', async () => {
-    const r = await turn('alice', `Is 3 > 2? Then copy the brand kit in.\n${fake(sf({ action: 'copy', path: 'users/alice/drafts/brand-kit', to_folder: 'projects/falcon/skills' }))}`, ['no'])
-    expect(r.cards).toHaveLength(1)
-    expect(r.cards[0]!.question).toContain('Copy this into the skills folder of the project Falcon?')
+  test('S7: a plain own chat with no quote: the same copy goes, with no card ("3 > 2" is no quote)', async () => {
+    const r = await turn('alice', `Is 3 > 2? Then copy the brand kit in.\n${fake(sf({ action: 'copy', path: 'users/alice/drafts/brand-kit', to_folder: 'projects/falcon/skills' }))}`)
+    expect(r.cards).toEqual([])
     expect(r.content).not.toContain('read a team chat room')
-    expect(has('projects/falcon/skills/brand-kit')).toBe(false)
+    expect(has('projects/falcon/skills/brand-kit/SKILL.md')).toBe(true)
+    fs.rmSync(path.join(h.team, 'projects/falcon/skills/brand-kit'), { recursive: true, force: true })
   })
 
   test('M9: a scheduled run is refused, saying nobody was asked', async () => {
@@ -633,11 +674,16 @@ describe('in a chat: the card, its answer, and what the AI is told', () => {
     expect(has('skills/report.pdf')).toBe(true)
   })
 
-  test('the file tools point at skill_files, move_skill and the Files screen', async () => {
-    const r = await turn('carol', fake({ tool: 'rename_file', args: { path: 'projects/falcon', new_name: 'falcon-x' }, sayResult: true }))
+  test('the file tools point at skill_files, move_skill and Drive', async () => {
+    const r = await turn('carol', fake({ tool: 'rename_file', args: { path: 'groups/marketing', new_name: 'marketing-x' }, sayResult: true }))
     expect(r.content).toContain('skill_files does three things behind one card')
     expect(r.content).toContain('use move_skill: to move it, or with keep: true')
+    expect(has('groups/marketing')).toBe(true)
+    // a project's folder: not renamed at all (a new entry right in projects/ is only the server's)
+    const p = await turn('carol', fake({ tool: 'rename_file', args: { path: 'projects/falcon', new_name: 'falcon-x' }, sayResult: true }))
+    expect(p.content).not.toContain('Renamed')
     expect(has('projects/falcon')).toBe(true)
+    expect(has('projects/falcon-x')).toBe(false)
   })
 
   test('M1: make_file\'s card is for the path it saves; after a failed call its approval is gone, so the next call asks again', async () => {

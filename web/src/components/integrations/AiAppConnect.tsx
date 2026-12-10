@@ -13,13 +13,65 @@ import { REMOTE_MCP, type RemoteConnectionInfo } from '@mycel/shared/api'
 import { PRODUCT, SOURCE_CODE } from '@mycel/shared'
 import { api } from '../../lib/api'
 import { AI_APPS, aiAppLogo, type AiApp } from '../../lib/connectors'
-import { useT } from '../../i18n'
+import { useT, type MessageKey, type Params } from '../../i18n'
 import { Button, IconButton, Modal } from '../ui'
 import { LogoTile } from './ConnectorsView'
+import { ConnectionRow, connectionLogo } from './ConnectionRow'
+import { useMe } from '../../store/session'
 
 export const CONNECTOR_GUIDE = `${SOURCE_CODE.repository}/blob/main/docs/site/agents/mcp-connector.md`
 /** The name the app shows for this server (Claude Code: `claude mcp add … <name> <url>`). */
 export const CONNECTOR_NAME = PRODUCT.artifactBase.toLowerCase()
+/** The commands the steps show and the copied prompt holds, built once so the two never differ. */
+export function connectorCommands(resource: string) {
+  return {
+    claudeCode: `claude mcp add --transport http --scope user ${CONNECTOR_NAME} ${resource}`,
+    codex: `codex mcp add ${CONNECTOR_NAME} --url ${resource}`,
+    codexLogin: `codex mcp login ${CONNECTOR_NAME}`,
+  }
+}
+
+type Translate = (key: MessageKey, params?: Params) => string
+
+/** The prompt to paste into an agent app (Claude Code, Codex, Other apps): it adds this server with the real command or
+ * address, says how to finish sign-in, and ends with a check that lists the team folder. Claude (web, desktop, phone)
+ * has none: a prompt cannot add a connector there, so its dialog has the steps and tryPrompt. */
+export function connectPrompt(app: AiApp, resource: string, t: Translate): string | null {
+  const c = connectorCommands(resource)
+  if (app.id === 'claude-code') return withBrowserLine(t('aiApps.prompt.claude-code', { command: c.claudeCode, server: CONNECTOR_NAME }), t)
+  if (app.id === 'codex') return withBrowserLine(t('aiApps.prompt.codex', { command: c.codex, login: c.codexLogin, server: CONNECTOR_NAME }), t)
+  if (app.id === 'other') return t('aiApps.prompt.other', { url: resource, server: CONNECTOR_NAME })
+  return null
+}
+
+/** the "Use my browser profiles" box on the sign-in page, one line before the prompt's last ("Don't change any other
+ * settings.") */
+function withBrowserLine(prompt: string, t: Translate) {
+  const lines = prompt.split('\n')
+  lines.splice(lines.length - 1, 0, t('aiApps.prompt.browser'))
+  return lines.join('\n')
+}
+
+/** A first ask to try once an app is connected. */
+export const tryPrompt = (t: Translate) => t('aiApps.tryPrompt')
+
+/** A text button that copies `text` and says Copied for a moment (the prompt: too long to show as a line). */
+function CopyButton({ text, label, testId }: { text: string; label: string; testId?: string }) {
+  const t = useT()
+  const [copied, setCopied] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text); setCopied(true); clearTimeout(timer.current); timer.current = setTimeout(() => setCopied(false), 1500) } catch { /* nothing to select: the steps below stay */ }
+  }
+  return (
+    <Button variant="primary" size="sm" className="shrink-0 max-md:h-11" onClick={() => void copy()} data-testid={testId} data-copied={copied || undefined}>
+      {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+      {copied ? t('common.copied') : label}
+    </Button>
+  )
+}
+
 const POLL_MS = 4000
 const POLL_FOR_MS = 10 * 60_000
 
@@ -57,28 +109,24 @@ export function AiAppRows({ on, onConnect, connected = [] }: { on: boolean; onCo
       {AI_APPS.map((app) => {
         const mine = connectedTo(app, connected)
         return (
-        <li key={app.id} className="flex items-center gap-3 p-2" data-testid={`ai-app-${app.id}`}>
-          <AiAppLogo app={app} className="size-9" />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium">{appName(app, t)}</span>
-            <span className="mt-0.5 block truncate text-xs text-muted">{t(`aiApps.${app.id}.desc`)}</span>
-          </span>
-          {mine.length > 0 && (
-            <span className="inline-flex max-w-[45%] shrink-0 items-center gap-1 truncate text-xs text-ok" data-testid={`ai-app-connected-${app.id}`}>
-              <Check size={14} className="shrink-0" aria-hidden />
-              <span className="truncate">{app.name ? t('aiApps.connectedBadge') : t('aiApps.connected', { name: mine.join(', ') })}</span>
-            </span>
-          )}
-          {on && <Button size="sm" variant={mine.length > 0 ? 'ghost' : undefined} className="shrink-0" onClick={() => onConnect(app)} aria-label={t('aiApps.connectTitle', { name: appName(app, t) })} data-testid={`ai-app-connect-${app.id}`}>{t('aiApps.connect')}</Button>}
-        </li>
+        <ConnectionRow key={app.id} testId={`ai-app-${app.id}`} className="px-2" logo={<AiAppLogo app={app} className={connectionLogo} />} name={appName(app, t)} line={t(`aiApps.${app.id}.desc`)}
+          end={(mine.length > 0 || on) && <>
+            {mine.length > 0 && (
+              <span className="inline-flex max-w-40 items-center gap-1 truncate text-xs text-ok" data-testid={`ai-app-connected-${app.id}`}>
+                <Check size={14} className="shrink-0" aria-hidden />
+                <span className="truncate">{app.name ? t('aiApps.connectedBadge') : t('aiApps.connected', { name: mine.join(', ') })}</span>
+              </span>
+            )}
+            {on && <Button size="sm" variant={mine.length > 0 ? 'ghost' : undefined} className="shrink-0 max-md:h-11" onClick={() => onConnect(app)} aria-label={t('aiApps.connectTitle', { name: appName(app, t) })} data-testid={`ai-app-connect-${app.id}`}>{t('aiApps.connect')}</Button>}
+          </>} />
         )
       })}
     </>
   )
 }
 
-/** A line to copy: the connector address, a command or a setting. */
-export function CopyLine({ text, label, testId }: { text: string; label?: string; testId?: string }) {
+/** A line to copy: the connector address, a command or a setting (code), or a sentence to ask (prose). */
+export function CopyLine({ text, label, testId, prose }: { text: string; label?: string; testId?: string; prose?: boolean }) {
   const t = useT()
   const [copied, setCopied] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -90,7 +138,7 @@ export function CopyLine({ text, label, testId }: { text: string; label?: string
     <div className="flex items-center gap-2 rounded-xl border border-line bg-subtle px-3 py-2" data-testid={testId}>
       <span className="min-w-0 flex-1">
         {label && <span className="block text-xs text-muted">{label}</span>}
-        <code className="block text-sm break-all">{text}</code>
+        {prose ? <span className="block text-sm">{text}</span> : <code className="block text-sm [overflow-wrap:anywhere]">{text}</code>}
       </span>
       <IconButton label={copied ? t('common.copied') : t('common.copy')} className="shrink-0" onClick={() => void copy()} data-testid={testId ? `${testId}-copy` : undefined}>
         {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
@@ -108,8 +156,23 @@ function Step({ n, children }: { n: number; children: ReactNode }) {
   )
 }
 
+/** The sign-in page's "Use my browser profiles" box, under the step that signs in. */
+function BrowserHint() {
+  const t = useT()
+  return <p className="text-xs text-muted" data-testid="ai-app-browser-hint">{t('aiApps.browserHint')}</p>
+}
+
+/** The connections not in `before`:the first that belongs to `app` (appIdFor; the generic row takes every unnamed
+ * app), and the names of the other apps' new ones. */
+export function newConnections<T extends Pick<RemoteConnectionInfo, 'id' | 'clientName'>>(app: AiApp, before: ReadonlySet<string>, items: readonly T[]): { added: T | undefined; names: string[] } {
+  const fresh = items.filter((x) => !before.has(x.id))
+  const mine = (x: T) => (appIdFor(x.clientName) ?? 'other') === app.id
+  return { added: fresh.find(mine), names: [...new Set(fresh.filter((x) => !mine(x)).map((x) => x.clientName))] }
+}
+
 /** The steps for one app, the waiting line, and Done. `known` is the connected apps when it opened: a new id in the
- * list is the app that just connected. */
+ * list that belongs to this app (appIdFor) is the app that just connected. A new connection of another app (Claude
+ * while this is Claude Code's dialog) gets its own line and the wait goes on (QA TC-3032: it said "Connected: Claude"). */
 export function AiAppDialog({ app, resource, known, onClose, onConnected }: {
   app: AiApp
   resource: string
@@ -120,28 +183,38 @@ export function AiAppDialog({ app, resource, known, onClose, onConnected }: {
   const t = useT()
   const name = appName(app, t)
   const [connected, setConnected] = useState<RemoteConnectionInfo | null>(null)
+  const [others, setOthers] = useState<string[]>([])
+  // the list was asked for POLL_FOR_MS and the app never appeared: the line says so, with Check again (QA TC-1417: it
+  // span on for ever); each Check again asks for another while
+  const [round, setRound] = useState(0)
+  const [stopped, setStopped] = useState(false)
   const done = useRef(onConnected)
   done.current = onConnected
   useEffect(() => {
     if (connected) return
+    setStopped(false)
     let live = true
     const started = Date.now()
     const before = new Set(known)
     const tick = async () => {
       try {
         const r = await api.call(REMOTE_MCP.listRemoteConnectors)
-        const added = r.items.find((x) => !before.has(x.id))
-        if (live && added) { setConnected(added); done.current?.() }
+        const { added, names } = newConnections(app, before, r.items)
+        if (!live) return
+        if (added) { setConnected(added); done.current?.(); return }
+        // another app connected meanwhile: the page's list shows it too
+        if (names.length) setOthers((was) => { if (names.every((n) => was.includes(n))) return was; done.current?.(); return [...new Set([...was, ...names])] })
       } catch { /* try again on the next tick */ }
     }
-    const id = setInterval(() => { if (Date.now() - started > POLL_FOR_MS) clearInterval(id); else void tick() }, POLL_MS)
+    const id = setInterval(() => { if (Date.now() - started > POLL_FOR_MS) { clearInterval(id); if (live) setStopped(true) } else void tick() }, POLL_MS)
+    // a check at once on Check again (not only after the first interval)
+    if (round > 0) void tick()
     return () => { live = false; clearInterval(id) }
     // the known list is read once, when the dialog opens
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connected])
-  const command = `claude mcp add --transport http ${CONNECTOR_NAME} ${resource}`
-  const codexCommand = `codex mcp add ${CONNECTOR_NAME} --url ${resource}`
-  const codexLogin = `codex mcp login ${CONNECTOR_NAME}`
+  }, [connected, round])
+  const { claudeCode: command, codex: codexCommand, codexLogin } = connectorCommands(resource)
+  const prompt = connectPrompt(app, resource, t)
   return (
     <Modal open title={t('aiApps.connectTitle', { name })} onClose={onClose} width={520}
       footer={<div className="flex justify-end"><Button variant={connected ? 'primary' : 'secondary'} onClick={onClose} data-testid="ai-app-done">{t('common.done')}</Button></div>}>
@@ -150,26 +223,32 @@ export function AiAppDialog({ app, resource, known, onClose, onConnected }: {
           <AiAppLogo app={app} className="size-10" />
           <p className="text-sm text-muted">{t('aiApps.intro', { name })}</p>
         </div>
+        {prompt && (
+          <div className="flex items-center gap-3 rounded-xl border border-line bg-subtle px-3 py-2" data-testid="ai-app-prompt">
+            <p className="min-w-0 flex-1 text-sm">{t('aiApps.promptHint', { name })}</p>
+            <CopyButton text={prompt} label={t('aiApps.copyPrompt')} testId="ai-app-prompt-copy" />
+          </div>
+        )}
         <ol className="space-y-4" data-testid="ai-app-steps">
           {app.id === 'claude' && (
             <>
               <Step n={1}><p>{t('aiApps.claude.step1')}</p><CopyLine text={resource} testId="ai-app-address" /></Step>
               <Step n={2}><p>{t('aiApps.claude.step2')}</p><p className="text-xs text-muted">{t('aiApps.claude.step2Hint')}</p></Step>
-              <Step n={3}><p>{t('aiApps.claude.step3')}</p></Step>
+              <Step n={3}><p>{t('aiApps.claude.step3')}</p><BrowserHint /></Step>
             </>
           )}
           {app.id === 'claude-code' && (
             <>
               <Step n={1}><p>{t('aiApps.claude-code.step1')}</p><CopyLine text={command} testId="ai-app-command" /></Step>
               <Step n={2}><p>{t('aiApps.claude-code.step2', { server: CONNECTOR_NAME })}</p><CopyLine text="/mcp" testId="ai-app-mcp" /></Step>
-              <Step n={3}><p>{t('aiApps.claude-code.step3')}</p></Step>
+              <Step n={3}><p>{t('aiApps.claude-code.step3')}</p><BrowserHint /></Step>
             </>
           )}
           {app.id === 'codex' && (
             <>
               <Step n={1}><p>{t('aiApps.codex.step1')}</p><CopyLine text={codexCommand} testId="ai-app-command" /></Step>
               <Step n={2}><p>{t('aiApps.codex.step2')}</p><CopyLine text={codexLogin} testId="ai-app-login" /></Step>
-              <Step n={3}><p>{t('aiApps.codex.step3')}</p><p className="text-xs text-muted">{t('aiApps.codex.step3Hint')}</p></Step>
+              <Step n={3}><p>{t('aiApps.codex.step3')}</p><p className="text-xs text-muted">{t('aiApps.codex.step3Hint')}</p><BrowserHint /></Step>
             </>
           )}
           {app.id === 'other' && (
@@ -179,27 +258,35 @@ export function AiAppDialog({ app, resource, known, onClose, onConnected }: {
             </>
           )}
         </ol>
-        <p role="status" aria-live="polite" className="flex items-center gap-2 rounded-xl border border-line px-3 py-2 text-sm" data-testid="ai-app-status" data-state={connected ? 'connected' : 'waiting'}>
+        {app.id === 'claude' && <CopyLine prose label={t('aiApps.tryLabel')} text={tryPrompt(t)} testId="ai-app-try" />}
+        <p role="status" aria-live="polite" className="flex items-center gap-2 rounded-xl border border-line px-3 py-2 text-sm" data-testid="ai-app-status" data-state={connected ? 'connected' : stopped ? 'stopped' : 'waiting'}>
           {connected
             ? <><Check size={15} className="shrink-0 text-ok" aria-hidden />{t('aiApps.connected', { name: connected.clientName })}</>
-            : <><Loader2 size={15} className="shrink-0 animate-spin text-muted motion-reduce:animate-none" aria-hidden /><span className="text-muted">{t('aiApps.waiting')}</span></>}
+            : stopped
+              ? <><span className="min-w-0 flex-1 text-muted">{t('aiApps.notYet')}</span><Button size="sm" variant="secondary" className="shrink-0 max-md:h-11" onClick={() => setRound((n) => n + 1)} data-testid="ai-app-check-again">{t('aiApps.checkAgain')}</Button></>
+              : <><Loader2 size={15} className="shrink-0 animate-spin text-muted motion-reduce:animate-none" aria-hidden /><span className="text-muted">{t('aiApps.waiting')}</span></>}
         </p>
+        {!connected && others.length > 0 && <p className="text-sm text-muted" data-testid="ai-app-other-connected">{t('aiApps.otherConnected', { name: others.join(', '), app: name })}</p>}
       </div>
     </Modal>
   )
 }
 
-/** The connector is off. Members: one line. Owners and admins: the three ways to turn it on, each with Copy, and the guide. */
+/** The connector is off. Members: one line. Owners and admins of a hosted team: one line too (the hosting service runs
+ * the server; nobody there can use the setup lines). Owners and admins of a self-hosted server: the three ways to turn
+ * it on, each with Copy, and the guide. */
 export function ConnectorOff({ admin }: { admin: boolean }) {
   const t = useT()
+  const hosted = useMe()?.server.deployment === 'hosted'
   if (!admin) return <p className="text-xs text-muted" data-testid="ai-apps-off">{t('aiApps.off')}</p>
+  if (hosted) return <p className="text-xs text-muted" data-testid="ai-apps-off-hosted">{t('aiApps.offHosted')}</p>
   return (
     <div className="space-y-2" data-testid="ai-apps-setup">
       <p className="text-xs text-muted">{t('aiApps.offAdmin')}</p>
       <CopyLine label={t('aiApps.setup.installer')} text="--public-host HOST --app-connectors" testId="ai-apps-setup-installer" />
       <CopyLine label={t('aiApps.setup.serverJson')} text={'"appConnectors": true'} testId="ai-apps-setup-json" />
       <CopyLine label={t('aiApps.setup.env')} text={`${PRODUCT.envPrefix}REMOTE_MCP_ORIGIN=https://team.example.com`} testId="ai-apps-setup-env" />
-      <a href={CONNECTOR_GUIDE} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline" data-testid="ai-apps-guide">
+      <a href={CONNECTOR_GUIDE} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline max-md:min-h-11" data-testid="ai-apps-guide">
         {t('appConnectors.guide')}
         <ExternalLink size={12} aria-hidden />
       </a>

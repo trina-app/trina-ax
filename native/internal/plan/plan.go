@@ -40,6 +40,8 @@ type Plan struct {
 	Links            json.RawMessage `json:"links"`
 	// the hosting service's free speech-to-text hours a month (null = the server's default); the server counts them
 	SpeechFreeHours *int `json:"speechFreeHours"`
+	// guests the team may have (null = the server's default); the server counts them
+	MaxGuests *int `json:"maxGuests"`
 }
 
 // MaxFileBytes caps plan.json.
@@ -127,6 +129,11 @@ func Parse(b []byte) (*Plan, error) {
 			return nil, err
 		}
 	}
+	if p.MaxGuests != nil {
+		if err := rng("maxGuests", *p.MaxGuests, 0, 10000); err != nil {
+			return nil, err
+		}
+	}
 	for name, raw := range map[string]json.RawMessage{"display": p.Display, "links": p.Links} {
 		if t := strings.TrimSpace(string(raw)); t != "" && t != "null" && !strings.HasPrefix(t, "{") {
 			return nil, fmt.Errorf("plan.json: %s must be an object or null", name)
@@ -206,7 +213,8 @@ func Compute(p *Plan) Limits {
 }
 
 // Defaults are the limits without a plan file (self-install): the machine's (or container's) memory, turn cap
-// clamp(budget/2, 512, 2048), 16 concurrent turns, no unit MemoryMax.
+// clamp(budget/2, 512, 2048), 16 concurrent turns, no unit values here (the server unit template has its own
+// MemoryMax=75% safety net, scripts/linux/systemd/server.service.in).
 func Defaults(memMiB, cores int) Limits {
 	if memMiB <= 0 {
 		memMiB = 4096

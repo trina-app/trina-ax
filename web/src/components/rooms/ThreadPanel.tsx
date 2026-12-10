@@ -9,24 +9,26 @@
 // the focus and the end of the thread is in sight. A thread I cannot see (I joined after its root, it is gone) says so.
 // `alone`: a message that cannot have a thread (an AI answer only its asker sees), shown by itself from what this window
 // has, with no reply count and no box. `closeX`: the ✕ at every width, never the phone's ‹ (the file viewer's sheet on a
-// phone, which closes back to the file).
-import clsx from 'clsx'
-import { ChevronLeft, Loader2, X } from 'lucide-react'
+// phone, which closes back to the file). `covered`: under the side chat (pages/Room.tsx, where one panel fits): nothing
+// in it is marked read.
+import { Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type { RoomMessage, UserRef } from '@mycel/shared/api'
 import { ApiError, errorText, isApiError } from '../../lib/api'
 import { lookingAt, onWindowFocus } from '../../lib/attention'
 import { newestSeq, TARGET_PAGES } from '../../lib/rooms'
-import { useStickToBottom } from '../../lib/stickToBottom'
+import { holdPlace, ROOM_ROW, useStickToBottom } from '../../lib/stickToBottom'
 import { useLocale, useT } from '../../i18n'
 import { findMessage, placeKey, useRooms, type PendingSend } from '../../store/rooms'
-import { ErrorNote, IconButton, Skeleton } from '../ui'
-import { RoomAiStatus } from './RoomAiStatus'
+import { ErrorNote, Skeleton } from '../ui'
+import { ThreadCountLine, ThreadHead } from './ThreadParts'
 import { RoomComposer } from './RoomComposer'
 import { RoomMessages } from './RoomMessages'
 import { RoomSideColumn } from './RoomSideColumn'
+import type { SideSeed } from './SideChatPanel'
 import { ImageGroup } from '../ImageViewer'
 import { FileDropZone } from '../FileDropZone'
+import { AiMark } from './AiFace'
 
 const NO_PENDING: PendingSend[] = []
 const NO_REPLIES: RoomMessage[] = []
@@ -36,9 +38,12 @@ const ALONE_GONE = new ApiError(404, { code: 'not_found', message: '' })
 /** `highlight`: a message a link points at (an Inbox row), the root or a reply, scrolled to and marked once. `frame`
  * false: the column around it is the caller's (RoomSideColumn). `alone`: `rootId` is a message without a thread, shown
  * by itself. */
-export function ThreadPanel({ roomId, rootId, roomTitle, members, meId, onClose, onAskTrina, focusBox = false, highlight = null, frame = true, alone = false, closeX = false }: { roomId: string; rootId: string; roomTitle: string; members: UserRef[]; meId: string | null; onClose: () => void; onAskTrina?: (m: RoomMessage) => void; focusBox?: boolean; highlight?: string | null; frame?: boolean; alone?: boolean; closeX?: boolean }) {
+export function ThreadPanel({ roomId, rootId, roomTitle, members, meId, onClose, onAskTrina, onAskFile, focusBox = false, highlight = null, frame = true, alone = false, closeX = false, covered = false }: { roomId: string; rootId: string; roomTitle: string; members: UserRef[]; meId: string | null; onClose: () => void; onAskTrina?: (m: RoomMessage, ask?: string) => void; onAskFile?: (seed: SideSeed) => void; focusBox?: boolean; highlight?: string | null; frame?: boolean; alone?: boolean; closeX?: boolean; covered?: boolean }) {
   const t = useT()
   const locale = useLocale()
+  // a DM whose other person left the team: the thread reads, nobody writes in it (pages/Room.tsx says so under the room)
+  const gone = useRooms((s) => !!s.rooms.find((r) => r.id === roomId)?.gone)
+  const goneName = useRooms((s) => s.rooms.find((r) => r.id === roomId)?.peers[0]?.name ?? null)
   const key = placeKey(roomId, rootId)
   const threaded = useRooms((s) => (alone ? null : s.threadViews[key] ?? null))
   // alone: the message as this window has it (the timeline), never asked for as a thread (the server has none for it)
@@ -52,7 +57,6 @@ export function ThreadPanel({ roomId, rootId, roomTitle, members, meId, onClose,
   const list = useStickToBottom()
   const { scroller, content, stick } = list
   const last = replies.at(-1)
-  const aiKey = useRooms((s) => (s.ai[roomId]?.runs ?? []).filter((r) => r.threadRootId === rootId).map((r) => `${r.state}${r.steps.length}`).join(','))
 
   useEffect(() => {
     stick.current = true
@@ -63,19 +67,19 @@ export function ThreadPanel({ roomId, rootId, roomTitle, members, meId, onClose,
   useLayoutEffect(() => {
     list.follow()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [last?.id, replies.length, pending.length, aiKey, root?.id])
+  }, [last?.id, replies.length, pending.length, root?.id])
 
   const tryRead = useCallback(() => {
     const el = scroller.current
     const tv = alone ? undefined : useRooms.getState().threadViews[placeKey(roomId, rootId)]
-    if (!el || !tv || tv.loading || !tv.root) return
+    if (!el || !tv || tv.loading || !tv.root || covered) return
     // on screen and looked at (the phone app: on screen; lib/attention.ts)
     if (!lookingAt()) return
     if (el.scrollHeight - el.scrollTop - el.clientHeight > 80) return
     // my position in a thread I follow (the server leaves it alone when I do not follow it)
     const seq = newestSeq(tv.replies)
     if (seq > 0) void useRooms.getState().markThreadRead(roomId, rootId, seq)
-  }, [roomId, rootId, alone])
+  }, [roomId, rootId, alone, covered])
   useEffect(() => {
     tryRead()
   }, [tryRead, last?.seq, root?.thread?.newReplies, view?.loading])
@@ -97,15 +101,12 @@ export function ThreadPanel({ roomId, rootId, roomTitle, members, meId, onClose,
     list.onScroll()
     const tv = useRooms.getState().threadViews[key]
     if (el.scrollTop < 200 && tv?.nextCursor && !tv.loading) {
-      const before = el.scrollHeight
+      // the reply in sight stays where it is (lib/stickToBottom.ts holdPlace)
+      const keep = holdPlace(el, ROOM_ROW, list.reanchor)
       void useRooms
         .getState()
         .loadOlderReplies(roomId, rootId)
-        .then(() =>
-          requestAnimationFrame(() => {
-            if (scroller.current) scroller.current.scrollTop += scroller.current.scrollHeight - before
-          }),
-        )
+        .finally(() => requestAnimationFrame(keep))
     }
     tryRead()
   }
@@ -125,23 +126,9 @@ export function ThreadPanel({ roomId, rootId, roomTitle, members, meId, onClose,
   const body = (
     // a file dropped anywhere on the thread goes into its reply box (none: the overlay says nothing can be attached)
     <FileDropZone className="flex min-h-0 flex-1 flex-col" data-testid="thread-drop">
-      {/* the ✕ keeps the same 16 px from the right edge as the replies and the reply box */}
-      <div className={clsx('flex h-12 shrink-0 items-center gap-1 border-b border-line', closeX ? 'pr-2 pl-4 md:px-4' : 'px-2 max-md:pl-0.5 md:px-4')}>
-        {!closeX && (
-          <IconButton tip label={t('rooms.closeThread')} onClick={onClose} className="touch-hit p-3 md:hidden" data-testid="thread-back">
-            <ChevronLeft size={20} aria-hidden />
-          </IconButton>
-        )}
-        <h2 className="flex min-w-0 flex-1 items-baseline gap-2">
-          <span className="shrink-0 text-base font-medium text-ink">{t('rooms.thread')}</span>
-          <span className="truncate text-xs text-faint" data-testid="thread-room">{roomTitle}</span>
-        </h2>
-        <IconButton tip label={t('rooms.closeThread')} onClick={onClose} className={clsx('touch-hit', !closeX && 'max-md:hidden')} data-testid="thread-close">
-          <X size={16} aria-hidden />
-        </IconButton>
-      </div>
+      <ThreadHead where={roomTitle} onClose={onClose} closeX={closeX} testIds="thread" whereTestId="thread-room" />
       <div ref={scroller} onScroll={onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto" data-testid="thread-scroller">
-        <div ref={content} className="px-4 pt-3 pb-4">
+        <div ref={content} className="px-4 pt-3 pb-6">
           {notFound ? (
             <div className="py-12 text-center" data-testid="thread-not-found">
               <p className="text-sm text-muted">{t('rooms.threadNotFound')}</p>
@@ -151,22 +138,30 @@ export function ThreadPanel({ roomId, rootId, roomTitle, members, meId, onClose,
             <ImageGroup>
               {!root && view?.loading && <Skeleton lines={3} className="pt-2" />}
               {!!view?.error && !notFound && <ErrorNote onRetry={() => void useRooms.getState().loadThread(roomId, rootId)}>{errorText(view.error, locale, t('error.network'))}</ErrorNote>}
-              {root && <RoomMessages roomId={roomId} messages={[root]} pending={NO_PENDING} meId={meId} members={members} variant="root" onAskTrina={onAskTrina} highlight={highlight} />}
+              {root && <RoomMessages roomId={roomId} messages={[root]} pending={NO_PENDING} meId={meId} members={members} variant="root" onAskTrina={onAskTrina} onAskFile={onAskFile} highlight={highlight} />}
+              {/* an app's thread (docs/DECISIONS.md "Apps posting in rooms"): one chip asks the side chat to sum it up */}
+              {root?.app && !root.deletedAt && !alone && onAskTrina && (
+                <button type="button" onClick={() => onAskTrina(root, t('roomApps.askThread'))} className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1 text-xs text-ink hover:bg-hover max-md:min-h-11" data-testid="thread-app-summarise">
+                  <AiMark place="menu" />
+                  {t('roomApps.chipThread')}
+                </button>
+              )}
               {root && !alone && (
-                <div role="separator" className="flex items-center gap-3 pt-3 pb-1 text-xs text-faint" data-testid="thread-count">
-                  {count > 0 ? t('rooms.threadReplies', { n: count }) : t('rooms.threadNone')}
-                  <span className="h-px flex-1 bg-line" aria-hidden />
-                </div>
+                <ThreadCountLine count={count} testId="thread-count" />
               )}
               {view?.loading && root && !replies.length && <Loader2 size={16} className="mx-auto my-2 animate-spin text-faint" aria-label={t('common.loading')} />}
-              <RoomMessages roomId={roomId} messages={replies} pending={pending} meId={meId} members={members} variant="reply" onAskTrina={onAskTrina} threadRootId={rootId} dayBefore={root?.createdAt ?? null} highlight={highlight} />
-              <RoomAiStatus roomId={roomId} threadRootId={rootId} />
+              <RoomMessages roomId={roomId} messages={replies} pending={pending} meId={meId} members={members} variant="reply" onAskTrina={onAskTrina} onAskFile={onAskFile} dayBefore={root?.createdAt ?? null} highlight={highlight} />
             </ImageGroup>
           )}
         </div>
       </div>
-      {!notFound && root && !root.deletedAt && !alone && (
+      {!notFound && root && !root.deletedAt && !alone && !gone && (
         <RoomComposer roomId={roomId} threadRootId={rootId} members={members} meId={meId} autoFocus={focusBox} onSent={() => { stick.current = true }} />
+      )}
+      {/* where the message box would be, the reason there is none (the room's own foot says the same, pages/Room.tsx); on
+          a phone the thread covers the room, so without it nothing says why */}
+      {!notFound && root && !alone && gone && (
+        <p role="status" className="shrink-0 border-t border-line px-4 py-3 text-center text-sm text-muted" data-testid="thread-peer-gone">{t('rooms.peerGone', { name: goneName ?? t('rooms.goneUser') })}</p>
       )}
     </FileDropZone>
   )

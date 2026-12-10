@@ -14,6 +14,7 @@ import path from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { CSRF_HEADER, uuidv7 } from '@mycel/shared/api'
 import { reset, signIn } from './helpers'
+import { myStatusRow, openStatusDialog, tabBar } from './nav'
 import { ROOM_ID, routeRoom, type MockMessage, type MockRoom } from './rooms-mock'
 
 test.use({ serviceWorkers: 'block', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
@@ -144,7 +145,7 @@ test('a DM and a thread at their bottom: the newest message stays right above th
 test('the 트리나 tab: the tab bar steps aside while the keyboard is up, and comes back when it goes down', async ({ page }) => {
   await reset(page)
   await signIn(page)
-  const tabs = page.getByTestId('bottom-tabs')
+  const tabs = tabBar(page)
   await expect(tabs).toBeVisible()
   await page.getByTestId('composer-input').tap()
   for (const kind of ['app', 'safari'] as const) {
@@ -199,9 +200,10 @@ test('the AI chat at its bottom: the newest answer stays right above the box', a
     expect(a.y + a.height).toBeLessThanOrEqual(b.y)
     expect(a.y + a.height).toBeGreaterThan(b.y - 200)
     expect(b.y + b.height).toBeLessThanOrEqual(KB_TOP)
-    // under the box only the line that says who sees the chat (always shown), then the keyboard
-    await expect(page.getByTestId('composer-phone-footer')).toBeVisible()
-    await onKeyboard(page, page.getByTestId('composer-phone-footer'))
+    // under the box the keyboard: a chat only I see puts its "나만 봐요" away while I type (QA TC-252; a shared chat
+    // keeps its line, phone-composer-keyboard.spec.ts)
+    await expect(page.getByTestId('composer-phone-footer')).toBeHidden()
+    await onKeyboard(page, page.getByTestId('composer'))
     await closeKeyboard(page, kind)
     await expect.poll(() => gap(list)).toBeLessThanOrEqual(1)
   }
@@ -228,11 +230,11 @@ test('the ✦ side chat at its bottom: the newest answer stays right above its b
     const a = await box(last), b = await box(input)
     expect(a.y + a.height).toBeLessThanOrEqual(b.y)
     expect(b.y + b.height).toBeLessThanOrEqual(KB_TOP)
-    // its "AI can make mistakes" line steps aside while typing; the box sits on the keyboard
+    // a phone's box has no note under it (the header says "Only you"); the box sits on the keyboard
     await expect(side.getByTestId('side-chat-disclaimer')).toBeHidden()
     await onKeyboard(page, side.getByTestId('side-chat-box'))
     await closeKeyboard(page, kind)
-    await expect(side.getByTestId('side-chat-disclaimer')).toBeVisible()
+    await expect(side.getByTestId('side-chat-disclaimer')).toBeHidden()
     await expect.poll(() => gap(list)).toBeLessThanOrEqual(1)
   }
 })
@@ -303,8 +305,7 @@ test('the emoji sheet: its search with the keyboard up stays in sight, and so do
 
 async function openStatus(page: Page) {
   await page.goto('/')
-  await page.getByTestId('menu-open').click()
-  await page.locator('[data-drawer]').getByTestId('my-status-row').click()
+  await (await myStatusRow(page)).click()
   await expect(page.getByTestId('status-dialog')).toBeVisible()
 }
 
@@ -346,8 +347,7 @@ test.describe('a computer', () => {
   test('the status dialog still puts the keyboard in its box', async ({ page }) => {
     await reset(page)
     await signIn(page)
-    await page.getByTestId('account-menu').click()
-    await page.getByTestId('account-status').click()
+    await openStatusDialog(page)
     await expect(page.getByTestId('status-text')).toBeFocused()
   })
 })
@@ -411,8 +411,7 @@ test.describe('screens for review', () => {
       await openRoom(page)
       await page.getByTestId('room-input').fill(DRAFT)
       await page.screenshot({ path: path.join(dir, '1440-light-room.png') })
-      await page.getByTestId('account-menu').click()
-      await page.getByTestId('account-status').click()
+      await openStatusDialog(page)
       await expect(page.getByTestId('status-text')).toBeFocused()
       await page.screenshot({ path: path.join(dir, '1440-light-status.png') })
     })

@@ -7,26 +7,35 @@
 // accounts by provider, when the team allows it. A Claude subscription and a ChatGPT plan connect with a sign-in in
 // the browser (one button; docs/DECISIONS.md "Claude 구독 연결: 브라우저에서"); the old terminal paste for Claude stays
 // folded under a small disclosure.
-import { ArrowDown, ArrowUp, ExternalLink, KeyRound, MoreHorizontal, Plus, RefreshCw, Trash2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import { DuplicateCredentialParams, LoginBusyParams, type Credential, type EngineId, type CredentialAssignment, type CredentialKind, type CredentialLogin, type CredentialLoginKind, type CredentialsResponse, type Group, type User } from '@mycel/shared/api'
+import { ExternalLink, GripVertical, Loader2, MoreHorizontal, Plug, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { DuplicateCredentialParams, LoginBusyParams, type Credential, type Locale, type EngineId, type CredentialAssignment, type CredentialKind, type CredentialLogin, type CredentialLoginKind, type CredentialsResponse, type Group, type User } from '@mycel/shared/api'
 import { api, API, errorText, isApiError } from '../../lib/api'
 import { canSeal, sealSecret } from '../../lib/seal'
-import { formatDateTime, formatNumber, formatUsd } from '../../lib/format'
+import { dropIndex, moveItem, priorityPatches } from '../../lib/reorder'
+import { formatDate, formatDateTime, formatNumber, formatUsd } from '../../lib/format'
 import { useLocale, useT, type MessageKey } from '../../i18n'
-import { isAdmin, isOwner, useMeStrict } from '../../store/session'
+import { isAdmin, isOwner, useMe, useMeStrict } from '../../store/session'
+import { isGuestMe } from '../../lib/guests'
+import { useAiAccess } from '../../store/aiAccess'
 import { credentialLogin } from '../../store/live'
 import { toast } from '../../store/ui'
-import { Badge, Button, CopyButton, Field, IconButton, Modal, confirmDialog, inputCls } from '../../components/ui'
-import { Card, Loadable, useAction, useActionOk, useLoad } from './common'
+import { Badge, Button, CopyButton, Field, IconButton, Modal, SignInLinks, confirmDialog, inputCls, useAnnounce, useMediaQuery } from '../../components/ui'
+import { Loadable, useAction, useActionOk, useLoad } from './common'
+import { CREDENTIAL_PROBLEMS } from './overview'
+import { LogoTile } from '../../components/integrations/ConnectorsView'
+import { useAdminGroups, useAdminRead, useAdminUsers } from '../../store/adminPeople'
 
 const FAMILY: Record<'claude' | 'codex', CredentialKind[]> = { claude: ['anthropic-oauth', 'anthropic-api-key'], codex: ['chatgpt', 'openai-api-key'] }
 const SUBSCRIPTION = new Set<CredentialKind>(['anthropic-oauth', 'chatgpt'])
-/** Company API keys lead the team form; personal subscriptions lead a member's form (D1). */
+const familyOf = (kind: CredentialKind): Family => (FAMILY.claude.includes(kind) ? 'claude' : 'codex')
+/** the team's accounts of one provider, in the order the list shows them (the server's: priority, then date added) */
+const teamOfFamily = (fam: Family) => (x: Credential) => x.scope === 'team' && FAMILY[fam].includes(x.kind)
+/** The API key is listed first in the team's form and in one's own (docs/decisions/20261207-no-ai-connection-default.md:
+ * listed first, never pre-picked or recommended; it was the subscription first in one's own form, D1). */
 const KIND_ORDER: CredentialKind[] = ['anthropic-api-key', 'anthropic-oauth', 'openai-api-key', 'chatgpt']
-const PERSONAL_KIND_ORDER: CredentialKind[] = ['anthropic-oauth', 'anthropic-api-key', 'chatgpt', 'openai-api-key']
 const TONE: Record<Credential['state'], 'ok' | 'warn' | 'danger' | 'neutral'> = {
-  ok: 'ok', unverified: 'neutral', expiring: 'warn', expired: 'danger', invalid: 'danger', needs_reconnect: 'danger', limited: 'warn', over_limit: 'warn', disabled: 'neutral', kind_off: 'neutral', sharing_off: 'warn',
+  ok: 'ok', unverified: 'neutral', expiring: 'warn', expired: 'danger', invalid: 'danger', needs_reconnect: 'danger', no_credit: 'danger', limited: 'warn', over_limit: 'warn', disabled: 'neutral', kind_off: 'neutral', sharing_off: 'warn',
 }
 const CLAUDE_TOKEN_RE = /^sk-ant-oat\d{2}-[A-Za-z0-9_-]{20,1000}$/
 /** the code the Claude page shows after approval (server/src/credentials/login.ts CLAUDE_LOGIN_CODE_RE) */
@@ -52,6 +61,8 @@ export type Family = 'claude' | 'codex'
 /** The team's AI accounts for Admin › AI providers (pages/admin/Engines.tsx): the list, what an owner and an admin may
  * do with each, and the dialogs. Each provider row shows its own family (ProviderAccounts); the settings for members'
  * own accounts are in the Team provider settings tab (Engines.tsx MemberAccounts). */
+export const loadTeamCredentials = () => api.call(API.listCredentials)
+
 export function useTeamCredentials() {
   const t = useT()
   const me = useMeStrict()
@@ -59,11 +70,9 @@ export function useTeamCredentials() {
   const owner = isAdmin(me)
   const act = useAction()
   const actOk = useActionOk()
-  const state = useLoad(() => api.call(API.listCredentials))
-  // the hosting service's trial AI credit, when this team has one (an older server or an error: nothing shown)
-  const trial = useLoad(() => api.call(API.trialCredit).catch(() => ({ credit: null })))
-  const groups = useLoad(async () => (owner ? (await api.call(API.listGroups)).items : []), [owner])
-  const users = useLoad(async () => (owner ? (await api.call(API.listUsers)).items : []), [owner])
+  const state = useAdminRead('credentials', loadTeamCredentials)
+  const groups = useAdminGroups(owner)
+  const users = useAdminUsers(owner)
   /** the family whose Add account dialog is open */
   const [adding, setAdding] = useState<Family | null>(null)
   const [editing, setEditing] = useState<Credential | null>(null)
@@ -71,11 +80,26 @@ export function useTeamCredentials() {
   const [checking, setChecking] = useState<string | null>(null)
 
   const update = (c: Credential) => state.data && state.setData({ ...state.data, items: state.data.items.map((x) => (x.id === c.id ? c : x)) })
+  /** "Check again": the row's badge turns while it runs (the menu it starts from closes), then one toast says what the
+   * provider answered: connected, still refused (why, and the way to fix it) or no clear answer (try again later) */
   const check = async (c: Credential) => {
     setChecking(c.id)
-    const r = await act(() => api.call(API.checkCredential, { params: { id: c.id } }), t('credentials.checked'))
+    const r = await act(() => api.call(API.checkCredential, { params: { id: c.id } }))
     setChecking(null)
-    if (r) update(r)
+    if (!r) return
+    const { check: found, ...row } = r
+    update(row)
+    // the reason in the person's language (QA TC-9061): the known one, else the row's own line; the provider's own
+    // words (found.reason) stay in the opened row's details, never in the toast
+    const plain = found?.why ? t(`credentials.why.${found.why}` as MessageKey) : null
+    const reason = plain ?? (found?.outcome === 'refused' ? row.detail : null)
+    if (!found || found.outcome === 'ok') toast({ level: 'success', text: t('credentials.checkResult.ok') })
+    else if (found.outcome === 'refused') {
+      // the owner and admins fix a team account here; a member's own is theirs to fix
+      const fix = row.scope === 'team' && owner
+      toast({ level: 'error', text: reason ? t('credentials.checkResult.refused', { reason }) : t('credentials.checkResult.refusedPlain'),
+        ...(fix ? { action: { label: t(SUBSCRIPTION.has(row.kind) ? 'credentials.checkResult.reconnect' : 'credentials.checkResult.replace'), run: () => setReplacing(row), primary: true } } : {}) })
+    } else toast({ level: 'warn', text: t('credentials.checkResult.unclear'), ...(reason ? { detail: reason } : {}) })
   }
   const patch = async (c: Credential, body: { disabled?: boolean; priority?: number }) => {
     const r = await act(() => api.call(API.updateCredential, { params: { id: c.id }, body }))
@@ -87,17 +111,33 @@ export function useTeamCredentials() {
     if (!(await confirmDialog({ title: t('credentials.deleteConfirm', { label: c.label }), body, confirm: t('common.delete'), danger: true }))) return
     if (await actOk(() => api.call(API.deleteCredential, { params: { id: c.id } }))) void state.reload()
   }
-  /** move a team connection up / down within its engine: priorities 10, 20, 30 … in the new order */
+  /** while a new order is being saved (the handles wait) */
+  const [ordering, setOrdering] = useState(false)
+  /** put a team connection at position `to` of its provider's list: the list shows the new order at once, then saves it
+   * as priorities 10, 20, 30 … (lib/reorder.ts), one PATCH per row whose number changes, and reads the list again.
+   * Dragging a row and Move up / Move down both come here. */
+  const reorder = async (d: CredentialsResponse, c: Credential, to: number) => {
+    const inList = teamOfFamily(familyOf(c.kind))
+    const list = d.items.filter(inList)
+    const from = list.findIndex((x) => x.id === c.id)
+    if (from < 0 || to < 0 || to >= list.length || to === from) return
+    const patches = priorityPatches(moveItem(list, from, to))
+    const pr = new Map(patches.map((x) => [x.id, x.priority]))
+    const next = moveItem(list, from, to).map((x) => (pr.has(x.id) ? { ...x, priority: pr.get(x.id)! } : x))
+    let k = 0
+    state.setData({ ...d, items: d.items.map((x) => (inList(x) ? next[k++]! : x)) })
+    setOrdering(true)
+    try {
+      for (const x of patches) if (!(await act(() => api.call(API.updateCredential, { params: { id: x.id }, body: { priority: x.priority } })))) break
+    } finally {
+      setOrdering(false)
+      void state.reload()
+    }
+  }
+  /** move a team connection one place up / down within its provider (the ⋯ menu) */
   const move = async (d: CredentialsResponse, c: Credential, dir: -1 | 1) => {
-    const fam = (FAMILY.claude.includes(c.kind) ? FAMILY.claude : FAMILY.codex)
-    const list = d.items.filter((x) => x.scope === 'team' && fam.includes(x.kind))
-    const i = list.findIndex((x) => x.id === c.id)
-    const j = i + dir
-    if (i < 0 || j < 0 || j >= list.length) return
-    const next = [...list]
-    ;[next[i], next[j]] = [next[j]!, next[i]!]
-    for (const [n, x] of next.entries()) if (x.priority !== (n + 1) * 10) await act(() => api.call(API.updateCredential, { params: { id: x.id }, body: { priority: (n + 1) * 10 } }))
-    void state.reload()
+    const i = d.items.filter(teamOfFamily(familyOf(c.kind))).findIndex((x) => x.id === c.id)
+    if (i >= 0) await reorder(d, c, i + dir)
   }
   const target = (c: Credential) => c.scope === 'personal' ? t('credentials.target.personal', { name: c.owner?.name ?? '' })
     : !c.assignments.length ? t('credentials.target.team') : c.assignments.map((a) => a.name).join(', ')
@@ -113,20 +153,126 @@ export function useTeamCredentials() {
       {editing && <EditCredential c={editing} groups={groups.data ?? []} users={users.data ?? []} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void state.reload() }} />}
     </>
   )
-  return { me, owner, users, state, trial, act, check, patch, remove, move, target, checking, setAdding, setEditing, setReplacing, dialogs }
+  return { me, owner, users, state, act, check, patch, remove, move, reorder, ordering, target, checking, setAdding, setEditing, setReplacing, dialogs }
 }
 export type TeamCredentials = ReturnType<typeof useTeamCredentials>
 
+/** Whether an account of this provider needs a look (a phone keeps the accounts shown under a closed row then). */
+export function accountsNeedLook(tc: TeamCredentials, fam: Family): boolean {
+  return !!tc.state.data?.items.some((x) => x.scope === 'team' && FAMILY[fam].includes(x.kind) && !x.disabled && CREDENTIAL_PROBLEMS.includes(x.state))
+}
+
+/** No team account of this provider yet, and Add account is right below on this page (Admin › AI providers): the
+ * owner's line says so in the web's words (QA TC-2838); the server's line says "below" too (#944). */
+export function addAccountBelow(tc: TeamCredentials, fam: Family): boolean {
+  const d = tc.state.data
+  return !!d && tc.owner && !d.items.some((x) => x.scope === 'team' && FAMILY[fam].includes(x.kind)) && d.allowedKinds.some((k) => FAMILY[fam].includes(k))
+}
+
 /** One provider's accounts inside its row in Admin › AI providers, in the order they are used, with Add account
- * (the owner; it opens the same dialog as before, for this provider's kinds only). Admins see and re-check them. */
+ * (the owner; it opens the same dialog as before, for this provider's kinds only). Admins see and re-check them.
+ * The owner and admins change the order by dragging a row's handle (mouse or touch), with the keyboard on the handle
+ * (Space picks the row up, the arrow keys move it, Space drops it, Escape puts it back), or with Move up / Move down in
+ * the ⋯ menu; every way saves through tc.reorder. Under a list of two or more, one plain line says how the order is used. */
 export function ProviderAccounts({ tc, fam }: { tc: TeamCredentials; fam: Family }) {
   const t = useT()
+  const announce = useAnnounce()
+  const help = useId()
+  const ul = useRef<HTMLUListElement>(null)
+  /** the row being moved */
+  const [drag, setDragState] = useState<Drag | null>(null)
+  // the same, read by a blur that comes while the list is redrawn (the moved row's handle loses focus then)
+  const dragNow = useRef<Drag | null>(null)
+  const setDrag = (v: Drag | null) => { dragNow.current = v; setDragState(v) }
+  /** the handle to focus again once the list shows the new order (a keyboard drop) */
+  const refocus = useRef<string | null>(null)
+  useEffect(() => {
+    if (!refocus.current) return
+    const el = ul.current?.querySelector<HTMLElement>(`[data-id="${refocus.current}"] [data-testid="credential-drag"]`)
+    if (el && document.activeElement !== el) el.focus()
+    refocus.current = null
+  })
   const d = tc.state.data
   if (!d) return null
-  const list = d.items.filter((x) => x.scope === 'team' && FAMILY[fam].includes(x.kind))
+  const list = d.items.filter(teamOfFamily(fam))
   const kinds = d.allowedKinds.filter((k) => FAMILY[fam].includes(k))
+  const sortable = tc.owner && list.length > 1
+  const tiers = list.some((x) => x.assignments.length > 0)
+  const total = list.length
+  const measure = () => {
+    const rows = [...(ul.current?.children ?? [])].map((el) => el.getBoundingClientRect())
+    return { heights: rows.map((r) => r.height), mids: rows.map((r) => r.top + r.height / 2) }
+  }
+  const pick = (c: Credential, from: number, startY: number | null) => {
+    setDrag({ id: c.id, from, to: from, dy: startY === null ? null : 0, startY: startY ?? 0, ...measure() })
+    if (startY === null) announce(t('credentials.dragPicked', { label: c.label, n: from + 1, total }))
+  }
+  const drop = (c: Credential) => {
+    const drag = dragNow.current
+    if (!drag) return
+    setDrag(null)
+    if (drag.to === drag.from) { announce(t('credentials.dragCancelled', { label: c.label, n: drag.from + 1 })); return }
+    announce(t('credentials.dragDropped', { label: c.label, n: drag.to + 1, total }))
+    if (drag.dy === null) refocus.current = c.id
+    void tc.reorder(d, c, drag.to)
+  }
+  const cancel = (c: Credential) => {
+    const drag = dragNow.current
+    if (!drag) return
+    setDrag(null)
+    announce(t('credentials.dragCancelled', { label: c.label, n: drag.from + 1 }))
+  }
+  /** how far row i is shifted while another row is moved over it, or the moved row itself */
+  const shift = (i: number): number => {
+    if (!drag) return 0
+    const { from, to, heights } = drag
+    if (i === from) {
+      if (drag.dy !== null) return drag.dy
+      const sum = (a: number, b: number) => heights.slice(a, b).reduce((x, y) => x + y, 0)
+      return to > from ? sum(from + 1, to + 1) : -sum(to, from)
+    }
+    if (from < to && i > from && i <= to) return -heights[from]!
+    if (to < from && i >= to && i < from) return heights[from]!
+    return 0
+  }
+  const handle = (c: Credential, i: number): RowHandle | undefined => sortable ? {
+    label: t('credentials.dragHandle', { label: c.label }),
+    describedBy: help,
+    picked: drag?.id === c.id,
+    disabled: tc.ordering,
+    onPointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => {
+      if (e.button !== 0 || tc.ordering) return
+      e.preventDefault()
+      e.currentTarget.setPointerCapture(e.pointerId)
+      pick(c, i, e.clientY)
+    },
+    onPointerMove: (e: ReactPointerEvent<HTMLButtonElement>) => {
+      if (drag?.id !== c.id || drag.dy === null) return
+      const dy = e.clientY - drag.startY
+      setDrag({ ...drag, dy, to: dropIndex(drag.mids, drag.from, drag.mids[drag.from]! + dy) })
+    },
+    onPointerUp: () => { if (drag?.id === c.id && drag.dy !== null) drop(c) },
+    onPointerCancel: () => { if (drag?.id === c.id && drag.dy !== null) setDrag(null) },
+    onKeyDown: (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+      const held = drag?.id === c.id && drag.dy === null
+      if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault()
+        if (held) drop(c)
+        else if (!tc.ordering) pick(c, i, null)
+      } else if (held && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault()
+        const to = Math.max(0, Math.min(total - 1, drag.to + (e.key === 'ArrowUp' ? -1 : 1)))
+        if (to !== drag.to) { setDrag({ ...drag, to }); announce(t('credentials.dragMoving', { label: c.label, n: to + 1, total })) }
+      } else if (held && e.key === 'Escape') {
+        e.preventDefault(); e.stopPropagation()
+        cancel(c)
+      }
+    },
+    // focus leaving a picked-up row puts it back (not the blur of a drop, when the list moves the row)
+    onBlur: () => { if (dragNow.current?.id === c.id && dragNow.current.dy === null) cancel(c) },
+  } : undefined
   return (
-    <div className="mt-3 space-y-2 pl-5" data-testid={`provider-accounts-${fam}`}>
+    <div className="mt-3 space-y-2 pl-12 max-md:pl-0" data-testid={`provider-accounts-${fam}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs font-medium text-muted">{t('providers.accounts')}</p>
         {tc.owner && kinds.length > 0 && (
@@ -134,14 +280,21 @@ export function ProviderAccounts({ tc, fam }: { tc: TeamCredentials; fam: Family
         )}
       </div>
       {!list.length ? <p className="text-xs text-faint" data-testid={`provider-none-${fam}`}>{t('providers.noAccounts')}</p> : (
-        <ul className="divide-y divide-line rounded-xl border border-line" data-testid={`credentials-${fam}`}>
+        <ul ref={ul} className="divide-y divide-line rounded-xl border border-line" data-testid={`credentials-${fam}`} data-dragging={drag ? '' : undefined}>
           {list.map((c, i) => (
-            <CredentialRow key={c.id} c={c} target={tc.target(c)} owner={tc.owner} checking={tc.checking === c.id}
+            <CredentialRow key={c.id} c={c} target={tc.target(c)} owner={tc.owner} checking={tc.checking === c.id} gateway={d.anthropicGateway} pricesAsOf={d.pricesAsOf}
               onCheck={() => tc.check(c)} onEdit={() => tc.setEditing(c)} onReplace={() => tc.setReplacing(c)} onRemove={() => tc.remove(c)}
               onToggle={() => tc.patch(c, { disabled: !c.disabled })}
-              onUp={i > 0 ? () => tc.move(d, c, -1) : undefined} onDown={i < list.length - 1 ? () => tc.move(d, c, 1) : undefined} />
+              onUp={i > 0 ? () => tc.move(d, c, -1) : undefined} onDown={i < list.length - 1 ? () => tc.move(d, c, 1) : undefined}
+              handle={handle(c, i)} shift={drag ? shift(i) : 0} moving={drag?.id === c.id} />
           ))}
         </ul>
+      )}
+      {sortable && <p id={help} className="sr-only">{t('credentials.dragHelp')}</p>}
+      {list.length > 1 && (
+        <p className="max-w-prose text-xs leading-relaxed text-faint" data-testid="credentials-order">
+          {t('credentials.order')}{tiers && ` ${t('credentials.orderTiers')}`}
+        </p>
       )}
     </div>
   )
@@ -162,56 +315,158 @@ export function PersonalCredentialList({ tc }: { tc: TeamCredentials }) {
   )
 }
 
-export function CredentialRow({ c, target, owner, checking, personal, ownDelete, onCheck, onEdit, onReplace, onRemove, onToggle, onUp, onDown }: {
+/** Whose mark a provider or an account shows: Claude (Anthropic), OpenAI (ChatGPT, Codex) or a plain plug (the API
+ * engine, a gateway's key). The marks are the files Connected apps already uses (web/public/icons/connectors), on a white
+ * tile so they read in dark mode too. */
+export type ProviderMark = 'claude' | 'openai' | 'api'
+export const markOfKind = (kind: CredentialKind, gateway?: Gateway): ProviderMark =>
+  kind === 'chatgpt' || kind === 'openai-api-key' ? 'openai' : kind === 'anthropic-api-key' && gateway ? 'api' : 'claude'
+export function ProviderLogo({ mark, small }: { mark: ProviderMark; small?: boolean }) {
+  const size = small ? 'size-7 !p-1' : 'size-9 !p-1.5'
+  if (mark === 'api') return (
+    <span className={`flex shrink-0 items-center justify-center rounded-lg border border-line bg-subtle text-muted ${size}`} data-testid="provider-logo" data-mark="api">
+      <Plug size={small ? 14 : 16} aria-hidden />
+    </span>
+  )
+  return <span className="contents" data-testid="provider-logo" data-mark={mark}><LogoTile src={`/icons/connectors/${mark === 'claude' ? 'claude.svg' : 'codex.svg'}`} className={size} /></span>
+}
+
+/** A row being moved (ProviderAccounts): where it was (`from`), where it would land (`to`), how far the pointer moved
+ * it (`dy`; a keyboard move has none) from where it was picked up (`startY`), and each row's height and middle as laid
+ * out then. */
+type Drag = { id: string; from: number; to: number; dy: number | null; startY: number; heights: number[]; mids: number[] }
+
+/** A row's drag handle: its name, the keyboard help it points to, and the pointer and key handlers (ProviderAccounts). */
+type RowHandle = {
+  label: string; describedBy: string; picked: boolean; disabled: boolean
+  onPointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => void; onPointerMove: (e: ReactPointerEvent<HTMLButtonElement>) => void
+  onPointerUp: () => void; onPointerCancel: () => void; onKeyDown: (e: ReactKeyboardEvent<HTMLButtonElement>) => void; onBlur: () => void
+}
+
+/** The short line under an account with a problem: what to do, as one link for the owner and admins ("Replace the key"),
+ * or nothing when the state badge already says it (a limit, Reconnect's own button). */
+function fixOf(c: Credential): 'reconnect' | 'replace' | null {
+  if (c.disabled || !['expired', 'invalid', 'expiring'].includes(c.state)) return null
+  return SUBSCRIPTION.has(c.kind) ? 'reconnect' : 'replace'
+}
+
+/** One account: its mark, its name, its plan in short and one state; one short line when something needs doing. The
+ * name opens the rest under it (who uses it, this month's use, when it was last used, the server's longer explanation).
+ * Check again, move up / down and the rest are in the ⋯ menu. */
+/** "3 people used it in the last 30 days · Last used Dec 1", "Not used in the last 30 days · Last used Oct 2", or "Not
+ * used yet" (Credential.usedBy, lastUsedAt). */
+export function usageLine(c: Pick<Credential, 'usedBy' | 'lastUsedAt'>, t: ReturnType<typeof useT>, locale: Locale): string {
+  if (!c.lastUsedAt && !c.usedBy) return t('credentials.neverUsed')
+  const who = c.usedBy ? t('credentials.usedBy', { n: c.usedBy }) : t('credentials.notUsed30')
+  return c.lastUsedAt ? `${who} · ${t('credentials.lastUsed', { date: formatDate(c.lastUsedAt, locale) })}` : who
+}
+
+export function CredentialRow({ c, target, owner, checking, personal, ownDelete, gateway, pricesAsOf, onCheck, onEdit, onReplace, onRemove, onToggle, onUp, onDown, handle, shift = 0, moving = false }: {
   c: Credential; target: string; owner: boolean; checking: boolean; personal?: boolean
   /** a member's own row (Settings): a delete button instead of the owner's menu */
   ownDelete?: boolean
+  /** the server's Anthropic-compatible gateway: its key shows a plain mark, not Claude's */
+  gateway?: Gateway
+  /** the date of the list prices an API key's cost is estimated with (its details say so) */
+  pricesAsOf?: string
   onCheck: () => void; onEdit: () => void; onReplace: () => void; onRemove: () => void; onToggle: () => void; onUp?: () => void; onDown?: () => void
+  /** the drag handle, where the order can be changed (ProviderAccounts) */
+  handle?: RowHandle
+  /** how far the row is moved on the screen while it or another row is dragged; `moving`: this is the row being moved */
+  shift?: number; moving?: boolean
 }) {
   const t = useT()
   const locale = useLocale()
   const [menu, setMenu] = useState(false)
+  const [open, setOpen] = useState(false)
+  const details = useId()
   const apiKey = c.kind === 'anthropic-api-key' || c.kind === 'openai-api-key'
+  const plan = [c.kind === 'anthropic-api-key' && gateway ? t('credentials.kind.gateway', { label: gateway.label }) : t(`credentials.kindShort.${c.kind}` as MessageKey), c.planType && c.planType.charAt(0).toUpperCase() + c.planType.slice(1)].filter(Boolean).join(' · ')
+  const fix = fixOf(c)
+  const reconnectButton = !personal && c.state === 'needs_reconnect' && c.kind === 'chatgpt' && owner
+  const item = 'block w-full px-3 py-1.5 text-left hover:bg-hover disabled:opacity-50'
   return (
-    <li className="flex flex-wrap items-start gap-3 px-3 py-3" data-testid="credential-row" data-kind={c.kind}>
-      <KeyRound size={16} className="mt-1 text-faint" aria-hidden />
-      <div className="min-w-0 flex-1">
-        <p className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="font-medium">{c.label}</span>
-          {c.hint && <span className="text-xs text-faint">…{c.hint}</span>}
-          <span className="text-xs text-muted">{t(`credentials.kind.${c.kind}` as MessageKey)}{c.planType ? ` (${c.planType})` : ''}</span>
-          <Badge tone={TONE[c.state]}>{t(`credentials.state.${c.state}` as MessageKey)}</Badge>
-          {c.expiresAt && c.state === 'ok' && <span className="text-xs text-faint">{t('credentials.until', { date: formatDateTime(c.expiresAt, locale) })}</span>}
-        </p>
-        {c.detail && <p className="mt-1 text-xs text-muted" data-testid="credential-detail">{c.detail}</p>}
-        <p className="mt-1 text-xs text-faint">
-          {target} · {t('credentials.month', { tokens: formatNumber(c.month.tokens, locale) })}
-          {apiKey && c.month.usd > 0 && ` · ${t('credentials.monthUsd', { usd: formatUsd(c.month.usd, locale) })}`}
-          {apiKey && c.spendLimit.usd !== null && ` / ${formatUsd(c.spendLimit.usd, locale)}`}
-          {c.lastUsedAt && ` · ${t('credentials.lastUsed', { date: formatDateTime(c.lastUsedAt, locale) })}`}
-        </p>
-      </div>
-      <div className="flex items-center gap-1">
-        {owner && onUp && <IconButton label={t('credentials.moveUp')} onClick={onUp}><ArrowUp size={14} /></IconButton>}
-        {owner && onDown && <IconButton label={t('credentials.moveDown')} onClick={onDown}><ArrowDown size={14} /></IconButton>}
-        {!personal && (c.state === 'needs_reconnect' && c.kind === 'chatgpt' && owner
-          ? <Button size="sm" onClick={onReplace}>{t('credentials.reconnect')}</Button>
-          : <IconButton label={t('credentials.check')} onClick={onCheck} disabled={checking}><RefreshCw size={14} className={checking ? 'animate-spin' : ''} /></IconButton>)}
-        {ownDelete && <IconButton label={t('common.deleteNamed', { name: c.label })} onClick={onRemove} data-testid="my-credential-delete"><Trash2 size={14} /></IconButton>}
-        {owner && (
-          <div className="relative">
-            <IconButton label={t('credentials.menu')} onClick={() => setMenu((v) => !v)} aria-expanded={menu} data-testid="credential-menu"><MoreHorizontal size={15} /></IconButton>
-            {menu && (
-              <div role="menu" className="absolute right-0 z-30 mt-1 w-48 rounded-lg border border-line bg-surface py-1 text-sm shadow-lg" onClick={() => setMenu(false)}>
-                {!personal && <button role="menuitem" type="button" className="block w-full px-3 py-1.5 text-left hover:bg-hover" onClick={onEdit}>{t('credentials.rename')} · {t('credentials.changeTarget')} · {t('credentials.spendLimit')}</button>}
-                {!personal && <button role="menuitem" type="button" className="block w-full px-3 py-1.5 text-left hover:bg-hover" onClick={onReplace}>{SUBSCRIPTION.has(c.kind) ? t('credentials.reconnect') : t('credentials.replace')}</button>}
-                <button role="menuitem" type="button" className="block w-full px-3 py-1.5 text-left hover:bg-hover" onClick={onToggle}>{c.disabled ? t('credentials.enable') : t('credentials.disable')}</button>
-                <button role="menuitem" type="button" className="block w-full px-3 py-1.5 text-left text-danger hover:bg-danger-soft" onClick={onRemove}>{t('common.delete')}</button>
-              </div>
-            )}
-          </div>
+    <li className={`relative px-3 py-2.5 ${moving ? 'z-1 rounded-xl bg-surface shadow-lg ring-1 ring-accent' : ''} ${shift && !moving ? 'transition-transform duration-150' : ''}`}
+      style={shift ? { transform: `translateY(${shift}px)` } : undefined} data-testid="credential-row" data-id={c.id} data-kind={c.kind} data-moving={moving ? '' : undefined}>
+      <div className={`flex items-center ${handle ? 'gap-2 max-md:gap-1.5' : 'gap-3'}`}>
+        {handle && (
+          // aria-disabled, not disabled, while a new order is saved: a disabled button would drop the keyboard's focus.
+          // no-tooltip: a drag handle; a tooltip would sit over the rows being dragged. The grip says it, its name and help say it to screen readers
+          <IconButton label={handle.label} tip={false} compact aria-describedby={handle.describedBy} aria-pressed={handle.picked} aria-disabled={handle.disabled || undefined}
+            className={`-ml-1.5 shrink-0 touch-none select-none ${handle.picked ? 'cursor-grabbing text-ink' : 'cursor-grab'}`}
+            onPointerDown={handle.onPointerDown} onPointerMove={handle.onPointerMove} onPointerUp={handle.onPointerUp} onPointerCancel={handle.onPointerCancel}
+            onKeyDown={handle.onKeyDown} onBlur={handle.onBlur} data-testid="credential-drag">
+            <GripVertical size={15} aria-hidden />
+          </IconButton>
         )}
+        {/* a phone with the handle: the provider's mark goes (the row is under that provider already), the name keeps its room */}
+        <span className={handle ? 'contents max-md:hidden' : 'contents'}><ProviderLogo mark={markOfKind(c.kind, gateway)} small /></span>
+        <div className="min-w-0 flex-1">
+          <p className="flex min-w-0 items-baseline gap-x-2 text-sm">
+            <button type="button" aria-expanded={open} aria-controls={open ? details : undefined} onClick={() => setOpen(!open)}
+              className="touch-hit -ml-1 min-w-0 truncate rounded-md px-1 text-left hover:bg-hover" data-testid="credential-open">
+              <span className="font-medium text-ink">{c.label}</span>
+            </button>
+            {c.hint && <span className="shrink-0 text-xs text-faint">…{c.hint}</span>}
+          </p>
+          <p className="text-sm text-muted">{plan}</p>
+          {/* a team account: who it answers and when it last did, so a leftover one shows itself (QA 12-02 #78) */}
+          {c.scope === 'team' && c.usedBy !== undefined && <p className="text-xs text-faint" data-testid="credential-usage">{usageLine(c, t, locale)}</p>}
+          {fix && (
+            <p className="text-xs text-warn" data-testid="credential-fix">
+              {owner && !personal
+                ? <button type="button" className="font-medium underline-offset-2 hover:underline" onClick={onReplace}>{t(fix === 'reconnect' ? 'credentials.fix.reconnect' : 'credentials.fix.replace')}</button>
+                : t(fix === 'reconnect' ? 'credentials.fix.reconnect' : 'credentials.fix.replace')}
+              {c.state === 'expiring' && c.expiresAt && ` · ${t('credentials.until', { date: formatDateTime(c.expiresAt, locale) })}`}
+            </p>
+          )}
+        </div>
+        {/* while "Check again" runs, here (its menu has closed): a turning mark and "Checking…" */}
+        <span role="status" className="contents" data-testid="credential-state" data-checking={checking ? '' : undefined}>
+          {checking
+            ? <Badge tone="neutral"><span className="inline-flex items-center gap-1"><Loader2 size={12} className="animate-spin" aria-hidden />{t('credentials.checking')}</span></Badge>
+            : <Badge tone={TONE[c.state]}>{t(`credentials.state.${c.state}` as MessageKey)}</Badge>}
+        </span>
+        <div className="flex shrink-0 items-center gap-1">
+          {reconnectButton && <Button size="sm" onClick={onReplace}>{t('credentials.reconnect')}</Button>}
+          {!personal && !owner && <Button size="sm" variant="ghost" onClick={onCheck} disabled={checking}>{checking ? t('credentials.checking') : t('credentials.check')}</Button>}
+          {ownDelete && <IconButton label={t('common.deleteNamed', { name: c.label })} onClick={onRemove} data-testid="my-credential-delete"><Trash2 size={14} /></IconButton>}
+          {owner && (
+            <div className="relative">
+              <IconButton label={t('credentials.menu')} onClick={() => setMenu((v) => !v)} aria-expanded={menu} data-testid="credential-menu"><MoreHorizontal size={15} /></IconButton>
+              {menu && (
+                <div role="menu" className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-line-soft bg-surface py-1 text-sm shadow-pop animate-pop-in" onClick={() => setMenu(false)}>
+                  {!personal && <button role="menuitem" type="button" className={item} onClick={onCheck} disabled={checking} data-testid="credential-check">{checking ? t('credentials.checking') : t('credentials.check')}</button>}
+                  {onUp && <button role="menuitem" type="button" className={item} onClick={onUp}>{t('credentials.moveUp')}</button>}
+                  {onDown && <button role="menuitem" type="button" className={item} onClick={onDown}>{t('credentials.moveDown')}</button>}
+                  {!personal && <button role="menuitem" type="button" className={item} onClick={onEdit}>{t('chat.rename')} · {t('credentials.changeTarget')} · {t('credentials.spendLimit')}</button>}
+                  {!personal && <button role="menuitem" type="button" className={item} onClick={onReplace}>{SUBSCRIPTION.has(c.kind) ? t('credentials.reconnect') : t('credentials.replace')}</button>}
+                  <button role="menuitem" type="button" className={item} onClick={onToggle}>{c.disabled ? t('credentials.enable') : t('credentials.disable')}</button>
+                  <button role="menuitem" type="button" className="block w-full px-3 py-1.5 text-left text-danger hover:bg-danger-soft" onClick={onRemove}>{t('common.delete')}</button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </div>
+      {open && (
+        <div id={details} className={`mt-1.5 space-y-0.5 text-xs text-faint max-md:pl-0 ${handle ? 'pl-16' : 'pl-10'}`} data-testid="credential-details">
+          {c.detail && <p className="text-muted" data-testid="credential-detail">{c.detail}</p>}
+          {c.providerError && (
+            <p className="break-words" data-testid="credential-provider-answer">
+              {t('credentials.providerAnswer', { date: formatDateTime(c.providerError.at, locale), answer: [c.providerError.status, c.providerError.type, c.providerError.message].filter((x) => x !== null && x !== '').join(' · ') })}
+            </p>
+          )}
+          <p>
+            {target} · {t('credentials.month', { tokens: formatNumber(c.month.tokens, locale) })}
+            {apiKey && c.month.usd > 0 && ` · ${t('credentials.monthUsd', { usd: formatUsd(c.month.usd, locale) })}`}
+            {apiKey && c.spendLimit.usd !== null && ` / ${formatUsd(c.spendLimit.usd, locale)}`}
+          </p>
+          {c.lastUsedAt && <p>{t('credentials.lastUsed', { date: formatDateTime(c.lastUsedAt, locale) })}</p>}
+          {c.expiresAt && c.state === 'ok' && <p>{t('credentials.until', { date: formatDateTime(c.expiresAt, locale) })}</p>}
+          {apiKey && pricesAsOf && <p data-testid="credential-cost-note">{t('credentials.costNote', { date: pricesAsOf })}</p>}
+        </div>
+      )}
     </li>
   )
 }
@@ -264,6 +519,8 @@ export function AddCredential({ allowedKinds, family, gateway, groups, users, re
 }) {
   const t = useT()
   const locale = useLocale()
+  // a guest's own account: no word about the company's or the team's keys (only their own answers them, lib/guests.ts)
+  const guest = isGuestMe(useMe())
   const [kind, setKind] = useState<CredentialKind | null>(replace?.kind ?? initialKind ?? null)
   const [label, setLabel] = useState(replace?.label ?? '')
   const [secret, setSecret] = useState('')
@@ -273,7 +530,8 @@ export function AddCredential({ allowedKinds, family, gateway, groups, users, re
   const [ack, setAck] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  /** a sign-in is already running (one at a time): whose, so the owner or an admin can stop it from here */
+  /** a sign-in is already running (one at a time): how long it can still take; the starter's own (`mine`, their tab may be
+   * gone) to stop it and start again; for the owner and an admin whose, to stop any */
   const [busyLogin, setBusyLogin] = useState<LoginBusyParams | null>(null)
   const [login, setLogin] = useState<CredentialLogin | null>(null)
   /** Claude: the terminal fallback is open (paste a setup-token token instead of the sign-in) */
@@ -305,6 +563,20 @@ export function AddCredential({ allowedKinds, family, gateway, groups, users, re
       try { setLogin(await api.call(personal ? API.getMyCredentialLogin : API.getCredentialLogin, { params: { id: login.loginId } })) } catch { /* the event will do */ }
     }, 3000)
     return () => { off(); clearInterval(poll) }
+  }, [login, personal])
+
+  // the tab closes (or the page goes) while the sign-in runs: it is stopped, so the server's one sign-in slot is free
+  // for everyone at once (QA TC-2581; without it the server frees it once the 3-second reads above have stopped for 5
+  // minutes and someone asks). A page kept for the back button (persisted) may come back: its reads say it is there.
+  useEffect(() => {
+    // not while the pasted code is being checked: that sign-in was approved already and finishes by itself
+    if (!login || FINISHED.includes(login.state) || login.state === 'checking') return
+    const bye = (e: PageTransitionEvent) => {
+      if (e.persisted) return
+      void api.call(personal ? API.cancelMyCredentialLogin : API.cancelCredentialLogin, { params: { id: login.loginId }, keepalive: true }).catch(() => {})
+    }
+    window.addEventListener('pagehide', bye)
+    return () => window.removeEventListener('pagehide', bye)
   }, [login, personal])
 
   // the sign-in ended well: say so once (the dialog's own line only says "connected"; the order is the news)
@@ -342,8 +614,10 @@ export function AddCredential({ allowedKinds, family, gateway, groups, users, re
       setSecret('')
       onDone()
     } catch (e) {
-      setError(errorText(e, locale, t('error.network')))
-      if (isApiError(e, 'busy')) { const b = LoginBusyParams.safeParse(e.body.params); setBusyLogin(b.success ? b.data : null) }
+      // another sign-in holds the slot: the busy line below says it in plain words (never the server's raw message)
+      const b = isApiError(e, 'busy') ? LoginBusyParams.safeParse(e.body.params) : null
+      if (b?.success) setBusyLogin(b.data)
+      else setError(errorText(e, locale, t('error.network')))
       // already a personal connection: offer "Move it to the team" (the sealed secret typed again is the proof)
       if (isApiError(e, 'conflict')) {
         const dup = !personal && !replace ? DuplicateCredentialParams.safeParse(e.body.params) : null
@@ -351,11 +625,39 @@ export function AddCredential({ allowedKinds, family, gateway, groups, users, re
       }
     } finally { setBusy(false) }
   }
-  /** stop the sign-in that is in the way (any, for the owner or an admin), then the start can be pressed again */
+  // the slot is someone else's: read it again every few seconds, so Start turns on by itself once it is free (and the
+  // minutes left stay true); nothing to start meanwhile
+  const waitingOther = !!busyLogin && !busyLogin.mine
+  useEffect(() => {
+    if (!waitingOther) return
+    let live = true
+    const check = async () => {
+      try {
+        const s = await api.call(API.myCredentialLoginSlot)
+        if (!live) return
+        if (!s.busy) setBusyLogin(null)
+        else if (s.expiresAt) setBusyLogin((b) => (b ? { ...b, expiresAt: s.expiresAt } : b))
+      } catch { /* the next read will do */ }
+    }
+    const t = setInterval(() => void check(), 4000)
+    return () => { live = false; clearInterval(t) }
+  }, [waitingOther])
+  /** stop the sign-in that is in the way (the caller's own through its door; any, for the owner or an admin): one's own
+   * starts again at once (what they pressed is not lost), someone else's leaves Start to be pressed again */
+  const [stopping, setStopping] = useState(false)
   const stopBusy = async () => {
-    if (!busyLogin) return
-    try { await api.call(API.cancelCredentialLogin, { params: { id: busyLogin.loginId } }) } catch (e) { if (!isApiError(e, 'not_found')) { setError(errorText(e, locale, t('error.network'))); return } }
+    if (!busyLogin?.loginId || stopping) return
+    const id = busyLogin.loginId
+    const own = !!busyLogin.mine
+    setStopping(true)
+    try {
+      await api.call(own && busyLogin.personal ? API.cancelMyCredentialLogin : API.cancelCredentialLogin, { params: { id } })
+    } catch (e) {
+      if (!isApiError(e, 'not_found')) { setError(errorText(e, locale, t('error.network'))); setStopping(false); return }
+    }
+    setStopping(false)
     setBusyLogin(null); setError(null)
+    if (own) void submit()
   }
   /** Claude: the pasted code, sealed like a token, to the sign-in that waits for it */
   const sendCode = async () => {
@@ -383,7 +685,7 @@ export function AddCredential({ allowedKinds, family, gateway, groups, users, re
     }
     onClose()
   }
-  const kinds = (personal ? PERSONAL_KIND_ORDER : KIND_ORDER).filter((k) => (!replace || k === replace.kind) && (!family || FAMILY[family].includes(k)) && (!onlyKinds || onlyKinds.includes(k)))
+  const kinds = KIND_ORDER.filter((k) => (!replace || k === replace.kind) && (!family || FAMILY[family].includes(k)) && (!onlyKinds || onlyKinds.includes(k)))
   // moving a member's connection to a team connection picked for other people: that member may be left without AI
   const mover = move?.where === 'personal' && move.ownerId ? users.find((u) => u.id === move.ownerId) : undefined
   const leftOut = !!mover && assignments.length > 0
@@ -407,7 +709,7 @@ export function AddCredential({ allowedKinds, family, gateway, groups, users, re
       ) : (
         <>
           <Button variant="ghost" onClick={onClose}>{t('common.cancel')}</Button>
-          <Button variant="primary" busy={busy} disabled={!ready || !secure} onClick={submit} data-testid="credential-submit">
+          <Button variant="primary" busy={busy} disabled={!ready || !secure || !!busyLogin} onClick={submit} data-testid="credential-submit">
             {busy ? t('credentials.checking') : kind === 'chatgpt' ? t('credentials.chatgpt.start') : kind === 'anthropic-oauth' && signIn ? t('credentials.claude.start') : move ? t('credentials.moveToTeam') : t('credentials.connect')}
           </Button>
         </>
@@ -415,10 +717,10 @@ export function AddCredential({ allowedKinds, family, gateway, groups, users, re
       {!secure ? <p className="text-sm text-warn" data-testid="credential-https-only">{t('credentials.httpsOnly')}</p>
         : login ? (login.kind === 'anthropic-oauth'
           ? <ClaudeProgress l={login} code={loginCode} onCode={(v) => { setLoginCode(v); setError(null) }} onSubmit={sendCode} error={error} />
-          : <ChatgptProgress l={login} />)
+          : <ChatgptProgress l={login} personal={personal} />)
         : (
           <div className="space-y-4">
-            {personal && <p className="text-sm text-muted">{t('credentials.personalFirst')}</p>}
+            {personal && <p className="text-sm text-muted">{t(guest ? 'credentials.personalFirstGuest' : 'credentials.personalFirst')}</p>}
             {!personal && !sharedSubscriptions && kinds.some((k) => SUBSCRIPTION.has(k)) && <p className="text-sm text-warn" data-testid="shared-subscriptions-off">{t('credentials.sharedSubscriptionsOff')}</p>}
             {!replace && (!initialKind || otherWays) && (
               <fieldset className="space-y-2">
@@ -433,7 +735,7 @@ export function AddCredential({ allowedKinds, family, gateway, groups, users, re
                       <input type="radio" name="kind" disabled={off} checked={kind === k} onChange={() => { setKind(k); setError(null); setMove(null) }} data-testid={`kind-${k}`} />
                       <span>
                         <span className="font-medium">{via ? t('credentials.kind.gateway', { label: via.label }) : t(`credentials.kind.${k}` as MessageKey)}</span>
-                        <span className="block text-xs text-muted">{policyOff ? t('credentials.sharedSubscriptionsOff') : off ? t('credentials.kindOff') : via ? t('credentials.kind.gateway.desc', { label: via.label }) : t(`credentials.kind.${k}.desc` as MessageKey)}</span>
+                        <span className="block text-xs text-muted">{policyOff ? t('credentials.sharedSubscriptionsOff') : off ? t('credentials.kindOff') : via ? t('credentials.kind.gateway.desc', { label: via.label }) : t((guest && (k === 'anthropic-api-key' || k === 'openai-api-key') ? `credentials.kind.${k}.descGuest` : `credentials.kind.${k}.desc`) as MessageKey)}</span>
                       </span>
                     </label>
                   )
@@ -443,7 +745,8 @@ export function AddCredential({ allowedKinds, family, gateway, groups, users, re
             {kind === 'anthropic-oauth' && !manual && <p className="text-sm text-muted" data-testid="claude-login-how">{t('credentials.claude.how')}</p>}
             {(kind === 'anthropic-api-key' || kind === 'openai-api-key') && (
               <p className="text-sm text-muted">
-                {t('credentials.apiKey.hint')}{' '}
+                {/* a member's own key (Settings › AI providers) is theirs, not a key made for the team */}
+                {t(personal ? 'credentials.apiKey.hintOwn' : 'credentials.apiKey.hint')}{' '}
                 {!(kind === 'anthropic-api-key' && gateway) && <a className="inline-flex items-center gap-1 text-accent-text underline" href={kind === 'anthropic-api-key' ? 'https://platform.claude.com/settings/keys' : 'https://platform.openai.com/api-keys'} target="_blank" rel="noreferrer noopener">
                   {t(kind === 'anthropic-api-key' ? 'credentials.apiKey.consoleAnthropic' : 'credentials.apiKey.consoleOpenai')} <ExternalLink size={12} aria-hidden />
                 </a>}
@@ -456,7 +759,7 @@ export function AddCredential({ allowedKinds, family, gateway, groups, users, re
             )}
             {(kind === 'anthropic-api-key' || kind === 'openai-api-key') && (
               <Field label={t('credentials.apiKey.paste')} error={secret.trim() && !formatOk(kind, secret.trim(), gateway) ? t('credentials.apiKey.invalidFormat') : null}>
-                <input className={inputCls} type="password" autoComplete="off" spellCheck={false} value={secret} onChange={(e) => { setSecret(e.target.value); if (move) { setMove(null); setError(null) } }} data-testid="credential-secret" />
+                <input className={inputCls} type="password" autoComplete="off" spellCheck={false} value={secret} onChange={(e) => { setSecret(e.target.value); setError(null); if (move) setMove(null) }} data-testid="credential-secret" />
               </Field>
             )}
             {kind && !replace && !personal && !simple && <TargetPicker value={assignments} onChange={setAssignments} pick={pick} setPick={setPick} groups={groups} users={users} />}
@@ -474,12 +777,7 @@ export function AddCredential({ allowedKinds, family, gateway, groups, users, re
               </div>
             )}
             {error && <p className="text-sm text-danger" role="alert" data-testid="dialog-error">{error}</p>}
-            {busyLogin && !personal && (
-              <p className="flex flex-wrap items-center gap-2 text-sm text-muted" data-testid="login-busy">
-                {t('credentials.loginBusy', { name: busyLogin.starter, kind: t(busyLogin.personal ? 'credentials.loginBusyPersonal' : 'credentials.loginBusyTeam') })}
-                <Button size="sm" variant="secondary" onClick={() => void stopBusy()} data-testid="login-busy-stop">{t('credentials.loginStop')}</Button>
-              </p>
-            )}
+            {busyLogin && <LoginBusy b={busyLogin} admin={!personal} stopping={stopping} onStop={() => void stopBusy()} />}
             {move && (
               <div className="rounded-lg bg-subtle p-3 text-sm" data-testid="credential-move">
                 <p className="font-medium">{t('credentials.moveToTeam')}</p>
@@ -502,7 +800,7 @@ export function AddCredential({ allowedKinds, family, gateway, groups, users, re
                     <li>{t('credentials.setupToken.steps.4')}</li>
                   </ol>
                   <Field label={t('credentials.setupToken.paste')} error={secret.trim() && !formatOk(kind, secret.trim(), gateway) ? t('credentials.setupToken.invalidFormat') : null}>
-                    <input className={inputCls} type="password" autoComplete="off" spellCheck={false} value={secret} onChange={(e) => { setSecret(e.target.value); if (move) { setMove(null); setError(null) } }} data-testid="credential-secret" />
+                    <input className={inputCls} type="password" autoComplete="off" spellCheck={false} value={secret} onChange={(e) => { setSecret(e.target.value); setError(null); if (move) setMove(null) }} data-testid="credential-secret" />
                   </Field>
                 </div>
               </details>
@@ -518,6 +816,31 @@ export function AddCredential({ allowedKinds, family, gateway, groups, users, re
   )
 }
 
+/** Another sign-in holds the server's one slot (409 busy, LoginBusyParams), in plain words with the real time left:
+ * the caller's own (a tab they closed): "Stop it and start again"; for the owner or an admin, whose it is and Stop; for
+ * a member, someone on the team, and at most how many minutes it can still take (it ends sooner when its tab goes). */
+function LoginBusy({ b, admin, stopping, onStop }: { b: LoginBusyParams; admin: boolean; stopping: boolean; onStop: () => void }) {
+  const t = useT()
+  const left = b.expiresAt ? Math.max(1, Math.ceil((Date.parse(b.expiresAt) - Date.now()) / 60_000)) : null
+  const wait = left !== null ? t('credentials.loginBusyLeft', { n: left }) : null
+  const text = b.mine ? t('credentials.loginBusyMine')
+    : admin && b.starter !== undefined ? t('credentials.loginBusy', { name: b.starter, kind: t(b.personal ? 'credentials.loginBusyPersonal' : 'credentials.loginBusyTeam') })
+    : t('credentials.loginBusyMember')
+  const canStop = !!b.loginId && (b.mine || (admin && b.starter !== undefined))
+  // on a phone the personal dialog is taller than the screen: the line appears under the fold, behind the button row,
+  // and the person only saw the connect button turn off (QA TC-2581 at 390). Bring it into view when it appears.
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => { box.current?.scrollIntoView?.({ block: 'nearest' }) }, [])
+  return (
+    <div ref={box} role="status" className="space-y-2 rounded-lg bg-subtle p-3 text-sm leading-6 break-keep" data-testid="login-busy">
+      <p className="text-ink">{text}{!b.mine && wait ? <> <span data-testid="login-busy-left">{wait}</span></> : null}</p>
+      {canStop && (
+        <Button size="sm" variant="secondary" busy={stopping} onClick={onStop} data-testid="login-busy-stop">{t(b.mine ? 'credentials.loginStopRestart' : 'credentials.loginStop')}</Button>
+      )}
+    </div>
+  )
+}
+
 function CommandLine({ text }: { text: string }) {
   return (
     <span className="my-1 flex items-center gap-1 rounded-md bg-subtle px-2 py-1 font-mono text-xs">
@@ -529,22 +852,21 @@ function CommandLine({ text }: { text: string }) {
 
 /** Claude: open the authorize page (a new tab, or copy its link to another browser), paste the code it shows; then
  * the check, then the result */
-function ClaudeProgress({ l, code, onCode, onSubmit, error }: { l: CredentialLogin; code: string; onCode: (v: string) => void; onSubmit: () => void; error: string | null }) {
+export function ClaudeProgress({ l, code, onCode, onSubmit, error }: { l: CredentialLogin; code: string; onCode: (v: string) => void; onSubmit: () => void; error: string | null }) {
   const t = useT()
+  const [opened, setOpened] = useState(false)
+  const codeRef = useRef<HTMLInputElement>(null)
   if (l.state === 'starting') return <p className="text-sm text-muted" data-testid="claude-starting">{t('credentials.claude.starting')}</p>
   if ((l.state === 'code' || l.state === 'checking') && l.url) {
     const bad = code.trim() !== '' && !CLAUDE_CODE_RE.test(code.trim())
     return (
       <div className="space-y-4" data-testid="claude-code">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <a className="inline-flex items-center gap-1.5 text-sm font-medium text-accent-text underline" href={l.url} target="_blank" rel="noreferrer noopener" data-testid="claude-open">
-            {t('credentials.claude.open')} <ExternalLink size={13} aria-hidden />
-          </a>
-          {/* the same link for another browser (the one signed in to Claude) or another device */}
-          <CopyButton text={l.url} label={t('credentials.claude.copyLink')} showLabel />
-        </div>
+        {/* Open is the main action until it is used (or a code is in), then Connect is: one primary at a time. Copy
+            link: the same link for another browser (the one signed in to Claude) or another device. */}
+        <SignInLinks url={l.url} label={t('credentials.claude.open')} copyLabel={t('credentials.claude.copyLink')} primary={!opened && code.trim() === ''}
+          testId="claude-open" onOpen={() => { setOpened(true); setTimeout(() => codeRef.current?.focus(), 0) }} />
         <Field label={t('credentials.claude.code')} error={bad ? t('credentials.claude.codeInvalid') : null}>
-          <input className={inputCls} autoComplete="off" spellCheck={false} value={code} disabled={l.state !== 'code'} data-testid="claude-code-input"
+          <input ref={codeRef} className={inputCls} autoComplete="off" spellCheck={false} value={code} disabled={l.state !== 'code'} data-testid="claude-code-input"
             onChange={(e) => onCode(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') onSubmit() }} />
         </Field>
         {error && <p className="text-sm text-danger" role="alert" data-testid="dialog-error">{error}</p>}
@@ -552,33 +874,31 @@ function ClaudeProgress({ l, code, onCode, onSubmit, error }: { l: CredentialLog
     )
   }
   if (l.state === 'done') return <p className="text-sm text-ok" data-testid="claude-done">{l.credential?.state === 'unverified' ? t('credentials.unverifiedSaved') : t('credentials.claude.done')}</p>
-  if (l.state === 'expired') return <p className="text-sm text-warn">{t('credentials.chatgpt.expired')}</p>
+  if (l.state === 'expired') return <p className="text-sm text-warn" data-testid="login-expired">{t(l.reason === 'idle' ? 'credentials.loginIdle' : 'credentials.chatgpt.expired')}</p>
   if (l.state === 'cancelled') return <p className="text-sm text-muted">{t('credentials.chatgpt.cancelled')}</p>
   const reason: MessageKey = l.reason === 'bad_code' ? 'credentials.claude.badCode' : l.reason === 'refused' ? 'credentials.claude.refused' : l.reason === 'duplicate' ? 'credentials.claude.duplicate'
     : l.reason === 'token_unreadable' ? 'credentials.claude.tokenUnreadable' : 'credentials.claude.failed'
   return <p className="text-sm text-danger" data-testid="claude-failed">{t(reason)}</p>
 }
 
-function ChatgptProgress({ l }: { l: CredentialLogin }) {
+/** `personal`: a member's own account (Settings › AI providers), not the one the team uses */
+function ChatgptProgress({ l, personal }: { l: CredentialLogin; personal?: boolean }) {
   const t = useT()
   if (l.state === 'starting') return <p className="text-sm text-muted">{t('credentials.chatgpt.starting')}</p>
   if (l.state === 'code' && l.url && l.code) return (
     <ol className="list-decimal space-y-3 pl-5 text-sm" data-testid="chatgpt-code">
       <li>{t('credentials.chatgpt.step1')}
-        <span className="mt-1 flex items-center gap-2">
-          <a className="break-all text-accent-text underline" href={l.url} target="_blank" rel="noreferrer noopener">{l.url}</a>
-          <CopyButton text={l.url} />
-        </span>
+        <div className="mt-2"><SignInLinks url={l.url} label={t('credentials.chatgpt.open')} copyLabel={t('credentials.claude.copyLink')} testId="chatgpt-open" /></div>
       </li>
       <li>{t('credentials.chatgpt.step2')}
         <span className="mt-1 flex items-center gap-2"><code className="text-xl font-semibold tracking-widest" data-testid="chatgpt-user-code">{l.code}</code><CopyButton text={l.code} /></span>
       </li>
-      <li>{t('credentials.chatgpt.step3')}</li>
+      <li>{t(personal ? 'credentials.chatgpt.step3Own' : 'credentials.chatgpt.step3')}</li>
       <li className="list-none text-muted">⏳ {t('credentials.chatgpt.waiting')}</li>
     </ol>
   )
   if (l.state === 'done') return <p className="text-sm text-ok" data-testid="chatgpt-done">{t('credentials.chatgpt.done', { plan: l.credential?.planType ?? '' })}</p>
-  if (l.state === 'expired') return <p className="text-sm text-warn">{t('credentials.chatgpt.expired')}</p>
+  if (l.state === 'expired') return <p className="text-sm text-warn" data-testid="login-expired">{t(l.reason === 'idle' ? 'credentials.loginIdle' : 'credentials.chatgpt.expired')}</p>
   if (l.state === 'cancelled') return <p className="text-sm text-muted">{t('credentials.chatgpt.cancelled')}</p>
   const reason = l.reason === 'other_account' ? 'credentials.chatgpt.otherAccount' : l.reason === 'same_account' ? 'credentials.chatgpt.sameAccount' : 'credentials.chatgpt.failed'
   return <p className="text-sm text-danger" data-testid="chatgpt-failed">{t(reason)}</p>
@@ -631,16 +951,31 @@ function EditCredential({ c, groups, users, onClose, onSaved }: { c: Credential;
 }
 
 /** Settings › AI providers: one's own accounts, by provider (Claude, Codex), each with Add account while the team allows
- * members their own (shown only then, or while one is still there). */
+ * members their own (shown only then, or while one is still there). Laid out as the other tabs are (QA 12-02 #77): the
+ * heading and its line above, no card around them. With no account of their own, one line says so once (not once per
+ * provider), and says that the team's account answers them meanwhile when it does (GET /api/me/ai-access usable; never
+ * for a guest, whom only their own account answers). */
 export function MyCredentials() {
   const t = useT()
   const actOk = useActionOk()
+  // a phone: "Add account" is the last row under the provider's accounts, not a button beside its name
+  const phone = useMediaQuery('(max-width: 767.98px)')
   const state = useLoad(() => api.call(API.myCredentials))
   const [adding, setAdding] = useState<Family | null>(null)
+  // a guest with their own sign-in: only their own account answers them, never the team's (lib/guests.ts)
+  const guest = isGuestMe(useMe())
+  const ai = useAiAccess()
+  useEffect(() => { void useAiAccess.getState().load() }, [])
   return (
     <Loadable state={state}>
       {(d) => (
-        <Card title={t('settings.providers')} desc={t('settings.credentials.desc')}>
+        // a phone: Settings' bar says "AI providers", so the heading is for screen readers
+        <section className="mb-8" aria-labelledby="my-providers-title">
+          <h2 id="my-providers-title" className="mb-1 text-title-sm font-semibold max-md:sr-only">{t('settings.providers')}</h2>
+          <p className="mb-3 text-sm text-muted">{t(guest ? 'settings.credentials.descGuest' : 'settings.credentials.desc')}</p>
+          {!d.items.length && (
+            <p className="mb-4 text-sm text-faint" data-testid="my-providers-none">{t(!guest && ai.answered && ai.usable ? (d.allowed ? 'providers.noOwnTeamUsed' : 'providers.teamUsed') : 'providers.noAccounts')}</p>
+          )}
           <div className="space-y-5" data-testid="my-providers">
             {(['claude', 'codex'] as const).map((fam) => {
               const kinds = d.allowedKinds.filter((k) => FAMILY[fam].includes(k))
@@ -649,12 +984,12 @@ export function MyCredentials() {
               return (
                 <section key={fam} aria-labelledby={`my-cred-${fam}`} data-testid={`my-provider-${fam}`}>
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                    <h3 id={`my-cred-${fam}`} className="text-sm font-medium">{t(`credentials.group.${fam}`)}</h3>
-                    {d.allowed && kinds.length > 0 && (
+                    <h3 id={`my-cred-${fam}`} className="text-title-sm font-semibold">{t(`credentials.group.${fam}`)}</h3>
+                    {d.allowed && kinds.length > 0 && !phone && (
                       <Button size="sm" onClick={() => setAdding(fam)} data-testid={`my-credential-add-${fam}`}><Plus size={14} aria-hidden /> {t('providers.addAccount')}</Button>
                     )}
                   </div>
-                  {!list.length ? <p className="text-sm text-faint">{t('providers.noAccounts')}</p> : (
+                  {!list.length ? null : (
                     <ul className="divide-y divide-line rounded-xl border border-line" data-testid="my-credentials">
                       {list.map((c) => (
                         <CredentialRow key={c.id} c={c} target={t('credentials.target.personal', { name: c.owner?.name ?? '' })} owner={false} checking={false} personal ownDelete
@@ -666,12 +1001,17 @@ export function MyCredentials() {
                       ))}
                     </ul>
                   )}
+                  {d.allowed && kinds.length > 0 && phone && (
+                    <button type="button" onClick={() => setAdding(fam)} className="flex min-h-12 w-full items-center gap-3 rounded-lg px-1 text-left text-sm text-accent-text hover:bg-hover" data-testid={`my-credential-add-${fam}`}>
+                      <Plus size={16} className="shrink-0" aria-hidden /> {t('providers.addAccount')}
+                    </button>
+                  )}
                 </section>
               )
             })}
           </div>
           {adding && <AddCredential personal allowedKinds={d.allowedKinds} family={adding} gateway={d.anthropicGateway} groups={[]} users={[]} onClose={() => setAdding(null)} onDone={() => { setAdding(null); void state.reload() }} />}
-        </Card>
+        </section>
       )}
     </Loadable>
   )

@@ -7,12 +7,15 @@
 //  - the team's policy (Admin > Team settings, Me.team.browserAllowAll) is read by the main process from the team
 //    server: off refuses "all" (no dialog), turns a saved "all" back to "ask", disables the choice in the ⚙ panel, and
 //    is remembered across a restart
-//  - the third site question in a row carries a hint pointing at Settings › Browser and "Always allow" (once)
+//  - the third site question in a row carries a hint pointing at Settings › AI browser and "Always allow" (once)
 //  - office-network addresses and this computer stay asked / refused with "all" on
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
-import { ACME, addTeam, answer, bindWindow, call, chrome, close, launch, newTurn, newUserData, OFFICE_SITE, result, run, SHOP, teamPage, text } from './helpers'
+import { WEB_ALLOW_ALL_WARNING_VERSION } from '@mycel/shared'
+import { ACME, addTeam, answer, bindWindow, call, chrome, close, launch, newTurn, newUserData, OFFICE_SITE, result, run, SHOP, teamPage, text, stopLeftoverApps } from './helpers'
+
+stopLeftoverApps()
 
 type Settings = { siteAccess: 'ask' | 'all'; always: string[]; privateAlways: string[]; teamAllowsAll: boolean }
 const get = (page: Page) => page.evaluate(() => (window as any).mycelDesktop.browserSettings.get() as Promise<Settings>)
@@ -48,7 +51,7 @@ test('Settings > Browser and the pane ⚙ share one value; "all" needs the app\'
 
     // the bridge offers exactly the five calls
     expect(await page.evaluate(() => Object.keys((window as any).mycelDesktop.browserSettings).sort())).toEqual(['clearSites', 'get', 'onChange', 'removeSite', 'setAccess'])
-    expect(await get(page)).toEqual({ siteAccess: 'ask', always: [], privateAlways: [], teamAllowsAll: true })
+    expect(await get(page)).toEqual({ siteAccess: 'ask', always: [], privateAlways: [], teamAllowsAll: true, riskVersion: WEB_ALLOW_ALL_WARNING_VERSION })
     await page.evaluate(() => {
       ;(window as any).__changes = []
       ;(window as any).mycelDesktop.browserSettings.onChange((s: unknown) => (window as any).__changes.push(s))
@@ -63,7 +66,7 @@ test('Settings > Browser and the pane ⚙ share one value; "all" needs the app\'
       await expect(prompt).toBeVisible()
       if (i < 2) await expect(c.getByTestId('prompt-hint')).toHaveCount(0)
       else {
-        await expect(c.getByTestId('prompt-hint')).toContainText('설정 › 브라우저')
+        await expect(c.getByTestId('prompt-hint')).toContainText('설정 › AI 브라우저')
         await expect(c.getByTestId('prompt-hint')).toContainText('항상 허용')
         await c.getByTestId('prompt-hint-settings').click()
         await expect(c.getByTestId('sites')).toBeVisible()

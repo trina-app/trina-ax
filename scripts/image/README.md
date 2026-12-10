@@ -41,6 +41,18 @@ image mode + the first-boot pieces (`mycel-enroll`).
     `packages.sh sync` after the root files and the app (missing packages; the browser at the pinned version once it
     starts, the one before kept until the next switch) and records it in `/var/lib/mycel/root/packages.synced`. A team VM
     has no update timer: the control plane's next `mycel-ctl update` also syncs when that record is not of the list.
+- **No AI engine in the image** ([decision](../../docs/decisions/20261205-image-without-engines.md)): the image is
+  published (its qcow2 is on the release feed) and Claude Code is not ours to hand out. `--image-mode` records the
+  engines named (`root/install.json`, the config's engine paths, the launcher's `--allow-cmd`) without downloading them
+  and refuses `--engine NAME=FILE`. At first boot `mycel-enroll` (step `engines`, after the seed, before the one-time
+  enroll token is used and before any unit starts) runs `/usr/lib/mycel/kit/install-linux.sh engines --from
+  /usr/lib/mycel/kit`: the same download, host cache, SHA-256, size, ELF and `--version` checks as every Linux install.
+  Three tries within 3 minutes; then the enroll fails with `engine_download_failed` and the installer's reason (for
+  example `this server must reach downloads.claude.ai over https`). The server must reach `downloads.claude.ai` and
+  `github.com` / `release-assets.githubusercontent.com` (Codex) at first boot: about 400 MB and 110 MB, seconds on AWS,
+  about 40 s on a free Proxmox host (12.5 MB/s). `customize.sh` stops the build (step 5a) when the image has a file
+  under an `app/engines` folder, an ELF program named `claude` or `codex`, or a file with the size and SHA-256 of an
+  `engines.lock.json` download anywhere on its disk.
 - **Kit in image mode, moved to the seed** (decision L1): `install-linux.sh install --from <kit> --hosted --image-mode
   --engine claude --engine codex` installs into `BASE=/var/lib/mycel` on the OS disk, then `customize.sh` moves that tree
   to `/usr/lib/mycel/seed-base` (owners kept) and leaves `/var/lib/mycel` an **empty mount point**. The kit stays in
@@ -50,8 +62,14 @@ image mode + the first-boot pieces (`mycel-enroll`).
   enabled mount would hold `multi-user.target` for the device timeout. The mycel units pull it in instead through
   drop-ins `mycel-{server,launcher,firewall,update}.service.d/10-ax-data.conf` (`RequiresMountsFor=/var/lib/mycel`), so
   no service ever runs on the empty OS-disk directory. `mycel-enroll` starts the mount itself.
-- `90-axdata-resize.rules`: on a block `change` uevent of the `axdata` filesystem, `resize2fs` online (resizeTenant).
-- `axdata-grow.service` (enabled, `WantedBy=var-lib-mycel.mount`): `resize2fs` each time the data disk is mounted. EC2
+- `90-axdata-resize.rules`: on a block `change` uevent of the `axdata` filesystem, `axdata-resize` online (resizeTenant).
+- `axdata-resize` at `/usr/local/sbin/axdata-resize DEV`: `resize2fs` only when the device is at least one block group
+  bigger than the filesystem (`dumpe2fs -h`, `blockdev --getsize64`). `resize2fs` opens the disk for writing, and its
+  close makes udev send another `change`, so a bare `resize2fs` in the rule started `ax-axdata-resize.service` 100-160
+  times in a first boot. Check on a server: `journalctl -b -u ax-axdata-resize | grep -c Started` is 0-2 after a boot,
+  and a grow of the volume still shows "growing the file system" once. A grow smaller than one block group (128 MiB)
+  is left to `mycel-ctl data-grow`, which runs `resize2fs` itself.
+- `axdata-grow.service` (enabled, `WantedBy=var-lib-mycel.mount`): `axdata-resize` each time the data disk is mounted. EC2
   grows a volume while the instance is stopped, and the bigger disk shows up at boot as an `add` event, which the udev
   rule does not see.
 - `mycel-link` at `/usr/local/sbin/mycel-link` + `mycel-link.service` (enabled, `ConditionPathExists=/etc/ax/link.json`):
@@ -69,7 +87,7 @@ image mode + the first-boot pieces (`mycel-enroll`).
   `kernel.kptr_restrict=2`, `kernel.dmesg_restrict=1`. Named `99-` so it wins over the kit's `60-mycel.conf`
   (`ptrace_scope = 1` for self-host). Unprivileged user namespaces stay on (bwrap).
 - zram (`ram / 2`, zstd), chrony with only the platform sources (`server 10.200.0.1 iburst` for
-  Proxmox, `server 169.254.169.123 iburst` = Amazon Time Sync for EC2), journald `SystemMaxUse=200M`, system time zone
+  Proxmox, `server 169.254.169.123 iburst` = Amazon Time Sync for EC2), journald `SystemMaxUse=100M`, system time zone
   `Etc/UTC` (the team zone is `MYCEL_TEAM_TZ`), `fstrim.timer`, serial getty on ttyS0, root locked.
 - unattended-upgrades: **Debian-Security only** (`#clear` of the default origins), no automatic reboot (the kit's
   maintenance timer reboots in the team's window); needrestart restarts services automatically.
@@ -99,7 +117,7 @@ The template build codes against linux-runtime.md §3.5.1 plus one flag defined 
 
 - `install-linux.sh install --from <kit dir> --hosted --image-mode --engine claude --engine codex`
 - `--image-mode` = do every install step **except**: enabling/starting units, generating a setup code, loading the
-  firewall, waiting for health. It must run in a chroot without a running systemd (virt-customize) and must accept
+  firewall, waiting for health, downloading the engines (`install-linux.sh engines` does that at first boot). It must run in a chroot without a running systemd (virt-customize) and must accept
   existing `axserver`/`axagent` accounts (it only checks them, §3.1.2).
 - The kit folder has `install-linux.sh` and `VERSION` at its top (§3.6.1 `<out>/install-linux.sh VERSION …`).
 
@@ -288,6 +306,111 @@ yet, so check by hand on the first instance:
 - `resize2fs` after a data volume grow while the instance is stopped (`axdata-grow.service`).
 
 Local test without AWS: `bun test tests/unit/image-build-ami.test.ts` (stub `aws`, `ssh` and `scp` on PATH).
+
+### Built by the release CI
+
+Every stable release builds its AMI in CI (`.github/workflows/team-image.yml`, started by release.yml's `build-ami`
+job): `build-ami.sh` in ap-northeast-2 with `--tag ax:built-by=release-ci`, `--manifest-v2 --copy-to ap-southeast-1 --copy-to us-east-1` (`AMI_COPY_TO`)
+signed with the release key, `scripts/release/publish-ami.ts` puts the manifest and `team-image.json` under
+`server/<version>/` on the update feed, and `ami-prune.sh` removes old CI images per region: it keeps every image of the newest 5 releases,
+every image younger than 14 days, the newest release older than that, and any image tagged `ax:keep=true` or `ax:in-use`, run by an instance, named by a
+launch template or whose `ax:template` a tenant instance or volume carries (`ami-prune-select.ts`; `--dry-run` previews). AWS access is a
+GitHub OIDC role, no stored key. Setup, IAM policy, network and cost: `docs/RELEASE-CI.md` section 10.
+
+### The Proxmox twin: a qcow2 of the AMI
+
+After the AMI, the job `qcow2` of the same workflow makes the qcow2 that a Proxmox host (the free host, trina-cloud
+DECISIONS FS-11) installs for the same template version:
+
+```sh
+bun scripts/image/snapshot-to-qcow2.ts --region ap-northeast-2 --snapshot snap-… --template-version <tv> --out dist/image
+bun scripts/release/publish-qcow2.ts manifest --version <v> --qcow2 dist/image/teamax-<tv>.qcow2 --snapshot ap-northeast-2=snap-…
+bun scripts/release/publish-qcow2.ts publish  --version <v> --manifest dist/image/teamax-<tv>.qcow2.json
+```
+
+- Source: the AMI's root snapshot in `AMI_REGION`, read through the EBS direct APIs (no volume, no instance), then
+  `qemu-img convert -c`. The same bytes as the AMI, so the template version is the AMI's. `build.sh` is not used here:
+  it would give another build date and other package versions. The image is platform-neutral (NoCloud first in
+  `99-ax.cfg`, both time sources in `chrony.conf`, `mycel-link` only with `/etc/ax/link.json`).
+- Signature: the one of "Signing and installTemplate", over the sha256 of the qcow2 (`.qcow2.sig`).
+- Manifest `teamax-<tv>.qcow2.json`: `{"v":1,"kind":"qcow2","templateVersion","kitVersion","architecture":"x86_64","file","size","sha256","sig","source":{"region","snapshotId"},"builtAt"}`.
+  The `sig` inside binds the version and the sha256, so the json has no signature of its own. The control plane makes the
+  URL from the feed folder and `file`, and sends `installTemplate {templateVersion, url, sha256, sig}`.
+- Upload: in 100 MiB parts through R2's S3 API (`scripts/release/r2-s3.ts`), the json last. Never replaced.
+
+Local test without AWS and R2: `bun test tests/unit/image-qcow2.test.ts`.
+
+### The Lightsail twin: an instance snapshot (paid team servers in Seoul, Singapore and Virginia)
+
+Lightsail cannot import an AMI. The job `lightsail` of the same workflow builds the image again on Lightsail, for the
+hostd `lightsail` driver (trina-cloud `docs/research/lightsail-paid-teams.md` §6–7):
+
+```sh
+scripts/image/build-lightsail.sh --account <id> --template-version <tv> --kit <kit.tar.gz> \
+  --enroll-bin native/bin/linux-amd64/mycel-enroll --link-bin native/bin/linux-amd64/mycel-link --out dist/image
+scripts/image/build-lightsail.sh --copy-to ap-southeast-1 --account <id> --template-version <tv> --sign-key <release-key.pem> --out dist/image
+scripts/image/build-lightsail.sh --copy-to us-east-1 --account <id> --template-version <tv> --sign-key <release-key.pem> --out dist/image
+bun scripts/image/lightsail-feed.ts publish --version <v> --manifest dist/image/teamax-<tv>.lightsail.json
+bun scripts/image/lightsail-feed.ts publish --version <v> --manifest dist/image/teamax-<tv>.ap-southeast-1.lightsail.json
+scripts/image/build-lightsail.sh --prune --account <id> --region <r> --protect-template <tv>   # once per region
+```
+
+- The stage is the AMI's (`build-ami.sh --stage-only`), and the template version is the AMI's (`team-image.json`).
+- Builder: `CreateInstances` of blueprint `debian_13` on bundle `medium_3_0` (the smallest paid bundle: a snapshot
+  launches only to the same or a larger bundle), tags `ax:managed=image-build`, `ax:template`. Its launch script is
+  POSIX `sh` (Lightsail puts its own `#!/bin/sh` part before it; no `#cloud-config`): it downloads the stage from R2
+  (`ci/lightsail-build/`, a presigned URL, not served by the feed), checks the sha256 pinned in the script, and starts
+  `lightsail-guest.sh` as a unit after `cloud-final.service`. That runs `customize.sh` on the live system, removes what
+  the builder's first boot made (cloud-init's `admin` user with the Lightsail key pair, the Lightsail SSH CA key, host
+  keys, host name), seals the image (cloud-init clean, machine-id, journal, random seed), runs the checks of
+  `ami-chroot.sh`, uploads a one-line result to a presigned R2 URL and powers off. No SSH: openssh is purged.
+- The job: no public ports and IMDSv2 on the builder once it runs; waits for `stopped` + an `ok` result (a stopped
+  builder without a result fails); `CreateInstanceSnapshot` `teamax-<tv>` (tags `ax:managed=image`, `ax:template`,
+  `ax:built-by=release-ci`, `ax:blueprint-version`); deletes the builder; writes
+  `teamax-<tv>.lightsail.json` = `{"v":1,"kind":"lightsail","templateVersion","region","snapshotName","fromBundleId","blueprintId","blueprintVersion","kitVersion","builtAt"}`
+  with `.sha256` and the `.sig` of "Signing and installTemplate", beside the AMI manifest. `team-image.json` is not
+  changed. hostd checks the signature, then the snapshot's state, tags, `fromBundleId` and attached disks.
+- Copies (`--copy-to <region>`, one call per region of `LIGHTSAIL_COPY_TO`: `ap-southeast-1 us-east-1`): after the
+  Seoul snapshot is `available`, `CopySnapshot` into the region with the same name `teamax-<tv>`, a wait for
+  `available`, then `TagResource` with the four tags of the Seoul snapshot (`ax:managed=image`, `ax:template`,
+  `ax:built-by=release-ci`, `ax:blueprint-version`). `CopySnapshot` takes no tags, so the tags come after. The script
+  checks the copy as hostd does (tags, no attached disks, `fromBundleId`, `fromBlueprintId`) and writes
+  `teamax-<tv>.<region>.lightsail.json`: the same fields, `region` = that region, with its own `.sha256` and `.sig`
+  (each file is signed on its own sha256). The Seoul file keeps the name `teamax-<tv>.lightsail.json`.
+  `lightsail-feed.ts` refuses a file whose name and `region` do not agree: the control plane reads the region from the
+  name. A re-run reuses an `available` copy with the right tags, waits for a `pending` one, and tags an `available` copy
+  without an `ax:managed` tag (a run that stopped between the copy and the tag). A copy in `error` or with other tags
+  stops the run: delete or check it by hand. A failed region does not stop the other regions or the Seoul publish; the
+  job fails at the end.
+- The job ends only when all region manifests are on the feed. With the Seoul manifest there (a new dispatch of an
+  older release), it skips the Seoul build (a new `builtAt` would make other bytes, and the feed never replaces a file)
+  and makes only the missing copies. The copies get a new AWS session (the build can use most of the first 4 hours).
+  When the time-out stops the job, dispatch the tag again. A dispatch runs the workflow and the scripts of that tag
+  (the AWS role trusts only `team-image.yml@refs/tags/v*`). So the first stable tag that contains `--copy-to` is the
+  first release that CI copies. For an older release, the owner runs the copy commands above (with `--sign-key`:
+  `publish` refuses a manifest without a `.sig`) and `lightsail-feed.ts publish` for each region file.
+- A re-run reuses an `available` snapshot with the right tags. A failure deletes only the builder of its state file
+  (`lightsail-build-<tv>.state`), and only when it carries `ax:managed=image-build`.
+- Prune: the rules of `ami-prune.sh` (`ami-prune-select.ts`), for snapshots with `ax:managed=image` and
+  `ax:built-by=release-ci` only, in each region (Seoul and the copies); a template that any instance of that region
+  carries in `ax:template` stays (hostd's replace path).
+- IAM: the managed policy `docs/runbooks/team-image-lightsail-iam-policy.json` on the CI role (its own policy: the
+  role's inline policy is near the 10,240-character limit for all inline policies). Lightsail only in ap-northeast-2,
+  ap-southeast-1 and us-east-1; builders and `CreateInstanceSnapshot` only in ap-northeast-2; `CopySnapshot` only into
+  ap-southeast-1 and us-east-1; `TagResource` on snapshots of the three regions only with the four CI keys and
+  `ax:managed=image` + `ax:built-by=release-ci`. It never acts on an instance with `ax:tenant` or the listed test boxes,
+  and never retags a resource with another `ax:managed`. These Deny statements have no region, so they apply in all
+  three regions. `CopySnapshot` has no resource type and no tag condition keys in IAM: the target region is its only
+  scope, so the CI can copy any snapshot of the account into the two regions (it cannot launch, export or tag a copy
+  as another `ax:managed`). The owner applies the policy to the live role before a release needs the copies; without
+  it, the copies stop with `AccessDenied` and the job fails (the Seoul image is still published).
+- The image also has `99-axdata-mount.rules`: a filesystem labelled `axdata` that appears at any time (the data disk
+  that hostd attaches after the instance runs) pulls in `var-lib-mycel.mount` (§6.3, phase 0 P4).
+
+Local check: `scripts/image/build-lightsail.sh --dry-run --allow-missing-kit --template-version 0.0.0-kitless-d13-<date>`
+(prints every AWS call, writes the launch script and the manifest with `.dry-run`),
+`scripts/image/build-lightsail.sh --dry-run --copy-to ap-southeast-1 --template-version <tv>` (the copy calls and the
+region manifest), `bun test tests/unit/image-lightsail.test.ts`.
 
 ### Several regions: the v2 manifest
 

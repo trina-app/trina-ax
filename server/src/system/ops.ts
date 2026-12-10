@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { CheckStatus, ConnectionStatus, DiagnosticCheck, Diagnostics, Locale } from '@mycel/shared/api'
+import { UpdateCheckRecord } from '@mycel/shared/api'
 import { FirewallStatus, PfStatus, type StatusFile } from '@mycel/shared/install'
 import { PRODUCT, type LauncherStatus } from '@mycel/shared'
 import { getSetting, getTeamSettings, installId, setSetting, teamDefaultLocale, teamTimeZone } from '../admin/settings'
@@ -20,25 +21,43 @@ import { BackupManager } from './backup'
 import { checkEngines, type EngineLogin } from './engines'
 import { codexLoginState, launcherStatus } from '../native'
 import { connectionStatus } from './connection'
-import { diskSpace, resolveLayout, type InstallLayout } from './layout'
+import { diskSpaceOrUnknown, primeDiskSpace, resolveLayout, type InstallLayout } from './layout'
 import { M as MAC_M, tr, uptimeText } from './messages'
 import { engineSockets, maxSocketPathBytes, probeSocket, tooLongSockets, underSandboxDeniedTmp } from './sockets'
-import { compareVersions, UpdateManager } from './update'
+import { compareVersions, UpdateManager, type ReleaseFeed } from './update'
+import { requiredReaderLevel } from '../db'
 import { rolloutTurn } from './rollout'
 import { lastPrune, PRUNE_FIRST_MS, pruneVersions, PRUNE_TEXT, type PruneResult } from './prune'
 import { SYSTEM_PACKAGES_TEXT, systemPackagesDiagnostic } from './system-packages'
+import { TEAM_WRITES_TEXT, teamWritesMode } from '../policy/pinned'
+import { diskPlanCheck } from './disk-plan'
 import { configurePlan, currentPlan, effectiveConcurrency, planDiskBytes, planFileProblem } from './limits'
-import { configureNotices, noticesFileProblem } from './managed'
+import { configureNotices, currentNotices, noticesFileProblem } from './managed'
 import { feature, hostKind, isHosted } from './deployment'
 import { pruneOld } from './retention'
-import { cappedSnapshot, configureStorageGuard, levelOf, planView, reserveBytes, snapshotOf, storageState, StorageMonitor, timeIn } from './storage'
+import { errorReports } from './error-reports'
+import { cleanDevenv } from './devenv-clean'
+import { busyOwners, srtConfig } from '../devenv/srt/runner'
+import { activityFacts, configureActivityStore } from './activity'
+import { absoluteFloor, cappedSnapshot, configureStorageGuard, levelOf, planView, reserveBytes, snapshotOf, storageState, StorageMonitor, timeIn } from './storage'
 import { hostMessages, ML } from './messages-linux'
+import { runsOnWsl } from './wsl'
 import { audit } from '../admin/audit'
-import { autoUpdateDecision, DEFAULT_UPDATE_WINDOW, nextWindow, runUpdate, updateWindowAnswer } from './update-job'
+import { autoCheckNote, withoutUrlQueries, autoUpdateDecision, DEFAULT_UPDATE_WINDOW, nextWindow, runUpdate, settleUpdateJob, updateWindowAnswer, type AutoCheckCode, type AutoCheckFacts } from './update-job'
 import { zonedParts } from './time-zone'
 import { refreshWindowsApp, WINDOWS_EVERY_MS, WINDOWS_FIRST_MS, WINDOWS_TEXT, windowsAppFeedOf, windowsDiagnostic, type WindowsAppResult } from './windows-app'
 import { getChatRuntime } from '../chat/runtime'
 import { egressSettled, egressStatus, EXIT_ADDRESS_URL, exitAddressCheckOff } from '../tools/egress'
+import { diskStat, unknownChanged } from './disk-stat'
+import { notifyStorageFilling } from '../notifications/service'
+import { PUSH_SECRETS_TEXT, pushSecretsProblem } from '../notifications/push-secrets'
+import { syncGit } from '../sync/git'
+import { bundleSyncRepos, syncUpkeep } from '../sync/rewrite'
+import { SYNC_TEXT } from '../sync/messages'
+
+/** the bootstrap's history detail of a version kept although the AI engine could not start on this server
+ * (native/cmd/mycel-bootstrap/enginecheck.go engineHostDetail; the same words) */
+export const ENGINE_HOST_DETAIL = 'kept, but the AI engine could not start on this server: '
 
 /** after a failed nightly backup, the next try waits this long */
 export const DAILY_BACKUP_RETRY_MS = 60 * 60_000
@@ -69,6 +88,13 @@ export interface OpsOptions {
 
 /** Reported failures of the desktop app's office-network direct connection (POST /api/connect-info/lan-failure). */
 export type LanFailureCode = 'unreachable' | 'cert_mismatch' | 'timeout'
+/** A firewall reason as one plain line for the Health line: an older `mycel-ctl` wrote nft's whole answer (the echoed
+ * command and its "^^^^^" marker, QA TC-310) into the status file. The full text stays in the firewall timer's journal. */
+export const oneLineReason = (why: string): string => {
+  const line = (why.split('\n')[0] ?? '').replace(/\s*\(nft list: [^)]*$/, '').replace(/\bError:\s*/g, '').trim()
+  return line || 'not loaded'
+}
+
 const LAN_FAILURE_WINDOW_MS = 24 * 3600_000
 const LAN_FAILURE_PER_SESSION_MS = 3600_000
 
@@ -87,24 +113,34 @@ export class OpsService {
 
   constructor(private ctx: AppContext, private o: OpsOptions = {}) {
     this.layout = o.layout ?? resolveLayout(ctx.config)
+    // F2 / trial auto-stop: the idle clock survives a restart and an instance stop (system/activity.ts)
+    configureActivityStore(this.layout.statusDir)
     // the root-owned plan file of an installed server (system/limits.ts); $MYCEL_PLAN_FILE wins
     configurePlan({ file: this.layout.planFile, log: ctx.log.child({ c: 'plan' }) })
     // the operator's notices for the web banner (system/managed.ts); $MYCEL_NOTICES_FILE wins
     configureNotices({ file: this.layout.noticesFile, log: ctx.log.child({ c: 'notices' }) })
-    this.backups = new BackupManager({ db: ctx.db, dbFile: path.join(ctx.config.dataDir, 'app.db'), layout: this.layout, log: ctx.log.child({ c: 'backup' }), version: ctx.version, now: o.now })
+    // folder sync repos go as bundles, each under its repo's lock (sync/rewrite.ts)
+    this.backups = new BackupManager({ db: ctx.db, dbFile: path.join(ctx.config.dataDir, 'app.db'), layout: this.layout, log: ctx.log.child({ c: 'backup' }), version: ctx.version, now: o.now, syncBundles: (dir, previous) => bundleSyncRepos(ctx, dir, previous) })
     this.updates = new UpdateManager({
       appDir: this.layout.appDir, dataDir: ctx.config.dataDir, version: ctx.version, channel: ctx.config.update.channel,
       feedUrl: ctx.config.update.feedUrl, log: ctx.log.child({ c: 'update' }), allowUnsigned: o.allowUnsignedUpdates, rootDir: this.layout.rootDir,
+      dbReaderLevel: () => requiredReaderLevel(ctx.db),
     })
     // the team disk (system/storage.ts): writes are refused near full where the resource limits apply; the grace state
     // of a team over its plan's limit is kept in the settings table
+    // where statfs cannot be believed (an Intel Mac, disk-stat.ts), df runs once now in the background, so the first
+    // upload or chat turn after a start already has a free-space answer
+    void primeDiskSpace(this.layout.dataDir)
+    void primeDiskSpace(this.layout.teamRoot)
     configureStorageGuard({
       root: this.layout.teamRoot, now: o.now ? () => this.now().getTime() : undefined,
       store: { get: (k) => getSetting<string | null>(ctx.db, k) ?? null, set: (k, v) => setSetting(ctx.db, k, v) },
     })
     this.storage = new StorageMonitor({
       db: ctx.db, teamRoot: this.layout.teamRoot, dataDir: this.layout.dataDir, appDir: this.layout.appDir, now: o.now ? () => this.now().getTime() : undefined,
+      absoluteRule: () => !(this.platform() === 'linux' && ctx.config.mode === 'prod'),
       audit: (detail, action = 'storage.warn') => audit(ctx.db, { actor: null, action, target: null, detail }),
+      record: (threshold, percent, roomsBytes, at) => notifyStorageFilling(ctx, threshold, percent, roomsBytes, at),
       notify: (m) => {
         try {
           const admins = ctx.db.query("SELECT id, locale FROM users WHERE role IN ('owner','admin') AND status = 'active' AND deleted_at IS NULL").all() as { id: string; locale: Locale | null }[]
@@ -115,6 +151,12 @@ export class OpsService {
   }
 
   private now() { return this.o.now?.() ?? new Date() }
+
+  /** the language of the person who started a job (job-runner.ts) */
+  private jobLocale(userId: string | null): Locale {
+    const u = userId ? (this.ctx.db.query('SELECT locale FROM users WHERE id = ?').get(userId) as { locale: Locale | null } | null) : null
+    return u?.locale ?? teamDefaultLocale(this.ctx.db)
+  }
 
   /** Take the maintenance lock (false: another operation runs). */
   tryLock(name: string): boolean { if (this.busy) return false; this.busy = name; return true }
@@ -136,42 +178,80 @@ export class OpsService {
 
   /** What holds the available release back from installing by itself, from the very decision the automatic update makes
    * (autoUpdateDecision), the window and running answers aside. null: nothing (or nothing to install). */
-  updateHold(): 'rollout' | 'failed' | 'root_failed' | null {
+  updateHold(): 'cannot_read' | 'paused' | 'rollout' | 'failed' | 'root_failed' | null {
     try {
       const feed = this.updates.lastFeed()
       if (!feed || !this.updates.installed) return null
+      // a release that cannot open this database says so before any failure it caused (root's tries of it, before
+      // mycel-ctl checked the reader level, ended in a roll-back and a hold)
+      const canRead = this.updates.releaseCanRead(feed)
+      if (!canRead && compareVersions(feed.version, this.ctx.version) > 0) return 'cannot_read'
       const rootHold = this.rootUpdateFailure()?.version ?? null
       if (rootHold && rootHold === feed.version) return 'root_failed'
       let last: { version: string; at: string } | null = null
       try { last = JSON.parse(fs.readFileSync(this.autoFile(), 'utf8')) } catch {}
       const d = autoUpdateDecision({ feed, current: this.ctx.version, installId: installId(this.ctx.db), now: this.now(), tz: teamTimeZone(this.ctx.db),
         window: null, running: 0, history: this.updates.history(), lastAttempt: last, rootVersion: this.updates.rootVersion(), rootHold, ignoreWindow: true,
-        channel: this.ctx.config.update.channel })
-      return d.go ? null : d.why === 'rollout' ? 'rollout' : d.why === 'held' ? 'failed' : null
+        channel: this.ctx.config.update.channel, canRead })
+      return d.go ? null : d.why === 'cannot_read' ? 'cannot_read' : d.why === 'paused' ? 'paused' : d.why === 'rollout' ? 'rollout' : d.why === 'held' ? 'failed' : null
     } catch { return null }
   }
 
+  /** Why the available release is on hold after a failed try (hold failed / root_failed): the detail the bootstrap
+   * recorded for its last failed try, else root's. null: none recorded. (QA TC-3843) */
+  updateHoldReason(): string | null {
+    try {
+      const feed = this.updates.lastFeed()
+      if (!feed) return null
+      const v = feed.version
+      const rootFail = this.rootUpdateFailure()
+      const within = (at: string) => this.now().getTime() - Date.parse(at) < 7 * 86_400_000
+      const h = [...this.updates.history()].reverse().find((x) => within(x.at) && x.result !== 'ok' && (x.to === v || (x.result === 'rolled_back' && x.from === v)) && x.detail)
+      let detail = h?.detail ?? null
+      if (!detail && rootFail?.version === v) {
+        try { const j = JSON.parse(fs.readFileSync(path.join(this.layout.rootDir!, 'update-failed.json'), 'utf8')) as { detail?: unknown }; detail = typeof j.detail === 'string' && j.detail ? j.detail : null } catch {}
+      }
+      return detail ? (detail.length > 300 ? `${detail.slice(0, 299)}…` : detail) : null
+    } catch { return null }
+  }
+
+  private pausedLogged: string | null = null
   private autoFile() { return path.join(this.ctx.config.dataDir, 'update-auto.json') }
 
   /** One automatic-update check (hourly): the feed, the roll-out, the team's update window, no running answer; then the
-   * same run as "update now". Returns what it decided (tests, the log). */
+   * same run as "update now". Returns what it decided (tests, the log). Every outcome leaves one plain reason with its
+   * time in the log and in data/update-auto-check.json (UpdateStatus.lastChecks.app), so an admin can tell why a newer
+   * release did not install (autoCheckNote). */
   async autoUpdateTick(): Promise<string> {
-    if (!this.autoUpdates) return 'off'
-    if (!this.updates.feedUsable) return 'no_feed'
-    const feed = await this.updates.checkFeed()
+    let feed: ReleaseFeed | null = null
+    const note = (code: AutoCheckCode, extra: Partial<AutoCheckFacts> = {}): string => {
+      this.noteAutoCheck(code, feed, extra)
+      return code
+    }
+    if (!this.autoUpdates) return note('off')
+    if (!this.updates.feedUsable) return note('no_feed')
+    feed = await this.updates.checkFeed()
+    if (!feed) return note('no_feed', { feedError: this.updates.lastCheckError() })
     const decide = () => {
       let last: { version: string; at: string } | null = null
       try { last = JSON.parse(fs.readFileSync(this.autoFile(), 'utf8')) } catch {}
       const s = getTeamSettings(this.ctx.db)
       return autoUpdateDecision({ feed, current: this.ctx.version, installId: installId(this.ctx.db), now: this.now(), tz: teamTimeZone(this.ctx.db),
         window: s.updateWindow, running: this.queue().running, history: this.updates.history(), lastAttempt: last, rootVersion: this.updates.rootVersion(),
-        rootHold: this.rootUpdateFailure()?.version ?? null, channel: this.ctx.config.update.channel })
+        rootHold: this.rootUpdateFailure()?.version ?? null, channel: this.ctx.config.update.channel, canRead: !feed || this.updates.releaseCanRead(feed) })
     }
     const first = decide()
-    if (!first.go) return first.why
     const log = this.ctx.log.child({ c: 'update' })
+    // said once per hold, not at every hourly check
+    const pausedKey = feed?.rollout?.hold ? `${feed.version} ${feed.rollout.hold.at}` : null
+    if (!first.go && first.why === 'paused' && feed?.rollout?.hold && this.pausedLogged !== pausedKey) {
+      this.pausedLogged = pausedKey
+      log.info('automatic update: the publisher paused this release; not installing it', { version: feed.version, since: feed.rollout.hold.at, reason: feed.rollout.hold.reason })
+    }
+    if (!first.go) return note(first.why)
     if (!await this.lockAfterPrune('update')) {
       log.info('automatic update: another operation runs, trying again in an hour', { to: first.version, holder: this.busy })
+      note('locked', { holder: this.busy })
       return 'busy'
     }
     // decided again with the lock held: waiting for a prune may have taken the clock past the team's window, or answers
@@ -180,7 +260,7 @@ export class OpsService {
     if (!d.go) {
       this.unlock()
       log.info('automatic update: not now after all', { to: first.version, why: d.why })
-      return d.why
+      return note(d.why)
     }
     log.info('automatic update', { to: d.version })
     try {
@@ -188,14 +268,70 @@ export class OpsService {
         restart: (why) => {
           // remembered before the restart: when the bootstrap rolls it back, this version waits 7 days (update-job.ts)
           fs.writeFileSync(this.autoFile(), JSON.stringify({ version: d.version, at: this.now().toISOString() }), { mode: 0o600 })
+          // the check's record too, before the restart (after it, the bootstrap's health check decides; a roll-back
+          // shows at the next check as held, with the bootstrap's reason)
+          note('updated')
           if (this.o.restart) this.o.restart(why)
           else setTimeout(() => process.kill(process.pid, 'SIGTERM'), 1500)
         } }, d.version, { staged: false, rollback: false })
       return 'updated'
     } catch (e) {
       log.warn('automatic update failed', { to: d.version, err: String(e).slice(0, 300) })
-      return 'failed'
+      return note('failed', { error: e instanceof Error ? e.message : String(e) })
     } finally { this.unlock() }
+  }
+
+  private autoCheckFile() { return path.join(this.ctx.config.dataDir, 'update-auto-check.json') }
+
+  /** Keep and log one automatic check's reason (autoUpdateTick). A record that cannot be written loses the status
+   * line only, never the check. */
+  private noteAutoCheck(code: AutoCheckCode, feed: ReleaseFeed | null, extra: Partial<AutoCheckFacts>) {
+    const facts: AutoCheckFacts = { current: this.ctx.version, version: feed?.version ?? null, ...extra }
+    try {
+      if (code === 'outside_window' || code === 'busy') {
+        const w = this.updateWindowStatus()
+        facts.window = w?.window ?? null
+        facts.timeZone = w?.timeZone
+        facts.nextWindowAt = w ? w.nextWindow?.at ?? null : undefined
+        facts.running = this.queue().running
+      }
+      if (code === 'rollout') facts.turnAt = this.rolloutTurnAt()
+      if (code === 'held') {
+        facts.rootHold = !!feed && this.rootUpdateFailure()?.version === feed.version
+        facts.holdReason = this.updateHoldReason()
+      }
+    } catch {}
+    const n = autoCheckNote(code, facts)
+    const rec: UpdateCheckRecord = { at: this.now().toISOString(), result: n.result, reason: n.reason }
+    const log = this.ctx.log.child({ c: 'update' })
+    if (n.result === 'failed') log.warn(`automatic update check: ${n.reason}`, { result: code })
+    else log.info(`automatic update check: ${n.reason}`, { result: code })
+    const tmp = `${this.autoCheckFile()}.tmp-${process.pid}`
+    try {
+      fs.mkdirSync(this.ctx.config.dataDir, { recursive: true, mode: 0o700 })
+      fs.writeFileSync(tmp, JSON.stringify({ ...rec, code }), { mode: 0o600 })
+      fs.renameSync(tmp, this.autoCheckFile())
+    } catch (e) { fs.rmSync(tmp, { force: true }); log.warn('automatic update check: its record could not be kept', { err: String(e).slice(0, 200) }) }
+  }
+
+  /** What each automatic updater decided at its last check, and why (UpdateStatus.lastChecks): this server's own hourly
+   * check (data/update-auto-check.json) and the root update timer's last run (root/update-last.json, root's file 0644,
+   * native/cmd/mycel-ctl update.go noteLast). undefined without automatic updates. */
+  lastAutoChecks(): { app: UpdateCheckRecord | null; root: UpdateCheckRecord | null } | undefined {
+    if (!feature(this.ctx.config, 'selfUpdate') || (!this.autoUpdates && !this.rootUpdateSettings())) return undefined
+    const read = (file: string | null): UpdateCheckRecord | null => {
+      if (!file) return null
+      try {
+        const st = fs.lstatSync(file)
+        if (!st.isFile() || st.size > 16 << 10) return null
+        const j = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>
+        const reason = typeof j.reason === 'string' ? j.reason : typeof j.detail === 'string' ? j.detail : ''
+        const clean = withoutUrlQueries(reason)
+        const r = UpdateCheckRecord.safeParse({ at: j.at, result: j.result, reason: clean.length > 300 ? `${clean.slice(0, 299)}…` : clean, ...(j.scheduled === true ? { scheduled: true } : {}) })
+        return r.success ? r.data : null
+      } catch { return null }
+    }
+    return { app: this.autoUpdates ? read(this.autoCheckFile()) : null, root: read(this.layout.rootDir ? path.join(this.layout.rootDir, 'update-last.json') : null) }
   }
 
   /** When the feed's newer release reaches this server's automatic updates in its staged roll-out (system/rollout.ts),
@@ -240,7 +376,12 @@ export class OpsService {
       } finally { this.unlock() }
     })()
     this.pruning = run
-    try { return await run } finally { if (this.pruning === run) this.pruning = null }
+    let r: PruneResult | null = null
+    try { return (r = await run) } finally {
+      if (this.pruning === run) this.pruning = null
+      // a removed version leaves the plan's figure now, not at the next hourly measurement (system/storage.ts)
+      if (r?.removed.length) void this.storage.measure().catch((e) => this.ctx.log.warn('storage measurement failed', { err: e }))
+    }
   }
 
   /** The lock for `name`, after a prune that holds it now has finished (it takes seconds; an automatic update that found
@@ -277,6 +418,11 @@ export class OpsService {
     const o = j as Record<string, unknown>
     const until = typeof o.until === 'string' ? new Date(o.until) : null
     if (typeof o.version !== 'string' || !/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,49}$/.test(o.version) || !until || Number.isNaN(until.getTime())) return null
+    // this server runs that version (or a newer one) with root files of it or newer: that update went through, whatever
+    // the file says (QA TC-334: 0.4.0's updater reported a roll-back while the bootstrap went forward to 0.5.0 again).
+    // mycel-ctl removes such a file at its next run (schedule.go readHold).
+    const root = this.updates.rootVersion()
+    if (compareVersions(this.ctx.version, o.version) >= 0 && root && compareVersions(root, o.version) >= 0) return null
     return { version: o.version, rolledBack: o.result === 'rolled_back', until }
   }
 
@@ -392,16 +538,31 @@ export class OpsService {
     const L = this.layout
     // the Mac's wording as it always was; a Linux server and the hosted cloud get theirs (system/messages-linux.ts)
     const host = hostKind(this.ctx.config, this.platform())
-    const M = hostMessages(host, { id: L.label ?? path.basename(L.base), base: L.base })
+    // a Linux server inside WSL on a Windows PC: no office network reaches it (system/wsl.ts)
+    const M = hostMessages(host, { id: L.label ?? path.basename(L.base), base: L.base, wsl: host === 'linux' && runsOnWsl(this.platform()) })
     const t = (x: Parameters<typeof tr>[1]) => tr(locale, x)
     const checks: DiagnosticCheck[] = []
     const add = (id: string, group: string, label: string, status: CheckStatus, detail: string | null) => checks.push({ id, group, label, status, detail })
+    // a step still ahead, not a problem (DiagnosticCheck.pending): `unknown`, so it counts toward no overall status (a
+    // brand-new team that has not connected an AI is in setup, not failing: QA 0.38.3 on new hosted teams)
+    const ahead = (id: string, group: string, label: string, pending: 'setup' | 'scheduled', detail: string) => checks.push({ id, group, label, status: 'unknown', detail, pending })
     const prod = this.ctx.config.mode === 'prod'
 
     add('server', 'server', t(M.server), 'ok', t(M.serverDetail(this.ctx.version, uptimeText((Date.now() - this.ctx.startedAt) / 1000, locale))))
     // plan.json / notices.json that did not parse: the previous values stay in force (system/limits.ts, managed.ts)
     const managedBad = [['plan.json', planFileProblem()], ['notices.json', noticesFileProblem()]] as const
     for (const [file, p] of managedBad) if (p) add(`managed.${file.split('.')[0]}`, 'server', t(ML.managedFiles), 'warn', t(ML.managedFileBad(file, p.error.slice(0, 120), host === 'hosted')))
+    // the push secrets' folder (notifications/push-secrets.ts): open to other accounts, no phone or browser can register
+    // for notifications, and a member's phone says only that the server is unavailable (QA TC-6929). Shown when wrong
+    const pushDir = pushSecretsProblem({ dataDir: this.ctx.config.dataDir, teamRoot: this.ctx.config.teamRoot, secrets: path.join(this.ctx.config.dataDir, 'secrets', 'push') })
+    if (pushDir) add('push_secrets', 'server', t(PUSH_SECRETS_TEXT.label), 'warn', t(PUSH_SECRETS_TEXT.problem(pushDir, host === 'hosted')))
+    // team-file writes on a fallback (policy/pinned.ts: no held-folder calls on this system): shown only then
+    try { const df = teamWritesMode(); if (df.kind !== 'ffi') add('file_writes', 'server', t(TEAM_WRITES_TEXT.label), 'warn', t(TEAM_WRITES_TEXT.fallback(df.kind))) } catch (e) { add('file_writes', 'server', t(TEAM_WRITES_TEXT.label), 'fail', t(TEAM_WRITES_TEXT.fallback(String((e as Error)?.message ?? e).slice(0, 160)))) }
+    // the folder sync (server/src/sync/git.ts): no usable git turns it off; a git below 2.43 is said with its version
+    const sg = syncGit()
+    if (sg.state === 'missing') add('folder_sync', 'server', t(SYNC_TEXT.label), 'warn', t(SYNC_TEXT.missing))
+    else if (sg.state === 'old') add('folder_sync', 'server', t(SYNC_TEXT.label), 'warn', t(SYNC_TEXT.old(sg.version)))
+    else if (!sg.attrTree) add('folder_sync', 'server', t(SYNC_TEXT.label), 'ok', t(SYNC_TEXT.version(sg.version)))
 
     // connection. Without the relay the line says what the server knows: a public address set up (tunnel.host, the
     // server's own domain; never the relay's team address) or the office network only (QA: a Linux server behind a
@@ -430,23 +591,42 @@ export class OpsService {
     }
 
     // disk (tab 7 "디스크 단계")
-    const team = diskSpace(L.teamRoot), data = diskSpace(L.dataDir)
-    const diskCheck = (id: string, label: string, d: { free: number; total: number }) => {
+    // null: the free space could not be read (system/disk-stat.ts): a warning, not an error that stops the whole report
+    // (and with it the menubar status file)
+    await Promise.all([primeDiskSpace(L.teamRoot), primeDiskSpace(L.dataDir)])
+    const read = (where: string) => {
+      let error: unknown = null
+      const d = diskSpaceOrUnknown(where, (err) => { error = err })
+      // once per change, not on every diagnostics or menubar status run
+      if (unknownChanged(`ops:${where}`, d === null)) {
+        if (d === null) this.ctx.log.warn('could not read the free disk space', { where, err: error })
+        else this.ctx.log.info('the free disk space can be read again', { where })
+      }
+      return d
+    }
+    const team = read(L.teamRoot), data = read(L.dataDir)
+    const diskCheck = (id: string, label: string, d: { free: number; total: number } | null) => {
+      if (!d) return add(id, 'disk', label, 'warn', t(M.diskUnknown))
       const pct = d.total ? Math.round((d.free / d.total) * 100) : 0
-      const ro = Math.max(10 * 1024 ** 3, d.total * 0.05)
+      const ro = absoluteFloor(d.total)
       if (d.free < ro) add(id, 'disk', label, 'fail', t(M.diskReadOnly(d.free)))
       else if (pct < 15) add(id, 'disk', label, 'warn', t(M.diskLow(d.free, pct)))
       else add(id, 'disk', label, 'ok', t(M.diskOk(d.free, pct)))
     }
-    if (this.platform() === 'linux' && prod) this.linuxStorage(add, t, team, data)
+    // Linux: each readable disk by its levels (the team disk by the plan's view), even when the other cannot be read
+    if (this.platform() === 'linux' && prod) this.linuxStorage(add, ahead, t, team, data, t(M.diskUnknown))
     else {
       diskCheck('disk.team', t(M.diskTeam), team)
       diskCheck('disk.data', t(M.diskData), data)
     }
 
     // engines
-    for (const e of await this.engines()) {
-      if (this.ctx.config.office && e.engine === 'codex') continue // office mode: Claude only (engine.codexBin '')
+    const engines = (await this.engines()).filter((e) => !(this.ctx.config.office && e.engine === 'codex')) // office mode: Claude only (engine.codexBin '')
+    // an engine that works: another one with no AI connection yet is optional, not a step to start (the console's
+    // "AI connection" is the same fact summed up, cloud-tenant.ts)
+    const working = engines.find((e) => e.loggedIn)
+    const engineName = (x: EngineLogin['engine']) => x === 'claude-code' ? 'Claude Code' : 'Codex'
+    for (const e of engines) {
       const label = t(e.engine === 'claude-code' ? M.engineClaude : M.engineCodex)
       const id = `engine.${e.engine}`
       if (e.loggedIn && e.reason === 'setup_token_expiring' && e.expiresAt) add(id, 'engines', label, 'warn', t(M.engineSetupTokenExpiring(new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : locale, { dateStyle: 'medium' }).format(new Date(e.expiresAt)))))
@@ -456,9 +636,11 @@ export class OpsService {
       else if (e.reason === 'setup_token_expired') add(id, 'engines', label, 'fail', t(M.engineSetupTokenExpired))
       else if (e.reason === 'setup_token_invalid') add(id, 'engines', label, 'fail', t(M.engineSetupTokenInvalid))
       else if (e.reason === 'not_installed') add(id, 'engines', label, e.engine === 'codex' ? 'warn' : 'fail', t(M.engineNotInstalled))
+      // a lost token file or engine login stays a problem: it cannot tell "never set up" from "gone"
       else if (e.reason === 'setup_token_missing') add(id, 'engines', label, 'fail', t(M.engineSetupToken))
       else if (e.reason === 'engine_login_missing') add(id, 'engines', label, 'warn', t(M.engineCodexLogin))
-      else if (e.reason === 'credential_none') add(id, 'engines', label, e.engine === 'codex' ? 'warn' : 'fail', t(M.engineCredentialNone))
+      // no AI connection in Admin > AI providers (managed): a setup step an admin takes there, not a failure
+      else if (e.reason === 'credential_none') ahead(id, 'engines', label, 'setup', t(working ? M.engineCredentialOptional(engineName(working.engine)) : M.engineCredentialNone))
       else if (e.reason === 'credential_limited') add(id, 'engines', label, 'warn', t(M.engineCredentialLimited))
       else if (e.reason === 'credential_unusable') add(id, 'engines', label, 'fail', t(M.engineCredentialUnusable))
       else if (e.reason === 'check_failed') add(id, 'engines', label, 'unknown', t(M.engineCheckFailed))
@@ -551,15 +733,19 @@ export class OpsService {
     const lastB = this.backups.latest()
     const err = this.backups.lastError()
     // no room under the plan's limit is a state of the team: `fail` makes the control plane roll updates back
-    if (err && (!lastB || err.at > lastB.createdAt)) add('backups', 'backups', t(M.backups), err.reason === 'plan_space' ? 'warn' : 'fail', t(M.backupFailed(err.message)))
+    // a refusal for room says so in the person's language (QA TC-209: the English reason sat inside the Korean line)
+    if (err && (!lastB || err.at > lastB.createdAt)) add('backups', 'backups', t(M.backups), err.reason === 'plan_space' ? 'warn' : 'fail',
+      t(err.reason === 'disk_space' ? M.backupFailedNoSpace : err.reason === 'plan_space' ? M.backupFailedPlanSpace : M.backupFailed(err.message)))
     else if (!lastB) add('backups', 'backups', t(M.backups), 'warn', t(M.backupNone))
     else {
       const h = Math.floor((this.now().getTime() - Date.parse(lastB.createdAt)) / 3600_000)
       add('backups', 'backups', t(M.backups), h > 48 ? 'warn' : 'ok', h > 48 ? t(M.backupOld(h)) : t(M.backupOk(new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(lastB.createdAt)), lastB.scope)))
     }
     try {
-      const rr = JSON.parse(fs.readFileSync(path.join(L.dataDir, 'restore-result.json'), 'utf8')) as { ok: boolean; at: string; error?: string }
+      const rr = JSON.parse(fs.readFileSync(path.join(L.dataDir, 'restore-result.json'), 'utf8')) as { ok: boolean; at: string; error?: string; folderRules?: 'kept' | 'backup' }
       if (!rr.ok && this.now().getTime() - Date.parse(rr.at) < 7 * 86400_000) add('restore', 'backups', t(M.backups), 'fail', t(M.restoreFailed(rr.error ?? '')))
+      // the current folder permissions could not be kept (backup.ts keepFolderAccess): someone checks them
+      else if (rr.ok && rr.folderRules === 'backup' && this.now().getTime() - Date.parse(rr.at) < 7 * 86400_000) add('restore', 'backups', t(M.backups), 'warn', t(M.restoreFolderRules))
     } catch {}
 
     // updates
@@ -572,7 +758,18 @@ export class OpsService {
     else if (!this.updates.installed) add('update', 'update', t(M.update), 'ok', t(M.updateDev))
     else {
       const h = this.updates.history().at(-1)
-      if (h && h.result !== 'ok' && this.now().getTime() - Date.parse(h.at) < 7 * 86400_000) add('update', 'update', t(M.update), 'warn', t(M.updateRolledBack(h.to, h.detail ?? '')))
+      const recent = !!h && this.now().getTime() - Date.parse(h.at) < 7 * 86400_000
+      // the bootstrap records its stop as a roll-back "stopped: …" (native/cmd/mycel-bootstrap block()); this server
+      // runs, so it was started again since: say what happened in plain words, not the bootstrap's instructions
+      if (h && recent && h.result === 'rolled_back' && h.detail?.startsWith('stopped: ')) add('update', 'update', t(M.update), 'ok', t(M.updateStopped(h.to, this.ctx.version)))
+      // a Go back to an older version that came back to this one (rolled_back <older> -> <this>, QA TC-336): it runs
+      // fine, only the way back did not happen
+      else if (h && recent && h.result === 'rolled_back' && h.from && h.to === this.ctx.version && compareVersions(h.from, h.to) < 0) add('update', 'update', t(M.update), 'ok', t(M.goBackBounced(h.from, h.to, !this.updates.canRead(h.from), h.detail ?? '')))
+      else if (h && recent && h.result !== 'ok') add('update', 'update', t(M.update), 'warn', t(M.updateRolledBack(h.to, h.detail ?? '')))
+      // went forward again after a failed start (detail "started again after …"): the version plus that it recovered
+      // kept although the AI engine could not start, for a reason of this server (native/cmd/mycel-bootstrap engineHostDetail)
+      else if (h && recent && h.result === 'ok' && h.detail?.startsWith(ENGINE_HOST_DETAIL)) add('update', 'update', t(M.update), 'warn', t(M.updateEngineHost(this.ctx.version, h.detail.slice(ENGINE_HOST_DETAIL.length))))
+      else if (h && recent && h.result === 'ok' && h.detail?.startsWith('started again')) add('update', 'update', t(M.update), 'ok', `${t(M.updateOk(this.ctx.version))}. ${t(h.detail === 'started again after it was stopped' ? M.updateRestarted : M.updateRecovered)}`)
       else add('update', 'update', t(M.update), 'ok', t(M.updateOk(this.ctx.version)))
       const us = this.updates.status()
       // a Linux self-install: whether it updates by itself, and whether it takes unsigned versions (root/install.json
@@ -623,15 +820,19 @@ export class OpsService {
         return `${p.y}-${z(p.m)}-${z(p.d)} ${z(p.h)}:${z(p.min)} (${tz})`
       }
       const sp = systemPackagesDiagnostic(this.layout.rootDir, { by, when })
-      if (sp) add('system_packages', 'update', t(SYSTEM_PACKAGES_TEXT.label), sp.status, t(sp.text))
+      // waiting for the next update that does it by itself (the timer, the hosting service): a step ahead, not a warning
+      if (sp?.status === 'scheduled') ahead('system_packages', 'update', t(SYSTEM_PACKAGES_TEXT.label), 'scheduled', t(sp.text))
+      else if (sp) add('system_packages', 'update', t(SYSTEM_PACKAGES_TEXT.label), sp.status, t(sp.text))
     }
 
+    const bytesOrNull = (v: number | undefined) => (v === undefined ? null : Math.max(0, Math.floor(v)))
     return {
       version: this.ctx.version,
       host: { os: `${process.platform} ${os.release()}`, arch: process.arch, hostname: os.hostname() },
-      disk: { teamFolderFreeBytes: Math.max(0, Math.floor(cappedSnapshot()?.freeBytes ?? team.free)), dataFreeBytes: Math.max(0, Math.floor(data.free)) },
+      disk: { teamFolderFreeBytes: bytesOrNull(cappedSnapshot()?.freeBytes ?? team?.free), dataFreeBytes: bytesOrNull(data?.free) },
       queue: q,
       checks,
+      ...(errorReports() ? { errorReports: { host: errorReports()!.host } } : {}),
       generatedAt: this.now().toISOString(),
     }
   }
@@ -645,11 +846,12 @@ export class OpsService {
   }
 
   /** Linux: the team disk by its levels (system/storage.ts) instead of the Mac's absolute 10 GB rule. */
-  private linuxStorage(add: (id: string, group: string, label: string, status: CheckStatus, detail: string | null) => void, t: (x: Parameters<typeof tr>[1]) => string,
-    team: { free: number; total: number }, data: { free: number; total: number }) {
+  private linuxStorage(add: (id: string, group: string, label: string, status: CheckStatus, detail: string | null) => void,
+    ahead: (id: string, group: string, label: string, pending: 'setup' | 'scheduled', detail: string) => void, t: (x: Parameters<typeof tr>[1]) => string,
+    team: { free: number; total: number } | null, data: { free: number; total: number } | null, unknownText: string) {
     const one = (id: string, d: { free: number; total: number }) => {
       let real
-      try { real = snapshotOf(fs.statfsSync(id === 'disk.team' ? this.layout.teamRoot : this.layout.dataDir)) } catch { real = { totalBytes: d.total, freeBytes: d.free, usedBytes: d.total - d.free, percent: d.total ? Math.round(((d.total - d.free) / d.total) * 1000) / 10 : 0 } }
+      try { real = snapshotOf(diskStat(id === 'disk.team' ? this.layout.teamRoot : this.layout.dataDir)) } catch { real = { totalBytes: d.total, freeBytes: d.free, usedBytes: d.total - d.free, percent: d.total ? Math.round(((d.total - d.free) / d.total) * 1000) / 10 : 0 } }
       // the team disk by the view the writes are judged by (the plan's bytes on a larger disk), or Admin shows ok while
       // writes are refused
       const s = id === 'disk.team' ? planView(real) : real
@@ -663,42 +865,60 @@ export class OpsService {
         const realRefused = realFull || real.freeBytes < reserveBytes(real.totalBytes)
         add(id, 'disk', t(ML.storage), realRefused ? 'fail' : 'warn', t(realRefused ? ML.storageFull(s.freeBytes, pct) : ML.storageOverPlan(s.freeBytes, pct)))
       }
+      // a real disk at 95% fails before a grace period's warning: `fail` of disk.team is the one signal of a physically
+      // full disk the control plane gets (its "VM disk 95%" operator alert), since resources.diskUsed is the team's data
+      // with a plan (system/storage.ts) and TenantStatus has no field for the disk's own use
+      else if (realFull) add(id, 'disk', t(ML.storage), 'fail', t(ML.storageFull(s.freeBytes, pct)))
       // writes still work in the grace period, so the "refused" line of a full disk does not apply
       else if (state?.graceEndsAt) add(id, 'disk', t(ML.storage), 'warn', t(ML.storageGrace(s.freeBytes, pct, timeIn(state.graceEndsAt, teamTimeZone(this.ctx.db)))))
-      else if (realFull) add(id, 'disk', t(ML.storage), 'fail', t(ML.storageFull(s.freeBytes, pct)))
       else if (lvl === 'high' || lvl === 'full') add(id, 'disk', t(ML.storage), 'warn', t(ML.storageHigh(s.freeBytes, pct)))
       else add(id, 'disk', t(ML.storage), 'ok', t(ML.storageOk(s.freeBytes, pct)))
       return real
     }
-    const real = one('disk.team', team)
+    if (!team) add('disk.team', 'disk', t(ML.storage), 'warn', unknownText)
+    const real = team ? one('disk.team', team) : null
     // the data folder is on the same disk in every Linux install; a separate one gets its own line
-    if (data.total !== team.total || data.free !== team.free) one('disk.data', data)
+    if (!data) add('disk.data', 'disk', t(ML.storage), 'warn', unknownText)
+    else if (!team || data.total !== team.total || data.free !== team.free) one('disk.data', data)
+    if (!real) return
     const plan = planDiskBytes()
-    // a disk smaller than the plan means that a grow failed. A larger one is normal after a move to a smaller plan (a
-    // Proxmox disk cannot shrink), and the plan's bytes are enforced in software (system/storage.ts).
-    if (plan && (plan - real.totalBytes) / plan > 0.1) add('disk.plan', 'disk', t(ML.storage), 'warn', t(ML.storagePlanMismatch(real.totalBytes / 1024 ** 3, plan / 1024 ** 3)))
+    // A disk smaller than the plan: the hosting service has not grown or moved the server yet (a team that paid on the
+    // small shared server gets its plan file at once and moves a little later), or a grow failed. A larger one is normal
+    // after a move to a smaller plan (a Proxmox disk cannot shrink), and the plan's bytes are enforced in software
+    // (system/storage.ts). diskPlanCheck says which, from the control plane's own move state (notices.json).
+    if (!plan) return
+    const v = diskPlanCheck({ diskBytes: real.totalBytes, planBytes: plan, move: currentNotices()?.serverMove ?? null, planUpdatedAt: currentPlan()?.updatedAt ?? null, now: this.now().getTime() })
+    const diskGiB = real.totalBytes / 1024 ** 3, planGiB = plan / 1024 ** 3
+    if (v.kind === 'moving') ahead('disk.plan', 'disk', t(ML.storage), 'scheduled', t(ML.storageMoving(planGiB, v.minutesLeft)))
+    else if (v.kind === 'late') add('disk.plan', 'disk', t(ML.storage), 'warn', t(ML.storageMoveLate(diskGiB, planGiB)))
+    else if (v.kind === 'mismatch') add('disk.plan', 'disk', t(ML.storage), 'warn', t(ML.storagePlanMismatch(diskGiB, planGiB)))
   }
 
   /** Linux install: nftables, the launcher (systemd) and its sandbox report, kernel isolation, cron/at. */
   private async linuxChecks(add: (id: string, group: string, label: string, status: CheckStatus, detail: string | null) => void, t: (x: Parameters<typeof tr>[1]) => string,
     M: typeof MAC_M, hosted: boolean) {
     const L = this.layout
+    // the launcher first: its report says whether the rules are in effect right now (it tests them as the engine
+    // account), which the status file cannot tell after another tool flushed the table (QA TC-310)
+    let st: LauncherStatus | null = null
+    const sock = this.ctx.config.engine.launcherSock
+    const probe = sock ? await probeSocket(sock).catch(() => 'error' as const) : null
+    if (sock && probe === 'ok') st = await (this.o.launcherStatus ?? launcherStatus)(sock).catch(() => null)
+
     const fw = this.firewallStatus()
     if (!fs.existsSync(L.firewallStatusFile)) add('pf_anchor', 'pf_anchor', t(M.firewall), 'fail', t(M.firewallMissing))
     else if (!fw || this.now().getTime() - Date.parse(fw.at) > 15 * 60_000) add('pf_anchor', 'pf_anchor', t(M.firewall), 'fail', t(M.firewallStale))
-    else if (!fw.loaded || fw.rules === 0) add('pf_anchor', 'pf_anchor', t(M.firewall), 'fail', t(M.firewallOff(fw.error ?? (fw.loaded ? 'no rules' : 'not loaded'))))
+    else if (!fw.loaded || fw.rules === 0) add('pf_anchor', 'pf_anchor', t(M.firewall), 'fail', t(M.firewallOff(oneLineReason(fw.error ?? (fw.loaded ? 'no rules' : 'not loaded')))))
+    else if (st?.firewall?.live === false) add('pf_anchor', 'pf_anchor', t(M.firewall), 'fail', t(ML.firewallNotLive(oneLineReason(st.firewall.liveProblem ?? 'not in effect'), hosted)))
     else add('pf_anchor', 'pf_anchor', t(M.firewall), 'ok', t(ML.firewallOkLinux(fw.rules, fw.proxyPort)))
 
-    let st: LauncherStatus | null = null
-    const sock = this.ctx.config.engine.launcherSock
     if (sock) {
-      const r = await probeSocket(sock).catch(() => 'error' as const)
+      const r = probe
       if (r === 'ok') add('launcher', 'launcher', t(M.launcher), 'ok', t(M.launcherOk))
       else if (r === 'missing' || r === 'refused') add('launcher', 'launcher', t(M.launcher), 'fail', t(M.launcherNotRunning(L.label, null, L.unitDir)))
       else if (r === 'denied') add('launcher', 'launcher', t(M.launcher), 'fail', t(M.launcherDenied))
       else if (r === 'timeout') add('launcher', 'launcher', t(M.launcher), 'warn', t(M.launcherTimeout))
       else if (r !== 'too_long') add('launcher', 'launcher', t(M.launcher), 'fail', t(M.launcherDown))
-      if (r === 'ok') st = await (this.o.launcherStatus ?? launcherStatus)(sock).catch(() => null)
     }
     const bad: CheckStatus = hosted ? 'fail' : 'warn'
     if (!st) add('sandbox', 'sandbox', t(M.sandbox), 'unknown', t(ML.sandboxUnknown))
@@ -761,6 +981,7 @@ export class OpsService {
       overall: worst(d.checks.filter((x) => x.status !== 'unknown').map((x) => x.status)),
       problems: d.checks.filter((x) => x.status === 'fail' || x.status === 'warn').map((x) => `${x.label}: ${x.detail ?? x.status}`).slice(0, 20),
       checks: d.checks.map((x) => ({ id: x.id.slice(0, 64), status: x.status })).slice(0, 100),
+      activity: activityFacts({ db: this.ctx.db, connections: this.ctx.services.realtime.openSockets?.() ?? 0, busy: d.queue.running + d.queue.queued > 0 || this.backups.busy }),
       locale,
     }
   }
@@ -786,20 +1007,28 @@ export class OpsService {
     return 120 + (crypto.createHash('sha256').update(installId(this.ctx.db)).digest().readUInt16BE(0) % 180)
   }
 
-  /** Nightly backup: once a day after the start time in the team's time zone (or any time when the last one is over
-   * 30 h old). */
+  /** Nightly backup (QA TC-4755): the first one right after install (no daily backup yet); after that once a night: when
+   * the last daily backup was in an earlier night than now. The night of an instant is the team-local date of (wall
+   * time - start), so a server that is on runs at the start time (03:00, or the hosted tenant's window start) every
+   * night, and one that was off at the start time runs at the first check after it is back. A start near midnight is one
+   * night across the date change; a DST night that repeats an hour does not run twice, and one that skips the start
+   * hour runs at the first check after it. The night of the last one must be earlier than tonight (not only differ). Backups dated after now (a clock that ran ahead and was set back) do not
+   * count. The old rule ("20 h since the last one and after the start time") was true until midnight, and the backup
+   * time walked 4 h earlier every day into working hours. */
   shouldRunDailyBackup(): boolean {
     const now = this.now()
-    const last = this.backups.metas().filter((m) => m.kind === 'daily').at(-1)
-    const age = last ? now.getTime() - Date.parse(last.createdAt) : Infinity
-    if (age < 20 * 3600_000) return false
+    const last = this.backups.metas().filter((m) => m.kind === 'daily' && Date.parse(m.createdAt) <= now.getTime()).at(-1)
     // a failed attempt waits an hour (this check runs every 10 minutes; without the wait a backup that keeps failing
-    // read and compressed the whole team folder six times an hour)
+    // read and compressed the whole team folder six times an hour); an error dated after now does not block
     const err = this.backups.lastError()
     const errAt = err ? Date.parse(err.at) : NaN
-    if (Number.isFinite(errAt) && now.getTime() - errAt < DAILY_BACKUP_RETRY_MS && (!last || errAt > Date.parse(last.createdAt))) return false
-    const p = zonedParts(now, teamTimeZone(this.ctx.db))
-    return p.h * 60 + p.min >= this.backupStartMinute() || age > 30 * 3600_000
+    if (Number.isFinite(errAt) && errAt <= now.getTime() && now.getTime() - errAt < DAILY_BACKUP_RETRY_MS && (!last || errAt > Date.parse(last.createdAt))) return false
+    if (!last) return true
+    const tz = teamTimeZone(this.ctx.db), start = this.backupStartMinute()
+    const night = (t: Date) => { const q = zonedParts(t, tz); return new Date(Date.UTC(q.y, q.m - 1, q.d, q.h, q.min) - start * 60_000).toISOString().slice(0, 10) }
+    // later, not only different: on the night clocks go back, a start inside the repeated hour (02:30) sees the date
+    // before for the next half hour (02:00–02:29 the second time); that must not count as a new night
+    return night(now) > night(new Date(last.createdAt))
   }
 
   start() {
@@ -807,9 +1036,23 @@ export class OpsService {
     const status = () => this.writeStatusFile().catch((e) => log.warn('status file not written', { err: e }))
     void status()
     this.timers.push(setInterval(status, 30_000))
+    // what a backup the last stop (or a power loss) interrupted left behind; the next backup's prune does the same
+    try { this.backups.removeUnfinished() } catch (e) { log.warn('unfinished backups not removed', { err: e }) }
+    // an update job whose version did not stay (a Go back that bounced, a version the bootstrap sent back): failed, with
+    // what happened (update-job.ts settleUpdateJob, QA TC-336)
+    if (this.updates.installed) {
+      try {
+        const id = settleUpdateJob({ db: this.ctx.db, running: this.ctx.version, history: this.updates.history(), now: this.now(), canRead: (v) => this.updates.canRead(v), locale: (u) => this.jobLocale(u) })
+        if (id) log.warn('the last update job did not stay: marked failed', { job: id, running: this.ctx.version })
+      } catch (e) { log.warn('update job not checked', { err: e }) }
+    }
     this.timers.push(setInterval(() => {
       if (!this.shouldRunDailyBackup()) return
       this.backups.run({ kind: 'daily', scope: 'full' }).catch((e) => log.error('daily backup failed', { err: e }))
+        // then the folder sync's nightly upkeep: purges from history, repack (sync/rewrite.ts; never throws)
+        .finally(() => syncUpkeep(this.ctx))
+        // a new backup (and the old ones it dropped) leaves the plan's figure now, not at the next hourly measurement
+        .finally(() => this.storage.measure().catch((e) => log.warn('storage measurement failed', { err: e })))
     }, 10 * 60_000))
     // storage: what uses the space 5 minutes after start, then hourly; the 80% notice and the grace state of a team over
     // its plan's limit are checked every 10 minutes
@@ -852,6 +1095,28 @@ export class OpsService {
       }, WINDOWS_FIRST_MS)
       this.timers.push(firstOffer as unknown as ReturnType<typeof setInterval>)
     }
+    // the dev environment's caches and the build folders of idle chats (system/devenv-clean.ts): 20 minutes after start,
+    // then hourly
+    let cleaning = false
+    const clean = () => {
+      if (cleaning) return
+      cleaning = true
+      void cleanDevenv({
+        base: srtConfig().base, now: () => this.now().getTime(), log: log,
+        busy: () => busyOwners(this.ctx),
+        chatActivity: (id) => {
+          const r = this.ctx.db.query('SELECT c.updated_at AS u, (SELECT MAX(started_at) FROM turns WHERE chat_id = c.id) AS t FROM chats c WHERE c.id = ?').get(id) as { u: string | null; t: string | null } | null
+          return r ? Math.max(Date.parse(r.u ?? '') || 0, Date.parse(r.t ?? '') || 0) : null
+        },
+      }).catch((e) => log.warn('dev environment clean-up failed', { err: e })).finally(() => { cleaning = false })
+    }
+    const firstClean = setTimeout(() => {
+      clean()
+      const hourly = setInterval(clean, 60 * 60_000)
+      ;(hourly as unknown as { unref?: () => void }).unref?.()
+      this.timers.push(hourly)
+    }, 20 * 60_000)
+    this.timers.push(firstClean as unknown as ReturnType<typeof setInterval>)
     // retention: old audit / tool / turn / token / job rows (system/retention.ts), hourly
     this.timers.push(setInterval(() => {
       try { const r = pruneOld(this.ctx.db); if (Object.values(r).some((n) => n > 0)) log.info('retention sweep', { ...r }) } catch (e) { log.warn('retention sweep failed', { err: e }) }

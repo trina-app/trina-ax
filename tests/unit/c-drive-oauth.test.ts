@@ -109,6 +109,7 @@ test('cancelling a refresh waiter returns promptly without cancelling other wait
   expect(fake.refreshCount).toBe(1)
 })
 test('callback rejects anonymous or other-person browsers, never reflects secrets, and another own session cannot complete it', async () => {
+  h.ctx.db.query("UPDATE users SET email='alice@example.test' WHERE username='olga'").run()
   const f = await c.call('POST', base + '/authorize', {}), cb = fake.authorize(f.authorizationUrl)
   const callbackUrl = base + '/callback?' + new URLSearchParams(cb)
   expect((await h.fetch(callbackUrl)).status).toBe(400)
@@ -121,7 +122,9 @@ test('callback rejects anonymous or other-person browsers, never reflects secret
   const second = h.client(); await second.login('olga', OWNER_PW)
   expect((await second.try('GET', `${base}/flows/${f.flowId}`)).status).toBe(404)
   expect((await second.try('POST', `${base}/flows/${f.flowId}/complete`, {})).status).toBe(404)
-  expect((await c.call('POST', `${base}/flows/${f.flowId}/complete`, {})).status).toBe('connected')
+  // the return in the browser of the session that started it connected it already (no second trip to confirm)
+  expect((await c.call('GET', `${base}/flows/${f.flowId}`)).state).toBe('completed')
+  expect((await c.call('GET', base)).status).toBe('connected')
   const csrf = await h.fetch(base + '/authorize', { method: 'POST', headers: { cookie: c.cookie!, 'content-type': 'application/json' }, body: '{}' })
   expect(csrf.status).toBe(403)
   const output = logs.join('\n')
@@ -140,6 +143,18 @@ test('disconnect immediately clears local data and blocks reconnect until revoca
   expect(() => svc.authorize(user, session)).not.toThrow()
   expect(h.ctx.db.query('SELECT count(*) n FROM drive_connections').get()).toEqual({ n: 0 })
 })
+test('disconnect does not revoke a grant that backs a live team Drive share of the person', async () => {
+  await connect()
+  const user = (h.ctx.db.query('SELECT user_id FROM drive_connections').get() as { user_id: string }).user_id
+  const now = new Date().toISOString()
+  h.ctx.db.query("INSERT INTO drive_team_shares (id, name, owner_user_id, config_key, account, scopes, secret_enc, key_version, folders, status, version, expires_at, created_at, updated_at) VALUES ('share-1', 'Sales', ?, 'k', '{}', 'drive.readonly', 'sealed', 1, '[]', 'connected', 1, '2099-01-01', ?, ?)").run(user, now, now)
+  expect((await svc.disconnect(user)).revocation).toBe('not_needed')
+  expect(fake.revoked).toBe(false)
+  // a share that already stopped (its tokens gone) keeps nothing: the last sign-in is revoked
+  h.ctx.db.query("UPDATE drive_team_shares SET secret_enc=NULL, status='needs_reconnect' WHERE id='share-1'").run()
+  await connect()
+  expect((await svc.disconnect(user)).revocation).toBe('revoked')
+})
 test('reconnect notification deduplicates the durable episode without account or token metadata', async () => {
   await connect()
   const user = (h.ctx.db.query('SELECT user_id FROM drive_connections').get() as { user_id: string }).user_id
@@ -149,4 +164,19 @@ test('reconnect notification deduplicates the durable episode without account or
   const rows = h.ctx.db.query("SELECT * FROM notification_inbox WHERE user_id=? AND event_type='connection.reconnect'").all(user)
   expect(rows).toHaveLength(1)
   expect(JSON.stringify(rows)).not.toContain('CANARY'); expect(JSON.stringify(rows)).not.toContain('alice@example.test')
+})
+test('a deleted account: its Drive sign-in goes and is revoked at Google, though the account is no longer active (account cleanup)', async () => {
+  await connect()
+  const user = (h.ctx.db.query('SELECT user_id FROM drive_connections').get() as { user_id: string }).user_id
+  // as removeAccount leaves it: a tombstone, no longer active (Disconnect itself would refuse)
+  h.ctx.db.query("UPDATE users SET status='disabled', deleted_at=? WHERE id=?").run(new Date().toISOString(), user)
+  await expect(svc.disconnect(user)).rejects.toThrow()
+  await svc.forgetAccount(user)
+  expect(svc.store.connection(user)).toBeNull()
+  expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM drive_oauth_flows WHERE user_id=?').get(user)).toEqual({ n: 0 })
+  expect(fake.revoked).toBe(true)
+  // nothing left: a second run asks Google nothing
+  const calls = fake.calls.length
+  await svc.forgetAccount(user)
+  expect(fake.calls.length).toBe(calls)
 })

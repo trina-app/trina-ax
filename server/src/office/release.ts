@@ -3,7 +3,9 @@
 // installs anything. <dir> is RELEASE_CHANNEL.officeDir.
 //
 //   <feed>/<dir>/<channel>.json        the signed manifest of the channel (stable | beta), no-cache
-//   <feed>/<dir>/<version>/<file>      the office zip, the Windows installer and its electron-updater latest.yml;
+//   <feed>/<dir>/<version>/<file>      the office zip, the Windows installer and its electron-updater latest.yml, the
+//                                      Mac dmg, its update zip and latest-mac.yml, the Linux .deb and AppImage
+//                                      files (x64, arm64) with latest-linux.yml and latest-linux-arm64.yml;
 //                                      never overwritten once published (publish.ts refuses a different file)
 //
 // <channel>.json is one object, {format: 1, payload: "<JSON text>", keyId, sig}: an Ed25519 signature over the exact
@@ -15,6 +17,7 @@ import crypto from 'node:crypto'
 import { z } from 'zod'
 import { compareVersions, keyId } from '../system/update'
 import { PRODUCT, RELEASE_CHANNEL } from '@mycel/shared'
+import { openSignedManifest } from '@mycel/shared/release-manifest'
 import { RELEASE_KEYS } from '../system/release-keys'
 import { FeedRollout } from '../system/rollout'
 
@@ -58,6 +61,16 @@ export const OfficeRelease = z.object({
   office: z.array(ReleaseFile.extend({ arch: z.enum(['universal', 'arm64', 'amd64']) })).min(1),
   /** the Windows desktop app the Mac offers its desks (data/downloads), with electron-updater's latest.yml */
   windows: z.object({ version: Version, installer: ReleaseFile, latestYml: ReleaseFile }).nullable().default(null),
+  /** the Mac desktop app (Developer ID signed and notarized, since 0.5.5): the dmg people download, and the zip with
+   * electron-updater's latest-mac.yml that a team server puts into data/downloads so the desks' Mac apps update from it
+   * (system/windows-app.ts, office/update.ts offerMac). Absent before 0.5.5; servers that do not know it drop it. */
+  mac: z.object({ version: Version, dmg: ReleaseFile, zip: ReleaseFile, latestYml: ReleaseFile }).nullish(),
+  /** the Linux desktop app (docs/decisions/20261119-linux-desktop-app.md): the .deb and the AppImage of each processor,
+   * and electron-updater's latest-linux.yml / latest-linux-arm64.yml. A team server puts the two AppImages and the two
+   * yml files into data/downloads (office/update.ts offerLinux), so the desks' AppImages update from it; a .deb only
+   * reads `version` and says that a new one is out. Flat: scripts/release/publish.ts reads each value as one file.
+   * Absent before it shipped; servers that do not know it drop it. */
+  linux: z.object({ version: Version, appImageX64: ReleaseFile, appImageArm64: ReleaseFile, debX64: ReleaseFile, debArm64: ReleaseFile, latestYml: ReleaseFile, latestYmlArm64: ReleaseFile }).nullish(),
   /** staged roll-out (system/rollout.ts, the same rule as a Linux server's): the nightly run takes the release when it
    * is this Mac's turn. Absent: every office at once. Offices that do not know it drop it (zod strips unknown keys). */
   rollout: FeedRollout,
@@ -68,12 +81,6 @@ export const SignedManifest = z.object({ format: z.literal(1), payload: z.string
 export type SignedManifest = z.infer<typeof SignedManifest>
 
 export class ReleaseError extends Error { name = 'ReleaseError' }
-
-function publicKey(b64: string): crypto.KeyObject {
-  const raw = Buffer.from(b64, 'base64')
-  if (raw.length !== 32) throw new ReleaseError('release key must be 32 bytes')
-  return crypto.createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), raw]), format: 'der', type: 'spki' })
-}
 
 /** raw base64 public key of an Ed25519 private key (PKCS#8 PEM) */
 export function publicKeyOf(privatePem: string): string {
@@ -108,23 +115,29 @@ export interface VerifyContext {
  * its URL. Throws ReleaseError saying why not; returns the release.
  */
 export function verifyRelease(text: string, o: VerifyContext): OfficeRelease {
-  if (!o.keys.length) throw new ReleaseError('no release key in this build')
-  let env: SignedManifest
-  try { env = SignedManifest.parse(JSON.parse(text)) } catch { throw new ReleaseError('the release manifest is not a signed manifest') }
-  const k = o.keys.find((x) => keyId(Buffer.from(x, 'base64')) === env.keyId)
-  if (!k) throw new ReleaseError(`the release manifest is signed with an unknown key (${env.keyId})`)
-  if (!crypto.verify(null, Buffer.from(env.payload, 'utf8'), publicKey(k), Buffer.from(env.sig, 'base64'))) throw new ReleaseError('the release manifest signature does not verify')
+  const env = openSignedManifest(text, o.keys) // shared/src/release-manifest.ts: the desktop app checks it the same way
+  if (!env.ok) throw new ReleaseError(env.reason)
   let r: OfficeRelease
   try { r = OfficeRelease.parse(JSON.parse(env.payload)) } catch (e) { throw new ReleaseError(`the release manifest is signed but not readable by this version: ${(e as Error).message.slice(0, 300)}`) }
   if (r.channel !== o.channel) throw new ReleaseError(`the ${o.channel} manifest is a ${r.channel} release`)
   if (compareVersions(r.minFrom, r.version) > 0) throw new ReleaseError(`minFrom ${r.minFrom} is newer than the release ${r.version}`)
   const base = o.feed.replace(/\/+$/, '') + '/'
-  const files = [...r.office, ...(r.windows ? [r.windows.installer, r.windows.latestYml] : [])]
-  for (const f of files) {
+  for (const f of releaseFiles(r)) {
     if (!f.url.startsWith(base)) throw new ReleaseError(`${f.file} is not on the release feed (${f.url})`)
     if (decodeURIComponent(new URL(f.url).pathname.split('/').pop() ?? '') !== f.file) throw new ReleaseError(`${f.url} does not name ${f.file}`)
   }
   return r
+}
+
+/** every file a release names (the office zips, the Windows app's two, the Mac app's three, the Linux app's six) */
+export function releaseFiles(r: Pick<OfficeRelease, 'office' | 'windows' | 'mac'> & Partial<Pick<OfficeRelease, 'linux'>>): ReleaseFile[] {
+  const l = r.linux
+  return [
+    ...r.office,
+    ...(r.windows ? [r.windows.installer, r.windows.latestYml] : []),
+    ...(r.mac ? [r.mac.dmg, r.mac.zip, r.mac.latestYml] : []),
+    ...(l ? [l.appImageX64, l.appImageArm64, l.debX64, l.debArm64, l.latestYml, l.latestYmlArm64] : []),
+  ]
 }
 
 /** What an installed version should do with a verified release. */

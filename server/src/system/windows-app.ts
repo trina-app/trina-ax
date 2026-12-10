@@ -21,6 +21,11 @@
 // `admin.js desktop-refresh`, also with `--from /full/path` for a server without internet (the manifest and the two files
 // copied there; checked the same way). Admin › System › Diagnostics shows the last result ("Windows app").
 // Existing Windows apps need nothing new: they already ask /downloads/latest.yml every 4 hours.
+// The Mac app (Developer ID signed since 0.5.5) the same way, in the same run and from the same verified manifest: its
+// update zip and latest-mac.yml (office/update.ts offerMac), when the release names one that is not newer than this
+// server. Its outcome is kept as `mac` in data/desktop-windows.json and logged; it never changes the Windows result.
+// The Linux app the same way: its two AppImages with latest-linux.yml and latest-linux-arm64.yml (office/update.ts
+// offerLinux, not the .deb files), kept and logged as `linux`.
 // The hosted service: its control plane updates a tenant by running `mycel-ctl update` in it (the tenant fetches the
 // bundle from the same feed itself; its firewall lets https out), and every update restarts the server, so a tenant
 // does only the run after a start: never the 6-hourly one, never a release newer than itself, its own channel.
@@ -31,10 +36,11 @@ import path from 'node:path'
 import { PRODUCT } from '@mycel/shared'
 import type { Locale } from '@mycel/shared/api'
 import type { AppConfig } from '../app-config'
-import { DEFAULT_FEED, OFFICE_RELEASE_KEYS, ReleaseError, type Channel } from '../office/release'
-import { fetchManifest, NotPublished, offerWindows, readIndex, UpdateFailure, type FetchLike, type StatfsLike } from '../office/update'
+import { DEFAULT_FEED, OFFICE_RELEASE_KEYS, ReleaseError, type Channel, type OfficeRelease } from '../office/release'
+import { dropUnnamedLinux, dropUnnamedMac, fetchManifest, manifestForFolder, NotPublished, offerLinux, offerMac, offerWindows, readIndex, UpdateFailure, type FetchLike, type StatfsLike } from '../office/update'
 import { isHosted } from './deployment'
 import { compareVersions } from './update'
+import { koText } from '@mycel/shared/ko-particle'
 
 export const WINDOWS_FIRST_MS = 15 * 60_000
 export const WINDOWS_EVERY_MS = 6 * 3600_000
@@ -63,7 +69,7 @@ export function feedRootOf(feedUrl: string | null | undefined): string | null {
 
 type WindowsCfg = Pick<AppConfig, 'mode' | 'office' | 'update'> & { deployment?: AppConfig['deployment'] }
 
-/** Where a Linux server's Windows app comes from (GET /api/me server.windowsApp, the owner's hint in Settings > Apps):
+/** Where a Linux server's Windows app comes from (GET /api/me server.windowsApp, the owner's hint in Settings > Apps and about):
  * 'feed' = by itself from the release feed (a self-installed server, or a hosted tenant), 'folder' = a self-installed
  * server whose server.json names no feed (the owner copies the release's files in: desktop-refresh --from), null = none
  * (office Mac, dev, a Mac role-account install, a hosted tenant without a feed: its owner has no shell). */
@@ -95,7 +101,12 @@ interface WindowsState {
   last: (WindowsAppResult & { at: string }) | null
   /** the version whose files failed last (held for WINDOWS_HOLD_MS) */
   failed: { version: string; at: string; message: string } | null
+  /** the Mac app's update (offerMac): the last outcome, and the version whose files failed last (held the same way) */
+  mac?: AppState
+  /** the Linux app's AppImages (offerLinux), the same way */
+  linux?: AppState
 }
+type AppState = { last: (WindowsAppResult & { at: string }) | null; failed: { version: string; at: string; message: string } | null }
 
 export interface WindowsAppOptions {
   dataDir: string
@@ -120,7 +131,11 @@ export const windowsStateFile = (dataDir: string) => path.join(dataDir, 'desktop
 export function readWindowsState(dataDir: string): WindowsState {
   let raw: Partial<WindowsState> | null = null
   try { raw = JSON.parse(fs.readFileSync(windowsStateFile(dataDir), 'utf8')) } catch {}
-  return { lastCheckAt: raw?.lastCheckAt ?? null, last: raw?.last ?? null, failed: raw?.failed ?? null }
+  return {
+    lastCheckAt: raw?.lastCheckAt ?? null, last: raw?.last ?? null, failed: raw?.failed ?? null,
+    ...(raw?.mac ? { mac: { last: raw.mac.last ?? null, failed: raw.mac.failed ?? null } } : {}),
+    ...(raw?.linux ? { linux: { last: raw.linux.last ?? null, failed: raw.linux.failed ?? null } } : {}),
+  }
 }
 
 function writeWindowsState(dataDir: string, s: WindowsState) {
@@ -185,6 +200,33 @@ export async function refreshWindowsApp(o: WindowsAppOptions): Promise<WindowsAp
     log(`Windows app: ${r.kind}${r.version ? ` ${r.version}` : ''}${r.message ? `: ${r.message}` : ''}`)
     return r
   }
+  /** the Mac or Linux app's update from the same verified release (see the header); never throws */
+  const appStep = async <A extends { version: string }>(key: 'mac' | 'linux', label: string, part: A | null | undefined, r: OfficeRelease,
+    offer: (dir: string, tmp: string, a: A, d: { fetch: FetchLike; log: (s: string) => void }, x: { statfs?: StatfsLike; signed?: ReturnType<typeof manifestForFolder> }) => Promise<{ kind: 'offered' | 'current' | 'newer'; version: string } | { kind: 'no-room'; message: string }>,
+    drop: (dir: string, r: OfficeRelease, log: (s: string) => void) => void) => {
+    const dir = o.downloadsDir ?? downloadsDirOf(o.dataDir)
+    if (!part) { try { drop(dir, r, log) } catch {} ; return }
+    const a = part
+    const app = st[key] ?? { last: null, failed: null }
+    st[key] = app
+    const record = (x: WindowsAppResult) => { app.last = { ...x, at: now().toISOString() }; log(`${label}: ${x.kind} ${x.version ?? ''}${x.message ? `: ${x.message}` : ''}`) }
+    if (compareVersions(a.version, o.version) > 0) return record({ kind: 'ahead', version: a.version, message: `this server runs ${o.version}` })
+    const f = app.failed
+    if (!o.force && f && f.version === a.version && now().getTime() - Date.parse(f.at) < WINDOWS_HOLD_MS) return record({ kind: 'held', version: a.version, message: f.message })
+    try {
+      const res = await offer(dir, path.join(work, key), a, { fetch: o.fetch ?? ((u, i) => fetch(u, i)), log }, { statfs: o.statfs, signed: manifestForFolder(dir, r) })
+      if (res.kind === 'no-room') return record({ kind: 'no-room', version: a.version, message: res.message })
+      if (res.kind === 'offered') app.failed = null
+      record({ kind: res.kind, version: res.version, message: null })
+    } catch (e) {
+      const msg = (e as Error).message
+      const local = typeof (e as NodeJS.ErrnoException).code === 'string'
+      if (!local && !/^download [^:\s]+: /.test(msg)) app.failed = { version: a.version, at: now().toISOString(), message: msg.slice(0, 500) }
+      record({ kind: 'failed', version: a.version, message: msg })
+    }
+  }
+  const macStep = (r: OfficeRelease) => appStep('mac', 'Mac app', r.mac, r, offerMac, dropUnnamedMac)
+  const linuxStep = (r: OfficeRelease) => appStep('linux', 'Linux app', r.linux, r, offerLinux, dropUnnamedLinux)
   try {
     const deps = { fetch: o.fetch ?? ((u: string, i?: RequestInit) => fetch(u, i)) }
     const keys = o.keys ?? OFFICE_RELEASE_KEYS
@@ -210,13 +252,15 @@ export async function refreshWindowsApp(o: WindowsAppOptions): Promise<WindowsAp
         if (!(e instanceof NotPublished)) return done({ kind: 'failed', version: null, message: e instanceof ReleaseError || e instanceof UpdateFailure ? e.message : String(e) })
       }
     }
+    await macStep(r)
+    await linuxStep(r)
     const w = r.windows
     if (!w) return done({ kind: 'none', version: r.version, message: `release ${r.version} has no Windows app` })
     if (compareVersions(w.version, o.version) > 0) return done({ kind: 'ahead', version: w.version, message: `this server runs ${o.version}; the Windows app ${w.version} follows when the server has it` })
     const f = st.failed
     if (!o.force && f && f.version === w.version && now().getTime() - Date.parse(f.at) < WINDOWS_HOLD_MS) return done({ kind: 'held', version: w.version, message: `failed at ${f.at} (${f.message}); tried again a day later` })
     try {
-      const res = await offerWindows(o.downloadsDir ?? downloadsDirOf(o.dataDir), path.join(work, 'windows'), w, { fetch: o.fetch ?? ((u, i) => fetch(u, i)), log }, { statfs: o.statfs })
+      const res = await offerWindows(o.downloadsDir ?? downloadsDirOf(o.dataDir), path.join(work, 'windows'), w, { fetch: o.fetch ?? ((u, i) => fetch(u, i)), log }, { statfs: o.statfs, signed: manifestForFolder(o.downloadsDir ?? downloadsDirOf(o.dataDir), r) })
       if (res.kind === 'no-room') return done({ kind: 'no-room', version: w.version, message: res.message })
       if (res.kind === 'offered') st.failed = null
       return done({ kind: res.kind, version: res.version, message: res.kind === 'newer' ? `newer than the release's ${w.version}` : null })
@@ -257,31 +301,34 @@ type T = Record<Locale, string>
 const cmd = '`trina_admin desktop-refresh`'
 const cmdForce = '`trina_admin desktop-refresh --force`'
 /** Admin › System › Diagnostics, "Windows app" (ops.ts): what the last run did, so the owner sees why no installer is
- * offered (Settings › Apps points here). */
+ * offered (Settings › Apps and about points here). */
 export const WINDOWS_TEXT = {
-  label: { ko: 'Windows 앱', en: 'Windows app', id: 'Aplikasi Windows', ja: 'Windowsアプリ', es: 'Aplicación de Windows' } as T,
-  offered: (v: string): T => ({
+  label: { ko: 'Windows 앱', en: 'Windows app', id: 'Aplikasi Windows', ja: 'Windowsアプリ', es: 'Aplicación de Windows', zh: "Windows 应用" } as T,
+  offered: (v: string): T => koText({
     ko: `Windows 앱 ${v}을(를) 이 서버에서 받을 수 있고, 팀원의 Windows 앱은 여기서 스스로 업데이트해요.`,
     en: `The Windows app ${v} is offered by this server; the desks' Windows apps update from it by themselves.`,
     id: `Aplikasi Windows ${v} tersedia dari server ini; aplikasi Windows di meja tim memperbarui dirinya dari sini.`,
     ja: `Windowsアプリ${v}をこのサーバーから配布しています。各端末のWindowsアプリはここから自動で更新されます。`,
     es: `Este servidor ofrece la aplicación de Windows ${v}; las aplicaciones de Windows de los puestos se actualizan solas desde aquí.`,
+    zh: `这台服务器提供 Windows 应用${v}；各电脑上的 Windows 应用会自动从这里更新。`,
   }),
-  newer: (v: string): T => ({
+  newer: (v: string): T => koText({
     ko: `직접 올린 더 새 Windows 앱 ${v}을(를) 그대로 둬요.`,
     en: `A newer Windows app put here by hand (${v}) stays as it is.`,
     id: `Aplikasi Windows yang lebih baru yang ditaruh manual (${v}) dibiarkan.`,
     ja: `手動で置いた新しいWindowsアプリ（${v}）はそのままにします。`,
     es: `Se mantiene la aplicación de Windows más reciente puesta a mano (${v}).`,
+    zh: `手动放在这里的较新 Windows 应用（${v}）保持不变。`,
   }),
-  ahead: (v: string, server: string): T => ({
+  ahead: (v: string, server: string): T => koText({
     ko: `Windows 앱 ${v}은(는) 이 서버가 ${v}로 업데이트되면 들어와요(지금 ${server}).`,
     en: `The Windows app ${v} comes once this server runs ${v} (it runs ${server}).`,
     id: `Aplikasi Windows ${v} hadir setelah server ini menjalankan ${v} (sekarang ${server}).`,
     ja: `Windowsアプリ${v}は、このサーバーが${v}になると配布されます（現在${server}）。`,
     es: `La aplicación de Windows ${v} llegará cuando este servidor ejecute ${v} (ahora ${server}).`,
+    zh: `这台服务器运行${v}后才会提供 Windows 应用${v}（当前运行${server}）。`,
   }),
-  none: { ko: '릴리스 피드에 이 릴리스의 Windows 앱이 없어요.', en: 'The release feed has no Windows app for this release.', id: 'Feed rilis tidak punya aplikasi Windows untuk rilis ini.', ja: 'リリースフィードにこのリリースのWindowsアプリがありません。', es: 'El canal de versiones no tiene aplicación de Windows para esta versión.' } as T,
+  none: { ko: '릴리스 피드에 이 릴리스의 Windows 앱이 없어요.', en: 'The release feed has no Windows app for this release.', id: 'Feed rilis tidak punya aplikasi Windows untuk rilis ini.', ja: 'リリースフィードにこのリリースのWindowsアプリがありません。', es: 'El canal de versiones no tiene aplicación de Windows para esta versión.', zh: "发布源中没有这个版本的 Windows 应用。" } as T,
   failed: (why: string, force = false): T => {
     const c = force ? cmdForce : cmd
     return {
@@ -290,6 +337,7 @@ export const WINDOWS_TEXT = {
       id: `Aplikasi Windows tidak tersedia: ${why}. Setelah diperbaiki, jalankan ${c} di server (docs/INSTALL-LINUX.en.md, "Windows app").`,
       ja: `Windowsアプリを配布できませんでした：${why}。修正後、サーバーで${c}を実行してください（docs/INSTALL-LINUX.en.md「Windows app」）。`,
       es: `La aplicación de Windows no se ofrece: ${why}. Después de corregirlo, ejecute ${c} en el servidor (docs/INSTALL-LINUX.en.md, «Windows app»).`,
+      zh: `未提供 Windows 应用：${why}。修复后，请在服务器上运行${c}（docs/INSTALL-LINUX.en.md，“Windows app”）。`,
     }
   },
   /** a hosted tenant: its owner has no shell, the run after the next update tries again */
@@ -299,14 +347,16 @@ export const WINDOWS_TEXT = {
     id: `Aplikasi Windows tidak tersedia: ${why}. Dicoba lagi setelah pembaruan server tim berikutnya; jika tetap begini, hubungi dukungan.`,
     ja: `Windowsアプリを配布できませんでした：${why}。チームサーバーの次回の更新後に再試行します。解決しない場合はサポートにお問い合わせください。`,
     es: `La aplicación de Windows no se ofrece: ${why}. Se volverá a intentar después de la próxima actualización del servidor del equipo; si sigue así, contacte con soporte.`,
+    zh: `未提供 Windows 应用：${why}。团队服务器下次更新后会重试；如果一直这样，请联系支持团队。`,
   }),
   /** the folder still offers an app; only the last look at the feed failed */
-  checkFailed: (v: string, why: string): T => ({
+  checkFailed: (v: string, why: string): T => koText({
     ko: `Windows 앱 ${v}을(를) 이 서버에서 받을 수 있어요. 마지막 릴리스 피드 확인은 실패했어요: ${why}`,
     en: `The Windows app ${v} is offered by this server. The last look at the release feed failed: ${why}`,
     id: `Aplikasi Windows ${v} tersedia dari server ini. Pemeriksaan feed rilis terakhir gagal: ${why}`,
     ja: `Windowsアプリ${v}をこのサーバーから配布しています。前回のリリースフィードの確認は失敗しました：${why}`,
     es: `Este servidor ofrece la aplicación de Windows ${v}. La última consulta del canal de versiones falló: ${why}`,
+    zh: `这台服务器提供 Windows 应用${v}。上次查看发布源失败：${why}`,
   }),
 }
 

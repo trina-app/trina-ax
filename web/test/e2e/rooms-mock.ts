@@ -2,6 +2,7 @@
 // through page.route, contract-shaped, and the messages sent to it kept for the spec to read. The signed-in owner (olga)
 // is a member; the others are people of this room only (not in the directory).
 import type { Page } from '@playwright/test'
+import { reportBrowserAnswers } from './coverage-report'
 
 export const ROOM_ID = '019a5f00-0000-7000-8000-00000000a001'
 const T0 = Date.parse('2026-11-05T09:00:00.000Z')
@@ -10,7 +11,11 @@ let seq = 100
 
 export interface MockRoom {
   /** the bodies of POST /api/rooms/:id/messages, in order */
-  sent: { body: string; mentions: string[]; mentionsAll?: boolean; threadRootId?: string | null; alsoInRoom?: boolean }[]
+  sent: { body: string; mentions: string[]; mentionsAll?: boolean; threadRootId?: string | null; alsoInRoom?: boolean; showMessages?: string[] }[]
+  /** the bodies of POST …/message-links/audience, in order (message links: the box's question) */
+  asked: { links: { roomId: string; messageId: string }[]; threadRootId?: string }[]
+  /** POST …/messages/:id/hide-preview, in order */
+  hidden: { messageId: string; linkedMessageId: string }[]
   /** the reactions put on or taken off (PUT …/reactions), in order */
   reacted: { messageId: string; emoji: string; on: boolean }[]
   /** a message put into the room as the server would have it (an answer shared from the side chat): in its thread or
@@ -22,17 +27,18 @@ export interface MockRoom {
  * more contract fields as they are (reactions, a thread's summary, …). */
 export interface MockMessage { id: string; author: { id: string; name: string }; body: string; mentions?: string[]; threadRootId?: string; extra?: Record<string, unknown> }
 
-/** The AI in the room as GET /api/rooms/:id/ai and GET /api/rooms/:id/ai/requests answer it, read at each request (a
- * spec changes it as the server would: a question of mine running, its card open, answered). */
-export interface MockRoomAi { answering: number; mine: unknown[]; requests: unknown[] }
-
-/** `kind`: the room's kind ('group' by default; 'all' for the everyone room, 'dm' for a 1:1 chat); `ai`: the AI's state
- * (none by default) */
-export async function routeRoom(page: Page, o: { members: { id: string; name: string }[]; messages?: MockMessage[]; kind?: 'group' | 'team' | 'all' | 'dm'; ai?: MockRoomAi }): Promise<MockRoom> {
-  const state: MockRoom = { sent: [], reacted: [], add: () => { throw new Error('not yet') } }
+/** `kind`: the room's kind ('group' by default; 'all' for the everyone room, 'dm' for a 1:1 chat); `room`: fields of the room as they are (its name, threads with new replies, …). A PATCH of the
+ * room (my notification level) answers with the room changed. `me`: who is signed in and sends (the owner olga by
+ * default; a guest made with /__test/guest, for a guest's own view). `audience`: what POST …/message-links/audience
+ * answers (default: nothing to ask). */
+export async function routeRoom(page: Page, o: { members: { id: string; name: string }[]; messages?: MockMessage[]; kind?: 'group' | 'team' | 'all' | 'dm'; room?: Record<string, unknown>; me?: { id: string; name: string }; audience?: Record<string, unknown>[] }): Promise<MockRoom> {
+  // its answers count for the feature map (docs/FEATURES.md) like the mock server's
+  reportBrowserAnswers(page)
+  const state: MockRoom = { sent: [], reacted: [], asked: [], hidden: [], add: () => { throw new Error('not yet') } }
   // the reactions each message has now (mine only: olga is the only one reacting here)
   const mine = new Map<string, string[]>()
-  const members = [{ id: 'olga', name: 'Olga' }, ...o.members]
+  const me = o.me ?? { id: 'olga', name: 'Olga' }
+  const members = [me, ...o.members]
   const message = (m: { id: string; author: { id: string; name: string } | null; body: string; mentions?: string[]; mentionsAll?: boolean; threadRootId?: string; extra?: Record<string, unknown> }, n: number) => ({
     id: m.id, roomId: ROOM_ID, seq: n, authorKind: 'user', author: m.author, askedBy: null, visibility: 'room', body: m.body, replyTo: null,
     mentions: m.mentions ?? [], ...(m.mentionsAll ? { mentionsAll: true } : {}), files: [], createdAt: at(n), editedAt: null, deletedAt: null,
@@ -46,7 +52,8 @@ export async function routeRoom(page: Page, o: { members: { id: string; name: st
     id: ROOM_ID, kind: o.kind ?? 'group', name: o.kind === 'all' || o.kind === 'dm' ? null : '디자인 리뷰', canRename: true, managerId: 'olga', groupId: null, memberCount: members.length,
     peers: o.members.slice(0, 4), lastSeq: last, unreadCount: 0, threadsUnread: 0, nextThreadId: null, mentioned: false,
     lastReadSeq: last, lastMessage: null, muted: false, createdAt: at(-60), activityAt: at(messages.length),
-  }
+    ...(o.room ?? {}),
+  } as Record<string, unknown> & { lastSeq: number }
   const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) })
   state.add = (m) => {
     const n = ++seq
@@ -63,9 +70,17 @@ export async function routeRoom(page: Page, o: { members: { id: string; name: st
     if (method === 'GET' && path === `/api/rooms/${ROOM_ID}`) return route.fulfill(json(room))
     if (method === 'GET' && path === `/api/rooms/${ROOM_ID}/messages`) return route.fulfill(json({ items: messages, nextCursor: null }))
     if (method === 'GET' && path === `/api/rooms/${ROOM_ID}/members`) return route.fulfill(json({ items: members.map((user) => ({ user, joinedAt: at(-60) })) }))
-    if (method === 'GET' && path === `/api/rooms/${ROOM_ID}/ai`) return route.fulfill(json({ answering: o.ai?.answering ?? 0, mine: o.ai?.mine ?? [] }))
-    if (method === 'GET' && path === `/api/rooms/${ROOM_ID}/ai/requests`) return route.fulfill(json({ items: o.ai?.requests ?? [] }))
+    // the room's Files list (server/src/rooms/search.ts listRoomFiles): the files of its messages, newest first
+    if (method === 'GET' && path === `/api/rooms/${ROOM_ID}/files`) {
+      const items = [...all].reverse().filter((m) => !m.deletedAt).flatMap((m) => ((m.files as Record<string, unknown>[] | undefined) ?? []).map((file) => ({ file, messageId: m.id, roomId: ROOM_ID, threadRootId: (m.threadRootId as string | undefined) ?? null, author: m.author, createdAt: m.createdAt })))
+      return route.fulfill(json({ items, nextCursor: null }))
+    }
     if (method === 'POST' && path === `/api/rooms/${ROOM_ID}/read`) return route.fulfill(json({ lastReadSeq: room.lastSeq, unreadCount: 0, mentioned: false }))
+    if (method === 'PATCH' && path === `/api/rooms/${ROOM_ID}`) {
+      const b = req.postDataJSON() as { notifyLevel?: string | null }
+      if ('notifyLevel' in b) room.notify = { own: b.notifyLevel ?? null, byDefault: 'all', level: b.notifyLevel ?? 'all' }
+      return route.fulfill(json(room))
+    }
     const react = /^\/api\/rooms\/[^/]+\/messages\/([^/]+)\/reactions$/.exec(path)
     if (react && method === 'PUT') {
       const b = req.postDataJSON() as { emoji: string; on: boolean }
@@ -74,6 +89,30 @@ export async function routeRoom(page: Page, o: { members: { id: string; name: st
       if (b.on) list.push(b.emoji)
       mine.set(react[1]!, list)
       return route.fulfill(json({ reactions: list.map((emoji) => ({ emoji, count: 1, mine: true, users: [{ id: 'olga', name: 'Olga' }] })) }))
+    }
+    // message links: the box's question, and the sender's "Remove preview" (the message without that card)
+    if (method === 'POST' && path === `/api/rooms/${ROOM_ID}/message-links/audience`) {
+      state.asked.push(req.postDataJSON() as MockRoom['asked'][number])
+      return route.fulfill(json({ items: o.audience ?? [] }))
+    }
+    const hide = /^\/api\/rooms\/[^/]+\/messages\/([^/]+)\/hide-preview$/.exec(path)
+    if (hide && method === 'POST') {
+      const b = req.postDataJSON() as { linkedMessageId: string }
+      state.hidden.push({ messageId: hide[1]!, linkedMessageId: b.linkedMessageId })
+      const m = all.find((x) => x.id === hide[1]) as Record<string, unknown> | undefined
+      if (!m) return route.fulfill(json({ error: { code: 'not_found', message: 'not in this mock' } }, 404))
+      // the chip stays (its place), the card goes
+      m.linkPreviews = ((m.linkPreviews as { messageId: string }[] | undefined) ?? []).map((x) => (x.messageId === b.linkedMessageId ? { ...x, body: '', files: { count: 0 }, removed: true } : x))
+      return route.fulfill(json(m))
+    }
+    // an edit of my own message: its new text, marked edited
+    const edited = /^\/api\/rooms\/[^/]+\/messages\/([^/]+)$/.exec(path)
+    if (edited && method === 'PATCH') {
+      const b = req.postDataJSON() as { body: string; mentions: string[]; mentionsAll?: boolean }
+      const m = all.find((x) => x.id === edited[1]) as Record<string, unknown> | undefined
+      if (!m) return route.fulfill(json({ error: { code: 'not_found', message: 'not in this mock' } }, 404))
+      Object.assign(m, { body: b.body, mentions: b.mentions, editedAt: new Date(T0 + 30 * 60_000).toISOString() })
+      return route.fulfill(json(m))
     }
     const thread = /^\/api\/rooms\/[^/]+\/messages\/([^/]+)\/thread(\/read)?$/.exec(path)
     const root = thread && messages.find((m) => m.id === thread[1])
@@ -85,7 +124,7 @@ export async function routeRoom(page: Page, o: { members: { id: string; name: st
       const n = ++seq
       const id = `019a5f00-0000-7000-8000-${String(n).padStart(12, '0')}`
       // a reply comes back as one, and is in its thread when the thread is read again
-      const sent = message({ id, author: { id: 'olga', name: 'Olga' }, body: b.body, mentions: b.mentions, mentionsAll: b.mentionsAll, ...(b.threadRootId ? { threadRootId: b.threadRootId, extra: b.alsoInRoom ? { alsoInRoom: true } : {} } : {}) }, n)
+      const sent = message({ id, author: me, body: b.body, mentions: b.mentions, mentionsAll: b.mentionsAll, ...(b.threadRootId ? { threadRootId: b.threadRootId, extra: b.alsoInRoom ? { alsoInRoom: true } : {} } : {}) }, n)
       if (b.threadRootId) all.push(sent)
       return route.fulfill(json(sent, 201))
     }
@@ -102,11 +141,17 @@ export interface MockRoomSpec {
   name: string | null
   peers: { id: string; name: string }[]
   unread?: number
+  /** threads I follow there with replies I have not read (Room.threadsUnread) */
+  threads?: number
   mentioned?: boolean
   muted?: boolean
   hidden?: boolean
   /** when I pinned it (docs/DECISIONS.md "Pinned conversations"); absent: not pinned */
   pinnedAt?: string
+  /** a team room's group folder I can open (Room.groupFolder: the header's 📁 {group} button); absent: none */
+  groupFolder?: string
+  /** it still holds files of its own (Room.roomFiles: its Files list beside the folder button) */
+  roomFiles?: true
   /** minutes before the fixed "now" of its last message (smaller: higher in the list) */
   ago: number
   last: string
@@ -129,6 +174,7 @@ export interface MockRooms {
  * contract-shaped.
  * The signed-in owner (olga) is in all of them. */
 export async function routeRooms(page: Page, specs: MockRoomSpec[]): Promise<MockRooms> {
+  reportBrowserAnswers(page)
   const state: MockRooms = { hidden: [], left: [], updated: [], pinned: [] }
   const NOW = Date.parse('2026-11-07T09:00:00.000Z')
   const when = (ago: number) => new Date(NOW - ago * 60_000).toISOString()
@@ -140,12 +186,14 @@ export async function routeRooms(page: Page, specs: MockRoomSpec[]): Promise<Moc
     return {
       id: s.id, kind: s.kind, name: s.name, canRename: s.kind === 'group', managerId: s.kind === 'group' ? 'olga' : null,
       groupId: s.kind === 'team' ? `019a5f00-0000-7000-8000-${String(800 + i).padStart(12, '0')}` : null,
-      memberCount: s.peers.length + 1, peers: s.peers.slice(0, 4), lastSeq: 3, unreadCount: s.unread ?? 0, threadsUnread: 0, nextThreadId: null,
+      memberCount: s.peers.length + 1, peers: s.peers.slice(0, 4), lastSeq: 3, unreadCount: s.unread ?? 0, threadsUnread: s.threads ?? 0, nextThreadId: null,
       mentioned: !!s.mentioned, lastReadSeq: 3 - Math.min(3, s.unread ?? 0),
       lastMessage: { id: msgId(i), seq: 3, author: s.peers[0] ?? null, excerpt: s.last, fileCount: 0, deleted: false, createdAt: when(s.ago) },
-      muted: level === 'off', notify: { own: s.own, byDefault, level }, createdAt: when(600), activityAt: when(s.ago),
+      muted: !!s.muted || level === 'off', notify: { own: s.own, byDefault, level }, createdAt: when(600), activityAt: when(s.ago),
       ...(s.hidden ? { hidden: true } : {}),
       ...(s.pinnedAt ? { pinnedAt: s.pinnedAt } : {}),
+      ...(s.groupFolder ? { groupFolder: s.groupFolder } : {}),
+      ...(s.roomFiles ? { roomFiles: true } : {}),
     }
   }
   const all = () => [...live.values()].map((s) => roomOf(s, specs.findIndex((x) => x.id === s.id))).sort((a, b) => b.activityAt.localeCompare(a.activityAt))
@@ -155,7 +203,7 @@ export async function routeRooms(page: Page, specs: MockRoomSpec[]): Promise<Moc
     const path = new URL(req.url()).pathname
     const method = req.method()
     if (method === 'GET' && path === '/api/rooms') return route.fulfill(json({ items: all(), alerts: { threadReplies: true, quietHours: { on: false, start: '22:00', end: '08:00', weekends: false }, timeZone: 'Asia/Seoul' } }))
-    const m = /^\/api\/rooms\/([^/]+)(?:\/(messages|members|ai|read|hidden|leave|pin))?$/.exec(path)
+    const m = /^\/api\/rooms\/([^/]+)(?:\/(messages|members|ai|read|hidden|leave|pin|files))?$/.exec(path)
     const s = m && live.get(m[1]!)
     if (!m || !s) return route.fulfill(json({ error: { code: 'not_found', message: 'not in this mock' } }, 404))
     const i = specs.findIndex((x) => x.id === s.id)
@@ -167,6 +215,8 @@ export async function routeRooms(page: Page, specs: MockRoomSpec[]): Promise<Moc
     }
     if (method === 'GET' && what === 'members') return route.fulfill(json({ items: [{ id: 'olga', name: 'Olga' }, ...s.peers].map((user) => ({ user, joinedAt: when(600) })) }))
     if (method === 'GET' && what === 'ai') return route.fulfill(json({ answering: 0, mine: [] }))
+    // the room's Files list: its one message has no file
+    if (method === 'GET' && what === 'files') return route.fulfill(json({ items: [], nextCursor: null }))
     if (method === 'POST' && what === 'read') return route.fulfill(json({ lastReadSeq: 3, unreadCount: 0, mentioned: false }))
     if (method === 'PUT' && what === 'hidden') {
       const b = req.postDataJSON() as { hidden: boolean }

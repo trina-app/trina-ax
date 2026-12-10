@@ -1,12 +1,14 @@
 // "AI 연결" wherever no AI answers (components/onboarding/ConnectAi.tsx; docs/DECISIONS.md "W2 — AI connection first"):
 // - "AI 연결하기" (the chat error, the line above the composer) opens Admin › AI connections' own dialog in place, in
-//   its simple form: Claude chosen, the whole team (no target), named "Claude" (no name field), the provider's terms in
-//   one line, no password; "다른 방법" shows every way;
+//   its simple form: every way, the API key first, nothing picked (docs/decisions/20261207-no-ai-connection-default.md), the whole team
+//   (no target), named after the kind (no name field), the provider's terms in one line, no password;
 // - "내 AI 연결하기" opens one's own dialog (no password, as in Settings);
 // - Admin › AI connections keeps the full dialog (name, target, the whole notice);
 // - a failed answer without AI: the owner's words and "AI 연결하기", an admin told to tell the owner;
-// - Home's one card: the owner's way to connect; a member's "팀장이 AI를 연결하면 바로 쓸 수 있어요" with the ask and,
-//   only where the team allows it, a quiet "내 AI 연결하기".
+// - Home's one line (QA TC-5447): one "AI 연결하기" opening the welcome step's ways; the welcome step: equal ways, "API 키로
+//   연결" first, none marked or the main button; the subscriptions after it, for the owner even while sharing is off
+//   (the terms warning, then sharing on); a member's
+//   "아직 쓸 수 있는 AI가 없어요" with the ask and, only where the team allows it, a quiet "내 AI 연결하기".
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { act } from 'react'
 import { MemoryRouter } from 'react-router-dom'
@@ -14,7 +16,8 @@ import { CHAT_ERROR_MESSAGES } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
 import AiAccessButton from '../../src/components/chat/AiAccessButton'
 import { AssistantMessage } from '../../src/components/chat/Messages'
-import { ConnectAiButton, NoAiCard } from '../../src/components/onboarding/ConnectAi'
+import { ConnectAiButton, ConnectAiPanel, NoAiCard } from '../../src/components/onboarding/ConnectAi'
+import { DialogHost } from '../../src/components/ui'
 import { AddCredential } from '../../src/pages/admin/Credentials'
 import { useAiAccess } from '../../src/store/aiAccess'
 import { useSession } from '../../src/store/session'
@@ -35,6 +38,7 @@ const routes: Record<string, (body: any) => Response> = {
   'POST /api/admin/credential-logins': () => json(202, LOGIN),
   'POST /api/me/credential-logins': () => json(202, LOGIN),
   'POST /api/me/ai-access/request': () => json(200, { requested: true, already: false }),
+  'PATCH /api/admin/credential-settings': (b) => { if (b.sharedSubscriptions === true && b.acknowledgedSharedSubscriptionRisk === true) shared = true; return json(200, { memberOwn: false, sharedSubscriptions: shared }) },
 }
 const realFetch = globalThis.fetch
 const localeBefore = useLocaleStore.getState().locale
@@ -68,13 +72,16 @@ const tick = (id: string) => {
 }
 
 describe('the simple dialog', () => {
-  test('AI 연결하기: Claude chosen, no name, no target, the terms in one line, no password; the sign-in goes to the whole team as "Claude"', async () => {
+  test('AI 연결하기: every way, the API key first; Claude picked: no name, no target, the terms in one line, no password; the sign-in goes to the whole team as "Claude"', async () => {
     const m = await mount(<MemoryRouter><ConnectAiButton data-testid="go" /></MemoryRouter>)
     try {
       expect(m.get('go').textContent).toBe(ko('aiAccess.connectTeam'))
       await m.click('go')
-      await m.until(() => q('claude-login-how'), 'the Claude dialog')
-      expect(q('kind-chatgpt')).toBeNull()
+      await m.until(() => q('kind-anthropic-api-key'), 'every way')
+      expect(body().querySelectorAll('input[type="radio"]').map((r) => r.getAttribute('data-testid'))[0]).toBe('kind-anthropic-api-key')
+      expect(q('claude-login-how')).toBeNull()
+      await m.click(tick('kind-anthropic-oauth'))
+      await m.until(() => q('claude-login-how'), 'the Claude sign-in')
       expect(q('credential-label')).toBeNull()
       expect(m.html()).not.toContain(ko('credentials.target.pick'))
       // the terms: one line with the yes the server needs, Trina's "it cannot grant that permission" kept
@@ -91,15 +98,13 @@ describe('the simple dialog', () => {
     } finally { await m.unmount() }
   })
 
-  test('"다른 방법" in the dialog shows every way; a key is named after its kind', async () => {
+  test('a key is named after its kind: no name, no target', async () => {
     const m = await mount(<MemoryRouter><ConnectAiButton data-testid="go" /></MemoryRouter>)
     try {
       await m.click('go')
-      await m.until(() => q('credential-other-ways'), 'the dialog')
-      await m.click('credential-other-ways')
-      expect(q('kind-chatgpt')).not.toBeNull()
+      await m.until(() => q('kind-chatgpt'), 'the dialog')
       expect(q('credential-other-ways')).toBeNull()
-      // still the simple form: no name, no target
+      // the simple form: no name, no target
       await m.click(tick('kind-openai-api-key'))
       expect(q('credential-label')).toBeNull()
       expect(m.html()).not.toContain(ko('credentials.target.pick'))
@@ -157,7 +162,7 @@ describe('the simple dialog', () => {
       await m.until(() => m.find('ai-access-button'), 'the button')
       expect(m.get('ai-access-button').getAttribute('data-action')).toBe('connect_team')
       await m.click('ai-access-button')
-      await m.until(() => q('claude-login-how'), 'the dialog')
+      await m.until(() => q('kind-anthropic-api-key'), 'the dialog')
     } finally { await m.unmount() }
   })
 })
@@ -181,38 +186,74 @@ describe('a failed answer without AI', () => {
       expect(m.get('answer-error').textContent).not.toContain(CHAT_ERROR_MESSAGES.no_credential.ko)
       expect(m.get('ai-access-button').textContent).toBe(ko('aiAccess.connectTeam'))
       await m.click('ai-access-button')
-      await m.until(() => q('claude-login-how'), 'the dialog')
+      await m.until(() => q('kind-anthropic-api-key'), 'the dialog')
     } finally { await m.unmount() }
   })
-  test('an admin hears what they can do like the owner, and "AI 연결하기" opens the dialog; a member keeps the server\'s words; the trial texts fit them too', async () => {
+  test('an admin hears what they can do like the owner, and "AI 연결하기" opens the dialog; a member keeps the server\'s words', async () => {
     signIn('admin')
     access = { usable: false, action: 'connect_team', requested: false }
     let m = await failed('credential_unusable')
     try {
-      expect(m.get('answer-error').textContent).toContain(ko('aiConnect.error.credential_unusable'))
+      // the real menu, in its own words (it said "관리 › AI 연결", a menu that no longer exists)
+      expect(m.get('answer-error').textContent).toContain(translate('ko', 'aiConnect.error.credential_unusable', { path: `${ko('admin.title')} › ${ko('admin.providers')}` }))
       expect(m.get('ai-access-button').textContent).toBe(ko('aiAccess.connectTeam'))
       await m.click('ai-access-button')
-      await m.until(() => q('claude-login-how'), 'the dialog')
+      await m.until(() => q('kind-anthropic-api-key'), 'the dialog')
     } finally { await m.unmount() }
     signIn('member')
     m = await failed('no_credential')
     try {
       expect(m.get('answer-error').textContent).toContain(CHAT_ERROR_MESSAGES.no_credential.ko)
     } finally { await m.unmount() }
-    signIn('owner')
-    access = { usable: false, action: 'connect_team', requested: false }
-    m = await failed('trial_credit_used')
+  })
+})
+
+describe('a guest whose AI does not answer them (QA TC-7050)', () => {
+  const signInGuest = () => useSession.setState({ status: { kind: 'signed-in', me: {
+    user: { id: 'gina', username: 'gina', name: 'Gina', email: null, role: 'guest', locale: 'ko', localeChoice: null, mustChangePassword: false, prefs: {} },
+    groups: [], team: { name: 'Acme', defaultLocale: 'ko' }, session: { id: '01900000-0000-7000-8000-00000000000a', client: 'web', expiresAt: '2026-12-04T00:00:00.000Z' }, server: { version: '0', dev: true },
+    guest: { places: [{ kind: 'project', id: 'p1', name: 'Acme bid' }], ai: { mode: 'own' } },
+  } } } as never)
+  const guestFailed = () => {
+    const error = { code: CHAT_ERROR_MESSAGES.guest_no_ai.code, message: CHAT_ERROR_MESSAGES.guest_no_ai.ko, params: { reason: 'guest_no_ai' } }
+    return mount(
+      <MemoryRouter>
+        <AssistantMessage m={msg({ role: 'assistant', content: '', status: 'error', error } as never)} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} />
+      </MemoryRouter>,
+    )
+  }
+  test('while the box under the chat says it: no red error, no Try again, no second notice', async () => {
+    signInGuest()
+    access = { usable: false, action: 'ask_owner', requested: false }
+    useAiAccess.setState({ loaded: true, usable: false, action: 'ask_owner', requested: false })
+    const m = await guestFailed()
     try {
-      expect(m.get('answer-error').textContent).toContain(ko('aiConnect.error.trial_credit_used'))
+      await m.until(() => m.find('assistant-message'), 'the answer')
+      expect(m.find('answer-error')).toBeNull()
+      expect(m.find('retry')).toBeNull()
+      expect(m.find('answer-guest-no-ai')).toBeNull()
+    } finally { await m.unmount() }
+  })
+  test('with nothing below (their own sign-in to make): one calm notice in the guest words, no Try again', async () => {
+    signInGuest()
+    access = { usable: false, action: 'connect_own', requested: false }
+    useAiAccess.setState({ loaded: true, usable: false, action: 'connect_own', requested: false })
+    const m = await guestFailed()
+    try {
+      await m.until(() => m.find('answer-guest-no-ai'), 'the notice')
+      expect(m.get('answer-guest-no-ai').textContent).toContain(ko('guest.noAi'))
+      expect(m.get('answer-guest-no-ai').textContent).not.toContain(CHAT_ERROR_MESSAGES.guest_no_ai.ko)
+      expect(m.find('answer-error')).toBeNull()
+      expect(m.find('retry')).toBeNull()
     } finally { await m.unmount() }
   })
 })
 
 describe('a failed answer with AI connected', () => {
-  test('the owner keeps the server\'s per-engine words and no button (another engine is connected)', async () => {
+  test('the owner reads where to fix it, not the "connect AI" words, and no button (another engine is connected)', async () => {
     signIn('owner')
     access = { usable: true, action: 'connect_team', requested: false }
-    useAiAccess.setState({ loaded: true, usable: true, requested: false, trial: null })
+    useAiAccess.setState({ loaded: true, usable: true, requested: false })
     const error = { code: CHAT_ERROR_MESSAGES.no_credential.code, message: CHAT_ERROR_MESSAGES.no_credential.ko, params: { reason: 'no_credential' } }
     const m = await mount(
       <MemoryRouter>
@@ -221,87 +262,138 @@ describe('a failed answer with AI connected', () => {
     )
     try {
       await m.until(() => m.find('answer-error'), 'the error')
-      expect(m.get('answer-error').textContent).toContain(CHAT_ERROR_MESSAGES.no_credential.ko)
+      // where to fix it, for the owner (lib/chatErrors.ts); no "connect AI" words or button
+      expect(m.get('answer-error').textContent).toContain(translate('ko', 'chat.error.admin.no_credential', { path: `${ko('admin.title')} › ${ko('admin.providers')}` }))
       expect(m.get('answer-error').textContent).not.toContain(ko('aiConnect.error.no_credential'))
       expect(m.find('ai-access-button')).toBeNull()
     } finally { await m.unmount() }
   })
 })
 
-describe('Home\'s one card without AI', () => {
+describe('Home\'s one line without AI (QA TC-5447)', () => {
   const card = async (s: Partial<ReturnType<typeof useAiAccess.getState>>) => {
-    useAiAccess.setState({ loaded: true, usable: false, requested: false, trial: null, ...s })
+    useAiAccess.setState({ loaded: true, usable: false, requested: false, ...s })
     return mount(<MemoryRouter><NoAiCard /></MemoryRouter>)
   }
-  test('the owner: the welcome step\'s heading and way to connect', async () => {
-    const m = await card({ action: 'connect_team', trial: 'used' })
-    try {
-      await m.until(() => m.find('welcome-ai-claude'), 'the Claude button')
-      expect(m.get('no-ai-card').textContent).toContain(ko('welcome.ai.title'))
-      expect(m.get('ai-access-trial').textContent).toBe(ko('aiAccess.banner.trialUsed'))
-      // the welcome step's three ways, the same here
-      expect(m.find('welcome-ai-chatgpt')).not.toBeNull()
-      expect(m.find('welcome-ai-keys')).not.toBeNull()
-      expect(m.find('welcome-ai-engines')).not.toBeNull()
-      expect(m.find('welcome-ai-other')).toBeNull()
-    } finally { await m.unmount() }
-  })
-  test('the owner\'s three ways each open the existing dialog on that way: ChatGPT\'s sign-in, the two API keys', async () => {
+  /** Home's one button, then the dialog's ways (in the dialog, outside the card) */
+  const openWays = async (m: Awaited<ReturnType<typeof card>>) => {
+    await m.until(() => m.find('no-ai-connect'), 'the one button')
+    await m.click('no-ai-connect')
+    await m.until(() => q('welcome-ai-ways'), 'the ways in the dialog')
+  }
+  test('the owner: one line, ONE button "AI 연결하기" (no way picked for them); it opens the equal ways, the API key first', async () => {
+    signIn('owner')
     const m = await card({ action: 'connect_team' })
     try {
-      await m.until(() => m.find('welcome-ai-chatgpt'), 'the ways')
-      // ChatGPT: the device sign-in chosen, no list of ways, the terms in one line, no password
-      await m.click('welcome-ai-chatgpt')
+      await m.until(() => m.find('no-ai-connect'), 'the button')
+      expect(m.get('no-ai-line').textContent).toBe(ko('home.noAi.connect'))
+      expect(m.get('no-ai-connect').textContent).toBe(ko('aiAccess.connectTeam'))
+      expect(m.get('no-ai-card').querySelectorAll('button')).toHaveLength(1)
+      expect(m.get('no-ai-card').textContent).not.toContain(ko('welcome.ai.title'))
+      expect(m.find('welcome-ai-keys')).toBeNull()
+      expect(m.find('no-ai-other')).toBeNull()
+      await openWays(m)
+      const rows = q('welcome-ai-ways')!.querySelectorAll('button')
+      expect(rows.map((b) => b.getAttribute('data-testid'))).toEqual(['welcome-ai-keys', 'welcome-ai-claude', 'welcome-ai-chatgpt'])
+      expect(rows.filter((b) => b.className.includes('bg-accent'))).toHaveLength(0)
+      // the key: the simple dialog on the two API keys
+      await m.click(q('welcome-ai-keys')!)
+      await m.until(() => q('kind-anthropic-api-key'), 'the key dialog')
+      expect(q('kind-openai-api-key')).not.toBeNull()
+      expect(q('kind-chatgpt')).toBeNull()
+      expect(q('credential-password')).toBeNull()
+    } finally { await m.unmount() }
+  })
+  test('the owner while the team shares subscriptions: Claude\'s and ChatGPT\'s sign-in, each in the existing dialog, no warning again', async () => {
+    signIn('owner')
+    const m = await card({ action: 'connect_team' })
+    try {
+      await openWays(m)
+      expect(q('welcome-ai-claude')!.textContent).toContain(ko('welcome.ai.claude'))
+      expect(q('welcome-ai-chatgpt')!.textContent).toContain(ko('welcome.ai.chatgpt'))
+      await m.click(q('welcome-ai-chatgpt')!)
       await m.until(() => q('credential-submit'), 'the ChatGPT dialog')
       expect(submit().textContent).toBe(ko('credentials.chatgpt.start'))
       expect(q('kind-anthropic-oauth')).toBeNull()
-      expect(q('plan-notice')).not.toBeNull()
-      expect(q('credential-password')).toBeNull()
       await act(async () => { body().querySelectorAll('button').find((b) => b.textContent === ko('common.cancel'))?.click() })
       await m.until(() => !q('credential-submit'), 'closed')
-      // API 키로 연결: only the Claude and OpenAI keys to pick from, no subscription note
-      await m.click('welcome-ai-keys')
-      await m.until(() => q('kind-anthropic-api-key'), 'the key dialog')
-      expect(q('kind-openai-api-key')).not.toBeNull()
-      expect(q('kind-anthropic-oauth')).toBeNull()
-      expect(q('kind-chatgpt')).toBeNull()
-      // picking one: the key field and no password, as in Admin › AI connections' simple form
-      await m.click(tick('kind-openai-api-key'))
-      await m.until(() => q('credential-secret'), 'the key field')
-      expect(q('credential-password')).toBeNull()
+      await m.click(q('welcome-ai-claude')!)
+      await m.until(() => q('credential-submit'), 'the Claude dialog')
+      expect(q('plan-notice')).not.toBeNull()
+      expect(calls.some((c) => c.key === 'PATCH /api/admin/credential-settings')).toBe(false)
     } finally { await m.unmount() }
   })
-  test('a team that does not share subscriptions: only the key way, as the main button, with no warning about subscriptions in its dialog', async () => {
+  test('a new team (sharing off): the owner may still pick a subscription; the terms warning first, then sharing on with the acknowledgement, then the sign-in', async () => {
     shared = false
+    signIn('owner')
+    const m = await mount(<MemoryRouter><ConnectAiPanel /><DialogHost /></MemoryRouter>)
+    try {
+      await m.until(() => m.find('welcome-ai-claude'), 'the ways')
+      // a cancelled warning changes nothing
+      await m.click('welcome-ai-claude')
+      await m.until(() => q('dialog-confirm'), 'the warning')
+      expect(m.html()).toContain(ko('credentials.sharedRiskTitle'))
+      await m.click(q('dialog-cancel')!)
+      await m.until(() => !q('dialog-confirm'), 'closed')
+      expect(calls.some((c) => c.key === 'PATCH /api/admin/credential-settings')).toBe(false)
+      expect(q('credential-submit')).toBeNull()
+      // yes: sharing on, then Claude's sign-in, without the "sharing is off" line
+      await m.click('welcome-ai-claude')
+      await m.until(() => q('dialog-confirm'), 'the warning again')
+      await m.click(q('dialog-confirm')!)
+      await m.until(() => q('credential-submit'), 'the Claude dialog')
+      expect(calls.find((c) => c.key === 'PATCH /api/admin/credential-settings')!.body).toEqual({ sharedSubscriptions: true, acknowledgedSharedSubscriptionRisk: true })
+      expect(q('shared-subscriptions-off')).toBeNull()
+      expect(q('plan-notice')).not.toBeNull()
+    } finally { await m.unmount() }
+  })
+  test('a new team (sharing off), an admin: the key way only, no subscription (the switch is the owner\'s)', async () => {
+    shared = false
+    signIn('admin')
     const m = await card({ action: 'connect_team' })
     try {
-      await m.until(() => m.find('welcome-ai-keys'), 'the key way')
-      expect(m.find('welcome-ai-claude')).toBeNull()
-      expect(m.find('welcome-ai-chatgpt')).toBeNull()
-      expect(m.get('welcome-ai-keys').className).toContain('bg-accent')
-      await m.click('welcome-ai-keys')
+      await openWays(m)
+      expect(q('welcome-ai-ways')!.querySelectorAll('button').map((b) => b.getAttribute('data-testid'))).toEqual(['welcome-ai-keys'])
+      await m.click(q('welcome-ai-keys')!)
       await m.until(() => q('kind-anthropic-api-key'), 'the key dialog')
       expect(q('shared-subscriptions-off')).toBeNull()
     } finally { await m.unmount() }
   })
-  test('a member: the owner connects; one ask; their own connection only where the team allows it', async () => {
+  test('a member: "아직 쓸 수 있는 AI가 없어요", one ask; their own connection only where the team allows it', async () => {
     let m = await card({ action: 'ask_owner' })
     try {
-      expect(m.get('no-ai-card').textContent).toContain(ko('aiConnect.member'))
+      expect(m.get('no-ai-line').textContent).toBe(ko('home.noAi.member'))
+      expect(m.get('ai-access-button').textContent).toBe(ko('home.noAi.ask'))
       expect(m.find('no-ai-own')).toBeNull()
       await m.click('ai-access-button')
       await m.until(() => !m.find('ai-access-button'), 'asked')
-      expect(m.get('no-ai-card').textContent).toContain(ko('aiAccess.banner.asked'))
+      expect(m.get('no-ai-line').textContent).toBe(ko('aiAccess.banner.asked'))
       expect(calls.filter((c) => c.key === 'POST /api/me/ai-access/request')).toHaveLength(1)
     } finally { await m.unmount() }
     m = await card({ action: 'connect_own' })
     try {
-      expect(m.get('no-ai-card').textContent).toContain(ko('aiConnect.member'))
-      expect(m.get('ai-access-button').textContent).toBe(ko('aiAccess.askOwner'))
+      expect(m.get('no-ai-line').textContent).toBe(ko('home.noAi.member'))
+      expect(m.get('ai-access-button').textContent).toBe(ko('home.noAi.ask'))
       expect(m.get('no-ai-own').textContent).toBe(ko('aiAccess.connectOwn'))
       await m.click('no-ai-own')
       await m.until(() => q('kind-anthropic-oauth'), 'one\'s own dialog')
       await act(async () => {})
+    } finally { await m.unmount() }
+  })
+})
+
+describe('the welcome step\'s AI connection (docs/decisions/20261207-no-ai-connection-default.md)', () => {
+  test('equal ways, "API 키로 연결" first, then the subscriptions; none marked recommended or the main button', async () => {
+    signIn('owner')
+    const m = await mount(<MemoryRouter><ConnectAiPanel /></MemoryRouter>)
+    try {
+      await m.until(() => m.find('welcome-ai-ways'), 'the ways')
+      const rows = m.get('welcome-ai-ways').querySelectorAll('button')
+      expect(rows.map((b) => b.getAttribute('data-testid'))).toEqual(['welcome-ai-keys', 'welcome-ai-claude', 'welcome-ai-chatgpt'])
+      expect(rows.filter((b) => b.className.includes('bg-accent'))).toHaveLength(0)
+      expect(new Set(rows.map((b) => b.className)).size).toBe(1) // the same button each
+      expect(m.get('welcome-ai-keys').textContent).toBe(ko('welcome.ai.keys'))
+      expect(m.html()).not.toContain('추천')
     } finally { await m.unmount() }
   })
 })

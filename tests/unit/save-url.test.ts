@@ -18,6 +18,13 @@ import { LINK_BUDGET, rememberUrls, type TurnPerson } from '../../server/src/too
 import { noteEgressIp } from '../../server/src/tools/egress'
 import { makeCApp, type CApp, type Person } from '../lib/c-app'
 
+// The budget's mechanism with an operator's numbers (MYCEL_WEB_LINK_BUDGET="30,150,8", what shipped before the parity
+// audit): the shipped default is 200 per answer, 1,000 per chat (tools/url-gate.ts DEFAULT_LINK_BUDGET)
+const OPERATOR_BUDGET = { turn: 30, chat: 150, unattended: 8 }
+const shippedBudget = { ...LINK_BUDGET }
+beforeAll(() => { Object.assign(LINK_BUDGET, OPERATOR_BUDGET) })
+afterAll(() => { Object.assign(LINK_BUDGET, shippedBudget) })
+
 setDefaultTimeout(30_000)
 
 const CDN = 'cdn.higgsfield.test'
@@ -88,12 +95,12 @@ const disk = (free: () => number, total = 500 * 1024 ** 3) => () => ({ bsize: 40
 const normalize = async (b: Uint8Array) => { if (Buffer.from(b).includes('BROKEN')) throw new ToolError('image conversion refused', 'vision_damaged') }
 const OPTS: SaveUrlOptions = { lookup: LOOKUP, testAllow: (ip) => ip === '127.0.0.1', connectTimeoutMs: 3000, idleTimeoutMs: 3000, statfs: disk(() => 200 * 1024 ** 3), normalize }
 
-interface Cards { asked: string[]; answer: boolean; widen: string[]; widenRefusal: string | null; atCard?: () => void }
-function setup(user: Person = 'alice', o: { unattended?: boolean; locale?: 'ko' | 'en' } = {}) {
+interface Cards { asked: string[]; kinds: (string | undefined)[]; answer: boolean; widen: string[]; widenRefusal: string | null; atCard?: () => void }
+function setup(user: Person = 'alice', o: { unattended?: boolean; locale?: 'ko' | 'en'; alwaysOn?: boolean } = {}) {
   const chat = A.chat(user)
   const turnId = A.turn(user, chat)
-  const cards: Cards = { asked: [], answer: true, widen: [], widenRefusal: null }
-  const person: TurnPerson = { locale: o.locale ?? 'en', async confirm(q) { cards.asked.push(q); cards.atCard?.(); return cards.answer }, *turnUrls() {}, unattended: o.unattended }
+  const cards: Cards = { asked: [], kinds: [], answer: true, widen: [], widenRefusal: null }
+  const person: TurnPerson = { locale: o.locale ?? 'en', async confirm(q, _a, _d, e) { cards.asked.push(q); cards.kinds.push(e?.always); cards.atCard?.(); return cards.answer }, *turnUrls() {}, unattended: o.unattended, ...(o.alwaysOn !== undefined ? { alwaysOn: () => o.alwaysOn! } : {}) }
   const t: ToolCtx = { user: A.ctx.files.principal(user), turnId, files: new TurnFiles(), person, signal: new AbortController().signal, confirmWidening: async (target) => { cards.widen.push(target); return cards.widenRefusal } }
   const allow = (...urls: string[]) => rememberUrls(A.ctx.db, chat, urls, 'allowed')
   const run = (url: string, save_as?: string, extra: SaveUrlOptions = {}) => saveUrl(A.ctx, { url, ...(save_as !== undefined ? { save_as } : {}) }, t, { ...OPTS, ...extra })
@@ -152,10 +159,10 @@ describe('saving', () => {
     expect(read('shared/media/clip.mov').equals(MOV)).toBe(true)
     expect(read('users/alice/downloads/voice.opus').equals(OPUS)).toBe(true)
   })
-  test('SVG, HTML and archives are refused by their bytes, whatever the site says; nothing is left behind', async () => {
+  test('SVG, HTML and damaged archives are refused by their bytes, whatever the site says; nothing is left behind', async () => {
     const s = setup()
     s.allow(at('/logo.svg'), at('/page'), at('/a.zip'))
-    for (const [p, what] of [['/logo.svg', 'an SVG image'], ['/page', 'an HTML page'], ['/a.zip', 'a ZIP archive']] as const) {
+    for (const [p, what] of [['/logo.svg', 'an SVG image'], ['/page', 'an HTML page'], ['/a.zip', 'a damaged ZIP file']] as const) {
       const e = await s.run(at(p), `shared/refused${p}.png`).catch((x) => x)
       expect(e).toBeInstanceOf(ToolError)
       expect(e.message).toContain(`This file is ${what}`)
@@ -219,7 +226,7 @@ describe('before anything is fetched', () => {
     s.cards.answer = false
     requests = []
     await expect(s.run(at('/hero.png'), 'shared/u/hero.png')).rejects.toThrow(/did not allow opening this address/)
-    expect(s.cards.asked[0]).toContain('did not appear in this conversation')
+    expect(s.cards.asked[0]).toContain('wants to open this page')
     expect(requests).toEqual([])
   })
   test('redirects into private, LAN or metadata addresses are refused on their hop', async () => {
@@ -233,48 +240,36 @@ describe('before anything is fetched', () => {
   })
 })
 
-describe('size: no limit, a card over the line, the disk as the only hard stop', () => {
-  test('over the line by Content-Length: the person sees the size and the free disk; declined = nothing saved', async () => {
-    const s = setup('alice', { locale: 'ko' })
-    s.allow(at('/big.png'))
-    s.cards.answer = false
-    await expect(s.run(at('/big.png'), 'shared/big/a.png', { askAbove: 100_000 })).rejects.toThrow(/chose not to download/)
-    expect(s.cards.asked[0]).toContain('이 파일은 293 KB예요. 서버 디스크 여유는 200.0 GB예요. 받을까요?')
-    expect(has('shared/big/a.png')).toBe(false)
-    s.cards.answer = true
-    const r = await s.run(at('/big.png'), 'shared/big/a.png', { askAbove: 100_000 })
-    expect(r.structured.size).toBe(BIG.length)
-    expect(r.summary).toContain('large file confirmed by the user')
+describe('size: no card (docs/decisions/20261201-undo-not-cards.md), the disk as the only stop', () => {
+  test('a big file by Content-Length: saved with no card, also in a scheduled run', async () => {
+    for (const unattended of [false, true]) {
+      const s = setup('alice', { locale: 'ko', unattended })
+      s.allow(at('/big.png'))
+      s.cards.answer = false
+      const r = await s.run(at('/big.png'), `shared/big/a-${unattended}.png`)
+      expect(r.structured.size).toBe(BIG.length)
+      expect(r.summary).not.toContain('large file confirmed')
+      expect(s.cards.asked).toEqual([])
+    }
   })
-  test('unknown length: the download stops at the line, asks, and goes on after "Download"', async () => {
+  test('unknown length (streamed): saved with no card and no stop in the middle', async () => {
     const s = setup()
     s.allow(at('/stream.png'))
-    let atCard = -1
-    s.cards.atCard = () => {
-      const dir = workLeft()[0]!
-      atCard = fs.statSync(path.join(A.data, 'work', dir, 'body')).size
-    }
-    const r = await s.run(at('/stream.png'), 'shared/big/b.png', { askAbove: 120_000 })
-    expect(s.cards.asked[0]).toContain('has passed 1 GB')
-    expect(atCard).toBe(120_000) // nothing past the line before the answer
+    s.cards.answer = false
+    const r = await s.run(at('/stream.png'), 'shared/big/b.png')
+    expect(s.cards.asked).toEqual([])
     expect(r.structured.size).toBe(BIG.length)
     expect(read('shared/big/b.png').equals(BIG)).toBe(true)
   })
-  test('a scheduled run skips a file over the line, with a note', async () => {
-    const s = setup('alice', { unattended: true })
-    s.allow(at('/big.png'))
-    await expect(s.run(at('/big.png'), 'shared/big/c.png', { askAbove: 100_000 })).rejects.toThrow(/scheduled run.*skipped/)
-    expect(s.cards.asked).toEqual([])
-  })
-  test('the disk reserve: 10% of the disk, at least 5 GiB, at most 20 GiB', () => {
-    expect(diskReserve(20 * 1024 ** 3)).toBe(5 * 1024 ** 3)
-    expect(diskReserve(100 * 1024 ** 3)).toBe(10 * 1024 ** 3)
-    expect(diskReserve(2048 * 1024 ** 3)).toBe(20 * 1024 ** 3)
+  test('the disk reserve (one rule with the AI\'s writes): 5% of the disk, at least 2 GiB, at most 10 GiB', () => {
+    expect(diskReserve(20 * 1024 ** 3)).toBe(2 * 1024 ** 3)
+    expect(diskReserve(100 * 1024 ** 3)).toBe(5 * 1024 ** 3)
+    expect(diskReserve(2048 * 1024 ** 3)).toBe(10 * 1024 ** 3)
   })
   test('a download that would leave less than the reserve is refused up front, with words for the person', async () => {
     const s = setup('alice', { locale: 'ko' })
     s.allow(at('/big.png'))
-    const e = await s.run(at('/big.png'), 'shared/disk/a.png', { statfs: disk(() => 5 * 1024 ** 3 + 100_000, 40 * 1024 ** 3) }).catch((x) => x)
+    const e = await s.run(at('/big.png'), 'shared/disk/a.png', { statfs: disk(() => 5 * 1024 ** 3 + 100_000, 100 * 1024 ** 3) }).catch((x) => x)
     expect(e.message).toContain('too little free space')
     expect(e.message).toContain('서버 디스크 여유가 5.0 GB밖에 없어요. 이 파일(293 KB)을 받으면 디스크에 꼭 남겨 둬야 하는 5.0 GB보다 적게 남아서 받지 않았어요.')
     expect(has('shared/disk/a.png')).toBe(false)
@@ -284,7 +279,7 @@ describe('size: no limit, a card over the line, the disk as the only hard stop',
     const s = setup('alice', { locale: 'ko' })
     s.allow(at('/stream.png'))
     let calls = 0
-    const e = await s.run(at('/stream.png'), 'shared/disk/b.png', { roomStep: 60_000, statfs: disk(() => (++calls <= 2 ? 50 * 1024 ** 3 : 4 * 1024 ** 3), 40 * 1024 ** 3) }).catch((x) => x)
+    const e = await s.run(at('/stream.png'), 'shared/disk/b.png', { roomStep: 60_000, statfs: disk(() => (++calls <= 2 ? 50 * 1024 ** 3 : 4 * 1024 ** 3), 100 * 1024 ** 3) }).catch((x) => x)
     expect(e.message).toContain('받는 중에 서버 디스크 여유가 4.0 GB로 줄었어요')
     expect(has('shared/disk/b.png')).toBe(false)
     expect(workLeft()).toEqual([])
@@ -428,7 +423,7 @@ describe('addresses from connections (learned links) and the echo check', () => 
     // the next one in this answer: the person decides
     s.cards.answer = false
     await expect(s.run(urls[T]!, `shared/conn/${T}.png`)).rejects.toThrow(/did not allow/)
-    expect(s.cards.asked[0]).toContain(`as many addresses from web pages and search results without asking as it may (${T} per answer`)
+    expect(s.cards.asked[0]).toContain(`all the links it may open without asking (${T} per answer`)
     // opening one of the first ones again is free
     s.cards.asked = []
     await s.run(urls[0]!, 'shared/conn/0b.png')
@@ -446,7 +441,7 @@ describe('addresses from connections (learned links) and the echo check', () => 
     s.cards.answer = false
     for (const u of echoed) await expect(s.run(u, 'shared/echo/e.png')).rejects.toThrow(/did not allow/)
     expect(s.cards.asked).toHaveLength(3)
-    for (const q of s.cards.asked) expect(q).toContain('matches what the AI had sent to a tool earlier')
+    for (const q of s.cards.asked) expect(q).toContain('contains something the AI sent earlier')
     s.cards.asked = []
     s.cards.answer = true
     await s.run(at('/hero.jpg?fresh=1'), 'shared/echo/fresh.png')
@@ -516,7 +511,7 @@ describe('addresses from connections (learned links) and the echo check', () => 
     s.cards.answer = false
     await expect(s.run(at('/s/abc'), 'shared/redir/a.png')).rejects.toThrow(/did not allow following the redirect/)
     expect(s.cards.asked).toHaveLength(1)
-    expect(s.cards.asked[0]).toContain('redirects to another one')
+    expect(s.cards.asked[0]).toContain('sends it on to another one')
     expect(s.cards.asked[0]).toContain(long)
     // declined: the long address was never asked for
     expect(requests).toEqual(['/s/abc'])
@@ -553,7 +548,7 @@ describe('addresses from connections (learned links) and the echo check', () => 
     rememberConnectionUrls(A.ctx.db, s.chat, [at('/hero.png?who=erin')], { integrationId, userId: 'erin', turnId: s.turnId })
     s.cards.answer = false
     await expect(s.run(at('/hero.png?who=erin'), 'shared/conn/erin.png')).rejects.toThrow(/did not allow/)
-    expect(s.cards.asked[0]).toContain('did not appear in this conversation')
+    expect(s.cards.asked[0]).toContain('wants to open this page')
   })
   test('scheduled runs: an echo cannot be confirmed, so it is not opened', async () => {
     const s = setup('alice', { unattended: true })

@@ -15,30 +15,46 @@
 // files; it still opens the step list.
 // A dev environment command or job that waits in the team queue (Step.devEnvRun) shows "Waiting for the dev
 // environment… #2 in line" under its row, with the live place (lib/devEnvQueue.ts) and a Cancel button, until it
-// starts; a command that waited too long says the dev environment is full.
+// starts; a command that waited too long says the dev environment is full. A dev server the AI started with a port
+// (Step.devEnvRun kind server) shows a Preview button: it asks for a short-lived link on the separate preview origin
+// (docs/DECISIONS.md "Dev environment on srt: preview") and opens it in a new tab.
 // A post the AI made to a room (post_to_room, Step.posted) has 보기, like the button's sent line: the room at the message
 // or the thread at the reply. A side chat gives its own way there (StepPostView: its column, a phone's panel).
+// Like Claude Code, each call says what it did: its line names the key input (a query, an address, a path: the server
+// writes it, step-key-input.ts) and a few words beside it say what came back ("10 results", "Declined", "Didn't work";
+// Step.outcome), never only an icon. Three or more calls in a row of the same tool fold into one row ("Bright Data ·
+// Search Engine · 12 calls") that opens to each call's input (docs/decisions/20261124-step-key-input.md).
 import clsx from 'clsx'
-import { AudioLines, Brain, Check, ChevronDown, ChevronRight, CircleAlert, CircleMinus, CirclePause, CircleStop, Clock, FileSearch, Film, Globe, Info, Loader2, MessageCircleQuestion, Monitor, Shapes, Workflow, Wrench } from 'lucide-react'
-import { createContext, useContext, useState } from 'react'
-import { api, API, errorText } from '../../lib/api'
+import { AudioLines, Brain, Check, Lightbulb, ChevronDown, ChevronRight, CircleAlert, CircleDashed, CircleMinus, CirclePause, CircleStop, Clock, FileSearch, Film, Globe, Info, Loader2, MessageCircleQuestion, Monitor, Presentation, Shapes, Workflow, Wrench } from 'lucide-react'
+import { createContext, useContext, useState, type ReactNode } from 'react'
+import type { IntegrationList } from '@mycel/shared/api'
+import { connectionKeyOf, connectionOfKey, logoOfConnection } from '../../lib/connectionLogo'
+import { readIntegrations, SHARED, useCachedRead } from '../../store/listCache'
+import { useMe } from '../../store/session'
+import { meGuest } from '../../lib/guests'
+import { api, API, ApiError, errorText } from '../../lib/api'
 import { refreshQueue, useQueuePlace } from '../../lib/devEnvQueue'
 import { toast } from '../../store/ui'
-import { localizeStep, mediaStepKind, READ_ONLY_TOOLS, REMOVED_READ_ONLY_TOOLS, stepPlace } from '@mycel/shared'
+import { chatPlaceWords, enginePrepTool, localizeStep, mediaStepKind, READ_ONLY_TOOLS, REMOVED_READ_ONLY_TOOLS, slidesStep, stepPlace, unansweredStep } from '@mycel/shared'
 import type { Message, Step } from '@mycel/shared/api'
 import { useSkillTitle } from '../../lib/skillTitles'
+import { StepUndo } from './stepUndo'
+import { TerminalRunDetail } from './TerminalRunDetail'
 import { useLocale, useT } from '../../i18n'
-import { safeHref } from '../../lib/safeLinks'
+import { openExternal, safeHref } from '../../lib/safeLinks'
 import { aiName } from '../../lib/tabs'
 import { navigateTo } from '../../lib/nav'
-import { TeamImage } from '../Markdown'
+import { openTeamFile } from '../../lib/sidePanel'
+import { TeamImage } from '../LazyMarkdown'
+import { stepImages } from '../../lib/stepImages'
+import { usePlaceViewer } from '../../lib/teamPlace'
 import { Tooltip } from '../Tooltip'
 
 type TFunction = ReturnType<typeof useT>
 const ICON = { tool: Wrench, thinking: Brain, web_search: Globe, browser: Monitor, artifact: Shapes, ask_user: MessageCircleQuestion } as const
 const FILE_TOOLS = new Set(['read', 'grep', 'glob', 'list', 'write', 'edit', 'edit_files'])
 
-/** "12 tool uses · 1m 20s" of a sub-task (either part may be unknown yet) */
+/** "12 steps · 1m 20s" of a sub-task (either part may be unknown yet) */
 export function subtaskStats(sub: Step['subtask'], t: TFunction): string {
   if (!sub) return ''
   const parts: string[] = []
@@ -54,7 +70,7 @@ export function subtaskStats(sub: Step['subtask'], t: TFunction): string {
  * its failure changed nothing. */
 const lookedUp = (s: Step) => s.kind === 'web_search' || s.kind === 'thinking' || (s.kind === 'tool' && !!s.tool && (READ_ONLY_TOOLS.has(s.tool) || REMOVED_READ_ONLY_TOOLS.has(s.tool)))
 /** Tools that save a file: one that worked makes up for another that failed. */
-const SAVE_TOOLS = new Set(['write', 'edit', 'edit_files', 'make_file', 'edit_hwp'])
+const SAVE_TOOLS = new Set(['write', 'edit', 'edit_files', 'make_file', 'edit_hwp', 'edit_office', 'stamp_pdf', 'edit_pdf', 'merge_pdfs', 'split_pdf', 'resize_images', 'unzip_file', 'make_zip', 'query_data', 'change_banner_text'])
 /** What a later step must have done to make up for a failed one that changed something: the same tool (a save tool for a
  * save, a browser step for a browser step). */
 const family = (s: Step) => (s.tool && SAVE_TOOLS.has(s.tool) ? 'save' : s.kind !== 'tool' ? `kind:${s.kind}` : `tool:${s.tool ?? ''}`)
@@ -77,13 +93,35 @@ export function stepsGotPast(steps: Step[]): Set<string> {
   return past
 }
 
+/** Failed steps that are not the last try of their kind: a later call of the same kind came after them (of the same
+ * agent; outside the browser on the same line), whatever it came back with. Only the last try says how that step ended (QA TC-9609: a sign-in that went through
+ * on the second "Browser steps" showed "Didn't work" beside the first). Thinking and attached-file notes are no try. */
+export function stepsTriedAgain(steps: Step[]): Set<string> {
+  const subtasks = new Set(steps.filter((s) => s.tool === 'agent').map((s) => s.id))
+  const groupOf = (s: Step) => (s.parentId && subtasks.has(s.parentId) ? s.parentId : null)
+  const again = new Set<string>()
+  steps.forEach((s, i) => {
+    if (s.status !== 'error' || s.kind === 'thinking' || s.tool === 'attachment') return
+    // the same kind; outside the browser (one task on one page) also the same line: a failed save of a.md is not tried
+    // again by a save of b.md
+    const same = (x: Step) => family(x) === family(s) && (s.kind === 'browser' || x.label === s.label)
+    if (steps.slice(i + 1).some((x) => x.kind !== 'thinking' && x.tool !== 'attachment' && groupOf(x) === groupOf(s) && same(x))) again.add(s.id)
+  })
+  return again
+}
+
 /** What decides a failed step's mark: the answer still runs (`live`), the answer itself failed (`answerFailed`: status
  * 'error', an interrupted answer too), and the failed steps the AI went on past (stepsGotPast). */
 /** Where a post's 보기 goes (a room's side chat passes its own; elsewhere the room's or the thread's page). */
 export const StepPostView = createContext<((p: NonNullable<Step['posted']>) => void) | null>(null)
-const postPath = (p: NonNullable<Step['posted']>) => (p.threadRootId ? `/rooms/${p.roomId}/t/${p.threadRootId}?m=${p.messageId}` : `/rooms/${p.roomId}?m=${p.messageId}`)
+/** false: the answer is someone else's in a shared chat (docs/decisions/20261125-auto-memory-shared-chats.md): its memory
+ * step is that person's memory, so it has no 되돌리기 and no first-memory line here (an undo of a forgotten one would
+ * have added their words to the viewer's own memories) */
+export const StepMemoryOwn = createContext(true)
+export const postPath = (p: NonNullable<Step['posted']>) => (p.threadRootId ? `/rooms/${p.roomId}/t/${p.threadRootId}?m=${p.messageId}` : `/rooms/${p.roomId}?m=${p.messageId}`)
 
-export interface MarkContext { live: boolean; answerFailed: boolean; gotPast: ReadonlySet<string> }
+/** `triedAgain`: failed steps a later call of the same kind followed (stepsTriedAgain); not given: none */
+export interface MarkContext { live: boolean; answerFailed: boolean; gotPast: ReadonlySet<string>; triedAgain?: ReadonlySet<string> }
 
 /** What a step's mark shows (docs/DECISIONS.md "A failed step the AI got past is not red"). A step that ended in an
  * error is the AI's own trial and error, shown with a quiet mark and never an alarm, when the AI went on past it (a
@@ -93,24 +131,30 @@ export interface MarkContext { live: boolean; answerFailed: boolean; gotPast: Re
  * stayed undone, a step the failing answer ended on), and a dev environment command that did not run because the
  * environment was full (the line under it says so, and the AI was told not to try again). A command the person
  * cancelled is theirs, no failure. A step the time limit or Stop cut off says so (paused, stopped); an attached
- * file's note is neither. */
-export type StepMark = 'running' | 'note' | 'paused' | 'stopped' | 'cancelled' | 'failed' | 'retried' | 'done'
+ * file's note is neither. A card that ran out without an answer (a question, remember's "may I keep this?") is no
+ * success either: a quiet mark with "답하지 않음" beside the line (unanswered). */
+export type StepMark = 'running' | 'note' | 'paused' | 'stopped' | 'cancelled' | 'failed' | 'retried' | 'unanswered' | 'waiting' | 'done'
 export function stepMark(step: Step, o: MarkContext): StepMark {
   if (step.status === 'running' && o.live) return 'running'
   if (step.tool === 'attachment') return 'note'
   if (step.paused) return 'paused'
   if (step.stopped) return 'stopped'
-  if (step.status !== 'error') return 'done'
+  // a card that waits after the answer ended: not done until the person answers (QA of #594)
+  if (step.waiting && step.status !== 'error') return 'waiting'
+  // (a waiting card its person went past with a new message: not done either, the same quiet mark; docs/decisions/
+  // 20261128-stale-approval-cards.md)
+  if (step.status !== 'error') return unansweredStep(step) || step.outcome?.end === 'moved_on' ? 'unanswered' : 'done'
   if (step.devEnvRun?.state === 'expired') return 'failed'
   if (step.devEnvRun?.state === 'cancelled') return 'cancelled'
-  if (o.gotPast.has(step.id) || o.live || (!o.answerFailed && lookedUp(step))) return 'retried'
+  // not the last try of its kind: the last one says how it ended (red only when that one failed)
+  if (o.gotPast.has(step.id) || o.triedAgain?.has(step.id) || o.live || (!o.answerFailed && lookedUp(step))) return 'retried'
   return 'failed'
 }
 
 /** The folded list's red "some steps failed" mark: a step whose mark is red (not one the AI got past, the limit or Stop
  * cut off). */
-export function showsFailures(steps: Step[], answerFailed: boolean, gotPast: ReadonlySet<string> = stepsGotPast(steps)): boolean {
-  const o = { live: false, answerFailed, gotPast }
+export function showsFailures(steps: Step[], answerFailed: boolean, gotPast: ReadonlySet<string> = stepsGotPast(steps), triedAgain: ReadonlySet<string> = stepsTriedAgain(steps)): boolean {
+  const o = { live: false, answerFailed, gotPast, triedAgain }
   return steps.some((s) => stepMark(s, o) === 'failed')
 }
 
@@ -120,11 +164,13 @@ function QueueLine({ step }: { step: Step }) {
   const locale = useLocale()
   const run = step.devEnvRun!
   // a command's ticket goes with its call: once the step ended there is nothing to watch
-  const watching = run.state === 'waiting' && (run.kind === 'job' || step.status === 'running')
+  const watching = run.state === 'waiting' && !run.why && (run.kind === 'job' || step.status === 'running')
   const place = useQueuePlace(watching ? run.id : null)
   const [busy, setBusy] = useState(false)
   if (run.state === 'expired') return <p className="ml-6 px-1 text-xs text-danger" data-testid="devenv-queue-full">{t('devEnvQueue.full')}</p>
   if (run.state === 'cancelled') return <p className="ml-6 px-1 text-xs text-muted" data-testid="devenv-queue-cancelled">{t('devEnvQueue.cancelled')}</p>
+  // waiting for another command of the same project: no place in line and no Cancel (it holds no slot)
+  if (run.state === 'waiting' && run.why === 'project' && step.status === 'running') return <p className="ml-6 px-1 text-xs text-muted" data-testid="devenv-queue-project" role="status">{t('devEnvQueue.waitingProject')}</p>
   if (!watching || place === 'gone') return null
   const n = typeof place === 'number' ? place : run.position
   const cancel = async () => {
@@ -142,22 +188,112 @@ function QueueLine({ step }: { step: Step }) {
   )
 }
 
-function StepRow({ step, live, marks, kids = [] }: { step: Step; live: boolean; marks: Omit<MarkContext, 'live'>; kids?: Step[] }) {
+/** The Preview button of a dev server step. The run may have ended since: then the button says so and goes. */
+function PreviewLine({ step }: { step: Step }) {
+  const t = useT()
+  const locale = useLocale()
+  const run = step.devEnvRun!
+  const [busy, setBusy] = useState(false)
+  const [ended, setEnded] = useState(false)
+  if (!run.port) return null
+  if (ended) return <p className="ml-6 px-1 text-xs text-muted" data-testid="devenv-preview-ended">{t('devEnvPreview.ended')}</p>
+  const open = async () => {
+    // open the tab now (a tab opened after a wait is blocked as a pop-up), then send it to the link
+    const tab = window.open('', '_blank')
+    if (tab) tab.opener = null
+    setBusy(true)
+    try {
+      const r = await api.call(API.previewMyDevEnvRun, { params: { runId: run.id }, body: { port: run.port! } })
+      if (tab) tab.location.href = r.url
+      else openExternal(r.url)
+    } catch (e) {
+      tab?.close()
+      const reason = e instanceof ApiError ? e.body.params?.reason : undefined
+      if (reason === 'dev_env_preview_not_running') setEnded(true)
+      else toast({ level: 'error', text: reason === 'dev_env_preview_not_configured' ? t('devEnvPreview.notSetUp') : errorText(e, locale, t('error.network')) })
+    } finally { setBusy(false) }
+  }
+  return (
+    <div className="ml-6 flex items-center gap-2 px-1 text-xs text-muted" data-testid="devenv-preview">
+      <Monitor size={12} className="shrink-0 text-faint" aria-hidden />
+      <span className="min-w-0 flex-1">{t('devEnvPreview.line', { port: run.port })}</span>
+      <button type="button" disabled={busy} onClick={() => void open()} className="touch-hit shrink-0 rounded px-1.5 py-0.5 text-xs text-accent-text hover:bg-hover disabled:opacity-50" data-testid="devenv-preview-open">
+        {t('devEnvPreview.open')}
+      </button>
+    </div>
+  )
+}
+
+/** The words beside a step's line for what it came back with (Step.outcome), or for a mark that is no success. */
+export function outcomeWords(step: Step, mark: StepMark, t: TFunction, again = false): string {
+  const end = step.outcome?.end
+  // a try another call of its kind followed (or the AI got past): no "Didn't work", the last try says how it went (its
+  // tooltip still says this one did not work). What the person did (declined, skipped) is still said
+  if (again && mark === 'retried' && (!end || end === 'failed')) return ''
+  // a failure the AI went on past reads as the quiet mark says ("Didn't work"), not as a red "Failed"
+  if (end && !(end === 'failed' && mark === 'retried')) return t(END_KEY[end])
+  if (mark === 'retried') return t('steps.retriedShort')
+  if (mark === 'failed') return t('steps.failed')
+  if (step.outcome?.count !== undefined && mark === 'done') return t('steps.results', { n: step.outcome.count })
+  return ''
+}
+const END_KEY = { declined: 'steps.endDeclined', unanswered: 'steps.endUnanswered', skipped: 'steps.endSkipped', refused: 'steps.endRefused', failed: 'steps.failed', moved_on: 'steps.endMovedOn' } as const
+
+/** A step's small icon: a connector's tool (my_<slug>__… / team_<slug>__…) shows the connection's logo (a listed
+ * service's, or its own service icon: lib/connectionLogo.ts) when it is in the person's own list; anything else, and a
+ * connection they do not see (someone else's in a shared chat), the tool kind's icon. The list is the one Settings ›
+ * Connectors reads (store/listCache.ts), read at most every few minutes and only for a chat with connector steps. */
+function StepIcon({ tool, fallback }: { tool: string | undefined; fallback: ReactNode }) {
+  // a guest has no connections of their own to read (and a signed-out reader none at all)
+  const me = useMe()
+  const key = me && !meGuest(me) ? connectionKeyOf(tool) : null
+  const list = useCachedRead<IntegrationList>(key ? SHARED.integrations : null, readIntegrations, { minAgeMs: 5 * 60_000 })
+  const conn = connectionOfKey(list.data?.items, key)
+  const src = conn ? logoOfConnection(conn) : undefined
+  const [failed, setFailed] = useState(false)
+  if (!src || failed) return <>{fallback}</>
+  return <img src={src} alt="" width={13} height={13} className="size-[13px] shrink-0 rounded-[3px] object-contain" onError={() => setFailed(true)} data-testid="step-connection-icon" />
+}
+
+/** A call's line inside a folded run: what is left after the run's shared start ("Bright Data · Search Engine"), the
+ * whole line when nothing is. */
+export function runRest(label: string, head: string): string {
+  if (!head || !label.startsWith(head)) return label
+  const rest = label.slice(head.length).replace(/^\s*·\s*/, '').trim()
+  return rest || label
+}
+
+function StepRow({ step, live, marks, kids = [], head: runHead = '' }: { step: Step; live: boolean; marks: Omit<MarkContext, 'live'>; kids?: Step[]; head?: string }) {
   const t = useT()
   const locale = useLocale()
   const viewPost = useContext(StepPostView)
+  const ownMemory = useContext(StepMemoryOwn)
   // the label was written in the language the answer ran in: redraw its words in the language on screen, and the
   // team's well-known folders in words ("브랜드 이미지 폴더 › a.jpg"; the path itself in the tooltip)
+  const viewer = usePlaceViewer()
   const words = localizeStep(step, locale)
-  const place = stepPlace(step, words.label, locale)
+  // (another person's folder by their name, not "My files": a shared chat's reader is not always its asker, QA TC-8922)
+  const placed = stepPlace(step, words.label, locale, viewer)
+  const place = runHead ? { ...placed, label: runRest(placed.label, runHead) } : placed
   const [open, setOpen] = useState(false)
   const subtask = step.tool === 'agent'
+  // the AI's thinking text (QA AP-033): closed until the person opens it, like claude.ai
+  const thinking = step.kind === 'thinking'
   // a read of a video or an audio file ("Watch video · …") shows a film / sound icon
   const media = step.kind === 'tool' ? mediaStepKind(step) : null
-  const Icon = subtask ? Workflow : media === 'video' ? Film : media === 'audio' ? AudioLines : step.kind === 'tool' && step.tool && FILE_TOOLS.has(step.tool) ? FileSearch : ICON[step.kind] ?? Wrench
+  // a look at a deck's slides ("View slides 3–5 · …") a slide icon
+  const Icon = step.memory ? Brain : step.skill ? Lightbulb : subtask ? Workflow : media === 'video' ? Film : media === 'audio' ? AudioLines : step.kind === 'tool' && slidesStep(step) ? Presentation : step.kind === 'tool' && step.tool && FILE_TOOLS.has(step.tool) ? FileSearch : ICON[step.kind] ?? Wrench
   const hidden = step.subtask?.hidden ?? 0
-  const expandable = !!(step.detail || step.sources?.length || step.images?.length || (subtask && (kids.length || hidden)))
   const mark = stepMark(step, { live, ...marks })
+  // a card that ran out: "답하지 않음" is said beside the line, so the row does not open just to say it again
+  const unanswered = mark === 'unanswered'
+  // a memory step's detail is the memory's id (the server's record), never words to show; a tool's error text names a
+  // chat file by its inner path: in words, never its file id (QA TC-7048)
+  // a card's answer is in view under the row (Step.answer): its detail would say it again
+  const detail = unanswered || step.memory || step.skill || step.answer || !words.detail || words.detail.startsWith('memory:') ? undefined : thinking ? words.detail : chatPlaceWords(words.detail, locale)
+  // a run on the person's computer (terminal_run): the command and, in the desktop app that ran it, its output
+  const terminalRun = step.kind === 'tool' && step.tool === 'terminal_run' && !!detail
+  const expandable = !!(detail || step.sources?.length || step.images?.length || (subtask && (kids.length || hidden)))
   const running = mark === 'running'
   // a failure the AI went on past: "안 됐지만 트리나가 다른 방법으로 이어 갔어요" ("…찾고 있어요" while it answers and
   // nothing after it worked yet)
@@ -166,14 +302,24 @@ function StepRow({ step, live, marks, kids = [] }: { step: Step; live: boolean; 
   const markWords = mark === 'retried' ? retried : mark === 'failed' ? t('steps.failed') : ''
   const stats = subtask ? subtaskStats(step.subtask, t) : ''
   // cut off by the time limit or by Stop: said in words, not only by the icon
-  const cut = running || step.tool === 'attachment' ? '' : step.paused ? t('steps.paused') : step.stopped ? t('steps.stopped') : ''
+  const cut = running || step.tool === 'attachment' ? '' : step.paused ? t('steps.paused') : step.stopped ? t('steps.stopped') : unanswered ? words.detail ?? '' : mark === 'waiting' ? t('steps.cardWaiting') : ''
+  // what came back, in words beside the line ("10 results", "Declined", "Didn't work"): never only an icon. A sub-task
+  // says its mark in its own name; a web search counts its results below
+  const again = marks.gotPast.has(step.id) || !!marks.triedAgain?.has(step.id)
+  const came = cut || running || subtask || step.sources?.length ? '' : outcomeWords(step, mark, t, again)
   // while a sub-agent works, its latest step shows under its row (like Claude Code)
   const latest = subtask && running && !open ? kids[kids.length - 1] : undefined
   // a row that opens is a button; one with nothing to open is not a control (a disabled button would also swallow the
   // pointer, and with it the tooltip of its mark)
-  const rowClass = clsx('flex w-full items-center gap-2 rounded px-1 py-0.5 text-left', expandable && 'hover:bg-hover')
+  // the key input on its own line under the tool's words on a narrow screen, never cut there (Step.key: the line's end
+  // the server marked; a line changed since, or redrawn in other words, stays one line)
+  const split = !runHead && step.key && place.label.endsWith(step.key) && place.label.length > step.key.length
+    ? { head: place.label.slice(0, -step.key.length), key: step.key.replace(/^ · /, '').trim() } : null
+  const rowClass = clsx('flex w-full gap-2 rounded px-1 py-0.5 text-left', runHead ? 'items-start sm:items-center' : 'items-center', expandable && 'hover:bg-hover')
   const head = (
     <>
+      {/* a call's line that may wrap (a folded run's call on a narrow screen): its marks stay on the first line */}
+      <span className={runHead ? 'flex h-lh shrink-0 items-center gap-2 sm:contents' : 'contents'}>
       {running ? <Loader2 size={13} className="shrink-0 animate-spin" aria-label={t('steps.running')} /> : mark === 'note' ? (
         // what happened to an attached team file (changed, moved, unavailable): a note, not a success or a failure
         <Info size={13} className="shrink-0 text-faint" aria-hidden />
@@ -181,6 +327,12 @@ function StepRow({ step, live, marks, kids = [] }: { step: Step; live: boolean; 
         <CirclePause size={13} className="shrink-0 text-muted" aria-hidden data-testid="step-paused" />
       ) : mark === 'stopped' ? (
         <CircleStop size={13} className="shrink-0 text-muted" aria-hidden data-testid="step-stopped" />
+      ) : mark === 'waiting' ? (
+        // its card is still open: the words beside the line say so
+        <Clock size={13} className="shrink-0 text-muted" aria-label={t('steps.cardWaiting')} data-testid="step-waiting" />
+      ) : unanswered ? (
+        // a card nobody answered: neither a success nor a failure (the words beside the line say it)
+        <CircleDashed size={13} className="shrink-0 text-muted" aria-hidden data-testid="step-unanswered" />
       ) : mark === 'cancelled' ? (
         // a waiting command the person cancelled: the line under the row says so
         <CircleStop size={13} className="shrink-0 text-muted" aria-hidden data-testid="step-cancelled" />
@@ -189,9 +341,20 @@ function StepRow({ step, live, marks, kids = [] }: { step: Step; live: boolean; 
           <CircleMinus size={13} className="shrink-0 text-faint" aria-label={retried} role="img" data-testid="step-retried" />
         </Tooltip>
       ) : mark === 'failed' ? <CircleAlert size={13} className="shrink-0 text-danger" aria-label={t('steps.failed')} data-testid="step-failed" /> : <Check size={13} className="shrink-0 text-ok" aria-label={t('steps.done')} />}
-      <Icon size={13} className="shrink-0 text-faint" aria-hidden />
-      <span className="min-w-0 flex-1 truncate" title={place.path}>{place.label}</span>
+      <StepIcon tool={step.kind === 'tool' ? step.tool : undefined} fallback={<Icon size={13} className="shrink-0 text-faint" aria-hidden />} />
+      </span>
+      {step.memory && !expandable ? (
+        // a memory step: its words open Settings › Memory (docs/decisions/20261122-auto-memory.md)
+        <button type="button" onClick={() => navigateTo('/settings/memory')} title={t('steps.memoryOpen')}
+          className="min-w-0 flex-1 truncate text-left hover:underline" data-testid="step-memory-open">{place.label}</button>
+      ) : split ? (
+        <span className="min-w-0 flex-1 truncate" title={place.path ?? place.label}>
+          <span className="hidden sm:inline">{place.label}</span>
+          <span className="sm:hidden">{split.head}</span>
+        </span>
+      ) : <span className={clsx('min-w-0 flex-1', runHead ? '[overflow-wrap:anywhere] sm:truncate' : 'truncate')} title={place.path ?? place.label}>{place.label}</span>}
       {cut ? <span className="shrink-0 text-xs text-muted" data-testid="step-cut">{cut}</span> : null}
+      {came ? <span className={clsx('shrink-0 text-xs', mark === 'failed' ? 'text-danger' : 'text-faint')} data-testid="step-outcome">{came}</span> : null}
       {step.sources?.length ? <span className="shrink-0 text-xs text-faint">{t('steps.results', { n: step.sources.length })}</span> : null}
       {stats ? <span className="shrink-0 text-xs text-faint" data-testid="subtask-stats">{stats}</span> : null}
       {step.posted && !expandable ? (
@@ -200,19 +363,51 @@ function StepRow({ step, live, marks, kids = [] }: { step: Step; live: boolean; 
           {t('steps.postView')}
         </button>
       ) : null}
+      {/* Undo of a memory, a skill or the trash (stepUndo.tsx): inside an answer with one such step the answer's Undo is
+          the button and the row says only "Undone" */}
+      {step.memory && !expandable && !running && ownMemory ? <StepUndo step={step} /> : null}
+      {step.skill && !expandable && !running && ownMemory ? (
+        <>
+          {step.skill.change !== 'deleted' && (
+            <button type="button" onClick={() => openTeamFile(step.skill!.path)}
+              className="touch-hit shrink-0 rounded-sm text-xs font-medium text-ink underline-offset-2 hover:underline" data-testid="step-skill-view">
+              {t('skill.view')}
+            </button>
+          )}
+          <StepUndo step={step} />
+        </>
+      ) : null}
+      {step.trashed && !step.skill && !expandable && !running && ownMemory ? <StepUndo step={step} /> : null}
       {expandable && (open ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />)}
     </>
   )
   return (
     <li className="text-label text-muted" {...(subtask ? { 'data-testid': 'subtask', 'data-step-id': step.id } : {})}>
       {expandable ? (
-        <button type="button" aria-expanded={open} aria-label={subtask ? `${words.label}${cut ? ` · ${cut}` : ''}${markWords ? ` · ${markWords}` : ''} · ${t('steps.subtaskShow')}` : undefined} onClick={() => setOpen((v) => !v)} className={rowClass}>
+        <button type="button" aria-expanded={open} aria-label={subtask ? `${words.label}${cut ? ` · ${cut}` : ''}${markWords ? ` · ${markWords}` : ''} · ${t('steps.subtaskShow')}` : thinking ? `${words.label}${cut ? ` · ${cut}` : ''} · ${t('steps.thinkingShow')}` : undefined}
+          onClick={() => setOpen((v) => !v)} className={rowClass} {...(thinking ? { 'data-testid': 'step-thinking' } : {})}>
           {head}
         </button>
       ) : (
         <div className={rowClass}>{head}</div>
       )}
-      {step.devEnvRun && <QueueLine step={step} />}
+      {/* a narrow screen: the key input on its own dimmer line, under the tool's words, never cut */}
+      {split && <p className="ml-11 pr-1 pl-0.5 text-xs text-faint [overflow-wrap:anywhere] sm:hidden" data-testid="step-key">{split.key}</p>}
+      {/* what the person chose on the card this call showed, "question → choice" per line (QA 12-04 NEW-A-1) */}
+      {step.answer && <p className="ml-11 pr-1 pl-0.5 text-xs whitespace-pre-wrap text-muted [overflow-wrap:anywhere]" data-testid="step-answer">{chatPlaceWords(step.answer, locale)}</p>}
+      {step.devEnvRun && (step.devEnvRun.kind === 'server' ? <PreviewLine step={step} /> : <QueueLine step={step} />)}
+      {step.memory?.first && ownMemory && (
+        <p className="ml-6 px-1 text-xs text-muted" data-testid="memory-first-line">
+          {t('memory.firstLine', { ai: aiName(t) })}{' '}
+          <button type="button" onClick={() => navigateTo('/settings/memory')} className="touch-hit text-accent-text hover:underline" data-testid="memory-first-open">{t('memory.firstOpen')}</button>
+        </p>
+      )}
+      {step.skill?.first && ownMemory && (
+        <p className="ml-6 px-1 text-xs text-muted" data-testid="skill-first-line">
+          {t('skill.firstLine', { ai: aiName(t) })}{' '}
+          <button type="button" onClick={() => navigateTo('/settings/memory')} className="touch-hit text-accent-text hover:underline" data-testid="skill-first-open">{t('memory.firstOpen')}</button>
+        </p>
+      )}
       {latest && (
         <ul className="ml-6 border-l border-line pl-3" data-testid="subtask-latest">
           <StepRow key={latest.id} step={latest} live={live} marks={marks} />
@@ -221,12 +416,19 @@ function StepRow({ step, live, marks, kids = [] }: { step: Step; live: boolean; 
       {open && subtask && (
         <ul className="mt-1 mb-2 ml-6 space-y-0.5 border-l border-line pl-3" data-testid="subtask-steps">
           {hidden > 0 && <li className="px-1 text-xs text-faint">{t('steps.subtaskHidden', { n: hidden })}</li>}
-          {kids.map((k) => <StepRow key={k.id} step={k} live={live} marks={marks} />)}
+          {/* a sub-task's own calls fold the same way (a sub-agent's research is often one tool many times) */}
+          {foldRuns(kids).map((it) => ('run' in it
+            ? <RunRow key={it.run[0]!.id} run={it.run} live={live} marks={marks} />
+            : <StepRow key={it.step.id} step={it.step} live={live} marks={marks} />))}
         </ul>
       )}
       {open && !subtask && (
         <div className="mt-1 mb-2 ml-6 space-y-1.5 border-l border-line pl-3">
-          {words.detail && <p className="text-xs whitespace-pre-wrap text-muted">{words.detail}</p>}
+          {terminalRun ? <>
+              <TerminalRunDetail command={detail!.split('\n\n')[0]!} running={running} {...(step.runCall ? { runCall: step.runCall } : {})} />
+              {detail!.includes('\n\n') && <p className="text-xs whitespace-pre-wrap text-muted">{detail!.slice(detail!.indexOf('\n\n') + 2)}</p>}
+            </>
+            : detail && <p className="text-xs whitespace-pre-wrap text-muted" {...(thinking ? { 'data-testid': 'step-thinking-text' } : {})}>{detail}</p>}
           {step.sources && (
             <ul className="space-y-1" data-testid="search-sources">
               {step.sources.map((s, i) => (
@@ -244,10 +446,28 @@ function StepRow({ step, live, marks, kids = [] }: { step: Step; live: boolean; 
               ))}
             </ul>
           )}
-          {step.images?.map((im) => <TeamImage key={im.path} path={im.path} alt={im.alt} className="max-h-56 rounded border border-line" />)}
+          {step.images?.length ? <StepPictures images={step.images} /> : null}
         </div>
       )}
     </li>
+  )
+}
+
+/** A step's pictures (shared browser screenshots, a tool's saved pictures such as change_banner_text's sizes), each
+ * once, with its label under it ("1080x1920") when it has one. The chat draws them itself, so the AI never retypes their
+ * paths (a mistyped one showed the 1080x1080 banner twice, replay 11-22). */
+export function StepPictures({ images }: { images: NonNullable<Step['images']> }) {
+  return (
+    <div className="mt-1 flex flex-wrap items-end gap-2" data-testid="step-pictures">
+      {images.map((im) => im.label ? (
+        <figure key={im.path} className="m-0 flex flex-col items-start" data-testid="step-picture">
+          <TeamImage path={im.path} alt={im.alt ?? im.label} className="max-h-56 rounded border border-line" />
+          <figcaption className="-mt-1 text-xs text-faint tabular-nums" data-testid="step-picture-label">{im.label}</figcaption>
+        </figure>
+      ) : (
+        <TeamImage key={im.path} path={im.path} alt={im.alt} className="max-h-56 rounded border border-line" />
+      ))}
+    </div>
   )
 }
 
@@ -271,18 +491,93 @@ export function groupSteps(steps: Step[]): { top: Step[]; kids: Map<string, Step
   return { top, kids }
 }
 
+/** Steps that fold into a run when three or more come in a row: plain tool calls, by their tool (or, where the tool's
+ * name is not shown, as for a teammate's view of a connection's call, by their line). A step with something of its own
+ * to show (a sub-task, a memory, a post, pictures, a dev environment run, a card's record) stays a row. */
+const RUN_MIN = 3
+const runKey = (s: Step): string | null => {
+  if (s.kind !== 'tool' || s.tool === 'agent' || s.tool === 'attachment' || s.memory || s.skill || s.posted || s.images?.length || s.devEnvRun || s.shared || s.scheduled || s.folders || s.fixes?.length || s.todos) return null
+  return s.tool ? `tool:${s.tool}` : `label:${s.label}`
+}
+export type StepItem = { step: Step } | { run: Step[] }
+/** The top steps with runs of the same tool folded (RUN_MIN or more in a row). */
+export function foldRuns(top: Step[]): StepItem[] {
+  const out: StepItem[] = []
+  for (let i = 0; i < top.length;) {
+    const key = runKey(top[i]!)
+    let j = i + 1
+    if (key) while (j < top.length && runKey(top[j]!) === key) j++
+    if (key && j - i >= RUN_MIN) out.push({ run: top.slice(i, j) })
+    else for (let k = i; k < j; k++) out.push({ step: top[k]! })
+    i = j
+  }
+  return out
+}
+/** The start every line of a run shares, cut back to where a part of the line ends (" · ", ' "'): its tool's words. */
+export function runHead(labels: string[]): string {
+  let p = labels[0] ?? ''
+  for (const l of labels.slice(1)) { let n = 0; while (n < p.length && n < l.length && p[n] === l[n]) n++; p = p.slice(0, n) }
+  if (labels.every((l) => l === p)) return p
+  // the last place a part of the line ends that is not inside a quoted query ("a · b" is one query)
+  for (let i = p.length; i > 0; i--) {
+    if (!(p.startsWith(' · ', i) || p.startsWith(' "', i))) continue
+    if (((p.slice(0, i).match(/"/g) ?? []).length % 2) === 0) return p.slice(0, i).replace(/\s*·\s*$/, '')
+  }
+  return ''
+}
+
+/** One row for a run of calls of the same tool: its words, how many calls, how many did not work; opens to each call. */
+function RunRow({ run, live, marks }: { run: Step[]; live: boolean; marks: Omit<MarkContext, 'live'> }) {
+  const t = useT()
+  const locale = useLocale()
+  const viewer = usePlaceViewer()
+  const [open, setOpen] = useState(false)
+  const labels = run.map((s) => stepPlace(s, localizeStep(s, locale).label, locale, viewer).label)
+  const head = runHead(labels) || labels[0]!
+  const ms = run.map((s) => stepMark(s, { live, ...marks }))
+  const running = ms.includes('running')
+  const failed = ms.includes('failed')
+  // a call another call of its kind followed (or the AI got past) is not counted: only the last tries say "didn't work"
+  const notDone = run.filter((s, i) => ms[i] === 'failed' || (ms[i] === 'retried' && !marks.gotPast.has(s.id) && !marks.triedAgain?.has(s.id))).length
+  const first = run[0]!
+  const Icon = first.tool && FILE_TOOLS.has(first.tool) ? FileSearch : ICON[first.kind] ?? Wrench
+  const calls = t('steps.calls', { n: run.length })
+  return (
+    <li className="text-label text-muted" data-testid="step-run">
+      <button type="button" aria-expanded={open} aria-label={`${head} · ${calls}${notDone ? ` · ${t('steps.runNotDone', { n: notDone })}` : ''} · ${t('steps.runShow')}`}
+        onClick={() => setOpen((v) => !v)} className="flex w-full items-center gap-2 rounded px-1 py-0.5 text-left hover:bg-hover">
+        {running ? <Loader2 size={13} className="shrink-0 animate-spin" aria-hidden /> : failed ? <CircleAlert size={13} className="shrink-0 text-danger" aria-hidden /> : notDone ? <CircleMinus size={13} className="shrink-0 text-faint" aria-hidden /> : <Check size={13} className="shrink-0 text-ok" aria-hidden />}
+        <StepIcon tool={first.kind === 'tool' ? first.tool : undefined} fallback={<Icon size={13} className="shrink-0 text-faint" aria-hidden />} />
+        <span className="min-w-0 flex-1 truncate">{head}</span>
+        <span className="shrink-0 text-xs text-faint tabular-nums" data-testid="step-run-count">{calls}</span>
+        {notDone ? <span className={clsx('shrink-0 text-xs tabular-nums', failed ? 'text-danger' : 'text-faint')} data-testid="step-run-notdone">{t('steps.runNotDone', { n: notDone })}</span> : null}
+        {open ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
+      </button>
+      {open && (
+        <ul className="mt-1 mb-2 ml-6 space-y-0.5 border-l border-line pl-3" data-testid="step-run-calls">
+          {run.map((s) => <StepRow key={s.id} step={s} live={live} marks={marks} head={head} />)}
+        </ul>
+      )}
+    </li>
+  )
+}
+
 /** A demo server's replayed answer (server/src/demo/replay.ts) carries this step: not a step of the work, but one small
  * line in the opened list ("데모용으로 미리 준비한 결과예요"), never counted, never in the live tail. */
 export const DEMO_REPLAY_STEP = 'demo_replay'
 
 /** `failed`: the answer itself failed (Message.status 'error'; stepMark). */
-export default function Steps({ steps: all, streaming, failed = false, receipt }: { steps: Step[]; streaming: boolean; failed?: boolean; receipt?: Message['receipt'] }) {
+/** `gotPast`: the failed steps the AI went on past, over the whole answer (stepsGotPast) when this list is one group of
+ * its steps (lib/answerFlow.ts): a retry in a later group still counts. Default: from these steps. */
+export default function Steps({ steps: all, streaming, failed = false, receipt, gotPast, triedAgain }: { steps: Step[]; streaming: boolean; failed?: boolean; receipt?: Message['receipt']; gotPast?: ReadonlySet<string>; triedAgain?: ReadonlySet<string> }) {
   const t = useT()
   const locale = useLocale()
   const [open, setOpen] = useState(false)
   // a demo server's replayed answer: its note is no step of the work (shown in the opened list only)
   const note = all.find((s) => s.tool === DEMO_REPLAY_STEP)
-  const steps = note ? all.filter((s) => s !== note) : all
+  // the to-do list is its own card under the steps (TodoCard.tsx), not a row of them; an engine getting a tool ready
+  // (a tool search saved before the server stopped making its step) is no step of the work
+  const steps = all.filter((s) => s !== note && !s.todos && !enginePrepTool(s.tool))
   // a team skill on team files, once the answer is done
   const rec = !streaming && receipt && receipt.teamFiles > 0 ? receipt : null
   const skill = useSkillTitle(rec?.skill.path ?? null, rec?.skill.name ?? '')
@@ -290,9 +585,10 @@ export default function Steps({ steps: all, streaming, failed = false, receipt }
   const receiptText = rec ? (rec.skill.by ? t('steps.receiptBy', { by: rec.skill.by, skill, n: rec.teamFiles }) : t('steps.receipt', { skill, n: rec.teamFiles })) : null
   if (!steps.length) return receiptText ? <p className="mb-3 px-1 text-label text-faint" data-testid="steps-receipt">{receiptText}</p> : null
   const { top, kids } = groupSteps(steps)
-  const marks = { answerFailed: failed, gotPast: stepsGotPast(steps) }
-  // images the AI chose to show (shared browser screenshots) stay visible even when the list is folded
-  const shown = steps.flatMap((s) => (s.kind === 'browser' ? s.images ?? [] : []))
+  const marks = { answerFailed: failed, gotPast: gotPast ?? stepsGotPast(steps), triedAgain: triedAgain ?? stepsTriedAgain(steps) }
+  // pictures the steps show (shared browser screenshots, a tool's saved pictures: change_banner_text's sizes) stay
+  // visible even when the list is folded, each once
+  const shown = stepImages(steps)
   if (streaming) {
     const tail = top.slice(-4)
     return (
@@ -309,25 +605,29 @@ export default function Steps({ steps: all, streaming, failed = false, receipt }
       <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="touch-hit flex items-center gap-1 rounded px-1 py-0.5 text-label text-faint select-none hover:bg-hover hover:text-ink">
         {open ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
         {receiptText ? <span data-testid="steps-receipt">{receiptText}</span> : t('steps.summary', { n: top.length })}
-        {showsFailures(steps, failed, marks.gotPast) && <CircleAlert size={13} className="text-danger" aria-label={t('steps.someFailed')} data-testid="steps-failed" />}
+        {showsFailures(steps, failed, marks.gotPast, marks.triedAgain) && <Tooltip label={t('steps.someFailed')}><CircleAlert size={13} className="text-danger" aria-label={t('steps.someFailed')} role="img" data-testid="steps-failed" /></Tooltip>}
       </button>
       {open && (
         <ul className="mt-1 space-y-0.5" aria-label={t('steps.label')}>
           {note && <li className="px-1 text-xs text-faint" data-testid="demo-replay-note">{localizeStep(note, locale).label}</li>}
-          {top.map((s) => (
-            <StepRow key={s.id} step={s} live={false} marks={marks} kids={kids.get(s.id)} />
-          ))}
+          {foldRuns(top).map((it) => ('run' in it
+            ? <RunRow key={it.run[0]!.id} run={it.run} live={false} marks={marks} />
+            : <StepRow key={it.step.id} step={it.step} live={false} marks={marks} kids={kids.get(it.step.id)} />))}
+        </ul>
+      )}
+      {/* what the AI kept, changed or forgot about the person stays in view, with its 되돌리기, while the list is folded
+          (docs/decisions/20261122-auto-memory.md) */}
+      {/* (a personal skill saved, fixed or deleted too: docs/decisions/20261125-auto-personal-skills.md; and a call whose
+          card still waits for the person) */}
+      {/* (and a card the person answered, with what they chose: Step.answer) */}
+      {!open && top.some((s) => s.memory || s.skill || s.waiting || s.answer) && (
+        <ul className="mt-0.5 space-y-0.5" data-testid="steps-memory">
+          {top.filter((s) => s.memory || s.skill || s.waiting || s.answer).map((s) => <StepRow key={s.id} step={s} live={false} marks={marks} />)}
         </ul>
       )}
       {/* a queued job outlives the answer: its place in line stays in view while the list is folded */}
       {!open && steps.filter((s) => s.devEnvRun?.kind === 'job' && s.devEnvRun.state === 'waiting').map((s) => <QueueLine key={s.id} step={s} />)}
-      {!open && shown.length > 0 && (
-        <div className="mt-1 flex flex-wrap gap-2">
-          {shown.map((im) => (
-            <TeamImage key={im.path} path={im.path} alt={im.alt} className="max-h-56 rounded border border-line" />
-          ))}
-        </div>
-      )}
+      {!open && shown.length > 0 && <StepPictures images={shown} />}
     </div>
   )
 }

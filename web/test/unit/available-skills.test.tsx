@@ -76,6 +76,18 @@ describe('Available skills', () => {
     expect(html).not.toContain('data-testid="skill-shadowed"')
   })
 
+  test('an admin\'s skills of a group they are not in: their own section, not run from here, with the way to move them', () => {
+    setLocale('en')
+    try {
+      as('admin')
+      const html = render([...items, { path: 'groups/finance/skills/payroll/SKILL.md', name: 'payroll', description: 'Monthly payroll', group: { id: 'finance', name: 'Finance' }, notMember: true }])
+      expect(html).toContain('data-testid="skill-managed-group-finance"')
+      expect(html).toContain(`>${translate('en', 'skills.fromGroupManaged', { group: 'Finance' })}<`)
+      expect(html).not.toContain('data-testid="skill-group-finance"')
+      expect(html).toContain('data-path="groups/finance/skills/payroll/SKILL.md"')
+    } finally { as(null) }
+  })
+
   test('search: by name or description, and it says so when nothing matches', () => {
     setLocale('en')
     expect((render(items, 'FRIDAY').match(/data-testid="skill-row"/g) ?? []).length).toBe(1)
@@ -93,7 +105,7 @@ describe('Available skills', () => {
 
   test('none yet: says so (owners and admins: none yet; members: the owner or an admin puts them in, and how one gets there); nothing while loading', () => {
     try {
-      for (const l of ['ko', 'en', 'id', 'ja', 'es'] as const) {
+      for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
         setLocale(l)
         for (const role of ['owner', 'admin'] as const) {
           as(role)
@@ -106,7 +118,7 @@ describe('Available skills', () => {
         const member = render([])
         expect(member).toContain(translate(l, 'skills.catalog.memberEmpty'))
         expect(member).toContain('data-testid="skill-none-member"')
-        expect(member).toContain(translate(l, 'skills.noSkillsHint').replace(/'/g, '&#x27;').replace(/"/g, '&quot;'))
+        expect(member).toContain(translate(l, 'skills.noSkillsHintFiles').replace(/'/g, '&#x27;').replace(/"/g, '&quot;'))
         expect(member).not.toContain('skill-row')
       }
     } finally { as(null) }
@@ -129,7 +141,7 @@ describe('Available skills', () => {
   })
 
   test('the catalog\'s words name no pack that is gone, in any language', () => {
-    for (const l of ['ko', 'en', 'id', 'ja', 'es'] as const) {
+    for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       for (const k of ['skills.catalog.title', 'skills.catalog.more', 'skills.catalog.install', 'skills.catalog.memberEmpty', 'skillPack.installed', 'skillPack.taken'] as const) {
         expect(translate(l, k, { n: 4 })).not.toMatch(/seven|sieben|siete|tujuh|マーケティング|marketing|마케팅|pemasaran/i)
       }

@@ -2,8 +2,9 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { CSRF_HEADER } from '@mycel/shared/api'
-import { reset, signIn, adv } from './helpers'
+import { navRail, openRail, reset, signIn, adv, choose } from './helpers'
 import { makePng, SVG } from '../../../tests/lib/images'
+import { DICTS } from '../../src/i18n'
 
 // Keyboard order needs real key presses: axe cannot detect autofocus skipping the skip link.
 for (const address of ['/', '/?prompt=Draft%20from%20a%20link']) {
@@ -36,9 +37,12 @@ test('new chat navigation focuses the composer but reloading does not', async ({
   await reset(page)
   await signIn(page)
   await page.goto('/files')
-  const newChat = page.getByTestId('new-chat')
+  // the app is up (its keys are listened to once the page is drawn)
+  await expect(page.getByTestId('file-table')).toBeVisible()
   const input = page.getByTestId('composer-input')
-  await newChat.click()
+  // ⇧⌘O from another page: a new entry, the box takes the focus (the rail's 트리나 already opens Home itself, so its
+  // 트리나에게 묻기 replaces Home in place and the focus stays on that button: as dev shows it, until the redesign)
+  await page.keyboard.press('ControlOrMeta+Shift+o')
   await expect(input).toBeFocused()
   await input.fill('Keep this draft')
   await page.goto('/files')
@@ -54,11 +58,8 @@ test('new chat navigation focuses the composer but reloading does not', async ({
   await expect(page.locator('a[href="#main"]')).toBeFocused()
 })
 
-test('choosing the ready question and frequent questions focuses the filled composer', async ({ page }) => {
+test('choosing the ready question focuses the filled composer', async ({ page }) => {
   await reset(page)
-  await page.route('**/api/questions/frequent', r => r.fulfill({ json: { days: 30, sampled: false, items: [
-    { question: 'Summarize my weekly report', count: 3, lastUsedAt: '2026-10-20T00:00:00.000Z' },
-  ] } }))
   await signIn(page, { username: 'bob', password: 'bob password 1' })
   await page.goto('/')
   const input = page.getByTestId('composer-input')
@@ -68,14 +69,9 @@ test('choosing the ready question and frequent questions focuses the filled comp
   await page.keyboard.press('Enter')
   await expect(input).toHaveValue(text)
   await expect(input).toBeFocused()
-  const question = page.getByTestId('frequent-questions').getByRole('button')
-  await question.focus()
-  await page.keyboard.press('Enter')
-  await expect(input).toHaveValue('Summarize my weekly report')
-  await expect(input).toBeFocused()
 })
 
-test('Escape from the file trash confirmation returns focus to its opener', async ({ page }) => {
+test('the selection\'s trash by keyboard goes at once (no dialog: docs/decisions/20261123-do-then-undo.md), its Undo reachable', async ({ page }) => {
   await reset(page)
   await signIn(page)
   await page.goto('/files?path=marketing')
@@ -83,10 +79,8 @@ test('Escape from the file trash confirmation returns focus to its opener', asyn
   const opener = page.getByTestId('bulk-delete')
   await opener.focus()
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('dialog')).toBeVisible()
-  await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(opener).toBeFocused()
+  await expect(page.getByRole('button', { name: new RegExp(`^(${DICTS.ko['common.undo']}|${DICTS.en['common.undo']})$`) })).toBeVisible()
 })
 
 test.describe('home focus on touch devices', () => {
@@ -95,6 +89,7 @@ test.describe('home focus on touch devices', () => {
   test('loading home, choosing a preset and starting a chat do not force input focus', async ({ page }) => {
     await reset(page)
     await signIn(page, { username: 'bob', password: 'bob password 1' })
+    // the phone's new-chat box is Home (`/`, the 트리나 tab's root)
     await page.goto('/')
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true)
     const input = page.getByTestId('composer-input')
@@ -105,8 +100,12 @@ test.describe('home focus on touch devices', () => {
     await example.tap()
     await expect(input).toHaveValue(text)
     await expect(input).not.toBeFocused()
-    // a phone starts a new chat from the 트리나 tab (the top bar has no new-chat icon)
+    // a phone starts a new chat from the 트리나 tab, Home itself again (#683: the tab as before the redesign), here from
+    // another tab
+    await page.getByTestId('tab-chats').tap()
+    await expect(page).toHaveURL(/\/rooms$/)
     await page.getByTestId('tab-ai').tap()
+    await expect(input).toBeVisible()
     await expect(input).not.toBeFocused()
   })
 })
@@ -161,6 +160,25 @@ for (const scheme of ['light', 'dark'] as const) {
   })
 }
 
+// The new navigation (lib/navRail.ts): the rail and each of its four lists, with marks on the places, light and dark.
+for (const scheme of ['light', 'dark'] as const) {
+  test(`the rail and its four lists have no serious accessibility problems (${scheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await reset(page)
+    await navRail(page)
+    await page.route('**/api/notifications?*', (route) => route.fulfill({ json: { items: [], nextCursor: null, unreadCount: 4, roomUnreadCount: 1 } }))
+    await signIn(page)
+    await page.request.post('/api/chats', { headers: { [CSRF_HEADER]: '1' }, data: { title: '주간 보고 초안' } })
+    await page.reload()
+    for (const item of ['ai', 'chats', 'files', 'activity'] as const) {
+      await openRail(page, item)
+      await expect(page.locator('#rail-panel')).toBeVisible()
+      await audit(page, `rail: ${item}`)
+    }
+  })
+}
+
 // Chat continuity: an answer paused at the per-answer limit with the long-conversation note, a step the time limit
 // paused, and a message waiting to send (paused after Stop, with its edit / don't-send / "Send now" controls).
 for (const scheme of ['light', 'dark'] as const) {
@@ -194,9 +212,11 @@ for (const scheme of ['light', 'dark'] as const) {
     await input.fill('and then the next step')
     await expect(page.getByTestId('send-later')).toBeVisible()
     await input.press('Enter')
+    await expect(page.getByTestId('outbox-item')).toHaveCount(1)
+    await audit(page, 'waiting message')
+    // Stop sends it at once (like Claude Code's Esc)
     await page.getByTestId('stop').click()
-    await expect(page.getByTestId('outbox')).toHaveAttribute('data-paused', 'stopped')
-    await audit(page, 'waiting message (paused)')
+    await expect(page.getByTestId('outbox')).toHaveCount(0)
   })
 }
 
@@ -206,7 +226,10 @@ test('no serious accessibility problems at phone width', async ({ page }) => {
   await reset(page)
   await signIn(page)
   await audit(page, 'home (phone)')
+  // 파일's places, then the team folder's own top (a phone's /files is the places)
   await page.goto('/files')
+  await audit(page, 'files places (phone)')
+  await page.goto('/files?team=1')
   await expect(page.getByTestId('file-table')).toBeVisible()
   await audit(page, 'files (phone)')
   await longPress(page, page.getByTestId('file-row').first())
@@ -218,24 +241,32 @@ test('no serious accessibility problems at phone width', async ({ page }) => {
   await audit(page, 'admin (phone)')
 })
 
-// Every admin section, the other settings tabs, projects, trash, an ask card and the file preview panel, in both
-// themes: the screens an owner configures the team on are as readable as the chat.
+// Every admin section, the other settings tabs, scheduled tasks, projects, trash, an ask card and the file preview
+// panel, in both themes: the screens an owner configures the team on are as readable as the chat.
 for (const scheme of ['light', 'dark'] as const) {
   test(`the remaining screens have no serious accessibility problems (${scheme})`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme })
     await reset(page)
     await signIn(page)
-    for (const s of ['groups', 'folders', 'providers', 'usage', 'audit', 'settings', 'system']) {
+    for (const s of ['groups', 'folders', 'providers', 'connectors', 'ai-apps', 'plugins', 'usage', 'audit', 'settings', 'system']) {
       await page.goto(`/admin/${s}`)
       await expect(page.getByRole('heading', { level: 2 }).first()).toBeVisible()
       await page.waitForTimeout(300)
       await audit(page, `admin/${s}`)
     }
-    for (const s of ['security', 'providers', 'memory', 'allowances', 'apps']) {
+    for (const s of ['security', 'usage', 'providers', 'memory', 'export', 'allowances', 'ai-apps', 'notifications', 'apps', 'about']) {
       await page.goto(`/settings/${s}`)
       await page.waitForTimeout(300)
       await audit(page, `settings/${s}`)
     }
+    // the old address of Google Drive: its page under Connectors
+    await page.goto('/settings/drive')
+    await expect(page).not.toHaveURL(/\/settings\/drive$/)
+    await page.waitForTimeout(300)
+    await audit(page, 'settings/drive (Connectors › Google Drive)')
+    await page.goto('/scheduled')
+    await page.waitForTimeout(300)
+    await audit(page, 'scheduled')
     await page.goto('/projects')
     await page.waitForTimeout(300)
     await audit(page, 'projects')
@@ -250,7 +281,6 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.getByTestId('composer-input').fill('please ask me something')
     await page.getByTestId('send').click()
     await expect(page.getByTestId('ask-card')).toBeVisible()
-    await expect(page.getByTestId('composer-answering')).toBeVisible()
     await page.getByTestId('composer-input').fill('3분기요')
     await expect(page.getByTestId('send-answer')).toBeVisible()
     await audit(page, 'ask card + the message box answering it')
@@ -270,39 +300,66 @@ async function seedIntegrations(page: Page) {
 }
 
 async function auditIntegrations(page: Page, where: string) {
-  await page.goto('/settings/connectors')
-  await expect(page.getByTestId('integrations-mine')).toBeVisible()
-  await audit(page, `settings/integrations, rows closed${where}`)
-  await page.getByTestId('integration-row').filter({ hasText: 'Linear' }).getByTestId('integration-toggle').click()
-  await page.getByTestId('integration-row').filter({ hasText: 'Linear' }).getByTestId('integration-tools-toggle').click()
-  await audit(page, `settings/integrations${where}`)
-  // Discover is on the same page, under the connections
+  // Settings › Connectors (its old address leads there)
+  await page.goto('/connectors')
+  await expect(page.getByTestId('connected-apps')).toBeVisible()
+  await audit(page, `connectors${where}`)
+  // a connection's own page, then its tools with their switches
+  await page.locator('[data-testid="connected-app"]').filter({ hasText: 'Linear' }).click()
+  await expect(page.getByTestId('connector-detail')).toBeVisible()
+  await audit(page, `connectors, a connection${where}`)
+  await page.getByTestId('connector-detail').getByTestId('integration-tools-toggle').click()
+  await expect(page.getByTestId('integration-tools')).toBeVisible()
+  await audit(page, `connectors, a connection's tools${where}`)
+  await page.getByTestId('integration-tools-done').click()
+  // the page's way back on a computer, the phone bar's ‹ on a phone
+  await page.locator('[data-testid="app-breadcrumb-connectors"]:visible, [data-testid="settings-back"]:visible').first().click()
+  // Popular is on the same page, under the connected apps
   await expect(page.getByTestId('connector-list')).toBeVisible()
   await audit(page, `settings/integrations discover${where}`)
+  // a listed service's + is one click (QA TC-6928): the new connection's page, its sign-in in a new window
+  const signIn = page.context().waitForEvent('page')
   await page.getByRole('button', { name: 'Notion 추가' }).click()
-  await audit(page, `add from discover${where}`)
-  await page.keyboard.press('Escape')
+  await (await signIn).close()
+  await expect(page).toHaveURL(/\/connectors\/mcp\//)
+  await audit(page, `added from discover${where}`)
+  await page.goto('/connectors')
+  await expect(page.getByTestId('connected-apps')).toBeVisible()
   await page.getByTestId('integration-add').click()
-  await (await adv(page, 'integration-write-deny')).check()
+  await choose(page, 'integration-write-deny')
   await page.getByTestId('integration-save').click() // shows the field errors
   await audit(page, `integration add (MCP)${where}`)
-  await (await adv(page, 'integration-kind-http')).check()
-  await page.getByTestId('integration-header-custom').check()
+  await choose(page, 'integration-kind-http')
+  await choose(page, 'integration-header-custom')
   await audit(page, `integration add (API)${where}`)
   await page.keyboard.press('Escape')
-  await page.getByTestId('integration-row').filter({ hasText: 'AI PM' }).getByTestId('integration-toggle').click()
-  await page.getByTestId('integration-row').filter({ hasText: 'AI PM' }).getByTestId('integration-edit').click()
+  await page.locator('[data-testid="connected-app"]').filter({ hasText: 'AI PM' }).click()
+  await page.getByTestId('connector-detail').getByTestId('connection-menu').click()
+  await page.getByTestId('connector-detail').getByTestId('integration-edit').click()
   await expect(page.getByTestId('integration-key-saved')).toBeVisible()
   await audit(page, `integration edit${where}`)
   await page.keyboard.press('Escape')
   await page.goto('/admin/connectors')
-  await expect(page.getByTestId('team-integrations')).toBeVisible()
-  // with the audience chips and Discover under the list
-  await expect(page.getByTestId('integration-audience').first()).toBeVisible()
+  await expect(page.getByTestId('team-connection').first()).toBeVisible()
+  // one line each (a warning on the one nobody may use) and Discover under the list
+  await expect(page.getByTestId('integration-access-warning').first()).toBeVisible()
   await expect(page.getByTestId('connector-discover')).toBeVisible()
   await audit(page, `admin/integrations${where}`)
+  // a team connection's page, with who may use it
+  await page.getByTestId('team-connection').filter({ hasText: 'Company PM' }).getByTestId('connector-row-open').click()
+  await expect(page.getByTestId('team-who')).toBeVisible()
+  await audit(page, `admin/integrations, a team connection${where}`)
+  await page.goto('/admin/connectors')
+  // a phone has no Add: adding a service by its address is a computer's job (Discover's line says so)
+  if (where.includes('phone')) {
+    await expect(page.getByTestId('connector-custom-note')).toBeVisible()
+    await expect(page.getByTestId('integration-add')).toHaveCount(0)
+    return
+  }
   await page.getByTestId('integration-add').click()
-  await (await adv(page, 'integration-access')).getByRole('checkbox', { name: /Olga/ }).uncheck()
+  // Add lists the Discover apps first (QA TC-189); a custom app by its address is the last choice
+  await page.getByTestId('integration-pick-custom').click()
+  await (await adv(page, 'integration-access')).getByTestId('integration-access-pick').check()
   await (await adv(page, 'integration-access')).getByRole('checkbox', { name: 'Bob' }).check()
   await expect((await adv(page, 'integration-access-not-me'))).toBeVisible()
   await audit(page, `admin integration add${where}`)
@@ -329,8 +386,8 @@ test('external services have no serious accessibility problems at phone width', 
 
 // The team logo (Admin › Team settings): a refused file's message, then a logo with the remove button and its preview
 // (the sidebar header in the light and the dark look) open, in both themes and at phone width.
-async function auditTeamIcon(page: Page, where: string) {
-  await page.goto('/admin/settings')
+async function auditTeamIcon(page: Page, where: string, path = '/admin/settings') {
+  await page.goto(path)
   await expect(page.getByTestId('team-icon')).toBeVisible()
   await audit(page, `team logo (default)${where}`)
   await page.getByTestId('team-icon-input').setInputFiles({ name: 'logo.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(SVG) })
@@ -338,8 +395,12 @@ async function auditTeamIcon(page: Page, where: string) {
   await audit(page, `team logo (refused)${where}`)
   await page.getByTestId('team-icon-input').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: Buffer.from(makePng(256, 256)) })
   await expect(page.getByTestId('team-icon-remove')).toBeVisible()
-  await page.getByTestId('team-icon-previews').click()
-  await expect(page.getByTestId('team-icon-preview-dark')).toBeVisible()
+  // the sidebar previews are a computer's (a phone has no button for them, TC-269)
+  if (where.includes('phone')) await expect(page.getByTestId('team-icon-previews')).toHaveCount(0)
+  else {
+    await page.getByTestId('team-icon-previews').click()
+    await expect(page.getByTestId('team-icon-preview-dark')).toBeVisible()
+  }
   await audit(page, `team logo (set)${where}`)
 }
 
@@ -356,7 +417,8 @@ test('the team logo section has no serious accessibility problems at phone width
   await page.setViewportSize({ width: 390, height: 844 })
   await reset(page)
   await signIn(page)
-  await auditTeamIcon(page, ' (phone)')
+  // a phone: the logo is in Team settings' General (pages/admin/teamSettingsGroups.ts)
+  await auditTeamIcon(page, ' (phone)', '/admin/settings/general')
 })
 
 // The design-gap fixes (docs/DESIGN-SYSTEM.md "Contrast"): the browser bar colour, the in-app browser's site card with its
@@ -374,13 +436,13 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.getByTestId('send').click()
     const site = page.getByTestId('site-card')
     await expect(site).toBeVisible()
-    const deny = site.getByRole('button', { name: '거부' })
+    const deny = site.getByRole('button', { name: '허용 안 함' })
     const colour = (sel: string) => page.evaluate((v) => { const e = document.createElement('span'); e.style.color = `var(${v})`; document.body.append(e); const c = getComputedStyle(e).color; e.remove(); return c }, sel)
     expect(await deny.evaluate((e) => getComputedStyle(e).color)).toBe(await colour('--c-muted'))
     expect(await deny.evaluate((e) => getComputedStyle(e).color)).not.toBe(await colour('--c-danger'))
     // in the page the main button comes first and the quiet "no" last (a phone stacks them so; a computer shows the row
-    // reversed, [거부] [항상 허용] [이번만 허용]): the keyboard goes 이번만 허용 → 항상 허용 → 거부
-    await expect(site.getByTestId('ask-choices').getByRole('button')).toHaveText(['이번만 허용', '항상 허용', '거부'])
+    // reversed, [허용 안 함] [항상 허용] [이번만 허용]): the keyboard goes 이번만 허용 → 항상 허용 → 허용 안 함
+    await expect(site.getByTestId('ask-choices').getByRole('button')).toHaveText(['이번만 허용', '항상 허용', '허용 안 함'])
     await site.getByRole('button', { name: '항상 허용' }).focus()
     await page.keyboard.press('Tab')
     await expect(deny).toBeFocused()
@@ -432,116 +494,92 @@ for (const scheme of ['light', 'dark'] as const) {
   })
 }
 
-// Admin › Folder permissions › By person (read only): the list of people, the answer with every kind of row (shown on
-// the way, a team skill manager, folded folders opened), someone new with its role and groups, the invite preview.
+// Admin › Folder permissions (docs/DECISIONS.md "Admin › Folder permissions as two lists, like Drive"): the Folders tab
+// (a Limited folder, team projects' line), a folder's Share dialog, a team project's folder, what one person can open
+// (open, can't open, other groups' folders as one line), the owner's one line, and the invite preview.
 async function accessTeam(page: Page) {
   const ok = async (r: Promise<{ ok: () => boolean }>) => expect((await r).ok()).toBeTruthy()
   const post = (path: string, data: object) => ok(page.request.post(path, { headers: { [CSRF_HEADER]: '1' }, data }))
-  await post('/__test/file', { path: 'projects/apollo/plan.md', text: 'plan' })
+  await post('/__test/file', { path: 'partners/apollo/plan.md', text: 'plan' })
   await post('/api/admin/folders', { path: 'shared', create: true, rules: [{ subjectType: 'everyone', subjectId: null, access: 'write' }] })
   await post('/api/admin/folders', { path: 'skills', create: true, rules: [{ subjectType: 'everyone', subjectId: null, access: 'read' }, { subjectType: 'user', subjectId: 'bob', access: 'write' }] })
-  await post('/api/admin/folders', { path: 'projects/apollo', create: true, rules: [{ subjectType: 'user', subjectId: 'bob', access: 'write' }] })
+  await post('/api/admin/folders', { path: 'partners/apollo', create: true, rules: [{ subjectType: 'user', subjectId: 'bob', access: 'write' }], limited: true })
   await post('/api/admin/users', { username: 'dan', name: 'Dan', role: 'member', groupIds: [], temporaryPassword: 'tiger4271x' })
   await ok(page.request.patch('/api/admin/users/dan', { headers: { [CSRF_HEADER]: '1' }, data: { status: 'disabled' } }))
+  const project = await page.request.post('/api/projects', { headers: { [CSRF_HEADER]: '1' }, data: { name: 'Kite', participants: [{ subjectType: 'user', subjectId: 'bob' }] } })
+  expect(project.ok()).toBeTruthy()
+  return { projectFolder: ((await project.json()) as { folderPath: string }).folderPath }
 }
 
 for (const scheme of ['light', 'dark'] as const) {
-  test(`folder permissions by person have no serious accessibility problems (${scheme})`, async ({ page }) => {
+  test(`folder permissions have no serious accessibility problems (${scheme})`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme })
     await reset(page)
     await signIn(page)
-    await accessTeam(page)
-    await page.goto('/admin/folders?view=people&person=bob')
-    await expect(page.getByTestId('access-summary')).toBeVisible()
-    await page.getByTestId('access-hidden-toggle').click()
-    await expect(page.getByTestId('access-hidden').getByTestId('access-row').first()).toBeVisible()
-    await audit(page, 'folders by person')
-    await page.goto('/admin/folders?view=people&new=1')
-    await expect(page.getByTestId('access-new-setup')).toBeVisible()
-    await expect(page.getByTestId('access-summary')).toBeVisible()
-    await audit(page, 'folders by person (someone new)')
+    const { projectFolder } = await accessTeam(page)
+    // the Folders tab: a Limited folder, team projects as one line
+    await page.goto('/admin/folders')
+    await expect(page.locator('[data-testid="folders-row"][data-path="partners/apollo"]').getByTestId('folder-kind')).toBeVisible()
+    await expect(page.getByTestId('folders-projects')).toBeVisible()
+    await audit(page, 'folders')
+    // a folder's Share dialog from [Share]: General access changed, the search list open, what will happen
+    await page.locator('[data-testid="folders-row"][data-path="partners/apollo"]').getByTestId('folders-share').click()
+    const panel = page.getByTestId('folder-access-panel')
+    await panel.getByTestId('sharing-general-select').selectOption('team')
+    await expect(page.getByTestId('sharing-outcome')).toBeVisible()
+    await panel.getByTestId('edit-add').fill('a')
+    await audit(page, 'folders (the Share dialog)')
+    await page.keyboard.press('Escape')
+    await page.getByTestId('sharing-cancel').click()
+    await page.getByTestId('dialog-confirm').click()
+    await page.getByTestId('sharing-done').click()
+    await expect(panel).toHaveCount(0)
+    // a team project's folder: its members decide, shown and not changed (Admin lists team projects as one line, so
+    // its dialog is the Files page's)
+    await page.goto(`/files?path=${encodeURIComponent(projectFolder)}`)
+    await page.getByTestId('folder-access-chip').click()
+    await expect(page.getByTestId('folder-access-project')).toBeVisible()
+    await expect(page.getByTestId('folder-access-headline')).toBeVisible()
+    await audit(page, 'folders (a team project\'s folder)')
+    // what a person can open: open, can't open (the limited folder)
+    await page.goto('/admin/folders?view=people&person=dan')
+    await expect(page.getByTestId('access-person-title')).toBeVisible()
+    await expect(page.getByTestId('access-closed').locator('[data-path="partners/apollo"]')).toBeVisible()
+    await audit(page, 'what a person can open')
+    // the owner: one line
+    await page.getByTestId('access-person-option').and(page.locator('[data-person="olga"]')).click()
+    await expect(page.getByTestId('access-staff-line')).toBeVisible()
+    await audit(page, 'what the owner can open')
     // Members dims a disabled person's row to 60 %, below 4.5:1 for its small text (older than this screen, a known
     // gap): Dan is enabled again so the audit is of the invite dialog
     expect((await page.request.patch('/api/admin/users/dan', { headers: { [CSRF_HEADER]: '1' }, data: { status: 'active' } })).ok()).toBeTruthy()
     await page.goto('/admin/members')
     await page.getByTestId('invite-new').click()
     await page.getByTestId('new-person-preview-toggle').click()
-    await expect(page.getByRole('dialog').getByTestId('access-summary')).toBeVisible()
+    await expect(page.getByRole('dialog').getByTestId('new-person-preview').getByTestId('access-row').first()).toBeVisible()
     await audit(page, 'invite preview')
   })
 }
 
-// Admin › Folder permissions › By folder (the tree): every kind of row (inherited, own rules, a risk, users/), a chosen
-// folder with its people, a page of "more", the rules of a folder gone from disk opened below the tree.
-async function treeTeam(page: Page) {
-  await accessTeam(page)
-  const ok = async (r: Promise<{ ok: () => boolean }>) => expect((await r).ok()).toBeTruthy()
-  await ok(page.request.post('/api/admin/folders', { headers: { [CSRF_HEADER]: '1' }, data: { path: 'old/gone', create: true, rules: [{ subjectType: 'everyone', subjectId: null, access: 'read' }] } }))
-  await ok(page.request.post('/__test/rmdir', { data: { path: 'old' } }))
-}
-for (const scheme of ['light', 'dark'] as const) {
-  test(`folder permissions by folder have no serious accessibility problems (${scheme})`, async ({ page }) => {
-    await page.emulateMedia({ colorScheme: scheme })
-    await reset(page)
-    await signIn(page)
-    await treeTeam(page)
-    await page.goto('/admin/folders')
-    await expect(page.getByTestId('folder-tree').locator('[data-path="projects/apollo"]')).toBeVisible()
-    await audit(page, 'folders by folder')
-    await page.getByTestId('folder-tree').locator('[data-path="projects/apollo"]').click()
-    await expect(page.getByTestId('folder-people')).toBeVisible()
-    await page.getByTestId('folder-outside-toggle').click()
-    await audit(page, 'folders by folder (a folder chosen, the rules outside the tree open)')
-    // the edit panel: the basic access, a person named, the search list open, the result with a loss and a warning
-    await page.getByTestId('folder-detail-edit').click()
-    const panel = page.getByTestId('edit-panel')
-    await panel.getByTestId('edit-basic-read').click()
-    await expect(panel.getByTestId('edit-result')).toHaveAttribute('data-ready', 'true')
-    await panel.getByTestId('edit-add').fill('a')
-    await audit(page, 'folders by folder (the edit panel)')
-    await page.getByTestId('edit-cancel').click()
-    await page.getByTestId('dialog-confirm').click()
-    await page.goto('/admin/folders?folder=shared')
-    await page.getByTestId('folder-detail-edit').click()
-    await panel.getByTestId('edit-basic-named').click()
-    await expect(panel.getByTestId('edit-warning')).toBeVisible()
-    await audit(page, 'folders by folder (the edit panel, a warning)')
-    await page.getByTestId('edit-cancel').click()
-    await page.getByTestId('dialog-confirm').click()
-    await page.getByTestId('folder-tree').locator('[data-path="users"]').click()
-    await expect(page.getByTestId('folder-detail-personal')).toBeVisible()
-    await audit(page, 'folders by folder (users/)')
-  })
-}
-
-test('folder permissions by folder have no serious accessibility problems at phone width', async ({ page }) => {
+test('folder permissions have no serious accessibility problems at phone width', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 })
   await reset(page)
   await signIn(page)
-  await treeTeam(page)
+  await accessTeam(page)
   await page.goto('/admin/folders')
-  await expect(page.getByTestId('folder-tree').locator('[data-path="projects/apollo"]')).toBeVisible()
-  await audit(page, 'folders by folder (phone)')
-  await page.getByTestId('folder-tree').locator('[data-path="projects/apollo"]').click()
-  await expect(page.getByTestId('folder-people')).toBeVisible()
-  await audit(page, 'folders by folder, a folder chosen (phone)')
-  // the edit panel on the whole screen
-  await page.getByTestId('folder-detail-edit').click()
-  const panel = page.getByTestId('edit-panel')
-  await panel.getByTestId('edit-basic-read').click()
-  await expect(panel.getByTestId('edit-result')).toHaveAttribute('data-ready', 'true')
-  await audit(page, 'folders by folder, the edit panel (phone)')
-})
-
-test('folder permissions by person have no serious accessibility problems at phone width', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 812 })
-  await reset(page)
-  await signIn(page)
-  await accessTeam(page)
+  await expect(page.locator('[data-testid="folders-row"][data-path="partners/apollo"]')).toBeVisible()
+  await audit(page, 'folders (phone)')
+  // the Share dialog, the app's bottom sheet
+  await page.locator('[data-testid="folders-row"][data-path="partners/apollo"]').getByTestId('folders-share').click()
+  const panel = page.getByTestId('folder-access-panel')
+  await panel.getByTestId('sharing-general-select').selectOption('team')
+  await expect(page.getByTestId('sharing-outcome')).toBeVisible()
+  await audit(page, 'folders, the Share dialog (phone)')
+  // a person: a page of their own under the bar
   await page.goto('/admin/folders?view=people&person=dan')
-  await expect(page.getByTestId('access-summary')).toBeVisible()
-  await page.getByTestId('access-hidden-toggle').click()
-  await audit(page, 'folders by person (phone)')
+  await expect(page.getByTestId('access-person-title')).toBeVisible()
+  await expect(page.getByTestId('access-closed').locator('[data-path="partners/apollo"]')).toBeVisible()
+  await audit(page, 'what a person can open (phone)')
 })
 
 /** A long press with a finger on a file row (Files.tsx, phones): it selects the row. */

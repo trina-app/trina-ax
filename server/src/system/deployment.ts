@@ -19,6 +19,23 @@ export function isHosted(cfg: AppConfig | Record<string, unknown>): boolean {
   return deploymentOf(cfg) === 'hosted'
 }
 
+/** The team's public host name, for the addresses Google sends people back to (google-drive/admin-setup.ts
+ * driveRedirectUri, google-apps/config.ts redirectUriOf): server.json `tunnel.host` (a self-installed server's public
+ * address), else on a hosted server the host of its first https `publicOrigins` entry. The hosting service's enrollment
+ * writes the team address there, never `tunnel` (shared/src/cloud-protocol/enroll.ts EnrollServerConfig), and a team
+ * rename changes it the same way. null: no public https address. */
+export function publicHostOf(cfg: Pick<AppConfig, 'publicOrigins'> & Partial<Pick<AppConfig, 'tunnel' | 'deployment'>>): string | null {
+  if (cfg.tunnel?.host) return cfg.tunnel.host
+  if (!isHosted(cfg as Record<string, unknown>)) return null
+  for (const o of cfg.publicOrigins ?? []) {
+    try {
+      const u = new URL(o)
+      if (u.protocol === 'https:' && !u.username && !u.password && (u.pathname === '/' || u.pathname === '')) return u.host
+    } catch {}
+  }
+  return null
+}
+
 /** The way this server runs: the hosted service, a customer's own server (Linux or the Mac role-account install),
  * office mode (one Mac in a small office), or development. */
 export type RunKind = 'hosted' | 'selfhost' | 'office' | 'dev'
@@ -61,8 +78,12 @@ const TABLE: Record<RunKind, Features> = {
  * password is public: nothing that reaches the Mac's own folders or runs code from a file or an address of the
  * caller's choosing (docs/DECISIONS.md "Demo company: a new hire at 트리나"). */
 const DEMO_OFF: Partial<Features> = { connectedFolders: false, pluginFileInstall: false, apiEngineAnyUrl: false }
+/** A free-roam demo (one visitor's instance behind demo-gate, docs/decisions/20261119-demo-free-roam-a.md) runs in dev
+ * mode for its engine setup, but nothing of the development server shows or works: no update, no machine-level
+ * diagnostics, no connection change, everything else DEMO_OFF says. */
+const FREE_ROAM_OFF: Partial<Features> = { ...DEMO_OFF, connectionChange: false, selfUpdate: false, officeUpdate: false, hostDiagnostics: false }
 
-export function featuresOf(cfg: Cfg): Features { return { ...TABLE[runKindOf(cfg)], ...(cfg.demo ? DEMO_OFF : {}) } }
+export function featuresOf(cfg: Cfg): Features { return { ...TABLE[runKindOf(cfg)], ...(cfg.demo ? (cfg.demo.kind === 'freeRoam' ? FREE_ROAM_OFF : DEMO_OFF) : {}) } }
 export function feature(cfg: Cfg, name: keyof Features): boolean { return featuresOf(cfg)[name] }
 
 /**

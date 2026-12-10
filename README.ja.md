@@ -1,214 +1,221 @@
 <div align="center">
 
-<img src="web/public/favicon.svg" width="72" alt="Trina AX ロゴ">
+<picture><source media="(prefers-color-scheme: dark)" srcset="editions/trina/branding/logo/mark-dark.svg"><img src="editions/trina/branding/logo/mark-light.svg" width="64" alt="Trina AXのロゴ"></picture>
 
-# Trina AX
+<h1>Trina AX</h1>
 
-**それぞれ使っていた AI を、これからはチームで。**
+<b>チーム全員で使うAIワークスペース。</b><br>
+Trina AXは、チームのファイル・スキル・ツールを1台のサーバーにまとめます。全員のAIが、そこから仕事を始めます。<br>同僚のAIセッションをそのまま引き継げます。AIが開けるのは、質問した本人が開けるファイルだけです。
 
-会社のサーバーで Claude Code と Codex が、会社のファイルとチームのスキルを使って動きます。メンバーはブラウザーから自分のチャットで聞くことも、0.4 からはチームのトークで @Trina を呼ぶこともできます。
+<a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-ja.png" height="40" alt="登録なしで1分お試し"></a>
 
-[Web サイト](https://ax.trina.app) · [10分で試す](#10分で試す) · [セルフホスト](docs/for-admins.md) · [ドキュメント](docs/README.md) · [Discord](https://discord.gg/zUVfSR8MVk) · [X](https://x.com/trina_ax)
+<a href="https://ax.trina.app/download"><img src="docs/images/readme/v4/download-mac-ja.png" height="40" alt="Mac版をダウンロード"></a>&nbsp;&nbsp;<a href="https://ax.trina.app/download"><img src="docs/images/readme/v4/download-windows-ja.png" height="40" alt="Windows版をダウンロード"></a>&nbsp;&nbsp;<a href="https://apps.apple.com/app/trina-ax/id6829192435"><img src="docs/images/readme/v3/badge-app-store.svg" height="40" alt="App Storeからダウンロード"></a>&nbsp;&nbsp;<a href="https://play.google.com/store/apps/details?id=app.trina.ax"><img src="docs/images/readme/v3/badge-google-play.png" height="40" alt="Google Play で手に入れよう"></a><br>
+<sub>Linux版（.deb、AppImage／x64・arm64）は<a href="https://ax.trina.app/download">ダウンロードページ</a>にあります</sub>
 
-[English](README.md) · [한국어](README.ko.md) · 日本語 · [Español](README.es.md) · [简体中文](README.zh-CN.md)
+[Webサイト](https://ax.trina.app) · [ドキュメント](docs/README.md) · [料金](https://ax.trina.app/pricing) · [Discord](https://discord.gg/zUVfSR8MVk)
 
-<img src="docs/images/readme/room-quote.png" width="100%" alt="# アイコン付きの Sales トークで Mina が「@Trina /quote Northwind Foods: 200 insulated boxes, delivery Nov 20」と書きます。Trina が見積もりの要約と「Northwind Foods quote.xlsx」ファイルへのリンクをトークに投稿し、Alex が「Matches our price sheet. Send it.」と返します。">
-
-<sub>実際のアプリ（バージョン 0.4）の Sales トーク（英語画面）。会社は架空です。</sub>
+[English](README.md) · [한국어](README.ko.md) · 日本語 · [Español](README.es.md) · [简体中文](README.zh-CN.md) · [Bahasa Indonesia](README.id.md)
 
 </div>
 
-- **一度決めたやり方で、全員が動く。** 会社の資料は `shared/` に、リーダーの見積書の書き方は `skills/quote/SKILL.md` に置きます。入社初日の人も、そのやり方で仕事を始められます。
-- **トークで呼べば、結果がそのトークに。** チームのトークで @Trina を呼ぶと、チームのスキルがあなたの開けるファイルで動き、回答とファイルがトークに投稿されます。
-- **同僚の続きを、誰でも**（次の 0.4 ベータから）。同じプロジェクトのメンバーなら誰でも、共有プロジェクトチャットの続きができます。メッセージはそれぞれ送った本人として動きます。
+https://github.com/user-attachments/assets/9d48b157-441c-4612-a157-bc15418acce7
 
-会社のファイルを入れても、各自が見られるものだけが見えます。[しくみ](#内部構造)
-
-```sh
-git clone https://github.com/trina-app/trina-ax.git && cd trina-ax
-bun install --frozen-lockfile && bun run demo   # http://127.0.0.1:19760 · alice / teamax-demo-1
-```
-
-<sub>ローカルデモ：架空のチーム、AI はオフ、本番向けではありません。Bun 1.3.12 と Go 1.27 以上が必要です。トークと @Trina を試すには、[Docker でのインストール](docs/INSTALL-DOCKER.md)で `TRINA_AX_VERSION=0.4.0-beta.10` を指定し、AI アカウントを接続してください。</sub>
-
-## しくみ
-
-1. **一度入れておく。** 会社の資料は `shared/` に、提案書の書き方は `skills/proposal/SKILL.md` に置きます。
-2. **誰でも質問できる。自分のチャットでも、チームのトークでも。** パソコンやスマートフォンのブラウザー、または iPhone アプリから使えます。ターミナルも、ノートPCへのインストールも要りません。トークでは、@Trina は呼んだ本人として動きます。
-3. **権限は人ごと。** AI がファイルを開くたびに、サーバーが質問者本人の権限でチェックします。自分に見えないフォルダーは、自分の AI にとっても存在しません。
-
-<img src="docs/images/readme/permission-answer.png" width="100%" alt="営業チームのメンバーが「What was our revenue last quarter?」と聞くと、AI は本人がアクセスできるチームのファイルには売上の数字が見つからなかったと答えます。">
-
-<sub><b>同じ質問でも、聞く人によって答えが変わります。</b> 営業の Mina は、売上ファイルのある <code>shared/Finance</code> を開けません。そのため、Mina の AI も開けません。</sub>
-
-## 10分で試す
-
-```sh
-git clone https://github.com/trina-app/trina-ax.git && cd trina-ax
-bun install --frozen-lockfile
-bun run demo        # → http://127.0.0.1:19760 · alice / teamax-demo-1 でログイン
-```
-
-架空のチームと、スタータースキル6つが入っています。AI はオフなので、AI アカウントは要りません。シークレットウィンドウで `bob` としてもログインしてみてください。alice とは見えるグループフォルダーが違います。Git、Bun 1.3.12、Go 1.27 以上が必要です。**本番環境向けのインストールではありません。** [詳しい手順](docs/QUICKSTART.md)
-
-トークと @Trina を試すには、[Docker でのインストール](docs/INSTALL-DOCKER.md)で `TRINA_AX_VERSION=0.4.0-beta.10`（またはそれ以降の 0.4 リリース）を指定し、AI アカウントを接続してください。ローカルデモは AI がオフなので、@Trina は答えません。
-
-## 同じ依頼、違う答え
-
-<table>
-<tr>
-<td width="50%" valign="top"><b>空のフォルダーで開いた Claude Code</b><br><sub>会社のことを知りようがないので、まず質問を6つ返します。</sub></td>
-<td width="50%" valign="top"><b>Trina AX に同じ1行</b><br><sub>チームのファイルと社長の提案書スキルをもとに書き始めます。</sub></td>
-</tr>
-<tr>
-<td><img src="docs/images/readme/before-empty-claude.png" alt="空のフォルダーで開いた Claude Code は、「Write a proposal for Trina Logistics」に対して、会社・顧客・形式について6つの質問を返します。"></td>
-<td><img src="docs/images/readme/after-trina-deck.png" alt="Trina AX は同じ依頼に対して、表紙に「Lead time from 2.1 to 1.4 days, within your budget」と書かれた7ページの提案書を返します。"></td>
-</tr>
-</table>
-
-<sub>2026-10-31・11-01 に架空の会社 Dawnroute で実際に出力した結果です。提案書の写真は Higgsfield で作りました。Claude Code が聞き返すのは正しい判断です。空のフォルダーには、どんな会社なのかを伝えるものが何もないからです。Trina は、そのフォルダーを Claude Code に渡します。</sub>
-
-**同じトーク、2つの画面。** トークにそのまま投稿されるのは、トークの全員が見られる資料だけで作った回答です。そうでない回答は、まず質問した本人にだけ表示されます。
-
-<img src="docs/images/readme/share-check.png" width="100%" alt="同じ瞬間の Everyone トークを2つの画面で。Alex には Trina の回答の上に「Only you can see this · Post」と、理由「It read folders that some people in this room cannot open (Team folder, Finance).」が表示されます。Mina には「Answered to Alex only」だけが表示されます。">
-
-<sub>Alex の回答には、Mina が開けない Finance フォルダーが使われました。Alex は自分の判断で投稿できます。それまで Mina に見えるのは、Alex が回答を受け取ったことだけです（日本語の画面では「Alexさんにだけ回答しました」）。実際のアプリ（バージョン 0.4）です。会社は架空です。</sub>
-
-## できること
-
-| | 具体的には |
-|---|---|
-| **本物の Claude Code・Codex エージェント** | 自社のサーバーで動きます。ツール実行は1回の回答につき既定で最大150ラウンド、サブエージェントは同時に最大4つまでです。Web 検索とスケジュール実行にも対応しています。 |
-| **会社のフォルダーがそのまま知識に** | `shared/`、`groups/`、`projects/`、個人フォルダーを、バージョン履歴付きで扱います。PDF、Office、HWP/HWPX ファイルからテキストも読み取ります。 |
-| **チームスキルもファイルと同じように管理** | スキルの実体は `SKILL.md` ファイルです。誰が使えるかはフォルダーのルールで決まり、AI がスキルを変更する前には人に確認を求めます。 |
-| **チームのトーク（0.4）** | グループのトーク、全員のトーク、1対1のトークで、引用返信、メンション、ファイルや写真をやり取りできます。@Trina を呼ぶと、呼んだ本人として、その人が使えるファイルとスキルで答えます。トークはそのメンバーだけが見られ、管理者も自分が入っていないトークは開けません。 |
-| **ファイル操作のたびに権限チェック** | アクセス権のないファイルは、ファイル画面、AI の回答、検索、プレビュー、バージョン履歴、ごみ箱のどこにも表示されません。 |
-| **自分たちの AI 接続を使う** | 会社の Claude または OpenAI のアカウントを一度接続するか、一人ひとりが自分のアカウントを接続します。使用量は人ごとに確認でき、上限も設定できます。セルフホストなら [Anthropic 互換ゲートウェイ](docs/CONFIGURATION.md#anthropic-compatible-gateway)で、Claude Code を DeepSeek、Kimi、GLM などほかのモデルでも動かせます。 |
-| **Slack コネクター（0.4、既定はオフ）** | オーナーがチーム専用の Slack アプリを設定すると、各自が自分の Slack アカウントを連携し、チャンネルや DM でアプリに質問できます。質問は質問した本人として実行され、チャンネルでは回答がまず本人にだけ表示されます（*Post to channel* で投稿）。[Slack ガイド（英語）](docs/SLACK.md) |
-| **iPhone アプリ** | [App Store の Trina AX](https://apps.apple.com/app/id6829192435)。チームのサーバーを開くアプリなので、機能はサーバーのバージョンに従います。トークは 0.4 からです。 |
-| **セルフホストもホスティングも** | Linux サーバー（[Docker](docs/INSTALL-DOCKER.md) でも可）、オフィスの Mac、AWS ソウルリージョンの Trina ホスティングから選べます。パソコンやスマートフォンのブラウザー、iPhone アプリ、Windows 用インストーラーで使えます。 |
-
-## 内部構造
-
-2026-10-21 の最初のコミットに、すでに権限関数（`server/src/policy/authorize.ts`）が入っていました。今もすべてのファイル呼び出しがこの関数を通ります。
-
-```mermaid
-flowchart LR
-  P["チーム<br/>ブラウザー・iPhone アプリ・Windows アプリ"] --> S["Trina サーバー"]
-  E["Claude Code / Codex<br/>組み込みのシェルとファイルツールはオフ"] -->|"唯一の経路：Trina のファイルツール"| C{"権限チェック<br/>質問者本人として"}
-  S --> C
-  C --> D[("会社のフォルダー<br/>shared · groups · projects · users")]
-  E -. "ディスクへの直接アクセスは OS が拒否" .-x D
-```
-
-- **エージェントは本物です。** サブエージェントも同じ本人として動き、同じチェックを通り、同じ操作記録を残します。
-- **入り口を絞っています。** エンジン組み込みのシェルとファイルツールはオフにしてあり、エンジンごとの回帰テストで確認しています。フォルダーにアクセスする経路は Trina のファイルツールだけで、呼び出しのたびにチェックされます。
-- **キーはエンジンに渡しません。** トークンはブラウザー内で暗号化してから送信します。エンジンが受け取るのはターンごとの代理トークンだけで、本物のトークンはモデルプロキシが付け加えます。
-- **Trina とのチャットは本人にしか見えません。** トークはそのメンバーだけが見られ、管理者も自分が入っていないトークは開けません。管理者に見えるのは AI がどのファイルを読んだかで、会話の内容は見えません。ただし、サーバーの運用者は保存データを読めます。この点は[後述の「データと制限」](#データと制限)にも明記しています。
-
-<sub>OS レベルの分離（エンジン専用アカウント）が適用されるのは、Linux と、ロールアカウント方式で導入した Mac だけです。オフィス Mac はサインイン中のユーザーとして動作し、ローカルデモには OS 分離がありません。→ <a href="docs/security-and-permissions.md">セキュリティと権限（英語）</a> · <a href="docs/PERMISSIONS.md">権限モデル（韓国語）</a></sub>
-
-## チームの最初の1週間
-
-オーナーアカウントを作ったら、**権限 → AI 接続 → メンバー招待 → 最初のスキル → 最初のバックアップ**の順に進めます。以下のスタータースキルは、架空の入力データを使います。
-
-| 役割 | 実際の業務 | コピーして使えるスキル |
-|---|---|---|
-| 社長・チームリーダー | 週次メモを決定事項・リスク・次のアクションに整理 | [Weekly report](examples/skills/weekly-team-report/SKILL.md) |
-| 営業 | 打ち合わせ内容から、勝手な約束を書かずにフォローアップを下書き | [Sales follow-up](examples/skills/sales-follow-up/SKILL.md) |
-| マーケティング | 承認済みのブランド資料からキャンペーンブリーフを作成 | [Brand brief](examples/skills/brand-brief/SKILL.md) |
-| 経理 | 不足している領収書や不確かな金額を洗い出し、確認に回す | [Expense review](examples/skills/expense-review/SKILL.md) |
-| 人事 | 閲覧を許可された規程をもとに、新入社員の質問に回答 | [New-hire guide](examples/skills/new-hire-guide/SKILL.md) |
-| 全員 | 議事録から決定事項とタスクを抽出 | [Meeting summary](examples/skills/meeting-summary/SKILL.md) |
-
-スキルは繰り返し使える指示のまとめです。モデルの学習でも、追加の権限でもありません。結果は人が確認してから使います。[チームリーダー向けチェックリスト](docs/for-teams.md) · [すべての例](examples/README.md)
-
-## 導入方法
-
-| | Trina ホスティング | Linux でセルフホスト | オフィス Mac | ローカルデモ |
-|---|---|---|---|---|
-| 向いているケース | IT 担当者がいないチーム | IT 担当者がいるチーム | 専用の Mac がある小規模オフィス | まずは触ってみたい |
-| 運用するのは | Trina（AWS ソウル） | 社内の IT 担当者 | オフィスの運用担当者 | 自分 |
-| AI | 利用が認められた Claude・OpenAI の接続 | 同上 | Claude のみ（Codex なし） | オフ |
-| 費用 | 14日間の無料トライアル、その後は月額プラン + AI 利用料 | ソフトウェアは無料 + サーバー費用 | ソフトウェアは無料 | 無料 |
-| 始め方 | [プランを見る](https://ax.trina.app/#pricing) | [Linux ガイド](docs/INSTALL-LINUX.en.md) · [Docker](docs/INSTALL-DOCKER.md) | [オフィスガイド](docs/OFFICE.en.md) | [クイックスタート](docs/QUICKSTART.md) |
-
-Trina が提供するのはワークスペースで、AI そのものではありません。Claude と OpenAI は、自分たちの使い方が認められているアカウントとプランだけを使ってください。Trina ホスティングは14日間の無料トライアルのあと月額プランになり、AI の利用料は接続したアカウントに別途請求されます。[最新の料金](https://ax.trina.app/#pricing)
-
-Linux でセルフホストするには、Debian 12/13 または Ubuntu 24.04、systemd と cgroup v2、amd64 または arm64 が必要です。RAM は 4 GB を推奨、ディスクは 20 GB 以上が必要です。インストール、アップデート、バックアップからの復元は社内の IT 担当者が行います。
-
-## データと制限
-
-セルフホストでも、オフラインで動くわけではありません。依頼の処理に必要なコンテキストは、接続した AI プロバイダーに送られます。サーバーの運用者（ホスティングの場合は Trina も含む）は、保存されたファイルとチャットを読めます。アプリの管理者は、他人の個人的な会話を閲覧できません。
-
-<details>
-<summary><b>サーバーの外に出るもの、接続のルール、保証しないこと</b></summary>
+<p align="center"><sub>80秒でわかる、新入社員のAIが初日にできること。</sub><br>オープンソース（AGPL-3.0）・セルフホストなら無料、人数制限なし<br><br><a href="https://github.com/trina-app/trina-ax?tab=readme-ov-file"><img src="docs/images/readme/v4/star-ja.png" height="44" alt="GitHubでTrina AXにスターを付ける"></a><br><sub>そのあと、ページ上部の［☆ Star］を押してください。スターが増えると、ほかのチームもTrina AXを見つけやすくなります。</sub></p>
 
 <br>
 
-- 選択されたコンテキストは選んだ AI プロバイダーに、各リクエストは設定済みの外部連携に送られます。Codex が Web 検索をするたびに、それまでの会話が OpenAI の検索サービスに送られます。チームが音声認識に OpenRouter を選んで許可している場合は、AI が読む動画・音声ファイルの音声が OpenRouter に送られます。サーバーは30分ごとに、自身の公開アドレスを `updates.trina.app` に問い合わせます（`MYCEL_EXIT_ADDRESS_CHECK=off` で無効にできます）。[詳細](docs/security-and-permissions.md)
-- サーバーの運用者は、保存されたファイルとチャットを読めます。ホスティングの場合は Trina の運用者も含まれます。アプリの管理者には、全員の個人的な会話を閲覧する機能はありません。
+> [!NOTE]
+> Trina AXは現在、活発に開発中です。機能や画面はよく変わり、リリースの間で一部が動かなくなることもあります。
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
+
+## 設定は一度だけ。チーム全員が使える。
+
+**AIアカウントは、チームで1つ。** ClaudeかOpenAIのAPIキー1つ（または規約で認められたプラン）を接続すれば、チーム全員がそのアカウントで質問できます。トークンの上限は、人・グループ・チームごとに設定できます。
+
+1人がチームのサーバーで一度設定すれば、ブラウザーでもアプリでも、全員のAIが最初の質問からそれを使えます。ほかの人がClaude Codeをインストールしたり、スキルをコピーしたりする必要はありません。各自がするのは、多くても自分のアカウントへのサインインだけです。
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/set-up-once-ja-dark.webp"><img src="docs/images/readme/v4/set-up-once-ja-light.webp" width="100%" alt="1人がAIアカウント、Google、アプリ、会社のAPI、Slack、スキル、チームのファイルをTrinaサーバーで一度設定すると、MacのAlex、iPhoneのMina、WindowsのSam、ブラウザーのLeo、AndroidのJordan、全員のAIがそれを使えます。"></picture>
+
+| | 一度だけ設定するもの | 全員が使えるもの |
+| --- | --- | --- |
+| **AIアカウント** | オーナーか管理者が、ClaudeかOpenAIのAPIキー、または規約で認められたプランを接続します。 | チーム全員がAIに質問できます。トークンの上限は、人・グループ・チームごとに設定できます。 |
+| **Google** | ドライブのフォルダーを共有するか、チームのGoogleアカウントを1つ、Gmail・Calendar・Docs・Sheets用に接続します。 | 選んだ人がチャットで使えます。自分のアカウントも接続できます。 |
+| **アプリ** | Higgsfield、Notion、Linear、GitHubなどを選ぶか、アドレスでどのMCPサーバーでも追加します。 | 全員のチャットでアプリのツールが使えます。サインインはチーム共通でも各自でも。 |
+| **会社のAPI** | アドレス、キー、使い方のメモを登録します。 | AIが自社のシステムを呼び出します。呼び出せるのは、そのアドレスの配下だけです。 |
+| **Slack** | オーナーか管理者が一度追加します。 | DMや、トリナを招待したチャンネルで、自分の権限のままトリナに聞けます。 |
+| **スキル** | `SKILL.md`を書くか、`.claude`や`.codex`フォルダーにあるスキルをそのまま持ち込みます。 | 全員のAIが同じ手順で動きます。`/`で呼び出せます。 |
+| **チームのファイル** | 全社・グループ・プロジェクト・チームスキル・個人フォルダーを、1つのドライブにまとめます。 | 全員のAIがチームのファイルから仕事を始め、その人が開けるものだけを開きます。 |
+
+<table>
+<tr>
+<td colspan="2"><img src="docs/images/readme/v4/connected-apps.webp" alt="チーム全員に適用される管理 › 連携サービス：Google Drive、Gmail、Calendar、Docs、Sheets（一度設定すれば、各自はGoogleにサインインするだけ）、Slack、Notion、Linear、Atlassian、Canva、アドレスで追加"><br><sub>管理 › 連携サービス：一度設定すれば、チーム全員が使えます</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/readme/v4/team-drive-v2.webp" alt="チームのドライブ：Company-wide、Groups、Projects、Team skills、Personal"><br><sub>チームのドライブは1つ</sub></td>
+<td width="50%"><img src="docs/images/readme/v4/team-skills-v2.webp" alt="チームスキルの一覧とBring my skills"><br><sub>チームスキル（自分のスキルも持ち込めます）</sub></td>
+</tr>
+</table>
+
+<br>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
+
+## みんなでできること
+
+### 新人のAIも、チームリーダーと同じように働く
+
+全員のAIが、同じチームのスキル・接続したアプリ・ファイルから仕事を始めます。だから新人が提案書やレポート、チェックリストをふだんの言葉で頼んでも、AIがチームのスキルとテンプレートを自分で見つけ、リーダーのAIと同じ手順で、同じ書式で作ります。
+
+<img src="docs/images/readme/v9/same-skill.webp" width="100%" alt="Jordanの初出勤日、トリナのホームに「Welcome to Dawnroute, Jordan · Sam invited you」と表示されます。JordanがNorthwind Foods向けの提案書をふだんの言葉で頼むと、トリナがチームの提案書スキルとテンプレートを自分で見つけて使い、提案書が開きます。最後は「Same team skill, same result」：リーダーのSam（Dawnroute 6年目）と新人のJordan（初日）の提案書が、同じデザインで並びます。">
+
+### 同僚のAIの使い方を見て、そのまま続きから
+
+チームプロジェクトで同僚のAIセッションを開くと、何を頼んだのか、AIがどう進めたのかがそのまま見えます。そこから学んで、続きを頼めます。新しい回答はあなた自身の権限で処理され、ほかのセッションもGoogleドライブのファイルのように人やグループに共有できます。
+
+<img src="docs/images/readme/v8/shared-sessions.webp" width="100%" alt="Food expoプロジェクトで、MinaがSamのExpo card newsのセッションを開き、Samのステップを広げてから結果を開きます。青緑の表紙のシンプルなカードニュース4枚です。Minaがチームの新しいブランド写真とカードニュースのスキルで作り直すよう頼むと、Minaの権限で処理されたトリナの回答が、同じファイルに写真入りの4枚を作り直します。大きなB14の表紙、箱のサイズ、展示会の10%オフ、午後2時のライブデモです。">
+
+### チーム全体の頭脳で、あなたのパソコンで働きます
+
+トリナのAIはチームのサーバーで動き、実際の作業はあなたのパソコンの自分のChromeで、サインイン済みのサイトを使って行います。あなたのパソコンは、サーバーに頼まれたことだけをします。許可したサイトを開く、接続したアプリを使う、［実行］で承認したコマンドを実行する、だけです。Webサイトでは購入・支払い、完全な削除、あなたとしての送信や投稿の前に確認します。
+
+<img src="docs/images/readme/v9/your-chrome.webp" width="100%" alt="Minaがパソコンにある Expo booth staff.xlsx を添付し、自分のChromeで社内のイベント窓口にこの人たちを登録するよう頼みます。トリナはシートを読み、チームのExpo briefから窓口のアドレスを見つけて、MinaのChromeでDawnrouteのイベント窓口の2つのステップを入力します。4人と、木曜・金曜のシフトです。ページに「4 people and 8 shifts saved for booth B14」と表示されます。 続いてデスクトップアプリで、ブースのシフト表をCSVでダウンロードフォルダに保存するよう頼むと、トリナが実行するコマンドをそのまま見せ、Minaが［Run］を押すと自分のターミナルにファイルの中身が表示されます。">
+
+### Googleドライブのようにフォルダーを共有。一人ひとりのAIも同じ権限に
+
+Googleドライブと同じように、フォルダーを人やグループに共有し、閲覧者か編集者を選んだり、一部の人だけに制限したりできます。人からでもその人のAIからでも、ファイルへのリクエストはすべてサーバー上の1つの権限チェックを通るので、AIが開けるのは本人が開けるものだけです。MinaがFinanceを開けなければ、MinaのAIも開けません。[権限のしくみ](docs/PERMISSIONS.md)
+
+<img src="docs/images/readme/v8/folder-access.webp" width="100%" alt="管理 › フォルダの権限で、管理者がSalesフォルダの共有ダイアログを開き、Marketingグループを追加し、アクセス制限をオンにしてMarketingを閲覧者にして保存します。「人ごとに開けるもの」でMinaの一覧を見ると、Financeは「開けない」にあります。MinaのAIもMinaが開けるフォルダだけを開きます。">
+
+**ファイルを中身で探せる。** 毎晩、チームのAIが共有・グループ・プロジェクトのフォルダーにある新しいファイルと変更されたファイルを読み、何のファイルかをファイルごとに1行で書き残します。そのため、`temp.pdf`という名前のスキャンデータや`IMG_2031.jpg`という写真も、中身から見つかります。使うのはチームのAIアカウントで、個人フォルダーは読みません。架空のファイル2,238件でテストしたところ、Claude Codeが正しいファイルを見つけたのは184問中、この1行があると181問、ないと172問でした。
+
+<table>
+<tr>
+<td width="50%"><h4>予約タスク</h4>一度頼めば、指定したスケジュールどおりにトリナが繰り返します。時刻はチームのタイムゾーンに合わせます。<br><br><img src="docs/images/readme/v4/scheduled-list.webp" alt="予約タスクの画面：6つのタスクと、それぞれの内容・繰り返す時刻・前回の実行結果"></td>
+<td width="50%"><h4>ゲスト</h4>社外の人をグループトークやプロジェクトに招待できます。AIを使えるかどうかも選べます。<br><br><img src="docs/images/readme/v4/guest-room.webp" alt="代理店のゲストMorgan ReyesがいるLaunch emailグループトーク：件名の案、メンション、トリナの回答"></td>
+</tr>
+<tr>
+<td width="50%"><h4>使用量と上限</h4>メンバーごとの回答数・トークン・推定コストがわかります。トークンの上限は、人・グループ・チームごとに設定できます。<br><br><img src="docs/images/readme/v4/usage-v2.webp" alt="管理者の使用量画面：メンバーごとのトークン、回答数、推定コスト"></td>
+<td width="50%"><h4>まとめて検索</h4>⌘Kで、チャット・履歴・プロジェクト・ファイル・スキル・予約タスクから探せます。<br><br><img src="docs/site/images/search/palette.webp" alt="チャット、履歴、プロジェクト、ファイル、スキル、予約タスクを横断して探す⌘K検索"></td>
+</tr>
+<tr>
+<td colspan="2"><h4>Slackのようなチームチャット。どのトークの横にもトリナ</h4>全員とグループごとのチャンネル、非公開チャンネル、DM、グループチャット、スレッド、@メンションを、Web・デスクトップ・スマホで使えます。自分にだけ見えるサイドチャットでトリナに聞き、ワンクリックで回答をトークに送れます。<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="チームチャットのMarketingチャンネル：左にチャンネルとDM、リアクションと@メンション、チャンネルに送られた回答、右に開いたスレッド"></td>
+</tr>
+</table>
+
+- **変更履歴**：人が変えても、その人のAIが変えても、変更はすべて残ります。どのバージョンにも戻せます。
+- **アプリ内ブラウザー**：デスクトップアプリでは、チャットの横のパネルでトリナがWebサイトを開いて読み、クリックやフォーム入力までこなします。その様子を見ながら、［Stop］でいつでも止められます。［すべてのWebサイトを許可］をオンにしていなければ、新しいサイトを開く前に確認します。
+- **アプリの通知をトークに**：Sentry、GitHub、Stripe、Jira、HubSpotからの通知が、カードになって届きます。
+- **仕事のファイルを探す**：デスクトップアプリが、パソコンにある最近の仕事のファイルを見つけます。追加するのは、選んだものだけです。
+- **ドキュメント**：ハングル文書（HWP/HWPX）の本文を読めます。PDFとPowerPointはプレビューできます。
+- **どの端末でも**：Mac、Windows、Linux、iPhone、Android、どのブラウザーからでも使えます。6つの言語に対応しています。
+
+<br>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
+
+## Trina AXのつくり
+
+1台のサーバーで、Claude CodeとCodexがチーム全体のエンジンとして動きます。みんなのデバイスはそのサーバーとやりとりし、サーバーはチームが接続したAIアカウントとやりとりします。
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/architecture-dark.png"><img src="docs/images/readme/v5/architecture-light.png" width="100%" alt="みんなのデバイス（Mac、Windows、iPhone、Android、ブラウザー）が、チームのTrinaサーバーにつながります。サーバーの中では、1つの権限チェックが、エンジン（Claude CodeまたはCodex。Linuxでは専用のOSアカウントとサンドボックス）、チームのドライブ、接続したアプリの手前にあります。サーバーは、チームが接続したAIアカウントにリクエストを送ります。"></picture>
+
+1台のサーバーがみんなのAIをどう分けているか: [技術的な詳細](docs/how-permissions-work.md)（英語）。
+
+### AIは自分だけの権限を持ちません
+
+ファイルへのリクエストは、人からでもその人のAIからでも、すべてサーバー上の1つの権限チェックを通ります。「入社時の規程を要約して」という同じ質問でも、人事のファイルを使えるのは、それを読む権限がある人が聞いたときだけです。スキルはAIに仕事のやり方を伝えるもので、権限を増やすことはありません。大きな依頼の一部をAIがヘルパーのAIに任せる場合も、各ヘルパーは同じ人として動き、ファイルへのリクエストごとに同じ権限チェックを受けます。
+
+### Claude CodeとCodexは、Trinaのツールだけで動きます
+
+どの方法でインストールしても、エンジン自身のシェルとファイルツール（Claude CodeのBash・Read・Editなど、Codexのシェルとパッチのツール）はオフにしています。AIが動けるのはTrinaのツールを通してだけで、そのツールで開くファイルはすべて、依頼した人の権限で確認します。
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/engine-tools-dark.png"><img src="docs/images/readme/v5/engine-tools-light.png" width="100%" alt="Mina asks. The engine, Claude Code or Codex, has its own tools (Bash, Read, Edit, shell) turned off and can only call a Trina tool such as read file. The Trina server adds who asked, as Mina, which the AI cannot change or choose. One permission check runs: the Sales folder is allowed, Finance is blocked."></picture>
+
+### エンジンはサンドボックスの中で動きます（Linuxサーバー）
+
+Linuxサーバーでは、エンジンは専用のアカウントで、bubblewrap・Landlock・seccompのサンドボックスの中で動きます。このサンドボックスはLinuxだけのものです。オフィスMacではログイン中のユーザーとしてエンジンが動き、開発モードは本番環境レベルのアカウント分離ではありません。
+
+### 秘密の情報は回答に出ません
+
+AIがあなたの代わりにサイトにログインするとき、あなたが渡した秘密の情報を繰り返すことはありません。回答、手順、記録、ログには`[hidden key]`と表示され、入力したパスワードは文字数しか表示されません。チームのサーバーは、ブラウザーが読み取った内容のうち、キー・トークン・パスワードらしきものも、AI・チャットの記録・ログに届く前に隠します。
+
+### 共有範囲を広げる前に確認し、アクセスは記録します
+
+制限された内容が、より多くの人が見られる場所に書き込まれそうになると、サーバーが確認を求めます。オーナーと管理者がチームプロジェクトを開くには、まず自分をメンバーに追加する必要があり、そのことはメンバーに見え、アクティビティログにも記録されます。AIは、社内ネットワーク・ローカル・クラウドのメタデータのアドレスを開きません。AIが自分で書いたWebアドレスは、サイトごとに最初の1回、あなたに確認します。
+
+### AIアカウントも請求も、自分たちのもの
+
+Trinaが提供するのはワークスペースで、AIそのものではありません。自社の用途での利用が認められたClaudeやOpenAIのアカウント・プランを接続してください。AIの利用料は、接続したアカウントに請求されます。トークンの上限は、人・グループ・チームごとに設定できます。質問、関連する会話の履歴、依頼に必要なファイルやツールの内容は、そのプロバイダーに送られます。
+
+### オープンソースで、セルフホストもできます
+
+Trina AXはAGPL-3.0のオープンソースで、セルフホストなら無料、人数制限もありません。自社のLinuxサーバー、Windows PC、Docker、オフィスMacで動かすことも、Trinaにホスティングを任せることもできます。セルフホストでも、オフラインで動くわけではありません。接続したAIプロバイダーには、依頼ごとに必要な内容が送られます。[セキュリティと権限](docs/security-and-permissions.md)
+
+<details>
+<summary><b>データの扱い、制限、保証しないこと</b></summary>
+
+### 保証しないこと
+
+- セルフホストでも、オフラインで動くわけではありません。依頼に必要なコンテキストは、接続したAIプロバイダーに送られます。設定済みの外部連携には、その連携に関わるリクエストが送られます。CodexがWeb検索をするたびに、それまでの会話がOpenAIの検索サービスに送られます。管理者が許可して音声認識にOpenRouterを使う場合、動画・音声ファイルの音声はOpenRouterに送られます。サーバーは30分ごとに、自身の公開アドレスを`updates.trina.app`に問い合わせます（`MYCEL_EXIT_ADDRESS_CHECK=off`で無効にできます）。[詳細](docs/security-and-permissions.md)
+- サーバーの運用者は、保存されたファイルとチャットを読めます。ホスティングでは、Trinaの運用者もこれに含まれます。アプリの管理者には、全員の個人的な会話を閲覧する機能はありません。
 - フォルダーへのアクセス権を外しても、それ以前の回答は消えません。共有範囲を広げるときの確認は、包括的な情報漏えい対策（DLP）ではありません。
-- セキュリティ認証、完璧な回答、確実なコスト削減、法務・財務・人事判断の自動化は、いずれもうたっていません。出力内容と導入範囲は人が確認してください。
-- AI は写真やスキャンした PDF のページを画像として扱います（管理者がオフにできます）。ただし Linux サーバーでは OCR を実行しないため、スキャン文書や写真はテキスト検索できません。
-- Linux サーバーでは、AI は動画・音声ファイルも読みます。均等な間隔で選んだ場面は画像と同じように AI プロバイダーに送られ、音声は管理者が許可した場合（「動画の音声をテキストにする」）にだけ、チームの音声認識の提供元がテキストにします。音声認識が OpenRouter の場合、チームのファイルの音声は OpenRouter とその提供元に送られます。機密のチャットからは送られません。オフィス Mac はまだ動画を読めません。
-- HWP/HWPX のテキスト抽出はどのチームでも使えます。[見た目のプレビュー](resources/hwp/README.md)と、AI によるハングル文書の作成・記入は、オプションの HWP Preview プラグインで提供され、macOS か glibc 2.39 以降の Linux が必要です。そのため Debian 12 では**使えません**。
-- 管理型のインストールでは、条件を満たす本人の接続が最優先で、その次は個人、グループ、チーム全体に割り当てられた接続の順に使われます。新規の Trina チームでは、会社の接続ひとつをチーム全体で使える設定が既定でオンです。既存の保存済み設定はそのまま維持されます。接続ごとの同意は引き続き適用されます。**このソフトウェアの設定によって、Anthropic や OpenAI の規約上の許可が得られるわけではありません。** ローカルデモでは AI が無効です。開発モードとオフィスのローカルログインモードでは、接続の挙動が異なります。[接続の詳細](docs/FAQ.md)
+- セキュリティ認証の取得、完璧な回答、確実なコスト削減、法務・財務・人事判断の自動化は、いずれもうたっていません。出力内容と導入範囲は、人が確認してください。
+- LinuxサーバーではOCRを実行しません。AIは写真やスキャンしたページを画像として見ますが、テキストでは検索できません。オフィスMacは、まだ動画を読めません。
+- HWP/HWPXのテキストは、どのチームでも使えます。[プレビューとハングル文書の作成](resources/hwp/README.md)には、オプションの「HWPプレビュー」プラグインが必要です（macOS、またはglibc 2.39以降のLinux。Debian 12は非対応）。
+- 接続の優先順位：本人が使える個人の接続が最優先で、その次は本人、グループ、チーム全体に割り当てられた接続の順に使われます。新規のTrinaチームは、AI の接続方法を自分で選びます（APIキーが一番上にあります）。ClaudeやChatGPTのサブスクリプション1つをチーム全体で使うサブスクリプションの共有は、オーナーまたは管理者がオンにするまでオフです。そのプランの規約がチームでの利用を認める場合にだけオンにしてください。既存チームの保存済み設定は、そのまま維持されます。**このソフトウェアの設定によって、AnthropicやOpenAIの規約上の許可が得られるわけではありません。** [接続の詳細](docs/FAQ.md)
+- Linuxでのセルフホストには、Debian 12/13またはUbuntu 24.04、systemdとcgroup v2、amd64またはarm64、RAM 4GB、ディスク20GBが必要です。インストール、アップデート、バックアップからの復元は、社内のIT担当者が対応します。
 
 </details>
 
-## よくある質問
+<br>
 
-<details>
-<summary><b>全員に Claude のシートを用意するのと何が違いますか？</b></summary>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
 
-<br>シートを配っても、各自に渡るのは空のワークスペースです。Trina では、1台のサーバー上で全員が同じ会社のフォルダーとチームスキルを使え、各自のフォルダー権限はサーバーが確認します。その上で、人ごとのアカウントを接続することもできます。
+## はじめる
 
-</details>
+- **ブラウザーで試す**：インストール不要。架空のチームで試せます（AIはオフ）。[デモを開く](https://ax.trina.app/demo/ja/)
+- **Trinaホスティング**：サーバーの運用は不要です。無料プラン（3人まで）で始めて、チームが大きくなったら月額プランに切り替えます。[料金プラン](https://ax.trina.app/pricing)
+- **アプリ**：[Mac、Windows、Linux、iPhone、Android](https://ax.trina.app/download)。どのブラウザーからでも使えます。
+- **セルフホスト**：自社のLinuxサーバー、Docker、オフィスのMacで動かせます。無料です。[Linux](docs/INSTALL-LINUX.en.md) · [Windows PC](docs/INSTALL-WINDOWS.md) · [Docker](docs/INSTALL-DOCKER.md) · [オフィスMac](docs/OFFICE.en.md) · [AIエージェントでインストール](docs/INSTALL-LINUX.en.md#install-with-your-ai-agent)
 
-<details>
-<summary><b>試すのに AI アカウントは必要ですか？</b></summary>
+<b>Dockerでセルフホスト</b>（Linux、またはOrbStackを入れたMac）
 
-<br>いいえ。[ローカルデモ](docs/QUICKSTART.md)は AI をオフにした状態で、架空のデータを使って動きます。まずはファイル、スキル、権限を確かめられます。チームのトークで @Trina が答えるところを見るには、AI を接続したサーバーが必要です（[10分で試す](#10分で試す)）。
+```sh
+git clone https://github.com/trina-app/trina-ax.git && cd trina-ax/docker
+cp env.example .env && docker compose up -d --build
+docker compose exec trina-ax trina-ax-setup-link   # リンクを開いてオーナーのアカウントを作成
+```
 
-</details>
+Linux版のインストールより新しい方法で、まだテストは少なめです。Ubuntu 24.04のサーバーでは、先にホスト側の設定が1つ必要です。[Dockerガイド](docs/INSTALL-DOCKER.md)
 
-<details>
-<summary><b>管理者はチャットやトークを読めますか？</b></summary>
+<b>自分のパソコンで10分で試す</b>（架空のチーム・AIはオフ）
 
-<br>いいえ。Trina とのチャットは本人にしか見えません。トークはそのメンバーだけが見られ、管理者も自分が入っていないトークは開けません。操作記録からわかるのは AI がどのファイルを読んだかだけで、会話の内容はわかりません。ただし、サーバーやそのストレージを運用する人は保存データを読めます。
+```sh
+git clone https://github.com/trina-app/trina-ax.git && cd trina-ax
+bun install --frozen-lockfile && bun run demo   # → http://127.0.0.1:19760 · alice / teamax-demo-1
+```
 
-</details>
+Bun 1.3.12とGo 1.27以上が必要です。本番環境向けのインストールではありません。[詳しい手順](docs/QUICKSTART.md)
 
-<details>
-<summary><b>韓国の HWP ファイルにも対応していますか？</b></summary>
+<br>
 
-<br>対応しています。AI はどのサーバーでも HWP/HWPX ファイルのテキストを読み取ります。オプションの HWP Preview プラグインをオンにすると、新しい .hwpx 文書（見出し、段落、リスト、簡単な表）を作ること、既存の .hwp・.hwpx 書式の空欄や表の行を埋めて同じ形式で保存すること（ほかの部分はそのまま）、見た目のプレビューもできます。このプラグインは Debian 12 では動作しません。詳しくは [FAQ](docs/FAQ.md) をご覧ください。
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
 
-</details>
+## コミュニティ
 
-## 97秒のストーリー
+Trina AXがチームの役に立ったら、GitHubで⭐を付けて応援してください。ほかのチームにも見つけてもらいやすくなります。
 
-https://github.com/user-attachments/assets/61f3469b-358d-4b3a-9233-c6b23b5db835
+[Discord](https://discord.gg/zUVfSR8MVk) · [X](https://x.com/trina_ax) · [リリース](https://github.com/trina-app/trina-ax/releases/latest) · [変更履歴](CHANGELOG.md) · [サポート](SUPPORT.md) · [貢献ガイド](CONTRIBUTING.md) · [セキュリティ](SECURITY.md) · [開発](docs/DEVELOPMENT.md) · [設定](docs/CONFIGURATION.md) · [llms.txt](llms.txt)
 
-<sub><b>音声あり（英語）。</b>チームリーダーが Claude を一度セットアップすれば、入社初日の新人の提案書もリーダーが作ったように仕上がります。<br>アニメーションで、1:15 に実際のアプリ画面が出ます。会社は架空です。</sub>
+アプリは英語、韓国語、インドネシア語、日本語、スペイン語、簡体字中国語に対応しています。画像に登場する会社と人物は、すべて架空のものです。
 
-## これから
+<br>
 
-- **同僚の AI チャットを引き継ぐ。** 共有プロジェクトチャットは次の 0.4 ベータで入ります。プロジェクトのメンバーなら誰でも共有プロジェクトチャットの続きができ、メッセージはそれぞれ送った本人として動きます。トークの @Trina も、質問した本人が見られるチャットを読めます。
-- **Android アプリ。** Google Play で審査中です。
-- **Trina ホスティングの 0.4。** ホスティングは stable チャンネルに従うため、0.4 が stable になるとトークが使えるようになります。セルフホストのサーバーでは、今すぐ 0.4 のリリースを使えます。
-
-## コミュニティと貢献
-
-質問や交流は [Discord](https://discord.gg/zUVfSR8MVk)（「Trina AX」サーバー）で、最新情報は [X](https://x.com/trina_ax) でどうぞ。
-
-[最新リリースとチェックサム](https://github.com/trina-app/trina-ax/releases/latest) · [変更履歴](CHANGELOG.md) · [サポート](SUPPORT.md) · [貢献ガイド](CONTRIBUTING.md) · [セキュリティ報告](SECURITY.md) · [開発](docs/DEVELOPMENT.md) · [設定](docs/CONFIGURATION.md) · [機械可読の索引](llms.txt)
-
-アプリは英語、韓国語、インドネシア語、日本語、スペイン語に対応しています。公開済みのインストーラーには、ソースの最新の変更がまだ反映されていないことがあります。各リリースノートを確認してください。
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
 
 ## ライセンス
 
-[AGPL-3.0-only](LICENSE) のもとで、商用利用も含めて自由に使えます。改変版をネットワーク経由で提供する場合は、その利用者にソースコードを提供してください。クラウドプロトコルは別途 MIT ライセンスで提供しています（[ライセンス](shared/src/cloud-protocol/LICENSE)）。[NOTICE](NOTICE) · [サードパーティ通知](docs/THIRD-PARTY-NOTICES.md)
+[AGPL-3.0-only](LICENSE)のもとで、商用利用も含めて自由に使えます。改変版をネットワーク経由で提供する場合は、その利用者にソースコードを提供してください。クラウドプロトコルには、別途MITライセンスが適用されます（[ライセンス](shared/src/cloud-protocol/LICENSE)）。[NOTICE](NOTICE) · [サードパーティ通知](docs/THIRD-PARTY-NOTICES.md)
 
-Claude Code と Codex にはそれぞれ独自の規約があります。本プロジェクトは Anthropic および OpenAI の公認を受けたものではありません。Claude は Anthropic の商標です。
+Claude CodeとCodexには、それぞれ独自の規約があります。本プロジェクトは、AnthropicおよびOpenAIの公認を受けたものではありません。ClaudeはAnthropicの商標です。

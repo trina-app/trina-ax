@@ -4,10 +4,10 @@
 // address and code, the order, a member's own connections in Settings (a Claude token pasted through the terminal
 // fallback), and the https-only note where the browser cannot seal.
 // The mock opens the sealed values with the server's real sealing code, so a value sealed wrongly fails here.
-import { expect, test } from '@playwright/test'
+import { expect, request, test } from '@playwright/test'
 import { CSRF_HEADER } from '@mycel/shared/api'
 import { DICTS } from '../../src/i18n'
-import { realErrors, reset, signIn, watchConsole } from './helpers'
+import { OWNER, realErrors, reset, signIn, watchConsole } from './helpers'
 
 const TOKEN = 'sk-ant-oat01-' + 'e2e'.repeat(15)
 const KEY = 'sk-ant-api03-' + 'k'.repeat(40) + 'WXYZ'
@@ -16,10 +16,10 @@ test('owner adds a Claude subscription, an API key and a ChatGPT plan; orders th
   await reset(page)
   const errors = watchConsole(page)
   await signIn(page)
-  // the old address opens Providers, at Claude Code: each provider row lists its own accounts (none yet)
+  // the old address opens AI providers, at Claude Code: each provider row lists its own accounts (none yet)
   await page.goto('/admin/credentials')
   await expect(page).toHaveURL(/\/admin\/providers\?engine=claude-code$/)
-  await expect(page.getByRole('heading', { level: 2, name: 'AI 계정', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 2, name: 'AI 제공사', exact: true })).toBeVisible()
   await expect(page.getByTestId('credentials-claude')).toHaveCount(0)
   await expect(page.getByTestId('provider-none-claude')).toBeVisible()
   await expect(page.getByTestId('provider-none-codex')).toBeVisible()
@@ -77,7 +77,7 @@ test('owner adds a Claude subscription, an API key and a ChatGPT plan; orders th
   expect(new URL((await open.getAttribute('href'))!).host).toBe('claude.com')
   // or the same link copied, for another browser (the one signed in to Claude)
   await dialog.getByRole('button', { name: '링크 복사' }).click()
-  await expect(dialog.getByRole('button', { name: '복사됨' })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '복사했어요' })).toBeVisible()
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await open.getAttribute('href'))
   await expect(page.getByTestId('claude-code-submit')).toBeDisabled()
   await page.getByTestId('claude-code-input').fill('not a code')
@@ -118,8 +118,55 @@ test('owner adds a Claude subscription, an API key and a ChatGPT plan; orders th
   // order: the key moves above the subscription
   const labels = () => page.getByTestId('credentials-claude').getByTestId('credential-row').evaluateAll((rows) => rows.map((r) => r.querySelector('.font-medium')?.textContent))
   expect(await labels()).toEqual(['대표 Max', '회사 키'])
-  await page.getByTestId('credentials-claude').getByRole('button', { name: '위로' }).click()
+  // move up is in the account's ⋯ menu
+  await page.getByTestId('credentials-claude').getByTestId('credential-row').nth(1).getByTestId('credential-menu').click()
+  await page.getByTestId('credentials-claude').getByRole('menuitem', { name: '위로' }).click()
   await expect.poll(labels).toEqual(['회사 키', '대표 Max'])
+  // the plain line under a list of two or more says how the order is used (no "How order works" link any more)
+  await expect(page.getByTestId('credentials-order')).toContainText('위에 있는 계정부터 써요. 거절되거나 한도에 닿으면 다음 계정으로 넘어가요.')
+  await expect(page.getByTestId('how-order-works')).toHaveCount(0)
+
+  // or drag a row by its handle (QA TC-4836): the subscription goes back on top, saved through the same PATCH
+  const handles = page.getByTestId('credentials-claude').getByTestId('credential-drag')
+  await expect(handles).toHaveCount(2)
+  await expect(handles.first()).toHaveAccessibleName('회사 키 순서 바꾸기')
+  const box = (await handles.nth(1).boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2, box.y - 80, { steps: 8 })
+  await expect(page.getByTestId('credentials-claude').locator('[data-moving]')).toContainText('대표 Max')
+  const reordered = page.waitForRequest((r) => /\/api\/admin\/credentials\/[^/]+$/.test(r.url()) && r.method() === 'PATCH')
+  await page.mouse.up()
+  expect((await reordered).postDataJSON()).toEqual({ priority: 10 })
+  await expect.poll(labels).toEqual(['대표 Max', '회사 키'])
+  await expect(page.getByTestId('credentials-claude').locator('[data-moving]')).toHaveCount(0)
+
+  // the keyboard: Space picks the row up, ArrowDown moves it, Space drops it; a screen reader hears each step, and the
+  // focus stays on the moved row's handle
+  const said = page.locator('[role="status"][aria-live="polite"]')
+  await handles.first().focus()
+  await page.keyboard.press('Space')
+  await expect(said.filter({ hasText: '집었어요: 대표 Max' })).toHaveCount(1)
+  await expect(handles.first()).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press('ArrowDown')
+  await expect(said.filter({ hasText: '대표 Max: 2개 중 2번째' })).toHaveCount(1)
+  await page.keyboard.press('Space')
+  await expect.poll(labels).toEqual(['회사 키', '대표 Max'])
+  await expect(said.filter({ hasText: '2번째로 옮겼어요' })).toHaveCount(1)
+  await expect(handles.nth(1)).toBeFocused()
+  // the handles wait while the new order is saved, then take the keyboard again
+  await expect(handles.nth(1)).not.toHaveAttribute('aria-disabled', 'true')
+  // Escape puts a picked-up row back: nothing is sent
+  let sent = 0
+  const count = (r: import('@playwright/test').Request) => { if (r.method() === 'PATCH' && /\/api\/admin\/credentials\//.test(r.url())) sent++ }
+  page.on('request', count)
+  await page.keyboard.press('Space')
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('Escape')
+  await expect(said.filter({ hasText: '순서를 바꾸지 않았어요' })).toHaveCount(1)
+  expect(await labels()).toEqual(['회사 키', '대표 Max'])
+  page.off('request', count)
+  expect(sent).toBe(0)
 
   // ChatGPT: Codex's Add account; the address and the one-time code, then connected
   await page.getByTestId('provider-add-codex').click()
@@ -129,7 +176,9 @@ test('owner adds a Claude subscription, an API key and a ChatGPT plan; orders th
   await expect(page.getByTestId('credential-password')).toHaveCount(0)
   await page.getByTestId('credential-submit').click()
   await expect(page.getByTestId('chatgpt-user-code')).toHaveText('WXYZ-12AB3')
-  await expect(page.getByTestId('chatgpt-code')).toContainText('https://auth.openai.com/codex/device')
+  // the sign-in page is a button (a new tab), with Copy link beside it
+  await expect(page.getByTestId('chatgpt-open')).toHaveAttribute('href', 'https://auth.openai.com/codex/device')
+  await expect(page.getByTestId('chatgpt-open')).toHaveAttribute('target', '_blank')
   await expect(page.getByTestId('chatgpt-done')).toContainText('ChatGPT pro')
   await page.getByRole('dialog').getByRole('button', { name: '완료' }).click()
   await expect(page.getByTestId('credentials-codex')).toContainText('팀 ChatGPT')
@@ -190,9 +239,12 @@ test('personal connections are available by default, prefer subscriptions, and p
   await page.goto('/admin/settings#ai')
   await expect(page.getByRole('checkbox', { name: '팀원이 자기 AI 연결을 추가할 수 있게 하기' })).toBeChecked()
   await page.goto('/settings')
-  // Settings › Connections: Providers (one's own accounts, by provider), first in the group
-  await expect(page.getByTestId('settings-group-connections').getByRole('link').first()).toHaveText('AI 계정')
-  await page.getByTestId('settings-group-connections').getByRole('link', { name: 'AI 계정', exact: true }).click()
+  // Settings' main list: Connectors (everyone has it), then AI providers (one's own accounts, by provider; Phase 1b)
+  const main = page.getByTestId('settings-group-main').getByRole('link')
+  await expect(main.filter({ hasText: 'AI 제공사' })).toHaveCount(1)
+  const names = (await main.allTextContents()).map((x) => x.trim())
+  expect(names.indexOf('AI 제공사')).toBe(names.indexOf('커넥터') + 1)
+  await page.getByTestId('settings-group-main').getByRole('link', { name: 'AI 제공사', exact: true }).click()
   await page.getByTestId('my-credential-add-codex').click()
   await expect(page.getByTestId('kind-chatgpt')).toBeEnabled()
   await page.getByRole('dialog').getByRole('button', { name: '취소' }).click()
@@ -230,7 +282,7 @@ test('personal connections are available by default, prefer subscriptions, and p
   await expect(page.getByTestId('setup-token-steps')).toContainText('claude setup-token')
   await expect(page.getByTestId('claude-login-how')).toHaveCount(0)
   await page.getByTestId('credential-secret').fill('not-a-token')
-  await expect(page.getByRole('dialog')).toContainText('sk-ant-oat01-로 시작하는 토큰 전체')
+  await expect(page.getByRole('dialog')).toContainText('sk-ant-oat로 시작하는 토큰 전체')
   await expect(page.getByTestId('credential-submit')).toHaveText('연결')
   await expect(page.getByTestId('credential-submit')).toBeDisabled()
   await page.getByTestId('credential-secret').fill(TOKEN)
@@ -246,7 +298,7 @@ test('personal connections are available by default, prefer subscriptions, and p
   await page.reload()
   await expect(page.getByRole('checkbox', { name: '팀원이 자기 AI 연결을 추가할 수 있게 하기' })).not.toBeChecked()
   await page.goto('/settings')
-  await expect(page.getByTestId('settings-menu').getByRole('link', { name: 'AI 계정', exact: true })).toHaveCount(0)
+  await expect(page.getByTestId('settings-menu').getByRole('link', { name: 'AI 제공사', exact: true })).toHaveCount(0)
   // the old address goes to the profile, like any section not shown
   await page.goto('/settings/credentials')
   await expect(page).toHaveURL(/\/settings$/)
@@ -304,7 +356,7 @@ test('where the browser cannot seal (no crypto.subtle: http on a LAN address), a
 
 // An admin who is not the owner connects the team's AI like the owner does (docs/DECISIONS.md "Admins connect the team's
 // AI too"): the same Add account, the menu (switch off, remove) and the API engine form, (the API engine form still asks for their own password).
-test('an admin sees and uses the Providers buttons: adds a key with no password, switches it off, removes it, saves the API engine with their password', async ({ page }) => {
+test('an admin sees and uses the AI providers buttons: adds a key with no password, switches it off, removes it, saves the API engine with their password', async ({ page }) => {
   await reset(page)
   await signIn(page)
   expect((await page.request.patch('/api/admin/users/bob', { headers: { [CSRF_HEADER]: '1' }, data: { role: 'admin' } })).ok()).toBe(true)
@@ -356,9 +408,10 @@ test('an admin sees and uses the Providers buttons: adds a key with no password,
   await expect(page.getByTestId('shared-subscriptions-setting').getByRole('checkbox')).toBeEnabled()
 })
 
-// Only one AI sign-in runs at a time. When another is in the way, the owner or an admin is told whose it is and stops
-// it from the dialog, then starts their own.
-test('a sign-in in the way: the dialog says whose it is, Stop it ends it, and the start goes through', async ({ page }) => {
+// Only one AI sign-in runs at a time. When the one in the way is the person's own (started elsewhere, a tab they closed),
+// the dialog says so and "Stop it and start again" ends it and starts the new one in one press (QA TC-2581). Whose it is,
+// for the owner and admins when it is someone else's, is covered in tests/unit/a-credentials-claude-login.test.ts.
+test('my own sign-in in the way: the dialog says so, and Stop it and start again goes through in one press', async ({ page }) => {
   await reset(page)
   await signIn(page)
   const call = (method: 'patch' | 'post', url: string, data: object) => page.request[method](url, { headers: { [CSRF_HEADER]: '1' }, data })
@@ -373,10 +426,108 @@ test('a sign-in in the way: the dialog says whose it is, Stop it ends it, and th
   await page.getByTestId('plan-notice-ack').check()
   await page.getByTestId('credential-submit').click()
   const busy = page.getByTestId('login-busy')
-  await expect(busy).toBeVisible()
-  await expect(busy).toContainText('Olga')
+  await expect(busy).toContainText(DICTS.ko['credentials.loginBusyMine'])
+  await expect(page.getByTestId('dialog-error')).toHaveCount(0)
   await busy.getByTestId('login-busy-stop').click()
   await expect(page.getByTestId('login-busy')).toHaveCount(0)
+  await expect(page.getByTestId('claude-open')).toBeVisible()
+})
+
+// QA TC-2581: one sign-in slot for the whole server. A member blocked by someone else's reads a plain wait with the real
+// minutes (never the raw error, never whose); their own left over from a closed tab says so and is stopped and started
+// again in one press; a tab that closes while its sign-in runs stops it (the slot is free for everyone at once).
+test('the one sign-in slot: a member reads a true wait, stops their own leftover, and a closed tab frees it', async ({ page, context }) => {
+  await reset(page)
+  await signIn(page)
+  const call = (method: 'patch' | 'post', url: string, data: object) => page.request[method](url, { headers: { [CSRF_HEADER]: '1' }, data })
+  expect((await call('patch', '/api/admin/credential-settings', { sharedSubscriptions: true, acknowledgedSharedSubscriptionRisk: true })).ok()).toBe(true)
+  const running = await call('post', '/api/admin/credential-logins', { kind: 'anthropic-oauth', label: 'Elsewhere', assignments: [], priority: 100, acknowledgedPlanNotice: true })
+  expect(running.status()).toBe(202)
+  const ownerLogin = (await running.json()) as { loginId: string }
+  await context.clearCookies()
+  await signIn(page, { username: 'bob', password: 'bob password 1' })
+  // Claude's sign-in waits for the pasted code, so it keeps running (the test server's ChatGPT one ends by itself)
+  const openOwn = async (p = page) => {
+    await p.goto('/settings/providers')
+    await p.getByTestId('my-credential-add-claude').click()
+    await p.getByTestId('kind-anthropic-oauth').check()
+    await p.getByTestId('credential-label').fill('Bob Claude')
+    await p.getByTestId('plan-notice-ack').check()
+    await p.getByTestId('credential-submit').click()
+  }
+  await openOwn()
+  const busy = page.getByTestId('login-busy')
+  await expect(busy).toContainText(DICTS.ko['credentials.loginBusyMember'])
+  await expect(busy.getByTestId('login-busy-left')).toHaveText(/(15|16)분/)
+  await expect(busy).not.toContainText('Olga')
+  await expect(busy.getByTestId('login-busy-stop')).toHaveCount(0)
+  await expect(page.getByTestId('dialog-error')).toHaveCount(0)
+  // nothing to start while it is taken: Start is off, and turns on by itself once the slot is free (no reload)
+  await expect(page.getByTestId('credential-submit')).toBeDisabled()
+  // the owner's ends (stopped by the owner from another browser)
+  const owner = await request.newContext({ baseURL: new URL(page.url()).origin })
+  expect((await owner.post('/api/auth/login', { headers: { [CSRF_HEADER]: '1' }, data: { username: OWNER.username, password: OWNER.password, client: 'web', tokenMode: 'cookie' } })).ok()).toBe(true)
+  expect((await owner.delete(`/api/admin/credential-logins/${ownerLogin.loginId}`, { headers: { [CSRF_HEADER]: '1' } })).status()).toBe(204)
+  await owner.dispose()
+  await expect(page.getByTestId('login-busy')).toHaveCount(0, { timeout: 15_000 })
+  await expect(page.getByTestId('credential-submit')).toBeEnabled()
   await page.getByTestId('credential-submit').click()
   await expect(page.getByTestId('claude-open')).toBeVisible()
+  // a second tab of bob's: his own leftover, stopped and started again in one press
+  const tab2 = await context.newPage()
+  await openOwn(tab2)
+  await expect(tab2.getByTestId('login-busy')).toContainText(DICTS.ko['credentials.loginBusyMine'])
+  const restarted = tab2.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/api/me/credential-logins') && r.status() === 202)
+  await tab2.getByTestId('login-busy-stop').click()
+  const second = (await (await restarted).json()) as { loginId: string }
+  await expect(tab2.getByTestId('claude-open')).toBeVisible()
+  // closing that tab while it runs stops it (its goodbye on pagehide): the first tab can start at once
+  await tab2.close({ runBeforeUnload: true })
+  await expect.poll(async () => ((await (await page.request.get(`/api/me/credential-logins/${second.loginId}`)).json()) as { state: string }).state).toBe('cancelled')
+  await openOwn()
+  await expect(page.getByTestId('claude-open')).toBeVisible()
+})
+
+// A member's own ChatGPT sign-in (Settings › AI providers) asked them to sign in "with the account the team will use":
+// it is their own account, so the step says so; the team's sign-in in Admin keeps the team wording (test above).
+test('my own ChatGPT sign-in asks for my own account, not the team\'s', async ({ page }) => {
+  await reset(page)
+  await signIn(page)
+  await page.goto('/settings/providers')
+  await page.getByTestId('my-credential-add-codex').click()
+  await page.getByTestId('kind-chatgpt').check()
+  await page.getByTestId('credential-label').fill('내 ChatGPT')
+  await page.getByTestId('plan-notice-ack').check()
+  await page.getByTestId('credential-submit').click()
+  await expect(page.getByTestId('chatgpt-code')).toContainText(DICTS.ko['credentials.chatgpt.step3Own'])
+  await expect(page.getByTestId('chatgpt-code')).not.toContainText(DICTS.ko['credentials.chatgpt.step3'])
+})
+
+// A member's own API key (Settings › AI providers; QA TC-519): the advice is about their own key, not "a key just for
+// this team in the company's console"; a key the provider refused, then edited, shows only the new key's problem.
+test('my own API key: advice for my own key; the provider\'s refusal goes when I change the key', async ({ page }) => {
+  await reset(page)
+  await signIn(page)
+  await page.goto('/settings/providers')
+  await page.getByTestId('my-credential-add-claude').click()
+  await page.getByTestId('kind-anthropic-api-key').check()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText(DICTS.ko['credentials.apiKey.hintOwn'])
+  await expect(dialog).not.toContainText(DICTS.ko['credentials.apiKey.hint'])
+  // the provider refuses the key (as the server answers when the provider says 401)
+  await page.route('**/api/me/credentials', (route) => route.request().method() === 'POST'
+    ? route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: { code: 'validation', message: '공급자가 이 키를 받지 않았어요. 키를 다시 확인해 주세요.' } }) })
+    : route.fallback())
+  await page.getByTestId('credential-label').fill('내 키')
+  await page.getByTestId('credential-secret').fill(KEY)
+  await page.getByTestId('credential-submit').click()
+  await expect(dialog.getByTestId('dialog-error')).toHaveText('공급자가 이 키를 받지 않았어요. 키를 다시 확인해 주세요.')
+  await page.getByTestId('credential-secret').fill('not-a-key')
+  await expect(dialog).toContainText(DICTS.ko['credentials.apiKey.invalidFormat'])
+  await expect(dialog.getByTestId('dialog-error')).toHaveCount(0)
+  // the team's own dialog keeps the team advice
+  await page.goto('/admin/providers')
+  await page.getByTestId('provider-accounts-claude').getByRole('button', { name: '계정 추가' }).click()
+  await page.getByTestId('kind-anthropic-api-key').check()
+  await expect(page.getByRole('dialog')).toContainText(DICTS.ko['credentials.apiKey.hint'])
 })

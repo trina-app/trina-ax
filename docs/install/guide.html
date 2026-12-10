@@ -240,7 +240,7 @@ figure.shot.w75{ width:75%; }
     <tr><th style="width:30%">무엇</th><th>설명</th></tr>
     <tr><td><b>늘 켜 둘 맥 한 대</b></td><td>애플 실리콘(M1 이후)을 권해요. 인텔 맥도 되지만 빌드할 때 한 단계가 더 있어요(1장). 전원에 꽂아 두고, 잠자기에 들지 않게 둬요. 정식 설치는 잠자기를 알아서 꺼요.</td></tr>
     <tr><td><b>macOS</b></td><td>이 가이드는 <b>macOS 26.3.1</b>에서 확인했어요. 메뉴바 앱은 macOS 13 이상이 필요해요.</td></tr>
-    <tr><td><b>AI 연결</b></td><td>Claude Code는 Claude 구독 또는 Anthropic API 키, Codex CLI는 ChatGPT 로그인 또는 OpenAI API 키로 연결해요. 파일 체험은 AI 계정 없이도 가능해요. 관리형 설치에서는 개인 AI 연결이 기본으로 켜져 있고 팀장이 끌 수 있어요. 새 팀의 구독 공유는 기본 켜짐이며 기존 선택은 유지돼요. 연결별 동의가 필요하고, 이 설정은 제공사 약관상 허가가 아니에요. 사용료는 제공사에 별도로 내요.</td></tr>
+    <tr><td><b>AI 연결</b></td><td>Claude Code는 Claude 구독 또는 Anthropic API 키, Codex CLI는 ChatGPT 로그인 또는 OpenAI API 키로 연결해요. 파일 체험은 AI 계정 없이도 가능해요. 관리형 설치에서는 개인 AI 연결이 기본으로 켜져 있고 팀장이 끌 수 있어요. 새 팀은 AI 연결 방법을 직접 고르고(API 키가 맨 위에 있어요), 구독 공유는 팀장이나 관리자가 켜기 전까지 꺼져 있어요. 이미 쓰던 팀의 선택은 유지돼요. 연결별 동의가 필요하고, 이 설정은 제공사 약관상 허가가 아니에요. 사용료는 제공사에 별도로 내요.</td></tr>
     <tr><td><b>맥 관리자 계정·암호</b></td><td>개발 모드도 1-1의 Homebrew 설치가 한 번 물어요. 정식 설치(2장)는 <code>sudo</code>가 들어간 명령마다 물어요.</td></tr>
     <tr><td><b>공개 소스 저장소</b></td><td><code>trina-app/trina-ax</code>는 공개 저장소예요. Git으로 내려받을 수 있고 GitHub 로그인이 필요하지 않아요.</td></tr>
     <tr><td>인터넷·저장 공간</td><td>도구와 앱을 내려받아요. 음성 입력을 쓰면 처음 한 번 약 490MB 모델을 더 받아요.</td></tr>
@@ -324,14 +324,14 @@ curl -fsSL https://bun.sh/install | bash -s "bun-v1.3.12"</pre>
   <div class="check"><span class="k">확인</span><span><code>brew install</code>이 <code>Error</code> 없이 끝나요. 터미널을 다시 연 뒤 <code>bun --version</code> → <code>1.3.12</code>, <code>node --version</code> → <code>v25.…</code> 이상, <code>go version</code>·<code>gh --version</code> → 버전이 나와요.</span></div>
 
   <div class="step"><span class="sn">1-2</span><span class="st">Claude Code 설치와 로그인</span></div>
-  <p>시험을 맞춰 둔 버전(<b>2.1.305</b>)으로 설치해요.</p>
-<pre class="cmd">curl -fsSL https://claude.ai/install.sh | bash -s 2.1.305
+  <p>시험을 맞춰 둔 버전(<b>2.1.333</b>)으로 설치해요.</p>
+<pre class="cmd">curl -fsSL https://claude.ai/install.sh | bash -s 2.1.333
 claude</pre>
   <p><code>claude</code>를 처음 실행하면 브라우저가 열려요. <b>Claude Pro/Max 계정</b>으로 로그인하고 승인한 뒤, 터미널로 돌아와 <kbd>control</kbd> + <kbd>C</kbd>를 두 번 눌러 닫아요. Claude Code는 스스로 새 버전으로 업데이트할 수 있어요. 그러면 1-6의 AI 엔진 카드가 “검증하지 않은 버전”으로 보이지만 채팅은 돼요.</p>
   <p><b>Codex(선택)</b>: Homebrew로 설치하고 ChatGPT 계정으로 로그인해요. 이 가이드는 0.163.0으로 확인했어요. npm으로 설치한 Codex는 2장의 정식 설치가 받지 않아요.</p>
 <pre class="cmd">brew install --cask codex
 codex login</pre>
-  <div class="check"><span class="k">확인</span><span><code>claude --version</code> → <code>2.1.305 (Claude Code)</code>. Codex를 넣었으면 <code>codex --version</code>에도 버전이 나와요. 로그인 여부는 1-6에서 Trina AX 화면으로 확인해요.</span></div>
+  <div class="check"><span class="k">확인</span><span><code>claude --version</code> → <code>2.1.333 (Claude Code)</code>. Codex를 넣었으면 <code>codex --version</code>에도 버전이 나와요. 로그인 여부는 1-6에서 Trina AX 화면으로 확인해요.</span></div>
 
   <div class="step"><span class="sn">1-3</span><span class="st">내려받고 빌드하기</span></div>
   <p>공개 저장소에서 내려받아요. GitHub 로그인은 필요하지 않아요.</p>
@@ -397,7 +397,7 @@ description: 허용된 회의록의 결정과 할 일을 정리합니다.
 읽을 수 있는 회의록만 사용하세요. 결정·담당·기한을 표로 정리하세요.
 없는 정보는 확인 필요로 표시하고 출처를 적으세요.
 사람이 검토할 초안을 내 개인 폴더에 저장하세요.</pre>
-<p>새 팀의 구독 공유는 기본 <b>켜짐</b>이고 기존 선택은 유지돼요. 관리형 연결은 연결별 동의도 필요해요. 이 설정은 제공사 약관상 허가가 아니며 허용된 계정·요금제만 사용하세요. 사무실 local-login은 이 Mac의 CLI 연결을 사용해요.</p></div>
+<p>새 팀은 AI 연결 방법을 직접 골라요(API 키가 맨 위에 있어요). 구독 공유(구독 하나를 팀 전체가 쓰기)는 팀장이나 관리자가 켜기 전까지 <b>꺼짐</b>이고, 이미 쓰던 팀의 저장된 선택은 유지돼요. 관리형 연결은 연결별 동의도 필요해요. 이 설정은 제공사 약관상 허가가 아니며 허용된 계정·요금제만 사용하세요. 사무실 local-login은 이 Mac의 CLI 연결을 사용해요.</p></div>
   <h3>언어 바꾸기</h3>
   <ul>
     <li><b>나만</b>: 왼쪽 아래 내 이름 → <span class="ui">설정</span> → <span class="ui">프로필</span> → <span class="ui">언어</span> (영어 화면: Settings → Profile → Language).</li>
@@ -409,11 +409,11 @@ description: 허용된 회의록의 결정과 할 일을 정리합니다.
 <section class="chap flow" id="c1c">
   <div class="keep">
   <div class="step"><span class="sn">1-6</span><span class="st">AI 연결 확인</span></div>
-  <p><span class="ui">관리자</span> → <span class="ui">AI 엔진</span>을 열어요. 개발 모드에서는 Claude Code가 <b>연결됨 · 팀장 구독 로그인</b>으로 보여야 해요. Claude Code가 2.1.305보다 새 버전으로 업데이트됐으면 <b>지원하지 않는 버전</b>으로 보이는데, 채팅은 그대로 돼요.</p>
-  <figure class="shot"><div class="frame"><p class="small">이전 화면 캡처는 공개 소스에 포함되어 있지 않습니다. 현재 화면은 앱에서 확인하세요.</p></div><figcaption>관리자 → AI 제공자. Claude Code와 Codex 둘 다 로그인한 맥의 모습이에요.</figcaption></figure>
+  <p><span class="ui">관리자</span> → <span class="ui">AI 제공사</span>를 열어요. 개발 모드에서는 Claude Code가 <b>연결됨 · 팀장 구독 로그인</b>으로 보여야 해요. Claude Code가 2.1.333보다 새 버전으로 업데이트됐으면 <b>지원하지 않는 버전</b>으로 보이는데, 채팅은 그대로 돼요.</p>
+  <figure class="shot"><div class="frame"><p class="small">이전 화면 캡처는 공개 소스에 포함되어 있지 않습니다. 현재 화면은 앱에서 확인하세요.</p></div><figcaption>관리자 → AI 제공사. Claude Code와 Codex 둘 다 로그인한 맥의 모습이에요.</figcaption></figure>
   </div>
   <p>“로그인 필요”로 나오면 같은 맥 사용자로 터미널에서 <code>claude</code>(또는 <code>codex login</code>)를 실행해 로그인하고, 카드 오른쪽 위 새로 고침 버튼을 눌러요. 그다음 새 채팅에서 “안녕”이라고 보내 답이 오는지 봐요.</p>
-  <div class="check"><span class="k">확인</span><span>채팅에 답이 와요. “AI 엔진이 예기치 않게 멈췄어요”가 나오면 5장 표를 보세요.</span></div>
+  <div class="check"><span class="k">확인</span><span>채팅에 답이 와요. “답하다가 멈췄어요”가 나오면 5장 표를 보세요.</span></div>
 
   <div class="keep">
   <div class="step"><span class="sn">1-7</span><span class="st">계속 켜 두기 (선택)</span></div>
@@ -503,7 +503,7 @@ scripts/install-macos.sh --check --from dist/release --allow-unsigned \
      --engine codex="$(readlink -f "$(whence -p codex)")"</pre>
   </div>
 <pre class="out" data-label="화면에 나오는 것 (B)">install: check passed: bundle 0.1.0 (arm64) from dist/release
-install: engine claude: …/claude/versions/2.1.305 -> …/mycel/app/engines/claude/&lt;sha12&gt;/claude (engine.claudeBin)
+install: engine claude: …/claude/versions/2.1.333 -> …/mycel/app/engines/claude/&lt;sha12&gt;/claude (engine.claudeBin)
 install: engine codex: …/codex -> …/mycel/app/engines/codex/&lt;sha12&gt;/codex (engine.codexBin)
 install: version: no install found at /Library/Application Support/mycel (…): fresh install of 0.1.0
 install: ports: http 127.0.0.1:47820, office TLS 0.0.0.0:8443, model proxy 127.0.0.1:47821; accounts _axserver / _axagent; id mycel</pre>
@@ -511,7 +511,7 @@ install: ports: http 127.0.0.1:47820, office TLS 0.0.0.0:8443, model proxy 127.0
     <li><code>readlink -f</code>는 바로가기(링크)를 따라가 <b>진짜 실행 파일의 경로</b>를 알려 줘요. <code>whence -p codex</code>는 Codex가 어디에 설치되어 있든 그 위치를 찾아요. 설치 스크립트는 진짜 맥 실행 파일만 받아요.</li>
     <li><code>engine claude: … not found</code>가 나오면 1-2를 다시 확인해요. <code>engine codex:&nbsp; not found</code>처럼 경로가 <b>비어</b> 있으면 Codex가 설치되어 있지 않은 거예요. A로 하거나 1-2의 Codex 설치부터 해요.</li>
     <li>“is not a Mac program”이 나오면 npm으로 설치한 Codex예요. <code>brew install --cask codex</code>로 다시 설치해요.</li>
-    <li><code>engine claude</code> 줄의 버전이 <b>2.1.305</b>가 아니면(Claude Code가 스스로 업데이트된 경우) 시험을 맞춰 둔 버전으로 되돌린 뒤 다시 검사해요: <code>curl -fsSL https://claude.ai/install.sh | bash -s 2.1.305</code>. 설치 스크립트는 지금은 버전이 달라도 알려 주지 않아요.</li>
+    <li><code>engine claude</code> 줄의 버전이 <b>2.1.333</b>이 아니면(Claude Code가 스스로 업데이트된 경우) 시험을 맞춰 둔 버전으로 되돌린 뒤 다시 검사해요: <code>curl -fsSL https://claude.ai/install.sh | bash -s 2.1.333</code>. 설치 스크립트는 지금은 버전이 달라도 알려 주지 않아요.</li>
   </ul>
 
   <div class="step"><span class="sn">2-5</span><span class="st">설치 스크립트 실행</span></div>
@@ -577,7 +577,7 @@ install: owner password recovery: sudo "/Library/Application Support/mycel/root/
     <li class="keep"><span class="n">2</span>복사한 상태 그대로 아래를 실행해요. 토큰은 명령줄에 쓰지 않고 클립보드에서 바로 넘겨요. <code>tr</code>가 복사하면서 섞인 줄바꿈·빈칸을 빼 줘요.
 <pre class="cmd">T="/Library/Application Support/mycel/root/set-claude-token"
 pbpaste | tr -d '[:space:]' | sudo "$T"</pre>
-<pre class="out" data-label="화면에 나오는 것">set-claude-token: stored for _axserver (mode 600); Claude answers with it from the next message, valid for one year</pre></li>
+<pre class="out" data-label="화면에 나오는 것">set-claude-token: stored for _axserver (mode 600); the server takes it within a few seconds (at most 5 minutes, no restart), valid for one year</pre></li>
     <li class="keep"><span class="n">3</span>저장됐는지 보고, 클립보드를 비워요.
 <pre class="cmd">sudo ls -l "/Library/Application Support/mycel/secrets/claude-oauth-token"
 pbcopy &lt; /dev/null</pre></li>
@@ -585,7 +585,7 @@ pbcopy &lt; /dev/null</pre></li>
   <div class="check"><span class="k">확인</span><span>3의 첫 줄이 <code>-rw-------  1 _axserver …  claude-oauth-token</code>처럼 나와요. 진단의 “AI 엔진: Claude Code” 줄은 팀을 만든 뒤(2-8) <b>로그인됨 (setup-token)</b>으로 보여요.</span></div>
   <ul>
     <li>“this does not look like a token…”(토큰처럼 보이지 않음)이 나오면 복사가 잘못된 거예요. 아무것도 바뀌지 않았으니 1부터 다시 해요.</li>
-    <li>서버를 다시 시작할 필요는 없어요. 레거시 파일은 <code>secrets/claude-oauth-token</code>(서버 계정만 읽음)에 있고 최대 5분 간격으로 관리형 연결에 가져와요. 파일 삭제만으로 가져온 연결이 없어지지 않으므로 관리자 → AI 제공자에서도 확인해요. 엔진에는 답변마다 바뀌는 임시 토큰만 가요.</li>
+    <li>서버를 다시 시작할 필요는 없어요. 레거시 파일은 <code>secrets/claude-oauth-token</code>(서버 계정만 읽음)에 있고 최대 5분 간격으로 관리형 연결에 가져와요. 파일 삭제만으로 가져온 연결이 없어지지 않으므로 관리자 → AI 제공사에서도 확인해요. 엔진에는 답변마다 바뀌는 임시 토큰만 가요.</li>
     <li>실제 유효 기간은 제공사가 정해요. 화면은 저장 시각으로 만료를 추정하고 14일 전부터 알려 줘요. 거절·만료 시 같은 단계로 바꿔 넣어요. 레거시 파일만 지우려면 <code>sudo "/Library/Application Support/mycel/root/set-claude-token" --remove</code>.</li>
   </ul>
 
@@ -608,7 +608,7 @@ cd / &amp;&amp; sudo -u _axserver env MYCEL_MODE=prod HOME="$B/data" \
   </div>
   <div class="warn"><b>Codex는 아직 베타예요 <span class="wip">준비 중</span></b>
     <ul>
-      <li>관리자 → AI 제공자에서 허용된 연결을 사람·그룹·팀에 배정하고, AI 엔진에서 기본 엔진을 정할 수 있어요.</li>
+      <li>관리자 → AI 제공사에서 허용된 연결을 사람·그룹·팀에 배정하고, 팀 설정에서 기본 엔진을 정할 수 있어요.</li>
       <li>실제 ChatGPT 로그인으로 방화벽을 켠 상태의 연결·토큰 갱신·웹 검색은 아직 확인하지 못했어요.</li>
       <li>설치 스크립트는 <code>codex</code> 파일 하나만 복사해요. 옆에 있는 도우미 파일은 옮기지 않아서 일부 기능이 안 될 수 있어요.</li>
     </ul></div>
@@ -625,11 +625,11 @@ open "http://127.0.0.1:47820/setup?token=$C"</pre>
   <div class="step"><span class="sn">2-9</span><span class="st">첫 채팅으로 확인</span></div>
   <table class="t">
     <tr><th style="width:30%">어디</th><th>보여야 하는 것</th></tr>
-    <tr><td>관리자 → AI 제공자</td><td>Claude Code: <b>연결됨</b> · 엔진 계정 로그인. Codex(넣었으면): <b>베타</b> 표시, 2-7 전에는 “로그인 필요”.</td></tr>
+    <tr><td>관리자 → AI 제공사</td><td>Claude Code: <b>연결됨</b> · 엔진 계정 로그인. Codex(넣었으면): <b>베타</b> 표시, 2-7 전에는 “로그인 필요”.</td></tr>
     <tr><td>관리자 → 시스템 → 진단</td><td>AI 엔진: Claude Code “로그인됨 (setup-token)”. 모델 프록시 “127.0.0.1:47821에서 동작 중”. AI 엔진 실행기 “연결됨”. 샌드박스 “모든 엔진 실행에 적용됨”. 방화벽(pf)·예약 작업 차단·타임머신: 실제 검사 결과. 릴리스 서명: 경고(서명 없음, 정상).</td></tr>
     <tr><td>새 채팅</td><td>“안녕”을 보내면 Claude가 답해요.</td></tr>
   </table>
-  <div class="check"><span class="k">확인</span><span>채팅에 답이 와요. “이 엔진에 쓸 AI 연결이 없어요”가 나오면 2-6을, “AI 연결 통로(모델 프록시)가 아직 준비되지 않았어요”가 나오면 진단의 모델 프록시 줄을 보세요(5장).</span></div>
+  <div class="check"><span class="k">확인</span><span>채팅에 답이 와요. “쓸 수 있는 AI 계정이 없어요”가 나오면 2-6을, “AI가 아직 준비 중이에요”가 나오면 진단의 모델 프록시 줄을 보세요(5장).</span></div>
   <div class="note"><b>실행기가 멈췄을 때</b><p>진단에 “AI 엔진 실행기”가 멈췄다고 나오면 아래 명령으로 다시 켜요. 계속 멈추면 <code>/Library/Logs/mycel/crash/launcher.log</code>를 보세요.</p>
 <pre class="cmd">sudo launchctl kickstart -k system/app.treesoop.mycel.launcher</pre></div>
 
@@ -837,13 +837,13 @@ sudo scripts/uninstall-macos.sh ; bun run dev:service install</pre>
 
   <table class="t">
     <tr><th style="width:34%">증상</th><th>확인·해결</th></tr>
-    <tr><td>채팅이 “AI 엔진이 예기치 않게 멈췄어요”로 끝나요 (개발 모드)</td><td>로그에 <code>bind: invalid argument</code> 또는 <code>gate did not start: exit 1</code>이 있으면 데이터 폴더 경로가 너무 길어요. 기본 위치 <code>~/.team-ax-dev</code>를 쓰세요. 그 밖에는 터미널의 로그 마지막 줄들을 봐요.</td></tr>
-    <tr><td>“지금은 AI 엔진을 쓸 수 없어요. 팀장에게 알려 주세요…”</td><td>개발 모드: <code>native/bin/</code>이 없으면 Go를 설치하고 <code>bun run build:native</code>(인텔 맥은 <code>ARCHS=amd64 bun run build:native</code>). 정식 설치: 진단에서 실행기·엔진 줄을 봐요. 엔진이 “설치 안 됨”이면 2-5를 다시 실행해요.</td></tr>
-    <tr><td>“이 엔진에 쓸 AI 연결이 없어요. 관리자에게 알려 주세요.” (정식)</td><td>Claude 토큰이 없어요. 2-6을 해요.</td></tr>
+    <tr><td>채팅이 “답하다가 멈췄어요”로 끝나요 (개발 모드)</td><td>로그에 <code>bind: invalid argument</code> 또는 <code>gate did not start: exit 1</code>이 있으면 데이터 폴더 경로가 너무 길어요. 기본 위치 <code>~/.team-ax-dev</code>를 쓰세요. 그 밖에는 터미널의 로그 마지막 줄들을 봐요.</td></tr>
+    <tr><td>“지금은 AI가 답할 수 없어요. 팀장에게 알려 주세요…”</td><td>개발 모드: <code>native/bin/</code>이 없으면 Go를 설치하고 <code>bun run build:native</code>(인텔 맥은 <code>ARCHS=amd64 bun run build:native</code>). 정식 설치: 진단에서 실행기·엔진 줄을 봐요. 엔진이 “설치 안 됨”이면 2-5를 다시 실행해요.</td></tr>
+    <tr><td>“쓸 수 있는 AI 계정이 없어요. 관리자에게 알려 주세요.” (정식)</td><td>Claude 토큰이 없어요. 2-6을 해요.</td></tr>
     <tr><td>“AI 연결에 문제가 있어요” + 관리자 알림 “Claude 구독 토큰이 거절됐어요” (정식)</td><td>토큰이 취소·만료됐거나 덜 복사된 채 저장됐어요. <code>claude setup-token</code>으로 새로 만들어 2-6처럼 다시 넣어요.</td></tr>
-    <tr><td>“AI 연결 통로(모델 프록시)가 아직 준비되지 않았어요” (정식)</td><td>진단의 모델 프록시 줄을 봐요. “포트 사용 중”이면 다른 프로그램이 47821을 쓰는 거예요(<code>lsof -nP -iTCP:47821 -sTCP:LISTEN</code>). 서버가 10초마다 다시 시도해요.</td></tr>
-    <tr><td>AI 엔진 카드가 “검증하지 않은 버전”</td><td>Claude Code가 2.1.305가 아닌 버전이에요. 개발 모드는 그대로 써도 돼요. 정식 설치는 1-2의 고정 버전으로 되돌린 뒤 2-5를 다시 실행해요.</td></tr>
-    <tr><td>엔진이 “로그인 필요” (개발 모드)</td><td>같은 맥 사용자로 <code>claude</code>(또는 <code>codex login</code>)를 실행해 로그인 → 관리자 → AI 제공자의 새로 고침.</td></tr>
+    <tr><td>“AI가 아직 준비 중이에요” (정식)</td><td>진단의 모델 프록시 줄을 봐요. “포트 사용 중”이면 다른 프로그램이 47821을 쓰는 거예요(<code>lsof -nP -iTCP:47821 -sTCP:LISTEN</code>). 서버가 10초마다 다시 시도해요.</td></tr>
+    <tr><td>AI 엔진 카드가 “검증하지 않은 버전”</td><td>Claude Code가 2.1.333이 아닌 버전이에요. 개발 모드는 그대로 써도 돼요. 정식 설치는 1-2의 고정 버전으로 되돌린 뒤 2-5를 다시 실행해요.</td></tr>
+    <tr><td>엔진이 “로그인 필요” (개발 모드)</td><td>같은 맥 사용자로 <code>claude</code>(또는 <code>codex login</code>)를 실행해 로그인 → 관리자 → AI 제공사의 새로 고침.</td></tr>
     <tr><td>Codex 명령이 “An unknown error occurred”로 끝나요 (정식)</td><td>명령 앞의 <code>cd / &amp;&amp;</code>를 빠뜨렸어요. 2-7의 명령을 그대로 붙여 넣어요.</td></tr>
     <tr><td>“relay skipped: it needs Node 24+”</td><td><code>brew install node</code>로 Node 24 이상(26 권장). 직접 주소는 그대로 돼요.</td></tr>
     <tr><td>포트가 이미 쓰이고 있어요 / 서버가 안 떠요</td><td><code>lsof -nP -iTCP:19100 -sTCP:LISTEN</code>으로 누가 쓰는지 봐요. 개발: 19100, 19161. 정식: 47820, 8443, 47821. 개발 서비스가 돌고 있으면 <code>bun run dev:service stop</code>.</td></tr>
@@ -882,7 +882,7 @@ sudo scripts/install-macos.sh --from dist/release --allow-unsigned</pre>
     <li><b>메뉴바 앱</b>에 Claude 토큰 넣기·설정 마법사·방화벽 복구·설치 다시 하기·제거가 없어요. 그런데 진단 문구 몇 개는 아직 “메뉴바 앱의 …”를 하라고 해요(5장의 “설치 다시 하기”로 해요).</li>
     <li>모델 프록시가 요청을 보낸 프로그램을 확인하는 방법이 아직 단순해요(더 꼼꼼한 확인은 다음 작업).</li>
     <li>원격 데스크톱은 공인 HTTPS 팀 주소를 사용해요. Linux·사무실 Mac 업데이트 피드는 https://updates.trina.app 이고, 이 역할 계정 Mac은 소스 묶음으로 관리해요.</li>
-    <li>설치 스크립트가 Claude Code 버전이 고정 버전(2.1.305)과 달라도 알려 주지 않아요. Codex 경로가 비어 있을 때의 메시지(<code>engine codex:&nbsp; not found</code>)도 알아보기 어려워요.</li>
+    <li>설치 스크립트가 Claude Code 버전이 고정 버전(2.1.333)과 달라도 알려 주지 않아요. Codex 경로가 비어 있을 때의 메시지(<code>engine codex:&nbsp; not found</code>)도 알아보기 어려워요.</li>
     <li>토큰 저장 도구는 붙여 넣은 내용의 첫 줄만 읽어요. 2-6처럼 <code>tr -d '[:space:]'</code>를 거치면 괜찮아요.</li>
     <li>다른 개발 인스턴스에는 TEAM_AX_DEV_DIR·TEAM_AX_DEV_PORT·TEAM_AX_DEV_RELAY_PORT를 각각 지정해요. 개발 모드 진단의 샌드박스 문구가 예전 설명 그대로예요.</li>
     <li>진단·서버 메시지는 영문 문서의 번호(<code>INSTALL.md 2.4</code> = 이 가이드 2-6, <code>2.5</code> = 2-7)를 써요.</li>

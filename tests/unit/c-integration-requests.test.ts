@@ -10,6 +10,7 @@ import { API_KEY, FakeServices, MCP_KEY } from '../lib/fake-services'
 import { CallError, integrationsOf } from '../../server/src/integrations/connections/service'
 import { getRow, mayUse } from '../../server/src/integrations/connections/store'
 import { say } from '../../server/src/integrations/connections/text'
+import { requestsOf } from '../../server/src/integrations/connections/requests'
 import { createLogger } from '../../server/src/log'
 import { notificationsOf } from '../../server/src/notifications/service'
 
@@ -51,7 +52,7 @@ describe('asking', () => {
     const r = await ask(ada, mcpKey())
     expect(r.status).toBe(201)
     expect(r.body).toMatchObject({ kind: 'mcp', name: 'Tasks', url: `${fake.base}/mcp-key`, auth: 'bearer', state: 'waiting', endedAt: null, user: { id: ids.bob, name: 'BOB' }, requestedBy: { id: ids.ada, name: 'ADA' } })
-    expect(r.body.link).toBe(`http://team.localhost/settings/integrations?request=${r.body.id}`)
+    expect(r.body.link).toBe(`http://team.localhost/settings/connectors?request=${r.body.id}`)
     const days = (Date.parse(r.body.expiresAt) - Date.parse(r.body.createdAt)) / 86_400_000
     expect(days).toBe(7)
     expect(Date.parse(r.body.createdAt)).toBeGreaterThanOrEqual(before - 1000)
@@ -62,12 +63,20 @@ describe('asking', () => {
     expect(inbox.items).toContainEqual(expect.objectContaining({ eventType: 'integration.request', sourceId: r.body.id, link: 'integrations', chatId: null, readAt: null, request: { name: 'Tasks', host } }))
     expect((await cara.call('GET', '/api/notifications')).items.some((n: any) => n.sourceId === r.body.id)).toBe(false)
     const banner = h.hub.events.find((e) => e.kind === 'publish' && e.target === ids.bob && (e.data as any).data?.code === 'integration_request') as any
-    expect(banner.data.data.link).toBe(`/settings/integrations?request=${r.body.id}`)
+    expect(banner.data.data.link).toBe(`/settings/connectors?request=${r.body.id}`)
     expect(banner.data.data.message).toContain('Tasks')
     expect(banner.data.data.message).toContain(host)
     expect(h.hub.events.some((e) => e.kind === 'publish' && e.target !== ids.bob && (e.data as any).data?.code === 'integration_request')).toBe(false)
-    // the member sees it waiting
-    expect((await bob.call('GET', '/api/integration-requests')).items.map((x: any) => x.id)).toEqual([r.body.id])
+    // admins are never named to members (docs/DECISIONS.md "Admins are never named"): the banner says "an admin"
+    expect(banner.data.data.message).not.toContain('ADA')
+    expect(banner.data.data.message).toMatch(/admin|관리자/i)
+    // the member sees it waiting, without who asked (the admin's list keeps the name)
+    const waiting = (await bob.call('GET', '/api/integration-requests')).items
+    expect(waiting.map((x: any) => x.id)).toEqual([r.body.id])
+    expect(waiting[0].requestedBy).toBeNull()
+    expect((await bob.call('GET', `/api/integration-requests/${r.body.id}`)).requestedBy).toBeNull()
+    expect(JSON.stringify(waiting)).not.toContain('ADA')
+    expect((await ada.call('GET', '/api/admin/integration-requests')).items.find((x: any) => x.id === r.body.id).requestedBy).toEqual({ id: ids.ada, name: 'ADA' })
     expect((await cara.call('GET', '/api/integration-requests')).items).toEqual([])
     // activity log: who asked whom, for which service (the admin's own words; a request holds no key)
     const a = h.ctx.db.query("SELECT actor_id, detail FROM audit_log WHERE action = 'integration_request.create' AND target = ?").get(r.body.id) as { actor_id: string; detail: string }
@@ -381,4 +390,20 @@ test('a sign-in request: the member\'s connection is made to sign in at, and the
   expect(tokens.length).toBeGreaterThan(0)
   const adminText = JSON.stringify([await adminList(), await ada.call('GET', '/api/admin/audit?limit=200')])
   for (const t of tokens) { expect(adminText).not.toContain(t); expect(everything()).not.toContain(t) }
+})
+
+test('a guest is never asked (QA TC-2948): refused under the person with a plain line; one sent before ends at start, its notice read', async () => {
+  const d = await addMember(h, olga, { username: 'dina' })
+  const before = await ask(ada, { ...mcpKey(), userId: d.id, url: `${fake.base}/mcp-key?guest=1` })
+  expect(before.status).toBe(201)
+  h.ctx.db.query('UPDATE users SET guest = 1 WHERE id = ?').run(d.id)
+  const r = await ask(ada, { ...mcpKey(), userId: d.id, url: `${fake.base}/mcp-key?guest=2` })
+  expect(r.status).toBe(400)
+  expect(r.body.error.fields['body.userId']).toBe(say('requestGuest', 'ko'))
+  expect(h.ctx.db.query("SELECT count(*) AS n FROM integration_requests WHERE user_id = ? AND state = 'pending'").get(d.id)).toEqual({ n: 1 })
+  // reading the admin's list changes nothing; the start-up sweep ends the one sent before: a guest can never open it
+  expect(await stateOf(before.body.id)).toBe('waiting')
+  requestsOf(h.ctx).endGuestRequests()
+  expect(await stateOf(before.body.id)).toBe('withdrawn')
+  expect(h.ctx.db.query('SELECT read_at FROM integration_request_notices WHERE source_id = ?').get(before.body.id)).toEqual({ read_at: expect.any(String) })
 })

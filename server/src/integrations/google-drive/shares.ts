@@ -8,15 +8,14 @@
 //    (a shortcut is judged by its target). The rule, the share and its admin are checked again on every call.
 //  - When the admin whose Google account it is leaves, is disabled or is no longer an admin, the share stops: its
 //    tokens are deleted (Google revocation is attempted) and every admin gets an Inbox notice to sign in again.
-//  - Members may connect their own Drive only while the team allows it (DRIVE_MEMBERS, off for a new team).
+//  - Members connect their own Drive once Google Drive is set up. The team switch that could turn that off
+//    (`integrations.driveMembers`, migrations 337 and 341) is gone (docs/DECISIONS.md "No members' switch for
+//    connectors"); a stored "false" is ignored.
+
 import type { Database } from 'bun:sqlite'
 import type { DriveShare, DriveShareFolder, DriveTeamShare, IntegrationAccess } from '@mycel/shared/api'
 import type { AppContext } from '../../context'
-import { getSetting } from '../../admin/settings'
 
-/** settings key: members may connect their own Google Drive (absent: no; migration 337 keeps it on for teams whose
- * members had connected) */
-export const DRIVE_MEMBERS = 'integrations.driveMembers'
 /** the vault context of a share's tokens ("drive-share:<id>"), apart from people's own ("<user>:<id>") */
 export const SHARE_CONTEXT = 'drive-share'
 
@@ -26,7 +25,6 @@ export interface ShareRow {
   status: 'connected' | 'needs_reconnect'; reason: DriveShare['reason']; version: number; expires_at: string; created_at: string; updated_at: string
 }
 
-export const membersCanConnect = (db: Database) => getSetting<boolean>(db, DRIVE_MEMBERS) === true
 export const shareRow = (db: Database, id: string) => db.query('SELECT * FROM drive_team_shares WHERE id=?').get(id) as ShareRow | null
 export const shareRows = (db: Database) => db.query('SELECT * FROM drive_team_shares ORDER BY lower(name), id').all() as ShareRow[]
 export const shareByName = (db: Database, name: string) => db.query('SELECT * FROM drive_team_shares WHERE lower(name)=lower(?)').get(name) as ShareRow | null
@@ -54,7 +52,8 @@ export function setShareAccess(db: Database, id: string, a: IntegrationAccess) {
 
 /** Is this active person in the share's rule? Being an admin is not a rule. */
 export function shareCovers(db: Database, id: string, user: string): boolean {
-  if (!db.query("SELECT 1 FROM users WHERE id=? AND status='active' AND deleted_at IS NULL AND must_change_password=0").get(user)) return false
+  // a guest: no shared Drive, whatever its rule says (connectors stay off for guests)
+  if (!db.query("SELECT 1 FROM users WHERE id=? AND status='active' AND deleted_at IS NULL AND must_change_password=0 AND guest=0").get(user)) return false
   return !!db.query(`SELECT 1 FROM drive_team_share_access a WHERE a.share_id = ? AND (a.subject_type = 'everyone'
     OR (a.subject_type = 'user' AND a.subject_id = ?)
     OR (a.subject_type = 'group' AND a.subject_id IN (SELECT group_id FROM group_members WHERE user_id = ?))) LIMIT 1`).get(id, user, user)

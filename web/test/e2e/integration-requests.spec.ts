@@ -4,9 +4,16 @@
 // from there). The member opens the link, enters their own key and it becomes their connection; the admin sees it
 // connected and never the key. A withdrawn request leaves the list and its link says so; a decline shows on the row.
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { CSRF_HEADER } from '@mycel/shared/api'
 import { realErrors, reset, signIn, watchConsole } from './helpers'
+
+/** the member is picked from a search with pictures (the one Folder permissions uses), not the browser's list */
+async function pickMember(page: Page, query: string, username: string) {
+  await page.getByTestId('integration-request-user-search').fill(query)
+  await page.getByTestId('edit-add-option').filter({ hasText: username }).click()
+  await expect(page.getByTestId('integration-request-user')).toHaveAttribute('data-user', username)
+}
 
 const KEY = 'member-own-' + 'k'.repeat(24)
 const BOB = { username: 'bob', password: 'bob password 1' }
@@ -20,14 +27,19 @@ test('ask, connect with the member\'s own key, see it connected; the key never r
   await expect(page.getByText('아직 보낸 요청이 없어요')).toHaveCount(0)
   await expect(page.getByTestId('integration-request')).toHaveCount(0)
   await page.getByTestId('integration-add-more').click()
-  await expect(page.getByRole('menuitem')).toHaveText(['팀 연결', '멤버에게 연결 요청…'])
+  await expect(page.getByRole('menuitem')).toHaveText(['팀 연결', '멤버에게 연결 요청'])
   await page.getByTestId('integration-request-add').click()
   const dialog = page.getByRole('dialog').filter({ hasNot: page.getByTestId('settings-menu') }) // not Settings itself
   await expect(dialog.getByRole('heading', { name: '멤버에게 연결 요청' })).toBeVisible()
-  // nothing goes without a member
+  // nothing red on a popup nobody has filled in yet; nothing goes without a member
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByTestId('integration-request-user-search')).toBeFocused()
   await page.getByTestId('integration-request-send').click()
   await expect(dialog).toContainText('멤버를 골라 주세요.')
-  await page.getByTestId('integration-request-user').selectOption('bob')
+  await expect(page.getByTestId('integration-request-user-search')).toHaveAttribute('aria-invalid', 'true')
+  await pickMember(page, 'bo', 'bob')
+  await expect(dialog).not.toContainText('멤버를 골라 주세요.')
+  await expect(page.getByTestId('integration-request-user-change')).toBeFocused()
   await page.getByTestId('integration-request-kind-http').check()
   // an API signs in with a key only, which the member enters
   await expect(page.getByTestId('integration-request-auth-oauth')).toHaveCount(0)
@@ -63,7 +75,9 @@ test('ask, connect with the member\'s own key, see it connected; the key never r
   await page.goto(new URL(link).pathname + new URL(link).search)
   const answer = page.getByRole('dialog').filter({ hasNot: page.getByTestId('settings-menu') }) // not Settings itself
   await expect(answer.getByRole('heading', { name: 'Ledger 연결' })).toBeVisible()
-  await expect(answer).toContainText('Olga님이 이 서비스를 내 계정으로 연결해 달라고 요청했어요.')
+  await expect(answer).toContainText('관리자가 이 서비스를 내 계정으로 연결해 달라고 요청했어요.')
+  // admins are never named to members (docs/DECISIONS.md "Admins are never named")
+  await expect(answer).not.toContainText('Olga')
   await expect(answer).toContainText('https://api.ledger.example/v1')
   await expect(answer).toContainText('X-API-Key')
   // the admin chose the address: where the key goes is said plainly, the host in bold, before the key field
@@ -80,10 +94,9 @@ test('ask, connect with the member\'s own key, see it connected; the key never r
   await page.getByTestId('integration-answer-connect').click()
   expect((await done).postDataJSON()).toEqual({ writePolicy: 'deny', secret: KEY })
   await expect(answer).toHaveCount(0)
-  const mine = page.getByTestId('integrations-mine').getByTestId('integration-row').filter({ hasText: 'Ledger' })
+  const mine = page.getByTestId('connector-detail').filter({ has: page.getByRole('heading', { name: 'Ledger' }) })
   await expect(mine).toBeVisible()
-  await mine.getByTestId('integration-toggle').click()
-  await expect(mine.getByTestId('integration-meta')).toContainText('키 저장됨')
+  await expect(mine.getByTestId('app-info')).toContainText('키 저장됨')
   await expect(page.getByTestId('integrations-asked-list')).toHaveCount(0)
   await expect(page.locator('body')).not.toContainText(KEY)
 
@@ -117,14 +130,15 @@ test('withdrawn and declined requests: the member\'s link says what became of it
 
   await page.context().clearCookies()
   await signIn(page, BOB)
-  await page.goto(`/settings/connectors?request=${gone.id}`)
+  await page.goto(`/connectors?request=${gone.id}`)
   await expect(page.getByTestId('integrations-asked-note')).toContainText('관리자가 Board 연결 요청을 철회했어요.')
   const wiki = page.getByTestId('integration-asked').filter({ hasText: 'Wiki' })
-  // a sign-in: the token goes to the address's host, even when the sign-in page is the real service's
+  // a sign-in at an address that is not in the app's list: the address, in plain words (no "token")
   await wiki.getByTestId('integration-asked-connect').click()
-  await expect(page.getByTestId('integration-answer-host-warning')).toContainText('로그인 토큰을 받는 곳: mcp.wiki.example.')
+  await expect(page.getByTestId('integration-answer-host-warning')).toContainText('로그인하면 이 주소(mcp.wiki.example)에서 내 Wiki 계정을 쓸 수 있게 돼요.')
   await page.getByRole('dialog').getByRole('button', { name: '취소' }).click()
-  await expect(wiki).toContainText('Olga님이 요청')
+  await expect(wiki).toContainText('관리자가 요청')
+  await expect(wiki).not.toContainText('Olga')
   await expect(page.getByTestId('integration-asked')).toHaveCount(1)
   await wiki.getByTestId('integration-asked-decline').click()
   await page.getByRole('dialog').getByRole('button', { name: '거절' }).click()
@@ -140,16 +154,18 @@ test('withdrawn and declined requests: the member\'s link says what became of it
   await declined.getByTestId('integration-request-again').click()
   await expect(page.getByTestId('integration-request-name')).toHaveValue('Wiki')
   await expect(page.getByTestId('integration-request-url')).toHaveValue('https://mcp.wiki.example/mcp')
-  await expect(page.getByTestId('integration-request-user')).toHaveValue('bob')
+  await expect(page.getByTestId('integration-request-user')).toHaveAttribute('data-user', 'bob')
+  await expect(page.getByTestId('integration-request-user')).toContainText('Bob')
   await page.getByRole('dialog').getByRole('button', { name: '취소' }).click()
   await expect(declined.getByTestId('integration-request-again')).toBeFocused()
   expect(realErrors(errors).filter((e) => !/status of 404/.test(e))).toEqual([])
 })
 
-test('Add connection menu: ask a member in a popup, the request is a row, withdraw it; works at phone width', async ({ page }) => {
+test('Add connection menu: ask a member in a popup, the request is a row, withdraw it; a phone leaves adding to a computer', async ({ page }) => {
   await reset(page)
   const errors = watchConsole(page)
-  await page.setViewportSize({ width: 390, height: 844 })
+  // a phone has no Add (by address) and so no ⌄ with "Ask a member" (TC-270, phone-admin-pages.spec.ts): at a
+  // computer's width the menu, the popup and the row; at a phone's, the request row and nothing sideways
   await signIn(page)
   await page.goto('/admin/connectors')
   await page.getByTestId('integration-add-more').click()
@@ -163,9 +179,23 @@ test('Add connection menu: ask a member in a popup, the request is a row, withdr
   await page.keyboard.press('Enter')
   const dialog = page.getByRole('dialog').filter({ hasNot: page.getByTestId('settings-menu') })
   await expect(dialog.getByRole('heading', { name: '멤버에게 연결 요청' })).toBeVisible()
-  // why a member's own key: one line in the popup, not on the page
-  await expect(dialog).toContainText('호출마다 키 주인의 이름으로 기록하는 서비스에 써요.')
-  await page.getByTestId('integration-request-user').selectOption('bob')
+  // one short line in the popup, not on the page; the 7 days under the member
+  await expect(dialog).toContainText('멤버가 자기 키나 로그인으로 직접 연결해요.')
+  await expect(dialog).toContainText('요청은 7일 동안 기다려요.')
+  // the member list from the keyboard: arrows move, Enter picks, Change goes back to the search
+  const search = page.getByTestId('integration-request-user-search')
+  await expect(search).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(search).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByTestId('edit-add-option').first()).toBeVisible()
+  await search.fill('zzz-nobody')
+  await expect(page.getByTestId('edit-add-list')).toContainText('맞는 멤버가 없어요.')
+  await search.fill('bob')
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('integration-request-user')).toHaveAttribute('data-user', 'bob')
+  await page.getByTestId('integration-request-user-change').click()
+  await expect(search).toBeFocused()
+  await pickMember(page, 'bob', 'bob')
   await page.getByTestId('integration-request-name').fill('Tracker')
   await page.getByTestId('integration-request-url').fill('https://mcp.tracker.example/mcp')
   await page.getByTestId('integration-request-send').click()
@@ -173,14 +203,20 @@ test('Add connection menu: ask a member in a popup, the request is a row, withdr
   const row = page.getByTestId('integration-request').filter({ hasText: 'Tracker' })
   await expect(row.getByTestId('integration-request-chip')).toHaveText('요청함 · Bob')
   await expect(row).toContainText('mcp.tracker.example')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(row).toBeVisible()
+  await expect(page.getByTestId('integration-add-more')).toHaveCount(0)
   const sideways = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
   expect(sideways).toBe(false)
+  await page.setViewportSize({ width: 1360, height: 860 })
   await row.getByTestId('integration-request-withdraw').click()
   await page.getByRole('dialog').getByRole('button', { name: '철회' }).click()
   await expect(row).toHaveCount(0)
   // the Team connection item opens the team dialog, like the main button
   await page.getByTestId('integration-add-more').click()
   await page.getByTestId('integration-add-team').click()
+  // Add lists the Discover apps first (QA TC-189); a custom app by its address is the last choice
+  await page.getByTestId('integration-pick-custom').click()
   await expect(page.getByRole('dialog').getByRole('heading', { name: '팀 서비스 추가' })).toBeVisible()
   expect(realErrors(errors).filter((e) => !/status of 404/.test(e))).toEqual([])
 })
@@ -206,7 +242,30 @@ for (const scheme of ['light', 'dark'] as const) {
     // (axe's target-size counts that); the list was checked above
     expect(await axe('[role="menu"]')).toEqual([])
     await page.getByTestId('integration-request-add').click()
-    await expect(page.getByTestId('integration-request-user')).toBeVisible()
+    await expect(page.getByTestId('integration-request-user-search')).toBeVisible()
+    expect(await axe()).toEqual([])
+    // the member list open
+    await page.getByTestId('integration-request-user-search').click()
+    await expect(page.getByTestId('edit-add-option').first()).toBeVisible()
     expect(await axe()).toEqual([])
   })
 }
+
+test('a guest is not offered and the server refuses one (QA TC-2948)', async ({ page }) => {
+  await reset(page)
+  const room = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a60'
+  const at = new Date().toISOString()
+  expect((await page.request.post('/__test/rooms', { data: { rooms: [{ id: room, kind: 'group', name: '견적 준비', groupId: null, memberCount: 2, peers: [{ id: 'bob', name: 'Bob' }], createdAt: at, activityAt: at, canRename: true, managerId: 'olga', unreadCount: 0, threadsUnread: 0, nextThreadId: null, mentioned: false, lastReadSeq: 0, lastSeq: 0, lastMessage: null, muted: false }] } })).ok()).toBeTruthy()
+  expect((await page.request.post('/__test/guest', { data: { id: 'gina', name: 'Gina Guest', place: { kind: 'room', id: room } } })).ok()).toBeTruthy()
+  await signIn(page)
+  await page.goto('/admin/connectors')
+  await page.getByTestId('integration-add-more').click()
+  await page.getByTestId('integration-request-add').click()
+  await page.getByTestId('integration-request-user-search').fill('gina')
+  await expect(page.getByTestId('edit-add-option')).toHaveCount(0)
+  await page.getByTestId('integration-request-user-search').fill('bo')
+  await expect(page.getByTestId('edit-add-option').filter({ hasText: 'bob' })).toHaveCount(1)
+  const r = await page.request.post('/api/admin/integration-requests', { headers: { [CSRF_HEADER]: '1' }, data: { userId: 'gina', kind: 'mcp', name: 'Board', url: 'https://mcp.board.example/mcp', auth: 'oauth' } })
+  expect(r.status()).toBe(400)
+  expect(JSON.stringify(await r.json())).toContain('게스트에게는 연결을 요청할 수 없어요.')
+})

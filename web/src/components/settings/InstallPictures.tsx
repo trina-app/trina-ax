@@ -1,9 +1,9 @@
-// Settings > Apps: the steps of installing the app, each with a small picture of the screen and the place to tap or
+// Settings > Apps and about: the steps of installing the app, each with a small picture of the screen and the place to tap or
 // click: a phone's home screen (iPhone, Android) and a computer (Chrome or Edge from the address bar, Safari on a Mac
 // from File → Add to Dock). The pictures are drawn with HTML so their words follow the five languages and their colours
 // follow the theme; they repeat what the caption says, so screen readers skip them. They show this team's own address
 // and the product's icon in the tab, the page and as the installed app's icon, as the real ones are (a team logo shows
-// only in the computer's sidebar header; docs/DECISIONS.md "Team logo as the tab icon", changed 2026-11-07). iOS 26:
+// only at the top of the computer's rail; docs/DECISIONS.md "Team logo as the tab icon", changed 2026-11-07). iOS 26:
 // Safari's default layout has no share button in sight, it is in the ⋯ menu next to the address bar
 // (older systems and the other Safari layouts show it in the toolbar: the caption says so).
 import { ChevronLeft, ChevronRight, Minus, MonitorDown, MoreHorizontal, MoreVertical, Share, Square, SquarePlus, X } from 'lucide-react'
@@ -11,7 +11,7 @@ import type { ReactNode } from 'react'
 import { PRODUCT } from '@mycel/shared'
 import { useT, type MessageKey } from '../../i18n'
 import { useMe } from '../../store/session'
-import { teamAddressHost } from '../../lib/team-address'
+import { teamAddressShown } from '../../lib/team-address'
 
 type Translate = ReturnType<typeof useT>
 
@@ -35,7 +35,7 @@ const AppIcon = ({ className }: { className: string }) => <img src="/icons/icon-
  * page is at. Not location.host first: in the desktop app over the office network that is 192.168.x.x */
 function Host() {
   const me = useMe()
-  return <>{teamAddressHost(me?.team.address) ?? (typeof location === 'undefined' ? '' : location.host)}</>
+  return <>{teamAddressShown(me?.team.address) ?? (typeof location === 'undefined' ? '' : location.host)}</>
 }
 
 /** the team page, as a calm outline */

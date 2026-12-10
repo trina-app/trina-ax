@@ -38,6 +38,7 @@ const people: Record<string, AuthInfo> = {
 const sessions: SessionService = {
   async resolve(req) { return people[req.headers.get('x-test-user') ?? ''] ?? null },
   async verifyPassword(_u, pw) { return pw === 'owner-pass' },
+  async verifyReauth(_u, _s, p) { return 'password' in p && p.password === 'owner-pass' },
 }
 const sessionModule: RouteModule = { name: 'g-test-sessions', owner: 'A', init(ctx) { ctx.services.sessions = sessions }, register() {} }
 
@@ -103,6 +104,37 @@ describe('auth levels', () => {
     expect((await post('/api/admin/restore', { backupId: 'x', password: 'wrong' })).status).toBe(403)
     expect((await post('/api/admin/update', { password: 'wrong' })).status).toBe(403)
     expect((await post('/api/admin/connection', { mode: 'direct-only', password: 'wrong' }, 'owner', 'PUT')).status).toBe(403)
+  })
+})
+
+describe('health', () => {
+  const health = async (via: 'relay' | 'direct' | 'local', o: { ip?: string; as?: keyof typeof people } = {}) => {
+    const h = new Headers()
+    if (o.as) h.set('x-test-user', o.as)
+    const r = await app.fetch(new Request('http://team.localhost/api/health', { headers: h }), { ip: o.ip ?? '127.0.0.1', via, port: 19172 })
+    expect(r.status).toBe(200)
+    return await r.json() as Record<string, unknown>
+  }
+  test('signed out through the relay: liveness only, no version / schema / uptime (the relay is the internet)', async () => {
+    const relayed = await health('relay', { ip: '203.0.113.7' })
+    expect(Object.keys(relayed).sort()).toEqual(['ok', 'time'])
+    expect(relayed.ok).toBe(true)
+    // a relay that reports a loopback client (a relay on this machine) is still the relay
+    expect(Object.keys(await health('relay', { ip: '127.0.0.1' })).sort()).toEqual(['ok', 'time'])
+  })
+  test('this server and the office network, signed out: the full answer as before (bootstrap, installers, menubar)', async () => {
+    for (const [via, ip] of [['direct', '127.0.0.1'], ['direct', '192.168.1.50'], ['local', '127.0.0.1']] as const) {
+      const full = await health(via, { ip })
+      expect(full.version).toBe(ctx.version)
+      expect(full.schema).toBeTruthy()
+      expect(typeof full.uptimeSec).toBe('number')
+    }
+  })
+  test('signed in through the relay: the full answer', async () => {
+    const full = await health('relay', { ip: '203.0.113.7', as: 'admin' })
+    expect(full.version).toBe(ctx.version)
+    expect(full.schema).toBeTruthy()
+    expect(typeof full.uptimeSec).toBe('number')
   })
 })
 
@@ -180,6 +212,10 @@ describe('backup, restore, export jobs', () => {
     expect(job.result).toMatchObject({ backupId: id })
     expect(job.message).toContain('다시 시작')
     expect(fs.existsSync(path.join(ctx.config.dataDir, 'restore-pending.json'))).toBe(true)
+    // the backup's time goes with the request, for what Admin says after the restart (QA TC-208); nothing restored yet
+    const pending = JSON.parse(fs.readFileSync(path.join(ctx.config.dataDir, 'restore-pending.json'), 'utf8'))
+    expect(pending).toMatchObject({ backupId: id, requestedBy: 'olga', backupCreatedAt: getOps(ctx)!.backups.list()[0]!.createdAt })
+    expect(((await (await req('/api/admin/backups', { as: 'owner' })).json()) as { lastRestore: unknown }).lastRestore).toBeNull()
     expect(restarts).toBe(0)
     fs.rmSync(path.join(ctx.config.dataDir, 'restore-pending.json'))
   })
@@ -194,6 +230,12 @@ describe('backup, restore, export jobs', () => {
     expect(fs.statSync(path.join(ctx.config.teamRoot, res.path)).size).toBe(res.size)
     expect((await post('/api/admin/export', { what: [] })).status).toBe(400)
     expect((await post('/api/admin/export', { what: ['files'], password: 'short' })).status).toBe(400)
+    // the activity log says who exported what (QA TC-1225); the password is never in it, a refused request is not
+    const rows = ctx.db.query("SELECT actor_id, detail FROM audit_log WHERE action = 'export.start'").all() as { actor_id: string; detail: string }[]
+    expect(rows.length).toBe(1)
+    expect(rows[0]!.actor_id).toBe('olga')
+    expect(JSON.parse(rows[0]!.detail)).toEqual({ what: ['memories', 'files'], encrypted: true })
+    expect(rows[0]!.detail).not.toContain('export-pass')
   })
 })
 

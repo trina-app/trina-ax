@@ -5,6 +5,7 @@ import { Database } from 'bun:sqlite'
 import { makeCApp } from '../lib/c-app'
 import { SearchAdmission } from '../../server/src/files/search-admission'
 import { sha256 } from '../../server/src/files/store'
+import { pinnedMode } from '../../server/src/policy/pinned'
 
 test('R3: empty-ledger live search blocks first quarantine on an independent connection in both passes', async () => {
   const a = await makeCApp('r3-empty-search'), q = a.ctx.files.quarantine
@@ -15,7 +16,12 @@ test('R3: empty-ledger live search blocks first quarantine on an independent con
   const spy = spyOn(Bun, 'spawn').mockImplementation(((argv: string[], opts: any) => {
     if (argv[0] === a.ctx.files.cfg.rg && !argv.includes('--files') && !argv.includes('*.txt')) {
       passes++
-      expect(opts.cwd).toBe(a.team)
+      // the search runs inside the team folder: macOS from the team folder by name; Linux from the searched folder
+      // held open (/proc/<pid>/fd/<n>, reached without a link: files/search.ts runRg), never a path a link could redirect
+      if (pinnedMode() === 'linux') {
+        expect(opts.cwd).toMatch(/^\/proc\/\d+\/fd\/\d+$/)
+        expect(fs.realpathSync(opts.cwd)).toBe(fs.realpathSync(path.join(a.team, 'shared')))
+      } else expect(opts.cwd).toBe(a.team)
       expect(() => other.query('INSERT INTO safe_ops_artifacts(hash,size,kind) VALUES(?,?,?)').run(sha256(bytes), bytes.length, 'image')).toThrow('safe_ops_search_busy')
       expect(() => q.add(bytes, 'pptx')).toThrow('active search')
       // Copy/rename/replacement cannot introduce registered output while the
@@ -100,10 +106,10 @@ test('R3: mismatched text/provenance from concurrent cache writers is refused be
 test('R3: every actual policy column changes and restores its epoch; bookkeeping values do neither', async () => {
   const a=await makeCApp('r3-epoch-every-column'),db=a.ctx.db
   const policy:Record<string,string>={
-    users:'id username password_hash role status must_change_password deleted_at temp_password_expires_at',
-    groups:'id folder_id',group_members:'group_id user_id',folders:'id path',
-    folder_rules:'id folder_id subject_type subject_id access',
-    integrations:'id scope owner_user_id kind slug url auth auth_header secret_enc key_version account write_policy status tools_json disabled_tools version template_id oauth_client oauth_client_enc oauth_client_key_version',
+    users:'id username password_hash role guest status must_change_password deleted_at temp_password_expires_at',
+    groups:'id folder_id',group_members:'group_id user_id',folders:'id path limited',
+    folder_rules:'id folder_id subject_type subject_id access origin',
+    integrations:'id scope owner_user_id kind slug url auth auth_header account write_policy tools_json disabled_tools version template_id oauth_client oauth_client_enc oauth_client_key_version google_app local_app',
     integration_access:'integration_id subject_type subject_id',connected_folders:'id name source',
   }
   const epoch=()=> (db.query('SELECT generation FROM safe_ops_policy WHERE id=1').get() as {generation:number}).generation
@@ -118,7 +124,7 @@ test('R3: every actual policy column changes and restores its epoch; bookkeeping
       for(const column of columns) {
         const before=epoch(),old=row[column],bearing=fields.split(' ').includes(column)
         let value:any=typeof old==='number'?old+1:old===null?'r3-value':old+'-r3'
-        const alternatives:Record<string,string[]>={role:['member','admin'],status:table==='users'?['active','disabled']:['connected','error'],kind:['mcp','http'],auth:['none','bearer'],write_policy:['ask','deny'],subject_type:['user','group'],access:['none','write'],scope:['personal','team']}
+        const alternatives:Record<string,string[]>={role:['member','admin'],status:table==='users'?['active','disabled']:['connected','error'],kind:['mcp','http'],auth:['none','bearer'],write_policy:['ask','deny'],subject_type:['user','group'],access:['read','write'],scope:['personal','team'],google_app:['gmail','calendar']}
         if(alternatives[column])value=alternatives[column].find(v=>v!==old)
         const scope=table==='integrations' && column==='scope'
         db.exec('BEGIN')

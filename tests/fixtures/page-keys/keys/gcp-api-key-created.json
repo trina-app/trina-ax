@@ -1,0 +1,6 @@
+{
+ "page": "gcp-api-key-created",
+ "outline": "about:blank\n- generic [ref_1]\n  - banner [ref_2]\n    - generic \"Google Cloud\" [ref_3]\n  - main [ref_4]\n    - heading \"Credentials\" [ref_5] level=1\n    - dialog [ref_6]\n      - heading \"API key created\" [ref_7] level=2\n      - paragraph \"Use this key in your application by passing it with the key=API_KEY parameter.\" [ref_8]\n      - label \"Your API key\" [ref_9]\n      - textbox \"Your API key\" [ref_10] value=\"{{GOOGLE_API}}\"\n      - button \"Copy\" [ref_11]\n      - paragraph \"⚠ Restrict your key to prevent unauthorized use in production.\" [ref_12]\n      - button \"Edit API key\" [ref_13]\n      - button \"Close\" [ref_14]",
+ "text": "Google Cloud\nCredentials\nAPI key created\n\nUse this key in your application by passing it with the key=API_KEY parameter.\n\nYour API keyCopy\n\n⚠ Restrict your key to prevent unauthorized use in production.\n\nEdit API keyClose",
+ "interactive": "- textbox \"Your API key\" [ref_10] value=\"{{GOOGLE_API}}\"\n- button \"Copy\" [ref_11]\n- button \"Edit API key\" [ref_13]\n- button \"Close\" [ref_14]"
+}

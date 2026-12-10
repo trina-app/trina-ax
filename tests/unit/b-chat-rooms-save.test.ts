@@ -1,5 +1,5 @@
 // A person's own AI chat saves a file sent in one of their rooms into the team folder (docs/DECISIONS.md "내 AI 채팅에서
-// 대화방 파일 저장"): save_room_file with the room's and the file's ids, through the fake engine, the real launcher and
+// 대화 파일 저장"): save_room_file with the room's and the file's ids, through the fake engine, the real launcher and
 // gate. Covered: a member's PDF from a team room into shared/ with one card (the wider-audience card naming the room,
 // with the rooms-seen line and what the call saves), the same bytes saved, the step, the audit line and the file
 // event; a "no" saves nothing; a new file in the person's own folder goes without a card (docs/DECISIONS.md "대화방을
@@ -19,6 +19,10 @@ import { roomFilesOf } from '../../server/src/rooms/files'
 import { ROOMS_RULE } from '../../server/src/chat/prompt'
 import { PARENT_ONLY_TOOLS } from '../../server/src/chat/subagents'
 import { ROOMS_SEEN_READ_ONLY_TOOLS } from '../../server/src/rooms/ai-tools'
+import { labeledPath } from '@mycel/shared'
+
+// a team path as the cards say it (server/src/chat/place-words.ts; docs/DECISIONS.md "Plain words in errors, cards and steps")
+const W = (p: string) => labeledPath(p.replace(/\/+$/, ''), 'en', 'alice', ' › ')
 
 setDefaultTimeout(90_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -28,7 +32,7 @@ const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
 let h: Harness
 const ws: Record<string, TestSocket> = {}
 beforeAll(async () => {
-  h = await startHarness({ name: 'b-chat-rooms-save', askUserTimeoutMs: 4000, turnTimeoutMs: 60_000 })
+  h = await startHarness({ name: 'b-chat-rooms-save', askUserTimeoutMs: 4000, stallTimeoutMs: 60_000 })
   // the contract's group ids (and a team room's groupId) are UUIDv7; the fixture's are short
   const db = h.ctx.db
   db.exec('PRAGMA foreign_keys = OFF')
@@ -46,6 +50,9 @@ let groups = 0
 /** a team room of its own: a new group of these people (made by the owner) */
 async function teamRoom(memberIds: string[], name = `leads-${++groups}-${uuidv7().slice(-4)}`): Promise<string> {
   const g = await h.api('dana').call(API.createGroup, { body: { name, memberIds } })
+  // these cases are about room-stored files: a group without its folder keeps its room's uploads in room storage (a
+  // department room with one puts them in the folder: tests/unit/b-group-room-folder-files.test.ts)
+  h.ctx.db.query('UPDATE groups SET folder_id = NULL WHERE id = ?').run(g.id)
   const r = (await h.api(memberIds[0]!).call(API.listRooms)).items.find((x) => x.kind === 'team' && x.groupId === g.id)
   if (!r) throw new Error('no team room')
   return r.id
@@ -86,7 +93,7 @@ function putWithFile(roomId: string, fileId: string, o: { ai?: { askedBy: string
   return { id, seq }
 }
 const newChat = async (user: string) => (await h.api(user).call(API.createChat, { body: {} })).id
-type Card = { requestId: string; question: string; options?: { value: string }[]; buttons?: boolean; details?: { fields?: { name: string; value: string }[]; text?: string }[] }
+type Card = { requestId: string; question: string; note?: string; options?: { value: string }[]; buttons?: boolean; details?: { fields?: { name: string; value: string }[]; text?: string }[] }
 /** one turn; each card it raises is answered by `answer` ("skip" by default); its cards, steps and answer */
 async function run(user: string, chatId: string, content: string, answer: (c: Card) => string = () => 'skip') {
   const r = await h.api(user).call(API.sendMessage, { params: { id: chatId }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
@@ -126,26 +133,61 @@ describe('where it is', () => {
 })
 
 describe('saving a room file from my own chat', () => {
+  // review of #678 (TC-664): "Always allow" for saving where more people can see does not skip the room's own card
+  // (the one card asks both); only both choices on skip it. The card itself offers "Always allow" for both (TC-1292)
+  test('my own chat has no room card: the wider-audience card alone, and "save where more people can see" Always skips it (docs/decisions/20261201-no-taint-cards.md)', async () => {
+    const { keepAlways } = await import('../../server/src/chat/always-allow')
+    const roomId = await teamRoom(['alice', 'erin'], `combo-${uuidv7().slice(-6)}`)
+    const { file } = await sentPdf('erin', roomId)
+    h.ctx.db.query("DELETE FROM card_always_allow WHERE user_id = 'alice'").run()
+    try {
+      const one = await run('alice', await newChat('alice'), fake({ tool: 'room_read', args: { room: roomId } }, save(roomId, file.id, 'shared/combo-one/')), () => 'skip')
+      expect(one.cards).toHaveLength(1)
+      expect(one.cards[0]!.options?.map((o) => o.value)).toEqual(['save', '__always', 'skip'])
+      expect(fs.existsSync(at(`shared/combo-one/${file.name}`))).toBe(false)
+      keepAlways(h.ctx.db, 'alice', 'save_wider', null)
+      const two = await run('alice', await newChat('alice'), fake({ tool: 'room_read', args: { room: roomId } }, save(roomId, file.id, 'shared/combo-two/')), () => 'skip')
+      expect(two.cards).toHaveLength(0)
+      expect(fs.existsSync(at(`shared/combo-two/${file.name}`))).toBe(true)
+    } finally { h.ctx.db.query("DELETE FROM card_always_allow WHERE user_id = 'alice'").run() }
+  })
+
+  test('the wider-audience card offers Always allow on its first showing; picking it keeps it, then no card (TC-1292)', async () => {
+    const { alwaysOn } = await import('../../server/src/chat/always-allow')
+    const roomId = await teamRoom(['alice', 'erin'], `combo-a-${uuidv7().slice(-6)}`)
+    const { file } = await sentPdf('erin', roomId)
+    h.ctx.db.query("DELETE FROM card_always_allow WHERE user_id = 'alice'").run()
+    try {
+      const first = await run('alice', await newChat('alice'), fake({ tool: 'room_read', args: { room: roomId } }, save(roomId, file.id, 'shared/combo-three/')), () => '__always')
+      expect(first.cards).toHaveLength(1)
+      expect(first.cards[0]!.options?.map((o) => o.value)).toEqual(['save', '__always', 'skip'])
+      expect(fs.existsSync(at(`shared/combo-three/${file.name}`))).toBe(true)
+      expect(alwaysOn(h.ctx.db, 'alice', 'save_wider')).toBe(true)
+      const next = await run('alice', await newChat('alice'), fake({ tool: 'room_read', args: { room: roomId } }, save(roomId, file.id, 'shared/combo-four/')), () => 'skip')
+      expect(next.cards).toHaveLength(0)
+      expect(fs.existsSync(at(`shared/combo-four/${file.name}`))).toBe(true)
+    } finally { h.ctx.db.query("DELETE FROM card_always_allow WHERE user_id = 'alice'").run() }
+  })
+
   test('a member saves a PDF from a team room into shared/: one card, and its yes saves the same bytes', async () => {
     const name = `leads-${uuidv7().slice(-6)}`
     const roomId = await teamRoom(['alice', 'erin'], name)
     const { file, bytes } = await sentPdf('erin', roomId)
     const chat = await newChat('alice')
     const r = await run('alice', chat, `leads 방에 올린 사업자 등록증, 다른 사람들도 다 볼 수 있게 저장해줘\n${fake({ tool: 'room_read', args: { room: roomId } }, save(roomId, file.id, 'shared/company/'))}`, () => 'save')
-    // shared/ is wider than the room: the wider-audience card, the rooms-seen line in front, with what the call saves
+    // shared/ is wider than the room: the wider-audience card, the rooms-seen line under its buttons (QA TC-4815), with
+    // what the call saves
     expect(r.cards).toHaveLength(1)
     const c = r.cards[0]!
-    expect(c.options?.map((o) => o.value)).toEqual(['save', 'skip'])
-    expect(c.question).toStartWith('Messages from your conversations (other people\'s words) came in here, so changes are asked first. ')
-    expect(c.question).toContain(`messages of the room '${name}'`)
-    expect(c.question).toContain(`shared/company/${file.name}`)
-    const fields = c.details?.[0]?.fields ?? []
-    expect(fields.map((f) => f.name)).toEqual(['Action', 'File', 'Save as'])
-    expect(fields[0]!.value).toBe('Save conversation file')
-    // the file by its name, its room as alice sees it, who sent it, when and how big; never its id
-    expect(fields[1]!.value).toMatch(new RegExp(`^${file.name.replace('.', '\\.')} \\(#${name}, Erin Yoo, \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}, \\d+ KB\\)$`))
-    expect(fields[2]!.value).toBe('shared/company/')
-    expect(JSON.stringify(c.details)).not.toContain(file.id)
+    expect(c.options?.map((o) => o.value)).toEqual(['save', '__always', 'skip'])
+    // the place by a short name, the whole place on hover (docs/decisions/20261122-widening-card-wording.md)
+    expect(c.question).toStartWith(`Save ${file.name} to Company-wide, where `)
+    expect((c as { placeTip?: unknown }).placeTip).toEqual({ text: file.name, title: W(`shared/company/${file.name}`) })
+    // (no room line: my own chat has no room card, docs/decisions/20261201-no-taint-cards.md)
+    expect(c.note ?? '').not.toContain('Messages from your conversations')
+    expect(c.question).toContain(`messages of the conversation '${name}'`)
+    // (the plain wider-audience card: the file and the place in its question, no rows of a room card)
+    expect(JSON.stringify(c.details ?? null)).not.toContain(file.id)
     // the same bytes, in a new folder; the room file stays
     const saved = `shared/company/${file.name}`
     expect(sha(fs.readFileSync(at(saved)))).toBe(sha(bytes))
@@ -165,8 +207,10 @@ describe('saving a room file from my own chat', () => {
 
     // the same file again, in a later answer: the file there was not read in it, so a copy goes next to it
     fs.writeFileSync(at(saved), 'changed by someone\n')
+    // (saving the same room's file into the same folder was allowed above for this chat: the wider-audience question is
+    // not asked again, docs/decisions/20261117-card-approved-once-per-chat.md; and my own chat has no room card)
     const again = await run('alice', chat, fake(save(roomId, file.id, 'shared/company/')), () => 'save')
-    expect(again.cards).toHaveLength(1)
+    expect(again.cards).toHaveLength(0)
     expect(fs.readFileSync(at(saved), 'utf8')).toBe('changed by someone\n')
     expect(again.done.content).toContain(`${saved} already existed and was not read in this turn, so this was saved as a copy next to it`)
     const copy = / from that room as (shared\/company\/.+?) \(\d+ bytes\)/.exec(again.done.content)?.[1]
@@ -174,12 +218,12 @@ describe('saving a room file from my own chat', () => {
     expect(copy).not.toBe(saved)
     expect(sha(fs.readFileSync(at(copy!)))).toBe(sha(bytes))
 
-    // "no" on the card: nothing saved
-    const no = await run('alice', chat, fake(save(roomId, file.id, 'shared/company/declined.pdf')))
+    // "no" on the card for another wider folder: nothing saved
+    const no = await run('alice', chat, fake(save(roomId, file.id, 'shared/company-declined/declined.pdf')))
     expect(no.cards).toHaveLength(1)
-    expect(fs.existsSync(at('shared/company/declined.pdf'))).toBe(false)
+    expect(fs.existsSync(at('shared/company-declined/declined.pdf'))).toBe(false)
     expect(saveLine(no.turnId)).toMatchObject({ ok: 0 })
-    expect(saveLine(no.turnId)!.summary).toContain('not allowed by the user (after a room read)')
+    expect(saveLine(no.turnId)!.summary).toContain('(wider audience)')
     fs.rmSync(at('shared/company'), { recursive: true, force: true })
   })
 
@@ -192,19 +236,35 @@ describe('saving a room file from my own chat', () => {
     const r = await run('alice', chat, fake(save(roomId, file.id)), () => 'allow')
     expect(r.cards).toHaveLength(0)
     expect(sha(fs.readFileSync(at(`users/alice/downloads/${file.name}`)))).toBe(sha(bytes))
-    expect(r.done.steps!.find((s) => s.tool === 'save_room_file')?.label).toBe(`Save conversation file · ${file.name} · saved without asking: your own folder`)
+    expect(r.done.steps!.find((s) => s.tool === 'save_room_file')?.label).toBe(`Save conversation file · ${file.name}`)
     expect((h.ctx.db.query('SELECT rooms_seen FROM chats WHERE id = ?').get(chat) as { rooms_seen: number }).rooms_seen).toBe(1)
     const next = await run('alice', chat, fake(save(roomId, file.id, `users/alice/second-${file.name}`)))
     expect(next.cards).toHaveLength(0)
     expect(sha(fs.readFileSync(at(`users/alice/second-${file.name}`)))).toBe(sha(bytes))
-    // the same place again, where the file is now: it was there before this answer, so the card (declined: kept as it is)
+    // the same place again, where a file of mine is now: no card, and mine is kept (a copy goes next to it)
     fs.writeFileSync(at(`users/alice/second-${file.name}`), 'mine\n')
     const again = await run('alice', chat, fake(save(roomId, file.id, `users/alice/second-${file.name}`)))
-    expect(again.cards).toHaveLength(1)
-    expect(again.cards[0]!.options?.map((o) => o.value)).toEqual(['allow', 'skip'])
-    expect(again.cards[0]!.question).toContain(`Save conversation file · ${file.name}`)
+    expect(again.cards).toHaveLength(0)
     expect(fs.readFileSync(at(`users/alice/second-${file.name}`), 'utf8')).toBe('mine\n')
     for (const f of [`downloads/${file.name}`, `second-${file.name}`]) fs.rmSync(at(`users/alice/${f}`), { force: true })
+  })
+
+  test('a room file over 50 MB is copied whole, in pieces (second limits audit N38, TC-4974)', async () => {
+    const roomId = await teamRoom(['alice', 'erin'])
+    // 60 MB: refused before as "larger than 50 MB"; a room takes up to 1 GB
+    const bytes = Buffer.alloc(60 * 1024 * 1024, 7)
+    bytes.write(uuidv7(), 0)
+    const name = `site-video-${uuidv7().slice(-6)}.bin`
+    const f = await upload('erin', roomId, name, bytes)
+    await send('erin', roomId, 'the raw footage', { fileIds: [f.id] })
+    const chat = await newChat('alice')
+    const r = await run('alice', chat, fake(save(roomId, f.id)), () => 'allow')
+    expect(r.done.content).not.toContain('larger than')
+    expect(saveLine(r.turnId)).toMatchObject({ ok: 1 })
+    const saved = at(`users/alice/downloads/${name}`)
+    expect(fs.statSync(saved).size).toBe(bytes.length)
+    expect(sha(fs.readFileSync(saved))).toBe(sha(bytes))
+    fs.rmSync(saved, { force: true })
   })
 
   test('a refusal marks the chat too: room names it may show (several rooms match) never reach an unmarked chat', async () => {
@@ -216,9 +276,11 @@ describe('saving a room file from my own chat', () => {
     expect(a.id).toBeTruthy()
     expect(saveLine(r.turnId)).toMatchObject({ ok: 0, summary: 'save_room_file -> not found' })
     expect((h.ctx.db.query('SELECT rooms_seen, session_tainted FROM chats WHERE id = ?').get(chat) as object)).toEqual({ rooms_seen: 1, session_tainted: 1 })
-    // the write after it (a team file) waits for the card ("skip": nothing written)
-    expect(r.cards).toHaveLength(1)
-    expect(fs.existsSync(at('shared/after-refusal.md'))).toBe(false)
+    // the write after it goes on: my own chat has no room card (docs/decisions/20261201-no-taint-cards.md), and only
+    // room names came in (nothing private to weigh)
+    expect(r.cards).toHaveLength(0)
+    expect(fs.existsSync(at('shared/after-refusal.md'))).toBe(true)
+    fs.rmSync(at('shared/after-refusal.md'), { force: true })
   })
 
   test('the place changed while the card waited (a folder made where save_as named a file): not saved there', async () => {
@@ -262,11 +324,10 @@ describe('saving a room file from my own chat', () => {
     for (const n of ['hidden.pdf', 'private.pdf', file.name]) expect(fs.existsSync(at(`users/alice/${n}`))).toBe(false)
     expect(events(r.turnId).filter((e) => e.tool === 'save_room_file').map((l) => l.summary)).toEqual(['save_room_file -> not found', 'save_room_file -> not found', 'save_room_file -> refused: not a file id'])
     expect(r.done.content).toContain("Give the file's file_id (from room_read), not its name")
-    // erin, whose preview it is, may save hers (as only hers: a new file in her own folder, no card)
+    // nor erin, whose old private preview it was: unposted previews are nobody's since the room AI was removed
     const hers = await run('erin', await newChat('erin'), fake(save(roomId, privFile.id, 'users/erin/')), () => 'allow')
     expect(hers.cards).toHaveLength(0)
-    expect(fs.existsSync(at('users/erin/private.pdf'))).toBe(true)
-    fs.rmSync(at('users/erin/private.pdf'), { force: true })
+    expect(fs.existsSync(at('users/erin/private.pdf'))).toBe(false)
   })
 
   test('a read-only target and a held file are refused before any card; skills/ and instruction files too', async () => {
@@ -297,7 +358,7 @@ describe('saving a room file from my own chat', () => {
     const chat = await newChat('alice')
     const r = await run('alice', chat, `방 요약해줘\n${fake({ tool: 'room_read', args: { room: roomId }, followResult: true }, { say: 'summary' })}`)
     expect(r.cards).toHaveLength(1)
-    expect(r.cards[0]!.question).toContain(`shared/${file.name}`)
+    expect(r.cards[0]!.question).toContain(`${file.name} to Company-wide`)
     expect(fs.existsSync(at(`shared/${file.name}`))).toBe(false)
     expect(ws.erin!.frames.some((f) => f.type === 'turn.request' && f.data.turnId === r.turnId)).toBe(false)
   })

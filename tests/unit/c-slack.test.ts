@@ -9,14 +9,18 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import { sealSecret } from '../../web/src/lib/seal'
 import { createLogger } from '../../server/src/log'
 import { credentialsOf } from '../../server/src/credentials/store'
-import { appIdOfToken, normEmail, slackOf } from '../../server/src/integrations/slack/service'
+import { appIdOfToken, linkWaitOf, linkWaitText, normEmail, slackOf } from '../../server/src/integrations/slack/service'
 import { questionText, refusal, say as sayText } from '../../server/src/integrations/slack/text'
 import { isWebAddress, plainOf, richBlocks, richText, slackAnswer } from '../../server/src/integrations/slack/rich-text'
 import { slackManifest } from '../../server/src/integrations/slack/manifest'
 import { roomsOf } from '../../server/src/rooms/service'
+import { SLACK } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { nextTs, startFakeSlack, type FakeSlack } from '../lib/fake-slack'
 import { waitFor } from '../lib/wait'
+import { CodeReturn } from '../../desktop/src/common/code-return'
+import { forgetAppReturns } from '../../server/src/integrations/google-drive/app-return'
+import { APP_RETURN_KEY_HEADER, APP_RETURN_PROOF_HEADER } from '../../shared/src/desktop-bridge'
 
 setDefaultTimeout(60_000)
 let h: Harness
@@ -35,7 +39,7 @@ async function call(user: string, method: string, path: string, body?: unknown) 
   return { status: r.status, json: j, text }
 }
 const seal = async (s: string, purpose: 'slack.token' | 'integration.secret' = 'slack.token') => sealSecret(await credentialsOf(h.ctx).sealer.publicKey(), s, purpose)
-/** the four values of Admin › Slack's last step: the two tokens and the app's client id and secret */
+/** the four values of Admin › Connected apps › Slack's last step: the two tokens and the app's client id and secret */
 const tokens = async (bot = fake.botToken, app = fake.appToken, o: { purpose?: 'slack.token' | 'integration.secret'; clientId?: string; clientSecret?: string } = {}) =>
   ({ botToken: await seal(bot, o.purpose), appToken: await seal(app), clientId: o.clientId ?? fake.clientId, clientSecret: await seal(o.clientSecret ?? fake.clientSecret) })
 const blocksOf = (c: { args: Record<string, string> }) => JSON.stringify(JSON.parse(c.args.blocks ?? '[]'))
@@ -92,7 +96,17 @@ beforeAll(async () => {
 afterAll(async () => { await h?.close(); fake?.close() })
 
 describe('setup (the owner)', () => {
-  test('nothing runs until the owner saves the tokens and turns it on; admins and members cannot', async () => {
+  test('who may call each Slack route: admins manage it, the own app\'s tokens are the owner\'s alone (the security matrix reads these)', () => {
+    expect(Object.fromEntries(Object.entries(SLACK).map(([k, e]) => [k, e.auth]))).toEqual({
+      slackAdmin: 'admin', saveSlackTokens: 'owner', setSlackEnabled: 'admin', removeSlack: 'admin', startSlackInstall: 'admin',
+      mySlack: 'user', unlinkSlack: 'user', previewSlackLink: 'user', confirmSlackLink: 'user', startSlackSignIn: 'user', cancelSlackLink: 'user',
+      recheckSlackReadScopes: 'admin', cancelSlackSignIn: 'user', cancelSlackInstall: 'admin',
+      // "Send to Slack" (integrations/slack/send.ts): the caller's own link only
+      slackChannels: 'user', sendToSlack: 'user',
+    })
+  })
+
+  test('nothing runs until the owner saves the tokens and turns it on; admins see it but cannot save tokens; members nothing', async () => {
     const first = await call('dana', 'GET', '/api/admin/slack')
     expect(first.status).toBe(200)
     expect(first.json).toMatchObject({ enabled: false, tokens: false, state: 'off', workspace: null, linked: 0 })
@@ -100,9 +114,15 @@ describe('setup (the owner)', () => {
     expect(first.json.createUrl).toStartWith('https://api.slack.com/apps?new_app=1&manifest_json=')
     expect(fake.calls).toEqual([])
     const body = await tokens()
+    // the team's own app's tokens: the owner's alone (docs/DECISIONS.md "Admins manage Slack"); an admin sees the state
     for (const who of ['carol', 'alice']) expect((await call(who, 'PUT', '/api/admin/slack/tokens', body)).status).toBe(403)
-    expect((await call('carol', 'GET', '/api/admin/slack')).status).toBe(403)
+    const asAdmin = await call('carol', 'GET', '/api/admin/slack')
+    expect(asAdmin.status).toBe(200)
+    expect(asAdmin.json).toMatchObject({ tokens: false, state: 'off' })
+    expect((await call('alice', 'GET', '/api/admin/slack')).status).toBe(403)
     expect((await call('alice', 'POST', '/api/admin/slack/enabled', { enabled: true })).status).toBe(403)
+    expect((await call('alice', 'DELETE', '/api/admin/slack')).status).toBe(403)
+    expect((await call('carol', 'POST', '/api/admin/slack/enabled', { enabled: true })).json.error.params.reason).toBe('no_tokens')
     // turning it on without tokens is refused
     expect((await call('dana', 'POST', '/api/admin/slack/enabled', { enabled: true })).json.error.params.reason).toBe('no_tokens')
   })
@@ -149,7 +169,11 @@ describe('setup (the owner)', () => {
     const on = await call('dana', 'POST', '/api/admin/slack/enabled', { enabled: true })
     expect(on.json.enabled).toBe(true)
     await fake.connected()
+    // how long it has been connecting (QA TC-1415: the screens turn a long wait into a problem): a number while
+    // connecting, null once connected
+    expect(on.json.state === 'connecting' ? typeof on.json.connectingFor : null).toBe(on.json.state === 'connecting' ? 'number' : null)
     expect(await waitFor(async () => (await call('dana', 'GET', '/api/admin/slack')).json.state === 'connected')).toBe(true)
+    expect((await call('dana', 'GET', '/api/admin/slack')).json.connectingFor).toBeNull()
     expect(await waitFor(async () => (await call('dana', 'GET', '/api/admin/slack')).json.botName === 'acme-helper')).toBe(true)
     expect(fake.sockets()).toBe(1)
     const acts = (h.ctx.db.query("SELECT action FROM audit_log WHERE action LIKE 'slack.%' ORDER BY id").all() as { action: string }[]).map((r) => r.action)
@@ -246,6 +270,14 @@ describe('linking', () => {
     expect((await call('erin', 'POST', '/api/slack/link/cancel', { token: mt })).status).toBe(204)
     expect((await call('erin', 'POST', '/api/slack/link/confirm', { token: mt })).status).toBe(404)
     expect(h.ctx.db.query("SELECT count(*) n FROM slack_links WHERE slack_user_id IN ('U0BOB','U0MALLORY')").get()).toEqual({ n: 0 })
+    // asking again at once: the cancelled link holds nothing back, a new one is offered (not "use the link sent a moment ago")
+    const had = linksTo('U0MALLORY').length
+    skew = linkClock + 5_000 // (the clock of the link above: only seconds have passed)
+    mention('U0MALLORY', 'again')
+    const again = await waitFor(() => { const all = linksTo('U0MALLORY'); return all.length > had ? all.at(-1) : null })
+    skew = 0
+    expect(again && linkTokenFrom(again)).toBeTruthy()
+    expect(linkTokenFrom(again!)).not.toBe(mt)
   })
 
   test('a person of another workspace (Slack Connect) is never offered a link', async () => {
@@ -310,6 +342,18 @@ describe('Sign in with Slack: the person proves the Slack account, no e-mail nee
     expect(JSON.stringify(h.ctx.db.query('SELECT * FROM slack_signin_flows').all())).not.toContain(params(url.href).state!)
   })
 
+  test('Cancel in the app ends the waiting sign-in: the window left open links nothing and says so (QA TC-1417)', async () => {
+    const p = params((await start('carol')).json.authorizationUrl)
+    // someone else's cancel is not this one's
+    expect((await call('erin', 'DELETE', '/api/slack/signin/flow')).status).toBe(204)
+    expect((h.ctx.db.query("SELECT state FROM slack_signin_flows WHERE user_id = 'carol' ORDER BY created_at DESC").get() as { state: string }).state).toBe('pending')
+    expect((await call('carol', 'DELETE', '/api/slack/signin/flow')).status).toBe(204)
+    const code = 'code-carol-cancelled'
+    fake.codes[code] = { user: 'U0NOMAIL', nonce: p.nonce! }
+    expect(await back('carol', { state: p.state!, code })).toBe('signin_cancelled_here')
+    expect(h.ctx.db.query("SELECT 1 FROM slack_links WHERE user_id = 'carol'").get()).toBeNull()
+  })
+
   test('carol, whose account has no e-mail, signs in to Slack and is linked; the Slack account is told; the user token is not kept', async () => {
     const p = params((await start('carol')).json.authorizationUrl)
     const code = 'code-carol-0001'
@@ -322,8 +366,10 @@ describe('Sign in with Slack: the person proves the Slack account, no e-mail nee
     const dm = await waitFor(() => fake.of('chat.postMessage').find((c) => c.args.channel === 'D0NOMAIL'))
     expect(dm!.args.text).toContain('Carol Park (@carol)')
     expect(JSON.stringify(h.ctx.db.query('SELECT * FROM slack_links').all())).not.toContain('xoxp-')
-    // the same state again: used
-    expect(await back('carol', { state: p.state!, code: 'code-again-0001' })).toBe('signin_expired')
+    // the same state again: used; it says how it ended (linked), and nothing is exchanged again
+    const exchanged = fake.of('openid.connect.token').length
+    expect(await back('carol', { state: p.state!, code: 'code-again-0001' })).toBe('linked')
+    expect(fake.of('openid.connect.token').length).toBe(exchanged)
     // signed in again with the same Slack account: linked, nothing new recorded or said
     const audits = (h.ctx.db.query("SELECT count(*) n FROM audit_log WHERE action = 'slack.linked' AND target = 'carol'").get() as { n: number }).n
     const dms = fake.of('chat.postMessage').filter((c) => c.args.channel === 'D0NOMAIL').length
@@ -357,8 +403,8 @@ describe('Sign in with Slack: the person proves the Slack account, no e-mail nee
     expect(links()).toBe(0)
   })
 
-  test('back in a browser with no session (the desktop or phone app): sign in there, then it goes on and links', async () => {
-    const p = params((await h.req('erin', '/api/slack/signin', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', client: 'desktop' }).then((r) => r.json()) as { authorizationUrl: string }).authorizationUrl)
+  test('back in a browser with no session (the phone app): sign in there, then it goes on and links', async () => {
+    const p = params((await h.req('erin', '/api/slack/signin', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', client: 'mobile' }).then((r) => r.json()) as { authorizationUrl: string }).authorizationUrl)
     const code = 'code-erin-0001'
     fake.codes[code] = { user: 'U0ERIN', nonce: p.nonce! }
     // no session: to the sign-in page, whose next page is the fixed return page with only the state and the code;
@@ -370,9 +416,124 @@ describe('Sign in with Slack: the person proves the Slack account, no e-mail nee
     const done = await backTo('erin', { state: p.state!, code })
     expect(done).toBe('/slack/done?slack=linked')
     expect(h.ctx.db.query("SELECT slack_user_id FROM slack_links WHERE user_id = 'erin'").get()).toEqual({ slack_user_id: 'U0ERIN' })
-    // used: the same address again (another tab, after signing in again) changes nothing
-    expect(await back('erin', { state: p.state!, code })).toBe('signin_expired')
+    // used: the same address again (another tab, after signing in again) changes nothing; it says how it ended
+    expect(await back('erin', { state: p.state!, code })).toBe('linked')
     expect((await call('erin', 'DELETE', '/api/slack/me')).json.link).toBeNull()
+  })
+
+  test('started in the desktop app, back in a browser with no session: the code goes to the app, which finishes it (docs/decisions/20261122-slack-desktop-handoff.md)', async () => {
+    const startDesk = async () => params((await h.req('erin', '/api/slack/signin', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', client: 'desktop' }).then((r) => r.json()) as { authorizationUrl: string }).authorizationUrl)
+    const bare = (q: Record<string, string>) => h.req(null, `/api/integrations/slack/oauth/callback?${new URLSearchParams(q)}`, { redirect: 'manual' })
+    const codeOf = (html: string) => /href="trina-ax:\/\/open\?url=[^"#]+#code=([A-Za-z0-9_-]{43})"/.exec(html)?.[1] ?? null
+    const claim = (client: 'desktop' | 'web', code: string, who = 'erin') => h.req(who, '/api/integrations/google-drive/claim', { ...json('POST', { code }), client })
+    const p = await startDesk()
+    fake.codes['code-erin-desk'] = { user: 'U0ERIN', nonce: p.nonce! }
+    const tokenCalls = fake.of('openid.connect.token').length
+    // no session: no sign-in page; the held page with the one-time code only in the app link's fragment
+    const r = await bare({ state: p.state!, code: 'code-erin-desk' })
+    expect(r.status).toBe(200)
+    expect(r.headers.get('location')).toBeNull()
+    expect(r.headers.get('cache-control')).toBe('no-store')
+    expect(r.headers.get('content-security-policy')).toContain("default-src 'none'")
+    const html = await r.text()
+    expect(html).not.toContain('/login')
+    expect(html).toContain('Slack')
+    expect(html).toContain('@erin')
+    const code = codeOf(html)!
+    expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(html).not.toContain('code-erin-desk')
+    // Slack's code is not exchanged before the app claims it, and is stored sealed only
+    expect(fake.of('openid.connect.token').length).toBe(tokenCalls)
+    expect(JSON.stringify(h.ctx.db.query("SELECT * FROM slack_signin_flows WHERE user_id = 'erin'").all())).not.toContain('code-erin-desk')
+    // a reload, or the starter's own browser with the state: no new code, nothing finished
+    const again = await bare({ state: p.state!, code: 'code-erin-desk' })
+    expect(again.status).toBe(400)
+    expect(codeOf(await again.text())).toBeNull()
+    const own = await h.req('erin', `/api/integrations/slack/oauth/callback?${new URLSearchParams({ state: p.state!, code: 'code-erin-desk' })}`, { redirect: 'manual' })
+    expect(own.status).toBe(400)
+    expect(codeOf(await own.text())).toBeNull()
+    // only this session: the same person's web session, another person: refused, the code still good
+    expect((await claim('web', code)).status).toBe(400)
+    expect((await claim('desktop', code, 'carol')).status).toBe(400)
+    expect(h.ctx.db.query("SELECT 1 FROM slack_links WHERE user_id = 'erin'").get()).toBeNull()
+    const ok = await claim('desktop', code)
+    expect(ok.status).toBe(200)
+    expect(await ok.json()).toMatchObject({ state: 'completed', reason: null, account: null })
+    expect(h.ctx.db.query("SELECT slack_user_id FROM slack_links WHERE user_id = 'erin'").get()).toEqual({ slack_user_id: 'U0ERIN' })
+    expect(fake.of('openid.connect.token').length).toBe(tokenCalls + 1)
+    // claimed: Slack's code and the claim's hash are no longer kept (an own-app sign-in had no verifier: nothing is)
+    const sealedOf = () => (h.ctx.db.query("SELECT verifier_enc FROM slack_signin_flows WHERE user_id = 'erin' ORDER BY created_at DESC").get() as { verifier_enc: string | null }).verifier_enc
+    expect(sealedOf()).toBeNull()
+    // replay: refused, nothing more
+    expect((await claim('desktop', code)).status).toBe(400)
+    // opened again after it finished: says it is linked (the real state), no code
+    const after = await h.req(null, `/api/integrations/slack/oauth/callback?${new URLSearchParams({ state: p.state!, code: 'code-erin-desk' })}`, { redirect: 'manual' })
+    expect(after.status).toBe(303)
+    expect(after.headers.get('location')).toBe('/slack/done?slack=linked')
+    expect((await call('erin', 'DELETE', '/api/slack/me')).json.link).toBeNull()
+    // a late code: refused, the flow ends, nothing linked
+    const p2 = await startDesk()
+    fake.codes['code-erin-late'] = { user: 'U0ERIN', nonce: p2.nonce! }
+    const late = codeOf(await (await bare({ state: p2.state!, code: 'code-erin-late' })).text())!
+    skew = 5 * 60_000 + 1000
+    try {
+      const lr = await claim('desktop', late)
+      expect([200, 400]).toContain(lr.status)
+      expect(h.ctx.db.query("SELECT 1 FROM slack_links WHERE user_id = 'erin'").get()).toBeNull()
+      expect((await claim('desktop', late)).status).toBe(400)
+      expect(sealedOf()).toBeNull()
+    } finally { skew = 0 }
+    // run out with no claim at all: ended and dropped by the next sweep or return
+    const pX = await startDesk()
+    fake.codes['code-erin-runout'] = { user: 'U0ERIN', nonce: pX.nonce! }
+    expect(codeOf(await (await bare({ state: pX.state!, code: 'code-erin-runout' })).text())).toBeTruthy()
+    expect(sealedOf()).not.toBeNull()
+    skew = 5 * 60_000 + 1000
+    try {
+      expect((await claim('desktop', 'z'.repeat(43))).status).toBe(400)
+      expect(sealedOf()).toBeNull()
+      expect((h.ctx.db.query("SELECT state, reason FROM slack_signin_flows WHERE user_id = 'erin' ORDER BY created_at DESC").get())).toEqual({ state: 'failed', reason: 'signin_expired' })
+    } finally { skew = 0 }
+    // Cancel in the app ends a held sign-in too: its code is refused afterwards
+    const p3 = await startDesk()
+    fake.codes['code-erin-cancel'] = { user: 'U0ERIN', nonce: p3.nonce! }
+    const cancelled = codeOf(await (await bare({ state: p3.state!, code: 'code-erin-cancel' })).text())!
+    expect(sealedOf()).not.toBeNull()
+    expect((await h.req('erin', '/api/slack/signin/flow', { method: 'DELETE', client: 'desktop' })).status).toBe(204)
+    expect(sealedOf()).toBeNull()
+    expect((await claim('desktop', cancelled)).status).toBe(400)
+    // replaced by a new try: dropped too
+    const p4 = await startDesk()
+    fake.codes['code-erin-replaced'] = { user: 'U0ERIN', nonce: p4.nonce! }
+    expect(codeOf(await (await bare({ state: p4.state!, code: 'code-erin-replaced' })).text())).toBeTruthy()
+    const heldId = (h.ctx.db.query("SELECT id FROM slack_signin_flows WHERE user_id = 'erin' ORDER BY created_at DESC").get() as { id: string }).id
+    await startDesk()
+    expect(h.ctx.db.query('SELECT state, reason, verifier_enc FROM slack_signin_flows WHERE id = ?').get(heldId)).toEqual({ state: 'failed', reason: 'superseded', verifier_enc: null })
+    expect((await h.req('erin', '/api/slack/signin/flow', { method: 'DELETE', client: 'desktop' })).status).toBe(204)
+    expect(h.ctx.db.query("SELECT 1 FROM slack_links WHERE user_id = 'erin'").get()).toBeNull()
+  })
+
+  test('held with the desktop app\'s key: the code alone, or with a wrong proof, is refused; the app\'s proof finishes it (docs/decisions/20261128-held-sign-in-app-key.md)', async () => {
+    const ret = new CodeReturn({ deliver: () => false, page: () => '' }), team = new URL(h.url).origin
+    // carol (erin's sign-ins this hour are counted by the tests after this one), linked by an earlier test: not yet here;
+    // she ends linked to the same Slack account again
+    expect((await call('carol', 'DELETE', '/api/slack/me')).status).toBe(200)
+    const key = { [APP_RETURN_KEY_HEADER]: ret.key(team)! }
+    const p = params((await h.req('carol', '/api/slack/signin', { method: 'POST', headers: { 'content-type': 'application/json', ...key }, body: '{}', client: 'desktop' }).then((r) => r.json()) as { authorizationUrl: string }).authorizationUrl)
+    fake.codes['code-carol-key'] = { user: 'U0CAROL', nonce: p.nonce! }
+    const html = await (await h.req(null, `/api/integrations/slack/oauth/callback?${new URLSearchParams({ state: p.state!, code: 'code-carol-key' })}`, { redirect: 'manual' })).text()
+    const code = /href="trina-ax:\/\/open\?url=[^"#]+#code=([A-Za-z0-9_-]{43})"/.exec(html)?.[1]!
+    expect(code).toBeTruthy()
+    const claim = (proof?: string) => h.req('carol', '/api/integrations/google-drive/claim', { ...json('POST', { code }), headers: { 'content-type': 'application/json', ...(proof ? { [APP_RETURN_PROOF_HEADER]: proof } : {}) }, client: 'desktop' })
+    // the page's own script (the session, no proof) and another app's proof: refused, nothing linked, the code still good
+    expect((await claim()).status).toBe(400)
+    expect((await claim(new CodeReturn({ deliver: () => false, page: () => '' }).proof(team)!)).status).toBe(400)
+    expect(h.ctx.db.query("SELECT 1 FROM slack_links WHERE user_id = 'carol'").get()).toBeNull()
+    const ok = await claim(ret.proof(team)!)
+    expect(ok.status).toBe(200)
+    expect(h.ctx.db.query("SELECT slack_user_id FROM slack_links WHERE user_id = 'carol'").get()).toEqual({ slack_user_id: 'U0CAROL' })
+    // the key said for carol's session stays in this process otherwise (other files reuse the session ids)
+    forgetAppReturns()
   })
 
   test('signed in as somebody else, or too late after signing in: refused; a code that is not one goes nowhere', async () => {
@@ -435,7 +596,9 @@ describe('an e-mail someone else set', () => {
     expect(refused.json.error.params.reason).toBe('email_recent')
     // carol sets it herself in Settings › Profile: hers again
     await Bun.sleep(1100)
-    const own = await call('carol', 'PATCH', '/api/me', { email: 'Carol@acme.example' })
+    // an e-mail change asks for the password again (routes/auth.ts updateMe): this harness's people have none, so give one
+    h.ctx.db.query('UPDATE users SET password_hash = ? WHERE id = ?').run(await Bun.password.hash('carol lamp river 7', { algorithm: 'argon2id', memoryCost: 4096, timeCost: 1 }), 'carol')
+    const own = await call('carol', 'PATCH', '/api/me', { email: 'Carol@acme.example', password: 'carol lamp river 7' })
     expect(own.status).toBe(200)
     expect(own.json.user).toMatchObject({ id: 'carol', email: 'Carol@acme.example' })
     expect((await call('carol', 'POST', '/api/slack/link/preview', { token: t1 })).json.emailCheck).toBe('match')
@@ -804,8 +967,9 @@ describe('asking', () => {
   })
 })
 
-describe('"Post to channel" checks what the answer used, against the whole team', () => {
-  // alice is in marketing: groups/marketing is hers, erin's and the admins', not bob's; shared/ is everyone's
+describe('"Post to channel" posts on the press (docs/decisions/20261210-answer-share-just-sends.md)', () => {
+  // alice is in marketing: groups/marketing is hers, erin's and the admins', not bob's; shared/ is everyone's. What the
+  // answer used is not checked against the team: the asker's press is the approval
   const read = (file_path: string) => `@fake ${JSON.stringify({ tool: 'read', args: { file_path } })}`
   let n = 0
   /** a question in its own channel; the request id the answer's button carries */
@@ -831,7 +995,7 @@ describe('"Post to channel" checks what the answer used, against the whole team'
 
   test('an answer from what the whole team reads is posted at once, as before', async () => {
     const q = await ask([read('shared/glossary.md')], 'From the glossary.')
-    // it did read the file (the check has something to look at)
+    // it did read the file
     expect((h.ctx.db.query("SELECT path FROM message_sources s JOIN slack_requests r ON r.message_id = s.message_id WHERE r.id = ?").all(q.id) as { path: string }[]).map((s) => s.path)).toContain('shared/glossary.md')
     const body = await press('trina_post', q.id, q.channel)
     expect(body.text).toBe('Posted to the thread.')
@@ -839,178 +1003,87 @@ describe('"Post to channel" checks what the answer used, against the whole team'
     expect(stateOf(q.id)).toBe('posted')
   })
 
-  test('an answer from a group folder: a notice to the asker naming the folder, nothing posted; Cancel keeps it to them', async () => {
-    const q = await ask([read('groups/marketing/campaigns/instagram-plan.md')], 'From the marketing plan.')
-    const body = await press('trina_post', q.id, q.channel)
-    expect(body.replace_original).toBe(true)
-    const shown = JSON.stringify(body)
-    expect(body.text).toBe('This answer used places not everyone on the team can see: groups/marketing/. Post it to the channel anyway?')
-    // plain text, never markup; the folder, not the file; nothing of what is in it, nobody named
-    expect(body.blocks![0]).toEqual({ type: 'section', text: { type: 'plain_text', text: body.text, emoji: false } })
-    for (const no of ['instagram-plan', 'Target impressions', 'From the marketing plan', 'bob', 'Bob', 'erin']) expect(shown).not.toContain(no)
-    // the link to the chat, and the two buttons
-    expect(shown).toContain(`${h.url}/c/${chatOf(q.id)}`)
-    const [anyway, cancel] = buttonsOf(body)
-    expect(anyway).toMatchObject({ action_id: 'trina_post_anyway', text: { text: 'Post anyway' } })
-    expect(anyway!.value.startsWith(`${q.id}.`)).toBe(true)
-    expect(cancel).toMatchObject({ action_id: 'trina_post_cancel', value: q.id, text: { text: 'Cancel' } })
-    expect(postsTo(q.channel)).toEqual([])
-    expect(stateOf(q.id)).toBe('delivered')
-    // Cancel: the answer back, to the asker only, with its button (pressing it asks again)
-    const kept = await press('trina_post_cancel', cancel!.value, q.channel)
-    expect(kept.replace_original).toBe(true)
-    expect(JSON.stringify(kept.blocks)).toContain('From the marketing plan.')
-    expect(JSON.stringify(kept.blocks)).toContain('Only you can see this answer')
-    expect(buttonsOf(kept)).toEqual([expect.objectContaining({ action_id: 'trina_post', value: q.id })])
-    expect(postsTo(q.channel)).toEqual([])
-    expect(stateOf(q.id)).toBe('delivered')
-    const again = await press('trina_post', q.id, q.channel)
-    expect(again.text).toBe(body.text)
-    expect(buttonsOf(again)[0]!.value).toBe(anyway!.value)
-    expect(postsTo(q.channel)).toEqual([])
-  })
-
-  test('Post anyway posts once, audited as confirmed; replayed or forged values post nothing more', async () => {
+  test('an answer from a group folder: posted on the press, no notice; once, audited; not the asker or a forged value posts nothing', async () => {
     const q = await ask([read('groups/marketing/campaigns/naver-plan.md')], 'Naver plan summary.')
-    const notice = await press('trina_post', q.id, q.channel)
-    const anyway = buttonsOf(notice).find((b) => b.action_id === 'trina_post_anyway')!.value
-    const key = anyway.slice(q.id.length + 1)
-    // not the asker: nothing, whatever the value
-    expect((await press('trina_post_anyway', anyway, q.channel, 'U0BOB')).text).toMatch(/can no longer be posted/)
-    // the request id without the key, a key that is not this notice's, another button carrying the key: no post
-    expect((await press('trina_post_anyway', q.id, q.channel)).text).toMatch(/can no longer be posted/)
-    expect((await press('trina_post_anyway', `${q.id}.${'A'.repeat(key.length)}`, q.channel)).text).toBe(notice.text)
-    expect((await press('trina_post_anyway', `${q.id}.${key}.x`, q.channel)).text).toBe(notice.text)
-    expect((await press('trina_post', anyway, q.channel)).text).toMatch(/can no longer be posted/)
-    // another request's notice key does not post this one
-    const other = await ask([read('groups/marketing/campaigns/email-plan.md')], 'Email plan summary.')
-    const otherKey = buttonsOf(await press('trina_post', other.id, other.channel)).find((b) => b.action_id === 'trina_post_anyway')!.value.slice(other.id.length + 1)
-    expect((await press('trina_post_anyway', `${q.id}.${otherKey}`, q.channel)).text).toBe(notice.text)
+    // not the asker: nothing
+    expect((await press('trina_post', q.id, q.channel, 'U0BOB')).text).toMatch(/can no longer be posted/)
+    // a value with a dot on the first button: nothing
+    expect((await press('trina_post', `${q.id}.x`, q.channel)).text).toMatch(/can no longer be posted/)
     expect(postsTo(q.channel)).toEqual([])
-    // the asker's yes to this notice: posted, once
-    expect((await press('trina_post_anyway', anyway, q.channel)).text).toBe('Posted to the thread.')
+    // the asker's press: posted, once
+    expect((await press('trina_post', q.id, q.channel)).text).toBe('Posted to the thread.')
     const posted = postsTo(q.channel)
     expect(posted.length).toBe(1)
     expect(blocksOf(posted[0]!)).toContain('Naver plan summary.')
     expect(blocksOf(posted[0]!)).toContain('Asked by alice.slack')
     expect(stateOf(q.id)).toBe('posted')
     const audits = (h.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'slack.posted' AND target = ?").all(chatOf(q.id)) as { detail: string }[]).map((a) => JSON.parse(a.detail))
-    expect(audits).toEqual([{ channel: q.channel, confirmed: true }])
-    // the same yes again, the first button again, Cancel after it: already posted, nothing more
-    expect((await press('trina_post_anyway', anyway, q.channel)).text).toMatch(/already posted/)
+    expect(audits).toEqual([{ channel: q.channel }])
+    // the same press again, an older notice's buttons after it: already posted, nothing more
     expect((await press('trina_post', q.id, q.channel)).text).toMatch(/already posted/)
+    expect((await press('trina_post_anyway', `${q.id}.old-key`, q.channel)).text).toMatch(/already posted/)
     expect((await press('trina_post_cancel', q.id, q.channel)).text).toMatch(/already posted/)
     expect(postsTo(q.channel).length).toBe(1)
   })
 
-  test('Post anyway asks Slack again: a channel shared since, or one Slack says nothing about, gets nothing', async () => {
+  test('an older build\'s notice still in Slack: its Post anyway posts (any key), its Cancel shows the answer to the asker', async () => {
+    const q = await ask([read('groups/marketing/campaigns/instagram-plan.md')], 'From the marketing plan.')
+    const kept = await press('trina_post_cancel', q.id, q.channel)
+    expect(kept.replace_original).toBe(true)
+    expect(JSON.stringify(kept.blocks)).toContain('From the marketing plan.')
+    expect(JSON.stringify(kept.blocks)).toContain('Only you can see this answer')
+    expect(buttonsOf(kept)).toEqual([expect.objectContaining({ action_id: 'trina_post', value: q.id })])
+    expect(postsTo(q.channel)).toEqual([])
+    expect((await press('trina_post_anyway', `${q.id}.${'A'.repeat(43)}`, q.channel)).text).toBe('Posted to the thread.')
+    expect(postsTo(q.channel).length).toBe(1)
+  })
+
+  test('the press asks Slack again: a channel shared since, or one Slack says nothing about, gets nothing', async () => {
     for (const [list, said] of [[fake.sharedChannels, 'shared with another organization'], [fake.unknownChannels, 'did not say whether']] as const) {
       const q = await ask([read('groups/marketing/brand-guidelines.docx')], `Brand summary ${said}.`)
-      const anyway = buttonsOf(await press('trina_post', q.id, q.channel)).find((b) => b.action_id === 'trina_post_anyway')!.value
       list.add(q.channel)
-      expect((await press('trina_post_anyway', anyway, q.channel)).text).toContain(said)
+      expect((await press('trina_post', q.id, q.channel)).text).toContain(said)
       expect(postsTo(q.channel)).toEqual([])
       expect(stateOf(q.id)).toBe('delivered')
     }
   })
 
-  test('a team connection everyone may use, a personal connection and the browser are not team-wide; memories do not count', async () => {
-    const q = await ask([], 'Nothing read.')
-    const chat = chatOf(q.id)
+  test('a team connection, a personal connection, the browser, the asker\'s own folder, a dev environment command: posted on the press', async () => {
     const db = h.ctx.db
     const now = new Date().toISOString()
     db.query("INSERT INTO integrations (id, scope, owner_user_id, created_by, kind, name, slug, url, auth, status, created_at, updated_at) VALUES ('int-crm', 'team', NULL, 'dana', 'mcp', 'Acme CRM', 'acme-crm', 'https://crm.acme.example/mcp', 'none', 'connected', ?, ?)").run(now, now)
-    db.query("INSERT INTO integration_access (integration_id, subject_type, subject_id) VALUES ('int-crm', 'everyone', '')").run()
-    const scope = (sources: unknown[]) => db.query('UPDATE chats SET session_read_scope = ? WHERE id = ?').run(JSON.stringify({ sources, v: 2, unlisted: [] }), chat)
     try {
-      scope([{ type: 'integration', id: 'int-crm' }])
-      expect((await press('trina_post', q.id, q.channel)).text).toBe('This answer used places not everyone on the team can see: Acme CRM. Post it to the channel anyway?')
-      scope([{ type: 'user', id: 'alice', via: 'connection' }, { type: 'user', id: 'alice', via: 'browser' }])
-      expect((await press('trina_post', q.id, q.channel)).text).toBe('This answer used places not everyone on the team can see: the in-app browser, your personal connections. Post it to the channel anyway?')
-      // in Korean too (the asker's language)
-      db.query("UPDATE users SET locale = 'ko' WHERE id = 'alice'").run()
-      expect((await press('trina_post', q.id, q.channel)).text).toBe('이 답에는 팀 사람 모두가 볼 수는 없는 곳의 내용이 들어 있어요: 앱 안 브라우저, 내 개인 연결. 그래도 채널에 올릴까요?')
-      db.query("UPDATE users SET locale = 'en' WHERE id = 'alice'").run()
-      expect(postsTo(q.channel)).toEqual([])
-      // nothing narrower left, with a personal memory: posted at once (the asker's own notes, and they see the text)
-      scope([])
-      db.query("INSERT INTO memories (id, user_id, text, source, created_at) VALUES ('mem-slack', 'alice', 'MEMORY-CANARY likes tea', 'user', '2020-01-01T00:00:00.000Z')").run()
-      expect((await press('trina_post', q.id, q.channel)).text).toBe('Posted to the thread.')
-      expect(postsTo(q.channel).length).toBe(1)
-    } finally {
-      db.query("UPDATE users SET locale = 'en' WHERE id = 'alice'").run()
-      db.query("DELETE FROM memories WHERE id = 'mem-slack'").run()
-      db.query("DELETE FROM integrations WHERE id = 'int-crm'").run()
-    }
-  })
-  test('file names a listing or a glob showed count like reads (a Slack chat records them, as a room session does)', async () => {
-    const tool = (name: string, args: Record<string, string>) => `@fake ${JSON.stringify({ tool: name, args, sayResult: true })}`
-    const notice = 'This answer used places not everyone on the team can see: groups/marketing/. Post it to the channel anyway?'
-    const listed = await ask([tool('list', { path: 'groups/marketing/campaigns' })], 'Listed the campaigns.')
-    expect(ephemeralsTo('U0ALICE').some((c) => c.args.channel === listed.channel && blocksOf(c).includes('instagram-plan.md'))).toBe(true)
-    expect((await press('trina_post', listed.id, listed.channel)).text).toBe(notice)
-    const globbed = await ask([tool('glob', { pattern: '**/*.md', path: 'groups/marketing' })], 'Globbed marketing.')
-    expect((await press('trina_post', globbed.id, globbed.channel)).text).toBe(notice)
-    // the sub-folders a listing showed are names: shared/ shows none of marketing's
-    const shared = await ask([tool('list', { path: 'shared' })], 'Listed shared.')
-    expect((await press('trina_post', shared.id, shared.channel)).text).toBe('Posted to the thread.')
-    for (const q of [listed, globbed]) expect(postsTo(q.channel)).toEqual([])
+      const connection = await ask([], 'From the CRM.')
+      db.query('UPDATE chats SET session_read_scope = ? WHERE id = ?').run(JSON.stringify({ sources: [{ type: 'integration', id: 'int-crm' }, { type: 'user', id: 'alice', via: 'connection' }, { type: 'user', id: 'alice', via: 'browser' }], v: 2, unlisted: [] }), chatOf(connection.id))
+      expect((await press('trina_post', connection.id, connection.channel)).text).toBe('Posted to the thread.')
+      const own = await ask([read('users/alice/todo.md')], 'My todo.')
+      expect((await press('trina_post', own.id, own.channel)).text).toBe('Posted to the thread.')
+      const ran = await ask([], 'Ran a command.')
+      db.query(`UPDATE messages SET steps = '[{"id":"s1","kind":"tool","tool":"box_shell","label":"ls","status":"ok"}]' WHERE id = (SELECT message_id FROM slack_requests WHERE id = ?)`).run(ran.id)
+      expect((await press('trina_post', ran.id, ran.channel)).text).toBe('Posted to the thread.')
+      for (const q of [connection, own, ran]) expect(postsTo(q.channel).length).toBe(1)
+    } finally { db.query("DELETE FROM integrations WHERE id = 'int-crm'").run() }
   })
 
-  test('a key from before something changed (a new member) shows the notice again; an answer not all known says "other material"', async () => {
-    const q = await ask([read('groups/marketing/campaigns/instagram-plan.md')], 'Before the new member.')
-    const notice = await press('trina_post', q.id, q.channel)
-    const anyway = buttonsOf(notice).find((b) => b.action_id === 'trina_post_anyway')!.value
-    const db = h.ctx.db
-    db.query("INSERT INTO users (id, username, name, role) VALUES ('newbie', 'newbie', 'New Member', 'member')").run()
-    try {
-      const again = await press('trina_post_anyway', anyway, q.channel)
-      expect(again.text).toBe(notice.text)
-      const fresh = buttonsOf(again).find((b) => b.action_id === 'trina_post_anyway')!.value
-      expect(fresh).not.toBe(anyway)
-      expect(postsTo(q.channel)).toEqual([])
-      expect((await press('trina_post_anyway', fresh, q.channel)).text).toBe('Posted to the thread.')
-    } finally { db.query("DELETE FROM users WHERE id = 'newbie'").run() }
-    // an answer that ran dev environment commands: what it read there is not known
-    const u = await ask([], 'Ran a command.')
-    db.query(`UPDATE messages SET steps = '[{"id":"s1","kind":"tool","tool":"box_shell","label":"ls","status":"ok"}]' WHERE id = (SELECT message_id FROM slack_requests WHERE id = ?)`).run(u.id)
-    expect((await press('trina_post', u.id, u.channel)).text).toBe('This answer used places not everyone on the team can see: other material. Post it to the channel anyway?')
-  })
-
-  test('nobody else on the team: the team folder posts at once, the asker\'s own folder still asks', async () => {
-    const db = h.ctx.db
-    const others = (db.query("SELECT id FROM users WHERE status = 'active' AND id <> 'alice'").all() as { id: string }[]).map((u) => u.id)
-    const team = await ask([read('shared/glossary.md')], 'Alone, shared.')
-    const own = await ask([read('users/alice/todo.md')], 'Alone, my todo.')
-    db.query("UPDATE users SET status = 'disabled' WHERE status = 'active' AND id <> 'alice'").run()
-    try {
-      expect((await press('trina_post', own.id, own.channel)).text).toBe('This answer used places not everyone on the team can see: your folder. Post it to the channel anyway?')
-      expect((await press('trina_post', team.id, team.channel)).text).toBe('Posted to the thread.')
-    } finally { for (const id of others) db.query("UPDATE users SET status = 'active' WHERE id = ?").run(id) }
-    expect(postsTo(own.channel)).toEqual([])
-  })
-
-  test('Cancel for a Slack account unlinked meanwhile sends nothing; a confidential conversation is never posted', async () => {
+  test('a Slack account unlinked meanwhile sends nothing; a confidential conversation is never posted', async () => {
     const db = h.ctx.db
     const q = await ask([read('groups/marketing/campaigns/instagram-plan.md')], 'Unlinked before cancel.')
-    const notice = await press('trina_post', q.id, q.channel)
-    const anyway = buttonsOf(notice).find((b) => b.action_id === 'trina_post_anyway')!.value
     const link = db.query("SELECT * FROM slack_links WHERE user_id = 'alice'").get() as Record<string, string>
     db.query("DELETE FROM slack_links WHERE user_id = 'alice'").run()
     try {
       const kept = await press('trina_post_cancel', q.id, q.channel)
       expect(kept.text).toMatch(/no longer connected/)
       expect(JSON.stringify(kept)).not.toContain('Unlinked before cancel.')
-      expect((await press('trina_post_anyway', anyway, q.channel)).text).toMatch(/no longer connected/)
+      expect((await press('trina_post', q.id, q.channel)).text).toMatch(/no longer connected/)
     } finally {
       db.query('INSERT INTO slack_links (id, user_id, team_id, enterprise_id, slack_user_id, slack_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(link.id!, 'alice', link.team_id!, link.enterprise_id!, link.slack_user_id!, link.slack_name!, link.created_at!)
     }
-    // a 1A conversation: refused, before or after the notice; the answer stays, to the asker, with the reason and no
-    // button, and a later answer of that conversation comes without one
+    // a 1A conversation: refused; the answer stays, to the asker, with the reason and no button, and a later answer of
+    // that conversation comes without one
     const confidential = 'This is a confidential conversation, so its answers cannot be posted to the channel.'
     db.query('INSERT INTO safe_ops_chats (chat_id, material) VALUES (?, 1)').run(chatOf(q.id))
     try {
-      for (const [action, value] of [['trina_post', q.id], ['trina_post_anyway', anyway]] as const) {
+      for (const [action, value] of [['trina_post', q.id], ['trina_post_anyway', `${q.id}.old-key`]] as const) {
         const r = await press(action, value, q.channel)
         expect(r.text).toBe('Unlinked before cancel.')
         expect(JSON.stringify(r.blocks)).toContain(confidential)
@@ -1026,7 +1099,7 @@ describe('"Post to channel" checks what the answer used, against the whole team'
     expect(stateOf(q.id)).toBe('delivered')
   })
 
-  test('an answer that read a room with an old answer hidden from someone is never posted, not even after the notice', async () => {
+  test('an answer that read a room with an old answer hidden from someone: posted on the press (no hard stop since 2026-12-10)', async () => {
     const db = h.ctx.db
     const rooms = roomsOf(h.ctx)
     const all = rooms.list('alice').find((r) => r.kind === 'all')!.id
@@ -1036,15 +1109,9 @@ describe('"Post to channel" checks what the answer used, against the whole team'
     db.query('UPDATE chats SET session_read_scope = ? WHERE id = ?').run(JSON.stringify({ sources: [{ type: 'room', id: all, fromSeq: m.seq }], v: 2, unlisted: [] }), chatOf(q.id))
     db.query('INSERT INTO room_hidden_answers (room_id, user_id, message_id, see_seq) VALUES (?, ?, ?, ?)').run(all, 'bob', m.id, m.seq)
     try {
-      const r = await press('trina_post', q.id, q.channel)
-      expect(r.text).toBe('Read the room.')
-      expect(JSON.stringify(r.blocks)).toContain('This answer cannot be posted: it used an earlier answer in a room that some people on the team cannot see.')
-      expect(JSON.stringify(r)).not.toContain('bob')
-      expect(buttonsOf(r)).toEqual([])
+      expect((await press('trina_post', q.id, q.channel)).text).toBe('Posted to the thread.')
+      expect(postsTo(q.channel).length).toBe(1)
     } finally { db.query('DELETE FROM room_hidden_answers WHERE message_id = ?').run(m.id) }
-    expect(postsTo(q.channel)).toEqual([])
-    // nothing hidden any more: every member sees that room from there on, so it is posted at once
-    expect((await press('trina_post', q.id, q.channel)).text).toBe('Posted to the thread.')
   })
 
   test('in a DM nothing changes: the answer comes in the thread, no button, no notice', async () => {
@@ -1123,11 +1190,24 @@ describe('secrets and accounts', () => {
     h.ctx.db.query("UPDATE users SET status = 'active' WHERE id = 'alice'").run()
   })
 
-  test('turning it off closes the connection; removing it drops the tokens and every link', async () => {
-    await call('dana', 'POST', '/api/admin/slack/enabled', { enabled: false })
+  test('an admin turns it off (audited as them), but cannot replace or remove the team\'s own app; the owner removes it', async () => {
+    const before = h.ctx.db.query('SELECT secret_enc, client_id FROM slack_config').get()
+    const off = await call('carol', 'POST', '/api/admin/slack/enabled', { enabled: false })
+    expect(off.status).toBe(200)
+    expect(off.json).toMatchObject({ enabled: false, tokens: true, mode: 'own' })
+    expect(off.text).not.toContain(fake.botToken)
+    expect(h.ctx.db.query("SELECT actor_id FROM audit_log WHERE action = 'slack.disabled' ORDER BY id DESC LIMIT 1").get()).toEqual({ actor_id: 'carol' })
     await waitFor(() => fake.sockets() === 0)
     expect(fake.sockets()).toBe(0)
     expect((await call('alice', 'GET', '/api/slack/me')).json.available).toBe(false)
+    // the team's own app: the owner's alone; refused on the server, nothing changed
+    const refused = await call('carol', 'DELETE', '/api/admin/slack')
+    expect(refused.status).toBe(403)
+    expect(refused.json.error.params.reason).toBe('owner_only')
+    expect((await call('carol', 'PUT', '/api/admin/slack/tokens', await tokens())).status).toBe(403)
+    expect(h.ctx.db.query('SELECT secret_enc, client_id FROM slack_config').get()).toEqual(before)
+    expect((h.ctx.db.query('SELECT count(*) n FROM slack_links').get() as { n: number }).n).toBeGreaterThan(0)
+    expect(h.ctx.db.query("SELECT count(*) n FROM audit_log WHERE action = 'slack.removed'").get()).toEqual({ n: 0 })
     const gone = await call('dana', 'DELETE', '/api/admin/slack')
     expect(gone.json).toMatchObject({ enabled: false, tokens: false, workspace: null, linked: 0 })
     for (const t of ['slack_config', 'slack_links', 'slack_link_tokens', 'slack_threads']) expect(h.ctx.db.query(`SELECT count(*) n FROM ${t}`).get()).toEqual({ n: 0 })
@@ -1135,6 +1215,35 @@ describe('secrets and accounts', () => {
 })
 
 describe('text', () => {
+  test('what the app says in Slack follows the person\'s Trina language, not the language their answers are in; else the team\'s, then English (QA TC-1418)', () => {
+    const db = h.ctx.db
+    const before = db.query("SELECT locale, locale_follows_team, prefs FROM users WHERE id = 'bob'").get() as { locale: string; locale_follows_team: number; prefs: string | null }
+    const team = db.query("SELECT value FROM settings WHERE key = 'defaultLocale'").get() as { value: string } | null
+    try {
+      // Korean screens, answers in English: the status lines ("Working on it…", "Answering as …", "Open in …") in Korean
+      db.query("UPDATE users SET locale = 'ko', locale_follows_team = 0, prefs = ? WHERE id = 'bob'").run(JSON.stringify({ answerLocale: 'en' }))
+      const c = slackOf(h.ctx)
+      expect(c.localeOf('bob')).toBe('ko')
+      expect(sayText('working', c.localeOf('bob'))).toBe('답을 만들고 있어요…')
+      // "Posted to the thread." and "Asked by …" read the same language (the asker's)
+      expect(sayText('posted', c.localeOf('bob'))).toBe('스레드에 올렸어요.')
+      expect(sayText('askedBy', c.localeOf('bob'), { name: 'Bob' })).toContain('Bob님의 질문')
+      db.query("UPDATE users SET locale = 'ja' WHERE id = 'bob'").run()
+      expect(c.localeOf('bob')).toBe('ja')
+      // nobody known (a person not linked): the team's default
+      db.query("INSERT INTO settings (key, value) VALUES ('defaultLocale', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify('es'))
+      expect(c.localeOf(null)).toBe('es')
+      expect(c.localeOf('nobody-here')).toBe('es')
+      // no team default either: English
+      db.query("DELETE FROM settings WHERE key = 'defaultLocale'").run()
+      expect(c.localeOf(null)).toBe('en')
+    } finally {
+      db.query("UPDATE users SET locale = ?, locale_follows_team = ?, prefs = ? WHERE id = 'bob'").run(before.locale, before.locale_follows_team, before.prefs)
+      if (team) db.query("INSERT INTO settings (key, value) VALUES ('defaultLocale', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(team.value)
+      else db.query("DELETE FROM settings WHERE key = 'defaultLocale'").run()
+    }
+  })
+
   test('e-mails compare in NFC, trimmed, in lower case; a full-width look-alike is another address', () => {
     expect(normEmail(' Jose\u0301@Acme.Example ')).toBe(normEmail('jos\u00e9@acme.example'))
     expect(normEmail('ａｌｉｃｅ@acme.example')).not.toBe(normEmail('alice@acme.example'))
@@ -1300,13 +1409,210 @@ describe('text', () => {
     expect((para.blocks.at(-1)!.elements.at(-1) as { elements: unknown[] }).elements.slice(-2)).toEqual([a('https://acme.example/end', '끝'), t(' (acme.example)')])
   })
 
+  test('an HTML link the AI wrote becomes a Slack link; code stays as written; what is not a whole link stays text', () => {
+    expect(one('Quelle: <a href="https://acme.example/refunds">Refund policy</a> und mehr')).toEqual([t('Quelle: '), a('https://acme.example/refunds', 'Refund policy'), t(' (acme.example) und mehr')])
+    expect(one(`<A HREF='https://acme.example/x?a=1&amp;b=2' target="_blank">acme.example</A>`)).toEqual([a('https://acme.example/x?a=1&b=2', 'acme.example')])
+    expect(one('<a href="https://acme.example/b"><b>Bold</b> text</a>')[0]).toMatchObject({ type: 'link', url: 'https://acme.example/b' })
+    // the app's own page opens at the team's address
+    expect(one('<a href="/files/view?p=a">budget.txt</a>')).toEqual([a(`${o}/files/view?p=a`, 'budget.txt')])
+    // code spans and code blocks are not touched
+    expect(one('Write `<a href="https://acme.example">x</a>` like this')).toEqual([t('Write '), t('<a href="https://acme.example">x</a>', { code: true }), t(' like this')])
+    const block = richText('```\n<a href="https://acme.example">x</a>\n```')
+    expect(block).toEqual([{ type: 'rich_text_preformatted', elements: [{ type: 'text', text: '<a href="https://acme.example">x</a>' }] }])
+    // not a whole link, or not a web link: as written
+    expect(plainOf(richText('<a href="https://acme.example">no end'))).toBe('<a href="https://acme.example">no end')
+    expect(plainOf(richText('<a href="https://acme.example/ x">sp</a>'))).toBe('<a href="https://acme.example/ x">sp</a>')
+    expect(plainOf(richText('<a name="x">anchor</a>'))).toBe('<a name="x">anchor</a>')
+    expect(plainOf(richText('<a href="javascript:alert(1)">click</a>'))).toBe('<a href="javascript:alert(1)">click</a>')
+    expect(plainOf(richText('<abbr title="x">y</abbr> and a < b'))).toBe('<abbr title="x">y</abbr> and a < b')
+  })
+
+  test('a very large answer of unclosed or nested HTML links is read in linear time (no backtracking)', () => {
+    const big = (unit: string) => unit.repeat(Math.ceil((2 * 1024 * 1024) / unit.length))
+    const cases = [
+      big('<a href="https://acme.example/x" '), // opened, never closed
+      big('<a '), big('<a href="'), big('<a href=https://acme.example>'), big('</a>'),
+      big('<a href="https://acme.example">x'), big('<a href="https://acme.example">x</a'),
+      big('<a href="https://acme.example/a">a</a> '),
+      `<a href="https://acme.example">${'x'.repeat(2 * 1024 * 1024)}</a>`,
+      `<a ${'href '.repeat(400_000)}>`,
+    ]
+    for (const md of cases) {
+      const t0 = performance.now()
+      const els = richText(md, o)
+      const ms = performance.now() - t0
+      expect(els.length).toBeGreaterThan(0)
+      expect(ms).toBeLessThan(5000)
+    }
+    // the same inside a long list and many lines
+    const t0 = performance.now()
+    richText(Array.from({ length: 40_000 }, (_, i) => `- Source ${i}: <a href="https://acme.example/${i}">page ${i}</a>`).join('\n'), o)
+    expect(performance.now() - t0).toBeLessThan(5000)
+  })
+
   test('a reason code is a plain sentence in Slack; a sentence stays; one wording for an outsider', () => {
     expect(sayText('failed', 'en', { reason: 'gone' })).toBe('Could not answer. The chat was deleted.')
     expect(sayText('failed', 'en', { reason: 'error' })).toBe('Could not answer. Something went wrong while answering.')
     expect(sayText('cannotStart', 'en', { reason: 'internal' })).toBe('Could not start the answer. Something went wrong on the server. Ask again in a moment.')
     expect(sayText('cannotStart', 'ko', { reason: 'forbidden' })).not.toContain('forbidden')
     expect(sayText('cannotStart', 'en', { reason: 'You used up this month\'s budget.' })).toBe('Could not start the answer. You used up this month\'s budget.')
-    for (const l of ['ko', 'en', 'id', 'ja', 'es'] as const) expect(refusal('outsider', l)).toBe(sayText('outsider', l))
+    for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) expect(refusal('outsider', l)).toBe(sayText('outsider', l))
     expect(refusal('missing_scope', 'ko', { scopes: 'users:read' })).not.toContain('매니페스트')
+  })
+})
+
+describe('no new connect link now: why, in words', () => {
+  test('the hourly cap says when a link can be had again; a link sent within the minute says "use it" (QA chatB)', () => {
+    const now = Date.parse('2026-11-15T14:00:30Z')
+    const at = (ms: number) => new Date(now - ms).toISOString()
+    // nothing held back: a link may be made
+    expect(linkWaitOf({ n: 3, first: at(50 * 60_000), last: at(5 * 60_000) }, now)).toBeNull()
+    expect(linkWaitOf({ n: 0, first: null, last: null }, now)).toBeNull()
+    // a link still to be used, sent seconds ago: the short wait
+    expect(linkWaitOf({ n: 2, first: at(30 * 60_000), last: at(10_000) }, now)).toEqual({ key: 'linkWait' })
+    // the 11th link of the hour: the cap, with the minute the oldest of the hour leaves it (even with one sent just now)
+    const first = '2026-11-15T13:05:20Z'
+    const w = linkWaitOf({ n: 10, first, last: at(10_000) }, now)
+    expect(w).toEqual({ key: 'linkHourly', again: Date.parse('2026-11-15T14:06:00Z') })
+    const en = linkWaitText(w!, 'en')
+    expect(en).toBe('You got 10 connect links in the last hour. Use the newest one, or ask again after <!date^1794751560^{time}|14:06 UTC>.')
+    expect(en).not.toContain('few minutes')
+    expect(linkWaitText({ key: 'linkWait' }, 'en')).toContain('a few minutes')
+    for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
+      const s = linkWaitText(w!, l)
+      expect(s).toContain('<!date^1794751560^{time}|14:06 UTC>')
+      expect(s).toContain('10')
+      expect(s).not.toMatch(/\{(n|at)\}/)
+    }
+  })
+})
+
+describe('the Home tab (Slack Marketplace: help, support, the AI-accuracy note)', () => {
+  const home = (user: string, o: { tab?: string; team?: string; appId?: string } = {}) =>
+    fake.event({ type: 'app_home_opened', user, channel: `D${user.slice(1)}`, tab: o.tab ?? 'home', event_ts: nextTs() }, { ...(o.team ? { team: o.team } : {}), ...(o.appId ? { appId: o.appId } : {}) })
+  const publishedTo = (user: string) => fake.of('views.publish').filter((c) => c.args.user_id === user)
+  const viewOf = (c: { args: Record<string, string> }) => JSON.parse(c.args.view!) as { type: string; blocks: any[] }
+
+  test('opening it publishes the help view: what it does, how to ask, the link state, help, the disclaimer; Messages tab, another workspace or app: nothing', async () => {
+    expect((await call('dana', 'PUT', '/api/admin/slack/tokens', await tokens())).status).toBe(200)
+    expect((await call('dana', 'POST', '/api/admin/slack/enabled', { enabled: true })).json.enabled).toBe(true)
+    await waitFor(async () => (await call('dana', 'GET', '/api/admin/slack')).json.state === 'connected')
+    h.ctx.db.query("DELETE FROM slack_links WHERE slack_user_id IN ('U0ALICE', 'U0NOMAIL')").run()
+    h.ctx.db.query("DELETE FROM slack_links WHERE user_id = 'alice'").run()
+    h.ctx.db.query("INSERT INTO slack_links (id, user_id, team_id, slack_user_id, slack_name, created_at) VALUES ('l-home', 'alice', 'T0ACME', 'U0ALICE', 'alice.slack', '2026-11-27T00:00:00.000Z')").run()
+    // a linked person: in their language, which account it is
+    home('U0ALICE')
+    const c = await waitFor(() => publishedTo('U0ALICE').at(-1))
+    expect(c!.token).toBe(fake.botToken)
+    const v = viewOf(c!)
+    expect(v.type).toBe('home')
+    const text = JSON.stringify(v.blocks)
+    expect(text).toContain('AI answers can be wrong. Check important ones before you rely on them.')
+    // the bot's name as Slack has it now (users.info), as everywhere the app names itself
+    expect(text).toContain(`/invite @${(h.ctx.db.query('SELECT bot_name FROM slack_config').get() as { bot_name: string }).bot_name}`)
+    expect(text).toContain('Alice Kim')
+    expect(text).toContain(`${h.url}/settings/connectors`)
+    // the team's own app: help is the team's owner or admins (no hosting service's page)
+    expect(text).toContain('owner or an admin')
+    expect(text).not.toContain('/help')
+    // nothing of Slack's own text or of another person in it; no mention markup
+    expect(text).not.toMatch(/<!(here|channel|everyone)>|<@U/)
+    // not linked: how to link
+    home('U0NOMAIL')
+    const u = viewOf((await waitFor(() => publishedTo('U0NOMAIL').at(-1)))!)
+    expect(JSON.stringify(u.blocks)).toContain('not linked to a')
+    expect(JSON.stringify(u.blocks)).not.toContain('Alice Kim')
+    // the Messages tab, another workspace, another app: nothing published
+    const n = fake.of('views.publish').length
+    home('U0BOB', { tab: 'messages' })
+    home('U0BOB', { team: 'T0OTHER' })
+    home('U0BOB', { appId: 'A0OTHER' })
+    await Bun.sleep(300)
+    expect(fake.of('views.publish').length).toBe(n)
+  })
+
+  test('the manifest turns the Home tab on and subscribes to app_home_opened (no new scope)', () => {
+    const m = slackManifest()
+    expect(m.features.app_home).toEqual({ home_tab_enabled: true, messages_tab_enabled: true, messages_tab_read_only_enabled: false })
+    expect(m.settings.event_subscriptions.bot_events).toEqual(['app_mention', 'message.im', 'app_home_opened'])
+    expect(m.oauth_config.scopes.bot).toEqual(['app_mentions:read', 'channels:history', 'channels:read', 'chat:write', 'groups:history', 'groups:read', 'im:history', 'im:write', 'users:read', 'users:read.email'])
+  })
+
+  test('every language has every Home text, with the disclaimer', async () => {
+    const { HOME_TEXT, homeView } = await import('../../server/src/integrations/slack/home')
+    for (const [k, v] of Object.entries(HOME_TEXT)) for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) expect([k, l, !!v[l]]).toEqual([k, l, true])
+    for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
+      const s = JSON.stringify(homeView({ locale: l, bot: 'trina-ax', linkedAs: null, origin: null, official: true }).blocks)
+      expect(s).toContain(HOME_TEXT.disclaimer[l])
+      expect(s).not.toMatch(/\{(product|bot|name|url)\}/)
+    }
+    // the official app: the hosting service's help page; a name with markup stays plain
+    const s = JSON.stringify(homeView({ locale: 'en', bot: 'trina-ax', linkedAs: '<!channel> *x*', origin: 'https://t.example', official: true }).blocks)
+    expect(s).toContain('/help|')
+    expect(s).not.toContain('<!channel>')
+  })
+})
+
+describe('removed while Slack is asked (a question in flight)', () => {
+  test('nothing of the workspace is written again after Remove deleted it: no one-time link, no chat, no request', async () => {
+    expect((await call('dana', 'PUT', '/api/admin/slack/tokens', await tokens())).status).toBe(200)
+    expect((await call('dana', 'POST', '/api/admin/slack/enabled', { enabled: true })).json.enabled).toBe(true)
+    await waitFor(async () => (await call('dana', 'GET', '/api/admin/slack')).json.state === 'connected')
+    const count = (t: string) => (h.ctx.db.query(`SELECT count(*) n FROM ${t}`).get() as { n: number }).n
+    // an unlinked person asks; Slack answers who they are only after Remove ran
+    h.ctx.db.query("DELETE FROM slack_links WHERE slack_user_id = 'U0NOMAIL'").run()
+    h.ctx.db.query("DELETE FROM slack_link_tokens WHERE slack_user_id = 'U0NOMAIL'").run()
+    fake.failNext['users.info'] = { delayMs: 600, match: (a) => a.user === 'U0NOMAIL' }
+    const sent = linksTo('U0NOMAIL').length
+    mention('U0NOMAIL', 'hello')
+    await waitFor(() => fake.of('users.info').some((c) => c.args.user === 'U0NOMAIL'))
+    expect((await call('dana', 'DELETE', '/api/admin/slack')).status).toBe(200)
+    await Bun.sleep(900)
+    for (const t of ['slack_link_tokens', 'slack_threads', 'slack_requests', 'slack_links']) expect([t, count(t)]).toEqual([t, 0])
+    expect(linksTo('U0NOMAIL').length).toBe(sent)
+  })
+})
+
+describe('the own app\'s bot token is refused by Slack', () => {
+  test('Admin says so in a state of its own (not Connected) and offers new tokens; saving tokens again clears it', async () => {
+    expect((await call('dana', 'PUT', '/api/admin/slack/tokens', await tokens())).status).toBe(200)
+    expect((await call('dana', 'POST', '/api/admin/slack/enabled', { enabled: true })).json.enabled).toBe(true)
+    expect(await waitFor(async () => (await call('dana', 'GET', '/api/admin/slack')).json.state === 'connected')).toBe(true)
+    // Slack refuses the bot token at the next post (revoked in the app's settings)
+    fake.failNext['chat.postEphemeral'] = { error: 'token_revoked' }
+    mention('U0ALICE', say('Does the bot still post?'))
+    const bad = await waitFor(async () => { const v = (await call('dana', 'GET', '/api/admin/slack')).json; return v.lastError === 'bot_refused' ? v : null }, { timeoutMs: 15_000 })
+    expect(bad).toMatchObject({ mode: 'own', state: 'error', lastError: 'bot_refused', tokens: true })
+    expect((h.ctx.db.query("SELECT count(*) n FROM audit_log WHERE action = 'slack.bot_token_refused'").get() as { n: number }).n).toBe(1)
+    // a socket that reconnects does not turn it back into "Connected"
+    await Bun.sleep(300)
+    expect((await call('dana', 'GET', '/api/admin/slack')).json).toMatchObject({ state: 'error', lastError: 'bot_refused' })
+    // new tokens: the problem is gone
+    expect((await call('dana', 'PUT', '/api/admin/slack/tokens', await tokens())).status).toBe(200)
+    expect(await waitFor(async () => { const v = (await call('dana', 'GET', '/api/admin/slack')).json; return v.state === 'connected' && v.lastError === null })).toBe(true)
+  })
+
+  test('revoked in Slack (auth.revoke): the scopes check at start and every 10 minutes says so too; a rate limit or a Slack error does not (QA TC-2140)', async () => {
+    const admin = async () => (await call('dana', 'GET', '/api/admin/slack')).json
+    expect(await admin()).toMatchObject({ state: 'connected', lastError: null })
+    const before = (h.ctx.db.query("SELECT count(*) n FROM audit_log WHERE action = 'slack.bot_token_refused'").get() as { n: number }).n
+    // not about the token: nothing changes
+    for (const error of ['ratelimited', 'internal_error', 'fatal_error']) {
+      fake.failNext['auth.test'] = { error }
+      await slackOf(h.ctx).checkBotScopes()
+      expect(await admin()).toMatchObject({ state: 'connected', lastError: null })
+    }
+    // Slack's answers for a revoked token: the state of its own, with "Replace tokens"
+    for (const error of ['account_inactive', 'token_revoked', 'invalid_auth', 'not_authed']) {
+      fake.failNext['auth.test'] = { error }
+      await slackOf(h.ctx).checkBotScopes()
+      expect({ error, v: await admin() }).toMatchObject({ error, v: { mode: 'own', state: 'error', lastError: 'bot_refused', tokens: true } })
+      expect((await call('dana', 'PUT', '/api/admin/slack/tokens', await tokens())).status).toBe(200)
+      expect(await waitFor(async () => { const v = await admin(); return v.state === 'connected' && v.lastError === null })).toBe(true)
+    }
+    expect((h.ctx.db.query("SELECT count(*) n FROM audit_log WHERE action = 'slack.bot_token_refused'").get() as { n: number }).n).toBe(before + 4)
+    // another token checked before it is saved (a wrong one pasted, Slack: invalid_auth) says nothing about the saved one
+    expect((await call('dana', 'PUT', '/api/admin/slack/tokens', await tokens('xoxb-999-888-' + 'w'.repeat(24)))).status).toBe(400)
+    expect(await admin()).toMatchObject({ state: 'connected', lastError: null })
   })
 })

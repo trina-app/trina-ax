@@ -7,6 +7,7 @@
 import path from 'node:path'
 import { REPO_ROOT } from '../app-config'
 import { STARTS, type VideoDoc } from './layout'
+import { PROMO_FONT_FILE } from './template'
 
 export const AUDIO_DIR = path.join(REPO_ROOT, 'resources', 'promo-video', 'audio')
 
@@ -32,6 +33,16 @@ export const SOUNDS: Sound[] = [
   { name: 'impact', kind: 'sfx', duration: 2.3, peak: 0.506 },
   { name: 'chime', kind: 'sfx', duration: 1.4, peak: 0.097 },
 ]
+
+/** What an MP4 render reads from the version folder, relative to it: the font and every sound. A Linux bundle must carry
+ * them (scripts/build-bundle.ts linuxBundleFiles: the build stops without one), and render.ts offers the MP4 only when
+ * all are there. */
+export const PROMO_RENDER_FILES: readonly string[] = [
+  `resources/promo-video/fonts/${PROMO_FONT_FILE}`,
+  ...SOUNDS.map((s) => `resources/promo-video/audio/${s.name}.m4a`),
+]
+/** Goes with the sounds in a bundle: each file's source and licence. */
+export const PROMO_AUDIO_SOURCES = 'resources/promo-video/audio/SOURCES.md'
 const byName = new Map(SOUNDS.map((s) => [s.name, s]))
 
 export interface AudioCue { id: string; file: string; start: number; volume: number }
@@ -40,6 +51,8 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000
 /** When the sounds play: the music from frame 0, each effect peaking on its hit (the template's beats). */
 export function audioCues(doc: Pick<VideoDoc, 'music' | 'hook' | 'proof'>): AudioCue[] {
   const at = (file: string, hit: number, volume: number, id: string): AudioCue => ({ id, file, start: r3(Math.max(0, hit - (byName.get(file)?.peak ?? 0))), volume })
+  // no music: a silent video, in the player and the MP4 alike (the player plays nothing without a bed)
+  if (doc.music === 'none') return []
   const cues: AudioCue[] = [{ id: 'bed', file: `bed-${doc.music}`, start: 0, volume: 0.8 }]
   cues.push(doc.hook.mode === 'strike' ? at('hit', 2.0, 0.5, 'sfx-slam') : at('click', 1.5, 0.45, 'sfx-swap'))
   cues.push(at('whoosh', STARTS[1], 0.35, 'sfx-seam1'), at('whoosh-short', STARTS[2], 0.32, 'sfx-seam2'), at('whoosh-short', STARTS[3], 0.22, 'sfx-seam3'))

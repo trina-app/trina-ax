@@ -9,28 +9,39 @@
 //   and the card goes; the history forgets the
 //   project on its private chats; a project that is not found any more (deleted by someone else, or no longer mine to
 //   see) just leaves the list, and my chats keep it, as the server does.
+// - members only (docs/DECISIONS.md "Project contents only for members"): the list asks with manage=1; the owner's or
+//   an admin's card of a project they are not in has 이름 바꾸기, 멤버 and 삭제 (Project.canManage), no "not a member" tag;
+//   its instructions do not come, so the card says "멤버만 내용을 볼 수 있어요." with a lock (nothing while it is in the
+//   trash), not "지침이 없어요."; a team project nobody active is in says "남은 멤버 없음"; deleting a team project in
+//   projects/ moves it to the trash (its own confirm, the card stays and says so), and deleting one in the trash is
+//   for good.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { MemoryRouter } from 'react-router-dom'
+import { useEffect } from 'react'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import type { Chat, Project } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
 import { ProjectList } from '../../src/pages/Projects'
 import { DialogHost } from '../../src/components/ui'
 import { useChats } from '../../src/store/chats'
 import { useProjects } from '../../src/store/projects'
+import { useSession } from '../../src/store/session'
 import { useUi } from '../../src/store/ui'
 import { installDom, mount, removeDom, type FakeElement, type Mounted } from './dom-host'
 
 const ko = (k: Parameters<typeof translate>[1], p?: Parameters<typeof translate>[2]) => translate('ko', k, p)
 const MINE = '01900000-0000-7000-8000-000000000011', SHARED = '01900000-0000-7000-8000-000000000012', READ_ONLY = '01900000-0000-7000-8000-000000000013'
+const NEW = '01900000-0000-7000-8000-000000000014'
 const ORIGIN = 'https://team.acme.example'
 const project = (id: string, name: string, o: Partial<Project> = {}): Project =>
   ({ id, name, folderPath: `shared/${name.toLowerCase().replace(/ /g, '-')}`, instructions: '', createdBy: null, createdAt: '2026-11-03T00:00:00.000Z', canEdit: true, ...o })
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
 let list: Project[] = []
+/** the server says the caller may bring a trashed project back (Project.canRestore) */
+let restorable = false
 /** the server's own view of a project now, where it differs from the list (null: gone) */
 let now: Record<string, Project | null> = {}
-const calls: { key: string; body: unknown }[] = []
+const calls: { key: string; url: string; body: unknown }[] = []
 const copied: string[] = []
 const realFetch = globalThis.fetch
 const realNavigator = globalThis.navigator
@@ -43,12 +54,14 @@ beforeAll(() => {
   Object.defineProperty(globalThis, 'navigator', { configurable: true, writable: true, value: { ...realNavigator, clipboard: { writeText: async (s: string) => void copied.push(s) } } })
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const key = `${init?.method ?? 'GET'} ${String(input).split('?')[0]}`
-    calls.push({ key, body: init?.body ? JSON.parse(String(init.body)) : undefined })
+    calls.push({ key, url: String(input), body: init?.body ? JSON.parse(String(init.body)) : undefined })
     if (key === 'GET /api/projects') return json(200, { items: list })
+    // a new project from the form (?new=1): the server's answer
+    if (key === 'POST /api/projects') return json(201, project(NEW, 'Acme beta', { folderPath: 'projects/acme-beta' }))
     // the members dialog (project-members.test.tsx has the rest)
     if (key === 'GET /api/people') return json(200, { people: [{ id: 'mia', name: 'Mia' }, { id: 'sora', name: 'Sora' }] })
     if (key.endsWith('/access')) return json(200, { editable: true, rulesHash: 'h1', people: 3, otherRules: [], participants: [{ subjectType: 'user', subjectId: 'mia', name: 'Mia', creator: true }, { subjectType: 'user', subjectId: 'sora', name: 'Sora' }] })
-    if (key === 'POST /api/projects/access-preview') return json(200, { people: 2, added: 0, removed: 1, files: 0, othersFiles: 0, sharedChats: 0, skills: 0 })
+    if (key === 'POST /api/projects/access-preview') return json(200, { people: 2, added: 0, removed: 1, removedNames: ['Sora'], files: 0, othersFiles: 0, sharedChats: 0, skills: 0 })
     if (key.endsWith('/participants')) {
       // the project as the server says it after the save (the dialog reads it again)
       const pid = key.split('/').at(-2)!
@@ -60,7 +73,18 @@ beforeAll(() => {
     if (!p && key.startsWith('GET /api/projects/')) return json(404, { error: { code: 'not_found', message: 'not found' } })
     if (key.startsWith('GET /api/projects/')) return json(200, p)
     if (key.startsWith('PATCH /api/projects/') && p) return json(200, { ...p, ...(JSON.parse(String(init!.body)) as object) })
-    if (key.startsWith('DELETE /api/projects/') && p) return new Response(null, { status: 204 })
+    // a team project in projects/ goes to the trash first (it stays, inTrash); a second DELETE (or any other): for good
+    if (key.startsWith('DELETE /api/projects/') && p) {
+      now[id] = /^projects\/[^/]+$/.test(p.folderPath) && !p.inTrash ? { ...p, inTrash: true, audience: 0, membersEditable: false, ...(restorable ? { canRestore: true as const } : {}) } : null
+      return new Response(null, { status: 204 })
+    }
+    if (key.startsWith('POST /api/projects/') && key.endsWith('/restore')) {
+      const pid = key.split('/').at(-2)!
+      const back = { ...(now[pid] ?? list.find((x) => x.id === pid)!), inTrash: false }
+      delete (back as Partial<Project>).canRestore
+      now[pid] = back
+      return json(200, back)
+    }
     return json(500, { error: { code: 'internal', message: `no route ${key}` } })
   }) as unknown as typeof fetch
 })
@@ -74,8 +98,11 @@ afterAll(() => {
 beforeEach(() => {
   list = [project(MINE, 'Acme launch'), project(SHARED, 'Acme sales', { sharedChats: 2 }), project(READ_ONLY, 'Acme finance', { canEdit: false })]
   now = {}
+  restorable = false
   calls.length = 0
   copied.length = 0
+  // the list is kept between visits (store/projects.ts managed): each test starts from a first visit
+  useProjects.getState().reset()
 })
 
 const page = () => mount(<MemoryRouter><ProjectList /><DialogHost /></MemoryRouter>)
@@ -105,8 +132,8 @@ describe('the Projects list', () => {
       expect(more.closest('a')).toBeNull()
       expect(card(m, 'Acme launch').querySelector('a')?.getAttribute('href')).toBe(`/projects/${MINE}`)
       expect(await open(m, 'Acme launch')).toEqual([
-        ['project-card-rename', ko('chat.rename')],
         ['project-card-copy-link', ko('rooms.menu.copyLink')],
+        ['project-card-rename', ko('chat.rename')],
         ['project-card-delete', ko('common.delete')],
       ])
       await m.click(within(card(m, 'Acme launch'), 'project-card-menu')!)
@@ -122,16 +149,23 @@ describe('the Projects list', () => {
     try {
       await loaded(m)
       expect(await open(m, 'Acme sales')).toEqual([
+        ['project-card-copy-link', ko('rooms.menu.copyLink')],
         ['project-card-rename', ko('chat.rename')],
         ['project-card-members', ko('projects.participants')],
-        ['project-card-copy-link', ko('rooms.menu.copyLink')],
-        ['project-card-delete', ko('common.delete')],
+        // a team project in projects/ goes to the trash: the item says so, as its confirm asks (QA TC-1064)
+        ['project-card-delete', ko('files.moveToTrash')],
       ])
       await m.click(within(card(m, 'Acme sales'), 'project-card-members')!)
       await m.until(() => m.find('participant-user-sora'), 'the members dialog')
       expect(m.html()).toContain(ko('projects.membersTitle', { name: 'Acme sales' }))
       await m.click('participant-remove-user-sora')
+      // Save waits for the dry run of these picks (QA TC-3092)
+      await m.until(() => !m.get('project-members-save').hasAttribute('disabled'), 'Save on', 3000)
       await m.click('project-members-save')
+      // taking someone out asks first, by name (QA TC-1067)
+      await m.until(() => m.find('project-narrow-line'), 'who loses access')
+      expect(m.get('project-narrow-line').textContent).toBe(ko('projects.loseAccess', { n: 1, names: 'Sora' }))
+      await m.click('dialog-confirm')
       await m.until(() => !m.find('project-members-dialog'), 'the dialog closed')
       expect(calls.find((c) => c.key === `PUT /api/projects/${SHARED}/participants`)?.body).toEqual({ participants: [], expectedHash: 'h1' })
       expect(useProjects.getState().byId[SHARED]?.audience).toBe(2)
@@ -175,7 +209,7 @@ describe('the Projects list', () => {
       await m.type(field, '  Acme launch 2027 ')
       await m.click('dialog-confirm')
       await m.until(() => cards(m).some((c) => c.textContent?.includes('Acme launch 2027')), 'the new name on the card')
-      expect(calls.filter((c) => c.key.startsWith('PATCH'))).toEqual([{ key: `PATCH /api/projects/${MINE}`, body: { name: 'Acme launch 2027' } }])
+      expect(calls.filter((c) => c.key.startsWith('PATCH')).map(({ key, body }) => ({ key, body }))).toEqual([{ key: `PATCH /api/projects/${MINE}`, body: { name: 'Acme launch 2027' } }])
       expect(useProjects.getState().byId[MINE]?.name).toBe('Acme launch 2027')
     } finally {
       await m.unmount()
@@ -214,7 +248,7 @@ describe('the Projects list', () => {
       await open(m, 'Acme sales')
       await m.click(within(card(m, 'Acme sales'), 'project-card-delete')!)
       const dialog = await m.until(() => m.container.ownerDocument!.body.querySelector('[role="dialog"]'), 'the confirm')
-      // the trash by the sidebar's name for it (no copy of it in the sentence), the team's days (the default here)
+      // the trash by the Trina list's name for it (no copy of it in the sentence), the team's days (the default here)
       expect(dialog.textContent).toContain(ko('projects.deleteBodyShared', { days: 7, trash: ko('sidebar.trash') }))
       expect(dialog.textContent).toContain(`"${ko('sidebar.trash')}"`)
       // no red line that says they are deleted for good
@@ -266,6 +300,214 @@ describe('the Projects list', () => {
     } finally {
       await m.unmount()
       useChats.setState({ chats: chatsBefore })
+    }
+  })
+})
+
+describe('members only (docs/DECISIONS.md "Project contents only for members")', () => {
+  const OUTSIDE = '01900000-0000-7000-8000-000000000014', ORPHAN = '01900000-0000-7000-8000-000000000015', TRASHED = '01900000-0000-7000-8000-000000000016'
+  const outside = (o: Partial<Project> = {}) => project(OUTSIDE, 'Acme legal', { folderPath: 'projects/acme-legal', member: false, canEdit: false, canManage: true, membersEditable: true, audience: 2, ...o })
+  const loaded4 = (m: Mounted) => m.until(() => cards(m).length === 4, 'the cards')
+
+  test('the list asks with manage=1; a card of a project I am not in: rename, members, copy link, delete, and no tag', async () => {
+    list = [...list, outside()]
+    const m = await page()
+    try {
+      await loaded4(m)
+      expect(calls.find((c) => c.key === 'GET /api/projects')!.url).toContain('manage=1')
+      expect(await open(m, 'Acme legal')).toEqual([
+        ['project-card-copy-link', ko('rooms.menu.copyLink')],
+        ['project-card-rename', ko('chat.rename')],
+        ['project-card-members', ko('projects.participants')],
+        ['project-card-delete', ko('files.moveToTrash')],
+      ])
+      expect([ko('files.moveToTrash'), translate('en', 'files.moveToTrash')]).toEqual(['휴지통으로 옮기기', 'Move to trash'])
+      expect(within(card(m, 'Acme legal'), 'project-card-state')).toBeNull()
+      // the rename is the small prompt and sends the name only
+      await m.click(within(card(m, 'Acme legal'), 'project-card-rename')!)
+      const dialog = await m.until(() => m.container.ownerDocument!.body.querySelector('[role="dialog"]'), 'the prompt')
+      await m.type(dialog.querySelector('input') as unknown as FakeElement, 'Acme legal 2027')
+      await m.click('dialog-confirm')
+      await m.until(() => cards(m).some((c) => c.textContent?.includes('Acme legal 2027')), 'the new name')
+      expect(calls.filter((c) => c.key.startsWith('PATCH'))).toEqual([{ key: `PATCH /api/projects/${OUTSIDE}`, url: `/api/projects/${OUTSIDE}`, body: { name: 'Acme legal 2027' } }])
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  test('a card of a project I am not in: a lock and "멤버만 내용을 볼 수 있어요." in place of its instructions, never "지침이 없어요."', async () => {
+    list = [...list, outside()]
+    const m = await page()
+    try {
+      await loaded4(m)
+      const about = (name: string) => within(card(m, name), 'project-card-about')!
+      // its instructions do not come to me, so the card says why there are none, in plain words, with the lock
+      expect(about('Acme legal').textContent).toBe(ko('projects.cardMembersOnly'))
+      expect(ko('projects.cardMembersOnly')).toBe('멤버만 내용을 볼 수 있어요.')
+      expect(translate('en', 'projects.cardMembersOnly')).toBe("Only members can see what's inside.")
+      expect(about('Acme legal').querySelector('svg')?.getAttribute('aria-hidden')).toBe('true')
+      // in the same two lines' room, faint
+      expect(about('Acme legal').getAttribute('class')).toContain('min-h-[2lh]')
+      expect(about('Acme legal').getAttribute('class')).toContain('text-faint')
+      // a project of mine without instructions still says so, without the lock
+      expect(about('Acme launch').textContent).toBe(ko('projects.noInstructions'))
+      expect(about('Acme launch').querySelector('svg')).toBeNull()
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  test('a team project nobody active is in: "남은 멤버 없음" in place of a count (QA TC-1012)', async () => {
+    list = [...list, outside({ id: ORPHAN, name: 'Acme old', folderPath: 'projects/acme-old', audience: 0 })]
+    const m = await page()
+    try {
+      await loaded4(m)
+      // the card's who-sees line says it (dev's cards say who sees it in place of the folder path)
+      expect(within(card(m, 'Acme old'), 'project-card-who')!.textContent).toBe(ko('projects.noMembers'))
+      expect(within(card(m, 'Acme old'), 'project-card-state')).toBeNull()
+      expect(ko('projects.noMembers')).toBe('남은 멤버 없음')
+      // a personal project with nobody else: nothing said
+      expect(within(card(m, 'Acme launch'), 'project-card-state')).toBeNull()
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  test('delete a team project in projects/ I am not in: "휴지통으로 옮길까요?", then its card goes (Files › Trash has it, QA TC-1061)', async () => {
+    list = [...list, outside()]
+    const m = await page()
+    try {
+      await loaded4(m)
+      await open(m, 'Acme legal')
+      await m.click(within(card(m, 'Acme legal'), 'project-card-delete')!)
+      const dialog = await m.until(() => m.container.ownerDocument!.body.querySelector('[role="dialog"]'), 'the confirm')
+      expect(dialog.textContent).toContain(ko('projects.trashTitle', { name: 'Acme legal' }))
+      expect(ko('projects.trashTitle', { name: 'Acme legal' })).toBe("'Acme legal' 프로젝트를 휴지통으로 옮길까요?")
+      expect(dialog.textContent).toContain(ko('projects.trashBody'))
+      // what happens, and who can bring it back (QA TC-1062: its creator too)
+      expect(ko('projects.trashBody')).toBe('관리자나 만든 사람이 되돌릴 때까지 멤버도 파일과 공유 채팅을 열 수 없어요.')
+      expect(translate('en', 'projects.trashBody')).toBe("Members can't open its files or shared chats until an admin or its creator restores it.")
+      expect(m.get('dialog-confirm').textContent).toBe(ko('files.moveToTrash'))
+      // no checkbox to choose the folder: it always goes with the project
+      expect(m.find('project-delete-trash-folder')).toBeNull()
+      await m.click('dialog-confirm')
+      await m.until(() => cards(m).length === 3, 'the card to go')
+      expect(calls.filter((c) => c.key === `DELETE /api/projects/${OUTSIDE}`).map((c) => c.url)).toEqual([`/api/projects/${OUTSIDE}`])
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  // docs/decisions/20261126-shared-menus.md: the trash says so with Undo when the server says I may bring it back
+  for (const may of [true, false])
+    test(`to the trash: "moved to the trash"${may ? ' with Undo, which brings it back' : ', no Undo for someone who may not restore it'}`, async () => {
+      list = [...list, outside()]
+      restorable = may
+      useUi.setState({ toasts: [] })
+      const m = await page()
+      try {
+        await loaded4(m)
+        await open(m, 'Acme legal')
+        await m.click(within(card(m, 'Acme legal'), 'project-card-delete')!)
+        await m.until(() => m.find('dialog-confirm'), 'the confirm')
+        await m.click('dialog-confirm')
+        const said = await m.until(() => useUi.getState().toasts.find((x) => x.text === ko('projects.trashedToast', { name: 'Acme legal' })), 'the toast')
+        expect(ko('projects.trashedToast', { name: 'Acme legal' })).toBe("'Acme legal' 프로젝트를 휴지통으로 옮겼어요.")
+        if (!may) return void expect(said.action).toBeUndefined()
+        expect(said.action?.label).toBe(ko('common.undo'))
+        said.action!.run()
+        await m.until(() => calls.some((c) => c.key === `POST /api/projects/${OUTSIDE}/restore`), 'the restore')
+        await m.until(() => useProjects.getState().byId[OUTSIDE]?.inTrash === false, 'out of the trash')
+      } finally {
+        await m.unmount()
+      }
+    })
+
+  test('the trash confirm says where it goes and for how many days the team keeps it (QA TC-4971)', async () => {
+    list = [...list, outside()]
+    const before = useSession.getState().status
+    useSession.setState({ status: { kind: 'signed-in', me: { user: { id: 'u', role: 'member' }, team: { trashRetentionDays: 14 } } } } as never)
+    const m = await page()
+    try {
+      await loaded4(m)
+      await open(m, 'Acme legal')
+      await m.click(within(card(m, 'Acme legal'), 'project-card-delete')!)
+      const dialog = await m.until(() => m.container.ownerDocument!.body.querySelector('[role="dialog"]'), 'the confirm')
+      const words = { days: 14, files: ko('files.title'), trash: ko('files.trash') }
+      expect(dialog.textContent).toContain(ko('projects.trashBodyDays', words))
+      expect(ko('projects.trashBodyDays', words)).toBe('멤버는 이 프로젝트의 파일과 공유 채팅을 열 수 없어요. 드라이브 › 휴지통에 14일 동안 남고, 그동안 관리자나 만든 사람이 되돌릴 수 있어요.')
+      expect(translate('en', 'projects.trashBodyDays', { days: 14, files: 'Drive', trash: 'Trash' })).toBe("Members can't open its files or shared chats. It stays in Drive › Trash for 14 days, where an admin or its creator can restore it.")
+      expect(translate('en', 'projects.trashBodyDays', { days: 1, files: 'Drive', trash: 'Trash' })).toContain('for 1 day,')
+      expect(dialog.textContent).not.toContain('30')
+    } finally {
+      await m.unmount()
+      useSession.setState({ status: before })
+    }
+  })
+
+  // docs/decisions/20261121-projects-trash-out-of-list.md: the list beside the page has them under its Trash row
+  test('a team project in the trash has no card: neither one I was a member of nor one I only manage', async () => {
+    list = [...list, project(TRASHED, 'Acme gone', { folderPath: 'projects/acme-gone', member: false, canEdit: false, canManage: false, canDelete: false, inTrash: true, wasMember: true }),
+      project(ORPHAN, 'Acme binned', { folderPath: 'projects/acme-binned', member: false, canEdit: false, canManage: true, inTrash: true, canRestore: true })]
+    const m = await page()
+    try {
+      await m.until(() => cards(m).length === 3, 'the cards')
+      expect(calls.find((c) => c.key === 'GET /api/projects')!.url).toContain('manage=1')
+      for (const name of ['Acme gone', 'Acme binned']) expect(cards(m).some((c) => c.textContent?.includes(name))).toBe(false)
+    } finally {
+      await m.unmount()
+    }
+  })
+})
+
+// ?new=1 (Search's "New project", the 트리나 list's + and "새 프로젝트"): the form opens, also over the list already on
+// screen, and a save opens the new project's page. QA (TC-008, 2026-11-13): from the 트리나 list the save landed back on
+// the list without the new card, because closing the form dropped ?new=1 with a replace that undid the navigation
+describe('a new project asked for in the address', () => {
+  let at = ''
+  const Where = () => {
+    const l = useLocation()
+    const go = useNavigate()
+    useEffect(() => void (at = l.pathname + l.search), [l])
+    return <button type="button" onClick={() => go('/projects?new=1')} data-testid="ask-new">new</button>
+  }
+  const routed = (start: string) =>
+    mount(
+      <MemoryRouter initialEntries={[start]}>
+        <Where />
+        <Routes>
+          <Route path="/projects" element={<ProjectList />} />
+          <Route path="/projects/:id" element={<p data-testid="project-page-stub">project</p>} />
+        </Routes>
+        <DialogHost />
+      </MemoryRouter>,
+    )
+
+  test('opened with ?new=1: the address drops it at once, and a save opens the new project, not the list', async () => {
+    const m = await routed('/projects?new=1')
+    try {
+      await m.until(() => m.find('project-name'), 'the form', 2000)
+      await m.until(() => at === '/projects', 'the address without ?new=1', 2000)
+      await m.type('project-name', 'Acme beta')
+      // the name-only dialog (components/NewProjectDialog.tsx)
+      await m.click('project-create')
+      await m.until(() => m.find('project-page-stub'), 'the new project page', 2000)
+      expect(at).toBe(`/projects/${NEW}`)
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  test('the list already on screen: a link to ?new=1 opens the form there too', async () => {
+    const m = await routed('/projects')
+    try {
+      await loaded(m)
+      expect(m.find('project-name')).toBeNull()
+      await m.click('ask-new')
+      await m.until(() => m.find('project-name'), 'the form', 2000)
+      await m.until(() => at === '/projects', 'the address without ?new=1', 2000)
+    } finally {
+      await m.unmount()
     }
   })
 })

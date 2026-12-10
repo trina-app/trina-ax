@@ -8,7 +8,7 @@ import { ARCHIVE_FOLDER } from '@mycel/shared'
 import { API, Locale } from '@mycel/shared/api'
 import { ask, startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { buildSubagentPrompt, buildTurnContext, buildTurnPrompt, filePlacementRule, SUBAGENT_PLACEMENT_RULE, templatesFolder, type PromptInput } from '../../server/src/chat/prompt'
-import { areaSubfolders, looseArea, placementNote, plainFolderName, PLACEMENT_FOLDERS_MAX } from '../../server/src/chat/file-placement'
+import { areaSubfolders, looseArea, ONLY_NAMED, placementNote, plainFolderName, PLACEMENT_FOLDERS_MAX } from '../../server/src/chat/file-placement'
 
 setDefaultTimeout(60_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -17,7 +17,7 @@ const NOTE = 'Note from the server (the user did not write this):'
 let h: Harness
 const socks: Record<string, TestSocket> = {}
 beforeAll(async () => {
-  h = await startHarness({ name: 'b-chat-file-placement', askUserTimeoutMs: 4000, turnTimeoutMs: 60_000 })
+  h = await startHarness({ name: 'b-chat-file-placement', askUserTimeoutMs: 4000, stallTimeoutMs: 60_000 })
   for (const u of ['alice', 'dana']) { socks[u] = await h.ws(u, { windowId: `win-fp-${u}` }); await socks[u]!.next('hello') }
 })
 afterAll(async () => { for (const s of Object.values(socks)) s.close(); await h?.close() })
@@ -35,15 +35,13 @@ describe('the rule in the instructions', () => {
   })
 
   test('every app language: the chat, a resumed session\'s turn context and a room session have it; sub-agents get only the note\'s line', () => {
-    expect(Locale.options).toEqual(['ko', 'en', 'id', 'ja', 'es'])
+    expect(Locale.options).toEqual(['ko', 'en', 'id', 'ja', 'es', 'zh'])
     for (const locale of Locale.options) {
       // the archive folder's word follows the templates folder's language (the team's); without one, the names there
       const t = templatesFolder(h.ctx.files, h.ctx.files.principal('alice'))
       const rule = filePlacementRule(true, t ? ARCHIVE_FOLDER[t.locale] : null)
       expect(buildTurnPrompt(h.ctx.files, input(locale))).toContain(rule)
       expect(buildTurnContext(h.ctx.files, input(locale))).toContain(rule)
-      const room = input(locale, { room: { name: 'sales', kind: 'team', members: 3, asker: 'Alice Kim' }, roomReadable: () => true })
-      expect(buildTurnPrompt(h.ctx.files, room)).toContain(rule)
       const sub = buildSubagentPrompt(h.ctx.files, input(locale), ['read', 'write', 'move_files'])
       expect(sub).not.toContain('Where files go:')
       expect(sub).toContain(SUBAGENT_PLACEMENT_RULE)
@@ -64,8 +62,8 @@ describe('the rule in the instructions', () => {
     // finished work goes to 보관 in its own area when the person asks to tidy up (docs/DECISIONS.md "Team folder basics")
     expect(RULE).toContain('When the user asks to tidy up, finished work (a closed project\'s files, past events, old versions) moves into a "보관" subfolder of its own area (shared/보관/, groups/<name>/보관/, projects/<name>/보관/)')
     // without delete_files: no promise of a delete, and where the person deletes (bug 4); with it, only through it
-    expect(RULE).toContain('you cannot delete files here: the user deletes them on the Files screen')
-    expect(filePlacementRule(true, ARCHIVE_FOLDER.ko, true)).toContain('only with delete_files (to the team trash, after their yes on its card)')
+    expect(RULE).toContain('you cannot delete files here: the user deletes them in Drive')
+    expect(filePlacementRule(true, ARCHIVE_FOLDER.ko, true)).toContain('only with delete_files (to the team trash, with Undo under your answer)')
     // no duplicate; the server's note is the server's; one line on where it went, and the wider audience said
     expect(RULE).toContain('Move rather than copy')
     expect(RULE).toContain('the server adds a note about it at the end of that save\'s result (only ever about a file you just saved)')
@@ -81,7 +79,7 @@ describe('the rule in the instructions', () => {
     const t = templatesFolder(h.ctx.files, h.ctx.files.principal('alice'))
     expect(buildTurnPrompt(h.ctx.files, input('ko', { tools: [] }))).toContain(filePlacementRule(false, t ? ARCHIVE_FOLDER[t.locale] : null))
     // a team without a templates folder: the archive folder is named like the folders already there
-    expect(filePlacementRule(true, null)).toContain('into an archive subfolder of its own area (in shared/, a group\'s folder or a project\'s folder), named in the language of the folder names there ("보관" in Korean, "Archive" in English)')
+    expect(filePlacementRule(true, null)).toContain('into an archive subfolder of its own area (in shared/, a group\'s folder or a project\'s folder), named in the language of the folder names there ("보관" in Korean, "Archive" in English, "Arsip" in Indonesian, "アーカイブ" in Japanese, "Archivo" in Spanish, "归档" in Chinese)')
     expect(plain).toContain('belongs into a "보관" subfolder')
   })
 })
@@ -123,7 +121,8 @@ describe('folder names in the note', () => {
 
     // a folder the person may only read is no place for the file
     fs.mkdirSync(path.join(h.team, base, 'Readonly'), { recursive: true })
-    h.ctx.db.query("INSERT INTO folders (id, path) VALUES ('f_fp_ro', ?)").run(`${base}/Readonly`)
+    // (limited: access adds up, so "everyone reads" under a folder where everyone writes needs the limit)
+    h.ctx.db.query("INSERT INTO folders (id, path, limited) VALUES ('f_fp_ro', ?, 1)").run(`${base}/Readonly`)
     h.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES ('r_fp_ro', 'f_fp_ro', 'everyone', NULL, 'read')").run()
     expect(areaSubfolders(h.ctx.files, alice, base).names).not.toContain('Readonly')
     expect(areaSubfolders(h.ctx.files, h.ctx.files.principal('dana'), base).names).toContain('Readonly') // the owner writes everywhere
@@ -150,6 +149,8 @@ describe('folder names in the note', () => {
     expect(note).not.toContain('gone.md')
     expect(note).not.toContain('todo.md')
     expect(note).not.toContain('etc-link') // a link in shared/
+    // only the new file it names: never its source or other files there (AI flow FL-15, 2026-11-17)
+    expect(note).toEndWith(ONLY_NAMED)
     expect(placementNote(h.ctx.files, h.ctx.files.principal('alice'), ['users/alice/todo.md'])).toBe('')
   })
 })
@@ -195,7 +196,7 @@ describe('the note in a chat turn', () => {
     const sent2 = await h.api('alice').call(API.sendMessage, { params: { id: c2 }, body: { clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [], content: fake(
       { tool: 'move_files', args: { paths: ['users/alice/견적/acme2/quote.html'], to_folder: 'shared/Sales/Quotes/acme2' }, sayResult: true }) } })
     const card2 = await socks.alice!.next('turn.request', (f) => f.data.turnId === sent2.turnId)
-    expect((card2.data.request as { question: string }).question).toMatch(/새로 만들 shared\/Sales\/Quotes\/acme2 폴더|shared\/Sales\/Quotes\/acme2, a new folder/)
+    expect((card2.data.request as { question: string }).question).toMatch(/새로 만들 전사 공유 › Sales › Quotes › acme2 폴더|Company-wide › Sales › Quotes › acme2, a new folder/)
     await h.api('alice').call(API.answerTurn, { params: { id: sent2.turnId }, body: { kind: 'ask_user', requestId: card2.data.request.requestId, answer: 'allow' } })
     const done2 = await socks.alice!.next('message.done', (f) => f.data.messageId === sent2.assistantMessage.id, 30_000)
     expect(done2.data.message.content).toContain('Made the new folder shared/Sales/Quotes/acme2.')
@@ -218,9 +219,13 @@ describe('the note in a chat turn', () => {
     expect(named).toContain('"shared"')
     for (const no of ['"users"', '"groups"', '"projects"', '"skills"', '".system"']) expect(named).not.toContain(no)
 
-    // directly in projects/, beside the project folders (docs/DECISIONS.md "Team folder basics")
+    // directly in projects/, beside the project folders (docs/DECISIONS.md "Team folder basics"): every entry there is a
+    // project's, members only, so nobody saves there by their role, the owner neither (docs/DECISIONS.md "Project
+    // contents only for members"): refused, nothing saved, no note
     const pr = await ask(h, socks.dana!, 'dana', await chat('dana'), fake(write('projects/loose-plan.md')))
-    expect(pr.done.content).toContain(`${NOTE} "projects/loose-plan.md" was saved directly in "projects/"`)
+    expect(pr.done.content).toContain("Access denied: not found or no access: 'projects/loose-plan.md'")
+    expect(pr.done.content).not.toContain(NOTE)
+    expect(has('projects/loose-plan.md')).toBe(false)
   })
 
   test('a sub-agent\'s loose file: the note goes with the sub-agent\'s own call (the main AI\'s next call has none)', async () => {
@@ -253,19 +258,45 @@ describe('the note in a chat turn', () => {
     expect(r.done.content).not.toContain(NOTE)
   })
 
-  test('a room session names only folders everyone in the room may read', async () => {
-    // bob is not in marketing: the note names none of its subfolders in a room with him
-    const roomId = (await h.api('alice').call(API.createRoom, { body: { kind: 'group', userIds: ['bob', 'dana'] } })).id
-    const q = await h.api('alice').call(API.sendRoomMessage, { params: { id: roomId }, body: { body: `@트리나 save\n${fake(write('groups/marketing/room-loose.md'))}`, clientMessageId: 'cm-' + crypto.randomUUID(), mentions: [], fileIds: [] } })
-    const turnId = (await socks.alice!.next('room.ai.run', (f) => f.data.run.questionId === q.id, 15_000)).data.run.turnId
-    const card = await socks.alice!.next('turn.request', (f) => f.data.turnId === turnId && f.data.request.kind === 'ask_user', 15_000)
-    await h.api('alice').call(API.answerTurn, { params: { id: turnId }, body: { kind: 'ask_user', requestId: card.data.request.requestId, answer: 'allow' } })
-    await socks.alice!.next('room.ai.run', (f) => f.data.run.questionId === q.id && f.data.run.state === 'done', 30_000)
-    const answer = (await h.api('alice').call(API.listRoomMessages, { params: { id: roomId }, query: {} })).items.find((m) => m.authorKind === 'ai' && m.replyTo?.id === q.id)!
-    expect(answer.body).toContain(`${NOTE} "groups/marketing/room-loose.md" was saved directly in "groups/marketing/"`)
-    expect(answer.body).toContain('none to name here: list the folder first')
-    expect(answer.body).not.toContain('"campaigns"')
-    // the same file in a chat names them
-    expect(placementNote(h.ctx.files, h.ctx.files.principal('alice'), ['groups/marketing/room-loose.md'])).toContain('"campaigns"')
+  // AI flow FL-15 (2026-11-17): asked for a PDF of a deck in groups/마케팅/, the AI got the note for the PDF, made a
+  // folder nobody asked for and moved the PDF and the deck into it. A file made from one in the same folder stays there.
+  test('a file made from a file in the same folder gets none; made from a file elsewhere it does', async () => {
+    put('groups/marketing/deck-notes.md', '# Launch\n\n- one\n')
+    const beside = await ask(h, socks.alice!, 'alice', await chat('alice'), fake(
+      { tool: 'make_file', args: { format: 'docx', source: 'groups/marketing/deck-notes.md', output: 'groups/marketing/deck-notes.docx' }, sayResult: true }))
+    expect(beside.done.status).toBe('done')
+    expect(has('groups/marketing/deck-notes.docx')).toBe(true)
+    expect(beside.done.content).not.toContain(NOTE)
+
+    put('groups/marketing/campaigns/brief.md', '# Brief\n')
+    const away = await ask(h, socks.alice!, 'alice', await chat('alice'), fake(
+      { tool: 'make_file', args: { format: 'docx', source: 'groups/marketing/campaigns/brief.md', output: 'groups/marketing/brief.docx' }, sayResult: true }))
+    expect(has('groups/marketing/brief.docx')).toBe(true)
+    expect(away.done.content).toContain(`${NOTE} "groups/marketing/brief.docx" was saved directly in "groups/marketing/"`)
+    expect(away.done.content).toContain(ONLY_NAMED)
+  })
+
+  test('the rule: a file made from another goes next to it; nothing the user did not ask about is moved', () => {
+    expect(RULE).toContain('A file made from another one (a PDF of a deck, a copy in another format) goes next to it unless the user names another place.')
+    expect(RULE).toContain('Never move, rename or regroup files the user did not ask about.')
+  })
+
+  // AI flow FL-15, always mode on dev 552bcfd56: a new deck made next to the team's deck it had read got the note, and
+  // a turn later the AI made "발표자료" and moved the deck there unasked. A new file beside a file of its kind that the
+  // turn read there follows the folder's own way: no note. Another kind, or nothing read there, still gets it.
+  test('a new file beside a file of the same kind the turn read there gets none', async () => {
+    put('groups/marketing/team-deck.md', '# Team deck\n')
+    const beside = await ask(h, socks.alice!, 'alice', await chat('alice'), fake(
+      { tool: 'read', args: { file_path: 'groups/marketing/team-deck.md' } }, write('groups/marketing/new-deck.md')))
+    expect(beside.done.content).toContain('Created groups/marketing/new-deck.md')
+    expect(beside.done.content).not.toContain(NOTE)
+    const other = await ask(h, socks.alice!, 'alice', await chat('alice'), fake(
+      { tool: 'read', args: { file_path: 'groups/marketing/team-deck.md' } }, write('groups/marketing/new-deck.html', '<h1>x</h1>\n')))
+    expect(other.done.content).toContain(`${NOTE} "groups/marketing/new-deck.html" was saved directly in "groups/marketing/"`)
+    // a file of the same kind read in another folder (a subfolder) does not count: the note comes
+    put('groups/marketing/campaigns/plan.md', '# Plan\n')
+    const away = await ask(h, socks.alice!, 'alice', await chat('alice'), fake(
+      { tool: 'read', args: { file_path: 'groups/marketing/campaigns/plan.md' } }, write('groups/marketing/plan-copy.md')))
+    expect(away.done.content).toContain(`${NOTE} "groups/marketing/plan-copy.md" was saved directly in "groups/marketing/"`)
   })
 })

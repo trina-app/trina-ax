@@ -105,7 +105,7 @@ describe('with MYCEL_DEMO on a development server', () => {
     const anon = h.client()
     const info = await anon.call('GET', API.demoInfo.path)
     expect(info).toEqual({
-      company: 'Acme', sameQuestion: '이번 분기 예산 요약해 줘', current: null, network: false,
+      company: 'Acme', sameQuestion: '이번 분기 예산 요약해 줘', current: null, network: false, kind: 'scripted', locale: 'ko',
       personas: [
         { key: 'newHire', name: 'NEWBIE', team: '마케팅팀', intro: '오늘 입사한 신입이에요', questions: ['휴가 규정 알려줘'] },
         { key: 'lead', name: 'LEAD', team: null, intro: '팀장이에요', questions: ['이번 분기 예산 요약해 줘'] },
@@ -137,6 +137,57 @@ describe('with MYCEL_DEMO on a development server', () => {
     const old = h.client()
     old.cookie = first
     expect((await old.try('GET', API.me.path)).status).toBe(401)
+  })
+
+  // a connector sign-in started in the desktop app finishes through the app's held code only for a 'desktop' session
+  // (integrations/connections/service.ts answerReturn): a switch inside the app must not turn it into a 'web' one
+  test('the new session is the same client kind as the one it replaces; no caller can name one', async () => {
+    const kindOf = (id: string) => (h.ctx.db.query('SELECT client FROM sessions WHERE id = ?').get(id) as { client: string } | null)?.client
+    const lastLoginClient = () => JSON.parse((h.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'auth.login' ORDER BY rowid DESC LIMIT 1").get() as { detail: string }).detail).client
+
+    // the desktop app: signed in as a demo person (client 'desktop'), then switched, twice
+    const app = h.client()
+    await app.call('POST', API.login.path, { username: 'newbie', password: PW, client: 'desktop', tokenMode: 'cookie' })
+    const before = (await app.call('GET', API.me.path)).session
+    expect(before.client).toBe('desktop')
+    await app.call('POST', API.demoSwitch.path, { key: 'ceo' })
+    let me = await app.call('GET', API.me.path)
+    expect(me.user.username).toBe('boss')
+    expect(me.session.id).not.toBe(before.id)
+    expect(me.session.client).toBe('desktop')
+    expect(kindOf(me.session.id)).toBe('desktop')
+    expect(lastLoginClient()).toBe('desktop')
+    expect(kindOf(before.id)).toBeUndefined()
+    await app.call('POST', API.demoSwitch.path, { key: 'newHire' })
+    me = await app.call('GET', API.me.path)
+    expect(me.session.client).toBe('desktop')
+
+    // a browser: web stays web
+    const web = h.client()
+    await web.call('POST', API.login.path, { username: 'newbie', password: PW, client: 'web', tokenMode: 'cookie' })
+    await web.call('POST', API.demoSwitch.path, { key: 'ceo' })
+    expect((await web.call('GET', API.me.path)).session.client).toBe('web')
+    expect(lastLoginClient()).toBe('web')
+
+    // the phone app: mobile stays mobile
+    const phone = h.client()
+    await phone.call('POST', API.login.path, { username: 'newbie', password: PW, client: 'mobile', tokenMode: 'cookie' })
+    await phone.call('POST', API.demoSwitch.path, { key: 'ceo' })
+    expect((await phone.call('GET', API.me.path)).session.client).toBe('mobile')
+
+    // signed out (the free-roam gate's first sign-in): web
+    const anon = h.client()
+    await anon.call('POST', API.demoSwitch.path, { key: 'newHire' })
+    expect((await anon.call('GET', API.me.path)).session.client).toBe('web')
+
+    // a page cannot claim the desktop app's kind: the body names only the person
+    const claim = h.client()
+    const r = await claim.try('POST', API.demoSwitch.path, { key: 'newHire', client: 'desktop' })
+    expect(r.status).toBe(400)
+    expect(claim.cookie).toBeNull()
+    await web.call('POST', API.demoSwitch.path, { key: 'newHire' })
+    expect((await web.try('POST', API.demoSwitch.path, { key: 'ceo', client: 'desktop' })).status).toBe(400)
+    expect((await web.call('GET', API.me.path)).session.client).toBe('web')
   })
 
   test('an account whose password is no longer the demo password cannot be entered; unknown people are refused', async () => {

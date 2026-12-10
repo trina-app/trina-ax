@@ -57,9 +57,13 @@ type UpdateSettings struct {
 	Held *failedUpdate `json:"held,omitempty"`
 	// Rollout: a newer release the app found on the feed (its last check) waits for this server's turn in its staged
 	// roll-out (rollout.go); only while it waits
-	Rollout  *rolloutStatus `json:"rollout,omitempty"`
-	Warnings []string       `json:"warnings,omitempty"`
-	Notes    []string       `json:"notes,omitempty"`
+	Rollout *rolloutStatus `json:"rollout,omitempty"`
+	// LastRoot / LastApp: the last check of the update timer (root/update-last.json) and of the app's own hourly check
+	// (data/update-auto-check.json), each with why it did or did not install (updatelast.go)
+	LastRoot *updateLast `json:"lastRoot,omitempty"`
+	LastApp  *updateLast `json:"lastApp,omitempty"`
+	Warnings []string    `json:"warnings,omitempty"`
+	Notes    []string    `json:"notes,omitempty"`
 }
 
 type rolloutStatus struct {
@@ -76,9 +80,17 @@ func (s *UpdateSettings) autoUpdatesOn(systemd bool) bool {
 }
 
 func collectUpdateSettings(e *env, in *Install) *UpdateSettings {
-	s := &UpdateSettings{AutoUpdate: in.AutoUpdate, AllowUnsigned: in.AllowUnsigned, Deferred: readDeferred(e)}
-	if h := readFailed(e); h != nil && h.active(e.now()) {
+	s := &UpdateSettings{AutoUpdate: in.AutoUpdate, AllowUnsigned: in.AllowUnsigned, Deferred: readDeferred(e), LastRoot: readLast(e)}
+	if !in.Hosted {
+		s.LastApp = readAppLast(in.Base)
+	}
+	// a hold of the release that runs here and answers is not shown: that update went through (QA TC-334)
+	h, note := readHold(e, in)
+	if h != nil && h.active(e.now()) {
 		s.Held = h
+	}
+	if note != "" {
+		s.Notes = append(s.Notes, note)
 	}
 	systemd := in.Systemd && fileExists(systemdRunDir)
 	if systemd {
@@ -207,7 +219,27 @@ var (
 	settingsLiveTurns = func(e *env, in *Install) (int, error) { return (&updater{e: e, in: in}).launcherLiveTurns() }
 	settingsAsServer  = func(e *env, in *Install, args ...string) error { return (&tenant{e: e, in: in}).asServer(nil, args...) }
 	settingsSleep     = time.Sleep
+	settingsHealth    = func(in *Install) map[string]any { return health(in.Port, 3*time.Second) }
+	// settingsStartWait: how long a restart here waits for the server to answer /api/health again
+	settingsStartWait = 3 * time.Minute
 )
+
+// settingsWaitStarted waits until the restarted server answers /api/health (at most settingsStartWait). The next step
+// of docs/BACKUP-RESTORE.md "Going back to the version before an update" stages a restore: a server that is still
+// starting takes it at once, so that step must not run before the start is over (QA TC-2859: a restore staged 3 s
+// after `auto-update off` was put back by the starting new version and migrated again).
+func settingsWaitStarted(e *env, in *Install) bool {
+	deadline := e.now().Add(settingsStartWait)
+	for {
+		if h := settingsHealth(in); h["ok"] == true {
+			return true
+		}
+		if !e.now().Before(deadline) {
+			return false
+		}
+		settingsSleep(2 * time.Second)
+	}
+}
 
 // settingsRestart restarts the server unit when no answer runs (at most maxWait); force: after maxWait anyway.
 func settingsRestart(e *env, in *Install, maxWait time.Duration, force bool) (bool, string, error) {
@@ -343,8 +375,10 @@ func cmdUpdateSwitch(e *env, args []string, name string) (int, error) {
 			return 1, err
 		} else if !restarted {
 			notes = append(notes, why)
+		} else if !settingsWaitStarted(e, in) {
+			notes = append(notes, fmt.Sprintf("the server restarted with the new setting but does not answer yet after %s: wait until `sudo mycel-ctl status` shows it running before the next step", settingsStartWait))
 		} else {
-			notes = append(notes, "the server restarted with the new setting")
+			notes = append(notes, "the server restarted with the new setting and answers again")
 		}
 	} else {
 		notes = append(notes, "no systemd: restart `mycel-ctl supervise` to apply")
@@ -374,6 +408,12 @@ func printUpdateSettings(w io.Writer, s *UpdateSettings, in *Install, systemd bo
 	}
 	if h := s.Held; h != nil {
 		fmt.Fprintf(w, "  HELD: %s\n", h.String())
+	}
+	if l := s.LastRoot; l != nil {
+		fmt.Fprintf(w, "  last root update check: %s\n", l.String())
+	}
+	if l := s.LastApp; l != nil {
+		fmt.Fprintf(w, "  last app update check: %s\n", l.String())
 	}
 	if r := s.Rollout; r != nil {
 		loc, ok := loadZone(s.TimeZone)

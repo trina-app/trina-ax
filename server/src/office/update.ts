@@ -16,12 +16,16 @@
 //      10 minutes, like "update now" (O4, the Linux root update's rule: native/cmd/mycel-ctl/schedule.go)
 //   4. the new bundle's own installer with --update: it stops the agents, copies its app/ next to the old one, keeps
 //      the old one as app.previous, swaps, starts the server and cloudflared again
-//   5. /api/health on 127.0.0.1 must answer with the new version (and still after 15 s); otherwise roll back: stop
+//   5. /api/health on 127.0.0.1 must answer with the new version (and still after 15 s); a version that updates a large
+//      database first answers "migrating" meanwhile and is waited for, at most MIGRATE_WAIT_MS (office/health.ts; QA
+//      TC-278); otherwise roll back: stop
 //      the agents, app -> app.failed, app.previous -> app, the old version's `office.js install`, wait for the old
 //      version; that version is not tried again by the nightly run (`teamax update now` tries again)
 //   6. the release's Windows desktop installer + latest.yml into data/downloads (index.json), so the desks' app
 //      (electron-updater, generic provider) updates from the office's own Mac (offerWindows; a Linux team server does
-//      the same after each of its updates, system/windows-app.ts)
+//      the same after each of its updates, system/windows-app.ts); and the release's Mac update zip + latest-mac.yml
+//      (offerMac), so the desks' Developer ID signed Mac app updates the same way; and the Linux AppImages + latest-linux.yml
+//      and latest-linux-arm64.yml (offerLinux), so the desks' AppImages update the same way
 //
 // data/, team/, tls/ and config/ are never touched by an update (the installer keeps them; the rollback moves only
 // app folders). The updater's own files live in <home>/update/: settings.json (channel, time, paused), state.json
@@ -36,12 +40,18 @@ import { TeamSettings } from '@mycel/shared/api'
 import { defaultTimeZone, isValidTimeZone, zonedParts, zonedToUtc } from '../system/time-zone'
 import { compareVersions } from '../system/update'
 import { DEFAULT_UPDATE_WINDOW, inWindow } from '../system/update-job'
-import { rolloutTurn, type RolloutTurn } from '../system/rollout'
+import { newerHeadSeen, rolloutTurn, type RolloutTurn } from '../system/rollout'
 import { CHANNELS, decide, DEFAULT_FEED, fileUrl, manifestUrl, OFFICE_RELEASE_KEYS, ReleaseError, verifyRelease, VERSION_RE, type Channel, type OfficeRelease, type ReleaseFile } from './release'
-import { addInstaller, ensureDir, planAdd, readIndex } from './desktop'
+import { addInstaller, ensureDir, LINUX_APPIMAGE_RE, LINUX_APPS, LINUX_ARCHS, LINUX_DEB_RE, linuxOfferedIn, MAC_ZIP_RE, macOfferedIn, planAdd, readIndex, ymlFiles, type LinuxArch } from './desktop'
 import { reserveBytes, snapshotOf } from '../system/storage'
 import { loadSettings, officePaths, type OfficeSettings } from './settings'
+import { agentCommand } from './login-item'
 import { PRODUCT } from '@mycel/shared'
+import { isMigrating, MIGRATE_WAIT_MS, probeHealth, type HealthAnswer } from './health'
+import { dbReaderLevel, healFile, recoveryAdvice, releaseIn, unreadablePrevious, UNREADABLE } from './forward'
+import { diskStat, DiskSpaceUnknown } from '../system/disk-stat'
+import { primeDiskSpace } from '../system/layout'
+import { copyOffLoop } from '../files/copy-off-loop'
 
 // ---- settings and state ------------------------------------------------------------------------------------------
 
@@ -65,7 +75,7 @@ export interface UpdateState {
   last: { kind: ResultKind; at: string; version: string | null; message: string | null } | null
   /** a newer version on the feed that is not installed yet; turnAt: when the nightly run may take it in its staged
    * roll-out (null: never with this release), absent when nothing waits (officeRolloutTurn) */
-  available: { version: string; channel: Channel; notes: string; publishedAt: string; turnAt?: string | null } | null
+  available: { version: string; channel: Channel; notes: string; publishedAt: string; turnAt?: string | null; paused?: boolean } | null
   /** the last install attempt */
   lastUpdate: { from: string; to: string; at: string; result: 'updated' | 'rolled-back' | 'failed'; error: string | null } | null
   /** versions that failed and were rolled back: the nightly run does not try them again */
@@ -76,6 +86,9 @@ export interface UpdateState {
   desktop: { version: string; at: string } | null
   /** a nightly update that found answers running until its window closed, since when (the last resort after 3 days) */
   deferred?: { version: string; since: string } | null
+  /** the newest head seen that a hold or resume changed (system/rollout.ts changedAt): an older copy of the same version's
+   * head served again is not taken by the nightly run (newerHeadSeen) */
+  seenHead?: { channel?: Channel; version: string; changedAt: string } | null
 }
 const emptyState = (): UpdateState => ({ lastCheckAt: null, last: null, available: null, lastUpdate: null, failed: {}, running: null, desktop: null, deferred: null })
 
@@ -137,6 +150,30 @@ export function patchUpdateState(home: string, f: (s: UpdateState) => void): Upd
   f(s)
   writeJson(updatePaths(home).state, s)
   return s
+}
+
+/** A recovery outside an update run (the supervisor going forward, a heal, a reinstall by hand) as the last result,
+ * so `teamax update status` and Admin > System no longer show the failed run's advice (QA TC-335). */
+export function noteRecovery(home: string, r: { kind: ResultKind; version: string | null; message: string }, now = new Date()) {
+  patchUpdateState(home, (x) => {
+    x.last = { kind: r.kind, at: now.toISOString(), version: r.version, message: r.message }
+    if (r.kind === 'updated' && r.version) {
+      delete x.failed[r.version]
+      if (x.lastUpdate && x.lastUpdate.to === r.version && x.lastUpdate.result !== 'updated') x.lastUpdate = { ...x.lastUpdate, result: 'updated', error: null, at: now.toISOString() }
+    }
+  })
+}
+
+/** After this version started well outside an update run (office-install.sh by hand): a failed update to this version
+ * or an older one is over, so its advice goes. Returns a line for the log ('' = nothing to clear). */
+export function clearStaleFailure(home: string, now = new Date()): string {
+  const st = readUpdateState(home)
+  const current = installedVersion(home)
+  const lu = st.lastUpdate
+  if (!current || !lu || lu.result === 'updated' || compareVersions(current, lu.to) < 0) return ''
+  noteRecovery(home, { kind: 'updated', version: current, message: `${current} installed with office-install.sh; the failed update to ${lu.to} (${lu.at.slice(0, 16)}) is over` }, now)
+  fs.rmSync(healFile(home), { force: true })
+  return `update status: the failed update to ${lu.to} is cleared (${current} runs)`
 }
 
 function pidAlive(pid: number): boolean {
@@ -267,7 +304,8 @@ const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
  * log line (update-cli.ts `update run`). PATH has Claude Code's folder (the new installer checks it). */
 export function updatePlist(s: OfficeSettings, envPath: string): string {
   const p = officePaths(s.home)
-  const args = [path.join(s.home, 'app', 'bin', 'bun'), path.join(s.home, 'app', 'server', 'src', 'office.js'), 'update', 'run', '--home', s.home]
+  // <home>/bin/<product name> when the installation has it (./login-item.ts: the name under Login Items), else app/bin/bun
+  const args = [agentCommand(s.home), path.join(s.home, 'app', 'server', 'src', 'office.js'), 'update', 'run', '--home', s.home]
   const env: Record<string, string> = { PATH: envPath, HOME: os.homedir(), LANG: 'ko_KR.UTF-8', NO_COLOR: '1', TEAMAX_HOME: s.home, ...(s.claudeBin ? { TEAMAX_CLAUDE_BIN: s.claudeBin } : {}) }
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -315,6 +353,17 @@ export interface OfficeUpdateView {
   desktop: UpdateState['desktop']
 }
 
+/** A result that is over: an update to `about` that failed or was rolled back, while a newer version than
+ * `about` is installed now (office-install.sh by hand after it). clearStaleFailure clears the record only when the
+ * installer saw the server answer, and only a run that got as far as installing (lastUpdate); a server that answered
+ * after the installer's wait, or a run that failed at its backup, left "last: failed 0.5.7" under a running 0.5.8
+ * (QA TC-3761). The same version is not over: a failed update can leave its own version in app/ with no way back.
+ * 'refused' is never over: it is today's answer about a feed that offers an older version (no downgrades). */
+export function resultIsOver(current: string | null, kind: string, about: string | null): boolean {
+  if (!current || !about || !VERSION_RE.test(current) || !VERSION_RE.test(about)) return false
+  return (kind === 'failed' || kind === 'rolled-back') && compareVersions(current, about) > 0
+}
+
 export function updateView(home: string, o: { now?: Date; agentInstalled?: boolean } = {}): OfficeUpdateView {
   const set = readUpdateSettings(home)
   const st = readUpdateState(home)
@@ -327,7 +376,11 @@ export function updateView(home: string, o: { now?: Date; agentInstalled?: boole
   return {
     current, channel: set.channel, paused: set.paused, time: sched.window.slice(0, 5), window: sched.window, windowSource: sched.source, timeZone: sched.timeZone,
     nextWindowAt: agentInstalled && next ? next.toISOString() : null,
-    lastCheckAt: st.lastCheckAt, last: st.last, available, lastUpdate: st.lastUpdate,
+    lastCheckAt: st.lastCheckAt,
+    // what is shown is the current result: never an old failed update under a newer installed version
+    last: st.last && resultIsOver(current, st.last.kind, st.last.version) ? null : st.last,
+    available,
+    lastUpdate: st.lastUpdate && resultIsOver(current, st.lastUpdate.result, st.lastUpdate.to) ? null : st.lastUpdate,
     running: st.running ? { since: st.running.since, step: st.running.step ?? 'check', phase: st.running.phase, target: st.running.target } : null,
     requested: fs.existsSync(updatePaths(home).request), agentInstalled, desktop: st.desktop,
   }
@@ -355,8 +408,9 @@ export interface UpdateDeps {
   fetch: FetchLike
   /** run a program; output goes to the log (and is returned when `capture`) */
   exec(cmd: string[], o: { cwd?: string; env?: Record<string, string>; capture?: boolean; timeoutMs?: number }): Promise<Exec>
-  /** the version /api/health reports on 127.0.0.1:<port>, null when it does not answer */
-  health(port: number): Promise<string | null>
+  /** the version /api/health reports on 127.0.0.1:<port>, null when it does not answer, {migrating: version} while that
+   * version updates its database before it starts (office/health.ts) */
+  health(port: number): Promise<HealthAnswer>
   /** stop the server and cloudflared agents (rollback) */
   stopAgents(s: OfficeSettings): Promise<void>
   sleep(ms: number): Promise<void>
@@ -373,14 +427,7 @@ export const defaultDeps = (): UpdateDeps => ({
     if (timer) clearTimeout(timer)
     return { code, out: (out + err).trim() }
   },
-  async health(port) {
-    try {
-      const r = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(2000) })
-      if (!r.ok) return null
-      const j = (await r.json()) as { version?: unknown }
-      return typeof j.version === 'string' ? j.version : null
-    } catch { return null }
-  },
+  health: (port) => probeHealth(port),
   async stopAgents(s) {
     const uid = process.getuid?.() ?? 0
     for (const l of [`${s.label}.tunnel`, s.label]) Bun.spawnSync(['launchctl', 'bootout', `gui/${uid}/${l}`], { stdout: 'ignore', stderr: 'ignore' })
@@ -392,6 +439,8 @@ export const defaultDeps = (): UpdateDeps => ({
 })
 
 export class UpdateFailure extends Error { name = 'UpdateFailure' }
+/** the old version cannot read the database any more: rolling back would only make it exit 75 forever */
+export class NoRollback extends UpdateFailure { name = 'NoRollback' }
 /** the channel has no release yet (404): nothing to install, not a failure */
 export class NotPublished extends UpdateFailure { name = 'NotPublished' }
 
@@ -411,6 +460,8 @@ export interface RunOptions {
   deps?: Partial<UpdateDeps>
   /** waits (tests make them short) */
   healthWaitMs?: number
+  /** a version that reports "migrating" may take this long after the switch (MIGRATE_WAIT_MS) */
+  migrateWaitMs?: number
   stableMs?: number
   idleWaitMs?: number
   /** the nightly run inside the team's window (scheduledRun): wait for running answers until then and leave the update
@@ -442,9 +493,29 @@ export async function fetchManifest(feed: string, channel: Channel, d: Pick<Upda
   if (!res.ok) throw new UpdateFailure(`${url}: HTTP ${res.status}`)
   const buf = new Uint8Array(await res.arrayBuffer())
   if (buf.byteLength > MANIFEST_MAX) throw new UpdateFailure(`${url} is larger than a manifest`)
-  const r = verifyRelease(Buffer.from(buf).toString('utf8'), { keys, channel, feed })
+  const text = Buffer.from(buf).toString('utf8')
+  const r = verifyRelease(text, { keys, channel, feed })
   if (version !== undefined && r.version !== version) throw new ReleaseError(`${url} is the manifest of ${r.version}, not ${version}`)
+  SIGNED.set(r, { channel, text })
   return r
+}
+
+const SIGNED = new WeakMap<OfficeRelease, SignedText>()
+/** the signed manifest a release came from (fetchManifest): offerWindows puts it next to the installer */
+export interface SignedText { channel: Channel; text: string }
+export const signedTextOf = (r: OfficeRelease): SignedText | undefined => SIGNED.get(r)
+
+/** The signed manifest of `r` for the downloads folder `dir`, or undefined when the folder offers a desktop app newer than
+ * the one `r` names for that platform (put there by hand, or by the other channel before a switch): the manifest that
+ * names that app stays, else its desks could not check it (offerWindows / offerMac place what this returns). */
+export function manifestForFolder(dir: string, r: OfficeRelease): SignedText | undefined {
+  const s = signedTextOf(r)
+  if (!s) return undefined
+  const win = readIndex(dir).some((i) => i.platform === 'windows' && compareVersions(i.version, r.windows?.version ?? r.version) > 0)
+  const m = macOfferedIn(dir)
+  const mac = !!m && compareVersions(m.version, r.mac?.version ?? r.version) > 0
+  const linux = linuxOfferedIn(dir).some((l) => compareVersions(l.version, r.linux?.version ?? r.version) > 0)
+  return win || mac || linux ? undefined : s
 }
 
 /** Download a release file into `dir`, checking size and SHA-256 on the way. Returns the file. `o.sha512` gets the
@@ -554,6 +625,12 @@ function toolEnv(home: string): Record<string, string> {
 /** Put the old app back and start it (after a failed install). Returns the version that answers, or null. */
 export async function rollBack(home: string, from: string, to: string, d: UpdateDeps, healthWaitMs: number): Promise<string | null> {
   const s = loadSettings(home)
+  // QA TC-335: a build that cannot read the database (the new version migrated it) would only exit 75 forever
+  if (installedVersion(home) !== from) {
+    const prev = unreadablePrevious(home) ?? releaseIn(home, UNREADABLE)
+    const need = dbReaderLevel(home)
+    if (prev && prev.version === from && prev.level < need) throw new NoRollback(`${from} reads schema level ${prev.level} and ${to} updated the database to level ${need}: not rolled back (${from} cannot start on it)`)
+  }
   d.log(`rolling back to ${from}`)
   await d.stopAgents(s)
   const app = path.join(home, 'app'), prev = path.join(home, 'app.previous'), failed = path.join(home, 'app.failed')
@@ -569,16 +646,42 @@ export async function rollBack(home: string, from: string, to: string, d: Update
   // the old version's own install (agent plist, server, cloudflared); it does not touch this agent (TEAMAX_UPDATE_RUN)
   const r = await d.exec([path.join(app, 'bin', 'bun'), path.join(app, 'server', 'src', 'office.js'), 'install', '--no-open', '--home', home], { cwd: home, env: { ...toolEnv(home), TEAMAX_UPDATE_RUN: '1' }, timeoutMs: 5 * 60_000 })
   if (r.code !== 0) d.log(`the old version's install exited ${r.code}`)
-  return await waitVersion(s.appPort, from, d, healthWaitMs)
+  return (await waitVersion(s.appPort, from, d, healthWaitMs)).version
 }
 
-async function waitVersion(port: number, want: string, d: UpdateDeps, ms: number): Promise<string | null> {
-  const end = d.now().getTime() + ms
+export interface WaitResult {
+  /** the version that answered last (null: none) */
+  version: string | null
+  /** `want` said it was updating its database at some point / still said so when the wait ended */
+  sawMigrating: boolean
+  stillMigrating: boolean
+}
+
+/** Wait until /api/health answers with `want`, at most `ms`. While `want` reports it is updating its database the
+ * deadline moves to now + `ms` (never less than it had), so the start after a long migration gets the usual time; once
+ * that has lasted `migrateMs` from the start of the wait there is no more time (the bootstrap's extendDeadline,
+ * native/cmd/mycel-bootstrap; the wait is bounded by migrateMs + ms). Progress goes to the log once a minute. */
+export async function waitVersion(port: number, want: string, d: UpdateDeps, ms: number, migrateMs = MIGRATE_WAIT_MS): Promise<WaitResult> {
+  const start = d.now().getTime()
+  let end = start + ms
   let last: string | null = null
+  let sawMigrating = false, loggedAt = -Infinity
   for (;;) {
-    last = await d.health(port)
-    if (last === want) return last
-    if (d.now().getTime() >= end) return last
+    const h = await d.health(port)
+    const now = d.now().getTime()
+    const migrating = isMigrating(h) && h.migrating === want
+    last = typeof h === 'string' ? h : null
+    if (last === want) return { version: last, sawMigrating, stillMigrating: false }
+    if (migrating) {
+      if (now - start < migrateMs) end = Math.max(end, now + ms)
+      else end = Math.min(end, now)
+      if (now - loggedAt >= 60_000) {
+        d.log(`${want} is updating its database (${h.progress || '-'}), ${Math.round((now - start) / 1000)} s so far; waiting while it does, at most ${Math.round(migrateMs / 60_000)} min`)
+        loggedAt = now
+      }
+      sawMigrating = true
+    }
+    if (now >= end) return { version: last, sawMigrating, stillMigrating: migrating }
     await d.sleep(2000)
   }
 }
@@ -588,7 +691,7 @@ export async function deliverWindows(home: string, r: OfficeRelease, d: Pick<Upd
   const w = r.windows
   if (!w) return null
   let res: Awaited<ReturnType<typeof offerWindows>>
-  try { res = await offerWindows(path.join(officePaths(home).data, 'downloads'), path.join(updatePaths(home).download, 'windows'), w, d, o) }
+  try { res = await offerWindows(path.join(officePaths(home).data, 'downloads'), path.join(updatePaths(home).download, 'windows'), w, d, { ...o, signed: manifestForFolder(path.join(officePaths(home).data, 'downloads'), r) }) }
   finally {
     // update/download/ itself when nothing else waits there (O9: an empty folder was left after every update; a failed
     // download too). rmdir removes only an empty folder: a deferred release's zip stays
@@ -625,12 +728,38 @@ export function windowsOffered(dir: string, w: WindowsRelease, items = readIndex
   } catch { return false }
 }
 
+/** The signed manifest that names the offered installer, as <dir>/<channel>.json (routes/downloads.ts serves it): the
+ * Windows app installs an update only when that signed release names the installer it downloaded
+ * (desktop/src/common/update-verify.ts). The other channel's file goes (a server offers one channel). Written before
+ * latest.yml names a new installer, so a desk never sees an installer without its manifest. */
+export function placeSignedManifest(dir: string, s: SignedText | undefined) {
+  if (!s) return
+  ensureDir(dir)
+  const f = path.join(dir, `${s.channel}.json`)
+  let same = false
+  try { same = fs.readFileSync(f, 'utf8') === s.text } catch {}
+  if (!same) {
+    const t = path.join(dir, `.${s.channel}.json.tmp-${process.pid}`)
+    try {
+      fs.writeFileSync(t, s.text, { mode: 0o600 })
+      fs.renameSync(t, f)
+    } finally { fs.rmSync(t, { force: true }) }
+  }
+  for (const c of CHANNELS) if (c !== s.channel) fs.rmSync(path.join(dir, `${c}.json`), { force: true })
+}
+
 /** Room for `bytes` more next to `p`: what is left keeps the reserve below which the team folder refuses writes
- * (system/storage.ts: max(512 MiB, 2% of the disk)), so a download never takes the team's last space. */
-export function roomFor(p: string, bytes: number, statfs: StatfsLike = (x) => fs.statfsSync(x)): { ok: boolean; freeBytes: number; needBytes: number } {
+ * (system/storage.ts: max(512 MiB, 2% of the disk)), so a download never takes the team's last space.
+ * Free space that could not be read (system/disk-stat.ts DiskSpaceUnknown) is not "no room": ok with freeBytes null, and
+ * the download itself fails on a disk that is really full (QA TC-3099). */
+export function roomFor(p: string, bytes: number, statfs: StatfsLike = (x) => diskStat(x)): { ok: boolean; freeBytes: number | null; needBytes: number } {
   let at = path.resolve(p)
   while (!fs.existsSync(at) && path.dirname(at) !== at) at = path.dirname(at)
-  const s = snapshotOf(statfs(at))
+  let s
+  try { s = snapshotOf(statfs(at)) } catch (e) {
+    if (e instanceof DiskSpaceUnknown) return { ok: true, freeBytes: null, needBytes: bytes }
+    throw e
+  }
   const needBytes = bytes + reserveBytes(s.totalBytes)
   return { ok: s.freeBytes >= needBytes, freeBytes: s.freeBytes, needBytes }
 }
@@ -643,17 +772,22 @@ export function roomFor(p: string, bytes: number, statfs: StatfsLike = (x) => fs
  * every older Windows installer in the folder (moved in, not copied: the folder needs room for one copy), and latest.yml
  * comes last, so it never names a file that is not there. `tmp` is removed afterwards, whatever happened.
  */
-export async function offerWindows(dir: string, tmp: string, w: WindowsRelease, d: Pick<UpdateDeps, 'fetch' | 'log'>, o: { statfs?: StatfsLike } = {}): Promise<WindowsOffer> {
+export async function offerWindows(dir: string, tmp: string, w: WindowsRelease, d: Pick<UpdateDeps, 'fetch' | 'log'>, o: { statfs?: StatfsLike; signed?: SignedText } = {}): Promise<WindowsOffer> {
   const items = readIndex(dir)
-  if (windowsOffered(dir, w, items)) return { kind: 'current', version: w.version }
+  if (windowsOffered(dir, w, items)) {
+    // a folder filled before the desks checked the signed release gets its manifest too
+    placeSignedManifest(dir, o.signed)
+    return { kind: 'current', version: w.version }
+  }
   const newer = items.find((i) => i.platform === 'windows' && compareVersions(i.version, w.version) > 0)
   if (newer) return { kind: 'newer', version: newer.version }
   // the installer is already listed and in place (its SHA-256 recorded when it was added), only latest.yml is not the
   // release's: that file alone (pinned by the signed manifest) is put right; the 110 MB file is not fetched or read again
   const listed = items.find((i) => i.platform === 'windows' && i.file === w.installer.file && i.version === w.version && i.sha256 === w.installer.sha256)
   const inPlace = !!listed && (() => { try { return fs.statSync(path.join(dir, w.installer.file)).size === w.installer.size } catch { return false } })()
+  if (!o.statfs) await primeDiskSpace(tmp)
   const room = roomFor(tmp, (inPlace ? 0 : w.installer.size) + w.latestYml.size, o.statfs)
-  if (!room.ok) return { kind: 'no-room', message: `not enough disk space for the Windows app ${w.version} (${Math.ceil(room.needBytes / 1048576)} MB needed with the reserve, ${Math.floor(room.freeBytes / 1048576)} MB free)` }
+  if (!room.ok) return { kind: 'no-room', message: `not enough disk space for the Windows app ${w.version} (${Math.ceil(room.needBytes / 1048576)} MB needed with the reserve, ${Math.floor((room.freeBytes ?? 0) / 1048576)} MB free)` }
   fs.rmSync(tmp, { recursive: true, force: true })
   if (inPlace) {
     try {
@@ -661,6 +795,7 @@ export async function offerWindows(dir: string, tmp: string, w: WindowsRelease, 
       const text = fs.readFileSync(yml, 'utf8')
       const val = (k: string) => ymlValue(text, k)
       if (val('version') !== w.version || val('path') !== w.installer.file) throw new UpdateFailure(`latest.yml names ${val('path')} ${val('version')}, not ${w.installer.file} ${w.version}`)
+      placeSignedManifest(dir, o.signed)
       const t = path.join(dir, `.latest.yml.tmp-${process.pid}`)
       try {
         fs.copyFileSync(yml, t)
@@ -691,6 +826,7 @@ export async function offerWindows(dir: string, tmp: string, w: WindowsRelease, 
       fs.chmodSync(t, 0o600)
       const added = addInstaller(dir, exe, { version: w.version, move: true, sha256: w.installer.sha256 })
       if (added.item.sha256 !== w.installer.sha256 || added.item.file !== w.installer.file) throw new UpdateFailure(`${w.installer.file} changed while it was offered`)
+      placeSignedManifest(dir, o.signed)
       fs.renameSync(t, path.join(dir, 'latest.yml'))
     } finally { fs.rmSync(t, { force: true }) }
   } catch (e) {
@@ -700,6 +836,265 @@ export async function offerWindows(dir: string, tmp: string, w: WindowsRelease, 
     throw e
   } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
   return { kind: 'offered', version: w.version }
+}
+
+/** Offer the release's Mac app update to the desks: data/downloads/<zip> and latest-mac.yml. */
+export async function deliverMac(home: string, r: OfficeRelease, d: Pick<UpdateDeps, 'fetch' | 'log'>, o: { statfs?: StatfsLike } = {}): Promise<string | null> {
+  const m = r.mac
+  if (!m) { try { dropUnnamedMac(path.join(officePaths(home).data, 'downloads'), r, d.log) } catch {} ; return null }
+  let res: MacOffer
+  try { res = await offerMac(path.join(officePaths(home).data, 'downloads'), path.join(updatePaths(home).download, 'mac'), m, d, { ...o, signed: manifestForFolder(path.join(officePaths(home).data, 'downloads'), r) }) }
+  finally { try { fs.rmdirSync(updatePaths(home).download) } catch {} }
+  if (res.kind === 'no-room') throw new UpdateFailure(res.message)
+  if (res.kind === 'offered') d.log(`Mac app ${m.version} update offered to the desks (${m.zip.file}, latest-mac.yml)`)
+  return res.kind === 'offered' ? m.version : null
+}
+
+export type MacRelease = NonNullable<OfficeRelease['mac']>
+export type MacOffer = { kind: 'offered' | 'current' | 'newer'; version: string } | { kind: 'no-room'; message: string }
+
+/**
+ * Put a verified release's Mac update zip and its latest-mac.yml into the downloads folder `dir`, so the desks'
+ * Developer ID signed Mac app (electron-updater's Mac updater, generic provider = <team address>/downloads/) updates
+ * from its own team server, like the Windows app (offerWindows). Both files are downloaded into `tmp` with size and
+ * SHA-256 checked against the signed manifest, latest-mac.yml must name exactly that zip (version, sha512, size), the
+ * zip is moved in under its own name, the signed manifest is placed, latest-mac.yml comes last (it never names a file
+ * that is not there), then older update zips go. index.json is not changed: the zip is no installer for Settings ›
+ * Apps; routes/downloads.ts serves it only while latest-mac.yml names it. The Mac app installs it only after the
+ * signed release names its SHA-256 (desktop/src/common/update-verify.ts), and Squirrel.Mac only when it is signed by
+ * the same Developer ID team.
+ */
+export async function offerMac(dir: string, tmp: string, m: MacRelease, d: Pick<UpdateDeps, 'fetch' | 'log'>, o: { statfs?: StatfsLike; signed?: SignedText } = {}): Promise<MacOffer> {
+  const now = macOfferedIn(dir)
+  if (now && compareVersions(now.version, m.version) > 0) return { kind: 'newer', version: now.version }
+  // the zip in place is the release's: its SHA-256, read again only when its size or time changed since it was last read
+  // (.mac-zip.json, never served), so the 200 MB file is not read every run and a damaged copy is still replaced
+  const inPlace = macZipMatches(dir, m.zip)
+  if (now && now.zip === m.zip.file && inPlace && (() => { try { return sha256File(path.join(dir, 'latest-mac.yml')) === m.latestYml.sha256 } catch { return false } })()) {
+    placeSignedManifest(dir, o.signed)
+    return { kind: 'current', version: m.version }
+  }
+  if (!o.statfs) await primeDiskSpace(tmp)
+  const room = roomFor(tmp, (inPlace ? 0 : m.zip.size) + m.latestYml.size, o.statfs)
+  if (!room.ok) return { kind: 'no-room', message: `not enough disk space for the Mac app ${m.version} (${Math.ceil(room.needBytes / 1048576)} MB needed with the reserve, ${Math.floor((room.freeBytes ?? 0) / 1048576)} MB free)` }
+  if (!MAC_ZIP_RE.test(m.zip.file)) throw new UpdateFailure(`${m.zip.file} is not a Mac app update zip name`)
+  fs.rmSync(tmp, { recursive: true, force: true })
+  try {
+    let zip512 = ''
+    const zip = inPlace ? null : await download(m.zip, tmp, d, { sha512: (b) => { zip512 = b } })
+    if (inPlace) zip512 = sha256File(path.join(dir, m.zip.file), 'sha512', 'base64')
+    const yml = await download(m.latestYml, tmp, d)
+    checkLatestMacYml(fs.readFileSync(yml, 'utf8'), m.version, { file: m.zip.file, sha512: zip512, size: m.zip.size }, { file: m.dmg.file, size: m.dmg.size })
+    ensureDir(dir)
+    const t = path.join(dir, `.latest-mac.yml.tmp-${process.pid}`)
+    const tz = path.join(dir, `.${m.zip.file}.tmp-${process.pid}`)
+    try {
+      fs.copyFileSync(yml, t)
+      fs.chmodSync(t, 0o600)
+      if (zip) {
+        try { fs.renameSync(zip, tz) } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e; fs.rmSync(tz, { force: true }); await copyOffLoop(zip, tz) }
+        fs.chmodSync(tz, 0o600)
+        if (fs.statSync(tz).size !== m.zip.size) throw new UpdateFailure(`${m.zip.file} changed while it was offered`)
+        fs.renameSync(tz, path.join(dir, m.zip.file))
+        rememberMacZip(dir, m.zip.file, m.zip.sha256)
+      }
+      placeSignedManifest(dir, o.signed)
+      fs.renameSync(t, path.join(dir, 'latest-mac.yml'))
+    } finally { fs.rmSync(t, { force: true }); fs.rmSync(tz, { force: true }) }
+    // the update zips of older releases (only names of that form; never what latest-mac.yml names now)
+    for (const f of fs.readdirSync(dir)) if (f !== m.zip.file && MAC_ZIP_RE.test(f)) fs.rmSync(path.join(dir, f), { force: true })
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
+  return { kind: 'offered', version: m.version }
+}
+
+const MAC_ZIP_SEEN = '.mac-zip.json'
+
+/** `dir/<zip>` has the release's bytes: by the remembered SHA-256 while size and time are unchanged, else read again */
+export function macZipMatches(dir: string, zip: ReleaseFile): boolean {
+  return fileMatches(dir, zip, MAC_ZIP_SEEN)
+}
+
+/** `dir/<f.file>` has the release's bytes, by the SHA-256 remembered in `dir/<seenName>` (never served) while its size
+ * and time are unchanged, else read again */
+function fileMatches(dir: string, rf: ReleaseFile, seenName: string): boolean {
+  const f = path.join(dir, rf.file)
+  let st: fs.Stats
+  try { st = fs.statSync(f) } catch { return false }
+  if (st.size !== rf.size) return false
+  let seen: { file?: string; size?: number; mtimeMs?: number; sha256?: string } = {}
+  try { seen = JSON.parse(fs.readFileSync(path.join(dir, seenName), 'utf8')) } catch {}
+  if (seen.file === rf.file && seen.size === st.size && seen.mtimeMs === st.mtimeMs) return seen.sha256 === rf.sha256
+  const sha = sha256File(f)
+  remember(dir, rf.file, sha, seenName)
+  return sha === rf.sha256
+}
+
+function rememberMacZip(dir: string, file: string, sha256: string) {
+  remember(dir, file, sha256, MAC_ZIP_SEEN)
+}
+
+function remember(dir: string, file: string, sha256: string, seenName: string) {
+  try {
+    const st = fs.statSync(path.join(dir, file))
+    fs.writeFileSync(path.join(dir, seenName), JSON.stringify({ file, size: st.size, mtimeMs: st.mtimeMs, sha256 }), { mode: 0o600 })
+  } catch {}
+}
+
+/** A release without a Mac app (its Mac build failed) after one with it: the folder stops offering the older Mac update
+ * (latest-mac.yml, its zip), because the manifest placed next to it no longer names it and the desks could not check it.
+ * Not when the folder offers a newer Mac app than the release (manifestForFolder keeps that one's manifest). */
+export function dropUnnamedMac(dir: string, r: OfficeRelease, log: (s: string) => void = () => {}) {
+  if (r.mac) return
+  const m = macOfferedIn(dir)
+  if (!m || compareVersions(m.version, r.version) > 0) return
+  fs.rmSync(path.join(dir, 'latest-mac.yml'), { force: true })
+  fs.rmSync(path.join(dir, m.zip), { force: true })
+  fs.rmSync(path.join(dir, MAC_ZIP_SEEN), { force: true })
+  log(`Mac app ${m.version} update no longer offered: release ${r.version} has no Mac app`)
+}
+
+/** electron-updater's latest-mac.yml of the Mac app: the version, `path` = the update zip with its sha512, and file
+ * entries that are only the zip (its sha512 and size) and the dmg (its size; its sha512 when `dmg.sha512` is given) */
+export function checkLatestMacYml(text: string, version: string, zip: { file: string; sha512: string; size: number }, dmg: { file: string; sha512?: string; size: number }) {
+  const val = (k: string) => ymlValue(text, k)
+  if (val('version') !== version) throw new UpdateFailure(`latest-mac.yml names version ${val('version')}, not ${version}`)
+  if (val('path') !== zip.file) throw new UpdateFailure(`latest-mac.yml names ${val('path')}, not ${zip.file}`)
+  if (val('sha512') !== zip.sha512) throw new UpdateFailure('latest-mac.yml sha512 does not match the update zip')
+  const entries = text.split(/^\s*-\s*url:/m).slice(1).map((b) => ({
+    url: /^\s*'?([^'\n]*?)'?\s*$/m.exec(b)?.[1] ?? '',
+    sha512: /^\s*sha512:\s*'?([^'\n]*?)'?\s*$/m.exec(b)?.[1] ?? '',
+    size: Number(/^\s*size:\s*(\d+)\s*$/m.exec(b)?.[1] ?? NaN),
+  }))
+  if (!entries.some((e) => e.url === zip.file)) throw new UpdateFailure(`latest-mac.yml lists no ${zip.file}`)
+  for (const e of entries) {
+    if (e.url === zip.file) { if (e.sha512 !== zip.sha512 || e.size !== zip.size) throw new UpdateFailure(`latest-mac.yml: ${zip.file} sha512 or size does not match`) }
+    else if (e.url === dmg.file) { if (e.size !== dmg.size || (dmg.sha512 !== undefined && e.sha512 !== dmg.sha512)) throw new UpdateFailure(`latest-mac.yml: ${dmg.file} sha512 or size does not match`) }
+    else throw new UpdateFailure(`latest-mac.yml file urls must be just ${zip.file} and ${dmg.file}`)
+  }
+}
+
+/** Offer the release's Linux AppImages to the desks: data/downloads/<AppImage> and latest-linux(-arm64).yml. */
+export async function deliverLinux(home: string, r: OfficeRelease, d: Pick<UpdateDeps, 'fetch' | 'log'>, o: { statfs?: StatfsLike } = {}): Promise<string | null> {
+  const l = r.linux
+  if (!l) { try { dropUnnamedLinux(path.join(officePaths(home).data, 'downloads'), r, d.log) } catch {} ; return null }
+  let res: LinuxOffer
+  try { res = await offerLinux(path.join(officePaths(home).data, 'downloads'), path.join(updatePaths(home).download, 'linux'), l, d, { ...o, signed: manifestForFolder(path.join(officePaths(home).data, 'downloads'), r) }) }
+  finally { try { fs.rmdirSync(updatePaths(home).download) } catch {} }
+  if (res.kind === 'no-room') throw new UpdateFailure(res.message)
+  if (res.kind === 'offered') d.log(`Linux app ${l.version} update offered to the desks (${l.appImageX64.file}, ${l.appImageArm64.file}, ${LINUX_APPS.x64.yml}, ${LINUX_APPS.arm64.yml})`)
+  return res.kind === 'offered' ? l.version : null
+}
+
+export type LinuxRelease = NonNullable<OfficeRelease['linux']>
+export type LinuxOffer = MacOffer
+
+/** the AppImage and the yml of one processor in a Linux release */
+const linuxParts = (l: LinuxRelease, arch: LinuxArch) => arch === 'x64' ? { appImage: l.appImageX64, yml: l.latestYml } : { appImage: l.appImageArm64, yml: l.latestYmlArm64 }
+const linuxSeen = (arch: LinuxArch) => `.linux-${arch}.json`
+
+/**
+ * Put a verified release's two Linux AppImages and their latest-linux.yml / latest-linux-arm64.yml into the downloads
+ * folder `dir`, so the desks' AppImages (electron-updater's AppImage updater, generic provider = <team address>/downloads/)
+ * update from their own team server, like the Mac app (offerMac). The .deb files are not copied: a .deb only says that a
+ * new version is out. Every file is downloaded into `tmp` with size and SHA-256 checked against the signed manifest, each
+ * yml must list exactly its AppImage (version, sha512, size) in `files:`, and everything is checked before the folder
+ * changes; the AppImages are moved in under their own names, the signed manifest is placed, the yml files come last
+ * (they never name a file that is not there), then older AppImages go. index.json is not changed: routes/downloads.ts
+ * serves an AppImage only while a yml names it. The app installs it only after the signed release names its SHA-256
+ * (desktop/src/common/update-verify.ts).
+ */
+export async function offerLinux(dir: string, tmp: string, l: LinuxRelease, d: Pick<UpdateDeps, 'fetch' | 'log'>, o: { statfs?: StatfsLike; signed?: SignedText } = {}): Promise<LinuxOffer> {
+  const now = linuxOfferedIn(dir)
+  const newer = now.find((x) => compareVersions(x.version, l.version) > 0)
+  if (newer) return { kind: 'newer', version: newer.version }
+  for (const arch of LINUX_ARCHS) {
+    const p = linuxParts(l, arch)
+    if (!LINUX_APPS[arch].appImageRe.test(p.appImage.file)) throw new UpdateFailure(`${p.appImage.file} is not a Linux ${arch} AppImage name`)
+    if (p.yml.file !== LINUX_APPS[arch].yml) throw new UpdateFailure(`${p.yml.file} is not ${LINUX_APPS[arch].yml}`)
+  }
+  const inPlace = Object.fromEntries(LINUX_ARCHS.map((a) => [a, fileMatches(dir, linuxParts(l, a).appImage, linuxSeen(a))])) as Record<LinuxArch, boolean>
+  const ymlSame = (a: LinuxArch) => { try { return sha256File(path.join(dir, LINUX_APPS[a].yml)) === linuxParts(l, a).yml.sha256 } catch { return false } }
+  if (LINUX_ARCHS.every((a) => inPlace[a] && ymlSame(a) && now.some((x) => x.arch === a && x.appImage === linuxParts(l, a).appImage.file))) {
+    placeSignedManifest(dir, o.signed)
+    return { kind: 'current', version: l.version }
+  }
+  if (!o.statfs) await primeDiskSpace(tmp)
+  const bytes = LINUX_ARCHS.reduce((n, a) => n + (inPlace[a] ? 0 : linuxParts(l, a).appImage.size) + linuxParts(l, a).yml.size, 0)
+  const room = roomFor(tmp, bytes, o.statfs)
+  if (!room.ok) return { kind: 'no-room', message: `not enough disk space for the Linux app ${l.version} (${Math.ceil(room.needBytes / 1048576)} MB needed with the reserve, ${Math.floor((room.freeBytes ?? 0) / 1048576)} MB free)` }
+  fs.rmSync(tmp, { recursive: true, force: true })
+  const temps: string[] = []
+  try {
+    // every file downloaded and checked first: nothing in the folder changes when one of them is wrong
+    const got: { arch: LinuxArch; img: string | null; yml: string }[] = []
+    for (const arch of LINUX_ARCHS) {
+      const p = linuxParts(l, arch)
+      let img512 = ''
+      const img = inPlace[arch] ? null : await download(p.appImage, path.join(tmp, arch), d, { sha512: (b) => { img512 = b } })
+      if (inPlace[arch]) img512 = sha256File(path.join(dir, p.appImage.file), 'sha512', 'base64')
+      const yml = await download(p.yml, path.join(tmp, arch), d)
+      checkLatestLinuxYml(fs.readFileSync(yml, 'utf8'), l.version, { file: p.appImage.file, sha512: img512, size: p.appImage.size }, LINUX_APPS[arch].yml)
+      got.push({ arch, img, yml })
+    }
+    ensureDir(dir)
+    const ymlTemps = got.map((g) => {
+      const t = path.join(dir, `.${LINUX_APPS[g.arch].yml}.tmp-${process.pid}`)
+      temps.push(t)
+      fs.copyFileSync(g.yml, t)
+      fs.chmodSync(t, 0o600)
+      return { arch: g.arch, t }
+    })
+    for (const g of got) {
+      if (!g.img) continue
+      const p = linuxParts(l, g.arch)
+      const ti = path.join(dir, `.${p.appImage.file}.tmp-${process.pid}`)
+      temps.push(ti)
+      try { fs.renameSync(g.img, ti) } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e; fs.rmSync(ti, { force: true }); await copyOffLoop(g.img, ti) }
+      fs.chmodSync(ti, 0o600)
+      if (fs.statSync(ti).size !== p.appImage.size) throw new UpdateFailure(`${p.appImage.file} changed while it was offered`)
+      fs.renameSync(ti, path.join(dir, p.appImage.file))
+      remember(dir, p.appImage.file, p.appImage.sha256, linuxSeen(g.arch))
+    }
+    placeSignedManifest(dir, o.signed)
+    for (const y of ymlTemps) fs.renameSync(y.t, path.join(dir, LINUX_APPS[y.arch].yml))
+    // the AppImages of older releases (only names of that form; never what a yml names now)
+    const keep = new Set(LINUX_ARCHS.map((a) => linuxParts(l, a).appImage.file))
+    for (const f of fs.readdirSync(dir)) if (!keep.has(f) && LINUX_APPIMAGE_RE.test(f)) fs.rmSync(path.join(dir, f), { force: true })
+  } finally {
+    for (const t of temps) fs.rmSync(t, { force: true })
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+  return { kind: 'offered', version: l.version }
+}
+
+/** A release without a Linux app after one with it: the folder stops offering the older AppImages (the yml files, the
+ * AppImages they name), like dropUnnamedMac. Not when the folder offers a newer Linux app than the release. */
+export function dropUnnamedLinux(dir: string, r: OfficeRelease, log: (s: string) => void = () => {}) {
+  if (r.linux) return
+  const now = linuxOfferedIn(dir)
+  if (!now.length || now.some((x) => compareVersions(x.version, r.version) > 0)) return
+  for (const x of now) {
+    fs.rmSync(path.join(dir, LINUX_APPS[x.arch].yml), { force: true })
+    fs.rmSync(path.join(dir, x.appImage), { force: true })
+    fs.rmSync(path.join(dir, linuxSeen(x.arch)), { force: true })
+  }
+  log(`Linux app ${now[0]!.version} update no longer offered: release ${r.version} has no Linux app`)
+}
+
+/** electron-updater's latest-linux.yml (or latest-linux-arm64.yml) of the Linux app: the version, and a `files:` list
+ * that holds the AppImage with its sha512 and size, and otherwise only the .deb that electron-builder puts in the same
+ * yml (in no fixed order, so `path:` is either of them and is not what is checked; the AppImage updater picks the
+ * AppImage entry) */
+export function checkLatestLinuxYml(text: string, version: string, appImage: { file: string; sha512: string; size: number }, name: string = LINUX_APPS.x64.yml) {
+  const val = (k: string) => ymlValue(text, k)
+  if (val('version') !== version) throw new UpdateFailure(`${name} names version ${val('version')}, not ${version}`)
+  const entries = ymlFiles(text)
+  const img = entries.filter((e) => e.url === appImage.file)
+  if (img.length !== 1) throw new UpdateFailure(`${name} lists no ${appImage.file}`)
+  if (img[0]!.sha512 !== appImage.sha512 || img[0]!.size !== appImage.size) throw new UpdateFailure(`${name}: ${appImage.file} sha512 or size does not match`)
+  for (const e of entries) if (e.url !== appImage.file && !LINUX_DEB_RE.test(e.url)) throw new UpdateFailure(`${name} file urls must be just ${appImage.file} and its .deb`)
+  const p = val('path')
+  if (p !== null && !entries.some((e) => e.url === p)) throw new UpdateFailure(`${name} names ${p}, which its files list does not hold`)
 }
 
 /** a top-level `key: value` of latest.yml (quotes off) */
@@ -754,22 +1149,37 @@ export async function runUpdate(home: string, o: RunOptions): Promise<RunResult>
       if (e instanceof NotPublished) return finish({ kind: 'up-to-date', version: current, message: e.message })
       return finish({ kind: e instanceof ReleaseError ? 'refused' : 'failed', version: null, message: (e as Error).message })
     }
+    // an older copy of a head this Mac has seen changed by a hold or resume (system/rollout.ts changedAt): the nightly
+    // run leaves it, so a copy served again cannot lift a hold
+    const seen = readUpdateState(home).seenHead
+    const stale = !!seen && seen.channel === set.channel && newerHeadSeen({ version: seen.version, rollout: { changedAt: seen.changedAt } }, r)
+    if (stale) {
+      patchUpdateState(home, (s) => { s.lastCheckAt = d.now().toISOString() })
+      return finish({ kind: 'skipped', version: r.version, message: `the feed answered with an older copy of the ${r.version} manifest (changed ${r.rollout?.changedAt ?? 'never'}, seen ${seen!.changedAt}); waiting for the current one` })
+    }
     const dec = decide(current, r)
     // the staged roll-out (system/rollout.ts): the nightly run waits for this Mac's turn; "update now" does not
     const turn = dec.kind === 'install' ? officeRolloutTurn(home, r, set.channel, d.now()) : null
     patchUpdateState(home, (s) => {
       s.lastCheckAt = d.now().toISOString()
       s.available = dec.kind === 'install' || dec.kind === 'too-old'
-        ? { version: r.version, channel: r.channel, notes: r.notes, publishedAt: r.publishedAt, ...(turn?.wait ? { turnAt: turn.at?.toISOString() ?? null } : {}) }
+        ? { version: r.version, channel: r.channel, notes: r.notes, publishedAt: r.publishedAt, ...(turn?.wait ? { turnAt: turn.at?.toISOString() ?? null } : {}), ...(turn?.wait && turn.paused ? { paused: true } : {}) }
         : null
+      // kept until a newer version's changed head: an older version's head served in between does not reset it
+      const keep = s.seenHead && s.seenHead.channel === set.channel && typeof s.seenHead.version === 'string' && VERSION_RE.test(s.seenHead.version) && compareVersions(s.seenHead.version, r.version) > 0
+      if (r.rollout?.changedAt && !keep) s.seenHead = { channel: set.channel, version: r.version, changedAt: r.rollout.changedAt }
     })
     if (dec.kind === 'older' || dec.kind === 'too-old') return finish({ kind: 'refused', version: r.version, message: dec.reason })
     if (dec.kind === 'current') {
       if (o.reason !== 'check') patchUpdateState(home, (s) => { s.deferred = null })
       if (o.reason !== 'check') await deliverWindows(home, r, d).catch((e) => d.log(`Windows app not offered: ${(e as Error).message}`))
+      if (o.reason !== 'check') await deliverMac(home, r, d).catch((e) => d.log(`Mac app update not offered: ${(e as Error).message}`))
+      if (o.reason !== 'check') await deliverLinux(home, r, d).catch((e) => d.log(`Linux app update not offered: ${(e as Error).message}`))
       return finish({ kind: 'up-to-date', version: current, message: null })
     }
     if (o.reason === 'check') return finish({ kind: 'available', version: r.version, message: null })
+    // the publisher paused the release (system/rollout.ts hold): not installed until it resumes, "update now" neither
+    if (turn?.wait && turn.paused) return finish({ kind: 'skipped', version: r.version, message: `the publisher paused ${r.version} (since ${r.rollout?.hold?.at}${r.rollout?.hold?.reason ? `: ${r.rollout.hold.reason}` : ''}); not installed until the roll-out resumes` })
     const failedBefore = readUpdateState(home).failed[r.version]
     if (failedBefore && o.reason === 'schedule') return finish({ kind: 'skipped', version: r.version, message: `${r.version} failed on ${failedBefore.at} and was rolled back; not tried again at night (teamax update now tries again)` })
     if (turn?.wait && o.reason === 'schedule') {
@@ -849,13 +1259,20 @@ async function install(home: string, current: string, r: OfficeRelease, d: Updat
   }
   // from here on the program changes: any failure rolls back
   phase('install', `installing ${target} (was ${current})`, target)
-  const inst = await d.exec(['/bin/bash', path.join(bundle, 'office-install.sh'), '--prefix', home, '--update'], { cwd: bundle, env: { ...toolEnv(home), TEAMAX_UPDATE_RUN: '1' }, timeoutMs: 10 * 60_000 })
+  // TEAMAX_UPDATER_WAITS_MIGRATING: this updater waits for a version that updates its database (waitVersion), so the
+  // new install hands that wait over at once instead of spending up to 4 of its 10 minutes on it (cli.ts waitHealthy)
+  const inst = await d.exec(['/bin/bash', path.join(bundle, 'office-install.sh'), '--prefix', home, '--update'], { cwd: bundle, env: { ...toolEnv(home), TEAMAX_UPDATE_RUN: '1', TEAMAX_UPDATER_WAITS_MIGRATING: '1' }, timeoutMs: 10 * 60_000 })
   let problem: string | null = inst.code !== 0 ? `the installer exited ${inst.code}` : null
   if (!problem) {
     phase('verify', `waiting for ${target} to answer`, target)
-    const v = await waitVersion(s.appPort, target, d, o.healthWaitMs ?? HEALTH_WAIT_MS)
-    if (v !== target) problem = v ? `the server answers as ${v}, not ${target}` : `${target} did not answer on 127.0.0.1:${s.appPort}`
-    else {
+    const w = await waitVersion(s.appPort, target, d, o.healthWaitMs ?? HEALTH_WAIT_MS, o.migrateWaitMs ?? MIGRATE_WAIT_MS)
+    const v = w.version
+    if (v !== target) {
+      problem = w.stillMigrating ? `${target} was still updating its database after ${Math.round((o.migrateWaitMs ?? MIGRATE_WAIT_MS) / 60_000)} min`
+        : v ? `the server answers as ${v}, not ${target}`
+        : w.sawMigrating ? `${target} did not answer on 127.0.0.1:${s.appPort} after it updated its database`
+        : `${target} did not answer on 127.0.0.1:${s.appPort}`
+    } else {
       await d.sleep(o.stableMs ?? STABLE_MS)
       const again = await d.health(s.appPort)
       if (again !== target) problem = `${target} stopped answering after it started`
@@ -864,9 +1281,23 @@ async function install(home: string, current: string, r: OfficeRelease, d: Updat
   if (problem) {
     phase('rollback', `${problem}: rolling back to ${current}`, target)
     let back: string | null = null
-    try { back = await rollBack(home, current, target, d, o.healthWaitMs ?? HEALTH_WAIT_MS) } catch (e) { d.log(`rollback: ${(e as Error).message}`) }
-    if (back !== current) return fail(`${problem}; the rollback to ${current} did not answer either: run ${path.join(home, 'teamax')} status and office-install.sh from the ${PRODUCT.officeBundle}-${current} zip`)
-    return fail(`${problem}; rolled back to ${current}`, 'rolled-back')
+    let refused: string | null = null
+    try { back = await rollBack(home, current, target, d, o.healthWaitMs ?? HEALTH_WAIT_MS) } catch (e) {
+      d.log(`rollback: ${(e as Error).message}`)
+      if (e instanceof NoRollback) refused = e.message
+    }
+    if (refused) {
+      // the new version stays: start it once more (its own install) and give it the usual time
+      phase('verify', `${refused}; starting ${target} again`, target)
+      const r2 = await d.exec([path.join(home, 'app', 'bin', 'bun'), path.join(home, 'app', 'server', 'src', 'office.js'), 'install', '--no-open', '--home', home], { cwd: home, env: { ...toolEnv(home), TEAMAX_UPDATE_RUN: '1' }, timeoutMs: 5 * 60_000 })
+      if (r2.code !== 0) d.log(`${target}'s install exited ${r2.code}`)
+      const w2 = await waitVersion(s.appPort, target, d, o.healthWaitMs ?? HEALTH_WAIT_MS, o.migrateWaitMs ?? MIGRATE_WAIT_MS)
+      if (w2.version !== target) return fail(`${problem}; ${refused}; ${target} still does not answer: run ${path.join(home, 'teamax')} status, then ${recoveryAdvice(home, target)}`)
+      d.log(`${problem}; ${refused}; ${target} answers after a second start`)
+    } else {
+      if (back !== current) return fail(`${problem}; the rollback to ${current} did not answer either: run ${path.join(home, 'teamax')} status, then ${recoveryAdvice(home, target)}`)
+      return fail(`${problem}; rolled back to ${current}`, 'rolled-back')
+    }
   }
   patchUpdateState(home, (x) => {
     x.lastUpdate = { from: current, to: target, at: d.now().toISOString(), result: 'updated', error: null }
@@ -878,7 +1309,11 @@ async function install(home: string, current: string, r: OfficeRelease, d: Updat
   fs.rmSync(up.staging, { recursive: true, force: true })
   fs.rmSync(up.download, { recursive: true, force: true })
   fs.rmSync(path.join(home, 'app.failed'), { recursive: true, force: true })
+  fs.rmSync(path.join(home, UNREADABLE), { recursive: true, force: true })
+  fs.rmSync(healFile(home), { force: true })
   await deliverWindows(home, r, d).catch((e) => d.log(`Windows app not offered: ${(e as Error).message}`))
+  await deliverMac(home, r, d).catch((e) => d.log(`Mac app update not offered: ${(e as Error).message}`))
+  await deliverLinux(home, r, d).catch((e) => d.log(`Linux app update not offered: ${(e as Error).message}`))
   return { kind: 'updated', version: target, message: `${current} → ${target}` }
 }
 

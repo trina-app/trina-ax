@@ -6,7 +6,9 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { ALERT_KEY, assertStorageRoom, assertStorageRoomForAI, cappedSnapshot, configureStorageGuard, GRACE_KEY, GRACE_MS, GRACE_TOLD_KEY, levelOf, reserveBytes, snapshotOf, storageRoom, storageState, treeBytes, type GuardStore, type StatFs } from '../../server/src/system/storage'
+import { diskReserve } from '../../server/src/system/disk-stat'
+import { TEAM_DATA_KEY, parseTeamDataMark, setTeamDataMark, shownLevel, shownView, teamDataBytesNow, teamUsed } from '../../server/src/system/storage'
+import { ALERT_KEY, NOTICE_KEY, assertStorageRoom, assertStorageRoomForAI, cappedSnapshot, simpleFloorBytes, configureStorageGuard, GRACE_KEY, GRACE_MS, GRACE_TOLD_KEY, levelOf, reserveBytes, snapshotOf, storageRoom, storageState, treeBytes, type GuardStore, type StatFs } from '../../server/src/system/storage'
 import type { AppConfig } from '../../server/src/app-config'
 import { openDb } from '../../server/src/db'
 import { silentLogger } from '../../server/src/log'
@@ -53,6 +55,44 @@ describe('levels and room', () => {
     expect(() => assertStorageRoom(GiB)).not.toThrow()
     setPlanForTests(undefined)
   })
+  test('a Mac without a plan: the AI\'s writes still keep max(2 GB, min(5%, 10 GB)) of the disk free (the simple floor); people\'s uploads are not refused by it', () => {
+    configureStorageGuard({ root: '/', statfs: () => s })
+    setLimitsPlatformForTests('darwin')
+    setPlanForTests(null)
+    // 100 GiB disk: the floor is 5 GiB; 6 GiB free
+    let s = disk(100 * GiB, 94 * GiB)
+    expect(simpleFloorBytes(100 * GiB)).toBe(5 * GiB)
+    expect(simpleFloorBytes(20 * GiB)).toBe(2 * GiB)
+    expect(storageRoom(GiB)).toBeNull()
+    expect(() => assertStorageRoomForAI(0.5 * GiB)).not.toThrow()
+    expect(() => assertStorageRoomForAI(1.5 * GiB)).toThrow(ToolError)
+    expect(() => assertStorageRoom(1.5 * GiB)).not.toThrow()
+    // a small disk: 2 GiB at least
+    s = disk(20 * GiB, 18.5 * GiB)
+    expect(() => assertStorageRoomForAI(1)).toThrow(ToolError)
+    s = disk(20 * GiB, 10 * GiB)
+    expect(() => assertStorageRoomForAI(GiB)).not.toThrow()
+    // no guard (no team disk known): no check
+    configureStorageGuard(null)
+    expect(() => assertStorageRoomForAI(1000 * GiB)).not.toThrow()
+    setPlanForTests(undefined)
+  })
+  test('the floor is capped at 10 GiB: a 1.8 TB disk with 91 GB free takes the AI\'s writes; a 20 GB disk with 1.5 GB free does not', () => {
+    const GB = 1000 ** 3
+    let s = disk(1.8e12, 1.8e12 - 91 * GB)
+    configureStorageGuard({ root: '/', statfs: () => s })
+    setLimitsPlatformForTests('darwin')
+    setPlanForTests(null)
+    expect(simpleFloorBytes(1.8e12)).toBe(10 * GiB)
+    expect(simpleFloorBytes(1.8e12)).toBe(diskReserve(1.8e12))
+    expect(() => assertStorageRoomForAI(0)).not.toThrow()
+    expect(() => assertStorageRoomForAI(50 * GB)).not.toThrow()
+    s = disk(20 * GB, 20 * GB - 1.5 * GB)
+    expect(() => assertStorageRoomForAI(0)).toThrow(ToolError)
+    expect(() => assertStorageRoomForAI(1)).toThrow(ToolError)
+    configureStorageGuard(null)
+    setPlanForTests(undefined)
+  })
   test('treeBytes counts what is on disk, without following links', async () => {
     const d = fs.mkdtempSync(path.join(fs.realpathSync(require('node:os').tmpdir()), 'mycel-tree-'))
     fs.mkdirSync(path.join(d, 'a', 'b'), { recursive: true })
@@ -66,7 +106,7 @@ describe('levels and room', () => {
 })
 
 describe('a plan smaller than the disk', () => {
-  const plan = (diskGiB: number) => Plan.parse({ format: 1, plan: 'free', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB, maxActiveMembers: 3 })
+  const plan = (diskGiB: number) => Plan.parse({ format: 1, plan: 'small', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB, maxActiveMembers: 3 })
   const DAY = 24 * 3600_000
   const T0 = Date.parse('2026-11-02T00:00:00.000Z')
   let s: StatFs
@@ -185,6 +225,8 @@ describe('a plan smaller than the disk', () => {
   test('a restore keeps the grace state of the server', () => {
     expect(SERVER_OWN_SETTINGS).toContain(GRACE_KEY)
     expect(SERVER_OWN_SETTINGS).toContain(GRACE_TOLD_KEY)
+    // and the last measurement of the team's data: an older copy's would charge the team every disk change since
+    expect(SERVER_OWN_SETTINGS).toContain(TEAM_DATA_KEY)
   })
   test('grace cleared after the use drops: going over again gets a new grace period', () => {
     s = disk(80 * GiB, 6 * GiB)
@@ -240,6 +282,102 @@ describe('a plan smaller than the disk', () => {
   })
 })
 
+// A plan counts the team's data, not the software we install (docs/decisions/20261207-storage-counts-team-data.md):
+// a new hosted Free team showed 1.9 of 5 GB with no files (an app version, the engines and root binaries on its disk)
+describe('a plan counts the team\'s data', () => {
+  const plan = (diskGiB: number) => Plan.parse({ format: 1, plan: 'free', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB, maxActiveMembers: 3 })
+  const MiB = 1024 * 1024
+  let s: StatFs
+  let kept: Map<string, string>
+  const real = () => snapshotOf(s)
+  beforeAll(() => {
+    kept = new Map()
+    const store: GuardStore = { get: (k) => kept.get(k) ?? null, set: (k, v) => { if (v === null) kept.delete(k); else kept.set(k, v) } }
+    configureStorageGuard({ root: '/', statfs: () => s, store })
+  })
+  afterEach(() => { kept.clear(); configureStorageGuard({ root: '/', statfs: () => s, store: { get: (k) => kept.get(k) ?? null, set: (k, v) => { if (v === null) kept.delete(k); else kept.set(k, v) } } }); setPlanForTests(undefined); setLimitsPlatformForTests(null) })
+  afterAll(() => { configureStorageGuard(null); setPlanForTests(undefined) })
+
+  test('a new Free team: 1.9 GB of software on a 5 GB disk, 10 MB of team data: the plan shows 10 MB of 5 GB', () => {
+    setPlanForTests(plan(5))
+    s = disk(4.84 * GiB - (4.84 * GiB) % 4096, 1.9 * GiB - (1.9 * GiB) % 4096)
+    // before the first measurement: statfs, as before
+    expect(teamUsed(real())).toBe(real().usedBytes)
+    setTeamDataMark({ at: '2026-12-07T10:00:00.000Z', teamBytes: 10 * MiB, diskUsedBytes: real().usedBytes })
+    expect(JSON.parse(kept.get(TEAM_DATA_KEY)!)).toMatchObject({ teamBytes: 10 * MiB })
+    const v = shownView(real())
+    expect(v.usedBytes).toBe(10 * MiB)
+    expect(v.totalBytes).toBe(5 * GiB)
+    expect(v.percent).toBe(0.2)
+    // free is what the real disk has (it is smaller than the plan here)
+    expect(v.freeBytes).toBe(real().freeBytes)
+    expect(shownLevel(real())).toBe('ok')
+  })
+  test('between measurements an upload counts at once (the disk\'s change since), never below 0', () => {
+    setPlanForTests(plan(5))
+    s = disk(20 * GiB, 2 * GiB)
+    setTeamDataMark({ at: '2026-12-07T10:00:00.000Z', teamBytes: 100 * MiB, diskUsedBytes: 2 * GiB })
+    s = disk(20 * GiB, 2 * GiB + 300 * MiB)
+    expect(teamUsed(real())).toBe(400 * MiB)
+    // the prune removed a version: the figure never goes negative, and the next measurement sets it right
+    s = disk(20 * GiB, GiB)
+    expect(teamUsed(real())).toBe(0)
+  })
+  test('a restart reads the last measurement from the settings', () => {
+    setPlanForTests(plan(5))
+    s = disk(20 * GiB, 3 * GiB)
+    kept.set(TEAM_DATA_KEY, JSON.stringify({ at: '2026-12-07T10:00:00.000Z', teamBytes: 50 * MiB, diskUsedBytes: 3 * GiB }))
+    configureStorageGuard({ root: '/', statfs: () => s, store: { get: (k) => kept.get(k) ?? null, set: (k, v) => { if (v === null) kept.delete(k); else kept.set(k, v) } } })
+    expect(teamUsed(real())).toBe(50 * MiB)
+    // a broken value is ignored: statfs
+    expect(parseTeamDataMark('{"teamBytes":-1,"diskUsedBytes":2,"at":"x"}')).toBeNull()
+    expect(parseTeamDataMark('nope')).toBeNull()
+  })
+  test('no plan (a Mac, self-hosted): the real disk, as before', () => {
+    setPlanForTests(null)
+    s = disk(20 * GiB, 8 * GiB)
+    setTeamDataMark({ at: '2026-12-07T10:00:00.000Z', teamBytes: 10 * MiB, diskUsedBytes: 8 * GiB })
+    expect(shownView(real())).toEqual(real())
+    expect(teamUsed(real())).toBe(8 * GiB)
+    expect(teamDataBytesNow({ get: (k) => kept.get(k) ?? null, teamRoot: '/', statfs: () => s })).toBeNull()
+  })
+  test('a real disk filled by software still warns: the level is the worse of the plan and the disk', () => {
+    setPlanForTests(plan(5))
+    s = disk(5 * GiB, 4.5 * GiB)
+    setTeamDataMark({ at: '2026-12-07T10:00:00.000Z', teamBytes: 100 * MiB, diskUsedBytes: 4.5 * GiB })
+    expect(shownView(real()).percent).toBe(2)
+    expect(shownLevel(real())).toBe('high')
+    // and the plan's side when it is the worse one
+    s = disk(80 * GiB, 10 * GiB)
+    setTeamDataMark({ at: '2026-12-07T10:00:00.000Z', teamBytes: 4.9 * GiB, diskUsedBytes: 10 * GiB })
+    expect(shownLevel(real())).toBe('full')
+  })
+  test('the plan\'s limit on a larger disk counts the team\'s data: 10 GB of software is not over a 5 GB plan', () => {
+    setPlanForTests(plan(5))
+    setLimitsPlatformForTests('linux')
+    s = disk(80 * GiB, 10 * GiB)
+    setTeamDataMark({ at: '2026-12-07T10:00:00.000Z', teamBytes: GiB, diskUsedBytes: 10 * GiB })
+    expect(storageRoom(GiB)!.ok).toBe(true)
+    expect(storageRoom(0)!.freeBytes).toBe(4 * GiB)
+    expect(kept.get(GRACE_KEY) ?? null).toBeNull()
+    // the team's data goes over: the grace period starts
+    s = disk(80 * GiB, 14.8 * GiB)
+    expect(storageRoom(0)!.ok).toBe(true)
+    expect(kept.get(GRACE_KEY)).toBeString()
+    // the hard cap is 2x the plan of team data, not of the disk
+    expect(storageRoom(5.5 * GiB)!.ok).toBe(false)
+  })
+  test('the control plane\'s figure (admin.js cloud-status): the team\'s data with a plan and a measurement, else null', () => {
+    setPlanForTests(plan(5))
+    s = disk(20 * GiB, 2 * GiB)
+    const get = (k: string) => kept.get(k) ?? null
+    expect(teamDataBytesNow({ get, teamRoot: '/', statfs: () => s })).toBeNull()
+    setTeamDataMark({ at: '2026-12-07T10:00:00.000Z', teamBytes: 7 * MiB, diskUsedBytes: 2 * GiB })
+    expect(teamDataBytesNow({ get, teamRoot: '/', statfs: () => s })).toBe(7 * MiB)
+    expect(teamDataBytesNow({ get, teamRoot: '/', statfs: () => { throw new Error('EIO') } })).toBeNull()
+  })
+})
+
 describe('the monitor and the API', () => {
   let h: Harness
   let owner: Client
@@ -275,6 +413,53 @@ describe('the monitor and the API', () => {
     expect(r.plan).toBeUndefined()
     setPlanForTests(undefined)
   })
+  test('a measurement keeps the team\'s data: team files, trash and the database, not the rest of the disk', async () => {
+    await getOps(h.ctx)!.storage.measure()
+    // no plan: the card is the real disk, as before
+    expect((await owner.call('GET', '/api/admin/storage')).usedBytes).toBe(10 * GiB)
+    // with a plan the card shows the team's data of the plan (the disk here says 10 GB used)
+    setPlanForTests(Plan.parse({ format: 1, plan: 'free', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB: 5, maxActiveMembers: 3 }))
+    try {
+      const r = await owner.call('GET', '/api/admin/storage')
+      expect(r.totalBytes).toBe(5 * GiB)
+      expect(r.usedBytes).toBeGreaterThanOrEqual(500_000 + fs.statSync(path.join(h.ctx.config.dataDir, 'app.db')).size - 4096)
+      expect(r.usedBytes).toBeLessThan(10 * 1024 * 1024)
+    } finally { setPlanForTests(undefined) }
+  })
+  test('files of deleted chats and rooms (kept 30 days) are counted in the team files and shown as kept', async () => {
+    const sys = path.join(h.ctx.config.teamRoot, '.system')
+    await getOps(h.ctx)!.storage.measure()
+    const before = (await owner.call('GET', '/api/admin/storage')).breakdown
+    for (const d of ['chat-files-orphans/b1/c1', 'rooms-orphans/b2/r1']) {
+      fs.mkdirSync(path.join(sys, d), { recursive: true })
+      fs.writeFileSync(path.join(sys, d, 'f.bin'), Buffer.alloc(400_000))
+    }
+    await getOps(h.ctx)!.storage.measure()
+    const after = (await owner.call('GET', '/api/admin/storage')).breakdown
+    expect(after.kept - (before.kept ?? 0)).toBeGreaterThanOrEqual(800_000)
+    expect(after.team - before.team).toBeGreaterThanOrEqual(800_000)
+    expect(after.other).toBeLessThanOrEqual(before.other)
+    fs.rmSync(path.join(sys, 'chat-files-orphans'), { recursive: true, force: true })
+    fs.rmSync(path.join(sys, 'rooms-orphans'), { recursive: true, force: true })
+  })
+  test('files sent in conversations are a line of their own, not in the team files; Other does not grow', async () => {
+    const sys = path.join(h.ctx.config.teamRoot, '.system')
+    await getOps(h.ctx)!.storage.measure()
+    const before = (await owner.call('GET', '/api/admin/storage')).breakdown
+    expect(typeof before.rooms).toBe('number')
+    fs.mkdirSync(path.join(sys, 'rooms', 'room-secret-xyz'), { recursive: true })
+    fs.writeFileSync(path.join(sys, 'rooms', 'room-secret-xyz', 'resignation letter.pdf'), Buffer.alloc(600_000))
+    await getOps(h.ctx)!.storage.measure()
+    const after = (await owner.call('GET', '/api/admin/storage')).breakdown
+    expect(after.rooms - before.rooms).toBeGreaterThanOrEqual(600_000)
+    expect(after.team - before.team).toBeLessThan(600_000)
+    expect(after.other).toBeLessThanOrEqual(before.other)
+    // one number: no names, conversations or people in the answer
+    const answer = JSON.stringify(await owner.call('GET', '/api/admin/storage'))
+    expect(answer).not.toContain('room-secret-xyz')
+    expect(answer).not.toContain('resignation')
+    fs.rmSync(path.join(sys, 'rooms', 'room-secret-xyz'), { recursive: true, force: true })
+  })
   test('from 80%: the owner and admins are told once per 24 h (audited)', () => {
     const ops = getOps(h.ctx)!
     expect(ops.storage.checkAlert()).toBe(false)
@@ -288,6 +473,58 @@ describe('the monitor and the API', () => {
     expect(getSetting<string>(h.ctx.db, ALERT_KEY)).toBeTruthy()
     expect(h.ctx.db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'storage.warn'").get()).toEqual({ n: 1 })
   })
+  test('a notice kept in the Inbox: owner and admins only, at 80% and again at 95%, at most once a day each; it opens the storage card', async () => {
+    const ops = getOps(h.ctx)!
+    const db = h.ctx.db
+    const admin = (await addMember(h, owner, { username: 'ada', role: 'admin' })).client
+    const T0 = Date.parse('2026-12-20T00:00:00.000Z')
+    let now = T0
+    configureStorageGuard({ root: h.ctx.config.teamRoot, statfs: () => s, now: () => now })
+    for (const k of Object.values(NOTICE_KEY)) db.query('DELETE FROM settings WHERE key = ?').run(k)
+    db.query('DELETE FROM storage_notices').run() // the 80% test above kept one for the owner
+    const rows = () => db.query("SELECT u.username AS who, n.percent, n.rooms_bytes FROM storage_notices n JOIN users u ON u.id = n.user_id WHERE n.event_type = 'storage.filling' ORDER BY n.created_at, u.username").all() as { who: string; percent: number; rooms_bytes: number | null }[]
+    await ops.storage.measure()
+    const rooms = ops.storage.status().breakdown!.rooms!
+
+    s = disk(50 * GiB, 10 * GiB)
+    ops.storage.checkAlert()
+    expect(rows()).toEqual([]) // under 80%: nothing
+    s = disk(50 * GiB, 41 * GiB)
+    ops.storage.checkAlert()
+    expect(rows()).toEqual([{ who: 'ada', percent: 82, rooms_bytes: rooms }, { who: 'olga', percent: 82, rooms_bytes: rooms }])
+    now = T0 + 3600_000
+    ops.storage.checkAlert()
+    expect(rows()).toHaveLength(2) // not again within a day
+    s = disk(50 * GiB, 48 * GiB)
+    ops.storage.checkAlert()
+    expect(rows().slice(2).map((r) => [r.who, r.percent])).toEqual([['ada', 96], ['olga', 96]]) // 95% is told the same day
+    now = T0 + 2 * 3600_000
+    ops.storage.checkAlert()
+    expect(rows()).toHaveLength(4)
+    s = disk(50 * GiB, 45 * GiB) // a dip to 90% the same day: the 95% notice counted for 80% too
+    now = T0 + 3 * 3600_000
+    ops.storage.checkAlert()
+    expect(rows()).toHaveLength(4)
+    s = disk(50 * GiB, 48 * GiB)
+    now = T0 + 25 * 3600_000
+    ops.storage.checkAlert()
+    expect(rows()).toHaveLength(6) // a day later, still full: told again
+    // one current fact: the older ones count as read, so a full disk for days is one unread row
+    expect(db.query("SELECT COUNT(*) AS n FROM storage_notices n JOIN users u ON u.id = n.user_id WHERE u.username = 'ada' AND n.read_at IS NULL").get()).toEqual({ n: 1 })
+
+    // in the Inbox: the words' numbers and the storage card; never for a member
+    const item = (await admin.call('GET', '/api/notifications')).items.find((i: { code: string }) => i.code === 'storage.filling')
+    expect(item).toMatchObject({ link: 'admin_storage', storage: { percent: 96, roomsBytes: rooms } })
+    expect((await member.call('GET', '/api/notifications')).items.some((i: { code: string }) => i.code === 'storage.filling')).toBe(false)
+    expect(JSON.stringify(item)).not.toMatch(/room-secret|resignation/)
+    // demoted: the words stay, the link goes (the storage card is not theirs now); the later tests count one admin
+    db.query("UPDATE users SET role = 'member' WHERE username = 'ada'").run()
+    const after = (await admin.call('GET', '/api/notifications')).items.find((i: { code: string }) => i.code === 'storage.filling')
+    expect(after).toMatchObject({ link: null })
+    expect(after.storage).toBeUndefined() // no number of the team's files for someone no longer an admin
+    configureStorageGuard({ root: h.ctx.config.teamRoot, statfs: () => s })
+    s = disk(50 * GiB, 10 * GiB)
+  })
   test('over the plan on a larger disk: the regular check starts the grace period with no write, tells once, the API shows the capped view', async () => {
     const ops = getOps(h.ctx)!
     const db = h.ctx.db
@@ -296,7 +533,7 @@ describe('the monitor and the API', () => {
     const told = () => h.hub.events.filter((e) => (e.data as { data?: { message?: string } }).data?.message?.match(/2026-12-(0[78]|1[45])/))
     db.query("DELETE FROM settings WHERE key = ?").run(ALERT_KEY)
     configureStorageGuard({ root: h.ctx.config.teamRoot, statfs: () => s, now: () => now, store: { get: (k) => getSetting<string | null>(db, k) ?? null, set: (k, v) => setSetting(db, k, v) } })
-    setPlanForTests(Plan.parse({ format: 1, plan: 'free', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB: 5, maxActiveMembers: 3 }))
+    setPlanForTests(Plan.parse({ format: 1, plan: 'small', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB: 5, maxActiveMembers: 3 }))
     s = disk(80 * GiB, 6 * GiB)
 
     expect(ops.storage.checkAlert()).toBe(true)
@@ -319,6 +556,9 @@ describe('the monitor and the API', () => {
     expect((await owner.try('DELETE', '/api/files?path=' + encodeURIComponent('shared/big.bin'))).status).toBe(200)
     await ops.storage.measure()
     expect(ops.storage.status().breakdown!.other).toBeGreaterThan(5 * GiB)
+    // the rest of this test drives the use by statfs alone: forget the team's data the measurement kept
+    db.query('DELETE FROM settings WHERE key = ?').run(TEAM_DATA_KEY)
+    configureStorageGuard({ root: h.ctx.config.teamRoot, statfs: () => s, now: () => now, store: { get: (k) => getSetting<string | null>(db, k) ?? null, set: (k, v) => setSetting(db, k, v) } })
 
     // the use drops: the regular check clears the state with no write; a new grace period tells again, after 24 h only
     s = disk(80 * GiB, 2 * GiB)
@@ -341,7 +581,7 @@ describe('the monitor and the API', () => {
     expect(getSetting<string | null>(db, GRACE_KEY) ?? null).toBeNull()
 
     // writes are refused already at the start: the notice says so, with no date
-    setPlanForTests(Plan.parse({ format: 1, plan: 'free', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB: 5, maxActiveMembers: 3 }))
+    setPlanForTests(Plan.parse({ format: 1, plan: 'small', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB: 5, maxActiveMembers: 3 }))
     db.query('DELETE FROM settings WHERE key = ?').run(GRACE_TOLD_KEY)
     s = disk(80 * GiB, 12 * GiB)
     expect(ops.storage.checkAlert()).toBe(true)
@@ -354,7 +594,7 @@ describe('the monitor and the API', () => {
   })
   test('open upload sessions count toward the hard cap: several at once cannot pass it', async () => {
     const MiB = 1024 ** 2
-    setPlanForTests(Plan.parse({ format: 1, plan: 'free', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB: 5, maxActiveMembers: 3 }))
+    setPlanForTests(Plan.parse({ format: 1, plan: 'small', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB: 5, maxActiveMembers: 3 }))
     s = disk(80 * GiB, 10 * GiB - 300 * MiB)
     const open = (name: string) => owner.try('POST', '/api/upload-sessions', { target: { kind: 'path', path: `shared/${name}` }, size: 200 * MiB, sha256: 'a'.repeat(64) })
     expect((await open('one.bin')).status).toBe(201)
@@ -381,7 +621,7 @@ describe('the monitor and the API', () => {
     setPlanForTests(null)
     s = disk(20 * GiB, 19.6 * GiB)
     expect((await copy('shared/copy-1.md')).status).toBe(201)
-    setPlanForTests(Plan.parse({ format: 1, plan: 'free', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB: 5, maxActiveMembers: 3 }))
+    setPlanForTests(Plan.parse({ format: 1, plan: 'small', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB: 5, maxActiveMembers: 3 }))
     s = disk(80 * GiB, 11 * GiB)
     expect((await copy('shared/copy-2.md')).status).toBe(507)
     setPlanForTests(undefined)
@@ -410,7 +650,7 @@ describe('backups under a plan smaller than the disk', () => {
     layout = resolveLayout(cfg)
     clock = Date.parse('2026-11-01T04:00:00Z')
     mgr = new BackupManager({ db, dbFile, layout, log: silentLogger, version: '0.1.0', now: () => new Date(clock) })
-    setPlanForTests(Plan.parse({ format: 1, plan: 'free', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB: 5, maxActiveMembers: 3, localBackupRetentionDays: 3 }))
+    setPlanForTests(Plan.parse({ format: 1, plan: 'small', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB: 5, maxActiveMembers: 3, localBackupRetentionDays: 3 }))
     configureStorageGuard({ root: cfg.teamRoot, statfs: () => s })
   })
   afterAll(() => { configureStorageGuard(null); setPlanForTests(undefined); db.close(); fs.rmSync(base, { recursive: true, force: true }) })

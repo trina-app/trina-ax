@@ -7,7 +7,7 @@
 // stays in the page's other tabs. Each project the person sees that has skills of its own has a section, "{project}
 // 프로젝트 스킬", with the line "이 프로젝트 채팅에서만" (docs/DECISIONS.md "Project skills"): its rows open the project, and
 // one whose name a wider skill of the person's already has carries a small "같은 이름: 팀 전체" (a project only adds
-// names). "옮기기…" in a row's menu moves a skill to another level (skills/MoveSkillDialog.tsx).
+// names). "옮기기" in a row's menu moves a skill to another level (skills/MoveSkillDialog.tsx).
 // A chat starts from the skill's name, so of two skills with one name the server picks
 // (server/src/chat/skills.ts). A skill with a form (metadata `inputs`) opens it instead (skills/SkillForm.tsx), from
 // the row, its run button and its menu.
@@ -20,34 +20,44 @@
 // (skills/ContributeSheet.tsx: 스킬로 제안); on a phone one plain line says it is done on a computer. Nothing adds a skill
 // by itself (docs/DECISIONS.md "DS3").
 import clsx from 'clsx'
-import { ArrowRightLeft, ChevronDown, ChevronRight, FileText, FolderUp, MessageSquarePlus, MoreHorizontal, Play, ScrollText, Sparkles } from 'lucide-react'
+import { ArrowRightLeft, ChevronDown, ChevronRight, FileText, FolderUp, History, MessageSquarePlus, MoreHorizontal, PenLine, Play, ScrollText, Sparkles } from 'lucide-react'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { skillSummary, type SkillInfo } from '@mycel/shared/api'
 import { api, API } from '../lib/api'
+import { useTeamPlace } from '../lib/teamPlace'
 import { answersFileInputs } from '../lib/desktop'
+import { newChatPath } from '../lib/newChat'
 import { canPickHandle, canPickInput } from '../lib/skillScan'
 import { navigateTo } from '../lib/nav'
 import { namedProduct } from '../lib/tabs'
 import { parentPath } from '../lib/paths'
 import { isSkillsPath } from '../lib/skillIssues'
 import { useT } from '../i18n'
+import { useCachedRead } from '../store/listCache'
 import { accessChanged, filesChanged, reloadAsked, skillsChanged } from '../store/live'
+import { useFreeRoam } from '../store/demo'
 import { isAdmin, useMe } from '../store/session'
 import { toast } from '../store/ui'
-import { skillPrompt } from './PopularSkills'
 import { BringSkillsSheet } from './skills/BringSkillsSheet'
 import { ContributeSheet } from './skills/ContributeSheet'
 import { MoveSkillDialog } from './skills/MoveSkillDialog'
+import { SkillEditDialog } from './skills/SkillEditDialog'
+import { SkillVersionsDialog } from './skills/SkillVersionsDialog'
+import { isGuestMe } from '../lib/guests'
 import { installPacks, PackNotes, PackRows, usePackCatalog, type PackInstallOutcome } from './skills/PackRows'
 import { SkillFormDialog } from './skills/SkillForm'
+import { ListHeading, ListRow } from './list/List'
+import { MenuButton } from './rooms/MenuButton'
 import { Button, EmptyState, ErrorNote, IconButton, Skeleton, useMediaQuery } from './ui'
 
 type Skill = SkillInfo & { uses?: number }
 
 /** The skill's file in Files (its folder, the file selected). */
 export const skillFileLink = (path: string) => `/files?path=${encodeURIComponent(parentPath(path))}&select=${encodeURIComponent(path)}`
+/** The text a skill row puts in the composer: the slash command and a space for the request. */
+export const skillPrompt = (name: string) => '/' + name + ' '
 /** A new chat with "/<name> " in the message box. */
-export const skillChatLink = (name: string) => `/?prompt=${encodeURIComponent(skillPrompt(name))}`
+export const skillChatLink = (name: string) => newChatPath({ prompt: skillPrompt(name) })
 
 /** The folder of a team or group skill below its skills root, when it sits in a subfolder ("general" for
  * skills/general/intro-deck/SKILL.md; "" for skills/x.md and skills/x/SKILL.md): the one place a path still helps a
@@ -65,37 +75,33 @@ export const skillSubfolder = (path: string) => {
  * menu shows the same). Never the folder name turned into words. */
 const skillShown = (s: Pick<SkillInfo, 'name' | 'title'>) => { const title = s.title?.trim(); return title && title !== s.name ? title : null }
 
+/** The skills the person can use, the most used first (the counts are a bonus: the list still shows when they don't
+ * load). */
+export const AVAILABLE_KEY = 'skills:available'
+export const readAvailable = (): Promise<Skill[]> =>
+  Promise.all([api.call(API.listSkills, { query: { shadowed: '1', projects: '1', groups: '1' } }), api.call(API.popularSkills).catch(() => null)]).then(([list, popular]) => {
+    const uses = new Map(popular?.items.map((p) => [p.path, p.uses]))
+    return list.items.map((s) => ({ ...s, uses: uses.get(s.path) ?? 0 })).sort((a, b) => b.uses - a.uses)
+  })
+
 /** `query`: the page's search box, matched against the name and the description. `catalogOpen`: the ready-made skills'
  * fold starts open ("스킬 넣기" led here). */
 export function AvailableSkills({ query, catalogOpen }: { query: string; catalogOpen?: boolean }) {
   const t = useT()
-  const [items, setItems] = useState<Skill[] | null>(null)
-  const [failed, setFailed] = useState(false)
-  const [attempt, setAttempt] = useState(0)
+  // as this window last read it (store/listCache.ts): a visit after the first shows it at once and reads it behind it
+  // (not when 팀 스킬 read it a moment ago: it asks for it beside its own lists)
+  const { data, failed, reload } = useCachedRead<Skill[]>(AVAILABLE_KEY, readAvailable, { minAgeMs: 10_000 })
+  const items = data ?? null
   useEffect(() => {
-    let active = true, generation = 0
-    const load = () => {
-      const g = ++generation
-      // the counts are a bonus: the list still shows when they don't load
-      Promise.all([api.call(API.listSkills, { query: { shadowed: '1', projects: '1' } }), api.call(API.popularSkills).catch(() => null)]).then(
-        ([list, popular]) => {
-          if (!active || g !== generation) return
-          const uses = new Map(popular?.items.map((p) => [p.path, p.uses]))
-          setItems(list.items.map((s) => ({ ...s, uses: uses.get(s.path) ?? 0 })).sort((a, b) => b.uses - a.uses))
-          setFailed(false)
-        },
-        () => { if (active && g === generation) setFailed(true) },
-      )
-    }
-    load()
+    const load = () => void reload()
     const offs = [
       accessChanged.on(load), skillsChanged.on(load), reloadAsked.on(load),
       filesChanged.on((changes) => { if (changes.some((c) => isSkillsPath(c.path) || (c.from && isSkillsPath(c.from)))) load() }),
     ]
-    return () => { active = false; for (const off of offs) off() }
-  }, [attempt])
+    return () => { for (const off of offs) off() }
+  }, [reload])
   // never "no skills" for a list that did not load
-  if (failed && !items) return <ErrorNote onRetry={() => { setFailed(false); setAttempt((n) => n + 1) }}>{t('error.network')}</ErrorNote>
+  if (failed && !items) return <ErrorNote onRetry={() => void reload()}>{t('error.network')}</ErrorNote>
   return <AvailableSkillsList items={items} query={query} catalogOpen={catalogOpen} />
 }
 
@@ -121,6 +127,9 @@ export function AvailableSkillsList({ items, query = '', catalogOpen = false }: 
   const admin = isAdmin(useMe())
   const [running, setRunning] = useState<Skill | null>(null)
   const [moving, setMoving] = useState<Skill | null>(null)
+  // "Edit" / "Suggest edit" and "Versions" in a row's menu (docs/decisions/20261130-team-skill-edit-suggestions.md)
+  const [editing, setEditing] = useState<Skill | null>(null)
+  const [versions, setVersions] = useState<Skill | null>(null)
   if (!items) return <Skeleton lines={3} />
   const q = query.trim().toLowerCase()
   // the kept skills the team lacks and the way to bring one's own, under the lists; the catalog hides while searching
@@ -139,19 +148,25 @@ export function AvailableSkillsList({ items, query = '', catalogOpen = false }: 
   return (
     <div className="space-y-6">
       <div className="space-y-6" data-testid="skill-list">
-        <SkillSection title={t('skills.fromTeam')} items={shown.filter((s) => !s.personal && !s.group && !s.project && !s.shadowedBy)} folders={admin} onRun={setRunning} onMove={setMoving} />
-        {skillGroups(shown.filter((s) => !s.shadowedBy)).map((g) => (
-          <SkillSection key={g.id} title={t('skills.fromGroup', { group: g.name })} items={shown.filter((s) => s.group?.id === g.id && !s.shadowedBy)} folders={admin} onRun={setRunning} onMove={setMoving} testId={`skill-group-${g.id}`} />
+        <SkillSection title={t('skills.fromTeam')} items={shown.filter((s) => !s.personal && !s.group && !s.project && !s.shadowedBy)} folders={admin} onRun={setRunning} onMove={setMoving} onEdit={setEditing} onVersions={setVersions} />
+        {skillGroups(shown.filter((s) => !s.shadowedBy && !s.notMember)).map((g) => (
+          <SkillSection key={g.id} title={t('skills.fromGroup', { group: g.name })} items={shown.filter((s) => s.group?.id === g.id && !s.shadowedBy && !s.notMember)} folders={admin} onRun={setRunning} onMove={setMoving} onEdit={setEditing} onVersions={setVersions} testId={`skill-group-${g.id}`} />
         ))}
         {skillProjects(shown).map((p) => (
-          <SkillSection key={p.id} title={t('skills.fromProject', { project: p.name })} hint={t('skills.projectHint')} items={shown.filter((s) => s.project?.id === p.id)} folders={admin} onRun={setRunning} onMove={setMoving} testId={`skill-project-${p.id}`} />
+          <SkillSection key={p.id} title={t('skills.fromProject', { project: p.name })} hint={t('skills.projectHint')} items={shown.filter((s) => s.project?.id === p.id)} folders={admin} onRun={setRunning} onMove={setMoving} onEdit={setEditing} onVersions={setVersions} testId={`skill-project-${p.id}`} />
         ))}
-        <SkillSection title={t('skills.personal')} items={shown.filter((s) => s.personal)} folders={admin} onRun={setRunning} onMove={setMoving} />
-        <SkillSection title={t('skills.shadowedTitle')} items={hidden} folders={admin} onRun={setRunning} onMove={setMoving} testId="skill-shadowed" />
+        {/* owner and admins: the groups they are not in, to manage (move, edit, delete); they do not run for them */}
+        {skillGroups(shown.filter((s) => s.notMember)).map((g) => (
+          <SkillSection key={g.id} title={t('skills.fromGroupManaged', { group: g.name })} hint={t('skills.managedGroupHint')} items={shown.filter((s) => s.group?.id === g.id && s.notMember)} folders={admin} onRun={setRunning} onMove={setMoving} onEdit={setEditing} onVersions={setVersions} testId={`skill-managed-group-${g.id}`} />
+        ))}
+        <SkillSection title={t('skills.personal')} items={shown.filter((s) => s.personal)} folders={admin} onRun={setRunning} onMove={setMoving} onEdit={setEditing} onVersions={setVersions} />
+        <SkillSection title={t('skills.shadowedTitle')} items={hidden} folders={admin} onRun={setRunning} onMove={setMoving} onEdit={setEditing} onVersions={setVersions} testId="skill-shadowed" />
       </div>
       {below}
       {running && <SkillFormDialog path={running.path} skill={running} onClose={() => setRunning(null)} />}
       {moving && <MoveSkillDialog path={moving.path} name={skillShown(moving) ?? `/${moving.name}`} onClose={() => setMoving(null)} />}
+      {editing && <SkillEditDialog path={editing.path} name={skillShown(editing) ?? `/${editing.name}`} onClose={() => setEditing(null)} />}
+      {versions && <SkillVersionsDialog path={versions.path} name={skillShown(versions) ?? `/${versions.name}`} onClose={() => setVersions(null)} />}
     </div>
   )
 }
@@ -225,7 +240,9 @@ function BringOwnLine() {
   const admin = isAdmin(me)
   const computer = usePicksFolders()
   const [open, setOpen] = useState(false)
-  if (!me) return null
+  // a free-roam demo: nothing comes in from the visitor's own computer (QA TC-5613; the server refuses it too)
+  const freeRoam = useFreeRoam()
+  if (!me || freeRoam) return null
   if (!computer) return <p className="text-label text-muted" data-testid="skill-bring-phone">{t('skills.catalog.bringPhone')}</p>
   return (
     <>
@@ -253,25 +270,27 @@ function NoSkills() {
   const admin = isAdmin(useMe())
   return (
     <EmptyState icon={<Sparkles size={22} />} title={t(admin ? 'skills.noSkills' : 'skills.catalog.memberEmpty')}>
-      {!admin && <p data-testid="skill-none-member">{t('skills.noSkillsHint')}</p>}
+      {!admin && <p data-testid="skill-none-member">{t('skills.noSkillsHintFiles')}</p>}
     </EmptyState>
   )
 }
 
 /** `folders`: each team skill's folder before its line ("skills/general/ · …"), for owners and admins, who manage the
  * folders; a member reads the title and the line only (a raw path told them nothing: docs/DECISIONS.md "W3"). */
-function SkillSection({ title, hint, items, folders, onRun, onMove, testId }: { title: string; hint?: string; items: Skill[]; folders: boolean; onRun: (s: Skill) => void; onMove: (s: Skill) => void; testId?: string }) {
+type RowActions = { onRun: (s: Skill) => void; onMove: (s: Skill) => void; onEdit: (s: Skill) => void; onVersions: (s: Skill) => void }
+function SkillSection({ title, hint, items, folders, testId, ...acts }: { title: string; hint?: string; items: Skill[]; folders: boolean; testId?: string } & RowActions) {
   if (!items.length) return null
   return (
     <section aria-label={title} data-testid={testId}>
-      <h2 className="mb-1 flex items-center gap-2 text-sm font-medium">
+      <ListHeading as="h2" className="mb-1 flex items-center gap-2">
         {title}
         {/* phones: the count as plain text, no pill */}
         <span className="rounded-full bg-subtle px-1.5 text-xs text-muted tabular-nums max-md:bg-transparent max-md:px-0 max-md:font-normal" data-testid="skill-count">{items.length}</span>
-      </h2>
+      </ListHeading>
       {hint && <p className="-mt-0.5 mb-1 text-xs text-muted" data-testid="skill-section-hint">{hint}</p>}
-      <ul className="-mx-2 divide-y divide-line">
-        {items.map((s) => <SkillRow key={s.path} skill={s} folder={folders} onRun={onRun} onMove={onMove} />)}
+      {/* a page's list (ListRow scale="page"): its rows' words flush with the heading, their fill reaching out past them */}
+      <ul>
+        {items.map((s) => <SkillRow key={s.path} skill={s} folder={folders} {...acts} />)}
       </ul>
     </section>
   )
@@ -281,7 +300,7 @@ function SkillSection({ title, hint, items, folders, onRun, onMove, testId }: { 
 const whereOf = (s: Skill, t: ReturnType<typeof useT>) =>
   s.shadowedBy?.tier === 'personal' ? t('skills.where.personal') : s.shadowedBy?.tier === 'group' ? t('skills.where.group', { group: s.shadowedBy.group?.name ?? '' }) : t('skills.where.team')
 
-function SkillRow({ skill: s, folder, onRun, onMove }: { skill: Skill; folder: boolean; onRun: (s: Skill) => void; onMove: (s: Skill) => void }) {
+function SkillRow({ skill: s, folder, onRun, onMove, onEdit, onVersions }: { skill: Skill; folder: boolean } & RowActions) {
   const t = useT()
   // the name people type ("/estimate-docs"), with its title before it when the skill has one; the description
   // without a lead that repeats the title. No path here: the "…" menu has it (a subfolder stays as a short hint).
@@ -298,45 +317,106 @@ function SkillRow({ skill: s, folder, onRun, onMove }: { skill: Skill; folder: b
   // a replaced skill is never run from here (a chat with its name runs the one that replaced it, and its form would
   // send that name too): its row opens the file, the details. A project's skill runs in its project's chats only:
   // its row opens the project, where the "/" menu has it
-  const use = () => (s.shadowedBy ? navigateTo(skillFileLink(s.path)) : s.project ? navigateTo(`/projects/${s.project.id}`) : s.inputs?.length ? onRun(s) : navigateTo(skillChatLink(s.name)))
+  const use = () => (s.shadowedBy || s.notMember ? navigateTo(skillFileLink(s.path)) : s.project ? navigateTo(`/projects/${s.project.id}`) : s.inputs?.length ? onRun(s) : navigateTo(skillChatLink(s.name)))
   return (
-    <li className={clsx('flex items-center gap-1 py-1', s.shadowedBy && 'opacity-70')} data-testid="skill-row" data-path={s.path} data-shadowed={s.shadowedBy ? s.shadowedBy.tier : undefined}>
-      <button
-        type="button"
-        className="flex min-w-0 flex-1 items-center gap-3 rounded-lg p-2 text-left hover:bg-hover"
-        title={s.description || shown}
-        onClick={use}
-        data-testid="skill-use"
-      >
-        {/* phones: the icon alone, no framed tile on every row */}
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-line bg-subtle text-muted max-md:size-5 max-md:border-0 max-md:bg-transparent">
-          <ScrollText size={16} aria-hidden />
+    // the lists' row (components/list/List.tsx): the icon, the name (at medium weight, as the "/" menu's: `strong`) and its
+    // line, the uses at its end; 실행 and "…" beside it, outside its button
+    <ListRow
+      scale="page"
+      onClick={use}
+      strong
+      icon={<ScrollText aria-hidden />}
+      rowTitle={s.description || shown}
+      name={
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span className="truncate" data-testid="skill-name">{shown}</span>
+          {title && <span className="shrink-0 font-mono text-meta font-normal text-faint" data-testid="skill-command">{command}</span>}
+          {/* a project skill whose name a wider skill already has: that one runs (a project only adds names) */}
+          {where && <span className="shrink-0 rounded-full border border-line px-1.5 text-micro font-normal text-muted" title={t('skills.sameNameTip', { where })} data-testid="skill-same-name">{t('skills.sameName', { where })}</span>}
         </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-baseline gap-1.5 text-sm font-medium">
-            <span className="truncate" data-testid="skill-name">{shown}</span>
-            {title && <span className="shrink-0 font-mono text-xs font-normal text-faint" data-testid="skill-command">{command}</span>}
-            {/* a project skill whose name a wider skill already has: that one runs (a project only adds names) */}
-            {where && <span className="shrink-0 rounded-full border border-line px-1.5 text-micro font-normal text-muted" title={t('skills.sameNameTip', { where })} data-testid="skill-same-name">{t('skills.sameName', { where })}</span>}
-          </span>
-          {shadow && <span className="mt-0.5 block truncate text-xs text-faint" data-testid="skill-shadow-note">{shadow}</span>}
-          {line && <span className="mt-0.5 block truncate text-xs text-muted">{line}</span>}
-        </span>
-        {!!s.uses && <span className="shrink-0 text-xs text-faint tabular-nums" title={t('skills.usesHint')}>{t('skills.uses', { uses: s.uses })}</span>}
-        {!s.shadowedBy && <span className="sr-only">{t('skills.use')}</span>}
-      </button>
-      {!!s.inputs?.length && !s.shadowedBy && !s.project && (
-        <IconButton label={t('skillForm.runNamed', { name: shown })} onClick={() => onRun(s)} data-testid="skill-run">
-          <Play size={16} aria-hidden />
-        </IconButton>
-      )}
-      <SkillMenu skill={s} onUse={s.shadowedBy ? null : use} onMove={() => onMove(s)} />
-    </li>
+      }
+      meta={
+        (shadow || line) && (
+          <>
+            {shadow && <span className="block truncate" data-testid="skill-shadow-note">{shadow}</span>}
+            {line && <span className="block truncate">{line}</span>}
+          </>
+        )
+      }
+      tag={s.uses ? <span title={t('skills.usesHint')}>{t('skills.uses', { uses: s.uses })}</span> : undefined}
+      end={!s.shadowedBy && !s.notMember && <span className="sr-only">{t('skills.use')}</span>}
+      testId="skill-use"
+      li={{ className: clsx(s.shadowedBy && 'opacity-70'), 'data-testid': 'skill-row', 'data-path': s.path, 'data-shadowed': s.shadowedBy ? s.shadowedBy.tier : undefined }}
+      actions={
+        <>
+          {!!s.inputs?.length && !s.shadowedBy && !s.project && !s.notMember && (
+            <IconButton label={t('skillForm.runNamed', { name: shown })} onClick={() => onRun(s)} data-testid="skill-run">
+              <Play size={16} aria-hidden />
+            </IconButton>
+          )}
+          <SkillMenu skill={s} onUse={s.shadowedBy || s.notMember ? null : use} onMove={() => onMove(s)} onEdit={() => onEdit(s)} onVersions={() => onVersions(s)} />
+        </>
+      }
+    />
   )
 }
 
-function SkillMenu({ skill: s, onUse, onMove }: { skill: Skill; onUse: (() => void) | null; onMove: () => void }) {
+/** A row's "…": on a computer a small menu under it, the file's path at its foot; on a phone (below 768px) a 44px "…"
+ * and a bottom sheet with the skill's name on top and no path (rooms/MenuButton.tsx, the app's one sheet). */
+type MenuProps = { skill: Skill; onUse: (() => void) | null; onMove: (() => void) | null; onEdit: (() => void) | null; onVersions: (() => void) | null; editLabel: string }
+function SkillMenu(props: { skill: Skill; onUse: (() => void) | null; onMove: () => void; onEdit: () => void; onVersions: () => void }) {
   const t = useT()
+  const me = useMe()
+  const phone = useMediaQuery('(max-width: 767.98px)')
+  // a free-roam demo: no "Move" (QA TC-5616). The visitor's one person may not write at the other levels, so the
+  // dialog only offered disabled places with no word why
+  const freeRoam = useFreeRoam()
+  // a shared skill (the team's, a group's, a project's) has versions and takes edits: the owner and admins edit it, others
+  // suggest an edit (the dialog asks the server which, so a member who manages a group's skills saves at once too); a
+  // personal skill is the person's own file, a guest suggests nothing
+  const shared = !props.skill.personal
+  const admin = isAdmin(me)
+  const shown: MenuProps = {
+    // Move: a team skill only for the owner and admins (QA TC-9544: a member saw every place disabled); one's own, a
+    // group's and a project's skills as before (the dialog says where each can go)
+    // and a team's or group's skill only for who approves changes to it (the server's mayChange; an older server: the
+    // owner and admins for a team skill)
+    ...props, onMove: freeRoam || (!props.skill.personal && !props.skill.project && (props.skill.mayChange === false || (props.skill.mayChange === undefined && !admin && !props.skill.group))) ? null : props.onMove,
+    onEdit: shared && !freeRoam && !isGuestMe(me) ? props.onEdit : null,
+    onVersions: shared ? props.onVersions : null,
+    // the server says whether this person changes it at once (QA TC-9551: a team skill manager on a group's skill saw
+    // Suggest edit); an older server: the owner and admins, and a project's skill
+    editLabel: (props.skill.mayChange ?? (admin || !!props.skill.project)) ? t('skillEdit.menuEdit') : t('skillEdit.menuSuggest'),
+  }
+  return phone ? <SkillSheet {...shown} /> : <SkillDropdown {...shown} />
+}
+
+function SkillSheet({ skill: s, onUse, onMove, onEdit, onVersions, editLabel }: MenuProps) {
+  const t = useT()
+  const name = skillShown(s) ?? `/${s.name}`
+  return (
+    <MenuButton
+      label={t('skills.moreNamed', { name })}
+      tip={t('common.more')}
+      sheetTitle={name}
+      muted
+      className="shrink-0"
+      buttonClassName="size-11"
+      testId="skill-more"
+      items={[
+        ...(onUse ? [{ label: t('skills.use'), icon: <MessageSquarePlus size={18} aria-hidden />, onSelect: onUse }] : []),
+        { label: t('skills.viewFile'), icon: <FileText size={18} aria-hidden />, onSelect: () => navigateTo(skillFileLink(s.path)), testId: 'skill-file' },
+        ...(onEdit ? [{ label: editLabel, icon: <PenLine size={18} aria-hidden />, onSelect: onEdit, testId: 'skill-edit-open' }] : []),
+        ...(onVersions ? [{ label: t('skillEdit.menuVersions'), icon: <History size={18} aria-hidden />, onSelect: onVersions, testId: 'skill-versions-open' }] : []),
+        ...(onMove ? [{ label: t('skills.move'), icon: <ArrowRightLeft size={18} aria-hidden />, onSelect: onMove, testId: 'skill-move-open' }] : []),
+      ]}
+    />
+  )
+}
+
+function SkillDropdown({ skill: s, onUse, onMove, onEdit, onVersions, editLabel }: MenuProps) {
+  const t = useT()
+  const place = useTeamPlace()
   const box = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
   const menuItems = () => [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
@@ -368,7 +448,7 @@ function SkillMenu({ skill: s, onUse, onMove }: { skill: Skill; onUse: (() => vo
         <MoreHorizontal size={16} aria-hidden />
       </IconButton>
       {open && (
-        <div role="menu" aria-label={t('skills.moreNamed', { name: skillShown(s) ?? `/${s.name}` })} className="absolute top-full right-0 z-30 mt-1 w-64 rounded-lg border border-line bg-surface p-1 shadow-lg">
+        <div role="menu" aria-label={t('skills.moreNamed', { name: skillShown(s) ?? `/${s.name}` })} className="absolute top-full right-0 z-30 mt-1 w-64 rounded-lg border border-line-soft bg-surface p-1 shadow-pop animate-pop-in">
           {onUse && (
             <button role="menuitem" type="button" className={item} onClick={() => { setOpen(false); onUse() }}>
               <MessageSquarePlus size={14} aria-hidden /> {t('skills.use')}
@@ -377,12 +457,24 @@ function SkillMenu({ skill: s, onUse, onMove }: { skill: Skill; onUse: (() => vo
           <button role="menuitem" type="button" className={item} onClick={() => navigateTo(skillFileLink(s.path))} data-testid="skill-file">
             <FileText size={14} aria-hidden /> {t('skills.viewFile')}
           </button>
+          {onEdit && (
+            <button role="menuitem" type="button" className={item} onClick={() => { setOpen(false); onEdit() }} data-testid="skill-edit-open">
+              <PenLine size={14} aria-hidden /> {editLabel}
+            </button>
+          )}
+          {onVersions && (
+            <button role="menuitem" type="button" className={item} onClick={() => { setOpen(false); onVersions() }} data-testid="skill-versions-open">
+              <History size={14} aria-hidden /> {t('skillEdit.menuVersions')}
+            </button>
+          )}
           {/* to another level: the team, a group, a project's chats, only me (skills/MoveSkillDialog.tsx) */}
-          <button role="menuitem" type="button" className={item} onClick={() => { setOpen(false); onMove() }} data-testid="skill-move-open">
-            <ArrowRightLeft size={14} aria-hidden /> {t('skills.move')}
-          </button>
+          {onMove && (
+            <button role="menuitem" type="button" className={item} onClick={() => { setOpen(false); onMove() }} data-testid="skill-move-open">
+              <ArrowRightLeft size={14} aria-hidden /> {t('skills.move')}
+            </button>
+          )}
           {/* where the file is, for people who manage skills (the row itself keeps to the name and the description) */}
-          <p className="mt-1 border-t border-line px-2 pt-1.5 pb-1 font-mono text-micro break-all text-faint" title={t('skills.pathLine', { path: s.path })} data-testid="skill-path">{s.path}</p>
+          <p className="mt-1 border-t border-line px-2 pt-1.5 pb-1 text-micro break-all text-faint" title={t('skills.pathLine', { path: s.path })} data-testid="skill-path">{place(s.path)}</p>
         </div>
       )}
     </div>

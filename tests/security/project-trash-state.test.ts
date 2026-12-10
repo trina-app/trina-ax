@@ -2,21 +2,20 @@
 // "Projects: a folder with instructions"), not by looking up its path in the trash. Review round 2 found three ways the
 // path lookup went wrong: a purge deleted the trash row and the finance-only project showed to every member again; a
 // restore under a " (restored)" name left the project on its old path, now someone else's folder; and an old, unrelated
-// trash row at a path hid a new project there from its own maker. Also: the dev environment (who may use the box, who
-// hears that it stopped, who may open its preview), moves, one project per folder through a restore, and the backfill.
+// trash row at a path hid a new project there from its own maker. Also: the dev environment's inbox entries, moves, one
+// project per folder through a restore, and the backfill.
+// While its folder is in the trash or purged nobody reads a project, the owner and admins included; they manage it
+// (list it with manage=1, rename, delete, restore), and repoint it only as members of what it held (docs/DECISIONS.md
+// "Project contents only for members").
 // Fixture: alice, erin = marketing; bob = finance; carol = admin; dana = owner; shared/ everyone write.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { API, ApiError } from '@mycel/shared/api'
 import { MIGRATIONS_DIR, migrate, openDb, readMigrations } from '../../server/src/db'
-import { setBoxdClient, type BoxdClient } from '../../server/src/devenv/boxd'
-import { pollJobs, pollStops } from '../../server/src/devenv/jobs'
-import { issuePreview, previewFetch } from '../../server/src/devenv/preview'
-import { mayUseBox, newConsent, OFF_SETTING, saveDevEnvSetting } from '../../server/src/devenv/setting'
 import { notificationsOf, notifyDevEnv } from '../../server/src/notifications/service'
 import { startHarness, type Harness } from '../lib/b-harness'
-import { oldProject } from '../lib/legacy-project'
+import { legacyProjectFolder, oldProject } from '../lib/legacy-project'
 import { WORK } from '../lib/env'
 
 setDefaultTimeout(30_000)
@@ -25,6 +24,8 @@ beforeAll(async () => { h = await startHarness({ name: 'sec-project-trash-state'
 afterAll(async () => { await h.close() })
 
 const listed = async (who: string) => (await h.api(who).call(API.listProjects)).items.map((p) => p.name)
+/** the list with manage=1 (the owner and admins: also the team projects they manage without reading them) */
+const managed = async (who: string) => (await h.api(who).call(API.listProjects, { query: { manage: '1' } })).items
 const status = (p: Promise<unknown>) => p.then(() => 200, (e) => (e instanceof ApiError ? e.status : 0))
 const get = (who: string, id: string) => status(h.api(who).call(API.getProject, { params: { id } }))
 const row = (id: string) => h.rt().store.projectRow(id)!
@@ -32,7 +33,8 @@ const project = (who: string, folderPath: string, name: string, instructions = '
 /** a finance-only folder under shared/ (everyone else: nothing) */
 function financeOnly(dir: string, id: string) {
   fs.mkdirSync(path.join(h.team, dir), { recursive: true })
-  h.ctx.db.query('INSERT INTO folders (id, path) VALUES (?, ?)').run(`f_${id}`, dir)
+  // (limited: the legacy marker everyone: none is its cut; docs/DECISIONS.md "Folder access adds up like Google Drive (P2)")
+  h.ctx.db.query('INSERT INTO folders (id, path, limited) VALUES (?, ?, 1)').run(`f_${id}`, dir)
   h.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?, ?, 'group', 'finance', 'write'), (?, ?, 'everyone', NULL, 'none')").run(`r_${id}_f`, `f_${id}`, `r_${id}_e`, `f_${id}`)
 }
 const trash = (who: string, p: string) => h.api(who).call(API.remove, { query: { path: p } })
@@ -58,15 +60,26 @@ describe('a purge does not bring the project back', () => {
       expect(await get(who, p.id)).toBe(404)
       expect(h.rt().projectForChat(p.id, h.ctx.files.principal(who))).toBeNull()
     }
-    // the admins still see it, to delete it or point it at a folder; pointed at one, its readers see it again
-    expect(await listed('carol')).toContain('Purged plan')
-    // (only to an existing projects/<name>: docs/DECISIONS.md "Projects live only in projects/"; marketing reads this one)
+    // the admins do not read it either; they still manage it (the manage list, without its instructions), to delete it
+    for (const who of ['carol', 'dana']) {
+      expect(await listed(who)).not.toContain('Purged plan')
+      expect(await get(who, p.id)).toBe(404)
+      expect(h.rt().projectForChat(p.id, h.ctx.files.principal(who))).toBeNull()
+      const m = (await managed(who)).find((x) => x.id === p.id)
+      expect(m).toMatchObject({ name: 'Purged plan', member: false, instructions: '', inTrash: true })
+      expect(JSON.stringify(await managed(who))).not.toContain('CANARY-P')
+    }
+    // a purged project is never pointed at a folder (nobody is known to have read what it held: security review M4),
+    // only deleted for good
     fs.mkdirSync(path.join(h.team, 'projects/s1-new'), { recursive: true })
     h.ctx.db.query("INSERT INTO folders (id, path) VALUES ('f_s1_new', 'projects/s1-new')").run()
-    h.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES ('r_s1_new', 'f_s1_new', 'group', 'marketing', 'read')").run()
-    await h.api('carol').call(API.updateProject, { params: { id: p.id }, body: { folderPath: 'projects/s1-new' } })
-    expect(row(p.id).trashed_with).toBeNull()
-    expect(await listed('alice')).toContain('Purged plan')
+    h.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES ('r_s1_new', 'f_s1_new', 'group', 'marketing', 'read'), ('r_s1_new_c', 'f_s1_new', 'user', 'carol', 'write')").run()
+    const e = await h.api('carol').call(API.updateProject, { params: { id: p.id }, body: { folderPath: 'projects/s1-new' } }).then(() => null, (x: ApiError) => x)
+    expect([e?.status, e?.body.params]).toEqual([403, { reason: 'project_not_member' }])
+    expect(row(p.id).trashed_with).not.toBeNull()
+    expect(await listed('alice')).not.toContain('Purged plan')
+    await h.api('carol').call(API.deleteProject, { params: { id: p.id } })
+    expect(h.ctx.db.query('SELECT 1 AS x FROM projects WHERE id = ?').get(p.id)).toBeNull()
   })
 })
 
@@ -140,12 +153,16 @@ describe('an old trash row does not hide a new project', () => {
 })
 
 describe('who hears of it and who may restore it', () => {
-  test('an admin\'s edit of its instructions is told only to who sees the project: not the members reading the path above', async () => {
+  test('nobody edits its instructions while its folder is in the trash, and nobody is told: not the members reading the path above', async () => {
     financeOnly('shared/c4', 'c4')
     const p = await project('bob', 'shared/c4', 'S4 Finance plan', 'v1')
     await trash('carol', 'shared/c4')
-    const told = await noticesDuring('project_instructions_changed', () => h.api('carol').call(API.updateProject, { params: { id: p.id }, body: { instructions: 'v2' } }))
-    expect(told).toEqual(['dana'])
+    // its contents are nobody's while it is in the trash, the admins' included (they used to edit them)
+    const told = await noticesDuring('project_instructions_changed', async () => {
+      for (const who of ['carol', 'bob']) expect(await status(h.api(who).call(API.updateProject, { params: { id: p.id }, body: { instructions: 'v2' } }))).toBe(who === 'carol' ? 409 : 404) // (carol manages it: 409 project_in_trash)
+    })
+    expect(told).toEqual([])
+    expect(row(p.id).instructions).toBe('v1')
   })
 
   test('a project folder an admin trashed is the admins\' in the trash too: members neither see nor restore it', async () => {
@@ -216,13 +233,24 @@ describe('trashed folders inside and above a project', () => {
 
 describe('an admin points a project whose folder is in the trash', () => {
   test('at the folder now at the same path: the project is in place again, seen by that folder\'s readers', async () => {
+    // carol made it and is a member of it (an admin repoints only a project whose contents she read)
+    legacyProjectFolder(h.ctx.db, h.team, 'projects/same', [{ subjectType: 'user', subjectId: 'carol', access: 'write' }])
     const p = await project('carol', 'projects/same', 'Same plan')
     await trash('carol', 'projects/same')
     // the folder now at that path: alice writes it
     fs.mkdirSync(path.join(h.team, 'projects/same'), { recursive: true })
     h.ctx.db.query("INSERT INTO folders (id, path) VALUES ('f_same_new', 'projects/same')").run()
     h.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES ('r_same_new', 'f_same_new', 'user', 'alice', 'write')").run()
-    expect(await h.api('carol').call(API.getProject, { params: { id: p.id } })).toMatchObject({ inTrash: true })
+    // in the trash nobody reads it, carol neither: she manages it
+    expect(await get('carol', p.id)).toBe(404)
+    expect(await h.api('carol').call(API.getProject, { params: { id: p.id }, query: { manage: '1' } })).toMatchObject({ inTrash: true, member: false })
+    // the owner, no member of what it held, may not point it anywhere
+    const e = await h.api('dana').call(API.updateProject, { params: { id: p.id }, body: { folderPath: 'projects/same' } }).then(() => null, (x: ApiError) => x)
+    expect([e?.status, e?.body.params]).toEqual([403, { reason: 'project_not_member' }])
+    // carol, a member of what it held, only at a folder she writes herself (no role there): alice's alone is refused
+    expect(await status(h.api('carol').call(API.updateProject, { params: { id: p.id }, body: { folderPath: 'projects/same' } }))).toBe(403)
+    expect(row(p.id).trashed_with).not.toBeNull()
+    h.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES ('r_same_new_c', 'f_same_new', 'user', 'carol', 'write')").run()
     await h.api('carol').call(API.updateProject, { params: { id: p.id }, body: { folderPath: 'projects/same' } })
     expect(row(p.id)).toMatchObject({ folder_path: 'projects/same', trashed_with: null })
     expect(await get('alice', p.id)).toBe(200)
@@ -231,7 +259,8 @@ describe('an admin points a project whose folder is in the trash', () => {
   test('deleting it, or pointing it elsewhere, leaves the rule-less row of the folder now at its old path alone', async () => {
     for (const how of ['delete', 'repoint'] as const) {
       const dir = `projects/dm-${how}`
-      fs.mkdirSync(path.join(h.team, dir), { recursive: true })
+      // carol's own project, she a member of it
+      legacyProjectFolder(h.ctx.db, h.team, dir, [{ subjectType: 'user', subjectId: 'carol', access: 'write' }])
       const p = await project('carol', dir, `Marker ${how}`)
       await trash('carol', dir)
       fs.mkdirSync(path.join(h.team, dir), { recursive: true })
@@ -239,7 +268,7 @@ describe('an admin points a project whose folder is in the trash', () => {
       h.ctx.db.query('INSERT INTO folders (id, path) VALUES (?, ?)').run(`f_live_${how}`, dir)
       if (how === 'delete') await h.api('carol').call(API.deleteProject, { params: { id: p.id } })
       else {
-        fs.mkdirSync(path.join(h.team, `${dir}-elsewhere`), { recursive: true })
+        legacyProjectFolder(h.ctx.db, h.team, `${dir}-elsewhere`, [{ subjectType: 'user', subjectId: 'carol', access: 'write' }])
         await h.api('carol').call(API.updateProject, { params: { id: p.id }, body: { folderPath: `${dir}-elsewhere` } })
       }
       expect(h.ctx.db.query('SELECT path FROM folders WHERE id = ?').get(`f_live_${how}`)).toEqual({ path: dir })
@@ -248,26 +277,44 @@ describe('an admin points a project whose folder is in the trash', () => {
 })
 
 describe('an admin edits a project whose folder is in the trash (review round 4)', () => {
-  test('a save of the name and instructions keeps it marked: no folder is made, members neither hear of it nor see it', async () => {
+  test('a save of its name keeps it marked (its instructions nobody\'s): no folder is made, members neither hear of it nor see it', async () => {
     financeOnly('shared/fin', 'fin')
     const p = await project('bob', 'shared/fin', 'Finance plan', 'SECRET-1')
     await trash('carol', 'shared/fin')
-    const told = await noticesDuring('project_instructions_changed', () => h.api('carol').call(API.updateProject, { params: { id: p.id }, body: { name: 'Finance plan', instructions: 'SECRET-2' } }))
-    expect(told).toEqual(['dana'])
+    // its instructions are its contents: nobody's while it is in the trash, the admins' neither (refused, unchanged)
+    const told = await noticesDuring('project_instructions_changed', async () => {
+      expect(await status(h.api('carol').call(API.updateProject, { params: { id: p.id }, body: { name: 'Finance plan', instructions: 'SECRET-2' } }))).toBe(409) // project_in_trash: its instructions nobody's
+      // a new name alone is management: the admin's
+      expect(await status(h.api('carol').call(API.updateProject, { params: { id: p.id }, body: { name: 'Finance plan 2026' } }))).toBe(200)
+    })
+    expect(told).toEqual([])
+    expect(row(p.id)).toMatchObject({ name: 'Finance plan 2026', instructions: 'SECRET-1' })
     expect(fs.existsSync(path.join(h.team, 'shared/fin'))).toBe(false)
     expect(row(p.id).trashed_with).not.toBeNull()
-    expect(await listed('alice')).not.toContain('Finance plan')
+    expect(await listed('alice')).not.toContain('Finance plan 2026')
     expect(await get('alice', p.id)).toBe(404)
   })
 
   test('pointing it at a folder that is not there is refused, also its old path; nothing is made', async () => {
     financeOnly('projects/fin2', 'fin2')
+    // carol is a member of it (an admin who is not one may not repoint it at all: below)
+    h.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES ('r_fin2_c', 'f_fin2', 'user', 'carol', 'write')").run()
     const p = await project('bob', 'projects/fin2', 'Finance plan 2', 'SECRET-3')
     await trash('carol', 'projects/fin2')
-    for (const to of ['projects/fin2', 'projects/fin2-new']) {
+    // a projects/<name> she was given that is not on disk (an older build's folder row): no folder is made
+    h.ctx.db.query("INSERT INTO folders (id, path) VALUES ('f_fin2_new', 'projects/fin2-new')").run()
+    h.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES ('r_fin2_new', 'f_fin2_new', 'user', 'carol', 'write')").run()
+    // [path, status, reason]: its old path has no rule for her now (its rules are in the trash with it), so she may not
+    // write there; the other is hers but missing
+    for (const [to, want, reason] of [['projects/fin2', 403, undefined], ['projects/fin2-new', 409, 'project_folder_missing']] as const) {
       const r = await h.api('carol').call(API.updateProject, { params: { id: p.id }, body: { instructions: 'SECRET-4', folderPath: to } }).then(() => null, (e: ApiError) => e)
-      expect(r?.status).toBe(409)
-      expect(r?.body.params).toEqual({ reason: 'project_folder_missing' })
+      expect({ to, status: r?.status, reason: r?.body.params?.reason }).toEqual({ to, status: want, reason })
+      expect(fs.existsSync(path.join(h.team, to))).toBe(false)
+    }
+    // the owner, no member of what it held: refused before any folder is looked at
+    for (const to of ['projects/fin2', 'projects/fin2-new']) {
+      const r = await h.api('dana').call(API.updateProject, { params: { id: p.id }, body: { instructions: 'SECRET-4', folderPath: to } }).then(() => null, (e: ApiError) => e)
+      expect({ to, status: r?.status, reason: r?.body.params?.reason }).toEqual({ to, status: 403, reason: 'project_not_member' })
       expect(fs.existsSync(path.join(h.team, to))).toBe(false)
     }
     expect(row(p.id)).toMatchObject({ trashed_with: expect.any(String), instructions: 'SECRET-3' })
@@ -280,11 +327,14 @@ describe('an admin edits a project whose folder is in the trash (review round 4)
     await trash('carol', 'shared/held2')
     await h.api('alice').call(API.mkdir, { body: { path: 'shared/held2' } })
     await project('alice', 'shared/held2', 'Held 2 new')
-    expect(await status(h.api('carol').call(API.updateProject, { params: { id: p.id }, body: { name: 'Held 2 renamed', instructions: 'x' } }))).toBe(200)
+    // (its instructions are nobody's while it is in the trash: refused; its name is the admin's)
+    expect(await status(h.api('carol').call(API.updateProject, { params: { id: p.id }, body: { name: 'Held 2 renamed', instructions: 'x' } }))).toBe(409) // project_in_trash
+    expect(await status(h.api('carol').call(API.updateProject, { params: { id: p.id }, body: { name: 'Held 2 renamed' } }))).toBe(200)
+    expect(row(p.id)).toMatchObject({ name: 'Held 2 renamed', instructions: '' })
     expect(row(p.id).trashed_with).not.toBeNull()
   })
 
-  test('no chat is made in it or moved into it: 409 project_in_trash for admins, 404 for everyone else', async () => {
+  test('no chat is made in it or moved into it: 404 for everyone, admins included', async () => {
     fs.mkdirSync(path.join(h.team, 'shared/mk'), { recursive: true })
     const p = await project('alice', 'shared/mk', 'Marked')
     const own = (await h.api('carol').call(API.createChat, { body: {} })).id
@@ -293,10 +343,11 @@ describe('an admin edits a project whose folder is in the trash (review round 4)
       () => h.api('carol').call(API.createChat, { body: { projectId: p.id } }),
       () => h.api('carol').call(API.updateChat, { params: { id: own }, body: { projectId: p.id } }),
     ]) {
+      // (it was 409 project_in_trash for admins: nobody reads a project in the trash now)
       const e = await call().then(() => null, (x: ApiError) => x)
-      expect(e?.status).toBe(409)
-      expect(e?.body.params).toEqual({ reason: 'project_in_trash' })
+      expect(e?.status).toBe(404)
     }
+    expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM chats WHERE project_id = ?').get(p.id)).toEqual({ n: 0 })
     expect(await status(h.api('alice').call(API.createChat, { body: { projectId: p.id } }))).toBe(404)
     // out of it is always fine
     h.ctx.db.query('UPDATE chats SET project_id = ? WHERE id = ?').run(p.id, own)
@@ -305,57 +356,19 @@ describe('an admin edits a project whose folder is in the trash (review round 4)
 })
 
 describe('the dev environment of a project whose folder is in the trash', () => {
-  const boxes: { box: string; state: 'stopped'; startedAt: null; lastActiveAt: null; memoryMiB: null; stopCode: string; stopReason: string; stoppedAt: string }[] = []
-  const fake: BoxdClient = {
-    async status() { return { ok: true, value: { ev: 'status', available: true, boxes } } },
-    async ensure() { return { ok: true, value: { ev: 'ok' } } },
-    async stop() { return { ok: true, value: { ev: 'ok' } } },
-    async ps() { return { ok: true, value: { ev: 'ps', processes: [] } } },
-    async preview() { return { ok: true, value: { ev: 'preview', socket: '/nonexistent/preview.sock' } } },
-    async exec() { return { ok: true, value: { ev: 'exit', code: 0, signal: '', stdout: '', stderr: '', truncated: false, ms: 1 } } },
-  } as BoxdClient
-  beforeAll(() => { process.env.MYCEL_DEV_ENV = '1'; process.env.MYCEL_DEV_PREVIEW_ORIGIN = 'https://*.preview.example.net'; setBoxdClient(fake) })
-  afterAll(() => { delete process.env.MYCEL_DEV_ENV; delete process.env.MYCEL_DEV_PREVIEW_ORIGIN; setBoxdClient(null) })
-
-  test('nobody uses the box, only admins hear that it stopped, and an open preview stops working for members', async () => {
+  test('an inbox entry of the removed box runner (a stop, a job) names no project and links nothing', async () => {
     financeOnly('shared/s4', 's4')
     const p = await project('bob', 'shared/s4', 'Box plan')
-    saveDevEnvSetting(h.ctx.db, p.id, { ...OFF_SETTING, enabled: true, consent: newConsent({ id: 'carol', name: 'Carol Park' }) })
-    const ref = { id: p.id, folderPath: 'shared/s4' }
-    expect(mayUseBox(h.ctx.db, h.ctx.files, ref, 'bob')).toBe(true)
-    // bob opens a preview while he may
-    const link = issuePreview(h.ctx, { projectId: p.id, folderPath: 'shared/s4', port: 5173, userId: 'bob' }) as { url: string }
-    const u = new URL(link.url)
-    const upstream = async () => new Response('<h1>dev</h1>')
-    const open = (p2: string, cookie?: string) => previewFetch(h.ctx, new Request(`https://${u.host}${p2}`, { headers: { host: u.host, ...(cookie ? { cookie } : {}) } }), upstream)
-    const cookie = (await open(u.pathname + u.search)).headers.get('set-cookie')!.split(';')[0]!
-    expect((await open('/', cookie)).status).toBe(200)
-
-    await trash('carol', 'shared/s4')
-    // shared/s4 now falls back to shared/ (everyone writes): before, alice and bob could use the box and hear of it
-    for (const who of ['alice', 'bob', 'carol']) expect(mayUseBox(h.ctx.db, h.ctx.files, ref, who)).toBe(false)
-    expect((await open('/', cookie)).status).toBe(403)
-    const told: string[] = []
-    const real = h.ctx.services.realtime.publish.bind(h.ctx.services.realtime)
-    h.ctx.services.realtime.publish = ((user: string, frame: never) => { if ((frame as { data?: { code?: string } }).data?.code === 'dev_env_box_stopped') told.push(user); return real(user, frame) }) as typeof h.ctx.services.realtime.publish
-    try {
-      boxes.splice(0, boxes.length, { box: p.id, state: 'stopped', startedAt: null, lastActiveAt: null, memoryMiB: null, stopCode: 'disk', stopReason: 'disk', stoppedAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z') })
-      await pollStops(h.ctx)
-    } finally { h.ctx.services.realtime.publish = real }
-    expect(told.sort()).toEqual(['carol', 'dana'])
-
-    // a job of bob's that ends now: no notice for him (its log stays out)
-    h.ctx.db.query("INSERT INTO dev_env_jobs (id, project_id, name, user_id, started_at) VALUES ('job-s4', ?, 'build', 'bob', '2020-01-01T00:00:00.000Z')").run(p.id)
-    expect(await noticesDuring('dev_env_job', () => pollJobs(h.ctx, p.id))).toEqual([])
-    expect(h.ctx.db.query("SELECT ended_at IS NOT NULL AS ended FROM dev_env_jobs WHERE id = 'job-s4'").get()).toEqual({ ended: 1 })
-    // bob's inbox entry for a stop of this box does not name the project, also once a folder is made at its old path
-    fs.mkdirSync(path.join(h.team, 'shared/s4'), { recursive: true })
+    h.ctx.db.query("INSERT INTO dev_env_jobs (id, project_id, name, user_id, started_at, ended_at, exit_code) VALUES ('job-s4', ?, 'build', 'bob', '2020-01-01T00:00:00.000Z', '2020-01-01T00:01:00.000Z', 0)").run(p.id)
     h.ctx.db.query("INSERT INTO dev_env_stops (id, project_id, code, reason, stopped_at) VALUES ('stop-s4', ?, 'disk', '', '2026-11-02T10:00:00Z')").run(p.id)
-    notifyDevEnv(h.ctx, 'bob', 'dev_env.box', 'stop-s4')
-    const entry = notificationsOf(h.ctx).list('bob', {}).items.find((i) => i.sourceId === 'stop-s4')!
-    expect(entry).toBeDefined()
-    expect(entry.devEnv).toBeUndefined()
-    expect(entry.link).toBeNull()
+    notifyDevEnv(h.ctx, 'bob', 'dev_env.job', 'job-s4')
+    notifyDevEnv(h.ctx, 'carol', 'dev_env.box', 'stop-s4')
+    for (const [who, id] of [['bob', 'job-s4'], ['carol', 'stop-s4']] as const) {
+      const entry = notificationsOf(h.ctx).list(who, {}).items.find((i) => i.sourceId === id)!
+      expect(entry).toBeDefined()
+      expect(entry.devEnv).toBeUndefined()
+      expect(entry.link).toBeNull()
+    }
   })
 
   test('the inbox entry of a scheduled run in a chat of that project does not link the chat', async () => {

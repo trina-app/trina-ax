@@ -9,7 +9,7 @@
 //    never a replay after a reconnect, a reload or a resync), never for the chat on screen here, after NOTIFY_DELAY_MS
 //    and only if it still holds (the answer is still unseen: no window had it on screen; the card is still open). The
 //    desktop app shows its notification only while the window is not focused (a click opens the chat); the in-app toast
-//    with [열기] only where the sidebar is not visible: below 768 px with the drawer closed. A confidential chat's
+//    with [열기] only where the rail is not on screen: below 768 px. A confidential chat's
 //    notification and toast say neither its title nor the AI's question.
 //  - rooms follow the same rule in the desktop app: a room.message the server marked with my notice (its rule: my level
 //    for the room, quiet hours, one per unread run) and the room's "?" (its AI waits on me), after the same wait and only
@@ -19,23 +19,25 @@
 //    the Dock or taskbar of a computer, an iPhone's Home Screen): the exact n; at 0 a plain dot while some room I did
 //    not turn off or hide has unread messages n does not count (lib/sessionMarkers.ts iconBadge, as Slack and Discord), else
 //    cleared (the service worker's dot from a push while no window was open turns into it). A normal tab: the browser
-//    ignores it. The phone app has its own (native) badge.
+//    ignores it. The phone app has its own (native) badge. n adds my unread thread mentions (store/chatMentions.ts, read
+//    while the rail or the phone's tab bar is mounted), as the server's push badge does (push-badge.ts).
 import { create } from 'zustand'
 import { useMemo } from 'react'
 import { API, plainLabel, type Chat, type Room, type RoomMessage, type ServerEvent } from '@mycel/shared/api'
 import { api } from '../lib/api'
 import { onWindowFocus, unwatchWindowFocus, watchWindowFocus, windowFocused } from '../lib/attention'
 import { desktop } from '../lib/desktop'
-import { mobileApp } from '../lib/mobile'
+import { mobileApp, setAppBadge } from '../lib/mobile'
 import { slideUrl } from '../lib/deckProgress'
 import { navigateTo } from '../lib/nav'
-import { plainLine, roomTitle, roomWantsMe } from '../lib/rooms'
+import { plainLine, roomNoticeWanted, roomTitle } from '../lib/rooms'
+import { mentionCount, useChatMentions } from './chatMentions'
 import { attentionCount, iconBadge, markerOf, NOTIFY_DELAY_MS, stillWorthTelling, type IconBadge, type MarkerReason } from '../lib/sessionMarkers'
 import { t, type MessageKey } from '../i18n'
 import { useChats, type OpenRequest } from './chats'
 import { openDeckChat, useDeckBuilds } from './deckBuilds'
 import { useRooms } from './rooms'
-import { toast, useUi } from './ui'
+import { toast } from './ui'
 
 interface SessionMarkersState {
   /** the chat on screen in this window (pages/Chat.tsx), null elsewhere */
@@ -43,6 +45,8 @@ interface SessionMarkersState {
   /** this window is visible: the tab is, and in the desktop app the window is focused */
   visible: boolean
   setOnScreen: (chatId: string | null) => void
+  /** signed out, or another person signed in in this window: no chat of the last person's counts as on screen */
+  reset: () => void
 }
 
 const pageVisible = () => typeof document !== 'undefined' && document.visibilityState === 'visible'
@@ -58,6 +62,10 @@ export const useSessionMarkers = create<SessionMarkersState>((set, get) => ({
     set({ onScreen: chatId })
     asked.clear()
     recheck()
+  },
+  reset() {
+    asked.clear()
+    set({ onScreen: null })
   },
 }))
 
@@ -117,6 +125,9 @@ function recheck() {
     const c = useChats.getState().chats.find((x) => x.id === id)
     if (!c) seen(id, 'unlisted')
     else if (c.unseen) seen(id, stateOf(c))
+    // a card waiting on me, on screen now: seen (Chat.askSeen), so 트리나's mark stops counting it (QA 12-04 #76)
+    // (keyed by the cards open now: a new card in the same running answer changes no updatedAt but is news to mark)
+    else if (c.waiting && !c.askSeen) seen(id, `${stateOf(c)}|ask|${Object.values(useChats.getState().requests).filter((r) => r.chatId === id).map((r) => r.request.requestId).sort().join(',')}`)
   }
 }
 
@@ -134,7 +145,7 @@ const pendingTell = new Map<string, { timer: ReturnType<typeof setTimeout>; noti
 export const tellTiming = { delayMs: NOTIFY_DELAY_MS }
 
 const REASON: Record<MarkerReason, MessageKey> = {
-  card: 'marker.card', error: 'marker.error', paused: 'marker.paused', running: 'marker.running', queued: 'marker.queued', new: 'marker.new',
+  card: 'marker.card', someone: 'marker.someone', error: 'marker.error', paused: 'marker.paused', running: 'marker.running', queued: 'marker.queued', new: 'marker.new', message: 'marker.message',
 }
 /** The AI's own open question in this chat as one line, when this window has the card (a server's safety check is
  * "waiting for you": its first line is a long explanation). */
@@ -156,8 +167,8 @@ export function openChat(chatId: string) {
   else navigateTo(`/c/${chatId}`)
 }
 
-/** the sidebar is not on screen: below 768 px with the drawer closed (from 768 px up it always shows) */
-const sidebarHidden = () => typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 767.98px)').matches && !useUi.getState().drawerOpen
+/** the rail and its marks are not on screen: below 768 px (from 768 px up the rail always shows) */
+const railHidden = () => typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 767.98px)').matches
 
 function tell(chatId: string, notify: 'card' | 'answer') {
   const c = useChats.getState().chats.find((x) => x.id === chatId)
@@ -171,11 +182,28 @@ function tell(chatId: string, notify: 'card' | 'answer') {
   const body = reasonText(m.reason, t, secret ? undefined : cardQuestion(useChats.getState().requests, chatId))
   // shown by the desktop app only while its window is not focused; one per chat
   desktop()?.notify({ title, body, tag: `chat-${chatId}`, open: `/c/${chatId}` })
-  if (sidebarHidden() && pageVisible()) {
+  if (railHidden() && pageVisible()) {
     const b = useDeckBuilds.getState().builds[chatId]?.[0]
     const cover = !secret && b?.phase === 'done' && b.thumbs && b.slides[0]?.status === 'done' ? slideUrl(b, 0) : undefined
-    toast({ level: 'info', text: title, detail: body, image: cover, ms: 10_000, action: { label: t('marker.open'), primary: true, run: () => openChat(chatId) } })
+    // one such notice at a time: the newest chat's takes the place of the one showing (each chat keeps its mark in the
+    // drawer); one per chat covered the page's last rows (gap QA 2026-12-02)
+    toast({ level: 'info', text: title, detail: body, image: cover, ms: 10_000, group: 'ai-chat', action: { label: t('marker.open'), primary: true, run: () => openChat(chatId) } })
   }
+}
+
+// ---------------- a new message in a chat shared with people ----------------
+/** a person's message waiting to be told, per chat: a newer one replaces it (one notification per chat, as a room's) */
+const pendingMessage = new Map<string, { timer: ReturnType<typeof setTimeout>; messageId: string }>()
+/** After the wait: tell it in the desktop app while the chat still has unread messages for me (read meanwhile, here or
+ * on another device: nothing) and is not on screen here. The chat's title (a confidential one's never) and the generic
+ * line; a click opens the chat at the message. */
+function tellMessage(chatId: string, messageId: string) {
+  // (a project's shared chat I never wrote in is kept with `others` while it has messages for me: store/chats.ts)
+  const st = useChats.getState()
+  const c = st.chats.find((x) => x.id === chatId) ?? st.others[chatId]
+  if (!c?.unreadCount || c.muted || seenHere(chatId)) return
+  const title = plainLabel(c.confidential ? t('sidebar.filter.confidential') : c.title || t('chat.untitled'), 120)
+  desktop()?.notify({ title, body: t('rooms.newMessage'), tag: `chat-${chatId}`, open: `/c/${chatId}/m/${messageId}` })
 }
 
 /** A chat.updated, before the chat store applies it (store/live.ts): a live change worth telling is told after the
@@ -185,7 +213,17 @@ export function chatUpdated(ev: Extract<ServerEvent, { type: 'chat.updated' }>, 
   if (!chat || ev.data.change === 'deleted' || ev.data.change === 'purged') {
     clearTimeout(pendingTell.get(chatId)?.timer)
     pendingTell.delete(chatId)
+    clearTimeout(pendingMessage.get(chatId)?.timer)
+    pendingMessage.delete(chatId)
     return
+  }
+  // a person's message in a chat shared with people that gave me a notice (the server decided my settings, quiet hours
+  // and mute): told in the desktop app after the wait, as a room's message
+  const notice = ev.data.notice
+  if (notice && !meta.replay && desktop() && !seenHere(chatId)) {
+    const was = pendingMessage.get(chatId)
+    clearTimeout(was?.timer)
+    pendingMessage.set(chatId, { messageId: notice.messageId, timer: setTimeout(() => { pendingMessage.delete(chatId); tellMessage(chatId, notice.messageId) }, tellTiming.delayMs) })
   }
   if (!notify || meta.replay || seenHere(chatId)) return
   // an answer that ended after a card: the answer's news; a card after an answer: the card's (it waits on me)
@@ -195,7 +233,7 @@ export function chatUpdated(ev: Extract<ServerEvent, { type: 'chat.updated' }>, 
 }
 
 // ---------------- rooms ----------------
-type RoomWhy = 'ai' | 'room.mention' | 'room.dm'
+type RoomWhy = 'room.mention' | 'room.dm'
 /** a told message: its first line (noticeLine) and "Mark as read"'s place ("<room>@<seq>", "<room>/<thread root>@<seq>") */
 type Told = { line?: string; read?: string }
 const pendingRoom = new Map<string, { timer: ReturnType<typeof setTimeout>; why: RoomWhy; told?: Told }>()
@@ -204,11 +242,10 @@ const viewingHere = (roomId: string) => useSessionMarkers.getState().visible && 
 const titleOf = (r: Room) => roomTitle(r, { all: t('rooms.all'), gone: t('rooms.goneUser'), alone: t('rooms.groupAlone'), sep: t('rooms.nameSep'),
   names: (names, n) => (n > 0 ? t('rooms.groupNamesMore', { names, n }) : names) })
 
-const ROOM_WHY: Record<RoomWhy, MessageKey> = { ai: 'rooms.aiWaits', 'room.mention': 'rooms.mentionedYou', 'room.dm': 'rooms.newMessage' }
+const ROOM_WHY: Record<RoomWhy, MessageKey> = { 'room.mention': 'rooms.mentionedYou', 'room.dm': 'rooms.newMessage' }
 function laterRoom(roomId: string, why: RoomWhy, told?: Told) {
-  // one per room: the "?" wins over a message told in the same moment, a newer message replaces an older one
+  // one per room: a newer message replaces an older one
   const was = pendingRoom.get(roomId)
-  if (was?.why === 'ai' && why !== 'ai') return
   if (was) clearTimeout(was.timer)
   pendingRoom.set(roomId, { why, told, timer: setTimeout(() => { pendingRoom.delete(roomId); tellRoom(roomId, why, told) }, tellTiming.delayMs) })
 }
@@ -233,18 +270,17 @@ export function markReadFrom(token: string) {
 }
 function tellRoom(roomId: string, why: RoomWhy, told?: Told) {
   const r = useRooms.getState().rooms.find((x) => x.id === roomId)
-  // read meanwhile (here or on another device), its AI no longer waiting, or on screen here: nothing
-  if (!r || viewingHere(roomId) || (why === 'ai' ? !r.aiWaits : !roomWantsMe(r, useRooms.getState().alerts?.threadReplies ?? true))) return
+  // read meanwhile (here or on another device), or on screen here: nothing
+  // (the server told it only for what my settings ask; settings not read yet: as it said)
+  if (!r || viewingHere(roomId) || !roomNoticeWanted(r, useRooms.getState().alerts?.threadReplies ?? true)) return
   // people's names in a notice on the computer: one plain line (no control or bidirectional characters), capped
   const title = plainLabel(titleOf(r), 120)
   // the message's first line while my "show message preview" is on (Settings › Notifications), else the generic line
-  const preview = why !== 'ai' && told?.line && useRooms.getState().alerts?.messagePreview === true ? told.line : ''
+  const preview = told?.line && useRooms.getState().alerts?.messagePreview === true ? told.line : ''
   const body = preview || t(ROOM_WHY[why])
-  // "Mark as read" (macOS): a message's notice only, never the AI-waits one (a question to answer)
-  const read = why !== 'ai' && told?.read ? told.read : undefined
+  // "Mark as read" (macOS)
+  const read = told?.read
   desktop()?.notify({ title, body, tag: `room-${roomId}`, open: `/rooms/${roomId}`, ...(read ? { read } : {}) })
-  // a message rings the room sound here and the phone's own notification there; only the AI's "?" gets a toast
-  if (why === 'ai' && sidebarHidden() && pageVisible()) toast({ level: 'info', text: title, detail: body, ms: 10_000, action: { label: t('marker.open'), primary: true, run: () => navigateTo(`/rooms/${roomId}`) } })
 }
 
 /** A new room message, before the rooms store applies it: one the server gave me a notice of is told in the desktop app
@@ -254,12 +290,42 @@ export function roomMessage(ev: Extract<ServerEvent, { type: 'room.message' }>, 
   if (!why || meta.replay || !desktop() || viewingHere(ev.data.roomId)) return
   laterRoom(ev.data.roomId, why, { line: noticeLine(ev.data.message), read: readToken(ev.data.message) })
 }
-/** A room changed, before the rooms store applies it: its AI started waiting on me (a card of my question). */
-export function roomUpdated(ev: Extract<ServerEvent, { type: 'room.updated' }>, meta: { replay: boolean }) {
+// ---------------- threads under a shared chat's answers ----------------
+/** a thread's notice waiting to be told: per thread, a newer reply replaces it (a mention stays a mention) */
+const pendingThread = new Map<string, { timer: ReturnType<typeof setTimeout>; why: 'mention' | 'reply' }>()
+/** the thread is open in this window (/c/<chat>/t/<answer>) and the window is visible */
+const threadOnScreen = (chatId: string, rootId: string) =>
+  useSessionMarkers.getState().visible && typeof location !== 'undefined' && location.pathname === `/c/${chatId}/t/${rootId}`
+function tellThread(chatId: string, rootId: string, why: 'mention' | 'reply') {
+  if (threadOnScreen(chatId, rootId)) return
+  // a plain reply follows "Replies in threads I'm part of", on by default (a missing value is on; the server
+  // decides it, with quiet hours, when it sets the event's notice: a `reply` notice comes only with the switch on; this
+  // window drops it once it knows the switch went off since); a mention is told as a room's mention is
+  if (why === 'reply' && useRooms.getState().alerts?.threadReplies === false) return
+  const c = useChats.getState().chats.find((x) => x.id === chatId)
+  const title = plainLabel(c?.confidential ? t('sidebar.filter.confidential') : c?.title || t('chat.untitled'), 120)
+  // the Inbox's generic words: never who or the reply's text (the row in 활동 says who)
+  const body = t(why === 'mention' ? 'notifications.event.chat.thread_mention' : 'notifications.event.chat.thread_reply')
+  desktop()?.notify({ title, body, tag: `chat-thread-${rootId}`, open: `/c/${chatId}/t/${rootId}` })
+}
+/** A thread's change under a shared chat's answer, before its store applies it: a reply the server gave me a notice of
+ * (`notice`, chat/threads.ts sendReply) is told in the desktop app after the wait, unless the thread is on screen here;
+ * the thread read meanwhile (here or on another device) tells nothing. Never a replay. */
+export function chatThreadEvent(ev: Extract<ServerEvent, { type: 'chat.thread' }>, meta: { replay: boolean }) {
+  const { chatId, rootId, change, notice } = ev.data
+  const key = `${chatId}:${rootId}`
+  const was = pendingThread.get(key)
+  if (change === 'read') { clearTimeout(was?.timer); pendingThread.delete(key); return }
+  if (!notice || meta.replay || !desktop() || threadOnScreen(chatId, rootId)) return
+  clearTimeout(was?.timer)
+  const why = was?.why === 'mention' ? 'mention' : notice
+  pendingThread.set(key, { why, timer: setTimeout(() => { pendingThread.delete(key); tellThread(chatId, rootId, why) }, tellTiming.delayMs) })
+}
+
+/** A room changed, before the rooms store applies it: one I am out of tells nothing more. */
+export function roomUpdated(ev: Extract<ServerEvent, { type: 'room.updated' }>) {
   const { roomId, room } = ev.data
-  if (!room) { clearTimeout(pendingRoom.get(roomId)?.timer); pendingRoom.delete(roomId); return }
-  const before = useRooms.getState().rooms.find((x) => x.id === roomId)
-  if (room.aiWaits && !before?.aiWaits && !meta.replay && !viewingHere(roomId)) laterRoom(roomId, 'ai')
+  if (!room) { clearTimeout(pendingRoom.get(roomId)?.timer); pendingRoom.delete(roomId) }
 }
 
 // ---------------- the window ----------------
@@ -299,7 +365,7 @@ export function startSessionMarkers() {
   setVisible(computeVisible())
   // the list changed (a chat.updated, a reload, a resync after a server restart): the chat on screen may have an unseen
   // answer now
-  offs.push(useChats.subscribe((now, before) => { if (now.chats !== before.chats) recheck() }))
+  offs.push(useChats.subscribe((now, before) => { if (now.chats !== before.chats || now.requests !== before.requests) recheck() }))
   recheck()
   const onOpen = app?.onOpen?.((path) => {
     const chat = /^\/c\/([0-9a-f-]{36})$/.exec(String(path))
@@ -316,7 +382,7 @@ export function startSessionMarkers() {
       // the dot: n 0 and a flag (an older desktop app ignores it and shows nothing, as before)
       if (b !== shown) { shown = b; app.setBadgeCount!(b === 'dot' ? 0 : b, b === 'dot') }
     }
-    offs.push(useChats.subscribe(badge), useRooms.subscribe(badge), useSessionMarkers.subscribe(badge))
+    offs.push(useChats.subscribe(badge), useRooms.subscribe(badge), useSessionMarkers.subscribe(badge), useChatMentions.subscribe(badge))
     badge()
   }
   // an installed web app: the same n (or dot) on its icon, set once when it changes (a burst waits WEB_BADGE_MS), and at
@@ -330,39 +396,84 @@ export function startSessionMarkers() {
       if (b !== shown) { shown = b; setWebBadge(nav, b) }
     }
     const later = () => { if (timer === undefined) timer = setTimeout(apply, WEB_BADGE_MS) }
-    offs.push(useChats.subscribe(later), useRooms.subscribe(later), useSessionMarkers.subscribe(later), () => clearTimeout(timer))
+    offs.push(useChats.subscribe(later), useRooms.subscribe(later), useSessionMarkers.subscribe(later), useChatMentions.subscribe(later), () => clearTimeout(timer))
+    apply()
+  }
+  // the phone app: its bridge may come after this starts (at the page's load end), so the number is kept from the start
+  // and lib/mobile.ts sends it once an app offering badge-v1 is there
+  // (also when the Badging API is there: the iPhone's WebView may have it before the bridge comes)
+  if (!app) {
+    phoneBadge = true
+    let shown: number | undefined, timer: ReturnType<typeof setTimeout> | undefined
+    const apply = () => {
+      timer = undefined
+      const n = currentCount().n
+      if (n !== shown) { shown = n; setAppBadge(n) }
+    }
+    const later = () => { if (timer === undefined) timer = setTimeout(apply, WEB_BADGE_MS) }
+    offs.push(useChats.subscribe(later), useRooms.subscribe(later), useSessionMarkers.subscribe(later), useChatMentions.subscribe(later), () => clearTimeout(timer))
     apply()
   }
 }
 
+/** The phone app's icon (badge-v1, lib/mobile.ts setAppBadge): n (no dot: a phone icon shows a number or nothing), set
+ * once a burst settles; 0 when this window stops (signed out). */
+let phoneBadge = false
 export function stopSessionMarkers() {
   for (const off of offs.splice(0)) off()
-  for (const p of [...pendingTell.values(), ...pendingRoom.values()]) clearTimeout(p.timer)
+  for (const p of [...pendingTell.values(), ...pendingRoom.values(), ...pendingThread.values(), ...pendingMessage.values()]) clearTimeout(p.timer)
+  pendingMessage.clear()
   pendingTell.clear()
   pendingRoom.clear()
+  pendingThread.clear()
   inFlight.clear()
   asked.clear()
   if (started) desktop()?.setBadgeCount?.(0)
   // signed out (or the page closing its live state): no count of this person stays on the icon
   if (started && webBadge) setWebBadge(webBadge, 0)
+  if (started && phoneBadge) setAppBadge(0)
   webBadge = null
+  phoneBadge = false
   started = false
+}
+
+/** the unread messages of shared chats kept outside my list (`others`: a project's shared chat I never wrote in, store/
+ * chats.ts loadChats): they add to n as the server's push badge counts them, never to the Trina mark's part */
+const othersUnread = (chats: readonly Chat[], others: Record<string, Chat>, here: string | null): number => {
+  let n = 0
+  for (const c of Object.values(others)) if (c.unreadCount && !c.muted && !c.deletedAt && c.id !== here && !chats.some((x) => x.id === c.id)) n += c.unreadCount
+  return n
 }
 
 /** the one count n, as this window shows it */
 export const currentCount = () => {
   const s = useSessionMarkers.getState()
   const chats = useChats.getState(), rooms = useRooms.getState()
-  return attentionCount(chats.chats, rooms.rooms, { here: s.visible ? s.onScreen : null, cards: cardChats(chats.requests), threadReplies: rooms.alerts?.threadReplies ?? true })
+  const here = s.visible ? s.onScreen : null
+  return attentionCount(chats.chats, rooms.rooms, { here, cards: cardChats(chats.requests), mentions: mentionCount(useChatMentions.getState().byChat) + othersUnread(chats.chats, chats.others, here) })
 }
 
-/** n, whether any is a "?", the AI chats' part (tab title, phone ☰ dot) and other unread rooms; re-renders when the
+/** n, whether any is a "?", the AI chats' part (tab title, the rail's and the phone tab's mark) and other unread rooms; re-renders when the
  * inputs change */
 export function useAttention(): ReturnType<typeof attentionCount> {
   const chats = useChats((s) => s.chats)
   const requests = useChats((s) => s.requests)
   const rooms = useRooms((s) => s.rooms)
-  const threadReplies = useRooms((s) => s.alerts?.threadReplies ?? true)
   const here = useSessionMarkers((s) => (s.visible ? s.onScreen : null))
-  return useMemo(() => attentionCount(chats, rooms, { here, cards: cardChats(requests), threadReplies }), [chats, rooms, here, requests, threadReplies])
+  const others = useChats((s) => s.others)
+  const mentions = useChatMentions((s) => mentionCount(s.byChat))
+  return useMemo(() => attentionCount(chats, rooms, { here, cards: cardChats(requests), mentions: mentions + othersUnread(chats, others, here) }), [chats, others, rooms, here, requests, mentions])
+}
+
+/** The AI chats whose row shows "?" now (a question waits on me, or a run stopped and wants a look), in the chat list's
+ * order, from the same chats and rules as 트리나's rail mark (useAttention): the rail's "?" and the Trina list's
+ * "답을 기다려요 N" row open the first one, so a waiting chat never sits out of sight under the project groups. */
+export function waitingChats(chats: readonly Chat[], o: { here?: string | null; cards?: ReadonlySet<string> } = {}): Chat[] {
+  return chats.filter((c) => markerOf(c, { here: c.id === o.here, card: o.cards?.has(c.id) })?.kind === 'ask')
+}
+export function useWaitingChats(): Chat[] {
+  const chats = useChats((s) => s.chats)
+  const requests = useChats((s) => s.requests)
+  const here = useSessionMarkers((s) => (s.visible ? s.onScreen : null))
+  return useMemo(() => waitingChats(chats, { here, cards: cardChats(requests) }), [chats, requests, here])
 }

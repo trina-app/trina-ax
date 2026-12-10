@@ -7,8 +7,10 @@
 // Used everywhere a PDF is previewed: the side panel, 크게 보기 and the room file viewer.
 // `startPage` (an answer's source, a link with &page=N): the panel opens at that page and keeps it at the top while the
 // pages' sizes come in, until the person scrolls themselves. A link inside the file to one of its pages goes there.
-// A toolbar above the pages zooms in and out (small text on a phone) and goes back to the panel width; the place being
-// read stays at the top when the pages change size (zoom, a wider panel).
+// A toolbar above the pages zooms in and out and goes back to the panel width (computers; a phone has no room for it).
+// A pinch zooms the pages (live as a transform, then drawn at the new width) and a double tap goes between the width
+// and 200 %, the point under the fingers staying put (lib/usePinch.ts: the app itself does not zoom, QA TC-259). The
+// place being read stays at the top when the pages change size otherwise (the buttons, a wider panel).
 // `thumbnails` (the room file viewer, components/ViewerDocument.tsx): an element beside the scroll box for a rail of
 // small page pictures, for more than one page; the viewer gives it only where its stage has room for the rail and a
 // readable document (lib/imageViewer.ts pdfRailFits), never on a phone. They are drawn as they come into the rail's
@@ -26,17 +28,24 @@ import 'react-pdf/dist/Page/AnnotationLayer.css'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { Download, MoveHorizontal, ZoomIn, ZoomOut } from 'lucide-react'
 import { useT } from '../../i18n'
-import { Button, IconButton } from '../ui'
+import { Button, IconButton, PreviewLoading } from '../ui'
 import { pdfjsDataOptions } from '../../lib/pdfjs-assets'
-import { anchorAt, anchorTop, currentPage, pageHeight, pageLayout, pageStart, pageWindow, type PageAnchor, type PageSize, type PageView } from '../../lib/pdfPages'
+import { clamp, usePinch, type Pt } from '../../lib/usePinch'
+import { anchorAt, anchorTop, currentPage, layoutTop, pageHeight, pageLayout, pageStart, pageWindow, scrollLeftAfterZoom, type PageAnchor, type PageSize, type PageView } from '../../lib/pdfPages'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 // CMaps, standard fonts and the image decoders from this server: without them scanned pages (fax / JBIG2, JPEG 2000)
 // are blank and Korean text in fonts the file does not embed is missing. One object for good: react-pdf reloads the
 // document when `options` changes.
 const OPTIONS = pdfjsDataOptions(location.origin, pdfjs.version)
-// zoom steps, as a part of the panel width (1 = the page fits the panel)
+/** A PDF read from its address (a file past what the preview reads whole, components/FileBody.tsx `stream`): pdf.js asks
+ * the server for the parts it draws (HTTP Range), not the whole file behind them (docs/decisions/20261118-audit2-web-limits.md). */
+const STREAM_OPTIONS = { ...OPTIONS, disableAutoFetch: true, disableStream: true }
+// zoom steps of the buttons, as a part of the panel width (1 = the page fits the panel); a pinch goes anywhere between
+// the first and the last
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3]
+/** a double tap's zoom, from the width */
+const TAP_ZOOM = 2
 /** the widest canvas drawn, in device pixels: zoomed in beyond it, the page is scaled */
 const MAX_CANVAS = 4096
 /** the largest canvas, in device pixels: Safari on iPhone and iPad draws nothing on a larger one (a long receipt) */
@@ -114,20 +123,22 @@ function scrollBox(el: HTMLElement | null): HTMLElement | null {
   return null
 }
 
-export default function PdfView({ blob, width, startPage, download, thumbnails }: { blob: Blob; width: number; startPage?: number; download: () => void; thumbnails?: HTMLElement | null }) {
+/** `source`: the file's bytes, or its address on this server to read in parts (a large file). */
+export default function PdfView({ source, width, startPage, download, thumbnails }: { source: Blob | string; width: number; startPage?: number; download: () => void; thumbnails?: HTMLElement | null }) {
   const t = useT()
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null)
   const pages = pdf?.numPages ?? 0
   // a blob URL instead of raw bytes: pdf.js detaches ArrayBuffers it hands to its worker
   const [url, setUrl] = useState<string | null>(null)
   useEffect(() => {
-    const u = URL.createObjectURL(blob)
-    setUrl(u)
     setPdf(null)
+    if (typeof source === 'string') return void setUrl(source)
+    const u = URL.createObjectURL(source)
+    setUrl(u)
     // revoked a moment later: closed while it loads, pdf.js may still start reading it as its loading task is dropped,
     // and the browser reports that read as an error
     return () => void setTimeout(() => URL.revokeObjectURL(u), 1000)
-  }, [blob])
+  }, [source])
   const target = startPage && startPage >= 1 && (!pages || startPage <= pages) ? startPage : null
   const [error, setError] = useState(false)
   // the parser's message helps a developer, not the person: it goes to the console only
@@ -135,16 +146,30 @@ export default function PdfView({ blob, width, startPage, download, thumbnails }
     console.warn('PDF preview failed:', message)
     setError(true)
   }
-  // the index in ZOOMS; a new file opens at the panel width again
-  const [zoom, setZoom] = useState(ZOOMS.indexOf(1))
-  useEffect(() => setZoom(ZOOMS.indexOf(1)), [blob])
-  const scale = ZOOMS[zoom]
+  // a part of the panel width; a new file opens at the panel width again
+  const [scale, setScale] = useState(1)
+  useEffect(() => setScale(1), [source])
   const pageWidth = Math.round(Math.max(240, width - 32) * scale)
   const { sizes, note } = usePageSizes(pdf, fail)
   const layout = useMemo(() => pageLayout(sizes, pageWidth), [sizes, pageWidth])
 
   // ---- what is in view: the pages drawn and the current one (lib/pdfPages.ts) ----
   const holder = useRef<HTMLDivElement>(null)
+  /** a pinch in progress: where the fingers came down (client coordinates), the transform's origin */
+  const pinchAt = useRef<Pt | null>(null)
+  /** a pinch's live transform on the holder: its origin (px below the holder's layout top) and scale */
+  const live = useRef<{ origin: number; k: number } | null>(null)
+  /** the holder's top in the layout (client y), whatever a pinch's live transform draws: what the view is measured on */
+  const holderTop = (h: HTMLElement) => {
+    const top = h.getBoundingClientRect().top
+    return live.current ? layoutTop(top, live.current.origin, live.current.k) : top
+  }
+  /** a pinch's live transform gone */
+  const clearLive = () => {
+    live.current = null
+    const h = holder.current
+    if (h) h.style.transform = h.style.transformOrigin = ''
+  }
   const bar = useRef<HTMLDivElement>(null)
   const [box, setBox] = useState<HTMLElement | null>(null)
   useLayoutEffect(() => setBox(pages ? scrollBox(holder.current) : null), [pages])
@@ -152,6 +177,9 @@ export default function PdfView({ blob, width, startPage, download, thumbnails }
   const laidOut = useRef({ layout, pageWidth })
   // the place being read, kept when the pages change size
   const anchor = useRef<PageAnchor | null>(null)
+  // a pinch or double tap that changed the zoom: the point under the fingers (client coordinates), kept in place when
+  // the pages are laid out at the new width
+  const focus = useRef<Pt | null>(null)
   // a page gone to (the start page, a thumbnail, a link in the file) is the current one and stays at the top until the
   // person scrolls: the box is no longer where it was put
   const pinned = useRef<{ page: number; top: number } | null>(null)
@@ -160,7 +188,7 @@ export default function PdfView({ blob, width, startPage, download, thumbnails }
     const h = holder.current
     if (!box || !h) return null
     const sticky = bar.current?.offsetHeight ?? 0
-    return { top: box.getBoundingClientRect().top + box.clientTop + sticky - h.getBoundingClientRect().top, height: Math.max(0, box.clientHeight - sticky) }
+    return { top: box.getBoundingClientRect().top + box.clientTop + sticky - holderTop(h), height: Math.max(0, box.clientHeight - sticky) }
   }, [box])
   const update = useCallback(() => {
     const v = viewOf()
@@ -194,11 +222,21 @@ export default function PdfView({ blob, width, startPage, download, thumbnails }
     const before = laidOut.current
     laidOut.current = { layout, pageWidth }
     if (!box) return
+    // a pinch's point: from the box's top and left; otherwise the top and the middle
+    const at = focus.current
+    focus.current = null
+    // a pinch's live transform goes now that the pages are drawn at its width (not before: a frame at the old size);
+    // not while the fingers are still down (a page's size read meanwhile): the next move would draw it from the wrong
+    // origin and the view be measured without it
+    if (!pinchAt.current) clearLive()
+    const r = box.getBoundingClientRect()
+    const dy = at ? at.y - (r.top + box.clientTop + (bar.current?.offsetHeight ?? 0)) : 0
+    const dx = at ? at.x - (r.left + box.clientLeft) : box.clientWidth / 2
     if (before.layout !== layout && anchor.current) {
-      scrollTo(anchorTop(layout, anchor.current))
+      scrollTo(anchorTop(layout, anchor.current) - dy)
       if (pinned.current) pinned.current.top = box.scrollTop
     }
-    if (before.pageWidth !== pageWidth && box.scrollWidth > box.clientWidth) box.scrollLeft = (box.scrollLeft + box.clientWidth / 2) * (pageWidth / before.pageWidth) - box.clientWidth / 2
+    if (before.pageWidth !== pageWidth && box.scrollWidth > box.clientWidth) box.scrollLeft = scrollLeftAfterZoom(box.scrollLeft, dx, before.pageWidth, pageWidth, box.clientWidth)
     update()
   }, [layout, pageWidth, box, scrollTo, update])
   // the start page, once the pages are laid out; again for another start page of the same file
@@ -227,6 +265,52 @@ export default function PdfView({ blob, width, startPage, download, thumbnails }
     }
   }, [box, update])
 
+  /** zooms to `to` (within the steps' ends), keeping `at` (client coordinates) where it is; false: no change */
+  const zoomTo = (to: number, at: Pt) => {
+    const next = clamp(to, ZOOMS[0]!, ZOOMS.at(-1)!)
+    const v = viewOf()
+    if (Math.abs(next - scale) < 0.01 || !v || !box) return false
+    const r = box.getBoundingClientRect()
+    // the place under the fingers, kept by the layout effect above
+    pinned.current = null
+    anchor.current = anchorAt(laidOut.current.layout, v.top + at.y - (r.top + box.clientTop + (bar.current?.offsetHeight ?? 0)))
+    focus.current = at
+    setScale(next)
+    return true
+  }
+  // the pinch: the pages follow the fingers as a transform (cheap) around the point where they came down, and are
+  // drawn at the new width when they lift
+  usePinch(pages ? box : null, {
+    onPinch: ({ scale: k, center, phase }) => {
+      const h = holder.current
+      if (!h) return
+      if (phase === 'start') {
+        // the holder's own box (a transform does not move it in the layout): a previous pinch's not cleared yet is reset
+        clearLive()
+        const r = h.getBoundingClientRect()
+        pinchAt.current = center
+        live.current = { origin: center.y - r.top, k: 1 }
+        h.style.transformOrigin = `${center.x - r.left}px ${center.y - r.top}px`
+        return
+      }
+      const at = pinchAt.current ?? center
+      const by = clamp(scale * k, ZOOMS[0]!, ZOOMS.at(-1)!) / scale
+      if (phase === 'end') {
+        pinchAt.current = null
+        // the place under the fingers is measured in the layout (viewOf), the transform still drawn until the pages
+        // are at the new width; no change (at an end of the steps): nothing is drawn again, so the transform goes now
+        if (!zoomTo(scale * by, at)) clearLive()
+        return
+      }
+      if (live.current) live.current.k = by
+      h.style.transform = `scale(${by})`
+    },
+    onDoubleTap: (at) => zoomTo(scale < (1 + TAP_ZOOM) / 2 ? TAP_ZOOM : 1, at),
+  })
+  /** the buttons: the next step out or in from where a pinch left it */
+  const stepOut = [...ZOOMS].reverse().find((z) => z < scale - 0.001)
+  const stepIn = ZOOMS.find((z) => z > scale + 0.001)
+
   const rail = thumbnails && pages > 1 ? thumbnails : null
   // a page's canvas, in device pixels per CSS pixel: the screen's (2 at most), within the width and area limits
   const ratioFor = (height: number) => Math.min(window.devicePixelRatio || 1, 2, MAX_CANVAS / pageWidth, Math.sqrt(MAX_PIXELS / (pageWidth * height)))
@@ -246,36 +330,37 @@ export default function PdfView({ blob, width, startPage, download, thumbnails }
     <Boundary onError={fail}>
       <Document
         file={url}
-        options={OPTIONS}
+        options={typeof source === 'string' ? STREAM_OPTIONS : OPTIONS}
         // as wide as the widest page: a page wider than the panel (zoomed in) scrolls to its left edge too. No scroll
         // anchoring: the place being read is kept here (the browser's would fight it while pages change size)
-        className="w-max min-w-full [overflow-anchor:none]"
+        className="relative min-h-full w-max min-w-full [overflow-anchor:none]"
         onLoadSuccess={setPdf}
         onLoadError={(e) => fail(e.message)}
         // a link in the file to one of its pages: the page may not be drawn, so it is scrolled to here
         onItemClick={({ pageNumber }) => goToNow.current(pageNumber - 1)}
-        loading={<p className="p-6 text-sm text-faint">{t('common.loading')}</p>}
+        loading={<PreviewLoading overlay label={t('common.loading')} />}
       >
         {pages > 0 && (
           // sticky in the panel's scroll box and as wide as the panel: it stays in view when the pages scroll down or
-          // (zoomed in) to the side
-          <div ref={bar} role="toolbar" aria-label={t('pdfView.toolbar')} style={{ width }} className="sticky top-0 left-0 z-10 flex items-center justify-center gap-1 border-b border-line bg-surface px-2 py-1" data-testid="pdf-toolbar">
+          // (zoomed in) to the side. Phones (narrow and touch; no thumbnails there) pinch instead: no toolbar. A narrow
+          // window with a mouse keeps it
+          <div ref={bar} role="toolbar" aria-label={t('pdfView.toolbar')} style={{ width }} className="sticky top-0 left-0 z-10 flex max-md:pointer-coarse:hidden items-center justify-center gap-1 border-b border-line bg-surface px-2 py-1" data-testid="pdf-toolbar">
             {rail && (
-              <span className="mr-2 min-w-14 border-r border-line pr-3 text-center text-xs text-muted tabular-nums" data-testid="pdf-page-info">
+              <span className="mr-2 min-w-14 shrink-0 border-r border-line pr-3 text-center text-xs whitespace-nowrap text-muted tabular-nums" data-testid="pdf-page-info">
                 {t('pdfView.pageOf', { n: shown.current + 1, total: pages })}
               </span>
             )}
-            <IconButton label={t('pdfView.zoomOut')} onClick={() => setZoom((z) => Math.max(0, z - 1))} disabled={zoom === 0} data-testid="pdf-zoom-out">
+            <IconButton label={t('pdfView.zoomOut')} onClick={() => stepOut !== undefined && setScale(stepOut)} disabled={stepOut === undefined} data-testid="pdf-zoom-out">
               <ZoomOut size={16} />
             </IconButton>
             <span className="min-w-12 text-center text-xs text-muted tabular-nums" aria-live="polite" data-testid="pdf-zoom-level">
               {t('pdfView.zoomLevel', { n: Math.round(scale * 100) })}
             </span>
-            <IconButton label={t('pdfView.zoomIn')} onClick={() => setZoom((z) => Math.min(ZOOMS.length - 1, z + 1))} disabled={zoom === ZOOMS.length - 1} data-testid="pdf-zoom-in">
+            <IconButton label={t('pdfView.zoomIn')} onClick={() => stepIn !== undefined && setScale(stepIn)} disabled={stepIn === undefined} data-testid="pdf-zoom-in">
               <ZoomIn size={16} />
             </IconButton>
             {/* ↔, not the panel header's ⤢ 크게 보기 (SidePanelFrame PanelExpandButton) right above it */}
-            <IconButton label={t('pdfView.fitWidth')} onClick={() => setZoom(ZOOMS.indexOf(1))} disabled={scale === 1} data-testid="pdf-fit-width">
+            <IconButton label={t('pdfView.fitWidth')} onClick={() => setScale(1)} disabled={scale === 1} data-testid="pdf-fit-width">
               <MoveHorizontal size={16} />
             </IconButton>
           </div>

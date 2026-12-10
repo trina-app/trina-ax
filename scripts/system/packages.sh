@@ -3,8 +3,8 @@
 # system packages"). Every install path reads the list through these functions, and none keeps a list of its own
 # (tests/unit/system-packages.test.ts):
 #   - scripts/install-linux.sh sources the kit's copy (app/<v>/root/packages.sh, signed with the bundle);
-#   - scripts/image/customize.sh, scripts/dev-env/srt/install-srt.sh, scripts/dev-env/install-trial.sh and
-#     scripts/dev-env/vm-setup.sh source the copy next to them (system/ in a staged folder) or scripts/system/;
+#   - scripts/image/customize.sh and scripts/dev-env/srt/install-srt.sh source the copy next to them (system/ in a staged
+#     folder) or scripts/system/;
 #   - scripts/office/office-install.sh sources the zip's app/scripts/system/packages.sh;
 #   - `mycel-ctl update` runs `<base>/root/packages.sh sync` once a release's root files and app are in place.
 #
@@ -19,9 +19,11 @@
 #   packages.sh sync     --id ID --base BASE [--bun BUN]                 mycel-ctl update: bring this machine to the list
 #                        of <base>/root: the missing packages of the install's profile (apt, only when install.json says
 #                        skipApt false), then the browser at the pinned version and MYCEL_HTML_PDF_BROWSER in
-#                        /etc/default/<id>. Writes <base>/root/packages.synced (the list's sha256 and the result: ok,
-#                        incomplete = try again later, blocked = needs an administrator). Exit 0 unless the arguments are
-#                        wrong: the server works without these.
+#                        /etc/default/<id>, the promo video's node and HyperFrames CLI in /opt/trina/node and
+#                        /opt/trina/hyperframes, and the Python programs in /opt/trina/python/<name>. Writes
+#                        <base>/root/packages.synced (the list's sha256 and the result: ok, incomplete = try again later,
+#                        blocked = needs an administrator). Exit 0 unless the arguments are wrong: the server works
+#                        without these.
 
 PK_HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PK_LIST=${PK_LIST:-}
@@ -42,8 +44,11 @@ pk_err() { echo "packages: $*" >&2; }
 #   D <distro> <os id> <version> <suite>          A <arch>
 #   G <group> <install>                           GA <group> <artifact>
 #   P <group> <package> <floor> <on> <when>       R <group> <package to remove>
+#     <floor>: a version for every system, or "<distro>=<version>,..." for the named distributions only
 #   F <artifact> <platform> <version> <url> <sha256> <size> <dir>
 #   X <artifact> <revoked version>                (a version that must not stay, even when newer than the pin)
+#   GY <group> <python program>                   Y <program> <version> <python floor> <file in bin/>
+#   W <program> <name==version> <sha256 sha256 ...>   (a wheel pip installs, with the sha256 of each file it may take)
 PK_JS='const j = JSON.parse(require("fs").readFileSync(process.env.PK_JSON, "utf8"))
 if (j.format !== 1) throw new Error("format " + j.format)
 const o = [], f = (x) => x === undefined || x === null || x === "" ? "-" : String(x), t = (...a) => o.push(a.map(f).join("\t"))
@@ -53,13 +58,17 @@ for (const [g, v] of Object.entries(j.groups)) {
   t("G", g, v.install)
   for (const [n, s] of Object.entries(v.packages ?? {})) {
     const p = typeof s === "string" ? { min: s } : s
-    t("P", g, n, (p.min ?? "").replace(/^>=/, ""), (p.on ?? []).join(","), p.when)
+    const m = p.min ?? "", floor = typeof m === "string" ? m.replace(/^>=/, "") : Object.entries(m).map(([d, v]) => d + "=" + String(v).replace(/^>=/, "")).join(",")
+    t("P", g, n, floor, (p.on ?? []).join(","), p.when)
   }
   for (const n of v.remove ?? []) t("R", g, n)
   for (const a of v.artifacts ?? []) t("GA", g, a)
+  for (const y of v.python ?? []) t("GY", g, y)
 }
 for (const [n, a] of Object.entries(j.artifacts)) for (const [p, x] of Object.entries(a.platforms)) t("F", n, p, a.version, x.url, x.sha256, x.size, x.dir)
 for (const [n, a] of Object.entries(j.artifacts)) for (const v of a.revoked ?? []) t("X", n, v)
+for (const [n, y] of Object.entries(j.python ?? {})) t("Y", n, y.version, y.python.replace(/^>=/, ""), y.program, y.systemSite ? 1 : "")
+for (const [n, y] of Object.entries(j.python ?? {})) for (const [r, h] of Object.entries(y.requirements)) t("W", n, r, h)
 console.log(o.join("\n"))'
 PK_JQ='def f: if . == null or . == "" then "-" else tostring end;
 if .format != 1 then error("format \(.format)") else . end
@@ -68,12 +77,15 @@ if .format != 1 then error("format \(.format)") else . end
     (.groups | to_entries[] | .key as $g | .value as $v
       | ["G", $g, $v.install],
         (($v.packages // {}) | to_entries[] | (.value | if type == "string" then {min: .} else . end) as $p
-          | ["P", $g, .key, (($p.min // "") | sub("^>="; "")), (($p.on // []) | join(",")), $p.when]),
+          | ["P", $g, .key, (($p.min // "") | if type == "object" then (to_entries | map(.key + "=" + (.value | sub("^>="; ""))) | join(",")) else sub("^>="; "") end), (($p.on // []) | join(",")), $p.when]),
         (($v.remove // [])[] | ["R", $g, .]),
-        (($v.artifacts // [])[] | ["GA", $g, .])),
+        (($v.artifacts // [])[] | ["GA", $g, .]),
+        (($v.python // [])[] | ["GY", $g, .])),
     (.artifacts | to_entries[] | .key as $n | .value.version as $ver | .value.platforms | to_entries[]
       | ["F", $n, .key, $ver, .value.url, .value.sha256, .value.size, .value.dir]),
-    (.artifacts | to_entries[] | .key as $n | (.value.revoked // [])[] | ["X", $n, .]) )
+    (.artifacts | to_entries[] | .key as $n | (.value.revoked // [])[] | ["X", $n, .]),
+    ((.python // {}) | to_entries[] | ["Y", .key, .value.version, (.value.python | sub("^>="; "")), .value.program, (if .value.systemSite then 1 else null end)]),
+    ((.python // {}) | to_entries[] | .key as $n | .value.requirements | to_entries[] | ["W", $n, .key, .value]) )
 | map(f) | join("\t")'
 
 pk_sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
@@ -213,11 +225,15 @@ pk_packages() {
     }
     END { exit bad }'
 }
-# pk_floors DISTRO ARCH PROFILE|GROUP...: "package floor" for the packages that have one
+# pk_floors DISTRO ARCH PROFILE|GROUP...: "package floor" for the packages that have one on DISTRO (a floor may name
+# its distributions: "debian-13=V" holds only there)
 pk_floors() {
   local d=$1 a=$2 p; shift 2
   p=" $(pk_packages "$d" "$a" "$@" | tr '\n' ' ') " || return 1
-  pk__lines | awk -F'\t' -v ps="$p" '$1 == "P" && $4 != "-" && index(ps, " " $3 " ") && !seen[$3]++ { print $3, $4 }'
+  pk__lines | awk -F'\t' -v ps="$p" -v d="$d" '$1 == "P" && $4 != "-" && index(ps, " " $3 " ") && !seen[$3]++ {
+    f = $4
+    if (index(f, "=")) { f = ""; n = split($4, e, ","); for (i = 1; i <= n; i++) { k = index(e[i], "="); if (substr(e[i], 1, k - 1) == d) f = substr(e[i], k + 1) } }
+    if (f != "") print $3, f }'
 }
 # pk_removals GROUP...: packages the groups remove (the image: no SSH server)
 pk_removals() {
@@ -270,6 +286,11 @@ pk_apt_space() {
 # update unit, nor its TimeoutStartSec can stop it mid-transaction (systemd stops a unit's whole cgroup; a setsid child
 # would go with it), and its output goes to PK_APT_LOG, never through a pipe a dying caller could close. Elsewhere (an
 # administrator's installer, a chroot image build: systemd-run would reach the host's systemd there) apt runs directly.
+# A direct apt run suspends needrestart (NEEDRESTART_SUSPEND=1; the hosted image has it with restart = 'a'): its caller
+# may be install-srt.sh inside `mycel-ctl update`, whose own mycel-ctl the root step just replaced, a process with a
+# deleted binary in the guest agent's cgroup (mycel-link.service). needrestart then restarted mycel-link, and the restart
+# killed the update before its sync (0.6.0 on hosted teams, 2026-11-21). The restarts wait for the next apt run that
+# does not suspend them (the sync's own unit, unattended-upgrades): needrestart keeps its marker until then.
 PK_APT_LOG=${PK_APT_LOG:-/var/log/trina-packages-apt.log}
 PK_SYSTEMD_DIR=${PK_SYSTEMD_DIR:-/run/systemd/system}
 pk__apt() {  # apt-get ARG...
@@ -281,9 +302,47 @@ pk__apt() {  # apt-get ARG...
     printf '%s apt-get %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$PK_APT_LOG" 2>/dev/null || true
     systemd-run --quiet --wait --collect --unit="trina-packages-apt-$$-${RANDOM}" -p "StandardOutput=append:$PK_APT_LOG" \
       -p "StandardError=append:$PK_APT_LOG" "${env[@]}" apt-get "$@"
+  elif [ "${PK_APT_TO_LOG:-}" = 1 ]; then
+    # the Windows setup (scripts/windows/install-wsl-server.ps1): apt's stderr too (dpkg's "Reading database ... 5%",
+    # debconf's notes) goes to the log, and the window shows only the installer's lines and the heartbeat (Windows QA
+    # 2026-11-28); a failure names the log and its last lines (pk__apt_log_tail)
+    printf '%s apt-get %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$PK_APT_LOG" 2>/dev/null || true
+    DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get "$@" >> "$PK_APT_LOG" 2>&1
   else
-    DEBIAN_FRONTEND=noninteractive apt-get "$@" >/dev/null
+    DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get "$@" >/dev/null
   fi
+}
+# pk__apt_log_tail: " (log: FILE)" where apt's output went to PK_APT_LOG (with its last lines when a person watches),
+# else nothing
+pk__apt_log_tail() {
+  if [ "${PK_APT_TO_LOG:-}" = 1 ]; then
+    printf ' (log: %s; its last lines: %s)' "$PK_APT_LOG" "$(tail -n 5 "$PK_APT_LOG" 2>/dev/null | tr '\n' ' ')"
+  elif [ "${PK_APT_UNIT:-}" = 1 ]; then
+    printf ' (log: %s)' "$PK_APT_LOG"
+  fi
+}
+# pk__heartbeat WHAT COMMAND...: COMMAND; with PK_APT_HEARTBEAT=<seconds> (an installer a person watches: apt prints
+# nothing for many minutes on a new server and looks hung, QA on WSL2 2026-11-27) a line on stderr every that many
+# seconds while it runs: "packages: still installing … (3 min)". COMMAND runs in the foreground (Ctrl-C reaches it as
+# before); the line stops with it, or when this shell is gone.
+pk__heartbeat() {
+  local what=$1 s=${PK_APT_HEARTBEAT:-} w rc=0 top=$$
+  shift
+  # (never in a sync: no one watches it, and its caller keeps what apt says for its note)
+  [[ "$s" =~ ^[1-9][0-9]*$ ]] && [ "${PK_APT_UNIT:-}" != 1 ] || { "$@"; return; }
+  ( trap 'kill $sp 2>/dev/null; exit 0' TERM
+    n=0 sp=''
+    while :; do
+      sleep "$s" & sp=$!; wait $sp
+      kill -0 "$top" 2>/dev/null || exit 0
+      n=$((n + s))
+      if [ "$n" -ge 60 ]; then echo "packages: still $what … ($((n / 60)) min)" >&2; else echo "packages: still $what … (${n} s)" >&2; fi
+    done ) &
+  w=$!
+  "$@" || rc=$?
+  kill -TERM "$w" 2>/dev/null || true
+  wait "$w" 2>/dev/null || true
+  return $rc
 }
 # pk_apt_install [APT-OPTION...] -- PACKAGE...: apt-get update (once per run), a free-space check, and install without
 # recommends. Both wait up to 5 minutes for dpkg's lock (unattended-upgrades). Exit 3: not enough disk space.
@@ -301,12 +360,15 @@ pk_apt_install() {
   fi
   export DEBIAN_FRONTEND=noninteractive
   if [ -z "${PK_APT_UPDATED:-}" ]; then
-    pk__apt update -qq -o DPkg::Lock::Timeout=300 ${snap[@]+"${snap[@]}"} || { pk_err "apt-get update failed"; return 1; }
+    pk__heartbeat "reading the package lists" pk__apt update -qq -o DPkg::Lock::Timeout=300 ${snap[@]+"${snap[@]}"} || { pk_err "apt-get update failed$(pk__apt_log_tail)"; return 1; }
     PK_APT_UPDATED=1
   fi
   if ! why=$(pk_apt_space ${snap[@]+"${snap[@]}"} "$@"); then pk_err "$why; nothing installed"; return 3; fi
-  pk__apt install -y -qq --no-install-recommends -o DPkg::Lock::Timeout=300 ${snap[@]+"${snap[@]}"} ${opts[@]+"${opts[@]}"} "$@" \
-    || { pk_err "apt-get install failed: $*$([ "${PK_APT_UNIT:-}" != 1 ] || echo " (log: $PK_APT_LOG)")"; return 1; }
+  pk__heartbeat "installing packages" pk__apt install -y -qq --no-install-recommends -o DPkg::Lock::Timeout=300 ${snap[@]+"${snap[@]}"} ${opts[@]+"${opts[@]}"} "$@" \
+    || { pk_err "apt-get install failed: $*$(pk__apt_log_tail)"; return 1; }
+  # the downloaded .deb files are not needed after the install (about 800 MB on a server that installed the browser and
+  # its libraries); a failed clean changes nothing for the install
+  pk__apt clean -qq -o DPkg::Lock::Timeout=300 || true
 }
 # pk_check_floors DISTRO ARCH PROFILE|GROUP...: prints each package that is missing or below its floor; 1 if any
 pk_check_floors() {
@@ -528,6 +590,268 @@ pk_browser_install() {
   pk_browser_switch "$1" "$2"
 }
 
+# ---- Python programs ----
+# DEST (/opt/trina/python/<name>) holds venvs named <version>-<sha12> (sha12: the start of the sha256 of the
+# requirements below, so a changed wheel is a new folder) and current -> one of them. A venv names its own path inside
+# (bin/ scripts), so it is built where it stays: a folder without its .sha256 is unfinished and is built again. current
+# changes only to a venv whose program starts (--help); the one before stays until the next switch, as a running server
+# may still use it. pip gets only the list's wheels: exact versions, --require-hashes, --only-binary :all:, --no-deps,
+# PyPI only, no configuration, cache or environment of the machine. Same lock as the browser's (pk__browser_dest).
+
+# pk_pythons PROFILE|GROUP...: the Python programs of the groups
+pk_pythons() {
+  local g; g=$(pk_groups "$@") || return 1
+  pk__lines | awk -F'\t' -v gs="$(pk__words "$g")" '$1 == "GY" && index(gs, " " $2 " ") && !seen[$3]++ { print $3 }'
+}
+# pk_py NAME FIELD: version | python (the floor, 3.N) | program | site (1: a venv with the system's site-packages)
+pk_py() {
+  local col v
+  case "$2" in version) col=3 ;; python) col=4 ;; program) col=5 ;; site) col=6 ;; *) pk_err "pk_py: field $2"; return 1 ;; esac
+  v=$(pk__lines | awk -F'\t' -v n="$1" -v c="$col" '$1 == "Y" && $2 == n { print $c; exit }')
+  [ -n "$v" ] && [ "$v" != - ] || return 1
+  echo "$v"
+}
+# pk_python_requirements NAME: pip's requirements file, one line per wheel with every sha256 the list allows
+# (no regex interval like {64} in awk: mawk 1.3.4 20200120, the awk of Debian 12, does not know them and matches nothing)
+pk_python_requirements() {
+  pk__lines | awk -F'\t' -v n="$1" '$1 == "W" && $2 == n {
+    if ($3 !~ /^[a-z0-9][a-z0-9-]*==[0-9][0-9A-Za-z.!+]*$/) { print "packages: not a pinned requirement: " $3 > "/dev/stderr"; bad = 1; exit 1 }
+    k = split($4, h, " "); line = $3
+    for (i = 1; i <= k; i++) { if (length(h[i]) != 64 || h[i] !~ /^[0-9a-f]+$/) { print "packages: " $3 ": not a sha256" > "/dev/stderr"; bad = 1; exit 1 } line = line " --hash=sha256:" h[i] }
+    print line; found = 1 }
+    END { exit bad || !found }'
+}
+# pk_python_check DIR PROGRAM: the venv's program starts (all its imports load) and says how to use it
+pk_python_check() {
+  local w rc=0
+  [ -x "$1/bin/$2" ] && [ -x "$1/bin/python" ] || return 1
+  w=$(mktemp -d) || return 1
+  (cd "$w" && pk__bounded 120 env -i PATH=/usr/bin:/bin HOME="$w" LANG=C.UTF-8 "$1/bin/$2" --help >/dev/null 2>&1) || rc=$?
+  rm -rf "$w"
+  return $rc
+}
+# the pin of NAME: PY_V PY_MIN PY_PROG PY_SITE PY_SHA PY_KEY, and the requirements in the file PY_REQ (the caller removes it)
+pk__python_pin() {
+  PY_V=$(pk_py "$1" version) && PY_MIN=$(pk_py "$1" python) && PY_PROG=$(pk_py "$1" program) \
+    || { pk_err "the list has no python program $1"; return 1; }
+  [[ "$PY_V" =~ ^[0-9][0-9A-Za-z.!+]*$ ]] && [[ "$PY_MIN" =~ ^3\.[0-9]+$ ]] && [[ "$PY_PROG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] \
+    || { pk_err "python $1: bad version, python or program in the list"; return 1; }
+  PY_SITE=$(pk_py "$1" site 2>/dev/null || true)
+  PY_REQ=$(mktemp) || return 1
+  pk_python_requirements "$1" > "$PY_REQ" || { rm -f "$PY_REQ"; pk_err "python $1: no requirements in the list"; return 1; }
+  # a venv with the system's site-packages is another venv than one without: its own folder and sha
+  [ "$PY_SITE" != 1 ] || echo "# --system-site-packages" >> "$PY_REQ"
+  PY_SHA=$(pk_sha256 "$PY_REQ") PY_KEY="$PY_V-$(pk_sha256 "$PY_REQ" | cut -c1-12)"
+}
+# pk_python_install DEST NAME: the pinned venv in DEST/<version>-<sha12>, current -> it when its program starts. Prints
+# the program's path through current, or nothing and 1 (then a current that starts stays).
+pk_python_install() { pk__python_locked pk__python_install_locked "$@"; }
+# pk_python_prepare DEST NAME: only the venv (built and its program started); current is not touched, so a server may run
+# meanwhile (install-linux.sh builds it before it stops the server; pk_python_install then finds it and only switches)
+pk_python_prepare() { pk__python_locked pk__python_build_locked "$@"; }
+pk__python_locked() {  # FN DEST NAME
+  local fn=$1 dest=$2 name=$3 rc=0
+  pk__python_pin "$name" || return 1
+  if pk__browser_dest "$dest"; then
+    "$fn" "$dest" "$name" || rc=$?
+    pk__unlock
+  else rc=1; fi
+  rm -f "$PY_REQ"
+  return $rc
+}
+pk__python_build_locked() {
+  local dest=$1 name=$2 dir py k env=()
+  dir="$dest/$PY_KEY"
+  # built by pk_python_prepare in this run (the same pin): no second start of the program
+  if [[ "${PK_PY_PREPARED:-}" == *" $dir:$PY_SHA "* ]] && [ "$(cat "$dir/.sha256" 2>/dev/null || true)" = "$PY_SHA" ]; then return 0; fi
+  if [ "$(cat "$dir/.sha256" 2>/dev/null || true)" != "$PY_SHA" ] || ! pk_python_check "$dir" "$PY_PROG"; then
+    py=$(command -v python3 2>/dev/null) || { pk_err "python $name: python3 is missing (apt-get install python3 python3-venv)"; return 1; }
+    "$py" -c "import sys; sys.exit(sys.version_info < ($(echo "$PY_MIN" | tr . ,),))" \
+      || { pk_err "python $name needs Python $PY_MIN or later; this system has $("$py" -c 'import sys; print(sys.version.split()[0])')"; return 1; }
+    # (a venv cannot be moved: it is built in its folder, finished when .sha256 is written)
+    [ ! -L "$dir" ] || { pk_err "$dir is a link"; return 1; }
+    rm -rf "$dir"
+    "$py" -m venv ${PY_SITE:+--system-site-packages} "$dir" >/dev/null 2>&1 || { rm -rf "$dir"; pk_err "python $name: python3 -m venv failed (apt-get install python3-venv)"; return 1; }
+    for k in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do [ -z "${!k:-}" ] || env+=("$k=${!k}"); done
+    if ! pk__bounded "${PK_FETCH_BUDGET:-480}" env -i PATH=/usr/bin:/bin HOME="$dir" LANG=C.UTF-8 ${env[@]+"${env[@]}"} \
+      "$dir/bin/python" -I -m pip install --isolated --no-cache-dir --disable-pip-version-check --no-input --quiet \
+      --index-url=https://pypi.org/simple --require-hashes --only-binary=:all: --no-deps -r "$PY_REQ" >&2; then
+      rm -rf "$dir"; pk_err "python $name $PY_V: pip install failed (the list's wheels from pypi.org)"; return 1
+    fi
+    [ "$(id -u)" != 0 ] || chown -R 0:0 "$dir"
+    chmod -R a+rX,go-w "$dir"
+    if ! pk_python_check "$dir" "$PY_PROG"; then rm -rf "$dir"; pk_err "python $name $PY_V: $PY_PROG does not start here"; return 1; fi
+    printf '%s\n' "$PY_SHA" > "$dir/.sha256"
+  fi
+  PK_PY_PREPARED="${PK_PY_PREPARED:- } $dir:$PY_SHA "
+}
+pk__python_install_locked() {
+  local dest=$1 name=$2 dir cv prev keep v
+  dir="$dest/$PY_KEY"
+  pk__python_build_locked "$dest" "$name" || return 1
+  # current -> it; the venv before stays (a running server may still use it), every other one goes
+  cv=$(readlink "$dest/current" 2>/dev/null || true)
+  prev=""
+  [ ! -f "$dest/.previous" ] || prev=$(tr -cd 'A-Za-z0-9._!+-' < "$dest/.previous")
+  if [ "$cv" != "$PY_KEY" ]; then
+    pk__swap_link "$PY_KEY" "$dest/current" || return 1
+    prev=$cv
+    if [ -n "$prev" ]; then printf '%s\n' "$prev" > "$dest/.previous"; else rm -f "$dest/.previous"; fi
+  fi
+  for keep in "$dest"/*; do
+    [ -d "$keep" ] && [ ! -L "$keep" ] || continue
+    v=${keep##*/}
+    case "$v" in "$PY_KEY"|"$prev") continue ;; esac
+    rm -rf "$keep"
+  done
+  [ -n "$prev" ] && [ -d "$dest/$prev" ] || rm -f "$dest/.previous"
+  echo "$dest/current/bin/$PY_PROG"
+}
+
+# ---- node and the HyperFrames CLI (the video group: the promo video's MP4, server/src/promo-video/render.ts) ----
+# node: the list's version in $PK_OPT/node-v<version> and $PK_OPT/node -> it, the layout install-srt.sh uses (it finds
+# this one and downloads nothing; uninstall-srt.sh keeps it while $PK_OPT/hyperframes is there). The CLI: a tree per pin
+# in DEST/<version>-<lock sha12> (npm ci --ignore-scripts --omit=dev from the pinned lock, every package checked by its
+# integrity), current -> it once `hyperframes --version` answers the pin; the tree before stays until the next switch (a
+# render may still run from it). As root everything is root's, and nobody else can write it (render.ts trusted()).
+
+# where the lock is: root/hyperframes/ in a bundle, scripts/promo-video/hyperframes/ in the repository
+pk__video_src() {
+  local d
+  for d in ${PK_VIDEO_SRC:+"$PK_VIDEO_SRC"} "$PK_HERE/hyperframes" "$PK_HERE/../promo-video/hyperframes"; do
+    [ -f "$d/package-lock.json" ] && [ -f "$d/package.json" ] && { (cd "$d" && pwd); return 0; }
+  done
+  pk_err "no HyperFrames lock file next to packages.sh"; return 1
+}
+# pk__node_runs DIR: DIR/bin/node starts and is 22 or newer
+pk__node_runs() { [ -x "$1/bin/node" ] && pk__bounded 30 "$1/bin/node" -e 'process.exit(+process.versions.node.split(".")[0] >= 22 ? 0 : 1)' >/dev/null 2>&1; }
+# pk_node_install PLATFORM: prints the node binary's path through $PK_OPT/node, or nothing and 1
+pk_node_install() {
+  local plat=$1 v top dir tmp rc=0
+  v=$(pk_art node "$plat" version) || { pk_err "the list has no node for $plat"; return 1; }
+  top=$(pk_art node "$plat" dir) || top=""
+  [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$top" =~ ^node-v[0-9.]+-[a-z]+-[a-z0-9]+$ ]] || { pk_err "node: bad version or dir in the list"; return 1; }
+  dir=$PK_OPT/node-v$v
+  mkdir -p "$PK_OPT" && chmod 755 "$PK_OPT" || return 1
+  if command -v flock >/dev/null 2>&1; then
+    eval "exec $PK_LOCK_FD>\"\$PK_OPT/.node.lock\"" || return 1
+    flock -w 900 "$PK_LOCK_FD" || { pk__unlock; pk_err "$PK_OPT/.node.lock is held by another install for 15 minutes"; return 1; }
+  fi
+  # what a stopped run left (the sync's time limit, a reboot)
+  rm -rf "$PK_OPT"/.node.?????? 2>/dev/null || true
+  if ! pk__node_runs "$dir"; then
+    if [ -L "$dir" ]; then pk_err "$dir is a link"; rc=1
+    elif ! tmp=$(mktemp -d "$PK_OPT/.node.XXXXXX"); then rc=1
+    else
+      # https only, the list's sha256 and size (a tarball of nodejs.org's SHASUMS256.txt)
+      if pk_fetch "$(pk_art node "$plat" url)" "$(pk_art node "$plat" sha256)" "$(pk_art node "$plat" size || true)" "$tmp/node.tar.xz" \
+        && tar -xJf "$tmp/node.tar.xz" -C "$tmp" && [ -d "$tmp/$top" ]; then
+        [ "$(id -u)" != 0 ] || chown -R 0:0 "$tmp/$top"
+        chmod -R a+rX,go-w "$tmp/$top"
+        rm -rf "$dir" && mv "$tmp/$top" "$dir" || rc=1
+        [ "$rc" != 0 ] || pk__node_runs "$dir" || { rm -rf "$dir"; pk_err "node $v does not start here"; rc=1; }
+      else pk_err "node $v: not downloaded, or not the tarball the list pins"; rc=1; fi
+      rm -rf "$tmp"
+    fi
+  elif [ "$(id -u)" = 0 ] && [ -n "$(find "$dir" \( ! -user 0 -o -perm -g+w -o -perm -o+w \) ! -type l -print -quit 2>/dev/null)" ]; then
+    # a node that runs but is not wholly root's (a tarball unpacked as root keeps the archive's owner, uid 1001): the
+    # server never runs it (render.ts trustedPath), so it is made root's here
+    chown -R 0:0 "$dir" && chmod -R go-w "$dir" || rc=1
+  fi
+  # (install-srt.sh writes the same absolute target)
+  if [ "$rc" = 0 ] && [ "$(readlink "$PK_OPT/node" 2>/dev/null || true)" != "$dir" ]; then pk__swap_link "$dir" "$PK_OPT/node" || rc=1; fi
+  pk__unlock
+  [ "$rc" = 0 ] && echo "$PK_OPT/node/bin/node"
+}
+# the pin: HF_V HF_SRC HF_SHA (the lock's sha256) HF_KEY
+pk__video_pin() {
+  HF_V=$(pk_art hyperframes any version) || { pk_err "the list has no hyperframes"; return 1; }
+  [[ "$HF_V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { pk_err "hyperframes: bad version in the list"; return 1; }
+  HF_SRC=$(pk__video_src) || return 1
+  # the lock pins the list's tarball (its sha512 integrity is the list's sha256's file)
+  grep -qF "\"resolved\": \"$(pk_art hyperframes any url)\"" "$HF_SRC/package-lock.json" \
+    || { pk_err "$HF_SRC/package-lock.json does not pin the list's hyperframes $HF_V"; return 1; }
+  HF_SHA=$(pk_sha256 "$HF_SRC/package-lock.json") HF_KEY="$HF_V-$(pk_sha256 "$HF_SRC/package-lock.json" | cut -c1-12)"
+}
+# pk__video_check DIR: the CLI of DIR answers the pin, with node from $PK_OPT/node, no network, no telemetry; as nobody
+# when root runs this (the new tree's code never runs as root)
+pk__video_check() {
+  local w out as=()
+  [ -f "$1/node_modules/hyperframes/bin/hyperframes.mjs" ] && [ -x "$PK_OPT/node/bin/node" ] || return 1
+  w=$(mktemp -d) || return 1
+  if [ "$(id -u)" = 0 ] && command -v setpriv >/dev/null 2>&1; then chmod 1777 "$w"; as=(setpriv --reuid=65534 --regid=65534 --clear-groups); fi
+  out=$(cd "$w" && pk__bounded 60 ${as[@]+"${as[@]}"} env -i PATH=/usr/bin:/bin HOME="$w" LANG=C.UTF-8 HYPERFRAMES_NO_TELEMETRY=1 DO_NOT_TRACK=1 \
+    HYPERFRAMES_NO_UPDATE_CHECK=1 HYPERFRAMES_SKIP_SKILLS=1 "$PK_OPT/node/bin/node" "$1/node_modules/hyperframes/bin/hyperframes.mjs" --version 2>/dev/null | tail -n 1) || true
+  rm -rf "$w"
+  [ "$out" = "$HF_V" ]
+}
+# pk_video_install DEST PLATFORM: node, then the CLI tree, current -> it. Prints DEST/current, or nothing and 1 (then a
+# current that answers stays).
+pk_video_install() { pk__video_locked pk__video_install_locked "$@"; }
+# pk_video_prepare DEST PLATFORM: node and the tree only; current is not touched (install-linux.sh, before it stops the
+# server; pk_video_install then finds the tree and only switches)
+pk_video_prepare() { pk__video_locked pk__video_build_locked "$@"; }
+pk__video_locked() {  # FN DEST PLATFORM
+  local fn=$1 dest=$2 plat=$3 rc=0
+  pk__video_pin || return 1
+  pk_node_install "$plat" >/dev/null || { pk_err "hyperframes needs node"; return 1; }
+  if pk__browser_dest "$dest"; then
+    "$fn" "$dest" || rc=$?
+    pk__unlock
+  else rc=1; fi
+  return $rc
+}
+pk__video_build_locked() {
+  local dest=$1 dir new k env=()
+  dir="$dest/$HF_KEY"
+  # built by pk_video_prepare in this run: no second check
+  if [[ "${PK_HF_PREPARED:-}" == *" $dir:$HF_SHA "* ]] && [ "$(cat "$dir/.sha256" 2>/dev/null || true)" = "$HF_SHA" ]; then return 0; fi
+  # what a stopped run left (the sync's time limit, a reboot)
+  rm -rf "$dest"/.new.?????? "$dest"/current.new.* 2>/dev/null || true
+  if [ "$(cat "$dir/.sha256" 2>/dev/null || true)" != "$HF_SHA" ] || ! pk__video_check "$dir"; then
+    [ ! -L "$dir" ] || { pk_err "$dir is a link"; return 1; }
+    new=$(mktemp -d "$dest/.new.XXXXXX") || return 1
+    cp "$HF_SRC/package.json" "$HF_SRC/package-lock.json" "$new/" || { rm -rf "$new"; return 1; }
+    for k in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do [ -z "${!k:-}" ] || env+=("$k=${!k}"); done
+    if ! (cd "$new" && pk__bounded "${PK_FETCH_BUDGET:-480}" env -i PATH="$PK_OPT/node/bin:/usr/bin:/bin" HOME="$new" LANG=C.UTF-8 \
+      ${env[@]+"${env[@]}"} npm ci --ignore-scripts --omit=dev --no-audit --no-fund --no-update-notifier --cache "$new/.npm" >"$new/.npm.log" 2>&1); then
+      pk_err "hyperframes $HF_V: npm ci failed (the lock's packages from the npm registry): $(tail -n 5 "$new/.npm.log" 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
+      rm -rf "$new"; return 1
+    fi
+    rm -f "$new/.npm.log"
+    rm -rf "$new/.npm"
+    [ "$(id -u)" != 0 ] || chown -R 0:0 "$new"
+    chmod -R a+rX,go-w "$new"
+    chmod 755 "$new"
+    if ! pk__video_check "$new"; then rm -rf "$new"; pk_err "hyperframes $HF_V does not start here"; return 1; fi
+    printf '%s\n' "$HF_SHA" > "$new/.sha256"
+    chmod 644 "$new/.sha256"
+    rm -rf "$dir" && mv "$new" "$dir" || { rm -rf "$new"; return 1; }
+  fi
+  PK_HF_PREPARED="${PK_HF_PREPARED:- } $dir:$HF_SHA "
+}
+pk__video_install_locked() {
+  local dest=$1 cv prev keep v
+  pk__video_build_locked "$dest" || return 1
+  # current -> it; the tree before stays (a render may still run from it), every other one goes
+  cv=$(readlink "$dest/current" 2>/dev/null || true)
+  prev=""
+  [ ! -f "$dest/.previous" ] || prev=$(tr -cd 'A-Za-z0-9._-' < "$dest/.previous")
+  if [ "$cv" != "$HF_KEY" ]; then
+    pk__swap_link "$HF_KEY" "$dest/current" || return 1
+    prev=$cv
+    if [ -n "$prev" ]; then printf '%s\n' "$prev" > "$dest/.previous"; else rm -f "$dest/.previous"; fi
+  fi
+  for keep in "$dest"/*; do
+    [ -d "$keep" ] && [ ! -L "$keep" ] || continue
+    v=${keep##*/}
+    case "$v" in "$HF_KEY"|"$prev") continue ;; esac
+    rm -rf "$keep"
+  done
+  [ -n "$prev" ] && [ -d "$dest/$prev" ] || rm -f "$dest/.previous"
+  echo "$dest/current"
+}
+
 # ---- files of the install ----
 
 # pk_set_env FILE KEY [VALUE]: FILE (/etc/default/<id>, the server unit's EnvironmentFile) gets KEY=VALUE once; every
@@ -647,6 +971,19 @@ EOF
   else
     pk_set_env "/etc/default/$id" "$PK_ENV_KEY" "" || true
   fi
+  # the promo video's MP4 (the video group): node and the HyperFrames CLI (the server finds them at $PK_OPT/node and
+  # $PK_OPT/hyperframes/current); a failure is tried again later, the server says the MP4 cannot be made meanwhile
+  if pk_artifacts "$profile" | grep -qx hyperframes && declare -F pk_video_install >/dev/null; then
+    # (this script runs from a private copy: the lock is root's, next to the list in <base>/root/)
+    [ -n "${PK_VIDEO_SRC:-}" ] || PK_VIDEO_SRC=$base/root/hyperframes
+    if path=$(pk_video_install "$PK_OPT/hyperframes" "linux-$arch"); then note "hyperframes $(pk_art hyperframes any version) ($path)"
+    else note "hyperframes was not installed; the promo video's MP4 stays off"; res=$(pk_worse "$res" incomplete); fi
+  fi
+  # the Python programs (the server finds each at $PK_OPT/python/<name>/current/bin/<program>)
+  for p in $(pk_pythons "$profile"); do
+    if path=$(pk_python_install "$PK_OPT/python/$p" "$p"); then note "$p $(pk_py "$p" version) ($path)"
+    else note "$p $(pk_py "$p" version || true) was not installed; what needs it stays off"; res=$(pk_worse "$res" incomplete); fi
+  done
   pk_write_synced "$base/root/packages.synced" "$sum" "$res" "$detail" "$v" || pk_err "cannot write $base/root/packages.synced"
   return 0
 }

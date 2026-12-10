@@ -1,7 +1,7 @@
 // The web ask (lib/push-ask.ts, components/WebPushAsk.tsx): "새 메시지 알림을 받으려면 [알림 켜기] · [나중에]" in a web
 // browser, only when every condition holds; [알림 켜기] runs enablePush in the click (the browser's question first); on
 // success the line goes and a toast says so; a failure says why in the line with the way to Settings › Notifications;
-// [나중에] puts it away for 7 days on this device; the browser's "block" puts it away for good. In Microsoft Edge too (the
+// [나중에] puts it away for 30 days on this device; the browser's "block" puts it away for good. In Microsoft Edge too (the
 // team server delivers through its push service, WNS). It first shows on the page after the one where it became ready (no jump under
 // the person's finger); its words are one live region; the focus goes to the page when the line goes from under it.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
@@ -11,7 +11,7 @@ import type { Me } from '@mycel/shared/api'
 import { DESKTOP_BRIDGE_GLOBAL } from '@mycel/shared'
 import { translate, useLocaleStore } from '../../src/i18n'
 import { setPushSession } from '../../src/lib/push'
-import { ASK_BLOCKED_KEY, ASK_LATER_KEY, ASK_LATER_MS, askAllowedHere, prepareWebPushAsk, turnOnWebPush, useWebPushAsk, webPushAskShows, type AskConditions } from '../../src/lib/push-ask'
+import { ASK_BLOCKED_KEY, ASK_LATER_KEY, ASK_LATER_MS, askAllowedHere, FIRST_DAY_MS, FIRST_SEEN_KEY, prepareWebPushAsk, turnOnWebPush, useWebPushAsk, webPushAskShows, type AskConditions } from '../../src/lib/push-ask'
 import { WebPushAsk } from '../../src/components/WebPushAsk'
 import { useSession } from '../../src/store/session'
 import { useUi } from '../../src/store/ui'
@@ -39,14 +39,23 @@ describe('when the line may show', () => {
       ['the server could not be read', { settings: null }],
       ['the person turned push off on all devices', { settings: { configured: true, publicKey, optedOut: true } }],
       ['[나중에] a minute ago', { later: String(NOW - 60_000) }],
-      ['[나중에] 7 days ago less a minute', { later: String(NOW - ASK_LATER_MS + 60_000) }],
+      ['[나중에] 30 days ago less a minute', { later: String(NOW - ASK_LATER_MS + 60_000) }],
       ['blocked from this line before', { blocked: true }],
+      // QA 12-03 NEW-B-3: not on the account's first day on this device
+      ['first seen here an hour ago', { firstSeen: String(NOW - 3_600_000) }],
+      ['first seen here a day ago less a minute', { firstSeen: String(NOW - FIRST_DAY_MS + 60_000) }],
+      ['never seen here yet', { firstSeen: null }],
+      ['a first-seen value that is not a time', { firstSeen: 'garbage' }],
     ]
     for (const [why, change] of off) expect([why, webPushAskShows({ ...all, ...change })]).toEqual([why, false])
   })
-  test('[나중에] more than 7 days ago, or a value that is not a time: shown again', () => {
+  test('[나중에] more than 30 days ago, or a value that is not a time: shown again', () => {
     expect(webPushAskShows({ ...all, later: String(NOW - ASK_LATER_MS - 1) })).toBe(true)
     expect(webPushAskShows({ ...all, later: 'garbage' })).toBe(true)
+  })
+  test('first seen here more than a day ago, or not known: shown', () => {
+    expect(webPushAskShows({ ...all, firstSeen: String(NOW - FIRST_DAY_MS - 1) })).toBe(true)
+    expect(webPushAskShows({ ...all, firstSeen: undefined })).toBe(true)
   })
 })
 
@@ -91,6 +100,8 @@ describe('in a browser', () => {
     permission = 'default'; answer = 'granted'; settings = {}; order.length = 0; userAgent = CHROME
     subscribe = async () => subscription
     localStorage.clear()
+    // mina has used this device before (the line skips an account's first day here)
+    localStorage.setItem(`${FIRST_SEEN_KEY}.mina`, '1')
     useUi.setState({ toasts: [] })
     delete g[DESKTOP_BRIDGE_GLOBAL]
   })
@@ -104,7 +115,7 @@ describe('in a browser', () => {
     useSession.setState({ status })
     useLocaleStore.setState({ locale })
   })
-  /** a link to another page, as the sidebar or the tab bar has */
+  /** a link to another page, as the rail or the tab bar has */
   function Go() {
     const navigate = useNavigate()
     return <><button type="button" data-testid="go-files" onClick={() => navigate('/files')}>files</button><button type="button" data-testid="go-home" onClick={() => navigate('/')}>home</button></>
@@ -179,7 +190,7 @@ describe('in a browser', () => {
     await p.unmount()
   })
 
-  test('[나중에]: gone, the focus goes to the page, and away for 7 days on this device', async () => {
+  test('[나중에]: gone, the focus goes to the page, and away for 30 days on this device', async () => {
     signIn()
     const { p, top } = await shown()
     const before = Date.now()
@@ -199,6 +210,16 @@ describe('in a browser', () => {
     expect(order).toEqual([])
     // after the week
     await prepareWebPushAsk('mina:later-2', at + ASK_LATER_MS + 1)
+    expect(useWebPushAsk.getState().show).toBe(true)
+  })
+
+  test('a brand-new account on this device (QA 12-03 NEW-B-3): no line on its first day, the time noted; the next day it shows', async () => {
+    localStorage.removeItem(`${FIRST_SEEN_KEY}.mina`)
+    const now = Date.now()
+    await prepareWebPushAsk('mina:first-1', now)
+    expect(useWebPushAsk.getState().show).toBe(false)
+    expect(Number(localStorage.getItem(`${FIRST_SEEN_KEY}.mina`))).toBe(now)
+    await prepareWebPushAsk('mina:first-2', now + FIRST_DAY_MS + 1)
     expect(useWebPushAsk.getState().show).toBe(true)
   })
 

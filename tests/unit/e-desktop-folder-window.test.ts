@@ -4,25 +4,31 @@
 // refused roots Desktop, Documents and Downloads are allowed; the home folder and everything else it blocks stay refused.
 // The same rules in the real Electron: desktop/e2e/folder-window.spec.ts.
 import { describe, expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { opendir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { folderKey, FolderGrants, isUncPath, opensHome, PICKABLE_BLOCKED_ROOTS, restrictedFolderAction, type FolderIdentity, type FolderSystem, type RestrictedFolder } from '../../desktop/src/common/folder-access'
+import { folderKey, FolderGrants, guardedIdentities, isDevicePath, isUncPath, macBlocked, opensHome, PICKABLE_BLOCKED_ROOTS, refusedFolderReason, refusedShare, restrictedFolderAction, type FolderIdentity, type FolderSystem, type RestrictedFolder } from '../../desktop/src/common/folder-access'
+import { pickRefused } from '../../desktop/src/common/work-files'
 
 /**
  * A made-up computer: every path is a string, nothing is read. realpath answers from `links` (else the path itself);
  * identity follows links as fs.stat does and gives every folder a number of its own (one disk, case ignored on macOS
  * and Windows), unless `ids` names one (an Error: the lookup failed or took too long).
  */
-function fakeSystem(home: string, platform: string, o: { links?: Record<string, string>; ids?: Record<string, FolderIdentity | Error>; realpathFails?: boolean } = {}): FolderSystem {
+function fakeSystem(home: string, platform: string, o: { links?: Record<string, string>; ids?: Record<string, FolderIdentity | Error>; realpathFails?: boolean; log?: string[] } = {}): FolderSystem {
   const key = (p: string) => (platform === 'linux' ? folderKey(p, platform) : folderKey(p, platform).toLowerCase())
   return {
     home: () => home,
     realpath: async (p) => {
+      o.log?.push(p)
       if (o.realpathFails) throw new Error('ENOENT')
       return o.links?.[p] ?? p
     },
     identity: async (p) => {
-      const named = o.ids?.[p]
+      o.log?.push(p)
+      // a share's top comes with or without its last separator (\\pc\share\)
+      const named = o.ids?.[p] ?? (/^[\\/]{2}[^\\/]+[\\/]+[^\\/]+[\\/]$/.test(p) ? o.ids?.[p.slice(0, -1)] : undefined)
       if (named instanceof Error) throw named
       if (named) return named
       const k = key(o.links?.[p] ?? p)
@@ -167,6 +173,24 @@ describe('a folder Chromium refuses (file-system-access-restricted)', () => {
     expect(await restrictedFolderAction(blocked('C:\\Windows'), ALLOWED, ['C:\\Users\\Alex'], 'win32', WIN)).toBe('deny')
   })
 
+  test('a refusal of the team page\'s own pick says why: the home folder, or a folder with system files (QA TC-219)', async () => {
+    // the page only gets an AbortError, like Cancel: the app says it (main/app-window.ts folderRefused)
+    for (const path of ['/Users/alex', '/Users/alex/', '/Users', '/']) expect(await refusedFolderReason(blocked(path), ALLOWED, 'darwin', MAC)).toBe('home')
+    expect(await refusedFolderReason(blocked('C:\\Users\\Alex'), ALLOWED, 'win32', WIN)).toBe('home')
+    for (const path of ['/Users/alex/Library', '/Users/alex/.ssh', '/Applications']) expect(await refusedFolderReason(blocked(path), ALLOWED, 'darwin', MAC)).toBe('blocked')
+    // a Desktop that is a link to home is refused as home
+    const linked = fakeSystem('/Users/alex', 'darwin', { links: { '/Users/alex/Desktop': '/Users/alex' } })
+    expect(await restrictedFolderAction(blocked('/Users/alex/Desktop'), ALLOWED, ROOTS, 'darwin', linked)).toBe('deny')
+    expect(await refusedFolderReason(blocked('/Users/alex/Desktop'), ALLOWED, 'darwin', linked)).toBe('home')
+    // nothing to say to another page, a frame or a file: those refusals stay silent
+    const home = '/Users/alex'
+    expect(await refusedFolderReason(blocked(home, { origin: 'https://evil.example/' }), ALLOWED, 'darwin', MAC)).toBeNull()
+    expect(await refusedFolderReason(blocked(home, { origin: 'null' }), ALLOWED, 'darwin', MAC)).toBeNull()
+    expect(await refusedFolderReason(blocked(home, { isTopFrame: false }), ALLOWED, 'darwin', MAC)).toBeNull()
+    expect(await refusedFolderReason(blocked(home, { isDirectory: false }), ALLOWED, 'darwin', MAC)).toBeNull()
+    expect(await refusedFolderReason(blocked(home), [], 'darwin', MAC)).toBeNull()
+  })
+
   test('only for a folder picked by the team page\'s top frame at an allowed origin', async () => {
     const docs = '/Users/alex/Documents'
     expect(await restrictedFolderAction(blocked(docs), ALLOWED, ROOTS, 'darwin', MAC)).toBe('allow')
@@ -266,6 +290,184 @@ describe('never the home folder or a folder that holds it, whatever the path loo
     expect(await restrictedFolderAction(blocked('C:\\Data\\Alex'), ALLOWED, ['C:\\Users\\Alex\\Desktop', 'C:\\Data\\Alex', 'C:\\Users\\Alex\\Downloads'], 'win32', sys)).toBe('deny')
   })
 
+  test('Windows, "Choose a folder…" (opensHome shares): a NAS or company share may be picked, never one that reaches home (QA TC-4813)', async () => {
+    const home = 'C:\\Users\\Alex'
+    const homeId = { dev: 3_029_372_109n, ino: 1_125_899_906_842_682n }
+    const usersId = { dev: 3_029_372_109n, ino: 1_125_899_906_842_600n }
+    const driveId = { dev: 3_029_372_109n, ino: 5n }
+    const sys = fakeSystem(home, 'win32', {
+      links: {
+        // a mapped drive: fs.realpath gives the share's network path
+        'Z:\\Team': '\\\\localhost\\TrinaQAShare\\Team',
+        'H:\\': '\\\\localhost\\c$\\Users\\Alex',
+        'Q:\\': '\\\\localhost\\ADMIN$',
+        // a junction on the share whose target is the profile (the server resolves it: the path stays a network path)
+        '\\\\localhost\\TrinaQAShare\\Back': '\\\\localhost\\TrinaQAShare\\Back',
+        // a local junction onto the profile
+        'C:\\Data\\Alex': home,
+      },
+      ids: {
+        [home]: homeId,
+        'C:\\Users': usersId,
+        'C:\\': driveId,
+        // shares of the profile, of Users and of the drive's top under names of their own: the same volume and file
+        '\\\\localhost\\Profile': homeId,
+        '\\\\PC\\Everyone': usersId,
+        '\\\\localhost\\CDrive': driveId,
+        '\\\\localhost\\TrinaQAShare\\Back': homeId,
+        // a NAS that gives no file number, and one that does not answer in time
+        '\\\\oldnas\\docs': { dev: 2_882_400_001n, ino: 0n },
+        '\\\\slow\\docs': new Error('the file system did not answer in time'),
+      },
+    })
+    const shares = { shares: true }
+    // a plain share folder, its top, a hidden company share, and a mapped drive onto a share: allowed
+    for (const path of ['\\\\localhost\\TrinaQAShare\\Team', '\\\\localhost\\TrinaQAShare', '\\\\nas\\company\\Sales', '//nas/company/Sales', '\\\\nas\\Finance$\\2026', 'Z:\\Team', '\\\\localhost\\Profile\\Documents', '\\\\localhost\\CDrive\\Work']) {
+      expect(await opensHome(path, sys, 'win32', shares)).toBe(false)
+    }
+    // the team page's folder window keeps refusing every network path (no `shares`)
+    expect(await opensHome('\\\\localhost\\TrinaQAShare\\Team', sys, 'win32')).toBe(true)
+    // admin shares, as written or behind a mapped drive: a drive's top, the profile, Windows itself
+    for (const path of ['\\\\localhost\\C$\\Users\\Alex', '\\\\host\\c$\\Users\\Alex\\Documents', '\\\\localhost\\C$', '\\\\host\\D$\\Work', '\\\\host\\ADMIN$', '\\\\host\\admin$\\System32', '\\\\host\\IPC$', '\\\\host\\print$', '\\\\host\\C$.\\Users', '\\\\host\\C$ ', 'H:\\', 'Q:\\']) {
+      expect(await opensHome(path, sys, 'win32', shares)).toBe(true)
+    }
+    // device paths, WSL's, and a path with no share
+    for (const path of ['\\\\?\\C:\\Users\\Alex\\Documents', '\\\\.\\C:\\', '\\\\?\\UNC\\localhost\\TrinaQAShare\\Team', '//?/C:/Work', '\\\\?\\Volume{0b1c}\\', '\\\\.\\pipe\\x', '\\\\wsl$\\Ubuntu\\home\\alex', '\\\\wsl.localhost\\Ubuntu\\home\\alex', '\\\\nas', '\\\\nas\\', '\\\\']) {
+      expect(await opensHome(path, sys, 'win32', shares)).toBe(true)
+    }
+    // a share that is the profile, Users or the drive's top under another name; a junction to home, on the share or local
+    for (const path of ['\\\\localhost\\Profile', '\\\\PC\\Everyone', '\\\\localhost\\CDrive', '\\\\localhost\\TrinaQAShare\\Back', 'C:\\Data\\Alex']) {
+      expect(await opensHome(path, sys, 'win32', shares)).toBe(true)
+    }
+    // a share whose identity cannot be told (0, or no answer in time) still refuses
+    expect(await opensHome('\\\\oldnas\\docs', sys, 'win32', shares)).toBe(true)
+    expect(await opensHome('\\\\slow\\docs', sys, 'win32', shares)).toBe(true)
+    // a home on a network path: nothing is allowed
+    expect(await opensHome('\\\\nas\\company\\Sales', fakeSystem('\\\\fs\\home$\\alex', 'win32'), 'win32', shares)).toBe(true)
+    // the folders inside home stay fine with shares on
+    expect(await opensHome('C:\\Users\\Alex\\Documents\\Company', sys, 'win32', shares)).toBe(false)
+    // only Windows has these rules: a Mac with shares on is unchanged
+    expect(refusedShare('//nas/C$', 'darwin')).toBe(false)
+    expect(await opensHome('/Volumes/NAS/Sales', MAC, 'darwin', shares)).toBe(false)
+    expect(await opensHome('/Users', MAC, 'darwin', shares)).toBe(true)
+  })
+
+  test('Windows, opensHome shares: a share under a name of its own that leads into the system, AppData or another person\'s profile', async () => {
+    const home = 'C:\\Users\\Alex'
+    const id = (ino: bigint) => ({ dev: 3_029_372_109n, ino })
+    const sys = fakeSystem(home, 'win32', {
+      ids: {
+        'C:\\Users': id(100n),
+        'C:\\Windows': id(200n),
+        'C:\\Windows\\System32': id(201n),
+        'C:\\Program Files': id(300n),
+        'C:\\ProgramData': id(400n),
+        'C:\\Users\\Alex\\AppData\\Roaming': id(500n),
+        'D:\\Apps': id(600n),
+        // \\pc\Everyone is C:\Users shared
+        '\\\\pc\\Everyone': id(100n),
+        // \\pc\WinDir is C:\Windows, \\pc\Roam is %APPDATA%, \\pc\Prog is Program Files
+        '\\\\pc\\WinDir': id(200n),
+        '\\\\pc\\Roam': id(500n),
+        '\\\\pc\\Prog': id(300n),
+        // a junction inside an ordinary share, resolved by the server: System32, and %APPDATA%
+        '\\\\pc\\Share\\sys': id(201n),
+        '\\\\pc\\Share\\x': id(500n),
+        // a folder the system names itself (sys.systemFolders), shared
+        '\\\\pc\\Apps': id(600n),
+      },
+    })
+    const withEnv: FolderSystem = { ...sys, systemFolders: () => ['D:\\Apps'] }
+    const shares = { shares: true }
+    for (const path of ['\\\\pc\\Everyone\\bo\\Documents', '\\\\pc\\Everyone\\bo', '\\\\pc\\WinDir\\System32', '\\\\pc\\WinDir', '\\\\pc\\Roam\\Microsoft', '\\\\pc\\Prog\\Acme', '\\\\pc\\Share\\sys', '\\\\pc\\Share\\x\\Slack']) {
+      expect(await opensHome(path, sys, 'win32', shares)).toBe(true)
+    }
+    expect(await opensHome('\\\\pc\\Apps\\Tool', withEnv, 'win32', shares)).toBe(true)
+    expect(await opensHome('\\\\pc\\Apps\\Tool', sys, 'win32', shares)).toBe(false)
+    // the person's own folder and Public through the share of C:\Users, and the share's other folders, are fine
+    for (const path of ['\\\\pc\\Everyone\\Alex\\Documents', '\\\\pc\\Everyone\\alex\\Desktop\\Q', '\\\\pc\\Everyone\\Public\\Documents', '\\\\pc\\Share\\Team', '\\\\pc\\Share']) {
+      expect(await opensHome(path, sys, 'win32', shares)).toBe(false)
+    }
+    // a folder above the pick on the share that cannot be told refuses
+    const shaky = fakeSystem(home, 'win32', { ids: { '\\\\nas\\company': new Error('the file system did not answer in time') } })
+    expect(await opensHome('\\\\nas\\company\\Sales', shaky, 'win32', shares)).toBe(true)
+  })
+
+  test('Windows: a network path that is refused as written asks nothing of the network', async () => {
+    const log: string[] = []
+    const sys = fakeSystem('C:\\Users\\Alex', 'win32', { log })
+    for (const path of ['\\\\nas\\company\\Sales', '//nas/company', '\\\\localhost\\C$\\Users\\Alex', '\\\\?\\C:\\Work', '\\\\wsl$\\Ubuntu\\home\\alex']) {
+      expect(await opensHome(path, sys, 'win32')).toBe(true)
+      expect(await new FolderGrants('win32', sys).request(picked(path), ALLOWED)).toBe(false)
+    }
+    for (const path of ['\\\\localhost\\C$\\Users\\Alex', '\\\\host\\ADMIN$', '\\\\?\\C:\\Work', '\\\\.\\C:\\', '\\\\wsl$\\Ubuntu\\home\\alex', '\\\\??\\x\\y']) {
+      expect(await opensHome(path, sys, 'win32', { shares: true })).toBe(true)
+    }
+    expect(log).toEqual([])
+    // a share that may be picked is asked (the person's pick already reached it)
+    expect(await opensHome('\\\\nas\\company\\Sales', sys, 'win32', { shares: true })).toBe(false)
+    expect(log).toContain('\\\\nas\\company\\Sales')
+  })
+
+  // Windows QA of 0.5.16: Node's realpath drops the device prefix, so a pick is checked as written too
+  test('isDevicePath: a device path as written (\\\\?\\…, \\\\.\\…, either slash) on Windows only; a share or a drive path is none', () => {
+    for (const path of ['\\\\?\\C:\\Users\\Alex\\Documents', '\\\\.\\C:\\Work', '//?/C:/Work', '//./C:/', '\\\\?\\UNC\\nas\\company', '\\\\?\\Volume{0b1c}\\', '\\\\.\\', '\\\\?', '/\\?\\C:\\x']) {
+      expect([path, isDevicePath(path, 'win32')]).toEqual([path, true])
+      expect([path, isDevicePath(path, 'darwin')]).toEqual([path, false])
+    }
+    for (const path of ['C:\\Users\\Alex\\Documents', '\\\\nas\\company', '\\\\?nas\\share', '\\\\..\\C$', 'D:\\?\\x', '']) {
+      expect([path, isDevicePath(path, 'win32')]).toEqual([path, false])
+    }
+  })
+
+  test('TC-4846: other spellings of an admin share, a device path, a loopback host, dot names, mixed slashes and case are refused without asking the network', async () => {
+    const log: string[] = []
+    const sys = fakeSystem('C:\\Users\\Alex', 'win32', { log })
+    const refused = [
+      // forward slashes, and the two mixed
+      '//host/C$', '//host/c$/Users/Alex', '\\\\HOST/c$', '/\\host\\C$', '\\/host/Admin$/System32',
+      // device paths under GLOBALROOT (a shadow copy of the profile, the network redirector)
+      '\\\\?\\GLOBALROOT\\Device\\HarddiskVolumeShadowCopy1\\Users\\Alex', '//?/GLOBALROOT/Device/Mup/host/share', '\\\\.\\GLOBALROOT\\Device\\HarddiskVolume3', '\\\\?\\globalroot\\??\\C:\\Users',
+      // this computer by its loopback address: the admin share is refused whatever names the host
+      '\\\\[::1]\\c$', '\\\\[::1]\\C$\\Users\\Alex', '\\\\127.0.0.1\\C$', '\\\\127.0.0.1\\ADMIN$', '\\\\0--1.ipv6-literal.net\\c$', '\\\\localhost.\\c$',
+      // dot names where the host or the share should be
+      '\\\\host\\..\\C$', '\\\\..\\C$', '\\\\.\\..', '\\\\host\\.\\Users', '\\\\host\\..', '\\\\.\\C:\\Users\\Alex\\..',
+      // a trailing dot or space on the share name (Windows drops them)
+      '\\\\host\\C$.', '\\\\host\\C$..', '\\\\host\\C$ ', '\\\\host\\ADMIN$. .\\System32', '\\\\host\\IPC$ \\x', '\\\\host\\print$.',
+      // case
+      '\\\\Host\\Print$', '\\\\host\\iPc$', '\\\\WSL$\\Ubuntu\\home\\alex', '\\\\Wsl.LocalHost\\Ubuntu',
+    ]
+    for (const path of refused) {
+      expect([path, refusedShare(path, 'win32')]).toEqual([path, true])
+      expect([path, await opensHome(path, sys, 'win32', { shares: true })]).toEqual([path, true])
+      expect([path, pickRefused(path, 'win32', 'C:\\Users\\Alex')]).toEqual([path, true])
+    }
+    expect(log).toEqual([])
+    // `..` below the share name stays inside the share; one that climbs to the share's top lands on its system folders
+    for (const path of ['\\\\nas\\share\\..\\..\\Windows', '\\\\nas\\share\\x\\..\\Program Files\\Acme', '\\\\nas/share/./Windows/System32', '//NAS/share/x/../PROGRAMDATA']) {
+      expect([path, pickRefused(path, 'win32', 'C:\\Users\\Alex')]).toEqual([path, true])
+    }
+    // the same spellings of an ordinary share are still a share
+    for (const path of ['//nas/company/Sales', '\\\\NAS/Company\\Sales', '\\\\127.0.0.1\\Team', '\\\\[::1]\\Team\\2026']) {
+      expect([path, refusedShare(path, 'win32')]).toEqual([path, false])
+    }
+  })
+
+  test('TC-4844: guardedIdentities, what a walk must not reach (home and above it, the system folders), as far as they can be told', async () => {
+    const id = (ino: bigint) => ({ dev: 3_029_372_109n, ino })
+    const sys: FolderSystem = { ...fakeSystem('C:\\Users\\Alex', 'win32', { ids: { 'C:\\Users\\Alex': id(70n), 'C:\\Users': id(60n), 'C:\\': id(5n), 'C:\\Windows': id(200n), 'C:\\Users\\Alex\\AppData\\Roaming': id(500n), 'C:\\Program Files': new Error('no such folder'), 'D:\\Apps': id(600n) } }), systemFolders: () => ['D:\\Apps', '\\\\fs\\apps'] }
+    const ids = (await guardedIdentities(sys, 'win32')).map((x) => x.ino)
+    for (const ino of [70n, 60n, 5n, 200n, 500n, 600n]) expect(ids).toContain(ino)
+    // what cannot be told is left out (only a match refuses in the walk); no home, or a home on a network path, gives none
+    const partial = (await guardedIdentities(fakeSystem('C:\\Users\\Alex', 'win32', { ids: { 'C:\\Users\\Alex': id(70n), 'C:\\Users': new Error('late'), 'C:\\': { dev: 1n, ino: 0n } } }), 'win32')).map((x) => x.ino)
+    expect(partial).toContain(70n)
+    expect(partial).not.toContain(0n)
+    expect(await guardedIdentities(fakeSystem('\\\\fs\\home$\\alex', 'win32'), 'win32')).toEqual([])
+    expect(await guardedIdentities(fakeSystem('', 'win32'), 'win32')).toEqual([])
+    // a realpath that fails: home as written still counts
+    expect((await guardedIdentities(fakeSystem('C:\\Users\\Alex', 'win32', { realpathFails: true, ids: { 'C:\\Users\\Alex': id(70n) } }), 'win32')).map((x) => x.ino)).toContain(70n)
+  })
+
   test('macOS and Linux: the same folder under another name is caught by its identity', async () => {
     // a bind mount or firmlink no name rule knows: same device and file number as home, or as the folder above it
     const sys = fakeSystem('/Users/alex', 'darwin', { ids: { '/Volumes/Alias/alex': { dev: 16_777_232n, ino: 999n }, '/Users/alex': { dev: 16_777_232n, ino: 999n }, '/Volumes/Alias': { dev: 16_777_232n, ino: 555n }, '/Users': { dev: 16_777_232n, ino: 555n } } })
@@ -332,7 +534,7 @@ describe('the picks belong to the person who made them', () => {
 
   test('the app tells the team session who is signed in, with every /api/me read', async () => {
     const win = readFileSync(join(import.meta.dir, '../../desktop/src/main/app-window.ts'), 'utf8')
-    expect(win).toContain('this.folderGrants.set(ses, hardenAppSession(ses, () => this.allowedOrigins()))')
+    expect(win).toContain('this.folderGrants.set(ses, hardenAppSession(ses, () => this.allowedOrigins(), (why) => this.folderRefused(why)))')
     const fetch = win.slice(win.indexOf('private async fetchTeamInfo()'), win.indexOf('private async fetchTeamInfo()') + 1500)
     expect(fetch).toContain('this.folderPerson({ signedIn: false })')
     expect(fetch).toContain('this.folderPerson({ signedIn: true, userId: me.data.user.id })')
@@ -375,6 +577,15 @@ describe('the team session wiring (desktop/src/main/security.ts)', () => {
     expect(listener.indexOf('try {')).toBeLessThan(listener.indexOf('const isTopFrame'))
     expect(listener.indexOf('} catch {')).toBeLessThan(listener.indexOf('void decided.then('))
     expect(listener.indexOf('} catch {')).toBeGreaterThan(listener.indexOf('decided = restrictedFolderAction('))
+    // a refusal of the team page's own pick asks the window (QA TC-219); any other refusal stays a silent deny
+    expect(listener).toContain("if (a === 'allow' || !refused) return a")
+    expect(listener).toContain('const why = await refusedFolderReason(folder, allowedOrigins(), process.platform, FOLDER_SYSTEM)')
+    expect(listener).toContain("return why ? refused(why) : 'deny'")
+    const win = readFileSync(join(import.meta.dir, '../../desktop/src/main/app-window.ts'), 'utf8')
+    const box = win.slice(win.indexOf('private async folderRefused('), win.indexOf('/** Origins the bridge and navigation accept'))
+    expect(box).toContain("buttons: [t(L, 'folderPick.again'), t(L, 'folderPick.cancel')]")
+    expect(box).toContain('cancelId: 1')
+    expect(box).toContain("return r.response === 0 && !this.win.isDestroyed() ? 'tryAgain' : 'deny'")
     expect(security).toContain('return PICKABLE_BLOCKED_ROOTS.map((name) => {')
     // home is no root (it is only what the roots are checked against)
     expect(security.slice(security.indexOf('function folderRoots('), security.indexOf('\n}\n', security.indexOf('function folderRoots(')))).not.toContain('home')
@@ -405,4 +616,96 @@ describe('the team session wiring (desktop/src/main/security.ts)', () => {
 test('macOS says why the app reads Desktop, Documents and Downloads (picking there counts as consent; the text is for any prompt)', async () => {
   const config = readFileSync(join(import.meta.dir, '../../desktop/electron-builder.config.ts'), 'utf8')
   for (const key of ['NSDesktopFolderUsageDescription', 'NSDocumentsFolderUsageDescription', 'NSDownloadsFolderUsageDescription']) expect(config).toContain(`${key}: `)
+})
+
+// QA TC-049: Documents picked, then macOS privacy says no (Don't Allow, or Trina off in Files and Folders). The page
+// reads nothing and said "이 폴더엔 문서가 없어요"; the app tells it why, as a word (never the error's text).
+describe('a picked folder macOS keeps the app out of', () => {
+  const eperm = () => Object.assign(new Error("EPERM: operation not permitted, opendir '/Users/alex/Documents'"), { code: 'EPERM' })
+  const withRead = (sys: FolderSystem, readable: (path: string) => Promise<void>): FolderSystem & { probed: string[] } => {
+    const probed: string[] = []
+    return { ...sys, probed, readable: (p) => (probed.push(p), readable(p)) }
+  }
+
+  test('EPERM or EACCES on reading the picked folder: mac-blocked, for that origin and that folder\'s name only', async () => {
+    for (const code of ['EPERM', 'EACCES']) {
+      const sys = withRead(MAC, async () => { throw Object.assign(new Error(code), { code }) })
+      const g = new FolderGrants('darwin', sys)
+      expect(await g.request(picked('/Users/alex/Documents'), ALLOWED)).toBe(true)
+      expect(sys.probed).toEqual(['/Users/alex/Documents'])
+      expect(await g.problem(`${TEAM}/`, 'Documents', ALLOWED)).toBe('mac-blocked')
+      // another folder's name, another origin, an origin no longer allowed: nothing told
+      expect(await g.problem(`${TEAM}/`, 'Desktop', ALLOWED)).toBeNull()
+      expect(await g.problem(`${LAN}/`, 'Documents', ALLOWED)).toBeNull()
+      expect(await g.problem('https://evil.example/', 'Documents', [...ALLOWED, 'https://evil.example'])).toBeNull()
+      expect(await g.problem(`${TEAM}/`, 'Documents', [])).toBeNull()
+    }
+  })
+
+  test('an empty folder (or one that reads fine): no problem, the page says it is empty', async () => {
+    const g = new FolderGrants('darwin', withRead(MAC, async () => {}))
+    expect(await g.request(picked('/Users/alex/Documents/empty'), ALLOWED)).toBe(true)
+    expect(await g.problem(`${TEAM}/`, 'empty', ALLOWED)).toBeNull()
+  })
+
+  test('any other read error (gone, a slow drive that never answers) is no macOS block', async () => {
+    const gone = new FolderGrants('darwin', withRead(MAC, async () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }) }))
+    expect(await gone.request(picked('/Volumes/share/docs'), ALLOWED)).toBe(true)
+    expect(await gone.problem(`${TEAM}/`, 'docs', ALLOWED)).toBeNull()
+    const stuck = new FolderGrants('darwin', withRead(MAC, () => new Promise<void>(() => {})))
+    expect(await stuck.request(picked('/Volumes/share/docs'), ALLOWED)).toBe(true)
+    expect(await stuck.problem(`${TEAM}/`, 'docs', ALLOWED, 20)).toBeNull()
+  })
+
+  test('the newest pick counts; a sign-out forgets it', async () => {
+    let fail = true
+    const g = new FolderGrants('darwin', withRead(MAC, async () => { if (fail) throw eperm() }))
+    expect(await g.request(picked('/Users/alex/Documents'), ALLOWED)).toBe(true)
+    fail = false
+    expect(await g.request(picked('/Users/alex/Documents/acme/Documents'), ALLOWED)).toBe(true)
+    expect(await g.problem(`${TEAM}/`, 'Documents', ALLOWED)).toBeNull()
+    fail = true
+    expect(await g.request(picked('/Users/alex/Downloads/'), ALLOWED)).toBe(true)
+    g.person({ signedIn: true, userId: 'u1' })
+    g.person({ signedIn: false })
+    expect(await g.problem(`${TEAM}/`, 'Downloads', ALLOWED)).toBeNull()
+  })
+
+  test('a refused pick is never probed; Windows and Linux never probe nor tell', async () => {
+    const mac = withRead(MAC, async () => { throw eperm() })
+    expect(await new FolderGrants('darwin', mac).request(picked('/Users/alex'), ALLOWED)).toBe(false)
+    expect(mac.probed).toEqual([])
+    const win = withRead(WIN, async () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }) })
+    const g = new FolderGrants('win32', win)
+    expect(await g.request(picked('C:\\Users\\Alex\\Documents\\acme', { requestingUrl: `${TEAM}/` }), ALLOWED)).toBe(true)
+    expect(win.probed).toEqual([])
+    expect(await g.problem(`${TEAM}/`, 'acme', ALLOWED)).toBeNull()
+    expect(macBlocked(Object.assign(new Error('x'), { code: 'EPERM' }), 'win32')).toBe(false)
+    expect(macBlocked(Object.assign(new Error('x'), { code: 'EPERM' }), 'linux')).toBe(false)
+  })
+
+  test('the app\'s own check is a real listing: a folder it may not read gives EACCES (macOS)', async () => {
+    if (process.platform !== 'darwin' || process.getuid?.() === 0) return
+    const root = mkdtempSync(join(tmpdir(), 'mycel-folder-'))
+    const shut = join(root, 'Documents')
+    mkdirSync(shut)
+    chmodSync(shut, 0o000)
+    try {
+      // as main/security.ts does it: open, read the first entry, close (Bun opens lazily, Node at once)
+      const err = await (async () => { const d = await opendir(shut); try { await d.read() } finally { await d.close().catch(() => {}) } })().then(() => null, (e: unknown) => e)
+      expect(macBlocked(err, 'darwin')).toBe(true)
+      expect(macBlocked(null, 'darwin')).toBe(false)
+    } finally {
+      chmodSync(shut, 0o700)
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('main/security.ts lists the picked folder\'s first entry only; the bridge gives the page a word', () => {
+    const security = readFileSync(join(import.meta.dir, '../../desktop/src/main/security.ts'), 'utf8')
+    expect(security).toContain('const dir = await opendir(path)')
+    expect(security).toContain('await dir.read()')
+    const main = readFileSync(join(import.meta.dir, '../../desktop/src/main/main.ts'), 'utf8')
+    expect(main).toContain("ipcMain.handle('bridge:folder-problem', (e, name: unknown) => (fromApp(e) && e.senderFrame ?")
+  })
 })

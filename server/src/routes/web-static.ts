@@ -2,7 +2,8 @@
 // the web client's mock server (web/test/mock) serves the build with exactly the same headers.
 import fs from 'node:fs'
 import path from 'node:path'
-import { PRODUCT, TEAM_ICON_PATH, type TeamIconFile } from '@mycel/shared'
+import { APP_DOWNLOADS, PRODUCT, TEAM_ICON_PATH, type TeamIconFile } from '@mycel/shared'
+import { joinPagePath, smartAppBanner } from '@mycel/shared/app-links'
 
 export const WEB_DEV_URL = 'http://localhost:19140'
 
@@ -160,17 +161,24 @@ const RECEIVER_SCRIPT = `(function () {
   // and WebKit then runs a javascript: URL into a fresh window (the frame's own location / links do not)
   lock(W, "open", off("window.open"));
   watch(D);
-  // 4. take the one document from the parent
-  var done = false;
+  // 4. take the one document from the parent, and write it once this receiver has loaded: written while the receiver
+  // was still loading, Chromium gave the frame one load for both, so the host (SandboxFrame), which counts loads to see
+  // the document leave, missed the next one (QA TC-218: a blank frame and no notice)
+  var done = false, loaded = false, html = N;
+  var render = function () {
+    call(open, D);
+    call(write, D, html.replace(/shadowrootmode/gi, "$&_"));
+    call(close, D);
+  };
+  W.addEventListener("load", function () { loaded = true; if (html !== N) W.setTimeout(render, 0); });
   W.addEventListener("message", function (e) {
     if (done || e.source !== window.parent) return;
     var d = e.data;
     if (d && d.source === "mycel-host" && d.type === "ping") { window.parent.postMessage({ source: "mycel-frame", type: "ready" }, "*"); return; }
     if (!d || d.source !== "mycel-host" || d.type !== "render" || typeof d.html !== "string") return;
     done = true;
-    call(open, D);
-    call(write, D, d.html.replace(/shadowrootmode/gi, "$&_"));
-    call(close, D);
+    html = d.html;
+    if (loaded) render();
   });
   window.parent.postMessage({ source: "mycel-frame", type: "ready" }, "*");
 })();`
@@ -232,7 +240,7 @@ export interface WebOptions {
   dev: boolean
   devPort: number
   /** the team's logo (the server: <data>/team-icon, admin/team-icon.ts; the mock: in memory), served only at
-   * /team-icon (the sidebar header). Absent or null: the default icon there. */
+   * /team-icon (the top of the rail). Absent or null: the default icon there. */
   teamIcon?: () => TeamIconFile | null
 }
 
@@ -290,6 +298,96 @@ const iconSvg = (p: string, file: string) => file.toLowerCase().endsWith('.svg')
 /** A path whose last part has a file extension (a static file, not a page of the app). */
 const hasExtension = (p: string) => /\.[A-Za-z0-9]{1,10}$/.test(p.slice(p.lastIndexOf('/') + 1))
 
+/** The notice index files (scripts/release-notices.ts, in web/dist/licenses/ or a bundle's web/licenses/): the
+ * manifest names the exact release and every package with its version and hashes, README.txt lists the open review
+ * items with package versions. That is the build fingerprint /api/health hides from signed-out callers on the
+ * internet (routes/web.ts decides who gets them). LICENSE, NOTICE and the package notices themselves are not here. */
+const NOTICE_INDEX = ['licenses/manifest.json', 'licenses/README.txt']
+/**
+ * Is this URL one of the notice index files? Decided by the file that would be served (device and inode), not by its
+ * name, so no spelling gets around it: `%6D`, another case on a case-insensitive disk (the office Mac, which also folds
+ * characters such as U+017F "ſ" to "s"), `licenses//`, a hard link or a symlink.
+ */
+export function isNoticeIndex(dist: string, urlPath: string): boolean {
+  // the bulk of the static requests: hashed app and vendor files, never the notice folder (safeFile refuses `..`)
+  if (urlPath.startsWith('/assets/') || urlPath.startsWith('/vendor/')) return false
+  const root = path.resolve(dist)
+  const file = safeFile(root, urlPath)
+  if (!file) return false
+  try {
+    const served = fs.statSync(file)
+    return NOTICE_INDEX.some((rel) => {
+      try {
+        const n = fs.statSync(path.join(root, rel))
+        return n.ino === served.ino && n.dev === served.dev
+      } catch { return false }
+    })
+  } catch { return false }
+}
+
+// ---------------- compressed copies and revalidation (docs/DECISIONS.md "First load: compressed files, one language, formatting on demand") ----------------
+/**
+ * The files the web build keeps a compressed copy of, next to the file (web/scripts/compress-dist.ts writes `<file>.br`
+ * and `<file>.gz` for these, once per build, and imports this list; tests/unit/d-web-compress.test.ts).
+ */
+export const COMPRESSIBLE = /\.(?:js|mjs|cjs|css|html|svg|json|webmanifest|map|txt|md|xml|wasm|ttf|otf|ico)$/i
+/** files the build never compresses: the notice folder (scripts/release-notices.ts writes it again in a bundle) */
+export const NOT_COMPRESSED_DIRS = ['licenses']
+
+type Encoding = 'br' | 'gzip'
+const COPY_STALE_MS = 60_000
+/** What the browser takes, best first: Brotli, then gzip (Chrome sends `br` only over https; on a LAN address it is
+ * gzip). A coding with q=0 is refused, `*` stands for any coding not named. */
+export function acceptedEncodings(header: string | null): Encoding[] {
+  if (!header) return []
+  const q = new Map<string, number>()
+  for (const part of header.split(',')) {
+    const [name, ...params] = part.trim().toLowerCase().split(';')
+    if (!name) continue
+    const qp = params.map((x) => x.trim()).find((x) => x.startsWith('q='))
+    const v = qp ? Number(qp.slice(2)) : 1
+    q.set(name, Number.isFinite(v) ? v : 0)
+  }
+  const ok = (e: string) => (q.get(e) ?? (e === 'gzip' ? q.get('x-gzip') : undefined) ?? q.get('*') ?? 0) > 0
+  return (['br', 'gzip'] as const).filter(ok)
+}
+
+/** The served file's validator: its size and time, and the coding (each coding is its own representation). */
+const etagOf = (st: fs.Stats, enc: Encoding | null) => `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}${enc ? '-' + enc : ''}"`
+const notModified = (req: Request, etag: string) => !!req.headers.get('if-none-match')?.split(',').some((t) => t.trim().replace(/^W\//, '') === etag)
+
+/**
+ * A static file of the build as the browser asked for it: the build's compressed copy when the browser takes one
+ * (Content-Encoding, Vary: Accept-Encoding), an ETag and Last-Modified on every file, and 304 for a revalidation that
+ * matches (index.html, sw.js and the manifest are no-cache: each visit asks, and gets a few hundred bytes back, not the
+ * file again).
+ */
+function staticResponse(req: Request, file: string, rel: string): Response {
+  const st = fs.statSync(file)
+  let served = file
+  let enc: Encoding | null = null
+  const compressible = COMPRESSIBLE.test(file) && !NOT_COMPRESSED_DIRS.some((d) => rel === d || rel.startsWith(d + '/'))
+  if (compressible) {
+    for (const e of acceptedEncodings(req.headers.get('accept-encoding'))) {
+      const copy = `${file}.${e === 'br' ? 'br' : 'gz'}`
+      try {
+        // a copy older than its file by more than a minute is of an earlier version (the file was changed by hand
+        // after the build): the file goes out as it is. A bundle copies both in any order, seconds apart at most
+        const c = fs.statSync(copy)
+        if (c.isFile() && c.mtimeMs + COPY_STALE_MS >= st.mtimeMs) { served = copy; enc = e; break }
+      } catch { /* no copy of this coding: a build without compress-dist (bun run build:app), or a small file */ }
+    }
+  }
+  const headers = new Headers({ etag: etagOf(st, enc), 'last-modified': st.mtime.toUTCString() })
+  if (compressible) headers.set('vary', 'Accept-Encoding')
+  if (enc) {
+    headers.set('content-encoding', enc)
+    headers.set('content-type', Bun.file(file).type)
+  }
+  if (notModified(req, headers.get('etag')!)) return new Response(null, { status: 304, headers })
+  return new Response(Bun.file(served), { headers })
+}
+
 /** The handler behind GET * (also used by the web client's mock server in its end-to-end tests). */
 export function serveWeb(req: Request, o: WebOptions): Response | null {
   const url = new URL(req.url)
@@ -301,7 +399,7 @@ export function serveWeb(req: Request, o: WebOptions): Response | null {
   if (p.startsWith('/downloads/')) return new Response('Not found', { status: 404 })
   if (p === SANDBOX_FRAME_PATH) return serveSandboxFrame(url.host)
 
-  // the team's logo (the sidebar header's image), or the default when none is set; the tab and app icons below are
+  // the team's logo (the image at the top of the rail), or the default when none is set; the tab and app icons below are
   // always the product's
   if (p === TEAM_ICON_PATH) return serveTeamIcon(req, url, o.teamIcon?.() ?? null, root)
   const wellKnown = WELL_KNOWN_ICONS[p]
@@ -312,9 +410,11 @@ export function serveWeb(req: Request, o: WebOptions): Response | null {
     return new Response(`${PRODUCT.displayName}: web app missing (${root})`, { status: 500 })
   }
 
-  const file = p === '/' || p === '/index.html' ? null : safeFile(root, wellKnown ? '/' + wellKnown : p)
+  // the compressed copies are sent in place of their file, never as files of their own
+  const copyOfFile = /\.(?:br|gz)$/i.test(p) && COMPRESSIBLE.test(p.replace(/\.(?:br|gz)$/i, ''))
+  const file = p === '/' || p === '/index.html' || copyOfFile ? null : safeFile(root, wellKnown ? '/' + wellKnown : p)
   if (file) {
-    const res = new Response(Bun.file(file))
+    const res = staticResponse(req, file, path.relative(fs.realpathSync(root), file).split(path.sep).join('/'))
     const h = res.headers
     if (p.startsWith('/assets/')) h.set('cache-control', 'public, max-age=31536000, immutable')
     else if (p.startsWith('/vendor/')) {
@@ -341,8 +441,30 @@ export function serveWeb(req: Request, o: WebOptions): Response | null {
   if (p.startsWith('/assets/') || p.startsWith('/vendor/') || p.startsWith('/icons/') || (hasExtension(p) && p !== '/index.html')) {
     return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache' } })
   }
+  const headers: Record<string, string> = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'content-security-policy': appCsp(url.host) }
+  // an invite or team-link page opened on an iPhone: Apple's Smart App Banner ("Get" / "Open" for the phone app,
+  // docs/DECISIONS.md "Get the app"), with no app-argument, so no token. Safari on iOS shows it; a WKWebView (our own
+  // app) and computers never do, and computers get the page as before
+  if (joinPagePath(p)) {
+    headers.vary = 'User-Agent'
+    const banner = iosBrowser(req.headers.get('user-agent') ?? '') ? smartAppBanner(APP_DOWNLOADS.iphone) : null
+    if (banner) return new Response(withBanner(index, banner), { headers })
+  }
   // the app shell as built: its icon links are the product's, also with a team logo set
-  return new Response(Bun.file(index), {
-    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'content-security-policy': appCsp(url.host) },
-  })
+  const shell = staticResponse(req, index, 'index.html')
+  for (const [k, v] of Object.entries(headers)) shell.headers.set(k, v)
+  if (headers.vary) shell.headers.set('vary', 'Accept-Encoding, User-Agent')
+  return shell
 }
+
+/** index.html with the banner, kept until the file changes (a new build: its size or time differs) */
+let bannerPage: { file: string; stamp: string; html: string } | null = null
+function withBanner(index: string, banner: string): string {
+  const st = fs.statSync(index)
+  const stamp = `${st.mtimeMs}:${st.size}:${banner}`
+  if (bannerPage?.file !== index || bannerPage.stamp !== stamp) bannerPage = { file: index, stamp, html: fs.readFileSync(index, 'utf8').replace('</head>', `    ${banner}\n  </head>`) }
+  return bannerPage.html
+}
+
+/** An iPhone, iPad or iPod (an iPad in desktop mode says "Macintosh" and gets no banner, like a computer). */
+const iosBrowser = (ua: string) => /\b(iPhone|iPad|iPod)\b/.test(ua)

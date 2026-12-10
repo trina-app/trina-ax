@@ -1,11 +1,12 @@
 // How a scheduled task reads on the Scheduled pages (pages/Scheduled.tsx): its name, its repeat in words, its state and
 // how its last run went. Pure, so the list, the detail page and the tests read the same.
-import type { Schedule } from '@mycel/shared/api'
+import type { Schedule, ScheduleRun } from '@mycel/shared/api'
 import type { Locale } from '@mycel/shared/api'
 import type { MessageKey, Params } from '../i18n'
+import { teamTimeNote, timingInZone } from '@mycel/shared/schedule-zone'
 
 type T = (key: MessageKey, params?: Params) => string
-const TAG: Record<Locale, string> = { ko: 'ko-KR', en: 'en-US', id: 'id-ID', ja: 'ja-JP', es: 'es-ES' }
+const TAG: Record<Locale, string> = { ko: 'ko-KR', en: 'en-US', id: 'id-ID', ja: 'ja-JP', es: 'es-ES', zh: 'zh-CN' }
 
 export type Tone = 'muted' | 'warn' | 'danger'
 /** How a last-run result reads: a clean success stays quiet, problems and failures stand out. */
@@ -16,7 +17,7 @@ export function outcomeTone(o: Schedule['lastOutcome']): Tone {
 }
 
 /** A template's own name in the person's language; a task's title. */
-export const scheduleName = (s: Schedule, t: T) =>
+export const scheduleName = (s: Pick<Schedule, 'templateId' | 'title'>, t: T) =>
   s.templateId === 'daily-file-index' || s.templateId === 'weekly-summary' ? t(`scheduleTemplates.${s.templateId}`) : s.title
 
 const weekdayName = (n: number, locale: Locale) =>
@@ -30,9 +31,48 @@ export const onceDate = (date: string | null | undefined, locale: Locale) => {
   return new Intl.DateTimeFormat(TAG[locale] ?? locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!)))
 }
 
-/** "Weekdays (Mon–Fri) at 09:00", in the team's time zone (the times the server keeps). */
-export const repeatText = (s: Schedule, t: T, locale: Locale) =>
-  t(`schedules.repeat.${s.repeat}` as MessageKey, { time: s.time, date: onceDate(s.date, locale), day: String(s.day ?? ''), weekday: weekdayName(s.weekday ?? 0, locale) })
+/** An interval as its biggest whole unit: 90 → 90 minutes, 120 → 2 hours, 2880 → 2 days. */
+export function intervalUnit(minutes: number): { n: number; unit: 'minutes' | 'hours' | 'days' } {
+  if (minutes > 0 && minutes % 1440 === 0) return { n: minutes / 1440, unit: 'days' }
+  if (minutes > 0 && minutes % 60 === 0) return { n: minutes / 60, unit: 'hours' }
+  return { n: minutes, unit: 'minutes' }
+}
+
+/** "Weekdays (Mon–Fri) at 09:00", in the team's time zone (the times the server keeps); several days of the week as the
+ * language lists them, the last day of the month, every N minutes, hours or days, a cron schedule as written. */
+export function repeatText(s: Schedule, t: T, locale: Locale): string {
+  const days = s.weekdays?.length ? s.weekdays : [s.weekday ?? 0]
+  const weekday = new Intl.ListFormat(TAG[locale] ?? locale, { type: 'conjunction' }).format(days.map((d) => weekdayName(d, locale)))
+  if (s.repeat === 'interval') {
+    const { n, unit } = intervalUnit(s.everyMinutes ?? 0)
+    return t(`schedules.repeat.interval.${unit}` as MessageKey, { n: String(n), time: s.time, date: onceDate(s.date, locale) })
+  }
+  if (s.repeat === 'cron') return t('schedules.repeat.cron', { cron: s.cron ?? '' })
+  if (s.repeat === 'monthly' && s.day === 'last') return t('schedules.repeat.monthlyLast', { time: s.time })
+  return t(`schedules.repeat.${s.repeat}` as MessageKey, { time: s.time, date: onceDate(s.date, locale), day: String(s.day ?? ''), weekday })
+}
+
+/** A task's repeat as the reader's clock shows it (audit 2026-12-02 A3: the card and the list said the team's 11:00
+ * where the answer and the created card said 9:00 for a reader in Jakarta): the repeat in the reader's zone, and
+ * `note`, the team's time in small print ("11:00 Seoul time"), only when the two zones differ. Without both zones
+ * (an older server) it is the repeat as stored. The offsets are taken at the task's next run (a daylight-saving change
+ * before it is then right), else now. */
+export function zonedRepeat(s: Schedule, t: T, locale: Locale, teamZone: string | null | undefined, viewerZone: string | null | undefined): { text: string; note: string } {
+  if (!teamZone) return { text: repeatText(s, t, locale), note: '' }
+  const z = timingInZone(s, teamZone, viewerZone, s.nextRunAt ? new Date(s.nextRunAt) : new Date())
+  return { text: repeatText(z.timing, t, locale), note: teamTimeNote(z, teamZone, locale) }
+}
+
+/** Under a form's time field, which edits the team's clock (the time a task is stored and run in): the same time on
+ * the reader's clock ("Monday 09:00", the day named in full as the repeat says it), or null when the two zones show the same time. Forms keep the team's clock because a
+ * monthly day near a month's edge cannot always be said on the reader's (shared/src/schedule-zone.ts `exact`). */
+export function readerTime(time: string, weekday: number | null, teamZone: string | null | undefined, viewerZone: string | null | undefined, locale: Locale): string | null {
+  if (!teamZone || !/^\d{1,2}:\d{2}$/.test(time)) return null
+  const z = timingInZone({ repeat: weekday === null ? 'daily' : 'weekly', time, weekdays: weekday === null ? null : [weekday] }, teamZone, viewerZone)
+  if (!z.shifted || !z.exact) return null
+  const day = weekday === null ? '' : `${new Intl.DateTimeFormat(TAG[locale] ?? locale, { weekday: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2026, 0, 4 + (z.timing.weekdays?.[0] ?? 0))))} `
+  return `${day}${z.timing.time}`
+}
 
 /** on · paused · waiting for its owner's check ("다시 확인") · a one-time task that ran or whose time passed */
 export type ScheduleState = 'on' | 'paused' | 'review' | 'completed' | 'expired'
@@ -50,7 +90,12 @@ export const stateLabel = (s: Schedule, t: T) => {
 
 /** The last run's result in words ("Last run failed"); empty before the first run. A list card shows it beside its
  *  dot, because the dot's colour alone says nothing on a phone (no hover) and every failure is the same red. */
-export const outcomeLabel = (s: Schedule, t: T) => (s.lastOutcome ? t(`scheduleTemplates.outcome.${s.lastOutcome}` as MessageKey) : '')
+export const outcomeLabel = (s: Schedule, t: T) => (!s.lastOutcome ? ''
+  // a project that is still there, only for its members now: not "Project gone" (QA TC-360)
+  : s.lastOutcome === 'project_gone' && s.lastMembersOnly ? t('scheduleTemplates.outcome.members_only')
+  // a template each member signs in to: a sign-in, not a key (QA TC-3052)
+  : s.lastOutcome === 'needs_key' && s.lastNeed?.signIn ? t('scheduleTemplates.outcome.needs_signIn')
+  : t(`scheduleTemplates.outcome.${s.lastOutcome}` as MessageKey))
 
 const RUN_STATE: Partial<Record<NonNullable<Schedule['lastOutcome']>, MessageKey>> = {
   done: 'scheduled.run.done', problems: 'scheduled.run.problems', error: 'scheduled.run.error', stopped: 'scheduled.run.stopped', interrupted: 'scheduled.run.interrupted',
@@ -69,23 +114,56 @@ export const runStateLabel = (s: Schedule, t: T) => {
  *  success or before the first run. The API gives only the outcome code, not the error text, so this explains the code. */
 export const outcomeReason = (s: Schedule, t: T) =>
   // a run that needed the owner's own key for an admin's template names it ("…your own key for Demo Wiki…")
-  s.lastOutcome === 'needs_key' ? t('scheduled.reason.needs_keyNamed', { name: s.lastNeed?.name ?? '' })
+  // (a template each member signs in to: "Sign in to Wiki with your own account…", QA TC-3052)
+  s.lastOutcome === 'needs_key' ? t(s.lastNeed?.signIn ? 'scheduled.reason.needs_signInNamed' : 'scheduled.reason.needs_keyNamed', { name: s.lastNeed?.name ?? '' })
+    : s.lastOutcome === 'project_gone' && s.lastMembersOnly ? t('scheduled.reason.members_only')
     : s.lastOutcome && s.lastOutcome !== 'done' ? t(`scheduled.reason.${s.lastOutcome}` as MessageKey) : ''
+
+/** A run of the task page's "Runs" list in words: its state ("Succeeded", "Running", "Not run") and, for one that did
+ *  not succeed, why in one short line (a failed run's own error line when the server has one). */
+export const runLabel = (r: ScheduleRun, t: T) =>
+  r.status === 'running' ? t('scheduled.run.running')
+    : r.status in RUN_STATE ? t(RUN_STATE[r.status as keyof typeof RUN_STATE]!)
+    : t('scheduled.run.skipped')
+export const runReason = (r: ScheduleRun, t: T, o: { membersOnly?: boolean } = {}) => {
+  // the label already says it ("Failed", "Stopped"): a reason only where it adds something
+  if (r.status === 'running' || r.status === 'done' || r.status === 'stopped') return ''
+  if (r.status === 'error') return r.error ?? ''
+  if (r.status === 'needs_key') return r.needName ? t(r.needSignIn ? 'scheduled.runReason.needs_signInNamed' : 'scheduled.runReason.needs_keyNamed', { name: r.needName }) : t('scheduled.runReason.needs_key')
+  if (r.status === 'project_gone' && o.membersOnly) return t('scheduled.runReason.members_only')
+  return t(`scheduled.runReason.${r.status}` as MessageKey)
+}
+/** The dot's tone of a run (a success is green, problems amber, the rest red); null while it runs. */
+export const runTone = (r: ScheduleRun): Tone | 'ok' | null =>
+  r.status === 'running' ? null : r.status === 'done' ? 'ok' : outcomeTone(r.status)
+
+/** A task's last run as one row (a server without the run history): what the Schedule itself says of it. */
+export function lastRunOf(s: Schedule): ScheduleRun | null {
+  const status = s.running ? 'running' as const : s.lastOutcome
+  if (!status) return null
+  // while one runs, the time the Schedule has is the run before it's
+  return { id: `last-${s.id}`, status, startedAt: s.running ? '' : s.lastOutcomeAt ?? s.lastRunAt ?? '', endedAt: null, chatId: s.lastChatId, error: null, needName: s.lastNeed?.name ?? null }
+}
 
 /** The card's dim line, like Claude's: "Paused · Weekdays (Mon–Fri) at 09:00". The last result has its own line under
  *  it (outcomeLabel), so a long repeat never cuts it off. */
-export const cardLine = (s: Schedule, t: T, locale: Locale) => [stateLabel(s, t), repeatText(s, t, locale)].filter(Boolean).join(' · ')
+export const cardLine = (s: Schedule, t: T, locale: Locale, zones?: { team: string | null | undefined; viewer: string | null | undefined }) =>
+  [stateLabel(s, t), zones ? zonedRepeat(s, t, locale, zones.team, zones.viewer).text : repeatText(s, t, locale)].filter(Boolean).join(' · ')
 
-/** What it does: a task's instruction, a template's folders (its prompt is the server's own, never shown). */
-export const schedulePreview = (s: Schedule) => (s.templateId ? `${s.sourcePath ?? ''} → ${s.outputPath ?? ''}` : s.prompt)
+/** A team path in words for the viewer ("전사 공유 › 주간보고", "내 폴더 › reports": lib/teamPlace.ts useTeamPlace). */
+type Place = (path: string) => string
 
-/** A place whose content may go into a task's save folder, in words ("내 폴더", "#영업 대화", "groups/marketing/"). */
-export const sourceName = (x: NonNullable<Schedule['saveSources']>[number], t: T) =>
-  x.kind === 'mine' ? t('scheduled.sourceMine') : x.kind === 'root' ? t('scheduled.sourceRoot') : x.kind === 'room' ? t('scheduled.sourceRoom', { name: x.name ?? '?' }) : `${x.name ?? '?'}/`
+/** What it does: a task's instruction, a template's folders in place words ("전사 공유 → 내 폴더 › reports"; its prompt is
+ *  the server's own, never shown). */
+export const schedulePreview = (s: Schedule, place: Place) => (s.templateId ? `${s.sourcePath ? place(s.sourcePath) : ''} → ${s.outputPath ? place(s.outputPath) : ''}` : s.prompt)
 
-/** The list card's save line, the shape of a template's folders line: "저장: shared/주간보고", or "저장 폴더를 다시 확인해
- *  주세요" when its permission lapsed (server/src/chat/schedule-scope.ts); '' for a task without a save folder. */
-export const saveLine = (s: Schedule, t: T) => (!s.saveFolder ? '' : s.saveLapsed ? t('scheduled.saveLapsed') : t('scheduled.saveLine', { folder: s.saveFolder }))
+/** A place whose content may go into a task's save folder, in words ("내 폴더", "#영업 대화", "부서 › marketing"). */
+export const sourceName = (x: NonNullable<Schedule['saveSources']>[number], t: T, place: Place) =>
+  x.kind === 'mine' ? t('scheduled.sourceMineFiles') : x.kind === 'root' ? t('scheduled.sourceRoot') : x.kind === 'room' ? t('scheduled.sourceRoom', { name: x.name ?? '?' }) : x.name ? place(x.name) : '?'
+
+/** The list card's save line, the shape of a template's folders line: "저장: 전사 공유 › 주간보고", or "저장 폴더를 다시
+ *  확인해 주세요" when its permission lapsed (server/src/chat/schedule-scope.ts); '' for a task without a save folder. */
+export const saveLine = (s: Schedule, t: T, place: Place) => (!s.saveFolder ? '' : s.saveLapsed ? t('scheduled.saveLapsed') : t('scheduled.saveLine', { folder: place(s.saveFolder) }))
 
 /** how long after a task's due time the page looks for its run (the server starts runs at a tick every 30 s), and how
  * long it keeps looking for a run that is due and not started (the server may be busy or catching up) */

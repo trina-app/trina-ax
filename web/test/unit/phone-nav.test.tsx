@@ -1,33 +1,33 @@
-// The phone's navigation (below 768 px; docs/DECISIONS.md "Phone navigation: four tabs"), rendered and pressed:
+// The phone's navigation (below 768 px; docs/DECISIONS.md "Phone tabs: 트리나 · 대화 · 파일 · 나"), rendered and pressed:
 // - lib/tabs.ts: which tab an address belongs to, the tab the app opens on (START_TAB, one constant), the page names the
 //   top bar shows, the AI's one name;
 // - the tab bar: 트리나 · 대화 · 파일 · 나 in that order, the tab on screen marked, one count per kind of thing (unread room
-//   messages on 대화, unread Inbox notices on 나), none at 0;
-// - the top bar: ☰ only on the 트리나 tab's Home, ⊕ (a new conversation) only on 대화, no bar on 파일 or in a chat or a
-//   room, ‹ and the page's name below a tab;
+//   messages on 대화, unread notices on 활동), none at 0;
+// - the top bar: ⊕ (a new conversation) only on 대화, no bar on 트리나's list, on 파일 or in a chat or a room, ‹ and the
+//   page's name below a tab;
 // - ‹ goes back in the history when the entry before is the app's own and otherwise replaces this entry with the tab's
 //   list, never pushes (the phone's own back would loop between the two);
-// - the 나 list starts with 알림함 (with the count) and, for admins, 관리자; its own 알림 row is left out there;
-// - Home's latest AI chats: three, newest first, never a chat only made for a draft's attachments.
+// - the 나 list starts with the team (for admins 팀원 초대 and 관리자), then 활동 (Activity, with the count); 알림 (the
+//   settings) stays in its group.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { act, type ReactNode } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { Link, MemoryRouter, Route, Routes, useLocation, useNavigationType, type InitialEntry } from 'react-router-dom'
 import { PRODUCT } from '@mycel/shared'
-import { PRODUCT_NAMED_AFTER_AI, type Chat, type Me } from '@mycel/shared/api'
+import { PRODUCT_NAMED_AFTER_AI, type Me } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
-import { BottomTabs } from '../../src/components/BottomTabs'
+import { AiTabIcon, BottomTabs } from '../../src/components/BottomTabs'
+import { TRINA_STAR } from '../../src/components/TrinaStar'
 import { PhoneTopBar } from '../../src/components/PhoneTopBar'
 import SettingsDialog from '../../src/components/settings/SettingsDialog'
 import { useBackLink } from '../../src/lib/back'
 import { aiName, hidesTabs, landingPath, pageTitleKey, START_TAB, TAB_ROOT, tabOf } from '../../src/lib/tabs'
-import { RecentChats } from '../../src/pages/Home'
 import { useAiAccess } from '../../src/store/aiAccess'
 import { useChats } from '../../src/store/chats'
 import { useInbox } from '../../src/store/inbox'
 import { useRooms } from '../../src/store/rooms'
 import { useSession } from '../../src/store/session'
 import { useWelcome } from '../../src/store/welcome'
-import { useUi } from '../../src/store/ui'
 import { FakeEvent, installDom, mount, removeDom, type FakeElement } from './dom-host'
 import { room } from './rooms-fixtures'
 
@@ -46,12 +46,13 @@ const sessionBefore = useSession.getState().status
 const roomsBefore = useRooms.getState()
 const chatsBefore = { chats: useChats.getState().chats, requests: useChats.getState().requests }
 const inboxBefore = useInbox.getState().unread
-// the setup row (onboarding/SetupRow.tsx, in the sidebar and the drawer) reads these: put them back as they were
+// the setup row (onboarding/SetupRow.tsx, on top of every list panel) reads these: put them back as they were
 const welcomeBefore = (({ loaded, progress }) => ({ loaded, progress }))(useWelcome.getState())
-const aiAccessBefore = (({ loaded, usable, action, requested, trial, sending, failed }) => ({ loaded, usable, action, requested, trial, sending, failed }))(useAiAccess.getState())
-const drawerBefore = useUi.getState().drawerOpen
+const aiAccessBefore = (({ loaded, usable, action, requested, sending, failed }) => ({ loaded, usable, action, requested, sending, failed }))(useAiAccess.getState())
 const historyBefore = Object.getOwnPropertyDescriptor(globalThis, 'history')
 let inboxCount = 0
+/** the unread rows of 나를 부른 것 (callsUnreadCount): 알림's number */
+let callsCount = 0
 beforeAll(() => {
   installDom()
   useLocaleStore.setState({ locale: 'ko' })
@@ -59,7 +60,7 @@ beforeAll(() => {
   ;(globalThis as Record<string, unknown>).matchMedia = (q: string) => ({ matches: q === '(max-width: 767.98px)', addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const key = `${init?.method ?? 'GET'} ${String(input).split('?')[0]}`
-    if (key === 'GET /api/notifications') return json({ items: [], nextCursor: null, unreadCount: inboxCount })
+    if (key === 'GET /api/notifications') return json({ items: [], nextCursor: null, unreadCount: inboxCount, callsUnreadCount: callsCount })
     if (key === 'GET /api/me/credentials') return json({ allowed: false, items: [] })
     return json({ error: { code: 'not_found', message: key } }, 404)
   }) as unknown as typeof fetch
@@ -80,8 +81,8 @@ afterEach(() => {
   useRooms.setState(roomsBefore, true)
   useChats.setState(chatsBefore)
   useInbox.setState({ unread: inboxBefore })
-  useUi.setState({ drawerOpen: drawerBefore })
   inboxCount = 0
+  callsCount = 0
   if (historyBefore) Object.defineProperty(globalThis, 'history', historyBefore)
   else delete (globalThis as Record<string, unknown>).history
 })
@@ -99,19 +100,22 @@ async function rendered(ui: ReactNode): Promise<string> {
 const historyAt = (idx: number) => Object.defineProperty(globalThis, 'history', { configurable: true, writable: true, value: { state: { usr: null, key: 'k', idx } } })
 
 describe('which tab an address belongs to', () => {
-  test('the four tabs and their lists', async () => {
-    expect(TAB_ROOT).toEqual({ ai: '/', chats: '/rooms', files: '/files', me: '/settings' })
-    for (const p of ['/', '/c/abc', '/projects', '/projects/p1', '/scheduled', '/scheduled/s1', '/skills', '/trash']) expect(tabOf(p)).toBe('ai')
+  test('the five tabs and their lists', async () => {
+    expect(TAB_ROOT).toEqual({ ai: '/', chats: '/rooms', projects: '/projects', files: '/files', activity: '/activity' })
+    for (const p of ['/', '/new', '/c/abc', '/scheduled', '/scheduled/s1', '/skills', '/trash', '/connectors/authorize']) expect(tabOf(p)).toBe('ai')
+    for (const p of ['/projects', '/projects/p1', '/projects/p1/files']) expect(tabOf(p)).toBe('projects')
     for (const p of ['/rooms', '/rooms/r1']) expect(tabOf(p)).toBe('chats')
     for (const p of ['/files', '/files/view']) expect(tabOf(p)).toBe('files')
-    for (const p of ['/settings', '/settings/notifications', '/admin', '/admin/members']) expect(tabOf(p)).toBe('me')
+    expect(tabOf('/activity')).toBe('activity')
+    // 나 is no tab (it opens from the photo); Connectors is a section of Settings (its old /connectors addresses lead there)
+    for (const p of ['/settings', '/settings/notifications', '/settings/connectors/gmail', '/connectors', '/connectors/gmail', '/admin', '/admin/members']) expect(tabOf(p)).toBeNull()
     for (const p of ['/welcome', '/skillsx', '/roomsy', '/nothing']) expect(tabOf(p)).toBeNull()
   })
 
   test('the bar stays away only inside a room or an AI chat', async () => {
     expect(hidesTabs('/rooms/r1')).toBe(true)
     expect(hidesTabs('/c/abc')).toBe(true)
-    for (const p of ['/', '/rooms', '/files', '/settings', '/skills']) expect(hidesTabs(p)).toBe(false)
+    for (const p of ['/', '/rooms', '/projects', '/files', '/settings', '/skills']) expect(hidesTabs(p)).toBe(false)
   })
 
   test('the app opens on the 트리나 tab (one constant); a computer lands on Home', async () => {
@@ -141,21 +145,57 @@ describe('the tab bar', () => {
   const tabs = (html: string) => [...html.matchAll(/data-testid="(tab-[a-z]+)"/g)].map((m) => m[1])
   const current = (html: string) => /<a [^>]*aria-current="page"[^>]*data-testid="(tab-[a-z]+)"/.exec(html)?.[1] ?? null
 
-  test('four tabs in order, each to its list', async () => {
+  test('five tabs in order, each to its list', async () => {
     const html = await bar('/')
-    expect(tabs(html)).toEqual(['tab-ai', 'tab-chats', 'tab-files', 'tab-me'])
-    for (const [id, to] of [['tab-ai', '/'], ['tab-chats', '/rooms'], ['tab-files', '/files'], ['tab-me', '/settings']]) {
+    expect(tabs(html)).toEqual(['tab-ai', 'tab-files', 'tab-projects', 'tab-chats', 'tab-activity'])
+    for (const [id, to] of [['tab-ai', '/'], ['tab-chats', '/rooms'], ['tab-projects', '/projects'], ['tab-files', '/files'], ['tab-activity', '/activity']]) {
       expect(new RegExp(`<a [^>]*data-testid="${id}"[^>]*>`).exec(html)?.[0]).toContain(`href="${to}"`)
     }
-    expect(html).toContain(`>${aiName(ko)}</a>`)
+    expect(html).toContain(`>${aiName(ko)}</span></a>`)
+    // each label within the tab's width (QA TC-255), on up to two lines, never an ellipsis (ja "アクティビティ" was cut:
+    // QA 2026-11-22 F15)
+    const labels = [...html.matchAll(/<span class="([^"]*)" data-testid="bottom-tab-label">([^<]*)</g)]
+    expect(labels.map((m) => m[2])).toEqual([aiName(ko), ko('sidebar.files'), ko('projects.title'), ko('tabs.chats'), ko('inbox.title')])
+    for (const m of labels) expect(m[1]).toContain('line-clamp-2')
+    for (const m of labels) expect(m[1]).not.toContain('truncate')
+  })
+
+  test('트리나\'s icon: Trina\'s own orange star (the room header\'s ✦) where the product is named after its AI, dimmed off its tab; the sparkle elsewhere', async () => {
+    const named = renderToStaticMarkup(<AiTabIcon named active />)
+    // the star's path in its own orange gradient (the owner: 'AI 아이콘은 색넣는게 좋지 않을까?'), whole on its tab
+    expect(named).toContain(`d="${TRINA_STAR}"`)
+    expect(named).toContain('linearGradient')
+    expect(named).toContain('data-trina-star="true"')
+    expect(named).not.toContain('opacity-55')
+    // another tab on show: the same orange star, dimmed, so the bar still marks where you are
+    const off = renderToStaticMarkup(<AiTabIcon named />)
+    expect(off).toContain('linearGradient')
+    expect(off).toContain('opacity-55')
+    // drawn 26 px (the star is thin) in the 22 px slot of the other icons
+    expect(named).toContain('width="26" height="26"')
+    expect(named).toContain('-m-0.5')
+    const plain = renderToStaticMarkup(<AiTabIcon named={false} />)
+    expect(plain).toContain('lucide-sparkles')
+    expect(plain).toContain('width="22"')
+    expect(renderToStaticMarkup(<AiTabIcon active />).replace(/trina-star[^"]*/g, 'g')).toBe((PRODUCT_NAMED_AFTER_AI ? named : plain).replace(/trina-star[^"]*/g, 'g'))
+    // in the bar: the tab's colour class is on its link, the icon follows it
+    const html = await bar('/rooms')
+    expect(new RegExp(`data-testid="tab-ai"[^]*?${PRODUCT_NAMED_AFTER_AI ? 'opacity-55[^]*?data-trina-star="true"' : 'lucide-sparkles'}`).test(html)).toBe(true)
   })
 
   test('the tab on screen is marked', async () => {
     expect(current(await bar('/'))).toBe('tab-ai')
     expect(current(await bar('/skills'))).toBe('tab-ai')
     expect(current(await bar('/rooms'))).toBe('tab-chats')
+    expect(current(await bar('/projects'))).toBe('tab-projects')
+    expect(current(await bar('/projects/p1'))).toBe('tab-projects')
     expect(current(await bar('/files'))).toBe('tab-files')
-    expect(current(await bar('/admin'))).toBe('tab-me')
+    expect(current(await bar('/trash'))).toBe('tab-ai')
+    expect(current(await bar('/activity'))).toBe('tab-activity')
+    expect(current(await bar('/activity?n=n1'))).toBe('tab-activity')
+    // 나 (Settings, Admin) is no tab: opened from outside, none is marked
+    expect(current(await bar('/admin'))).toBeNull()
+    expect(current(await bar('/settings'))).toBeNull()
     expect(current(await bar('/welcome'))).toBeNull()
   })
 
@@ -165,38 +205,21 @@ describe('the tab bar', () => {
   })
 
   // the stores' current state needs a client render (a server render reads their first state)
-  test('one count per kind: unread room messages on 대화 (muted rooms left out), unread Inbox notices on 나', async () => {
-    useRooms.setState({ rooms: [room({ unreadCount: 3 }), room({ unreadCount: 2, muted: true }), room({ unreadCount: 120, kind: 'dm' })] })
-    inboxCount = 4
+  test('one count per kind: conversations with unread messages on 대화 (muted rooms left out, as the rail), what calls me on 알림', async () => {
+    useRooms.setState({ rooms: [room({ kind: 'group', unreadCount: 3 }), room({ unreadCount: 4 }), room({ unreadCount: 2, muted: true }), room({ unreadCount: 120, kind: 'dm' })] })
+    inboxCount = 6
+    callsCount = 4
     const m = await mount(<MemoryRouter initialEntries={['/']}><BottomTabs /></MemoryRouter>)
     try {
-      await m.until(() => m.find('tab-me-unread'), 'the Inbox count')
-      expect(m.get('tab-chats-unread').textContent).toBe(`99+${ko('rooms.unread', { n: 123 })}`)
-      expect(m.get('tab-me-unread').textContent).toBe(`4${ko('notifications.unread', { count: 4 })}`)
-      // no count on 트리나 or 파일
+      await m.until(() => m.find('tab-activity-unread'), 'the Inbox count')
+      // two conversations, not 123 messages: the rail's number (rail/railBadges.ts chatsMark)
+      expect(m.get('tab-chats-unread').textContent).toBe(`2${ko('rail.unreadRooms', { n: 2 })}`)
+      expect(m.get('tab-activity-unread').textContent).toBe(`4${ko('feed.callsUnread', { count: 4 })}`)
+      // no count on 트리나 (no AI chat wants me) or 파일
       expect(m.get('tab-ai').textContent).toBe(aiName(ko))
-      expect(m.get('tab-files').textContent).toBe(ko('tabs.files'))
+      expect(m.get('tab-files').textContent).toBe(ko('sidebar.files'))
     } finally {
       await m.unmount()
-    }
-  })
-
-  test('a room whose @트리나 waits on me: 대화\'s pill is an amber "?" (its count unchanged, said to a screen reader), the count again after', async () => {
-    useRooms.setState({ rooms: [room({ unreadCount: 3 }), room({ unreadCount: 0, aiWaits: true })] })
-    const m = await mount(<MemoryRouter initialEntries={['/']}><BottomTabs /></MemoryRouter>)
-    try {
-      await m.until(() => m.find('tab-chats-unread'), 'the 대화 pill')
-      const pill = m.get('tab-chats-unread')
-      expect(pill.getAttribute('data-ai-waits')).toBe('')
-      expect(pill.className).toContain('bg-warn')
-      expect(pill.textContent).toBe(`?${ko('rooms.aiWaits')}, ${ko('rooms.unread', { n: 3 })}`)
-      // the wait ends: the same count as before
-      useRooms.setState({ rooms: [room({ unreadCount: 3 }), room({ unreadCount: 0 })] })
-      await m.until(() => m.find('tab-chats-unread')?.getAttribute('data-ai-waits') === null, 'the count back')
-      expect(m.get('tab-chats-unread').textContent).toBe(`3${ko('rooms.unread', { n: 3 })}`)
-    } finally {
-      await m.unmount()
-      useRooms.setState({ rooms: [] })
     }
   })
 
@@ -205,7 +228,7 @@ describe('the tab bar', () => {
     try {
       await m.settle(30)
       expect(m.find('tab-chats-unread')).toBeNull()
-      expect(m.find('tab-me-unread')).toBeNull()
+      expect(m.find('tab-activity-unread')).toBeNull()
     } finally {
       await m.unmount()
     }
@@ -229,46 +252,77 @@ const withBar = (entries: InitialEntry[], index = entries.length - 1) => (
 describe('the top bar', () => {
   const html = (path: string) => rendered(withBar([path]))
 
-  test('트리나 (Home): ☰ for the AI\'s history and the AI\'s name; no new-chat icon, no product name', async () => {
-    const h = await html('/')
-    expect(h).toContain('data-testid="menu-open"')
-    expect(h).toContain(`aria-label="${ko('sidebar.open')}"`)
-    expect(h).toMatch(new RegExp(`data-testid="topbar-title">${aiName(ko)}<`))
-    expect(h).not.toContain('topbar-new')
-    expect(h).not.toContain('topbar-back')
-    if (PRODUCT_NAMED_AFTER_AI) expect(h).not.toContain(PRODUCT.displayName)
-  })
-
-  test('대화: its name and ⊕ a new conversation; no ☰', async () => {
-    const h = await html('/rooms')
-    expect(h).toContain('data-testid="topbar-new-dm"')
-    expect(h).toMatch(new RegExp(`data-testid="topbar-title">${ko('tabs.chats')}<`))
-    expect(h).not.toContain('menu-open')
-  })
-
-  test('파일, a room and an AI chat: no bar (their own header is the bar)', async () => {
-    for (const p of ['/files', '/rooms/r1', '/c/abc']) expect(await html(p)).toBe('')
-  })
-
-  test('a page below a tab: ‹ and its name, for the eye only (the page has its heading); no ☰', async () => {
-    for (const [p, key] of [['/skills', 'skills.title'], ['/projects', 'projects.title'], ['/scheduled/s1', 'settings.schedules'], ['/trash', 'trash.title'], ['/admin/members', 'admin.title']] as const) {
-      const h = await html(p)
-      expect(h).toContain('data-testid="topbar-back"')
-      expect(h).toContain(`aria-label="${ko('tabs.back')}"`)
-      expect(h).toMatch(new RegExp(`aria-hidden="true"[^>]*data-testid="topbar-title">${ko(key)}<`))
-      expect(h).not.toContain('menu-open')
+  test('a room or an AI chat whose page could not load (offline): the bar with ‹ and the tab bar come back, so it is no dead end (gap QA 2026-12-02)', async () => {
+    const room = '/rooms/01a2368a-6d73-73cc-aff5-7e1957f39187'
+    for (const p of [room, '/c/01a2368a-6d73-73cc-aff5-7e1957f39187']) {
+      // as before while the page draws its own header
+      expect(await html(p)).not.toContain('data-testid="topbar-back"')
+      expect(await rendered(<MemoryRouter initialEntries={[p]}><BottomTabs /></MemoryRouter>)).not.toContain('data-testid="tab-chats"')
+      const failed = await rendered(<MemoryRouter initialEntries={[p]}><PhoneTopBar pageFailed /></MemoryRouter>)
+      expect(failed).toContain('data-testid="topbar-back"')
+      expect(await rendered(<MemoryRouter initialEntries={[p]}><BottomTabs pageFailed /></MemoryRouter>)).toContain('data-testid="tab-chats"')
     }
   })
 
-  test('a project\'s new chat (/?project=) has ‹ back to the project instead of ☰', async () => {
+  test('트리나 (/), Home: ☰ (the history drawer) and the AI\'s name, no ‹', async () => {
+    const h = await html('/')
+    expect(h).toContain('data-testid="menu-open"')
+    expect(h).not.toContain('data-testid="topbar-back"')
+    expect(h).toMatch(new RegExp(`data-testid="topbar-title">${aiName(ko)}<`))
+    if (PRODUCT_NAMED_AFTER_AI) expect(h).not.toContain(PRODUCT.displayName)
+  })
+
+  test('my photo (나) at the right end of every tab\'s own top bar, never on a page under it', async () => {
+    useSession.setState({ status: { kind: 'signed-in', me: me('member') } } as never)
+    for (const p of ['/', '/rooms', '/projects', '/activity']) {
+      const h = await html(p)
+      expect(h).toContain('data-testid="me-open"')
+      // the last thing in the bar
+      expect(h.slice(h.indexOf('data-testid="me-open"')).includes('<button')).toBe(false)
+    }
+    for (const p of ['/projects/p1', '/skills', '/sent-files']) expect(await html(p)).not.toContain('data-testid="me-open"')
+  })
+
+  test('대화: its name and ⊕ a new conversation', async () => {
+    const h = await html('/rooms')
+    expect(h).toContain('data-testid="topbar-new-dm"')
+    expect(h).toMatch(new RegExp(`data-testid="topbar-title">${ko('tabs.chats')}<`))
+  })
+
+  test('the team folder, a room and an AI chat: no bar (their own header is the bar)', async () => {
+    for (const p of ['/files', '/files/view', '/rooms/r1', '/c/abc']) expect(await html(p)).toBe('')
+  })
+
+  test('프로젝트 (/projects), its tab\'s list: no ‹, its name', async () => {
+    const h = await html('/projects')
+    expect(h).not.toContain('data-testid="topbar-back"')
+    expect(h).toMatch(new RegExp(`aria-hidden="true"[^>]*data-testid="topbar-title">${ko('projects.title')}<`))
+  })
+
+  test('a page below a tab: ‹ named after where it goes (its parent, lib/screens.ts), and its name, for the eye only (the page has its heading)', async () => {
+    for (const [p, key, up] of [['/skills', 'skills.title', aiName(ko)], ['/projects/p1', 'projects.title', ko('projects.title')], ['/scheduled/s1', 'settings.schedules', ko('settings.schedules')], ['/trash', 'trash.title', aiName(ko)]] as const) {
+      const h = await html(p)
+      expect(h).toContain('data-testid="topbar-back"')
+      expect(h).toContain(`aria-label="${ko('tabs.backTo', { page: up })}"`)
+      expect(h).toContain(`data-testid="topbar-back-label">${up}<`)
+      expect(h).toMatch(new RegExp(`aria-hidden="true"[^>]*data-testid="topbar-title">${ko(key)}<`))
+    }
+  })
+
+  test('관리자: no bar here (Admin draws the same bar itself, with "‹ Admin" over its pages)', async () => {
+    for (const p of ['/admin', '/admin/members']) expect(await html(p)).toBe('')
+  })
+
+  test('a project\'s new chat (/?project=) has ‹ back to the project, not ☰', async () => {
     const h = await html('/?project=p1')
     expect(h).toContain('topbar-back')
     expect(h).not.toContain('menu-open')
   })
 
   test('the buttons are 44 px', async () => {
-    for (const p of ['/', '/rooms', '/skills']) {
-      for (const m of (await html(p)).matchAll(/<button [^>]*class="([^"]*)"/g)) expect(m[1]).toContain('size-11')
+    for (const p of ['/', '/?project=p1', '/rooms', '/skills']) {
+      // ‹ with its label: 44 px tall and at least as wide
+      for (const m of (await html(p)).matchAll(/<button [^>]*class="([^"]*)"/g)) expect(m[1]).toMatch(/size-11|h-11 [^"]*min-w-11/)
     }
   })
 })
@@ -288,10 +342,10 @@ describe('‹ never pushes', () => {
 
   test('opened from outside (the first entry): the tab\'s list in place of this entry', async () => {
     historyAt(0)
-    const m = await mount(withBar(['/admin/members']))
+    const m = await mount(withBar(['/scheduled']))
     try {
       await m.click('topbar-back')
-      expect(seen).toMatchObject({ path: '/settings', type: 'REPLACE' })
+      expect(seen).toMatchObject({ path: '/', type: 'REPLACE' })
     } finally {
       await m.unmount()
     }
@@ -361,77 +415,79 @@ describe('‹ never pushes', () => {
   })
 })
 
-describe('the 나 tab\'s list on a phone', () => {
+describe('나\'s list on a phone', () => {
   const dialog = () => mount(<MemoryRouter initialEntries={['/settings']}><Routes><Route path="/settings/:tab?" element={<SettingsDialog onClose={() => {}} />} /></Routes></MemoryRouter>)
 
-  test('알림함 first, with the unread count; its 알림 row is left out there', async () => {
+  test('no 활동 row (활동 is a tab of its own) and no count; ‹ back to where 나 was opened from; the 알림 settings row stays in its group', async () => {
     useSession.setState({ status: { kind: 'signed-in', me: me('member') } } as never)
     inboxCount = 7
     const m = await dialog()
     try {
-      const inbox = m.get('settings-inbox')
-      expect(inbox.getAttribute('href')).toBe('/settings/notifications')
-      expect(inbox.textContent).toContain(ko('inbox.title'))
-      await m.until(() => m.find('settings-inbox-unread'), 'the inbox count')
-      expect(m.get('settings-inbox-unread').textContent).toContain('7')
+      await m.settle(30)
+      expect(m.find('settings-inbox')).toBeNull()
+      expect(m.find('settings-inbox-unread')).toBeNull()
+      expect(m.get('settings-menu').querySelector('a[href="/activity"]')).toBeNull()
+      // 나 is no tab: its list has ‹ (opened from outside: back to 트리나), headed 나
+      expect(m.get('settings-leave').getAttribute('aria-label')).toBe(ko('tabs.backTo', { page: aiName(ko) }))
+      expect(m.get('settings-title').textContent).toBe(ko('tabs.me'))
       // a member: no 관리자 row
       expect(m.find('settings-admin')).toBeNull()
-      const own = m.get('settings-menu').querySelectorAll('a[href="/settings/notifications"]').filter((a) => a !== inbox)
+      // the phone's list (phone/PhoneList.tsx): 알림, the notification settings, is a row of its own in its group
+      const own = [...m.get('settings-menu').querySelectorAll('a[href="/settings/notifications"]')]
       expect(own.length).toBe(1)
-      expect(own[0]!.getAttribute('class')).toContain('max-md:hidden')
+      expect(own[0]!.getAttribute('class')).not.toContain('max-md:hidden')
+      expect(own[0]!.getAttribute('data-testid')).toBe('settings-row-notifications')
     } finally {
       await m.unmount()
     }
   })
 
-  test('관리자 right below 알림함 for owners and admins', async () => {
+  test('the team on top: 팀원 초대 and 관리자 for owners and admins', async () => {
     for (const role of ['owner', 'admin'] as const) {
       useSession.setState({ status: { kind: 'signed-in', me: me(role) } } as never)
       const m = await dialog()
       try {
-        const top = m.get('settings-phone-top')
-        const links = top.querySelectorAll('a').map((a) => a.getAttribute('data-testid'))
-        expect(links).toEqual(['settings-inbox', 'settings-admin'])
+        expect(m.get('settings-team').textContent).toContain('Acme')
+        expect(m.find('settings-invite')).not.toBeNull()
         expect(m.get('settings-admin').getAttribute('href')).toBe('/admin')
+        expect(m.get('settings-team-group').querySelector('[data-testid="settings-admin"]')).not.toBeNull()
+        expect(m.get('settings-team-group').querySelector('[data-testid="settings-switch-team"]')).not.toBeNull()
         expect(m.find('settings-inbox-unread')).toBeNull()
       } finally {
         await m.unmount()
       }
     }
   })
-})
 
-describe('Home\'s latest AI chats on a phone', () => {
-  const chat = (n: number, o: Partial<Chat> = {}): Chat => ({
-    id: `01900000-0000-7000-8000-0000000000${String(n).padStart(2, '0')}`, projectId: null, title: `채팅 ${n}`, engine: 'claude-code', model: null,
-    createdAt: '2026-11-01T00:00:00.000Z', updatedAt: `2026-11-0${n}T00:00:00.000Z`, deletedAt: null, runState: 'idle', ...o,
-  })
-  /** the rendered rows (a client render: the chats store's current state) */
-  const render = () => rendered(<MemoryRouter><RecentChats /></MemoryRouter>)
-
-  test('three, newest first, each opening its chat', async () => {
-    useChats.setState({ chats: [chat(1), chat(4), chat(2), chat(3)] })
-    const html = await render()
-    const rows = [...html.matchAll(/<a [^>]*data-testid="home-recent"[^>]*>/g)].map((m) => m[0])
-    expect(rows.length).toBe(3)
-    expect(rows[0]).toContain(`href="/c/${chat(4).id}"`)
-    expect([...html.matchAll(/채팅 (\d)/g)].map((m) => m[1])).toEqual(['4', '3', '2'])
-    expect(html).toContain(`>${ko('sidebar.aiChats', { name: aiName(ko) })}</h2>`)
-  })
-
-  test('a chat only made for a draft\'s attachments is not one; nothing at all without a chat', async () => {
-    const draft = chat(5, { title: '', createdAt: '2026-11-05T00:00:00.000Z', updatedAt: '2026-11-05T00:00:00.000Z' })
-    useChats.setState({ chats: [draft] })
-    expect(await render()).not.toContain('home-recents')
-    useChats.setState({ chats: [draft, chat(1)] })
-    expect([...(await render()).matchAll(/data-testid="home-recent"/g)].length).toBe(1)
-  })
-
-  test('a chat whose AI waits for me says so: its "?" at the row\'s end, named by the reason (session markers)', async () => {
-    const c = chat(2)
-    useChats.setState({ chats: [c], requests: { r1: { turnId: 't', chatId: c.id, messageId: 'm', request: {} } } as never })
-    const html = await render()
-    expect(html).toContain(`aria-label="${ko('marker.card')}"`)
-    expect(html).toContain('data-testid="marker-ask"')
+  // the owner 2026-11-18: everyone can get to another team; a plain browser's row opens the address dialog
+  test('the team on top for a member in a browser: 다른 팀으로 전환, no 팀원 초대 or 관리자; none in a phone app without its team screen', async () => {
+    useSession.setState({ status: { kind: 'signed-in', me: me('member') } } as never)
+    const m = await dialog()
+    try {
+      const group = m.get('settings-team-group')
+      expect(group.querySelector('[data-testid="settings-switch-team"]')?.textContent).toContain(ko('teamMenu.switch'))
+      expect(m.find('settings-invite')).toBeNull()
+      expect(m.find('settings-admin')).toBeNull()
+    } finally {
+      await m.unmount()
+    }
+    const g = globalThis as Record<string, unknown>
+    g.ReactNativeWebView = { postMessage() {} }
+    const app = await dialog()
+    try {
+      expect(app.find('settings-switch-team')).toBeNull()
+      // the app's config with its team screen arrives after the page loaded: the row comes, and it asks the app (no dialog)
+      const sent: string[] = []
+      g.ReactNativeWebView = { postMessage: (m: string) => sent.push(m) }
+      g.mycelMobile = { protocol: 1, appVersion: '1.0.9', platform: 'android', nonce: 'c'.repeat(64), generation: 1, capabilities: ['file-share-v1', 'external-oauth-v1', 'change-team-v1'] }
+      await act(async () => { window.dispatchEvent(new FakeEvent('mycel:mobile-ready') as never) })
+      await app.click(await app.until(() => app.find('settings-switch-team'), 'the row once the app said it has its team screen'))
+      await app.until(() => sent.some((m) => m.includes('change-team')), 'the app asked to change team')
+      expect(app.find('dialog-input')).toBeNull()
+    } finally {
+      await app.unmount()
+      delete g.ReactNativeWebView
+      delete g.mycelMobile
+    }
   })
 })

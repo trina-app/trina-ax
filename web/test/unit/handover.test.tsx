@@ -1,18 +1,17 @@
 // 팀장 넘기기 (docs/DECISIONS.md "W6"; src/components/handover/): the confirm's lines (the owner's own words for whom the
 // link was, or the account's name and username; never "님님" or a particle glued after a label like "김팀장 대표님"),
-// the connections ticked by default, who can still reset passwords; how a refused transfer is told apart; who gets
+// the connections kept by default (QA TC-3095: a tick is the action "Disconnect when I hand over"), who can still reset passwords; how a refused transfer is told apart; who gets
 // "팀장 넘기기" in Admin › Members' "…"; the Home card's and the Inbox rows' words; the flag only for the owner and only
 // where the server offers it; the realtime notices.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import type { ReactNode } from 'react'
-import { MemoryRouter } from 'react-router-dom'
 import { ApiError, type HandoverConnection, type HandoverState, type Me, type ServerEvent, type User } from '@mycel/shared/api'
 import { translate, useLocaleStore, type MessageKey, type Params } from '../../src/i18n'
 import { connectionLine, HandoverView, transferRefusal } from '../../src/components/handover/HandoverDialog'
 import { HandoverCard, joinedText, useLeadCard } from '../../src/components/handover/HandoverCard'
 import { handoverNoticeLines, handoverNoticeNode, handoverNoticeText, type HandoverNote } from '../../src/components/handover/HandoverNotice'
 import { isolate } from '../../src/components/handover/isolate'
-import { LeadInvite, leadMessage } from '../../src/components/handover/LeadInvite'
+import { LeadFlag, leadMessage } from '../../src/components/handover/LeadInvite'
 import { handoverTarget } from '../../src/pages/admin/Members'
 import { useSession } from '../../src/store/session'
 import { markTransferredHere, transferredHere, useHandover } from '../../src/store/handover'
@@ -40,7 +39,7 @@ const html = async (ui: ReactNode) => {
   try { return m.html() } finally { await m.unmount() }
 }
 const view = (o: Partial<Parameters<typeof HandoverView>[0]> = {}) => html(
-  <HandoverView target={{ id: 'u1', name: '박민준', username: 'minjun.park' }} connections={CONNS} recovery={null} kept={new Set()} onToggle={() => {}} {...o} />,
+  <HandoverView target={{ id: 'u1', name: '박민준', username: 'minjun.park' }} connections={CONNS} recovery={null} ending={new Set()} onToggle={() => {}} {...o} />,
 )
 const text = (html: string) => html.replace(/<[^>]+>/g, '').replace(/&#x27;/g, "'").replace(/&amp;/g, '&')
 const JOINED = '2026-11-08T06:12:00.000Z'
@@ -74,19 +73,28 @@ describe('the confirm', () => {
     for (const leadFor of ['김팀장 대표님', 'Acme', '이사님']) for (const name of ['김 대표님', 'Acme', '민준']) expect(text(await view({ leadFor, target: { id: 'u', name, username: 'x' } }))).not.toContain('님님')
   })
 
-  test('each of my connections is a ticked line; an unticked one says it is kept; none listed, no heading', async () => {
-    const m = await mount(<HandoverView target={{ id: 'u1', name: '박민준', username: 'minjun.park' }} connections={CONNS} recovery={null} kept={new Set()} onToggle={() => {}} />)
+  test('each of my connections is kept unless I tick "Disconnect when I hand over"; none listed, no heading', async () => {
+    const m = await mount(<HandoverView target={{ id: 'u1', name: '박민준', username: 'minjun.park' }} connections={CONNS} recovery={null} ending={new Set()} onToggle={() => {}} />)
     try {
       const h = text(m.html())
-      expect(h).toContain('내 계정으로 연결된 것은 지금 내가 정해요 · 남긴 것은 박민준님이 나중에 끊을 수 있어요')
-      expect(h).toContain("팀 AI '회사 Claude' (내 Claude 계정) · 넘기면 끊어요")
-      expect(h).toContain("팀 AI 'GPT 팀' (내 ChatGPT 계정) · 넘기면 끊어요")
-      expect(h).toContain("드라이브 공유 'Acme 드라이브' (내 구글 계정) · 넘기면 끊어요")
-      for (const id of ['team_ai-c1', 'team_ai-c2', 'drive_share-s1']) expect((m.get(`handover-conn-${id}`) as unknown as { checked: boolean }).checked).toBe(true)
+      expect(h).toContain(ko('handover.connections', { name: '박민준' }))
+      expect(h).toContain('내 계정으로 연결한 것 · 팀에서 그대로 쓰여요 · 나중에 박민준님이 끊을 수 있어요')
+      // by default nothing is ticked and every row says it is kept; the box is labelled with the action, not "kept"
+      for (const id of ['team_ai-c1', 'team_ai-c2', 'drive_share-s1']) {
+        expect((m.get(`handover-conn-${id}`) as unknown as { checked: boolean }).checked).toBe(false)
+        expect(m.get(`handover-status-${id}`).textContent).toBe(ko('handover.conn.kept'))
+        expect(m.get(`handover-row-${id}`).textContent).toContain(ko('handover.conn.endToggle'))
+      }
+      expect(h).toContain("팀 AI '회사 Claude' (내 Claude 계정)")
+      expect(h).not.toContain(ko('handover.conn.willEnd'))
     } finally { await m.unmount() }
-    const kept = await view({ kept: new Set(['drive_share:s1']) })
-    expect(text(kept)).toContain("드라이브 공유 'Acme 드라이브' (내 구글 계정) · 남겨요")
-    expect(text(kept)).toContain("팀 AI '회사 Claude' (내 Claude 계정) · 넘기면 끊어요")
+    const ending = text(await view({ ending: new Set(['drive_share:s1']) }))
+    expect(ending).toContain(`Google Drive 공유 'Acme 드라이브' (내 Google 계정)${ko('handover.conn.willEnd')}`)
+    expect(ending).toContain(`팀 AI '회사 Claude' (내 Claude 계정)${ko('handover.conn.kept')}`)
+    // English reads as a choice too: "Kept" / "Will be disconnected" beside "Disconnect when I hand over"
+    expect(en('handover.conn.kept')).toBe('Kept')
+    expect(en('handover.conn.willEnd')).toBe('Will be disconnected')
+    expect(en('handover.conn.endToggle')).toBe('Disconnect when I hand over')
     expect(await view({ connections: [] })).not.toContain('handover-connections')
     // the list could not be read: the transfer still works, the line says where to end them
     expect(text(await view({ connections: null, failed: true }))).toContain('내 계정으로 연결된 것을 읽지 못했어요')
@@ -180,9 +188,9 @@ describe('the Home card and the Inbox rows', () => {
     expect(handoverNoticeText(T, 'ko', n({ me: 'from', to: null }))).toBe('팀장을 넘겼어요 · 나는 관리자예요')
     expect(handoverNoticeText(T, 'ko', n({ me: 'other', to: null }))).toBe('팀장이 바뀌었어요')
     expect(handoverNoticeLines(T, n())).toEqual([])
-    expect(handoverNoticeLines(T, n({ ended: { teamAi: 1, driveShares: 2, failed: 1 } }))).toEqual(['끊은 연결: 팀 AI 1개 · 드라이브 공유 2개', '끊지 못한 연결 1개 · 관리자 › AI 계정·연결한 서비스에서 끊을 수 있어요'])
-    expect(handoverNoticeLines(T, n({ ended: { teamAi: 0, driveShares: 1, failed: 0 } }))).toEqual(['끊은 연결: 드라이브 공유 1개'])
-    expect(handoverNoticeLines(TEN, n({ ended: { teamAi: 1, driveShares: 2, failed: 0 } }))).toEqual(['Disconnected: 1 team AI · 2 Drive shares'])
+    expect(handoverNoticeLines(T, n({ ended: { teamAi: 1, driveShares: 2, failed: 1 } }))).toEqual(['끊은 연결: 팀 AI 1개 · Google Drive 공유 2개', '끊지 못한 연결 1개 · 관리자 › AI 제공사·연결한 서비스에서 끊을 수 있어요'])
+    expect(handoverNoticeLines(T, n({ ended: { teamAi: 0, driveShares: 1, failed: 0 } }))).toEqual(['끊은 연결: Google Drive 공유 1개'])
+    expect(handoverNoticeLines(TEN, n({ ended: { teamAi: 1, driveShares: 2, failed: 0 } }))).toEqual(['Disconnected: 1 team AI · 2 Google Drive shares'])
     expect(handoverNoticeLines(T, n({ recovery: 'hosted' }))[0]).toStartWith('이 팀을 신청한 호스팅 계정')
     expect(handoverNoticeLines(T, n({ me: 'from', recovery: 'hosted' }))).toHaveLength(1)
     expect(handoverNoticeLines(T, n({ me: 'other', recovery: 'hosted' }))).toEqual([])
@@ -221,26 +229,12 @@ describe('names beside the join time are isolated (<bdi>)', () => {
   })
 })
 
-describe('the lead flag on the invite step', () => {
-  const step = () => html(<MemoryRouter><LeadInvite><p data-testid="team-link-panel">panel</p></LeadInvite></MemoryRouter>)
-  test('the owner, where the server offers it: the checkbox row above the team link panel', async () => {
-    useHandover.setState({ loaded: true, state: state() })
-    const h = await step()
-    expect(h).toContain('data-testid="lead-flag"')
-    expect(text(h)).toContain('이 사람이 팀장이에요 · 들어오면 팀장을 넘길지 물어볼게요')
-    expect(h).toContain('data-testid="team-link-panel"')
-  })
-  test('not for an admin, nor where the server does not offer it (a hosted team without its safety switch)', async () => {
-    useHandover.setState({ loaded: true, state: state({ flag: false }) })
-    expect(await step()).not.toContain('lead-flag')
-    useSession.setState({ status: { kind: 'signed-in', me: me('admin') } })
-    useHandover.setState({ loaded: true, state: state() })
-    expect(await step()).not.toContain('lead-flag')
-    expect(await step()).toContain('team-link-panel')
-  })
-  test('a lead link made earlier is one quiet line', async () => {
-    useHandover.setState({ loaded: true, state: state({ openLead: { inviteId: '01900000-0000-7000-8000-000000000002', leadFor: '김팀장 대표님', expiresAt: '2026-11-11T06:00:00.000Z' } }) })
-    expect(text(await step())).toContain('김팀장 대표님에게 보낸 팀장 링크가 ')
+describe('the lead flag (Admin › Members\' invite dialog only, never the welcome steps\' invite step)', () => {
+  test('the checkbox row; ticked, "누구에게 보내나요?"', async () => {
+    const row = (checked: boolean) => html(<LeadFlag checked={checked} onChecked={() => {}} label="" onLabel={() => {}} />)
+    expect(text(await row(false))).toContain('이 사람이 팀장이에요 · 들어오면 팀장을 넘길지 물어볼게요')
+    expect(await row(false)).not.toContain('lead-for')
+    expect(await row(true)).toContain('data-testid="lead-for"')
   })
   test('the one-person message names who set the team up and the product, with no particle after a label', async () => {
     expect(leadMessage(T, { name: '지수', url: 'https://acme.example/invite/x' })).toBe('지수님이 Trina AX에 팀을 만들어 두었어요. 들어오면 지수님이 팀장을 넘겨 드려요: https://acme.example/invite/x · 한 사람만 쓸 수 있는 링크예요')

@@ -13,11 +13,12 @@ import { DEFAULT_RAMP, LAST_BUCKET, inheritRollout, inRollout, newRollout, publi
 import type { BackupManager } from '../../server/src/system/backup'
 import { ReleaseFeed, type UpdateManager } from '../../server/src/system/update'
 import { autoUpdateDecision, runUpdate } from '../../server/src/system/update-job'
+import { _resetUpdateWait } from '../../server/src/system/update-wait'
 
 const VECTORS = path.resolve(import.meta.dir, '..', '..', 'native', 'cmd', 'mycel-ctl', 'testdata', 'rollout.json')
 interface Case {
   why: string; rollout?: unknown; publishedAt: string; urgent?: boolean; channel: 'stable' | 'beta'; installId: string; now: string
-  percent: number; in: boolean; wait: boolean; turn?: string | null
+  percent: number; in: boolean; wait: boolean; turn?: string | null; paused?: boolean
 }
 const T = JSON.parse(fs.readFileSync(VECTORS, 'utf8')) as {
   defaultRamp: unknown; lastBucket: number; buckets: { salt: string; installId: string; bucket: number }[]; cases: Case[]
@@ -63,8 +64,8 @@ describe('the shared vectors (the root update timer reads the same file)', () =>
       const f = { rollout: readRollout(c.rollout), publishedAt: c.publishedAt, urgent: c.urgent ?? false }
       const o = { now: new Date(c.now), channel: c.channel }
       const t = rolloutTurn(f, c.installId, o)
-      const got = { why: c.why, percent: rolloutPercent(f, o), in: inRollout(f, c.installId, o), wait: t.wait, turn: t.wait ? t.at?.toISOString() ?? null : undefined }
-      expect(got).toEqual({ why: c.why, percent: c.percent, in: c.in, wait: c.wait, turn: c.wait ? c.turn : undefined })
+      const got = { why: c.why, percent: rolloutPercent(f, o), in: inRollout(f, c.installId, o), wait: t.wait, turn: t.wait ? t.at?.toISOString() ?? null : undefined, paused: c.paused === undefined ? undefined : t.wait && !!t.paused }
+      expect(got).toEqual({ why: c.why, percent: c.percent, in: c.in, wait: c.wait, turn: c.wait ? c.turn : undefined, paused: c.paused })
     }
   })
   test('publishedAt is read as RFC 3339 only (what Go reads too)', () => {
@@ -135,9 +136,10 @@ describe('what the publish scripts write', () => {
 
 describe('a burst of releases (inheritRollout, rollout.since)', () => {
   const at = (h: number) => hours(h).toISOString()
+  // fixed salts (one per release hour), not random ones: the shares measured below are binomial, so a random salt fails by chance now and then
   /** what the publish scripts write for a stable release published at hour h after the previous head `prev` */
   const publish = (h: number, prev: ReleaseFeed | null, version: string): ReleaseFeed =>
-    ({ ...ramped({ version, publishedAt: at(h) }), rollout: inheritRollout(newRollout('stable', 'staged'), prev, at(h)) })
+    ({ ...ramped({ version, publishedAt: at(h) }), rollout: inheritRollout(newRollout('stable', 'staged', `burst-salt-${h}`), prev, at(h)) })
 
   test('a release while the previous one still ramps takes over its salt and start; after 48 h a new ramp starts', () => {
     const a = publish(0, null, '1.1.0')
@@ -176,7 +178,7 @@ describe('a burst of releases (inheritRollout, rollout.since)', () => {
     const release = (inherit: boolean) => {
       const out: ReleaseFeed[] = []
       for (let h = 0, prev: ReleaseFeed | null = null; h < 14 * 24; h += 20) {
-        prev = inherit ? publish(h, prev, `2.0.${h}`) : ramped({ version: `2.0.${h}`, publishedAt: at(h), rollout: newRollout('stable', 'staged') })
+        prev = inherit ? publish(h, prev, `2.0.${h}`) : ramped({ version: `2.0.${h}`, publishedAt: at(h), rollout: newRollout('stable', 'staged', `alone-salt-${h}`) })
         out.push(prev)
       }
       return out
@@ -266,10 +268,11 @@ describe('an administrator\'s "update now" (runUpdate) does not wait for the tur
     const did: string[] = []
     const updates = {
       checkFeed: async () => f, needsRoot: () => false,
-      download: async () => { did.push('download') }, switchTo: async (v: string) => { did.push(`switch ${v}`); return { from: '1.0.0', to: v } },
+      releaseCanRead: () => true, canRead: () => true, download: async () => { did.push('download') }, switchTo: async (v: string) => { did.push(`switch ${v}`); return { from: '1.0.0', to: v } },
     } as unknown as UpdateManager
     const backups = { run: async () => { did.push('backup') } } as unknown as BackupManager
     const r = await runUpdate({ updates, backups, running: () => 0, restart: () => did.push('restart'), locale: 'en', sleep: async () => {} }, '1.1.0', { staged: false, rollback: false })
+    _resetUpdateWait() // a switched run keeps its mark until the restart, which a test never does
     expect(r).toEqual({ fromVersion: '1.0.0', toVersion: '1.1.0', rolledBack: false })
     expect(did).toEqual(['backup', 'download', 'switch 1.1.0', 'restart'])
   })

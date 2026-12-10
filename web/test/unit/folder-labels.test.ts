@@ -2,12 +2,14 @@
 // shared/src/folder-labels.ts): rows and breadcrumbs by their word, paths with their top folder in words, the person's
 // own folder as 내 폴더; anything else as it is.
 import { describe, expect, test } from 'bun:test'
+import { ownFolderLabel, setOwnFolderWord } from '@mycel/shared'
 import { folderWords, topFoldersFirst } from '../../src/lib/folderLabels'
 
 describe('folder words', () => {
   const ko = folderWords('ko', 'olga')
   test('a row or a breadcrumb: the top folders and the own folder by their words, the rest by its name', () => {
-    expect(['shared', 'groups', 'projects', 'skills', 'users'].map((p) => ko.name(p, p))).toEqual(['전사 공유', '부서', '프로젝트', '팀 스킬', '개인'])
+    // projects/ by the name 파일's places give it (QA 12-03 #29)
+    expect(['shared', 'groups', 'projects', 'skills', 'users'].map((p) => ko.name(p, p))).toEqual(['전사 공유', '부서', '프로젝트 폴더', '팀 스킬', '개인'])
     expect(ko.name('users/olga', 'olga')).toBe('내 폴더')
     expect(ko.name('users/bob', 'bob')).toBe('bob')
     expect(ko.name('groups/영업', '영업')).toBe('영업')
@@ -34,7 +36,7 @@ describe('the team root in a fixed order', () => {
     expect(topFoldersFirst(root, '').map((e) => e.path)).toEqual(['shared', 'groups', 'projects', 'skills', 'users', 'docs', 'marketing', 'readme.md'])
     // the words on screen in that order
     const ko = folderWords('ko', 'olga')
-    expect(topFoldersFirst(root, '').slice(0, 5).map((e) => ko.name(e.path, e.path))).toEqual(['전사 공유', '부서', '프로젝트', '팀 스킬', '개인'])
+    expect(topFoldersFirst(root, '').slice(0, 5).map((e) => ko.name(e.path, e.path))).toEqual(['전사 공유', '부서', '프로젝트 폴더', '팀 스킬', '개인'])
     // only the ones that are there (a member sees fewer), never a file of the same name
     expect(topFoldersFirst([folder('a'), folder('skills'), folder('shared'), file('users')], '').map((e) => e.path)).toEqual(['shared', 'skills', 'a', 'users'])
   })
@@ -46,5 +48,44 @@ describe('the team root in a fixed order', () => {
     // folders named like top folders deeper down are ordinary folders there
     const inner = [folder('groups/shared'), folder('groups/users')]
     expect(topFoldersFirst(inner, 'groups')).toBe(inner)
+  })
+})
+
+describe('the own folder with the new navigation (decision Q4)', () => {
+  test('"내 파일" while the word is files (set at start by the web and the server), "내 폴더" otherwise, in every language', () => {
+    try {
+      setOwnFolderWord('files')
+      expect(folderWords('ko', 'olga').name('users/olga', 'olga')).toBe('내 파일')
+      expect(folderWords('ko', 'olga').path('users/olga/메모.md')).toBe('내 파일/메모.md')
+      expect(['en', 'id', 'ja', 'es'].map((l) => ownFolderLabel(l as 'en'))).toEqual(['My files', 'File saya', '自分のファイル', 'Mis archivos'])
+    } finally {
+      setOwnFolderWord('folder')
+    }
+    expect(folderWords('ko', 'olga').name('users/olga', 'olga')).toBe('내 폴더')
+  })
+})
+
+describe('one name per place in the Files breadcrumb (nav UX review S5)', () => {
+  test('개인 is left out before 내 파일; my own "projects" is 프로젝트 폴더 (as the team\'s); others\' folders and no user keep their names', () => {
+    try {
+      setOwnFolderWord('files')
+      const w = folderWords('ko', 'olga')
+      expect(w.crumbs('users/olga/projects/런칭')).toEqual([
+        { name: '내 파일', path: 'users/olga' },
+        { name: '프로젝트 폴더', path: 'users/olga/projects' },
+        { name: '런칭', path: 'users/olga/projects/런칭' },
+      ])
+      expect(w.name('users/olga/projects', 'projects')).toBe('프로젝트 폴더')
+      expect(w.path('users/olga/projects/런칭', ' › ')).toBe('내 파일 › 프로젝트 폴더 › 런칭')
+      // the team's projects/ in a whole path too (a toast's "moved to …"), as 파일's places name it (QA 12-03 #29)
+      expect(w.path('projects/런칭/견적.md', ' › ')).toBe('프로젝트 폴더 › 런칭 › 견적.md')
+      // someone else's folder: 개인 stays, their "projects" is their folder's own name
+      expect(w.crumbs('users/ben/projects').map((c) => c.name)).toEqual(['개인', 'ben', 'projects'])
+      expect(w.crumbs('projects/런칭').map((c) => c.name)).toEqual(['프로젝트 폴더', '런칭'])
+      expect(folderWords('en', null).crumbs('users/olga/projects').map((c) => c.name)).toEqual(['Personal', 'olga', 'projects'])
+      expect(w.crumbs('')).toEqual([])
+    } finally {
+      setOwnFolderWord('folder')
+    }
   })
 })

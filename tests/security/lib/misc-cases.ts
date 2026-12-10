@@ -15,6 +15,12 @@ import { C, USER_OF, type Who, type World } from './world'
 const UNKNOWN_GROUP = '01900000-0000-7000-8000-00000000f00d'
 const err = (r: Resp) => r.json?.error as { fields?: Record<string, string>; params?: Record<string, unknown> } | undefined
 const admin = (who: Who) => who === 'owner' || who === 'admin'
+/** the free-roam snapshot builder's routes on a server without a builder demo file: 404 for the owner, refused for others */
+const DEMO_UUID7 = '01900000-0000-7000-8000-00000000de70'
+const builderOff = (status: number, who: Who) => {
+  if (status < 400) throw new Error(`${who}: a demo builder route answered ${status}`)
+  if (who === 'owner' && status !== 404) throw new Error(`the owner got ${status} from a demo builder route, not 404`)
+}
 
 /** An owner or admin is refused for the body (400 with this field), never let through; a member is refused for the role. */
 const bodyCheck = (field: string, what: string) => (r: Resp, _w: World, who: Who) => {
@@ -24,18 +30,13 @@ const bodyCheck = (field: string, what: string) => (r: Resp, _w: World, who: Who
 }
 
 // ---- the dev environment (experiment): every route is 404 while the server runs without MYCEL_DEV_ENV=1, so the
-// flag (and for the srt runner's routes, MYCEL_DEV_ENV_RUNNER=srt) is on only while one request runs. No helper is
-// set up (no MYCEL_BOXD_SOCK, no srt install): nothing starts, every answer stops at the checks.
-async function devEnvOn<T>(runner: 'box' | 'srt', run: () => Promise<T>): Promise<T> {
-  const before = { flag: process.env.MYCEL_DEV_ENV, runner: process.env.MYCEL_DEV_ENV_RUNNER }
+// flag is on only while one request runs. srt is not installed: nothing starts, every answer stops at the checks.
+async function devEnvOn<T>(run: () => Promise<T>): Promise<T> {
+  const before = process.env.MYCEL_DEV_ENV
   process.env.MYCEL_DEV_ENV = '1'
-  if (runner === 'srt') process.env.MYCEL_DEV_ENV_RUNNER = 'srt'
-  else delete process.env.MYCEL_DEV_ENV_RUNNER
   try { return await run() } finally {
-    if (before.flag === undefined) delete process.env.MYCEL_DEV_ENV
-    else process.env.MYCEL_DEV_ENV = before.flag
-    if (before.runner === undefined) delete process.env.MYCEL_DEV_ENV_RUNNER
-    else process.env.MYCEL_DEV_ENV_RUNNER = before.runner
+    if (before === undefined) delete process.env.MYCEL_DEV_ENV
+    else process.env.MYCEL_DEV_ENV = before
   }
 }
 const NO_RUN = 'matrixnorun000000000000000000000'
@@ -54,6 +55,23 @@ function linkToken(w: World): Promise<string> {
     return token
   })()
   return link
+}
+
+/**
+ * The team link's and the invite's info pages (both made by the owner here) name their maker by display name, for
+ * anyone with the token, before sign-in: "{inviter} invited you". Nothing else about the maker: no nested object, and
+ * no other field holds their id, username, email or role; no email or photo anywhere in the answer.
+ */
+export function inviterOnlyByName(r: Resp, w: World, who: Who, what: string): void {
+  const maker = w.inst.ctx.db.query('SELECT id, username, name, email, role FROM users WHERE id = ?').get(USER_OF.owner!) as { id: string; username: string; name: string; email: string | null; role: string }
+  if (r.json?.inviterName !== maker.name) throw new Error(`${who}: ${what} names its maker as ${JSON.stringify(r.json?.inviterName)}, not by their display name`)
+  const { inviterName: _, ...rest } = r.json as Record<string, unknown>
+  if (Object.values(rest).some((v) => v !== null && typeof v === 'object')) throw new Error(`${who}: ${what} carries an object: ${r.text.slice(0, 160)}`)
+  const values = Object.values(rest).filter((v): v is string => typeof v === 'string').map((v) => v.toLowerCase())
+  const leaked = [maker.id, maker.username, maker.email].filter((s): s is string => !!s && values.some((v) => v.includes(s.toLowerCase())))
+  if (values.includes(maker.role)) leaked.push('role')
+  if (leaked.length) throw new Error(`${who}: ${what} carries the maker's ${leaked.join(', ')}`)
+  if (/@|avatar|photo|\/api\/(people|users)\//i.test(r.text)) throw new Error(`${who}: ${what} carries an email or a photo: ${r.text.slice(0, 160)}`)
 }
 
 // ---- a share proposal of the owner's (made once, ready: stopping its check changes nothing)
@@ -91,47 +109,37 @@ const ownDraftCheck = (what: string, ownStatus: number) => (r: Resp, _w: World, 
 
 export const MISC_SPECS: Record<string, Spec> = {
   // ---- dev environment of a project: seen like the project (projects/falcon: alice, bob who reads it, owner, admin)
-  devEnv: { build: (c, w) => devEnvOn('box', () => c.get(`/api/projects/${w.ids.projFalcon}/dev-env`)), scope: 'falcon-read',
+  devEnv: { build: (c, w) => devEnvOn(() => c.get(`/api/projects/${w.ids.projFalcon}/dev-env`)), scope: 'falcon-read',
     // alice's personal project: only alice, never the owner or an admin
     check: async (r, w, who) => {
       if (who === 'anon' || who === 'pwchange') return
-      const own = await devEnvOn('box', () => w.as[who].get(`/api/projects/${w.ids.projAlice}/dev-env`))
+      const own = await devEnvOn(() => w.as[who].get(`/api/projects/${w.ids.projAlice}/dev-env`))
       if ((who === 'memberIn') !== (own.status === 200)) throw new Error(`${who}: alice's personal project's dev environment answered ${own.status}`)
     } },
-  devEnvActivity: { build: (c, w) => devEnvOn('box', () => c.get(`/api/projects/${w.ids.projFalcon}/dev-env/activity`)), scope: 'falcon-read' },
-  // the project's settings: admins only (a member 403); the body names an unknown group, so nothing is saved
-  updateDevEnv: { build: (c, w) => devEnvOn('box', () => c.put(`/api/projects/${w.ids.projFalcon}/dev-env`, { enabled: false, scope: badScope })), scope: 'byLevel',
-    check: async (r, w, who) => {
-      bodyCheck('body.scope.groupIds', 'a project dev environment change')(r, w, who)
-      // an admin does not reach alice's personal project either
-      if (admin(who)) {
-        const own = await devEnvOn('box', () => w.as[who].put(`/api/projects/${w.ids.projAlice}/dev-env`, { enabled: false, scope: badScope }))
-        if (own.status !== 404) throw new Error(`${who}: alice's personal project's dev environment answered ${own.status}`)
-      }
-    } },
-  // stop / restart the box: people who may use it, and admins. It is off here, so nobody may use it: alice and bob see
-  // the project and are refused (403), erin does not see it (404); the owner and the admin pass and meet no helper (409)
-  devEnvBox: { build: (c, w) => devEnvOn('box', () => c.post(`/api/projects/${w.ids.projFalcon}/dev-env/box`, { action: 'stop' })), scope: 'admins',
+  devEnvActivity: { build: (c, w) => devEnvOn(() => c.get(`/api/projects/${w.ids.projFalcon}/dev-env/activity`)), scope: 'falcon-read' },
+  // stop every run of the project's chats: people who may use the dev environment and see the project, and admins. The
+  // team setting is on by default (everyone in scope "writers"), so alice and bob, who see the project, may stop its runs
+  // (200, nothing runs); the others do not see it (404; on projects/falcon the owner and admins are not members,
+  // docs/DECISIONS.md "Project contents only for members")
+  devEnvStop: { build: (c, w) => devEnvOn(() => c.post(`/api/projects/${w.ids.projFalcon}/dev-env/stop`)), scope: 'falcon-read',
     check: (r, _w, who) => {
-      const want: Partial<Record<Who, number>> = { owner: 409, admin: 409, memberIn: 403, memberOut: 403, other: 404 }
-      if (want[who] !== undefined && r.status !== want[who]) throw new Error(`${who}: stopping the box answered ${r.status}, not ${want[who]}`)
+      if ((who === 'memberIn' || who === 'memberOut') && r.status !== 200) throw new Error(`${who}: stopping the runs of a project they see answered ${r.status}, not 200`)
     } },
-  // a preview link: who can read the folder, while the project's dev environment is on (off here: 409 after the check)
-  devEnvPreview: { build: (c, w) => devEnvOn('box', () => c.post(`/api/projects/${w.ids.projFalcon}/dev-env/preview`, { port: 3000 })), scope: 'falcon-read',
-    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a preview link was issued for a project whose dev environment is off`) } },
-  // srt: a run of this project nobody has (who started a run, who may use it, admins: tests/unit/dev-env-queue.test.ts)
-  devEnvRunStop: { build: (c, w) => devEnvOn('srt', () => c.post(`/api/projects/${w.ids.projFalcon}/dev-env/runs/${NO_RUN}/stop`)), scope: 'nobody' },
-  devEnvTeam: { build: (c) => devEnvOn('box', () => c.get('/api/admin/dev-env')), scope: 'byLevel' },
-  updateDevEnvTeam: { build: (c) => devEnvOn('srt', () => c.put('/api/admin/dev-env', { scope: { ...badScope, groupIds: [UNKNOWN_GROUP] } })), scope: 'byLevel',
+  // a run of this project nobody has (who started a run, who may use it, admins: tests/unit/dev-env-queue.test.ts)
+  devEnvRunStop: { build: (c, w) => devEnvOn(() => c.post(`/api/projects/${w.ids.projFalcon}/dev-env/runs/${NO_RUN}/stop`)), scope: 'nobody' },
+  devEnvTeam: { build: (c) => devEnvOn(() => c.get('/api/admin/dev-env')), scope: 'byLevel' },
+  updateDevEnvTeam: { build: (c) => devEnvOn(() => c.put('/api/admin/dev-env', { scope: { ...badScope, groupIds: [UNKNOWN_GROUP] } })), scope: 'byLevel',
     check: bodyCheck('body.scope.groupIds', 'a team dev environment change') },
-  // srt: each person's own runs and sites (only their own: the request names nobody)
-  myDevEnvRuns: { build: (c) => devEnvOn('srt', () => c.get('/api/dev-env/runs')), scope: 'self',
+  // each person's own runs and sites (only their own: the request names nobody)
+  myDevEnvRuns: { build: (c) => devEnvOn(() => c.get('/api/dev-env/runs')), scope: 'self',
     check: (r, _w, who) => { if (r.status === 200 && [...r.json.running, ...r.json.waiting].some((x: any) => x.by?.id !== USER_OF[who])) throw new Error(`${who} sees someone else's run`) } },
-  stopMyDevEnvRun: { build: (c) => devEnvOn('srt', () => c.post(`/api/dev-env/runs/${NO_RUN}/stop`)), scope: 'nobody' },
-  myDevEnvSites: { build: (c) => devEnvOn('srt', () => c.get('/api/dev-env/sites')), scope: 'self' },
-  removeMyDevEnvSite: { build: (c) => devEnvOn('srt', () => c.post('/api/dev-env/sites/remove', { host: 'example.com' })), scope: 'nobody' },
+  stopMyDevEnvRun: { build: (c) => devEnvOn(() => c.post(`/api/dev-env/runs/${NO_RUN}/stop`)), scope: 'nobody' },
+  // a preview link to a dev server of nobody (only the person who started a run: tests/unit/dev-env-preview.test.ts)
+  previewMyDevEnvRun: { build: (c) => devEnvOn(() => c.post(`/api/dev-env/runs/${NO_RUN}/preview`, { port: 3000 })), scope: 'nobody' },
+  myDevEnvSites: { build: (c) => devEnvOn(() => c.get('/api/dev-env/sites')), scope: 'self' },
+  removeMyDevEnvSite: { build: (c) => devEnvOn(() => c.post('/api/dev-env/sites/remove', { host: 'example.com' })), scope: 'nobody' },
   // Full internet on: never without the network and the warning (409 for everyone signed in here)
-  setMyDevEnvFullInternet: { build: (c) => devEnvOn('srt', () => c.put('/api/dev-env/full-internet', { on: true })), scope: 'self',
+  setMyDevEnvFullInternet: { build: (c) => devEnvOn(() => c.put('/api/dev-env/full-internet', { on: true })), scope: 'self',
     check: (r, _w, who) => {
       if (r.status < 300) throw new Error(`${who}: Full internet went on without the warning`)
       if (who !== 'anon' && who !== 'pwchange' && r.status !== 409) throw new Error(`${who}: Full internet was refused with ${r.status}, not 409`)
@@ -141,13 +149,16 @@ export const MISC_SPECS: Record<string, Spec> = {
   getTeamLink: { build: (c) => c.get('/api/admin/team-link'), scope: 'byLevel' },
   createTeamLink: { build: (c) => c.post('/api/admin/team-link', { groupIds: [UNKNOWN_GROUP] }), scope: 'byLevel', check: bodyCheck('body.groupIds', 'a team link') },
   updateTeamLink: { build: (c) => c.patch('/api/admin/team-link', { addGroupIds: [UNKNOWN_GROUP] }), scope: 'byLevel', check: bodyCheck('body.addGroupIds', 'a team link change') },
-  // what the link is for: the team's name and whether it works, for anyone with the token; never its groups, maker,
-  // address or uses. An unknown token: 404 with nothing about the team
+  // what the link is for: the team's name, whether it works and, while it works, the display name of the person who
+  // made it ("{inviter} invited you", owner decision 2026-11-12; docs/DECISIONS.md "The invite pages name who invited
+  // you"), for anyone with the token; nothing else about that person (id, username, email, role, photo) and never the
+  // link's groups, address or uses. An unknown token: 404 with nothing about the team
   teamLinkInfo: { build: async (c, w) => c.post('/api/team-link/info', { token: await linkToken(w) }), scope: 'byLevel',
     check: async (r, w, who) => {
       if (r.status !== 200 || r.json?.teamName !== 'Sec Team' || r.json?.valid !== true) throw new Error(`${who}: the link's info answered ${r.status} ${r.text.slice(0, 160)}`)
-      const extra = Object.keys(r.json).filter((k) => !['teamName', 'valid', 'problem', 'expiresAt', 'skillName', 'skillTitle'].includes(k))
+      const extra = Object.keys(r.json).filter((k) => !['teamName', 'valid', 'problem', 'expiresAt', 'skillName', 'skillTitle', 'inviterName'].includes(k))
       if (extra.length) throw new Error(`${who}: the link's info carries ${extra.join(', ')}`)
+      inviterOnlyByName(r, w, who, "the link's info")
       if (who === 'anon') {
         const none = await w.as.anon.post('/api/team-link/info', { token: 'x'.repeat(43) })
         if (none.status !== 404 || none.text.includes('Sec Team')) throw new Error(`an unknown token answered ${none.status} ${none.text.slice(0, 160)}`)
@@ -156,6 +167,10 @@ export const MISC_SPECS: Record<string, Spec> = {
   // joining with the token: refused for a weak password, after the token was found (nobody gets an account here)
   joinTeamLink: { skipPositive: true, build: async (c, w) => c.post('/api/team-link/join', { token: await linkToken(w), username: 'matrixjoin', name: 'Matrix Join', password: 'aaaaaaaa' }), scope: 'nobody',
     check: (r, _w, who) => { if (!(r.status === 400 && err(r)?.fields?.['body.password'])) throw new Error(`${who}: a join with a weak password answered ${r.status} ${r.text.slice(0, 160)}`) } },
+  // Join with Google from the link (server/src/auth/google-signup.ts): the token in the body; the test team has no Google
+  // client, so nothing starts, no use is taken and the start's count on the link's limit is given back
+  startGoogleJoin: { skipPositive: true, build: async (c, w) => c.post('/api/team-link/google', { token: await linkToken(w), username: 'matrixgjoin', name: 'Matrix Join' }), scope: 'byLevel',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a join with Google started without a Google client: ${r.text}`) } },
   revokeTeamLink: { build: (c) => c.del('/api/admin/team-link'), scope: 'byLevel',
     check: (r, _w, who) => { if (!admin(who) && r.status < 400) throw new Error(`${who} revoked the team link`) } },
 
@@ -175,7 +190,7 @@ export const MISC_SPECS: Record<string, Spec> = {
       if (r.status !== 204) return
       const kept = w.inst.ctx.db.query("SELECT user_id FROM suggestion_dismissals WHERE key = 'deck-video'").all() as { user_id: string }[]
       if (!kept.some((x) => x.user_id === USER_OF[who])) throw new Error(`${who}: the dismissal was not kept for the caller`)
-      const spoof = await w.as[who].req('POST', '/api/onboarding/suggestion/dismiss', { key: 'ppt', userId: 'alice' })
+      const spoof = await w.as[who].req('POST', '/api/onboarding/suggestion/dismiss', { key: 'team-skill', userId: 'alice' })
       if (spoof.status !== 400) throw new Error(`${who}: a body naming a person was not refused: ${spoof.status}`)
     } },
 
@@ -189,6 +204,8 @@ export const MISC_SPECS: Record<string, Spec> = {
   getProfileDraft: { build: (c, w) => { danaDrafts(w); return c.get(`/api/onboarding/profile/draft/${DANA_PROFILE_DRAFT}`) }, scope: 'own-owner', check: ownDraftCheck('profile draft', 200) },
   // a team skill from one of the caller's chats: alice's chat is not the owner's or an admin's to draft, read or save
   startSkillDraft: { build: (c, w) => c.post('/api/onboarding/skill-draft', { chatId: w.ids.chatA }), scope: 'nobody' },
+  // a team skill from a form (owners and admins): a file no skill can fill, so no chat starts (400 for the path)
+  startFormSkillDraft: { build: (c) => c.post('/api/onboarding/skill-draft/from-form', { path: 'shared/glossary.md' }), scope: 'byLevel', check: bodyCheck('body.path', 'a form skill draft') },
   // the owner's own skill draft (no answer yet): only she reads it; her save is refused as not ready (409), nothing saved
   getSkillDraft: { build: (c, w) => { danaDrafts(w); return c.get(`/api/onboarding/skill-draft/${DANA_SKILL_DRAFT}`) }, scope: 'own-owner', check: ownDraftCheck('skill draft', 200) },
   saveSkillDraft: { build: (c, w) => { danaDrafts(w); return c.post(`/api/onboarding/skill-draft/${DANA_SKILL_DRAFT}/save`, { title: 'x' }) }, scope: 'own-owner', check: ownDraftCheck('skill draft save', 409) },
@@ -209,11 +226,12 @@ export const MISC_SPECS: Record<string, Spec> = {
       if (usable && r.status !== 403) throw new Error(`${who} can use AI and still asked the owner: ${r.status}`)
       if (!usable && r.status !== 200) throw new Error(`${who} cannot use AI and could not ask: ${r.status}`)
     } },
-  // the hosting service's trial credit (owners and admins; none on a self-hosted server), never its key
-  trialCredit: { build: (c) => c.get('/api/admin/trial-credit'), scope: 'byLevel', check: (r) => { if (r.text.includes('sk-or-')) throw new Error('the trial credit shows a key') } },
+  // "Trina isn't ready yet": a member tells the owner(s) and admins (one notice an hour, server-side); never the owner or
+  // an admin (403: they connect the AI themselves)
+  tellAiNotReady: { build: (c) => c.post('/api/me/ai-not-ready/tell'), scope: 'members',
+    check: (r, _w, who) => { if (admin(who) && r.status !== 403) throw new Error(`${who}: telling an admin answered ${r.status}, not 403`) } },
 
   // ---- rooms: the open cards of my own questions in a room I am in (the DM: alice and erin only)
-  listRoomAiRequests: { build: (c, w) => c.get(`/api/rooms/${w.ids.dmRoom}/ai/requests`), scope: 'room-dm' },
   // search: each person's own rooms; the DM's message is found by its two people and by nobody else (the matrix's
   // canary check catches it for everyone else)
   searchRoomMessages: { build: (c) => c.get(`/api/room-messages?q=${encodeURIComponent(C.dmMsg)}`), scope: 'self',
@@ -221,11 +239,29 @@ export const MISC_SPECS: Record<string, Spec> = {
   // the files sent there, by name: the DM's file is found by its two people and by nobody else (the canary check)
   searchRoomFiles: { build: (c) => c.get(`/api/room-files?q=${encodeURIComponent(C.dmFileName)}`), scope: 'self',
     check: (r, _w, who) => { if ((who === 'memberIn' || who === 'other') && !r.text.includes(C.dmFileName)) throw new Error(`${who} does not find the DM's file`) } },
+  // "Files you sent": my own files only, whoever asks (never another person's file: the matrix's canary check)
+  listMyRoomFiles: { build: (c) => c.get('/api/room-files/mine'), scope: 'self' },
   // away: only my own (a body naming someone else is refused)
   setMyAway: { build: (c) => c.put('/api/me/away', { away: false }), scope: 'self',
     check: async (r, w, who) => {
       if (r.status !== 200) return
       const spoof = await w.as[who].req('PUT', '/api/me/away', { away: true, userId: 'alice' })
+      if (spoof.status !== 400) throw new Error(`${who}: a body naming a person was not refused: ${spoof.status}`)
+    } },
+
+  // the desktop app's computer report (the phone rule): only my own (a body naming someone else is refused)
+  reportMyComputer: { build: (c) => c.post('/api/me/computer', { idleMs: 0, locked: false }), scope: 'self',
+    check: async (r, w, who) => {
+      if (r.status !== 204) return
+      const spoof = await w.as[who].req('POST', '/api/me/computer', { idleMs: 0, locked: false, userId: 'alice' })
+      if (spoof.status !== 400) throw new Error(`${who}: a body naming a person was not refused: ${spoof.status}`)
+    } },
+
+  // "Allow all websites" for the AI's web reads: only my own (a body naming someone else is refused); off always works
+  setMyWebAccess: { build: (c) => c.put('/api/me/web-access', { on: false }), scope: 'self',
+    check: async (r, w, who) => {
+      if (r.status !== 200) return
+      const spoof = await w.as[who].req('PUT', '/api/me/web-access', { on: false, userId: 'alice' })
       if (spoof.status !== 400) throw new Error(`${who}: a body naming a person was not refused: ${spoof.status}`)
     } },
 
@@ -242,6 +278,13 @@ export const MISC_SPECS: Record<string, Spec> = {
   demoInfo: { build: (c) => c.get('/api/demo'), scope: 'nobody', check: (r, _w, who) => { if (r.status !== 404) throw new Error(`${who}: the demo info answered ${r.status}`) } },
   demoSwitch: { skipPositive: true, build: (c) => c.post('/api/demo/persona', { key: 'newHire' }), scope: 'nobody',
     check: (r, _w, who) => { if (r.status !== 404) throw new Error(`${who}: the demo switch answered ${r.status}`) } },
+  // the free-roam snapshot builder's routes: the owner only, and even then 404 without a demo file that says builder
+  demoBuilderRoomTimes: { skipPositive: true, build: (c) => c.post('/api/demo/builder/room-times', { roomId: DEMO_UUID7, times: [] }), scope: 'nobody', check: (r, _w, who) => builderOff(r.status, who) },
+  demoBuilderWelcome: { skipPositive: true, build: (c) => c.post('/api/demo/builder/welcome', { userId: 'nobody', inviterId: 'nobody' }), scope: 'nobody', check: (r, _w, who) => builderOff(r.status, who) },
+  demoBuilderConnection: { skipPositive: true, build: (c) => c.post('/api/demo/builder/connections', { service: 'higgsfield', account: { name: 'X', email: 'x@team.example' } }), scope: 'nobody', check: (r, _w, who) => builderOff(r.status, who) },
+  demoBuilderChatTurns: { skipPositive: true, build: (c) => c.post('/api/demo/builder/chat-turns', { chatId: DEMO_UUID7, turns: [{ ask: 'a', answer: 'b', at: '2026-01-01T00:00:00.000Z' }] }), scope: 'nobody', check: (r, _w, who) => builderOff(r.status, who) },
+  demoBuilderPeopleMessageTimes: { skipPositive: true, build: (c) => c.post('/api/demo/builder/people-message-times', { chatId: DEMO_UUID7, times: [{ messageId: DEMO_UUID7, at: '2026-01-01T00:00:00.000Z' }] }), scope: 'nobody', check: (r, _w, who) => builderOff(r.status, who) },
+  demoBuilderFileTimes: { skipPositive: true, build: (c) => c.post('/api/demo/builder/file-times', { times: [{ path: 'shared/a.md', at: '2026-01-01T00:00:00.000Z' }], hideFromRecent: ['skills'] }), scope: 'nobody', check: (r, _w, who) => builderOff(r.status, who) },
 
   // ---- after-update to-dos (owners and admins); a to-do nobody has: 404 after the check
   afterUpdateActions: { build: (c) => c.get('/api/admin/after-update'), scope: 'byLevel' },

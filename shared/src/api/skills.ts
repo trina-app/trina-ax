@@ -30,6 +30,9 @@ export const SkillInfo = z.object({
   /** a skill of one of the caller's groups (groups/<folder>/skills/...): only that group's members see and use it. The
    * group by its current name (a rename shows at once; its folder keeps the name it was made with). */
   group: SkillGroupRef.optional(),
+  /** owner and admins only, with `?groups=1`: a skill of a group the caller is not in (`group` names it). It does not run
+   * for the caller, who lists it to manage it (move, edit, delete) */
+  notMember: z.boolean().optional(),
   /** a skill of a project (<project folder>/skills/<name>/SKILL.md): only that project's chats use it. In the "/" menu
    * of that project's chat (?projectId=) and on the Skills page's project sections (?projects=1) */
   project: SkillGroupRef.optional(),
@@ -51,6 +54,10 @@ export const SkillInfo = z.object({
   /** a skill in the list that runs instead of a team skill ("team"), a group's ("group") or a project's ("project") of
    * the same name: the "/" menu's small hint "팀 스킬 대신" */
   replaces: z.enum(['team', 'group', 'project']).optional(),
+  /** only in GET /api/skills?shadowed=1 (the Team skills page), for a shared skill: the caller saves a change at once
+   * (Edit) rather than proposing it (Suggest edit). The same rule as the editor, the save, the review queue and the AI
+   * (server skills/versions.ts mayChangeSkill). Absent from older servers */
+  mayChange: z.boolean().optional(),
 })
 export type SkillInfo = z.infer<typeof SkillInfo>
 /** The longest metadata `example` (characters); a longer one is ignored. */
@@ -73,6 +80,35 @@ export function skillExample(s: { description: string; example?: string | null }
   const quoted = m?.[1]!.trim()
   return quoted && !HIDDEN_CHARS.test(quoted) ? quoted : null
 }
+/** A SKILL.md folder's name (and its header's `name`), at most this many characters (code points). */
+export const SKILL_NAME_MAX = 64
+/** What a SKILL.md folder's name may be: words of lowercase letters in any script (a letter of a script without case,
+ * such as Hangul, counts; a capital never does), with their combining marks, and digits, joined by single hyphens
+ * (docs/decisions/20261116-skill-names-unicode.md; the Agent Skills reference validator accepts the same). No space,
+ * dot, slash or other sign. isSkillName adds the length and the Unicode form. */
+export const SKILL_NAME_RE = /^[\p{Ll}\p{Lm}\p{Lo}\p{Nd}][\p{Ll}\p{Lm}\p{Lo}\p{Nd}\p{M}]*(?:-[\p{Ll}\p{Lm}\p{Lo}\p{Nd}][\p{Ll}\p{Lm}\p{Lo}\p{Nd}\p{M}]*)*$/u
+/** A SKILL.md folder's name as the skill loader takes it (server/src/chat/skills.ts checkSkill), and every new name a
+ * skill folder gets (a renamed or moved copy, a rename, a share, a suggestion, the Skills page's field): SKILL_NAME_RE,
+ * at most SKILL_NAME_MAX characters, in NFC and the same in NFKC (no full-width or other compatibility forms: "ａ" is not
+ * "a"). A name typed in another form is normalized with .normalize('NFC') first. */
+export const isSkillName = (n: string) => n === n.normalize('NFC') && n === n.normalize('NFKC') && [...n].length <= SKILL_NAME_MAX
+  && new TextEncoder().encode(n).length <= SKILL_NAME_BYTES_MAX && SKILL_NAME_RE.test(n) && !/\p{Default_Ignorable_Code_Point}/u.test(n) && !lookAlikeLatin(n)
+/** At most this many UTF-8 bytes (64 letters outside the BMP would be 256, more than a folder name may be). */
+export const SKILL_NAME_BYTES_MAX = 200
+/** A name that could pass for another Latin one: Latin letters mixed with Cyrillic or Greek ones ("quоte" with a
+ * Cyrillic о), or Latin letters beyond a–z once accents are taken off ("quıte", "aǀb"). Names in one other script
+ * ("отчёт"), or Latin with Hangul, kana or CJK ("acme-견적"), pass; skillNameSkeleton catches a whole-word look-alike. */
+function lookAlikeLatin(n: string): boolean {
+  if (!/\p{Script=Latin}/u.test(n)) return false
+  if (/[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(n)) return true
+  return /[^a-z]/.test(n.normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{Script=Latin}]/gu, ''))
+}
+/** Cyrillic and Greek letters that look like Latin ones (a short UTS #39-style fold, lowercase only). */
+const CONFUSABLE: Record<string, string> = { а: 'a', в: 'b', е: 'e', к: 'k', м: 'm', н: 'h', о: 'o', р: 'p', с: 'c', т: 't', у: 'y', х: 'x', і: 'i', ј: 'j', ѕ: 's', ԁ: 'd', һ: 'h', ԛ: 'q', ԝ: 'w', ӏ: 'l', α: 'a', β: 'b', ε: 'e', ι: 'i', κ: 'k', ν: 'v', ο: 'o', ρ: 'p', τ: 't', υ: 'u', χ: 'x', ı: 'i', ǀ: 'l' }
+/** A name's look-alike key: NFKD, accents off, lowercase, Cyrillic and Greek look-alikes as Latin. Two skill names with
+ * the same skeleton count as the same name where a name must be new (a project skill only adds names). */
+export const skillNameSkeleton = (n: string) => [...n.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()].map((c) => CONFUSABLE[c] ?? c).join('')
+
 /** The longest metadata `title` a skill may have (characters); a longer one is ignored and the name shows. */
 export const SKILL_TITLE_MAX = 60
 /** A SKILL.md's metadata `title` as people read it, or null when it is not one: empty, more than one line, longer
@@ -199,7 +235,7 @@ export const SkillSuggestion = z.object({
   content: z.string(),
   /** a chat answer, the file path (users/<id>/… of the suggester), or a skill folder from the suggester's computer
    * (`folder`, docs/DECISIONS.md "MC"; path null) */
-  source: z.object({ kind: z.enum(['message', 'file', 'folder']), path: RelPath.nullable() }),
+  source: z.object({ kind: z.enum(['message', 'file', 'folder', 'edit']), path: RelPath.nullable() }),
   suggester: UserRef,
   reviewer: UserRef.nullable(),
   reviewNote: z.string().nullable(),
@@ -230,8 +266,95 @@ export const SkillSuggestion = z.object({
   /** the target is a group's skills folder (groups/<folder>/skills/…): that group by its current name; its members who
    * may write the folder review it (docs/DECISIONS.md "Group skills") */
   targetGroup: SkillGroupRef.optional(),
+  /** source `edit`: a suggested edit to an existing skill (docs/decisions/20261130-team-skill-edit-suggestions.md).
+   * `description` is the suggester's one-line reason. `files`: each file the edit changes, with its diff against the
+   * skill's text NOW (in GET …/:id and the lists for a reviewer of a waiting one; the suggester's own list too). `stale`:
+   * the skill changed since the suggester's version (`baseVersion`; `currentVersion` now): the diff still shows what
+   * applying it would do to the current text. `gone`: the skill is not there any more (it can only be declined). */
+  edit: z.object({
+    skill: z.object({ path: RelPath, name: z.string(), title: z.string() }),
+    baseVersion: z.number().int().nullable(),
+    currentVersion: z.number().int().nullable(),
+    stale: z.boolean(),
+    gone: z.boolean(),
+    files: z.array(z.object({ path: z.string(), change: z.enum(['added', 'removed', 'changed']), diff: z.string().nullable(), added: z.number().int(), removed: z.number().int(), truncated: z.boolean() })),
+  }).optional(),
 })
 export type SkillSuggestion = z.infer<typeof SkillSuggestion>
+
+/** Edits and versions of a skill (docs/decisions/20261130-team-skill-edit-suggestions.md): at most `files` text files in
+ * one edit, each at most `fileChars`; the reason and a version's line at most `line` characters. */
+export const SKILL_EDIT_LIMITS = { files: 30, fileChars: 100_000, line: 200 } as const
+
+/** One version of a skill: v1, v2, … with who saved it and its "what changed" line. */
+export const SkillVersion = z.object({
+  id: z.string(),
+  number: z.number().int().positive(),
+  at: IsoTime,
+  /** who saved it (null: before versions were kept) */
+  actor: UserRef.nullable(),
+  /** saved by their AI in a chat (after they confirmed) */
+  byAi: z.boolean(),
+  /** the line: `ai` drafted from the diff, `person` written by `noteBy`, `files` the changed files' paths (", "), until
+   * the AI's line comes or when there is no AI; `suggestion` the suggester's reason; `restore` (empty: the screens say
+   * "Restored v<restoredFrom>"); `earlier` the text as it was before versions were kept (empty) */
+  note: z.string(),
+  noteSource: z.enum(['ai', 'person', 'files', 'suggestion', 'restore', 'earlier']),
+  noteBy: UserRef.nullable(),
+  /** applied from an edit suggestion: who suggested it */
+  suggestion: z.object({ id: z.string(), suggester: UserRef }).nullable(),
+  restoredFrom: z.number().int().nullable(),
+  files: z.array(z.object({ path: z.string(), bytes: z.number().int().nonnegative() })),
+  /** the skill's text now */
+  current: z.boolean(),
+})
+export type SkillVersion = z.infer<typeof SkillVersion>
+export const SkillVersions = z.object({
+  /** the skill's SKILL.md (or its one .md file) */
+  path: RelPath,
+  name: z.string(),
+  /** what people read (skillTitle) */
+  title: z.string(),
+  /** newest first */
+  items: z.array(SkillVersion),
+  /** the caller may change the skill: restore, edit a line, edit */
+  canChange: z.boolean(),
+})
+export type SkillVersions = z.infer<typeof SkillVersions>
+export const SkillVersionDiff = z.object({
+  number: z.number().int().positive(),
+  /** the version it is compared with (null: the first) */
+  against: z.number().int().nullable(),
+  files: z.array(z.object({ path: z.string(), change: z.enum(['added', 'removed', 'changed']), diff: z.string().nullable(), added: z.number().int(), removed: z.number().int(), truncated: z.boolean() })),
+})
+export type SkillVersionDiff = z.infer<typeof SkillVersionDiff>
+/** GET /api/skills/edit: a skill's text files to edit, its version now, and what the caller may do with an edit. */
+export const SkillEditDraft = z.object({
+  path: RelPath,
+  name: z.string(),
+  title: z.string(),
+  /** the version the text is (null: versions are not kept on this server) */
+  version: z.number().int().nullable(),
+  /** text files with their text; other files (pictures) with `text` null: they stay as they are */
+  files: z.array(z.object({ path: z.string(), bytes: z.number().int().nonnegative(), text: z.string().nullable(), sha256: z.string().optional() })),
+  /** save at once (the caller may change the skill) */
+  canChange: z.boolean(),
+  /** send it as a suggestion (someone manages the skill's folder; never a guest) */
+  canSuggest: z.boolean(),
+  /** with canSuggest: who would review it (active people who manage the skill's folder, the caller left out), the
+   * first names by name and how many more (QA 12-03 #32). Absent: an older server, or not a suggestion. */
+  reviewers: z.object({ names: z.array(z.string()).max(3), more: z.number().int().nonnegative() }).optional(),
+})
+export type SkillEditDraft = z.infer<typeof SkillEditDraft>
+/** `baseSha256`: the file's hash as the editor read it (GET /api/skills/edit); a file changed since is refused (409) */
+const EditFiles = z.array(z.object({ path: z.string().min(1).max(400), text: z.string().max(SKILL_EDIT_LIMITS.fileChars), baseSha256: z.string().max(128).nullable().optional() })).min(1).max(SKILL_EDIT_LIMITS.files)
+/** POST /api/skills/edit/save (the caller may change the skill) and /api/skills/edit/suggest: the files' new text (only
+ * text files the skill has), the version it was written on, and the line (a suggestion's reason: required). */
+export const SaveSkillEditBody = z.object({ path: RelPath, baseVersion: z.number().int().nullable(), files: EditFiles, note: z.string().trim().max(SKILL_EDIT_LIMITS.line).default('') }).strict()
+export const SuggestSkillEditBody = z.object({ path: RelPath, baseVersion: z.number().int().nullable(), files: EditFiles, note: z.string().trim().min(1).max(SKILL_EDIT_LIMITS.line) }).strict()
+export const SkillVersionRef = z.object({ path: RelPath, number: z.coerce.number().int().positive() })
+export const SetSkillVersionNoteBody = z.object({ path: RelPath, number: z.number().int().positive(), note: z.string().trim().max(SKILL_EDIT_LIMITS.line) }).strict()
+export const RestoreSkillVersionBody = z.object({ path: RelPath, number: z.number().int().positive() }).strict()
 
 /** POST /api/skills/suggestions/batch (docs/DECISIONS.md "MC"): skill folders a member picked on their computer, as
  * the browser read them (lib/skillScan.ts: a skill with a key never leaves the computer). The server checks each one
@@ -286,6 +409,10 @@ export const SkillsOverview = z.object({
   managedFolders: z.array(RelPath),
   /** skills folders the caller can see, to suggest into */
   suggestFolders: z.array(RelPath),
+  /** a group's skills folder among suggestFolders (groups/<folder>/skills and below) → the group now (its name may differ
+   * from its folder's), so the suggestion dialog says "<group> skills" as the Team skills page does. Absent from older
+   * servers: the folder's name stands in */
+  suggestGroups: z.record(z.string(), SkillGroupRef).optional(),
   /** pending suggestions the caller may review */
   pendingReview: z.number().int().nonnegative(),
   /** the caller's own suggestions still waiting */
@@ -328,6 +455,8 @@ export const SkillChange = z.object({
   /** a change in a project's skills folder (projects/<name>/skills/): the project as it was named then; id null when no
    * project had that folder any more */
   project: z.object({ id: z.string().nullable(), name: z.string() }).optional(),
+  /** an applied edit suggestion: who suggested it (`actor` is the person who applied it) */
+  suggestedBy: UserRef.optional(),
 })
 export type SkillChange = z.infer<typeof SkillChange>
 
@@ -355,7 +484,7 @@ export const SkillMoveTarget = z.object({
   token: z.string().optional(),
 })
 export type SkillMoveTarget = z.infer<typeof SkillMoveTarget>
-/** Where a skill can move ("옮기기…" on the Skills page): where it is, its files, its whole text (shown when a move
+/** Where a skill can move ("옮기기" on the Skills page): where it is, its files, its whole text (shown when a move
  * reaches more people) and each other level. */
 export const SkillMoveOptions = z.object({
   path: RelPath,
@@ -394,7 +523,7 @@ export const SetSkillManagerBody = z.intersection(SkillManagerSubject, z.object(
 export const SKILLS = {
   popularSkills: endpoint({ method: 'GET', path: '/api/skills/popular', auth: 'user', owner: 'B', response: PopularSkills, summary: 'Last 30 days of usage counts for currently readable skills, with no user identities or prompts.' }),
   skillExamples: endpoint({ method: 'GET', path: '/api/skills/examples', auth: 'user', owner: 'B', response: TeamPrepared, summary: 'What the team prepared, read as the caller (Home\'s first screen): the team and group skills they can use with Trina\'s example for a kept skill at its own pack path, the team folder\'s document count (as the caller, all levels down, at most 100, without the brand folder and system files; null when they cannot read it), the invite\'s skill when they can use it, whether they ran a team skill, and whether a company profile is saved.' }),
-  listSkills: endpoint({ method: 'GET', path: '/api/skills', auth: 'user', owner: 'B', query: z.object({ shadowed: z.literal('1').optional(), projectId: z.string().min(1).max(64).optional(), projects: z.literal('1').optional() }), response: z.object({ items: z.array(SkillInfo) }), summary: 'Skills the caller can use: skills/**/*.md with a name header that the caller can read, the skills of the groups they belong to (groups/<folder>/skills/, with `group`), and their own personal skills (users/<caller>/skills/), by name. One name: personal > group > team > project. `?projectId=` is the list of a chat in that project (its skills with `project`, while the caller sees it). `?shadowed=1` also lists the skills that lost to a better tier, each with `shadowedBy` (the Team skills page); `?projects=1` adds the skills of every project the caller sees, each with `project` and, when a wider skill of its name runs instead, `shadowedBy`.' }),
+  listSkills: endpoint({ method: 'GET', path: '/api/skills', auth: 'user', owner: 'B', query: z.object({ shadowed: z.literal('1').optional(), groups: z.literal('1').optional(), projectId: z.string().min(1).max(64).optional(), projects: z.literal('1').optional() }), response: z.object({ items: z.array(SkillInfo) }), summary: 'Skills the caller can use: skills/**/*.md with a name header that the caller can read, the skills of the groups they belong to (groups/<folder>/skills/, with `group`), and their own personal skills (users/<caller>/skills/), by name. One name: personal > group > team > project. `?projectId=` is the list of a chat in that project (its skills with `project`, while the caller sees it). `?shadowed=1` also lists the skills that lost to a better tier, each with `shadowedBy` (the Team skills page); `?groups=1` (owner and admins only) adds the skills of the groups they are not in, each with `group` and `notMember`, to manage them; `?projects=1` adds the skills of every project the caller sees, each with `project` and, when a wider skill of its name runs instead, `shadowedBy`.' }),
   skillMoveOptions: endpoint({ method: 'GET', path: '/api/skills/move', auth: 'user', owner: 'B', query: z.object({ path: RelPath }), response: SkillMoveOptions, summary: 'Where one of the caller\'s skills can move: its files, its whole text and each other level with who gains and who loses it (counts only), or why not.' }),
   moveSkill: endpoint({ method: 'POST', path: '/api/skills/move', auth: 'user', owner: 'B', body: MoveSkillBody, response: MoveSkillResult, summary: 'Move a skill to another level (write on both places, no skill of that name there, a SKILL.md folder for a project). `token` comes from GET /api/skills/move: a changed file or target refuses (409). Audited (`skills.move`, with both levels and the counts) and announced like every skill change.' }),
   listSkillIssues: endpoint({ method: 'GET', path: '/api/skills/issues', auth: 'user', owner: 'B', response: z.object({ items: z.array(SkillIssue) }), summary: 'Skill entries the caller can read that do not load: an invalid SKILL.md (also a name that is not its folder name) or a legacy file with a broken header.' }),
@@ -404,6 +533,14 @@ export const SKILLS = {
   createSkillSuggestion: endpoint({ method: 'POST', path: '/api/skills/suggestions', auth: 'user', owner: 'B', status: 201, body: CreateSkillSuggestionBody, response: SkillSuggestion, summary: 'Suggest as skill: from an answer in my chat or a file in my folder; stored on the server (not in skills/); the managers of the target folder are told.' }),
   contributeSkills: endpoint({ method: 'POST', path: '/api/skills/suggestions/batch', auth: 'user', owner: 'B', status: 201, body: ContributeSkillsBody, response: ContributedSkills, summary: 'Members contribute: skill folders from my own computer (read in the browser, keys left there) as one batch of suggestions, each checked again like the skill shares of owners (secrets, scripts, size, names, paths); stored outside the team files until an owner or admin approves; the owners and admins get one Inbox line.' }),
   approveSkillSuggestion: endpoint({ method: 'POST', path: '/api/skills/suggestions/:id/approve', auth: 'user', owner: 'B', body: ApproveSkillSuggestionBody, response: SkillSuggestion, summary: 'Register: a manager of the target folder writes it under skills/ (audited, version history); the suggester is told.' }),
+  suggestionAsEdit: endpoint({ method: 'POST', path: '/api/skills/suggestions/:id/as-edit', auth: 'user', owner: 'B', body: z.object({ path: RelPath }).strict(), response: SkillSuggestion, summary: 'A waiting new-skill suggestion whose name a skill already has becomes an edit suggestion to that skill (its reviewer, who may read the skill): its text replaces the skill\'s instructions (the header stays), a skill folder\'s other text files go with it.' }),
+  skillVersions: endpoint({ method: 'GET', path: '/api/skills/versions', auth: 'user', owner: 'B', query: z.object({ path: RelPath }), response: SkillVersions, summary: 'A skill\'s versions (v1, v2, …), newest first, with who saved each, its "what changed" line and the suggestion it applied; for anyone who may read the skill (404 otherwise).' }),
+  skillVersionDiff: endpoint({ method: 'GET', path: '/api/skills/versions/diff', auth: 'user', owner: 'B', query: SkillVersionRef, response: SkillVersionDiff, summary: 'What one version changed against the one before it, per file.' }),
+  setSkillVersionNote: endpoint({ method: 'PUT', path: '/api/skills/versions/note', auth: 'user', owner: 'B', body: SetSkillVersionNoteBody, response: SkillVersion, summary: 'Change a version\'s "what changed" line (people who may change the skill; audited).' }),
+  restoreSkillVersion: endpoint({ method: 'POST', path: '/api/skills/versions/restore', auth: 'user', owner: 'B', body: RestoreSkillVersionBody, response: SkillVersion, summary: 'Put a skill back as it was at one version: its files written as the caller (version history, the change notice), files added since moved to the trash; a new version "Restored vN". People who may change the skill; audited.' }),
+  skillEditDraft: endpoint({ method: 'GET', path: '/api/skills/edit', auth: 'user', owner: 'B', query: z.object({ path: RelPath }), response: SkillEditDraft, summary: 'A skill\'s text files to edit, its version now, and whether the caller may save at once or suggest.' }),
+  saveSkillEdit: endpoint({ method: 'POST', path: '/api/skills/edit/save', auth: 'user', owner: 'B', body: SaveSkillEditBody, response: SkillVersion, summary: 'Save an edit at once as a new version (the caller may change the skill): only text files the skill has; a SKILL.md that would not load is refused.' }),
+  suggestSkillEdit: endpoint({ method: 'POST', path: '/api/skills/edit/suggest', auth: 'user', owner: 'B', status: 201, body: SuggestSkillEditBody, response: SkillSuggestion, summary: 'Suggest an edit to a team or group skill the caller can read (never a guest): stored on the server with a one-line reason until a manager of its folder applies it (a new version, the suggester credited) or declines it.' }),
   rejectSkillSuggestion: endpoint({ method: 'POST', path: '/api/skills/suggestions/:id/reject', auth: 'user', owner: 'B', body: RejectSkillSuggestionBody, response: SkillSuggestion, summary: 'Turn down: a manager of the target folder turns it down; the suggester is told.' }),
   listSkillChanges: endpoint({ method: 'GET', path: '/api/admin/skill-changes', auth: 'admin', owner: 'A', query: PageQuery, response: page(SkillChange), summary: 'Every create / edit / move / delete under skills/ (people and AI), newest first.' }),
   listSkillManagers: endpoint({ method: 'GET', path: '/api/admin/skill-managers', auth: 'admin', owner: 'A', response: SkillManagersResponse, summary: 'Who manages team skills: the write rules for people and groups on skills/ and its folders.' }),

@@ -3,7 +3,7 @@
 // which live changes are worth telling the person (chat.updated notify: a card that opened, an answer that ran about a
 // minute or longer), never a person's stop, a server stop, a scheduled run or a question from Slack. Claude, Codex and the
 // API engine alike, with the fake engine through the real launcher and gate. /seen tells only a real change. The room's
-// "?" (Room.aiWaits) and the per-recipient notices of room messages are in b-rooms-markers.test.ts.
+// the per-recipient notices of room messages are in b-rooms-markers.test.ts.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { API, type Chat, type EngineId, type ServerFrame, type TurnRequest } from '@mycel/shared/api'
 import { ask, startHarness, type Harness, type TestSocket } from '../lib/b-harness'
@@ -36,7 +36,7 @@ function sse(calls: { id: string; name: string; args: unknown }[], text?: string
 
 beforeAll(async () => {
   mock = Bun.serve({ port: 0, hostname: '127.0.0.1', async fetch(req) { if (req.method === 'GET') return Response.json({ data: [{ id: 'm-1' }] }); await req.json(); const next = script.shift() ?? sse([], '(no script)'); return next === FAIL ? Response.json({ error: { message: 'provider down' } }, { status: 500 }) : new Response(next) } })
-  h = await startHarness({ name: 'b-session-markers', askUserTimeoutMs: 8000, turnTimeoutMs: 60_000 })
+  h = await startHarness({ name: 'b-session-markers', askUserTimeoutMs: 8000, stallTimeoutMs: 60_000 })
   writeApiEngine(h.ctx.config.dataDir, { baseUrl: `http://127.0.0.1:${mock.port}/v1`, model: 'm-1', label: 'M1' })
   const confs = h.rt().engines.get()
   confs.api = { baseUrl: `http://127.0.0.1:${mock.port}/v1`, model: 'm-1', label: 'M1', key: null }
@@ -74,6 +74,12 @@ const sendTo = (chatId: string, content: string, o: { window?: string; engine?: 
   h.api('alice', { window: o.window ?? W1 }).call(API.sendMessage, { params: { id: chatId }, body: { content, clientMessageId: cm(), attachmentIds: [], ...(o.engine ? { engine: o.engine } : {}) } })
 const openCard = (s: TestSocket, turnId: string) => s.next('turn.request', (f) => f.data.turnId === turnId, 15_000)
 const answerCard = (turnId: string, request: TurnRequest, answer = 'ok') => h.api('alice').call(API.answerTurn, { params: { id: turnId }, body: { kind: 'ask_user', requestId: request.requestId, answer } })
+/** The turn the person's answer to an AI question started (chat/open-questions.ts), once it is done: its answer */
+const answeredTurnDone = async (chatId: string, askingId: string) => {
+  const u = await main.next('message.created', (f) => f.data.chatId === chatId && f.data.message.role === 'user' && f.data.message.parentId === askingId, 20_000)
+  const a = await main.next('message.created', (f) => f.data.chatId === chatId && f.data.message.parentId === u.data.message.id, 20_000)
+  return (await main.next('message.done', (f) => f.data.messageId === a.data.message.id, 30_000)).data.message
+}
 /** a turn the server starts by itself for this chat (a scheduled run, a question asked in Slack) */
 const serverTurn = (chatId: string, clientKind: 'schedule' | 'slack', content: string) =>
   h.rt().createTurn({ chat: h.rt().store.chatRow(chatId)!, userId: 'alice', locale: 'en', windowId: null, clientKind, engine: 'claude-code', model: null,
@@ -224,23 +230,56 @@ describe('notify: what is worth telling', () => {
     expect((await listed(chat.id))?.unseen).toBeUndefined()
   })
 
-  test('a card opens: \'card\' with Chat.waiting in every window; its close and the turn\'s end tell nothing more', async () => {
+  // review of QA 12-02 #76: a Slack turn marks the chat seen at its end; a question it leaves open must stay news in the
+  // app (Chat.askSeen absent) until the person opens the chat there
+  test('a Slack turn that leaves a question open: the chat is not marked seen past it', async () => {
+    const chat = await newChat()
+    const t = serverTurn(chat.id, 'slack', fake({ sleep: 1500 }, { say: 'asked' }))
+    await waitFor(async () => (await listed(chat.id))?.runState === 'running', { timeoutMs: 10_000 })
+    h.ctx.db.query(`INSERT INTO open_questions (request_id, chat_id, message_id, turn_id, user_id, request, created_at)
+      VALUES (?, ?, ?, ?, 'alice', ?, ?)`).run(crypto.randomUUID(), chat.id, t.assistantMessage.id, t.turnId, JSON.stringify({ kind: 'ask_user', requestId: 'r-slack', question: 'From Slack?' }), new Date().toISOString())
+    await main.next('message.done', (f) => f.data.messageId === t.assistantMessage.id, 20_000)
+    await waitFor(async () => (await listed(chat.id))?.runState === 'idle', { timeoutMs: 10_000 })
+    const c = await listed(chat.id)
+    expect(c?.waiting).toBe(true)
+    expect(c?.askSeen).toBeUndefined()
+  })
+
+  test('a card opens: \'card\' with Chat.waiting in every window; the answer ends with the card open, and nothing more is told', async () => {
     const chat = await newChat()
     const from = other.frames.length
     const s = await sendTo(chat.id, fake({ tool: 'ask_user', args: { question: 'Which one?' }, sayResult: true }))
     const card = await openCard(main, s.turnId)
-    const opened = await until(other, chat.id, (f) => f.data.chat?.waiting === true, from)
-    expect(opened.data).toMatchObject({ notify: 'card', chat: { runState: 'running' } })
-    // /seen never clears a card's wait, and tells nobody (nothing finished is unseen)
-    const mark = other.frames.length
+    const opened = await until(other, chat.id, (f) => f.data.notify === 'card', from)
+    expect(opened.data.chat).toMatchObject({ waiting: true, runState: 'running' })
+    // the AI's question waits after its answer ends (chat/open-questions.ts): the chat still waits for the person
+    await main.next('message.done', (f) => f.data.messageId === s.assistantMessage.id, 20_000)
+    expect((await runEnd(other, chat.id, from)).data.chat).toMatchObject({ waiting: true })
+    // /seen never clears a card's wait
     expect((await h.api('alice').call(API.markChatSeen, { params: { id: chat.id } })).waiting).toBe(true)
     const m2 = other.frames.length
-    expect(m2).toBe(mark)
     await answerCard(s.turnId, card.data.request)
     await until(other, chat.id, (f) => f.data.chat !== null && f.data.chat.waiting === undefined, m2)
-    await main.next('message.done', (f) => f.data.messageId === s.assistantMessage.id, 20_000)
-    await runEnd(other, chat.id, m2)
+    await answeredTurnDone(chat.id, s.assistantMessage.id)
     expect(updates(other, chat.id, from).filter((f) => f.data.notify).map((f) => f.data.notify)).toEqual(['card'])
+  })
+
+  // QA 12-04 #76: the "?" of a card waiting inside a running answer's call stayed on 트리나 after the person had seen it
+  test('a card in a running answer, seen on screen: askSeen (트리나 stops counting it); a card shown after that is news', async () => {
+    const chat = await newChat()
+    const s = await sendTo(chat.id, fake({ sleep: 4000 }, { say: 'done' }))
+    await waitFor(() => !!h.rt().execFor(s.turnId), { timeoutMs: 10_000 })
+    const exec = h.rt().execFor(s.turnId)!
+    const ask = (question: string) => ({ kind: 'ask_user', requestId: 'q-' + crypto.randomUUID(), question }) as TurnRequest
+    void exec.waitForPerson(ask('First?'), { timeoutMs: 3000 })
+    await waitFor(async () => (await listed(chat.id))?.waiting === true, { timeoutMs: 5000 })
+    expect((await listed(chat.id))?.askSeen).toBeUndefined()
+    await Bun.sleep(5)
+    const after = await h.api('alice').call(API.markChatSeen, { params: { id: chat.id } })
+    expect(after).toMatchObject({ waiting: true, askSeen: true, runState: 'running' })
+    await Bun.sleep(5)
+    void exec.waitForPerson(ask('Second?'), { timeoutMs: 3000 })
+    expect((await listed(chat.id))?.askSeen).toBeUndefined()
   })
 
   test('a card one desktop window shows alone: that window hears \'card\'; no list changes, no other window hears it', async () => {
@@ -285,9 +324,10 @@ describe('every engine alike', () => {
     const from = other.frames.length
     const s = await sendTo(chat.id, fake({ tool: 'ask_user', args: { question: 'Codex asks' }, sayResult: true }))
     const card = await openCard(main, s.turnId)
-    expect((await until(other, chat.id, (f) => f.data.chat?.waiting === true, from)).data.notify).toBe('card')
-    await answerCard(s.turnId, card.data.request)
+    expect((await until(other, chat.id, (f) => f.data.notify === 'card', from)).data.chat?.waiting).toBe(true)
     await main.next('message.done', (f) => f.data.messageId === s.assistantMessage.id, 20_000)
+    await answerCard(s.turnId, card.data.request)
+    await answeredTurnDone(chat.id, s.assistantMessage.id)
     expect((await listed(chat.id))?.lastOutcome).toBeUndefined()
     await ask(h, main, 'alice', chat.id, fake({ fail: 'codex fell over' }))
     expect(await listed(chat.id)).toMatchObject({ unseen: true, lastOutcome: 'error' })
@@ -299,11 +339,14 @@ describe('every engine alike', () => {
     const from = other.frames.length
     const s = await sendTo(chat.id, 'please ask me', { engine: 'api' })
     const card = await openCard(main, s.turnId)
-    expect((await until(other, chat.id, (f) => f.data.chat?.waiting === true, from)).data.notify).toBe('card')
-    expect(await listed(chat.id)).toMatchObject({ engine: 'api', waiting: true })
-    await answerCard(s.turnId, card.data.request)
+    expect((await until(other, chat.id, (f) => f.data.notify === 'card', from)).data.chat?.waiting).toBe(true)
     const d = await main.next('message.done', (f) => f.data.messageId === s.assistantMessage.id, 20_000)
     expect(d.data.status).toBe('done')
+    // its answer ended on the question: the card still waits
+    expect(await listed(chat.id)).toMatchObject({ engine: 'api', waiting: true })
+    script.push(sse([], 'API answered.'))
+    await answerCard(s.turnId, card.data.request)
+    expect((await answeredTurnDone(chat.id, s.assistantMessage.id)).content).toBe('API answered.')
     expect(await listed(chat.id)).toMatchObject({ unseen: true })
     expect((await listed(chat.id))?.lastOutcome).toBeUndefined()
 

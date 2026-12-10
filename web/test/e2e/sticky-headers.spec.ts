@@ -6,6 +6,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { CSRF_HEADER } from '@mycel/shared/api'
 import { DICTS } from '../../src/i18n'
 import { reset, signIn } from './helpers'
+import { navTop } from './nav'
 
 const t = DICTS.en
 const WIDE = { width: 1360, height: 560 }
@@ -36,19 +37,24 @@ async function staysPut(header: Locator, line = true) {
 }
 
 for (const [name, size] of [['wide', WIDE], ['phone', PHONE]] as const) {
-  test(`MCP keeps its title row at the top in Admin and in Settings (${name})`, async ({ page }) => {
+  test(`Connectors keeps its title row at the top in Admin (${name})`, async ({ page }) => {
     await page.setViewportSize(size)
     await start(page)
-    for (const path of ['/admin/connectors', '/settings/connectors']) {
+    // the person's Connectors is a section of Settings (QA TC-400): its top scrolls with Settings' column like every
+    // section's (a phone: the test below); Admin keeps its row
+    for (const path of ['/admin/connectors']) {
       await page.goto(path)
       const header = page.getByTestId('connectors-header')
-      // the same noun in Admin and in Settings; Discover is on the page under the connections
-      await expect(header.getByRole('heading', { name: /^(연결한 서비스|Connected apps)$/ })).toBeVisible()
+      // Admin keeps its own name (Connected apps); the page is Connectors (a phone's top bar says it there); the cards are under it
+      await expect(header.getByRole('heading', { name: path.startsWith('/admin') ? /^(연결한 서비스|Connected apps)$/ : /^(커넥터|Connectors)$/ })).toBeAttached()
       await expect(page.getByTestId('connector-card').first()).toBeVisible()
-      await staysPut(header)
+      // every Discover row, so the page is long enough to scroll
+      if (await page.getByTestId('connector-show-all').count()) await page.getByTestId('connector-show-all').click()
+      // Admin's title row gets its hairline once scrolled; the page's own full-width bar has its line all along
+      await staysPut(header, path.startsWith('/admin'))
       await expect(header.getByTestId('connector-search')).toBeInViewport()
-      // it looks transparent: filled with exactly the surface it sits on (the Settings panel, or the page)
-      const surface = path.startsWith('/settings') ? page.getByRole('dialog', { name: t['settings.title'] }) : page.locator('body')
+      // it looks transparent: filled with exactly the surface it sits on (the page)
+      const surface = page.locator('body')
       expect(await header.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await surface.evaluate((el) => getComputedStyle(el).backgroundColor))
       // a control that gets focus near the top scrolls into view below the row, not under it
       const first = page.getByTestId('connector-add').first()
@@ -56,12 +62,20 @@ for (const [name, size] of [['wide', WIDE], ['phone', PHONE]] as const) {
       await expect(first).toBeFocused()
       await expect.poll(async () => (await first.boundingBox())!.y - ((await header.boundingBox())!.y + (await header.boundingBox())!.height)).toBeGreaterThanOrEqual(0)
     }
-    // Settings is a dialog: its top bar stays where it is; only the section beside the list scrolls. On a phone the bar
-    // names the section and the dialog's title is for screen readers only (SettingsDialog)
-    const dialog = page.getByRole('dialog', { name: t['settings.title'] })
-    await expect(name === 'phone' ? dialog.getByTestId('settings-section-title') : dialog.getByRole('heading', { name: t['settings.title'] })).toBeInViewport()
   })
 }
+
+test("a phone's Settings › Connectors scrolls its description, search and 'Add custom connector' away with the list (TC-262)", async ({ page }) => {
+  await page.setViewportSize(PHONE)
+  await start(page)
+  await page.goto('/settings/connectors')
+  const header = page.getByTestId('connectors-header')
+  await expect(page.getByTestId('connector-card').first()).toBeVisible()
+  const box = scroller(page.getByTestId('connector-card').first())
+  await box.evaluate((el) => el.scrollTo(0, el.scrollHeight))
+  await expect.poll(() => box.evaluate((el) => el.scrollTop)).toBeGreaterThan(40)
+  await expect(header.getByTestId('connector-search')).not.toBeInViewport()
+})
 
 test('Team skills keeps its title, tabs and search at the top while the list scrolls', async ({ page }) => {
   await start(page)
@@ -84,18 +98,28 @@ test("Projects and a project's page keep their top bar while the page scrolls", 
     expect(r.status()).toBe(201)
     id ||= ((await r.json()) as { id: string }).id
   }
-  for (const size of [{ width: 1360, height: 300 }, { width: 390, height: 480 }]) {
-    await page.setViewportSize(size)
-    await page.goto('/projects')
-    const bar = page.locator('[data-sticky-header]').filter({ has: page.getByRole('heading', { level: 1, name: t['projects.title'] }) })
-    await expect(page.getByTestId('project-new')).toBeVisible()
-    await staysPut(bar, false)
-    await expect(page.getByTestId('project-new')).toBeInViewport()
-    await page.goto(`/projects/${id}`)
-    const top = page.getByTestId('project-topline')
-    await expect(top.getByTestId('project-menu')).toBeVisible()
-    await staysPut(top, false)
-    await expect(top.getByTestId('project-menu')).toBeInViewport()
+  await page.setViewportSize({ width: 1360, height: 300 })
+  await page.goto('/projects')
+  const bar = page.locator('[data-sticky-header]').filter({ has: page.getByRole('heading', { level: 1, name: t['projects.title'] }) })
+  await expect(page.getByTestId('project-new')).toBeVisible()
+  await staysPut(bar, false)
+  await expect(page.getByTestId('project-new')).toBeInViewport()
+  await page.goto(`/projects/${id}`)
+  const top = page.getByTestId('project-topline')
+  await expect(top.getByTestId('project-menu')).toBeVisible()
+  await staysPut(top, false)
+  await expect(top.getByTestId('project-menu')).toBeInViewport()
+  // a phone: the top bar (프로젝트's title; a project's "···", QA TC-254) stays while the page scrolls under it
+  await page.setViewportSize({ width: 390, height: 480 })
+  for (const [to, action, inPage] of [['/projects', 'topbar-title', 'projects-panel-row'], [`/projects/${id}`, 'project-menu', 'project-chats']] as const) {
+    await page.goto(to)
+    const button = page.getByTestId('phone-page-bar').getByTestId(action)
+    await expect(button).toBeVisible()
+    const area = scroller(page.getByTestId(inPage).first())
+    expect(await area.evaluate((el) => el.scrollHeight > el.clientHeight + 40)).toBe(true)
+    await area.evaluate((el) => el.scrollTo(0, el.scrollHeight))
+    await expect.poll(() => area.evaluate((el) => el.scrollTop)).toBeGreaterThan(40)
+    await expect(button).toBeInViewport()
   }
 })
 
@@ -103,7 +127,8 @@ test('the page itself never scrolls: a long page scrolls inside, the sidebar and
   await start(page)
   for (const size of [{ width: 1468, height: 700 }, { width: 390, height: 700 }]) {
     await page.setViewportSize(size)
-    for (const path of ['/admin/settings', '/admin/connectors']) {
+    // a phone: Team settings is a list of its groups; its AI engine group is the long page there
+    for (const path of [size.width < 768 ? '/admin/settings/ai' : '/admin/settings', '/admin/connectors']) {
       await page.goto(path)
       await expect(page.getByTestId('admin-content')).toBeVisible()
       if (path === '/admin/connectors') await page.getByTestId('connector-show-all').click()
@@ -117,13 +142,13 @@ test('the page itself never scrolls: a long page scrolls inside, the sidebar and
       expect(await page.evaluate(() => document.scrollingElement!.scrollHeight)).toBeLessThanOrEqual(size.height)
       // what stays put is still whole: the sidebar's first item (wide) or the phone's top bar, and the Admin menu
       if (size.width >= 768) {
-        const first = (await page.getByTestId('new-chat').boundingBox())!
+        const first = (await navTop(page).boundingBox())!
         expect(first.y).toBeGreaterThanOrEqual(0)
+        expect((await page.getByTestId('admin-menu').boundingBox())!.y).toBeGreaterThanOrEqual(0)
       } else {
-        // Admin is a page under the 나 tab: its top bar has ‹ (no ☰ there)
-        expect((await page.getByTestId('topbar-back').boundingBox())!.y).toBeGreaterThanOrEqual(0)
+        // a phone: Admin's page has its own bar with ‹ (no ☰, no menu: the list is a step back)
+        expect((await page.getByTestId('admin-back').boundingBox())!.y).toBeGreaterThanOrEqual(0)
       }
-      expect((await page.getByTestId('admin-menu').boundingBox())!.y).toBeGreaterThanOrEqual(0)
     }
   }
 })

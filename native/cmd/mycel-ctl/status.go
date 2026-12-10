@@ -2,17 +2,22 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
+	"mycel/native/internal/bundle"
 	"mycel/native/internal/fwstatus"
 	"mycel/native/internal/plan"
 )
@@ -27,16 +32,29 @@ type Status struct {
 	Firewall    *fwstatus.Status  `json:"firewall"`
 	FirewallOK  bool              `json:"firewallOk"`
 	FirewallErr string            `json:"firewallError,omitempty"`
-	Plan        *plan.Limits      `json:"plan"`
-	PlanFile    bool              `json:"planFile"`
-	PlanErr     string            `json:"planError,omitempty"`
-	Disk        map[string]any    `json:"disk"`
-	Health      map[string]any    `json:"health"`
-	History     []json.RawMessage `json:"history"`
+	// FirewallLive: what the kernel holds now (`nft -j list table`, the same check as `firewall apply`); nil when the
+	// status file already failed. The file alone said "loaded" after `nft flush ruleset` (QA TC-310).
+	FirewallLive *bool             `json:"firewallLive,omitempty"`
+	Plan         *plan.Limits      `json:"plan"`
+	PlanFile     bool              `json:"planFile"`
+	PlanErr      string            `json:"planError,omitempty"`
+	Disk         map[string]any    `json:"disk"`
+	Health       map[string]any    `json:"health"`
+	History      []json.RawMessage `json:"history"`
+	// ServerStopped: app/state.json blocked — the bootstrap stopped starting the server because no version can run
+	// (the old version cannot read the database a newer one migrated); nil while it runs or retries
+	ServerStopped json.RawMessage `json:"serverStopped,omitempty"`
+	// Liveness: app/state.json liveness — the bootstrap's watchdog gave up restarting a server that keeps hanging
+	// (mycel-bootstrap watchdog.go); nil until then, cleared by its next healthy answer
+	Liveness json.RawMessage `json:"liveness,omitempty"`
 	// Updates: automatic updates and unsigned versions (update audit P3: both used to be invisible)
 	Updates *UpdateSettings `json:"updates"`
 	// SystemPackages: the one list's sync (sync.go); nil on a server from before the list
 	SystemPackages *SystemPackagesStatus `json:"systemPackages,omitempty"`
+	// RootUnfinished: root files that are not the ones of root/VERSION's release (an update stopped while it
+	// replaced them one by one and wrote root/VERSION last: a reset or power cut, QA TC-340); empty when they all match
+	// or that release's version folder is gone
+	RootUnfinished []string `json:"rootUnfinished,omitempty"`
 }
 
 // SystemPackagesStatus is the sync of the list in root/ (root/packages.synced against root/packages.json).
@@ -82,6 +100,28 @@ func cmdStatus(e *env, args []string) (int, error) {
 		fmt.Fprintf(e.stdout, "  plan: %s, %d concurrent, turn %d MiB, converters %d MiB\n", orNone(s.Plan.Plan), s.Plan.MaxConcurrency, s.Plan.TurnMaxMiB, s.Plan.ConvMiB)
 	}
 	fmt.Fprintf(e.stdout, "  disk: %v%% used\n  health: %v\n", s.Disk["percent"], s.Health)
+	if s.ServerStopped != nil {
+		var b struct{ Version, Since, Detail string }
+		_ = json.Unmarshal(s.ServerStopped, &b)
+		fmt.Fprintf(e.stdout, "  SERVER STOPPED at %s since %s: %s\n", b.Version, b.Since, b.Detail)
+	}
+	if s.Liveness != nil {
+		var l struct {
+			GaveUp        bool
+			Since, Detail string
+		}
+		_ = json.Unmarshal(s.Liveness, &l)
+		if l.GaveUp {
+			fmt.Fprintf(e.stdout, "  SERVER HANGS: the watchdog stopped restarting it since %s: %s (restart it by hand: systemctl restart %s-server)\n", l.Since, l.Detail, s.ID)
+		}
+	}
+	if len(s.RootUnfinished) > 0 {
+		if updateRunning(e.root(".update.lock")) {
+			fmt.Fprintf(e.stdout, "  an update is running now: it is replacing the root files (%s so far)\n", strings.Join(s.RootUnfinished, ", "))
+		} else {
+			fmt.Fprintf(e.stdout, "  AN UPDATE DID NOT FINISH: some root files (%s) are not those of %s, the version in root/VERSION. %s\n", strings.Join(s.RootUnfinished, ", "), orNone(s.RootVersion), rerunHint)
+		}
+	}
 	printUpdateSettings(e.stdout, s.Updates, in, in.Systemd && fileExists(systemdRunDir))
 	if s.SystemPackages != nil {
 		fmt.Fprintf(e.stdout, "  system packages: %s\n", s.SystemPackages.Summary)
@@ -114,6 +154,62 @@ func rootVersion(e *env) string {
 	return strings.TrimSpace(string(b))
 }
 
+// rerunHint: what finishes an update that stopped while it replaced root files. The command that started it first: an
+// update from a kit newer than the feed is finished only by that kit, and `mycel-ctl update` alone installs the feed's
+// release, so it would say "already at" (QA TC-340 retest).
+const rerunHint = "Run the same command again: if the update came from a kit (sudo ./install-linux.sh update --from . in the kit's folder), run that again in the same folder; otherwise sudo mycel-ctl update (with the same --version if you gave one)"
+
+// rootUnfinished lists the root files (programs, scripts, unit templates) whose content differs from the copy in
+// app/versions/<root/VERSION>/root/ (the files an update replaces one by one, update.go updateRoot). A file missing in
+// root/ is not counted (the installer leaves some of the kit's root files out), and no version folder means no check.
+// The version folders belong to the server account: no link is followed and only regular files are read (a planted
+// link to a FIFO or /dev/zero must not hang a status run as root).
+func rootUnfinished(e *env, rv string) []string {
+	if rv == "" || !bundle.ValidVersion(rv) {
+		return nil
+	}
+	kit := e.base
+	for _, c := range []string{"app", "versions", rv, "root"} {
+		kit = filepath.Join(kit, c)
+		if st, err := os.Lstat(kit); err != nil || !st.IsDir() {
+			return nil
+		}
+	}
+	var out []string
+	_ = filepath.WalkDir(kit, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return nil
+		}
+		rel, _ := filepath.Rel(kit, p)
+		want, ok := hashRegular(p)
+		if !ok {
+			return nil
+		}
+		if have, ok := hashRegular(e.root(rel)); ok && have != want {
+			out = append(out, rel)
+		}
+		return nil
+	})
+	return out
+}
+
+// hashRegular is the sha256 of a regular file opened without following a link and without blocking (a FIFO).
+func hashRegular(p string) (string, bool) {
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return "", false
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", false
+	}
+	return hex.EncodeToString(h.Sum(nil)), true
+}
+
 func unitNames(id string) []string {
 	return []string{id + "-firewall.service", id + "-firewall.timer", id + "-launcher.service", id + "-server.service", id + "-update.service", id + "-update.timer"}
 }
@@ -121,6 +217,7 @@ func unitNames(id string) []string {
 func collectStatus(e *env, in *Install) Status {
 	s := Status{ID: in.ID, Base: in.Base, Version: currentVersion(in.Base), RootVersion: rootVersion(e), Units: map[string]string{}, History: []json.RawMessage{},
 		Updates: collectUpdateSettings(e, in)}
+	s.RootUnfinished = rootUnfinished(e, s.RootVersion)
 	if line, synced, pending := syncStatus(e, e.now()); line != "" {
 		s.SystemPackages = &SystemPackagesStatus{Summary: line, List: listSum(e), Pending: pending, Synced: synced}
 	}
@@ -136,8 +233,18 @@ func collectStatus(e *env, in *Install) Status {
 		s.Firewall = fw
 		if err := fw.Check(e.now(), fw.EngineUID, in.ProxyPort); err != nil {
 			s.FirewallErr = err.Error()
+		} else if c, lerr := firewallLiveCheck(e); lerr != nil {
+			// the file says loaded, the kernel does not hold the table (another tool flushed it) or holds another one:
+			// recorded in the status file like `firewall status`, so the launcher refuses turns from the file too
+			live := false
+			s.FirewallLive, s.FirewallErr = &live, "the table is not in effect now: "+lerr.Error()
+			if c != nil {
+				s.Firewall = failStatus(c, e.now(), s.FirewallErr)
+				_ = fwstatus.Write(e.statusFile(), s.Firewall)
+			}
 		} else {
-			s.FirewallOK = true
+			live := true
+			s.FirewallLive, s.FirewallOK = &live, true
 		}
 	}
 	if l, ok, err := plan.Load(e.root("plan.json")); err != nil {
@@ -157,9 +264,17 @@ func collectStatus(e *env, in *Install) Status {
 	s.Health = health(in.Port, 3*time.Second)
 	if b, err := os.ReadFile(filepath.Join(in.Base, "app", "state.json")); err == nil {
 		var st struct {
-			History []json.RawMessage `json:"history"`
+			History  []json.RawMessage `json:"history"`
+			Blocked  json.RawMessage   `json:"blocked"`
+			Liveness json.RawMessage   `json:"liveness"`
 		}
 		if json.Unmarshal(b, &st) == nil {
+			if len(st.Blocked) > 0 && string(st.Blocked) != "null" {
+				s.ServerStopped = st.Blocked
+			}
+			if len(st.Liveness) > 0 && string(st.Liveness) != "null" {
+				s.Liveness = st.Liveness
+			}
 			h := st.History
 			if len(h) > 5 {
 				h = h[len(h)-5:]
@@ -182,7 +297,15 @@ func health(port int, timeout time.Duration) map[string]any {
 	defer r.Body.Close()
 	var h map[string]any
 	b, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
-	if json.Unmarshal(b, &h) != nil || r.StatusCode != 200 {
+	if json.Unmarshal(b, &h) == nil && r.StatusCode == 503 && h["status"] == "migrating" {
+		// the server is updating its database before it starts (server/src/system/migrate-start.ts)
+		out := map[string]any{"ok": false, "status": "migrating", "error": "updating its database"}
+		if v, ok := h["version"].(string); ok {
+			out["version"] = v
+		}
+		return out
+	}
+	if h == nil || r.StatusCode != 200 {
 		return map[string]any{"ok": false, "error": fmt.Sprintf("HTTP %d", r.StatusCode)}
 	}
 	out := map[string]any{"ok": h["ok"] == true}

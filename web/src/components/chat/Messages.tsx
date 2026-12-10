@@ -6,71 +6,121 @@
 // rooms/SendHere.tsx), regenerate, branch switch. A side chat's question shows without the thread its quote names
 // (shared rooms.ts hideThreadRef), in copy and edit too (an edit keeps it while the quote's header stays).
 // Like Claude: an answer is plain text in the column, with no picture beside it; its actions stay under the newest
-// answer and show on older ones when the pointer or focus is on them. A phone has no hover: there a message's actions
-// (copy, edit, retry) show once the message is tapped, the newest answer's always; until then they are hidden from
-// sight only (screen readers and a keyboard still reach them), and the branch switch ("‹ 1 / 2 ›") always shows.
+// answer and show on older ones when the pointer or focus is on them. A touch screen has no hover: there a long press on
+// a message opens its actions as one sheet, the same sheet as every message's (components/messages/MessageActions.tsx);
+// on a phone the row stays under the newest answer only, the others are hidden from sight only (screen readers and a
+// keyboard still reach them), and the branch switch ("‹ 1 / 2 ›") always shows. A tap shows nothing.
 // A file sent with a message is a small card above the bubble: its name, its type and its size; a picture is its
 // thumbnail, which opens the image viewer (components/ImageViewer.tsx), with the chat's other pictures by ← →.
 // A shared project chat (docs/DECISIONS.md "Shared project chats"): every question, mine too, has its sender's picture
 // and name above it, and edit, regenerate and "대화방에 보내기" are only on what I asked myself. An answer hidden from me
 // there (Message.withheld: it used something I cannot open, and I did not see the chat then) is one faint line in its
 // place, the rooms' words ("볼 수 없는 자료를 참고한 답이라 가려졌어요"), with only its branch switch.
+import { tileUpdated, updatedLine } from '../../lib/chatFileVersions'
+import { useTeamPlace } from '../../lib/teamPlace'
 import clsx from 'clsx'
-import { AlertTriangle, BookmarkPlus, ChevronDown, ChevronLeft, ChevronRight, CirclePause, History, Info, Loader2, MessageSquareShare, Paperclip, Pencil, Play, RotateCcw, Shapes, Square } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePause, History, Info, Loader2, MessagesSquare, Paperclip, Play, Shapes, Square } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, chatErrorReason, ERROR_MESSAGES, hideThreadRef, isDefaultErrorMessage, sideQuoteOf, skillLabel, type Attachment, type EngineId, type SideQuote, type Step, type UserRef } from '@mycel/shared/api'
-import { thumbnailUrl } from '../../lib/api'
-import { answerHtml } from '../../lib/richCopy'
+import { DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, answerEndsInFailure, chatErrorReason, ERROR_MESSAGES, hideThreadRef, isDefaultErrorMessage, sideQuoteOf, skillLabel, type Attachment, type EngineId, type ReplyQuote, type SideQuote, type UserRef } from '@mycel/shared/api'
+import { chatFileUrl, fileUrl, startDownload, thumbnailUrl } from '../../lib/api'
+import { answerHtml } from '../LazyMarkdown'
 import { formAnswers } from '../../lib/skillForm'
 import { skillByName, splitCommand, useSkillList } from '../../lib/skillTitles'
-import { formatSize } from '../../lib/format'
-import { openArtifact, openTeamFile, useSidePanel } from '../../lib/sidePanel'
+import { useAutoGrow } from '../../lib/autoGrow'
+import { formatNumber, formatResetDay, formatResetTime, formatSize } from '../../lib/format'
+import { openArtifact, useSidePanel } from '../../lib/sidePanel'
+import { openMessageFile } from '../../lib/messageFiles'
 import { TEAM_FILE_DRAG_TYPE } from '../../lib/teamAttach'
 import { useChatArtifacts } from '../../lib/useArtifacts'
+import { artifactDocSteps, useChatArtifactDocs } from '../../lib/useChatArtifactDocs'
+import { ArtifactDocCards } from './ArtifactDocCard'
 import { useLocale, useT } from '../../i18n'
-import { useChats, useQueuePosition } from '../../store/chats'
+import { useChats, useProviderBusy, useQueueHeld, useQueuePosition } from '../../store/chats'
 import { useMessageBuild } from '../../store/deckBuilds'
 import { readsForDeck } from '../../lib/deckProgress'
 import { useAiAccess } from '../../store/aiAccess'
 import { canChooseEngine, useMe } from '../../store/session'
+import { demoAnswerText } from '../../lib/freeRoam'
+import { useFreeRoam } from '../../store/demo'
+import { meGuest } from '../../lib/guests'
 import { useEngines } from '../../store/engines'
 import { toast } from '../../store/ui'
 import { useAvatarOf, useNameOf, usePeopleList } from '../../store/people'
 import type { ViewMessage } from '../../store/thread'
+import { StepShownImages, stepImages } from '../../lib/stepImages'
 import { TYPE_LABEL } from '../artifactLabels'
 import { Avatar } from '../Avatar'
-import { Markdown } from '../Markdown'
+import { Markdown } from '../LazyMarkdown'
 import AiAccessButton from './AiAccessButton'
-import { isNoAiReason, noAiErrorKey } from '../../lib/aiAccess'
-import { Button, CopyButton, IconButton, inputCls } from '../ui'
-import AskCard from './AskCard'
+import NotReadyButton from './NotReadyButton'
+import { isNoAiReason } from '../../lib/aiAccess'
+import { adminPath, chatErrorText, usageLimitOf, usageLimitText } from '../../lib/chatErrors'
+import { Button, IconButton, inputCls, useMediaQuery } from '../ui'
+import AskCard, { BatchCard } from './AskCard'
+import { gathers, groupCards, groupKey, showsAsBatch } from '../../lib/cardBatch'
+import TodoCard, { todoStepOf } from './TodoCard'
+import ShareCard from './ShareCard'
+import TeamFolderCard from './TeamFolderCard'
+import MyFoldersCard from './MyFoldersCard'
+import PostedCard from './PostedCard'
+import ScheduledCard from './ScheduledCard'
 import ConnectCard from './ConnectCard'
 import { SecretWarning, useSecretHold } from './SecretWarning'
 import SuggestSkillDialog from '../SuggestSkillDialog'
+import ProblemReportSheet, { type ReportedAnswer } from '../ProblemReportSheet'
 import ShareToRoom from './ShareToRoom'
+import { openSendToSlack, useSlackLinked } from '../SendToSlack'
+import { isProjectRoom } from '../../lib/rooms'
+import { useRooms } from '../../store/rooms'
+import { roomsHiddenFor } from '../../lib/teamChat'
 import { SendHere, SendHereNote, type SentHere } from '../rooms/SendHere'
-import { keepThreadRef, type SendTarget } from '../../lib/sideChatSend'
+import { ActionIcon, MessageActions, MessageActionSheet, useMessagePress, type MessageAction } from '../messages/MessageActions'
+import { keepThreadRef, shownQuestion, type SendTarget } from '../../lib/sideChatSend'
 import FileSummary from './FileSummary'
 import SourcesList from './SourcesList'
-import Steps, { StepPostView } from './Steps'
+import { StepFixes } from './StepFix'
+import Steps, { StepMemoryOwn, StepPostView, stepsGotPast, stepsTriedAgain } from './Steps'
+import { AnswerUndo, AnswerUndoContext, undoableSteps, useRestoredTrash } from './stepUndo'
+import { answerFlow, type FlowItem } from '../../lib/answerFlow'
 import DeckProgress from './DeckProgress'
 import { SkillChip } from './SkillChip'
 import { copyRoomIds, WithRoomNames } from '../RoomNames'
 import { fromWire, toWire } from '../../lib/roomRefs'
 import { ENGINE_LABEL, EngineOptions, type EnginePick } from './EngineMenu'
+import { EngineSheet } from './EngineSheet'
+import { usePopoverFit } from '../../lib/popoverFit'
 import { Tooltip } from '../Tooltip'
 import { useViewerItem } from '../ImageViewer'
-import { attachmentItem } from '../../lib/imageViewer'
+import { attachmentItem, chatFileItem } from '../../lib/imageViewer'
+import { itemImage, teamFileLink } from '../../lib/fileMenu'
+import { useFileMenu } from '../FileMenu'
+import { ThreadLine } from '../ThreadLine'
+import { capBlankLines } from '../../lib/blankLines'
+import { GroupHead, MoreMenu, QuoteBlock, ReplyButton } from './GroupChat'
+import { formatTime as formatClock } from '../../lib/format'
+import { aiName } from '../../lib/tabs'
+import { AiMark } from '../rooms/AiFace'
+
+/** One tile per file in an answer (QA rerun E: the same file showed as three identical tiles when the AI attached it
+ * again, once per change): the same attachment id, or a tile that would look the same (name, size and kind), once, the
+ * last one kept (the newest). A chat file has no path, so two versions of the same name and size are one tile too. */
+export function uniqueTiles<A extends { id: string; name: string; size: number; kind: string }>(list: readonly A[]): A[] {
+  const key = (a: A) => `${a.name}\u0000${a.size}\u0000${a.kind}`
+  const lastId = new Map<string, number>()
+  const lastLook = new Map<string, number>()
+  list.forEach((a, i) => { lastId.set(a.id, i); lastLook.set(key(a), i) })
+  return list.filter((a, i) => lastId.get(a.id) === i && lastLook.get(key(a)) === i)
+}
 
 export { ENGINE_LABEL }
 
 /** a message's actions on a screen with a mouse: shown while the pointer or focus is on the message */
 const ON_HOVER = 'transition [@media(hover:hover)]:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'
-/** a message's actions on a phone (a touch screen under 768px) until the message is tapped: out of sight and out of the
- * way of the finger (not an invisible button that takes the tap), but still read by a screen reader and shown once a
- * keyboard's focus is in them */
-export const UNTIL_TAP = 'max-md:pointer-coarse:not-focus-within:sr-only'
+/** a message's actions on a phone (a touch screen under 768px), where its long press opens them as a sheet: out of sight
+ * and out of the way of the finger (not an invisible button that takes the touch), but still read by a screen reader and
+ * shown once a keyboard's focus is in them */
+export const IN_SHEET = 'max-md:pointer-coarse:not-focus-within:sr-only'
 
 /** "notes.txt" -> "TXT": the file's type on its card (none for a name without one) */
 const typeOf = (name: string) => {
@@ -78,6 +128,13 @@ const typeOf = (name: string) => {
   const ext = dot > 0 ? name.slice(dot + 1) : ''
   return ext && ext.length <= 5 ? ext.toUpperCase() : ''
 }
+
+/** The failed answers whose words send a member to an admin (no AI, the AI not ready; the monthly limit is the error
+ * code budget_exceeded): a guest reads "ask the person who invited you" instead (lib/guests.ts). */
+// (a guest with their own sign-in reads the member's "connect your own" for the no-AI ones, with its button)
+// guest_no_ai: the server never lets this guest's turn start here (their AI choice cannot answer on this team); it reads
+// the same, as a known state: a calm notice and no Try again (QA TC-7050)
+const GUEST_ASKS: ReadonlySet<string> = new Set(['no_credential', 'credential_unusable', 'engine_missing', 'guest_no_ai'])
 
 export function BranchNav({ m, onSelect, disabled }: { m: ViewMessage; onSelect: (id: string) => void; disabled?: boolean }) {
   const t = useT()
@@ -88,7 +145,7 @@ export function BranchNav({ m, onSelect, disabled }: { m: ViewMessage; onSelect:
       <IconButton label={t('chat.prevBranch')} disabled={disabled || index === 0} onClick={() => onSelect(siblingIds[index - 1]!)}>
         <ChevronLeft size={14} />
       </IconButton>
-      <span className="tabular-nums" data-testid="branch-label">
+      <span className="whitespace-nowrap tabular-nums" data-testid="branch-label">
         {index + 1} / {count}
       </span>
       <IconButton label={t('chat.nextBranch')} disabled={disabled || index >= count - 1} onClick={() => onSelect(siblingIds[index + 1]!)}>
@@ -98,16 +155,26 @@ export function BranchNav({ m, onSelect, disabled }: { m: ViewMessage; onSelect:
   )
 }
 
-export function AttachmentView({ a, align = 'end' }: { a: Attachment; align?: 'start' | 'end' }) {
+/** `chatId`: the chat the message is in (a file kept with a chat shared with people opens through it) */
+export function AttachmentView({ a, align = 'end', chatId }: { a: Attachment; align?: 'start' | 'end'; chatId?: string }) {
   const t = useT()
   const locale = useLocale()
+  const place = useTeamPlace()
   const [thumbFailed, setThumbFailed] = useState(false)
   // the soft box holds the place while the thumbnail loads; then a picture with transparency sits on the page itself
   const [thumbLoaded, setThumbLoaded] = useState(false)
   const team = a.source === 'team'
+  // a file from the computer kept with a chat shared with people: read through the chat, no team path (no link)
+  const kept = a.source === 'chat' && !!chatId
+  const item = (meta?: Parameters<typeof attachmentItem>[1]) => (kept ? chatFileItem(chatId!, a, meta) : attachmentItem(a, meta))
   // a picture opens the image viewer (the chat's other pictures by ← →), any other file the side panel
   const picture = a.kind === 'image' && !thumbFailed && !(team && a.unavailable)
-  const viewer = useViewerItem(picture ? (meta) => attachmentItem(a, meta) : null)
+  const viewer = useViewerItem(picture ? (meta) => item(meta) : null)
+  // its right-click menu (components/FileMenu.tsx): 이미지 복사 (a picture), 링크 복사 (the team file), 내려받기; none
+  // for a file that is gone. No 트리나에게 묻기: this chat is the place to ask
+  const fileMenu = useFileMenu(team && a.unavailable ? null : kept
+    ? { name: a.name, image: picture ? itemImage(item()) : null, download: () => startDownload(chatFileUrl(chatId!, a.id, { download: '1' }), a.name) }
+    : { name: a.name, image: picture ? itemImage(attachmentItem(a)) : null, link: teamFileLink(a.path), teamFile: a.path, download: () => startDownload(fileUrl(a.path), a.name) })
   // a team file that was deleted or that the person can no longer open: the server sent nothing about it
   if (team && a.unavailable)
     return (
@@ -118,22 +185,29 @@ export function AttachmentView({ a, align = 'end' }: { a: Attachment; align?: 's
   if (picture)
     return (
       // the same box as a file card, so a tiny or a large image keeps the row even; the image fills it (cropped)
+      <>
       <Tooltip label={t('common.previewNamed', { name: a.name })}>
-        <button type="button" ref={viewer.ref} onClick={viewer.open} className={clsx('h-24 w-36 max-w-full shrink-0 overflow-hidden rounded-xl border border-line sm:w-44', align === 'end' && 'self-end')} aria-label={t('common.previewNamed', { name: a.name })} data-testid="attachment-image">
+        <button type="button" ref={viewer.ref} onClick={(e) => !fileMenu.guard(e) && viewer.open()} {...fileMenu.bind} className={clsx('h-24 w-36 max-w-full shrink-0 overflow-hidden rounded-xl border border-line sm:w-44 pointer-coarse:[-webkit-touch-callout:none]', align === 'end' && 'self-end')} aria-label={t('common.previewNamed', { name: a.name })} data-testid="attachment-image">
           <img src={thumbnailUrl(a.id)} alt={a.name} loading="lazy" onLoad={() => setThumbLoaded(true)} onError={() => setThumbFailed(true)} className={clsx('block h-full w-full object-cover', !thumbLoaded && 'bg-subtle')} />
         </button>
       </Tooltip>
+      {fileMenu.menu}
+      </>
     )
   const ext = typeOf(a.name)
+  const updated = kept ? tileUpdated(a) : null
   const body = (
     <>
       <span className="line-clamp-2 font-medium [overflow-wrap:anywhere]">{a.name}</span>
-      {team && <span className="sr-only">{t('composer.teamFile', { path: a.path })}</span>}
+      {team && <span className="sr-only">{t('composer.teamFile', { path: place(a.path) })}</span>}
       <span className="mt-auto flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-2 text-micro text-faint">
         {ext && <span className="rounded border border-line px-1 leading-4 font-medium text-muted">{ext}</span>}
         {formatSize(a.size, locale)}
         {team && a.changed && <span className="text-warn">{t('attach.changed')}</span>}
         {team && a.moved && !a.changed && <span>{t('attach.moved')}</span>}
+        {/* a chat's file changed since it was sent (a new version): who, and when */}
+        {/* wraps rather than cutting the name ("Trina for Q…": QA TC-6952) */}
+        {updated && <span className="basis-full [overflow-wrap:anywhere]" title={updatedLine(t, locale, updated)} data-testid="attachment-updated">{updatedLine(t, locale, updated)}</span>}
       </span>
     </>
   )
@@ -151,9 +225,12 @@ export function AttachmentView({ a, align = 'end' }: { a: Attachment; align?: 's
     : {}
   // every attachment opens the file panel; a format without a viewer shows the notice and a download button there
   return (
-    <button type="button" className={clsx(cls, 'text-left hover:bg-hover')} onClick={() => openTeamFile(a.path)} title={team ? t('composer.teamFile', { path: a.path }) : t('common.preview')} data-source={a.source ?? 'upload'} {...drag}>
-      {body}
-    </button>
+    <>
+      <button type="button" className={clsx(cls, 'text-left hover:bg-hover')} onClick={(e) => !fileMenu.guard(e) && openMessageFile(kept ? { source: 'chat', chatId: chatId!, fileId: a.id, name: a.name } : { source: 'team', path: a.path, name: a.name })} title={team ? t('composer.teamFile', { path: a.path }) : t('common.preview')} data-source={a.source ?? 'upload'} {...drag} {...fileMenu.bind}>
+        {body}
+      </button>
+      {fileMenu.menu}
+    </>
   )
 }
 
@@ -161,8 +238,8 @@ export function AttachmentView({ a, align = 'end' }: { a: Attachment; align?: 's
  * then the rest of the question, in place of "/meeting-tasks …" (the command is what was sent and what runs; copy and
  * edit keep it). A command no skill of the person's has stays as it was typed. In a room's side chat (`quotes`; also
  * opened as a full chat) a question about a message or a file (shared rooms.ts sideQuoteOf) shows that as a quote on top,
- * as the side chat's box showed it before it went (who, when, its lines; a file by its name), never its Markdown or the
- * thread it names; the question below it. Folded (`clamp`, a long question) the quote shows its first 3 lines and 전체
+ * as the side chat's box showed it before it went (who, when, its lines; a file by its name; the thread that was open
+ * beside the chat as "Thread · who · when"), never its Markdown or the thread it names; the question below it. Folded (`clamp`, a long question) the quote shows its first 3 lines and 전체
  * 보기 opens it too. Other chats show a quote typed by hand as it was typed. */
 export function UserText({ content: sent, clamp, quotes = false }: { content: string; clamp: boolean; quotes?: boolean }) {
   const quote = quotes ? sideQuoteOf(sent) : null
@@ -173,11 +250,11 @@ export function UserText({ content: sent, clamp, quotes = false }: { content: st
   // "#" rooms the person picked (#[마케팅](room:<id>)) show as chips by their titles; a room named by its id alone (a
   // scheduled run's question is its instruction, "… room_id <id>") by its name for a viewer in it (components/RoomNames.tsx)
   const text = !cmd || !skill ? (
-    content && <div className={clsx('whitespace-pre-wrap [overflow-wrap:anywhere]', clamp && 'line-clamp-[12]')} onCopy={copyRoomIds}><WithRoomNames text={content} tokenTitles /></div>
+    content && <div className={clsx('whitespace-pre-wrap [overflow-wrap:anywhere]', clamp && 'line-clamp-[12]')} onCopy={copyRoomIds}><WithRoomNames text={capBlankLines(content)} tokenTitles /></div>
   ) : (
     <div data-testid="user-text-skill">
       <SkillChip title={skillLabel(skill)} name={skill.name} />
-      {cmd.rest.trim() && <div className={clsx('mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]', clamp && 'line-clamp-[12]')} onCopy={copyRoomIds}><WithRoomNames text={cmd.rest} tokenTitles /></div>}
+      {cmd.rest.trim() && <div className={clsx('mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]', clamp && 'line-clamp-[12]')} onCopy={copyRoomIds}><WithRoomNames text={capBlankLines(cmd.rest)} tokenTitles /></div>}
     </div>
   )
   if (!quote) return text
@@ -192,12 +269,18 @@ export function UserText({ content: sent, clamp, quotes = false }: { content: st
 /** The room's message or file a side chat question is about, as a quote at the top of the bubble; `clamp`: its first 3
  * lines (the message is folded: 전체 보기 shows the rest) */
 function SideQuoteBlock({ quote, clamp }: { quote: SideQuote; clamp: boolean }) {
+  const t = useT()
   return (
     <blockquote className="mb-1.5 border-l-2 border-line-strong pl-2 text-xs leading-5" data-testid="user-quote">
       {quote.kind === 'file' ? (
         <p className="flex min-w-0 items-center gap-1 text-muted" data-testid="user-quote-file">
           <Paperclip size={12} aria-hidden className="shrink-0" />
           <span className="truncate">{quote.name}</span>
+        </p>
+      ) : quote.kind === 'thread' ? (
+        <p className="flex min-w-0 items-center gap-1 text-muted" data-testid="user-quote-thread">
+          <MessagesSquare size={12} aria-hidden className="shrink-0" />
+          <span className="truncate"><span className="font-medium text-ink">{t('rooms.thread')}</span>{quote.author && ` · ${quote.author}`}{quote.at && <span className="text-faint"> · {quote.at}</span>}</span>
         </p>
       ) : (
         <>
@@ -238,7 +321,7 @@ export function FormRun({ run, sending = false }: { run: NonNullable<ReturnType<
     <div className={clsx('flex max-w-[85%] min-w-0 flex-col items-end gap-1 sm:max-w-[80%]', sending && 'opacity-70')} data-testid="user-form-run">
       <SkillChip title={skillLabel(run.skill)} name={run.skill.name} />
       {open ? (
-        <dl className="space-y-1 text-right text-[0.8125rem] leading-5 [overflow-wrap:anywhere]" data-testid="user-form-answers" data-open="true">
+        <dl className="space-y-1 text-right text-xs leading-5 [overflow-wrap:anywhere]" data-testid="user-form-answers" data-open="true">
           {run.answers.map((a, i) => (
             <div key={i}>
               <dt className="text-faint">{a.label}</dt>
@@ -247,7 +330,7 @@ export function FormRun({ run, sending = false }: { run: NonNullable<ReturnType<
           ))}
         </dl>
       ) : (
-        <p className={clsx('text-right text-[0.8125rem] leading-5 text-muted [overflow-wrap:anywhere]', long && 'line-clamp-2')} data-testid="user-form-answers">
+        <p className={clsx('text-right text-xs leading-5 text-muted [overflow-wrap:anywhere]', long && 'line-clamp-2')} data-testid="user-form-answers">
           {run.answers.map((a, i) => (
             <span key={i} title={a.label}>
               {i > 0 && <span aria-hidden> · </span>}
@@ -291,37 +374,99 @@ export function MessageAuthor({ author }: { author: UserRef | null }) {
   )
 }
 
+/** The line's words: the same choice on several cards once with their count ("2개 모두 열기 선택함"), different choices
+ * each once ("열기 (2) · 열지 않기 선택함"), Skip as such; a shared chat's hidden labels only "답함". */
+export function cardAnswerWords(c: NonNullable<ViewMessage['cardAnswer']>, t: ReturnType<typeof useT>): string {
+  if (c.hidden) return t('chat.cardAnswered')
+  const picked = c.choices.filter((x): x is string => x !== null)
+  const skipped = picked.length < c.choices.length
+  const counts = new Map<string, number>()
+  for (const x of picked) counts.set(x, (counts.get(x) ?? 0) + 1)
+  const only = counts.size === 1 ? [...counts][0]! : null
+  const chose = !picked.length ? ''
+    : only && only[1] > 1 && !skipped ? t('chat.cardAnswerAll', { choice: only[0], count: only[1] })
+    : t('chat.cardAnswer', { choices: [...counts].map(([x, n]) => (n > 1 ? `${x} (${n})` : x)).join(' · ') })
+  return [chose, skipped ? t('chat.cardSkipped') : ''].filter(Boolean).join(' · ')
+}
+
+/** A message that only answers the AI's cards (Message.cardAnswer: their buttons, not typed): one quiet line under the
+ * answer that asked, in the AI's column, never a bubble of the person's words. The cards' text is not repeated; a shared
+ * chat names who chose (their name as it is, as MessageAuthor). No edit or copy: there is nothing they wrote. */
+function CardAnswerLine({ m, showAuthor, busy, onSelectBranch }: { m: ViewMessage & { cardAnswer: NonNullable<ViewMessage['cardAnswer']> }; showAuthor: boolean; busy: boolean; onSelectBranch: (id: string) => void }) {
+  const t = useT()
+  const nameOf = useNameOf()
+  const words = cardAnswerWords(m.cardAnswer, t)
+  const who = showAuthor ? (m.author ? nameOf(m.author) ?? m.author.name : t('rooms.goneUser')) : null
+  return (
+    <div className="-mt-3 flex min-w-0 items-start gap-1.5 text-xs leading-5 text-muted" data-testid="card-answer" data-message-id={m.id}>
+      <Check size={13} className="mt-1 shrink-0 text-faint" aria-hidden />
+      <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+        {who && <span className="font-medium" data-testid="card-answer-author">{who} · </span>}
+        {words}
+      </span>
+      {m.branch.count > 1 && <BranchNav m={m} onSelect={onSelectBranch} disabled={busy} />}
+    </div>
+  )
+}
+
 /** `showAuthor`: a shared chat, every question shows who asked (MessageAuthor); `canEdit` false: not mine to edit (a
- * shared chat); `sideChat`: a room's side chat, whose questions may quote a room message or file (UserText) */
-export function UserMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = false, canEdit = true, sideChat = false }: { m: ViewMessage; chatId: string; busy: boolean; onEdit: (m: ViewMessage, text: string) => void; onSelectBranch: (id: string) => void; showAuthor?: boolean; canEdit?: boolean; sideChat?: boolean }) {
+ * shared chat); `sideChat`: a room's side chat, whose questions may quote a room message or file (UserText). `group`: a
+ * shared chat drawn as a group chat (docs/decisions/20261210-shared-chat-group-chat.md): mine on the right, someone
+ * else's on the left under their face and name, each with the ✦ tag of a message to Trina; `onReply` (답장) and
+ * `onJump` (a tap on its quote) */
+export function UserMessage(props: { m: ViewMessage; chatId: string; busy: boolean; onEdit: (m: ViewMessage, text: string) => void; onSelectBranch: (id: string) => void; showAuthor?: boolean; canEdit?: boolean; sideChat?: boolean; group?: { mine: boolean }; onReply?: (m: ViewMessage) => void; onJump?: (q: ReplyQuote) => void }) {
+  const { m } = props
+  if (m.cardAnswer && !m.local) return <CardAnswerLine m={m as ViewMessage & { cardAnswer: NonNullable<ViewMessage['cardAnswer']> }} showAuthor={!!props.showAuthor} busy={props.busy} onSelectBranch={props.onSelectBranch} />
+  return <WrittenMessage {...props} />
+}
+
+function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = false, canEdit = true, sideChat = false, group, onReply, onJump }: Parameters<typeof UserMessage>[0]) {
   const t = useT()
   const [editing, setEditing] = useState(false)
   // the box shows a "#" room token as "#<title>"; what is sent again keeps its room (lib/roomRefs.ts); a side chat's
-  // quote shows without its thread, which goes back on while the quote's header line stays (lib/sideChatSend.ts)
-  const shown = hideThreadRef(m.content)
+  // quote shows without its thread, which goes back on while the quote's header line stays (lib/sideChatSend.ts); a
+  // thread line (the box's "Looking at this thread" chip put it there) is not shown at all and stays on an edit
+  const shown = shownQuestion(m.content, sideChat)
   const [draft, setDraft] = useState(() => fromWire(shown).text)
   /** the edited text looks like a key: it waits for "Send anyway" (SecretWarning) */
   const secret = useSecretHold(draft)
   const editRef = useRef<HTMLTextAreaElement>(null)
+  // the edit field grows with its text (no line cut off), then scrolls (lib/autoGrow.ts)
+  useAutoGrow(editRef, [draft, editing])
   const sendEdit = () => {
     setEditing(false)
-    onEdit(m, keepThreadRef(toWire(draft, fromWire(shown).picked), m.content))
+    onEdit(m, keepThreadRef(toWire(draft, fromWire(shown).picked), m.content, sideChat))
   }
   const resend = useChats((s) => s.resend)
   const discard = useChats((s) => s.discardLocal)
   const long = m.content.length > 1200 || m.content.split('\n').length > 18
   const [open, setOpen] = useState(!long)
   const run = useFormRun(m.content)
-  // phones: the actions show once the message is tapped
-  const [tapped, setTapped] = useState(false)
+  // a touch screen: a long press opens the actions as the shared sheet; a phone hides the row (IN_SHEET)
+  const press = useMessagePress(!m.local && !editing)
+  const startEdit = () => {
+    setDraft(fromWire(shown).text)
+    setEditing(true)
+  }
+  // Copy takes only the person's own words: an answer to the AI's cards holds the AI's questions and labels too, and
+  // pasted into a new message they would count as typed (server/src/chat/typed-text.ts, Message.ownText)
+  const copied = m.ownText !== undefined ? m.ownText : shown
+  const actions: MessageAction[] = !m.local && !editing ? [
+    ...(onReply ? [{ id: 'reply' as const, label: t('chat.group.reply'), run: () => onReply(m), testId: 'message-reply', menuTestId: 'side-message-reply' }] : []),
+    ...(copied ? [{ id: 'copy' as const, label: t('common.copy'), copy: { text: () => copied }, testId: 'user-message-copy', menuTestId: 'side-message-copy' }] : []),
+    ...(canEdit ? [{ id: 'edit' as const, label: t('chat.edit'), run: startEdit, testId: 'edit-message', menuTestId: 'side-message-edit' }] : []),
+  ] : []
   const branched = m.branch.count > 1
+  // someone else's file from their computer that I may not open is left out (the server leaves it out too): never a
+  // nameless "0 B" tile (QA TC-2022). A team file I may not open still says "unavailable"
+  const shownAttachments = m.attachments.filter((a) => !(a.unavailable && a.source !== 'team'))
   return (
-    <div className="group flex min-w-0 flex-col items-end gap-2" data-testid="user-message" data-message-id={m.id} onClick={() => setTapped(true)}>
-      {showAuthor && <MessageAuthor author={m.author} />}
-      {m.attachments.length > 0 && (
-        <div className="flex max-w-[85%] flex-wrap items-end justify-end gap-2">
-          {m.attachments.map((a) => (
-            <AttachmentView key={a.id} a={a} />
+    <div className={clsx('group flex min-w-0 flex-col gap-2', group && !group.mine ? 'items-start' : 'items-end', press.box)} data-testid="user-message" data-message-id={m.id} data-selecting={press.selecting ? '' : undefined} data-mine={group?.mine ? '' : undefined} {...press.bind}>
+      {group ? <GroupHead author={m.author} at={m.createdAt} mine={group.mine} toAi /> : showAuthor && <MessageAuthor author={m.author} />}
+      {shownAttachments.length > 0 && (
+        <div className={clsx('flex max-w-[85%] flex-wrap items-end gap-2', group && !group.mine ? 'justify-start' : 'justify-end')}>
+          {shownAttachments.map((a) => (
+            <AttachmentView key={a.id} a={a} chatId={chatId} />
           ))}
         </div>
       )}
@@ -335,7 +480,7 @@ export function UserMessage({ m, chatId, busy, onEdit, onSelectBranch, showAutho
           }}
         >
           {/* the form draws the field's edge and focus; `!`: inputCls's own focus ring is emitted after ring-0 and would win */}
-          <textarea ref={editRef} aria-label={t('chat.editMessage')} className={clsx(inputCls, 'h-auto min-h-24 resize-y border-0 py-2 focus:ring-0!')} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus data-testid="edit-input" />
+          <textarea ref={editRef} aria-label={t('chat.editMessage')} className={clsx(inputCls, 'h-auto max-h-[min(24rem,50dvh)] min-h-24 resize-none overflow-y-auto border-0 py-2 focus:ring-0!')} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus data-testid="edit-input" />
           <p className="px-1 pb-1 text-xs text-faint">{t('chat.editNote')}</p>
           {secret.held && (
             <SecretWarning
@@ -369,7 +514,8 @@ export function UserMessage({ m, chatId, busy, onEdit, onSelectBranch, showAutho
         <FormRun run={run} sending={!!m.local} />
       ) : (
         m.content && (
-          <div className={clsx('max-w-[85%] min-w-0 rounded-3xl bg-subtle px-4 py-2.5 text-reading leading-7 max-md:leading-reading sm:max-w-[80%]', m.local && 'opacity-70')} data-testid="user-text">
+          <div className={clsx('max-w-[85%] min-w-0 rounded-[1.125rem] px-3.5 py-2.5 text-reading leading-reading sm:max-w-[80%]', group && !group.mine ? 'bg-subtle' : 'bg-bubble', m.local && 'opacity-70')} data-testid="user-text">
+            {m.replyTo && <QuoteBlock q={m.replyTo} onJump={onJump} className="mb-1.5" />}
             <UserText content={m.content} clamp={!open} quotes={sideChat} />
             {long && (
               <button type="button" onClick={() => setOpen((v) => !v)} className="mt-1 text-xs font-medium text-muted select-none hover:text-ink">
@@ -379,14 +525,24 @@ export function UserMessage({ m, chatId, busy, onEdit, onSelectBranch, showAutho
           </div>
         )
       )}
-      {m.local?.state === 'sending' && (
-        <span className="flex items-center gap-1 text-xs text-faint" role="status">
-          <Loader2 size={12} className="animate-spin" aria-hidden /> {t('chat.sending')}
+      {m.local?.state === 'sending' && m.local.offline && !m.local.updating ? (
+        // no connection (QA 12-03 #38; the rooms' bubble since #971): it goes by itself once the connection is back
+        // (store/chats.ts deliver), and Cancel lets it go instead
+        <span className="flex flex-wrap items-center justify-end gap-2 text-xs" role="status" data-testid="send-waiting-connection">
+          <span className="text-muted">{t('rooms.sendWhenOnline')}</span>
+          <Button size="sm" variant="ghost" onClick={() => discard(chatId, m.id)} data-testid="send-cancel">
+            {t('common.cancel')}
+          </Button>
+        </span>
+      ) : m.local?.state === 'sending' && (
+        // while Trina is updating it waits and goes by itself when the server is back (store/chats.ts deliver)
+        <span className="flex items-center gap-1 text-xs text-faint" role="status" data-testid={m.local.updating ? 'send-waiting-update' : undefined}>
+          <Loader2 size={12} className="shrink-0 animate-spin" aria-hidden /> {m.local.updating ? t('conn.updatingUnsent') : t('chat.sending')}
         </span>
       )}
       {m.local?.state === 'failed' && (
-        <span className="flex flex-wrap items-center justify-end gap-2 text-xs text-danger" role="alert" data-testid="send-failed">
-          <AlertTriangle size={13} aria-hidden /> {t('chat.notSent')}
+        <span className={clsx('flex flex-wrap items-center justify-end gap-2 text-xs', m.local.limit ? 'text-muted' : 'text-danger')} role={m.local.limit ? 'status' : 'alert'} data-testid="send-failed" data-limit={m.local.limit || undefined}>
+          {m.local.limit ? <CirclePause size={13} aria-hidden /> : <AlertTriangle size={13} aria-hidden />} {t('chat.notSent')}
           {m.local.error && <span className="basis-full text-right">{m.local.error}</span>}
           <button type="button" className="font-medium underline" onClick={() => void resend(chatId, m.id)}>
             {t('chat.sendAgain')}
@@ -398,32 +554,22 @@ export function UserMessage({ m, chatId, busy, onEdit, onSelectBranch, showAutho
       )}
       {!m.local && !editing && (
         // phones: the branch switch stays in sight; without one the row takes no room until the tap
-        <div className={clsx('flex items-center gap-1 select-none', ON_HOVER, !tapped && !branched && UNTIL_TAP)} data-testid="message-actions">
+        <div className={clsx('flex items-center gap-1 select-none', ON_HOVER, !branched && IN_SHEET)} data-testid="message-actions">
           <BranchNav m={m} onSelect={onSelectBranch} disabled={busy} />
-          <span className={clsx('flex items-center gap-1 md:contents', !tapped && UNTIL_TAP)} data-testid="message-actions-tap">
-            <CopyButton text={shown} />
-            {canEdit && (
-              <IconButton
-                label={t('chat.edit')}
-                onClick={() => {
-                  setDraft(fromWire(shown).text)
-                  setEditing(true)
-                }}
-                data-testid="edit-message"
-              >
-                <Pencil size={13} />
-              </IconButton>
-            )}
-          </span>
+          <MessageActions layout="row" actions={actions} className={clsx('flex items-center gap-1 md:contents', IN_SHEET)} testId="message-actions-tap" />
         </div>
       )}
+      {/* the long press's sheet (last: the message's own rows come first) */}
+      <MessageActionSheet signal={press.signal} actions={actions.length ? [...actions, { id: 'selectText', label: t('messages.selectText'), run: press.selectText, menuTestId: 'message-select-text' }] : []} testId="side-message-menu" />
     </div>
   )
 }
 
 /** `className`: the spacing around the cards (default: a gap above, after the answer's text) */
-function ArtifactCards({ chatId, messageId, className = 'mt-3' }: { chatId: string; messageId: string; className?: string }) {
+function ArtifactCards({ chatId, messageId, className = 'mt-3', docSteps = 0 }: { chatId: string; messageId: string; className?: string; /** the answer's finished artifact_doc steps (lib/useChatArtifactDocs.ts) */ docSteps?: number }) {
   const t = useT()
+  // artifacts made from templates (Drive files) the answer made or changed: their own cards, which open /a/<id>
+  const docs = useChatArtifactDocs(chatId, messageId, docSteps)
   const groups = useChatArtifacts(chatId)
   const live = useChats((s) => s.liveArtifacts[chatId])
   const panel = useSidePanel()
@@ -441,9 +587,10 @@ function ArtifactCards({ chatId, messageId, className = 'mt-3' }: { chatId: stri
     }
     return [...out.values()]
   }, [groups, live, messageId])
-  if (!cards.length) return null
+  if (!cards.length && !docs.length) return null
   return (
     <div className={clsx('flex flex-col gap-2', className)} data-testid="artifact-cards">
+      <ArtifactDocCards docs={docs} />
       {cards.map((a) => {
         const open = panel?.kind === 'artifact' && panel.artifactKey === a.key && panel.chatId === chatId
         return (
@@ -472,65 +619,50 @@ function ArtifactCards({ chatId, messageId, className = 'mt-3' }: { chatId: stri
   )
 }
 
-/** Where the answer's artifact cards go: at the point of the text where the AI made the first one (Step.textAt), so
- * "caption → preview → options" reads in that order; null (after the text, as before) for steps from before that field
- * or when the cut would fall inside a code block. The cut never splits a block: a point inside a paragraph, list or
- * quote moves back to the blank line before that block (or stays when the block ends right there); with no blank line
- * before it, the cards go after the text. */
-export function artifactSplit(content: string, steps: readonly Step[]): number | null {
-  const at = steps.filter((s) => s.kind === 'artifact' && !s.parentId && s.textAt !== undefined).reduce<number | null>((min, s) => (min === null ? s.textAt! : Math.min(min, s.textAt!)), null)
-  if (at === null) return null
-  const raw = Math.min(at, content.length)
-  if (raw >= content.length) return null
-  // made before any text: the cards first
-  if (raw === 0) return 0
-  const before = content.slice(0, raw)
-  // already between blocks: a blank line right before the point, or the block ends at it (a blank line follows)
-  let cut: number | null = /\n[ \t]*\n[ \t]*$/.test(before) || /^[ \t]*\n[ \t]*\n/.test(content.slice(raw)) ? raw : null
-  if (cut === null) {
-    const blank = [...before.matchAll(/\n[ \t]*\n/g)].pop()
-    cut = blank ? blank.index! + blank[0].length : null
-  }
-  if (cut === null) return null
-  // a heading stays with the block under it ("### 1안" above its quote): go back before a heading right above the cut
-  for (;;) {
-    const head = /(^|\n[ \t]*\n)(#{1,6} [^\n]*\n[ \t]*\n)$/.exec(content.slice(0, cut))
-    if (!head) break
-    cut -= head[2]!.length
-  }
-  if (cut === 0) return 0
-  // an odd number of ``` fences before the cut: it is inside a code block
-  if ((content.slice(0, cut).match(/```/g)?.length ?? 0) % 2 === 1) return null
-  return cut
+/** The answer's text leaves out a picture its steps show already (lib/stepImages.ts) */
+export function AnswerImagesShown({ steps, children }: { steps: ViewMessage['steps']; children: ReactNode }) {
+  const paths = useMemo(() => new Set(stepImages(steps).map((im) => im.path)), [steps])
+  return <StepShownImages.Provider value={paths}>{children}</StepShownImages.Provider>
 }
 
-/** The text before and after the cards (null: none there). While the answer streams, the part still being written is
- * the last one with text: after the cards, or before them while nothing follows yet. */
-export function answerParts(content: string, cut: number, streaming: boolean) {
-  const before = content.slice(0, cut), after = content.slice(cut)
-  const tail = !!after.trim()
-  return {
-    before: before.trim() ? { text: before, streaming: streaming && !tail } : null,
-    after: tail ? { text: after, streaming } : null,
+/** The answer in the order of the work (lib/answerFlow.ts, docs/decisions/20261125-interim-text-inline.md): each group
+ * of steps, the text written after it (also text between calls that left the answer: Step.interim), the artifact cards
+ * after the step that made them, the final answer. `between`: what goes after the work and before the final text (the
+ * to-do card, "thinking…"). Top-level quotes copy on their own. */
+function AnswerFlow({ m, chatId, streaming, receipt, between, hideSteps = false }: { m: ViewMessage; chatId: string; streaming: boolean; receipt: ViewMessage['receipt']; between: ReactNode; /** an intro deck's answer: its progress block stands for the steps */ hideSteps?: boolean }) {
+  const items = useMemo(() => answerFlow(m.content, m.steps, streaming), [m.content, m.steps, streaming])
+  // a failed step the AI got past in a later group is not red: decided over the whole answer, once
+  const gotPast = useMemo(() => stepsGotPast(m.steps), [m.steps])
+  // ...and the failed tries a later call of their kind followed: only the last try says how it ended
+  const triedAgain = useMemo(() => stepsTriedAgain(m.steps), [m.steps])
+  // finished artifact_doc steps: the answer's cards ask for its artifacts (lib/useChatArtifactDocs.ts)
+  const docSteps = useMemo(() => artifactDocSteps(m.steps), [m.steps])
+  // the final text (and the cards right after it) come after `between`
+  let tail = items.length
+  while (tail > 0 && items[tail - 1]!.kind === 'cards') tail--
+  if (tail > 0 && items[tail - 1]!.kind === 'text') tail--
+  else tail = items.length
+  const at = (i: number) => items[i]?.kind
+  const render = (it: FlowItem, i: number) => {
+    // a gap above anything that follows text (a step group keeps its own gap below)
+    const after = at(i - 1) === 'text' || at(i - 1) === 'note'
+    switch (it.kind) {
+      case 'steps':
+        if (hideSteps) return null
+        return <div key={it.key} className={clsx(after && 'mt-3')}><Steps steps={it.steps} streaming={it.live} failed={m.status === 'error'} receipt={it.first ? receipt : undefined} gotPast={gotPast} triedAgain={triedAgain} /></div>
+      case 'note':
+        return <div key={it.key} className={clsx(at(i + 1) !== 'steps' && i + 1 < items.length && 'mb-3', after && 'mt-3')} data-testid="answer-interim"><Markdown text={it.text} streaming={false} /></div>
+      case 'text':
+        return <Markdown key={it.key} text={it.text} streaming={it.streaming} copyQuotes />
+      case 'cards':
+        return <ArtifactCards key={it.key} chatId={chatId} messageId={m.id} docSteps={docSteps} className={clsx(i > 0 && at(i - 1) !== 'steps' && 'mt-3', i + 1 < items.length && 'mb-3')} />
+    }
   }
-}
-
-/** The answer's text and its artifact cards, the cards where the AI made them. Top-level quotes copy on their own. */
-function AnswerBody({ m, chatId, streaming }: { m: ViewMessage; chatId: string; streaming: boolean }) {
-  const cut = artifactSplit(m.content, m.steps)
-  if (cut === null)
-    return (
-      <>
-        {m.content && <Markdown text={m.content} streaming={streaming} copyQuotes />}
-        <ArtifactCards chatId={chatId} messageId={m.id} />
-      </>
-    )
-  const p = answerParts(m.content, cut, streaming)
   return (
     <>
-      {p.before && <Markdown text={p.before.text} streaming={p.before.streaming} copyQuotes />}
-      <ArtifactCards chatId={chatId} messageId={m.id} className={clsx(p.before && 'mt-3', p.after && 'mb-3')} />
-      {p.after && <Markdown text={p.after.text} streaming={p.after.streaming} copyQuotes />}
+      {items.slice(0, tail).map((it, i) => render(it, i))}
+      {between}
+      {items.slice(tail).map((it, i) => render(it, tail + i))}
     </>
   )
 }
@@ -550,7 +682,11 @@ export function AssistantMessage({
   shareRoomId,
   sendHere,
   canRegenerate = true,
-  canSuggest = true,
+  ownAnswer = true,
+  canSuggest: canSuggestHere = true,
+  onThread,
+  reportConversation = false,
+  group,
 }: {
   m: ViewMessage
   chatId: string
@@ -575,38 +711,175 @@ export function AssistantMessage({
   sendHere?: { roomId: string; target: SendTarget | null; onView: (sent: SentHere) => void }
   /** false: someone else asked this in a shared chat, so no new answer from me ("retry", "regenerate") */
   canRegenerate?: boolean
+  /** false: someone else asked this in a shared chat: its memory steps are theirs, so no 되돌리기 here
+   * (docs/decisions/20261125-auto-memory-shared-chats.md) */
+  ownAnswer?: boolean
   /** false: "스킬로 제안" is not offered (a shared chat, phase 1: the server refuses it) */
   canSuggest?: boolean
+  /** a shared chat's old thread under this answer (docs/decisions/20261116-chat-answer-threads.md, read-only since the
+   * group chat: docs/decisions/20261210-shared-chat-group-chat.md): its line opens it. No new threads: no "Reply in
+   * thread" any more. Absent: no line (a chat of one person, a room's side chat) */
+  onThread?: (focus: boolean) => void
+  /** a shared chat drawn as a group chat (docs/decisions/20261210-shared-chat-group-chat.md): "✦ Trina · time · for
+   * <asker>" above the answer, and under it 복사 · 답장 · ⋯ (싫어요, 새 채팅으로 and the rest). `asker`: who asked; `onReply`:
+   * a reply to this answer (it asks Trina); `onNewChat`: a chat only I see that goes on from this answer */
+  group?: { asker: UserRef | null; onReply?: () => void; onNewChat?: () => void }
+  /** 👎's sheet may offer "이 답변과 질문 함께 보내기": my own question in my own chat of one person (not shared, not in a
+   * project, not a side chat; docs/decisions/20261126-problem-reports.md). The server checks it again. */
+  reportConversation?: boolean
 }) {
   const t = useT()
   const locale = useLocale()
   const streaming = m.status === 'streaming'
+  // a chat file the AI attached (never a blank tile for one this person may not open: the server leaves it out)
+  const answerAttachments = uniqueTiles((m.attachments ?? []).filter((a) => a.source === 'chat' && !a.unavailable))
   const queuePos = useQueuePosition(streaming ? m.id : undefined)
+  const queueHeld = useQueueHeld(streaming ? m.id : undefined)
+  const providerBusy = useProviderBusy(streaming ? m.id : undefined)
   const requests = useChats(useShallow((s) => Object.values(s.requests).filter((r) => r.messageId === m.id)))
-  // while a card asks the person (a question or a connection), the AI is not thinking: it waits for them
+  // while a card asks the person (a question or a connection), the AI is not thinking: it waits for them (the card says
+  // so; no line above it saying it again, QA TC-ask1-18)
   const waitingForYou = streaming && requests.length > 0
   // an intro deck being made (docs/DECISIONS.md "D2", round 2): one block in place of its steps, from the click (the
   // question ran the deck skill) or once the server has its build
   const build = useMessageBuild(chatId, m.id)
   const question = useChats((s) => (streaming && m.parentId ? s.threads[chatId]?.messages.find((x) => x.id === m.parentId)?.content : undefined))
   const deck = !!build || readsForDeck(m, question)
+  // the AI's to-do list of this answer (todo_write): one card that moves on in place
+  const todoStep = todoStepOf(m.steps)
   const thinking = streaming && !m.content && !waitingForYou && !deck
   const known = m.error ? ERROR_MESSAGES[m.error.code] : undefined
   const reason = m.error ? chatErrorReason(m.error) : null
-  // "no AI": the owner hears what they can do, next to the button (lib/aiAccess.ts noAiErrorKey), only while no AI
-  // answers them (another engine's connection, or one added since, keeps the server's per-engine words)
-  const role = useMe()?.user.role
+  // by who reads it (lib/chatErrors.ts): "no AI" with its button for the owner and admins while no AI answers them
+  // (another engine's connection, or one added since, keeps the per-engine words); where to fix it for the owner and
+  // admins; what happened and who to tell for everyone else. Never the provider's HTTP status (params.status)
+  // a guest reads the words everyone reads, with no button: asking or telling an admin is not theirs (the person who
+  // invited them turns their AI on; lib/guests.ts)
+  const meNow = useMe()
+  const myRole = meNow?.user.role
+  const guest = myRole === 'guest'
+  // a guest with their own sign-in (Me.guest.ai 'own') connects it themselves: "no AI" says so, with "Connect my AI"
+  const guestOwn = guest && meGuest(meNow)?.ai === 'own'
+  // a guest suggests no skills (the server refuses it: guest walkthrough M1), so the button is not offered
+  const canSuggest = canSuggestHere && !guest
+  const guestAi = guest ? meNow?.guest?.ai : undefined
+  // only when their own limit stopped it (params.own); a team or group limit has another amount
+  const guestTokens = guestAi?.mode === 'team' && m.error?.params?.own === true ? guestAi.limitTokens : undefined
+  const role = guest ? undefined : myRole
+  // the AI could not start on the server: the owner and admins read that trying again won't help, so no "Try again" (TC-3840)
+  const adminWords = role === 'owner' || role === 'admin'
   const noAi = useAiAccess((s) => s.loaded && !s.usable)
+  // a guest is not told to ask an admin they do not know: the person who invited them
+  // at the limit: when it resets (the server's date, params.resetsAt, in the team's time zone: QA TC-2201)
+  const resetsAt = m.error?.code === 'budget_exceeded' && typeof m.error.params?.resetsAt === 'string' ? m.error.params.resetsAt : null
+  const guestKey = !guest || !m.error ? null : m.error.code === 'budget_exceeded' ? (resetsAt ? 'guest.aiLimitUntil' as const : 'guest.aiLimit' as const) : reason && GUEST_ASKS.has(reason) ? (guestOwn && isNoAiReason(reason) ? 'aiAccess.banner.connectOwn' as const : 'guest.noAi' as const) : null
+  // the AI usage used up, and why (lib/chatErrors.ts usageLimitOf: a limit an admin set, or the AI account at its
+  // provider's limit): the provider's words say when it comes back (params.until) and what each reader can do
+  const usage = m.error ? usageLimitOf(m.error) : null
+  const usageUntil = usage?.cause === 'provider' ? usage.until : null
+  const said = guestKey ? { key: guestKey, where: null } : usage?.cause === 'provider' ? usageLimitText(usage, guest ? 'guest' : role) : reason ? chatErrorText(reason, role, noAi) : null
+  // a free-roam demo's stop or failure (lib/freeRoam.ts): its own plain line, never an AI account's words; a rest with
+  // a known time says when to try again, in this person's clock
+  const demoText = m.error ? demoAnswerText(m.error, t, locale) : null
+  // a free-roam demo: a failed answer whose reason has not arrived yet (the live end before the chat is read again)
+  // reads as the demo's "busy" line, never the app's generic "AI could not finish" next to it (12-04 review)
+  const freeRoam = useFreeRoam()
   const errText = m.error
-    ? reason ? t(noAiErrorKey(reason, role, noAi) ?? `chat.error.${reason}`) + (typeof m.error.params?.status === 'number' ? ` (HTTP ${m.error.params.status})` : '')
+    ? demoText !== null ? demoText : guestKey === 'guest.aiLimitUntil' ? (guestTokens
+      // a token limit says its amount ("this month's AI limit (5M tokens)"); an older US dollar one reads as before
+      ? t('guest.aiLimitTokens', { amount: formatNumber(guestTokens, locale, { notation: 'compact', maximumFractionDigits: 1 }), date: formatResetDay(resetsAt!, locale, meNow?.server.timeZone) })
+      : t(guestKey, { date: formatResetDay(resetsAt!, locale, meNow?.server.timeZone) }))
+      : said ? t(said.key, said.where || usageUntil ? { ...(said.where ? { path: adminPath(t, said.where) } : {}), ...(usageUntil ? { date: formatResetTime(usageUntil, locale) } : {}) } : undefined)
       : m.error.params?.reason === undefined && known && isDefaultErrorMessage(m.error.code, m.error.message) ? known[locale] : m.error.message
     : null
   const [suggesting, setSuggesting] = useState(false)
   const [sharing, setSharing] = useState(false)
-  // phones: an older answer's actions show once it is tapped
-  const [tapped, setTapped] = useState(false)
-  const untilTap = !isLast && !tapped
+  const [reporting, setReporting] = useState<ReportedAnswer | null>(null)
+  // phones: an older answer's row is in its long-press sheet only (IN_SHEET); the newest keeps its row in sight in the AI
+  // chat; a room's side chat keeps every answer's row in the sheet (CHATS-17), only its send button stays in sight
+  const inSheet = !isLast || !!sendHere
   const branched = m.branch.count > 1
+  const press = useMessagePress(!streaming)
+  const answeredBy = useAnsweredBy(m)
+  // the AI limit used up is a known state, not a failure: a calm notice with when it starts again, and nothing to try
+  // again (it would be refused until then; owner rule: never an error's look for a known state)
+  const atLimit = m.status === 'error' && m.error?.code === 'budget_exceeded'
+  // a guest whose AI does not answer them (QA TC-7050): a known state too, a calm notice with no Try again (trying again
+  // fails the same way); while the guest box under the chat already says it (useGuestNoAi), no second notice here
+  const guestNoAnswer = guest && m.status === 'error' && !atLimit && !!reason && GUEST_ASKS.has(reason)
+  // (the box's own rule, GuestView useGuestNoAi, read from the store without its load: the page loads ai-access)
+  const guestOff = useAiAccess((s) => s.loaded && !s.usable && s.action !== 'connect_own')
+  const guestBox = guest && (meGuest(meNow)?.ai === 'none' || guestOff)
+  // (an older limit answer may be asked again once the limit has started again)
+  const limitNow = atLimit && (!resetsAt || Date.parse(resetsAt) > Date.now())
+  const canRetry = !(m.status === 'error' && isLast) && !limitNow && canRegenerate
+  const finished = !!m.content && m.status === 'done'
+  // an answer that only says something failed is never offered for a room (QA TC-v2f-A3; the server refuses it too)
+  // (while the team hides its general rooms and DMs, lib/teamChat.ts: only to a project's own room, so only for someone
+  // who is in one; a room's side chat keeps its own one-click send, SendHere)
+  const noRoomToSend = useRooms((st) => roomsHiddenFor(meNow) && !st.rooms.some((r) => isProjectRoom(r)))
+  const sendable = finished && !(answerEndsInFailure(m.steps ?? []) && !m.files)
+  const sendHereOn = !!sendHere && shareable && sendable
+  // an old thread under the answer (read-only): its line, while it has replies and the answer is not hidden from me
+  const threadable = !!onThread && !m.withheld && (m.status === 'done' || m.status === 'stopped')
+  // 👎 (docs/decisions/20261126-problem-reports.md): a finished answer, where this server sends reports and the team allows
+  // it (a guest never: Me.team.problemReports is absent for them)
+  const reportable = !!meNow?.team?.problemReports && !streaming && !m.local && (m.status === 'done' || m.status === 'error' || m.status === 'stopped')
+  const openReport = () => {
+    const question = m.parentId ? useChats.getState().threads[chatId]?.messages.find((x) => x.id === m.parentId)?.content ?? '' : ''
+    setReporting({ messageId: m.id, conversation: reportConversation && !m.withheld ? { question, answer: m.content } : null })
+  }
+  // the answer's actions, in the row (a computer, the newest answer on a phone) and in the long-press sheet: the same
+  // ones with the same icons (components/messages/MessageActions.tsx); the sheet leaves out what cannot run now
+  const copyAction: MessageAction[] = m.content ? [{ id: 'copy', label: t('chat.copyAnswer'), copy: { text: () => m.content, html: () => answerHtml(m.content) }, menuTestId: 'side-answer-copy' }] : []
+  // a group chat: 답장 (it asks Trina) on a finished answer, and a chat only I see that goes on from it
+  const replyAction: MessageAction[] = group?.onReply && !streaming && !m.local ? [{ id: 'reply', label: t('chat.group.reply'), run: group.onReply, testId: 'answer-reply', menuTestId: 'answer-sheet-reply' }] : []
+  const newChatAction: MessageAction[] = group?.onNewChat && (m.status === 'done' || m.status === 'stopped') ? [{ id: 'newChat', label: t('chat.group.newChat'), run: group.onNewChat, testId: 'answer-new-chat', menuTestId: 'answer-sheet-new-chat' }] : []
+  // send to a room: a finished answer to a room I am in, as my message (ShareToRoom); a room's side chat has its own
+  // one-click send under the answer instead (SendHere)
+  const shareAction: MessageAction[] = shareable && sendable && !sendHere && !noRoomToSend ? [{ id: 'sendToChat', label: t('chat.shareToRoom'), run: () => setSharing(true), testId: 'share-to-room', menuTestId: 'answer-sheet-share' }] : []
+  // "슬랙에 보내기" (components/SendToSlack.tsx): a finished answer, for someone with a linked Slack account; never in a
+  // confidential chat (`shareable` is off there; the server refuses it too)
+  const slackLinked = useSlackLinked()
+  const slackTitle = useChats((s) => s.chats.find((c) => c.id === chatId)?.title ?? '')
+  const slackAction: MessageAction[] = shareable && sendable && slackLinked && !m.withheld ? [{ id: 'sendToSlack', label: t('slackSend.action'), run: () => openSendToSlack({ item: { kind: 'answer', chatId, messageId: m.id }, title: slackTitle, excerpt: m.content.replace(/[#*_`>\[\]()!|~-]+/g, ' ').replace(/\s+/g, ' ').trim() }), testId: 'send-to-slack', menuTestId: 'answer-sheet-slack' }] : []
+  // the newest failed answer has "Try again" in its error box: one control for one action
+  const retryAction: MessageAction[] = canRetry ? [{ id: 'regenerate', label: t('chat.regenerate'), run: () => onRegenerate(m), disabled: busy, testId: 'regenerate', menuTestId: 'side-answer-regenerate' }] : []
+  // a guest has no skills (docs/DECISIONS.md "Guests: only what they were invited to")
+  const suggestAction: MessageAction[] = canSuggest && !guest && finished ? [{ id: 'suggestSkill', label: t('suggest.button'), run: () => setSuggesting(true), testId: 'suggest-skill', menuTestId: 'side-answer-suggest' }] : []
+  const reportAction: MessageAction[] = reportable ? [{ id: 'report', label: t(group ? 'chat.group.dislike' : 'problemReport.thumbsDown'), run: openReport, testId: 'report-answer', menuTestId: 'side-answer-report' }] : []
+  const rowMore = [...shareAction, ...slackAction, ...retryAction, ...suggestAction, ...reportAction]
+  // a group chat's ⋯: 싫어요 and 새 채팅으로 first (the mockup's order), then what the answer had
+  const groupMore = [...reportAction, ...newChatAction, ...shareAction, ...slackAction, ...retryAction, ...suggestAction]
+  // (not while an answer runs: the row's retry is off then, and the sheet leaves it out)
+  const sheetActions: MessageAction[] = streaming ? [] : group
+    // a phone's long press in a group chat: 답장 · 새 채팅으로 · 복사 first (the mockup), then the rest
+    ? [...replyAction, ...newChatAction, ...copyAction, ...(m.content ? [{ id: 'selectText' as const, label: t('messages.selectText'), run: press.selectText, menuTestId: 'message-select-text' }] : []), ...[...reportAction, ...shareAction, ...slackAction, ...retryAction, ...suggestAction].filter((a) => !a.disabled)]
+    : [...copyAction, ...(m.content ? [{ id: 'selectText' as const, label: t('messages.selectText'), run: press.selectText, menuTestId: 'message-select-text' }] : []), ...rowMore.filter((a) => !a.disabled)]
+
+  // the answer's Undo (stepUndo.tsx): what it did that can be taken back (a memory, a skill, the trash), the person's own
+  // answer only, once it ended; in sight next to its actions, also on an older answer and on a phone (audit A #4)
+  const undoCount = ownAnswer && !streaming && !m.local ? undoableSteps(m.steps).length : 0
+  const undoScope = useMemo(() => (undoCount ? { chatId, messageId: m.id, count: undoCount } : null), [chatId, m.id, undoCount])
+  const restoredTrash = useRestoredTrash(m.steps, m.id)
+
+  // after the work and before the final answer: the to-do card, "the provider is busy", "thinking…"
+  const between = (
+    <>
+      {todoStep?.todos && <TodoCard todos={todoStep.todos} streaming={streaming} />}
+      {providerBusy && !waitingForYou && (queuePos === undefined || queuePos === 0) && (
+        <p className="mb-2 text-sm text-muted" role="status" data-testid="provider-busy">{t('chat.providerBusy')}</p>
+      )}
+      {thinking && (queuePos === undefined || queuePos === 0) && (
+        <div className="flex h-7 items-center gap-1" aria-label={t('chat.thinking')} role="status">
+          <span className="dot h-1.5 w-1.5 rounded-full bg-faint" />
+          <span className="dot h-1.5 w-1.5 rounded-full bg-faint" />
+          <span className="dot h-1.5 w-1.5 rounded-full bg-faint" />
+          {!m.steps.length && <span className="ml-2 text-sm text-faint">{t('chat.thinking')}</span>}
+        </div>
+      )}
+    </>
+  )
 
   if (m.withheld) {
     return (
@@ -622,7 +895,10 @@ export function AssistantMessage({
   }
 
   return (
-    <div className="group" data-testid="assistant-message" data-message-id={m.id} data-status={m.status} aria-busy={streaming} onClick={() => setTapped(true)}>
+    <div className={clsx('group', press.box)} data-testid="assistant-message" data-message-id={m.id} data-status={m.status} aria-busy={streaming} data-selecting={press.selecting ? '' : undefined} {...press.bind}>
+      {/* the model that answered is the sheet's title */}
+      <MessageActionSheet signal={press.signal} actions={sheetActions} title={answeredBy ?? undefined} testId="side-message-menu" />
+      {group && <AnswerHead at={m.createdAt} asker={group.asker} />}
       <div className="min-w-0 text-reading">
         {switchedFrom && m.engine && (
           <div className="mb-3 flex items-center gap-2 text-xs text-faint">
@@ -633,52 +909,92 @@ export function AssistantMessage({
         )}
         {streaming && queuePos !== undefined && queuePos > 0 && (
           <p className="mb-2 text-sm text-muted" role="status" data-testid="queue-position">
-            {t('chat.queued', { n: queuePos })} <span className="text-faint">{t('chat.queueHint')}</span>
+            {/* why it waits, always (QA 12-04 NEW-A-4): other answers working, or memory / chats waiting on cards */}
+            {t('chat.queued', { n: queuePos })} <span className="text-faint" data-testid="queue-reason">{t(queueHeld === 'memory' ? 'chat.queuedMemory' : queueHeld === 'cards' ? 'chat.queuedCards' : 'chat.queuedBusy')}</span>
           </p>
         )}
         {deck ? <DeckProgress build={build} steps={m.steps} streaming={streaming} start={Date.parse(m.createdAt)} chatId={chatId} /> : (
           // a side chat: a post's 보기 goes the way its sent line's does (the panel's onView)
           <StepPostView.Provider value={sendHere ? (p) => sendHere.onView({ to: p.threadRootId ? 'thread' : 'room', roomId: p.roomId, rootId: p.threadRootId ?? null, messageId: p.messageId, cut: false }) : null}>
-            <Steps steps={m.steps} streaming={streaming} failed={m.status === 'error'} receipt={m.receipt} />
+            <StepMemoryOwn.Provider value={ownAnswer}>
+              <AnswerUndoContext.Provider value={undoScope}>
+                <AnswerImagesShown steps={m.steps}><AnswerFlow m={m} chatId={chatId} streaming={streaming} receipt={m.receipt} between={between} /></AnswerImagesShown>
+              </AnswerUndoContext.Provider>
+            </StepMemoryOwn.Provider>
           </StepPostView.Provider>
         )}
-        {thinking && (queuePos === undefined || queuePos === 0) && (
-          <div className="flex h-7 items-center gap-1" aria-label={t('chat.thinking')} role="status">
-            <span className="dot h-1.5 w-1.5 rounded-full bg-faint" />
-            <span className="dot h-1.5 w-1.5 rounded-full bg-faint" />
-            <span className="dot h-1.5 w-1.5 rounded-full bg-faint" />
-            {!m.steps.length && <span className="ml-2 text-sm text-faint">{t('chat.thinking')}</span>}
-          </div>
-        )}
-        <AnswerBody m={m} chatId={chatId} streaming={streaming} />
+        {deck && between}
+        {deck && <AnswerImagesShown steps={m.steps}><AnswerFlow m={m} chatId={chatId} streaming={streaming} receipt={undefined} between={null} hideSteps /></AnswerImagesShown>}
+        {/* a card appeared: said to screen readers only (the card itself is the one place on screen, QA TC-ask1-18) */}
         {waitingForYou && (
-          <p className="mb-2 text-sm text-muted" role="status" data-testid="waiting-for-you">
+          <p className="sr-only" role="status" data-testid="waiting-for-you">
             {t('chatux.waitingForYou')}
           </p>
         )}
-        {requests.map((r) => (r.request.kind === 'connect_service' ? <ConnectCard key={r.request.requestId} request={r.request} /> : <AskCard key={r.request.requestId} req={r} />))}
-        {m.files && <FileSummary files={m.files} onAskOwnFolder={onAskOwnFolder} disabled={busy} />}
+        {/* what the AI did for the person, from the server's record on the step (a share, a stop, a post): where its
+            confirmation card was, so that card reads as turning into this one */}
+        {m.steps.map((s) => (s.shared?.teamFolder && !s.parentId ? <TeamFolderCard key={s.id} shared={s.shared} folder={s.shared.teamFolder} /> : s.shared && !s.parentId ? <ShareCard key={s.id} shared={s.shared} fixes={s.fixes} endedAt={s.endedAt} /> : s.posted && !s.parentId ? <PostedCard key={s.id} posted={s.posted} endedAt={s.endedAt} /> : s.scheduled && !s.parentId ? <ScheduledCard key={s.id} scheduled={s.scheduled} /> : s.folders?.length && !s.parentId ? <MyFoldersCard key={s.id} folders={s.folders} more={s.moreFolders} /> : null))}
+        {/* cards of one kind from this answer show as one card, one press (lib/cardBatch.ts) */}
+        {groupCards(requests).map((g) => {
+          const r = g[0]!
+          // (a first card alone too while the answer runs: the rest of its group may still come, and one press must cover them)
+          if (showsAsBatch(g) || (streaming && gathers(r.request))) return <BatchCard key={groupKey(r) ?? r.request.requestId} cards={g} answerRunning={streaming} />
+          return r.request.kind === 'connect_service' ? <ConnectCard key={r.request.requestId} request={r.request} /> : <AskCard key={r.request.requestId} req={r} />
+        })}
+        {/* the server's next steps for this answer (Step.fixes): "3 people can't open it yet. [Let them view]" */}
+        <StepFixes steps={m.steps} />
+        {/* files the AI attached to this answer for the chat's people (a chat shared with people: server
+            chat/work-file-tool.ts), the same tiles as a message's own attachments */}
+        {answerAttachments.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-end gap-2" data-testid="answer-attachments">
+            {answerAttachments.map((a) => (
+              <AttachmentView key={a.id} a={a} align="start" chatId={chatId} />
+            ))}
+          </div>
+        )}
+        {m.files && <FileSummary files={m.files} onAskOwnFolder={onAskOwnFolder} disabled={busy} restored={restoredTrash} />}
         {!streaming && m.sourceCount ? <SourcesList chatId={chatId} messageId={m.id} count={m.sourceCount} /> : null}
-        {m.status === 'error' && (
+        {atLimit && (
+          <div role="status" className="mt-3 flex items-start gap-2 rounded-xl border border-line bg-subtle px-3 py-2 text-sm" data-testid="answer-limit">
+            <CirclePause size={16} className="mt-1.5 shrink-0 text-muted" aria-hidden />
+            <span className="min-w-0 flex-1 py-1 leading-6 break-keep text-ink">{errText}</span>
+          </div>
+        )}
+        {guestNoAnswer && !guestBox && (
+          <div role="status" className="mt-3 flex flex-wrap items-start gap-2 rounded-xl border border-line bg-subtle px-3 py-2 text-sm" data-testid="answer-guest-no-ai">
+            <Info size={16} className="mt-1.5 shrink-0 text-muted" aria-hidden />
+            <span className="min-w-0 flex-[1_1_12rem] py-1 leading-6 break-keep text-ink">{errText}</span>
+            {isLast && guestOwn && isNoAiReason(reason) && <span className="ml-auto flex"><AiAccessButton /></span>}
+          </div>
+        )}
+        {m.status === 'error' && !atLimit && !guestNoAnswer && (
           <div role="alert" className="mt-3 flex flex-wrap items-start gap-2 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger" data-testid="answer-error">
             <AlertTriangle size={16} className="mt-2 shrink-0" aria-hidden />
             {/* at least ~12rem for the text: on a phone the buttons go to their own line instead of squeezing it; one
                 line of text is as tall as the buttons, so text, icon and buttons share a centre line */}
-            <span className="min-w-0 flex-[1_1_12rem] py-1 leading-6">{errText ?? t('chat.answerFailed')}</span>
-            {isLast && canRegenerate && (
+            <span className="min-w-0 flex-[1_1_12rem] py-1 leading-6">{errText ?? t(freeRoam ? 'demo.free.busy' : 'chat.answerFailed')}</span>
+            {isLast && canRegenerate && !(reason === 'engine_start_failed' && adminWords) && (
               <span className="ml-auto flex flex-wrap justify-end gap-2">
-                {isNoAiReason(reason) && <AiAccessButton />}
-                <Button size="sm" variant="secondary" disabled={busy} onClick={() => onRegenerate(m)} data-testid="retry">
-                  <RotateCcw size={13} aria-hidden /> {t('common.retry')}
-                </Button>
-                {retryWith && retryWith.engines.length > 0 && <RetryWithModel m={m} busy={busy} retryWith={retryWith} onPick={(p) => onRegenerate(m, p)} />}
+                {isNoAiReason(reason) && (!guest || guestOwn) && <AiAccessButton />}
+                {reason === 'engine_missing' && <NotReadyButton role={role} />}
+                {/* used up until a later time (or for a week, the time not told): the same AI is refused until then, so
+                    only "another model" (when there is one), never "Try again" (QA TC-f3-01) */}
+                {!(usage?.cause === 'provider' && (!usageUntil || Date.parse(usageUntil) > Date.now())) && (
+                  <Button size="sm" variant="secondary" disabled={busy} onClick={() => onRegenerate(m)} data-testid="retry">
+                    <ActionIcon id="regenerate" size={13} /> {t('common.retry')}
+                  </Button>
+                )}
+                {/* the AI could not start on the server: another model starts the same way and fails the same (QA TC-3521) */}
+                {retryWith && retryWith.engines.length > 0 && reason !== 'engine_start_failed' && <RetryWithModel m={m} busy={busy} retryWith={retryWith} onPick={(p) => onRegenerate(m, p)} />}
               </span>
             )}
           </div>
         )}
         {m.status === 'stopped' && (
-          <p className="mt-2 flex items-center gap-1.5 text-xs text-faint">
-            <Square size={11} className="fill-current" aria-hidden /> {t('chat.stopped')}
+          <p className="mt-2 flex items-center gap-1.5 text-xs text-faint" data-testid="answer-stopped" data-reason={m.stoppedFor?.reason}>
+            <Square size={11} className="shrink-0 fill-current" aria-hidden />
+            {/* stopped because its requester's account went: why, by name (QA TC-7431) */}
+            {m.stoppedFor ? t(m.stoppedFor.reason === 'requester_removed' ? 'chat.stoppedRemoved' : 'chat.stoppedDisabled', { name: m.stoppedFor.name }) : t('chat.stopped')}
           </p>
         )}
         {m.status === 'done' && m.stopReason && (
@@ -700,47 +1016,59 @@ export function AssistantMessage({
           <p role="note" className="mt-3 flex items-start gap-1.5 text-xs leading-5 text-muted" data-testid="memory-note">
             <History size={13} className="mt-0.5 shrink-0" aria-hidden />
             <span>
-              {t('chat.memory.note')} <span className="text-faint">{t('chat.memory.tip')}</span>
+              {t(m.historySmallModel ? 'chat.memory.smallModel' : 'chat.memory.note')} <span className="text-faint">{t(m.historySmallModel ? 'chat.memory.smallModelTip' : 'chat.memory.tip')}</span>
             </span>
           </p>
         )}
         {!streaming && (
-          // phones: an older answer's actions and model name wait for a tap, its branch switch stays in sight; without
-          // one the row takes no room until then
-          <div className={clsx('mt-1.5 -ml-1.5 flex flex-wrap items-center gap-1 select-none max-md:gap-3', !isLast && ON_HOVER, untilTap && !branched && UNTIL_TAP)} data-testid="answer-actions">
-            <span className={clsx('flex items-center gap-1 max-md:gap-3 md:contents', untilTap && UNTIL_TAP)} data-testid="answer-actions-tap">
-              {m.content && <CopyButton text={m.content} html={() => answerHtml(m.content)} label={t('chat.copyAnswer')} className="touch-hit" />}
-              {/* send to a room: a finished answer to a room I am in, as my message (ShareToRoom); a room's side chat sends it
-                  to its room or the asked message's thread with one click (SendHere) */}
-              {shareable && m.content && m.status === 'done' && (sendHere ? (
-                <SendHere chatId={chatId} answerId={m.id} roomId={sendHere.roomId} target={sendHere.target} onView={sendHere.onView} />
-              ) : (
-                <IconButton label={t('chat.shareToRoom')} onClick={() => setSharing(true)} className="touch-hit" data-testid="share-to-room">
-                  <MessageSquareShare size={13} />
-                </IconButton>
-              ))}
-              {/* the newest failed answer has "Try again" in its error box: one control for one action */}
-              {!(m.status === 'error' && isLast) && canRegenerate && (
-                <IconButton label={t('chat.regenerate')} disabled={busy} onClick={() => onRegenerate(m)} className="touch-hit" data-testid="regenerate">
-                  <RotateCcw size={13} />
-                </IconButton>
-              )}
-              {canSuggest && m.content && m.status === 'done' && (
-                <IconButton label={t('suggest.button')} onClick={() => setSuggesting(true)} className="touch-hit" data-testid="suggest-skill">
-                  <BookmarkPlus size={13} />
-                </IconButton>
-              )}
-            </span>
+          // phones: an older answer's actions and model name are in its long-press sheet, its branch switch stays in sight;
+          // without one the row takes no room
+          // (a side chat: the send button stays in sight under every finished answer)
+          // (a phone: the 44 px tap boxes touch, no gap, so the icons stand 44 px apart, the closest a 44 px target allows)
+          // (with an Undo or "Undone" the row stays in sight: the rest of its buttons keep their own phone rule)
+          <div className={clsx('mt-1.5 -ml-1.5 flex flex-wrap items-center gap-1 select-none max-md:gap-0', !isLast && !undoScope && ON_HOVER, inSheet && !branched && !sendHereOn && !undoScope && IN_SHEET)} data-testid="answer-actions">
+            {undoScope && <AnswerUndo steps={m.steps} scope={undoScope} />}
+            <MessageActions layout="row" actions={copyAction} className={clsx('flex items-center gap-1 max-md:gap-0 md:contents', inSheet && IN_SHEET)} testId="answer-actions-tap" />
+            {/* a group chat: Reply as a word, the rest under ⋯ (docs/decisions/20261210-shared-chat-group-chat.md) */}
+            {group?.onReply && replyAction.length > 0 && <span className={clsx('flex items-center md:contents', inSheet && IN_SHEET)}><ReplyButton label={t('chat.group.reply')} onClick={group.onReply} testId="answer-reply" /></span>}
+            {group && groupMore.length > 0 && <span className={clsx('flex items-center md:contents', inSheet && IN_SHEET)}><MoreMenu actions={groupMore} testId="answer-more" /></span>}
+            {/* a room's side chat sends the answer to its room or the asked message's thread with one click (SendHere), in
+                sight in its panel on a phone too */}
+            {sendHereOn && (
+              <span className="flex items-center md:contents" data-testid="answer-actions-send">
+                <SendHere chatId={chatId} answerId={m.id} roomId={sendHere!.roomId} target={sendHere!.target} onView={sendHere!.onView} />
+              </span>
+            )}
+            {!group && <MessageActions layout="row" actions={rowMore} className={clsx('flex items-center gap-1 max-md:gap-0 md:contents', inSheet && IN_SHEET)} testId="answer-actions-tap-more" />}
             <BranchNav m={m} onSelect={onSelectBranch} disabled={busy} />
-            {(m.model || m.engine) && <AnsweredBy m={m} className={clsx(untilTap && UNTIL_TAP)} />}
+            {(m.model || m.engine) && !(m.status === 'error' && reason === 'engine_start_failed') && <AnsweredBy m={m} className={clsx(inSheet && IN_SHEET)} />}
           </div>
         )}
+        {/* the thread under it: always in sight (a phone too), the line opens it */}
+        {threadable && <ThreadLine summary={m.thread} onOpen={() => onThread!(false)} testId="chat-thread-line" />}
         {sendHere && shareable && !streaming && <SendHereNote answerId={m.id} />}
         {suggesting && (
           <SuggestSkillDialog source={{ kind: 'message', chatId, messageId: m.id }} initialContent={m.content} onClose={() => setSuggesting(false)} />
         )}
+        {reporting && <ProblemReportSheet answer={reporting} onClose={() => setReporting(null)} />}
         {sharing && <ShareToRoom chatId={chatId} messageId={m.id} answer={m.content} roomId={shareRoomId} onClose={() => setSharing(false)} />}
       </div>
+    </div>
+  )
+}
+
+/** Above an answer in a group chat: Trina's mark and name, the time it started, and who it answers */
+function AnswerHead({ at, asker }: { at: string; asker: UserRef | null }) {
+  const t = useT()
+  const locale = useLocale()
+  const nameOf = useNameOf()
+  const who = asker ? nameOf(asker) ?? asker.name : null
+  return (
+    <div className="mb-1.5 flex min-w-0 items-center gap-1.5" data-testid="answer-head">
+      <AiMark place="menu" />
+      <span className="text-sm font-medium text-ink">{aiName(t)}</span>
+      <time dateTime={at} className="shrink-0 text-xs text-faint tabular-nums">{formatClock(at, locale)}</time>
+      {who && <span className="min-w-0 truncate text-xs text-faint" data-testid="answer-for">· {t('chat.group.answerFor', { name: who })}</span>}
     </div>
   )
 }
@@ -761,18 +1089,23 @@ export function answeredByName(m: Pick<ViewMessage, 'engine' | 'model'>, models:
 /** Which AI answered, for the people who choose the AI (owner, admins, people the admin allowed): a quiet info button
  * with the plain name in its tooltip, and a toast on touch (no tooltips there). Everyone else sees nothing: a model id
  * under each answer reads like an error code to them, and ChatGPT and Claude do not stamp one either. */
-function AnsweredBy({ m, className }: { m: ViewMessage; className?: string }) {
+/** "Answered by <model>", for people who may pick the engine, else null */
+function useAnsweredBy(m: ViewMessage): string | null {
   const t = useT()
   const me = useMe()
-  const chooser = canChooseEngine(me)
+  const chooser = canChooseEngine(me) && !!(m.model || m.engine)
   const models = useEngines((s) => s.models)
   const load = useEngines((s) => s.load)
   // the list the plain names come from (a chat page loads it already; a room's side chat may not have)
   useEffect(() => { if (chooser) void load() }, [chooser, load])
   if (!chooser) return null
   const name = answeredByName(m, models)
-  if (!name) return null
-  const label = t('chat.answeredBy', { ai: name })
+  return name ? t('chat.answeredBy', { ai: name }) : null
+}
+
+function AnsweredBy({ m, className }: { m: ViewMessage; className?: string }) {
+  const label = useAnsweredBy(m)
+  if (!label) return null
   return (
     <IconButton label={label} onClick={() => toast({ level: 'info', text: label })} className={clsx('touch-hit', className)} data-testid="answer-model">
       <Info size={13} />
@@ -780,21 +1113,46 @@ function AnsweredBy({ m, className }: { m: ViewMessage; className?: string }) {
   )
 }
 
-/** "다른 모델로 다시 시도": the engines and models the person may pick, for a new answer to the same question. */
+/** "다른 모델로 다시 시도": the engines and models the person may pick, for a new answer to the same question. A phone: the
+ * choices as a sheet (EngineSheet; a tap outside, Escape or Back closes it); a computer: the small list, which a click
+ * outside or Escape closes too. */
 function RetryWithModel({ m, busy, retryWith, onPick }: { m: ViewMessage; busy: boolean; retryWith: NonNullable<Parameters<typeof AssistantMessage>[0]['retryWith']>; onPick: (p: EnginePick) => void }) {
   const t = useT()
   const [open, setOpen] = useState(false)
+  const phone = useMediaQuery('(max-width: 767.98px)')
+  const box = useRef<HTMLDivElement>(null)
+  // below the button when it fits, else above, capped to the room (lib/popoverFit)
+  const list = useRef<HTMLUListElement>(null)
+  const fit = usePopoverFit(open, box, list, 288, 'below')
+  useEffect(() => {
+    if (!open) return
+    const close = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false)
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      setOpen(false)
+      box.current?.querySelector<HTMLElement>('[data-testid="retry-other-model"]')?.focus()
+    }
+    document.addEventListener('pointerdown', close)
+    document.addEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('keydown', key)
+    }
+  }, [open])
+  const current = { engine: (m.engine ?? undefined) as EngineId | undefined, model: m.model }
+  if (phone && !busy) return <EngineSheet engines={retryWith.engines} models={retryWith.models} current={current} onPick={onPick} label={t('chat.retryOtherModel')} title={t('chat.retryOtherModel')} look="secondary" testId="retry-other-model" />
   return (
-    <div className="relative">
+    <div ref={box} className="relative">
       <Button size="sm" variant="secondary" disabled={busy} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((v) => !v)} data-testid="retry-other-model">
         {t('chat.retryOtherModel')} <ChevronDown size={13} aria-hidden />
       </Button>
       {open && (
-        <ul role="listbox" aria-label={t('chat.retryOtherModel')} className="absolute top-full right-0 z-30 mt-1 max-h-72 w-64 overflow-y-auto rounded-xl border border-line bg-surface p-1 text-ink shadow-lg" onMouseLeave={() => setOpen(false)}>
+        <ul ref={list} role="listbox" aria-label={t('chat.retryOtherModel')} style={fit.style} data-side={fit.side} className="absolute right-0 z-30 w-64 overflow-y-auto rounded-xl border border-line-soft bg-surface p-1 text-ink shadow-pop animate-pop-in" onMouseLeave={() => setOpen(false)}>
           <EngineOptions
             engines={retryWith.engines}
             models={retryWith.models}
-            current={{ engine: (m.engine ?? undefined) as EngineId | undefined, model: m.model }}
+            current={current}
             onPick={(p) => {
               setOpen(false)
               onPick(p)

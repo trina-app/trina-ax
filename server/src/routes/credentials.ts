@@ -13,20 +13,17 @@ import type { RouteKit } from '../http/route'
 import { credentialLogins, serverLoginDeps } from '../credentials/login'
 import { PRICES_AS_OF } from '../credentials/prices'
 import { memberOwnAllowed } from '../credentials/resolve'
-import { sharedSubscriptionsAllowed } from '../credentials/policy'
+import { personalConnectionsAllowed, sharedSubscriptionsAllowed } from '../credentials/policy'
 import {
   checkCredential, createCredential, deleteCredential, listCredentials, myCredentials, replaceSecret, setCredentialSettings, unsealOrFail, updateCredential,
 } from '../credentials/service'
-import { admins, credentialsOf } from '../credentials/store'
+import { admins, connectionsChanged, credentialsOf, teamConnectionExists } from '../credentials/store'
 import { ct } from '../credentials/i18n'
-import { trialCredit } from '../credentials/hosted-chat'
-import { engineStatusCache } from '../admin/engines'
-import { aiAccessFor } from '../credentials/access'
+import { aiAccessFor, aiBackAt } from '../credentials/access'
 import { notificationsOf } from '../notifications/service'
 import { getChatRuntime } from '../chat/runtime'
-
-/** open composers ask GET /api/engines again (an engine may have gained or lost its last connection) */
-const ENGINES_CHANGED = { type: 'notice', data: { level: 'info', code: 'engine_choice_changed', message: '' } } as const
+import { canManage } from '../auth/mfa'
+import { welcomeStartedAt } from '../onboarding/welcome-open'
 
 export function registerCredentialRoutes(kit: RouteKit, ctx: AppContext) {
   const cc = () => credentialsOf(ctx)
@@ -35,24 +32,36 @@ export function registerCredentialRoutes(kit: RouteKit, ctx: AppContext) {
   const logins = () => credentialLogins(cc(), serverLoginDeps(ctx, (kind) => {
     try { const e = getChatRuntime(ctx).engines.get(); return (kind === 'chatgpt' ? e.codex?.bin : e.claude?.bin) ?? null } catch { return null }
   }))
-  const changed = () => {
-    const cache = engineStatusCache(ctx)
-    cache.forget('claude-code'); cache.forget('codex')
-    ctx.services.realtime.publishEach(() => ENGINES_CHANGED)
-  }
+  // an engine may have gained or lost its last connection: its state is checked again, open screens ask again
+  const changed = () => connectionsChanged(cc())
 
   // the add dialog takes the gateway's key format and names the gateway (engine.anthropicGateway; never its address)
   const gateway = () => { const g = anthropicGateway(ctx.config); return g ? { label: gatewayLabel(g) } : null }
-  kit.handle(API.listCredentials, ({ c }) => ({ items: listCredentials(cc(), loc(c)), memberOwn: memberOwnAllowed(ctx.db), sharedSubscriptions: sharedSubscriptionsAllowed(ctx.db), allowedKinds: [...cc().allowedKinds], pricesAsOf: PRICES_AS_OF, anthropicGateway: gateway() }))
+  kit.handle(API.listCredentials, ({ c }) => ({ items: listCredentials(cc(), loc(c)), memberOwn: memberOwnAllowed(ctx.db), sharedSubscriptions: sharedSubscriptionsAllowed(ctx.db), allowedKinds: [...cc().allowedKinds], pricesAsOf: PRICES_AS_OF, anthropicGateway: gateway(),
+    // a guest's AI never runs on this server's own sign-in (credentials/guest-ai.ts): the guest dialogs say so
+    ...(isManaged(ctx.config) ? {} : { guestAiUnavailable: 'host_sign_in' as const }) }))
   // the provider check inside a create or a replace takes seconds: whoever asked must still be an active owner or admin
   // when the write happens (demoted, disabled or deleted meanwhile: refused, nothing written)
   const stillTeamAdmin = (userId: string) => () => {
-    const u = ctx.db.query('SELECT role, status, deleted_at FROM users WHERE id = ?').get(userId) as { role: string; status: string; deleted_at: string | null } | null
+    const u = ctx.db.query(`SELECT CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role, status, deleted_at FROM users WHERE id = ?`).get(userId) as { role: string; status: string; deleted_at: string | null } | null
     if (!u || u.deleted_at || u.status !== 'active' || (u.role !== 'owner' && u.role !== 'admin')) fail('forbidden')
   }
+  // 'setup' endpoints (the Welcome's AI step opens AddCredential in its simple form): from a sign-in that has not
+  // confirmed it's them (the owner's Welcome window) only the team's FIRST AI connection, for everyone at the default
+  // priority, never moving a member's own nor reconnecting one; a check only of a connection made since the Welcome
+  // started; a sign-in stopped only if it is the caller's own (review of fix/admin-step-up-qa S3)
+  const refuse = (): never => fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+  const teamHasConnection = () => teamConnectionExists(ctx.db)
+  // and again inside the write that makes the row (two adds at once, a sign-in finishing later): never a second one
+  const firstInWrite = (auth: Parameters<typeof canManage>[0]) => () => { if (!canManage(auth) && teamHasConnection()) refuse() }
+  const firstOnly = (auth: Parameters<typeof canManage>[0], b: { assignments: readonly unknown[]; priority: number; moveFrom?: string; reconnectId?: string }) => {
+    if (canManage(auth)) return
+    if (teamHasConnection() || b.assignments.length || b.priority !== 100 || b.moveFrom || b.reconnectId) refuse()
+  }
   kit.handle(API.createCredential, async ({ c, body, auth }) => {
+    firstOnly(auth, body)
     const secret = await unsealOrFail(cc(), body.sealed, 'credential.create', loc(c))
-    const r = await createCredential(cc(), { kind: body.kind, label: body.label, secret, assignments: body.assignments, priority: body.priority, ownerUserId: null, actor: auth.user.id, acknowledgedPlanNotice: body.acknowledgedPlanNotice, moveFrom: body.moveFrom, ensure: stillTeamAdmin(auth.user.id) }, loc(c))
+    const r = await createCredential(cc(), { kind: body.kind, label: body.label, secret, assignments: body.assignments, priority: body.priority, ownerUserId: null, actor: auth.user.id, acknowledgedPlanNotice: body.acknowledgedPlanNotice, moveFrom: body.moveFrom, ensure: () => { stillTeamAdmin(auth.user.id)(); firstInWrite(auth)() } }, loc(c))
     changed()
     return r
   })
@@ -69,6 +78,11 @@ export function registerCredentialRoutes(kit: RouteKit, ctx: AppContext) {
   })
   kit.handle(API.deleteCredential, ({ c, params, auth }) => { deleteCredential(cc(), params.id, auth.user.id, undefined, loc(c)); changed() })
   kit.handle(API.checkCredential, async ({ c, params, auth }) => {
+    if (!canManage(auth)) {
+      const row = ctx.db.query('SELECT created_by, created_at, owner_user_id FROM engine_credentials WHERE id = ?').get(params.id) as { created_by: string | null; created_at: string; owner_user_id: string | null } | null
+      const started = welcomeStartedAt(ctx.db)
+      if (!row || row.owner_user_id !== null || row.created_by !== auth.user.id || !started || Date.parse(row.created_at) < Date.parse(started)) refuse()
+    }
     const r = await checkCredential(cc(), params.id, auth.user.id, loc(c))
     changed()
     return r
@@ -79,9 +93,6 @@ export function registerCredentialRoutes(kit: RouteKit, ctx: AppContext) {
     return result
   })
   kit.handle(API.sealingKey, () => cc().sealer.publicKey())
-  // the hosting service's trial AI credit (credentials/hosted-chat.ts): Admin › AI connections and the start goal card.
-  // Only turns that answer with AI connections (managed mode) ever use it.
-  kit.handle(API.trialCredit, () => ({ credit: isManaged(ctx.config) ? trialCredit(ctx.db, new Date()) : null }))
 
   // ChatGPT and Claude sign-ins (the team's: owner or admin; one's own: while the team allows personal connections).
   // The Claude code: only from the person who started that sign-in (404 for anyone else, before it is opened), sealed
@@ -91,22 +102,30 @@ export function registerCredentialRoutes(kit: RouteKit, ctx: AppContext) {
     const code = await unsealOrFail(cc(), sealed, 'credential.login-code', locale)
     return logins().submitCode(id, userId, code, locale, personal)
   }
-  kit.handle(API.startCredentialLogin, ({ c, body, auth }) => logins().start({ userId: auth.user.id, locale: loc(c), personal: false, showBusy: true, kind: body.kind, label: body.label, assignments: body.assignments, priority: body.priority, reconnectId: body.reconnectId }))
+  kit.handle(API.startCredentialLogin, ({ c, body, auth }) => firstOnly(auth, body) ?? logins().start({ userId: auth.user.id, locale: loc(c), personal: false, showBusy: true, kind: body.kind, label: body.label, assignments: body.assignments, priority: body.priority, reconnectId: body.reconnectId, firstTeamOnly: !canManage(auth) }))
   kit.handle(API.getCredentialLogin, ({ params, auth }) => logins().get(params.id, auth.user.id, false))
-  kit.handle(API.cancelCredentialLogin, ({ c, params, auth }) => logins().cancel(params.id, auth.user.id, loc(c), false, true))
-  kit.handle(API.submitCredentialLoginCode, ({ c, params, body, auth }) => submitCode(params.id, auth.user.id, body.sealed, loc(c), false))
+  // the owner or an admin may stop anyone's sign-in only from a confirmed sign-in; in the Welcome window only their own
+  kit.handle(API.cancelCredentialLogin, ({ c, params, auth }) => logins().cancel(params.id, auth.user.id, loc(c), false, canManage(auth)))
+  kit.handle(API.submitCredentialLoginCode, ({ c, params, body, auth }) => (!canManage(auth) && teamHasConnection() ? refuse() : submitCode(params.id, auth.user.id, body.sealed, loc(c), false)))
 
   // ---------------- one's own connections ----------------
-  const ownAllowed = (locale: Locale) => { if (!memberOwnAllowed(ctx.db)) fail('forbidden', ct('memberOwnOff', locale)) }
-  kit.handle(API.myCredentials, ({ c, auth }) => ({ allowed: memberOwnAllowed(ctx.db), allowedKinds: [...cc().allowedKinds], items: myCredentials(cc(), auth.user.id, loc(c)), anthropicGateway: gateway() }))
+  // a member: the team's member-own switch; a guest: only their AI choice 'own' (credentials/policy.ts)
+  const ownAllowed = (userId: string, locale: Locale) => { if (!personalConnectionsAllowed(ctx.db, userId)) fail('forbidden', ct('memberOwnOff', locale)) }
+  kit.handle(API.myCredentials, ({ c, auth }) => ({ allowed: personalConnectionsAllowed(ctx.db, auth.user.id), allowedKinds: [...cc().allowedKinds], items: myCredentials(cc(), auth.user.id, loc(c)), anthropicGateway: gateway() }))
   // onboarding: the person's way out of "no AI" (credentials/access.ts aiAccessFor) and the one request to the owner(s) and admins
   const accessOf = (auth: { user: { id: string; role: string } }) => {
     const person = { id: auth.user.id, role: auth.user.role }
     return { person, ...aiAccessFor(ctx, person, memberOwnAllowed(ctx.db)) }
   }
   kit.handle(API.getAiAccess, ({ auth }) => {
-    const { usable, action, trial } = accessOf(auth)
-    return { usable, action, requested: notificationsOf(ctx).aiRequested(auth.user.id), ...(trial ? { trial } : {}) }
+    const { person, usable, action } = accessOf(auth)
+    const n = notificationsOf(ctx), member = auth.user.role !== 'owner' && auth.user.role !== 'admin'
+    // connected, but at a usage limit that ends by itself: when (the screens say "used up until", not "connect an AI")
+    const limitedUntil = usable ? null : aiBackAt(ctx, person)
+    // the owner and admins: the ways the team may connect (no secret, nothing about the connections), so the AI step's
+    // dialog needs no admin read (review of fix/admin-step-up-qa S3)
+    const teamWays = member ? {} : { teamWays: { allowedKinds: [...cc().allowedKinds], anthropicGateway: gateway(), sharedSubscriptions: sharedSubscriptionsAllowed(ctx.db) } }
+    return { usable, action, requested: n.aiRequested(auth.user.id), notReadyTold: member && n.aiNotReadyTold(auth.user.id), ...(limitedUntil ? { limitedUntil } : {}), ...teamWays }
   })
   kit.handle(API.requestAiAccess, ({ c, auth }) => {
     const { person, usable } = accessOf(auth)
@@ -117,8 +136,14 @@ export function registerCredentialRoutes(kit: RouteKit, ctx: AppContext) {
     for (const id of admins(ctx.db)) n.onboardingAiRequest(id, person.id)
     return { requested: true as const, already: false }
   })
+  // "Trina isn't ready yet" (chat error engine_missing): a member tells the owner(s) and admins, once an hour at most;
+  // the owner and admins connect the AI themselves ([Connect AI])
+  kit.handle(API.tellAiNotReady, ({ c, auth }) => {
+    if (auth.user.role === 'owner' || auth.user.role === 'admin') fail('forbidden', ct('aiRequestNotNeeded', loc(c)))
+    return { told: true as const, already: !notificationsOf(ctx).aiNotReady(auth.user.id) }
+  })
   kit.handle(API.createMyCredential, async ({ c, body, auth }) => {
-    ownAllowed(loc(c))
+    ownAllowed(auth.user.id, loc(c))
     const secret = await unsealOrFail(cc(), body.sealed, 'credential.create', loc(c))
     const r = await createCredential(cc(), { kind: body.kind, label: body.label, secret, assignments: [], priority: 100, ownerUserId: auth.user.id, actor: auth.user.id, acknowledgedPlanNotice: body.acknowledgedPlanNotice }, loc(c))
     changed()
@@ -126,9 +151,10 @@ export function registerCredentialRoutes(kit: RouteKit, ctx: AppContext) {
   })
   kit.handle(API.deleteMyCredential, ({ params, auth }) => { deleteCredential(cc(), params.id, auth.user.id, auth.user.id); changed() })
   kit.handle(API.startMyCredentialLogin, ({ c, body, auth }) => {
-    ownAllowed(loc(c))
+    ownAllowed(auth.user.id, loc(c))
     return logins().start({ userId: auth.user.id, locale: loc(c), personal: true, kind: body.kind, label: body.label, assignments: [], priority: 100, reconnectId: body.reconnectId })
   })
+  kit.handle(API.myCredentialLoginSlot, () => logins().slot())
   kit.handle(API.getMyCredentialLogin, ({ params, auth }) => logins().get(params.id, auth.user.id, true))
   kit.handle(API.cancelMyCredentialLogin, ({ c, params, auth }) => logins().cancel(params.id, auth.user.id, loc(c), true))
   kit.handle(API.submitMyCredentialLoginCode, ({ c, params, body, auth }) => submitCode(params.id, auth.user.id, body.sealed, loc(c), true))

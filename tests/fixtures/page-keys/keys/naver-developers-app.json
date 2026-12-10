@@ -1,0 +1,6 @@
+{
+ "page": "naver-developers-app",
+ "outline": "about:blank\n- generic [ref_1]\n  - navigation [ref_2]\n    - link \"Application\" [ref_3] href=\"/apps\"\n    - link \"내 애플리케이션\" [ref_4] href=\"#\"\n  - main [ref_5]\n    - heading \"트리나 AX\" [ref_6] level=1\n    - heading \"애플리케이션 정보\" [ref_7] level=2\n    - table [ref_8]\n      - row [ref_9]\n        - columnheader \"Client ID\" [ref_10]\n        - cell \"{{NAVER_ID}}\" [ref_11]\n      - row [ref_12]\n        - columnheader \"Client Secret\" [ref_13]\n        - cell \"{{NAVER_SECRET}} 재발급\" [ref_14]\n          - button \"재발급\" [ref_15]\n    - heading \"API 설정\" [ref_16] level=2\n    - paragraph \"검색, 네이버 로그인\" [ref_17]",
+ "text": "Application내 애플리케이션\n트리나 AX\n애플리케이션 정보\nClient ID\t{{NAVER_ID}}\nClient Secret\t{{NAVER_SECRET}} 재발급\nAPI 설정\n\n검색, 네이버 로그인",
+ "interactive": "- link \"Application\" [ref_3] href=\"/apps\"\n- link \"내 애플리케이션\" [ref_4] href=\"#\"\n- button \"재발급\" [ref_15]"
+}

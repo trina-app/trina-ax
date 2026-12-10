@@ -7,14 +7,14 @@
 import { describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { badgeCountOf, DOCK_DOT, dockBadgeOf, makeNotifier, NOTIFY_PER_MINUTE, openPathOf, platformNotifyDeps, readTokenOf, tagOf, TEST_PER_MINUTE, TEST_WAIT_MS, type NoteLike } from '../../desktop/src/common/notify'
+import { badgeCountOf, DOCK_DOT, dockBadgeOf, makeNotifier, markReadShown, NOTIFY_PER_MINUTE, openPathOf, platformNotifyDeps, readTokenOf, tagOf, TEST_PER_MINUTE, TEST_WAIT_MS, type NoteLike } from '../../desktop/src/common/notify'
 import { STRINGS } from '../../desktop/src/common/i18n'
 
 class FakeNote implements NoteLike {
   shown = false
   closed = false
   private handlers = new Map<string, (() => void)[]>()
-  constructor(readonly n: { title: string; body: string; actions?: { type: 'button'; text: string }[] }) {}
+  constructor(readonly n: { title: string; body: string; actions?: { type: 'button'; text: string }[]; id?: string }) {}
   on(e: 'click' | 'close' | 'show' | 'failed' | 'action', f: () => void) { this.handlers.set(e, [...(this.handlers.get(e) ?? []), f]) }
   emit(e: 'click' | 'close' | 'show' | 'failed' | 'action') { for (const f of this.handlers.get(e) ?? []) f() }
   show() { this.shown = true }
@@ -42,7 +42,7 @@ function setup(o: { focused?: boolean; supported?: boolean; testWaitMs?: number;
     showIsSeen: o.showIsSeen,
     ...(o.markRead !== undefined ? { markReadLabel: () => o.markRead!, read: (t: string) => { reads.push(t) } } : {}),
   })
-  return { reads, notify: notifier.notify, test: notifier.test, closeAll: notifier.closeAll, ask: notifier.ask, asked: () => asked, notes, opened, revealed: () => revealed, focus: (v: boolean) => { focused = v }, tick: (ms: number) => { clock += ms } }
+  return { reads, activated: notifier.activated, notify: notifier.notify, test: notifier.test, closeAll: notifier.closeAll, ask: notifier.ask, asked: () => asked, notes, opened, revealed: () => revealed, focus: (v: boolean) => { focused = v }, tick: (ms: number) => { clock += ms } }
 }
 
 const CHAT = '01a1b10f-4c39-7478-a2d8-f2d048b335df'
@@ -184,7 +184,7 @@ describe('checks', () => {
     const win = fs.readFileSync(path.join(dir, 'main/app-window.ts'), 'utf8')
     const preload = fs.readFileSync(path.join(dir, 'preload/app.ts'), 'utf8')
     expect(main).toContain("win!.notify({ title: String(n?.title ?? ''), body: String(n?.body ?? ''), tag: n?.tag, open: n?.open, read: n?.read })")
-    expect(main).toMatch(/bridge:badge', \(e, n: unknown, dot: unknown\) => \{\s*if \(!fromApp\(e\) \|\| process\.platform !== 'darwin'\) return\s*const badge = dockBadgeOf\(n, dot\)\s*if \(badge === DOCK_DOT\) app\.dock\?\.setBadge\(DOCK_DOT\)\s*else app\.setBadgeCount\(badge\)/)
+    expect(main).toMatch(/bridge:badge', \(e, n: unknown, dot: unknown\) => \{\s*if \(!fromApp\(e\)\) return\s*const badge = dockBadgeOf\(n, dot\)\s*if \(process\.platform === 'darwin'\) \{\s*if \(badge === DOCK_DOT\) app\.dock\?\.setBadge\(DOCK_DOT\)\s*else app\.setBadgeCount\(badge\)/)
     expect(preload).toContain("setBadgeCount: (n, dot) => ipcRenderer.send('bridge:badge', Number(n), dot === true)")
     expect(win).toContain("open: (path) => this.send(this.app, 'bridge:open', path)")
     // the focus word: the window's focus while the team page is shown (not under the team list or the offline screen),
@@ -196,7 +196,7 @@ describe('checks', () => {
     expect(preload).toContain("onOpen: on('bridge:open')")
     expect(preload).toContain("onRead: on('bridge:read')")
     expect(win).toContain("read: (token) => this.send(this.app, 'bridge:read', token)")
-    expect(win).toMatch(/markReadLabel: \(\) => process\.platform === 'darwin'/)
+    expect(win).toMatch(/markReadLabel: \(\) => markReadShown\(process\.platform\)/)
     expect(preload).toContain("open: n?.open === undefined ? undefined : String(n.open)")
   })
 })
@@ -287,7 +287,7 @@ describe('the test notification (Settings › Notifications)', () => {
     expect(main).toContain("ipcMain.handle('bridge:notify-test', (e) => (fromApp(e) ? win!.testNotify() : 'unsupported'))")
     expect(preload).toContain("testNotify: () => ipcRenderer.invoke('bridge:notify-test'),")
     expect(win).toContain("return this.notifier.test({ title: t(L, 'notify.test.title'), body: t(L, 'notify.test.body') })")
-    for (const l of ['ko', 'en', 'id', 'ja', 'es'] as const) {
+    for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       expect(STRINGS[l]['notify.test.title']).toContain('{app}')
       expect(STRINGS[l]['notify.test.body'].length).toBeGreaterThan(5)
     }
@@ -365,5 +365,110 @@ describe("macOS's question about notifications", () => {
     expect(win).toContain('...platformNotifyDeps(process.platform, () => Notification.isSupported()),')
     expect(win).toMatch(/await this\.loadOrigin\(origin, entryPath\)\n[\s\S]{0,240}if \(this\.app === app\) this\.notifier\.ask\(\)/)
     expect(win).toMatch(/this\.win\.on\('focus', \(\) => \{[\s\S]{0,400}if \(this\.app\) this\.notifier\.ask\(\)/)
+  })
+})
+
+// Windows shows a toast only when the running app's AppUserModelID matches the Start menu shortcut's. The installer
+// writes electron-builder's appId there; Electron's default is "electron.app.<name>", so without the main process's
+// app.setAppUserModelId every toast was dropped silently (QA TC-342). desktop/src/common/app-id.ts.
+describe('Windows AppUserModelID', () => {
+  test('Windows (NSIS): the installer appId; macOS, Linux and the Microsoft Store build: none', async () => {
+    const { DESKTOP_APP_ID, windowsAppUserModelId } = await import('../../desktop/src/common/app-id')
+    expect(windowsAppUserModelId({ platform: 'win32' })).toBe(DESKTOP_APP_ID)
+    expect(windowsAppUserModelId({ platform: 'win32', windowsStore: false })).toBe(DESKTOP_APP_ID)
+    expect(windowsAppUserModelId({ platform: 'win32', windowsStore: true })).toBeNull()
+    expect(windowsAppUserModelId({ platform: 'darwin' })).toBeNull()
+    expect(windowsAppUserModelId({ platform: 'linux' })).toBeNull()
+  })
+
+  test('the id is the one already on installed machines and the one electron-builder writes into the shortcuts', async () => {
+    const { DESKTOP_APP_ID } = await import('../../desktop/src/common/app-id')
+    const builder = (await import('../../desktop/electron-builder.config')).default as { appId: string }
+    expect(DESKTOP_APP_ID).toBe('com.treesoop.mycel')
+    expect(builder.appId).toBe(DESKTOP_APP_ID)
+  })
+
+  test('main.ts sets it at start, before the window and any notification', () => {
+    const main = fs.readFileSync(path.join(import.meta.dir, '../../desktop/src/main/main.ts'), 'utf8')
+    const set = main.indexOf('app.setAppUserModelId(')
+    expect(set).toBeGreaterThan(-1)
+    expect(main).toContain('windowsIdentity({ platform: process.platform, windowsStore: process.windowsStore, copy: otherCopy, displayName: PRODUCT.displayName, installedClsid: INSTALLED_TOAST_ACTIVATOR_CLSID })')
+    expect(main).toContain('app.setToastActivatorCLSID(winId.clsid)')
+    // a development run or a test copy with its own data folder is another copy
+    expect(main).toContain('const otherCopy = !app.isPackaged || !!process.env.MYCEL_DESKTOP_USER_DATA')
+    expect(set).toBeLessThan(main.indexOf('app.whenReady()'))
+  })
+})
+
+describe('Mark as read on every desktop system', () => {
+  test('macOS, Windows and Linux carry the button (Electron button actions); nothing else', () => {
+    expect(markReadShown('darwin')).toBe(true)
+    expect(markReadShown('win32')).toBe(true)
+    expect(markReadShown('linux')).toBe(true)
+    expect(markReadShown('freebsd')).toBe(false)
+  })
+})
+
+describe('Windows identity: the installed app, and a copy that keeps off its shortcut and activator', () => {
+  test('the installed app keeps its id and name and gets the fixed activator; a copy has its own of each', async () => {
+    const { DESKTOP_APP_ID, COPY_TOAST_ACTIVATOR_CLSID, INSTALLED_TOAST_ACTIVATOR_CLSID, windowsIdentity } = await import('../../desktop/src/common/app-id')
+    const { PRODUCT } = await import('../../shared/src/product')
+    const base = { platform: 'win32', displayName: PRODUCT.displayName, installedClsid: INSTALLED_TOAST_ACTIVATOR_CLSID }
+    expect(windowsIdentity({ ...base, copy: false })).toEqual({ aumid: DESKTOP_APP_ID, name: PRODUCT.displayName, clsid: INSTALLED_TOAST_ACTIVATOR_CLSID })
+    const copy = windowsIdentity({ ...base, copy: true })!
+    expect(copy.aumid).not.toBe(DESKTOP_APP_ID)
+    expect(copy.name).not.toBe(PRODUCT.displayName)
+    expect(copy.clsid).toBe(COPY_TOAST_ACTIVATOR_CLSID)
+    expect(copy.clsid.toUpperCase()).not.toBe(INSTALLED_TOAST_ACTIVATOR_CLSID.toUpperCase())
+    for (const c of [copy.clsid, INSTALLED_TOAST_ACTIVATOR_CLSID]) expect(c).toMatch(/^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/)
+    // the activator installed machines already carry in their Start menu shortcut (seen on the QA PC, 0.37.1)
+    expect(INSTALLED_TOAST_ACTIVATOR_CLSID).toBe('{BADDA63E-D2A8-485D-91BA-295C9FB5AA95}')
+    for (const p of ['darwin', 'linux']) expect(windowsIdentity({ ...base, platform: p, copy: false })).toBeNull()
+    expect(windowsIdentity({ ...base, windowsStore: true, copy: false })).toBeNull()
+  })
+})
+
+describe('Mark as read pressed from Action Center (Windows: no live notification object)', () => {
+  const READ = `${CHAT}@42`
+  const setupIds = () => setup({ markRead: 'Mark as read' })
+  test('a notification with the button gets an id this run issued; a press that names it reads once', () => {
+    const s = setupIds()
+    s.notify({ title: 'Launch room', body: 'hi', read: READ })
+    const id = s.notes[0]!.n.id!
+    expect(id).toMatch(/^mycel-read-[0-9a-f]{32}$/)
+    // how Windows hands the press over: the raw launch arguments with the notification's id in them
+    s.activated({ type: 'action', actionIndex: 0, arguments: `notification-id=${id}&action=0` })
+    expect(s.reads).toEqual([READ])
+    // the live object's own event too, or a second press: nothing more
+    s.notes[0]!.emit('action')
+    s.activated({ type: 'action', actionIndex: 0, arguments: id })
+    expect(s.reads).toEqual([READ])
+  })
+  test('the live object first: then an activation reads nothing more', () => {
+    const s = setupIds()
+    s.notify({ title: 'Launch room', body: 'hi', read: READ })
+    s.notes[0]!.emit('action')
+    s.activated({ type: 'action', actionIndex: 0, arguments: s.notes[0]!.n.id! })
+    expect(s.reads).toEqual([READ])
+  })
+  test('nothing for an id this run did not issue, a click, another button, odd arguments, or after a team switch', () => {
+    const s = setupIds()
+    s.notify({ title: 'Launch room', body: 'hi', read: READ })
+    const id = s.notes[0]!.n.id!
+    s.activated({ type: 'action', actionIndex: 0, arguments: 'mycel-read-' + '0'.repeat(32) })
+    s.activated({ type: 'click', arguments: id })
+    s.activated({ type: 'action', actionIndex: 1, arguments: id })
+    s.activated({ type: 'action', actionIndex: 0, arguments: 'x'.repeat(3000) + id })
+    s.activated(null as never)
+    expect(s.reads).toEqual([])
+    s.closeAll()
+    s.activated({ type: 'action', actionIndex: 0, arguments: id })
+    expect(s.reads).toEqual([])
+  })
+  test('a notification without the button carries no id', () => {
+    const s = setupIds()
+    s.notify({ title: 'A chat', body: 'hi' })
+    s.notify({ title: 'Bad token', body: 'hi', read: 'r1@42' })
+    expect(s.notes.map((x) => x.n.id)).toEqual([undefined, undefined])
   })
 })

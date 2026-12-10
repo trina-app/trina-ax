@@ -1,6 +1,6 @@
 // admin.js commands for the hosted service (control-plane SV-5): an off-site backup chain (full + incremental) goes to
 // a fake S3 in parts with ETags, age-encrypted to two recipients; downloaded and decrypted it restores to the same DB
-// (sign-ins ended) and team folder; restore-verify compares with the prepared totals; the export is the whole team
+// (sign-ins ended, kept only for a server move) and team folder; restore-verify compares with the prepared totals; the export is the whole team
 // under a random passphrase; relay-key proves the key; the setup token rotates only before setup; the CLI wiring.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import crypto from 'node:crypto'
@@ -13,7 +13,7 @@ import { openDb } from '../../server/src/db'
 import { silentLogger } from '../../server/src/log'
 import { BackupManager } from '../../server/src/system/backup'
 import {
-  archiveUpload, cloudBackupPrepare, cloudBackupUpload, lastUploadedLocalId, relayKeyCommand, restoreArtifacts, restoreVerify,
+  archiveUpload, chainIds, cloudBackupPrepare, cloudBackupUpload, lastUploadedLocalId, relayKeyCommand, restoreArtifacts, restoreVerify,
   rotateSetupToken, setupStatus, uploadParts,
 } from '../../server/src/system/cloud-admin'
 import { resolveLayout } from '../../server/src/system/layout'
@@ -141,6 +141,15 @@ describe('off-site backup: prepare, upload, download, restore, verify', () => {
     expect([r.files, r.bytes]).toEqual([lastTotals!.files, lastTotals!.bytes])
     await expect(restoreArtifacts(download, to)).rejects.toThrow(/already exists/)
 
+    // folders named by the control plane's backup ids (mycel-enroll before 2026-11-27): the chain is checked with each
+    // backup's own id from meta.json, so it still restores (found on staging: "<cp id> builds on <local id>")
+    const byCpId = path.join(W, 'download-cp-ids')
+    fs.cpSync(path.join(download, full.id), path.join(byCpId, '01cp-full'), { recursive: true })
+    fs.cpSync(path.join(download, inc.id), path.join(byCpId, '01cp-inc'), { recursive: true })
+    fs.writeFileSync(path.join(byCpId, 'chain.json'), JSON.stringify({ format: 1, chain: [{ backupId: '01cp-full', files: [] }, { backupId: '01cp-inc', files: [] }] }))
+    const r2 = await restoreArtifacts(byCpId, path.join(W, 'restored-cp-ids'))
+    expect([r2.files, r2.bytes]).toEqual([r.files, r.bytes])
+
     const v = await restoreVerify(download, JSON.stringify(lastTotals), e.cfg.dataDir)
     expect(v).toMatchObject({ ok: true, files: lastTotals!.files, bytes: lastTotals!.bytes, problem: null })
     const bad = await restoreVerify(download, JSON.stringify({ ...lastTotals, files: lastTotals!.files + 1 }), e.cfg.dataDir)
@@ -152,6 +161,42 @@ describe('off-site backup: prepare, upload, download, restore, verify', () => {
     const broken = path.join(W, 'broken-download')
     fs.cpSync(path.join(download, inc.id), path.join(broken, inc.id), { recursive: true })
     await expect(restoreArtifacts(broken, path.join(W, 'restored-broken'))).rejects.toThrow(/full archive/)
+    e.db.close()
+  })
+  test('a server move (keepSignIns, the final backup of the stopped server) keeps every sign-in; any other restore ends them', async () => {
+    const e = team('move')
+    // what a person has at the moment of the move: a web sign-in (s1 from team()), the phone, the desktop app, an
+    // unused invite and reset link
+    e.db.query("INSERT INTO sessions (id, user_id, token_hash, client, created_at, last_seen_at, expires_at) VALUES ('s2', 'olga', 'h2', 'mobile', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z', '2099-01-01T00:00:00Z'), ('s3', 'olga', 'h3', 'desktop', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z', '2099-01-01T00:00:00Z')").run()
+    e.db.query("INSERT INTO invites (id, role, token_hash, created_by, expires_at) VALUES ('i1', 'member', 'ih1', 'olga', '2099-01-01T00:00:00Z')").run()
+    const k = await newAgeIdentity()
+    const prep = BackupPrepareResult.parse(await cloudBackupPrepare({ db: e.db, dbFile: e.dbFile, layout: e.layout, dataDir: e.cfg.dataDir, version: '0.2.1', log: silentLogger }, 'final', null))
+    const id = prep.localId
+    const plan = { localId: id, recipients: [k.recipient], files: prep.files.map((f) => ({ name: f.name, key: `t/move/${id}/${f.name}.age`, partSize: 5 * MiB, partUrls: urls(`t/move/${id}/${f.name}.age`, Math.ceil((f.plainSize * 1.001) / (5 * MiB)) + 1) })) }
+    const up = BackupUploadResult.parse(await cloudBackupUpload(e.cfg.dataDir, plan))
+    const download = path.join(W, 'move-download')
+    fs.mkdirSync(path.join(download, id), { recursive: true })
+    for (const f of up.files) fs.writeFileSync(path.join(download, id, f.name), await collect(ageDecryptWith(once(assemble(`t/move/${id}/${f.name}.age`, f.parts)), [k.identity])))
+    fs.writeFileSync(path.join(download, 'chain.json'), JSON.stringify([id]))
+    const rows = (to: string) => {
+      const d = openDb(path.join(to, 'db', 'app.sqlite'))
+      try {
+        return {
+          sessions: (d.query('SELECT id, token_hash, client FROM sessions ORDER BY id').all() as { id: string }[]),
+          invites: (d.query('SELECT COUNT(*) AS n FROM invites WHERE used_at IS NULL').get() as { n: number }).n,
+        }
+      } finally { d.close() }
+    }
+    const moved = path.join(W, 'move-kept')
+    await restoreArtifacts(download, moved, { keepSignIns: true })
+    expect(rows(moved)).toEqual({
+      sessions: [{ id: 's1', token_hash: 'h1', client: 'web' }, { id: 's2', token_hash: 'h2', client: 'mobile' }, { id: 's3', token_hash: 'h3', client: 'desktop' }] as never,
+      invites: 1,
+    })
+    // the same backup restored any other way (an ops restore, the admin restore): every sign-in ends, as before
+    const plain = path.join(W, 'move-plain')
+    await restoreArtifacts(download, plain)
+    expect(rows(plain)).toEqual({ sessions: [], invites: 0 })
     e.db.close()
   })
   test('upload refuses names that are not the prepared files, and unprepared backups', async () => {
@@ -237,4 +282,16 @@ describe('admin.js wiring', () => {
     expect(BackupPrepareResult.parse(JSON.parse(p.out)).files.length).toBeGreaterThan(3)
     expect(run('cloud-backup', 'prepare', '--kind', 'weekly').code).toBe(1)
   }, 60_000)
+})
+
+// chain.json from mycel-enroll: before 2026-11-26 it wrote {format: 1, chain: [{backupId, files}]}, which made every
+// off-site restore fail ("ids.map is not a function", found on the staging cloud). Both shapes must read.
+describe('chainIds', () => {
+  test('an array of backup ids', () => { expect(chainIds(['bk_1', 'bk_2'])).toEqual(['bk_1', 'bk_2']) })
+  test("mycel-enroll's older object shape", () => {
+    expect(chainIds({ format: 1, chain: [{ backupId: 'bk_1', files: ['db.sqlite'] }, { backupId: 'bk_2', files: [] }] })).toEqual(['bk_1', 'bk_2'])
+  })
+  test('anything else is refused', () => {
+    for (const x of [null, 1, 'bk_1', { chain: 'bk_1' }, [1, 2], { chain: [{ id: 'bk_1' }] }]) expect(() => chainIds(x)).toThrow(/list of backup ids/)
+  })
 })

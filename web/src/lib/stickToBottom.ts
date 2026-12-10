@@ -11,6 +11,13 @@
 // before the size watcher and read as the reader leaving the bottom, so the list stopped following and the newest
 // messages went behind the box. A scroll event while the list's height differs from the height last seen, moving it no
 // further than that difference, is left to the size watcher, which runs after it in the same frame.
+//
+// The browser's own scroll anchoring is off while the list follows its newest message (anchorWhileFollowing, QA
+// TC-4962). A reloaded chat jumped to its bottom, then the running answer and the messages waiting to be sent took their
+// place under it; to keep a row above them where it was, Chromium moved the list up 160 px, and that scroll event (the
+// list's own height unchanged) read as the reader scrolling up: the list stopped following and the newest answer and the
+// waiting messages stayed below the fold, also while pictures and code blocks above kept loading. At the bottom the
+// size watcher keeps the list in place itself; scrolled up, anchoring is on again and keeps the message in sight.
 import { useEffect, useRef } from 'react'
 
 /** Near the bottom: a list this close to its end follows it. */
@@ -57,6 +64,14 @@ export function placeAfterResize(el: Box, follows: boolean, lastTop: number, see
 /** How long after a visual viewport event a change of the list's height counts as the keyboard's (placeAfterResize). */
 export const KEYBOARD_MS = 1000
 
+/** The browser's scroll anchoring off while the list follows its newest message, on (the stylesheet's) when it does not
+ * (see the top of this file). Changes the style only when `follows` differs from `was` (what it set last; null: nothing
+ * yet), so it never undoes holdPlace's own setting while older messages come in. Returns what it set. */
+export function anchorWhileFollowing(el: { style: { overflowAnchor: string } }, follows: boolean, was: boolean | null): boolean {
+  if (was !== follows) el.style.overflowAnchor = follows ? 'none' : ''
+  return follows
+}
+
 /** What useStickToBottom keeps for a list. */
 export interface ListState {
   /** follows its newest message */
@@ -79,6 +94,13 @@ export function onListScroll(el: Box, st: ListState, canStick: () => boolean = (
 
 /** The list's own jump to its bottom, remembered as its last position (followsAfterScroll compares the next scroll event
  * with it). */
+/** Farther than this from the end, the AI chat shows its jump-to-bottom button (QA AP-043, like claude.ai's). */
+export const JUMP_BUTTON_PX = 300
+/** Is the reader far enough up for the jump-to-bottom button? */
+export function farFromBottom(el: Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'>): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight > JUMP_BUTTON_PX
+}
+
 export function jumpToBottom(el: Pick<HTMLElement, 'scrollTop' | 'scrollHeight'>, lastTop: { current: number }) {
   el.scrollTop = el.scrollHeight
   lastTop.current = el.scrollTop
@@ -92,7 +114,7 @@ export function jumpToBottom(el: Pick<HTMLElement, 'scrollTop' | 'scrollHeight'>
 export function watchListSize(
   scroller: HTMLElement,
   content: HTMLElement,
-  st: { follows: () => boolean; lastTop: { current: number }; seen: { current: ListSize | null } },
+  st: { follows: () => boolean; lastTop: { current: number }; seen: { current: ListSize | null }; settled?: () => void },
   RO: typeof ResizeObserver | undefined = globalThis.ResizeObserver,
   vv: Pick<VisualViewport, 'addEventListener' | 'removeEventListener'> | null | undefined = globalThis.visualViewport,
 ): () => void {
@@ -103,6 +125,7 @@ export function watchListSize(
     const keyboard = Date.now() - viewportAt < KEYBOARD_MS
     const to = placeAfterResize(scroller, st.follows(), st.lastTop.current, st.seen.current, keyboard)
     if (to !== null) scroller.scrollTop = to
+    st.settled?.()
     if (!record) return
     st.seen.current = { height: scroller.clientHeight, width: scroller.clientWidth }
     st.lastTop.current = scroller.scrollTop
@@ -123,6 +146,75 @@ export function watchListSize(
   }
 }
 
+/** The message rows holdPlace keeps in place: a room's or a thread's (components/rooms/RoomMessages.tsx, as
+ * lib/messageCopy.ts finds them) and an AI chat's (components/chat/Messages.tsx). */
+export const ROOM_ROW = '[data-testid="room-message"]'
+export const CHAT_ROW = '[data-message-id]'
+
+type Rect = { getBoundingClientRect(): { top: number; bottom: number } }
+/** What holdPlace needs of the list. */
+export type HoldBox = Rect & { scrollTop: number; style: { overflowAnchor: string }; querySelectorAll(rows: string): Iterable<Rect & { isConnected: boolean }> }
+
+/**
+ * Older messages are about to be put above the ones on screen (a list scrolled up to its top: the AI chat, a room, a
+ * thread): keep the message the reader is looking at where it is (QA TC-237). Notes the first row in sight (`rows`:
+ * what marks a message row) and its place in the list's content, and turns the browser's own scroll anchoring off for
+ * the list meanwhile. The returned function, called once the older messages are on screen, scrolls the list down by how
+ * far that row moved down (what came in above it) and turns anchoring back on.
+ * Before, the list added the height it grew by (scrollHeight) on top of what the browser's scroll anchoring had done
+ * already (Chromium, current Safari): the view jumped down by a whole page. Doing it here, once, gives the same result
+ * whether the engine anchors or not (an older iPhone does not), at the very top too, and what grew below the row (a
+ * streaming answer, a new message) is not counted. A row that is gone by then: the list stays as it is. `reanchor`
+ * (useStickToBottom's): anchoring is put back as the list's following state says then (anchorWhileFollowing).
+ */
+export function holdPlace(scroller: HoldBox, rows: string, reanchor?: () => void): () => void {
+  const top = () => scroller.getBoundingClientRect().top
+  let row: (Rect & { isConnected: boolean }) | null = null
+  for (const r of scroller.querySelectorAll(rows)) {
+    if (r.getBoundingClientRect().bottom > top()) { row = r; break }
+  }
+  /** the row's top in the list's content (not on screen: what the reader scrolls does not count) */
+  const at = (r: Rect) => r.getBoundingClientRect().top - top() + scroller.scrollTop
+  const before = row ? at(row) : 0
+  const anchor = scroller.style.overflowAnchor
+  scroller.style.overflowAnchor = 'none'
+  return () => {
+    if (row?.isConnected) {
+      const added = at(row) - before
+      if (Math.abs(added) >= 1) scroller.scrollTop += added
+    }
+    // anchoring as the list's following state says now (useStickToBottom reanchor: it may have changed meanwhile);
+    // without one, what it was before
+    if (reanchor) reanchor()
+    else scroller.style.overflowAnchor = anchor
+  }
+}
+
+/** Where a list was left, to put it back there when it is shown again (a room or an AI chat gone back to): the first row in sight
+ * (`idOf`: its message's id) and how far below the list's top that row's top was. Null when there is nothing to keep:
+ * the list followed its newest message (it opens at the bottom again), it is out of sight (a phone's thread over it), or
+ * no row is in sight. */
+type PlaceRow = Rect & Pick<Element, 'id' | 'getAttribute'>
+export function listPlace(scroller: Rect & { clientHeight: number; querySelectorAll(rows: string): Iterable<PlaceRow> }, rows: string, idOf: (row: PlaceRow) => string | null, following: boolean): { messageId: string; offset: number } | null {
+  if (following || !scroller.clientHeight) return null
+  const top = scroller.getBoundingClientRect().top
+  for (const r of scroller.querySelectorAll(rows)) {
+    const box = r.getBoundingClientRect()
+    if (box.bottom <= top) continue
+    const messageId = idOf(r)
+    return messageId ? { messageId, offset: Math.round(box.top - top) } : null
+  }
+  return null
+}
+
+/** The list scrolled so that `row` is where listPlace saw it (`offset` below the list's top). False when the row is not
+ * on the list (gone since): the list stays where it is. */
+export function restorePlace(scroller: Rect & { scrollTop: number }, row: Rect | null, offset: number): boolean {
+  if (!row) return false
+  scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offset
+  return true
+}
+
 /** A message list's scrolling, the same in every list. Put `scroller` on the scrolling box and `content` on the box of
  * its messages; call `onScroll()` first in the list's scroll handler and `follow()` in a layout effect on what makes
  * the list grow (new messages, a streaming answer). `stick` is true while it follows the newest message (set it to true
@@ -138,10 +230,16 @@ export function useStickToBottom(canStick?: () => boolean) {
   may.current = canStick
   const can = () => may.current?.() ?? true
   const follows = () => stick.current && can()
+  /** what anchorWhileFollowing set last */
+  const anchored = useRef<boolean | null>(null)
+  const anchor = () => { const el = scroller.current; if (el) anchored.current = anchorWhileFollowing(el, follows(), anchored.current) }
+  /** anchoring set again from the following state, whatever was set last (holdPlace's end) */
+  const reanchor = () => { anchored.current = null; anchor() }
   useEffect(() => {
     const s = scroller.current, c = content.current
     if (!s || !c) return
-    return watchListSize(s, c, { follows, lastTop, seen })
+    anchor()
+    return watchListSize(s, c, { follows, lastTop, seen, settled: anchor })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   return {
@@ -151,12 +249,24 @@ export function useStickToBottom(canStick?: () => boolean) {
     /** the list's scroll event (onListScroll) */
     onScroll(): boolean {
       const el = scroller.current
-      return !!el && onListScroll(el, { stick, lastTop, seen }, can)
+      const reader = !!el && onListScroll(el, { stick, lastTop, seen }, can)
+      anchor()
+      return reader
+    },
+    /** holdPlace's `reanchor`: the browser's anchoring as the list's following state says now */
+    reanchor,
+    /** to the bottom now, and follow from there (the jump-to-bottom button) */
+    toBottom() {
+      const el = scroller.current
+      stick.current = true
+      if (el) jumpToBottom(el, lastTop)
+      anchor()
     },
     /** to the bottom while following (after new messages) */
     follow() {
       const el = scroller.current
       if (el && follows()) jumpToBottom(el, lastTop)
+      anchor()
     },
   }
 }

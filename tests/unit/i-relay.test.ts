@@ -8,6 +8,7 @@ import { CSRF_HEADER, WS_PROTOCOL } from '@mycel/shared/api'
 import { buildApp } from '../../server/src/app'
 import type { AppConfig } from '../../server/src/app-config'
 import { createContext, type AppContext } from '../../server/src/context'
+import { mfaOffForTests } from '../../server/src/auth/mfa'
 import { openDb } from '../../server/src/db'
 import { silentLogger } from '../../server/src/log'
 import { egressOf } from '../../server/src/tools/egress'
@@ -34,6 +35,7 @@ beforeAll(async () => {
   fs.mkdirSync(config.dataDir, { recursive: true })
   fs.mkdirSync(config.teamRoot, { recursive: true })
   ctx = createContext({ config, db: openDb(path.join(config.dataDir, 'app.db')), log: silentLogger })
+  mfaOffForTests.add(ctx) // the owner signs in with a password only here (auth/mfa.ts is tested in a-admin-mfa)
   await buildApp(ctx)
   await until(() => ctx.services.relay?.status().state === 'connected', 10_000, 'relay connected')
 })

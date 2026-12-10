@@ -38,10 +38,10 @@ function layout(team: string, db: import('bun:sqlite').Database) {
   put('users/alice/skills/draft-mail/references/tone.md', '---\nname: Not a skill\n---\nresource\n')
   put('users/alice/skills/broken.md', '---\nname: a/b\n---\nbroken header\n')
   put('users/alice/skills/my-rule.md', `${MINE_RULE}\n`)
-  // skills/finance: everyone none + finance read (a group rule wins over everyone; without the none rule the
-  // folder would fall back to the everyone-read rule of skills/)
+  // skills/finance: limited + finance read (without the limit the folder would add the everyone-read rule of skills/);
+  // the legacy marker everyone: none goes with a limited folder that has no everyone rule
   const folder = 'f_skills_finance_' + newId()
-  db.query('INSERT INTO folders (id, path) VALUES (?, ?)').run(folder, 'skills/finance')
+  db.query('INSERT INTO folders (id, path, limited) VALUES (?, ?, 1)').run(folder, 'skills/finance')
   db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?, ?, 'everyone', NULL, 'none')").run(newId(), folder)
   db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?, ?, 'group', 'finance', 'read')").run(newId(), folder)
 }
@@ -100,7 +100,7 @@ describe('listing and reading (real folder rules)', () => {
     expect(a).toContain(MINE)
     expect(a).toContain(`- Weekly [personal]: ${MINE}`)
     expect(a).not.toContain('- Weekly: team weekly report')
-    expect(a).toContain('users/alice/skills/<short-name>.md')
+    expect(a).toContain('users/alice/skills/<name>/SKILL.md')
     expect(b).toContain(FIN)
     expect(b).toContain('- Weekly: team weekly report')
     for (const s of [b, c]) { expect(s).not.toContain(MINE); expect(s).not.toContain(MINE_PKG); expect(s).not.toContain('users/alice') }
@@ -156,18 +156,37 @@ describe('project skills by folder rules (docs/DECISIONS.md "Project skills")', 
   const writes = (id: string) => e.files.rules().access(who(id), ['projects', 'falcon', 'skills']) === 'write'
 
   test('who reads the project folder gets them in its chats; who writes it edits them (as group skills)', () => {
-    // alice writes projects/falcon, finance (bob) reads it, erin has no access; admins and the owner read every team folder
-    expect(['alice', 'bob', 'carol', 'dana', 'erin'].map(has)).toEqual([true, true, true, true, false])
-    expect(['alice', 'bob', 'erin'].map(writes)).toEqual([true, false, false])
+    // alice writes projects/falcon, finance (bob) reads it, erin has no access; the owner (dana) and an admin (carol)
+    // read a team project only as its members (docs/DECISIONS.md "Project contents only for members")
+    expect(['alice', 'bob', 'carol', 'dana', 'erin'].map(has)).toEqual([true, true, false, false, false])
+    expect(['alice', 'bob', 'carol', 'dana', 'erin'].map(writes)).toEqual([true, false, false, false, false])
+    // carol added as a member who reads it: she gets them, and edits them only with write; dana still does not
+    const rule = newId()
+    e.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?, (SELECT id FROM folders WHERE path = 'projects/falcon'), 'user', 'carol', 'read')").run(rule)
+    try {
+      expect(['carol', 'dana'].map(has)).toEqual([true, false])
+      expect(writes('carol')).toBe(false)
+    } finally {
+      e.db.query('DELETE FROM folder_rules WHERE id = ?').run(rule)
+    }
     // the prompt's "save one for this project" line follows the same rule
-    expect(skillsSection(e.files, who('alice'), undefined, null, { project: FALCON })).toContain('projects/falcon/skills/<short-name>/SKILL.md')
-    expect(skillsSection(e.files, who('bob'), undefined, null, { project: FALCON })).not.toContain('projects/falcon/skills/<short-name>/SKILL.md')
+    expect(skillsSection(e.files, who('alice'), undefined, null, { project: FALCON })).toContain('projects/falcon/skills/<name>/SKILL.md')
+    expect(skillsSection(e.files, who('bob'), undefined, null, { project: FALCON })).not.toContain('projects/falcon/skills/<name>/SKILL.md')
+    // alice writes only the project (no skills/, no group's skills here): the project line is the first save line, so it
+    // spells out the header and her personal line refers to it
+    const own = skillsSection(e.files, who('alice'), undefined, null, { project: FALCON })
+    expect(own).toContain('You cannot save under skills/.')
+    expect(own).not.toContain('for one of the user\'s groups only')
+    expect(own).toContain('write projects/falcon/skills/<name>/SKILL.md (a folder per skill), starting with a header: a line "---", "name: <name>" (the folder name: lowercase words joined by hyphens, no spaces, dots or underscores)')
+    expect(own).toContain('write users/alice/skills/<name>/SKILL.md, with the same header.')
   })
 
   test('a rule on projects/<name>/skills narrows who gets them, within the project', () => {
     const folder = 'f_falcon_skills_' + newId()
-    e.db.query('INSERT INTO folders (id, path) VALUES (?, ?)').run(folder, 'projects/falcon/skills')
-    e.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?, ?, 'group', 'finance', 'none')").run(newId(), folder)
+    // (access adds up: narrowing is Limit access, with the people who keep it named; before: "finance: none")
+    e.db.query('INSERT INTO folders (id, path, limited) VALUES (?, ?, 1)').run(folder, 'projects/falcon/skills')
+    e.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?, ?, 'everyone', NULL, 'none')").run(newId(), folder)
+    e.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?, ?, 'user', 'alice', 'write')").run(newId(), folder)
     try {
       expect(has('bob')).toBe(false)
       expect(has('alice')).toBe(true)

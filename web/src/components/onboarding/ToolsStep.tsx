@@ -1,40 +1,55 @@
-// 도구 연결, the welcome steps' step between 팀 파일 and 팀원 초대 (docs/DECISIONS.md "W6 — Onboarding v6"): one screen,
-// never blocking, on every team (a phone skips it: pages/Welcome.tsx). Two things only:
-//  - Google Drive, where this server has it (`configured`: its own Google client, or the hosting service's sign-in once
-//    it answered; while it has not, the row is not shown and the step stays the same). One [연결] is the owner's own
-//    Google sign-in and, while members may not connect theirs, the team's switch too: both named in the row's line, and
-//    the switch turns on only at the confirmed account ("맞아요"), never at the press; a cancel changes nothing. A flow
-//    under way comes back after a reload (this tab's session storage keeps its id).
-//  - one quiet "다른 도구 연결하기" line: today's add-a-connection dialog for a team connection (kind, name,
-//    address, sign-in, who may use it), with its own errors; a saved one is one line under it.
-// Once something is connected the primary is the next step; until then only "나중에 하기". After the setup the way back
-// is Settings › Connected apps (the Drive card has the same two effects for an owner or admin).
-import { Plus } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import { API, type DriveConnection, type Integration } from '@mycel/shared/api'
-import { api } from '../../lib/api'
-import { APP_CONNECTORS } from '../../lib/connectors'
-import { aiName } from '../../lib/tabs'
-import { mobileApp, openExternal } from '../../lib/mobile'
-import { useT } from '../../i18n'
-import { Button } from '../ui'
-import { useDriveConnection } from '../settings/DriveConnection'
-import { DriveLogo } from '../integrations/DriveConnector'
-import { IntegrationDialog } from '../integrations/IntegrationDialog'
-import { useSignIn } from '../integrations/IntegrationRow'
-
-const DRIVE = APP_CONNECTORS[0]
-/** the Drive sign-in under way in this tab (its flow id), so a reload shows the same row again */
-const FLOW_KEY = 'mycel.welcome.driveFlow'
-const keep = (id: string | null) => {
-  try { if (id) sessionStorage.setItem(FLOW_KEY, id); else sessionStorage.removeItem(FLOW_KEY) } catch { /* this page only */ }
-}
-const kept = () => { try { return sessionStorage.getItem(FLOW_KEY) } catch { return null } }
-
-/** Where the way back is after the setup, by the menus' own names ("설정 › 연결한 서비스") */
-const connectorsPlace = (t: ReturnType<typeof useT>) => `${t('settings.title')} › ${t('integrations.title')}`
+// 팀이 쓸 도구, the welcome steps' step between 팀 파일 and 팀원 초대 (docs/decisions/20261120-team-vs-personal-onboarding.md,
+// with docs/decisions/20261121-onboarding-google-team-or-own.md for the Google rows and the switch's name): a team
+// setting like the other steps. One list, in this order: Notion, Higgsfield, Google Drive, Gmail.
+//  - a team connection, for a listed service the team connects once (Notion, Higgsfield: a team-scope connection
+//    everyone may use): [팀으로 연결], "팀 전체가 이 연결을 같이 써요 · <what it does>". The sign-in is the team account's, at the service,
+//    in the window reserved during the click; never the owner's own connection. Slack is not a row since 2026-11-22
+//    (owner: its connection is too complicated for the first steps): it is in "다른 도구 보기" (Settings › Connectors,
+//    its card for an owner or admin) and Admin › Connected apps; a Slack connected there still counts as a working tool.
+//  - a Google tool (Google Drive where this server has it, Gmail where it can be connected; Calendar, Docs and Sheets
+//    stay in "다른 도구 보기" and Admin, to keep the step lean): both ways, on one row (owner, 11-21: "a Google account is added as a team account AND as a
+//    personal account"). [팀으로 연결] on its right opens the very dialog Admin › Connected apps uses
+//    (DriveShares.tsx DriveShareDialog for Drive, GoogleAppTeam.tsx GoogleAppTeamDialog for a Google app: one shared
+//    Google account, then who may use it), where this server can do that (Drive set up; the app set up and the server
+//    sends its team account); once connected the row says which account and who uses it, with 연결됨 like Notion.
+//  - under the line of every row a small switch "각자 연결하도록 권하기" (TeamSettings.recommendedTools,
+//    shared/src/api/team-tools.ts): those tools come first in everyone's Settings › Connectors; nothing is gated, anyone
+//    may still connect anything. Saved at once; a failure puts it back and says why on its row.
+// Then one quiet "다른 도구 보기" line: Settings › Connectors, the full list (a tool's page there has the same "각자 연결하도록 권하기"
+// switch for an owner or admin). Settings is a dialog over this step (App.tsx useSettingsOverlay), so its close comes
+// back here, which reads everything again; it opens with the step's way back in its history state (SetupReturn.tsx).
+// Never blocking: once something is done (a team connection connected, Slack connected, a team Google account
+// connected, a tool asked for) the primary is the next step; until then only "나중에 하기". A phone walks past the step (pages/Welcome.tsx), as before.
+import { Check, Plus } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { API, SLACK, type Integration } from '@mycel/shared/api'
+import { api, errorText } from '../../lib/api'
+import { APP_CONNECTORS, appConnectorLogo, connectorLogo, CONNECTORS, CONNECTORS_HOME, servesAt, type Connector } from '../../lib/connectors'
+import { lineKey, type BuiltInId } from '../../lib/googleApps'
+import { setupReturnState } from '../../lib/welcome'
+import { useRealPath } from '../../lib/realPath'
+import { useRecommendedTools } from '../../lib/teamTools'
+import { integrationsChanged } from '../../store/live'
+import { useLocale, useT } from '../../i18n'
+import { Button, Switch, WaitLine } from '../ui'
+import { CopySignInLink } from '../integrations/CopySignInLink'
+import { SIGN_IN_WAIT_MINUTES } from '../../lib/signInWait'
+import { LogoTile } from '../integrations/ConnectorsView'
+import { reserveSignInWindow, useSignIn } from '../integrations/IntegrationRow'
+import { GoogleTeamDialog, useGoogleTeam } from '../integrations/GoogleTeam'
 
 const quietLink = 'font-medium text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink disabled:opacity-50'
+/** the listed services the step connects for the team, in their order (Notion, Higgsfield; the full list is one click
+ * away) */
+export const WELCOME_SERVICES = ['notion', 'higgsfield'] as const
+/** the Google tools the step offers (for the team, or each person's own), where this server can connect them */
+const RECOMMEND: BuiltInId[] = ['google-drive', 'gmail']
+type GoogleRowId = BuiltInId
+const rowCls = 'flex items-center gap-3 py-3'
+const logoCls = 'size-10 rounded-xl p-2'
+const WAITING = new Set(['starting', 'pending', 'exchanging'])
+const isOn = (i: Integration | undefined) => !!i && i.status === 'connected' && (i.auth !== 'oauth' || i.hasSecret)
 
 export function ToolsStep({ busy, done, nextLabel, onDone, onSkip }: {
   busy: boolean
@@ -46,25 +61,66 @@ export function ToolsStep({ busy, done, nextLabel, onDone, onSkip }: {
   onSkip: () => void
 }) {
   const t = useT()
-  const [driveOn, setDriveOn] = useState(false)
-  const [added, setAdded] = useState<Integration[]>([])
-  const connected = driveOn || added.length > 0 || done
+  const rec = useRecommendedTools()
+  const avail = useRecommendable()
+  const team = useTeamConnections()
+  const google = useGoogleTeam()
+  const [dialog, setDialog] = useState<GoogleRowId | null>(null)
+  // back from Settings (a dialog over this step): read everything again
+  const real = useRealPath()
+  const was = useRef(real)
+  useEffect(() => {
+    if (was.current !== real && real === '/welcome') { void rec.reload(); avail.reload(); team.reload(); google.reload() }
+    was.current = real
+  }, [real]) // eslint-disable-line react-hooks/exhaustive-deps
+  const recommendRows = RECOMMEND.filter((id) => avail.ids.includes(id)).map((id) => {
+    const a = APP_CONNECTORS.find((x) => x.id === id)!
+    return { id, name: a.name, logo: appConnectorLogo(a), line: t(lineKey(id)) }
+  })
+  const next = done || !!rec.tools?.length || team.anyOn || google.anyOn
   return (
     <div className="space-y-5" data-testid="welcome-tools">
       <div className="space-y-1">
-        <h2 className="text-lg font-semibold text-ink">{t('welcome.tools.title')}</h2>
-        <p className="text-sm text-balance text-muted">{t('welcome.tools.desc', { ai: aiName(t), where: connectorsPlace(t) })}</p>
+        <h2 className="text-display font-semibold text-ink">{t('welcome.tools.title')}</h2>
+        <p className="text-sm text-balance text-muted">{t('welcome.tools.desc')}</p>
       </div>
       <div className="space-y-4">
-        <DriveRow onConnected={setDriveOn} />
-        <OtherTools added={added} onAdded={(i) => setAdded((x) => [...x.filter((y) => y.id !== i.id), i])} />
+        <ul className="divide-y divide-line border-y border-line" data-testid="welcome-tools-cards">
+          <TeamRows team={team} rec={rec} />
+          {rec.tools !== undefined && recommendRows.map((r) => {
+            const error = rec.error?.id === r.id ? rec.error.text : null
+            const g = google.of(r.id)
+            const teamState = !g ? 'none' : g.account ? (g.ok ? 'connected' : 'needs-sign-in') : 'available'
+            const line = error ?? (!g ? t('welcome.tools.ownLine', { line: r.line })
+              : g.account ? t('welcome.tools.googleTeamOn', { account: g.account, who: g.who })
+                : t('welcome.tools.googleLine'))
+            return (
+              <li key={r.id} className={rowCls} data-testid="welcome-tools-service" data-id={r.id} data-kind="google" data-team={teamState} data-state={rec.on(r.id) ? 'recommended' : 'off'}>
+                <LogoTile src={r.logo} className={logoCls} />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="text-sm font-medium text-ink">{r.name}</p>
+                  <p className={`text-sm break-words ${error || teamState === 'needs-sign-in' ? 'text-warn' : 'text-muted'}`} role={error ? 'alert' : undefined} data-testid="welcome-tools-service-line">{line}</p>
+                  <AskSwitch rec={rec} id={r.id} />
+                </div>
+                {g && (teamState === 'connected' ? connectedMark(t) : (
+                  <Button size="sm" variant="secondary" className="shrink-0" onClick={() => setDialog(r.id)}
+                    aria-label={`${t(g.account ? 'welcome.tools.reconnect' : 'welcome.tools.teamConnect')}: ${r.name}`} data-testid="welcome-tools-team-connect">
+                    {t(g.account ? 'welcome.tools.reconnect' : 'welcome.tools.teamConnect')}
+                  </Button>
+                ))}
+              </li>
+            )
+          })}
+        </ul>
+        <OtherTools />
       </div>
+      {dialog && <GoogleTeamDialog app={dialog} google={google} onClose={() => { setDialog(null); google.reload() }} />}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {connected ? (
-          <Button variant="primary" className="max-sm:w-full" disabled={busy} onClick={onDone} data-testid="welcome-tools-next">{nextLabel}</Button>
+        {next ? (
+          <Button variant="primary" className="max-sm:w-full" disabled={busy || rec.saving !== null} onClick={onDone} data-testid="welcome-tools-next">{nextLabel}</Button>
         ) : <span />}
-        {/* once something is connected, the next step is the one way on (the 팀 파일 rule) */}
-        {!connected && (
+        {/* once something is done, the next step is the one way on (the 팀 파일 rule) */}
+        {!next && (
           <Button variant="ghost" onClick={onSkip} disabled={busy} data-testid="welcome-later">{t('welcome.later')}</Button>
         )}
       </div>
@@ -72,132 +128,140 @@ export function ToolsStep({ busy, done, nextLabel, onDone, onSkip }: {
   )
 }
 
-/** The Drive row: hidden until the server says it has Drive (and on a failed read); then [연결] → Google's window →
- * "{account} 계정이 맞나요? [맞아요] [다른 계정]" → "연결됨 · {account}". */
-function DriveRow({ onConnected }: { onConnected: (on: boolean) => void }) {
+/** The tools of RECOMMEND this server can connect: Google Drive where it has it (a hosted team's first minutes: read
+ * again a little later and when the window comes back), a Google app where it can be connected. A failed read: no row. */
+function useRecommendable() {
+  const [ids, setIds] = useState<string[]>([])
+  const [driveWaits, setDriveWaits] = useState(false)
+  const reload = useCallback(() => {
+    void Promise.all([
+      api.call(API.myDriveConnection).then((d) => { setDriveWaits(!d.configured); return d.configured ? ['google-drive'] : [] }, () => []),
+      api.call(API.myGoogleApps).then((r) => r.apps.filter((a) => a.available).map((a) => a.id as string), () => []),
+    ]).then(([d, g]) => setIds([...d, ...g]))
+  }, [])
+  useEffect(reload, [reload])
+  useEffect(() => {
+    if (!driveWaits) return
+    const timer = window.setInterval(reload, 15_000)
+    window.addEventListener('focus', reload)
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', reload) }
+  }, [driveWaits, reload])
+  return { ids, reload }
+}
+
+/** The team's connections (GET /api/admin/integrations) and whether its Slack is connected (GET /api/admin/slack): what
+ * the team rows show, and whether one works (`anyOn`: a team connection connected, or Slack connected in Admin › Connected
+ * apps, which has no row here but is a working team tool all the same). */
+function useTeamConnections() {
+  const [items, setItems] = useState<Integration[] | null>(null)
+  const [slack, setSlack] = useState(false)
+  const reload = useCallback(() => {
+    api.call(API.listTeamIntegrations).then((r) => setItems(r.items), () => setItems((x) => x ?? []))
+    api.call(SLACK.slackAdmin).then((s) => setSlack(s.state === 'connected'), () => setSlack(false))
+  }, [])
+  useEffect(reload, [reload])
+  useEffect(() => integrationsChanged.on(reload), [reload])
+  return { items, setItems, reload, anyOn: !!items?.some(isOn) || slack }
+}
+
+/** The team rows: each listed service of WELCOME_SERVICES, in that order, as one team connection everyone may use, made
+ * from the list (its address and sign-in: nothing to type) and signed in at once. */
+function TeamRows({ team, rec }: { team: ReturnType<typeof useTeamConnections>; rec: ReturnType<typeof useRecommendedTools> }) {
   const t = useT()
-  const s = useDriveConnection((c) => { keep(null); onConnected(c.status === 'connected') })
-  const { d } = s
-  const c: DriveConnection | null = s.connection
-  const [note, setNote] = useState<'not' | 'unavailable' | null>(null)
-  const linked = c?.status === 'connected'
-  // members may not connect theirs yet: this press turns that on too (named in the line), at the confirm. The confirm
-  // always asks for it (the owner walks these steps): the server ignores it while the switch is on, and a switch another
-  // admin turned off meanwhile is turned on as the line said
-  const turnOn = c?.personalAllowed === false
-  useEffect(() => { onConnected(linked) }, [linked]) // eslint-disable-line react-hooks/exhaustive-deps
-  // a sign-in this tab started before a reload: shown again where it stands
-  const resumed = useRef(false)
-  useEffect(() => {
-    if (resumed.current || !c?.configured || linked) return
-    resumed.current = true
-    const id = kept()
-    if (id) void d.resume(id)
-  }, [c?.configured, linked]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (d.flow?.flowId) keep(d.flow.flowId) }, [d.flow?.flowId])
-  // a sign-in that failed or was refused: back to [연결] with why (the hosting service down, or not connected); a poll
-  // that failed once while the flow goes on is no failure
-  useEffect(() => {
-    if (!d.error || d.inProgress) return
-    keep(null)
-    setNote(d.reason?.includes('broker_unavailable') ? 'unavailable' : 'not')
-  }, [d.error, d.reason, d.inProgress])
-  if (!c?.configured) return null
-  const flow = d.inProgress ? d.flow : null
-  const start = () => { setNote(null); s.start() }
-  const cancel = () => { keep(null); setNote('not'); void d.cancel() }
-  const account = c.account?.email ?? c.account?.name ?? ''
+  const locale = useLocale()
+  const [busy, setBusy] = useState<string | null>(null)
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const signIn = useSignIn(() => team.reload())
+  if (!team.items) return null
+  const services: Connector[] = WELCOME_SERVICES.flatMap((id) => CONNECTORS.filter((c) => c.id === id))
+  const theirs = (c: Connector) => team.items!.find((i) => servesAt(c, i.url))
+  const connect = async (c: Connector) => {
+    // the window first, during the click (one opened after the server answers is blocked as a popup)
+    const w = reserveSignInWindow()
+    setErrors((e) => ({ ...e, [c.id]: '' }))
+    const there = theirs(c)
+    if (there) { void signIn.start(there.id, w); return }
+    setBusy(c.id)
+    try {
+      const i = await api.call(API.createTeamIntegration, { body: { kind: 'mcp', name: c.name, url: c.url, auth: 'oauth', writePolicy: 'ask', access: { everyone: true, groups: [], users: [] } } })
+      team.setItems((m) => [...(m ?? []).filter((x) => x.id !== i.id), i])
+      if (i.status === 'needs_auth') void signIn.start(i.id, w)
+      else w?.close()
+    } catch (e) {
+      w?.close()
+      setErrors((x) => ({ ...x, [c.id]: errorText(e, locale, t('error.network')) }))
+    } finally { setBusy(null) }
+  }
+  const connected = connectedMark(t)
   return (
-    <div className="flex items-start gap-3" data-testid="welcome-tools-drive" data-state={linked ? 'connected' : flow ? `flow-${flow.state}` : 'disconnected'}>
-      <DriveLogo className="size-9 shrink-0" />
-      <div className="min-w-0 flex-1 space-y-1.5">
-        <p className="text-sm font-medium text-ink">{DRIVE.name}</p>
-        {linked ? (
-          <p className="text-sm break-words text-muted" data-testid="welcome-tools-drive-connected">{t('welcome.tools.connected', { name: account || t('drive.status.connected') })}</p>
-        ) : flow?.state === 'ready' ? (
-          <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="welcome-tools-drive-confirm">
-            <span role="status" className="min-w-0 break-words text-ink">{t('welcome.tools.confirm', { account: [flow.account?.email, flow.account?.name].find(Boolean) ?? '' })}</span>
-            <Button size="sm" variant="primary" busy={d.busy} onClick={() => void d.complete({ membersOn: true })} data-testid="welcome-tools-drive-yes">{t('welcome.tools.yes')}</Button>
-            <Button size="sm" variant="ghost" disabled={d.busy} onClick={() => { keep(null); setNote(null); void d.cancel() }} data-testid="welcome-tools-drive-other">{t('welcome.tools.other')}</Button>
-          </div>
-        ) : flow ? (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" role="status" data-testid="welcome-tools-drive-waiting">
-            <span className="text-muted">{d.popupBlocked ? t('welcome.tools.popupBlocked') : t('drive.waitingShort')}</span>
-            {d.authorizationUrl && (
-              <a href={d.authorizationUrl} target="_blank" rel="noopener noreferrer" className={quietLink}
-                onClick={mobileApp() ? (e) => { e.preventDefault(); void openExternal(d.authorizationUrl!, { purpose: 'google-oauth' }).catch(() => d.setError(true)) } : undefined}>
-                {t('drive.openGoogle')}
-              </a>
+    <>
+      {services.map((c) => {
+        const i = theirs(c)
+        const flow = i && signIn.state?.id === i.id ? signIn.state : null
+        const waiting = !!flow && WAITING.has(flow.state)
+        const on = isOn(i) && !flow
+        const line = waiting ? (flow.away ? t('integrations.signIn.notFinished') : t('welcome.tools.signingIn', { name: c.name }))
+          : flow ? flow.reason || t('welcome.tools.signInFailed', { name: c.name })
+            : errors[c.id] || (rec.error?.id === c.id ? rec.error.text : '') || `${t('welcome.tools.teamLine')} · ${t(`integrations.catalog.${c.id}`)}`
+        return (
+          <li key={c.id} className={rowCls} data-testid="welcome-tools-service" data-id={c.id} data-kind="team" data-state={on ? 'connected' : waiting ? 'signing-in' : i ? 'needs-sign-in' : 'available'}>
+            <LogoTile src={connectorLogo(c)} className={logoCls} />
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="text-sm font-medium text-ink">{c.name}</p>
+              {waiting ? <WaitLine className="text-sm text-muted" text={line} hint={<>{t('connect.wait.limit', { n: SIGN_IN_WAIT_MINUTES })}<CopySignInLink url={flow.url} testId="welcome-tools-copy-link" /></>} testId="welcome-tools-service-line" />
+                : <p className={`text-sm break-words ${flow || errors[c.id] || rec.error?.id === c.id ? 'text-warn' : 'text-muted'}`} data-testid="welcome-tools-service-line">{line}</p>}
+              {waiting && flow.url && <a href={flow.url} target="_blank" rel="noopener noreferrer" className={`${quietLink} text-sm`}>{t('integrations.signIn.open')}</a>}
+              {/* each person may connect their own too (a listed service): the same switch as the Google rows */}
+              {rec.tools !== undefined && <AskSwitch rec={rec} id={c.id} />}
+            </div>
+            {on ? connected : waiting ? (
+              <div className="flex shrink-0 gap-1">
+                <Button size="sm" variant="secondary" onClick={() => void connect(c)} data-testid="welcome-tools-team-retry">{t('common.retry')}</Button>
+                <Button size="sm" variant="ghost" onClick={signIn.cancel} data-testid="welcome-tools-team-cancel">{t('common.cancel')}</Button>
+              </div>
+            ) : (
+              <Button size="sm" variant="secondary" className="shrink-0" busy={busy === c.id} disabled={!!busy}
+                onClick={() => void connect(c)} aria-label={`${t('welcome.tools.teamConnect')}: ${c.name}`} data-testid="welcome-tools-team-connect">
+                {flow ? t('common.retry') : t('welcome.tools.teamConnect')}
+              </Button>
             )}
-            <Button size="sm" variant="ghost" disabled={d.busy} onClick={cancel} data-testid="welcome-tools-drive-cancel">{t('common.cancel')}</Button>
-          </div>
-        ) : (
-          <>
-            <p className="text-sm text-muted" data-testid="welcome-tools-drive-line">{t(turnOn ? 'welcome.tools.driveLineOn' : 'welcome.tools.driveLine', { ai: aiName(t) })}</p>
-            {note && <p className="text-label text-warn" role="alert" data-testid="welcome-tools-drive-note">{note === 'unavailable' ? t('welcome.tools.driveUnavailable', { where: connectorsPlace(t) }) : t('welcome.tools.driveNotConnected')}</p>}
-          </>
-        )}
-      </div>
-      {!linked && !flow && (
-        <Button size="sm" variant="secondary" className="shrink-0" busy={d.busy} onClick={start} data-testid="welcome-tools-drive-connect">{t('aiApps.connect')}</Button>
-      )}
+          </li>
+        )
+      })}
+    </>
+  )
+}
+
+/** "각자 연결하도록 권하기": the tool comes first in everyone's Settings › Connectors (TeamSettings.recommendedTools),
+ * each connecting their own; saved at once. */
+function AskSwitch({ rec, id }: { rec: ReturnType<typeof useRecommendedTools>; id: string }) {
+  const t = useT()
+  return (
+    <div className="pt-0.5 text-muted">
+      <Switch checked={rec.on(id)} disabled={rec.saving !== null} onChange={(v) => void rec.set(id, v)} label={t('welcome.tools.recommend')} testId="welcome-tools-recommend" />
     </div>
   )
 }
 
-/** "다른 도구 연결하기 (MCP)": today's add-a-connection dialog for a team connection; each one saved here is one line
- * under it ("연결됨 · {name}", "· 확인이 필요해요" when its check failed), its sign-in at the service right after the save
- * when it asks for one. */
-function OtherTools({ added, onAdded }: { added: Integration[]; onAdded: (i: Integration) => void }) {
-  const t = useT()
-  const [open, setOpen] = useState(false)
-  const signIn = useSignIn((id) => {
-    // signed in: the connection as the server keeps it now
-    void api.call(API.listTeamIntegrations).then((r) => { const i = r.items.find((x) => x.id === id); if (i) onAdded(i) }, () => {})
-  })
-  const flow = signIn.state
+/** 연결됨 on the right of a team row. */
+function connectedMark(t: ReturnType<typeof useT>) {
   return (
-    <div className="space-y-1.5" data-testid="welcome-tools-mcp">
-      <p className="text-sm">
-        <button type="button" className={`${quietLink} inline-flex items-center gap-1.5`} onClick={() => setOpen(true)} aria-haspopup="dialog" data-testid="welcome-tools-mcp-add">
-          <Plus size={14} className="shrink-0 text-faint" aria-hidden /> {t('welcome.tools.mcp')}
-        </button>
-      </p>
-      {added.length > 0 && (
-        <ul className="space-y-1 text-sm" data-testid="welcome-tools-mcp-list">
-          {added.map((i) => {
-            const mine = flow?.id === i.id ? flow : null
-            const waiting = !!mine && ['starting', 'pending', 'exchanging'].includes(mine.state)
-            return (
-              <li key={i.id} className="flex min-w-0 flex-wrap items-center gap-x-2 text-muted" data-testid="welcome-tools-mcp-item" data-status={i.status}>
-                <span className="min-w-0 break-words">
-                  {waiting ? t('welcome.tools.signingIn', { name: i.name })
-                    : mine ? t('welcome.tools.signInFailed', { name: i.name })
-                      : i.status === 'error' || i.status === 'needs_auth' ? t('welcome.tools.mcpCheck', { name: i.name })
-                        : t('welcome.tools.connected', { name: i.name })}
-                </span>
-                {waiting && mine?.url && <a href={mine.url} target="_blank" rel="noopener noreferrer" className={quietLink}>{t('integrations.signIn.open')}</a>}
-                {waiting && <Button size="sm" variant="ghost" onClick={signIn.cancel}>{t('common.cancel')}</Button>}
-                {mine && !waiting && <Button size="sm" variant="ghost" onClick={() => void signIn.start(i.id)}>{t('common.retry')}</Button>}
-              </li>
-            )
-          })}
-        </ul>
-      )}
-      {open && (
-        <IntegrationDialog
-          scope="team"
-          onClose={() => setOpen(false)}
-          onSaved={(i, next) => {
-            setOpen(false)
-            onAdded(i)
-            // the sign-in at the service next, in the window reserved during the click
-            if (next && i.status === 'needs_auth') void signIn.start(i.id, next.window)
-            else next?.window?.close()
-          }}
-        />
-      )}
-    </div>
+    <span className="flex shrink-0 items-center gap-1 pt-0.5 text-xs text-muted" data-testid="welcome-tools-team-on">
+      <Check size={14} className="text-ok" aria-hidden /> {t('drive.status.connected')}
+    </span>
+  )
+}
+
+/** "다른 도구 보기": Settings › Connectors, the full list (Settings is a dialog over the step; its close comes back). */
+function OtherTools() {
+  const t = useT()
+  const navigate = useNavigate()
+  return (
+    <p className="text-sm" data-testid="welcome-tools-mcp">
+      <button type="button" className={`${quietLink} inline-flex items-center gap-1.5`} onClick={() => navigate(CONNECTORS_HOME, { state: setupReturnState('tools') })} data-testid="welcome-tools-mcp-add">
+        <Plus size={14} className="shrink-0 text-faint" aria-hidden /> {t('welcome.tools.mcp')}
+      </button>
+    </p>
   )
 }
 

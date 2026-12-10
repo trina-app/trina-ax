@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import fs from 'node:fs'
 import path from 'node:path'
 import { Database } from 'bun:sqlite'
-import { API, uuidv7, type RoomMessage, type RoomSearchPage } from '@mycel/shared/api'
+import { API, roomTimelineCursor, uuidv7, type RoomMessage, type RoomSearchPage } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { roomsOf } from '../../server/src/rooms/service'
 import { searchRoomMessages, snippetOf } from '../../server/src/rooms/search'
@@ -17,6 +17,7 @@ import { canSee, memberRow, MSG_COLS, SEE_MEMBER_SQL, type MessageRow } from '..
 import { vacuumInto } from '../../server/src/system/backup'
 import { migrate, openDb, readMigrations } from '../../server/src/db'
 import type { ReadSource } from '../../server/src/chat/read-scope'
+import { setHiddenAnswersCutover } from '../../server/src/chat/shared-answers'
 
 setDefaultTimeout(120_000)
 const cm = () => 'cm-' + crypto.randomUUID()
@@ -25,6 +26,9 @@ let h: Harness
 let clock = Date.now()
 beforeAll(async () => {
   h = await startHarness({ name: 'b-rooms-search' })
+  // the answers here are judged by the rule for answers from before the cutover (docs/DECISIONS.md "People who see a
+  // shared chat later: nothing new is hidden"): the cutover after all of them
+  setHiddenAnswersCutover(h.ctx.db, '9999-12-31T00:00:00.000Z')
   const db = h.ctx.db
   db.exec('PRAGMA foreign_keys = OFF')
   for (const g of ['marketing', 'finance']) {
@@ -129,11 +133,12 @@ describe('who sees a hit', () => {
 
   test('an old answer hidden from a later member never matches, nor its thread, and its text is in no response', async () => {
     const { roomId, groupId } = await teamRoom(['alice', 'erin'])
-    const a = aiAnswer(roomId, 'alice', 'The brief says HIDDEN-ANSWER-CANARY 견적 비밀', { sources: [folder('groups/marketing')] })
+    // (alice's own folder: an older answer no card could cover stays hidden, rule b; a team folder would not)
+    const a = aiAnswer(roomId, 'alice', 'The brief says HIDDEN-ANSWER-CANARY 견적 비밀', { sources: [{ type: 'user', id: 'alice' }] })
     await send('erin', roomId, 'THREAD-OF-HIDDEN-CANARY 견적', { threadRootId: a.answerId })
     const quoting = await send('erin', roomId, 'QUOTE-CANARY 견적 about the answer', { replyToId: a.answerId })
     await setMembers(groupId, ['alice', 'erin', 'bob'])
-    // alice, who could open the brief, finds all of it
+    // alice, who could open it, finds all of it
     expect((await search('alice', 'CANARY')).items.filter((i) => i.roomId === roomId).map((i) => i.snippet).sort()).toEqual(['QUOTE-CANARY 견적 about the answer', 'THREAD-OF-HIDDEN-CANARY 견적', 'The brief says HIDDEN-ANSWER-CANARY 견적 비밀'])
     // bob: not by its words, not its thread; a message quoting it is his to find, with its own words only
     expect((await search('bob', 'HIDDEN-ANSWER-CANARY')).items).toEqual([])
@@ -154,7 +159,7 @@ describe('who sees a hit', () => {
     expect((JSON.parse(text) as { items: RoomMessage[] }).items.find((m) => m.id === a.answerId)).toMatchObject({ withheld: true, body: '' })
   })
 
-  test('a 1:1 chat is found only by its two people; a private preview only by its person', async () => {
+  test('a 1:1 chat is found only by its two people; an old private preview by nobody', async () => {
     const room = await dm('alice', 'bob')
     await send('alice', room, 'DM-CANARY 견적 just for you')
     for (const u of ['alice', 'bob']) expect(bodies(await search(u, 'DM-CANARY'))).toEqual(['DM-CANARY 견적 just for you'])
@@ -162,9 +167,9 @@ describe('who sees a hit', () => {
     const page = await search('bob', 'DM-CANARY')
     expect(page.items[0]).toMatchObject({ roomId: room, authorKind: 'user', author: { id: 'alice', name: 'Alice Kim' }, threadRootId: null, markdown: false })
     expect(page.rooms).toEqual([{ id: room, kind: 'dm', name: null, peers: [{ id: 'alice', name: 'Alice Kim' }], memberCount: 2 }])
-    // the AI's private preview for alice in the room
+    // an old private preview of the room AI for alice: nobody finds it now
     put(room, 'alice', 'PREVIEW-CANARY only alice sees this', { privateTo: 'alice' })
-    expect(bodies(await search('alice', 'PREVIEW-CANARY'))).toEqual(['PREVIEW-CANARY only alice sees this'])
+    expect(await rawSearch('alice', 'PREVIEW-CANARY')).not.toContain('only alice')
     expect(await rawSearch('bob', 'PREVIEW-CANARY')).not.toContain('only alice')
   })
 
@@ -214,7 +219,12 @@ describe('what a hit is', () => {
     expect(await one('견적')).toEqual(['KO-CANARY 견적서를 내일까지 보내드릴게요'])
     expect(await one('견적서')).toEqual(['KO-CANARY 견적서를 내일까지 보내드릴게요'])
     expect(await one('서를 내일')).toEqual(['KO-CANARY 견적서를 내일까지 보내드릴게요'])
-    expect(await one('견적서가')).toEqual([])
+    // a particle at the end is not part of the word ("견적서가" is searched as "견적서": TC-5365); other syllables are
+    expect(await one('견적서가')).toEqual(['KO-CANARY 견적서를 내일까지 보내드릴게요'])
+    // a word no message holds as typed: only near matches (typing mistakes), said as such
+    const near = await search('erin', '견적서류')
+    expect(near.near).toBe(true)
+    expect(bodies(near).filter((b) => b.includes('KO-CANARY'))).toEqual(['KO-CANARY 견적서를 내일까지 보내드릴게요'])
     expect(await one('quarterly budget')).toEqual(['KO-CANARY Quarterly Budget 할인 50% 적용'])
     expect(await one('50%')).toEqual(['KO-CANARY Quarterly Budget 할인 50% 적용'])
     expect(await one('_')).toEqual(['KO-CANARY 할인 500 적용, file_name.xlsx'])
@@ -494,6 +504,31 @@ describe('the page around a message (a hit opens the room there)', () => {
     expect(bob.newerCursor).toBeUndefined()
     // the newest page as before: no newerCursor
     expect((await h.api('erin').call(API.listRoomMessages, { params: { id: chat }, query: {} })).newerCursor).toBeUndefined()
+  })
+
+  test("the app's own cursor from a message's position (a room gone back to): only what came after it, or before it", async () => {
+    const chat = await groupChat('alice', ['erin', 'carol'])
+    const ids: string[] = []
+    h.ctx.db.transaction(() => { for (let i = 0; i < 8; i++) ids.push(put(chat, 'alice', `KEPT ${i}`)) })()
+    // a private preview for alice after the ones erin holds: never in erin's pages
+    put(chat, 'alice', 'KEPT private', { privateTo: 'alice' })
+    const newest = await h.api('erin').call(API.listRoomMessages, { params: { id: chat }, query: {} })
+    const at = newest.items.find((m) => m.id === ids[5])!.seq
+    const after = await h.api('erin').call(API.listRoomMessages, { params: { id: chat }, query: { cursor: roomTimelineCursor('newer', at), limit: 50 } })
+    expect(after.items.map((m) => m.body)).toEqual(['KEPT 6', 'KEPT 7'])
+    expect(after.nextCursor).toBeNull()
+    expect(after.newerCursor ?? null).toBeNull()
+    // nothing new after the newest: an empty page
+    const none = await h.api('erin').call(API.listRoomMessages, { params: { id: chat }, query: { cursor: roomTimelineCursor('newer', newest.items.at(-1)!.seq), limit: 50 } })
+    expect(none.items).toEqual([])
+    // more than a page after it: newerCursor says so
+    const paged = await h.api('erin').call(API.listRoomMessages, { params: { id: chat }, query: { cursor: roomTimelineCursor('newer', at - 4), limit: 2 } })
+    expect(paged.items.map((m) => m.body)).toEqual(['KEPT 2', 'KEPT 3'])
+    expect(paged.newerCursor).toBeTruthy()
+    // before it (a long timeline the app keeps only the newest part of)
+    const before = await h.api('erin').call(API.listRoomMessages, { params: { id: chat }, query: { cursor: roomTimelineCursor('older', at), limit: 2 } })
+    expect(before.items.map((m) => m.body)).toEqual(['KEPT 3', 'KEPT 4'])
+    expect(before.nextCursor).toBeTruthy()
   })
 
   test('around with a page of one: the message, and newer ones after it', async () => {

@@ -3,9 +3,9 @@
 // Admins never see other people's chats or memories, and there is no "sign in as" (tab 1).
 import { z } from 'zod'
 import { UserId, Uuid7 } from '../ids'
-import { Access, EngineId, IsoTime, Locale, PageQuery, QueryBool, RelPath, Role, UserStatus, page } from './common'
+import { Access, Effort, EngineId, GuestAiChoiceBody, ReauthFields, GuestPlace, IsoTime, Locale, PageQuery, QueryBool, RelPath, Role, TeamRole, UserStatus, Ok, page } from './common'
 import { binary, endpoint, empty } from './endpoint'
-import { AuditEntry, Budget, EngineAccount, Folder, FolderRuleInput, Group, Invite, SubjectType, TeamSettings, User, UserRef } from './entities'
+import { AuditEntry, Budget, EngineAccount, Folder, FolderRuleInput, GOOGLE_SIGN_IN_DOMAINS_MAX, GoogleDomain, Group, Invite, SubjectType, TeamSettings, User, UserRef } from './entities'
 import { Password, PersonName, Username } from './auth'
 import { TEAM_ICON_MAX_BYTES, TEAM_ICON_TYPES, TEAM_ICON_VERSION_RE } from '../team-icon'
 import { SealedSecret } from './credentials'
@@ -16,7 +16,7 @@ export const CreateUserBody = z.object({
   username: Username,
   name: PersonName,
   email: z.email().nullable().optional(),
-  role: Role.exclude(['owner']),
+  role: TeamRole,
   groupIds: z.array(Uuid7).default([]),
   /** omitted or null = follows the team default */
   locale: Locale.nullable().optional(),
@@ -25,7 +25,7 @@ export const CreateUserBody = z.object({
   /** the temporary password the admin hands over (the form pre-fills a memorable one); omitted = the server makes one */
   temporaryPassword: Password.optional(),
 })
-/** The temporary password is shown once; the person must change it at first sign-in (valid 7 days). */
+/** The temporary password is shown once; the person must change it at first sign-in (valid 48 hours). */
 export const CreatedUser = z.object({
   user: User, temporaryPassword: z.string(),
   /** until when the temporary password works, and the address the person signs in at (for the hand-over) */
@@ -34,7 +34,7 @@ export const CreatedUser = z.object({
 export const UpdateUserBody = z.object({
   name: PersonName.optional(),
   email: z.email().nullable().optional(),
-  role: Role.exclude(['owner']).optional(),
+  role: TeamRole.optional(),
   status: UserStatus.optional(),
   groupIds: z.array(Uuid7).optional(),
   /** a language, or null = follow the team default */
@@ -50,12 +50,13 @@ export const ResetLinkResult = z.object({ token: z.string(), url: z.string(), ex
 export const DeleteUserQuery = z.object({ personalFolder: z.enum(['transfer', 'delete']).default('transfer') })
 /** An admin types their own password again to delete a member (checked like the AI connections' and the speech key's,
  * rate-limited); the owner is not asked, as before. Without it an admin is refused (403). */
-export const DeleteUserBody = z.object({ password: z.string().min(1).max(256).optional() })
+export const DeleteUserBody = z.object({ ...ReauthFields })
 export const UsersResponse = z.object({
   items: z.array(User),
   /** "No AI": the active people who cannot use any AI connection now: no personal connection of theirs and no team
    * connection they may use, for every engine that answers them (server/src/credentials/access.ts, the same rules as
    * the turn and the model proxy). A provider's limit that ends within the hour counts as usable (not out of credit).
+   * A guest invited without AI (the default) is not in it: no AI is what the invite chose, not a problem to fix.
    * Only when asked for (`?noAi=1`), and absent when this server does not answer with AI connections (engine.authMode
    * other than managed). */
   noAi: z.array(UserId).optional(),
@@ -67,12 +68,40 @@ export const UsersResponse = z.object({
   /** The people with an open request to have their account deleted (Settings › Profile › 계정 삭제 요청,
    * shared/src/api/account-deletion.ts). For the owner and the admins, who delete accounts (an admin gets the members' requests only). */
   deletionRequested: z.array(UserId).optional(),
+  /** With `deletionRequested`: when each of those accounts is deleted by itself (ISO). Absent from older servers. */
+  deletionDue: z.record(UserId, IsoTime).optional(),
+  /** The people who connected a Google account to sign in with (Sign in with Google, server/src/auth/google-login.ts):
+   * Admin › Members shows "Google" beside them. Never the Google account or its address. Absent from older servers. */
+  google: z.array(UserId).optional(),
+  /** The owner only: the people who have a two-step verification method (an authenticator app, or Google's 2-Step
+   * Verification that Google vouched for: server/src/auth/mfa.ts), for "Reset two-step verification" beside them
+   * (resetUserMfa: their methods, trusted devices and sign-ins end). Absent for admins and from older servers. */
+  mfaOn: z.array(UserId).optional(),
 })
 export type UsersResponse = z.infer<typeof UsersResponse>
+/** Sign in with Google for Admin › Sign-in methods (server/src/auth/google-login-admin.ts). `client`: this server has a
+ * Google client it can use now (the team switch is TeamSettings.googleSignIn). `via`: whose: 'own' (the company's own
+ * Google app, the one Google Drive uses), 'service' (the hosting service's sign-in service), absent when none. `reason`,
+ * when there is none: 'no_address' (no public web address: Google cannot come back here), 'unreachable' (the hosting
+ * service cannot be asked now), 'not_served' (it does not serve this server, or not yet), 'none' (no way at all on
+ * this server). `tryable`: this page's address can run "Try it". Older servers send only `client`. */
+export const GoogleSignInAdminStatus = z.object({
+  client: z.boolean(),
+  via: z.enum(['own', 'service']).optional(),
+  reason: z.enum(['no_address', 'unreachable', 'not_served', 'none']).optional(),
+  tryable: z.boolean().optional(),
+})
+export type GoogleSignInAdminStatus = z.infer<typeof GoogleSignInAdminStatus>
+/** Before saving a domain list (Admin › Sign-in methods): how many people who sign in only with Google (no password)
+ * have a Google account outside it (by `hd`), and would be locked out. */
+export const GoogleDomainsCheckBody = z.object({ domains: z.array(GoogleDomain).max(GOOGLE_SIGN_IN_DOMAINS_MAX) })
+export const GoogleDomainsCheck = z.object({ lockedOut: z.number().int().min(0) })
 /** Hand the owner role to another active member (the old owner becomes admin). The target must be active, not the
  * caller, past their temporary password and signed in at least once. `end`: the caller's own connections to end after
  * the transfer (handover.ts HandoverState.connections; the confirm starts with all of them ticked); omitted = none. */
-export const TransferOwnershipBody = z.object({ userId: UserId, password: z.string().min(1).max(256), end: z.array(HandoverConnectionRef).max(100).default([]) })
+/** an owner resets someone's authenticator app (server/src/auth/mfa.ts): their password again (or a Google check) */
+export const ResetUserMfaBody = z.object({ ...ReauthFields })
+export const TransferOwnershipBody = z.object({ userId: UserId, ...ReauthFields, end: z.array(HandoverConnectionRef).max(100).default([]) })
 /** `ended`: what became of each connection asked to be ended (handover.ts EndedConnection). Older servers answer
  * `{ ok: true }` only. A transfer that lost a race (the owner changed meanwhile) is 409 with params.reason
  * `owner_changed`; a target not ready (temporary password, never signed in) is 409 with `target_not_ready`. */
@@ -80,6 +109,7 @@ export const TransferResult = z.object({ ok: z.literal(true), ended: z.array(End
 
 // ---------------- invites ----------------
 export const CreateInviteBody = z.object({
+  /** `guest` needs `guestPlace` (and only then may a member, not only an admin, make the invite: POST /api/guest-invites) */
   role: Role.exclude(['owner']).default('member'),
   groupIds: z.array(Uuid7).default([]),
   /** default 7 days (tab 1, tab 5) */
@@ -89,7 +119,71 @@ export const CreateInviteBody = z.object({
    * group for 3 days (role, groupIds and expiresInHours are not used; role admin is refused), and the open lead invite
    * before it stops working in the same write. A hint only: nothing about the join changes a role. */
   leadFor: LeadFor.optional(),
+  /** role guest only (required then): the one group chat or project the guest joins */
+  guestPlace: GuestPlace.optional(),
+  /** role guest only: how the guest's AI runs (default none) */
+  guestAi: GuestAiChoiceBody.optional(),
 })
+/** POST /api/guest-invites: a member invites a guest into a group chat they are in, or (the project's creator or an
+ * admin) into a project. Same answer as createInvite. */
+export const CreateGuestInviteBody = z.object({
+  place: GuestPlace,
+  ai: GuestAiChoiceBody.default({ mode: 'none' }),
+  expiresInHours: z.number().int().min(1).max(24 * 30).default(24 * 7),
+  /** who the link is for, in the inviter's words (shown in the invite list); not the account's name */
+  name: z.string().trim().min(1).max(100).optional(),
+})
+/** A group as Admin › Groups reads it: also its folder (groups/<name>; the owner's and admins' answers only). It keeps
+ * its name when the group is renamed and stays, for admins only, when the group is deleted (the dialogs say so). Null:
+ * none; absent from older servers. (Not on Group itself: entities.ts is part of the Chrome extension's inputs.) */
+export const AdminGroup = Group.extend({ folder: z.string().nullable().optional() })
+export type AdminGroup = z.infer<typeof AdminGroup>
+
+/** GET /api/guest-invites?kind=&id=: the guest links into one place nobody has used yet that still work (each holds one
+ * of the plan's guest places), for someone who may invite into that place (else 403). A member gets the ones they made;
+ * the owner and admins every one into it. The token is never here (it is kept hashed): a lost link is replaced with
+ * POST /api/guest-invites/:id/renew. */
+export const GuestLinksQuery = z.object({ kind: z.enum(['room', 'project']), id: z.string().min(1).max(64) })
+export const PendingGuestLink = z.object({
+  id: Uuid7,
+  /** who the link is for, in its maker's words; absent when none was given */
+  guestName: z.string().optional(),
+  createdBy: UserRef.nullable(),
+  createdAt: IsoTime,
+  expiresAt: IsoTime,
+  /** the caller made it */
+  mine: z.boolean(),
+  /** the guest's AI it carries ('team': the owner's or an admin's link with a team connection) */
+  ai: z.enum(['none', 'own', 'team']),
+})
+export type PendingGuestLink = z.infer<typeof PendingGuestLink>
+export const PendingGuestLinks = z.object({ items: z.array(PendingGuestLink) })
+export type PendingGuestLinks = z.infer<typeof PendingGuestLinks>
+
+/** GET /api/guest-invites/limit: whether one more guest fits the plan, read before the invite dialog shows its form.
+ * `limit`: the plan's guests (null: no cap). For the owner and admins also whether every seat is taken (making a guest a
+ * team member needs one) and the plan page when the server knows it. */
+export const GuestInviteLimit = z.object({
+  /** no new guest link fits: the active guests and the links nobody has used yet fill the plan's guests */
+  full: z.boolean(),
+  limit: z.number().int().nonnegative().nullable(),
+  /** the owner and admins: the active guests now (removed ones do not count), for Admin's "N of M guests"; absent from
+   * an older server. Can be above `limit` after the plan was lowered: nobody is removed, only new invites wait */
+  used: z.number().int().nonnegative().optional(),
+  /** the owner and admins, while `full`: how many guest links nobody has used yet hold a place (each open link counts toward the cap, so a
+   * new link is refused when it is made; absent when none does, and from older servers) */
+  pending: z.number().int().positive().optional(),
+  seatsFull: z.boolean().optional(),
+  manageUrl: z.string().optional(),
+  /** 'host_sign_in': this server runs its AI on its own sign-in (an Office Mac, engine.authMode local-login), where a
+   * guest is never answered, so the invite dialog offers only No AI. For everyone who may invite (members too: the
+   * same flag as CredentialsResponse.guestAiUnavailable, which only the owner and admins read) */
+  guestAiUnavailable: z.enum(['host_sign_in']).optional(),
+  /** the owner and admins: tokens one answer takes on average, for the Team AI limit's "about N answers". `team`: this
+   * team's own answers of the last 90 days (at least 20 of them); `default`: too few yet, so DEFAULT_TOKENS_PER_ANSWER */
+  answerTokens: z.object({ tokens: z.number().int().positive(), from: z.enum(['team', 'default']) }).optional(),
+})
+export type GuestInviteLimit = z.infer<typeof GuestInviteLimit>
 /** No mail in v1: the admin copies the link. The token is shown only here. `replacedLead`: a lead invite made with
  * leadFor stopped an earlier open one (the form says "이전에 보낸 팀장 링크는 더 이상 안 돼요"). */
 export const CreatedInvite = z.object({ invite: Invite, token: z.string(), url: z.string(), replacedLead: z.boolean().optional() })
@@ -97,6 +191,28 @@ export const CreatedInvite = z.object({ invite: Invite, token: z.string(), url: 
 // ---------------- groups ----------------
 export const GroupBody = z.object({ name: z.string().trim().min(1).max(100), description: z.string().max(500).nullable().optional(), memberIds: z.array(UserId).default([]) })
 export const UpdateGroupBody = z.object({ name: z.string().trim().min(1).max(100).optional(), description: z.string().max(500).nullable().optional(), memberIds: z.array(UserId).optional() })
+/**
+ * POST /api/admin/groups/origin-check, before saving a group's members, a person's groups or deleting a group: the
+ * people the one-time folder access conversion named by name (C1-A, docs/DECISIONS.md "Folder access adds up like
+ * Google Drive (P2)") whose membership in one of the groups it recorded changes. They keep that access by name (as
+ * Drive keeps access given by name): the screen warns, with a way to remove it. Each change: a person joins or leaves a
+ * group (or the group goes). Nothing is saved.
+ */
+export const OriginCheckBody = z.object({ changes: z.array(z.object({ userId: UserId, groupId: z.string().min(1).max(64) })).max(5000) })
+/** A folder as Admin › Folder permissions and the Share dialog get it: entities.ts's Folder, and for a chat's synced
+ * folder whose access the chat manages (docs/decisions/20261205-folder-sync-solo.md) `managedByChat`: its rules follow
+ * the chat's people and cannot be changed here (409 managed_by_chat); `title` is the chat's title as it is now. Absent:
+ * not managed by a chat, or an older server. Kept out of entities.ts on purpose: the Chrome extension bundles that file
+ * (chrome-extension/inputs.ts fingerprints it), and this field never reaches an extension. */
+export const ManagedFolder = Folder.extend({ managedByChat: z.object({ chatId: Uuid7, title: z.string() }).optional() })
+export type ManagedFolder = z.infer<typeof ManagedFolder>
+
+/** The one-time Admin notice after the folder access conversion (docs/DECISIONS.md "Folder access adds up like Google
+ * Drive (P2)"): the folders that now list their people by name, and how many were added by name on each. null: nothing
+ * to say (nobody was named, or an owner or admin dismissed it). */
+export const FolderAccessNotice = z.object({ notice: z.object({ at: IsoTime, folders: z.array(z.object({ path: RelPath, count: z.number().int().positive() })) }).nullable() })
+export type FolderAccessNotice = z.infer<typeof FolderAccessNotice>
+export const OriginCheckResponse = z.object({ kept: z.array(z.object({ user: UserRef, path: RelPath, access: Access, groupId: z.string() })) })
 
 // ---------------- folders and rules ----------------
 /** The folder's rules hash the editor started from (`Folder.rulesHash`, `FolderEditPreview.hash`): when the folder's
@@ -104,21 +220,31 @@ export const UpdateGroupBody = z.object({ name: z.string().trim().min(1).max(100
  * refused with 409 and `params.reason` `rules_changed`, and nothing changes. Optional: without it the save replaces
  * whatever is there, as before. */
 const ExpectedHash = z.string().min(1).max(64)
+/** Limit access (Folder.limited). Missing keeps the folder's current value (a new folder: not limited), so a page or
+ * script that does not know it never takes a limit away. Rules give view or edit: a "no access" rule is refused (400
+ * `no_deny_rules`), and so is a role rule (400 `no_role_rules`). */
+const Limited = z.boolean()
 export const CreateFolderBody = z.object({
   path: RelPath,
   /** create the folder on disk if missing */
   create: z.boolean().default(true),
-  rules: z.array(FolderRuleInput).default([]),
+  rules: z.array(FolderRuleInput).max(200).default([]),
   /** the hash of the rules the editor started from (no row yet: the hash of no rules) */
   expectedHash: ExpectedHash.optional(),
+  limited: Limited.optional(),
+  /** "Remove those links too" (FolderEditPreview.linkPeople): the save also removes every grant of the files shared one
+   * by one at or under this folder (docs/DECISIONS.md "A member shares their own files"). Missing: kept */
+  removeFileLinks: z.boolean().optional(),
 })
-export const PutRulesBody = z.object({ rules: z.array(FolderRuleInput).max(200), expectedHash: ExpectedHash.optional() })
+/** A save of a limited folder without `limited` that carries a hash from before the limit (or none) is refused with 409
+ * `client_outdated`: a page from an older build, which would not show the limit. */
+export const PutRulesBody = z.object({ rules: z.array(FolderRuleInput).max(200), expectedHash: ExpectedHash.optional(), limited: Limited.optional(), removeFileLinks: z.boolean().optional() })
 /**
  * "Who sees what" before saving: send the proposed rule sets (each replaces the rules of that folder); the server
  * computes every active person's effective access before/after for those folders and their rule-free subfolders.
  */
 export const PreviewBody = z.object({
-  changes: z.array(z.object({ path: RelPath, rules: z.array(FolderRuleInput).max(200) })).min(1).max(50),
+  changes: z.array(z.object({ path: RelPath, rules: z.array(FolderRuleInput).max(200), limited: Limited.optional() })).min(1).max(50),
 })
 export const PreviewResponse = z.object({
   folders: z.array(z.object({
@@ -140,10 +266,16 @@ export type PreviewResponse = z.infer<typeof PreviewResponse>
  * no-rule: no folder on the way up has a rule for the person (only the owner and admins).
  */
 export const DecidingRule = z.object({ subjectType: SubjectType, subjectId: z.string().nullable(), access: Access })
-export const AccessReasonKind = z.enum(['system', 'temp', 'own-personal', 'other-personal', 'users-root', 'owner-admin', 'rule', 'no-rule'])
+export const AccessReasonKind = z.enum(['system', 'temp', 'own-personal', 'other-personal', 'users-root', 'owner-admin', 'rule', 'no-rule', 'left'])
 export type AccessReasonKind = z.infer<typeof AccessReasonKind>
+/** Since access adds up (docs/DECISIONS.md "Folder access adds up like Google Drive (P2)"): rule = the folder of the
+ * widest rule that applies on the way up to the nearest limited folder (on a tie the nearest), its subject type
+ * (`tier`) and the applying rules there with that access; no-rule `cutAt` = the limited folder that stopped the walk;
+ * left = the person's own "no access" on a project's folder (`folder`). */
 export const AccessReason = z.discriminatedUnion('kind', [
-  z.object({ kind: AccessReasonKind.exclude(['rule']) }),
+  z.object({ kind: AccessReasonKind.exclude(['rule', 'no-rule', 'left']) }),
+  z.object({ kind: z.literal('no-rule'), cutAt: RelPath.optional() }),
+  z.object({ kind: z.literal('left'), folder: RelPath }),
   z.object({ kind: z.literal('rule'), folder: RelPath, tier: SubjectType, rules: z.array(DecidingRule) }),
 ])
 export type AccessReason = z.infer<typeof AccessReason>
@@ -221,7 +353,7 @@ export const PersonAccessResponse = z.object({
 })
 export type PersonAccessResponse = z.infer<typeof PersonAccessResponse>
 export const NewPersonAccessBody = z.object({
-  role: Role.exclude(['owner']), groupIds: z.array(z.string().min(1).max(64)).max(200).default([]),
+  role: TeamRole, groupIds: z.array(z.string().min(1).max(64)).max(200).default([]),
   prefix: RelPath.optional(), cursor: RelPath.optional(), limit: z.number().int().min(1).max(2000).optional(),
 })
 
@@ -316,7 +448,7 @@ export type AccessTreeResponse = z.infer<typeof AccessTreeResponse>
  * edits (Admin › Folder permissions, the edit panel). Nothing is saved. `path`: a folder with a rule row is taken as
  * stored; any other team folder as typed (actual names on disk, a missing tail as typed). Not for users/.
  */
-export const FolderEditBody = z.object({ path: RelPath, rules: z.array(FolderRuleInput).max(200) })
+export const FolderEditBody = z.object({ path: RelPath, rules: z.array(FolderRuleInput).max(200), limited: Limited.optional() })
 /** People whose access at the folder changes the same way (`before` → `after`). `less`: write → read or anything →
  * none; `more` the other way. `people` by name, at most 50 of `count`. `chatsReset`: their chats that start a fresh AI
  * session because they lose read (H7). */
@@ -352,6 +484,8 @@ export const FolderEditPreview = z.object({
   /** the folder's rules now, and their hash (`Folder.rulesHash`; no row: the hash of no rules) */
   current: z.array(DecidingRule),
   hash: z.string(),
+  /** the folder is limited now. Absent: an older server */
+  limited: z.boolean().optional(),
   /** at or inside a connected folder (a one-way copy of a folder elsewhere) */
   connected: z.boolean(),
   /** active people, and those of them that rules decide for (not the owner or admins) */
@@ -362,6 +496,24 @@ export const FolderEditPreview = z.object({
   next: z.array(AccessTreeWho),
   /** "follow the folder above": who would see it with no rules of its own (null at the team root, which has none above) */
   above: z.array(AccessTreeWho).nullable(),
+  /** the same in one line, for the Files page's "Who can open it" panel: what a member that no person or group rule
+   * names would get here with no rules of its own, and the folder whose rule decides it ('' = the team root; null: no
+   * rule on the way up lets them in). Null at the team root. Absent: an older server */
+  everyoneAbove: z.object({ access: Access, folder: RelPath.nullable() }).nullable().optional(),
+  /** the rules give more access here or in a rule folder below to someone `changes` cannot count: a person switched
+   * off (when switched back on), or whoever joins the team or a group the rules name (an empty group counts nobody
+   * today). The Files page's panel asks before saving then too. Absent: an older server */
+  latentMore: z.boolean().optional(),
+  /** with `latentMore`: who, so the panel can say it: whoever joins the team (`team`), people switched off (by name, at
+   * most 50), whoever joins these groups. `edit`: for each of the three, whether one of them gets edit somewhere (here
+   * or in a folder inside), not only view; the panel says "open or edit" then, else "open" (absent: an older server,
+   * said as "open or edit"). A group's own `edit`: the same for whoever joins that group, so the panel says the groups
+   * that get edit apart from the ones that only open it (absent: an older server, said by `edit.groups`). Null without
+   * latentMore. Admin only, like the rest of this answer */
+  latent: z.object({
+    team: z.boolean(), off: z.array(UserRef), groups: z.array(z.object({ id: z.string(), name: z.string(), edit: z.boolean().optional() })),
+    edit: z.object({ team: z.boolean(), off: z.boolean(), groups: z.boolean() }).optional(),
+  }).nullable().optional(),
   /** less first, then more */
   changes: z.array(FolderEditChange),
   /** the rule folders below that change too, in the tree's order (at most 20; `belowMore` others) */
@@ -371,19 +523,28 @@ export const FolderEditPreview = z.object({
   less: z.number().int().nonnegative(),
   more: z.number().int().nonnegative(),
   warnings: z.array(FolderEditWarning),
+  /** the change takes access away from someone (`less`) and files at or under this folder are shared one by one: how
+   * many people have them by their links (they keep them unless the save removes the links: removeFileLinks).
+   * Absent: none, or nobody loses access, or an older server */
+  linkPeople: z.number().int().positive().optional(),
 })
 export type FolderEditPreview = z.infer<typeof FolderEditPreview>
 
 // ---------------- engines ----------------
 /** The team's API engine (server/src/engine/api-agent.ts): any OpenAI-compatible Chat Completions API. */
-export const ApiEngineConfig = z.object({ baseUrl: z.string().nullable(), model: z.string().nullable(), label: z.string().nullable(), hasKey: z.boolean() })
+export const ApiEngineConfig = z.object({ baseUrl: z.string().nullable(), model: z.string().nullable(), label: z.string().nullable(), hasKey: z.boolean(),
+  /** whether the model takes pictures (server engine/api-vision.ts): `detected` what its server says (null: it does not
+   * say), `choice` the admin's "Reads pictures" (used only while `detected` is null). Absent: an older server */
+  vision: z.object({ detected: z.boolean().nullable(), choice: z.enum(['on', 'off']).nullable() }).optional() })
 export const ApiEngineBody = z.object({
   baseUrl: z.string().url().max(300).refine((u) => /^https?:\/\//.test(u), 'http(s) only'),
   model: z.string().min(1).max(200),
   label: z.string().max(40).optional(),
   key: z.string().max(500).nullable().optional(),
-  /** the caller's own password again (admin-reauth) */
-  password: z.string().min(1).max(256),
+  /** "Reads pictures" while the model's server does not say: on, off, null to clear, absent to keep */
+  vision: z.enum(['on', 'off']).nullable().optional(),
+  /** the caller's own password again, or a Google check (admin-reauth; common.ts ReauthFields) */
+  ...ReauthFields,
 })
 
 export const EngineStatus = z.object({
@@ -395,6 +556,9 @@ export const EngineStatus = z.object({
   authMode: z.enum(['local-login', 'proxy', 'agent-own', 'managed', 'api-key']),
   /** api-key (the API engine): the provider's host, e.g. openrouter.ai */
   provider: z.string().optional(),
+  /** api-key: no key is stored and the address is on the server's computer or its network (Ollama, LM Studio), which
+   * needs none: the card says "No key needed" in place of "API key" (QA TC-6924) */
+  keyless: z.boolean().optional(),
   installed: z.boolean(),
   version: z.string().nullable(),
   status: z.enum(['ok', 'limited', 'not_installed', 'not_logged_in', 'version_unsupported', 'lockdown_failed', 'error', 'unknown']),
@@ -403,6 +567,9 @@ export const EngineStatus = z.object({
   limitedUntil: IsoTime.nullable().optional(),
   /** what is missing, in the user's language (e.g. "owner must run `claude setup-token`") */
   detail: z.string().nullable(),
+  /** a failed check: what the engine printed, for support only (keys, tokens and home folders taken out, cut short).
+   * The card's line is `detail`; this stays behind "Show details" (Admin › AI providers, admins only) */
+  errorDetail: z.string().max(1000).optional(),
   models: z.array(z.object({ id: z.string(), label: z.string() })),
   checkedAt: IsoTime.nullable(),
   /** still being verified on this installation (Codex on the engine account): labelled beta, owner-only, never the
@@ -425,6 +592,8 @@ export const EnginesResponse = z.object({
   engines: z.array(EngineStatus),
   defaultEngine: EngineId,
   defaultModel: z.string().nullable(),
+  /** the team's default depth for new chats (null = 보통). Absent from older servers. */
+  defaultEffort: Effort.nullable().optional(),
   concurrency: z.number().int(),
   /** the highest concurrency that may be set: the plan's (the hosted cloud), else 16. Absent from older servers. */
   concurrencyMax: z.number().int().min(1).optional(),
@@ -442,6 +611,7 @@ export type EnginesResponse = z.infer<typeof EnginesResponse>
 export const UpdateEnginesBody = z.object({
   defaultEngine: EngineId.optional(),
   defaultModel: z.string().max(100).nullable().optional(),
+  defaultEffort: Effort.nullable().optional(),
   concurrency: z.number().int().min(1).max(16).optional(),
   enabled: z.partialRecord(EngineId, z.boolean()).optional(),
   memberChoice: MemberEngineChoice.optional(),
@@ -458,10 +628,15 @@ export const BudgetBody = z.object({
   action: z.enum(['warn', 'block']),
 })
 export const UpdateSettingsBody = TeamSettings.partial()
+/** Team settings only the owner may change (an admin gets 403 with fields[body.<key>] = 'owner only'; the same value
+ * again is fine). The retention periods decide what the nightly sweep erases (the audit log, file history, both
+ * trashes), so an admin must not be able to shorten them; the update channel goes with them. The team name is the
+ * owner's too, with its own message (the relay address changes). */
+export const OWNER_ONLY_SETTINGS = ['updateChannel', 'auditRetentionDays', 'fileHistoryRetentionDays', 'trashRetentionDays', 'chatTrashRetentionDays'] as const satisfies readonly (keyof TeamSettings)[]
 /** PUT /api/admin/team-icon?type=image/png: the type the file is (PNG, JPEG or WebP; its first bytes must match). The
  * server refuses anything else in words (params.reason: type, mismatch, too_big, too_small, too_large). */
 export const TeamIconQuery = z.object({ type: z.string().min(1).max(100) })
-/** The team's logo (the computer's sidebar header, shared/src/team-icon.ts). `version` names it in /team-icon?v=<version>. */
+/** The team's logo (the top of the computer's rail, shared/src/team-icon.ts). `version` names it in /team-icon?v=<version>. */
 export const TeamIconInfo = z.object({
   version: z.string().regex(TEAM_ICON_VERSION_RE),
   type: z.enum(TEAM_ICON_TYPES),
@@ -470,6 +645,22 @@ export const TeamIconInfo = z.object({
   size: z.number().int().positive(),
 })
 export type TeamIconInfo = z.infer<typeof TeamIconInfo>
+/** POST /api/admin/team-icon/from-site: the logo set now, or `pending` (the team's AI checks the website's icon and
+ * looks for the logo in the background: GET /api/admin/team-icon/from-site says how it ended). */
+export const TeamIconFromSite = z.union([TeamIconInfo, z.object({ pending: z.literal(true) })])
+export type TeamIconFromSite = z.infer<typeof TeamIconFromSite>
+/** GET /api/admin/team-icon/from-site: the caller's own last "from the website" run (theirs only; kept 10 minutes):
+ * running; set (the version, and what the AI did: checked the rules' pick, picked another, or the rules' result stood);
+ * none (nothing usable, in the caller's words); idle (no run). */
+export const TeamIconSiteRun = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('idle') }),
+  z.object({ status: z.literal('running') }),
+  z.object({ status: z.literal('set'), version: z.string().regex(TEAM_ICON_VERSION_RE), ai: z.enum(['checked', 'picked', 'rejected', 'rules']) }),
+  z.object({ status: z.literal('none'), message: z.string() }),
+])
+export type TeamIconSiteRun = z.infer<typeof TeamIconSiteRun>
+/** DELETE /api/admin/team-icon?version=<v>: remove only this logo (an undo never removes a newer one). */
+export const TeamIconRemoveQuery = z.object({ version: z.string().regex(TEAM_ICON_VERSION_RE).optional() })
 /** The team's OpenRouter key for voice input: never returned, only whether one is set and its last 4 characters. */
 /** A hosted server's free speech-to-text hours this calendar month (Korea time), for Team settings › Voice input:
  * seconds of sound sent with the hosting service's key (it may go a little past freeSec), never the key. */
@@ -489,18 +680,29 @@ export const SpeechHost = z.object({
   /** tools 'local' lacks here: with any, voice input on this server is off (Me.team.voiceInput false) and Team settings
    * names them. Absent: an older server */
   localMissing: z.array(LocalSpeechTool).optional(),
+  /** an Apple silicon Mac that transcribes with whisper.cpp on its GPU (fast; docs/decisions/20261116-mac-local-speech.md).
+   * Absent: another server, or an older one */
+  localMac: z.literal(true).optional(),
+  /** the speech model 'local' downloads on its first use, in MB; null when it is on this server already. Absent: an
+   * older server */
+  localModelMb: z.number().int().positive().nullable().optional(),
   /** CPU cores the server's helpers may use (the plan's, else the machine's) */
   cpuCores: z.number().int().positive(),
   /** whisper.cpp pieces of a read, in seconds of sound (each is cached; reading again goes on from there) */
   localPieceSec: z.number().int().positive(),
   /** measured on this server: seconds of whisper.cpp work per second of sound (null = not measured yet) */
   localSecPerSec: z.number().nonnegative().nullable(),
-  /** a hosted server: the most new sound one read turns into text here, in seconds (null = no such cap) */
-  hostedNewSec: z.number().int().positive().nullable(),
+  /** a hosted server (a plan): "Turn video sound into text" is on by default. Absent: an older server */
+  hosted: z.boolean().optional(),
+  /** at least 4 CPU cores and 8 GB (localSpeechBigEnough): this server turns sound into text itself by default. Absent:
+   * an older server */
+  bigEnough: z.boolean().optional(),
+  /** the server's memory in whole GB (the settings page says why the default is off on a small server). Absent: an older server */
+  memoryGb: z.number().int().nonnegative().optional(),
 })
 export type SpeechHost = z.infer<typeof SpeechHost>
 /** sealed in the browser (purpose 'speech.key'); null removes the key. The password again, like AI connections. */
-export const SetSpeechKeyBody = z.object({ sealed: SealedSecret.nullable(), password: z.string().min(1).max(256) })
+export const SetSpeechKeyBody = z.object({ sealed: SealedSecret.nullable(), ...ReauthFields })
 export const UsageQuery = z.object({
   from: IsoTime.optional(),
   to: IsoTime.optional(),
@@ -518,9 +720,11 @@ export const UsageQuery = z.object({
   /** facets=1: who, which engines, models, AI connections and groups have usage in the range (the filter choices) */
   facets: QueryBool.optional(),
 })
-/** unpricedTurns: how many of the turns have an amount with an unknown part (the API engine's provider gave no cost and
- * the model has no list price); absent = none */
-export const UsageRow = z.object({ key: z.string(), label: z.string(), turns: z.number().int(), inputTokens: z.number().int(), outputTokens: z.number().int(), costUsd: z.number(), unpricedTurns: z.number().int().optional() })
+/** costUsd: money spent plus the API-price estimate of subscription sign-ins (server/src/admin/usage-amount.ts).
+ * unpricedTurns: how many of the turns have an amount with an unknown part (no cost from the provider and no list price,
+ * Codex on a local login, subscription turns from before the estimate); estimatedTurns: how many include a subscription
+ * estimate at API prices (not a bill). Absent = none. */
+export const UsageRow = z.object({ key: z.string(), label: z.string(), turns: z.number().int(), inputTokens: z.number().int(), outputTokens: z.number().int(), costUsd: z.number(), unpricedTurns: z.number().int().optional(), estimatedTurns: z.number().int().optional() })
 const UsageFacet = z.object({ key: z.string(), label: z.string() })
 /** one day (YYYY-MM-DD in the team time zone) and one groupBy key; skill and group keys may overlap like their rows */
 export const UsageSeriesPoint = z.object({ day: z.string(), key: z.string(), turns: z.number().int(), inputTokens: z.number().int(), outputTokens: z.number().int() })
@@ -546,24 +750,37 @@ export const AuditQuery = PageQuery.extend({
 export const ADMIN = {
   listUsers: endpoint({ method: 'GET', path: '/api/admin/users', auth: 'admin', owner: 'A', query: z.object({ noAi: QueryBool.optional() }), response: UsersResponse, summary: 'All members, and with ?noAi=1 who cannot use AI now ("No AI").' }),
   createUser: endpoint({ method: 'POST', path: '/api/admin/users', auth: 'admin', owner: 'A', status: 201, body: CreateUserBody, response: CreatedUser, summary: 'Add a member with a temporary password (alternative to an invite).' }),
-  updateUser: endpoint({ method: 'PATCH', path: '/api/admin/users/:id', auth: 'admin', owner: 'A', body: UpdateUserBody, response: User, summary: 'Role, groups, disable (ends their sessions). Only the owner changes admins.' }),
+  updateUser: endpoint({ method: 'PATCH', path: '/api/admin/users/:id', auth: 'admin', owner: 'A', body: UpdateUserBody, response: User, summary: 'Role, groups, disable (ends their sessions). Only the owner changes admins. An e-mail another account here already has is refused (409 conflict, reason email_in_use): one e-mail signs in one account.' }),
   deleteUser: endpoint({ method: 'DELETE', path: '/api/admin/users/:id', auth: 'admin', owner: 'A', query: DeleteUserQuery, body: DeleteUserBody, response: empty, status: 204, summary: 'The owner removes anyone but themselves; an admin removes a member only (never the owner, an admin or themselves), with their password again in the body. Sessions end now, chats and memories are purged after the chat retention period; the personal folder goes to the owner or is deleted.' }),
-  resetPassword: endpoint({ method: 'POST', path: '/api/admin/users/:id/reset-password', auth: 'admin', owner: 'A', body: ResetPasswordBody, response: ResetPasswordResult, summary: 'New temporary password (given, or a memorable one is made); the person must change it at next sign-in; valid 7 days; audited.' }),
+  resetUserMfa: endpoint({ method: 'POST', path: '/api/admin/users/:id/mfa-reset', auth: 'owner-reauth', owner: 'A', body: ResetUserMfaBody, response: Ok, summary: 'Owner: remove a person\'s authenticator app and recovery codes (a lost phone, or one this server can no longer check) and end their sign-ins; they add a new one at their next sign-in. Password re-entry; audited.' }),
+  resetPassword: endpoint({ method: 'POST', path: '/api/admin/users/:id/reset-password', auth: 'admin', owner: 'A', body: ResetPasswordBody, response: ResetPasswordResult, summary: 'New temporary password (given, or a memorable one is made); the person must change it at next sign-in; valid 48 hours; audited.' }),
   createResetLink: endpoint({ method: 'POST', path: '/api/admin/users/:id/reset-link', auth: 'admin', owner: 'A', response: ResetLinkResult, summary: 'One-time password reset link (24 h) to hand over; ends their sessions when used; audited.' }),
+  // Sign in with Google (server/src/auth/google-login.ts): the same rules as the other actions on people
+  disconnectUserGoogle: endpoint({ method: 'DELETE', path: '/api/admin/users/:id/google', auth: 'admin', owner: 'A', response: empty, status: 204, summary: "Disconnect a person's Google account: it no longer signs them in (their sessions stay). Never the owner or yourself; only the owner acts on admins; audited." }),
   transferOwnership: endpoint({ method: 'POST', path: '/api/admin/transfer-ownership', auth: 'owner-reauth', owner: 'A', body: TransferOwnershipBody, response: TransferResult, summary: 'Make another member the owner (password re-entry; 5 wrong tries per 15 minutes, then the owner gets an Inbox note): one locked write, 409 when the owner changed meanwhile. The old owner becomes admin; every lead flag is cleared; the connections in `end` that are the caller\'s own are ended after the commit. Both people, the other admins and their open windows are told.' }),
 
   listInvites: endpoint({ method: 'GET', path: '/api/admin/invites', auth: 'admin', owner: 'A', response: z.object({ items: z.array(Invite) }), summary: 'Open and used invite links.' }),
   createInvite: endpoint({ method: 'POST', path: '/api/admin/invites', auth: 'admin', owner: 'A', status: 201, body: CreateInviteBody, response: CreatedInvite, summary: 'New invite link (copy it; no mail in v1).' }),
+  createGuestInvite: endpoint({ method: 'POST', path: '/api/guest-invites', auth: 'user', owner: 'A', status: 201, body: CreateGuestInviteBody, response: CreatedInvite, summary: 'Invite a guest into one place: a group chat the caller is in, or a project the caller created (the owner and admins: any project). 409 plan_limit reason guest_limit over the plan\'s guests.' }),
+  guestInviteLimit: endpoint({ method: 'GET', path: '/api/guest-invites/limit', auth: 'user', owner: 'A', response: GuestInviteLimit, summary: "Whether the plan has room for one more guest (and, for the owner and admins, whether every seat is taken), so the invite and Make team member dialogs say so before the form." }),
+  updateGuestAi: endpoint({ method: 'PATCH', path: '/api/admin/users/:id/guest-ai', auth: 'admin', owner: 'A', body: GuestAiChoiceBody, response: User, summary: "Change a guest's AI: none, own sign-in, or a team connection with a monthly token limit." }),
+  convertGuest: endpoint({ method: 'POST', path: '/api/admin/users/:id/convert-guest', auth: 'admin', owner: 'A', response: User, summary: 'Make a guest a team member (takes a seat: 409 plan_limit reason seat_limit when none is free). They keep their place.' }),
+  listGuestLinks: endpoint({ method: 'GET', path: '/api/guest-invites', auth: 'user', owner: 'A', query: GuestLinksQuery, response: PendingGuestLinks, summary: 'The unused guest links into one place that still work (each holds a guest place), for someone who may invite there: a member\'s own, the owner\'s and admins\' every one. Never the token.' }),
+  cancelGuestLink: endpoint({ method: 'DELETE', path: '/api/guest-invites/:id', auth: 'user', owner: 'A', response: empty, status: 204, summary: 'Cancel an unused guest link (its maker, the owner, an admin): its guest place is free again. 404 for anyone else and for a used, cancelled or member link.' }),
+  renewGuestLink: endpoint({ method: 'POST', path: '/api/guest-invites/:id/renew', auth: 'user', owner: 'A', status: 201, response: CreatedInvite, summary: 'A new link for the same guest, place and AI in place of an unused one (its maker, the owner, an admin): the old link stops in the same write, so no second guest place is taken. 404 as cancel.' }),
   revokeInvite: endpoint({ method: 'DELETE', path: '/api/admin/invites/:id', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Revoke an unused invite.' }),
 
-  listGroups: endpoint({ method: 'GET', path: '/api/admin/groups', auth: 'admin', owner: 'A', response: z.object({ items: z.array(Group) }), summary: 'Groups with members.' }),
-  createGroup: endpoint({ method: 'POST', path: '/api/admin/groups', auth: 'admin', owner: 'A', status: 201, body: GroupBody, response: Group, summary: 'New group.' }),
-  updateGroup: endpoint({ method: 'PATCH', path: '/api/admin/groups/:id', auth: 'admin', owner: 'A', body: UpdateGroupBody, response: Group, summary: 'Rename / change members.' }),
+  listGroups: endpoint({ method: 'GET', path: '/api/admin/groups', auth: 'admin', owner: 'A', response: z.object({ items: z.array(AdminGroup), /** an owner's or admin's sign-in without its step-up (server/src/auth/mfa.ts): only their own groups, no folders; admin screens open the step-up instead of using it */ limited: z.literal(true).optional() }), summary: 'Groups with members and their folders.' }),
+  createGroup: endpoint({ method: 'POST', path: '/api/admin/groups', auth: 'admin', owner: 'A', status: 201, body: GroupBody, response: AdminGroup, summary: 'New group.' }),
+  updateGroup: endpoint({ method: 'PATCH', path: '/api/admin/groups/:id', auth: 'admin', owner: 'A', body: UpdateGroupBody, response: AdminGroup, summary: 'Rename / change members.' }),
   deleteGroup: endpoint({ method: 'DELETE', path: '/api/admin/groups/:id', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Delete a group (its folder rules go too).' }),
+  folderAccessNotice: endpoint({ method: 'GET', path: '/api/admin/folder-access/notice', auth: 'admin', owner: 'A', response: FolderAccessNotice, summary: 'The one-time notice after the folder access conversion: folders that now list their people by name.' }),
+  dismissFolderAccessNotice: endpoint({ method: 'POST', path: '/api/admin/folder-access/notice/dismiss', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Dismiss the folder access conversion notice for the team.' }),
+  originCheck: endpoint({ method: 'POST', path: '/api/admin/groups/origin-check', auth: 'admin', owner: 'A', body: OriginCheckBody, response: OriginCheckResponse, summary: 'Before a group change: the people named by the folder access conversion who keep access by name after it. Nothing is saved.' }),
 
-  listFolders: endpoint({ method: 'GET', path: '/api/admin/folders', auth: 'admin', owner: 'A', response: z.object({ items: z.array(Folder) }), summary: 'Folders that carry rules, with their rules (= /api/admin/folder-rules of the design).' }),
-  createFolder: endpoint({ method: 'POST', path: '/api/admin/folders', auth: 'admin', owner: 'A', status: 201, body: CreateFolderBody, response: Folder, summary: 'Put rules on a folder (creates it on disk if asked).' }),
-  putFolderRules: endpoint({ method: 'PUT', path: '/api/admin/folders/:id/rules', auth: 'admin', owner: 'A', body: PutRulesBody, response: Folder, summary: 'Replace the rules of a folder; audited; affected chats get fresh engine sessions.' }),
+  listFolders: endpoint({ method: 'GET', path: '/api/admin/folders', auth: 'admin', owner: 'A', response: z.object({ items: z.array(ManagedFolder) }), summary: 'Folders that carry rules, with their rules (= /api/admin/folder-rules of the design).' }),
+  createFolder: endpoint({ method: 'POST', path: '/api/admin/folders', auth: 'admin', owner: 'A', status: 201, body: CreateFolderBody, response: ManagedFolder, summary: 'Put rules on a folder (creates it on disk if asked).' }),
+  putFolderRules: endpoint({ method: 'PUT', path: '/api/admin/folders/:id/rules', auth: 'admin', owner: 'A', body: PutRulesBody, response: ManagedFolder, summary: 'Replace the rules of a folder; audited; affected chats get fresh engine sessions.' }),
   deleteFolder: endpoint({ method: 'DELETE', path: '/api/admin/folders/:id', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Remove all rules of a folder (the folder on disk stays).' }),
   previewRules: endpoint({ method: 'POST', path: '/api/admin/folder-rules/preview', auth: 'admin', owner: 'A', body: PreviewBody, response: PreviewResponse, summary: '"Who sees what" for proposed rules, before saving.' }),
   explainFolderAccess: endpoint({ method: 'GET', path: '/api/admin/access/folder', auth: 'admin', owner: 'A', query: FolderAccessQuery, response: FolderAccessResponse, summary: 'One team folder: every active person\'s access, the folder and rule it comes from, and counts. Not for users/.' }),
@@ -584,9 +801,14 @@ export const ADMIN = {
   deleteBudget: endpoint({ method: 'DELETE', path: '/api/admin/budgets/:id', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Delete a budget.' }),
 
   settings: endpoint({ method: 'GET', path: '/api/admin/settings', auth: 'admin', owner: 'A', response: TeamSettings, summary: 'Team settings.' }),
-  updateSettings: endpoint({ method: 'PATCH', path: '/api/admin/settings', auth: 'admin', owner: 'A', body: UpdateSettingsBody, response: TeamSettings, summary: 'Change team settings (team name change also renames the relay address: owner only).' }),
-  putTeamIcon: endpoint({ method: 'PUT', path: '/api/admin/team-icon', auth: 'admin', owner: 'A', query: TeamIconQuery, body: binary(TEAM_ICON_MAX_BYTES), response: TeamIconInfo, summary: 'Set the team logo (shown in the sidebar header; tab and app icons stay the product\'s): PNG, JPEG or WebP up to 1 MiB, 32–4096 px a side; audited.' }),
-  deleteTeamIcon: endpoint({ method: 'DELETE', path: '/api/admin/team-icon', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Remove the team logo: the sidebar shows the product\'s mark again; audited.' }),
+  updateSettings: endpoint({ method: 'PATCH', path: '/api/admin/settings', auth: 'admin', owner: 'A', body: UpdateSettingsBody, response: TeamSettings, summary: 'Change team settings. Owner only: the team name (also renames the relay address), the retention periods and the update channel (OWNER_ONLY_SETTINGS).' }),
+  googleSignInAdminStatus: endpoint({ method: 'GET', path: '/api/admin/google-login', auth: 'admin', owner: 'A', response: GoogleSignInAdminStatus, summary: 'Whether this server has a Google client for Sign in with Google, whose, and why not (the team switch is the googleSignIn setting); never the client.' }),
+  checkGoogleSignInDomains: endpoint({ method: 'POST', path: '/api/admin/google-login/domains-check', auth: 'admin', owner: 'A', body: GoogleDomainsCheckBody, response: GoogleDomainsCheck, summary: 'Before saving a Google Workspace domain list: how many people who sign in only with Google are outside it and would be locked out (a count, never who).' }),
+  tryGoogleSignIn: endpoint({ method: 'POST', path: '/api/admin/google-login/try', auth: 'admin', owner: 'A', response: z.object({ url: z.string() }), summary: 'Try it: Google\'s address for a test sign-in; its return shows which Google account answered and whether the domain list lets it in, and signs nobody in.' }),
+  putTeamIcon: endpoint({ method: 'PUT', path: '/api/admin/team-icon', auth: 'admin', owner: 'A', query: TeamIconQuery, body: binary(TEAM_ICON_MAX_BYTES), response: TeamIconInfo, summary: 'Set the team logo (shown at the top left on computers, with the team name; tab and app icons stay the product\'s): PNG, JPEG or WebP up to 1 MiB, 32–4096 px a side; audited.' }),
+  deleteTeamIcon: endpoint({ method: 'DELETE', path: '/api/admin/team-icon', auth: 'admin', owner: 'A', query: TeamIconRemoveQuery, response: empty, status: 204, summary: 'Remove the team logo: the product\'s mark shows again; audited. With `version` (the undo of a logo set from the website): only that logo, 409 when the logo is another one now.' }),
+  teamIconFromSite: endpoint({ method: 'POST', path: '/api/admin/team-icon/from-site', auth: 'admin', owner: 'A', response: TeamIconFromSite, summary: 'Set the team logo from the saved company profile\'s website (its square app icon; never an address from the request), replacing the one there; audited (source site). With the caller\'s Claude Code or Codex connection: `{ pending: true }` at once, the team\'s AI checks the icon and looks for the logo in the background (GET …/from-site). 409 without a website, 503 while the server does not know its own public address, 404 when nothing usable was found, 409 busy while one runs.' }),
+  teamIconSiteRun: endpoint({ method: 'GET', path: '/api/admin/team-icon/from-site', auth: 'admin', owner: 'A', response: TeamIconSiteRun, summary: 'The caller\'s own last "from the website" run: running, set (its version), none (why, in their words) or idle.' }),
   speechHost: endpoint({ method: 'GET', path: '/api/admin/speech-host', auth: 'admin', owner: 'A', response: SpeechHost, summary: 'How this server turns video and audio sound into text itself: its cores, piece length, measured speed, and the tools voice input lacks here.' }),
   speechKey: endpoint({ method: 'GET', path: '/api/admin/speech-key', auth: 'admin', owner: 'A', response: SpeechKeyStatus, summary: 'Whether the OpenRouter key for voice input is set (last 4 characters only, never the key).' }),
   setSpeechKey: endpoint({ method: 'PUT', path: '/api/admin/speech-key', auth: 'admin', owner: 'A', body: SetSpeechKeyBody, response: SpeechKeyStatus, summary: 'Set (sealed in the browser) or remove (null) the OpenRouter key for voice input; asks for the password again.' }),

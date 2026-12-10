@@ -1,0 +1,604 @@
+# The browser extension (chrome-extension/) on its own cadence, independent of the app's releases and of the one release a
+# day (docs/RELEASE-CI.md 16; docs/decisions/20261128-chrome-ext-own-release.md). A tag chrome-v<MAJOR.MINOR.PATCH> on a
+# commit of dev or main: check the tag against EXTENSION_VERSION, run the extension's tests and typecheck, build the zip,
+# attach it to a GitHub release (never "latest": install docs read releases/latest for the app), then upload and submit
+# it to the Chrome Web Store (API v2) in the protected environment chrome-store. Edge Add-ons only with the repository
+# variable EDGE_ADDONS=on (environment edge-addons). release.yml runs on v* tags only, so a chrome-v tag never starts it.
+#
+# Store credentials (environment chrome-store; none in this file, none printed):
+#   vars    CWS_PUBLISHER_ID (Developer Dashboard › Account), CWS_ITEM_ID (the item's id)
+#   either  vars CWS_WIF_PROVIDER + CWS_SERVICE_ACCOUNT: a service account through Workload Identity Federation (no key)
+#   or      secrets CWS_CLIENT_ID + CWS_CLIENT_SECRET + CWS_REFRESH_TOKEN: an OAuth client of the publisher's Google account
+name: Chrome extension
+
+on:
+  push:
+    tags: ["chrome-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing tag to run again, e.g. chrome-v0.2.0 (choose the same tag under 'Use workflow from')"
+        required: true
+        type: string
+      store:
+        description: "publish = submit for review, published when approved; staged = after review it waits for Publish in the dashboard; upload-only = upload the package, submit by hand; none = only the GitHub release"
+        required: false
+        default: publish
+        type: choice
+        options: [publish, staged, upload-only, none]
+
+permissions:
+  contents: read
+
+# one extension release at a time; a running one is never cancelled (a store upload cut in half)
+concurrency:
+  group: chrome-extension
+  cancel-in-progress: false
+
+env:
+  BUN_VERSION: 1.3.12
+
+jobs:
+  build:
+    name: check, test, build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+      zip: ${{ steps.zip.outputs.name }}
+      title: ${{ steps.zip.outputs.title }}
+    steps:
+      - id: tag
+        env:
+          EVENT: ${{ github.event_name }}
+          PUSHED: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag=$PUSHED
+          if [ "$EVENT" = workflow_dispatch ]; then tag=$INPUT_TAG; fi
+          if ! printf '%s' "$tag" | grep -Eq '^chrome-v(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$'; then
+            echo "::error::$tag is not chrome-v<MAJOR.MINOR.PATCH> (numbers only: the Web Store takes no pre-release)"; exit 1
+          fi
+          if [ "$EVENT" = workflow_dispatch ] && [ "$PUSHED" != "$tag" ]; then
+            echo "::error::choose the tag $tag under 'Use workflow from' (this run is on $PUSHED)"; exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#chrome-v}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      # only reviewed code reaches the store: the tagged commit is on dev or main
+      - name: The tag is on dev or main
+        run: |
+          git fetch --quiet --no-tags origin dev main
+          if git merge-base --is-ancestor HEAD origin/dev || git merge-base --is-ancestor HEAD origin/main; then exit 0; fi
+          echo "::error::the tagged commit $(git rev-parse --short HEAD) is on neither dev nor main"; exit 1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile
+      - name: The tag names EXTENSION_VERSION, its protocol snapshot is there
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          have=$(bun chrome-extension/release.ts version)
+          if [ "$have" != "$VERSION" ]; then
+            echo "::error::the tag is $VERSION but chrome-extension/build.ts has EXTENSION_VERSION $have: tag the commit that bumped it (bun run chrome:bump)"; exit 1
+          fi
+          test -f "tests/fixtures/chrome-protocol/$VERSION.json" || { echo "::error::tests/fixtures/chrome-protocol/$VERSION.json is missing (bun run chrome:bump writes it)"; exit 1; }
+          bun chrome-extension/release.ts check
+      - name: Typecheck
+        run: bunx tsc -p chrome-extension/tsconfig.json --noEmit
+      - name: Extension tests
+        run: bun test tests/unit/chrome-ext-*.test.ts tests/unit/chrome-store-publish.test.ts
+      - id: zip
+        name: Build the store zip
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          bun chrome-extension/build.ts --zip
+          f=$(ls chrome-extension/release/*-chrome-"$VERSION".zip)
+          grep -q "\"version\": \"$VERSION\"" chrome-extension/dist/manifest.json
+          if grep -q '"key"' chrome-extension/dist/manifest.json; then echo "::error::the store zip must not carry the dev key"; exit 1; fi
+          (cd chrome-extension/release && sha256sum "$(basename "$f")" > SHA256SUMS && cat SHA256SUMS)
+          echo "name=$(basename "$f")" >> "$GITHUB_OUTPUT"
+          title=$(bun -e "import { chromeMessages } from './chrome-extension/src/messages'; import { PRODUCT } from './shared/src/product'; console.log(chromeMessages('en', PRODUCT.displayName).extName.message)")
+          echo "title=$title $VERSION" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: chrome-extension
+          path: |
+            chrome-extension/release/${{ steps.zip.outputs.name }}
+            chrome-extension/release/SHA256SUMS
+          retention-days: 30
+
+  # The local program and its installer files (docs/decisions/20261201-chrome-standalone-local-mcp.md,
+  # 20261202-chrome-local-installer.md). Built and tested in jobs with no secret; signed in jobs that only download those
+  # files and run Apple's tools or SSL.com's CodeSignTool (no `bun install`, no repository code). Served as
+  # https://trina.app/chrome/<version>/<file> (a redirect to this release's assets), which the popup of this version
+  # offers. Never published unsigned: a missing signing environment stops the release before anything is published.
+  local-program:
+    name: local program (Mac and Linux programs, the Mac app unsigned)
+    needs: build
+    # macos-26: macos-14 is retired (chrome-v0.12.4); 0.12.5's Mac files were built, signed and notarized on macOS 26
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ needs.build.outputs.tag }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          # not env.BUN_VERSION: a program `bun build --compile` makes with Bun 1.3.12 cannot be signed at all (codesign:
+          # "invalid or unsupported format for signature", on macOS 15 and 26 alike; chrome-v0.12.5). 1.4.4's output signs,
+          # notarizes and runs. The Mac and Linux programs of 0.12.5 were built with it
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - name: Tests of the local program
+        run: bun test tests/unit/chrome-local-*.test.ts tests/unit/chrome-ext-local-rules.test.ts
+      - name: Build the programs and the Mac app (ad hoc; sign-mac signs it)
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          bun chrome-extension/local/build.ts --only=darwin-arm64,darwin-x64,linux-x64,linux-arm64
+          for a in arm64 x64; do codesign --verify "chrome-extension/local/dist/trina-chrome-darwin-$a"; done
+          grep -q "version=\"$VERSION\"" chrome-extension/local/dist/install.sh
+          bun chrome-extension/local/package.ts mac-app
+          ditto -c -k --keepParent "chrome-extension/local/dist/mac/Trina AX Setup.app" chrome-extension/local/dist/mac-app.zip
+          cat chrome-extension/local/dist/SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: chrome-local
+          path: |
+            chrome-extension/local/dist/install.sh
+            chrome-extension/local/dist/trina-chrome-darwin-arm64
+            chrome-extension/local/dist/trina-chrome-darwin-x64
+            chrome-extension/local/dist/trina-chrome-linux-x64
+            chrome-extension/local/dist/trina-chrome-linux-arm64
+            chrome-extension/local/dist/mac-app.zip
+          retention-days: 30
+
+  # Linux: the .deb and .rpm of one processor per job, each on a runner of that processor (rpmbuild refuses a BuildArch
+  # of another processor: "No compatible architectures found for build", chrome-v0.12.5), and that .deb installed, run
+  # and removed on it for real. tests/unit/workflow-linux-package-arch.test.ts keeps every arch on its own runner.
+  local-linux:
+    name: local program (Linux packages, ${{ matrix.arch }})
+    needs: [build, local-program]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, deb: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, deb: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ needs.build.outputs.tag }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile
+      - run: sudo apt-get install -y -q rpm > /dev/null
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: chrome-local
+          path: chrome-extension/local/dist
+      - name: Packages
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          chmod 755 "chrome-extension/local/dist/trina-chrome-linux-$ARCH"
+          bun chrome-extension/local/package.ts linux --arch "$ARCH"
+          ls -l chrome-extension/local/dist/*.deb chrome-extension/local/dist/*.rpm
+      - name: Install, check and remove the package
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          DEB: ${{ matrix.deb }}
+        run: |
+          sudo dpkg -i "chrome-extension/local/dist/trina-chrome_${VERSION}_${DEB}.deb"
+          test "$(/opt/trina-chrome/trina-chrome version)" = "$VERSION"
+          grep -q '"path": "/opt/trina-chrome/trina-chrome"' /etc/opt/chrome/native-messaging-hosts/com.mycel.chrome_local.json
+          test ! -e "$HOME/.trina-chrome"
+          sudo dpkg -r trina-chrome
+          test ! -e /opt/trina-chrome/trina-chrome
+          test ! -e /etc/opt/chrome/native-messaging-hosts/com.mycel.chrome_local.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: chrome-local-linux-${{ matrix.arch }}
+          path: |
+            chrome-extension/local/dist/*.deb
+            chrome-extension/local/dist/*.rpm
+          retention-days: 30
+
+  # Windows: the exe built on Windows (the icon and file details need it), installed into a throwaway profile folder
+  # and removed again on this runner, the registry checked both ways. Unsigned here; sign-windows signs it.
+  local-windows:
+    name: local program (Windows exe, unsigned)
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ needs.build.outputs.tag }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile
+      - name: Build
+        run: bun chrome-extension/local/build.ts --only=windows-x64
+      - name: Install and remove for real (a throwaway profile folder)
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'tc'
+          New-Item -ItemType Directory -Force "$root\home\AppData\Local\Google\Chrome\User Data", "$root\home\AppData\Roaming", "$root\tmp" | Out-Null
+          $env:USERPROFILE = "$root\home"; $env:LOCALAPPDATA = "$root\home\AppData\Local"; $env:APPDATA = "$root\home\AppData\Roaming"; $env:TRINA_CHROME_NO_DIALOG = '1'
+          # TEMP on the same drive as the program folder, as on a real PC: the uninstall moves its own running exe to TEMP,
+          # which fails across drives (the runner's TEMP is on C:, RUNNER_TEMP on D:) and leaves the folder for later
+          $env:TEMP = "$root\tmp"; $env:TMP = "$root\tmp"
+          $exe = 'chrome-extension\local\dist\trina-chrome-windows-x64.exe'
+          # a GUI program (build.ts windowsGuiSubsystem): PowerShell waits for it and reads its output only in a pipeline
+          if ((& $exe version | Out-String).Trim() -ne $env:VERSION) { throw 'version' }
+          & $exe | Out-Host
+          $key = 'HKCU:\Software\Google\Chrome\NativeMessagingHosts\com.mycel.chrome_local'
+          $manifest = (Get-ItemProperty $key).'(default)'
+          if ($manifest -ne "$root\home\AppData\Local\trina-chrome\host\com.mycel.chrome_local.json") { throw "manifest key $manifest" }
+          if (-not (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TrinaAXChrome')) { throw 'no Settings > Apps entry' }
+          & "$root\home\AppData\Local\trina-chrome\bin\trina-chrome.exe" uninstall | Out-Host
+          if (Test-Path $key) { throw 'key left' }
+          if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TrinaAXChrome') { throw 'entry left' }
+          if (Test-Path "$root\home\AppData\Local\trina-chrome") { throw 'folder left' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: chrome-local-windows-unsigned
+          path: chrome-extension/local/dist/trina-chrome-windows-x64.exe
+          retention-days: 7
+
+  # A run again of a tag whose release has the signed installers already: they are never signed again (each Windows
+  # signing counts toward the one a day, and a release's files never change)
+  release-assets:
+    name: signed installers already released?
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      dmg: ${{ steps.have.outputs.dmg }}
+      exe: ${{ steps.have.outputs.exe }}
+    steps:
+      - id: have
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          have=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null || true)
+          if printf '%s\n' "$have" | grep -q -- "-Chrome-Setup-$VERSION\.dmg$"; then echo dmg=true >> "$GITHUB_OUTPUT"; else echo dmg=false >> "$GITHUB_OUTPUT"; fi
+          if printf '%s\n' "$have" | grep -q -- "-Chrome-Setup-$VERSION\.exe$"; then echo exe=true >> "$GITHUB_OUTPUT"; else echo exe=false >> "$GITHUB_OUTPUT"; fi
+
+  # The Mac app signed with the Developer ID (hardened runtime; the helpers with exactly two entitlements), put in a dmg,
+  # notarized and stapled. Environment chrome-sign-mac (chrome-v* tags) holds the five Apple secrets. No checkout.
+  sign-mac:
+    name: sign the Mac installer
+    needs: [build, local-program, release-assets]
+    if: needs.release-assets.outputs.dmg != 'true'
+    # macos-26, as local-program: macos-14 is retired (chrome-v0.12.4)
+    runs-on: macos-26
+    timeout-minutes: 90
+    environment: chrome-sign-mac
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: chrome-local
+          path: in
+      - name: Signing keychain (the Developer ID certificate from the secret, never printed)
+        env:
+          P12: ${{ secrets.MAC_DEVELOPER_ID_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MAC_DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          if [ -z "$P12" ] || [ -z "$P12_PASSWORD" ]; then echo "::error::environment chrome-sign-mac has no MAC_DEVELOPER_ID_P12_BASE64 / MAC_DEVELOPER_ID_P12_PASSWORD (docs/RELEASE-CI.md 16)"; exit 1; fi
+          umask 077
+          kc="$RUNNER_TEMP/devid.keychain-db"
+          pw=$(openssl rand -base64 32)
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/devid.p12"
+          security create-keychain -p "$pw" "$kc"
+          security set-keychain-settings -lut 7200 "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          security import "$RUNNER_TEMP/devid.p12" -k "$kc" -P "$P12_PASSWORD" -x -T /usr/bin/codesign > /dev/null
+          rm -f "$RUNNER_TEMP/devid.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pw" "$kc" > /dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$kc" | grep -q '"Developer ID Application: Trina Inc. (YWW96288YY)"' || { echo "::error::the .p12 holds no Developer ID Application identity of team YWW96288YY"; exit 1; }
+          echo "SIGN_KEYCHAIN=$kc" >> "$GITHUB_ENV"
+      - name: Sign the helpers and the app; exactly two entitlements
+        run: |
+          set -eu
+          id='Developer ID Application: Trina Inc. (YWW96288YY)'
+          ditto -x -k in/mac-app.zip app
+          a="app/Trina AX Setup.app"
+          cat > "$RUNNER_TEMP/ent.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>com.apple.security.cs.allow-jit</key><true/>
+          <key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
+          </dict></plist>
+          PLIST
+          for h in "$a/Contents/Helpers/trina-chrome-arm64" "$a/Contents/Helpers/trina-chrome-x64"; do
+            codesign --force --options runtime --timestamp --entitlements "$RUNNER_TEMP/ent.plist" --identifier app.trina.chrome-local --sign "$id" "$h"
+            got=$(codesign -d --entitlements :- "$h" 2>/dev/null | grep -o '<key>[^<]*</key>' | sort | tr -d '\n')
+            want='<key>com.apple.security.cs.allow-jit</key><key>com.apple.security.cs.allow-unsigned-executable-memory</key>'
+            [ "$got" = "$want" ] || { echo "::error::$h carries other entitlements: $got"; exit 1; }
+          done
+          codesign --force --options runtime --timestamp --sign "$id" "$a"
+          codesign --verify --strict --deep --verbose=2 "$a"
+      - name: The dmg, notarized and stapled; Gatekeeper checks
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          set -eu
+          if [ -z "$P8" ] || [ -z "$APPLE_API_KEY_ID" ] || [ -z "$APPLE_API_ISSUER" ]; then echo "::error::environment chrome-sign-mac has no APPLE_API_KEY_P8 / APPLE_API_KEY_ID / APPLE_API_ISSUER_ID"; exit 1; fi
+          umask 077
+          printf '%s\n' "$P8" > "$RUNNER_TEMP/AuthKey.p8"
+          dmg="Trina-AX-Chrome-Setup-$VERSION.dmg"
+          mkdir stage && ditto "app/Trina AX Setup.app" "stage/Trina AX Setup.app"
+          hdiutil create -volname "Trina AX Setup" -srcfolder stage -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$dmg"
+          codesign --force --timestamp --sign 'Developer ID Application: Trina Inc. (YWW96288YY)' "$dmg"
+          out=$(xcrun notarytool submit "$dmg" --key "$RUNNER_TEMP/AuthKey.p8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait --timeout 60m)
+          printf '%s\n' "$out"
+          printf '%s\n' "$out" | grep -Eq '^\s*status: Accepted\s*$' || { echo "::error::notarization was not accepted"; exit 1; }
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          spctl -a -t open --context context:primary-signature -v "$dmg"
+          ls -l "$dmg"
+          echo "DMG=$dmg" >> "$GITHUB_ENV"
+      - name: Remove the keychain and the key
+        if: always()
+        run: |
+          if [ -n "${SIGN_KEYCHAIN:-}" ]; then security delete-keychain "$SIGN_KEYCHAIN" || true; fi
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/devid.p12"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: chrome-local-mac-signed
+          path: ${{ env.DMG }}
+          retention-days: 30
+
+  # The Windows exe signed with SSL.com eSigner (CodeSignTool pinned and sha256-checked, as release.yml's Windows job).
+  # Environment chrome-sign-windows (chrome-v* tags) holds only the four SSLCOM_* secrets. No checkout. One signing a
+  # release: it counts toward the one Windows-signed release a day (docs/RELEASE-CI.md 11).
+  sign-windows:
+    name: sign the Windows installer
+    needs: [build, local-windows, release-assets]
+    if: needs.release-assets.outputs.exe != 'true'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    environment: chrome-sign-windows
+    permissions:
+      contents: read
+    env:
+      CODESIGNTOOL_VERSION: v1.3.2
+      CODESIGNTOOL_SHA256: f14b1e1ef14bfa1fd00279c363aab0debbf5dcfba0e4bcdce5d22bb771de0e3a
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: chrome-local-windows-unsigned
+          path: in
+      - uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165 # v5.0.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: SSL.com CodeSignTool (pinned, sha256 checked)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'codesigntool.zip'
+          Invoke-WebRequest -Uri "https://github.com/SSLcom/CodeSignTool/releases/download/$env:CODESIGNTOOL_VERSION/CodeSignTool-$env:CODESIGNTOOL_VERSION.zip" -OutFile $zip
+          $sum = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          if ($sum -ne $env:CODESIGNTOOL_SHA256) { throw "CodeSignTool zip sha256 $sum, expected $env:CODESIGNTOOL_SHA256" }
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'codesigntool') -Force
+      - name: Sign and check
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          SSL_USER: ${{ secrets.SSLCOM_USERNAME }}
+          SSL_PASSWORD: ${{ secrets.SSLCOM_PASSWORD }}
+          SSL_CREDENTIAL: ${{ secrets.SSLCOM_CREDENTIAL_ID }}
+          SSL_TOTP: ${{ secrets.SSLCOM_TOTP_SECRET }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:SSL_USER -or -not $env:SSL_PASSWORD -or -not $env:SSL_CREDENTIAL -or -not $env:SSL_TOTP) { throw 'environment chrome-sign-windows has no SSLCOM_* secrets (docs/RELEASE-CI.md 16)' }
+          $name = "Trina-AX-Chrome-Setup-$env:VERSION.exe"
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item in\trina-chrome-windows-x64.exe "out\$name"
+          $tool = Join-Path $env:RUNNER_TEMP 'codesigntool'
+          $jar = Get-ChildItem "$tool\jar\code_sign_tool-*.jar" | Select-Object -First 1
+          Push-Location $tool
+          & java -jar $jar.FullName sign "-username=$env:SSL_USER" "-password=$env:SSL_PASSWORD" "-credential_id=$env:SSL_CREDENTIAL" "-totp_secret=$env:SSL_TOTP" "-input_file_path=$((Resolve-Path "$env:GITHUB_WORKSPACE\out\$name").Path)" -override | Out-Null
+          Pop-Location
+          # CodeSignTool can print an error and still exit 0: the signature itself is the proof
+          $sig = Get-AuthenticodeSignature -LiteralPath "out\$name"
+          if ($sig.Status -ne 'Valid') { throw "the exe is not validly signed: $($sig.Status)" }
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+          & $signtool.FullName verify /pa /tw "out\$name"
+          if ($LASTEXITCODE -ne 0) { throw 'signtool verify /pa failed' }
+          Write-Host "${name}: $($sig.SignerCertificate.Subject)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: chrome-local-windows-signed
+          path: out/*.exe
+          retention-days: 30
+
+  github-release:
+    name: GitHub release
+    needs: [build, local-program, local-linux, release-assets, sign-mac, sign-windows]
+    # a signing job skipped on a run again (its file is in the release already) is fine; a failed one stops it
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: chrome-extension
+          path: out
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: chrome-local
+          path: out/local
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: chrome-local-linux-*
+          merge-multiple: true
+          path: out/local
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.release-assets.outputs.dmg != 'true'
+        with:
+          name: chrome-local-mac-signed
+          path: out/local
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.release-assets.outputs.exe != 'true'
+        with:
+          name: chrome-local-windows-signed
+          path: out/local
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          TITLE: ${{ needs.build.outputs.title }}
+          ZIP: ${{ needs.build.outputs.zip }}
+        run: |
+          set -eu
+          rm -f out/local/mac-app.zip
+          files=()
+          while IFS= read -r f; do files+=("$f"); done < <(cd out/local && find . -maxdepth 1 -type f -printf '%f\n' | sort)
+          printf '%s\n' "${files[@]}"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            # a run again: the release keeps the zip of its first run (the package the store got; a new build differs in
+            # its file times). Delete the release by hand first to replace it.
+            echo "the release $TAG exists: its zip stays as it is"
+            # the setup files only when they are missing (an older release made before them); never replaced: the
+            # setup command and the popup of this version point at these very bytes. SHA256SUMS keeps the first run's
+            # list (each file's sum is in the release's asset digest too)
+            have=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+            for f in "${files[@]}"; do
+              printf '%s\n' "$have" | grep -qx "$f" || gh release upload "$TAG" "out/local/$f" --repo "$GITHUB_REPOSITORY"
+            done
+          else
+            notes="The browser extension, version ${TAG#chrome-v}. Install it from the Chrome Web Store; this zip is the package the store got (SHA256SUMS). The installer files (dmg for a Mac, exe for Windows, deb and rpm for Linux) set it up for Claude Code, Codex and the Claude app. Changes: the merged pull requests that touched chrome-extension/ since the last chrome-v tag."
+            (cd out/local && sha256sum "${files[@]}" >> ../SHA256SUMS)
+            paths=()
+            for f in "${files[@]}"; do paths+=("out/local/$f"); done
+            gh release create "$TAG" "out/$ZIP" out/SHA256SUMS "${paths[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false --title "$TITLE" --notes "$notes"
+          fi
+
+  chrome-store:
+    name: Chrome Web Store
+    needs: [build, github-release]
+    # after a run again with the signing jobs skipped too
+    if: ${{ !failure() && !cancelled() && needs.github-release.result == 'success' && (github.event_name == 'push' || inputs.store != 'none') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: chrome-store
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ needs.build.outputs.tag }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: chrome-extension
+          path: out
+      # a service account through Workload Identity Federation: GitHub's OIDC token for this job becomes a short-lived
+      # Google token with the Web Store scope; no key is stored anywhere
+      - id: google
+        if: vars.CWS_WIF_PROVIDER != ''
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.CWS_WIF_PROVIDER }}
+          service_account: ${{ vars.CWS_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/chromewebstore
+          create_credentials_file: false
+          export_environment_variables: false
+      # the popup of this version downloads its installer from this release: never a store version without them
+      - name: Installer files are on the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: bun chrome-extension/setup-files.ts "$VERSION"
+      - name: Upload and submit
+        env:
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
+          CWS_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+          STORE: ${{ inputs.store || 'publish' }}
+          VERSION: ${{ needs.build.outputs.version }}
+          ZIP: ${{ needs.build.outputs.zip }}
+        run: |
+          (cd out && sha256sum -c SHA256SUMS)
+          flags=()
+          if [ "$STORE" = staged ]; then flags+=(--staged); fi
+          if [ "$STORE" = upload-only ]; then flags+=(--upload-only); fi
+          bun scripts/chrome-store/stores.ts chrome "out/$ZIP" "$VERSION" "${flags[@]}"
+
+  edge-store:
+    name: Edge Add-ons
+    needs: [build, github-release]
+    if: ${{ !failure() && !cancelled() && needs.github-release.result == 'success' && vars.EDGE_ADDONS == 'on' && (github.event_name == 'push' || inputs.store != 'none') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: edge-addons
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ needs.build.outputs.tag }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: chrome-extension
+          path: out
+      - name: Upload and submit
+        env:
+          EDGE_PRODUCT_ID: ${{ vars.EDGE_PRODUCT_ID }}
+          EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+          EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
+          STORE: ${{ inputs.store || 'publish' }}
+          VERSION: ${{ needs.build.outputs.version }}
+          ZIP: ${{ needs.build.outputs.zip }}
+        run: |
+          (cd out && sha256sum -c SHA256SUMS)
+          flags=()
+          # Edge has no staged publish: staged and upload-only both leave the draft for Partner Center
+          if [ "$STORE" = upload-only ] || [ "$STORE" = staged ]; then flags+=(--upload-only); fi
+          bun scripts/chrome-store/stores.ts edge "out/$ZIP" "$VERSION" "${flags[@]}"

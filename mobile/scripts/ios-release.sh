@@ -61,6 +61,11 @@ ipa="$(ls "$out"/export/*.ipa | head -1)"
 # The app must read the edition's config at runtime, not the neutral one.
 unzip -p "$ipa" 'Payload/*.app/EXConstants.bundle/app.config' > "$out/app.config.json"
 node -e "const c=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')),want=require(process.argv[2]);if(c.name!==want.name||c.extra?.teamAxEdition?.bundleId!==want.bundleId){console.error('embedded app.config is not the edition ('+c.name+')');process.exit(1)}" "$out/app.config.json" "$edition_json"
+# The icon as compiled (QA TC-5587): an opaque light tile in the light, dark and tinted appearances, or iOS draws a
+# black tile in Notification Center and on the lock screen while the phone is dark (scripts/check-ios-icon.mjs).
+unzip -p "$ipa" 'Payload/*.app/Assets.car' > "$out/Assets.car"
+xcrun assetutil --info "$out/Assets.car" > "$out/assets.json"
+node scripts/check-ios-icon.mjs < "$out/assets.json"
 # The export signs with the distribution profile: push must be production there. Files, not pipes, so set -o pipefail
 # cannot turn an early-exiting reader into a false warning.
 unzip -p "$ipa" 'Payload/*.app/embedded.mobileprovision' > "$out/embedded.mobileprovision" 2>/dev/null || true
@@ -90,6 +95,23 @@ if [[ -n "$edition_team" ]]; then
 if(!eq(a,[t+'.'+b,t+'.'+b+'.notifications'])){console.error('the app is signed with keychain groups '+a);process.exit(1)}
 if(!eq(x,[t+'.'+b+'.notifications'])){console.error('the extension is signed with keychain groups '+x);process.exit(1)}" \
     "$(access_groups "$out/app-entitlements.plist")" "$(access_groups "$out/extension-entitlements.plist")" "$team" "$bundle_id"
+  # The share extension (share-in-v1: Trina AX in the share sheet, expo-sharing): embedded, its own bundle id and
+  # distribution profile, the app's version and build number, named after the app, and both signed with the App Group
+  # group.<bundle id> it hands what was shared through.
+  share="$app_dir/PlugIns/expo-sharing-extension.appex"
+  [[ -d "$share" ]] || { echo "the app has no share extension" >&2; exit 1; }
+  [[ -f "$share/embedded.mobileprovision" ]] || { echo "the share extension has no provisioning profile" >&2; exit 1; }
+  [[ "$(plist_value CFBundleIdentifier "$share/Info.plist")" == "$bundle_id.expo-sharing-extension" ]] || { echo "the share extension's bundle id is not $bundle_id.expo-sharing-extension" >&2; exit 1; }
+  [[ "$(plist_value CFBundleDisplayName "$share/Info.plist")" == "$(plist_value CFBundleDisplayName "$app_dir/Info.plist")" ]] || { echo "the share extension is not named after the app" >&2; exit 1; }
+  for key in CFBundleShortVersionString CFBundleVersion; do
+    [[ "$(plist_value "$key" "$share/Info.plist")" == "$(plist_value "$key" "$app_dir/Info.plist")" ]] || { echo "the share extension's $key differs from the app's" >&2; exit 1; }
+  done
+  codesign -d --entitlements - --xml "$share" > "$out/share-entitlements.plist" 2>/dev/null || { echo "cannot read the share extension's signed entitlements" >&2; exit 1; }
+  # plutil -extract reads dots as path separators, so a dotted entitlement key never matches: convert to JSON and read the key.
+  app_groups() { plutil -convert json -o - "$1" 2>/dev/null | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.stringify(JSON.parse(d)['com.apple.security.application-groups']??null))}catch{console.log('null')}})" || echo null; }
+  for f in "$out/app-entitlements.plist" "$out/share-entitlements.plist"; do
+    [[ "$(app_groups "$f")" == "[\"group.$bundle_id\"]" ]] || { echo "$(basename "$f") is signed with app groups $(app_groups "$f"), not group.$bundle_id" >&2; exit 1; }
+  done
 fi
 echo "built $ipa"
 

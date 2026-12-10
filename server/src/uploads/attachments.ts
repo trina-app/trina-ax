@@ -1,7 +1,9 @@
 // Chat attachments (tab 4 "첨부"): stored in the person's own folder users/<id>/.attachments/<chatId>/ (normal
 // permission rules apply: nobody else, admins included, can read them), recorded in `attachments` so messages can
 // refer to them by id (B: attachmentsByIds when a message is sent). In a shared project chat a file from the computer
-// goes into the project folder instead and is attached as a team file (uploads/shared-chat.ts).
+// goes into the project folder instead and is attached as a team file (uploads/shared-chat.ts); in a chat shared with
+// people and groups it is kept with the chat (chat/chat-files.ts, source 'chat').
+import { BY_PERSON } from '../files/own-upload'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Attachment } from '@mycel/shared/api'
@@ -10,12 +12,13 @@ import { which } from '../config'
 import { newId } from '../db'
 import { ext } from '../files/extract'
 import { fileEvent } from '../files/store'
+import { lstatPinned, withDir } from '../policy/pinned'
 import { HttpError } from '../http/errors'
 import { authorize } from '../policy/authorize'
 import { badSegment } from '../policy/names'
 import { publishChanges } from '../team-files/changes'
 import { fileError } from '../team-files/errors'
-import { checkRegular, freeName, hashFile, installFile } from '../team-files/place'
+import { abortStaged, checkRegular, commitStaged, freeName, hashFile, stageInstall } from '../team-files/place'
 import { mimeOf, type TeamFiles } from '../team-files/service'
 import { displaySize, firstBytes, makeThumbnail, mayHaveAlpha, type ThumbExt } from './image'
 import type { TeamFileRefs } from './team-refs'
@@ -25,8 +28,12 @@ import { instructionFile } from '../team-files/ai-trash'
 import { FileError } from '../team-files/errors'
 import { ToolError } from '../policy/errors'
 import { sharedUploadPlace } from './shared-chat'
+import { CHAT_FILE_MAX, chatFilesOf } from '../chat/chat-files'
+import { isPeopleRow } from '../chat/chat-audience'
+import { safeOpsEnabled } from '../safe-ops/runner'
 
-export const ATTACHMENTS_DIR = '.attachments'
+import { ATTACHMENTS_DIR } from './attachments-dir'
+export { ATTACHMENTS_DIR }
 /** settings: set once every thumbnail from before transparent ones were PNG was looked at (refreshThumbs) */
 export const THUMBS_REFRESHED_SETTING = 'attachments.thumbsTransparent'
 
@@ -58,10 +65,19 @@ export class Attachments {
    * see whose project folder they may write (the file goes there: uploads/shared-chat.ts sharedUploadPlace, which
    * refuses otherwise; with its reference's limits and, `sha256` known, the download-only list, so a large upload is
    * refused before its bytes are sent). Checked again when the file is placed (rules may change meanwhile). */
-  assertUploadChat(userId: string, chatId: string, sha256?: string) {
+  assertUploadChat(userId: string, chatId: string, sha256?: string, size?: number) {
     const shared = visibleSharedChat(this.ctx.db, this.ctx.files, userId, chatId)
+    if (shared && isPeopleRow(shared)) { this.peopleChecks(size); return }
     if (shared) { this.sharedChecks(userId, shared, sha256); return }
     this.assertOwnChat(userId, chatId)
+  }
+
+  /** A chat shared with people and groups (chat/chat-files.ts): the file is kept with the chat. Read-only while safe
+   * operations are on, as the chat is (409 safe_ops). */
+  private peopleChecks(size?: number) {
+    if (safeOpsEnabled()) fileError('conflict', 'sharedChatSafeOps', undefined, { reason: 'safe_ops' })
+    // at most 50 MB a file there, a chunked upload too (refused before its bytes are sent)
+    if (size !== undefined && size > CHAT_FILE_MAX) fileError('payload_too_large', 'chatFileTooLarge', undefined, { reason: 'chat_file_too_large' })
   }
 
   /** The place of a shared chat's upload and what refuses it before anything is written. */
@@ -95,22 +111,31 @@ export class Attachments {
     const clean = name.normalize('NFC').replace(/[\u0000-\u001f]/g, '').trim()
     const bad = clean.includes('/') ? 'names cannot contain "/"' : badSegment(clean)
     if (bad) fileError('validation', 'badName', { name: bad })
+    if (shared && isPeopleRow(shared)) { this.peopleChecks(); return chatFilesOf(this.ctx).create(userId, chatId, clean, src, sha256) }
     if (shared) return this.createShared(userId, shared, clean, src, sha256)
     const user = this.files.principal(userId)
     const rules = this.files.rules()
     const dir = authorize(this.files.fx, rules, user, ['users', userId, ATTACHMENTS_DIR, chatId].join('/'), 'write', { mustExist: false, createDirs: true })
     if (!dir.exists) {
-      let cur = this.files.root
-      for (const s of dir.segs) { cur = path.join(cur, s); try { fs.mkdirSync(cur, { mode: 0o700 }) } catch (e: any) { if (e.code !== 'EEXIST') throw e } }
+      // through held folders (policy/pinned.ts): a link on the way is refused
+      withDir(this.files.root, dir.segs, () => {}, { create: true })
     }
-    const final = freeName(dir.abs, clean)
-    const r = authorize(this.files.fx, rules, user, [...dir.segs, final].join('/'), 'write', { mustExist: false })
     const head = Buffer.alloc(64 * 1024)
     const fd = fs.openSync(src, 'r')
     let headLen = 0
     try { headLen = fs.readSync(fd, head, 0, head.length, 0) } finally { fs.closeSync(fd) }
     const size = fs.statSync(src).size
-    installFile(this.files.root, r.segs, src)
+    // next to its place first (a rename, or a copy off the event loop from another volume); the free name and the
+    // rename into it in one synchronous step
+    const staged = await stageInstall(this.files.root, dir.segs, src)
+    let r: ReturnType<typeof authorize>
+    try {
+      const final = freeName(dir.abs, clean)
+      // the rules and the person as they are now (an upload from another volume was copied, maybe for minutes)
+      r = authorize(this.files.fx, this.files.rules(), this.files.principal(userId), [...dir.segs, final].join('/'), 'write', { mustExist: false })
+      commitStaged(staged, r.segs)
+    } finally { abortStaged(staged) }
+    const final = r.segs[r.segs.length - 1]!
     const quarantined = this.ctx.files.quarantine.hasHash(sha256)
     const kind = attachmentKind(final)
     const id = newId()
@@ -123,7 +148,7 @@ export class Attachments {
     const mime = mimeOf(final) ?? 'application/octet-stream'
     this.ctx.db.query(`INSERT INTO attachments (${COLS}, sha256) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id, userId, chatId, r.rel, final, size, mime, kind, dims?.width ?? null, dims?.height ?? null, thumb, sha256)
-    fileEvent(this.ctx.db, { turnId: null, userId, path: r.rel, action: 'upload', size, sha256, detail: { attachment: id, chatId } })
+    fileEvent(this.ctx.db, { turnId: null, userId, path: r.rel, action: 'upload', size, sha256, detail: { attachment: id, chatId, ...BY_PERSON } })
     this.files.extractText(r.rel)
     publishChanges(this.ctx, [{ path: r.rel, action: 'create', by: { id: userId, name: user.name }, turnId: null }])
     return toApi(this.row(id)!)
@@ -146,14 +171,14 @@ export class Attachments {
     // the bytes were checked against sha256 (the upload's own check) and moved into place as they are: what was placed is
     // known by its inode, so the reference does not read the whole file again
     const before = fs.statSync(src)
-    const entry = await this.files.placeUpload(userId, place.folder, name, src, 'rename', sha256, { action: 'upload', detail: { attachment: id, chatId: chat.id } }, { taken: instructionFile })
+    const entry = await this.files.placeUpload(userId, place.folder, name, src, 'rename', sha256, { action: 'upload', detail: { attachment: id, chatId: chat.id, ...BY_PERSON } }, { taken: instructionFile })
     let placed: fs.Stats | null = null
-    try { placed = fs.lstatSync(path.join(this.files.root, ...entry.path.split('/'))) } catch { /* gone already: create says so */ }
+    try { placed = lstatPinned(path.join(this.files.root, ...entry.path.split('/'))) } catch { /* gone already: create says so */ }
     const known = placed && placed.isFile() && placed.size === before.size ? { sha256, ino: placed.ino, dev: placed.dev, size: placed.size } : undefined
     try { return await this.refs!.create(userId, chat.id, entry.path, { id, known }) } catch (e) {
       // only the file this upload put there (not one that took its place meanwhile)
       try {
-        const now = fs.lstatSync(path.join(this.files.root, ...entry.path.split('/')))
+        const now = lstatPinned(path.join(this.files.root, ...entry.path.split('/')))
         if (placed && now.ino === placed.ino && now.dev === placed.dev) this.files.remove(userId, entry.path)
       } catch (err) { this.ctx.log.warn('an upload whose attachment failed could not go to the trash', { err }) }
       throw e
@@ -163,6 +188,7 @@ export class Attachments {
   /** An upload whose chip was taken out before its answer reached the box (a cancelled session, a dropped request): a
    * file it put in a shared chat's project folder goes to the trash (TeamFileRefs.discard); anything else stays. */
   discardSaved(userId: string, a: Attachment | null | undefined) {
+    if (a?.source === 'chat') { chatFilesOf(this.ctx).discard(userId, a.id); return }
     if (a?.source !== 'team' || !this.refs) return
     try { this.refs.discard(userId, a.id) } catch (e) { this.ctx.log.debug('a removed upload was not taken out', { err: e }) }
   }
@@ -175,6 +201,17 @@ export class Attachments {
     return this.lookup(userId, chatId, ids).found
   }
 
+  /** A computer upload of `userId` in this chat (its own row: users/<id>/.attachments/<chatId>/…) as a team-file
+   * reference to that very file (TeamFileRefs.create: the person's read access, its hash), for a shared chat that takes
+   * only team files and its own (routes/chats.ts; docs/decisions/20261126-shared-chat-everything.md). Anything else, or an
+   * upload whose file is gone, comes back unchanged (the send then refuses it as before). */
+  async asReference(userId: string, chatId: string, a: Attachment): Promise<Attachment> {
+    if (a.source === 'team' || a.source === 'chat' || !this.refs) return a
+    const r = this.row(a.id)
+    if (!r || r.user_id !== userId || r.chat_id !== chatId) return a
+    try { return await this.refs.create(userId, chatId, r.path) } catch { return a }
+  }
+
   /** Like byIds, and which of the ids are the caller's own team-file references of this chat that are no longer
    * available to them (deleted, moved out of reach, access taken away): they attached those ids themselves, so
    * naming them tells nothing new; nothing about the files is said. */
@@ -182,6 +219,8 @@ export class Attachments {
     if (!ids.length) return { found: [], unavailable: [] }
     const rows = this.ctx.db.query(`SELECT ${COLS} FROM attachments WHERE user_id = ? AND chat_id = ? AND id IN (${ids.map(() => '?').join(',')})`).all(userId, chatId, ...ids) as Row[]
     const m = new Map<string, Attachment>(rows.map((r) => [r.id, toApi(r)]))
+    // the caller's own files kept with this chat (a chat shared with people: chat/chat-files.ts)
+    for (const [id, a] of chatFilesOf(this.ctx).ownByIds(userId, chatId, ids.filter((i) => !m.has(i)))) m.set(id, a)
     const refs = this.refs?.byIds(userId, chatId, ids.filter((i) => !m.has(i)))
     for (const [id, a] of refs?.found ?? []) m.set(id, a)
     const seen = new Set<string>()
@@ -190,8 +229,9 @@ export class Attachments {
   }
 
   /** Thumbnail file of an own image attachment (generated, or the original when it is a small web image). */
-  thumbnail(userId: string, id: string): { abs: string; name: string } | { bytes: Buffer; name: string; mime: string; etag: string } {
+  thumbnail(userId: string, id: string): { abs: string; name: string; st?: fs.Stats } | { bytes: Buffer; name: string; mime: string; etag: string } {
     const r = this.row(id)
+    if (!r && chatFilesOf(this.ctx).has(id)) return chatFilesOf(this.ctx).thumbnail(userId, id)
     if (!r && this.refs?.isRef(id)) return this.refs.thumbnail(userId, id)
     if (!r || r.user_id !== userId || r.kind !== 'image') throw new HttpError('not_found')
     // the file itself may have been moved / deleted on the file screen: the person must still be able to read it
@@ -203,7 +243,7 @@ export class Attachments {
     }
     const a = authorize(this.files.fx, this.files.rules(), user, r.path, 'read')
     const st = checkRegular(a.abs)
-    if (/^(png|jpe?g|gif|webp)$/.test(ext(r.name)) && st.size <= 2 * 1024 * 1024) return { abs: a.abs, name: r.name }
+    if (/^(png|jpe?g|gif|webp)$/.test(ext(r.name)) && st.size <= 2 * 1024 * 1024) return { abs: a.abs, name: r.name, st }
     throw new HttpError('not_found')
   }
 

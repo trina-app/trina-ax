@@ -2,8 +2,9 @@
 // data, its checks (the same limits as shared/src/api/integrations.ts, so most mistakes show before anything is sent),
 // the request bodies it becomes, and the checks on what the server sends back (the sign-in address).
 // Keys are write-only: the form only ever holds a key the person is typing now; a stored one is `hasSecret`.
-import { ApiError, ERROR_MESSAGES, INTEGRATION_TOOLS_OLD_MAX, type Integration, type IntegrationAccess, type IntegrationAuth, type IntegrationInput, type IntegrationKind, type IntegrationPatch, type IntegrationRequestInput, type IntegrationRequestState, type IntegrationStatus, type IntegrationTemplate, type OAuthClientInput, type OAuthClientView, type WritePolicy } from '@mycel/shared/api'
+import { ApiError, ERROR_MESSAGES, INTEGRATION_TOOLS_OLD_MAX, type Integration, type IntegrationAccess, type IntegrationAuth, type IntegrationDeviceState, type IntegrationInput, type RemoteIntegrationKind as IntegrationKind, type IntegrationPatch, type IntegrationRequestInput, type IntegrationRequestState, type IntegrationStatus, type IntegrationTemplate, type OAuthClientInput, type OAuthClientView, type WritePolicy } from '@mycel/shared/api'
 import type { MessageKey } from '../i18n'
+import { desktop } from './desktop'
 
 /** how the connection proves who it is: sign in at the service (an API: with your own app), a key, or nothing */
 export type SignInMethod = 'oauth' | 'key' | 'none'
@@ -74,8 +75,10 @@ export function emptyForm(kind: IntegrationKind = 'mcp', access: IntegrationAcce
 
 /** the form for editing `i` (no key in it: a stored key stays on the server) */
 export function formFrom(i: Integration): IntegrationForm {
+  // an app on the computer is never edited here (it has no address, key or sign-in): its own page changes it
+  const kind = i.kind === 'local' ? 'mcp' : i.kind
   return {
-    kind: i.kind,
+    kind,
     name: i.name,
     url: i.url,
     method: i.auth === 'oauth' ? 'oauth' : i.auth === 'none' ? 'none' : 'key',
@@ -86,7 +89,7 @@ export function formFrom(i: Integration): IntegrationForm {
     notes: i.notes ?? '',
     writePolicy: i.writePolicy,
     access: i.scope === 'team' ? i.access ?? NOBODY : null,
-    ...appFields(i.oauthClient, i.kind, i.auth),
+    ...appFields(i.oauthClient, kind, i.auth),
   }
 }
 
@@ -326,18 +329,46 @@ export function lastCheckNote(i: Pick<Integration, 'status' | 'lastError' | 'too
   return i.toolsUpdatedAt ? { key: 'integrations.checkFailedKept', reason: i.lastError, date: i.toolsUpdatedAt } : { key: 'integrations.lastCheckFailed', reason: i.lastError, date: null }
 }
 
-/** An address without what does not change the service (letter case, a trailing slash), to compare two of them. */
-export function canonicalService(url: string): string {
-  try {
-    const u = new URL(url)
-    return `${u.host}${u.pathname.replace(/\/+$/, '')}`.toLowerCase()
-  } catch {
-    return url.trim().toLowerCase()
+/** An address without what does not change the service (letter case, a trailing slash), to compare two of them
+ * (shared/src/service-catalog.ts, the server compares the same way). */
+export { canonicalService } from '@mycel/shared'
+
+/** Why a sign-in did not finish, as the server records it (server/src/integrations/connections/service.ts FlowFailure),
+ * in words: an own app's Client ID or Secret refused (the person's own: check it under Advanced; a template's: ask who set
+ * it up), stopped at the service by the person (Cancel or Deny there), the connection changed meanwhile, a newer
+ * sign-in. Any other code (an error at the token address, one this build does not know) is the plain "could not sign
+ * in": a code is never shown. */
+export function flowReasonKey(reason: string | null): MessageKey {
+  switch (reason) {
+    case 'client': return 'integrations.signIn.reason.client'
+    case 'client_template': return 'integrations.signIn.reason.clientTemplate'
+    case 'denied': return 'integrations.signIn.reason.denied'
+    case 'changed': return 'integrations.signIn.reason.changed'
+    case 'superseded': return 'integrations.signIn.reason.superseded'
+    case 'exchange': case 'invalid': return 'integrations.signIn.reason.exchange'
+    case 'limit': return 'integrations.signIn.reason.limit'
+    default: return 'integrations.signIn.failed'
   }
 }
 
 /** sign-in (OAuth) is offered: a connection with sign-in that the person manages (an MCP server, or an API with its own app) */
 export const canSignIn = (i: Integration) => i.auth === 'oauth' && i.canManage
+
+/** Sign in is offered on a connection's page (ConnectionPage.tsx, in Settings and in Admin alike): whoever manages it
+ * (canSignIn: a team connection only for an admin, the rule the server keeps), on a computer, while the team has not
+ * turned members' own connections off. `readOnly`: Settings shows a team connection without managing it (Admin does);
+ * the one sign-in it still offers is one only an app on the computer can do (`oauth_desktop_only`), when this window is
+ * that app (`computer`: lib/desktop.ts signsInOnComputer), so an admin in the desktop app is not sent to "open the
+ * desktop app" (QA TC-4794). */
+export function signInOffered(i: Integration, where: { readOnly?: boolean; phone: boolean; computer: boolean }): boolean {
+  if (!canSignIn(i) || where.phone || i.personalOff) return false
+  return !where.readOnly || computerSignIn(i, where.computer)
+}
+
+/** Waiting for a sign-in that only an app on the computer can do (`oauth_desktop_only`, never signed in), and this
+ * window is such an app: the page offers it here instead of the server's "open the desktop app". */
+export const computerSignIn = (i: Pick<Integration, 'lastErrorReason' | 'hasSecret'>, computer: boolean) =>
+  computer && i.lastErrorReason === 'oauth_desktop_only' && !i.hasSecret
 
 /** Personal connections first, then team ones; each by name. */
 export function splitByScope(items: Integration[]): { mine: Integration[]; team: Integration[] } {
@@ -424,4 +455,81 @@ export const REQUEST_STATE_TONE: Record<IntegrationRequestState, 'accent' | 'ok'
 export function requestIdFrom(search: string): string | null {
   const id = new URLSearchParams(search).get('request')
   return id && /^[A-Za-z0-9_-]{1,100}$/.test(id) ? id : null
+}
+
+/** A sign-in connection that has never been signed in (or was signed out): nothing is connected yet, so it is listed
+ * as "로그인 필요", not under "연결됨" (QA TC-205). One whose sign-in lapsed keeps its stored sign-in and stays there. */
+export function awaitingFirstSignIn(i: Pick<Integration, 'auth' | 'hasSecret'>): boolean {
+  return i.auth === 'oauth' && !i.hasSecret
+}
+
+/** What a connection's line in Connectors' "Your connectors" says (own and made from a team template alike):
+ * the team has members' own connections off → "Off", whatever its state (not used, not signed in again: QA TC-2930);
+ * never signed in → "로그인 필요" like its page (QA TC-205), never "Connected" or "Reconnect"; a lapsed sign-in →
+ * Reconnect; any other problem → Needs attention. */
+/** An app on a computer read away from it: its last check came from somewhere else (another computer), or this window
+ * is not the desktop app at all (the web, the phone app: the server never checks it from there, so its last state is
+ * the desktop's "Connected", which would read as usable here). Not a fault, so it never shows as an error; it says
+ * where it works instead (ConnectionPage, ConnectorRow). A real failure on the computer stays one. */
+/** This computer's keys as the server keeps an app on the computer's state per device (shared/src/device.ts deviceKey):
+ * its id when the desktop app says it, and its system's (what an older app on it wrote); null outside the desktop app. */
+export function thisComputerKeys(): { key: string; osKey: string } | null {
+  const d = desktop()
+  if (!d) return null
+  const osKey = `os:${d.platform === 'darwin' ? 'mac' : d.platform === 'win32' ? 'windows' : 'linux'}`
+  return { key: d.device?.computer ? `c:${d.device.computer}` : osKey, osKey }
+}
+
+/** This computer's own state of an app on the computer (Integration.devices), when it has one */
+export function stateHere(i: Pick<Integration, 'kind' | 'devices'>): IntegrationDeviceState | undefined {
+  const here = i.kind === 'local' && i.devices?.length ? thisComputerKeys() : null
+  if (!here) return undefined
+  return i.devices!.find((d) => d.key === here.key) ?? (here.key !== here.osKey ? i.devices!.find((d) => d.key === here.osKey) : undefined)
+}
+
+/** An app on the computer as this computer found it (docs/decisions/20261201-device-facts-phase0.md): in the desktop
+ * app, its own check's status and words, not another computer's. Everything else as it came. */
+export function forThisComputer<T extends Pick<Integration, 'kind' | 'devices' | 'status' | 'lastError' | 'lastErrorReason'>>(i: T): T {
+  const s = stateHere(i)
+  return s ? { ...i, status: s.status, lastError: s.error, lastErrorReason: s.reason } : i
+}
+
+/** Each computer's state in one line, only when the person has two or more computers that checked it (one computer:
+ * nothing new, the status says it all) */
+export function computersOf(i: Pick<Integration, 'kind' | 'devices'>): { name: string; here: boolean; state: 'connected' | 'missing' | 'error' }[] {
+  if (i.kind !== 'local' || (i.devices?.length ?? 0) < 2) return []
+  const mine = stateHere(i)
+  // this computer first, then the others newest check first (as the server lists them)
+  return [...(mine ? [mine] : []), ...i.devices!.filter((d) => d !== mine)].map((d) => ({ name: d.name, here: d === mine, state: d.status === 'connected' ? 'connected' as const : d.reason === 'local_missing' || d.reason === 'local_cli_missing' ? 'missing' as const : 'error' as const }))
+}
+
+/** A program on the team server (docs/decisions/20261206-paste-connect.md): kind 'local' whose command runs there, in its
+ * own sandbox, for its owner or the people a team program's access names, from any window. Not an app on a computer. */
+export const onTeamServer = (i: Partial<Pick<Integration, 'kind' | 'local'>>): boolean => i.kind === 'local' && !!i.local && 'runsOn' in i.local && i.local.runsOn === 'server'
+
+export const awayFromComputer = (i: Pick<Integration, 'kind' | 'lastErrorReason'> & Partial<Pick<Integration, 'status' | 'local'>>): boolean =>
+  i.kind === 'local' && !onTeamServer(i) && (i.lastErrorReason === 'local_offline' || (i.status === 'connected' && !desktop()?.localApps))
+
+/** A connection's status chip: a key connection that stopped reads "New key needed", never "Sign-in needed" (the same
+ * check as Admin › Home) */
+export const statusWord = (i: Pick<Integration, 'status' | 'auth'>) =>
+  i.status === 'needs_auth' && (i.auth === 'bearer' || i.auth === 'header') ? 'integrations.status.needs_key' as const : `integrations.status.${i.status}` as const
+
+export function connectionRowStatus(i: Pick<Integration, 'auth' | 'hasSecret' | 'status' | 'personalOff'> & Partial<Pick<Integration, 'kind' | 'lastErrorReason' | 'unconfirmed' | 'local'>>): 'off' | 'signin' | 'connected' | 'reconnect' | 'attention' | 'elsewhere' | 'unconfirmed' {
+  if (i.personalOff) return 'off'
+  // its check got no clear answer: "not checked yet", never "Needs attention" (docs/decisions/20261129-connector-honest-status.md)
+  if (i.unconfirmed) return 'unconfirmed'
+  if (i.kind && awayFromComputer({ kind: i.kind, lastErrorReason: i.lastErrorReason, status: i.status, local: i.local })) return 'elsewhere'
+  if (awaitingFirstSignIn(i)) return 'signin'
+  return i.status === 'connected' ? 'connected' : i.status === 'needs_auth' ? 'reconnect' : 'attention'
+}
+
+/** The address a sign-in returns to (its redirect_uri's host: the one a service's admins allow, QA TC-4770), from the
+ * service's sign-in address; this page's host when that does not say. */
+export function signInReturnHost(authorizationUrl: string | null | undefined): string {
+  try {
+    const back = new URL(authorizationUrl ?? '').searchParams.get('redirect_uri')
+    if (back) return new URL(back).host
+  } catch { /* not an address: this page's */ }
+  return typeof location === 'undefined' ? '' : location.host
 }

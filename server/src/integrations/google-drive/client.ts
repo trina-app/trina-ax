@@ -4,6 +4,11 @@ export const GOOGLE_AUTH = 'https://accounts.google.com/o/oauth2/v2/auth'
 export const GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token'
 export const GOOGLE_REVOKE = 'https://oauth2.googleapis.com/revoke'
 export const DRIVE_API = 'https://www.googleapis.com/drive/v3/'
+/** whose Google account a Gmail, Calendar, Docs or Sheets sign-in is (google-apps/service.ts) */
+export const GOOGLE_USERINFO = 'https://openidconnect.googleapis.com/v1/userinfo'
+/** Google's id_token signing keys (JWKS): Sign in with Google through the hosting service checks the id_token's
+ * signature itself (auth/google-id-token.ts) */
+export const GOOGLE_CERTS = 'https://www.googleapis.com/oauth2/v3/certs'
 
 export function checkAbort(signal?: AbortSignal) { if (signal?.aborted) throw new DriveError('cancelled', 409) }
 
@@ -26,16 +31,24 @@ export function backoff(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
+/** A demo server's fake Google (server/src/demo/fakes/drive.ts) while its fakes are on: it answers every
+ * GoogleTransport's requests in place of the network, whatever fetcher the transport was made with. Set only by
+ * demo/fakes/index.ts; null everywhere else. */
+let demoGoogle: DriveFetch | null = null
+export function setDemoGoogleFetch(f: DriveFetch | null) { demoGoogle = f }
+/** Whether the demo's fake Google answers (read.ts: its files have no real web address, so no drive.google.com link) */
+export const demoGoogleOn = () => demoGoogle !== null
+
 /** No provider body, request URL, headers or exception message is ever surfaced or logged. */
 export class GoogleTransport {
   constructor(readonly fetcher: DriveFetch = fetch) {}
   async request(url: string, init: RequestInit = {}, maxBytes = 1_048_576): Promise<{ status: number; bytes: Uint8Array }> {
-    const allowed = url === GOOGLE_TOKEN || url === GOOGLE_REVOKE || url.startsWith(DRIVE_API)
+    const allowed = url === GOOGLE_TOKEN || url === GOOGLE_REVOKE || url === GOOGLE_USERINFO || url === GOOGLE_CERTS || url.startsWith(DRIVE_API)
     if (!allowed) throw new DriveError('invalid_endpoint')
     const signal = AbortSignal.any([AbortSignal.timeout(20_000), ...(init.signal ? [init.signal] : [])])
     checkAbort(signal)
     try {
-      const r = await this.fetcher(url, { ...init, redirect: 'manual', signal })
+      const r = await (demoGoogle ?? this.fetcher)(url, { ...init, redirect: 'manual', signal })
       if (r.status >= 300 && r.status < 400) { await r.body?.cancel(); throw new DriveError('provider_redirect', 502) }
       const cap = r.ok ? maxBytes : Math.min(maxBytes, 16_384)
       if (Number(r.headers.get('content-length')) > cap) { await r.body?.cancel(); throw new DriveError('too_large', 413) }

@@ -12,14 +12,24 @@ export interface TeamInputOptions {
   teamDomain: string | null
   /** plain http to this machine (localhost, *.localhost, 127.x, [::1]) is allowed: the desktop app, for development */
   loopbackHttp: boolean
+  /** the desktop app's one-time sign-in link (`/app-signin#c=<code>`, web /open-app) is read: only for a link that
+   * opened the desktop app from outside (desktop/src/common/address.ts readDesktopLink). The box and the phone refuse
+   * it: the code is for the app on the computer whose browser asked for it. */
+  appSignIn?: boolean
+  /** a new team's owner setup page (`/app-setup#c=<claim>`, shared/src/cloud-protocol/owner-claim.ts) is read. No
+   * link from outside ever sets it (readDesktopLink does not): a claim in a link would make whoever opens it the owner
+   * of the sender's team, signed in as them. The desktop app opens that page only from its own create flow, with the
+   * path in hand (desktop/src/main/create-team.ts → openCreatedTeam), never through this reader. */
+  appSetup?: boolean
 }
 
 /**
  * empty: nothing typed. hangul: Korean letters or jamo (`acme` typed in 한글 mode is `ㅁ츼`). email: an email address.
  * link: an invite or team link that is cut off (its token is missing or broken). insecure: http to a real host.
- * credentials: user:password@ in the address. unsupported_scheme: not http(s). invalid: anything else.
+ * credentials: user:password@ in the address. unsupported_scheme: not http(s). short_name: a one-word ASCII host (not
+ * this machine, not an IP) such as https://macmini or macmini:8443. invalid: anything else.
  */
-export type TeamInputError = 'empty' | 'hangul' | 'email' | 'link' | 'invalid' | 'insecure' | 'credentials' | 'unsupported_scheme'
+export type TeamInputError = 'empty' | 'hangul' | 'email' | 'link' | 'invalid' | 'short_name' | 'insecure' | 'credentials' | 'unsupported_scheme'
 
 export interface TeamInputOk {
   ok: true
@@ -27,7 +37,8 @@ export interface TeamInputOk {
   origin: string
   /** acme.trina.app, with a port when it has one: what the apps show (never Unicode) */
   host: string
-  /** the page to open first: '/', '/invite/<token>' or '/join#t=<token>' */
+  /** the page to open first: '/', '/invite/<token>', '/join#t=<token>', (appSignIn only) '/app-signin#c=<code>' or
+   * (appSetup only) '/app-setup#c=<claim>' */
   entryPath: string
   /** the team name of a hosted address (acme of acme.trina.app), for "'acme' 팀을 찾지 못했어요" */
   name: string | null
@@ -46,6 +57,8 @@ const EMAIL = /^[^\s@/:]+@[^\s@/:]+\.[^\s@/:]+$/
  * newToken); a shorter one is a link cut off on the way */
 const TOKEN = /^[A-Za-z0-9_-]{43,200}$/
 const JOIN_TOKEN = TOKEN
+/** the desktop app's one-time sign-in code: newToken exactly (server/src/auth/app-signin.ts) */
+const APP_SIGNIN_CODE = /^[A-Za-z0-9_-]{43}$/
 /** an http(s) address inside text: ASCII address characters only, so it ends at a space, a quote, a parenthesis or the
  * Korean word glued to it ("https://…/join#t=abc입니다") */
 const URL_IN_TEXT = /https?:\/\/[A-Za-z0-9\-._~:/?#@!$&*+,;=%[\]]+/gi
@@ -58,7 +71,21 @@ const URL_CHARS = /^[A-Za-z0-9\-._~:/?#@!$&*+,;=%[\]]*/
 /** the text without the punctuation at its end (a loop, not a regex: linear on any input) */
 function trimTrailing(s: string): string {
   let end = s.length
-  while (end > 0 && TRAILING.includes(s[end - 1]!)) end--
+  // a ']' that closes a '[' (an IPv6 host such as https://[::1]) is part of the address, not punctuation. '[' is never
+  // trimmed, so the count of '[' stays the same; the count of ']' is of s up to end.
+  let opens = -1
+  let closes = 0
+  while (end > 0 && TRAILING.includes(s[end - 1]!)) {
+    if (s[end - 1] === ']') {
+      if (opens < 0) {
+        opens = 0
+        for (let i = 0; i < end; i++) { if (s[i] === '[') opens++; else if (s[i] === ']') closes++ }
+      }
+      if (closes <= opens) break
+      closes--
+    }
+    end--
+  }
   return s.slice(0, end)
 }
 
@@ -83,6 +110,19 @@ export function isLoopbackHost(hostname: string): boolean {
   if (!v4) return false
   const first = parseInt(v4[1]!, 16) >> 8
   return first === 127 || first === 0
+}
+
+/** Whether the desktop app opens a link from outside (`<scheme>://open?url=…`) to this team origin: https, and never
+ * this machine (a web page must not point the app, its team view and its bridge at a local port). The desktop reads
+ * links by it (desktop/src/common/address.ts readDesktopLink) and the web offers "Continue in the app" only where it
+ * holds (web/src/lib/team-link.ts appLinkOffered; docs/decisions/20261128-loopback-no-open-in-app.md). */
+export function appLinkOpens(origin: string): boolean {
+  try {
+    const u = new URL(origin)
+    return u.protocol === 'https:' && !isLoopbackHost(u.hostname)
+  } catch {
+    return false
+  }
 }
 
 const isIpHost = (h: string) => h.startsWith('[') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(h)
@@ -155,6 +195,10 @@ export function parseTeamInput(raw: string, o: TeamInputOptions): TeamInput {
   // ASCII only (the URL parser makes an internationalized name punycode; a parser that cannot is refused)
   if (!hostname || hostname.endsWith('.') || hostname.includes('..') || !/^[a-z0-9.\-[\]:]+$/i.test(hostname)) return { ok: false, error: 'invalid' }
   const loopback = isLoopbackHost(hostname)
+  // a name with no dot (Chinese or other letters typed in an IME, an intranet word) is no team's address: say it is not
+  // an address instead of trying to connect to it (QA TC-1839). This machine and IP literals stay allowed.
+  // An ASCII word ("macmini") gets its own line that says to type the full name (QA TC-3006).
+  if (!loopback && !isIpHost(hostname) && !hostname.includes('.')) return { ok: false, error: hostname.startsWith('xn--') ? 'invalid' : 'short_name' }
   if (u.protocol === 'http:' && !(loopback && o.loopbackHttp)) return { ok: false, error: 'insecure' }
   const hostedLabel = isIpHost(hostname) ? null : hostedName(hostname, o.teamDomain)
   // a development relay's team (acme.localhost) has a name too, for "'acme' 팀을 찾지 못했어요"; it is not hosted
@@ -170,14 +214,25 @@ export function parseTeamInput(raw: string, o: TeamInputOptions): TeamInput {
     const token = frag.get('t') ?? ''
     return JOIN_TOKEN.test(token) && !u.search ? { ...base, entryPath: `/join#t=${token}` } : { ok: false, error: 'link' }
   }
+  // the desktop app's sign-in link and a new team's owner setup page: `#c=<code>` and nothing else, no query; refused
+  // where they are not for (the box, the phone), so a code never opens the team's start in its place either
+  const oneTime = /^\/(app-signin|app-setup)\/?$/i.exec(path)
+  if (oneTime) {
+    if (!(oneTime[1]!.toLowerCase() === 'app-setup' ? o.appSetup : o.appSignIn)) return { ok: false, error: 'invalid' }
+    if (u.search) return { ok: false, error: 'link' }
+    const frag = new URLSearchParams(u.hash.replace(/^#/, ''))
+    const code = frag.get('c') ?? ''
+    return APP_SIGNIN_CODE.test(code) && [...frag.keys()].length === 1 ? { ...base, entryPath: `/${oneTime[1]!.toLowerCase()}#c=${code}` } : { ok: false, error: 'link' }
+  }
   // any other page (an address copied from a browser's address bar): the team opens at its start
   return { ...base, entryPath: '/' }
 }
 
-/** The team's own sign-in pages (/login, /invite/…, /join, /setup, /reset-password/…), in any letter case. The apps show
- * the team address there and on every page until the team said who is signed in (GET /api/me). */
+/** The team's own sign-in pages (/login, /invite/…, /join, /setup, /reset-password/…, /app-signin, /app-setup), in any
+ * letter case.
+ * The apps show the team address there and on every page until the team said who is signed in (GET /api/me). */
 export function isSignInPath(pathname: string): boolean {
-  return /^\/(login|join|setup)\/?$/i.test(pathname) || /^\/(invite|reset-password)\//i.test(pathname)
+  return /^\/(login|join|setup|app-signin|app-setup)\/?$/i.test(pathname) || /^\/(invite|reset-password)\//i.test(pathname)
 }
 
 /** Whether the app shows the team address it connected to above or below the page: on the sign-in pages, and on every
@@ -196,13 +251,74 @@ export function hostLineNow(o: { path: string; signedIn: boolean; answered: bool
 }
 
 /** What the team's relay answered instead of the team server (the `x-relay-error` header; relay/src/relay.ts). */
-export type RelayAnswer = 'unknown' | 'suspended' | 'offline' | null
+export type RelayAnswer = 'unknown' | 'suspended' | 'offline' | 'waking' | null
 export function relayAnswer(status: number, relayError: string | null | undefined): RelayAnswer {
   const kind = relayError ?? ''
+  // a stopped trial team's server is starting (about a minute); the relay holds the request, then answers a retryable 503
+  if (status === 503 && kind === 'team_waking') return 'waking'
   if (status === 404 && kind === 'team_unknown') return 'unknown'
   if (status === 403 && (kind === 'team_suspended' || kind === 'team_suspended_billing')) return 'suspended'
   if (status >= 500 && /^team_(offline|offline_cloud|busy|maintenance|timeout|connection_lost)$|^bad_gateway$/.test(kind)) return 'offline'
   return null
+}
+
+/** Trina is updating (503): the update's stand-in while the database is migrated (x-mycel-updating: 1,
+ * server/src/system/updating-page.ts) or the relay while a hosted team's server is updated (team_maintenance). The
+ * failure screen then says so instead of "Could not reach your team"; it still retries by itself. */
+export function updatingAnswer(status: number, updating: string | null | undefined, relayError: string | null | undefined): boolean {
+  return status === 503 && (updating === '1' || relayError === 'team_maintenance')
+}
+
+/**
+ * A free trial's server is turned off when nobody uses it (docs/DECISIONS.md "Hosted teams that sleep"). The apps'
+ * address check (GET /api/health, no cookie, no token) never wakes it: the relay wakes a team only for a person's
+ * request (relay/src/relay.ts mayWake), so it answers the check "offline" (team_offline_cloud), or team_waking when
+ * another visit already woke it. Either answer from a hosted team may be a sleeping one (QA wake gap 1).
+ */
+export function mayBeAsleep(status: number, relayError: string | null | undefined): boolean {
+  return status === 503 && (relayError === 'team_waking' || relayError === 'team_offline_cloud')
+}
+
+/** One answer to the wake request: the status, the relay's x-relay-error and its Retry-After (seconds), or null when
+ * the request itself failed (no network, timeout). */
+export type WakeAnswer = { status: number; relayError: string | null; retryAfter: number | null } | null
+export interface WakeSteps {
+  /** the person's own page load of the team (GET / with Sec-Fetch-Mode: navigate, as a browser opening the link):
+   * the request the relay lets wake a sleeping team, never the health check */
+  wake: () => Promise<WakeAnswer>
+  /** told once, at the first "the team is starting" answer: the app shows "Resuming your team… about a minute" */
+  onWaking: () => void
+  sleep: (ms: number) => Promise<void>
+  now: () => number
+  /** how long to wait for a starting team: a boot is about a minute; 3 minutes, then "didn't start" */
+  limitMs?: number
+  /** the person cancelled the wait (the phone's Cancel): no more asking */
+  stopped?: () => boolean
+}
+export const WAKE_LIMIT_MS = 180_000
+/**
+ * Wake a team whose address check answered `mayBeAsleep`, and wait while it starts, asking again after the relay's
+ * Retry-After (kept to 3-20 s, as the relay's own waking page). 'awake': the team answered (check it again);
+ * 'notAsleep': the first answer was not "starting" (the team is off for another reason: say "cannot reach" as before);
+ * 'timeout': it was starting but did not answer within the limit; 'cancelled': `stopped` said so.
+ */
+export async function wakeTeam(s: WakeSteps): Promise<'awake' | 'notAsleep' | 'timeout' | 'cancelled'> {
+  const start = s.now()
+  let starting = false
+  for (;;) {
+    let a: WakeAnswer = null
+    try { a = await s.wake() } catch { a = null }
+    if (s.stopped?.()) return 'cancelled'
+    const waking = !!a && relayAnswer(a.status, a.relayError) === 'waking'
+    // the team server answered (its page, a sign-in redirect): no relay or gateway error
+    if (a && a.status < 500) return 'awake'
+    if (!waking && !starting) return 'notAsleep'
+    if (waking && !starting) { starting = true; s.onWaking() }
+    const after = Math.min(20, Math.max(3, a?.retryAfter ?? 5)) * 1000
+    if (s.now() - start + after > (s.limitMs ?? WAKE_LIMIT_MS)) return 'timeout'
+    await s.sleep(after)
+    if (s.stopped?.()) return 'cancelled'
+  }
 }
 
 /**
@@ -251,9 +367,15 @@ export function readAppLink(raw: string, o: TeamInputOptions & { scheme: string;
   }
   if (o.universal && /^https:\/\//i.test(raw)) {
     const p = parseTeamInput(raw, o)
-    // only a hosted team's invite or team link opens the app this way (the domains the app declares); one that was cut
-    // off on the way says so instead of doing nothing
-    if (p.ok) return p.hosted && p.entryPath !== '/' ? p : null
+    // only a hosted team's invite or team link, or a link to one of its pages the app opens (APP_PAGE_LINKS: a chat, a
+    // room, a file), opens the app this way (the domains the app declares); one that was cut off on the way says so
+    // instead of doing nothing
+    if (p.ok) {
+      if (!p.hosted) return null
+      if (p.entryPath !== '/') return p
+      const page = appPagePath(raw)
+      return page ? { ...p, entryPath: page } : null
+    }
     if (p.error !== 'link') return null
     try {
       return hostedName(new URL(raw).hostname, o.teamDomain) ? p : null
@@ -263,6 +385,37 @@ export function readAppLink(raw: string, o: TeamInputOptions & { scheme: string;
   }
   return null
 }
+
+/**
+ * The team's pages a link from outside opens in the phone app, besides an invite and the team link: a chat (`/c/…`), a
+ * room or a message in it (`/rooms/…`), a file link (`/f/…`), a project (`/projects/…`), a folder or a file in Files
+ * (`/files?path=…`, `/files/view?path=…`): what people send each other (gap QA 2026-12-02: a room link opened Chrome's
+ * sign-in page on a phone signed in to the team). One list: the Android intent filters (mobile/app.config.ts) and
+ * the iOS applinks components (shared/src/app-links.ts) are made from it, so the app never claims a link it does not
+ * open. `prefix`: the path starts with it; `path`: the whole path.
+ */
+export const APP_PAGE_LINKS: readonly ({ prefix: string } | { path: string })[] = [
+  { prefix: '/c/' }, { prefix: '/rooms/' }, { prefix: '/f/' }, { prefix: '/projects/' }, { path: '/files' }, { path: '/files/view' },
+]
+
+/** The page an https link opens in the app (its path, query and fragment, on the link's team), or null: not one of
+ * APP_PAGE_LINKS. Letter case counts, as in the app's own routes and Android's filters. */
+export function appPagePath(raw: string): string | null {
+  let u: URL
+  try {
+    u = new URL(raw)
+  } catch {
+    return null
+  }
+  const p = u.pathname
+  // "https://<team>//other.example/…" reads as another site to a router: never a page
+  if (p.startsWith('//')) return null
+  const hit = APP_PAGE_LINKS.some((l) => ('prefix' in l ? p.startsWith(l.prefix) : p === l.path))
+  return hit ? p + u.search + u.hash : null
+}
+
+/** A link's first page is one of the team's own pages (appPagePath), not an invite, the team link or its start. */
+export const isPageEntry = (entryPath: string): boolean => entryPath !== '/' && !/^\/(invite\/|join(#|$)|app-signin|app-setup)/.test(entryPath)
 
 /** What screen ④ shows for a link: the host the app would connect to (punycode, with its port) and whether the hosted
  * service runs it. `id` tells one offer from the next (a screen keeps its state per offer). */
@@ -276,12 +429,18 @@ export interface LinkOffer { id: number; origin: string; host: string; entryPath
  */
 export class LinkGate {
   private offer: (LinkOffer & { shownAt: number | null }) | null = null
+  /** the offer the last yes confirmed: a connect that could not reach the team may go again with it (`retry`) */
+  private confirmed: LinkOffer | null = null
   private next = 1
-  constructor(private minMs = 600) {}
+  private minMs: number
+  // a plain field, not a parameter property: mobile/app.config.ts imports this file, and Node loads it with type
+  // stripping only (expo config), which refuses parameter properties
+  constructor(minMs = 600) { this.minMs = minMs }
   /** a new link replaces the one waiting */
   put(link: TeamInputOk, _now?: number): LinkOffer {
     const offer = { id: this.next++, origin: link.origin, host: link.host, entryPath: link.entryPath, hosted: link.hosted, name: link.name }
     this.offer = { ...offer, shownAt: null }
+    this.confirmed = null
     return offer
   }
   /** ④ is on screen for this offer (the first time counts) */
@@ -293,22 +452,32 @@ export class LinkGate {
     const { shownAt: _s, ...offer } = this.offer
     return offer
   }
-  /** the link waits no more (the person went elsewhere) */
-  clear() {
+  /** the link waits no more (the person went elsewhere). With `id`: only while that offer is the last one put (a link
+   * that came during its switch keeps waiting) */
+  clear(id?: number) {
+    if (id !== undefined && id !== this.next - 1) return
     this.offer = null
+    this.confirmed = null
   }
   /** the person's answer on ④: the link to connect to, or null (no, another host, not on screen long enough, nothing
    * waiting) */
   answer(yes: boolean, host: string, now: number): LinkOffer | null {
-    const o = this.offer
-    if (!o) return null
     if (!yes) {
       this.offer = null
+      this.confirmed = null
       return null
     }
+    const o = this.offer
+    if (!o) return null
     if (o.host !== host || o.shownAt === null || now - o.shownAt < this.minMs) return null
     this.offer = null
     const { shownAt: _s, ...offer } = o
+    this.confirmed = offer
     return offer
+  }
+  /** the link the last yes confirmed, once more: its connect could not reach the team and ④ still shows it (Try again
+   * needs no new yes). Only for that host, and never after a no, another link or `clear` */
+  retry(host: string): LinkOffer | null {
+    return this.confirmed && this.confirmed.host === host ? this.confirmed : null
   }
 }

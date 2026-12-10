@@ -9,7 +9,8 @@
 // MYCEL_RELAY_URL (ws(s)://<relay>/connect, '' = off), MYCEL_RELAY_TEAM (team name at the relay), MYCEL_RELAY_OFFICIAL
 // (1 = the official relay may be offered), MYCEL_DEPLOYMENT (self | hosted, server/src/system/deployment.ts),
 // MYCEL_DEMO (a demo file, `bun run demo:company`: development servers only, refused anywhere else; readDemoFile),
-// MYCEL_PUSH_GATEWAY (the native app push gateway, https://<host> or http://127.0.0.1:<port>; unset or '' = off).
+// MYCEL_PUSH_GATEWAY (the native app push gateway, https://<host> or http://127.0.0.1:<port>; '' or off = off; unset =
+// server.json push.gatewayUrl, else the edition's default, SERVICE_HOSTS.pushGatewayUrl: resolvePushGateway).
 // Office mode (one Mac in a small office, docs/OFFICE.md) is dev mode's engine setup (local-login, engine.sb,
 // lockdown) with `office: true`: no DEV banner, and its supervisor (server/src/office/cli.ts) writes the file (TLS
 // listener on the office network, allowedHosts, publicOrigins).
@@ -19,6 +20,7 @@ import path from 'node:path'
 import { z } from 'zod'
 import { AuthMode, PRODUCT, SourceCodeConfig } from '@mycel/shared'
 import { CredentialKind } from '@mycel/shared/api'
+import { SERVICE_HOSTS } from '@mycel/shared/service-hosts'
 import { CLOUD_DEFAULT_CREDENTIAL_KINDS } from '@mycel/shared/cloud-protocol'
 import { DemoFile } from '@mycel/shared/api'
 
@@ -122,6 +124,17 @@ export const AppConfigFile = z.object({
     allowFrom: z.array(z.string().regex(/^\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}$/, 'tunnel.allowFrom: IPv4 CIDRs (a.b.c.d/n)')).default([]),
     countries: z.array(z.string().regex(/^[A-Z]{2}$/, 'tunnel.countries: two-letter country codes such as KR')).default([]),
   }).nullable().default(null),
+  /** the office Tailscale address (docs/OFFICE.md "Tailscale 주소", office/tailscale.ts): a TLS listener on bind:port (the
+   * Mac's Tailscale IPv4 address; null = Tailscale not up, no listener) with the tailnet's Let's Encrypt certificate.
+   * It answers only peers in 100.64.0.0/10 and only Host <host>[:port]; its requests count as from outside the office
+   * (no first-run setup, internet sign-in limits). null = none. */
+  tailnet: z.object({
+    host: z.string().regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net$/, 'tailnet.host must be <machine>.<tailnet>.ts.net'),
+    port: z.number().int().min(1).max(65535),
+    bind: z.string().regex(/^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$/, 'tailnet.bind must be the Tailscale IPv4 address').nullable(),
+    certFile: z.string(),
+    keyFile: z.string(),
+  }).nullable().default(null),
   /** extra allowed Origins for CSRF / WebSocket checks, e.g. https://acme.treesoop.com. Same host is always allowed. */
   publicOrigins: z.array(z.string()).default([]),
   /** app connectors (docs/INTEGRATIONS.md): people connect their own Claude to this server as a remote MCP server at
@@ -141,9 +154,8 @@ export const AppConfigFile = z.object({
      * cannot be added, and existing connections of it are skipped (shown as "off on this server", never deleted).
      * The hosted cloud's enrollment writes all four (CLOUD_DEFAULT_CREDENTIAL_KINDS); the control plane may narrow it. */
     credentialKinds: z.array(CredentialKind).min(1).optional(),
-    /** where the model proxy sends each family (tests: fake upstreams). Same rule as modelUpstream. `openrouter`: where
-     * the hosting service's trial credit answers go (OPENROUTER_API; tests only, credentials/hosted-chat.ts) */
-    modelUpstreams: z.object({ anthropic: UpstreamUrl.optional(), openai: UpstreamUrl.optional(), chatgpt: UpstreamUrl.optional(), openaiAuth: UpstreamUrl.optional(), openrouter: UpstreamUrl.optional() }).optional(),
+    /** where the model proxy sends each family (tests: fake upstreams). Same rule as modelUpstream. */
+    modelUpstreams: z.object({ anthropic: UpstreamUrl.optional(), openai: UpstreamUrl.optional(), chatgpt: UpstreamUrl.optional(), openaiAuth: UpstreamUrl.optional() }).optional(),
     /** Claude Code on another company's models (AnthropicGatewayConf); managed mode only, never with
      * modelUpstreams.anthropic / modelUpstream. Claude subscription connections are off while it is set. */
     anthropicGateway: AnthropicGatewayConf.optional(),
@@ -151,6 +163,9 @@ export const AppConfigFile = z.object({
      * Claude requests and Codex tunnels. pf and the launcher's sandbox allow the engine account only this port, so
      * another value here only makes the engine fail closed. */
     proxyPort: z.number().int().min(1).max(65535).optional(),
+    /** the model proxy's internal port on 127.0.0.1 (model-proxy.ts innerPort); absent = one the OS picks. The free-roam
+     * demo gate sets it per instance, so its Linux firewall allows the instance user only the instance port range. */
+    proxyInnerPort: z.number().int().min(1).max(65535).optional(),
     /** where the model proxy sends requests (tests point it at a fake upstream). The owner's token goes there, so
      * HTTPS only; plain HTTP only to this Mac (a fake upstream in tests); no user:password in the address. */
     modelUpstream: z.string().url().refine(credentialUrl, 'modelUpstream must be https:// (http:// only for 127.0.0.1 / localhost)').optional(),
@@ -198,13 +213,25 @@ export const AppConfigFile = z.object({
    * mycel-ctl). Do not turn it on before the control plane runs that command after the new owner's claim: until then a
    * lock could not be cleared, and nobody could reset an owner or admin password of that team from outside. Ignored on a self-installed server, office mode and dev. */
   handoverSafe: z.boolean().optional(),
-  /** "@트리나 …" in a room asks the AI there (rooms/ai.ts). Off by default since the side chat (docs/DECISIONS.md
-   * "Trina side chat", option A): people ask the AI beside a room and share an answer on purpose. On: the old way, for
-   * an operator who still wants it while people move over. Earlier answers in rooms stay as they are either way. */
-  roomAiMentions: z.boolean().optional(),
+  /** obsolete: the switch of the new navigation (docs/DECISIONS.md "navRail: the new navigation behind one server
+   * switch"), retired: the rail and the phone tabs 트리나 · 대화 · 파일 · 나 are the only navigation. Accepted with any
+   * value and ignored, so a file written for an older version still loads; the start logs it once (OBSOLETE_KEYS). */
+  navRail: z.unknown().optional(),
+  /** The file list (server/src/file-list/; docs/CONFIGURATION.md): `{ "enabled": false }` turns it off on this server
+   * (no nightly reading by the AI, no _FILES.md lists, no line about them in the AI's instructions). Absent: on; the team
+   * has no switch (docs/DECISIONS.md "File list: always on"). */
+  fileList: z.object({
+    enabled: z.boolean().optional(),
+    /** files the model reads per run, and tokens it may use per run (default: file-list/policy.ts RUN_FILES, RUN_TOKENS) */
+    maxFilesPerRun: z.number().int().min(0).max(1_000_000).optional(),
+    maxTokensPerRun: z.number().int().min(0).max(1_000_000_000).optional(),
+  }).strict().optional(),
   /** obsolete: the knowledge graph was removed (docs/DECISIONS.md, 2026-11-11). Accepted with any value and ignored,
    * so a file written for an older version still loads; the start logs it once (OBSOLETE_KEYS). */
   knowledgeGraph: z.unknown().optional(),
+  /** obsolete: "@트리나" in rooms was removed (docs/DECISIONS.md "Room @트리나 code removed", 2026-11-13). Accepted with
+   * any value and ignored, like knowledgeGraph (OBSOLETE_KEYS). */
+  roomAiMentions: z.unknown().optional(),
 })
 export type AppConfigFile = z.infer<typeof AppConfigFile>
 
@@ -222,6 +249,8 @@ export interface AppConfig {
   office?: boolean
   /** see AppConfigFile.tunnel; absent or null = no public address */
   tunnel?: { host: string; allowFrom: string[]; countries: string[] } | null
+  /** see AppConfigFile.tailnet; absent or null = no Tailscale address */
+  tailnet?: { host: string; port: number; bind: string | null; certFile: string; keyFile: string } | null
   publicOrigins: string[]
   /** see AppConfigFile.appConnectors */
   appConnectors?: boolean
@@ -233,27 +262,29 @@ export interface AppConfig {
     authMode: 'local-login' | 'managed'
     /** the older name the file used ('subscription' / 'proxy'), logged once at start */
     authModeAlias?: string
-    claudeBin?: string; codexBin?: string; runDir?: string; agentRoot?: string; launcherSock?: string; agentUid?: number; proxyPort?: number
+    claudeBin?: string; codexBin?: string; runDir?: string; agentRoot?: string; launcherSock?: string; agentUid?: number; proxyPort?: number; proxyInnerPort?: number
     /** alias of modelUpstreams.anthropic */
     modelUpstream?: string
     /** absent = all four kinds */
     credentialKinds?: CredentialKind[]
-    modelUpstreams?: Partial<ModelUpstreams> & { openrouter?: string }
+    modelUpstreams?: Partial<ModelUpstreams>
     /** see AppConfigFile engine.anthropicGateway */
     anthropicGateway?: AnthropicGatewayConf
   }
   relay: { url: string | null; teamName: string | null; officialAvailable?: boolean }
   update: { channel: 'stable' | 'beta'; feedUrl: string | null; auto?: boolean }
-  /** the native app push gateway; absent or null = no native push (the default) */
-  push?: { gatewayUrl?: string | null }
+  /** the native app push gateway; absent or null = no native push (the default). setBy: the operator chose it
+   * (MYCEL_PUSH_GATEWAY or server.json push.gatewayUrl, an address or off), which an owner's or admin's choice in
+   * Settings › Notifications never overrides (notifications/push-gateway-setting.ts); absent or null = the edition default */
+  push?: { gatewayUrl?: string | null; setBy?: 'env' | 'file' | null }
   sourceCode?: SourceCodeConfig
   validateResponses: boolean
   /** see AppConfigFile.deployment; absent = "self" (server/src/system/deployment.ts deploymentOf) */
   deployment?: 'self' | 'hosted'
   /** see AppConfigFile.handoverSafe; absent = off */
   handoverSafe?: boolean
-  /** see AppConfigFile.roomAiMentions; absent = off */
-  roomAiMentions?: boolean
+  /** see AppConfigFile.fileList; absent = on (the team has no switch) */
+  fileList?: { enabled?: boolean; maxFilesPerRun?: number; maxTokensPerRun?: number }
   /** first-run setup token (POST /api/setup). Dev: printed at start; prod: written by the installer. */
   setupToken: string | null
   /** demo mode (MYCEL_DEMO, `bun run demo:company`): the fictional company's demo people. Only ever set on a development
@@ -266,6 +297,8 @@ export interface AppConfig {
 /** Config file keys older versions read and this one ignores, with why, for the start's log line. */
 export const OBSOLETE_KEYS: Readonly<Record<string, string>> = {
   knowledgeGraph: 'the knowledge graph was removed; the AI finds files with list, glob, grep and read',
+  navRail: 'the new navigation is the only one now; the switch does nothing',
+  roomAiMentions: 'asking the AI with an @mention in rooms was removed; people ask it in the side chat beside a room',
 }
 
 export class ConfigError extends Error { name = 'ConfigError' }
@@ -303,7 +336,9 @@ export function loadAppConfig(o: LoadOptions = {}): AppConfig {
 
   const port = env[P + 'PORT'] !== undefined ? Number(env[P + 'PORT']) : f.listen.port
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new ConfigError(`${P}PORT must be a port number`)
-  const level = (env[P + 'LOG_LEVEL'] ?? f.logLevel ?? (mode === 'dev' ? 'debug' : 'info')) as AppConfig['logLevel']
+  // a free-roam demo instance (readDemoFile below) logs like an installed server: a visitor's words stay out of debug lines
+  const freeRoamFile = demoKindHint(env[P + 'DEMO'], cwd) === 'freeRoam'
+  const level = (env[P + 'LOG_LEVEL'] ?? f.logLevel ?? (mode === 'dev' && !freeRoamFile ? 'debug' : 'info')) as AppConfig['logLevel']
   if (!['debug', 'info', 'warn', 'error'].includes(level)) throw new ConfigError(`${P}LOG_LEVEL must be debug, info, warn or error`)
   const origins = env[P + 'PUBLIC_ORIGINS'] !== undefined ? env[P + 'PUBLIC_ORIGINS']!.split(',').map((s) => s.trim()).filter(Boolean) : f.publicOrigins
   const logDirRaw = env[P + 'LOG_DIR'] ?? (f.logDir === undefined ? def.logDir : f.logDir)
@@ -316,9 +351,15 @@ export function loadAppConfig(o: LoadOptions = {}): AppConfig {
   // two answers to "where do Claude requests go" is a mistake; a local-login engine never uses the proxy
   if (f.engine.anthropicGateway && (f.engine.modelUpstreams?.anthropic || f.engine.modelUpstream)) throw new ConfigError(`config file ${file}: engine.anthropicGateway and engine.modelUpstreams.anthropic (or modelUpstream) cannot both be set`)
   if (f.engine.anthropicGateway && normalizeAuthMode(f.engine.authMode) !== 'managed') throw new ConfigError(`config file ${file}: engine.anthropicGateway needs engine.authMode "managed"`)
-  const demo = readDemoFile(env[P + 'DEMO'], { mode, deployment, office: !!f.office }, cwd)
+  const relayUrl = env[P + 'RELAY_URL'] !== undefined ? (env[P + 'RELAY_URL'] || null) : f.relay.url
+  const demo = readDemoFile(env[P + 'DEMO'], {
+    mode, deployment, office: !!f.office,
+    authMode: normalizeAuthMode(f.engine.authMode), host: env[P + 'HOST'] ?? f.listen.host, relayUrl,
+    outside: !!(f.tls || f.tunnel || f.tailnet), modelUpstream: f.engine.modelUpstreams?.anthropic ?? f.engine.modelUpstream ?? null,
+    gateway: !!f.engine.anthropicGateway, devEnv: env[P + 'DEV_ENV'] === '1', logLevel: level,
+  }, cwd)
   const obsolete = Object.keys(OBSOLETE_KEYS).filter((k) => (f as Record<string, unknown>)[k] !== undefined)
-  const pushGateway = env[P + 'PUSH_GATEWAY'] !== undefined ? (env[P + 'PUSH_GATEWAY'] || null) : (f.push?.gatewayUrl ?? null)
+  const pushGateway = resolvePushGateway(env[P + 'PUSH_GATEWAY'], f.push?.gatewayUrl, mode === 'prod' || f.office ? SERVICE_HOSTS.pushGatewayUrl : '')
   if (pushGateway !== null && !/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(pushGateway) && !/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/.test(pushGateway)) throw new ConfigError(`push gateway must be https://<host> or http://127.0.0.1:<port> (${P}PUSH_GATEWAY or push.gatewayUrl)`)
 
   return {
@@ -330,6 +371,7 @@ export function loadAppConfig(o: LoadOptions = {}): AppConfig {
     allowedPeers: f.allowedPeers,
     office: f.office,
     tunnel: f.tunnel,
+    tailnet: f.tailnet ? { ...f.tailnet, certFile: abs(f.tailnet.certFile), keyFile: abs(f.tailnet.keyFile) } : null,
     publicOrigins: origins,
     appConnectors: f.appConnectors,
     teamRoot: env[P + 'TEAM_ROOT'] ? path.resolve(cwd, env[P + 'TEAM_ROOT']!) : f.teamRoot ? abs(f.teamRoot) : def.teamRoot,
@@ -345,24 +387,25 @@ export function loadAppConfig(o: LoadOptions = {}): AppConfig {
       ...(f.engine.launcherSock ? { launcherSock: abs(f.engine.launcherSock) } : {}),
       ...(f.engine.agentUid !== undefined ? { agentUid: f.engine.agentUid } : {}),
       ...(f.engine.proxyPort !== undefined ? { proxyPort: f.engine.proxyPort } : {}),
+      ...(f.engine.proxyInnerPort !== undefined ? { proxyInnerPort: f.engine.proxyInnerPort } : {}),
       ...(f.engine.modelUpstream ? { modelUpstream: f.engine.modelUpstream } : {}),
       ...(f.engine.credentialKinds ? { credentialKinds: [...new Set(f.engine.credentialKinds)] } : {}),
       ...(f.engine.modelUpstreams ? { modelUpstreams: f.engine.modelUpstreams } : {}),
       ...(f.engine.anthropicGateway ? { anthropicGateway: f.engine.anthropicGateway } : {}),
     },
     relay: {
-      url: env[P + 'RELAY_URL'] !== undefined ? (env[P + 'RELAY_URL'] || null) : f.relay.url,
+      url: relayUrl,
       teamName: env[P + 'RELAY_TEAM'] ?? f.relay.teamName,
       officialAvailable: env[P + 'RELAY_OFFICIAL'] !== undefined ? env[P + 'RELAY_OFFICIAL'] === '1' : f.relay.officialAvailable,
     },
     update: f.update,
-    push: { gatewayUrl: pushGateway },
+    push: { gatewayUrl: pushGateway, setBy: env[P + 'PUSH_GATEWAY'] !== undefined ? 'env' : f.push?.gatewayUrl !== undefined ? 'file' : null },
     ...(f.sourceCode ? { sourceCode: f.sourceCode } : {}),
     validateResponses: f.validateResponses ?? mode === 'dev',
     setupToken: env[P + 'SETUP_TOKEN'] ?? null,
     ...(deployment ? { deployment } : {}),
     ...(f.handoverSafe ? { handoverSafe: true } : {}),
-    ...(f.roomAiMentions ? { roomAiMentions: true } : {}),
+    ...(f.fileList ? { fileList: f.fileList } : {}),
     ...(demo ? { demo } : {}),
     ...(obsolete.length ? { obsoleteKeys: obsolete } : {}),
   }
@@ -374,7 +417,51 @@ export function loadAppConfig(o: LoadOptions = {}): AppConfig {
  * started for the demo. So the flag stops the server everywhere else (production mode, the hosted service, office mode),
  * as does a file that is missing or not a demo file. Unset or empty: no demo (null).
  */
-export function readDemoFile(value: string | undefined, where: { mode: 'dev' | 'prod'; deployment?: 'self' | 'hosted'; office: boolean }, cwd = process.cwd()): DemoFile | null {
+/** The phone push gateway: MYCEL_PUSH_GATEWAY when it is set at all, else server.json push.gatewayUrl when the key is
+ * there, else the edition's default (SERVICE_HOSTS.pushGatewayUrl: https://push.trina.app in the Trina edition, '' in
+ * the neutral core). An unset variable is not the same as an empty one: '' or "off" (and null in server.json) turn
+ * phone push off even where the edition has a default. The caller passes the default only for installed servers and
+ * office Macs, so a developer's server never reaches the real gateway. */
+export function resolvePushGateway(envValue: string | undefined, fileValue: string | null | undefined, editionDefault: string): string | null {
+  const off = (v: string) => v.trim() === '' || v.trim().toLowerCase() === 'off'
+  if (envValue !== undefined) return off(envValue) ? null : envValue.trim()
+  if (fileValue !== undefined) return fileValue === null || off(fileValue) ? null : fileValue.trim()
+  return editionDefault || null
+}
+
+/** Where a demo server runs, for readDemoFile's checks. The free-roam fields are given by loadAppConfig; a caller that
+ * leaves them out (an older test) gets a scripted demo only: a free-roam file is refused without them. */
+export interface DemoWhere {
+  mode: 'dev' | 'prod'; deployment?: 'self' | 'hosted'; office: boolean
+  authMode?: 'local-login' | 'managed'
+  /** the listener's host */
+  host?: string
+  relayUrl?: string | null
+  /** a TLS listener, a public tunnel or a Tailscale address */
+  outside?: boolean
+  /** engine.modelUpstreams.anthropic (or modelUpstream) */
+  modelUpstream?: string | null
+  /** engine.anthropicGateway is set */
+  gateway?: boolean
+  /** MYCEL_DEV_ENV=1 (the dev environment) */
+  devEnv?: boolean
+  logLevel?: AppConfig['logLevel']
+}
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
+/** an http(s) address on this machine's loopback (a path is allowed: demo-gate's per-instance /i/<id>.<secret>) */
+export function loopbackUrl(u: string | null | undefined): boolean {
+  if (!u) return false
+  try { const x = new URL(u); return (x.protocol === 'http:' || x.protocol === 'https:') && LOOPBACK_HOSTS.has(x.hostname) && !x.username && !x.password } catch { return false }
+}
+
+/** the demo file's kind, read without checking it (the log level is picked before readDemoFile runs) */
+function demoKindHint(value: string | undefined, cwd: string): string | null {
+  if (!value) return null
+  try { const k = (JSON.parse(fs.readFileSync(path.resolve(cwd, value), 'utf8')) as { kind?: unknown }).kind; return typeof k === 'string' ? k : null } catch { return null }
+}
+
+export function readDemoFile(value: string | undefined, where: DemoWhere, cwd = process.cwd()): DemoFile | null {
   if (value === undefined || value === '') return null
   const P = PRODUCT.envPrefix
   if (where.mode !== 'dev' || where.deployment === 'hosted' || where.office) {
@@ -385,8 +472,28 @@ export function readDemoFile(value: string | undefined, where: { mode: 'dev' | '
   try { raw = JSON.parse(fs.readFileSync(file, 'utf8')) } catch (e) { throw new ConfigError(`${P}DEMO: cannot read the demo file ${file}: ${(e as Error).message}`) }
   const parsed = DemoFile.safeParse(raw)
   if (!parsed.success) throw new ConfigError(`${P}DEMO: ${file} is not a demo file: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`)
+  if (parsed.data.kind === 'freeRoam') {
+    // one visitor's own instance behind demo-gate (docs/decisions/20261119-demo-free-roam-a.md): only reachable through
+    // the gate, its AI only through the gate, nothing of this machine's own
+    const why = [
+      where.authMode !== 'managed' ? 'engine.authMode must be "managed"' : '',
+      !where.host || !LOOPBACK_HOSTS.has(where.host) ? 'listen.host must be 127.0.0.1 (the gate is the only way in)' : '',
+      where.relayUrl ? 'the relay must be off (relay.url null, MYCEL_RELAY_URL empty)' : '',
+      where.outside ? 'no tls, tunnel or tailnet' : '',
+      where.gateway ? 'no engine.anthropicGateway' : '',
+      !loopbackUrl(where.modelUpstream) ? 'engine.modelUpstreams.anthropic must be the gate on 127.0.0.1' : '',
+      where.devEnv ? `${P}DEV_ENV must be off` : '',
+      where.logLevel === 'debug' ? 'no debug log level' : '',
+      // the connected services' tools are open to a visitor only because here they are the fakes (demo/guard.ts)
+      !parsed.data.fakes ? 'a free-roam demo needs its fakes' : '',
+    ].filter(Boolean)
+    if (why.length) throw new ConfigError(`${P}DEMO: ${file} is a free-roam demo, which needs: ${why.join('; ')}.`)
+  }
   return parsed.data
 }
+
+/** A free-roam demo instance (DemoFile.kind "freeRoam", readDemoFile): one visitor, behind demo-gate. */
+export const isFreeRoam = (cfg: { demo?: DemoFile | null }): boolean => cfg.demo?.kind === 'freeRoam'
 
 /** The AI connection kinds this server allows: engine.credentialKinds, else the deployment's default — all four on a
  * self-installed server or office Mac and on the hosted service (shared/src/cloud-protocol
@@ -427,12 +534,6 @@ export function modelUpstreams(config: Pick<AppConfig, 'engine'>): ModelUpstream
     openaiAuth: trim(o.openaiAuth ?? DEFAULT_UPSTREAMS.openaiAuth),
   }
 }
-
-/** OpenRouter's OpenAI-compatible API: the hosting service's trial credit answers there (credentials/hosted-chat.ts) */
-export const OPENROUTER_API = 'https://openrouter.ai/api/v1'
-/** where trial answers go: OpenRouter, or engine.modelUpstreams.openrouter (tests) */
-export const openRouterUpstream = (config: Pick<AppConfig, 'engine'>): string =>
-  (config.engine.modelUpstreams?.openrouter ?? OPENROUTER_API).replace(/\/+$/, '')
 
 /** managed mode (the team's AI connections behind the model proxy) */
 export const isManaged = (config: Pick<AppConfig, 'engine'>) => config.engine.authMode === 'managed'

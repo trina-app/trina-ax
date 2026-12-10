@@ -7,6 +7,7 @@ import crypto from 'node:crypto'
 import type { Subprocess } from 'bun'
 import { LauncherForget, LauncherStatus as LauncherStatusSchema, type LaunchEvent, type LauncherStatus, type LaunchRequest } from '@mycel/shared'
 import { connectUnix } from './system/sockets'
+import { inputLineProblem } from './engine/input-line'
 
 async function waitReady(p: Subprocess<any, 'pipe', any>, what: string, ms = 5000) {
   const reader = (p.stdout as ReadableStream<Uint8Array>).getReader()
@@ -55,6 +56,26 @@ export async function startLauncher(bin: string, o: { listen: string; agentRoot:
   return p
 }
 
+/** Office own-login (TC-358): the Mac's real Claude refresh token, kept by the launcher's Claude login broker
+ * (native/cmd/mycel-launcher/keychain.go), for the proxy's refresh terminator. */
+export function launcherHeldLogin(sock: string) {
+  const op = (req: Record<string, unknown>) => new Promise<Record<string, unknown> | null>((res) => {
+    connectUnix(sock, (c) => {
+      let b = ''
+      c.setEncoding('utf8')
+      c.setTimeout(15_000, () => c.destroy())
+      c.on('connect', () => c.write(JSON.stringify(req) + '\n'))
+      c.on('data', (d: string) => { b += d; if (b.includes('\n')) c.end() })
+      c.on('close', () => { try { res(JSON.parse(b.split('\n')[0]!)) } catch { res(null) } })
+      c.on('error', () => res(null))
+    })
+  })
+  return {
+    async refreshToken() { const r = await op({ op: 'claude-refresh-token' }); return r?.ev === 'refresh-token' && typeof r.value === 'string' ? r.value : null },
+    async rotated(t: { accessToken?: string; refreshToken: string; expiresAt?: number }) { const r = await op({ op: 'claude-refresh-rotated', ...t }); return r?.ev === 'ok' },
+  }
+}
+
 /** The boundary between the server and whatever runs engines as the engine account. */
 export interface Launcher {
   launch(req: LaunchRequest): LaunchHandle
@@ -62,6 +83,24 @@ export interface Launcher {
 export interface LaunchHandle {
   events: AsyncIterable<LaunchEvent>
   kill(): void
+  /** drop the connection without waiting for the launcher (a turn that gave up on it); the launcher ends a turn whose
+   * connection closes before its exit */
+  close?(): void
+  /** a launch with `stdinOpen`: one more line into the engine's stdin (engine/input-line.ts inputLine), checked here and
+   * again by the launcher; ok false with why when it was refused or the turn has ended */
+  input?(line: string): Promise<{ ok: boolean; error?: string }>
+  /** no more input lines: the engine reads an end of file */
+  closeInput?(): void
+}
+
+/** how long input() waits for the launcher's answer to one line */
+export const INPUT_ANSWER_MS = 10_000
+
+/** Does this launcher take input lines into a running engine (LaunchRequest.stdinOpen)? Asked of its status ("ops"),
+ * never read from a version: an older launcher ignores the flag, closes stdin and never answers an input line, so a
+ * server uses its own queue with it (docs/decisions/20261207-server-send-queue.md). */
+export async function launcherTakesInput(sock: string, timeoutMs = 3000): Promise<boolean> {
+  return !!(await launcherStatus(sock, timeoutMs))?.ops?.includes('input')
 }
 
 export class SocketLauncher implements Launcher {
@@ -90,7 +129,10 @@ export class SocketLauncher implements Launcher {
     let killed = false
     let buf = ''
     let c: net.Socket | null = null
-    const end = () => { ended = true; wake?.() }
+    // input lines sent and not answered yet, by the id each was sent with
+    const asked = new Map<string, (r: { ok: boolean; error?: string }) => void>()
+    let inputs = 0
+    const end = () => { ended = true; for (const a of [...asked.values()]) a({ ok: false, error: 'the turn has ended' }); asked.clear(); wake?.() }
     const killLine = JSON.stringify({ op: 'kill' }) + '\n'
     // on the next macrotask: with the launcher daemon down, a connect started inside the request that sends a chat
     // message was an uncaught exception in Bun and ended the server (system/sockets.ts connectUnix)
@@ -100,7 +142,15 @@ export class SocketLauncher implements Launcher {
       s.on('data', (d: string) => {
         buf += d
         let i
-        while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); if (l) try { queue.push(JSON.parse(l)) } catch {} }
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const l = buf.slice(0, i); buf = buf.slice(i + 1)
+          if (!l) continue
+          let e: LaunchEvent
+          try { e = JSON.parse(l) } catch { continue }
+          // an input line's answer is for input(), not the turn's events
+          if (e.ev === 'input') { const a = e.id ? asked.get(e.id) : undefined; if (a) { asked.delete(e.id!); a({ ok: e.ok, ...(e.error ? { error: e.error } : {}) }) } continue }
+          queue.push(e)
+        }
         wake?.()
       })
       s.on('close', end); s.on('error', (e) => { queue.push({ ev: 'error', message: 'launcher: ' + e.message }); end() })
@@ -109,6 +159,22 @@ export class SocketLauncher implements Launcher {
     })
     return {
       kill: () => { if (!c) { killed = true; return } try { c.write(killLine) } catch {} },
+      close: () => { killed = true; try { (c as net.Socket | null)?.destroy() } catch {} end() },
+      input: (line: string) => new Promise((res) => {
+        if (!req.stdinOpen) return res({ ok: false, error: 'this launch keeps no input open' })
+        const why = inputLineProblem(line)
+        if (why) return res({ ok: false, error: 'refused: ' + why })
+        if (ended || !c) return res({ ok: false, error: ended ? 'the turn has ended' : 'not connected yet' })
+        // a launcher that never answers (one without the op ignores it: check launcherTakesInput first) gives up after
+        // INPUT_ANSWER_MS, so a caller never waits for good
+        const id = String(++inputs)
+        let settled = false
+        const done = (r: { ok: boolean; error?: string }) => { if (!settled) { settled = true; clearTimeout(t); asked.delete(id); res(r) } }
+        const t = setTimeout(() => done({ ok: false, error: 'no answer from the launcher' }), INPUT_ANSWER_MS)
+        asked.set(id, done)
+        try { c.write(JSON.stringify({ op: 'input', id, line }) + '\n') } catch { done({ ok: false, error: 'the launcher connection is gone' }) }
+      }),
+      closeInput: () => { try { (c as net.Socket | null)?.write(JSON.stringify({ op: 'close-input' }) + '\n') } catch {} },
       events: {
         async *[Symbol.asyncIterator]() {
           while (true) {
@@ -310,6 +376,15 @@ export async function codexExport(sock: string): Promise<string | null | undefin
   if (!e) return undefined
   if (e.none) return null
   return typeof e.b64 === 'string' ? Buffer.from(e.b64, 'base64').toString('utf8') : undefined
+}
+
+/** Admin's "AI only" restart (mycel-launcher ending.go restartOp): the launcher refuses new turns, ends the running ones
+ * with the reason "restart" and exits; its supervisor starts it again. The number of turns that ran, or null when it did
+ * not answer (an older launcher answers "unknown op" or nothing). */
+export async function launcherRestart(sock: string, timeoutMs = 5000): Promise<{ live: number } | null> {
+  const { events } = await exchange(sock, { op: 'restart' }, (e) => e.ev === 'restarting' || e.ev === 'error', timeoutMs)
+  const e = events.find((x) => x.ev === 'restarting')
+  return e ? { live: typeof e.live === 'number' ? e.live : 0 } : null
 }
 
 /** The launcher's own report on its sandbox, cgroups and firewall check (`{"op":"status"}`, Linux launchers; see

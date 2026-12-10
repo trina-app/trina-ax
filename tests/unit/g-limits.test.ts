@@ -12,6 +12,7 @@ import {
   setAvailableMemoryForTests, setLimitsPlatformForTests, setPlanForTests, turnMemoryEstimateMiB, typstJobs, whisperThreads,
 } from '../../server/src/system/limits'
 import { setSetting } from '../../server/src/admin/settings'
+import { AUTH_MESSAGES } from '../../server/src/auth/messages'
 import { OWNER_PW, addMember, harness, withOwner, type Client, type Harness } from './a-lib'
 import { WORK } from '../lib/env'
 
@@ -85,7 +86,7 @@ describe('resource caps (L10)', () => {
     // one core less than the budget, at most 4 (one whisper.cpp at a time: jobs/whisper-turns.ts)
     expect(whisperThreads()).toBe(Math.max(2, Math.min(4, cpuBudget() - 1)))
     expect(typstJobs()).toBe(2)
-    expect(inProcessParseMax()).toBe(32 * 1024 * 1024)
+    expect(inProcessParseMax()).toBe(200 * 1024 * 1024)
     expect(readMaxBytes()).toBe(64 * 1024 * 1024)
     expect(backupRetentionDays()).toBe(3)
     // a 2-core box gives whisper.cpp both (QA 2026-11-01: 179 s instead of 226 s for 2 minutes of speech)
@@ -95,9 +96,11 @@ describe('resource caps (L10)', () => {
     expect(whisperThreads()).toBe(1)
     expect(rgThreads()).toBe(1)
   })
-  test('spreadsheets and Hangul files above 32 MB are not parsed in the server process (where limits apply)', async () => {
+  test('spreadsheets and Hangul files above 200 MB are not given to the office worker (where limits apply)', async () => {
     setLimitsPlatformForTests('linux')
-    const big = new Uint8Array(33 * 1024 * 1024)
+    // 33 MB was refused before 2026-11-18 (docs/decisions/20261118-limits-office-read.md): now the worker reads it
+    await expect(extractText('a.hwp', new Uint8Array(33 * 1024 * 1024), { pandoc: null, pdftotext: null })).rejects.not.toThrow(TOO_BIG_IN_PROCESS)
+    const big = new Uint8Array(200 * 1024 * 1024 + 1)
     for (const name of ['a.xlsx', 'a.xls', 'a.ods', 'a.hwp', 'a.hwpx']) await expect(extractText(name, big, { pandoc: null, pdftotext: null })).rejects.toThrow(TOO_BIG_IN_PROCESS)
     setLimitsPlatformForTests('darwin')
     setPlanForTests(null)
@@ -154,12 +157,27 @@ describe('memory: queued answers wait while memory is short', () => {
     setAvailableMemoryForTests(0)
     expect(memoryAdmission(0, 3)).toBe(1) // nothing runs: one always may, so a small machine still answers
     expect(memoryAdmission(1, 3)).toBe(1)
+    // no slot in use, but idle engines are up (answers waiting for a person): none more starts without memory
+    expect(memoryAdmission(0, 3, 2)).toBe(0)
+    setAvailableMemoryForTests(MEMORY_HEADROOM_MIB + est + 1)
+    expect(memoryAdmission(0, 3, 2)).toBe(1)
   })
   test('with a plan the estimate is its per-answer high mark', () => {
     setPlanForTests(plan({ memoryMiB: 4096, maxConcurrency: 3 }))
     expect(turnMemoryEstimateMiB()).toBe(planLimits(plan({ memoryMiB: 4096, maxConcurrency: 3 })).turnHighMiB)
     setAvailableMemoryForTests(MEMORY_HEADROOM_MIB + 2 * turnMemoryEstimateMiB())
     expect(memoryAdmission(0, 3)).toBe(2)
+  })
+  test('a plan without its memory figures (older or partial record) uses the estimate: answers still start (#254 queue)', () => {
+    setLimitsPlatformForTests('linux')
+    setPlanForTests({ storageGiB: 10 } as never)
+    expect(turnMemoryEstimateMiB()).toBe(TURN_MEMORY_ESTIMATE_MIB)
+    setAvailableMemoryForTests(MEMORY_HEADROOM_MIB + 10 * TURN_MEMORY_ESTIMATE_MIB)
+    expect(memoryAdmission(0, 3)).toBe(3)
+    setAvailableMemoryForTests(0)
+    expect(memoryAdmission(0, 3)).toBe(1)
+    setPlanForTests(undefined)
+    setLimitsPlatformForTests(null)
   })
   test('a Mac without a plan, or unknown memory, keeps the concurrency limit', () => {
     setLimitsPlatformForTests('darwin')
@@ -192,16 +210,27 @@ describe('seats (BIZ-01, UX-14)', () => {
     const acc = await anon.try('POST', `/api/invites/${inv.token}/accept`, { username: 'otto', name: 'Otto', password: 'quiet river stone 9' })
     expect(acc.status).toBe(409)
     expect(acc.body.error.code).toBe('plan_limit')
-    expect(acc.body.error.params).toMatchObject({ reason: 'seat_limit', limit: 3, manageUrl: 'https://app.teamax.example/billing' })
-    expect(acc.body.error.message).toContain('3')
+    expect(acc.body.error.params).toMatchObject({ reason: 'seat_limit', limit: 3 })
+    // the person accepting is not on the team: told to let whoever invited them know, never the admin's message with
+    // the billing link (QA TC-489)
+    expect(acc.body.error.params.manageUrl).toBeUndefined()
+    expect(acc.body.error.message).not.toContain('https://')
+    expect(Object.values(AUTH_MESSAGES.inviteTeamFull)).toContain(acc.body.error.message)
+    // the invite page says so before the form (as the team link): still valid, full, no inviter name
+    expect(await anon.call('GET', `/api/invites/${inv.token}`)).toMatchObject({ valid: true, full: true, inviterName: null })
     expect((await owner.call('GET', '/api/admin/invites')).items.find((i: any) => i.id === inv.invite.id).usedAt).toBeNull()
     expect((await owner.try('POST', '/api/admin/invites', { role: 'member' })).status).toBe(409)
     const add = await owner.try('POST', '/api/admin/users', { username: 'paul', name: 'Paul', role: 'member' })
     expect(add.status).toBe(409)
     expect(add.body.error.params.reason).toBe('seat_limit')
+    // the admin's refusal says to change the plan and says so in a flag: a store app words it itself (web/src/lib/api.ts
+    // storeSafeError); the invitee's refusal above carries no such flag
+    expect(add.body.error.params.changePlan).toBe(true)
+    expect(acc.body.error.params.changePlan).toBeUndefined()
     // disabled accounts do not count: disabling one frees a seat, enabling it again needs a free one
     await owner.call('PATCH', `/api/admin/users/${m1.id}`, { status: 'disabled' })
     expect(seatsUsed(h.ctx.db)).toBe(2)
+    expect(await anon.call('GET', `/api/invites/${inv.token}`)).toMatchObject({ valid: true, full: false })
     expect((await anon.try('POST', `/api/invites/${inv.token}/accept`, { username: 'otto', name: 'Otto', password: 'quiet river stone 9' })).status).toBe(201)
     const again = await owner.try('PATCH', `/api/admin/users/${m1.id}`, { status: 'active' })
     expect(again.status).toBe(409)

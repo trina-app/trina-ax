@@ -22,7 +22,7 @@ describe('a fresh install speaks English', () => {
   test('default language, setup status, messages before setup', async () => {
     expect(DEFAULT_LOCALE).toBe('en')
     expect(teamDefaultLocale(h.ctx.db)).toBe('en')
-    expect(await h.client().call('GET', '/api/setup')).toEqual({ needed: true, teamName: null, defaultLocale: 'en' })
+    expect(await h.client().call('GET', '/api/setup')).toEqual({ needed: true, teamName: null, defaultLocale: 'en', ownerRecoveryUrl: null })
     // a Korean browser does not turn the server's messages Korean
     const bad = await h.client().try('POST', '/api/setup', { setupToken: 'x'.repeat(32), teamName: 'Acme', owner }, { 'accept-language': 'ko-KR,ko;q=0.9' })
     expect(bad.status).toBe(403)
@@ -43,7 +43,7 @@ describe('a fresh install speaks English', () => {
     expect(r.me.team.defaultLocale).toBe('en')
     expect(r.me.user).toMatchObject({ locale: 'en', localeChoice: null })
     // the team's name is never in the public setup status (security round 4: it told the internet the team was set up)
-    expect(await h.client().call('GET', '/api/setup')).toEqual({ needed: false, teamName: null, defaultLocale: 'en' })
+    expect(await h.client().call('GET', '/api/setup')).toEqual({ needed: false, teamName: null, defaultLocale: 'en', ownerRecoveryUrl: null })
     // a wrong password before sign-in: English, the team default
     const fail = await h.client().try('POST', '/api/auth/login', { username: 'olga', password: 'wrong wrong wrong' }, { 'accept-language': 'ko' })
     expect(fail.status).toBe(401)
@@ -123,14 +123,35 @@ describe('own choice, team default and followers', () => {
       { username: 'erin', locale: 'en', f: 0 },
       { username: 'olga', locale: 'ko', f: 1 },
     ])
+
+    // every change to a person's language left one audit row: who, for whom, before -> after and the source (a QA run
+    // saw an owner's "follow the team" turn into "en" with no trace of who or what did it)
+    const F = (locale: string, followsTeam: boolean) => ({ locale, followsTeam })
+    const log = (h.ctx.db.query("SELECT actor_id, target, detail FROM audit_log WHERE action = 'user.locale' ORDER BY id").all() as { actor_id: string | null; target: string; detail: string }[])
+      .map((r) => ({ actor: r.actor_id, for: r.target, ...JSON.parse(r.detail) }))
+    expect(log).toEqual([
+      // the owner moved the team default ko -> id: each follower moved with it (source system, actor = the owner)
+      { actor: 'olga', for: 'olga', source: 'system', from: F('ko', true), to: F('id', true) },
+      { actor: 'olga', for: 'bob', source: 'system', from: F('ko', true), to: F('id', true) },
+      { actor: 'olga', for: 'ben', source: 'system', from: F('ko', true), to: F('id', true) },
+      { actor: 'bob', for: 'bob', source: 'self', from: F('id', true), to: F('en', false) },
+      { actor: 'olga', for: 'olga', source: 'system', from: F('id', true), to: F('ko', true) },
+      { actor: 'olga', for: 'ben', source: 'system', from: F('id', true), to: F('ko', true) },
+      { actor: 'bob', for: 'bob', source: 'self', from: F('en', false), to: F('ko', true) },
+      { actor: 'olga', for: 'erin', source: 'admin', from: F('id', false), to: F('ko', true) },
+      { actor: 'olga', for: 'erin', source: 'admin', from: F('ko', true), to: F('en', false) },
+    ])
+    // the same choice again changes nothing and writes nothing
+    await bob.client.call('PATCH', '/api/me', { locale: null })
+    expect((h.ctx.db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'user.locale'").get() as { n: number }).n).toBe(log.length)
   })
 
   test('conflict copies and restored names use the team default language', async () => {
     const { conflictCopyName } = await import('../../server/src/files/store')
     const d = new Date(2026, 9, 21, 10, 0)
-    expect(conflictCopyName('plan.md', 'Bob', d)).toBe('plan (conflict copy - Bob 2026-10-21 10.00).md')
-    expect(conflictCopyName('plan.md', 'Bob', d, 'ko')).toBe('plan (충돌 사본 - Bob 2026-10-21 10.00).md')
-    expect(conflictCopyName('plan.md', 'Bob', d, 'id')).toBe('plan (salinan konflik - Bob 2026-10-21 10.00).md')
+    expect(conflictCopyName('plan.md', 'Bob', d)).toBe('plan (edited at the same time - Bob 2026-10-21 10.00).md')
+    expect(conflictCopyName('plan.md', 'Bob', d, 'ko')).toBe('plan (동시에 고친 사본 - Bob 2026-10-21 10.00).md')
+    expect(conflictCopyName('plan.md', 'Bob', d, 'id')).toBe('plan (diubah bersamaan - Bob 2026-10-21 10.00).md')
   })
 })
 
@@ -166,6 +187,10 @@ describe('migration 102 on an existing database', () => {
       db.exec("INSERT INTO users (id, username, name, role, locale, locale_follows_team) VALUES ('new', 'new', 'New', 'member', 'ko', 1)")
       syncFollowingLocales(db)
       expect(db.query("SELECT locale FROM users WHERE id = 'new'").get()).toEqual({ locale: 'id' })
+      // ... and that catch-up is audited as the server's own change (no actor)
+      expect(db.query("SELECT actor_id, target, detail FROM audit_log WHERE action = 'user.locale'").all()).toEqual([
+        { actor_id: null, target: 'new', detail: JSON.stringify({ source: 'system', from: { locale: 'ko', followsTeam: true }, to: { locale: 'id', followsTeam: true } }) },
+      ])
     } finally {
       db.close()
     }

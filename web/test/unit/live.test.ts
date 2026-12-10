@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import type { Me, ServerEvent } from '@mycel/shared/api'
 import { t } from '../../src/i18n'
 import { setNavigator } from '../../src/lib/nav'
-import { dispatch } from '../../src/store/live'
+import { dispatch, serverHello } from '../../src/store/live'
 import { useSession } from '../../src/store/session'
 import { usePeople } from '../../src/store/people'
 import { useUi } from '../../src/store/ui'
@@ -54,14 +54,49 @@ describe('skill_changed', () => {
     setNavigator((to) => went.push(to))
     useUi.setState({ toasts: [] })
     try {
-      dispatch(changed('/files?view=trash'))
-      // a notice from before this change still says the chats' /trash, with the same button
-      dispatch(changed('/trash'))
-      dispatch(changed('/files?path=skills&select=skills%2Fweekly.md&history=skills%2Fweekly.md'))
-      const actions = useUi.getState().toasts.map((x) => x.action!)
+      // each on its own (the same words twice fold into one notice: store/ui.ts)
+      const actions = ['/files?view=trash', '/trash', '/files?path=skills&select=skills%2Fweekly.md&history=skills%2Fweekly.md'].map((link) => {
+        useUi.setState({ toasts: [] })
+        // a notice from before this change still says the chats' /trash, with the same button
+        dispatch(changed(link))
+        return useUi.getState().toasts[0]!.action!
+      })
       expect(actions.map((a) => a.label)).toEqual([t('notice.open'), t('notice.open'), t('notice.openHistory')])
       actions[0]!.run()
       expect(went).toEqual(['/files?view=trash'])
     } finally { setNavigator(null); useUi.setState({ toasts: [] }) }
+  })
+})
+
+describe('browser_ask', () => {
+  test('an MCP app waiting for my OK: the sentence in my language with the app name, and Open goes to its page', () => {
+    const went: string[] = []
+    setNavigator((to) => went.push(to))
+    useUi.setState({ toasts: [] })
+    try {
+      dispatch({ type: 'notice', seq: 10, at: Date.now(), data: { level: 'info', code: 'browser_ask', message: 'Claude Code', link: '/browser-ask/' + 'a'.repeat(32) } })
+      const [toast] = useUi.getState().toasts
+      expect(toast!.text).toBe(t('notice.browserAsk', { name: 'Claude Code' }))
+      expect(toast!.action!.label).toBe(t('notice.open'))
+      toast!.action!.run()
+      expect(went).toEqual(['/browser-ask/' + 'a'.repeat(32)])
+    } finally { setNavigator(null); useUi.setState({ toasts: [] }) }
+  })
+})
+
+describe('server hello', () => {
+  test('a newer server version says "a new version is ready" once, however often the socket reconnects (QA TC-273)', () => {
+    useUi.setState({ toasts: [], updateReady: false })
+    const notices = () => useUi.getState().toasts.filter((x) => x.text === t('update.ready')).length
+    serverHello('1.0.0')
+    expect(notices()).toBe(0)
+    serverHello('1.0.0')
+    expect(notices()).toBe(0)
+    serverHello('1.1.0')
+    serverHello('1.1.0')
+    serverHello('1.1.0')
+    serverHello('1.2.0')
+    expect(notices()).toBe(1)
+    expect(useUi.getState().updateReady).toBe(true)
   })
 })

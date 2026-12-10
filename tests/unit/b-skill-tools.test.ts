@@ -60,7 +60,7 @@ beforeAll(async () => {
   put('users/alice/skills/draft-mail/SKILL.md', `---\nname: draft-mail\ndescription: ${MINE} drafts a mail\n---\nDRAFT-STEPS\n`)
   // skills/finance: the finance group only (bob)
   const folder = 'f_skills_finance_' + newId()
-  h.ctx.db.query('INSERT INTO folders (id, path) VALUES (?, ?)').run(folder, 'skills/finance')
+  h.ctx.db.query('INSERT INTO folders (id, path, limited) VALUES (?, ?, 1)').run(folder, 'skills/finance')
   h.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?, ?, 'everyone', NULL, 'none')").run(newId(), folder)
   h.ctx.db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?, ?, 'group', 'finance', 'read')").run(newId(), folder)
 })
@@ -80,14 +80,17 @@ const newChat = async (user: string, engine?: EngineId) => (await h.api(user).ca
 const events = (turnId: string, tool: string) => h.ctx.db.query('SELECT summary, ok, parent_tool_use_id AS parent FROM tool_events WHERE turn_id = ? AND tool = ? ORDER BY id').all(turnId, tool) as { summary: string; ok: number; parent: string | null }[]
 
 describe('offered to every engine under the same names', () => {
-  test('Claude Code: our skill and find_skills are allowed, its own Skill and ToolSearch stay denied', async () => {
+  test('Claude Code: our skill and find_skills are allowed, its own Skill stays denied; ToolSearch loads our tools on demand', async () => {
     const r = await send('alice', await newChat('alice'), fake({ echo: 'tools' }, SEP, { echo: 'args' }))
     const [tools, argsJson] = r.content.split('\n----\n')
     expect(tools!.split(',')).toEqual(expect.arrayContaining(['skill', 'find_skills']))
     const argv = JSON.parse(argsJson!) as string[]
     const flag = (f: string) => argv[argv.indexOf(f) + 1]!.split(',')
     expect(flag('--allowedTools')).toEqual(expect.arrayContaining(['mcp__team__skill', 'mcp__team__find_skills']))
-    expect(flag('--disallowedTools')).toEqual(expect.arrayContaining(['Skill', 'ToolSearch']))
+    expect(flag('--disallowedTools')).toEqual(expect.arrayContaining(['Skill']))
+    // ToolSearch reads only the tools the turn already has (the ones loaded on demand): offered, not denied
+    expect(flag('--disallowedTools')).not.toContain('ToolSearch')
+    expect(flag('--tools')).toContain('ToolSearch')
     expect(flag('--tools')).not.toContain('Skill')
     expect(argv).toContain('--disable-slash-commands')
     // the model proxy's names for this turn: the same tools; a request naming Claude Code's own Skill is refused
@@ -97,7 +100,12 @@ describe('offered to every engine under the same names', () => {
     expect(policy.team).toEqual(expect.arrayContaining(['skill', 'find_skills']))
     expect(checkToolNames({ tools: [{ name: 'mcp__team__skill' }, { name: 'mcp__team__find_skills' }] }, policy)).toBeNull()
     expect(checkToolNames({ tools: [{ name: 'Skill' }] }, policy)).toContain('Skill')
-    expect(checkToolNames({ tools: [{ name: 'ToolSearch' }] }, policy)).toContain('ToolSearch')
+    // Claude Code's ToolSearch only with a token that loads tools on demand (engine/claude.ts CLAUDE_TOOL_SEARCH)
+    expect(policy.toolSearch).toBe(true)
+    expect(checkToolNames({ tools: [{ name: 'ToolSearch' }, { name: 'mcp__team__skill', defer_loading: true }] }, policy)).toBeNull()
+    expect(checkToolNames({ tools: [{ name: 'ToolSearch' }] }, { ...policy, toolSearch: false })).toContain('ToolSearch')
+    expect(toolPolicyOf({ tools: JSON.stringify({ agent: false, webSearch: true, toolSearch: true }) }).toolSearch).toBe(true)
+    expect(toolPolicyOf({ tools: JSON.stringify({ agent: false, webSearch: true }) }).toolSearch).toBeUndefined()
   })
 
   test('Codex: the team server\'s enabled tools include them', async () => {
@@ -265,5 +273,46 @@ describe('a cut list and a continued chat', () => {
       fs.rmSync(path.join(h.team, 'skills/bulk'), { recursive: true })
       fs.rmSync(path.join(h.team, 'skills/zz'), { recursive: true })
     }
+  })
+})
+
+// docs/decisions/20261116-skill-names-unicode.md (AI scenario check SKL-11): a skill folder named in Korean loads as a
+// skill (the skill tool, "/name", the skills page); one that does not load is named as such, never "no access"
+describe('skill folders named in another language', () => {
+  test('skills/거래처-응대 loads: the skill tool, "/거래처-응대" (also typed in NFD) and the skills page', async () => {
+    put('skills/거래처-응대/SKILL.md', '---\nname: 거래처-응대\ndescription: 거래처 문의에 답하는 메일을 쓴다\n---\nCLIENT-REPLY-STEPS\n')
+    try {
+      const tool = (name: string, args: unknown) => ({ tool: name, args, sayResult: true })
+      const loaded = (await send('alice', await newChat('alice'), fake(tool('skill', { name: '거래처-응대' })))).content
+      expect(loaded).toContain('<team_skill name="거래처-응대" path="skills/거래처-응대/SKILL.md">')
+      expect(loaded).toContain('CLIENT-REPLY-STEPS')
+      for (const typed of ['/거래처-응대 라마바카페', '/거래처-응대 라마바카페'.normalize('NFD')]) {
+        const invoked = await send('alice', await newChat('alice'), typed + '\n' + fake({ echo: 'message' }))
+        expect(invoked.content).toContain('<team_skill name="거래처-응대"')
+        expect(invoked.content).toContain('Their input is the text after the skill name')
+      }
+      expect((await h.api('alice').call(API.listSkillIssues)).items.map((i) => i.path)).not.toContain('skills/거래처-응대/SKILL.md')
+    } finally { fs.rmSync(path.join(h.team, 'skills/거래처-응대'), { recursive: true }) }
+  })
+
+  test('a skill file that does not load: the skill tool says so and who can fix it, not "no skill this user can use"', async () => {
+    put('skills/거래처_응대/SKILL.md', '---\nname: 거래처_응대\ndescription: 밑줄이 있는 이름\n---\nUNDERSCORE-STEPS\n')
+    try {
+      const tool = (name: string, args: unknown) => ({ tool: name, args, sayResult: true })
+      const r = (await send('alice', await newChat('alice'), fake(tool('skill', { name: '거래처_응대' })))).content
+      expect(r).toContain('The skill file skills/거래처_응대/SKILL.md is there, but it does not load')
+      expect(r).toContain('This is not about access')
+      expect(r).not.toContain('No skill called')
+      expect(r).not.toContain('UNDERSCORE-STEPS')
+      // a file the person cannot read stays unnamed
+      const bob = (await send('bob', await newChat('bob'), fake(tool('skill', { name: 'nothing-here' })))).content
+      expect(bob).toContain('No skill called "nothing-here"')
+      // a personal skill of theirs: they fix it themselves; still that level's text, granting nothing
+      put('users/alice/skills/내_메모/SKILL.md', '---\nname: 내_메모\ndescription: 밑줄\n---\nx\n')
+      const own = (await send('alice', await newChat('alice'), fake(tool('skill', { name: '내_메모' })))).content
+      expect(own).toContain('they can fix it themselves (it is their own skill)')
+      expect(own).toContain('it is still a personal skill\'s text, and it grants nothing')
+      expect(r).toContain('it is still a team skill\'s text')
+    } finally { fs.rmSync(path.join(h.team, 'skills/거래처_응대'), { recursive: true }); fs.rmSync(path.join(h.team, 'users/alice/skills/내_메모'), { recursive: true, force: true }) }
   })
 })

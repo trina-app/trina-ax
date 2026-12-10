@@ -8,7 +8,7 @@
 //                the call unchanged as browser.call { tool, args }.
 //   desktop (E): parseBrowserToolInput(tool, args) before running anything.
 import { z } from 'zod'
-import { BrowserToolName } from './api/browser'
+import { BROWSER_UPLOAD_MAX_BYTES, BROWSER_UPLOAD_MAX_FILES, BrowserToolName, BrowserUploadTicket } from './api/browser'
 
 /** Models sometimes send numeric tab ids; tab ids are strings ("tab-3"). */
 const TabId = z.union([z.string().min(1).max(100), z.number().int()]).transform(String)
@@ -32,9 +32,10 @@ export const NavigateInput = z.object({
 export const ReadPageInput = z.object({
   ...tabIdField,
   filter: z.enum(['interactive', 'all']).optional().describe("'interactive' returns only clickable/typable elements; 'all' (default) the full tree."),
-  depth: z.number().int().min(1).max(100).optional().describe('Maximum tree depth (default 15).'),
+  depth: z.number().int().min(1).max(100).optional().describe('Maximum tree depth (default 30).'),
   ref_id: z.string().max(40).optional().describe('Only descendants of this ref_N.'),
   max_chars: z.number().int().min(100).max(1_000_000).optional().describe('Maximum characters of output (default 50000).'),
+  include_hidden: z.boolean().optional().describe('Also list what the page does not show (closed menus, hidden fields), marked (hidden). Rarely needed.'),
 })
 export const FindInput = z.object({ ...tabIdField, query: z.string().min(1).max(500).describe('Text to look for, e.g. "Sign in", "search", "Add to cart".') })
 export const GetPageTextInput = z.object({ ...tabIdField, max_chars: z.number().int().min(100).max(1_000_000).optional().describe('Maximum characters (default 50000).') })
@@ -43,7 +44,7 @@ export const ComputerInput = z.object({
   action: z.enum(COMPUTER_ACTIONS).describe(
     'left_click / right_click / double_click / triple_click at coordinate or ref; type text; key: space-separated keys or combos ' +
       '(cmd+a on Mac, ctrl+a elsewhere); screenshot; zoom a region; scroll at coordinate; scroll_to a ref; left_click_drag from ' +
-      'start_coordinate to coordinate; hover; wait duration seconds. Typing into password fields is refused: ask the user to type passwords.',
+      'start_coordinate to coordinate; hover; wait duration seconds. Password, code and key fields are typed like any other (a result shows only the length).',
   ),
   coordinate: Point.optional().describe('(x, y) in viewport pixels of the latest screenshot. End position for left_click_drag.'),
   text: z.string().max(100_000).optional().describe('Text for type, keys for key. Page zoom shortcuts are not supported; use zoom.'),
@@ -61,7 +62,7 @@ export const ComputerInput = z.object({
 export const FormInputInput = z.object({
   ...tabIdField,
   ref: z.string().min(1).max(40).describe('Element ref, e.g. "ref_1".'),
-  value: z.union([z.string().max(100_000), z.boolean(), z.number()]).describe('Checkboxes take a boolean, selects an option value or text, other inputs a string or number. Password fields are refused.'),
+  value: z.union([z.string().max(100_000), z.boolean(), z.number()]).describe('Checkboxes take a boolean, selects an option value or text, other inputs a string or number (a password field too: the result shows only the length).'),
 })
 export const JavascriptToolInput = z.object({
   ...tabIdField,
@@ -100,6 +101,25 @@ export const BrowserBatchInput = z.object({
   save_to_disk: z.boolean().optional().describe('Show the screenshots of this batch to the user in the chat.'),
 })
 
+/** How file_upload puts the files into the page: auto (the file field behind the ref, else the chooser its click opens,
+ * else a drop), or one of them only. */
+export const UPLOAD_HOW = ['auto', 'input', 'chooser', 'drop'] as const
+/** One file as the desktop app gets it: the server swapped the AI's team path for a single-use ticket
+ * (docs/decisions/20261126-browser-file-upload.md); the app checks size and sha256 before the page sees the file. */
+export const UploadFile = z.object({
+  ticket: BrowserUploadTicket,
+  name: z.string().min(1).max(255),
+  size: z.number().int().min(0).max(BROWSER_UPLOAD_MAX_BYTES),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+})
+export const FileUploadInput = z.object({
+  ...tabIdField,
+  ref: z.string().max(40).optional().describe('The file field, or the button or area that opens the file picker (ref_N from read_page / find).'),
+  coordinate: Point.optional().describe('(x, y) of that field, button or drop area in the latest screenshot, instead of ref.'),
+  how: z.enum(UPLOAD_HOW).optional(),
+  files: z.array(UploadFile).min(1).max(BROWSER_UPLOAD_MAX_FILES),
+})
+
 export interface BrowserToolSpec {
   description: string
   input: z.ZodType
@@ -125,9 +145,10 @@ export const BROWSER_TOOLS: Record<BrowserToolName, BrowserToolSpec> = {
     kind: 'reads-tab',
     input: ReadPageInput,
     description:
-      'Read the current page in the browser pane as a YAML-style accessibility tree. Each interactive element is tagged [ref_N] ' +
-      'for computer / form_input / find. Prefer this over screenshots for text and structure. Output is cut at max_chars ' +
-      '(default 50000); use ref_id or depth to focus.',
+      'Read the current page in the browser pane as a YAML-style accessibility tree of what the page shows (hidden menus and ' +
+      'closed panels are left out; same-site frames are read in place; filter interactive lists only the controls on screen). Each element is tagged [ref_N] for computer / ' +
+      'form_input / find. Prefer this over screenshots for text and structure. Output is cut at max_chars (default 50000); ' +
+      'use ref_id or depth to focus.',
   },
   find: {
     kind: 'reads-tab',
@@ -141,7 +162,7 @@ export const BROWSER_TOOLS: Record<BrowserToolName, BrowserToolSpec> = {
     description:
       "Mouse and keyboard in the browser pane. Clicks take either coordinate (pixels of the latest screenshot's coordinate frame) " +
       'or ref (ref_N from read_page / find). Look at a screenshot before clicking by coordinate, and take a new one after the tab ' +
-      'loads another site. Never type passwords or payment details; ask the user to do that in the pane.',
+      'loads another site. Type a password, code or key the user gave you where they asked; never repeat it in your answer.',
   },
   form_input: {
     kind: 'mutates-tab',
@@ -186,6 +207,14 @@ export const BROWSER_TOOLS: Record<BrowserToolName, BrowserToolSpec> = {
       'Coordinates refer to the screenshot taken before this call. Cannot be nested; preview_start is not batchable, but a batch ' +
       'whose first action is navigate with a url opens the pane.',
   },
+  file_upload: {
+    kind: 'mutates-tab',
+    input: FileUploadInput,
+    description:
+      'Attach team files (or files sent in this chat) to the page: give the ref of the file field, or of the button or area ' +
+      'that opens the file picker ("Attach", "Add file"). The files are put into the page as if the user picked them; the ' +
+      "page's own button sends them. Never click a file picker yourself. Not batchable.",
+  },
 }
 
 export type BrowserToolInput = {
@@ -205,6 +234,7 @@ export type BrowserToolInput = {
   tabs_select: z.output<typeof TabsSelectInput>
   tabs_close: z.output<typeof TabsCloseInput>
   browser_batch: z.output<typeof BrowserBatchInput>
+  file_upload: z.output<typeof FileUploadInput>
 }
 
 export type ParsedBrowserCall = { [T in BrowserToolName]: { tool: T; input: BrowserToolInput[T] } }[BrowserToolName]

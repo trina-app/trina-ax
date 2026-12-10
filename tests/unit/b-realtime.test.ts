@@ -2,7 +2,7 @@
 // WebSocket endpoint over a real Bun server (auth, Origin, bearer subprotocol, replace, resume, reset, resync).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { WsClose, uuidv7, type ServerEventInput, type ServerFrame } from '@mycel/shared/api'
-import { Hub } from '../../server/src/realtime/hub'
+import { Hub, WINDOW_OF_ANOTHER_SIGN_IN } from '../../server/src/realtime/hub'
 import type { AppContext } from '../../server/src/context'
 import type { AuthInfo, RealtimeConn } from '../../server/src/services'
 import { silentLogger } from '../../server/src/log'
@@ -28,7 +28,8 @@ class MemConn implements RealtimeConn {
   events() { return this.sent.filter((f) => 'seq' in f && f.type !== 'hello' && f.type !== 'resync' && f.type !== 'reset') as Extract<ServerFrame, { at: number }>[] }
 }
 
-const auth = (id: string, via: 'cookie' | 'bearer' = 'cookie'): AuthInfo => ({ user: { id, username: id, name: id, role: 'member', locale: 'ko', mustChangePassword: false }, session: { id: uuidv7(), client: 'web' }, via })
+/** one sign-in per person (`x-session` names another one of theirs) */
+const auth = (id: string, via: 'cookie' | 'bearer' = 'cookie', session = 's1'): AuthInfo => ({ user: { id, username: id, name: id, role: 'member', locale: 'ko', mustChangePassword: false }, session: { id: `${id}-${session}`, client: 'web' }, via })
 function fakeCtx(): AppContext {
   return {
     log: silentLogger, epoch: 'epoch-1', version: '0.0.0-test', config: { publicOrigins: ['https://acme.treesoop.com'] },
@@ -38,7 +39,7 @@ function fakeCtx(): AppContext {
           const b = /^Bearer (\w+)$/.exec(req.headers.get('authorization') ?? '')?.[1]
           if (b) return auth(b, 'bearer')
           const u = req.headers.get('x-user')
-          return u ? auth(u) : null
+          return u ? auth(u, 'cookie', req.headers.get('x-session') ?? 's1') : null
         },
         async verifyPassword() { return false },
       },
@@ -52,6 +53,8 @@ const connect = async (hub: Hub, user: string | null, q: string, h: Record<strin
   await hub.attach(c, new Request(`http://team.localhost/api/ws?${q}`, { headers }), { ip: null, via: 'test' })
   return c
 }
+/** the person still sees every chat (a hub without a chat runtime refuses: the replay becomes a resync) */
+const SEES_CHAT = () => true
 const delta = (messageId: string, offset: number, text: string): ServerEventInput => ({ type: 'message.delta', data: { chatId: uuidv7(), messageId, offset, text } })
 const notice = (n: number): ServerEventInput => ({ type: 'notice', data: { level: 'info', code: 'n' + n, message: 'm' } })
 
@@ -113,7 +116,7 @@ describe('hub', () => {
   })
 
   test('consecutive deltas of one message are kept as one entry with the newest seq; replay covers the gap by offset', async () => {
-    const hub = new Hub(fakeCtx())
+    const hub = new Hub(fakeCtx(), { chatVisible: SEES_CHAT })
     const m = uuidv7()
     const live = await connect(hub, 'alice', 'windowId=win-alice-1')
     hub.publish('alice', delta(m, 0, 'Hel'))
@@ -128,8 +131,24 @@ describe('hub', () => {
     hub.close()
   })
 
+  test('a chat\'s events are replayed only while the person still sees the chat; with nothing to judge it by, resync (TC-3788)', async () => {
+    const seen = new Set<string>()
+    const m = uuidv7()
+    for (const [name, o] of [['no chat runtime', {}], ['taken out', { chatVisible: () => false }], ['still in', { chatVisible: (u: string) => { seen.add(u); return true } }]] as const) {
+      const hub = new Hub(fakeCtx(), o)
+      hub.publish('alice', notice(1))
+      hub.publish('alice', delta(m, 0, 'SECRET'))
+      const r = await connect(hub, 'alice', 'windowId=win-alice-9&epoch=epoch-1&after=1')
+      const types = r.sent.map((f) => f.type)
+      if (name === 'still in') expect({ name, types }).toEqual({ name, types: ['hello', 'message.delta'] })
+      else expect({ name, types, leaks: JSON.stringify(r.sent).includes('SECRET') }).toEqual({ name, types: ['hello', 'resync'], leaks: false })
+      hub.close()
+    }
+    expect([...seen]).toEqual(['alice'])
+  })
+
   test('a reset delta is not merged into the deltas before it; the deltas after it merge into it', async () => {
-    const hub = new Hub(fakeCtx())
+    const hub = new Hub(fakeCtx(), { chatVisible: SEES_CHAT })
     const m = uuidv7()
     hub.publish('alice', delta(m, 0, 'Hello'))
     hub.publish('alice', { type: 'message.delta', data: { chatId: uuidv7(), messageId: m, offset: 0, text: '', reset: true } })
@@ -176,6 +195,37 @@ describe('hub', () => {
     hub.close()
   })
 
+  test('another sign-in of the person never takes a window id over (docs/decisions/20261201-window-session-binding.md)', async () => {
+    const live = new Set(['alice-s1', 'alice-s2'])
+    const hub = new Hub(fakeCtx(), { sessionLive: (sid) => live.has(sid) })
+    const a = await connect(hub, 'alice', 'windowId=win-alice-1')
+    // a second sign-in with the same id: refused with 4409, the first window stays and keeps its events
+    const thief = await connect(hub, 'alice', 'windowId=win-alice-1', { 'x-session': 's2' })
+    expect(thief.closed).toMatchObject({ code: WsClose.replaced, reason: WINDOW_OF_ANOTHER_SIGN_IN })
+    expect(thief.sent.some((f) => f.type === 'hello')).toBe(false)
+    expect(a.closed).toBeNull()
+    expect(hub.windowOwner('alice', 'win-alice-1')).toBe('alice-s1')
+    // nor a buffered browser.call acked from another window of the person (it is still replayed to its window)
+    const w2 = await connect(hub, 'alice', 'windowId=win-alice-2')
+    hub.publishTo('alice', 'win-alice-1', { type: 'browser.call', data: { windowId: 'win-alice-1', call: { callId: 'c9', turnId: uuidv7(), chatId: uuidv7(), tool: 'navigate', args: { url: 'https://example.com' }, deadline: Date.now() + 1000 } } })
+    w2.receive({ type: 'browser.ack', callId: 'c9' })
+    a.close(1006)
+    const back = await connect(hub, 'alice', 'windowId=win-alice-1&epoch=epoch-1&after=0')
+    expect(back.events().map((e) => (e.type === 'browser.call' ? e.data.call.callId : e.type))).toEqual(['c9'])
+    // the first sign-in ends: its ids are let go, and the second may use the id
+    hub.disconnectSession('alice-s1', 'logout')
+    expect(hub.windowOwner('alice', 'win-alice-1')).toBeUndefined()
+    const next = await connect(hub, 'alice', 'windowId=win-alice-1', { 'x-session': 's2' })
+    expect(next.closed).toBeNull()
+    expect(hub.windowOwner('alice', 'win-alice-1')).toBe('alice-s2')
+    // an owner no longer signed in (its row gone) does not hold an id either, even without a logout
+    expect(hub.claimWindow('alice', 'win-alice-9', 'alice-s2')).toBe(true)
+    live.delete('alice-s2')
+    next.close(1006)
+    expect(hub.claimWindow('alice', 'win-alice-9', 'alice-s3')).toBe(true)
+    hub.close()
+  })
+
   test('slow client is closed with 4408; disconnectUser closes with 4401; shutdown with 1012', async () => {
     const hub = new Hub(fakeCtx(), { maxBufferedBytes: 100 })
     const slow = await connect(hub, 'alice', 'windowId=win-slow-01')
@@ -200,6 +250,38 @@ describe('hub', () => {
     expect(r.events().map((e) => e.seq)).toEqual([93, 94, 95, 96, 97, 98, 99, 100])
     const old = await connect(hub, 'alice', 'windowId=win-alice-3&epoch=epoch-1&after=85')
     expect(old.sent.map((f) => f.type)).toEqual(['hello', 'resync'])
+    hub.close()
+  })
+
+  test('forgetReplay: a second forget in the same run keeps the loss notices the first change published (QA TC-3837)', async () => {
+    const hub = new Hub(fakeCtx())
+    const accessChanged: ServerEventInput = { type: 'notice', data: { level: 'info', code: 'access_changed', message: 'groups/finance' } }
+    const roomRemoved: ServerEventInput = { type: 'room.updated', data: { roomId: uuidv7(), change: 'removed', room: null } }
+    for (let i = 1; i <= 3; i++) hub.publish('alice', notice(i))
+    // one access change: afterAccessChange forgets and tells, then the rooms' sync forgets again and tells
+    hub.forgetReplay('alice')
+    hub.publish('alice', accessChanged) // seq 4
+    hub.forgetReplay('alice')
+    hub.publish('alice', roomRemoved) // seq 5
+    const r = await connect(hub, 'alice', 'windowId=win-alice-1&epoch=epoch-1&after=3')
+    expect(r.sent[0]).toMatchObject({ type: 'hello', resumed: true, seq: 5 })
+    expect(r.events().map((e) => e.seq)).toEqual([4, 5])
+    // from before the change: still resync (what came before the first forget is gone)
+    const old = await connect(hub, 'alice', 'windowId=win-alice-2&epoch=epoch-1&after=2')
+    expect(old.sent.map((f) => f.type)).toEqual(['hello', 'resync'])
+    // anything but a loss notice after the first forget is dropped by the second, and so is what came before it
+    hub.forgetReplay('alice')
+    hub.publish('alice', accessChanged) // seq 6
+    hub.publish('alice', notice(7)) // seq 7
+    hub.forgetReplay('alice')
+    const mid = await connect(hub, 'alice', 'windowId=win-alice-3&epoch=epoch-1&after=5')
+    expect(mid.sent.map((f) => f.type)).toEqual(['hello', 'resync'])
+    // a later run starts over: its forget drops the old notices too
+    await Bun.sleep(0)
+    hub.publish('alice', accessChanged) // seq 8
+    hub.forgetReplay('alice')
+    const later = await connect(hub, 'alice', 'windowId=win-alice-4&epoch=epoch-1&after=7')
+    expect(later.sent.map((f) => f.type)).toEqual(['hello', 'resync'])
     hub.close()
   })
 

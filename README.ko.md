@@ -1,214 +1,222 @@
 <div align="center">
 
-<img src="web/public/favicon.svg" width="72" alt="트리나 AX 로고">
+<picture><source media="(prefers-color-scheme: dark)" srcset="editions/trina/branding/logo/mark-dark.svg"><img src="editions/trina/branding/logo/mark-light.svg" width="64" alt="트리나 AX 로고"></picture>
 
-# 트리나 AX
+<h1>Trina AX</h1>
 
-**각자 쓰던 AI, 이제 팀이 같이 써요.**
+<b>팀 모두가 같이 쓰는 AI 워크스페이스</b><br>
+트리나 AX는 팀의 파일, 스킬, 도구를 서버 하나에 모아요. 모두의 AI가 그걸 바탕으로 일해요.<br>동료가 하던 AI 세션을 그대로 이어받을 수 있어요. AI는 물어본 사람이 열 수 있는 파일만 열 수 있어요.
 
-회사 서버에서 Claude Code와 Codex가 회사 파일과 팀 스킬로 일해요. 팀원은 브라우저에서 트리나에게 따로 묻거나, 0.4부터는 팀 대화방에서 @트리나를 불러요.
+<a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-ko.png" height="40" alt="가입 없이 1분 만에 써 보기"></a>
 
-[웹사이트](https://ax.trina.app) · [10분 만에 써 보기](#10분-만에-써-보기) · [직접 설치](docs/for-admins.ko.md) · [문서](docs/README.md) · [Discord](https://discord.gg/zUVfSR8MVk) · [X](https://x.com/trina_ax)
+<a href="https://ax.trina.app/download"><img src="docs/images/readme/v4/download-mac-ko.png" height="40" alt="맥용 다운로드"></a>&nbsp;&nbsp;<a href="https://ax.trina.app/download"><img src="docs/images/readme/v4/download-windows-ko.png" height="40" alt="Windows용 다운로드"></a>&nbsp;&nbsp;<a href="https://apps.apple.com/app/trina-ax/id6829192435"><img src="docs/images/readme/v3/badge-app-store.svg" height="40" alt="App Store에서 다운로드"></a>&nbsp;&nbsp;<a href="https://play.google.com/store/apps/details?id=app.trina.ax"><img src="docs/images/readme/v3/badge-google-play.png" height="40" alt="Google Play에서 다운로드"></a><br>
+<sub>Linux: .deb와 AppImage(x64, arm64)는 <a href="https://ax.trina.app/download">다운로드 페이지</a>에 있어요</sub>
 
-[English](README.md) · 한국어 · [日本語](README.ja.md) · [Español](README.es.md) · [简体中文](README.zh-CN.md)
+[웹사이트](https://ax.trina.app) · [문서](docs/README.md) · [요금제](https://ax.trina.app/pricing) · [Discord](https://discord.gg/zUVfSR8MVk)
 
-<img src="docs/images/readme/room-quote.png" width="100%" alt="# 아이콘이 붙은 Sales 대화방에서 Mina가 '@Trina /quote Northwind Foods: 200 insulated boxes, delivery Nov 20'이라고 써요. 트리나가 견적 요약과 'Northwind Foods quote.xlsx' 파일 링크를 방에 올리고, Alex가 'Matches our price sheet. Send it.'이라고 답해요.">
-
-<sub>실제 앱 0.4 버전의 Sales 대화방이에요(영어 화면). 회사는 가상이에요.</sub>
+[English](README.md) · 한국어 · [日本語](README.ja.md) · [Español](README.es.md) · [简体中文](README.zh-CN.md) · [Bahasa Indonesia](README.id.md)
 
 </div>
 
-- **팀장이 한 번 만든 방식대로.** 회사 자료는 `shared/`에, 팀장이 견적서 쓰는 법은 `skills/quote/SKILL.md`에 둬요. 입사 첫날인 사람도 그 방식대로 일해요.
-- **대화방에서 부르면, 결과가 방에.** 팀 대화방에서 @트리나를 부르면 팀 스킬이 내가 열 수 있는 파일로 일하고, 답과 파일이 방에 바로 올라와요.
-- **하던 일, 누구나 이어서** (다음 0.4 베타부터). 같은 프로젝트 사람이면 누구나 공유 프로젝트 채팅을 이어서 할 수 있어요. 메시지마다 보낸 사람의 권한으로 돌아요.
+https://github.com/user-attachments/assets/a62af657-834a-41a1-a797-b6edbd06ee05
 
-회사 파일을 넣어도, 각자 볼 수 있는 것만 봐요. [어떻게요?](#속을-들여다보면)
-
-```sh
-git clone https://github.com/trina-app/trina-ax.git && cd trina-ax
-bun install --frozen-lockfile && bun run demo --locale ko   # http://127.0.0.1:19760 · alice / teamax-demo-1
-```
-
-<sub>로컬 데모: 가상 팀, AI 꺼짐, 운영용 아님. Bun 1.3.12와 Go 1.27 이상이 필요해요. 대화방과 @트리나를 써 보려면 [Docker 설치](docs/INSTALL-DOCKER.md)에서 `TRINA_AX_VERSION=0.4.0-beta.10`으로 띄우고 AI 계정을 연결하세요.</sub>
-
-## 이렇게 돌아가요
-
-1. **한 번만 넣어 두세요.** 회사 자료는 `shared/`에, 우리 회사 제안서 쓰는 법은 `skills/proposal/SKILL.md`에 둬요.
-2. **누구나 물어봐요. 혼자서도, 팀 대화방에서도.** 컴퓨터·휴대폰 브라우저나 아이폰 앱에서요. 터미널도, 노트북에 따로 설치할 것도 없어요. 대화방에서는 @트리나가 부른 사람으로 일해요.
-3. **권한은 사람마다 따로예요.** AI가 파일을 열 때마다 서버가 묻는 사람의 권한으로 확인해요. 내가 못 보는 폴더는 내 AI에게도 없는 폴더예요.
-
-<img src="docs/images/readme/permission-answer.png" width="100%" alt="영업팀원이 'What was our revenue last quarter?'라고 묻자, AI가 볼 수 있는 팀 파일에서는 매출 자료를 찾지 못했다고 답해요.">
-
-<sub><b>같은 질문도 사람마다 답이 달라요.</b> 영업팀 Mina는 매출 파일이 있는 <code>shared/Finance</code>를 열 수 없어요. 그래서 Mina의 AI도 못 열어요.</sub>
-
-## 10분 만에 써 보기
-
-```sh
-git clone https://github.com/trina-app/trina-ax.git && cd trina-ax
-bun install --frozen-lockfile
-bun run demo --locale ko   # → http://127.0.0.1:19760 · alice / teamax-demo-1 로 로그인
-```
-
-가상 팀과 기본 스킬 여섯 개가 들어 있어요. AI는 꺼져 있어서 AI 계정이 필요 없어요. 시크릿 창에서 `bob`으로도 로그인해 보세요. 둘에게 보이는 그룹 폴더가 달라요. Git, Bun 1.3.12, Go 1.27 이상이 필요하고, **실제 운영용 설치는 아니에요**. [자세한 안내](docs/QUICKSTART.ko.md)
-
-대화방과 @트리나를 써 보려면 [Docker 설치](docs/INSTALL-DOCKER.md)에서 `TRINA_AX_VERSION=0.4.0-beta.10`(또는 그 뒤에 나온 0.4 릴리스)으로 띄우고 AI 계정을 연결하세요. 로컬 데모는 AI가 꺼져 있어서 @트리나가 답하지 않아요.
-
-## 같은 요청, 다른 답
-
-<table>
-<tr>
-<td width="50%" valign="top"><b>빈 폴더에서 연 Claude Code</b><br><sub>회사를 알 수 없으니 질문 여섯 개부터 돌려줘요.</sub></td>
-<td width="50%" valign="top"><b>트리나 AX, 같은 한 줄</b><br><sub>팀 파일과 대표의 제안서 스킬에서 시작해요.</sub></td>
-</tr>
-<tr>
-<td><img src="docs/images/readme/before-empty-claude.png" alt="빈 폴더의 Claude Code가 'Write a proposal for Trina Logistics'에 회사, 고객, 형식을 묻는 질문 여섯 개로 답해요."></td>
-<td><img src="docs/images/readme/after-trina-deck.png" alt="트리나 AX는 같은 요청에 'Lead time from 2.1 to 1.4 days, within your budget'라는 표지의 7쪽 제안서로 답해요."></td>
-</tr>
-</table>
-
-<sub>2026-10-31·11-01에 가상 회사 Dawnroute 자료로 실제로 돌린 결과예요. 덱 사진은 Higgsfield로 만들었어요. Claude Code가 되묻는 게 맞아요. 빈 폴더에는 우리가 누군지 알려 줄 게 없으니까요. 트리나는 그 폴더를 채워 줘요.</sub>
-
-**같은 방, 두 화면.** 방에 바로 올라가는 답은 방 사람 모두가 볼 수 있는 자료로 만든 답뿐이에요. 아니면 물은 사람에게만 먼저 보여요.
-
-<img src="docs/images/readme/share-check.png" width="100%" alt="같은 순간 Everyone 대화방의 두 화면. Alex에게는 트리나의 답 위에 'Only you can see this · Post'와 이유 'It read folders that some people in this room cannot open (Team folder, Finance).'가 보여요. Mina에게는 'Answered to Alex only'만 보여요.">
-
-<sub>Alex의 답에는 Mina가 열 수 없는 Finance 폴더가 쓰였어요. Alex가 직접 올릴 수는 있고, 그 전까지 Mina에게는 Alex가 답을 받았다는 것만 보여요(한국어 화면에서는 'Alex 님에게만 답했어요'). 실제 앱 0.4 버전이에요. 회사는 가상이에요.</sub>
-
-## 이런 걸 할 수 있어요
-
-| | 실제로는 |
-|---|---|
-| **진짜 Claude Code·Codex 에이전트** | 회사 서버에서 돌아가요. 답 하나에 도구를 기본 150회까지 쓰고, 하위 에이전트를 한 번에 4개까지 띄우며, 웹 검색과 예약 작업도 해요. |
-| **회사 폴더가 곧 지식** | `shared/`, `groups/`, `projects/`, 개인 폴더에 버전 기록이 남아요. PDF, 오피스 문서, HWP/HWPX의 글자도 읽어요. |
-| **파일처럼 관리하는 팀 스킬** | 스킬은 `SKILL.md` 파일 하나예요. 누가 쓸지는 폴더 규칙이 정하고, AI가 스킬을 바꾸려면 사람의 확인을 받아야 해요. |
-| **팀 대화방 (0.4)** | 그룹방, 전체 대화방, 1:1 대화에서 인용 답장, 멘션, 파일·사진을 주고받아요. @트리나를 부르면 부른 사람으로, 그 사람이 쓸 수 있는 파일과 스킬로 답해요. 대화방은 그 방 사람만 보고, 관리자도 자기가 없는 대화방은 못 열어요. |
-| **파일을 열 때마다 권한 확인** | 볼 수 없는 파일은 파일 화면, AI 답, 검색, 미리보기, 버전 기록, 휴지통 어디에도 나오지 않아요. |
-| **AI 연결은 회사가 고르기** | 회사의 Claude나 OpenAI 계정을 한 번 연결하거나, 사람마다 자기 계정을 연결해요. 사람별 사용량을 보고 한도도 걸 수 있어요. 자체 설치라면 [Anthropic 호환 게이트웨이](docs/CONFIGURATION.md#anthropic-compatible-gateway)로 Claude Code를 DeepSeek·Kimi·GLM 같은 다른 모델로도 돌릴 수 있어요. |
-| **Slack 커넥터 (0.4, 기본 꺼짐)** | owner가 팀 전용 Slack 앱을 붙이면, 각자 자기 Slack 계정을 연결하고 채널이나 DM에서 앱에게 물어요. 질문은 물은 사람으로 돌고, 채널에서는 답이 먼저 본인에게만 보여요. *Post to channel*을 눌러야 채널에 올라가요. [Slack 안내](docs/SLACK.md) |
-| **아이폰 앱** | [App Store의 Trina AX](https://apps.apple.com/app/id6829192435). 팀 서버 화면을 여는 앱이라 기능은 서버 버전을 따라요. 대화방은 0.4부터예요. |
-| **직접 설치 또는 호스팅** | 리눅스 서버([Docker](docs/INSTALL-DOCKER.md)로도), 사무실 맥, AWS 서울의 트리나 호스팅 중에 고르세요. 컴퓨터·휴대폰 브라우저, 아이폰 앱, Windows 설치본으로 써요. |
-
-## 속을 들여다보면
-
-2026-10-21 첫 커밋에 이미 권한 함수(`server/src/policy/authorize.ts`)가 있었고, 지금도 모든 파일 호출이 그 함수를 지나요.
-
-```mermaid
-flowchart LR
-  P["우리 팀<br/>브라우저 · 아이폰 앱 · Windows 앱"] --> S["트리나 서버"]
-  E["Claude Code / Codex<br/>자체 셸·파일 도구는 꺼 둠"] -->|"유일한 길: 트리나 파일 도구"| C{"권한 확인<br/>묻는 사람 기준"}
-  S --> C
-  C --> D[("회사 폴더<br/>shared · groups · projects · users")]
-  E -. "디스크 직접 접근은 OS가 막음" .-x D
-```
-
-- **에이전트는 진짜예요.** 하위 에이전트도 같은 사람으로 일해요. 같은 확인을 거치고 같은 활동 기록을 남겨요.
-- **들어가는 길은 좁아요.** 엔진 자체의 셸과 파일 도구는 꺼 두고, 엔진마다 회귀 시험으로 확인해요. 폴더에 닿는 길은 트리나 파일 도구뿐이고, 부를 때마다 권한을 봐요.
-- **키는 엔진 손에 닿지 않아요.** 토큰은 브라우저에서 봉인해서 보내요. 엔진은 턴마다 바뀌는 대리 토큰만 받고, 진짜 값은 모델 프록시가 붙여요.
-- **트리나와 나눈 대화는 나만 봐요.** 대화방은 그 방 사람만 보고, 관리자도 자기가 없는 대화방은 못 열어요. 관리자에게는 AI가 어떤 파일을 읽었는지만 보여요. 다만 서버를 운영하는 사람은 저장된 데이터를 볼 수 있고, 이 내용은 [아래](#데이터와-한계)에 적어 뒀어요.
-
-<sub>OS 격리(엔진 전용 계정)는 리눅스와 역할 계정 맥 설치에만 있어요. 사무실 맥은 로그인한 사용자로 돌고, 로컬 데모에는 OS 격리가 없어요. → <a href="docs/security-and-permissions.ko.md">보안과 권한</a> · <a href="docs/PERMISSIONS.md">권한 구조</a></sub>
-
-## 첫 주에 할 일
-
-owner 계정을 만든 다음 **권한 → AI 연결 → 팀원 초대 → 첫 스킬 → 첫 백업** 순서로 가세요. 아래 기본 스킬은 가상 자료로 시작해요.
-
-| 역할 | 실제 업무 | 복사해서 쓸 스킬 |
-|---|---|---|
-| 대표·팀장 | 주간 기록을 결정 사항, 위험, 다음 할 일로 정리 | [주간 보고](examples/skills/weekly-team-report/SKILL.md) |
-| 영업 | 회의에 없던 약속은 빼고 후속 메일 초안 작성 | [영업 후속 연락](examples/skills/sales-follow-up/SKILL.md) |
-| 마케팅 | 승인된 브랜드 자료로 캠페인 기획 초안 작성 | [브랜드 브리프](examples/skills/brand-brief/SKILL.md) |
-| 재무 | 빠진 영수증과 확인이 필요한 금액 표시 | [비용 검토](examples/skills/expense-review/SKILL.md) |
-| 인사 | 볼 수 있는 정책 문서로 신입 질문에 답변 | [입사 안내](examples/skills/new-hire-guide/SKILL.md) |
-| 모든 팀원 | 회의록에서 결정과 할 일 뽑기 | [회의 요약](examples/skills/meeting-summary/SKILL.md) |
-
-스킬은 반복 업무에 쓰는 지침이에요. 모델을 학습시키거나 권한을 더 주지는 않아요. 결과는 쓰거나 공유하기 전에 사람이 검토하세요. [팀장 체크리스트](docs/for-teams.ko.md) · [예제 전체](examples/README.ko.md)
-
-## 운영 방법
-
-| | 트리나 호스팅 | 리눅스 직접 설치 | 사무실 맥 | 로컬 데모 |
-|---|---|---|---|---|
-| 잘 맞는 팀 | IT 담당자가 없는 팀 | IT 담당자가 있는 팀 | 전용 맥이 있는 작은 사무실 | 둘러보기 |
-| 운영 | 트리나(AWS 서울) | 회사 IT | 사무실 담당자 | 직접 |
-| AI | 사용이 허용된 Claude·OpenAI 연결 | 같음 | Claude만(Codex 없음) | 꺼짐 |
-| 비용 | 14일 무료 체험, 그다음 월 요금제 + AI 이용료 | 무료 소프트웨어 + 서버 비용 | 무료 소프트웨어 | 무료 |
-| 시작 | [요금제 보기](https://ax.trina.app/#pricing) | [리눅스 안내](docs/INSTALL-LINUX.md) · [Docker](docs/INSTALL-DOCKER.md) | [사무실 맥 안내](docs/OFFICE.md) | [빠른 체험](docs/QUICKSTART.ko.md) |
-
-트리나는 업무 공간을 드리고, AI는 드리지 않아요. Claude·OpenAI 계정과 요금제는 쓰임새에 맞게 허용된 것만 연결하세요. 트리나 호스팅은 14일 무료 체험 뒤 월 요금제로 이어지고, AI 이용료는 연결한 계정으로 따로 나가요. [현재 가격](https://ax.trina.app/#pricing)
-
-리눅스 직접 설치에는 Debian 12/13 또는 Ubuntu 24.04, systemd와 cgroup v2, amd64나 arm64, RAM 4 GB(권장), 디스크 20 GB(최소)가 필요해요. 설치, 업데이트, 백업 복구는 회사 IT 담당자가 맡아요.
-
-## 데이터와 한계
-
-직접 설치해도 오프라인으로 도는 건 아니에요. 요청에 필요한 내용은 연결한 AI 회사로 가요. 서버 운영자(호스팅이면 트리나 포함)는 저장된 파일과 채팅을 볼 수 있어요. 앱 관리자는 남의 대화를 열어 볼 수 없어요.
-
-<details>
-<summary><b>서버 밖으로 나가는 것, 연결 규칙, 약속하지 않는 것</b></summary>
+<p align="center"><sub>입사 첫날 신입의 AI가 할 수 있는 일을 80초 영상에 담았어요.</sub><br>오픈소스(AGPL-3.0) · 직접 설치는 무료, 인원 제한 없음<br><br><a href="https://github.com/trina-app/trina-ax?tab=readme-ov-file"><img src="docs/images/readme/v4/star-ko.png" height="44" alt="GitHub에서 트리나 AX에 Star 누르기"></a><br><sub>버튼을 누른 뒤 페이지 맨 위의 ☆ Star를 눌러 주세요. Star가 많을수록 더 많은 팀이 트리나 AX를 알게 돼요.</sub></p>
 
 <br>
 
-- 고른 내용은 선택한 AI 회사로 가고, 설정한 외부 연동도 요청을 받아요. Codex 웹 검색은 그때까지의 대화를 OpenAI 검색 서비스로 보내요. 팀이 음성 제공자로 OpenRouter를 고르고 허용했다면 AI가 읽는 영상·오디오 파일의 소리도 OpenRouter로 가요. 서버는 30분마다 `updates.trina.app`에 자기 공인 주소를 물어요(`MYCEL_EXIT_ADDRESS_CHECK=off`로 끌 수 있음). [자세히](docs/security-and-permissions.ko.md)
-- 서버 운영자는 저장된 파일과 채팅을 볼 수 있어요. 호스팅이면 트리나 운영자도 포함돼요. 앱 관리자에게는 남의 대화를 보는 화면이 없어요.
-- 폴더 권한을 빼도 예전 답에 인용된 내용은 지워지지 않아요. 더 넓게 공유할 때 받는 확인이 모든 유출을 막아 주지는 않아요.
-- 보안 인증, 완벽한 답, 비용 절감, 법무·재무·인사 결정의 자동화는 약속하지 않아요. 결과와 운영 범위는 사람이 검토하세요.
-- AI는 사진과 스캔한 PDF 쪽을 이미지로 봐요(관리자가 끌 수 있음). 다만 리눅스 서버에는 OCR이 없어서 스캔 문서와 사진은 글자로 검색되지 않아요.
-- 리눅스 서버에서는 AI가 영상·오디오 파일도 읽어요. 일정한 간격으로 뽑은 장면은 이미지처럼 AI 회사로 가고, 소리는 관리자가 허용했을 때만("영상 소리를 글로 바꾸기") 팀의 음성 제공자가 글로 바꿔요. 음성 제공자가 OpenRouter면 팀 파일의 소리가 OpenRouter와 그 제공사로 가요. 기밀 채팅에서는 보내지 않아요. 사무실 맥은 아직 영상을 읽지 못해요.
-- HWP/HWPX 글자 추출은 어느 팀이든 돼요. [화면 미리보기](resources/hwp/README.md)와 AI의 한글 문서 만들기·채우기는 선택 플러그인(한글 문서 미리보기)이고 macOS나 glibc 2.39 이상의 리눅스가 필요해서, Debian 12에서는 **쓸 수 없어요**.
-- 관리형 설치에서는 개인 연결이 먼저 쓰이고, 그다음 사람, 그룹, 팀 전체에 배정한 연결 순서로 쓰여요. 새 트리나 팀은 회사 연결 하나를 팀 전체가 쓸 수 있게 기본으로 켜져 있고, 이미 저장한 선택은 그대로 유지돼요. 연결마다 받는 동의도 그대로 적용돼요. **이 설정이 Anthropic이나 OpenAI 약관상의 허락을 뜻하지는 않아요.** 로컬 데모는 AI를 끄고, 개발 모드와 사무실 로컬 로그인 모드는 연결 방식이 달라요. [연결 자세히](docs/FAQ.ko.md)
+> [!NOTE]
+> 트리나 AX는 한창 개발 중이에요. 기능과 화면이 자주 바뀌고, 릴리스 사이에 일부 기능이 제대로 안 될 수도 있어요.
 
-</details>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
 
-## 궁금한 점
+## 설정은 한 번, 쓰는 건 팀 전체
+
+**AI 계정 하나로 팀 모두가 써요.** Claude나 OpenAI API 키 하나(또는 약관이 허용하는 요금제)를 연결하면 누가 묻든 AI가 그 계정으로 답해요. 토큰 한도는 사람별, 그룹별, 팀 전체로 걸 수 있어요.
+
+한 사람이 팀 서버에 한 번 설정하면, 모두의 AI가 첫 질문부터 그걸 써요. 브라우저에서도 앱에서도요. 나머지 팀원은 Claude Code를 깔거나 스킬을 복사할 필요가 없어요. 필요할 때 자기 계정에 로그인만 하면 돼요.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/set-up-once-ko-dark.webp"><img src="docs/images/readme/v4/set-up-once-ko-light.webp" width="100%" alt="한 사람이 AI 계정, Google, 앱, 회사 API, Slack, 스킬, 팀 파일을 트리나 서버에 한 번 설정하면, Alex(맥), Mina(아이폰), Sam(Windows), Leo(브라우저), Jordan(안드로이드) 모두의 AI가 그걸 써요."></picture>
+
+| | 한 번 설정 | 팀 모두에게 |
+| --- | --- | --- |
+| **AI&nbsp;계정** | 소유자나 관리자가 Claude나 OpenAI API 키, 또는 약관이 허용하는 요금제를 연결해요. | 팀원 모두가 AI에게 물어볼 수 있어요. 토큰 한도는 사람별, 그룹별, 팀 전체로 걸 수 있어요. |
+| **Google** | 구글 드라이브 폴더를 공유하거나, 팀 구글 계정 하나를 Gmail, Calendar, Docs, Sheets용으로 연결해요. | 고른 사람이 채팅에서 써요. 각자 자기 계정도 연결할 수 있어요. |
+| **앱** | Higgsfield, Notion, Linear, GitHub 등을 고르거나, 주소로 어떤 MCP 서버든 추가해요. | 모두의 채팅에서 그 앱의 도구를 써요. 팀 계정 하나로, 또는 각자 로그인해요. |
+| **회사&nbsp;API** | 주소, 키, 쓰는 법 몇 줄만 적어요. | AI가 회사 시스템을 호출해요. 그 주소 아래로만요. |
+| **Slack** | 소유자나 관리자가 한 번 추가해요. | DM이나 트리나를 초대한 채널에서 트리나에게 물어요. 내 권한으로요. |
+| **스킬** | `SKILL.md`를 쓰거나, `.claude`·`.codex` 폴더의 스킬을 그대로 가져와요. | 모두의 AI가 같은 순서로 일해요. `/`를 눌러 써요. |
+| **팀&nbsp;파일** | 전사, 그룹, 프로젝트, 팀 스킬, 개인 폴더를 드라이브 하나에 둬요. | 모두의 AI가 팀 파일을 바로 쓰고, 그 사람이 열 수 있는 것만 열어요. |
+
+<table>
+<tr>
+<td colspan="2"><img src="docs/images/readme/v4/connected-apps.webp" alt="관리자 › 연결한 서비스(팀 모두에게 적용): Google Drive, Gmail, Calendar, Docs, Sheets(한 번 설정하면 각자 Google에 로그인만 해요), Slack, Notion, Linear, Atlassian, Canva, 주소로 추가하기"><br><sub>관리자 › 연결한 서비스: 한 번 설정하면 팀 모두가 써요</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/readme/v4/team-drive-v2.webp" alt="팀 드라이브: Company-wide, Groups, Projects, Team skills, Personal"><br><sub>팀 드라이브 하나</sub></td>
+<td width="50%"><img src="docs/images/readme/v4/team-skills-v2.webp" alt="팀 스킬 목록과 Bring my skills"><br><sub>팀 스킬, 내 스킬도 가져오기</sub></td>
+</tr>
+</table>
+
+<br>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
+
+## 모두가 트리나로 하는 일
+
+### 신입의 AI도 팀장처럼 일해요
+
+모두의 AI가 같은 팀 스킬, 연결한 앱, 파일에서 시작해요. 그래서 신입이 제안서나 보고서, 체크리스트를 평소 말로 부탁해도, AI가 팀 스킬과 양식을 알아서 찾아 팀장의 AI와 같은 순서로 같은 양식에 맞춰 만들어요.
+
+<img src="docs/images/readme/v9/same-skill.webp" width="100%" alt="Jordan의 첫 출근날, 트리나 홈에 “Welcome to Dawnroute, Jordan · Sam invited you”가 떠요. Jordan이 Northwind Foods 제안서를 평소 말로 부탁하면, 트리나가 팀의 제안서 스킬과 양식을 알아서 찾아 쓰고 완성된 제안서가 열려요. 마지막 화면은 “Same team skill, same result”: 팀장 Sam(Dawnroute 6년 차)과 신입 Jordan(첫날)의 제안서가 같은 디자인으로 나란히 놓여요.">
+
+### 동료가 AI를 어떻게 썼는지 보고 배우고, 그대로 이어서
+
+팀 프로젝트에서 동료의 AI 세션을 열면 무엇을 물었고 AI가 어떻게 해냈는지 그대로 보여요. 보고 배운 다음, 거기서 바로 이어서 물으면 돼요. 새 답은 내 권한으로 처리되고, 그 밖의 세션도 구글 드라이브 파일처럼 사람이나 그룹에 공유할 수 있어요.
+
+<img src="docs/images/readme/v8/shared-sessions.webp" width="100%" alt="Food expo 프로젝트에서 Mina가 Sam의 Expo card news 세션을 열고, Sam의 단계를 펼쳐 본 뒤 결과물을 열어요. 청록색 표지의 평범한 카드뉴스 네 장이에요. Mina가 팀의 새 브랜드 사진과 카드뉴스 스킬로 다시 만들어 달라고 하면, Mina의 권한으로 처리된 트리나의 답이 같은 파일에 사진이 들어간 네 장을 새로 만들어요. 큼직한 B14 표지, 박스 크기, 박람회 10% 할인, 오후 2시 라이브 시연까지요.">
+
+### 팀 전체의 두뇌로, 내 컴퓨터에서 일해요
+
+트리나 AI는 팀 서버에서 돌고, 실제 작업은 내 컴퓨터의 내 크롬에서, 내가 로그인한 사이트로 해요. 내 컴퓨터는 서버가 시킨 일만 해요. 허용한 사이트를 열고, 연결한 앱을 쓰고, 내가 ‘실행’을 눌러 승인한 명령을 실행하는 것만요. 웹사이트에서는 구매·결제, 영구 삭제, 내 이름으로 메시지나 글을 보내기 전에 먼저 물어봐요.
+
+<img src="docs/images/readme/v9/your-chrome.webp" width="100%" alt="Mina가 내 컴퓨터의 Expo booth staff.xlsx를 첨부하고, 자기 크롬에서 사무실 행사 페이지에 이 사람들을 등록해 달라고 해요. 트리나는 시트를 읽고 팀의 Expo brief에서 페이지 주소를 찾아, Mina의 크롬에서 Dawnroute 행사 페이지 두 단계를 채워요. 1단계에 네 명, 2단계에 목·금 근무 시간이에요. 페이지에 “4 people and 8 shifts saved for booth B14”가 떠요. 이어서 데스크톱 앱에서 부스 근무표를 CSV로 다운로드 폴더에 저장해 달라고 하면, 트리나가 실행할 명령을 그대로 보여 주고 Mina가 실행을 누르면 자기 터미널에 파일 내용이 찍혀요.">
+
+### 구글 드라이브처럼 폴더를 공유하면, 각자의 AI 권한도 그대로
+
+폴더를 사람이나 그룹에 공유하고, 보기·편집 권한을 주거나 몇 사람만 열 수 있게 제한해요. 사람이든 그 사람의 AI든 파일을 열 때마다 서버의 권한 확인 한 곳을 거치니까, 각자의 AI는 그 사람이 열 수 있는 것만 열어요. Mina가 Finance를 못 열면 Mina의 AI도 못 열어요. [권한은 이렇게 돌아가요](docs/PERMISSIONS.md)
+
+<img src="docs/images/readme/v8/folder-access.webp" width="100%" alt="관리 › 폴더 권한에서 관리자가 Sales 폴더의 공유 창을 열어 Marketing 그룹을 추가하고, 접근 제한을 켜고 Marketing을 보기 권한으로 바꾼 뒤 저장해요. ‘사람별로 열 수 있는 것’에서 Mina의 목록을 보면 Finance는 ‘열 수 없음’에 있어요. Mina의 AI도 Mina가 여는 폴더만 열어요.">
+
+**파일을 내용으로 찾아요.** 밤마다 팀 AI가 공유·그룹·프로젝트 폴더의 새 파일과 바뀐 파일을 읽고, 파일마다 무엇인지 한 줄씩 적어 둬요. 그래서 `temp.pdf`라는 스캔본이나 `IMG_2031.jpg`라는 사진도 내용으로 찾을 수 있어요. 이 작업은 팀 AI 계정으로 하고, 개인 폴더는 읽지 않아요. 가상 파일 2,238개로 시험했을 때 Claude Code는 질문 184개 중 이 한 줄 설명이 있으면 181개, 없으면 172개에서 맞는 파일을 찾았어요.
+
+<table>
+<tr>
+<td width="50%"><h4>예약 작업</h4>한 번 시키면 정한 일정대로 트리나가 반복해요. 시간은 팀 시간대를 따라요.<br><br><img src="docs/images/readme/v4/scheduled-list.webp" alt="예약 작업 화면: 작업 6개와 각각 하는 일, 반복 시각, 마지막 실행 결과"></td>
+<td width="50%"><h4>게스트</h4>외부 사람을 그룹 대화나 프로젝트에 초대하고, AI를 쓸 수 있게 할지 정해요.<br><br><img src="docs/images/readme/v4/guest-room.webp" alt="외부 대행사 게스트 Morgan Reyes가 있는 Launch email 그룹 대화: 제목 후보, @멘션, 트리나의 답"></td>
+</tr>
+<tr>
+<td width="50%"><h4>사용량과 한도</h4>사람별 답변 수, 토큰, 예상 비용을 봐요. 토큰 한도는 사람별, 그룹별, 팀 전체로 걸 수 있어요.<br><br><img src="docs/images/readme/v4/usage-v2.webp" alt="관리자 사용량 화면: 사람별 토큰, 답변 수, 예상 비용"></td>
+<td width="50%"><h4>통합 검색</h4>⌘K로 채팅, 기록, 프로젝트, 파일, 스킬, 예약 작업을 한 번에 찾아요.<br><br><img src="docs/site/images/search/palette.webp" alt="채팅, 기록, 프로젝트, 파일, 스킬, 예약 작업을 찾는 ⌘K 검색"></td>
+</tr>
+<tr>
+<td colspan="2"><h4>슬랙 같은 팀 채팅, 모든 대화방 옆에 트리나</h4>전체·그룹 채널, 비공개 채널, DM, 그룹 채팅, 스레드, @멘션을 웹, 데스크톱, 휴대폰에서 써요. 나만 보는 옆 채팅에서 트리나에게 묻고, 클릭 한 번으로 답을 대화방에 올려요.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="팀 채팅의 Marketing 채널: 왼쪽에 채널과 DM, 이모지 반응과 @멘션, 채널로 보낸 답변, 오른쪽에 열린 스레드"></td>
+</tr>
+</table>
+
+- **바뀐 내용은 모두 남아요.** 사람이 바꿨든 그 사람의 AI가 바꿨든, 어느 버전으로든 되돌릴 수 있어요.
+- **앱 안 브라우저:** 데스크톱 앱에서는 트리나가 채팅 옆 창에 웹사이트를 열어 읽고, 클릭하고, 양식을 채워요. 지켜보다가 ‘멈추기’를 누르면 거기서 끝나요. 새 사이트는 열기 전에 물어봐요. 모든 웹사이트를 허용해 두면 묻지 않아요.
+- **내 크롬에서도:** 크롬, 엣지, 브레이브 프로필을 한 번 연결하면 트리나, Claude Code, Codex가 내 계정으로 로그인된 채로 그 안에서 일해요. [Trina AX in Chrome](chrome-extension/README.ko.md)
+- **앱 소식이 대화방에.** Sentry, GitHub, Stripe, Jira, HubSpot 소식이 카드로 올라와요.
+- **업무 파일 찾기:** 데스크톱 앱이 내 컴퓨터의 최근 업무 파일을 찾아 주고, 고른 것만 올려요.
+- **문서:** 한글(HWP/HWPX) 문서 내용을 읽고, PDF와 PPT는 미리 볼 수 있어요.
+- **모든 기기:** 맥, Windows, Linux, 아이폰, 안드로이드와 모든 브라우저에서 6개 언어로 써요.
+
+<br>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
+
+## 이렇게 만들었어요
+
+서버 하나에서 Claude Code와 Codex가 팀 전체의 엔진으로 돌아요. 모두의 기기는 그 서버와 통신하고, 서버는 팀이 연결한 AI 계정과 통신해요.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/architecture-dark.png"><img src="docs/images/readme/v5/architecture-light.png" width="100%" alt="모두의 기기(맥, Windows, 아이폰, 안드로이드, 브라우저)가 팀의 트리나 서버에 연결돼요. 서버 안에서는 권한 확인 한 곳이 엔진(Claude Code나 Codex. 리눅스에서는 전용 OS 계정과 샌드박스), 팀 드라이브, 연결한 앱 앞에 있어요. 서버는 팀이 연결한 AI 계정으로 요청을 보내요."></picture>
+
+서버 하나가 모두의 AI를 어떻게 서로 떼어 놓는지: [기술 자세히 보기](docs/how-permissions-work.md) (영어).
+
+### AI에게는 따로 주어진 권한이 없어요
+
+사람이든 그 사람의 AI든, 파일을 열 때마다 서버의 권한 확인 한 곳을 거쳐요. “입사 정책을 요약해 줘”라는 같은 질문이라도, 인사 파일은 그걸 읽을 권한이 있는 사람이 물을 때만 써요. 스킬은 일하는 방법을 적은 글일 뿐, 권한을 늘려 주지 않아요. AI가 큰 요청의 일부를 도우미 AI에게 나눠 맡겨도, 도우미는 모두 같은 사람으로 일하고 파일을 요청할 때마다 같은 권한 확인을 거쳐요.
+
+### Claude Code와 Codex는 트리나 도구로만 일해요
+
+어떤 방식으로 설치해도 엔진 자체의 셸과 파일 도구(Claude Code의 Bash·Read·Edit 등, Codex의 셸·패치 도구)는 꺼 둬요. AI는 트리나 도구로만 움직이고, 그 도구로 여는 파일은 모두 물어본 사람의 권한으로 확인해요.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/engine-tools-dark.png"><img src="docs/images/readme/v5/engine-tools-light.png" width="100%" alt="Mina asks. The engine, Claude Code or Codex, has its own tools (Bash, Read, Edit, shell) turned off and can only call a Trina tool such as read file. The Trina server adds who asked, as Mina, which the AI cannot change or choose. One permission check runs: the Sales folder is allowed, Finance is blocked."></picture>
+
+### 엔진은 샌드박스 안에서 돌아요(리눅스 서버)
+
+리눅스 서버에서는 엔진이 전용 계정으로 bubblewrap, Landlock, seccomp 샌드박스 안에서 돌아요. 이 샌드박스는 리눅스에만 있어요. 사무실 맥은 로그인한 사용자로 엔진을 돌리고, 개발 모드는 운영 수준의 계정 격리가 아니에요.
+
+### 비밀 정보는 답에 나오지 않아요
+
+AI가 나 대신 사이트에 로그인할 때, 내가 준 비밀 정보는 다시 보여 주지 않아요. 답, 작업 단계, 기록, 로그에는 `[hidden key]`로 나오고, 입력한 비밀번호는 길이만 보여요. 팀 서버는 브라우저가 읽은 내용에서 키, 토큰, 비밀번호처럼 보이는 것도 AI, 채팅 기록, 로그에 닿기 전에 가려요.
+
+### 더 넓게 공유할 땐 먼저 묻고, 접근은 기록에 남아요
+
+제한된 내용을 더 많은 사람이 보는 곳에 쓰려고 하면 서버가 먼저 확인을 받아요. 소유자와 관리자도 팀 프로젝트를 열려면 먼저 자기를 멤버로 추가해야 하고, 이건 멤버에게 보이며 활동 기록에 남아요. AI는 사무실망, 로컬, 클라우드 메타데이터 주소를 열지 않아요. AI가 직접 쓴 웹 주소는 사이트마다 처음 한 번 물어봐요.
+
+### AI 계정도, 요금도 우리 것
+
+트리나가 드리는 건 업무 공간이에요. AI는 용도에 맞게 허용된 Claude·OpenAI 계정이나 요금제를 연결해 쓰세요. AI 이용료는 연결한 계정으로 나가고, 토큰 한도는 사람별, 그룹별, 팀 전체로 걸 수 있어요. 질문, 관련 대화 기록, 요청에 필요한 파일·도구 내용은 그 AI 회사로 가요.
+
+### 오픈소스, 직접 설치 가능
+
+트리나 AX는 AGPL-3.0 오픈소스이고, 직접 설치는 무료에 인원 제한도 없어요. 회사 리눅스 서버, 윈도우 PC, Docker, 사무실 맥에 설치하거나 트리나 호스팅을 쓰면 돼요. 직접 설치해도 오프라인으로 도는 건 아니에요. 연결한 AI 회사는 여전히 요청마다 필요한 내용을 받아요. [보안과 권한](docs/security-and-permissions.ko.md)
 
 <details>
-<summary><b>팀원마다 Claude 좌석을 사 주는 것과 뭐가 다른가요?</b></summary>
+<summary><b>데이터, 한계, 약속하지 않는 것</b></summary>
 
-<br>좌석은 사람마다 빈 작업 공간을 줘요. 트리나는 서버 하나에서 모두가 같은 회사 폴더와 팀 스킬로 시작하게 하고, 사람마다 폴더 권한을 서버가 확인해요. 사람별 계정을 연결해도 돼요.
+### 약속하지 않는 것
 
-</details>
-
-<details>
-<summary><b>써 보려면 AI 계정이 있어야 하나요?</b></summary>
-
-<br>아니요. [로컬 데모](docs/QUICKSTART.ko.md)는 AI를 끄고 가상 자료로 돌아서, 파일·스킬·권한부터 먼저 볼 수 있어요. 대화방에서 @트리나가 답하는 걸 보려면 AI가 연결된 서버가 필요해요([써 보기](#10분-만에-써-보기)).
-
-</details>
-
-<details>
-<summary><b>관리자가 우리 대화와 대화방을 볼 수 있나요?</b></summary>
-
-<br>아니요. 트리나와 나눈 대화는 나만 봐요. 대화방은 그 방 사람만 보고, 관리자도 자기가 없는 대화방은 못 열어요. 활동 기록에는 AI가 어떤 파일을 읽었는지만 나오고 대화 내용은 나오지 않아요. 서버나 저장소를 운영하는 사람은 저장된 데이터를 볼 수 있어요.
+- 직접 설치해도 오프라인으로 도는 건 아니에요. 요청에 필요한 내용은 연결한 AI 회사로 가고, 설정한 외부 연동도 요청을 받아요. Codex 웹 검색은 할 때마다 그때까지의 대화를 OpenAI 검색 서비스로 보내요. 관리자가 음성 인식에 OpenRouter를 허용하면, 영상·오디오 파일의 소리가 OpenRouter로 가요. 서버는 30분마다 `updates.trina.app`에 자기 공인 주소를 물어요(`MYCEL_EXIT_ADDRESS_CHECK=off`로 끌 수 있어요). [자세히](docs/security-and-permissions.ko.md)
+- 서버 운영자는 저장된 파일과 채팅을 볼 수 있어요. 트리나 호스팅이라면 트리나 운영자도 볼 수 있어요. 앱 관리자에게는 모두의 개인 대화를 보는 화면이 없어요.
+- 폴더 권한을 빼도 예전 답은 지워지지 않아요. 더 많은 사람이 보게 될 때 뜨는 확인이 모든 유출을 막아 주지는 않아요.
+- 보안 인증, 완벽한 답, 비용 절감, 법무·재무·인사 결정의 자동화는 약속하지 않아요. 결과와 운영 범위는 직접 검토해 주세요.
+- 리눅스 서버에는 OCR이 없어요. AI는 사진과 스캔한 페이지를 이미지로 보지만, 글자로 검색되지는 않아요. 사무실 맥은 아직 영상을 읽지 못해요.
+- HWP/HWPX 문서 내용은 어느 팀이든 읽을 수 있어요. [미리보기와 한글 문서 만들기](resources/hwp/README.md)에는 한글 문서 미리보기 플러그인(선택)이 필요해요(macOS, 또는 glibc 2.39 이상의 리눅스. Debian 12는 안 돼요).
+- 연결은 본인이 쓸 수 있는 개인 연결부터 쓰고, 그다음 그 사람, 그룹, 팀 전체에 배정한 연결 순이에요. 새 트리나 팀은 AI 연결 방법을 직접 골라요(API 키가 맨 위에 있어요). Claude·ChatGPT 구독 하나를 팀 전체가 쓰는 구독 공유는 팀장이나 관리자가 켜기 전까지 꺼져 있고, 그 요금제 약관이 팀 사용을 허용할 때만 켜세요. 이미 쓰던 팀의 설정은 바뀌지 않아요. **이 설정을 했다고 Anthropic이나 OpenAI 약관에서 허용된다는 뜻은 아니에요.** [연결 방식 자세히](docs/FAQ.ko.md)
+- 리눅스 직접 설치에는 Debian 12/13 또는 Ubuntu 24.04, systemd와 cgroup v2, amd64나 arm64, RAM 4 GB, 디스크 20 GB가 필요해요. 설치, 업데이트, 백업 복구는 회사 IT 담당자가 맡아요.
 
 </details>
 
-<details>
-<summary><b>한글(HWP) 파일도 되나요?</b></summary>
+<br>
 
-<br>돼요. AI가 HWP/HWPX의 글자는 어느 서버에서나 읽어요. 선택 플러그인(한글 문서 미리보기)을 켜면 새 .hwpx 문서(제목·문단·목록·간단한 표)도 만들고, 이미 있는 .hwp·.hwpx 양식의 빈칸·표 행을 채워 같은 형식으로 저장하고(나머지는 그대로 둬요), 화면 미리보기도 보여 줘요. 이 플러그인은 Debian 12에서는 돌지 않아요. [자세히](docs/FAQ.ko.md)
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
 
-</details>
+## 시작하기
 
-## 97초 이야기
+- **브라우저에서 써 보기:** 설치 없이 가상 팀으로 써 봐요. AI는 꺼져 있어요. [데모 열기](https://ax.trina.app/demo/ko/)
+- **트리나 호스팅:** 서버를 따로 운영할 필요가 없어요. 무료 요금제(최대 3명)로 시작하고, 팀이 커지면 월 요금제로 바꿔요. [요금제](https://ax.trina.app/pricing)
+- **앱:** [맥, Windows, Linux, 아이폰, 안드로이드](https://ax.trina.app/download) 앱이 있고, 브라우저에서도 쓸 수 있어요.
+- **직접 설치:** 회사 리눅스 서버, 윈도우 PC, Docker, 사무실 맥에 설치해요. 무료예요. [리눅스](docs/INSTALL-LINUX.md) · [윈도우 PC](docs/INSTALL-WINDOWS.ko.md) · [Docker](docs/INSTALL-DOCKER.md) · [사무실 맥](docs/OFFICE.md) · [AI 에이전트로 설치](docs/INSTALL-LINUX.md#ai-에이전트로-설치하기)
 
-https://github.com/user-attachments/assets/f19762ef-84de-414a-9f5d-69792f319ec7
+<b>Docker로 직접 설치</b> (리눅스, 또는 OrbStack을 쓰는 맥)
 
-<sub><b>소리를 켜고 보세요.</b> 대표님이 Claude를 한 번 세팅하면, 입사 첫날 신입의 제안서도 대표님이 쓴 것처럼 나와요.<br>애니메이션이고, 1:15에 실제 앱 화면이 나와요. 회사는 가상이에요.</sub>
+```sh
+git clone https://github.com/trina-app/trina-ax.git && cd trina-ax/docker
+cp env.example .env && docker compose up -d --build
+docker compose exec trina-ax trina-ax-setup-link   # 링크를 열어 소유자 계정을 만들어요
+```
 
-## 다음에 나올 것
+리눅스 설치보다 새로 나온 방식이라 아직 덜 검증됐어요. Ubuntu 24.04 서버는 먼저 호스트 설정 하나가 필요해요. [Docker 안내](docs/INSTALL-DOCKER.md)
 
-- **동료가 하던 AI 대화 이어받기.** 공유 프로젝트 채팅이 다음 0.4 베타에 들어가요. 프로젝트 사람 누구나 공유 프로젝트 채팅을 이어서 할 수 있고, 메시지마다 보낸 사람으로 돌아요. 대화방의 @트리나도 물은 사람이 볼 수 있는 채팅은 읽을 수 있어요.
-- **안드로이드 앱.** Google Play 심사 중이에요.
-- **트리나 호스팅의 0.4.** 호스팅은 stable 채널을 따라가서, 0.4가 stable이 되면 대화방이 들어와요. 직접 설치한 서버는 지금도 0.4 릴리스를 쓸 수 있어요.
+<b>10분 만에 내 컴퓨터에서 써 보기</b> (가상 팀, AI 꺼짐)
 
-## 함께 만들기
+```sh
+git clone https://github.com/trina-app/trina-ax.git && cd trina-ax
+bun install --frozen-lockfile && bun run demo   # → http://127.0.0.1:19760 · alice / teamax-demo-1
+```
 
-질문은 [Discord](https://discord.gg/zUVfSR8MVk)("Trina AX" 서버)에 남기고, 소식은 [X](https://x.com/trina_ax)에서 받아 보세요.
+Bun 1.3.12와 Go 1.27 이상이 필요해요. 실제 운영용 설치는 아니에요. [자세한 안내](docs/QUICKSTART.ko.md)
 
-[최신 릴리스와 체크섬](https://github.com/trina-app/trina-ax/releases/latest) · [변경 기록](CHANGELOG.md) · [도움 받기](SUPPORT.md) · [기여하기](CONTRIBUTING.md) · [보안 신고](SECURITY.md) · [개발](docs/DEVELOPMENT.md) · [설정](docs/CONFIGURATION.md) · [기계용 색인](llms.txt)
+<br>
 
-앱은 영어, 한국어, 인도네시아어, 일본어, 스페인어로 쓸 수 있어요. 배포된 설치본은 소스보다 늦을 수 있으니 릴리스 노트를 확인하세요.
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
+
+## 커뮤니티
+
+트리나 AX가 팀에 도움이 됐다면 GitHub에서 ⭐ Star를 눌러 주세요. 더 많은 팀이 트리나 AX를 알게 돼요.
+
+[Discord](https://discord.gg/zUVfSR8MVk) · [X](https://x.com/trina_ax) · [릴리스](https://github.com/trina-app/trina-ax/releases/latest) · [변경 기록](CHANGELOG.md) · [도움 받기](SUPPORT.md) · [기여하기](CONTRIBUTING.md) · [보안 신고](SECURITY.md) · [개발](docs/DEVELOPMENT.md) · [설정](docs/CONFIGURATION.md) · [llms.txt](llms.txt)
+
+앱은 영어, 한국어, 인도네시아어, 일본어, 스페인어, 중국어(간체)로 쓸 수 있어요. 그림에 나오는 회사와 사람은 모두 가상이에요.
+
+<br>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
 
 ## 라이선스
 
-[AGPL-3.0-only](LICENSE)로 상업적인 용도까지 자유롭게 쓸 수 있어요. 고친 버전을 네트워크로 제공한다면 그 사용자에게 소스도 제공해야 해요. 클라우드 프로토콜은 따로 MIT 라이선스예요([라이선스](shared/src/cloud-protocol/LICENSE)). [고지](NOTICE) · [제3자 고지](docs/THIRD-PARTY-NOTICES.md)
+[AGPL-3.0-only](LICENSE) 라이선스라 상업적 용도로도 자유롭게 쓸 수 있어요. 수정한 버전을 네트워크로 서비스한다면 그 사용자에게 소스 코드도 제공해야 해요. 클라우드 프로토콜은 따로 MIT 라이선스예요([라이선스](shared/src/cloud-protocol/LICENSE)). [고지](NOTICE) · [제3자 고지](docs/THIRD-PARTY-NOTICES.md)
 
-Claude Code와 Codex에는 각자의 약관이 있고, 이 프로젝트는 Anthropic이나 OpenAI의 보증을 받지 않았어요. Claude는 Anthropic의 상표예요.
+Claude Code와 Codex는 각각 약관이 따로 있어요. 이 프로젝트는 Anthropic이나 OpenAI의 보증을 받지 않았어요. Claude는 Anthropic의 상표예요.

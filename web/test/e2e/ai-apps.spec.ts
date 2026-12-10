@@ -8,7 +8,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { realErrors, reset, signIn, watchConsole } from './helpers'
 
 const RESOURCE = 'https://team.example/mcp'
-const app = { id: 'synthetic-grant', clientName: 'Synthetic Claude', scopes: ['mcp:read', 'mcp:write', 'offline_access'], createdAt: '2026-11-05T01:00:00.000Z', expiresAt: '2099-01-01T00:00:00.000Z', currentSession: true }
+const app = { id: 'synthetic-grant', clientName: 'Synthetic Claude', scopes: ['mcp:read', 'mcp:write', 'offline_access'], createdAt: '2026-11-05T01:00:00.000Z', expiresAt: '2099-01-01T00:00:00.000Z' }
 const BOB = { username: 'bob', password: 'bob password 1' }
 
 /** GET /api/connectors/remote like a server with the connector on (or off); `state.items` is what it lists. */
@@ -53,7 +53,7 @@ test('Claude Code: the exact command to copy, then /mcp; Codex: add, then login;
   await page.goto('/settings/ai-apps')
   await page.getByTestId('ai-app-connect-claude-code').click()
   const code = page.getByRole('dialog', { name: 'Claude Code 연결' })
-  const command = `claude mcp add --transport http trina-ax ${RESOURCE}`
+  const command = `claude mcp add --transport http --scope user trina-ax ${RESOURCE}`
   await expect(code.getByTestId('ai-app-command')).toContainText(command)
   await code.getByTestId('ai-app-command-copy').click()
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(command)
@@ -70,6 +70,33 @@ test('Claude Code: the exact command to copy, then /mcp; Codex: add, then login;
   await expect(other.getByTestId('ai-app-limit')).toContainText('ChatGPT')
 })
 
+test('Copy prompt: Claude Code, Codex and other apps copy a ready prompt with the real command or address; Claude ends with a first ask', async ({ page }) => {
+  await reset(page)
+  await connector(page)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await signIn(page)
+  await page.goto('/settings/ai-apps')
+  const copied = () => page.evaluate(() => navigator.clipboard.readText())
+  for (const [id, title, holds] of [
+    ['claude-code', 'Claude Code 연결', [`claude mcp add --transport http --scope user trina-ax ${RESOURCE}`, '/mcp']],
+    ['codex', 'Codex 연결', [`codex mcp add trina-ax --url ${RESOURCE}`, 'codex mcp login trina-ax']],
+    ['other', '다른 앱 연결', [RESOURCE, 'Streamable HTTP']],
+  ] as const) {
+    await page.getByTestId(`ai-app-connect-${id}`).click()
+    const dialog = page.getByRole('dialog', { name: title })
+    await dialog.getByTestId('ai-app-prompt-copy').click()
+    await expect(dialog.getByTestId('ai-app-prompt-copy')).toHaveText('복사했어요')
+    const text = await copied()
+    for (const h of holds) expect(text).toContain(h)
+    await dialog.getByTestId('ai-app-done').click()
+  }
+  await page.getByTestId('ai-app-connect-claude').click()
+  const claude = page.getByRole('dialog', { name: 'Claude 연결' })
+  await expect(claude.getByTestId('ai-app-prompt')).toHaveCount(0)
+  await claude.getByTestId('ai-app-try-copy').click()
+  expect(await copied()).toContain('팀 폴더 목록')
+})
+
 test('the dialog says Connected when the app appears, and the list then shows it with Disconnect', async ({ page }) => {
   await reset(page)
   const state = await connector(page)
@@ -78,13 +105,14 @@ test('the dialog says Connected when the app appears, and the list then shows it
   await page.getByTestId('ai-app-connect-claude').click()
   const status = page.getByRole('dialog').getByTestId('ai-app-status')
   await expect(status).toHaveAttribute('data-state', 'waiting')
-  state.items = [app]
+  // the dialog's own app (by its client name, appIdFor)
+  state.items = [{ ...app, clientName: 'Claude' }]
   await expect(status).toHaveAttribute('data-state', 'connected', { timeout: 15_000 })
-  await expect(status).toContainText('Synthetic Claude')
+  await expect(status).toContainText('Claude')
   await page.getByTestId('ai-app-done').click()
   const connected = page.getByTestId('connected-apps')
   await expect(connected.getByTestId('connector-item')).toHaveCount(1)
-  await expect(connected.getByTestId('connector-item')).toContainText('Synthetic Claude')
+  await expect(connected.getByTestId('connector-item')).toContainText('Claude')
   await expect(connected.getByRole('button', { name: '연결 해제', exact: true })).toBeVisible()
   // closed: no more asking
   const after = state.calls
@@ -149,6 +177,45 @@ test('connector off: a member sees one line and no Connect; an owner gets the se
   await expect(page.getByTestId('ai-app-connect-claude')).toHaveCount(0)
 })
 
+test('connector off: an old connection keeps Disconnect but no "connect again" line, which cannot work while off (QA TC-2971)', async ({ page }) => {
+  await reset(page)
+  const state = await connector(page, false)
+  state.items = [app]
+  await signIn(page, BOB)
+  await page.goto('/settings/ai-apps')
+  await expect(page.getByTestId('ai-apps-off')).toHaveText('관리자가 아직 켜지 않았어요.')
+  const rows = page.getByTestId('connected-apps').getByTestId('connector-item')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.getByTestId('connector-disconnect')).toBeVisible()
+  await expect(page.getByTestId('connector-reconnect-rooms')).toHaveCount(0)
+  await expect(page.getByTestId('connector-reconnect-groups')).toHaveCount(0)
+  // an owner: no group line either
+  await page.context().clearCookies()
+  await signIn(page)
+  await page.goto('/settings/ai-apps')
+  await expect(page.getByTestId('connected-apps').getByTestId('connector-item')).toHaveCount(1)
+  await expect(page.getByTestId('connector-reconnect-rooms')).toHaveCount(0)
+  await expect(page.getByTestId('connector-reconnect-groups')).toHaveCount(0)
+})
+
+test('Claude Code\'s dialog waits for Claude Code: Claude connecting meanwhile gets its own line (QA TC-3032)', async ({ page }) => {
+  await reset(page)
+  const state = await connector(page)
+  await signIn(page)
+  await page.goto('/settings/ai-apps')
+  await page.getByTestId('ai-app-connect-claude-code').click()
+  const dialog = page.getByRole('dialog'), status = dialog.getByTestId('ai-app-status')
+  await expect(status).toHaveAttribute('data-state', 'waiting')
+  state.items = [{ ...app, id: 'g-claude', clientName: 'Claude' }]
+  await expect(dialog.getByTestId('ai-app-other-connected')).toHaveText('Claude 앱이 연결됐어요. Claude Code 연결은 아직 기다리는 중이에요.', { timeout: 15_000 })
+  await expect(status).toHaveAttribute('data-state', 'waiting')
+  await expect(status).not.toContainText('연결됨')
+  state.items = [...state.items, { ...app, id: 'g-code', clientName: 'Claude Code (trina-ax)' }]
+  await expect(status).toHaveAttribute('data-state', 'connected', { timeout: 15_000 })
+  await expect(status).toContainText('Claude Code (trina-ax)')
+  await expect(dialog.getByTestId('ai-app-other-connected')).toHaveCount(0)
+})
+
 test('Admin › AI apps: in the Admin menu, the same four apps with Connect when on, the setup when off', async ({ page }) => {
   await reset(page)
   await page.route('**/api/integrations/google-drive', (r) => r.fulfill({ json: { configured: false, status: 'disabled', account: null, scopes: [], expiresAt: null } }))
@@ -156,9 +223,9 @@ test('Admin › AI apps: in the Admin menu, the same four apps with Connect when
   await page.route('**/api/connectors/remote', (r) => r.fulfill({ json: { configured: on, resource: on ? RESOURCE : null, items: [] } }))
   await signIn(page)
   await page.goto('/admin')
-  await page.getByTestId('admin-menu').getByRole('link', { name: '다른 AI 앱에서 쓰기' }).click()
+  await page.getByTestId('admin-menu').getByRole('link', { name: 'Trina AX MCP' }).click()
   await expect(page).toHaveURL(/\/admin\/ai-apps$/)
-  await expect(page.getByTestId('admin-ai-apps-header')).toContainText('다른 AI 앱에서 쓰기')
+  await expect(page.getByTestId('admin-ai-apps-header')).toContainText('Trina AX MCP')
   const list = page.getByTestId('admin-ai-app-list')
   await expect(list.locator(':scope > li')).toHaveCount(4)
   await list.getByTestId('ai-app-connect-claude-code').click()

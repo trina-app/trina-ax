@@ -3,29 +3,44 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { websocket } from 'hono/bun'
-import { PRODUCT } from '@mycel/shared'
+import { PRODUCT, setOwnFolderWord } from '@mycel/shared'
 import { SMALL_UPLOAD_MAX } from '@mycel/shared/api'
 import { ConfigError, loadAppConfig, OBSOLETE_KEYS, type AppConfig } from './app-config'
 import { buildApp } from './app'
 import { directFetch } from './http/tunnel'
-import { createContext, socketPathProblems, type AppContext } from './context'
+import { TAILNET_RELOAD_MS, tailnetListener } from './http/tailnet-listener'
+import { createContext, SERVER_VERSION, socketPathProblems, type AppContext } from './context'
 import { SchemaTooNewError, openDb } from './db'
-import { syncFollowingLocales } from './admin/settings'
+import { getTeamSettings, syncFollowingLocales } from './admin/settings'
+import { ensureTeamChat } from './admin/team-chat'
+import { reportTeamNameAtStart } from './system/cloud-team-name'
 import { createLogger, type Logger } from './log'
-import { applyPendingRestore } from './system/backup'
+import { ERROR_REPORT_ENV, errorReportsFrom, reportLogLine, reportServerCrashes, setErrorReports } from './system/error-reports'
+import { applyPendingRestore, recordRestore } from './system/backup'
 import { ensureLanCert } from './system/lan-cert'
 import { resolveLayout } from './system/layout'
+import { repairVersionModes } from './system/update'
+import { setProjectsCaseInsensitive } from './policy/access'
+import { detectCaseInsensitive } from './policy/resolve'
 import { reloadManagedFiles } from './system/managed'
 import { socketPathMessage, underSandboxDeniedTmp } from './system/sockets'
 import { guardOfficeClaudeJson } from './engine/claude-json-guard'
 import { setupServerCgroups } from './system/cgroups'
 import { exitAddressCheckOff, startEgressLearning } from './tools/egress'
-import { isHosted } from './system/deployment'
+import { isHosted, runKindOf } from './system/deployment'
 import { dropHostedSpeechKey } from './credentials/speech-key'
-import { dropHostedChatKey } from './credentials/hosted-chat'
+import { setLocalSpeechReady } from './admin/settings'
+import { localSpeechReady } from './jobs/transcribe'
+import { speechBigEnough } from './system/limits'
+import { startModelPrefetch } from './jobs/model-prefetch'
 import { settleHostedFallback } from './admin/engine-choice'
 import { repointDeckLinks } from './auth/team-links'
+import { adminMfaEnvWarning } from './auth/mfa'
+import { stepUpOffNotice } from './auth/step-up-off'
+import { envSetupTokens, refreshSetupToken, userCount } from './auth/accounts'
 import { retireLegacyDefaultSkills } from './onboarding/retired-skills'
+import { MIGRATE_DB_ENV, migrateBeforeStart, runMigrateChild } from './system/migrate-start'
+import { demoFakesOf } from './demo/fakes'
 
 /** how often the installed server checks that its office TLS certificate still names every LAN address */
 const LAN_CERT_CHECK_MS = 60_000
@@ -38,7 +53,9 @@ export function ensureSetupToken(cfg: AppConfig, db: AppContext['db']): string |
   const users = (db.query('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n
   const file = path.join(cfg.dataDir, 'setup-token')
   if (users > 0) { try { fs.unlinkSync(file) } catch {} return null }
-  if (cfg.setupToken) return cfg.setupToken
+  if (cfg.setupToken) { envSetupTokens.add(cfg); return cfg.setupToken }
+  // valid 48 hours: an older one is replaced (with the installer's copy) by auth/accounts.ts refreshSetupToken once the
+  // server runs, and at every setup check
   try { return fs.readFileSync(file, 'utf8').trim() } catch {}
   const t = crypto.randomBytes(24).toString('base64url')
   fs.writeFileSync(file, t + '\n', { mode: 0o600 })
@@ -159,24 +176,54 @@ export interface Started { ctx: AppContext; servers: ReturnType<typeof Bun.serve
 
 export async function start(cfg: AppConfig, log: Logger): Promise<Started> {
   setupServerCgroups({ log, mode: cfg.mode }) // Linux production: S/main + S/conv before any child process (no-op elsewhere)
+  // Linux install: version folders an older app-only update staged under the server's umask (0750 / 0640, 0.5.7) are
+  // made readable for the launcher and the engine sandbox again, before anything listens: the bootstrap's health check
+  // must not pass a version no AI turn can start in (system/update.ts repairVersionModes; g-update-modes.test.ts)
+  if (process.platform === 'linux') repairVersionModes(resolveLayout(cfg).appDir, log)
   fs.mkdirSync(cfg.dataDir, { recursive: true, mode: 0o700 })
-  applyPendingRestore(cfg.dataDir, log) // a DB restore staged by POST /api/admin/restore (component G) swaps in here
+  // whether the team folder's disk ignores letter case, before anything migrates: the one-time folder access conversion
+  // (policy/convert-additive.ts) must judge projects/<name> as the server will (on a case-sensitive disk Projects/ is an
+  // ordinary folder); the files service sets the same again later
+  setProjectsCaseInsensitive(fs.existsSync(cfg.teamRoot) ? detectCaseInsensitive(cfg.teamRoot) : true)
+  const restored = applyPendingRestore(cfg.dataDir, log) // a DB restore staged by POST /api/admin/restore (component G) swaps in here
   removeOldSemanticIndex(cfg.dataDir, log)
   void removeKnowledgeGraphData(cfg.dataDir, log)
   // a config file written for an older version: what this one ignores, said once
   for (const k of cfg.obsoleteKeys ?? []) log.warn(`config file: "${k}" is obsolete and ignored (${OBSOLETE_KEYS[k]})`, { file: cfg.configFile })
-  const db = openDb(path.join(cfg.dataDir, 'app.db'), { log }) // log: a warning per migration renamed after this DB ran it
+  // a value of MYCEL_ADMIN_MFA other than "required" (auth/mfa.ts): said once, the server starts anyway
+  { const w = adminMfaEnvWarning(); if (w) log.warn(w) }
+  // MYCEL_ADMIN_STEP_UP: honoured (and what it stops) or ignored (and why); auth/step-up-off.ts
+  { const n = stepUpOffNotice(cfg); if (n) log.warn(n) }
+  const dbFile = path.join(cfg.dataDir, 'app.db')
+  // a database with data and pending migrations (after an update): copy + migrations can take minutes on a large one,
+  // so they run in a child process while /api/health answers "migrating" (system/migrate-start.ts, QA TC-278)
+  await migrateBeforeStart({ cfg, file: dbFile, version: SERVER_VERSION, log, entry: import.meta.path, peerIp })
+  const db = openDb(dbFile, { log }) // log: a warning per migration renamed after this DB ran it
   syncFollowingLocales(db) // people without their own language see the current team default (a restored DB may differ)
+  // the team's chat rooms on screen or hidden (admin/team-chat.ts): written once, from the last 30 days of talk
+  try { const v = ensureTeamChat(db); if (v) log.info(`team chat set to "${v}" from the rooms' recent use`) } catch (e) { log.error('could not set the team chat default', { err: e }) }
+  // which backup was put back, when and by whom: in the activity log and Admin › System (QA TC-208)
+  try { recordRestore(db, restored) } catch (e) { log.error('could not log the restore', { err: e }) }
   // the hosting service's speech key belongs to its hosted servers only (a hosted team's backup restored here keeps none)
   if (!isHosted(cfg) && dropHostedSpeechKey(db)) log.info('removed the hosting service\'s speech-to-text key: this server is not hosted')
-  // the same for its trial AI credit
-  if (!isHosted(cfg) && dropHostedChatKey(db)) log.info('removed the hosting service\'s trial AI key: this server is not hosted')
   // a hosted server turns "다른 AI로 대신 답하기" on once (it used to come with the trial key, whatever the switch said)
   if (settleHostedFallback({ db, config: cfg })) log.info('turned on "answer with the other AI" for this hosted server')
   const ctx = createContext({ config: cfg, db, log })
   ctx.onClose(() => db.close())
+  // a demo whose file asks for fakes: Gmail, Drive and Higgsfield answer in this process and the outside is fenced off
+  // before anything else can reach it (demo/fakes/)
+  demoFakesOf(ctx)
+  // an Apple silicon Mac with whisper-cli (the office zip's) and macOS's decoders, or a server with whisper-cli and
+  // ffmpeg (the Linux kit, the Docker image) and at least 4 cores and 8 GB: voice input and the AI's reads of
+  // recordings work on this server with no key, so 'local' is what "not chosen" reads (admin/settings.ts)
+  setLocalSpeechReady(localSpeechReady(ctx.files.speech, speechBigEnough()))
+  // the speech model before anyone needs it, wherever speech is local (jobs/model-prefetch.ts, QA TC-4919)
+  const modelPrefetch = startModelPrefetch({ db, cfg: ctx.files.speech, log })
+  ctx.onClose(() => modelPrefetch.stop())
   guardOfficeClaudeJson(ctx, 'start') // office: no MCP servers in the Mac user's ~/.claude.json (an engine may write it)
   cfg.setupToken = ensureSetupToken(cfg, db)
+  // a setup token older than 48 hours is replaced now (CASA 1.1.2)
+  if (cfg.setupToken) refreshSetupToken(ctx)
   checkSocketPaths(ctx, log)
   const app = await buildApp(ctx)
 
@@ -237,8 +284,17 @@ export async function start(cfg: AppConfig, log: Logger): Promise<Started> {
       ctx.onClose(() => clearInterval(timer))
     }
   }
+  if (cfg.tailnet) {
+    // the office Tailscale address (office/tailscale.ts): its own listener, every request on it marked tailnet
+    const serveTailnet = directFetch(cfg, (req, env) => app.fetch(req, env), peerIp, { tailnet: true })
+    const tl = tailnetListener(cfg.tailnet, (o) => Bun.serve({ ...base, ...o, fetch: serveTailnet }), log)
+    tl.tick()
+    const timer = setInterval(() => tl.tick(), TAILNET_RELOAD_MS)
+    timer.unref?.()
+    ctx.onClose(() => { clearInterval(timer); tl.stop() })
+  }
   const url = `http://${cfg.listen.host === '0.0.0.0' ? 'localhost' : cfg.listen.host}:${http.port}`
-  log.info('server started', { version: ctx.version, mode: cfg.mode, url, tlsPort: cfg.tls?.port ?? null, publicHost: cfg.tunnel?.host ?? null, teamRoot: cfg.teamRoot, dataDir: cfg.dataDir, config: cfg.configFile })
+  log.info('server started', { version: ctx.version, mode: cfg.mode, url, tlsPort: cfg.tls?.port ?? null, publicHost: cfg.tunnel?.host ?? null, tailnet: cfg.tailnet ? `${cfg.tailnet.host}:${cfg.tailnet.port}` : null, teamRoot: cfg.teamRoot, dataDir: cfg.dataDir, config: cfg.configFile })
   // production: bring the engine core up now (tools gate, launcher connection, model proxy) so the engine account's
   // network path exists before the first turn (the codex-login CLI tunnels through the proxy). A failure is logged
   // and retried on first use.
@@ -254,6 +310,9 @@ export async function start(cfg: AppConfig, log: Logger): Promise<Started> {
   try { retireLegacyDefaultSkills(ctx.db) } catch (e) { log.warn('the old default skills not recorded as retired', { err: e }) }
   // old open invite links that lead to the intro deck: pointed once at the landing skill (docs/DECISIONS.md "W5")
   try { const n = repointDeckLinks(ctx); if (n) log.info('invite links pointed at the landing skill', { n }) } catch (e) { log.warn('invite links to the intro deck not repointed', { err: e }) }
+  // a hosted team's name on the hosting service: a rename it missed (unreachable, or before this release) reaches it
+  // now, after a random 0-60 s
+  if (cfg.mode === 'prod' && isHosted(cfg) && userCount(db) > 0) reportTeamNameAtStart(ctx, () => getTeamSettings(db).teamName)
   if (cfg.setupToken) {
     // office mode: the installer prints the link (`teamax setup-link`); the log stays free of the token
     if (cfg.mode === 'dev' && !cfg.office) log.info(`first-run setup: POST /api/setup with setupToken ${cfg.setupToken} (or open ${url}/setup?token=${cfg.setupToken})`)
@@ -268,6 +327,9 @@ export async function start(cfg: AppConfig, log: Logger): Promise<Started> {
   }
 }
 
+// the child migrateBeforeStart starts: migrate the database and exit (no config, no listener)
+if (import.meta.main && process.env[MIGRATE_DB_ENV]) process.exit(runMigrateChild(process.env[MIGRATE_DB_ENV]!))
+
 if (import.meta.main) {
   let cfg: AppConfig
   try {
@@ -276,7 +338,18 @@ if (import.meta.main) {
     console.error(`${PRODUCT.displayName}: ${(e as Error).message}`)
     process.exit(e instanceof ConfigError ? EXIT.config : EXIT.startFailed)
   }
-  const log = createLogger({ level: cfg.logLevel, dir: cfg.logDir, name: 'server', pretty: cfg.mode === 'dev' && process.stdout.isTTY })
+  // opt-in error reports (MYCEL_ERROR_REPORT_URL, system/error-reports.ts): built before the logger so a failed start
+  // is reported too; without the setting nothing is built and no crash handler is installed
+  const reportSetup = errorReportsFrom(process.env, { version: SERVER_VERSION, environment: runKindOf(cfg) })
+  setErrorReports(reportSetup.reports)
+  const log = createLogger({ level: cfg.logLevel, dir: cfg.logDir, name: 'server', pretty: cfg.mode === 'dev' && process.stdout.isTTY, ...(reportSetup.reports ? { onError: reportLogLine } : {}) })
+  if (reportSetup.invalid) log.warn(`${ERROR_REPORT_ENV} is set but is not a Sentry key (https://<key>@<host>/<project id>); no error reports are sent`)
+  if (reportSetup.reports) {
+    log.info('error reports are on', { host: reportSetup.reports.host })
+    reportServerCrashes(reportSetup.reports, (what, err) => log.info('crash reported', { what, name: err.name }))
+  }
+  // the person's own folder is "내 파일" (파일's name for it; shared/src/folder-labels.ts): the AI says what the screen says
+  setOwnFolderWord('files')
   let started: Started
   try {
     started = await start(cfg, log)

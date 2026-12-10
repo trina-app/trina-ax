@@ -1,6 +1,7 @@
 import { CHAT_ERROR_MESSAGES, CSRF_HEADER, ERROR_MESSAGES } from '@mycel/shared/api'
 import { expect, test, type Page } from '@playwright/test'
 import { realErrors, reset, signIn, watchConsole } from './helpers'
+import { chatList, openNewChat } from './nav'
 import { DICTS } from '../../src/i18n'
 
 async function ask(page: Page, text: string) {
@@ -36,8 +37,8 @@ test('streaming answer: markdown, math, code, table, steps; external images are 
   // a result with a javascript: address is shown as text, not as a link
   await expect(a.getByTestId('search-sources').getByRole('link')).toHaveCount(1)
   await expect(a.getByTestId('search-sources')).toContainText('Poisoned result')
-  // the chat shows up in the sidebar, titled by the server
-  await expect(page.getByRole('navigation').getByRole('link', { name: 'Hello there, search the web' })).toBeVisible()
+  // the chat shows up in the sidebar (the 트리나 panel), titled by the server
+  await expect((await chatList(page)).getByRole('link', { name: 'Hello there, search the web' })).toBeVisible()
   expect(external).toEqual([])
   expect(realErrors(errors)).toEqual([])
 })
@@ -51,14 +52,14 @@ test('sub-tasks: the sub-agent\'s steps under its row, its latest step while it 
   // while it works: the sub-task row with its totals, and its latest step beneath it (not the earlier one)
   const live = a.getByTestId('subtask')
   await expect(live).toContainText('하위 작업: 계약서 비교')
-  await expect(live.getByTestId('subtask-stats')).toHaveText('도구 2번 · 2초')
+  await expect(live.getByTestId('subtask-stats')).toHaveText('2단계 · 2초')
   await expect(live.getByTestId('subtask-latest')).toContainText('내용 검색 "수수료" · 전사 공유')
   await expect(live).not.toContainText('contract-1.md')
   await expect(a).toHaveAttribute('data-status', 'done')
   // folded: the answer's own steps are counted (the read before it and the sub-task)
   await a.getByText('작업 2단계').click()
   const row = a.getByTestId('subtask')
-  await expect(row.getByTestId('subtask-stats')).toHaveText('도구 2번 · 1분 20초')
+  await expect(row.getByTestId('subtask-stats')).toHaveText('2단계 · 1분 20초')
   await expect(a.getByText('contract-1.md')).toHaveCount(0)
   await row.getByRole('button', { name: /하위 작업 단계 보기/ }).click()
   const kids = row.getByTestId('subtask-steps')
@@ -78,7 +79,7 @@ test('copy answer, regenerate makes a branch, ‹ › switches back', async ({ p
   await lastAnswer(page).hover()
   await lastAnswer(page).getByRole('button', { name: '답변 복사' }).click()
   // "Copied" shows once the clipboard has it
-  await expect(lastAnswer(page).getByRole('button', { name: '복사됨' })).toBeVisible()
+  await expect(lastAnswer(page).getByRole('button', { name: '복사했어요' })).toBeVisible()
   const clip = await page.evaluate(() => navigator.clipboard.readText())
   expect(clip).toContain('Here is **the answer** for: first question')
   // like Claude's copy: formatted text too (text/html), for Gmail, Outlook, Word and Google Docs (lib/richCopy.tsx)
@@ -117,7 +118,7 @@ test('copy answer without the async clipboard (plain http on an office network):
   await expect(lastAnswer(page)).toHaveAttribute('data-status', 'done')
   await lastAnswer(page).hover()
   await lastAnswer(page).getByRole('button', { name: '답변 복사' }).click()
-  await expect(lastAnswer(page).getByRole('button', { name: '복사됨' })).toBeVisible()
+  await expect(lastAnswer(page).getByRole('button', { name: '복사했어요' })).toBeVisible()
   const flavours = await page.evaluate(async () => {
     const [item] = await navigator.clipboard.read()
     const out: Record<string, string> = {}
@@ -231,10 +232,14 @@ test('ask_user card: pick an option, the answer continues', async ({ page }) => 
   await ask(page, 'please ask me something')
   const card = page.getByTestId('ask-card')
   await expect(card).toContainText('어느 분기를 볼까요?')
-  // a free-text answer goes to the AI: the card always says not to type secrets there
-  await expect(card.getByTestId('ask-no-secrets')).toHaveText('비밀번호·인증 코드는 AI에게 알려 주지 마세요.')
-  await card.getByLabel('4분기').check()
-  await card.getByRole('button', { name: '답하기' }).click()
+  // one place to type an answer (TRINA-24): the message box; the card says to type below. No line about secrets
+  // (owner 2026-12-02)
+  await expect(card.getByTestId('ask-text')).toHaveCount(0)
+  await expect(card.getByTestId('ask-no-secrets')).toHaveCount(0)
+  await expect(card.getByTestId('ask-in-box')).toHaveText('직접 답하려면 아래 메시지 칸에 입력하세요.')
+  await expect(page.getByTestId('composer-no-secrets')).toHaveCount(0)
+  // one choice: a press on the option answers (QA TC-ask1-15)
+  await card.getByRole('button', { name: '4분기', exact: true }).click()
   await expect(card).toHaveCount(0)
   await expect(lastAnswer(page)).toContainText('You chose "q4"')
 })
@@ -251,6 +256,22 @@ test('a safety check the server raised has its own header, never the "AI asks" o
   await expect(card).toHaveCount(0)
 })
 
+test('the save-where-more-people-can-see card asks first, says why in one line, and shows the whole place on hover', async ({ page }) => {
+  // docs/decisions/20261122-widening-card-wording.md: the mock builds it from the server's own words (chat/i18n.ts)
+  await reset(page)
+  await signIn(page)
+  await ask(page, 'widenask please')
+  const card = page.getByTestId('ask-card')
+  await expect(card).toHaveAttribute('data-origin', 'server')
+  await expect(card).toContainText('테스트 프로젝트에 06_contact.svg 저장할까요? 2명이 볼 수 있는 곳이에요.')
+  await expect(card).toContainText('트리나가 그중 1명은 열 수 없는 곳에서 가져와 만들었어요.')
+  await expect(card).not.toContainText('다른 사람이 연 곳')
+  await expect(card.getByTestId('ask-place')).toHaveAttribute('title', '프로젝트 › 테스트 프로젝트 › 트리숲_소개자료 › svg_output › 06_contact.svg')
+  await expect(card.getByTestId('ask-note')).toHaveText('항상 허용하면 파일이나 웹페이지를 읽은 뒤에도 묻지 않고 저장해요. 설정 › 트리나에게 허용한 것에서 되돌릴 수 있어요.')
+  await card.getByRole('button', { name: '저장하지 않기', exact: true }).click()
+  await expect(card).toHaveCount(0)
+})
+
 test('ask_user card is back after a page reload and the answer still reaches the turn', async ({ page }) => {
   await reset(page)
   await signIn(page)
@@ -259,8 +280,7 @@ test('ask_user card is back after a page reload and the answer still reaches the
   await page.reload()
   const card = page.getByTestId('ask-card')
   await expect(card).toContainText('어느 분기를 볼까요?')
-  await card.getByLabel('3분기').check()
-  await card.getByRole('button', { name: '답하기' }).click()
+  await card.getByRole('button', { name: '3분기', exact: true }).click()
   await expect(card).toHaveCount(0)
   await expect(lastAnswer(page)).toContainText('You chose "q3"')
 })
@@ -270,8 +290,101 @@ test('an error answer offers retry', async ({ page }) => {
   await signIn(page)
   await ask(page, 'cause an error')
   await expect(lastAnswer(page)).toHaveAttribute('data-status', 'error')
-  await expect(lastAnswer(page).getByTestId('answer-error')).toContainText('지금은 AI 엔진을 쓸 수 없어요. 팀장에게 알려 주세요')
+  await expect(lastAnswer(page).getByTestId('answer-error')).toContainText('트리나가 아직 준비되지 않았어요.')
+  await expect(lastAnswer(page).getByTestId('retry')).toBeVisible()
 })
+
+// owner decision 2026-11-11: the AI cannot start. A member reads "not ready yet" with [Tell an admin] (then "Told"); the
+// owner reads their own words with [Connect AI], which opens Admin › AI providers. "Try again" stays for both.
+test('the AI cannot start: a member tells an admin with one button', async ({ page }) => {
+  await reset(page)
+  await signIn(page, BOB)
+  await ask(page, 'error:engine_missing\n왜?')
+  const box = lastAnswer(page).getByTestId('answer-error')
+  await expect(box).toContainText('트리나가 아직 준비되지 않았어요.')
+  await expect(box.getByTestId('retry')).toBeVisible()
+  const button = box.getByTestId('not-ready-button')
+  await expect(button).toHaveCount(1)
+  await expect(button).toHaveText('관리자에게 알리기')
+  await button.click()
+  await expect(button).toHaveText('알렸어요')
+  await expect(button).toBeDisabled()
+})
+
+// owner decision 2026-11-12 (QA TC-188): "Told" is the server's record (the same once-an-hour limit), so it stays after a
+// reload; it is the member's own: another member still reads [Tell an admin]
+test('the AI cannot start: "Told" stays after a reload, and only for the member who told', async ({ page, browser }) => {
+  await reset(page)
+  // a second member, carol, made by the owner (her temporary password changed through the API)
+  const owner = await browser.newContext()
+  const csrf = { [CSRF_HEADER]: '1' }
+  expect((await owner.request.post('/api/auth/login', { headers: csrf, data: { username: 'olga', password: 'correct horse battery' } })).ok()).toBe(true)
+  expect((await owner.request.post('/api/admin/users', { headers: csrf, data: { username: 'carol', name: 'Carol', role: 'member', groupIds: [], temporaryPassword: 'tiger4271x' } })).ok()).toBe(true)
+  await owner.close()
+  const carol = await browser.newContext()
+  expect((await carol.request.post('/api/auth/login', { headers: csrf, data: { username: 'carol', password: 'tiger4271x' } })).ok()).toBe(true)
+  expect((await carol.request.post('/api/auth/password', { headers: csrf, data: { newPassword: 'carol password 1' } })).ok()).toBe(true)
+
+  await signIn(page, BOB)
+  await ask(page, 'error:engine_missing\n왜?')
+  const button = lastAnswer(page).getByTestId('answer-error').getByTestId('not-ready-button')
+  await expect(button).toHaveText('관리자에게 알리기')
+  await button.click()
+  await expect(button).toHaveText('알렸어요')
+  await page.reload()
+  const again = lastAnswer(page).getByTestId('answer-error').getByTestId('not-ready-button')
+  await expect(again).toHaveText('알렸어요')
+  await expect(again).toBeDisabled()
+
+  // carol's context is signed in already (the API sign-in above)
+  const other = await carol.newPage()
+  await other.goto('/')
+  await expect(other.getByTestId('composer-input')).toBeVisible()
+  await ask(other, 'error:engine_missing\n왜?')
+  const hers = lastAnswer(other).getByTestId('answer-error').getByTestId('not-ready-button')
+  await expect(hers).toHaveText('관리자에게 알리기')
+  await expect(hers).toBeEnabled()
+  await carol.close()
+})
+
+test('the AI cannot start: the owner connects the AI with one button', async ({ page }) => {
+  await reset(page)
+  await signIn(page)
+  await ask(page, 'error:engine_missing\n왜?')
+  const box = lastAnswer(page).getByTestId('answer-error')
+  await expect(box).toContainText('AI를 연결하면 바로 답할 수 있어요.')
+  await expect(box.getByTestId('retry')).toBeVisible()
+  await expect(box.getByTestId('not-ready-button')).toHaveText('AI 연결하기')
+  await box.getByTestId('not-ready-button').click()
+  await expect(page).toHaveURL(/\/admin\/providers$/)
+})
+
+// docs/DECISIONS.md "Plain words in errors, cards and steps": a member reads what happened and who to tell; the owner
+// reads where to fix it, in the admin menu's own words; nobody reads an engine, a proxy or an HTTP code
+const BOB = { username: 'bob', password: 'bob password 1' }
+for (const [who, as, expected, absent] of [
+  ['member', BOB, ['안전을 위해 답을 멈췄어요. 팀장에게 알려 주세요.', '트리나가 아직 준비되지 않았어요.'], ['관리자 ›']],
+  ['owner', undefined, ['안전을 위해 답을 멈췄어요. 관리자 › AI 제공사에서 원인을 볼 수 있어요.', '트리나가 아직 준비되지 않았어요. AI를 연결하면 바로 답할 수 있어요.'], ['팀장에게 알려 주세요']],
+] as const) {
+  test(`the error box speaks to the ${who}: what happened and who to tell, or where to fix it`, async ({ page }) => {
+    await reset(page)
+    await signIn(page, as)
+    for (const [i, reason] of (['lockdown', 'engine_missing'] as const).entries()) {
+      if (i) {
+        await openNewChat(page)
+        // the new chat's own message box: the last chat's ("답장하기") can still be on screen for a moment
+        await expect(page).toHaveURL(/\/$/)
+        await expect(page.getByTestId('assistant-message')).toHaveCount(0)
+      }
+      await ask(page, `error:${reason}\n왜?`)
+      await expect(lastAnswer(page)).toHaveAttribute('data-status', 'error')
+      const box = lastAnswer(page).getByTestId('answer-error')
+      await expect(box).toContainText(expected[i]!)
+      for (const word of absent) await expect(box).not.toContainText(word)
+      await expect(box).not.toContainText(/엔진|프록시|HTTP|API/)
+    }
+  })
+}
 
 test('attachments: an image is uploaded right away and shown as a thumbnail', async ({ page }) => {
   await reset(page)
@@ -291,7 +404,7 @@ test('search (⌘K) finds chats by content', async ({ page }) => {
   await signIn(page)
   await ask(page, 'banana bread recipe')
   await expect(lastAnswer(page)).toHaveAttribute('data-status', 'done')
-  await page.getByTestId('new-chat').click()
+  await openNewChat(page)
   await page.keyboard.press('ControlOrMeta+k')
   await page.getByPlaceholder('기록·대화 메시지, 파일, 프로젝트 등 검색').fill('banana')
   await expect(page.getByRole('option', { name: /banana bread recipe/ })).toBeVisible()
@@ -303,7 +416,8 @@ for (const legacy of [false, true]) {
   for (const reason of ['auth', 'no_credential', 'proxy_down', 'wall_timeout'] as const) {
     test(`${legacy ? 'legacy' : 'reason-bearing'} ${reason} error follows KO → ID → EN through chat re-entry`, async ({ page }) => {
       await reset(page)
-      await signIn(page)
+      // a member's words (the owner and admins read where to fix it: the test above)
+      await signIn(page, BOB)
       const text = CHAT_ERROR_MESSAGES[reason]
       // The same official phrase in a user message must stay untouched.
       const question = `${legacy ? 'legacy ' : ''}error:${reason}\n${text.ko}`
@@ -314,7 +428,7 @@ for (const legacy of [false, true]) {
       await expect(error).toContainText(text.ko)
       for (const locale of ['id', 'en'] as const) {
         await page.goto('/settings/profile')
-        await page.getByTestId(`locale-${locale}`).click()
+        await page.getByTestId('profile-locale').selectOption(locale)
         await expect(page.locator('html')).toHaveAttribute('lang', locale)
         await page.goto(chatUrl)
         await expect(error).toContainText(text[locale])
@@ -338,7 +452,7 @@ for (const [fixture, fallback] of [['unknown', 'Unknown upstream failure'], ['fu
     const chatUrl = page.url()
     for (const locale of ['id', 'en']) {
       await page.goto('/settings/profile')
-      await page.getByTestId(`locale-${locale}`).click()
+      await page.getByTestId('profile-locale').selectOption(locale)
       await expect(page.locator('html')).toHaveAttribute('lang', locale)
       await page.goto(chatUrl)
       await expect(lastAnswer(page).getByTestId('answer-error')).toContainText(fallback!)

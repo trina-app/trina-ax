@@ -80,6 +80,9 @@ let prefs: NotificationPreferences
 let roomsList: Room[] = []
 /** while set, reading the preferences waits for it (a slow server) */
 let holdPrefs: Promise<void> | null = null
+/** while set, a save waits for it; a save whose body it picks is refused (the server is unreachable) */
+let holdPatch: Promise<void> | null = null
+let failPatch: ((body: Partial<NotificationPreferences>) => boolean) | null = null
 const json = (body: unknown, code = 200) => new Response(JSON.stringify(body), { status: code, headers: { 'content-type': 'application/json' } })
 const defaults = (): NotificationPreferences => ({ scheduleSuccess: true, scheduleFailure: true, connectionReconnect: true, skillSuggestions: true, roomMessages: true, roomLevel: 'direct', roomThreadReplies: true, quietHours: { on: false, start: '22:00', end: '08:00', weekends: false } })
 beforeAll(() => {
@@ -91,7 +94,18 @@ beforeAll(() => {
     sent.push({ key, body })
     if (key === 'GET /api/notifications') return json({ items: [], nextCursor: null, unreadCount: 0 })
     if (key === 'GET /api/notification-preferences') { if (holdPrefs) await holdPrefs; return json(prefs) }
-    if (key === 'PATCH /api/notification-preferences') { prefs = { ...prefs, ...body }; return json(prefs) }
+    if (key === 'PATCH /api/notification-preferences') {
+      if (holdPatch) await holdPatch
+      if (failPatch?.(body)) return json({ error: { code: 'internal', message: 'down' } }, 500)
+      prefs = { ...prefs, ...body }; return json(prefs)
+    }
+    if (key === 'PATCH /api/me') {
+      const cur = useSession.getState().status
+      const had = cur.kind === 'signed-in' ? cur.me.user.prefs : {}
+      const next: Record<string, unknown> = { ...had, ...body.prefs }
+      for (const k of Object.keys(next)) if (next[k] === null) delete next[k]
+      return json({ ...me, user: { ...me.user, prefs: next } })
+    }
     if (key === 'GET /api/push') return json({ configured: false, enabled: false, publicKey: null, subscriptionId: null })
     if (key === 'GET /api/rooms') return json({ items: roomsList, alerts: ALERTS })
     const patch = /^PATCH \/api\/rooms\/(.+)$/.exec(key)
@@ -152,8 +166,8 @@ test('Settings › Notifications: 대화 → 작업·연결 알림 → 이 기�
     await m.until(() => m.find('notifications-rooms'), 'the 대화 section')
     const body = m.container.ownerDocument!.body
     // the order, and no frames
-    const ids = body.querySelectorAll('[data-testid]').map((e) => e.getAttribute('data-testid')).filter((x) => ['notifications-inbox', 'notifications-rooms', 'notifications-work', 'notifications-device'].includes(x!))
-    expect(ids).toEqual(['notifications-inbox', 'notifications-rooms', 'notifications-work', 'notifications-device'])
+    const ids = body.querySelectorAll('[data-testid]').map((e) => e.getAttribute('data-testid')).filter((x) => ['notifications-activity', 'notifications-rooms', 'notifications-work', 'notifications-device'].includes(x!))
+    expect(ids).toEqual(['notifications-activity', 'notifications-rooms', 'notifications-work', 'notifications-device'])
     expect(m.html()).not.toContain('<fieldset class="space-y-3 md:rounded-xl')
     expect(m.html()).not.toContain('md:rounded-xl md:border')
     expect(m.get('notifications-rooms').textContent).toContain(ko('notifications.section.rooms'))
@@ -169,7 +183,7 @@ test('Settings › Notifications: 대화 → 작업·연결 알림 → 이 기�
     expect(sent.filter((s) => s.key === 'PATCH /api/notification-preferences')[1]!.body).toEqual({ roomThreadReplies: false })
     // quiet hours: off with no hours shown; on shows the hours (team time zone in the line) and saves them whole
     expect(m.find('notification-quiet-start')).toBeNull()
-    expect(m.get('notification-quiet-row').textContent).toContain('Asia/Seoul')
+    expect(m.get('notification-quiet-row').textContent).toContain('팀 시간대(서울, UTC+9) 기준') // the zone by its city, not "Asia/Seoul" (QA 12-03)
     await press(m, 'notification-quiet')
     await m.until(() => m.find('notification-quiet-start'), 'the hours')
     await m.until(() => sent.filter((s) => s.key === 'PATCH /api/notification-preferences').length === 3, 'the third PATCH')
@@ -203,6 +217,30 @@ test('Settings › Notifications: 대화 → 작업·연결 알림 → 이 기�
   } finally { await m.unmount() }
 })
 
+test('"Ask before notifying everyone" (QA TC-4864): on by default; off after "Don\'t ask again", the switch turns the question back on', async () => {
+  useSession.setState({ status: { kind: 'signed-in', me: { ...me, user: { ...me.user, prefs: { mentionAllAsk: 'off' } } } } } as never)
+  prefs = defaults()
+  roomsList = []
+  const m = await mount(<MemoryRouter><Notifications /></MemoryRouter>)
+  try {
+    await m.until(() => m.find('notification-ask-everyone'), 'the row')
+    expect(m.get('notifications-rooms').textContent).toContain(ko('notifications.askEveryone'))
+    expect(m.get('notifications-rooms').textContent).toContain(ko('notifications.askEveryoneDesc', { n: 10 }))
+    const checked = () => (m.get('notification-ask-everyone') as unknown as { checked: boolean }).checked
+    expect(checked()).toBe(false)
+    await press(m, 'notification-ask-everyone')
+    await m.until(() => sent.some((s) => s.key === 'PATCH /api/me'), 'the save')
+    // my own preference (every room, every device), not the team's notification settings
+    expect(sent.filter((s) => s.key === 'PATCH /api/me').map((s) => s.body)).toEqual([{ prefs: { mentionAllAsk: null } }])
+    expect(sent.some((s) => s.key === 'PATCH /api/notification-preferences')).toBe(false)
+    await m.until(() => { const st = useSession.getState().status; return st.kind === 'signed-in' && st.me.user.prefs.mentionAllAsk === undefined }, 'the account')
+    expect(checked()).toBe(true)
+    await press(m, 'notification-ask-everyone')
+    await m.until(() => sent.filter((s) => s.key === 'PATCH /api/me').length === 2, 'the second save')
+    expect(sent.filter((s) => s.key === 'PATCH /api/me')[1]!.body).toEqual({ prefs: { mentionAllAsk: 'off' } })
+  } finally { await m.unmount() }
+})
+
 test('changes made while one saves or while the page reads the settings again are all sent, in order', async () => {
   useSession.setState({ status: { kind: 'signed-in', me } } as never)
   prefs = defaults()
@@ -231,6 +269,57 @@ test('changes made while one saves or while the page reads the settings again ar
   } finally { holdPrefs = null; await m.unmount() }
 })
 
+test('a save that fails puts back what the server has: a change saved just before it stays', async () => {
+  useSession.setState({ status: { kind: 'signed-in', me } } as never)
+  prefs = defaults()
+  roomsList = []
+  const m = await mount(<MemoryRouter><Notifications /></MemoryRouter>)
+  try {
+    await m.until(() => m.find('notification-thread-replies'), 'the rows')
+    const patches = () => sent.filter((s) => s.key === 'PATCH /api/notification-preferences').map((s) => s.body)
+    const checked = (id: string) => (m.get(id) as unknown as { checked: boolean }).checked
+    // the first change is on its way (held); the second comes meanwhile and goes right after it, and is refused
+    let release!: () => void
+    holdPatch = new Promise<void>((r) => { release = r })
+    failPatch = (body) => 'roomLevel' in body
+    await press(m, 'notification-thread-replies')
+    await m.until(() => patches().length === 1, 'the first PATCH')
+    await press(m, 'notification-room-level-all')
+    expect(checked('notification-room-level-all')).toBe(true)
+    holdPatch = null
+    release()
+    await m.until(() => patches().length === 2, 'the second PATCH')
+    await m.until(() => m.html().includes('role="alert"'), 'the error')
+    // the read after it (the server's settings) leaves the message up
+    await m.until(() => sent.findLastIndex((s) => s.key === 'GET /api/notification-preferences') > sent.findLastIndex((s) => s.key === 'PATCH /api/notification-preferences'), 'the read after the failed save')
+    await m.settle(50)
+    expect(m.html()).toContain('role="alert"')
+    expect(prefs).toMatchObject({ roomThreadReplies: false, roomLevel: 'direct' })
+    // the first change was saved: it stays; the refused one goes back
+    expect(checked('notification-thread-replies')).toBe(false)
+    expect(checked('notification-room-level-direct')).toBe(true)
+    expect(checked('notification-room-level-all')).toBe(false)
+  } finally { holdPatch = null; failPatch = null; await m.unmount() }
+})
+
+test('"AI answers" (QA TC-442): first in 작업·연결 알림 with its line, on by default; turning it off sends chatAnswers: false', async () => {
+  useSession.setState({ status: { kind: 'signed-in', me } } as never)
+  prefs = { ...defaults(), chatAnswers: true }
+  roomsList = []
+  const m = await mount(<MemoryRouter><Notifications /></MemoryRouter>)
+  try {
+    await m.until(() => m.find('notification-pref-chatAnswers'), 'the AI answers switch')
+    const work = m.get('notifications-work')
+    expect(work.textContent).toContain(ko('notifications.chatAnswers'))
+    expect(work.textContent).toContain(ko('notifications.chatAnswersDesc'))
+    expect(work.textContent!.indexOf(ko('notifications.chatAnswers'))).toBeLessThan(work.textContent!.indexOf(ko('notifications.scheduleSuccess')))
+    expect((m.get('notification-pref-chatAnswers') as unknown as { checked: boolean }).checked).toBe(true)
+    await press(m, 'notification-pref-chatAnswers')
+    await m.until(() => sent.some((s) => s.key === 'PATCH /api/notification-preferences'), 'the PATCH')
+    expect(sent.find((s) => s.key === 'PATCH /api/notification-preferences')!.body).toEqual({ chatAnswers: false })
+  } finally { await m.unmount() }
+})
+
 test('an older server (one switch for rooms): one row, the old switch', async () => {
   useSession.setState({ status: { kind: 'signed-in', me } } as never)
   prefs = { scheduleSuccess: true, scheduleFailure: true, connectionReconnect: true, skillSuggestions: true, roomMessages: true }
@@ -239,6 +328,8 @@ test('an older server (one switch for rooms): one row, the old switch', async ()
   try {
     await m.until(() => m.find('notification-pref-roomMessages'), 'the room switch')
     expect(m.find('notification-room-level')).toBeNull()
+    // a server from before "AI answers" leaves it out: no row
+    expect(m.find('notification-pref-chatAnswers')).toBeNull()
     expect(m.find('notification-quiet')).toBeNull()
   } finally { await m.unmount() }
 })
@@ -270,3 +361,26 @@ async function act(select: ReturnType<Awaited<ReturnType<typeof mount>>['get']>,
   })
 }
 void BEN
+
+test('폰 알림 (phoneWhen): its own section between 작업·연결 알림 and 이 기기, on by default; off sends "always"; an older server shows none', async () => {
+  useSession.setState({ status: { kind: 'signed-in', me } } as never)
+  prefs = { ...defaults(), phoneWhen: 'away' }
+  roomsList = []
+  const m = await mount(<MemoryRouter><Notifications /></MemoryRouter>)
+  try {
+    await m.until(() => m.find('notifications-phone'), 'the 폰 section')
+    const body = m.container.ownerDocument!.body
+    const ids = body.querySelectorAll('[data-testid]').map((e) => e.getAttribute('data-testid')).filter((x) => ['notifications-work', 'notifications-phone', 'notifications-device'].includes(x!))
+    expect(ids).toEqual(['notifications-work', 'notifications-phone', 'notifications-device'])
+    expect(m.get('notifications-phone').textContent).toContain(ko('notifications.phoneAwayDesc'))
+    await press(m, 'notification-phone-away')
+    await m.until(() => sent.some((s) => s.key === 'PATCH /api/notification-preferences'), 'the PATCH')
+    expect(sent.filter((s) => s.key === 'PATCH /api/notification-preferences').map((s) => s.body)).toEqual([{ phoneWhen: 'always' }])
+  } finally { await m.unmount() }
+  prefs = defaults()
+  const old = await mount(<MemoryRouter><Notifications /></MemoryRouter>)
+  try {
+    await old.until(() => old.find('notifications-work'), 'the work section')
+    expect(old.find('notifications-phone')).toBeFalsy()
+  } finally { await old.unmount() }
+})

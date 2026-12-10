@@ -1,8 +1,7 @@
 // A member and a team skill someone made from their own work (docs/DECISIONS.md "S"):
-// - joining with a link to a skill with a form: the join page keeps who made it for that form, which says so on top
-//   ("김지훈님이 만든 팀 스킬이에요 · 이 채팅은 민지님만 봐요"), until the form goes away;
-// - a skill without fields lands on its form too (its box starts with the skill's own example, docs/DECISIONS.md
-//   "W5"), never on Home (the link's starter is gone: docs/DECISIONS.md "DS3");
+// - joining with a link to a skill lands on Home, also when an older server's answer names the skill's form and its
+//   maker (docs/DECISIONS.md "A new member lands on Home"); the form has no maker line (the chat footer says who sees
+//   new chats);
 // - the answer's receipt names the maker: "김지훈님의 팀 스킬 '견적서 쓰기' · 팀 파일 1개".
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
@@ -11,7 +10,7 @@ import { useLocaleStore } from '../../src/i18n'
 import { TeamJoin } from '../../src/pages/Auth'
 import Steps from '../../src/components/chat/Steps'
 import { SkillFormDialog } from '../../src/components/skills/SkillForm'
-import { forgetStarters, heldMadeBy, holdMadeBy } from '../../src/lib/starter'
+import { forgetStarters } from '../../src/lib/starter'
 import { forgetTeamAttach } from '../../src/lib/teamAttach'
 import { forgetSkillList } from '../../src/lib/skillTitles'
 import { teamLinkMessage } from '../../src/lib/team-link'
@@ -37,7 +36,6 @@ let calls: { key: string; body: any }[] = []
 const routes: Record<string, (body: any) => Response> = {
   'GET /api/me/ai-access': () => json(200, { usable: true, action: 'ask_owner', requested: false }),
   'GET /api/skills': () => json(200, { items: [QUOTE, { ...BRIEF, description: '보고서 요약' }] }),
-  'GET /api/questions/frequent': () => json(200, { items: [] }),
   'GET /api/skills/popular': () => json(200, { items: [] }),
   'GET /api/onboarding/welcome': () => json(200, { progress: null }),
   'GET /api/onboarding/goal': () => json(200, { goal: null }),
@@ -78,7 +76,7 @@ afterAll(() => {
 function Where() { const l = useLocation(); return <p data-testid="where">{`${l.pathname}${l.search}`}</p> }
 
 describe('a member and a team skill someone made', () => {
-  test('the join page keeps who made the link\'s skill for its form (not without a maker)', async () => {
+  test('joining with a link to a skill: Home, even when an older server names its form and maker; nothing held', async () => {
     const g = globalThis as Record<string, unknown>
     const was = { location: Object.getOwnPropertyDescriptor(g, 'location'), history: Object.getOwnPropertyDescriptor(g, 'history') }
     Object.defineProperty(g, 'location', { configurable: true, writable: true, value: { pathname: '/join', search: '', hash: `#t=${TOKEN}`, origin: 'https://acme.example', href: `https://acme.example/join#t=${TOKEN}` } })
@@ -89,14 +87,14 @@ describe('a member and a team skill someone made', () => {
     const m = await mount(<MemoryRouter initialEntries={['/join']}><Routes><Route path="/join" element={<TeamJoin />} /><Route path="*" element={<Where />} /></Routes></MemoryRouter>)
     try {
       await m.until(() => m.find('join-form'), 'the join form')
+      // the join page does not name the skill (the invite message does)
+      expect(m.html()).not.toContain(QUOTE.title)
       await m.type('invite-name', '민지')
       await m.type('invite-username', 'minji')
       await m.type('invite-password', 'tulip meadow 2026')
       await m.click('invite-submit')
       await m.until(() => m.find('where'), 'the next page')
-      expect(m.get('where').textContent).toBe(`/skills?run=${encodeURIComponent(QUOTE.path)}`)
-      expect(heldMadeBy('minji', QUOTE.path)).toBe('김지훈')
-      expect(heldMadeBy('minji', 'skills/general/other/SKILL.md')).toBeNull()
+      expect(m.get('where').textContent).toBe('/')
     } finally {
       await m.unmount()
       delete routes['POST /api/team-link/info']
@@ -105,50 +103,13 @@ describe('a member and a team skill someone made', () => {
     }
   })
 
-  test('a skill without fields: the join lands on its form with who made it, never Home', async () => {
-    const g = globalThis as Record<string, unknown>
-    const was = { location: Object.getOwnPropertyDescriptor(g, 'location'), history: Object.getOwnPropertyDescriptor(g, 'history') }
-    Object.defineProperty(g, 'location', { configurable: true, writable: true, value: { pathname: '/join', search: '', hash: `#t=${TOKEN}`, origin: 'https://acme.example', href: `https://acme.example/join#t=${TOKEN}` } })
-    Object.defineProperty(g, 'history', { configurable: true, writable: true, value: { state: null, replaceState: () => {} } })
-    const form = `/skills?run=${encodeURIComponent(BRIEF.path)}`
-    routes['POST /api/team-link/info'] = () => json(200, { teamName: 'Acme', valid: true, problem: null, expiresAt: '2026-11-18T00:00:00.000Z', skillName: BRIEF.name, skillTitle: BRIEF.title })
-    routes['POST /api/team-link/join'] = () => json(201, { me: meOf('minji', '민지'), next: form, skillBy: '김지훈' })
-    useSession.setState({ signedIn: () => {} } as never)
-    const m = await mount(<MemoryRouter initialEntries={['/join']}><Routes><Route path="/join" element={<TeamJoin />} /><Route path="*" element={<Where />} /></Routes></MemoryRouter>)
-    try {
-      await m.until(() => m.find('join-form'), 'the join form')
-      await m.type('invite-name', '민지')
-      await m.type('invite-username', 'minji')
-      await m.type('invite-password', 'tulip meadow 2026')
-      await m.click('invite-submit')
-      await m.until(() => m.find('where'), 'the next page')
-      expect(m.get('where').textContent).toBe(form)
-      expect(heldMadeBy('minji', BRIEF.path)).toBe('김지훈')
-    } finally {
-      await m.unmount()
-      delete routes['POST /api/team-link/info']
-      delete routes['POST /api/team-link/join']
-      for (const [k, d] of Object.entries(was)) { if (d) Object.defineProperty(g, k, d); else delete g[k] }
-    }
-  })
-
-  test('the form says who made it and who sees the chat, in place of the description; gone with the form', async () => {
+  test('the form shows the skill\'s description and its fields, no maker line', async () => {
     useSession.setState({ status: { kind: 'signed-in', me: meOf('minji', '민지') } } as never)
-    holdMadeBy('minji', QUOTE.path, '김지훈')
     const m = await mount(<MemoryRouter><SkillFormDialog path={QUOTE.path} onClose={() => {}} /></MemoryRouter>)
     try {
-      await m.until(() => m.find('skill-form-by'), 'the line')
-      expect(m.get('skill-form-by').textContent).toBe('김지훈님이 만든 팀 스킬이에요 · 이 채팅은 민지님만 봐요')
-      expect(m.get('skill-form').textContent).not.toContain('팀 양식으로 견적서를 만들어요')
-      expect(m.find('skill-input-customer')).not.toBeNull()
+      await m.until(() => m.find('skill-input-customer'), 'the form')
+      expect(m.find('skill-form-by')).toBeNull()
     } finally { await m.unmount() }
-    expect(heldMadeBy('minji', QUOTE.path)).toBeNull()
-    // another time (from the Team skills page): the usual form
-    const again = await mount(<MemoryRouter><SkillFormDialog path={QUOTE.path} onClose={() => {}} /></MemoryRouter>)
-    try {
-      await again.until(() => again.find('skill-input-customer'), 'the form')
-      expect(again.find('skill-form-by')).toBeNull()
-    } finally { await again.unmount() }
   })
 
   test('the receipt names who made the skill; without a maker as before', async () => {
@@ -163,18 +124,20 @@ describe('a member and a team skill someone made', () => {
     } finally { await plain.unmount() }
   })
 
-  test('the lead\'s message for a skill just made, in every language with the link', () => {
-    for (const l of ['ko', 'en', 'id', 'ja', 'es'] as const) {
+  test('the lead\'s message for a skill just made is the usual invitation, in every language with the link', () => {
+    for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       const t = (k: Parameters<typeof translate>[1], p?: Record<string, string | number>) => translate(l, k, p)
-      const text = teamLinkMessage(t, { name: '올가', team: 'Acme 영업', url: 'https://acme.example/join#t=x', skill: '견적서 쓰기', made: true })
+      const text = teamLinkMessage(t, { until: 'Dec 2, 2026', name: '올가', team: 'Acme 영업', url: 'https://acme.example/join#t=x', skill: '견적서 쓰기' })
       expect(text).toContain('견적서 쓰기')
       expect(text).toContain('Acme 영업')
       expect(text.endsWith('https://acme.example/join#t=x')).toBe(true)
     }
     const ko = (k: Parameters<typeof translate>[1], p?: Record<string, string | number>) => translate('ko', k, p)
-    expect(teamLinkMessage(ko, { name: '올가', team: 'Acme 영업', url: 'u', skill: '견적서 쓰기', made: true })).toBe("Acme 영업에 '견적서 쓰기' 스킬을 만들어 뒀어요. 링크 열면 같은 방식으로 바로 써요.\nu")
-    // not made here: the usual invitation
-    expect(teamLinkMessage(ko, { name: '올가', team: 'Acme 영업', url: 'u', skill: '견적서 쓰기' })).toContain('올가님이')
+    // members land on Home: no "open the link to use it the same way" special case any more
+    const m = teamLinkMessage(ko, { until: 'Dec 2, 2026', name: '올가', team: 'Acme 영업', url: 'u', skill: '견적서 쓰기' })
+    expect(m).toContain('안녕하세요, 올가입니다.')
+    expect(m).toContain("우리 팀용으로 '견적서 쓰기' 스킬을 준비해 뒀어요.")
+    expect(m).not.toContain('같은 방식으로')
   })
 
   test('the card names a team file, or a folder\'s newest file of the kind the run used', () => {

@@ -3,12 +3,15 @@
 // Shown only when all of these hold (webPushAskShows): a web browser that can get Web Push (not the desktop app, not the
 // phone app, an https address, not an iPhone browser tab), the browser has not been asked yet (permission 'default'),
 // the team server offers Web Push with a valid key, the person is signed in and did not turn push off themselves, and
-// this device did not put the line away in the last 7 days ([나중에]) or block notifications from it (for good: Settings
+// this device did not put the line away in the last 30 days ([나중에]) or block notifications from it (for good: Settings
 // › Notifications says how to undo that). Microsoft Edge too: the team server delivers through its push service (WNS)
 // since feat/edge-push. [알림 켜기] runs enablePush right in the click (the browser's question needs the click), so the
 // server's settings and the service worker are made ready before the line shows.
 // Ready, it waits for the next move to another page (noteWebPushAskPath): appearing on the page in front of the person
 // would push it down (or up, on a phone) under their finger.
+// Not on an account's first day on this device (QA 12-03 NEW-B-3: a brand-new guest's first screen asked for
+// notifications before they had seen anything): the first sign-in here notes the time (FIRST_SEEN_KEY, per account) and
+// the line may show from FIRST_DAY_MS later.
 import { create } from 'zustand'
 import type { z } from 'zod'
 import type { PushSettings } from '@mycel/shared/api'
@@ -19,7 +22,10 @@ import { pushNeedsInstall } from './pwa'
 type Settings = z.infer<typeof PushSettings>
 /** this device's answers: [나중에] (when, ms) and a "block" from the line (for good) */
 export const ASK_LATER_KEY = 'mycel.webPush.later', ASK_BLOCKED_KEY = 'mycel.webPush.blocked'
-export const ASK_LATER_MS = 7 * 24 * 60 * 60 * 1000
+export const ASK_LATER_MS = 30 * 24 * 60 * 60 * 1000
+/** when this account was first signed in on this device (ms), per account: `${FIRST_SEEN_KEY}.<user id>` */
+export const FIRST_SEEN_KEY = 'mycel.webPush.firstSeen'
+export const FIRST_DAY_MS = 24 * 60 * 60 * 1000
 const read = (key: string) => { try { return localStorage.getItem(key) } catch { return null } }
 const write = (key: string, value: string) => { try { localStorage.setItem(key, value) } catch { /* storage blocked */ } }
 
@@ -32,6 +38,8 @@ export interface AskConditions {
   signedIn: boolean
   /** ASK_LATER_KEY as stored */
   later: string | null
+  /** FIRST_SEEN_KEY of this account as stored (absent: not known, no first-day wait) */
+  firstSeen?: string | null
   blocked: boolean
   now: number
 }
@@ -39,6 +47,11 @@ export interface AskConditions {
 /** What this device decides alone: signed in, Web Push here, not asked yet, not put away or blocked from the line. */
 export function askAllowedHere(c: Omit<AskConditions, 'settings'>): boolean {
   if (!c.signedIn || !c.supported || c.permission !== 'default' || c.blocked) return false
+  // the account's first day here: no line yet (a first sign-in has no time stored yet: that is the first day too)
+  if (c.firstSeen !== undefined) {
+    const first = Number(c.firstSeen)
+    if (!c.firstSeen || !Number.isFinite(first) || c.now - first < FIRST_DAY_MS) return false
+  }
   const at = Number(c.later)
   return !(c.later && Number.isFinite(at) && c.now - at < ASK_LATER_MS)
 }
@@ -52,10 +65,17 @@ export function webPushAskShows(c: AskConditions): boolean {
 }
 
 /** What this device knows without the server. */
-const local = (now: number): Omit<AskConditions, 'settings'> => ({
+const local = (now: number, userId: string): Omit<AskConditions, 'settings'> => ({
   supported: pushSupported() && !pushNeedsInstall(), permission: notificationPermission(), signedIn: true,
   later: read(ASK_LATER_KEY), blocked: read(ASK_BLOCKED_KEY) === '1', now,
+  // storage this browser refuses (noteFirstSeen could not keep the time): no first-day wait, or the line never shows
+  firstSeen: read(`${FIRST_SEEN_KEY}.${userId}`) ?? undefined,
 })
+
+/** The account's first time on this device, noted once (the first-day wait counts from it). */
+function noteFirstSeen(userId: string, now: number) {
+  if (!read(`${FIRST_SEEN_KEY}.${userId}`)) write(`${FIRST_SEEN_KEY}.${userId}`, String(now))
+}
 
 interface AskState {
   /** the signed-in session the line was made ready for (user:session), or null */
@@ -79,10 +99,14 @@ export const useWebPushAsk = create<AskState>(() => ({ key: null, show: false, r
 export async function prepareWebPushAsk(key: string | null, now = Date.now()): Promise<void> {
   if (key === useWebPushAsk.getState().key) return
   useWebPushAsk.setState({ key, show: false, revealed: false, readyPath: null, busy: false, failure: null, settings: null, registration: null })
-  if (!key || !askAllowedHere(local(now))) return
+  if (!key) return
+  // the key is "<user id>:<session id>"
+  const userId = key.slice(0, key.indexOf(':') < 0 ? key.length : key.indexOf(':'))
+  noteFirstSeen(userId, now)
+  if (!askAllowedHere(local(now, userId))) return
   try {
     const settings = await api.call(API.getPushSettings)
-    if (useWebPushAsk.getState().key !== key || !webPushAskShows({ ...local(now), settings })) return
+    if (useWebPushAsk.getState().key !== key || !webPushAskShows({ ...local(now, userId), settings })) return
     const registration = await pushRegistration()
     if (useWebPushAsk.getState().key !== key) return
     useWebPushAsk.setState({ show: true, settings, registration })
@@ -125,7 +149,7 @@ export async function turnOnWebPush(): Promise<'on' | 'blocked' | 'failed' | nul
   }
 }
 
-/** [나중에]: away for 7 days on this device. */
+/** [나중에]: away for 30 days on this device (audit 12-02 #41: a week felt like every visit). */
 export function webPushAskLater(now = Date.now()): void {
   write(ASK_LATER_KEY, String(now))
   useWebPushAsk.setState({ show: false, failure: null })

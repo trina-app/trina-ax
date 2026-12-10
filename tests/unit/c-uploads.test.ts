@@ -1,13 +1,15 @@
 // Component C: chunked upload sessions (8 MB chunks, resumable, sha256-checked) and chat attachments.
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { UPLOAD_CHUNK_SIZE, uuidv7 } from '@mycel/shared/api'
 import { componentC } from '../../server/src/team-files/component'
 import { imageSize } from '../../server/src/uploads/image'
-import { MAX_OPEN_SESSIONS } from '../../server/src/uploads/sessions'
+import { MAX_OPEN_SESSIONS, SESSION_MAX_MS, SESSION_TTL_MS } from '../../server/src/uploads/sessions'
+import { JOBS_PER_USER } from '../../server/src/jobs/service'
 import { jsonBody, makeCApp, sha256hex, type CApp } from '../lib/c-app'
 import { which } from '../../server/src/config'
+import { Plan, setPlanForTests } from '../../server/src/system/limits'
 
 // the app setup (database, migrations, team folder, server) takes seconds on a busy machine: room for it and the cases
 setDefaultTimeout(30_000)
@@ -43,6 +45,12 @@ describe('the size the sender read (WebKit bug 319985: a file can go out with no
     expect((await send('/api/files/upload', form({ folder: 'shared', name: 'keep.pdf', onExists: 'rename' }, 100))).status).toBe(201)
     expect((await send('/api/files/upload', form({ folder: 'shared', name: 'keep.pdf', onExists: 'replace', size: '100' }, 0))).status).toBe(400)
     expect(fs.statSync(inFolder('keep.pdf')).size).toBe(100)
+  })
+
+  test('a name the system keeps (_FILES.md) is refused for an upload, and nothing is stored (QA 12-03 #28)', async () => {
+    const r = await send('/api/files/upload', form({ folder: 'shared', name: '_FILES.md', onExists: 'rename', size: '10' }, 10, '_FILES.md'))
+    expect(r.status).toBe(400)
+    expect(fs.existsSync(inFolder('_FILES.md'))).toBe(false)
   })
 
   test('a chat attachment: refused, and nothing is stored', async () => {
@@ -91,9 +99,11 @@ describe('upload sessions', () => {
     await put(s.body.id, 0, chunk(data, 0))
     await put(s.body.id, 1, chunk(data, 1))
     expect((await A.json(`/api/upload-sessions/${s.body.id}/complete`, { method: 'POST', as: 'alice' })).body.entry.path).toBe('shared/up/raw/a.bin')
-    const again = await create(target, data)
-    await put(again.body.id, 0, chunk(data, 0))
-    await put(again.body.id, 1, chunk(data, 1))
+    // another file of that name gets a new one (the same file again is kept: c-uploads-same.test.ts)
+    const other = blob(UPLOAD_CHUNK_SIZE + 10, 2)
+    const again = await create(target, other)
+    await put(again.body.id, 0, chunk(other, 0))
+    await put(again.body.id, 1, chunk(other, 1))
     expect((await A.json(`/api/upload-sessions/${again.body.id}/complete`, { method: 'POST', as: 'alice' })).body.entry.path).not.toBe('shared/up/raw/a.bin')
     // no write access: the same answer for a folder and for a file below it, chunked or small
     const denied = (await mkdir('groups/finance/up')).status
@@ -124,6 +134,22 @@ describe('upload sessions', () => {
     // a retried complete answers the same; the part file is gone
     expect((await A.json(`/api/upload-sessions/${s.body.id}/complete`, { method: 'POST', as: 'alice' })).body).toEqual(done.body)
     expect(fs.existsSync(path.join(A.data, 'uploads', `${s.body.id}.part`))).toBe(false)
+  })
+  test('a disk without room for the file: 413 with reason disk_full, and the plan\'s page when there is one (docs/decisions/20261116-storage-full-notices.md)', async () => {
+    const data = blob(UPLOAD_CHUNK_SIZE + 1, 9)
+    // a 20 GB disk with 800 MB free: above the storage guard's 512 MB reserve, under the file plus the session's 1 GB
+    // margin (on a small hosted disk this answer comes first)
+    const spy = spyOn(fs, 'statfsSync').mockImplementation((() => ({ type: 0, bsize: 4096, blocks: 5_242_880, bfree: 204_800, bavail: 204_800, files: 0, ffree: 0 })) as unknown as typeof fs.statfsSync)
+    try {
+      const r = await create({ kind: 'path', path: 'shared/no-room.bin' }, data)
+      expect(r.status).toBe(413)
+      expect(r.body.error).toMatchObject({ code: 'payload_too_large', params: { reason: 'disk_full' } })
+      expect(r.body.error.params.manageUrl).toBeUndefined()
+      setPlanForTests(Plan.parse({ format: 1, plan: 'team', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB: 500, maxActiveMembers: 5, links: { account: 'https://example.invalid/plans', status: 'https://example.invalid/status', support: 'support@example.invalid' } }))
+      const hosted = await create({ kind: 'path', path: 'shared/no-room.bin' }, data)
+      expect(hosted.status).toBe(413)
+      expect(hosted.body.error.params).toMatchObject({ reason: 'disk_full', manageUrl: 'https://example.invalid/plans' })
+    } finally { spy.mockRestore(); setPlanForTests(undefined) }
   })
   test('unfinished sessions are limited per person until cancelled: a cancel frees the slot and the part file', async () => {
     const data = blob(UPLOAD_CHUNK_SIZE + 1, 3)
@@ -194,6 +220,74 @@ describe('upload sessions', () => {
     expect(n).toBeGreaterThanOrEqual(2)
     expect(fs.existsSync(path.join(A.data, 'uploads', `${f.body.id}.part`))).toBe(false)
     expect(fs.existsSync(path.join(A.data, 'uploads', 'orphan.part'))).toBe(false)
+  })
+  test('expiry counts from the last chunk (a laptop that slept overnight resumes), capped at 7 days from the start', async () => {
+    const H = 3600_000
+    const data = blob(2 * UPLOAD_CHUNK_SIZE + 10, 7)
+    const s = await create({ kind: 'path', path: 'shared/idle.bin' }, data)
+    const part = path.join(A.data, 'uploads', `${s.body.id}.part`)
+    const age = (created: number, expires: number) => A.ctx.db.query('UPDATE upload_sessions SET created_at = ?, expires_at = ? WHERE id = ?')
+      .run(new Date(created).toISOString(), new Date(expires).toISOString(), s.body.id)
+    // started 23 h ago, one hour left: a chunk arriving now moves the expiry to 24 h from now
+    age(Date.now() - 23 * H, Date.now() + H)
+    const before = Date.now()
+    expect((await put(s.body.id, 0, chunk(data, 0))).status).toBe(200)
+    const g = await A.json(`/api/upload-sessions/${s.body.id}`, { as: 'alice' })
+    expect(Date.parse(g.body.expiresAt)).toBeGreaterThanOrEqual(before + SESSION_TTL_MS - 1000)
+    // the sweep 25 h after the start (2 h from now) keeps it and its part file
+    componentC(A.ctx).uploads.sweep(Date.now() + 2 * H)
+    expect(fs.existsSync(part)).toBe(true)
+    expect((await A.json(`/api/upload-sessions/${s.body.id}`, { as: 'alice' })).status).toBe(200)
+    // started 6.5 days ago: a chunk now gives only what is left of the 7 days, and the sweep after that drops it
+    const created = Date.now() - SESSION_MAX_MS + 12 * H
+    age(created, Date.now() + H)
+    expect((await put(s.body.id, 1, chunk(data, 1))).status).toBe(200)
+    expect((await A.json(`/api/upload-sessions/${s.body.id}`, { as: 'alice' })).body.expiresAt).toBe(new Date(created + SESSION_MAX_MS).toISOString())
+    componentC(A.ctx).uploads.sweep(Date.now() + 13 * H)
+    expect(fs.existsSync(part)).toBe(false)
+    expect((await A.json(`/api/upload-sessions/${s.body.id}`, { as: 'alice' })).status).toBe(404)
+  })
+  test('an ended upload names the limit that ended it: 24 h with nothing arriving, or 7 days from the start (QA TC-230)', async () => {
+    const H = 3600_000
+    const data = blob(10, 3)
+    const ended = async (created: number) => {
+      const s = await create({ kind: 'path', path: `shared/end-${created}.bin` }, data)
+      // a chunk had arrived (a session with none ends after an hour, in its own words: c-uploads-empty-session.test.ts)
+      A.ctx.db.query("UPDATE upload_sessions SET created_at = ?, expires_at = ?, received = '[0]' WHERE id = ?").run(new Date(created).toISOString(), new Date(Date.now() - 1000).toISOString(), s.body.id)
+      const r = await put(s.body.id, 0, data)
+      expect(r.status).toBe(410)
+      return r.body.error.message as string
+    }
+    expect(await ended(Date.now() - 30 * H)).toBe('Nothing arrived for 24 hours, so this upload ended. Start it again.')
+    expect(await ended(Date.now() - SESSION_MAX_MS - H)).toBe('An upload has to finish within 7 days of its start. This one passed 7 days and ended. Start it again.')
+    // a part file that is gone (a restored database brought the session back): it cannot go on
+    const s = await create({ kind: 'path', path: 'shared/lost.bin' }, data)
+    fs.rmSync(path.join(A.data, 'uploads', `${s.body.id}.part`))
+    const r = await put(s.body.id, 0, data)
+    expect(r.status).toBe(410)
+    expect(r.body.error.message).toBe('This upload cannot go on. Start it again.')
+  })
+  test('a recording refused for too many jobs (429) is not left in the work folder', async () => {
+    const C = componentC(A.ctx)
+    const work = path.join(A.data, 'work')
+    fs.mkdirSync(work, { recursive: true })
+    const sttIn = () => fs.readdirSync(work).filter((f) => f.startsWith('stt-in-'))
+    let release = () => {}
+    const hold = new Promise<void>((r) => { release = r })
+    const held = Array.from({ length: JOBS_PER_USER }, () => C.jobs.start({ kind: 'transcribe', userId: 'alice', run: () => hold }))
+    try {
+      const had = sttIn().length
+      const rec = path.join(work, 'recording-test.webm')
+      fs.writeFileSync(rec, 'audio')
+      let err: unknown = null
+      try { C.startTranscribe('alice', rec, 'a.webm') } catch (e) { err = e }
+      expect((err as { code?: string })?.code).toBe('rate_limited')
+      expect(fs.existsSync(rec)).toBe(false)
+      expect(sttIn().length).toBe(had)
+    } finally {
+      release()
+      await Promise.all(held.map((id) => C.jobs.wait(id)))
+    }
   })
   test('too many open sessions per person', async () => {
     const data = blob(1)

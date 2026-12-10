@@ -270,7 +270,7 @@ bun scripts/office/public-address.ts set team.example.com \
 
   <div class="step"><span class="sn">2-1</span><span class="st">Claude 구독 토큰 (권장)</span></div>
 <pre class="cmd">claude setup-token</pre>
-  <div class="check"><span class="k">확인</span><span>아무 맥에서나 실행하고 브라우저에서 <x-k data-k="boss">대표님</x-k>의 구독 계정으로 승인하면 <code>sk-ant-oat01-…</code> 한 줄이 나와요. 그 줄만 <code>claude-token.txt</code>에 넣어 맥 미니의 <span class="path">다운로드</span>로 보내요. 이렇게 하면 AI 엔진이 맥 미니의 Claude 로그인을 볼 수 없어요. 토큰 없이 하려면 맥 미니에서 <code>claude auth status</code>가 <code>"loggedIn": true</code>인지 보고(아니면 <code>claude</code> → <code>/login</code>) 2-2의 마지막 옵션을 빼요. Claude Code가 없으면 <code>curl -fsSL https://claude.ai/install.sh | bash -s 2.1.305</code> 후 터미널을 다시 열어요.</span></div>
+  <div class="check"><span class="k">확인</span><span>아무 맥에서나 실행하고 브라우저에서 <x-k data-k="boss">대표님</x-k>의 구독 계정으로 승인하면 <code>sk-ant-oat01-…</code> 한 줄이 나와요. 그 줄만 <code>claude-token.txt</code>에 넣어 맥 미니의 <span class="path">다운로드</span>로 보내요. 이렇게 하면 AI 엔진이 맥 미니의 Claude 로그인을 볼 수 없어요. 토큰 없이 하려면 맥 미니에서 <code>claude auth status</code>가 <code>"loggedIn": true</code>인지 보고(아니면 <code>claude</code> → <code>/login</code>) 2-2의 마지막 옵션을 빼요. Claude Code가 없으면 <code>curl -fsSL https://claude.ai/install.sh | bash -s 2.1.333</code> 후 터미널을 다시 열어요.</span></div>
 
   <p>정확한 ZIP 이름의 <code>shasum -a 256</code> 결과를 같은 릴리스의 SHA256SUMS와 비교한 뒤 풀어요. 설치 명령에 먼저 <code>--check-only</code>를 붙여 사전 점검하세요. Mac DMG는 미배포이며 아래 DMG 단계는 직접 빌드한 파일이 있을 때만 해요.</p>
   <div class="step"><span class="sn">2-2</span><span class="st">풀고 설치하기 (sudo 아님)</span></div>
@@ -336,7 +336,7 @@ description: 허용된 회의록의 결정과 할 일을 정리합니다.
 읽을 수 있는 회의록만 사용하세요. 결정·담당·기한을 표로 정리하세요.
 없는 정보는 확인 필요로 표시하고 출처를 적으세요.
 사람이 검토할 초안을 내 개인 폴더에 저장하세요.</pre>
-<p>새 팀의 구독 공유는 기본 <b>켜짐</b>이고 기존 선택은 유지돼요. 관리형 연결은 연결별 동의도 필요해요. 이 설정은 제공사 약관상 허가가 아니며 허용된 계정·요금제만 사용하세요. 사무실 local-login은 이 Mac의 CLI 연결을 사용해요.</p></div>
+<p>새 팀은 AI 연결 방법을 직접 골라요(API 키가 맨 위에 있어요). 구독 공유(구독 하나를 팀 전체가 쓰기)는 팀장이나 관리자가 켜기 전까지 <b>꺼짐</b>이고, 이미 쓰던 팀의 저장된 선택은 유지돼요. 관리형 연결은 연결별 동의도 필요해요. 이 설정은 제공사 약관상 허가가 아니며 허용된 계정·요금제만 사용하세요. 사무실 local-login은 이 Mac의 CLI 연결을 사용해요.</p></div>
   <p>권한·AI 연결 확인 뒤 <span class="ui">관리자</span> → <span class="ui">멤버</span> → <span class="ui">초대 링크</span>로 데스크마다 링크를 만들어 메신저로 보내요(메일 발송 없음). 맥 미니에서 만들어도 링크는 인터넷 주소(<code>https://team.example.com/invite/…</code>)로 나와요. 초대 대신 <span class="ui">직접 추가</span>도 돼요: 이름·아이디를 넣으면 <b>임시 비밀번호</b> 칸에 외우기 쉬운 비밀번호(예: <code>tiger4271</code>, 영어 단어 + 숫자 4개)가 미리 들어 있어요. 그대로 쓰거나 ↻로 바꾸거나 직접 정해요(8자 이상, 영문·숫자). <span class="ui">만들기</span>를 누르면 접속 주소·아이디·임시 비밀번호가 한 번 보이니 <span class="ui">주소·아이디·비밀번호 복사</span>로 메신저에 붙여 넣어 전해요. 직원은 7일 안에 그 비밀번호로 로그인해 새 비밀번호만 두 번 넣으면 끝이에요. 비밀번호를 잊은 직원은 그 사람 줄의 <span class="ui">비밀번호 재설정</span>으로 새 임시 비밀번호를 줘요.</p>
 </section>
 

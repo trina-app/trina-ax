@@ -16,11 +16,12 @@ import { makeHandler } from '../../server/src/mcp/protocol'
 import { send, flush } from '../../server/src/mcp/socket'
 import { nativeBinDir, ocrBin, which } from '../../server/src/config'
 import { isolation } from '../../server/src/tools/isolate'
-import { imageTokens, READ_OUTPUT_TOKENS, textTokens, VISION_SIDE_MAX, VISION_TURN_IMAGES, visionTools } from '../../server/src/files/vision'
+import { imageTokens, READ_OUTPUT_TOKENS, WHOLE_PDF_RULE, textTokens, VISION_SIDE_MAX, VISION_TURN_IMAGES, visionTools } from '../../server/src/files/vision'
 import { TurnFiles } from '../../server/src/files/service'
 import { roomFilesOf } from '../../server/src/rooms/files'
-import { readRoomFileFor, ROOM_SESSION_TOOL_DESCRIPTIONS, ROOM_TOOL_DESCRIPTIONS, type RoomFileArgs, type RoomFileReader } from '../../server/src/chat/room-tools'
-import { RoomFileHereInput, RoomFileInput } from '@mycel/shared'
+import { audienceView } from '../../server/src/rooms/reader'
+import { readRoomFileFor, ROOM_TOOL_DESCRIPTIONS, type RoomFileArgs, type RoomFileReader } from '../../server/src/chat/room-tools'
+import { RoomFileInput } from '@mycel/shared'
 import type { McpContent, TurnToolSet } from '../../server/src/turns'
 import { roomTool } from '../../server/src/connectors/remote-mcp/rooms'
 
@@ -85,10 +86,10 @@ async function withPages<T>(jpeg: Buffer | (() => Promise<Buffer>), f: (calls: (
 
 describe('the tool contract', () => {
   test('room_file takes pages and as_images in both chats; the descriptions say scanned pages come as images', () => {
-    for (const s of [RoomFileInput, RoomFileHereInput]) {
+    for (const s of [RoomFileInput]) {
       expect(s.safeParse({ room: roomId, file: 'x', pages: '1-3', as_images: true }).success || s.safeParse({ file: 'x', pages: '1-3', as_images: true }).success).toBe(true)
     }
-    for (const d of [ROOM_TOOL_DESCRIPTIONS.room_file, ROOM_SESSION_TOOL_DESCRIPTIONS.room_file]) {
+    for (const d of [ROOM_TOOL_DESCRIPTIONS.room_file]) {
       expect(d).toContain('pages without a text layer (scans) as images')
       expect(d).not.toContain('scanned pages have none')
     }
@@ -182,6 +183,7 @@ describe.skipIf(!layers)('a PDF sent in a room, as a read gives it', () => {
       const all = await read(r, { file: long, as_images: true })
       expect(all.isError).toBe(true)
       expect(texts(all)).toContain('This PDF has 12 pages: read it in parts with pages')
+      expect(texts(all)).toContain(WHOLE_PDF_RULE)
       const eight = await read(r, { file: long, pages: '7-8' })
       expect(eight.content.map((c) => c.type)).toEqual(['text', 'image', 'text'])
       expect(texts(eight)).toContain('Chapter 7:')
@@ -436,17 +438,55 @@ describe.skipIf(!layers)("the turn's image budget, room and team reads together"
         // the room read uses the same turn's files: one page fits, the second gets the budget note
         const room = await read(reader('alice', ctx.files, turn), { file: twoScans })
         expect(images(room)).toHaveLength(1)
-        expect(texts(room)).toContain('image limit')
+        expect(texts(room)).toContain('as many as one answer can hold')
         expect(ctx.files.imageCount).toBe(VISION_TURN_IMAGES)
         const after = await team({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'read', arguments: { file_path: 'users/alice/photo.png' } } })
         expect(after.result.content.filter((c: any) => c.type === 'image')).toEqual([])
-        expect(JSON.stringify(after.result.content)).toContain('image limit')
+        expect(JSON.stringify(after.result.content)).toContain('as many as one answer can hold')
         // and a room read after a full turn converts nothing
         const full = await read(reader('alice', ctx.files, turn), { file: file['scan.pdf']! })
         expect(images(full)).toEqual([])
-        expect(texts(full)).toContain('image limit')
+        expect(texts(full)).toContain('as many as one answer can hold')
         expect(calls()).toBe(1)
       })
     } finally { codec.mockRestore() }
+  })
+})
+
+// a shared AI chat answers all of its people: a room file goes out only while every one of them still sees it, checked
+// with the people as they are now when the file is opened and delivered, not at the call's start (as for a recording,
+// tests/unit/room-file-media.test.ts)
+describe('a shared AI chat: one of its people taken out of the room while the file is read', () => {
+  const shared = (ids: Person[]): Partial<RoomFileReader> => ({ only: roomId, audience: audienceView(A.ctx.db, roomId, ids), audienceIds: ids })
+  const leave = () => { A.ctx.db.query("DELETE FROM room_members WHERE room_id = ? AND user_id = 'carol'").run(roomId) }
+  const back = () => { A.ctx.db.query("INSERT INTO room_members (room_id, user_id, joined_at, last_read_seq, visible_from_seq) VALUES (?, 'carol', '2026-01-01T00:00:00.000Z', 0, 0)").run(roomId) }
+
+  test('a text file: "Access changed", nothing of it goes', async () => {
+    const f = await sendFile('bob', roomId, 'audience-notes.md', '# Plan\nthe secret launch date\n')
+    const q = A.ctx.files.quarantine
+    const real = q.assertBytes.bind(q)
+    // the file's bytes are in hand and being converted when carol leaves
+    const spy = spyOn(q, 'assertBytes').mockImplementation((b) => { leave(); return real(b) })
+    try {
+      const out = await read({ ...reader('alice'), ...shared(['alice', 'carol']) }, { file: f.id })
+      expect(out.isError).toBe(true)
+      expect(texts(out)).toBe('Access changed during the call. Please retry.')
+      expect(texts(out)).not.toContain('secret launch date')
+    } finally { spy.mockRestore(); back() }
+    // with everyone still in the room it is read
+    expect(texts(await read({ ...reader('alice'), ...shared(['alice', 'carol']) }, { file: f.id }))).toContain('secret launch date')
+  })
+
+  test.skipIf(!layers)('a PDF\'s pages: "Access changed", no page image goes', async () => {
+    const f = await sendFile('bob', roomId, 'audience-scan.pdf', SCAN)
+    try {
+      await withPages(async () => { leave(); return fakeJpeg }, async (calls) => {
+        const out = await read({ ...reader('alice'), ...shared(['alice', 'carol']) }, { file: f.id })
+        expect(calls()).toBe(1)
+        expect(out.isError).toBe(true)
+        expect(texts(out)).toBe('Access changed during the call. Please retry.')
+        expect(images(out)).toEqual([])
+      })
+    } finally { back() }
   })
 })
