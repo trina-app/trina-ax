@@ -48,11 +48,25 @@ import { notificationsOf } from '../notifications/service'
 import { roomsOf } from '../rooms/service'
 import { FILE_REQUESTS_PER_HOUR, FILE_REQUESTS_PER_OWNER_DAY, FILE_SHARE_EVERYONE, FILE_SHARE_MAX, fileLinkUrl, plainLabel, type FileLink, type FileShareRow, type FileShares as FileSharesView, type InboxNotification, type Locale, type ShareCardState, type SharedBatchView, type SharedFileView, type SharedWithMe, type SharedWithMeItem, type ShareFilesBatchResult } from '@mycel/shared/api'
 import { lstatPinned, openPinned } from '../policy/pinned'
+import { ToolError } from '../policy/errors'
 
 /** `kind`, `folder_id`, `paused_at` (migration 360): a folder in a person's own files (files/folder-shares.ts) */
 export interface ShareRow { id: string; path: string; ino: number | null; dev: number | null; sha256: string | null; size: number | null; mtime_ms: number | null; ctime_ms: number | null; owner_id: string | null; state: 'live' | 'trashed' | 'dead'; trash_id: string | null; created_by: string; created_at: string; kind: 'file' | 'folder'; folder_id: string | null; paused_at: string | null }
 export const COLS = 'id, path, ino, dev, sha256, size, mtime_ms, ctime_ms, owner_id, state, trash_id, created_by, created_at, kind, folder_id, paused_at'
 export type Subject = { subjectType: 'user' | 'group'; subjectId: string }
+/** an added person or group with the artifact edit level (migration 372; artifact files only) */
+export type LeveledSubject = Subject & { edit?: boolean }
+/** The live artifact whose file is at `rel` (docs/design/artifacts.md §6.1): only its file's grants may carry edit. */
+export function artifactAt(db: Database, rel: string): { id: string; confidential: number } | null {
+  return db.query("SELECT id, confidential FROM artifact_docs WHERE state = 'live' AND path = ? LIMIT 1").get(rel) as { id: string; confidential: number } | null
+}
+/** An artifact's file reached through a grant (a file share or a shared folder) is never served as its raw JSON, which
+ * names the pictures of its owner's folders: it opens only in its viewer /a/<id>, which masks them (decision
+ * docs/decisions/20261209-artifacts-share.md; review of #1323). For the routes: 409 artifact_use_viewer, in the caller's
+ * language (HttpError's own words for a conflict; the app reads the reason). */
+export const artifactViewerOnly = (id: string | null) => new HttpError('conflict', undefined, { params: { reason: 'artifact_use_viewer', ...(id ? { artifact: id } : {}) } })
+/** The same for the AI's reads: the words it gets instead of the file. */
+export const artifactViewerOnlyTool = (name: string) => new ToolError(`'${name}' is an artifact shared with the user: it opens only in its viewer (the link the user was sent), not as a file. Its raw file is not readable through a share.`, 'artifact_use_viewer')
 export type Via = 'dialog' | 'ai' | 'request'
 /** accounts looked at for "who can still open it" after a stop (stillOpens) */
 export const RESIDUAL_SCAN = 200
@@ -546,6 +560,15 @@ export class FileShares {
     const s = this.ensure(r.rel, userId, r.st!)
     return { id: s.id, url: fileLinkUrl(s.id) }
   }
+  /** The share row of the file at `rel`, made on first use without anyone's read (resolved as its keeper: a personal
+   * file as its person, a team file as the server), for an artifact's access request (artifacts/http.ts
+   * requestArtifactDocAccess) by someone who cannot read it. `by`: recorded as who made the row (never its owner:
+   * ensure records that from the file). null: no regular file there. */
+  ensureFor(rel: string, by: string): string | null {
+    const r = this.resolve(rel, this.rules())
+    if (!r) return null
+    return this.ensure(r.rel, by, r.st!).id
+  }
   private ensure(rel: string, by: string, st: fs.Stats): ShareRow {
     const have = this.liveAt(rel)
     // (a folder's row left at a path where a file is now: not this file's)
@@ -597,6 +620,7 @@ export class FileShares {
     const s = s0?.kind === 'folder' ? null : s0
     const ownerName = right.owner ? (this.db.query("SELECT name FROM users WHERE id = ? AND deleted_at IS NULL").get(right.owner) as { name: string } | null)?.name ?? null : null
     const people = s ? this.rows(s.id, L) : []
+    const art = artifactAt(this.db, r.rel)
     // the rows: for whoever may share, and for someone on the list (they see who else has it; the whole team: everyone
     // but a guest, and a guest never gets here)
     const listed = right.may || right.stop || right.owner === me.id || people.some((p) => (p.subjectType === 'user' && p.subjectId === me.id) || (p.subjectType === 'group' && (me.groups.includes(p.subjectId) || p.subjectId === ALL)))
@@ -606,20 +630,23 @@ export class FileShares {
       teamFile: r.segs[0] !== 'users', ...(right.off ? { off: true as const } : {}), people: listed ? people : [],
       // a file inside a shared folder: the folders above that share it (its owner only)
       ...folderSharesOf(this.ctx).throughOf(me, r.segs, L),
+      // an artifact's file: its /a/<id> link, and grants may carry edit (migration 372)
+      ...(art ? { artifact: { id: art.id, ...(art.confidential ? { confidential: true as const } : {}) } } : {}),
     }
   }
   rows(shareId: string, L: Locale): FileShareRow[] {
     const out: FileShareRow[] = []
-    for (const g of this.db.query('SELECT subject_type, subject_id FROM file_share_grants WHERE share_id = ? ORDER BY granted_at, subject_id').all(shareId) as { subject_type: 'user' | 'group'; subject_id: string }[]) {
+    for (const g of this.db.query('SELECT subject_type, subject_id, edit FROM file_share_grants WHERE share_id = ? ORDER BY granted_at, subject_id').all(shareId) as { subject_type: 'user' | 'group'; subject_id: string; edit: number }[]) {
+      const lvl = g.edit ? { edit: true as const } : {}
       if (g.subject_type === 'user') {
         const u = this.db.query('SELECT u.name, p.title, p.avatar_version, u.status FROM users u LEFT JOIN user_profiles p ON p.user_id = u.id WHERE u.id = ? AND u.deleted_at IS NULL').get(g.subject_id) as { name: string; title: string | null; avatar_version: number | null; status: string } | null
         if (!u) continue
-        out.push({ subjectType: 'user', subjectId: g.subject_id, name: u.name, ...(u.title ? { title: u.title } : {}), ...(u.avatar_version ? { avatarVersion: u.avatar_version } : {}), ...(u.status !== 'active' ? { inactive: true as const } : {}) })
+        out.push({ subjectType: 'user', subjectId: g.subject_id, name: u.name, ...(u.title ? { title: u.title } : {}), ...(u.avatar_version ? { avatarVersion: u.avatar_version } : {}), ...(u.status !== 'active' ? { inactive: true as const } : {}), ...lvl })
       } else if (g.subject_id === ALL) {
-        out.push({ subjectType: 'group', subjectId: ALL, name: msg('everyone', L), everyone: true })
+        out.push({ subjectType: 'group', subjectId: ALL, name: msg('everyone', L), everyone: true, ...lvl })
       } else {
         const gr = this.db.query('SELECT name FROM groups WHERE id = ?').get(g.subject_id) as { name: string } | null
-        if (gr) out.push({ subjectType: 'group', subjectId: g.subject_id, name: gr.name })
+        if (gr) out.push({ subjectType: 'group', subjectId: g.subject_id, name: gr.name, ...lvl })
       }
     }
     return out
@@ -633,20 +660,22 @@ export class FileShares {
    * tool (chat/share-with-person.ts) call change(), which refuses every folder, so a folder is never shared through a
    * path that may skip its confirmation. `stop`: everyone at once, never with an add; `resume`: a paused folder's, alone.
    */
-  put(userId: string, rel0: string, add: readonly Subject[], remove: readonly Subject[], L: Locale, via: Via = 'dialog', o: { stop?: boolean; resume?: boolean; stepId?: string | null; turnId?: string | null } = {}): { view: FileSharesView; added: string[] } {
+  put(userId: string, rel0: string, add: readonly LeveledSubject[], remove: readonly Subject[], L: Locale, via: Via = 'dialog', o: { stop?: boolean; resume?: boolean; stepId?: string | null; turnId?: string | null; levels?: readonly (Subject & { edit: boolean })[] } = {}): { view: FileSharesView; added: string[] } {
     const me = this.principal(userId)
     if (!me || me.role === 'guest') throw new HttpError('not_found')
-    if ((o.stop && add.length) || (o.resume && (add.length || remove.length || o.stop))) throw new HttpError('validation')
+    if ((o.stop && add.length) || (o.resume && (add.length || remove.length || o.stop || o.levels?.length))) throw new HttpError('validation')
     const r = authorize(this.ctx.files.fx, this.rules(), me, rel0, 'read')
     if (r.st?.isDirectory()) {
       const f = folderSharesOf(this.ctx)
+      // (a folder's grants are view only: the edit level is an artifact file's)
+      if (add.some((s) => s.edit) || o.levels?.length) throw new HttpError('validation', msg('editArtifactOnly', L), { params: { reason: 'edit_artifact_only' } })
       if (f.takes(me, r.segs, 'change')) return f.change(me, r.rel, add, remove, L, via, o)
       throw new HttpError('validation', msg('folder', L), { params: { reason: 'is_folder' } })
     }
     if (o.resume) throw new HttpError('validation')
     return this.change(userId, rel0, add, remove, L, via, o)
   }
-  change(userId: string, rel0: string, add: readonly Subject[], remove0: readonly Subject[], L: Locale, via: Via = 'dialog', o: { quiet?: boolean; tokenTaken?: boolean; stop?: boolean; stepId?: string | null } = {}): { view: FileSharesView; added: string[]; removed: Subject[]; share: ShareRow; inserted: Subject[]; at: string } {
+  change(userId: string, rel0: string, add: readonly LeveledSubject[], remove0: readonly Subject[], L: Locale, via: Via = 'dialog', o: { quiet?: boolean; tokenTaken?: boolean; stop?: boolean; stepId?: string | null; levels?: readonly (Subject & { edit: boolean })[] } = {}): { view: FileSharesView; added: string[]; removed: Subject[]; share: ShareRow; inserted: Subject[]; at: string } {
     const me = this.principal(userId)
     if (!me || me.role === 'guest') throw new HttpError('not_found')
     if (o.stop && add.length) throw new HttpError('validation')
@@ -656,6 +685,15 @@ export class FileShares {
     if (r.st?.isDirectory()) throw new HttpError('validation', msg('folder', L), { params: { reason: 'is_folder' } })
     checkRegular(r.abs)
     const right = this.shareRight(me, rules, r.segs)
+    // the edit level (migration 372): a live artifact's file only; a confidential artifact is never shared (§6.3)
+    const art = artifactAt(this.db, r.rel)
+    const levels = o.levels ?? []
+    if (!art && (add.some((s) => s.edit) || levels.length)) throw new HttpError('validation', msg('editArtifactOnly', L), { params: { reason: 'edit_artifact_only' } })
+    // changing a level needs the same right as adding someone
+    if (levels.length && !right.may) throw new HttpError('forbidden', msg(right.off ? 'off' : 'notOwner', L), { params: { reason: right.off ? 'file_shares_off' : 'file_share_not_owner' } })
+    // an edit grant writes as the file's person or its share's owner: a team file with no owner known takes none
+    if (art && !right.owner && (add.some((x) => x.edit) || levels.some((l) => l.edit))) throw new HttpError('validation', msg('editNoOwner', L), { params: { reason: 'edit_no_owner' } })
+    if (art?.confidential && add.length) throw new HttpError('conflict', msg('artifactConfidential', L), { params: { reason: 'artifact_confidential' } })
     // adding needs the right to share (the team switch on, for a member); taking people off and stopping are always the
     // owner's, also with the switch off or without edit access (a call that adds nobody is a removal)
     if (add.length ? !right.may : !right.stop) throw new HttpError('forbidden', msg(right.off && add.length ? 'off' : 'notOwner', L), { params: { reason: right.off && add.length ? 'file_shares_off' : 'file_share_not_owner' } })
@@ -665,11 +703,15 @@ export class FileShares {
     if (add.length && !o.tokenTaken) this.takeToken(userId)
     this.checkSubjects(me, add, L)
     const share = this.ensure(r.rel, userId, r.st!)
-    const held = this.db.query('SELECT subject_type, subject_id FROM file_share_grants WHERE share_id = ?').all(share.id) as { subject_type: 'user' | 'group'; subject_id: string }[]
+    const held = this.db.query('SELECT subject_type, subject_id, edit FROM file_share_grants WHERE share_id = ?').all(share.id) as { subject_type: 'user' | 'group'; subject_id: string; edit: number }[]
     const have = new Set(held.map((g) => `${g.subject_type}:${g.subject_id}`))
     const remove: readonly Subject[] = o.stop ? held.map((g) => ({ subjectType: g.subject_type, subjectId: g.subject_id })) : remove0
     const fresh = add.filter((s) => !have.has(`${s.subjectType}:${s.subjectId}`))
     const gone = remove.filter((s) => have.has(`${s.subjectType}:${s.subjectId}`))
+    // a level change of a grant that stays (never one added or removed in this call), only when it changes
+    const goneKeys = new Set(gone.map((s) => `${s.subjectType}:${s.subjectId}`))
+    const heldEdit = new Map(held.map((g) => [`${g.subject_type}:${g.subject_id}`, !!g.edit]))
+    const relevel = levels.filter((l) => { const k = `${l.subjectType}:${l.subjectId}`; return heldEdit.has(k) && !goneKeys.has(k) && heldEdit.get(k) !== l.edit })
     if (have.size + fresh.length - gone.length > FILE_SHARE_MAX) throw new HttpError('validation', msg('full', L), { params: { reason: 'file_share_full' } })
     // who may open it before and after: only when someone is added (each walks every account; a press re-sharing files
     // that have them already, or a removal, skips it: security review of #1038)
@@ -677,7 +719,10 @@ export class FileShares {
     const at = now()
     let undo: { id: string; until: string } | null = null
     this.db.transaction(() => {
-      for (const s of fresh) this.db.query('INSERT INTO file_share_grants (share_id, subject_type, subject_id, role, granted_by, granted_at, via) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING').run(share.id, s.subjectType, s.subjectId, 'view', userId, at, via)
+      for (const s of fresh) this.db.query('INSERT INTO file_share_grants (share_id, subject_type, subject_id, role, granted_by, granted_at, via, edit) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING').run(share.id, s.subjectType, s.subjectId, 'view', userId, at, via, art && s.edit ? 1 : 0)
+      for (const l of relevel) this.db.query('UPDATE file_share_grants SET edit = ? WHERE share_id = ? AND subject_type = ? AND subject_id = ?').run(l.edit ? 1 : 0, share.id, l.subjectType, l.subjectId)
+      // the artifact knows its share row (artifact_docs.share_id, migration 370)
+      if (art) this.db.query('UPDATE artifact_docs SET share_id = ? WHERE id = ?').run(share.id, art.id)
       // what the removal takes is kept for its Undo (files/share-undo.ts)
       undo = saveUndo(this.db, userId, share.id, gone, o.stepId ?? null)
       for (const s of gone) this.db.query('DELETE FROM file_share_grants WHERE share_id = ? AND subject_type = ? AND subject_id = ?').run(share.id, s.subjectType, s.subjectId)
@@ -690,11 +735,17 @@ export class FileShares {
       }
     })()
     const added = before ? [...this.openers(share, r.segs)].filter((id) => !before.has(id) && id !== userId) : []
-    if (fresh.length || gone.length) {
+    if (fresh.length || gone.length || relevel.length) {
       // the people it reaches (or reached) read their Shared with me again
       this.changedSoon()
       const everyone = fresh.some((s) => s.subjectType === 'group' && s.subjectId === ALL)
-      audit(this.db, { actor: userId, action: fresh.length ? 'file.share' : 'file.unshare', target: this.auditTarget(share), detail: { ...this.auditPath(share), people: fresh.filter((s) => s.subjectType === 'user').length, groups: fresh.filter((s) => s.subjectType === 'group' && s.subjectId !== ALL).length, ...(everyone ? { everyone: true } : {}), removed: gone.length, via, ...(gone.length ? { reason: 'removed' } : {}) } })
+      // an artifact's file: artifact.share / artifact.unshare, with how many of the grants given (or raised) carry edit
+      const kind = art ? 'artifact' : 'file'
+      // a level change (up or down) is a share; only taking people off is an unshare
+      const wider = fresh.length > 0 || relevel.length > 0
+      const down = !fresh.length && relevel.length > 0 && relevel.every((l) => !l.edit)
+      const edit = art ? { edit: fresh.filter((s) => s.edit).length + relevel.filter((l) => l.edit).length, ...(relevel.length ? { levels: relevel.length } : {}), ...(down ? { level: 'view' } : {}), artifact: art.id } : {}
+      audit(this.db, { actor: userId, action: wider ? `${kind}.share` : `${kind}.unshare`, target: this.auditTarget(share), detail: { ...this.auditPath(share), people: fresh.filter((s) => s.subjectType === 'user').length, groups: fresh.filter((s) => s.subjectType === 'group' && s.subjectId !== ALL).length, ...(everyone ? { everyone: true } : {}), removed: gone.length, via, ...(gone.length ? { reason: 'removed' } : {}), ...edit } })
     }
     const named = new Set(fresh.filter((s) => s.subjectType === 'user').map((s) => s.subjectId))
     if (!o.quiet) for (const id of added) this.notify(id, 'file.shared', share.id, true, named.has(id))
@@ -912,6 +963,18 @@ export class FileShares {
     if (by === 'grant') return { kind: 'open', share: s, abs: r.abs, st: r.st!, name, size: r.st!.size, by: 'grant' }
     return { kind: 'no_access', share: s }
   }
+  /** An edit grant (migration 372) reaching `userId` on a live file share that still counts: the same file, its owner
+   * still editing it, never a guest (artifacts/store.ts grantOf). Whether they read the file is asked separately. */
+  editGrantFor(userId: string, shareId: string): boolean {
+    const s = this.row(shareId)
+    if (!s || s.state !== 'live' || s.kind !== 'file') return false
+    const me = this.principal(userId)
+    if (!me || me.role === 'guest') return false
+    const rules = this.rules()
+    const r = this.resolve(s.path, rules)
+    if (!r || !this.same(s, r.st!, r.abs) || !this.ownerStillEdits(s, rules, r.segs)) return false
+    return !!this.db.query(`SELECT 1 FROM file_share_grants g WHERE g.share_id = ? AND g.edit = 1 AND ${REACHES('g')} LIMIT 1`).get(s.id, userId, userId, userId)
+  }
   /** Does the share open for `me` (the row live, its file resolved), and how: by the folder rules, by a grant that
    * reaches them (`reach`, asked only when the rules do not open it) while the owner can still edit the file, or not.
    * Pure: open() and Shared with me both decide with it. */
@@ -1013,7 +1076,8 @@ export class FileShares {
         }
         const by = this.sharerFor(me, s.id, readable)
         if (!by) continue
-        items.push({ linkId: s.id, name: plainLabel(baseName(s.path), 200), sharedBy: by.name, sharedAt: by.at, ...(s.kind === 'folder' ? { kind: 'folder' as const } : {}) })
+        const art = s.kind === 'folder' ? null : artifactAt(this.db, s.path)
+        items.push({ linkId: s.id, name: plainLabel(baseName(s.path), 200), sharedBy: by.name, sharedAt: by.at, ...(s.kind === 'folder' ? { kind: 'folder' as const } : {}), ...(art ? { artifact: art.id } : {}) })
       }
       // every row read and the SQL cap reached: more may follow in this part
       return budget <= 0 && last ? last : null
@@ -1047,7 +1111,9 @@ export class FileShares {
       // "Shared by": the qualifying grant (sharerFor), whether the file opens by a grant or by the folder rules; a grant
       // counts only while the owner can still edit the file
       const g = me && this.ownerStillEdits(o.share, this.rules(), segsOf(o.share.path)) ? this.sharerFor(me, o.share.id, o.by === 'rules') : null
-      return { status: 'open', name: o.name, size: o.size, mime: mimeOf(o.name), sharedBy: g?.name ?? null, ...(g && !g.name ? { formerSharer: true as const } : {}), mine: o.share.owner_id === userId }
+      // an artifact: the link page goes to its viewer (for a grant reader the only way it opens)
+      const art = artifactAt(this.db, o.share.path)
+      return { status: 'open', name: o.name, size: o.size, mime: mimeOf(o.name), sharedBy: g?.name ?? null, ...(g && !g.name ? { formerSharer: true as const } : {}), mine: o.share.owner_id === userId, ...(art ? { artifact: art.id } : {}) }
     }
     const me = this.principal(userId)
     const asked = o.share ? this.db.query("SELECT created_at FROM file_access_requests WHERE share_id = ? AND requester_id = ? AND state = 'pending'").get(o.share.id, userId) as { created_at: string } | null : null
@@ -1287,7 +1353,9 @@ export class FileShares {
     const s = this.liveAt(teamPathOf(input))
     if (!s) return null
     const o = this.open(userId, s.id)
-    return o.kind === 'open' && o.by === 'grant' ? this.resolve(s.path, this.rules()) : null
+    if (o.kind !== 'open' || o.by !== 'grant') return null
+    if (artifactAt(this.db, s.path)) throw artifactViewerOnlyTool(o.name)
+    return this.resolve(s.path, this.rules())
   }
 
   /** The file behind a file link (/f/<id>, any origin) the AI was given, when it opens for `userId` now (by the folder
@@ -1296,7 +1364,9 @@ export class FileShares {
     const id = typeof input === 'string' ? linkIdOf(input) : null
     if (!id) return null
     const o = this.open(userId, id)
-    return o.kind === 'open' ? this.resolve(o.share.path, this.rules()) : null
+    if (o.kind !== 'open') return null
+    if (o.by === 'grant' && artifactAt(this.db, o.share.path)) throw artifactViewerOnlyTool(o.name)
+    return this.resolve(o.share.path, this.rules())
   }
 
   /** The files shared with `userId` by a grant (their own, a group's, or the whole team's) that open for them now and that the folder

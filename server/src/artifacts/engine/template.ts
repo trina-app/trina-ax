@@ -48,8 +48,8 @@ export interface LayoutOptions {
 
 /** What every template gives the engine. `Doc` is its checked document; `Out` its laid-out result, the pages the
  * renderers draw plus whatever else the template reports (the slides that lost their pictures).
- * Slides only: the display list is a fixed 1920 × 1080 page. Documents and dashboards are not drawn on it (§8: a
- * browser print with Paged.js, and DOCX); their renderer is a separate seam (artifacts/model.ts PrintRenderer). The
+ * Slides only: the display list is a fixed 1920 × 1080 page. Documents and dashboards have their own renderer seam
+ * (artifacts/model.ts PrintRenderer: a static preview and typst for the PDF; DocxWriter for Word). The
  * template's catalogue facts (names, layouts and their slots, order) are in artifacts/model.ts ArtifactTemplate, which
  * holds this as its `engine`. */
 export interface Template<Doc, Out extends Rendered = Rendered> {

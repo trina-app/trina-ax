@@ -13,7 +13,7 @@
 // a single grid, and a big empty box for a PDF says less than its tile. The arrow keys move across the sections in
 // reading order (lib/filesView.ts gridMove: by where the cards are on screen).
 import clsx from 'clsx'
-import { File as FileIcon, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet, FileText, FileVideo, Folder, FolderKanban, LayoutDashboard, LayoutGrid, List, Presentation } from 'lucide-react'
+import { File as FileIcon, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet, FileText, FileVideo, Folder, FolderKanban, LayoutDashboard, LayoutGrid, List, Presentation, CodeXml } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useT } from '../../i18n'
@@ -142,12 +142,14 @@ export function CardPreview({ name, path, thumb = true, dim = false }: { name: s
   )
 }
 
-export type ArtifactKind = 'slides' | 'document' | 'dashboard'
+/** page: a free-form artifact (html, react, svg, mermaid, markdown, code; PR 13), never a thumbnail */
+export type ArtifactKind = 'slides' | 'document' | 'dashboard' | 'page'
 /** an artifact kind's icon and tone (the app's own tokens: slides as the slides type tile, documents as documents) */
 export const ARTIFACT_KINDS: Record<ArtifactKind, { icon: typeof FileIcon; bg: string; fg: string }> = {
   slides: { icon: Presentation, bg: 'bg-warn-soft', fg: 'text-warn' },
   document: { icon: FileText, bg: 'bg-accent-soft', fg: 'text-accent-text' },
   dashboard: { icon: LayoutDashboard, bg: 'bg-ok-soft', fg: 'text-ok' },
+  page: { icon: CodeXml, bg: 'bg-subtle', fg: 'text-ink' },
 }
 
 /** An artifact card's first page: the server's thumbnail of the newest version (`path` given and `thumb`) in a fixed

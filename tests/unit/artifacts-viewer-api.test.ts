@@ -57,7 +57,8 @@ describe('who reaches an artifact', () => {
   test('its creator: meta, versions and pages', async () => {
     const m = await get(`/api/artifact-docs/${mine}`, 'alice')
     expect(m.status).toBe(200)
-    expect(m.body).toMatchObject({ id: mine, title: '주간 영업 보고', kind: 'slides', latest: 2, canEdit: true, confidential: false, outside: false, sourceChatId: chatA, exports: [], template: { id: 'T0', version: 1, name: 'Test deck' } })
+    expect(m.body).toMatchObject({ id: mine, title: '주간 영업 보고', kind: 'slides', latest: 2, canEdit: true, confidential: false, outside: false, sourceChatId: chatA, template: { id: 'T0', version: 1, name: 'Test deck' } })
+    expect(m.body.exports[0]).toBe('pptx')
     const p = await get(`/api/artifact-docs/${mine}/pages`, 'alice')
     expect(p.status).toBe(200)
     expect(p.body).toMatchObject({ version: 2, layout: 'fit' })

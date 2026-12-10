@@ -13,8 +13,10 @@ import { R, WORDS, place, type Deck } from './kit'
 import { alpha } from './theme'
 
 /** a number as a tick or a total shows it: thousands separated, at most 2 decimals */
+/** a number as `fmt` shows it: at most 2 decimals, and never "-0" */
+export const round2 = (v: number) => Math.round(v * 100) / 100 || 0
 export function fmt(v: number): string {
-  const r = Math.round(v * 100) / 100
+  const r = round2(v)
   return r.toLocaleString('en-US', { maximumFractionDigits: 2 })
 }
 
@@ -67,13 +69,25 @@ function ringSlice(cx: number, cy: number, R0: number, r0: number, a0: number, a
 }
 const r2 = (n: number) => Math.round(n * 100) / 100
 
+/** A value as the schema bounds it (model.ts CHART_VALUE_MAX), so a layout called on unchecked content never draws NaN
+ * or Infinity either. */
+export const bound = (x: number) => (Number.isFinite(x) ? Math.max(-CHART_VALUE_MAX, Math.min(CHART_VALUE_MAX, x)) : 0)
+
+export interface ChartOpts {
+  /** a line chart with a soft fill under each line (the dashboard's trend, artifacts PR 10); off for the slides */
+  area?: boolean
+  /** a donut's slice colours by point (absent or undefined: the series colours); B2's status donut */
+  colors?: (string | undefined)[]
+  /** line series drawn dashed, thinner and without dots (B2's planned burndown); off for the slides */
+  dashed?: boolean[]
+  /** false: a donut alone, centred in its box, with no legend (B2 draws its own under it) */
+  legend?: false
+}
+
 /** The chart in its box; problems go to `at` (the slot's path). */
-export function drawChart(d: Deck, v: ChartValue, box: { x: number; y: number; w: number; h: number }, at: string): ChartItem {
+export function drawChart(d: Deck, v: ChartValue, box: { x: number; y: number; w: number; h: number }, at: string, o: ChartOpts = {}): ChartItem {
   const p = d.pal
   const draw: Drawn[] = []
-  // values as the schema bounds them (model.ts CHART_VALUE_MAX), so a layout called on unchecked content never draws
-  // NaN or Infinity either
-  const bound = (x: number) => (Number.isFinite(x) ? Math.max(-CHART_VALUE_MAX, Math.min(CHART_VALUE_MAX, x)) : 0)
   const series = v.series.map((s, i) => ({ ...s, values: s.values.map(bound), color: p.series[i % p.series.length]! }))
   const tickColor = p.muted
   const grid = p.line
@@ -82,9 +96,10 @@ export function drawChart(d: Deck, v: ChartValue, box: { x: number; y: number; w
   if (v.type === 'donut') {
     const vals = series[0]!.values.map((x) => Math.max(0, x))
     const total = vals.reduce((a, b) => a + b, 0) || 1
-    const colors = v.labels.map((_, i) => donutColor(d, i))
-    const R0 = Math.min(box.h / 2 - 8, box.w * 0.3), r0 = R0 * 0.62
-    const cx = box.x + R0 + 8, cy = box.y + box.h / 2
+    const colors = v.labels.map((_, i) => o.colors?.[i] ?? donutColor(d, i))
+    const alone = o.legend === false
+    const R0 = alone ? Math.max(8, Math.min(box.h / 2 - 4, box.w / 2 - 4)) : Math.min(box.h / 2 - 8, box.w * 0.3), r0 = R0 * 0.62
+    const cx = alone ? box.x + box.w / 2 : box.x + R0 + 8, cy = box.y + box.h / 2
     const gap = vals.filter((x) => x > 0).length > 1 ? 0.012 : 0
     let a = 0
     vals.forEach((x, i) => {
@@ -95,6 +110,7 @@ export function drawChart(d: Deck, v: ChartValue, box: { x: number; y: number; w
     draw.push(place(fmt(total), R.title, { x: cx - r0, y: cy - 52, w: r0 * 2, lines: 1, color: p.ink, align: 'c', tabular: true, name: 'stat' }).item)
     draw.push(place(WORDS[d.lang].total, R.tick, { x: cx - r0, y: cy + 26, w: r0 * 2, lines: 1, color: tickColor, align: 'c', name: 'label' }).item)
     // the legend on the right: a square, the label, its share
+    if (alone) return { t: 'chart', x: box.x, y: box.y, w: box.w, h: box.h, data: { type: 'donut', labels: v.labels, series: series.map((s) => ({ name: s.name, color: s.color, values: s.values })), muted: tickColor, grid, ink: p.ink, size: R.tick.size, pointColors: colors }, draw, role: 'chart' }
     const lx = cx + R0 + 64, lw = box.x + box.w - lx
     const rowH = Math.min(64, (box.h - 16) / v.labels.length)
     let ly = cy - (rowH * v.labels.length) / 2
@@ -132,8 +148,21 @@ export function drawChart(d: Deck, v: ChartValue, box: { x: number; y: number; w
   })
   const zero = yOf(0)
   if (v.type === 'line') {
-    for (const s of series) {
+    if (o.area) {
+      // under every line first, so no fill covers another series' line or dots
+      const base = r2(Math.min(plot.y + plot.h, Math.max(plot.y, zero)))
+      for (const [si, s] of series.entries()) {
+        if (o.dashed?.[si]) continue
+        const pts = s.values.map((val, k) => [r2(plot.x + gw * (k + 0.5)), r2(yOf(val))] as const)
+        draw.push({ t: 'path', d: `M ${pts[0]![0]} ${base} L ${pts.map(([x, y]) => `${x} ${y}`).join(' L ')} L ${pts.at(-1)![0]} ${base} Z`, fill: alpha(s.color, series.length > 1 ? 0.1 : 0.16), role: 'area' })
+      }
+    }
+    for (const [si, s] of series.entries()) {
       const pts = s.values.map((val, k) => [r2(plot.x + gw * (k + 0.5)), r2(yOf(val))] as const)
+      if (o.dashed?.[si]) {
+        draw.push({ t: 'path', d: `M ${pts.map(([x, y]) => `${x} ${y}`).join(' L ')}`, stroke: { color: s.color, width: 4, dash: [16, 12], cap: 'butt', join: 'round' }, role: 'line' })
+        continue
+      }
       draw.push({ t: 'path', d: `M ${pts.map(([x, y]) => `${x} ${y}`).join(' L ')}`, stroke: { color: s.color, width: 6, cap: 'round', join: 'round' }, role: 'line' })
       for (const [x, y] of pts) draw.push({ t: 'rect', x: x - 9, y: y - 9, w: 18, h: 18, fill: { solid: s.color }, radius: 9, ellipse: true, stroke: { color: p.paper, width: 4 } })
     }
@@ -191,4 +220,43 @@ function donutColor(d: Deck, i: number): string {
   if (i < p.series.length) return p.series[i]!
   const base = p.series[i % p.series.length]!
   return mix(base, p.paper, 0.35 + 0.1 * Math.floor(i / p.series.length))
+}
+
+/** A breakdown as horizontal bars (the dashboard's breakdown tile, artifacts PR 10): one row a label, its name on the
+ * left (fitted to one line; a name too long is a problem with its path), a track and a bar in the series colour from
+ * zero on a nice axis (the same bounds and niceAxis as the column chart), the value on the right. One series; negative
+ * values are drawn by the column chart instead (drawChart), which has a zero line. */
+export function drawBars(d: Deck, v: ChartValue, box: { x: number; y: number; w: number; h: number }, at: string): ChartItem {
+  const p = d.pal
+  const s0 = v.series[0]!
+  const values = s0.values.map(bound)
+  if (values.some((x) => x < 0) || v.series.length !== 1) return drawChart(d, { ...v, type: 'bar' }, box, at)
+  const draw: Drawn[] = []
+  const color = p.series[0]!
+  const track = alpha(p.ink, p.dark ? 0.1 : 0.06)
+  const axis = niceAxis(0, Math.max(...values))
+  const n = v.labels.length
+  const rowH = Math.min(84, box.h / n)
+  const barH = Math.max(14, Math.min(28, Math.round(rowH * 0.36)))
+  // the names' column as wide as the widest name (at most a third of the box), so the bars get the rest
+  const labelW = Math.min(Math.round(box.w / 3), Math.ceil(Math.max(...v.labels.map((l) => width(l, R.cell.size, 400, R.cell.tracking))) * 1.1) + 8)
+  const valueW = Math.max(72, Math.ceil(Math.max(...values.map((x) => width(fmt(x), R.cell.size, 700, 0)))) + 16)
+  const trackX = box.x + labelW + 24, trackW = box.w - labelW - 24 - valueW - 16
+  let y = box.y + (box.h - rowH * n) / 2
+  v.labels.forEach((label, k) => {
+    const mid = y + rowH / 2
+    draw.push(place(label, R.cell, { x: box.x, y: r2(mid - 20), w: labelW, lines: 1, color: p.ink, name: 'label' }, (r) => d.problem(`${at}.labels[${k}]`, r)).item)
+    draw.push({ t: 'rect', x: trackX, y: r2(mid - barH / 2), w: trackW, h: barH, fill: { solid: track }, radius: barH / 2 })
+    const w = r2((values[k]! / axis.max) * trackW)
+    if (w > 0) draw.push({ t: 'rect', x: trackX, y: r2(mid - barH / 2), w: Math.max(barH, w), h: barH, fill: { solid: color }, radius: barH / 2 })
+    const val = place(fmt(values[k]!), R.cell, { x: box.x + box.w - valueW, y: r2(mid - 20), w: valueW, lines: 1, color: p.ink, align: 'r', tabular: true, name: 'label' })
+    val.item.weight = 700
+    draw.push(val.item)
+    y += rowH
+  })
+  return {
+    t: 'chart', x: box.x, y: box.y, w: box.w, h: box.h,
+    data: { type: 'bar', labels: v.labels, series: [{ name: s0.name, color, values }], muted: p.muted, grid: p.line, ink: p.ink, size: R.tick.size, axis },
+    draw, role: 'chart',
+  }
 }

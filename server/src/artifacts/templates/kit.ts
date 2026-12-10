@@ -44,8 +44,9 @@ function visibleText(c: SlidesContent): string {
   return out.join(' ')
 }
 /** Korean fixed words when more than 30 % of the letters in the visible text are Hangul; else English. */
-export function langOf(c: SlidesContent): Lang {
-  const text = visibleText(c)
+export function langOf(c: SlidesContent): Lang { return langOfText(visibleText(c)) }
+/** The same rule over any text (the document and dashboard templates pick their own visible text: templates/print.ts). */
+export function langOfText(text: string): Lang {
   const letters = text.match(/\p{L}/gu)?.length ?? 0
   const hangul = text.match(/\p{Script=Hangul}/gu)?.length ?? 0
   return letters > 0 && hangul / letters > 0.3 ? 'ko' : 'en'
