@@ -1,13 +1,13 @@
 // A shared chat as a group chat with Trina in it (docs/decisions/20261210-shared-chat-group-chat.md; lib/groupChat.ts,
-// components/chat/GroupChat.tsx): the timeline, the box's switch kept per chat, where a send goes (the shared
-// chat-send-route.ts), "Ask Trina" under my fresh people message, mentions, quotes, and how the messages draw.
+// components/chat/GroupChat.tsx): the timeline, where a send goes (the shared chat-send-route.ts: "@Trina" in the text
+// asks her; docs/decisions/20261210-group-chat-at-only.md), mentions, quotes, and how the messages draw.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { MemoryRouter } from 'react-router-dom'
 import { sendRoute } from '@mycel/shared'
 import { uuidv7, type PeopleMessage, type ReplyQuote } from '@mycel/shared/api'
-import { askAiTarget, ASK_AI_MS, mentionIds, mentionsOutside, mergeTimeline, myLatestPeople, olderToLoad, quoteJumps, quoteLook, quoteOfMessage, quoteOfPeople, readSide, replyAsksAi, writeSide } from '../../src/lib/groupChat'
+import { mentionIds, mentionsOutside, mergeTimeline, myLatestPeople, olderToLoad, quoteJumps, quoteLook, quoteOfMessage, quoteOfPeople, replyAsksAi } from '../../src/lib/groupChat'
 import { AssistantMessage, UserMessage } from '../../src/components/chat/Messages'
-import { AddressSwitch, ChatNotifyMark, PeopleMessageView, QuoteBlock, chatDefaultLevel } from '../../src/components/chat/GroupChat'
+import { AiCallButton, ChatNotifyMark, PeopleMessageView, QuoteBlock, chatDefaultLevel } from '../../src/components/chat/GroupChat'
 import { useLocaleStore } from '../../src/i18n'
 import { CHAT, msg } from './fixtures'
 import { installDom, mount, removeDom } from './dom-host'
@@ -58,50 +58,19 @@ describe('the timeline', () => {
   })
 })
 
-describe('the switch and where a send goes', () => {
-  test('kept per chat, starting on Trina', () => {
-    const a = uuidv7(), b = uuidv7()
-    expect(readSide(ME.id, a)).toBe('trina')
-    writeSide(ME.id, a, 'people')
-    expect(readSide(ME.id, a)).toBe('people')
-    expect(readSide(ME.id, b)).toBe('trina')
-    writeSide(ME.id, a, 'trina')
-    expect(readSide(ME.id, a)).toBe('trina')
-  })
+describe('where a send goes (docs/decisions/20261210-group-chat-at-only.md)', () => {
   const names = ['트리나', 'Trina']
-  test('a private chat: always Trina; a shared one: the switch', () => {
-    expect(sendRoute({ shared: false, toggle: 'people', text: 'hi', aiNames: names }).to).toBe('trina')
-    expect(sendRoute({ shared: true, toggle: 'people', text: 'hi', aiNames: names }).to).toBe('people')
-    expect(sendRoute({ shared: true, toggle: 'trina', text: 'hi', aiNames: names }).to).toBe('trina')
+  test('a private chat: always Trina, no "@" needed; a shared one: people unless "@트리나" is in the text', () => {
+    expect(sendRoute({ shared: false, text: 'hi', aiNames: names }).to).toBe('trina')
+    expect(sendRoute({ shared: true, text: 'hi', aiNames: names }).to).toBe('people')
+    expect(sendRoute({ shared: true, text: '@트리나 요약해 줘', aiNames: names })).toEqual({ to: 'trina', text: '요약해 줘' })
+    expect(sendRoute({ shared: true, text: '이거 @트리나 봐 줄래요?', aiNames: names })).toEqual({ to: 'trina', text: '이거 @트리나 봐 줄래요?' })
+    expect(sendRoute({ shared: true, text: '@민준 이거 봐요', aiNames: names }).to).toBe('people')
   })
-  test('"@트리나" at the start asks her and is taken off; a reply goes its own way', () => {
-    expect(sendRoute({ shared: true, toggle: 'people', text: '@트리나 요약해 줘', aiNames: names })).toEqual({ to: 'trina', text: '요약해 줘' })
-    expect(sendRoute({ shared: true, toggle: 'people', text: 'ok', replyTo: { ai: replyAsksAi({ kind: 'message', ai: true }) }, aiNames: names }).to).toBe('trina')
-    expect(sendRoute({ shared: true, toggle: 'trina', text: 'ok', replyTo: { ai: replyAsksAi({ kind: 'people' }) }, aiNames: names }).to).toBe('people')
-    expect(sendRoute({ shared: true, toggle: 'trina', text: 'ok', replyTo: { ai: replyAsksAi({ kind: 'message' }) }, aiNames: names }).to).toBe('people')
-  })
-})
-
-describe('"Ask Trina" under my fresh people message', () => {
-  const now = Date.parse(at(30))
-  test('mine, under a minute old, nobody wrote after it', () => {
-    const p = people({ createdAt: at(10) })
-    expect(askAiTarget([{ kind: 'people', p }], ME.id, now, new Set())?.id).toBe(p.id)
-    // a minute later: gone
-    expect(askAiTarget([{ kind: 'people', p }], ME.id, Date.parse(at(10)) + ASK_AI_MS + 1, new Set())).toBeNull()
-    // asked already
-    expect(askAiTarget([{ kind: 'people', p }], ME.id, now, new Set([p.id]))).toBeNull()
-  })
-  test('someone else writing after it ends it', () => {
-    const p = people({ createdAt: at(10) })
-    const other = people({ createdAt: at(12), author: BEN })
-    expect(askAiTarget([{ kind: 'people', p }, { kind: 'people', p: other }], ME.id, now, new Set())).toBeNull()
-    const q = msg({ role: 'user', author: BEN, createdAt: at(12) })
-    expect(askAiTarget([{ kind: 'people', p }, { kind: 'message', m: q, i: 0 }], ME.id, now, new Set())).toBeNull()
-  })
-  test('not under someone else\'s message, nor a deleted one', () => {
-    expect(askAiTarget([{ kind: 'people', p: people({ createdAt: at(10), author: BEN }) }], ME.id, now, new Set())).toBeNull()
-    expect(askAiTarget([{ kind: 'people', p: people({ createdAt: at(10), deleted: true }) }], ME.id, now, new Set())).toBeNull()
+  test('a reply asks her only when it quotes one of her answers (the box then starts with "@트리나")', () => {
+    expect(replyAsksAi({ kind: 'message', ai: true })).toBe(true)
+    expect(replyAsksAi({ kind: 'message' })).toBe(false)
+    expect(replyAsksAi({ kind: 'people' })).toBe(false)
   })
 })
 
@@ -209,24 +178,10 @@ describe('drawing', () => {
     expect(h).toContain('data-testid="answer-head"')
     expect(h).not.toContain('data-testid="answer-reply"')
   })
-  test('the switch: "트리나에게" or "사람들에게"; a reply to her answer says "· 답장"', async () => {
-    expect(await html(<AddressSwitch side="trina" onSide={() => {}} />)).toContain('트리나에게')
-    expect(await html(<AddressSwitch side="people" onSide={() => {}} />)).toContain('사람들에게')
-    const r = await html(<AddressSwitch side="people" onSide={() => {}} reply="trina" />)
-    expect(r).toContain('트리나에게')
-    expect(r).toContain('답장')
-  })
-  test('Tab or a pick while replying: the switch shows where the reply goes now, its other choice unticked', async () => {
-    const page = await mount(<MemoryRouter><AddressSwitch side="trina" onSide={() => {}} reply="people" /></MemoryRouter>)
-    try {
-      expect(page.html()).toContain('사람들에게')
-      await page.click('address-switch')
-      const body = page.container.ownerDocument!.body
-      expect(body.querySelector('[data-testid="address-people"]')!.getAttribute('aria-checked')).toBe('true')
-      expect(body.querySelector('[data-testid="address-trina"]')!.getAttribute('aria-checked')).toBe('false')
-    } finally {
-      await page.unmount()
-    }
+  test('the box\'s ✦: one small button whose name says it calls "@트리나"', async () => {
+    const h = await html(<AiCallButton onCall={() => {}} />)
+    expect(h).toContain('data-testid="ai-call"')
+    expect(h).toContain('aria-label="@트리나 부르기"')
   })
 })
 
@@ -234,13 +189,6 @@ describe('drawing', () => {
 describe('photos and files to people', () => {
   const photo = { id: uuidv7(), name: '현장.png', path: '', size: 70, mime: 'image/png', kind: 'image' as const, source: 'chat' as const }
   const memo = { id: uuidv7(), name: '견적 메모.txt', path: '', size: 26, mime: 'text/plain', kind: 'text' as const, source: 'chat' as const }
-  test('a photo alone: no words to ask Trina with, so no Ask chip', () => {
-    const p = people({ createdAt: at(10), content: '', attachments: [photo] })
-    expect(askAiTarget([{ kind: 'people', p }], ME.id, Date.parse(at(30)), new Set())).toBeNull()
-    // with words it is offered as before
-    const w = people({ createdAt: at(10), content: '이거 봐요', attachments: [photo] })
-    expect(askAiTarget([{ kind: 'people', p: w }], ME.id, Date.parse(at(30)), new Set())?.id).toBe(w.id)
-  })
   test('the quote of a photo or a file sent alone says what it was', async () => {
     expect(quoteOfPeople(people({ createdAt: at(1), content: '', attachments: [photo] })).files).toEqual({ n: 1, photos: true })
     expect(quoteOfPeople(people({ createdAt: at(1), content: '', attachments: [photo, memo] })).files).toEqual({ n: 2, photos: false })

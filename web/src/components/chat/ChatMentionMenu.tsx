@@ -1,5 +1,5 @@
 // "@" in a shared chat's main box (docs/decisions/20261210-main-box-mentions.md): typing "@" and the start of a name
-// lists who may be mentioned here: Trina first ("@트리나" at the start asks her: shared/src/chat-send-route.ts), then the
+// lists who may be mentioned here: Trina first ("@트리나" anywhere asks her: shared/src/chat-send-route.ts), then the
 // people who see the chat now (GET /api/chats/:id/mention-people; never me). Arrow keys move, Enter or Tab picks, Esc
 // closes, as in a room's box (rooms/useMentionMenu.tsx, whose list this draws alike). Picking writes "@name ". The box
 // keeps plain text (the AI chat's box draws its "#" room tokens itself): what is sent mentions the people of the list
@@ -21,7 +21,7 @@ import { scrollToShow } from './SkillMenu'
 /** Trina's row in the list (no person has this id) */
 export const AI_MENTION_ID = '@ai'
 
-export function useChatMentionMenu({ text, setText, input, people, meId, enabled }: { text: string; setText: (s: string) => void; input: RefObject<HTMLTextAreaElement | null>; people: readonly UserRef[]; meId: string; enabled: boolean }) {
+export function useChatMentionMenu({ text, setText, input, people, meId, enabled, ai: callable = true }: { text: string; setText: (s: string) => void; input: RefObject<HTMLTextAreaElement | null>; people: readonly UserRef[]; meId: string; enabled: boolean; ai?: boolean }) {
   const t = useT()
   const id = useId()
   const ai = aiName(t)
@@ -36,9 +36,10 @@ export function useChatMentionMenu({ text, setText, input, people, meId, enabled
   const hits = useMemo(() => {
     if (!at || closedFor === text) return []
     const q = at.query.toLowerCase()
-    const trina = !q || ai.toLowerCase().startsWith(q) ? [{ id: AI_MENTION_ID, name: ai }] : []
+    // (a guest whose AI is off: no Trina to call)
+    const trina = callable && (!q || ai.toLowerCase().startsWith(q)) ? [{ id: AI_MENTION_ID, name: ai }] : []
     return [...trina, ...matchMembers(shown, at.query, meId)]
-  }, [at, closedFor, text, ai, shown, meId])
+  }, [at, closedFor, text, ai, shown, meId, callable])
   const open = hits.length > 0
   useOverlayEntry(open, () => setClosedFor(text))
   useEffect(() => setActive(0), [at])

@@ -8,11 +8,10 @@
 //     long press on a phone;
 //   - `QuoteBlock`: the message a reply quotes, as the server renders it for me (withheld, deleted), a tap goes to it;
 //   - `ReplyChip`: the quote above the box while I write a reply;
-//   - `AddressSwitch`: the box's "✦ to Trina / to people" (Tab switches it; the page keeps it per chat);
-//   - `AskAiChip`: "Ask Trina" under my fresh people message;
+//   - `AiCallButton`: the box's ✦, which puts "@Trina" in the text ("@Trina" is the one way to ask her);
 //   - `ChatNotifyMenu`: my notice level for the chat (all, mentions, off), opened from the chat's title menu.
 import clsx from 'clsx'
-import { AlertTriangle, BellOff, ChevronDown, Loader2, Users } from 'lucide-react'
+import { AlertTriangle, BellOff, Loader2 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Chat, ChatNotifyLevel, NotificationPreferences, ReplyQuote, UserRef } from '@mycel/shared/api'
 import { useLocale, useT } from '../../i18n'
@@ -20,7 +19,7 @@ import { useLocale, useT } from '../../i18n'
 type TFunction = ReturnType<typeof useT>
 import { aiName } from '../../lib/tabs'
 import { formatTime } from '../../lib/format'
-import { mentionIds, quoteJumps, quoteLook, type Side } from '../../lib/groupChat'
+import { mentionIds, quoteJumps, quoteLook } from '../../lib/groupChat'
 import { destructive } from '../../lib/destructive'
 import { api, API, errorText } from '../../lib/api'
 import { useAutoGrow } from '../../lib/autoGrow'
@@ -32,7 +31,7 @@ import { Avatar } from '../Avatar'
 import { AiMark } from '../rooms/AiFace'
 import { MenuButton } from '../rooms/MenuButton'
 import { MentionedText } from '../rooms/MessageText'
-import { Button, inputCls, useMediaQuery } from '../ui'
+import { Button, inputCls } from '../ui'
 import { Tooltip } from '../Tooltip'
 import { enterSends } from '../composer/keys'
 import { ActionIcon, MessageActionSheet, useActionItems, useMessagePress, type MessageAction } from '../messages/MessageActions'
@@ -110,7 +109,9 @@ export function QuoteBlock({ q, onJump, className }: { q: ReplyQuote; onJump?: (
 }
 
 /** The quote above the box while I write a reply: whose message and its start, ✕ takes it away. */
-export function ReplyChip({ q, onCancel }: { q: ReplyQuote; onCancel: () => void }) {
+/** `toAi`: the reply goes to Trina (the box calls "@Trina"); a reply to her answer without the call says only "Reply"
+ * (it goes to the people), so the box always shows where it goes */
+export function ReplyChip({ q, onCancel, toAi = true }: { q: ReplyQuote; onCancel: () => void; toAi?: boolean }) {
   const t = useT()
   const nameOf = useNameOf()
   const look = quoteLook(q)
@@ -119,8 +120,8 @@ export function ReplyChip({ q, onCancel }: { q: ReplyQuote; onCancel: () => void
     <div className="mx-3 mt-3 flex min-w-0 items-start gap-2 rounded-lg bg-subtle py-1.5 pr-1 pl-2.5" data-testid="composer-reply">
       <span className="flex min-w-0 flex-1 flex-col border-l-2 border-accent pl-2">
         <span className="flex min-w-0 items-center gap-1 text-xs font-medium text-ink">
-          {q.ai && <AiMark place="menu" />}
-          <span className="truncate">{t('chat.group.replyingTo', { name: who })}</span>
+          {q.ai && toAi && <AiMark place="menu" />}
+          <span className="truncate" data-testid="composer-reply-to">{q.ai && !toAi ? t('chat.group.reply') : t('chat.group.replyingTo', { name: who })}</span>
         </span>
         <span className="truncate text-xs text-muted">{look.state === 'text' ? quoteWords(t, q, look.text) : t(look.state === 'deleted' ? 'chat.group.quoteDeleted' : 'rooms.withheldAnswer')}</span>
       </span>
@@ -131,58 +132,33 @@ export function ReplyChip({ q, onCancel }: { q: ReplyQuote; onCancel: () => void
   )
 }
 
-/** The box's "✦ To Trina / To people" (a shared chat only): a pill in the box's row that opens the two choices; Tab in
- * the box switches it (pages/Chat.tsx keeps it per chat). `reply`: where a pending reply goes (a reply to Trina's answer
- * asks her: "To Trina · reply"); the switch shows it, and a switch (or Tab) while replying sends the reply the other way. */
-export function AddressSwitch({ side, onSide, reply }: { side: Side; onSide: (s: Side) => void; reply?: Side | null }) {
+/** The box's ✦ (a group chat where Trina may be called): puts "@Trina " where the caret is, for whoever does not know
+ * "@" (docs/decisions/20261210-group-chat-at-only.md) */
+export function AiCallButton({ onCall }: { onCall: () => void }) {
   const t = useT()
   const ai = aiName(t)
-  const shown: Side = reply ?? side
-  const where = shown === 'trina' ? t('chat.group.toAi', { ai }) : t('chat.group.toPeople')
-  // a phone (Tailwind's sm): the short word, and the button's name says that word (what shows is in the name)
-  const narrow = useMediaQuery('(max-width: 639.98px)')
-  const short = shown === 'trina' ? ai : t('chat.group.peopleShort')
-  const name = t('chat.group.switchName', { where: narrow ? short : where })
-  const icon = (
-    <span className="inline-flex items-center gap-1">
-      {shown === 'trina' ? <AiMark place="menu" /> : <Users size={14} aria-hidden className="shrink-0" />}
-      {/* a phone's box row has no room for the whole words next to the model and the mic: a short word ("트리나" or
-          "사람들") beside the mark */}
-      <span className="whitespace-nowrap max-sm:hidden">{where}</span>
-      <span className="whitespace-nowrap sm:hidden" data-testid="address-switch-short">{short}</span>
-      {reply && <span className="whitespace-nowrap text-faint max-sm:hidden">· {t('chat.group.replyMark')}</span>}
-      <ChevronDown size={13} aria-hidden className="shrink-0 text-faint" />
-    </span>
-  )
+  const label = t('chat.group.callAi', { ai })
   return (
-    <MenuButton
-      label={name}
-      tip={name}
-      bare
-      startAligned
-      className="relative shrink-0"
-      icon={icon}
-      buttonClassName={clsx('touch-hit inline-flex h-8 items-center rounded-full border px-2.5 text-sm font-medium transition max-md:min-h-11', shown === 'trina' ? 'border-accent/40 bg-accent-soft text-accent-text hover:bg-accent-soft/80' : 'border-line bg-surface text-ink hover:bg-hover')}
-      testId="address-switch"
-      items={[
-        { label: t('chat.group.toAi', { ai }), icon: <AiMark place="menu" />, checked: shown === 'trina', onSelect: () => onSide('trina'), testId: 'address-trina' },
-        { label: t('chat.group.toPeople'), icon: <Users size={14} aria-hidden />, checked: shown === 'people', onSelect: () => onSide('people'), testId: 'address-people' },
-      ]}
-    />
+    <Tooltip label={label}>
+      {/* a computer: ✦ and her name; a phone: the ✦ alone (its name says it) */}
+      <button type="button" onClick={onCall} aria-label={label} className="touch-hit inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-full px-2.5 text-sm font-medium text-accent-text hover:bg-accent-soft max-md:size-11 max-md:px-0" data-testid="ai-call">
+        <AiMark place="menu" />
+        <span className="max-md:hidden">{ai}</span>
+      </button>
+    </Tooltip>
   )
 }
 
-/** "Ask Trina" under my fresh people message: sends my words to her, the message quoted */
-export function AskAiChip({ onAsk }: { onAsk: () => void }) {
+/** Above the box's text while it calls Trina: "✦ Trina will answer"; `can` false (a guest whose AI is off): she can't be
+ * called here, said before the send (it goes to the people) */
+export function AiCallCue({ can }: { can: boolean }) {
   const t = useT()
   const ai = aiName(t)
   return (
-    <div className="-mt-2 flex justify-end">
-      <button type="button" onClick={onAsk} title={t('chat.group.askAiHint', { ai })} className="touch-hit inline-flex h-8 items-center gap-1 rounded-full border border-line bg-surface px-3 text-xs font-medium text-ink shadow-sm hover:bg-hover max-md:min-h-11" data-testid="ask-ai-chip">
-        <AiMark place="menu" />
-        {t('chat.group.askAi', { ai })}
-      </button>
-    </div>
+    <p role="status" className={clsx('mx-4 mt-2 -mb-1 flex items-center gap-1 text-xs font-medium', can ? 'text-accent-text' : 'text-muted')} data-testid="ai-call-cue" data-can={can ? '' : undefined}>
+      {can && <AiMark place="menu" />}
+      {t(can ? 'chat.group.aiAnswers' : 'chat.group.cannotCallAi', { ai })}
+    </p>
   )
 }
 
@@ -411,15 +387,3 @@ export function ChatNotifyMark({ chat }: { chat: Pick<Chat, 'notifyLevel' | 'not
 
 /** The chat's level now (an older server: from Mute and the kind) */
 export const chatLevel = (chat: Pick<Chat, 'notifyLevel' | 'muted' | 'projectId'>): ChatNotifyLevel => chat.notifyLevel ?? (chat.muted ? 'off' : chat.projectId ? 'mentions' : 'all')
-
-/** keeps a value fresh for a minute's timer (the Ask chip): re-renders when `until` passes */
-export function useTick(until: number | null) {
-  const [, setN] = useState(0)
-  useEffect(() => {
-    if (!until) return
-    const ms = until - Date.now()
-    if (ms <= 0) return
-    const id = setTimeout(() => setN((n) => n + 1), ms + 50)
-    return () => clearTimeout(id)
-  }, [until])
-}

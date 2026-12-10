@@ -402,7 +402,7 @@ async function use(ctx: CallCtx, tabId: number): Promise<TabState> {
   await hold(st)
   ctx.tabs.add(tabId)
   useTab(ctx.run, ctx.turnId, tabId)
-  // the tab says it is this profile's AI tab in its title (title-mark.ts); a panel run's mark is renewed by each call
+  // the tab says it is the AI's tab in its title (title-mark.ts); a panel run's mark is renewed by each call
   await markRunTab(st, !!ctx.run.personal)
   return st
 }

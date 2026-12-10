@@ -19,7 +19,7 @@
 // anyone but the asker. People messages' notices are in chat_people_notices (their source is a people message), read
 // with chat_message_notices through the view chat_notices_all by every reader.
 import type { Database } from 'bun:sqlite'
-import { inQuietHours, plainLabel, type ChatNotifyLevel, type Locale } from '@mycel/shared/api'
+import { inQuietHours, plainLabel, type ChatNotifyLevel, type InboxNotification, type Locale } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { newId } from '../db'
 import { teamTimeZone } from '../admin/settings'
@@ -31,12 +31,15 @@ import { answerHiddenFrom } from './shared-answers'
 import type { ChatRow } from './store'
 import { PUSH_FILE_WORDS, ROOM_WORDS } from '../notifications/text'
 import { chatFilesOf } from './chat-files'
-import { activeName, chatPlace, previewFiles, pushPreview } from '../notifications/push-preview'
+import { activeName, chatPlace, previewFiles, previewOf, pushPreview, unsafeForPush } from '../notifications/push-preview'
+import { safeOpsEnabled } from '../safe-ops/runner'
+import { confidentialChat } from '../safe-ops/confidential'
 import { plainMarkdown } from '../rooms/inbox'
 import { getChatRuntime } from './runtime'
 import { quoteFor, quotePreview, type ReplyCols } from './reply-quote'
 import { tellReceipts } from './people-messages'
 import { tr } from './i18n'
+import { redactorFor } from '../integrations/connections/redact'
 import { queueNoticeDm, slackDeliveryFor } from '../integrations/slack/notice-delivery'
 
 type Kind = 'message' | 'answer'
@@ -200,6 +203,8 @@ function note(ctx: AppContext, chat: ChatIds, source: { table: 'chat_message_not
     const insert = db.query(`INSERT INTO ${source.table} (id, user_id, event_type, source_id, chat_id, by_user, kind, created_at, suppressed, quiet, mention)
       VALUES (?, ?, 'chat.message', ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
     const told: string[] = []
+    // the people a mention row was made for (listed in their Inbox, CHAT_MENTIONS): their windows read it again
+    const listed: string[] = []
     db.transaction(() => {
       for (const uid of ids) {
         if (!active.has(uid)) continue
@@ -218,11 +223,16 @@ function note(ctx: AppContext, chat: ChatIds, source: { table: 'chat_message_not
         if (r.changes && toSlack) queueNoticeDm(db, uid, 'chat', id, chat.id, at)
         if (r.changes && how === 'message' && level !== 'off') told.push(uid)
         if (r.changes && ring) rings.set(uid, { messageId: source.id, ...(mention ? { mention: true } : {}) })
+        if (r.changes && mention && !toSlack) listed.push(uid)
       }
       // a person's message brings a chat I hid from my list back (as a room's message brings a hidden room back), so
       // its number is never out of sight; an answer of Trina's does not (one statement for everyone told)
       if (told.length) db.query('DELETE FROM chat_list_hidden WHERE chat_id = ? AND user_id IN (SELECT value FROM json_each(?))').run(chat.id, JSON.stringify(told))
     })()
+    // no content in the signal (notifications/service.ts signal)
+    for (const uid of listed) {
+      try { ctx.services.realtime.publish(uid, { type: 'notice', data: { level: 'info', code: 'notifications.changed', message: '' } }) } catch { /* the next read has it */ }
+    }
     return rings
   } catch (e) {
     ctx.log.warn('chat message notices deferred', { err: e })
@@ -281,11 +291,12 @@ export function chatMessageWanted(ctx: AppContext, notificationId: string, now =
   return chatOpenFor(ctx, n.user_id, n.chat_id)
 }
 
-/** A tap opens the chat at that message (/c/<chat>/m/<message>, ids only; a people message's id too) while the person
- * still sees it. */
+/** A tap opens the chat at that message while the person still sees it, ids only: /c/<chat>/m/<message> for a message
+ * of the conversation, /c/<chat>/p/<people message> for a people message (its own id space: the app finds it among the
+ * people messages, never as a branch of the conversation). */
 export function chatMessagePath(ctx: AppContext, notificationId: string): string | null {
   const n = noticeOf(ctx.db, notificationId)
-  return n && chatOpenFor(ctx, n.user_id, n.chat_id) ? `/c/${n.chat_id}/m/${n.source_id}` : null
+  return n && chatOpenFor(ctx, n.user_id, n.chat_id) ? `/c/${n.chat_id}/${n.source_kind === 'people' ? 'p' : 'm'}/${n.source_id}` : null
 }
 
 /** What a push opens (the service worker's signed-in fetch of the notice): the chat and the message while the person
@@ -293,6 +304,37 @@ export function chatMessagePath(ctx: AppContext, notificationId: string): string
 export function chatMessageLink(ctx: AppContext, notificationId: string): { chatId: string; messageId: string } | null {
   const n = noticeOf(ctx.db, notificationId)
   return n && chatOpenFor(ctx, n.user_id, n.chat_id) ? { chatId: n.chat_id, messageId: n.source_id } : null
+}
+
+/** The Inbox row of a shared chat's notice, read now (listed: a mention of the reader, CHAT_MENTIONS in
+ * notifications/service.ts; a push's signed-in fetch: any). While the reader still sees the chat: the chat and the
+ * message (`people` for a people message, whose link is /c/<chat>/p/<id>), and for a mention who wrote it (while their
+ * account is there), the chat's title (a stored connection secret of its creator hidden) and the message's first line
+ * (null once it is deleted). The reader no longer sees the chat: no chat, no name, no title, no words. */
+export function chatMessageNoticeOut(ctx: AppContext, row: { id: string; event_type: 'chat.message'; source_id: string; created_at: string; read_at: string | null }): InboxNotification {
+  const base = { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, outcome: null }
+  const n = noticeOf(ctx.db, row.id)
+  if (!n || !chatOpenFor(ctx, n.user_id, n.chat_id)) return { ...base, chatId: null, link: null }
+  const people = n.source_kind === 'people'
+  const mention = !!n.mention && n.kind === 'message'
+  const out: NonNullable<InboxNotification['chatMessage']> = { messageId: n.source_id, ...(people ? { people: true as const } : {}) }
+  if (mention) {
+    const c = ctx.db.query('SELECT user_id, title FROM chats WHERE id = ?').get(n.chat_id) as { user_id: string; title: string } | null
+    const name = n.by_user ? activeName(ctx.db, n.by_user) : null
+    const text = people
+      ? (ctx.db.query('SELECT content FROM chat_people_messages WHERE id = ? AND chat_id = ? AND deleted_at IS NULL').get(n.source_id, n.chat_id) as { content: string } | null)?.content
+      : (ctx.db.query("SELECT content FROM messages WHERE id = ? AND chat_id = ? AND role = 'user'").get(n.source_id, n.chat_id) as { content: string } | null)?.content
+    // a confidential chat, or this server in safe operations: no words and no title, as a push's line has none
+    // (push-preview.ts pushPreview); else the first line unless it holds a secret, a given password or code, or a stored
+    // connection key of the writer's or the reader's (unsafeForPush)
+    const closed = confidentialChat(ctx.db, n.chat_id)
+    const hide = closed || safeOpsEnabled()
+    const title = c && !closed ? plainLabel(redactorFor(ctx, c.user_id).hide(c.title || '')) : ''
+    const line = text && !hide ? previewOf(text, 200) : ''
+    const preview = line && !unsafeForPush(ctx, line, n.by_user, n.user_id) ? line : null
+    Object.assign(out, { mention: true as const, name: name ? plainLabel(name, 80) : null, ...(name && n.by_user ? { byId: n.by_user } : {}), title: title || null, preview })
+  }
+  return { ...base, chatId: n.chat_id, link: 'chat', chatMessage: out }
 }
 
 /** A message's text with its quote as `reader` sees it now (reply-quote.ts: an answer hidden from them, a deleted one,

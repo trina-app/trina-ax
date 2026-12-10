@@ -255,10 +255,10 @@ describe('the places people asked about (scenario catalog 2026-11-17)', () => {
 describe('five places with no line before (catalog rerun 2026-11-17: ACC-04/05/06, CHT-13/14/16, SHR-03, FSH-03, MTG-01/02)', () => {
   const LOCALES = ['ko', 'en', 'ja', 'zh', 'es', 'id'] as const
   const aiNameIn = (L: (typeof LOCALES)[number]) => PRODUCT_NAMED_AFTER_AI ? DICTS[L]['rooms.aiName'] : PRODUCT.shortName
-  test('a shared chat: a group chat, 답장 and the switch; no "Reply in thread" (2026-12-10)', () => {
+  test('a shared chat: a group chat, 답장 and "@AI" the one way to ask; no switch, no "Reply in thread" (2026-12-10)', () => {
     const s = appMapSection({ ...base, view: 'shared' }, 'en')
-    expect(s).toContain(`- Any message here: ${DICTS.en['chat.group.reply']} quotes it (a reply to your answer asks you)`)
-    expect(s).toContain(DICTS.en['chat.group.toPeople'])
+    expect(s).toContain(`- Any message here: ${DICTS.en['chat.group.reply']} quotes it. Only "@${aiNameIn('en')}" in a message asks you`)
+    expect(s).not.toContain('switch')
     expect(s).toContain('Older threads under answers: read only')
     expect(s).not.toContain('Not in a private chat')
     expect(s).not.toContain('Reply in thread')
@@ -269,7 +269,7 @@ describe('five places with no line before (catalog rerun 2026-11-17: ACC-04/05/0
       const d = DICTS[L] as Record<string, string>
       const want = [
         `${d['sidebar.files']} › ${d['filesPanel.shared']}`, // Drive › Shared with me
-        d['chat.group.reply'], d['chat.group.toPeople'], // a shared chat as a group chat
+        d['chat.group.reply'], `@${aiNameIn(L)}`, // a shared chat as a group chat
         d['openApp.lineLink'], d['openApp.download'], // the desktop app hand-off
         d['folderAccess.menu'], d['fileShare.stop'], d['common.undo'], // folder sharing
       ]
@@ -287,13 +287,13 @@ describe('five places with no line before (catalog rerun 2026-11-17: ACC-04/05/0
   })
   test('what each one does, as the decisions say', () => {
     const s = appMapSection({ ...base, view: 'member' }, 'en')
-    // a shared chat is a group chat (docs/decisions/20261210-shared-chat-group-chat.md): 답장 on any message, a reply to
-    // the AI's answer asks it; the box's switch; shared chats only
+    // a shared chat is a group chat (docs/decisions/20261210-shared-chat-group-chat.md): 답장 on any message; "@AI" the
+    // one way to ask it (docs/decisions/20261210-group-chat-at-only.md); shared chats only
     expect(s).toContain("Shared chat (a project's or shared with people) is a group chat")
-    expect(s).toContain("a reply to the AI's answer asks it")
+    expect(s).toContain('" in a message asks the AI (a reply to its answer starts with it)')
     expect(s).not.toContain('unsent')
     const shared = appMapSection({ ...base, view: 'shared' }, 'en')
-    expect(shared).toContain("people's talk does not ask you")
+    expect(shared).toContain('anything else goes to the people and does not ask you')
     expect(shared).not.toContain('unsent')
     expect(shared).not.toMatch(/, then .*Send to/)
     expect(s).not.toContain('the AI does not read')
@@ -317,7 +317,7 @@ describe('five places with no line before (catalog rerun 2026-11-17: ACC-04/05/0
     const has = (file: string, key: string) => expect({ file, key, there: read(file).includes(`'${key}'`) }).toEqual({ file, key, there: true })
     has('web/src/components/panels/FilesPanel.tsx', 'filesPanel.shared')
     has('web/src/components/chat/Messages.tsx', 'chat.group.reply')
-    has('web/src/components/chat/GroupChat.tsx', 'chat.group.toPeople')
+    has('web/src/components/chat/GroupChat.tsx', 'chat.group.callAi')
     has('web/src/components/onboarding/OpenAppLine.tsx', 'openApp.lineLink')
     has('web/src/pages/OpenApp.tsx', 'openApp.download')
     has('web/src/pages/OpenApp.tsx', 'openApp.mac')
