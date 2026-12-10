@@ -1,4 +1,4 @@
-// User-facing messages of component A that are more specific than the default per-code messages (ko / en / id).
+// User-facing messages of component A that are more specific than the default per-code messages (ko / en / id / ja / es / zh).
 import type { Locale } from '@mycel/shared/api'
 import { PRODUCT } from '@mycel/shared'
 

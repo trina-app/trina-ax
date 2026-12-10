@@ -3,7 +3,7 @@
 // with it, so Chrome's "debugging" bar can go), Disconnect closes every task's window, and a stop holds only the answer
 // that was running (a server that stops the chat's answer itself, hello.runStops), so the next message works at once.
 // A small stand-in for the chrome.* APIs the worker's run and call code uses.
-import { beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { uuidv7 } from '@mycel/shared/api'
 
 const removedWindows: number[] = []
@@ -66,6 +66,8 @@ beforeAll(async () => {
   runs = await import('../../chrome-extension/src/runs')
   state = await import('../../chrome-extension/src/state')
 })
+// the link these tests set stays in the shared module state: a later file's worker would connect to it (#1062)
+afterAll(() => { state.live.link = null })
 
 const link = (runStops: boolean) => ({ origin: 'https://acme.test', token: 't', linkId: 'l', user: { name: 'A', username: 'a' }, team: { name: 'Acme' }, teamHosts: [], runStops })
 
