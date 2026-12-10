@@ -28,8 +28,16 @@ What tripped first:
 2. grep skips nothing by itself; `--exclude-dir` leaves a folder out.
 3. The scan looks only at names (`readdir` with file types, no lstat each). It stops at the first file left in, within
    400 000 entries and 2.5 s; past that it asks.
-4. Narrower names: `credentials` only as itself or with a data extension; no `.asc` or `.gpg` (public keys,
-   signatures, encrypted files). Added `~/.config/fish/fish_history`.
+4. Names: `credentials` with any prefix or suffix (`gcp-credentials.json`, `credentials-prod.json`,
+   `credentials.yml.enc`) except code and other non-data files (`Credentials.tsx`, `credentials.spec.ts`,
+   `106_credentials.sql`); `.asc` counts unless its first line is a public key or a signature. Added
+   `~/.config/fish/fish_history`.
+6. Re-review of #1352:
+   - An include glob or a file type turns off the git-ignore shortcut (an include reads ignored files too). The scan
+     then counts only the secret files an include can match (`rg -g '*.ts' x` stays free).
+   - `.ignore` and `.rgignore` are also looked for among what git ignores, and on disk from the start up to the
+     repository's top.
+   - A submodule or a repository inside is walked whole.
 5. `!` inside double quotes before `.`, `/` or a space passes the guard and the reader. Every AI tab turns history
    expansion off first. The tool description tells the AI to put such patterns in single quotes anyway.
 
