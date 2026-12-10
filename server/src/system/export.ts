@@ -66,12 +66,12 @@ export function chatPath(rows: MsgRow[], activeLeaf: string | null): MsgRow[] {
 }
 
 export const MD_WORDS: Record<Locale, { untitled: string; user: string; withheld: string; people: string; files: string; teamFiles: string }> = {
-  ko: { untitled: '(제목 없음)', user: '사용자', withheld: '(볼 수 없는 자료를 참고한 답이라 가려졌어요)', people: '사람들에게', files: '첨부', teamFiles: '팀 폴더 파일 {n}개' },
-  en: { untitled: '(untitled)', user: 'User', withheld: "(Hidden: this answer used material you can't open)", people: 'to people', files: 'Attached', teamFiles: '{n} team folder file(s)' },
-  id: { untitled: '(tanpa judul)', user: 'Pengguna', withheld: '(Disembunyikan: jawaban ini memakai materi yang tidak bisa Anda buka)', people: 'untuk orang-orang', files: 'Lampiran', teamFiles: '{n} file folder tim' },
-  ja: { untitled: "（無題）", user: "ユーザー", withheld: "（開けない資料を参照した回答のため表示されません）", people: "人へ", files: "添付", teamFiles: "チームフォルダのファイル{n}件" },
-  es: { untitled: "(sin título)", user: "Usuario", withheld: "(Oculta: esta respuesta usó material que usted no puede abrir)", people: "a las personas", files: "Adjuntos", teamFiles: "{n} archivo(s) de la carpeta del equipo" },
-  zh: { untitled: "（无标题）", user: "用户", withheld: "（已隐藏：这条回答使用了你无法打开的资料）", people: "发给其他人", files: "附件", teamFiles: "团队文件夹中的{n}个文件" },
+  ko: { untitled: '(제목 없음)', user: '사용자', withheld: '(볼 수 없는 자료를 참고한 답이라 가려졌어요)', people: '사람들에게', files: '첨부', teamFiles: '팀 폴더 파일 %n개' },
+  en: { untitled: '(untitled)', user: 'User', withheld: "(Hidden: this answer used material you can't open)", people: 'to people', files: 'Attached', teamFiles: '%n team folder file(s)' },
+  id: { untitled: '(tanpa judul)', user: 'Pengguna', withheld: '(Disembunyikan: jawaban ini memakai materi yang tidak bisa Anda buka)', people: 'untuk orang-orang', files: 'Lampiran', teamFiles: '%n file folder tim' },
+  ja: { untitled: "（無題）", user: "ユーザー", withheld: "（開けない資料を参照した回答のため表示されません）", people: "人へ", files: "添付", teamFiles: "チームフォルダのファイル%n件" },
+  es: { untitled: "(sin título)", user: "Usuario", withheld: "(Oculta: esta respuesta usó material que usted no puede abrir)", people: "a las personas", files: "Adjuntos", teamFiles: "%n archivo(s) de la carpeta del equipo" },
+  zh: { untitled: "（无标题）", user: "用户", withheld: "（已隐藏：这条回答使用了你无法打开的资料）", people: "发给其他人", files: "附件", teamFiles: "团队文件夹中的%n个文件" },
 }
 
 /** One chat as Markdown, headings in the language of the person exporting. `withheld`: answers hidden from them (a
@@ -82,7 +82,7 @@ export function chatMarkdown(chat: ChatRow, msgs: MsgRow[], locale: Locale = DEF
   for (const m of msgs) {
     if (m.role === 'assistant' && withheld(m.id)) { lines.push(`## AI · ${m.created_at}`, '', w.withheld, ''); continue }
     if (m.people) {
-      const files = [...(m.people.files ?? []), ...(m.people.teamFiles ? [w.teamFiles.replace('{n}', String(m.people.teamFiles))] : [])]
+      const files = [...(m.people.files ?? []), ...(m.people.teamFiles ? [w.teamFiles.replace('%n', String(m.people.teamFiles))] : [])]
       lines.push(`## ${m.people.author} (${w.people}) · ${m.created_at}`, '', ...(m.content ? [m.content, ''] : []), ...(files.length ? [`${w.files}: ${files.join(', ')}`, ''] : []))
       continue
     }
