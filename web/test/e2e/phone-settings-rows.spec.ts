@@ -298,7 +298,7 @@ test.describe('TC-262: the phone app does not offer what only works on a compute
   })
 
   test('3. Me › Apps — a link to send to a computer instead of Mac/Windows downloads; no server terminal hint', async ({ page }) => {
-    await me(page, 'settings-row-apps')
+    await me(page, 'settings-row-about')
     const send = page.getByTestId('apps-send-to-computer')
     await expect(send).toBeVisible()
     await tall(send, 48)
@@ -319,7 +319,7 @@ test.describe('TC-262: the phone app does not offer what only works on a compute
       w.ReactNativeWebView = { postMessage(raw) { w.mobileMessages.push(JSON.parse(raw) as MobileMessage); post(raw) } }
     })
     await page.reload()
-    await me(page, 'settings-row-apps')
+    await me(page, 'settings-row-about')
     await page.evaluate(() => navigator.clipboard.writeText('before'))
     await page.getByTestId('apps-send-to-computer').click()
     const sent = () => page.evaluate(() => (window as unknown as { mobileMessages: MobileMessage[] }).mobileMessages.filter((m) => m.type === 'share-text'))

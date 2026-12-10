@@ -128,7 +128,7 @@ describe('Rail', () => {
     const m = await draw('owner', '/rooms')
     try {
       const labels = m.container.querySelectorAll('[data-testid="rail-label"]')
-      expect(labels.length).toBe(6)
+      expect(labels.length).toBe(5)
       expect(labels.map((l) => l.textContent)).toContain(translate('ja', 'projects.title'))
       expect(labels.map((l) => l.textContent)).toContain(translate('ja', 'inbox.title'))
       for (const l of labels) {
@@ -144,13 +144,11 @@ describe('Rail', () => {
   test('five places in the phone tabs\' order, each with its name; the page\'s place lit; 대화 counts rooms, 활동 every notice', async () => {
     const m = await draw('owner', '/rooms')
     try {
-      // Tab stops in order: the logo, the five places, 더보기 at the bottom, my photo (docs/decisions/20261209-simple-member-ui.md)
+      // Tab stops in order: the logo, the five places, my photo (no 더보기: docs/decisions/20261210-remove-more-menu.md)
       const stops = m.container.querySelectorAll('[data-rail-stop]')
-      expect(stops.map((a) => a.getAttribute('data-testid'))).toEqual(['team-menu', 'rail-ai', 'rail-files', 'rail-projects', 'rail-chats', 'rail-activity', 'rail-more', 'account-menu'])
-      const names = ['트리나', ko('sidebar.files'), ko('projects.title'), ko('tabs.chats'), ko('inbox.title'), ko('more.title')]
-      stops.slice(1, 7).forEach((a, i) => expect(a.textContent).toContain(names[i]!))
-      // shown: 더보기 carries no rooms mark (대화방 does)
-      expect(m.container.querySelector('[data-testid="rail-more-mark"]')).toBeNull()
+      expect(stops.map((a) => a.getAttribute('data-testid'))).toEqual(['team-menu', 'rail-ai', 'rail-files', 'rail-projects', 'rail-chats', 'rail-activity', 'account-menu'])
+      const names = ['트리나', ko('sidebar.files'), ko('projects.title'), ko('tabs.chats'), ko('inbox.title')]
+      stops.slice(1, 6).forEach((a, i) => expect(a.textContent).toContain(names[i]!))
       expect(m.get('rail-chats').getAttribute('aria-current')).toBe('page')
       expect(m.get('rail-ai').getAttribute('aria-current')).toBeNull()
       // two conversations unread (the muted one left out), not 13 messages
@@ -166,18 +164,17 @@ describe('Rail', () => {
     }
   })
 
-  test('the team hides its chat rooms: no 대화방; a room\'s address lights 더보기, which carries the rooms\' dot; the tab bar has no 대화방', async () => {
+  test('the team hides its chat rooms: no 대화방 and no 더보기; a room\'s address (its notice) lights 알림; the tab bar has no 대화방', async () => {
     const base = me('member')
     useSession.setState({ status: { kind: 'signed-in', me: { ...base, team: { ...base.team, teamChat: 'hidden' } } } } as never)
     useRooms.setState({ rooms: [room({ kind: 'group', unreadCount: 2 })], loaded: true, failed: null })
     const m = await mount(<MemoryRouter initialEntries={['/rooms/r1']}><Rail showList={false} /></MemoryRouter>)
     const tabs = await mount(<MemoryRouter initialEntries={['/files']}><BottomTabs /></MemoryRouter>)
     try {
-      await m.until(() => m.find('rail-more'), 'the rail')
+      await m.until(() => m.find('rail-activity'), 'the rail')
       expect(m.find('rail-chats')).toBeNull()
-      expect(m.get('rail-more').getAttribute('aria-current')).toBe('page')
-      await m.until(() => m.find('rail-more-mark'), 'the rooms\' dot on 더보기')
-      expect(m.get('rail-more-mark').getAttribute('data-mark')).toBe('dot')
+      expect(m.find('rail-more')).toBeNull()
+      expect(m.get('rail-activity').getAttribute('aria-current')).toBe('page')
       expect(tabs.find('tab-chats')).toBeNull()
       expect(tabs.find('tab-files')).not.toBeNull()
     } finally {

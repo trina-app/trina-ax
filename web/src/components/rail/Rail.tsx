@@ -7,14 +7,13 @@
 // the photo in order; Up/Down/Home/End move between them too. The rail takes no shortcut of its own.
 import { useGuestHidden } from '../GuestView'
 import clsx from 'clsx'
-import { Bell, Ellipsis, FolderOpen, MessageCircle, PanelLeftOpen, SquareKanban } from 'lucide-react'
+import { Bell, FolderOpen, MessageCircle, PanelLeftOpen, SquareKanban } from 'lucide-react'
 import { useEffect, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useT } from '../../i18n'
 import { useMe } from '../../store/session'
 import { railItems, railLinkState, railTarget, useRailHere, useRailMemory, type RailItem } from '../../lib/rail'
 import { useRoomsHidden } from '../../lib/teamChat'
-import { isProjectRoom } from '../../lib/rooms'
 import { aiName } from '../../lib/tabs'
 import { useActivityCounts } from '../../store/inbox'
 import { useChats } from '../../store/chats'
@@ -46,19 +45,18 @@ export function Rail({ showList }: { showList: boolean }) {
   const rooms = useRooms((s) => s.rooms)
   const notices = useActivityCounts()
   const projects = useProjectsMark()
-  // the team hides its chat rooms (lib/teamChat.ts): no 대화방 place; 더보기, where they are, carries their mark as a dot
+  // the team hides its chat rooms (lib/teamChat.ts): no 대화방 place (a DM's or a mention's notice comes to 알림)
   const roomsHidden = useRoomsHidden()
-  const roomsMark = chatsMark(roomsHidden ? rooms.filter((r) => !isProjectRoom(r)) : rooms)
-  const marks: Record<RailItem, RailMark> = { ai: aiMark(attention), chats: roomsMark, projects, files: null, activity: activityMark(notices.calls, notices.unread), more: roomsHidden && roomsMark ? { kind: 'dot' } : null }
+  const marks: Record<RailItem, RailMark> = { ai: aiMark(attention), chats: chatsMark(rooms), projects, files: null, activity: activityMark(notices.calls, notices.unread) }
   // 트리나 with its "?": the first chat that waits on me (not the one on screen), wherever it sits in the list, so it
   // never waits below the project groups (UX review S2); without one the place opens as any place does
   const waiting = useWaitingChats()
   const onScreen = /^\/c\/([^/]+)/.exec(useLocation().pathname)?.[1]
   // only from another place: the lit 트리나 opens its start, where the waiting row sits on top (never a loop between chats)
   const firstWaiting = marks.ai?.kind === 'ask' && current !== 'ai' ? waiting.find((c) => c.id !== onScreen) : undefined
-  const label: Record<RailItem, string> = { ai: aiName(t), chats: t('tabs.chats'), projects: t('projects.title'), files: t('sidebar.files'), activity: t('inbox.title'), more: t('more.title') }
+  const label: Record<RailItem, string> = { ai: aiName(t), chats: t('tabs.chats'), projects: t('projects.title'), files: t('sidebar.files'), activity: t('inbox.title') }
   const icon = (item: RailItem, lit: boolean): ReactNode =>
-    item === 'ai' ? <AiTabIcon active={lit} /> : item === 'chats' ? <MessageCircle size={22} aria-hidden /> : item === 'projects' ? <SquareKanban size={22} aria-hidden /> : item === 'files' ? <FolderOpen size={22} aria-hidden /> : item === 'more' ? <Ellipsis size={22} aria-hidden /> : <Bell size={22} aria-hidden />
+    item === 'ai' ? <AiTabIcon active={lit} /> : item === 'chats' ? <MessageCircle size={22} aria-hidden /> : item === 'projects' ? <SquareKanban size={22} aria-hidden /> : item === 'files' ? <FolderOpen size={22} aria-hidden /> : <Bell size={22} aria-hidden />
   // Up/Down/Home/End between the rail's stops, as an extra to Tab (no roving tabindex)
   // 파일 opens the person's own folder (lib/rail.ts railRoot)
   const meId = useMe()?.user.id ?? null
@@ -110,8 +108,6 @@ export function Rail({ showList }: { showList: boolean }) {
         {railItems(roomsHidden).filter((item) => !guestHidden.has(item)).map(place)}
       </ul>
       <div className="mt-auto flex flex-col items-center">
-        {/* 더보기 (pages/More.tsx): at the bottom, over my photo; never a guest's */}
-        {!guestHidden.has('more') && <ul className="mb-1 flex w-full flex-col px-1">{place('more')}</ul>}
         {showList && (
           <Tooltip label={t('rail.showList')}>
             <button type="button" aria-label={t('rail.showList')} onClick={() => useRailPanel.getState().setHidden(false)} className="mb-1 flex size-11 items-center justify-center rounded-lg text-muted hover:bg-hover hover:text-ink" data-rail-stop="" data-testid="rail-show-list">

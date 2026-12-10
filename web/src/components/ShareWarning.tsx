@@ -1,7 +1,7 @@
 // What people being added would see that they could not before (docs/DECISIONS.md "Share in one press", QA TC-3092),
-// shown in place while picking, like Google Drive's warning when you add someone from outside. One look for the chat
-// Share dialog (components/chat/ChatShareDialog.tsx) and the project members' share of a private chat
-// (components/chat/ShareChat.tsx).
+// shown in place while picking, like Google Drive's warning when you add someone from outside, in the chat Share dialog
+// (components/chat/ChatShareDialog.tsx). The project members' share of a private chat (components/chat/ShareChat.tsx)
+// shows none since docs/decisions/20261210-answer-share-just-sends.md.
 //
 // Only what is really at stake gets the yellow box: answers that may have used my memories or my personal accounts,
 // answers that used files they can't open, other places they can't open, team chat rooms they may not be in. Each is

@@ -171,8 +171,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await signIn(page)
     await page.request.post('/api/chats', { headers: { [CSRF_HEADER]: '1' }, data: { title: '주간 보고 초안' } })
     await page.reload()
-    // (더보기's panel too: docs/decisions/20261209-simple-member-ui.md)
-    for (const item of ['ai', 'chats', 'files', 'activity', 'more'] as const) {
+    for (const item of ['ai', 'chats', 'files', 'activity'] as const) {
       await openRail(page, item)
       await expect(page.locator('#rail-panel')).toBeVisible()
       await audit(page, `rail: ${item}`)

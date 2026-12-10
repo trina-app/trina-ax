@@ -4,7 +4,8 @@
 // 1440: the card floats in the right margin, clear of the messages and the box, with the file, who is looking, and
 // "폴더에서 보기" opening Files at the folder; ⌄ folds it and the header button brings it back. 1280: no room, the header
 // button opens it as a popover. 390: never floating, the header icon opens a sheet. A chat only I see: no "who is
-// looking". "새 채팅으로" under an answer: a private chat whose top row leads back with "원래 채팅 ›".
+// looking". Who has it open now also rings their faces in the header in green (me included, last), on a computer and on
+// a phone. "새 채팅으로" under an answer: a private chat whose top row leads back with "원래 채팅 ›".
 // SHOTS_DIR=<folder>: screenshots of each state.
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
@@ -35,6 +36,24 @@ async function chatWithFile(page: Page, o: { own?: boolean } = {}) {
   return { chatId: chat.id, answerId: msgs.items.find((m) => m.role === 'assistant')!.id }
 }
 const viewing = (page: Page, chatId: string, ids: string[]) => page.request.post('/__test/chat-viewers', { data: { chatId, ids } })
+/** the header's faces of who has the chat open now: Bob's and mine (Olga), both ringed in green, saying so on hover */
+async function headerRings(page: Page) {
+  const faces = page.getByTestId('chat-header-here-face')
+  await expect(faces).toHaveCount(2)
+  for (const f of await faces.all()) {
+    await expect(f).toHaveAttribute('data-here', '')
+    // a green ring: the theme's "ok" colour in the face's shadow (Tailwind's ring)
+    expect(await f.locator('> *').evaluate((e) => {
+      const probe = document.createElement('span')
+      probe.style.color = 'var(--color-ok)'
+      document.body.append(probe)
+      const ok = getComputedStyle(probe).color
+      probe.remove()
+      return getComputedStyle(e).boxShadow.includes(ok)
+    })).toBe(true)
+  }
+  await expect(page.getByTestId('chat-header-here')).toContainText('지금 보고 있어요: Bob, Olga')
+}
 
 test.beforeEach(async ({ page }) => {
   await reset(page)
@@ -55,9 +74,10 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(card.getByTestId('work-card-file')).toHaveCount(1)
     await expect(card.getByTestId('work-card-file')).toContainText('report.md')
     await expect(card.getByTestId('work-card-file-by')).toHaveText('트리나')
-    // who is looking: Bob, never me
-    await expect(card.getByTestId('work-card-viewing')).toHaveText(/Bob 보고 있어요/)
-    await expect(card.getByTestId('work-card-viewing')).not.toContainText('Olga')
+    // who is looking: Bob, then me
+    await expect(card.getByTestId('work-card-viewing')).toHaveText(/Bob · Olga \(나\) 보고 있어요/)
+    // two people have it open: both faces in the header are ringed
+    await headerRings(page)
     // clear of the messages and the box
     const c = (await card.boundingBox())!
     for (const el of [page.getByTestId('assistant-message').first(), page.locator('[data-bottom-bar]')]) {
@@ -69,7 +89,9 @@ for (const scheme of ['light', 'dark'] as const) {
     // nobody else now
     await viewing(page, chatId, [])
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-    await expect(card.getByTestId('work-card-only-me')).toHaveText('지금은 나만 보고 있어요')
+    // only me: my own face and name (no ring in the header: my face alone says nothing there)
+    await expect(card.getByTestId('work-card-only-me')).toHaveText(/Olga \(나\)$/)
+    await expect(page.getByTestId('chat-header-here')).toHaveCount(0)
     // the list cannot be read: the section is left out, never "only you"
     await page.route('**/api/chats/*/viewers', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"code":"internal","message":"x"}}' }))
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
@@ -134,6 +156,9 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.goto(`/c/${chatId}`)
     await expect(page.getByTestId('assistant-message').first()).toBeVisible()
     await expect(page.getByTestId('work-card')).toHaveCount(0)
+    // the phone's header: the two faces, ringed
+    await headerRings(page)
+    await shot(page, `work-card-390-header-${scheme}`)
     await page.getByTestId('work-card-button').click()
     const sheet = page.getByTestId('work-card-sheet')
     await expect(sheet).toBeVisible()

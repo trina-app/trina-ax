@@ -28,8 +28,8 @@
 // (`context` leaves it out). What the tools return is part of the AI engine's working session of that chat (its folder
 // on this server) like any tool result (docs/SLACK.md "What is kept"). It is other people's words: framed as data,
 // recorded in the chat's read scope as a `slack` source (only the reader is known to see it: read-scope.ts), so saving
-// it where more people can see asks first, and "Post to channel" shows its notice for Slack messages from another
-// conversation than the one it posts to (post-check.ts).
+// it where more people can see asks first. "Post to channel" is the asker's own press and asks nothing (docs/decisions/
+// 20261210-answer-share-just-sends.md).
 //
 // Slack's limit for commercially distributed apps outside the Slack Marketplace (docs.slack.dev changelog 2025-05-29:
 // conversations.history and conversations.replies at 1 request a minute and 15 messages a request; internal

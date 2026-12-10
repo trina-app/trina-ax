@@ -66,6 +66,7 @@ import { handOffDone, handOffToThread, roomLeft, SideChatPanel, sideChatComesBac
 import { RoomSideColumn } from '../components/rooms/RoomSideColumn'
 import { RoomFilesPanel } from '../components/rooms/RoomFilesPanel'
 import { useRoomsHidden } from '../lib/teamChat'
+import { screenOf } from '../lib/screens'
 import { RoomAskHint, useRoomAskHint } from '../components/rooms/RoomAskHint'
 import { AiMark } from '../components/rooms/AiFace'
 import { aiName } from '../lib/tabs'
@@ -145,10 +146,14 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
   const pending = useMemo(() => allPending.filter((p) => !p.threadRootId), [allPending])
   const roomMembers = useRooms((s) => s.members[roomId]) as RoomMember[] | undefined
   // the ✦ side chat's entry points (the header's ✦, the one-time hint, "Ask Trina" on a message): not for a guest whose AI
-  // is off, nor while the team hides its chat rooms (lib/teamChat.ts: a room still opens from 더보기, the side chat
+  // is off, nor while the team hides its chat rooms (lib/teamChat.ts: a room still opens from its notice, the side chat
   // does not start from it; a project's own room is never hidden and keeps it)
   const guestNoAi = useGuestAiOff()
   const roomsHidden = useRoomsHidden()
+  // ‹ with no step of the app's own to go back to (a push, a link): the room's parent (lib/screens.ts). While the team
+  // hides its rooms that is 알림, where a DM or mention opens from, never the full rooms list
+  // (docs/decisions/20261210-remove-more-menu.md); a project's room goes to its project
+  const backTo = roomsHidden ? screenOf(`/rooms/${roomId}`).parent ?? '/activity' : '/rooms'
   const noSideChat = guestNoAi || (roomsHidden && !(room && isProjectRoom(room)))
   const members = useMemo(() => (roomMembers ?? []).map((m) => m.user), [roomMembers])
   const memberIds = useMemo(() => (roomMembers ?? []).map((m) => m.user.id), [roomMembers])
@@ -611,7 +616,7 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
     <FileDropZone className={clsx('flex h-full min-w-0 flex-1 flex-col', (threadId || rightOpen) && 'max-md:hidden')} inert={covering || undefined} data-testid="room">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-2 max-md:gap-1 max-md:pl-0.5 sm:px-4" data-testid="room-header">
         <Tooltip label={t('tabs.back')}>
-          <Link to="/rooms" replace onClick={backLink} aria-label={t('tabs.back')} className="inline-flex items-center justify-center rounded-md p-3 text-muted hover:bg-hover hover:text-ink md:hidden" data-testid="room-back">
+          <Link to={backTo} replace onClick={backLink} aria-label={t('tabs.back')} className="inline-flex items-center justify-center rounded-md p-3 text-muted hover:bg-hover hover:text-ink md:hidden" data-testid="room-back">
             <ChevronLeft size={20} aria-hidden />
           </Link>
         </Tooltip>

@@ -4,16 +4,15 @@
 //   channels  only channels the person's linked Slack account is in AND the app was invited to (users.conversations, bot
 //             token, with and without user=), never one shared with another organization (Slack Connect: is_ext_shared,
 //             asked again with conversations.info right before posting, as Post to channel does)
-//   check     the check of sharing wider (post-check.ts sendCheck: what the answer used, or the file itself, against every
-//             active member of the team): narrower → a notice naming the places, posted only with its key (bound to the
-//             person, the channel, the item and what the notice said); a confidential chat, or a room read with old
-//             answers hidden from someone, is never posted; nothing about the item's access in Trina changes (no share, no
-//             grant: the link opens through Trina's own access, so someone without it gets the sign-in or no-access page)
+//   press     the person's press of 보내기 is the approval (docs/decisions/20261210-answer-share-just-sends.md): what
+//             the answer used is not checked against the team and nothing asks again; a confidential chat is never posted;
+//             nothing about the item's access in Trina changes (no share, no grant: the link opens through Trina's own
+//             access, so someone without it gets the sign-in or no-access page)
 //   card      who sent it, the title (a chat's as a push names it; a file's name), a short excerpt of an answer (never a
 //             secret: push-preview.ts unsafeForPush), a picture of a picture file when the app may upload files (scope
 //             files:write, uploaded to Slack as the app's own file, never shared into the channel by itself) and "Open in
 //             Trina". Plain text for every word people wrote (no Slack markup, no mention, no link but ours).
-//   audit     slack.posted, as Post to channel ({ channel, kind, confirmed }), ids only
+//   audit     slack.posted, as Post to channel ({ channel, kind }), ids only
 import path from 'node:path'
 import { plainLabel, type Locale, type SlackChannel, type SlackSendBody, type SlackSendResult } from '@mycel/shared/api'
 import { audit } from '../../admin/audit'
@@ -28,7 +27,7 @@ import { plainMarkdown } from '../../rooms/inbox'
 import { safeOpsEnabled } from '../../safe-ops/runner'
 import { redactorFor } from '../connections/redact'
 import { SlackApiError } from './api'
-import { sendCheck } from './post-check'
+import { confidentialChat } from '../../safe-ops/confidential'
 import type { SlackConnector } from './service'
 import { plain, say } from './text'
 
@@ -163,13 +162,8 @@ export async function sendToSlack(s: SlackConnector, userId: string, body: Slack
   if (shared !== false) return refuse('slack_channel')
   const item = body.item
   const card = item.kind === 'answer' ? answerCard(s, userId, item.chatId, item.messageId, locale) : fileCard(s, userId, item.path, me.scopes)
-  const check = await sendCheck(s.ctx, userId, item.kind === 'answer' ? { kind: 'answer', chatId: item.chatId, messageId: item.messageId } : { kind: 'file', path: item.path }, body.channel)
-  if (check.refused === 'confidential') return refuse('slack_confidential')
-  if (check.refused === 'hidden') return refuse('slack_hidden')
-  const confirmed = !check.teamWide && !!body.confirmKey && body.confirmKey === check.key
-  if (!check.teamWide && !confirmed) {
-    return { status: 'confirm', places: check.places, own: [...check.own], otherPlaces: check.otherPlaces, unable: await unableIn(s, me.bot, body.channel, userId, check.missing), key: check.key }
-  }
+  // a confidential conversation (safe operations) never leaves, whatever is pressed (after the card: a chat I cannot see is a 404 first)
+  if (item.kind === 'answer' && confidentialChat(s.ctx.db, item.chatId)) return refuse('slack_confidential')
   const pictureId = card.picture ? await uploadPicture(s, me.bot, card.picture) : null
   const who = s.ctx.db.query('SELECT name FROM users WHERE id = ?').get(userId) as { name: string } | null
   const sentBy = say('cardSentBy', locale, { name: plainLabel(who?.name ?? me.slackName ?? '', 80) })
@@ -189,31 +183,6 @@ export async function sendToSlack(s: SlackConnector, userId: string, body: Slack
     s.log.warn('slack card could not be posted', { reason: e instanceof SlackApiError ? e.code : 'unknown' })
     return refuse('slack_post_failed')
   }
-  audit(s.ctx.db, { actor: userId, action: 'slack.posted', target: item.kind === 'answer' ? item.chatId : null, detail: { channel: body.channel, kind: item.kind, ...(confirmed ? { confirmed: true } : {}) } })
+  audit(s.ctx.db, { actor: userId, action: 'slack.posted', target: item.kind === 'answer' ? item.chatId : null, detail: { channel: body.channel, kind: item.kind } })
   return { status: 'sent' }
-}
-
-/** How many people of the channel cannot open what it used in Trina: members not linked to an account here, and linked
- * ones among `missing` (the app and the sender left out). null: Slack did not list them. */
-async function unableIn(s: SlackConnector, bot: string, channel: string, userId: string, missing: ReadonlySet<string>): Promise<number | null> {
-  try {
-    const members: string[] = []
-    let cursor: string | undefined
-    for (let page = 0; page < 5; page++) {
-      const r = await s.api.call('conversations.members', bot, { channel, limit: 999, ...(cursor ? { cursor } : {}) })
-      for (const m of Array.isArray(r.members) ? r.members : []) if (typeof m === 'string') members.push(m)
-      const next = (r.response_metadata as { next_cursor?: unknown } | undefined)?.next_cursor
-      if (typeof next !== 'string' || !next) break
-      cursor = next
-    }
-    const cfg = s.config()
-    let n = 0
-    for (const m of new Set(members)) {
-      if (m === cfg?.bot_user_id) continue
-      const link = cfg?.team_id ? s.ownerOf(cfg.team_id, m) : null
-      if (link?.user_id === userId) continue
-      if (!link || missing.has(link.user_id)) n++
-    }
-    return n
-  } catch { return null }
 }
