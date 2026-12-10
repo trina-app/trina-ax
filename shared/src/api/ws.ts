@@ -327,6 +327,10 @@ export const ConnectProgram = z.object({
   items: z.array(ConnectProgramItem).min(1).max(20),
   places: z.array(ProgramPlace).min(1).max(2),
   everyone: z.boolean(),
+  /** lines for the person about parts of the paste that are not on the card, in their language: an install line that
+   * does not run here and its real cause (a confidential or shared chat, commands off for them or the team). Older
+   * servers never send it. */
+  notes: z.array(z.string().max(600)).max(4).optional(),
 })
 export type ConnectProgram = z.infer<typeof ConnectProgram>
 /** The AI filled in a connection for the person to finish (connect_service, docs/INTEGRATIONS.md "Connecting from a chat").
