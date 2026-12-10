@@ -8678,5 +8678,4 @@ export const ja: Record<MessageKey, string> = {
   "chat.group.mentionAiHint": "{ai}に聞きます",
   "chat.group.notifyOff": "通知をオフ",
   "chat.group.notifyOn": "通知をオン",
-  "audit.act.chat.people_message_deleted": "共有チャットで他の人のメッセージを削除",
 }

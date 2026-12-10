@@ -8650,5 +8650,4 @@ export const zh: Record<MessageKey, string> = {
   "chat.group.mentionAiHint": "问{ai}",
   "chat.group.notifyOff": "关闭通知",
   "chat.group.notifyOn": "开启通知",
-  "audit.act.chat.people_message_deleted": "在共享对话中删除了他人的消息",
 }

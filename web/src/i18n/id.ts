@@ -8722,5 +8722,4 @@ export const id: Record<MessageKey, string> = {
   "chat.group.mentionAiHint": "bertanya ke {ai}",
   "chat.group.notifyOff": "Matikan notifikasi",
   "chat.group.notifyOn": "Nyalakan notifikasi",
-  "audit.act.chat.people_message_deleted": "Menghapus pesan orang lain di chat bersama",
 }

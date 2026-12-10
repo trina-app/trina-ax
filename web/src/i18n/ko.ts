@@ -8723,7 +8723,6 @@ export const ko = {
   "chat.group.mentionAiHint": "{ai}에게 물어요",
   "chat.group.notifyOff": "알림 끄기",
   "chat.group.notifyOn": "알림 켜기",
-  "audit.act.chat.people_message_deleted": "공유 채팅에서 다른 사람의 메시지 삭제",
 } as const
 
 export type MessageKey = keyof typeof ko

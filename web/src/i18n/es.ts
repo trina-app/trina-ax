@@ -8678,5 +8678,4 @@ export const es: Record<MessageKey, string> = {
   "chat.group.mentionAiHint": "pregunta a {ai}",
   "chat.group.notifyOff": "Desactivar avisos",
   "chat.group.notifyOn": "Activar avisos",
-  "audit.act.chat.people_message_deleted": "Eliminó el mensaje de otra persona en un chat compartido",
 }
