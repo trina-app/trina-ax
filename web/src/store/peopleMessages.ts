@@ -153,17 +153,8 @@ export const usePeopleMessages = create<State>((set, get) => {
       const v = get().byChat[ev.chatId]
       // a chat not open in this window: read when it opens
       if (!v?.loaded) return
-      if (ev.change === 'read') {
-        // my receipts: "read by N" on my newest message
-        patch(ev.chatId, (x) => ({ ...x, items: x.items.map((p) => (p.id === ev.message.id ? { ...p, ...(ev.message.readBy !== undefined ? { readBy: ev.message.readBy } : {}) } : p)) }))
-        return
-      }
-      patch(ev.chatId, (x) => {
-        // a new one I sent from this window is already here (by its stand-in or the answer to the POST)
-        const items = withOne(x.items, ev.message)
-        // the "read by N" moves to my newest message: an older one of mine shows none any more
-        return { ...x, items: ev.change === 'created' && ev.message.readBy !== undefined ? items.map((p) => (p.id !== ev.message.id && p.author?.id === ev.message.author?.id && p.readBy !== undefined ? { ...p, readBy: undefined } : p)) : items }
-      })
+      // a new one I sent from this window is already here (by its stand-in or the answer to the POST)
+      patch(ev.chatId, (x) => ({ ...x, items: withOne(x.items, ev.message) }))
     },
 
     reset() {

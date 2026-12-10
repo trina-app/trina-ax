@@ -13,7 +13,7 @@
 // follows the 대화방 room rules: a per-person level 'all' / 'mentions' / 'off' (chat_notify_levels; none: my room default
 // 'none' → off, 'all' → all, else the chat's kind: a chat shared with people 'all', a project's chat 'mentions'; a
 // stored mute is 'off'). Every message of someone else (a people message, a message to Trina) and Trina's answer to
-// someone else make a notice for everyone who sees the chat (the bold row, the read receipts); the level decides the
+// someone else make a notice for everyone who sees the chat (the bold row; no read count); the level decides the
 // number and the ring: at 'all' every person's message rings and counts, at 'mentions' only one that mentions me (then
 // the row counts all unread, as a room does), at 'off' nothing (quiet: no number, no push). Trina's answers never ring
 // anyone but the asker. People messages' notices are in chat_people_notices (their source is a people message), read
@@ -37,7 +37,6 @@ import { confidentialChat } from '../safe-ops/confidential'
 import { plainMarkdown } from '../rooms/inbox'
 import { getChatRuntime } from './runtime'
 import { quoteFor, quotePreview, type ReplyCols } from './reply-quote'
-import { tellReceipts } from './people-messages'
 import { tr } from './i18n'
 import { redactorFor } from '../integrations/connections/redact'
 import { queueNoticeDm, slackDeliveryFor } from '../integrations/slack/notice-delivery'
@@ -150,7 +149,7 @@ export function unreadByUser(db: Database, chatId: string): Map<string, Unread> 
 }
 
 /** I had the chat on screen, or wrote in it: its notices are read and their pushes that still wait go. True when
- * something was unread (the caller tells my windows). The authors of the people messages I read hear their receipts. */
+ * something was unread (the caller tells my windows). Nobody else is told: no read count (as rooms). */
 export function readChatNotices(ctx: AppContext, userId: string, chatId: string): boolean {
   const db = ctx.db
   const at = new Date().toISOString()
@@ -162,14 +161,13 @@ export function readChatNotices(ctx: AppContext, userId: string, chatId: string)
   if (p.length) {
     db.query(`UPDATE chat_people_push_deliveries SET state = 'cancelled', lease_until = NULL WHERE state IN ('pending','sending')
       AND notification_id IN (SELECT id FROM chat_people_notices WHERE user_id = ? AND chat_id = ?)`).run(userId, chatId)
-    try { tellReceipts(ctx, chatId, p.map((x) => x.source_id)) } catch { /* the next page read has them */ }
   }
   return true
 }
 
 /**
  * The notices of one new message (a person's, to Trina or to the people) or answer, for everyone who sees the chat now
- * but `by` (and, for an answer, anyone it is hidden from), at every level (the bold row, the receipts): quiet unless it
+ * but `by` (and, for an answer, anyone it is hidden from), at every level (the bold row): quiet unless it
  * may ring at their level. Returns the people whose notice may ring now (the desktop app tells those: the chat.updated
  * `notice`). `mentions`: who the message mentions (kept by the send: people who see the chat now). Never throws: the
  * message is saved whether or not it is told.

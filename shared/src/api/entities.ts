@@ -879,10 +879,8 @@ export const ReplyQuote = z.object({
 export type ReplyQuote = z.infer<typeof ReplyQuote>
 /** A message people write to each other in a shared chat (server/src/chat/people-messages.ts): it never starts Trina
  * and is never a message of the conversation tree. Trina reads it only as other people's words since her last answer
- * for the person she answers. `deleted`: a stub ("deleted message"), with no text, mentions or quote. `readBy`: how
- * many others opened the chat since, on my own latest people message only, in chats seen by READ_RECEIPTS_MAX people or
- * fewer (absent otherwise). */
-export const READ_RECEIPTS_MAX = 20
+ * for the person she answers. `deleted`: a stub ("deleted message"), with no text, mentions or quote. No read count: nobody is told who has read it
+ * (docs/decisions/20261210-group-chat-no-read-count.md). */
 export const PeopleMessage = z.object({
   id: Uuid7,
   chatId: Uuid7,
@@ -898,7 +896,6 @@ export const PeopleMessage = z.object({
   deleted: z.literal(true).optional(),
   canEdit: z.boolean(),
   canDelete: z.boolean(),
-  readBy: z.number().int().nonnegative().optional(),
   /** written as a reply in a notice's Slack DM thread ("from Slack"; migration 485); absent: written in Trina */
   via: z.literal('slack').optional(),
 })

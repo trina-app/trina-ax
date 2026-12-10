@@ -114,17 +114,17 @@ import { say as connectionSay } from '../../../server/src/integrations/connectio
 // the address card's words as server/src/tools/url-gate.ts TEXT says them (that module is not imported: it would pull the
 // server's file and connection code into the browser TypeScript program)
 const URL_TEXT = {
-  unseen: { ko: 'AI가 새 주소를 열려고 해요. 주소에 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}' },
+  unseen: { ko: 'AI가 이 페이지를 열려고 해요.\n\n{url}' },
   siteAlways: { ko: '항상 허용하면 앞으로 모든 대화에서 {site}의 다른 페이지도 묻지 않고 열어요. 설정 › 트리나에게 허용한 것에서 지울 수 있어요.' },
   all: { ko: '모든 사이트 허용:' },
   /** the same card in English (a person whose app is in English) */
   en: {
-    unseen: "The AI wants to open a new address. Check that it holds none of your information.\n\n{url}",
+    unseen: "The AI wants to open this page.\n\n{url}",
     siteAlways: 'Always allow: other pages on {site} open without asking in all your chats. Remove it in Settings › Allowed for Trina.',
     all: 'Allow all websites:',
-    options: ['Open', 'Always allow this site (example.co.kr)', 'Allow all websites', 'Don’t open'],
+    options: ['Always allow this site (example.co.kr)', 'Open', 'Allow all websites', 'Don’t open'],
   },
-  opaque: { ko: '주소에 알아보기 어려운 긴 글자가 있어요(강조 표시). 내 정보가 숨어 있을 수 있으니 확인해 주세요.' },
+  opaque: { ko: '주소 일부가 길고 알아보기 어려워요(강조 표시). 모르는 내용이면 열지 마세요.' },
 }
 import { Sealer } from '../../../server/src/credentials/seal'
 import type { Credential, CredentialKind, CredentialLogin, MessageSourceFile, SealedSecret } from '@mycel/shared/api'
@@ -1088,8 +1088,8 @@ export class MockServer {
   // ---------------- people messages of a shared chat (server/src/chat/people-messages.ts, short) ----------------
   // docs/decisions/20261210-shared-chat-group-chat.md: people talk to each other in a shared chat (no turn); a quote
   // (답장) of a message of the chat; "@" mentions of who sees it (the mock: its active members and guests); my notice
-  // level. Every window of the mock hears every chat.people event. POST /__test/people-read {messageId, n}: "read by n".
-  peopleMsgs: { id: string; chatId: string; authorId: string; content: string; mentions: string[]; replyTo?: { kind: 'message' | 'people'; id: string }; clientId: string; createdAt: string; editedAt: string | null; deleted?: true; readBy?: number; attachments?: Attachment[] }[] = []
+  // level. Every window of the mock hears every chat.people event. No read count (as the server).
+  peopleMsgs: { id: string; chatId: string; authorId: string; content: string; mentions: string[]; replyTo?: { kind: 'message' | 'people'; id: string }; clientId: string; createdAt: string; editedAt: string | null; deleted?: true; attachments?: Attachment[] }[] = []
   notifyLevels = new Map<string, 'all' | 'mentions' | 'off'>()
   /** the work card's "who has it open now" (GET /api/chats/:id/viewers): set by POST /__test/chat-viewers {chatId, ids};
    * the route lists only those who see the chat, never the caller (server chat/people-messages.ts chatWatchers) */
@@ -1122,10 +1122,9 @@ export class MockServer {
   peopleOut(p: MockServer['peopleMsgs'][number], viewer: string) {
     const u = this.users.find((x) => x.id === p.authorId)
     const mine = p.authorId === viewer
-    const latestMine = mine && this.peopleMsgs.filter((x) => x.chatId === p.chatId && x.authorId === viewer && !x.deleted).at(-1)?.id === p.id
     if (p.deleted) return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: '', mentions: [], createdAt: p.createdAt, editedAt: p.editedAt, deleted: true as const, canEdit: false, canDelete: false }
     const quote = p.replyTo ? this.quoteOf(p.chatId, p.replyTo) : null
-    return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: p.content, mentions: p.mentions, ...(quote ? { replyTo: quote } : {}), ...(p.attachments?.length ? { attachments: p.attachments } : {}), createdAt: p.createdAt, editedAt: p.editedAt, canEdit: mine, canDelete: mine || this.sharerOf(p.chatId) === viewer, ...(latestMine ? { readBy: p.readBy ?? 0 } : {}) }
+    return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: p.content, mentions: p.mentions, ...(quote ? { replyTo: quote } : {}), ...(p.attachments?.length ? { attachments: p.attachments } : {}), createdAt: p.createdAt, editedAt: p.editedAt, canEdit: mine, canDelete: mine || this.sharerOf(p.chatId) === viewer }
   }
   /** POST /__test/confidential {all: true}: Safe operations 1A is on (Me.server.allChatsConfidential) */
   allConfidential = false
@@ -2448,16 +2447,18 @@ export class MockServer {
         : /siteask/i.test(prompt)
         ? (() => {
           const en = user.locale === 'en'
-          const w = en ? URL_TEXT.en : { unseen: URL_TEXT.unseen.ko, siteAlways: URL_TEXT.siteAlways.ko, all: URL_TEXT.all.ko, options: ['열기', '이 사이트 항상 허용 (example.co.kr)', '모든 사이트 허용', '열지 않기'] }
+          const w = en ? URL_TEXT.en : { unseen: URL_TEXT.unseen.ko, siteAlways: URL_TEXT.siteAlways.ko, all: URL_TEXT.all.ko, options: ['이 사이트 항상 허용 (example.co.kr)', '열기', '모든 사이트 허용', '열지 않기'] }
           return { kind: 'ask_user' as const, origin: 'server' as const, requestId, allowText: false, multiple: false, buttons: true as const, row: true as const,
             question: `${w.unseen.replace('{url}', siteUrl)}\n\n${w.all} ${WEB_ALLOW_ALL_RISK[en ? 'en' : 'ko']}`,
-            options: ['allow', 'site', 'all_sites', 'deny'].map((value, i) => ({ label: w.options[i]!, value })),
+            options: ['site', 'allow', 'all_sites', 'deny'].map((value, i) => ({ label: w.options[i]!, value })),
             note: w.siteAlways.replace('{site}', 'example.co.kr') }
         })()
         : /markask/i.test(prompt)
         ? { kind: 'ask_user', origin: 'server', requestId, allowText: false, multiple: false,
           question: `${URL_TEXT.unseen.ko.replace('{url}', markUrl)}\n\n${URL_TEXT.opaque.ko}`,
-          options: [{ label: '열기', value: 'allow' }, { label: '열지 않기', value: 'deny' }],
+          // (since 2026-12-10 a marked address offers its site too, first: docs/decisions/20261210-asks-person-already-asked.md)
+          buttons: true as const,
+          options: [{ label: '이 사이트 항상 허용 (example.co.kr)', value: 'site' }, { label: '열기', value: 'allow' }, { label: '열지 않기', value: 'deny' }],
           details: [{ label: '주소', text: markUrl, marks: ['c2fsyxj5ltk4nzy1ndmy'] }] }
         : /safety/i.test(prompt)
         ? { kind: 'ask_user', origin: 'server', requestId, question: URL_TEXT.unseen.ko.replace('{url}', 'https://example.com/?d=1'), options: [{ label: '열기', value: 'allow' }, { label: '열지 않기', value: 'deny' }], allowText: false }
@@ -7692,12 +7693,6 @@ export class MockServer {
       if (!chat || typeof body.at !== 'string') return Response.json({ ok: false }, { status: 404 })
       chat.createdAt = body.at
       chat.updatedAt = body.at
-    }
-    else if (p === '/__test/people-read') {
-      const m = this.peopleMsgs.find((x) => x.id === String(body.messageId))
-      if (!m) return Response.json({ ok: false }, { status: 404 })
-      m.readBy = Number(body.n ?? 1)
-      this.publish({ type: 'chat.people', data: { chatId: m.chatId, change: 'read', message: { ...this.peopleOut(m, m.authorId) } } })
     }
     else if (p === '/__test/people-say') {
       // someone else writes to people in a chat (a second window's words without one): {chatId, as (username), content, replyTo?}

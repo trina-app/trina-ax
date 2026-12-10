@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { MemoryRouter } from 'react-router-dom'
 import { sendRoute } from '@mycel/shared'
 import { uuidv7, type PeopleMessage, type ReplyQuote } from '@mycel/shared/api'
-import { mentionIds, mentionsOutside, mergeTimeline, myLatestPeople, olderToLoad, quoteJumps, quoteLook, quoteOfMessage, quoteOfPeople, replyAsksAi } from '../../src/lib/groupChat'
+import { mentionIds, mentionsOutside, mergeTimeline, olderToLoad, quoteJumps, quoteLook, quoteOfMessage, quoteOfPeople, replyAsksAi } from '../../src/lib/groupChat'
 import { AssistantMessage, UserMessage } from '../../src/components/chat/Messages'
 import { AiCallButton, ChatNotifyMark, PeopleMessageView, QuoteBlock, chatDefaultLevel } from '../../src/components/chat/GroupChat'
 import { useLocaleStore } from '../../src/i18n'
@@ -102,10 +102,6 @@ describe('quotes', () => {
     expect(replyAsksAi(quoteOfMessage(a))).toBe(true)
     expect(replyAsksAi(quoteOfMessage(msg({ role: 'user', author: BEN, content: 'q' })))).toBe(false)
   })
-  test('"read by" goes on my newest people message', () => {
-    const a = people({ createdAt: at(1) }), b = people({ createdAt: at(2) }), c = people({ createdAt: at(3), author: BEN })
-    expect(myLatestPeople([a, b, c], ME.id)).toBe(b.id)
-  })
 })
 
 const html = async (ui: React.ReactElement) => {
@@ -116,16 +112,17 @@ const html = async (ui: React.ReactElement) => {
 }
 
 describe('drawing', () => {
-  test('a people message of someone else: on the left, their name; mine: on the right with "읽음 N"', async () => {
+  test('a people message of someone else: on the left, their name; mine: on the right, no read count', async () => {
     const theirs = await html(<PeopleMessageView p={people({ createdAt: at(1), author: BEN, canEdit: false, canDelete: false })} chatId={CHAT} mine={false} mentioned={[]} meId={ME.id} onReply={() => {}} onJump={() => {}} />)
     expect(theirs).toContain('items-start')
     expect(theirs).toContain('data-testid="message-author"')
     expect(theirs).toContain('민준')
     expect(theirs).toContain('data-testid="people-reply"')
     expect(theirs).not.toContain('data-testid="to-ai-tag"')
-    const mine = await html(<PeopleMessageView p={people({ createdAt: at(1), editedAt: at(2) })} chatId={CHAT} mine readBy={2} mentioned={[]} meId={ME.id} onReply={() => {}} onJump={() => {}} />)
+    const mine = await html(<PeopleMessageView p={people({ createdAt: at(1), editedAt: at(2) })} chatId={CHAT} mine mentioned={[]} meId={ME.id} onReply={() => {}} onJump={() => {}} />)
     expect(mine).toContain('items-end')
-    expect(mine).toContain('읽음 2')
+    expect(mine).not.toContain('people-read-by')
+    expect(mine).not.toContain('읽음')
     expect(mine).toContain('(수정됨)')
     expect(mine).not.toContain('data-testid="message-author"')
   })

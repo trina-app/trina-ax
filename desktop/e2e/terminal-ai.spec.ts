@@ -265,8 +265,11 @@ test('Always allow: the rule, the next run without a question, compound lines, r
     // history ! is refused before any question (common/terminal-guard.ts, client review D2)
     const bang = await call(ACME, 'terminal_run', { command: 'ffmpeg -version !!' }, { chatId: chat })
     expect(outcome(await result(ACME, bang.callId))?.outcome).toBe('guard')
-    // forms that are always asked: an unquoted # (zsh), a subshell, installs: no Always button
-    for (const command of ['ffmpeg -version #x', '(ffmpeg -version)', 'brew install ffmpeg']) {
+    // a subshell is read part by part (asks audit #9): the rule covers it
+    const sub = await run(ACME, 'terminal_run', { command: '(ffmpeg -version)' }, { chatId: chat })
+    expect(sub.result.ok).toBe(true)
+    // forms that are always asked: an unquoted # (zsh), a group in braces, installs: no Always button
+    for (const command of ['ffmpeg -version #x', '{ ffmpeg -version; }', 'brew install ffmpeg']) {
       const c = await call(ACME, 'terminal_run', { command }, { chatId: chat })
       await expect(term.getByTestId('term-ask-full')).toHaveText(command)
       await expect(term.getByTestId('term-ask-always')).toHaveCount(0)
@@ -360,17 +363,26 @@ test('shared chat label; terminal_files in and out only in a linked folder; the 
     const up = async (name: string, body: string) => (await fetch('http://127.0.0.1:19151/test/upload', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, base64: Buffer.from(body).toString('base64') }) })).json()
     const home = realpathSync(homedir())
 
-    // a chat with no folder: the folder question; the home folder through the picker is for this run only
+    // a chat with no folder: a read needs none (docs/decisions/20261210-free-reads-like-claude-code.md): it runs in the
+    // home folder at once, with no question and nothing linked
     const loose = uuid7()
     await goChat(page, loose)
     const term = await card(app)
+    const read = await run(ACME, 'terminal_run', { command: 'pwd' }, { chatId: loose })
+    expect(read.result.ok).toBe(true)
+    expect(text(read)).toContain('(in ~)')
+    expect(text(read)).toContain('without a question')
+    await expect(term.getByTestId('term-ask')).toHaveCount(0)
+    // other work: the folder question; the home folder through the picker is for this run only
     await stubPicker(app, home)
-    const once = await call(ACME, 'terminal_run', { command: 'pwd' }, { chatId: loose })
+    const once = await call(ACME, 'terminal_run', { command: 'printf once' }, { chatId: loose })
     await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'folder')
     await press(term, 'term-folder-pick')
-    // pwd in the home folder: not a project folder, so the read-only set does not hold; asked
+    // a run in the home folder that is not a read: asked
     await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'run')
     await expect(term.getByTestId('term-ask-where')).toHaveText('홈 폴더에서')
+    // Always is offered there too, for the home folder only (asks audit #9)
+    await expect(term.getByTestId('term-ask-always')).toHaveCount(1)
     await press(term, 'term-ask-run-confirm')
     const onceR = await result(ACME, once.callId)
     expect(onceR.result.ok).toBe(true)
@@ -412,9 +424,10 @@ test('shared chat label; terminal_files in and out only in a linked folder; the 
     await press(term, 'term-ask-run-confirm')
     expect(outcome(await result(ACME, into.callId))?.outcome).toBe('copied')
     expect(readFileSync(join(folder, 'clip.txt'), 'utf8')).toBe('first')
-    const again = await call(ACME, 'terminal_files', { in: [await up('clip.txt', 'second')] }, { chatId: chat })
-    await press(term, 'term-ask-run-confirm')
-    expect(text(await result(ACME, again.callId))).toContain('clip (2).txt')
+    // (asked once per chat and direction: the next copy in goes with no card)
+    const again = await run(ACME, 'terminal_files', { in: [await up('clip.txt', 'second')] }, { chatId: chat })
+    expect(text(again)).toContain('clip (2).txt')
+    await expect(term.getByTestId('term-ask')).toHaveCount(0)
     expect(readFileSync(join(folder, 'clip.txt'), 'utf8')).toBe('first')
     // a call that names nobody (an older server): refused
     expect(outcome(await run(ACME, 'terminal_files', { in: [await up('n.txt', 'x')] }, { chatId: chat, user: null }))?.outcome).toBe('refused')

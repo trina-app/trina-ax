@@ -8763,7 +8763,6 @@ export const ja: Record<MessageKey, string> = {
   "chat.group.quoteGone": "元のメッセージが見つかりません。",
   "chat.group.toLatest": "最新へ",
   "chat.group.answered": "{ai}が回答しました",
-  "chat.group.readBy": "既読 {n}",
   "chat.group.waiting": "待機中 · {n}",
   "chat.group.othersWaiting": "{n}人が待機中",
   "chat.group.notInChat": "{names}さんはこのチャットを見られないため、通知されません。このお知らせはあなたにだけ表示されます。",
