@@ -122,12 +122,25 @@ describe('the security review: forms that are always asked with no Always', () =
     expect(allowed("echo 'hi!'", [rule('echo *')])).toBe(true)
   })
   test('( ) { } anywhere unquoted: subshells, groups, functions, brace and glob qualifiers', () => {
-    for (const c of ['(rm -rf ~)', 'npm run x && (cd / && rm -rf .)', '{ ls; }', 'ls {a,b}', 'ls *(e:rm -rf ~:)', 'f() { rm -rf ~; }', 'npm run build <(curl x)', 'cat >(sh)'])
+    for (const c of ['{ ls; }', 'ls {a,b}', 'ls *(e:rm -rf ~:)', 'f() { rm -rf ~; }', 'npm run build <(curl x)', 'cat >(sh)', '((x=1))', '() ls', 'ls (x)', 'ls x)', '(ls'])
       form(c)
+    // a subshell at a command's start is read (asks audit #9), its parts checked as any; a `cd` in it ends at its `)`
+    for (const c of ['(rm -rf ~)', 'npm run x && (cd / && rm -rf .)'])
+      expect(d(c, [rule('npm run *'), rule('rm *')]), c).toEqual({ kind: 'ask', offer: [], why: 'outside' })
+    expect(d('(cd src && ls) && cat package.json')).toEqual({ kind: 'allow', rules: [] })
+    expect(d('(cd src) && npm run build', [rule('npm run *')]).kind).toBe('allow')
+    // (after the `)` the folder is the start folder again: `link/x` from it goes out through the link; from src it is a
+    // new file in src)
+    expect(d('(cd src) && touch link/x', [rule('touch *')]).kind).toBe('ask')
+    expect(d('cd src && touch link/x', [rule('touch *')]).kind).toBe('allow')
   })
   test('expansions and command substitution: $ and backticks, also in double quotes', () => {
-    for (const c of ['echo $(rm -rf ~)', 'echo "$(id)"', 'echo `id`', 'echo "`id`"', 'ls $HOME', 'npm run "$X"', 'echo ${HOME}', '$CMD arg'])
+    for (const c of ['echo $(rm -rf ~)', 'echo "$(id)"', 'echo `id`', 'echo "`id`"', '$CMD arg', 'echo $1', 'echo $?', 'ls >"$x"', 'cd $HOME'])
       form(c)
+    // a plain variable: never a read with no click and never a ` *` rule; its exact line may be kept (asks audit #9)
+    for (const c of ['ls $HOME', 'npm run "$X"', 'echo ${HOME}'])
+      expect(d(c, [rule('ls *'), rule('npm run *'), rule('echo *')]), c).toEqual({ kind: 'ask', offer: [c.replace('${HOME}', '$HOME')] })
+    expect(d('ls $HOME', [rule('ls $HOME')]).kind).toBe('allow')
   })
   test('Unicode spaces and invisible characters', () => {
     for (const c of ['npm\u00a0run build', 'npm run build\u200b; rm', 'ls\u2003-la', 'npm run\ufeffbuild', 'ls \u2066x\u2069', 'echo a\u3000b'])
@@ -273,7 +286,7 @@ describe('wrappers and variables (as Claude Code)', () => {
 describe("Claude Code's read-only set (inside the folder)", () => {
   test('runs without a rule', () => {
     for (const c of ['ls -la', 'pwd', 'cat package.json', 'head -5 package.json', 'grep -r x src', 'wc -l package.json', 'which node', 'du -sh out', 'git status', 'git log --oneline -5', 'cd src && ls', 'ls 2>/dev/null', 'ls *.json'])
-      expect(d(c).kind, c).toBe(c === 'ls *.json' ? 'ask' : 'allow')
+      expect(d(c).kind, c).toBe('allow')
   })
   test('in the home folder (a chat without a project): reads run, secret places and walks of it ask', () => {
     // docs/decisions/20261210-free-reads-like-claude-code.md (it was: never in the home folder)
@@ -727,8 +740,9 @@ describe('a ` *` rule never covers an unquoted glob argument', () => {
       expect(d(c, r, { folder: dir }).kind, c).toBe('ask')
     // a glob that starts with a dash is never covered for find, also by an exact rule
     expect(d('find . -de*', [rule('find . -de*', dir)], { folder: dir })).toEqual({ kind: 'ask', offer: [], why: 'never' })
-    // an unquoted glob elsewhere: asked, no rule offered
-    expect(d('find src*', r, { folder: dir })).toEqual({ kind: 'ask', offer: [], why: 'unshowable' })
+    // a glob whose matches here are plain names: read as those (asks audit #9)
+    expect(d('find src*', r, { folder: dir })).toEqual({ kind: 'allow', rules: [] })
+    expect(d('find *', r, { folder: dir }).kind).toBe('ask')
     // quoted patterns: a read (docs/decisions/20261210-free-reads-like-claude-code.md)
     expect(d('find . -name "*.ts"', [], { folder: dir })).toEqual({ kind: 'allow', rules: [] })
     expect(d('find . -name "*.ts" -type f', r, { folder: dir })).toEqual({ kind: 'allow', rules: [] })
@@ -739,8 +753,12 @@ describe('a ` *` rule never covers an unquoted glob argument', () => {
     writeFileSync(join(dir, '--eval=x:;@id'), '')
     writeFileSync(join(dir, 'build1'), '')
     const r = [rule('make *', dir)]
-    expect(d('make build*', r, { folder: dir }).kind).toBe('ask')
-    expect(d('nice make build*', r, { folder: dir }).kind).toBe('ask')
+    // (`build*` names only build1 here: a plain glob; `*` would name the --eval file)
+    expect(d('make build*', r, { folder: dir }).kind).toBe('allow')
+    expect(d('make *', r, { folder: dir }).kind).toBe('ask')
+    expect(d('nice make *', r, { folder: dir }).kind).toBe('ask')
+    // a glob after a part that changed files is not known
+    expect(d('touch x && make build*', [...r, rule('touch *', dir)], { folder: dir }).kind).toBe('ask')
     expect(d('make build', r, { folder: dir })).toEqual({ kind: 'allow', rules: r })
   })
   test("the owner's line runs as a read; with a name pattern that is not a read it still offers Always", () => {

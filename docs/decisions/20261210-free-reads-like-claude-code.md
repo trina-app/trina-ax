@@ -33,11 +33,24 @@
   the home folder ask. A card asked for a secret is the usual run card.
 - **Rule, the folder question:** only for work that needs a folder. A line that only reads runs in the chat's folder
   when one is linked, else in the home folder, and links nothing.
-- **Rule, received team files:** a read runs with no card even when team files arrived in the folder since the last
-  run (the footer "지난번 실행 뒤에 팀 파일이 이 폴더에 들어왔어요…" is about programs and editors that run received
-  files, which a read never does). The flag stays for the next run that is not a read.
+- **Rule, received team files (and asks audit #4 the same day):** the card "지난번 실행 뒤에 팀 파일이 이 폴더에
+  들어왔어요…" comes only before a line that runs the folder's code (`runsFolderCode`: a runner such as node or python, a
+  script by its path, npm/pnpm/yarn/bun/npx, make, cargo, go, test and build tools, git commands that run hooks, an
+  editor or `open`; a line the checker cannot read counts). A read or a plain file command (`cp`, `ffmpeg`, `mkdir`)
+  runs as it would without the flag; the flag stays for the next line that runs code. That card now offers Always as
+  any run card does (it used to take it away). GitHub mode's "new commits" card follows the same rule; a line that
+  brings commits in and then runs something still never runs on a rule.
 - **Rule, leaving the folder:** once a line has gone out of the chat's folder with `cd`, no Always rule of the folder
   covers a later part (a rule is for its folder).
+- **Rule, Always for more lines (asks audit #9, the same day):** an unquoted glob whose matches in its folder are known
+  and plain (no name starting with `-`, no link, no secret; only in the last step of a path; not after a part that
+  changed files) is read as those files: a read runs, and the program's ` *` rule is offered and covers it (`cp *.csv
+  out/` offers `cp *`, as Claude Code offers `cp:*`; never for runners, shells or build tools). A plain variable
+  (`$HOME`, `"$OUT"`) makes the part exact-rule only: never a free read, never a ` *` rule, its line as written may be
+  kept (not a `cd` to one, not a redirect into one, not `$(…)`, backticks, `$1` or `$?`). A `( … )` subshell at a
+  command's start is read part by part, and a `cd` inside it ends at its `)`. The home folder itself, picked for a
+  run, gets Always for that folder only. terminal_files asks once per chat and direction while the app runs, except
+  sending files out of a shared chat, which asks every time.
 - **Shared chats:** the one-time "others in this chat may see it" notice of the terminal stays as it is
   ([20261201-terminal-shared-heavy-jobs](20261201-terminal-shared-heavy-jobs.md)); nothing more is added.
 - **Windows:** PowerShell's read-only cmdlets and git reads (with `-C`) run anywhere in the home folder with the same
@@ -52,5 +65,7 @@
 - **Left out:** Auto mode (#1159) and the automatic project folder (#1287) build on this unchanged; reads outside the
   home folder; globs on read lines; `while`, `if` and nested loops.
 - **Tests:** `tests/unit/e-terminal-free-reads.test.ts` (the owner's exact line, writes and redirects and rm and curl
-  still ask, secret places and links to them, walks, loops, `readsOnly`, PowerShell).
+  still ask, secret places and links to them, walks, loops, `readsOnly`, PowerShell, `runsFolderCode`, glob rules, the
+  home folder), `tests/unit/e-terminal-rules.test.ts` (subshells, variables, globs with a flag-like name), the desktop
+  e2e `folder-sync.spec.ts` (received files) and `terminal-ai.spec.ts` (no folder for a read, terminal_files once).
 - **Version impact:** minor (a new behaviour for every desktop user; no protocol or data change).

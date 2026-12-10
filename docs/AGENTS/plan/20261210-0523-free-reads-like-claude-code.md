@@ -129,3 +129,6 @@ Built as planned. Differences and additions:
 - A link to nothing (a dangling symlink) counts as not known and asks.
 - On Windows git reads from the home folder go only through the new check, which finds the repository on the real disk.
 - docs/ASKS.md rows for the run card, the folder question and received code say what reads do now.
+- Added the same day at the coordinator's request (asks audit #4 and #9): received team files ask only before a line
+  that runs the folder's code, with Always; Always for plain globs (the program's ` *` rule), plain variables (exact
+  line), `( … )` subshells and the home folder; terminal_files once per chat and direction (not out of a shared chat).

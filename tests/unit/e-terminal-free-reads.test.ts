@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { decide, readsOnly, secretPath, secretRoots, tokenize, type TermRule } from '../../desktop/src/common/terminal-rules'
+import { decide, readsOnly, runsFolderCode, secretPath, secretRoots, tokenize, type TermRule } from '../../desktop/src/common/terminal-rules'
 import type { WinFs } from '../../desktop/src/common/terminal-rules-ps'
 
 let base = ''
@@ -131,9 +131,12 @@ describe('what still asks', () => {
     // the same walk from a folder in the home folder is fine
     expect(free('cd ~/treesoop && rg x')).toBe(true)
   })
-  test('unquoted globs ask (one could expand to a flag); quoted patterns are fine', () => {
-    expect(free('ls ~/treesoop/*.md')).toBe(false)
+  test('a glob whose matches are plain names is read as those; one that names a flag, a link or a secret asks', () => {
+    expect(free('ls ~/treesoop/*.md')).toBe(true)
     expect(free('find ~/treesoop -name "*.md"')).toBe(true)
+    expect(free('cat ~/treesoop/.e*')).toBe(false)
+    expect(free('ls ~/treesoop/k*')).toBe(false)
+    expect(free('cat ~/.ssh/*')).toBe(false)
   })
   test('after a part that is not a read, a read with a path needs its own rule', () => {
     expect(d('npm run build && cat ~/treesoop/notes.md', { folder: site, rules: [rule('npm run *')] }).kind).toBe('ask')
@@ -200,5 +203,51 @@ describe('Windows PowerShell: reads anywhere in the home folder', () => {
   })
   test('outside the home folder asks', () => {
     expect(w('Get-Content C:\\Windows\\win.ini').kind).toBe('ask')
+  })
+})
+
+describe("received team files ask only before a line that runs the folder's code (asks audit #4)", () => {
+  const code = (c: string) => runsFolderCode(c, { platform: 'darwin', shell: 'posix' })
+  test('scripts, build and test tools, runners, git hooks, editors', () => {
+    for (const c of ['npm run build', 'npm --version', 'bun test', 'make', 'python3 x.py', 'node -v', './run.sh', 'bin/dev', 'cargo test', 'go run .', 'npx remotion render',
+      'git commit -m x', 'git pull', 'git fetch', 'git reset --hard', 'git gc', 'git add .', 'code .', 'open x.command', 'ls && npm test', 'echo $(id)', 'FOO=1 ls', 'xargs rm', 'awk -f x.awk a', 'sed -f s.sed a'])
+      expect([c, code(c)]).toEqual([c, true])
+  })
+  test('reads and plain file commands do not', () => {
+    for (const c of ['ls', 'cat a.txt', 'git status', 'git log -1', 'ffmpeg -i a.mp4 b.mp4', 'cp a b', 'mkdir out', 'printf x', 'rm x', 'curl -O https://x/y'])
+      expect([c, code(c)]).toEqual([c, false])
+  })
+  test('PowerShell', () => {
+    expect(runsFolderCode('npm run build', { platform: 'win32', shell: 'powershell' })).toBe(true)
+    expect(runsFolderCode('Get-ChildItem', { platform: 'win32', shell: 'powershell' })).toBe(false)
+  })
+})
+
+describe('Always for more lines (asks audit #9)', () => {
+  test('a plain glob gets the program\'s rule and is covered by it', () => {
+    writeFileSync(join(site, 'a.csv'), 'x')
+    expect(d('cp *.csv src/', { folder: site })).toEqual({ kind: 'ask', offer: ['cp *'] })
+    expect(d('cp *.csv src/', { folder: site, rules: [rule('cp *')] }).kind).toBe('allow')
+  })
+  test('a glob with a class, `~` or a name that is a flag, a dot name or a link: asked (security review, round 3)', () => {
+    const g = join(home, 'g')
+    mkdirSync(g, { recursive: true })
+    writeFileSync(join(g, 'run.txt'), 'x')
+    writeFileSync(join(g, '--pre=sh'), '')
+    for (const c of ['rg PWN [[:punct:]]*', 'cat [[:alpha:]]', 'rg PWN *~zz', 'rg PWN *', 'cat ?-pre=sh', 'cat [r]un.txt'])
+      expect([c, free(c, { folder: g })]).toEqual([c, false])
+    const h = join(home, 'h')
+    mkdirSync(h, { recursive: true })
+    writeFileSync(join(h, 'a.txt'), 'x')
+    writeFileSync(join(h, '.env'), 'S=1')
+    // (`*` may match dot names when globdots or dotglob is on: a secret among them asks)
+    expect(free('cat *', { folder: h })).toBe(false)
+    expect(free('cat *.txt', { folder: h })).toBe(true)
+    // `?` counts characters, not UTF-16 units
+    symlinkSync(join(home, '.ssh', 'id_ed25519'), join(h, '\u{1F600}'))
+    expect(free('cat ?', { folder: h })).toBe(false)
+  })
+  test('the home folder itself gets Always too', () => {
+    expect(d('printf x', { folder: home })).toEqual({ kind: 'ask', offer: ['printf x'] })
   })
 })

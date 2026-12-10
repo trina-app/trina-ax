@@ -21,7 +21,7 @@ import { BROWSER_UPLOAD_PATH, TERMINAL_FILES_OUT_MAX_BYTES, TERMINAL_FILES_PATH,
 import type { AppBrowserResult as BrowserResult } from '@mycel/shared/api/browser-app'
 import { asTerminalData, checkCommand } from '../common/terminal-guard'
 import { TermScreen } from './term-screen'
-import { cdTargets, decide, folderName, gitSeal, gitSealedBase, homeOrAbove, insideFolder, OFFER_MAX, readsOnly, RULES_MAX, shellKind, validPattern, type NoAlways, type TermRule } from '../common/terminal-rules'
+import { cdTargets, decide, folderName, gitSeal, gitSealedBase, homeOrAbove, insideFolder, OFFER_MAX, readsOnly, RULES_MAX, runsFolderCode, shellKind, validPattern, type NoAlways, type TermRule } from '../common/terminal-rules'
 import { FolderSync, type SyncAnswer, type SyncAsk, type SyncHttp, type SyncReport } from './sync/engine'
 import { readOneLink } from './sync/read'
 import { runningShells } from './sync/running'
@@ -501,7 +501,7 @@ export class TerminalHost {
     const decision = decide({ command, folder, home, platform: process.platform, shell, rules: call.alwaysOff ? [] : exactOnly(this.rules(team, me)), secret: this.secretPlaces() })
     // (a read runs with received team files too, as aiRun runs it: docs/decisions/20261210-free-reads-like-claude-code.md)
     const reads = decision.kind === 'allow' && !decision.rules.length
-    if (!reads && this.flagsFor([folder, ...(cds ?? [])], cds === null)) return answer(false)
+    if (!reads && runsFolderCode(command, { platform: process.platform, shell }) && this.flagsFor([folder, ...(cds ?? [])], cds === null)) return answer(false)
     if (pullsThenRuns(command) || movesCodeStrict(command)) return answer(false)
     if (decision.kind !== 'allow') return answer(false)
     if (decision.rules.length) return answer(true, 'rule')
@@ -685,6 +685,10 @@ export class TerminalHost {
   private secretPlaces(): string[] {
     return [realFolder(this.o.userData)]
   }
+
+  /** terminal_files copies the person allowed in a chat, by chat and direction (`<chat key>\0in|out`), for this run of
+   * the app: later copies the same way in that chat do not ask again */
+  private filesAllowed = new Set<string>()
 
   /** the real paths behind the choices of the folder question on the card (by question id) */
   private choicePaths = new Map<string, string[]>()
@@ -1722,7 +1726,10 @@ export class TerminalHost {
         const names = list.map((f) => safeFileName(f.name))
         const bad = names.findIndex((n) => !n)
         if (bad >= 0) return result(`Not copied: "${list[bad]!.name}" is not a name a file may have here (a hidden file, node_modules or .git). Nothing was copied.`, false, 'guard')
-        const said = await this.ask({ ...base, kind: 'in', command: names.join('\n') } as Ask)
+        // asked once per chat and direction (asks audit #9): copies into the chat's own folder on this computer
+        const onceKey = `${key}\u0000in`
+        const said = this.filesAllowed.has(onceKey) ? 'ran' : await this.ask({ ...base, kind: 'in', command: names.join('\n') } as Ask)
+        if (said === 'ran') this.filesAllowed.add(onceKey)
         if (said !== 'ran') return result(said === 'timeout' ? 'The user did not answer within 3 minutes, so nothing was copied.' : said === 'cancelled' ? 'The answer was stopped, so nothing was copied.' : 'The user did not allow copying these files, so nothing was copied.', false, said === 'timeout' ? 'timeout' : said === 'cancelled' ? 'cancelled' : 'declined')
         const done: string[] = []
         for (let i = 0; i < list.length; i++) {
@@ -1754,7 +1761,11 @@ export class TerminalHost {
         if (size > TERMINAL_FILES_OUT_MAX_BYTES) return result(`Not copied: "${f.path}" is larger than ${Math.round(TERMINAL_FILES_OUT_MAX_BYTES / 1e6)} MB. Nothing was copied.`, false, 'guard')
         files.push({ path: f.path, abs, size })
       }
-      const said = await this.ask({ ...base, kind: 'out', command: files.map((f) => f.path).join('\n') } as Ask)
+      // asked once per chat and direction (asks audit #9), except into a shared chat, where others see what is sent:
+      // every time there
+      const onceKey = `${key}\u0000out`
+      const said = !shared && this.filesAllowed.has(onceKey) ? 'ran' : await this.ask({ ...base, kind: 'out', command: files.map((f) => f.path).join('\n') } as Ask)
+      if (said === 'ran' && !shared) this.filesAllowed.add(onceKey)
       if (said !== 'ran') return result(said === 'timeout' ? 'The user did not answer within 3 minutes, so nothing was copied.' : said === 'cancelled' ? 'The answer was stopped, so nothing was copied.' : 'The user did not allow sending these files, so nothing was copied.', false, said === 'timeout' ? 'timeout' : said === 'cancelled' ? 'cancelled' : 'declined')
       const sent: string[] = []
       for (let i = 0; i < files.length; i++) {
@@ -1841,7 +1852,10 @@ export class TerminalHost {
     const githubKey = gh?.key ?? ''
     // a GitHub-mode folder's received commits are a flag in the same store, by its real path (main/sync/github.ts)
     const flagged = this.flagsFor(pending.dirs, pending.all)
-    const pulled = flagged?.files ?? null
+    // received team files ask once only before a line that runs the folder's code (a script, a build or test tool, git
+    // hooks, an editor), never before a read or a plain file command; the flag stays for such a line
+    // (docs/decisions/20261210-free-reads-like-claude-code.md)
+    const pulled = flagged && runsFolderCode(command, { platform: process.platform, shell }) ? flagged.files : null
     // the question says "new commits" when the GitHub-mode folder of this chat is one of the flagged folders
     const pulledGit = !!github && !!flagged?.roots.includes(github.root)
     // GitHub mode: a line that brings commits or their files in is received code once it ran, whatever HEAD says (H1)
@@ -1875,7 +1889,9 @@ export class TerminalHost {
     const readOnlyRun = decision.kind === 'allow' && decision.rules.length === 0
     // a walk through the whole home folder, or any run in the home folder (only ever a one-time pick): asked, and no
     // Always is offered for it (review B7, L6)
-    if ((words === 'homeWalk' && !readOnlyRun) || (homeIs && decision.kind === 'ask')) decision = { kind: 'ask', offer: [], why: 'outside' }
+    // (the home folder itself, picked for a run: Always is offered as anywhere, for that folder only, asks audit #9; a
+    // folder above it never)
+    if ((words === 'homeWalk' && !readOnlyRun) || (homeIs && folder !== home && decision.kind === 'ask')) decision = { kind: 'ask', offer: [], why: 'outside' }
     let rule: string | undefined
     let added: TermRule[] | undefined
     /** Auto mode's verdict let it run with no click */
@@ -1901,12 +1917,12 @@ export class TerminalHost {
         byVerdict = true
       } else {
         rule = undefined
-        // while received code waits for a click: no Always on any question (a rule made now would let the next pulled
-        // change run with no click)
-        const offer = call.alwaysOff || pulled || gitLine || decision.kind === 'allow' ? [] : decision.offer.slice(0, OFFER_MAX)
-        const why: NoAlways | 'off' | 'pulled' | 'github' | undefined = pulled ? 'pulled' : gitLine ? 'github' : call.alwaysOff && !unchecked ? 'off' : decision.kind === 'ask' ? decision.why : undefined
-        // the words under a received-code question: an Always allow is said to be missing only where one is offered
-        const pulledWas = !pulled ? undefined : gitLine ? 'ask' : decision.kind === 'allow' ? 'allow' : !call.alwaysOff && decision.offer.length ? 'offer' : 'ask'
+        // Always is offered as on any question, received team files too (asks audit #4, 2026-12-10: the card asks once
+        // for a line that runs the folder's code, and a rule the person makes is theirs, as in Claude Code)
+        const offer = call.alwaysOff || gitLine || decision.kind === 'allow' ? [] : decision.offer.slice(0, OFFER_MAX)
+        const why: NoAlways | 'off' | 'pulled' | 'github' | undefined = gitLine ? 'github' : call.alwaysOff && !unchecked ? 'off' : decision.kind === 'ask' ? decision.why : undefined
+        // the words under a received-code question: "asked once" where the line would have run with no click
+        const pulledWas = !pulled ? undefined : !gitLine && decision.kind === 'allow' ? 'allow' : 'ask'
         const note = cardDescription(this.notes.get(call.callId))
         const title = this.titles.get(call.callId)
         // Auto mode where this person can use it (plan 20261207-0238-auto-outside-to-classifier), in 매번 묻기 only: the
