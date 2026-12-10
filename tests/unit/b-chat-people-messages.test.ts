@@ -6,10 +6,11 @@
 // runs goes to the next), others_words; quotes on a send to Trina (on the active branch, no switch) and 트리나에게 묻기
 // (my words in content, all typed); edit "(edited)" and delete stub with their rights; mentions kept only for people who
 // see the chat, never starting Trina; no read count; the notices through chat_notices_all (unread number,
-// wanted, label, the /c/<chat>/m/<id> link) and a delete taking its notices; old threads 409 threads_closed; export,
+// wanted, label, the /c/<chat>/p/<id> link; a mention is a call: listed with who, the chat and its first line, counted
+// in callsUnreadCount, told at once; a plain message is not) and a delete taking its notices; old threads 409 threads_closed; export,
 // search and past chats per viewer; the fork's copy; account cleanup of mention ids.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { API, type ApiError } from '@mycel/shared/api'
+import { API, activityTabHas, type ApiError } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { waitFor } from '../lib/wait'
 import { chatMessageLabel, chatMessagePath, chatMessageWanted, unreadOf } from '../../server/src/chat/message-notices'
@@ -222,11 +223,82 @@ describe('notices through chat_notices_all', () => {
     expect(unreadOf(db(), 'alice', chatId).n).toBe(1)
     expect((await h.api('alice').call(API.getChat, { params: { id: chatId } })).unreadCount).toBe(1)
     expect(chatMessageWanted(h.ctx, n.id)).toBe(true)
-    expect(chatMessagePath(h.ctx, n.id)).toBe(`/c/${chatId}/m/${m.id}`)
+    // a people message's own path (/p/: the app finds it among the people messages, never as a branch)
+    expect(chatMessagePath(h.ctx, n.id)).toBe(`/c/${chatId}/p/${m.id}`)
     expect(chatMessageLabel(h.ctx, n.id, 'en', true)?.body).toContain('NOTICE-WORDS for alice')
     await h.api('alice').call(API.markChatSeen, { params: { id: chatId } })
     expect(unreadOf(db(), 'alice', chatId).n).toBe(0)
     expect(chatMessageWanted(h.ctx, n.id)).toBe(false)
+  })
+
+  test('a mention is a call: listed with who, the chat and its first line, counted on 알림, told at once; a plain message is neither', async () => {
+    budget()
+    await h.api('bob').call(API.markChatSeen, { params: { id: chatId } })
+    await h.api('bob').call(API.markAllNotificationsRead, { body: { tab: 'all' } })
+    const inbox = () => h.api('bob').call(API.listNotifications, { query: { limit: 100 } })
+    const before = await inbox()
+    expect(before.callsUnreadCount).toBe(0)
+    // a plain people message (bob's level is 모든 메시지 here): an unread number on the chat, no row, no call
+    const plain = await post('carol', 'PLAIN-WORDS for everyone')
+    const afterPlain = await inbox()
+    expect(afterPlain.items.some((i) => i.sourceId === plain.id)).toBe(false)
+    expect(afterPlain.callsUnreadCount).toBe(0)
+    // a mention of bob: his windows are told at once (notifications.changed), the row says who, where and what
+    const told = ws.bob!.next('notice', (f) => f.data.code === 'notifications.changed', 5000)
+    const m = await post('carol', '@bob MENTION-WORDS please look', { mentions: ['bob'] })
+    await told
+    const after = await inbox()
+    const row = after.items.find((i) => i.sourceId === m.id)!
+    expect(row).toMatchObject({ code: 'chat.message', link: 'chat', chatId, readAt: null, chatMessage: { messageId: m.id, people: true, mention: true, name: 'Carol Park', byId: 'carol', preview: '@bob MENTION-WORDS please look' } })
+    expect(row.chatMessage?.title).toBeTruthy()
+    expect(activityTabHas(row, 'calls')).toBe(true)
+    expect(activityTabHas(row, 'mentions')).toBe(true)
+    expect(activityTabHas(row, 'threads')).toBe(false)
+    expect(after.callsUnreadCount).toBe(1)
+    expect(after.unreadCount).toBe(before.unreadCount + 1)
+    // the same row on its own (a push's signed-in fetch) and its path
+    expect(await h.api('bob').call(API.getNotification, { params: { id: row.id } })).toMatchObject({ chatMessage: { messageId: m.id, people: true, mention: true } })
+    expect(chatMessagePath(h.ctx, row.id)).toBe(`/c/${chatId}/p/${m.id}`)
+    // 나를 부른 것's "Mark all as read" reads it
+    await h.api('bob').call(API.markAllNotificationsRead, { body: { tab: 'calls' } })
+    const read = await inbox()
+    expect(read.callsUnreadCount).toBe(0)
+    expect(read.items.find((i) => i.id === row.id)?.readAt).not.toBeNull()
+  })
+
+  test('멘션 (the mentions tab)\'s "Mark all as read" reads a shared chat\'s mention too', async () => {
+    budget()
+    await h.api('bob').call(API.markAllNotificationsRead, { body: { tab: 'all' } })
+    const m = await post('carol', '@bob MENTIONS-TAB-WORDS', { mentions: ['bob'] })
+    const row = () => h.api('bob').call(API.listNotifications, { query: { limit: 100 } }).then((x) => x.items.find((i) => i.sourceId === m.id)!)
+    expect((await row()).readAt).toBeNull()
+    expect((await h.api('bob').call(API.markAllNotificationsRead, { body: { tab: 'mentions' } })).read).toBeGreaterThanOrEqual(1)
+    expect((await row()).readAt).not.toBeNull()
+    expect((await h.api('bob').call(API.listNotifications, { query: { limit: 100 } })).callsUnreadCount).toBe(0)
+  })
+
+  test('a message to Trina with "@bob" in the middle (the switch on 트리나에게) is a mention for bob: listed, a call, opened at /m/', async () => {
+    budget()
+    await h.api('bob').call(API.markAllNotificationsRead, { body: { tab: 'all' } })
+    const t = await ask('alice', 'summarise this and ask @bob to check the numbers\n' + fake({ say: 'ok' }), { mentions: ['bob'] })
+    const id = t.started.userMessage!.id
+    expect(t.started.userMessage?.mentions).toEqual(['bob'])
+    const inbox = await h.api('bob').call(API.listNotifications, { query: { limit: 100 } })
+    const row = inbox.items.find((i) => i.sourceId === id)!
+    expect(row).toMatchObject({ code: 'chat.message', link: 'chat', chatId, chatMessage: { messageId: id, mention: true, name: 'Alice Kim', byId: 'alice' } })
+    expect(row.chatMessage?.people).toBeUndefined()
+    expect(row.chatMessage?.preview).toContain('ask @bob to check the numbers')
+    expect(activityTabHas(row, 'calls')).toBe(true)
+    expect(inbox.callsUnreadCount).toBe(1)
+    expect(chatMessagePath(h.ctx, row.id)).toBe(`/c/${chatId}/m/${id}`)
+    // carol was not mentioned: no row for her
+    expect((await h.api('carol').call(API.listNotifications, { query: { limit: 100 } })).items.some((i) => i.sourceId === id)).toBe(false)
+  })
+
+  test('a plain message is no call by the rule either (activityTabHas)', () => {
+    expect(activityTabHas({ code: 'chat.message', chatMessage: { messageId: 'x', people: true } }, 'calls')).toBe(false)
+    expect(activityTabHas({ code: 'chat.message' }, 'calls')).toBe(false)
+    expect(activityTabHas({ code: 'chat.message', chatMessage: { messageId: 'x', mention: true } }, 'calls')).toBe(true)
   })
 })
 

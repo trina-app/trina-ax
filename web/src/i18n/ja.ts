@@ -8336,6 +8336,7 @@ export const ja: Record<MessageKey, string> = {
   "notifications.event.chat.thread_mentionNamed": "{name}さんが「{title}」のスレッドであなたをメンションしました。",
   "notifications.event.chat.thread_replyLine": "スレッドに返信しました。",
   "notifications.event.chat.thread_mentionLine": "スレッドであなたをメンションしました。",
+  "notifications.event.chat.mentionLine": "あなたをメンションしました。",
   "audit.act.chat.thread_reply_deleted": "チャットのスレッドの返信を削除",
   "audit.act.chat.people_message_deleted": "共有チャットで他の人のメッセージを削除",
   "fileShare.holdsFiles": "{n, plural, one {ファイル#件} other {ファイル#件}}",

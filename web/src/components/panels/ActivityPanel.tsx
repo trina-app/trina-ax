@@ -28,7 +28,7 @@ import { peekCached, rememberCached } from '../../store/listCache'
 import { useRooms } from '../../store/rooms'
 import { unreadRooms } from '../rail/railBadges'
 import { SetupRow } from '../onboarding/SetupRow'
-import { chatThreadRowLine, noticeFoldKey, noticeLink, noticeText } from '../settings/Notifications'
+import { chatRowOf, chatThreadRowLine, isChatConversationRow, noticeFoldKey, noticeLink, noticeText } from '../settings/Notifications'
 import { isRoomRow, roomRowText } from '../settings/RoomNoticeRow'
 import { useRoomTitle } from '../rooms/RoomIcon'
 import { Avatar } from '../Avatar'
@@ -372,13 +372,13 @@ function ConversationRow({ item, open, onOpen }: { item: InboxNotification; open
     where = item.room.kind === 'dm' ? null : words.where
     if (item.room.kind === 'dm' && item.room.thread) who = `${who} › ${t('rooms.thread')}`
   } else {
-    const th = item.chatThread
-    face = <RowFace id={th?.byId} name={th?.name} />
-    who = th?.name ?? aiName(t)
+    const th = chatRowOf(item)
+    face = <RowFace id={th.byId} name={th.name ?? undefined} />
+    who = th.name ?? aiName(t)
     // who is before the line and the chat above it: the line names neither
     line = chatThreadRowLine(item, t)
-    mention = !!th?.mention && !th.gone
-    where = th?.title && !th.gone ? th.title : null
+    mention = th.mention && !th.gone
+    where = th.title && !th.gone ? th.title : null
   }
   const at = item.room?.at ?? item.createdAt
   return (
@@ -421,7 +421,7 @@ function noticeChat(item: InboxNotification): string | null {
  * can also open in a new tab. A conversation row is ConversationRow. */
 function NoticeRow({ item, times = 1, unreadMore = false, open, onOpen }: { item: InboxNotification; times?: number; unreadMore?: boolean; open: boolean; onOpen: () => void }) {
   const t = useT(), locale = useLocale()
-  if (isRoomRow(item) || item.code === 'chat.thread_reply') return <ConversationRow item={item} open={open} onOpen={onOpen} />
+  if (isRoomRow(item) || isChatConversationRow(item)) return <ConversationRow item={item} open={open} onOpen={onOpen} />
   const unread = !item.readAt || unreadMore
   const kind = chipOf(item)
   const Icon = kind === 'trina' ? CalendarClock : kind === 'requests' ? Plug : Bell
