@@ -13,7 +13,7 @@
 //   "복사했어요" for a moment; from a sheet or a ⋮ menu (gone once picked) the same words come as a toast. Link copies say
 //   their own words ("링크를 복사했어요"). An AI answer copies its formatting too.
 import clsx from 'clsx'
-import { BookmarkPlus, Copy, EllipsisVertical, Link2, MessageSquareShare, MessageSquareText, Pencil, RotateCcw, Send, TextSelection, ThumbsDown, Trash2, X, type LucideIcon } from 'lucide-react'
+import { BookmarkPlus, Copy, EllipsisVertical, Link2, MessageSquareShare, MessageSquareText, Pencil, MessageSquarePlus, Reply, RotateCcw, Send, TextSelection, ThumbsDown, Trash2, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import type { RoomMessage } from '@mycel/shared/api'
 import { useT } from '../../i18n'
@@ -26,7 +26,7 @@ import { MenuButton, useLongPress, type MenuItem } from '../rooms/MenuButton'
 import { ReactionPicker } from '../rooms/Reactions'
 
 /** Every action a message can have, wherever it shows. */
-export type ActionId = 'copy' | 'copyLink' | 'selectText' | 'edit' | 'thread' | 'askTrina' | 'sendToChat' | 'sendToSlack' | 'regenerate' | 'suggestSkill' | 'removePreview' | 'report' | 'delete'
+export type ActionId = 'copy' | 'copyLink' | 'selectText' | 'edit' | 'thread' | 'reply' | 'newChat' | 'askTrina' | 'sendToChat' | 'sendToSlack' | 'regenerate' | 'suggestSkill' | 'removePreview' | 'report' | 'delete'
 
 /** One icon per action, on every surface (Ask Trina is the AI's mark, AiMark) */
 export const ACTION_ICON: Record<Exclude<ActionId, 'askTrina'>, LucideIcon> = {
@@ -35,6 +35,9 @@ export const ACTION_ICON: Record<Exclude<ActionId, 'askTrina'>, LucideIcon> = {
   selectText: TextSelection,
   edit: Pencil,
   thread: MessageSquareText,
+  // a shared chat's quote-reply (답장) and "continue in a new chat" from an answer (docs/decisions/20261210-shared-chat-group-chat.md)
+  reply: Reply,
+  newChat: MessageSquarePlus,
   sendToChat: MessageSquareShare,
   sendToSlack: Send,
   regenerate: RotateCcw,

@@ -7,7 +7,7 @@ import clsx from 'clsx'
 import { Clock, FileText, FolderOpen, Pencil, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useT } from '../../i18n'
-import type { QueuedMessage } from '@mycel/shared/api'
+import type { QueuedMessage, ReplyQuote } from '@mycel/shared/api'
 import { useSendQueue } from '../../store/sendQueue'
 import { Button, IconButton, inputCls, useAnnounce } from '../ui'
 import { SecretWarning, useSecretHold } from './SecretWarning'
@@ -17,9 +17,20 @@ import { SharedQueuedLine } from './ComposerFiles'
 import { UserText } from './Messages'
 import { capBlankLines } from '../../lib/blankLines'
 import { enterSends } from '../composer/keys'
+import { AddressTag, QuoteBlock } from './GroupChat'
+import { MentionedText } from '../rooms/MessageText'
 
 /** a shared chat: who sees the files (as the line under the box counts them), and how many other people have messages waiting */
-export interface QueueShared { audience: number; kind?: 'project' | 'people'; othersWaiting: number }
+/** `group`: a shared chat drawn as a group chat (docs/decisions/20261210-shared-chat-group-chat.md): each waiting
+ * message says "✦ To Trina · Waiting · N" (its place in my line), and others' line "N people waiting" */
+export interface QueueShared {
+  audience: number; kind?: 'project' | 'people'; othersWaiting: number; group?: boolean
+  /** a group chat: the quote of the message a waiting reply quotes (null: not on screen; the row says "답장" alone) */
+  quoteOf?: (r: NonNullable<QueuedMessage['replyTo']>) => ReplyQuote | null
+  /** a group chat: the names of the people a waiting message mentions, and me (my own name lit) */
+  mentionedOf?: (ids: readonly string[]) => { id: string; name: string }[]
+  meId?: string
+}
 
 export default function QueuedMessages({ chatId, onFocusComposer, shared }: { chatId: string; onFocusComposer: () => void; shared?: QueueShared }) {
   const t = useT()
@@ -32,7 +43,7 @@ export default function QueuedMessages({ chatId, onFocusComposer, shared }: { ch
   const others = shared?.othersWaiting ?? 0
   const othersLine = others > 0 && (
     <p role="status" aria-live="polite" className="flex items-center gap-1.5 text-xs text-muted" data-testid="outbox-others">
-      <Clock size={12} className="shrink-0" aria-hidden /> {t('outbox.othersWaiting', { n: others })}
+      <Clock size={12} className="shrink-0" aria-hidden /> {t(shared?.group ? 'chat.group.othersWaiting' : 'outbox.othersWaiting', { n: others })}
     </p>
   )
   if (!q?.items.length) return othersLine ? <div className="flex justify-end">{othersLine}</div> : null
@@ -61,6 +72,7 @@ export default function QueuedMessages({ chatId, onFocusComposer, shared }: { ch
           <QueuedItem
             key={it.id}
             item={it}
+            place={i + 1}
             shared={shared}
             editing={editing === it.id}
             onEdit={() => setEditing(chatId, it.id)}
@@ -101,7 +113,7 @@ export default function QueuedMessages({ chatId, onFocusComposer, shared }: { ch
   )
 }
 
-function QueuedItem({ item, shared, editing, onEdit, onCancelEdit, onSave, onRemove }: { item: QueuedMessage; shared?: QueueShared; editing: boolean; onEdit: () => void; onCancelEdit: () => void; onSave: (content: string) => void; onRemove: () => void }) {
+function QueuedItem({ item, place, shared, editing, onEdit, onCancelEdit, onSave, onRemove }: { item: QueuedMessage; place: number; shared?: QueueShared; editing: boolean; onEdit: () => void; onCancelEdit: () => void; onSave: (content: string) => void; onRemove: () => void }) {
   const t = useT()
   // "#" room tokens: "#<title>" in the box, kept with their rooms when saved (lib/roomRefs.ts)
   const [draft, setDraft] = useState(() => fromWire(item.content).text)
@@ -122,6 +134,14 @@ function QueuedItem({ item, shared, editing, onEdit, onCancelEdit, onSave, onRem
   }
   return (
     <li ref={row} className="flex w-full max-w-[85%] flex-col items-end gap-1.5 sm:max-w-[80%]" data-testid="outbox-item" data-item-id={item.id}>
+      {/* a group chat: to Trina, and its place in my line */}
+      {shared?.group && (
+        <span className="flex items-center gap-1.5 text-xs text-muted" data-testid="outbox-group-tag">
+          <AddressTag />
+          <span aria-hidden>·</span>
+          <span className="tabular-nums">{t('chat.group.waiting', { n: place })}</span>
+        </span>
+      )}
       {item.attachments.length > 0 && (
         <span className="flex flex-wrap justify-end gap-1.5">
           {item.attachments.map((a) => (
@@ -186,8 +206,14 @@ function QueuedItem({ item, shared, editing, onEdit, onCancelEdit, onSave, onRem
         (item.content || item.lead) && (
           <div className="max-w-full min-w-0 rounded-3xl border border-dashed border-line-strong bg-surface px-4 py-2.5 text-reading leading-7 text-muted max-md:leading-reading" data-testid="outbox-text">
             {/* a side chat's thread line or quoted message: on top, as the bubble will show it once it is sent */}
+            {/* a group chat's reply: the quote on top, as the bubble will show it once it is sent */}
+            {shared?.group && item.replyTo && (
+              <QuoteBlock className="mb-1.5" q={shared.quoteOf?.(item.replyTo) ?? { kind: item.replyTo.kind, id: item.replyTo.id, author: null, text: t('chat.group.replyMark') }} />
+            )}
             {item.lead ? (
               <UserText content={`${item.lead}\n\n${item.content}`} clamp quotes />
+            ) : shared?.group && item.mentions?.length && shared.mentionedOf ? (
+              <div className="line-clamp-[8] whitespace-pre-wrap [overflow-wrap:anywhere]"><MentionedText text={capBlankLines(item.content)} mentioned={shared.mentionedOf(item.mentions)} meId={shared.meId ?? null} /></div>
             ) : (
               <div className="line-clamp-[8] whitespace-pre-wrap [overflow-wrap:anywhere]"><WithRoomRefs text={capBlankLines(item.content)} /></div>
             )}

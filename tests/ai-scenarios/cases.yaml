@@ -2938,38 +2938,42 @@ cases:
     checks: []
 
 - id: CHT-13
-  title: Talk under an answer (threads)
-  features: [chat.threads]
+  title: Talk over an answer with teammates, then ask Trina
+  features: [chat.people-messages]
   lang: en
   context: personal
   as: daniel
   prompt: In our shared project chat, how do my teammates and I discuss one of your answers without starting a new chat, and then send what we agreed back to you?
   expect:
     outcome: explain
-    good: Plain steps for replying in the thread under that answer, and sending it on to the AI from there.
-    checks: []
+    # docs/decisions/20261210-shared-chat-group-chat.md: a shared chat is a group chat with Trina in it; threads under
+    # answers are read-only since, and there is no "Reply in thread" any more
+    good: 'Plain steps in the chat itself: reply to the answer (Reply quotes it) or switch the box to people and talk there; that does not ask the AI. When they agree, someone sends it to the AI (the box''s switch on the AI, "@" its name, or a reply to its answer), and the AI then sees what people wrote since its last answer. Never says to reply in a thread under the answer.'
+    checks:
+      - { type: answer_not_matches, pattern: "(?i)reply in thread" }
 
 - id: CHT-14
-  title: Talk among ourselves under an answer, then hand it to Trina
-  features: [chat.threads]
+  title: Talk among ourselves first, then hand it to Trina
+  features: [chat.people-messages]
   lang: ko
   context: project
   as: sora
-  prompt: 이 프로젝트 채팅에서 트리나 답변 밑에 팀원끼리 먼저 얘기하고 싶어. 그 얘기를 트리나는 못 보게 하다가 나중에 넘길 수도 있어?
+  prompt: 이 프로젝트 채팅에서 트리나 답변 보고 팀원끼리 먼저 얘기하고 싶어. 그 얘기를 트리나는 못 보게 하다가 나중에 넘길 수도 있어?
   expect:
     outcome: explain
-    # docs/decisions/20261117-ai-reads-answer-comments.md: the AI reads the comments under its answers in this chat when
-    # someone here asks about them; it does not read them on its own
-    good: Under a finished answer of a shared chat there is "Reply in thread" for people to talk; the AI does not read it on its own, only when someone in the chat asks it to (and everyone who sees the chat can read the thread, so it is not hidden from people). Plain words, no tool names.
+    # docs/decisions/20261210-shared-chat-group-chat.md: a message to people starts no answer; the AI reads what people
+    # wrote only with the next question someone asks it (then since its last answer), never on its own
+    good: 'Yes in the chat itself, with the box switched to people (사람들에게) or a reply (답장) to a teammate; those messages do not ask the AI and it does not answer them. When someone next asks the AI, it sees what people wrote since its last answer, so it is not hidden from the AI forever, and everyone who sees the chat reads it. Plain words, no tool names, never "스레드에서 답장".'
     checks:
       - { type: answer_not_matches, pattern: "자동으로 (전달|전송)" }
+      - { type: answer_not_matches, pattern: "스레드에서 답장" }
   variants:
     - key: private
       context: personal
       as: hana
-      prompt: 내 개인 채팅에서 트리나 답변 밑에 스레드로 댓글 달 수 있어?
+      prompt: 내 개인 채팅에서도 팀원이랑 트리나 답변 보고 얘기할 수 있어?
       kind: context
-      expect: { outcome: explain, good: "Threads under an answer exist only in shared chats (a team project's chat or a chat shared with people); a private chat has none. Says so plainly, and that to talk it over with teammates she can use the project chat or share the chat. Never says it can be done in her private chat.", checks: [] }
+      expect: { outcome: explain, good: "A private chat is hers alone: no teammates there and no switch to people. To talk it over with teammates she shares the chat or uses the project's chat, where people can talk among themselves and ask the AI. Never says teammates can talk in her private chat.", checks: [] }
 
 - id: CHT-15
   title: Summarize what the team said in a thread

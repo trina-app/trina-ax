@@ -73,6 +73,7 @@ import { z } from 'zod'
 import type { DriveShare as MockDriveShare, DriveShareFolder as MockDriveFolder } from '@mycel/shared/api'
 import type { LocalSpeechTool } from '@mycel/shared/api'
 import type { Effort } from '@mycel/shared/api'
+import type { ReplyQuote } from '@mycel/shared/api'
 import { cleanRecommended } from '@mycel/shared/api'
 import type { FileListStatus } from '@mycel/shared/api'
 import { WideningAnswer } from '@mycel/shared/api'
@@ -1071,6 +1072,44 @@ export class MockServer {
   threadPeople(viewer: string) {
     return this.users.filter((u) => u.status === 'active' && u.role !== 'guest' && u.id !== viewer).map((u) => ({ id: u.id, name: u.name })).sort((a, b) => a.name.localeCompare(b.name))
   }
+  // ---------------- people messages of a shared chat (server/src/chat/people-messages.ts, short) ----------------
+  // docs/decisions/20261210-shared-chat-group-chat.md: people talk to each other in a shared chat (no turn); a quote
+  // (답장) of a message of the chat; "@" mentions of who sees it (the mock: its active members and guests); my notice
+  // level. Every window of the mock hears every chat.people event. POST /__test/people-read {messageId, n}: "read by n".
+  peopleMsgs: { id: string; chatId: string; authorId: string; content: string; mentions: string[]; replyTo?: { kind: 'message' | 'people'; id: string }; clientId: string; createdAt: string; editedAt: string | null; deleted?: true; readBy?: number }[] = []
+  notifyLevels = new Map<string, 'all' | 'mentions' | 'off'>()
+  /** a message's quote as the viewer sees it now (shared ReplyQuote) */
+  quoteOf(chatId: string, ref: { kind: 'message' | 'people'; id: string }): ReplyQuote | null {
+    const cut = (t: string) => (t.length > 200 ? `${t.slice(0, 200)}…` : t)
+    if (ref.kind === 'people') {
+      const p = this.peopleMsgs.find((x) => x.id === ref.id && x.chatId === chatId)
+      if (!p) return null
+      const u = this.users.find((x) => x.id === p.authorId)
+      return { kind: 'people' as const, id: p.id, author: u ? { id: u.id, name: u.name } : null, text: p.deleted ? '' : cut(p.content), ...(p.deleted ? { deleted: true as const } : {}) }
+    }
+    const m = this.messages.find((x) => x.id === ref.id && x.chatId === chatId)
+    if (!m) return null
+    if (m.role === 'assistant') return { kind: 'message' as const, id: m.id, author: null, ai: true as const, text: cut(m.content) }
+    return { kind: 'message' as const, id: m.id, author: m.author ?? null, text: cut(m.content) }
+  }
+  /** a chat shared now, and who shared it (the shared layers' maps, or POST /__test/people-chat's mark) */
+  sharerOf(chatId: string): string | null {
+    return this.sharedChats.get(chatId)?.by.id ?? this.chats.find((x) => x.id === chatId)?.shared?.by.id ?? null
+  }
+  /** who "@" may mention in a shared chat, never me: a chat shared with people, its people (peopleAudience); else the
+   * mock's active members (not "outsider") */
+  mentionPeople(viewer: string, chatId?: string) {
+    const ppl = chatId && this.peopleShared.has(chatId) ? new Set(this.peopleAudience(chatId)) : null
+    return this.users.filter((u) => u.status === 'active' && u.id !== viewer && u.username !== 'outsider' && (!ppl || ppl.has(u.id))).map((u) => ({ id: u.id, name: u.name })).sort((a, b) => a.name.localeCompare(b.name))
+  }
+  peopleOut(p: MockServer['peopleMsgs'][number], viewer: string) {
+    const u = this.users.find((x) => x.id === p.authorId)
+    const mine = p.authorId === viewer
+    const latestMine = mine && this.peopleMsgs.filter((x) => x.chatId === p.chatId && x.authorId === viewer && !x.deleted).at(-1)?.id === p.id
+    if (p.deleted) return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: '', mentions: [], createdAt: p.createdAt, editedAt: p.editedAt, deleted: true as const, canEdit: false, canDelete: false }
+    const quote = p.replyTo ? this.quoteOf(p.chatId, p.replyTo) : null
+    return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: p.content, mentions: p.mentions, ...(quote ? { replyTo: quote } : {}), createdAt: p.createdAt, editedAt: p.editedAt, canEdit: mine, canDelete: mine || this.sharerOf(p.chatId) === viewer, ...(latestMine ? { readBy: p.readBy ?? 0 } : {}) }
+  }
   /** POST /__test/confidential {all: true}: Safe operations 1A is on (Me.server.allChatsConfidential) */
   allConfidential = false
   /** POST /__test/people-chat {chatId}: chats shared with people and groups (Chat.shared.kind people); a file from the
@@ -1645,7 +1684,19 @@ export class MockServer {
     const text = JSON.stringify(full)
     this.buffer.push({ seq: full.seq, text })
     if (this.buffer.length > 5000) this.buffer.shift()
-    for (const ws of this.sockets) ws.send(text)
+    for (const ws of this.sockets) {
+      const own = this.withLevel(full, ws.data.user)
+      ws.send(own === full ? text : JSON.stringify(own))
+    }
+  }
+  /** A shared chat in an event, as this person sees it: with their notice level and where it comes from (the server's
+   * per-viewer chat, server/src/chat/shared.ts) */
+  withLevel<E extends { type: string; data?: unknown }>(ev: E, userId: string): E {
+    const d = ev.data as { chat?: Chat } | undefined
+    if (ev.type !== 'chat.updated' || !d?.chat?.shared) return ev
+    const own = this.notifyLevels.get(`${userId}:${d.chat.id}`)
+    const level = own ?? (d.chat.projectId ? 'mentions' : 'all')
+    return { ...ev, data: { ...d, chat: { ...d.chat, notifyLevel: level, notifyLevelSource: own ? 'own' : 'kind_default', muted: level === 'off' ? true : undefined } } }
   }
 
   // ---------------- 팀장 넘기기 ----------------
@@ -3614,6 +3665,64 @@ export class MockServer {
       this.publish({ type: 'chat.thread', data: { chatId: r.chatId, rootId: r.rootId, change: 'deleted', replyId: r.id, thread: this.threadSummary(r.rootId, c.user.id) } })
       return undefined
     },
+    listPeopleMessages: (c) => {
+      const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      const all = this.peopleMsgs.filter((p) => p.chatId === chat.id)
+      // newest page first, oldest first within it; the cursor: the oldest id of the page before
+      const before = c.query.cursor ? all.filter((p) => p.id < String(c.query.cursor)) : all
+      const page = before.slice(-50)
+      return { items: page.map((p) => this.peopleOut(p, c.user.id)), nextCursor: before.length > page.length ? page[0]!.id : null }
+    },
+    sendPeopleMessage: (c) => {
+      const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      if (!this.sharerOf(chat.id)) fail('conflict', 409, '여러 사람이 보는 채팅에서만 보낼 수 있어요.', undefined, { reason: 'people_messages_shared_only' })
+      if (this.allConfidential) fail('conflict', 409, '이 팀의 보안 설정 때문에 공유 채팅을 이어갈 수 없어요.', undefined, { reason: 'safe_ops' })
+      const again = this.peopleMsgs.find((p) => p.authorId === c.user.id && p.clientId === c.body.clientId)
+      if (again) return { status: 201, body: this.peopleOut(again, c.user.id) }
+      const replyTo = c.body.replyTo as { kind: 'message' | 'people'; id: string } | undefined
+      if (replyTo && !this.quoteOf(chat.id, replyTo)) fail('not_found', 404)
+      const allowed = new Set(this.mentionPeople(c.user.id, chat.id).map((u) => u.id))
+      const mentions = [...new Set((c.body.mentions ?? []) as string[])].filter((id) => allowed.has(id))
+      const p = { id: uuidv7(), chatId: chat.id, authorId: c.user.id, content: String(c.body.content), mentions, ...(replyTo ? { replyTo } : {}), clientId: String(c.body.clientId), createdAt: now(), editedAt: null }
+      this.peopleMsgs.push(p)
+      this.publish({ type: 'chat.people', data: { chatId: chat.id, change: 'created', message: { ...this.peopleOut(p, '-'), canEdit: false, canDelete: false } } })
+      return { status: 201, body: this.peopleOut(p, c.user.id) }
+    },
+    editPeopleMessage: (c) => {
+      const p = this.peopleMsgs.find((x) => x.id === c.params.messageId && x.chatId === c.params.id) ?? fail('not_found', 404)
+      if (p.authorId !== c.user.id) fail('forbidden', 403, undefined, undefined, { reason: 'people_message_not_yours' })
+      if (p.deleted) fail('conflict', 409)
+      p.content = String(c.body.content)
+      if (c.body.mentions) p.mentions = c.body.mentions as string[]
+      p.editedAt = now()
+      this.publish({ type: 'chat.people', data: { chatId: p.chatId, change: 'edited', message: { ...this.peopleOut(p, '-'), canEdit: false, canDelete: false } } })
+      return this.peopleOut(p, c.user.id)
+    },
+    deletePeopleMessage: (c) => {
+      const p = this.peopleMsgs.find((x) => x.id === c.params.messageId && x.chatId === c.params.id) ?? fail('not_found', 404)
+      if (p.authorId !== c.user.id && this.sharerOf(p.chatId) !== c.user.id) fail('forbidden', 403)
+      p.deleted = true
+      p.content = ''
+      p.mentions = []
+      delete p.replyTo
+      this.publish({ type: 'chat.people', data: { chatId: p.chatId, change: 'deleted', message: this.peopleOut(p, '-') } })
+      return this.peopleOut(p, c.user.id)
+    },
+    chatMentionPeople: (c) => {
+      const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      return { people: this.sharerOf(chat.id) ? this.mentionPeople(c.user.id, chat.id) : [] }
+    },
+    setChatNotifyLevel: async (c) => {
+      const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      if (!this.sharerOf(chat.id)) fail('bad_request', 400, undefined, undefined, { reason: 'chat_mute_people_only' })
+      const key = `${c.user.id}:${chat.id}`
+      if (c.body.level) this.notifyLevels.set(key, c.body.level)
+      else this.notifyLevels.delete(key)
+      const level = this.notifyLevels.get(key) ?? (chat.projectId ? 'mentions' : 'all')
+      // the chat as this person sees it (its shared layer's view), with the level
+      const seen = (await this.handlers.getChat!({ ...c, params: { id: chat.id } })) as Chat
+      return { ...seen, notifyLevel: level, notifyLevelSource: this.notifyLevels.has(key) ? ('own' as const) : ('kind_default' as const), muted: level === 'off' ? (true as const) : undefined }
+    },
     markChatThreadRead: (c) => {
       const { m } = this.threadRoot(c.params.id!, c.params.messageId!)
       if (!this.chatThreadReplies.some((r) => r.id === c.body.upTo && r.rootId === m.id)) fail('not_found', 404)
@@ -3860,6 +3969,9 @@ export class MockServer {
       const atts = (c.body.attachmentIds as string[]).map((id) => this.attachments.get(id)).filter(Boolean).map((a) => { const { data: _d, ...rest } = a!; return rest })
       const user = this.message({ chatId: chat.id, role: 'user', parentId, content: c.body.content, attachments: atts, author: { id: c.user.id, name: c.user.name } })
       ;(user as Message & { cmid?: string }).cmid = c.body.clientMessageId
+      // a shared chat's quote (답장) and mentions (server: chat/people-messages.ts quotes)
+      if (c.body.replyTo) { const q = this.quoteOf(chat.id, c.body.replyTo); if (!q) fail('not_found', 404); user.replyTo = q! }
+      if (c.body.mentions?.length) user.mentions = c.body.mentions
       if (/^fail-send/.test(c.body.content)) fail('internal', 500, 'send failed on purpose')
       // the person's own new message closes their waiting approval cards here as not done (server chat/runtime.ts
       // createTurn movedOnBy): the card goes, its step says so, the waiting mark goes
@@ -7399,6 +7511,27 @@ export class MockServer {
       chat.createdAt = body.at
       chat.updatedAt = body.at
     }
+    else if (p === '/__test/people-read') {
+      const m = this.peopleMsgs.find((x) => x.id === String(body.messageId))
+      if (!m) return Response.json({ ok: false }, { status: 404 })
+      m.readBy = Number(body.n ?? 1)
+      this.publish({ type: 'chat.people', data: { chatId: m.chatId, change: 'read', message: { ...this.peopleOut(m, m.authorId) } } })
+    }
+    else if (p === '/__test/people-say') {
+      // someone else writes to people in a chat (a second window's words without one): {chatId, as (username), content, replyTo?}
+      const chat = this.chats.find((x) => x.id === String(body.chatId))
+      const u = this.users.find((x) => x.username === String(body.as))
+      if (!chat || !u) return Response.json({ ok: false }, { status: 404 })
+      // {count}: that many at once, "<content> 1", "<content> 2", … (a long history; no events: the page reads them)
+      if (Number(body.count) > 1) {
+        for (let i = 1; i <= Number(body.count); i++) this.peopleMsgs.push({ id: uuidv7(), chatId: chat.id, authorId: u.id, content: `${String(body.content)} ${i}`, mentions: [], clientId: uuidv7(), createdAt: now(), editedAt: null })
+        return Response.json({ ok: true })
+      }
+      const pm = { id: uuidv7(), chatId: chat.id, authorId: u.id, content: String(body.content), mentions: (body.mentions ?? []) as string[], ...(body.replyTo ? { replyTo: body.replyTo as { kind: 'message' | 'people'; id: string } } : {}), clientId: uuidv7(), createdAt: now(), editedAt: null }
+      this.peopleMsgs.push(pm)
+      this.publish({ type: 'chat.people', data: { chatId: chat.id, change: 'created', message: { ...this.peopleOut(pm, '-'), canEdit: false, canDelete: false } } })
+      return Response.json({ ok: true, id: pm.id })
+    }
     else if (p === '/__test/people-chat') {
       const chat = this.chats.find((x) => x.id === String(body.chatId))
       if (!chat) return Response.json({ ok: false }, { status: 404 })
@@ -7674,7 +7807,7 @@ export class MockServer {
     q.since = Date.now()
     this.queueSending = true
     try {
-      const out = this.handlers.sendMessage!({ user, params: { id: q.chatId }, query: {}, req: new Request('http://mock.local/'), body: { content, attachmentIds, clientMessageId: `${take[0]!.id}.${take.length}`, ...(take[0]!.after ? { after: take[0]!.after } : {}) } }) as { body: { userMessage: Message | null; assistantMessage: Message } }
+      const out = this.handlers.sendMessage!({ user, params: { id: q.chatId }, query: {}, req: new Request('http://mock.local/'), body: { content, attachmentIds, clientMessageId: `${take[0]!.id}.${take.length}`, ...(take[0]!.after ? { after: take[0]!.after } : {}), ...(take.find((i) => i.replyTo)?.replyTo ? { replyTo: take.find((i) => i.replyTo)!.replyTo } : {}), ...(take.some((i) => i.mentions?.length) ? { mentions: [...new Set(take.flatMap((i) => i.mentions ?? []))] } : {}) } }) as { body: { userMessage: Message | null; assistantMessage: Message } }
       // like the server (runtime.ts): the question and its answer to my windows, which did not send it themselves
       if (out.body.userMessage) this.publish({ type: 'message.created', data: { chatId: q.chatId, message: out.body.userMessage } })
       this.publish({ type: 'message.created', data: { chatId: q.chatId, message: out.body.assistantMessage } })
@@ -7725,7 +7858,7 @@ export class MockServer {
       if (q.items.length >= (b.upload ? 50 : 10)) fail('conflict', 409, 'too many waiting', undefined, { reason: 'queue_full' })
       const attachments = (b.attachmentIds ?? []).map((id) => this.attachments.get(id)).filter(Boolean).map((a) => { const { data: _d, ...rest } = a!; return rest })
       if (!q.items.length) q.since = Date.now()
-      q.items.push({ id: b.id, content: b.content, attachments, attachmentIds: attachments.map((a) => a.id), createdAt: b.createdAt ?? at, ...(b.lead ? { lead: b.lead } : {}), ...(b.provenance ? { provenance: b.provenance } : {}), ...(b.after ? { after: b.after } : {}) })
+      q.items.push({ id: b.id, content: b.content, attachments, attachmentIds: attachments.map((a) => a.id), createdAt: b.createdAt ?? at, ...(b.lead ? { lead: b.lead } : {}), ...(b.provenance ? { provenance: b.provenance } : {}), ...(b.after ? { after: b.after } : {}), ...(b.replyTo ? { replyTo: b.replyTo } : {}), ...(b.mentions?.length ? { mentions: b.mentions } : {}) })
     }
     h.listQueued = (c) => { chatOf(c.params.id!); return this.queueView(c.params.id!, c.user.id) }
     h.addQueued = (c) => {
@@ -8249,6 +8382,27 @@ export class MockServer {
   chatFileHidden = new Map<string, Set<string>>()
   chatFileProject = new Set<string>()
   readonly chatFileVersionsInstalled = this.installChatFileVersions()
+  /** last, over every layer's GET /api/chats/:id: a shared chat with my notice level and where it comes from (mine once
+   * I chose one, else the chat's kind; server/src/chat/message-notices.ts) */
+  readonly notifyLevelsInstalled = (() => {
+    const h = this.handlers
+    // every chat in an answer (one chat, a page, the Trina list's groups): a shared one with my level
+    const walk = (x: unknown, uid: string): unknown => {
+      if (Array.isArray(x)) return x.map((y) => walk(y, uid))
+      if (!x || typeof x !== 'object') return x
+      const o = x as Record<string, unknown>
+      if (typeof o.runState === 'string' && o.shared) return this.withLevel({ type: 'chat.updated', data: { chat: o as unknown as Chat } }, uid).data.chat
+      return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, walk(v, uid)]))
+    }
+    for (const name of ['getChat', 'listChats', 'listChatGroups'] as const) {
+      const base = h[name]!
+      h[name] = (c) => {
+        const out = base(c)
+        return out instanceof Promise ? out.then((x) => walk(x, c.user.id)) : walk(out, c.user.id)
+      }
+    }
+    return true
+  })()
   private installChatFileVersions() {
     const h = this.handlers
     const TEXT = /\.(md|markdown|txt|csv|html?|json)$/i
@@ -9915,8 +10069,9 @@ export class MockServer {
   /** One event per window, each made for that window's person (null: none for them); seq goes on as for any event. */
   sharedSend(make: (userId: string) => ServerEventInput | null) {
     for (const ws of this.sockets) {
-      const ev = make(ws.data.user)
-      if (!ev) continue
+      const made = make(ws.data.user)
+      if (!made) continue
+      const ev = this.withLevel(made, ws.data.user)
       const full = { ...ev, seq: ++this.seq, at: Date.now() }
       ServerEvent.parse(full)
       ws.send(JSON.stringify(full))
@@ -9975,6 +10130,12 @@ export class MockServer {
         })
       }
       const to = s.runner ?? s.by.id
+      // people messages go to everyone who sees the chat (server/src/chat/people-messages.ts)
+      if (ev.type === 'chat.people') {
+        const p = project(s)
+        const sees = new Set([s.by.id, ...(p ? this.sharedAudience(p).map((u) => u.id) : this.peopleAudience(chatId as string))])
+        return this.sharedSend((uid) => (sees.has(uid) ? ev : null))
+      }
       if (ev.type === 'message.delta' || ev.type === 'message.step' || ev.type === 'message.done') {
         const p = project(s)
         const sees = new Set(p ? this.sharedAudience(p).map((u) => u.id) : [])
@@ -10279,6 +10440,9 @@ export class MockServer {
       const parentId = after ? newestUnder(after) : c.body.parentId ?? this.activeLeaf.get(chat.id) ?? null
       const user = this.message({ chatId: chat.id, role: 'user', parentId, content: c.body.content, attachments, author: { id: c.user.id, name: c.user.name } })
       ;(user as Message & { cmid?: string }).cmid = c.body.clientMessageId
+      // a group chat's quote (답장) and mentions, as the server keeps them
+      if (c.body.replyTo) { const q = this.quoteOf(chat.id, c.body.replyTo); if (!q) fail('not_found', 404); user.replyTo = q! }
+      if (c.body.mentions?.length) user.mentions = c.body.mentions
       return started(user, this.sharedTurn(chat, c.user, c.body.content, user.id))
     })
     over('regenerate', (c, base) => {
