@@ -124,21 +124,30 @@ describe('placeFacts and explicitPlaceAsk: the place and the exclusions', () => 
     expect(placeFacts(h.ctx.db, chatOf('alice'), 'users/alice').names).toEqual([])
   })
 
-  const execOf = (said: string, o: { shared?: boolean; otherAuthors?: boolean; roomsSeen?: boolean; othersWords?: boolean; clientKind?: string; autoSent?: boolean; restricted?: boolean } = {}) => {
+  const execOf = (said: string, o: { shared?: boolean; guest?: boolean; otherAuthors?: boolean; roomsSeen?: boolean; othersWords?: boolean; clientKind?: string; autoSent?: boolean; restricted?: boolean; askedIn?: boolean } = {}) => {
     const chatId = chatOf('alice')
+    const userMessageId = messageIn(chatId, said, { autoSent: o.autoSent })
     return {
-      spec: { userId: 'alice', chatId, turnId: turnIn(chatId, 'alice'), userMessageId: messageIn(chatId, said, { autoSent: o.autoSent }), clientKind: o.clientKind ?? 'web', locale: 'ko' },
-      rt: h.rt(), shared: o.shared ? { kind: 'project' } : null, otherAuthors: !!o.otherAuthors, roomsSeen: !!o.roomsSeen, othersWords: !!o.othersWords,
-      restricted: !!o.restricted, templateRun: false,
+      spec: { userId: 'alice', chatId, turnId: turnIn(chatId, 'alice'), userMessageId, clientKind: o.clientKind ?? 'web', locale: 'ko' },
+      rt: h.rt(), shared: o.shared || o.guest ? { kind: 'project' } : null, otherAuthors: !!o.otherAuthors, roomsSeen: !!o.roomsSeen, othersWords: !!o.othersWords,
+      restricted: !!o.restricted, templateRun: false, guestAmong: () => !!o.guest,
+      ...(o.askedIn ? { askedIn: { turnId: uuidv7(), userMessageId, assistantId: uuidv7() } } : {}),
     } as unknown as Parameters<typeof explicitPlaceAsk>[0]
   }
-  test('the person\'s own chat with nobody else\'s words: skipped; every exclusion keeps the card', () => {
+  test('the person\'s own chat, or a project or shared chat only they wrote in: skipped; every exclusion keeps the card', () => {
     const said = '팀원들도 볼 수 있게 저장해줘'
     expect(explicitPlaceAsk(execOf(said), 'shared')).toBe(true)
-    expect(explicitPlaceAsk(execOf(said, { shared: true }), 'shared')).toBe(false)
+    // a project or shared chat nobody else wrote in, and content someone else wrote (a page, a teammate's file): the place
+    // is still the person's own words (docs/decisions/20261210-asks-person-already-asked.md)
+    expect(explicitPlaceAsk(execOf(said, { shared: true }), 'shared')).toBe(true)
+    expect(explicitPlaceAsk(execOf(said, { othersWords: true }), 'shared')).toBe(true)
+    expect(explicitPlaceAsk(execOf(said, { shared: true, guest: true }), 'shared')).toBe(false)
     expect(explicitPlaceAsk(execOf(said, { otherAuthors: true }), 'shared')).toBe(false)
+    expect(explicitPlaceAsk(execOf(said, { askedIn: true }), 'shared')).toBe(false)
+    // a room read: only a save may opt in (its file is the one the person asked for)
     expect(explicitPlaceAsk(execOf(said, { roomsSeen: true }), 'shared')).toBe(false)
-    expect(explicitPlaceAsk(execOf(said, { othersWords: true }), 'shared')).toBe(false)
+    expect(explicitPlaceAsk(execOf(said, { roomsSeen: true }), 'shared', { afterRooms: true })).toBe(true)
+    expect(explicitPlaceAsk(execOf(said, { roomsSeen: true, otherAuthors: true }), 'shared', { afterRooms: true })).toBe(false)
     expect(explicitPlaceAsk(execOf(said, { clientKind: 'schedule' }), 'shared')).toBe(false)
     expect(explicitPlaceAsk(execOf(said, { clientKind: 'slack' }), 'shared')).toBe(false)
     expect(explicitPlaceAsk(execOf(said, { restricted: true }), 'shared')).toBe(false)

@@ -195,6 +195,7 @@ import { namedPaths, NO_OUTSIDE_TOOLS, OWN_CHAT_TEAM_TOOLS, OWN_WORDS_TOOLS, ROO
 import { auditOnceUse, authorsWrite, everyoneWrites, folderAudience, folderId, grantFor, grantsOn, readersOf, ruledBetween, within } from '../rooms/ai-grants'
 import { privateToMe, sharedWithAnyoneAt } from '../files/share-readers'
 import { madeInChat, wholeSavedInTurn } from './shared-actions'
+import { explicitPlaceAsk } from './explicit-place'
 import { TYPED_COLS, typedText, typedTextOf, type TypedRow } from './typed-text'
 import { wouldSeeFrom } from '../rooms/history'
 import { isOwnerOrAdmin, roomRow } from '../rooms/store'
@@ -5842,6 +5843,10 @@ export class TurnExec {
     // people who would newly see it are all people of this chat (docs/decisions/20261123-do-then-undo.md); the file keeps
     // its versions and the trash
     if (!binding && call && call.main !== false && this.ownProjectSave(need)) return null
+    // the person's own message of this turn asked to save there and named the place (chat/explicit-place.ts): they chose
+    // who sees it (docs/decisions/20261210-asks-person-already-asked.md), also after a room read; never with another
+    // person's words in the chat or a guest here
+    if (!binding && call && call.main !== false && explicitPlaceAsk(this, need.dir, { afterRooms: true })) return null
     // a scheduled run: its task's card may have said yes to saving there (chat/schedule-cover.ts); `call` is the tool call
     // that saves (its claim on an absent path, its step); only the tools a card may cover (never save_url, a video or
     // anything else that saves)
