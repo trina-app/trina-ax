@@ -29,6 +29,15 @@
     read-only, the asker can still write there, it was cut off in the last 6 hours, it is not a Slack question or a
     scheduled run, and fewer than 3 continues in a row were cut off again. Otherwise the answer shows a neutral note
     with **이어서 하기**, which continues with the same context. Never an empty answer, never "send it again".
+  - The continue passes the same checks as the person's own send (chat/send-gates.ts, shared with routes/chats.ts): a
+    guest's AI on, their block budget not used up, the chat's engine or the team default when it is off; with every
+    usable engine off it does not start. A failed check leaves 이어서 하기.
+  - "Cut off in the last 6 hours" counts from the answer's last save (`turns.cut_activity_at`, written by start-up
+    recovery for a stop the server did not see), never from the next start: a Mac off over the weekend resumes nothing.
+  - Each cut-off answer is looked at by one resume pass only (`turns.resume_tried_at`): a launcher that comes back
+    later never continues an answer an earlier pass left to the person.
+  - Cards still waiting under the cut answer close when the continue starts (a press meanwhile would run the action a
+    second time); the AI is told which calls were not done and asks again once if the work still needs them.
   - The update still waits for running answers first (`mycel-ctl update --max-wait`, 1800 s; 600 s hosted): the stop
     is the last resort. The wait is not made longer: continuing is the fix, and a longer wait only delays every
     update on a busy server.
@@ -41,4 +50,4 @@
   not long after, not in the trash, not after a chain), `tests/unit/update-interrupts-answers.test.ts` (the update and
   launcher stops, now with the continue after them).
 - **Version impact:** minor (new behaviour: cut-off answers continue by itself; new optional `Message.cutOff` and
-  `Message.resumed`; no migration).
+  `Message.resumed`; additive migration 709).

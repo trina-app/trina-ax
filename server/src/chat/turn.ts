@@ -1887,7 +1887,7 @@ export class TurnExec {
     // another person's question this message closed unanswered (QA S-125): their request is named, not dropped
     const closedQ = this.shared ? closedQuestionNote(spec.closedOthers ?? []) : ''
     // the person's own waiting cards this message closed (they wrote instead of answering): each call declined
-    const movedQ = movedOnNote(spec.movedOn ?? [])
+    const movedQ = movedOnNote(spec.movedOn ?? [], cutByStop ? 'restart' : 'typed')
     // a waiting call's card of this person still open here (the person wrote instead of pressing it): the AI points to it
     // cards of the answer before whose results never reached the AI (it was stopped or ended meanwhile): what each came to
     let earlierQ = ''

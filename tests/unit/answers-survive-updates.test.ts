@@ -139,6 +139,100 @@ describe('after a restart', () => {
   })
 })
 
+describe('the checks a send passes, and what is left waiting', () => {
+  const cutErr = JSON.stringify({ code: 'unavailable', message: 'x', params: { reason: 'updating' } })
+  /** an answer an update cut off moments ago, as the stop leaves it (status, error, ended_at) */
+  const justCut = async () => {
+    const chat = await newChat()
+    const db = h.ctx.db
+    const u = uuidv7(), a = uuidv7(), t = uuidv7(), now = new Date().toISOString()
+    db.query("INSERT INTO messages (id, chat_id, role, author_id, content, status, client_message_id) VALUES (?, ?, 'user', 'alice', 'Send the offer', 'done', ?)").run(u, chat.id, cm())
+    db.query("INSERT INTO messages (id, chat_id, parent_id, role, content, status, error, turn_id, engine, updated_at) VALUES (?, ?, ?, 'assistant', 'Drafted the offer. ', 'error', ?, ?, 'claude-code', ?)").run(a, chat.id, u, cutErr, t, now)
+    db.query("INSERT INTO turns (id, chat_id, user_id, engine, status, message_id, user_message_id, queued_at, started_at, ended_at, client_kind) VALUES (?, ?, 'alice', 'claude-code', 'interrupted', ?, ?, ?, ?, ?, 'web')").run(t, chat.id, a, u, now, now, now)
+    db.query('UPDATE chats SET active_leaf_id = ? WHERE id = ?').run(a, chat.id)
+    return { chatId: chat.id, a, t }
+  }
+  const leftForPerson = async (x: { chatId: string; a: string }) => {
+    expect((h.ctx.db.query('SELECT COUNT(*) n FROM turns WHERE chat_id = ?').get(x.chatId) as { n: number }).n).toBe(1)
+    expect((await messages(x.chatId)).find((m) => m.id === x.a)).toMatchObject({ status: 'error', cutOff: 'update' })
+  }
+
+  test('a crash long ago (a Mac off over the weekend): measured from the answer\'s last save, not from the next start', async () => {
+    const chat = await newChat()
+    const db = h.ctx.db
+    const u = uuidv7(), a = uuidv7(), t = uuidv7(), friday = new Date(Date.now() - 60 * 3600_000).toISOString()
+    db.query("INSERT INTO messages (id, chat_id, role, author_id, content, status, client_message_id) VALUES (?, ?, 'user', 'alice', 'Weekend research', 'done', ?)").run(u, chat.id, cm())
+    db.query("INSERT INTO messages (id, chat_id, parent_id, role, content, status, turn_id, engine, updated_at) VALUES (?, ?, ?, 'assistant', 'Half way ', 'streaming', ?, 'claude-code', ?)").run(a, chat.id, u, t, friday)
+    db.query("INSERT INTO turns (id, chat_id, user_id, engine, status, message_id, user_message_id, queued_at, started_at, client_kind) VALUES (?, ?, 'alice', 'claude-code', 'running', ?, ?, ?, ?, 'web')").run(t, chat.id, a, u, friday, friday)
+    db.query('UPDATE chats SET active_leaf_id = ? WHERE id = ?').run(a, chat.id)
+    await h.rt().recover()
+    expect(turnRow(t).status).toBe('interrupted')
+    expect((db.query('SELECT cut_activity_at FROM turns WHERE id = ?').get(t) as { cut_activity_at: string }).cut_activity_at).toBe(friday)
+    expect((db.query('SELECT COUNT(*) n FROM turns WHERE chat_id = ?').get(chat.id) as { n: number }).n).toBe(1)
+    expect((await messages(chat.id)).find((m) => m.id === a)).toMatchObject({ content: 'Half way ', cutOff: 'restart' })
+  })
+
+  test('a guest whose AI is off: no continue, the answer keeps 이어서 하기', async () => {
+    const x = await justCut()
+    h.ctx.db.query("UPDATE users SET guest = 1 WHERE id = 'alice'").run()
+    try { expect(h.rt().resumeCutOff()).toEqual([]) } finally { h.ctx.db.query("UPDATE users SET guest = 0 WHERE id = 'alice'").run() }
+    await leftForPerson(x)
+  })
+
+  test('a used-up block budget: no continue', async () => {
+    const x = await justCut()
+    h.ctx.db.query("INSERT INTO budgets (id, subject_type, subject_id, period, limit_usd, limit_tokens, action) VALUES ('b-resume', 'user', 'alice', 'month', 0, 1, 'block')").run()
+    try { expect(h.rt().resumeCutOff()).toEqual([]) } finally { h.ctx.db.query("DELETE FROM budgets WHERE id = 'b-resume'").run() }
+    await leftForPerson(x)
+  })
+
+  test('the chat\'s engine switched off: on the team default like a send; with that off too, left to the person', async () => {
+    const { setEnginesEnabled, updateTeamSettings, getTeamSettings } = await import('../../server/src/admin/settings')
+    const before = getTeamSettings(h.ctx.db).defaultEngine
+    // the team default is off too: no continue (it would only fail in the chat)
+    const off = await justCut()
+    setEnginesEnabled(h.ctx.db, { 'claude-code': false })
+    try { expect(h.rt().resumeCutOff()).toEqual([]) } finally { setEnginesEnabled(h.ctx.db, { 'claude-code': true }) }
+    await leftForPerson(off)
+    // the team default is on: it goes on there, as a send would
+    const x = await justCut()
+    updateTeamSettings(h.ctx.db, { defaultEngine: 'codex' })
+    setEnginesEnabled(h.ctx.db, { 'claude-code': false })
+    let started: string[] = []
+    try { started = h.rt().resumeCutOff() } finally { setEnginesEnabled(h.ctx.db, { 'claude-code': true }); updateTeamSettings(h.ctx.db, { defaultEngine: before }) }
+    expect(started).toHaveLength(1)
+    const t = h.ctx.db.query('SELECT engine, message_id FROM turns WHERE id = ?').get(started[0]!) as { engine: string; message_id: string }
+    expect(t.engine).toBe('codex')
+    await alice.next('message.done', (f) => f.data.messageId === t.message_id, 20_000)
+    expect(x.chatId).toBeTruthy()
+  })
+
+  test('a card still waiting under the cut answer closes when it goes on, and the AI is told to ask again', async () => {
+    const x = await justCut()
+    h.ctx.db.query("INSERT INTO open_questions (request_id, chat_id, message_id, turn_id, user_id, request, created_at, call_tool, call_args) VALUES ('rq-resume-1', ?, ?, ?, 'alice', ?, ?, 'gmail_send', ?)")
+      .run(x.chatId, x.a, x.t, JSON.stringify({ kind: 'confirm', requestId: 'rq-resume-1' }), new Date().toISOString(), JSON.stringify({ to: 'buyer@example.com' }))
+    const started = h.rt().resumeCutOff()
+    expect(started).toHaveLength(1)
+    // gone at once: no press can send it a second time while the continue runs
+    expect(h.ctx.db.query("SELECT COUNT(*) n FROM open_questions WHERE request_id = 'rq-resume-1'").get()).toEqual({ n: 0 })
+    const t = h.ctx.db.query('SELECT message_id FROM turns WHERE id = ?').get(started[0]!) as { message_id: string }
+    const done = await alice.next('message.done', (f) => f.data.messageId === t.message_id, 20_000)
+    expect(done.data.message.content).toContain('<cards_closed>')
+    expect(done.data.message.content).toContain('closed when the server restarted and this answer went on')
+    expect(done.data.message.content).toContain('gmail_send')
+  })
+
+  test('a later pass (the launcher back again) never looks at an answer an earlier pass left to the person', async () => {
+    const x = await justCut()
+    h.ctx.db.query("UPDATE users SET guest = 1 WHERE id = 'alice'").run()
+    try { expect(h.rt().resumeCutOff()).toEqual([]) } finally { h.ctx.db.query("UPDATE users SET guest = 0 WHERE id = 'alice'").run() }
+    expect((h.ctx.db.query('SELECT resume_tried_at FROM turns WHERE id = ?').get(x.t) as { resume_tried_at: string | null }).resume_tried_at).toBeTruthy()
+    // the AI is on again: still nothing by itself (the person has 이어서 하기)
+    expect(h.rt().resumeCutOff()).toEqual([])
+    await leftForPerson(x)
+  })
+})
+
 describe('the pieces', () => {
   test('the continue id says its cause, and only a server-sent row is a quiet line', () => {
     expect(resumedOf(resumeCid('t1', 'update'))).toBe('update')

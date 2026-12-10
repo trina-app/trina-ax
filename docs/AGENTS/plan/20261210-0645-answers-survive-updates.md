@@ -7,7 +7,7 @@
   native/cmd/mycel-ctl (wording). Why: the chat turn runtime owns start-up recovery and the server stop
   (docs/REPOSITORY-RULES.md).
 - Version impact: minor (a new behaviour people see: a cut-off answer goes on by itself after a server restart, a new
-  optional `Message.resumed` field; no migration, no breaking API change)
+  optional `Message.resumed` field; additive migration 709, no breaking API change)
 
 ## Goal
 
@@ -75,7 +75,7 @@ that ran; queued ones keep their path).
 - Shared chats: the continue turn runs as the original asker (their own session, the same read checks as any turn).
 - Loops: only answers still the active leaf; at most 3 automatic continues in a row.
 - Older apps: `resumed` is optional; they show the server message as a plain message.
-- No migration.
+- Migration 709 (additive, review round 1): `turns.cut_activity_at`, `turns.resume_tried_at`.
 
 ## Tests
 
@@ -93,5 +93,8 @@ Built as planned. Differences:
 - The continue message is `auto_sent` (only the server sets it), so a client cannot make its own message look like the
   quiet line.
 - Chrome extension 0.16.11: it bundles the shared Message contract.
+- Review round 1 (grade B): the continue passes the send's checks (chat/send-gates.ts: guest AI, budget, engine);
+  the 6-hour window counts from the answer's last save (migration 709 `cut_activity_at`); one resume pass per cut-off
+  answer (`resume_tried_at`); cards waiting under the cut answer close when it goes on and the AI asks again once.
 - Pre-existing, not from this change: `tests/security/r4b-office-*` fail on this Mac on plain dev too (the socket path
   is longer than macOS allows in a worktree).

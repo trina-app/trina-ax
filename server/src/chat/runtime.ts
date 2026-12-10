@@ -29,6 +29,7 @@ import { ChatStore, type ChatRow, type MessageRow } from './store'
 import { LocalEngines, safeModel, type EngineProvider } from './engines'
 import { STALL_TIMEOUT_MS, TurnExec, composeMessage, settleWaitingStep, type LauncherStop, type TurnSpec } from './turn'
 import { engineError, tr } from './i18n'
+import { sendGates } from './send-gates'
 import { cutOffReason, RESUME_CHAIN_MAX, RESUME_WINDOW_MS, resumeCause, resumeCid, resumedOf } from './restart-resume'
 import { forgetPurgedChats, launcherSockOf, retryPendingForgets } from './forget'
 import { effectiveConcurrency, memoryAdmission } from '../system/limits'
@@ -1229,7 +1230,10 @@ export class ChatRuntime {
       // typing instead of answering a permission prompt does in Claude Code (docs/decisions/20261128-stale-approval-
       // cards.md). Not an answer to a card (a press), a scheduled run, a question from Slack or a turn the server starts:
       // nobody moved on there. Another person's message in a shared chat leaves them: only the asker decides their card
-      const movedOnBy = o.user && !o.scheduled && !o.autoSent && !o.answered?.length && !questionsWaitInCall(o.clientKind) ? o.userId : null
+      // The server's continue after a restart (autoSent) closes the asker's cards still waiting under the cut answer too:
+      // the continue goes on from there, and a press on one meanwhile would do its action a second time (the AI is told
+      // which ones closed and asks again if it still needs them: open-questions.ts movedOnNote 'restart')
+      const movedOnBy = o.user && !o.scheduled && (o.autoSent || (!o.answered?.length && !questionsWaitInCall(o.clientKind))) ? o.userId : null
       closedQuestions = closeChatQuestions(this.db, chat.id, userMessageId || null, movedOnBy)
       assistantId = this.store.insertMessage({ chatId: chat.id, parentId: userMessageId, role: 'assistant', authorId: null, content: '', status: 'streaming',
         turnId, engine, model })
@@ -1294,7 +1298,8 @@ export class ChatRuntime {
     try {
     for (const q of closedQuestions) this.hub.publish(q.userId, { type: 'turn.request.closed', data: { turnId: q.turnId, requestId: q.requestId, reason: q.answered ? 'answered' : 'turn_ended' } })
     // the step under the asking answer stops waiting and says the person went past it ("답하지 않고 넘어가서 하지 않았어요")
-    for (const m of movedOn) settleWaitingStep(this, m.userId, m.messageId, m.tool, 'moved_on')
+    // (the server's continue: nobody went past it, the step just stops waiting)
+    for (const m of movedOn) settleWaitingStep(this, m.userId, m.messageId, m.tool, o.autoSent ? null : 'moved_on')
     if (o.scheduled) this.publishChat(o.userId, chat.id, 'created')
     if (userMessage) this.hub.publish(o.userId, { type: 'message.created', data: { chatId: chat.id, message: userMessage } })
     this.hub.publish(o.userId, { type: 'message.created', data: { chatId: chat.id, message: assistantMessage } })
@@ -1517,7 +1522,8 @@ export class ChatRuntime {
     const why = getSetting<string>(this.db, STOPPED_FOR_UPDATE) ? 'updating' : 'interrupted'
     this.db.transaction(() => { for (const t of running) {
       const locale = this.userLocale(t.user_id)
-      this.db.query("UPDATE turns SET status = 'interrupted', ended_at = ?, error = 'interrupted' WHERE id = ?").run(now, t.id)
+      // (the answer's last save is its last sign of life: "cut off in the last hours" counts from it, chat/restart-resume.ts)
+      this.db.query("UPDATE turns SET status = 'interrupted', ended_at = ?, error = 'interrupted', cut_activity_at = COALESCE((SELECT updated_at FROM messages WHERE id = turns.message_id), started_at, ?) WHERE id = ?").run(now, now, t.id)
       if (t.message_id) {
         // a step still running when the process went (a command, a render): stopped, not failed, and the line says so
         const cutSteps = stopRunningSteps(this.db, t.message_id, now)
@@ -1606,23 +1612,31 @@ export class ChatRuntime {
     const rows = this.db.query(`SELECT t.id, t.chat_id, t.user_id, t.message_id, t.user_message_id, t.window_id, t.client_kind, t.engine, t.model, t.effort, t.session_id, m.error
       FROM turns t JOIN messages m ON m.id = t.message_id JOIN chats c ON c.id = t.chat_id JOIN users u ON u.id = t.user_id
       WHERE t.status = 'interrupted' AND m.status = 'error' AND c.deleted_at IS NULL AND c.active_leaf_id = t.message_id
-        AND u.status = 'active' AND u.deleted_at IS NULL AND t.ended_at >= ?
+        AND u.status = 'active' AND u.deleted_at IS NULL AND t.resume_tried_at IS NULL
+        AND COALESCE(t.cut_activity_at, t.ended_at) >= ?
         AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.parent_id = t.message_id)
       ORDER BY t.ended_at, t.id`).all(since) as { id: string; chat_id: string; user_id: string; message_id: string; user_message_id: string | null; window_id: string | null
         client_kind: string | null; engine: string; model: string | null; effort: string | null; session_id: string | null; error: string | null }[]
     const started: string[] = []
+    const tried = this.db.query('UPDATE turns SET resume_tried_at = ? WHERE id = ?')
     for (const t of rows) {
       const reason = cutOffReason(t.error)
-      if (!reason || t.client_kind === 'slack' || t.client_kind === 'schedule') continue
+      if (!reason) continue
+      // looked at once: a later pass (the launcher back again) leaves it to the person, whatever happens below
+      tried.run(new Date(now).toISOString(), t.id)
+      if (t.client_kind === 'slack' || t.client_kind === 'schedule') continue
       if (this.activeTurn(t.chat_id) || this.endingUnconfirmed(t.chat_id)) continue
       if (this.resumeChain(t.user_message_id) >= RESUME_CHAIN_MAX) { this.log.info('answer cut off again: left for the person to continue', { turn: t.id }); continue }
       const cause = resumeCause(reason)
       try {
-        // the same gate as the person's own send (not in the trash, not read-only, they still see it)
+        // the same gates as the person's own send (chat/send-gates.ts): not in the trash or read-only and they still see
+        // it, a guest's AI on, their budget not used up, the chat's engine or the team default when it is switched off
         const chat = chatFor(this, t.user_id, t.chat_id, 'continue').row
         const locale = this.userLocale(t.user_id)
+        const role = (this.db.query('SELECT role FROM users WHERE id = ?').get(t.user_id) as { role: string } | null)?.role ?? 'member'
+        const { engine, model, effort, substitutedFrom } = sendGates(this.ctx, (e) => this.defaultModelFor(e), { id: t.user_id, role }, chat, locale)
         const r = this.createTurn({ chat, userId: t.user_id, locale, windowId: t.window_id, clientKind: t.client_kind, sessionId: t.session_id,
-          engine: t.engine === 'codex' || t.engine === 'api' ? t.engine : 'claude-code', model: t.model, effort: effortOf(t.effort),
+          engine, model, effort, ...(substitutedFrom ? { substitutedFrom } : {}),
           user: { parentId: t.message_id, content: tr('resumeMessage', locale), attachments: [], clientMessageId: resumeCid(t.id, cause) },
           recovered: true, autoSent: true })
         started.push(r.turnId)
