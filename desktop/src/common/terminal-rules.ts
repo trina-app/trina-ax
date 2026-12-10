@@ -13,7 +13,7 @@
 // A rule is never offered for what it could not show in full: runners of code get exact lines only, installs and
 // shells with -c are asked every time, and a part whose paths or flags leave the folder is asked.
 import { spawnSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
 import { bindReadOnly, PS_OFFER_CMDLETS, PS_PATH_CMDLETS, PS_PIPE_SHAPERS, psCommand, psLine, psOfferParamRefused, psReadOnly, psTakesPath, realWinFs, winDriveFolder, winPathsInside, winWithin, type PsWord, type WinFs } from './terminal-rules-ps'
@@ -205,7 +205,10 @@ function lex(line: string, parens = false): Tok[] | null {
             j += m[0].length - 1
             continue
           }
-          if (d === '`' || d === '!') return null
+          // `!` inside double quotes: only where no shell reads a history designator after it (`"!.env*"`, `"!/x"`); the
+          // AI's tabs turn history expansion off anyway (common/terminal-ai-shell.ts, historyOffLine)
+          if (d === '!' && !/^[./" =]/.test(line[j + 1] ?? '')) return null
+          if (d === '`') return null
           if (d === '\\') {
             const e = line[j + 1]
             if (e === undefined) return null
@@ -1233,7 +1236,7 @@ export const SECRET_PLACES: readonly string[] = [
   '.psql_history', '.mysql_history', '.lesshst', '.viminfo', '.tfx', '.wrangler', '.vercel', '.fly', '.supabase', '.stripe', '.netlify', '.heroku', '.config/glab-cli',
   '.config/trina', '.config/gws', '.config/configstore', '.config/stripe', '.config/netlify', '.config/vercel', '.config/heroku', '.config/hub', '.config/Slack',
   '.config/discord', '.config/Code/User/globalStorage', '.config/Cursor/User/globalStorage', '.local/share/password-store', '.terraformrc', '.boto', '.s3cfg',
-  '.config/.wrangler', '.local/share/fish/fish_history', '.zhistory', '.zsh_sessions', '.config/rclone', '.oci', '.config/sops', '.config/hcloud', '.config/doctl',
+  '.config/.wrangler', '.local/share/fish/fish_history', '.config/fish/fish_history', '.zhistory', '.zsh_sessions', '.config/rclone', '.oci', '.config/sops', '.config/hcloud', '.config/doctl',
   '.config/gcloud', '.config/gh', '.config/op', '.config/google-chrome', '.config/chromium', '.config/BraveSoftware', '.config/microsoft-edge', '.config/vivaldi',
   '.local/share/keyrings',
   // Mac
@@ -1254,7 +1257,7 @@ export const SECRET_PLACES: readonly string[] = [
 
 /** file names that hold secrets wherever they are: `.env` and `.env.*` (not the examples), credentials, keys and
  * certificates with their private part, ssh keys, password files */
-const SECRET_NAME = /^(\.env(\.(?!(example|sample|template|dist|defaults)$)[^/]*)?|credentials([._-].*)?|id_(rsa|ed25519|ecdsa|dsa|ecdsa_sk|ed25519_sk)([._-].*)?|\.netrc|_netrc|\.git-credentials|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|secrets?\.(json|ya?ml|toml|env)|\.dev\.vars|.*\.tfvars(\.json)?|terraform\.tfstate.*|.*\.(pem|key|p12|pfx|keystore|jks|kdbx|ppk|asc|gpg))$/i
+const SECRET_NAME = /^(\.env(\.(?!(example|sample|template|dist|defaults)$)[^/]*)?|(.*[._-])?credentials(?!.*\.(ts|tsx|js|jsx|mjs|cjs|py|rb|go|rs|java|kt|swift|cs|php|md|mdx|html|css|scss|map|br|gz|snap|sql|sh|ps1|svg|png|jpg|webp|lock)$)([._-].*)?|id_(rsa|ed25519|ecdsa|dsa|ecdsa_sk|ed25519_sk)([._-].*)?|\.netrc|_netrc|\.git-credentials|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|secrets?\.(json|ya?ml|toml|env)|\.dev\.vars|credential\.json|service[-_]?account.*\.json|.*sa[-_]key.*\.json|credentials\w*\.(json|ya?ml|toml|ini|csv|xml|txt|env|key|enc)|.*\.tfvars(\.json)?|terraform\.tfstate.*|.*\.(pem|key|p12|pfx|keystore|jks|kdbx|ppk|asc|gpg))$/i
 
 const slashes = (p: string) => p.replace(/\\/g, '/')
 const fold = (p: string) => slashes(p).toLowerCase().replace(/\/+$/, '')
@@ -1272,8 +1275,31 @@ export function secretPath(abs: string, roots: readonly string[]): boolean {
   if (roots.some((r) => underFold(abs, r))) return true
   // folders named after a tool's sign-in with a suffix (`~/.config/gws-claude-…`)
   if (/\/\.config\/gws[^/]*(\/|$)/i.test(slashes(abs))) return true
+  return secretName(abs)
+}
+
+/** A secret's file by its name (the last step of `abs`): an armored `.asc` that starts as a public key or a signature
+ * is not (read from its first line), any other `.asc` is */
+function secretName(abs: string): boolean {
   const last = slashes(abs).split('/').filter(Boolean).pop() ?? ''
-  return SECRET_NAME.test(last)
+  if (!SECRET_NAME.test(last)) return false
+  // an armored `.asc`: public (a key or a signature) when it starts as one and holds no private key anywhere; a file up
+  // to 1 MB, a regular one (through a link by where it goes), read in chunks; anything else counts
+  if (/\.asc$/i.test(last)) {
+    try {
+      const st = statSync(abs)
+      if (st.isFile() && st.size <= 1_000_000) {
+        const fd = openSync(abs, 'r')
+        try {
+          const b = Buffer.alloc(64 * 1024)
+          let text = ''
+          for (let at = 0; at < st.size;) { const n = readSync(fd, b, 0, b.length, at); if (n <= 0) break; text += b.subarray(0, n).toString('latin1'); at += n }
+          if (/^-----BEGIN PGP (PUBLIC KEY BLOCK|SIGNATURE)-----/.test(text) && !/PRIVATE KEY/.test(text)) return false
+        } finally { closeSync(fd) }
+      }
+    } catch { /* not readable here: a secret */ }
+  }
+  return true
 }
 
 /** Does a walk that starts at `root` reach a secret place (one of them is inside it), or start at the home folder or
@@ -1580,64 +1606,146 @@ function contentWalkSafe(w: readonly Word[], cwd: string, home: string): boolean
   return true
 }
 
-/** at most this many entries are looked at under a content walk's start (more: asked) */
-const WALK_SCAN_MAX = 20_000
+/** a content walk's secret scan looks at no more than this many entries, for no longer than this (more: asked) */
+const WALK_SCAN_MAX = 400_000
+const WALK_SCAN_MS = 2500
 
-/** Every file with a secret's name under `root` (not through links: neither grep -r nor rg follows them) is left out
- * by the line's excludes: grep's `--exclude=GLOB` / `--exclude-dir=GLOB`, rg's `-g '!GLOB'` / `--glob=!GLOB`
- * (by the name, as both match it); rg also leaves hidden names out unless `--hidden`, `-.` or `-uu` is given. A tree
- * too big to look through asks. */
+/** Every file with a secret's name that the walk would read under `root` (not through links: neither grep -r nor rg
+ * follows them) is left out by the line's excludes: grep's `--exclude=GLOB` / `--exclude-dir=GLOB`, rg's `-g '!GLOB'`
+ * / `--glob=!GLOB` (by the name or the path under the start, files and folders alike for rg). What the tool skips by
+ * itself is skipped here too: rg leaves out `.git` and, in a git repository with no `.ignore`/`.rgignore` (which can
+ * bring an ignored file back), what git ignores (asked from git itself, sealed) unless `-u`, `--no-ignore` or
+ * `--no-ignore-vcs`; grep skips nothing. Hidden files count (`-uu` brings them back to rg). Any include (`--include`,
+ * an rg glob without `!`, a file type) makes the excludes not count. The scan looks only at names and stops at the
+ * first file left in; a tree too big to look through in time asks (re-review of #1345, follow-up). */
 function secretsLeftOut(root: string, cmd: string, w: Word[]): boolean {
   const vals = w.slice(1).map((x) => x.value)
   const excl: string[] = []
   const exclDir: string[] = []
-  let includes = false
+  /** include globs (rg -g without `!`, grep --include): only files one of them matches are read */
+  const incl: string[] = []
+  /** a file type, a case-folded or path include, an include of folders: what is read is not known here */
+  let unknownSet = false
+  let noIgnore = false
   for (let k = 0; k < vals.length; k++) {
     const v = vals[k]!
     if (cmd === 'rg') {
       const g = v.startsWith('--glob=') || v.startsWith('--iglob=') ? v.slice(v.indexOf('=') + 1) : (v === '-g' || v === '--glob' || v === '--iglob') ? vals[++k] ?? '' : v.startsWith('-g') && v.length > 2 ? v.slice(2) : null
-      // an include glob or a file type (rg: the last glob wins, and an include brings back what an exclude left out):
-      // nothing is left out for certain (re-review of #1345)
-      if (g !== null && !g.startsWith('!')) includes = true
-      if (g && g.startsWith('!') && !v.startsWith('--iglob')) excl.push(g.slice(1).replace(/^\*\*\//, ''))
-      if (/^(-t|--type|--type-add|--type-clear|-T|--type-not)(=|$)/.test(v) || /^-t./.test(v)) includes = true
+      // (an include glob overrides rg's ignore files and the excludes before it: the walk is read whole, and only what
+      // an include can match counts; re-review of #1352)
+      if (g !== null && !g.startsWith('!')) { if (v.startsWith('--iglob') || /[/{}[\]\\]/.test(g)) unknownSet = true; else incl.push(g) }
+      if (g && g.startsWith('!') && !v.startsWith('--iglob')) excl.push(g.slice(1).replace(/^\*\*\//, '').replace(/\/(\*\*)?$/, ''))
+      if (/^(-t|--type|--type-add|--type-clear|-T|--type-not)(=|$)/.test(v) || /^-t./.test(v)) unknownSet = true
+      if (/^-[a-zA-Z]*u/.test(v) || /^--(no-ignore|no-ignore-vcs|no-ignore-parent|no-ignore-dot|unrestricted|no-require-git)$/.test(v)) noIgnore = true
     } else {
       if (v.startsWith('--exclude=')) excl.push(v.slice(10))
-      if (v.startsWith('--exclude-dir=')) exclDir.push(v.slice(14))
-      // grep: with --include the last of them wins over an exclude (`--exclude='*' --include='.e*v'` reads .env)
-      if (/^--include(-dir)?(=|$)/.test(v)) includes = true
+      if (v.startsWith('--exclude-dir=')) exclDir.push(v.slice(14).replace(/\/$/, ''))
+      if (v.startsWith('--include=')) { const g = v.slice(10); if (/[{}[\]\\]/.test(g)) unknownSet = true; else incl.push(g) }
+      if (/^--include-dir(=|$)/.test(v) || v === '--include') unknownSet = true
     }
   }
-  const globRx = (g: string) => { try { return new RegExp('^' + g.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'su') } catch { return null } }
-  const ex = excl.map(globRx).filter((x): x is RegExp => !!x)
-  const exd = exclDir.map(globRx).filter((x): x is RegExp => !!x)
-  // (hidden names count for rg too: `-u -u`, a `.ignore` or `.rgignore` with `!.env` bring them in; re-review of #1345)
-  const hiddenToo = true
-  if (includes) { ex.length = 0; exd.length = 0 }
-  let left = WALK_SCAN_MAX
+  const globRx = (g: string) => { try { return new RegExp('^' + g.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]') + '$', 'su') } catch { return null } }
+  const including = incl.length > 0 || unknownSet
+  // with an include the excludes do not count (the last of them wins: `--exclude='*' --include='.e*v'`)
+  // (a glob with `{`, `[` or `\\` is read here only as far as `*` and `?`: such an include can match anything, such an
+  // exclude leaves nothing out for certain)
+  const plainGlob = (g: string) => !/[{}[\]\\]/.test(g)
+  const ex = including ? [] : excl.filter(plainGlob).map(globRx).filter((x): x is RegExp => !!x)
+  const exd = including ? [] : exclDir.filter(plainGlob).map(globRx).filter((x): x is RegExp => !!x)
+  const inc = incl.map(globRx)
+  /** a secret file this walk reads: not left out by an exclude, and (with includes) one an include matches */
+  const reads = (name: string, rel: string) => {
+    if (ex.some((r) => r.test(name) || (cmd === 'rg' && r.test(rel)))) return false
+    if (!including) return true
+    if (unknownSet || inc.some((r) => !r)) return true
+    return inc.some((r) => r!.test(name) || r!.test(rel))
+  }
+  const dirOut = (name: string, rel: string) => exd.some((r) => r.test(name)) || (cmd === 'rg' && (name === '.git' || ex.some((r) => r.test(name) || r.test(rel))))
   let st
   try { st = lstatSync(root) } catch { return true }
-  if (!st.isDirectory()) return !SECRET_NAME.test(root.split(/[\\/]/).pop() ?? '') || ex.some((r) => r.test(root.split(/[\\/]/).pop() ?? ''))
-  const walk = (dir: string): boolean => {
-    let names: string[]
-    try { names = readdirSync(dir) } catch { return true }
-    for (const name of names) {
-      if (--left < 0) return false
-      if (!hiddenToo && name.startsWith('.')) continue
-      const full = join(dir, name)
-      let s2
-      try { s2 = lstatSync(full) } catch { continue }
-      if (s2.isSymbolicLink()) continue
-      if (s2.isDirectory()) {
-        if (exd.some((r) => r.test(name))) continue
-        if (!walk(full)) return false
+  if (!st.isDirectory()) { const name = root.split(/[\\/]/).pop() ?? ''; return !secretName(root) || !reads(name, name) }
+  const deadline = Date.now() + WALK_SCAN_MS
+  let left = WALK_SCAN_MAX
+  /** false: a secret is read, or the tree is too big; true: none */
+  const walk = (dir: string, rel: string): boolean => {
+    let ents: import('node:fs').Dirent[]
+    try { ents = readdirSync(dir, { withFileTypes: true }) } catch { return true }
+    for (const e of ents) {
+      if (--left < 0 || Date.now() > deadline) return false
+      if (e.isSymbolicLink()) continue
+      const r = rel ? `${rel}/${e.name}` : e.name
+      if (e.isDirectory()) {
+        if (dirOut(e.name, r)) continue
+        if (!walk(join(dir, e.name), r)) return false
         continue
       }
-      if (SECRET_NAME.test(name) && !ex.some((r) => r.test(name))) return false
+      if (SECRET_NAME.test(e.name) && reads(e.name, r) && secretName(join(dir, e.name))) return false
     }
     return true
   }
-  return walk(root)
+  // rg in a git repository, with no include (an include reads ignored files too) and no -u/--no-ignore: what git does
+  // not ignore. Not when an ignore file of rg's own (.ignore, .rgignore) is there, also one git ignores, or in a
+  // folder above up to the repository's top (it can bring an ignored file back); a submodule or another repository
+  // inside is walked whole (re-review of #1352)
+  if (cmd === 'rg' && !noIgnore && !including) {
+    const listed = gitListed(root, false)
+    const ignored = listed ? gitListed(root, true) : null
+    const top = gitTopOf(root)
+    let rgIgnore = !listed || !ignored || !top
+    if (!rgIgnore) rgIgnore = [...listed!, ...ignored!].some((p) => /(^|\/)\.(ignore|rgignore)\/?$/.test(p))
+    // (rg reads them in every folder above, up to `/`)
+    if (!rgIgnore) for (let d = root; ; d = dirname(d)) {
+      if (exists(join(d, '.ignore')) || exists(join(d, '.rgignore'))) { rgIgnore = true; break }
+      if (dirname(d) === d) break
+    }
+    if (!rgIgnore) {
+      for (const p of listed!) {
+        if (--left < 0 || Date.now() > deadline) return false
+        const d = p.replace(/\/$/, '')
+        const segs = d.split('/')
+        if (segs.some((seg, i) => dirOut(seg, segs.slice(0, i + 1).join('/')))) continue
+        const full = join(root, d)
+        let ls
+        try { ls = lstatSync(full) } catch { continue }
+        if (ls.isSymbolicLink()) continue
+        // an untracked repository (`dir/`) or a submodule (a gitlink): every name in it
+        if (ls.isDirectory()) { if (!walk(full, d)) return false; continue }
+        const name = segs.at(-1)!
+        if (SECRET_NAME.test(name) && reads(name, d) && secretName(full)) return false
+      }
+      return true
+    }
+  }
+  return walk(root, '')
+}
+
+/** the top of the git repository `dir` is in (the nearest folder above with `.git`), or null */
+function gitTopOf(dir: string): string | null {
+  for (let d = dir; ; d = dirname(d)) {
+    if (exists(join(d, '.git'))) return d
+    if (dirname(d) === d) return null
+  }
+}
+
+/** What git lists under `root` (`ls-files --exclude-standard`, relative to `root`): with `ignored`, the paths it
+ * ignores (a folder as `dir/`), else what it does not (tracked, and untracked not ignored; an untracked repository
+ * as `dir/`). Run sealed (no global or system config, no fsmonitor, no hooks); null outside a repository or when git
+ * cannot answer. */
+function gitListed(root: string, ignored: boolean): string[] | null {
+  const program = gitProgram(root)
+  if (!program) return null
+  const env = gitSealedBase(process.env)
+  env.GIT_OPTIONAL_LOCKS = '0'
+  env.GIT_TERMINAL_PROMPT = '0'
+  const seal: (readonly [string, string])[] = [['core.fsmonitor', 'false'], ['core.pager', 'cat'], ...gitSeal()]
+  seal.forEach(([k, v], i) => { env[`GIT_CONFIG_KEY_${i}`] = k; env[`GIT_CONFIG_VALUE_${i}`] = v })
+  env.GIT_CONFIG_COUNT = String(seal.length)
+  const args = ignored ? ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'] : ['ls-files', '-z', '--cached', '--others', '--exclude-standard']
+  try {
+    const r = spawnSync(program, args, { cwd: root, env, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 128 * 1024 * 1024 })
+    if (r.error || r.status !== 0) return null
+    return r.stdout.split('\0').filter(Boolean)
+  } catch { return null }
 }
 
 /** at most this many names one glob may match for its matches to be checked */
@@ -1670,7 +1778,7 @@ function plainGlobs(n: Normal, cwd: string, home: string): Normal {
     if (names.length > GLOB_MAX) return false
     for (const name of names) {
       if (!rx.test(name)) continue
-      if (name.startsWith('-') || SECRET_NAME.test(name)) return false
+      if (name.startsWith('-') || (SECRET_NAME.test(name) && secretName(join(at, name)))) return false
       const full = join(at, name)
       try { if (lstatSync(full).isSymbolicLink()) return false } catch { return false }
       if (secretPath(full, roots)) return false

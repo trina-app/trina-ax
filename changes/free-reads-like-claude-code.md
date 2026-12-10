@@ -11,3 +11,5 @@
   chat's folder asks once per chat and direction (sending out of a shared chat still asks every time).
 - A search through folders (`grep -r`, `rg`) that would read `.env` or key files asks unless it leaves them out. Shell
   histories, command-line sign-ins and chat apps' data count as secret places too.
+- A search of a whole repository with `rg` now leaves out what git ignores (such as `node_modules`), as rg itself does,
+  so `rg -g '!.env*' word` runs at once in a large project.

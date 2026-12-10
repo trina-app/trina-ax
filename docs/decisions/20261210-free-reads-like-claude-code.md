@@ -40,7 +40,18 @@
   excludes (`grep --exclude=.env*`, `rg -g '!.env*'`), and the tree has at most 20 000 entries; else it asks. Hidden
   files count for rg too (`-u -u` or a `.ignore` with `!.env` bring them back), and any include (`grep --include`,
   `rg -g <glob>` without `!`, `-t`, `--type-add`) makes the excludes not count. Saved rules never cover such a walk
-  either (re-review of #1345). Listing walks (`find`, `ls -R`, `rg --files`) stay free. Windows
+  either (re-review of #1345). What the tool skips by itself is skipped by the scan too (follow-up): rg in a git
+  repository reads only what git does not ignore and never `.git` (unless `-u`, `--no-ignore`, `--no-ignore-vcs`, or a
+  `.ignore`/`.rgignore` that could bring a file back); grep skips nothing but `--exclude-dir`. The scan looks at names
+  only and stops at the first file left in (400 000 entries, 2.5 s). An include (rg glob without `!`, a file type,
+  grep `--include`) reads ignored files too, so the scan then walks everything and counts the secret files an include can
+  match. A `.ignore`/`.rgignore` anywhere rg would read it (also one git ignores, or above up to the repository's top)
+  and any submodule or repository inside mean a whole walk. `credentials` counts with any prefix or suffix except code
+  files; an `.asc` counts unless it starts as a public key or a signature and holds no private key (a regular file up
+  to 1 MB, read whole). A glob with `{`, `[` or `\` is read only as far as `*` and `?`: as an include it can match
+  anything, as an exclude it leaves nothing out. rg's `.ignore`/`.rgignore` count in every folder above, up to `/`.
+  Also secret: `credential.json`, `service-account*.json`, `*sa-key*.json`, `credentials*.json` and other data
+  extensions. Listing walks (`find`, `ls -R`, `rg --files`) stay free. Windows
   has no free content walk (its read-only cmdlets take no `-Recurse`), so it is at least as strict.
 - **Rule, rules and secrets:** no Always rule ever covers a part that names a secret place or a secret's file, and none
   is offered for it. In the home folder (or above) only exact rules are offered and matched, never a ` *` rule.
