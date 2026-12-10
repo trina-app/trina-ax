@@ -92,3 +92,18 @@ test('fit: two faces overlapped in one picture\'s box (a group chat among the DM
     expect((faces[0]!.style as unknown as Record<string, string>).width).toBe('32px')
   } finally { await one.unmount() }
 })
+
+test('here (a chat\'s header): the faces of who has the chat open now ringed in green in place of the page\'s ring, marked, their name on hover saying so; the others keep the page\'s ring', async () => {
+  const page = await mount(<FaceStack people={people.slice(0, 3)} count={3} tips size={24} here={{ ids: new Set(['alex', 'cho']), word: '지금 보고 있어요' }} testId="h" />)
+  try {
+    const faces = page.container.querySelectorAll('[data-testid="h-face"]')
+    expect(faces.map((f) => f.getAttribute('data-here') != null)).toEqual([true, false, true])
+    const ringOf = (f: FakeElement) => f.children[0]!.getAttribute('class') ?? ''
+    expect(ringOf(faces[0]!)).toContain('ring-ok')
+    expect(ringOf(faces[0]!)).not.toContain('ring-canvas ')
+    expect(ringOf(faces[1]!)).toContain('ring-canvas')
+    expect(ringOf(faces[1]!)).not.toContain('ring-ok')
+    // the same ring width: nothing moves (a ring is a shadow)
+    expect(faces.every((f) => ringOf(f).includes('ring-2'))).toBe(true)
+  } finally { await page.unmount() }
+})
