@@ -8806,6 +8806,8 @@ export const id: Record<MessageKey, string> = {
   "chat.group.placeholder": "Kirim pesan · @{ai} untuk memanggil {ai}",
   "chat.group.placeholderPeople": "Kirim pesan",
   "chat.group.callAi": "Panggil @{ai}",
+  "chat.group.aiAnswers": "{ai} akan menjawab",
+  "chat.group.cannotCallAi": "Anda tidak bisa memanggil {ai} di chat ini",
   "chat.group.notifyDefault": "Bawaan",
   "chat.group.reply": "Balas",
   "chat.group.replyingTo": "Membalas {name}",

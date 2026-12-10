@@ -97,7 +97,9 @@ export function QuoteBlock({ q, onJump, className }: { q: ReplyQuote; onJump?: (
 }
 
 /** The quote above the box while I write a reply: whose message and its start, ✕ takes it away. */
-export function ReplyChip({ q, onCancel }: { q: ReplyQuote; onCancel: () => void }) {
+/** `toAi`: the reply goes to Trina (the box calls "@Trina"); a reply to her answer without the call says only "Reply"
+ * (it goes to the people), so the box always shows where it goes */
+export function ReplyChip({ q, onCancel, toAi = true }: { q: ReplyQuote; onCancel: () => void; toAi?: boolean }) {
   const t = useT()
   const nameOf = useNameOf()
   const look = quoteLook(q)
@@ -106,8 +108,8 @@ export function ReplyChip({ q, onCancel }: { q: ReplyQuote; onCancel: () => void
     <div className="mx-3 mt-3 flex min-w-0 items-start gap-2 rounded-lg bg-subtle py-1.5 pr-1 pl-2.5" data-testid="composer-reply">
       <span className="flex min-w-0 flex-1 flex-col border-l-2 border-accent pl-2">
         <span className="flex min-w-0 items-center gap-1 text-xs font-medium text-ink">
-          {q.ai && <AiMark place="menu" />}
-          <span className="truncate">{t('chat.group.replyingTo', { name: who })}</span>
+          {q.ai && toAi && <AiMark place="menu" />}
+          <span className="truncate" data-testid="composer-reply-to">{q.ai && !toAi ? t('chat.group.reply') : t('chat.group.replyingTo', { name: who })}</span>
         </span>
         <span className="truncate text-xs text-muted">{look.state === 'text' ? look.text : t(look.state === 'deleted' ? 'chat.group.quoteDeleted' : 'rooms.withheldAnswer')}</span>
       </span>
@@ -122,13 +124,29 @@ export function ReplyChip({ q, onCancel }: { q: ReplyQuote; onCancel: () => void
  * "@" (docs/decisions/20261210-group-chat-at-only.md) */
 export function AiCallButton({ onCall }: { onCall: () => void }) {
   const t = useT()
-  const label = t('chat.group.callAi', { ai: aiName(t) })
+  const ai = aiName(t)
+  const label = t('chat.group.callAi', { ai })
   return (
     <Tooltip label={label}>
-      <button type="button" onClick={onCall} aria-label={label} className="touch-hit inline-flex size-8 shrink-0 items-center justify-center rounded-full text-accent-text hover:bg-accent-soft max-md:size-11" data-testid="ai-call">
+      {/* a computer: ✦ and her name; a phone: the ✦ alone (its name says it) */}
+      <button type="button" onClick={onCall} aria-label={label} className="touch-hit inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-full px-2.5 text-sm font-medium text-accent-text hover:bg-accent-soft max-md:size-11 max-md:px-0" data-testid="ai-call">
         <AiMark place="menu" />
+        <span className="max-md:hidden">{ai}</span>
       </button>
     </Tooltip>
+  )
+}
+
+/** Above the box's text while it calls Trina: "✦ Trina will answer"; `can` false (a guest whose AI is off): she can't be
+ * called here, said before the send (it goes to the people) */
+export function AiCallCue({ can }: { can: boolean }) {
+  const t = useT()
+  const ai = aiName(t)
+  return (
+    <p role="status" className={clsx('mx-4 mt-2 -mb-1 flex items-center gap-1 text-xs font-medium', can ? 'text-accent-text' : 'text-muted')} data-testid="ai-call-cue" data-can={can ? '' : undefined}>
+      {can && <AiMark place="menu" />}
+      {t(can ? 'chat.group.aiAnswers' : 'chat.group.cannotCallAi', { ai })}
+    </p>
   )
 }
 

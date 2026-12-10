@@ -22,7 +22,7 @@
 // no longer there opens the chat at its end with "That message is no longer here." On a phone, opened from a sharing
 // dialog's list, a bar "‹ Back to sharing" leads back to it (store/wideningDraft.ts).
 import { APP, type Provenance } from '../lib/provenance'
-import { sendRoute } from '@mycel/shared'
+import { AI_CALL_NAMES, sendRoute } from '@mycel/shared'
 import { mentionIds, mentionsOutside, mergeTimeline, myLatestPeople, olderToLoad, quoteOfMessage, quoteOfPeople, replyAsksAi } from '../lib/groupChat'
 import { usePeopleMessages, EMPTY_PEOPLE } from '../store/peopleMessages'
 import { usePeople } from '../store/people'
@@ -783,7 +783,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     // to people: the words as people read them (Composer `plain`: a "#" room by its name, a skill by its title)
     const route = route0.to === 'people' && plain !== undefined ? { to: 'people' as const, text: plain } : route0
     const people = usePeople.getState().people ?? []
-    setOutside(mentionsOutside(route.text, people, audience, me.user.id, [ai]))
+    setOutside(mentionsOutside(route.text, people, audience, me.user.id, [ai, ...AI_CALL_NAMES]))
     const mentions = mentionIds(route.text, audience, me.user.id)
     const r = reply
     if (route.to === 'people') {
@@ -1156,7 +1156,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
                     <ViewerMeta sender={{ kind: 'user', user: p.author }} at={p.createdAt}>
                       <PeopleMessageView p={p} chatId={chatId} mine={own} readBy={own && p.id === myNewestPeople ? p.readBy : undefined} mentioned={mentionedOf(p.mentions)} people={audience} meId={me.user.id} onReply={canReply ? (x) => replyTo(quoteOfPeople(x)) : undefined} onJump={(q) => void jumpTo(q)} />
                     </ViewerMeta>
-                                </Fragment>
+                  </Fragment>
                 )
               }
               const { m, i } = item
@@ -1235,7 +1235,8 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
           <Composer
             ref={composer}
             // "no usable AI" above the box, unless the newest answer failed for want of AI: its own line has the button
-            aiBand={!noAiError(messages.at(-1))}
+            // (a guest whose AI is off in a group chat still talks to the people: no "no usable AI" band there)
+            aiBand={!noAiError(messages.at(-1)) && !(guestNoAi && groupView)}
             reportBox
             draftId={chatId}
             ensureChat={async () => chatId}

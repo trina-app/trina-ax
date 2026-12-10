@@ -8811,6 +8811,8 @@ export const en: Record<MessageKey, string> = {
   "chat.group.placeholder": "Message · @{ai} to ask {ai}",
   "chat.group.placeholderPeople": "Message",
   "chat.group.callAi": "Call @{ai}",
+  "chat.group.aiAnswers": "{ai} will answer",
+  "chat.group.cannotCallAi": "You can't call {ai} in this chat",
   "chat.group.notifyDefault": "Default",
   "chat.group.reply": "Reply",
   "chat.group.replyingTo": "Replying to {name}",

@@ -74,7 +74,7 @@ import { useDemoOut } from '../../store/demo'
 import { desktop } from '../../lib/desktop'
 import { aiName } from '../../lib/tabs'
 import { callsAi } from '@mycel/shared'
-import { AiCallButton, ReplyChip } from './GroupChat'
+import { AiCallButton, AiCallCue, ReplyChip } from './GroupChat'
 import { useChatMentionMenu } from './ChatMentionMenu'
 
 /** effort: the depth (빠르게 · 보통 · 꼼꼼하게); undefined / null = not chosen (the person's or the team's default) */
@@ -229,8 +229,10 @@ export default function Composer({
   // answers the AI's question
   const mention = useChatMentionMenu({ text, setText, input: taRef, people: group?.people ?? [], meId: group?.meId ?? '', enabled: !!group && !answering, ai: !!group?.ai })
   // where this send goes as the box shows it: to people unless the text calls Trina (shared/src/chat-send-route.ts)
+  // (her name in every language counts: shared AI_CALL_NAMES; the UI's own too)
   const aiNames = [aiName(t), t('rooms.aiName')]
-  const toPeople = !!group && (!group.ai || !callsAi(text, aiNames))
+  const calling = !!group && callsAi(text, aiNames)
+  const toPeople = !!group && (!group.ai || !calling)
   /** "@Trina " in the box: at the start (a reply to her answer) or at the caret (the ✦ button), unless it calls her already */
   const callAi = (where: 'start' | 'caret') => {
     const el = taRef.current
@@ -559,7 +561,9 @@ export default function Composer({
         <ComposerFileList files={files} onRemove={removeFile} className="px-4 pt-3" />
         {sharedUploads && <SharedUploadLine files={files} audience={sharedUploads.audience} kind={sharedUploads.kind} className="px-4 pt-2" />}
         {/* a reply's quote (a group chat): above the text, ✕ takes it away */}
-        {group?.replyTo && <ReplyChip q={group.replyTo} onCancel={group.onCancelReply} />}
+        {group?.replyTo && <ReplyChip q={group.replyTo} toAi={group.ai && calling} onCancel={group.onCancelReply} />}
+        {/* where it goes, while the text calls Trina: "✦ Trina will answer"; a guest whose AI is off: she can't be called */}
+        {calling && <AiCallCue can={group.ai} />}
         {!voice.recording && <>
           {skillMenu.menu}
           {roomMenu.list}

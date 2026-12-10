@@ -65,7 +65,9 @@ test('1440: two people and Trina: a message goes to people unless it calls "@트
   // no switch: the box says how to call her, and a plain message goes to people
   await expect(page.getByTestId('address-switch')).toHaveCount(0)
   await expect(box(page)).toHaveAttribute('placeholder', '메시지 보내기 · @트리나로 트리나 부르기')
-  await expect(page.getByTestId('ai-call')).toBeVisible()
+  // ✦ with her name on a computer
+  await expect(page.getByTestId('ai-call')).toHaveText('트리나')
+  await expect(page.getByTestId('ai-call')).toHaveAccessibleName('@트리나 부르기')
   await box(page).click()
   await page.keyboard.press('Tab')
   await expect(box(page)).not.toBeFocused()
@@ -118,9 +120,18 @@ test('1440: two people and Trina: a message goes to people unless it calls "@트
   await shot(page, 'group-1440-reply')
   // "@트리나" anywhere asks her (the ✦ puts it at the caret); the question carries the ✦ tag, on the right
   await write(page, '1시 회의 안건 ')
+  await expect(page.getByTestId('ai-call-cue')).toHaveCount(0)
   await page.getByTestId('ai-call').click()
   await expect(box(page)).toHaveValue('1시 회의 안건 @트리나 ')
   await expect(box(page)).toBeFocused()
+  // the cue says where it goes while the text calls her, and goes with the call
+  await expect(page.getByTestId('ai-call-cue')).toHaveText('트리나가 답해요')
+  await shot(page, 'group-1440-cue')
+  await page.keyboard.press('Backspace')
+  await page.keyboard.press('Backspace')
+  await expect(page.getByTestId('ai-call-cue')).toHaveCount(0)
+  await page.keyboard.type('나 ')
+  await expect(page.getByTestId('ai-call-cue')).toBeVisible()
   await page.keyboard.type('정리해 줘')
   const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/chats/${chatId}/messages`))
   await page.keyboard.press('Enter')
@@ -163,6 +174,15 @@ test('1440: the mention list offers Trina and the people who see the chat; "@som
   expect((await sent).postDataJSON()).toMatchObject({ mentions: ['bob'] })
   await expect(page.getByTestId('mention-outside-hint')).toContainText('하나님은 이 채팅을 볼 수 없어서')
   await shot(page, 'group-1440-mention-hint')
+  // a particle after her name, or her name in another language, still calls her; an address does not
+  for (const [text, to] of [['@트리나야 이것도 봐 줘', 'messages'], ['@Trina check this', 'messages'], ['see @Trina.com', 'people-messages']] as const) {
+    await write(page, text)
+    const req = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/chats/${chatId}/${to}`))
+    await page.keyboard.press('Enter')
+    await req
+    await expect(box(page)).toHaveValue('')
+    if (to === 'messages') await expect(page.getByTestId('stop')).toHaveCount(0, { timeout: 15_000 })
+  }
 })
 
 test('1440: while Trina works a message to people goes at once; one to Trina waits ("대기 중 · 1", cancel); Trina answered ↑', async ({ page }) => {
@@ -272,10 +292,14 @@ test('1440: "@트리나" taken out of a reply to Trina\'s answer sends it to peo
   await answer.getByTestId('answer-reply').click()
   await expect(box(page)).toHaveValue('@트리나 ')
   await expect(box(page)).toBeFocused()
-  // taken out: the reply is people-only now (the placeholder is back, the quote stays)
+  await expect(page.getByTestId('composer-reply-to')).toHaveText('트리나에게 답장')
+  await expect(page.getByTestId('ai-call-cue')).toBeVisible()
+  // taken out: the reply is people-only now (the placeholder is back, the quote stays, the chip says only 답장)
   await box(page).fill('')
   await expect(box(page)).toHaveAttribute('placeholder', '메시지 보내기 · @트리나로 트리나 부르기')
   await expect(page.getByTestId('composer-reply')).toBeVisible()
+  await expect(page.getByTestId('composer-reply-to')).toHaveText('답장')
+  await expect(page.getByTestId('ai-call-cue')).toHaveCount(0)
   await page.keyboard.type('이건 우리끼리 정해요 ')
   // a room picked from "#": people read its name, never the AI's token
   await page.keyboard.type('#디자인')
@@ -421,10 +445,16 @@ test('a guest whose AI is off writes to people in their own project chat: no ✦
   await expect(box(guest.page)).toHaveAttribute('placeholder', '메시지 보내기')
   // people get words only: no + for files
   await expect(guest.page.getByTestId('attach-button')).toHaveCount(0)
-  // "@" lists no Trina for her (the team's people only)
+  // the no-AI band is not in a group chat: she still talks to people
+  await expect(guest.page.getByTestId('ai-access-banner')).toHaveCount(0)
+  // "@" lists no Trina for her (the team's people only); typed anyway, she is told before the send
   await write(guest.page, '@')
   await expect(guest.page.getByTestId('mention-option').and(guest.page.locator('[data-ai]'))).toHaveCount(0)
+  await guest.page.keyboard.type('트리나 도와줘')
+  await expect(guest.page.getByTestId('ai-call-cue')).toHaveText('이 채팅에서는 트리나를 부를 수 없어요')
+  await shot(guest.page, 'group-390-guest-cue')
   await box(guest.page).fill('')
+  await expect(guest.page.getByTestId('ai-call-cue')).toHaveCount(0)
   await write(guest.page, '자료는 내일 보내 드릴게요')
   await guest.page.keyboard.press('Enter')
   await expect(lastPeople(guest.page).getByTestId('people-text')).toHaveText('자료는 내일 보내 드릴게요')
@@ -456,6 +486,9 @@ test.describe('390, touch', () => {
     await expect(sw).toBeVisible()
     expect((await sw.boundingBox())!.height).toBeGreaterThanOrEqual(44)
     await expect(page.getByTestId('address-switch')).toHaveCount(0)
+    // a phone: the ✦ alone, its name says it
+    expect((await sw.boundingBox())!.width).toBeLessThanOrEqual(48)
+    await expect(sw).toHaveAccessibleName('@트리나 부르기')
     // the engine picker keeps its words beside it, and the two never overlap
     const picker = page.getByTestId('engine-picker')
     await expect(picker).toContainText('Claude')
@@ -465,6 +498,10 @@ test.describe('390, touch', () => {
     await expect(page.getByTestId('chat-share')).toBeVisible()
     await expect(page.getByTestId('chat-shared')).toHaveCount(0)
     await shot(page, 'group-390-header')
+    await sw.click()
+    await expect(page.getByTestId('ai-call-cue')).toHaveText('트리나가 답해요')
+    await shot(page, 'group-390-cue')
+    await box(page).fill('')
     await write(page, '도장 사진 올려 둘게요')
     await page.getByTestId('send').click()
     const m = await sentPeople(page)

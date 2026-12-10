@@ -36,3 +36,6 @@ Out: the server API (unchanged); attachments on people messages (feat/people-mes
 ## Result
 
 - Done as above. The ✦ sits where the switch was; the engine picker shows its words at 390 again.
+- Review of #1342: her name in all 6 languages (`AI_CALL_NAMES`), Korean particles and honorifics, no call in code or
+  a quote or an address, the cue "✦ 트리나가 답해요", the reply chip's "답장" without the call, a guest's "can't call"
+  hint and no no-AI band in a group chat, "✦ 트리나" on a computer.

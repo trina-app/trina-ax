@@ -8762,6 +8762,8 @@ export const ja: Record<MessageKey, string> = {
   "chat.group.placeholder": "メッセージを送る · @{ai}で{ai}を呼ぶ",
   "chat.group.placeholderPeople": "メッセージを送る",
   "chat.group.callAi": "@{ai}を呼ぶ",
+  "chat.group.aiAnswers": "{ai}が答えます",
+  "chat.group.cannotCallAi": "このチャットでは{ai}を呼べません",
   "chat.group.notifyDefault": "デフォルト",
   "chat.group.reply": "返信",
   "chat.group.replyingTo": "{name}に返信",

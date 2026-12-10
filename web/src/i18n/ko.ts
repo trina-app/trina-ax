@@ -8808,6 +8808,8 @@ export const ko = {
   "chat.group.placeholder": "메시지 보내기 · @{ai}로 {ai} 부르기",
   "chat.group.placeholderPeople": "메시지 보내기",
   "chat.group.callAi": "@{ai} 부르기",
+  "chat.group.aiAnswers": "{ai}가 답해요",
+  "chat.group.cannotCallAi": "이 채팅에서는 {ai}를 부를 수 없어요",
   "chat.group.notifyDefault": "기본값",
   "chat.group.reply": "답장",
   "chat.group.replyingTo": "{name}에게 답장",

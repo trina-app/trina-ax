@@ -8734,6 +8734,8 @@ export const zh: Record<MessageKey, string> = {
   "chat.group.placeholder": "发送消息 · 用 @{ai} 叫{ai}",
   "chat.group.placeholderPeople": "发送消息",
   "chat.group.callAi": "叫 @{ai}",
+  "chat.group.aiAnswers": "{ai}会回答",
+  "chat.group.cannotCallAi": "在此对话中不能叫{ai}",
   "chat.group.notifyDefault": "默认",
   "chat.group.reply": "回复",
   "chat.group.replyingTo": "回复{name}",
