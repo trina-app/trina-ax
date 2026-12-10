@@ -7,7 +7,7 @@ import { sendRoute } from '@mycel/shared'
 import { uuidv7, type PeopleMessage, type ReplyQuote } from '@mycel/shared/api'
 import { askAiTarget, ASK_AI_MS, mentionIds, mentionsOutside, mergeTimeline, myLatestPeople, olderToLoad, quoteJumps, quoteLook, quoteOfMessage, quoteOfPeople, readSide, replyAsksAi, writeSide } from '../../src/lib/groupChat'
 import { AssistantMessage, UserMessage } from '../../src/components/chat/Messages'
-import { AddressSwitch, PeopleMessageView, QuoteBlock } from '../../src/components/chat/GroupChat'
+import { AddressSwitch, ChatNotifyMark, PeopleMessageView, QuoteBlock, chatDefaultLevel } from '../../src/components/chat/GroupChat'
 import { useLocaleStore } from '../../src/i18n'
 import { CHAT, msg } from './fixtures'
 import { installDom, mount, removeDom } from './dom-host'
@@ -227,5 +227,24 @@ describe('drawing', () => {
     } finally {
       await page.unmount()
     }
+  })
+})
+
+describe('the notice level (QA of build 1b3997981a)', () => {
+  const people = { shared: { kind: 'people' as const, by: BEN, audience: 2, answering: null, mine: true, canDelete: false }, projectId: null }
+  const project = { shared: { kind: 'project' as const, by: BEN, audience: 2, answering: null, mine: true, canDelete: false }, projectId: 'p1' }
+  test('the default: my room default, else the chat\'s kind (people: all; a project\'s: mentions); unknown without my settings', () => {
+    expect(chatDefaultLevel(people, { roomLevel: 'direct' })).toBe('all')
+    expect(chatDefaultLevel(project, { roomLevel: 'direct' })).toBe('mentions')
+    expect(chatDefaultLevel(project, { roomLevel: 'all' })).toBe('all')
+    expect(chatDefaultLevel(people, { roomLevel: 'none' })).toBe('off')
+    expect(chatDefaultLevel(people, null)).toBe(null)
+  })
+  test('the title\'s mark: only my own off (mentions only has none)', async () => {
+    expect(await html(<ChatNotifyMark chat={{ notifyLevel: 'off', notifyLevelSource: 'own', projectId: null }} />)).toContain('data-level="off"')
+    expect(await html(<ChatNotifyMark chat={{ notifyLevel: 'mentions', notifyLevelSource: 'own', projectId: null }} />)).not.toContain('chat-notify-mark')
+    // a project chat's default (mentions) and my own "all": nothing
+    expect(await html(<ChatNotifyMark chat={{ notifyLevel: 'mentions', notifyLevelSource: 'kind_default', projectId: 'p1' }} />)).not.toContain('chat-notify-mark')
+    expect(await html(<ChatNotifyMark chat={{ notifyLevel: 'all', notifyLevelSource: 'own', projectId: null }} />)).not.toContain('chat-notify-mark')
   })
 })
