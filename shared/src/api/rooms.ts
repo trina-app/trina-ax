@@ -602,6 +602,8 @@ export const RoomLastMessage = z.object({
   /** at most 120 characters; '' when it is files only or deleted */
   excerpt: z.string(),
   fileCount: z.number().int().nonnegative(),
+  /** every file of it is a picture: a files-only line says "Sent a photo", as its push does (QA 12-10) */
+  photos: z.literal(true).optional(),
   deleted: z.boolean(),
   createdAt: IsoTime,
   /** a message an app posted (author null): the app, shown as its name with the "App" tag */

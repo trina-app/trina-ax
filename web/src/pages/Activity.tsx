@@ -22,7 +22,7 @@ import { koreanKeep } from '../lib/koreanWords'
 import { intlTag, localDay } from '../lib/format'
 import { badgeText, isPrivateChannel, isProjectRoom } from '../lib/rooms'
 import { aiName, TAB_ROOT } from '../lib/tabs'
-import { keepPendingReads, markAllNoticesRead, markNoticeRead, noticeReadAsked, noticeReadKey, useActivityUnread } from '../store/inbox'
+import { keepPendingReads, markAllNoticesRead, markNoticeRead, noticeReadAsked, noticeReadKey } from '../store/inbox'
 import { optimisticPending } from '../lib/optimistic'
 import { byDay, callsCount, chipOfParam, foldable, foldSame, rowTime, type ActivityChip } from '../lib/activityKinds'
 import { ME_HINT_SEEN_KEY } from '../lib/localData'
@@ -103,7 +103,6 @@ export default function Activity() {
  * link to the notification settings. */
 function ActivityOpened({ id }: { id: string | null }) {
   const t = useT(), locale = useLocale()
-  const unread = useActivityUnread()
   // the list beside it (components/panels/ActivityPanel.tsx keeps what it read): with nothing in it there is nothing to
   // pick, so the hint to pick one is left out (QA TC-1088)
   const feed = useListCache((s) => s.data[FEED_KEY] as KeptFeed | undefined)
@@ -143,7 +142,9 @@ function ActivityOpened({ id }: { id: string | null }) {
         {/* the page's heading also before a notice is picked (QA audit 12-02 #66: /activity on a computer had no h1) */}
         <h1 className="sr-only">{t('inbox.title')}</h1>
         <Bell size={28} className="text-faint" aria-hidden />
-        {unread > 0 ? <p className="text-sm font-semibold text-ink">{t('notifications.unread', { count: unread })}</p> : empty && <p className="text-sm font-semibold text-ink">{t('notifications.empty')}</p>}
+        {/* no unread total here (QA 12-10): the rail's badge counts what calls me, the list's dots show what is unread, and
+            a third number that counted something else ("66" beside a badge of 2) only read as a mismatch */}
+        {empty && <p className="text-sm font-semibold text-ink">{t('notifications.empty')}</p>}
         {!empty && <p className="max-w-sm text-sm text-muted" data-testid="activity-pick-hint">{t('activity.pick')}</p>}
         {/* the list's settings, quietly, where there is room (its panel has no gear: docs/decisions/20261127-activity-lean.md) */}
         <Link to="/settings/notifications" className="mt-2 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm text-muted hover:bg-hover hover:text-ink" data-testid="activity-pick-settings">

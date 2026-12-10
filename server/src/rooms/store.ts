@@ -525,11 +525,14 @@ function lastMessage(db: Database, roomId: string, viewer: MemberRow): RoomLastM
   const m = db.query(`SELECT ${MSG_COLS} FROM room_messages m WHERE m.room_id = ? AND ${SEE_SQL} AND ${TIMELINE_SQL} AND m.event IS NULL AND m.app_quiet = 0 ORDER BY m.seq DESC LIMIT 1`).get(roomId, ...seeArgs(viewer)) as MessageRow | null
   if (!m) return null
   const author = m.author_id ? refsOf(db, [m.author_id]).get(m.author_id) ?? null : null
-  const files = m.deleted_at ? 0 : (db.query('SELECT COUNT(*) n FROM room_files WHERE message_id = ?').get(m.id) as { n: number }).n
+  const counted = m.deleted_at ? { n: 0, pics: 0 } : db.query("SELECT COUNT(*) n, SUM(kind = 'image') pics FROM room_files WHERE message_id = ?").get(m.id) as { n: number; pics: number | null }
+  const files = counted.n
+  // (all pictures: "Sent a photo", the push's words: notifications/push-preview.ts)
+  const photos = files > 0 && counted.pics === files
   const app = m.app_card ? appRefsOf(db, [m]).get(m.id) : undefined
   // an app's message: its plain text (the body escapes Markdown marks: rooms/apps/card.ts)
   const text = app ? unescapeMarkdown(m.body) : m.body
-  return { id: m.id, seq: m.seq, author, excerpt: m.deleted_at ? '' : excerpt(text.replace(/\s+/g, ' ').trim(), EXCERPT_LIST), fileCount: files, deleted: !!m.deleted_at, createdAt: m.created_at, ...(app ? { app } : {}) }
+  return { id: m.id, seq: m.seq, author, excerpt: m.deleted_at ? '' : excerpt(text.replace(/\s+/g, ' ').trim(), EXCERPT_LIST), fileCount: files, ...(photos ? { photos: true as const } : {}), deleted: !!m.deleted_at, createdAt: m.created_at, ...(app ? { app } : {}) }
 }
 
 /** unreadCount reads at most this many messages for its number (one more than it can answer). */

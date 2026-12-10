@@ -280,8 +280,6 @@ textarea[data-token-input]::selection { -webkit-text-fill-color: transparent; ba
 /* The AI chat's message box with "#" room tokens (components/chat/RoomRefMenu.tsx): a layer behind it draws the text,
    so its own is transparent; the caret stays, and the selection lets that text show through: the system's selection
    colour at 75% (an opaque one would hide the text behind it). */
-.room-ref-field { color: transparent; caret-color: var(--c-ink); }
-.room-ref-field::selection { color: transparent; background: color-mix(in srgb, Highlight 75%, transparent); }
 
 /* Phones (below 768px, where the phone top bar and the tabs show): the text sizes at the phone floor (xs, sm and micro as
    on computers, the others one step up; badges stay 11px; display and hero one step down, title-sm and title the same)
@@ -448,11 +446,11 @@ li:has(+ li.tree-row) { border-bottom-color: transparent; }
 }
 
 /* A message a tapped quote jumps to (pages/Chat.tsx jumpTo; docs/decisions/20261210-shared-chat-group-chat.md "jumps and
-   highlights"): lit with a soft background for about 1.5 s, then it fades (`data-flash` goes after 1.6 s). Reduced motion:
-   the light stays as long as the attribute, with no fade. An answer a link or a notice opens (`data-focused`) has no
-   look: only the place (owner 2026-11-21). */
+   highlights") or a mention opened from 알림 (QA 12-10): lit with a soft background for about 2 s, then it fades
+   (`data-flash` goes after 2.1 s). Reduced motion: the light stays as long as the attribute, with no fade. An answer a
+   link opens (`data-focused` alone) has no look: only the place (owner 2026-11-21). */
 @keyframes flash-light { 0%, 65% { background-color: var(--c-accent-soft); box-shadow: 0 0 0 .5rem var(--c-accent-soft); } 100% { background-color: transparent; box-shadow: 0 0 0 .5rem transparent; } }
-[data-message-id][data-flash] { border-radius: .75rem; animation: flash-light 1.5s ease-out forwards; }
+[data-message-id][data-flash] { border-radius: .75rem; animation: flash-light 2s ease-out forwards; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }

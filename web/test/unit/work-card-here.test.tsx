@@ -38,10 +38,10 @@ test('only me: my face, my name with (나) and the green mark, not the old sente
   const page = await card(data([OLGA]))
   try {
     const row = page.get('work-card-only-me')
-    expect(row.textContent).toBe('OOlga (나)')
+    expect(row.textContent).toContain('Olga (나)')
     expect(row.textContent).not.toContain('나만')
-    expect(row.children.some((e) => (e.getAttribute('class') ?? '').includes('bg-ok'))).toBe(true)
-    expect(page.get('work-card-viewers-people').children).toHaveLength(1)
+    expect(row.innerHTML).toContain('bg-ok')
+    expect(row.children).toHaveLength(1)
     expect(page.find('work-card-viewing')).toBeNull()
   } finally { await page.unmount() }
 })
@@ -49,8 +49,19 @@ test('only me: my face, my name with (나) and the green mark, not the old sente
 test('with others: theirs first, then me; unknown: no section', async () => {
   let page = await card(data([BOB, OLGA]))
   try {
-    expect(page.get('work-card-viewing').textContent).toContain('Bob · Olga (나) 보고 있어요')
+    // one row each: theirs first, mine last, my "(나)" never cut by a longer name (QA 12-10)
+    const rows = page.get('work-card-viewing').children
+    expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining('Bob'), expect.stringContaining('Olga (나)')])
+    expect(rows[1]!.hasAttribute('data-me')).toBe(true)
     expect(page.find('work-card-only-me')).toBeNull()
+  } finally { await page.unmount() }
+  // many: the first others, then me, then "+ N more"
+  const many = ['a', 'b', 'c', 'd'].map((id) => ({ id, name: `QA Member ${id.toUpperCase()} with a long name` }))
+  page = await card(data([...many, OLGA]))
+  try {
+    const rows = page.get('work-card-viewing').children
+    expect(rows.some((r) => r.textContent?.includes('Olga (나)'))).toBe(true)
+    expect(page.get('work-card-viewers-more').textContent).toBe('외 2명')
   } finally { await page.unmount() }
   page = await card(data(null))
   try {

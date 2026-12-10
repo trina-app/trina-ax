@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { MemoryRouter } from 'react-router-dom'
 import { sendRoute } from '@mycel/shared'
 import { uuidv7, type PeopleMessage, type ReplyQuote } from '@mycel/shared/api'
-import { mentionIds, mentionsOutside, mergeTimeline, olderToLoad, quoteJumps, quoteLook, quoteOfMessage, quoteOfPeople, replyAsksAi } from '../../src/lib/groupChat'
+import { mentionIds, mentionsOutside, mergeTimeline, olderToLoad, quoteJumps, quoteLook, quoteOfMessage, quoteOfPeople } from '../../src/lib/groupChat'
 import { AssistantMessage, UserMessage } from '../../src/components/chat/Messages'
 import { AiCallButton, ChatNotifyMark, PeopleMessageView, QuoteBlock, chatDefaultLevel } from '../../src/components/chat/GroupChat'
 import { useLocaleStore } from '../../src/i18n'
@@ -63,14 +63,9 @@ describe('where a send goes (docs/decisions/20261210-group-chat-at-only.md)', ()
   test('a private chat: always Trina, no "@" needed; a shared one: people unless "@트리나" is in the text', () => {
     expect(sendRoute({ shared: false, text: 'hi', aiNames: names }).to).toBe('trina')
     expect(sendRoute({ shared: true, text: 'hi', aiNames: names }).to).toBe('people')
-    expect(sendRoute({ shared: true, text: '@트리나 요약해 줘', aiNames: names })).toEqual({ to: 'trina', text: '요약해 줘' })
+    expect(sendRoute({ shared: true, text: '@트리나 요약해 줘', aiNames: names })).toEqual({ to: 'trina', text: '@트리나 요약해 줘' })
     expect(sendRoute({ shared: true, text: '이거 @트리나 봐 줄래요?', aiNames: names })).toEqual({ to: 'trina', text: '이거 @트리나 봐 줄래요?' })
     expect(sendRoute({ shared: true, text: '@민준 이거 봐요', aiNames: names }).to).toBe('people')
-  })
-  test('a reply asks her only when it quotes one of her answers (the box then starts with "@트리나")', () => {
-    expect(replyAsksAi({ kind: 'message', ai: true })).toBe(true)
-    expect(replyAsksAi({ kind: 'message' })).toBe(false)
-    expect(replyAsksAi({ kind: 'people' })).toBe(false)
   })
 })
 
@@ -88,6 +83,8 @@ describe('mentions', () => {
 describe('quotes', () => {
   test('words, deleted, withheld; only a live original jumps', () => {
     expect(quoteLook({ text: ' a\n b ' })).toEqual({ state: 'text', text: 'a b' })
+    // no Markdown marks in a quote (QA 12-10)
+    expect(quoteLook({ text: '- **응답 확인**: pong\n- [링크](https://x.y) `code`' })).toEqual({ state: 'text', text: '응답 확인: pong 링크 code' })
     expect(quoteLook({ text: '', deleted: true }).state).toBe('deleted')
     expect(quoteLook({ text: '', withheld: true }).state).toBe('withheld')
     expect(quoteJumps({})).toBe(true)
@@ -99,8 +96,6 @@ describe('quotes', () => {
     expect(quoteOfPeople(p).text.length).toBeLessThanOrEqual(301)
     const a = msg({ role: 'assistant', content: '답' })
     expect(quoteOfMessage(a)).toMatchObject({ kind: 'message', ai: true, text: '답' })
-    expect(replyAsksAi(quoteOfMessage(a))).toBe(true)
-    expect(replyAsksAi(quoteOfMessage(msg({ role: 'user', author: BEN, content: 'q' })))).toBe(false)
   })
 })
 

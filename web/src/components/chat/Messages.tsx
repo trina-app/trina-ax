@@ -71,7 +71,11 @@ import SuggestSkillDialog from '../SuggestSkillDialog'
 import ProblemReportSheet, { type ReportedAnswer } from '../ProblemReportSheet'
 import ShareToRoom from './ShareToRoom'
 import { openSendToSlack, useSlackLinked } from '../SendToSlack'
-import { isProjectRoom } from '../../lib/rooms'
+import { isProjectRoom, mentionClass } from '../../lib/rooms'
+import { mentionsRoomId } from '../../lib/roomNames'
+import { AI_CALL_NAMES } from '@mycel/shared'
+import { PersonButton } from '../PersonCard'
+import { chatMentionTokens } from './ChatMentionMenu'
 import { useRooms } from '../../store/rooms'
 import { roomsHiddenFor } from '../../lib/teamChat'
 import { SendHere, SendHereNote, type SentHere } from '../rooms/SendHere'
@@ -234,6 +238,27 @@ export function AttachmentView({ a, align = 'end', chatId }: { a: Attachment; al
   )
 }
 
+/** A group chat's question: its "@" people and "@Trina" in the same orange as a room's message (QA 12-10 item 9) */
+export interface TextMarks { mentioned: { id: string; name: string }[]; meId: string }
+function MarkedText({ text, marks }: { text: string; marks: TextMarks }) {
+  const t = useT()
+  const names = [...new Set([aiName(t), ...AI_CALL_NAMES])].map((name) => ({ name, kind: 'ai' as const }))
+  const tokens = chatMentionTokens(text, [...names, ...marks.mentioned.map((p) => ({ name: p.name, kind: 'person' as const }))])
+  const out: ReactNode[] = []
+  let at = 0
+  for (const k of tokens) {
+    if (k.start > at) out.push(text.slice(at, k.start))
+    const word = text.slice(k.start, k.end)
+    const person = k.kind === 'person' ? marks.mentioned.find((p) => `@${p.name}`.toLocaleLowerCase() === word.toLocaleLowerCase()) : undefined
+    out.push(person
+      ? <PersonButton key={k.start} user={{ id: person.id, name: '' }} look="mention" className={clsx(mentionClass(person.id === marks.meId))} testId="message-mention">{word}</PersonButton>
+      : <span key={k.start} className={clsx(mentionClass())} data-testid="message-mention" data-ai="">{word}</span>)
+    at = k.end
+  }
+  if (at < text.length) out.push(text.slice(at))
+  return <>{out}</>
+}
+
 /** A question as the person reads it: one that runs a skill shows the skill by its title as a chip ("할 일 정리") and
  * then the rest of the question, in place of "/meeting-tasks …" (the command is what was sent and what runs; copy and
  * edit keep it). A command no skill of the person's has stays as it was typed. In a room's side chat (`quotes`; also
@@ -241,7 +266,7 @@ export function AttachmentView({ a, align = 'end', chatId }: { a: Attachment; al
  * as the side chat's box showed it before it went (who, when, its lines; a file by its name; the thread that was open
  * beside the chat as "Thread · who · when"), never its Markdown or the thread it names; the question below it. Folded (`clamp`, a long question) the quote shows its first 3 lines and 전체
  * 보기 opens it too. Other chats show a quote typed by hand as it was typed. */
-export function UserText({ content: sent, clamp, quotes = false }: { content: string; clamp: boolean; quotes?: boolean }) {
+export function UserText({ content: sent, clamp, quotes = false, marks }: { content: string; clamp: boolean; quotes?: boolean; marks?: TextMarks }) {
   const quote = quotes ? sideQuoteOf(sent) : null
   const content = quote ? quote.question : hideThreadRef(sent)
   const cmd = splitCommand(content)
@@ -250,7 +275,7 @@ export function UserText({ content: sent, clamp, quotes = false }: { content: st
   // "#" rooms the person picked (#[마케팅](room:<id>)) show as chips by their titles; a room named by its id alone (a
   // scheduled run's question is its instruction, "… room_id <id>") by its name for a viewer in it (components/RoomNames.tsx)
   const text = !cmd || !skill ? (
-    content && <div className={clsx('whitespace-pre-wrap [overflow-wrap:anywhere]', clamp && 'line-clamp-[12]')} onCopy={copyRoomIds}><WithRoomNames text={capBlankLines(content)} tokenTitles /></div>
+    content && <div className={clsx('whitespace-pre-wrap [overflow-wrap:anywhere]', clamp && 'line-clamp-[12]')} onCopy={copyRoomIds}>{marks && !mentionsRoomId(content) ? <MarkedText text={capBlankLines(content)} marks={marks} /> : <WithRoomNames text={capBlankLines(content)} tokenTitles />}</div>
   ) : (
     <div data-testid="user-text-skill">
       <SkillChip title={skillLabel(skill)} name={skill.name} />
@@ -436,6 +461,9 @@ function ResumedLine({ m, busy, onSelectBranch }: { m: ViewMessage; busy: boolea
 
 function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = false, canEdit = true, sideChat = false, group, onReply, onJump }: Parameters<typeof UserMessage>[0]) {
   const t = useT()
+  // a group chat's question: the people it mentions by their names now (orange, as a room's message), and me
+  const nameOf = useNameOf()
+  const meIdOf = useMe()?.user.id ?? ''
   const [editing, setEditing] = useState(false)
   // the box shows a "#" room token as "#<title>"; what is sent again keeps its room (lib/roomRefs.ts); a side chat's
   // quote shows without its thread, which goes back on while the quote's header line stays (lib/sideChatSend.ts); a
@@ -530,7 +558,7 @@ function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = 
         m.content && (
           <div className={clsx('max-w-[85%] min-w-0 rounded-[1.125rem] px-3.5 py-2.5 text-reading leading-reading sm:max-w-[80%]', group && !group.mine ? 'bg-subtle' : 'bg-bubble', m.local && 'opacity-70')} data-testid="user-text">
             {m.replyTo && <QuoteBlock q={m.replyTo} onJump={onJump} className="mb-1.5" />}
-            <UserText content={m.content} clamp={!open} quotes={sideChat} />
+            <UserText content={m.content} clamp={!open} quotes={sideChat} marks={group ? { mentioned: (m.mentions ?? []).map((id) => ({ id, name: nameOf({ id, name: '' }) ?? '' })).filter((x) => x.name), meId: meIdOf } : undefined} />
             {long && (
               <button type="button" onClick={() => setOpen((v) => !v)} className="mt-1 text-xs font-medium text-muted select-none hover:text-ink">
                 {open ? t('chat.showLess') : t('chat.showAll')}

@@ -19,7 +19,8 @@ import { useLocale, useT } from '../../i18n'
 type TFunction = ReturnType<typeof useT>
 import { aiName } from '../../lib/tabs'
 import { formatTime } from '../../lib/format'
-import { mentionIds, quoteJumps, quoteLook } from '../../lib/groupChat'
+import { mentionIds, quoteJumps, quoteLook, sentFilesText } from '../../lib/groupChat'
+export { sentFilesText }
 import { destructive } from '../../lib/destructive'
 import { api, API, errorText } from '../../lib/api'
 import { useAutoGrow } from '../../lib/autoGrow'
@@ -37,10 +38,6 @@ import { enterSends } from '../composer/keys'
 import { ActionIcon, MessageActionSheet, useActionItems, useMessagePress, type MessageAction } from '../messages/MessageActions'
 import { AttachmentView } from './Messages'
 
-/** "Sent a photo", "Sent 3 files": what a photo or a file sent alone says where its words would be (a quote of it) */
-export function sentFilesText(t: TFunction, f: NonNullable<ReplyQuote['files']>): string {
-  return f.photos ? (f.n > 1 ? t('chat.group.sentPhotos', { n: f.n }) : t('chat.group.sentPhoto')) : f.n > 1 ? t('chat.group.sentFiles', { n: f.n }) : t('chat.group.sentFile')
-}
 /** a quote's words: its text, or what a photo or a file sent alone was */
 const quoteWords = (t: TFunction, q: ReplyQuote, text: string) => text || (q.files ? sentFilesText(t, q.files) : '')
 
@@ -109,9 +106,9 @@ export function QuoteBlock({ q, onJump, className }: { q: ReplyQuote; onJump?: (
 }
 
 /** The quote above the box while I write a reply: whose message and its start, ✕ takes it away. */
-/** `toAi`: the reply goes to Trina (the box calls "@Trina"); a reply to her answer without the call says only "Reply"
- * (it goes to the people), so the box always shows where it goes */
-export function ReplyChip({ q, onCancel, toAi = true }: { q: ReplyQuote; onCancel: () => void; toAi?: boolean }) {
+/** The quote above the box while I write a reply: "Reply · <who>" and its text. Where the reply goes is the text's
+ * own "@" rule (the orange "@Trina" token is the one sign; the owner-reviewed mockup, QA 12-10) */
+export function ReplyChip({ q, onCancel }: { q: ReplyQuote; onCancel: () => void }) {
   const t = useT()
   const nameOf = useNameOf()
   const look = quoteLook(q)
@@ -120,8 +117,8 @@ export function ReplyChip({ q, onCancel, toAi = true }: { q: ReplyQuote; onCance
     <div className="mx-3 mt-3 flex min-w-0 items-start gap-2 rounded-lg bg-subtle py-1.5 pr-1 pl-2.5" data-testid="composer-reply">
       <span className="flex min-w-0 flex-1 flex-col border-l-2 border-accent pl-2">
         <span className="flex min-w-0 items-center gap-1 text-xs font-medium text-ink">
-          {q.ai && toAi && <AiMark place="menu" />}
-          <span className="truncate" data-testid="composer-reply-to">{q.ai && !toAi ? t('chat.group.reply') : t('chat.group.replyingTo', { name: who })}</span>
+          {q.ai && <AiMark place="menu" />}
+          <span className="truncate" data-testid="composer-reply-to">{t('chat.group.replyQuiet', { name: who })}</span>
         </span>
         <span className="truncate text-xs text-muted">{look.state === 'text' ? quoteWords(t, q, look.text) : t(look.state === 'deleted' ? 'chat.group.quoteDeleted' : 'rooms.withheldAnswer')}</span>
       </span>
@@ -149,15 +146,13 @@ export function AiCallButton({ onCall }: { onCall: () => void }) {
   )
 }
 
-/** Above the box's text while it calls Trina: "✦ Trina will answer"; `can` false (a guest whose AI is off): she can't be
- * called here, said before the send (it goes to the people) */
-export function AiCallCue({ can }: { can: boolean }) {
+/** Above the box's text while a guest whose AI is off writes "@Trina": she can't be called here, said before the send
+ * (it goes to the people). Anyone else gets no cue: the orange "@Trina" token is the sign (QA 12-10) */
+export function AiCallCue() {
   const t = useT()
-  const ai = aiName(t)
   return (
-    <p role="status" className={clsx('mx-4 mt-2 -mb-1 flex items-center gap-1 text-xs font-medium', can ? 'text-accent-text' : 'text-muted')} data-testid="ai-call-cue" data-can={can ? '' : undefined}>
-      {can && <AiMark place="menu" />}
-      {t(can ? 'chat.group.aiAnswers' : 'chat.group.cannotCallAi', { ai })}
+    <p role="status" className="mx-4 mt-2 -mb-1 flex items-center gap-1 text-xs font-medium text-muted" data-testid="ai-call-cue">
+      {t('chat.group.cannotCallAi', { ai: aiName(t) })}
     </p>
   )
 }

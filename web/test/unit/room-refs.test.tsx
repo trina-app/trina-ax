@@ -7,7 +7,10 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { roomRefToken, type Locale, type Room, type Step } from '@mycel/shared/api'
 import { roomRefTitle } from '@mycel/shared/api'
 import { deleteToken, fromWire, insertRoomRef, keepPicked, matchRooms, outsideToken, roomMenuWanted, roomRefAt, tokenRanges, toWire } from '../../src/lib/roomRefs'
-import { TokenLayer, WithRoomRefs } from '../../src/components/chat/RoomRefMenu'
+import { ROOM_TOKEN_CLASS, WithRoomRefs } from '../../src/components/chat/RoomRefMenu'
+import { chatMentionTokens } from '../../src/components/chat/ChatMentionMenu'
+import { TokenTextarea } from '../../src/components/TokenTextarea'
+import { mentionTokenClass } from '../../src/components/rooms/useMentionMenu'
 import Steps from '../../src/components/chat/Steps'
 import { translate, useLocaleStore } from '../../src/i18n'
 import { installDom, mount, removeDom } from './dom-host'
@@ -110,11 +113,19 @@ describe('in the message and the box', () => {
     expect(html).toContain('#마케팅')
     expect(html).not.toContain('room:')
     expect(renderToStaticMarkup(<WithRoomRefs text="그냥 #해시태그" />)).toBe('그냥 #해시태그')
-    const layer = renderToStaticMarkup(<TokenLayer text={'봐줘 #마케팅 \n'} ranges={tokenRanges('봐줘 #마케팅 \n', [{ id: id(1), title: '마케팅' }])} scrollTop={0} className="pl-5" />)
-    expect(layer).toContain('aria-hidden="true"')
-    expect(layer).toContain('<span class="rounded-[4px] bg-accent-soft text-accent-text')
-    expect(layer).toContain('>#마케팅</span>')
-    expect(layer).toContain('​')
+    // the chat's box draws its tokens as a room's box does (components/TokenTextarea.tsx; QA 12-10 item 9): a "#" room
+    // and an "@" person and "@트리나", each a token of its kind, in colour
+    const text = '@민준 @트리나야 #마케팅 봐줘'
+    const mentions = chatMentionTokens(text, [{ name: '트리나', kind: 'ai' }, { name: '민준', kind: 'person' }])
+    expect(mentions).toEqual([{ start: 0, end: 3, kind: 'person' }, { start: 4, end: 8, kind: 'ai' }])
+    const rooms = tokenRanges(text, [{ id: id(1), title: '마케팅' }]).map((r) => ({ start: r.start, end: r.end, kind: 'room' }))
+    const box = renderToStaticMarkup(<TokenTextarea value={text} tokens={[...mentions, ...rooms].sort((a, b) => a.start - b.start)} onTextChange={() => {}} tokenClass={(k) => (k.kind === 'room' ? ROOM_TOKEN_CLASS : mentionTokenClass())} />)
+    expect(box).toContain('data-token="person"')
+    expect(box).toContain('data-token="ai"')
+    expect(box).toContain('data-token="room"')
+    expect(box).toContain('text-accent-text')
+    // "@Bob" inside "@Bobby", or after a letter, is no token
+    expect(chatMentionTokens('@Bobby hi x@Bob', [{ name: 'Bob', kind: 'person' }])).toEqual([])
   })
 })
 

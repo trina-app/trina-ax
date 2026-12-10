@@ -9,7 +9,6 @@ import { formatDate, formatSize } from '../../lib/format'
 import { useLocale, useT } from '../../i18n'
 import { accessChanged, reloadAsked } from '../../store/live'
 import { peekCached, rememberCached } from '../../store/listCache'
-import { useInboxUnread } from '../../store/inbox'
 import { ErrorNote, Skeleton, Switch } from '../ui'
 import { changeRoomSound, useRoomSoundOn } from '../../store/roomSound'
 import { PushNotifications } from './PushNotifications'
@@ -408,8 +407,6 @@ export function Notifications() {
   // a free-roam demo (store/demo.ts): no phone notifications and no push to this device (server/src/demo/guard.ts
   // refuses web push and phone devices); the inbox and the rooms' and work's choices stay
   const freeRoam = useFreeRoam()
-  // every unread notice, the number 활동 and the 나 tab show
-  const unread = useInboxUnread()
   // as the server last said them here (store/listCache.ts): a visit after the first shows the switches at once and
   // reads them again behind it
   const [preferences, setPreferences] = useState<NotificationPreferences | null>(() => peekCached<NotificationPreferences>(PREFERENCES_KEY) ?? null)
@@ -475,7 +472,6 @@ export function Notifications() {
     <Link to="/activity" className="flex items-center gap-3 rounded-lg border border-line px-3 py-2.5 text-sm hover:bg-hover max-md:hidden" data-testid="notifications-activity">
       <Bell size={16} className="shrink-0 text-muted" aria-hidden />
       <span className="min-w-0 flex-1 font-medium">{t('inbox.open')}</span>
-      {unread > 0 && <span className="rounded-full bg-accent px-1.5 text-micro font-medium text-accent-ink"><span aria-hidden>{unread > 99 ? '99+' : unread}</span><span className="sr-only">{t('notifications.unread', { count: unread })}</span></span>}
     </Link>
     {preferences && <RoomNotifySettings prefs={preferences} onChange={(patch) => void update(patch)} />}
     {preferences && <PrefSection title={t('notifications.section.work')} desc={t('notifications.preferenceHint')} testId="notifications-work">

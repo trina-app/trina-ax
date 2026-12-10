@@ -81,7 +81,8 @@ export const usePeopleMessages = create<State>((set, get) => {
         const still = localOf(chatId, clientId)
         return still ? post(chatId, still) : undefined
       }
-      const error = e instanceof ApiError ? errorText(e, currentLocale(), t('error.network')) : t('error.network')
+      // a refused send in plain words, never the bare "check the input" (QA 12-10)
+      const error = e instanceof ApiError ? (e.code === 'validation' ? t('chat.notSentInvalid') : errorText(e, currentLocale(), t('error.network'))) : t('error.network')
       setLocal(chatId, clientId, (x) => ({ ...x, local: { ...x.local!, state: 'failed', error } }))
     }
   }

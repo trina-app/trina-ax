@@ -390,6 +390,8 @@ export const InboxNotification = z.object({
     /** the newest message's first file's name (one plain line), with or without text (QA TC-7049); older servers omit
      * it and send `files` only for a message without text */
     fileName: z.string().optional(),
+    /** every file of the newest message is a picture: a files-only line says "Sent a photo", as its push does */
+    photos: z.literal(true).optional(),
     count: z.number().int().positive().optional(),
     people: z.number().int().positive().optional(),
     at: z.string().optional(),

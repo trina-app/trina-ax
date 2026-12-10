@@ -1,6 +1,6 @@
 // ⌘/Ctrl+K: one place to find the team's own things, like Claude's search. Type tabs (all, chats, projects, files,
 // skills, scheduled, MCP); with no text it shows what needs attention, recent chats and projects, and actions (the
-// inbox among them, with its unread count).
+// inbox among them, with an attention dot while something calls me).
 // "Needs attention" shows the AI chats with the 트리나 list's session markers and their words ("?" your turn, the ring, the
 // dot for a new answer; lib/sessionMarkers.ts markedChats), from the 트리나 list's own chats, then scheduled tasks to
 // confirm and broken connections. History rows (the list and search results) say when the chat was last active and its
@@ -88,7 +88,7 @@ import { RoomIcon, useRoomTitle } from './rooms/RoomIcon'
 import { useAvatarOf, usePeople, usePeopleList } from '../store/people'
 import { useRooms } from '../store/rooms'
 import { useChats } from '../store/chats'
-import { useInboxUnread } from '../store/inbox'
+import { useActivityCounts } from '../store/inbox'
 import { readIntegrations, readSchedules, readSkillList, RECENT_ROOM_FILES, SHARED, useCachedRead } from '../store/listCache'
 import { useProjects } from '../store/projects'
 import { cardChats, cardQuestion, reasonText, useSessionMarkers } from '../store/sessionMarkers'
@@ -426,8 +426,8 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
   const scheduleList = useList(SHARED.schedules, readSchedules, { always: true })
   const schedules = useMemo(() => (scheduleList && scheduleList !== 'error' ? scheduleList.items : scheduleList), [scheduleList])
   const mcp = useList(SHARED.integrations, readIntegrations, { always: true })
-  // the window's own unread count (the rail's), not a read of its own
-  const unread = useInboxUnread()
+  // what calls me (the rail's count), not a read of its own
+  const { calls } = useActivityCounts()
   const admin = isAdmin(useMe())
   // a free-roam demo: no Invite people or Scheduled actions (server/src/demo/guard.ts refuses both)
   const freeRoam = useFreeRoam()
@@ -712,11 +712,11 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
       { key: 'act:projects', kind: 'action', icon: FolderKanban, title: t('sidebar.projects'), href: '/projects', typed: true },
       ...(freeRoam ? [] : [{ key: 'act:usage', kind: 'action' as const, icon: Gauge, title: t('sidebar.usage'), href: '/settings/usage', terms: t('settings.title'), typed: true }]),
     )
-    // the inbox lives in Settings > Notifications; unread notifications show as a count and an attention dot
-    const n = unread
+    // 알림: an attention dot while something calls me, as the rail's mark (no unread total of its own: QA 12-10, a
+    // third number that counted something else read as a mismatch)
     list.push({
       key: 'act:inbox', kind: 'action', icon: Bell, title: t('inbox.open'), href: '/activity', terms: `${t('inbox.title')} ${t('notifications.title')}`,
-      sub: n > 0 ? t('notifications.unread', { count: n }) : undefined, attention: n > 0,
+      attention: calls > 0,
     })
     // the team menu's items (owners and admins), found by their words: "Invite teammates", "Members & invites" too
     if (admin && !freeRoam)
@@ -726,7 +726,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
       )
     return list
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mcp, unread, locale, admin, guest, freeRoam])
+  }, [mcp, calls, locale, admin, guest, freeRoam])
 
   const sections: Section[] = useMemo(() => {
     const chats = ok(recent) ?? []

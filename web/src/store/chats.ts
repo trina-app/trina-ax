@@ -7,6 +7,7 @@ import { create } from 'zustand'
 import { CARD_NEWS_ARTIFACT_KEY, DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, uuidv7, type Attachment, type Chat, type ChatQueueSnapshot, type QueueHeld, type Effort, type EngineId, type Message, type ReplyQuote, type ReplyTo, type ServerEvent, type ServerEventData, type TurnConnectBody, type TurnConnectResult, type TurnRequest, type TurnStarted } from '@mycel/shared/api'
 import type { AskFormValue } from '@mycel/shared'
 import { api, API, ApiError, isNetworkError } from '../lib/api'
+import { t as tr } from '../i18n'
 import { optimisticEdits, optimisticPending } from '../lib/optimistic'
 import { waitForUpdate, waitsForUpdate } from '../lib/serverUpdating'
 import { connectionDown, whenConnected } from '../lib/connectionWait'
@@ -700,8 +701,10 @@ export const useChats = create<ChatsState>((set, get) => {
         }
         // the server's reason is already in the person's words (budget used up, attachment gone, …); a network
         // failure has only the browser's English text, so the screen says "not sent" without it
-        setThread(job.chatId, (t) => ({ ...t, messages: markLocal(t.messages, localId, 'failed', e instanceof ApiError ? e.message : undefined, undefined, e instanceof ApiError && e.code === 'budget_exceeded') }))
-        job.failed = e instanceof ApiError ? { error: e.message } : {}
+        // a refused send in plain words, never the bare "check the input" (QA 12-10), also once the outbox is read again
+        const why = e instanceof ApiError ? (e.code === 'validation' ? tr('chat.notSentInvalid') : e.message) : undefined
+        setThread(job.chatId, (t) => ({ ...t, messages: markLocal(t.messages, localId, 'failed', why, undefined, e instanceof ApiError && e.code === 'budget_exceeded') }))
+        job.failed = why ? { error: why } : {}
         keepUnsent(job.chatId)
         throw e
       }
