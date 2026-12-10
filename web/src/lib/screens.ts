@@ -110,14 +110,14 @@ export function screenOf(to: string): Screen {
       return screenOf(`/settings${pathname}${search}`)
     case 'rooms':
       // a room or a thread with a message picked out (?m=) is the same screen. While the team hides its chat rooms
-      // (lib/teamChat.ts) they are no tab's: a room opens from its notice in 알림, so its list (an old link) is under 알림
-      // (docs/decisions/20261210-remove-more-menu.md)
+      // (lib/teamChat.ts) they are no tab's: a room or DM opens from its notice in 알림 (or a push), so it and its list (an
+      // old link) are under 알림, never the full rooms list (docs/decisions/20261210-remove-more-menu.md)
       if (roomsHiddenNow()) {
         // a project's own room is never hidden: it is the project's, under its page (or the projects' list)
         const project = projectOfRoomNow(pathname)
         if (b && c === 't' && d) return s(project !== null ? 'projects' : null, `/rooms/${b}`, pathname)
         if (b && project !== null) return s('projects', project ? `/projects/${encodeURIComponent(project)}` : '/projects', pathname)
-        return b ? s(null, '/rooms', pathname) : s(null, '/activity', '/rooms')
+        return b ? s(null, '/activity', pathname) : s(null, '/activity', '/rooms')
       }
       if (b && c === 't' && d) return s('chats', `/rooms/${b}`, pathname)
       return b ? s('chats', '/rooms', pathname) : s('chats', null)

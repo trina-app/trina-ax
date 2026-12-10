@@ -87,7 +87,7 @@ export function PhoneTopBar({ pageFailed = false }: { pageFailed?: boolean } = {
   // (lib/teamChat.ts)
   const rooms = path === '/rooms' && !roomsHidden
   const titleKey = pageTitleKey(path)
-  const title = path === '/' ? aiName(t) : rooms || path === '/rooms' ? t('tabs.chats') : titleKey ? t(titleKey) : ''
+  const title = path === '/' ? aiName(t) : path === '/rooms' ? t('tabs.chats') : titleKey ? t(titleKey) : ''
   // a tab's own list at the bottom of its stack: no ‹, it is where the tab starts (the list opened on top of another
   // tab's screens, from search, keeps its ‹ back there)
   const root = !!rootTab(`${path}${search}`) && !stackNow()?.below

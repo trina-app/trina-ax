@@ -105,6 +105,18 @@ for (const width of [1440, 390] as const) {
       await expect(page.getByText('견적서 확인 부탁드려요').last()).toBeVisible()
       // a computer: 알림 stays lit beside the DM (no 더보기 to light)
       if (!phone) await expect(page.getByTestId('rail-activity')).toHaveAttribute('aria-current', 'page')
+      if (phone) {
+        // ‹ goes back to 알림, where the DM was opened from, never to the full 대화방 list
+        await page.getByTestId('room-back').click()
+        await expect(page).toHaveURL(/\/activity$/)
+        await expect(page.getByTestId('rooms-page')).toHaveCount(0)
+        // opened by a push (the DM's address on its own, no step of the app's before it): ‹ goes to 알림 too
+        await page.goto(`/rooms/${ROOM_ID}`)
+        await expect(page.getByText('견적서 확인 부탁드려요').last()).toBeVisible()
+        await page.getByTestId('room-back').click()
+        await expect(page).toHaveURL(/\/activity$/)
+        await expect(page.getByTestId('rooms-page')).toHaveCount(0)
+      }
     })
   })
 }

@@ -2326,7 +2326,7 @@ export const en: Record<MessageKey, string> = {
   "push.notConfiguredBrowser": "Browser notifications aren't set up on this team server yet. Phone notifications are a separate setting. You can still see everything in Alerts.",
   'push.installIos': 'On iPhone and iPad, push works only in the app on the Home Screen (iOS 16.4 or later). This page is open in a browser tab. Add {product} to the Home Screen, open it from there and turn on notifications.',
   'push.installGuide': 'How to add it to the Home Screen',
-  "push.unsupported": "This app or browser does not support web push. Open a supported browser or check Notifications.",
+  "push.unsupported": "This app or browser does not support web push. Open a supported browser or check Alerts.",
   'push.on': 'Receiving on this device.',
   'push.off': 'Off on this device.',
   'push.enable': 'Receive alerts on this device',

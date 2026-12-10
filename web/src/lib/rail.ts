@@ -37,7 +37,7 @@ export const myFilesPath = (me: string): string => `/files?path=${encodeURICompo
  * the Slack link pages, an address that only shows "not found") lights none. `/new` is the phone's composer of a later
  * phase. test/unit/rail.test.ts keeps this in step with App.tsx. */
 const PAGES: Record<RailItem, readonly string[]> = {
-  // (예약 작업, from the account menu, and 스킬, from Settings: 트리나's, as they were before 더보기)
+  // (예약 작업 and 팀 스킬: rows of the 트리나 list, docs/decisions/20261210-remove-more-menu.md)
   ai: ['/', '/new', '/c/:chatId', '/c/:chatId/t/:messageId', '/c/:chatId/m/:target', '/scheduled', '/scheduled/:id', '/skills', '/skills/share/:id', '/trash', '/connectors/authorize', '/browser-ask/:id', '/welcome'],
   // (…/m/<message>: a phone notification's tap at one message, which goes on to ?m=<message>)
   chats: ['/rooms', '/rooms/:roomId', '/rooms/:roomId/t/:messageId', '/rooms/:roomId/m/:target', '/rooms/:roomId/t/:messageId/m/:target'],

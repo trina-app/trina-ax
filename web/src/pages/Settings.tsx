@@ -1242,7 +1242,7 @@ function SendToComputer({ address }: { address: string | undefined }) {
   const t = useT()
   const { copy } = useCopy()
   const link = (() => {
-    try { return `${new URL(address ?? window.location.origin).origin}/settings/apps` } catch { return `${window.location.origin}/settings/apps` }
+    try { return `${new URL(address ?? window.location.origin).origin}/settings/about` } catch { return `${window.location.origin}/settings/about` }
   })()
   const send = async () => {
     // closed without sending: nothing more; no sheet, or one that failed: the link is copied instead

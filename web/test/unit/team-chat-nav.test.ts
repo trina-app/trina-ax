@@ -54,7 +54,7 @@ describe('the rail and the tabs', () => {
     expect(isMePath('/more')).toBe(false)
     signIn(me('member', 'hidden'))
     expect(screenOf('/rooms')).toMatchObject({ tab: null, parent: '/activity' })
-    expect(screenOf('/rooms/r1')).toMatchObject({ tab: null, parent: '/rooms' })
+    expect(screenOf('/rooms/r1')).toMatchObject({ tab: null, parent: '/activity' })
     signIn(me('member'))
     expect(screenOf('/rooms')).toMatchObject({ tab: 'chats', parent: null })
     expect(screenOf('/rooms/r1')).toMatchObject({ tab: 'chats', parent: '/rooms' })
@@ -98,7 +98,7 @@ describe('a project\'s own room is never hidden (owner, 2026-12-09)', () => {
     expect(railOf(`/rooms/${projectRoom.id}`)).toBe('projects')
     expect(railOf(`/rooms/${general.id}`)).toBe('activity')
     expect(screenOf(`/rooms/${projectRoom.id}`)).toMatchObject({ tab: 'projects', parent: `/projects/${PROJECT}` })
-    expect(screenOf(`/rooms/${general.id}`)).toMatchObject({ tab: null, parent: '/rooms' })
+    expect(screenOf(`/rooms/${general.id}`)).toMatchObject({ tab: null, parent: '/activity' })
   })
   test('shown: both are 대화방\'s, as before', () => {
     signIn(me('member'))

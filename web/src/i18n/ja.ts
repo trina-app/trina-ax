@@ -2297,7 +2297,7 @@ export const ja: Record<MessageKey, string> = {
   "push.notConfiguredBrowser": "このチームサーバーではブラウザ通知がまだ設定されていません。スマホ通知は別の設定です。通知一覧では引き続き確認できます。",
   'push.installIos': "iPhone・iPadでは、ホーム画面に追加したアプリでのみプッシュ通知が届きます（iOS 16.4以降）。このページはブラウザのタブで開いています。{product}をホーム画面に追加し、そこから開いて通知をオンにしてください。",
   'push.installGuide': "ホーム画面に追加する方法",
-  "push.unsupported": "このアプリまたはブラウザーはWebプッシュに対応していません。対応ブラウザーを開くか、通知一覧を確認してください。",
+  "push.unsupported": "このアプリまたはブラウザーはWebプッシュに対応していません。対応ブラウザーを開くか、「通知」を確認してください。",
   'push.on': "この端末で受信中です。",
   'push.off': "この端末ではオフです。",
   'push.enable': "この端末で通知を受信",
