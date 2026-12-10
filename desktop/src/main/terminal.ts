@@ -534,7 +534,7 @@ export class TerminalHost {
     // with no click only on a verdict the server confirms to this app (gate 1), in this computer's own 자동, and never for a
     // protected file or folder (Claude Code's Edit protected list: hooks, CI, editor and package-manager settings, …);
     // otherwise the run card asks, with the path and the start of the text
-    const onVerdict = this.autoMode(team, me) === 'auto' && !call.shared && call.auto?.verdict === 'allowed' && !writeProtected(rel) && await this.verdictConfirmed(call, 'terminal_write', input.data.path, io, input.data.content)
+    const onVerdict = this.autoMode(team, me) === 'auto' && !strictShared(call) && call.auto?.verdict === 'allowed' && !writeProtected(rel) && await this.verdictConfirmed(call, 'terminal_write', input.data.path, io, input.data.content)
     let by: 'verdict' | undefined = onVerdict ? 'verdict' : undefined
     if (!onVerdict) {
       const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'write', command: rel, preview: input.data.content.slice(0, 2000), protectedPath: writeProtected(rel),
@@ -1770,7 +1770,7 @@ export class TerminalHost {
     // Auto mode, gate 1 of PR c: a verdict counts only when the team server confirms it to this app itself
     this.endOtherTurns(key, call.turnId)
     // (never in a shared or project chat: Auto never runs there, so a verdict on such a call is not believed; review of #1200)
-    if (call.auto && (call.shared || !(this.autoMode(team, me) === 'auto' && await this.verdictConfirmed(call, 'terminal_run', command, io)))) call = { ...call, auto: undefined }
+    if (call.auto && (strictShared(call) || !(this.autoMode(team, me) === 'auto' && await this.verdictConfirmed(call, 'terminal_run', command, io)))) call = { ...call, auto: undefined }
     const guard = checkCommand(command, { shell: process.platform === 'win32' && !this.o.testShell ? 'powershell' : 'posix' })
     if (!guard.ok) return result(`Not run: ${guard.reason}. Send one plain command line.`, false, 'guard')
     // the folder, resolved once: what the rules are matched against, what the card shows and where the run starts (the
@@ -1894,10 +1894,11 @@ export class TerminalHost {
         // Auto mode where this person can use it (plan 20261207-0238-auto-outside-to-classifier), in 매번 묻기 only: the
         // one-time question before the first run card (a short wait of its own; never over a card on screen), then the
         // card's quiet "자동 모드로 바꾸기". Never on received code, a critical removal, the home folder or a shared chat
-        // (Auto never runs there); the facts are the app's own request, never the page's.
+        // another person wrote in or a guest is in (Auto never runs there: strictShared); the facts are the app's own
+        // request, never the page's.
         let autoLink = false
         let autoSwitched = false
-        if (mode === 'ask' && !unchecked && !pulled && !gitLine && !homeIs && !call.shared && autoFloor(command, folder, home, shell) === null) {
+        if (mode === 'ask' && !unchecked && !pulled && !gitLine && !homeIs && !strictShared(call) && autoFloor(command, folder, home, shell) === null) {
           const facts = await this.autoFactsFor(team)
           if (facts?.team && !facts.off) {
             autoLink = true
@@ -2043,7 +2044,12 @@ type Answer = 'ran' | 'declined' | 'alt' | 'timeout' | 'cancelled'
 
 /** a terminal tool call as the app gets it (BrowserCall): the person it is for, the team's Always switch, a shared
  * chat's name */
-type AiCall = { callId: string; chatId: string; turnId?: string; tool: string; args: unknown; user?: string; alwaysOff?: boolean; shared?: { chat: string }; window?: string; auto?: TerminalAutoVerdict; /** the team server's deadline for the call (server time) */ deadline?: number }
+/** A call from a shared chat where Auto stays off: another person wrote in it or a guest is in it. A shared chat only
+ * the asker wrote in (`shared.solo`, server chat/solo-chat.ts; docs/decisions/20261210-solo-project-chat-private-rules.md)
+ * runs like their private chat. */
+export const strictShared = (call: { shared?: { chat: string; solo?: true } }): boolean => !!call.shared && call.shared.solo !== true
+
+type AiCall = { callId: string; chatId: string; turnId?: string; tool: string; args: unknown; user?: string; alwaysOff?: boolean; shared?: { chat: string; solo?: true }; window?: string; auto?: TerminalAutoVerdict; /** the team server's deadline for the call (server time) */ deadline?: number }
 
 /** the team server through the team page's own session (main.ts): terminal_files' tickets */
 export interface TeamIo {

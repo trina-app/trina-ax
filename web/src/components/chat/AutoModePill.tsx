@@ -38,8 +38,9 @@ export function pillBox(el: Element | null): { at: { x: number; y: number; width
   return { at: { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) } }
 }
 
-/** `shared`: a shared or project chat, where the AI's commands never run in Auto (server chat/terminal-auto.ts
- * AUTO_IN_SHARED_CHATS): in the desktop app the pill says 묻기 there, with why (Mac QA 12-06) */
+/** `shared`: a shared or project chat someone else wrote in or a guest is in (not Chat.shared.solo), where the AI's
+ * commands never run in Auto (server chat/terminal-auto.ts AUTO_IN_SHARED_CHATS): in the desktop app the pill says 묻기
+ * there, with why (Mac QA 12-06) */
 export function AutoModePill({ hidden, shared, tag }: { hidden?: boolean; shared?: boolean; tag?: boolean }) {
   const t = useT()
   const locale = useLocale()
@@ -77,7 +78,8 @@ export function AutoModePill({ hidden, shared, tag }: { hidden?: boolean; shared
   // 12-07)
   if (hidden || !me?.team?.autoMode) return null
   const saved = me.user?.autoMode === true
-  // the desktop app: its commands never run in Auto in a shared or project chat, whatever the mode
+  // the desktop app: its commands never run in Auto in a shared or project chat someone else wrote in or a guest is in
+  // (a chat only I wrote in is `shared` false here: Chat.shared.solo), whatever the mode
   const sharedOff = !!sheet && !!shared
   const on = sharedOff ? false : sheet && appAuto !== null ? appAuto : saved
   // the tag: only while Auto is on here
