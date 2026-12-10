@@ -29,7 +29,8 @@ export function SharedIcon({ className }: { className?: string }) {
 
 /** The chat header's mark: the icon, with how many people see the chat as its tooltip. `onOpen`: a phone, where a group
  * chat has no who-sees line under its box (docs/decisions/20261210-group-chat-no-who-sees-line.md) and the header has no
- * Share for this person: the mark opens who sees it (and its 나가기), a 44 px button. */
+ * Share for this person, in a chat shared with people and groups: the mark opens its Share dialog (who sees it and
+ * 나가기), a 44 px button. Anywhere else it stays a plain mark. */
 export function SharedChatMark({ audience, hidden = false, onOpen }: { audience: number; hidden?: boolean; onOpen?: () => void }) {
   const t = useT()
   // (a chat shared with a group, to someone who is not told how many: "Shared chat")
