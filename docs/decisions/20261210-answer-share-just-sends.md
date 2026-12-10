@@ -65,12 +65,15 @@
   Kept: the creator only, a team project, no confidential chat or safe operations, no scheduled run's chat, not busy,
   the room-send budget, the audit row `chat.share`.
 - **Slack "Post to channel":** the press posts. No notice naming places not everyone can see, no *Post anyway* /
-  *Cancel*, no `postHidden` refusal; `integrations/slack/post-check.ts` is gone. Kept: the asker's own linked Slack
+  *Cancel*, no `postHidden` refusal; `postCheck` is gone from integrations/slack/post-check.ts. Kept: the asker's own linked Slack
   account, posted once, the chat not deleted, Slack Connect asked again at the press, the stored-secret redactor on the
   text, never a confidential conversation, the audit row `slack.posted` (the channel only). The buttons of a notice an
   older build left in Slack still work: *Post anyway* posts (its key is ignored), *Cancel* shows the answer again.
 - **Removed:** the Slack text keys `postCheck`, `postHidden`, `postAnyway`, `postCancel` and the `place*` words of the
   notice; the web key `share.who.project`; the warning in the project share dialog (components/chat/ShareChat.tsx).
+- **Not changed:** "Send to Slack" from the app (integrations/slack/send.ts, merged the same day in #1331) keeps its
+  check (`sendCheck` in post-check.ts: `slack_hidden`, its confirm); it was not part of this OK. Nor the Share dialog
+  with people and groups (above).
 - **Tests:** tests/unit/b-share-existing-chat.test.ts (every case shares on the press, the record and audit counts,
   hidden room answers, the question and its key), tests/unit/c-slack.test.ts ("Post to channel" posts on the press, an
   older notice's buttons, Slack Connect, confidential, hidden room answers), web/test/unit/share-chat-count.test.tsx,
