@@ -1,8 +1,8 @@
-// End to end: the AI's tab says whose it is in its title, "[Trina|treesoop] <title>" (chrome-extension/src/title-mark.ts;
-// plan docs/AGENTS/plan/20261209-0806-chrome-trina-title-prefix.md), with the real server and the unpacked extension in a
+// End to end: the AI's tab says so in its title, "[Trina] <title>", no profile name (chrome-extension/src/title-mark.ts;
+// plan docs/AGENTS/plan/20261209-0806-chrome-trina-title-prefix.md, docs/decisions/20261210-chrome-title-mark-plain.md), with the real server and the unpacked extension in a
 // throwaway Chromium profile, the MCP browser tools called directly (no AI). A page that rewrites its own title on a
 // timer keeps one mark, also after the debugger let go and came back; the AI reads the title without it; a tab taken
-// out of the run's group gets its real title back and keeps it. The wake window's mark comes from the worker.
+// out of the run's group gets its real title back and keeps it.
 // Run: bun chrome-extension/build.ts && bun test ./tests/e2e/chrome-title-mark.test.ts (needs Playwright's Chromium:
 // `bunx playwright install chromium` in tests/).
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
@@ -16,7 +16,7 @@ import { startHarness, type Harness } from '../lib/b-harness'
 import { remoteOAuthOf, type RemoteOAuth } from '../../server/src/connectors/remote-mcp/oauth'
 import { remoteToolsOf } from '../../server/src/connectors/remote-mcp/tools'
 import { mcpBrowserKit } from '../lib/mcp-browser-kit'
-import { MARK_BRAND } from '../../chrome-extension/src/title-mark'
+import { MARK_BRAND, TITLE_MARK } from '../../chrome-extension/src/title-mark'
 
 setDefaultTimeout(180_000)
 const DIST = path.join(import.meta.dir, '..', '..', 'chrome-extension', 'dist')
@@ -24,7 +24,7 @@ const secret = () => crypto.randomBytes(32).toString('base64url')
 const challengeOf = (v: string) => crypto.createHash('sha256').update(v).digest('base64url')
 const SITE = 'shop.example'
 const LABEL = 'treesoop'
-const MARK = `[${MARK_BRAND}|${LABEL}] `
+const MARK = TITLE_MARK
 /** where screenshots go (a folder given by the person running it), else nowhere */
 const SHOTS = process.env.TITLE_MARK_SHOTS ?? ''
 
@@ -109,6 +109,8 @@ test('a run tab keeps one mark while the site rewrites its title; the AI reads t
   // the site rewrites its title five times a second: the mark stays in front, once
   for (let i = 0; i < 40 && !(await p.title()).startsWith(MARK); i++) await Bun.sleep(100)
   const seen = await titlesOver(p, 2000)
+  // the linked profile has a label: the mark still carries no name
+  expect(seen.every((t) => !t.includes(LABEL) && !t.includes(`[${MARK_BRAND}|`))).toBe(true)
   expect(seen.every((t) => t.startsWith(MARK) && t.indexOf(`[${MARK_BRAND}`, 1) === -1)).toBe(true)
   expect(new Set(seen).size).toBeGreaterThan(3) // the site really kept changing it
   if (SHOTS) await shoot(p)
@@ -143,10 +145,4 @@ test('a run tab keeps one mark while the site rewrites its title; the AI reads t
   for (let i = 0; i < 40 && (await p.title()).includes(`[${MARK_BRAND}`); i++) await Bun.sleep(100)
   const restored = await titlesOver(p, 1500)
   expect(restored.every((t) => t.startsWith('나무숲 회신') && !t.includes(`[${MARK_BRAND}`))).toBe(true)
-})
-
-test('the wake window: the worker gives this profile\'s mark', async () => {
-  const popup = ctx.pages().find((x) => x.url().includes('/popup.html'))!
-  const mark = await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'titleMark' }))
-  expect(mark).toBe(MARK)
 })

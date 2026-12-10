@@ -213,6 +213,8 @@ self.addEventListener('push', event => {
       // a person's message in a chat shared with people: the chat opens at it (the same signed-in fetch); gone: nothing shown
       const chatMessageId = chatId && CHAT_MESSAGE_CODES.has(payload.code) && opaqueId(item.chatMessage?.messageId) ? item.chatMessage.messageId : undefined
       if (CHAT_MESSAGE_CODES.has(payload.code) && !chatMessageId) return
+      // a people message (the authenticated notice says so): its own path, /c/<chat>/p/<id> (chat/message-notices.ts)
+      const chatPeople = !!chatMessageId && item.chatMessage?.people === true
       // a chat thread's reply opens that thread while the person still sees it (the same signed-in fetch)
       const chatThread = payload.code === 'chat.thread_reply' && item.link === 'chat_thread' && item.chatThread?.gone !== true && opaqueId(item.chatThread?.chatId) && opaqueId(item.chatThread?.rootId) ? item.chatThread : undefined
       // a connection that needs a sign-in again opens its own page, where "Sign in again" is (the same signed-in fetch;
@@ -247,7 +249,7 @@ self.addEventListener('push', event => {
       const markRead = typeof settings.messages?.markRead === 'string' && settings.messages.markRead ? settings.messages.markRead.slice(0, 40) : ''
       const actions = seq !== undefined && markRead ? [{ action: 'read', title: markRead }] : []
       // the light tile (owner 2026-11-16: every app icon is the light tile), so a push never shows the browser's own or a dark icon
-      await self.registration.showNotification(shownTitle, { icon: '/icons/icon-192.png', body: preview || (sharer && sharedBy) || body, tag, renotify: false, silent, ...(actions.length ? { actions } : {}), data: roomId ? { notificationId: payload.notificationId, roomId, ...(threadId ? { threadId } : {}), ...(messageId ? { messageId } : {}), ...(seq !== undefined ? { seq } : {}) } : { notificationId: payload.notificationId, ...(chatId ? { chatId } : {}), ...(chatMessageId ? { chatMessageId } : {}), ...(chatThread ? { chatId: chatThread.chatId, chatThreadId: chatThread.rootId } : {}), ...(appRoomId ? { roomId: appRoomId } : {}), ...(connectionId ? { connectionId } : {}), ...(connectorId ? { connectorId } : {}), ...(fileBatch ? { fileBatch } : fileLink ? { fileLink } : fileRequest ? { fileRequest } : accessRequest ? { fileRequest: accessRequest } : {}), ...(HOME_CODES.has(payload.code) || (payload.code === 'file.shared' && !fileBatch && !fileLink) || (payload.code === 'chat.answer_done' && !chatId) ? { home: true } : {}) } })
+      await self.registration.showNotification(shownTitle, { icon: '/icons/icon-192.png', body: preview || (sharer && sharedBy) || body, tag, renotify: false, silent, ...(actions.length ? { actions } : {}), data: roomId ? { notificationId: payload.notificationId, roomId, ...(threadId ? { threadId } : {}), ...(messageId ? { messageId } : {}), ...(seq !== undefined ? { seq } : {}) } : { notificationId: payload.notificationId, ...(chatId ? { chatId } : {}), ...(chatMessageId ? { chatMessageId, ...(chatPeople ? { chatPeople: true } : {}) } : {}), ...(chatThread ? { chatId: chatThread.chatId, chatThreadId: chatThread.rootId } : {}), ...(appRoomId ? { roomId: appRoomId } : {}), ...(connectionId ? { connectionId } : {}), ...(connectorId ? { connectorId } : {}), ...(fileBatch ? { fileBatch } : fileLink ? { fileLink } : fileRequest ? { fileRequest } : accessRequest ? { fileRequest: accessRequest } : {}), ...(HOME_CODES.has(payload.code) || (payload.code === 'file.shared' && !fileBatch && !fileLink) || (payload.code === 'chat.answer_done' && !chatId) ? { home: true } : {}) } })
       if (generation !== pushEpoch) {
         for (const item of await self.registration.getNotifications({ tag })) item.close()
         return
@@ -279,11 +281,11 @@ self.addEventListener('notificationclick', event => {
     // The payload cannot choose a URL or open a chat whose access has since changed. A room notice opens its room (the
     // id stored at show time from the authenticated notice; the room page checks membership again).
     const roomId = event.notification.data?.roomId, threadId = event.notification.data?.threadId, messageId = event.notification.data?.messageId, chatId = event.notification.data?.chatId, chatThreadId = event.notification.data?.chatThreadId
-    const chatMessageId = event.notification.data?.chatMessageId
+    const chatMessageId = event.notification.data?.chatMessageId, chatPeople = event.notification.data?.chatPeople === true
     const connectionId = event.notification.data?.connectionId, connectorId = event.notification.data?.connectorId
     const fileBatch = event.notification.data?.fileBatch, fileLink = event.notification.data?.fileLink, fileRequest = event.notification.data?.fileRequest
     const at = opaqueId(messageId) ? `?m=${messageId}` : ''
-    const target = new URL(opaqueId(roomId) ? (opaqueId(threadId) ? `/rooms/${roomId}/t/${threadId}${at}` : `/rooms/${roomId}${at}`) : opaqueId(chatId) ? (opaqueId(chatThreadId) ? `/c/${chatId}/t/${chatThreadId}` : opaqueId(chatMessageId) ? `/c/${chatId}/m/${chatMessageId}` : `/c/${chatId}`)
+    const target = new URL(opaqueId(roomId) ? (opaqueId(threadId) ? `/rooms/${roomId}/t/${threadId}${at}` : `/rooms/${roomId}${at}`) : opaqueId(chatId) ? (opaqueId(chatThreadId) ? `/c/${chatId}/t/${chatThreadId}` : opaqueId(chatMessageId) ? `/c/${chatId}/${chatPeople ? 'p' : 'm'}/${chatMessageId}` : `/c/${chatId}`)
       : opaqueId(fileBatch) ? `/f/batch/${fileBatch}` : opaqueId(fileLink) ? `/f/${fileLink}` : opaqueId(fileRequest) ? `/activity?n=${fileRequest}`
       : opaqueId(connectionId) ? `/settings/connectors/mcp/${connectionId}` : opaqueId(connectorId) ? `/settings/connectors/${connectorId}`
       : event.notification.data?.home === true ? '/' : '/settings/notifications', self.location.origin).href
