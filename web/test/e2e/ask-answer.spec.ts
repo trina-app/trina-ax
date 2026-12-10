@@ -48,7 +48,7 @@ test('the message box answers the open question with the typed text; files attac
   // the attached file was not part of the answer: it is still in the box for the next message
   await expect(page.getByTestId('attachment-chip')).toContainText('notes.txt')
   // back to the usual hint of a chat that has started
-  await expect(input).toHaveAttribute('placeholder', '답장하기')
+  await expect(input).toHaveAttribute('placeholder', '트리나에게 물어보세요 · /로 스킬')
   expect(realErrors(errors)).toEqual([])
 })
 

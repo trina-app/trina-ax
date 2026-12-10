@@ -13,7 +13,7 @@
 //   "복사했어요" for a moment; from a sheet or a ⋮ menu (gone once picked) the same words come as a toast. Link copies say
 //   their own words ("링크를 복사했어요"). An AI answer copies its formatting too.
 import clsx from 'clsx'
-import { BookmarkPlus, Copy, EllipsisVertical, Link2, MessageSquareShare, MessageSquareText, Pencil, MessageSquarePlus, Reply, RotateCcw, Send, TextSelection, ThumbsDown, Trash2, X, type LucideIcon } from 'lucide-react'
+import { BookmarkPlus, Copy, EllipsisVertical, Link2, MessageCircle, MessageSquareShare, MessageSquareText, Pencil, MessageSquarePlus, Reply, RotateCcw, Send, TextSelection, ThumbsDown, Trash2, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import type { RoomMessage } from '@mycel/shared/api'
 import { useT } from '../../i18n'
@@ -26,7 +26,7 @@ import { MenuButton, useLongPress, type MenuItem } from '../rooms/MenuButton'
 import { ReactionPicker } from '../rooms/Reactions'
 
 /** Every action a message can have, wherever it shows. */
-export type ActionId = 'copy' | 'copyLink' | 'selectText' | 'edit' | 'thread' | 'reply' | 'newChat' | 'askTrina' | 'sendToChat' | 'sendToSlack' | 'regenerate' | 'suggestSkill' | 'removePreview' | 'report' | 'delete'
+export type ActionId = 'copy' | 'copyLink' | 'selectText' | 'edit' | 'thread' | 'reply' | 'comment' | 'newChat' | 'askTrina' | 'sendToChat' | 'sendToSlack' | 'regenerate' | 'suggestSkill' | 'removePreview' | 'report' | 'delete'
 
 /** One icon per action, on every surface (Ask Trina is the AI's mark, AiMark) */
 export const ACTION_ICON: Record<Exclude<ActionId, 'askTrina'>, LucideIcon> = {
@@ -37,6 +37,8 @@ export const ACTION_ICON: Record<Exclude<ActionId, 'askTrina'>, LucideIcon> = {
   thread: MessageSquareText,
   // a shared chat's quote-reply (답장) and "continue in a new chat" from an answer (docs/decisions/20261210-shared-chat-group-chat.md)
   reply: Reply,
+  // a comment under one of Trina's answers (docs/decisions/20261211-comments-under-answers.md)
+  comment: MessageCircle,
   newChat: MessageSquarePlus,
   sendToChat: MessageSquareShare,
   sendToSlack: Send,
@@ -162,7 +164,7 @@ const BAR_BTN = 'inline-flex size-7 items-center justify-center rounded-md text-
 export const QUICK_REACTIONS: readonly string[] = ['✅', '👀', '👍']
 /** on the hover bar as icons of their own (they open something; a group chat's 답장 opens its quote above the box:
  * docs/decisions/20261210-group-chat-rooms-look.md); the rest go under ⋮ */
-const BAR_ICONS: ReadonlySet<ActionId> = new Set(['thread', 'askTrina', 'reply'])
+const BAR_ICONS: ReadonlySet<ActionId> = new Set(['thread', 'askTrina', 'reply', 'comment'])
 
 /** A computer's actions of a message. `float`: the hover bar (`react`: the room message that takes reactions here;
  * `below`: the first message of a list, whose bar hangs under its bottom edge). `row`: icon buttons in a line, in the

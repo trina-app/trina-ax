@@ -886,6 +886,7 @@ export class MockServer {
     this.rooms = []
     this.roomMessages = new Map()
     this.sharedByClientId = new Map()
+    this.commentReads = new Map()
     this.shareEpoch = 0
     this.sources.clear()
     this.messages = []
@@ -1090,7 +1091,9 @@ export class MockServer {
   // docs/decisions/20261210-shared-chat-group-chat.md: people talk to each other in a shared chat (no turn); a quote
   // (답장) of a message of the chat; "@" mentions of who sees it (the mock: its active members and guests); my notice
   // level. Every window of the mock hears every chat.people event. No read count (as the server).
-  peopleMsgs: { id: string; chatId: string; authorId: string; content: string; mentions: string[]; replyTo?: { kind: 'message' | 'people'; id: string }; clientId: string; createdAt: string; editedAt: string | null; deleted?: true; attachments?: Attachment[] }[] = []
+  peopleMsgs: { id: string; chatId: string; authorId: string; content: string; mentions: string[]; replyTo?: { kind: 'message' | 'people'; id: string }; clientId: string; createdAt: string; editedAt: string | null; deleted?: true; attachments?: Attachment[]; answerId?: string | null }[] = []
+  /** chatId/userId/answer ('' the chat's own) → when that person read those comments to (POST …/comments/read) */
+  commentReads = new Map<string, string>()
   notifyLevels = new Map<string, 'all' | 'mentions' | 'off'>()
   /** the work card's "who has it open now" (GET /api/chats/:id/viewers): set by POST /__test/chat-viewers {chatId, ids};
    * the route lists only those who see the chat, never the caller (server chat/people-messages.ts chatWatchers) */
@@ -1123,9 +1126,17 @@ export class MockServer {
   peopleOut(p: MockServer['peopleMsgs'][number], viewer: string) {
     const u = this.users.find((x) => x.id === p.authorId)
     const mine = p.authorId === viewer
-    if (p.deleted) return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: '', mentions: [], createdAt: p.createdAt, editedAt: p.editedAt, deleted: true as const, canEdit: false, canDelete: false }
+    if (p.deleted) return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: '', mentions: [], createdAt: p.createdAt, editedAt: p.editedAt, deleted: true as const, canEdit: false, canDelete: false, answerId: p.answerId ?? null }
     const quote = p.replyTo ? this.quoteOf(p.chatId, p.replyTo) : null
-    return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: p.content, mentions: p.mentions, ...(quote ? { replyTo: quote } : {}), ...(p.attachments?.length ? { attachments: p.attachments } : {}), createdAt: p.createdAt, editedAt: p.editedAt, canEdit: mine, canDelete: mine || this.sharerOf(p.chatId) === viewer }
+    return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: p.content, mentions: p.mentions, ...(quote ? { replyTo: quote } : {}), ...(p.attachments?.length ? { attachments: p.attachments } : {}), createdAt: p.createdAt, editedAt: p.editedAt, canEdit: mine, canDelete: mine || this.sharerOf(p.chatId) === viewer, answerId: p.answerId ?? null }
+  }
+  /** the comments under an answer as `viewer` sees them (server people-messages.ts commentSummaries) */
+  commentSummary(chatId: string, answerId: string, viewer: string) {
+    const list = this.peopleMsgs.filter((p) => p.chatId === chatId && (p.answerId ?? null) === answerId && !p.deleted)
+    if (!list.length) return undefined
+    const read = this.commentReads.get(`${chatId}/${viewer}/${answerId}`) ?? ''
+    const people = [...new Map([...list].reverse().map((p) => [p.authorId, p])).values()].slice(0, 3).map((p) => this.users.find((u) => u.id === p.authorId)).filter(Boolean).map((u) => ({ id: u!.id, name: u!.name }))
+    return { count: list.length, unread: list.filter((p) => p.authorId !== viewer && p.createdAt > read).length, people }
   }
   /** POST /__test/confidential {all: true}: Safe operations 1A is on (Me.server.allChatsConfidential) */
   allConfidential = false
@@ -3737,7 +3748,15 @@ export class MockServer {
       chat.deletedAt = null
       return chat
     },
-    listMessages: (c) => ({ items: this.path(c.params.id!).map((m) => { const th = m.role === 'assistant' ? this.threadSummary(m.id, c.user.id) : null; return th ? { ...m, thread: th } : m }), nextCursor: null }),
+    listMessages: (c) => ({ items: this.path(c.params.id!).map((m) => {
+      const th = m.role === 'assistant' ? this.threadSummary(m.id, c.user.id) : null
+      const cs = m.role === 'assistant' ? this.commentSummary(c.params.id!, m.id, c.user.id) : undefined
+      return th || cs ? { ...m, ...(th ? { thread: th } : {}), ...(cs ? { comments: cs } : {}) } : m
+    }), nextCursor: null }),
+    readComments: (c) => {
+      this.commentReads.set(`${c.params.id}/${c.user.id}/${c.body.answerId ?? ''}`, now())
+      return { ok: true as const }
+    },
     listChatThread: (c) => {
       const { chat, m } = this.threadRoot(c.params.id!, c.params.messageId!)
       const view = this.view(m)
@@ -3794,7 +3813,9 @@ export class MockServer {
       // its photos and files: the sender's uploads of this chat (server: the same steps as a message to Trina there)
       const attachments = ((c.body.attachmentIds ?? []) as string[]).map((id) => this.attachments.get(id)).filter(Boolean).map((a) => { const { data: _d, ...rest } = a!; return rest as Attachment })
       if (attachments.length !== new Set((c.body.attachmentIds ?? []) as string[]).size) fail('validation', 400, '첨부 파일을 찾을 수 없어요. 다시 올려 주세요.')
-      const p = { id: uuidv7(), chatId: chat.id, authorId: c.user.id, content: String(c.body.content ?? ''), mentions, ...(replyTo ? { replyTo } : {}), clientId: String(c.body.clientId), createdAt: now(), editedAt: null, ...(attachments.length ? { attachments } : {}) }
+      const answerId = (c.body.answerId ?? null) as string | null
+      if (answerId && !this.messages.some((m) => m.id === answerId && m.chatId === chat.id && m.role === 'assistant')) fail('not_found', 404)
+      const p = { id: uuidv7(), chatId: chat.id, authorId: c.user.id, content: String(c.body.content ?? ''), mentions, ...(replyTo ? { replyTo } : {}), clientId: String(c.body.clientId), createdAt: now(), editedAt: null, ...(attachments.length ? { attachments } : {}), answerId }
       this.peopleMsgs.push(p)
       this.publish({ type: 'chat.people', data: { chatId: chat.id, change: 'created', message: { ...this.peopleOut(p, '-'), canEdit: false, canDelete: false } } })
       // each person it mentions: a mention row in their Inbox, told at once (server/src/chat/message-notices.ts note)
@@ -7714,7 +7735,10 @@ export class MockServer {
         for (let i = 1; i <= Number(body.count); i++) this.peopleMsgs.push({ id: uuidv7(), chatId: chat.id, authorId: u.id, content: `${String(body.content)} ${i}`, mentions: [], clientId: uuidv7(), createdAt: now(), editedAt: null })
         return Response.json({ ok: true })
       }
-      const pm = { id: uuidv7(), chatId: chat.id, authorId: u.id, content: String(body.content), mentions: (body.mentions ?? []) as string[], ...(body.replyTo ? { replyTo: body.replyTo as { kind: 'message' | 'people'; id: string } } : {}), clientId: uuidv7(), createdAt: now(), editedAt: null }
+      // {answerId}: a comment under that answer ('last': the chat's newest answer); none: on the chat (an old people message)
+      const under = body.answerId === 'last' ? [...this.messages].reverse().find((m) => m.chatId === chat.id && m.role === 'assistant')?.id ?? null : (body.answerId ?? null) as string | null
+      const pm = { id: uuidv7(), chatId: chat.id, authorId: u.id, content: String(body.content), mentions: (body.mentions ?? []) as string[], ...(body.replyTo ? { replyTo: body.replyTo as { kind: 'message' | 'people'; id: string } } : {}), clientId: uuidv7(), createdAt: now(), editedAt: null, answerId: under }
+      for (const uid of pm.mentions) this.note(uid, { kind: 'chat_mention', chatId: chat.id, peopleId: pm.id, byId: u.id })
       this.peopleMsgs.push(pm)
       this.publish({ type: 'chat.people', data: { chatId: chat.id, change: 'created', message: { ...this.peopleOut(pm, '-'), canEdit: false, canDelete: false } } })
       return Response.json({ ok: true, id: pm.id })

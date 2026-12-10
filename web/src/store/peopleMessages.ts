@@ -32,6 +32,8 @@ interface SendInput {
   content: string
   mentions?: string[]
   replyTo?: ReplyTo
+  /** the answer it is a comment under; null: on the chat itself (docs/decisions/20261211-comments-under-answers.md) */
+  answerId?: string | null
   /** the quote as I see it now, shown on the message while it is on its way */
   quote?: ReplyQuote
   /** its photos and files (uploaded already: the box sends once they are); shown on the message while it is on its way */
@@ -65,7 +67,7 @@ export const usePeopleMessages = create<State>((set, get) => {
     const clientId = m.local!.clientId
     try {
       const ids = idsOf(m.attachments)
-      const sent = await api.call(API.sendPeopleMessage, { params: { id: chatId }, body: { content: m.content, clientId, ...(m.mentions.length ? { mentions: m.mentions } : {}), ...(m.local!.replyTo ? { replyTo: m.local!.replyTo } : {}), ...(ids.length ? { attachmentIds: ids } : {}) } })
+      const sent = await api.call(API.sendPeopleMessage, { params: { id: chatId }, body: { content: m.content, clientId, ...(m.mentions.length ? { mentions: m.mentions } : {}), ...(m.local!.replyTo ? { replyTo: m.local!.replyTo } : {}), ...(ids.length ? { attachmentIds: ids } : {}), answerId: m.answerId ?? null } })
       patch(chatId, (v) => ({ ...v, items: withOne(v.items, sent, clientId) }))
     } catch (e) {
       if (!localOf(chatId, clientId)) return
@@ -122,7 +124,7 @@ export const usePeopleMessages = create<State>((set, get) => {
       const clientId = `pm-${uuidv7()}`
       const m: ViewPeople = {
         id: `local:${clientId}`, chatId: o.chatId, author: { id: o.author.id, name: o.author.name }, content: o.content, mentions: o.mentions ?? [],
-        ...(o.quote ? { replyTo: o.quote } : {}), ...(o.attachments?.length ? { attachments: o.attachments } : {}), createdAt: new Date().toISOString(), editedAt: null, canEdit: false, canDelete: false,
+        ...(o.quote ? { replyTo: o.quote } : {}), ...(o.attachments?.length ? { attachments: o.attachments } : {}), createdAt: new Date().toISOString(), editedAt: null, canEdit: false, canDelete: false, answerId: o.answerId ?? null,
         local: { clientId, state: 'sending', ...(o.replyTo ? { replyTo: o.replyTo } : {}) },
       }
       patch(o.chatId, (v) => ({ ...v, items: [...v.items, m] }))
@@ -163,3 +165,9 @@ export const usePeopleMessages = create<State>((set, get) => {
     },
   }
 })
+
+/** The comments of a chat (its people messages) under one answer, or on the chat itself (`answerId` null), oldest first
+ * (docs/decisions/20261211-comments-under-answers.md). An older server's message (no answerId) counts as the chat's. */
+export function commentsOf(items: readonly ViewPeople[], answerId: string | null): ViewPeople[] {
+  return items.filter((p) => (p.answerId ?? null) === answerId)
+}

@@ -46,7 +46,8 @@ function staticQuote(raw: string): ReplyQuote | undefined {
 /**
  * The quote of `r` for `viewer` in chat `chatId`, or undefined (no quote). `withheld(id)`: is that answer hidden from
  * the viewer (their MessageView.withheld; never consulted for an answer to their own question). A quoted row that is
- * gone, of another chat, or deleted: `deleted`. A people message never hides (everyone who sees the chat sees it).
+ * gone, of another chat, or deleted: `deleted`. A people message hides only as a comment under an answer hidden from the
+ * viewer (its answer_id): `withheld`, as that answer.
  */
 export function quoteFor(db: Database, store: QuoteStore, chatId: string, r: ReplyCols, viewer: string, withheld: (answerId: string) => boolean): ReplyQuote | undefined {
   if (r.reply_quote) {
@@ -61,8 +62,14 @@ export function quoteFor(db: Database, store: QuoteStore, chatId: string, r: Rep
   const kind = r.reply_kind === 'people' ? 'people' : 'message'
   const id = r.reply_id
   if (kind === 'people') {
-    const p = db.query('SELECT author_id, content, deleted_at, attachments FROM chat_people_messages WHERE id = ? AND chat_id = ?').get(id, chatId) as { author_id: string | null; content: string; deleted_at: string | null; attachments: string } | null
+    const p = db.query('SELECT author_id, content, deleted_at, attachments, answer_id FROM chat_people_messages WHERE id = ? AND chat_id = ?').get(id, chatId) as { author_id: string | null; content: string; deleted_at: string | null; attachments: string; answer_id: string | null } | null
     if (!p || p.deleted_at) return { kind, id, author: p ? store.userRef(p.author_id) : null, text: '', deleted: true }
+    // a comment under an answer hidden from the viewer (not one to their own question): nothing of it, its place only
+    if (p.answer_id) {
+      const a = store.messageRow(p.answer_id)
+      const mine = !!a?.turn_id && store.turnUser(a.turn_id) === viewer
+      if (!a || a.chat_id !== chatId || a.withheld_copy || (!mine && withheld(a.id))) return { kind, id, author: null, text: '', withheld: true }
+    }
     // a photo or a file sent alone: how many (never a name: the quote says "Sent a photo" in each viewer's words)
     const files = p.content.trim() ? undefined : filesOf(p.attachments)
     return { kind, id, author: store.userRef(p.author_id), text: clip(p.content), ...(files ? { files } : {}) }
@@ -79,6 +86,17 @@ export function quoteFor(db: Database, store: QuoteStore, chatId: string, r: Rep
   // a person's answer on the AI's cards is not their words (Message.cardAnswer): who, never the cards' text
   const card = cardAnswerOf(db, m.id, () => 'en')
   return { kind, id, author: store.userRef(m.author_id), text: card ? '' : clip(m.content) }
+}
+
+/** A quote as Trina is given it in a turn for `runner` (quoteFor), and in a shared chat (`hiddenFromSome`: the answers
+ * hidden from anyone who sees the chat now; her answer reaches all of them) a quoted comment under one of those answers
+ * is withheld too, also when the runner sees it (docs/decisions/20261211-comments-under-answers.md: the same rule as the
+ * comments she reads). */
+export function quoteForTrina(db: Database, store: QuoteStore, chatId: string, r: ReplyCols, runner: string, withheld: (answerId: string) => boolean, hiddenFromSome?: ReadonlySet<string>): ReplyQuote | undefined {
+  const q = quoteFor(db, store, chatId, r, runner, withheld)
+  if (!q || !hiddenFromSome?.size || q.withheld || q.deleted || q.kind !== 'people') return q
+  const p = db.query('SELECT answer_id FROM chat_people_messages WHERE id = ? AND chat_id = ?').get(q.id, chatId) as { answer_id: string | null } | null
+  return p?.answer_id && hiddenFromSome.has(p.answer_id) ? { kind: q.kind, id: q.id, author: null, text: '', withheld: true } : q
 }
 
 /** Is the answer a fork's frozen quote names (`id`: the fork's copy of it) shown to `viewer`: the fork's creator (the
