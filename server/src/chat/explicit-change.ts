@@ -47,8 +47,16 @@ export const CHANGE_ASK = re([
   `\\uBC14\\uAFD4${ASK_END}`, `\\uBCC0\\uACBD\\s?\\uD574${ASK_END}`,
   '\\b(?:change|switch|set|make|upgrade|downgrade|ubah|cambia)\\b', '\\u5909\\u66F4\\u3057\\u3066', '\\u6539\\u4E3A', '\\u6539\\u6210',
 ])
-/** the edit level in words: edit, editor, write, modify; 편집, 수정, 쓰기; ubah, editar, edición; 編集; 编辑 */
-export const EDIT_WORD = re(['\\b(?:edit|editor|editing|write|writer|modify|editar|edici\\u00F3n)\\b', '\\uD3B8\\uC9D1', '\\uC218\\uC815', '\\uC4F0\\uAE30', '\\u7DE8\\u96C6', '\\u7F16\\u8F91'])
+/** the edit level in words: edit, editor, modify; 편집, 수정; editar, edición; 編集; 编辑. "write", "writer" and 쓰기 only
+ * next to an access word (WRITE_ACCESS): "give Bob access to Archive so he can write the summary" asks for no edit level */
+export const EDIT_WORD = re(['\\b(?:edit|editor|editing|modify|editar|edici\\u00F3n)\\b', '\\uD3B8\\uC9D1', '\\uC218\\uC815', '\\u7DE8\\u96C6', '\\u7F16\\u8F91'])
+/** "write" as a level: write access / permission / rights / role / level, access or permission to write, (as a) writer;
+ * 쓰기 권한 */
+export const WRITE_ACCESS = re([
+  '\\b(?:write|writer)\\s+(?:access|permissions?|rights?|role|level|privileges?)\\b',
+  '\\b(?:access|permissions?|rights?|privileges?)\\s+(?:to|for)\\s+write\\b', '\\bas\\s+(?:an?\\s+)?writer\\b',
+  '\\uC4F0\\uAE30\\s?\\uAD8C\\uD55C',
+])
 /** the view level in words: view, viewer, read, see; 보기, 읽기, 열람; lihat, ver, lectura; 閲覧; 查看 */
 export const VIEW_WORD = re(['\\b(?:view|viewer|read|reader|see|lihat|ver|lectura|only)\\b', '\\uBCF4\\uAE30', '\\uC77D\\uAE30', '\\uC5F4\\uB78C', '\\u95B2\\u89A7', '\\u67E5\\u770B'])
 const ACCESS_ASK = re([ADD_ASK.source, REMOVE_ASK.source, CHANGE_ASK.source])
@@ -68,10 +76,29 @@ export function asksAccessChange(said: string): boolean {
 export function saysChange(said: string, action: 'add' | 'remove' | 'change', access?: 'view' | 'edit'): boolean {
   if (action === 'remove') return REMOVE_ASK.test(said)
   if (!(action === 'add' ? ADD_ASK : CHANGE_ASK).test(said)) return false
-  const edit = EDIT_WORD.test(said), view = VIEW_WORD.test(said)
+  const edit = EDIT_WORD.test(said) || WRITE_ACCESS.test(said), view = VIEW_WORD.test(said)
   if (access === 'edit') return edit && !view
   if (action === 'change' && !view) return false
   return !edit
+}
+
+type Kind = 'add' | 'remove' | 'change'
+const KIND_ASK: Record<Kind, RegExp> = { add: ADD_ASK, remove: REMOVE_ASK, change: CHANGE_ASK }
+/** a clause's end: , ; a sentence's end, a new line; and, then, also, plus; dan, lalu; y, e; 그리고; 、。，；！？; 和, 然后 */
+const CLAUSE_END = /[,;!?\n\u3001\u3002\uFF0C\uFF1B\uFF01\uFF1F]+|\.(?=\s|$)|\s(?:and|then|also|plus|dan|lalu|y|e)\s|\uADF8\uB9AC\uACE0|\u548C|\u7136\u540E/iu
+
+/**
+ * The part of the person's words that asks for `action` (pure): all of them when they ask for one kind of change only
+ * (of `kinds`); when they ask for more than one ("remove Mina and add Joon"), only the clauses that hold this action's
+ * word and no other kind's, so a name counts for the action next to it and "add Mina, remove Joon" never passes on
+ * those words. A name in a clause without a request word counts for none ("add Mina and Joon, remove Bob": Joon gets
+ * the card). Empty: nothing asks for it.
+ */
+export function actionPart(said: string, action: Kind, kinds: readonly Kind[] = ['add', 'remove', 'change']): string {
+  const present = kinds.filter((k) => KIND_ASK[k].test(said))
+  if (!present.includes(action)) return ''
+  if (present.length === 1) return said
+  return said.split(CLAUSE_END).filter((c) => c && KIND_ASK[action].test(c) && present.every((k) => k === action || !KIND_ASK[k].test(c))).join('\n')
 }
 
 export type ChangeExec = Pick<TurnExec, 'restricted' | 'templateRun' | 'spec' | 'rt' | 'shared' | 'otherAuthors' | 'roomsSeen'>

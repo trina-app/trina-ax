@@ -10,7 +10,7 @@ import path from 'node:path'
 import { API, CARD_ALWAYS_KINDS, LOCALE_ORDER, uuidv7, type Locale } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { asksToPlaceIn, explicitPlaceAsk, explicitPlaceFor, placeFacts } from '../../server/src/chat/explicit-place'
-import { saysChange } from '../../server/src/chat/explicit-change'
+import { actionPart, saysChange } from '../../server/src/chat/explicit-change'
 import { alwaysNote } from '../../server/src/chat/always-allow'
 import { TEXT, tr } from '../../server/src/chat/i18n'
 import { deleteFilesTool, type DeleteExec } from '../../server/src/chat/delete-files'
@@ -392,5 +392,36 @@ describe('saysChange: the typed words ask for this very action and level (chat/e
     expect(saysChange('change Bob on "Archive"', 'change', 'view')).toBe(false)
     expect(saysChange('Bob\uC5D0\uAC8C "Archive" \uD3B8\uC9D1 \uAD8C\uD55C \uC918', 'add', 'edit')).toBe(true)
     expect(saysChange('Bob \uBE7C\uC918', 'remove')).toBe(true)
+  })
+  test('"write" or "writer" alone asks for no edit level; next to an access word it does', () => {
+    expect(saysChange('give Bob access to "Archive" so he can write the summary', 'add', 'edit')).toBe(false)
+    expect(saysChange('add Bob to "Archive", he is our writer', 'add', 'edit')).toBe(false)
+    expect(saysChange('give Bob access to "Archive" so he can write the summary', 'add', 'view')).toBe(true)
+    expect(saysChange('give Bob write access to "Archive"', 'add', 'edit')).toBe(true)
+    expect(saysChange('give Bob write access to "Archive"', 'add', 'view')).toBe(false)
+    expect(saysChange('give Bob permission to write in "Archive"', 'add', 'edit')).toBe(true)
+    expect(saysChange('add Bob to "Archive" as a writer', 'add', 'edit')).toBe(true)
+    expect(saysChange('change Bob to writer role on "Archive"', 'change', 'edit')).toBe(true)
+    expect(saysChange('Bob\uC5D0\uAC8C "Archive" \uC4F0\uAE30 \uAD8C\uD55C \uC918', 'add', 'edit')).toBe(true)
+  })
+})
+
+describe('actionPart: each person counts for the action next to them (chat/explicit-change.ts)', () => {
+  test('one kind asked: all the words; more than one: only that action\'s clauses', () => {
+    expect(actionPart('add Mina and Joon', 'add', ['add', 'remove'])).toBe('add Mina and Joon')
+    expect(actionPart('add Mina and Joon', 'remove', ['add', 'remove'])).toBe('')
+    const said = 'remove Mina and add Joon'
+    expect(actionPart(said, 'add', ['add', 'remove'])).toContain('Joon')
+    expect(actionPart(said, 'add', ['add', 'remove'])).not.toContain('Mina')
+    expect(actionPart(said, 'remove', ['add', 'remove'])).toContain('Mina')
+    expect(actionPart(said, 'remove', ['add', 'remove'])).not.toContain('Joon')
+    // a comma, a sentence, a new line, Korean 그리고 split the same way
+    expect(actionPart('add Joon, remove Mina', 'add')).not.toContain('Mina')
+    expect(actionPart('Mina \uBE7C\uC918. Joon \uCD94\uAC00\uD574\uC918', 'add', ['add', 'remove'])).not.toContain('Mina')
+    expect(actionPart('Mina \uBE7C\uC918 \uADF8\uB9AC\uACE0 Joon \uCD94\uAC00\uD574\uC918', 'remove', ['add', 'remove'])).not.toContain('Joon')
+    // a name in a clause with no request word counts for neither (the card shows it)
+    const mixed = 'add Mina, Joon; remove Bob'
+    expect(actionPart(mixed, 'add', ['add', 'remove'])).not.toContain('Joon')
+    expect(actionPart(mixed, 'remove', ['add', 'remove'])).not.toContain('Joon')
   })
 })

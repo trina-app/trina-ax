@@ -51,8 +51,9 @@ const call = (args: Record<string, unknown>) => noAsk('@fake ' + JSON.stringify(
 const esc = (v: string) => [...v].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`).join('')
 /** a call whose folder and names are written as JSON escapes: they never appear in the message itself (an AI that took
  * them from somewhere else than the person's own words) */
+/** (the level too: an "edit" there is not the person asking for it) */
 const hidden = (args: { folder: string; action: string; who: { name: string }; access?: string }) =>
-  noAsk('@fake ' + `{"tool":"${FOLDER_ACCESS_TOOL}","args":{"folder":"${esc(args.folder)}","action":"${args.action}","who":{"name":"${esc(args.who.name)}"}${args.access ? `,"access":"${args.access}"` : ''}},"sayResult":true}`)
+  noAsk('@fake ' + `{"tool":"${FOLDER_ACCESS_TOOL}","args":{"folder":"${esc(args.folder)}","action":"${args.action}","who":{"name":"${esc(args.who.name)}"}${args.access ? `,"access":"${esc(args.access)}"` : ''}},"sayResult":true}`)
 type Card = { question: string; origin?: string; options?: { label: string; value: string }[]; details?: { label: string; text: string }[]; buttons?: true; note?: string }
 type StepOut = { tool?: string; label: string; shared?: StepShared; fixes?: StepFix[] }
 
@@ -430,6 +431,28 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
     const offG = await turn('carol', `remove the finance group from "Archive"\n${hidden({ folder: 'Archive', action: 'remove', who: { name: 'finance' } })}`, { answer: 'no' })
     expect(offG.cards).toHaveLength(0)
     expect(rulesAt('Archive').some((x) => x.t === 'group' && x.s === finance)).toBe(false)
+  })
+
+  test('add and remove in one message: the person counts for the action next to them; "write" alone is no edit level', async () => {
+    // the words take the finance group off and give Bob Lee view access; the call gives finance access: the card
+    const swapped = await turn('carol', `remove the finance group from "Archive" and give Bob Lee view access\n${hidden({ folder: 'Archive', action: 'add', who: { name: 'finance' }, access: 'view' })}`, { answer: 'no' })
+    expect(swapped.cards).toHaveLength(1)
+    expect(rulesAt('Archive').some((x) => x.t === 'group' && x.s === finance)).toBe(false)
+    // "so he can write": an edit call gets the card
+    const write = await turn('carol', `give Bob Lee access to "Archive" so he can write the summary\n${hidden({ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'edit' })}`, { answer: 'no' })
+    expect(write.cards).toHaveLength(1)
+    expect(rulesAt('Archive')).not.toContainEqual({ t: 'user', s: 'bob', a: 'write' })
+    // the right way round: no card
+    const right = await turn('carol', `remove the finance group from "Archive" and give Bob Lee view access\n${hidden({ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' })}`, { answer: 'no' })
+    expect(right.cards).toHaveLength(0)
+    expect(rulesAt('Archive')).toContainEqual({ t: 'user', s: 'bob', a: 'read' })
+    // Bob now has access: a call that takes him off on those words gets the card
+    const swappedOff = await turn('carol', `remove the finance group from "Archive" and give Bob Lee view access\n${hidden({ folder: 'Archive', action: 'remove', who: { name: 'Bob Lee' } })}`, { answer: 'no' })
+    expect(swappedOff.cards).toHaveLength(1)
+    expect(rulesAt('Archive')).toContainEqual({ t: 'user', s: 'bob', a: 'read' })
+    // (back as it was for the next tests)
+    await turn('carol', `take Bob Lee off "Archive"\n${hidden({ folder: 'Archive', action: 'remove', who: { name: 'Bob Lee' } })}`, { answer: 'no' })
+    expect(rulesAt('Archive').some((x) => x.s === 'bob')).toBe(false)
   })
 
   test('the card stays: no request word, a "don\'t", another person or folder than the message names, another person\'s words or a room read in the chat', async () => {

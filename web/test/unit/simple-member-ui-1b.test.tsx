@@ -70,8 +70,9 @@ describe('the 자동 tag (a box without the AI picker)', () => {
     } finally { await m.unmount() }
   })
 
-  test('Auto on: a small 자동 tag; a tap turns Auto off (the same switch), the tag goes and a toast says where it comes back', async () => {
+  test('Auto on: a small 자동 tag; a tap turns Auto off (the same switch), the tag stays as 묻기 and turns it on again', async () => {
     signIn(meOf({ auto: true }))
+    try { localStorage.setItem('autoMode.introSeen', '1') } catch { /* no storage here */ }
     const m = await mount(<AutoModePill tag />)
     try {
       const tag = m.get('auto-mode-tag')
@@ -80,13 +81,27 @@ describe('the 자동 tag (a box without the AI picker)', () => {
       await m.click('auto-mode-tag')
       await m.until(() => puts.length === 1, 'the switch saved')
       expect(puts).toEqual([{ on: false, via: 'pill' }])
-      // the account read again says Auto is off: the tag goes
+      // the account read again says Auto is off: the tag stays, as 묻기
       signIn(meOf({ auto: false }))
-      await m.until(() => !m.find('auto-mode-tag'), 'the tag gone')
+      await m.until(() => m.find('auto-mode-tag')?.getAttribute('aria-pressed') === 'false', 'the tag as 묻기')
+      expect(m.get('auto-mode-tag').textContent).toBe(translate('ko', 'autoMode.pill.ask'))
       const toast = useUi.getState().toasts.at(-1)
-      expect(toast?.text).toBe(translate('ko', 'autoMode.tag.offToast', { allowances: translate('ko', 'settings.allowances') }))
-      expect(toast?.text).toContain('고급')
-    } finally { await m.unmount() }
+      expect(toast?.text).toBe(translate('ko', 'autoMode.tag.offToast'))
+      // no pointer to a Settings page any more: the same tag turns it on
+      expect(toast?.text).not.toContain('고급')
+      await m.click('auto-mode-tag')
+      await m.until(() => puts.length === 2, 'the switch saved again')
+      expect(puts[1]).toEqual({ on: true, via: 'pill' })
+    } finally {
+      await m.unmount()
+      try { localStorage.removeItem('autoMode.tagKept'); localStorage.removeItem('autoMode.introSeen') } catch { /* no storage */ }
+    }
+  })
+
+  test('a chat only I wrote in that others see: the count is a visible line beside the tag, not only its tooltip', async () => {
+    signIn(meOf({ auto: true }))
+    const m = await mount(<AutoModePill tag visibleTo={4} />)
+    try { expect(m.get('auto-mode-visible').textContent).toBe(translate('ko', 'autoMode.pill.visible', { n: 4 })) } finally { await m.unmount() }
   })
 
   test('the team does not let this person use Auto: nothing, even with an old value on', async () => {
@@ -103,9 +118,9 @@ describe('the 자동 tag (a box without the AI picker)', () => {
 
   test('the toast\'s words in every language', () => {
     for (const l of ['en', 'ko', 'ja', 'zh', 'es', 'id'] as const) {
-      const text = translate(l, 'autoMode.tag.offToast', { allowances: 'X' })
-      expect(text).toContain(translate(l, 'settings.group.advanced'))
-      expect(text).toContain(translate(l, 'settings.title'))
+      const text = translate(l, 'autoMode.tag.offToast')
+      // it names the tag's own word, the one to tap
+      expect(text).toContain(translate(l, 'autoMode.pill.ask'))
     }
   })
 })

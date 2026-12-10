@@ -1133,7 +1133,7 @@ export const es: Record<MessageKey, string> = {
   "autoMode.pill.onLabel": "Modo automático activado: Trina aprueba sola los pasos seguros. Toque para desactivarlo",
   "autoMode.pill.sharedOff": "El modo automático está desactivado en los chats donde otra persona escribió o hay un invitado",
   "autoMode.pill.visible": "{n, plural, one {# persona puede} other {# personas pueden}} ver este chat y lo que hace el modo automático en él",
-  "autoMode.tag.offToast": "El modo automático está desactivado. Vuelve a activarlo en Configuración › Avanzado › {allowances}.",
+  "autoMode.tag.offToast": "El modo automático está desactivado. Toca «Preguntar» en el cuadro de mensaje para volver a activarlo.",
   "autoMode.intro.title": "¿Activar el modo automático?",
   "autoMode.intro.what": "En modo automático, Trina hace los pasos seguros sin preguntar. Por ejemplo: mover o copiar sus archivos, descargar un archivo grande, guardar en una carpeta del equipo lo hecho con sus archivos.",
   "autoMode.intro.floor": "Trina siempre pregunta antes de enviar o compartir con personas, eliminar, gastar dinero, iniciar sesión o conectar, cambiar habilidades o reglas del equipo, o cambiar algo después de leer salas o palabras de otras personas.",

@@ -618,6 +618,24 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
     expect(members(p.folderPath)).not.toContain('erin')
   })
 
+  test('add and remove in one message: each person counts for the action next to them ("remove Erin Yoo and add Bob Lee" never adds Erin)', async () => {
+    const p = await project('alice', 'Swap', [user('erin')])
+    // swapped: the words remove Bob and add Erin, the call adds Bob and removes Erin
+    const swapped = await turn('alice', `remove Bob Lee and add Erin Yoo\n${hidden({ add: [{ name: 'Bob Lee' }], remove: [{ name: 'Erin Yoo' }] }, ['Bob Lee', 'Erin Yoo'])}`, { projectId: p.id, answer: 'skip' })
+    expect(swapped.cards).toHaveLength(1)
+    expect(members(p.folderPath)).toContain('erin')
+    expect(members(p.folderPath)).not.toContain('bob')
+    // only half of it, the wrong way round: still the card
+    const half = await turn('alice', `remove Bob Lee and add Erin Yoo\n${hidden({ add: [{ name: 'Bob Lee' }] }, ['Bob Lee'])}`, { projectId: p.id, answer: 'skip' })
+    expect(half.cards).toHaveLength(1)
+    expect(members(p.folderPath)).not.toContain('bob')
+    // the right way round: no card
+    const right = await turn('alice', `remove Erin Yoo and add Bob Lee\n${hidden({ add: [{ name: 'Bob Lee' }], remove: [{ name: 'Erin Yoo' }] }, ['Bob Lee', 'Erin Yoo'])}`, { projectId: p.id, answer: 'skip' })
+    expect(right.cards).toHaveLength(0)
+    expect(members(p.folderPath)).toContain('bob')
+    expect(members(p.folderPath)).not.toContain('erin')
+  })
+
   test('the card stays: a name the message does not hold, another project, a "don\'t", a quote, a name two accounts share', async () => {
     const p = await project('alice', 'Still asks')
     // (and a remove word for an add: security review of #1347)

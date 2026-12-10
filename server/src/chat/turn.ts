@@ -565,6 +565,18 @@ export function stepToOthers(rt: ChatRuntime, chatId: string, messageId: string,
   }
 }
 
+
+/** The places of a shared-chat read, save or copy card (askSharedRead): at most three in the question, then "외 N곳",
+ * and the whole list under it as a detail (QA 0.47.1-dev: ~20 project paths in one block). */
+export function cardPlaces(places: readonly string[], L: Locale): { sources: string; details: ConfirmDetailT[] } {
+  if (places.length <= 3) return { sources: places.join(', '), details: [] }
+  const text = places.join('\n')
+  return {
+    sources: tr('sharedPlacesMore', L, { list: places.slice(0, 3).join(', '), n: String(places.length - 3) }),
+    details: [{ label: tr('sharedPlacesAll', L), text, ...(places.length > 6 ? { collapsedAt: places.slice(0, 6).join('\n').length } : {}) }],
+  }
+}
+
 export class TurnExec {
   content = ''
   /** a shared chat's steps keep a line that names paths aside (StoredStep.sv; ChatStore.viewSteps) */
@@ -5448,6 +5460,7 @@ export class TurnExec {
     const L = this.spec.locale
     const labels = { mine: tr('sharedScopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L), chatText: tr('scopeChatText', L) }
     const places = [...new Set(missing.map((m) => sourceLabel(this.rt.db, m.source, this.spec.userId, labels, { ownNames: true, place: (p) => this.place(p) })))]
+    const { sources, details: placeDetails } = cardPlaces(places, L)
     const who = new Set(missing.flatMap((m) => m.missing))
     const copy = !skillUse && !save ? copyCardFiles(tool, input, L) : null
     const scheduled = this.spec.clientKind === 'schedule'
@@ -5458,8 +5471,9 @@ export class TurnExec {
       // a copy into this chat's work folder or its files: which files, and that everyone in the chat sees them there
       // (QA TC-6939: "wants to read your personal folder" read as the whole folder)
       question: copy
-        ? tr(copy.to === 'work' ? 'sharedCopyWorkConfirm' : 'sharedCopyChatConfirm', L, { sources: places.join(', '), files: copy.files, n: String(audience), m: String(who.size) })
-        : tr(skillUse ? 'sharedSkillConfirm' : save ? (SAVE_CARD_TOOLS[tool] === 'many' ? 'sharedSaveManyConfirm' : 'sharedSaveConfirm') : 'sharedReadConfirm', L, { sources: places.join(', '), n: String(audience), m: String(who.size) }),
+        ? tr(copy.to === 'work' ? 'sharedCopyWorkConfirm' : 'sharedCopyChatConfirm', L, { sources, files: copy.files, n: String(audience), m: String(who.size) })
+        : tr(skillUse ? 'sharedSkillConfirm' : save ? (SAVE_CARD_TOOLS[tool] === 'many' ? 'sharedSaveManyConfirm' : 'sharedSaveConfirm') : 'sharedReadConfirm', L, { sources, n: String(audience), m: String(who.size) }),
+      ...(placeDetails.length ? { details: placeDetails } : {}),
       options: [{ label: tr(save ? 'sharedSaveYes' : 'sharedReadYes', L), value: 'share' }, { label: tr(save ? 'sharedSaveNo' : 'sharedReadNo', L), value: 'skip' }], multiple: false, allowText: false,
       expiresAt: new Date(Date.now() + this.rt.askUserTimeoutMs()).toISOString(),
     } as TurnRequest & { options: { label: string; value: string }[] }, 'share')

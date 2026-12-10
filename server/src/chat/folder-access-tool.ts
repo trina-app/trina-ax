@@ -71,7 +71,7 @@ import { neutralizeTags } from './prompt'
 import { readRooms, withoutQuoteLines } from './read-rooms'
 import { LIVE_CLIENTS, RAN_UNDER_ALWAYS, alwaysHere, withAlways } from './always-allow'
 import { actionOff, askerText, attachedPaths, guestInShared, namedInFull, namesFolder, namesGroup, othersWordsIn } from './shared-actions'
-import { explicitChangeWords, saysChange } from './explicit-change'
+import { actionPart, explicitChangeWords, saysChange } from './explicit-change'
 import { placeFacts } from './explicit-place'
 import { quietRun } from './explicit-send'
 import type { Tool } from './tools'
@@ -562,11 +562,14 @@ export function folderAccessToolFor(exec: FolderExec): Tool {
    * its own name as a place when no other folder they see has it: "to Brand") and the person or group in full. */
   function askedFor(path: string, subject: Subject, L: Locale, action: 'add' | 'change' | 'remove', access?: 'view' | 'edit'): boolean {
     try {
-      const said = explicitChangeWords(exec)
-      // the words ask for this very action and level ("view access" never lets an edit through: security review of #1347)
-      if (!said || !saysChange(said, action, access)) return false
-      const folderNamed = namesFolder(said, path, { place: placeWords(db, path, L, spec.userId), attached: attachedPaths(db, askerMessageId(exec)) })
-        || namedInFull(said, placeFacts(db, spec.chatId, path, { files: rt.files, userId: spec.userId }).names, { place: true })
+      const all = explicitChangeWords(exec)
+      // the words ask for this very action and level ("view access" never lets an edit through: security review of #1347),
+      // for this person: with more than one kind of change asked, only the clauses of this one ("remove Mina and add Joon"
+      // never adds Mina; chat/explicit-change.ts actionPart). The folder may be named anywhere in the message.
+      const said = all ? actionPart(all, action) : ''
+      if (!all || !said || !saysChange(said, action, access)) return false
+      const folderNamed = namesFolder(all, path, { place: placeWords(db, path, L, spec.userId), attached: attachedPaths(db, askerMessageId(exec)) })
+        || namedInFull(all, placeFacts(db, spec.chatId, path, { files: rt.files, userId: spec.userId }).names, { place: true })
       // (a name another account or group goes by too never skips: the AI picked one of them by its id)
       if (!folderNamed || sameNames(subject, everyone()) !== 1) return false
       if (subject.subjectType === 'group') return namesGroup(said, subject.name)

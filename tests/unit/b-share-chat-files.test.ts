@@ -91,6 +91,18 @@ describe('the Share step lists the files the chat made in my own folder', () => 
     expect(madeFilesOf(h.ctx, { id: other.id, user_id: 'alice' }).map((f) => f.name)).toEqual([])
   })
 
+  test('the audience of my private chat lists the files only for the Share dialog: files=0 (the chat\'s lines and names) builds no list and no key; no flag (an older app) still does', async () => {
+    const c = await madeChat({ 'plan.md': 'plan' })
+    const full = await h.api('alice').call(API.getChatAudience, { params: { id: c.id } })
+    expect(full.madeFiles?.map((f) => f.name)).toEqual(['plan.md'])
+    expect(full.madeFilesKey).toBeTruthy()
+    expect((await h.api('alice').call(API.getChatAudience, { params: { id: c.id }, query: { files: '1' } })).madeFilesKey).toBe(full.madeFilesKey)
+    const lines = await h.api('alice').call(API.getChatAudience, { params: { id: c.id }, query: { files: '0' } })
+    expect(lines.kind).toBe('private')
+    expect(lines.madeFiles).toBeUndefined()
+    expect(lines.madeFilesKey).toBeUndefined()
+  })
+
   test('Share with files: copies attached to the answer that made them, everyone opens them, the originals stay; sharing again copies nothing twice', async () => {
     const c = await madeChat({ 'quote.md': '# Quote\npen 6,000', 'quote.html': '<h1>Quote</h1>' })
     const { r } = await shareWithFiles(c.id)
@@ -144,6 +156,8 @@ describe('the Share step lists the files the chat made in my own folder', () => 
     const aud = await h.api('alice').call(API.getChatAudience, { params: { id: c.id } })
     expect(aud.madeFiles?.map((f) => f.name)).toEqual(['brief.md'])
     expect(aud.madeFilesKey).toBeTruthy()
+    // files=0 (the chat's lines and names): no list, no key
+    expect((await h.api('alice').call(API.getChatAudience, { params: { id: c.id }, query: { files: '0' } })).madeFilesKey).toBeUndefined()
     // bob, who is in it, never gets the list
     expect((await h.api('bob').call(API.getChatAudience, { params: { id: c.id } })).madeFiles).toBeUndefined()
     // without the key: the step (confirm), nothing copied
