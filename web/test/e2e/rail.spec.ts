@@ -1,5 +1,5 @@
 // The new navigation on computers (docs/AGENTS/plan/20261112-1839-nav-rail.md §2.1, phase P1), with the server's
-// `navRail` switch on: the rail (team logo, 트리나 · 파일 · 프로젝트 · 채팅 · 활동, my photo) in place of the 280 px sidebar, one list
+// `navRail` switch on: the rail (team logo, 트리나 · 대화방 · 프로젝트 · 드라이브 · 알림, my photo) in place of the 280 px sidebar, one list
 // panel per place (288 px at 1440, 256 px at 1280, 240 px at 1024; 파일's and 활동's since P3), what each place remembers, the marks on the
 // places, the panel folding beside a thread below 1052 px, its hide button, Admin with one menu, the logo and photo
 // menus per role, the keyboard, and ⌘K's new words. With the switch off nothing here shows (nav-rail-flag.spec.ts).
@@ -44,9 +44,9 @@ const width = async (page: Page, testId: string) => Math.round((await page.getBy
 test('the rail replaces the sidebar; five places in order (no 더보기); each has its list panel', async ({ page }) => {
   await start(page, 1440)
   const rail = page.getByRole('navigation', { name: t['rail.label'] })
-  // 트리나 · 파일 · 프로젝트 · 채팅 · 활동 (docs/decisions/20261209-simple-member-ui.md; no 더보기 since
-  // docs/decisions/20261210-remove-more-menu.md; the mock team shows its rooms, so 채팅 is there)
-  expect(await rail.getByRole('link').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))).toEqual(['rail-ai', 'rail-files', 'rail-projects', 'rail-chats', 'rail-activity'])
+  // 트리나 · 대화방 · 프로젝트 · 드라이브 · 알림 (docs/decisions/20261210-rail-order.md; no 더보기 since
+  // docs/decisions/20261210-remove-more-menu.md; the mock team shows its rooms, so 대화방 is there)
+  expect(await rail.getByRole('link').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))).toEqual(['rail-ai', 'rail-chats', 'rail-projects', 'rail-files', 'rail-activity'])
   await expect(page.getByTestId('rail-chats')).toContainText(t['tabs.chats'])
   await expect(page.getByTestId('rail-projects')).toContainText(t['projects.title'])
   await expect(page.getByTestId('rail-files')).toContainText(t['sidebar.files'])
@@ -257,9 +257,9 @@ test('keyboard: skip links to the page and to the list; Tab goes logo → places
   await page.getByTestId('team-menu').focus()
   await page.keyboard.press('Tab')
   await expect(page.getByTestId('rail-ai')).toBeFocused()
-  // 트리나 · 파일 · 프로젝트 · 채팅 · 활동 (docs/decisions/20261210-remove-more-menu.md: no 더보기)
+  // 트리나 · 대화방 · 프로젝트 · 드라이브 · 알림 (docs/decisions/20261210-rail-order.md)
   await page.keyboard.press('ArrowDown')
-  await expect(page.getByTestId('rail-files')).toBeFocused()
+  await expect(page.getByTestId('rail-chats')).toBeFocused()
   for (let i = 0; i < 3; i++) await page.keyboard.press('Tab')
   await expect(page.getByTestId('rail-activity')).toBeFocused()
   await page.keyboard.press('Tab')
@@ -299,7 +299,7 @@ test('widths: nothing cut or sideways at 1024–1920, at 150 % browser zoom and 
       await page.reload()
     }
     await page.setViewportSize({ width: Math.round(w / zoom), height: Math.round(860 / zoom) })
-    for (const item of ['ai', 'files', 'projects', 'chats', 'activity'] as const) {
+    for (const item of ['ai', 'chats', 'projects', 'files', 'activity'] as const) {
       await openRail(page, item)
       const m = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth, win: innerWidth, rail: document.querySelector('[data-testid="rail"]')!.getBoundingClientRect().width, panel: document.getElementById('rail-panel')!.getBoundingClientRect().width }))
       const at = `${w} px × ${zoom}, ${text} text, ${item}`
@@ -318,7 +318,7 @@ test.describe('a touch screen at 1024 px (a tablet across, a touch laptop)', () 
     await start(page, 1024)
     for (const title of ['주간 보고 초안', '회의록 정리']) await page.request.post('/api/chats', { headers: { [CSRF_HEADER]: '1' }, data: { title } })
     await page.reload()
-    for (const item of ['ai', 'files', 'projects', 'chats', 'activity'] as const) {
+    for (const item of ['ai', 'chats', 'projects', 'files', 'activity'] as const) {
       await page.getByTestId(`rail-${item}`).click()
       await expect(page.getByTestId(`rail-${item}`)).toHaveAttribute('aria-current', 'page')
       // a control drawn smaller takes taps from a 44 px box around it (its ::after); a chat row's "···" is 28 px on
@@ -368,7 +368,7 @@ test('Screenshots of the rail: each place at 1440 light and dark, 1280 light, 10
       for (const title of ['주간 보고 초안', '회의록 정리', '고객 문의 답장']) await page.request.post('/api/chats', { headers: { [CSRF_HEADER]: '1' }, data: { title } })
       await page.reload()
       await expect(page.getByTestId('rail')).toBeVisible()
-      for (const item of ['ai', 'files', 'projects', 'chats', 'activity'] as const) {
+      for (const item of ['ai', 'chats', 'projects', 'files', 'activity'] as const) {
         if (name === '1280-light' && item !== 'ai') continue
         await openRail(page, item)
         await page.waitForTimeout(400)

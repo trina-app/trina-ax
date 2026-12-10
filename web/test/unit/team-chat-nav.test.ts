@@ -28,11 +28,11 @@ describe('who it applies to', () => {
 })
 
 describe('the rail and the tabs', () => {
-  test('hidden: 트리나 · 파일 · 프로젝트 · 활동 (no 더보기); shown: 대화방 after 프로젝트', () => {
-    expect(railItems(true)).toEqual(['ai', 'files', 'projects', 'activity'])
-    expect(railItems(false)).toEqual(['ai', 'files', 'projects', 'chats', 'activity'])
-    expect(phoneTabs(true)).toEqual(['ai', 'files', 'projects', 'activity'])
-    expect(phoneTabs(false)).toEqual(['ai', 'files', 'projects', 'chats', 'activity'])
+  test('hidden: 트리나 · 프로젝트 · 드라이브 · 알림 (no 더보기); shown: 대화방 after 트리나 (docs/decisions/20261210-rail-order.md)', () => {
+    expect(railItems(true)).toEqual(['ai', 'projects', 'files', 'activity'])
+    expect(railItems(false)).toEqual(['ai', 'chats', 'projects', 'files', 'activity'])
+    expect(phoneTabs(true)).toEqual(['ai', 'projects', 'files', 'activity'])
+    expect(phoneTabs(false)).toEqual(['ai', 'chats', 'projects', 'files', 'activity'])
   })
   test('a /rooms/<id> link (a DM\'s or a mention\'s notice) lights 알림 while hidden, 대화방 while shown', () => {
     for (const p of ['/rooms', '/rooms/r1', '/rooms/r1/t/m1', '/rooms/r1/m/m2']) {

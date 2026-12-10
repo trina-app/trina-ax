@@ -1,7 +1,7 @@
 // How a test moves around the app (docs/AGENTS/plan/20261112-1839-nav-rail.md, phases P6–P7; docs/DECISIONS.md "Projects:
 // a place of their own", "Phones: the 트리나 tab as before the redesign"): the rail with one list panel at a time on
-// computers (트리나 · 파일 · 프로젝트 · 채팅 · 활동; the team's logo on top, my photo and its menu at the bottom) and the
-// phone's tabs 트리나 · 파일 · 프로젝트 · 채팅 · 활동, 나 from the photo (the 트리나 tab is Home's message box, its ☰ opens
+// computers (트리나 · 대화방 · 프로젝트 · 드라이브 · 알림; the team's logo on top, my photo and its menu at the bottom) and the
+// phone's tabs in the same order, 나 from the photo (the 트리나 tab is Home's message box, its ☰ opens
 // the history drawer). Order since docs/decisions/20261209-simple-member-ui.md; no 더보기 since
 // docs/decisions/20261210-remove-more-menu.md (예약 작업 and 팀 스킬: the 트리나 list's rows, the drawer's on a phone).
 //

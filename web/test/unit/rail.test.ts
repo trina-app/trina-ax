@@ -96,7 +96,7 @@ describe('every route has a place or none', () => {
 
 describe('the places', () => {
   test('five, in the order of the phone tabs: 트리나 · 대화 · 프로젝트 · 파일 · 활동', () => {
-    expect(RAIL_ITEMS).toEqual(['ai', 'files', 'projects', 'chats', 'activity'])
+    expect(RAIL_ITEMS).toEqual(['ai', 'chats', 'projects', 'files', 'activity'])
     for (const i of RAIL_ITEMS) expect(railOf(new URL(RAIL_ROOT[i], 'http://x').pathname)).toBe(i)
   })
 

@@ -1,7 +1,7 @@
 // The phone tab bar (below 768 px; Layout.tsx, and the Settings dialog; docs/decisions/20261201-phone-activity-tab.md,
-// docs/decisions/20261209-simple-member-ui.md): 트리나 (the AI: its list first, a new chat behind its button), 파일 (the
-// team folder's places), 프로젝트 (every project, panels/ProjectsPanel.tsx), 대화방 (rooms, DMs and group chats; only while
-// the team shows its rooms, lib/teamChat.ts) and 알림 (every notice, pages/Activity.tsx; 활동 before
+// docs/decisions/20261209-simple-member-ui.md; the order since docs/decisions/20261210-rail-order.md): 트리나 (the AI:
+// its list first, a new chat behind its button), 대화방 (rooms, DMs and group chats; only while the team shows its rooms,
+// lib/teamChat.ts), 프로젝트 (every project, panels/ProjectsPanel.tsx), 드라이브 (the team folder's places) and 알림 (every notice, pages/Activity.tsx; 활동 before
 // docs/decisions/20261209-simple-member-ui-2.md): the computer rail's places in
 // its order (lib/rail.ts). There is no 더보기 (docs/decisions/20261210-remove-more-menu.md). 나 is no tab: the person's
 // photo at the right of each tab's own top bar opens it (MeButton.tsx). lib/tabs.ts says which tab an address belongs
@@ -104,17 +104,18 @@ export function BottomTabs({ pageFailed = false }: { pageFailed?: boolean } = {}
           ))}
       </TabLink>
       )}
-      {!guestHidden.has('files') && <TabLink to={TAB_ROOT.files} active={current === 'files'} icon={<FolderOpen size={22} aria-hidden />} label={t('sidebar.files')} testId="tab-files" onClick={go('files')} />}
-      {!guestHidden.has('projects') && (
-      <TabLink to={TAB_ROOT.projects} active={current === 'projects'} icon={<SquareKanban size={22} aria-hidden />} label={t('projects.title')} testId="tab-projects" onClick={go('projects')}>
-        {projects?.kind === 'count' && <Count n={projects.n} label={t('rail.unreadProjects', { n: projects.n })} testId="tab-projects-unread" />}
-      </TabLink>
-      )}
+      {/* 트리나 · 대화방 · 프로젝트 · 드라이브 · 알림 (lib/tabs.ts PHONE_TABS; docs/decisions/20261210-rail-order.md) */}
       {!guestHidden.has('chats') && !roomsHidden && (
       <TabLink to={TAB_ROOT.chats} active={current === 'chats'} icon={<MessageCircle size={22} aria-hidden />} label={t('tabs.chats')} testId="tab-chats" onClick={go('chats')}>
         {chats?.kind === 'count' && <Count n={chats.n} label={t('rail.unreadRooms', { n: chats.n })} testId="tab-chats-unread" />}
       </TabLink>
       )}
+      {!guestHidden.has('projects') && (
+      <TabLink to={TAB_ROOT.projects} active={current === 'projects'} icon={<SquareKanban size={22} aria-hidden />} label={t('projects.title')} testId="tab-projects" onClick={go('projects')}>
+        {projects?.kind === 'count' && <Count n={projects.n} label={t('rail.unreadProjects', { n: projects.n })} testId="tab-projects-unread" />}
+      </TabLink>
+      )}
+      {!guestHidden.has('files') && <TabLink to={TAB_ROOT.files} active={current === 'files'} icon={<FolderOpen size={22} aria-hidden />} label={t('sidebar.files')} testId="tab-files" onClick={go('files')} />}
       <TabLink to={TAB_ROOT.activity} active={current === 'activity'} icon={<Bell size={22} aria-hidden />} label={t('inbox.title')} testId="tab-activity" onClick={go('activity')}>
         {notices?.kind === 'count' && <Count n={notices.n} label={t('feed.callsUnread', { count: notices.n })} testId="tab-activity-unread" />}
         {notices?.kind === 'dot' && (
