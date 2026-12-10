@@ -28,8 +28,7 @@ In:
 - Removed: the "✦ 트리나에게" tag, "· 민지에게" in her head, the bubbles, the mine-on-the-right layout.
 - Phone: a long press opens the one action sheet (as now); a lit row (quote jump, mention) starts under the name/time
   line; the newest message stays in sight while Trina streams or a reply quote is open.
-- The room box gets the same ✦ 트리나 button (it opens my ✦ side chat beside the room: "@트리나" is plain text in a
-  room), with no cue.
+- (Cut in review: a ✦ button in the room box.)
 
 Out: "대화방에 보내기 → thread" (its own PR), reactions, the work card.
 
@@ -39,7 +38,7 @@ Out: "대화방에 보내기 → thread" (its own PR), reactions, the work card.
 2. `groupRunItems` in lib/groupChat.ts (+ unit tests).
 3. Chat.tsx draws a group chat through `MessageRuns`; PeopleMessageView, WrittenMessage (group) and AssistantMessage
    (group) as rows; the hover bar's 답장 as an icon (`MessageActions` float).
-4. Room box ✦ button; strings in the six languages (none new if the existing ones fit).
+4. Strings in the six languages (none new if the existing ones fit).
 5. Decision follow-up file, changes file, AI app map / engine prompt pins if they describe the layout.
 6. Tests: web unit (the shared runs for rooms and a group chat), group-chat e2e at 1440 and 390, shared-project-chats,
    share-chat-people, room specs; screenshots at 1440/390 light/dark beside a room.
@@ -64,8 +63,9 @@ shared-project-chats, share-chat-people and the room specs.
 ## Result
 
 Built as planned in https://github.com/trina-app/trina-ax/pull/1361. Differences:
-- The room box's ✦ opens my ✦ side chat. "@트리나" in a room is plain text, so putting "@트리나" in the box would do nothing.
-  Its accessible name is the AI's name (WCAG 2.5.3), and its tooltip says what it opens.
+- Review: the room box's ✦ was cut (the header ✦ and the "ask Trina" line open the side chat already); every
+  message's words are selectable; quotes are one plain line (no code, tables, math or "@트리나" call); a group chat's
+  answer names its model in the ⋯ menu, not an ⓘ in its row.
 - A group chat's page loads the directory itself. GroupHead used to do that, and without it the mentions' names and
   the runs' faces were missing.
 - Retry stays in the row under an answer, as in any chat. The hover bar has 답장 and ⋯.

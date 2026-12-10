@@ -305,7 +305,10 @@ test('1440: 답장 on Trina\'s answer leaves the box empty; with "@트리나" it
   const answer = page.locator(`[data-message-id="${answerId}"]`)
   await answer.hover()
   await expect(answer.getByTestId('reply-in-thread')).toHaveCount(0)
+  // no ⓘ in a group chat's answer row: its ⋯ names the model that answered
+  await expect(answer.getByTestId('answer-model')).toHaveCount(0)
   await answer.getByTestId('answer-more').click()
+  await expect(page.getByTestId('answer-model-line')).toBeVisible()
   await expect(page.getByTestId('side-answer-report')).toContainText('싫어요')
   await expect(page.getByTestId('answer-sheet-new-chat')).toContainText('새 채팅으로')
   await page.keyboard.press('Escape')
@@ -336,6 +339,22 @@ test('1440: 답장 on Trina\'s answer leaves the box empty; with "@트리나" it
   await expect(q.getByTestId('message-mention')).toHaveText('@트리나')
   await expect(q.getByTestId('message-quote')).toBeVisible()
   await expect(q.getByTestId('to-ai-tag')).toHaveCount(0)
+  // the quote: one line with "…", narrower than the column
+  const quoteText = q.getByTestId('quote-text')
+  expect((await quoteText.boundingBox())!.height).toBeLessThanOrEqual(24)
+  expect(await quoteText.evaluate((e) => getComputedStyle(e).textOverflow)).toBe('ellipsis')
+  expect((await q.getByTestId('message-quote').boundingBox())!.width).toBeLessThanOrEqual(28 * 16 + 1)
+  // every message's words select with a mouse: the question's and the answer's (the row turns selection off)
+  expect(await q.getByTestId('user-text').evaluate((e) => getComputedStyle(e).userSelect)).toBe('text')
+  expect(await answer.locator('.answer').first().evaluate((e) => getComputedStyle(e).userSelect)).toBe('text')
+  // a real drag with the mouse across the answer's first line selects its words
+  const line = (await answer.locator('.answer p').first().boundingBox())!
+  await page.mouse.move(line.x + 2, line.y + line.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(line.x + Math.min(line.width - 2, 120), line.y + line.height / 2, { steps: 5 })
+  await page.mouse.up()
+  expect(await page.evaluate(() => getSelection()?.toString().length ?? 0)).toBeGreaterThan(0)
+  await page.evaluate(() => getSelection()?.removeAllRanges())
   await expect(box(page)).toHaveValue('')
 })
 
@@ -629,21 +648,6 @@ test.describe('390, touch', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
     await audit(page, 'group chat 390')
   })
-})
-
-// A room's box has the group chat's ✦ 트리나 button, with no cue (docs/decisions/20261210-group-chat-rooms-look.md):
-// "@트리나" in a room is plain text, so it opens my ✦ side chat beside the room
-test('1440: a room\'s box has the same ✦ 트리나 button; it opens my side chat, no cue', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await signIn(page)
-  const room = ((await (await page.request.post('/api/rooms', { headers: H, data: { kind: 'group', userIds: ['bob'], name: '디자인팀' } })).json()) as { id: string }).id
-  await page.goto(`/rooms/${room}`)
-  const ai = page.getByTestId('room-composer').getByTestId('ai-call')
-  await expect(ai).toHaveText('트리나')
-  await expect(ai).toHaveAccessibleName('트리나')
-  await ai.click()
-  await expect(page.getByTestId('room-side-chat')).toBeVisible()
-  await expect(page.getByTestId('ai-call-cue')).toHaveCount(0)
 })
 
 // Photos and files on a message to people (docs/decisions/20261210-people-message-attachments.md): words without

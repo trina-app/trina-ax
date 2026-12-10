@@ -778,7 +778,6 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
         roomId={roomId}
         members={members}
         meId={meId}
-        onAskAi={noSideChat ? undefined : () => setSideOpen(true)}
         above={peerId ? <StatusDmLine userId={peerId} name={room ? title(room) : ''} /> : undefined}
         onSent={() => {
           stick.current = true

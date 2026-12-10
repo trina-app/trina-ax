@@ -102,7 +102,7 @@ import { useFileMenu } from '../FileMenu'
 import { ThreadLine } from '../ThreadLine'
 import { capBlankLines } from '../../lib/blankLines'
 import { QuoteBlock } from './GroupChat'
-import { messageRowClass } from '../rooms/MessageRun'
+import { messageRowClass, WORDS } from '../rooms/MessageRun'
 import { aiName } from '../../lib/tabs'
 
 /** One tile per file in an answer (QA rerun E: the same file showed as three identical tiles when the AI attached it
@@ -586,7 +586,7 @@ function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = 
           <div className={clsx('min-w-0', m.local && 'opacity-70')}>
             {m.replyTo && <QuoteBlock q={m.replyTo} onJump={onJump} className="my-1" />}
             {m.content && (
-              <div className="min-w-0 text-reading leading-reading" data-testid="user-text">
+              <div className={clsx('min-w-0 text-reading leading-reading', WORDS)} data-testid="user-text">
                 <UserText content={m.content} clamp={!open} quotes={sideChat} marks={marks} />
                 {long && (
                   <button type="button" onClick={() => setOpen((v) => !v)} className="mt-1 text-xs font-medium text-muted select-none hover:text-ink">
@@ -985,8 +985,10 @@ export function AssistantMessage({
       {/* the model that answered is the sheet's title */}
       <MessageActionSheet signal={press.signal} actions={sheetActions} title={answeredBy ?? undefined} testId="side-message-menu" />
       {/* a group chat: Reply and More on the hover bar, as a room's message (a finished answer) */}
-      {group && !streaming && replyAction.length + groupMore.length > 0 && <MessageActions layout="float" actions={[...replyAction, ...groupMore]} moreTestId="answer-more" />}
-      <div className="min-w-0 text-reading">
+      {group && !streaming && replyAction.length + groupMore.length > 0 && <MessageActions layout="float" actions={[...replyAction, ...groupMore]} moreTestId="answer-more" moreFooter={answeredBy ? <p className="border-t border-line px-2 pt-1.5 pb-1 text-xs text-faint" data-testid="answer-model-line">{answeredBy}</p> : undefined} />}
+      {/* a group chat's row turns selection off (a long press opens its sheet on a touch screen): a mouse selects the
+          answer's words again (rooms/MessageRun.tsx WORDS) */}
+      <div className={clsx('min-w-0 text-reading', group && WORDS)}>
         {switchedFrom && m.engine && (
           <div className="mb-3 flex items-center gap-2 text-xs text-faint">
             <span className="h-px flex-1 bg-line" />
@@ -1147,7 +1149,8 @@ export function AssistantMessage({
             )}
             {!group && <MessageActions layout="row" actions={rowMore} className={clsx('flex items-center gap-1 max-md:gap-0 md:contents', inSheet && IN_SHEET)} testId="answer-actions-tap-more" />}
             <BranchNav m={m} onSelect={onSelectBranch} disabled={busy} />
-            {(m.model || m.engine) && !(m.status === 'error' && reason === 'engine_start_failed') && <AnsweredBy m={m} className={clsx(inSheet && IN_SHEET)} />}
+            {/* the model that answered: a group chat says it in the hover bar's ⋯ menu (and the phone sheet's title) */}
+            {!group && (m.model || m.engine) && !(m.status === 'error' && reason === 'engine_start_failed') && <AnsweredBy m={m} className={clsx(inSheet && IN_SHEET)} />}
           </div>
         )}
         {/* the thread under it: always in sight (a phone too), the line opens it */}

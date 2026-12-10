@@ -40,13 +40,14 @@ import { AttachmentView } from './Messages'
 const quoteWords = (t: TFunction, q: ReplyQuote, text: string) => text || (q.files ? sentFilesText(t, q.files) : '')
 
 
-/** A quote above a message's words (the message a reply quotes), as the server rendered it for me: someone's words
+/** A quote above a message's words (the message a reply quotes; one line, its words made plain: lib/groupChat.ts
+ * quotePlain), as the server rendered it for me: someone's words
  * (Trina's mark for one of her answers), "Deleted message", or the withheld-answer wording (rooms.withheldAnswer). `onJump`: a tap goes to the
  * original (not a fork's static copy, nor one with nothing to show). */
 export function QuoteBlock({ q, onJump, className }: { q: ReplyQuote; onJump?: (q: ReplyQuote) => void; className?: string }) {
   const t = useT()
   const nameOf = useNameOf()
-  const look = quoteLook(q)
+  const look = quoteLook(q, [aiName(t), t('rooms.aiName')])
   const who = q.ai ? aiName(t) : q.author ? nameOf(q.author) ?? q.author.name : t('rooms.goneUser')
   const words = look.state === 'text' ? quoteWords(t, q, look.text) : t(look.state === 'deleted' ? 'chat.group.quoteDeleted' : 'rooms.withheldAnswer')
   const body = (
@@ -55,13 +56,14 @@ export function QuoteBlock({ q, onJump, className }: { q: ReplyQuote; onJump?: (
         {q.ai && <AiMark place="menu" />}
         <span className="truncate">{who}</span>
       </span>
-      <span className={clsx('line-clamp-2 text-sm break-words [overflow-wrap:anywhere]', look.state === 'text' ? 'text-muted' : 'text-faint italic')} data-testid="quote-text">{words}</span>
+      <span className={clsx('truncate text-sm', look.state === 'text' ? 'text-muted' : 'text-faint italic')} data-testid="quote-text">{words}</span>
     </>
   )
-  const cls = clsx('flex min-w-0 flex-col gap-0.5 border-l-2 border-line-strong py-0.5 pl-2 text-left', className)
+  // one line with "…", no wider than a short sentence (the owner-reviewed mockup)
+  const cls = clsx('flex w-fit max-w-[min(100%,28rem)] min-w-0 flex-col gap-0.5 border-l-2 border-line-strong py-0.5 pr-2 pl-2 text-left', className)
   if (onJump && quoteJumps(q))
     return (
-      <button type="button" onClick={() => onJump(q)} title={t('chat.group.quoteOpen')} className={clsx(cls, 'w-full rounded-r-md hover:bg-hover/60')} data-testid="message-quote" data-quote-id={q.id} data-quote-kind={q.kind}>
+      <button type="button" onClick={() => onJump(q)} title={t('chat.group.quoteOpen')} className={clsx(cls, 'rounded-r-md hover:bg-hover/60')} data-testid="message-quote" data-quote-id={q.id} data-quote-kind={q.kind}>
         {body}
       </button>
     )
@@ -74,7 +76,7 @@ export function QuoteBlock({ q, onJump, className }: { q: ReplyQuote; onJump?: (
 export function ReplyChip({ q, onCancel }: { q: ReplyQuote; onCancel: () => void }) {
   const t = useT()
   const nameOf = useNameOf()
-  const look = quoteLook(q)
+  const look = quoteLook(q, [aiName(t), t('rooms.aiName')])
   const who = q.ai ? aiName(t) : q.author ? nameOf(q.author) ?? q.author.name : t('rooms.goneUser')
   return (
     <div className="mx-3 mt-3 flex min-w-0 items-start gap-2 rounded-lg bg-subtle py-1.5 pr-1 pl-2.5" data-testid="composer-reply">
@@ -93,17 +95,15 @@ export function ReplyChip({ q, onCancel }: { q: ReplyQuote; onCancel: () => void
 }
 
 /** The box's ✦ (a group chat where Trina may be called): puts "@Trina " where the caret is, for whoever does not know
- * "@" (docs/decisions/20261210-group-chat-at-only.md). A room's box has the same button (`label`: what it does there,
- * opening my ✦ side chat: components/rooms/RoomComposer.tsx) */
-export function AiCallButton({ onCall, label: own }: { onCall: () => void; label?: string }) {
+ * "@" (docs/decisions/20261210-group-chat-at-only.md) */
+export function AiCallButton({ onCall }: { onCall: () => void }) {
   const t = useT()
   const ai = aiName(t)
-  const label = own ?? t('chat.group.callAi', { ai })
+  const label = t('chat.group.callAi', { ai })
   return (
     <Tooltip label={label}>
-      {/* a computer: ✦ and her name; a phone: the ✦ alone (its name says it). A room's: her name as its name (the
-          tooltip says what it opens; a name that does not hold the words on it fails WCAG 2.5.3) */}
-      <button type="button" onClick={onCall} aria-label={own ? ai : label} className="touch-hit inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-full px-2.5 text-sm font-medium text-accent-text hover:bg-accent-soft max-md:size-11 max-md:px-0" data-testid="ai-call">
+      {/* a computer: ✦ and her name; a phone: the ✦ alone (its name says it) */}
+      <button type="button" onClick={onCall} aria-label={label} className="touch-hit inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-full px-2.5 text-sm font-medium text-accent-text hover:bg-accent-soft max-md:size-11 max-md:px-0" data-testid="ai-call">
         <AiMark place="menu" />
         <span className="max-md:hidden">{ai}</span>
       </button>

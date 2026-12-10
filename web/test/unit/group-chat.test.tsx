@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { MemoryRouter } from 'react-router-dom'
 import { sendRoute } from '@mycel/shared'
 import { uuidv7, type PeopleMessage, type ReplyQuote } from '@mycel/shared/api'
-import { mentionIds, mentionsOutside, mergeTimeline, olderToLoad, quoteJumps, quoteLook, quoteOfMessage, quoteOfPeople } from '../../src/lib/groupChat'
+import { mentionIds, mentionsOutside, mergeTimeline, olderToLoad, quoteJumps, quoteLook, quoteOfMessage, quoteOfPeople, quotePlain } from '../../src/lib/groupChat'
 import { AssistantMessage, UserMessage } from '../../src/components/chat/Messages'
 import { AiCallButton, ChatNotifyMark, PeopleMessageView, QuoteBlock, chatDefaultLevel } from '../../src/components/chat/GroupChat'
 import { useLocaleStore } from '../../src/i18n'
@@ -196,6 +196,46 @@ describe('drawing', () => {
 })
 
 // photos and files on a people message (docs/decisions/20261210-people-message-attachments.md)
+describe('the rooms\' look, after review (docs/decisions/20261210-group-chat-rooms-look.md)', () => {
+  const SELECT = /select-text pointer-coarse:select-none/
+  test('every message\'s words can be selected with a mouse: a people message, a question, an answer (the row turns it off)', async () => {
+    const pm = await html(<PeopleMessageView p={people({ createdAt: at(1), content: '견적 봤어요' })} chatId={CHAT} mentioned={[]} meId={ME.id} onJump={() => {}} />)
+    expect(pm.slice(pm.indexOf('data-testid="people-text"') - 200)).toMatch(SELECT)
+    const q = await html(<UserMessage m={msg({ role: 'user', content: '@트리나 정리해 줘', author: ME })} chatId={CHAT} busy={false} onEdit={() => {}} onSelectBranch={() => {}} group={{ mine: true }} />)
+    expect(q).toMatch(/class="[^"]*select-text pointer-coarse:select-none[^"]*" data-testid="user-text"/)
+    const a = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{ onReply: () => {} }} />)
+    expect(a).toMatch(/class="min-w-0 text-reading select-text pointer-coarse:select-none"/)
+  })
+  test('a group chat\'s answer has no ⓘ in its row (its ⋯ menu names the model: group-chat.spec.ts)', async () => {
+    const m = msg({ role: 'assistant', content: 'done', status: 'done', engine: 'claude-code', model: 'claude-sonnet-4-5' })
+    const g = await html(<AssistantMessage m={m} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{ onReply: () => {}, onNewChat: () => {} }} />)
+    expect(g).not.toContain('data-testid="answer-model"')
+    expect(g).toContain('data-testid="answer-more"')
+  })
+  test('a quote is one plain line: no code block, table or $math$, and a question without its "@트리나" call', () => {
+    expect(quotePlain('Here it is:\n```python\nprint("hi")\n```\nDone.')).toBe('Here it is: Done.')
+    // a code block the quote's cut left open
+    expect(quotePlain('Look:\n```ts\nconst a = 1')).toBe('Look:')
+    expect(quotePlain('Prices:\n| name | value |\n| --- | --- |\n| alpha | 1 |\nThat is all.')).toBe('Prices: That is all.')
+    expect(quotePlain('Math: $x^2 + 1$ and a price of $5.')).toBe('Math: and a price of $5.')
+    expect(quotePlain('$$\\int x$$ then words')).toBe('then words')
+    expect(quotePlain('@트리나 시안 B 정리해 줘', true)).toBe('시안 B 정리해 줘')
+    expect(quotePlain('이거 @Trina 봐 줘', true, ['트리나'])).toBe('이거 봐 줘')
+    // a people message keeps an "@트리나" it wrote as text; nothing left: the plain text as it was
+    expect(quotePlain('@트리나 부르면 돼요')).toBe('@트리나 부르면 돼요')
+    expect(quotePlain('```\nonly code\n```')).toBe('only code')
+    // through quoteLook: a question's quote drops the call, an answer's does not touch it
+    expect(quoteLook({ text: '@트리나 정리해 줘' }, ['트리나'])).toEqual({ state: 'text', text: '정리해 줘' })
+    expect(quoteLook({ text: '**요약**: 끝', ai: true })).toEqual({ state: 'text', text: '요약: 끝' })
+  })
+  test('the quote draws on one line with "…", no wider than a short sentence', async () => {
+    const h = await html(<QuoteBlock q={{ kind: 'message', id: uuidv7(), author: null, ai: true, text: '아주 긴 답의 첫 줄 '.repeat(20) }} onJump={() => {}} />)
+    expect(h).toMatch(/class="truncate text-sm text-muted" data-testid="quote-text"/)
+    expect(h).toContain('max-w-[min(100%,28rem)]')
+    expect(h).not.toContain('line-clamp-2')
+  })
+})
+
 describe('photos and files to people', () => {
   const photo = { id: uuidv7(), name: '현장.png', path: '', size: 70, mime: 'image/png', kind: 'image' as const, source: 'chat' as const }
   const memo = { id: uuidv7(), name: '견적 메모.txt', path: '', size: 26, mime: 'text/plain', kind: 'text' as const, source: 'chat' as const }

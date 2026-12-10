@@ -28,9 +28,13 @@
 - **Rule, quotes and lights:** a reply's quote is a thin bar with the name above the words (✦ before Trina's), above
   the reply's words. A tapped quote's original and a mention opened from 알림 light only the row (its rounded box), so
   the light starts under the run's name and time line.
-- **Rule, the room box:** a room's box gets the same ✦ 트리나 button as the group chat's box, with no cue under it.
-  "@트리나" in a room is plain text (Trina answers rooms in the ✦ side chat), so there the button opens my ✦ side chat
-  beside the room; not shown where no side chat is offered (a guest whose AI is off, hidden rooms).
+- **Rule, words and quotes:** every message's words can be selected with a mouse (a touch screen keeps the long press).
+  A quote is one line with "…", no wider than a short sentence, its words plain: no Markdown marks, code blocks, table
+  cells or $math$, and a quoted question without its "@트리나" call.
+- **Rule, which AI answered:** a group chat's answer has no ⓘ in its row; the hover bar's ⋯ menu names the model under
+  its items (the phone sheet's title already does).
+- **Not done, the room box:** a ✦ in a room's box was tried and cut in review. A room already opens the ✦ side chat
+  from its header ✦ and its "ask Trina" line, and a ✦ that does something else than the group chat's ✦ confuses.
 - **Unchanged:** what each viewer may see (the hidden-answer and withheld checks, quotes rendered per viewer, guest rules,
   confidential chats never shared), where a send goes, the notice levels, the server and its data.
 - **Left out:** "대화방에 보내기 → thread" (its own PR), reactions, the work card.
