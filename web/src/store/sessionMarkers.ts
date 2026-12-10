@@ -62,6 +62,8 @@ export const useSessionMarkers = create<SessionMarkersState>((set, get) => ({
     set({ onScreen: chatId })
     asked.clear()
     onScreenSince.clear()
+    answered.clear()
+    readWith.clear()
     recheck()
   },
   reset() {
@@ -118,6 +120,9 @@ function seen(chatId: string, state: string) {
 }
 /** the chat's newest answer that is finished in this window's copy (its id), if it ended after the chat came on screen */
 const onScreenSince = new Map<string, string | null>()
+/** the answers read again (chat|answer), and the chat's state each such read covered */
+const answered = new Set<string>()
+const readWith = new Map<string, string>()
 function lastFinished(chatId: string): string | null {
   const thread = useChats.getState().threads[chatId]
   // (not read yet: nothing to compare with)
@@ -140,10 +145,20 @@ function recheck() {
   if (!visible) return
   for (const id of new Set([...(onScreen ? [onScreen] : []), ...sidePanels.keys()])) {
     const c = useChats.getState().chats.find((x) => x.id === id)
-    // an answer that finished while the chat is on screen: read again, through the same guards (each answer once;
-    // QA 12-10: the open chat's row kept its dot after Trina answered, its list line not yet saying so)
+    // (a /seen on its way: the next pass after it, never a second one beside it)
+    if (inFlight.has(id)) continue
+    const state = c ? stateOf(c) : 'unlisted'
+    // an answer that finished while the chat is on screen: read again, through the same guards, once per answer (QA
+    // 12-10: the open chat's row kept its dot after Trina answered, its list line not yet saying so). The chat's state
+    // then is read by it: the list's "unseen" of that same state asks nothing more (one request per answer)
     const landed = lastFinished(id)
-    if (landed) seen(id, `answer|${landed}`)
+    if (landed && !answered.has(`${id}|${landed}`)) {
+      answered.add(`${id}|${landed}`)
+      readWith.set(id, state)
+      seen(id, `answer|${landed}`)
+      continue
+    }
+    if (readWith.get(id) === state) continue
     if (!c) seen(id, 'unlisted')
     else if (c.unseen) seen(id, stateOf(c))
     // a card waiting on me, on screen now: seen (Chat.askSeen), so 트리나's mark stops counting it (QA 12-04 #76)
