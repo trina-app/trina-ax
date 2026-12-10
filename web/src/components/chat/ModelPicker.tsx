@@ -94,9 +94,6 @@ export interface ModelPickerProps {
   name: string
   /** a pill in a phone's card (Home) instead of the quiet text button */
   pill?: boolean
-  /** only the maker's mark on the button (its name keeps the words): a phone's group chat, where the box's
-   *  "✦ Trina / People" switch needs the room */
-  markOnly?: boolean
 }
 
 /** the button's words: the model (its family name once the mark shows the maker) and the level */
@@ -163,7 +160,7 @@ export function ModelPicker(p: ModelPickerProps) {
         data-engine={p.current.engine ?? ''}
       >
         <EngineMark engine={p.current.engine ?? p.defaultEngine} />
-        {!p.markOnly && <span className="min-w-0 truncate">{p.label}</span>}
+        <span className="min-w-0 truncate">{p.label}</span>
         {p.mark}
         <ChevronDown size={13} aria-hidden className="shrink-0" />
       </button>

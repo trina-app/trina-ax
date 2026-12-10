@@ -37,8 +37,8 @@
   read anything; a new session clears the read scope but keeps `rooms_seen`; so a chat ends up "read rooms, which not
   recorded". With the check gone the button no longer needs to know which rooms were read, so recording them was not
   added.
-- **Not changed:** the project-chat share (`chatShareHidden`) and Slack's "Post to channel" (`postHidden`) keep their
-  checks; post_to_room's explicit-ask rule (the floor) is unchanged. Reopen them with the owner if they should follow.
+- **Not changed:** post_to_room's explicit-ask rule (the floor). The project-chat share, Slack's "Post to channel",
+  Send to Slack and the people/groups share followed the same day (below).
 - **Order:** the button checks the room, a repeat of the same request, the thread and the sending budget before it
   waits for anything the answer is still rendering: a room I am not in is 404 at once and starts no render.
 - **Tests:** tests/unit/b-card-approved-once.test.ts (a later post from a room someone there cannot see: the card
@@ -49,3 +49,39 @@
   web/test/unit/side-chat-send.test.tsx.
 - **Version impact:** patch: the button sends on one press and refuses less; no migration, no API shape change (old
   request fields are accepted and ignored).
+
+## The project-chat share and Slack's "Post to channel" (2026-12-10, later)
+
+- **Ask:** the owner OK'd the same rule for the two paths that still ran the hidden-answers check (with its broad
+  'unseen' fallback) and a sources confirm. Branch: feat/share-project-slack-just-sends.
+- **Project share** (`POST /api/chats/:id/share`, "프로젝트 멤버와 공유"): no `share_hidden` refusal, no warning about what
+  the chat used (memories, files, personal accounts, places, rooms) and no confirm because of it. One plain question
+  stays for the title menu (`ask`): sharing a chat cannot be undone and there is no Undo, so "Share this chat so N
+  people can see it?" with the line that the whole conversation shows. Its key binds the project and its people only
+  (a yes to 3 people is no yes for 30). The confirm response has no `check` any more. What the chat used is still
+  worked out, only for the record of who each earlier answer was shown to (`shared_answer_reads`; old room answers
+  hidden from someone now mark the record "not all known", so a later member does not get those answers by default).
+  Kept: the creator only, a team project, no confidential chat or safe operations, no scheduled run's chat, not busy,
+  the room-send budget, the audit row `chat.share`.
+- **Slack "Post to channel":** the press posts. No notice naming places not everyone can see, no *Post anyway* /
+  *Cancel*, no `postHidden` refusal; `postCheck` and later post-check.ts itself are gone. Kept: the asker's own linked Slack
+  account, posted once, the chat not deleted, Slack Connect asked again at the press, the stored-secret redactor on the
+  text, never a confidential conversation, the audit row `slack.posted` (the channel only). The buttons of a notice an
+  older build left in Slack still work: *Post anyway* posts (its key is ignored), *Cancel* shows the answer again.
+- **Removed:** the Slack text keys `postCheck`, `postHidden`, `postAnyway`, `postCancel` and the `place*` words of the
+  notice; the web keys `share.who.project` and Send to Slack's warning keys (`slackSend.hidden`, `.anyway`, `.warn*`,
+  `.own.*`, `.otherPlaces`); the server key `chatShareHidden`; the warning in the project share dialog (components/chat/ShareChat.tsx).
+- **Send to Slack** (integrations/slack/send.ts, #1331) and **the Share dialog with people and groups**
+  (chat/people-share.ts): the same rule, OK'd the same day. Send to Slack sends on 보내기: no
+  `slack_hidden` refusal, no warning naming places, no "Send anyway" (`SlackSendResult` is `sent` only; an older app's
+  `confirmKey` is ignored); a confidential chat is still refused (now checked with `confidentialChat` after the card, so
+  a chat I cannot see stays a 404); its audit row lost `confirmed`. `integrations/slack/post-check.ts` is deleted. The
+  people/groups share no longer refuses with `share_hidden` (`chatShareHidden` removed); its in-place warning and key
+  ("Share in one press") are unchanged, and hidden room answers mark the record "not all known".
+- **Tests:** tests/unit/b-share-existing-chat.test.ts (every case shares on the press, the record and audit counts,
+  hidden room answers, the question and its key), tests/unit/c-slack.test.ts ("Post to channel" posts on the press, an
+  older notice's buttons, Slack Connect, confidential, hidden room answers), web/test/unit/share-chat-count.test.tsx,
+  web/test/e2e/share-existing-chat.spec.ts, tests/unit/c-slack-send.test.ts, tests/security/slack-share-card.test.ts,
+  tests/unit/b-share-chat-people.test.ts (old room answers hidden from someone new: saved, record x).
+- **Version impact:** patch: two share paths stop refusing and warning; no migration; the project share's confirm no
+  longer carries `check` (the web app is served by the same server).

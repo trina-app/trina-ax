@@ -31,13 +31,13 @@ const under = (path: string, base: string) => path === base || path.startsWith(`
 const AI_PAGES = ['/scheduled', '/skills', '/trash', '/connectors/authorize', '/browser-ask']
 
 /** The bar's tabs this person has (a guest's are cut further by components/GuestView.tsx useGuestHidden): no 대화방 while
- * the team hides its chat rooms (lib/teamChat.ts; rooms and DMs are in 더보기, the photo's page). */
+ * the team hides its chat rooms (lib/teamChat.ts; a room or DM opens from its notice in 알림). */
 export function phoneTabs(roomsHidden: boolean): Tab[] {
   return PHONE_TABS.filter((t) => !(roomsHidden && t === 'chats'))
 }
 
-// `roomsHidden`: the team hides its chat rooms: a room is no tab's (it opens from 더보기, on top of the tab on show, as
-// 나's pages)
+// `roomsHidden`: the team hides its chat rooms: a room is no tab's (it opens from its notice, on top of the tab on show,
+// as 나's pages)
 export function tabOf(path: string, roomsHidden = roomsHiddenNow()): Tab | null {
   if (path === '/' || path.startsWith('/c/') || AI_PAGES.some((p) => under(path, p))) return 'ai'
   if (under(path, '/rooms')) return roomsHidden ? null : 'chats'
@@ -54,8 +54,7 @@ export function tabOf(path: string, roomsHidden = roomsHiddenNow()): Tab | null 
 }
 
 /** 나's pages (Settings, Admin, Connectors' old addresses): no tab's (MeButton.tsx opens them on top of a tab) */
-// (더보기, /more, is the photo's page: 나's too)
-export const isMePath = (path: string) => under(path, '/settings') || under(path, '/admin') || under(path, '/connectors') || under(path, '/more')
+export const isMePath = (path: string) => under(path, '/settings') || under(path, '/admin') || under(path, '/connectors')
 
 /** where the bar stays away: inside a room and inside an AI chat (their message box needs the bottom), on the
  * new-chat page (/new, the same box), and on Getting started (/welcome), a full-screen flow with its own
@@ -78,7 +77,6 @@ const PAGE_TITLE: [string, MessageKey][] = [
   ['/sent-files', 'sentFiles.title'],
   ['/admin', 'admin.title'],
   ['/activity', 'inbox.title'],
-  ['/more', 'more.title'],
 ]
 export function pageTitleKey(path: string): MessageKey | null {
   return PAGE_TITLE.find(([p]) => under(path, p))?.[1] ?? null

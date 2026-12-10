@@ -208,7 +208,7 @@ function QueuedItem({ item, place, shared, editing, onEdit, onCancelEdit, onSave
             {/* a side chat's thread line or quoted message: on top, as the bubble will show it once it is sent */}
             {/* a group chat's reply: the quote on top, as the bubble will show it once it is sent */}
             {shared?.group && item.replyTo && (
-              <QuoteBlock className="mb-1.5" q={shared.quoteOf?.(item.replyTo) ?? { kind: item.replyTo.kind, id: item.replyTo.id, author: null, text: t('chat.group.replyMark') }} />
+              <QuoteBlock className="mb-1.5" q={shared.quoteOf?.(item.replyTo) ?? { kind: item.replyTo.kind, id: item.replyTo.id, author: null, text: t('chat.group.reply') }} />
             )}
             {item.lead ? (
               <UserText content={`${item.lead}\n\n${item.content}`} clamp quotes />

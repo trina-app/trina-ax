@@ -142,17 +142,17 @@ test('tabs: a tap adds no entry, Back never walks into another tab, each tab kee
   await expect(page).toHaveURL(/\/files$/)
   expect(await idx(page)).toBe(0)
 
-  // 나 from the photo goes on 파일's stack (파일 stays marked), one step under 더보기 (the photo's page since
-  // docs/decisions/20261209-simple-member-ui.md); 메모리 under it; 파일's tab: back to its root
+  // 나 from the photo goes on 파일's stack (파일 stays marked; no 더보기 between: docs/decisions/
+  // 20261210-remove-more-menu.md); 메모리 under it; 파일's tab: back to its root
   await openTab(page, 'me')
   await expect(page).toHaveURL(/\/settings$/)
-  expect(await idx(page)).toBe(2)
+  expect(await idx(page)).toBe(1)
   await expect(tab(page, 'files')).toHaveAttribute('aria-current', 'page')
-  await expect.soft(page.getByTestId('settings-leave')).toContainText(t['more.title'])
+  await expect.soft(page.getByTestId('settings-leave')).toContainText(t['sidebar.files'])
   const dialog = settingsDialog(page)
   await dialog.getByTestId('settings-row-memory').click()
   await expect(page).toHaveURL(/\/settings\/memory$/)
-  expect(await idx(page)).toBe(3)
+  expect(await idx(page)).toBe(2)
   await tab(page, 'files').click()
   await expect(page).toHaveURL(/\/files$/)
   expect(await idx(page)).toBe(0)
@@ -179,16 +179,12 @@ test('나 › 커넥터 stays on the tab 나 was opened from, ‹ says so and Ba
   await page.goBack()
   await expect(page).toHaveURL(/\/settings$/)
 
-  // 나's list: "‹ 더보기", the photo's page it was opened from (docs/decisions/20261209-simple-member-ui.md); ‹ goes back
-  // there, and its ‹ to 트리나
-  await expect.soft(page.getByTestId('settings-leave')).toContainText(t['more.title'])
+  // 나's list: "‹ 트리나", where it was opened from; ‹ goes back there
+  await expect.soft(page.getByTestId('settings-leave')).toContainText(ai)
   await page.getByTestId('settings-leave').click()
-  await expect(page).toHaveURL(/\/more$/)
-  await expect(page.getByTestId('topbar-back')).toContainText(ai)
-  await page.getByTestId('topbar-back').click()
   await expect(page).toHaveURL(/\/$/)
-  // 활동: its own tab's root (no ‹); its gear's 알림: "‹ 활동"; 스킬 from 더보기 (the photo's page on 트리나's stack,
-  // docs/decisions/20261209-simple-member-ui.md): "‹ 더보기", 트리나 still marked
+  // 활동: its own tab's root (no ‹); its gear's 알림: "‹ 활동"; 팀 스킬 from the 트리나 drawer (docs/decisions/
+  // 20261210-remove-more-menu.md): "‹ 트리나"
   await tab(page, 'activity').click()
   await expect(page).toHaveURL(/\/activity$/)
   await expect(page.getByTestId('topbar-back')).toHaveCount(0)
@@ -199,7 +195,7 @@ test('나 › 커넥터 stays on the tab 나 was opened from, ‹ says so and Ba
   await expect(page).toHaveURL(/\/$/)
   await openTrinaRow(page, 'skills')
   await expect(page).toHaveURL(/\/skills$/)
-  await expect.soft(page.getByTestId('topbar-back-label')).toHaveText(t['more.title'])
+  await expect.soft(page.getByTestId('topbar-back-label')).toHaveText(ai)
   await expect(tab(page, 'ai')).toHaveAttribute('aria-current', 'page')
 })
 
@@ -296,10 +292,10 @@ test('a stack deeper than an entry keeps: a tab tap still goes back to its first
 test('a sheet\'s item that opens a new screen (예약 작업 ＋ › 채팅으로 설명하기): one entry for it, Back to 예약 작업, still in the app', async ({ page }) => {
   await reset(page)
   await signIn(page)
-  // 예약 작업 from 더보기, the photo's page (docs/decisions/20261209-simple-member-ui.md): 트리나 › 더보기 › 예약 작업
+  // 예약 작업 from the 트리나 drawer (docs/decisions/20261210-remove-more-menu.md): 트리나 › 예약 작업
   await openTrinaRow(page, 'scheduled')
   await expect(page).toHaveURL(/\/scheduled$/)
-  expect(await idx(page)).toBe(2)
+  expect(await idx(page)).toBe(1)
   // the phone's ＋ (a bottom sheet, with #453) or the page's own menu
   await page.getByTestId('new-task-phone').or(page.getByTestId('new-task')).filter({ visible: true }).first().click()
   await page.getByTestId('new-task-chat').filter({ visible: true }).first().click()

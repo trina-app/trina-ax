@@ -10,7 +10,7 @@
 - **Rule:** "@" in a shared chat's main box opens the list of the people who see the chat now (Trina first, as
   "@트리나"). The server keeps a mention only for a person who sees the chat now and passes its gate for themselves,
   never the sender; the rest are dropped without a word (the thread rule). **An @person never starts Trina**; only
-  the switch on 트리나에게, "@트리나" or a reply to her answer does. A mention rings like a room mention (an 알림 row,
+  "@트리나" in the text does (since [20261210-group-chat-at-only](20261210-group-chat-at-only.md); a reply to her answer starts with it). A mention rings like a room mention (an 알림 row,
   push, desktop notice, sound) at the levels 모든 메시지 and 멘션만, and nothing at 끄기, as rooms do.
 - **Why the old rule went:** in 2026-11 every main-box message went to the AI, so "@dion ㅎㅇ" was answered by the
   AI; now a people message goes to people only.

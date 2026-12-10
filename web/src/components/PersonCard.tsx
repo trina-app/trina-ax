@@ -116,7 +116,7 @@ export function PersonCard({ person, close, onGo }: { person: Person; close: () 
   const navigate = useNavigate()
   const me = useMe()
   const self = me?.user.id === person.id
-  // no Message while the team hides its chat rooms (lib/teamChat.ts): a DM that exists still opens from 더보기
+  // no Message while the team hides its chat rooms (lib/teamChat.ts): a DM that exists still opens from its notice in 알림
   const roomsHidden = useRoomsHidden()
   const status = useStatusOf(person.id)
   const words = useStatusWords()

@@ -1,18 +1,18 @@
 // How a test moves around the app (docs/AGENTS/plan/20261112-1839-nav-rail.md, phases P6–P7; docs/DECISIONS.md "Projects:
 // a place of their own", "Phones: the 트리나 tab as before the redesign"): the rail with one list panel at a time on
-// computers (트리나 · 파일 · 프로젝트 · 채팅 · 활동, then 더보기 at the bottom; the team's logo on top, my photo at the
-// bottom) and the phone's tabs 트리나 · 파일 · 프로젝트 · 채팅 · 활동, 더보기 (then 나) from the photo (the 트리나 tab is
-// Home's message box, its ☰ opens the history drawer). Order since docs/decisions/20261209-simple-member-ui.md.
+// computers (트리나 · 파일 · 프로젝트 · 채팅 · 활동; the team's logo on top, my photo and its menu at the bottom) and the
+// phone's tabs 트리나 · 파일 · 프로젝트 · 채팅 · 활동, 나 from the photo (the 트리나 tab is Home's message box, its ☰ opens
+// the history drawer). Order since docs/decisions/20261209-simple-member-ui.md; no 더보기 since
+// docs/decisions/20261210-remove-more-menu.md (예약 작업 and 팀 스킬: the 트리나 list's rows, the drawer's on a phone).
 //
 // A spec never uses a navigation selector itself (no `rail-*`, panel, `sidebar-*`, `recents-*`, `trina-*` or `tab-*`
 // ids): it asks here, and this file is the one place that knows where each thing is. When an id changes, adapt it here.
 import { expect, type Locator, type Page } from '@playwright/test'
 
-// ('more' is 더보기, the rail's last place: 예약 작업, 스킬; docs/decisions/20261209-simple-member-ui.md)
-export type Place = 'trina' | 'chats' | 'projects' | 'files' | 'activity' | 'more'
+export type Place = 'trina' | 'chats' | 'projects' | 'files' | 'activity'
 
 /** the rail's ids (lib/rail.ts RailItem) */
-const RAIL: Record<Place, 'ai' | 'chats' | 'projects' | 'files' | 'activity' | 'more'> = { trina: 'ai', chats: 'chats', projects: 'projects', files: 'files', activity: 'activity', more: 'more' }
+const RAIL: Record<Place, 'ai' | 'chats' | 'projects' | 'files' | 'activity'> = { trina: 'ai', chats: 'chats', projects: 'projects', files: 'files', activity: 'activity' }
 
 /** below 768 px the app is the phone's layout (components/Layout.tsx) */
 export const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1360) < 768
@@ -75,9 +75,8 @@ async function openMe(page: Page) {
   const back = page.getByTestId('topbar-back').or(page.getByTestId('chat-back')).or(page.getByTestId('room-back')).first()
   for (let i = 0; i < 4 && !(await photo.isVisible()) && (await back.isVisible()); i++) await back.click()
   if (!(await photo.isVisible())) await tabButton(page, 'ai').click()
-  // the photo opens 더보기 (pages/More.tsx), with Settings under its rows
+  // the photo opens 나's list (/settings)
   await photo.click()
-  await page.getByTestId('more-settings').click()
   await expect(list).toBeVisible()
 }
 
@@ -120,8 +119,7 @@ export async function openProjectsTab(page: Page) {
 /** Go to a place the way a person does: the rail on a computer; a phone's tab. */
 export async function openPlace(page: Page, place: Place) {
   if (isPhone(page)) {
-    if (place === 'more') await openMore(page)
-    else await openTab(page, place === 'trina' ? 'ai' : place)
+    await openTab(page, place === 'trina' ? 'ai' : place)
     return
   }
   const button = railButton(page, place)
@@ -151,47 +149,30 @@ export async function openSearch(page: Page) {
   await (await showPanel(page, 'trina')).getByTestId('nav-search').click()
 }
 
-/** 더보기 (docs/decisions/20261209-simple-member-ui.md): the rail's last place and its panel on a computer; on a phone
- * the photo in a tab's top bar opens its page (/more, pages/More.tsx). Returns where its rows are. */
-export async function openMore(page: Page): Promise<Locator> {
-  if (!isPhone(page)) return showPanel(page, 'more')
-  const list = page.getByTestId('more-list')
-  if (await list.isVisible()) return list
-  const photo = meButton(page)
-  const back = page.getByTestId('topbar-back').or(page.getByTestId('chat-back')).or(page.getByTestId('room-back')).first()
-  for (let i = 0; i < 4 && !(await photo.isVisible()) && (await back.isVisible()); i++) await back.click()
-  if (!(await photo.isVisible())) await tabButton(page, 'ai').click()
-  await photo.click()
-  await expect(list).toBeVisible()
-  return list
-}
-
-/** 예약 작업 and 스킬 (더보기's rows since docs/decisions/20261209-simple-member-ui.md; they were the 트리나 panel's and
- * the drawer's), 삭제한 기록 (최근 기록's "⋯" on a computer; the drawer's last row on a phone), and every project
- * ('projects': 프로젝트's own place, the rail or the tab). */
+/** 예약 작업 and 팀 스킬 (rows of the 트리나 panel, the 트리나 tab's drawer on a phone: back there since
+ * docs/decisions/20261210-remove-more-menu.md), 삭제한 기록 (최근 기록's "⋯" on a computer; the drawer's last row on a
+ * phone), and every project ('projects': 프로젝트's own place, the rail or the tab). */
 export async function openTrinaRow(page: Page, row: 'scheduled' | 'skills' | 'trash' | 'projects') {
   if (row === 'projects') {
     if (isPhone(page)) await openProjectsTab(page)
     else await showPanel(page, 'projects')
     return
   }
-  if (row !== 'trash') {
-    await (await openMore(page)).getByTestId(`nav-${row}`).click()
-    return
-  }
   if (isPhone(page)) {
-    await (await openPhoneDrawer(page)).getByTestId('nav-trash').click()
+    await (await openPhoneDrawer(page)).getByTestId(`nav-${row}`).click()
     return
   }
   const p = await showPanel(page, 'trina')
-  await p.getByTestId('trina-recent-menu').click()
-  await page.getByTestId('nav-trash').click()
+  if (row === 'trash') {
+    await p.getByTestId('trina-recent-menu').click()
+    await page.getByTestId('nav-trash').click()
+  } else await p.getByTestId(`nav-${row}`).click()
 }
 
-/** 예약 작업's or 스킬's row (to check it is the lit one, or its count): 더보기's panel on a computer, 더보기's page on a
- * phone. */
+/** 예약 작업's or 팀 스킬's row (to open it, or to read its count), shown: the 트리나 panel's, or the phone drawer's */
 export async function trinaRowLink(page: Page, row: 'scheduled' | 'skills'): Promise<Locator> {
-  return (await openMore(page)).getByTestId(`nav-${row}`)
+  if (isPhone(page)) return (await openPhoneDrawer(page)).getByTestId(`nav-${row}`)
+  return (await showPanel(page, 'trina')).getByTestId(`nav-${row}`)
 }
 
 /** Show the AI's history (the 트리나 panel; the 트리나 tab's drawer). Then `navChatList`, `navChatRow`. */

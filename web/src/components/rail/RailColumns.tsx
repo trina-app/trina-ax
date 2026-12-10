@@ -14,7 +14,6 @@ import { useGuestHidden } from '../GuestView'
 import { ActivityPanel } from '../panels/ActivityPanel'
 import { ChatsPanel } from '../panels/ChatsPanel'
 import { FilesPanel } from '../panels/FilesPanel'
-import { MorePanel } from '../panels/MorePanel'
 import { ProjectsPanel } from '../panels/ProjectsPanel'
 import { TrinaPanel } from '../panels/TrinaPanel'
 import { useMediaQuery } from '../ui'
@@ -59,7 +58,7 @@ export function RailColumns({ onList }: { onList: (shown: boolean) => void }) {
   return (
     <>
       <Rail showList={has && state === 'hidden'} />
-      {shown && (item === 'ai' ? <TrinaPanel /> : item === 'chats' ? <ChatsPanel /> : item === 'projects' ? <ProjectsPanel /> : item === 'files' ? <FilesPanel /> : item === 'more' ? <MorePanel /> : <ActivityPanel />)}
+      {shown && (item === 'ai' ? <TrinaPanel /> : item === 'chats' ? <ChatsPanel /> : item === 'projects' ? <ProjectsPanel /> : item === 'files' ? <FilesPanel /> : <ActivityPanel />)}
     </>
   )
 }

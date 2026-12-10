@@ -27,7 +27,7 @@ export const UPLOAD_WORDS: OutgoingWords = {
 /** What the old desktop app answers a tool it does not know (main.ts bridge:browser-run, shared parseBrowserToolInput) */
 const OLD_APP = /^(Malformed browser call\.|Unknown browser tool|Invalid input for file_upload)/
 export const BUSY_TEXT = 'Nothing was attached: the server is handing over many files to desktop apps right now. Try again in a minute.'
-export const UPDATE_APP_TEXT = 'Nothing was attached: the desktop app on this computer is too old to attach files to a page. Tell the user in plain words to update the desktop app (it updates itself when restarted, or from Settings › Get the apps), then ask again; meanwhile they can attach the files in the page themselves.'
+export const UPDATE_APP_TEXT = 'Nothing was attached: the desktop app on this computer is too old to attach files to a page. Tell the user in plain words to update the desktop app (it updates itself when restarted, or from Settings › Apps and about), then ask again; meanwhile they can attach the files in the page themselves.'
 
 /** One file ready to go: the bytes as checked, and the check again right before they are served. */
 export interface UploadFileReady {

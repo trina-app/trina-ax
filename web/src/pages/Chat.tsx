@@ -21,12 +21,12 @@
 // this view only (the chat's active branch is not changed for anyone), scrolled to it and lit for a moment; an answer
 // no longer there opens the chat at its end with "That message is no longer here." On a phone, opened from a sharing
 // dialog's list, a bar "‹ Back to sharing" leads back to it (store/wideningDraft.ts).
-import { APP, TYPED, type Provenance } from '../lib/provenance'
-import { sendRoute } from '@mycel/shared'
-import { askAiTarget, ASK_AI_MS, mentionIds, mentionsOutside, mergeTimeline, myLatestPeople, olderToLoad, quoteOfMessage, quoteOfPeople, readSide, replyAsksAi, writeSide, type Side } from '../lib/groupChat'
-import { usePeopleMessages, EMPTY_PEOPLE, type ViewPeople } from '../store/peopleMessages'
+import { APP, type Provenance } from '../lib/provenance'
+import { AI_CALL_NAMES, sendRoute } from '@mycel/shared'
+import { mentionIds, mentionsOutside, mergeTimeline, myLatestPeople, olderToLoad, quoteOfMessage, quoteOfPeople, replyAsksAi } from '../lib/groupChat'
+import { usePeopleMessages, EMPTY_PEOPLE } from '../store/peopleMessages'
 import { usePeople } from '../store/people'
-import { AskAiChip, ChatNotifyMark, ChatNotifyMenu, FloatChip, PeopleMessageView, useTick } from '../components/chat/GroupChat'
+import { ChatNotifyMark, ChatNotifyMenu, FloatChip, PeopleMessageView } from '../components/chat/GroupChat'
 import { reloadAsked } from '../store/live'
 import clsx from 'clsx'
 import { sharedNote } from '../lib/sharedNote'
@@ -43,7 +43,7 @@ import { isPeopleShared, noLongerMemberOf, noLongerSharedWith, privateInTeamProj
 import { answerTooLong, BoxAnswers, choiceWaiting, composerAnswer, composerQuestion, picksOf } from '../lib/askAnswer'
 import { desktop, isDesktop, usePaneState } from '../lib/desktop'
 import { FolderChip } from '../components/chat/FolderChip'
-import { useWorkCardFolded, WorkCardButton, WorkCardFloat, type WorkCardData } from '../components/chat/WorkCard'
+import { HereFaces, useChatHere, useWorkCardFolded, WorkCardButton, WorkCardFloat, type WorkCardData } from '../components/chat/WorkCard'
 import { workCardRoom, workFiles, workFolder } from '../lib/workCard'
 import { rememberChat } from '../lib/teamAttach'
 import { readDraft } from '../lib/localData'
@@ -273,19 +273,15 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
     api.call(API.chatMentionPeople, { params: { id: chatId } }).then((r) => live && setAudience(r.people), () => {})
     return () => { live = false }
   }, [groupView, readOnly, chatId, shared?.audience, chatRev])
-  // the switch, per chat on this device (lib/groupChat.ts), starting on Trina
-  const [side, setSideNow] = useState<Side>(() => readSide(me.user.id, chatId))
-  const setSide = (s: Side) => { setSideNow(s); writeSide(me.user.id, chatId, s) }
-  // the message the next send quotes (답장): its quote as I see it, what the server takes, and where it goes
-  const [reply, setReply] = useState<{ quote: ReplyQuote; to: ReplyTo; side: Side } | null>(null)
+  // the message the next send quotes (답장): its quote as I see it and what the server takes (where it goes: "@Trina"
+  // in the text, shared/src/chat-send-route.ts)
+  const [reply, setReply] = useState<{ quote: ReplyQuote; to: ReplyTo } | null>(null)
   useEffect(() => { setReply(null) }, [chatId])
   // what the next Trina-addressed send carries besides its text (taken by the send below)
   const sendExtra = useRef<{ replyTo?: ReplyTo; quote?: ReplyQuote; mentions?: string[] } | null>(null)
   const takeExtra = () => { const x = sendExtra.current; sendExtra.current = null; return x ?? {} }
   // "@name" of a teammate who cannot see the chat, after my last send: told to me alone
   const [outside, setOutside] = useState<string[]>([])
-  // the people messages I already asked Trina about (their chip goes)
-  const [asked, setAsked] = useState<ReadonlySet<string>>(() => new Set())
   // after a tap on a quote: "Back to latest" until I am at the end again
   const [jumped, setJumped] = useState(false)
   // Trina's answer ended out of sight: "Trina answered ↑" (its id)
@@ -370,13 +366,15 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
   // who sees it; QA TC-b4s s2, the faces showed 정하늘 while the line said 3)
   const seers = projectChat && projectPeople ? projectPeople.people.filter((x) => !x.guest || x.id === shared?.by.id) : null
   const faces = seers && seers.length > 1 ? seers : null
+  // who has it open now, me last: the work card's list and the header's green rings, one read (a confidential chat: none)
+  const here = useChatHere(chatId, groupView && !chat?.confidential && !me.server.allChatsConfidential, me.user)
   // a side chat: whose room it is beside, or (shared with the room) the room's people
   const whoWords = !chat ? null : sideRoomId && !shared ? (sideRoomName ? t('chat.sideOf', { room: sideRoomName }) : t('chat.whoMe'))
     // (a side chat is shared only with its room's people: docs/decisions/20261202-side-chat-share-room.md)
     : sideRoomId && shared && people ? t('chat.roomShare.who', { room: sideRoomName ?? t('chat.roomShare.thisRoom'), n: shared.audience })
     : !shared ? t('chat.whoMe') : shared.audienceHidden ? t('chat.sharedLabel') : t('projects.visibilityPeople', { n: shared.audience })
-  const headerWho = faces ? <PeopleStack people={faces} onOpen={() => setMembers(true)} testId="chat-header" />
-    : whoWords ? <WhoSeesWords words={whoWords} onOpen={people && !chat?.deletedAt ? () => openChatShare(chat!) : projectChat && project ? () => setMembers(true) : undefined} testId="chat-who-sees" /> : null
+  const headerWho = faces ? <PeopleStack people={faces} here={here} onOpen={() => setMembers(true)} testId="chat-header" />
+    : whoWords ? <><HereFaces here={here} testId="chat-header" /><WhoSeesWords words={whoWords} onOpen={people && !chat?.deletedAt ? () => openChatShare(chat!) : projectChat && project ? () => setMembers(true) : undefined} testId="chat-who-sees" /></> : null
   // someone else's chat shared with me: when it can't be opened any more, it says so (QA TC-1405)
   const wasSharedWithMe = useRef(false)
   if (people && shared && shared.by.id !== me.user.id) wasSharedWithMe.current = true
@@ -458,9 +456,6 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
   const allHere = !thread.nextCursor && (!groupView || !peopleView.nextCursor)
   // (older people messages are read only on the way up, never all at once on opening: onScroll)
   const timeline = useMemo(() => (groupView ? mergeTimeline(messages, peopleView.items, !thread.nextCursor, !peopleView.nextCursor) : messages.map((m, i) => ({ kind: 'message' as const, m, i }))), [groupView, messages, peopleView.items, thread.nextCursor, peopleView.nextCursor])
-  // "Ask Trina" under my fresh people message (lib/groupChat.ts askAiTarget), gone a minute after it was sent
-  const askTarget = groupView && !readOnly && !guestNoAi ? askAiTarget(timeline, me.user.id, Date.now(), asked) : null
-  useTick(askTarget ? Date.parse(askTarget.createdAt) + ASK_AI_MS : null)
   // "read by N" on my newest people message (the server sends it only in chats of 20 people or fewer)
   const myNewestPeople = groupView ? myLatestPeople(peopleView.items, me.user.id) : null
   const dirById = usePeople((s) => s.byId)
@@ -568,8 +563,8 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
     const files = workFiles(messages)
     const folder = workFolder(chat.projectId ? project?.folderPath : null, files)
     if (!files.length && folder == null && !groupView) return null
-    return { chatId, files, folder, shared: groupView, meId: me.user.id }
-  }, [chat, messages, project?.folderPath, groupView, chatId, me.user.id])
+    return { chatId, files, folder, shared: groupView, meId: me.user.id, here }
+  }, [chat, messages, project?.folderPath, groupView, chatId, me.user.id, here])
   const workRoom = workCardRoom(areaW)
   const workCanFloat = workRoom.floats && !threadRoot && !phone
   const workFloating = !!workData && workCanFloat && !workFolded
@@ -814,19 +809,19 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
     if (err) throw err
   }
 
-  /** The box of a group chat (docs/decisions/20261210-shared-chat-group-chat.md): where the send goes (shared
-   * chat-send-route.ts: the switch, "@Trina" at the start, a reply to one of her answers), the people its "@"s
+  /** The box of a group chat (docs/decisions/20261210-group-chat-at-only.md): where the send goes (shared
+   * chat-send-route.ts: to Trina only with "@Trina" in the text, else to people), the people its "@"s
    * mention, and a hint to me alone for an "@name" of someone who cannot see the chat. To people: saved at once, even
    * while Trina works (store/peopleMessages.ts); to Trina: the conversation's own way (onSend), with the quote. A guest
    * whose AI is off writes to people only. */
   const onBoxSend = async (text: string, attachments: Attachment[], provenance: Provenance, plain?: string) => {
     if (!groupView) return onSend(text, attachments, provenance)
     const ai = aiName(t)
-    const route0 = guestNoAi ? { to: 'people' as const, text } : sendRoute({ shared: true, toggle: side, text, replyTo: reply ? { ai: reply.side === 'trina' } : null, aiNames: [ai, t('rooms.aiName')] })
+    const route0 = guestNoAi ? { to: 'people' as const, text } : sendRoute({ shared: true, text, aiNames: [ai, t('rooms.aiName')] })
     // to people: the words as people read them (Composer `plain`: a "#" room by its name, a skill by its title)
     const route = route0.to === 'people' && plain !== undefined ? { to: 'people' as const, text: plain } : route0
     const people = usePeople.getState().people ?? []
-    setOutside(mentionsOutside(route.text, people, audience, me.user.id, [ai]))
+    setOutside(mentionsOutside(route.text, people, audience, me.user.id, [ai, ...AI_CALL_NAMES]))
     const mentions = mentionIds(route.text, audience, me.user.id)
     const r = reply
     if (route.to === 'people') {
@@ -848,24 +843,12 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
       throw e
     }
   }
-  /** "Ask Trina" under my fresh people message: my own words to her, the message quoted (the server keeps my words as
-   * typed: plan 3a item 7) */
-  const askAboutPeople = (p: ViewPeople) => {
-    // the chip goes while the question is on its way (no second tap) and comes back if it was not sent
-    setAsked((was) => new Set([...was, p.id]))
-    sendExtra.current = { replyTo: { kind: 'people', id: p.id }, quote: quoteOfPeople(p) }
-    onSend(p.content, [], TYPED).catch((e: unknown) => {
-      setAsked((was) => new Set([...was].filter((id) => id !== p.id)))
-      fail(e)
-    })
-  }
-  /** the switch (or Tab): the side I keep for this chat, and a pending reply goes that way too (the switch shows where the
-   * send goes, never the other side) */
-  const pickSide = (s: Side) => { setSide(s); setReply((r) => (r ? { ...r, side: s } : r)) }
-  /** 답장: the quote above the box; a reply to one of Trina's answers asks her, any other goes to people */
+  /** 답장: the quote above the box; a reply to one of Trina's answers puts "@Trina" at the start of the box (taking it out
+   * makes the reply people-only), any other goes to people */
   const replyTo = (quote: ReplyQuote) => {
-    setReply({ quote, to: { kind: quote.kind, id: quote.id }, side: replyAsksAi(quote) ? 'trina' : 'people' })
-    composer.current?.focus()
+    setReply({ quote, to: { kind: quote.kind, id: quote.id } })
+    if (replyAsksAi(quote) && !guestNoAi) composer.current?.callAi()
+    else composer.current?.focus()
   }
   /** a tap on a quote: the original, lit for a moment (older pages read as needed), and "Back to latest" */
   const jumpTo = async (q: ReplyQuote) => {
@@ -1174,6 +1157,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
         {/* the chat's folder on this computer (the desktop app's own folder panel opens under it) */}
         {chat && !chat.deletedAt && isDesktop() && <FolderChip compact={phone} />}
         {isDesktop() && <BrowserToggle />}
+        {chat && phone && <HereFaces here={here} testId="chat-header" />}
         {chat && phone && <HeaderShare icon onShare={onShare} reason={shareReason} testId="chat-share" {...(shareKind === 'room' && !shared ? { label: t('chat.roomShare.button') } : {})} />}
         {/* the work card where it cannot float (or folded): a popover, a phone's sheet */}
         {workData && !workFloating && <WorkCardButton data={workData} phone={phone} canFloat={workCanFloat} onUnfold={() => setWorkFolded(false)} />}
@@ -1211,7 +1195,6 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
                     <ViewerMeta sender={{ kind: 'user', user: p.author }} at={p.createdAt}>
                       <PeopleMessageView p={p} chatId={chatId} mine={own} readBy={own && p.id === myNewestPeople ? p.readBy : undefined} mentioned={mentionedOf(p.mentions)} people={audience} meId={me.user.id} onReply={canReply ? (x) => replyTo(quoteOfPeople(x)) : undefined} onJump={(q) => void jumpTo(q)} />
                     </ViewerMeta>
-                    {askTarget?.id === p.id && <AskAiChip onAsk={() => askAboutPeople(p)} />}
                   </Fragment>
                 )
               }
@@ -1291,13 +1274,14 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
           <Composer
             ref={composer}
             // "no usable AI" above the box, unless the newest answer failed for want of AI: its own line has the button
-            aiBand={!noAiError(messages.at(-1))}
+            // (a guest whose AI is off in a group chat still talks to the people: no "no usable AI" band there)
+            aiBand={!noAiError(messages.at(-1)) && !(guestNoAi && groupView)}
             reportBox
             draftId={chatId}
             ensureChat={async () => chatId}
             running={runningMine}
             onSend={onBoxSend}
-            group={groupView ? { side: guestNoAi ? 'people' : side, onSide: pickSide, fixed: guestNoAi, replyTo: reply?.quote ?? null, replySide: !reply ? null : guestNoAi ? 'people' : reply.side, onCancelReply: () => setReply(null), people: audience, meId: me.user.id } : undefined}
+            group={groupView ? { ai: !guestNoAi, replyTo: reply?.quote ?? null, onCancelReply: () => setReply(null), people: audience, meId: me.user.id } : undefined}
             answering={question ? { question: question.request.question, onAnswer: ({ text, provenance }) => onAnswer(question.request.requestId, text, provenance) } : undefined}
             choiceWaiting={choosing}
             onStop={() => stopAndSendQueued(chatId)}

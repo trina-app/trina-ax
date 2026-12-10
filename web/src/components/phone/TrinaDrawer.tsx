@@ -1,21 +1,27 @@
 // The phone 트리나 tab's drawer (below 768 px; ☰ in the top bar on Home, components/PhoneTopBar.tsx), as it was before
 // the navigation redesign (the owner, 2026-11-13: "the phone 트리나 tab must be identical to how it was before"; docs/
 // DECISIONS.md "Phones: Home like the AI apps, the history behind ☰"): the AI's name with the product's mark on top, then
-// 검색 (예약 작업 and 스킬 are in 더보기, pages/More.tsx), then "트리나 기록" (it folds; my pins, then the whole history by date: 오늘, 어제 …,
+// 검색, 예약 작업 and 팀 스킬 (back since 더보기 went: docs/decisions/20261210-remove-more-menu.md), then "트리나 기록" (it folds; my pins, then the whole history by date: 오늘, 어제 …,
 // nav/HistoryList.tsx; no filter and no sections of my own since docs/decisions/20261209-simple-member-ui.md), and at the bottom my status and 삭제한 기록. It closes when a page opens and
 // on Back (lib/backCloses.ts), on Esc, and with a tap beside it.
+import { useMe } from '../../store/session'
+import { useFreeRoam } from '../../store/demo'
+import { isGuestMe } from '../../lib/guests'
 import clsx from 'clsx'
-import { ChevronDown, Search, Smile, Trash2 } from 'lucide-react'
+import { BookMarked, CalendarClock, ChevronDown, Search, Smile, Trash2 } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { create } from 'zustand'
 import { useT } from '../../i18n'
 import { useOverlayEntry } from '../../lib/backCloses'
+import { badgeText } from '../../lib/rooms'
 import { aiName } from '../../lib/tabs'
+import { useSkillsWaiting } from '../../store/skillsWaiting'
 import { useUi } from '../../store/ui'
 import { HistoryList } from '../nav/HistoryList'
 import { useChatPeek } from '../nav/ChatItem'
 import { SetupRow } from '../onboarding/SetupRow'
+import { CountPill } from '../CountPill'
 import { ListRow } from '../list/List'
 import { openStatusDialog, useMyStatusWords } from '../StatusMessage'
 
@@ -59,6 +65,11 @@ export function TrinaDrawer() {
 
 function DrawerBody({ close }: { close: () => void }) {
   const t = useT()
+  const guest = isGuestMe(useMe())
+  // a free-roam demo: no scheduled tasks (server/src/demo/guard.ts refuses them as background work)
+  const freeRoam = useFreeRoam()
+  // how many wait for my review, as the computer's panel shows it (store/skillsWaiting.ts)
+  const waiting = useSkillsWaiting(!guest)
   const setSearchOpen = useUi((s) => s.setSearchOpen)
   const peek = useChatPeek()
   const listId = useId()
@@ -96,7 +107,9 @@ function DrawerBody({ close }: { close: () => void }) {
           name={t('sidebar.search')}
           testId="drawer-search"
         />
-        {/* (예약 작업 and 스킬 are in 더보기: the photo's page, pages/More.tsx) */}
+        {/* scheduled tasks and the team's skills: not a guest's (components/GuestView.tsx) */}
+        {!guest && !freeRoam && <ListRow to="/scheduled" selected={here('/scheduled')} onClick={close} icon={<CalendarClock aria-hidden />} name={t('sidebar.scheduled')} testId="nav-scheduled" />}
+        {!guest && <ListRow to="/skills" selected={here('/skills')} onClick={close} icon={<BookMarked aria-hidden />} name={t('sidebar.skills')} end={waiting > 0 ? <CountPill text={badgeText(waiting)} label={t('skills.waitingReview', { n: waiting })} testId="nav-skills-count" /> : undefined} testId="nav-skills" />}
       </ul>
       <div
         className={clsx('scroll-thin mt-4 min-h-0 flex-1 overflow-y-auto overscroll-contain border-t px-2 pb-2', scrolled ? 'border-line' : 'border-transparent')}
