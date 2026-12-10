@@ -15,7 +15,7 @@
 // At 1440 and 390 px wide, with axe on each screen. The mock (test/mock/server.ts, "shared project chats"): "hold" keeps
 // an answer running until POST /__test/shared-release, "readcard" raises the read card first.
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test'
+import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { CSRF_HEADER, uuidv7 } from '@mycel/shared/api'
 import { reset, signIn } from './helpers'
 import { chatList, chatRow, openSearch, showPanel } from './nav'
@@ -25,6 +25,8 @@ const FOOTER_START = 'AI는 실수할 수 있어요. 중요한 내용은 확인�
 
 const post = (page: Page, path: string, data: object) => page.request.post(path, { headers: { [CSRF_HEADER]: '1' }, data })
 const patch = (page: Page, path: string, data: object) => page.request.patch(path, { headers: { [CSRF_HEADER]: '1' }, data })
+/** the run a message is in (a group chat draws the rooms' runs: docs/decisions/20261210-group-chat-rooms-look.md) and its head */
+const runHead = (m: Locator) => m.locator('xpath=ancestor::*[@data-testid="room-run"][1]').getByTestId('room-run-head')
 const del = (page: Page, path: string) => page.request.delete(path, { headers: { [CSRF_HEADER]: '1' } })
 
 async function audit(page: Page, where: string) {
@@ -243,10 +245,10 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(page.getByTestId('assistant-message')).toHaveAttribute('data-status', 'done')
       await expect(page.getByTestId('chat-shared')).toHaveAccessibleName('공유 채팅 · 2명이 볼 수 있어요')
       await expect(seenLine(page)).toHaveText(vp.phone ? '2명이 이 채팅을 볼 수 있어요.' : `${FOOTER_START} 2명이 이 채팅을 볼 수 있어요.`)
-      // my own question sits on the right with its ✦ tag and no name (a group chat, plan 3b); the creator renames and
+      // my own question sits in my run under my name, as a room's message (no ✦ tag, no bubble); the creator renames and
       // deletes, nobody moves it
-      await expect(page.getByTestId('user-message').getByTestId('to-ai-tag')).toBeVisible()
-      await expect(page.getByTestId('message-author')).toHaveCount(0)
+      await expect(page.getByTestId('user-message').getByTestId('to-ai-tag')).toHaveCount(0)
+      await expect(runHead(page.getByTestId('user-message'))).toContainText('Olga')
       await page.getByTestId('chat-menu').click()
       await expect(page.getByTestId('chat-rename')).toBeVisible()
       await expect(page.getByTestId('chat-delete')).toBeVisible()
@@ -267,7 +269,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await audit(b, 'project page, a viewer')
       await row.click()
       await expect(b.getByTestId('user-message')).toHaveCount(1)
-      await expect(b.getByTestId('user-message').getByTestId('message-author')).toHaveText('Olga')
+      await expect(runHead(b.getByTestId('user-message'))).toContainText('Olga')
       // not his to rename, delete, edit or answer again: the title's menu has 상단에 고정 (anyone who sees it, TC-419) and
       // 링크 복사, and "Continue in a chat only you see" (a new "Only me" chat of the project with his last question:
       // docs/DECISIONS.md "Team project chats shared by default"); no edit, no "regenerate", no engine
@@ -285,15 +287,13 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(b.getByTestId('assistant-message')).toHaveCount(2)
       await expect(b.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done')
       await expect(b.getByTestId('assistant-message').last()).toContainText('출시는 다음 주 화요일이에요')
-      // his own answer is his to answer again; Olga's still is not (a group chat's answer: 복사 · 답장 · ⋯, regenerate
-      // inside ⋯, plan 3b; a phone's long press has the same items: group-chat.spec.ts)
+      // his own answer is his to answer again; Olga's still is not (a group chat's answer: 복사 · 다시 만들기 under it,
+      // 답장 · ⋯ on the hover bar; a phone's long press has the same items: group-chat.spec.ts)
       if (!vp.phone) {
         for (const [at, n] of [['last', 1], ['first', 0]] as const) {
           const answer = b.getByTestId('assistant-message')[at]()
           await answer.hover()
-          await answer.getByTestId('answer-more').click()
-          await expect(b.getByTestId('side-answer-regenerate')).toHaveCount(n)
-          await b.keyboard.press('Escape')
+          await expect(answer.getByTestId('regenerate')).toHaveCount(n)
         }
       }
       // now it is in his list, with Olga's face beside the icon (computers: 트리나's 최근 기록; opened from the
@@ -306,12 +306,12 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
 
       // Olga's screen reads the messages again when Bob's turn ends: his question with his name
       await expect(page.getByTestId('user-message')).toHaveCount(2)
-      await expect(page.getByTestId('user-message').last().getByTestId('message-author')).toHaveText('Bob')
+      await expect(runHead(page.getByTestId('user-message').last())).toContainText('Bob')
       await expect(page.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done')
       await b.context().close()
     })
 
-    test('who asked: a picture and a name above someone else\'s question, on the left; mine on the right without; a private chat has neither', async ({ page, browser }) => {
+    test('who asked: each question in its asker\'s run under their face and name, mine too; a private chat has none', async ({ page, browser }) => {
       await reset(page)
       await signIn(page)
       await bobHasPhoto(page.context())
@@ -322,37 +322,25 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       expect((await post(b, `/api/chats/${chatId}/messages`, { content: '안내 문구도 써 줘', clientMessageId: uuidv7() })).status()).toBe(202)
       await expect.poll(async () => ((await (await b.request.get(`/api/chats/${chatId}`)).json()) as { runState: string }).runState).toBe('idle')
 
-      // each window: the other person's question with their name (a group chat, plan 3b), mine with none
+      // each window: each question in its asker's run, under their face and name (the rooms' runs:
+      // docs/decisions/20261210-group-chat-rooms-look.md), mine like anyone's
       for (const [who, p, other, mineAt] of [['Olga', page, 'Bob', 0], ['Bob', b, 'Olga', 1]] as const) {
         await p.goto(`/c/${chatId}`)
         const questions = p.getByTestId('user-message')
         await expect(questions).toHaveCount(2)
-        await expect(p.getByTestId('message-author')).toHaveCount(1)
+        await expect(p.getByTestId('message-author')).toHaveCount(0)
         const theirs = questions.nth(1 - mineAt)
-        await expect(questions.nth(mineAt).getByTestId('message-author'), who).toHaveCount(0)
-        const row = theirs.getByTestId('message-author-row')
-        await expect(row.getByTestId('message-author'), who).toHaveText(other)
+        await expect(runHead(questions.nth(mineAt)), who).toContainText(who)
+        await expect(runHead(theirs), who).toContainText(other)
         if (other === 'Bob') {
-          // Bob's photo is a decorative image that loaded
-          const photo = row.locator('img')
-          await expect(photo).toHaveAttribute('alt', '')
-          await expect(photo).toHaveAttribute('aria-hidden', 'true')
+          // Bob's photo on his run's face, loaded, decorative (his name is the run's)
+          const photo = theirs.locator('xpath=ancestor::*[@data-testid="room-run"][1]').locator('img').first()
           await expect(photo).toHaveAttribute('src', /\/api\/people\/bob\/avatar\?v=3$/)
           await expect.poll(() => photo.evaluate((e: HTMLImageElement) => e.complete ? e.naturalWidth : 0)).toBeGreaterThan(0)
-          // one line on the left like the bubble, the picture at its start, just above it
-          const r = (await row.boundingBox())!
-          const bubble = (await theirs.getByTestId('user-text').boundingBox())!
-          const face = (await photo.boundingBox())!
-          expect(r.height).toBeLessThanOrEqual(24)
-          expect(face.width).toBeLessThanOrEqual(22)
-          expect(Math.abs(face.x - bubble.x)).toBeLessThanOrEqual(4)
-          expect(bubble.y - (r.y + r.height)).toBeLessThanOrEqual(8)
-          // the name is real text read once with the question (the picture says nothing)
-          expect((await theirs.innerText()).match(/Bob/g)).toHaveLength(1)
-        } else {
-          // Olga has no photo: her letter on a tile
-          await expect(row.locator('img')).toHaveCount(0)
-          await expect(row.locator('[aria-hidden="true"]').first()).toHaveText('O')
+          // the words start where the name starts, under it (no bubble)
+          const [head, words] = [(await runHead(theirs).boundingBox())!, (await theirs.getByTestId('user-text').boundingBox())!]
+          expect(Math.abs(head.x - words.x)).toBeLessThanOrEqual(2)
+          expect(words.y).toBeGreaterThanOrEqual(head.y + head.height - 1)
         }
         // no page that scrolls sideways on a phone
         expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
@@ -369,6 +357,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(page.getByTestId('user-message')).toHaveCount(1)
       await expect(page.getByTestId('message-author-row')).toHaveCount(0)
       await expect(page.getByTestId('message-author')).toHaveCount(0)
+      await expect(page.getByTestId('room-run')).toHaveCount(0)
       await expect(page.getByTestId('user-message').locator('img')).toHaveCount(0)
       await b.context().close()
     })
@@ -991,7 +980,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       const answer = b.getByTestId('assistant-message')
       for (const id of ['answer-actions', 'regenerate', 'share-to-room', 'suggest-skill', 'answer-sources']) await expect(answer.getByTestId(id)).toHaveCount(0)
       // the question stays, with who asked
-      await expect(b.getByTestId('user-message').getByTestId('message-author')).toHaveText('Olga')
+      await expect(runHead(b.getByTestId('user-message'))).toContainText('Olga')
       await audit(b, 'shared chat, an answer hidden from me')
       const dir = process.env.SHOT_DIR
       if (dir) await b.screenshot({ path: `${dir}/withheld-${vp.name}.png` })
