@@ -450,6 +450,8 @@ export class MockServer {
     // someone started to see a project I am in (an owner or admin who added themselves: server/src/chat/project-joins.ts)
     | { kind: 'project_joined'; joinerId: string; projectId: string }
     // someone shared a chat with me (server/src/chat/people-share.ts): by name or through a group
+    // a people message of a shared chat that mentions me (server/src/chat/message-notices.ts chatMessageNoticeOut)
+    | { kind: 'chat_mention'; chatId: string; peopleId: string; byId: string }
     | { kind: 'chat_shared'; chatId: string; byId: string; named: boolean }
     // a file shared with me, an ask to open a file of mine, a decline, one of mine moved (server/src/files/shares.ts)
     | { kind: 'file_share'; code: 'file.shared' | 'file.access_requested' | 'file.access_answered' | 'file.unshared_by_move'; byId?: string; path?: string; linkId?: string; requestId?: string; batchId?: string }
@@ -1790,6 +1792,16 @@ export class MockServer {
       const chat = this.chats.find((x) => x.id === n.chatId && !x.deletedAt)
       const sees = !!chat && !!viewer && this.peopleAudience(chat.id).includes(viewer.id)
       return { id: n.id, eventType: 'chat.shared', sourceId: n.id, code: 'chat.shared', createdAt: n.createdAt, readAt: n.readAt, chatId: sees ? chat!.id : null, link: sees ? 'chat' : null, chatShared: { name: who?.name ?? null, title: sees ? chat!.title || null : null, ...(sees ? {} : { gone: true as const }) } }
+    }
+    if (n.kind === 'chat_mention') {
+      // like the server: who, the chat's title and the first line while the reader still sees the chat; else nothing
+      const chat = this.chats.find((x) => x.id === n.chatId && !x.deletedAt)
+      const sees = !!chat && !!viewer && (this.peopleAudience(chat.id).includes(viewer.id) || this.sharerOf(chat.id) === viewer.id)
+      const base = { id: n.id, eventType: 'chat.message' as const, sourceId: n.peopleId, code: 'chat.message' as const, createdAt: n.createdAt, readAt: n.readAt, outcome: null }
+      if (!sees) return { ...base, chatId: null, link: null }
+      const who = this.users.find((x) => x.id === n.byId)
+      const p = this.peopleMsgs.find((x) => x.id === n.peopleId)
+      return { ...base, chatId: chat!.id, link: 'chat', chatMessage: { messageId: n.peopleId, people: true, mention: true, name: who?.name ?? null, ...(who ? { byId: who.id } : {}), title: chat!.title || null, preview: p && !p.deleted ? p.content.slice(0, 200) : null } }
     }
     if (n.kind === 'project_joined') {
       // who, while the account is there; the project while the reader still sees it (link 'project' then)
@@ -3774,6 +3786,8 @@ export class MockServer {
       const p = { id: uuidv7(), chatId: chat.id, authorId: c.user.id, content: String(c.body.content), mentions, ...(replyTo ? { replyTo } : {}), clientId: String(c.body.clientId), createdAt: now(), editedAt: null }
       this.peopleMsgs.push(p)
       this.publish({ type: 'chat.people', data: { chatId: chat.id, change: 'created', message: { ...this.peopleOut(p, '-'), canEdit: false, canDelete: false } } })
+      // each person it mentions: a mention row in their Inbox, told at once (server/src/chat/message-notices.ts note)
+      for (const uid of mentions) this.note(uid, { kind: 'chat_mention', chatId: chat.id, peopleId: p.id, byId: c.user.id })
       return { status: 201, body: this.peopleOut(p, c.user.id) }
     },
     editPeopleMessage: (c) => {

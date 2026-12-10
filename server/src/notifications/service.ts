@@ -35,7 +35,8 @@ import { datedSql } from '../auth/deletion-requests'
 import { REQUEST_SOURCE, parseRequestSource } from '../devenv/request-outcome'
 import { CHAT_ANSWER_COALESCE_MS, CHAT_ANSWER_PUSH_DELAY_MS, CHAT_CARD_PUSH_DELAY_MS, chatOpenFor, type ChatAnswerKind } from './chat-answers'
 import { fileSharesOf } from '../files/shares'
-import { chatMessageLink } from '../chat/message-notices'
+import { confidentialChat } from '../safe-ops/confidential'
+import { chatMessageNoticeOut } from '../chat/message-notices'
 import { accessRequestsOf } from '../chat/access-requests'
 import { CHAT_THREAD_PUSH_DELAY_MS, chatThreadNoticeOut, threadSummaries } from '../chat/threads'
 
@@ -863,10 +864,7 @@ export class Notifications {
       return { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: open ? n!.chat_id : null, link: open ? 'chat' : null, outcome: null }
     }
     // a person's message in a chat shared with people (what a push opens): the chat and the message while I still see it
-    if (row.event_type === 'chat.message') {
-      const l = chatMessageLink(this.ctx, row.id)
-      return { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: l?.chatId ?? null, link: l ? 'chat' : null, outcome: null, ...(l ? { chatMessage: { messageId: l.messageId } } : {}) }
-    }
+    if (row.event_type === 'chat.message') return chatMessageNoticeOut(this.ctx, { ...row, event_type: 'chat.message' })
     // the handover's: what each row offers is read now (admin/handover-notices.ts)
     if (isHandoverEvent(row.event_type)) return handoverNoticeOut(this.ctx, row)
     // a room notice links to the room (a reply: its thread) and says who wrote what where while the person is still in
@@ -908,7 +906,9 @@ export class Notifications {
       const u = n?.by_user ? this.ctx.db.query('SELECT name FROM users WHERE id=?').get(n.by_user) as { name: string } | null : null
       const c = n ? this.ctx.db.query('SELECT id, user_id, title, project_id, people_shared_at, deleted_at, room_id FROM chats WHERE id = ?').get(n.chat_id) as { id: string; user_id: string; title: string; project_id: string | null; people_shared_at: string | null; deleted_at: string | null; room_id: string | null } | null : null
       const sees = !!c && !c.deleted_at && !c.room_id && isPeopleRow(c) && inPeopleAudience(this.ctx.db, c, row.user_id)
-      const title = sees ? plainLabel(redactorFor(this.ctx, c!.user_id).hide(c!.title || '')) : null
+      // a confidential chat (or this server in safe operations, confidentialChat's rule): no title, as a mention's row
+      // has none (chat/message-notices.ts chatMessageNoticeOut); the link stays while I see it (the chat page decides)
+      const title = sees && !confidentialChat(this.ctx.db, c!.id) ? plainLabel(redactorFor(this.ctx, c!.user_id).hide(c!.title || '')) : null
       return { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: sees ? c!.id : null, link: sees ? 'chat' : null, outcome: null,
         chatShared: { name: u?.name ?? null, title: title || null, ...(sees ? {} : { gone: true as const }) } }
     }
@@ -919,7 +919,8 @@ export class Notifications {
       const u = n?.by_user ? this.ctx.db.query('SELECT name FROM users WHERE id=?').get(n.by_user) as { name: string } | null : null
       const c = n ? this.ctx.db.query('SELECT id, user_id, title, project_id, people_shared_at, deleted_at, room_id FROM chats WHERE id = ?').get(n.chat_id) as { id: string; user_id: string; title: string; project_id: string | null; people_shared_at: string | null; deleted_at: string | null; room_id: string | null } | null : null
       const sees = !!c && !c.deleted_at && !c.room_id && isPeopleRow(c) && inPeopleAudience(this.ctx.db, c, row.user_id)
-      const title = sees ? plainLabel(redactorFor(this.ctx, c!.user_id).hide(c!.title || '')) : null
+      // a confidential chat (or safe operations): no title, as chat.shared's row
+      const title = sees && !confidentialChat(this.ctx.db, c!.id) ? plainLabel(redactorFor(this.ctx, c!.user_id).hide(c!.title || '')) : null
       const until = n?.reason === 'account' && c ? chatGoneAt(this.ctx, c.user_id) : null
       return { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: sees ? c!.id : null, link: sees ? 'chat' : null, outcome: null,
         ...(n ? { chatLost: { reason: n.reason, name: u?.name ?? null, title: title || null, ...(until ? { until } : {}) } } : {}) }
@@ -930,7 +931,8 @@ export class Notifications {
       const u = n?.by_user ? this.ctx.db.query('SELECT name FROM users WHERE id=?').get(n.by_user) as { name: string } | null : null
       const c = n ? this.ctx.db.query('SELECT id, user_id, title, deleted_at, room_id FROM chats WHERE id = ?').get(n.chat_id) as { id: string; user_id: string; title: string; deleted_at: string | null; room_id: string | null } | null : null
       const mine = !!c && !c.deleted_at && !c.room_id && c.user_id === row.user_id
-      const title = mine ? plainLabel(redactorFor(this.ctx, c!.user_id).hide(c!.title || '')) : null
+      // a confidential chat (or safe operations): no title, as chat.shared's row
+      const title = mine && !confidentialChat(this.ctx.db, c!.id) ? plainLabel(redactorFor(this.ctx, c!.user_id).hide(c!.title || '')) : null
       return { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: mine ? c!.id : null, link: mine ? 'chat' : null, outcome: null,
         ...(n ? { chatLeft: { name: u?.name ?? null, title: title || null } } : {}) }
     }
@@ -1220,7 +1222,10 @@ export class Notifications {
     const { a } = db.query(`SELECT COUNT(*) a FROM ${LISTED} WHERE user_id=? AND suppressed=0 AND read_at IS NULL AND created_at>=? AND event_type IN (${ANSWER_CODES.map(() => '?').join(',')})`).get(userId, cutoff, ...ANSWER_CODES) as { a: number }
     const threadCalls = (db.query('SELECT * FROM chat_thread_notices WHERE user_id=? AND suppressed=0 AND read_at IS NULL AND created_at>=? AND mention_id IS NOT NULL').all(userId, cutoff) as Row[])
       .filter((r) => activityTabHas(this.out(r), 'calls')).length
-    const callsUnreadCount = a + threadCalls + counted.filter((r) => activityTabHas(this.out(r), 'calls')).length
+    // a shared chat's mention of me (CHAT_MENTIONS) while I still see the chat; a plain message never is one
+    const chatCalls = (db.query(`SELECT * FROM (${CHAT_MENTIONS}) WHERE user_id=? AND suppressed=0 AND read_at IS NULL AND created_at>=?`).all(userId, cutoff) as Row[])
+      .filter((r) => activityTabHas(this.out(r), 'calls')).length
+    const callsUnreadCount = a + threadCalls + chatCalls + counted.filter((r) => activityTabHas(this.out(r), 'calls')).length
     // a "shared with you" notice whose file no longer opens drops out once it is read (docs/decisions/20261120-file-share-gone-notice.md):
     // an unread one stays to say so once; the cursor is the rows', so the next page starts after it either way
     const dropped = new Set([...deleted, ...threadGone].map((x) => x.id))
@@ -1273,6 +1278,10 @@ export class Notifications {
         }
         // the shared chats' mentions listed there (CHAT_MENTIONS)
         for (const table of PUSH_ONLY_TABLES) n += db.query(`UPDATE ${table} SET read_at=? WHERE user_id=? AND read_at IS NULL AND suppressed=0 AND created_at>=? AND mention=1`).run(now, userId, cutoff).changes
+      }
+      // a shared chat's mentions of me (CHAT_MENTIONS) are under 나를 부른 것 and 멘션 (activityTabHas): read there
+      if ((o.tab === 'calls' || o.tab === 'mentions') && o.only !== 'rooms') {
+        for (const table of PUSH_ONLY_TABLES) n += db.query(`UPDATE ${table} SET read_at=? WHERE user_id=? AND read_at IS NULL AND suppressed=0 AND created_at>=? AND mention=1 AND kind='message'`).run(now, userId, cutoff).changes
       }
       // 나를 부른 것 (calls): Trina's answers to my asks too (activityTabHas), wherever they are kept
       if (o.tab === 'calls' && o.only !== 'rooms') {
