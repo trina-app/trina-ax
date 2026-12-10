@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-10 13:46
 - Branch: `feat/group-chat-rooms-look`
-- Status: in progress
+- Status: done
 - Where: web/ (Trina AX core, public repo). Why: the look of the chat page and the room box is web UI only; no server,
   route or data change (see docs/REPOSITORY-RULES.md)
 - Version impact: minor (a visible UI change to every shared group chat)
@@ -63,4 +63,12 @@ shared-project-chats, share-chat-people and the room specs.
 
 ## Result
 
-(filled in at the end)
+Built as planned in https://github.com/trina-app/trina-ax/pull/1361. Differences:
+- The room box's ✦ opens my ✦ side chat. "@트리나" in a room is plain text, so putting "@트리나" in the box would do nothing.
+  Its accessible name is the AI's name (WCAG 2.5.3), and its tooltip says what it opens.
+- A group chat's page loads the directory itself. GroupHead used to do that, and without it the mentions' names and
+  the runs' faces were missing.
+- Retry stays in the row under an answer, as in any chat. The hover bar has 답장 and ⋯.
+- No new strings. `chat.group.toAi` and `chat.group.answerFor` are no longer used and are removed from all six languages.
+  The AI app map does not describe the layout, so the map and the prompt pins are unchanged.
+- chat-fork.spec sent a plain message in a group chat, which goes to people since the at-only rule. It now sends with "@트리나".
