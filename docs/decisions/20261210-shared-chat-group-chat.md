@@ -14,9 +14,11 @@
   others' on the left with avatar and name, Trina's answers wide on the left; a message to Trina has a ✦ tag. A private
   chat has no switch and looks as today. The engine session stays per person
   ([20261123-shared-chat-own-session](20261123-shared-chat-own-session.md)).
-- **Rule, the box:** "✦ 트리나에게 / 사람들에게", remembered per chat, starting on 트리나에게, Tab toggles it. "@트리나"
-  at the start, or a reply to one of her answers, asks her whatever the switch says. "트리나에게 묻기" under my own
-  fresh people message (until someone else writes or 1 minute passes) sends my text to her as my own words. The mention
+- **Rule, the box:** (replaced the same day by [20261210-group-chat-at-only](20261210-group-chat-at-only.md): no
+  switch, no "트리나에게 묻기"; "@트리나" anywhere in a message is the one way to ask her) ~~"✦ 트리나에게 / 사람들에게",
+  remembered per chat, starting on 트리나에게, Tab toggles it. "@트리나" at the start, or a reply to one of her answers,
+  asks her whatever the switch says. "트리나에게 묻기" under my own fresh people message (until someone else writes or 1
+  minute passes) sends my text to her as my own words.~~ The mention
   menu offers only people who see the chat; "@someone" else is plain text with a hint to the sender only.
 - **Rule, people messages:** kept in their own table (`chat_people_messages`), never in `messages`, so no tree query
   (versions, Edit siblings, `pathTo`) can take one for a question; saved at once, even while Trina works, with no turn,

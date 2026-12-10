@@ -82,6 +82,8 @@ const appLabelRaw = (key: string, L: Locale) => APP_MAP_LABELS[key]?.[L] ?? APP_
 export function appMapSection(o: AppMapInput, L: Locale): string {
   // labels in the person's words, a path joined by " › " (no quotes: the labels stand out in an English line)
   const q = (...keys: AppMapKey[]) => keys.map((k) => appLabel(k, L)).join(' › ')
+  // the AI's name as "@" calls it in a group chat (web lib/tabs.ts aiName)
+  const aiName = PRODUCT_NAMED_AFTER_AI ? appLabelRaw('rooms.aiName', L) : PRODUCT.shortName
   const set = (k: AppMapKey) => q('settings.title', k)
   const here = `this team's ${PRODUCT.displayName}`
   const lines = [
@@ -93,10 +95,11 @@ export function appMapSection(o: AppMapInput, L: Locale): string {
     // a shared chat's own section (prompt.ts sharedSection, after this one) says how the AI reads the thread
     // (share-words.ts answerCommentsLine): there only the labels and who is told
     // a shared chat is a group chat with the AI in it (docs/decisions/20261210-shared-chat-group-chat.md): 답장 on any
-    // message, the box's switch to the AI or to people; threads under answers are read-only since (no "Reply in thread")
+    // message; "@<AI>" in a message is the one way to ask it (docs/decisions/20261210-group-chat-at-only.md); threads
+    // under answers are read-only since (no "Reply in thread")
     o.view === 'shared'
-      ? `- Any message here: ${q('chat.group.reply')} quotes it (a reply to your answer asks you). The box's switch (Tab) sends to you or ${q('chat.group.toPeople')}: people's talk does not ask you. Older threads under answers: read only.`
-      : `- Shared chat (a project's or shared with people) is a group chat: ${q('chat.group.reply')} on any message (a reply to the AI's answer asks it); the box's switch (Tab) sends to the AI or ${q('chat.group.toPeople')}. Not in a private chat.`,
+      ? `- Any message here: ${q('chat.group.reply')} quotes it. Only "@${aiName}" in a message asks you (a reply to your answer starts with it; the box's ✦ puts it in); anything else goes to the people and does not ask you. Older threads under answers: read only.`
+      : `- Shared chat (a project's or shared with people) is a group chat: ${q('chat.group.reply')} on any message; only "@${aiName}" in a message asks the AI (a reply to its answer starts with it), the rest goes to the people. Not in a private chat.`,
     `- ${tr('cardAlways', L)} on a card: not asked again; undo in ${q('settings.title', 'settings.group.advanced', PRODUCT_NAMED_AFTER_AI ? 'settings.allowances' : 'settings.allowancesAi')}.`,
     // a free-roam demo fences adding room apps (demo/guard.ts ROOM_APPS)
     o.freeRoam
