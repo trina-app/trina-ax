@@ -864,7 +864,7 @@ export const ko = {
   "chat.inTrash": "삭제한 채팅이에요. {date}에 완전히 지워져요. 실행 취소를 누르면 이어서 대화할 수 있어요.",
   "chat.footer": "AI는 실수할 수 있어요. 중요한 내용은 확인해 주세요. 새 채팅은 나만 볼 수 있어요.",
   "chat.toBottom": "최신 메시지로 이동",
-  'chat.reply': '답장하기',
+  'chat.askPlaceholder': '트리나에게 물어보세요 · /로 스킬',
   "outbox.label": "보낼 메시지",
   "outbox.placeholder": "답이 끝나면 보낼 메시지",
   "outbox.placeholderChoice": "먼저 위에서 골라 주세요",

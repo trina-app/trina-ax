@@ -864,7 +864,7 @@ export const en: Record<MessageKey, string> = {
   'chat.inTrash': "This chat is deleted and will be removed for good on {date}. Undo to keep chatting.",
   "chat.footer": "AI can make mistakes. Check important information. Only you can see new chats.",
   "chat.toBottom": "Jump to the latest",
-  'chat.reply': 'Reply',
+  'chat.askPlaceholder': 'Ask Trina · / for skills',
   "outbox.label": "Messages waiting to send",
   "outbox.placeholder": "Sends after this answer",
   "outbox.placeholderChoice": "Choose above first",

@@ -31,12 +31,15 @@ describe('the line under an answer', () => {
     expect(fresh).toContain('data-unread=""')
     expect(await html(<CommentLine summary={undefined} onOpen={() => {}} />)).not.toContain('comment-line')
   })
-  test('a shared chat\'s answer: 댓글 달기 on its hover bar and its line under it; a private chat\'s: neither', async () => {
+  test('a shared chat\'s answer: its line under it (댓글 달기 as text there with none, never on the hover bar); a private chat\'s: neither', async () => {
     const shared = await html(<AssistantMessage m={msg({ role: 'assistant', content: '세 가지예요', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{ onComment: () => {}, comments: { count: 2, unread: 1, people: [BEN] } }} />)
-    expect(shared).toContain('data-testid="answer-comment"')
+    expect(shared).not.toContain('data-testid="answer-comment"')
     expect(shared).toContain('data-testid="comment-line"')
+    const none = await html(<AssistantMessage m={msg({ role: 'assistant', content: '세 가지예요', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{ onComment: () => {} }} />)
+    expect(none).toContain('data-testid="comment-add"')
+    expect(none).not.toContain('data-testid="comment-line"')
     const own = await html(<AssistantMessage m={msg({ role: 'assistant', content: '세 가지예요', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} />)
-    expect(own).not.toContain('answer-comment')
+    expect(own).not.toContain('comment-add')
     expect(own).not.toContain('comment-line')
   })
 })

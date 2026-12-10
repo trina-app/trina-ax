@@ -40,7 +40,7 @@ test('one icon per action; a shared chat\'s 댓글 달기 draws the comment icon
   const chat = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'x', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} onThread={() => {}} group={{ onComment: () => {} }} />)
   const roomHtml = renderToStaticMarkup(list([message({ roomId: team.id, seq: 1, body: 'hello' })]))
   const iconClass = (h: string, testId: string) => h.slice(h.indexOf(`data-testid="${testId}"`)).match(/lucide-([a-z0-9-]+)/)?.[1]
-  expect(iconClass(chat, 'answer-comment')).toBe('message-circle')
+  expect(iconClass(chat, 'comment-add')).toBe('message-circle')
   expect(chat).not.toContain('reply-in-thread')
   expect(iconClass(roomHtml, 'message-thread')).toBe('message-square-text')
 })

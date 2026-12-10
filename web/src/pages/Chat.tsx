@@ -1238,7 +1238,8 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
             {groupView && allHere && !loading && (
               chatComments.length > 0
                 ? <ChatCommentsCard items={chatComments} onOpen={() => setCommentsFor('chat')} meId={me.user.id} />
-                : canComment && !messages.some((m) => m.role === 'assistant') && (
+                // (only in an empty chat: once anything was asked, comments go under the answers, never a lone floating link)
+                : canComment && messages.length === 0 && (
                   <button type="button" onClick={() => setCommentsFor('chat')} className="mx-auto flex items-center gap-1.5 rounded-full px-3 py-1 text-xs text-faint hover:bg-hover hover:text-ink" data-testid="chat-comment-first">
                     <MessageCircle size={13} aria-hidden />{t('chat.comments.add')}
                   </button>
@@ -1328,7 +1329,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
             onEngine={choose && rights.creator ? onEngine : undefined}
             engines={engines}
             models={models}
-            placeholder={t('chat.reply')}
+            placeholder={t('chat.askPlaceholder')}
             footer={t('chat.footerAi')}
             who={who}
             // the earlier answer ended but the end of its work is not confirmed yet (Chat.ending): one plain line, no send

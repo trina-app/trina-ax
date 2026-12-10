@@ -864,7 +864,7 @@ export const id: Record<MessageKey, string> = {
   'chat.inTrash': "Chat ini sudah dihapus dan akan hilang permanen pada {date}. Pilih Urungkan untuk melanjutkan.",
   "chat.footer": "AI bisa salah. Cek lagi informasi penting. Hanya Anda yang dapat melihat obrolan baru.",
   "chat.toBottom": "Ke pesan terbaru",
-  'chat.reply': 'Balas',
+  'chat.askPlaceholder': 'Tanya Trina · / untuk skill',
   "outbox.label": "Pesan yang menunggu dikirim",
   "outbox.placeholder": "Dikirim setelah jawaban",
   "outbox.placeholderChoice": "Pilih di atas dulu",

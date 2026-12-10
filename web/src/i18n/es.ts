@@ -849,7 +849,7 @@ export const es: Record<MessageKey, string> = {
   'chat.inTrash': "Este chat está eliminado y se borrará definitivamente el {date}. Pulse Deshacer para seguir conversando.",
   "chat.footer": "La IA puede cometer errores. Verifique la información importante. Solo usted puede ver los chats nuevos.",
   "chat.toBottom": "Ir al mensaje más reciente",
-  'chat.reply': 'Responder',
+  'chat.askPlaceholder': 'Pregunte a Trina · / para habilidades',
   "outbox.label": "Mensajes en espera de envío",
   "outbox.placeholder": "Se envía tras la respuesta",
   "outbox.placeholderChoice": "Elija arriba primero",

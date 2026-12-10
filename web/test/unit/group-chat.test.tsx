@@ -164,20 +164,21 @@ describe('drawing', () => {
     expect(theirsQ).not.toContain('data-testid="message-author"')
     expect(theirsQ).not.toContain('to-ai-tag')
   })
-  test('an answer in a shared chat: a row of Trina\'s run; 복사 · 다시 만들기 under it, 댓글 달기 · ⋯ on the hover bar (docs/decisions/20261211-comments-under-answers.md)', async () => {
+  test('an answer in a shared chat: a row of Trina\'s run; 복사 · 다시 만들기 and 댓글 달기 under it, ⋯ on the hover bar (docs/decisions/20261211-comments-under-answers.md)', async () => {
     const h = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} onThread={() => {}} group={{ onComment: () => {}, onNewChat: () => {} }} />)
     expect(h).toContain('data-run-row=""')
     expect(h).not.toContain('answer-head')
     expect(h).not.toContain('answer-for')
     expect(h).not.toContain('민준에게')
     expect(h).toContain('data-testid="message-hover-bar"')
-    expect(h).toContain('data-testid="answer-comment"')
+    expect(h).toContain('data-testid="comment-add"')
+    expect(h).not.toContain('data-testid="answer-comment"')
     expect(h).toContain('data-testid="answer-more"')
     expect(h).toContain('data-testid="regenerate"')
     expect(h).not.toContain('reply-in-thread')
     // a private chat's answer: none of these
     const plain = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} />)
-    expect(plain).not.toContain('data-testid="answer-comment"')
+    expect(plain).not.toContain('data-testid="comment-add"')
     expect(plain).not.toContain('comment-line')
     expect(plain).not.toContain('data-run-row')
     // while it streams: no hover bar
@@ -187,7 +188,7 @@ describe('drawing', () => {
   test('a chat I may only read, or a deleted one: no 댓글 달기 on an answer (Chat.tsx canComment gives none)', async () => {
     const h = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{}} />)
     expect(h).toContain('data-run-row=""')
-    expect(h).not.toContain('data-testid="answer-comment"')
+    expect(h).not.toContain('data-testid="comment-add"')
   })
 })
 

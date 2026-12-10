@@ -1,8 +1,8 @@
 // Comments under Trina's answers (docs/decisions/20261211-comments-under-answers.md; option D, the owner-reviewed
 // mockup proto-d): in a shared chat the box always asks Trina, and people talk to each other only here.
 //   - `CommentLine`: under an answer, a grey "N comments" with the faces of who commented; orange with "N new" only
-//     while there are comments I have not read (Message.comments). Nothing while there are none (댓글 달기 is on the
-//     answer's hover bar, and in a phone's long-press sheet);
+//     while there are comments I have not read (Message.comments). With none, "댓글 달기" as text there on hover (a
+//     phone: in the long-press sheet);
 //   - `ChatCommentsCard`: the comments on the chat itself (a shared chat with no answer yet), one line at the top;
 //   - `CommentsPanel`: one answer's comments (or the chat's) in the thread column beside the chat (the whole screen on a
 //     phone): the answer's first line on top, the comments in the rooms' runs (rooms/MessageRun.tsx MessageRuns, each a
@@ -33,6 +33,8 @@ import { composerInset } from './composerBox'
 import { PeopleMessageView } from './GroupChat'
 
 const NO_PEOPLE: readonly UserRef[] = []
+/** a comment panel shows no date lines (the mockup): every comment counts as one day */
+const ONE_DAY = () => ''
 
 /** Words that read like talk to people, not a request to Trina: a short line asking when, where, who, lunch, a meeting, a
  * laugh or a thanks (the mockup's own rule; Enter still asks Trina, the line only offers a comment) */
@@ -57,16 +59,25 @@ export function ChatterHint({ onComment }: { onComment: () => void }) {
   )
 }
 
-/** Under an answer: "N comments" (orange with "N new" while some are unread), the faces of who commented */
+/** Under an answer: "N comments" (orange with "N new" while some are unread), the faces of who commented. With none
+ * yet, "댓글 달기" as text in the same place, in sight while the answer is hovered or it has focus (a computer; a phone has
+ * it in the long-press sheet). */
 export function CommentLine({ summary, onOpen }: { summary: CommentSummary | undefined; onOpen: () => void }) {
   const t = useT()
-  if (!summary?.count) return null
+  if (!summary?.count) {
+    return (
+      <button type="button" onClick={onOpen} className="touch-hit mt-1 -ml-1 flex items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-xs text-faint transition hover:bg-hover hover:text-ink max-md:hidden [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100" data-testid="comment-add">
+        <MessageCircle size={13} aria-hidden className="shrink-0" />
+        <span>{t('chat.comments.add')}</span>
+      </button>
+    )
+  }
   const fresh = summary.unread > 0
   return (
     <button type="button" onClick={onOpen} className={clsx('touch-hit group/c mt-1 -ml-1 flex max-w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-xs hover:bg-hover', fresh ? 'font-medium text-accent-text' : 'text-faint hover:text-ink')} data-testid="comment-line" data-unread={fresh ? '' : undefined}>
       <MessageCircle size={13} aria-hidden className="shrink-0" />
       <span className="shrink-0 group-hover/c:underline">{t('chat.comments.count', { n: summary.count })}</span>
-      {fresh && <span className="shrink-0 rounded-full bg-accent px-1.5 text-micro leading-4 font-semibold text-on-accent" data-testid="comment-new">{t('chat.comments.new', { n: summary.unread })}</span>}
+      {fresh && <span className="shrink-0 rounded-full bg-accent px-1.5 text-micro leading-4 font-semibold text-accent-ink" data-testid="comment-new">{t('chat.comments.new', { n: summary.unread })}</span>}
       {summary.people.length > 0 && (
         <span className="flex shrink-0 -space-x-1" aria-hidden>
           {summary.people.map((u) => <Avatar key={u.id} user={u} size={16} />)}
@@ -170,7 +181,7 @@ export function CommentsPanel({ chat, answer, meId, people, writable, mentionedO
       <div ref={scroller} onScroll={list.onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto" data-testid="comments-scroller">
         <div ref={content} className="px-4 pt-1 pb-6">
           {items.length === 0 && <p className="py-8 text-center text-sm text-muted" data-testid="comments-empty">{t('chat.comments.none')}</p>}
-          <MessageRuns messages={runItems} row={(p) => <PeopleMessageView p={p} chatId={chatId} mentioned={mentionedOf(p.mentions)} people={people} meId={meId} onJump={() => {}} />} />
+          <MessageRuns messages={runItems} dayOf={ONE_DAY} dayBefore="-" row={(p) => <PeopleMessageView p={p} chatId={chatId} mentioned={mentionedOf(p.mentions)} people={people} meId={meId} onJump={() => {}} />} />
         </div>
       </div>
       {writable && (

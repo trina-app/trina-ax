@@ -50,7 +50,8 @@ test.beforeEach(async ({ page }) => {
   await reset(page)
 })
 
-/** the answer's comments: hover's 댓글 달기 (a computer), the long-press sheet's (a phone) */
+/** the answer's comments: its line under it, or 댓글 달기 there on hover with none (a computer); the long-press sheet's (a
+ * phone) */
 async function openComments(page: Page, answer: Locator, phone: boolean) {
   if (phone) {
     const b = (await answer.locator('p').first().boundingBox())!
@@ -62,7 +63,8 @@ async function openComments(page: Page, answer: Locator, phone: boolean) {
     await page.getByTestId('answer-sheet-comment').click()
   } else {
     await answer.hover()
-    await answer.getByTestId('answer-comment').click()
+    const line = answer.getByTestId('comment-line')
+    await (await line.count() ? line : answer.getByTestId('comment-add')).click()
   }
   await expect(page.getByTestId('comments-panel')).toBeVisible()
 }
@@ -181,7 +183,7 @@ test('1440: a private chat has no comment control; old people messages of a shar
   await page.goto(`/c/${own.id}`)
   const a = page.getByTestId('assistant-message').last()
   await a.hover()
-  await expect(a.getByTestId('answer-comment')).toHaveCount(0)
+  await expect(a.getByTestId('comment-add')).toHaveCount(0)
   await expect(page.getByTestId('comment-line')).toHaveCount(0)
   await write(page, '회의 언제?')
   await expect(page.getByTestId('chatter-hint')).toHaveCount(0)
