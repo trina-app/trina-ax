@@ -823,7 +823,7 @@ export const chatsRoutes: RouteModule = {
     kit.handle(API.shareChat, ({ c, params, body, auth }) => shareChat(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view'), body, c.get('locale')))
     // Share for a chat outside projects (chat/people-share.ts): who sees it, its creator's save, a recipient's "Hide
     // from my list". Anyone who cannot see the chat gets the 404 of a missing chat first (chatFor)
-    kit.handle(API.getChatAudience, ({ c, params, auth }) => chatAudienceView(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view')))
+    kit.handle(API.getChatAudience, ({ c, params, query, auth }) => chatAudienceView(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view'), { files: query.files !== false }))
     // the Share dialog's check while picking (QA TC-3092): the dry-run limit (60 a minute), as the project dry run
     kit.handle(API.previewChatAudience, ({ c, params, body, auth }) => {
       previewLimit(ctx, auth.user.id)

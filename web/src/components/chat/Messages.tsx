@@ -769,8 +769,12 @@ export function AssistantMessage({
   onThread,
   reportConversation = false,
   group,
+  resumedAfter = false,
 }: {
   m: ViewMessage
+  /** the server's own continue follows this answer (Message.resumed): its quiet line says it, so this answer shows no
+   * cut-off line of its own (one line, not two) */
+  resumedAfter?: boolean
   chatId: string
   isLast: boolean
   busy: boolean
@@ -1070,7 +1074,7 @@ export function AssistantMessage({
               </Button>
             )}
           </div>
-        ) : (
+        ) : !resumedAfter && (
           <p className="mt-2 flex items-center gap-1.5 text-xs text-faint" data-testid="answer-cut-off" data-cause={cutOff}>
             <CirclePause size={11} className="shrink-0" aria-hidden />
             {t(cutOff === 'update' ? 'chat.cutOff.update' : 'chat.cutOff.restart')}

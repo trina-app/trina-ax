@@ -448,7 +448,7 @@ export function useSharedWithNames(chatId: string | null, by: { id: string; name
     setNames(null)
     if (!chatId) return
     let live = true
-    api.call(API.getChatAudience, { params: { id: chatId } }).then((a) => {
+    api.call(API.getChatAudience, { params: { id: chatId }, query: { files: '0' } }).then((a) => {
       if (!live) return
       const list = [...(by && by.id !== me ? [by.name] : []), ...a.subjects.filter((s) => !(s.subjectType === 'user' && s.subjectId === me)).map((s) => s.name)]
       setNames(list.join(t('rooms.nameSep')) || null)

@@ -659,6 +659,9 @@ export const TEXT = {
   chatShareBusy: t('답변이 아직 진행 중이에요. 끝난 뒤에 공유해 주세요.', 'An answer is still in progress. Share the chat once it is done.', 'Jawaban masih berjalan. Bagikan obrolan setelah selesai.', "まだ回答中です。終わってから共有してください。", "Aún hay una respuesta en curso. Comparta el chat cuando termine.", "回答还在进行中。完成后再共享对话。"),
   // the read card (docs/DECISIONS.md "People who see a shared chat later: nothing new is hidden"): what it finds stays in
   // the chat for everyone who sees it, people who get access later included
+  // the places of a shared-chat card past the first three (QA 0.47.1-dev: ~20 paths in one block)
+  sharedPlacesMore: t('{list} 외 {n}곳', '{list} and {n, plural, one {# more place} other {# more places}}', '{list} dan {n} tempat lain', '{list}ほか{n}か所', '{list} y {n, plural, one {# lugar más} other {# lugares más}}', '{list}等另外{n}处'),
+  sharedPlacesAll: t('읽으려는 곳', 'Places', 'Tempat', '場所', 'Lugares', '位置'),
   sharedReadConfirm: t('AI가 {sources}을(를) 읽으려고 해요. 이 채팅을 보는 {n}명 중 {m}명은 이곳을 열 수 없어요. 읽으면 찾은 내용이 이 채팅에 남아, 나중에 볼 수 있게 되는 사람을 포함해 이 채팅을 보는 모두가 보게 돼요.',
     "The AI wants to read {sources}. {m} of the {n, plural, one {# person} other {# people}} who see this chat can't open it. If it reads it, what it finds stays in this chat for everyone who sees the chat, including people who get access later.",
     'AI ingin membaca {sources}. {m} dari {n} orang yang melihat obrolan ini tidak bisa membukanya. Jika dibaca, apa yang ditemukan tetap ada di obrolan ini untuk semua orang yang melihatnya, termasuk orang yang mendapat akses nanti.',

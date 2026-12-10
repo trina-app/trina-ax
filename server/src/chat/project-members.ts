@@ -65,7 +65,7 @@ import { quietRun } from './explicit-send'
 import { askerMessageId } from './asked-in'
 import { TYPED_COLS, typedText, type TypedRow } from './typed-text'
 import { askerText, guestInShared, namedInFull, namesGroup, othersWordsIn, ownWords as asked } from './shared-actions'
-import { ADD_ASK, REMOVE_ASK, explicitChangeWords } from './explicit-change'
+import { explicitChangeWords, singleAsk } from './explicit-change'
 
 export const PROJECT_MEMBERS_TOOL = 'change_project_members'
 
@@ -499,12 +499,22 @@ export function projectMembersTool(exec: MembersExec): Tool {
     // off, in their own words
     const mineSaid = underAlways ? null : explicitChangeWords(exec)
     const mineFolded = mineSaid ? foldName(mineSaid) : ''
-    // (a name another account or group goes by too never skips: the card's "같은 이름 N명" is how the person tells them apart)
-    const explicit = !!mineSaid && (found.own || said(mineFolded, r.name))
-      // (an add word for an add, a remove word for a removal: security review of #1347)
-      && (!p.adds.length || ADD_ASK.test(mineSaid)) && (!p.removes.length || REMOVE_ASK.test(mineSaid)) && [...p.adds, ...p.removes].every((x) => sameNames(x, p.everyone) === 1) && [...p.adds, ...p.removes].every((x) => x.subjectType === 'group'
-      ? namesGroup(mineSaid, x.name) || (x.aliases ?? []).some((a) => said(mineFolded, a))
-      : namedInFull(mineSaid, [x.name, ...usernameOf(x.subjectId)]) || [x.name, ...usernameOf(x.subjectId)].some((n) => said(mineFolded, n)))
+    // one kind of change (an add word and no remove or level word, or the other way round, nothing left out or turned
+    // around), one person or group named in the whole message (among everyone on the team), and one project: anything
+    // more and the card shows (the coordinator's rule after the reviews of #1363: "remove Mina and add Joon", "Erin은 빼고
+    // Bob 추가해줘", a person named with another project). (A name another account or group goes by too never skips:
+    // the card's "같은 이름 N명" is how the person tells them apart.)
+    const one = [...p.adds, ...p.removes]
+    const action = p.adds.length && !p.removes.length ? 'add' : p.removes.length && !p.adds.length ? 'remove' : null
+    const namedIn = (x: Subject) => x.subjectType === 'group'
+      ? namesGroup(mineSaid!, x.name) || (x.aliases ?? []).some((a) => said(mineFolded, a))
+      : namedInFull(mineSaid!, [x.name, ...usernameOf(x.subjectId)]) || [x.name, ...usernameOf(x.subjectId)].some((n) => said(mineFolded, n))
+    const others = !mineSaid ? [] : (db.query(`SELECT ${PROJECT_COLS} FROM projects`).all() as ProjectRow[])
+      .filter((x) => x.id !== r.id && (canSeeProject(rt.files, user, x) || mayManageProject(rt.files, user, x))).map((x) => x.name)
+    const explicit = !!mineSaid && !!action && one.length === 1 && singleAsk(mineSaid, action)
+      && (found.own || said(mineFolded, r.name)) && !others.some((n) => said(mineFolded, n))
+      && sameNames(one[0]!, p.everyone) === 1
+      && (() => { const hits = p.everyone.filter(namedIn); return hits.length === 1 && hits[0]!.subjectType === one[0]!.subjectType && hits[0]!.subjectId === one[0]!.subjectId })()
     const base = { projectId: r.id, add: p.adds.map(keyOf), remove: p.removes.map(keyOf), gained: p.plan.gained.length, lost: p.plan.lost.length, notSaid: card.notSaid, readRooms: roomsRead, requestId, ...(explicit ? { explicit: true } : {}) }
     // marked open before the card goes out: a second call while it waits is refused (busy), not queued
     // the person's "Always allow" for members changes is final (owner 2026-11-13, docs/decisions/

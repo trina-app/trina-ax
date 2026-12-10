@@ -10,7 +10,7 @@ import path from 'node:path'
 import { API, CARD_ALWAYS_KINDS, LOCALE_ORDER, uuidv7, type Locale } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { asksToPlaceIn, explicitPlaceAsk, explicitPlaceFor, placeFacts } from '../../server/src/chat/explicit-place'
-import { saysChange } from '../../server/src/chat/explicit-change'
+import { onePlace, saysChange, singleAsk } from '../../server/src/chat/explicit-change'
 import { alwaysNote } from '../../server/src/chat/always-allow'
 import { TEXT, tr } from '../../server/src/chat/i18n'
 import { deleteFilesTool, type DeleteExec } from '../../server/src/chat/delete-files'
@@ -393,4 +393,44 @@ describe('saysChange: the typed words ask for this very action and level (chat/e
     expect(saysChange('Bob\uC5D0\uAC8C "Archive" \uD3B8\uC9D1 \uAD8C\uD55C \uC918', 'add', 'edit')).toBe(true)
     expect(saysChange('Bob \uBE7C\uC918', 'remove')).toBe(true)
   })
+  test('"write" or "writer" alone asks for no edit level; next to an access word it does', () => {
+    expect(saysChange('give Bob access to "Archive" so he can write the summary', 'add', 'edit')).toBe(false)
+    expect(saysChange('add Bob to "Archive", he is our writer', 'add', 'edit')).toBe(false)
+    expect(saysChange('give Bob access to "Archive" so he can write the summary', 'add', 'view')).toBe(true)
+    expect(saysChange('give Bob write access to "Archive"', 'add', 'edit')).toBe(true)
+    expect(saysChange('give Bob write access to "Archive"', 'add', 'view')).toBe(false)
+    expect(saysChange('give Bob permission to write in "Archive"', 'add', 'edit')).toBe(true)
+    expect(saysChange('add Bob to "Archive" as a writer', 'add', 'edit')).toBe(true)
+    expect(saysChange('change Bob to writer role on "Archive"', 'change', 'edit')).toBe(true)
+    expect(saysChange('Bob\uC5D0\uAC8C "Archive" \uC4F0\uAE30 \uAD8C\uD55C \uC918', 'add', 'edit')).toBe(true)
+  })
 })
+
+describe('singleAsk and onePlace: one plain kind of change, one place (chat/explicit-change.ts; the coordinator\'s rule after the reviews of #1363)', () => {
+  test('one kind of change, nothing left out or turned around', () => {
+    expect(singleAsk('give Bob Lee view access to "Archive"', 'add', 'view')).toBe(true)
+    expect(singleAsk('Mina\uB97C Spring \uD504\uB85C\uC81D\uD2B8\uC5D0 \uCD94\uAC00\uD574\uC918', 'add')).toBe(true)
+    expect(singleAsk('take Bob Lee off "Archive"', 'remove')).toBe(true)
+    expect(singleAsk('change Bob Lee to edit on "Archive"', 'change', 'edit')).toBe(true)
+    // mixed kinds, left out, turned around: the card
+    for (const said of ['remove Mina and add Joon', 'add Joon, remove Mina', 'remove Bob Lee; Erin Yoo is on holiday; add Carol',
+      'Erin Yoo \uBE7C\uC8FC\uACE0 Bob Lee \uCD94\uAC00\uD574\uC918', 'Erin Yoo\uB294 \uBE7C\uACE0 Bob Lee \uCD94\uAC00\uD574\uC918',
+      'Erin Yoo \uB9D0\uACE0 Bob Lee \uCD94\uAC00\uD574\uC918', 'Erin Yoo \uB300\uC2E0 Bob Lee \uCD94\uAC00\uD574\uC918',
+      'add Bob Lee instead of Erin Yoo', 'add everyone except Erin Yoo', 'add Bob Lee, not Erin Yoo', 'add Bob Lee rather than Erin Yoo'])
+      expect([said, singleAsk(said, 'add', 'view'), singleAsk(said, 'remove')]).toEqual([said, false, false])
+    expect(singleAsk('remove the finance group from "Archive", Bob Lee is new here, add Erin Yoo', 'remove')).toBe(false)
+  })
+  test('one place: every quoted name and path is it, at most one place phrase', () => {
+    const archive = (t: string) => /archive/i.test(t)
+    const folders = (n: string) => ['Archive', 'Plans'].includes(n)
+    expect(onePlace('give Bob Lee view access to "Archive"', archive, folders)).toBe(true)
+    expect(onePlace('Archive\uC5D0 Bob \uCD94\uAC00\uD574\uC918', archive, folders)).toBe(true)
+    // a quoted name that is no folder is no place
+    expect(onePlace('give Bob Lee view access to "Archive" for "the Q3 summary"', archive, folders)).toBe(true)
+    expect(onePlace('give Bob Lee view access to "Plans"', archive, folders)).toBe(false)
+    expect(onePlace('give Bob Lee view access to "Archive" and "Plans"', archive, folders)).toBe(false)
+    expect(onePlace('give Bob Lee access to "Archive" and Sales/Reports', archive, folders)).toBe(false)
+    expect(onePlace('give Bob view access to Archive, not to Plans', archive, folders)).toBe(false)
+  })
+})
+

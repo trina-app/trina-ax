@@ -14,14 +14,18 @@
   asked for every web address while the server's own address was unknown.
 - **Rule, "you asked for it" (folder access, project members, move and copy, the save card):** no card when the asker's
   own typed message of this turn asks for the action and names its target in their words:
-  - `change_folder_access`: a request word for this very action (an add word such as give, grant, add, invite, 추가해줘,
-    권한 줘 for an add; remove, revoke, take … off, 빼줘 for a removal; change or set with the level for a level change;
-    never make, let, put or the like, which are as often about something else) and the level as typed (edit only with
-    an edit word and no view word; "view access" never lets an edit through), no "don't", the
-    folder (its path, its place in words, its name in quotes, or its own name as a place, "to Brand", when no other
-    folder they can see has that name) and the person or group in full. Several changes in one call: every one named.
-  - `change_project_members`: an add word for an add and a remove word for a removal, the project (or it is the chat's
-    own) and everyone added or taken off.
+  - `change_folder_access` and `change_project_members` (narrowed the same day after three review rounds of #1363,
+    the coordinator's call: reading which name goes with which verb was whack-a-mole): the skip holds only for one
+    plain change. The message names exactly one person or group (counting every person and group on the team it
+    names), exactly one folder or project (every quoted name of a folder they can see and every path is this one, at
+    most one place phrase such as "to …" or "…에"; for a project, this chat's own or its name, and no other project they
+    can see named), and one kind of request word for the call's action: an add word and no remove or level word for an
+    add (give, grant, add, invite, 추가해줘, 권한 줘; never make, let or put), a remove word and no add or level word for a
+    removal (remove, revoke, take … off, 빼줘), change or set with the level and neither for a level change. No word
+    that leaves someone out or turns it around anywhere (빼고, 빼주고, 말고, 대신, 제외, instead of, except, rather than,
+    not, but, without), no "don't", and the level as typed (edit only with an edit word, or "write" next to an access
+    word, and no view word; "view access" never lets an edit through). Anything else, "remove Mina and add Joon", "Erin은
+    빼고 Bob 추가해줘", two folders, two people: the card. A call with several changes therefore always shows its card.
   - Both: a name another account or group also goes by never skips (the AI picked one by id; the card's
     "같은 이름 N명" is how the person tells them apart). Removing file links is never decided without the card: the
     skip keeps them, as "Always allow" does.
