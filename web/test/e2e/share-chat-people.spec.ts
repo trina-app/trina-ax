@@ -118,7 +118,11 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       await page.getByTestId('chat-share-save').click()
       await expect(page.getByTestId('toast').filter({ hasText: '1명과 공유했어요' })).toBeVisible()
       await expect(page.getByRole('dialog')).toHaveCount(0)
-      await expect(page.getByTestId('chat-shared')).toBeVisible()
+      // a phone header keeps one of the two people marks: the Share icon (decision 20261210-group-chat-polish.md)
+      if (isPhone(page)) {
+        await expect(page.getByTestId('chat-share')).toBeVisible()
+        await expect(page.getByTestId('chat-shared')).toHaveCount(0)
+      } else await expect(page.getByTestId('chat-shared')).toBeVisible()
       // the creator's line under the box opens the dialog again
       const line = page.getByTestId(isPhone(page) ? 'composer-phone-footer' : 'composer-footer').getByTestId('who-sees')
       await expect(line).toContainText('2명이 이 채팅을 볼 수 있어요')

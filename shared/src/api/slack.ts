@@ -11,7 +11,9 @@
 // No response of this API ever carries a token: they come in sealed in the browser ('slack.token') and the screen
 // only learns whether they are saved.
 import { z } from 'zod'
-import { IsoTime } from './common'
+import { IsoTime, RelPath } from './common'
+import { Uuid7 } from '../ids'
+import { AnswerSharePlace } from './rooms'
 import { endpoint, empty } from './endpoint'
 import { SealedSecret } from './credentials'
 
@@ -124,6 +126,41 @@ export const SlackLinkPreview = z.object({
 })
 export type SlackLinkPreview = z.infer<typeof SlackLinkPreview>
 
+/** A Slack channel "Send to Slack" may post to: one I am in and the team's Slack app was invited to (docs/SLACK.md
+ * "Send to Slack"). A channel shared with another organization (Slack Connect) is never listed. */
+export const SlackChannel = z.object({ id: z.string(), name: z.string(), private: z.boolean() })
+export type SlackChannel = z.infer<typeof SlackChannel>
+export const SlackChannels = z.object({ items: z.array(SlackChannel) })
+export type SlackChannels = z.infer<typeof SlackChannels>
+/** What "Send to Slack" sends as a card: a finished answer of a chat I see, or a team file I may open. */
+export const SlackSendItem = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('answer'), chatId: Uuid7, messageId: Uuid7 }).strict(),
+  z.object({ kind: z.literal('file'), path: RelPath }).strict(),
+])
+export type SlackSendItem = z.infer<typeof SlackSendItem>
+export const SlackSendBody = z.object({
+  channel: z.string().regex(/^[CG][A-Z0-9]{2,40}$/),
+  item: SlackSendItem,
+  /** "Send anyway": the key of the notice I was shown (it binds what it said, the item, the channel and me) */
+  confirmKey: z.string().max(200).optional(),
+}).strict()
+export type SlackSendBody = z.infer<typeof SlackSendBody>
+/** sent, or a notice first: what it used that not everyone on the team can see (the places as I may be told them, my
+ * own material apart, "other material"); posted only with its key. */
+export const SlackSendResult = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('sent') }),
+  z.object({
+    status: z.literal('confirm'),
+    places: z.array(AnswerSharePlace),
+    own: z.array(z.enum(['folder', 'browser', 'connection'])),
+    otherPlaces: z.boolean(),
+    /** how many people of the channel's linked Trina accounts cannot open it (null: not known) */
+    unable: z.number().int().nonnegative().nullable(),
+    key: z.string(),
+  }),
+])
+export type SlackSendResult = z.infer<typeof SlackSendResult>
+
 export const SLACK = {
   slackAdmin: endpoint({ method: 'GET', path: '/api/admin/slack', auth: 'admin', owner: 'C', query: z.object({ origin: z.string().max(200).optional() }), response: SlackAdmin, summary: 'The Slack connector: state, workspace, the manifest to create the app with. Never a token.' }),
   saveSlackTokens: endpoint({ method: 'PUT', path: '/api/admin/slack/tokens', auth: 'owner', owner: 'C', body: SlackTokensBody, response: SlackAdmin, summary: 'Check and save the bot and app-level tokens (sealed in the browser). The owner only. Another workspace than before removes every link.' }),
@@ -138,5 +175,7 @@ export const SLACK = {
   startSlackInstall: endpoint({ method: 'POST', path: '/api/admin/slack/official/install', auth: 'admin', owner: 'C', body: z.object({ origin: z.string().max(200).optional() }), response: z.object({ authorizationUrl: z.string().url() }), summary: '"Add to Slack": Slack\'s install page of the hosting service\'s official app (10 minutes, this owner or admin only). `origin`: the address the page is open at, where links in Slack open.' }),
   cancelSlackSignIn: endpoint({ method: 'DELETE', path: '/api/slack/signin/flow', auth: 'user', owner: 'C', response: empty, status: 204, summary: 'Cancel my "Sign in with Slack" of this session that is still waiting: a window left open cannot finish it afterwards.' }),
   cancelSlackInstall: endpoint({ method: 'DELETE', path: '/api/admin/slack/install/flow', auth: 'admin', owner: 'C', response: empty, status: 204, summary: 'Cancel my "Add to Slack" of this session that is still waiting: a window left open cannot finish it afterwards.' }),
+  slackChannels: endpoint({ method: 'GET', path: '/api/slack/channels', auth: 'user', owner: 'C', response: SlackChannels, summary: '"Send to Slack": the Slack channels my linked Slack account is in and the team\'s Slack app was invited to (no Slack Connect channel). Not linked: an empty list. Kept 30 seconds per person; 60 lists per person in 15 minutes, then 429.' }),
+  sendToSlack: endpoint({ method: 'POST', path: '/api/slack/send', auth: 'user', owner: 'C', body: SlackSendBody, response: SlackSendResult, summary: 'Post a card of a finished answer I see, or a team file I may open, to a Slack channel I and the app are in: title, a short excerpt, a picture when the app may upload files, and an "Open in Trina" link that opens only through Trina\'s own access. First the check of sharing wider: what it used that not everyone on the team can see answers `confirm` (post again with its key). A confidential chat: 409 slack_confidential; Slack Connect or a channel not shared with the app: 409 slack_channel; not linked: 409 slack_not_linked; past 30 sends per person in 15 minutes: 429. Nothing about who may open it in Trina changes.' }),
   cancelSlackLink: endpoint({ method: 'POST', path: '/api/slack/link/cancel', auth: 'user', owner: 'C', body: SlackLinkBody, response: empty, status: 204, summary: 'Throw this one-time link away without linking.' }),
 } as const

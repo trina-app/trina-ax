@@ -15,6 +15,7 @@ import { readScope } from '../chat/read-scope'
 import { getRow as getIntegration, mayUse as mayUseIntegration, templateCovers } from '../integrations/connections/store'
 import { shareCovers, shareRow } from '../integrations/google-drive/shares'
 import { eventEnabled, getPreferences, roomAlertsChanged, savePreferences } from './preferences'
+import { hasSlackDelivery, queueNoticeDm, slackLinked } from '../integrations/slack/notice-delivery'
 import { cancelPushUser, cancelDisabledPushDeliveries } from './push-events'
 import { goalSkillTitle } from '../onboarding/goal-names'
 import { contributionOf, isEditSuggestion, reviewOf, suggesterName } from '../skills/suggestions'
@@ -238,6 +239,17 @@ export class Notifications {
    * listed in Activity but never counted (room_notices.silent, rooms/inbox.ts COUNTED_SQL). */
   roomNotice(userId: string, event: RoomNoticeEvent, messageId: string, roomId: string, at = new Date().toISOString(), threadRootId: string | null = null, quiet = false, seq?: number, run = false, silent = false): boolean {
     if (!this.active(userId) || at < this.cutoff()) return false
+    // a notice that would ring for someone whose notices go to their Slack DM (integrations/slack/notice-delivery.ts):
+    // kept here as a quiet, uncounted record and sent there instead (one place only); an app's burst is one DM per
+    // unread run, as it is one push
+    if (!quiet && !silent && hasSlackDelivery(this.ctx.db, userId)) {
+      if (run && this.ctx.db.query(`SELECT 1 FROM room_notices n JOIN slack_notice_dms d ON d.source = 'room' AND d.notice_id = n.id WHERE n.user_id=? AND n.room_id=? AND n.event_type=? AND n.read_at IS NULL AND n.created_at>=?`).get(userId, roomId, event, this.cutoff())) return false
+      const id = newId()
+      const held = this.ctx.db.query('INSERT INTO room_notices(id,user_id,event_type,source_id,room_id,created_at,suppressed,quiet,silent) VALUES(?,?,?,?,?,?,0,1,1) ON CONFLICT(user_id,event_type,source_id) DO NOTHING')
+        .run(id, userId, event, messageId, roomId, at)
+      if (held.changes) { queueNoticeDm(this.ctx.db, userId, 'room', id, roomId, at); this.signal(userId) }
+      return false
+    }
     // (a silent notice opens or joins only a run of silent ones: a counted run never turns uncounted, nor the other way)
     const open = quiet || run || silent ? this.ctx.db.query(`SELECT n.id FROM room_notices n JOIN room_messages m ON m.id=n.source_id WHERE n.user_id=? AND n.room_id=? AND n.event_type=? AND n.read_at IS NULL AND n.suppressed=0 AND n.created_at>=?
       AND m.thread_root_id IS ? AND (n.quiet=0 OR ?=1) AND n.silent=? AND ${NOT_SKIPPED('room_push_deliveries')} ORDER BY n.created_at DESC, n.id DESC LIMIT 1`).get(userId, roomId, event, this.cutoff(), threadRootId, quiet || silent ? 1 : 0, silent ? 1 : 0) as { id: string } | null : null
@@ -751,10 +763,24 @@ export class Notifications {
     for (const row of lapses) this.record(row.user_id, 'schedule.failure', saveLapseSource(row.id, row.save_lapsed_at), row.save_lapsed_at, true)
     return Math.max(rows.length, skips.length, reviews.length, needs.length, gone.length, lapses.length)
   }
-  preferences(userId: string) { return getPreferences(this.ctx.db, userId) }
+  /** My preferences; `deliveryFellBack`: 슬랙 DM is saved but my Slack link no longer holds, so notices come here */
+  preferences(userId: string) {
+    const p = getPreferences(this.ctx.db, userId)
+    return p.delivery === 'slack' && !slackLinked(this.ctx.db, userId) ? { ...p, deliveryFellBack: true } : p
+  }
+  /** My preferences as Settings shows them: "알림 받을 곳" only to someone with a linked Slack account (or whose saved
+   * 슬랙 DM fell back, to say so) */
+  preferencesView(userId: string): NotificationPreferences {
+    const p = this.preferences(userId)
+    if (p.deliveryFellBack || slackLinked(this.ctx.db, userId)) return p
+    const { delivery: _d, deliveryFellBack: _f, ...rest } = p
+    return rest
+  }
   private locale(userId: string) { return getUser(this.ctx.db, userId)?.locale ?? teamDefaultLocale(this.ctx.db) }
   setPreferences(userId: string, patch: Partial<NotificationPreferences>) {
     if (!this.active(userId)) throw new HttpError('not_found')
+    // 슬랙 DM only with a linked Slack account (Settings shows the choice only then)
+    if (patch.delivery === 'slack' && !slackLinked(this.ctx.db, userId)) throw new HttpError('conflict', undefined, { params: { reason: 'slack_not_linked' } })
     // Process previous terminal events with the old preferences before committing a change.
     const { before, result } = this.ctx.db.transaction(() => {
       while (this.reconcile(userId) === 500) { /* drain all prior events under the old preferences */ }
@@ -770,7 +796,7 @@ export class Notifications {
       try { this.ctx.services.realtime.publish(userId, ROOM_ALERTS_CHANGED) }
       catch { this.ctx.log.warn('room alerts signal failed') }
     }
-    return result
+    return this.preferencesView(userId)
   }
   /** A dev environment notice. A job is a row of dev_env_runs (devEnvRunOut). The rows of the removed box runner
    * (dev_env_jobs, dev_env_stops; docs/DECISIONS.md "Dev environment: box runner removed, srt only") show only the

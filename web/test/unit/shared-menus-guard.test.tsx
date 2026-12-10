@@ -169,7 +169,7 @@ describe('the real builders give the one order', () => {
   })
 
   test("a title menu's 알림 only in a group chat; a room's side chat keeps its Mute", async () => {
-    const ids = async (c: Chat, p: { onNotify?: () => void; onMute?: () => void }) => {
+    const ids = async (c: Chat, p: { onNotify?: () => void; onMute?: () => void; linkInShare?: boolean }) => {
       const m = await mount(<MemoryRouter><ChatTitleMenu chat={c} title={c.title} onPin={() => {}} {...p} /></MemoryRouter>)
       try {
         await m.click('chat-menu')
@@ -181,6 +181,10 @@ describe('the real builders give the one order', () => {
     const shared = { by: { id: 'ben', name: 'Ben' }, audience: 1, answering: null, mine: true, canDelete: true }
     // shared, but I am the only one who sees it (Chat.tsx groupView off: no onNotify): no dead item
     expect(await ids(chat({ shared } as Partial<Chat>), {})).not.toContain('chat-notify')
+    // a chat I shared with people: Copy link is in Share's dialog, not here (docs/decisions/20261210-group-chat-polish.md)
+    const mine = { ...shared, audience: 3, kind: 'people' as const }
+    expect(await ids(chat({ shared: mine } as Partial<Chat>), { linkInShare: true })).not.toContain('chat-copy-link')
+    expect(await ids(chat({ shared: mine } as Partial<Chat>), {})).toContain('chat-copy-link')
     // a room's side chat shared with people: Mute, never the group chat's 알림
     expect(await ids(chat({ shared: { ...shared, audience: 3 }, sideRoomId: '01900000-0000-7000-8000-0000000000d1' } as Partial<Chat>), { onMute: () => {} })).toContain('chat-mute')
   })

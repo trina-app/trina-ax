@@ -86,6 +86,17 @@ test('1440: two people and Trina: the switch (Tab), messages to people on each s
   // "Ask Trina" under my fresh message, not under Bob's copy
   await expect(page.getByTestId('ask-ai-chip')).toBeVisible()
   await expect(bob.page.getByTestId('ask-ai-chip')).toHaveCount(0)
+  // the title menu, kept short (docs/decisions/20261210-group-chat-polish.md): mine has no 링크 복사 (it is in Share's
+  // dialog); Bob's has 숨기기 and no 나가기 (that is in the who-sees dialog) and no 앱에서 열기
+  await page.getByTestId('chat-menu').click()
+  await expect(page.getByTestId('chat-copy-link')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await bob.page.getByTestId('chat-menu').click()
+  await expect(bob.page.getByTestId('chat-hide')).toBeVisible()
+  await expect(bob.page.getByTestId('chat-copy-link')).toBeVisible()
+  await expect(bob.page.getByTestId('chat-leave')).toHaveCount(0)
+  await expect(bob.page.getByTestId('chat-open-in-app')).toHaveCount(0)
+  await bob.page.keyboard.press('Escape')
   // the switch stays as I left it in this chat (a reload)
   await page.reload()
   await expect(page.getByTestId('address-switch')).toContainText('사람들에게')
@@ -105,7 +116,10 @@ test('1440: two people and Trina: the switch (Tab), messages to people on each s
   await expect(page.getByTestId('ask-ai-chip')).toHaveCount(0)
   // a tap on the quote: the original, lit
   await reply.getByTestId('message-quote').click()
-  await expect(mine).toHaveAttribute('data-focused', '')
+  await expect(mine).toHaveAttribute('data-flash', '')
+  // lit: a soft background for a moment (index.css), then plain again
+  expect(await mine.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
+  await expect(mine).not.toHaveAttribute('data-flash', '', { timeout: 4000 })
   await shot(page, 'group-1440-reply')
   // "@트리나" at the start asks her whatever the switch says; the question carries the ✦ tag, on the right
   await write(page, '@트리나 1시 회의 안건 정리해 줘')
@@ -354,7 +368,7 @@ test('1440: edit shows (수정됨), delete leaves 삭제된 메시지, and a quo
   await shot(page, 'group-1440-deleted')
 })
 
-test('1440: the title menu\'s 알림 opens the level menu (기본값 · 모든 메시지 / 멘션만 / 끄기) in place of Mute; my own choice, and back to the default', async ({ page }) => {
+test('1440: the title menu\'s 알림: three levels, the default\'s marked 기본값; a choice says so and marks the title; the default\'s level goes back to it', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await signIn(page)
   const { chatId } = await sharedChat(page)
@@ -362,26 +376,39 @@ test('1440: the title menu\'s 알림 opens the level menu (기본값 · 모든 �
   await page.getByTestId('chat-menu').click()
   await expect(page.getByTestId('chat-mute')).toHaveCount(0)
   await page.getByTestId('chat-notify').click()
-  // nothing chosen yet: 기본값 ticked, with what it gives now (a chat shared with people: every message)
-  const byDefault = page.getByTestId('chat-notify-default')
-  await expect(byDefault).toHaveAttribute('aria-checked', 'true')
-  await expect(byDefault).toContainText('모든 메시지')
-  await expect(page.getByTestId('chat-notify-all')).toHaveAttribute('aria-checked', 'false')
+  // three levels, no fourth "기본값" row; the default (a chat shared with people: every message) ticked and marked
+  await expect(page.getByTestId('chat-notify-default')).toHaveCount(0)
+  const all = page.getByTestId('chat-notify-all')
+  await expect(all).toHaveAttribute('aria-checked', 'true')
+  await expect(all).toContainText('기본값')
+  await expect(page.getByTestId('chat-notify-mentions')).not.toContainText('기본값')
   await shot(page, 'group-1440-notify')
+  await expect(page.getByTestId('chat-notify-mark')).toHaveCount(0)
   const req = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/notify-level'))
+  await page.getByTestId('chat-notify-off').click()
+  expect((await req).postDataJSON()).toEqual({ level: 'off' })
+  // no toast (the menu's tick says it); a bell crossed out after the title
+  await expect(page.getByTestId('toast')).toHaveCount(0)
+  await expect(page.getByTestId('chat-notify-mark')).toHaveAttribute('data-level', 'off')
+  await shot(page, 'group-1440-notify-off')
+  await page.getByTestId('chat-menu').click()
+  await page.getByTestId('chat-notify').click()
+  await expect(page.getByTestId('chat-notify-off')).toHaveAttribute('aria-checked', 'true')
+  // the default's level still marked while my own choice is in force (from my notification settings)
+  await expect(page.getByTestId('chat-notify-all')).toContainText('기본값')
+  const mentions = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/notify-level'))
   await page.getByTestId('chat-notify-mentions').click()
-  expect((await req).postDataJSON()).toEqual({ level: 'mentions' })
+  expect((await mentions).postDataJSON()).toEqual({ level: 'mentions' })
+  // mentions only: no mark
+  await expect(page.getByTestId('chat-notify-mark')).toHaveCount(0)
   await page.getByTestId('chat-menu').click()
   await page.getByTestId('chat-notify').click()
   await expect(page.getByTestId('chat-notify-mentions')).toHaveAttribute('aria-checked', 'true')
-  await expect(page.getByTestId('chat-notify-default')).toHaveAttribute('aria-checked', 'false')
-  // back to the default: level null
+  // the default's level: back to the default (level null), and no mark
   const back = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/notify-level'))
-  await page.getByTestId('chat-notify-default').click()
+  await page.getByTestId('chat-notify-all').click()
   expect((await back).postDataJSON()).toEqual({ level: null })
-  await page.getByTestId('chat-menu').click()
-  await page.getByTestId('chat-notify').click()
-  await expect(page.getByTestId('chat-notify-default')).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByTestId('chat-notify-mark')).toHaveCount(0)
 })
 
 test('a guest whose AI is off writes to people in their own project chat: no switch, no Ask Trina; the team sees their name', async ({ page, browser }) => {
@@ -436,8 +463,21 @@ test.describe('390, touch', () => {
     const sw = page.getByTestId('address-switch')
     await expect(sw).toBeVisible()
     expect((await sw.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    // a short word beside the mark says the side
+    await expect(sw.getByTestId('address-switch-short')).toHaveText('트리나')
+    // the engine picker beside it shows only its mark (the name keeps the words), and the two never overlap
+    const picker = page.getByTestId('engine-picker')
+    await expect(picker).toHaveText('')
+    await expect(picker).toHaveAccessibleName(/Claude/)
+    const [a, b] = [(await sw.boundingBox())!, (await picker.boundingBox())!]
+    expect(a.x + a.width).toBeLessThanOrEqual(b.x)
+    // one people icon in the header: the Share icon at the right, no people mark beside the title
+    await expect(page.getByTestId('chat-share')).toBeVisible()
+    await expect(page.getByTestId('chat-shared')).toHaveCount(0)
+    await shot(page, 'group-390-header')
     await sw.click()
     await page.getByTestId('address-people').click()
+    await expect(sw.getByTestId('address-switch-short')).toHaveText('사람들')
     await write(page, '도장 사진 올려 둘게요')
     await page.getByTestId('send').click()
     const m = await sentPeople(page)

@@ -36,6 +36,12 @@ export const NotificationPreferences = z.object({
    * cancels a push to the phone app when, at the moment it would go, I am using Trina in a window (the computer showed
    * it; nothing is sent later); 'always' sends it as before. Older servers omit it (they always send). */
   phoneWhen: z.enum(['away', 'always']).optional(),
+  /** "알림 받을 곳" (docs/decisions/20261210-slack-notices-and-send-cards.md): 'trina' (default) or 'slack', a DM from the
+   * team's Slack app for each notice that would ring, while my Slack account is linked (one place only: in Trina those
+   * stay a quiet record). Saving 'slack' without a linked Slack account: 409 slack_not_linked. Older servers omit it. */
+  delivery: z.enum(['trina', 'slack']).optional(),
+  /** read only: 'slack' is saved but my Slack link ended, so notices come to Trina (Settings says so) */
+  deliveryFellBack: z.boolean().optional(),
 })
 export type NotificationPreferences = z.infer<typeof NotificationPreferences>
 /** A name or line from people (a person's or a room's name, a message's first line) made safe to show in one line of the
