@@ -206,7 +206,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       // leave: a shared chat of the project, asked something, then "Continue in a chat only you see"
       const other = (await (await post(page, '/api/chats', { projectId: id })).json()) as { id: string }
       await page.goto(`/c/${other.id}`)
-      await page.getByTestId('composer-input').fill('내 일정 알려줘')
+      await page.getByTestId('composer-input').fill('@트리나 내 일정 알려줘')
       await page.getByTestId('send').click()
       await expect(page.getByTestId('assistant-message')).toHaveAttribute('data-status', 'done')
       await page.getByTestId('chat-menu').click()
@@ -280,7 +280,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(b.getByTestId('suggest-skill')).toHaveCount(0)
       await audit(b, 'shared chat, a viewer')
       // he continues it
-      await b.getByTestId('composer-input').fill('안내 문구도 써 줘')
+      await b.getByTestId('composer-input').fill('@트리나 안내 문구도 써 줘')
       await b.getByTestId('send').click()
       await expect(b.getByTestId('assistant-message')).toHaveCount(2)
       await expect(b.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done')
@@ -609,8 +609,8 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(b.getByTestId('assistant-message')).toHaveAttribute('data-status', 'done')
 
       // Olga's question runs: Bob's box says whose turn it is, and what he sends now waits for it (no Stop: not his)
-      await b.getByTestId('composer-input').fill('나도 물어볼게')
-      await page.getByTestId('composer-input').fill('hold 일정표 다시 봐 줘')
+      await b.getByTestId('composer-input').fill('@트리나 나도 물어볼게')
+      await page.getByTestId('composer-input').fill('@트리나 hold 일정표 다시 봐 줘')
       await page.getByTestId('send').click()
       await expect(page.getByTestId('stop')).toBeVisible()
       const hold = b.getByTestId('composer-hold')
@@ -618,7 +618,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(b.getByTestId('send')).toHaveCount(0)
       await expect(b.getByTestId('stop')).toHaveCount(0)
       await expect(b.getByTestId('send-later')).toBeVisible()
-      await expect(b.getByTestId('composer-input')).toHaveValue('나도 물어볼게')
+      await expect(b.getByTestId('composer-input')).toHaveValue('@트리나 나도 물어볼게')
       await expect(b.getByTestId('composer-input')).toHaveAccessibleDescription(/Olga님의 질문에 답하는 중이에요/)
       // the question appears for him (read again when the turn started), and the answer as it is written (QA TC-4961,
       // docs/decisions/20261118-shared-chat-live-answers.md): the first half while it is still running
@@ -639,12 +639,12 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(hold).toHaveCount(0)
       await expect(b.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done')
       await expect(b.getByTestId('assistant-message').last()).toContainText('출시는 다음 주 화요일이에요')
-      await expect(b.getByTestId('composer-input')).toHaveValue('나도 물어볼게')
+      await expect(b.getByTestId('composer-input')).toHaveValue('@트리나 나도 물어볼게')
       await expect(b.getByTestId('send')).toBeEnabled()
       await b.getByTestId('composer-input').fill('')
 
       // the read card: Olga's to answer, Bob sees that it waits for her
-      await page.getByTestId('composer-input').fill('readcard 3분기 숫자 알려 줘')
+      await page.getByTestId('composer-input').fill('@트리나 readcard 3분기 숫자 알려 줘')
       await page.getByTestId('send').click()
       const card = page.getByTestId('ask-card')
       await expect(card).toHaveAttribute('data-origin', 'server')
@@ -664,7 +664,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(b.getByTestId('assistant-message').last()).toContainText('3분기 금액은 100이에요')
 
       // answered no: the step says it was not read, and the answer does without it
-      await page.getByTestId('composer-input').fill('readcard 다시 3분기')
+      await page.getByTestId('composer-input').fill('@트리나 readcard 다시 3분기')
       await page.getByTestId('send').click()
       await page.getByTestId('ask-card').getByTestId('ask-no').click()
       await expect(page.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done')
@@ -684,12 +684,12 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(b.getByTestId('assistant-message')).toHaveAttribute('data-status', 'done')
 
       // Olga's question runs; Bob attaches a file from his computer and says "이것도": it waits under the conversation
-      await page.getByTestId('composer-input').fill('hold 일정표 다시 봐 줘')
+      await page.getByTestId('composer-input').fill('@트리나 hold 일정표 다시 봐 줘')
       await page.getByTestId('send').click()
       await expect(b.getByTestId('composer-hold')).toBeVisible()
       await b.getByTestId('file-input').setInputFiles({ name: 'plan-v2.zip', mimeType: 'application/zip', buffer: Buffer.from('PK\u0005\u0006' + '\u0000'.repeat(18)) })
       await expect(b.getByTestId('shared-upload-line')).toBeVisible()
-      await b.getByTestId('composer-input').fill('이것도')
+      await b.getByTestId('composer-input').fill('@트리나 이것도')
       // (a phone makes a new line with Enter: the clock button queues it there)
       if (vp.phone) await b.getByTestId('send-later').click()
       else await b.getByTestId('composer-input').press('Enter')
@@ -705,7 +705,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(page.getByText('plan-v2.zip')).toHaveCount(0)
       await audit(b, 'queued in a shared chat')
       // Olga queues one too, after Bob; the server sends Bob's first
-      await page.getByTestId('composer-input').fill('그리고 요약도')
+      await page.getByTestId('composer-input').fill('@트리나 그리고 요약도')
       // (a phone makes a new line with Enter: the clock button queues it there)
       if (vp.phone) await page.getByTestId('send-later').click()
       else await page.getByTestId('composer-input').press('Enter')
@@ -875,7 +875,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
         ? r.fulfill({ status: 409, json: { error: { code: 'conflict', message: 'Bob님의 질문에 답하는 중이에요. 끝나면 보낼 수 있어요.', params: { reason: 'shared_chat_busy' } } } })
         : r.fallback())
       expect((await post(b, `/api/chats/${chatId}/messages`, { content: 'hold 일정표 다시 봐 줘', clientMessageId: uuidv7() })).status()).toBe(202)
-      await page.getByTestId('composer-input').fill('하나 더')
+      await page.getByTestId('composer-input').fill('@트리나 하나 더')
       // (once this window has heard of Bob's turn, the button is "send when the answer is done")
       await page.getByTestId('send').or(page.getByTestId('send-later')).click()
       await expect(page.getByTestId('outbox').getByTestId('outbox-text')).toHaveText('하나 더')
