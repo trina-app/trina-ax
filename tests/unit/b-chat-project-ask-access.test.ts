@@ -125,16 +125,11 @@ describe('a chat link', () => {
     expect((await ask(dina, 'chat', chatId)).body).toEqual({ status: 'open' })
   })
 
-  test('a private chat: its first share asks the creator to confirm the check, then shares it', async () => {
+  test('a private chat: its first share goes on the creator\'s Share press, no check asked (docs/decisions/20261210-answer-share-just-sends.md)', async () => {
     const chatId = await chatOf(alice, 'Only mine')
     await ask(bob, 'chat', chatId)
     const q = requestOf('chat', chatId, ids.bob)!
-    const first = await answer(alice, q.id, 'approve')
-    expect(first.body.state).toBe('confirm')
-    expect(typeof first.body.confirmKey).toBe('string')
-    expect(first.body.check.added).toBe(1)
-    expect(requestOf('chat', chatId, ids.bob)!.state).toBe('pending')
-    expect((await answer(alice, q.id, 'approve', first.body.confirmKey)).body).toEqual({ state: 'approved' })
+    expect((await answer(alice, q.id, 'approve')).body).toEqual({ state: 'approved' })
     expect((await view(bob, 'chat', chatId)).body).toEqual({ status: 'open' })
   })
 

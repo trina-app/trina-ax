@@ -26,6 +26,7 @@
 // While the card's days last, the person's connection template notices wait (notifications/service.ts offerTemplates)
 // until they open Connected apps (templatesSeen: the templates are listed there, so the offers are recorded without a
 // notice) or the days are over (the 30-second pass sends them then).
+import { teamChatHidden } from '../admin/team-chat'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Database } from 'bun:sqlite'
@@ -148,8 +149,10 @@ function everHadOwnConnection(db: Database, userId: string, since: string): bool
 
 /** The rows that count toward "done": the owner's card tools and asked, and not while the team setup is open
  * (`setupOpen`: "all set" never shows over an unfinished team); a member's tools, hi and asked. */
-export const countedDone = (kind: 'owner' | 'member', s: MemberWelcome['steps'], setupOpen = false) =>
-  kind === 'owner' ? !setupOpen && [s.tools, s.asked].every(Boolean) : [s.tools, s.hi, s.asked].every(Boolean)
+// (`roomsHidden`: the team hides its chat rooms, admin/team-chat.ts: the card has no "Say hi" row, so a member's are
+// tools and asked)
+export const countedDone = (kind: 'owner' | 'member', s: MemberWelcome['steps'], setupOpen = false, roomsHidden = false) =>
+  kind === 'owner' ? !setupOpen && [s.tools, s.asked].every(Boolean) : (roomsHidden ? [s.tools, s.asked] : [s.tools, s.hi, s.asked]).every(Boolean)
 
 /** The team setup is open for this owner: its row exists, is neither finished nor hidden (✕). Owner role only: an
  * ex-owner, now an admin, who keeps an owner card is never held by steps they can no longer open. */
@@ -187,7 +190,7 @@ export function welcomeOf(ctx: AppContext, userId: string, now = Date.now()): Me
     // the team for everyone (tools_at, the card says so): nothing here to do, not held back by it
     tools: demo || hasOwnTool(db, userId) || getTeamSettings(db).personalIntegrations === false || !!r.tools_at }
   const setupOpen = c.kind === 'owner' && setupOpenFor(ctx, c.role)
-  const allSet = countedDone(c.kind, steps, setupOpen)
+  const allSet = countedDone(c.kind, steps, setupOpen, teamChatHidden(db))
   if (allSet && !r.done_at) db.query('UPDATE member_welcome SET done_at = ? WHERE user_id = ? AND done_at IS NULL').run(new Date(now).toISOString(), userId)
   const ref = (id: string | null) => id ? db.query('SELECT id, name FROM users WHERE id = ? AND deleted_at IS NULL').get(id) as { id: string; name: string } | null : null
   const owner = db.query("SELECT id, name FROM users WHERE role = 'owner' AND status = 'active' AND deleted_at IS NULL ORDER BY created_at LIMIT 1").get() as { id: string; name: string } | null

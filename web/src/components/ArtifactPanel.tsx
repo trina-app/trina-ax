@@ -7,11 +7,16 @@
 // where the server can make the MP4, instead of copying or downloading the page's code. An intro deck (key
 // "intro-deck", "D2") pages through its slides in the frame; its header offers one [받기 ▾] (PowerPoint, and PDF where
 // the server can make it) and no "save to the team folder": the deck never becomes team material by accident.
+// Drive에 저장 (artifacts PR 13, docs/decisions/20261209-artifacts-freeform.md): a page of the person's own chat (not
+// shared, not a guest's, not the deck or the video) offers to become a free-form Drive artifact with this version as v1
+// (POST /api/artifacts/:id/drive); then Open goes to its viewer /a/<id>. On a press only, never on open. The same page
+// pressed again with newer content becomes the Drive artifact's next version (the toast says which).
 import { APP } from '../lib/provenance'
 import clsx from 'clsx'
-import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Download, FileText, FolderInput, History, Info, Loader2, Presentation, RotateCcw, Shapes, X } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, Download, FileText, FolderInput, HardDriveUpload, History, Info, Loader2, Presentation, RotateCcw, Shapes, X } from 'lucide-react'
+import { navigateTo } from '../lib/nav'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, type ArtifactSummary, type ArtifactType, type IntroDeckInfo, type PromoVideoInfo } from '@mycel/shared/api'
+import { artifactDocUrl, DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, type ArtifactSummary, type ArtifactType, type IntroDeckInfo, type PromoVideoInfo } from '@mycel/shared/api'
 import { api, API, errorText, saveBlob, startDownload } from '../lib/api'
 import { artifactFailure, artifactFileName, buildArtifactDocument, fixPromptError, fixPromptWords, FRAME_TYPES, staticSource, sucraseCompile, type CompileFn, type FrameDoc } from '../lib/artifacts'
 import { useFrameScripts, useSharedChat } from '../lib/confidential'
@@ -61,6 +66,9 @@ export default function ArtifactPanel({ chatId, artifactKey, versionId, onClose 
   const scripts = useFrameScripts(chatId)
   // a shared chat: other people open its artifacts, so they get no team scripts (lib/frame-scripts.ts withhold)
   const sharedChat = useSharedChat(chatId)
+  // Drive에 저장: the artifact it became (this panel's page), and whether a save is running
+  const [drive, setDrive] = useState<{ key: string; id: string } | null>(null)
+  const [toDrive, setToDrive] = useState(false)
 
   useEffect(() => {
     setPicked(versionId ?? null)
@@ -142,6 +150,22 @@ export default function ArtifactPanel({ chatId, artifactKey, versionId, onClose 
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
     } finally {
       setRestoring(null)
+    }
+  }
+
+  // this version as a free-form Drive artifact (v1); the second press for the same page answers the one made before
+  const saveToDrive = async () => {
+    if (!artifact || toDrive) return
+    setToDrive(true)
+    try {
+      const r = await api.call(API.saveArtifactToDrive, { params: { id: artifact.id }, body: {} })
+      setDrive({ key: artifactKey, id: r.id })
+      toast({ level: 'success', text: r.created ? t('artifact.drive.saved') : r.updated ? t('artifact.drive.newVersion', { v: r.version }) : t('artifact.drive.already'), ms: 10_000, action: { label: t('artifact.drive.open'), run: () => navigateTo(artifactDocUrl(r.id)) } })
+    } catch (e) {
+      const reason = (e as { body?: { params?: { reason?: unknown } } }).body?.params?.reason
+      toast({ level: 'error', text: reason === 'too_large' ? t('artifact.drive.tooLarge') : errorText(e, locale, t('error.network')) })
+    } finally {
+      setToDrive(false)
     }
   }
 
@@ -241,6 +265,17 @@ export default function ArtifactPanel({ chatId, artifactKey, versionId, onClose 
           </IconButton>
         </div>
       </header>
+      {artifact && !writing && !ours && sharedChat === false && !isGuestMe(me) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line bg-accent-soft/40 px-3 py-2 text-xs" data-testid="artifact-drive-offer">
+          <HardDriveUpload size={14} className="shrink-0 text-accent-text" aria-hidden />
+          <span className="min-w-0 flex-1 text-ink">{drive?.key === artifactKey ? t('artifact.drive.done') : t('artifact.drive.offer')}</span>
+          {drive?.key === artifactKey ? (
+            <Button size="sm" variant="secondary" onClick={() => navigateTo(artifactDocUrl(drive.id))} data-testid="artifact-drive-open"><ArrowUpRight size={13} aria-hidden /> {t('artifact.drive.open')}</Button>
+          ) : (
+            <Button size="sm" variant="primary" busy={toDrive} onClick={() => void saveToDrive()} data-testid="artifact-drive-save">{t('artifact.drive.save')}</Button>
+          )}
+        </div>
+      )}
       {versions.length > 1 && summary && !writing && !ours && (
         <VersionStrip version={summary} newest={index === versions.length - 1} restoring={restoring === summary.id} onRestore={() => void restore(summary)} onNewest={() => setPicked(null)} />
       )}
@@ -473,7 +508,7 @@ export function DeckGetButton({ id }: { id: string }) {
         <Download size={14} aria-hidden /> {t('deck.get')} <ChevronDown size={14} className="text-faint" aria-hidden />
       </Button>
       {open && (
-        <div role="menu" aria-label={t('deck.menu')} className="absolute top-full right-0 z-30 mt-1 w-48 rounded-lg border border-line bg-surface p-1 shadow-lg" data-testid="deck-menu">
+        <div role="menu" aria-label={t('deck.menu')} className="absolute top-full right-0 z-30 mt-1 w-48 rounded-lg border border-line-soft bg-surface p-1 shadow-pop animate-pop-in" data-testid="deck-menu">
           {files.map((f) => (
             <button
               key={f.ext}

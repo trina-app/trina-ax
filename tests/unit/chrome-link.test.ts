@@ -7,6 +7,7 @@ import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { BrowserUploads } from '../../server/src/realtime/browser-uploads'
 import { CHROME_WINDOW_PREFIX } from '../../server/src/realtime/call-relay'
+import { chromeWindowOf } from '../../server/src/chrome/links'
 
 /** an address that is not plain (plainBrowserAddress: a fragment over 40 characters): the address card shows it */
 const LONG_FRAGMENT = 'https://docs.example.net/guide#' + 'section-'.repeat(8)
@@ -364,6 +365,12 @@ describe('security review fixes', () => {
     desk.close(); e.ws.close()
   })
 
+  test('no first frame in time ends the socket without forgetting the link (4400, not 4401)', async () => {
+    const e = await ext(null)
+    await e.until(() => e.closed, 15_000)
+    expect(e.closed!.code).toBe(4400)
+  })
+
   test('a first frame that is too long ends the socket before it is read', async () => {
     const e = await ext(null)
     e.send({ type: 'auth', token: 'x'.repeat(5000) })
@@ -443,6 +450,41 @@ describe('app-led linking (server side)', () => {
     expect(r.headers.get('access-control-allow-origin')).toBe(ours)
     expect(r.headers.get('access-control-allow-credentials')).toBeNull()
     for (const o of [EXT, 'https://evil.example']) expect((await h.req(null, API.health.path, { headers: { origin: o } })).headers.get('access-control-allow-origin')).toBeNull()
+  })
+
+  // docs/decisions/20261209-chrome-upload-cors.md: an app-led link has no host access, so file_upload's fetch of a
+  // ticket is cross-origin (a preflight for the Authorization header); it failed on every try before this
+  test('file_upload\'s ticket fetch answers our extension ids cross-origin with a bearer, nobody else', async () => {
+    unlinkAllOf('bob')
+    const { token, linkId } = await link('bob', 'Mail profile')
+    const ours = `chrome-extension://${CHROME_EXTENSION_IDS.chromeStore}`
+    const bytes = Buffer.from('%PDF-1.4 test')
+    const [ticket] = h.rt().relay.uploads.issue([{ userId: 'bob', windowId: chromeWindowOf(linkId), callId: 'c-' + crypto.randomUUID(), name: 'a.pdf', bytes, sha256: crypto.createHash('sha256').update(bytes).digest('hex'), expiresAt: Date.now() + 60_000, recheck: () => true }])!
+    const path = API.chromeUpload.path.replace(':ticket', ticket!)
+    const pre = (origin: string, o: { method?: string; headers?: string; at?: string } = {}) => h.req(null, o.at ?? path, { method: 'OPTIONS', headers: { origin, 'access-control-request-method': o.method ?? 'GET', 'access-control-request-headers': o.headers ?? 'authorization' } })
+    const ok = await pre(ours)
+    expect(ok.status).toBe(204)
+    expect(ok.headers.get('access-control-allow-origin')).toBe(ours)
+    expect(ok.headers.get('access-control-allow-methods')).toBe('GET')
+    expect(ok.headers.get('access-control-allow-headers')).toBe('authorization')
+    expect(ok.headers.get('access-control-allow-credentials')).toBeNull()
+    // an unknown extension id, a website, another method, no authorization header, a deeper path: no CORS
+    for (const o of ['chrome-extension://abcdefghijklmnopabcdefghijklmnop', 'https://evil.example']) expect((await pre(o)).headers.get('access-control-allow-origin')).toBeNull()
+    expect((await pre(ours, { method: 'POST' })).headers.get('access-control-allow-origin')).toBeNull()
+    expect((await pre(ours, { headers: 'content-type' })).headers.get('access-control-allow-origin')).toBeNull()
+    expect((await pre(ours, { at: `${path}/x` })).headers.get('access-control-allow-origin')).toBeNull()
+    // the real GET: the bytes, readable by the extension; the route's own rules stay (single use, every failure 404)
+    const get = (origin: string) => h.req(null, path, { headers: { origin, authorization: `Bearer ${token}` } })
+    const r = await get(ours)
+    expect(r.status).toBe(200)
+    expect(r.headers.get('access-control-allow-origin')).toBe(ours)
+    expect(r.headers.get('access-control-allow-credentials')).toBeNull()
+    expect(Buffer.from(await r.arrayBuffer()).equals(bytes)).toBe(true)
+    const again = await get(ours)
+    expect(again.status).toBe(404)
+    const stranger = await get('https://evil.example')
+    expect(stranger.status).toBe(404)
+    expect(stranger.headers.get('access-control-allow-origin')).toBeNull()
   })
 
   test('rename from the popup (label frame) and from Settings (pushed to the extension)', async () => {

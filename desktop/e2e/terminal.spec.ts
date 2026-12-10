@@ -120,8 +120,11 @@ test('the folder panel\'s Change opens one picker at a time; pressing it again w
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 20, y: 12, width: 120, height: 28 }))
     const term = await card(app)
     await expect(term.getByTestId('term-panel')).toBeVisible()
-    // no folder linked yet: Choose a folder
-    await expect(term.getByTestId('term-folder-change')).toHaveText('폴더 고르기')
+    // no folder linked yet: Link a folder on this computer, and one line on what linking does
+    await expect(term.getByTestId('term-folder-change')).toHaveText('내 컴퓨터 폴더 연결')
+    await expect(term.getByTestId('term-folder-what')).toContainText('프로젝트 멤버도 볼 수 있어요')
+    // nothing runs in this chat: no Running section
+    await expect(term.getByTestId('term-running-none')).toHaveCount(0)
     // the system's folder picker, held open until the test lets it go (it answers Cancel)
     await app.evaluate(({ dialog }) => {
       const g = globalThis as any
@@ -160,7 +163,7 @@ test('a new chat with no title: the folder the picker gives links at once, and C
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { canLink: boolean }) => c.canLink))).toBe(true)
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 20, y: 12, width: 120, height: 28 }))
     const term = await card(app)
-    await expect(term.getByTestId('term-folder-change')).toHaveText('폴더 고르기')
+    await expect(term.getByTestId('term-folder-change')).toHaveText('내 컴퓨터 폴더 연결')
     await app.evaluate(({ dialog }, d) => { dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [d] })) as any }, folder)
     await term.waitForTimeout(1100)
     await term.getByTestId('term-folder-change').click()

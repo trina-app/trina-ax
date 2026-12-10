@@ -59,9 +59,9 @@ export function panelRect(column: Box, chip: Box | null, want: number): Box {
 
 /** Auto mode's sheet opened by the composer's pill (docs/decisions/20261206-terminal-auto-mode.md): beside the pill
  * (its box in window pixels), above it when the sheet fits there, else below it, else on the side with more room,
- * capped to it; its left edge in line with the pill's. Whole inside the column. (Local Claude Code QA 12-08: placed
- * like a run card, in the band above the column's bottom, the sheet floated far from the pill on Home, whose box is
- * high on a tall window.) */
+ * capped to it; its left edge in line with the pill's. Whole inside the column. (QA 12-08: placed like a run card, in
+ * the band above the column's bottom, the sheet floated far from the pill on Home, whose box is high on a tall
+ * window.) */
 export function anchoredRect(column: Box, pill: Box, want: number): Box {
   const width = Math.min(PANEL_WIDTH, Math.max(0, column.width - 16))
   const ok = [pill.x, pill.y, pill.width, pill.height].every(Number.isFinite)

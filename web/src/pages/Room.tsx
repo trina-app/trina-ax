@@ -36,7 +36,7 @@ import { Link, Navigate, useLocation, useNavigate, useNavigationType, useParams,
 import { isUuid7, type RoomMember, type RoomMessage } from '@mycel/shared/api'
 import { isApiError } from '../lib/api'
 import { lookingAt, onWindowFocus } from '../lib/attention'
-import { isPrivateChannel, readUpTo, roomFilesButtonShown, roomEmptyKey, threadClosing, threadOpening, timelineTarget, pushedMessagePath, withoutTarget } from '../lib/rooms'
+import { isPrivateChannel, isProjectRoom, readUpTo, roomFilesButtonShown, roomEmptyKey, threadClosing, threadOpening, timelineTarget, pushedMessagePath, withoutTarget } from '../lib/rooms'
 import { roomColumns, roomSqueezed, useElementWidth } from '../lib/roomColumns'
 import { getSidePanel } from '../lib/sidePanel'
 import { panelAlwaysBothPx, useRailPanel } from '../components/rail/railPanel'
@@ -65,6 +65,8 @@ import { ThreadPanel } from '../components/rooms/ThreadPanel'
 import { handOffDone, handOffToThread, roomLeft, SideChatPanel, sideChatComesBack, threadClosedOn, type SideSeed, type SideThread } from '../components/rooms/SideChatPanel'
 import { RoomSideColumn } from '../components/rooms/RoomSideColumn'
 import { RoomFilesPanel } from '../components/rooms/RoomFilesPanel'
+import { useRoomsHidden } from '../lib/teamChat'
+import { screenOf } from '../lib/screens'
 import { RoomAskHint, useRoomAskHint } from '../components/rooms/RoomAskHint'
 import { AiMark } from '../components/rooms/AiFace'
 import { aiName } from '../lib/tabs'
@@ -73,9 +75,7 @@ import { buttonClass, EmptyState, IconButton, Skeleton, useMediaQuery } from '..
 import { LoadError } from '../components/LoadError'
 import { FileDropZone } from '../components/FileDropZone'
 import { Tooltip } from '../components/Tooltip'
-import { PresenceDot, PresenceText } from '../components/Presence'
 import { StatusDmLine } from '../components/StatusMessage'
-import { usePresenceOf } from '../store/presence'
 import { IncludesGuests, useGuestCount } from '../components/GuestTag'
 import { useGuestAiOff } from '../components/GuestView'
 
@@ -145,7 +145,16 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
   // the timeline's own sends (a thread's are in its panel)
   const pending = useMemo(() => allPending.filter((p) => !p.threadRootId), [allPending])
   const roomMembers = useRooms((s) => s.members[roomId]) as RoomMember[] | undefined
+  // the ✦ side chat's entry points (the header's ✦, the one-time hint, "Ask Trina" on a message): not for a guest whose AI
+  // is off, nor while the team hides its chat rooms (lib/teamChat.ts: a room still opens from its notice, the side chat
+  // does not start from it; a project's own room is never hidden and keeps it)
   const guestNoAi = useGuestAiOff()
+  const roomsHidden = useRoomsHidden()
+  // ‹ with no step of the app's own to go back to (a push, a link): the room's parent (lib/screens.ts). While the team
+  // hides its rooms that is 알림, where a DM or mention opens from, never the full rooms list
+  // (docs/decisions/20261210-remove-more-menu.md); a project's room goes to its project
+  const backTo = roomsHidden ? screenOf(`/rooms/${roomId}`).parent ?? '/activity' : '/rooms'
+  const noSideChat = guestNoAi || (roomsHidden && !(room && isProjectRoom(room)))
   const members = useMemo(() => (roomMembers ?? []).map((m) => m.user), [roomMembers])
   const memberIds = useMemo(() => (roomMembers ?? []).map((m) => m.user.id), [roomMembers])
   // the header's count line is cut short on a phone: its full text stays on hover (QA TC-6127)
@@ -243,11 +252,11 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
   const here = useRef(true)
   useEffect(() => { here.current = true; return () => { here.current = false } }, [])
   useEffect(() => {
-    if (!meId || !room || guestNoAi || askedBack.current) return
+    if (!meId || !room || noSideChat || askedBack.current) return
     askedBack.current = true
     const phone = typeof window.matchMedia === 'function' && !window.matchMedia('(min-width: 768px)').matches
     void sideChatComesBack(roomId, meId, phone).then((on) => { if (on && here.current && !useRooms.getState().side[roomId]) setSideOpen(true) })
-  }, [roomId, meId, room, guestNoAi, setSideOpen])
+  }, [roomId, meId, room, noSideChat, setSideOpen])
   // the one-time "✦ Ask Trina about this room" line under the header (components/rooms/RoomAskHint.tsx): gone for good
   // once closed or once ✦ was used
   const askHint = useRoomAskHint()
@@ -477,7 +486,6 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
   // a DM: the other person's online status (docs/DECISIONS.md "접속 상태"), on their picture on a computer and as a dot
   // before the name on a phone (which shows no picture here)
   const peerId = room?.kind === 'dm' ? (room.peers[0]?.id ?? null) : null
-  const peerState = usePresenceOf(peerId)
   const last = messages.at(-1)
   // a window around an older message: its bottom is not the room's, so nothing sticks to it (the store's timeline too:
   // a scroll event can come before the page has drawn a new window)
@@ -608,7 +616,7 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
     <FileDropZone className={clsx('flex h-full min-w-0 flex-1 flex-col', (threadId || rightOpen) && 'max-md:hidden')} inert={covering || undefined} data-testid="room">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-2 max-md:gap-1 max-md:pl-0.5 sm:px-4" data-testid="room-header">
         <Tooltip label={t('tabs.back')}>
-          <Link to="/rooms" replace onClick={backLink} aria-label={t('tabs.back')} className="inline-flex items-center justify-center rounded-md p-3 text-muted hover:bg-hover hover:text-ink md:hidden" data-testid="room-back">
+          <Link to={backTo} replace onClick={backLink} aria-label={t('tabs.back')} className="inline-flex items-center justify-center rounded-md p-3 text-muted hover:bg-hover hover:text-ink md:hidden" data-testid="room-back">
             <ChevronLeft size={20} aria-hidden />
           </Link>
         </Tooltip>
@@ -618,7 +626,7 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
             person's messages and the name is enough */}
         {room && (
           <span className="flex shrink-0 max-md:hidden">
-            <RoomIcon room={room} size={24} presence />
+            <RoomIcon room={room} size={24} />
           </span>
         )}
         {room && room.kind !== 'dm' && (
@@ -632,14 +640,12 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
           <div className="flex min-w-0 items-center gap-2">
           <h1 className="flex min-w-0 text-title-sm font-semibold text-ink">
             {/* a phone: the count on its own line under the name (the name keeps the whole width) */}
-            <button type="button" disabled={!room} onClick={() => setShowMembers(true)} aria-haspopup="dialog" className="touch-hit -mx-1 flex max-w-[calc(100%+0.5rem)] min-w-0 items-baseline gap-2 rounded-md px-1 text-left hover:bg-hover [--presence-bg:var(--c-canvas)] hover:[--presence-bg:var(--c-hover)] max-md:flex-wrap max-md:gap-x-1 max-md:gap-y-0" data-testid="room-members-button">
-              {peerId && peerState !== 'offline' && <PresenceDot state={peerState} className="self-center md:hidden" />}
+            <button type="button" disabled={!room} onClick={() => setShowMembers(true)} aria-haspopup="dialog" className="touch-hit -mx-1 flex max-w-[calc(100%+0.5rem)] min-w-0 items-baseline gap-2 rounded-md px-1 text-left hover:bg-hover max-md:flex-wrap max-md:gap-x-1 max-md:gap-y-0" data-testid="room-members-button">
               <span className="truncate" data-testid="room-title">
                 {room ? title(room) : ''}
               </span>
               {/* a screen reader hears what the name does: it is the way to the members and the room's name (QA TC-257) */}
               <span className="sr-only">{t('rooms.nameOpensInfo')}</span>
-              {peerId && <PresenceText userId={peerId} offline />}
               {!wide && muted && <BellOff size={13} className="shrink-0 self-center text-faint" role="img" aria-label={t('rooms.notify.button', { level: t('rooms.notify.off') })} data-testid="room-muted" />}
               {room && room.kind !== 'dm' && (
                 <span className="shrink-0 text-xs font-normal text-faint max-md:min-w-0 max-md:shrink max-md:basis-full max-md:truncate max-md:leading-4" title={t('rooms.members', { n: room.memberCount }) + (headerGuests ? ` · ${t('guest.includes', { n: headerGuests })}` : '')} data-testid="room-member-count">
@@ -700,7 +706,7 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
           </IconButton>
         )}
         {/* ✦: not for a guest whose invite gives them no AI (components/GuestView.tsx useGuestAiOff) */}
-        {room && !guestNoAi && (
+        {room && !noSideChat && (
           <IconButton tip label={t('sideChat.open', { name: aiName(t) })} className={clsx('touch-hit shrink-0', sideOpen && 'bg-hover')} aria-pressed={sideOpen}
             onClick={() => { if (sideOpen) closeSide(); else setSideOpen(true) }} data-testid="room-side-chat-button">
             <AiMark />
@@ -729,7 +735,7 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
           </div>
         )}
       </div>
-      {room && askHint.show && !guestNoAi && <RoomAskHint onAsk={() => setSideOpen(true)} onClose={askHint.seen} />}
+      {room && askHint.show && !noSideChat && <RoomAskHint onAsk={() => setSideOpen(true)} onClose={askHint.seen} />}
       <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={scroller} onScroll={onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto" data-testid="room-scroller">
         <div ref={content} className="mx-auto max-w-[780px] px-4 pt-2 pb-6">
@@ -750,7 +756,7 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
           {timeline && !timeline.loading && !timeline.error && !messages.length && !pending.length && <p className="py-12 text-center text-sm text-muted">{t(roomEmptyKey(room))}</p>}
           {/* the timeline's pictures: ← → in the image viewer walks through these (the thread panel has its own) */}
           <ImageGroup>
-            <RoomMessages roomId={roomId} messages={messages} pending={pending} meId={meId} members={members} onThread={openThread} onAskTrina={guestNoAi ? undefined : askTrina} highlight={litInRoom} highlightKey={location.key} />
+            <RoomMessages roomId={roomId} messages={messages} pending={pending} meId={meId} members={members} onThread={openThread} onAskTrina={noSideChat ? undefined : askTrina} highlight={litInRoom} highlightKey={location.key} />
           </ImageGroup>
           {detached && timeline?.loading && <Loader2 size={16} className="mx-auto my-2 animate-spin text-faint" aria-label={t('common.loading')} />}
         </div>
@@ -797,7 +803,7 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
     {threadId && (
       <RoomSideColumn label={t('rooms.thread')} testId="room-thread" divider={sheet || columns === 'pair' || columns === 'three' ? undefined : 'thread'} shared={columns === 'three'}
         className={pair ? PAIR_THREAD : sheet ? SHEET : undefined} modal={sheet && !pair} data-sheet={sheet || pair ? '' : undefined} inert={over}>
-        <ThreadPanel frame={false} key={threadId} roomId={roomId} rootId={threadId} roomTitle={room ? title(room) : ''} members={members} meId={meId} onClose={closeThread} onAskTrina={guestNoAi ? undefined : askTrina} focusBox={focusThread} highlight={target} covered={over} />
+        <ThreadPanel frame={false} key={threadId} roomId={roomId} rootId={threadId} roomTitle={room ? title(room) : ''} members={members} meId={meId} onClose={closeThread} onAskTrina={noSideChat ? undefined : askTrina} focusBox={focusThread} highlight={target} covered={over} />
       </RoomSideColumn>
     )}
     {filesOpen && (

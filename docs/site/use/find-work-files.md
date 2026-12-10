@@ -42,7 +42,7 @@ What stays on your computer:
 
 ## Start
 
-1. Open **Files › My files** in the desktop app, in a window wide enough for the computer layout.
+1. Open **Drive › My files** in the desktop app, in a window wide enough for the computer layout.
 2. Click **Find work files** in the toolbar, beside Upload.
 
 ![My files with the Find work files button in the toolbar](../images/find-work-files/my-files-line.webp "The line on My files")
@@ -122,7 +122,7 @@ your photos.
   where only you see it.
 - **Nothing is ticked.** Tick the files you want, or use **Select all**. You can add up to 100 files and 1 GB at a time.
 - **Find by file name** searches everything the app found, also files not in either group.
-- Files over 50 MB are not listed; add those on the Files page. A very big folder is looked at only in part, and the
+- Files over 50 MB are not listed; add those in Drive. A very big folder is looked at only in part, and the
   list says so.
 - **Choose a folder…** points the app at one folder it missed. Pick the folder in the window that opens; the app looks
   through it, and its files show right away. Nothing is added until you tick files and click **Add**.
@@ -143,11 +143,11 @@ Once the files are in, the same window asks **Share any of these with your team?
 - In **Add people or groups**, add who should see them: **Everyone on the team** (the first choice: everyone in the
   team, also people who join later, never guests; a line says so before you press **Share**), teammates by name, or a
   group you are in (the team owner and admins can add any group). Guests can't be added.
-- Click **Share n files**. Each ticked file is shared exactly as with **Share** on the Files page: the people you added
+- Click **Share n files**. Each ticked file is shared exactly as with **Share** in Drive: the people you added
   can open and download it (view only). Each of them gets one notice in **Activity** for all of them ("Mina shared 5
   files with you"). The files you don't tick stay private to you.
 - **Not now** shares nothing. Afterwards, **Share with your team** in the same window brings the step back, and you can
-  always share a file later from its **⋯ › Share** on the Files page, or take someone's access away there.
+  always share a file later from its **⋯ › Share** in Drive, or take someone's access away there.
 
 The step doesn't appear when your team has turned off **Members can share files and folders they own** (Admin › Team settings).
 
@@ -156,7 +156,7 @@ The step doesn't appear when your team has turned off **Members can share files 
 Right after adding (and after the share step), in the same window, **Undo** moves the files this run added to the
 trash, and the folders it made if they are empty. Nothing else is touched: a file that was already in My files stays, even if it has the same name. After
 you press Undo, the app says until when you can bring them back from **Trash**. Once you close that window, remove files
-the usual way on the Files page. The files on your computer are never changed.
+the usual way in Drive. The files on your computer are never changed.
 
 ## If a folder was skipped (Mac, without Full Disk Access)
 
@@ -167,7 +167,7 @@ could see none of the three folders, it says so instead of a list.
 
 - **Choose it yourself** opens the Mac's folder window at that folder. Picking it there lets the app look through it.
 - Or give Full Disk Access (above) and look again.
-- Or add the files yourself: **Files › Upload › Upload folder**, then pick the folder.
+- Or add the files yourself: **Drive › Upload › Upload folder**, then pick the folder.
 
 macOS does not ask again after **Don't Allow**, and an app you answered that way may not be listed in **Privacy &
 Security › Files & Folders**, so turning it on there is not always possible.
@@ -175,7 +175,7 @@ Security › Files & Folders**, so turning it on there is not always possible.
 ## Where it is not
 
 - **In a browser or on a phone.** There is no way for a web page to look through your folders. Use **Upload › Upload folder**
-  on the Files page.
+  in Drive.
 - **The Mac App Store version.** macOS lets apps from the App Store read only the folders you pick, so that version
-  keeps **Upload › Upload folder** on the Files page.
+  keeps **Upload › Upload folder** in Drive.
 - **Guests** don't have it, and neither does the Linux app.

@@ -25,7 +25,7 @@ import { apiEngineFetch } from '../system/egress'
 import { hostKind, type HostKind } from '../system/deployment'
 import { engineStatusMessages } from '../system/messages-linux'
 
-export const ENGINE_LABELS: Record<EngineId, string> = { 'claude-code': 'Claude Code', codex: 'Codex', api: 'API', 'local-claude': 'Local Claude Code' }
+export const ENGINE_LABELS: Record<EngineId, string> = { 'claude-code': 'Claude Code', codex: 'Codex', api: 'API' }
 export const CLAUDE_MODELS = [
   { id: 'opus', label: 'Claude Opus' },
   { id: 'sonnet', label: 'Claude Sonnet' },
@@ -89,8 +89,6 @@ export const T: Record<string, Record<Locale, string>> = {
   managedNoneDetail: { ko: "이 엔진의 AI 계정을 지금 쓸 수 없어요(거절·만료·한도). 아래에서 계정을 확인하거나 '계정 추가'로 새로 추가해 주세요.", en: "This engine's AI accounts cannot be used now (refused, expired or at their limit). Check them below, or add one with 'Add account'.", id: "Akun AI mesin ini tidak bisa dipakai sekarang (ditolak, kedaluwarsa, batas). Periksa di bawah, atau tambahkan dengan 'Tambah akun'.", ja: "このエンジンのAIアカウントは現在使えません（拒否、期限切れ、上限到達）。下で確認するか、「アカウントを追加」で追加してください。", es: "Las cuentas de IA de este motor no se pueden usar ahora (rechazadas, vencidas o con el límite alcanzado). Revíselas más abajo o añada una con «Añadir cuenta».", zh: "这个引擎的AI账号现在无法使用（被拒绝、已过期、达到上限）。请在下方检查，或点“添加账号”添加。" },
   // every account of this engine is only switched off (Admin › AI providers): not refused, expired or at a limit
   managedAllOff: { ko: "이 엔진의 AI 계정이 모두 꺼져 있어요. 아래 계정의 ⋯ 메뉴에서 '켜기'를 눌러 주세요.", en: "This engine's AI accounts are all switched off. Switch one on below with ⋯ › Switch on.", id: "Semua akun AI mesin ini dimatikan. Nyalakan salah satunya di bawah lewat ⋯ › Nyalakan.", ja: "このエンジンのAIアカウントはすべてオフになっています。下のアカウントの ⋯ ›「オンにする」でどれかをオンにしてください。", es: "Todas las cuentas de IA de este motor están desactivadas. Active una más abajo con ⋯ › Activar.", zh: "这个引擎的AI账号都已关闭。请在下方账号的 ⋯ › “开启”中开启一个。" },
-  // Local Claude Code needs the team's AI connections (the dev proxy puts them on its requests)
-  localClaudeManaged: { ko: '이 서버는 AI 계정 연결로 답하지 않아서 로컬 Claude Code를 쓸 수 없어요.', en: "This server doesn't answer with AI accounts, so Local Claude Code can't run here.", id: 'Server ini tidak menjawab dengan akun AI, jadi Claude Code Lokal tidak bisa berjalan di sini.', ja: "このサーバーはAIアカウントで応答しないため、ローカルClaude Codeは使えません。", es: "Este servidor no responde con cuentas de IA, así que Claude Code local no puede funcionar aquí.", zh: "这个服务器不使用AI账号回答，所以无法使用本地Claude Code。" },
   version: { ko: '아직 검증하지 않은 버전이에요(고정 버전: {pinned}; 잠금 시험을 통과한 버전: {tested}).', en: 'This version has not been tested (pinned: {pinned}; lockdown-tested: {tested}).', id: 'Versi ini belum diuji (versi yang dikunci: {pinned}; lulus uji penguncian: {tested}).', ja: "このバージョンは未検証です（固定：{pinned}、制限テスト済み：{tested}）。", es: "Esta versión no se ha probado (fijada: {pinned}; con restricciones verificadas: {tested}).", zh: "这个版本还没有测试过（固定版本：{pinned}；已通过锁定测试：{tested}）。" },
   lockdown: { ko: '이 버전의 엔진 잠금 시험이 실패했어요.', en: 'The engine lockdown test failed for this version.', id: 'Uji penguncian mesin gagal untuk versi ini.', ja: "このバージョンのエンジン制限テストに失敗しました。", es: "Falló la prueba de restricciones del motor para esta versión.", zh: "这个版本的引擎锁定测试失败了。" },
   // a check that failed: a plain line by reason with the provider's name (failedCheck), never the engine's output; the
@@ -275,7 +273,6 @@ const versionOf = (s: string) => /(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)/.exec(s)?.[
 
 export async function checkEngine(id: EngineId, env: EngineEnv, enabled: boolean, locale: Locale): Promise<EngineStatus> {
   if (id === 'api') return checkApiEngine(env, enabled, locale)
-  if (id === 'local-claude') return checkLocalClaude(env, enabled, locale)
   const t = hostT(env) // Linux / the hosted cloud wording (system/messages-linux.ts); the Mac's stays as above
   const base = { id, label: ENGINE_LABELS[id], enabled, authMode: shownAuthMode(env), checkedAt: new Date().toISOString(),
     ...(id === 'codex' && env.mode === 'prod' && CODEX_PROD_BETA && env.authMode !== 'managed' ? { beta: true } : {}) }
@@ -343,25 +340,6 @@ export async function checkEngine(id: EngineId, env: EngineEnv, enabled: boolean
     return out('version_unsupported', t('version', locale, { pinned: pin, tested }))
   }
   return out('ok', null)
-}
-
-/**
- * Local Claude Code (docs/decisions/20261208-dev-mode-local-claude.md): the person's own `claude` on their computer,
- * started by the desktop app; nothing runs here. Its model calls go through the dev proxy route with the team's Claude
- * accounts, so it works only on a server with AI connections (managed) and only while one of the Claude family is
- * usable. Whether `claude` is installed on a computer is that desktop app's to say, per turn.
- */
-function checkLocalClaude(env: EngineEnv, enabled: boolean, locale: Locale): EngineStatus {
-  const t = hostT(env)
-  const base = { id: 'local-claude' as const, label: ENGINE_LABELS['local-claude'], enabled, authMode: shownAuthMode(env), checkedAt: new Date().toISOString(),
-    installed: true, version: null, models: env.claudeModels ?? CLAUDE_MODELS }
-  if (env.authMode !== 'managed' || !env.credentials) return { ...base, installed: false, status: 'not_installed', detail: t('localClaudeManaged', locale) }
-  const c = env.credentials('anthropic')
-  if (!c.usable) {
-    if (onlyWaitingForLimit(c.reasons ?? [])) return { ...base, status: 'limited', detail: t('managedLimited', locale), limitedUntil: c.limitedUntil ?? null }
-    return { ...base, status: 'not_logged_in', detail: t(!c.total ? 'managedNone' : 'managedNoneDetail', locale) }
-  }
-  return { ...base, status: 'ok', detail: null }
 }
 
 /** The model ids of a provider's list that name `model`: as is, Gemini's "models/<id>", Ollama's "<id>:latest". */

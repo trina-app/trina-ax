@@ -4,9 +4,10 @@
 // reloaded from REST.
 import { provenanceBody, storedProvenance, type Provenance } from '../lib/provenance'
 import { create } from 'zustand'
-import { CARD_NEWS_ARTIFACT_KEY, DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, uuidv7, type Attachment, type Chat, type ChatQueueSnapshot, type QueueHeld, type Effort, type EngineId, type Message, type ServerEvent, type ServerEventData, type TurnConnectBody, type TurnConnectResult, type TurnRequest, type TurnStarted } from '@mycel/shared/api'
+import { CARD_NEWS_ARTIFACT_KEY, DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, uuidv7, type Attachment, type Chat, type ChatQueueSnapshot, type QueueHeld, type Effort, type EngineId, type Message, type ReplyQuote, type ReplyTo, type ServerEvent, type ServerEventData, type TurnConnectBody, type TurnConnectResult, type TurnRequest, type TurnStarted } from '@mycel/shared/api'
 import type { AskFormValue } from '@mycel/shared'
 import { api, API, ApiError, isNetworkError } from '../lib/api'
+import { t as tr } from '../i18n'
 import { optimisticEdits, optimisticPending } from '../lib/optimistic'
 import { waitForUpdate, waitsForUpdate } from '../lib/serverUpdating'
 import { connectionDown, whenConnected } from '../lib/connectionWait'
@@ -128,11 +129,17 @@ export interface SendInput {
   /** a new chat in a team project starts "Only me" (CreateChatBody.private; docs/DECISIONS.md "Team project chats
    * shared by default") */
   private?: boolean
+  /** a shared chat (docs/decisions/20261210-shared-chat-group-chat.md): the message this one quotes (답장), and the
+   * quote as I see it now, shown on the message while it is on its way */
+  replyTo?: ReplyTo
+  quote?: ReplyQuote
+  /** the people its "@"s mention (the server keeps only people who see the chat) */
+  mentions?: string[]
 }
 
 /** Sends waiting for the network to come back: localId -> body. Kept on this device per chat as they change (keepUnsent,
  * lib/unsentChats.ts): a reload does not lose them. */
-type OutboxJob = { chatId: string; origin?: 'search'; clientMessageId: string; content: string; provenance?: Provenance; attachments: Attachment[]; attachmentIds: string[]; parentId: string | undefined; after?: string; engine?: EngineId; model?: string | null; firstTry: number; onConflict?: (e: ApiError) => void; author: { id: string; name: string }; createdAt: string; failed?: { error?: string } }
+type OutboxJob = { chatId: string; origin?: 'search'; replyTo?: ReplyTo; mentions?: string[]; clientMessageId: string; content: string; provenance?: Provenance; attachments: Attachment[]; attachmentIds: string[]; parentId: string | undefined; after?: string; engine?: EngineId; model?: string | null; firstTry: number; onConflict?: (e: ApiError) => void; author: { id: string; name: string }; createdAt: string; failed?: { error?: string } }
 const outbox = new Map<string, OutboxJob>()
 /** What of a message still on its way the app wrote (lib/provenance.ts), by its client id; null when this page holds no
  * such send (lib/reload-guard.ts: fails closed then) */
@@ -633,7 +640,7 @@ export const useChats = create<ChatsState>((set, get) => {
         const epoch = queueEpoch
         const started = await api.call(API.sendMessage, {
           params: { id: job.chatId },
-          body: { content: job.content, attachmentIds: job.attachmentIds, parentId: job.parentId, ...(job.after ? { after: job.after } : {}), engine: job.engine, model: job.model, clientMessageId: job.clientMessageId, timeZone: turnTimeZone(), ...(job.origin ? { origin: job.origin } : {}), ...provenanceBody(job.provenance) },
+          body: { content: job.content, attachmentIds: job.attachmentIds, parentId: job.parentId, ...(job.after ? { after: job.after } : {}), engine: job.engine, model: job.model, clientMessageId: job.clientMessageId, timeZone: turnTimeZone(), ...(job.origin ? { origin: job.origin } : {}), ...(job.replyTo ? { replyTo: job.replyTo } : {}), ...(job.mentions?.length ? { mentions: job.mentions } : {}), ...provenanceBody(job.provenance) },
         })
         if (session !== generation) return
         endSend(localId)
@@ -694,8 +701,10 @@ export const useChats = create<ChatsState>((set, get) => {
         }
         // the server's reason is already in the person's words (budget used up, attachment gone, …); a network
         // failure has only the browser's English text, so the screen says "not sent" without it
-        setThread(job.chatId, (t) => ({ ...t, messages: markLocal(t.messages, localId, 'failed', e instanceof ApiError ? e.message : undefined, undefined, e instanceof ApiError && e.code === 'budget_exceeded') }))
-        job.failed = e instanceof ApiError ? { error: e.message } : {}
+        // a refused send in plain words, never the bare "check the input" (QA 12-10), also once the outbox is read again
+        const why = e instanceof ApiError ? (e.code === 'validation' ? tr('chat.notSentInvalid') : e.message) : undefined
+        setThread(job.chatId, (t) => ({ ...t, messages: markLocal(t.messages, localId, 'failed', why, undefined, e instanceof ApiError && e.code === 'budget_exceeded') }))
+        job.failed = why ? { error: why } : {}
         keepUnsent(job.chatId)
         throw e
       }
@@ -880,9 +889,9 @@ export const useChats = create<ChatsState>((set, get) => {
       const last = t.messages.filter((m) => !m.local).at(-1)
       const localId = uuidv7()
       const clientMessageId = o.clientMessageId ?? uuidv7()
-      const msg = optimisticUserMessage({ id: localId, chatId, parentId: last?.id ?? null, content: o.content, author: o.author, attachments: o.attachments, clientMessageId, now: new Date().toISOString() })
+      const msg = { ...optimisticUserMessage({ id: localId, chatId, parentId: last?.id ?? null, content: o.content, author: o.author, attachments: o.attachments, clientMessageId, now: new Date().toISOString() }), ...(o.quote ? { replyTo: o.quote } : {}) }
       setThread(chatId, (th) => ({ ...th, messages: [...th.messages, msg] }))
-      outbox.set(localId, { chatId, ...(o.origin ? { origin: o.origin } : {}), clientMessageId, content: o.content, provenance: o.provenance, attachments: o.attachments, attachmentIds: o.attachments.map((a) => a.id), parentId: o.atEnd ? undefined : last?.id, ...(o.atEnd && last ? { after: last.id } : {}), engine: o.engine, model: o.model, firstTry: Date.now(), onConflict: o.onConflict, author: o.author, createdAt: msg.createdAt })
+      outbox.set(localId, { chatId, ...(o.origin ? { origin: o.origin } : {}), ...(o.replyTo ? { replyTo: o.replyTo } : {}), ...(o.mentions?.length ? { mentions: o.mentions } : {}), clientMessageId, content: o.content, provenance: o.provenance, attachments: o.attachments, attachmentIds: o.attachments.map((a) => a.id), parentId: o.atEnd ? undefined : last?.id, ...(o.atEnd && last ? { after: last.id } : {}), engine: o.engine, model: o.model, firstTry: Date.now(), onConflict: o.onConflict, author: o.author, createdAt: msg.createdAt })
       keepUnsent(chatId)
       // the message shows as "sending" right away; a failure turns it into "not sent [send again]"
       const sent = deliverTracked(localId)

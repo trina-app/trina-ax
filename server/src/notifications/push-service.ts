@@ -99,6 +99,8 @@ const SOURCES=[
   // group chat's in a room; never an answer of Trina's or one made inside quiet hours (quiet); while unread, the room
   // default not "nothing", outside quiet hours, the chat not muted and still mine to see
   {inbox:'chat_message_notices',deliveries:'chat_message_push_deliveries',only:"AND kind='message' AND quiet=0",unread:'read_at IS NULL',wanted:(_db:Database,id:string,now:number,ctx:AppContext)=>chatMessageWanted(ctx,id,now),due:'?'},
+  // a people message of a shared chat (migration 484; chat/people-messages.ts): the same rules, by the person's level
+  {inbox:'chat_people_notices',deliveries:'chat_people_push_deliveries',only:"AND kind='message' AND quiet=0",unread:'read_at IS NULL',wanted:(_db:Database,id:string,now:number,ctx:AppContext)=>chatMessageWanted(ctx,id,now),due:'?'},
 ] as const
 type Source=typeof SOURCES[number]
 export class PushService {
@@ -257,7 +259,7 @@ export class PushService {
     const sent=(table:string,deliveries:string)=>!!db.query(`SELECT 1 FROM ${table} n WHERE n.id=? AND n.user_id=? AND n.read_at IS NULL AND n.suppressed=0
       AND n.created_at>=? AND n.created_at>? AND EXISTS(SELECT 1 FROM ${deliveries} d WHERE d.notification_id=n.id AND d.subscription_id=? AND d.attempts>0)`)
       .get(input.notificationId,row.user_id,row.created_at,this.iso(now-TTL_MS),row.id)
-    if(sent('chat_message_notices','chat_message_push_deliveries')){
+    if(sent('chat_message_notices','chat_message_push_deliveries')||sent('chat_people_notices','chat_people_push_deliveries')){
       const l=chatMessageLabel(this.ctx,input.notificationId,locale,preview)
       return l&&ID.test(l.roomId)?{title:l.title,body:l.body??TEXT['chat.message'][locale],roomId:l.roomId}:none
     }

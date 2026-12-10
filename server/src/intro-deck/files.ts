@@ -11,7 +11,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { IntroDeckInfo } from '@mycel/shared/api'
 import type { AppContext } from '../context'
-import { REPO_ROOT } from '../app-config'
 import { bundledFontDir, which } from '../config'
 import { HttpError } from '../http/errors'
 import { chatFor } from '../chat/shared'
@@ -21,24 +20,18 @@ import { readRegular } from '../files/store'
 import { makeWorkDir, readOutput, runIsolated } from '../tools/isolate'
 import { typstJobs } from '../system/limits'
 import { imageSize } from '../uploads/image'
-import { layoutDeck, type DeckDoc, type DeckOut } from './layout'
-import { layoutDeck2, type DeckDoc2 } from './layout2'
-import { buildPptx, extOf, PRETENDARD_FILES } from './pptx'
-import { buildTypst } from './typst'
-import { rasterizeSvg } from './render'
+import { pretendardDir } from '../artifacts/engine/fonts'
+import { buildPptx, extOf } from '../artifacts/engine/pptx'
+import { rasterizeSvg } from '../artifacts/engine/raster'
+import { buildTypst } from '../artifacts/engine/typst'
+import type { DeckDoc, DeckOut } from './layout'
+import type { DeckDoc2 } from './layout2'
+import { introDeckTemplate } from './template'
 
 /** A deck as stored: round 1's document, or round 2's (`v: 2`). */
 export interface StoredDeck { title: string; sources: string[]; doc: DeckDoc | DeckDoc2 }
-const layoutAny = (doc: DeckDoc | DeckDoc2): DeckOut => ('v' in doc && doc.v === 2 ? layoutDeck2(doc) : layoutDeck(doc as DeckDoc))
 interface Row { artifact_id: string; chat_id: string; user_id: string; owner_id: string; spec: string; pptx_sha256: string | null; pdf_sha256: string | null; created_at: string }
 
-/** The folder of the static Pretendard TTFs: the server bundle's fonts/ (next to Noto Sans CJK), else the repository's. */
-export function pretendardDir(): string | null {
-  for (const d of [bundledFontDir(), path.join(REPO_ROOT, 'resources', 'fonts', 'pretendard')]) {
-    if (d && Object.values(PRETENDARD_FILES).every((f) => fs.existsSync(path.join(d, f)))) return d
-  }
-  return null
-}
 const typstBin = () => { const p = process.env.MYCEL_TYPST_BIN ?? which('typst'); return p && fs.existsSync(p) ? p : null }
 /** Can this server make the PDF? (Read for every info answer: an install shows without a restart.) */
 export const pdfAvailable = () => !!typstBin() && !!pretendardDir()
@@ -102,7 +95,7 @@ function relayout(ctx: AppContext, r: Row, o: { webp: boolean }): { out: DeckOut
     if (b && size) pics[src] = { ...info, width: size.width, height: size.height }
   }
   const doc = { ...spec.doc, pics, logo: spec.doc.logo && pics[spec.doc.logo.src] ? { ...spec.doc.logo, ...pics[spec.doc.logo.src] } : null } as DeckDoc | DeckDoc2
-  return { out: layoutAny(doc), read, spec }
+  return { out: introDeckTemplate.layout(doc), read, spec }
 }
 
 const safeName = (title: string, ext: string) => `${title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim() || 'deck'}.${ext}`

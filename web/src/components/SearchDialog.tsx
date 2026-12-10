@@ -1,6 +1,6 @@
 // ⌘/Ctrl+K: one place to find the team's own things, like Claude's search. Type tabs (all, chats, projects, files,
 // skills, scheduled, MCP); with no text it shows what needs attention, recent chats and projects, and actions (the
-// inbox among them, with its unread count).
+// inbox among them, with an attention dot while something calls me).
 // "Needs attention" shows the AI chats with the 트리나 list's session markers and their words ("?" your turn, the ring, the
 // dot for a new answer; lib/sessionMarkers.ts markedChats), from the 트리나 list's own chats, then scheduled tasks to
 // confirm and broken connections. History rows (the list and search results) say when the chat was last active and its
@@ -45,11 +45,12 @@
 // kept with the words it answered and used only while they are the words in the box, so nothing from an older text is
 // shown or opened: a fast Enter opens the top row shown at that moment. The highlighted row is kept by its key, so
 // results arriving above it do not move it.
+import { useRoomsHidden } from '../lib/teamChat'
 import { TYPED } from '../lib/provenance'
 import clsx from 'clsx'
-import { Bell, BookMarked, Paperclip, Cable, CalendarClock, CalendarPlus, Check, ChevronDown, CornerDownLeft, File as FileIcon, FileSearch, Folder, FolderKanban, FolderOpen, FolderPlus, Gauge, Image as ImageIcon, MessageSquare, MoreHorizontal, Plus, Shield, UserPlus, X } from 'lucide-react'
+import { Bell, BookMarked, Cable, CalendarClock, CalendarPlus, Check, ChevronDown, CornerDownLeft, File as FileIcon, FileSearch, Folder, FolderKanban, FolderOpen, FolderPlus, Gauge, Image as ImageIcon, MessageSquare, MoreHorizontal, Plus, Shield, UserPlus, X } from 'lucide-react'
 import { menuItem, orderMenu } from './menus/entityMenu'
-import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router-dom'
 import { nameMatch, nearNames, parseSearch, searchWords } from '@mycel/shared'
 import { skillTitle, type Chat, type FileEntry, type Integration, type Person, type Project, type RecentRoomFiles, type Room, type RoomFileSearchHit, type RoomSearchFilters, type RoomSearchHit, type RoomSearchRoom, type RoomSearchSort, type Schedule } from '@mycel/shared/api'
@@ -57,7 +58,7 @@ import { api, API, errorText } from '../lib/api'
 import { connectionHref, CONNECTORS_HOME } from '../lib/connectors'
 import { formatRelative, listTime } from '../lib/format'
 import { markedChats, type Marker, type MarkerKind } from '../lib/sessionMarkers'
-import { pinnedFirst, plainLine, shownInLists } from '../lib/rooms'
+import { isProjectRoom, pinnedFirst, plainLine, shownInLists } from '../lib/rooms'
 import { platform } from '../lib/pwa'
 import { scheduleName } from '../lib/scheduleText'
 import { useLocale, useT, type MessageKey } from '../i18n'
@@ -71,7 +72,7 @@ import { openTeamFile } from '../lib/sidePanel'
 import { openImageViewer, roomFileItem } from '../lib/imageViewer'
 import { isGuestMe, meGuest } from '../lib/guests'
 import { useUi } from '../store/ui'
-import { useEdgeFade, useFocusTrap, useMediaQuery } from './ui'
+import { Modal, useEdgeFade, useFocusTrap, useMediaQuery } from './ui'
 import { contentQueryReady } from './FileContentSearch'
 import { skillFileLink } from './AvailableSkills'
 import { useChatActions } from './chat/chatActions'
@@ -82,11 +83,12 @@ import { Avatar } from './Avatar'
 import { MenuButton, useLongPress } from './rooms/MenuButton'
 import { AiFace, AiMark } from './rooms/AiFace'
 import { PeoplePicker } from './rooms/PeoplePicker'
+import { PersonCard } from './PersonCard'
 import { RoomIcon, useRoomTitle } from './rooms/RoomIcon'
-import { useAvatarOf, usePeopleList } from '../store/people'
+import { useAvatarOf, usePeople, usePeopleList } from '../store/people'
 import { useRooms } from '../store/rooms'
 import { useChats } from '../store/chats'
-import { useInboxUnread } from '../store/inbox'
+import { useActivityCounts } from '../store/inbox'
 import { readIntegrations, readSchedules, readSkillList, RECENT_ROOM_FILES, SHARED, useCachedRead } from '../store/listCache'
 import { useProjects } from '../store/projects'
 import { cardChats, cardQuestion, reasonText, useSessionMarkers } from '../store/sessionMarkers'
@@ -104,12 +106,19 @@ export default function SearchDialog() {
   const setOpen = useUi((s) => s.setSearchOpen)
   // phones: Back closes search and stays on the page; a result opened takes its history entry (lib/backCloses.ts)
   useOverlayEntry(open, () => setOpen(false))
-  // a person with no DM, chosen in the palette: the new-DM list with them ticked, after the palette has closed
+  // a person with no DM, chosen in the palette: the new-DM list with them ticked, after the palette has closed; while
+  // the team hides its general rooms and DMs (lib/teamChat.ts), the person's card instead (no Message on it)
   const [dmWith, setDmWith] = useState<string | null>(null)
+  const roomsHidden = useRoomsHidden()
+  const t = useT()
+  const card = usePeople((s) => (roomsHidden && dmWith ? s.byId[dmWith] ?? null : null))
   return (
     <>
       {open && <SearchBox scope={scope} here={here} onClose={() => setOpen(false)} onPerson={setDmWith} />}
-      <PeoplePicker open={!!dmWith} onClose={() => setDmWith(null)} mode={{ kind: 'new', preselect: dmWith ? [dmWith] : [] }} />
+      <PeoplePicker open={!!dmWith && !roomsHidden} onClose={() => setDmWith(null)} mode={{ kind: 'new', preselect: dmWith ? [dmWith] : [] }} />
+      <Modal open={!!card} onClose={() => setDmWith(null)} title={t('person.open', { name: card?.name ?? '' })} width={360}>
+        {card && <PersonCard person={card} close={() => setDmWith(null)} />}
+      </Modal>
     </>
   )
 }
@@ -120,12 +129,20 @@ const AskAi = () => <AiMark place="nav" />
 export const SEARCH_TABS = ['all', 'chats', 'projects', 'files', 'skills', 'scheduled', 'mcp'] as const
 export type SearchTab = (typeof SEARCH_TABS)[number]
 /** the types: 대화 too (rooms, people, messages), right after 전체 */
-type SearchType = SearchTab | 'rooms'
+export type SearchType = SearchTab | 'rooms'
 export const SEARCH_TYPES: readonly SearchType[] = ['all', 'rooms', ...SEARCH_TABS.slice(1)]
 const TAB_LABEL: Record<SearchType, MessageKey> = {
   all: 'search.tab.all', rooms: 'search.tab.rooms', chats: 'search.tab.chats', projects: 'search.tab.projects', files: 'search.tab.files',
   skills: 'search.tab.skills', scheduled: 'search.tab.scheduled', mcp: 'search.tab.mcp',
 }
+/** The palette's types for this person. A guest: only what they can reach (no team skills, scheduled tasks or
+ * services; 프로젝트 only with a project, 기록 only with AI): docs/DECISIONS.md "Search results and Open in Files for
+ * guests". Nobody gets the 예약 작업 or MCP type (docs/decisions/20261209-simple-member-ui.md: scheduled tasks are in
+ * the 트리나 list since docs/decisions/20261210-remove-more-menu.md, AI apps and connectors in Settings since Phase 1b); 전체 still finds both. */
+export const searchTypes = (o: { guest: boolean; guestHasProject: boolean; guestAiOff: boolean }): SearchType[] =>
+  o.guest
+    ? SEARCH_TYPES.filter((x) => x === 'all' || x === 'rooms' || x === 'files' || (x === 'projects' && o.guestHasProject) || (x === 'chats' && !o.guestAiOff))
+    : SEARCH_TYPES.filter((x) => x !== 'scheduled' && x !== 'mcp')
 /** the rooms and people found on the 대화 type, and my rooms listed there before anything is typed */
 const ROOMS_FEW = 10
 
@@ -356,6 +373,9 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const [q, setQ] = useState('')
+  // the team hides its general rooms and DMs (lib/teamChat.ts): only project rooms are found (their rooms, messages and
+  // files); a person is a person row (their DM is not listed), which opens their card (SearchDialog); a guest keeps theirs
+  const roomsHidden = useRoomsHidden()
   const [tab, setTabState] = useState<SearchType>(scope ?? 'all')
   // the chips that are on, in the order they were turned on (Backspace in an empty box turns off the last); "This
   // conversation" is on when search opened in a room
@@ -406,8 +426,8 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
   const scheduleList = useList(SHARED.schedules, readSchedules, { always: true })
   const schedules = useMemo(() => (scheduleList && scheduleList !== 'error' ? scheduleList.items : scheduleList), [scheduleList])
   const mcp = useList(SHARED.integrations, readIntegrations, { always: true })
-  // the window's own unread count (the rail's), not a read of its own
-  const unread = useInboxUnread()
+  // what calls me (the rail's count), not a read of its own
+  const { calls } = useActivityCounts()
   const admin = isAdmin(useMe())
   // a free-roam demo: no Invite people or Scheduled actions (server/src/demo/guard.ts refuses both)
   const freeRoam = useFreeRoam()
@@ -420,7 +440,10 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
   const guestAiOff = useGuestAiOff()
   const meId = useMe()?.user.id
   // rooms & people: my rooms list and the team's people, as the app has them (read now if no screen has yet)
-  const myRooms = useRooms((s) => s.rooms)
+  const everyRoom = useRooms((s) => s.rooms)
+  const myRooms = useMemo(() => (roomsHidden ? everyRoom.filter((r) => isProjectRoom(r)) : everyRoom), [everyRoom, roomsHidden])
+  /** a room this search may show something of (while hidden: a project's own room only) */
+  const roomShown = useCallback((id: string) => !roomsHidden || myRooms.some((r) => r.id === id), [roomsHidden, myRooms])
   const roomsLoaded = useRooms((s) => s.loaded)
   useEffect(() => {
     if (!useRooms.getState().loaded) void useRooms.getState().loadRooms()
@@ -493,8 +516,11 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
   const hitsKey = `${sort}:${key}`
   // a change of order keeps the other order's messages in sight until its own answer comes (nothing jumps under the menu)
   const hitsFresh = hits?.q === hitsKey
-  const hitsNow = hitsFresh || (hits && hits.q.slice(hits.q.indexOf(':') + 1) === key) ? hits : null
-  const roomFilesNow = roomFiles?.q === key ? roomFiles : null
+  const hitsKept = hitsFresh || (hits && hits.q.slice(hits.q.indexOf(':') + 1) === key) ? hits : null
+  const roomFilesKept = roomFiles?.q === key ? roomFiles : null
+  // (while the team hides its general rooms and DMs: what was found in a project's own room only)
+  const hitsNow = useMemo(() => (hitsKept && roomsHidden ? { ...hitsKept, items: hitsKept.items.filter((h) => roomShown(h.roomId)) } : hitsKept), [hitsKept, roomsHidden, roomShown])
+  const roomFilesNow = useMemo(() => (roomFilesKept && roomsHidden ? { ...roomFilesKept, items: roomFilesKept.items.filter((h) => roomShown(h.roomId)) } : roomFilesKept), [roomFilesKept, roomsHidden, roomShown])
   // chats by title and content, on the server
   useEffect(() => {
     if (!query || filtered) return
@@ -681,18 +707,16 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
     // may not add their own). "MCP", "Connectors" and "Settings" find it.
     if (m) list.push({ key: 'act:mcp', kind: 'action', icon: Plus, title: t('search.addMcp'), href: admin && m.personalAllowed ? `${CONNECTORS_HOME}?add=1` : CONNECTORS_HOME, terms: `MCP ${t('integrations.title')} ${t('settings.title')}` })
     if (!guest) list.push({ key: 'act:files', kind: 'action', icon: FolderOpen, title: t('search.openFiles'), href: '/files', terms: t('files.root') })
-    // my own files in conversations, largest first, to tidy (guests too: pages/SentFiles.tsx)
-    list.push({ key: 'act:sentFiles', kind: 'action', icon: Paperclip, title: t('sentFiles.title'), href: '/sent-files', terms: `${t('search.tab.files')} ${t('rooms.title')}`, typed: true })
     // 모든 프로젝트 and Usage (in Settings) are found here too
     list.push(
       { key: 'act:projects', kind: 'action', icon: FolderKanban, title: t('sidebar.projects'), href: '/projects', typed: true },
       ...(freeRoam ? [] : [{ key: 'act:usage', kind: 'action' as const, icon: Gauge, title: t('sidebar.usage'), href: '/settings/usage', terms: t('settings.title'), typed: true }]),
     )
-    // the inbox lives in Settings > Notifications; unread notifications show as a count and an attention dot
-    const n = unread
+    // 알림: an attention dot while something calls me, as the rail's mark (no unread total of its own: QA 12-10, a
+    // third number that counted something else read as a mismatch)
     list.push({
       key: 'act:inbox', kind: 'action', icon: Bell, title: t('inbox.open'), href: '/activity', terms: `${t('inbox.title')} ${t('notifications.title')}`,
-      sub: n > 0 ? t('notifications.unread', { count: n }) : undefined, attention: n > 0,
+      attention: calls > 0,
     })
     // the team menu's items (owners and admins), found by their words: "Invite teammates", "Members & invites" too
     if (admin && !freeRoam)
@@ -702,7 +726,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
       )
     return list
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mcp, unread, locale, admin, guest, freeRoam])
+  }, [mcp, calls, locale, admin, guest, freeRoam])
 
   const sections: Section[] = useMemo(() => {
     const chats = ok(recent) ?? []
@@ -914,9 +938,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
     if (!row || row.scrollWidth <= row.clientWidth) return
     row.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [tab])
-  // a guest: only what they can reach (no team skills, scheduled tasks or services; 프로젝트 only with a project, 기록
-  // only with AI): docs/DECISIONS.md "Search results and Open in Files for guests"
-  const types = guest ? SEARCH_TYPES.filter((x) => x === 'all' || x === 'rooms' || x === 'files' || (x === 'projects' && guestHasProject) || (x === 'chats' && !guestAiOff)) : freeRoam ? SEARCH_TYPES.filter((x) => x !== 'scheduled') : SEARCH_TYPES
+  const types = searchTypes({ guest, guestHasProject, guestAiOff })
   const moveTab = (d: 1 | -1) => setTab((x) => types[(Math.max(0, types.indexOf(x)) + d + types.length) % types.length]!)
   // a from:/in: that named nobody or none of my conversations (the messages' answer, or the room files' on 파일)
   const missingFilters = (wantMessages ? hitsNow?.filters : wantNames ? roomFilesNow?.filters : undefined)?.missing
@@ -940,14 +962,14 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
 
   return (
     // phones: the whole screen, ending on the keyboard (lib/viewport.ts --kb-inset), so the last results scroll into sight
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 max-sm:bottom-[var(--kb-inset,0px)] sm:p-4 sm:pt-[10vh]" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-50 flex animate-scrim-in items-start justify-center bg-black/50 max-sm:bottom-[var(--kb-inset,0px)] sm:p-4 sm:pt-[10vh]" onMouseDown={onClose}>
       <div
         ref={ref}
         role="dialog"
         aria-modal="true"
         aria-label={t('search.title')}
         data-testid="search-palette"
-        className="relative flex h-full w-full flex-col overflow-hidden bg-surface pt-[var(--safe-top)] pb-[var(--safe-bottom)] shadow-2xl sm:h-auto sm:pt-0 sm:pb-0 sm:max-h-[80vh] sm:max-w-2xl sm:rounded-2xl sm:border sm:border-line"
+        className="relative flex h-full w-full flex-col overflow-hidden bg-surface pt-[var(--safe-top)] pb-[var(--safe-bottom)] shadow-pop sm:h-auto sm:animate-pop-in sm:pt-0 sm:pb-0 sm:max-h-[80vh] sm:max-w-2xl sm:rounded-2xl sm:border sm:border-line-soft"
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-3 px-5 pt-4 pb-2">
@@ -1006,7 +1028,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
             }}
           />
           <Tooltip label={t('search.close')}>
-            <button type="button" onClick={onClose} aria-label={t('search.close')} className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-text">
+            <button type="button" onClick={onClose} aria-label={t('search.close')} className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink">
               <X size={18} aria-hidden />
             </button>
           </Tooltip>
@@ -1026,7 +1048,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
                     toggleChip(c)
                     inputRef.current?.focus()
                   }}
-                  className={clsx('inline-flex shrink-0 items-center gap-1 rounded-full border px-3 text-xs max-md:h-11 max-md:px-2.5 md:h-7', on ? 'border-accent bg-accent/10 font-medium text-accent-text' : 'border-line text-muted hover:bg-hover hover:text-text')}
+                  className={clsx('inline-flex shrink-0 items-center gap-1 rounded-full border px-3 text-xs max-md:h-11 max-md:px-2.5 md:h-7', on ? 'border-accent bg-accent/10 font-medium text-accent-text' : 'border-line text-muted hover:bg-hover hover:text-ink')}
                 >
                   {/* the tick on a computer only: three chips fit a 390 px phone without it (on: the colour says so) */}
                   {on && <Check size={13} aria-hidden className="max-md:hidden" />}
@@ -1041,7 +1063,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
           {phone ? (
             // a phone: the seven types do not fit a row; the chosen one, and a sheet with all of them
             <div className="px-3 pb-2">
-              <button ref={typeButton} type="button" aria-haspopup="menu" aria-label={`${t('search.types')}: ${t(TAB_LABEL[tab])}`} onClick={() => setTypeAsk((n) => n + 1)} className="inline-flex h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-text hover:bg-hover" data-testid="search-type">
+              <button ref={typeButton} type="button" aria-haspopup="menu" aria-label={`${t('search.types')}: ${t(TAB_LABEL[tab])}`} onClick={() => setTypeAsk((n) => n + 1)} className="inline-flex h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-ink hover:bg-hover" data-testid="search-type">
                 {t(TAB_LABEL[tab])}
                 <ChevronDown size={16} className="text-faint" aria-hidden />
               </button>
@@ -1069,7 +1091,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
                   setTab(x)
                   inputRef.current?.focus()
                 }}
-                className={clsx('shrink-0 rounded-lg px-3 py-1.5 text-sm', tab === x ? 'bg-hover font-medium text-text' : 'text-muted hover:text-text')}
+                className={clsx('shrink-0 rounded-lg px-3 py-1.5 text-sm', tab === x ? 'bg-hover font-medium text-ink' : 'text-muted hover:text-ink')}
               >
                 {t(TAB_LABEL[x])}
               </button>
@@ -1178,7 +1200,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
                         <span
                           role="presentation"
                           data-testid="search-row-more"
-                          className={clsx('grid shrink-0 place-items-center rounded-md text-muted hover:bg-surface hover:text-text', phone ? 'size-11' : 'size-6')}
+                          className={clsx('grid shrink-0 place-items-center rounded-md text-muted hover:bg-surface hover:text-ink', phone ? 'size-11' : 'size-6')}
                           onClick={(e) => {
                             e.stopPropagation()
                             if (phone) openSheet(r)
@@ -1205,7 +1227,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
           {!shownSections.length && loading && <p className="px-3 py-8 text-center text-sm text-faint">…</p>}
         </div>
         {menu?.row.chat && (
-          <div role="menu" aria-label={t('search.rowActions')} data-testid="search-row-menu" className="absolute right-6 z-10 w-44 rounded-xl border border-line bg-surface p-1 shadow-xl" style={{ top: menu.top }}>
+          <div role="menu" aria-label={t('search.rowActions')} data-testid="search-row-menu" className="absolute right-6 z-10 w-44 rounded-xl border border-line-soft bg-surface p-1 shadow-pop animate-pop-in" style={{ top: menu.top }}>
             {rowItems(menu.row.chat, (fn) => () => void fn()).map((m, i) => (
               <button
                 key={m.label}

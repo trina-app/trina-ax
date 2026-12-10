@@ -272,9 +272,9 @@ describe('review fixes (adversarial review of P1)', () => {
       const r = await run('bob', chat, `${fake({ ...call, sayResult: true })}`)
       expect(r.content).toContain('N TEXT')
       expect(readScope(db(), chat)).toContainEqual({ type: 'chat', id: chat })
-      const res = await put('alice', chat, [{ subjectType: 'user', subjectId: 'bob' }, { subjectType: 'group', subjectId: 'marketing' }, { subjectType: 'user', subjectId: 'carol' }])
-      expect(res.status).toBe('confirm')
-      if (res.status === 'confirm') expect(res.check.fileAnswers).toBe(0)
+      // (the preview's check: a save no longer asks, docs/decisions/20261210-answer-share-just-sends.md)
+      const res = await h.api('alice').call(API.previewChatAudience, { params: { id: chat }, body: { subjects: [{ subjectType: 'user', subjectId: 'bob' }, { subjectType: 'group', subjectId: 'marketing' }, { subjectType: 'user', subjectId: 'carol' }] } })
+      expect(res.check.fileAnswers).toBe(0)
     }
   })
 })

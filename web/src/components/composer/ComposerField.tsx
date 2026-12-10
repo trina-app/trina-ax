@@ -9,8 +9,8 @@
 //      thread's own Esc, which skip a taken key, do not also close a panel; the next Esc does;
 //   4. Enter sends with a keyboard; Shift+Enter, a word still composed by an input method and a touch screen's Return
 //      make a new line (keys.ts enterSends).
-// A plain <textarea>, or with `tokens` the room's mention field (TokenTextarea: "@" names stand out); `overlay` is drawn
-// behind the text (the AI chat's "#" room tokens, chat/RoomRefMenu.tsx TokenLayer).
+// A plain <textarea>, or with `tokens` the mention field (TokenTextarea: "@" names, "@Trina" and "#" rooms stand out, a
+// room's box and an AI chat's alike); `overlay` is anything else drawn behind the text.
 import clsx from 'clsx'
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type TextareaHTMLAttributes } from 'react'
 import { fitHeight } from '../../lib/autoGrow'

@@ -109,7 +109,7 @@ export function TeamMenu() {
         <span className="block w-full truncate px-0.5 text-center text-micro leading-tight text-muted" aria-hidden data-testid="sidebar-team">{me.team.name}</span>
       </button>
       {open && (
-        <div ref={menu} role="menu" aria-label={me.team.name} aria-describedby={host ? addressId : undefined} className="absolute top-2 left-full z-30 ml-2 w-64 rounded-xl border border-line bg-surface p-1.5 shadow-lg" data-testid="team-dropdown">
+        <div ref={menu} role="menu" aria-label={me.team.name} aria-describedby={host ? addressId : undefined} className="absolute top-2 left-full z-30 ml-2 w-64 rounded-xl border border-line-soft bg-surface p-1.5 shadow-pop animate-pop-in" data-testid="team-dropdown">
           {/* the team, as a new device would look for it: its logo, its whole name (the button above may cut it) and its
               address (Settings › 앱 has the copy button) */}
           <div className="flex items-center gap-2.5 px-2.5 pt-1 pb-2" data-testid="team-menu-head">

@@ -2,15 +2,13 @@
 // Drive-model Share dialog (components/chat/ChatShareDialog.tsx) at 1440 and 390 px wide. Every exit: Save is off with
 // no change; a pick says "new"; ✕ on a saved row strikes it out with Undo; ✕/Esc with unsaved changes asks "Discard
 // changes?" (Keep editing keeps the picks, Discard leaves); a failed save keeps the picks with the error above the
-// button; one press (QA TC-3092): what is at stake shows in place while picking, with "Show answers ›" (the widening
-// list, the chat as its target; on a phone an answer opens on the same screen and "‹ Back to sharing" brings the dialog
-// back with the picks), the button stays Share; nothing at stake: no box; a failed preview: a grey line, then the
-// server's check in place and Share again. The person it is shared with finds it in their list and in Activity ("Olga shared a chat with you" with its
+// button; one press (docs/decisions/20261210-answer-share-just-sends.md, the owner 2026-12-10): no check is asked and
+// nothing warns, Share saves at once, its toast has Undo (the people as before) and Copy link. The person it is shared with finds it in their list and in Activity ("Olga shared a chat with you" with its
 // title), continues it, hides it from their list (opening it brings it back), and sees "This chat is no longer shared
 // with you" with Go to Home when taken out while it is open. A personal project's chat explains and offers Move, after
 // which the dialog opens again; the admin's delete-account dialog counts the person's shared chats. axe on each dialog.
-// The mock (test/mock/server.ts "chats shared with people and groups"): POST /__test/chat-share {confirm, fail, previewFail}, POST
-// /__test/widening {items}.
+// The mock (test/mock/server.ts "chats shared with people and groups"): POST /__test/chat-share {confirm, fail,
+// filesNotCopied}.
 import fs from 'node:fs'
 import path from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
@@ -118,7 +116,11 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       await page.getByTestId('chat-share-save').click()
       await expect(page.getByTestId('toast').filter({ hasText: '1명과 공유했어요' })).toBeVisible()
       await expect(page.getByRole('dialog')).toHaveCount(0)
-      await expect(page.getByTestId('chat-shared')).toBeVisible()
+      // a phone header keeps one of the two people marks: the Share icon (decision 20261210-group-chat-polish.md)
+      if (isPhone(page)) {
+        await expect(page.getByTestId('chat-share')).toBeVisible()
+        await expect(page.getByTestId('chat-shared')).toHaveCount(0)
+      } else await expect(page.getByTestId('chat-shared')).toBeVisible()
       // the creator's line under the box opens the dialog again
       const line = page.getByTestId(isPhone(page) ? 'composer-phone-footer' : 'composer-footer').getByTestId('who-sees')
       await expect(line).toContainText('2명이 이 채팅을 볼 수 있어요')
@@ -150,7 +152,7 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       await expect(bob.getByTestId('chat-hide')).toBeVisible()
       await expect(bob.getByTestId('chat-continue-privately')).toBeVisible()
       await bob.keyboard.press('Escape')
-      await bob.getByTestId('composer-input').fill('Bob 질문이에요')
+      await bob.getByTestId('composer-input').fill('@트리나 Bob 질문이에요')
       await bob.getByTestId('send').click()
       await expect(bob.getByTestId('assistant-message')).toHaveCount(2)
       await expect(bob.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done')
@@ -212,50 +214,34 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       await expect(page.getByTestId('chat-shared')).toHaveCount(0)
     })
 
-    test('one press: what is at stake shows while picking (memories, files, places, my earlier files), its list; Share once', async ({ page }) => {
+    test('one press (the owner, 2026-12-10): no pending line or warning, even with something at stake; Share once; Undo takes Bob out again', async ({ page, browser }) => {
       await reset(page)
       await signIn(page)
       const w = await world(page)
+      // what the old check would have warned about: nothing of it shows now
       await page.request.post('/__test/chat-share', { headers: H, data: { confirm: { memoryAnswers: 2, fileAnswers: 1, places: [{ kind: 'mine' }], earlierFiles: 2 }, filesNotCopied: 1 } })
-      await page.request.post('/__test/widening', { headers: H, data: { items: [
-        { chatId: w.chatId, chatTitle: 'Q3 budget questions', messageId: w.answerId, at: '2026-11-12T03:00:00.000Z', askedBy: { id: 'olga', name: 'Olga' }, preview: 'The finance draft puts Q3 spend at 41 % over plan', places: [{ name: 'Finance › Board pack' }, { hidden: true }], missedBy: ['Bob'] },
-      ] } })
       const dialog = await openShare(page, w.chatId)
       await pick(page, 'Bob', 'bob')
-      // in place, before any press: specific, the button as it always is
-      const warning = dialog.getByTestId('chat-share-warning')
-      await expect(warning.getByTestId('chat-share-warning-lines')).toHaveText('Bob 님이 못 여는 곳을 참고한 답이 있어요 · 개인 메모리, 파일, 내 파일')
-      // a first share: the files I attached from my computer go with it (S6, TC-1413), one grey line
-      await expect(dialog.getByTestId('chat-share-files')).toHaveText('내가 첨부한 파일 2개도 이 사람들이 볼 수 있게 돼요.')
       await expect(dialog.getByTestId('chat-share-save')).toHaveText('공유')
       await expect(dialog.getByTestId('chat-share-save')).toBeEnabled()
-      await audit(page, 'share dialog, warning in place')
-      if (process.env.SHOTS_DIR) await shots(page, `3092-${vp.name}-warning`)
-      await dialog.getByTestId('chat-share-warning-show').click()
-      await expect(page.getByTestId('widening-list')).toBeVisible()
-      await expect(page.getByTestId('widening-list-title')).toContainText('Bob')
-      const item = page.getByTestId(`widening-item-${w.answerId}`)
-      await expect(item).toContainText('Finance › Board pack')
-      // the list is about this one chat: no chat title on its items
-      await expect(item.getByTestId('widening-item-chat')).toHaveCount(0)
-      await audit(page, 'share dialog, widening list')
-      if (isPhone(page)) {
-        // a phone: the answer on this screen, then "‹ Back to sharing": the dialog again on the list, the pick kept
-        await item.getByTestId('widening-item-open').click()
-        await expect(page).toHaveURL(new RegExp(`/c/${w.chatId}\\?answer=`))
-        await page.getByTestId('back-to-sharing').click()
-        await expect(page.getByTestId('widening-list')).toBeVisible()
-      } else await expect(item.getByTestId('widening-item-open')).toHaveAttribute('target', '_blank')
-      await page.getByTestId('widening-list-back').click()
-      await expect(page.getByTestId('participant-user-bob')).toHaveAttribute('data-state', 'new')
-      await expect(page.getByTestId('chat-share-warning')).toBeVisible()
-      // one press
-      await page.getByTestId('chat-share-save').click()
-      await expect(page.getByTestId('toast').filter({ hasText: '1명과 공유했어요' })).toBeVisible()
-      // and what could not go with it, after the save
+      for (const id of ['chat-share-warning', 'chat-share-grey', 'chat-share-changed']) await expect(dialog.getByTestId(id)).toHaveCount(0)
+      await expect(dialog.getByText('아직 이 채팅을 확인하지 못했어요', { exact: false })).toHaveCount(0)
+      await audit(page, 'share dialog, a pick, no check')
+      if (process.env.SHOTS_DIR) await shots(page, `just-share-${vp.name}`)
+      await dialog.getByTestId('chat-share-save').click()
+      const toast = page.getByTestId('toast').filter({ hasText: '1명과 공유했어요' })
+      await expect(toast).toBeVisible()
+      // what could not go with it, after the save
       await expect(page.getByTestId('toast').filter({ hasText: '전에 첨부한 파일 1개는 공유하지 못했어요' })).toBeVisible()
+      await expect(toast.getByTestId('toast-link-2')).toHaveText('링크 복사')
+      const b = await as(browser, BOB)
+      await expect.poll(async () => (await b.request.get(`/api/chats/${w.chatId}`)).status()).toBe(200)
+      // Undo: who saw it before (only me): Bob loses it again
+      await toast.getByTestId('toast-link').click()
+      await expect(page.getByTestId('toast').filter({ hasText: '되돌렸어요' })).toBeVisible()
+      await expect.poll(async () => (await b.request.get(`/api/chats/${w.chatId}`)).status()).toBe(404)
+      await b.context().close()
     })
-
     test('nothing at stake: no box, one press; add two and take one out: still one press', async ({ page }) => {
       await reset(page)
       await signIn(page)
@@ -271,23 +257,6 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       await dialog.getByTestId('chat-share-save').click()
       await expect(page.getByTestId('toast').filter({ hasText: '1명과 공유했어요' })).toBeVisible()
       await expect(page.getByRole('dialog')).toHaveCount(0)
-    })
-
-    test('the preview failed: a grey line; Share brings the check in place, never a silent share; Share again', async ({ page }) => {
-      await reset(page)
-      await signIn(page)
-      const w = await world(page)
-      await page.request.post('/__test/chat-share', { headers: H, data: { confirm: { accountAnswers: 1, roomsUnseen: true }, previewFail: 1 } })
-      const dialog = await openShare(page, w.chatId)
-      await pick(page, 'Bob', 'bob')
-      await expect(dialog.getByTestId('chat-share-grey')).toHaveText('아직 이 채팅을 확인하지 못했어요. 공유하기 전에 무엇이 공개되는지 보여 드릴게요.')
-      await dialog.getByTestId('chat-share-save').click()
-      await expect(dialog.getByTestId('chat-share-warning-lines')).toHaveText('Bob 님이 못 여는 곳을 참고한 답이 있어요 · 개인 계정, 채널')
-      await expect(dialog.getByTestId('chat-share-changed')).toHaveText('내용을 확인하고 공유를 한 번 더 눌러 주세요.')
-      await expect(dialog.getByTestId('chat-share-save')).toHaveText('공유')
-      await expect(page.getByTestId('chat-shared')).toHaveCount(0)
-      await dialog.getByTestId('chat-share-save').click()
-      await expect(page.getByTestId('toast').filter({ hasText: '1명과 공유했어요' })).toBeVisible()
     })
 
     test('Bob hides it from his list (opening it brings it back); taken out while it is open, he is told and goes Home', async ({ page, browser }) => {
@@ -461,7 +430,8 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       await bob.context().close()
       expect((await page.request.patch('/api/admin/users/bob', { headers: H, data: { status: 'disabled' } })).ok()).toBeTruthy()
       await page.goto(`/c/${s.chatId}`)
-      await expect(page.getByTestId('who-sees')).toHaveText('Bob님이 나와 공유한 채팅이에요. 지금은 다른 사람은 볼 수 없어요.')
+      // (the box's own footer: a phone has its own line under the box, as the share test above reads it)
+      await expect(page.getByTestId(isPhone(page) ? 'composer-phone-footer' : 'composer-footer').getByTestId('who-sees')).toHaveText('Bob님이 나와 공유한 채팅이에요. 지금은 다른 사람은 볼 수 없어요.')
       if (process.env.SHOTS_DIR) await shots(page, `2263-footer-${vp.name}`)
     })
   })
@@ -476,17 +446,13 @@ test.describe('the Share dialog\'s buttons at 390 in every language', () => {
       await reset(page, { teamLocale: locale, usersFollowTeam: true })
       await signIn(page)
       const w = await chatOf(page, 'Q3 budget questions')
-      // something at stake: the warning shows in place while picking
-      expect((await page.request.post('/__test/chat-share', { headers: H, data: { confirm: { memoryAnswers: 2, fileAnswers: 3, places: [{ kind: 'mine' }] } } })).ok()).toBeTruthy()
       await page.goto(`/c/${w.chatId}`)
       await expect(page.getByTestId('assistant-message')).toHaveAttribute('data-status', 'done')
       await page.getByTestId('chat-share').click()
       const dialog = page.getByRole('dialog')
       await page.getByTestId('chat-share-picker-search').fill('Bob')
       await page.getByTestId('participant-add-user-bob').click()
-      await expect(dialog.getByTestId('chat-share-warning')).toBeVisible()
-      // the warning stays inside the sheet (no sideways scroll)
-      expect(await dialog.getByTestId('chat-share-warning').evaluate((b) => b.getBoundingClientRect().right <= window.innerWidth && b.scrollWidth <= b.clientWidth + 1)).toBe(true)
+      await expect(dialog.getByTestId('chat-share-save')).toBeEnabled()
       for (const id of ['chat-share-save', 'chat-share-cancel']) {
         const fits = await dialog.getByTestId(id).evaluate((b) => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().right <= window.innerWidth)
         expect({ locale, id, fits }).toEqual({ locale, id, fits: true })
@@ -495,7 +461,7 @@ test.describe('the Share dialog\'s buttons at 390 in every language', () => {
       // English and Korean at 1440 too (QA screenshots by hand)
       if (process.env.SHOTS_DIR && (locale === 'en' || locale === 'ko')) {
         await page.setViewportSize({ width: 1440, height: 900 })
-        await expect(dialog.getByTestId('chat-share-warning')).toBeVisible()
+        await expect(dialog.getByTestId('chat-share-save')).toBeVisible()
         await shots(page, `3092-${locale}-1440-share`)
       }
     })

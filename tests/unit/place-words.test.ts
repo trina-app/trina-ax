@@ -11,7 +11,7 @@ db.run('CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT NOT NULL, username TE
 db.run("INSERT INTO users VALUES ('u-bob', 'Bob', 'bob'), ('u-olga', '대표님', 'olga'), ('u-kim1', '김민수', 'minsu.kim'), ('u-kim2', '김민수', 'kms')")
 const at = (p: string, l: 'ko' | 'en' = 'ko') => placeWords(db, p, l, 'u-bob')
 
-test('the top folders as the Files screen says them; the rest by name', () => {
+test('the top folders as Drive says them; the rest by name', () => {
   expect(at('shared/영업/보고서.pptx')).toBe('전사 공유 › 영업 › 보고서.pptx')
   expect(at('groups/영업/브랜드/로고.png')).toBe('부서 › 영업 › 브랜드 › 로고.png')
   expect(at('shared/브랜드/로고.png')).toBe('전사 공유 › 브랜드 › 로고.png')

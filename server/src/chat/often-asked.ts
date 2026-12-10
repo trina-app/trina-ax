@@ -453,7 +453,7 @@ export function storeLists(db: Database, s: Snapshot, items: AiItem[], now = new
   // off, or turned off and on again while the AI wrote (its material is from before): nothing is stored
   if (!getTeamSettings(db).oftenAsked || (getSetting<string>(db, SINCE_KEY) ?? null) !== s.since) return
   const at = now.toISOString()
-  const mine = items.filter((x) => writtenIn(x.text, locale))
+  const mine = items.filter((x) => oneLanguage(x.text, locale))
   db.transaction(() => {
     const put = db.query('INSERT INTO often_asked_items (audience, group_id, text, position, passed_at, locale) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (audience, text) DO UPDATE SET position = excluded.position, passed_at = excluded.passed_at, locale = excluded.locale')
     for (const a of s.audiences) passing(s, a, mine).forEach((p, i) => put.run(a.key, a.groupId, p.text, i, at, locale))
@@ -477,9 +477,11 @@ export function oftenAskedSwitched(db: Database, on: boolean, now = new Date()):
  * does not show which ones are fading), at most 10; none under 3 items. A row from before the language was kept (NULL)
  * is the team's language's. */
 function listOf(db: Database, audience: string, locale: Locale, now: Date): string[] {
-  const rows = db.query('SELECT text FROM often_asked_items WHERE audience = ? AND COALESCE(locale, ?) = ? AND passed_at >= ? ORDER BY position, text LIMIT ?')
-    .all(audience, sentenceLocale(db), locale, iso(now.getTime() - OFTEN_ASKED.holdDays * DAY), OFTEN_ASKED_ITEMS_MAX) as { text: string }[]
-  return rows.length >= OFTEN_ASKED.minItems ? rows.map((r) => r.text) : []
+  const rows = db.query('SELECT text, locale FROM often_asked_items WHERE audience = ? AND COALESCE(locale, ?) = ? AND passed_at >= ? ORDER BY position, text LIMIT ?')
+    .all(audience, sentenceLocale(db), locale, iso(now.getTime() - OFTEN_ASKED.holdDays * DAY), OFTEN_ASKED_ITEMS_MAX) as { text: string; locale: Locale | null }[]
+  // (a row stored in its language before the one-language check: left out as it is read, QA 12-10)
+  const kept = rows.filter((r) => !r.locale || oneLanguage(r.text, r.locale)).map((r) => r.text)
+  return kept.length >= OFTEN_ASKED.minItems ? kept : []
 }
 
 const NONE: OftenAsked = { scope: 'none', items: [] }
@@ -532,6 +534,16 @@ export function writtenIn(text: string, locale: Locale): boolean {
   if (locale === 'ja') return HAS_KANA.test(text)
   if (locale === 'zh') return HAS_HAN.test(text) && !HAS_KANA.test(text) && !HAS_HANGUL.test(text)
   return HAS_LATIN.test(text) && !HAS_HANGUL.test(text) && !HAS_KANA.test(text) && !HAS_HAN.test(text)
+}
+
+/** A suggestion people read in `locale` is in that language alone (QA 12-10: "calendar에 뭐 있어?", "Sheets 만들어 줘",
+ * "connector 확인해 줘" on a Korean home): Korean, Japanese and Chinese with no Latin word but an all-capital acronym
+ * (PDF, CSV, AI), the Latin-script languages with no Korean, kana or Han (writtenIn). Its topic words have to be the
+ * people's own (the word check), so it cannot be translated: a mixed one is left out (fail closed). */
+export function oneLanguage(text: string, locale: Locale): boolean {
+  if (!writtenIn(text, locale)) return false
+  if (locale !== 'ko' && locale !== 'ja' && locale !== 'zh') return true
+  return !(text.match(/[A-Za-z][A-Za-z'-]*/g) ?? []).some((w) => !/^[A-Z0-9]{2,5}s?$/.test(w))
 }
 
 /** Did enough people type lines in this language for a list in it to be possible (every topic word of a sentence must be

@@ -163,7 +163,7 @@ export function AddNamed({ users, groups, taken, list, inputRef, onAdd, inline, 
           role="listbox"
           aria-labelledby={labelId}
           hidden={!open}
-          className={clsx('scroll-thin overflow-y-auto rounded-xl border border-line bg-surface p-1', inline ? 'mt-1 max-h-48' : 'absolute inset-x-0 top-full z-30 mt-1 max-h-56 shadow-lg')}
+          className={clsx('scroll-thin overflow-y-auto rounded-xl border border-line bg-surface p-1', inline ? 'mt-1 max-h-48' : 'absolute inset-x-0 top-full z-30 mt-1 max-h-56 shadow-pop')}
           data-testid="edit-add-list"
         >
           {shown.map((o, i) => (

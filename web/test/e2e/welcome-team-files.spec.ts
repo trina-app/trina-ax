@@ -140,7 +140,7 @@ test('F1 → F2 → F3 (the AI\'s picks ticked, personal apart, nothing of it se
   await personal.getByTestId('team-file-check').uncheck()
   await page.getByTestId('team-files-more-toggle').click()
   await expect(page.getByTestId('team-files-more')).toContainText('misc.txt')
-  await expect(page.getByTestId('team-files-too-big')).toHaveText('50MB가 넘는 파일 1개는 파일 화면에서 올려요')
+  await expect(page.getByTestId('team-files-too-big')).toHaveText('50MB가 넘는 파일 1개는 드라이브에서 올려요')
   await page.getByTestId('team-files-more').getByTestId('team-file-check').check()
   await expect(page.getByTestId('welcome-team-files-upload')).toHaveText('5개 올리기')
   await page.getByTestId('team-files-more').getByTestId('team-file-check').uncheck()

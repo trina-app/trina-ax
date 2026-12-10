@@ -125,9 +125,10 @@ Kembali ke Slack dan ajukan pertanyaan Anda lagi. Mulai sekarang Trina AX langsu
   AX") memakai bahasa Trina AX Anda. Jawabannya sendiri mengikuti bahasa yang Anda pilih untuk jawaban AI.
 - **Seluruh jawaban juga ada di Trina AX.** Jawaban yang panjang dipersingkat di Slack, dengan tautan ke sisanya.
   "Sedang dikerjakan…" juga menyebut akun yang dipakai untuk menjawab, jadi Anda tahu itu akun Anda.
-- **Sebelum Anda mengirim.** Jika jawaban memakai tempat yang tidak bisa dilihat semua orang di tim, seperti folder grup
-  atau folder Anda sendiri, **Kirim ke kanal** meminta konfirmasi lebih dulu, dengan **Tetap kirim** dan **Batal**. Di
-  kanal yang dibagi dengan organisasi lain, jawaban tidak pernah dikirim.
+- **Sekali tekan, terkirim.** **Kirim ke kanal** langsung mengirim jawaban saat Anda menekannya, meskipun jawaban memakai
+  tempat yang tidak bisa dilihat semua orang di tim, seperti folder grup atau folder Anda sendiri: Anda melihat
+  jawabannya sebelum mengirim. Di kanal yang dibagi dengan organisasi lain, dan dari percakapan rahasia, jawaban tidak
+  pernah dikirim.
 
 ## Jika Tambahkan ke Slack tidak ada
 

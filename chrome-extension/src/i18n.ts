@@ -19,11 +19,25 @@ let chosen: Locale | null = null
 /** Speak this team language from now on (null: the browser's). */
 export function useLocale(l: unknown) { chosen = extLocale(l) }
 
-/** One message with $1, $2 filled, in the chosen language, else Chrome's. */
+/** One message with $1, $2 filled, in the chosen language, else Chrome's; product names kept on one line (keepNames).
+ * For the extension's pages only: words sent on as text go through plainSpaces. */
 export function t(key: MessageKey, subs: string[] = []): string {
-  if (!chosen) return koResolveMarks(chrome.i18n.getMessage(key, subs) || key)
-  return fill(MESSAGES[chosen][key], subs)
+  if (!chosen) return keepNames(koResolveMarks(chrome.i18n.getMessage(key, subs) || key))
+  return keepNames(fill(MESSAGES[chosen][key], subs))
 }
+
+const NBSP = ' '
+/** The product's name and "Claude Code" with no-break spaces, and a no-break space before " · " (so "·" never starts a
+ * line): a narrow line breaks at spaces, and keep-all (popup.css) does not stop that, so "Claude | Code" and
+ * "Trina | AX" happened in Korean. */
+export function keepNames(s: string): string {
+  let out = s
+  for (const name of [PRODUCT.displayName, 'Claude Code']) if (name.includes(' ')) out = out.split(name).join(name.replace(/ /g, NBSP))
+  return out.replace(/ ·/g, `${NBSP}·`)
+}
+
+/** words from t() sent on as text (a chat message): plain spaces again */
+export const plainSpaces = (s: string) => s.replace(/ /g, ' ')
 
 /** `{app}` is the product's name; $1.. the values (a "$" in a value stays as it is) */
 export function fill(text: string, subs: string[]): string {

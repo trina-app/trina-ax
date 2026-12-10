@@ -51,9 +51,7 @@ describe('engines', () => {
 
   test('installed + logged in + pinned version -> ok, with models; no model call is made', async () => {
     const r = await admin.call('GET', '/api/admin/engines')
-    expect(r.engines.map((e: any) => [e.id, e.status, e.version, e.authMode])).toEqual([['claude-code', 'ok', CLAUDE_PIN, 'local-login'], ['codex', 'ok', CODEX_PIN, 'local-login'], ['api', 'not_installed', null, 'api-key'],
-      // Local Claude Code runs on the person's computer behind the dev proxy: never on a server without AI connections
-      ['local-claude', 'not_installed', null, 'local-login']])
+    expect(r.engines.map((e: any) => [e.id, e.status, e.version, e.authMode])).toEqual([['claude-code', 'ok', CLAUDE_PIN, 'local-login'], ['codex', 'ok', CODEX_PIN, 'local-login'], ['api', 'not_installed', null, 'api-key']])
     expect(r.engines[0].models.map((m: any) => m.id)).toEqual(['opus', 'sonnet', 'haiku'])
     expect(r.engines[1].models).toEqual([{ id: 'gpt-x', label: 'GPT-X' }])
     expect(r).toMatchObject({ defaultEngine: 'claude-code', defaultModel: null, concurrency: 3, accounts: [] })

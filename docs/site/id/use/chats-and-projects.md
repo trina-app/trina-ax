@@ -55,15 +55,14 @@ Di komputer, **Trina** di bilah kiri membuka daftar chat Trina Anda di samping h
 |---|---|
 | **Menunggu jawaban Anda** | Hanya tampil selama ada chat yang menunggu jawaban Anda, dan membuka chat itu |
 | **Disematkan** | Chat yang Anda sematkan |
-| **Riwayat Trina** | Semua chat Anda yang lain, yang terbaru di atas. Chat di dalam proyek menampilkan nama proyeknya di ujung barisnya |
+| **Riwayat Trina** | Semua chat Anda yang lain, menurut tanggal, yang terbaru di atas. Chat di dalam proyek menampilkan nama proyeknya di ujung barisnya |
 
 Tanda kecil menunjukkan siapa yang melihat sebuah chat: gembok sebelum judul untuk chat di proyek tim yang hanya Anda lihat, dan
 ikon orang untuk chat yang dibagikan. Chat bersama yang juga ditulisi orang lain menampilkan wajah mereka di ujung barisnya (sampai 3, 2 di
 ponsel); arahkan kursor ke wajah itu untuk melihat namanya. Hal ini sama di riwayat Anda, di halaman proyek, dan di pencarian.
 
 **Trina** di bilah juga membuka chat yang menunggu selama ikonnya menampilkan **?**. Chat yang Anda hapus ada di **Riwayat terhapus**, di
-menu **⋯** di samping **Riwayat Trina**. Tombol filter di bagian atas daftar bisa menampilkan sebagian chat saja, misalnya
-chat yang sedang menjawab atau menunggu Anda. Proyek Anda punya tempat sendiri: **Proyek** di bilah kiri.
+menu **⋯** di samping **Riwayat Trina**. Proyek Anda punya tempat sendiri: **Proyek** di bilah kiri.
 
 Di ponsel, tab **Trina** terbuka di Beranda. **☰** di bagian atas membuka riwayat Anda: **Cari**, **Terjadwal**, **Skill
 tim**, lalu **Riwayat Trina** (chat yang disematkan lebih dulu, lalu yang terbaru, per tanggal), serta **Atur status** dan
@@ -132,10 +131,9 @@ Tekan **Bagikan** (**Simpan** jika chat sudah pernah dibagikan). Jika Anda kelua
 
 ![Dialog Bagikan pada chat: Add people and groups, lalu People with access dengan Jordan Lee (Started this chat) dan Priya Nair dengan ✕, catatan bahwa semua orang di sini melihat seluruh chat, dan Save](../../images/chats/share-dialog.webp "Membagikan chat")
 
-- **Sebelum orang baru ditambahkan**, aplikasi memeriksa apa yang akan mulai mereka lihat. Jika chat memakai tempat yang tidak bisa
-  dibuka sebagian dari mereka, aplikasi menyebutkannya, misalnya "1 orang tidak bisa membuka sebagian yang dipakai chat ini: groups/Marketing/". Jika aplikasi
-  menyebut jawaban ("2 jawaban di sini memakai tempat yang tidak bisa dibuka Priya"), **Lihat jawaban** menampilkan daftarnya. **Tetap bagikan** membagikan
-  chat; **Batal** membiarkannya seperti semula.
+- **Sekali tekan.** **Bagikan** langsung membagikan chat, juga saat jawaban masih ditulis: orang yang Anda tambahkan
+  mendapat sisanya saat muncul. Pemberitahuan bahwa chat sudah dibagikan punya **Urungkan**, yang mengembalikan siapa yang
+  bisa melihatnya sebelumnya, dan **Salin tautan**. **Batal** membiarkannya seperti semula.
 - **File.** File yang Anda lampirkan dari komputer sebelum membagikan menjadi terlihat oleh orang yang Anda tambahkan, dan dialog
   menyebutkan jumlahnya. File yang Anda ubah sejak dilampirkan tetap milik Anda: file itu tidak dihitung, dan orang lain tidak melihatnya.
   Di chat bersama, siapa pun di dalamnya bisa melampirkan file dari komputer (paling besar 50 MB per file): file disimpan bersama chat,
@@ -184,7 +182,6 @@ Tekan **Bagikan** (**Simpan** jika chat sudah pernah dibagikan). Jika Anda kelua
 - Chat di proyek pribadi tetap milik Anda: **Bagikan** menawarkan untuk memindahkannya keluar lebih dulu. Chat di proyek tim dibagikan
   ke anggota proyek (lihat [Proyek](#proyek)).
 
-![Dialog Bagikan setelah menekan Share: Priya Nair ditandai New, peringatan bahwa 1 orang tidak bisa membuka sebagian yang dipakai chat ini (groups/Marketing/), dan tombol Share anyway](../../images/chats/share-warning.webp "Sebelum orang baru ditambahkan")
 
 ![Aktivitas: Jordan Lee membagikan chat dengan Anda, dengan judul chat di bawahnya](../../images/chats/shared-activity.webp "Yang dilihat orang lain di Aktivitas")
 
@@ -227,8 +224,8 @@ Untuk mengajak orang dari luar tim, pilih **Undang tamu** saat Anda menambahkan 
 
 Tombol **✦** di bagian atas percakapan membuka chat samping dengan Trina di sebelahnya. Hanya Anda yang melihat chat ini, dan AI
 menjawab dengan apa yang boleh Anda buka. Jika sebuah jawaban layak dibagikan, **Kirim** di bawahnya menaruhnya di percakapan sebagai pesan
-Anda (**Kirim ke utas** jika Anda bertanya tentang satu pesan). Jika sebagian orang di percakapan tidak bisa membuka file yang dipakai
-jawaban itu, aplikasi memberi tahu Anda dulu dan menunggu persetujuan Anda.
+Anda (**Kirim ke utas** jika Anda bertanya tentang satu pesan). Jawaban langsung terkirim, dan pemberitahuannya menawarkan **Urungkan**.
+File yang ditautkan tetap berupa tautan: orang yang tidak bisa membukanya tetap tidak bisa.
 
 Saat sebuah utas terbuka, **✦** membuka chat samping di sebelah utas itu, dan keduanya tetap terlihat (di jendela kecil,
 percakapan memberi tempat untuk keduanya). Kotak chat samping lalu bertuliskan **Melihat utas ini**: pertanyaan Anda
@@ -273,7 +270,7 @@ Daftar Obrolan punya urutan yang sama di komputer dan di ponsel: **Disematkan**,
 ### Saluran departemen dan foldernya
 
 Setiap departemen (grup di **Admin › Grup**) punya salurannya sendiri. Jika departemen punya folder yang bisa Anda buka,
-bagian atas salurannya menampilkan tombol folder dengan nama departemen: tombol itu membuka folder tersebut di File.
+bagian atas salurannya menampilkan tombol folder dengan nama departemen: tombol itu membuka folder tersebut di Drive.
 
 - **File yang Anda kirim di sana masuk ke folder Lampiran obrolan di folder departemen**, jadi file departemen ada di
   satu tempat. Di samping file, obrolan menunjukkan ke mana file itu masuk, misalnya "Penjualan › Lampiran obrolan".
@@ -281,8 +278,8 @@ bagian atas salurannya menampilkan tombol folder dengan nama departemen: tombol 
   bisa membuka folder itu, jika seseorang di saluran tidak bisa membuka Lampiran obrolan, atau jika Anda hanya bisa
   melihat folder itu. Saluran lalu juga punya **File** yang mencantumkan file-file tersebut.
 - **Menghapus pesan hanya menghapus pesan.** File di folder departemen tetap di sana, dan konfirmasinya menyebut
-  tempatnya; hapus di File jika ingin menghilangkannya.
-- Admin bisa membuka semua folder tim, jadi mereka juga bisa membuka file ini di File meskipun tidak ada di departemen
+  tempatnya; hapus di Drive jika ingin menghilangkannya.
+- Admin bisa membuka semua folder tim, jadi mereka juga bisa membuka file ini di Drive meskipun tidak ada di departemen
   itu. Mereka tidak melihat percakapannya.
 - Orang yang bergabung ke departemen nanti bisa membuka semua file yang sudah ada di Lampiran obrolan-nya, tetapi tidak
   pesan-pesan sebelumnya, sama seperti proyek.
@@ -328,7 +325,7 @@ Mulai chat dari halaman proyek, atau pindahkan chat ke dalamnya dengan **Pindahk
 - Proyek Anda ada di **Proyek**, di bilah kiri dan di tab **Proyek** ponsel: **Proyek tim**
   (orang lain juga melihatnya) dan **Proyek saya** (hanya Anda). Nama proyek membuka halamannya. Chat yang Anda buka dari proyek
   kembali ke proyek itu; chat-chatnya juga ada di **Riwayat Trina** di daftar Trina Anda. Folder tim dan sampahnya ada
-  di **File**.
+  di **Drive**.
 - Proyek punya anggota. Di halaman proyek, **Anggota** menunjukkan siapa saja mereka, dan **Tambah orang** membagikan proyek
   yang selama ini hanya milik Anda. Sebelum menyimpan, aplikasi memberi tahu bahwa mereka bisa melihat dan mengedit file serta instruksinya, bahwa chat Anda
   sejauh ini tetap milik Anda, dan bahwa proyek tidak bisa kembali menjadi hanya milik Anda. Di beberapa tim, hanya owner dan admin yang boleh membagikan
@@ -345,7 +342,7 @@ Mulai chat dari halaman proyek, atau pindahkan chat ke dalamnya dengan **Pindahk
 - **Pindahkan ke sampah** di menu proyek tim memindahkan proyek beserta file-filenya ke sampah. Anggotanya tetap melihat kartunya, bertanda
   **di Sampah**: halamannya menyebutkan siapa yang memindahkannya dan kapan, serta bahwa admin atau pembuatnya bisa memulihkannya. Sampai saat itu, tidak ada yang
   bisa membuka file, chat, atau instruksinya. Admin atau pembuatnya memulihkannya di halamannya atau di
-  **File › Sampah**, tempat proyek itu tampil sebagai satu baris dengan nama proyeknya. **Hapus permanen** hanya untuk admin.
+  **Drive › Sampah**, tempat proyek itu tampil sebagai satu baris dengan nama proyeknya. **Hapus permanen** hanya untuk admin.
 - Instruksi yang tidak sepenuhnya Anda tulis sendiri dianggap konten dari luar. AI bertanya dulu sebelum mengingat apa pun setelah membacanya.
 - **Chat di proyek tim dibagikan ke anggotanya.** Chip kecil setelah **+** di kotak pesan proyek menunjukkan
   siapa yang akan melihat chat yang sedang Anda mulai (misalnya **👥 3 orang**). Tekan chip itu untuk menyimpan chat hanya untuk Anda (**🔒 Hanya
@@ -392,7 +389,7 @@ file proyek: satu daftar orang, satu tempat untuk file.
   mengubah orang-orang proyek). **Bisukan** mematikan notifikasinya; **Keluar dari proyek** keluar dari proyek dan percakapannya.
 - **File yang Anda kirim di sana masuk ke folder Lampiran obrolan proyek**, tempat orang-orang proyek menemukannya di
   halaman File. Orang yang hanya bisa melihat proyek bisa menulis pesan, tetapi tidak bisa menambahkan file.
-- **Menghapus pesan hanya menghapus pesan.** Filenya tetap di Lampiran obrolan proyek; hapus di File jika ingin
+- **Menghapus pesan hanya menghapus pesan.** Filenya tetap di Lampiran obrolan proyek; hapus di Drive jika ingin
   menghilangkannya.
 - Trina di obrolan samping percakapan menyimpan dokumen baru di folder proyek, dan chat AI proyek bisa membaca percakapan itu.
   Keduanya dilihat orang yang sama, jadi tidak ada pertanyaan soal siapa yang bisa melihat.
@@ -431,9 +428,9 @@ berdua, dengan percakapannya sendiri. Pesan langsungnya tetap seperti semula.
 
 ## Menemukan apa saja
 
-Tekan ⌘K (Ctrl+K di Windows) atau pilih **Cari** di bawah **Tanya Trina** untuk menemukan chat, pesan di percakapan Anda, proyek, file, skill, tugas terjadwal, dan koneksi MCP. [Baca tentang pencarian dan pengaturan](settings-and-search.md).
+Tekan ⌘K (Ctrl+K di Windows) atau pilih **Cari** di bawah **Tanya Trina** untuk menemukan chat, pesan di percakapan Anda, proyek, file, skill, dan tugas terjadwal. [Baca tentang pencarian dan pengaturan](settings-and-search.md).
 
-**Berkas yang Anda kirim.** Ketik "Berkas yang Anda kirim" di Pencarian, atau buka dari pemberitahuan, untuk melihat berkas yang Anda kirim di percakapan Anda, yang terbesar lebih dulu, beserta ruang yang dipakainya. Menghapus satu berkas juga menghapus pesan yang dikirim bersamanya, untuk semua orang di percakapan.
+**Berkas yang Anda kirim.** Buka **Pengaturan › Penggunaan**, lalu di **Penyimpanan** pilih **Rapikan berkas yang Anda kirim**, untuk melihat berkas yang Anda kirim di percakapan Anda, yang terbesar lebih dulu, beserta ruang yang dipakainya. Pemberitahuan admin yang meminta orang merapikan berkas, dan pesan bahwa penyimpanan tim penuh, juga membukanya. Menghapus satu berkas juga menghapus pesan yang dikirim bersamanya, untuk semua orang di percakapan.
 
 ## Chat yang dihapus
 

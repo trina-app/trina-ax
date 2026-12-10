@@ -13,7 +13,9 @@ import { reset, signIn } from './helpers'
 import { ROOM_ID, routeRoom } from './rooms-mock'
 
 // the room's answers come from page.route, which a service worker would go around
-test.use({ viewport: { width: 390, height: 844 }, locale: 'en-US', serviceWorkers: 'block' })
+// popups open with a 150ms fade and scale (index.css animate-pop-in): these checks measure and read colours right
+// after a click, so the page runs with reduced motion (no animation; docs/decisions/20261209-ui-polish-t3-chrome.md)
+test.use({ viewport: { width: 390, height: 844 }, locale: 'en-US', serviceWorkers: 'block', reducedMotion: 'reduce' })
 
 type Control = { what: string; w: number; h: number; font: number | null; covered?: true }
 

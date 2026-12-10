@@ -1,7 +1,9 @@
 // How a test moves around the app (docs/AGENTS/plan/20261112-1839-nav-rail.md, phases P6–P7; docs/DECISIONS.md "Projects:
 // a place of their own", "Phones: the 트리나 tab as before the redesign"): the rail with one list panel at a time on
-// computers (트리나 · 대화 · 프로젝트 · 파일 · 활동; the team's logo on top, my photo at the bottom) and the phone's tabs
-// 트리나 · 대화 · 프로젝트 · 파일 · 활동, 나 from the photo (the 트리나 tab is Home's message box, its ☰ opens the history drawer).
+// computers (트리나 · 대화방 · 프로젝트 · 드라이브 · 알림; the team's logo on top, my photo and its menu at the bottom) and the
+// phone's tabs in the same order, 나 from the photo (the 트리나 tab is Home's message box, its ☰ opens
+// the history drawer). Order since docs/decisions/20261209-simple-member-ui.md; no 더보기 since
+// docs/decisions/20261210-remove-more-menu.md (예약 작업 and 팀 스킬: the 트리나 list's rows, the drawer's on a phone).
 //
 // A spec never uses a navigation selector itself (no `rail-*`, panel, `sidebar-*`, `recents-*`, `trina-*` or `tab-*`
 // ids): it asks here, and this file is the one place that knows where each thing is. When an id changes, adapt it here.
@@ -73,6 +75,7 @@ async function openMe(page: Page) {
   const back = page.getByTestId('topbar-back').or(page.getByTestId('chat-back')).or(page.getByTestId('room-back')).first()
   for (let i = 0; i < 4 && !(await photo.isVisible()) && (await back.isVisible()); i++) await back.click()
   if (!(await photo.isVisible())) await tabButton(page, 'ai').click()
+  // the photo opens 나's list (/settings)
   await photo.click()
   await expect(list).toBeVisible()
 }
@@ -86,7 +89,7 @@ export const tabMark = (page: Page, tab: PhoneTab) => page.getByTestId(`tab-${ta
 /** The mark for the AI chats on a phone: on the 트리나 tab. */
 export const phoneAiMark = (page: Page) => page.getByTestId('tab-ai-mark')
 
-/** The 트리나 tab's history drawer (☰ on Home, components/phone/TrinaDrawer.tsx): 검색, 예약 작업, 팀 스킬, the history,
+/** The 트리나 tab's history drawer (☰ on Home, components/phone/TrinaDrawer.tsx): 검색, the history,
  * my status and 삭제한 기록. `openPhoneDrawer` (or `showChats`) opens it. */
 export const phoneTrinaHome = (page: Page) => page.getByTestId('trina-drawer')
 
@@ -146,8 +149,9 @@ export async function openSearch(page: Page) {
   await (await showPanel(page, 'trina')).getByTestId('nav-search').click()
 }
 
-/** The AI's own pages: 예약 작업 and 팀 스킬 (the 트리나 panel's top; the drawer's), 삭제한 기록 (최근 기록's "⋯" on a
- * computer; the drawer's last row on a phone), and every project ('projects': 프로젝트's own place, the rail or the tab). */
+/** 예약 작업 and 팀 스킬 (rows of the 트리나 panel, the 트리나 tab's drawer on a phone: back there since
+ * docs/decisions/20261210-remove-more-menu.md), 삭제한 기록 (최근 기록's "⋯" on a computer; the drawer's last row on a
+ * phone), and every project ('projects': 프로젝트's own place, the rail or the tab). */
 export async function openTrinaRow(page: Page, row: 'scheduled' | 'skills' | 'trash' | 'projects') {
   if (row === 'projects') {
     if (isPhone(page)) await openProjectsTab(page)
@@ -165,7 +169,7 @@ export async function openTrinaRow(page: Page, row: 'scheduled' | 'skills' | 'tr
   } else await p.getByTestId(`nav-${row}`).click()
 }
 
-/** 예약 작업's or 팀 스킬's row (to check it is the lit one): the 트리나 panel's, a phone's drawer's. */
+/** 예약 작업's or 팀 스킬's row (to open it, or to read its count), shown: the 트리나 panel's, or the phone drawer's */
 export async function trinaRowLink(page: Page, row: 'scheduled' | 'skills'): Promise<Locator> {
   if (isPhone(page)) return (await openPhoneDrawer(page)).getByTestId(`nav-${row}`)
   return (await showPanel(page, 'trina')).getByTestId(`nav-${row}`)
@@ -177,8 +181,7 @@ export async function showChats(page: Page) {
   else await showPanel(page, 'trina')
 }
 
-/** The AI's history list (`showChats` first): the Trina list, its filtered view while a filter is on, or a phone
- * drawer's history. Chat rows
+/** The AI's history list (`showChats` first): the Trina list, or a phone drawer's history. Chat rows
  * inside are `li` with a link to `/c/<id>`. */
 export const navChatList = (page: Page) => page.getByTestId('recents-list').or(page.getByTestId('trina-list').filter({ hasNot: page.getByTestId('recents-list') }))
 
@@ -200,16 +203,6 @@ export async function chatRow(page: Page, chat: { id: string } | { title: string
 
 /** The pinned chats' rows in the AI's history (the 트리나 list's 고정 section; most recently pinned first). */
 export const pinnedChats = (page: Page) => navChatList(page).locator('li[data-pinned]')
-
-/** The history's filter (status, last activity, group by, sort): the 트리나 panel's header button, the drawer's.
- * Opens its menu; its items are `recents-view-*` and `recents-<view>-<choice>`. */
-export async function openChatFilter(page: Page) {
-  await showChats(page)
-  await (isPhone(page) ? phoneTrinaHome(page) : panel(page, 'trina')).getByTestId('recents-filter').first().click()
-}
-
-/** The filter's "reset" (shown while a filter is on). */
-export const chatFilterClear = (page: Page) => page.getByTestId('recents-filter-clear')
 
 /** The list panel on a computer (a navigation landmark named by its title), shown: for "it shows up in the list". */
 export async function navLists(page: Page, place: Place = 'trina'): Promise<Locator> {
@@ -267,17 +260,17 @@ export async function openNewConversation(page: Page) {
   await (await showPanel(page, 'chats')).getByTestId('rooms-new-dm').click()
 }
 
-/** Activity's mentions (the one Activity, docs/decisions/20261126-one-activity.md): 활동 and its 멘션 chip (a computer),
- * the 활동 tab and its Mentions tab (a phone). */
+/** 알림's 나를 부른 것 (the mentions of me and Trina's answers; docs/decisions/20261209-simple-member-ui-2.md): 알림 and its
+ * filter (a computer), the 알림 tab and its tab (a phone). */
 export async function openMentions(page: Page) {
   if (isPhone(page)) {
     await openTab(page, 'activity')
     await expect(page).toHaveURL(/\/activity/)
-    await page.getByTestId('activity-tab-mentions').click()
+    await page.getByTestId('activity-tab-calls').click()
     return
   }
   await page.getByTestId('rail-activity').click()
-  await page.getByTestId('activity-chip-mentions').click()
+  await page.getByTestId('activity-chip-calls').click()
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -312,7 +305,7 @@ export async function openNotice(page: Page, text: string | RegExp): Promise<Loc
   return page.getByTestId('activity-opened').getByTestId('notification-item')
 }
 
-/** The 활동 count: the rail's 활동 mark; on a phone the 활동 tab's. */
+/** 알림's count (what calls me): the rail's 알림 mark; on a phone the 알림 tab's. */
 export const activityCount = (page: Page) => page.getByTestId(isPhone(page) ? 'tab-activity-unread' : 'rail-activity-mark')
 
 // ---------------------------------------------------------------------------------------------------------------------

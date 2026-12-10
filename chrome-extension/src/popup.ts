@@ -52,7 +52,7 @@ let probing = true
 let localRenaming: string | null = null
 /** how long after the program answers the popup waits for a running AI app to join before it says to restart one */
 const JOIN_MS = 8000
-/** opened as the first install's one tab (welcome.ts): the choice with one big button, until the person picks */
+/** opened as the first install's one tab (welcome.ts): the choice, until the person picks */
 let welcome: WelcomePick | null = parsePick(location.search)
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { cls?: string } = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
@@ -177,23 +177,34 @@ function renderChoice(s: PopupStatus) {
     el('button', { cls: 'link', textContent: t('teamChoice'), onclick: () => ((teamOpen = true), render(s)) }))
 }
 
-/** The first install's tab: one big button for what this computer has (the desktop app: the team; the Claude Code /
- * Codex connector: that; neither: "Do you have a team?" with the Claude Code path big), the other way as a small link,
- * and Not now, which closes the tab (it never opens again). Picking a way goes on in this tab as in the popup. */
+/** The first install's tab. The desktop app is here (pick team): two equal buttons, Claude Code / Codex first, then the
+ * team (people who use the team come in through the app, which links them by itself, so the team needs no push here).
+ * Else one big button for what this computer has (the Claude Code / Codex connector: that; neither: "Do you have a
+ * team?" with the Claude Code path big) and the other way as a small link. Not now closes the tab (it never opens
+ * again). Picking a way goes on in this tab as in the popup. */
 function renderWelcome(s: PopupStatus, pick: WelcomePick) {
   const go = (team: boolean) => { welcome = null; teamOpen = team; render(s) }
-  const team = pick === 'team'
-  const big = el('button', { cls: 'primary big', textContent: t(team ? 'teamChoice' : 'localChoice'), onclick: () => go(team) })
-  big.dataset.testid = 'welcome-big'
-  const other = el('button', { cls: 'link', textContent: t(team ? 'localChoice' : pick === 'ask' ? 'welcomeHaveTeam' : 'teamChoice'), onclick: () => go(!team) })
-  other.dataset.testid = 'welcome-other'
+  const choice = (team: boolean, testid: string) => {
+    const b = el('button', { cls: 'choice', textContent: t(team ? 'teamChoice' : 'localChoice'), onclick: () => go(team) })
+    b.dataset.testid = testid
+    return b
+  }
+  let ways: HTMLElement[]
+  if (pick === 'team') ways = [choice(false, 'welcome-local'), choice(true, 'welcome-team')]
+  else {
+    const big = el('button', { cls: 'primary big', textContent: t('localChoice'), onclick: () => go(false) })
+    big.dataset.testid = 'welcome-big'
+    const other = el('button', { cls: 'link', textContent: t(pick === 'ask' ? 'welcomeHaveTeam' : 'teamChoice'), onclick: () => go(true) })
+    other.dataset.testid = 'welcome-other'
+    ways = [big, other]
+  }
   const later = el('button', { cls: 'link', textContent: t('welcomeNotNow'), onclick: () => void closeTab() })
   later.dataset.testid = 'welcome-not-now'
   document.title = t('extName')
   app.append(
     el('h1', { textContent: t(pick === 'ask' ? 'welcomeAskTitle' : 'welcomeTitle') }),
-    el('p', { textContent: t(team ? 'welcomeTeamBody' : pick === 'local' ? 'welcomeLocalBody' : 'welcomeAskBody') }),
-    big, other, el('hr'), later, el('p', { cls: 'note', textContent: t('welcomeLater') }),
+    el('p', { textContent: t(pick === 'team' ? 'welcomeTeamBody' : pick === 'local' ? 'welcomeLocalBody' : 'welcomeAskBody') }),
+    ...ways, el('hr'), later, el('p', { cls: 'note', textContent: t('welcomeLater') }),
   )
 }
 

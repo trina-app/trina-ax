@@ -10,9 +10,10 @@ const noop = () => {}
 const ready = { download: '/api/me/export/0190f0b2-0000-7000-8000-000000000001/download', size: 2048, chats: 3 }
 
 describe('Settings › Export', () => {
-  test('a section for members, under Memory; not for guests', () => {
-    const member = settingsTabs(false).map((x) => x.id)
-    expect(member.slice(member.indexOf('memory'), member.indexOf('memory') + 2)).toEqual(['memory', 'export'])
+  test('a section for members, first in the folded 고급 (Phase 1b); not for guests', () => {
+    const member = settingsTabs(false)
+    expect(member.find((x) => x.id === 'export')?.group).toBe('advanced')
+    expect(member.filter((x) => x.group === 'advanced')[0]?.id).toBe('export')
     expect(settingsTabs(false, false, false, true).map((x) => x.id)).not.toContain('export')
   })
 

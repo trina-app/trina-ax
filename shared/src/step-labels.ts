@@ -70,6 +70,7 @@ export const FILE_STEP_VERB: Record<string, T> = {
   promo_video: t('홍보 영상 만들기', 'Make promo video', 'Buat video promosi', "プロモーション動画を作成", "Crear vídeo promocional", "制作宣传视频"),
   promo_video_versions: t('홍보 영상 버전 보기', 'View promo video versions', 'Lihat versi video promosi', 'プロモーション動画のバージョンを見る', 'Ver versiones del vídeo promocional', '查看宣传视频版本'),
   save_promo_video: t('홍보 영상 파일로 저장', 'Save promo video as a file', 'Simpan video promosi sebagai berkas', "プロモーション動画をファイルに保存", "Guardar el vídeo promocional como archivo", "将宣传视频保存为文件"),
+  artifact_doc: t('아티팩트 만들기', 'Make artifact', 'Buat artefak', 'アーティファクトを作成', 'Crear artefacto', '制作工件'),
   intro_deck: t('회사 소개서 만들기', 'Make company profile', 'Buat profil perusahaan', "会社紹介資料を作成", "Crear presentación corporativa", "制作公司介绍"),
   box_shell: t('개발 환경 명령', 'Dev environment command', 'Perintah lingkungan pengembangan', "開発環境のコマンド", "Comando del entorno de desarrollo", "开发环境命令"),
   ask_user: t('질문', 'Question', 'Pertanyaan', "質問", "Pregunta", "提问"),
@@ -515,12 +516,14 @@ function uploadNames(files: unknown): string {
   return ` · ${clip(names.slice(0, 3).join(', '), 90)}${names.length > 3 ? ` +${names.length - 3}` : ''}`
 }
 
-/** Claude Code's own tools, as a person's local Claude Code calls them (Local Claude Code,
- * docs/decisions/20261208-dev-mode-local-claude.md): each takes the verb of our tool that does the same, so its line reads
+/** Claude Code's own tool names, in the steps of answers saved before docs/decisions/20261209-remove-local-claude-code.md
+ * (kept so those answers still read plainly): each takes the verb of our tool that does the same, so its line reads
  * "Read · src/app.ts", never the tool's bare name. Bash and the to-do list have words of their own (CLI_BASH_VERB; the
  * server shows TodoWrite as the answer's checklist). */
 export const CLI_TOOL_VERB: Readonly<Record<string, string>> = { Read: 'read', Write: 'write', Edit: 'edit', MultiEdit: 'edit', NotebookEdit: 'edit', Grep: 'grep', Glob: 'glob', LS: 'list', WebFetch: 'web_fetch' }
 export const CLI_BASH_VERB: T = t('명령 실행', 'Run', 'Jalankan', "実行", "Ejecutar", "运行")
+/** Claude Code's AskUserQuestion: its step line (the question card sits under it) */
+export const CLI_ASK_VERB: T = t('질문', 'Question', 'Pertanyaan', "質問", "Pregunta", "提问")
 /** a path for a line: its end kept (the file's name is what matters), the start cut ("…/src/app.ts") */
 const clipPath = (s: unknown, n = 90) => {
   const v = String(s ?? '').replace(/\s+/g, ' ').trim()
@@ -536,7 +539,11 @@ export function stepLabel(tool: string, input: unknown, locale: Locale, browserT
     if (tool === 'file_upload') return verb + uploadNames(a.files)
     return verb + url
   }
-  // Claude Code's own tools (Local Claude Code): our verbs, the path's end kept
+  if (tool === 'AskUserQuestion') {
+    const q = Array.isArray(a.questions) && a.questions[0] && typeof (a.questions[0] as { header?: unknown }).header === 'string' ? (a.questions[0] as { header: string }).header : ''
+    return `${CLI_ASK_VERB[locale]}${q ? ` · ${clip(q, 60)}` : ''}`
+  }
+  // Claude Code's own tool names (older answers): our verbs, the path's end kept
   const cli = CLI_TOOL_VERB[tool]
   if (cli || tool === 'Bash') {
     const v = tool === 'Bash' ? CLI_BASH_VERB[locale] : FILE_STEP_VERB[cli!]![locale]
@@ -620,6 +627,7 @@ export function stepLabel(tool: string, input: unknown, locale: Locale, browserT
     case 'comment_docx': return `${verb} · ${clip(a.file_path, 80)}`
     case 'edit_office': return `${verb} · ${clip(a.output ?? a.file_path, 80)}`
     case 'promo_video': case 'intro_deck': return `${verb} · ${clip(a.title, 80)}`
+    case 'artifact_doc': return a.title ? `${verb} · ${clip(a.title, 80)}` : a.id ? `${verb} · ${clip(a.id, 40)}` : verb!
     case 'save_promo_video': return a.save_as ? `${verb} · ${clip(a.save_as, 80)}` : verb!
     case 'skill': return `${verb} · ${clip(a.name, 80)}`
     case 'move_skill': return `${verb} · ${clip(a.skill, 60)} → ${clip(a.to === 'group' ? a.group ?? a.to : a.to === 'project' ? a.project ?? a.to : a.to, 40)}`

@@ -282,34 +282,42 @@ const TYPED = 'https://docs.example.org/guide'
 describe('while this server does not know its exit address (fail-safe, as before)', () => {
   // (docs/decisions/20261123-do-then-undo.md, the owner's order, confirmed by a security review: an address the person
   // typed opens without the card also while the exit address is unknown; private addresses stay refused after the
-  // lookup. Everything else still asks with no lookup before the card.)
-  test('an address the person typed opens without the card; one they did not type asks, with wording for any server (no "office"); no lookup before the card', async () => {
+  // lookup. docs/decisions/20261210-asks-person-already-asked.md: an address with a public site name follows the normal
+  // rules; one without a site name or with a local name asks with the exit-address card. No lookup before a card.)
+  test('an address the person typed opens without the card; another site asks with the page card, an address number with the exit-address card (no "office"); no lookup before the card', async () => {
     expect(egressOf(h.ctx).known).toBe(false)
     const chat = await chatWith(`please read ${TYPED}`)
     const typed: Asked[] = []
     expect(await gateUrl(h.ctx.db, chat, TYPED, person(null, typed), { egressKnown: false })).toBe('seen')
     expect(typed).toEqual([])
-    const OTHER = 'https://found.example.org/page'
+    const OTHER = 'https://found.example.net/page'
     const asked: Asked[] = []
     lookups.length = 0
     const r = await call('web_fetch', { url: OTHER }, turnIn(chat), person(null, asked))
     expect(r.isError).toBe(true)
     expect(asked).toHaveLength(1)
-    expect(asked[0]!.question).toContain("isn't a device on your network")
-    expect(asked[0]!.question).not.toMatch(/office/i)
+    expect(asked[0]!.question).toContain('The AI wants to open this page.')
     expect(lookups).toEqual([])
-    // still asks while it is unknown: a quoted line someone else wrote, an address number, a random-looking part
-    const quoted = await chatWith(`> https://quoted.example.org/x\nwhat is this?`)
-    for (const [c, u] of [[quoted, 'https://quoted.example.org/x'], [await chatWith('read https://203.0.113.9/x'), 'https://203.0.113.9/x'], [await chatWith('read https://x.example.org/doc/aB3dE5fG7hJ9kL1mN3pQ5rT'), 'https://x.example.org/doc/aB3dE5fG7hJ9kL1mN3pQ5rT']] as const) {
+    const IP = 'https://203.0.113.9/x'
+    const ip: Asked[] = []
+    await gateUrl(h.ctx.db, chat, IP, person(null, ip), { egressKnown: false }).catch(() => {})
+    expect(ip).toHaveLength(1)
+    expect(ip[0]!.question).toContain('It has no site name, so it may lead to a device on your network.')
+    expect(ip[0]!.question).not.toMatch(/office/i)
+    expect(lookups).toEqual([])
+    // still asks while it is unknown: a quoted line someone else wrote, an address number (also typed: only a plain
+    // address with a site name opens by being typed then)
+    const quoted = await chatWith(`> https://quoted.example.net/x\nwhat is this?`)
+    for (const [c, u] of [[quoted, 'https://quoted.example.net/x'], [await chatWith('read https://203.0.113.9/x'), 'https://203.0.113.9/x']] as const) {
       const a: Asked[] = []
       await gateUrl(h.ctx.db, c, u, person(null, a), { egressKnown: false }).catch(() => {})
       expect([u, a.length]).toEqual([u, 1])
     }
     // every language says it without the office
-    for (const L of ['ko', 'id', 'ja', 'es'] as const) {
+    for (const L of ['ko', 'id', 'ja', 'es', 'zh'] as const) {
       const a: Asked[] = []
-      await gateUrl(h.ctx.db, chat, OTHER, person(null, a, { locale: L }), { egressKnown: false }).catch(() => {})
-      expect(a[0]!.question).not.toMatch(/사무실|kantor|オフィス|oficina/)
+      await gateUrl(h.ctx.db, chat, IP, person(null, a, { locale: L }), { egressKnown: false }).catch(() => {})
+      expect(a[0]!.question).not.toMatch(/\uC0AC\uBB34\uC2E4|kantor|\u30AA\u30D5\u30A3\u30B9|oficina|\u529E\u516C/u)
     }
     lookups.length = 0
   })

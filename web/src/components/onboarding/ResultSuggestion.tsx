@@ -1,10 +1,9 @@
 // One suggestion under a result, above the message box (docs/DECISIONS.md "X — Lean onboarding"): at most one line,
 // chosen by state, never two at once. The intro deck's chat is an ordinary chat here (docs/DECISIONS.md "W5": no invite
 // bar under it any more; the invite is a welcome step):
-//   - what the server says for the newest answer (server/src/onboarding/suggestions.ts): the same person ran the
-//     same team skill for the 2nd time → "매주 이 시간에 자동으로 받을까요?" [예약하기], which asks the AI in this chat to
-//     schedule the same request every week at this time (the AI's schedule card is how tasks are made: the person sees
-//     the title, the time and the whole request and confirms there); an owner's or admin's answer that used team files and ran no team skill, when S's
+//   - what the server says for the newest answer (server/src/onboarding/suggestions.ts; the weekly "매주 이 시간에 자동으로
+//     받을까요?" line is gone since docs/decisions/20261209-simple-member-ui.md, Phase 1b: an older server's is not
+//     shown): an owner's or admin's answer that used team files and ran no team skill, when S's
 //     rules let it become one → "이 방식대로 팀 스킬로 만들까요?" [팀 스킬로 만들기], which opens the skill card
 //     (SkillShareCard: the draft, then [팀에 공유] and the invite with that skill; docs/DECISIONS.md "S", "W3": the card
 //     had no entry since the first result shares the pack's own skill).
@@ -19,12 +18,12 @@
 // The promo video from the intro deck (`deck-video`, docs/DECISIONS.md "D2") is not built yet: the server never sends it
 // while DECK_VIDEO_SUGGESTION is off, and this line shows nothing for it.
 import clsx from 'clsx'
-import { CalendarClock, FolderUp, Sparkles, X } from 'lucide-react'
+import { FolderUp, Sparkles, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { SavedSkillDraft, ResultSuggestion as Suggestion } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
-import { useLocale, useT, type MessageKey } from '../../i18n'
+import { useT, type MessageKey } from '../../i18n'
 import type { ViewMessage } from '../../store/thread'
 import { toast } from '../../store/ui'
 import { Button, IconButton, Modal, useMediaQuery } from '../ui'
@@ -34,24 +33,14 @@ import { SkillShareCard } from './SkillShareCard'
 
 /** Each suggestion's line and button (`deck-video` has none yet: it is never shown). */
 const WORDS = {
-  schedule: { text: 'resultTip.schedule.text', act: 'resultTip.schedule.act' },
   'team-skill': { text: 'resultTip.teamSkill.text', act: 'resultTip.teamSkill.act' },
   contribute: { text: 'resultTip.contribute.text', act: 'resultTip.contribute.act' },
-} as const satisfies Record<Exclude<Suggestion['kind'], 'deck-video'>, { text: MessageKey; act: MessageKey }>
+} as const satisfies Record<Exclude<Suggestion['kind'], 'deck-video' | 'schedule'>, { text: MessageKey; act: MessageKey }>
 /** A phone has no folder picking: the member's line offers only the team folder there. */
 const CONTRIBUTE_PHONE = { text: 'resultTip.contribute.textPhone', act: 'resultTip.contribute.actPhone' } as const satisfies { text: MessageKey; act: MessageKey }
 
-/** "매주 수요일 오후 2:30에 …": the weekday and time of now, in the person's language. */
-export function weeklyAt(now: Date, locale: string): { day: string; time: string } {
-  return {
-    day: new Intl.DateTimeFormat(locale, { weekday: 'long' }).format(now),
-    time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).format(now),
-  }
-}
-
-export function ResultSuggestion({ chatId, messages, busy, onSend }: { chatId: string; messages: ViewMessage[]; busy: boolean; onSend: (text: string) => void }) {
+export function ResultSuggestion({ chatId, messages, busy }: { chatId: string; messages: ViewMessage[]; busy: boolean }) {
   const t = useT()
-  const locale = useLocale()
   const phone = useMediaQuery('(max-width: 767.98px)')
   const last = messages.at(-1)
   const answered = !busy && last?.role === 'assistant' && last.status === 'done' && !last.local
@@ -84,7 +73,7 @@ export function ResultSuggestion({ chatId, messages, busy, onSend }: { chatId: s
     </Modal>
   )
   const bar = cardDialog || (contribute && <ContributeSheet folder={contribute.folder} onClose={() => setContribute(null)} />) || null
-  if (!lastId || got?.messageId !== lastId || !got.suggestion || done === lastId || got.suggestion.kind === 'deck-video') return bar
+  if (!lastId || got?.messageId !== lastId || !got.suggestion || done === lastId || got.suggestion.kind === 'deck-video' || got.suggestion.kind === 'schedule') return bar
   const s = got.suggestion
   const act = () => {
     setDone(lastId)
@@ -94,9 +83,6 @@ export function ResultSuggestion({ chatId, messages, busy, onSend }: { chatId: s
       if (phone) return s.folder ? navigate(`/files?path=${encodeURIComponent(s.folder)}`) : undefined
       return setContribute({ folder: s.folder })
     }
-    // the request that made this answer, as the person sent it ("/ad-copy" and the form's lines)
-    const request = messages.find((m) => m.id === last!.parentId)?.content.trim() || `/${s.skill.name}`
-    onSend(t('resultTip.schedule.message', { ...weeklyAt(new Date(), locale), request }))
   }
   const close = () => {
     setDone(lastId)
@@ -104,7 +90,7 @@ export function ResultSuggestion({ chatId, messages, busy, onSend }: { chatId: s
   }
   // a phone without a team folder has nothing to offer here (an older server may still send the line)
   if (s.kind === 'contribute' && phone && !s.folder) return bar
-  const Icon = s.kind === 'team-skill' ? Sparkles : s.kind === 'contribute' ? FolderUp : CalendarClock
+  const Icon = s.kind === 'team-skill' ? Sparkles : FolderUp
   const words = s.kind === 'contribute' && phone ? CONTRIBUTE_PHONE : WORDS[s.kind]
   return (
     <>

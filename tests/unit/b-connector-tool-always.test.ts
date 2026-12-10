@@ -15,6 +15,7 @@ import { FakeServices } from '../lib/fake-services'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
 import { setAccess } from '../../server/src/integrations/connections/store'
 import { updateTeamSettings } from '../../server/src/admin/settings'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(90_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -27,6 +28,8 @@ let projectId: string
 let teamId = ''
 beforeAll(async () => {
   h = await startHarness({ name: 'b-connector-tool-always', askUserTimeoutMs: 3000, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   for (const u of ['alice', 'bob']) { ws[u] = await h.ws(u); await ws[u]!.next('hello') }
   projectId = (await oldProject(h, 'alice', { name: 'Falcon', folderPath: 'projects/falcon', instructions: '' })).id
   await h.api('alice').call(API.updateProject, { params: { id: projectId }, body: { shareChats: true } })
@@ -199,19 +202,21 @@ describe('a read-only connector tool in a shared chat', () => {
 // ask every time (a team account is everyone's). The card says why in plain words, and the app's code is behind
 // "자세히" only, never open on the card. (A personal connection's change gets Always for good: b-shared-chat-connections,
 // c-local-apps-always.)
-describe("a team connection's change in a shared chat (AB4 F3; since 2026-11-30 only one that may destroy or reach others)", () => {
+// Since 2026-12-10 (docs/decisions/20261210-connector-reads-no-ask.md) such a change that reaches nobody, deletes
+// nothing and opens nothing offers Always on a team connection too (per tool, per person, as Claude Code's "don't ask
+// again"); only a delete, a send to others or one that opens the account asks every time.
+describe("a team connection's change in a shared chat (AB4 F3; since 2026-12-10 Always unless it deletes, opens or reaches others)", () => {
   const code = `<!DOCTYPE html><html><body><script>let total = 0\n${'total += 1\n'.repeat(40)}</script></body></html>`
-  test('one plain sentence and why it asks each time; the code behind 자세히; no Always; asked again in a new chat', async () => {
+  test('one plain sentence; the code behind 자세히; Always offered; "Allow once" asks again in a new chat', async () => {
     clear()
     const n = callsOf('create_app')
     for (const chat of [await newShared(), await newShared()]) {
       const r = await askCards('alice', chat.id, via(T('create_app'), { name: 'quote-calculator', code }), (c) => c.options[0]!.value)
       expect(r.cards.length).toBe(1)
       const card = r.cards[0]!
-      expect(card.question).toBe('Create app in Bright Data\n\nThis connection is shared by the team and this change may remove something, open the account to others or send data out, so in a shared chat the AI asks every time.')
+      expect(card.question).toBe('Create app in Bright Data')
       expect(card.question).not.toContain('<!DOCTYPE')
-      expect(card.options.length).toBe(2)
-      expect(card.options.map((o) => o.value)).not.toContain('always')
+      expect(card.options.map((o) => o.value)).toEqual(['allow', 'always', 'all', 'deny'])
       // a team account is everyone's: the labelled lines stay in view, the code by its length, the exact text one click away
       const d = card.details![0]!
       expect(d.hidden).toBeUndefined()
@@ -276,14 +281,13 @@ describe("a team connection's non-destructive change in a shared chat: the perso
     expect(callsOf('run_scraper')).toBe(m)
   })
 
-  test("a tool the service does not mark non-destructive (MCP's default) keeps asking with no Always", async () => {
+  test("a tool the service does not mark at all (MCP's default) goes under the whole connection's Always too, since 2026-12-10", async () => {
     clear()
     await askCards('alice', (await newShared()).id, run('g'), () => 'all')
     const n = callsOf('create_app')
     const r = await askCards('alice', (await newShared()).id, via(T('create_app'), { name: 'x' }), last)
-    expect(r.cards.length).toBe(1)
-    expect(r.cards[0]!.options.map((o) => o.value)).not.toContain('always')
-    expect(callsOf('create_app')).toBe(n)
+    expect(r.cards).toEqual([])
+    expect(callsOf('create_app')).toBe(n + 1)
   })
 })
 
