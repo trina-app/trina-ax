@@ -85,9 +85,9 @@ export function saysChange(said: string, action: 'add' | 'remove' | 'change', ac
 type Kind = 'add' | 'remove' | 'change'
 const KIND_ASK: Record<Kind, RegExp> = { add: ADD_ASK, remove: REMOVE_ASK, change: CHANGE_ASK }
 /** a clause's end: , ; a sentence's end, a new line; and, then, also, plus; dan, lalu; y, e; 그리고; 、。，；！？; 和, 然后 */
-const CLAUSE_END = /[,;!?\n、。，；！？]+|\.(?=\s|$)|\s(?:and|then|also|plus|dan|lalu|y|e)\s|그리고|和|然后/giu
+const CLAUSE_END = /[,;!?\n\u3001\u3002\uFF0C\uFF1B\uFF01\uFF1F]+|\.(?=\s|$)|\s(?:and|then|also|plus|dan|lalu|y|e)\s|\uADF8\uB9AC\uACE0|\u548C|\u7136\u540E/giu
 /** a person left out, the words before it: 빼고, 말고, 대신(에), 제외하고 ("Erin Yoo는 빼고 Bob Lee 추가해줘") */
-const LEFT_OUT_BEFORE = /빼고|말고|대신(?:에)?|제외하고/gu
+const LEFT_OUT_BEFORE = /\uBE7C\uACE0|\uB9D0\uACE0|\uB300\uC2E0(?:\uC5D0)?|\uC81C\uC678\uD558\uACE0/gu
 /** a person left out, the words after it: instead of, except, rather than, but not, not ("add Bob, not Erin") */
 const LEFT_OUT_AFTER = /\b(?:instead\s+of|except(?:\s+for)?|rather\s+than|but\s+not|not)\b/giu
 
@@ -164,7 +164,7 @@ export function actionPart(said: string, action: Kind, kinds: readonly Kind[] = 
  * X에서 / X 폴더 (not 에게), ke / di / dari X, en X. A clause with none may take the folder the message names elsewhere,
  * when it names exactly one (the caller) */
 export const PLACE_IN_CLAUSE = re([
-  '["\'“”‘’«»「」『』`]', '\\S/\\S',
+  '["\'\u201C\u201D\u2018\u2019\u00AB\u00BB\u300C\u300D\u300E\u300F`]', '\\S/\\S',
   '\\b(?:to|in|on|into|from|under|inside)\\s+(?!(?:edit|editor|editing|view|viewer|read|reader|write|writer|be|have|see|open|access)\\b)\\S',
   '\\S(?:\\uC5D0\\uC11C|\\uC5D0(?!\\uAC8C))(?=\\s|$|[,.!?])', '\\s?\\uD3F4\\uB354',
   '\\b(?:ke|di|dari|en)\\s+\\S',
