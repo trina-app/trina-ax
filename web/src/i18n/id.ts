@@ -8385,6 +8385,7 @@ export const id: Record<MessageKey, string> = {
   "notifications.event.chat.thread_mentionNamed": "{name} menyebut Anda di utas di “{title}”.",
   "notifications.event.chat.thread_replyLine": "Membalas di utas.",
   "notifications.event.chat.thread_mentionLine": "Menyebut Anda di utas.",
+  "notifications.event.chat.mentionLine": "Menyebut Anda.",
   "audit.act.chat.thread_reply_deleted": "Balasan dihapus dari utas obrolan",
   "audit.act.chat.people_message_deleted": "Menghapus pesan orang lain di chat bersama",
   "fileShare.holdsFiles": "{n} file",
