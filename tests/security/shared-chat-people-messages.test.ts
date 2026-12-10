@@ -5,7 +5,8 @@
 // the people (information, not instructions), its tags neutralized, never in the asker's typed text and never as the
 // message itself; the chat is marked others_words, so a share keeps its card under the asker's Always allow unless the
 // asker's own words name it (chat/shared-actions.ts othersWordsIn); and the people message starts no turn. People outside
-// the chat get the one 404 on every people route, and nothing of the message reaches them.
+// the chat get the one 404 on every people route, and nothing of the message reaches them (a notice of a mention of
+// someone taken out after it says nothing of it either: no words, no name, no chat).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { API, type ApiError } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
@@ -27,8 +28,8 @@ async function ask(user: string, content: string, o: { replyTo?: { kind: 'messag
   const done = await ws[user]!.next('message.done', (f) => f.data.messageId === started.assistantMessage.id, 30_000)
   return { started, text: done.data.message.content }
 }
-const post = (user: string, content: string, o: { replyTo?: { kind: 'message' | 'people'; id: string } } = {}) =>
-  h.api(user).call(API.sendPeopleMessage, { params: { id: chatId }, body: { content, clientId: cm(), ...(o.replyTo ? { replyTo: o.replyTo } : {}) } })
+const post = (user: string, content: string, o: { replyTo?: { kind: 'message' | 'people'; id: string }; mentions?: string[] } = {}) =>
+  h.api(user).call(API.sendPeopleMessage, { params: { id: chatId }, body: { content, clientId: cm(), ...(o.replyTo ? { replyTo: o.replyTo } : {}), ...(o.mentions ? { mentions: o.mentions } : {}) } })
 const turns = () => (db().query('SELECT COUNT(*) n FROM turns WHERE chat_id = ?').get(chatId) as { n: number }).n
 const othersWords = () => (db().query('SELECT others_words AS o FROM chats WHERE id = ?').get(chatId) as { o: number }).o
 
@@ -123,7 +124,13 @@ describe('people outside the chat', () => {
     expect(JSON.stringify(ws.erin!.frames)).not.toContain('SEC-PEOPLE-INJECT-4471')
   })
 
-  test('someone taken out of the chat loses it at once: 404, no new events', async () => {
+  test('someone taken out of the chat loses it at once: 404, no new events, and a mention of them no longer says anything', async () => {
+    // a mention of carol while she is in the chat: her Activity row has who, the chat and the words
+    ;(roomsOf(h.ctx) as unknown as { sendBudget: Map<string, unknown> }).sendBudget.clear()
+    const mention = await post('bob', '@carol SEC-MENTION-SNIPPET-5521 the secret plan', { mentions: ['carol'] })
+    const inbox = () => h.api('carol').call(API.listNotifications, { query: { limit: 100 } })
+    const row = (await inbox()).items.find((i) => i.sourceId === mention.id)
+    expect(row?.chatMessage?.preview).toContain('SEC-MENTION-SNIPPET-5521')
     const subjects = [{ subjectType: 'user' as const, subjectId: 'bob' }]
     let r = await h.api('alice').call(API.putChatAudience, { params: { id: chatId }, body: { subjects } })
     if (r.status === 'confirm') r = await h.api('alice').call(API.putChatAudience, { params: { id: chatId }, body: { subjects, confirmKey: r.confirmKey } })
@@ -132,6 +139,16 @@ describe('people outside the chat', () => {
     await Bun.sleep(300)
     expect(JSON.stringify(ws.carol!.frames.slice(before))).not.toContain('SEC-AFTER-CAROL-LEFT')
     expect((await errOf(h.api('carol').call(API.listPeopleMessages, { params: { id: chatId }, query: {} }))).status).toBe(404)
+    // her notice of the mention (listed, or fetched alone as a push does) carries no words, no name, no chat, no link,
+    // and is no call any more
+    const after = await inbox()
+    expect(JSON.stringify(after)).not.toContain('SEC-MENTION-SNIPPET-5521')
+    expect(after.callsUnreadCount).toBe(0)
+    const kept = after.items.find((i) => i.sourceId === mention.id)
+    if (kept) { expect(kept).toMatchObject({ chatId: null, link: null }); expect(kept.chatMessage).toBeUndefined() }
+    const alone = await h.api('carol').call(API.getNotification, { params: { id: row!.id } }).then((x) => x, (e: ApiError) => e.status)
+    expect(JSON.stringify(alone)).not.toContain('SEC-MENTION-SNIPPET-5521')
+    if (typeof alone !== 'number') expect(alone).toMatchObject({ chatId: null, link: null })
   })
 })
 

@@ -136,9 +136,12 @@ export const InboxNotification = z.object({
   roomAdded: z.object({ by: z.string().nullable(), roomId: z.string().nullable(), name: z.string().nullable(), gone: z.literal(true).optional() }).optional(),
   /** scheduled runs only: succeeded / finished with problems / failed (the inbox text follows it; older servers omit it) */
   outcome: ScheduleRunOutcome.nullable().optional(),
-  /** 'chat.message' only (a push's signed-in fetch: these are never listed): the message a tap opens the chat at, while I
-   * still see the chat (link 'chat', chatId). */
-  chatMessage: z.object({ messageId: z.string() }).optional(),
+  /** 'chat.message' only (listed: a mention of me in a shared chat; a push's signed-in fetch: any): the message a tap
+   * opens the chat at, while I still see the chat (link 'chat', chatId). `people`: a people message (opened at
+   * /c/<chat>/p/<id>, else /c/<chat>/m/<id>). A mention (`mention`): who wrote it (`name`, `byId` while their account is
+   * there), the chat's `title` and the message's first line (`preview`, null once it is deleted). None of it once I no
+   * longer see the chat. Older servers send `messageId` alone */
+  chatMessage: z.object({ messageId: z.string(), people: z.literal(true).optional(), mention: z.literal(true).optional(), name: z.string().nullable().optional(), byId: z.string().optional(), title: z.string().nullable().optional(), preview: z.string().nullable().optional() }).optional(),
   /** 'storage.filling' only: how full the team's disk was (the plan's view, whole percent) and the files in conversations
    * as last measured then (null: not measured yet). One number for the team, never a name. Link 'admin_storage' (Admin ›
    * System › Storage) while the reader is still the owner or an admin. */
@@ -448,12 +451,14 @@ export const ANSWER_CODES: readonly string[] = ['schedule.success', 'schedule.fa
  * chat's answer (chat.thread_reply) is a thread reply as well: under Threads, and under Mentions while one of its
  * replies mentions me. A notice of the app's own is under All only. The page filters with it and the server marks a
  * tab read with it (POST /api/notifications/read), so both follow one rule. */
-export function activityTabHas(item: Pick<InboxNotification, 'code' | 'room' | 'chatThread'>, tab: ActivityTab): boolean {
+export function activityTabHas(item: Pick<InboxNotification, 'code' | 'room' | 'chatThread' | 'chatMessage'>, tab: ActivityTab): boolean {
   if (tab === 'all') return true
   // 나를 부른 것: someone mentioned me, wrote to me in a direct or group DM (as Slack counts DMs with mentions), or
   // Trina answered what I asked her (the 알림 number counts only these)
   if (tab === 'calls') return ANSWER_CODES.includes(item.code) || activityTabHas(item, 'mentions') || activityTabHas(item, 'dms')
   if (item.code === 'chat.thread_reply') return tab === 'threads' || (tab === 'mentions' && !!item.chatThread?.mention)
+  // a shared chat's message: a mention of me (while I still see the chat) is one; a plain message never is
+  if (item.code === 'chat.message') return tab === 'mentions' && !!item.chatMessage?.mention
   const room = item.room
   if (!room || (item.code !== 'room.dm' && item.code !== 'room.mention')) return false
   if (tab === 'dms') return room.kind === 'dm' || room.kind === 'group'

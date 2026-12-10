@@ -34,7 +34,7 @@ import { datedSql } from '../auth/deletion-requests'
 import { REQUEST_SOURCE, parseRequestSource } from '../devenv/request-outcome'
 import { CHAT_ANSWER_COALESCE_MS, CHAT_ANSWER_PUSH_DELAY_MS, CHAT_CARD_PUSH_DELAY_MS, chatOpenFor, type ChatAnswerKind } from './chat-answers'
 import { fileSharesOf } from '../files/shares'
-import { chatMessageLink } from '../chat/message-notices'
+import { chatMessageNoticeOut } from '../chat/message-notices'
 import { accessRequestsOf } from '../chat/access-requests'
 import { CHAT_THREAD_PUSH_DELAY_MS, chatThreadNoticeOut, threadSummaries } from '../chat/threads'
 
@@ -837,10 +837,7 @@ export class Notifications {
       return { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: open ? n!.chat_id : null, link: open ? 'chat' : null, outcome: null }
     }
     // a person's message in a chat shared with people (what a push opens): the chat and the message while I still see it
-    if (row.event_type === 'chat.message') {
-      const l = chatMessageLink(this.ctx, row.id)
-      return { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: l?.chatId ?? null, link: l ? 'chat' : null, outcome: null, ...(l ? { chatMessage: { messageId: l.messageId } } : {}) }
-    }
+    if (row.event_type === 'chat.message') return chatMessageNoticeOut(this.ctx, { ...row, event_type: 'chat.message' })
     // the handover's: what each row offers is read now (admin/handover-notices.ts)
     if (isHandoverEvent(row.event_type)) return handoverNoticeOut(this.ctx, row)
     // a room notice links to the room (a reply: its thread) and says who wrote what where while the person is still in
@@ -1194,7 +1191,10 @@ export class Notifications {
     const { a } = db.query(`SELECT COUNT(*) a FROM ${LISTED} WHERE user_id=? AND suppressed=0 AND read_at IS NULL AND created_at>=? AND event_type IN (${ANSWER_CODES.map(() => '?').join(',')})`).get(userId, cutoff, ...ANSWER_CODES) as { a: number }
     const threadCalls = (db.query('SELECT * FROM chat_thread_notices WHERE user_id=? AND suppressed=0 AND read_at IS NULL AND created_at>=? AND mention_id IS NOT NULL').all(userId, cutoff) as Row[])
       .filter((r) => activityTabHas(this.out(r), 'calls')).length
-    const callsUnreadCount = a + threadCalls + counted.filter((r) => activityTabHas(this.out(r), 'calls')).length
+    // a shared chat's mention of me (CHAT_MENTIONS) while I still see the chat; a plain message never is one
+    const chatCalls = (db.query(`SELECT * FROM (${CHAT_MENTIONS}) WHERE user_id=? AND suppressed=0 AND read_at IS NULL AND created_at>=?`).all(userId, cutoff) as Row[])
+      .filter((r) => activityTabHas(this.out(r), 'calls')).length
+    const callsUnreadCount = a + threadCalls + chatCalls + counted.filter((r) => activityTabHas(this.out(r), 'calls')).length
     // a "shared with you" notice whose file no longer opens drops out once it is read (docs/decisions/20261120-file-share-gone-notice.md):
     // an unread one stays to say so once; the cursor is the rows', so the next page starts after it either way
     const dropped = new Set([...deleted, ...threadGone].map((x) => x.id))
@@ -1255,6 +1255,8 @@ export class Notifications {
           if (table === 'room_notices' || table === 'chat_thread_notices') continue
           n += db.query(`UPDATE ${table} SET read_at=? WHERE user_id=? AND read_at IS NULL AND suppressed=0 AND created_at>=? AND event_type IN (${answers})`).run(now, userId, cutoff, ...ANSWER_CODES).changes
         }
+        // and the shared chats' mentions of me (CHAT_MENTIONS: every one is a call)
+        for (const table of PUSH_ONLY_TABLES) n += db.query(`UPDATE ${table} SET read_at=? WHERE user_id=? AND read_at IS NULL AND suppressed=0 AND created_at>=? AND mention=1 AND kind='message'`).run(now, userId, cutoff).changes
       }
       // a thread under a shared chat's answer: read as the thread's own read does (chat/threads.ts markRead), my read
       // mark moved up to the notice's reply (never back)

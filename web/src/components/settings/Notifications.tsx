@@ -159,12 +159,31 @@ function roomAddedText(a: NonNullable<InboxNotification['roomAdded']>, t: T): st
   return a.name ? t('notifications.event.room.addedNamed', { name: a.name }) : t('notifications.event.room.added')
 }
 
-/** A chat thread notice as a conversation row's line (Activity, the 활동 panel): the row shows who above or before it
- * and the chat beside it, so the line names neither ("Replied in a thread."), never "QA Member: QA Member replied …". */
-export function chatThreadRowLine(item: Pick<InboxNotification, 'chatThread'>, t: T): string {
+/** A shared chat's conversation row (Activity, the 활동 panel): a reply in a thread under an answer, or a mention of me in
+ * the chat itself (a people message or a message to Trina: 'chat.message' with `chatMessage.mention`) */
+export const isChatConversationRow = (item: Pick<InboxNotification, 'code' | 'chatMessage'>): boolean =>
+  item.code === 'chat.thread_reply' || (item.code === 'chat.message' && !!item.chatMessage?.mention)
+
+/** Who, where and whether it mentions me, of a chat conversation row (isChatConversationRow); `gone`: I no longer see it */
+export function chatRowOf(item: Pick<InboxNotification, 'code' | 'chatThread' | 'chatMessage' | 'chatId'>): { byId?: string; name: string | null; title: string | null; mention: boolean; gone: boolean; preview: string | null } {
+  if (item.code === 'chat.message') {
+    const m = item.chatMessage
+    if (!m || !item.chatId) return { name: null, title: null, mention: false, gone: true, preview: null }
+    return { ...(m.byId ? { byId: m.byId } : {}), name: m.name ?? null, title: m.title ?? null, mention: !!m.mention, gone: false, preview: m.preview ?? null }
+  }
   const th = item.chatThread
-  if (!th || th.gone) return t('notifications.event.chat.thread_replyGone')
-  return t(th.mention ? 'notifications.event.chat.thread_mentionLine' : 'notifications.event.chat.thread_replyLine')
+  if (!th || th.gone) return { name: null, title: null, mention: false, gone: true, preview: null }
+  return { ...(th.byId ? { byId: th.byId } : {}), name: th.name, title: th.title, mention: !!th.mention, gone: false, preview: null }
+}
+
+/** A chat conversation row's line (Activity, the 활동 panel): the row shows who above or before it and the chat beside
+ * it, so the line names neither ("Replied in a thread."), never "QA Member: QA Member replied …". A mention in the chat
+ * itself: its message's first line (the row's @ says it is a mention), "Mentioned you." once it is deleted. */
+export function chatThreadRowLine(item: Pick<InboxNotification, 'code' | 'chatThread' | 'chatMessage' | 'chatId'>, t: T): string {
+  const r = chatRowOf(item)
+  if (r.gone) return t('notifications.event.chat.thread_replyGone')
+  if (item.code === 'chat.message') return r.preview ?? t('notifications.event.chat.mentionLine')
+  return t(r.mention ? 'notifications.event.chat.thread_mentionLine' : 'notifications.event.chat.thread_replyLine')
 }
 
 /** The words of a notice of the app's own. A scheduled run names its task while the task is there (the person's own
@@ -325,7 +344,8 @@ export function noticeFoldKey(item: InboxNotification, t: T, locale: Locale): st
  * rest. Null: nowhere (a source I may no longer read, a notice that only tells), and its row is no link. */
 export function noticeLink(item: InboxNotification): { to: string; testId: string } | null {
   // a message in a shared chat (a mention's row): the chat at that message
-  if (item.link === 'chat' && item.chatId && item.code === 'chat.message' && item.chatMessage?.messageId) return { to: `/c/${encodeURIComponent(item.chatId)}/m/${encodeURIComponent(item.chatMessage.messageId)}`, testId: 'notification-chat-link' }
+  // (a people message: /p/, its own ids; a message of the conversation: /m/)
+  if (item.link === 'chat' && item.chatId && item.code === 'chat.message' && item.chatMessage?.messageId) return { to: `/c/${encodeURIComponent(item.chatId)}/${item.chatMessage.people ? 'p' : 'm'}/${encodeURIComponent(item.chatMessage.messageId)}`, testId: 'notification-chat-link' }
   if (item.link === 'chat' && item.chatId) return { to: `/c/${encodeURIComponent(item.chatId)}`, testId: 'notification-chat-link' }
   // a chat thread's reply opens the thread (/c/<chat>/t/<answer>) while I still see it
   if (item.link === 'chat_thread' && item.chatThread?.chatId && item.chatThread.rootId && !item.chatThread.gone) return { to: `/c/${encodeURIComponent(item.chatThread.chatId)}/t/${encodeURIComponent(item.chatThread.rootId)}`, testId: 'notification-chat-thread-link' }

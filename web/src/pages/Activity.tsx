@@ -35,7 +35,7 @@ import { unreadRooms } from '../components/rail/railBadges'
 import { Button, EmptyState, ErrorNote, IconButton, Skeleton, inputCls, pageColumn, stickyCls, useMediaQuery } from '../components/ui'
 import { PhoneBarAction } from '../components/phone/PhoneBarAction'
 import { Face, isRoomRow, roomNoticeLink, roomRowText, RoomRowFile, startsWithMention, type RoomNotice } from '../components/settings/RoomNoticeRow'
-import { chatThreadRowLine, noticeFoldKey, noticeLink, noticeText } from '../components/settings/Notifications'
+import { chatRowOf, chatThreadRowLine, isChatConversationRow, noticeFoldKey, noticeLink, noticeText } from '../components/settings/Notifications'
 import { HandoverNoticeExtras } from '../components/handover/HandoverNotice'
 import { FileRequestExtras } from '../components/FileRequestNotice'
 import { AccessRequestExtras } from '../components/AccessRequestNotice'
@@ -48,8 +48,9 @@ import { rowName } from '../components/list/List'
 import { Avatar } from '../components/Avatar'
 import { useAvatarOf, usePeopleList } from '../store/people'
 
-/** a reply in a thread under a shared AI chat's answer: a conversation row, as a room thread's */
-export const isChatThreadRow = (item: InboxNotification): boolean => item.code === 'chat.thread_reply'
+/** a reply in a thread under a shared AI chat's answer, or a mention of me in a shared chat: a conversation row, as a
+ * room thread's */
+export const isChatThreadRow = (item: InboxNotification): boolean => isChatConversationRow(item)
 
 type T = ReturnType<typeof useT>
 type Filter = ActivityChip
@@ -293,7 +294,7 @@ function ActivityPage() {
       return `${who} ${where} ${line}`
     }
     // a chat thread's row: who and the chat's title (its line is a sentence around them)
-    if (isChatThreadRow(item) && item.chatThread && !item.chatThread.gone) return `${item.chatThread.name ?? ''} ${item.chatThread.title ?? ''}`
+    if (isChatThreadRow(item)) { const r = chatRowOf(item); if (!r.gone) return `${r.name ?? ''} ${r.title ?? ''} ${r.preview ?? ''}` }
     const text = noticeText(item, t, locale)
     return typeof text === 'string' ? text : ''
   }
@@ -556,21 +557,21 @@ function RoomRow({ item, onOpen }: { item: RoomNotice; onOpen: () => void }) {
  * chat. Opens the thread (/c/<chat>/t/<answer>); one I no longer see says so and opens nothing. */
 function ChatThreadRow({ item, onOpen }: { item: InboxNotification; onOpen: () => void }) {
   const t = useT()
-  const th = item.chatThread
+  const th = chatRowOf(item)
   const unread = !item.readAt
   const link = noticeLink(item)
   usePeopleList() // the photo's version (components/settings/RoomNoticeRow.tsx Face)
-  const user = useAvatarOf(th?.byId && th.name ? { id: th.byId, name: th.name } : null)
+  const user = useAvatarOf(th.byId && th.name ? { id: th.byId, name: th.name } : null)
   const body = <RowBody
     face={user ? <Avatar user={user} size={36} className="mt-0.5" /> : <span aria-hidden className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-hover text-muted"><MessagesSquare size={16} /></span>}
-    who={<bdi data-testid="notification-chat-thread-who">{th?.name ?? aiName(t)}</bdi>}
+    who={<bdi data-testid="notification-chat-thread-who">{th.name ?? aiName(t)}</bdi>}
     iso={item.createdAt}
     unread={unread}
     line={<span className="line-clamp-2" data-testid="notification-text">
-      {th?.mention && !th.gone && <span aria-hidden className="mr-1 font-semibold text-accent-text">@</span>}
+      {th.mention && !th.gone && <span aria-hidden className="mr-1 font-semibold text-accent-text">@</span>}
       {chatThreadRowLine(item, t)}
     </span>}
-    context={th?.title && !th.gone ? <><MessagesSquare size={13} aria-hidden className="shrink-0" /><bdi className="truncate">{th.title}</bdi></> : null}
+    context={th.title && !th.gone ? <><MessagesSquare size={13} aria-hidden className="shrink-0" /><bdi className="truncate">{th.title}</bdi></> : null}
   />
   if (!link) return (
     <li data-testid="notification-item" data-unread={unread ? '' : undefined}>

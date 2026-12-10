@@ -5,7 +5,8 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
 import { CSRF_HEADER, uuidv7 } from '@mycel/shared/api'
-import { reset, signIn } from './helpers'
+import { openRail, reset, signIn } from './helpers'
+import { DICTS } from '../../src/i18n'
 
 const H = { [CSRF_HEADER]: '1' }
 const BOB = { username: 'bob', password: 'bob password 1' }
@@ -460,4 +461,40 @@ test.describe('390, touch', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
     await audit(page, 'group chat 390')
   })
+})
+
+// QA 12-10 (build 1b3997981a): a people message's "@" mention of me is a mention notice: listed under 나를 부른 것 with
+// who and its first line, counted on the rail at once; its row opens the chat at that people message (/c/<chat>/p/<id>),
+// never "That message is no longer here"
+test('1440: a people message mentioning me: 나를 부른 것 with who and its words, the rail\'s number at once; opening it lands on the message', async ({ page, browser }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const ko = DICTS.ko
+  await signIn(page)
+  const { chatId } = await sharedChat(page)
+  await page.goto('/')
+  await expect(page.getByTestId('rail-activity')).toBeVisible()
+  const b = await second(browser, BOB, { width: 1440, height: 900 })
+  // a few plain ones first (no call), then the mention
+  for (const text of ['도장 이미지 찾았어요', '견적서 양식은 이걸로 해요']) expect((await b.page.request.post(`/api/chats/${chatId}/people-messages`, { headers: H, data: { content: text, clientId: uuidv7() } })).status()).toBe(201)
+  const sent = await b.page.request.post(`/api/chats/${chatId}/people-messages`, { headers: H, data: { content: '@Olga 직인 위치 확인 부탁해요', clientId: uuidv7(), mentions: ['olga'] } })
+  expect(sent.status()).toBe(201)
+  const mentionId = ((await sent.json()) as { id: string }).id
+  // the rail's number moves without a reload (notifications.changed)
+  await expect(page.getByTestId('rail-activity-mark')).toHaveAttribute('data-n', '1')
+  await openRail(page, 'activity')
+  await page.getByTestId('activity-chip-calls').click()
+  const row = page.getByTestId('activity-panel-row').filter({ hasText: '직인 위치 확인 부탁해요' })
+  await expect(row).toHaveCount(1)
+  await expect(row.getByTestId('activity-panel-who')).toHaveText('Bob')
+  await expect(row.getByTestId('activity-panel-where')).toHaveText('한빛 견적')
+  await expect(row).toHaveAttribute('data-unread', '')
+  await shot(page, 'people-mention-calls')
+  await row.click()
+  await expect(page).toHaveURL(new RegExp(`/c/${chatId}/p/${mentionId}$`))
+  const target = page.locator(`[data-testid="people-message"][data-message-id="${mentionId}"]`)
+  await expect(target).toBeVisible()
+  await expect(target).toBeInViewport()
+  await expect(page.getByText(ko['share.widenList.gone'])).toHaveCount(0)
+  await shot(page, 'people-mention-landed')
+  await b.ctx.close()
 })

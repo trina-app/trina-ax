@@ -8351,6 +8351,7 @@ export const en: Record<MessageKey, string> = {
   "notifications.event.chat.thread_mentionNamed": "{name} mentioned you in a thread in “{title}”.",
   "notifications.event.chat.thread_replyLine": "Replied in a thread.",
   "notifications.event.chat.thread_mentionLine": "Mentioned you in a thread.",
+  "notifications.event.chat.mentionLine": "Mentioned you.",
   "audit.act.chat.thread_reply_deleted": "Reply deleted from a chat thread",
   "audit.act.chat.people_message_deleted": "Deleted someone's message in a shared chat",
   "fileShare.holdsFiles": "{n, plural, one {# file} other {# files}}",
