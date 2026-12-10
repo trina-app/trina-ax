@@ -8726,7 +8726,6 @@ export const ja: Record<MessageKey, string> = {
   "chat.group.toPeople": "メンバーへ",
   "chat.group.peopleShort": "メンバー",
   "chat.group.notifyDefault": "デフォルト",
-  "chat.group.notifySet": "このチャットの通知: {level}",
   "chat.group.switchName": "送信先: {where}。Tab で切り替え",
   "chat.group.replyMark": "返信",
   "chat.group.peopleHint": "メンバーに送る · {ai}には聞きません",

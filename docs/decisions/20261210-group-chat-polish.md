@@ -16,8 +16,8 @@
   - The box's switch at phone width shows a short word beside its mark: the AI's name, or "사람들" / "People". To make
     room, the engine picker in a phone's group chat shows only the maker's mark (its accessible name keeps the model).
   - The notice menu lists the three levels, the one in force ticked and the default's level marked "기본값". Picking the
-    default's level goes back to the default (it follows Settings again). A toast says the new level, and the title
-    shows a bell crossed out (끄기) or "@" (멘션만) while my own level is one of those.
+    default's level goes back to the default (it follows Settings again). The menu's tick says the new level (no toast,
+    reviewer cut), and the title shows a bell crossed out while my own level is 끄기 (멘션만 has no mark).
   - The chat's title menu, what left it and where it is now (the server and its routes are unchanged):
     - "Open in the app": not in a shared chat's menu (still in my own chats' menu, a project's and a room's).
     - "Copy link": not in the menu of a chat I shared with people, where the header's Share opens a dialog with "Copy

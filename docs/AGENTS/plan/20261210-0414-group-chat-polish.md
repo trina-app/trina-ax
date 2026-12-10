@@ -18,8 +18,8 @@ In:
 1. A tapped quote's original is lit for about 1.5 s: a soft background (`data-flash`). A linked answer keeps no look
    (`data-focused`, owner 2026-11-21).
 2. The box's switch at phone width: a short word ("트리나" / "사람들") beside its mark.
-3. The notice menu: the three levels, the default marked on its level; a choice says so in a toast, and the chat's title
-   shows a bell-off or @ mark while my own level is off or mentions.
+3. The notice menu: the three levels, the default marked on its level; the tick says the choice (no toast), and the chat's
+   title shows a bell-off mark while my own level is off (review: no toast, no @ mark).
 4. The title menu: no "Open in the app" in a shared chat; "Copy link" not where Share (its dialog has Copy link) is
    there; "Hide from my list" only where "Leave" is not offered (one of the two).
 5. A phone's header: the people mark beside the title goes where the Share icon is there (one people icon).
@@ -30,7 +30,7 @@ Out: the people-mention notice link (another PR); the rail and More menu (anothe
 
 1. CSS for `[data-flash]`; the quote jump sets it.
 2. AddressSwitch short words (6 languages).
-3. ChatNotifyMenu: default level (own: from my notification preferences and the chat's kind); toast; the title's mark.
+3. ChatNotifyMenu: default level (own: from my notification preferences and the chat's kind); the title's bell-off mark.
 4. ChatTitleMenu trims (the server keeps every route: only where the items show changes).
 5. Chat header at phone width.
 6. Unit tests, e2e, screenshots at 1440 and 390.

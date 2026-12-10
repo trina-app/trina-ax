@@ -240,9 +240,9 @@ describe('the notice level (QA of build 1b3997981a)', () => {
     expect(chatDefaultLevel(people, { roomLevel: 'none' })).toBe('off')
     expect(chatDefaultLevel(people, null)).toBe(null)
   })
-  test('the title\'s mark: only my own off or mentions', async () => {
+  test('the title\'s mark: only my own off (mentions only has none)', async () => {
     expect(await html(<ChatNotifyMark chat={{ notifyLevel: 'off', notifyLevelSource: 'own', projectId: null }} />)).toContain('data-level="off"')
-    expect(await html(<ChatNotifyMark chat={{ notifyLevel: 'mentions', notifyLevelSource: 'own', projectId: null }} />)).toContain('data-level="mentions"')
+    expect(await html(<ChatNotifyMark chat={{ notifyLevel: 'mentions', notifyLevelSource: 'own', projectId: null }} />)).not.toContain('chat-notify-mark')
     // a project chat's default (mentions) and my own "all": nothing
     expect(await html(<ChatNotifyMark chat={{ notifyLevel: 'mentions', notifyLevelSource: 'kind_default', projectId: 'p1' }} />)).not.toContain('chat-notify-mark')
     expect(await html(<ChatNotifyMark chat={{ notifyLevel: 'all', notifyLevelSource: 'own', projectId: null }} />)).not.toContain('chat-notify-mark')

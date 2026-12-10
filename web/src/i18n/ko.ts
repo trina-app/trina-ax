@@ -8772,7 +8772,6 @@ export const ko = {
   "chat.group.toPeople": "사람들에게",
   "chat.group.peopleShort": "사람들",
   "chat.group.notifyDefault": "기본값",
-  "chat.group.notifySet": "이 채팅 알림: {level}",
   "chat.group.switchName": "보낼 곳: {where}. Tab으로 바꿔요",
   "chat.group.replyMark": "답장",
   "chat.group.peopleHint": "사람들에게 보내기 · {ai}에게 묻지 않아요",

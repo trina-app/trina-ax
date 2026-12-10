@@ -8770,7 +8770,6 @@ export const id: Record<MessageKey, string> = {
   "chat.group.toPeople": "Ke orang-orang",
   "chat.group.peopleShort": "Orang",
   "chat.group.notifyDefault": "Bawaan",
-  "chat.group.notifySet": "Notifikasi chat ini: {level}",
   "chat.group.switchName": "Kirim ke: {where}. Tab untuk mengganti",
   "chat.group.replyMark": "balasan",
   "chat.group.peopleHint": "Kirim ke orang-orang · {ai} tidak ditanya",

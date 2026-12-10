@@ -10,7 +10,7 @@
 //   - `AskAiChip`: "Ask Trina" under my fresh people message;
 //   - `ChatNotifyMenu`: my notice level for the chat (all, mentions, off), opened from the chat's title menu.
 import clsx from 'clsx'
-import { AlertTriangle, AtSign, BellOff, ChevronDown, Loader2, Users } from 'lucide-react'
+import { AlertTriangle, BellOff, ChevronDown, Loader2, Users } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Chat, ChatNotifyLevel, NotificationPreferences, ReplyQuote, UserRef } from '@mycel/shared/api'
 import { useLocale, useT } from '../../i18n'
@@ -325,8 +325,8 @@ export function chatDefaultLevel(chat: Pick<Chat, 'shared' | 'projectId'>, prefs
 
 /** My level in a group chat (docs/decisions/20261210-shared-chat-group-chat.md; QA of build 1b3997981a): the three
  * levels, the one in force ticked, the default's level marked "기본값". Picking the default's level goes back to the
- * default (it follows Settings again); another is my own choice. A toast says what it is now; the title shows a mark
- * while my own level is off or mentions (ChatNotifyMark). */
+ * default (it follows Settings again); another is my own choice. The menu's tick says what it is now (no toast); the title
+ * shows a bell crossed out while my own level is off (ChatNotifyMark). */
 export function ChatNotifyMenu({ chat, openRequest, onShown, focusBack }: { chat: Chat; openRequest: number; onShown: (c: Chat) => void; focusBack?: () => void }) {
   const t = useT()
   const locale = useLocale()
@@ -350,7 +350,6 @@ export function ChatNotifyMenu({ chat, openRequest, onShown, focusBack }: { chat
       const c = await api.call(API.setChatNotifyLevel, { params: { id: chat.id }, body: { level } })
       useChats.getState().upsertChat(c)
       onShown(c)
-      toast({ level: 'success', text: t('chat.group.notifySet', { level: word(chatLevel(c)) }) })
     } catch (e) {
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
     }
@@ -370,17 +369,17 @@ export function ChatNotifyMenu({ chat, openRequest, onShown, focusBack }: { chat
   )
 }
 
-/** Beside the chat's title while my own level there is off or mentions: a bell crossed out, or "@" */
+/** Beside the chat's title while my own level there is off: a bell crossed out (mentions only has no mark) */
 export function ChatNotifyMark({ chat }: { chat: Pick<Chat, 'notifyLevel' | 'notifyLevelSource' | 'muted' | 'projectId'> }) {
   const t = useT()
   const level = chatLevel(chat)
   const own = chat.notifyLevelSource ? chat.notifyLevelSource === 'own' : !!chat.muted
-  if (!own || level === 'all') return null
-  const label = t('rooms.notify.button', { level: t(`rooms.notify.${level}`) })
+  if (!own || level !== 'off') return null
+  const label = t('rooms.notify.button', { level: t('rooms.notify.off') })
   return (
     <Tooltip label={label}>
       <span role="img" aria-label={label} className="inline-flex shrink-0 text-faint" data-testid="chat-notify-mark" data-level={level}>
-        {level === 'off' ? <BellOff size={14} aria-hidden /> : <AtSign size={14} aria-hidden />}
+        <BellOff size={14} aria-hidden />
       </span>
     </Tooltip>
   )

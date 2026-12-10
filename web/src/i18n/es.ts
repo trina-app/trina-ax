@@ -8726,7 +8726,6 @@ export const es: Record<MessageKey, string> = {
   "chat.group.toPeople": "A las personas",
   "chat.group.peopleShort": "Personas",
   "chat.group.notifyDefault": "Predeterminado",
-  "chat.group.notifySet": "Avisos de este chat: {level}",
   "chat.group.switchName": "Enviar a: {where}. Tab cambia",
   "chat.group.replyMark": "respuesta",
   "chat.group.peopleHint": "Mensaje a las personas · no se pregunta a {ai}",

@@ -386,8 +386,8 @@ test('1440: the title menu\'s 알림: three levels, the default\'s marked 기본
   const req = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/notify-level'))
   await page.getByTestId('chat-notify-off').click()
   expect((await req).postDataJSON()).toEqual({ level: 'off' })
-  // said in a toast, and a bell crossed out after the title
-  await expect(page.getByTestId('toast').last()).toContainText('이 채팅 알림: 끄기')
+  // no toast (the menu's tick says it); a bell crossed out after the title
+  await expect(page.getByTestId('toast')).toHaveCount(0)
   await expect(page.getByTestId('chat-notify-mark')).toHaveAttribute('data-level', 'off')
   await shot(page, 'group-1440-notify-off')
   await page.getByTestId('chat-menu').click()
@@ -398,10 +398,12 @@ test('1440: the title menu\'s 알림: three levels, the default\'s marked 기본
   const mentions = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/notify-level'))
   await page.getByTestId('chat-notify-mentions').click()
   expect((await mentions).postDataJSON()).toEqual({ level: 'mentions' })
-  await expect(page.getByTestId('chat-notify-mark')).toHaveAttribute('data-level', 'mentions')
-  // the default's level: back to the default (level null), and no mark
+  // mentions only: no mark
+  await expect(page.getByTestId('chat-notify-mark')).toHaveCount(0)
   await page.getByTestId('chat-menu').click()
   await page.getByTestId('chat-notify').click()
+  await expect(page.getByTestId('chat-notify-mentions')).toHaveAttribute('aria-checked', 'true')
+  // the default's level: back to the default (level null), and no mark
   const back = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/notify-level'))
   await page.getByTestId('chat-notify-all').click()
   expect((await back).postDataJSON()).toEqual({ level: null })

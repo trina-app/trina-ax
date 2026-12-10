@@ -8698,7 +8698,6 @@ export const zh: Record<MessageKey, string> = {
   "chat.group.toPeople": "发给大家",
   "chat.group.peopleShort": "大家",
   "chat.group.notifyDefault": "默认",
-  "chat.group.notifySet": "此对话的通知：{level}",
   "chat.group.switchName": "发送给：{where}。按 Tab 切换",
   "chat.group.replyMark": "回复",
   "chat.group.peopleHint": "发给大家 · 不会问{ai}",
