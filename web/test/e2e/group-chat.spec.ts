@@ -265,10 +265,10 @@ test('1440: Tab while replying to Trina\'s answer sends the reply to people (the
   await expect(page.getByTestId('address-switch')).toContainText('트리나에게')
   await expect(box(page)).toBeFocused()
   await page.keyboard.press('Tab')
-  // the switch says where the reply goes now; no + for files (people get words only)
+  // the switch says where the reply goes now; the + stays (people get photos and files too)
   await expect(page.getByTestId('address-switch')).toContainText('사람들에게')
   await expect(page.getByTestId('composer-reply')).toBeVisible()
-  await expect(page.getByTestId('attach-button')).toHaveCount(0)
+  await expect(page.getByTestId('attach-button')).toBeVisible()
   await page.keyboard.type('이건 우리끼리 정해요 ')
   // a room picked from "#": people read its name, never the AI's token
   await page.keyboard.type('#디자인')
@@ -286,7 +286,7 @@ test('1440: Tab while replying to Trina\'s answer sends the reply to people (the
   expect(body.content).toMatch(/^이건 우리끼리 정해요 #디자인팀 +방에서요$/)
   expect(body.content).not.toContain('](room:')
   await expect(lastPeople(page).getByTestId('message-quote')).toBeVisible()
-  // the switch stays on people (my pick), the reply's quote is gone; back to Trina, the + is back
+  // the switch stays on people (my pick), the reply's quote is gone; back to Trina, the + is still there
   await expect(page.getByTestId('composer-reply')).toHaveCount(0)
   await page.keyboard.press('Tab')
   await expect(page.getByTestId('address-switch')).toContainText('트리나에게')
@@ -402,8 +402,8 @@ test('a guest whose AI is off writes to people in their own project chat: no swi
   await guest.page.goto(`/c/${chat.id}`)
   await expect(box(guest.page)).toBeVisible()
   await expect(guest.page.getByTestId('address-switch')).toHaveCount(0)
-  // people get words only: no + for files
-  await expect(guest.page.getByTestId('attach-button')).toHaveCount(0)
+  // the + as for anyone writing to people (what it offers follows the guest's upload rule: Chat.shared.canUpload)
+  await expect(guest.page.getByTestId('attach-button')).toBeVisible()
   await write(guest.page, '자료는 내일 보내 드릴게요')
   await guest.page.keyboard.press('Enter')
   await expect(lastPeople(guest.page).getByTestId('people-text')).toHaveText('자료는 내일 보내 드릴게요')

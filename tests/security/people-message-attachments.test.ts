@@ -29,7 +29,7 @@ const db = () => h.ctx.db
 async function upload(user: string, name: string, bytes: Uint8Array, type: string, chat = chatId) {
   const f = new FormData()
   f.set('chatId', chat)
-  f.set('file', new File([bytes], name, { type }))
+  f.set('file', new File([new Uint8Array(bytes)], name, { type }))
   return h.req(user, '/api/uploads', { method: 'POST', body: f })
 }
 async function uploaded(user: string, name: string, bytes: Uint8Array, type: string) {

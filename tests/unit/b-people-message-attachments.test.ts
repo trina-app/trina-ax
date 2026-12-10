@@ -32,7 +32,7 @@ async function ask(user: string, content: string, chat = chatId) {
 async function upload(user: string, name: string, bytes: Uint8Array, type: string) {
   const f = new FormData()
   f.set('chatId', chatId)
-  f.set('file', new File([bytes], name, { type }))
+  f.set('file', new File([new Uint8Array(bytes)], name, { type }))
   const r = await h.req(user, '/api/uploads', { method: 'POST', body: f })
   expect(r.status).toBe(201)
   return (await r.json()) as { id: string; source?: string }
