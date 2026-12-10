@@ -73,20 +73,21 @@ import { AutoModePill, autoModeSaved } from './AutoModePill'
 import { useDemoOut } from '../../store/demo'
 import { desktop } from '../../lib/desktop'
 import { aiName } from '../../lib/tabs'
-import type { Side } from '../../lib/groupChat'
-import { AddressSwitch, ReplyChip } from './GroupChat'
+import { callsAi } from '@mycel/shared'
+import { AiCallButton, AiCallCue, ReplyChip } from './GroupChat'
 import { useChatMentionMenu } from './ChatMentionMenu'
 
 /** effort: the depth (빠르게 · 보통 · 꼼꼼하게); undefined / null = not chosen (the person's or the team's default) */
 export interface EngineChoice { engine: EngineId | undefined; model: string | null | undefined; effort?: Effort | null }
 /** `prepareDraft`: text the app puts in the box (lib/provenance.ts: `base`, the app's own words, by default all of
- * `request`; the person's own message taken back: '') */
-export interface ComposerHandle { prepareDraft: (request: string, base?: string) => void; focus: () => void }
-/** A shared chat as a group chat (docs/decisions/20261210-shared-chat-group-chat.md): the switch's side and its change
- * (Tab in the box switches it), the message a reply quotes (its chip above the text; `replySide`: where that reply goes
- * whatever the switch says), and who "@" may mention (the people who see the chat now). `fixed`: no switch (a guest
- * whose AI is off writes to people only) */
-export interface ComposerGroup { side: Side; onSide: (s: Side) => void; fixed?: boolean; replyTo: ReplyQuote | null; replySide: Side | null; onCancelReply: () => void; people: readonly UserRef[]; meId: string }
+ * `request`; the person's own message taken back: '').
+ * `callAi`: "@Trina " at the start of the box (a reply to her answer), unless the text calls her already. */
+export interface ComposerHandle { prepareDraft: (request: string, base?: string) => void; focus: () => void; callAi: () => void }
+/** A shared chat as a group chat (docs/decisions/20261210-group-chat-at-only.md): "@Trina" in the text sends it to her,
+ * anything else goes to people. `ai`: Trina may be called here (a guest whose AI is off writes to people only: no
+ * "@Trina" in the list, no ✦ button); the message a reply quotes (its chip above the text); who "@" may mention (the
+ * people who see the chat now). */
+export interface ComposerGroup { ai: boolean; replyTo: ReplyQuote | null; onCancelReply: () => void; people: readonly UserRef[]; meId: string }
 
 
 export default function Composer({
@@ -226,9 +227,28 @@ export default function Composer({
   const tokens = roomMenu.ranges.length > 0
   // "@" in a group chat's box: Trina first, then the people who see the chat (ChatMentionMenu.tsx); not while the box
   // answers the AI's question
-  const mention = useChatMentionMenu({ text, setText, input: taRef, people: group?.people ?? [], meId: group?.meId ?? '', enabled: !!group && !answering })
-  // where this send goes as the box shows it (a reply goes its own way); "@Trina" at the start is the page's to read
-  const toPeople = !!group && (group.replySide ?? group.side) === 'people'
+  const mention = useChatMentionMenu({ text, setText, input: taRef, people: group?.people ?? [], meId: group?.meId ?? '', enabled: !!group && !answering, ai: !!group?.ai })
+  // where this send goes as the box shows it: to people unless the text calls Trina (shared/src/chat-send-route.ts)
+  // (her name in every language counts: shared AI_CALL_NAMES; the UI's own too)
+  const aiNames = [aiName(t), t('rooms.aiName')]
+  const calling = !!group && callsAi(text, aiNames)
+  const toPeople = !!group && (!group.ai || !calling)
+  /** "@Trina " in the box: at the start (a reply to her answer) or at the caret (the ✦ button), unless it calls her already */
+  const callAi = (where: 'start' | 'caret') => {
+    const el = taRef.current
+    if (!callsAi(text, aiNames)) {
+      const call = `@${aiName(t)} `
+      const at = where === 'start' ? 0 : el?.selectionStart ?? text.length
+      const before = text.slice(0, at)
+      const pad = before && !/\s$/.test(before) ? ' ' : ''
+      const next = before + pad + call + text.slice(at).replace(/^ /, '')
+      setText(next)
+      const caret = where === 'start' ? next.length : (before + pad + call).length
+      requestAnimationFrame(() => { taRef.current?.focus(); taRef.current?.setSelectionRange(caret, caret) })
+      return
+    }
+    requestAnimationFrame(() => focusAtEnd(taRef.current))
+  }
   const [scrollTop, setScrollTop] = useState(0)
   const [error, setError] = useState<string | null>(null)
   // the error that is the AI limit used up: a known state, shown as a calm notice, never in red (owner rule; QA TC-2491)
@@ -314,7 +334,10 @@ export default function Composer({
     focus() {
       taRef.current?.focus()
     },
-  }), [running, sending, voice.busy])
+    callAi() {
+      callAi('start')
+    },
+  }), [running, sending, voice.busy, text])
 
   useEffect(() => writeDraft(userId, draftId, wired), [userId, wired, draftId])
   useEffect(() => writeDraft(userId, baseKey, base), [userId, base, baseKey])
@@ -329,7 +352,7 @@ export default function Composer({
   const phone = useMediaQuery('(max-width: 767.98px)')
   // free roam with the questions used up: the box says so itself (HN QA 12-05: it kept "Ask anything" while it did not send)
   const demoOut = useDemoOut()
-  const hint = demoOut ? t('demo.free.outPlaceholder') : toPeople && !transcribing ? t('chat.group.peopleHint', { ai: aiName(t) }) : composerHint(t, { transcribing: transcribing ? voice.transcribingText : null, answering: !!answering, waiting: running || later, choice: choiceWaiting, own: placeholder ?? t('composer.placeholder'), phone })
+  const hint = demoOut ? t('demo.free.outPlaceholder') : group && !transcribing && !answering ? t(group.ai ? 'chat.group.placeholder' : 'chat.group.placeholderPeople', { ai: aiName(t) }) : composerHint(t, { transcribing: transcribing ? voice.transcribingText : null, answering: !!answering, waiting: running || later, choice: choiceWaiting, own: placeholder ?? t('composer.placeholder'), phone })
   // back after a recording: the newest words in sight, as they were while recording
   useEndAfterRecording(taRef, voice.recording, voice.busy, text)
 
@@ -477,13 +500,6 @@ export default function Composer({
     : autoPillNode && me?.user?.autoMode === true ? <Zap size={12} aria-hidden className="shrink-0 text-accent" data-testid="auto-mode-mark" /> : null
   const autoPill = !pick && autoOn ? <AutoModePill shared={!!sharedUploads} tag /> : null
   const stacked = !phone || !!card || !!pick || !!tools || (!!autoPill && me?.user?.autoMode === true) || !!group
-  /** Tab in a group chat's box: the other side of the switch (no modifier; a list open takes Tab first) */
-  const switchKey = (e: { key: string; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean; preventDefault: () => void; nativeEvent: { isComposing?: boolean } }): boolean => {
-    if (!group || group.fixed || e.key !== 'Tab' || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return false
-    e.preventDefault()
-    group.onSide((group.replySide ?? group.side) === 'trina' ? 'people' : 'trina')
-    return true
-  }
 
   // attach: the + every message box has (composer/AttachMenu.tsx: its small menu on a computer, the attach sheet on a
   // phone); team files go on by reference
@@ -510,7 +526,7 @@ export default function Composer({
   // named for what it does and what is chosen ("AI 고르기, 지금: 기본 AI"); on a computer the small list
   const enginePicker = pick && (
     <ModelPicker engines={engines ?? []} models={models} current={engine} onPick={pick} modelsOnly={modelsOnly} billing={billing} efforts={effortLevels}
-      teamEffort={teamEffort} defaultEngine={teamEngine} footer={pickerFooter} mark={mark} phone={phone} pill={phone} markOnly={phone && !!group && !group.fixed}
+      teamEffort={teamEffort} defaultEngine={teamEngine} footer={pickerFooter} mark={mark} phone={phone} pill={phone}
       label={engineLabel} name={t('composer.engineNow', { engine: engineLabel })} />
   )
 
@@ -545,7 +561,9 @@ export default function Composer({
         <ComposerFileList files={files} onRemove={removeFile} className="px-4 pt-3" />
         {sharedUploads && <SharedUploadLine files={files} audience={sharedUploads.audience} kind={sharedUploads.kind} className="px-4 pt-2" />}
         {/* a reply's quote (a group chat): above the text, ✕ takes it away */}
-        {group?.replyTo && <ReplyChip q={group.replyTo} onCancel={group.onCancelReply} />}
+        {group?.replyTo && <ReplyChip q={group.replyTo} toAi={group.ai && calling} onCancel={group.onCancelReply} />}
+        {/* where it goes, while the text calls Trina: "✦ Trina will answer"; a guest whose AI is off: she can't be called */}
+        {calling && <AiCallCue can={group.ai} />}
         {!voice.recording && <>
           {skillMenu.menu}
           {roomMenu.list}
@@ -576,8 +594,7 @@ export default function Composer({
             roomMenu.track()
             mention.track()
           }}
-          // Tab switches a group chat's "to Trina / to people" when no list takes it (Shift+Tab still leaves the box)
-          keys={(e) => skillMenu.onKeyDown(e) || roomMenu.onKeyDown(e) || mention.onKeyDown(e) || switchKey(e)}
+          keys={(e) => skillMenu.onKeyDown(e) || roomMenu.onKeyDown(e) || mention.onKeyDown(e)}
           voice={voice}
           onSend={submit}
           pad={pad}
@@ -603,7 +620,7 @@ export default function Composer({
           data-testid="composer-input"
         />
       }
-      start={<>{toPeople ? null : attachControls}{group && !group.fixed && <AddressSwitch side={group.side} onSide={(s) => { group.onSide(s); taRef.current?.focus() }} reply={group.replySide} />}{tools}{autoPill}</>}
+      start={<>{group && !group.ai ? null : attachControls}{group?.ai && <AiCallButton onCall={() => callAi('caret')} />}{tools}{autoPill}</>}
       end={enginePicker}
       send={answering
         ? { kind: 'answer', can: canSend, sending, onSend: submit, testId: 'send-answer' }

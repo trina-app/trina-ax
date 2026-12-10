@@ -138,7 +138,7 @@ const TAB_LABEL: Record<SearchType, MessageKey> = {
 /** The palette's types for this person. A guest: only what they can reach (no team skills, scheduled tasks or
  * services; 프로젝트 only with a project, 기록 only with AI): docs/DECISIONS.md "Search results and Open in Files for
  * guests". Nobody gets the 예약 작업 or MCP type (docs/decisions/20261209-simple-member-ui.md: scheduled tasks are in
- * 더보기 since Phase 1a, AI apps and connectors in Settings since Phase 1b); 전체 still finds both. */
+ * the 트리나 list since docs/decisions/20261210-remove-more-menu.md, AI apps and connectors in Settings since Phase 1b); 전체 still finds both. */
 export const searchTypes = (o: { guest: boolean; guestHasProject: boolean; guestAiOff: boolean }): SearchType[] =>
   o.guest
     ? SEARCH_TYPES.filter((x) => x === 'all' || x === 'rooms' || x === 'files' || (x === 'projects' && o.guestHasProject) || (x === 'chats' && !o.guestAiOff))

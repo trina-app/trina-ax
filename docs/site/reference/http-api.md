@@ -914,7 +914,7 @@ The API serves the Trina AX apps. It is not yet a stable public API for other pr
 |---|---|---|---|
 | `POST` | `/api/link-names` | Signed in | Names for links to things in this app pasted into messages (chats, projects, rooms, file links, folders and files), as the caller: a name only when the caller could open it now with the page's own check; no access and not there both answer name null. At most 50 per request; names only, never paths. |
 
-## Problem reports to the Trina AX team (Settings › About, 👎 under an answer)
+## Problem reports to the Trina AX team (Settings › Apps and about, 👎 under an answer)
 
 | Method | Path | Who | What it does |
 |---|---|---|---|

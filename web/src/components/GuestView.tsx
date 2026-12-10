@@ -109,7 +109,7 @@ export function useGuestHidden(): ReadonlySet<string> {
   useEffect(() => { if (guest && !named) void readProjectList({ minAgeMs: 60_000 }).catch(() => {}) }, [guest]) // eslint-disable-line react-hooks/exhaustive-deps
   const noProjects = named ? !g!.project : listed !== null && listed.size === 0
   const noChats = named && !g!.room && noRooms
-  return useMemo(() => (guest ? new Set(['files', 'more', ...(noProjects ? ['projects'] : []), ...(noAi ? ['ai'] : []), ...(noChats ? ['chats'] : [])]) : NONE), [guest, noProjects, noAi, noChats])
+  return useMemo(() => (guest ? new Set(['files', ...(noProjects ? ['projects'] : []), ...(noAi ? ['ai'] : []), ...(noChats ? ['chats'] : [])]) : NONE), [guest, noProjects, noAi, noChats])
 }
 
 /**
