@@ -1029,7 +1029,7 @@ export function AssistantMessage({
           <div className={clsx('mt-1.5 -ml-1.5 flex flex-wrap items-center gap-1 select-none max-md:gap-0', !isLast && !undoScope && ON_HOVER, inSheet && !branched && !sendHereOn && !undoScope && IN_SHEET)} data-testid="answer-actions">
             {undoScope && <AnswerUndo steps={m.steps} scope={undoScope} />}
             <MessageActions layout="row" actions={copyAction} className={clsx('flex items-center gap-1 max-md:gap-0 md:contents', inSheet && IN_SHEET)} testId="answer-actions-tap" />
-            {/* a group chat: 답장 as a word, the rest under ⋯ (docs/decisions/20261210-shared-chat-group-chat.md) */}
+            {/* a group chat: Reply as a word, the rest under ⋯ (docs/decisions/20261210-shared-chat-group-chat.md) */}
             {group?.onReply && replyAction.length > 0 && <span className={clsx('flex items-center md:contents', inSheet && IN_SHEET)}><ReplyButton label={t('chat.group.reply')} onClick={group.onReply} testId="answer-reply" /></span>}
             {group && groupMore.length > 0 && <span className={clsx('flex items-center md:contents', inSheet && IN_SHEET)}><MoreMenu actions={groupMore} testId="answer-more" /></span>}
             {/* a room's side chat sends the answer to its room or the asked message's thread with one click (SendHere), in
