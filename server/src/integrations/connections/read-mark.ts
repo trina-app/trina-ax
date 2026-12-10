@@ -133,6 +133,10 @@ const STRICT_WORDS = new Set(['send', 'share', 'invite', 'publish', 'forward', '
   'purge', 'wipe', 'destroy', 'trash', 'transfer', 'refund', 'charge', 'pay', 'purchase', 'grant', 'revoke', 'unshare',
   'broadcast', 'tweet', 'dm', 'sms', 'mail', 'email', 'message', 'post', 'upload', 'deploy', 'drop', 'kill', 'terminate', 'cancel', 'buy', 'order'])
 const strictWord = (w: string) => STRICT_WORDS.has(w) || [...STRICT_WORDS].some((v) => w.length > v.length && w.startsWith(v) && /^(s|es|d|ed|ing|er|ers)$/.test(w.slice(v.length)) && !(v === 'post' && w === 'posts'))
+/** Change words that say nothing about what a tool does to anything ("Run Scraper", "start_crawl") */
+const GENERIC_OK = new Set(['run', 'runs', 'start'])
+/** Title words that join a second step */
+const TWO_STEPS = new Set(['and', 'then', 'or', 'plus', 'also'])
 /** The nouns a look-up names that look like a strict word ("linkedin_posts", "get_messages"): strict only as the verb */
 const NOUNISH = new Set(['post', 'posts', 'message', 'messages', 'mail', 'email', 'emails', 'order', 'orders', 'share', 'shares'])
 
@@ -153,12 +157,18 @@ export function readishTool(t: Pick<RemoteTool, 'name' | 'title'> & { inputSchem
   const words = [...nameWords(name), ...nameWords(title)]
   if (!words.some((w) => READISH.has(w))) return false
   const verbAt = (ws: string[], i: number) => i === 0 || (i === 1 && ws.length > 2 && !READISH.has(ws[0]!))
-  for (const ws of [nameWords(name), nameWords(title)]) {
+  const nw = nameWords(name), tw = nameWords(title)
+  // two steps ("fetch_and_merge", "get_or_create"): never a read by its name
+  if (nw.some((w) => JOIN.has(w)) || tw.some((w) => TWO_STEPS.has(w))) return false
+  for (const ws of [nw, tw]) {
     for (let i = 0; i < ws.length; i++) {
       const w = ws[i]!
-      // (a noun unless it is the verb, or comes after a joining word: "scrape_and_email")
-      if (NOUNISH.has(w) && !verbAt(ws, i) && !(i > 0 && JOIN.has(ws[i - 1]!))) continue
+      // (a noun unless it is the verb: "linkedin_posts", "get_messages")
+      if (NOUNISH.has(w) && !verbAt(ws, i)) continue
       if (strictWord(w)) return false
+      // any other change word but a generic one ("run", "start"): not a read by its name ("execute_query", "mark_read")
+      if (GENERIC_OK.has(w)) continue
+      if (CHANGE_WORDS.has(w) || (i === 0 && CHANGE_FIRST.has(w)) || CHANGE_PARTS.some((c) => w.includes(c))) return false
     }
   }
   return !takesRecipient(t.inputSchema)
