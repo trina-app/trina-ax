@@ -215,3 +215,54 @@ describe('provenance of what a turn writes after reading a teammate\'s people me
     expect(tainted(mine)).toBe(0)
   })
 })
+
+// A mention's Activity row says no more than a push may (notifications/push-preview.ts pushPreview): in a confidential
+// chat, or with the server in safe operations, no words and no title; a line holding a secret, a given password or
+// code is no line
+describe('what a mention\'s row may say', () => {
+  const mentionOfBob = async (text: string) => {
+    ;(roomsOf(h.ctx) as unknown as { sendBudget: Map<string, unknown> }).sendBudget.clear()
+    const m = await post('alice', text, { mentions: ['bob'] })
+    const all = await h.api('bob').call(API.listNotifications, { query: { limit: 100 } })
+    const row = all.items.find((i) => i.sourceId === m.id)!
+    expect(row.chatMessage?.mention).toBe(true)
+    return { row, all, alone: await h.api('bob').call(API.getNotification, { params: { id: row.id } }) }
+  }
+
+  test('an open chat: the line; a secret in it: no line', async () => {
+    expect((await mentionOfBob('@bob SEC-OPEN-LINE-8812 see the draft')).row.chatMessage?.preview).toContain('SEC-OPEN-LINE-8812')
+    for (const text of ['@bob wifi password: Tr1na-guest!77', '@bob here is the key sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv', '@bob 인증번호 482913 입니다']) {
+      const r = await mentionOfBob(text)
+      expect(r.row.chatMessage?.preview ?? null).toBeNull()
+      for (const x of [r.all, r.alone]) expect(JSON.stringify(x)).not.toMatch(/Tr1na-guest|AbCdEfGhIjKlMnOpQrStUv|482913/)
+    }
+  })
+
+  test('a chat that became confidential after the mention: no words and no title in the list or alone', async () => {
+    // (a confidential shared chat takes no new message: the mention came before, the chat turned confidential after)
+    db().query("UPDATE chats SET title = 'SEC-CONFIDENTIAL-TITLE-1190' WHERE id = ?").run(chatId)
+    const before = await mentionOfBob('@bob SEC-CONFIDENTIAL-LINE-3307 the numbers')
+    expect(before.row.chatMessage).toMatchObject({ title: 'SEC-CONFIDENTIAL-TITLE-1190' })
+    db().query('INSERT INTO safe_ops_chats (chat_id, material) VALUES (?, 1) ON CONFLICT(chat_id) DO UPDATE SET material = 1').run(chatId)
+    try {
+      const all = await h.api('bob').call(API.listNotifications, { query: { limit: 100 } })
+      const alone = await h.api('bob').call(API.getNotification, { params: { id: before.row.id } })
+      expect(all.items.find((i) => i.id === before.row.id)?.chatMessage).toMatchObject({ preview: null, title: null })
+      // (the mention rows; a 'chat.shared' notice of the same chat is its own row, out of this check)
+      for (const x of [...all.items.filter((i) => i.code === 'chat.message'), alone]) expect(JSON.stringify(x)).not.toMatch(/SEC-CONFIDENTIAL-(LINE-3307|TITLE-1190)/)
+    } finally { db().query('DELETE FROM safe_ops_chats WHERE chat_id = ?').run(chatId) }
+  })
+
+  test('the server in safe operations: no words and no title', async () => {
+    const sent = (await mentionOfBob('@bob SEC-SAFEOPS-LINE-6640 the plan')).row
+    process.env.MYCEL_SAFE_OPS_1A = '1'
+    try {
+      // (safe operations refuse a new message in a shared chat: the mention came before they were turned on)
+      const all = await h.api('bob').call(API.listNotifications, { query: { limit: 100 } })
+      const row = all.items.find((i) => i.id === sent.id)!
+      expect(row.chatMessage).toMatchObject({ preview: null, title: null })
+      const alone = await h.api('bob').call(API.getNotification, { params: { id: row.id } })
+      for (const x of [all, alone]) expect(JSON.stringify(x)).not.toContain('SEC-SAFEOPS-LINE-6640')
+    } finally { delete process.env.MYCEL_SAFE_OPS_1A }
+  })
+})

@@ -30,7 +30,9 @@ import { Audiences, messageView } from './shared'
 import { answerHiddenFrom } from './shared-answers'
 import type { ChatRow } from './store'
 import { ROOM_WORDS } from '../notifications/text'
-import { activeName, chatPlace, previewFiles, pushPreview } from '../notifications/push-preview'
+import { activeName, chatPlace, previewFiles, previewOf, pushPreview, unsafeForPush } from '../notifications/push-preview'
+import { safeOpsEnabled } from '../safe-ops/runner'
+import { confidentialChat } from '../safe-ops/confidential'
 import { plainMarkdown } from '../rooms/inbox'
 import { getChatRuntime } from './runtime'
 import { quoteFor, quotePreview, type ReplyCols } from './reply-quote'
@@ -310,8 +312,15 @@ export function chatMessageNoticeOut(ctx: AppContext, row: { id: string; event_t
     const text = people
       ? (ctx.db.query('SELECT content FROM chat_people_messages WHERE id = ? AND chat_id = ? AND deleted_at IS NULL').get(n.source_id, n.chat_id) as { content: string } | null)?.content
       : (ctx.db.query("SELECT content FROM messages WHERE id = ? AND chat_id = ? AND role = 'user'").get(n.source_id, n.chat_id) as { content: string } | null)?.content
-    const title = c ? plainLabel(redactorFor(ctx, c.user_id).hide(c.title || '')) : ''
-    Object.assign(out, { mention: true as const, name: name ? plainLabel(name, 80) : null, ...(name && n.by_user ? { byId: n.by_user } : {}), title: title || null, preview: text ? plainLabel(text, 200) || null : null })
+    // a confidential chat, or this server in safe operations: no words and no title, as a push's line has none
+    // (push-preview.ts pushPreview); else the first line unless it holds a secret, a given password or code, or a stored
+    // connection key of the writer's or the reader's (unsafeForPush)
+    const closed = confidentialChat(ctx.db, n.chat_id)
+    const hide = closed || safeOpsEnabled()
+    const title = c && !closed ? plainLabel(redactorFor(ctx, c.user_id).hide(c.title || '')) : ''
+    const line = text && !hide ? previewOf(text, 200) : ''
+    const preview = line && !unsafeForPush(ctx, line, n.by_user, n.user_id) ? line : null
+    Object.assign(out, { mention: true as const, name: name ? plainLabel(name, 80) : null, ...(name && n.by_user ? { byId: n.by_user } : {}), title: title || null, preview })
   }
   return { ...base, chatId: n.chat_id, link: 'chat', chatMessage: out }
 }

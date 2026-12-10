@@ -1248,6 +1248,10 @@ export class Notifications {
         // the shared chats' mentions listed there (CHAT_MENTIONS)
         for (const table of PUSH_ONLY_TABLES) n += db.query(`UPDATE ${table} SET read_at=? WHERE user_id=? AND read_at IS NULL AND suppressed=0 AND created_at>=? AND mention=1`).run(now, userId, cutoff).changes
       }
+      // a shared chat's mentions of me (CHAT_MENTIONS) are under 나를 부른 것 and 멘션 (activityTabHas): read there
+      if ((o.tab === 'calls' || o.tab === 'mentions') && o.only !== 'rooms') {
+        for (const table of PUSH_ONLY_TABLES) n += db.query(`UPDATE ${table} SET read_at=? WHERE user_id=? AND read_at IS NULL AND suppressed=0 AND created_at>=? AND mention=1 AND kind='message'`).run(now, userId, cutoff).changes
+      }
       // 나를 부른 것 (calls): Trina's answers to my asks too (activityTabHas), wherever they are kept
       if (o.tab === 'calls' && o.only !== 'rooms') {
         const answers = ANSWER_CODES.map(() => '?').join(',')
@@ -1255,8 +1259,6 @@ export class Notifications {
           if (table === 'room_notices' || table === 'chat_thread_notices') continue
           n += db.query(`UPDATE ${table} SET read_at=? WHERE user_id=? AND read_at IS NULL AND suppressed=0 AND created_at>=? AND event_type IN (${answers})`).run(now, userId, cutoff, ...ANSWER_CODES).changes
         }
-        // and the shared chats' mentions of me (CHAT_MENTIONS: every one is a call)
-        for (const table of PUSH_ONLY_TABLES) n += db.query(`UPDATE ${table} SET read_at=? WHERE user_id=? AND read_at IS NULL AND suppressed=0 AND created_at>=? AND mention=1 AND kind='message'`).run(now, userId, cutoff).changes
       }
       // a thread under a shared chat's answer: read as the thread's own read does (chat/threads.ts markRead), my read
       // mark moved up to the notice's reply (never back)

@@ -266,6 +266,35 @@ describe('notices through chat_notices_all', () => {
     expect(read.items.find((i) => i.id === row.id)?.readAt).not.toBeNull()
   })
 
+  test('멘션 (the mentions tab)\'s "Mark all as read" reads a shared chat\'s mention too', async () => {
+    budget()
+    await h.api('bob').call(API.markAllNotificationsRead, { body: { tab: 'all' } })
+    const m = await post('carol', '@bob MENTIONS-TAB-WORDS', { mentions: ['bob'] })
+    const row = () => h.api('bob').call(API.listNotifications, { query: { limit: 100 } }).then((x) => x.items.find((i) => i.sourceId === m.id)!)
+    expect((await row()).readAt).toBeNull()
+    expect((await h.api('bob').call(API.markAllNotificationsRead, { body: { tab: 'mentions' } })).read).toBeGreaterThanOrEqual(1)
+    expect((await row()).readAt).not.toBeNull()
+    expect((await h.api('bob').call(API.listNotifications, { query: { limit: 100 } })).callsUnreadCount).toBe(0)
+  })
+
+  test('a message to Trina with "@bob" in the middle (the switch on 트리나에게) is a mention for bob: listed, a call, opened at /m/', async () => {
+    budget()
+    await h.api('bob').call(API.markAllNotificationsRead, { body: { tab: 'all' } })
+    const t = await ask('alice', 'summarise this and ask @bob to check the numbers\n' + fake({ say: 'ok' }), { mentions: ['bob'] })
+    const id = t.started.userMessage!.id
+    expect(t.started.userMessage?.mentions).toEqual(['bob'])
+    const inbox = await h.api('bob').call(API.listNotifications, { query: { limit: 100 } })
+    const row = inbox.items.find((i) => i.sourceId === id)!
+    expect(row).toMatchObject({ code: 'chat.message', link: 'chat', chatId, chatMessage: { messageId: id, mention: true, name: 'Alice Kim', byId: 'alice' } })
+    expect(row.chatMessage?.people).toBeUndefined()
+    expect(row.chatMessage?.preview).toContain('ask @bob to check the numbers')
+    expect(activityTabHas(row, 'calls')).toBe(true)
+    expect(inbox.callsUnreadCount).toBe(1)
+    expect(chatMessagePath(h.ctx, row.id)).toBe(`/c/${chatId}/m/${id}`)
+    // carol was not mentioned: no row for her
+    expect((await h.api('carol').call(API.listNotifications, { query: { limit: 100 } })).items.some((i) => i.sourceId === id)).toBe(false)
+  })
+
   test('a plain message is no call by the rule either (activityTabHas)', () => {
     expect(activityTabHas({ code: 'chat.message', chatMessage: { messageId: 'x', people: true } }, 'calls')).toBe(false)
     expect(activityTabHas({ code: 'chat.message' }, 'calls')).toBe(false)
