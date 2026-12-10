@@ -188,9 +188,11 @@ describe('install', () => {
     fs.symlinkSync('/etc/passwd', path.join(d, 'bin', 'abs'))
     fs.symlinkSync('../../outside', path.join(d, 'bin', 'rel'))
     fs.writeFileSync(path.join(d, 'suid'), 'y')
-    fs.chmodSync(path.join(d, 'suid'), 0o4755)
+    // chmod(1): Bun 1.3.12's fs.chmodSync drops the setuid bit on macOS
+    execFileSync('chmod', ['4755', path.join(d, 'suid')])
+    const suid = (fs.statSync(path.join(d, 'suid')).mode & 0o4000) !== 0
     const why = checkTree(d).problems.map((p) => `${p.path}: ${p.why}`).sort()
-    expect(why).toEqual(['bin/abs: a link out of the tree (/etc/passwd)', 'bin/rel: a link out of the tree (../../outside)', 'suid: a setuid or setgid bit'])
+    expect(why).toEqual(['bin/abs: a link out of the tree (/etc/passwd)', 'bin/rel: a link out of the tree (../../outside)', ...(suid ? ['suid: a setuid or setgid bit'] : [])])
     expect(checkTree(d, 50).problems.some((p) => p.why.includes('over'))).toBe(true)
   })
 
