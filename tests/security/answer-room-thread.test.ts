@@ -7,7 +7,8 @@
 //   - a chat shared with bob, who is not in Marketing: alice's turn there is not given the thread (her answer reaches
 //     bob, docs/decisions/20261126-shared-chat-everything.md), nor bob's; bob never gets a reply's words or where the
 //     thread is, through the chat's messages, the chats search, the room search or his export; no line for him;
-//   - a chat shared only with erin (in the room): the thread is given, as both see it;
+//   - a chat shared only with erin (in the room): the thread is given, as both see it; bob added between two turns: the
+//     next turn drops it;
 //   - the room card's "View in chat" only for a viewer who may open the chat, and never once the chat is gone (its link
 //     is cleared with it); a team with team chat hidden: nothing; a withheld answer: no thread for that asker;
 //   - the line never notifies: a reply adds no chat notice for bob.
@@ -151,6 +152,22 @@ describe('a chat shared only with erin (in the room)', () => {
     const got = await ask('alice', c.chatId, `@트리나 스레드에서 뭐로 정했어?\n${fake({ echo: 'message' })}`)
     expect(got).toContain('<room_threads>')
     expect(got).toContain(CANARY)
+  })
+})
+
+describe('the chat\'s people change between two turns', () => {
+  test('shared with erin (in the room): the thread is given; bob added next: the next turn drops it', async () => {
+    const c = await sentChat()
+    await shareWith(c.chatId, 'erin')
+    const before = await ask('alice', c.chatId, `@트리나 스레드에서 뭐로 정했어?\n${fake({ echo: 'message' })}`)
+    expect(before).toContain(CANARY)
+    // bob joins the chat (not in Marketing): what she says next reaches him too
+    const subjects = [{ subjectType: 'user' as const, subjectId: 'erin' }, { subjectType: 'user' as const, subjectId: 'bob' }]
+    let r = await h.api('alice').call(API.putChatAudience, { params: { id: c.chatId }, body: { subjects } })
+    if (r.status === 'confirm') r = await h.api('alice').call(API.putChatAudience, { params: { id: c.chatId }, body: { subjects, confirmKey: r.confirmKey } })
+    const after = await ask('alice', c.chatId, `@트리나 다시 정리해 줘\n${fake({ echo: 'message' })}`)
+    expect(after).not.toContain('<room_threads>')
+    expect(after).not.toContain(CANARY)
   })
 })
 

@@ -9,6 +9,8 @@
 ALTER TABLE room_messages ADD COLUMN shared_chat_id TEXT;
 ALTER TABLE room_messages ADD COLUMN shared_message_id TEXT;
 CREATE INDEX IF NOT EXISTS room_messages_shared_answer ON room_messages(shared_message_id) WHERE shared_message_id IS NOT NULL;
+-- (the chat-delete trigger below finds a chat's links by it: without it, a purge scans every room message)
+CREATE INDEX IF NOT EXISTS room_messages_shared_chat ON room_messages(shared_chat_id) WHERE shared_chat_id IS NOT NULL;
 -- A chat purged or removed with its account (or an answer of it deleted) leaves no link behind: the room message keeps
 -- its card, and no chat id is kept for anyone ("View in chat" and the chat's line need the chat).
 CREATE TRIGGER IF NOT EXISTS room_messages_shared_chat_gone AFTER DELETE ON chats BEGIN
