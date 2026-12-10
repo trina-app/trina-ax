@@ -39,9 +39,29 @@ export function slackDeliveryFor(db: Database, ids: readonly string[]): Set<stri
 
 export const hasSlackDelivery = (db: Database, userId: string): boolean => slackDeliveryFor(db, [userId]).has(userId)
 
-/** The DM for this notice is to be sent (once per notice). */
-export function queueNoticeDm(db: Database, userId: string, source: NoticeSource, noticeId: string, at = new Date().toISOString()) {
-  db.query("INSERT OR IGNORE INTO slack_notice_dms (id, user_id, source, notice_id, state, created_at) VALUES (?, ?, ?, ?, 'pending', ?)").run(newId(), userId, source, noticeId, at)
+/** the notice a DM row stands for is still unread (its unread run goes on) */
+const UNREAD = `((d.source = 'chat' AND EXISTS (SELECT 1 FROM chat_notices_all n WHERE n.id = d.notice_id AND n.read_at IS NULL))
+  OR (d.source = 'room' AND EXISTS (SELECT 1 FROM room_notices n WHERE n.id = d.notice_id AND n.read_at IS NULL)))`
+
+/** The DM for this notice is to be sent (once per notice), or, while a DM of the same chat or room is still waiting or
+ * sent and its notice unread (one unread run), merged into that one: a chatty chat is one DM, as it is one push, and
+ * never fills a tick (notices.ts PER_TICK). `place`: the chat's or room's id. */
+export function queueNoticeDm(db: Database, userId: string, source: NoticeSource, noticeId: string, place: string, at = new Date().toISOString()) {
+  const open = db.query(`SELECT 1 FROM slack_notice_dms d WHERE d.user_id = ? AND d.source = ? AND d.place = ? AND d.state IN ('pending', 'sent') AND ${UNREAD} LIMIT 1`).get(userId, source, place)
+  db.query('INSERT OR IGNORE INTO slack_notice_dms (id, user_id, source, notice_id, place, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(newId(), userId, source, noticeId, place, open ? 'merged' : 'pending', at)
+}
+
+/** The notices merged into a run's DM that did not go (the DM refused or ended): back to Trina with it. */
+export function releaseMerged(db: Database, userId: string, source: NoticeSource, place: string, state: 'failed' | 'skipped') {
+  const rows = db.query("SELECT id, notice_id FROM slack_notice_dms WHERE user_id = ? AND source = ? AND place = ? AND state = 'merged'").all(userId, source, place) as { id: string; notice_id: string }[]
+  for (const r of rows) { db.query('UPDATE slack_notice_dms SET state = ? WHERE id = ?').run(state, r.id); releaseNotice(db, source, r.notice_id) }
+}
+
+/** The run's DM is not to be sent after all (its own notice no longer holds: read, gone): the oldest merged notice of
+ * the run still unread takes its place; merged ones already read are done. */
+export function promoteMerged(db: Database, userId: string, source: NoticeSource, place: string) {
+  db.query(`UPDATE slack_notice_dms AS d SET state = 'skipped' WHERE d.user_id = ? AND d.source = ? AND d.place = ? AND d.state = 'merged' AND NOT ${UNREAD}`).run(userId, source, place)
+  db.query(`UPDATE slack_notice_dms SET state = 'pending' WHERE id = (SELECT id FROM slack_notice_dms WHERE user_id = ? AND source = ? AND place = ? AND state = 'merged' ORDER BY created_at, id LIMIT 1)`).run(userId, source, place)
 }
 
 /** The notice back to Trina: it rings there as any other notice (its push, its number), while it is still unread. */
@@ -52,8 +72,9 @@ export function releaseNotice(db: Database, source: NoticeSource, noticeId: stri
   } else db.query('UPDATE room_notices SET quiet = 0, silent = 0 WHERE id = ? AND read_at IS NULL').run(noticeId)
 }
 
-/** Every DM still waiting goes back to Trina (the app removed, Slack turned off): run before their rows are deleted. */
+/** Every DM still waiting (and what was merged into one) goes back to Trina (the app removed, Slack turned off): run
+ * before their rows are deleted. A sent run's merged notices too: no DM will stand for them any more. */
 export function releasePending(db: Database) {
-  const rows = db.query("SELECT source, notice_id FROM slack_notice_dms WHERE state = 'pending'").all() as { source: NoticeSource; notice_id: string }[]
+  const rows = db.query("SELECT source, notice_id FROM slack_notice_dms WHERE state IN ('pending', 'merged')").all() as { source: NoticeSource; notice_id: string }[]
   for (const r of rows) releaseNotice(db, r.source, r.notice_id)
 }

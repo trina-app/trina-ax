@@ -653,6 +653,9 @@ export class SlackConnector {
     this.db.query('DELETE FROM slack_link_tokens WHERE expires_at < ?').run(iso(now - 86_400_000))
     this.db.query('DELETE FROM slack_events WHERE seen_at < ?').run(iso(now - 86_400_000))
     this.db.query("DELETE FROM slack_requests WHERE state != 'waiting' AND created_at < ?").run(iso(now - KEEP_MS))
+    // notice DMs done with (sent, skipped, failed, or merged into the one DM of their unread run), as long as the
+    // requests: a reply in an older DM's thread is no longer taken (noticeOfThread finds nothing)
+    this.db.query("DELETE FROM slack_notice_dms WHERE state IN ('sent', 'skipped', 'failed', 'merged') AND created_at < ?").run(iso(now - KEEP_MS))
     this.db.query('DELETE FROM slack_signin_flows WHERE expires_at < ?').run(iso(now - 86_400_000))
     this.db.query('DELETE FROM slack_install_flows WHERE expires_at < ?').run(iso(now - 86_400_000))
   }
@@ -1583,8 +1586,6 @@ export class SlackConnector {
         if (this.now() - this.scopesCheckedAt > 10 * 60_000) void this.checkBotScopes()
       }
       this.emailNotices()
-      // notices that go to people's Slack DMs (notices.ts)
-      await sendNoticeDms(this)
       // finished turns first, whatever waits before them
       const done = this.db.query("SELECT r.* FROM slack_requests r JOIN turns t ON t.id = r.turn_id WHERE r.state = 'waiting' AND t.status NOT IN ('queued', 'running') AND (r.not_before IS NULL OR r.not_before <= ?) ORDER BY r.created_at LIMIT 20").all(iso(this.now())) as RequestRow[]
       for (const r of done) await this.deliver(r)
@@ -1594,6 +1595,9 @@ export class SlackConnector {
         if (!r.asked_notice) await this.noticeQuestion(r)
       }
     } catch (e) { this.log.error('slack delivery failed', { err: String(e) }) }
+    // notices that go to people's Slack DMs (notices.ts): after the answers people asked for in Slack, and on their own,
+    // so a notice that fails (or many of them) never holds an answer back or ends the tick
+    try { if (!this.closed) await sendNoticeDms(this) } catch (e) { this.log.error('slack notice delivery failed', { err: String(e) }) }
     finally { this.delivering = false }
   }
 

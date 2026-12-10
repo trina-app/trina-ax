@@ -164,3 +164,49 @@ describe('an answer', () => {
     expect(cards().length).toBe(before)
   })
 })
+
+describe('review fixes: the picker\'s list is kept a moment, and each person has a limit', () => {
+  const lists = () => fake.of('users.conversations').length
+  const clearLimits = () => db().query("DELETE FROM login_attempts WHERE key LIKE 'app-code:slack-%'").run()
+
+  test('the channel list asked twice in a row asks Slack once; a send still asks Slack now', async () => {
+    clearLimits()
+    await h.api('bob').call(API.slackChannels)
+    const n = lists()
+    const again = await h.api('bob').call(API.slackChannels)
+    expect(lists()).toBe(n)
+    expect(again.items.map((c) => c.id)).toEqual([C])
+    // removed from the channel meanwhile: the send asks Slack and refuses, whatever the picker kept
+    fake.channels[C]!.members = fake.channels[C]!.members.filter((m) => m !== 'U0BOB')
+    try {
+      const e = await errOf(send('bob', { channel: C, item: { kind: 'file', path: 'shared/glossary.md' } }))
+      expect(e.body.params?.reason).toBe('slack_channel')
+      expect(lists()).toBeGreaterThan(n)
+    } finally { fake.channels[C]!.members.push('U0BOB') }
+  })
+
+  test('past the per-person limit (15 minutes): 429 for that person only, nothing asked of Slack', async () => {
+    clearLimits()
+    const { SLACK_LISTS_PER_WINDOW, SLACK_SENDS_PER_WINDOW } = await import('../../server/src/routes/slack')
+    const fill = (kind: string, user: string, n: number) => { const q = db().query('INSERT INTO login_attempts (key, at) VALUES (?, ?)'); for (let i = 0; i < n; i++) q.run(`app-code:slack-${kind}:${user}`, Date.now()) }
+    fill('channels', 'bob', SLACK_LISTS_PER_WINDOW)
+    fill('send', 'bob', SLACK_SENDS_PER_WINDOW)
+    const calls = fake.calls.length
+    const e1 = await errOf(h.api('bob').call(API.slackChannels))
+    expect(e1.status).toBe(429)
+    const e2 = await errOf(send('bob', { channel: C, item: { kind: 'file', path: 'shared/glossary.md' } }))
+    expect(e2.status).toBe(429)
+    expect(fake.calls.length).toBe(calls)
+    // alice is not held back by bob's
+    expect((await h.api('alice').call(API.slackChannels)).items.length).toBeGreaterThan(0)
+    clearLimits()
+  })
+
+  test('the limits are counted per request (a burst of picker opens is held by the 60th)', async () => {
+    clearLimits()
+    const { SLACK_LISTS_PER_WINDOW } = await import('../../server/src/routes/slack')
+    for (let i = 0; i < SLACK_LISTS_PER_WINDOW; i++) await h.api('bob').call(API.slackChannels)
+    expect((await errOf(h.api('bob').call(API.slackChannels))).status).toBe(429)
+    clearLimits()
+  })
+})

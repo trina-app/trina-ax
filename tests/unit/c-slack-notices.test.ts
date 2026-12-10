@@ -188,3 +188,114 @@ describe('a room notice by Slack DM', () => {
     expect((db().query("SELECT COUNT(*) n FROM room_messages WHERE room_id = ? AND body LIKE '%thanks%'").get(room.id) as { n: number }).n).toBe(0)
   })
 })
+
+describe('review fixes: one DM per unread run, a failing notice never stops the others, old rows go', () => {
+  // (the server's per-second request limit answers 429 to a fast burst: wait as it says)
+  const postOk = async (user: string, content: string, mentions: string[] = []): Promise<void> => {
+    for (let i = 0; ; i++) {
+      try { await post(user, content, mentions); return } catch (e) { if ((e as ApiError).status !== 429 || i > 20) throw e; await Bun.sleep(((e as ApiError).body.retryAfter ?? 1) * 1000) }
+    }
+  }
+  const readAll = (user: string) => { for (const t of ['chat_message_notices', 'chat_people_notices']) db().query(`UPDATE ${t} SET read_at = ? WHERE user_id = ? AND read_at IS NULL`).run(new Date().toISOString(), user) }
+  const ofChat = (user: string) => db().query("SELECT d.* FROM slack_notice_dms d WHERE d.user_id = ? AND d.place = ? ORDER BY d.created_at, d.id").all(user, chatId) as { id: string; state: string; notice_id: string }[]
+
+  test('a chatty chat is one DM: the rest of the run merges into it, and comes back to Trina with it when it cannot go', async () => {
+    readAll('bob')
+    const before = ofChat('bob').length, dms = dmsTo('U0BOB').length
+    for (let i = 0; i < 5; i++) await postOk('alice', `burst ${i}`, ['bob'])
+    const run = ofChat('bob').slice(before)
+    expect(run.map((r) => r.state)).toEqual(['pending', 'merged', 'merged', 'merged', 'merged'])
+    await flush()
+    expect(dmsTo('U0BOB').length).toBe(dms + 1)
+    // every notice of the run is held in Trina (one place only)
+    for (const r of run) expect(held(r.notice_id).suppressed).toBe(1)
+    // a new run (bob read the chat) is a DM of its own
+    readAll('bob')
+    await postOk('alice', 'after reading', ['bob'])
+    expect(ofChat('bob').at(-1)!.state).toBe('pending')
+    // Slack refuses it, with two more merged into it: all three ring in Trina again
+    await postOk('alice', 'merged a', ['bob']); await postOk('alice', 'merged b', ['bob'])
+    const second = ofChat('bob').slice(before + 5)
+    expect(second.map((r) => r.state)).toEqual(['pending', 'merged', 'merged'])
+    fake.failNext['chat.postMessage'] = { error: 'channel_not_found' }
+    try { await flush() } finally { delete fake.failNext['chat.postMessage'] }
+    for (const r of second) {
+      expect(ofChat('bob').find((x) => x.id === r.id)!.state).toBe('failed')
+      expect(held(r.notice_id).suppressed).toBe(0)
+    }
+  })
+
+  test('a run\'s DM whose own notice no longer holds hands over to the next unread notice of the run', async () => {
+    readAll('bob')
+    const before = ofChat('bob').length
+    await postOk('alice', 'first', ['bob']); await postOk('alice', 'second', ['bob']); await postOk('alice', 'third', ['bob'])
+    const run = ofChat('bob').slice(before)
+    // the first and second read (say, opened from the push of another device): the third goes
+    for (const r of run.slice(0, 2)) for (const t of ['chat_message_notices', 'chat_people_notices']) db().query(`UPDATE ${t} SET read_at = ? WHERE id = ?`).run(new Date().toISOString(), r.notice_id)
+    await flush()
+    expect(ofChat('bob').find((x) => x.id === run[0]!.id)!.state).toBe('skipped')
+    expect(ofChat('bob').find((x) => x.id === run[1]!.id)!.state).toBe('skipped')
+    expect(ofChat('bob').find((x) => x.id === run[2]!.id)!.state).toBe('pending')
+    await flush()
+    expect(ofChat('bob').find((x) => x.id === run[2]!.id)!.state).toBe('sent')
+  })
+
+  test('one notice that throws does not stop the others; it is tried again, then given back to Trina', async () => {
+    readAll('bob'); readAll('alice')
+    await setPrefs('alice', { delivery: 'slack' })
+    try {
+      // (alice writes first: writing in a chat reads one's own notices there)
+      await postOk('alice', 'to bob', ['bob'])
+      await postOk('bob', 'to alice', ['alice'])
+      const a = rowsOf('alice').at(-1)!, b = ofChat('bob').at(-1)!
+      expect([a.state, b.state]).toEqual(['pending', 'pending'])
+      const s = slackOf(h.ctx) as unknown as { person: (u: string) => unknown }
+      const person = s.person
+      s.person = function (this: unknown, u: string) { if (u === 'bob') throw new Error('boom'); return person.call(this, u) }
+      const toAlice = dmsTo('U0ALICE').length
+      try {
+        for (let i = 0; i < 3; i++) { db().query('UPDATE slack_notice_dms SET not_before = NULL WHERE id = ?').run(b.id); await flush() }
+      } finally { s.person = person }
+      // alice's went whatever bob's did
+      expect(dmsTo('U0ALICE').length).toBe(toAlice + 1)
+      expect(rowsOf('alice').find((x) => x.id === a.id)!.state).toBe('sent')
+      // bob's: three tries, then back to Trina
+      expect(ofChat('bob').find((x) => x.id === b.id)!.state).toBe('failed')
+      // (bob wrote after it, which read it in Trina; else it rings there again)
+      const n = db().query('SELECT suppressed, read_at FROM chat_notices_all WHERE id = ?').get(b.notice_id) as { suppressed: number; read_at: string | null }
+      expect(n.read_at !== null || n.suppressed === 0).toBe(true)
+    } finally { await setPrefs('alice', { delivery: 'trina' }) }
+  })
+
+  test('the tick sends notice DMs last and on their own: one that throws neither ends the tick nor keeps it busy', async () => {
+    readAll('bob')
+    await postOk('alice', 'tick', ['bob'])
+    const s = slackOf(h.ctx) as unknown as { person: (u: string) => unknown; tick(): Promise<void>; delivering: boolean }
+    const person = s.person
+    s.person = () => { throw new Error('boom') }
+    try { await s.tick() } finally { s.person = person }
+    expect(s.delivering).toBe(false)
+    // the order in the tick: the asked-for answers first, the notices after them, each in its own try
+    const src = await Bun.file(new URL('../../server/src/integrations/slack/service.ts', import.meta.url)).text()
+    const tick = src.slice(src.indexOf('private async tick()'), src.indexOf('private emailNotices()'))
+    expect(tick.indexOf('sendNoticeDms')).toBeGreaterThan(tick.indexOf('this.deliver(r)'))
+    expect(tick).toMatch(/try \{ if \(!this\.closed\) await sendNoticeDms\(this\) \} catch/)
+  })
+
+  test('the sweep: rows done with go after the requests\' 7 days; waiting ones and recent ones stay', async () => {
+    const old = new Date(Date.now() - 8 * 86_400_000).toISOString(), recent = new Date().toISOString()
+    const ids: Record<string, string> = {}
+    for (const state of ['sent', 'skipped', 'failed', 'merged', 'pending']) {
+      for (const [tag, at] of [['old', old], ['new', recent]] as const) {
+        const id = crypto.randomUUID()
+        ids[`${state}-${tag}`] = id
+        db().query('INSERT INTO slack_notice_dms (id, user_id, source, notice_id, place, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, 'bob', 'chat', `sweep-${id}`, 'sweep-place', state, at)
+      }
+    }
+    ;(slackOf(h.ctx) as unknown as { sweep(): void }).sweep()
+    const left = new Set((db().query("SELECT id FROM slack_notice_dms WHERE place = 'sweep-place'").all() as { id: string }[]).map((r) => r.id))
+    for (const state of ['sent', 'skipped', 'failed', 'merged']) { expect(left.has(ids[`${state}-old`]!)).toBe(false); expect(left.has(ids[`${state}-new`]!)).toBe(true) }
+    expect(left.has(ids['pending-old']!)).toBe(true)
+    db().query("DELETE FROM slack_notice_dms WHERE place = 'sweep-place'").run()
+  })
+})

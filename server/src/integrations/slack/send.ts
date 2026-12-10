@@ -63,11 +63,20 @@ async function conversationsOf(s: SlackConnector, bot: string, user: string | nu
   return out
 }
 
+/** how long the picker's list is kept per person (GET /api/slack/channels; a send always asks Slack again) */
+export const CHANNELS_CACHE_MS = 30_000
+const channelCache = new WeakMap<SlackConnector, Map<string, { key: string; at: number; list: SlackChannel[] }>>()
+
 /** The channels the person and the app are both in (never Slack Connect), by name; none without a link (the action
- * is not offered then: an empty list, as for a person in no channel with the app). */
-export async function slackChannels(s: SlackConnector, userId: string): Promise<SlackChannel[]> {
+ * is not offered then: an empty list, as for a person in no channel with the app). `cached`: the picker's list, kept
+ * CHANNELS_CACHE_MS per person and link (opening the menu again does not ask Slack twice); a send asks Slack now. */
+export async function slackChannels(s: SlackConnector, userId: string, o: { cached?: boolean } = {}): Promise<SlackChannel[]> {
   let me: ReturnType<typeof sender>
   try { me = sender(s, userId) } catch { return [] }
+  const cache = channelCache.get(s) ?? new Map<string, { key: string; at: number; list: SlackChannel[] }>()
+  channelCache.set(s, cache)
+  const key = me.slackUser, now = s.now(), kept = cache.get(userId)
+  if (o.cached && kept && kept.key === key && now - kept.at < CHANNELS_CACHE_MS) return kept.list
   try {
     const [mine, bots] = await Promise.all([conversationsOf(s, me.bot, me.slackUser), conversationsOf(s, me.bot, null)])
     const botIn = new Set(bots.map((c) => c.id).filter((id): id is string => typeof id === 'string'))
@@ -78,7 +87,11 @@ export async function slackChannels(s: SlackConnector, userId: string): Promise<
       seen.add(c.id)
       list.push({ id: c.id, name: plainLabel(typeof c.name === 'string' ? c.name : c.id, 80), private: c.is_private === true })
     }
-    return list.sort((a, b) => a.name.localeCompare(b.name))
+    list.sort((a, b) => a.name.localeCompare(b.name))
+    // (at most a few hundred people per team: old entries go when the map grows past that)
+    if (cache.size > 500) for (const [k, v] of cache) if (now - v.at >= CHANNELS_CACHE_MS) cache.delete(k)
+    cache.set(userId, { key, at: now, list })
+    return list
   } catch (e) {
     s.tokenRefused(e, me.bot)
     return refuse(e instanceof SlackApiError && e.code === 'ratelimited' ? 'slack_ratelimited' : 'slack_unreachable')

@@ -214,7 +214,7 @@ function note(ctx: AppContext, chat: ChatIds, source: { table: 'chat_message_not
         const id = newId()
         // (Slack's: a ringing notice held back here, suppressed: no number, no push; given back to Trina, it rings)
         const r = insert.run(id, uid, source.id, chat.id, how === 'message' ? by : null, kind, at, toSlack ? 1 : 0, ring || toSlack ? 0 : 1, mention ? 1 : 0)
-        if (r.changes && toSlack) queueNoticeDm(db, uid, 'chat', id, at)
+        if (r.changes && toSlack) queueNoticeDm(db, uid, 'chat', id, chat.id, at)
         if (r.changes && how === 'message' && level !== 'off') told.push(uid)
         if (r.changes && ring) rings.set(uid, { messageId: source.id, ...(mention ? { mention: true } : {}) })
       }

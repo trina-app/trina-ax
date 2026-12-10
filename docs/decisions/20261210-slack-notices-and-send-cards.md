@@ -19,6 +19,10 @@
   that person and the app are both in (never Slack Connect), the same check as Post to channel before anything goes (a
   warning naming the places when something narrower was used; only its key posts; a confidential chat never), and a
   card with plain text and one "Open in Trina" link to the item's own address. Nothing in Trina is shared by it.
+- **Abuse and availability (security review):** notices of one chat or room merge into one DM per unread run (as one
+  push), so a chatty chat cannot fill the tick; notice DMs go after the answers asked for in Slack and each on its own;
+  the channel list and sends have a per-person limit (60 and 30 in 15 minutes) and the picker's list is kept 30
+  seconds; `slack_notice_dms` rows done with are swept after the Slack requests' 7 days.
 - **Why a link, not the file:** uploading the file into Slack would hand its content to everyone in the channel and to
   Slack's own retention, outside Trina's access; a card that opens Trina keeps one rule for who sees what. A picture's
   thumbnail is the one exception, only when the owner gives the app `files:write` (not in the manifest).

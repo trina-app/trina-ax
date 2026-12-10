@@ -247,7 +247,7 @@ export class Notifications {
       const id = newId()
       const held = this.ctx.db.query('INSERT INTO room_notices(id,user_id,event_type,source_id,room_id,created_at,suppressed,quiet,silent) VALUES(?,?,?,?,?,?,0,1,1) ON CONFLICT(user_id,event_type,source_id) DO NOTHING')
         .run(id, userId, event, messageId, roomId, at)
-      if (held.changes) { queueNoticeDm(this.ctx.db, userId, 'room', id, at); this.signal(userId) }
+      if (held.changes) { queueNoticeDm(this.ctx.db, userId, 'room', id, roomId, at); this.signal(userId) }
       return false
     }
     // (a silent notice opens or joins only a run of silent ones: a counted run never turns uncounted, nor the other way)

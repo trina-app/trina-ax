@@ -30,13 +30,13 @@ import { messageText, roomNoticeOut, type Msg as RoomMsg } from '../../rooms/inb
 import { confidentialChat } from '../../safe-ops/confidential'
 import { safeOpsEnabled } from '../../safe-ops/runner'
 import { SlackApiError } from './api'
-import { hasSlackDelivery, releaseNotice, type NoticeSource } from './notice-delivery'
+import { hasSlackDelivery, promoteMerged, releaseMerged, releaseNotice, type NoticeSource } from './notice-delivery'
 import type { Question, SlackConnector } from './service'
 import { plain, questionText, say } from './text'
 
 export interface NoticeDmRow {
-  id: string; user_id: string; source: NoticeSource; notice_id: string; team_id: string | null; channel_id: string | null; ts: string | null
-  state: 'pending' | 'sent' | 'failed' | 'skipped'; attempts: number; not_before: string | null; created_at: string; sent_at: string | null
+  id: string; user_id: string; source: NoticeSource; notice_id: string; place: string; team_id: string | null; channel_id: string | null; ts: string | null
+  state: 'pending' | 'sent' | 'failed' | 'skipped' | 'merged'; attempts: number; not_before: string | null; created_at: string; sent_at: string | null
 }
 /** a notice's DM, Slack's words on it */
 interface Dm { text: string; blocks: unknown[] }
@@ -104,7 +104,17 @@ export function noticeDm(s: SlackConnector, r: Pick<NoticeDmRow, 'user_id' | 'so
 export async function sendNoticeDms(s: SlackConnector): Promise<void> {
   const db = s.ctx.db
   const rows = db.query("SELECT * FROM slack_notice_dms WHERE state = 'pending' AND (not_before IS NULL OR not_before <= ?) ORDER BY created_at LIMIT ?").all(iso(s.now()), PER_TICK) as NoticeDmRow[]
-  for (const r of rows) await sendOne(s, r)
+  // each on its own: one notice that throws (a row gone bad, a read that fails) never ends the others or the tick; it is
+  // tried again after its claim's minute, at most MAX_ATTEMPTS times, then given back to Trina
+  for (const r of rows) {
+    try { await sendOne(s, r) } catch (e) {
+      s.log.error('slack notice failed', { err: String(e) })
+      try {
+        if (r.attempts + 1 >= MAX_ATTEMPTS) giveBack(s, r, 'failed')
+        else db.query('UPDATE slack_notice_dms SET attempts = attempts + 1 WHERE id = ?').run(r.id)
+      } catch {}
+    }
+  }
 }
 
 /** the notice back to Trina, and its row done */
@@ -113,6 +123,8 @@ function giveBack(s: SlackConnector, r: NoticeDmRow, state: 'failed' | 'skipped'
   db.transaction(() => {
     db.query('UPDATE slack_notice_dms SET state = ?, not_before = NULL WHERE id = ?').run(state, r.id)
     releaseNotice(db, r.source, r.notice_id)
+    // and what was merged into this DM (the same unread run)
+    releaseMerged(db, r.user_id, r.source, r.place, state)
   })()
 }
 
@@ -127,7 +139,14 @@ async function sendOne(s: SlackConnector, r: NoticeDmRow) {
   const locale = s.localeOf(r.user_id)
   const dm = noticeDm(s, r, locale, cfg.link_origin)
   // no longer to be told (read in Trina, the chat or message gone, the level changed): nothing, and nothing back
-  if (!dm) { db.query("UPDATE slack_notice_dms SET state = 'skipped', not_before = NULL WHERE id = ?").run(r.id); return }
+  // (a later notice of its run still unread takes its place)
+  if (!dm) {
+    db.transaction(() => {
+      db.query("UPDATE slack_notice_dms SET state = 'skipped', not_before = NULL WHERE id = ?").run(r.id)
+      promoteMerged(db, r.user_id, r.source, r.place)
+    })()
+    return
+  }
   try {
     const im = await s.api.call('conversations.open', bot, { users: link.slack_user_id })
     const channel = (im.channel as { id?: unknown } | undefined)?.id

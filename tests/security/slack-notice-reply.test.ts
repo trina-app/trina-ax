@@ -179,6 +179,8 @@ describe('nobody can make the app DM someone else', () => {
   })
   test('a DM goes only to the Slack account linked to the notice\'s own person, and only for their own notice', async () => {
     const opens = fake.of('conversations.open').length
+    // (carol read what came before: this is a new unread run, so its own DM; within one run the DMs merge)
+    for (const t of ['chat_message_notices', 'chat_people_notices']) db().query(`UPDATE ${t} SET read_at = ? WHERE user_id = 'carol' AND read_at IS NULL`).run(new Date().toISOString())
     await post('alice', 'ping carol', ['carol'])
     await flush()
     const opened = fake.of('conversations.open').slice(opens).map((c) => c.args.users)

@@ -321,7 +321,13 @@ anyone else; saving `slack` without a link is 409 `slack_not_linked`). Exactly o
   preview line (`push-preview.ts`: my preview switch, never a secret, a withheld answer or a quote I may not see), "Open
   in Trina" to `/c/<chat>/m/<message>` (or the room), all as `plain_text` blocks. A confidential chat (safe operations)
   says only "You have a notice in Trina" with the link. Asked again right before it goes: read in Trina meanwhile, the
-  chat gone, the level changed → nothing is sent.
+  chat gone, the level changed → nothing is sent (a later unread notice of the same run goes in its place).
+- **One DM per unread run:** while a DM of a chat or room is waiting or sent and its notice is unread, later notices of
+  that place are `merged` into it (no DM of their own, held in Trina the same way, and back to Trina with it when it
+  cannot go), as a run is one push. Reading the place starts a new run. The tick sends at most 20 DMs, after the answers
+  people asked for in Slack, each on its own (one that fails is tried again, then given back to Trina, and never ends the
+  tick). Rows done with (sent, skipped, failed, merged) are swept after 7 days, as the Slack requests are; a reply in an
+  older DM's thread is no longer taken.
 - **Back to Trina:** the link ended, Slack was turned off or removed, I chose Trina again, the notice is a day old, or
   Slack refused the DM (after up to three tries for rate limits and network errors): the notice rings and counts in
   Trina as if it had never been held. Settings says so when a saved Slack choice no longer has a link
@@ -340,8 +346,10 @@ anyone else; saving `slack` without a link is 409 `slack_not_linked`). Exactly o
 someone with a linked Slack account (`server/src/integrations/slack/send.ts`, `web/src/components/SendToSlack.tsx`).
 
 - **Channels:** `GET /api/slack/channels`: the channels my Slack account and the app are both in (`users.conversations`
-  with and without `user`), never one shared with another organization; asked again (with `conversations.info`) right
-  before posting.
+  with and without `user`), never one shared with another organization; kept 30 seconds per person for the picker, and
+  asked of Slack again (with `conversations.info`) right before posting.
+- **Limits:** per person in 15 minutes, 60 channel lists and 30 sends (429 past them; the sign-in limiter's table, as
+  the Chrome pairing), so one account cannot spend the workspace's Slack rate on the app's token.
 - **The check:** `POST /api/slack/send` runs the check of sharing wider (`post-check.ts` `sendCheck`, the same as *Post
   to channel*: what the answer used, or the file itself, against every active member). Narrower → `confirm` with the
   places I may look myself and how many people of the channel cannot open it in Trina (members not linked, and linked
