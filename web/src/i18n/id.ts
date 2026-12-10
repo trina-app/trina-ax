@@ -8812,7 +8812,6 @@ export const id: Record<MessageKey, string> = {
   "chat.group.quoteGone": "Pesan aslinya tidak ditemukan.",
   "chat.group.toLatest": "Ke terbaru",
   "chat.group.answered": "{ai} sudah menjawab",
-  "chat.group.readBy": "Dibaca {n}",
   "chat.group.waiting": "Menunggu · {n}",
   "chat.group.othersWaiting": "{n} menunggu",
   "chat.group.notInChat": "{names} tidak bisa melihat obrolan ini, jadi tidak diberi tahu. Hanya Anda yang melihat catatan ini.",
