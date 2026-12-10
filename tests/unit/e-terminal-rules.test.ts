@@ -667,13 +667,15 @@ describe('security review of #1141: pipes into runners and shell escapes, paths 
   test('after a part that is not read-only, a read-only command with a path needs its own rule', () => {
     const build = rule('npm run build')
     // (the build could turn out/ into a link outside the folder before cat runs)
-    expect(d('npm run build && cat out/id_rsa', [build])).toEqual({ kind: 'ask', offer: ['cat out/id_rsa'] })
+    expect(d('npm run build && cat out/a.txt', [build])).toEqual({ kind: 'ask', offer: ['cat out/a.txt'] })
+    // (a secret's file: no rule at all, final security review of #1345)
+    expect(d('npm run build && cat out/id_rsa', [build])).toEqual({ kind: 'ask', offer: [], why: 'outside' })
     expect(d('npm run build; ls out', [build]).kind).toBe('ask')
     expect(d('npm run build | grep err out/log.txt', [build]).kind).toBe('ask')
     expect(d('npm run build && cd out', [build]).kind).toBe('ask')
     // its own exact rule covers it, as the person chose
-    const cat = rule('cat out/id_rsa')
-    expect(d('npm run build && cat out/id_rsa', [build, cat])).toEqual({ kind: 'allow', rules: [build, cat] })
+    const cat = rule('cat out/a.txt')
+    expect(d('npm run build && cat out/a.txt', [build, cat])).toEqual({ kind: 'allow', rules: [build, cat] })
     // no path: still no click
     for (const c of ['npm run build && ls', 'npm run build | grep err', 'npm run build | head -n 20', 'npm run build && pwd', 'npm run build && echo done', 'npm run build && git status'])
       expect(d(c, [build, rule('git status')]).kind, c).toBe('allow')
@@ -685,14 +687,14 @@ describe('security review of #1141: pipes into runners and shell escapes, paths 
 // docs/decisions/20261206-terminal-discard-redirects.md: a redirect that only throws output away changes nothing
 describe('redirects that only throw output away', () => {
   const owner = 'find ~ -maxdepth 5 -type d -name ".git" -path "*trina*" 2>/dev/null | head -20'
-  test("the owner's find line: Always offered (find *), and a later run with another discard redirect is covered", () => {
-    // a chat without a project (the home folder): `~` is inside; the quoted `*` kept the exact line from being offered
-    // (head is a free read; find of the whole home folder still asks)
-    expect(d(owner, [], { folder: home })).toEqual({ kind: 'ask', offer: ['find *'] })
-    const rules = [rule('find *', home), rule('head -20', home)]
-    expect(d(owner, rules, { folder: home }).kind).toBe('allow')
-    for (const c of ['find . -name x 2>/dev/null', 'find . -name x >/dev/null 2>&1', 'find ~ -type f &>/dev/null', 'find . -name "*.md" 2>&1 >/dev/null', 'find . -name x'])
-      expect(d(c, rules, { folder: home }).kind, c).toBe('allow')
+  test("the owner's find line asks in the home folder; a discard redirect keeps a ` *` rule covering in a project folder", () => {
+    // a chat without a project (the home folder): a walk of it asks; only exact rules there, and the exact line holds a
+    // quoted `*` (final security review of #1345: no ` *` rule in the home folder)
+    expect(d(owner, [], { folder: home })).toEqual({ kind: 'ask', offer: [], why: 'unshowable' })
+    expect(d(owner, [rule('find *', home)], { folder: home }).kind).toBe('ask')
+    const rules = [rule('ffmpeg *')]
+    for (const c of ['ffmpeg -version 2>/dev/null', 'ffmpeg -version >/dev/null 2>&1', 'ffmpeg -version &>/dev/null', 'ffmpeg -version 2>&1 >/dev/null', 'ffmpeg -version'])
+      expect(d(c, rules).kind, c).toBe('allow')
     // in a project folder `~` is outside it, as before
     expect(d(owner)).toEqual({ kind: 'ask', offer: [], why: 'outside' })
     // in the folder: a read (docs/decisions/20261210-free-reads-like-claude-code.md)
