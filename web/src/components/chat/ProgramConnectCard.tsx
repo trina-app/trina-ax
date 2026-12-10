@@ -32,7 +32,12 @@ export const programFieldKey = (item: number, name: string) => `${item}\u0000${n
 export default function ProgramConnectCard({ request: r }: { request: ConnectServiceRequest }) {
   return (
     <ProgramCard program={r.program!} team={r.scope === 'team'} why={r.why}
-      onConnect={async (o) => (await connectProgram(r, o))?.state === 'connected'}
+      onConnect={async (o) => {
+        const res = await connectProgram(r, o)
+        // nothing was added (a pasted program that is no connector): the card closes, so its reason shows as a notice
+        if (res?.state === 'skipped' && res.lastError) toast({ level: 'warn', text: res.lastError })
+        return res?.state === 'connected'
+      }}
       onSkip={() => skipConnect(r).then(() => {})} />
   )
 }

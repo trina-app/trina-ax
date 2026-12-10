@@ -330,10 +330,10 @@ export function commandsOff(exec: TurnExec): { key: OffKey; ai: string; vars: Re
   if (d && !d.documents && !d.shared && exec.boxShellHost) return null
   if (d?.shared) return { key: 'installOffShared', ai: 'this chat is shared with other people, and each command there starts with a fresh home; the person can paste it in their own chat.', vars: {} }
   // box_shell is left out of a confidential chat (tools.ts: local tools only there)
-  if (d || confidentialChat(exec.rt.db, exec.spec.chatId)) return { key: 'installOffConfidential', ai: 'this is a confidential chat, where commands do not run; in an ordinary chat they do.', vars: {} }
+  if (confidentialChat(exec.rt.db, exec.spec.chatId)) return { key: 'installOffConfidential', ai: 'this is a confidential chat, where commands do not run; in an ordinary chat they do.', vars: {} }
   if (!devEnvFlag() || documentsOnlyServer() || exec.devEnvDown) return { key: 'installOffServer', ai: 'this server has no working dev environment now (not installed, or not working); whoever runs the server can set it up.', vars: {} }
   if (!teamInForce(teamSetting(exec.rt.db))) return { key: 'installOffTeam', ai: 'the team has the dev environment turned off; an admin can turn it on.', vars: where }
-  if (!mayUseDevEnv(exec.rt.db, exec.rt.files, exec.spec.userId)) return { key: 'installOffScope', ai: 'this person is not among the people the team lets run commands; an admin can add them.', vars: where }
+  if (!d && !mayUseDevEnv(exec.rt.db, exec.rt.files, exec.spec.userId)) return { key: 'installOffScope', ai: 'this person is not among the people the team lets run commands; an admin can add them.', vars: where }
   return { key: 'installOffHere', ai: 'commands do not run in this kind of chat; in an ordinary chat they do.', vars: {} }
 }
 
@@ -481,6 +481,7 @@ export async function finishProgramCard(ctx: AppContext, exec: TurnExec, viewer:
   }
   k.done = true
   k.installing = installing
+  k.notConnectors = []
   const svc = integrationsOf(ctx)
   const via = exec.appWindow ? { windowId: exec.appWindow, turnId: exec.spec.turnId } : null
   const c = exec.connectCards.get(card.requestId)
@@ -508,7 +509,7 @@ export async function finishProgramCard(ctx: AppContext, exec: TurnExec, viewer:
       }
     } catch (e) {
       // what was made stays (the AI is told each one's state); nothing more is tried
-      if (!k.made.length) { k.done = false; k.installing = []; throw e }
+      if (!k.made.length) { k.done = false; k.installing = []; k.notConnectors = []; throw e }
     }
     exec.answer(card.requestId, TOOL, { outcome: 'programs', integrationIds: [...k.made], ...(installing.length ? { installs: installing } : {}) })
     // nothing added and nothing to install: the card closes as skipped (the AI's answer says why), never as added

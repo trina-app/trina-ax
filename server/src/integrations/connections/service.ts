@@ -997,15 +997,18 @@ export class Integrations {
     // the command and its values are not in the activity log (only that it is a program on the team server)
     audit(this.db, { actor: viewer.id, action: 'integration.create', target: id, detail: auditDetail(row, { slug, writePolicy: row.write_policy, adapter: 'mcp', runsOn: 'server', ...(input.scope === 'team' ? { access: accessOf(this.db, id) } : {}) }) })
     const checked = await this.check(getRow(this.db, id)!)
-    // a program that never answered MCP's initialize (it exited at once, printed something else, or stayed silent) is
-    // no connector: removed again, never left as a broken one (a setup step pasted as a connector, `npx skills add …`,
-    // was saved as "skills" and exited, owner 2026-12-10). One that answered and failed later (a key, a tool list) stays
-    if (checked.status !== 'connected' && !this.programs.spokeMcp(id)) {
+    // a program that ended by itself before it ever answered MCP's initialize is no connector: removed again, never left
+    // as a broken one (a setup step pasted as a connector, `npx skills add …`, was saved as "skills" and exited, owner
+    // 2026-12-10). Only the program's own exit counts: the server's own setup (program_unavailable), the count cap, a
+    // busy queue or a deadline (a cold npx download) keep the row with its reason, as before. One whose stderr names a
+    // key or a sign-in may be a real server that stopped on a missing or wrong key: kept too, with its reason
+    const quit = checked.status !== 'connected' ? this.programs.quitBeforeMcp(id) : null
+    if (quit !== null && !KEYISH.test(quit)) {
       const now = getRow(this.db, id)
       if (now) this.drop(now, viewer.id, { reason: 'not_a_connector' })
       this.forget(id)
       await this.removeProgram(id)
-      this.ctx.log.warn('a pasted program was not kept: it never answered MCP', { id, reason: checked.last_error })
+      this.ctx.log.warn('a pasted program was not kept: it exited before it answered MCP', { id, reason: checked.last_error })
       fail('validation', say('programNotMcp', L, { name: oneLine(input.name) }), { params: { reason: 'not_a_connector' } })
     }
     return view(this.db, checked, viewer, L)
@@ -2363,6 +2366,9 @@ function sitePage(url: string, reason: string): boolean {
 
 const instances = new WeakMap<AppContext, Integrations>()
 /** Dependencies come only from offline tests, never from HTTP or model input. */
+/** stderr words of a program that stopped on its key or sign-in (service.ts createProgram keeps such a program) */
+const KEYISH = /\b(api[ _-]?key|token|secret|credential|unauthori[sz]ed|forbidden|auth(entication|orization)?|log ?in|sign ?in|401|403)\b/i
+
 export function integrationsOf(ctx: AppContext, deps?: IntegrationDeps): Integrations {
   let svc = instances.get(ctx)
   if (!svc || deps) {

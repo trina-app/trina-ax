@@ -37,10 +37,12 @@ logins on the server (localhost callbacks), a skill-import tool.
 
 ## Steps
 
-1. Programs: remember whether a run ever answered initialize (stdio-srt.ts); createProgram removes a new program that
-   did not, and fails with reason `not_a_connector`.
+1. Programs: remember a run that ended by itself before any run answered initialize (stdio-srt.ts quitBeforeMcp);
+   createProgram removes such a new program and fails with reason `not_a_connector`. The server's own setup, the
+   program cap, a busy queue, a deadline, or a stderr that names a key keep the row with its reason.
 2. connect-paste.ts: such an item is not made; the card closes with the result naming it, and the AI is told what to do.
-3. installsHere: one wording per cause; the card's `notes` line shows the refusals the person should see.
+3. installsHere: one wording per cause; a new optional field `ConnectProgram.notes` carries the line the card shows the
+   person.
 4. Tool texts and the prompt rule; record the engine prompt pins (PIN_RECORD=1).
 5. Allowlist host.
 6. Tests: a fake program that exits is not saved, one that answers is; each install cause's wording; prompt pins.
@@ -52,9 +54,9 @@ only when it speaks MCP. Changes [Paste connect](../../decisions/20261206-paste-
 
 ## Risks
 
-A real MCP server that needs longer than the check's deadline to start (a first npx download) is now removed instead of
-kept as "error": the check's deadline already covers npx downloads (INIT_MS). No migration. Five app languages for the
-card note and the not-a-connector message.
+A real MCP server must never be removed for a failure that is not its own: only an exit of the program itself before
+`initialize` removes it; the server's setup, the cap, a busy queue, a deadline and a key-like stderr keep it. No
+migration. Six app languages for the card note and the not-a-connector message.
 
 ## Tests
 
@@ -63,8 +65,10 @@ connector-srt, the full tests/unit once.
 
 ## Result
 
-Built as planned. The not-a-connector check reads whether any run of the program answered `initialize`
-(stdio-srt.ts spokeMcp), so a program that answered and failed later still stays. The card closes as skipped when a
+Built as planned. The not-a-connector check reads whether the program itself exited before any run answered
+`initialize` (stdio-srt.ts quitBeforeMcp; review of #1372: a server-side failure, the cap or a cold npx download that
+ran past the deadline must keep the row), so a program that answered and failed later still stays, and so does one
+whose stderr names a key or sign-in. The card closes as skipped when a
 program was not kept and nothing else was added; the AI's result names it with what to do instead. Install-line causes:
-confidential, shared, out of scope, off for the team, no working dev environment, a chat kind with no commands. A
-stuck program is refused the same way, but only after the registry's initialize wait (no unit test waits for it).
+confidential, shared, out of scope, off for the team, no working dev environment, a chat kind with no commands.  A
+stuck program is kept with its timeout reason, as before.

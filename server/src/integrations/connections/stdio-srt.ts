@@ -90,9 +90,12 @@ class Program {
   /** this run's own answer to initialize; a later client's initialize gets it */
   initResult: unknown = undefined
   initializedSent = false
-  /** some run of it answered MCP's initialize (a pasted program that never did is no connector: service.ts
-   * createProgram) */
+  /** some run of it answered MCP's initialize */
   spoke = false
+  /** a run ended by itself (no stop of this registry's) before any run answered initialize: its stderr tail, already
+   * redacted. A pasted program that did this is no connector (service.ts createProgram); a start the server's own setup
+   * refused, the count cap, a busy queue or a deadline never set it */
+  quitBeforeMcp: string | null = null
   crashes: number[] = []
   needsLook: string | null = null
   /** runs this registry stopped (their end is no crash) */
@@ -332,6 +335,7 @@ export class Programs {
     p.pending.clear()
     for (const w of p.drainWaiters.splice(0)) w()
     if (p.stopped.has(run)) return
+    if (!p.spoke) p.quitBeforeMcp = run.stderrTail()
     this.deps.log?.warn('connector program ended by itself', { id: p.id, why: why || 'exited' })
     this.noteCrash(p, run.stderrTail())
   }
@@ -397,8 +401,9 @@ export class Programs {
     const p = this.progs.get(id)
     return { running: !!p?.run, inFlight: p?.active ?? 0, waiting: p?.waiting.length ?? 0, needsLook: p?.needsLook ?? null, crashes: p?.crashes.length ?? 0 }
   }
-  /** Did any run of this connection's program answer MCP's initialize (since this server started)? */
-  spokeMcp(id: string): boolean { return !!this.progs.get(id)?.spoke }
+  /** The program ended by itself before it ever answered MCP's initialize (since this server started): its redacted
+   * stderr tail ('' when it printed none), else null (it answered, it is still starting, or something else stopped it) */
+  quitBeforeMcp(id: string): string | null { const p = this.progs.get(id); return p && !p.spoke ? p.quitBeforeMcp : null }
   running(): string[] { return [...this.progs.values()].filter((p) => p.run).map((p) => p.id) }
 
   /** Stop everything (the server stops; tests). */

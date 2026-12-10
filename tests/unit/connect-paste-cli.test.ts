@@ -288,11 +288,11 @@ describe('an install line that does not run here: the real cause, for the AI and
   test('each cause has its own words; box_shell offered in a home of the person\'s own is none', async () => {
     expect(commandsOff(stub({ devEnv: { project: null }, host: true }))).toBeNull()
     expect(commandsOff(stub({ devEnv: { project: null, shared: {} }, host: true }))?.key).toBe('installOffShared')
-    // the dev environment on, box_shell left out: a confidential chat
-    expect(commandsOff(stub({ devEnv: { project: null } }))?.key).toBe('installOffConfidential')
+    // the dev environment on, box_shell left out for another reason: no confidential chat is inferred from it
+    expect(commandsOff(stub({ devEnv: { project: null } }))?.key).toBe('installOffHere')
     const secret = (await h.api('alice').call(API.createChat, { body: {} })).id
     h.ctx.db.query('INSERT INTO safe_ops_chats(chat_id, material) VALUES (?, 1) ON CONFLICT(chat_id) DO UPDATE SET material=1').run(secret)
-    try { expect(commandsOff(stub({ chatId: secret }))?.key).toBe('installOffConfidential') } finally { h.ctx.db.query('DELETE FROM safe_ops_chats WHERE chat_id = ?').run(secret) }
+    try { expect(commandsOff(stub({ chatId: secret }))?.key).toBe('installOffConfidential'); expect(commandsOff(stub({ chatId: secret, devEnv: { project: null } }))?.key).toBe('installOffConfidential') } finally { h.ctx.db.query('DELETE FROM safe_ops_chats WHERE chat_id = ?').run(secret) }
     expect(commandsOff(stub({ down: 'member' }))?.key).toBe('installOffServer')
     turnOn(false)
     expect(commandsOff(stub({}))).toMatchObject({ key: 'installOffTeam', vars: { where: expect.stringContaining('›') } })
