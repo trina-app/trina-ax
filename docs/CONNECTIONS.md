@@ -95,7 +95,9 @@ admin asks for a personal tool; it only sorts the list (`shared/src/api/team-too
   web or a phone. It works in shared and project chats behind the person's once-per-person notice, as their own
   connections do (docs/decisions/20261201-terminal-shared-heavy-jobs.md). Its "Always allow" rules are kept by the
   desktop app per person, computer and folder, and listed in Settings › Allowed for Trina only when that page is open
-  in the desktop app (docs/decisions/20261201-terminal-always-allow.md). Auto mode for its commands (decision
+  in the desktop app (docs/decisions/20261201-terminal-always-allow.md). A line that only reads runs with no card and
+  no folder question anywhere in the person's home folder, except secret places
+  ([20261210-free-reads-like-claude-code](decisions/20261210-free-reads-like-claude-code.md)). Auto mode for its commands (decision
   [20261206-terminal-auto-mode](decisions/20261206-terminal-auto-mode.md)) depends on the turn's AI provider
   connection: only a Claude subscription through the model proxy carries the review. On an Anthropic-compatible gateway,
   an Anthropic API key (until it is checked) or the office Mac's own login the commands ask as in 매번 묻기, and
