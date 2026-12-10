@@ -8809,7 +8809,6 @@ export const ko = {
   "chat.group.quoteGone": "원래 메시지를 찾을 수 없어요.",
   "chat.group.toLatest": "최신으로",
   "chat.group.answered": "{ai}가 답했어요",
-  "chat.group.readBy": "읽음 {n}",
   "chat.group.waiting": "대기 중 · {n}",
   "chat.group.othersWaiting": "{n}명 대기 중",
   "chat.group.notInChat": "{names}님은 이 채팅을 볼 수 없어서 알림이 가지 않아요. 이 안내는 나만 봐요.",
