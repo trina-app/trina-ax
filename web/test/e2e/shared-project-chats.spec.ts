@@ -242,7 +242,9 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       const chatId = page.url().split('/c/')[1]!
       await expect(page.getByTestId('assistant-message')).toHaveAttribute('data-status', 'done')
       await expect(page.getByTestId('chat-shared')).toHaveAccessibleName('공유 채팅 · 2명이 볼 수 있어요')
-      await expect(seenLine(page)).toHaveText(vp.phone ? '2명이 이 채팅을 볼 수 있어요.' : `${FOOTER_START} 2명이 이 채팅을 볼 수 있어요.`)
+      // a group chat: no who-sees line under the box (docs/decisions/20261210-group-chat-no-who-sees-line.md)
+      if (vp.phone) await expect(seenLine(page)).toHaveCount(0)
+      else await expect(seenLine(page)).toHaveText(FOOTER_START)
       // my own question sits on the right with its ✦ tag and no name (a group chat, plan 3b); the creator renames and
       // deletes, nobody moves it
       await expect(page.getByTestId('user-message').getByTestId('to-ai-tag')).toBeVisible()
@@ -1038,14 +1040,15 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       // the title row: its members' faces (Olga and Bob)
       await expect(page.getByTestId('project-people-header').getByTestId('project-header-face')).toHaveCount(2)
 
-      // the open chat says it in the same place, and its line opens the same dialog: Bob out again, only me
+      // the open chat has no line under the box (a group chat); the header's Share opens the same dialog: Bob out again,
+      // only me, and then the line says so
       await page.getByTestId('composer-input').fill('주간 보고 정리해 줘')
       await page.getByTestId('send').click()
       await expect(page).toHaveURL(/\/c\/[0-9a-f-]+$/)
       await expect(page.getByTestId('assistant-message')).toHaveAttribute('data-status', 'done')
-      await expect(seenLine(page)).toHaveText(vp.phone ? '2명이 이 채팅을 볼 수 있어요.' : `${FOOTER_START} 2명이 이 채팅을 볼 수 있어요.`)
+      await expect(page.getByTestId('who-sees')).toHaveCount(0)
       await shots(page, 'chat-two')
-      await seenLine(page).getByRole('button', { name: '2명이 이 채팅을 볼 수 있어요.' }).click()
+      await page.getByTestId('chat-share').click()
       await page.getByTestId('participant-remove-user-bob').click()
       await page.getByTestId('project-members-save').click()
       // taking Bob out asks first, by name (QA TC-1067)
