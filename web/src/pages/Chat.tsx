@@ -26,7 +26,7 @@ import { sendRoute } from '@mycel/shared'
 import { askAiTarget, ASK_AI_MS, mentionIds, mentionsOutside, mergeTimeline, myLatestPeople, olderToLoad, quoteOfMessage, quoteOfPeople, readSide, replyAsksAi, writeSide, type Side } from '../lib/groupChat'
 import { usePeopleMessages, EMPTY_PEOPLE, type ViewPeople } from '../store/peopleMessages'
 import { usePeople } from '../store/people'
-import { AskAiChip, ChatNotifyMenu, FloatChip, PeopleMessageView, useTick } from '../components/chat/GroupChat'
+import { AskAiChip, ChatNotifyMark, ChatNotifyMenu, FloatChip, PeopleMessageView, useTick } from '../components/chat/GroupChat'
 import { reloadAsked } from '../store/live'
 import clsx from 'clsx'
 import { sharedNote } from '../lib/sharedNote'
@@ -484,7 +484,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   }
   const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
 
-  // ?answer=: scroll to it and mark it (`data-focused`, no look: only the place) for a moment, once it is read; gone (or
+  // ?answer=: scroll to it and mark it (`data-focused`, no look: only the place, owner 2026-11-21) for a moment, once it is read; gone (or
   // hidden from me): say so
   const focused = useRef(false)
   useEffect(() => {
@@ -810,8 +810,11 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
         el.scrollIntoView({ block: 'center' })
         stick.current = false
         list.reanchor()
-        el.setAttribute('data-focused', '')
-        setTimeout(() => el.removeAttribute('data-focused'), 2400)
+        // lit for about 1.5 s (index.css [data-flash]; a link's answer has no look, a quote's original does)
+        el.removeAttribute('data-flash')
+        void el.offsetWidth
+        el.setAttribute('data-flash', '')
+        setTimeout(() => el.removeAttribute('data-flash'), 1600)
         setJumped(true)
         return
       }
@@ -905,7 +908,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     navigate(`/c/${chatId}/t/${id}`, { replace: !!threadRoot, state: { fromChat: threadRoot ? fromChat : true, focus, here: true } })
   }
   // a thread opened from outside this chat (an Activity row, a push tap, a link): the chat goes to the answer it is under
-  // and marks it (`data-focused`, no look) for a moment, reading older pages to find it (lib/linkedAnswer.ts); one opened
+  // and marks it (`data-focused`, no look: only the place) for a moment, reading older pages to find it (lib/linkedAnswer.ts); one opened
   // here leaves it as it was
   const lightAnswer = async (id: string) => {
     const find = () => scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`)
@@ -1052,6 +1055,8 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
               chat={chat}
               title={title}
               compact={!!sharedBy && phone}
+              // a chat I shared with people: "Copy link" is in its Share dialog (one place for it)
+              linkInShare={!!shared && shareKind === 'people'}
               // 상단에 고정 / 고정 해제, as the row's "···" (anyone who sees the chat; the server checks it)
               onPin={() => void actions.togglePin(chat, setChat)}
               // after the title menu has closed and given the keyboard back (a menu opened in the same moment closes with it)
@@ -1082,7 +1087,10 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
               <ChatNotifyMenu chat={chat} openRequest={notifyAsk} onShown={setChat} focusBack={() => document.querySelector<HTMLElement>('[data-testid="chat-menu"]')?.focus()} />
             </span>
           )}
-          {shared && <SharedChatMark audience={shared.audience} hidden={!!shared.audienceHidden} />}
+          {/* my own level there, off or mentions: a small mark after the title */}
+          {chat && !chat.deletedAt && groupView && <ChatNotifyMark chat={chat} />}
+          {/* (a phone with the Share icon at the right: that one people icon, not a second one here) */}
+          {shared && !(phone && onShare) && <SharedChatMark audience={shared.audience} hidden={!!shared.audienceHidden} />}
           {/* a chat only I see in a team project: its lock, where a shared one has its people (QA TC-1068) */}
           {!shared && chat && privateInTeamProject(chat, project) && <PrivateChatMark />}
           {sharedBy && !phone && <SharedByLine by={sharedBy} />}

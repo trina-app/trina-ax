@@ -15,7 +15,8 @@ shows two people icons.
 ## Scope
 
 In:
-1. A tapped quote (and a linked answer) is lit for about 1.5 s: a soft background (`data-focused` gets its look).
+1. A tapped quote's original is lit for about 1.5 s: a soft background (`data-flash`). A linked answer keeps no look
+   (`data-focused`, owner 2026-11-21).
 2. The box's switch at phone width: a short word ("트리나" / "사람들") beside its mark.
 3. The notice menu: the three levels, the default marked on its level; a choice says so in a toast, and the chat's title
    shows a bell-off or @ mark while my own level is off or mentions.
@@ -27,7 +28,7 @@ Out: the people-mention notice link (another PR); the rail and More menu (anothe
 
 ## Steps
 
-1. CSS for `[data-focused]`; the comments.
+1. CSS for `[data-flash]`; the quote jump sets it.
 2. AddressSwitch short words (6 languages).
 3. ChatNotifyMenu: default level (own: from my notification preferences and the chat's kind); toast; the title's mark.
 4. ChatTitleMenu trims (the server keeps every route: only where the items show changes).
@@ -36,7 +37,7 @@ Out: the people-mention notice link (another PR); the rail and More menu (anothe
 
 ## Decisions
 
-docs/decisions/20261210-group-chat-title-menu-trim.md (what left the title menu and where it is now).
+docs/decisions/20261210-group-chat-polish.md (what left the title menu and where it is now).
 
 ## Risks
 
