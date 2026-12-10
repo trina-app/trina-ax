@@ -1460,7 +1460,7 @@ export class TurnExec {
     const msgTime = (id: string) => (rt.db.query('SELECT created_at FROM messages WHERE id = ?').get(id) as { created_at: string } | null)?.created_at
     const withPeople = <T extends { id: string }>(items: T[], from: string | null): (T | PeoplePromptItem)[] => {
       let people: PeoplePromptItem[] = []
-      try { people = peopleForPrompt(rt, spec.chatId, spec.userId, this.sharedWithheld, { from, before: askedAt }) } catch (e) { rt.log.warn('people messages for the turn failed', { err: e, turn: this.id }) }
+      try { people = peopleForPrompt(rt, spec.chatId, spec.userId, this.sharedWithheld, { from, before: askedAt, hiddenFromSome: this.commentsHiddenFromSome() }) } catch (e) { rt.log.warn('people messages for the turn failed', { err: e, turn: this.id }) }
       // (outside content as another person's message on the branch is, below: what a turn writes after reading it carries
       // the mark, QA TC-326)
       if (people.some((x) => x.others)) { this.taint(); this.markOthersWords() }
@@ -3633,6 +3633,25 @@ export class TurnExec {
   /** A team chat room's content entered this chat (a room tool was called, chat/room-tools.ts): kept on the chat for
    * good (chats.rooms_seen: no new session, edited first message or restart clears it), and the session is tainted.
    * From then on changes wait for the person's yes on a card (confirmRoomChange). */
+  /** A shared chat: the answers hidden from anyone who sees it now (her answer reaches all of them), so the comments
+   * under them are not given to her (docs/decisions/20261211-comments-under-answers.md). Read once per turn; a failure
+   * hides every comment under an answer (fails closed). */
+  private commentsHidden: ReadonlySet<string> | null = null
+  commentsHiddenFromSome(): ReadonlySet<string> {
+    if (this.commentsHidden) return this.commentsHidden
+    const out = new Set<string>()
+    if (this.shared) {
+      try {
+        const rules = this.rt.files.rules()
+        for (const uid of this.sharedAudience()) for (const id of withheldFrom(this.rt.db, rules, this.spec.chatId, uid)) out.add(id)
+      } catch (e) {
+        this.rt.log.warn('comments: who may see which answer failed', { err: e, turn: this.id })
+        for (const r of this.rt.db.query('SELECT answer_id a FROM chat_people_messages WHERE chat_id = ? AND answer_id IS NOT NULL').all(this.spec.chatId) as { a: string }[]) out.add(r.a)
+      }
+    }
+    this.commentsHidden = out
+    return out
+  }
   markRoomsSeen(namesOnly = false) {
     // `namesOnly`: only room names came in (chat/read-rooms.ts ROOM_NAMES_ONLY), never lowering a mark of messages
     if (namesOnly) this.rt.db.query(`UPDATE chats SET rooms_seen = CASE WHEN rooms_seen = 0 THEN ${ROOM_NAMES_ONLY} ELSE rooms_seen END, session_tainted = 1 WHERE id = ?`).run(this.spec.chatId)

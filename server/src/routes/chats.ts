@@ -52,7 +52,7 @@ import { WIDENING_PAGE } from '../chat/widening'
 import { shareChat } from '../chat/share-chat'
 import { forkChat } from '../chat/fork'
 import { chatCounts, isConversationRow, levelOf, readChatNotices, setLevel, unreadOf } from '../chat/message-notices'
-import { chatWatchers, checkReply, deletePeople, editPeople, listPeople, mentionPeople, sendPeople, validMentions, type PeopleFiles } from '../chat/people-messages'
+import { chatWatchers, checkReply, commentSummaries, deletePeople, editPeople, listPeople, mentionPeople, readComments, sendPeople, validMentions, type PeopleFiles } from '../chat/people-messages'
 import { isGuest } from '../auth/guests'
 import { chatAudienceView, chatWidening, checkWideningAdd, hideChat, leaveChat, peopleSharedChatsOf, previewChatAudience, putChatAudience, unhideOnOpen } from '../chat/people-share'
 import { resolveSubjects } from '../chat/chat-audience'
@@ -259,7 +259,10 @@ function messagesPage(rt: ChatRuntime, chat: ChatRow, cursor: string | undefined
   const items = slice.map((m) => messageFor(rt, chat, m, viewer, locale, view))
   // threads under the finished answers I see (chat/threads.ts): their summaries, read once for the page
   const threads = threadSummaries(rt.db, items.filter((m) => m.role === 'assistant' && !m.withheld && (m.status === 'done' || m.status === 'stopped')).map((m) => m.id), viewer)
-  return { items: threads.size ? items.map((m) => { const th = threads.get(m.id); return th ? { ...m, thread: th } : m }) : items, nextCursor: start > 0 ? encodeCursor({ before: slice[0]!.id }) : null }
+  // the comments under the answers I see (a shared chat: docs/decisions/20261211-comments-under-answers.md)
+  const comments = view ? commentSummaries(rt, chat.id, items.filter((m) => m.role === 'assistant' && !m.withheld).map((m) => m.id), viewer) : new Map()
+  const out = threads.size || comments.size ? items.map((m) => { const th = threads.get(m.id); const cs = comments.get(m.id); return th || cs ? { ...m, ...(th ? { thread: th } : {}), ...(cs ? { comments: cs } : {}) } : m }) : items
+  return { items: out, nextCursor: start > 0 ? encodeCursor({ before: slice[0]!.id }) : null }
 }
 
 /** The turn's engine and model (chat/send-gates.ts, shared with the server's continue after a restart) */
@@ -896,6 +899,7 @@ export const chatsRoutes: RouteModule = {
       discard: (picked, atts) => discardCopies(ctx, auth.user.id, picked, atts),
     })
     kit.handle(API.sendPeopleMessage, ({ c, params, body, auth }) => sendPeople(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'continue').row.id, body, c.get('locale'), { files: peopleFiles(auth, c.get('locale')) }))
+    kit.handle(API.readComments, ({ c, params, body, auth }) => readComments(rt, auth.user.id, params.id, body.answerId, c.get('locale')))
     kit.handle(API.editPeopleMessage, ({ c, params, body, auth }) => editPeople(rt, auth.user.id, chatOf(rt, c, auth, params.id, 'continue').row.id, params.messageId, body, c.get('locale')))
     kit.handle(API.deletePeopleMessage, ({ c, params, auth }) => deletePeople(ctx, rt, auth.user.id, chatOf(rt, c, auth, params.id, 'view').row.id, params.messageId, c.get('locale')))
     kit.handle(API.chatMentionPeople, ({ c, params, auth }) => ({ people: mentionPeople(rt, chatOf(rt, c, auth, params.id, 'view').row, auth.user.id) }))
