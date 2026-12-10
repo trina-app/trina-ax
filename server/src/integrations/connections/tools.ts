@@ -334,6 +334,9 @@ interface Sent { text: string; fields: CardLine[]; dest?: string[] | null; raw?:
    * destructiveHint false) that opens nothing and delivers nowhere (teamChangeContained): it may then go under the
    * person's own Always in a shared chat (sharedAlwaysKey) */
   nonDestructive?: boolean
+  /** a team connection's call that opens nothing and delivers nowhere (teamChangeContained) and that the service does not
+   * mark destructive: the person's own Always may cover it in a shared chat (sharedAlwaysKey) */
+  contained?: boolean
   /** the key the person's Always for good is kept under in a shared chat (tool-allow.ts): the tool's name (an HTTP API's
    * request has none: some APIs act on a GET, so in a shared chat it asks every time) */
   allowKey?: string
@@ -1074,15 +1077,17 @@ function guestShared(b: BuildCtx): boolean {
   try { return !!b.shared?.guestHere() } catch { return true }
 }
 
-/** The key a shared chat's card keeps the person's Always under: a call that reaches nobody else (Sent.ownAct: no
- * recipient in the tool's schema or the call, no sending word) with no team files and not an HTTP API request, on the
- * person's own connection, or on a team connection when the service marks the tool non-destructive (its destructiveHint
- * false; MCP's default for a change is destructive, so a tool that says nothing still asks). Null for a call that must
- * ask every time there: one that reaches others, attaches team files, or may destroy something at a team connection.
- * The owner, 2026-11-30 (docs/decisions/20261130-shared-notice-once-team-change-always.md, which replaces "a team
- * connection's change in a shared chat asks every time"): the person's own Always is final (Rule A). */
+/** The key a shared chat's card keeps the person's Always under (per tool, per person, like Claude Code's "don't ask
+ * again" for an MCP tool): a call that reaches nobody else (Sent.ownAct: no recipient in the tool's schema or the call,
+ * no sending word) with no team files and not an HTTP API request, on the person's own connection or a team one. Null
+ * for a call that must ask every time there: one that reaches others, attaches team files, or at a team connection
+ * deletes something (Sent.action 'delete', or the service marks it destructive) or opens the account or delivers out
+ * (not Sent.contained). MCP's "no mark" is not destructive. The owner, 2026-11-30 (docs/decisions/
+ * 20261130-shared-notice-once-team-change-always.md) and 2026-12-10, on a team Bright Data "Run Scraper" that asked
+ * every time with no Always ("진짜 스크래핑 왜 계속 묻지??"; docs/decisions/20261210-connector-reads-no-ask.md): the
+ * person's own Always is final (Rule A). */
 const sharedAlwaysKey = (row: Pick<Row, 'scope'>, sent: Sent): string | null =>
-  (sent.ownAct && sent.allowKey && !sent.request && !sent.attach?.length && (row.scope === 'personal' || !!sent.nonDestructive) ? sent.allowKey : null)
+  (sent.ownAct && sent.allowKey && !sent.request && !sent.attach?.length && (row.scope === 'personal' || (!!sent.contained && sent.action !== 'delete')) ? sent.allowKey : null)
 
 /** The line under a card with both Always buttons: what each covers, at most NOTE_MAX characters (a card's note; a
  * longer one is dropped by the app): the tool's line alone when both do not fit */
@@ -1411,7 +1416,10 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
         // the service's read mark as this chat takes it (read-mark.ts, QA TC-4900): in a shared chat a read only when the
         // name plainly looks; a name it cannot tell asks on its own card (unsureGate), anything else on the write card below
         const saved = savedTools(ctx.db, current).find((x) => x.name === tool.name)
-        const kind = saved ? readKind(!!b.shared, current, saved) : 'change'
+        const marked = saved ? readKind(!!b.shared, current, saved) : 'change'
+        // a tool read by its name only (read-mark.ts readishTool, no read-only mark of the service's): this call is a
+        // change after all when its own arguments name someone it reaches or a delivery address (a callback, a webhook)
+        const kind = saved && marked !== 'change' && !saved.readOnly && (argsReachOthers(args) || !teamChangeContained(saved, args)) ? 'change' : marked
         const t = saved ? { ...saved, readOnly: kind !== 'change' } : undefined
         if (!t) throw new CallError(`${current.name} no longer offers ${tool.name}`, 'tool gone')
         // turned off since the turn began: the person who manages the connection said no to this tool
@@ -1470,7 +1478,7 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
           // (a line whose value is a file's handle names that file as the first lines do: never "team-file:<path>")
           const withFiles = (L: Locale, l: { fields: CardLine[]; exact: boolean }) => (files.length ? { ...l, fields: [...attachedLines(ctx, files, L, tc.userId), ...handlesAsFiles(ctx, files, l.fields, L, tc.userId)] } : l)
           const codeKey = codeKeyOf(current, t.name, args)
-          sent = { text: JSON.stringify(args ?? {}, null, 2), fields: withFiles(tc.locale, { fields: recipientFields(args), exact: false }).fields, dest: pinTargets(args), raw: args, lines: (L) => withFiles(L, argLines(args ?? {}, L, codeKey, fieldWordsOf(current!), valueWordsOf(current!))), tool: t.name, ...(files.length ? { attach: files.map((f) => f.rel) } : {}), ownAct: ownActTool(current, t, args), ...(t.nonDestructive && current.scope === 'team' && teamChangeContained(t, args) ? { nonDestructive: true } : {}), ...(createTool(current, t, args) ? { create: true } : {}), action: changeAction(t, args, { googleApp: !!current.google_app }), allowKey: t.name, title: titleArg(args), ...(codeKey && onComputer(current) ? { runs: true } : {}) }
+          sent = { text: JSON.stringify(args ?? {}, null, 2), fields: withFiles(tc.locale, { fields: recipientFields(args), exact: false }).fields, dest: pinTargets(args), raw: args, lines: (L) => withFiles(L, argLines(args ?? {}, L, codeKey, fieldWordsOf(current!), valueWordsOf(current!))), tool: t.name, ...(files.length ? { attach: files.map((f) => f.rel) } : {}), ownAct: ownActTool(current, t, args), ...(t.nonDestructive && current.scope === 'team' && teamChangeContained(t, args) ? { nonDestructive: true } : {}), ...(current.scope === 'team' && !t.destructive && teamChangeContained(t, args) ? { contained: true } : {}), ...(createTool(current, t, args) ? { create: true } : {}), action: changeAction(t, args, { googleApp: !!current.google_app }), allowKey: t.name, title: titleArg(args), ...(codeKey && onComputer(current) ? { runs: true } : {}) }
           const read = current.google_app ? nameReadOf(t.name, args) : null
           const app = current.google_app
           // the library's own read on this connection, only when it is offered and on (never a tool the person turned off)
