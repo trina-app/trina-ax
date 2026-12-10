@@ -132,10 +132,9 @@ Pulse **Compartir** (**Guardar** si ya estaba compartido). Si sale con cambios s
 
 ![El cuadro Compartir de un chat: Agregar personas y grupos, luego Personas con acceso con Jordan Lee (Inició este chat) y Priya Nair con ✕, una nota que dice que todos los que están aquí ven el chat completo, y Guardar](../../images/chats/share-dialog.webp "Compartir un chat")
 
-- **Antes de añadir a personas nuevas**, la app comprueba qué empezarían a ver. Si el chat usó lugares que algunas de ellas
-  no pueden abrir, lo indica, por ejemplo "1 persona no puede abrir parte de lo que usó este chat: groups/Marketing/". Cuando
-  menciona respuestas ("2 respuestas de aquí usaron lugares que Priya no puede abrir"), **Ver respuestas** las muestra. **Compartir de todos modos** comparte
-  el chat; **Cancelar** lo deja como estaba.
+- **Una sola pulsación.** **Compartir** comparte el chat al momento, también mientras una respuesta se sigue escribiendo:
+  las personas que añade reciben el resto a medida que llega. El aviso de que está compartido tiene **Deshacer**, que
+  vuelve a dejar a quienes lo veían antes, y **Copiar enlace**. **Cancelar** lo deja como estaba.
 - **Archivos.** Los archivos que adjuntó desde su ordenador antes de compartir pasan a ser visibles para las personas que añade, y el cuadro
   indica cuántos son. Un archivo que modificó después de adjuntarlo sigue siendo suyo: no se cuenta y los demás no lo ven.
   En un chat compartido, cualquiera que esté en él puede adjuntar un archivo desde el ordenador (50 MB como máximo por archivo): se guarda con el chat,
@@ -182,7 +181,6 @@ Pulse **Compartir** (**Guardar** si ya estaba compartido). Si sale con cambios s
 - Un chat de un proyecto personal sigue siendo suyo: **Compartir** le ofrece sacarlo antes del proyecto. Un chat de un proyecto del equipo se comparte
   con los miembros del proyecto (consulte [Proyectos](#proyectos)).
 
-![El cuadro Compartir después de pulsar Compartir: Priya Nair marcada como Nuevo, un aviso de que 1 persona no puede abrir parte de lo que usó este chat (groups/Marketing/) y el botón Compartir de todos modos](../../images/chats/share-warning.webp "Antes de añadir a personas nuevas")
 
 ![Actividad: Jordan Lee compartió un chat con usted, con el título del chat debajo](../../images/chats/shared-activity.webp "Lo que ve la otra persona en Actividad")
 

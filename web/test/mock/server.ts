@@ -8733,7 +8733,8 @@ export class MockServer {
     over('getChatAudience', async (c, base) => {
       const a = (await base(c)) as ChatAudience
       const left = pending(c.params.id!)
-      return a.kind === 'people' && a.canEdit && left.length ? { ...a, madeFiles: out(left), madeFilesKey: filesKey(c.params.id!) } : a
+      // (also before the first share: the dialog's files box comes from here)
+      return (a.kind === 'people' || a.kind === 'private') && a.canEdit && left.length ? { ...a, madeFiles: out(left), madeFilesKey: filesKey(c.params.id!) } : a
     })
     over('previewChatAudience', async (c, base) => {
       const r = (await base(c)) as { check: { added: number; madeFiles?: unknown }; previewKey: string }
@@ -8746,8 +8747,8 @@ export class MockServer {
       const [k, fk] = (body.confirmKey ?? '').split('#')
       const left = pending(chatId)
       const empty = { added: 0, memoryAnswers: 0, fileAnswers: 0, accountAnswers: 0, places: [], otherPlaces: false, roomsUnseen: false, unchecked: 0 }
-      // already shared, the files alone
-      if (body.withFiles && this.peopleShared.has(chatId) && !fk) {
+      // the files: the key of the list the box showed (already shared: the files alone; adding people: with them)
+      if (body.withFiles && !fk) {
         if (body.confirmKey !== filesKey(chatId)) return { status: 'confirm', check: { ...empty, ...(left.length ? { madeFiles: out(left) } : {}) }, confirmKey: filesKey(chatId), reason: body.confirmKey ? 'changed' : 'unchecked' }
         const r = (await base({ ...c, body: { subjects: body.subjects } } as Ctx)) as Record<string, unknown>
         const n = copyAll(chatId, left)
@@ -9889,7 +9890,7 @@ export class MockServer {
         return { status: 'saved', chat: this.sharedView(chat, c.user)!, audience: audienceOf(chat, c.user) }
       }
       if (added.length && (this.allConfidential || chat.confidential)) no(409, 'safe_ops', '팀의 보안 설정 때문에 지금은 채팅을 새로 공유할 수 없어요.')
-      if (added.length && chat.runState !== 'idle') no(409, 'chat_busy', '답변이 아직 진행 중이에요. 끝난 뒤에 공유해 주세요.')
+      // (a running answer goes on: the press shares, server/src/chat/people-share.ts)
       for (const x of added) {
         const ok = x.subjectType === 'user' ? this.users.some((u) => u.id === x.subjectId && u.status === 'active') : this.groups.some((g) => g.id === x.subjectId && (c.user.role !== 'member' || g.memberIds.includes(c.user.id)))
         if (!ok) no(400, 'unknown_subject', '고른 사람 중 팀에 없는 사람이 있거나, 고를 수 없는 부서가 있어요. 다시 골라 주세요.')
@@ -9918,8 +9919,7 @@ export class MockServer {
       const ask = this.peopleConfirm ?? {}
       const check = { added: gained.length, memoryAnswers: ask.memoryAnswers ?? 0, fileAnswers: ask.fileAnswers ?? 0, accountAnswers: ask.accountAnswers ?? 0, places: ask.places ?? [], otherPlaces: false, roomsUnseen: !!ask.roomsUnseen, unchecked: ask.unchecked ?? 0, ...(!ps && ask.earlierFiles ? { earlierFiles: ask.earlierFiles } : {}) }
       if (dry) return { check, previewKey: gained.length ? k : '' }
-      // a save that brings anyone in carries the key of the check (the preview's): else the check, nothing saved
-      if (gained.length && c.body.confirmKey !== k) return { status: 'confirm', check, confirmKey: k, reason: c.body.confirmKey === undefined ? 'unchecked' as const : 'changed' as const }
+      // (the press shares: no key for adds since docs/decisions/20261210-answer-share-just-sends.md)
       // who saw it, before or after (never its creator)
       const past = this.peoplePast.get(chat.id) ?? new Set<string>()
       for (const id of [...was, ...after]) if (id !== c.user.id) past.add(id)
