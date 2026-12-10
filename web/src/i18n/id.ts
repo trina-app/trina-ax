@@ -8677,6 +8677,7 @@ export const id: Record<MessageKey, string> = {
   "artifactDoc.download": "Unduh",
   "artifactDoc.downloadNone": "Server ini belum bisa mengunduh template ini",
   "artifactDoc.downloadMenu": "Unduh sebagai",
+  "artifactDoc.downloadFormat": "Unduh {format}",
   "artifactDoc.export.pptx": "PowerPoint (.pptx)",
   "artifactDoc.export.pdf": "PDF",
   "artifactDoc.export.docx": "Word (.docx)",

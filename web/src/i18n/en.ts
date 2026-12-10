@@ -8682,6 +8682,7 @@ export const en: Record<MessageKey, string> = {
   "artifactDoc.download": "Download",
   "artifactDoc.downloadNone": "This server cannot make downloads of this template yet",
   "artifactDoc.downloadMenu": "Download as",
+  "artifactDoc.downloadFormat": "Download {format}",
   "artifactDoc.export.pptx": "PowerPoint (.pptx)",
   "artifactDoc.export.pdf": "PDF",
   "artifactDoc.export.docx": "Word (.docx)",

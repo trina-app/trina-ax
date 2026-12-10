@@ -8678,6 +8678,7 @@ export const ko = {
   "artifactDoc.download": "받기",
   "artifactDoc.downloadNone": "이 템플릿은 아직 이 서버에서 받을 수 없어요",
   "artifactDoc.downloadMenu": "받을 형식",
+  "artifactDoc.downloadFormat": "{format} 받기",
   "artifactDoc.export.pptx": "PowerPoint (.pptx)",
   "artifactDoc.export.pdf": "PDF",
   "artifactDoc.export.docx": "Word (.docx)",

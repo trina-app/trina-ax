@@ -8605,6 +8605,7 @@ export const zh: Record<MessageKey, string> = {
   "artifactDoc.download": "下载",
   "artifactDoc.downloadNone": "此服务器暂时无法下载此模板",
   "artifactDoc.downloadMenu": "下载格式",
+  "artifactDoc.downloadFormat": "下载 {format}",
   "artifactDoc.export.pptx": "PowerPoint (.pptx)",
   "artifactDoc.export.pdf": "PDF",
   "artifactDoc.export.docx": "Word (.docx)",

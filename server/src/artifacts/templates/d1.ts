@@ -524,6 +524,11 @@ figcaption .u{float:right;font-weight:400;color:var(--muted)}
 .pcover .band .no{margin-left:auto;font-size:12px;color:var(--on-cover-muted);font-variant-numeric:tabular-nums}
 .pcover .band .top{display:flex;align-items:center}
 .pcover h1{margin-top:auto;color:var(--on-cover)}
+/* the accent words on the band in the cover's own text colour, as the PDF and Word covers draw them (the accent can be
+   the band's colour) */
+.pcover h1 .acc{color:var(--on-cover)}
+/* a phone: the band reaches the sheet's narrower edges (the sheet's phone padding, below), never past the screen */
+@media (max-width:${PAGE.w + 20}px){.pcover .band{margin:0 -20px;padding:28px 20px 36px;min-height:380px}}
 .pcover .rule{width:64px;height:6px;border-radius:3px;background:var(--on-cover);opacity:.85;margin:0 0 24px}
 .pcover .foot{margin-top:auto;display:flex;align-items:flex-end;justify-content:space-between;gap:24px}
 .pcover .foot dl{margin:0;border-top:0;padding-top:0}

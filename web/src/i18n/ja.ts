@@ -8633,6 +8633,7 @@ export const ja: Record<MessageKey, string> = {
   "artifactDoc.download": "ダウンロード",
   "artifactDoc.downloadNone": "このテンプレートはまだこのサーバーでダウンロードできません",
   "artifactDoc.downloadMenu": "ダウンロード形式",
+  "artifactDoc.downloadFormat": "{format} をダウンロード",
   "artifactDoc.export.pptx": "PowerPoint (.pptx)",
   "artifactDoc.export.pdf": "PDF",
   "artifactDoc.export.docx": "Word (.docx)",

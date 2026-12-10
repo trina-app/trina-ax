@@ -29,6 +29,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import { artifactDocUrl, type FileShareRow, type FileShares, type FolderAudience, type ProjectParticipant } from '@mycel/shared/api'
 import { api, API, ApiError, errorText, isConnectionError } from '../lib/api'
+import { artifactTitle } from '../lib/filesView'
 import { useLocale, useT } from '../i18n'
 import { usePeopleList } from '../store/people'
 import { useMe } from '../store/session'
@@ -92,9 +93,9 @@ export function FileShareDialog({ path, onClose, returnTo }: { path: string; onC
   const locale = useLocale()
   const me = useMe()
   // a folder by the name the screens give it ("Company-wide", "My files"), never its name on disk ("shared": QA 12-03
-  // NEW-B-5); a file keeps its own name
+  // NEW-B-5); a file keeps its own name, an artifact without its app extension (.tslides …: the name Drive shows)
   const folderName = useFolderName()
-  const name = folderName(path)
+  const name = artifactTitle(folderName(path))
   const [shares, setShares] = useState<FileShares | null>(null)
   const [loadError, setLoadError] = useState<unknown>(null)
   const [picks, setPicks] = useState<ProjectParticipant[]>([])

@@ -54,7 +54,10 @@ export async function d1Docx(plan: DocPlan, c: DocumentContent, o: Pick<PrintOpt
   const p = plan.pal
   const W = PRINT_WORDS[plan.lang], K = WORDS[plan.lang]
   const face = BRAND_FONT_FACES[p.font]?.office ?? 'Pretendard'
-  const font = { ascii: face, hAnsi: face, eastAsia: face, cs: face }
+  // Hangul in Malgun Gothic, the Korean face every Windows and Office for Mac has: a reader without Pretendard would
+  // otherwise get a Latin-only substitute and no Korean at all. The other faces (Noto Serif KR …) cover Hangul themselves.
+  const eastAsia = face === 'Pretendard' ? MALGUN : face
+  const font = { ascii: face, hAnsi: face, eastAsia, cs: face, hint: 'eastAsia' as const }
   const ink = hex(p.ink), muted = hex(p.muted), accent = hex(p.accent), line = hex(p.line), mark = hex(p.mark)
   const run = (text: string, extra: IRunOptions = {}) => new TextRun({ text, ...extra })
   /** a text with *stars* as runs (the accent bold in the brand colour) */
@@ -368,6 +371,7 @@ export async function d1Docx(plan: DocPlan, c: DocumentContent, o: Pick<PrintOpt
   // fixed dates: the same content gives the same file
   const when = docxDate(o.created)
   const entries = readZip(bytes).map((e) => {
+    if (e.name === 'word/fontTable.xml') return { name: e.name, data: new TextEncoder().encode(withFontFallbacks(new TextDecoder().decode(e.data), [face, eastAsia])) }
     if (e.name !== 'docProps/core.xml') return e
     const xml = new TextDecoder().decode(e.data)
       .replace(/(<dcterms:created[^>]*>)[^<]*(<\/dcterms:created>)/, `$1${when}$2`)
@@ -375,4 +379,16 @@ export async function d1Docx(plan: DocPlan, c: DocumentContent, o: Pick<PrintOpt
     return { name: e.name, data: new TextEncoder().encode(xml) }
   })
   return writeZip(entries)
+}
+
+const MALGUN = 'Malgun Gothic'
+/** The fonts the document names, in its font table (the writer leaves it empty): each a Hangul font (charset 81) of the
+ * sans family, Pretendard with Malgun Gothic as its alternative, so Word and LibreOffice pick a Korean face, not a
+ * Latin-only one, where Pretendard is missing. */
+export function withFontFallbacks(xml: string, faces: readonly string[]): string {
+  const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+  const entry = (name: string) => `<w:font w:name="${esc(name)}">${name === 'Pretendard' ? `<w:altName w:val="${MALGUN}"/>` : ''}<w:charset w:val="81"/><w:family w:val="swiss"/><w:pitch w:val="variable"/></w:font>`
+  const fonts = [...new Set(faces)].map(entry).join('')
+  if (/<w:fonts\b[^>]*\/>/.test(xml)) return xml.replace(/<w:fonts\b([^>]*)\/>/, `<w:fonts$1>${fonts}</w:fonts>`)
+  return xml.replace('</w:fonts>', `${fonts}</w:fonts>`)
 }

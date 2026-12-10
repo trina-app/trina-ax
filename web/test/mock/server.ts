@@ -1936,7 +1936,8 @@ export class MockServer {
       d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: u ? { id: u.id, name: u.name } : null, request: next.request, restoredFrom: null, createdAt: now(), slides: [mockSlidePage(d.title, title, 0), ...last.slides.slice(1)], all: true })
       next.status = 'done'
       next.version = d.versions.length
-      next.reply = 'Changed the cover title.'
+      // in the language of the request, as the real edit turn answers (artifacts/edit-session.ts)
+      next.reply = /[가-힣]/.test(next.request) ? '표지 제목을 바꿨어요.' : 'Changed the cover title.'
       this.pumpEdits(d)
     }, this.artifactEditMs)
   }

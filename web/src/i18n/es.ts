@@ -8633,6 +8633,7 @@ export const es: Record<MessageKey, string> = {
   "artifactDoc.download": "Descargar",
   "artifactDoc.downloadNone": "Este servidor aún no puede descargar esta plantilla",
   "artifactDoc.downloadMenu": "Descargar como",
+  "artifactDoc.downloadFormat": "Descargar {format}",
   "artifactDoc.export.pptx": "PowerPoint (.pptx)",
   "artifactDoc.export.pdf": "PDF",
   "artifactDoc.export.docx": "Word (.docx)",

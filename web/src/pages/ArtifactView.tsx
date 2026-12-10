@@ -46,6 +46,7 @@ import { Tooltip } from '../components/Tooltip'
 import { openFileShare } from '../components/FileShareDialog'
 import { useCopyLink, useTeamOrigin } from '../components/ShareCopyLink'
 import { ArtifactEditBox } from '../components/ArtifactEditBox'
+import { MenuButton, type MenuItem } from '../components/rooms/MenuButton'
 import { Button, buttonClass, EmptyState, IconButton, PreviewLoading, useFocusTrap, useMediaQuery, WaitLine } from '../components/ui'
 
 const KIND_ICON: Record<ArtifactDocKind, typeof Presentation> = { slides: Presentation, document: FileText, dashboard: LayoutDashboard, page: CodeXml }
@@ -76,13 +77,17 @@ export default function ArtifactView() {
   const navigate = useNavigate()
   const copyHref = useCopyLink()
   const origin = useTeamOrigin()
+  const exporter = useArtifactExport(id)
 
   // the artifact the page shows now: a late answer for another id (/a/x, then quickly /a/y) is dropped
   const current = useRef(id)
   current.current = id
   const load = useCallback(async () => {
     try {
-      const [m, v, e] = await Promise.all([api.call(API.getArtifactDoc, { params: { id } }), api.call(API.listArtifactDocVersions, { params: { id } }), api.call(API.listArtifactDocEdits, { params: { id } }).catch(() => null)])
+      // the artifact first: someone who cannot open it (404) gets the card, and nothing more is asked for it
+      const m = await api.call(API.getArtifactDoc, { params: { id } })
+      if (current.current !== id) return null
+      const [v, e] = await Promise.all([api.call(API.listArtifactDocVersions, { params: { id } }), api.call(API.listArtifactDocEdits, { params: { id } }).catch(() => null)])
       if (current.current !== id) return null
       setMeta(m)
       setVersions(v.items)
@@ -114,7 +119,11 @@ export default function ArtifactView() {
     }, 1500)
     const look = async () => {
       let next
-      try { next = await api.call(API.listArtifactDocEdits, { params: { id } }) } catch { return }
+      try { next = await api.call(API.listArtifactDocEdits, { params: { id } }) } catch (e) {
+        // no longer open to them (unshared, trashed): stop asking, and show what the page says now
+        if (isApiError(e, 'not_found') && current.current === id) { setEdits([]); await load() }
+        return
+      }
       if (current.current !== id) return
       const still = new Set(next.items.filter((e) => e.status === 'running' || e.status === 'queued').map((e) => e.id))
       const ended = [...was].filter((x) => !still.has(x))
@@ -260,6 +269,18 @@ export default function ArtifactView() {
   const canAsk = !!meta && meta.canEdit && !meta.outside && !meta.confidential
   const editBox = meta && canAsk ? <ArtifactEditBox edits={edits} latest={meta.latest} sending={sending} onSend={sendEdit} autoFocus={!wide} titled={wide} /> : null
   const runningEdit = active.find((e) => e.status === 'running') ?? null
+  // the phone's ⋯: the downloads (the formats offered, or a free-form page's HTML), 사본 만들기, then Share or Copy link
+  const phoneItems: MenuItem[] = !meta ? [] : [
+    ...(meta.kind === 'page'
+      ? [{ label: t('artifactDoc.downloadHtml'), icon: <Download size={16} aria-hidden />, onSelect: () => void downloadHtml(), disabled: downloading, testId: 'artifact-download' }]
+      : exportItems(meta.exports).length
+        ? exportItems(meta.exports).map((f) => ({ label: t('artifactDoc.downloadFormat', { format: t(EXPORT_LABEL[f]) }), hint: `v${shown ?? meta.latest}`, icon: <Download size={16} aria-hidden />, onSelect: () => void exporter.get(f, meta.title, shown ?? meta.latest), disabled: exporter.busy !== null, testId: `artifact-download-${f}` }))
+        : [{ label: t('artifactDoc.download'), hint: t('artifactDoc.downloadNone'), icon: <Download size={16} aria-hidden />, onSelect: () => {}, disabled: true, testId: 'artifact-download' }]),
+    { label: t('artifactDoc.copy'), icon: <Copy size={16} aria-hidden />, onSelect: () => void makeCopy(), disabled: copying, testId: 'artifact-copy' },
+    meta.canShare && meta.path
+      ? { label: t('artifactDoc.share'), icon: <Share2 size={16} aria-hidden />, onSelect: () => openFileShare(meta.path!), testId: 'artifact-share' }
+      : { label: t('rooms.menu.copyLink'), icon: <Link2 size={16} aria-hidden />, onSelect: () => void copyLink(), testId: 'artifact-copy-link' },
+  ]
 
   return (
     <div className="flex h-full flex-col bg-canvas text-ink" data-testid="artifact-view">
@@ -268,31 +289,49 @@ export default function ArtifactView() {
         <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent-text max-sm:hidden" aria-hidden><Icon size={16} /></span>
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-title-sm" data-testid="artifact-view-title">{meta?.title ?? '…'}</h1>
-          {meta && <p className="truncate text-xs text-muted" data-testid="artifact-view-kind">{t(KIND_LABEL[meta.kind])}{meta.template.name ? ` · ${meta.template.name}` : ''}</p>}
+          {meta && (
+            <p className="truncate text-xs text-muted" data-testid="artifact-view-kind">
+              {/* a phone: the version shown in this line (the History sheet picks another), so the title keeps the room */}
+              {!wide && shown !== null && <span className="tabular-nums" data-testid="artifact-version">v{shown} / {meta.latest} · </span>}
+              {t(KIND_LABEL[meta.kind])}{meta.template.name ? ` · ${meta.template.name}` : ''}
+            </p>
+          )}
         </div>
-        {meta && shown !== null && (
+        {wide && meta && shown !== null && (
           <div className="flex items-center gap-0.5" role="group" aria-label={t('artifactDoc.versions')}>
             <IconButton label={t('artifactDoc.olderVersion')} disabled={shown <= 1} onClick={() => setPicked(shown - 1)} data-testid="artifact-version-prev"><ChevronLeft size={16} aria-hidden /></IconButton>
             <span className="min-w-14 text-center text-xs font-medium tabular-nums text-muted" aria-live="polite" data-testid="artifact-version">v{shown} / {meta.latest}</span>
             <IconButton label={t('artifactDoc.newerVersion')} disabled={shown >= meta.latest} onClick={() => setPicked(shown + 1 >= meta.latest ? null : shown + 1)} data-testid="artifact-version-next"><ChevronRight size={16} aria-hidden /></IconButton>
           </div>
         )}
-        {meta?.kind === 'page' && (
+        {wide && meta?.kind === 'page' && (
           <Tooltip label={t('artifactDoc.downloadHtml')} description>
-            <span className="max-sm:hidden">
-              <Button size="sm" busy={downloading} onClick={() => void downloadHtml()} aria-label={t('artifactDoc.downloadHtml')} data-testid="artifact-download"><Download size={15} aria-hidden />{t('artifactDoc.download')}</Button>
-            </span>
+            <Button size="sm" busy={downloading} onClick={() => void downloadHtml()} aria-label={t('artifactDoc.downloadHtml')} data-testid="artifact-download"><Download size={15} aria-hidden />{t('artifactDoc.download')}</Button>
           </Tooltip>
         )}
-        {meta && meta.kind !== 'page' && shown !== null && <DownloadMenu id={id} meta={meta} version={shown} />}
-        {meta && (
+        {wide && meta && meta.kind !== 'page' && shown !== null && <DownloadMenu id={id} meta={meta} version={shown} />}
+        {wide && meta && (
           <Tooltip label={t('artifactDoc.copyTip')} description>
-            <Button size="sm" busy={copying} onClick={() => void makeCopy()} aria-label={t('artifactDoc.copy')} data-testid="artifact-copy"><Copy size={15} aria-hidden /><span className="max-md:sr-only">{t('artifactDoc.copy')}</span></Button>
+            <Button size="sm" busy={copying} onClick={() => void makeCopy()} aria-label={t('artifactDoc.copy')} data-testid="artifact-copy"><Copy size={15} aria-hidden /><span className="max-lg:sr-only">{t('artifactDoc.copy')}</span></Button>
           </Tooltip>
         )}
-        {meta && (meta.canShare && meta.path
-          ? <Tooltip label={t('artifactDoc.share')}><Button size="sm" variant="primary" onClick={() => openFileShare(meta.path!)} data-testid="artifact-share"><Share2 size={15} aria-hidden /><span className="max-sm:sr-only">{t('artifactDoc.share')}</span></Button></Tooltip>
-          : <Tooltip label={t('rooms.menu.copyLink')}><Button size="sm" onClick={() => void copyLink()} data-testid="artifact-copy-link"><Link2 size={15} aria-hidden /><span className="max-sm:sr-only">{t('rooms.menu.copyLink')}</span></Button></Tooltip>)}
+        {wide && meta && (meta.canShare && meta.path
+          ? <Tooltip label={t('artifactDoc.share')}><Button size="sm" variant="primary" onClick={() => openFileShare(meta.path!)} data-testid="artifact-share"><Share2 size={15} aria-hidden /><span>{t('artifactDoc.share')}</span></Button></Tooltip>
+          : <Tooltip label={t('rooms.menu.copyLink')}><Button size="sm" onClick={() => void copyLink()} data-testid="artifact-copy-link"><Link2 size={15} aria-hidden /><span>{t('rooms.menu.copyLink')}</span></Button></Tooltip>)}
+        {/* a phone: download, copy and share in one ⋯ (a bottom sheet), so the title is never squeezed */}
+        {!wide && meta && shown !== null && (
+          <>
+            <MenuButton
+              label={t('common.more')}
+              items={phoneItems}
+              sheetTitle={meta.title}
+              buttonClassName="size-11"
+              icon={exporter.busy || downloading ? <span className="size-4 animate-spin rounded-full border-2 border-current border-r-transparent" aria-hidden data-testid="artifact-download-busy" /> : undefined}
+              testId="artifact-more"
+            />
+            <span className="sr-only" role="status" aria-live="polite" data-testid="artifact-download-status">{exporter.busy ? t('artifactDoc.preparing', { format: t(EXPORT_LABEL[exporter.busy]) }) : ''}</span>
+          </>
+        )}
         {wide && (
           <Tooltip label={t('artifactDoc.history')}>
             <Button size="sm" aria-pressed={showHistory} onClick={() => setHistoryOpen(!showHistory)} className="aria-pressed:border-accent/40 aria-pressed:bg-accent-soft aria-pressed:text-accent-text" data-testid="artifact-history-toggle">
@@ -342,6 +381,34 @@ export default function ArtifactView() {
 
 const EXPORT_ICON: Record<ArtifactDocExport, typeof Presentation> = { pptx: Presentation, pdf: FileText, docx: FileText }
 
+/** One download at a time (Download ▾ on a computer, the phone's ⋯): fetches the version's file (built on the server,
+ * then kept) and saves it under the server's name; `busy` is the format being prepared. Leaving the page stops the
+ * request (the server stops the build). A failure is a toast. */
+function useArtifactExport(id: string) {
+  const t = useT()
+  const [busy, setBusy] = useState<ArtifactDocExport | null>(null)
+  const abort = useRef<AbortController | null>(null)
+  useEffect(() => () => abort.current?.abort(), [])
+  const get = async (format: ArtifactDocExport, title: string, version: number) => {
+    if (abort.current) return
+    const ac = new AbortController()
+    abort.current = ac
+    setBusy(format)
+    try {
+      const res = await api.call(API.exportArtifactDoc, { params: { id, format }, query: { version }, signal: ac.signal })
+      const blob = await res.blob()
+      saveBlob(blob, exportFileName(res.headers.get('content-disposition'), `${title} v${version}.${format}`))
+    } catch (e) {
+      if (ac.signal.aborted) return
+      const key = exportErrorKey(isApiError(e) ? e.code : undefined, isApiError(e) ? e.body.params?.reason : undefined)
+      toast({ level: 'error', text: t(key, { format: t(EXPORT_LABEL[format]) }) })
+    } finally {
+      if (abort.current === ac) { abort.current = null; setBusy(null) }
+    }
+  }
+  return { busy, get }
+}
+
 /** Download ▾: the formats the server offers for this artifact, one line each (a menu with the arrow keys, Home, End,
  * Escape back to the button). A line fetches the shown version's file (built on the server, then kept), saves it under
  * the server's name, and the button says "Preparing PowerPoint…" meanwhile; leaving the page stops the request (the
@@ -349,10 +416,7 @@ const EXPORT_ICON: Record<ArtifactDocExport, typeof Presentation> = { pptx: Pres
 function DownloadMenu({ id, meta, version }: { id: string; meta: ArtifactDocMeta; version: number }) {
   const t = useT()
   const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState<ArtifactDocExport | null>(null)
   const box = useRef<HTMLDivElement>(null)
-  const abort = useRef<AbortController | null>(null)
-  useEffect(() => () => abort.current?.abort(), [])
   const formats = exportItems(meta.exports)
   const items = () => [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
   const close = () => { setOpen(false); box.current?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus() }
@@ -364,28 +428,13 @@ function DownloadMenu({ id, meta, version }: { id: string; meta: ArtifactDocMeta
     document.addEventListener('mousedown', outside)
     return () => document.removeEventListener('mousedown', outside)
   }, [open])
+  const exporter = useArtifactExport(id)
+  const busy = exporter.busy
   const get = async (format: ArtifactDocExport) => {
     close()
-    if (busy) return
-    const ac = new AbortController()
-    abort.current = ac
-    setBusy(format)
-    try {
-      const res = await api.call(API.exportArtifactDoc, { params: { id, format }, query: { version }, signal: ac.signal })
-      const blob = await res.blob()
-      saveBlob(blob, exportFileName(res.headers.get('content-disposition'), `${meta.title} v${version}.${format}`))
-    } catch (e) {
-      if (ac.signal.aborted) return
-      const key = exportErrorKey(isApiError(e) ? e.code : undefined, isApiError(e) ? e.body.params?.reason : undefined)
-      toast({ level: 'error', text: t(key, { format: t(EXPORT_LABEL[format]) }) })
-    } finally {
-      if (abort.current === ac) {
-        abort.current = null
-        setBusy(null)
-        // the focus back on Download when nothing else took it (the menu's line went with the menu)
-        if (!document.activeElement || document.activeElement === document.body) box.current?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus()
-      }
-    }
+    await exporter.get(format, meta.title, version)
+    // the focus back on Download when nothing else took it (the menu's line went with the menu)
+    if (!document.activeElement || document.activeElement === document.body) box.current?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus()
   }
   const onKeyDown = (e: ReactKeyboardEvent) => {
     if (!open) return
@@ -565,13 +614,17 @@ function TapLayer({ at, count, go }: { at: number; count: number; go: (n: number
 function HistoryList({ versions, latest, shown, canEdit, restoring, onShow, onRestore }: { versions: ArtifactDocVersion[]; latest: number; shown: number | null; canEdit: boolean; restoring: number | null; onShow: (v: number) => void; onRestore: (v: number) => void }) {
   const t = useT()
   const locale = useLocale()
+  // after a restore the rows move under a pointer that did not: no hover look until it moves again, so only the
+  // version shown is marked
+  const [still, setStill] = useState(false)
+  useEffect(() => { setStill(true) }, [latest])
   return (
-    <ol className="flex flex-col gap-0.5" data-testid="artifact-history-list">
+    <ol className="flex flex-col gap-0.5" onPointerMove={() => { if (still) setStill(false) }} data-testid="artifact-history-list">
       {versions.map((v) => {
         const current = v.version === shown
         return (
           <li key={v.version} data-testid="artifact-history-row" data-version={v.version} data-current={current || undefined}>
-            <div className={clsx('group rounded-lg px-2 py-2 transition-colors duration-150', current ? 'bg-accent-soft' : 'hover:bg-hover')}>
+            <div className={clsx('group rounded-lg px-2 py-2 transition-colors duration-150', current ? 'bg-accent-soft' : !still && 'pointer-fine:hover:bg-hover')}>
               <button type="button" disabled={!v.kept} onClick={() => onShow(v.version)} aria-current={current || undefined} className="flex w-full min-w-0 items-start gap-2.5 text-left disabled:cursor-default">
                 <span className={clsx('mt-0.5 inline-flex h-5 min-w-8 shrink-0 items-center justify-center rounded-md px-1 text-nano font-semibold tabular-nums', current ? 'bg-accent text-accent-ink' : 'bg-subtle text-muted')}>v{v.version}</span>
                 <span className="min-w-0 flex-1">

@@ -189,9 +189,12 @@ export function layoutBoard(c: DashboardContent, o: { tokens?: BrandTokens; titl
 const PAGE_CSS = `html,body{background:#f2f1ee}
 .bd{max-width:1600px;margin:0 auto;padding:12px}
 .one{position:relative;width:100%;aspect-ratio:${SLIDE_W}/${SLIDE_H};container-type:inline-size;border-radius:8px;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.08),0 8px 28px rgba(0,0,0,.10)}
-@media (max-width:559px){.bd{padding:0}.one{border-radius:0;box-shadow:none}}`
+/* a phone: the board keeps a readable size (about half of its 1920 px canvas) and scrolls sideways in its own box,
+   instead of shrinking until its words cannot be read */
+@media (max-width:759px){.bd{padding:0;overflow-x:auto;overscroll-behavior-x:contain}.one{width:1040px;border-radius:0;box-shadow:none}}`
 
-/** The dashboard as a static page: its one page's markup scaled to the width, no script. */
+/** The dashboard as a static page: its one page's markup scaled to the width (on a phone at a readable width that
+ * scrolls sideways), no script. */
 export function boardHtml(c: DashboardContent, o: PrintOptions, spec: BoardSpec = B1_SPEC): string {
   const out = layoutBoard(c, { tokens: o.tokens, title: o.title }, spec)
   const s = out.slides[0]!
