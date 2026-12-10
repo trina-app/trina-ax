@@ -857,6 +857,7 @@ export const ALWAYS_WHAT = {
 export const AUTO_WHAT = {
   save_wider: t('더 많은 사람이 보는 곳에 내 파일로 만든 것 저장', 'save what was made from your files where more people see it', 'menyimpan hasil dari file Anda di tempat yang dilihat lebih banyak orang', 'あなたのファイルから作ったものを、より多くの人が見る場所に保存', 'guardar lo hecho con sus archivos donde más personas lo ven', '把用你的文件做成的内容保存到更多人能看到的位置'),
   move_files: t('내 파일 옮기기·복사·이름 바꾸기', 'move, copy or rename your files', 'memindahkan, menyalin, atau mengganti nama file Anda', 'あなたのファイルの移動・コピー・名前変更', 'mover, copiar o renombrar sus archivos', '移动、复制或重命名你的文件'),
+  connector_change: t('연결된 서비스에서 내 것만 바꾸기 (아무에게도 보내지 않음)', 'change your own things at a connected service (sends nothing to anyone)', 'mengubah milik Anda sendiri di layanan yang terhubung (tidak mengirim apa pun ke siapa pun)', '接続したサービスで自分のものだけを変更（誰にも送りません）', 'cambiar sus propias cosas en un servicio conectado (no envía nada a nadie)', '在已连接的服务中只更改你自己的内容（不发送给任何人）'),
   skill_files: t('내 스킬 옮기기·복사·파일 바꾸기', 'move, copy or change files of your own skills', 'memindahkan, menyalin, atau mengubah file skill Anda sendiri', '自分のスキルの移動・コピー・ファイル変更', 'mover, copiar o cambiar archivos de sus propias habilidades', '移动、复制或更改你自己的技能文件'),
 } as const
 

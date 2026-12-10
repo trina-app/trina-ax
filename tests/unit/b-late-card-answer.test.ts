@@ -22,6 +22,7 @@ import { CHANGED_MARK, declined, sameCard } from '../../server/src/chat/open-que
 import { ALWAYS_VALUE } from '../../server/src/chat/always-allow'
 import { tr } from '../../server/src/chat/i18n'
 import { updateTeamSettings } from '../../server/src/admin/settings'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(90_000)
 
@@ -40,6 +41,8 @@ const put = (rel: string, body = 'x\n') => { const abs = path.join(h.ctx.files.f
 
 beforeAll(async () => {
   h = await startHarness({ name: 'b-late-card-answer', askUserTimeoutMs: 1500, stallTimeoutMs: 60_000, safetyCardsWait: true })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   // the contract's group ids (and a team room's groupId) are UUIDv7; the fixture's are short
   db().exec('PRAGMA foreign_keys = OFF')
   for (const g of ['marketing', 'finance']) {

@@ -317,7 +317,7 @@ const GUEST_HERE = (name: string) => refusal({
  * every value that says where it goes, for a scheduled run's pinned recipients (pinTargets); `lines`: what the card shows
  * in the person's language (card-lines.ts), `exact` when those lines show all of `text`, which then sits behind "보내는
  * 내용 그대로 보기" (ConfirmDetail.exact); `request`: an HTTP API call (the card names a request). */
-interface Sent { text: string; fields: CardLine[]; dest?: string[] | null; raw?: unknown; lines?: (L: Locale) => { fields: CardLine[]; exact: boolean }; request?: boolean
+export interface Sent { text: string; fields: CardLine[]; dest?: string[] | null; raw?: unknown; lines?: (L: Locale) => { fields: CardLine[]; exact: boolean }; request?: boolean
   /** the service's tool name (an MCP tool's call; none for api_request) */
   tool?: string
   /** the team files this call attaches, by their team paths (team-attach.ts) */
@@ -800,8 +800,10 @@ async function gate(ctx: AppContext, row: Row, what: (L: Locale) => string, sent
   // a shared chat (BuildCtx.shared): other people's messages are in the transcript and can steer the AI, so every change
   // at a service asks the person on its own card naming the action, every time: no rule or Always allow of theirs, no
   // explicit-ask skip, no earlier yes in the chat, and the shared connection card ("shows what it returns") never covers
-  // a change (docs/decisions/20261118-shared-chat-connections.md, security review of #1276)
-  const sharedMode = !!b.shared
+  // a change (docs/decisions/20261118-shared-chat-connections.md, security review of #1276). Not in a shared chat only
+  // this person wrote in with no guest (strictShared): the private-chat rules hold there
+  // (docs/decisions/20261210-solo-project-chat-private-rules.md)
+  const sharedMode = strictShared(b)
   if (allowed && !outside && (!attachAsks || ownAllow) && !sharedMode) return false
   // the create tier (createTool): a tool that only makes something new runs without the card in a turn the person
   // watches from their own app, also in a shared chat (it reaches nobody and deletes nothing; the result says what was
@@ -862,6 +864,11 @@ async function gate(ctx: AppContext, row: Row, what: (L: Locale) => string, sent
   const longWhere = [...sent.fields, ...whole].find((f) => f.value.length > MAX_RECIPIENT_CHARS)
   if (longWhere) throw new CallError(`'${longWhere.name.slice(0, 80)}' (where this goes) is ${longWhere.value.length} characters, more than the ${MAX_RECIPIENT_CHARS} a card shows whole, so nothing was sent. Put long content in the message's text, not in an address, recipient or query.`, 'refused (too large to confirm)')
   if (!sharedMode && live && !!person.cardApprovals?.() && !sent.request && sent.tool && !sent.attach?.length && approvedWrite(ctx, row, sent, b)) { sent.via = 'chat'; return true }
+  // auto mode (chat/always-allow.ts autoHere, kind connector_change; docs/decisions/20261210-solo-project-chat-private-rules.md):
+  // a change that reaches nobody else (autoConnectorChange) goes without its card while the person's Auto is on, as
+  // Claude Code's auto mode lets an MCP call through. autoHere keeps the floor: never with a guest or other people's
+  // words in the chat
+  if (!sharedMode && live && autoConnectorChange(row, sent) && b.auto?.('connector_change', { floorFree: true })) return false
   const L = person.locale
   // the card shows: the name of the thing it changes, when it can be read (its first line; the id stays below)
   const named = await sent.named?.().catch(() => null) ?? null
@@ -1029,7 +1036,7 @@ async function unsureGate(ctx: AppContext, row: Row, t: RemoteTool, args: unknow
  * nothing from outside (or the person watches it while the team lets people choose Always); in a scheduled run only the
  * person's own Always (runAlwaysCovers' rule) or the task's card for a team connection that sends without asking */
 function changesGoFreely(ctx: AppContext, row: Row, b: BuildCtx, tc: TurnToolContext): boolean {
-  if (row.write_policy === 'deny' || b.shared) return false
+  if (row.write_policy === 'deny' || strictShared(b)) return false
   const teamOn = teamAllowsAlways(ctx.db)
   const ownAllow = (row.scope === 'personal' && row.owner_user_id === b.userId && row.write_policy === 'allow') || (teamOn && memberAllows(ctx.db, row, b.userId))
   if (b.scheduled) {
@@ -1070,6 +1077,22 @@ function runAlwaysCovers(ctx: AppContext, row: Row, sent: Sent, b: BuildCtx): bo
   if (ownAlwaysCovers(ctx, row, sent, b)) return true
   if (!alwaysPlaceOf(ctx, b) || !teamAllowsAlways(ctx.db)) return false
   return (row.scope === 'personal' && row.owner_user_id === b.userId && row.write_policy === 'allow') || memberAllows(ctx.db, row, b.userId)
+}
+
+/** A shared chat that keeps the strict rules for changes: one another person wrote in or a guest is in (not solo:
+ * SharedConnections.solo, chat/solo-chat.ts). Fails closed: a check that cannot be done is strict. */
+export function strictShared(b: Pick<BuildCtx, 'shared'>): boolean {
+  if (!b.shared) return false
+  try { return !b.shared.solo?.() } catch { return true }
+}
+
+/** A change auto mode may decide (connector_change, 'auto-if'): one that acts on the person's own things and sends to
+ * nobody else (Sent.ownAct), with no team files, not an HTTP API request, no code an app on the computer runs, not a
+ * send and not a delete (nobody can bring it back), on the person's own connection or one the service marks
+ * non-destructive. Sends to other people, money and deletes keep their card. */
+export function autoConnectorChange(row: Pick<Row, 'scope'>, sent: Pick<Sent, 'ownAct' | 'request' | 'attach' | 'runs' | 'action' | 'nonDestructive' | 'tool'>): boolean {
+  return !!sent.ownAct && !!sent.tool && !sent.request && !sent.attach?.length && !sent.runs && sent.action !== 'send' && sent.action !== 'delete'
+    && (row.scope === 'personal' || !!sent.nonDestructive)
 }
 
 /** A guest is among the people of this shared chat (fails closed) */
@@ -1396,7 +1419,7 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
     label: (args, locale, o) => stepOf(row, tool, locale, o?.bare ? undefined : args),
     // a write of this connection (a tool not marked read-only, as saved now and as this chat takes the mark: read-mark.ts;
     // a tool that is gone: none)
-    sendsTo: () => ((x) => (x && readKind(!!b.shared, row, x) === 'change' ? row.id : null))(savedTools(ctx.db, row).find((x) => x.name === tool.name)),
+    sendsTo: () => ((x) => (x && readKind(strictShared(b), row, x) === 'change' ? row.id : null))(savedTools(ctx.db, row).find((x) => x.name === tool.name)),
     readOnly: tool.readOnly,
     call: hiding(ctx, [row], async (args, tc, h) => {
       const svc = integrationsOf(ctx)
@@ -1416,7 +1439,7 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
         // the service's read mark as this chat takes it (read-mark.ts, QA TC-4900): in a shared chat a read only when the
         // name plainly looks; a name it cannot tell asks on its own card (unsureGate), anything else on the write card below
         const saved = savedTools(ctx.db, current).find((x) => x.name === tool.name)
-        const marked = saved ? readKind(!!b.shared, current, saved) : 'change'
+        const marked = saved ? readKind(strictShared(b), current, saved) : 'change'
         // a tool read by its name only (read-mark.ts readishTool, no read-only mark of the service's): this call is a
         // change after all when its own arguments name someone it reaches or a delivery address (a callback, a webhook)
         const kind = saved && marked !== 'change' && !saved.readOnly && (argsReachOthers(args) || !teamChangeContained(saved, args)) ? 'change' : marked
@@ -1472,7 +1495,7 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
           if (typeof size === 'number' && size > ATTACHMENT_MAX_BYTES) throw new CallError(tooLargeMessage(fileName), 'attachment too large')
           args = { ...rest, return_base64: true }
         }
-        if (kind === 'unsure') await unsureGate(ctx, current, t, args, b, tc, untrustedRead(!!b.shared, current, saved!))
+        if (kind === 'unsure') await unsureGate(ctx, current, t, args, b, tc, untrustedRead(strictShared(b), current, saved!))
         if (!t.readOnly) {
           // the files to attach come first on the card, by name, size and place; the rest shows the handles as sent
           // (a line whose value is a file's handle names that file as the first lines do: never "team-file:<path>")
@@ -2142,7 +2165,7 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
           if (!name) continue
           taken.add(name)
           // (its read mark as this chat takes it: read-mark.ts; the description, find_tools and call_tool say the same)
-          const e: TurnEntry = { name, short: name.slice(key.length + 2), connection: row.name, tool: { ...t, readOnly: readsHere(!!b.shared, row, t) }, row }
+          const e: TurnEntry = { name, short: name.slice(key.length + 2), connection: row.name, tool: { ...t, readOnly: readsHere(strictShared(b), row, t) }, row }
           entries.push(e)
           index.set(name, e)
         }
@@ -2179,7 +2202,7 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
       }
       if (http.length) tools.push(apiRequestTool(ctx, b, http))
       const lookup = deferred.length ? lookupSection(deferred) : null
-      if (lookup) tools.push(findToolsTool(ctx, deferred.flatMap((d) => d.entries), !!b.shared), callToolTool(ctx, b, index))
+      if (lookup) tools.push(findToolsTool(ctx, deferred.flatMap((d) => d.entries), strictShared(b)), callToolTool(ctx, b, index))
       // the rest of a long answer of any of these tools (wrap): offered whenever a connection's tool is
       if (tools.length || index.size) tools.push(connectionResultTool(ctx, b))
       // what is connected is a fact the server checked for this answer, also when it is nothing, and the ways to add one

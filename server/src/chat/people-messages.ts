@@ -42,6 +42,7 @@ import { neutralizeTags } from './prompt'
 import { notePeopleMessage, readChatNotices, type Ring } from './message-notices'
 import { tr } from './i18n'
 import { confidentialChat } from '../safe-ops/confidential'
+import { noteChatWriter } from './solo-chat'
 import { attachmentLines } from './attachment-lines'
 
 export interface PeopleRow extends ReplyCols {
@@ -288,6 +289,8 @@ export async function sendPeople(ctx: AppContext, rt: ChatRuntime, userId: strin
       db.query(`INSERT INTO chat_people_messages (${PEOPLE_COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(r.id, r.chat_id, r.author_id, r.content, r.mentions, r.reply_kind ?? null, r.reply_id ?? null, null, r.client_id, 0, r.created_at, null, null, r.via, r.attachments)
       // the chat moves to the top of everyone's list who sees it, as any send does
       rt.store.touchChat(a.row.id, at)
+      // a second writer (or a guest) ends a chat's solo state at once (chat/solo-chat.ts)
+      noteChatWriter(db, a.row.id, userId)
     })()
   } catch (e) {
     if (atts.length) files!.discard(picked, atts)

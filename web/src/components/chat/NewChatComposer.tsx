@@ -175,7 +175,7 @@ export function NewChatComposer({ projectId, folderId = null, project, onMembers
       focusKey={focusKey}
       placeholder={placeholder}
       who={who}
-      sharedUploads={shared ? { audience: forChat!.audience ?? 0, allowed: project!.chatUploads !== false } : undefined}
+      sharedUploads={shared ? { audience: forChat!.audience ?? 0, allowed: project!.chatUploads !== false, solo: true } : undefined}
       // a project's box (Home's ?project=) sends only once the project is known: before, nothing says who will see the
       // chat, and a team project would share it (security review S3)
       hold={projectId && !known ? t('common.loading') : undefined}

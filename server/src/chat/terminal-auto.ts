@@ -10,7 +10,8 @@
 //   run, a guest, a confidential, template or restricted run, a sub-agent);
 // - auto mode is on for the person (autoModeOn: the team value, the person's own choice);
 // - not a chat where other people's words can reach the engine as the sender's message, until the review has been
-//   checked there (AUTO_IN_SHARED_CHATS);
+//   checked there (AUTO_IN_SHARED_CHATS). A shared or project chat only this person wrote in and no guest is in is not
+//   one (chat/solo-chat.ts; docs/decisions/20261210-solo-project-chat-private-rules.md);
 // - the engine is Claude Code (Codex and the API engine have no review: plan path B, later);
 // - a connection that passes the review to Anthropic unchanged (a Claude subscription through the model proxy). Not an
 //   Anthropic-compatible gateway (it drops the review: every reviewed run is refused for the whole session), not an API
@@ -33,7 +34,8 @@ import { mainOnly } from './shared-actions'
 import type { Tool } from './tools'
 import type { TurnExec } from './turn'
 
-/** Shared and project-shared chats, and a chat other people wrote in: Auto stays off there until the move of other
+/** A shared or project chat that is not solo (another person wrote in it or a guest is in it: chat/solo-chat.ts), and
+ * a chat other people's words are in: Auto stays off there until the move of other
  * people's words out of the engine's user message (prompt.ts sinceOwnBlock goes to the instructions in an Auto turn) has
  * had its security review and a live check that the review does not read them as the sender's (plan "Spike result" 2,
  * item 6). Flip only with that review. */
@@ -55,7 +57,7 @@ export type TerminalAutoOff =
   | 'no-terminal' // the terminal tools are not offered in this turn
   | 'team' // the team value is off (or "Always allow" is off)
   | 'person' // the person turned auto mode off (or never on, the team at 'allowed')
-  | 'shared' // a shared or project chat, or other people wrote here (AUTO_IN_SHARED_CHATS)
+  | 'shared' // a shared or project chat someone else wrote in or a guest is in, or other people's words are here (AUTO_IN_SHARED_CHATS)
   | 'engine' // not Claude Code
   | 'gateway' // an Anthropic-compatible gateway drops the review
   | 'office-login' // the office Mac's own login: not checked with the review yet
@@ -67,11 +69,11 @@ export type TerminalAutoOff =
 type Exec = Pick<TurnExec, 'rt' | 'spec' | 'shared' | 'restricted' | 'templateRun' | 'appWindow' | 'fromSlack'>
 
 /** The parts of the decision the server knows before it asks the app (null: go on and ask). */
-export function terminalAutoServerOff(exec: Exec, o: { engine: string; claude: Pick<ClaudeConf, 'authMode' | 'gatewayModels'> | null; othersWords: boolean }): TerminalAutoOff | null {
+export function terminalAutoServerOff(exec: Exec, o: { engine: string; claude: Pick<ClaudeConf, 'authMode' | 'gatewayModels'> | null; othersWords: boolean; /** the chat is shared but solo (TurnExec.solo) */ solo?: boolean }): TerminalAutoOff | null {
   if (terminalOff(exec, 'terminal_run') !== null || !exec.appWindow) return 'no-terminal'
   const { db } = exec.rt
   if (!autoModeOn(db, exec.spec.userId)) return autoModeTeam(db) === 'off' ? 'team' : 'person'
-  if ((exec.shared || o.othersWords) && !AUTO_IN_SHARED_CHATS) return 'shared'
+  if (((exec.shared && !o.solo) || o.othersWords) && !AUTO_IN_SHARED_CHATS) return 'shared'
   if (o.engine !== 'claude-code' || !o.claude) return 'engine'
   const conn = claudeAutoConnection(o.claude)
   if (conn) return conn

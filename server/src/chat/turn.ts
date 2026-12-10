@@ -22,7 +22,7 @@ import { BROWSER_NOTICE, browserWarnSeen, keepBrowserWarnSeen, type OwnService }
 import { isConfidentialChat } from '../safe-ops/confidential'
 import { approvalsFor, approved, clearApprovals, noteApproval } from './card-approvals'
 import { stampOutputOf } from '../tools/stamp-pdf'
-import type { CardAlwaysKind } from '@mycel/shared/api'
+import type { AutoKind, CardAlwaysKind } from '@mycel/shared/api'
 import { finalAnswerLead, includesPiece, languageSwitchNote, leadScript, NarrationHold, narrationScript, quoteLanguageNote, type AnswerScript } from './narration'
 import { safeOpsEnabled } from "../safe-ops/runner"
 // One chat turn, end to end (tab 3 "실행 관리", tab 4 "메시지 하나의 처리 순서"):
@@ -203,6 +203,7 @@ import { wouldSeeFrom } from '../rooms/history'
 import { isOwnerOrAdmin, roomRow } from '../rooms/store'
 import { ext } from '../files/extract'
 import { CONTENT_KINDS, fileTimelineWalk, selfAndAbove } from '../files/timeline'
+import { guestInChat, soloChat } from './solo-chat'
 import { mergeByTime, othersPeopleBetween, othersWrotePeople, peopleForPrompt, type PeoplePromptItem } from './people-messages'
 import { quoteFor, quoteOfOthers, quotePromptLine } from './reply-quote'
 import { Audiences, audienceOf, chatAudienceOf, forkHoldsOthers, isSharedRow, labelName, messageFor, messageView, othersSessionFiles, ownSessionOn, stashWrittenBy } from './shared'
@@ -748,6 +749,19 @@ export class TurnExec {
    * in a fork that holds only copies of words its person already saw: there their tools ask with the usual card and
    * their own Always allow ends it, as in their own chat (decision 3); the others_words mark keeps guarding sends */
   get otherAuthors(): boolean { return this.othersWrote && !this.forkOnly }
+  /** a shared chat found not solo in this turn (it never becomes solo again: chat/solo-chat.ts marks it) */
+  private notSolo = false
+  /** A shared or project chat that only this person wrote in and no guest is in (chat/solo-chat.ts soloChat, the one
+   * helper; docs/decisions/20261210-solo-project-chat-private-rules.md): the private-chat rules hold there (Auto for
+   * commands, connector changes, no read card and no one-time notice). Read live, so another person's message written
+   * during the turn ends it from that moment; false in a chat that is not shared, and on any error. */
+  get solo(): boolean {
+    if (!this.shared || this.notSolo) return false
+    let yes = false
+    try { yes = soloChat(this.rt.db, this.spec.chatId, this.spec.userId, () => this.guestAmong()) } catch { yes = false }
+    if (!yes) this.notSolo = true
+    return yes
+  }
   /** a question asked from Slack or a chat of a Slack thread (slackChat): delete_files refuses there */
   get fromSlack(): boolean { return this.slackChat }
 
@@ -1400,7 +1414,7 @@ export class TurnExec {
     // (other people's words that can reach the engine as the sender's message: a shared or project chat, a chat others
     // wrote in, a fork, and a quote of someone else's room message as `>` lines on the branch, the ✦ side chat's "Ask
     // Trina about this": security review of #1167 M1)
-    this.terminalAutoOff = terminalAutoServerOff(this, { engine, claude, othersWords: othersWrote || this.forkCopy || (!!userMsg.id && quotesOnBranch(rt.db, userMsg.id)) })
+    this.terminalAutoOff = terminalAutoServerOff(this, { engine, claude, othersWords: othersWrote || this.forkCopy || (!!userMsg.id && quotesOnBranch(rt.db, userMsg.id)), solo: this.solo })
     if (this.terminalAutoOff === null) {
       const report = await terminalTurnReport(this)
       if (this.stopReason) return
@@ -5289,6 +5303,31 @@ export class TurnExec {
       kind.save = saves && !skillUse && missing.length > 0 && missing.every((m) => writes.has(m.key))
       if (kind.save) missing = missing.map((m) => ({ ...m, key: SAVE_KEY + m.key }))
     } catch (e) { this.rt.log.warn('shared read check failed', { err: e, turn: this.id }); return refuse('failed') }
+    // a chat only this person wrote in and no guest is in (chat/solo-chat.ts; docs/decisions/
+    // 20261210-solo-project-chat-private-rules.md): no card for the person's own things (their folder, and what their
+    // own browser, terminal or connections bring, `via`), as in their own chat. The project's other members still see the
+    // chat, so a team place some of them cannot open (a group's folder, someone else's file shared with the person, a
+    // room) keeps its card (independent review of #1350). What goes without a card is recorded as their yes (as the
+    // own-folder skip below): the people who see the chat now are covered, someone added later is not
+    // (never a copy of their things into the chat's own files or work folder, where everyone who sees the chat opens them
+    // as files, now and later: NO_OWN_SKIP, and a produce tool's chat output, `o.sources`, as for the own-folder skip)
+    let soloYes = false
+    if (missing.length && !o.sources && !NO_OWN_SKIP.has(tool) && this.solo) {
+      const before = missing.length
+      missing = missing.filter((m) => !(m.source.type === 'user' && m.source.id === this.spec.userId))
+      soloYes = missing.length < before
+      if (!missing.length) return this.noteSharedReads(sources, audience, true) ? null : refuse('failed')
+    }
+    // a yes on this card for the same place earlier in this chat (chat_card_approvals 'shared_read', 12 h), covering the
+    // same or more of the people who cannot open it: no card again in a later answer (once per place per chat, not per
+    // answer). A no is never kept. Also where others wrote: the yes was the person's own, for exactly these places and
+    // people, and what it let in is already in front of them (a guest among them keeps the card: guestAmong)
+    let chatYes = false
+    if (missing.length && this.sharedReadOnceHere()) {
+      const before = missing.length
+      missing = missing.filter((m) => !this.sharedReadApproved(m.key, m.missing))
+      chatYes = missing.length < before
+    }
     // the person's own folder read in their own project's chat: their own material for their own project (the owner,
     // 2026-11-23, docs/decisions/20261123-do-then-undo.md: "개인 폴더 읽기 카드" in QA F10): no card. Never a share of it
     // (another person's), never a skill, never a save card
@@ -5305,7 +5344,7 @@ export class TurnExec {
     }
     // what goes in is recorded first, with who sees the chat now: an answer built on it stays with them and those who
     // may read it (chat/shared-answers.ts); a record that cannot be written is a refusal
-    if (!missing.length) return this.noteSharedReads(sources, audience) ? null : refuse('failed')
+    if (!missing.length) return this.noteSharedReads(sources, audience, chatYes || soloYes) ? null : refuse('failed')
     const keys = missing.map((m) => m.key)
     const before = keys.map((k) => this.sharedRefused.get(k)).find((x) => x !== undefined)
     if (before) return refuse(before)
@@ -5318,10 +5357,26 @@ export class TurnExec {
     const decision = await pending
     const yes = decision === 'shared'
     for (const k of keys) { if (yes) this.sharedAllowed.add(k); else this.sharedRefused.set(k, decision) }
+    if (yes && this.sharedReadOnceHere()) for (const m of missing) noteApproval(this.rt.db, { chatId: this.spec.chatId, userId: this.spec.userId, kind: 'shared_read', target: m.key, detail: { people: [...new Set(m.missing)].sort() } })
     if (!kind.save && !skillUse) for (const m of missing) this.notePlaceAnswer(m.source, m.missing, decision)
     if (!yes) return refuse(decision)
     // the card covered the people who saw the chat when it asked (y: a yes covered it)
     return this.noteSharedReads(sources, audience, true) ? null : refuse('failed')
+  }
+
+  /** A read card's yes may hold for the rest of this chat (chat_card_approvals 'shared_read'): a turn the person watches
+   * from their own app, no draft, no guest in it. */
+  private sharedReadOnceHere(): boolean {
+    try { return LIVE_CLIENTS.has(this.spec.clientKind ?? '') && !this.restricted && !this.guestAmong() } catch { return false }
+  }
+
+  /** The person said yes on the read card for this place (its key) earlier in this chat, and those who cannot open it now
+   * are among the people that yes covered. */
+  private sharedReadApproved(key: string, missing: readonly string[]): boolean {
+    try {
+      return approvalsFor(this.rt.db, { chatId: this.spec.chatId, userId: this.spec.userId, kind: 'shared_read', target: key })
+        .some((d) => Array.isArray(d.people) && missing.every((id) => (d.people as unknown[]).includes(id)))
+    } catch { return false }
   }
 
   /** A team folder's path for the read card's "already answered" check: a folder or a named place (type 'folder' and
@@ -5396,6 +5451,8 @@ export class TurnExec {
     return {
       locale: this.spec.locale,
       audience: () => this.sharedAudience(),
+      // only this person wrote here and no guest is here (chat/solo-chat.ts): connector changes follow the private-chat rules
+      solo: () => this.solo,
       // fails closed: a check that cannot be done counts as a guest being here (no team connection)
       guestHere: () => { try { return this.sharedAudience().some((id) => isGuestUser(this.rt.db, id)) } catch { return true } },
       confirm: (c) => this.confirmSharedConnection(c),
@@ -5454,6 +5511,9 @@ export class TurnExec {
     if (!audience.length) return failed()
     // (the read record's yes mark, as before: only where some people here could not see what it returns themselves)
     const go = () => (c.record === false || this.noteSharedReads(c.sources, audience, someMissing, true) ? null : failed())
+    // a chat only this person wrote in and no guest is in (chat/solo-chat.ts): no notice, as in their own chat; what it
+    // brings in is still recorded (someone added later does not see the answer)
+    if (this.solo) return go()
     const place = this.sharedWarnPlace()
     const before = this.sharedConnRefused.get(c.id)
     if (before) return this.sharedConnText(c.name, before)
@@ -6534,9 +6594,9 @@ export class TurnExec {
 
   /** Auto mode approved a card of `kind` (audited in chat/always-allow.ts autoAllow): a step in the answer that says so,
    * and RAN_UNDER_AUTO on the next tool result (autoNote), so the AI never says the person approved it. */
-  private ranAuto(kind: CardAlwaysKind) {
+  private ranAuto(kind: AutoKind) {
     const L = this.spec.locale
-    const w = (AUTO_WHAT as Partial<Record<CardAlwaysKind, Record<Locale, string>>>)[kind]
+    const w = (AUTO_WHAT as Partial<Record<AutoKind, Record<Locale, string>>>)[kind]
     this.addStep({ kind: 'tool', tool: 'auto_mode', label: tr('autoModeStep', L, { what: w?.[L] ?? w?.en ?? kind }), status: 'ok' })
     this.autoRan = true
     this.autoApprovals++
@@ -6556,13 +6616,7 @@ export class TurnExec {
    * the room of this side chat. It no longer limits "Always allow" (docs/decisions/20261123-one-always-allow.md); a share
    * or post still checks what the asker named while a guest is here (chat/shared-actions.ts guestInShared). Fails closed. */
   guestAmong(): boolean {
-    const db = this.rt.db
-    try {
-      if (isGuestUser(db, this.spec.userId)) return true
-      if (this.shared && this.sharedAudience().some((id) => isGuestUser(db, id))) return true
-      const side = (db.query('SELECT side_room_id FROM chats WHERE id = ?').get(this.spec.chatId) as { side_room_id: string | null } | null)?.side_room_id
-      return !!side && (db.query('SELECT user_id FROM room_members WHERE room_id = ?').all(side) as { user_id: string }[]).some((m) => isGuestUser(db, m.user_id))
-    } catch { return true }
+    try { return guestInChat(this.rt.db, this.spec.chatId, this.spec.userId, this.shared ? this.sharedAudience() : []) } catch { return true }
   }
 
   async askPerson(request: TurnRequest, o: { window?: string | null; timeoutMs: number; exclusive?: boolean }): Promise<CardAnswer> {

@@ -1298,7 +1298,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null }: { chatId: s
             // someone else's question is being answered: a line saying whose, and what I send now waits for it
             note={sharedLine ? t(sharedLine.key, { name: sharedLine.name }) : undefined}
             later={!!othersTurn || !!shared?.waiting}
-            sharedUploads={shared ? { audience: shared.audience, allowed: shared.canUpload !== false, kind: shared.kind } : undefined}
+            sharedUploads={shared ? { audience: shared.audience, allowed: shared.canUpload !== false, kind: shared.kind, solo: shared.solo === true } : undefined}
             projectId={chat?.projectId ?? null}
             autoFocus
           />

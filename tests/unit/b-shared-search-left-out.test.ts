@@ -11,6 +11,7 @@ import path from 'node:path'
 import { API, type Message } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { searchLeftOutNote } from '../../server/src/chat/search-path'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(60_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -23,6 +24,8 @@ let h: Harness
 const ws: Record<string, TestSocket> = {}
 beforeAll(async () => {
   h = await startHarness({ name: 'b-shared-search-left-out', askUserTimeoutMs: 2500, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   for (const u of ['alice', 'bob']) { ws[u] = await h.ws(u); await ws[u]!.next('hello') }
   const db = h.ctx.db
   const limit = (id: string, p: string, who: string) => {

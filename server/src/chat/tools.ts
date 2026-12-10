@@ -57,9 +57,10 @@ import { formBlank, formQuestions, formShown, formText } from './ask-form'
 import { CARD_LATER_TOOLS, questionsWaitInCall } from './open-questions'
 import { optionWords, threadOptionWords } from './share-words'
 import { threadLook } from './thread-look'
-import { alwaysHere, autoHere, teamAllowsAlways, withAlways, withPictureAlways } from './always-allow'
+import { alwaysHere, autoAllow, autoHere, teamAllowsAlways, withAlways, withPictureAlways } from './always-allow'
 import { explicitPlaceAsk, explicitPlaceFor } from './explicit-place'
 import { fromAsker, othersWordsIn, sameBytesAsEvent } from './shared-actions'
+import { othersWrotePeople } from './people-messages'
 import type { CardAnswer, TurnExec, WidenOf } from './turn'
 import { globFolderPrefix, inProjectOnly, noSearchPath, SEARCH_LEFT_OUT, searchLeftOutNote, SKIP_OWN, wholeTeamPath } from './search-path'
 import type { StoredStep } from './store'
@@ -530,7 +531,7 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   const offered = confidential || exec.restricted || guest ? [] : exec.shared ? kept.filter((p) => p.name === 'integrations' || (p.name === 'slack' && !sharedConn!.guestHere())) : kept
   for (const p of offered) {
     let built: ReturnType<typeof p.build>
-    try { built = p.build({ userId: exec.spec.userId, chatId: exec.spec.chatId, turnId: exec.spec.turnId, browser: exec.browser, desktop: exec.desktop, scheduled: exec.spec.clientKind === 'schedule', ...(sharedConn ? { shared: sharedConn } : {}) }) }
+    try { built = p.build({ userId: exec.spec.userId, chatId: exec.spec.chatId, turnId: exec.spec.turnId, browser: exec.browser, desktop: exec.desktop, scheduled: exec.spec.clientKind === 'schedule', ...(sharedConn ? { shared: sharedConn } : {}), auto: (kind, call) => autoAllow(exec.alwaysPlace?.(), kind, call) }) }
     catch (e) { exec.rt.log.warn('turn tool provider failed', { provider: p.name, err: e }); continue }
     for (const t of built.tools) {
       // the asker's own Slack in a shared chat: their one notice per place before each read (what it brings in is theirs)
@@ -1318,7 +1319,8 @@ export function turnPerson(exec: TurnExec): TurnPerson {
     // (read live: a teammate's message written after the turn began counts too; a check that fails counts as yes)
     othersInChat: () => {
       if (exec.otherAuthors || readRooms(exec) || exec.othersWords) return true
-      try { return !!exec.rt.db.query("SELECT 1 FROM messages WHERE chat_id = ? AND role = 'user' AND author_id IS NOT NULL AND author_id <> ? LIMIT 1").get(exec.spec.chatId, exec.spec.userId) } catch { return true }
+      // (a people message of someone else counts too: chat/people-messages.ts)
+      try { return !!exec.rt.db.query("SELECT 1 FROM messages WHERE chat_id = ? AND role = 'user' AND author_id IS NOT NULL AND author_id <> ? LIMIT 1").get(exec.spec.chatId, exec.spec.userId) || othersWrotePeople(exec.rt.db, exec.spec.chatId, exec.spec.userId) } catch { return true }
     },
     // (never while a waiting call runs again: that run reaches the card its press is checked against)
     explicitPlace: (dir, paths) => exec.askedIn ? false : paths ? explicitPlaceFor(exec, dir, paths) : explicitPlaceAsk(exec, dir),

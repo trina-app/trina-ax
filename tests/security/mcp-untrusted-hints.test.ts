@@ -17,6 +17,7 @@ import { FakeServices } from '../lib/fake-services'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
 import { hintsTrusted, readKind } from '../../server/src/integrations/connections/read-mark'
 import { createTool } from '../../server/src/integrations/connections/tools'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(90_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -45,6 +46,8 @@ const ws: Record<string, TestSocket> = {}
 let projectId = ''
 beforeAll(async () => {
   h = await startHarness({ name: 'sec-mcp-untrusted-hints', askUserTimeoutMs: 3000, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   for (const u of ['alice', 'bob']) { ws[u] = await h.ws(u); await ws[u]!.next('hello') }
   projectId = (await oldProject(h, 'alice', { name: 'Falcon', folderPath: 'projects/falcon', instructions: '' })).id
   await h.api('alice').call(API.updateProject, { params: { id: projectId }, body: { shareChats: true } })

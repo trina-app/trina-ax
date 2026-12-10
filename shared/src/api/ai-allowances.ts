@@ -35,8 +35,14 @@ export type CardAlwaysKind = z.infer<typeof CardAlwaysKind>
  * the chat read nothing of other people or from outside; `ask`: the card always shows. The `auto` column of the "Kinds"
  * table in docs/ASKS.md must say the same (tests/unit/ask-registry.test.ts). */
 export type AutoRule = 'auto' | 'auto-if' | 'ask'
-export const AUTO_KINDS: Readonly<Record<CardAlwaysKind, AutoRule>> = {
-  save_wider: 'auto-if', move_files: 'auto-if', skill_files: 'auto-if',
+/** Cards auto mode decides that have no "Always allow" kind of their own (docs/decisions/
+ * 20261210-solo-project-chat-private-rules.md): `connector_change`, a change at a connected service that reaches nobody
+ * else and deletes nothing (server integrations/connections/tools.ts autoConnectorChange). Its own Always is per tool. */
+export const AUTO_ONLY_KINDS = ['connector_change'] as const
+export type AutoKind = CardAlwaysKind | (typeof AUTO_ONLY_KINDS)[number]
+export const AutoKindSchema = z.enum([...CARD_ALWAYS_KINDS, ...AUTO_ONLY_KINDS])
+export const AUTO_KINDS: Readonly<Record<AutoKind, AutoRule>> = {
+  save_wider: 'auto-if', move_files: 'auto-if', skill_files: 'auto-if', connector_change: 'auto-if',
   // the floor (plan section 3): rooms and other people's words, memory after outside content, everything that sends,
   // shares, costs, deletes, signs in or changes other people's AI
   room_change: 'ask', post_to_room: 'ask', shared_read: 'ask', shared_save: 'ask', skill_save: 'ask',
@@ -52,7 +58,7 @@ export type AutoModeTeam = z.infer<typeof AutoModeTeam>
 
 /** One card auto mode approved (audit action `ai.auto_allow`), for Settings › 트리나에게 허용한 것 "최근 자동 승인". */
 export const AutoApproval = z.object({
-  kind: CardAlwaysKind,
+  kind: AutoKindSchema,
   chatId: z.string().nullable(),
   /** the chat's title as the person sees it now; null when it has none or is gone */
   chatTitle: z.string().nullable(),

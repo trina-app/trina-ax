@@ -174,7 +174,7 @@ export default function Composer({
   /** a shared project chat: a file from this computer is saved in its project folder (the server's doing), and a line
    * under the chips says so and how many people see it there (`audience`). `allowed` false: the person may not write
    * that folder (Project.chatUploads, Chat.shared.canUpload), so files come from the team folder only */
-  sharedUploads?: { audience: number; allowed?: boolean; kind?: 'project' | 'people' }
+  sharedUploads?: { audience: number; allowed?: boolean; kind?: 'project' | 'people'; /** only I wrote in it and no guest is in it (Chat.shared.solo): Auto works as in my own chat */ solo?: boolean }
   /** the chat's project: its own skills are in the "/" menu (docs/DECISIONS.md "Project skills") */
   projectId?: string | null
   /** the box was filled with a request that needs the person's own text after it (자연스러운 글's "/humanizer 아래 글을
@@ -491,14 +491,14 @@ export default function Composer({
   // one line (+ · text · mic · send), with nothing under or beside it either
   // the auto mode pill (AutoModePill): while the team lets this person use it, never in a confidential chat
   const autoOn = !!me?.team?.autoMode && confidential !== true
-  const autoPillNode = autoOn ? <AutoModePill shared={!!sharedUploads} /> : null
+  const autoPillNode = autoOn ? <AutoModePill shared={!!sharedUploads && !sharedUploads.solo} visibleTo={sharedUploads?.solo ? sharedUploads.audience : undefined} /> : null
   // with the picker, the permission mode (the server engine's Auto) is in its footer and the button carries a small
   // read-only mark of it, as in T3 Code; without one, only a small "자동" tag in the row while Auto is on (the same
   // switch; docs/decisions/20261209-simple-member-ui.md)
   const pickerFooter = !pick ? undefined : autoPillNode ?? undefined
   const mark = !pick ? null
     : autoPillNode && me?.user?.autoMode === true ? <Zap size={12} aria-hidden className="shrink-0 text-accent" data-testid="auto-mode-mark" /> : null
-  const autoPill = !pick && autoOn ? <AutoModePill shared={!!sharedUploads} tag /> : null
+  const autoPill = !pick && autoOn ? <AutoModePill shared={!!sharedUploads && !sharedUploads.solo} visibleTo={sharedUploads?.solo ? sharedUploads.audience : undefined} tag /> : null
   const stacked = !phone || !!card || !!pick || !!tools || (!!autoPill && me?.user?.autoMode === true) || !!group
 
   // attach: the + every message box has (composer/AttachMenu.tsx: its small menu on a computer, the attach sheet on a

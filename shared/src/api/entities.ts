@@ -434,6 +434,10 @@ export const Chat = z.object({
     /** I may send files from the computer here (they go into the project's chat attachments folder, which I may write:
      * server/src/uploads/shared-chat.ts). false: the message box offers team files only. Absent (older server): allowed. */
     canUpload: z.boolean().optional(),
+    /** only I wrote in it and no guest is in it (server chat/solo-chat.ts; docs/decisions/
+     * 20261210-solo-project-chat-private-rules.md): the private-chat rules hold for my turns there (Auto mode for the AI's
+     * commands, no read card, no one-time notice). Absent: not solo (or an older server). */
+    solo: z.literal(true).optional(),
     /** the other people who wrote in it (sent a question there, its creator included when they did; never the viewer),
      * the most recent first, at most CHAT_PEOPLE_SHOWN of them: the faces of its list rows (docs/DECISIONS.md "Faces in
      * every chat list"). In every chat list (GET /api/chats in all its forms but the trash, GET /api/chats/groups) and in

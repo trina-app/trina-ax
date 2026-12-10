@@ -38,9 +38,12 @@ export function pillBox(el: Element | null): { at: { x: number; y: number; width
   return { at: { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) } }
 }
 
-/** `shared`: a shared or project chat, where the AI's commands never run in Auto (server chat/terminal-auto.ts
- * AUTO_IN_SHARED_CHATS): in the desktop app the pill says 묻기 there, with why (Mac QA 12-06) */
-export function AutoModePill({ hidden, shared, tag }: { hidden?: boolean; shared?: boolean; tag?: boolean }) {
+/** `shared`: a shared or project chat someone else wrote in or a guest is in (not Chat.shared.solo), where the AI's
+ * commands never run in Auto (server chat/terminal-auto.ts AUTO_IN_SHARED_CHATS): in the desktop app the pill says 묻기
+ * there, with why (Mac QA 12-06) */
+/** `visibleTo`: a project or shared chat only I wrote in (Chat.shared.solo), where Auto works as in my own chat: how many
+ * people see it, said on the pill so it never reads as a private chat (independent review of #1350) */
+export function AutoModePill({ hidden, shared, tag, visibleTo }: { hidden?: boolean; shared?: boolean; tag?: boolean; visibleTo?: number }) {
   const t = useT()
   const locale = useLocale()
   const me = useMe()
@@ -77,7 +80,8 @@ export function AutoModePill({ hidden, shared, tag }: { hidden?: boolean; shared
   // 12-07)
   if (hidden || !me?.team?.autoMode) return null
   const saved = me.user?.autoMode === true
-  // the desktop app: its commands never run in Auto in a shared or project chat, whatever the mode
+  // the desktop app: its commands never run in Auto in a shared or project chat someone else wrote in or a guest is in
+  // (a chat only I wrote in is `shared` false here: Chat.shared.solo), whatever the mode
   const sharedOff = !!sheet && !!shared
   const on = sharedOff ? false : sheet && appAuto !== null ? appAuto : saved
   // the tag: only while Auto is on here
@@ -120,14 +124,16 @@ export function AutoModePill({ hidden, shared, tag }: { hidden?: boolean; shared
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
     } finally { setBusy(false) }
   }
+  const base = sharedOff ? t('autoMode.pill.sharedOff') : on ? t('autoMode.pill.onLabel') : t('autoMode.pill.offLabel')
+  const label = !sharedOff && visibleTo && visibleTo > 1 ? `${base}. ${t('autoMode.pill.visible', { n: visibleTo })}` : base
   return (
     <button
       ref={button}
       type="button"
       onClick={() => void change()}
       aria-pressed={on}
-      aria-label={sharedOff ? t('autoMode.pill.sharedOff') : on ? t('autoMode.pill.onLabel') : t('autoMode.pill.offLabel')}
-      title={sharedOff ? t('autoMode.pill.sharedOff') : on ? t('autoMode.pill.onLabel') : t('autoMode.pill.offLabel')}
+      aria-label={label}
+      title={label}
       disabled={busy}
       className={clsx(tag
         ? 'touch-hit inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md bg-accent/10 px-1.5 text-xs font-medium text-accent transition hover:bg-accent/15'

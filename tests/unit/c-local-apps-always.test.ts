@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, t
 import { API, LOCAL_APP_PRESETS, type ServerFrame } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { waitFor } from '../lib/wait'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(90_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -27,6 +28,8 @@ const calls: string[] = []
 let asideId = ''
 beforeAll(async () => {
   h = await startHarness({ name: 'c-local-apps-always', askUserTimeoutMs: 5000, relay: { windowGoneMs: 600, sweepMs: 100 } })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   desk = await h.ws('alice', { windowId: DESK, client: 'desktop' })
   await desk.next('hello')
   const done = new Set<string>()

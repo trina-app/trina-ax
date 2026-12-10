@@ -15,6 +15,7 @@ import { FakeServices } from '../lib/fake-services'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
 import { ALL_TOOLS, listToolAllows, sharedBind, toolAllowed, WARNED_PREFIX } from '../../server/src/integrations/connections/tool-allow'
 import { getRow } from '../../server/src/integrations/connections/store'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(120_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -31,6 +32,8 @@ const win = (u: string) => `win-later-${u}`
 
 beforeAll(async () => {
   h = await startHarness({ name: 'b-shared-connector-warning-later', askUserTimeoutMs: 3000, stallTimeoutMs: 60_000, safetyCardsWait: true })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   for (const u of ['alice', 'bob']) { ws[u] = await h.ws(u, { windowId: win(u), client: 'desktop' }); await ws[u]!.next('hello') }
   projectId = (await oldProject(h, 'alice', { name: 'Falcon', folderPath: 'projects/falcon', instructions: '' })).id
   await h.api('alice').call(API.updateProject, { params: { id: projectId }, body: { shareChats: true } })
