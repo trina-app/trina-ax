@@ -274,13 +274,14 @@ export function ChatShareDialog({ chat, onClose, personal = false, returnTo, pic
       onClose={() => void close()}
       returnTo={returnTo}
       width={480}
-      title={<span className="block min-w-0 truncate" data-testid="chat-share-title">{title}</span>}
+      // the chat's title on up to two lines, never cut to "…" at 390 (a longer one ends with "…" after the second)
+      title={<span className="line-clamp-2 block min-w-0 break-words" data-testid="chat-share-title">{title}</span>}
       footer={personal || !editable ? (
         <>
           {/* someone it was shared with by name: "Leave this chat" (QA TC-7651; asks first, chatActions.leave) */}
           {!personal && audience && !editable && audience.subjects.some((x) => x.subjectType === 'user' && x.subjectId === me?.user.id) && <Button variant="ghost-danger" className="mr-auto" onClick={() => { onClose(); void actions.leave(known ?? chat, undefined, audience.by.name) }} data-testid="chat-share-leave">{t('chat.leave')}</Button>}
+          {/* no 닫기 beside ✕ and Esc: one way out is enough (owner, 2026-12-10) */}
           {copyButton}
-          <Button variant="ghost" onClick={onClose} data-testid="chat-share-close">{t('common.close')}</Button>
         </>
       ) : (
         <>

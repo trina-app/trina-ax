@@ -380,7 +380,7 @@ describe('the save model and every exit', () => {
 })
 
 describe('not mine to change, or not here', () => {
-  test('someone else\'s shared chat: who is in it, no search, no ✕, who can change it, Close', async () => {
+  test('someone else\'s shared chat: who is in it, no search, no row ✕, who can change it; ✕ closes it (no 닫기 beside it)', async () => {
     routesWith(audience([{ subjectType: 'user', subjectId: 'mia', name: 'Mia' }, SORA], { canEdit: false, by: { id: 'bob', name: 'Bob' } }))
     let closed = 0
     const m = await mount(<MemoryRouter><ChatShareDialog chat={chat} onClose={() => closed++} /></MemoryRouter>)
@@ -389,7 +389,8 @@ describe('not mine to change, or not here', () => {
     expect(m.find('participant-remove-user-sora')).toBeNull()
     expect(m.get('chat-share-read-only').textContent).toBe(en('chat.share.readOnly', { name: 'Bob' }))
     expect(m.find('chat-share-save')).toBeNull()
-    await m.click('chat-share-close')
+    expect(m.find('chat-share-close')).toBeNull()
+    await m.click(closeButton(m))
     expect(closed).toBe(1)
     await m.unmount()
   })
