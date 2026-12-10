@@ -67,7 +67,7 @@ export function shownUrl(raw: string, teamHosts: readonly string[]): string | nu
 
 /** a page title as plain one-line text */
 export function shownTitle(raw: string | undefined): string {
-  // a visit made while the AI used the tab has this profile's title mark in Chrome's history (title-mark.ts): never shown
+  // a visit made while the AI used the tab has the AI's title mark in Chrome's history (title-mark.ts): never shown
   return stripMark(raw ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, CHROME_HISTORY_TITLE_MAX)
 }
 
