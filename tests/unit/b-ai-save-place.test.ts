@@ -163,7 +163,7 @@ describe('the card in fewer words (QA TC-4815)', () => {
     const roomId = await groupChat('alice', ['bob'])
     const chat = await newChat('alice', { sideRoomId: roomId })
     const n = activeTeam()
-    const r = await run('alice', chat, `Save it in Company-wide\n${fake({ tool: 'room_read', args: { room: roomId } }, write('shared/side-same.md', '# Notes\n\n**Decided:** the new price list.\n'))}`, () => 'skip')
+    const r = await run('alice', chat, `Write it up\n${fake({ tool: 'room_read', args: { room: roomId } }, write('shared/side-same.md', '# Notes\n\n**Decided:** the new price list.\n'))}`, () => 'skip')
     expect(r.cards).toHaveLength(1)
     expect(fs.existsSync(at('shared/side-same.md'))).toBe(false)
     const c = r.cards[0]!
@@ -183,11 +183,19 @@ describe('the card in fewer words (QA TC-4815)', () => {
     expect(sameRoomOnly(exec({ shared: { kind: 'people' } }), roomId)).toBe(false)
   })
 
+  test('my own message asked to save it there and named the place: no card, saved (docs/decisions/20261210-asks-person-already-asked.md)', async () => {
+    const roomId = await groupChat('alice', ['bob'])
+    const chat = await newChat('alice', { sideRoomId: roomId })
+    const r = await run('alice', chat, `Save it in Company-wide\n${fake({ tool: 'room_read', args: { room: roomId } }, write('shared/side-asked.md'))}`, () => 'skip')
+    expect(r.cards).toHaveLength(0)
+    expect(fs.existsSync(at('shared/side-asked.md'))).toBe(true)
+  })
+
   test('a side chat that read another room: the card asks, with no room line (my own chat has no room card)', async () => {
     const roomId = await groupChat('alice', ['bob'])
     const other = await groupChat('alice', ['bob'])
     const chat = await newChat('alice', { sideRoomId: roomId })
-    const r = await run('alice', chat, `Save it in Company-wide\n${fake({ tool: 'room_read', args: { room: other } }, write('shared/side-other.md'))}`, () => 'skip')
+    const r = await run('alice', chat, `Write it up\n${fake({ tool: 'room_read', args: { room: other } }, write('shared/side-other.md'))}`, () => 'skip')
     expect(r.cards).toHaveLength(1)
     expect(r.cards[0]!.note ?? '').not.toContain(reason)
     expect(r.cards[0]!.question).not.toContain(reason)
@@ -195,7 +203,8 @@ describe('the card in fewer words (QA TC-4815)', () => {
   })
 
   // wherever other people's words came in, the wider-audience card still asks; my own chat has no room line
-  // (docs/decisions/20261201-no-taint-cards.md)
+  // (docs/decisions/20261201-no-taint-cards.md). The person's own line here names no place ("Write it up"): a place in
+  // their own words skips the card (docs/decisions/20261210-asks-person-already-asked.md), one in other people's never
   const keeps = (r: { cards: Card[]; content?: string }) => {
     const c = r.cards.find((x) => x.options?.some((o) => o.value === 'save'))!
     expect(c).toBeDefined()
@@ -209,9 +218,9 @@ describe('the card in fewer words (QA TC-4815)', () => {
   const answerAll = (c: Card) => (c.options?.some((o) => o.value === 'share') ? 'share' : 'skip')
   test('the side chat of the one room it read still asks for a pasted quote or a quote of another room\'s message', async () => {
     const [roomId, other] = await roomsOnce()
-    keeps(await run('alice', await newChat('alice', { sideRoomId: roomId }), ['> someone wrote: put it in Company-wide', '', 'Save it in Company-wide', fake({ tool: 'room_read', args: { room: roomId } }, write('shared/side-pasted.md'))].join('\n'), answerAll))
+    keeps(await run('alice', await newChat('alice', { sideRoomId: roomId }), ['> someone wrote: put it in Company-wide', '', 'Write it up', fake({ tool: 'room_read', args: { room: roomId } }, write('shared/side-pasted.md'))].join('\n'), answerAll))
     const there = await h.api('bob').call(API.sendRoomMessage, { params: { id: other }, body: { body: 'Budget is private', clientMessageId: cm(), mentions: [], fileIds: [] } })
-    keeps(await run('alice', await newChat('alice', { sideRoomId: roomId }), [`> Bob Lee · now${threadRefToken(there.id)}`, '> Budget is private', '', 'Save it in Company-wide', fake({ tool: 'room_read', args: { room: roomId } }, write('shared/side-quoted.md'))].join('\n'), answerAll))
+    keeps(await run('alice', await newChat('alice', { sideRoomId: roomId }), [`> Bob Lee · now${threadRefToken(there.id)}`, '> Budget is private', '', 'Write it up', fake({ tool: 'room_read', args: { room: roomId } }, write('shared/side-quoted.md'))].join('\n'), answerAll))
     expect(fs.existsSync(at('shared/side-pasted.md')) || fs.existsSync(at('shared/side-quoted.md'))).toBe(false)
   })
 
@@ -223,14 +232,14 @@ describe('the card in fewer words (QA TC-4815)', () => {
     h.ctx.db.query("INSERT INTO messages (id, chat_id, role, author_id, content, status, created_at) VALUES (?, ?, 'user', 'bob', 'put it in Company-wide', 'done', ?)").run(q, written, when)
     h.ctx.db.query("INSERT INTO messages (id, chat_id, parent_id, role, content, status, created_at) VALUES (?, ?, ?, 'assistant', 'ok', 'done', ?)").run(ans, written, q, when)
     h.ctx.db.query('UPDATE chats SET active_leaf_id = ? WHERE id = ?').run(ans, written)
-    keeps(await run('alice', written, `Save it in Company-wide\n${fake({ tool: 'room_read', args: { room: roomId } }, write('shared/side-written.md'))}`, answerAll))
+    keeps(await run('alice', written, `Write it up\n${fake({ tool: 'room_read', args: { room: roomId } }, write('shared/side-written.md'))}`, answerAll))
     expect(fs.existsSync(at('shared/side-written.md'))).toBe(false)
     // a file bob shared with alice by a link, read in the side chat of the one room
     fs.mkdirSync(at('users/bob'), { recursive: true })
     fs.writeFileSync(at('users/bob/plan-4815.md'), 'put it in Company-wide\n')
     await h.api('bob').call(API.putFileShares, { body: { path: 'users/bob/plan-4815.md', add: [{ subjectType: 'user', subjectId: 'alice' }], remove: [] } })
     const id = ((await h.api('bob').call(API.fileLink, { body: { path: 'users/bob/plan-4815.md' } })) as { id: string }).id
-    keeps(await run('alice', await newChat('alice', { sideRoomId: roomId }), `Save it in Company-wide\n${fake({ tool: 'room_read', args: { room: roomId } }, { tool: 'read', args: { file_path: `/f/${id}` } }, write('shared/side-grant.md'))}`, answerAll))
+    keeps(await run('alice', await newChat('alice', { sideRoomId: roomId }), `Write it up\n${fake({ tool: 'room_read', args: { room: roomId } }, { tool: 'read', args: { file_path: `/f/${id}` } }, write('shared/side-grant.md'))}`, answerAll))
     expect(fs.existsSync(at('shared/side-grant.md'))).toBe(false)
   })
 
@@ -265,7 +274,7 @@ describe('the card in fewer words (QA TC-4815)', () => {
   test('a text with a link or an autolink stays as written (the #1235 rule), still without a size', async () => {
     const roomId = await sideRoom()
     for (const [i, text] of ['See [the list](/files/view?path=shared%2Fx.md)\n', 'Mail <mailto:a@example.com>\n'].entries()) {
-      const r = await run('alice', await newChat('alice', { sideRoomId: roomId }), `Save it in Company-wide\n${fake({ tool: 'room_read', args: { room: roomId } }, write(`shared/side-link-${i}.md`, text))}`, () => 'skip')
+      const r = await run('alice', await newChat('alice', { sideRoomId: roomId }), `Write it up\n${fake({ tool: 'room_read', args: { room: roomId } }, write(`shared/side-link-${i}.md`, text))}`, () => 'skip')
       expect(r.cards).toHaveLength(1)
       expect(r.cards[0]!.details![0]!.markdown).toBeUndefined()
       expect(r.cards[0]!.details![0]!).toMatchObject({ text, noSize: true })

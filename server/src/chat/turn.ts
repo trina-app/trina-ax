@@ -5845,8 +5845,8 @@ export class TurnExec {
     if (!binding && call && call.main !== false && this.ownProjectSave(need)) return null
     // the person's own message of this turn asked to save there and named the place (chat/explicit-place.ts): they chose
     // who sees it (docs/decisions/20261210-asks-person-already-asked.md), also after a room read; never with another
-    // person's words in the chat or a guest here
-    if (!binding && call && call.main !== false && explicitPlaceAsk(this, need.dir, { afterRooms: true })) return null
+    // person's words in the chat or a guest here, never an instruction file (its words steer everyone's AI there)
+    if (!binding && call && call.main !== false && explicitPlaceAsk(this, need.dir, { afterRooms: true }) && !this.writesInstructions(call.tool, call.args)) return null
     // a scheduled run: its task's card may have said yes to saving there (chat/schedule-cover.ts); `call` is the tool call
     // that saves (its claim on an absent path, its step); only the tools a card may cover (never save_url, a video or
     // anything else that saves)
@@ -5874,6 +5874,12 @@ export class TurnExec {
     const no = await this.askWidening(need, { binding, ...card })
     if (no && !binding && (no.end === 'declined' || no.end === 'timeout')) this.widenRefused.set(need.dir, no.text)
     return no?.text ?? null
+  }
+
+  /** The call writes an instruction or rules file (CLAUDE.md, AGENTS.md …: tools/rename-pattern.ts instructionLike);
+   * true when that cannot be told. */
+  private writesInstructions(tool: string, args: unknown): boolean {
+    try { return roomChangeWrites(tool, this.cardInput(tool, args), (p) => this.visibleTree(p), this.spec.userId).targets.some(instructionLike) } catch { return true }
   }
 
   /**
