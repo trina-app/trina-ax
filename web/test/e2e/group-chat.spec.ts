@@ -627,7 +627,7 @@ test('1440: a room\'s box has the same ✦ 트리나 button; it opens my side ch
   await page.goto(`/rooms/${room}`)
   const ai = page.getByTestId('room-composer').getByTestId('ai-call')
   await expect(ai).toHaveText('트리나')
-  await expect(ai).toHaveAccessibleName('트리나에게 묻기 (나만 봐요)')
+  await expect(ai).toHaveAccessibleName('트리나')
   await ai.click()
   await expect(page.getByTestId('room-side-chat')).toBeVisible()
   await expect(page.getByTestId('ai-call-cue')).toHaveCount(0)

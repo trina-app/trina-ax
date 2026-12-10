@@ -101,8 +101,9 @@ export function AiCallButton({ onCall, label: own }: { onCall: () => void; label
   const label = own ?? t('chat.group.callAi', { ai })
   return (
     <Tooltip label={label}>
-      {/* a computer: ✦ and her name; a phone: the ✦ alone (its name says it) */}
-      <button type="button" onClick={onCall} aria-label={label} className="touch-hit inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-full px-2.5 text-sm font-medium text-accent-text hover:bg-accent-soft max-md:size-11 max-md:px-0" data-testid="ai-call">
+      {/* a computer: ✦ and her name; a phone: the ✦ alone (its name says it). A room's: her name as its name (the
+          tooltip says what it opens; a name that does not hold the words on it fails WCAG 2.5.3) */}
+      <button type="button" onClick={onCall} aria-label={own ? ai : label} className="touch-hit inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-full px-2.5 text-sm font-medium text-accent-text hover:bg-accent-soft max-md:size-11 max-md:px-0" data-testid="ai-call">
         <AiMark place="menu" />
         <span className="max-md:hidden">{ai}</span>
       </button>
