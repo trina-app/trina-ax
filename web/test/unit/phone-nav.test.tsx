@@ -147,7 +147,7 @@ describe('the tab bar', () => {
 
   test('five tabs in order, each to its list', async () => {
     const html = await bar('/')
-    expect(tabs(html)).toEqual(['tab-ai', 'tab-files', 'tab-projects', 'tab-chats', 'tab-activity'])
+    expect(tabs(html)).toEqual(['tab-ai', 'tab-chats', 'tab-projects', 'tab-files', 'tab-activity'])
     for (const [id, to] of [['tab-ai', '/'], ['tab-chats', '/rooms'], ['tab-projects', '/projects'], ['tab-files', '/files'], ['tab-activity', '/activity']]) {
       expect(new RegExp(`<a [^>]*data-testid="${id}"[^>]*>`).exec(html)?.[0]).toContain(`href="${to}"`)
     }

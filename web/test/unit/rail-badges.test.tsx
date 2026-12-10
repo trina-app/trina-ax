@@ -146,8 +146,8 @@ describe('Rail', () => {
     try {
       // Tab stops in order: the logo, the five places, my photo (no 더보기: docs/decisions/20261210-remove-more-menu.md)
       const stops = m.container.querySelectorAll('[data-rail-stop]')
-      expect(stops.map((a) => a.getAttribute('data-testid'))).toEqual(['team-menu', 'rail-ai', 'rail-files', 'rail-projects', 'rail-chats', 'rail-activity', 'account-menu'])
-      const names = ['트리나', ko('sidebar.files'), ko('projects.title'), ko('tabs.chats'), ko('inbox.title')]
+      expect(stops.map((a) => a.getAttribute('data-testid'))).toEqual(['team-menu', 'rail-ai', 'rail-chats', 'rail-projects', 'rail-files', 'rail-activity', 'account-menu'])
+      const names = ['트리나', ko('tabs.chats'), ko('projects.title'), ko('sidebar.files'), ko('inbox.title')]
       stops.slice(1, 6).forEach((a, i) => expect(a.textContent).toContain(names[i]!))
       expect(m.get('rail-chats').getAttribute('aria-current')).toBe('page')
       expect(m.get('rail-ai').getAttribute('aria-current')).toBeNull()
