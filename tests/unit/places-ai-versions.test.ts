@@ -143,7 +143,7 @@ describe('a new version', () => {
     expect(seen.content).toContain(`file_id=${file}`)
     const r = await run('bob', chat, readThenEdit(old, 'three', 'four'))
     expect(r.content).toContain('saved as version 4')
-    expect(r.content).not.toContain('Files screen')
+    expect(r.content).not.toContain('Version history in Drive')
     expect(await fileText('erin', chat, file)).toBe('line four\n')
     // by name too
     const n = await run('bob', chat, fake({ tool: 'read', args: { file_path: 'chat:files/notes.txt' }, sayResult: true }))

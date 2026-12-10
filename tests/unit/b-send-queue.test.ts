@@ -152,8 +152,11 @@ describe('server send queue', () => {
     await add('carol', chat.id, 'kept', { upload: true })
     await h.api('carol').call(API.deleteChat, { params: { id: chat.id } })
     expect(h.ctx.db.query('SELECT COUNT(*) n FROM chat_queued_messages WHERE chat_id = ?').get(chat.id)).toEqual({ n: 0 })
-    const ev = ws.carol!.frames.filter((f) => f.type === 'chat.queue' && f.data.chatId === chat.id).at(-1) as { data: { queue: ChatQueue } } | undefined
-    expect(ev?.data.queue.items).toEqual([])
+    // the event travels on the websocket, the answer of deleteChat on HTTP: they are two sockets with no order between
+    // them, so the frame may land a moment after the answer. Wait for it.
+    const last = () => ws.carol!.frames.filter((f) => f.type === 'chat.queue' && f.data.chatId === chat.id).at(-1) as { data: { queue: ChatQueue } } | undefined
+    await waitFor(() => last()?.data.queue.items.length === 0, { timeoutMs: 5000 })
+    expect(last()?.data.queue.items).toEqual([])
   })
 
   test('at most 10 wait: the 11th is refused 409 queue_full; uploads of an old stored queue do not use them up', async () => {
@@ -166,5 +169,43 @@ describe('server send queue', () => {
     expect([full.status, full.body.params?.reason]).toEqual([409, 'queue_full'])
     await h.api('carol').call(API.stop, { params: { id: chat.id } })
     await idle(chat.id)
+  })
+})
+
+// a message to Trina that waits keeps its quote (답장) and its mentions (docs/decisions/20261210-shared-chat-group-chat.md,
+// 20261210-main-box-mentions.md): checked when it is added, stored with it, sent with it; one that quotes another message
+// goes in a send of its own; a quote that cannot be quoted any more when it goes is left off, the message still goes
+describe('a waiting message keeps its quote and mentions', () => {
+  test('stored, listed for its author, sent with the message; a stale quote is left off', async () => {
+    const chat = await h.api('alice').call(API.createChat, { body: { projectId } })
+    const first = await send('alice', chat.id, 'kickoff\n' + fake({ say: 'the plan' }))
+    await ws.alice!.next('message.done', (f) => f.data.messageId === first.assistantMessage.id, 20_000)
+    await idle(chat.id)
+    const answer = first.assistantMessage.id
+    const people = await h.api('bob').call(API.sendPeopleMessage, { params: { id: chat.id }, body: { content: 'quote me', clientId: cm() } })
+    // a quote that is not of this chat is refused when it is added, as a send refuses it
+    const other = await h.api('bob').call(API.createChat, { body: {} })
+    const bad = await errOf(h.api('bob').call(API.addQueued, { params: { id: chat.id }, body: { id: qid(), content: 'x', attachmentIds: [], replyTo: { kind: 'message', id: other.id } } }))
+    expect(bad.status).toBe(404)
+
+    const slow = await send('alice', chat.id, SLOW('busy'))
+    await waitFor(() => h.rt().activeTurnUser(chat.id) === 'alice', { timeoutMs: 5000 })
+    const q1 = qid(), q2 = qid()
+    await h.api('bob').call(API.addQueued, { params: { id: chat.id }, body: { id: q1, content: 'about the plan\n' + fake({ say: 'quoted ok' }), attachmentIds: [], replyTo: { kind: 'message', id: answer }, mentions: ['alice', 'nobody-here'] } })
+    const q = await h.api('bob').call(API.addQueued, { params: { id: chat.id }, body: { id: q2, content: 'and this one\n' + fake({ say: 'stale ok' }), attachmentIds: [], replyTo: { kind: 'people', id: people.id } } })
+    expect(q.items.map((i) => [i.replyTo, i.mentions])).toEqual([[{ kind: 'message', id: answer }, ['alice']], [{ kind: 'people', id: people.id }, undefined]])
+    // the second quotes another message: it waits for a send of its own; its quote is deleted meanwhile
+    await h.api('bob').call(API.deletePeopleMessage, { params: { id: chat.id, messageId: people.id } })
+    await ws.alice!.next('message.done', (f) => f.data.messageId === slow.assistantMessage.id, 20_000)
+    await waitFor(() => (h.ctx.db.query("SELECT COUNT(*) n FROM messages WHERE chat_id = ? AND role = 'user' AND author_id = 'bob'").get(chat.id) as { n: number }).n === 2, { timeoutMs: 30_000 })
+    await idle(chat.id)
+    const rows = h.ctx.db.query("SELECT content, reply_kind, reply_id, mentions FROM messages WHERE chat_id = ? AND role = 'user' AND author_id = 'bob' ORDER BY created_at").all(chat.id) as { content: string; reply_kind: string | null; reply_id: string | null; mentions: string }[]
+    expect(rows[0]).toMatchObject({ reply_kind: 'message', reply_id: answer, mentions: '["alice"]' })
+    expect(rows[0]!.content.startsWith('about the plan')).toBe(true)
+    expect(rows[1]).toMatchObject({ reply_kind: null, reply_id: null })
+    expect(rows[1]!.content.startsWith('and this one')).toBe(true)
+    // alice was mentioned: her notice says so
+    const n = h.ctx.db.query("SELECT mention FROM chat_notices_all WHERE user_id = 'alice' AND chat_id = ? AND mention = 1").get(chat.id)
+    expect(n).toEqual({ mention: 1 })
   })
 })

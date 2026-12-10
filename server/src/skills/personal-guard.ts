@@ -16,7 +16,7 @@ export function personalSkillName(rel: string): string | null {
   return s.length === 5 && fold(s[0]!) === 'users' && fold(s[2]!) === 'skills' && !!s[3] && s[4] === 'SKILL.md' ? s[3] : null
 }
 
-export const PERSONAL_SKILL_FILES_REFUSAL = 'Nothing was saved: a personal skill (users/<id>/skills/<name>/) holds only its SKILL.md, as text. Scripts and other files never go into a personal skill from a chat; the user can add them on the Files screen. Put the steps, a form or a table in SKILL.md itself.'
+export const PERSONAL_SKILL_FILES_REFUSAL = 'Nothing was saved: a personal skill (users/<id>/skills/<name>/) holds only its SKILL.md, as text. Scripts and other files never go into a personal skill from a chat; the user can add them in Drive. Put the steps, a form or a table in SKILL.md itself.'
 
 /** Why `data` cannot be saved at `rel` by an AI turn, or null. `data` null: a produced file (make_file): refused. */
 export function personalSkillProblem(rel: string, data: Uint8Array | null): string | null {

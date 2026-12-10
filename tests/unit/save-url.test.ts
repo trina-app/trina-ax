@@ -226,7 +226,7 @@ describe('before anything is fetched', () => {
     s.cards.answer = false
     requests = []
     await expect(s.run(at('/hero.png'), 'shared/u/hero.png')).rejects.toThrow(/did not allow opening this address/)
-    expect(s.cards.asked[0]).toContain('open a new address')
+    expect(s.cards.asked[0]).toContain('wants to open this page')
     expect(requests).toEqual([])
   })
   test('redirects into private, LAN or metadata addresses are refused on their hop', async () => {
@@ -548,7 +548,7 @@ describe('addresses from connections (learned links) and the echo check', () => 
     rememberConnectionUrls(A.ctx.db, s.chat, [at('/hero.png?who=erin')], { integrationId, userId: 'erin', turnId: s.turnId })
     s.cards.answer = false
     await expect(s.run(at('/hero.png?who=erin'), 'shared/conn/erin.png')).rejects.toThrow(/did not allow/)
-    expect(s.cards.asked[0]).toContain('open a new address')
+    expect(s.cards.asked[0]).toContain('wants to open this page')
   })
   test('scheduled runs: an echo cannot be confirmed, so it is not opened', async () => {
     const s = setup('alice', { unattended: true })

@@ -4,7 +4,7 @@ import { UserId, Uuid7 } from '../ids'
 import { Access, Effort, EngineId, IsoTime, PageQuery, QueryBool, RelPath, page } from './common'
 import { endpoint, empty, stream } from './endpoint'
 import { SealedSecret } from './credentials'
-import { AudienceSplit, Chat, ChatQueue, QUEUE_UPLOAD_MAX, QueuedProvenance, type Step, ChatFileVersion, ChatThreadReply, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, Message, MessageSources, Project, QueueHeld, SubjectType, UserRef } from './entities'
+import { AudienceSplit, Chat, ChatNotifyLevel, ChatQueue, PeopleMessage, QUEUE_UPLOAD_MAX, QueuedProvenance, type Step, ChatFileVersion, ChatThreadReply, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, Message, MessageSources, Project, QueueHeld, SubjectType, UserRef } from './entities'
 import { ANSWER_NOTE_MAX, AnswerShareConfirm, AnswerSharePlace, ROOM_FILES_MAX, ROOM_MENTIONS_MAX, ROOM_MESSAGE_MAX, RoomMessage } from './rooms'
 import { IntegrationStatus } from './integrations'
 import { ProgramPlace, TurnRequest } from './ws'
@@ -48,17 +48,11 @@ export const ShareAnswerToRoomBody = z.object({
   roomId: Uuid7,
   /** one line before the answer ("한마디 덧붙이기"); newlines become spaces */
   note: z.string().max(ANSWER_NOTE_MAX).optional(),
-  /** older clients: send even though some members cannot open what the answer used, as the number of people the person
-   * said yes to (the last "confirm"'s `people`). More people than that now: "confirm" again. Nothing is attached */
+  /** `confirm`, `confirmKey`, `preview`, `attach`: sent by apps from before 2026-12-10, when the button asked first.
+   * Accepted and ignored: the press sends at once and attaches nothing (docs/decisions/20261210-answer-share-just-sends.md) */
   confirm: z.number().int().positive().optional(),
-  /** the last "confirm"'s `confirmKey`: the person saw that state and said yes. Anything changed since (a member swapped
-   * for another, someone lost access, a file moved): "confirm" again with a new key */
   confirmKey: z.string().min(1).max(200).optional(),
-  /** the first press of an app that shows one confirm before anything goes (QA TC-v2f-A3, TC-f2-c04): answer "confirm"
-   * (the files, who cannot open or see what, the key) even when nothing is at stake, and post nothing yet */
   preview: z.boolean().optional(),
-  /** linked files to send with the message as copies (room files): only paths of the last "confirm"'s `files` whose
-   * `attach` is 'yes'; my read access is checked again when they are copied */
   attach: z.array(RelPath).max(ROOM_FILES_MAX).optional(),
   /** a reply in this message's thread instead of a message of the room (a side chat's answer to a question about that
    * message: rooms.ts threadRefOf). It must be a message of the room I see that can have a thread and is not deleted;
@@ -70,6 +64,7 @@ export const ShareAnswerToRoomBody = z.object({
 export const ShareAnswerToRoomResult = z.discriminatedUnion('status', [
   /** `videoAsPage`: a promo video went as its page, its MP4 was not ready (the apps say so) */
   z.object({ status: z.literal('sent'), message: RoomMessage, cut: z.boolean(), videoAsPage: z.literal(true).optional() }),
+  /** never answered by the button since 2026-12-10 (it sends on the press); post_to_room's card is built from it */
   AnswerShareConfirm,
 ])
 export type ShareAnswerToRoomResult = z.infer<typeof ShareAnswerToRoomResult>
@@ -111,16 +106,54 @@ export const SendChatThreadReplyBody = z.object({
 }).strict()
 /** the newest reply I have read (one of the thread's) */
 export const MarkChatThreadReadBody = z.object({ upTo: Uuid7 }).strict()
+// ---------------- a shared chat as a group chat with Trina (docs/decisions/20261210-shared-chat-group-chat.md) -------
+/** a people message is at most as long as a room message */
+export const PEOPLE_MESSAGE_MAX = ROOM_MESSAGE_MAX
+/** The message a send quotes (답장): a message of the conversation (a question or an answer of Trina's) or a people
+ * message, of this chat and one I see now (else 404). */
+export const ReplyTo = z.object({ kind: z.enum(['message', 'people']), id: Uuid7 }).strict()
+export type ReplyTo = z.infer<typeof ReplyTo>
+const peopleText = z.string().max(PEOPLE_MESSAGE_MAX).refine((t) => t.trim().length > 0, { message: 'empty message' })
+/** POST /api/chats/:id/people-messages: a message to the people of a shared chat (never to Trina). */
+export const SendPeopleMessageBody = z.object({
+  /** may be empty when the message carries files (a photo sent alone) */
+  content: z.string().max(PEOPLE_MESSAGE_MAX).default(''),
+  /** client-made id: sending the same one again returns the first message */
+  clientId: z.string().min(8).max(64),
+  /** the people picked with "@" (ids). The server keeps only those who see the chat now, never the sender */
+  mentions: z.array(UserId).max(ROOM_MENTIONS_MAX).optional(),
+  replyTo: ReplyTo.optional(),
+  /** its photos and files: uploads of mine in this chat (POST /api/attachments, the same as a message to Trina here), or
+   * team files I attached. Kept where the chat's messages to Trina keep theirs */
+  attachmentIds: z.array(Uuid7).max(MESSAGE_ATTACHMENTS_MAX).default([]),
+}).strict().refine((b) => b.content.trim().length > 0 || b.attachmentIds.length > 0, { message: 'empty message', path: ['content'] })
+/** PATCH /api/chats/:id/people-messages/:messageId: its author changes the text (and the mentions it keeps) */
+export const EditPeopleMessageBody = z.object({ content: peopleText, mentions: z.array(UserId).max(ROOM_MENTIONS_MAX).optional() }).strict()
+/** GET /api/chats/:id/people-messages: without a cursor the newest `limit`, oldest first; nextCursor fetches older ones */
+export const ListPeopleMessagesQuery = PageQuery
+export const PeopleMessagesPage = z.object({ items: z.array(PeopleMessage), nextCursor: z.string().nullable() })
+export type PeopleMessagesPage = z.infer<typeof PeopleMessagesPage>
+/** PUT /api/chats/:id/notify-level: my level for this shared chat; null goes back to the default (my room default,
+ * else the chat's kind) */
+export const SetChatNotifyLevelBody = z.object({ level: ChatNotifyLevel.nullable() }).strict()
+/** GET /api/chats/:id/mention-people: who "@" may mention here (the people who see the chat now, never me) */
+export const ChatMentionPeople = z.object({ people: z.array(UserRef) })
+export type ChatMentionPeople = z.infer<typeof ChatMentionPeople>
+/** GET /api/chats/:id/viewers: who else has this shared chat open now (the work card; server chat/people-messages.ts
+ * chatWatchers). Polled while the card is shown. */
+export const ChatWatchers = z.object({ people: z.array(UserRef) })
+export type ChatWatchers = z.infer<typeof ChatWatchers>
+
 /** POST /api/chats/:id/messages/:messageId/undone: the steps of my own answer I took back with Undo (Step.undone). */
 export const MarkStepsUndoneBody = z.object({ stepIds: z.array(z.string().max(100)).min(1).max(200) }).strict()
 
 // ---------------- an existing chat shared with its project's members ("프로젝트 멤버와 공유") ----------------
 export const ShareChatBody = z.object({
-  /** the last "confirm"'s `confirmKey`: the person saw that state and said yes. Anything changed since (the project's
-   * people, what they may read, a new message on any branch): "confirm" again with a new key */
+  /** the last "confirm"'s `confirmKey`: the person saw who would see it and said yes. The project or its people changed
+   * since: "confirm" again with a new key */
   confirmKey: z.string().min(1).max(200).optional(),
-  /** answer "confirm" first even when nothing applies (the title menu's item: the question before an irreversible
-   * share); without it a chat with nothing to ask about is shared at once (the move dialog's switch) */
+  /** answer "confirm" first (the title menu's item: the one question before an irreversible share); without it the
+   * chat is shared at once (the press is the approval: docs/decisions/20261210-answer-share-just-sends.md) */
   ask: z.boolean().optional(),
 }).strict()
 /** A file the chat made in its creator's own folder, as the Share step lists it to the creator: its name, the folder in
@@ -170,13 +203,12 @@ export type ShareCheck = z.infer<typeof ShareCheck>
 export const ShareChatResult = z.discriminatedUnion('status', [
   /** shared now: the chat as I see it (with `shared`) */
   z.object({ status: z.literal('shared'), chat: Chat }),
-  /** nothing changed yet. `audience`: the project's people (not me) who would see it; `check`: what they would see that
-   * they could not before; `confirmKey`: send it back to share. `reason` 'changed': asked again after a key, something
-   * changed meanwhile */
+  /** nothing changed yet (only with `ask`, or a key of another state). `audience`: the project's people (not me) who
+   * would see it; `confirmKey`: send it back to share. `reason` 'changed': asked again after a key, something changed
+   * meanwhile (the project or its people) */
   z.object({
     status: z.literal('confirm'),
     audience: z.number().int().nonnegative(),
-    check: ShareCheck,
     confirmKey: z.string(),
     reason: z.literal('changed').optional(),
   }),
@@ -287,10 +319,14 @@ export const ChatEngines = z.object({
   defaultEffort: Effort.nullable().optional(),
   /** engines this person may pick, with their models; empty when canChoose is false. `effort`: the engine takes a depth
    * (Claude Code with --effort, Codex; not the API engine). `billing`: how this person's connection of the engine is
-   * paid, for the model hints: 'limit' = a subscription with usage limits, 'cost' = an API key paid per use.
-   * `local`: Local Claude Code (docs/decisions/20261208-dev-mode-local-claude.md), offered only in a private chat sent
-   * from the desktop app whose bridge has TERMINAL_BRIDGE_VERSION_DEV_AGENT; the server refuses the turn anywhere else. */
-  engines: z.array(z.object({ id: EngineId, label: z.string(), models: z.array(z.object({ id: z.string(), label: z.string() })), effort: z.boolean().optional(), billing: z.enum(['limit', 'cost']).optional(), local: z.literal(true).optional() })),
+   * paid, for the model hints: 'limit' = a subscription with usage limits, 'cost' = an API key paid per use. */
+  engines: z.array(z.object({ id: EngineId, label: z.string(),
+    models: z.array(z.object({ id: z.string(), label: z.string() })),
+    effort: z.boolean().optional(),
+    /** the levels the engine takes, lowest first (docs/decisions/20261208-engine-picker-t3-style.md). Absent from older
+     * servers: Low, Medium, High when `effort` is set */
+    efforts: z.array(Effort).max(5).optional(),
+    billing: z.enum(['limit', 'cost']).optional() })),
 })
 export type ChatEngines = z.infer<typeof ChatEngines>
 export const DeletedChat = z.object({ id: Uuid7, deletedAt: IsoTime, purgeAt: IsoTime })
@@ -350,6 +386,9 @@ export const AddQueuedBody = z.object({
   upload: z.literal(true).optional(),
   /** an upload's own time of writing (kept for the order); otherwise the server's time */
   createdAt: IsoTime.optional(),
+  /** as SendMessageBody: the message it quotes (checked now and again when it is sent) and the people it mentions */
+  replyTo: ReplyTo.optional(),
+  mentions: z.array(UserId).max(ROOM_MENTIONS_MAX).optional(),
 }).refine((b) => b.content.trim().length > 0 || b.attachmentIds.length > 0, { message: 'empty message', path: ['content'] })
 export type AddQueuedBody = z.infer<typeof AddQueuedBody>
 export const EditQueuedBody = z.object({ content: z.string().max(MESSAGE_TEXT_MAX) })
@@ -379,9 +418,13 @@ export const SendMessageBody = z.object({
   effort: Effort.nullable().optional(),
   /** client-generated id; resending the same clientMessageId after a reconnect returns the first result (idempotent) */
   clientMessageId: z.string().min(8).max(64),
-  /** ignored: the box of an AI chat mentions nobody, a person is mentioned in a thread under an AI answer
-   * (docs/decisions/20261122-ai-session-no-main-mention.md). Still accepted so an older page's send does not fail */
+  /** the people picked with "@" (docs/decisions/20261210-main-box-mentions.md): kept only for people who see the chat
+   * now, never the sender; a mention never starts Trina by itself (this send does, as any send). A chat of one person
+   * keeps none */
   mentions: z.array(UserId).max(ROOM_MENTIONS_MAX).optional(),
+  /** the message this one quotes (답장; ReplyTo). The quote reaches Trina as data, never as the sender's words; a reply
+   * to an older or someone else's answer is a new message on the active branch */
+  replyTo: ReplyTo.optional(),
   timeZone: TurnTimeZone,
   /** 'search': typed in ⌘K and sent with "Ask Trina" (docs/decisions/20261130-past-chat-search.md): the AI reads short
    * words as "find where this is". An older server ignores it */
@@ -858,9 +901,9 @@ export const CHATS = {
   queueEditing: endpoint({ method: 'PUT', path: '/api/chats/:id/queued/editing', auth: 'user', owner: 'B', body: QueueEditingBody, response: empty, status: 204, summary: 'I am editing one of my waiting messages (none of mine is sent meanwhile; forgotten after 90 s) or stopped (null).' }),
   queueStopSends: endpoint({ method: 'POST', path: '/api/chats/:id/queued/stop-sends', auth: 'user', owner: 'B', response: empty, status: 204, summary: 'Before my Stop: when the answer I stop has ended, my waiting messages go at once instead of pausing (like Claude Code\'s Esc).' }),
   stop: endpoint({ method: 'POST', path: '/api/chats/:id/stop', auth: 'user', owner: 'B', response: StopResponse, summary: 'Stop the running or queued turn of this chat (a shared chat: only the person whose turn it is).' }),
-  shareAnswerToRoom: endpoint({ method: 'POST', path: '/api/chats/:id/messages/:messageId/share-to-room', auth: 'user', owner: 'B', body: ShareAnswerToRoomBody, response: ShareAnswerToRoomResult, summary: 'Post a finished answer of my own AI chat to a room I am in, as my message (my note, then the answer as a quote), or as a reply in a message\'s thread there (threadRootId: a room\'s side chat). When some member cannot open a file it links to, or it carries content from material some cannot see, it first answers "confirm": a row per linked file and one provenance line, as counts and places I may look myself (never who), with a confirmKey; sent again with that key it posts, attaching the linked files asked for (attach). Older clients: confirm = the number of people. Rate-limited and notified like any message; audited. The AI\'s post_to_room tool (the person\'s own chat, after their yes on one server card) goes through the same checks and is audited with via ai.' }),
+  shareAnswerToRoom: endpoint({ method: 'POST', path: '/api/chats/:id/messages/:messageId/share-to-room', auth: 'user', owner: 'B', body: ShareAnswerToRoomBody, response: ShareAnswerToRoomResult, summary: 'Post a finished answer of my own AI chat to a room I am in, as my message (my note, then the answer as a quote), or as a reply in a message\'s thread there (threadRootId: a room\'s side chat). The press is the person\'s yes: it posts at once, links stay links, and nothing it read holds it back (confirm, confirmKey, preview and attach from older apps are ignored). What the answer made beside the chat (a video, a page) goes with it as files. Rate-limited and notified like any message; audited. The AI\'s post_to_room tool (the person\'s own chat, after their yes on one server card that may offer copies of linked files) goes through the same path and is audited with via ai.' }),
   forkChat: endpoint({ method: 'POST', path: '/api/chats/:id/fork', auth: 'user', owner: 'B', status: 201, body: ForkChatBody, response: Chat, summary: 'Continue a chat in a new chat only I see, named "<title> (continued)": my own chat ("Continue in a new chat": everything on the branch, in its project while I see it) or a shared one ("Continue in a new chat only you see": in its project, a chat shared with people outside projects, as I see it now: other people\'s names kept, an answer hidden from me one line, a chat file by reference while I may still open it there). Its finished messages up to the end of the branch; the AI goes on from my own session of it (Claude Code) or from the copied history. The new chat sits under the chat in my history (Chat.forkParents). The original is not changed and nobody is told. Later edits there do not follow. Another person\'s chat that is not shared: 404. 409 with reason safe_ops, fork_not_here (a side chat or a scheduled run) or fork_nothing (no finished answer yet); 403 fork_guest (a guest outside their project or without AI). Audited (chat.fork).' }),
-  shareChat: endpoint({ method: 'POST', path: '/api/chats/:id/share', auth: 'user', owner: 'B', body: ShareChatBody, response: ShareChatResult, summary: 'Share my private chat with its project\'s members (a team project that shares its chats). First a check of every branch: when its answers carry content from material some of them cannot see, or may have used my personal memories (or with ask), it answers "confirm" (how many, the places I may look myself, never who) with a confirmKey; sent again with that key it shares. Never undone. 409 with reason project_not_sharing, project_personal, project_in_trash, safe_ops, already_shared, scheduled_run, chat_busy or share_hidden. Rate-limited like a room message; audited.' }),
+  shareChat: endpoint({ method: 'POST', path: '/api/chats/:id/share', auth: 'user', owner: 'B', body: ShareChatBody, response: ShareChatResult, summary: 'Share my private chat with its project\'s members (a team project that shares its chats). The press is the approval: no check of what the chat used holds it back. With ask it first answers "confirm" (how many people would see it) with a confirmKey; sent again with that key it shares. Never undone. 409 with reason project_not_sharing, project_personal, project_in_trash, safe_ops, already_shared, scheduled_run or chat_busy. Rate-limited like a room message; audited.' }),
   getChatAudience: endpoint({ method: 'GET', path: '/api/chats/:id/audience', auth: 'user', owner: 'B', response: ChatAudience, summary: 'Who a chat I can see is shared with: for a chat outside projects shared with people and groups, the people and groups by name (a group\'s size and the count only for its creator and admins when a group is in it); a shared project chat or my private chat lists nobody. Anyone who cannot see the chat gets the 404 of a missing chat.' }),
   previewChatAudience: endpoint({ method: 'POST', path: '/api/chats/:id/audience/preview', auth: 'user', owner: 'B', body: ChatAudiencePreviewBody, response: ChatAudiencePreview, summary: 'Dry run of a save of who sees a chat outside projects (its creator only, the same refusals as a save, chat_busy while a turn runs): what the people the list brings in would see that they could not before (counts of answers and places I may look myself, never who), and the key a save must carry. Nothing is saved. At most 60 a minute per person (429); the same list and chat state answers from a 60-second cache.' }),
   putChatAudience: endpoint({ method: 'PUT', path: '/api/chats/:id/audience', auth: 'user', owner: 'B', body: PutChatAudienceBody, response: PutChatAudienceResult, summary: 'Its creator saves who sees a chat outside projects (the whole list, at most 100 people and groups; [] makes it theirs alone again). Adds that bring in new people first answer "confirm" when its answers carry content from places some of them cannot open, may have used my memories, used recorded places they cannot open, or (a first share) will show them my earlier computer uploads (counts and places I may look myself, never who), with a confirmKey; sent again with that key it saves. Removed people\'s turns there stop first. A first share copies my earlier computer uploads into the chat (each at most 50 MB, metadata of photos cut out); filesNotCopied says how many could not be. 403 chat_share_creator_only to others who see it, the 404 of a missing chat to everyone else; 409 share_people_in_project, project_personal, safe_ops (adds), scheduled_run, side_chat (names or groups on a room\'s side chat), side_chat_room_gone, chat_busy (adds); 400 audience_full, unknown_subject (newly added only), needs_people, room_only_side_chat. A side chat is shared only with the people of its room: `room: true` with no subjects (its people are the room\'s active members who are not guests, read per request, while its creator is in the room). Rate-limited like a room message; audited (counts only); people added by name and through a group get an Inbox notice (at most one per chat and person a day).' }),
@@ -878,6 +921,14 @@ export const CHATS = {
   sendChatThreadReply: endpoint({ method: 'POST', path: '/api/chats/:id/messages/:messageId/thread', auth: 'user', owner: 'B', status: 201, body: SendChatThreadReplyBody, response: ChatThreadReply, summary: 'Reply under a finished answer (done or stopped) of a shared chat I may continue, as myself. The same clientId again returns the first reply. Access is checked before the sending budget (429 with retryAfter, the rooms\' budget); at most 500 replies (409 thread_full). The answer\'s asker and everyone who replied get one Inbox notice per unread thread, and a push while "Replies in threads I\'m part of" is on.' }),
   deleteChatThreadReply: endpoint({ method: 'DELETE', path: '/api/chats/:id/thread-replies/:replyId', auth: 'user', owner: 'B', response: empty, status: 204, summary: 'Delete a reply for everyone (no undo): its author, or whoever may moderate the chat (a project chat: its creator or a project editor; a chat shared with people: its creator). A moderator\'s delete is audited with ids only. A reply of another chat: 404.' }),
   markChatThreadRead: endpoint({ method: 'POST', path: '/api/chats/:id/messages/:messageId/thread/read', auth: 'user', owner: 'B', body: MarkChatThreadReadBody, response: empty, status: 204, summary: 'I read a thread I follow up to this reply: its notice counts as read; my other windows hear it. Never past the thread\'s own replies.' }),
+  // a shared chat as a group chat with Trina (server/src/chat/people-messages.ts)
+  listPeopleMessages: endpoint({ method: 'GET', path: '/api/chats/:id/people-messages', auth: 'user', owner: 'B', query: ListPeopleMessagesQuery, response: PeopleMessagesPage, summary: 'The people messages of a shared chat I see (people talking to each other; never a turn), newest page first, oldest first within it; the apps merge them with the conversation by time. Quotes are rendered for me now (an answer hidden from me reads as withheld, a deleted message as deleted). A chat I do not see: the 404 of a missing chat.' }),
+  sendPeopleMessage: endpoint({ method: 'POST', path: '/api/chats/:id/people-messages', auth: 'user', owner: 'B', status: 201, body: SendPeopleMessageBody, response: PeopleMessage, summary: 'A message to the people of a shared chat I may continue, as myself: saved at once, even while Trina works (no turn, no busy check, no queue, no AI budget), and never a "no" to a card of mine. Not to Trina: she reads it only as other people\'s words in the next turn of whoever asks her. A chat of one person: 409 people_messages_shared_only. The same clientId again returns the first message. Mentions are kept only for people who see the chat now; a reply quotes a message of this chat I see (else 404). Photos and files (attachmentIds, text then optional) are my uploads or team files of this chat, kept where its messages to Trina keep theirs: whoever sees the chat opens them, nobody else.' }),
+  editPeopleMessage: endpoint({ method: 'PATCH', path: '/api/chats/:id/people-messages/:messageId', auth: 'user', owner: 'B', body: EditPeopleMessageBody, response: PeopleMessage, summary: 'Its author changes a people message, any time ("(edited)"); what Trina was given before is not changed. Anyone else: 403 people_message_not_yours. A deleted one: 409.' }),
+  deletePeopleMessage: endpoint({ method: 'DELETE', path: '/api/chats/:id/people-messages/:messageId', auth: 'user', owner: 'B', response: PeopleMessage, summary: 'Delete a people message for everyone (a "deleted message" stub stays; its notices go): its author, or whoever moderates the chat (its creator; a project chat\'s project editors). A moderator\'s delete is audited with ids only.' }),
+  chatMentionPeople: endpoint({ method: 'GET', path: '/api/chats/:id/mention-people', auth: 'user', owner: 'B', response: ChatMentionPeople, summary: 'Who "@" may mention in this shared chat: the people who see it now, never me. A chat of one person: none.' }),
+  chatWatchers: endpoint({ method: 'GET', path: '/api/chats/:id/viewers', auth: 'user', owner: 'B', response: ChatWatchers, summary: 'The work card\'s "who has it open now" of a shared chat I see: the people other than me whose app shows this chat now (the window report the apps send for the AI\'s looking_at, in memory only), each one in the chat\'s audience now and passing its gate. A chat of one person: none. A chat I do not see: the 404 of a missing chat.' }),
+  setChatNotifyLevel: endpoint({ method: 'PUT', path: '/api/chats/:id/notify-level', auth: 'user', owner: 'B', body: SetChatNotifyLevelBody, response: Chat, summary: 'My notice level for a shared chat I see (as chat rooms have): all, mentions or off (quiet: no number in totals, no push); null: my room default, else the chat\'s kind (a chat shared with people: all; a project\'s chat: mentions). Mine only. A chat of one person: 400 chat_mute_people_only.' }),
   markStepsUndone: endpoint({ method: 'POST', path: '/api/chats/:id/messages/:messageId/undone', auth: 'user', owner: 'B', body: MarkStepsUndoneBody, response: empty, status: 204, summary: 'After the app took back steps of my own answer with Undo (a memory, a skill, items put in the trash; through their own routes), record them as undone (Step.undone) so the step and the answer say "Undone" after a reload, and the answer\'s file line no longer says those files are in the trash. Only the answer\'s asker; a step with nothing to undo is skipped; the steps go to the chat\'s open windows.' }),
   messageSources: endpoint({ method: 'GET', path: '/api/chats/:id/messages/:messageId/sources', auth: 'user', owner: 'B', response: MessageSources, summary: 'The files the AI read or saw passages of for this answer, each checked against the viewer\'s access now (no name or path for the others).' }),
   regenerate: endpoint({ method: 'POST', path: '/api/chats/:id/messages/:messageId/regenerate', auth: 'user', owner: 'B', status: 202, body: RegenerateBody, response: TurnStarted, summary: 'New answer to the same user message (sibling of :messageId, an assistant message).' }),

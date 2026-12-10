@@ -12,15 +12,12 @@
 // fails, then the AI finds and reads the right file), "save-fails" (the AI's last step, a save, fails);
 // anything else gets a Markdown answer with a table, code, math, a Mermaid diagram and an external image; "long list"
 // gets a list of 400 lines, more than one room message holds (comes in big pieces); "한 줄로" a two-sentence answer.
-// "대화방에 보내기" (shareAnswerToRoom): to a room of POST /__test/rooms; like server/src/chat/answer-share.ts, short: a row
-// per linked file (one in a person's own folder or finance/ nobody else in the room opens; one I cannot open is only
-// counted) and, for an answer with recorded sources ("sources"), the provenance line (the room's other members, the
-// folders of those files I may open, more that I cannot), with a confirmKey; sent with that key (POST
-// /__test/share-changed makes the next one stale: asked again) or an older client's confirm = that many people, the linked
-// files asked for go as room files. "share files" answers with a quote in my folder, a shared file and one nobody opens.
+// "대화방에 보내기" (shareAnswerToRoom): to a room of POST /__test/rooms; like server/src/chat/answer-share.ts, short: the
+// press sends it at once, links stay links (docs/decisions/20261210-answer-share-just-sends.md). "share files" answers
+// with a quote in my folder, a shared file and one nobody opens.
 // The rooms answer their own reads (the room, its messages, members, AI, read) from what was sent.
 // Test-only controls: POST /__test/file {path, text | base64} (a team file and its folders), POST /__test/rmdir {path} (a folder gone from disk; its rule rows stay), POST /__test/download-only {path} (a generated, quarantined file: FileEntry.downloadOnly), POST /__test/reset {setup?: boolean, teamLocale?: 'ko'|'en'|'id' (default ko), usersFollowTeam?:
-// boolean (seeded people have no own language), mustChange?: username (signs in with a temporary password), withAdmin?: boolean (admins dana / 'dana password 1' and eve)}, POST /__test/drop-ws, POST /__test/chat-at {chatId, at} (a chat made and last used at that instant), POST /__test/presence {people: [{id, state}]} (who is online or away: a change to every socket; GET it for the frames the pages sent), POST /__test/server-version, POST /__test/upload-delay {ms} (an upload's answer comes that late, until the next reset), POST /__test/file-rank {ai, delayMs} (팀 파일's AI picks answer that way; GET lists what each pick was sent),
+// boolean (seeded people have no own language), mustChange?: username (signs in with a temporary password), withAdmin?: boolean (admins dana / 'dana password 1' and eve)}, POST /__test/drop-ws, POST /__test/chat-at {chatId, at} (a chat made and last used at that instant), POST /__test/chat-viewers {chatId, ids} (who has the chat open now, for its work card), POST /__test/presence {people: [{id, state}]} (who is online or away: a change to every socket; GET it for the frames the pages sent), POST /__test/server-version, POST /__test/upload-delay {ms} (an upload's answer comes that late, until the next reset), POST /__test/file-rank {ai, delayMs} (팀 파일's AI picks answer that way; GET lists what each pick was sent),
 // POST /__test/revoke {path} (a folder becomes invisible to everyone + access_changed notice), POST /__test/skills
 // {files: [{path, name, description}]} (skill files; skills/임원/ is for admins only),
 // POST /__test/schedule-review (the owner gets a scheduled task nobody confirmed, paused for review; "siteask" with
@@ -61,6 +58,9 @@
 // small slide pictures from GET /api/intro-decks/builds/:id/slides/:n; "deck-fail" in the message stops it after three
 // slides. POST /__test/deck-pace {ms, thumbs?: false, tier?: 'standard' | 'deep'} sets the time per step (default 40 ms),
 // whether pictures exist and the budget (the longer ones read the site first: phase "reading"), until the next reset.
+// The artifact viewer's request box (server/src/artifacts/edit-session.ts): POST /api/artifact-docs/:id/edits runs one
+// edit at a time per artifact (at most 3 waiting); each takes POST /__test/artifact-edit-pace {ms} (default 1500 ms),
+// then saves a new version whose first slide's title is the request, named after the asker.
 // 팀장 넘기기 (shared/src/api/handover.ts, like server/src/admin/handover.ts): an invite with leadFor (the owner only) is a
 // member in the team group for 72 hours, the open one before it revoked; joining with it makes the owner's card, an
 // Inbox notice and the realtime owner_lead_joined; only the owner revokes a lead invite; the transfer ends the
@@ -72,6 +72,8 @@
 import { z } from 'zod'
 import type { DriveShare as MockDriveShare, DriveShareFolder as MockDriveFolder } from '@mycel/shared/api'
 import type { LocalSpeechTool } from '@mycel/shared/api'
+import type { Effort } from '@mycel/shared/api'
+import type { ReplyQuote } from '@mycel/shared/api'
 import { cleanRecommended } from '@mycel/shared/api'
 import type { FileListStatus } from '@mycel/shared/api'
 import { WideningAnswer } from '@mycel/shared/api'
@@ -90,7 +92,7 @@ import { MOCK_ANSWER_HEADER } from '../e2e/coverage-report'
 // Keep the server renderer outside the browser TypeScript program; this module runs only in Bun.
 const hwpEngine = import('../../../server/src/files/' + 'hwp-engine.ts').then(m => new m.NativeHwpEngine())
 import {
-  AiAllowance, type MyAutoMode, ApiErrorResponse, CSRF_HEADER, sideQuoteOf, Room, RoomMessage, answerFilePaths, answerShareBody, ROOM_FILES_MAX, SMALL_UPLOAD_MAX, TeamGoal, type AnswerShareFile, type AnswerSharePlace, type RoomFile, type SkillChange, type SkillManagerGrant, type SkillSuggestion, DEV_SESSION_COOKIE, CHAT_ERROR_MESSAGES, type ChatErrorReason, ERROR_MESSAGES, LOCALE_HEADER, Locale, PresenceFrame, RoomTypingFrame, ServerEvent, UPLOAD_CHUNK_SIZE, WS_PATH, WsClose, isSchema, listEndpoints, uuidv7,
+  AiAllowance, type MyAutoMode, ApiErrorResponse, CSRF_HEADER, sideQuoteOf, Room, RoomMessage, answerShareBody, TeamGoal, type AnswerSharePlace, type RoomFile, type SkillChange, type SkillManagerGrant, type SkillSuggestion, DEV_SESSION_COOKIE, CHAT_ERROR_MESSAGES, type ChatErrorReason, ERROR_MESSAGES, LOCALE_HEADER, Locale, PresenceFrame, RoomTypingFrame, ServerEvent, UPLOAD_CHUNK_SIZE, WS_PATH, WsClose, isSchema, listEndpoints, uuidv7,
   type ApiName, type Artifact, type Attachment, type SkillInput, type DevEnvRun, type Chat, type Endpoint, type ErrorCode, type FileEntry, type FileVersion, type Folder, type Group, type Invite, type Job, type Me, type Message,
   SetStatusBody, type MyStatus, type StatusClear, NAV_FOLDER_ITEMS_MAX,
   MemberEngineChoice, CARD_NEWS_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, PROMO_STYLES, DECK_ARTIFACT_KEY, NOTES_FOLDER, BRAND_FOLDER, BRAND_IMAGES_FOLDER, type WelcomeProgress, type Project, type ConnectionStatus, type ServerEventInput, type Step, type TrashItem, type TurnRequest, type UploadSession, type User, type Memory, type Budget, type TeamSettings, type AuditEntry, type Schedule, type DeckBuild,
@@ -101,8 +103,10 @@ import * as XLSX from 'xlsx'
 import { CCITT_SCAN, JPX_SCAN, makeCidPdf, makeImagePdf, makePagedPdf, makePdf } from '../../../tests/lib/pdf'
 import { serveWeb } from '../../../server/src/routes/web-static'
 import { SITE_ICON_TEXT, TEXT as TEAM_ICON_TEXT } from '../../../server/src/admin/team-icon'
+import { BRAND_TEXT } from '../../../server/src/admin/brand-text'
 import { msg as serverMsg } from '../../../server/src/auth/messages'
 import { folderKeep, isParkedRow, isTeamDefaultFolder } from '../../../server/src/admin/folder-keep'
+import { BRAND_NEUTRAL, brandTokens, brandWarnings, type BrandKitFields } from '@mycel/shared'
 import { checkTeamIcon, CHAT_FILES_FOLDER, FROM_COMPUTER_DIR, offersFolderShare, stepLabel, stepText, TEAM_ICON_MAX_BYTES, WEB_ALLOW_ALL_RISK, WEB_ALLOW_ALL_WARNING_VERSION, type TeamIconFile } from '@mycel/shared'
 import { MSG as FILE_MSG } from '../../../server/src/team-files/errors'
 import { TEXT as CHAT_TEXT, tr as chatTr } from '../../../server/src/chat/i18n'
@@ -110,17 +114,17 @@ import { say as connectionSay } from '../../../server/src/integrations/connectio
 // the address card's words as server/src/tools/url-gate.ts TEXT says them (that module is not imported: it would pull the
 // server's file and connection code into the browser TypeScript program)
 const URL_TEXT = {
-  unseen: { ko: 'AI가 새 주소를 열려고 해요. 주소에 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}' },
+  unseen: { ko: 'AI가 이 페이지를 열려고 해요.\n\n{url}' },
   siteAlways: { ko: '항상 허용하면 앞으로 모든 대화에서 {site}의 다른 페이지도 묻지 않고 열어요. 설정 › 트리나에게 허용한 것에서 지울 수 있어요.' },
   all: { ko: '모든 사이트 허용:' },
   /** the same card in English (a person whose app is in English) */
   en: {
-    unseen: "The AI wants to open a new address. Check that it holds none of your information.\n\n{url}",
+    unseen: "The AI wants to open this page.\n\n{url}",
     siteAlways: 'Always allow: other pages on {site} open without asking in all your chats. Remove it in Settings › Allowed for Trina.',
     all: 'Allow all websites:',
-    options: ['Open', 'Always allow this site (example.co.kr)', 'Allow all websites', 'Don’t open'],
+    options: ['Always allow this site (example.co.kr)', 'Open', 'Allow all websites', 'Don’t open'],
   },
-  opaque: { ko: '주소에 알아보기 어려운 긴 글자가 있어요(강조 표시). 내 정보가 숨어 있을 수 있으니 확인해 주세요.' },
+  opaque: { ko: '주소 일부가 길고 알아보기 어려워요(강조 표시). 모르는 내용이면 열지 마세요.' },
 }
 import { Sealer } from '../../../server/src/credentials/seal'
 import type { Credential, CredentialKind, CredentialLogin, MessageSourceFile, SealedSecret } from '@mycel/shared/api'
@@ -255,6 +259,17 @@ interface Ctx { user: User; params: Record<string, string>; query: Record<string
   /** a file share inside a press of several (shareFilesBatch): who would be told, collected instead of told */
   quiet?: Set<string> }
 type Handler = (c: Ctx) => unknown | Promise<unknown>
+/** `free`: a free-form artifact's version (kind page, PR 13): its source and type, which the viewer runs in the sandbox */
+interface MockArtifactDocVersion { version: number; messageId: string | null; askedBy: { id: string; name: string } | null; request: string | null; restoredFrom: number | null; createdAt: string; slides: string[]; /** asked in the request box: its words are everyone's who opens it (request_scope 'all') */ all?: true; free?: MockFree }
+interface MockArtifactEdit { id: string; userId: string; request: string; status: 'queued' | 'running' | 'done' | 'failed'; version: number | null; reply: string | null; error: string | null; createdAt: string }
+type MockFree = { type: 'html' | 'react' | 'svg' | 'mermaid' | 'markdown' | 'code'; source: string; language: string | null }
+/** the brand kit's base a free-form page gets (server/src/artifacts/page.ts brandVars): colours and the font */
+const MOCK_BRAND_VARS = { '--brand': '#1f6feb', '--brand-2': '#f2b705', '--font': '"Pretendard", -apple-system, "Apple SD Gothic Neo", sans-serif' }
+/** a free-form page as the AI writes one (/tpage): Tailwind and the brand's base colour, run only in the sandbox */
+const MOCK_FREE_PAGE = 'import { useState } from "react"\nexport default function App() {\n  const [n, setN] = useState(3)\n  return (\n    <div className="min-h-screen bg-slate-50 p-8">\n      <h1 className="text-2xl font-bold" style={{ color: "var(--brand)" }}>대출 이자 계산기</h1>\n      <p className="mt-2 text-slate-600">기간을 바꾸면 월 이자가 바로 바뀌어요.</p>\n      <div className="mt-6 flex items-center gap-3">\n        <button className="rounded-lg bg-slate-900 px-3 py-2 text-white" onClick={() => setN(Math.max(1, n - 1))}>-</button>\n        <span className="text-lg tabular-nums">{n}년</span>\n        <button className="rounded-lg bg-slate-900 px-3 py-2 text-white" onClick={() => setN(n + 1)}>+</button>\n      </div>\n      <p className="mt-6 text-4xl font-semibold tabular-nums" data-testid="free-result">{(1200 / (n * 12)).toFixed(1)}만 원 / 월</p>\n    </div>\n  )\n}\n'
+interface MockArtifactDoc { id: string; chatId: string; userId: string; title: string; path: string; createdAt: string; versions: MockArtifactDocVersion[]; /** the request box's AI edits (server/src/artifacts/edit-session.ts) */ edits?: MockArtifactEdit[]; kind?: 'slides' | 'document' | 'dashboard' | 'page'; /** a chat page saved to Drive (Drive에 저장): `<chat id>/<key>` */ sourceArtifact?: string; /** POST /__test/artifact-doc: the first page's thumbnail (GET /api/files/thumb); none: 503 no_preview */ thumb?: Uint8Array }
+/** a slide as the server draws it (server/src/artifacts/engine/html.ts pageHtml): a static 16:9 page, no script */
+const mockSlidePage = (title: string, text: string, n: number) => `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${title}</title><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}body{display:grid;place-items:center;font-family:-apple-system,"Apple SD Gothic Neo",sans-serif}.one{position:relative;width:min(100vw,calc(100vh*16/9));aspect-ratio:16/9;container-type:inline-size;overflow:hidden;background:${n === 0 ? '#14306b' : '#ffffff'};color:${n === 0 ? '#ffffff' : '#14181f'}}.one h1{position:absolute;left:8cqw;top:${n === 0 ? 34 : 9}cqw;margin:0;font-size:${n === 0 ? 5.4 : 3.6}cqw;font-weight:700;letter-spacing:-.02em}.one p{position:absolute;left:8cqw;top:${n === 0 ? 43 : 18}cqw;margin:0;font-size:2cqw;opacity:.7}.one i{position:absolute;left:8cqw;right:8cqw;bottom:4cqw;height:.25cqw;background:${n === 0 ? '#ffffff55' : '#14306b22'}}</style></head><body><div class="one" data-slide="${n + 1}"><h1>${text}</h1><p>${title} · ${n + 1}</p><i></i></div></body></html>`
 /** one waiting message as the mock keeps it (the attachment ids it resolved, the end of the conversation its sender saw) */
 type MockQueued = QueuedMessage & { attachmentIds: string[]; after?: string }
 interface MockQueue { chatId: string; userId: string; items: MockQueued[]; paused: QueuePause | null; error: string | null; since: number; editingUntil: number | null; stopAnswer: string | null }
@@ -435,6 +450,8 @@ export class MockServer {
     // someone started to see a project I am in (an owner or admin who added themselves: server/src/chat/project-joins.ts)
     | { kind: 'project_joined'; joinerId: string; projectId: string }
     // someone shared a chat with me (server/src/chat/people-share.ts): by name or through a group
+    // a people message of a shared chat that mentions me (server/src/chat/message-notices.ts chatMessageNoticeOut)
+    | { kind: 'chat_mention'; chatId: string; peopleId: string; byId: string }
     | { kind: 'chat_shared'; chatId: string; byId: string; named: boolean }
     // a file shared with me, an ask to open a file of mine, a decline, one of mine moved (server/src/files/shares.ts)
     | { kind: 'file_share'; code: 'file.shared' | 'file.access_requested' | 'file.access_answered' | 'file.unshared_by_move'; byId?: string; path?: string; linkId?: string; requestId?: string; batchId?: string }
@@ -513,9 +530,14 @@ export class MockServer {
   widening: WideningAnswer[] | null = null
   messages: Message[] = []
   artifacts: Artifact[] = []
+  /** artifacts made from templates (Drive files; server/src/artifacts/): "/tdeck <title>" makes one, the viewer /a/<id>
+   * reads them (GET /api/artifact-docs/:id …), Restore adds a version */
+  artifactDocs: MockArtifactDoc[] = []
   /** intro decks built in round 2 (newest last) and the time per build step (POST /__test/deck-pace) */
   deckBuilds: DeckBuild[] = []
   deckPaceMs = 40
+  /** how long one AI edit of an artifact takes here (POST /__test/artifact-edit-pace) */
+  artifactEditMs = 1500
   deckThumbs = true
   deckTier: DeckBuild['tier'] = 'quick'
   projects: Project[] = []
@@ -542,11 +564,6 @@ export class MockServer {
    * the cards it approved (POST /__test/auto-mode sets them) */
   autoModes = new Map<string, boolean>()
   autoRecent: MyAutoMode['recent'] = []
-  /** Local Claude Code (docs/decisions/20261208-dev-mode-local-claude.md): switched on (POST /__test/local-claude), each
-   * chat's mode, and the answers its open asks wait for (by turn and ask id) */
-  localClaude = false
-  devModes = new Map<string, 'ask' | 'auto-edit' | 'full'>()
-  devAsks = new Map<string, (a: { allow: boolean; always: boolean }) => void>()
   autoAvailable = (u: User) => u.role !== 'guest' && this.settings.roomAlwaysAllow !== false && (this.settings.autoMode ?? 'off') !== 'off'
   autoOn = (u: User) => this.autoAvailable(u) && (this.autoModes.get(u.id) ?? this.settings.autoMode === 'default')
   autoState = (u: User): MyAutoMode => ({ available: this.autoAvailable(u), on: this.autoOn(u), team: this.settings.roomAlwaysAllow === false ? 'off' : this.settings.autoMode ?? 'off', recent: this.autoRecent })
@@ -593,6 +610,11 @@ export class MockServer {
   /** the team logo (Admin > Team settings): served by the real serveWeb() at /team-icon (the sidebar header); the tab
    * and app icons stay the product's */
   teamIcon: TeamIconFile | null = null
+  /** the brand kit (Admin › Brand, server/src/admin/brand.ts): null until an admin saves; the uploaded logo */
+  brandKit: (BrandKitFields & { version: number; updatedAt: string }) | null = null
+  brandLogo: TeamIconFile | null = null
+  /** an upload waiting for Save (server/src/admin/brand.ts brand-logo.pending): only Admin › Brand's preview sees it */
+  brandPending: TeamIconFile | null = null
   speechKey: { set: boolean; hint: string | null; updatedAt: string | null } = { set: false, hint: null, updatedAt: null }
   /** an admin chose the speech provider (stored); false: like server/src/admin/settings.ts, it reads OpenRouter while the
    * team's key is set and off without it (speechNow) */
@@ -759,10 +781,32 @@ export class MockServer {
   /** Admin › Team settings › File list (server/src/file-list/): POST /__test/file-list {status fields} sets what the
    * status says (a problem, the sign-in, counts); Run now runs at once and is done by the next status read */
   fileList: FileListStatus = mockFileList()
+  /** the saved kit's fields, or the prefill (server/src/admin/brand.ts prefillKit) */
+  brandFields(): BrandKitFields {
+    if (this.brandKit) { const { version: _v, updatedAt: _u, ...f } = this.brandKit; return f }
+    const colors = this.companyProfile?.colors ?? []
+    const name = (this.companyProfile?.name?.trim() || this.settings.teamName).slice(0, 60)
+    return { name, logo: this.teamIcon ? 'team-icon' : null, primary: colors[0] ?? BRAND_NEUTRAL, secondary: colors[1] ?? null, font: 'pretendard', footer: name.slice(0, 80), pageNumbers: true, confidential: false, theme: 'auto' }
+  }
+  brandAdmin() {
+    const f = this.brandFields()
+    const logo = f.logo === 'team-icon' ? this.teamIcon : f.logo === 'upload' ? this.brandLogo : null
+    const colors = this.companyProfile?.colors ?? []
+    return {
+      kit: { ...f, version: this.brandKit?.version ?? 0, updatedAt: this.brandKit?.updatedAt ?? null, logoUrl: logo ? `/api/brand/logo?v=${logo.version}` : null },
+      saved: !!this.brandKit,
+      tokens: brandTokens(f),
+      prefill: this.brandKit ? null : { profileColors: colors.length > 0, teamIcon: !!this.teamIcon, teamName: !this.companyProfile?.name?.trim() },
+      logos: { teamIcon: this.teamIcon?.version ?? null, upload: this.brandLogo?.version ?? null, pending: this.brandPending?.version ?? null },
+      profileColors: colors,
+      warnings: brandWarnings(f),
+    }
+  }
   reset(o: { setup?: boolean; teamLocale?: Locale; usersFollowTeam?: boolean; mustChange?: string; withAdmin?: boolean } = {}) {
     this.generation++
     this.widening = null
     this.forkUnnamed = new Set()
+    this.chatWatcherIds = new Map()
     this.notReadyTold = new Set()
     this.chromeLinks = new Map()
     this.chromeCodes = []
@@ -845,8 +889,10 @@ export class MockServer {
     this.sources.clear()
     this.messages = []
     this.artifacts = []
+    this.artifactDocs = []
     this.deckBuilds = []
     this.deckPaceMs = 40
+    this.artifactEditMs = 1500
     this.deckThumbs = true
     this.deckTier = 'quick'
     this.allConfidential = false
@@ -863,9 +909,6 @@ export class MockServer {
     this.aiAllowances = []
     this.autoModes = new Map()
     this.autoRecent = []
-    this.localClaude = false
-    this.devModes = new Map()
-    this.devAsks = new Map()
     this.schedules = []
     this.scheduleRuns = new Map()
     this.scheduleRunMs = 200
@@ -911,6 +954,9 @@ export class MockServer {
     this.integrationTemplates = []
     this.settings = defaultSettings()
     this.teamIcon = null
+    this.brandKit = null
+    this.brandLogo = null
+    this.brandPending = null
     this.speechKey = { set: false, hint: null, updatedAt: null }
     this.speechChosen = true
     this.pushGateway = { choice: 'default', url: null, defaultHost: 'push.trina.app', lockedBy: null }
@@ -1038,6 +1084,47 @@ export class MockServer {
    * other than the viewer (no guests: the mock's shared chats are members' chats), by name */
   threadPeople(viewer: string) {
     return this.users.filter((u) => u.status === 'active' && u.role !== 'guest' && u.id !== viewer).map((u) => ({ id: u.id, name: u.name })).sort((a, b) => a.name.localeCompare(b.name))
+  }
+  // ---------------- people messages of a shared chat (server/src/chat/people-messages.ts, short) ----------------
+  // docs/decisions/20261210-shared-chat-group-chat.md: people talk to each other in a shared chat (no turn); a quote
+  // (답장) of a message of the chat; "@" mentions of who sees it (the mock: its active members and guests); my notice
+  // level. Every window of the mock hears every chat.people event. No read count (as the server).
+  peopleMsgs: { id: string; chatId: string; authorId: string; content: string; mentions: string[]; replyTo?: { kind: 'message' | 'people'; id: string }; clientId: string; createdAt: string; editedAt: string | null; deleted?: true; attachments?: Attachment[] }[] = []
+  notifyLevels = new Map<string, 'all' | 'mentions' | 'off'>()
+  /** the work card's "who has it open now" (GET /api/chats/:id/viewers): set by POST /__test/chat-viewers {chatId, ids};
+   * the route lists only those who see the chat, never the caller (server chat/people-messages.ts chatWatchers) */
+  chatWatcherIds = new Map<string, string[]>()
+  /** a message's quote as the viewer sees it now (shared ReplyQuote) */
+  quoteOf(chatId: string, ref: { kind: 'message' | 'people'; id: string }): ReplyQuote | null {
+    const cut = (t: string) => (t.length > 200 ? `${t.slice(0, 200)}…` : t)
+    if (ref.kind === 'people') {
+      const p = this.peopleMsgs.find((x) => x.id === ref.id && x.chatId === chatId)
+      if (!p) return null
+      const u = this.users.find((x) => x.id === p.authorId)
+      const files = !p.deleted && !p.content.trim() && p.attachments?.length ? { n: p.attachments.length, photos: p.attachments.every((a) => a.kind === 'image') } : undefined
+      return { kind: 'people' as const, id: p.id, author: u ? { id: u.id, name: u.name } : null, text: p.deleted ? '' : cut(p.content), ...(p.deleted ? { deleted: true as const } : {}), ...(files ? { files } : {}) }
+    }
+    const m = this.messages.find((x) => x.id === ref.id && x.chatId === chatId)
+    if (!m) return null
+    if (m.role === 'assistant') return { kind: 'message' as const, id: m.id, author: null, ai: true as const, text: cut(m.content) }
+    return { kind: 'message' as const, id: m.id, author: m.author ?? null, text: cut(m.content) }
+  }
+  /** a chat shared now, and who shared it (the shared layers' maps, or POST /__test/people-chat's mark) */
+  sharerOf(chatId: string): string | null {
+    return this.sharedChats.get(chatId)?.by.id ?? this.chats.find((x) => x.id === chatId)?.shared?.by.id ?? null
+  }
+  /** who "@" may mention in a shared chat, never me: a chat shared with people, its people (peopleAudience); else the
+   * mock's active members (not "outsider") */
+  mentionPeople(viewer: string, chatId?: string) {
+    const ppl = chatId && this.peopleShared.has(chatId) ? new Set(this.peopleAudience(chatId)) : null
+    return this.users.filter((u) => u.status === 'active' && u.id !== viewer && u.username !== 'outsider' && (!ppl || ppl.has(u.id))).map((u) => ({ id: u.id, name: u.name })).sort((a, b) => a.name.localeCompare(b.name))
+  }
+  peopleOut(p: MockServer['peopleMsgs'][number], viewer: string) {
+    const u = this.users.find((x) => x.id === p.authorId)
+    const mine = p.authorId === viewer
+    if (p.deleted) return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: '', mentions: [], createdAt: p.createdAt, editedAt: p.editedAt, deleted: true as const, canEdit: false, canDelete: false }
+    const quote = p.replyTo ? this.quoteOf(p.chatId, p.replyTo) : null
+    return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: p.content, mentions: p.mentions, ...(quote ? { replyTo: quote } : {}), ...(p.attachments?.length ? { attachments: p.attachments } : {}), createdAt: p.createdAt, editedAt: p.editedAt, canEdit: mine, canDelete: mine || this.sharerOf(p.chatId) === viewer }
   }
   /** POST /__test/confidential {all: true}: Safe operations 1A is on (Me.server.allChatsConfidential) */
   allConfidential = false
@@ -1613,7 +1700,19 @@ export class MockServer {
     const text = JSON.stringify(full)
     this.buffer.push({ seq: full.seq, text })
     if (this.buffer.length > 5000) this.buffer.shift()
-    for (const ws of this.sockets) ws.send(text)
+    for (const ws of this.sockets) {
+      const own = this.withLevel(full, ws.data.user)
+      ws.send(own === full ? text : JSON.stringify(own))
+    }
+  }
+  /** A shared chat in an event, as this person sees it: with their notice level and where it comes from (the server's
+   * per-viewer chat, server/src/chat/shared.ts) */
+  withLevel<E extends { type: string; data?: unknown }>(ev: E, userId: string): E {
+    const d = ev.data as { chat?: Chat } | undefined
+    if (ev.type !== 'chat.updated' || !d?.chat?.shared) return ev
+    const own = this.notifyLevels.get(`${userId}:${d.chat.id}`)
+    const level = own ?? (d.chat.projectId ? 'mentions' : 'all')
+    return { ...ev, data: { ...d, chat: { ...d.chat, notifyLevel: level, notifyLevelSource: own ? 'own' : 'kind_default', muted: level === 'off' ? true : undefined } } }
   }
 
   // ---------------- 팀장 넘기기 ----------------
@@ -1693,6 +1792,16 @@ export class MockServer {
       const chat = this.chats.find((x) => x.id === n.chatId && !x.deletedAt)
       const sees = !!chat && !!viewer && this.peopleAudience(chat.id).includes(viewer.id)
       return { id: n.id, eventType: 'chat.shared', sourceId: n.id, code: 'chat.shared', createdAt: n.createdAt, readAt: n.readAt, chatId: sees ? chat!.id : null, link: sees ? 'chat' : null, chatShared: { name: who?.name ?? null, title: sees ? chat!.title || null : null, ...(sees ? {} : { gone: true as const }) } }
+    }
+    if (n.kind === 'chat_mention') {
+      // like the server: who, the chat's title and the first line while the reader still sees the chat; else nothing
+      const chat = this.chats.find((x) => x.id === n.chatId && !x.deletedAt)
+      const sees = !!chat && !!viewer && (this.peopleAudience(chat.id).includes(viewer.id) || this.sharerOf(chat.id) === viewer.id)
+      const base = { id: n.id, eventType: 'chat.message' as const, sourceId: n.peopleId, code: 'chat.message' as const, createdAt: n.createdAt, readAt: n.readAt, outcome: null }
+      if (!sees) return { ...base, chatId: null, link: null }
+      const who = this.users.find((x) => x.id === n.byId)
+      const p = this.peopleMsgs.find((x) => x.id === n.peopleId)
+      return { ...base, chatId: chat!.id, link: 'chat', chatMessage: { messageId: n.peopleId, people: true, mention: true, name: who?.name ?? null, ...(who ? { byId: who.id } : {}), title: chat!.title || null, preview: p && !p.deleted ? p.content.slice(0, 200) : null } }
     }
     if (n.kind === 'project_joined') {
       // who, while the account is there; the project while the reader still sees it (link 'project' then)
@@ -1864,6 +1973,38 @@ export class MockServer {
     void sid
   }
 
+  /** an artifact from a template the caller made (the team server opens it for whoever can read its file) */
+  mockDoc(c: Ctx): MockArtifactDoc {
+    const d = this.artifactDocs.find((x) => x.id === c.params.id)
+    // its maker, or someone its file is shared with (never a guest): everyone else the 404 of a missing one
+    if (!d || (d.userId !== c.user.id && (c.user.role === 'guest' || !this.grantedFile(d.path, c.user)))) return fail('not_found', 404)
+    return d
+  }
+  editView(e: MockArtifactEdit, viewer: string, position: number | null) {
+    const u = this.users.find((x) => x.id === e.userId)
+    const mine = e.userId === viewer
+    return { id: e.id, status: e.status, mine, askedBy: u ? { id: u.id, name: u.name } : null, request: mine ? e.request : null, position, version: e.version, reply: mine ? e.reply : null, error: e.error, createdAt: e.createdAt }
+  }
+  /** the next waiting edit starts when none runs; after artifactEditMs it saves a version (the first slide's title: the request) */
+  pumpEdits(d: MockArtifactDoc) {
+    const edits = d.edits ?? []
+    if (edits.some((e) => e.status === 'running')) return
+    const next = edits.find((e) => e.status === 'queued')
+    if (!next) return
+    next.status = 'running'
+    setTimeout(() => {
+      if (!this.artifactDocs.includes(d) || next.status !== 'running') return
+      const u = this.users.find((x) => x.id === next.userId)
+      const last = d.versions[d.versions.length - 1]!
+      const title = next.request.replace(/[<>&"]/g, ' ').slice(0, 60)
+      d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: u ? { id: u.id, name: u.name } : null, request: next.request, restoredFrom: null, createdAt: now(), slides: [mockSlidePage(d.title, title, 0), ...last.slides.slice(1)], all: true })
+      next.status = 'done'
+      next.version = d.versions.length
+      // in the language of the request, as the real edit turn answers (artifacts/edit-session.ts)
+      next.reply = /[가-힣]/.test(next.request) ? '표지 제목을 바꿨어요.' : 'Changed the cover title.'
+      this.pumpEdits(d)
+    }, this.artifactEditMs)
+  }
   stubDownload(id: string, key: string, ext: string, type: string) {
     const a = this.artifacts.find((x) => x.id === id && x.key === key) ?? fail('not_found', 404)
     return new Response(`mock ${ext}`, { headers: { 'content-type': type, 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${a.title ?? key}.${ext}`)}` } })
@@ -2135,7 +2276,6 @@ export class MockServer {
     }
     this.queuePositions.delete(chatId)
     pub({ type: 'queue.position', data: { chatId, messageId: assistant.id, turnId, position: 0, epoch: this.epoch, revision: ++this.queueRevision } })
-    if (assistant.engine === 'local-claude') return this.runLocalClaude(chatId, prompt, assistant, pub)
     const s1 = step({ id: 's1', kind: 'tool', tool: 'grep', label: 'grep "plan" in marketing/' })
     assistant.steps = [s1]
     pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: s1 } })
@@ -2307,16 +2447,18 @@ export class MockServer {
         : /siteask/i.test(prompt)
         ? (() => {
           const en = user.locale === 'en'
-          const w = en ? URL_TEXT.en : { unseen: URL_TEXT.unseen.ko, siteAlways: URL_TEXT.siteAlways.ko, all: URL_TEXT.all.ko, options: ['열기', '이 사이트 항상 허용 (example.co.kr)', '모든 사이트 허용', '열지 않기'] }
+          const w = en ? URL_TEXT.en : { unseen: URL_TEXT.unseen.ko, siteAlways: URL_TEXT.siteAlways.ko, all: URL_TEXT.all.ko, options: ['이 사이트 항상 허용 (example.co.kr)', '열기', '모든 사이트 허용', '열지 않기'] }
           return { kind: 'ask_user' as const, origin: 'server' as const, requestId, allowText: false, multiple: false, buttons: true as const, row: true as const,
             question: `${w.unseen.replace('{url}', siteUrl)}\n\n${w.all} ${WEB_ALLOW_ALL_RISK[en ? 'en' : 'ko']}`,
-            options: ['allow', 'site', 'all_sites', 'deny'].map((value, i) => ({ label: w.options[i]!, value })),
+            options: ['site', 'allow', 'all_sites', 'deny'].map((value, i) => ({ label: w.options[i]!, value })),
             note: w.siteAlways.replace('{site}', 'example.co.kr') }
         })()
         : /markask/i.test(prompt)
         ? { kind: 'ask_user', origin: 'server', requestId, allowText: false, multiple: false,
           question: `${URL_TEXT.unseen.ko.replace('{url}', markUrl)}\n\n${URL_TEXT.opaque.ko}`,
-          options: [{ label: '열기', value: 'allow' }, { label: '열지 않기', value: 'deny' }],
+          // (since 2026-12-10 a marked address offers its site too, first: docs/decisions/20261210-asks-person-already-asked.md)
+          buttons: true as const,
+          options: [{ label: '이 사이트 항상 허용 (example.co.kr)', value: 'site' }, { label: '열기', value: 'allow' }, { label: '열지 않기', value: 'deny' }],
           details: [{ label: '주소', text: markUrl, marks: ['c2fsyxj5ltk4nzy1ndmy'] }] }
         : /safety/i.test(prompt)
         ? { kind: 'ask_user', origin: 'server', requestId, question: URL_TEXT.unseen.ko.replace('{url}', 'https://example.com/?d=1'), options: [{ label: '열기', value: 'allow' }, { label: '열지 않기', value: 'deny' }], allowText: false }
@@ -2802,6 +2944,69 @@ export class MockServer {
       pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat } })
       return
     }
+    if (/^\/tpick\b/.test(prompt)) {
+      // like ask_user with template ids (server/src/chat/tools.ts, artifacts/catalogue.ts templatePicker): the template
+      // picker; a template's pick goes on as "/tdeck" (the deck from that template), "템플릿 없이" as a plain answer
+      const title = prompt.replace(/^\/tpick\s*/, '').trim() || '주간 영업 보고'
+      const requestId = 'tp1', turnId = assistant.turnId!
+      const request: TurnRequest = {
+        kind: 'ask_user', requestId, question: '보고·발표와 주간 보고 둘 다 맞아요. 어떤 템플릿으로 만들까요?', allowText: false,
+        options: [{ label: '보고·발표', value: 'S1' }, { label: '주간 보고', value: 'S3' }, { label: '템플릿 없이 (자유 형식)', value: 'free' }],
+        templates: [
+          { id: 'S1', kind: 'slides', name: '보고·발표', layouts: ['cover', 'agenda', 'section', 'bullets', 'two-column', 'chart', 'table', 'closing'] },
+          { id: 'S3', kind: 'slides', name: '주간 보고', layouts: ['cover', 'update', 'status', 'timeline', 'closing'] },
+        ],
+      }
+      this.openAsks.set(turnId, { turnId, chatId, messageId: assistant.id, request })
+      pub({ type: 'turn.request', data: { turnId, chatId, messageId: assistant.id, request } })
+      const answer = await new Promise((r) => this.pendingAsk.set(turnId, r))
+      this.openAsks.delete(turnId)
+      pub({ type: 'turn.request.closed', data: { turnId, requestId, reason: 'answered' } })
+      if (answer === 'S1' || answer === 'S3') prompt = `/tdeck ${title}`
+      else {
+        const said = answer === 'free' ? '템플릿 없이 자유 형식으로 만들게요.' : '알겠어요.'
+        assistant.content += said
+        pub({ type: 'message.delta', data: { chatId, messageId: assistant.id, offset: 0, text: said } })
+      }
+    }
+    if (/^\/tpage\b/.test(prompt)) {
+      // like artifact_doc with template "page" (server/src/artifacts/page.ts): a free-form artifact saved in My files ›
+      // Artifacts as a .tpage file, opened by the viewer in the sandbox frame
+      const title = prompt.replace(/^\/tpage\s*/, '').trim() || '대출 이자 계산기'
+      const me = { id: user.id, name: user.name }
+      const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
+      const s1 = step({ id: 'P1', kind: 'tool', tool: 'artifact_doc', label: `artifact_doc create page · ${title}` })
+      put(s1)
+      await sleep(80)
+      const docPath = `users/${user.id}/Artifacts/${title}.tpage`
+      for (const f of ['users', `users/${user.id}`, `users/${user.id}/Artifacts`]) if (!this.files.has(f)) this.files.set(f, { type: 'folder', mtime: now() })
+      this.putFile(docPath, JSON.stringify({ format: 1, kind: 'page', title }))
+      this.artifactDocs.push({ id: uuidv7().replace(/-/g, '').slice(0, 22), chatId, userId: user.id, title, path: docPath, createdAt: now(), kind: 'page', versions: [{ version: 1, messageId: assistant.id, askedBy: me, request: `${title} 템플릿 없이 만들어 줘`, restoredFrom: null, createdAt: now(), slides: [], free: { type: 'react', source: MOCK_FREE_PAGE, language: null } }] })
+      put({ ...s1, status: 'ok', endedAt: now() })
+    }
+    if (/^\/tdeck\b/.test(prompt)) {
+      // like the artifact_doc tool (server/src/artifacts/tool.ts): a deck from a template saved in My files › Artifacts,
+      // three slides; a second "/tdeck" in the same chat saves version 2 of it
+      const title = prompt.replace(/^\/tdeck\s*/, '').trim() || '주간 영업 보고'
+      const userId = user.id
+      const me = { id: user.id, name: user.name }
+      const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
+      const s1 = step({ id: 'D1', kind: 'tool', tool: 'artifact_doc', label: `artifact_doc create · ${title}` })
+      put(s1)
+      await sleep(80)
+      const found = this.artifactDocs.find((d) => d.chatId === chatId && d.title === title)
+      const v = (found?.versions.length ?? 0) + 1
+      const slides = [title, v > 1 ? `이번 주 요약 (v${v})` : '이번 주 요약', '다음 주 계획'].map((x, i) => mockSlidePage(title, x, i))
+      const ver = { version: v, messageId: assistant.id, askedBy: me, request: v > 1 ? '요약 제목 고쳐 줘' : `${title} 만들어 줘`, restoredFrom: null, createdAt: now(), slides }
+      if (found) found.versions.push(ver)
+      else {
+        const docPath = `users/${userId}/Artifacts/${title}.tslides`
+        for (const f of ['users', `users/${userId}`, `users/${userId}/Artifacts`]) if (!this.files.has(f)) this.files.set(f, { type: 'folder', mtime: now() })
+        this.putFile(docPath, JSON.stringify({ format: 1, kind: 'slides', title }))
+        this.artifactDocs.push({ id: uuidv7().replace(/-/g, '').slice(0, 22), chatId, userId, title, path: docPath, createdAt: now(), versions: [ver] })
+      }
+      put({ ...s1, status: 'ok', endedAt: now() })
+    }
     if (/artifact|react/i.test(prompt)) {
       const react = /react/i.test(prompt)
       const key = react ? 'counter' : 'hello-page'
@@ -3024,65 +3229,6 @@ export class MockServer {
     void user
   }
 
-  /**
-   * A Local Claude Code turn as server chat/turn.ts runLocalClaude shows it, with no desktop app: "local-no-folder" fails
-   * as the app's no_folder; otherwise it reads a file, then asks to run a command (Ask mode: the card on the call's step,
-   * Step.approval) and waits for the person's answer; allowed, it runs and answers. Full access runs it without a card.
-   */
-  async runLocalClaude(chatId: string, prompt: string, assistant: Message, pub: (ev: ServerEventInput) => void) {
-    const turnId = assistant.turnId!
-    const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
-    const end = (status: 'done' | 'error' | 'stopped') => {
-      assistant.status = status
-      const chat = this.chats.find((c) => c.id === chatId)!
-      chat.runState = 'idle'
-      chat.updatedAt = now()
-      if (!chat.title) chat.title = mockTitle(prompt, chat)
-      this.queueRevision++
-      pub({ type: 'message.done', data: { chatId, messageId: assistant.id, status, message: this.view(assistant) } })
-      pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat } })
-    }
-    assistant.model = 'claude-sonnet'
-    if (/local-no-folder/.test(prompt)) {
-      assistant.error = { code: 'conflict', message: "Claude Code couldn't run on your computer: no_folder: This chat has no folder linked on this computer. Link a folder to the chat first.", params: { reason: 'local_engine_not_started', code: 'no_folder' } }
-      return end('error')
-    }
-    const at = now()
-    put({ id: 'tu-read', kind: 'tool', tool: 'Read', label: stepLabel('Read', { file_path: '/Users/test/shop/package.json' }, 'ko', new Set()), status: 'ok', startedAt: at, endedAt: at })
-    const command = 'bun test tests/checkout.test.ts'
-    const bash: Step = { id: 'tu-bash', kind: 'tool', tool: 'Bash', label: stepLabel('Bash', { command }, 'ko', new Set()), status: 'running', startedAt: now(), endedAt: null }
-    const mode = this.devModes.get(chatId) ?? 'ask'
-    let allowed = true
-    if (mode !== 'full') {
-      const askId = 'ask-1'
-      const approval = { askId, tool: 'Bash', input: `Bash · ${command}` }
-      put({ ...bash, approval: { ...approval, state: 'pending' } })
-      // (Stop ends the wait: the card's answer is a no)
-      const answer = await new Promise<{ allow: boolean; always: boolean } | null>((resolve) => {
-        const tick = setInterval(() => { if (this.stopped.has(turnId)) { clearInterval(tick); this.devAsks.delete(`${turnId}:${askId}`); resolve(null) } }, 50)
-        this.devAsks.set(`${turnId}:${askId}`, (a) => { clearInterval(tick); resolve(a) })
-      })
-      if (!answer) { put({ ...bash, status: 'error', endedAt: now(), approval: { ...approval, state: 'denied' } }); return end('stopped') }
-      allowed = answer.allow
-      // the person's own Always, in all their Local Claude Code chats (server chat/dev-agent.ts addDevAgentRule)
-      if (allowed && answer.always && !this.aiAllowances.some((x) => x.kind === 'devagent' && x.rule === `Bash(${command})`)) this.aiAllowances = [{ kind: 'devagent', id: 'devagent:bun-test', rule: `Bash(${command})`, createdAt: now() }, ...this.aiAllowances]
-      put({ ...bash, status: allowed ? 'running' : 'error', ...(allowed ? {} : { endedAt: now(), outcome: { end: 'declined' as const } }), approval: { ...approval, state: allowed ? 'allowed' : 'denied', ...(answer.always ? { always: true as const } : {}) } })
-    } else put(bash)
-    await sleep(40)
-    if (allowed) {
-      const last = assistant.steps.find((x) => x.id === 'tu-bash')!
-      put({ ...last, status: 'ok', endedAt: now() })
-    }
-    const text = allowed ? 'The checkout tests pass (12 passed).' : "I didn't run the tests, as you asked."
-    for (const piece of text.match(/[\s\S]{1,12}/g) ?? []) {
-      const offset = assistant.content.length
-      assistant.content += piece
-      pub({ type: 'message.delta', data: { chatId, messageId: assistant.id, offset, text: piece } })
-      await sleep(10)
-    }
-    end('done')
-  }
-
   startTurn(chatId: string, user: User, prompt: string, parentId: string): Message {
     const chat = this.chats.find((c) => c.id === chatId)!
     const turnId = uuidv7()
@@ -3236,6 +3382,9 @@ export class MockServer {
     // 커넥터 shows the Slack line with how to get a link; Admin › Connected apps › Slack shows a connected app. POST
     // /__test/slack changes any of it (Add to Slack offered, added through the hosting service, removed in Slack, linked)
     mySlack: () => ({ available: true, workspace: 'Acme', link: null, signIn: false, emailSetByOther: false, read: false, ...this.slackOver.mine }),
+    // "슬랙에 보내기" (server/src/integrations/slack/send.ts): two channels, and a card sent (nothing about access to warn)
+    slackChannels: () => ({ items: [{ id: 'C0GENERAL', name: 'general', private: false }, { id: 'C0POSTER', name: '12월-포스터', private: false }] }),
+    sendToSlack: () => ({ status: 'sent' as const }),
     slackAdmin: () => ({
       mode: 'own', official: false, enabled: true, tokens: true, workspace: { teamId: 'T0ACME', name: 'Acme', url: 'https://acme.slack.com' }, botName: 'trina', appId: 'A0ACME',
       state: 'connected', lastError: null, linkOrigin: 'http://127.0.0.1', linked: 0, manifest: '{}', createUrl: 'https://api.slack.com/apps?new_app=1',
@@ -3329,6 +3478,7 @@ export class MockServer {
       if (c.body.allSites !== undefined) { l!.allSites = c.body.allSites; if (c.body.allSites) l!.onlyListed = false }
       if (c.body.addSite && !l!.sites.includes(c.body.addSite)) l!.sites = [...l!.sites, c.body.addSite].sort()
       if (c.body.removeSite) l!.sites = l!.sites.filter((x) => x !== c.body.removeSite)
+      if (c.body.history !== undefined) l!.history = c.body.history
       return l
     },
     // like server/src/routes/chrome.ts: only the person it is for, while open; another's, answered or expired: 404
@@ -3472,9 +3622,8 @@ export class MockServer {
       return {
         canChoose, defaultEngine: this.settings.defaultEngine, defaultModel: this.settings.defaultModel, defaultEffort: this.settings.defaultEffort ?? null,
         // like the server: Claude Code and Codex take a depth (빠르게 · 보통 · 꼼꼼하게), the API engine none
-        // Local Claude Code: listed with `local` (server admin/engine-choice.ts chatEnginesFor), never for a guest
-        engines: canChoose ? [...e.engines.filter((x) => x.enabled).map((x) => ({ id: x.id, label: x.label, models: x.models, effort: x.id !== 'api' })),
-          ...(this.localClaude && c.user.role !== 'guest' ? [{ id: 'local-claude' as const, label: 'Local Claude Code', models: e.engines[0]!.models, effort: true, local: true as const }] : [])] : [],
+        // (the levels per engine: docs/decisions/20261208-engine-picker-t3-style.md)
+        engines: canChoose ? e.engines.filter((x) => x.enabled).map((x) => ({ id: x.id, label: x.label, models: x.models, effort: x.id !== 'api', ...(x.id !== 'api' ? { efforts: ['quick', 'normal', 'thorough'] as Effort[] } : {}) })) : [],
       }
     },
     createChat: (c) => {
@@ -3492,7 +3641,8 @@ export class MockServer {
       const shared = this.sharedChats.has(src.id) || this.peopleShared.has(src.id)
       if (!shared && (this.chatOwners.get(src.id) ?? c.user.id) !== c.user.id) fail('not_found', 404)
       if (src.sideRoomId || src.schedule) fail('conflict', 409, '이 채팅은 나만 보는 채팅으로 이어 할 수 없어요.', undefined, { reason: 'fork_not_here' })
-      const proj = shared ? this.sharedChats.get(src.id)?.projectId : src.projectId
+      // (a chat shared with people forks outside projects: its shared layer's projectId is not a project's)
+      const proj = this.peopleShared.has(src.id) ? null : shared ? this.sharedChats.get(src.id)?.projectId : src.projectId
       const shown = this.path(src.id)
       const cut = shown.findIndex((m) => m.status === 'streaming')
       const msgs = cut < 0 ? shown : shown.slice(0, cut)
@@ -3615,6 +3765,76 @@ export class MockServer {
       this.publish({ type: 'chat.thread', data: { chatId: r.chatId, rootId: r.rootId, change: 'deleted', replyId: r.id, thread: this.threadSummary(r.rootId, c.user.id) } })
       return undefined
     },
+    listPeopleMessages: (c) => {
+      const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      const all = this.peopleMsgs.filter((p) => p.chatId === chat.id)
+      // newest page first, oldest first within it; the cursor: the oldest id of the page before
+      const before = c.query.cursor ? all.filter((p) => p.id < String(c.query.cursor)) : all
+      const page = before.slice(-50)
+      return { items: page.map((p) => this.peopleOut(p, c.user.id)), nextCursor: before.length > page.length ? page[0]!.id : null }
+    },
+    sendPeopleMessage: (c) => {
+      const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      if (!this.sharerOf(chat.id)) fail('conflict', 409, '여러 사람이 보는 채팅에서만 보낼 수 있어요.', undefined, { reason: 'people_messages_shared_only' })
+      if (this.allConfidential) fail('conflict', 409, '이 팀의 보안 설정 때문에 공유 채팅을 이어갈 수 없어요.', undefined, { reason: 'safe_ops' })
+      const again = this.peopleMsgs.find((p) => p.authorId === c.user.id && p.clientId === c.body.clientId)
+      if (again) return { status: 201, body: this.peopleOut(again, c.user.id) }
+      const replyTo = c.body.replyTo as { kind: 'message' | 'people'; id: string } | undefined
+      if (replyTo && !this.quoteOf(chat.id, replyTo)) fail('not_found', 404)
+      const allowed = new Set(this.mentionPeople(c.user.id, chat.id).map((u) => u.id))
+      const mentions = [...new Set((c.body.mentions ?? []) as string[])].filter((id) => allowed.has(id))
+      // its photos and files: the sender's uploads of this chat (server: the same steps as a message to Trina there)
+      const attachments = ((c.body.attachmentIds ?? []) as string[]).map((id) => this.attachments.get(id)).filter(Boolean).map((a) => { const { data: _d, ...rest } = a!; return rest as Attachment })
+      if (attachments.length !== new Set((c.body.attachmentIds ?? []) as string[]).size) fail('validation', 400, '첨부 파일을 찾을 수 없어요. 다시 올려 주세요.')
+      const p = { id: uuidv7(), chatId: chat.id, authorId: c.user.id, content: String(c.body.content ?? ''), mentions, ...(replyTo ? { replyTo } : {}), clientId: String(c.body.clientId), createdAt: now(), editedAt: null, ...(attachments.length ? { attachments } : {}) }
+      this.peopleMsgs.push(p)
+      this.publish({ type: 'chat.people', data: { chatId: chat.id, change: 'created', message: { ...this.peopleOut(p, '-'), canEdit: false, canDelete: false } } })
+      // each person it mentions: a mention row in their Inbox, told at once (server/src/chat/message-notices.ts note)
+      for (const uid of mentions) this.note(uid, { kind: 'chat_mention', chatId: chat.id, peopleId: p.id, byId: c.user.id })
+      return { status: 201, body: this.peopleOut(p, c.user.id) }
+    },
+    editPeopleMessage: (c) => {
+      const p = this.peopleMsgs.find((x) => x.id === c.params.messageId && x.chatId === c.params.id) ?? fail('not_found', 404)
+      if (p.authorId !== c.user.id) fail('forbidden', 403, undefined, undefined, { reason: 'people_message_not_yours' })
+      if (p.deleted) fail('conflict', 409)
+      p.content = String(c.body.content)
+      if (c.body.mentions) p.mentions = c.body.mentions as string[]
+      p.editedAt = now()
+      this.publish({ type: 'chat.people', data: { chatId: p.chatId, change: 'edited', message: { ...this.peopleOut(p, '-'), canEdit: false, canDelete: false } } })
+      return this.peopleOut(p, c.user.id)
+    },
+    deletePeopleMessage: (c) => {
+      const p = this.peopleMsgs.find((x) => x.id === c.params.messageId && x.chatId === c.params.id) ?? fail('not_found', 404)
+      if (p.authorId !== c.user.id && this.sharerOf(p.chatId) !== c.user.id) fail('forbidden', 403)
+      p.deleted = true
+      p.content = ''
+      p.mentions = []
+      delete p.replyTo
+      delete p.attachments
+      this.publish({ type: 'chat.people', data: { chatId: p.chatId, change: 'deleted', message: this.peopleOut(p, '-') } })
+      return this.peopleOut(p, c.user.id)
+    },
+    chatWatchers: (c) => {
+      const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      if (!this.sharerOf(chat.id) && !chat.shared) return { people: [] }
+      const ids = new Set(this.chatWatcherIds.get(chat.id) ?? [])
+      return { people: this.mentionPeople(c.user.id, chat.id).filter((u) => ids.has(u.id)) }
+    },
+    chatMentionPeople: (c) => {
+      const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      return { people: this.sharerOf(chat.id) ? this.mentionPeople(c.user.id, chat.id) : [] }
+    },
+    setChatNotifyLevel: async (c) => {
+      const chat = this.chats.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      if (!this.sharerOf(chat.id)) fail('bad_request', 400, undefined, undefined, { reason: 'chat_mute_people_only' })
+      const key = `${c.user.id}:${chat.id}`
+      if (c.body.level) this.notifyLevels.set(key, c.body.level)
+      else this.notifyLevels.delete(key)
+      const level = this.notifyLevels.get(key) ?? (chat.projectId ? 'mentions' : 'all')
+      // the chat as this person sees it (its shared layer's view), with the level
+      const seen = (await this.handlers.getChat!({ ...c, params: { id: chat.id } })) as Chat
+      return { ...seen, notifyLevel: level, notifyLevelSource: this.notifyLevels.has(key) ? ('own' as const) : ('kind_default' as const), muted: level === 'off' ? (true as const) : undefined }
+    },
     markChatThreadRead: (c) => {
       const { m } = this.threadRoot(c.params.id!, c.params.messageId!)
       if (!this.chatThreadReplies.some((r) => r.id === c.body.upTo && r.rootId === m.id)) fail('not_found', 404)
@@ -3632,8 +3852,7 @@ export class MockServer {
       }
       return { files, unavailable }
     },
-    // "대화방에 보내기": like server/src/chat/answer-share.ts, short. A row per linked file; an answer with recorded
-    // sources has the provenance line (the room's other members, the folders of the sources I may open, more I cannot)
+    // "대화방에 보내기": like server/src/chat/answer-share.ts, short. The press sends it; links stay links
     shareAnswerToRoom: (c) => {
       const m = this.messages.find((x) => x.id === c.params.messageId && x.chatId === c.params.id && x.role === 'assistant') ?? fail('not_found', 404)
       const room = this.rooms.find((r) => r.id === c.body.roomId) ?? fail('not_found', 404)
@@ -3642,30 +3861,10 @@ export class MockServer {
       const again = this.sharedByClientId.get(c.body.clientMessageId)
       if (again) return { status: 'sent', message: again, cut: !!again.sharedAnswer?.cut }
       const { body, at, cut } = answerShareBody(c.body.note, m.content, '…(이하 생략) 전체는 내 트리나 기록에서')
-      const others = Math.max(1, room.memberCount - 1)
-      // a person's own folder and finance/ are closed to the room's other members; anything else here they open
-      const rows: AnswerShareFile[] = answerFilePaths(body.slice(at), 100).map((p) => {
-        const f = this.files.get(p)
-        if (f?.type !== 'file' || this.access(p, c.user) === 'none') return { name: '', missing: true, attach: 'hidden', unable: others }
-        const unable = p.startsWith('users/') || p.startsWith('finance/') ? others : 0
-        return { name: p.slice(p.lastIndexOf('/') + 1), path: p, missing: false, attach: !unable ? 'no' : f.data!.byteLength > SMALL_UPLOAD_MAX ? 'too_big' : 'yes', unable }
-      })
-      const used = this.sources.get(m.id) ?? []
-      const mine = used.filter((f) => this.access(f.path, c.user) !== 'none')
-      const folders = [...new Set(mine.map((f) => f.path.split('/').slice(0, -1).join('/')))]
-      const provenance = used.length ? { people: others, places: folders.map((path) => ({ kind: 'folder' as const, path })), otherPlaces: mine.length < used.length } : null
-      const confirmKey = `mock-${room.id}-${this.shareEpoch}`
-      const may = new Set(rows.filter((r) => r.attach === 'yes').map((r) => r.path!))
-      const attach = [...new Set((c.body.attach ?? []) as string[])]
-      if (rows.some((r) => r.unable > 0) || provenance) {
-        const yes = c.body.confirmKey === confirmKey || (c.body.confirmKey === undefined && (c.body.confirm ?? 0) >= others)
-        if (!yes) return { status: 'confirm', people: others, places: provenance?.places ?? [], otherPlaces: !!provenance?.otherPlaces || rows.some((r) => r.missing), files: rows, provenance, confirmKey, ...(c.body.confirmKey !== undefined ? { reason: 'changed' as const } : {}) }
-        if (attach.length > ROOM_FILES_MAX || attach.some((p) => !may.has(p))) fail('validation', 400)
-      }
       // the team files it links to that I may open (a viewer's own check, like an AI answer in a room)
       const linked = [...body.matchAll(/[?&]path=([^&)\s#]+)/g)].map((x) => decodeURIComponent(x[1]!))
       const openable = [...new Set(linked)].filter((p) => this.files.get(p)?.type === 'file' && this.access(p, c.user) !== 'none')
-      const files: RoomFile[] = (may.size ? attach : []).map((p) => ({ id: uuidv7(), name: p.slice(p.lastIndexOf('/') + 1), size: this.files.get(p)!.data!.byteLength, mime: mimeOf(p) ?? 'application/octet-stream', kind: 'text', thumb: false }))
+      const files: RoomFile[] = []
       const seq = Math.max(room.lastSeq, 0, ...list.map((x) => x.seq)) + 1
       const message = RoomMessage.parse({
         id: uuidv7(), roomId: room.id, seq, authorKind: 'user', author: { id: c.user.id, name: c.user.name }, askedBy: null, visibility: 'room', body, replyTo: null,
@@ -3861,6 +4060,9 @@ export class MockServer {
       const atts = (c.body.attachmentIds as string[]).map((id) => this.attachments.get(id)).filter(Boolean).map((a) => { const { data: _d, ...rest } = a!; return rest })
       const user = this.message({ chatId: chat.id, role: 'user', parentId, content: c.body.content, attachments: atts, author: { id: c.user.id, name: c.user.name } })
       ;(user as Message & { cmid?: string }).cmid = c.body.clientMessageId
+      // a shared chat's quote (답장) and mentions (server: chat/people-messages.ts quotes)
+      if (c.body.replyTo) { const q = this.quoteOf(chat.id, c.body.replyTo); if (!q) fail('not_found', 404); user.replyTo = q! }
+      if (c.body.mentions?.length) user.mentions = c.body.mentions
       if (/^fail-send/.test(c.body.content)) fail('internal', 500, 'send failed on purpose')
       // the person's own new message closes their waiting approval cards here as not done (server chat/runtime.ts
       // createTurn movedOnBy): the card goes, its step says so, the waiting mark goes
@@ -3921,24 +4123,6 @@ export class MockServer {
       if (c.body.action === 'skip') { r!({ outcome: 'skipped' }); return { state: 'skipped' as const } }
       r!({ outcome: 'connected' })
       return { state: 'connected' as const, integrationId: 'int-notion', status: 'connected' as const }
-    },
-    // Local Claude Code (server routes/dev-agent.ts): the chat's mode (Full access only with confirmFull), and the
-    // person's answer on a card of their running turn
-    getDevAgentChat: (c) => {
-      const chat = this.chats.find((x) => x.id === c.params.id && !x.deletedAt && !x.shared) ?? fail('not_found', 404)
-      return { mode: this.devModes.get(chat!.id) ?? 'ask', always: [] }
-    },
-    setDevAgentMode: (c) => {
-      const chat = this.chats.find((x) => x.id === c.params.id && !x.deletedAt && !x.shared) ?? fail('not_found', 404)
-      if (c.body.mode === 'full' && c.body.confirmFull !== true) fail('validation', 400, 'full access needs confirmFull')
-      this.devModes.set(chat!.id, c.body.mode)
-      return { mode: c.body.mode, always: [] }
-    },
-    devAgentAnswer: (c) => {
-      const r = this.devAsks.get(`${c.params.turnId}:${c.params.askId}`) ?? fail('not_found', 404)
-      this.devAsks.delete(`${c.params.turnId}:${c.params.askId}`)
-      r!({ allow: c.body.allow, always: c.body.always === true })
-      return { status: 204, body: undefined }
     },
     answerTurn: (c) => {
       const r = this.pendingAsk.get(c.params.id!)
@@ -4274,6 +4458,8 @@ export class MockServer {
         .filter((e) => !(e.path.startsWith('users/') && e.access === 'none'))
         .filter((e) => !guest || (path === '' ? e.path === 'projects' || e.path === 'users' : e.access !== 'none'))
         .sort((a, b) => (a.type !== b.type ? (a.type === 'folder' ? -1 : 1) : a.name.localeCompare(b.name)))
+        // an artifact made from a template (server/src/artifacts/thumb.ts artifactMarks): its viewer id, kind and newest version
+        .map((e) => { const d = e.type === 'file' ? this.artifactDocs.find((x) => x.path === e.path) : undefined; return d ? { ...e, artifact: { id: d.id, kind: d.kind ?? 'slides', version: d.versions.length } } : e })
       return { path, access: this.access(path, c.user), entries, nextCursor: null }
     },
     // who can see a folder (server/src/team-files/service.ts audience): the tree's answers, a pass-through folder hidden,
@@ -4338,6 +4524,26 @@ export class MockServer {
           throw new Fail('forbidden', 403, undefined, undefined, { reason: 'embed_narrower' })
       }
       return new Response(n!.data! as unknown as BodyInit, { headers: { 'content-type': mimeOf(c.query.path!) ?? 'application/octet-stream', 'content-length': String(n!.data!.byteLength), 'content-disposition': 'attachment', 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox; default-src 'none'" } })
+    },
+    // the Files grid's thumbnail (server/src/routes/files.ts thumb): the picture itself (the server makes a 640 px copy),
+    // after the read check; another kind 503 no_preview, a download-only file 503 quarantined, another site 403
+    thumb: (c) => {
+      const site = c.req.headers.get('sec-fetch-site')
+      if (site !== null && site !== 'same-origin') fail('forbidden', 403, undefined, undefined, { reason: 'cross_site' })
+      const p = c.query.path!
+      const n = this.files.get(p)
+      if (!n || this.access(p, c.user) === 'none') fail('not_found', 404)
+      if (n!.type !== 'file') fail('validation', 400, '폴더예요.')
+      if (this.downloadOnly.has(p)) fail('unavailable', 503, undefined, undefined, { reason: 'quarantined' })
+      // an artifact: the first page of its newest version (server/src/artifacts/thumb.ts), or none (no renderer yet)
+      const doc = this.artifactDocs.find((d) => d.path === p)
+      if (doc) {
+        if (!doc.thumb) fail('unavailable', 503, undefined, undefined, { reason: 'no_preview' })
+        return new Response(doc.thumb as unknown as BodyInit, { headers: { 'content-type': 'image/png', 'content-length': String(doc.thumb!.byteLength), 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } })
+      }
+      const type = mimeOf(p)
+      if (!type || !/^image\/(png|jpeg|gif|webp|bmp)$/.test(type)) fail('unavailable', 503, undefined, undefined, { reason: 'no_preview' })
+      return new Response(n!.data! as unknown as BodyInit, { headers: { 'content-type': type!, 'content-length': String(n!.data!.byteLength), 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } })
     },
     // "PDF로 저장" (server/src/team-files/html-pdf-save.ts): a one-page stand-in PDF next to the page, " (2)" when taken;
     // a folder the person cannot write: 403, and the panel downloads it instead
@@ -4640,6 +4846,124 @@ export class MockServer {
       return { items: keys.map((key) => ({ key, versions: this.artifacts.filter((a) => a.chatId === c.params.id && a.key === key).sort((a, b) => b.version - a.version).map(({ content, ...s }) => ({ ...s, size: content.length })) })) }
     },
     getArtifact: (c) => this.artifacts.find((a) => a.id === c.params.id) ?? fail('not_found', 404),
+    // Drive에 저장 (server/src/artifacts/chat-page.ts): this version of a chat page becomes a free-form artifact, v1; the
+    // same page again answers the one already made
+    saveArtifactToDrive: (c) => {
+      const a = this.artifacts.find((x) => x.id === c.params.id) ?? fail('not_found', 404)
+      if (c.user.role === 'guest') fail('forbidden', 403, undefined, undefined, { reason: 'guest' })
+      const source = `${a.chatId}/${a.key}`
+      const before = this.artifactDocs.find((d) => d.sourceArtifact === source && d.userId === c.user.id)
+      if (before) {
+        // the same content answers it; newer content is its next version (server/src/artifacts/chat-page.ts)
+        const last = before.versions.at(-1)!
+        if (last.free?.source === a.content && last.free?.type === a.type) return { id: before.id, created: false, updated: false, version: last.version }
+        const me = this.users.find((u) => u.id === c.user.id)!
+        before.versions.push({ version: last.version + 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: [], free: { type: a.type, source: a.content, language: a.language ?? null } })
+        return { id: before.id, created: false, updated: true, version: last.version + 1 }
+      }
+      const me = this.users.find((u) => u.id === c.user.id)!
+      const title = a.title || a.key
+      const docPath = `users/${me.id}/Artifacts/${title}.tpage`
+      for (const f of ['users', `users/${me.id}`, `users/${me.id}/Artifacts`]) if (!this.files.has(f)) this.files.set(f, { type: 'folder', mtime: now() })
+      this.putFile(docPath, JSON.stringify({ format: 1, kind: 'page', title }))
+      const id = uuidv7().replace(/-/g, '').slice(0, 22)
+      this.artifactDocs.push({ id, chatId: a.chatId, userId: me.id, title, path: docPath, createdAt: now(), kind: 'page', sourceArtifact: source, versions: [{ version: 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: [], free: { type: a.type, source: a.content, language: a.language ?? null } }] })
+      return { id, created: true, updated: false, version: 1 }
+    },
+    // artifacts from templates (server/src/routes/artifact-docs.ts): the person who made one opens it, nobody else
+    getArtifactDoc: (c) => {
+      const d = this.mockDoc(c)
+      const latest = d.versions.length
+      const own = d.userId === c.user.id
+      const page = d.kind === 'page'
+      return { id: d.id, title: d.title, kind: d.kind ?? 'slides', template: page ? { id: 'page', version: 1, name: '템플릿 없이' } : { id: 'S3', version: 1, name: '주간 보고' }, latest, path: own ? d.path : null, canEdit: own || this.editGrant(d.path, c.user), via: own ? 'rules' as const : 'grant' as const, canShare: own, confidential: false, outside: false, sourceChatId: own ? d.chatId : null, exports: page ? [] : ['pptx', 'pdf'] as ('pptx' | 'pdf')[], createdAt: d.createdAt, updatedAt: d.versions[latest - 1]!.createdAt }
+    },
+    listArtifactDocVersions: (c) => {
+      const d = this.mockDoc(c)
+      // the request words: the asker's own, never another person's source-chat request (artifacts/store.ts requestVisible)
+      return { items: [...d.versions].reverse().map(({ slides: _s, messageId: _m, free: _f, ...v }) => ({ ...v, request: v.askedBy?.id === c.user.id || v.all ? v.request : null, kept: true })).map(({ all: _a, ...v }) => v) }
+    },
+    getArtifactDocPages: (c) => {
+      const d = this.mockDoc(c)
+      const n = c.query.version ? Number(c.query.version) : d.versions.length
+      const v = d.versions[n - 1] ?? fail('not_found', 404)
+      if (v.free) return { version: n, layout: 'scroll' as const, pages: [], free: { ...v.free, brand: MOCK_BRAND_VARS } }
+      return { version: n, layout: 'fit' as const, pages: v.slides.map((html, i) => ({ label: `slide ${i + 1}`, html })) }
+    },
+    restoreArtifactDoc: (c) => {
+      const d = this.mockDoc(c)
+      if (d.userId !== c.user.id && !this.editGrant(d.path, c.user)) fail('forbidden', 403, undefined, undefined, { reason: 'read_only' })
+      // the artifact's lock (artifacts/edit-session.ts withRestoreLock): busy while an AI edit runs or waits
+      if ((d.edits ?? []).some((e) => e.status === 'running' || e.status === 'queued')) fail('conflict', 409, undefined, undefined, { reason: 'busy' })
+      const want = Number(c.body.version)
+      const old = d.versions[want - 1] ?? fail('not_found', 404)
+      if (want === d.versions.length) fail('conflict', 409)
+      const me = this.users.find((u) => u.id === c.user.id)
+      d.versions.push({ version: d.versions.length + 1, messageId: null, askedBy: me ? { id: me.id, name: me.name } : null, request: null, restoredFrom: want, createdAt: now(), slides: old.slides, ...(old.free ? { free: old.free } : {}) })
+      return { version: d.versions.length, restoredFrom: want }
+    },
+    // 사본 만들기: the version into the caller's own My files › Artifacts, its own history from v1 (artifacts/http.ts)
+    copyArtifactDoc: (c) => {
+      const d = this.mockDoc(c)
+      const n = c.body.version ? Number(c.body.version) : d.versions.length
+      const v = d.versions[n - 1] ?? fail('not_found', 404)
+      const me = this.users.find((u) => u.id === c.user.id)!
+      const docPath = `users/${me.id}/Artifacts/${d.title} (copy).tslides`
+      for (const f of ['users', `users/${me.id}`, `users/${me.id}/Artifacts`]) if (!this.files.has(f)) this.files.set(f, { type: 'folder', mtime: now() })
+      this.putFile(docPath, JSON.stringify({ format: 1, kind: 'slides', title: d.title }))
+      const id = uuidv7().replace(/-/g, '').slice(0, 22)
+      this.artifactDocs.push({ id, chatId: '', userId: me.id, title: d.title, path: docPath, createdAt: now(), versions: [{ version: 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: v.slides }] })
+      return { id, version: 1 as const }
+    },
+    // the request box (artifacts/http.ts startArtifactDocEdit / artifactDocEdits): editors only, one at a time, 3 waiting
+    listArtifactDocEdits: (c) => {
+      const d = this.mockDoc(c)
+      const edits = d.edits ?? []
+      let q = 0
+      const view = (e: MockArtifactEdit) => this.editView(e, c.user.id, e.status === 'queued' ? ++q : null)
+      const active = [...edits.filter((e) => e.status === 'running'), ...edits.filter((e) => e.status === 'queued')].map(view)
+      const own = edits.filter((e) => e.userId === c.user.id && (e.status === 'done' || e.status === 'failed')).slice(-3).reverse().map((e) => this.editView(e, c.user.id, null))
+      return { items: [...active, ...own], queueMax: 3 }
+    },
+    startArtifactDocEdit: (c) => {
+      const d = this.mockDoc(c)
+      if (c.user.role === 'guest') fail('forbidden', 403, undefined, undefined, { reason: 'guest' })
+      if (d.userId !== c.user.id && !this.editGrant(d.path, c.user)) fail('forbidden', 403, undefined, undefined, { reason: 'read_only' })
+      const edits = (d.edits ??= [])
+      if (edits.filter((e) => e.status === 'queued').length >= 3) fail('conflict', 409, undefined, undefined, { reason: 'queue_full' })
+      const e: MockArtifactEdit = { id: uuidv7(), userId: c.user.id, request: String(c.body.request).trim(), status: 'queued', version: null, reply: null, error: null, createdAt: now() }
+      edits.push(e)
+      this.pumpEdits(d)
+      const pos = e.status === 'queued' ? edits.filter((x) => x.status === 'queued').indexOf(e) + 1 : null
+      return { edit: this.editView(e, c.user.id, pos) }
+    },
+    // Request access on the link page: the same answer for any id (artifacts/http.ts requestArtifactDocAccess)
+    requestArtifactDocAccess: (c) => {
+      if (c.user.role === 'guest') fail('forbidden', 403)
+      const d = this.artifactDocs.find((x) => x.id === c.params.id)
+      if (d && d.userId !== c.user.id && !this.grantedFile(d.path, c.user) && !this.fileRequests.some((r) => r.path === d.path && r.userId === c.user.id && r.state === 'pending')) {
+        const linkId = this.fileLinkOf(d.path)
+        const r = { id: uuidv7(), linkId, path: d.path, userId: c.user.id, ownerId: d.userId, note: null, at: now(), state: 'pending' as const }
+        this.fileRequests.push(r)
+        this.note(d.userId, { kind: 'file_share', code: 'file.access_requested', requestId: r.id })
+      }
+      return { status: 'sent' as const, askedAt: now() }
+    },
+    // a download (server/src/artifacts/export.ts): a few bytes under the server's name "<title> v<n>.<ext>"
+    exportArtifactDoc: (c) => {
+      const d = this.mockDoc(c)
+      const n = c.query.version ? Number(c.query.version) : d.versions.length
+      if (!d.versions[n - 1]) fail('not_found', 404)
+      const f = c.params.format
+      if (f !== 'pptx' && f !== 'pdf') fail('not_found', 404)
+      const type = f === 'pptx' ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation' : 'application/pdf'
+      return new Response(`mock ${f}`, { headers: { 'content-type': type, 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${d.title} v${n}.${f}`)}` } })
+    },
+    listChatArtifactDocs: (c) => {
+      if (!this.chats.some((x) => x.id === c.params.id)) fail('not_found', 404)
+      // one card per artifact and answer: the newest version that answer saved (server/src/artifacts/http.ts)
+      return { items: this.artifactDocs.filter((d) => d.chatId === c.params.id && d.userId === c.user.id).flatMap((d) => [...new Set(d.versions.map((v) => v.messageId).filter((m): m is string => !!m))].map((m) => ({ id: d.id, title: d.title, kind: d.kind ?? 'slides', version: Math.max(...d.versions.filter((v) => v.messageId === m).map((v) => v.version)), messageId: m }))) }
+    },
     // a promo video's state (server/src/promo-video/render.ts): the mock never makes the MP4, so no button
     getPromoVideo: (c) => {
       const a = this.artifacts.find((x) => x.id === c.params.id && x.key === PROMO_ARTIFACT_KEY) ?? fail('not_found', 404)
@@ -5602,6 +5926,39 @@ export class MockServer {
       }
       return { ...this.settings, speechProvider: this.speechNow() }
     },
+    // ---- the brand kit, like server/src/admin/brand.ts and routes/brand.ts (prefill, stale version, logo) ----
+    adminBrand: () => this.brandAdmin(),
+    putAdminBrand: (c) => {
+      const { version, ...input } = c.body as BrandKitFields & { version: number }
+      if (input.logo === 'upload' && !this.brandLogo && !this.brandPending) throw new Fail('validation', 400, BRAND_TEXT.noUpload.ko, { 'body.logo': 'no_upload' }, { reason: 'no_upload' })
+      if ((this.brandKit?.version ?? 0) !== version) fail('conflict', 409, BRAND_TEXT.stale.ko, undefined, { reason: 'stale' })
+      this.brandKit = { ...input, version: version + 1, updatedAt: now() }
+      // only a save makes an upload the logo; a kit without "upload" drops it
+      if (input.logo === 'upload') { if (this.brandPending) this.brandLogo = this.brandPending } else this.brandLogo = null
+      this.brandPending = null
+      return this.brandAdmin()
+    },
+    putAdminBrandLogo: async (c) => {
+      const bytes = new Uint8Array(await c.req.arrayBuffer())
+      const r = bytes.byteLength > TEAM_ICON_MAX_BYTES ? ({ ok: false, problem: 'too_big' } as const) : checkTeamIcon(bytes, c.query.type!)
+      if (!r.ok) {
+        if (r.problem === 'too_big') fail('payload_too_large', 413, TEAM_ICON_TEXT.too_big.ko)
+        throw new Fail('validation', 400, TEAM_ICON_TEXT[r.problem].ko, { body: r.problem }, { reason: r.problem })
+      }
+      this.brandPending = { bytes, type: r.type, width: r.width, height: r.height, version: sha256Hex(bytes).slice(0, 16) }
+      return { version: this.brandPending.version, width: r.width, height: r.height, size: bytes.byteLength }
+    },
+    deleteAdminBrandLogo: () => { this.brandPending = null; return undefined },
+    brand: () => { const { kit, saved, tokens } = this.brandAdmin(); return { kit, saved, tokens } },
+    brandLogo: (c) => {
+      const site = c.req.headers.get('sec-fetch-site')
+      if (site !== null && site !== 'same-origin') fail('forbidden', 403, undefined, undefined, { reason: 'cross_site' })
+      if (c.query.source && c.user.role !== 'owner' && c.user.role !== 'admin') fail('forbidden', 403, undefined, undefined, { reason: 'source' })
+      const source = c.query.source ?? this.brandFields().logo
+      const logo = source === 'team-icon' ? this.teamIcon : source === 'upload' ? this.brandLogo : source === 'pending' ? this.brandPending : null
+      if (!logo) return fail('not_found', 404)
+      return new Response(logo.bytes as unknown as BodyInit, { headers: { 'content-type': logo.type, 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } })
+    },
     // like server/src/admin/team-icon.ts: the same checks (shared/src/team-icon.ts) and words
     putTeamIcon: async (c) => {
       const bytes = new Uint8Array(await c.req.arrayBuffer())
@@ -6421,7 +6778,9 @@ export class MockServer {
       const items = mine.map((n) => this.inboxItem(n))
       const thread = (x: { code: string }) => x.code === 'chat.thread_reply'
       const unread = items.filter((x) => !x.readAt).length, threadUnread = items.filter((x) => !x.readAt && thread(x)).length
-      return { items: c.query.only === 'rooms' ? items.filter(thread) : c.query.only === 'notices' ? items.filter((x) => !thread(x)) : items, nextCursor: null, unreadCount: unread, roomUnreadCount: threadUnread, noticeUnreadCount: unread - threadUnread }
+      // 나를 부른 것: the server's callsUnreadCount, by the shared rule
+      const calls = items.filter((x) => !x.readAt && activityTabHas(x, 'calls')).length
+      return { items: c.query.only === 'rooms' ? items.filter(thread) : c.query.only === 'notices' ? items.filter((x) => !thread(x)) : items, nextCursor: null, unreadCount: unread, callsUnreadCount: calls, roomUnreadCount: threadUnread, noticeUnreadCount: unread - threadUnread }
     },
     getNotification: (c) => this.inboxItem(this.inbox.find((n) => n.id === c.params.id && n.userId === c.user.id) ?? fail('not_found', 404)),
     // the server's rule (server/src/notifications/service.ts readAll): All every unread notice of mine, a tab its own
@@ -7119,12 +7478,13 @@ export class MockServer {
     }
     if (p === '/__test/reset') this.reset({ setup: !!body.setup, teamLocale: Locale.safeParse(body.teamLocale).data, usersFollowTeam: !!body.usersFollowTeam, mustChange: typeof body.mustChange === 'string' ? body.mustChange : undefined, withAdmin: !!body.withAdmin })
     else if (p === '/__test/chrome') {
-      // {username?, links: [{label, online?, lastSeenAt?, sites?, onlyListed?, allSites?}]}: that person's (else everyone's)
+      // {username?, links: [{label, online?, lastSeenAt?, sites?, onlyListed?, allSites?, history?, available?, notConnected?}]}: that person's (else everyone's)
       // linked browser profiles
       // (appProfile: which profile of which computer, docs/decisions/20261201-device-facts-phase0.md)
-      const links = (Array.isArray(body.links) ? body.links : []) as { label: string; email?: string; browser?: string; appProfile?: string; online?: boolean; lastSeenAt?: string | null; sites?: string[]; onlyListed?: boolean; allSites?: boolean }[]
+      const links = (Array.isArray(body.links) ? body.links : []) as { label: string; email?: string; browser?: string; appProfile?: string; online?: boolean; lastSeenAt?: string | null; sites?: string[]; onlyListed?: boolean; allSites?: boolean; history?: boolean; available?: boolean; notConnected?: 'no_app' | 'old_app' | 'unknown' }[]
       for (const u of this.users.filter((x) => body.username === undefined || x.username === body.username)) {
-        this.chromeLinks.set(u.id, links.map((l, i) => ({ id: `chrome-${u.id}-${i}`, label: l.label, email: l.email ?? null, browser: l.browser ?? null, ...(l.appProfile ? { appProfile: l.appProfile } : {}), createdAt: now(), lastSeenAt: l.lastSeenAt ?? null, online: l.online === true, version: '0.1.0', sites: l.sites ?? [], onlyListed: l.onlyListed === true, allSites: l.allSites === true, allSitesOffered: true })))
+        // history / available / notConnected: as a newer server sends them (left out: as an older one)
+        this.chromeLinks.set(u.id, links.map((l, i) => ({ id: `chrome-${u.id}-${i}`, label: l.label, email: l.email ?? null, browser: l.browser ?? null, ...(l.appProfile ? { appProfile: l.appProfile } : {}), createdAt: now(), lastSeenAt: l.lastSeenAt ?? null, online: l.online === true, version: '0.1.0', sites: l.sites ?? [], onlyListed: l.onlyListed === true, allSites: l.allSites === true, allSitesOffered: true, ...(l.history !== undefined ? { history: l.history } : {}), ...(l.available !== undefined ? { available: l.available } : {}), ...(l.notConnected ? { notConnected: l.notConnected } : {}) })))
       }
     } else if (p === '/__test/browser-ask') {
       // {username?, id?, kind?, always?, url?, profile?, client?}: an open question for that person (else the first user)
@@ -7196,6 +7556,7 @@ export class MockServer {
       this.siteIconAiMs = typeof body.aiMs === 'number' ? body.aiMs : null
     }
     else if (p === '/__test/file-rank') this.fileRank = { ai: (body.ai as typeof this.fileRank.ai | undefined) ?? 'done', delayMs: Number(body.delayMs ?? 0) }
+    else if (p === '/__test/artifact-edit-pace') this.artifactEditMs = Number(body.ms ?? 1500)
     else if (p === '/__test/deck-pace') {
       this.deckPaceMs = Number(body.ms ?? 40)
       this.deckThumbs = body.thumbs !== false
@@ -7254,7 +7615,6 @@ export class MockServer {
     else if (p === '/__test/speech-host') this.speechHost = { ...this.speechHost, ...(body as unknown as Partial<typeof this.speechHost>) }
     else if (p === '/__test/memory') this.memories.push({ id: uuidv7(), text: String(body.text), sourceChatId: null, createdAt: now() })
     else if (p === '/__test/ai-allowances') this.aiAllowances = ((body.items as unknown[]) ?? []).map((a) => AiAllowance.parse(a))
-    else if (p === '/__test/local-claude') this.localClaude = body.on !== false
     else if (p === '/__test/auto-mode') { if (body.team) this.settings.autoMode = body.team as 'off' | 'allowed' | 'default'; this.autoRecent = ((body.recent as unknown[]) ?? []) as MyAutoMode['recent'] }
     // a server event as the server would send it (a room's change card for a turn the spec's page.route answers; a
     // room's room.message.updated after a refused post)
@@ -7325,11 +7685,29 @@ export class MockServer {
       const owner = this.chatOwners.get(chat.id)
       this.sharedSend((uid) => (!owner || uid === owner ? { type: 'chat.updated', data: { chatId: chat.id, change: 'updated', chat: bare } } : null))
     }
+    else if (p === '/__test/chat-viewers') {
+      this.chatWatcherIds.set(String(body.chatId), Array.isArray(body.ids) ? body.ids.map(String) : [])
+    }
     else if (p === '/__test/chat-at') {
       const chat = this.chats.find((x) => x.id === String(body.chatId))
       if (!chat || typeof body.at !== 'string') return Response.json({ ok: false }, { status: 404 })
       chat.createdAt = body.at
       chat.updatedAt = body.at
+    }
+    else if (p === '/__test/people-say') {
+      // someone else writes to people in a chat (a second window's words without one): {chatId, as (username), content, replyTo?}
+      const chat = this.chats.find((x) => x.id === String(body.chatId))
+      const u = this.users.find((x) => x.username === String(body.as))
+      if (!chat || !u) return Response.json({ ok: false }, { status: 404 })
+      // {count}: that many at once, "<content> 1", "<content> 2", … (a long history; no events: the page reads them)
+      if (Number(body.count) > 1) {
+        for (let i = 1; i <= Number(body.count); i++) this.peopleMsgs.push({ id: uuidv7(), chatId: chat.id, authorId: u.id, content: `${String(body.content)} ${i}`, mentions: [], clientId: uuidv7(), createdAt: now(), editedAt: null })
+        return Response.json({ ok: true })
+      }
+      const pm = { id: uuidv7(), chatId: chat.id, authorId: u.id, content: String(body.content), mentions: (body.mentions ?? []) as string[], ...(body.replyTo ? { replyTo: body.replyTo as { kind: 'message' | 'people'; id: string } } : {}), clientId: uuidv7(), createdAt: now(), editedAt: null }
+      this.peopleMsgs.push(pm)
+      this.publish({ type: 'chat.people', data: { chatId: chat.id, change: 'created', message: { ...this.peopleOut(pm, '-'), canEdit: false, canDelete: false } } })
+      return Response.json({ ok: true, id: pm.id })
     }
     else if (p === '/__test/people-chat') {
       const chat = this.chats.find((x) => x.id === String(body.chatId))
@@ -7380,6 +7758,22 @@ export class MockServer {
     else if (p === '/__test/download-only') {
       this.putFile(String(body.path), 'PK generated deck')
       this.downloadOnly.add(String(body.path))
+    }
+    else if (p === '/__test/artifact-doc') {
+      // an artifact made from a template, saved as a team file (POST {path, kind?, title?, versions?, thumb?: base64}):
+      // listed with its mark, its thumbnail through GET /api/files/thumb, opened by the viewer /a/<id>
+      const path = String(body.path)
+      const parts = path.split('/')
+      for (let i = 1; i < parts.length; i++) { const d = parts.slice(0, i).join('/'); if (!this.files.has(d)) this.files.set(d, { type: 'folder', mtime: now() }) }
+      const kind = (['slides', 'document', 'dashboard', 'page'] as const).find((k) => k === body.kind) ?? 'slides'
+      const title = String(body.title ?? parts[parts.length - 1]!.replace(/\.[^.]+$/, ''))
+      this.putFile(path, JSON.stringify({ format: 1, kind, title }))
+      const me = this.users.find((u) => u.username === String(body.username ?? 'olga')) ?? this.users[0]!
+      const n = Math.max(1, Number(body.versions ?? 1))
+      const versions = Array.from({ length: n }, (_, i) => ({ version: i + 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: kind === 'page' ? [] : [title, '이번 주 요약', '다음 주 계획'].map((x, k) => mockSlidePage(title, x, k)), ...(kind === 'page' ? { free: { type: 'react' as const, source: MOCK_FREE_PAGE, language: null } } : {}) }))
+      const id = uuidv7().replace(/-/g, '').slice(0, 22)
+      this.artifactDocs.push({ id, chatId: '', userId: me.id, title, path, createdAt: now(), versions, kind, ...(typeof body.thumb === 'string' ? { thumb: new Uint8Array(Buffer.from(body.thumb, 'base64')) } : {}) })
+      return Response.json({ id })
     }
     else if (p === '/__test/artifact') this.nextArtifact = { type: (['html', 'svg', 'react', 'mermaid'] as const).find((t) => t === body.type) ?? 'html', content: String(body.content) }
     else if (p === '/__test/skills') {
@@ -7590,7 +7984,7 @@ export class MockServer {
     q.since = Date.now()
     this.queueSending = true
     try {
-      const out = this.handlers.sendMessage!({ user, params: { id: q.chatId }, query: {}, req: new Request('http://mock.local/'), body: { content, attachmentIds, clientMessageId: `${take[0]!.id}.${take.length}`, ...(take[0]!.after ? { after: take[0]!.after } : {}) } }) as { body: { userMessage: Message | null; assistantMessage: Message } }
+      const out = this.handlers.sendMessage!({ user, params: { id: q.chatId }, query: {}, req: new Request('http://mock.local/'), body: { content, attachmentIds, clientMessageId: `${take[0]!.id}.${take.length}`, ...(take[0]!.after ? { after: take[0]!.after } : {}), ...(take.find((i) => i.replyTo)?.replyTo ? { replyTo: take.find((i) => i.replyTo)!.replyTo } : {}), ...(take.some((i) => i.mentions?.length) ? { mentions: [...new Set(take.flatMap((i) => i.mentions ?? []))] } : {}) } }) as { body: { userMessage: Message | null; assistantMessage: Message } }
       // like the server (runtime.ts): the question and its answer to my windows, which did not send it themselves
       if (out.body.userMessage) this.publish({ type: 'message.created', data: { chatId: q.chatId, message: out.body.userMessage } })
       this.publish({ type: 'message.created', data: { chatId: q.chatId, message: out.body.assistantMessage } })
@@ -7641,7 +8035,7 @@ export class MockServer {
       if (q.items.length >= (b.upload ? 50 : 10)) fail('conflict', 409, 'too many waiting', undefined, { reason: 'queue_full' })
       const attachments = (b.attachmentIds ?? []).map((id) => this.attachments.get(id)).filter(Boolean).map((a) => { const { data: _d, ...rest } = a!; return rest })
       if (!q.items.length) q.since = Date.now()
-      q.items.push({ id: b.id, content: b.content, attachments, attachmentIds: attachments.map((a) => a.id), createdAt: b.createdAt ?? at, ...(b.lead ? { lead: b.lead } : {}), ...(b.provenance ? { provenance: b.provenance } : {}), ...(b.after ? { after: b.after } : {}) })
+      q.items.push({ id: b.id, content: b.content, attachments, attachmentIds: attachments.map((a) => a.id), createdAt: b.createdAt ?? at, ...(b.lead ? { lead: b.lead } : {}), ...(b.provenance ? { provenance: b.provenance } : {}), ...(b.after ? { after: b.after } : {}), ...(b.replyTo ? { replyTo: b.replyTo } : {}), ...(b.mentions?.length ? { mentions: b.mentions } : {}) })
     }
     h.listQueued = (c) => { chatOf(c.params.id!); return this.queueView(c.params.id!, c.user.id) }
     h.addQueued = (c) => {
@@ -8104,7 +8498,7 @@ export class MockServer {
   // FILE_LINK_ASK, a pending request from Bob on Olga's users/olga/report.md, and an Activity row of each other kind);
   // {off: true}: members' sharing off; {limit: n}: the n+1th request answers 429.
   fileLinks = new Map<string, string>()
-  fileGrants = new Map<string, { subjectType: 'user' | 'group'; subjectId: string }[]>()
+  fileGrants = new Map<string, { subjectType: 'user' | 'group'; subjectId: string; /** an artifact's file only (migration 372) */ edit?: boolean }[]>()
   fileCreators = new Map<string, string>()
   /** who added each grant and when ("<path>\u0000<type>:<id>"), for Shared with me's "who · when" */
   fileGrantMeta = new Map<string, { by: string; at: string }>()
@@ -8165,6 +8559,27 @@ export class MockServer {
   chatFileHidden = new Map<string, Set<string>>()
   chatFileProject = new Set<string>()
   readonly chatFileVersionsInstalled = this.installChatFileVersions()
+  /** last, over every layer's GET /api/chats/:id: a shared chat with my notice level and where it comes from (mine once
+   * I chose one, else the chat's kind; server/src/chat/message-notices.ts) */
+  readonly notifyLevelsInstalled = (() => {
+    const h = this.handlers
+    // every chat in an answer (one chat, a page, the Trina list's groups): a shared one with my level
+    const walk = (x: unknown, uid: string): unknown => {
+      if (Array.isArray(x)) return x.map((y) => walk(y, uid))
+      if (!x || typeof x !== 'object') return x
+      const o = x as Record<string, unknown>
+      if (typeof o.runState === 'string' && o.shared) return this.withLevel({ type: 'chat.updated', data: { chat: o as unknown as Chat } }, uid).data.chat
+      return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, walk(v, uid)]))
+    }
+    for (const name of ['getChat', 'listChats', 'listChatGroups'] as const) {
+      const base = h[name]!
+      h[name] = (c) => {
+        const out = base(c)
+        return out instanceof Promise ? out.then((x) => walk(x, c.user.id)) : walk(out, c.user.id)
+      }
+    }
+    return true
+  })()
   private installChatFileVersions() {
     const h = this.handlers
     const TEXT = /\.(md|markdown|txt|csv|html?|json)$/i
@@ -8471,18 +8886,25 @@ export class MockServer {
     // taking people off: whoever may share, and the file's owner always (files/shares.ts shareRight `stop`)
     const canStop = canShare || (u.role !== 'guest' && ownerId === u.id)
     const rows = (this.fileGrants.get(path) ?? []).flatMap((x): FileShareRow[] => {
-      if (x.subjectType === 'group' && x.subjectId === FILE_SHARE_EVERYONE) return [{ subjectType: 'group' as const, subjectId: FILE_SHARE_EVERYONE, name: (u.localeChoice ?? this.settings.defaultLocale) === 'ko' ? '\ud300 \uc804\uccb4' : 'Everyone on the team', everyone: true as const }]
-      if (x.subjectType === 'group') { const g = this.groups.find((y) => y.id === x.subjectId); return g ? [{ subjectType: 'group' as const, subjectId: g.id, name: g.name }] : [] }
+      const lvl = x.edit ? { edit: true as const } : {}
+      if (x.subjectType === 'group' && x.subjectId === FILE_SHARE_EVERYONE) return [{ subjectType: 'group' as const, subjectId: FILE_SHARE_EVERYONE, name: (u.localeChoice ?? this.settings.defaultLocale) === 'ko' ? '\ud300 \uc804\uccb4' : 'Everyone on the team', everyone: true as const, ...lvl }]
+      if (x.subjectType === 'group') { const g = this.groups.find((y) => y.id === x.subjectId); return g ? [{ subjectType: 'group' as const, subjectId: g.id, name: g.name, ...lvl }] : [] }
       const p = this.users.find((y) => y.id === x.subjectId)
-      return p ? [{ subjectType: 'user' as const, subjectId: p.id, name: p.name, ...(p.status !== 'active' ? { inactive: true as const } : {}) }] : []
+      return p ? [{ subjectType: 'user' as const, subjectId: p.id, name: p.name, ...(p.status !== 'active' ? { inactive: true as const } : {}), ...lvl }] : []
     })
+    const art = this.artifactDocs.find((d) => d.path === path)
     const linkId = [...this.fileLinks].find(([, p]) => p === path)?.[0]
     return {
       path, link: linkId ? { id: linkId, url: fileLinkUrl(linkId) } : null, canShare, canStop,
       owner: owner ? { id: owner.id, name: owner.name } : null, mine: ownerId === u.id, teamFile: !path.startsWith('users/'),
       ...(u.role === 'member' && ownerId === u.id && !this.settings.memberFileShares ? { off: true as const } : {}),
       people: canShare || this.grantedFile(path, u) || ownerId === u.id ? rows : [],
+      ...(art ? { artifact: { id: art.id } } : {}),
     }
+  }
+  /** an edit grant reaching `u` on the file at `path` (files/shares.ts: an artifact's file only) */
+  editGrant(path: string, u: User): boolean {
+    return u.role !== 'guest' && (this.fileGrants.get(path) ?? []).some((x) => x.edit && (x.subjectType === 'user' ? x.subjectId === u.id : x.subjectId === FILE_SHARE_EVERYONE ? u.status === 'active' : u.groupIds.includes(x.subjectId)))
   }
 
   private installFileShares() {
@@ -8515,11 +8937,16 @@ export class MockServer {
       }
       const list = [...(this.fileGrants.get(path) ?? [])]
       const key = (x: { subjectType: string; subjectId: string }) => `${x.subjectType}:${x.subjectId}`
-      for (const x of c.body.add as { subjectType: 'user' | 'group'; subjectId: string }[]) {
+      // the edit level: an artifact's file only (files/shares.ts change)
+      const art = this.artifactDocs.some((d) => d.path === path)
+      const levels = (c.body.levels ?? []) as { subjectType: string; subjectId: string; edit: boolean }[]
+      if (!art && (levels.length || (c.body.add as { edit?: boolean }[]).some((x) => x.edit))) fail('validation', 400, 'Only an artifact can be shared with edit access. Other files are shared to view.', undefined, { reason: 'edit_artifact_only' })
+      for (const l of levels) { const i = list.findIndex((y) => key(y) === key(l)); if (i >= 0) list[i] = { ...list[i]!, edit: l.edit } }
+      for (const x of c.body.add as { subjectType: 'user' | 'group'; subjectId: string; edit?: boolean }[]) {
         const u = x.subjectType === 'user' ? this.users.find((y) => y.id === x.subjectId) : null
         if (x.subjectType === 'user' && (!u || u.role === 'guest')) fail('validation', 400, undefined, undefined, { reason: 'unknown_subject' })
         if (list.some((y) => key(y) === key(x))) continue
-        list.push({ subjectType: x.subjectType, subjectId: x.subjectId })
+        list.push({ subjectType: x.subjectType, subjectId: x.subjectId, ...(art && x.edit ? { edit: true } : {}) })
         this.fileGrantMeta.set(`${path}\u0000${key(x)}`, { by: c.user.id, at: now() })
         const to = x.subjectType === 'user' ? [x.subjectId] : x.subjectId === FILE_SHARE_EVERYONE ? this.users.filter((y) => y.role !== 'guest' && y.status === 'active').map((y) => y.id) : this.groups.find((g) => g.id === x.subjectId)?.memberIds ?? []
         for (const id of to) if (id !== c.user.id) { if (c.quiet) c.quiet.add(id); else this.note(id, { kind: 'file_share', code: 'file.shared', byId: c.user.id, path, linkId: this.fileLinkOf(path) }) }
@@ -9831,8 +10258,9 @@ export class MockServer {
   /** One event per window, each made for that window's person (null: none for them); seq goes on as for any event. */
   sharedSend(make: (userId: string) => ServerEventInput | null) {
     for (const ws of this.sockets) {
-      const ev = make(ws.data.user)
-      if (!ev) continue
+      const made = make(ws.data.user)
+      if (!made) continue
+      const ev = this.withLevel(made, ws.data.user)
       const full = { ...ev, seq: ++this.seq, at: Date.now() }
       ServerEvent.parse(full)
       ws.send(JSON.stringify(full))
@@ -9891,6 +10319,12 @@ export class MockServer {
         })
       }
       const to = s.runner ?? s.by.id
+      // people messages go to everyone who sees the chat (server/src/chat/people-messages.ts)
+      if (ev.type === 'chat.people') {
+        const p = project(s)
+        const sees = new Set([s.by.id, ...(p ? this.sharedAudience(p).map((u) => u.id) : this.peopleAudience(chatId as string))])
+        return this.sharedSend((uid) => (sees.has(uid) ? ev : null))
+      }
       if (ev.type === 'message.delta' || ev.type === 'message.step' || ev.type === 'message.done') {
         const p = project(s)
         const sees = new Set(p ? this.sharedAudience(p).map((u) => u.id) : [])
@@ -10195,6 +10629,9 @@ export class MockServer {
       const parentId = after ? newestUnder(after) : c.body.parentId ?? this.activeLeaf.get(chat.id) ?? null
       const user = this.message({ chatId: chat.id, role: 'user', parentId, content: c.body.content, attachments, author: { id: c.user.id, name: c.user.name } })
       ;(user as Message & { cmid?: string }).cmid = c.body.clientMessageId
+      // a group chat's quote (답장) and mentions, as the server keeps them
+      if (c.body.replyTo) { const q = this.quoteOf(chat.id, c.body.replyTo); if (!q) fail('not_found', 404); user.replyTo = q! }
+      if (c.body.mentions?.length) user.mentions = c.body.mentions
       return started(user, this.sharedTurn(chat, c.user, c.body.content, user.id))
     })
     over('regenerate', (c, base) => {
@@ -10234,10 +10671,8 @@ export class MockServer {
     })
 
     // "프로젝트 멤버와 공유" (server/src/chat/share-chat.ts, short): a chat of mine in a team project that shares its
-    // chats. What its answers read (the recorded sources: "sources", "mine-source") that some of the project's other
-    // people cannot open makes it ask first (how many; the folders I may open, my own folder, more I cannot); a question
-    // with "memory" in it brings the memory note; `ask` asks first anyway. The key is stale after POST
-    // /__test/share-changed.
+    // chats. The press is the approval: nothing it read holds it back; `ask` asks the one question first (how many). The
+    // key is stale after POST /__test/share-changed.
     const no = (reason: string, message: string): never => fail('conflict', 409, message, undefined, { reason })
     h.shareChat = (c) => {
       const chat = chatOf(c.params.id!)
@@ -10250,22 +10685,10 @@ export class MockServer {
       if (p.inTrash) no('project_in_trash', '이 프로젝트의 폴더가 휴지통에 있어요.')
       if (chat.runState !== 'idle') no('chat_busy', '답변이 아직 진행 중이에요. 끝난 뒤에 공유해 주세요.')
       const others = this.sharedAudience(p).filter((u) => u.id !== c.user.id)
-      const msgs = this.messages.filter((m) => m.chatId === chat.id)
-      const blind = new Set<string>()
-      for (const f of msgs.filter((m) => m.role === 'assistant').flatMap((m) => this.sources.get(m.id) ?? [])) {
-        for (const u of others.filter((x) => this.access(f.path, x) === 'none')) blind.add(u.id)
-      }
-      const memories = msgs.some((m) => m.role === 'user' && /memory/i.test(m.content))
       const confirmKey = `mock-share-${chat.id}-${this.shareEpoch}-${others.length}`
-      // `ask` (the title menu): the question first even when nothing applies
-      if ((blind.size || memories || c.body.ask || c.body.confirmKey !== undefined) && c.body.confirmKey !== confirmKey) {
-        // (each answer's own files: counted by answer, as the server's check: chat/audience-check.ts)
-        const fileAnswers = msgs.filter((m) => m.role === 'assistant' && (this.sources.get(m.id) ?? []).some((f) => others.some((u) => this.access(f.path, u) === 'none'))).length
-        return {
-          status: 'confirm', audience: others.length, confirmKey,
-          check: { added: others.length, memoryAnswers: memories ? msgs.filter((m) => m.role === 'assistant').length : 0, fileAnswers, accountAnswers: 0, places: [], otherPlaces: false, roomsUnseen: false, unchecked: 0 },
-          ...(c.body.confirmKey !== undefined ? { reason: 'changed' as const } : {}),
-        }
+      // `ask` (the title menu): the one question first
+      if ((c.body.ask || c.body.confirmKey !== undefined) && c.body.confirmKey !== confirmKey) {
+        return { status: 'confirm', audience: others.length, confirmKey, ...(c.body.confirmKey !== undefined ? { reason: 'changed' as const } : {}) }
       }
       this.sharedChats.set(chat.id, { by: { id: c.user.id, name: c.user.name }, projectId: p.id, runner: null, waiting: false })
       chat.updatedAt = now()
@@ -10435,7 +10858,7 @@ export class MockServer {
 
 function mimeOf(path: string): string | null {
   const e = path.toLowerCase().split('.').pop() ?? ''
-  return ({ md: 'text/markdown', csv: 'text/csv', txt: 'text/plain', html: 'text/html', png: 'image/png', jpg: 'image/jpeg', pdf: 'application/pdf', json: 'application/json' } as Record<string, string>)[e] ?? null
+  return ({ md: 'text/markdown', csv: 'text/csv', txt: 'text/plain', html: 'text/html', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf', json: 'application/json' } as Record<string, string>)[e] ?? null
 }
 
 type MockIntegration = Omit<Integration, 'hasSecret' | 'canManage'> & { ownerId: string | null; checks: number; disabledTools: string[] }

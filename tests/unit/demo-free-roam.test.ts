@@ -60,11 +60,14 @@ describe('the snapshot of Steepling (en)', () => {
       expect(chats.length).toBe(steepling('en').company.chats.length)
       for (const c of chats) expect({ role: c.role, same: c.chat_id === c.id }).toEqual({ role: 'assistant', same: true })
       for (const c of chats) expect(db.query('SELECT 1 FROM messages WHERE parent_id = ?').get(c.active_leaf_id!)).toBeNull()
-      // Mina's notice of Sara's reply under her answer, at the story's time, unread (QA TC-5614)
-      const notice = db.query("SELECT n.created_at, n.read_at, n.mention_id FROM chat_thread_notices n JOIN users u ON u.id = n.user_id WHERE u.username = 'mina'").get() as { created_at: string; read_at: string | null; mention_id: string | null } | null
-      expect(notice?.read_at).toBeNull()
-      expect(notice?.mention_id).not.toBeNull()
+      // Mina's notice of Sara's people message naming her after her answer, at the story's time, unread and ringing
+      // (QA TC-5614; threads are read-only since the group chat, so the story's replies are people messages)
+      const notice = db.query("SELECT n.created_at, n.read_at, n.mention, n.quiet, m.created_at AS sent FROM chat_people_notices n JOIN users u ON u.id = n.user_id JOIN chat_people_messages m ON m.id = n.source_id WHERE u.username = 'mina'").get() as { created_at: string; read_at: string | null; mention: number; quiet: number; sent: string } | null
+      expect(notice).toMatchObject({ read_at: null, mention: 1, quiet: 0 })
+      expect(notice!.created_at).toBe(notice!.sent)
       expect(Date.parse(notice!.created_at)).toBeLessThan(Date.parse(manifest.createdAt) - 60 * 60_000)
+      // the people messages carry the story's times, never the build's
+      expect((db.query('SELECT count(*) n FROM chat_people_messages WHERE created_at > ?').get(manifest.createdAt) as { n: number }).n).toBe(0)
       // job titles and .example e-mails (QA TC-5619); the launch project's own chat room (QA TC-5620, now the project room)
       for (const u of db.query('SELECT u.username, u.email FROM users u').all() as { username: string; email: string | null }[]) expect(u.email ?? '', u.username).toMatch(/@[a-z]+\.example$/)
       // each project with a channel has its own chat room, named after it (the channels stay group chats)

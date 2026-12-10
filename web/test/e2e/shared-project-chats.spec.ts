@@ -206,7 +206,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       // leave: a shared chat of the project, asked something, then "Continue in a chat only you see"
       const other = (await (await post(page, '/api/chats', { projectId: id })).json()) as { id: string }
       await page.goto(`/c/${other.id}`)
-      await page.getByTestId('composer-input').fill('내 일정 알려줘')
+      await page.getByTestId('composer-input').fill('@트리나 내 일정 알려줘')
       await page.getByTestId('send').click()
       await expect(page.getByTestId('assistant-message')).toHaveAttribute('data-status', 'done')
       await page.getByTestId('chat-menu').click()
@@ -243,9 +243,10 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(page.getByTestId('assistant-message')).toHaveAttribute('data-status', 'done')
       await expect(page.getByTestId('chat-shared')).toHaveAccessibleName('공유 채팅 · 2명이 볼 수 있어요')
       await expect(seenLine(page)).toHaveText(vp.phone ? '2명이 이 채팅을 볼 수 있어요.' : `${FOOTER_START} 2명이 이 채팅을 볼 수 있어요.`)
-      // my own message carries my name too (a screenshot passed around still says who asked); the creator renames and
+      // my own question sits on the right with its ✦ tag and no name (a group chat, plan 3b); the creator renames and
       // deletes, nobody moves it
-      await expect(page.getByTestId('message-author')).toHaveText('Olga')
+      await expect(page.getByTestId('user-message').getByTestId('to-ai-tag')).toBeVisible()
+      await expect(page.getByTestId('message-author')).toHaveCount(0)
       await page.getByTestId('chat-menu').click()
       await expect(page.getByTestId('chat-rename')).toBeVisible()
       await expect(page.getByTestId('chat-delete')).toBeVisible()
@@ -271,7 +272,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       // 링크 복사, and "Continue in a chat only you see" (a new "Only me" chat of the project with his last question:
       // docs/DECISIONS.md "Team project chats shared by default"); no edit, no "regenerate", no engine
       await b.getByTestId('chat-menu').click()
-      await expect(b.getByRole('menuitem')).toHaveText(['상단에 고정', '링크 복사', '나만 보는 새 채팅에서 이어 하기'])
+      await expect(b.getByRole('menuitem')).toHaveText(['상단에 고정', '알림 설정', '링크 복사', '나만 보는 새 채팅에서 이어 하기'])
       await b.keyboard.press('Escape')
       await expect(b.getByTestId('chat-title')).toHaveText(/출시 일정/)
       await expect(b.getByTestId('edit-message')).toHaveCount(0)
@@ -279,14 +280,22 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(b.getByTestId('suggest-skill')).toHaveCount(0)
       await audit(b, 'shared chat, a viewer')
       // he continues it
-      await b.getByTestId('composer-input').fill('안내 문구도 써 줘')
+      await b.getByTestId('composer-input').fill('@트리나 안내 문구도 써 줘')
       await b.getByTestId('send').click()
       await expect(b.getByTestId('assistant-message')).toHaveCount(2)
       await expect(b.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done')
       await expect(b.getByTestId('assistant-message').last()).toContainText('출시는 다음 주 화요일이에요')
-      // his own answer is his to answer again; Olga's still is not
-      await expect(b.getByTestId('assistant-message').last().getByTestId('regenerate')).toHaveCount(1)
-      await expect(b.getByTestId('assistant-message').first().getByTestId('regenerate')).toHaveCount(0)
+      // his own answer is his to answer again; Olga's still is not (a group chat's answer: 복사 · 답장 · ⋯, regenerate
+      // inside ⋯, plan 3b; a phone's long press has the same items: group-chat.spec.ts)
+      if (!vp.phone) {
+        for (const [at, n] of [['last', 1], ['first', 0]] as const) {
+          const answer = b.getByTestId('assistant-message')[at]()
+          await answer.hover()
+          await answer.getByTestId('answer-more').click()
+          await expect(b.getByTestId('side-answer-regenerate')).toHaveCount(n)
+          await b.keyboard.press('Escape')
+        }
+      }
       // now it is in his list, with Olga's face beside the icon (computers: 트리나's 최근 기록; opened from the
       // project's page, 프로젝트 is the lit place, so he goes to 트리나 to see it)
       expect(((await (await b.request.get('/api/chats')).json()) as { items: { id: string }[] }).items.map((c) => c.id)).toContain(chatId)
@@ -302,7 +311,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await b.context().close()
     })
 
-    test('who asked: a picture and a name above every question, mine too; a private chat has neither', async ({ page, browser }) => {
+    test('who asked: a picture and a name above someone else\'s question, on the left; mine on the right without; a private chat has neither', async ({ page, browser }) => {
       await reset(page)
       await signIn(page)
       await bobHasPhoto(page.context())
@@ -313,35 +322,38 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       expect((await post(b, `/api/chats/${chatId}/messages`, { content: '안내 문구도 써 줘', clientMessageId: uuidv7() })).status()).toBe(202)
       await expect.poll(async () => ((await (await b.request.get(`/api/chats/${chatId}`)).json()) as { runState: string }).runState).toBe('idle')
 
-      // the owner's window and the member's: the same two rows, each person's own name included
-      for (const [who, p] of [['Olga', page], ['Bob', b]] as const) {
+      // each window: the other person's question with their name (a group chat, plan 3b), mine with none
+      for (const [who, p, other, mineAt] of [['Olga', page, 'Bob', 0], ['Bob', b, 'Olga', 1]] as const) {
         await p.goto(`/c/${chatId}`)
         const questions = p.getByTestId('user-message')
         await expect(questions).toHaveCount(2)
-        await expect(p.getByTestId('message-author-row')).toHaveCount(2)
-        const olga = questions.first().getByTestId('message-author-row')
-        const bobs = questions.last().getByTestId('message-author-row')
-        await expect(olga.getByTestId('message-author'), who).toHaveText('Olga')
-        await expect(bobs.getByTestId('message-author'), who).toHaveText('Bob')
-        // Bob's photo is a decorative image that loaded; Olga has none: her letter on a tile
-        const photo = bobs.locator('img')
-        await expect(photo).toHaveAttribute('alt', '')
-        await expect(photo).toHaveAttribute('aria-hidden', 'true')
-        await expect(photo).toHaveAttribute('src', /\/api\/people\/bob\/avatar\?v=3$/)
-        await expect.poll(() => photo.evaluate((e: HTMLImageElement) => e.complete ? e.naturalWidth : 0)).toBeGreaterThan(0)
-        await expect(olga.locator('img')).toHaveCount(0)
-        await expect(olga.locator('[aria-hidden="true"]')).toHaveText('O')
-        // one line on the right like the bubble, the picture at its edge, just above it
-        const row = (await bobs.boundingBox())!
-        const bubble = (await questions.last().getByTestId('user-text').boundingBox())!
-        const face = (await photo.boundingBox())!
-        expect(row.height).toBeLessThanOrEqual(24)
-        expect(face.width).toBe(20)
-        expect(Math.abs(face.x + face.width - (bubble.x + bubble.width))).toBeLessThanOrEqual(4)
-        expect(bubble.y - (row.y + row.height)).toBeLessThanOrEqual(8)
-        // the name is real text read once with the question (the picture says nothing)
-        await expect(questions.last()).toContainText('Bob')
-        expect((await questions.last().innerText()).match(/Bob/g)).toHaveLength(1)
+        await expect(p.getByTestId('message-author')).toHaveCount(1)
+        const theirs = questions.nth(1 - mineAt)
+        await expect(questions.nth(mineAt).getByTestId('message-author'), who).toHaveCount(0)
+        const row = theirs.getByTestId('message-author-row')
+        await expect(row.getByTestId('message-author'), who).toHaveText(other)
+        if (other === 'Bob') {
+          // Bob's photo is a decorative image that loaded
+          const photo = row.locator('img')
+          await expect(photo).toHaveAttribute('alt', '')
+          await expect(photo).toHaveAttribute('aria-hidden', 'true')
+          await expect(photo).toHaveAttribute('src', /\/api\/people\/bob\/avatar\?v=3$/)
+          await expect.poll(() => photo.evaluate((e: HTMLImageElement) => e.complete ? e.naturalWidth : 0)).toBeGreaterThan(0)
+          // one line on the left like the bubble, the picture at its start, just above it
+          const r = (await row.boundingBox())!
+          const bubble = (await theirs.getByTestId('user-text').boundingBox())!
+          const face = (await photo.boundingBox())!
+          expect(r.height).toBeLessThanOrEqual(24)
+          expect(face.width).toBeLessThanOrEqual(22)
+          expect(Math.abs(face.x - bubble.x)).toBeLessThanOrEqual(4)
+          expect(bubble.y - (r.y + r.height)).toBeLessThanOrEqual(8)
+          // the name is real text read once with the question (the picture says nothing)
+          expect((await theirs.innerText()).match(/Bob/g)).toHaveLength(1)
+        } else {
+          // Olga has no photo: her letter on a tile
+          await expect(row.locator('img')).toHaveCount(0)
+          await expect(row.locator('[aria-hidden="true"]').first()).toHaveText('O')
+        }
         // no page that scrolls sideways on a phone
         expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       }
@@ -385,13 +397,22 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(shared).toHaveAccessibleName(/^(?!.*Bob.*Bob)(?!.*Olga)출시 일정.*공유 채팅 · 내가 시작함 · 참여: Bob\s*\S/)
       // two others (the list as a server with Eve writing too answers it): two faces, the most recent first, no name, no
       // "+N"
-      const projectList = /\/api\/chats\?.*projectId=/
+      // every chat list (the row shows the chats store's live copy, which the main list fills, over the project's list)
+      const chatLists = /\/api\/chats(\/groups)?(\?.*)?$/
       const others = async (people: { id: string; name: string }[], peopleCount: number) => {
-        await page.unroute(projectList)
-        await page.route(projectList, async (r) => {
+        const put = (x: unknown): void => {
+          if (Array.isArray(x)) return x.forEach(put)
+          if (!x || typeof x !== 'object') return
+          const o = x as { id?: string; shared?: object }
+          if (o.id === chatId && o.shared) o.shared = { ...o.shared, people, peopleCount }
+          for (const v of Object.values(o)) put(v)
+        }
+        await page.unroute(chatLists)
+        await page.route(chatLists, async (r) => {
+          if (r.request().method() !== 'GET') return r.fallback()
           const res = await r.fetch()
-          const body = (await res.json()) as { items: { id: string; shared?: object }[] }
-          for (const c of body.items) if (c.id === chatId) c.shared = { ...c.shared, people, peopleCount }
+          const body = (await res.json()) as unknown
+          put(body)
           await r.fulfill({ response: res, json: body })
         })
         await page.reload()
@@ -450,7 +471,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(shared.getByTestId('project-chat-people-label')).toHaveText('공유 채팅 · 내가 시작함 · 참여: Eve, Dev, Cho 외 2명')
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       if (vp.phone) expect(await shared.getByTestId('project-row-title').evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true)
-      await page.unroute(projectList)
+      await page.unroute(chatLists)
 
       // Bob's page: Olga's face (he never sees his own); a chat only he wrote in: the people icon, no face
       const solo = await sharedChat(b, id, '회의록 요약해 줘')
@@ -521,7 +542,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(one.getByTestId('chat-row-project')).toHaveCount(0)
       await expect(one.getByTestId('chat-row-by')).toHaveCount(0)
       await expect(one.getByTestId('shared-icon')).toBeVisible()
-      await expect(one.getByRole('link')).toHaveAccessibleName(/^(?!.*Bob.*Bob)출시 일정과 안내 문구.*공유 채팅 · 내가 시작함 · 참여: Bob/)
+      await expect(one.getByRole('link')).toHaveAccessibleName(/^(?!.*Bob.*Bob)공유 채팅 출시 일정과 안내 문구.*공유 채팅 · 내가 시작함 · 참여: Bob( · Launch)?$/)
       const alone = await rowOf(onlyMe)
       await expect(alone.getByTestId('shared-icon')).toBeVisible()
       await expect(alone.getByTestId('chat-row-people')).toHaveCount(0)
@@ -588,8 +609,8 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(b.getByTestId('assistant-message')).toHaveAttribute('data-status', 'done')
 
       // Olga's question runs: Bob's box says whose turn it is, and what he sends now waits for it (no Stop: not his)
-      await b.getByTestId('composer-input').fill('나도 물어볼게')
-      await page.getByTestId('composer-input').fill('hold 일정표 다시 봐 줘')
+      await b.getByTestId('composer-input').fill('@트리나 나도 물어볼게')
+      await page.getByTestId('composer-input').fill('@트리나 hold 일정표 다시 봐 줘')
       await page.getByTestId('send').click()
       await expect(page.getByTestId('stop')).toBeVisible()
       const hold = b.getByTestId('composer-hold')
@@ -597,7 +618,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(b.getByTestId('send')).toHaveCount(0)
       await expect(b.getByTestId('stop')).toHaveCount(0)
       await expect(b.getByTestId('send-later')).toBeVisible()
-      await expect(b.getByTestId('composer-input')).toHaveValue('나도 물어볼게')
+      await expect(b.getByTestId('composer-input')).toHaveValue('@트리나 나도 물어볼게')
       await expect(b.getByTestId('composer-input')).toHaveAccessibleDescription(/Olga님의 질문에 답하는 중이에요/)
       // the question appears for him (read again when the turn started), and the answer as it is written (QA TC-4961,
       // docs/decisions/20261118-shared-chat-live-answers.md): the first half while it is still running
@@ -618,12 +639,12 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(hold).toHaveCount(0)
       await expect(b.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done')
       await expect(b.getByTestId('assistant-message').last()).toContainText('출시는 다음 주 화요일이에요')
-      await expect(b.getByTestId('composer-input')).toHaveValue('나도 물어볼게')
+      await expect(b.getByTestId('composer-input')).toHaveValue('@트리나 나도 물어볼게')
       await expect(b.getByTestId('send')).toBeEnabled()
       await b.getByTestId('composer-input').fill('')
 
       // the read card: Olga's to answer, Bob sees that it waits for her
-      await page.getByTestId('composer-input').fill('readcard 3분기 숫자 알려 줘')
+      await page.getByTestId('composer-input').fill('@트리나 readcard 3분기 숫자 알려 줘')
       await page.getByTestId('send').click()
       const card = page.getByTestId('ask-card')
       await expect(card).toHaveAttribute('data-origin', 'server')
@@ -643,7 +664,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(b.getByTestId('assistant-message').last()).toContainText('3분기 금액은 100이에요')
 
       // answered no: the step says it was not read, and the answer does without it
-      await page.getByTestId('composer-input').fill('readcard 다시 3분기')
+      await page.getByTestId('composer-input').fill('@트리나 readcard 다시 3분기')
       await page.getByTestId('send').click()
       await page.getByTestId('ask-card').getByTestId('ask-no').click()
       await expect(page.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done')
@@ -663,12 +684,12 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(b.getByTestId('assistant-message')).toHaveAttribute('data-status', 'done')
 
       // Olga's question runs; Bob attaches a file from his computer and says "이것도": it waits under the conversation
-      await page.getByTestId('composer-input').fill('hold 일정표 다시 봐 줘')
+      await page.getByTestId('composer-input').fill('@트리나 hold 일정표 다시 봐 줘')
       await page.getByTestId('send').click()
       await expect(b.getByTestId('composer-hold')).toBeVisible()
       await b.getByTestId('file-input').setInputFiles({ name: 'plan-v2.zip', mimeType: 'application/zip', buffer: Buffer.from('PK\u0005\u0006' + '\u0000'.repeat(18)) })
       await expect(b.getByTestId('shared-upload-line')).toBeVisible()
-      await b.getByTestId('composer-input').fill('이것도')
+      await b.getByTestId('composer-input').fill('@트리나 이것도')
       // (a phone makes a new line with Enter: the clock button queues it there)
       if (vp.phone) await b.getByTestId('send-later').click()
       else await b.getByTestId('composer-input').press('Enter')
@@ -679,17 +700,17 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(outbox.getByTestId('outbox-status')).toHaveText('답이 끝나면 보낼게요.')
       await expect(b.getByTestId('composer-input')).toHaveValue('')
       // Olga sees only that one message waits, never its text or file
-      await expect(page.getByTestId('outbox-others')).toHaveText('다른 사람 1명의 메시지가 보내기를 기다리고 있어요.')
+      await expect(page.getByTestId('outbox-others')).toHaveText('1명 대기 중')
       await expect(page.getByText('이것도')).toHaveCount(0)
       await expect(page.getByText('plan-v2.zip')).toHaveCount(0)
       await audit(b, 'queued in a shared chat')
       // Olga queues one too, after Bob; the server sends Bob's first
-      await page.getByTestId('composer-input').fill('그리고 요약도')
+      await page.getByTestId('composer-input').fill('@트리나 그리고 요약도')
       // (a phone makes a new line with Enter: the clock button queues it there)
       if (vp.phone) await page.getByTestId('send-later').click()
       else await page.getByTestId('composer-input').press('Enter')
       await expect(page.getByTestId('outbox').getByTestId('outbox-text')).toHaveText('그리고 요약도')
-      await expect(b.getByTestId('outbox-others')).toHaveText('다른 사람 1명의 메시지가 보내기를 기다리고 있어요.')
+      await expect(b.getByTestId('outbox-others')).toHaveText('1명 대기 중')
       // a reload keeps Bob's waiting message, still waiting for the answer
       await b.reload()
       await expect(b.getByTestId('outbox').getByTestId('outbox-text')).toHaveText('이것도')
@@ -854,7 +875,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
         ? r.fulfill({ status: 409, json: { error: { code: 'conflict', message: 'Bob님의 질문에 답하는 중이에요. 끝나면 보낼 수 있어요.', params: { reason: 'shared_chat_busy' } } } })
         : r.fallback())
       expect((await post(b, `/api/chats/${chatId}/messages`, { content: 'hold 일정표 다시 봐 줘', clientMessageId: uuidv7() })).status()).toBe(202)
-      await page.getByTestId('composer-input').fill('하나 더')
+      await page.getByTestId('composer-input').fill('@트리나 하나 더')
       // (once this window has heard of Bob's turn, the button is "send when the answer is done")
       await page.getByTestId('send').or(page.getByTestId('send-later')).click()
       await expect(page.getByTestId('outbox').getByTestId('outbox-text')).toHaveText('하나 더')

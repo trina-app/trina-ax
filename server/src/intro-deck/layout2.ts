@@ -16,7 +16,7 @@ import { drawFigure, hub, layers, type Box, type ChartInk, type FigEnv, type Gri
 import { PIC_RULES, type DeckLogo, type DeckOut, type Focus, type Item, type PicInfo, type SlideOut } from './layout'
 import { lookFor2, type G2, type Look2 } from './look'
 import { mix } from '../promo-video/colors'
-import { width, type Role } from './text'
+import { width, type Role } from '../artifacts/engine/text'
 
 /** A checked round-2 deck: the outline's choices and the slides as the AI filled them (trimmed, pictures by team
  * path), the accents sanitized and coloured, and the review's mechanical fixes. */

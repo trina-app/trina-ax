@@ -221,31 +221,31 @@
   },
   "artifacts": {
     "chrome-headless-shell": {
-      "version": "157.0.8103.38",
-      "for": "Chrome for Testing, Stable channel (googlechromelabs.github.io/chrome-for-testing). Google publishes no checksums: the sha256 are of the files downloaded on 2026-11-07. Installed in /opt/trina/chrome-headless-shell/<version>/<dir> on Linux and <prefix>/browser/chrome-headless-shell/<version>/<dir> on an office Mac, with a link current",
+      "version": "159.0.8154.59",
+      "for": "Chrome for Testing, Stable channel (googlechromelabs.github.io/chrome-for-testing). Google publishes no checksums: the sha256 are of the files downloaded on 2026-12-08. Installed in /opt/trina/chrome-headless-shell/<version>/<dir> on Linux and <prefix>/browser/chrome-headless-shell/<version>/<dir> on an office Mac, with a link current",
       "platforms": {
         "linux-amd64": {
-          "url": "https://storage.googleapis.com/chrome-for-testing-public/157.0.8103.38/linux64/chrome-headless-shell-linux64.zip",
-          "sha256": "deafffa74660b34853a4119c361fd427ac8c9fcb62db51ddb8a797cd83a4ba2d",
-          "size": 128168542,
+          "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-headless-shell-linux64.zip",
+          "sha256": "175781202ddace36fc99c5f7ea3d610bb43a6e0bebe318ac61fd4480b0d3f693",
+          "size": 131910365,
           "dir": "chrome-headless-shell-linux64"
         },
         "linux-arm64": {
-          "url": "https://storage.googleapis.com/chrome-for-testing-public/157.0.8103.38/linux-arm64/chrome-headless-shell-linux-arm64.zip",
-          "sha256": "b9b910a57b2a15eb3e55000a2339f93a973934a413ebfc6e585a50ec6c42fd6c",
-          "size": 128171139,
+          "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux-arm64/chrome-headless-shell-linux-arm64.zip",
+          "sha256": "d5ab64c278bdc6902aa45101a5b35901436e6f1334c4792a5272a1f1976f1359",
+          "size": 130026028,
           "dir": "chrome-headless-shell-linux-arm64"
         },
         "darwin-arm64": {
-          "url": "https://storage.googleapis.com/chrome-for-testing-public/157.0.8103.38/mac-arm64/chrome-headless-shell-mac-arm64.zip",
-          "sha256": "e6a6b13551aa12f951d0891d79282606b13742837c8fa0505e1272bae116ce82",
-          "size": 104773711,
+          "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/mac-arm64/chrome-headless-shell-mac-arm64.zip",
+          "sha256": "ecc6d4de24a3b0319fd1c6b7c284d05c6798ce4649c4b74a7d657fd6ad1b4c3b",
+          "size": 105776399,
           "dir": "chrome-headless-shell-mac-arm64"
         },
         "darwin-amd64": {
-          "url": "https://storage.googleapis.com/chrome-for-testing-public/157.0.8103.38/mac-x64/chrome-headless-shell-mac-x64.zip",
-          "sha256": "79821745d0a72d2ba752d981284ed0a9e6fa320dad133596941a17dba6186de3",
-          "size": 110442262,
+          "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/mac-x64/chrome-headless-shell-mac-x64.zip",
+          "sha256": "a4d6ed656087e7465f2a72a59878680497b3b1771c38fa10292b576bd0bc6566",
+          "size": 112067380,
           "dir": "chrome-headless-shell-mac-x64"
         }
       }

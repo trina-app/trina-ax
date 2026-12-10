@@ -11,7 +11,7 @@ import { pageToAttach } from './panel-page'
 import type { PanelCard, PanelCardAnswer, PanelChat, PanelEngine, PanelEvent, PanelMessage } from './panel-engine'
 import { TrinaEngine } from './panel-trina'
 import { LocalEngine } from './panel-local'
-import { t, uiLanguage, useLocale } from './i18n'
+import { plainSpaces, t, uiLanguage, useLocale } from './i18n'
 import { parse, stepLine, withoutImages, type Block, type Inline } from './panel-md'
 import { icon, type IconName } from './panel-icons'
 import { SMALL_UPLOAD_MAX } from '../../shared/src/api/common'
@@ -521,7 +521,7 @@ function emptyNode(): HTMLElement {
     el('img', { cls: 'mark', src: 'icons/icon-48.png', alt: '' }),
     el('h1', { textContent: t('panelEmptyTitle') }),
     ...(shown ? [el('ul', { cls: 'starters' }, ...(['panelStarter1', 'panelStarter2', 'panelStarter3'] as const).map((k) => {
-      const b = el('button', { type: 'button', cls: 'starter', disabled: engine.state().ready !== true, onclick: () => void send(t(k)) }, el('span', { textContent: t(k) }), icon('arrowRight', 'sm'))
+      const b = el('button', { type: 'button', cls: 'starter', disabled: engine.state().ready !== true, onclick: () => void send(plainSpaces(t(k))) }, el('span', { textContent: t(k) }), icon('arrowRight', 'sm'))
       b.dataset.testid = 'panel-starter'
       return el('li', {}, b)
     }))] : []))

@@ -6,6 +6,7 @@ import type { Database } from 'bun:sqlite'
 import { inQuietHours, roomLevel, type Room, type RoomAlertSettings, type RoomNotifyLevel } from '@mycel/shared/api'
 import { teamTimeZone } from '../admin/settings'
 import { getPreferences, type Preferences } from '../notifications/preferences'
+import { slackLinked } from '../integrations/slack/notice-delivery'
 
 /** Realtime notice to a person's windows: what decides their room alerts changed (their preferences, or the team's time
  * zone); the web app reads its rooms list again (each room's level, the quiet hours and the zone). Carries nothing. */
@@ -22,8 +23,10 @@ export function roomNotifyOut(kind: string, m: { muted: number; notify_level?: s
   return { own, byDefault, level: own ?? byDefault }
 }
 /** What the app needs besides the levels to decide its sound (GET /api/rooms `alerts`). */
-export function alertSettings(db: Database, prefs: Preferences): RoomAlertSettings {
-  return { threadReplies: prefs.roomThreadReplies, quietHours: prefs.quietHours, timeZone: teamTimeZone(db), messagePreview: prefs.messagePreview }
+export function alertSettings(db: Database, prefs: Preferences, userId?: string): RoomAlertSettings {
+  // my notices go to my Slack DM (integrations/slack/notice-delivery.ts): the app rings for none of them
+  const slackDelivery = !!userId && prefs.delivery === 'slack' && slackLinked(db, userId)
+  return { threadReplies: prefs.roomThreadReplies, quietHours: prefs.quietHours, timeZone: teamTimeZone(db), messagePreview: prefs.messagePreview, ...(slackDelivery ? { slackDelivery: true } : {}) }
 }
 /** Set my level for a room (null: my default), muted in step. */
 export function setOwnLevel(db: Database, roomId: string, userId: string, level: RoomNotifyLevel | null) {

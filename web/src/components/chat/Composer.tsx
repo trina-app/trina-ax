@@ -36,9 +36,9 @@
 // alone: send waits and a quiet line under the box says what to add.
 import { draftBaseKey, prefilled, type Provenance } from '../../lib/provenance'
 import clsx from 'clsx'
-import { Hourglass, ChevronDown } from 'lucide-react'
+import { Hourglass, Zap } from 'lucide-react'
 import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
-import { isUuid7, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, type Attachment, type Effort, type EngineId } from '@mycel/shared/api'
+import { isUuid7, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, nearestEffort, type Attachment, type Effort, type EngineId, type ReplyQuote, type UserRef } from '@mycel/shared/api'
 import { errorText, isApiError, isConnectionError } from '../../lib/api'
 import { textOverLimit } from '../../lib/longPaste'
 import { waitForUpdate, waitsForUpdate } from '../../lib/serverUpdating'
@@ -54,12 +54,12 @@ import { useLocale, useT } from '../../i18n'
 import { useMe } from '../../store/session'
 import { ComposerFileList, SharedUploadLine, useComposerFiles, useFileDrop } from './ComposerFiles'
 import { useDropTarget } from '../FileDropZone'
-import { EFFORT_KEY, EffortRow, engineModelLabel, EngineOptions, onlyModels, showsEnginePicker, type EnginePick } from './EngineMenu'
+import { LEVEL_KEY, onlyModels, showsEnginePicker } from './EngineMenu'
+import { levelsFor, ModelPicker, pickerButtonText } from './ModelPicker'
 import { useEngines } from '../../store/engines'
 import { useMediaQuery } from '../ui'
 import { useSaysConnection } from '../LoadError'
 import { useSkillMenu } from './SkillMenu'
-import { EngineSheet } from './EngineSheet'
 import { useSecretHold } from './SecretWarning'
 import { SkillChip } from './SkillChip'
 import { TokenLayer, useRoomRefMenu } from './RoomRefMenu'
@@ -70,15 +70,24 @@ import { ComposerShell, fieldPad } from '../composer/ComposerShell'
 import { composerHint } from '../composer/hint'
 import type { Unsent } from '../composer/ComposerNotices'
 import { AutoModePill, autoModeSaved } from './AutoModePill'
-import { usePopoverFit } from '../../lib/popoverFit'
 import { useDemoOut } from '../../store/demo'
 import { desktop } from '../../lib/desktop'
+import { aiName } from '../../lib/tabs'
+import { callsAi } from '@mycel/shared'
+import { AiCallButton, AiCallCue, ReplyChip } from './GroupChat'
+import { useChatMentionMenu } from './ChatMentionMenu'
 
 /** effort: the depth (빠르게 · 보통 · 꼼꼼하게); undefined / null = not chosen (the person's or the team's default) */
 export interface EngineChoice { engine: EngineId | undefined; model: string | null | undefined; effort?: Effort | null }
 /** `prepareDraft`: text the app puts in the box (lib/provenance.ts: `base`, the app's own words, by default all of
- * `request`; the person's own message taken back: '') */
-export interface ComposerHandle { prepareDraft: (request: string, base?: string) => void; focus: () => void }
+ * `request`; the person's own message taken back: '').
+ * `callAi`: "@Trina " at the start of the box (a reply to her answer), unless the text calls her already. */
+export interface ComposerHandle { prepareDraft: (request: string, base?: string) => void; focus: () => void; callAi: () => void }
+/** A shared chat as a group chat (docs/decisions/20261210-group-chat-at-only.md): "@Trina" in the text sends it to her,
+ * anything else goes to people. `ai`: Trina may be called here (a guest whose AI is off writes to people only: no
+ * "@Trina" in the list, no ✦ button); the message a reply quotes (its chip above the text); who "@" may mention (the
+ * people who see the chat now). */
+export interface ComposerGroup { ai: boolean; replyTo: ReplyQuote | null; onCancelReply: () => void; people: readonly UserRef[]; meId: string }
 
 
 export default function Composer({
@@ -113,7 +122,7 @@ export default function Composer({
   tools,
   aiBand = false,
   reportBox = false,
-  autoPill: autoPillOn = true,
+  group,
 }: {
   ref?: Ref<ComposerHandle>
   /** chat id, or "new" / "project:<id>" for a chat not created yet */
@@ -123,8 +132,10 @@ export default function Composer({
   running: boolean
   /** the box of an AI chat has no "@" people, also when it is shared or a project's: a person is mentioned in a
    * thread under an AI answer (docs/decisions/20261122-ai-session-no-main-mention.md) */
-  /** `provenance`: what of `text` the app put in the box (lib/provenance.ts) */
-  onSend: (text: string, attachments: Attachment[], provenance: Provenance) => Promise<void>
+  /** `provenance`: what of `text` the app put in the box (lib/provenance.ts). `plain`: the same message as people read
+   * it, without the AI's tokens (a "#" room by its name as the box shows it, a skill chip by its title): what a group
+   * chat sends to people (pages/Chat.tsx onBoxSend) */
+  onSend: (text: string, attachments: Attachment[], provenance: Provenance, plain?: string) => Promise<void>
   /** the AI waits for the answer to its question in this chat: sending answers it with the text */
   /** `onAnswer`: the box's text answers the AI's question, with what of it the app put there (lib/provenance.ts) */
   answering?: { question: string; onAnswer: (a: { text: string; provenance: Provenance }) => Promise<void> }
@@ -183,8 +194,8 @@ export default function Composer({
   aiBand?: boolean
   /** the desktop app puts its run card just above this box: tell it where the box is (an AI chat's box only) */
   reportBox?: boolean
-  /** false: no auto mode pill (a Local Claude Code chat has its own mode control in `tools`) */
-  autoPill?: boolean
+  /** a shared chat drawn as a group chat: the switch, the reply's chip, "@" people (ComposerGroup) */
+  group?: ComposerGroup
 }) {
   const t = useT()
   const locale = useLocale()
@@ -214,6 +225,30 @@ export default function Composer({
   const roomMenu = useRoomRefMenu({ text, setText, input: taRef, initial: initial.picked, enabled: confidential === false && !answering })
   const wired = roomMenu.wire(text)
   const tokens = roomMenu.ranges.length > 0
+  // "@" in a group chat's box: Trina first, then the people who see the chat (ChatMentionMenu.tsx); not while the box
+  // answers the AI's question
+  const mention = useChatMentionMenu({ text, setText, input: taRef, people: group?.people ?? [], meId: group?.meId ?? '', enabled: !!group && !answering, ai: !!group?.ai })
+  // where this send goes as the box shows it: to people unless the text calls Trina (shared/src/chat-send-route.ts)
+  // (her name in every language counts: shared AI_CALL_NAMES; the UI's own too)
+  const aiNames = [aiName(t), t('rooms.aiName')]
+  const calling = !!group && callsAi(text, aiNames)
+  const toPeople = !!group && (!group.ai || !calling)
+  /** "@Trina " in the box: at the start (a reply to her answer) or at the caret (the ✦ button), unless it calls her already */
+  const callAi = (where: 'start' | 'caret') => {
+    const el = taRef.current
+    if (!callsAi(text, aiNames)) {
+      const call = `@${aiName(t)} `
+      const at = where === 'start' ? 0 : el?.selectionStart ?? text.length
+      const before = text.slice(0, at)
+      const pad = before && !/\s$/.test(before) ? ' ' : ''
+      const next = before + pad + call + text.slice(at).replace(/^ /, '')
+      setText(next)
+      const caret = where === 'start' ? next.length : (before + pad + call).length
+      requestAnimationFrame(() => { taRef.current?.focus(); taRef.current?.setSelectionRange(caret, caret) })
+      return
+    }
+    requestAnimationFrame(() => focusAtEnd(taRef.current))
+  }
   const [scrollTop, setScrollTop] = useState(0)
   const [error, setError] = useState<string | null>(null)
   // the error that is the AI limit used up: a known state, shown as a calm notice, never in red (owner rule; QA TC-2491)
@@ -245,7 +280,6 @@ export default function Composer({
   const inZone = useDropTarget({ files: (all, folders) => void addFiles(all, folders), refusal: () => noComputer ?? (live.length >= MESSAGE_ATTACHMENTS_MAX ? t('composer.tooMany', { n: MESSAGE_ATTACHMENTS_MAX }) : null) })
   const { drag: dragOver, refusal: dropRefused, dropProps } = useFileDrop({ files: inZone ? undefined : (all, folders) => void addFiles(all, folders), teamPath: (path) => void addTeamFiles([{ path }]), refusal: (kind) => (kind === 'files' ? noComputer : null) })
   const drag = dragOver && !dropRefused
-  const [engineMenu, setEngineMenu] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   // the desktop app's run card goes just above the box (docs/decisions/20261206-terminal-pane-removed.md): where the
   // box is, whenever it moves or changes size; none once the box is gone. The app takes only part of it
@@ -268,11 +302,6 @@ export default function Composer({
     window.addEventListener('resize', send)
     return () => { ro.disconnect(); window.removeEventListener('resize', send); bridge.composerBox(null) }
   }, [reportBox])
-  // a computer's engine list: a click outside it or Escape closes it (a phone's is a sheet: EngineSheet)
-  const engineButtonRef = useRef<HTMLButtonElement>(null)
-  const engineListRef = useRef<HTMLUListElement>(null)
-  // above the button when it fits, else below, capped to the room (lib/popoverFit: the box high on Home cut its top off)
-  const engineFit = usePopoverFit(engineMenu, engineButtonRef, engineListRef, 384)
   const voice = useVoiceInput({
     input: taRef,
     root: rootRef,
@@ -285,7 +314,7 @@ export default function Composer({
     chatId: voiceChatId,
     blocked: voiceBlockedHere(me, confidential),
     enabled: mic === 'on' && !sending,
-    menuOpen: skillMenu.open || roomMenu.open,
+    menuOpen: skillMenu.open || roomMenu.open || mention.open,
     onError: setError,
     afterFocus: roomMenu.track,
   })
@@ -305,7 +334,10 @@ export default function Composer({
     focus() {
       taRef.current?.focus()
     },
-  }), [running, sending, voice.busy])
+    callAi() {
+      callAi('start')
+    },
+  }), [running, sending, voice.busy, text])
 
   useEffect(() => writeDraft(userId, draftId, wired), [userId, wired, draftId])
   useEffect(() => writeDraft(userId, baseKey, base), [userId, base, baseKey])
@@ -320,7 +352,7 @@ export default function Composer({
   const phone = useMediaQuery('(max-width: 767.98px)')
   // free roam with the questions used up: the box says so itself (HN QA 12-05: it kept "Ask anything" while it did not send)
   const demoOut = useDemoOut()
-  const hint = demoOut ? t('demo.free.outPlaceholder') : composerHint(t, { transcribing: transcribing ? voice.transcribingText : null, answering: !!answering, waiting: running || later, choice: choiceWaiting, own: placeholder ?? t('composer.placeholder'), phone })
+  const hint = demoOut ? t('demo.free.outPlaceholder') : group && !transcribing && !answering ? t(group.ai ? 'chat.group.placeholder' : 'chat.group.placeholderPeople', { ai: aiName(t) }) : composerHint(t, { transcribing: transcribing ? voice.transcribingText : null, answering: !!answering, waiting: running || later, choice: choiceWaiting, own: placeholder ?? t('composer.placeholder'), phone })
   // back after a recording: the newest words in sight, as they were while recording
   useEndAfterRecording(taRef, voice.recording, voice.busy, text)
 
@@ -340,25 +372,6 @@ export default function Composer({
     if (said) setText((cur) => (cur.trim() ? `${cur.trimEnd()}\n${said}` : said))
   }), [draftId])
 
-  useEffect(() => {
-    if (!engineMenu) return
-    const close = (e: PointerEvent) => {
-      const at = e.target as Node
-      if (!engineListRef.current?.contains(at) && !engineButtonRef.current?.contains(at)) setEngineMenu(false)
-    }
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.preventDefault()
-      setEngineMenu(false)
-      engineButtonRef.current?.focus()
-    }
-    document.addEventListener('pointerdown', close)
-    document.addEventListener('keydown', key)
-    return () => {
-      document.removeEventListener('pointerdown', close)
-      document.removeEventListener('keydown', key)
-    }
-  }, [engineMenu])
   // the request alone, nothing of the person's own after it yet (a file attached is their text: it can go, but not one
   // whose upload failed, which is not sent)
   const waiting = !!waitsFor && !answering && !ready.length && text.trim() === waitsFor.text.trim()
@@ -374,7 +387,7 @@ export default function Composer({
   // a free-roam demo whose AI is used up (store/demo.ts): nothing goes to the AI any more; one line under the box says so
   const canSend = demoOut ? false : answering
     ? !sending && !voice.busy && text.trim().length > 0
-    : !hold && !blocked && !waiting && !sending && !uploading && !voice.busy && (text.trim().length > 0 || ready.length > 0 || !!chosen)
+    : (!hold || toPeople) && !blocked && !waiting && !sending && !uploading && !voice.busy && (text.trim().length > 0 || ready.length > 0 || !!chosen)
 
   // onClick hands submit the click event: "Send anyway" goes through send(true)
   const submit = () => send(false)
@@ -418,10 +431,13 @@ export default function Composer({
     try {
       // an Auto mode choice still being saved: the turn starts with it (AutoModePill)
       await autoModeSaved()
-      await onSend(body, atts, prefilled(base))
+      // (a group chat's box, to people: the words as the box shows them, never a room's id token or a "/name" command)
+      if (group) await onSend(body, atts, prefilled(base), chosen ? `${chosen.title} ${text}`.trimEnd() : text)
+      else await onSend(body, atts, prefilled(base))
       setText('')
       setBase('')
       roomMenu.reset()
+      mention.reset()
       setChosen(null)
       writeDraft(userId, draftId, '')
       clearSent()
@@ -458,22 +474,32 @@ export default function Composer({
   // the depth (빠르게 · 보통 · 꼼꼼하게): a row under the models when the engine takes one; the button names it only when it
   // is not 보통 ("Claude · Opus · 꼼꼼하게")
   const takesEffort = useEngines((s) => s.effort)
+  const effortLevels = useEngines((s) => s.efforts)
   const billing = useEngines((s) => s.billing)
   const teamEffort = useEngines((s) => s.defaultEffort)
   const teamEngine = useEngines((s) => s.defaultEngine)
   const effortOn = !!takesEffort[engine.engine ?? teamEngine]
-  const effortNow: Effort = engine.effort ?? teamEffort ?? 'normal'
-  const pickModel = pick && ((p: EnginePick) => pick({ ...p, ...(engine.effort !== undefined ? { effort: engine.effort } : {}) }))
-  const pickEffort = pick && ((e: Effort) => pick({ engine: engine.engine, model: engine.model, effort: e }))
-  const effortWord = effortOn && effortNow !== 'normal' ? t(EFFORT_KEY[effortNow]) : null
-  const engineLabel = (engine.engine ? engineModelLabel(engine.engine, shownModel) : t('composer.defaultEngine')) + (effortWord ? ` · ${effortWord}` : '')
+  // the level the engine takes: the picker's tick and the button
+  const levels = levelsFor(engine.engine ?? teamEngine, effortLevels)
+  const effortNow: Effort | null = effortOn ? nearestEffort(engine.effort ?? teamEffort ?? 'normal', levels) : null
+  // the button: the engine's mark, "<model> · <level>" as in T3 Code ("Opus 5.5 · High")
+  const engineLabel = pickerButtonText({ engine: engine.engine, model: engine.model, models, level: effortNow && (engine.engine || engine.effort) ? t(LEVEL_KEY[effortNow]) : null, fallback: t('composer.defaultEngine') })
+  void shownModel
   // the text on top and one row under it inside the box (ComposerToolbar: + and the box's choices on the left, the
   // engine, the mic and send on the right), as in the AI apps' boxes (QA TC-1400): every computer, and a phone whenever the box has more
   // than + and send (Home's card, the engine picker, a team project's who-sees chip). A phone's plain chat box keeps
   // one line (+ · text · mic · send), with nothing under or beside it either
   // the auto mode pill (AutoModePill): while the team lets this person use it, never in a confidential chat
-  const autoPill = autoPillOn && me?.team?.autoMode && confidential !== true ? <AutoModePill shared={!!sharedUploads} /> : null
-  const stacked = !phone || !!card || !!pick || !!tools || !!autoPill
+  const autoOn = !!me?.team?.autoMode && confidential !== true
+  const autoPillNode = autoOn ? <AutoModePill shared={!!sharedUploads} /> : null
+  // with the picker, the permission mode (the server engine's Auto) is in its footer and the button carries a small
+  // read-only mark of it, as in T3 Code; without one, only a small "자동" tag in the row while Auto is on (the same
+  // switch; docs/decisions/20261209-simple-member-ui.md)
+  const pickerFooter = !pick ? undefined : autoPillNode ?? undefined
+  const mark = !pick ? null
+    : autoPillNode && me?.user?.autoMode === true ? <Zap size={12} aria-hidden className="shrink-0 text-accent" data-testid="auto-mode-mark" /> : null
+  const autoPill = !pick && autoOn ? <AutoModePill shared={!!sharedUploads} tag /> : null
+  const stacked = !phone || !!card || !!pick || !!tools || (!!autoPill && me?.user?.autoMode === true) || !!group
 
   // attach: the + every message box has (composer/AttachMenu.tsx: its small menu on a computer, the attach sheet on a
   // phone); team files go on by reference
@@ -498,32 +524,11 @@ export default function Composer({
 
   // the engine picker in the box's row: on a phone the choices as a sheet (a tap outside, Escape or Back closes it),
   // named for what it does and what is chosen ("AI 고르기, 지금: 기본 AI"); on a computer the small list
-  const enginePicker = pick && (phone ? (
-    <EngineSheet engines={engines ?? []} models={models} current={engine} onPick={pickModel!} label={engineLabel} name={t('composer.engineNow', { engine: engineLabel })} title={t('composer.engine')} testId="engine-picker" look="pill" modelsOnly={modelsOnly}
-      billing={billing} effort={effortOn && pickEffort ? { value: effortNow, onPick: pickEffort } : undefined} />
-  ) : (
-    <div className="relative">
-      <button ref={engineButtonRef} type="button" aria-haspopup="listbox" aria-expanded={engineMenu} onClick={() => setEngineMenu((v) => !v)} className="touch-hit flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-ink" data-testid="engine-picker">
-        {engineLabel} <ChevronDown size={13} aria-hidden />
-      </button>
-      {engineMenu && (
-        <ul ref={engineListRef} role="listbox" aria-label={t('composer.engine')} style={engineFit.style} data-side={engineFit.side} className="absolute right-0 z-30 w-64 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-lg" onMouseLeave={() => setEngineMenu(false)} data-testid="engine-list">
-          <EngineOptions
-            engines={engines ?? []}
-            models={models}
-            current={engine}
-            modelsOnly={modelsOnly}
-            billing={billing}
-            onPick={(p) => {
-              setEngineMenu(false)
-              pickModel!(p)
-            }}
-          />
-          {effortOn && pickEffort && <li role="presentation"><EffortRow value={effortNow} onPick={pickEffort} /></li>}
-        </ul>
-      )}
-    </div>
-  ))
+  const enginePicker = pick && (
+    <ModelPicker engines={engines ?? []} models={models} current={engine} onPick={pick} modelsOnly={modelsOnly} billing={billing} efforts={effortLevels}
+      teamEffort={teamEffort} defaultEngine={teamEngine} footer={pickerFooter} mark={mark} phone={phone} pill={phone}
+      label={engineLabel} name={t('composer.engineNow', { engine: engineLabel })} />
+  )
 
   // under the box: what a request still waits for, or why nothing is sent, as a status line (every width); else the
   // computer's note (the chat's "AI can make mistakes" and who sees it), and on a phone who sees the chat
@@ -555,9 +560,14 @@ export default function Composer({
       top={<>
         <ComposerFileList files={files} onRemove={removeFile} className="px-4 pt-3" />
         {sharedUploads && <SharedUploadLine files={files} audience={sharedUploads.audience} kind={sharedUploads.kind} className="px-4 pt-2" />}
+        {/* a reply's quote (a group chat): above the text, ✕ takes it away */}
+        {group?.replyTo && <ReplyChip q={group.replyTo} toAi={group.ai && calling} onCancel={group.onCancelReply} />}
+        {/* where it goes, while the text calls Trina: "✦ Trina will answer"; a guest whose AI is off: she can't be called */}
+        {calling && <AiCallCue can={group.ai} />}
         {!voice.recording && <>
           {skillMenu.menu}
           {roomMenu.list}
+          {mention.list}
           {/* answering the AI's open question: the placeholder says so and the card is right above, so no line naming
               the question again (QA TC-ask1-18), and no line about secrets (owner 2026-12-02: the AI types the passwords
               and codes the person gives, like Claude) */}
@@ -582,8 +592,9 @@ export default function Composer({
           onText={(v) => {
             setText(v)
             roomMenu.track()
+            mention.track()
           }}
-          keys={(e) => skillMenu.onKeyDown(e) || roomMenu.onKeyDown(e)}
+          keys={(e) => skillMenu.onKeyDown(e) || roomMenu.onKeyDown(e) || mention.onKeyDown(e)}
           voice={voice}
           onSend={submit}
           pad={pad}
@@ -593,6 +604,10 @@ export default function Composer({
           aria-label={t('composer.label')}
           aria-describedby={!answering && (hold || note) ? `${answeringId}-hold` : undefined}
           {...roomMenu.inputProps}
+          {...(mention.open ? mention.inputProps : {})}
+          onSelect={() => { roomMenu.inputProps.onSelect(); mention.track() }}
+          onClick={() => { roomMenu.inputProps.onClick(); mention.track() }}
+          onKeyUp={() => { roomMenu.inputProps.onKeyUp(); mention.track() }}
           onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
           onPaste={onPaste}
           placeholder={hint}
@@ -605,10 +620,13 @@ export default function Composer({
           data-testid="composer-input"
         />
       }
-      start={<>{attachControls}{tools}{autoPill}</>}
+      start={<>{attachControls}{group?.ai && <AiCallButton onCall={() => callAi('caret')} />}{tools}{autoPill}</>}
       end={enginePicker}
       send={answering
         ? { kind: 'answer', can: canSend, sending, onSend: submit, testId: 'send-answer' }
+        // a group chat's message to people goes at once, also while Trina works (no clock)
+        : toPeople
+          ? { kind: 'send', now: true, can: canSend, sending, onSend: submit, testId: 'send' }
         : running || later
           ? { kind: 'later', can: canSend, onSend: submit, testId: 'send-later' }
           : { kind: 'send', can: canSend, sending, onSend: submit, testId: 'send' }}

@@ -31,7 +31,7 @@ tempat untuk seluruh perusahaan, dengan folder yang hanya bisa dibuka sebagian o
 | `skills/` | Semua orang bisa membaca. Pengelola skill yang mengubahnya. |
 | `users/<id>/` | Hanya orang itu sendiri. Owner dan admin pun tidak. |
 
-Folder atau file yang tidak bisa Anda buka tidak terlihat sama sekali: di File, di jawaban AI, di pencarian, pratinjau, riwayat, dan sampah. [Baca tentang file dan izin](../use/files-and-permissions.md).
+Folder atau file yang tidak bisa Anda buka tidak terlihat sama sekali: di Drive, di jawaban AI, di pencarian, pratinjau, riwayat, dan sampah. [Baca tentang file dan izin](../use/files-and-permissions.md).
 
 ## Chat dan proyek
 

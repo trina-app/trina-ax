@@ -118,7 +118,7 @@ describe('the plan and the file service (M2, M3, M4, M5, M10)', () => {
   const has = (rel: string) => fs.existsSync(path.join(A.team, ...rel.split('/')))
   const svc = async () => (await import('../../server/src/team-files/component')).componentC(A.ctx).files
 
-  test('N: a project\'s folder is not renamed, by the AI or on the Files screen, also by an admin who is its member: nothing changes, the project stays', async () => {
+  test('N: a project\'s folder is not renamed, by the AI or in Drive, also by an admin who is its member: nothing changes, the project stays', async () => {
     // a project's own folder stays where it is in projects/ (docs/DECISIONS.md "Project contents only for members"): said
     // before any card, to a member (alice), to the owner who is not one (dana), to an admin who is (carol, below)
     expect(why(plan('alice', { action: 'rename', path: 'projects/falcon', new_name: 'falcon 2026' }))).toContain("a project's own folder stays where it is")
@@ -300,7 +300,7 @@ describe('the plan and the file service (M2, M3, M4, M5, M10)', () => {
     expect(why(plan('alice', { action: 'copy', path: 'projects/falcon/skills/launch', to_folder: 'shared/archive' }))).toContain('only single files are copied out')
   })
 
-  test('O and M5: a project\'s folder never leaves projects/; its skills folder moved out: each skill recorded as switched off, told to who reads the project; the Files screen too', async () => {
+  test('O and M5: a project\'s folder never leaves projects/; its skills folder moved out: each skill recorded as switched off, told to who reads the project; Drive too', async () => {
     // a project's own folder stays in projects/ (docs/DECISIONS.md "Project contents only for members"): by the AI and on
     // the Files screen, also for an admin who is a member and writes all of it; nothing moves, nothing is switched off
     const out: FolderActionInput = { action: 'move', path: 'projects/falcon', to_folder: 'shared/archive' }
@@ -619,7 +619,7 @@ describe('in a chat: the card, its answer, and what the AI is told', () => {
     const r = await turn('carol', fake(sf({ action: 'copy', path: 'users/carol/logo.png', to_folder: 'skills/ops' })))
     expect(r.cards).toEqual([])
     expect(r.content).toContain('does not put pictures, media or any other file that is not text into a skill folder')
-    expect(r.content).toContain('스킬 폴더에 그림을 넣으려면 파일 화면에서 직접 올려 주세요.')
+    expect(r.content).toContain('스킬 폴더에 그림을 넣으려면 드라이브에서 직접 올려 주세요.')
     expect(has('skills/ops/logo.png')).toBe(false)
   })
 
@@ -674,7 +674,7 @@ describe('in a chat: the card, its answer, and what the AI is told', () => {
     expect(has('skills/report.pdf')).toBe(true)
   })
 
-  test('the file tools point at skill_files, move_skill and the Files screen', async () => {
+  test('the file tools point at skill_files, move_skill and Drive', async () => {
     const r = await turn('carol', fake({ tool: 'rename_file', args: { path: 'groups/marketing', new_name: 'marketing-x' }, sayResult: true }))
     expect(r.content).toContain('skill_files does three things behind one card')
     expect(r.content).toContain('use move_skill: to move it, or with keep: true')

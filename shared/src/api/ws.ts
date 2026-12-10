@@ -18,7 +18,7 @@ import { ApiErrorBody, ErrorCode, RelPath } from './common'
 import { AppBrowserCall, AppBrowserResult } from './browser-app'
 import { LocalCall, LocalResult } from './local-apps'
 import { ChromeComputerAnswer, ChromeComputerAsk } from './chrome-computer'
-import { ArtifactSummary, ArtifactType, Attachment, Chat, ChatQueue, ChatThreadReply, ChatThreadSummary, Job, JobKind, Memory, Message, MessageStatus, QueueHeld, Step, UserRef } from './entities'
+import { ArtifactSummary, ArtifactType, Attachment, Chat, ChatQueue, PeopleMessage, ChatThreadReply, ChatThreadSummary, Job, JobKind, Memory, Message, MessageStatus, QueueHeld, Step, UserRef } from './entities'
 import { CredentialLogin } from './credentials'
 import { IntegrationAuth, IntegrationScope, RemoteIntegrationKind } from './integrations'
 import { GoogleAppId } from './google-apps'
@@ -197,6 +197,9 @@ export const ConfirmDetail = z.object({
 })
 export type ConfirmDetail = z.infer<typeof ConfirmDetail>
 
+/** The template picker's free-form option (AskUserRequest.templates): "템플릿 없이", the free-form artifact tool */
+export const ASK_TEMPLATE_FREE = 'free'
+
 export const AskUserRequest = z.object({
   kind: z.literal('ask_user'),
   requestId: z.string(),
@@ -214,6 +217,17 @@ export const AskUserRequest = z.object({
     allowText: z.boolean().optional(),
   })).max(4).optional(),
   intro: z.string().optional(),
+  /** the AI asks which artifact template to use (docs/decisions/20261209-artifacts-template-picker.md): every option's
+   * value is a template id the server knows (or `free`, "템플릿 없이"), and the server adds each template's card here
+   * so the app shows a picker (name, kind, a small preview, its layouts) in place of plain buttons. Presentation only:
+   * the options stay what the answer binds to. A client that does not know this shows the options as before. */
+  templates: z.array(z.object({
+    id: z.string().max(60),
+    kind: z.enum(['slides', 'document', 'dashboard']),
+    name: z.string().max(120),
+    /** the template's layout names (slides and dashboards; a document's blocks are the same for every template) */
+    layouts: z.array(z.string().max(60)).max(40),
+  })).max(12).optional(),
   /** when the card closes by itself (the AI then continues without an answer) */
   expiresAt: z.string().optional(),
   /** 'server': a safety check the server raised inside a tool call (an unseen web address, saving where more people
@@ -451,6 +465,12 @@ export const ServerEvent = z.discriminatedUnion('type', [
    * left). Replayed after a reconnect only while I still see the thread (realtime/hub.ts stillVisible). `notice`: this
    * reply gave me a notice (chat/threads.ts sendReply: 'mention' when it mentions me, else 'reply' in a thread I
    * follow), so the desktop app tells it as the Inbox and push do. Absent: no notice for me. */
+  /** a people message of a shared chat changed (docs/decisions/20261210-shared-chat-group-chat.md), to each person who
+   * sees the chat now, as they see it (its quote rendered for them): a new one (`created`), one edited or deleted (the
+   * message as it is now, a stub for a deleted one). No read count (docs/decisions/20261210-group-chat-no-read-count.md).
+   * Replayed after a reconnect only while I still see the chat (realtime/hub.ts stillVisible). `notice`: this message
+   * gave me a notice that may ring ('mention' when it mentions me), so the desktop app tells it. */
+  ev('chat.people', z.object({ chatId: Uuid7, change: z.enum(['created', 'edited', 'deleted']), message: PeopleMessage, notice: z.enum(['mention', 'message']).optional() })),
   ev('chat.thread', z.object({ chatId: Uuid7, rootId: Uuid7, change: z.enum(['reply', 'deleted', 'read']), reply: ChatThreadReply.optional(), replyId: Uuid7.optional(), thread: ChatThreadSummary.nullable(), notice: z.enum(['mention', 'reply']).optional() })),
   /** my list folders changed (made, renamed, reordered, deleted, a chat or room put in or taken out): read them again
    * (GET /api/nav-folders). Only to me, never to anyone else (docs/DECISIONS.md "List folders"). An older page ignores
@@ -570,6 +590,9 @@ export const ClientFrame = z.discriminatedUnion('type', [
     filePath: z.string().min(1).max(LOOKING_PATH_MAX).optional(),
     /** a file link's page (/f/<id>) */
     linkId: z.string().regex(/^[A-Za-z0-9_-]{22}$/).optional(),
+    /** the window is not visible now (another tab in front, minimized): it is not "viewing" the chat for the work
+     * card's who-is-here (server chat/people-messages.ts chatWatchers). Absent: visible (an older app). */
+    hidden: z.literal(true).optional(),
   }),
 ])
 export type ClientFrame = z.infer<typeof ClientFrame>

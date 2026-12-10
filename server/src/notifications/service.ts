@@ -15,6 +15,7 @@ import { readScope } from '../chat/read-scope'
 import { getRow as getIntegration, mayUse as mayUseIntegration, templateCovers } from '../integrations/connections/store'
 import { shareCovers, shareRow } from '../integrations/google-drive/shares'
 import { eventEnabled, getPreferences, roomAlertsChanged, savePreferences } from './preferences'
+import { hasSlackDelivery, queueNoticeDm, slackLinked } from '../integrations/slack/notice-delivery'
 import { cancelPushUser, cancelDisabledPushDeliveries } from './push-events'
 import { goalSkillTitle } from '../onboarding/goal-names'
 import { contributionOf, isEditSuggestion, reviewOf, suggesterName } from '../skills/suggestions'
@@ -23,7 +24,7 @@ import { roomAppLeaverOut, roomAppNoticeOut } from '../rooms/apps/notice'
 import { roomNoticeOut, roomRowOf, roomRowOut, roomRows, type RoomRow } from '../rooms/inbox'
 import { getUser } from '../auth/users'
 import { teamDefaultLocale } from '../admin/settings'
-import { activityTabHas, AI_NOT_READY_WINDOW_MS, GOAL_PEOPLE, MEMBER_WELCOME_DAYS, plainLabel } from '@mycel/shared/api'
+import { activityTabHas, AI_NOT_READY_WINDOW_MS, ANSWER_CODES, GOAL_PEOPLE, MEMBER_WELCOME_DAYS, plainLabel } from '@mycel/shared/api'
 import { handoverNoticeOut, isHandoverEvent, type HandoverEvent } from '../admin/handover-notices'
 import { serviceRequestOut } from '../integrations/service-request-notices'
 import { inPeopleAudience, isPeopleRow } from '../chat/chat-audience'
@@ -34,7 +35,8 @@ import { datedSql } from '../auth/deletion-requests'
 import { REQUEST_SOURCE, parseRequestSource } from '../devenv/request-outcome'
 import { CHAT_ANSWER_COALESCE_MS, CHAT_ANSWER_PUSH_DELAY_MS, CHAT_CARD_PUSH_DELAY_MS, chatOpenFor, type ChatAnswerKind } from './chat-answers'
 import { fileSharesOf } from '../files/shares'
-import { chatMessageLink } from '../chat/message-notices'
+import { confidentialChat } from '../safe-ops/confidential'
+import { chatMessageNoticeOut } from '../chat/message-notices'
 import { accessRequestsOf } from '../chat/access-requests'
 import { CHAT_THREAD_PUSH_DELAY_MS, chatThreadNoticeOut, threadSummaries } from '../chat/threads'
 
@@ -98,13 +100,13 @@ const tableOf = (e: NotificationEventType) => e === 'chat.answer_done' ? 'chat_a
  * that could not start on this server (migration 127), the team's disk filling up (migration 702), and an
  * app in a room that paused for the day (migration 299) and someone who left who still knows an app's address (migration 352)
  * have their own tables, because notification_inbox has a fixed event_type CHECK list and tables are never rebuilt. */
-const NOTICE_TABLES = ['notification_inbox', 'skill_notices', 'dev_env_notices', 'integration_request_notices', 'onboarding_notices', 'team_join_notices', 'onboarding_goal_notices', 'room_notices', 'account_deletion_notices', 'account_deletion_due_notices', 'integration_template_notices', 'drive_share_notices', 'skill_merge_notices', 'credential_change_notices', 'handover_notices', 'project_notices', 'service_request_notices', 'service_request_closed_notices', 'stored_key_file_notices', 'reset_link_notices', 'hosting_notices', 'engine_start_notices', 'storage_notices', 'room_app_notices', 'room_app_leaver_notices', 'chat_answer_notices', 'chat_share_notices', 'file_share_notices', 'chat_thread_notices', 'access_request_notices', 'chat_lost_notices', 'chat_left_notices', 'google_connect_notices', 'group_notices', 'room_added_notices'] as const
+export const NOTICE_TABLES = ['notification_inbox', 'skill_notices', 'dev_env_notices', 'integration_request_notices', 'onboarding_notices', 'team_join_notices', 'onboarding_goal_notices', 'room_notices', 'account_deletion_notices', 'account_deletion_due_notices', 'integration_template_notices', 'drive_share_notices', 'skill_merge_notices', 'credential_change_notices', 'handover_notices', 'project_notices', 'service_request_notices', 'service_request_closed_notices', 'stored_key_file_notices', 'reset_link_notices', 'hosting_notices', 'engine_start_notices', 'storage_notices', 'room_app_notices', 'room_app_leaver_notices', 'chat_answer_notices', 'chat_share_notices', 'file_share_notices', 'chat_thread_notices', 'access_request_notices', 'chat_lost_notices', 'chat_left_notices', 'google_connect_notices', 'group_notices', 'room_added_notices'] as const
 const union = (tables: readonly string[]) => `(${tables.map((t) => `SELECT id,user_id,event_type,source_id,created_at,read_at,suppressed FROM ${t}`).join(' UNION ALL ')})`
 /** A person's message in a chat shared with people (chat_message_notices, migration 436; chat/message-notices.ts; a
  * project's shared chat has none, docs/decisions/20261126-project-chat-mention-only.md): read by id (what a push opens) like every notice, never listed, counted or marked read in
  * Activity: the chat row's number shows it and reading the chat reads it. The main box of an AI chat mentions nobody
  * (docs/decisions/20261122-ai-session-no-main-mention.md): a person is mentioned in a thread under an AI answer. */
-const PUSH_ONLY_TABLES = ['chat_message_notices'] as const
+export const PUSH_ONLY_TABLES = ['chat_message_notices', 'chat_people_notices'] as const
 const INBOX = union([...NOTICE_TABLES, ...PUSH_ONLY_TABLES])
 /** What the Inbox lists and counts besides the rooms' notices, newest first: every other notice. The rooms' notices
  * make rows of their own (rooms/inbox.ts roomRows: mentions and replies in threads I follow, one row per place; from
@@ -115,7 +117,15 @@ const INBOX = union([...NOTICE_TABLES, ...PUSH_ONLY_TABLES])
  * as the rooms' mentions and thread replies are. Activity lists them all together (docs/decisions/20261126-one-activity.md);
  * `only` still splits them for older windows. */
 const CHAT_THREAD_ROW = "event_type='chat.thread_reply'"
-const LISTED = `(${NOTICE_TABLES.filter((t) => t !== 'room_notices' && t !== 'chat_answer_notices').map((t) => `SELECT id,user_id,event_type,source_id,created_at,read_at,suppressed,created_at AS sort_at FROM ${t}`).join(' UNION ALL ')})`
+/** A shared chat's message that mentions me (main-box mentions, docs/decisions/20261210-main-box-mentions.md: a mention
+ * rings like a room mention, with its Activity row): listed from both chat notice tables (chat_notices_all); every other
+ * chat.message notice stays push-only (the chat row's number shows it). */
+const CHAT_MENTIONS = "SELECT id,user_id,event_type,source_id,created_at,read_at,suppressed,created_at AS sort_at FROM chat_notices_all WHERE mention=1 AND kind='message'"
+/** The tables 알림 lists (tests/unit/b-notice-sources.test.ts pins them: dropping one fails): every notice table but
+ * the AI chat answers' (pushed only); room_notices make their own rows (rooms/inbox.ts roomRows). The shared chats'
+ * mentions come on top (CHAT_MENTIONS). */
+export const LISTED_TABLES: readonly string[] = NOTICE_TABLES.filter((t) => t !== 'chat_answer_notices')
+const LISTED = `(${[...LISTED_TABLES.filter((t) => t !== 'room_notices').map((t) => `SELECT id,user_id,event_type,source_id,created_at,read_at,suppressed,created_at AS sort_at FROM ${t}`), CHAT_MENTIONS].join(' UNION ALL ')})`
 /** A notice (alias `n`) whose phone push was cancelled (notifications/away.ts: the person was at Trina; or it was read
  * or no longer wanted) does not hold the next one of its run back: the next message makes a new notice, decided afresh,
  * so one cancelled push never silences the phone for the rest of an unread run (docs/DECISIONS.md "Phone notifications
@@ -230,6 +240,17 @@ export class Notifications {
    * listed in Activity but never counted (room_notices.silent, rooms/inbox.ts COUNTED_SQL). */
   roomNotice(userId: string, event: RoomNoticeEvent, messageId: string, roomId: string, at = new Date().toISOString(), threadRootId: string | null = null, quiet = false, seq?: number, run = false, silent = false): boolean {
     if (!this.active(userId) || at < this.cutoff()) return false
+    // a notice that would ring for someone whose notices go to their Slack DM (integrations/slack/notice-delivery.ts):
+    // kept here as a quiet, uncounted record and sent there instead (one place only); an app's burst is one DM per
+    // unread run, as it is one push
+    if (!quiet && !silent && hasSlackDelivery(this.ctx.db, userId)) {
+      if (run && this.ctx.db.query(`SELECT 1 FROM room_notices n JOIN slack_notice_dms d ON d.source = 'room' AND d.notice_id = n.id WHERE n.user_id=? AND n.room_id=? AND n.event_type=? AND n.read_at IS NULL AND n.created_at>=?`).get(userId, roomId, event, this.cutoff())) return false
+      const id = newId()
+      const held = this.ctx.db.query('INSERT INTO room_notices(id,user_id,event_type,source_id,room_id,created_at,suppressed,quiet,silent) VALUES(?,?,?,?,?,?,0,1,1) ON CONFLICT(user_id,event_type,source_id) DO NOTHING')
+        .run(id, userId, event, messageId, roomId, at)
+      if (held.changes) { queueNoticeDm(this.ctx.db, userId, 'room', id, roomId, at); this.signal(userId) }
+      return false
+    }
     // (a silent notice opens or joins only a run of silent ones: a counted run never turns uncounted, nor the other way)
     const open = quiet || run || silent ? this.ctx.db.query(`SELECT n.id FROM room_notices n JOIN room_messages m ON m.id=n.source_id WHERE n.user_id=? AND n.room_id=? AND n.event_type=? AND n.read_at IS NULL AND n.suppressed=0 AND n.created_at>=?
       AND m.thread_root_id IS ? AND (n.quiet=0 OR ?=1) AND n.silent=? AND ${NOT_SKIPPED('room_push_deliveries')} ORDER BY n.created_at DESC, n.id DESC LIMIT 1`).get(userId, roomId, event, this.cutoff(), threadRootId, quiet || silent ? 1 : 0, silent ? 1 : 0) as { id: string } | null : null
@@ -743,10 +764,24 @@ export class Notifications {
     for (const row of lapses) this.record(row.user_id, 'schedule.failure', saveLapseSource(row.id, row.save_lapsed_at), row.save_lapsed_at, true)
     return Math.max(rows.length, skips.length, reviews.length, needs.length, gone.length, lapses.length)
   }
-  preferences(userId: string) { return getPreferences(this.ctx.db, userId) }
+  /** My preferences; `deliveryFellBack`: 슬랙 DM is saved but my Slack link no longer holds, so notices come here */
+  preferences(userId: string) {
+    const p = getPreferences(this.ctx.db, userId)
+    return p.delivery === 'slack' && !slackLinked(this.ctx.db, userId) ? { ...p, deliveryFellBack: true } : p
+  }
+  /** My preferences as Settings shows them: "알림 받을 곳" only to someone with a linked Slack account (or whose saved
+   * 슬랙 DM fell back, to say so) */
+  preferencesView(userId: string): NotificationPreferences {
+    const p = this.preferences(userId)
+    if (p.deliveryFellBack || slackLinked(this.ctx.db, userId)) return p
+    const { delivery: _d, deliveryFellBack: _f, ...rest } = p
+    return rest
+  }
   private locale(userId: string) { return getUser(this.ctx.db, userId)?.locale ?? teamDefaultLocale(this.ctx.db) }
   setPreferences(userId: string, patch: Partial<NotificationPreferences>) {
     if (!this.active(userId)) throw new HttpError('not_found')
+    // 슬랙 DM only with a linked Slack account (Settings shows the choice only then)
+    if (patch.delivery === 'slack' && !slackLinked(this.ctx.db, userId)) throw new HttpError('conflict', undefined, { params: { reason: 'slack_not_linked' } })
     // Process previous terminal events with the old preferences before committing a change.
     const { before, result } = this.ctx.db.transaction(() => {
       while (this.reconcile(userId) === 500) { /* drain all prior events under the old preferences */ }
@@ -762,7 +797,7 @@ export class Notifications {
       try { this.ctx.services.realtime.publish(userId, ROOM_ALERTS_CHANGED) }
       catch { this.ctx.log.warn('room alerts signal failed') }
     }
-    return result
+    return this.preferencesView(userId)
   }
   /** A dev environment notice. A job is a row of dev_env_runs (devEnvRunOut). The rows of the removed box runner
    * (dev_env_jobs, dev_env_stops; docs/DECISIONS.md "Dev environment: box runner removed, srt only") show only the
@@ -829,10 +864,7 @@ export class Notifications {
       return { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: open ? n!.chat_id : null, link: open ? 'chat' : null, outcome: null }
     }
     // a person's message in a chat shared with people (what a push opens): the chat and the message while I still see it
-    if (row.event_type === 'chat.message') {
-      const l = chatMessageLink(this.ctx, row.id)
-      return { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: l?.chatId ?? null, link: l ? 'chat' : null, outcome: null, ...(l ? { chatMessage: { messageId: l.messageId } } : {}) }
-    }
+    if (row.event_type === 'chat.message') return chatMessageNoticeOut(this.ctx, { ...row, event_type: 'chat.message' })
     // the handover's: what each row offers is read now (admin/handover-notices.ts)
     if (isHandoverEvent(row.event_type)) return handoverNoticeOut(this.ctx, row)
     // a room notice links to the room (a reply: its thread) and says who wrote what where while the person is still in
@@ -874,7 +906,9 @@ export class Notifications {
       const u = n?.by_user ? this.ctx.db.query('SELECT name FROM users WHERE id=?').get(n.by_user) as { name: string } | null : null
       const c = n ? this.ctx.db.query('SELECT id, user_id, title, project_id, people_shared_at, deleted_at, room_id FROM chats WHERE id = ?').get(n.chat_id) as { id: string; user_id: string; title: string; project_id: string | null; people_shared_at: string | null; deleted_at: string | null; room_id: string | null } | null : null
       const sees = !!c && !c.deleted_at && !c.room_id && isPeopleRow(c) && inPeopleAudience(this.ctx.db, c, row.user_id)
-      const title = sees ? plainLabel(redactorFor(this.ctx, c!.user_id).hide(c!.title || '')) : null
+      // a confidential chat (or this server in safe operations, confidentialChat's rule): no title, as a mention's row
+      // has none (chat/message-notices.ts chatMessageNoticeOut); the link stays while I see it (the chat page decides)
+      const title = sees && !confidentialChat(this.ctx.db, c!.id) ? plainLabel(redactorFor(this.ctx, c!.user_id).hide(c!.title || '')) : null
       return { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: sees ? c!.id : null, link: sees ? 'chat' : null, outcome: null,
         chatShared: { name: u?.name ?? null, title: title || null, ...(sees ? {} : { gone: true as const }) } }
     }
@@ -885,7 +919,8 @@ export class Notifications {
       const u = n?.by_user ? this.ctx.db.query('SELECT name FROM users WHERE id=?').get(n.by_user) as { name: string } | null : null
       const c = n ? this.ctx.db.query('SELECT id, user_id, title, project_id, people_shared_at, deleted_at, room_id FROM chats WHERE id = ?').get(n.chat_id) as { id: string; user_id: string; title: string; project_id: string | null; people_shared_at: string | null; deleted_at: string | null; room_id: string | null } | null : null
       const sees = !!c && !c.deleted_at && !c.room_id && isPeopleRow(c) && inPeopleAudience(this.ctx.db, c, row.user_id)
-      const title = sees ? plainLabel(redactorFor(this.ctx, c!.user_id).hide(c!.title || '')) : null
+      // a confidential chat (or safe operations): no title, as chat.shared's row
+      const title = sees && !confidentialChat(this.ctx.db, c!.id) ? plainLabel(redactorFor(this.ctx, c!.user_id).hide(c!.title || '')) : null
       const until = n?.reason === 'account' && c ? chatGoneAt(this.ctx, c.user_id) : null
       return { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: sees ? c!.id : null, link: sees ? 'chat' : null, outcome: null,
         ...(n ? { chatLost: { reason: n.reason, name: u?.name ?? null, title: title || null, ...(until ? { until } : {}) } } : {}) }
@@ -896,7 +931,8 @@ export class Notifications {
       const u = n?.by_user ? this.ctx.db.query('SELECT name FROM users WHERE id=?').get(n.by_user) as { name: string } | null : null
       const c = n ? this.ctx.db.query('SELECT id, user_id, title, deleted_at, room_id FROM chats WHERE id = ?').get(n.chat_id) as { id: string; user_id: string; title: string; deleted_at: string | null; room_id: string | null } | null : null
       const mine = !!c && !c.deleted_at && !c.room_id && c.user_id === row.user_id
-      const title = mine ? plainLabel(redactorFor(this.ctx, c!.user_id).hide(c!.title || '')) : null
+      // a confidential chat (or safe operations): no title, as chat.shared's row
+      const title = mine && !confidentialChat(this.ctx.db, c!.id) ? plainLabel(redactorFor(this.ctx, c!.user_id).hide(c!.title || '')) : null
       return { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: mine ? c!.id : null, link: mine ? 'chat' : null, outcome: null,
         ...(n ? { chatLeft: { name: u?.name ?? null, title: title || null } } : {}) }
     }
@@ -1144,7 +1180,7 @@ export class Notifications {
   list(userId: string, o: { cursor?: string; limit?: number; only?: 'rooms' | 'notices' }) {
     const cur = decodeCursor(o.cursor, ['t', 'id'])
     if (o.cursor && (!cur || !Number.isFinite(Date.parse(cur.t!)))) throw new HttpError('validation')
-    if (!this.active(userId)) return { items: [], nextCursor: null, unreadCount: 0, roomUnreadCount: 0, noticeUnreadCount: 0 }
+    if (!this.active(userId)) return { items: [], nextCursor: null, unreadCount: 0, callsUnreadCount: 0, roomUnreadCount: 0, noticeUnreadCount: 0 }
     const limit = Math.min(100, Math.max(1, o.limit ?? 30)), db = this.ctx.db, cutoff = this.cutoff()
     // newest first by sort_at: a notice's own time, a room row's its newest message's
     // a reply in a thread under a shared chat's answer is a conversation row (CHAT_THREAD_ROW): with the rooms' rows
@@ -1180,11 +1216,21 @@ export class Notifications {
     // the unread chat-thread rows are conversation rows too
     const { t } = db.query(`SELECT COUNT(*) t FROM chat_thread_notices WHERE user_id=? AND suppressed=0 AND read_at IS NULL AND created_at>=?`).get(userId, cutoff) as { t: number }
     const roomUnreadCount = counted.filter((r) => !r.muted).length + t
+    // 나를 부른 것 (calls): the unread rows the list's filter shows (activityTabHas, the same rule), 알림's number
+    // (docs/decisions/20261209-simple-member-ui-2.md): Trina's answers to my asks, and the mentions of me and the DMs' rows among the
+    // conversation rows (a room's, or a thread's under a shared chat's answer)
+    const { a } = db.query(`SELECT COUNT(*) a FROM ${LISTED} WHERE user_id=? AND suppressed=0 AND read_at IS NULL AND created_at>=? AND event_type IN (${ANSWER_CODES.map(() => '?').join(',')})`).get(userId, cutoff, ...ANSWER_CODES) as { a: number }
+    const threadCalls = (db.query('SELECT * FROM chat_thread_notices WHERE user_id=? AND suppressed=0 AND read_at IS NULL AND created_at>=? AND mention_id IS NOT NULL').all(userId, cutoff) as Row[])
+      .filter((r) => activityTabHas(this.out(r), 'calls')).length
+    // a shared chat's mention of me (CHAT_MENTIONS) while I still see the chat; a plain message never is one
+    const chatCalls = (db.query(`SELECT * FROM (${CHAT_MENTIONS}) WHERE user_id=? AND suppressed=0 AND read_at IS NULL AND created_at>=?`).all(userId, cutoff) as Row[])
+      .filter((r) => activityTabHas(this.out(r), 'calls')).length
+    const callsUnreadCount = a + threadCalls + chatCalls + counted.filter((r) => activityTabHas(this.out(r), 'calls')).length
     // a "shared with you" notice whose file no longer opens drops out once it is read (docs/decisions/20261120-file-share-gone-notice.md):
     // an unread one stays to say so once; the cursor is the rows', so the next page starts after it either way
     const dropped = new Set([...deleted, ...threadGone].map((x) => x.id))
     const items = outs.filter((x) => !dropped.has(x.id) && !(x.eventType === 'file.shared' && x.fileShare?.gone && x.readAt))
-    return { items, nextCursor: merged.length > limit && last ? encodeCursor({ t: last.sort_at, id: last.id }) : null, unreadCount: n + counted.length, roomUnreadCount, noticeUnreadCount: n - t }
+    return { items, nextCursor: merged.length > limit && last ? encodeCursor({ t: last.sort_at, id: last.id }) : null, unreadCount: n + counted.length, callsUnreadCount, roomUnreadCount, noticeUnreadCount: n - t }
   }
   get(userId: string, id: string): InboxNotification {
     if (!this.active(userId)) throw new HttpError('not_found')
@@ -1202,6 +1248,8 @@ export class Notifications {
     const update = (table: string) => db.query(`UPDATE ${table} SET read_at=COALESCE(read_at,?) WHERE id=? AND user_id=? AND suppressed=0 AND created_at>=? RETURNING *`).get(...args) as Row | null
     let r: Row | null = null
     for (const table of NOTICE_TABLES) if ((r = update(table))) break
+    // a shared chat's mention (CHAT_MENTIONS): its own row, read alone
+    if (!r) for (const table of PUSH_ONLY_TABLES) if ((r = db.query(`UPDATE ${table} SET read_at=COALESCE(read_at,?) WHERE id=? AND user_id=? AND suppressed=0 AND created_at>=? AND mention=1 RETURNING *`).get(...args) as Row | null)) break
     if (!r) throw new HttpError('not_found')
     if (row && !row.read_at && row.group.ids.length > 1) db.query(`UPDATE room_notices SET read_at=? WHERE user_id=? AND read_at IS NULL AND id IN (${row.group.ids.map(() => '?').join(',')})`).run(args[0] as string, userId, ...row.group.ids)
     this.signal(userId)
@@ -1227,6 +1275,20 @@ export class Notifications {
           // the chat-thread rows are conversation rows: below
           if (table === 'room_notices' || table === 'chat_thread_notices') continue
           n += db.query(`UPDATE ${table} SET read_at=? WHERE user_id=? AND read_at IS NULL AND suppressed=0 AND created_at>=?`).run(now, userId, cutoff).changes
+        }
+        // the shared chats' mentions listed there (CHAT_MENTIONS)
+        for (const table of PUSH_ONLY_TABLES) n += db.query(`UPDATE ${table} SET read_at=? WHERE user_id=? AND read_at IS NULL AND suppressed=0 AND created_at>=? AND mention=1`).run(now, userId, cutoff).changes
+      }
+      // a shared chat's mentions of me (CHAT_MENTIONS) are under 나를 부른 것 and 멘션 (activityTabHas): read there
+      if ((o.tab === 'calls' || o.tab === 'mentions') && o.only !== 'rooms') {
+        for (const table of PUSH_ONLY_TABLES) n += db.query(`UPDATE ${table} SET read_at=? WHERE user_id=? AND read_at IS NULL AND suppressed=0 AND created_at>=? AND mention=1 AND kind='message'`).run(now, userId, cutoff).changes
+      }
+      // 나를 부른 것 (calls): Trina's answers to my asks too (activityTabHas), wherever they are kept
+      if (o.tab === 'calls' && o.only !== 'rooms') {
+        const answers = ANSWER_CODES.map(() => '?').join(',')
+        for (const table of NOTICE_TABLES) {
+          if (table === 'room_notices' || table === 'chat_thread_notices') continue
+          n += db.query(`UPDATE ${table} SET read_at=? WHERE user_id=? AND read_at IS NULL AND suppressed=0 AND created_at>=? AND event_type IN (${answers})`).run(now, userId, cutoff, ...ANSWER_CODES).changes
         }
       }
       // a thread under a shared chat's answer: read as the thread's own read does (chat/threads.ts markRead), my read

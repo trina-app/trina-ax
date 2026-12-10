@@ -5,7 +5,7 @@
 // it on a computer; the side chat holds a key-looking text for "Send anyway" and keeps its draft after a reload; a
 // thread has the mic and keeps a reply after closing. Against the mock (test/mock/server.ts: "slow" answers slowly).
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { CSRF_HEADER, uuidv7 } from '@mycel/shared/api'
+import { CSRF_HEADER } from '@mycel/shared/api'
 import { reset, signIn } from './helpers'
 import { ROOM_ID, routeRoom } from './rooms-mock'
 
@@ -138,31 +138,6 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
         expect(Math.abs(a.y + a.height / 2 - (s.y + s.height / 2))).toBeLessThanOrEqual(2)
       }
       await page.screenshot({ path: `test-results/composer-shell/room-${width}-${scheme}.png` })
-    })
-
-    test(`${where}: an answer thread's box: round send, the mic, no attach, the reply kept after closing`, async ({ page }) => {
-      await page.setViewportSize({ width, height })
-      await page.emulateMedia({ colorScheme: scheme })
-      await reset(page, { teamLocale: 'en' })
-      await signIn(page)
-      const chat = (await (await page.request.post('/api/chats', { headers: H, data: {} })).json()) as { id: string }
-      expect((await page.request.post(`/api/chats/${chat.id}/messages`, { headers: H, data: { content: 'Which seal goes on the quote?', clientMessageId: uuidv7() } })).status()).toBe(202)
-      await expect.poll(async () => ((await (await page.request.get(`/api/chats/${chat.id}`)).json()) as { runState: string }).runState).toBe('idle')
-      expect((await page.request.post('/__test/people-chat', { data: { chatId: chat.id, by: 'olga', audience: 3 } })).ok()).toBeTruthy()
-      const msgs = (await (await page.request.get(`/api/chats/${chat.id}/messages`)).json()) as { items: { id: string; role: string }[] }
-      const answerId = msgs.items.find((m) => m.role === 'assistant')!.id
-      await page.goto(`/c/${chat.id}/t/${answerId}`)
-      const panel = page.getByTestId('chat-thread')
-      const box = panel.getByTestId('chat-thread-box')
-      await expect(box).toBeVisible()
-      await roundSend(box.getByTestId('chat-thread-send'))
-      await expect(box.getByTestId('voice-button')).toBeVisible()
-      await expect(box.getByTestId('attach-button')).toHaveCount(0)
-      await box.getByTestId('chat-thread-input').fill('Use the corporate seal.')
-      await page.goto(`/c/${chat.id}`)
-      await page.goto(`/c/${chat.id}/t/${answerId}`)
-      await expect(panel.getByTestId('chat-thread-input')).toHaveValue('Use the corporate seal.')
-      await page.screenshot({ path: `test-results/composer-shell/thread-${width}-${scheme}.png` })
     })
   }
 }

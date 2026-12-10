@@ -239,13 +239,12 @@ export function listThread(rt: ChatRuntime, userId: string, chatId: string, root
     root: summary ? { ...root, thread: summary } : root,
     replies: page.map((r) => replyOut(rt, r, userId, g.moderator, deletable(g.readOnly))),
     nextCursor: more && page[0] ? encodeCursor({ before: page[0].id }) : null,
-    canReply: !g.readOnly && count < CHAT_THREAD_MAX,
+      // read-only for everyone (sendReply's threads_closed)
+    canReply: false,
     ...(g.readOnly ? { readOnlyReason: g.readOnly } : {}),
     version: { index: root.branch.index + 1, count: root.branch.count },
     onShownBranch,
     full: count >= CHAT_THREAD_MAX,
-    // only with the first page (the app keeps it while it reads older ones), and only while I may reply
-    ...(!g.readOnly && !q.cursor ? { people: threadPeople(rt, g.a.row, g.root, userId) } : {}),
   }
 }
 
@@ -285,7 +284,12 @@ function follow(db: Database, rootId: string, chatId: string, userId: string, re
  */
 export function sendReply(ctx: AppContext, rt: ChatRuntime, userId: string, chatId: string, rootId: string, body: { text: string; clientId: string; mentions?: string[] }, locale: Locale): ChatThreadReply {
   const g = threadAccess(rt, userId, chatId, rootId, 'post', locale)
+  // threads are read-only since a shared chat became a group chat (docs/decisions/20261210-shared-chat-group-chat.md
+  // "Rule, replies"): old ones stay readable, nobody adds a reply (the gate first: a 404 never says more). A send again
+  // of a reply that was posted before still returns it
   const db = rt.db
+  const posted = db.query(`SELECT ${REPLY_COLS} FROM chat_thread_replies WHERE author_id = ? AND client_id = ?`).get(userId, body.clientId) as ReplyRow | null
+  if (!posted || posted.chat_id !== g.a.row.id || posted.root_id !== g.root.id) return fail('conflict', tr('threadsClosed', locale), { params: { reason: 'threads_closed' } })
   const again = db.query(`SELECT ${REPLY_COLS} FROM chat_thread_replies WHERE author_id = ? AND client_id = ?`).get(userId, body.clientId) as ReplyRow | null
   if (again) {
     if (again.chat_id !== g.a.row.id || again.root_id !== g.root.id) return fail('conflict', undefined, { params: { reason: 'client_id_used' } })

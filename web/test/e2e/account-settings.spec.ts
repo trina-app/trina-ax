@@ -31,12 +31,10 @@ test('the account menu opens above the profile line (beside the rail\'s photo), 
   // the rail's photo: the menu to its right
   expect(m.x).toBeGreaterThanOrEqual(b.x + b.width - 1)
   await expect(page.getByTestId('account-who')).toHaveText(/\S/)
-  // first, as in Slack: set yourself away (docs/DECISIONS.md "접속 상태")
-  // then my status message (docs/DECISIONS.md "상태 메시지"): "Set your status" while I have none; Usage is in Settings
-  // and Deleted history in the 트리나 list
-  await expect(menu.getByRole('menuitem')).toHaveText([t['presence.setAway'], t['status.set'], t['sidebar.settings'], t['auth.logout']])
-  await expect(menu.getByRole('menuitem', { name: t['presence.setAway'] })).toBeFocused()
-  await page.keyboard.press('ArrowDown')
+  // first my status message (docs/DECISIONS.md "상태 메시지"): "Set your status" while I have none (no Away since
+  // docs/decisions/20261209-simple-member-ui.md); Usage is in Settings and Deleted history in the 트리나 list
+  await expect(menu.getByRole('menuitem')).toHaveText([t['status.set'], t['sidebar.settings'], t['auth.logout']])
+  await expect(page.getByTestId('account-away')).toHaveCount(0)
   await expect(menu.getByRole('menuitem', { name: t['status.set'] })).toBeFocused()
   await page.keyboard.press('ArrowDown')
   await expect(menu.getByRole('menuitem', { name: t['sidebar.settings'] })).toBeFocused()
@@ -132,14 +130,16 @@ test('on a phone Settings is the 나 tab: the list first with my photo row on to
   await expect(page).toHaveURL(/\/settings$/)
   await expect(dialog.getByTestId('settings-menu')).toBeVisible()
   await expect(dialog.getByTestId('settings-search')).toBeHidden()
-  // the connections show in their group (no "더 보기" row on a phone any more: docs/DECISIONS.md "Admin and Settings on
-  // phones")
+  // the main list, then 고급 folded (docs/decisions/20261209-simple-member-ui.md, Phase 1b): AI apps is inside it
   const menu = dialog.getByTestId('settings-menu')
-  await expect(menu.getByRole('link', { name: translate('en', 'aiApps.title') })).toBeVisible()
+  await expect(menu.getByRole('link', { name: translate('en', 'aiApps.title') })).toHaveCount(0)
   await expect(dialog.getByTestId('settings-more')).toHaveCount(0)
-  // Connectors is a section of Settings (QA TC-400), the first row of Connections; the drawer has none
+  await dialog.getByTestId('settings-advanced-toggle').click()
+  await expect(menu.getByRole('link', { name: translate('en', 'aiApps.title') })).toBeVisible()
+  await expect(dialog.getByTestId('settings-group-advanced').getByRole('link')).toHaveCount(3)
+  // Connectors is a section of Settings (QA TC-400), in the main list; the drawer has none
   await expect(menu.getByRole('link', { name: t['integrations.title'], exact: true })).toHaveCount(1)
-  await expect(dialog.getByTestId('settings-group-connections').getByRole('link').first()).toHaveAttribute('href', '/settings/connectors')
+  await expect(dialog.getByTestId('settings-group-main').getByRole('link').nth(2)).toHaveAttribute('href', '/settings/connectors')
   await audit(page, 'settings list at phone width')
   // the tab bar is the way out
   await tabButton(page, 'chats').click()
@@ -188,108 +188,19 @@ async function someChats(page: Page) {
   await page.goto('/')
 }
 
-test('the 트리나 list\'s filter, group and sort like Claude\'s, remembered and reset', async ({ page }) => {
+test('the 트리나 list has no filter and no sections (Phase 1b): my pins, then by date; the ⋯ holds 삭제한 기록', async ({ page }) => {
   await start(page)
   await someChats(page)
   const side = await navLists(page)
   const list = navChatList(page)
-  const titles = () => list.locator('li a[href^="/c/"]').allTextContents()
   await expect(list).toContainText('Plan the launch')
-  // the menu: four rows with their current values, two groups
-  await side.getByTestId('recents-filter').click()
-  const menu = page.getByTestId('recents-filter-menu')
-  await expect(menu.getByRole('menuitem')).toHaveText([
-    `${t['sidebar.view.status']}${t['sidebar.status.all']}`,
-    `${t['sidebar.view.activity']}${t['sidebar.activity.all']}`,
-    `${t['sidebar.view.group']}${t['sidebar.group.date']}`,
-    `${t['sidebar.view.sort']}${t['sidebar.sort.updated']}`,
-  ])
-  await expect(menu.getByRole('separator')).toHaveCount(1)
-  await expect(side.getByTestId('recents-filter-dot')).toHaveCount(0)
+  await expect(list).toContainText('Weekly notes')
+  await expect(side.getByTestId('recents-filter')).toHaveCount(0)
+  await expect(list.getByTestId('history-date').first()).toBeVisible()
+  await side.getByTestId('trina-recent-menu').click()
+  await expect(page.getByTestId('recents-new-section')).toHaveCount(0)
+  await expect(page.getByTestId('nav-trash')).toBeVisible()
   await page.keyboard.press('Escape')
-  const choose = async (key: string, id: string) => {
-    if (!(await page.getByTestId('recents-filter-menu').isVisible())) await side.getByTestId('recents-filter').click()
-    await page.getByTestId(`recents-view-${key}`).click()
-    await expect(page.getByTestId(`recents-${key}-${id}`)).toBeVisible()
-    await page.getByTestId(`recents-${key}-${id}`).click()
-  }
-  // Status
-  await choose('status', 'project')
-  await expect.poll(titles).toEqual(['Plan the launch'])
-  await choose('status', 'noProject')
-  await expect.poll(titles).toEqual(['Weekly notes'])
-  await choose('status', 'waiting')
-  await expect(side.getByTestId('recents-no-match')).toHaveText(t['sidebar.filter.none'])
-  // "Confidential" only while Safe operations 1A is on or a chat is confidential (QA TC-1031; trina-panel.spec.ts)
-  await page.getByTestId('recents-view-status').click()
-  await expect(page.getByTestId('recents-status-waiting')).toBeVisible()
-  await expect(page.getByTestId('recents-status-confidential')).toHaveCount(0)
-  await page.keyboard.press('Escape')
-  await choose('status', 'all')
-  // Last activity: both were made just now
-  for (const id of ['today', 'week', 'month', 'all']) {
-    await choose('activity', id)
-    await expect(list).toContainText('Weekly notes')
-  }
-  // Group by: Date by default (the owner, 2026-11-22); the flat list and by project one choice away
-  await choose('group', 'none')
-  await expect(list.getByRole('heading', { level: 3 })).toHaveCount(0)
-  await choose('group', 'date')
-  await choose('group', 'project')
-  await expect(list.getByTestId('history-group')).toHaveCount(2)
-  // by date again for the sorts (by project the groups set the order)
-  await choose('group', 'date')
-  // Sort by
-  await choose('sort', 'title')
-  await expect.poll(titles).toEqual(['Plan the launch', 'Weekly notes'])
-  await choose('sort', 'created')
-  await expect.poll(titles).toEqual(['Weekly notes', 'Plan the launch'])
-  // what is not at its default: a dot and a dim label; remembered; reset
-  await page.keyboard.press('Escape')
-  await expect(side.getByTestId('recents-filter-dot')).toBeVisible()
-  await expect(side.getByTestId('recents-filter-label')).toHaveText(t['sidebar.sort.created'])
-  await page.reload()
-  await expect(side.getByTestId('recents-filter-label')).toContainText(t['sidebar.sort.created'])
-  await side.getByTestId('recents-filter-clear').click()
-  await expect(side.getByTestId('recents-filter-label')).toHaveCount(0)
-  await expect(side.getByTestId('recents-filter-dot')).toHaveCount(0)
-  // back to the 트리나 list, by date
-  await expect(side.getByTestId('trina-list')).toBeVisible()
-  // Reset to defaults in the menu, only while something differs (docs/decisions/20261122-history-view-per-person.md)
-  await side.getByTestId('recents-filter').click()
-  await expect(page.getByTestId('recents-reset')).toHaveCount(0)
-  await page.keyboard.press('Escape')
-  await choose('sort', 'title')
-  await page.getByTestId('recents-reset').click()
-  await expect(side.getByTestId('recents-filter-dot')).toHaveCount(0)
-})
-
-test('the Recents menu with the keyboard: Enter, arrows, → into a choice, ← and Esc back', async ({ page }) => {
-  await start(page)
-  await someChats(page)
-  const side = await navLists(page)
-  await side.getByTestId('recents-filter').focus()
-  await page.keyboard.press('Enter')
-  await expect(page.getByTestId('recents-view-status')).toBeFocused()
-  await page.keyboard.press('ArrowDown')
-  await expect(page.getByTestId('recents-view-activity')).toBeFocused()
-  await page.keyboard.press('ArrowRight')
-  await expect(page.getByTestId('recents-activity-all')).toBeFocused()
-  await expect(page.getByTestId('recents-activity-all')).toHaveAttribute('aria-checked', 'true')
-  await audit(page, 'recents menu and submenu')
-  await page.keyboard.press('ArrowLeft')
-  await expect(page.getByTestId('recents-submenu')).toHaveCount(0)
-  await expect(page.getByTestId('recents-view-activity')).toBeFocused()
-  await page.keyboard.press('Enter')
-  await page.keyboard.press('ArrowDown')
-  await expect(page.getByTestId('recents-activity-today')).toBeFocused()
-  await page.keyboard.press('Enter')
-  await expect(page.getByTestId('recents-view-activity')).toBeFocused()
-  await expect(page.getByTestId('recents-view-activity')).toContainText(t['sidebar.today'])
-  await page.keyboard.press('Escape')
-  await expect(page.getByTestId('recents-filter-menu')).toHaveCount(0)
-  await expect(side.getByTestId('recents-filter')).toBeFocused()
-  await expect(side.getByTestId('recents-filter-label')).toContainText(t['sidebar.today'])
 })
 
 test('a recent chat shows its ⋯ menu on hover or focus, and a quick view after resting on it', async ({ page }) => {
@@ -318,17 +229,17 @@ test('a recent chat shows its ⋯ menu on hover or focus, and a quick view after
   await row.hover()
   await more.click()
   // the Trina list has no folders any more: no "Move to folder", the project's move instead
-  await expect(row.getByRole('menuitem')).toHaveText([t['chat.pin'], t['rooms.menu.copyLink'], t['chat.rename'], t['sidebarSections.moveTo'], t['chat.project.add'], t['chat.share.menu'], t['common.delete']])
+  await expect(row.getByRole('menuitem')).toHaveText([t['chat.pin'], t['rooms.menu.copyLink'], t['chat.rename'], t['chat.project.add'], t['chat.share.menu'], t['chat.fork'], t['common.delete']])
   await expect(page.getByTestId('row-folder-move')).toHaveCount(0)
 })
 
-test('no quick view on a touch screen; the filter is on the 트리나 tab', async ({ browser }) => {
+test('no quick view on a touch screen; no filter on the 트리나 tab (Phase 1b)', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 760 }, hasTouch: true, isMobile: true, locale: 'ko-KR' })
   const page = await context.newPage()
   await start(page)
   await someChats(page)
   const list = await chatList(page)
-  await expect(phoneTrinaHome(page).getByTestId('recents-filter')).toBeVisible()
+  await expect(phoneTrinaHome(page).getByTestId('recents-filter')).toHaveCount(0)
   await list.getByRole('listitem').filter({ hasText: 'Weekly notes' }).hover()
   await page.waitForTimeout(800)
   await expect(page.getByTestId('chat-peek')).toHaveCount(0)

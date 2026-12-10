@@ -191,14 +191,13 @@ export interface FolderPanelView {
   project: string | null
   chatFolder?: boolean
   /** the folder sync's first-link questions wait here, not on the card (sync stays paused until answered); `git`: the
-   * folder is a git repository with a GitHub remote, so GitHub mode is offered first */
-  linkAsk?: { kind: 'sync-first' | 'sync-both'; count?: number; bytes?: number; folder: string; name?: string; git: boolean }
+   * folder is a git repository with a GitHub remote, so GitHub mode is offered first; `sending`: the answer given in the
+   * panel (Send / Combine, or Use the team's files) while its sync runs (the buttons are off until it took the answer or
+   * stopped) */
+  linkAsk?: { kind: 'sync-first' | 'sync-both'; count?: number; bytes?: number; folder: string; name?: string; git: boolean; sending?: 'yes' | 'team' }
   sync?: TermSyncView
   github?: TermGitHubView
   running: RunningView[]
-  /** the linked folder's Claude Code sessions (docs/decisions/20261208-claude-session-home.md), at most 5, newest first:
-   * the title or first prompt and when it changed; absent while not read yet or with no linked folder */
-  claude?: { id: string; title: string | null; updatedAt: string }[]
   /** opened from the app menu: every chat's programs */
   all: boolean
 }

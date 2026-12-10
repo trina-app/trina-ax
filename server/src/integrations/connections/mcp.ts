@@ -73,7 +73,10 @@ export interface RemoteTool { name: string; title: string | null; description: s
   /** the service says the tool changes something but destroys nothing (destructiveHint false, not read-only): with a
    * create name, the create tier that runs without a card (tools.ts createTool; docs/decisions/20261123-do-then-undo.md).
    * Absent when the service does not say so (MCP's default for a change is destructive) */
-  nonDestructive?: true }
+  nonDestructive?: true
+  /** the service itself says the tool destroys something (destructiveHint true): never a read by its name alone
+   * (read-mark.ts readishTool) */
+  destructive?: true }
 
 /** Server-sent events in a body: the data of each complete event (blank-line terminated). */
 export function sseEvents(text: string, complete = false): string[] {
@@ -351,5 +354,5 @@ export function toolOf(t: unknown, hide: Hide = keep, note?: SizeNote): RemoteTo
   // call is a look-up (chat/schedule-outcome.ts). It never hides a refused change of our own tools. In a shared chat
   // the name must agree too, and a connection that is not a listed service (added by its address) never skips a card
   // by it, nor by nonDestructive (read-mark.ts hintsTrusted)
-  return { name: x.name, title, description: cutWords(clean(x.description, Infinity, hide), MAX_DESCRIPTION), readOnly: x.annotations?.readOnlyHint === true && x.annotations?.destructiveHint !== true, inputSchema: JSON.parse(json), ...(x.annotations?.readOnlyHint !== true && x.annotations?.destructiveHint === false ? { nonDestructive: true as const } : {}) }
+  return { name: x.name, title, description: cutWords(clean(x.description, Infinity, hide), MAX_DESCRIPTION), readOnly: x.annotations?.readOnlyHint === true && x.annotations?.destructiveHint !== true, inputSchema: JSON.parse(json), ...(x.annotations?.readOnlyHint !== true && x.annotations?.destructiveHint === false ? { nonDestructive: true as const } : {}), ...(x.annotations?.destructiveHint === true ? { destructive: true as const } : {}) }
 }

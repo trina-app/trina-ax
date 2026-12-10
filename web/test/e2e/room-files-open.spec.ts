@@ -133,7 +133,7 @@ test('a chip opens its file in the viewer: the page only in the sandbox frame, a
   // a room file has only the download (and the side panel): no "ask AI", "open in Files" or edit (not a team file)
   await expect(viewer(page).getByTestId('file-ask-ai')).toHaveCount(0)
   await expect(viewer(page).getByTestId('file-edit')).toHaveCount(0)
-  await expect(viewer(page).getByRole('button', { name: '파일 화면에서 열기' })).toHaveCount(0)
+  await expect(viewer(page).getByRole('button', { name: '드라이브에서 열기' })).toHaveCount(0)
   await audit(page, 'viewer with a page')
   // the PDF, the next one in the room (the step goes on through the message's files)
   await page.keyboard.press('ArrowRight')
@@ -250,7 +250,7 @@ test('a member who can open the team file gets the team file itself', async ({ p
   expect(req).toBeTruthy()
   await expect(page.frameLocator('[data-testid="file-panel"] [data-testid="sandbox-frame"]').locator('h1')).toHaveText('acme 덱 (팀 파일)')
   // a team file: "open in Files" is there
-  await expect(panel(page).getByRole('button', { name: '파일 화면에서 열기' })).toBeVisible()
+  await expect(panel(page).getByRole('button', { name: '드라이브에서 열기' })).toBeVisible()
 })
 
 test('a Hangul file opens as pages in the viewer and the panel while the HWP preview is on; off, its card', async ({ page }) => {

@@ -25,6 +25,8 @@
   --c-ok-soft: #e8f3ec;
   --c-code-bg: #14110f;
   --c-code-ink: #f6f2ea;
+  --c-shadow-pop: 0 16px 40px -18px rgb(0 0 0 / 22%), 0 0 0 1px rgb(0 0 0 / 6%);
+  --c-bubble: #efe9df;
   --c-shadow: 0 1px 2px rgb(20 17 15 / 0.04), 0 10px 30px -10px rgb(20 17 15 / 0.14);
   color-scheme: light dark;
 }
@@ -53,6 +55,8 @@
     --c-ok-soft: #16271c;
     --c-code-bg: #0a0908;
     --c-code-ink: #f6f2ea;
+    --c-shadow-pop: 0 18px 44px -18px rgb(0 0 0 / 80%), 0 0 0 1px rgb(255 255 255 / 8%);
+    --c-bubble: #26211d;
     --c-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 30px -10px rgb(0 0 0 / 0.6);
   }
 }

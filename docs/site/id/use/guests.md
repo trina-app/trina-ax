@@ -106,7 +106,7 @@ dimatikan, orang yang membuatnya sudah tidak bisa mengundang mereka, atau salura
 ![Halaman undangan: Olga invited you to Acme, You'll join only the 'Quote prep' chat room, lalu Name, Username, dan Password](../../images/guests/invite-page.webp "Halaman yang dibuka tamu")
 
 Setelah mereka masuk, Trina membuka saluran privat, obrolan grup, atau proyek mereka. Bilah kiri hanya berisi apa yang bisa mereka pakai: tidak
-ada **File**, tidak ada proyek atau saluran, dan tidak ada **Trina** jika AI mereka mati. **Pengaturan** mereka hanya
+ada **Drive**, tidak ada proyek atau saluran, dan tidak ada **Trina** jika AI mereka mati. **Pengaturan** mereka hanya
 berisi hal milik mereka sendiri, seperti profil dan notifikasi.
 
 ![Tampilan tamu: daftar Chats hanya menampilkan obrolan grup Quote prep, dan bilah kiri hanya berisi Chats dan Activity](../../images/guests/guest-room.webp "Yang dilihat tamu")

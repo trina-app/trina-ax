@@ -17,8 +17,8 @@
 //   roomsUnseen     the chat read team chat rooms and the scope does not say which: someone new may not be in them
 //   unchecked       answers nothing can be said about (the scope gap without personal accounts, dev environment
 //                   commands): a grey line, no warning
-// `hidden`: a new person would see a room it read but for old answers hidden from them (never shared, whatever is
-// confirmed).
+// `hidden`: a new person would see a room it read but for old answers hidden from them (no refusal since docs/decisions/
+// 20261210-answer-share-just-sends.md: the record marks the answers not all known).
 import { createHash } from 'node:crypto'
 import type { Database } from 'bun:sqlite'
 import type { AnswerSharePlace } from '@mycel/shared/api'

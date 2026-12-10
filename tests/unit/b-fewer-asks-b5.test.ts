@@ -215,7 +215,9 @@ describe('4. a running answer counts its sources as the saved answer will', () =
     // (the recipient not named in the person's own words, so the post card shows: a named one from their own folder
     // goes without a card since docs/decisions/20261123-do-then-undo.md)
     const w = await askAndWait(chatId, `Send the sum to my teammate\n${fake({ tool: 'read', args: { file_path: 'users/alice/b5/note.txt' } }, { tool: 'post_to_room', args: { room: 'Bob Lee', text }, sayResult: true })}`)
-    expect(w.card.question).toContain('1 file in My folder')
+    // (the card names no sources since docs/decisions/20261210-answer-share-just-sends.md: the press still sends it once)
+    expect(w.card.question).toContain('Bob Lee')
+    expect(w.card.question).not.toContain('My folder')
     expect((await post(w.turnId, w.card.requestId, w.card.options![0]!.value)).status).toBe(204)
     const next = await nextTurn(chatId, w.answerId)
     expect(next.done.status).toBe('done')

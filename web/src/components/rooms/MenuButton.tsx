@@ -32,6 +32,7 @@ import { dismissKeyboard } from '../../lib/viewport'
 import { useOverlayEntry } from '../../lib/backCloses'
 import { isMenuKey } from '../../lib/fileMenu'
 import { createPortal } from 'react-dom'
+import { unscaledRect } from '../../lib/popoverFit'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from 'react'
 
 export interface MenuItem {
@@ -61,12 +62,17 @@ function sheetOrder(items: MenuItem[]): MenuItem[] {
   return [...items.filter((it) => !it.danger), ...items.filter((it) => it.danger)]
 }
 const dangerLine = "max-md:relative max-md:mt-2 max-md:before:absolute max-md:before:inset-x-3 max-md:before:-top-1 max-md:before:border-t max-md:before:border-line max-md:before:content-['']"
+/** a computer's menu: a hairline before the first item that cannot be undone (Delete) too, under the other items, so it
+ * does not sit flush with them (docs/decisions/20261209-ui-polish-t3-chrome.md) */
+const dangerLineComputer = "md:relative md:mt-[9px] md:before:absolute md:before:inset-x-1 md:before:-top-[5px] md:before:border-t md:before:border-line md:before:content-['']"
 
 /** A computer's menu box (from 768px; a phone's sheet adds its own): as wide as its longest item, never narrower than
  * 176px, so a longer word does not wrap ("Pindahkan ke proyek", "Answering or waiting for you"); a window narrower
  * than that: as wide as the window less its edges, the words wrap and the row grows with them. Every menu of the app
- * uses it, this one and those that place their own boxes (the Trina history's filter, nav/HistoryList.tsx). */
-export const menuBoxCls = 'border border-line bg-surface shadow-lg md:rounded-lg md:p-1 md:w-max md:max-w-[calc(100vw-1rem)] md:min-w-44 md:max-h-[calc(100dvh-1rem)] md:overflow-y-auto'
+ * uses it, this one and those that place their own boxes (the Trina history's filter, nav/HistoryList.tsx). No transition
+ * (md:transition-none): a menu is placed where it is measured, at once (with reduced motion every property has a short
+ * one, index.css, which left a placed box at 0,0 for a frame). */
+export const menuBoxCls = 'border border-line-soft bg-surface shadow-pop md:animate-pop-in md:transition-none md:rounded-lg md:p-1 md:w-max md:max-w-[calc(100vw-1rem)] md:min-w-44 md:max-h-[calc(100dvh-1rem)] md:overflow-y-auto'
 /** A menu's row: no fixed height, it grows with its words (a row of a fixed height let a wrapped label run over the
  * next one, TC-1030); the colour and hover are the caller's (an item, a danger item, the chosen one) */
 export const menuRowCls = 'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm'
@@ -306,7 +312,8 @@ export function MenuButton({ label, items, className, buttonClassName, compact, 
     if (!m || !a || !window.matchMedia?.('(min-width: 48rem)').matches) return
     m.style.setProperty('--menu-x', '0px')
     m.style.setProperty('--menu-y', '0px')
-    const o = m.getBoundingClientRect()
+    // (its size and place without the opening scale, index.css animate-pop-in)
+    const o = unscaledRect(m)
     // a right-click's point: the menu's top left there (its right edge lined up `width` past it)
     const p = openAt.current
     const r = a.getBoundingClientRect()
@@ -333,7 +340,10 @@ export function MenuButton({ label, items, className, buttonClassName, compact, 
       // at a right-click's point: what was under it moved away
       if (openAt.current || closeOnScroll) return setOpen(false)
       const a = box.current?.getBoundingClientRect(), s = list.getBoundingClientRect?.()
-      if (a && s && (a.bottom < s.top || a.top > s.bottom)) return setOpen(false)
+      // only a list the button is in can scroll it out of sight (a chat's messages scrolling under its box's menu do not
+      // close it); a menu with no button on screen, opened from another menu's item, has none to scroll away
+      const holds = typeof (list as Partial<Node>).contains === 'function' && !!box.current && list.contains(box.current)
+      if (a && s && holds && !hiddenButton() && (a.bottom < s.top || a.top > s.bottom)) return setOpen(false)
       fit()
     }
     window.addEventListener('resize', fit)
@@ -405,7 +415,7 @@ export function MenuButton({ label, items, className, buttonClassName, compact, 
   /** the scrim (a phone) and the menu */
   const panel = open && (
     <>
-      {open && <div aria-hidden data-menu-scrim className="fixed inset-0 z-30 bg-black/40 md:hidden" onPointerDown={(e) => e.stopPropagation()} onClick={() => Date.now() - pressedAt.current > 400 && close()} />}
+      {open && <div aria-hidden data-menu-scrim className="fixed inset-0 z-30 animate-scrim-in bg-black/40 md:hidden" onPointerDown={(e) => e.stopPropagation()} onClick={() => Date.now() - pressedAt.current > 400 && close()} />}
       {open && (
         <div
           ref={menu}
@@ -452,7 +462,7 @@ export function MenuButton({ label, items, className, buttonClassName, compact, 
                 close()
                 it.onSelect()
               }}
-              className={clsx(menuRowCls, 'max-md:min-h-12 max-md:gap-3 max-md:rounded-lg max-md:px-3', it.danger ? 'text-danger hover:bg-danger-soft' : 'text-ink hover:bg-hover', it.danger && i > 0 && !all[i - 1]!.danger && dangerLine)}
+              className={clsx(menuRowCls, 'max-md:min-h-12 max-md:gap-3 max-md:rounded-lg max-md:px-3', it.danger ? 'text-danger hover:bg-danger-soft' : 'text-ink hover:bg-hover', it.danger && i > 0 && !all[i - 1]!.danger && [dangerLine, dangerLineComputer])}
               data-testid={it.testId}
             >
               {it.icon}

@@ -7,7 +7,7 @@
 // Two parts, both needed:
 //   historyWhere   SQL on `chats` (alias-free): not a room's AI session, not one of the server's own drafts, not in the
 //                  trash, and one of: my own chat (also one in a project, also a side chat), a shared project chat I
-//                  wrote in, a chat shared with me by name or through a group that I did not hide from my list;
+//                  wrote in (a question to Trina or a people message, chat/people-messages.ts), a chat shared with me by name or through a group that I did not hide from my list;
 //   inHistory      per row, after the SQL: a shared chat only while I see it now (a shared project chat only while I
 //                  see its project, never another person's for a guest; a people-shared chat while I am in it:
 //                  chat/shared.ts Audiences.seesChat).
@@ -27,17 +27,20 @@ export function historyWhere(db: Database, me: string, o: { hidden?: boolean; on
   const t = o.on
   const sql = !t
     ? `(room_id IS NULL AND ${notInternalChat(db)} AND deleted_at IS NULL AND (user_id = ?
-    OR (shared_at IS NOT NULL AND id IN (SELECT chat_id FROM messages WHERE role = 'user' AND author_id = ?))
+    OR (shared_at IS NOT NULL AND (id IN (SELECT chat_id FROM messages WHERE role = 'user' AND author_id = ?)
+      OR id IN (SELECT chat_id FROM chat_people_messages WHERE author_id = ? AND fork_copy = 0)))
     OR (${inPeopleAudienceSql('?')}${o.hidden ? '' : ` AND ${notHiddenSql('?')}`})))`
     // the same five conditions, per row (chat-audience.ts inPeopleAudienceSql / notHiddenSql, correlated)
     : `(${t}.room_id IS NULL AND ${notInternalChat(db, `${t}.id`)} AND ${t}.deleted_at IS NULL AND (${t}.user_id = ?
-    OR (${t}.shared_at IS NOT NULL AND EXISTS (SELECT 1 FROM messages hm WHERE hm.author_id = ? AND hm.chat_id = ${t}.id AND hm.role = 'user'))
+    OR (${t}.shared_at IS NOT NULL AND (EXISTS (SELECT 1 FROM messages hm WHERE hm.author_id = ? AND hm.chat_id = ${t}.id AND hm.role = 'user')
+      OR EXISTS (SELECT 1 FROM chat_people_messages hp WHERE hp.chat_id = ${t}.id AND hp.author_id = ? AND hp.fork_copy = 0)))
     OR (${t}.people_shared_at IS NOT NULL AND ${t}.project_id IS NULL AND (EXISTS (SELECT 1 FROM chat_audience ha WHERE ha.chat_id = ${t}.id
         AND ((ha.subject_type = 'user' AND ha.subject_id = ?) OR (ha.subject_type = 'group' AND ha.subject_id IN (SELECT hg.group_id FROM group_members hg WHERE hg.user_id = ?))))
         OR ${t}.id IN (${sharedRoomChatsSql('?')}))
       ${o.hidden ? '' : `AND NOT EXISTS (SELECT 1 FROM chat_list_hidden hh WHERE hh.chat_id = ${t}.id AND hh.user_id = ?)`})))`
-  // user_id, the messages' author, the audience's three (chat-audience.ts IN_PEOPLE_AUDIENCE_BINDS), the hidden list's one
-  return { sql, args: Array<string>(o.hidden ? 5 : 6).fill(me) }
+  // user_id, the messages' author, the people messages' author, the audience's three (chat-audience.ts
+  // IN_PEOPLE_AUDIENCE_BINDS), the hidden list's one
+  return { sql, args: Array<string>(o.hidden ? 6 : 7).fill(me) }
 }
 
 /** The per-row part of the rule (after historyWhere): a shared chat only while `me` sees it now. */

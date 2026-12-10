@@ -14,7 +14,6 @@
 import { AppBrowserCall as BrowserCall, AppBrowserResult as BrowserResult } from './api/browser-app'
 import type { LocalCall, LocalResult } from './api/local-apps'
 import type { ClientFrame, ServerFrame } from './api/ws'
-import type { ClaudeSessionInfo, ClaudeSessionSummary, RecentClaudeSession } from './claude-session'
 
 /** window[DESKTOP_BRIDGE_GLOBAL] inside the desktop app. */
 export const DESKTOP_BRIDGE_GLOBAL = 'mycelDesktop'
@@ -156,12 +155,10 @@ export const TERMINAL_BRIDGE_VERSION_SYNC = 4
 // (5 is TERMINAL_BRIDGE_VERSION_INLINE of the pane's removal, plan 20261206-0939-terminal-pane-run-ui.md: an app of 6 has
 // both, so Auto's sheet and block card sit in that app's trusted run card)
 export const TERMINAL_BRIDGE_VERSION_AUTO = 6
-/** The pane version of a desktop app that runs Local Claude Code (docs/decisions/20261208-dev-mode-local-claude.md): it
- * takes DEVAGENT_RUN_CALL / DEVAGENT_STOP_CALL, starts the person's own `claude` in the chat's linked folder, sends its
- * stream-json lines to the server and serves its permission prompts. The server offers the engine only to such a window
- * (older apps never get it). A pane (terminal) version step like TERMINAL_BRIDGE_VERSION_AUTO, not a bridge of its own:
- * an app of 7 has everything of 6. */
-export const TERMINAL_BRIDGE_VERSION_DEV_AGENT = 7
+// (7 and 8 were Local Claude Code's pane versions, TERMINAL_BRIDGE_VERSION_DEV_AGENT and _DEV_ASK, removed with it:
+// docs/decisions/20261209-remove-local-claude-code.md. Desktop apps 0.47.x report them, so they are never used again; the
+// next pane version step is 9. An app without Local Claude Code reports TERMINAL_BRIDGE_VERSION_AUTO, so an older server
+// never offers it there.)
 /** DesktopBridge.googleSignIn: the app takes the one-time code of a Google sign-in done in the system browser
  * (docs/decisions/20261122-google-login-apps.md). 0 or absent: an older app, whose sign-in page offers the password
  * only. */
@@ -602,18 +599,6 @@ export interface DesktopBridge {
      * mode chosen (null: no answer); the page then saves it as the person's own value. `at`: the pill's box in the page's
      * CSS pixels, so the sheet opens beside it (an older app ignores it and places the sheet like a run card). */
     autoMode?(o?: { first?: boolean; team?: 'allowed' | 'default'; off?: 'engine' | 'gateway' | 'office-login' | 'connection'; at?: DesktopBox }): Promise<'ask' | 'auto' | null>
-    /** the local Claude Code sessions of the shown chat's linked folder (docs/decisions/20261207-continue-claude-session.md); folder null = the chat has no linked folder */
-    claudeSessions?(): Promise<{ folder: string | null; sessions: ClaudeSessionInfo[] }>
-    /** a deterministic summary of one of those sessions, or null */
-    claudeSummary?(id: string): Promise<ClaudeSessionSummary | null>
-    /** recent Claude Code sessions from any folder on this computer, for the Home list (docs/decisions/20261208-claude-session-home.md) */
-    recentClaudeSessions?(): Promise<RecentClaudeSession[]>
-    /** a summary of a session found by its id alone (the app finds its folder) */
-    claudeSummaryById?(id: string): Promise<ClaudeSessionSummary | null>
-    /** link this chat to the folder of that session (the app takes the folder from the session itself); true when linked */
-    linkClaudeSessionFolder?(chatId: string, id: string): Promise<boolean>
-    /** the folder panel asks the page to open the review of a session of the shown chat's folder */
-    onClaudeSessionOpen?(cb: (id: string) => void): () => void
   }
   browserSettings?: {
     get(): Promise<DesktopBrowserSettings | null>

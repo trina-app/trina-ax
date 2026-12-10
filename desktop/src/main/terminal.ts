@@ -21,7 +21,7 @@ import { BROWSER_UPLOAD_PATH, TERMINAL_FILES_OUT_MAX_BYTES, TERMINAL_FILES_PATH,
 import type { AppBrowserResult as BrowserResult } from '@mycel/shared/api/browser-app'
 import { asTerminalData, checkCommand } from '../common/terminal-guard'
 import { TermScreen } from './term-screen'
-import { cdTargets, decide, folderName, gitSeal, gitSealedBase, homeOrAbove, insideFolder, OFFER_MAX, RULES_MAX, shellKind, validPattern, type NoAlways, type TermRule } from '../common/terminal-rules'
+import { cdTargets, decide, folderName, gitSeal, gitSealedBase, homeOrAbove, insideFolder, OFFER_MAX, readsOnly, RULES_MAX, runsFolderCode, shellKind, validPattern, type NoAlways, type TermRule } from '../common/terminal-rules'
 import { FolderSync, type SyncAnswer, type SyncAsk, type SyncHttp, type SyncReport } from './sync/engine'
 import { readOneLink } from './sync/read'
 import { runningShells } from './sync/running'
@@ -35,7 +35,6 @@ import { TerminalWriteInput, TERMINAL_WRITE_MAX_BYTES } from '@mycel/shared/term
 import type { TerminalAutoVerdict, TerminalFolderFacts } from '@mycel/shared/api/browser-app'
 import { TERMINAL_VERDICT_PATH, TerminalVerdictRecord } from '@mycel/shared/api/terminal-auto'
 import { SyncGitHubRepos, SyncMode } from '@mycel/shared/api/sync-github'
-import { claudeDataDir, listClaudeSessions } from '../common/claude-sessions'
 
 export { readOneLink } from './sync/read'
 
@@ -342,7 +341,7 @@ export class TerminalHost {
    * received-code warning, as the run card's (security review of #1179, item 7) */
   private cardFacts(team: string, me: string, command: string, folder: string, home: string): { risk: RunRisk; risks: RiskLine[]; checked: boolean; pulled?: string[] } {
     const shell = shellKind(this.shellArgv('ai')[0] ?? '')
-    const d = decide({ command, folder, home, platform: process.platform, shell, rules: this.rules(team, me) })
+    const d = decide({ command, folder, home, platform: process.platform, shell, rules: this.rules(team, me), secret: this.secretPlaces() })
     const outside = d.kind === 'ask' && d.why === 'outside'
     const cds = cdTargets(command, folder, home)
     const pulled = this.flagsFor([folder, ...(cds ?? [])], cds === null)?.files
@@ -498,10 +497,12 @@ export class TerminalHost {
     const folder = realFolder((key === this.key ? this.folder().path : null) ?? homedir())
     const home = realFolder(homedir())
     const cds = cdTargets(command, folder, home)
-    if (this.flagsFor([folder, ...(cds ?? [])], cds === null)) return answer(false)
-    if (pullsThenRuns(command) || movesCodeStrict(command)) return answer(false)
     const shell = shellKind(this.shellArgv('ai')[0] ?? '')
-    const decision = decide({ command, folder, home, platform: process.platform, shell, rules: call.alwaysOff ? [] : exactOnly(this.rules(team, me)) })
+    const decision = decide({ command, folder, home, platform: process.platform, shell, rules: call.alwaysOff ? [] : exactOnly(this.rules(team, me)), secret: this.secretPlaces() })
+    // (a read runs with received team files too, as aiRun runs it: docs/decisions/20261210-free-reads-like-claude-code.md)
+    const reads = decision.kind === 'allow' && !decision.rules.length
+    if (!reads && runsFolderCode(command, { platform: process.platform, shell }) && this.flagsFor([folder, ...(cds ?? [])], cds === null)) return answer(false)
+    if (pullsThenRuns(command) || movesCodeStrict(command)) return answer(false)
     if (decision.kind !== 'allow') return answer(false)
     if (decision.rules.length) return answer(true, 'rule')
     return this.aiShellSealed() ? answer(true, 'read-only') : answer(false)
@@ -615,37 +616,6 @@ export class TerminalHost {
     return f.chosen && f.path ? realFolder(f.path) : null
   }
 
-  /** Local Claude Code (main/dev-agent.ts): the real path of the folder linked to a chat on this computer (the shown
-   * chat's project, else the chat's project as the team server says), or why there is none. Never asks and never the
-   * home folder in its place; refused like terminal_files' folder: the home folder or above, a drive root, the apps'
-   * data or this app's own data. */
-  async chatFolder(team: string, chatId: string): Promise<{ folder: string } | { no: 'no_folder' | 'refused_folder' }> {
-    if (!this.available || !team || !/^[A-Za-z0-9_-]{1,100}$/.test(chatId)) return { no: 'no_folder' }
-    let project: TermProject = team === this.team && chatId === this.chat ? this.project : undefined
-    if (project === undefined) project = (await this.o.projectOf?.(chatId).catch(() => null))?.project ?? null
-    const link = this.linkOf(team, project)
-    if (!link.chosen || !link.path) return { no: 'no_folder' }
-    const real = realFolder(link.path)
-    const home = realFolder(homedir())
-    if (homeOrAboveOf(real, home) || underAppData(real) || syncRefusedFolder(real, { home, userData: this.o.userData })) return { no: 'refused_folder' }
-    return { folder: real }
-  }
-
-  /**
-   * Local Claude Code's folder, asking for one first (Local Claude Code QA 12-08: a chat started from Home has none): the
-   * chat's linked folder (chatFolder); with none, or one that is gone, the folder question on the card, as a run asks it
-   * (recent folders, Choose folder, New folder; the answer is linked to the chat's project or the chat's own folder),
-   * then chatFolder again, so the same refusals hold (a folder picked for this run only, as the home folder, is never
-   * run in). No answer, Stop (the call's id: cancel) or a folder that could not be linked: `no_folder`.
-   */
-  async chatFolderAsk(team: string, me: string, call: { callId: string; chatId: string; turnId?: string }): Promise<{ folder: string } | { no: 'no_folder' | 'refused_folder' }> {
-    const now = await this.chatFolder(team, call.chatId)
-    if (!('no' in now) || now.no !== 'no_folder' || !this.available || !me || team !== this.team) return now
-    const where = await this.runFolder(team, me, { callId: call.callId, chatId: call.chatId, ...(call.turnId ? { turnId: call.turnId } : {}), tool: 'devagent_run', args: {}, user: me }, chatKey(team, me, call.chatId)).catch(() => null)
-    if (!where || 'no' in where) return { no: 'no_folder' }
-    return this.chatFolder(team, call.chatId)
-  }
-
   private linkOf(team: string, p: TermProject): { path: string | null; chosen: boolean; missing: boolean } {
     const f = p ? this.saved.projects[projectKey(team, p.id)] : undefined
     if (!f) return { path: null, chosen: false, missing: false }
@@ -674,8 +644,10 @@ export class TerminalHost {
     this.pickRefused = null
     if (path) this.saved.projects[projectKey(this.team, p.id)] = path
     else delete this.saved.projects[projectKey(this.team, p.id)]
-    // a link question of the folder before waits no more
+    // a link question of the folder before waits no more, nor an answer given to it (a sync of that folder still
+    // waiting must not take it)
     this.linkAsks.clear()
+    this.linkAnswers.clear()
     this.write()
     this.tell()
     return null
@@ -708,6 +680,16 @@ export class TerminalHost {
     return out.map((path, i) => ({ id: `c${i}`, name: folderName(path, home), path: shortFolder(path, homedir()) }))
   }
 
+  /** secret places beside the built-in list (terminal-rules.ts SECRET_PLACES): this app's own data folder (its
+   * sign-ins, keys and settings), by its real path */
+  private secretPlaces(): string[] {
+    return [realFolder(this.o.userData)]
+  }
+
+  /** terminal_files copies the person allowed in a chat, by chat and direction (`<chat key>\0in|out`), for this run of
+   * the app: later copies the same way in that chat do not ask again */
+  private filesAllowed = new Set<string>()
+
   /** the real paths behind the choices of the folder question on the card (by question id) */
   private choicePaths = new Map<string, string[]>()
 
@@ -718,23 +700,36 @@ export class TerminalHost {
    * (only through the system picker, for this run only, never kept: B7) and a chat with nothing to link to (this run
    * only). Never the home folder by itself.
    */
-  private async runFolder(team: string, me: string, call: AiCall, key: string): Promise<{ folder: string } | { no: Answer }> {
+  private async runFolder(team: string, me: string, call: AiCall, key: string, o: { reads?: boolean } = {}): Promise<{ folder: string } | { no: Answer }> {
     const shown = key === this.key
     let project: TermProject = shown ? this.project : undefined
     let title: string | null = null
     let named = false
+    let asked = false
     if (!shown || project === undefined) {
       const r = await this.o.projectOf?.(call.chatId).catch(() => null)
       project = r?.project ?? null
       title = r?.title ?? null
       named = r?.named === true
+      asked = true
     }
     if (!shown && title) this.titles.set(call.callId, title)
     const link = this.linkOf(team, project)
     if (link.chosen) return { folder: realFolder(link.path!) }
+    // a line that only reads needs no folder (docs/decisions/20261210-free-reads-like-claude-code.md): it runs from the
+    // home folder, as Claude Code reads anywhere; nothing is linked and no question is asked
+    if (o.reads) return { folder: realFolder(homedir()) }
+    // the names the question uses (the folders it finds, "New folder"), as the team server says now: the shown chat's
+    // project was read when the chat opened, and the AI names a new chat during its first answer (the owner, 12-09:
+    // "New folder" made "새 작업 폴더 1" in a chat the AI had titled). Linking still goes to `project`.
+    let naming = project
+    if (!asked && project) {
+      const r = await this.o.projectOf?.(call.chatId).catch(() => null)
+      if (r && r.project && project && r.project.id === project.id) { naming = r.project; title = r.title ?? null; named = r.named === true }
+    }
     const home = realFolder(homedir())
     const id = `a${++this.seq}`
-    const names = [project?.name, title]
+    const names = [naming?.name, title]
     const realOf = (p: string) => (p.startsWith('~') ? join(homedir(), p.slice(1)) : p)
     // a folder linked to another project cannot be this one's too (two syncs would write the same files): never offered
     // (final QA 12-07: picking one ran once and was never kept, so the question came back every turn)
@@ -743,14 +738,14 @@ export class TerminalHost {
     const reals = all.map((c) => realOf(c.path))
     // "New folder": the project's name, or the chat's title the person gave it, cleaned and short; else a plain numbered
     // name, never the prompt's opening words (re-check of #1184, item 8)
-    const titled = newFolderName(newFolderSource(project, title, named))
+    const titled = newFolderName(newFolderSource(naming, title, named))
     const newName = titled || `${safeFolderName(this.o.syncWords?.().newFolder ?? '') || 'New folder'} 1`
     // a picked folder that overlaps another project's linked folder is not linked: the card says so and asks again
     for (let round = 0; ; round++) {
       const qid = round ? `a${++this.seq}` : id
       this.choicePaths.set(qid, reals)
       const ask: Ask = {
-        id: qid, callId: call.callId, key, person: me, kind: 'folder', command: `folder:${key}`, folder: '', name: project?.name ?? title ?? '', newName, ...(titled ? {} : { newNumbered: true }), home: false, offer: [], risk: null, choices: all,
+        id: qid, callId: call.callId, key, person: me, kind: 'folder', command: `folder:${key}`, folder: '', name: naming?.name ?? title ?? '', newName, ...(titled ? {} : { newNumbered: true }), home: false, offer: [], risk: null, choices: all,
         ...(link.missing && link.path ? { missing: folderName(link.path, home) } : {}), ...(project ? {} : { once: true }), ...(round ? { overlap: true } : {}), chatId: call.chatId, ...(title ? { chatTitle: title } : {}),
         ...(call.shared?.chat ? { shared: call.shared.chat } : {}), answer: () => {},
       }
@@ -941,6 +936,11 @@ export class TerminalHost {
    * folder's real path */
   private linkAsks = new Map<string, NonNullable<FolderPanelView['linkAsk']>>()
   private linkAnswers = new Map<string, { kind: 'sync-first' | 'sync-both'; choice: SyncAnswer }>()
+  /** folders (real paths) whose question was answered in the panel and whose sync with that answer still runs: the
+   * question says it is sending, with its buttons off. The sync can wait a long time before it gets to the answer (a
+   * private chat's folder waits behind the person's running commands on the team server, server/src/devenv/track.ts
+   * inProjectQueue): the owner, 12-09, saw nothing happen on Send. */
+  private linkSending = new Map<string, 'yes' | 'team'>()
 
   /**
    * The folder panel's answer to the first link's question of the shown chat's folder: Send / Combine ('yes'), Use the
@@ -953,14 +953,24 @@ export class TerminalHost {
     const s = this.syncFor(team, me, http)
     if (!s || s === 'refused' || team !== this.team) return
     const q = this.linkAsks.get(s.root)
-    if (!q) return
+    // answered already, its sync still runs: a second press starts nothing
+    if (!q || this.linkSending.has(s.root)) return
     if (choice === 'github') { this.linkAsks.delete(s.root); this.tell(); return this.useGitHub(team, me, http) }
     if (choice === 'no') { this.linkAsks.delete(s.root); this.tell(); return }
     if (choice !== 'yes' && !(choice === 'team' && q.kind === 'sync-both')) return
     this.linkAnswers.set(s.root, { kind: q.kind, choice: choice === 'team' ? 'team' : 'yes' })
-    await this.syncRun(s, { chatId: this.chat, ask: this.syncAsker({ callId: `panel-${++this.seq}` }, this.key, me, s.root), retryMs: 60_000 }).catch(() => {})
-    this.linkAnswers.delete(s.root)
+    // at once, before the team server answers: the question says it is sending
+    this.linkSending.set(s.root, choice === 'team' ? 'team' : 'yes')
     this.tell()
+    try {
+      await this.syncRun(s, { chatId: this.chat, ask: this.syncAsker({ callId: `panel-${++this.seq}` }, this.key, me, s.root), retryMs: 60_000 }).catch(() => {})
+    } finally {
+      // the sync took the answer (the question is gone), or it stopped before it got there: then the question stays
+      // with its buttons on again, and the sync line under it says why (offline, not this time)
+      this.linkSending.delete(s.root)
+      this.linkAnswers.delete(s.root)
+      this.tell()
+    }
   }
 
   /** The folder panel's GitHub line for the shown chat's folder (absent: not a GitHub-mode folder here). The repository is
@@ -1224,60 +1234,12 @@ export class TerminalHost {
       missing: f.missing,
       project: this.project?.name ?? null,
       ...(this.project?.chat ? { chatFolder: true } : {}),
-      ...(linkAsk ? { linkAsk } : {}),
+      ...(linkAsk ? { linkAsk: root && this.linkSending.has(root) ? { ...linkAsk, sending: this.linkSending.get(root)! } : linkAsk } : {}),
       ...(g ? { github: g } : {}),
       ...(v ? { sync: v } : {}),
       running: this.running(all),
-      ...(root && this.available ? this.claudeView(root) : {}),
       all,
     }
-  }
-
-  /** the folder panel's Claude Code sessions of the linked folder (read once each time the panel opens or the folder
-   * changes; the panel shows them when read) */
-  private claudeList: { folder: string; sessions: { id: string; title: string | null; updatedAt: string }[] } | undefined
-  private claudeReading: string | null = null
-  private claudeView(root: string): { claude?: NonNullable<FolderPanelView['claude']> } {
-    if (this.claudeList?.folder === root) return { claude: this.claudeList.sessions }
-    if (this.claudeReading !== root) {
-      this.claudeReading = root
-      void listClaudeSessions(root, { dataDir: claudeDataDir({ env: process.env, home: homedir() }), limit: 5 }).catch(() => []).then((list) => {
-        if (this.claudeReading !== root) return
-        this.claudeReading = null
-        this.claudeList = { folder: root, sessions: list.map((x) => ({ id: x.id, title: x.title ?? x.firstPrompt, updatedAt: x.updatedAt })) }
-        if (this.panelOpen) this.tell()
-      })
-    }
-    return {}
-  }
-
-  /** a session the folder panel shows now (its click asks the page to open that session's review) */
-  claudeShown(id: string): boolean {
-    return !!this.panelOpen && this.panelSettled() && !!this.claudeList?.sessions.some((x) => x.id === id)
-  }
-
-  /**
-   * Link a folder the app found itself (a Claude Code session's own folder; docs/decisions/20261208-claude-session-home.md)
-   * to a chat's project on this computer (a chat with no project: its own folder), by the folder question's rules
-   * (runFolder): never the home folder or above, nor the app data, nor a folder that overlaps another project's linked
-   * folder; a project that already has another folder linked keeps it. The chat's project comes from the team server.
-   */
-  async linkChatFolder(team: string, chatId: string, folder: string): Promise<boolean> {
-    if (!this.available || !team || !/^[A-Za-z0-9_-]{1,100}$/.test(chatId)) return false
-    const r = await this.o.projectOf?.(chatId).catch(() => null)
-    const project = r?.project
-    if (!project) return false
-    const picked = realFolder(folder)
-    const home = realFolder(homedir())
-    try { if (!statSync(picked).isDirectory()) return false } catch { return false }
-    if (homeOrAboveOf(picked, home) || underAppData(picked) || this.overlapOf(team, project.id, picked)) return false
-    const link = this.linkOf(team, project)
-    if (link.chosen && link.path) return realFolder(link.path) === picked
-    this.saved.projects[projectKey(team, project.id)] = picked
-    if (team === this.team && chatId === this.chat) { if (this.project === undefined) this.project = project; this.pickRefused = null }
-    this.write()
-    this.tell()
-    return true
   }
 
   /** The AI's programs that still run: the shown chat's (or every chat's of this person, from the app menu). */
@@ -1325,9 +1287,6 @@ export class TerminalHost {
   openPanel(mode: 'chat' | 'all' | false) {
     if (this.panelOpen === mode) return
     this.panelOpen = mode
-    // the folder's Claude Code sessions are read again each time it opens
-    this.claudeList = undefined
-    this.claudeReading = null
     // not shown until the app window placed it (markPanelShown)
     this.panelShownAt = undefined
     this.tell()
@@ -1767,7 +1726,10 @@ export class TerminalHost {
         const names = list.map((f) => safeFileName(f.name))
         const bad = names.findIndex((n) => !n)
         if (bad >= 0) return result(`Not copied: "${list[bad]!.name}" is not a name a file may have here (a hidden file, node_modules or .git). Nothing was copied.`, false, 'guard')
-        const said = await this.ask({ ...base, kind: 'in', command: names.join('\n') } as Ask)
+        // asked once per chat and direction (asks audit #9): copies into the chat's own folder on this computer
+        const onceKey = `${key}\u0000in`
+        const said = this.filesAllowed.has(onceKey) ? 'ran' : await this.ask({ ...base, kind: 'in', command: names.join('\n') } as Ask)
+        if (said === 'ran') this.filesAllowed.add(onceKey)
         if (said !== 'ran') return result(said === 'timeout' ? 'The user did not answer within 3 minutes, so nothing was copied.' : said === 'cancelled' ? 'The answer was stopped, so nothing was copied.' : 'The user did not allow copying these files, so nothing was copied.', false, said === 'timeout' ? 'timeout' : said === 'cancelled' ? 'cancelled' : 'declined')
         const done: string[] = []
         for (let i = 0; i < list.length; i++) {
@@ -1799,7 +1761,11 @@ export class TerminalHost {
         if (size > TERMINAL_FILES_OUT_MAX_BYTES) return result(`Not copied: "${f.path}" is larger than ${Math.round(TERMINAL_FILES_OUT_MAX_BYTES / 1e6)} MB. Nothing was copied.`, false, 'guard')
         files.push({ path: f.path, abs, size })
       }
-      const said = await this.ask({ ...base, kind: 'out', command: files.map((f) => f.path).join('\n') } as Ask)
+      // asked once per chat and direction (asks audit #9), except into a shared chat, where others see what is sent:
+      // every time there
+      const onceKey = `${key}\u0000out`
+      const said = !shared && this.filesAllowed.has(onceKey) ? 'ran' : await this.ask({ ...base, kind: 'out', command: files.map((f) => f.path).join('\n') } as Ask)
+      if (said === 'ran' && !shared) this.filesAllowed.add(onceKey)
       if (said !== 'ran') return result(said === 'timeout' ? 'The user did not answer within 3 minutes, so nothing was copied.' : said === 'cancelled' ? 'The answer was stopped, so nothing was copied.' : 'The user did not allow sending these files, so nothing was copied.', false, said === 'timeout' ? 'timeout' : said === 'cancelled' ? 'cancelled' : 'declined')
       const sent: string[] = []
       for (let i = 0; i < files.length; i++) {
@@ -1830,8 +1796,10 @@ export class TerminalHost {
     const guard = checkCommand(command, { shell: process.platform === 'win32' && !this.o.testShell ? 'powershell' : 'posix' })
     if (!guard.ok) return result(`Not run: ${guard.reason}. Send one plain command line.`, false, 'guard')
     // the folder, resolved once: what the rules are matched against, what the card shows and where the run starts (the
-    // asking chat's own folder, or the person's answer to the folder question first; never the home folder by itself)
-    const where = await this.runFolder(team, me, call, key)
+    // asking chat's own folder, or the person's answer to the folder question first; never the home folder by itself,
+    // except for a line that only reads: docs/decisions/20261210-free-reads-like-claude-code.md)
+    const reads = readsOnly(command, { platform: process.platform, shell: shellKind(this.shellArgv('ai')[0] ?? '') })
+    const where = await this.runFolder(team, me, call, key, { reads })
     if ('no' in where) return result(where.no === 'timeout' ? 'The user did not choose a folder within 3 minutes, so nothing was typed. Ask the user which folder to work in.' : where.no === 'cancelled' ? 'The answer was stopped, so nothing was typed.' : 'The user did not choose a folder, so nothing was typed. Ask the user which folder to work in.', false, where.no === 'timeout' ? 'timeout' : where.no === 'cancelled' ? 'cancelled' : 'declined')
     const folder = where.folder
     if (c.input.description) this.notes.set(call.callId, c.input.description)
@@ -1884,7 +1852,10 @@ export class TerminalHost {
     const githubKey = gh?.key ?? ''
     // a GitHub-mode folder's received commits are a flag in the same store, by its real path (main/sync/github.ts)
     const flagged = this.flagsFor(pending.dirs, pending.all)
-    const pulled = flagged?.files ?? null
+    // received team files ask once only before a line that runs the folder's code (a script, a build or test tool, git
+    // hooks, an editor), never before a read or a plain file command; the flag stays for such a line
+    // (docs/decisions/20261210-free-reads-like-claude-code.md)
+    const pulled = flagged && runsFolderCode(command, { platform: process.platform, shell }) ? flagged.files : null
     // the question says "new commits" when the GitHub-mode folder of this chat is one of the flagged folders
     const pulledGit = !!github && !!flagged?.roots.includes(github.root)
     // GitHub mode: a line that brings commits or their files in is received code once it ran, whatever HEAD says (H1)
@@ -1904,7 +1875,7 @@ export class TerminalHost {
     const mode = unchecked ? 'ask' : this.autoMode(team, me)
     const allRules = call.alwaysOff || unchecked ? [] : this.rules(team, me)
     const rules = mode === 'auto' ? exactOnly(allRules) : allRules
-    let decision: ReturnType<typeof decide> = unchecked ? { kind: 'ask', offer: [], why: 'person' } : decide({ command, folder, home, platform: process.platform, shell, rules })
+    let decision: ReturnType<typeof decide> = unchecked ? { kind: 'ask', offer: [], why: 'person' } : decide({ command, folder, home, platform: process.platform, shell, rules, secret: this.secretPlaces() })
     const floor = mode === 'auto' && call.auto ? autoFloor(command, folder, home, shell) : null
     const onVerdict = verdictRuns({ mode, verdict: call.auto?.verdict === 'allowed', floor, pulled: !!pulled, gitLine, unchecked })
     // a shell whose prompt cannot be kept plain (not zsh or bash): its prompt could run the folder's git, so nothing
@@ -1913,9 +1884,14 @@ export class TerminalHost {
     // a walk through the whole home folder is never run with no click, nor kept as a rule (review B7)
     const homeIs = homeOrAboveOf(folder, home)
     const words = runWords(command, { home, folderIsHome: homeIs })
+    // a read the checker let through with no rule (decide: the read-only set, or a free read anywhere in the home folder,
+    // whose walks it checked itself, following each `cd`): runs as it is
+    const readOnlyRun = decision.kind === 'allow' && decision.rules.length === 0
     // a walk through the whole home folder, or any run in the home folder (only ever a one-time pick): asked, and no
     // Always is offered for it (review B7, L6)
-    if (words === 'homeWalk' || (homeIs && decision.kind === 'ask')) decision = { kind: 'ask', offer: [], why: 'outside' }
+    // (the home folder itself, picked for a run: Always is offered as anywhere, for that folder only, asks audit #9; a
+    // folder above it never)
+    if ((words === 'homeWalk' && !readOnlyRun) || (homeIs && folder !== home && decision.kind === 'ask')) decision = { kind: 'ask', offer: [], why: 'outside' }
     let rule: string | undefined
     let added: TermRule[] | undefined
     /** Auto mode's verdict let it run with no click */
@@ -1925,7 +1901,9 @@ export class TerminalHost {
     let tab!: Tab
     // (twice at most: a no-click run whose tab cannot prove its seal is asked, then started again)
     for (;;) {
-      if (decision.kind === 'allow' && !pulled && !gitLine) {
+      // (a read runs with team files received too: it opens no editor and runs none of them; the flag stays for the next
+      // run that is not a read. docs/decisions/20261210-free-reads-like-claude-code.md)
+      if (decision.kind === 'allow' && (!pulled || decision.rules.length === 0) && !gitLine) {
         rule = decision.rules.map((r) => r.pattern).join(' | ') || 'read-only'
       } else if (!approved && !pulled && !gitLine && this.takeApproved(key, call.turnId, command)) {
         // the person approved this exact line on the app's own card a moment ago (a permission prompt's yes, the block
@@ -1939,12 +1917,12 @@ export class TerminalHost {
         byVerdict = true
       } else {
         rule = undefined
-        // while received code waits for a click: no Always on any question (a rule made now would let the next pulled
-        // change run with no click)
-        const offer = call.alwaysOff || pulled || gitLine || decision.kind === 'allow' ? [] : decision.offer.slice(0, OFFER_MAX)
-        const why: NoAlways | 'off' | 'pulled' | 'github' | undefined = pulled ? 'pulled' : gitLine ? 'github' : call.alwaysOff && !unchecked ? 'off' : decision.kind === 'ask' ? decision.why : undefined
-        // the words under a received-code question: an Always allow is said to be missing only where one is offered
-        const pulledWas = !pulled ? undefined : gitLine ? 'ask' : decision.kind === 'allow' ? 'allow' : !call.alwaysOff && decision.offer.length ? 'offer' : 'ask'
+        // Always is offered as on any question, received team files too (asks audit #4, 2026-12-10: the card asks once
+        // for a line that runs the folder's code, and a rule the person makes is theirs, as in Claude Code)
+        const offer = call.alwaysOff || gitLine || decision.kind === 'allow' ? [] : decision.offer.slice(0, OFFER_MAX)
+        const why: NoAlways | 'off' | 'pulled' | 'github' | undefined = gitLine ? 'github' : pulled && decision.kind === 'allow' ? 'pulled' : call.alwaysOff && !unchecked ? 'off' : decision.kind === 'ask' ? decision.why : undefined
+        // the words under a received-code question: "asked once" where the line would have run with no click
+        const pulledWas = !pulled ? undefined : !gitLine && decision.kind === 'allow' ? 'allow' : 'ask'
         const note = cardDescription(this.notes.get(call.callId))
         const title = this.titles.get(call.callId)
         // Auto mode where this person can use it (plan 20261207-0238-auto-outside-to-classifier), in 매번 묻기 only: the

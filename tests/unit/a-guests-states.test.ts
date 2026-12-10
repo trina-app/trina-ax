@@ -14,7 +14,7 @@ import { teamTimeZone } from '../../server/src/admin/settings'
 import { AUTH_MESSAGES } from '../../server/src/auth/messages'
 import { addCred, testCredCtx } from '../lib/credentials'
 import { addMember, harness, withOwner, type Client, type Harness } from './a-lib'
-import { addGuest, groupChat } from './guest-lib'
+import { addGuest, groupChat, guestInviteCall, guestInviteTry } from './guest-lib'
 
 setDefaultTimeout(120_000)
 let h: Harness
@@ -69,7 +69,7 @@ test('convert: the guest AI and its monthly limit go with the guest; a removed g
 
 test('a dead invite link says its true reason: expired, used, revoked, the inviter gone, the place gone', async () => {
   const { owner, mia, nora, room } = await setup('a-guests-states-reasons')
-  const live = await mia.client.call('POST', '/api/guest-invites', { place: { kind: 'room', id: room } })
+  const live = await guestInviteCall(h, mia.client, { place: { kind: 'room', id: room } })
   expect((await info(tokenOf(live))).reason).toBeUndefined()
   // used
   expect((await accept(tokenOf(live), 'gus')).status).toBe(201)
@@ -79,11 +79,11 @@ test('a dead invite link says its true reason: expired, used, revoked, the invit
   await owner.call('DELETE', `/api/admin/invites/${rev.invite.id}`)
   expect(await info(tokenOf(rev))).toMatchObject({ valid: false, reason: 'revoked' })
   // expired
-  const old = await mia.client.call('POST', '/api/guest-invites', { place: { kind: 'room', id: room } })
+  const old = await guestInviteCall(h, mia.client, { place: { kind: 'room', id: room } })
   h.ctx.db.query("UPDATE invites SET expires_at = '2020-01-01T00:00:00.000Z' WHERE id = ?").run(old.invite.id)
   expect(await info(tokenOf(old))).toMatchObject({ valid: false, reason: 'expired' })
   // the inviter left the room (TC-2225): the page says so, and the accept (TC-2226) too, with the same sentence
-  const left = await nora.client.call('POST', '/api/guest-invites', { place: { kind: 'room', id: room } })
+  const left = await guestInviteCall(h, nora.client, { place: { kind: 'room', id: room } })
   await nora.client.call('POST', `/api/rooms/${room}/leave`)
   const i = await info(tokenOf(left))
   expect(i).toMatchObject({ valid: false, reason: 'inviter_gone' })
@@ -95,7 +95,7 @@ test('a dead invite link says its true reason: expired, used, revoked, the invit
   expect(refused.body.error.message).toBe(AUTH_MESSAGES.inviteInviterGone.ko)
   expect(h.ctx.db.query("SELECT 1 FROM users WHERE username = 'gia'").get()).toBeNull()
   // the inviter switched off (TC-2298): their links were turned off with them, and the page says why
-  const byMia = await mia.client.call('POST', '/api/guest-invites', { place: { kind: 'room', id: room } })
+  const byMia = await guestInviteCall(h, mia.client, { place: { kind: 'room', id: room } })
   await owner.call('PATCH', `/api/admin/users/${mia.id}`, { status: 'disabled' })
   expect(await info(tokenOf(byMia))).toMatchObject({ valid: false, reason: 'inviter_gone' })
   // a Team AI link made by an admin who is then made a member (TC-2230)
@@ -103,18 +103,18 @@ test('a dead invite link says its true reason: expired, used, revoked, the invit
   const t = testCredCtx(h.ctx.db, path.join(h.ctx.config.dataDir, 'test-secrets-2'))
   const team = addCred(t.cc, 'anthropic-api-key', key('reasonteam'), { label: 'team' })
   const p = await ada.client.call('POST', '/api/projects', { name: 'Launch', scope: 'team' })
-  const teamLink = await ada.client.call('POST', '/api/guest-invites', { place: { kind: 'project', id: p.id }, ai: { mode: 'team', credentialId: team, limitTokens: 5000 } })
+  const teamLink = await guestInviteCall(h, ada.client, { place: { kind: 'project', id: p.id }, ai: { mode: 'team', credentialId: team, limitTokens: 5000 } })
   await owner.call('PATCH', `/api/admin/users/${ada.id}`, { role: 'member' })
   expect((await info(tokenOf(teamLink))).reason).toBe('inviter_gone')
   // a Team AI link whose team AI account was deleted: turned off, not "the inviter is gone"
   const t2 = testCredCtx(h.ctx.db, path.join(h.ctx.config.dataDir, 'test-secrets-3'))
   const team2 = addCred(t2.cc, 'anthropic-api-key', key('deletedteam'), { label: 'team 2' })
-  const goneAi = await owner.call('POST', '/api/guest-invites', { place: { kind: 'project', id: p.id }, ai: { mode: 'team', credentialId: team2, limitTokens: 5000 } })
+  const goneAi = await guestInviteCall(h, owner, { place: { kind: 'project', id: p.id }, ai: { mode: 'team', credentialId: team2, limitTokens: 5000 } })
   await owner.call('DELETE', `/api/admin/credentials/${team2}`)
   expect((await info(tokenOf(goneAi))).reason).toBe('revoked')
   // the place gone (TC-2297): the project in the trash
   const p2 = await owner.call('POST', '/api/projects', { name: 'Trashed', scope: 'team' })
-  const placeLink = await owner.call('POST', '/api/guest-invites', { place: { kind: 'project', id: p2.id } })
+  const placeLink = await guestInviteCall(h, owner, { place: { kind: 'project', id: p2.id } })
   await owner.call('DELETE', `/api/projects/${p2.id}`)
   expect(await info(tokenOf(placeLink))).toMatchObject({ valid: false, reason: 'place_gone' })
   const r2 = await accept(tokenOf(placeLink), 'gil')
@@ -134,7 +134,7 @@ test('Admin reads N of M guests; a plan lowered below the guests removes nobody 
   // the plan lowered to one guest (TC-2256): both stay, a new invite is refused with the cap
   setPlanForTests(plan({ maxGuests: 1 }))
   expect(await owner.call('GET', '/api/guest-invites/limit')).toMatchObject({ full: true, limit: 1, used: 2 })
-  const r = await mia.client.try('POST', '/api/guest-invites', { place: { kind: 'room', id: room } })
+  const r = await guestInviteTry(h, mia.client, { place: { kind: 'room', id: room } })
   expect(`${r.status} ${r.body.error.params.reason}`).toBe('409 guest_limit')
   // nothing switches anyone off: not an access change, not the start-up pass
   const { disablePlacelessGuests } = await import('../../server/src/admin/guests')

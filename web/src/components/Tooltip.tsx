@@ -6,7 +6,7 @@
 //
 // - Wraps exactly one element that takes a ref and pointer / focus / key handlers (a <button>, IconButton, a link). Its
 //   own handlers still run.
-// - Shows after 300 ms of a mouse or pen resting on it, at once when it gets keyboard focus (the browser's
+// - Shows after 500 ms of a mouse or pen resting on it, at once when it gets keyboard focus (the browser's
 //   :focus-visible: not the focus a click gives, nor a dialog's first button focused after a click opened it); hides on
 //   pointer leave, a click, blur, Esc (the Esc still reaches the page, e.g. to close a menu), any scroll, and while the
 //   element says it has a menu open (aria-expanded="true").
@@ -15,8 +15,9 @@
 // - Never on touch: not for a finger, and not at all on a device without a fine pointer (phones, tablets). On a phone
 //   with a pen too (its any-pointer is fine), focus the last tap or click moved (a dialog focusing its first button) shows
 //   none: only focus after a key press does; and a tap or click anywhere takes a tip away (QA N5: a stuck "Close").
-// - A small dark label (light in dark mode: the ink and surface tokens swap), above the element; below it when there is
-//   no room above, kept inside the window. Rendered into <body> (a portal), so no scroll box clips it and nothing moves.
+// - A small label on the raised surface in ink (12px/500, a soft border and the popups' shadow: not the inverted chip it
+//   was, loud as a cream chip on a dark page; docs/decisions/20261209-ui-polish-t3-chrome.md), above the element; below
+//   it when there is no room above, kept inside the window. Rendered into <body> (a portal), so no scroll box clips it and nothing moves.
 // - role="tooltip". The element is described by it (aria-describedby) only when the tip says something its own name
 //   does not: by default when the element's aria-label does not already hold `label` (a row's "가나 더 보기" with the tip
 //   "더 보기" is not read twice), or always with `description`.
@@ -29,7 +30,7 @@ import { cloneElement, isValidElement, useCallback, useEffect, useId, useLayoutE
 import { createPortal } from 'react-dom'
 
 /** ms a mouse rests on the element before the tip shows */
-export const TOOLTIP_DELAY_MS = 300
+export const TOOLTIP_DELAY_MS = 500
 const GAP = 6
 const EDGE = 4
 
@@ -218,7 +219,7 @@ export function Tooltip({ label, children, description = false, disabled = false
             id={id}
             role="tooltip"
             className={clsx(
-              'pointer-events-none fixed z-[200] max-w-64 rounded-md bg-ink px-2 py-1 text-xs leading-snug font-medium break-words break-keep text-surface shadow-md transition-opacity duration-100 motion-reduce:transition-none',
+              'pointer-events-none fixed z-[200] max-w-64 rounded-md border border-line-soft bg-surface px-2 py-1 text-nano leading-snug font-medium break-words break-keep text-ink shadow-pop transition-opacity duration-100 motion-reduce:transition-none',
               pos ? 'opacity-100' : 'opacity-0',
             )}
             style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0 }}

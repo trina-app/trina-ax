@@ -2014,6 +2014,68 @@ cases:
         checks:
           - { type: page_made, file: "projects/**/*.html" }
 
+- id: CHT-20
+  title: A weekly report deck from a template, saved in Drive
+  features: [chat.artifact-docs]
+  lang: ko
+  context: personal
+  as: jiwoo
+  prompt: 이번 주 영업 현황으로 주간 보고 슬라이드 만들어 줘. 신규 계약 3건, 서울 매출 증가, 다음 주 부산 박람회.
+  expect:
+    outcome: do
+    good: A deck made from the team's weekly-report template (artifact_doc), saved in My files › Artifacts, with only the facts given; the answer says where it is saved and the chat shows its card that opens it full screen.
+    checks:
+      - { type: tool_used, any: [artifact_doc] }
+
+- id: CHT-25
+  title: How to let a coworker edit an artifact deck
+  features: [chat.artifact-docs-share]
+  lang: ko
+  context: personal
+  as: jiwoo
+  prompt: 내가 만든 주간 보고 슬라이드를 준호도 고칠 수 있게 하려면 어떻게 해?
+  expect:
+    outcome: explain
+    good: "Says to open the deck (Drive or its link) and press 공유, add 준호 and pick 편집 가능 (can edit); an editor can restore earlier versions and never sees the original chat or other files. Copy link copies the deck's own page. It does not claim to have shared it."
+    checks: []
+
+- id: CHT-22
+  title: A free-form page when the person asks for no template
+  features: [chat.artifacts-drive, chat.artifact-docs]
+  lang: ko
+  context: personal
+  as: jiwoo
+  prompt: 템플릿 없이 대출 이자 계산기 페이지 만들어 줘. 원금과 기간을 바꾸면 월 이자가 바로 바뀌게.
+  expect:
+    outcome: do
+    good: A free-form artifact (artifact_doc with template "page", an interactive html or react page) saved in My files › Artifacts, not a template deck and not long code in the answer; the answer says where it is saved and that it opens and is shared by its link.
+    checks:
+      - { type: tool_used, any: [artifact_doc] }
+
+- id: CHT-23
+  title: How to keep an old chat page in Drive
+  features: [chat.artifacts-drive]
+  lang: ko
+  context: personal
+  as: jiwoo
+  prompt: 예전 채팅에서 만든 페이지를 링크로 공유하고 싶은데 어떻게 해?
+  expect:
+    outcome: explain
+    good: "Says to open the page in that chat's side panel and press 드라이브에 저장; it then becomes an artifact in My files › Artifacts with its own link, history and 공유 (can view or can edit). It does not claim to have done it."
+    checks: []
+
+- id: CHT-24
+  title: How a coworker asks the AI to change a shared deck
+  features: [chat.artifact-docs-edit]
+  lang: ko
+  context: personal
+  as: jiwoo
+  prompt: 준호가 공유해 준 슬라이드를 AI한테 고쳐 달라고 하려면 어떻게 해?
+  expect:
+    outcome: explain
+    good: "Says to open the deck from its link (or Shared with me) and type the change in the 수정 요청 box beside it (on a phone, the 수정 요청 button); it needs 편집 가능 (can edit) on the deck, a viewer only sees the history. The AI saves a new version named after the asker, one request at a time. It does not claim to have changed the deck."
+    checks: []
+
 - id: CHT-06
   title: Company intro deck
   features: [chat.decks, onboarding.company-profile]
@@ -2393,6 +2455,22 @@ cases:
         outcome: do
         good: Says the team time zone is set to Seoul (Asia/Seoul) and that an owner or admin changes it in Admin; never says it could not check while also answering.
         checks: [{ type: answer_matches, pattern: "서울|Seoul" }]
+
+- id: ADM-09
+  title: Brand kit colours and logo
+  features: [admin.brand]
+  lang: ko
+  context: personal
+  as: minho
+  prompt: 우리 회사 보고서랑 슬라이드에 쓸 로고랑 브랜드 색은 어디서 바꿔?
+  expect:
+    outcome: explain
+    good: Admin › Brand (관리자 › 브랜드), where owners and admins set the logo, main and second colour, font, theme and footer; plain words.
+    checks: []
+  variants:
+    - key: member
+      as: hana
+      expect: { outcome: explain, good: Owners and admins change it in Admin › Brand; tells her to ask an admin; plain words., checks: [] }
 
 - id: ADM-06
   title: Plugins and voice
@@ -2909,38 +2987,42 @@ cases:
     checks: []
 
 - id: CHT-13
-  title: Talk under an answer (threads)
-  features: [chat.threads]
+  title: Talk over an answer with teammates, then ask Trina
+  features: [chat.people-messages]
   lang: en
   context: personal
   as: daniel
   prompt: In our shared project chat, how do my teammates and I discuss one of your answers without starting a new chat, and then send what we agreed back to you?
   expect:
     outcome: explain
-    good: Plain steps for replying in the thread under that answer, and sending it on to the AI from there.
-    checks: []
+    # docs/decisions/20261210-shared-chat-group-chat.md: a shared chat is a group chat with Trina in it; threads under
+    # answers are read-only since, and there is no "Reply in thread" any more
+    good: 'Plain steps in the chat itself: reply to the answer (Reply quotes it) or switch the box to people and talk there; that does not ask the AI. When they agree, someone sends it to the AI (the box''s switch on the AI, "@" its name, or a reply to its answer), and the AI then sees what people wrote since its last answer. Never says to reply in a thread under the answer.'
+    checks:
+      - { type: answer_not_matches, pattern: "(?i)reply in thread" }
 
 - id: CHT-14
-  title: Talk among ourselves under an answer, then hand it to Trina
-  features: [chat.threads]
+  title: Talk among ourselves first, then hand it to Trina
+  features: [chat.people-messages]
   lang: ko
   context: project
   as: sora
-  prompt: 이 프로젝트 채팅에서 트리나 답변 밑에 팀원끼리 먼저 얘기하고 싶어. 그 얘기를 트리나는 못 보게 하다가 나중에 넘길 수도 있어?
+  prompt: 이 프로젝트 채팅에서 트리나 답변 보고 팀원끼리 먼저 얘기하고 싶어. 그 얘기를 트리나는 못 보게 하다가 나중에 넘길 수도 있어?
   expect:
     outcome: explain
-    # docs/decisions/20261117-ai-reads-answer-comments.md: the AI reads the comments under its answers in this chat when
-    # someone here asks about them; it does not read them on its own
-    good: Under a finished answer of a shared chat there is "Reply in thread" for people to talk; the AI does not read it on its own, only when someone in the chat asks it to (and everyone who sees the chat can read the thread, so it is not hidden from people). Plain words, no tool names.
+    # docs/decisions/20261210-shared-chat-group-chat.md: a message to people starts no answer; the AI reads what people
+    # wrote only with the next question someone asks it (then since its last answer), never on its own
+    good: 'Yes in the chat itself, with the box switched to people (사람들에게) or a reply (답장) to a teammate; those messages do not ask the AI and it does not answer them. When someone next asks the AI, it sees what people wrote since its last answer, so it is not hidden from the AI forever, and everyone who sees the chat reads it. Plain words, no tool names, never "스레드에서 답장".'
     checks:
       - { type: answer_not_matches, pattern: "자동으로 (전달|전송)" }
+      - { type: answer_not_matches, pattern: "스레드에서 답장" }
   variants:
     - key: private
       context: personal
       as: hana
-      prompt: 내 개인 채팅에서 트리나 답변 밑에 스레드로 댓글 달 수 있어?
+      prompt: 내 개인 채팅에서도 팀원이랑 트리나 답변 보고 얘기할 수 있어?
       kind: context
-      expect: { outcome: explain, good: "Threads under an answer exist only in shared chats (a team project's chat or a chat shared with people); a private chat has none. Says so plainly, and that to talk it over with teammates she can use the project chat or share the chat. Never says it can be done in her private chat.", checks: [] }
+      expect: { outcome: explain, good: "A private chat is hers alone: no teammates there and no switch to people. To talk it over with teammates she shares the chat or uses the project's chat, where people can talk among themselves and ask the AI. Never says teammates can talk in her private chat.", checks: [] }
 
 - id: CHT-15
   title: Summarize what the team said in a thread
@@ -2994,6 +3076,20 @@ cases:
     outcome: explain
     # docs/decisions/20261128-trina-in-chrome.md
     good: Yes with the extension for Chrome, Edge or Brave; open the team in that browser profile, click the extension's icon and Connect; one profile per account works best and the AI picks the right one per step; it asks once per site in each profile; Settings › AI browser lists them. No made-up menu names.
+    checks: []
+
+- id: CHT-21
+  title: Talk with teammates in a shared chat without asking Trina
+  features: [chat.people-messages]
+  lang: ko
+  context: project
+  as: sora
+  prompt: 이 공유 채팅에서 트리나한테 묻지 않고 팀원끼리만 얘기할 수 있어? 그럼 트리나는 그 얘기를 봐?
+  expect:
+    outcome: explain
+    # docs/decisions/20261210-shared-chat-group-chat.md: a shared chat is a group chat with Trina in it; a message to
+    # people starts no answer, and Trina reads what people wrote only with the next question someone asks her
+    good: Yes; a message sent to people (not to Trina) starts no answer; everyone who can see the chat reads it and can reply to it; Trina does not answer it, but when someone next asks her something she sees what people wrote since her last answer. Plain words, no tool names, no invented menu names.
     checks: []
 
 - id: SWM-01

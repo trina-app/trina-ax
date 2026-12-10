@@ -8,6 +8,8 @@ import { useEffect, useState } from 'react'
 import { roomAppForCatalog, type Room } from '@mycel/shared/api'
 import { useT } from '../../i18n'
 import { useRooms } from '../../store/rooms'
+import { roomsOffered } from '../../lib/rooms'
+import { useRoomsHidden } from '../../lib/teamChat'
 import { mayManageApps } from '../../store/roomApps'
 import { useMe } from '../../store/session'
 import { ListRow } from '../list/List'
@@ -23,11 +25,13 @@ export function RoomAppEntry({ catalogId }: { catalogId: string | null | undefin
   const [none, setNone] = useState(false)
   const rooms = useRooms((s) => s.rooms)
   const loaded = useRooms((s) => s.loaded)
+  // while the team hides its general rooms and DMs (lib/teamChat.ts): a project's own rooms only
+  const roomsHidden = useRoomsHidden()
   // the rooms are the conversation list's (store/rooms.ts); read when they never loaded
   useEffect(() => { if ((open || none) && !loaded) void useRooms.getState().loadRooms() }, [open, none, loaded])
   if (!service || !me || me.user.role === 'guest') return null
   const app = t(`roomApps.kind.${service}`)
-  const mine = rooms.filter((r) => !r.hidden && !r.gone && mayManageApps(r, me))
+  const mine = roomsOffered(rooms, roomsHidden).filter((r) => !r.hidden && !r.gone && mayManageApps(r, me))
   const press = () => {
     if (loaded && !mine.length) setNone(true)
     else setOpen(true)

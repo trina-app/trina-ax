@@ -4,7 +4,7 @@
 //      Connect in the same tab; Not now closes it and a restarted browser opens nothing
 //   2. only the Claude Code / Codex connector (the compiled trina-chrome-windows-x64.exe): Claude Code big
 //   3. the desktop app's helper (mycel-term.exe, the app's pair module in this process), store page not opened by it:
-//      the team big
+//      Claude Code and the team as two equal buttons, Claude Code first
 //   4. the app's Add to Chrome (it opened the store page): linked by itself, only the "Connected" tab
 // Chrome for Testing reads Google Chrome's keys and its own (HKCU\Software\Google\Chrome[ for Testing]\
 // NativeMessagingHosts): the four values it could read for com.mycel.chrome_host and com.mycel.chrome_local are kept,
@@ -75,7 +75,9 @@ function cdp(t: Target, method: string, params: Record<string, unknown> = {}): P
   })
 }
 const evaluate = async (t: Target, expression: string) => (await cdp(t, 'Runtime.evaluate', { expression, returnByValue: true }))?.result?.value
-const textOf = async (t: Target) => String((await evaluate(t, 'document.body.innerText')) ?? '')
+/** words with plain spaces (t() keeps product names together with no-break spaces) */
+const plain = (s: unknown) => typeof s === 'string' ? s.replace(/\u00a0/g, ' ') : s
+const textOf = async (t: Target) => String(plain(await evaluate(t, 'document.body.innerText')) ?? '')
 async function shot(t: Target, name: string) {
   const r = await cdp(t, 'Page.captureScreenshot', { format: 'png' })
   if (r?.data) fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(r.data, 'base64'))
@@ -118,12 +120,13 @@ async function stop() {
 async function welcomeTab(): Promise<Target | null> {
   const t = await until(async () => (await pagesOf('popup.html?in=tab'))[0], 'the welcome tab', 40_000)
   if (!t) return null
-  await until(async () => (await evaluate(t, `!!document.querySelector('[data-testid=welcome-big]')`)) === true, 'its big button', 15_000)
+  await until(async () => (await evaluate(t, `!!document.querySelector('[data-testid=welcome-not-now]')`)) === true, 'its buttons', 15_000)
   return t
 }
 const pickOf = (t: Target) => new URL(t.url).searchParams.get('pick')
-const big = (t: Target) => evaluate(t, `document.querySelector('[data-testid=welcome-big]')?.textContent`)
-const small = (t: Target) => evaluate(t, `document.querySelector('[data-testid=welcome-other]')?.textContent`)
+const big = async (t: Target) => plain(await evaluate(t, `document.querySelector('[data-testid=welcome-big]')?.textContent`))
+const small = async (t: Target) => plain(await evaluate(t, `document.querySelector('[data-testid=welcome-other]')?.textContent`))
+const testid = async (t: Target, id: string) => plain(await evaluate(t, `document.querySelector('[data-testid=${id}]')?.textContent`))
 
 // ------------------------------------------------------------------ the app's pair module and a stand-in team
 const redeemed: unknown[] = []
@@ -234,11 +237,12 @@ try {
   let host = appHost('app', false)
   start()
   t = await welcomeTab()
-  check(!!t && pickOf(t) === 'team', `the team is the big button: ${t?.url}`)
+  check(!!t && pickOf(t) === 'team', `the app is here: ${t?.url}`)
   if (t) {
-    check((await big(t)) === 'Connect to your Trina AX team' && (await small(t)) === 'Use with Claude Code or Codex', 'Claude Code is the small link')
+    check((await testid(t, 'welcome-local')) === 'Use with Claude Code or Codex' && (await testid(t, 'welcome-team')) === 'Connect to your Trina AX team', 'Claude Code first, then the team')
+    check((await evaluate(t, `(() => { const [a, b] = ['welcome-local', 'welcome-team'].map((i) => document.querySelector('[data-testid=' + i + ']')); const r = (e) => e.getBoundingClientRect(); return a.className === b.className && r(a).width === r(b).width && r(a).height === r(b).height && r(a).top < r(b).top && !document.querySelector('button.primary') })()`)) === true, 'the two buttons weigh the same, neither one filled')
     check((await textOf(t)).includes('The Trina AX app is on this computer'), 'it says the app is here')
-    await shot(t, '3-app-not-store-team-big')
+    await shot(t, '3-app-not-store-two-equal')
   }
   check(redeemed.length === 0, 'nothing linked')
   await stop()

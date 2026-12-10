@@ -209,12 +209,6 @@ export function stopTurnsOf(ctx: AppContext, userId: string, why?: StoppedFor): 
   return runtimes.get(ctx)?.stopUserTurns(userId, why) ?? 0
 }
 
-/** Admin › Engines switched Local Claude Code off: every running turn of it stops now (its routes refuse already:
- * routes/dev-agent.ts ownDevTurn). Returns how many. */
-export function stopLocalClaudeTurns(ctx: AppContext): number {
-  return runtimes.get(ctx)?.stopLocalClaudeTurns() ?? 0
-}
-
 /** Why an answer was stopped for its requester (messages.stopped_for, migration 435): their account was deleted or
  * switched off. The people still in a shared chat read it under the answer (Message.stoppedFor, QA TC-7431). */
 export type StoppedFor = 'requester_removed' | 'requester_disabled'
@@ -755,12 +749,6 @@ export class ChatRuntime {
   }
 
   /** Stop this person's running and queued turns in these chats (they lost the chats: stopTurnsIn). */
-  stopLocalClaudeTurns(): number {
-    let n = 0
-    for (const e of [...this.running.values()]) if (e.devAgent && !e.stopReason) { e.stop('stopped'); n++ }
-    return n
-  }
-
   stopUserTurnsIn(userId: string, chatIds: readonly string[]): number {
     // their messages waiting there no longer hold a place in line (shared-waiting.ts)
     this.sharedWaiting.dropUser(userId, chatIds)
@@ -1170,7 +1158,9 @@ export class ChatRuntime {
     origin?: 'search'
     /** `parentId` a function: read inside the admission transaction from the chat `chat()` returned (a scheduled run that
      * continues an existing chat under its newest answer) */
-    user?: { parentId: string | null | ((chat: ChatRow) => string | null); content: string; attachments: Attachment[]; clientMessageId: string }
+    user?: { parentId: string | null | ((chat: ChatRow) => string | null); content: string; attachments: Attachment[]; clientMessageId: string
+      /** the message it quotes (checked by the send: routes/chats.ts sendAs) and the people it mentions (kept by it) */
+      reply?: { kind: string; id: string } | null; mentions?: readonly string[] }
     answerTo?: MessageRow
     scheduled?: { id: string; dueAt: string; commit(chatId: string): void }
     /** the user message answers the AI's open questions (chat/open-questions.ts): the engine message names them */
@@ -1223,7 +1213,7 @@ export class ChatRuntime {
       this.sharedWaiting.turnStarted(chat.id)
       if (o.user) {
         userMessageId = this.store.insertMessage({ chatId: chat.id, parentId: typeof o.user.parentId === 'function' ? o.user.parentId(chat) : o.user.parentId, role: 'user', authorId: o.userId, content: o.user.content,
-          attachments: o.user.attachments, status: 'done', clientMessageId: o.user.clientMessageId, autoSent: !!o.scheduled })
+          attachments: o.user.attachments, status: 'done', clientMessageId: o.user.clientMessageId, autoSent: !!o.scheduled, reply: o.user.reply ?? null, mentions: o.user.mentions ?? [] })
         if (o.answered?.length) saveAnswered(this.db, userMessageId, o.answered)
         else if (typeof o.typed === 'string') saveTypedOnly(this.db, userMessageId, o.typed)
       }
