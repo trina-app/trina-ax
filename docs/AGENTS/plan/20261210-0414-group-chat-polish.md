@@ -1,0 +1,52 @@
+# Group chat polish after the QA walk of build 1b3997981a
+
+- Date (UTC): 2026-12-10 04:14
+- Branch: `fix/group-chat-polish`
+- Status: in progress
+- Where: web (chat page, group chat parts, title menu). Why: the group chat (3b) as people saw it on qa.trina.app
+- Version impact: patch: fixes and trims of a feature that shipped in this cycle; no new API
+
+## Goal
+
+What QA found in a shared chat: a tapped quote lands with no visible mark; a phone's switch is an icon only; the notice
+menu repeats a level and nothing changes on screen after a choice; the title menu has seven items; a phone's header
+shows two people icons.
+
+## Scope
+
+In:
+1. A tapped quote (and a linked answer) is lit for about 1.5 s: a soft background (`data-focused` gets its look).
+2. The box's switch at phone width: a short word ("트리나" / "사람들") beside its mark.
+3. The notice menu: the three levels, the default marked on its level; a choice says so in a toast, and the chat's title
+   shows a bell-off or @ mark while my own level is off or mentions.
+4. The title menu: no "Open in the app" in a shared chat; "Copy link" not where Share (its dialog has Copy link) is
+   there; "Hide from my list" only where "Leave" is not offered (one of the two).
+5. A phone's header: the people mark beside the title goes where the Share icon is there (one people icon).
+
+Out: the people-mention notice link (another PR); the rail and More menu (another PR).
+
+## Steps
+
+1. CSS for `[data-focused]`; the comments.
+2. AddressSwitch short words (6 languages).
+3. ChatNotifyMenu: default level (own: from my notification preferences and the chat's kind); toast; the title's mark.
+4. ChatTitleMenu trims (the server keeps every route: only where the items show changes).
+5. Chat header at phone width.
+6. Unit tests, e2e, screenshots at 1440 and 390.
+
+## Decisions
+
+docs/decisions/20261210-group-chat-title-menu-trim.md (what left the title menu and where it is now).
+
+## Risks
+
+None on the server or in migrations. Tests that list the title menu's items change with it.
+
+## Tests
+
+`bun run typecheck`, `bun run check:prepush`, web unit tests, engine-prompt-pin (the app map, if it changes), the
+group-chat, shared-project-chats and chat title e2e specs.
+
+## Result
+
+(at the end)
