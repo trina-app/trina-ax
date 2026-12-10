@@ -10,7 +10,7 @@
 // `tag` (docs/decisions/20261209-simple-member-ui.md): a box without the AI picker shows no Ask/Auto pill, only a small
 // "자동" tag while Auto is on, so Auto is never on unseen; the tag is the same switch both ways: a tap turns Auto off, the
 // tag then stays as a quiet "묻기" in this browser (TAG_KEPT_KEY) and a tap turns Auto on again (QA 0.47.1-dev: off from the
-// tag had no way back in the box). With the picker the pill is in the picker's footer.
+// tag had no way back in the box); once Auto is on again the key is cleared, so the tag goes with Auto as before. With the picker the pill is in the picker's footer.
 // `visibleTo` (a chat only I wrote in that others see): the count is a visible line beside the pill or tag, not only its
 // tooltip, which a touch screen never shows (QA 0.47.1-dev).
 import clsx from 'clsx'
@@ -31,6 +31,7 @@ const markSeen = () => { try { localStorage.setItem(SEEN_KEY, '1') } catch { /* 
 const TAG_KEPT_KEY = 'autoMode.tagKept'
 const tagKept = (): boolean => { try { return localStorage.getItem(TAG_KEPT_KEY) === '1' } catch { return false } }
 const keepTag = () => { try { localStorage.setItem(TAG_KEPT_KEY, '1') } catch { /* private window: the tag goes with Auto */ } }
+const dropKeptTag = () => { try { localStorage.removeItem(TAG_KEPT_KEY) } catch { /* nothing kept */ } }
 
 /** the person's value being saved after the app's sheet answered: a message sent meanwhile waits for it, so its turn
  * starts with the mode just chosen (final QA 12-07: the first command right after switching to 자동 still asked) */
@@ -55,6 +56,8 @@ export function AutoModePill({ hidden, shared, tag, visibleTo }: { hidden?: bool
   const me = useMe()
   const [busy, setBusy] = useState(false)
   const [kept, setKept] = useState(tagKept)
+  /** Auto as the last render showed it: the kept 묻기 tag is cleared only when Auto comes back on, not while it goes off */
+  const wasOn = useRef<boolean | null>(null)
   const button = useRef<HTMLButtonElement>(null)
   const sheet = desktop()?.terminalChat?.autoMode
   const chosen = me?.user?.autoModeSet === true
@@ -91,6 +94,9 @@ export function AutoModePill({ hidden, shared, tag, visibleTo }: { hidden?: bool
   // (a chat only I wrote in is `shared` false here: Chat.shared.solo), whatever the mode
   const sharedOff = !!sheet && !!shared
   const on = sharedOff ? false : sheet && appAuto !== null ? appAuto : saved
+  // Auto on again (from the tag or anywhere else): the tag is back to its usual self, gone with Auto next time
+  if (on && kept && wasOn.current === false) { dropKeptTag(); setKept(false) }
+  wasOn.current = on
   // the tag: while Auto is on here, and after it was turned off from the tag (to turn it on again)
   if (tag && !on && !kept) return null
   const change = async () => {

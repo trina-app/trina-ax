@@ -85,21 +85,90 @@ export function saysChange(said: string, action: 'add' | 'remove' | 'change', ac
 type Kind = 'add' | 'remove' | 'change'
 const KIND_ASK: Record<Kind, RegExp> = { add: ADD_ASK, remove: REMOVE_ASK, change: CHANGE_ASK }
 /** a clause's end: , ; a sentence's end, a new line; and, then, also, plus; dan, lalu; y, e; 그리고; 、。，；！？; 和, 然后 */
-const CLAUSE_END = /[,;!?\n\u3001\u3002\uFF0C\uFF1B\uFF01\uFF1F]+|\.(?=\s|$)|\s(?:and|then|also|plus|dan|lalu|y|e)\s|\uADF8\uB9AC\uACE0|\u548C|\u7136\u540E/iu
+const CLAUSE_END = /[,;!?\n、。，；！？]+|\.(?=\s|$)|\s(?:and|then|also|plus|dan|lalu|y|e)\s|그리고|和|然后/giu
+/** a person left out, the words before it: 빼고, 말고, 대신(에), 제외하고 ("Erin Yoo는 빼고 Bob Lee 추가해줘") */
+const LEFT_OUT_BEFORE = /빼고|말고|대신(?:에)?|제외하고/gu
+/** a person left out, the words after it: instead of, except, rather than, but not, not ("add Bob, not Erin") */
+const LEFT_OUT_AFTER = /\b(?:instead\s+of|except(?:\s+for)?|rather\s+than|but\s+not|not)\b/giu
+
+type Piece = { start: number; end: number; out: boolean }
+
+/** The person's words cut at the clause ends and the left-out words, each piece with whether it is left out. */
+function pieces(said: string): Piece[] {
+  const cuts: { at: number; end: number; outBefore: boolean; outAfter: boolean }[] = []
+  for (const m of said.matchAll(CLAUSE_END)) cuts.push({ at: m.index!, end: m.index! + m[0].length, outBefore: false, outAfter: false })
+  for (const m of said.matchAll(LEFT_OUT_BEFORE)) cuts.push({ at: m.index!, end: m.index! + m[0].length, outBefore: true, outAfter: false })
+  for (const m of said.matchAll(LEFT_OUT_AFTER)) cuts.push({ at: m.index!, end: m.index! + m[0].length, outBefore: false, outAfter: true })
+  cuts.sort((a, b) => a.at - b.at)
+  const out: Piece[] = []
+  let from = 0
+  let nextOut = false
+  for (const c of cuts) {
+    if (c.at < from) continue
+    out.push({ start: from, end: c.at, out: nextOut || c.outBefore })
+    nextOut = c.outAfter
+    from = c.end
+  }
+  out.push({ start: from, end: said.length, out: nextOut })
+  return out.filter((p) => said.slice(p.start, p.end).trim())
+}
+
+/** The words that leave someone out ("Erin Yoo는 빼고", "instead of Erin", "not Erin"): a person named there never skips
+ * the card (pure). */
+export function leftOutPart(said: string): string {
+  return pieces(said).filter((p) => p.out).map((p) => said.slice(p.start, p.end)).join('\n')
+}
 
 /**
- * The part of the person's words that asks for `action` (pure): all of them when they ask for one kind of change only
- * (of `kinds`); when they ask for more than one ("remove Mina and add Joon"), only the clauses that hold this action's
- * word and no other kind's, so a name counts for the action next to it and "add Mina, remove Joon" never passes on
- * those words. A name in a clause without a request word counts for none ("add Mina and Joon, remove Bob": Joon gets
- * the card). Empty: nothing asks for it.
+ * The clauses of the person's words that ask for `action` (pure). The words are cut at clause ends ("," "and" 그리고 …)
+ * and at the words that leave someone out (빼고, 말고, 대신, instead of, except, rather than, not: those pieces are no
+ * clause at all, leftOutPart). A piece with no request word belongs to the clause before it ("add Mina and Joon to
+ * "Archive"" is one clause), the first one to the clause after it ("Mina, Joon 추가해줘"). A clause counts for `action`
+ * when it holds its word and no word of another kind of `kinds` the message asks for: so a name and a place count for
+ * the action next to them ("remove Mina and add Joon" never adds Mina). The caller looks for the person and the place in
+ * one clause.
  */
-export function actionPart(said: string, action: Kind, kinds: readonly Kind[] = ['add', 'remove', 'change']): string {
+export function clausesFor(said: string, action: Kind, kinds: readonly Kind[] = ['add', 'remove', 'change']): string[] {
   const present = kinds.filter((k) => KIND_ASK[k].test(said))
-  if (!present.includes(action)) return ''
-  if (present.length === 1) return said
-  return said.split(CLAUSE_END).filter((c) => c && KIND_ASK[action].test(c) && present.every((k) => k === action || !KIND_ASK[k].test(c))).join('\n')
+  if (!present.includes(action)) return []
+  return groupsOf(said, present).filter((c) => KIND_ASK[action].test(c) && present.every((k) => k === action || !KIND_ASK[k].test(c)))
 }
+
+/** Every clause of the person's words (clausesFor's cut, any action), the left-out pieces not among them (pure). */
+export function allClauses(said: string, kinds: readonly Kind[] = ['add', 'remove', 'change']): string[] {
+  return groupsOf(said, kinds.filter((k) => KIND_ASK[k].test(said)))
+}
+
+function groupsOf(said: string, present: readonly Kind[]): string[] {
+  const kept = pieces(said).filter((p) => !p.out)
+  const asks = (p: Piece) => present.some((k) => KIND_ASK[k].test(said.slice(p.start, p.end)))
+  // join a piece without a request word to the clause before it (the first ones: to the first clause that has one)
+  const groups: Piece[] = []
+  let lead: Piece | null = null
+  for (const p of kept) {
+    if (asks(p)) {
+      if (lead) { groups.push({ start: lead.start, end: p.end, out: false }); lead = null } else groups.push({ ...p })
+    } else if (groups.length) groups[groups.length - 1]!.end = p.end
+    else lead = lead !== null ? { start: (lead as Piece).start, end: p.end, out: false } : { ...p }
+  }
+  if (lead) groups.push(lead)
+  return groups.map((g) => said.slice(g.start, g.end).trim())
+}
+
+/** The clauses of `action` as one text (clausesFor), '' when none. */
+export function actionPart(said: string, action: Kind, kinds: readonly Kind[] = ['add', 'remove', 'change']): string {
+  return clausesFor(said, action, kinds).join('\n')
+}
+
+/** a place in a clause: quotation marks, a path, "to / in / on / into / from / under X" (not a level: "to edit"), X에 /
+ * X에서 / X 폴더 (not 에게), ke / di / dari X, en X. A clause with none may take the folder the message names elsewhere,
+ * when it names exactly one (the caller) */
+export const PLACE_IN_CLAUSE = re([
+  '["\'“”‘’«»「」『』`]', '\\S/\\S',
+  '\\b(?:to|in|on|into|from|under|inside)\\s+(?!(?:edit|editor|editing|view|viewer|read|reader|write|writer|be|have|see|open|access)\\b)\\S',
+  '\\S(?:\\uC5D0\\uC11C|\\uC5D0(?!\\uAC8C))(?=\\s|$|[,.!?])', '\\s?\\uD3F4\\uB354',
+  '\\b(?:ke|di|dari|en)\\s+\\S',
+])
 
 export type ChangeExec = Pick<TurnExec, 'restricted' | 'templateRun' | 'spec' | 'rt' | 'shared' | 'otherAuthors' | 'roomsSeen'>
   & Partial<Pick<TurnExec, 'alwaysPlace' | 'guestAmong' | 'askedIn' | 'othersWords' | 'tainted'>>

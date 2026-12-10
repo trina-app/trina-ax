@@ -8,7 +8,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { isAbsolute, join, parse as parsePath, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { type RiskLine, type RunRisk, askAnswerable, echoedLine, FrameReader, historyOffLine, longRunning, promptBefore, runOutputText, runStepText, runWords, TailText, encodeFrame, shellCommand, shellEnv, shortFolder, waitingForInput, type FolderChip, type FolderPanelView, type RunningView, type RunQuestion, type TermOwner, type TermGitHubView, type TermState, type TermSyncView } from '../common/terminal'
+import { type RiskLine, type RunRisk, askAnswerable, echoedLine, FrameReader, historyOffLine, lineFolder, longRunning, promptBefore, runOutputText, runStepText, runWords, TailText, encodeFrame, shellCommand, shellEnv, shortFolder, waitingForInput, type FolderChip, type FolderPanelView, type RunningView, type RunQuestion, type TermOwner, type TermGitHubView, type TermState, type TermSyncView } from '../common/terminal'
 import { shellDescription } from '@mycel/shared/shell-words'
 import { maskSecrets } from '@mycel/shared/secrets'
 import { suggestFolders } from './folder-suggest'
@@ -339,6 +339,13 @@ export class TerminalHost {
 
   /** what the card says of a line the app did not decide on itself (a prompt, a block): the real outside check and the
    * received-code warning, as the run card's (security review of #1179, item 7) */
+  /** "In the … folder" for a line that starts with `cd`: the folder it works in after them ("In the envdir folder" for
+   * `cd ~/x/envdir && cat .env`, not "In your home folder": desktop walk 12-10); none when it moves nowhere */
+  private whereOf(command: string, folder: string, home: string): { where?: { name: string; home: boolean } } {
+    const at = lineFolder(command, folder, home)
+    return at === folder ? {} : { where: { name: folderName(at, home), home: homeOrAboveOf(at, home) } }
+  }
+
   private cardFacts(team: string, me: string, command: string, folder: string, home: string): { risk: RunRisk; risks: RiskLine[]; checked: boolean; pulled?: string[] } {
     const shell = shellKind(this.shellArgv('ai')[0] ?? '')
     const d = decide({ command, folder, home, platform: process.platform, shell, rules: this.rules(team, me), secret: this.secretPlaces() })
@@ -367,8 +374,8 @@ export class TerminalHost {
     const facts = this.cardFacts(team, me, command, folder, home)
     // the run's own description (Claude Code's prompt carries the tool input): the headline, as on any run card
     const note = cardDescription((call.args as { description?: unknown } | null)?.description)
-    const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: folder === home, offer: [],
-      words: runWords(command, { home, folderIsHome: folder === home }), ...(note ? { note } : {}), risk: facts.risk, risks: facts.risks, checked: facts.checked, ...(facts.pulled ? { pulled: facts.pulled, pulledWas: 'ask' as const } : {}), chatId: call.chatId, answer: () => {} })
+    const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: folder === home, offer: [], ...this.whereOf(command, folder, home),
+      words: runWords(command, { home, folderIsHome: folder === home, folder }), ...(note ? { note } : {}), risk: facts.risk, risks: facts.risks, checked: facts.checked, ...(facts.pulled ? { pulled: facts.pulled, pulledWas: 'ask' as const } : {}), chatId: call.chatId, answer: () => {} })
     if (said !== 'ran') return answer(false)
     this.approveLine(key, call.turnId, command)
     return answer(true)
@@ -1249,7 +1256,7 @@ export class TerminalHost {
     const home = realFolder(homedir())
     return [...this.tabs.values()].filter((t) => t.busy && t.exited === null && t.command && (all ? t.key.startsWith(person) : t.key === key)).map((t) => ({
       id: t.id,
-      words: runWords(t.command!, { home, folderIsHome: realFolder(t.cwd) === home }),
+      words: runWords(t.command!, { home, folderIsHome: realFolder(t.cwd) === home, folder: realFolder(t.cwd) }),
       command: maskSecrets(t.command!),
       otherChat: t.key !== key,
       waiting: this.waiting(t),
@@ -1883,7 +1890,7 @@ export class TerminalHost {
     if (decision.kind === 'allow' && !decision.rules.length && !this.aiShellSealed()) decision = { kind: 'ask', offer: [], why: 'platform' }
     // a walk through the whole home folder is never run with no click, nor kept as a rule (review B7)
     const homeIs = homeOrAboveOf(folder, home)
-    const words = runWords(command, { home, folderIsHome: homeIs })
+    const words = runWords(command, { home, folderIsHome: homeIs, folder })
     // a read the checker let through with no rule (decide: the read-only set, or a free read anywhere in the home folder,
     // whose walks it checked itself, following each `cd`): runs as it is
     const readOnlyRun = decision.kind === 'allow' && decision.rules.length === 0
@@ -1948,7 +1955,7 @@ export class TerminalHost {
         // the app's own risk lines (common/run-risk.ts): the headline is the AI's description, so these never are
         const { risks, checked } = runCheck(command, { home, folderIsHome: homeIs, outside: why === 'outside', shell, folder, platform: process.platform, rules: allRules })
         const ask: Ask = {
-          id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: homeIs, offer,
+          id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: homeIs, offer, ...this.whereOf(command, folder, home),
           ...(autoLink ? { autoLink: true as const } : {}), ...(autoSwitched ? { autoSwitched: true as const } : {}),
           words, risk: risks[0]?.kind ?? null, risks, checked, ...(note ? { note } : {}), ...(longRunning(command) ? { longRunning: true } : {}),
           chatId: call.chatId, ...(title ? { chatTitle: title } : {}),

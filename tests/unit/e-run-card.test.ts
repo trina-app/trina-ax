@@ -7,7 +7,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { homeWalk, longRunning, promptBefore, runOutputText, runStepText, runWords, TailText, waitingForInput } from '../../desktop/src/common/terminal'
+import { homeWalk, lineFolder, longRunning, promptBefore, runOutputText, runStepText, runWords, TailText, waitingForInput } from '../../desktop/src/common/terminal'
 import { runRisks } from '../../desktop/src/common/run-risk'
 
 const runRisk = (c: string, o: { home: string; folderIsHome: boolean; outside?: boolean }) => runRisks(c, o)[0]?.kind ?? null
@@ -31,6 +31,25 @@ describe('the app\'s own words for a line', () => {
     expect(runWords('find ~ -name x', at())).toBe('homeWalk')
     expect(runWords('npm install', at())).toBe('install')
     expect(runWords('ls -la', at())).toBe('check')
+  })
+  test('a cd earlier in the line moves where a walk starts, and where the card says it works (desktop walk 12-10)', () => {
+    const fromHome = { home, folderIsHome: true, folder: home }
+    // into a folder under home: not the whole home folder
+    for (const c of ['cd ~/x/envdir && grep -r SECRET .', 'cd x/envdir && grep -r SECRET .', `cd ${home}/x && find . -name y`])
+      expect([c, homeWalk(c, fromHome)]).toEqual([c, false])
+    expect(runRisk('cd ~/x/envdir && grep -r SECRET .', fromHome)).not.toBe('home')
+    // back to home, above it, or a cd it cannot follow: still the whole home folder
+    for (const c of ['cd ~ && grep -r SECRET .', 'cd x && cd .. && grep -r SECRET .', 'cd / && find .', 'cd $DIR && grep -r x .', 'cd - && grep -r x .', 'cd x && cd ~ && du -sh'])
+      expect([c, homeWalk(c, fromHome)]).toEqual([c, true])
+    // from a project folder, `cd ..` up to home
+    expect(homeWalk('cd .. && grep -r x .', { home, folderIsHome: false, folder: `${home}/proj` })).toBe(true)
+    expect(homeWalk('cd sub && grep -r x .', { home, folderIsHome: false, folder: `${home}/proj` })).toBe(false)
+    // the folder the card names
+    expect(lineFolder('cd ~/x/envdir && cat .env', home, home)).toBe(`${home}/x/envdir`)
+    expect(lineFolder('cd x/envdir && grep -r SECRET .', home, home)).toBe(`${home}/x/envdir`)
+    expect(lineFolder('cat .env', home, home)).toBe(home)
+    expect(lineFolder('cd $X && cat .env', home, home)).toBe(home)
+    expect(lineFolder('ls && cd x', home, home)).toBe(home)
   })
   test('risk, by what the line does', () => {
     expect(runRisk('find ~ -name x', at())).toBe('home')

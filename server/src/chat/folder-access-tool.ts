@@ -71,7 +71,7 @@ import { neutralizeTags } from './prompt'
 import { readRooms, withoutQuoteLines } from './read-rooms'
 import { LIVE_CLIENTS, RAN_UNDER_ALWAYS, alwaysHere, withAlways } from './always-allow'
 import { actionOff, askerText, attachedPaths, guestInShared, namedInFull, namesFolder, namesGroup, othersWordsIn } from './shared-actions'
-import { actionPart, explicitChangeWords, saysChange } from './explicit-change'
+import { PLACE_IN_CLAUSE, allClauses, clausesFor, explicitChangeWords, leftOutPart, saysChange } from './explicit-change'
 import { placeFacts } from './explicit-place'
 import { quietRun } from './explicit-send'
 import type { Tool } from './tools'
@@ -563,20 +563,27 @@ export function folderAccessToolFor(exec: FolderExec): Tool {
   function askedFor(path: string, subject: Subject, L: Locale, action: 'add' | 'change' | 'remove', access?: 'view' | 'edit'): boolean {
     try {
       const all = explicitChangeWords(exec)
-      // the words ask for this very action and level ("view access" never lets an edit through: security review of #1347),
-      // for this person: with more than one kind of change asked, only the clauses of this one ("remove Mina and add Joon"
-      // never adds Mina; chat/explicit-change.ts actionPart). The folder may be named anywhere in the message.
-      const said = all ? actionPart(all, action) : ''
-      if (!all || !said || !saysChange(said, action, access)) return false
-      const folderNamed = namesFolder(all, path, { place: placeWords(db, path, L, spec.userId), attached: attachedPaths(db, askerMessageId(exec)) })
-        || namedInFull(all, placeFacts(db, spec.chatId, path, { files: rt.files, userId: spec.userId }).names, { place: true })
+      if (!all) return false
       // (a name another account or group goes by too never skips: the AI picked one of them by its id)
-      if (!folderNamed || sameNames(subject, everyone()) !== 1) return false
-      if (subject.subjectType === 'group') return namesGroup(said, subject.name)
-      const username = (db.query('SELECT username FROM users WHERE id = ?').get(subject.subjectId) as { username: string | null } | null)?.username ?? null
-      const names = [subject.name, ...(subject.aliases ?? []), ...(username ? [username] : [])]
-      const folded = foldName(said)
-      return namedInFull(said, names) || names.some((n) => saidName(folded, n))
+      if (sameNames(subject, everyone()) !== 1) return false
+      const names = subject.subjectType === 'group' ? [] : (() => {
+        const username = (db.query('SELECT username FROM users WHERE id = ?').get(subject.subjectId) as { username: string | null } | null)?.username ?? null
+        return [subject.name, ...(subject.aliases ?? []), ...(username ? [username] : [])]
+      })()
+      const namesWho = (text: string) => !!text && (subject.subjectType === 'group' ? namesGroup(text, subject.name) : namedInFull(text, names) || names.some((n) => saidName(foldName(text), n)))
+      const place = placeWords(db, path, L, spec.userId)
+      const attached = attachedPaths(db, askerMessageId(exec))
+      const namesThis = (text: string) => namesFolder(text, path, { place, attached }) || namedInFull(text, placeFacts(db, spec.chatId, path, { files: rt.files, userId: spec.userId }).names, { place: true })
+      // someone the message leaves out ("Erin Yoo는 빼고", "instead of Erin", "not Erin") never skips the card
+      if (namesWho(leftOutPart(all))) return false
+      // the message names exactly this one folder: it is named, and every clause that names a place names it
+      const anywhere = namesThis(all) && allClauses(all).every((c) => !PLACE_IN_CLAUSE.test(c) || namesThis(c))
+      // the words ask for this very action and level ("view access" never lets an edit through: security review of #1347)
+      // in one clause with this person (chat/explicit-change.ts clausesFor: "remove Mina and add Joon" never adds Mina),
+      // and the folder in that clause too; a clause that names no place takes the folder when the message names exactly
+      // that one ("remove the finance group from "Archive" and give Bob view access"), never when it names a place of
+      // its own ("… and give Bob view access to "Plans"": independent review of #1363)
+      return clausesFor(all, action).some((c) => saysChange(c, action, access) && namesWho(c) && (namesThis(c) || (anywhere && !PLACE_IN_CLAUSE.test(c))))
     } catch { return false }
   }
 

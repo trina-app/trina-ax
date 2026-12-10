@@ -92,6 +92,12 @@ describe('the 자동 tag (a box without the AI picker)', () => {
       await m.click('auto-mode-tag')
       await m.until(() => puts.length === 2, 'the switch saved again')
       expect(puts[1]).toEqual({ on: true, via: 'pill' })
+      // on again: the kept 묻기 is cleared, so the tag goes with Auto next time it is turned off elsewhere
+      signIn(meOf({ auto: true }))
+      await m.until(() => m.find('auto-mode-tag')?.getAttribute('aria-pressed') === 'true', 'the tag as 자동')
+      expect(localStorage.getItem('autoMode.tagKept')).toBeNull()
+      signIn(meOf({ auto: false }))
+      await m.until(() => !m.find('auto-mode-tag'), 'the tag gone with Auto')
     } finally {
       await m.unmount()
       try { localStorage.removeItem('autoMode.tagKept'); localStorage.removeItem('autoMode.introSeen') } catch { /* no storage */ }

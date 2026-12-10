@@ -636,6 +636,27 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
     expect(members(p.folderPath)).not.toContain('erin')
   })
 
+  test('someone the message leaves out, and a person named with another project: the card (independent review of #1363)', async () => {
+    const p = await project('alice', 'LeftOut')
+    // "Erin Yoo는 빼고 Bob Lee 추가해줘" with a call that adds Erin
+    const ko = await turn('alice', `Erin Yoo\uB294 \uBE7C\uACE0 Bob Lee \uCD94\uAC00\uD574\uC918\n${hidden({ add: [{ name: 'Erin Yoo' }] }, ['Erin Yoo'])}`, { projectId: p.id, answer: 'skip' })
+    expect(ko.cards).toHaveLength(1)
+    for (const said of ['add Bob Lee instead of Erin Yoo', 'add Bob Lee, not Erin Yoo', 'add Bob Lee rather than Erin Yoo']) {
+      const r = await turn('alice', `${said}\n${hidden({ add: [{ name: 'Erin Yoo' }] }, ['Erin Yoo'])}`, { projectId: p.id, answer: 'skip' })
+      expect([said, r.cards.length]).toEqual([said, 1])
+    }
+    expect(members(p.folderPath)).not.toContain('erin')
+    // the person named with another project the asker sees: this chat's project is not theirs to change without the card
+    await project('alice', 'Elsewhere2')
+    const other = await turn('alice', `add Bob Lee to Elsewhere2 and remove Erin Yoo\n${hidden({ add: [{ name: 'Bob Lee' }] }, ['Bob Lee'])}`, { projectId: p.id, answer: 'skip' })
+    expect(other.cards).toHaveLength(1)
+    expect(members(p.folderPath)).not.toContain('bob')
+    // the right one: "Erin Yoo는 빼고 Bob Lee 추가해줘" adds Bob without a card
+    const ok = await turn('alice', `Erin Yoo\uB294 \uBE7C\uACE0 Bob Lee \uCD94\uAC00\uD574\uC918\n${hidden({ add: [{ name: 'Bob Lee' }] }, ['Bob Lee'])}`, { projectId: p.id, answer: 'skip' })
+    expect(ok.cards).toHaveLength(0)
+    expect(members(p.folderPath)).toContain('bob')
+  })
+
   test('the card stays: a name the message does not hold, another project, a "don\'t", a quote, a name two accounts share', async () => {
     const p = await project('alice', 'Still asks')
     // (and a remove word for an add: security review of #1347)

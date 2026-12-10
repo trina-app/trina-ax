@@ -10,7 +10,7 @@ import path from 'node:path'
 import { API, CARD_ALWAYS_KINDS, LOCALE_ORDER, uuidv7, type Locale } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { asksToPlaceIn, explicitPlaceAsk, explicitPlaceFor, placeFacts } from '../../server/src/chat/explicit-place'
-import { actionPart, saysChange } from '../../server/src/chat/explicit-change'
+import { PLACE_IN_CLAUSE, actionPart, allClauses, clausesFor, leftOutPart, saysChange } from '../../server/src/chat/explicit-change'
 import { alwaysNote } from '../../server/src/chat/always-allow'
 import { TEXT, tr } from '../../server/src/chat/i18n'
 import { deleteFilesTool, type DeleteExec } from '../../server/src/chat/delete-files'
@@ -419,9 +419,31 @@ describe('actionPart: each person counts for the action next to them (chat/expli
     expect(actionPart('add Joon, remove Mina', 'add')).not.toContain('Mina')
     expect(actionPart('Mina \uBE7C\uC918. Joon \uCD94\uAC00\uD574\uC918', 'add', ['add', 'remove'])).not.toContain('Mina')
     expect(actionPart('Mina \uBE7C\uC918 \uADF8\uB9AC\uACE0 Joon \uCD94\uAC00\uD574\uC918', 'remove', ['add', 'remove'])).not.toContain('Joon')
-    // a name in a clause with no request word counts for neither (the card shows it)
+    // a piece with no request word belongs to the clause before it (the first one: to the one after it)
     const mixed = 'add Mina, Joon; remove Bob'
-    expect(actionPart(mixed, 'add', ['add', 'remove'])).not.toContain('Joon')
-    expect(actionPart(mixed, 'remove', ['add', 'remove'])).not.toContain('Joon')
+    expect(actionPart(mixed, 'add', ['add', 'remove'])).toBe('add Mina, Joon')
+    expect(actionPart(mixed, 'remove', ['add', 'remove'])).toBe('remove Bob')
+    expect(clausesFor('Mina, Joon \uCD94\uAC00\uD574\uC918', 'add')).toEqual(['Mina, Joon \uCD94\uAC00\uD574\uC918'])
+    expect(clausesFor('add Mina and Joon to "Archive"', 'add')).toEqual(['add Mina and Joon to "Archive"'])
+    expect(allClauses('remove the finance group from "Archive" and give Bob Lee view access to "Plans"')).toEqual(['remove the finance group from "Archive"', 'give Bob Lee view access to "Plans"'])
+  })
+  test('someone left out (빼고, 말고, 대신, instead of, except, rather than, not) is in no clause and in leftOutPart', () => {
+    const ko = 'Erin Yoo\uB294 \uBE7C\uACE0 Bob Lee \uCD94\uAC00\uD574\uC918'
+    expect(leftOutPart(ko)).toContain('Erin Yoo')
+    expect(clausesFor(ko, 'add')).toEqual(['Bob Lee \uCD94\uAC00\uD574\uC918'])
+    for (const k of ['\uB9D0\uACE0', '\uB300\uC2E0', '\uC81C\uC678\uD558\uACE0']) {
+      const said = `Erin Yoo ${k} Bob Lee \uCD94\uAC00\uD574\uC918`
+      expect([k, leftOutPart(said).includes('Erin Yoo'), clausesFor(said, 'add').join('|').includes('Erin')]).toEqual([k, true, false])
+    }
+    for (const said of ['add Bob Lee instead of Erin Yoo', 'add everyone except Erin Yoo', 'add Bob Lee rather than Erin Yoo', 'add Bob Lee, not Erin Yoo', 'add Bob Lee but not Erin Yoo']) {
+      expect([said, leftOutPart(said).includes('Erin Yoo'), clausesFor(said, 'add').join('|').includes('Erin')]).toEqual([said, true, false])
+    }
+    expect(leftOutPart('add Bob Lee and Erin Yoo')).toBe('')
+  })
+  test('a place in a clause', () => {
+    for (const c of ['give Bob view access to "Plans"', 'give Bob access to Plans', 'Bob\uC744 Plans\uC5D0 \uCD94\uAC00\uD574\uC918', 'add Bob to Sales/Reports', 'Plans \uD3F4\uB354\uC5D0 Bob \uCD94\uAC00'])
+      expect([c, PLACE_IN_CLAUSE.test(c)]).toEqual([c, true])
+    for (const c of ['give Bob Lee view access', 'change Bob to edit', 'Bob\uC5D0\uAC8C \uBCF4\uAE30 \uAD8C\uD55C \uC918', 'add Bob Lee'])
+      expect([c, PLACE_IN_CLAUSE.test(c)]).toEqual([c, false])
   })
 })
