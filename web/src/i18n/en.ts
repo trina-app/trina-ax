@@ -8366,6 +8366,7 @@ export const en: Record<MessageKey, string> = {
   "notifications.event.chat.thread_replyLine": "Replied in a thread.",
   "notifications.event.chat.thread_mentionLine": "Mentioned you in a thread.",
   "audit.act.chat.thread_reply_deleted": "Reply deleted from a chat thread",
+  "audit.act.chat.people_message_deleted": "Deleted someone's message in a shared chat",
   "fileShare.holdsFiles": "{n, plural, one {# file} other {# files}}",
   "fileShare.holdsFolders": "{n, plural, one {# folder} other {# folders}}",
   "fileShare.holdsEmpty": "Empty folder",
@@ -8740,5 +8741,4 @@ export const en: Record<MessageKey, string> = {
   "chat.group.mentionAiHint": "asks {ai}",
   "chat.group.notifyOff": "Turn notifications off",
   "chat.group.notifyOn": "Turn notifications on",
-  "audit.act.chat.people_message_deleted": "Deleted someone's message in a shared chat",
 }

@@ -661,7 +661,7 @@ The API serves the Trina AX apps. It is not yet a stable public API for other pr
 | `POST` | `/api/demo/builder/welcome` | Owner | Demo snapshot builder only: who invited a person, as their welcome card on Home says it. |
 | `POST` | `/api/demo/builder/connections` | Owner | Demo snapshot builder only: a person's connected Gmail or Google Drive, or the team's Higgsfield, with a made-up secret (the demo's fakes answer it; no sign-in, nothing goes anywhere). |
 | `POST` | `/api/demo/builder/chat-turns` | Owner | Demo snapshot builder only: past questions and finished answers of a chat, as plain messages at the times given (no AI runs). |
-| `POST` | `/api/demo/builder/thread-times` | Owner | Demo snapshot builder only: when the replies in a seeded chat's thread were sent; the thread notices they made carry the latest time. |
+| `POST` | `/api/demo/builder/people-message-times` | Owner | Demo snapshot builder only: when the people messages of a seeded shared chat were sent; the notices they made carry their times. |
 | `POST` | `/api/demo/builder/file-times` | Owner | Demo snapshot builder only: when team files were last changed (on disk and in Files › Recent, oldest first; their folders follow the newest inside), which seeded changes stay out of Recent, and when people's memories were saved. |
 
 ## People directory and profiles

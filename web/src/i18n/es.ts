@@ -8319,6 +8319,7 @@ export const es: Record<MessageKey, string> = {
   "notifications.event.chat.thread_replyLine": "Respondió en un hilo.",
   "notifications.event.chat.thread_mentionLine": "Le mencionó en un hilo.",
   "audit.act.chat.thread_reply_deleted": "Respuesta eliminada de un hilo de chat",
+  "audit.act.chat.people_message_deleted": "Eliminó el mensaje de otra persona en un chat compartido",
   "fileShare.holdsFiles": "{n, plural, one {# archivo} other {# archivos}}",
   "fileShare.holdsFolders": "{n, plural, one {# carpeta} other {# carpetas}}",
   "fileShare.holdsEmpty": "Carpeta vacía",
@@ -8691,5 +8692,4 @@ export const es: Record<MessageKey, string> = {
   "chat.group.mentionAiHint": "pregunta a {ai}",
   "chat.group.notifyOff": "Desactivar avisos",
   "chat.group.notifyOn": "Activar avisos",
-  "audit.act.chat.people_message_deleted": "Eliminó el mensaje de otra persona en un chat compartido",
 }

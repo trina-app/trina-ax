@@ -8363,6 +8363,7 @@ export const id: Record<MessageKey, string> = {
   "notifications.event.chat.thread_replyLine": "Membalas di utas.",
   "notifications.event.chat.thread_mentionLine": "Menyebut Anda di utas.",
   "audit.act.chat.thread_reply_deleted": "Balasan dihapus dari utas obrolan",
+  "audit.act.chat.people_message_deleted": "Menghapus pesan orang lain di chat bersama",
   "fileShare.holdsFiles": "{n} file",
   "fileShare.holdsFolders": "{n} folder",
   "fileShare.holdsEmpty": "Folder kosong",
@@ -8735,5 +8736,4 @@ export const id: Record<MessageKey, string> = {
   "chat.group.mentionAiHint": "bertanya ke {ai}",
   "chat.group.notifyOff": "Matikan notifikasi",
   "chat.group.notifyOn": "Nyalakan notifikasi",
-  "audit.act.chat.people_message_deleted": "Menghapus pesan orang lain di chat bersama",
 }

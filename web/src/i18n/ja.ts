@@ -8319,6 +8319,7 @@ export const ja: Record<MessageKey, string> = {
   "notifications.event.chat.thread_replyLine": "スレッドに返信しました。",
   "notifications.event.chat.thread_mentionLine": "スレッドであなたをメンションしました。",
   "audit.act.chat.thread_reply_deleted": "チャットのスレッドの返信を削除",
+  "audit.act.chat.people_message_deleted": "共有チャットで他の人のメッセージを削除",
   "fileShare.holdsFiles": "{n, plural, one {ファイル#件} other {ファイル#件}}",
   "fileShare.holdsFolders": "{n, plural, one {フォルダー#件} other {フォルダー#件}}",
   "fileShare.holdsEmpty": "空のフォルダー",
@@ -8691,5 +8692,4 @@ export const ja: Record<MessageKey, string> = {
   "chat.group.mentionAiHint": "{ai}に聞きます",
   "chat.group.notifyOff": "通知をオフ",
   "chat.group.notifyOn": "通知をオン",
-  "audit.act.chat.people_message_deleted": "共有チャットで他の人のメッセージを削除",
 }

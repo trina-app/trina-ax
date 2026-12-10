@@ -8364,6 +8364,7 @@ export const ko = {
   "notifications.event.chat.thread_replyLine": "스레드에 답글을 달았어요.",
   "notifications.event.chat.thread_mentionLine": "스레드에서 나를 언급했어요.",
   "audit.act.chat.thread_reply_deleted": "채팅 스레드의 답글 삭제",
+  "audit.act.chat.people_message_deleted": "공유 채팅에서 다른 사람의 메시지 삭제",
   "fileShare.holdsFiles": "파일 {n}개",
   "fileShare.holdsFolders": "폴더 {n}개",
   "fileShare.holdsEmpty": "빈 폴더",
@@ -8736,7 +8737,6 @@ export const ko = {
   "chat.group.mentionAiHint": "{ai}에게 물어요",
   "chat.group.notifyOff": "알림 끄기",
   "chat.group.notifyOn": "알림 켜기",
-  "audit.act.chat.people_message_deleted": "공유 채팅에서 다른 사람의 메시지 삭제",
 } as const
 
 export type MessageKey = keyof typeof ko
