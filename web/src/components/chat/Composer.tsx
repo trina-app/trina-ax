@@ -37,7 +37,7 @@
 import { draftBaseKey, prefilled, type Provenance } from '../../lib/provenance'
 import clsx from 'clsx'
 import { Hourglass, Zap } from 'lucide-react'
-import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { isUuid7, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, nearestEffort, type Attachment, type Effort, type EngineId, type ReplyQuote, type UserRef } from '@mycel/shared/api'
 import { errorText, isApiError, isConnectionError } from '../../lib/api'
 import { textOverLimit } from '../../lib/longPaste'
@@ -246,12 +246,24 @@ export default function Composer({
       const pad = before && !/\s$/.test(before) ? ' ' : ''
       const next = before + pad + call + text.slice(at).replace(/^ /, '')
       setText(next)
-      const caret = (before + pad + call).length
-      requestAnimationFrame(() => { taRef.current?.focus(); taRef.current?.setSelectionRange(caret, caret) })
+      // the caret after the call once the new text is in the box (a layout effect, as the "@" list's pick: the token
+      // field keeps its own selection across a change, so a later frame would land in the old place)
+      caretNext.current = (before + pad + call).length
+      roomMenu.track()
+      mention.track()
       return
     }
     requestAnimationFrame(() => focusAtEnd(taRef.current))
   }
+  const caretNext = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const c = caretNext.current
+    const el = taRef.current
+    if (c === null || !el) return
+    caretNext.current = null
+    el.focus()
+    el.setSelectionRange(c, c)
+  })
   const [error, setError] = useState<string | null>(null)
   // the error that is the AI limit used up: a known state, shown as a calm notice, never in red (owner rule; QA TC-2491)
   const [limitText, setLimitText] = useState<string | null>(null)

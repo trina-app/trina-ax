@@ -128,10 +128,12 @@ test('1440: two people and Trina: a message goes to people unless it calls "@트
   // the cue says where it goes while the text calls her, and goes with the call
   await expect(page.getByTestId('ai-call-cue')).toHaveText('트리나가 답해요')
   await shot(page, 'group-1440-cue')
+  // the space, then the call as one piece (a token, as in a room's box)
   await page.keyboard.press('Backspace')
   await page.keyboard.press('Backspace')
+  await expect(box(page)).toHaveValue('1시 회의 안건 ')
   await expect(page.getByTestId('ai-call-cue')).toHaveCount(0)
-  await page.keyboard.type('나 ')
+  await page.getByTestId('ai-call').click()
   await expect(page.getByTestId('ai-call-cue')).toBeVisible()
   await page.keyboard.type('정리해 줘')
   const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/chats/${chatId}/messages`))
@@ -170,7 +172,7 @@ test('1440: the mention list offers Trina and the people who see the chat; "@som
   await page.keyboard.press('Enter')
   await expect(box(page)).toHaveValue('@Bob ')
   // the picked name stands out in the box as in a room's box (QA 12-10 item 9: it stayed plain text)
-  await expect(page.getByTestId('composer').locator('[data-token="person"]')).toHaveText('@Bob')
+  await expect(page.getByTestId('composer').locator('[data-token-layer="front"] [data-token="person"]')).toHaveText('@Bob')
   await page.keyboard.type('봐 주세요 @하나 도')
   const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/people-messages'))
   await page.keyboard.press('Enter')
@@ -251,7 +253,7 @@ test('1440: while Trina works a message to people goes at once; one to Trina wai
   }
 })
 
-test('1440: 답장 on Trina\'s answer puts "@트리나" in the box and asks her, the question shows the quote; ⋯ has 싫어요 and 새 채팅으로', async ({ page }) => {
+test('1440: 답장 on Trina\'s answer leaves the box empty; with "@트리나" it asks her, the question shows the quote; ⋯ has 싫어요 and 새 채팅으로', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   // a server that takes problem reports (싫어요 is the 👎 report: docs/decisions/20261126-problem-reports.md)
   await page.route('**/api/me', async (route) => {
@@ -280,10 +282,13 @@ test('1440: 답장 on Trina\'s answer puts "@트리나" in the box and asks her,
   // the quote's preview has no Markdown marks (QA 12-10 item 7)
   await expect(page.getByTestId('composer-reply')).not.toContainText('**')
   await page.keyboard.type('법인 인감이면 사본도 필요해요? @트리나')
+  // (the "@" list is open on "트리나": Esc closes it, so Enter sends)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('mention-menu')).toHaveCount(0)
   await expect(page.getByTestId('composer-reply-to')).toHaveText('트리나에게 답장')
   await expect(page.getByTestId('ai-call-cue')).toHaveText('트리나가 답해요')
   // "@트리나" stands out in the box as a room's mention does (QA 12-10 item 9)
-  await expect(page.getByTestId('composer').locator('[data-token="ai"]')).toHaveText('@트리나')
+  await expect(page.getByTestId('composer').locator('[data-token-layer="front"] [data-token="ai"]')).toHaveText('@트리나')
   await shot(page, 'group-1440-reply-to-trina')
   const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/chats/${chatId}/messages`))
   await page.keyboard.press('Enter')
