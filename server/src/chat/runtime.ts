@@ -1627,7 +1627,7 @@ export class ChatRuntime {
           recovered: true, autoSent: true })
         started.push(r.turnId)
         this.log.info('answer cut off by a server stop continues', { turn: t.id, next: r.turnId, cause })
-      } catch (err) { this.log.warn('the answer cut off by the restart could not continue (이어서 하기 stays)', { err, turn: t.id }) }
+      } catch (err) { this.log.warn('the answer cut off by the restart could not continue (Continue stays)', { err, turn: t.id }) }
     }
     return started
   }

@@ -5,6 +5,7 @@
 // see withoutWorkerBadge).
 //
 // The AI is scripted by keywords in the message: "artifact", "react", "ask", "error", "slow", "files", "search",
+// "cut-update" (a server update cut the answer off: an error with Message.cutOff, shown as a note with 이어서 하기);
 // "cap-tools" / "cap-time" (the answer pauses at the per-answer limit of tool calls / time: done with stopReason;
 // at the time limit a step still running ends paused), "multi" with "ask" (a question with several answers),
 // "sub-agent" (a sub-task step with its sub-agent's steps under it, Step.parentId), "stop-cut" (a step still running
@@ -3142,6 +3143,13 @@ export class MockServer {
       await sleep(slow ? 150 : 15)
     }
     assistant.status = this.stopped.has(turnId) ? 'stopped' : /error/i.test(prompt) ? 'error' : 'done'
+    // "cut-update": a server update cut the answer off (server/src/chat/restart-resume.ts): its text stays, the error
+    // says why, and Message.cutOff makes it a neutral note with 이어서 하기
+    if (assistant.status === 'done' && /cut-update/i.test(prompt)) {
+      assistant.status = 'error'
+      assistant.cutOff = 'update'
+      assistant.error = { code: 'unavailable', message: CHAT_ERROR_MESSAGES.updating.ko, params: { reason: 'updating' } }
+    }
     // like server/src/chat/turn.ts at a per-answer limit: 'done', not an error, with the reason
     if (assistant.status === 'done' && capped) assistant.stopReason = capped
     if (cut) assistant.steps = assistant.steps.map((x) => (x.id === cut.id ? { ...x, status: 'error' as const, endedAt: now(), ...(assistant.stopReason ? { paused: true as const } : assistant.status === 'stopped' ? { stopped: true as const } : {}) } : x))
@@ -3151,7 +3159,7 @@ export class MockServer {
     const asked = this.messages.find((m) => m.id === assistant.parentId)
     for (let cur = asked ? this.messages.find((m) => m.id === asked.parentId) : undefined; cur; cur = this.messages.find((m) => m.id === cur!.parentId)) earlier += cur.content.length + 'Assistant: '.length
     if (assistant.status !== 'error' && earlier > 40_000) assistant.historyTrimmed = true
-    if (assistant.status === 'error') {
+    if (assistant.status === 'error' && !assistant.cutOff) {
       assistant.error = { code: 'engine_unavailable', message: ERROR_MESSAGES.engine_unavailable.ko }
       // Stored chat-error fixtures, delivered through both message.done and listMessages.
       const fixture = /^(legacy )?error:(\w+)\n/.exec(prompt)
