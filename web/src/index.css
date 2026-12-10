@@ -447,12 +447,20 @@ li:has(+ li.tree-row) { border-bottom-color: transparent; }
   animation: deck-shimmer 1.8s ease-in-out infinite;
 }
 
+/* A message a tapped quote jumps to (pages/Chat.tsx jumpTo; docs/decisions/20261210-shared-chat-group-chat.md "jumps and
+   highlights"): lit with a soft background for about 1.5 s, then it fades (`data-flash` goes after 1.6 s). Reduced motion:
+   the light stays as long as the attribute, with no fade. An answer a link or a notice opens (`data-focused`) has no
+   look: only the place (owner 2026-11-21). */
+@keyframes flash-light { 0%, 65% { background-color: var(--c-accent-soft); box-shadow: 0 0 0 .5rem var(--c-accent-soft); } 100% { background-color: transparent; box-shadow: 0 0 0 .5rem transparent; } }
+[data-message-id][data-flash] { border-radius: .75rem; animation: flash-light 1.5s ease-out forwards; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
   .deck-shimmer { background-image: none; }
   /* a popup's open (animate-pop-in, -scrim-in, -toast-in; any variant): none at all. A 0.01ms one still draws its first
      frame (transparent, at 98 %) until the next one, where a screen reader's or a test's first look lands */
   [class*="animate-pop-in"], [class*="animate-scrim-in"], [class*="animate-toast-in"] { animation: none !important; }
+  [data-message-id][data-flash] { animation: none !important; background-color: var(--c-accent-soft); box-shadow: 0 0 0 .5rem var(--c-accent-soft); }
 }
 
 /* Answer typography: Tailwind typography wired to our tokens (both themes). */

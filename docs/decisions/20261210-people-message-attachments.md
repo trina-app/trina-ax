@@ -31,7 +31,7 @@
   name too) are unchanged.
 - **Rule, guests:** the upload rule decides: a guest may attach where they may upload today (a chat shared with them;
   a project chat whose folder they may write), never another person's file.
-- **Data:** `485_b_people_message_attachments.sql`, additive: `chat_people_messages.attachments` (JSON, default `[]`).
+- **Data:** `486_b_people_message_attachments.sql`, additive: `chat_people_messages.attachments` (JSON, default `[]`).
 - **Left out:** changing a message's files after sending; a live update of a people message's tile when its chat file
   gets a new version (shown on the next read); the team export zip keeps people messages' text only.
 - **Tests:** `tests/security/people-message-attachments.test.ts`, `tests/unit/b-people-message-attachments.test.ts`,

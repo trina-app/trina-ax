@@ -3369,6 +3369,9 @@ export class MockServer {
     // 커넥터 shows the Slack line with how to get a link; Admin › Connected apps › Slack shows a connected app. POST
     // /__test/slack changes any of it (Add to Slack offered, added through the hosting service, removed in Slack, linked)
     mySlack: () => ({ available: true, workspace: 'Acme', link: null, signIn: false, emailSetByOther: false, read: false, ...this.slackOver.mine }),
+    // "슬랙에 보내기" (server/src/integrations/slack/send.ts): two channels, and a card sent (nothing about access to warn)
+    slackChannels: () => ({ items: [{ id: 'C0GENERAL', name: 'general', private: false }, { id: 'C0POSTER', name: '12월-포스터', private: false }] }),
+    sendToSlack: () => ({ status: 'sent' as const }),
     slackAdmin: () => ({
       mode: 'own', official: false, enabled: true, tokens: true, workspace: { teamId: 'T0ACME', name: 'Acme', url: 'https://acme.slack.com' }, botName: 'trina', appId: 'A0ACME',
       state: 'connected', lastError: null, linkOrigin: 'http://127.0.0.1', linked: 0, manifest: '{}', createUrl: 'https://api.slack.com/apps?new_app=1',

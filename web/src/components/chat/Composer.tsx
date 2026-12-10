@@ -510,7 +510,7 @@ export default function Composer({
   // named for what it does and what is chosen ("AI 고르기, 지금: 기본 AI"); on a computer the small list
   const enginePicker = pick && (
     <ModelPicker engines={engines ?? []} models={models} current={engine} onPick={pick} modelsOnly={modelsOnly} billing={billing} efforts={effortLevels}
-      teamEffort={teamEffort} defaultEngine={teamEngine} footer={pickerFooter} mark={mark} phone={phone} pill={phone}
+      teamEffort={teamEffort} defaultEngine={teamEngine} footer={pickerFooter} mark={mark} phone={phone} pill={phone} markOnly={phone && !!group && !group.fixed}
       label={engineLabel} name={t('composer.engineNow', { engine: engineLabel })} />
   )
 

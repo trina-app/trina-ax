@@ -47,10 +47,12 @@ import { attachmentLines } from './attachment-lines'
 export interface PeopleRow extends ReplyCols {
   id: string; chat_id: string; author_id: string | null; content: string; mentions: string; client_id: string | null
   fork_copy: number; created_at: string; edited_at: string | null; deleted_at: string | null
-  /** its files, a JSON array as messages.attachments (migration 485) */
+  /** 'slack': written as a reply in a notice's Slack DM thread (migration 485, integrations/slack/notices.ts) */
+  via: string | null
+  /** its files, a JSON array as messages.attachments (migration 486) */
   attachments: string
 }
-export const PEOPLE_COLS = 'id, chat_id, author_id, content, mentions, reply_kind, reply_id, reply_quote, client_id, fork_copy, created_at, edited_at, deleted_at, attachments'
+export const PEOPLE_COLS = 'id, chat_id, author_id, content, mentions, reply_kind, reply_id, reply_quote, client_id, fork_copy, created_at, edited_at, deleted_at, via, attachments'
 
 /** A people message's files as `viewer` may see them (ChatStore.attachmentsOf: a chat file while they see the chat's
  * files, a team file by their own access, blanked otherwise); a file from someone's computer they may not open is left
@@ -133,7 +135,7 @@ export function peopleOut(rt: ChatRuntime, row: ChatRow, r: PeopleRow, viewer: s
   return {
     id: r.id, chatId: r.chat_id, author, content: r.content, mentions: parseMentions(r.mentions), ...(replyTo ? { replyTo } : {}), ...(attachments ? { attachments } : {}),
     createdAt: r.created_at, editedAt: r.edited_at, canEdit: writable && own && !r.fork_copy, canDelete: writable && (own || o.moderator),
-    ...(o.readBy !== undefined ? { readBy: o.readBy } : {}),
+    ...(o.readBy !== undefined ? { readBy: o.readBy } : {}), ...(r.via === 'slack' ? { via: 'slack' as const } : {}),
   }
 }
 
@@ -274,8 +276,10 @@ export interface PeopleFiles {
  * sees), the mentions and the files (`files`; their copies made, the gate and the clientId are checked again). No turn,
  * no busy or next check, no AI budget, no queue; never a "no" to a waiting card. A message is its text, its files or
  * both (the body's check; with no files given, no text is a 400 there).
- */
-export async function sendPeople(ctx: AppContext, rt: ChatRuntime, userId: string, chatId: string, body: { content?: string; clientId: string; mentions?: string[]; replyTo?: ReplyTo; attachmentIds?: string[] }, locale: Locale, files?: PeopleFiles): Promise<PeopleMessage> {
+ * `o.via`: 'slack' for a reply written in a notice's Slack DM thread (integrations/slack/notices.ts noticeReply: the
+ * same gate, the same checks, as the person). `o.files`: what its photos and files need from the route. */
+export async function sendPeople(ctx: AppContext, rt: ChatRuntime, userId: string, chatId: string, body: { content?: string; clientId: string; mentions?: string[]; replyTo?: ReplyTo; attachmentIds?: string[] }, locale: Locale, o: { via?: 'slack'; files?: PeopleFiles } = {}): Promise<PeopleMessage> {
+  const files = o.files
   const a = postGate(rt, userId, chatId, locale)
   const db = rt.db
   const sentAs = (): PeopleRow | null => db.query(`SELECT ${PEOPLE_COLS} FROM chat_people_messages WHERE author_id = ? AND client_id = ?`).get(userId, body.clientId) as PeopleRow | null
@@ -295,7 +299,7 @@ export async function sendPeople(ctx: AppContext, rt: ChatRuntime, userId: strin
   const atts = picked.length ? await files!.copy(a, picked) : picked
   const at = new Date().toISOString()
   const r: PeopleRow = { id: newId(), chat_id: a.row.id, author_id: userId, content, mentions: JSON.stringify(mentioned), reply_kind: reply?.reply_kind ?? null,
-    reply_id: reply?.reply_id ?? null, reply_quote: null, client_id: body.clientId, fork_copy: 0, created_at: at, edited_at: null, deleted_at: null, attachments: JSON.stringify(atts) }
+    reply_id: reply?.reply_id ?? null, reply_quote: null, client_id: body.clientId, fork_copy: 0, created_at: at, edited_at: null, deleted_at: null, via: o.via ?? null, attachments: JSON.stringify(atts) }
   try {
     // the files took time (a copy, a reference's check): the chat and my place in it again, and a send of the same
     // clientId meanwhile, right before the row goes in (one synchronous step)
@@ -310,7 +314,7 @@ export async function sendPeople(ctx: AppContext, rt: ChatRuntime, userId: strin
       }
     }
     db.transaction(() => {
-      db.query(`INSERT INTO chat_people_messages (${PEOPLE_COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(r.id, r.chat_id, r.author_id, r.content, r.mentions, r.reply_kind ?? null, r.reply_id ?? null, null, r.client_id, 0, r.created_at, null, null, r.attachments)
+      db.query(`INSERT INTO chat_people_messages (${PEOPLE_COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(r.id, r.chat_id, r.author_id, r.content, r.mentions, r.reply_kind ?? null, r.reply_id ?? null, null, r.client_id, 0, r.created_at, null, null, r.via, r.attachments)
       // the chat moves to the top of everyone's list who sees it, as any send does
       rt.store.touchChat(a.row.id, at)
     })()
@@ -449,7 +453,7 @@ export function copyPeopleToFork(rt: ChatRuntime, src: ChatRow, forkId: string, 
   const rows = rt.db.query(`SELECT ${PEOPLE_COLS} FROM chat_people_messages WHERE chat_id = ? AND deleted_at IS NULL AND created_at <= ? ORDER BY created_at, id`).all(src.id, until) as PeopleRow[]
   if (!rows.length) return 0
   const withheld = lazyWithheld(rt, src, userId, locale)
-  const ins = rt.db.query(`INSERT INTO chat_people_messages (${PEOPLE_COLS}) VALUES (?,?,?,?,?,NULL,NULL,?,NULL,1,?,?,NULL,?)`)
+  const ins = rt.db.query(`INSERT INTO chat_people_messages (${PEOPLE_COLS}) VALUES (?,?,?,?,?,NULL,NULL,?,NULL,1,?,?,NULL,?,?)`)
   // (each copy's id first, so a quote of an earlier people message names its copy here)
   const all = new Map(ids)
   for (const r of rows) all.set(r.id, newId())
@@ -458,7 +462,7 @@ export function copyPeopleToFork(rt: ChatRuntime, src: ChatRow, forkId: string, 
     // its files as the person sees them, by reference: a chat file stays in the chat that keeps it (Attachment.fromChat,
     // opened there by that chat's rule for whoever reads the fork: chat/chat-files.ts copiedRefs), a team file by its path
     const atts = (attachmentsFor(rt, r, userId) ?? []).filter((x) => !x.unavailable).map((x) => (x.source === 'chat' ? { ...x, fromChat: x.fromChat ?? src.id } : x))
-    ins.run(all.get(r.id)!, forkId, r.author_id, r.content, r.mentions, q ? staticFor(q, all) : null, r.created_at, r.edited_at, JSON.stringify(atts))
+    ins.run(all.get(r.id)!, forkId, r.author_id, r.content, r.mentions, q ? staticFor(q, all) : null, r.created_at, r.edited_at, r.via ?? null, JSON.stringify(atts))
   }
   return rows.length
 }

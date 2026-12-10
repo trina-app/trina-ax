@@ -70,6 +70,7 @@ import { SecretWarning, useSecretHold } from './SecretWarning'
 import SuggestSkillDialog from '../SuggestSkillDialog'
 import ProblemReportSheet, { type ReportedAnswer } from '../ProblemReportSheet'
 import ShareToRoom from './ShareToRoom'
+import { openSendToSlack, useSlackLinked } from '../SendToSlack'
 import { isProjectRoom } from '../../lib/rooms'
 import { useRooms } from '../../store/rooms'
 import { roomsHiddenFor } from '../../lib/teamChat'
@@ -837,18 +838,23 @@ export function AssistantMessage({
   // send to a room: a finished answer to a room I am in, as my message (ShareToRoom); a room's side chat has its own
   // one-click send under the answer instead (SendHere)
   const shareAction: MessageAction[] = shareable && sendable && !sendHere && !noRoomToSend ? [{ id: 'sendToChat', label: t('chat.shareToRoom'), run: () => setSharing(true), testId: 'share-to-room', menuTestId: 'answer-sheet-share' }] : []
+  // "슬랙에 보내기" (components/SendToSlack.tsx): a finished answer, for someone with a linked Slack account; never in a
+  // confidential chat (`shareable` is off there; the server refuses it too)
+  const slackLinked = useSlackLinked()
+  const slackTitle = useChats((s) => s.chats.find((c) => c.id === chatId)?.title ?? '')
+  const slackAction: MessageAction[] = shareable && sendable && slackLinked && !m.withheld ? [{ id: 'sendToSlack', label: t('slackSend.action'), run: () => openSendToSlack({ item: { kind: 'answer', chatId, messageId: m.id }, title: slackTitle, excerpt: m.content.replace(/[#*_`>\[\]()!|~-]+/g, ' ').replace(/\s+/g, ' ').trim() }), testId: 'send-to-slack', menuTestId: 'answer-sheet-slack' }] : []
   // the newest failed answer has "Try again" in its error box: one control for one action
   const retryAction: MessageAction[] = canRetry ? [{ id: 'regenerate', label: t('chat.regenerate'), run: () => onRegenerate(m), disabled: busy, testId: 'regenerate', menuTestId: 'side-answer-regenerate' }] : []
   // a guest has no skills (docs/DECISIONS.md "Guests: only what they were invited to")
   const suggestAction: MessageAction[] = canSuggest && !guest && finished ? [{ id: 'suggestSkill', label: t('suggest.button'), run: () => setSuggesting(true), testId: 'suggest-skill', menuTestId: 'side-answer-suggest' }] : []
   const reportAction: MessageAction[] = reportable ? [{ id: 'report', label: t(group ? 'chat.group.dislike' : 'problemReport.thumbsDown'), run: openReport, testId: 'report-answer', menuTestId: 'side-answer-report' }] : []
-  const rowMore = [...shareAction, ...retryAction, ...suggestAction, ...reportAction]
+  const rowMore = [...shareAction, ...slackAction, ...retryAction, ...suggestAction, ...reportAction]
   // a group chat's ⋯: 싫어요 and 새 채팅으로 first (the mockup's order), then what the answer had
-  const groupMore = [...reportAction, ...newChatAction, ...shareAction, ...retryAction, ...suggestAction]
+  const groupMore = [...reportAction, ...newChatAction, ...shareAction, ...slackAction, ...retryAction, ...suggestAction]
   // (not while an answer runs: the row's retry is off then, and the sheet leaves it out)
   const sheetActions: MessageAction[] = streaming ? [] : group
     // a phone's long press in a group chat: 답장 · 새 채팅으로 · 복사 first (the mockup), then the rest
-    ? [...replyAction, ...newChatAction, ...copyAction, ...(m.content ? [{ id: 'selectText' as const, label: t('messages.selectText'), run: press.selectText, menuTestId: 'message-select-text' }] : []), ...[...reportAction, ...shareAction, ...retryAction, ...suggestAction].filter((a) => !a.disabled)]
+    ? [...replyAction, ...newChatAction, ...copyAction, ...(m.content ? [{ id: 'selectText' as const, label: t('messages.selectText'), run: press.selectText, menuTestId: 'message-select-text' }] : []), ...[...reportAction, ...shareAction, ...slackAction, ...retryAction, ...suggestAction].filter((a) => !a.disabled)]
     : [...copyAction, ...(m.content ? [{ id: 'selectText' as const, label: t('messages.selectText'), run: press.selectText, menuTestId: 'message-select-text' }] : []), ...rowMore.filter((a) => !a.disabled)]
 
   // the answer's Undo (stepUndo.tsx): what it did that can be taken back (a memory, a skill, the trash), the person's own
@@ -1023,7 +1029,7 @@ export function AssistantMessage({
           <div className={clsx('mt-1.5 -ml-1.5 flex flex-wrap items-center gap-1 select-none max-md:gap-0', !isLast && !undoScope && ON_HOVER, inSheet && !branched && !sendHereOn && !undoScope && IN_SHEET)} data-testid="answer-actions">
             {undoScope && <AnswerUndo steps={m.steps} scope={undoScope} />}
             <MessageActions layout="row" actions={copyAction} className={clsx('flex items-center gap-1 max-md:gap-0 md:contents', inSheet && IN_SHEET)} testId="answer-actions-tap" />
-            {/* a group chat: 답장 as a word, the rest under ⋯ (docs/decisions/20261210-shared-chat-group-chat.md) */}
+            {/* a group chat: Reply as a word, the rest under ⋯ (docs/decisions/20261210-shared-chat-group-chat.md) */}
             {group?.onReply && replyAction.length > 0 && <span className={clsx('flex items-center md:contents', inSheet && IN_SHEET)}><ReplyButton label={t('chat.group.reply')} onClick={group.onReply} testId="answer-reply" /></span>}
             {group && groupMore.length > 0 && <span className={clsx('flex items-center md:contents', inSheet && IN_SHEET)}><MoreMenu actions={groupMore} testId="answer-more" /></span>}
             {/* a room's side chat sends the answer to its room or the asked message's thread with one click (SendHere), in

@@ -899,6 +899,8 @@ export const PeopleMessage = z.object({
   canEdit: z.boolean(),
   canDelete: z.boolean(),
   readBy: z.number().int().nonnegative().optional(),
+  /** written as a reply in a notice's Slack DM thread ("from Slack"; migration 485); absent: written in Trina */
+  via: z.literal('slack').optional(),
 })
 export type PeopleMessage = z.infer<typeof PeopleMessage>
 export const ChatThreadReply = z.object({

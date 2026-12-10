@@ -15,7 +15,7 @@ carry photos and files (several at once; +, paste, drag and drop), with or witho
 ## Scope
 
 In:
-1. `chat_people_messages.attachments` (migration 485, additive; JSON as `messages.attachments`).
+1. `chat_people_messages.attachments` (migration 486, additive; JSON as `messages.attachments`).
 2. Send: `SendPeopleMessageBody.attachmentIds` (empty text allowed with files). The same pipeline as a message to
    Trina in the same chat (routes/chats.ts attachments → sharedUploads → the shared-chat check → attachCopies for a
    chat shared with people), so the files are stored where this chat's Trina uploads already go: a chat shared with
@@ -39,7 +39,7 @@ a new version (shown on the next read); the team export zip lists people message
 
 ## Steps
 
-1. Plan (this), decision file, migration 485.
+1. Plan (this), decision file, migration 486.
 2. shared API: attachmentIds, PeopleMessage.attachments, ReplyQuote.files.
 3. Server: people-messages send/list/out/delete/fork/prompt; chat-files carriers; team-refs sweep/discard;
    message-notices push; reply-quote files.
@@ -54,7 +54,7 @@ docs/decisions/20261210-people-message-attachments.md. Builds on 20261210-shared
 
 ## Risks
 
-Migration number (485: origin/dev's highest in B's range is 484). Access: a people message must never widen who may open
+Migration number (486: origin/dev's highest in B's range is 485 after merging dev). Access: a people message must never widen who may open
 a file (only `sent()` changes, and only for messages of the same chat). Push text: unchanged rules (safe ops,
 confidential, unsafeForPush on a file name).
 

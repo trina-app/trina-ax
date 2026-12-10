@@ -77,6 +77,8 @@ export function shouldRing(i: RingInput): boolean {
   const level = room.notify?.level ?? roomLevel(room.kind, room.muted ? 'off' : null, 'direct')
   if (m.deletedAt || level === 'off' || conversationOnScreen(i.viewing, i.roomId, m.threadRootId)) return false
   if (i.alerts && inQuietHours(i.alerts.quietHours, i.alerts.timeZone, i.now ?? Date.now())) return false
+  // my notices go to my Slack DM (Settings › Notifications › 알림 받을 곳): nothing rings here, one place only
+  if (i.alerts?.slackDelivery) return false
   if (m.authorKind === 'user' && m.author?.id === meId) return false
   if (m.authorKind === 'ai' && m.askedBy?.id === meId) {
     // the answer to my question; but not the copy that goes to the room when I post my preview: I did that myself
