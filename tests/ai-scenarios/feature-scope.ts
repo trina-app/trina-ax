@@ -86,7 +86,6 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'files.connected': { reach: 'explains' },
   // Rooms
   'rooms.list': { reach: 'acts', tools: ['rooms'] },
-  'nav.more': { reach: 'none', why: 'a list of links to other places; each place has its own scope' },
   'rooms.messages': { reach: 'acts', tools: ['room_read', 'post_to_room'] },
   'rooms.threads': { reach: 'acts', tools: ['room_read', 'post_to_room'] },
   'rooms.reactions': { reach: 'explains' },

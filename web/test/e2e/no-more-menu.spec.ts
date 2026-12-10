@@ -84,10 +84,12 @@ for (const width of [1440, 390] as const) {
     })
 
     test('the team hides its chat rooms: no 대화방 entry, and a DM\'s notice in 알림 opens the DM', async ({ page }) => {
-      await roomsHidden(page)
       await dmNotice(page)
       await routeRoom(page, { kind: 'dm', members: [BOB], messages: [{ id: MSG, author: BOB, body: '견적서 확인 부탁드려요' }] })
       await start(page, width)
+      // (after the sign-in, which brings its own Me: the next GET /api/me says the rooms are hidden)
+      await roomsHidden(page)
+      await page.reload()
       if (phone) {
         await expect(page.getByTestId('tab-chats')).toHaveCount(0)
         await openTab(page, 'activity')
@@ -106,15 +108,19 @@ for (const width of [1440, 390] as const) {
 }
 
 // 알림's name fits the rail on one line in every language ("Notifications" broke into "Notificatio / ns": English says
-// "Alerts"), as do the other places' names
-test('every rail name is one line at the rail\'s width, in all six languages', async ({ page }) => {
+// "Alerts"); the other places' names take two lines at most
+test('알림 is one line at the rail\'s width in all six languages, every other name two at most', async ({ page }) => {
   for (const locale of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
     await page.setViewportSize({ width: 1440, height: 900 })
     await reset(page, { teamLocale: locale, usersFollowTeam: true })
     await signIn(page)
     await expect(page.getByTestId('rail-activity')).toContainText(DICTS[locale]['inbox.title'])
     const lines = await page.getByTestId('rail').getByTestId('rail-label').evaluateAll((els) => els.map((e) => ({ text: e.textContent, lines: Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)) })))
-    for (const l of lines) expect({ locale, ...l, lines: Math.min(l.lines, 2) }).toEqual({ locale, ...l, lines: 1 })
+    // 알림 on one line; every name on two at most (ja "プロジェクト" takes two, whole: QA 2026-11-22 F15), never a word cut
+    // inside (the label is as wide as its text needs)
+    for (const l of lines) expect({ locale, text: l.text, ok: l.lines <= (l.text === DICTS[locale]['inbox.title'] ? 1 : 2) }).toEqual({ locale, text: l.text, ok: true })
+    const cut = await page.getByTestId('rail').getByTestId('rail-label').evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent))
+    expect({ locale, cut }).toEqual({ locale, cut: [] })
     if (SHOTS) {
       fs.mkdirSync(SHOTS, { recursive: true })
       await page.getByTestId('rail').screenshot({ path: path.join(SHOTS, `rail-labels-${locale}.png`) })

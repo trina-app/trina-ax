@@ -129,7 +129,7 @@ export const FEATURES: Feature[] = [
   { id: 'rooms.apps', name: 'Apps posting in rooms (Sentry, GitHub, Google Forms, Notion, Typeform, Tally, Jotform, Stripe, Shopify, Zendesk, Jira, HubSpot; more services: Toss Payments, Channel Talk, PortOne; other services in Slack, Discord or JANDI format; Email: forwarded mail as cards, off until an admin turns it on; added from a conversation menu or from "Add to a conversation" in Connectors)', area: 'Rooms', endpoints: ['listRoomApps', 'createRoomApp', 'getRoomAppAddress', 'updateRoomApp', 'setRoomAppSecret', 'rotateRoomApp', 'resumeRoomApp', 'exampleRoomApp', 'deleteRoomApp', 'putRoomAppIcon', 'setRoomAppEmoji', 'deleteRoomAppIcon', 'roomAppIcon'], screens: ['/rooms/:roomId'] },
 
   // ---------------- Skills ----------------
-  { id: 'skills.list', name: 'Skills page (Settings › Skills): my, group and team skills', area: 'Skills', endpoints: ['listSkills', 'listSkillIssues', 'skillsOverview'], screens: ['/skills'] },
+  { id: 'skills.list', name: 'Skills page (Settings › Skills): my, group and team skills', area: 'Skills', endpoints: ['listSkills', 'listSkillIssues', 'skillsOverview'], screens: ['/skills', '/settings/skills'] },
   { id: 'skills.move', name: 'Move a skill to another level', area: 'Skills', endpoints: ['skillMoveOptions', 'moveSkill'] },
   { id: 'skills.suggestions', name: 'Suggest a skill; managers approve or reject', area: 'Skills', endpoints: ['*SkillSuggestion*', 'contributeSkills'] },
   { id: 'skills.edits-versions', name: 'Suggest an edit to a team skill; skill versions with a what-changed line and restore', area: 'Skills', endpoints: ['suggestionAsEdit', 'skillVersions', 'skillVersionDiff', 'setSkillVersionNote', 'restoreSkillVersion', 'skillEditDraft', 'saveSkillEdit', 'suggestSkillEdit'] },
@@ -178,8 +178,8 @@ export const FEATURES: Feature[] = [
   { id: 'settings.notifications', name: 'Notifications and inbox', area: 'Settings', endpoints: ['*Notification*'], screens: ['/settings/notifications'] },
   { id: 'settings.push', name: 'Push notifications on phones and computers', area: 'Settings', endpoints: ['*Push*', 'reportMyComputer'] },
   { id: 'settings.problem-reports', name: 'Report a problem to the Trina AX team (Settings › Apps and about, 👎 under an answer)', area: 'Settings', endpoints: ['sendProblemReport'], screens: ['/settings/about'] },
-  { id: 'settings.apps', name: 'Apps to install (Settings › Apps and about; /settings/apps opens it)', area: 'Settings', screens: ['/settings/apps'] },
-  { id: 'settings.about', name: 'About this app (Settings › Apps and about)', area: 'Settings', screens: ['/settings/about'] },
+  { id: 'settings.apps', name: 'Apps to install (Settings › Apps and about; /settings/apps opens it)', area: 'Settings', manual: true },
+  { id: 'settings.about', name: 'Apps and about: the apps to install, then this app\'s version (Settings › Apps and about)', area: 'Settings', screens: ['/settings/about'] },
 
   // ---------------- Admin ----------------
   { id: 'admin.home', name: 'Admin home and owner checklist', area: 'Admin', endpoints: ['afterUpdateActions', 'dismissAfterUpdate', 'managedNotices', 'plan'], screens: ['/admin'] },
