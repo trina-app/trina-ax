@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { decide, readsOnly, runsFolderCode, secretPath, secretRoots, tokenize, type TermRule } from '../../desktop/src/common/terminal-rules'
 import type { WinFs } from '../../desktop/src/common/terminal-rules-ps'
+import { checkCommand } from '../../desktop/src/common/terminal-guard'
 
 let base = ''
 let home = ''
@@ -329,5 +330,172 @@ describe('re-review of #1345', () => {
     const roots = secretRoots(home)
     for (const p of ['Library/Preferences/.wrangler/config/default.toml', '.config/.wrangler/x', '.local/share/fish/fish_history', '.zhistory', '.zsh_sessions/x', '.config/rclone/rclone.conf', '.oci/config', '.config/sops/age/keys.txt', '.config/hcloud/cli.toml', '.config/doctl/config.yaml', 'Library/Application Support/Claude/x', 'w/.dev.vars', 'w/prod.tfvars', 'w/terraform.tfstate', 'w/terraform.tfstate.backup'])
       expect([p, secretPath(join(home, p), roots)]).toEqual([p, true])
+  })
+})
+
+describe('content walks skip what the tool skips (follow-up of #1345)', () => {
+  const fixture = () => {
+    const r = join(ts, 'big')
+    rmSync(r, { recursive: true, force: true })
+    mkdirSync(join(r, 'node_modules', 'pkg'), { recursive: true })
+    mkdirSync(join(r, '.work'), { recursive: true })
+    mkdirSync(join(r, 'src'), { recursive: true })
+    if (spawnSync('git', ['init', '-q', r]).status !== 0) throw new Error('git init failed')
+    writeFileSync(join(r, '.gitignore'), 'node_modules/\n.work/\n')
+    writeFileSync(join(r, 'node_modules', 'pkg', '.env'), 'S=1')
+    writeFileSync(join(r, 'node_modules', 'pkg', 'key.pem'), 'k')
+    writeFileSync(join(r, '.work', 'credentials.key'), 'k')
+    writeFileSync(join(r, 'src', 'a.ts'), 'PLANS')
+    writeFileSync(join(r, 'src', 'credentials.spec.ts'), 'x')
+    writeFileSync(join(r, 'src', 'Credentials.tsx'), 'x')
+    writeFileSync(join(r, '.env'), 'S=1')
+    return r
+  }
+  test('rg leaves out what git ignores (node_modules, build folders) and .git', () => {
+    const r = fixture()
+    expect(free("rg -g '!.env*' PLANS", { folder: r })).toBe(true)
+    expect(free('rg PLANS', { folder: r })).toBe(false)
+    // -u and --no-ignore read the ignored folders: their key files count
+    for (const c of ["rg -u -g '!.env*' PLANS", "rg --no-ignore -g '!.env*' PLANS", "rg --no-ignore-vcs -g '!.env*' PLANS"])
+      expect([c, free(c, { folder: r })]).toEqual([c, false])
+    // an exclude glob can leave a folder out for rg too
+    expect(free("rg -u -g '!.env*' -g '!node_modules' -g '!.work' PLANS", { folder: r })).toBe(true)
+  })
+  test('a .rgignore or .ignore can bring an ignored file back: the whole tree counts then', () => {
+    const r = fixture()
+    writeFileSync(join(r, '.rgignore'), '!node_modules/\n')
+    expect(free("rg -g '!.env*' PLANS", { folder: r })).toBe(false)
+  })
+  test('grep skips nothing by itself; --exclude-dir leaves a folder out', () => {
+    const r = fixture()
+    expect(free("grep -rn --exclude='.env*' PLANS .", { folder: r })).toBe(false)
+    expect(free("grep -rn --exclude='.env*' --exclude-dir=node_modules --exclude-dir=.work PLANS .", { folder: r })).toBe(true)
+  })
+  test('code files named like credentials are not secrets; data files are', () => {
+    const roots = secretRoots(home)
+    expect(secretPath(join(home, 'w', 'credentials.spec.ts'), roots)).toBe(false)
+    expect(secretPath(join(home, 'w', 'Credentials.tsx'), roots)).toBe(false)
+    expect(secretPath(join(home, 'w', 'credentials.json'), roots)).toBe(true)
+    expect(secretPath(join(home, 'w', 'credentials'), roots)).toBe(true)
+    mkdirSync(join(home, 'w'), { recursive: true })
+    writeFileSync(join(home, 'w', 'release-key.asc'), '-----BEGIN PGP PUBLIC KEY BLOCK-----\n')
+    writeFileSync(join(home, 'w', 'me.asc'), '-----BEGIN PGP PRIVATE KEY BLOCK-----\n')
+    expect(secretPath(join(home, 'w', 'release-key.asc'), roots)).toBe(false)
+    expect(secretPath(join(home, 'w', 'me.asc'), roots)).toBe(true)
+    for (const n of ['credentials-prod.json', 'gcp-credentials.json', 'credentials.yml.enc', 'credentials_x', 'credentials'])
+      expect([n, secretPath(join(home, 'w', n), roots)]).toEqual([n, true])
+    expect(secretPath(join(home, '.config', 'fish', 'fish_history'), roots)).toBe(true)
+  })
+  test('`!` in double quotes before . or /: read, and the guard lets it through', () => {
+    const r = fixture()
+    expect(free('rg -g "!.env*" PLANS', { folder: r })).toBe(true)
+    expect(checkCommand('rg -g "!.env*" PLANS').ok).toBe(true)
+    // a designator after it (with history on it would expand): still refused
+    expect(checkCommand('rg -g "!node_modules" PLANS').ok).toBe(false)
+    expect(tokenize('echo "!x"')).toBeNull()
+  })
+})
+
+describe('re-review of #1352', () => {
+  const fixture = () => {
+    const r = join(ts, 'big2')
+    rmSync(r, { recursive: true, force: true })
+    mkdirSync(join(r, 'src'), { recursive: true })
+    if (spawnSync('git', ['init', '-q', r]).status !== 0) throw new Error('git init failed')
+    writeFileSync(join(r, '.gitignore'), '.env\n.ignore\nsecrets/\n')
+    writeFileSync(join(r, '.env'), 'S=1')
+    writeFileSync(join(r, 'src', 'a.ts'), 'S')
+    return r
+  }
+  test('an include glob reads git-ignored files: the whole tree counts, and what the includes match', () => {
+    const r = fixture()
+    expect(free('rg S', { folder: r })).toBe(true)
+    for (const c of ["rg -g '*' S", "rg -g '.e*' S", 'rg -g .env S', "rg -g '*.env' S", "rg -g '!a.ts' -g '*' S", 'rg -t env S', "rg --iglob '*.ts' S"])
+      expect([c, free(c, { folder: r })]).toEqual([c, false])
+    // an include no secret matches: free
+    expect(free("rg -g '*.ts' S", { folder: r })).toBe(true)
+    expect(free("grep -r --include='*.ts' S .", { folder: r })).toBe(true)
+    expect(free("grep -r --include='*' S .", { folder: r })).toBe(false)
+  })
+  test('a .ignore or .rgignore that git ignores, or one in a folder above, still counts', () => {
+    const r = fixture()
+    writeFileSync(join(r, '.ignore'), '!.env\n')
+    expect(free('rg S', { folder: r })).toBe(false)
+    rmSync(join(r, '.ignore'))
+    writeFileSync(join(r, 'src', '.env'), 'S=1')
+    // (git ignores src/.env; with no ignore file of rg's, rg skips it too)
+    expect(free('rg S', { folder: join(r, 'src') })).toBe(true)
+    writeFileSync(join(r, '.rgignore'), '!.env\n')
+    expect(free('rg S', { folder: join(r, 'src') })).toBe(false)
+    expect(free('rg S .', { folder: r })).toBe(false)
+  })
+  test('a submodule or a repository inside is read whole', () => {
+    const r = fixture()
+    const sub = join(r, 'vendor')
+    mkdirSync(sub, { recursive: true })
+    spawnSync('git', ['init', '-q', sub])
+    writeFileSync(join(sub, 'key.pem'), 'k')
+    writeFileSync(join(sub, 'x.txt'), 'x')
+    spawnSync('git', ['-C', sub, 'add', '-A'])
+    spawnSync('git', ['-C', sub, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'x'])
+    // untracked repository inside
+    expect(free('rg S', { folder: r })).toBe(false)
+    // and as a gitlink in the index
+    spawnSync('git', ['-C', r, 'add', 'vendor'])
+    expect(free('rg S', { folder: r })).toBe(false)
+  })
+})
+
+describe('re-review of #1352, round 2', () => {
+  const fixture = () => {
+    const r = join(ts, 'big3')
+    rmSync(r, { recursive: true, force: true })
+    mkdirSync(join(r, 'src'), { recursive: true })
+    if (spawnSync('git', ['init', '-q', r]).status !== 0) throw new Error('git init failed')
+    writeFileSync(join(r, '.gitignore'), '.env\n')
+    writeFileSync(join(r, '.env'), 'S=1')
+    writeFileSync(join(r, 'src', 'a.ts'), 'S')
+    return r
+  }
+  test('globs with braces, classes or backslashes can match anything', () => {
+    const r = fixture()
+    for (const c of ["rg -g '*.{env,ts}' S", "rg -g '[!x]env' S", "rg -g '\\.env' S", "grep -r --include='[!x]env' S .", "grep -r --include='*.{env,ts}' S ."])
+      expect([c, free(c, { folder: r })]).toEqual([c, false])
+    // an exclude the reader cannot follow leaves nothing out
+    expect(free("grep -r --exclude='.e{nv,x}' S .", { folder: r })).toBe(false)
+  })
+  test('a .ignore or .rgignore above the repository counts too', () => {
+    const outer = join(ts, 'outer')
+    rmSync(outer, { recursive: true, force: true })
+    mkdirSync(outer, { recursive: true })
+    const r = join(outer, 'repo')
+    mkdirSync(join(r, 'src'), { recursive: true })
+    spawnSync('git', ['init', '-q', r])
+    writeFileSync(join(r, '.gitignore'), '.env\n')
+    writeFileSync(join(r, '.env'), 'S=1')
+    expect(free('rg S', { folder: r })).toBe(true)
+    writeFileSync(join(outer, '.rgignore'), '!.env\n')
+    expect(free('rg S', { folder: r })).toBe(false)
+  })
+  test('.asc: a private key anywhere, a big file, a link to one or a file that is not regular count', () => {
+    const roots = secretRoots(home)
+    const w = join(home, 'w2')
+    rmSync(w, { recursive: true, force: true })
+    mkdirSync(w, { recursive: true })
+    writeFileSync(join(w, 'mixed.asc'), '-----BEGIN PGP PUBLIC KEY BLOCK-----\nx\n-----END PGP PUBLIC KEY BLOCK-----\n-----BEGIN PGP PRIVATE KEY BLOCK-----\ny\n')
+    writeFileSync(join(w, 'big.asc'), '-----BEGIN PGP PUBLIC KEY BLOCK-----\n' + 'x'.repeat(1_100_000))
+    writeFileSync(join(w, 'pub.asc'), '-----BEGIN PGP PUBLIC KEY BLOCK-----\nx\n')
+    writeFileSync(join(w, 'priv.txt'), '-----BEGIN PGP PRIVATE KEY BLOCK-----\n')
+    symlinkSync(join(w, 'mixed.asc'), join(w, 'link.asc'))
+    spawnSync('mkfifo', [join(w, 'pipe.asc')])
+    expect(secretPath(join(w, 'pub.asc'), roots)).toBe(false)
+    for (const n of ['mixed.asc', 'big.asc', 'link.asc', 'pipe.asc'])
+      expect([n, secretPath(join(w, n), roots)]).toEqual([n, true])
+  })
+  test('more credential names', () => {
+    const roots = secretRoots(home)
+    for (const n of ['credential.json', 'service-account.json', 'service_account_prod.json', 'serviceaccount.json', 'app-sa-key.json', 'my_sa_key_2.json', 'credentialsprod.json', 'credentials2.yaml'])
+      expect([n, secretPath(join(home, 'w', n), roots)]).toEqual([n, true])
+    expect(secretPath(join(home, 'w', 'service-account.ts'), roots)).toBe(false)
   })
 })
