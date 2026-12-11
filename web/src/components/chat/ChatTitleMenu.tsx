@@ -33,9 +33,19 @@ import { useForkItems } from './forkItems'
 
 type MenuChat = Pick<Chat, 'projectId'> & Partial<Pick<Chat, 'id' | 'title' | 'shared' | 'confidential' | 'deletedAt' | 'pinnedAt' | 'sideRoomId' | 'schedule' | 'muted' | 'notifyLevel' | 'forkParents'>>
 
-export function ChatTitleMenu({ chat, title, compact, linkInShare = false, onPin, onNotify, onMute, onRename, onMove, onDelete, onFork, onDetach, onHide, onLeave }: { chat: MenuChat; title: string; compact?: boolean
+export function ChatTitleMenu({ chat, title, more, linkInShare = false, onComments, commentsCount, files, onPin, onNotify, onMute, onRename, onMove, onDelete, onFork, onDetach, onHide, onLeave, whoSees, onRoom, project }: { chat: MenuChat; title: string
+  /** a phone: the chat's project (the header has no crumb there, QA 12-11: "QA Wa…" left the title no room) */
+  project?: { name: string; onOpen: () => void }
+  /** a phone's group chat: the header's ⋯ opens this menu, the title is plain words (components/TitleMenu.tsx `more`) */
+  more?: { request: number; back: () => void }
+  /** that ⋯'s "볼 수 있는 사람 · N명" (the Share dialog with 나가기, or a project's members) and its project's chat room:
+   * what the phone's header row had as icons */
+  whoSees?: { label: string; onOpen: () => void }; onRoom?: () => void
+  /** that ⋯ (no work card on a phone): "이 채팅의 댓글 (N)" ("이 채팅의 댓글" with none, never "(0)"), and "이 채팅의 파일 (N)"
+   * when the chat has files (none: no entry). Another chat on a phone has the header's work card button instead */
+  commentsCount?: number; files?: { n: number; onOpen: () => void }
   /** Share (its dialog has "Copy link") is in the header for me: no second "Copy link" here */
-  linkInShare?: boolean; onPin?: () => void; onNotify?: () => void; onMute?: () => void; onRename?: () => void; onMove?: () => void; onDelete?: () => void; onFork?: () => void; onDetach?: () => void; onHide?: () => void; onLeave?: () => void }) {
+  linkInShare?: boolean; /** a shared chat's "이 채팅의 댓글" (docs/decisions/20261211-comments-under-answers.md) */ onComments?: () => void; onPin?: () => void; onNotify?: () => void; onMute?: () => void; onRename?: () => void; onMove?: () => void; onDelete?: () => void; onFork?: () => void; onDetach?: () => void; onHide?: () => void; onLeave?: () => void }) {
   const t = useT()
   const me = useMe()
   const forkItems = useForkItems(chat, { testId: 'chat', onFork, onDetach })
@@ -46,6 +56,8 @@ export function ChatTitleMenu({ chat, title, compact, linkInShare = false, onPin
   const appHref = chat.id && !chat.deletedAt && !chat.shared ? pageOpenInAppHref({ scheme: PRODUCT.linkScheme, origin: typeof location === 'undefined' ? '' : location.origin, path: `/c/${chat.id}`, platform: platform(), client: clientKind(), phone }) : null
   // the one list's order (components/menus/entityMenu.tsx), as the row's "···"
   const items = orderMenu([
+    ...(chat.id && onComments ? [menuItem(t, 'comments', { onSelect: onComments, testId: 'chat-comments-all', ...(commentsCount ? { label: t('chat.comments.allCount', { n: commentsCount }) } : {}) })] : []),
+    ...(chat.id && files ? [menuItem(t, 'files', { label: t('chat.workCard.filesCount', { n: files.n }), onSelect: files.onOpen, testId: 'chat-files-all' })] : []),
     ...(chat.id && onPin ? [menuItem(t, chat.pinnedAt ? 'unpin' : 'pin', { onSelect: onPin, testId: chat.pinnedAt ? 'chat-unpin' : 'chat-pin' })] : []),
     // a shared chat is a group chat: "Notifications" opens my level for it, all, mentions or off (docs/decisions/
     // 20261210-shared-chat-group-chat.md; GroupChat.tsx ChatNotifyMenu), in place of Mute; also a project's chat
@@ -56,6 +68,9 @@ export function ChatTitleMenu({ chat, title, compact, linkInShare = false, onPin
     ...(chat.id && !linkInShare ? [menuItem(t, 'copyLink', { onSelect: () => void copyLink({ id: chat.id!, shared: chat.shared, projectId: chat.projectId, confidential: chat.confidential, deletedAt: chat.deletedAt, sideRoomId: chat.sideRoomId }), testId: 'chat-copy-link' })] : []),
     ...(appHref ? [menuItem(t, 'openInApp', { onSelect: () => { location.href = appHref }, testId: 'chat-open-in-app' })] : []),
     ...(onRename ? [menuItem(t, 'rename', { onSelect: onRename, testId: 'chat-rename' })] : []),
+    ...(whoSees ? [menuItem(t, 'members', { label: whoSees.label, onSelect: whoSees.onOpen, testId: 'chat-who-sees-item' })] : []),
+    ...(onRoom ? [menuItem(t, 'openRoom', { onSelect: onRoom, testId: 'chat-room-item' })] : []),
+    ...(project ? [menuItem(t, 'openProject', { label: t('chat.project.open', { name: project.name }), onSelect: project.onOpen, testId: 'chat-open-project' })] : []),
     ...(onMove ? [menuItem(t, 'move', { label: t(moveLabel(chat)), onSelect: onMove, testId: 'chat-project-move' })] : []),
     // Fork (my own chat) or "Continue in a chat only you see" (a shared one), and Detach to top level for a fork under a
     // chat (components/chat/forkItems.tsx: only where the server forks it; a guest only in their own project's chat
@@ -74,5 +89,5 @@ export function ChatTitleMenu({ chat, title, compact, linkInShare = false, onPin
         {title}
       </h1>
     )
-  return <TitleMenu name={title} heading="chat-title" testId="chat-menu" items={items} compact={compact} />
+  return <TitleMenu name={title} heading="chat-title" testId="chat-menu" items={items} {...(more ? { more } : {})} />
 }

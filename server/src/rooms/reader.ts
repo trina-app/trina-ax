@@ -394,7 +394,11 @@ function messageText(m: RoomMessage, userId: string, tz: string, o: { room?: str
   const where = o.room !== undefined ? ` room="${attr(o.room)}" room_id="${o.roomId}"` : ''
   if (m.event) return `<room_event${where} at="${at}">${neutralizeTags(eventText(m))}</room_event>`
   // (for an audience, a shared AI chat: the counts are one person's view of the thread, so only that there is one)
-  const thread = m.thread && o.threadCounts === false
+  // (an answer card whose thread is its answer's comments in its chat, chat/answer-room-threads.ts: they are not room
+  // messages and are not read here; no count, which would be the comments')
+  const thread = m.answerComments
+    ? '\n[the talk about this answer is in the comments under it in its chat, not in this room: not read here]'
+    : m.thread && o.threadCounts === false
     ? `\n[thread: read it with room_read thread="${m.id}"]`
     : m.thread
     ? `\n[thread: ${m.thread.replyCount} ${m.thread.replyCount === 1 ? 'reply' : 'replies'}${m.thread.lastReplyAt ? `, the last ${localTime(m.thread.lastReplyAt, tz)}` : ''}: read it with room_read thread="${m.id}"]`

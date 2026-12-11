@@ -123,6 +123,8 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   // Connections
   'connectors.mine': { reach: 'acts', tools: ['connect_service'] },
   'connectors.team': { reach: 'explains' },
+  // adding a tool is an admin page; running one is the AI's team_cli (tested in tests/unit/team-cli-ai.test.ts)
+  'connectors.team-cli': { reach: 'explains' },
   'connectors.requests': { reach: 'explains' },
   'connectors.templates': { reach: 'explains' },
   'connectors.service-requests': { reach: 'explains' },

@@ -23,14 +23,14 @@ import { NetError, serviceRequest, TIMEOUT_MS, type NetOptions, type NetResponse
 import { baseNotEndpoint, codeParts, refusalCode, refusalOf, refusalReason, refusesToken, wrongBase } from './refusal'
 import { authorizationUrl, CALLBACK_PATH, canonicalResource, chooseClient, discover, documentOrigins, GrantError, issuerMatches, loopbackClient, loopbackPortOk, loopbackRedirect, manualServer, MAX_SCOPE_CHARS, needsHttpsAddress, NoSignInFound, ownClient, revoke, tokenRequest, type OAuthClient, type OAuthSecret, type OAuthServer, type OAuthTokens, type OwnClient } from './oauth'
 import {
-  accessOf, activeUser, addressAad, clientAad, clientInfo, connectionAad, disabledTools, flowAad, getRow, isAdmin, MAX_DISABLED_TOOLS, mayUse, offByTeam, requestSignedIn, savedTools, SecretBox, secretHere, selectRows, setAccess, StoreError, templateClientAad, templateCovers, toolListsOf, usable, view,
+  accessOf, activeUser, addressAad, clientAad, clientInfo, connectionAad, disabledTools, flowAad, getRow, isAdmin, MAX_DISABLED_TOOLS, mayUse, mayUseCliTool, offByTeam, requestSignedIn, savedTools, SecretBox, secretHere, selectRows, setAccess, StoreError, templateClientAad, templateCovers, toolListsOf, usable, view,
   microsoftAccountIn, type ClientInfo, type FlowRow, type MicrosoftAccount, type Row, type Viewer,
 } from './store'
 import { rebindAccount, sharedBind } from './tool-allow'
 import { methodOf, say, type Reason, type TextKey } from './text'
 import { NOTIFICATION_RETENTION_MS, notifyConnectionReconnect, notifyTemplateLeft, notifyTemplateReconnect } from '../../notifications/service'
 import { refreshGoogleApp } from '../google-apps/tokens'
-import { ADDRESS_KEY_MARK_ENCODED, fillAddressKeys, officialService, serverAppAt, splitAddressKeys, teamAppAt, type ServerApp } from '@mycel/shared'
+import { ADDRESS_KEY_MARK_ENCODED, fillAddressKeys, officialService, sameListedService, serverAppAt, splitAddressKeys, teamAppAt, type ServerApp } from '@mycel/shared'
 import { CLAIM_MS, appReturnKey, appReturnPort, heldProofOk, newToken, tokenHash, tokenMatches } from '../google-drive/app-return'
 import { GITHUB_AUTHORIZE_URL, GITHUB_TOKEN_URL, githubAppOf, githubAppView, readGitHubReach, readGitHubRepos, revokeGitHubToken } from '../github/app'
 import { MICROSOFT_SCOPE, microsoftAppOf, microsoftAppView, microsoftAuthorizeUrl, microsoftTokenUrl } from '../microsoft/app'
@@ -47,7 +47,7 @@ import type { DeviceFacts } from '@mycel/shared/device'
 import { isGuestUser } from '../../credentials/guest-ai'
 import { connectorIconsOf, iconFromUpload, readIcon, saveChoice, wantsIcon } from './icon'
 import { TEXT as ICON_TEXT } from '../../admin/team-icon'
-import { kindOf as localKind, LocalError, localOn, localSpecOf, localTransport, localUrl, offlineWords, onServer, type LocalVia } from './local'
+import { isCliTool, kindOf as localKind, LocalError, localOn, localSpecOf, localTransport, localUrl, NOT_CLI_SQL, offlineWords, onServer, type LocalVia } from './local'
 import { ProgramError, Programs, type ProgramsDeps, type ProgramStart } from './stdio-srt'
 import { SECRET_ARG, startConnector, type ConnectorContext } from '../../devenv/srt/stdio'
 import { connectorContextFor, connectorCapNow, connectorProblem, srtConfig } from '../../devenv/srt/runner'
@@ -198,6 +198,9 @@ const hash = (s: string) => crypto.createHash('sha256').update(s).digest('hex')
 const iso = (ms: number) => new Date(ms).toISOString()
 
 /** A short name from the connection's name: lower-case letters and digits, at most 12. */
+/** the same service: the same address (a trailing slash aside), or two official addresses of one listed service */
+export const sameService = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '') || sameListedService(a, b)
+
 export function slugOf(name: string, kind: 'mcp' | 'http'): string {
   const s = name.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12)
   return s || (kind === 'mcp' ? 'mcp' : 'api')
@@ -339,7 +342,7 @@ export class Integrations {
   }
   listTeam(viewer: Viewer, locale: Locale): Integration[] {
     // an app's account shared with the team is on that app's page in Admin › Connectors (google-apps/)
-    const rows = this.db.query(`${selectRows(this.db)} WHERE scope = 'team' AND google_app IS NULL ORDER BY name, id`).all() as Row[]
+    const rows = this.db.query(`${selectRows(this.db)} WHERE scope = 'team' AND google_app IS NULL AND ${NOT_CLI_SQL} ORDER BY name, id`).all() as Row[]
     this.lookForIcons(rows, locale)
     return rows.map((r) => view(this.db, r, viewer, locale))
   }
@@ -350,7 +353,8 @@ export class Integrations {
   private manageable(viewer: Viewer, id: string): Row {
     const row = getRow(this.db, id)
     // a Google app connection is managed on its own page only (google-apps/service.ts)
-    if (!row || row.google_app || !activeUser(this.db, viewer.id)) return fail('not_found')
+    // a team CLI tool's token row is managed on its own page (devenv/team-cli/), never as a connection
+    if (!row || row.google_app || isCliTool(row) || !activeUser(this.db, viewer.id)) return fail('not_found')
     if (row.scope === 'personal') return row.owner_user_id === viewer.id ? row : fail('not_found')
     // a team connection is managed from a stepped-up sign-in (auth/manage-context.ts)
     if (mayManageNow(this.ctx, viewer.id, viewer.role)) return row
@@ -375,22 +379,25 @@ export class Integrations {
     // new name, notes and write rule (a different short name asked for makes a new one). Waiting ones do not count
     // toward MAX_PERSONAL, so failed tries never stop someone adding a service; they have a cap of their own, at which a
     // new one replaces the oldest (makeRoom), and the sign-in's callback stops one that would go over MAX_PERSONAL.
-    // Nothing with a stored sign-in or key is reused.
+    // Nothing with a stored sign-in or key is reused. A team connection the same way (an admin who closed the sign-in
+    // window and presses Add again signs in to the one saved before, never a second row of the same name), with the
+    // new "who may use it".
     const personal = scope === 'personal' && !templateId
-    if (personal && input.auth === 'oauth' && !input.oauthClient) {
-      const waiting = this.db.query(`SELECT id FROM integrations WHERE scope = 'personal' AND owner_user_id = ? AND template_id IS NULL AND google_app IS NULL AND ${WAITING}
-        AND oauth_client IS NULL AND oauth_client_enc IS NULL AND kind = ? AND url = ? ORDER BY created_at LIMIT 1`).get(viewer.id, input.kind, normUrl(input.url)) as { id: string } | null
+    if ((personal || scope === 'team') && input.auth === 'oauth' && !input.oauthClient) {
+      const waiting = this.db.query(`SELECT id FROM integrations WHERE scope = ? AND COALESCE(owner_user_id, '') = ? AND template_id IS NULL AND google_app IS NULL AND local_app IS NULL AND ${WAITING}
+        AND oauth_client IS NULL AND oauth_client_enc IS NULL AND kind = ? AND url = ? ORDER BY created_at LIMIT 1`).get(scope, personal ? viewer.id : '', input.kind, normUrl(input.url)) as { id: string } | null
       const again = waiting ? getRow(this.db, waiting.id) : null
       if (again && (input.slug == null || input.slug === again.slug)) {
         const patch: IntegrationPatch = {}
         if (oneLine(input.name) !== again.name) patch.name = input.name
         if (cleanNotes(input.notes) !== again.notes) patch.notes = input.notes ?? null
         if ((input.writePolicy ?? 'ask') !== again.write_policy) patch.writePolicy = input.writePolicy ?? 'ask'
+        if (scope === 'team' && input.access) patch.access = input.access
         return Object.keys(patch).length ? this.update(viewer, again.id, patch, L) : view(this.db, again, viewer, L)
       }
     }
     if (personal) this.roomOrFail(viewer.id, input.auth, L)
-    else if (scope === 'team' && (this.db.query("SELECT count(*) AS n FROM integrations WHERE scope = 'team' AND google_app IS NULL").get() as { n: number }).n >= MAX_TEAM) fail('conflict', say('tooMany', L, { n: MAX_TEAM }))
+    else if (scope === 'team' && (this.db.query(`SELECT count(*) AS n FROM integrations WHERE scope = 'team' AND google_app IS NULL AND ${NOT_CLI_SQL}`).get() as { n: number }).n >= MAX_TEAM) fail('conflict', say('tooMany', L, { n: MAX_TEAM }))
     const authHeader = input.auth === 'header' ? this.headerName(input.authHeader ?? null, L) : null
     // a template's members sign in through the template's app (templates.ts), never one of their own
     if (input.oauthClient && (input.auth !== 'oauth' || templateId)) fieldError(L, 'oauthClient', 'appNeedsOauth')
@@ -424,6 +431,8 @@ export class Integrations {
       // every check passed: a waiting one may go to make room for this one, in the write's transaction (a write that
       // fails removes nothing)
       if (personal && input.auth === 'oauth') replaced = this.makeRoom(viewer.id, L)
+      // read and written in one transaction: two Adds at once never both pass
+      if (scope === 'team') this.noDeadTwin(input.kind, url, L)
       this.db.query(`INSERT INTO integrations (id, scope, owner_user_id, created_by, kind, name, slug, url, auth, auth_header, secret_enc, key_version, account, notes,
         write_policy, status, last_error, tools_json, tools_updated_at, last_used_at, version, created_at, updated_at, template_id, oauth_client, oauth_client_enc, oauth_client_key_version, url_secret_enc, url_key_version)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'[]',?,?,?,?,?,?,?,?,?,?,?)`)
@@ -950,6 +959,77 @@ export class Integrations {
     if (!localOn(this.db)) fail('forbidden', say('localOff', L))
   }
 
+  /** The token row of a team CLI tool (devenv/team-cli/service.ts; local.ts isCliTool): no connection, only its sealed
+   * token and its access rule (Everyone unless given). The caller checked the role and the catalog. Returns its id. */
+  createCliToolRow(byUserId: string, o: { toolId: string; name: string; tokenEnv: string; token: string; access?: IntegrationAccess; locale?: Locale }): string {
+    if (!/^[a-z][a-z0-9-]{0,31}$/.test(o.toolId) || !o.token || o.token.length > MAX_PROGRAM_VALUE || /[\0\r\n]/.test(o.token)) throw new Error('a team CLI tool needs its id and one token on one line')
+    // the same check as a connection's access rule: only groups and people that exist
+    if (o.access) this.checkAccess(o.access, o.locale ?? 'en')
+    const id = newId()
+    const now = iso(this.now())
+    const row: Row = {
+      id, scope: 'team', owner_user_id: null, created_by: byUserId, kind: 'http', name: oneLine(o.name), slug: `team-cli-${o.toolId}-${id.slice(0, 8).toLowerCase()}`,
+      url: `https://${o.toolId}.team-cli.invalid/`, auth: 'bearer', auth_header: null, secret_enc: null, key_version: 1, account: null, notes: null,
+      write_policy: 'ask', status: 'connected', last_error: null, tools_rev: 0, tools_updated_at: null, last_used_at: null, version: 1,
+      created_at: now, updated_at: now, disabled_tools: '[]', template_id: null, local_app: JSON.stringify({ kind: 'cli', toolId: o.toolId }),
+    }
+    const sealed = this.box.seal(connectionAad(row), { type: 'program', values: { [o.tokenEnv]: o.token } } satisfies ProgramSecret)
+    row.secret_enc = sealed.enc; row.key_version = sealed.keyVersion
+    this.db.transaction(() => {
+      this.db.query(`INSERT INTO integrations (id, scope, owner_user_id, created_by, kind, name, slug, url, auth, auth_header, secret_enc, key_version, account, notes,
+        write_policy, status, last_error, tools_json, tools_updated_at, last_used_at, version, created_at, updated_at, template_id, local_app)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'[]',?,?,?,?,?,?,?)`)
+        .run(row.id, row.scope, row.owner_user_id, row.created_by, row.kind, row.name, row.slug, row.url, row.auth, row.auth_header, row.secret_enc, row.key_version,
+          row.account, row.notes, row.write_policy, row.status, row.last_error, row.tools_updated_at, row.last_used_at, row.version, row.created_at, row.updated_at, null, row.local_app!)
+      setAccess(this.db, id, o.access ?? { everyone: true, groups: [], users: [] })
+    })()
+    // never the token: who, which tool, who may use it
+    audit(this.db, { actor: byUserId, action: 'team_cli.token_add', target: id, detail: { tool: o.toolId, access: accessOf(this.db, id) } })
+    return id
+  }
+
+  /** A team CLI tool's token, unsealed for one run (devenv/team-cli/run.ts), or null when the row is not one or its
+   * secret cannot be read. Never logged, never in an argv, file or environment. */
+  cliToken(id: string, tokenEnv: string): string | null {
+    const row = getRow(this.db, id)
+    if (!row || !isCliTool(row) || !row.secret_enc) return null
+    const s = this.tryOpen(row)
+    return s && s.type === 'program' ? s.values[tokenEnv] ?? null : null
+  }
+
+  /** A new token for a team CLI tool's row, sealed in place of the old one (devenv/team-cli/service.ts replaceToken, after
+   * the tool's check command worked with it). Never logged or audited as a value. */
+  replaceCliToken(byUserId: string, id: string, o: { tokenEnv: string; token: string }): void {
+    const row = getRow(this.db, id)
+    if (!row || !isCliTool(row)) throw new Error('not a team CLI tool')
+    if (!o.token || o.token.length > MAX_PROGRAM_VALUE || /[\0\r\n]/.test(o.token)) throw new Error('a team CLI tool needs one token on one line')
+    const sealed = this.box.seal(connectionAad(row), { type: 'program', values: { [o.tokenEnv]: o.token } } satisfies ProgramSecret)
+    this.db.query('UPDATE integrations SET secret_enc = ?, key_version = ?, version = version + 1, updated_at = ? WHERE id = ?').run(sealed.enc, sealed.keyVersion, iso(this.now()), id)
+    audit(this.db, { actor: byUserId, action: 'team_cli.token_replace', target: id, detail: { tool: (JSON.parse(row.local_app!) as { toolId?: string }).toolId ?? null } })
+  }
+
+  /** Who may use a team CLI tool: checked as a connection's access rule (only groups and people that exist). */
+  setCliToolAccess(byUserId: string, id: string, access: IntegrationAccess, locale: Locale): IntegrationAccess {
+    const row = getRow(this.db, id)
+    if (!row || !isCliTool(row)) throw new Error('not a team CLI tool')
+    this.checkAccess(access, locale)
+    this.db.transaction(() => {
+      setAccess(this.db, id, access)
+      this.db.query('UPDATE integrations SET version = version + 1, updated_at = ? WHERE id = ?').run(iso(this.now()), id)
+    })()
+    const now = accessOf(this.db, id)
+    audit(this.db, { actor: byUserId, action: 'team_cli.access', target: id, detail: { tool: (JSON.parse(row.local_app!) as { toolId?: string }).toolId ?? null, access: now } })
+    return now
+  }
+
+  /** Removes a team CLI tool's token row (its access rows go with it). */
+  removeCliToolRow(byUserId: string, id: string): void {
+    const row = getRow(this.db, id)
+    if (!row || !isCliTool(row)) return
+    this.db.query('DELETE FROM integrations WHERE id = ?').run(id)
+    audit(this.db, { actor: byUserId, action: 'team_cli.token_remove', target: id, detail: { tool: (JSON.parse(row.local_app!) as { toolId?: string }).toolId ?? null } })
+  }
+
   async createProgram(viewer: Viewer, input: ProgramInput, locale: Locale): Promise<Integration> {
     const L = locale
     this.programAddAllowed(viewer, input.scope, L)
@@ -971,7 +1051,7 @@ export class Integrations {
       fail('unavailable', say('program_unavailable', L))
     }
     if (input.scope === 'personal') this.roomOrFail(viewer.id, 'none', L)
-    else if ((this.db.query("SELECT count(*) AS n FROM integrations WHERE scope = 'team' AND google_app IS NULL").get() as { n: number }).n >= MAX_TEAM) fail('conflict', say('tooMany', L, { n: MAX_TEAM }))
+    else if ((this.db.query(`SELECT count(*) AS n FROM integrations WHERE scope = 'team' AND google_app IS NULL AND ${NOT_CLI_SQL}`).get() as { n: number }).n >= MAX_TEAM) fail('conflict', say('tooMany', L, { n: MAX_TEAM }))
     if (input.access) this.checkAccess(input.access, L)
     const id = newId()
     const owner = input.scope === 'personal' ? viewer.id : null
@@ -996,7 +1076,23 @@ export class Integrations {
     })()
     // the command and its values are not in the activity log (only that it is a program on the team server)
     audit(this.db, { actor: viewer.id, action: 'integration.create', target: id, detail: auditDetail(row, { slug, writePolicy: row.write_policy, adapter: 'mcp', runsOn: 'server', ...(input.scope === 'team' ? { access: accessOf(this.db, id) } : {}) }) })
-    return view(this.db, await this.check(getRow(this.db, id)!), viewer, L)
+    const checked = await this.check(getRow(this.db, id)!)
+    // a program that ended by itself before it ever answered MCP's initialize is no connector: removed again, never left
+    // as a broken one (a setup step pasted as a connector, `npx skills add …`, was saved as "skills" and exited, owner
+    // 2026-12-10). Only the program's own exit counts: the server's own setup (program_unavailable), the count cap, a
+    // busy queue or a deadline (a cold npx download) keep the row with its reason, as before. One whose stderr names
+    // one of its own setting names or a key problem in clear words (keyProblem) may be a real server that stopped on a
+    // missing or wrong key: kept too, with its reason
+    const quit = checked.status !== 'connected' ? this.programs.quitBeforeMcp(id) : null
+    if (quit !== null && !keyProblem(quit, names)) {
+      const now = getRow(this.db, id)
+      if (now) this.drop(now, viewer.id, { reason: 'not_a_connector' })
+      this.forget(id)
+      await this.removeProgram(id)
+      this.ctx.log.warn('a pasted program was not kept: it exited before it answered MCP', { id, reason: checked.last_error })
+      fail('validation', say('programNotMcp', L, { name: oneLine(input.name) }), { params: { reason: 'not_a_connector' } })
+    }
+    return view(this.db, checked, viewer, L)
   }
 
   /** Why this server cannot run programs now (srtProblem), or '' when it can: a paste card offers "On the team server"
@@ -1237,6 +1333,19 @@ export class Integrations {
     const bad = [...a.groups.filter((g) => !groups.has(g)), ...a.users.filter((u) => !users.has(u))]
     if (bad.length) fieldError(L, 'access', 'unknownSubjects', { list: bad.slice(0, 5).join(', ') })
   }
+  /** One team connection per service while it does not work (an owner saw two "Higgsfield" rows in Admin › Connected
+   * apps, a dead one with a key and a new one that signs in, 2026-12-11): a new team connection at the address of a team
+   * one that does not work is refused, naming it, so that one is reconnected or deleted first. A second one beside a
+   * working one (another account) is still allowed; the lists then tell the two apart (web ConnectorRow's line). */
+  private noDeadTwin(kind: 'mcp' | 'http', url: string, L: Locale) {
+    // not working: neither connected nor in an error that is only for now (PASSING: a timeout, 429, 5xx). One still
+    // waiting for its first sign-in counts too: an Add that signs in the same way was given that one above, so what is
+    // left here (a key, an own app, the address with a trailing slash) would be its twin
+    const dead = (this.db.query(`SELECT id, name, url, status, last_error FROM integrations WHERE scope = 'team' AND google_app IS NULL AND local_app IS NULL
+      AND kind = ? AND status != 'connected' ORDER BY created_at, id`).all(kind) as { id: string; name: string; url: string; status: string; last_error: string | null }[])
+      .find((r) => !(r.status === 'error' && PASSING.test(r.last_error ?? '')) && sameService(r.url, url))
+    if (dead) fail('conflict', say('deadTwin', L, { name: dead.name }), { params: { integrationId: dead.id } })
+  }
   private freeSlug(scope: 'personal' | 'team', owner: string | null, wanted: string | null, name: string, kind: 'mcp' | 'http', L: Locale): string {
     const taken = (s: string) => !!this.db.query("SELECT 1 FROM integrations WHERE scope = ? AND COALESCE(owner_user_id, '') = ? AND slug = ?").get(scope, owner ?? '', s)
     if (wanted) return taken(wanted) ? fieldError(L, 'slug', 'slugTaken') : wanted
@@ -1455,7 +1564,8 @@ export class Integrations {
 
   private secretsOf(userId: string, partial: boolean): string[] | null {
     const personal = this.db.query(`${selectRows(this.db)} WHERE scope = 'personal' AND owner_user_id = ? AND secret_enc IS NOT NULL`).all(userId) as Row[]
-    const team = (this.db.query(`${selectRows(this.db)} WHERE scope = 'team' AND secret_enc IS NOT NULL`).all() as Row[]).filter((r) => mayUse(this.db, r, userId))
+    // a team CLI tool's token too, for the people who may run it (it is no connection, so mayUse says no to everyone)
+    const team = (this.db.query(`${selectRows(this.db)} WHERE scope = 'team' AND secret_enc IS NOT NULL`).all() as Row[]).filter((r) => isCliTool(r) ? mayUseCliTool(this.db, r, userId) : mayUse(this.db, r, userId))
     const out: string[] = []
     for (const r of [...personal, ...team]) {
       const v = this.secretValues(r, partial)
@@ -2347,6 +2457,28 @@ function sitePage(url: string, reason: string): boolean {
   let path: string
   try { path = new URL(url).pathname } catch { return false }
   return (path === '/' || path === '') && /^(redirect(:\d+)?|not_mcp|http_status:(404|405))$/.test(reason)
+}
+
+/** Clear words of a key problem in a program's stderr (never a bare "token", "auth" or "log in": "Unexpected token" and
+ * "run `x auth login` first" are what a setup command prints; a 401 or 403 only after HTTP, status or code, or before
+ * Unauthorized or Forbidden: "added 401 packages" and "foo@1.403.0" are not). English only. */
+const KEY_PROBLEM = new RegExp([
+  String.raw`(?<![a-z0-9])api[ _-]?keys?\b`, // also OPENAI_API_KEY and invalid_api_key
+  String.raw`\bunauthori[sz]ed\b`,
+  String.raw`\bauthentication failed\b`,
+  String.raw`\bnot authenticated\b`,
+  String.raw`\b(missing|invalid|expired|wrong|bad|no) (api[ _-]?)?(token|key|credentials?)\b`,
+  String.raw`\b(token|key|credentials?) (is |are )?(missing|invalid|expired|required|not set)\b`,
+  String.raw`\b(http(\/[\d.]+)?|status|code)\W*40[13]\b`,
+  String.raw`\b40[13] (unauthorized|forbidden)\b`,
+].join('|'), 'i')
+/** An environment variable's name that ends in a key word (GITHUB_PERSONAL_ACCESS_TOKEN, OPENAI_API_KEY); upper case
+ * only, as a whole word */
+const KEY_NAME = /\b[A-Z][A-Z0-9_]*_(API_KEY|TOKEN|SECRET|KEY)\b/
+/** Did a program that exited before MCP's initialize stop on its key (createProgram keeps it): its stderr names one of
+ * the command's own setting or secret names, or says a key problem in clear words. */
+export function keyProblem(tail: string, names: readonly string[]): boolean {
+  return KEY_PROBLEM.test(tail) || KEY_NAME.test(tail) || names.some((n) => n.length >= 3 && new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(tail))
 }
 
 const instances = new WeakMap<AppContext, Integrations>()

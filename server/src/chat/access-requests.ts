@@ -4,8 +4,8 @@
 //
 //   /c/<id>        a chat outside projects that its creator may share with people (chat/people-share.ts
 //                  peopleShareRefusal: never a chat of a personal project, a scheduled run's, a room's side chat). The
-//                  creator answers; Share adds the asker by name with the Share dialog's own save (putChatAudience), so
-//                  a chat's first share runs the same check and answers "confirm" until the creator agrees to it.
+//                  creator answers; Share adds the asker by name with the Share dialog's own save (putChatAudience), which
+//                  saves on the press, also a chat's first share (docs/decisions/20261210-answer-share-just-sends.md).
 //                  A shared chat of a team project (its members see it): the ask is for the project (below), and Share
 //                  makes the asker a member. A private chat of a team project, or any chat while safe operations are
 //                  on: no ask (canAsk false; the page never says why).
@@ -407,7 +407,8 @@ export class AccessRequests {
   }
 
   /** POST /api/access-requests/:id: Share or Decline by whoever may share it now. */
-  async answer(userId: string, requestId: string, answer: 'approve' | 'decline', confirmKey: string | undefined, L: Locale): Promise<AccessRequestAnswer> {
+  // (`_confirmKey`: an older app's key from when a first share asked first; ignored)
+  async answer(userId: string, requestId: string, answer: 'approve' | 'decline', _confirmKey: string | undefined, L: Locale): Promise<AccessRequestAnswer> {
     const row = this.db.query(`SELECT ${COLS} FROM access_requests WHERE id = ?`).get(requestId) as RequestRow | null
     const me = loadPrincipal(this.db, userId)
     if (!row || !me) return fail('not_found')
@@ -455,9 +456,9 @@ export class AccessRequests {
       const a = chatFor(rt, userId, q.target_id, 'view', { locale: L })
       const subjects = subjectsOf(this.db, q.target_id).map((s) => ({ subjectType: s.type, subjectId: s.id }))
       subjects.push({ subjectType: 'user', subjectId: q.requester_id })
-      // the Share dialog's own save: the check on a first share (confirm with its key), the busy chat, the 50
-      const r = await putChatAudience(this.ctx, rt, userId, a, { subjects, ...(confirmKey ? { confirmKey } : {}) }, L)
-      if (r.status === 'confirm') return { state: 'confirm', check: r.check, confirmKey: r.confirmKey }
+      // the Share dialog's own save: the busy chat, the 50, the room-send budget. It asks nothing on a share without the
+      // files (the press is the approval, docs/decisions/20261210-answer-share-just-sends.md), so it always saves here
+      await putChatAudience(this.ctx, rt, userId, a, { subjects }, L)
     } else {
       const r = this.rt.store.projectRow(q.target_id)!
       const current = projectAccess(this.ctx, r, me)

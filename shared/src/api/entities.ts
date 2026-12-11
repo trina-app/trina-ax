@@ -848,6 +848,17 @@ export type Usage = z.infer<typeof Usage>
  * messages. Conversations are trees: editing a user message or regenerating an answer adds a sibling with the
  * same parentId; the chat shows one path (chats.active_leaf_id). `branch` lets the UI show "< 2/3 >".
  */
+/** An answer of a shared project chat sent to its project's room: its comments are that room's thread (option D step 2,
+ * docs/decisions/20261211-answer-comments-room-thread.md), for a member of that room now who sees the card: the room,
+ * its name and the thread's root (the answer card). The comment panel's "# room" chip. Absent: no such thread, or not
+ * for me (not in that room, a guest, a team that hides its chat rooms). */
+export const AnswerRoomThread = z.object({
+  roomId: Uuid7,
+  rootId: Uuid7,
+  name: z.string(),
+})
+export type AnswerRoomThread = z.infer<typeof AnswerRoomThread>
+
 /** The talk under an AI answer of a shared chat (docs/decisions/20261116-chat-answer-threads.md), as I see it: how many
  * replies, the time of the last one, up to 3 people who replied (the latest first) and whether a thread I follow (I
  * asked the answer or replied) has a reply I have not read. The rooms' RoomThreadSummary, for chats. */
@@ -902,8 +913,20 @@ export const PeopleMessage = z.object({
   canDelete: z.boolean(),
   /** written as a reply in a notice's Slack DM thread ("from Slack"; migration 485); absent: written in Trina */
   via: z.literal('slack').optional(),
+  /** the answer this comment is under (docs/decisions/20261211-comments-under-answers.md); null: a comment on the chat
+   * itself. Absent: an older server */
+  answerId: Uuid7.nullable().optional(),
 })
 export type PeopleMessage = z.infer<typeof PeopleMessage>
+/** The comments under one of Trina's answers as I see them (docs/decisions/20261211-comments-under-answers.md): how
+ * many, how many I have not read (others' comments after my last look; the line turns orange), up to 3 people who
+ * commented (the latest first). Absent: none. */
+export const CommentSummary = z.object({
+  count: z.number().int().positive(),
+  unread: z.number().int().nonnegative(),
+  people: z.array(UserRef),
+})
+export type CommentSummary = z.infer<typeof CommentSummary>
 export const ChatThreadReply = z.object({
   id: Uuid7,
   chatId: Uuid7,
@@ -976,6 +999,11 @@ export const Message = z.object({
   withheld: z.literal(true).optional(),
   /** a finished answer of a shared chat with replies under it that I may see: the thread's summary (absent: none) */
   thread: ChatThreadSummary.optional(),
+  /** a shared chat's answer with comments under it that I may see (CommentSummary) */
+  comments: CommentSummary.optional(),
+  /** a finished answer of a shared project chat sent to its project's room: its comments are that room's thread
+   * (AnswerRoomThread), for a member of the room now */
+  roomThread: AnswerRoomThread.optional(),
   /** questions only: this message is the person's answer on the AI's cards (its questions, a website, a delete, a
    * share: chat/open-questions.ts), picked with the cards' buttons, not typed. Each card's choice in words, null for
    * Skip. The apps show it as one quiet line under the answer that asked, never as a message the person wrote.

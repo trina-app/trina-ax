@@ -307,7 +307,7 @@ test.describe('TC-262: the phone app does not offer what only works on a compute
     await expect(page.getByText(/teamax|TeamAX/)).toHaveCount(0)
     await send.click()
     await expect(page.getByText(t['apps.linkCopied'])).toBeVisible()
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/\/settings\/apps$/)
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/\/settings\/about$/)
   })
 
   test('3b. Me › Apps in a phone app with share-text-v1 (Android: no navigator.share): the app\'s own share sheet, no copy (QA TC-089)', async ({ page }) => {
@@ -325,7 +325,7 @@ test.describe('TC-262: the phone app does not offer what only works on a compute
     const sent = () => page.evaluate(() => (window as unknown as { mobileMessages: MobileMessage[] }).mobileMessages.filter((m) => m.type === 'share-text'))
     await expect.poll(async () => (await sent()).length).toBe(1)
     const [m] = (await sent()) as Extract<MobileMessage, { type: 'share-text' }>[]
-    expect(m!.text).toMatch(/^https?:\/\/[^/]+\/settings\/apps$/)
+    expect(m!.text).toMatch(/^https?:\/\/[^/]+\/settings\/about$/)
     // the app's sheet answered: nothing copied, no toast
     await expect(page.getByText(t['apps.linkCopied'])).toHaveCount(0)
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('before')

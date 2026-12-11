@@ -14,19 +14,19 @@
     }
   },
   "codex": {
-    "version": "0.163.0",
+    "version": "0.175.0",
     "linux-amd64": {
-      "url": "https://github.com/openai/codex/releases/download/rust-v0.163.0/codex-x86_64-unknown-linux-musl.tar.gz",
-      "sha256": "beb339e8ecd9ba057a6bb2dc81ad8ca474812edfbf0fc5056ca818797648dde4",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.175.0/codex-x86_64-unknown-linux-musl.tar.gz",
+      "sha256": "9ed2110b4f0a2792faa7ee5a6bec2c56c14204470affbdef0f03c4c184299c42",
       "member": "codex-x86_64-unknown-linux-musl",
-      "size": 112589966
+      "size": 117338284
     },
     "linux-arm64": {
-      "url": "https://github.com/openai/codex/releases/download/rust-v0.163.0/codex-aarch64-unknown-linux-musl.tar.gz",
-      "sha256": "a7261e65f4a96d8f4ca65a069c6cf2dc2c33defc341e48078acefda9461fffe4",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.175.0/codex-aarch64-unknown-linux-musl.tar.gz",
+      "sha256": "c0a23098ae235cb4336e04fe86a19dc0ffc81bcbcc07f7c1cc5e39dc88e11bad",
       "member": "codex-aarch64-unknown-linux-musl",
-      "size": 104950609
+      "size": 119105757
     },
-    "modelCatalog": "engines/codex-0.163.0.model_catalog.json"
+    "modelCatalog": "engines/codex-0.175.0.model_catalog.json"
   }
 }

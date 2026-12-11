@@ -535,6 +535,19 @@ export const RoomMessage = z.object({
    * AI's answer"; its team-file links are checked in `openable` like an AI message's). The author is still me. cut: the
    * answer was longer than fits and ends with a line that says so. Never on a deleted message */
   sharedAnswer: z.object({ at: z.number().int().nonnegative(), cut: z.boolean() }).optional(),
+  /** a shared answer sent with the button: the chat and the answer it came from ("View in chat"), only for a viewer who
+   * may open that chat now (docs/decisions/20261210-answer-to-room-thread.md); absent for everyone else */
+  sharedFrom: z.object({
+    chatId: z.string(), messageId: z.string(),
+    /** an answer card whose thread is its answer's comments (`answerComments`), for a viewer who may read them in the
+     * chat (they open it, the answer is not withheld from them): 'write' while they may comment now, else 'read' */
+    comments: z.enum(['read', 'write']).optional(),
+  }).optional(),
+  /** an answer of a shared project chat sent to this, its project's room: its thread is the answer's comments in the
+   * chat (option D step 2, docs/decisions/20261211-answer-comments-room-thread.md). The room's own thread holds no
+   * replies (a reply there: 409 answer_comments); a viewer with `sharedFrom.comments` reads and writes them through the
+   * chat's comment API, and `thread` is their summary; anyone else sees the card alone. */
+  answerComments: z.literal(true).optional(),
   /** a shared answer that went with copies of the files it links to ("첨부해서 보내기"): its links (as `answerFilePaths`
    * names them, text its body has) whose file is one of `files`, with that file's id. The app opens the team file when
    * the link is in `openable`, else this copy, and shows a lock only when there is neither. Only files of this message;

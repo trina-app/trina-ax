@@ -8,11 +8,13 @@
 // to and which one the app opens on. A hairline above, no frame; the tab on show in ink and medium weight. Each label
 // takes at most two lines (a long word may break), cut with "…" after the second when a language's words do not fit a
 // fifth of a narrow phone at a large text size. Each unread thing counted once (QA TC-256): on 대화 the rail's own mark
-// (rail/railBadges.ts chatsMark: how many conversations have something unread, the same number the computer shows), on
+// (rail/railBadges.ts chatsMark: the rooms' part of the app icon's number, shared roomsCount: each unread message of a
+// DM or group chat, 1 for a channel that mentions me; the same number the computer shows), on
 // 프로젝트 the rail's own mark (rail/useProjectsMark.ts: how many projects have an unread mention of me or unread
 // messages), on 알림 the rail's own mark (rail/railBadges.ts activityMark: a number for what calls me, else a dot for any
 // unread notice), on 트리나 the AI
-// chats' mark (a dot, amber while a chat waits on me, else the accent for a new answer: store/sessionMarkers.ts). Not
+// chats' mark (a dot, amber while a chat waits on me, else the accent for a new answer: store/sessionMarkers.ts; a "?"
+// before, phone review 12-11). Not
 // shown inside a conversation (a room, an AI chat): their message box needs the bottom. 트리나's icon is Trina's own
 // star (TrinaStar, as the room header's ✦, the AI's face in rooms and the rail's 트리나) where the product is named
 // after its AI, in its own orange (the owner, 2026-11-12: "AI 아이콘은 색넣는게 좋지 않을까?"), dimmed while another tab
@@ -91,17 +93,13 @@ export function BottomTabs({ pageFailed = false }: { pageFailed?: boolean } = {}
     <nav aria-label={t('tabs.label')} className="flex shrink-0 border-t border-line bg-canvas pb-[max(0.75rem,var(--safe-bottom))] md:hidden in-[.keyboard-open]:hidden" data-bottom-bar data-testid="bottom-tabs">
       {!guestHidden.has('ai') && (
       <TabLink to={TAB_ROOT.ai} active={current === 'ai'} icon={<AiTabIcon active={current === 'ai'} />} label={aiName(t)} testId="tab-ai" onClick={go('ai')}>
-        {attention.chats > 0 &&
-          (attention.chatAsk ? (
-            <span className="absolute -top-1 left-1/2 ml-2 min-w-4 rounded-full bg-warn px-1 text-center text-nano leading-4 font-bold text-canvas" data-testid="tab-ai-mark" data-ask="">
-              <span aria-hidden>?</span>
-              <span className="sr-only">{t('marker.chats', { n: attention.chats })}</span>
-            </span>
-          ) : (
-            <span className="absolute -top-0.5 left-1/2 ml-2.5 size-2.5 rounded-full bg-accent ring-2 ring-canvas" data-testid="tab-ai-mark">
-              <span className="sr-only">{t('marker.chats', { n: attention.chats })}</span>
-            </span>
-          ))}
+        {/* the standard dot (as 알림's): amber while an AI chat waits on my answer (a card), as the ☰'s dot in the top
+            bar, else the accent. A "?" was there before: unclear on a tab (phone review 12-11) */}
+        {attention.chats > 0 && (
+          <span className={clsx('absolute -top-0.5 left-1/2 ml-2.5 size-2.5 rounded-full ring-2 ring-canvas', attention.chatAsk ? 'bg-warn' : 'bg-accent')} data-testid="tab-ai-mark" data-ask={attention.chatAsk ? '' : undefined}>
+            <span className="sr-only">{attention.chatAsk ? t('rail.aiWaiting', { ai: aiName(t) }) : t('marker.chats', { n: attention.chats })}</span>
+          </span>
+        )}
       </TabLink>
       )}
       {/* 트리나 · 대화방 · 프로젝트 · 드라이브 · 알림 (lib/tabs.ts PHONE_TABS; docs/decisions/20261210-rail-order.md) */}
@@ -120,7 +118,7 @@ export function BottomTabs({ pageFailed = false }: { pageFailed?: boolean } = {}
         {notices?.kind === 'count' && <Count n={notices.n} label={t('feed.callsUnread', { count: notices.n })} testId="tab-activity-unread" />}
         {notices?.kind === 'dot' && (
           <span className="absolute -top-0.5 left-1/2 ml-2.5 size-2.5 rounded-full bg-accent ring-2 ring-canvas" data-testid="tab-activity-dot">
-            <span className="sr-only">{t('marker.new')}</span>
+            <span className="sr-only">{t('feed.otherUnread')}</span>
           </span>
         )}
       </TabLink>

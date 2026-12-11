@@ -35,13 +35,13 @@
 // (lib/messageCopy.ts).
 import clsx from 'clsx'
 import { Download, FileX, FolderCheck, FolderInput, Play } from 'lucide-react'
-import { createContext, Fragment, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react'
 import { CHAT_FILES_FOLDER, chatFilesWord } from '@mycel/shared'
 import { parseMessageLinks, ROOM_QUOTE_EXCERPT_MAX, type Room, type RoomFile, type RoomMessage, type RoomQuote, type UserRef, type Locale } from '@mycel/shared/api'
 import { errorText, roomFileUrl, startDownload } from '../../lib/api'
 import { formatDateTime, formatSize } from '../../lib/format'
 import { copiedMessages } from '../../lib/messageCopy'
-import { ALL_MENTION_ID, allMentionNames, eventProjectOf, eventText, foldDeleted, groupRuns, highlightNow, lineBreaks, localDayKey, projectEventKey, projectRoomOf } from '../../lib/rooms'
+import { ALL_MENTION_ID, allMentionNames, eventProjectOf, eventText, foldDeleted, groupRuns, highlightNow, lineBreaks, projectEventKey, projectRoomOf } from '../../lib/rooms'
 import { aiName } from '../../lib/tabs'
 import { Markdown, PersonMarkdown } from '../LazyMarkdown'
 import { AppCardText } from './AppCard'
@@ -57,7 +57,7 @@ import { Button, cancelDialog, confirmDialog, useMediaQuery } from '../ui'
 import { useAutoGrow } from '../../lib/autoGrow'
 import { failedEdits, focusRoomBox, hasRoomBox, useRoomEdit } from '../../store/roomEdit'
 import { AiFaceInline } from './AiFace'
-import { DayLine, messageRowClass, RunFace, RunName, RunShell, sameTimeAsAbove, timeOf, WORDS } from './MessageRun'
+import { messageRowClass, MessageRuns, RunFace, RunName, sameTimeAsAbove, WORDS } from './MessageRun'
 import { ActionIcon, MessageActions, MessageActionSheet, ROOM_PRESS_SKIP, useMessagePress, type MessageAction } from '../messages/MessageActions'
 import { aiMadeFiles, openMessageFile } from '../../lib/messageFiles'
 import { reactable, ReactionChips, ReactionPanel, ReactionStrip } from './Reactions'
@@ -167,8 +167,7 @@ export function RoomMessages({ roomId, messages, pending, meId, members, onThrea
   // a picture's or file's 트리나에게 묻기 (its right-click menu): where this list asks about a message, it asks about a
   // file too, in the same side chat (the room page's, or the image viewer's column: `onAskFile`)
   const askFile = useMemo(() => (onAskTrina ? (fileId: string, name: string) => void (onAskFile ? onAskFile(fileSeed(fileId, name)) : askTrinaInRoom(roomId, fileSeed(fileId, name))) : null), [onAskTrina, onAskFile, roomId])
-  const locale = useLocale()
-  const runs = useMemo(() => groupRuns(foldDeleted(messages)), [messages])
+  const folded = useMemo(() => foldDeleted(messages), [messages])
   const [editing, setEditing] = useState<string | null>(null)
   // a phone edits in the box at the bottom of the list's place (the room's, or the thread's), where it has one on
   // screen (store/roomEdit.ts, RoomComposer.tsx); a computer, and a place with no box, inside the message
@@ -217,60 +216,48 @@ export function RoomMessages({ roomId, messages, pending, meId, members, onThrea
     mark(highlight)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [highlight, highlightKey, loaded])
-  const lastMine = runs.at(-1)?.messages[0]?.author?.id === meId && meId !== null && !runs.at(-1)?.messages[0]?.event
-  // phones: a run's time only when it differs from the run above it ("오전 11:56" once for four messages of that minute)
-  const repeats = useMemo(() => sameTimeAsAbove(runs, (iso) => timeOf(iso, locale)), [runs, locale])
+  // the last run is mine (its face and name above): my messages on their way go under it with no gap
+  const lastRun = useMemo(() => groupRuns(folded).at(-1)?.messages[0], [folded])
+  const lastMine = lastRun?.author?.id === meId && meId !== null && !lastRun?.event
   const where = useViewerWhere(roomId)
 
   return (
     <AskFile.Provider value={askFile}>
     <ViewerMeta where={where}>
     <div ref={list} data-testid="room-messages" onCopy={copyMessages}>
-      {runs.map((run, i) => {
-        const first = run.messages[0]!
-        return (
-          <Fragment key={run.key}>
-            {run.newDay && !(i === 0 && dayBefore && localDayKey(dayBefore) === localDayKey(first.createdAt)) && <DayLine at={first.createdAt} />}
-            {first.event ? <EventLine m={first} /> : first.deletedRun ? <DeletedLine m={first} ids={first.deletedRun} /> : (
-            <RunShell
-              face={first.app ? <AppTile service={serviceOf(first.app)} app={first.app} size="face" className="mt-0.5" /> : <RunFace user={first.author} ai={first.authorKind === 'ai'} />}
-              // an app's message: its name (who set it up, a tap away) and the "App" tag, never a person
-              name={first.app ? <AppSender roomId={roomId} app={first.app} /> : <RunName user={first.author} ai={first.authorKind === 'ai'} left={first.authorLeft} />}
-              at={first.createdAt}
-              repeat={repeats[i]}
-            >
-                {run.messages.map((m) => m.withheld ? (
-                  <WithheldRow key={m.id} m={m} highlighted={lit === m.id} onJump={m.replyTo && loaded.has(m.replyTo.id) ? () => jump(m.replyTo!.id) : undefined} />
-                ) : (
-                  <Fragment key={m.id}>
-                    <MessageRow
-                      roomId={roomId}
-                      m={m}
-                      mine={!!meId && m.author?.id === meId}
-                      names={names}
-                      members={members}
-                      meId={meId}
-                      editing={editing === m.id}
-                      inBox={phone && inBox[placeOf(m)] === m.id}
-                      highlighted={lit === m.id}
-                      onEdit={() => startEdit(m)}
-                      onEditDone={() => setEditing(null)}
-                      onEditAgain={() => setEditing((e) => e ?? m.id)}
-                      onThread={onThread}
-                      onAskTrina={onAskTrina}
-                      variant={variant}
-                      // the list's first message (the top of the room, a thread's root): its bar goes under it, where the
-                      // header above cannot cut it
-                      barBelow={variant !== 'reply' && m.id === messages[0]?.id}
-                      onJump={m.replyTo && loaded.has(m.replyTo.id) ? () => jump(m.replyTo!.id) : undefined}
-                    />
-                  </Fragment>
-                ))}
-            </RunShell>
-            )}
-          </Fragment>
-        )
-      })}
+      <MessageRuns
+        messages={folded}
+        dayBefore={dayBefore}
+        line={(first) => (first.event ? <EventLine m={first} /> : first.deletedRun ? <DeletedLine m={first} ids={first.deletedRun} /> : null)}
+        face={(first) => (first.app ? <AppTile service={serviceOf(first.app)} app={first.app} size="face" className="mt-0.5" /> : <RunFace user={first.author} ai={first.authorKind === 'ai'} />)}
+        // an app's message: its name (who set it up, a tap away) and the "App" tag, never a person
+        name={(first) => (first.app ? <AppSender roomId={roomId} app={first.app} /> : <RunName user={first.author} ai={first.authorKind === 'ai'} left={first.authorLeft} />)}
+        row={(m) => m.withheld ? (
+          <WithheldRow m={m} highlighted={lit === m.id} onJump={m.replyTo && loaded.has(m.replyTo.id) ? () => jump(m.replyTo!.id) : undefined} />
+        ) : (
+          <MessageRow
+            roomId={roomId}
+            m={m}
+            mine={!!meId && m.author?.id === meId}
+            names={names}
+            members={members}
+            meId={meId}
+            editing={editing === m.id}
+            inBox={phone && inBox[placeOf(m)] === m.id}
+            highlighted={lit === m.id}
+            onEdit={() => startEdit(m)}
+            onEditDone={() => setEditing(null)}
+            onEditAgain={() => setEditing((e) => e ?? m.id)}
+            onThread={onThread}
+            onAskTrina={onAskTrina}
+            variant={variant}
+            // the list's first message (the top of the room, a thread's root): its bar goes under it, where the
+            // header above cannot cut it
+            barBelow={variant !== 'reply' && m.id === messages[0]?.id}
+            onJump={m.replyTo && loaded.has(m.replyTo.id) ? () => jump(m.replyTo!.id) : undefined}
+          />
+        )}
+      />
       {pending.length > 0 && (
         <div className={clsx('pl-11', !lastMine && 'pt-2')} data-testid="room-pending">
           {pending.map((p) => (
@@ -487,7 +474,11 @@ function MessageRow({ roomId, m, mine, names, members, meId, editing, inBox = fa
   // 보기 on the bar) copy; the link; my own message's edit; delete what I may (my own, an AI answer I asked for, any AI
   // answer for an owner or admin), with the confirm
   const actions: MessageAction[] = [
-    ...(threadOn ? [{ id: 'thread' as const, label: t('rooms.replyInThread'), run: () => onThread!(m.id, true), testId: 'message-thread', menuTestId: 'message-reply-thread' }] : []),
+    // an answer card whose thread is its answer's comments (m.answerComments): the comments' words and icon, as in the
+    // chat (QA 12-11: one name for one thing); an ordinary message keeps 스레드에서 답장
+    ...(threadOn ? [m.answerComments
+      ? { id: 'comment' as const, label: t(m.sharedFrom?.comments === 'write' ? 'chat.comments.add' : 'chat.comments.title'), run: () => onThread!(m.id, true), testId: 'message-thread', menuTestId: 'message-reply-thread' }
+      : { id: 'thread' as const, label: t('rooms.replyInThread'), run: () => onThread!(m.id, true), testId: 'message-thread', menuTestId: 'message-reply-thread' }] : []),
     ...(askOn ? [{ id: 'askTrina' as const, label: t('sideChat.askAbout'), run: () => onAskTrina!(m), testId: 'message-ask-trina', menuTestId: 'message-ask-trina-menu' }] : []),
     // an app's message: its card's plain words (its body escapes Markdown marks for older apps)
     ...(m.body ? [{ id: 'copy' as const, label: t('common.copy'), copy: { text: () => (app ? appPlainText(m) : m.body) }, menuTestId: 'message-copy' }] : []),
@@ -545,7 +536,9 @@ function MessageRow({ roomId, m, mine, names, members, meId, editing, inBox = fa
           )}
           {/* the messages it links to, as this viewer may see them (MessageLinkCard.tsx) */}
           {cards.map((p) => <MessageLinkCard key={p.messageId} p={p} nested={previews} onRemove={mayRemovePreview ? () => removePreview(p.messageId) : undefined} />)}
-          {shared && <SharedAnswer text={m.body.slice(shared.at)} openable={openable} attached={attached} />}
+          {/* "View in chat" in the thread panel only: the timeline card is the room's message, its thread the place that
+              belongs to the answer (the UX review of #1368) */}
+          {shared && <SharedAnswer text={m.body.slice(shared.at)} openable={openable} attached={attached} from={variant === 'timeline' ? undefined : m.sharedFrom} />}
           {m.files.length > 0 && <Files roomId={roomId} files={m.files} aiMade={aiMadeFiles(m)} />}
           {!m.body && m.editedAt && <p className="leading-5">{meta}</p>}
         </>
@@ -553,7 +546,7 @@ function MessageRow({ roomId, m, mine, names, members, meId, editing, inBox = fa
       </ViewerMeta>
       </RoomLinkMessage.Provider>
       {!deleted && <ReactionChips roomId={roomId} m={m} />}
-      {variant === 'timeline' && onThread && !m.threadRootId && <ThreadLine summary={m.thread} onOpen={() => onThread(m.id)} testId="room-thread-line" />}
+      {variant === 'timeline' && onThread && !m.threadRootId && <ThreadLine summary={m.thread} onOpen={() => onThread(m.id)} testId="room-thread-line" comments={!!m.answerComments} />}
       {/* computers: the hover bar (reactions, reply in thread, ⋮); touch screens and phones: a long press opens the same
           as a sheet, with six emoji and "More emoji" on top (its own button never shows) */}
       {menuOn && (
@@ -616,7 +609,7 @@ export function attachedCopies(roomId: string, m: Pick<RoomMessage, 'attachedLin
 /** An answer someone sent from their own AI chat, under their note: a quiet quote headed "<AI> 답변", in Markdown like
  * the AI's answers here (`openable`: the team files in it this viewer may open; `attached`: the copies that went with
  * it, opened in their place; the others are their names after a lock). */
-function SharedAnswer({ text, openable, attached }: { text: string; openable?: ReadonlySet<string>; attached?: ReadonlyMap<string, PreviewFile> }) {
+function SharedAnswer({ text, openable, attached, from }: { text: string; openable?: ReadonlySet<string>; attached?: ReadonlyMap<string, PreviewFile>; from?: { chatId: string; messageId: string } }) {
   const t = useT()
   return (
     <figure className="mt-1 mb-0.5 rounded-r-lg border-l-2 border-line-strong bg-ink/[0.035] py-2 pr-3 pl-3" data-testid="room-shared-answer">
@@ -627,6 +620,13 @@ function SharedAnswer({ text, openable, attached }: { text: string; openable?: R
       {/* not a <blockquote>: the answer's own Markdown would take the quote marks a quote's paragraphs get; its own quotes
           go without them too (ANSWER_QUOTES) */}
       <Markdown text={text} className={clsx('min-w-0', WORDS, ANSWER_QUOTES)} openable={openable} attached={attached} />
+      {/* back to the answer in its chat, for whoever may open that chat (the server sends it only to them;
+          docs/decisions/20261210-answer-to-room-thread.md); 44 px tall on a phone (phone review 12-11) */}
+      {from && (
+        <a href={`/c/${from.chatId}?answer=${encodeURIComponent(from.messageId)}`} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); navigateTo(`/c/${from.chatId}?answer=${encodeURIComponent(from.messageId)}`) }} className="mt-1.5 inline-flex items-center text-xs font-medium text-accent-text hover:underline max-md:-mb-2 max-md:mt-0 max-md:min-h-11" data-testid="room-shared-answer-chat">
+          {t('shareRoom.viewInChat')} ›
+        </a>
+      )}
     </figure>
   )
 }

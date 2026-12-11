@@ -24,12 +24,14 @@
 // button has no look of its own (a face, a name in a sentence): only `buttonClassName`. `closeOnScroll`: a computer's
 // menu goes when anything behind it scrolls, instead of following its button. `inline`: the button sits in a line of
 // text (a mention in a message's paragraph): its box is a <span>, not a <div>, and its menu is drawn outside the
-// paragraph (a portal into the dialog it is in, else <body>).
+// paragraph (a portal into the dialog it is in, else <body>). A phone's sheet also closes on a swipe down
+// (lib/sheetSwipe.ts).
 import clsx from 'clsx'
 import { Check, MoreHorizontal } from 'lucide-react'
 import { Tooltip } from '../Tooltip'
 import { dismissKeyboard } from '../../lib/viewport'
 import { useOverlayEntry } from '../../lib/backCloses'
+import { useSwipeDown } from '../../lib/sheetSwipe'
 import { isMenuKey } from '../../lib/fileMenu'
 import { createPortal } from 'react-dom'
 import { unscaledRect } from '../../lib/popoverFit'
@@ -391,6 +393,8 @@ export function MenuButton({ label, items, className, buttonClassName, compact, 
     setOpen(false)
     if (inside) giveBack()
   }
+  // a phone's sheet goes on a swipe down too (lib/sheetSwipe.ts)
+  useSwipeDown(menu, open, close)
   const onKey = (e: KeyboardEvent) => {
     if (!open) return
     if (e.key === 'Escape') {

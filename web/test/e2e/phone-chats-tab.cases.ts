@@ -139,8 +139,8 @@ export function chatsTabCases() {
 
     test('step 2: mentions and thread replies are in the 알림 tab; 대화 counts its rooms, 알림 what calls me', async ({ page }) => {
       await start(page)
-      // 대화: how many conversations have something unread (the rail's one number, rail/railBadges.ts chatsMark: 디자인
-      // 리뷰 and 지호's DM); 알림: what calls me, the mention and the scheduled task's result (not the thread reply)
+      // 대화: what the app icon counts for the rooms (the rail's one number, rail/railBadges.ts chatsMark: 1 for 디자인
+      // 리뷰's mention, 1 for 지호's one DM message); 알림: what calls me, the mention and the scheduled task's result (not the thread reply)
       await expect(tabMark(page, 'chats')).toContainText('2')
       await expect(tabMark(page, 'activity')).toContainText('2')
       // 나 has no 활동 row (활동 is a tab of its own) and no count

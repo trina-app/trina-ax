@@ -15,16 +15,26 @@ import { ANSWER_NOTE_MAX, answerNote, answerShareCut, uuidv7, type AnswerSharePl
 import { useLocale, useT } from '../../i18n'
 import { errorText } from '../../lib/api'
 import { matchRooms } from '../../lib/roomRefs'
-import { roomsOffered } from '../../lib/rooms'
+import { isProjectRoom, roomsOffered } from '../../lib/rooms'
 import { useRoomsHidden } from '../../lib/teamChat'
 import { aiName } from '../../lib/tabs'
 import { useRooms } from '../../store/rooms'
+import { useChats } from '../../store/chats'
 import type { FolderWords } from '../../lib/folderLabels'
 import { toast } from '../../store/ui'
 import { navigateTo } from '../../lib/nav'
 import { useRoomTitle } from '../rooms/RoomIcon'
 import { Button, inputCls, Modal, Spinner, useMediaQuery } from '../ui'
 import { ROOM_OPTION_CLS, RoomOptionLabel } from './RoomRefMenu'
+
+/** The comment panel's "# room" chip of an answer in its chat's open thread (Message.roomThread): set at once after a send
+ * to the chat's project room (where its comments become that room's thread), gone after Undo */
+function setRoomThread(chatId: string, messageId: string, v: { roomId: string; rootId: string; name: string } | undefined) {
+  useChats.setState((st) => {
+    const th = st.threads[chatId]
+    return th ? { threads: { ...st.threads, [chatId]: { ...th, messages: th.messages.map((x) => (x.id === messageId ? { ...x, roomThread: v } : x)) } } } : {}
+  })
+}
 
 /** `roomId`: the room picked at the start (a room's side chat shares to its room); the person may still pick another */
 export default function ShareToRoom({ chatId, messageId, answer, onClose, roomId }: { chatId: string; messageId: string; answer: string; onClose: () => void; roomId?: string }) {
@@ -45,6 +55,11 @@ export default function ShareToRoom({ chatId, messageId, answer, onClose, roomId
   // a phone: the keyboard does not come up over the list before anything is touched
   const touch = useMediaQuery('(pointer: coarse)')
 
+  // a project's chat: its project's own room is picked at the start, where the answer's thread belongs
+  // (docs/decisions/20261210-answer-to-room-thread.md); the person may still pick another
+  const projectId = useChats((s) => s.chats.find((c) => c.id === chatId)?.projectId ?? null)
+  const projectRoom = projectId ? rooms.find((r) => r.project?.id === projectId && isProjectRoom(r))?.id ?? null : null
+  useEffect(() => { if (!roomId && projectRoom) setPicked((p) => p ?? projectRoom) }, [roomId, projectRoom])
   // the rooms are the 대화 list's (store/rooms.ts); read here when they never loaded
   useEffect(() => { if (!loaded) void useRooms.getState().loadRooms() }, [loaded])
   // the team hides its general rooms and DMs (lib/teamChat.ts): a project's own rooms only
@@ -82,7 +97,11 @@ export default function ShareToRoom({ chatId, messageId, answer, onClose, roomId
       const files = r.message.files.length
       const sentId = r.message.id
       const text = files ? t('shareRoom.sentFiles', { room: label(to), n: files }) : t('shareRoom.sent', { room: label(to) })
-      toast({ level: 'success', text, ms: 10_000, action2: { label: t('shareRoom.open'), run: () => navigateTo(`/rooms/${to.id}`) }, action: { label: t('common.undo'), run: () => void useRooms.getState().remove(to.id, sentId).then(() => toast({ level: 'info', text: t('postedCard.undone') }), (e) => toast({ level: 'error', text: errorText(e, locale, t('postedCard.undoFailed')) })) } })
+      // it starts a thread there, and Open goes to the thread (a room's side chat may have sent it into a thread already:
+      // the room). Its project's room: the answer's comments are that thread, the comment panel gets its chip at once
+      const root = r.message.threadRootId ? null : r.message.id
+      if (root && r.message.answerComments) setRoomThread(chatId, messageId, { roomId: to.id, rootId: root, name: to.name ?? label(to) })
+      toast({ level: 'success', text, ms: 10_000, action2: { label: t('shareRoom.open'), run: () => navigateTo(root ? `/rooms/${to.id}/t/${root}` : `/rooms/${to.id}`) }, action: { label: t('common.undo'), run: () => void useRooms.getState().remove(to.id, sentId).then(() => { setRoomThread(chatId, messageId, undefined); toast({ level: 'info', text: t('postedCard.undone') }) }, (e) => toast({ level: 'error', text: errorText(e, locale, t('postedCard.undoFailed')) })) } })
       // the video's MP4 was not ready: it went as its page (review of #363)
       if (r.videoAsPage) toast({ level: 'info', text: t('shareRoom.videoAsPage') })
     } catch (e) {

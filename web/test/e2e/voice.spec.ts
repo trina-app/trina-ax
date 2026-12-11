@@ -35,7 +35,7 @@ const record = async (page: import('@playwright/test').Page) => {
   await page.waitForTimeout(800)
   await page.getByRole('button', { name: '녹음 끝내기' }).click()
 }
-const NOTE = '기밀 대화에서는 녹음을 바깥 음성 서비스(OpenRouter)로 보내지 않아서 음성 입력을 쓸 수 없어요.'
+const NOTE = '기밀 채팅에서는 녹음을 바깥 음성 서비스(OpenRouter)로 보내지 않아서 음성 입력을 쓸 수 없어요.'
 
 test('voice input in a chat names that chat; on the new-chat page it names none', async ({ page }) => {
   await reset(page)
@@ -76,7 +76,7 @@ test('the server is the gate: a recording it refuses shows its note in the compo
   // the team moves voice input to OpenRouter after this page loaded (it still thinks it is on this server)
   await speech(page, 'openrouter', true)
   await record(page)
-  await expect(page.getByRole('alert')).toContainText('기밀 대화라서 녹음을 바깥 음성 서비스(OpenRouter)로 보내지 않았어요.')
+  await expect(page.getByRole('alert')).toContainText('기밀 채팅이라서 녹음을 바깥 음성 서비스(OpenRouter)로 보내지 않았어요.')
   await expect(page.getByTestId('composer-input')).toHaveValue('')
 })
 

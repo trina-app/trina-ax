@@ -84,7 +84,7 @@ describe('POST /api/transcribe', () => {
     try {
       const r = await post({ chatId: chat })
       expect(r.status).toBe(403)
-      expect(r.body.error.message).toContain('기밀 대화라서 녹음을 바깥 음성 서비스(OpenRouter)로 보내지 않았어요.')
+      expect(r.body.error.message).toContain('기밀 채팅이라서 녹음을 바깥 음성 서비스(OpenRouter)로 보내지 않았어요.')
       expect(r.body.error.message).not.toMatch(/습니다|합니다/)
     } finally { A.ctx.db.query("UPDATE users SET locale = 'en' WHERE id = 'alice'").run() }
   })

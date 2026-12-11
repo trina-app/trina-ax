@@ -34,7 +34,8 @@
 //   (exclusive). One audit row per
 //   call (projects.ai_members); the save's folder.rules row says via 'ai'.
 // - No card when the asker's own message of this turn asked for exactly this change and names the project (or it is
-//   the chat's own) and everyone added or taken off (chat/explicit-change.ts; docs/decisions/
+//   the chat's own in a project chat, and no other project of the team is named: namesOtherProject) and everyone added or
+//   taken off (chat/explicit-change.ts; docs/decisions/
 //   20261210-asks-person-already-asked.md): never after another person's words in the chat, a room read, or with a guest.
 import crypto from 'node:crypto'
 import { ChangeProjectMembersInput, uuidv7 } from '@mycel/shared'
@@ -65,7 +66,7 @@ import { quietRun } from './explicit-send'
 import { askerMessageId } from './asked-in'
 import { TYPED_COLS, typedText, type TypedRow } from './typed-text'
 import { askerText, guestInShared, namedInFull, namesGroup, othersWordsIn, ownWords as asked } from './shared-actions'
-import { ADD_ASK, REMOVE_ASK, explicitChangeWords } from './explicit-change'
+import { explicitChangeWords, singleAsk } from './explicit-change'
 
 export const PROJECT_MEMBERS_TOOL = 'change_project_members'
 
@@ -104,11 +105,11 @@ export const MEMBERS_TEXT = {
   opens: t('새로 보는 사람에게 열리는 것: {what}.', 'What opens to the people who start seeing it: {what}.', 'Yang terbuka bagi orang yang mulai melihatnya: {what}.', '新たに見られるようになる人に開かれるもの: {what}。', 'Lo que se abre a quienes empiezan a verlo: {what}.', '对开始能看到的人开放的内容：{what}。'),
   files: t('파일 {n}개', '{n, plural, one {# file} other {# files}}', '{n} berkas', 'ファイル{n}個', '{n, plural, one {# archivo} other {# archivos}}', '{n, plural, one {#个文件} other {#个文件}}'),
   filesOthers: t('파일 {n}개(다른 사람이 올린 {m}개 포함)', '{n, plural, one {# file} other {# files}} ({m} put there by other people)', '{n} berkas ({m} ditaruh oleh orang lain)', 'ファイル{n}個（ほかの人が置いた{m}個を含む）', '{n, plural, one {# archivo} other {# archivos}} ({m} puestos por otras personas)', '{n, plural, one {#个文件} other {#个文件}}（其中{m}个由其他人放入）'),
-  chats: t('공유 채팅 {n}개의 지난 대화 전체', 'the whole history of {n, plural, one {# shared chat} other {# shared chats}}', 'seluruh riwayat {n} obrolan bersama', '共有チャット{n}件の過去の会話すべて', 'todo el historial de {n, plural, one {# chat compartido} other {# chats compartidos}}', '{n, plural, one {#个共享对话} other {#个共享对话}}的全部历史记录'),
+  chats: t('공유 채팅 {n}개의 지난 내용 전체', 'the whole history of {n, plural, one {# shared chat} other {# shared chats}}', 'seluruh riwayat {n} obrolan bersama', '共有チャット{n}件の過去の会話すべて', 'todo el historial de {n, plural, one {# chat compartido} other {# chats compartidos}}', '{n, plural, one {#个共享对话} other {#个共享对话}}的全部历史记录'),
   skills: t('프로젝트 스킬 {n}개({names})', '{n, plural, one {# project skill} other {# project skills}} ({names})', '{n} skill proyek ({names})', 'プロジェクトスキル{n}個（{names}）', '{n, plural, one {# habilidad del proyecto} other {# habilidades del proyecto}} ({names})', '{n, plural, one {#个项目技能} other {#个项目技能}}（{names}）'),
   more: t('외 {n}', '{n} more', '{n} lagi', 'ほか{n}', '{n} más', '另外{n}个'),
   futureGroup: t('부서를 넣으면 이 부서에 나중에 들어오는 사람도 보게 돼요.', 'A group added also opens it to whoever joins that group later.', 'Grup yang ditambahkan juga membukanya bagi siapa pun yang bergabung ke grup itu nanti.', 'グループを追加すると、あとからそのグループに入る人も見られるようになります。', 'Un grupo añadido también lo abre a quien se una a ese grupo más adelante.', '添加的小组也会对以后加入该小组的人开放。'),
-  removed: t('빠지는 사람은 이 프로젝트를 못 보게 돼요: 파일·공유 채팅·프로젝트 스킬을 못 쓰고, 하던 AI 대화는 새로 시작돼요.', 'The people taken out no longer see this project: they lose its files, shared chats and project skills, and their AI chats start fresh.', 'Orang yang dikeluarkan tidak lagi melihat proyek ini: mereka kehilangan berkas, obrolan bersama, dan skill proyeknya, dan obrolan AI mereka dimulai ulang.', '外される人はこのプロジェクトを見られなくなります。ファイル・共有チャット・プロジェクトスキルを使えなくなり、AIとの会話は新しく始まります。', 'Las personas quitadas dejan de ver este proyecto: pierden sus archivos, chats compartidos y habilidades del proyecto, y sus chats con la IA empiezan de nuevo.', '被移除的人将不再能看到这个项目：他们会失去项目的文件、共享对话和项目技能，他们的AI对话会重新开始。'),
+  removed: t('빠지는 사람은 이 프로젝트를 못 보게 돼요: 파일·공유 채팅·프로젝트 스킬을 못 쓰고, 하던 AI 채팅은 새로 시작돼요.', 'The people taken out no longer see this project: they lose its files, shared chats and project skills, and their AI chats start fresh.', 'Orang yang dikeluarkan tidak lagi melihat proyek ini: mereka kehilangan berkas, obrolan bersama, dan skill proyeknya, dan obrolan AI mereka dimulai ulang.', '外される人はこのプロジェクトを見られなくなります。ファイル・共有チャット・プロジェクトスキルを使えなくなり、AIとの会話は新しく始まります。', 'Las personas quitadas dejan de ver este proyecto: pierden sus archivos, chats compartidos y habilidades del proyecto, y sus chats con la IA empiezan de nuevo.', '被移除的人将不再能看到这个项目：他们会失去项目的文件、共享对话和项目技能，他们的AI对话会重新开始。'),
   noticeBoth: t('새로 보는 사람, 지금 보던 사람, 빠지는 사람에게 알림이 가요.', 'The people who start seeing it, those who saw it already and those taken out are told.', 'Orang yang mulai melihatnya, yang sudah melihatnya, dan yang dikeluarkan akan diberi tahu.', '新たに見られる人、すでに見ていた人、外される人に通知が届きます。', 'Se avisa a quienes empiezan a verlo, a quienes ya lo veían y a quienes se quitan.', '开始能看到的人、原本就能看到的人以及被移除的人都会收到通知。'),
   noticeGain: t('새로 보는 사람과 지금 보던 사람에게 알림이 가요.', 'The people who start seeing it and those who saw it already are told.', 'Orang yang mulai melihatnya dan yang sudah melihatnya akan diberi tahu.', '新たに見られる人と、すでに見ていた人に通知が届きます。', 'Se avisa a quienes empiezan a verlo y a quienes ya lo veían.', '开始能看到的人和原本就能看到的人会收到通知。'),
   noticeLose: t('빠지는 사람에게 알림이 가요.', 'The people taken out are told.', 'Orang yang dikeluarkan akan diberi tahu.', '外される人に通知が届きます。', 'Se avisa a quienes se quitan.', '被移除的人会收到通知。'),
@@ -261,6 +262,24 @@ export function said(words: string, name: string): boolean {
   if (!n) return false
   const body = [...n].map(esc).join('[\\s.\\-_·・]*')
   return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?=$|[^\\p{L}\\p{N}]|${PARTICLE})`, 'u').test(words)
+}
+
+/**
+ * Does the message name another project of the team (pure)? Each name in `others` (the team's projects other than
+ * `target`) as a whole word, case and width folded, Korean particles attached or not ("Elsewhere로", "Elsewhere 프로젝트로",
+ * "al proyecto Elsewhere"): no grammar is read, only the team's own project names. A project name inside the target's
+ * name ("Spring" of "Spring Launch") or inside a name of the people and groups being changed (`subjects`: a project
+ * "Bob" or "Bob Lee" when Bob Lee is added) counts only outside those names. A name shorter than 2 characters is not
+ * looked for. A project named like an ordinary word ("Team") makes "add Bob to the team" name it: the card then, which
+ * is accepted (it fails closed).
+ */
+export function namesOtherProject(words: string, target: string, others: string[], subjects: string[] = []): boolean {
+  const f = foldName(words)
+  const own = [target, ...subjects].map(compactName).filter(Boolean)
+  // the text with every own name that holds this project's name blanked out
+  const without = (c: string) => own.filter((o) => o.includes(c))
+    .reduce((t, o) => t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${[...o].map(esc).join('[\\s.\\-_·・]*')}`, 'gu'), ' '), f)
+  return others.some((n) => { const c = compactName(n); return [...c].length >= 2 && said(without(c), n) })
 }
 
 /** The parts of a person's name a sentence may use for them: a word of 2+ characters of a name of several ("Erin" of
@@ -499,12 +518,24 @@ export function projectMembersTool(exec: MembersExec): Tool {
     // off, in their own words
     const mineSaid = underAlways ? null : explicitChangeWords(exec)
     const mineFolded = mineSaid ? foldName(mineSaid) : ''
-    // (a name another account or group goes by too never skips: the card's "같은 이름 N명" is how the person tells them apart)
-    const explicit = !!mineSaid && (found.own || said(mineFolded, r.name))
-      // (an add word for an add, a remove word for a removal: security review of #1347)
-      && (!p.adds.length || ADD_ASK.test(mineSaid)) && (!p.removes.length || REMOVE_ASK.test(mineSaid)) && [...p.adds, ...p.removes].every((x) => sameNames(x, p.everyone) === 1) && [...p.adds, ...p.removes].every((x) => x.subjectType === 'group'
-      ? namesGroup(mineSaid, x.name) || (x.aliases ?? []).some((a) => said(mineFolded, a))
-      : namedInFull(mineSaid, [x.name, ...usernameOf(x.subjectId)]) || [x.name, ...usernameOf(x.subjectId)].some((n) => said(mineFolded, n)))
+    // one kind of change (an add word and no remove or level word, or the other way round, nothing left out or turned
+    // around), one person or group named in the whole message (among everyone on the team), and one project: anything
+    // more and the card shows (the coordinator's rule after the reviews of #1363: "remove Mina and add Joon", "Erin은 빼고
+    // Bob 추가해줘", a person named with another project). (A name another account or group goes by too never skips:
+    // the card's "같은 이름 N명" is how the person tells them apart.)
+    const one = [...p.adds, ...p.removes]
+    const action = p.adds.length && !p.removes.length ? 'add' : p.removes.length && !p.adds.length ? 'remove' : null
+    const namedIn = (x: Subject) => x.subjectType === 'group'
+      ? namesGroup(mineSaid!, x.name) || (x.aliases ?? []).some((a) => said(mineFolded, a))
+      : namedInFull(mineSaid!, [x.name, ...usernameOf(x.subjectId)]) || [x.name, ...usernameOf(x.subjectId)].some((n) => said(mineFolded, n))
+    // in a project chat only this chat's own project, and no other project of the team named anywhere in the message (the
+    // team's project names matched as words, no grammar read: namesOtherProject); outside one, the project by its name
+    const others = !mineSaid ? [] : (db.query(`SELECT ${PROJECT_COLS} FROM projects`).all() as ProjectRow[])
+      .filter((x) => x.id !== r.id && (!isPersonalFolder(x.folder_path) || canSeeProject(rt.files, user, x) || mayManageProject(rt.files, user, x))).map((x) => x.name)
+    const explicit = !!mineSaid && !!action && one.length === 1 && singleAsk(mineSaid, action)
+      && (chatProject() ? found.own : said(mineFolded, r.name)) && !namesOtherProject(mineSaid, r.name, others, one.flatMap((x) => [x.name, ...(x.subjectType === 'user' ? usernameOf(x.subjectId) : x.aliases ?? [])]))
+      && sameNames(one[0]!, p.everyone) === 1
+      && (() => { const hits = p.everyone.filter(namedIn); return hits.length === 1 && hits[0]!.subjectType === one[0]!.subjectType && hits[0]!.subjectId === one[0]!.subjectId })()
     const base = { projectId: r.id, add: p.adds.map(keyOf), remove: p.removes.map(keyOf), gained: p.plan.gained.length, lost: p.plan.lost.length, notSaid: card.notSaid, readRooms: roomsRead, requestId, ...(explicit ? { explicit: true } : {}) }
     // marked open before the card goes out: a second call while it waits is refused (busy), not queued
     // the person's "Always allow" for members changes is final (owner 2026-11-13, docs/decisions/

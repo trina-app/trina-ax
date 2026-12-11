@@ -44,15 +44,12 @@ describe('who shared it', () => {
     expect(translate('ko', 'chat.sharedBy', { name: 'Muhammad Rayandika' })).toBe('Muhammad Rayandika님이 공유')
   })
 
-  test('the line: the face and the words, the whole of them as its tooltip; a phone\'s line lets taps through', async () => {
+  test('the line: the face and the words, the whole of them as its tooltip', async () => {
     const m = await mount(<SharedByLine by={OLGA} />)
     const el = m.get('chat-shared-by')
     expect(el.textContent).toBe('OOlga님이 공유')
     expect(el.getAttribute('title')).toBe('Olga님이 공유')
     expect(el.className).not.toContain('pointer-events-none')
     await m.unmount()
-    const line = await mount(<SharedByLine by={OLGA} line />)
-    expect(line.get('chat-shared-by').className).toContain('pointer-events-none')
-    await line.unmount()
   })
 })

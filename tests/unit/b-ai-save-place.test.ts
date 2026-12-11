@@ -135,7 +135,7 @@ describe('a place the person names', () => {
   test('the card in the other languages keeps the facts: the place with its count, the source and who cannot open it', () => {
     // docs/decisions/20261122-widening-card-wording.md: the question first, then one line why
     expect(tr('widenConfirm', 'ko', { file: 'x.md', area: '영업', n: '4' })).toBe('영업에 x.md 저장할까요? 4명이 볼 수 있는 곳이에요.')
-    expect(tr('widenWhyChat', 'ko', { sources: "'leads' 대화의 메시지", m: '1' })).toBe("트리나가 'leads' 대화의 메시지에서 가져와 만들었는데, 그중 1명은 그 대화를 볼 수 없어요.")
+    expect(tr('widenWhyChat', 'ko', { sources: "'leads' 대화의 메시지", m: '1' })).toBe("트리나가 'leads' 대화의 메시지에서 가져와 만들었는데, 그중 1명은 그 내용을 볼 수 없어요.")
     expect(tr('widenWhy', 'ko', { sources: '내 파일', m: '1' })).toBe('트리나가 내 파일에서 가져와 만들었는데, 그중 1명은 그곳을 열 수 없어요.')
     expect(tr('widenWhyHidden', 'ko', { m: '1' })).toBe('트리나가 그중 1명은 열 수 없는 곳에서 가져와 만들었어요.')
     expect(tr('widenConfirm', 'en', { file: 'x.md', area: 'Sales', n: '4' })).toBe('Save x.md to Sales, where 4 people can see it?')

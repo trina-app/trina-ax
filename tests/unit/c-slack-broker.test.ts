@@ -10,6 +10,7 @@ import { SLACK_BROKER_PATHS, parseSlackBrokerAuthorization, slackBrokerSealAad, 
 import { SlackBrokerClient, SlackBrokerError, SlackBrokerFeed, challengeOf, openSealedToken, sealKeyPair, slackBrokerOrigin, type BrokerFetch } from '../../server/src/integrations/slack/broker'
 import { createLogger } from '../../server/src/log'
 import { sealForTest, startFakeBroker } from '../lib/fake-slack-broker'
+import { HOSTED_BROKER_ORIGIN } from '../../server/src/integrations/google-drive/broker'
 import { waitFor } from '../lib/wait'
 
 const x25519 = (seed: string) => crypto.createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b656e04220420', 'hex'), Buffer.from(seed, 'hex')]), format: 'der', type: 'pkcs8' })
@@ -115,6 +116,19 @@ describe('calls', () => {
     expect(slackBrokerOrigin({ MYCEL_SLACK_BROKER_URL: 'http://127.0.0.1:9000' })).toBe('http://127.0.0.1:9000')
     for (const bad of ['http://account.example', 'https://user:pw@account.example', 'https://account.example/path', 'https://account.example/?q=1', 'not a url'])
       expect(slackBrokerOrigin({ MYCEL_SLACK_BROKER_URL: bad })).toBeNull()
+  })
+
+  test('a hosted server that names no console uses the edition\'s, as Drive does; a self-installed one stays off', () => {
+    const prod = { NODE_ENV: 'production' }
+    expect(slackBrokerOrigin(prod, true)).toBe(HOSTED_BROKER_ORIGIN)
+    expect(slackBrokerOrigin(prod, false)).toBeNull()
+    // never under tests: a test app never calls the real hosting service
+    expect(slackBrokerOrigin({ NODE_ENV: 'test' }, true)).toBeNull()
+    // the operator's choice still wins on a hosted server
+    expect(slackBrokerOrigin({ ...prod, MYCEL_SLACK_BROKER_URL: 'off' }, true)).toBeNull()
+    expect(slackBrokerOrigin({ ...prod, MYCEL_SLACK_BROKER_URL: 'https://account.example' }, true)).toBe('https://account.example')
+    expect(slackBrokerOrigin({ ...prod, MYCEL_GOOGLE_DRIVE_BROKER_URL: 'off' }, true)).toBeNull()
+    expect(slackBrokerOrigin({ ...prod, MYCEL_GOOGLE_DRIVE_BROKER_URL: 'https://account.example' }, true)).toBe('https://account.example')
   })
 })
 

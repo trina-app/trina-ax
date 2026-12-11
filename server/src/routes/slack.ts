@@ -25,8 +25,8 @@ import { mapErrors } from '../team-files/errors'
 import { authOf } from '../auth/service'
 import type { Locale } from '@mycel/shared/api'
 
-/** "Send to Slack" per person in the limiter's window (15 minutes): channel lists asked, cards sent (a confirm's second
- * post counts as one more) */
+/** "Send to Slack" per person in the limiter's window (15 minutes): channel lists asked, cards sent (each send posts
+ * on the press, one post per call) */
 export const SLACK_LISTS_PER_WINDOW = 60
 export const SLACK_SENDS_PER_WINDOW = 30
 

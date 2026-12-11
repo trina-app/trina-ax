@@ -14,7 +14,7 @@ import { execSafe, spawnSafe, spawnSyncSafe, windowsRoot, type ChildApi } from '
 import { browserDataDirs, listProfiles, nativeHostDirs, type ChromeEnv } from '../../../desktop/src/common/chrome-profiles'
 import { checklistText, ConnectAll } from './connect-all'
 import { liveProfiles } from './peers'
-import { installId, privateDir, sysOf, type Paths, type Sys } from './paths'
+import { installId, ownInstall, privateDir, sysOf, type Paths, type Sys } from './paths'
 import { installSkill, removeSkill, skillDir, skillLine, skillOwner, type SkillApp, type SkillResult } from './skill'
 import { VERSION } from './version'
 
@@ -657,18 +657,22 @@ export function uninstall(d: InstallDeps): void {
       } catch { /* not there, or not ours */ }
     }
   }
-  // only our own entry: another tool's server of the same name stays (re-audit 12-04 C-P3-1)
+  // only our own entry: another tool's server of the same name stays (re-audit 12-04 C-P3-1). A copy run from another
+  // folder (not the person's own install) removes only an entry that is exactly itself, never their real one
+  const mine = ownInstall(d.paths, d.home, sys, d.env.env)
+  const ours = (e: McpEntry) => (mine ? ourEntry(e, d.paths, sys) : !!e && e !== 'unknown' && sameCommand(e.command, d.paths.program, sys))
   const claude = findProgram('claude', d)
-  if (claude && ourEntry(entryOf('claude', d), d.paths, sys) && run(claude, removeArgs('claude'))) d.log(`✓ Removed from Claude Code (${shown(claudeCodeConfig(d), 'CLAUDE_CONFIG_DIR')})`)
+  if (claude && ours(entryOf('claude', d)) && run(claude, removeArgs('claude'))) d.log(`✓ Removed from Claude Code (${shown(claudeCodeConfig(d), 'CLAUDE_CONFIG_DIR')})`)
   const codex = findProgram('codex', d)
-  if (codex && ourEntry(entryOf('codex', d), d.paths, sys) && run(codex, removeArgs('codex'))) d.log(`✓ Removed from Codex (${shown(codexConfig(d), 'CODEX_HOME')})`)
+  if (codex && ours(entryOf('codex', d)) && run(codex, removeArgs('codex'))) d.log(`✓ Removed from Codex (${shown(codexConfig(d), 'CODEX_HOME')})`)
   for (const f of removeFromClaudeDesktopFiles(d.home, d.paths.program, sys, d.env.env)) d.log(`✓ Removed from the Claude app (${f})`)
   // the skills: only ours and unchanged (one the person edited stays, and the log names it); the folders setups wrote
   // and the ones this environment names
   const written = skillDirsWritten(d.paths)
   for (const app of ['claude', 'codex'] as const) {
     const here = skillDir(app, d.home, d.env.env, sys)
-    const dirs = [here, ...written.filter((w) => w !== here && path.basename(w) === 'trina-chrome' && (app === 'codex' ? /[\\/]\.agents[\\/]skills[\\/]trina-chrome$/.test(w) : !/[\\/]\.agents[\\/]/.test(w)))]
+    // a copy: only the folders its own setups recorded, not the person's skill
+    const dirs = [...(mine ? [here] : []), ...written.filter((w) => w !== here && path.basename(w) === 'trina-chrome' && (app === 'codex' ? /[\\/]\.agents[\\/]skills[\\/]trina-chrome$/.test(w) : !/[\\/]\.agents[\\/]/.test(w)))]
     for (const dir of dirs) {
       const line = skillLine({ app, dir, state: removeSkill(dir) })
       if (line) d.log(line)

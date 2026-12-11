@@ -8,6 +8,8 @@ import { translate, useLocaleStore } from '../../src/i18n'
 import { BottomTabs } from '../../src/components/BottomTabs'
 import { Rail } from '../../src/components/rail/Rail'
 import { activityMark, aiMark, chatsMark, projectsMark, unreadRooms } from '../../src/components/rail/railBadges'
+import { attentionCount } from '@mycel/shared/api'
+import { roomFolderPill } from '../../src/components/nav/NavFolders'
 import { readChatMentions, resetChatMentions } from '../../src/store/chatMentions'
 import { PANEL_ALWAYS_BOTH_PX, panelAlwaysBothPx, panelState } from '../../src/components/rail/railPanel'
 import { THREE_MIN } from '../../src/lib/roomColumns'
@@ -27,12 +29,28 @@ describe('marks', () => {
     expect(aiMark({ chats: 1, chatAsk: false })).toEqual({ kind: 'dot' })
   })
 
-  test('대화: conversations with something unread (not messages), muted and hidden left out; no dot for notices', () => {
+  test('대화: the rooms\' part of the app icon\'s number (messages, not conversations), muted and hidden left out; no dot for notices', () => {
     // the second, a channel at its default (mentions only) with plain messages, is only bold: not counted; nor is the
     // third, read to its end with a followed thread's new replies (they are notices in 활동: QA TC-5363)
     const rooms = [room({ kind: 'group', unreadCount: 12 }), room({ unreadCount: 7 }), room({ unreadCount: 0, threadsUnread: 2 }), room({ unreadCount: 4, muted: true }), room({ unreadCount: 3, hidden: true }), room()]
     expect(unreadRooms(rooms)).toBe(1)
-    expect(chatsMark(rooms)).toEqual({ kind: 'count', n: 1 })
+    // the group chat's 12 messages, as the icon counts them (the owner 12-11: icon 14, the app 4 conversations)
+    expect(chatsMark(rooms)).toEqual({ kind: 'count', n: 12 })
+    expect(attentionCount([], rooms).rooms).toBe(12)
+    // a DM with 10 messages, a group chat with 3, a channel that mentions me (1, not its 40): the icon's 14 is 대화's 14
+    const owner = [room({ kind: 'dm', unreadCount: 10 }), room({ kind: 'group', unreadCount: 3 }), room({ unreadCount: 40, mentioned: true })]
+    expect(attentionCount([], owner).n).toBe(14)
+    expect(chatsMark(owner)).toEqual({ kind: 'count', n: attentionCount([], owner).n })
+    // mixed: a muted DM, a hidden DM, a mention-only channel with plain messages, one with a mention, one with only a
+    // mention in a thread, a followed thread's reply without a mention, a group chat; 대화 is always the icon's rooms part
+    const mixed = [
+      room({ kind: 'dm', unreadCount: 6, muted: true }), room({ kind: 'dm', unreadCount: 5, hidden: true }), room({ unreadCount: 9 }),
+      room({ unreadCount: 30, mentioned: true }), room({ unreadCount: 0, threadsUnread: 1, mentioned: true }), room({ kind: 'group', unreadCount: 0, threadsUnread: 4 }),
+      room({ kind: 'group', unreadCount: 2 }),
+    ]
+    expect(attentionCount([], mixed).rooms).toBe(4)
+    expect(chatsMark(mixed)).toEqual({ kind: 'count', n: attentionCount([], mixed).rooms })
+    expect(roomFolderPill(mixed.filter((r) => !r.mentioned))).toEqual({ kind: 'unread', n: attentionCount([], mixed.filter((r) => !r.mentioned)).rooms })
     // a hidden room does not mark the rail (it shows nowhere)
     expect(chatsMark([room({ unreadCount: 1, hidden: true })])).toBeNull()
     // a mention row unread in Activity, its room read meanwhile: 활동 counts it, 대화 does not (one Activity)
@@ -151,8 +169,9 @@ describe('Rail', () => {
       stops.slice(1, 6).forEach((a, i) => expect(a.textContent).toContain(names[i]!))
       expect(m.get('rail-chats').getAttribute('aria-current')).toBe('page')
       expect(m.get('rail-ai').getAttribute('aria-current')).toBeNull()
-      // two conversations unread (the muted one left out), not 13 messages
-      expect(m.get('rail-chats-mark').getAttribute('data-n')).toBe('2')
+      // the app icon's rooms part: the group chat's 3 messages and 1 for the channel that mentions me (the muted one and
+      // the channel's plain messages left out), not two conversations
+      expect(m.get('rail-chats-mark').getAttribute('data-n')).toBe('4')
       // 5 notices, 2 of them conversation rows: all 5 on 활동, the one Activity
       expect(m.get('rail-activity-mark').getAttribute('data-n')).toBe('5')
       expect(m.container.querySelector('[data-testid="rail-files-mark"]')).toBeNull()
@@ -183,14 +202,14 @@ describe('Rail', () => {
     }
   })
 
-  test('the phone\'s 대화 tab shows the rail\'s number for the same rooms (one rule: conversations, not messages)', async () => {
+  test('the phone\'s 대화 tab shows the rail\'s number for the same rooms (one rule: the app icon\'s rooms part)', async () => {
     const rail = await draw('member', '/files')
     const tabs = await mount(<MemoryRouter initialEntries={['/files']}><BottomTabs /></MemoryRouter>)
     try {
       await tabs.until(() => tabs.find('tab-chats-unread'), 'the 대화 tab counted')
       const n = rail.get('rail-chats-mark').getAttribute('data-n')
-      expect(n).toBe('2')
-      expect(tabs.get('tab-chats-unread').textContent).toBe(`${n}${ko('rail.unreadRooms', { n: 2 })}`)
+      expect(n).toBe('4')
+      expect(tabs.get('tab-chats-unread').textContent).toBe(`${n}${ko('rail.unreadRooms', { n: 4 })}`)
     } finally {
       await tabs.unmount()
       await rail.unmount()
@@ -263,6 +282,9 @@ describe('Rail', () => {
       let m = await draw('owner', '/rooms')
       try {
         expect(m.get('rail-ai-mark').getAttribute('data-mark')).toBe('ask')
+        // QA 12-11: the standard dot in amber, as the phone's 트리나 tab, no "?" glyph
+        expect(m.get('rail-ai-mark').textContent).toBe('')
+        expect(m.get('rail-ai-mark').getAttribute('class')).toContain('bg-warn')
         expect(m.get('rail-ai-mark-words').textContent).toBe(', 트리나가 답을 기다려요')
       } finally { await m.unmount() }
       useChats.setState({ chats: [c('asks', { waiting: true, askSeen: true })], chatsLoaded: true } as never)

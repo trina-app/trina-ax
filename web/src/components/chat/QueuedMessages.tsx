@@ -17,7 +17,8 @@ import { SharedQueuedLine } from './ComposerFiles'
 import { UserText } from './Messages'
 import { capBlankLines } from '../../lib/blankLines'
 import { enterSends } from '../composer/keys'
-import { AddressTag, QuoteBlock } from './GroupChat'
+import { QuoteBlock } from './GroupChat'
+import { AiMark } from '../rooms/AiFace'
 import { MentionedText } from '../rooms/MessageText'
 
 /** a shared chat: who sees the files (as the line under the box counts them), and how many other people have messages waiting */
@@ -134,11 +135,11 @@ function QueuedItem({ item, place, shared, editing, onEdit, onCancelEdit, onSave
   }
   return (
     <li ref={row} className="flex w-full max-w-[85%] flex-col items-end gap-1.5 sm:max-w-[80%]" data-testid="outbox-item" data-item-id={item.id}>
-      {/* a group chat: to Trina, and its place in my line */}
+      {/* a group chat: its place in my line for Trina (the orange "@Trina" in it says who it is for: no "To Trina" tag,
+          docs/decisions/20261210-group-chat-rooms-look.md) */}
       {shared?.group && (
         <span className="flex items-center gap-1.5 text-xs text-muted" data-testid="outbox-group-tag">
-          <AddressTag />
-          <span aria-hidden>·</span>
+          <AiMark place="menu" />
           <span className="tabular-nums">{t('chat.group.waiting', { n: place })}</span>
         </span>
       )}

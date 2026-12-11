@@ -9,6 +9,7 @@ import { HWP_PLUGIN_HINT, HWPX_GUIDE, HWPX_LOOK } from './hwpx-guide'
 import fs from 'node:fs'
 import path from 'node:path'
 import { ARCHIVE_FOLDER, ownFolderLabel, personFolderLabel, PRODUCT, TEAM_TOOL_PREFIX, TEMPLATES_FOLDER, TOP_FOLDER_LABELS } from '@mycel/shared'
+import { possessive } from '@mycel/shared/en-possessive'
 import { BROWSER_UPLOAD_MAX_BYTES, BROWSER_UPLOAD_MAX_FILES, MEMORY_TEXT_MAX, roomRefsByIdOnly, SIDE_CHAT_SEND, type ChromeNotConnected, type EngineId, type Locale } from '@mycel/shared/api'
 import { TOOL_OUTPUT_MAX as API_TOOL_OUTPUT_MAX } from '../engine/api-output'
 import type { FileService } from '../files/service'
@@ -471,7 +472,7 @@ export function teamRules(files: FileService, user: Principal, readable?: ((rel:
   return out
 }
 
-export const BLOCK_TAGS = ['memories_about_the_user', 'company_profile', 'project_instructions', 'previous_conversation', 'turn_context', 'instructions', 'team_skill', 'skill_hints', 'scheduled_run', 'continuation', 'room_context', 'room_message', 'room_messages', 'room_event', 'room_list', 'room_file', 'chat_file', 'room_refs', 'answer_comments', 'answer_comment', 'attachments', 'document_matches', 'shared_chat', 'shared_chats', 'conversation_summary', 'chat', 'previous_summary', 'answer_so_far', 'answer_text', 'stopped_answer', 'earlier_cards', 'chat_pages', 'steps_record', 'service_guide', 'since_your_last_answer', 'quoted_message',
+export const BLOCK_TAGS = ['memories_about_the_user', 'company_profile', 'project_instructions', 'previous_conversation', 'turn_context', 'instructions', 'team_skill', 'skill_hints', 'scheduled_run', 'continuation', 'room_context', 'room_message', 'room_messages', 'room_event', 'room_list', 'room_file', 'chat_file', 'room_refs', 'answer_comments', 'answer_comment', 'attachments', 'document_matches', 'shared_chat', 'shared_chats', 'conversation_summary', 'chat', 'previous_summary', 'answer_so_far', 'answer_text', 'stopped_answer', 'earlier_cards', 'chat_pages', 'steps_record', 'service_guide', 'since_your_last_answer', 'quoted_message', 'room_threads', 'room_thread',
   'waiting_card', 'others_card', 'closed_card', 'closed_question', 'cards_closed', 'answered_cards', 'answered_questions', 'since_card', 'from_search',
   'chat_files', 'chat_copy', 'slack_messages', 'slack_thread', 'external_data', 'file', 'material'] as const
 // conversation_summary: the summary inside <previous_conversation> (historyBlock); chat / previous_summary: the data
@@ -769,7 +770,7 @@ export function sinceOwnBlock(items: { role: 'user' | 'assistant'; content: stri
  */
 /** One line about heavy work, only when the desktop terminal's tools are offered in this turn (chat/terminal-tools.ts;
  * docs/decisions/20261201-terminal-shared-heavy-jobs.md): the person's computer is stronger than the team's server */
-export const TERMINAL_HEAVY_JOBS_RULE = '- For heavy work (rendering video, building, long CPU jobs), prefer the user\'s computer through the terminal tools, in this chat\'s folder; use the server\'s own tools when the computer is not available, the user declines, or the run fails. A synced folder (a project chat\'s folder kept in step with the team folder around each run) already has the project\'s files; terminal_files is for other files.'
+export const TERMINAL_HEAVY_JOBS_RULE = '- For heavy work (rendering video, building, long CPU jobs), prefer the user\'s computer through the terminal tools, in this chat\'s folder; use the server\'s own tools when the computer is not available, the user declines, or the run fails. Setting up a service is not heavy work: sign in through its MCP connector on the server (connect_service, when the app\'s list has it), install its command-line tool with box_shell and add its skills as the user\'s own; use the computer for it only when the server has no way to do it. A synced folder (a project chat\'s folder kept in step with the team folder around each run) already has the project\'s files; terminal_files is for other files.'
 /** How to run commands on the person's computer, only where the terminal tools are offered (docs/AGENTS/plan/
  * 20261206-0939-terminal-pane-run-ui.md): the person sees each run as a plain step in the chat, nobody can type into
  * it, and the chat's folder is the place to work */
@@ -1234,7 +1235,7 @@ function personLines(files: FileService, i: PromptInput, subagent = false): stri
 }
 
 /** In a shared chat the asker's own folder is theirs by name, not "내 폴더" (the reader's own folder). */
-export const sharedOwnFolderLine = (asker: string, locale: Locale) => `Others see this chat: in your answer, call ${asker}'s own folder ${JSON.stringify(personFolderLabel(asker, locale))} (said in the answer's language when it is another one; never an English "'s" in a sentence of another language), not ${JSON.stringify(ownFolderLabel(locale))}.`
+export const sharedOwnFolderLine = (asker: string, locale: Locale) => `Others see this chat: in your answer, call ${possessive(asker)} own folder ${JSON.stringify(personFolderLabel(asker, locale))} (said in the answer's language when it is another one; never an English "'s" in a sentence of another language), not ${JSON.stringify(ownFolderLabel(locale))}.`
 
 /** The chat's project as a skill listing takes it (its own skills join), or null. */
 const chatProjectOf = (i: PromptInput): ChatProject | null => (i.project?.id ? { id: i.project.id, name: i.project.name, folderPath: i.project.folderPath } : null)

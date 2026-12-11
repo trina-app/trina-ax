@@ -2,6 +2,7 @@
 // the AI is given they keep their names (shared/, groups/, projects/, skills/, users/); the screen shows these words,
 // and the AI's instructions name them next to each folder so it knows what a person means by "전사 공유" or "부서".
 import type { Locale } from './api/common'
+import { enPossessive } from './en-possessive'
 
 type T = Record<Locale, string>
 
@@ -31,7 +32,7 @@ export const OWN_FILES_LABEL = { ko: '내 파일', en: 'My files', id: 'File say
 export const PERSON_FOLDER_LABEL = { en: "{name}'s folder", ko: '{name} 님 폴더', id: 'folder {name}', ja: '{name}さんのフォルダー', es: 'la carpeta de {name}', zh: '{name}的文件夹' } as const satisfies T
 /** That folder in words, in this language: "김민지 님 폴더" */
 export function personFolderLabel(name: string, locale: Locale): string {
-  return (PERSON_FOLDER_LABEL[locale] ?? PERSON_FOLDER_LABEL.en).replace('{name}', () => name)
+  return enPossessive(PERSON_FOLDER_LABEL[locale] ?? PERSON_FOLDER_LABEL.en, { name }).replace('{name}', () => name)
 }
 
 /** Which of the two names the person's own folder has: the server and the web app both set "files" at start
@@ -75,6 +76,15 @@ export const FROM_COMPUTER_LABEL = { ko: '이 컴퓨터에서', en: 'From this c
 export const MEETINGS_DIR = 'Meetings'
 export const MEETINGS_LABEL = { ko: '회의', en: 'Meetings', id: 'Rapat', ja: '会議', es: 'Reuniones', zh: '会议' } as const satisfies T
 
+/** The folder new artifacts are saved in (server/src/artifacts/store.ts ARTIFACTS_FOLDER): users/<id>/<this>/ in My
+ * files, <project folder>/<this>/ for a project chat. One name on disk, shown in the person's words (the Files list's
+ * section of the same name: files.section.artifacts). */
+export const ARTIFACTS_DIR = 'Artifacts'
+export const ARTIFACTS_LABEL = { ko: '아티팩트', en: 'Artifacts', id: 'Artefak', ja: 'アーティファクト', es: 'Artefactos', zh: '作品' } as const satisfies T
+/** users/<me>/Artifacts, and a project folder's own (projects/<p>/Artifacts, users/<me>/projects/<p>/Artifacts) */
+const isArtifactsFolder = (path: string, me?: string | null): boolean =>
+  (!!me && path === `users/${me}/${ARTIFACTS_DIR}`) || /^projects\/[^/]+\/Artifacts$/.test(path) || (!!me && path.startsWith(`users/${me}/projects/`) && /^[^/]+\/Artifacts$/.test(path.slice(`users/${me}/projects/`.length)))
+
 /** A removed member's whole personal folder is handed to the team owner under users/<owner>/<this>/ (admin/users.ts),
  * named in the team's language when it is made. Nothing at or inside a folder with any of these names is ever shared
  * (server/src/files/share-places.ts). */
@@ -85,7 +95,7 @@ const ARCHIVE_NAMES = new Set<string>(Object.values(ARCHIVE_DIR))
 const isTop = (s: string): s is TopFolder => (TOP_FOLDERS as readonly string[]).includes(s)
 
 /** One folder's name in words: a top folder's label, the person's own folder (`me`: their id) as "내 파일"
- * (ownFolderLabel), its folders the app made (from this computer, meetings, archived accounts) in the person's language,
+ * (ownFolderLabel), its folders the app made (from this computer, meetings, artifacts, archived accounts) in the person's language,
  * else null
  * (its own name is the name). Only the exact disk names: a folder named "Shared" elsewhere is that folder's name. */
 export function folderLabel(path: string, locale: Locale, me?: string | null): string | null {
@@ -93,6 +103,7 @@ export function folderLabel(path: string, locale: Locale, me?: string | null): s
   if (me && path === `users/${me}`) return ownFolderLabel(locale)
   if (me && path === `users/${me}/${FROM_COMPUTER_DIR}`) return FROM_COMPUTER_LABEL[locale] ?? FROM_COMPUTER_LABEL.en
   if (me && path === `users/${me}/${MEETINGS_DIR}`) return MEETINGS_LABEL[locale] ?? MEETINGS_LABEL.en
+  if (isArtifactsFolder(path, me)) return ARTIFACTS_LABEL[locale] ?? ARTIFACTS_LABEL.en
   // the removed members' folders handed to me, named in the team's language when it was made: in mine (QA TC-f3-08)
   if (me && path.startsWith(`users/${me}/`) && ARCHIVE_NAMES.has(path.slice(`users/${me}/`.length))) return ARCHIVE_DIR[locale] ?? ARCHIVE_DIR.en
   return null

@@ -693,7 +693,11 @@ export async function shareAnswerToRoom(ctx: AppContext, userId: string, chat: C
   await waitForAnswerRenders(ctx, userId, message.id)
   const p = await prepareShare(ctx, userId, chat.id, { messageId: message.id, content }, { roomId: b.roomId, ...(b.note !== undefined ? { note: b.note } : {}), ...(b.threadRootId !== undefined ? { threadRootId: b.threadRootId } : {}), clientMessageId: b.clientMessageId }, locale, { firstToken: false })
   if (p.status === 'sent') return p
-  return await sendShare(ctx, userId, p, { clientMessageId: b.clientMessageId, ...(b.threadRootId !== undefined ? { threadRootId: b.threadRootId } : {}) }, locale, { pressed: true })
+  // a message of the room's timeline starts a thread there: it remembers the answer it came from (the chat's chip, Trina's
+  // reading of the thread, the card's "View in chat": chat/answer-room-threads.ts), written with the message in one step
+  // (Rooms.send, SharedAnswerMark.from: the room's event already carries it, and no reply can come before it). A reply
+  // in a thread (a side chat's "send here") starts none. The message comes back as the room shows it to me
+  return await sendShare(ctx, userId, p, { clientMessageId: b.clientMessageId, ...(b.threadRootId !== undefined ? { threadRootId: b.threadRootId } : {}) }, locale, { pressed: true, ...(b.threadRootId ? {} : { from: { chatId: chat.id, messageId: message.id } }) })
 }
 
 /** One share, checked up to the question whether it may go: the room and me, the message it becomes (`body`, where the
@@ -811,7 +815,7 @@ export async function shareChoice(ctx: AppContext, userId: string, p: PreparedSh
  * `confirmed`: the person said yes on a card that showed it (post_to_room's), confirmed even when nothing applied.
  * `mentions` / `mentionsAll`: only with `via: 'ai'` (the people the card named; Rooms.send keeps only room members).
  */
-export async function sendShare(ctx: AppContext, userId: string, p: PreparedShare, b: Pick<ShareAnswerInput, 'confirmKey' | 'attach' | 'threadRootId' | 'clientMessageId'>, locale: Locale, o: { via?: 'ai'; confirmed?: boolean; openedDm?: boolean; mentions?: readonly string[]; mentionsAll?: boolean; pressed?: boolean } = {}): Promise<ShareAnswerToRoomResult> {
+export async function sendShare(ctx: AppContext, userId: string, p: PreparedShare, b: Pick<ShareAnswerInput, 'confirmKey' | 'attach' | 'threadRootId' | 'clientMessageId'>, locale: Locale, o: { via?: 'ai'; confirmed?: boolean; openedDm?: boolean; mentions?: readonly string[]; mentionsAll?: boolean; pressed?: boolean; from?: { chatId: string; messageId: string } } = {}): Promise<ShareAnswerToRoomResult> {
   const rooms = roomsOf(ctx)
   const { room, check: c, shown, key, body, at, cut } = p
   let attach: string[] = []
@@ -867,7 +871,7 @@ export async function sendShare(ctx: AppContext, userId: string, p: PreparedShar
     }
     // audited with the message (Rooms.send: room.answer_share); the copies and the links they stand for are kept with it
     const kept: AnswerScopeKept = { ...(await c.provenance(new Set(attach))).kept, ...(copies.length ? { attached: copies } : {}) }
-    const m = rooms.send(userId, room.id, { body, mentions: o.via === 'ai' ? [...(o.mentions ?? [])] : [], ...(o.via === 'ai' && o.mentionsAll ? { mentionsAll: true } : {}), fileIds, clientMessageId: b.clientMessageId, threadRootId: b.threadRootId ?? null }, { locale }, { at, cut, people, confirmed: confirmed || o.confirmed === true, scope: JSON.stringify(kept), ...(o.via ? { via: o.via } : {}), ...(p.plain ? { plain: true } : {}), ...(o.openedDm ? { openedDm: true } : {}) })
+    const m = rooms.send(userId, room.id, { body, mentions: o.via === 'ai' ? [...(o.mentions ?? [])] : [], ...(o.via === 'ai' && o.mentionsAll ? { mentionsAll: true } : {}), fileIds, clientMessageId: b.clientMessageId, threadRootId: b.threadRootId ?? null }, { locale }, { at, cut, people, confirmed: confirmed || o.confirmed === true, scope: JSON.stringify(kept), ...(o.via ? { via: o.via } : {}), ...(p.plain ? { plain: true } : {}), ...(o.openedDm ? { openedDm: true } : {}), ...(o.from && !b.threadRootId ? { from: o.from } : {}) })
     return { status: 'sent', message: m, cut, ...(videoAsPage ? { videoAsPage: true as const } : {}) }
   } finally {
     // copies that did not go (a failure, or the same request sent twice at once): not left behind

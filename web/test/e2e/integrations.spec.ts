@@ -319,7 +319,7 @@ test('the team turns personal connections off: no adding, and the ones there are
   await openMine(page, 'AI PM')
   await expect(page.getByTestId('connector-connect')).toHaveCount(0)
   await expect(row(page, 'AI PM').getByTestId('connection-status')).toHaveAttribute('data-state', 'personal-off')
-  await expect(row(page, 'AI PM').getByTestId('integration-personal-off')).toContainText('대화에서 쓰이지 않아요')
+  await expect(row(page, 'AI PM').getByTestId('integration-personal-off')).toContainText('채팅에서 쓰이지 않아요')
   await menu(row(page, 'AI PM'), 'integration-delete')
   await page.getByTestId('dialog-confirm').click()
   await expect(page).toHaveURL(/\/connectors$/)
@@ -355,7 +355,7 @@ test('an admin gives a team connection to a group and a person; a member sees it
   await expect(access.getByRole('checkbox', { name: /Olga/ })).not.toBeChecked()
   await expect(access).toContainText('아무도 고르지 않았어요')
   await access.getByRole('checkbox', { name: 'Bob' }).check()
-  await expect((await adv(page, 'integration-access-not-me'))).toContainText('내 대화에서는 이 연결을 쓸 수 없어요')
+  await expect((await adv(page, 'integration-access-not-me'))).toContainText('내 채팅에서는 이 연결을 쓸 수 없어요')
   // the admin is in the finance group: giving it to the group includes them
   await access.getByRole('checkbox', { name: '재무팀' }).check()
   await expect((await adv(page, 'integration-access-not-me'))).toHaveCount(0)
@@ -416,7 +416,7 @@ test('an admin gives a team connection to a group and a person; a member sees it
   await page.goto('/admin/connectors')
   const warning = (name: string) => teamLine(page, name).getByTestId('integration-access-warning')
   await expect(warning('Sales MCP')).toHaveText('아직 아무도 못 씀')
-  await expect(warning('Bob MCP')).toHaveText('내 대화에서는 못 씀')
+  await expect(warning('Bob MCP')).toHaveText('내 채팅에서는 못 씀')
   await expect(warning('Design MCP')).toHaveCount(0)
   // on each page, Team settings says who may use it: one person by name, nobody (once, as a warning)
   for (const [name, who] of [['Bob MCP', /^사용할 사람: Bob/], ['Design MCP', /^사용할 사람: Olga/], ['Sales MCP', /^아직 아무도 못 씀/]] as const) {
@@ -429,7 +429,7 @@ test('an admin gives a team connection to a group and a person; a member sees it
   // and that it is not in the admin's chats, once
   await page.goto('/admin/connectors')
   await openTeam(page, 'Bob MCP')
-  await expect(row(page, 'Bob MCP').getByText('내 대화에서는 못 씀')).toHaveCount(1)
+  await expect(row(page, 'Bob MCP').getByText('내 채팅에서는 못 씀')).toHaveCount(1)
 
   // the admin's own Connectors: the team's connections the admin may use, one line each with the Team label (the ones
   // not for them are only in Admin); no Manage link

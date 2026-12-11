@@ -19,20 +19,22 @@ function inbox(): Item[] {
     { ...base(4, 'connection.reconnect', 90), link: 'connections' },
   ]
 }
+const ANSWERS = ['schedule.success', 'schedule.failure', 'dev_env.job', 'dev_env.box']
 /** the same tab rule as shared activityTabHas */
 const inTab = (x: Item, tab: string) => {
   if (tab === 'all') return true
+  if (tab === 'calls' && ANSWERS.includes(x.code)) return true
   const r = x.room
   if (!r) return false
   const mention = x.code === 'room.mention' || r.reason === 'mention' || r.reason === 'everyone'
   const dm = r.kind === 'dm' || r.kind === 'group'
   if (tab === 'mentions') return mention
-  // 나를 부른 것: the mentions and the DMs' rows (Trina's answers too; none here)
+  // 나를 부른 것: the mentions and the DMs' rows, and Trina's answers to my asks (ANSWER_CODES)
   if (tab === 'calls') return mention || dm
   return !!r.thread
 }
-async function routeInbox(page: Page) {
-  let items = inbox()
+async function routeInbox(page: Page, start: Item[] = inbox()) {
+  let items = start
   const sent: unknown[] = []
   await page.route('**/api/notifications?*', (route) => route.fulfill({ json: { items, nextCursor: null, unreadCount: items.filter((x) => !x.readAt).length, callsUnreadCount: items.filter((x) => !x.readAt && inTab(x, 'calls')).length, roomUnreadCount: items.filter((x) => !x.readAt).length } }))
   await page.route('**/api/notifications/read', async (route) => {
@@ -73,10 +75,15 @@ for (const [name, viewport, mobile] of SIZES) {
       await page.screenshot({ path: `${dir}/mark-all-${name}-${scheme}-before.png` })
     }
     await page.emulateMedia({ colorScheme: 'light' })
+    // the bottom tab's number reads the same count as the rows (QA 12-11): the three rows of 나를 부른 것
+    await expect(page.getByTestId('tab-activity-unread')).toContainText('3')
     await button.click()
     await expect(page.getByTestId('activity-tab-calls-unread')).toHaveCount(0)
     await expect(button).toHaveCount(0)
     expect(sent).toEqual([{ tab: 'calls' }])
+    // the number goes with them; the app's notice left makes a dot that says so, never a number or "새 답"
+    await expect(page.getByTestId('tab-activity-unread')).toHaveCount(0)
+    await expect(page.getByTestId('tab-activity-dot')).toHaveText('읽지 않은 알림이 있어요')
     // 전체 keeps the rest: the app's notice, and its button
     await page.getByTestId('activity-tab-all').click()
     await expect(button).toBeVisible()
@@ -124,9 +131,24 @@ test('1440 wide, 알림\'s list: "Mark all as read" reads 나를 부른 것 only
     await page.screenshot({ path: `${dir}/mark-all-panel-1440-${scheme}-before.png` })
   }
   await page.emulateMedia({ colorScheme: 'light' })
+  // the rail's number and the 나를 부른 것 chip's dot read the same count as the rows (QA 12-11)
+  const mark = page.getByTestId('rail-activity-mark')
+  await expect(mark).toHaveAttribute('data-mark', 'count')
+  await expect(mark).toHaveText('3')
+  await expect(page.getByTestId('rail-activity-mark-words')).toContainText('나를 부른 알림 3개')
+  await expect(panel.getByTestId('activity-chip-calls-dot')).toHaveCount(1)
   await button.click()
   await expect(button).toHaveCount(0)
   expect(sent).toEqual([{ tab: 'calls' }])
+  // mark-all on 나를 부른 것 empties the number and the chip's dot; the app's notice left is a dot, in words "unread
+  // notifications", never a number
+  await expect(mark).toHaveAttribute('data-mark', 'dot')
+  await expect(page.getByTestId('rail-activity-mark-words')).toHaveText(', 읽지 않은 알림이 있어요')
+  await expect(page.getByTestId('rail-activity-mark-words')).not.toContainText('개')
+  await expect(panel.getByTestId('activity-chip-calls-dot')).toHaveCount(0)
+  // no row of 나를 부른 것 left bold: one unread look, the read rows all alike
+  await expect(panel.locator('[data-testid="activity-panel-row"][data-unread]')).toHaveCount(0)
+  if (process.env.SHOTS_DIR) await page.screenshot({ path: `${dir}/rail-after-calls-1440.png` })
   await panel.getByTestId('activity-chip-all').click()
   // the app's notice is left
   await expect(panel.locator('[data-testid="activity-panel-row"][data-unread]')).toHaveCount(1)
@@ -141,3 +163,37 @@ test('1440 wide, 알림\'s list: "Mark all as read" reads 나를 부른 것 only
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await ctx.close()
 })
+
+// QA 12-11: the rail said 6 over 4 dots, one of them a fold of the same notice that day ("3회"). The number is the
+// server's count of unread notices; a fold's mark says how many it holds unread, so the rows' marks add up to it.
+for (const [name, viewport] of [['1440', { width: 1440, height: 900 }], ['390', { width: 390, height: 844 }]] as const) {
+  test(`${name} wide: 나를 부른 것's marks add up to 알림's number; a fold of three unread says 3`, async ({ browser }) => {
+    const phone = name === '390'
+    const ctx = await browser.newContext({ viewport, locale: 'ko-KR', ...(phone ? { hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : {}) })
+    const page = await ctx.newPage()
+    await reset(page)
+    if (!phone) await navRail(page)
+    await signIn(page)
+    // three mentions, and Trina's answer to my ask three times the same day (one moment: one day, one fold)
+    const at = ago(40)
+    // (its chat to open: one chat, so the three are one row)
+    const done = (n: number): Item => ({ ...base(n, 'dev_env.job', 40), createdAt: at, link: 'chat', chatId: id(800) })
+    // (one new message in each room: a phone's room row says its room's unread messages)
+    await routeInbox(page, [...inbox().slice(0, 3).map((x) => ({ ...x, room: { ...x.room, count: 1 } })), done(10), done(11), done(12)])
+    await page.goto('/activity?tab=calls')
+    const marks = phone ? page.locator('[data-testid="activity"]').locator('[data-testid="notification-unread"], [data-testid="notification-room-count"]') : page.getByTestId('activity-panel').getByTestId('activity-panel-dot')
+    await expect(marks).toHaveCount(4)
+    await expect(page.getByTestId(phone ? 'notification-times' : 'activity-panel-times')).toContainText('3회')
+    const counts = await marks.evaluateAll((els) => els.map((e) => Number(e.getAttribute('data-count') ?? (e.getAttribute('data-testid') === 'notification-room-count' ? e.querySelector('[aria-hidden]')?.textContent : 1))))
+    expect(counts.sort()).toEqual([1, 1, 1, 3])
+    // the number on the rail (a phone: its tab) is their sum
+    if (phone) await expect(page.getByTestId('tab-activity-unread')).toContainText('6')
+    else await expect(page.getByTestId('rail-activity-mark')).toHaveText('6')
+    if (process.env.SHOTS_DIR) for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme })
+      await page.waitForTimeout(300)
+      await page.screenshot({ path: `${process.env.SHOTS_DIR}/activity-fold-count-${name}-${scheme}.png` })
+    }
+    await ctx.close()
+  })
+}

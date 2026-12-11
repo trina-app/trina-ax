@@ -24,7 +24,7 @@ import { badgeText, isPrivateChannel, isProjectRoom } from '../lib/rooms'
 import { aiName, TAB_ROOT } from '../lib/tabs'
 import { keepPendingReads, markAllNoticesRead, markNoticeRead, noticeReadAsked, noticeReadKey } from '../store/inbox'
 import { optimisticPending } from '../lib/optimistic'
-import { byDay, callsCount, chipOfParam, foldable, foldSame, rowTime, type ActivityChip } from '../lib/activityKinds'
+import { byDay, callsCount, chipOfParam, foldable, foldSame, rowTime, rowUnread, type ActivityChip } from '../lib/activityKinds'
 import { ME_HINT_SEEN_KEY } from '../lib/localData'
 import { useLocale, useT, type MessageKey } from '../i18n'
 import { accessChanged, notificationsChanged, reloadAsked } from '../store/live'
@@ -34,7 +34,7 @@ import { useRooms } from '../store/rooms'
 import { unreadRooms } from '../components/rail/railBadges'
 import { Button, EmptyState, ErrorNote, IconButton, Skeleton, inputCls, pageColumn, stickyCls, useMediaQuery } from '../components/ui'
 import { PhoneBarAction } from '../components/phone/PhoneBarAction'
-import { Face, isRoomRow, roomNoticeLink, roomRowText, RoomRowFile, startsWithMention, type RoomNotice } from '../components/settings/RoomNoticeRow'
+import { Face, isRoomRow, roomNoticeLink, roomRowText, RoomRowFile, type RoomNotice } from '../components/settings/RoomNoticeRow'
 import { chatRowOf, chatThreadRowLine, isChatConversationRow, noticeFoldKey, noticeLink, noticeText } from '../components/settings/Notifications'
 import { HandoverNoticeExtras } from '../components/handover/HandoverNotice'
 import { FileRequestExtras } from '../components/FileRequestNotice'
@@ -300,7 +300,8 @@ function ActivityPage() {
     return typeof text === 'string' ? text : ''
   }
 
-  const unreadIn = (f: Filter) => !!items?.some((x) => !x.readAt && shows(x, f))
+  // (나를 부른 것's dot: the server's count too, the one the rail's number reads)
+  const unreadIn = (f: Filter) => (f === 'calls' && serverCalls > 0) || !!items?.some((x) => !x.readAt && shows(x, f))
   // the server's unread counts: a tab has something unread beyond the loaded rows too
   const canMarkAll = unreadIn(filter) || (filter === 'all' ? serverUnread : serverCalls) > 0
   const [marking, setMarking] = useState(false)
@@ -371,7 +372,9 @@ function ActivityPage() {
           </div>
           {/* a phone: the tabs share the width with a small gap and keep clear of the screen's edges (QA audit 12-02 #71:
               "Threads" and its underline ran to the right edge) */}
-          <div role="tablist" aria-label={title} className="scroll-thin -mb-px mt-2 flex gap-1 overflow-x-auto max-md:mt-0 max-md:grid max-md:auto-cols-[minmax(0,1fr)] max-md:grid-flow-col max-md:gap-1 max-md:overflow-visible max-md:px-1" data-testid="activity-tabs">
+          {/* phones: the gear at the end of the tabs' row (phone review 12-11: on a row of its own it took a whole line) */}
+          <div className="max-md:flex max-md:items-center max-md:gap-1">
+          <div role="tablist" aria-label={title} className="scroll-thin -mb-px mt-2 flex gap-1 overflow-x-auto max-md:mt-0 max-md:grid max-md:min-w-0 max-md:flex-1 max-md:auto-cols-[minmax(0,1fr)] max-md:grid-flow-col max-md:gap-1 max-md:overflow-visible max-md:px-1" data-testid="activity-tabs">
             {filters.map(({ id, label, icon: Icon }) => {
               const on = filter === id
               const word = t(label)
@@ -390,12 +393,22 @@ function ActivityPage() {
               )
             })}
           </div>
+          {phone && (
+            <Tooltip label={t('feed.settings')}>
+              <Link to="/settings/notifications" className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-hover hover:text-ink" aria-label={t('feed.settings')} data-testid="activity-settings-phone">
+                <Settings size={18} aria-hidden />
+              </Link>
+            </Tooltip>
+          )}
+          </div>
         </div>
       </div>
 
       <div className={clsx(pageColumn, 'flex-1 px-4 pb-6 sm:px-6')}>
         {/* the tools: a search of what is loaded */}
-        <div className="flex flex-wrap items-center gap-2 py-3" data-testid="activity-tools">
+        {/* (on a phone nothing shows here while no search is open and nothing is unread: no empty row; the search's
+            button is the top bar's, PhoneBarAction) */}
+        <div className={clsx('flex flex-wrap items-center gap-2 py-3', phone && !searching && !canMarkAll && 'hidden')} data-testid="activity-tools">
           {searching
             ? <div className="relative min-w-0 flex-1 sm:max-w-xs">
                 <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
@@ -421,12 +434,6 @@ function ActivityPage() {
               <CheckCheck size={15} aria-hidden /> {t('feed.markAllRead')}
             </button>
           )}
-          {/* phones: the gear sits here (the title row is the top bar there) */}
-          <Tooltip label={t('feed.settings')}>
-            <Link to="/settings/notifications" className={clsx(!canMarkAll && 'ml-auto', 'inline-flex size-9 items-center justify-center rounded-lg text-muted hover:bg-hover hover:text-ink md:hidden max-md:size-11')} aria-label={t('feed.settings')} data-testid="activity-settings-phone">
-              <Settings size={18} aria-hidden />
-            </Link>
-          </Tooltip>
         </div>
 
         {error && <ErrorNote onRetry={() => void load()}>{error}</ErrorNote>}
@@ -447,7 +454,7 @@ function ActivityPage() {
                 ? <RoomRow key={item.id} item={item} onOpen={() => void read(item)} />
                 : isChatThreadRow(item)
                   ? <ChatThreadRow key={item.id} item={item} onOpen={() => void read(item)} />
-                  : <NoticeRow key={item.id} item={item} times={more.length + 1} unreadMore={more.some((x) => !x.readAt)} onRead={() => void readAll([item, ...more])} onChanged={() => void load()} />)}
+                  : <NoticeRow key={item.id} item={item} times={more.length + 1} unreadN={rowUnread(item, more)} onRead={() => void readAll([item, ...more])} onChanged={() => void load()} />)}
             </ul>
           </section>
         ))}
@@ -540,7 +547,8 @@ function RoomRow({ item, onOpen }: { item: RoomNotice; onOpen: () => void }) {
           iso={item.room.at ?? item.createdAt}
           unread={unread}
           line={<><span className={clsx('line-clamp-2', koreanKeep(line))} data-testid="notification-room-line">
-            {mark && <>{!startsWithMention(line) && <span aria-hidden className="mr-1 font-semibold text-accent-text" data-testid="notification-room-at">@</span>}<span className="sr-only">{mark}: </span></>}
+            {/* no orange "@" of its own (the line names who, and "in #room" says it is a mention): read out only */}
+            {mark && <span className="sr-only">{mark}: </span>}
             <bdi>{line}</bdi>
           </span>{file && <RoomRowFile name={file} />}</>}
           context={<><PlaceIcon size={13} aria-hidden className="shrink-0" /><bdi className="truncate" data-testid="notification-room-where">{mark ? t('feed.mentionIn', { where }) : where}</bdi></>}
@@ -563,14 +571,19 @@ function ChatThreadRow({ item, onOpen }: { item: InboxNotification; onOpen: () =
   const link = noticeLink(item)
   usePeopleList() // the photo's version (components/settings/RoomNoticeRow.tsx Face)
   const user = useAvatarOf(th.byId && th.name ? { id: th.byId, name: th.name } : null)
+  const text = chatThreadRowLine(item, t)
+  const mention = th.mention && !th.gone
   const body = <RowBody
     face={user ? <Avatar user={user} size={36} className="mt-0.5" /> : <span aria-hidden className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-hover text-muted"><MessagesSquare size={16} /></span>}
     who={<bdi data-testid="notification-chat-thread-who">{th.name ?? aiName(t)}</bdi>}
     iso={item.createdAt}
     unread={unread}
-    line={<span className="line-clamp-2" data-testid="notification-text">
-      {th.mention && !th.gone && <span aria-hidden className="mr-1 font-semibold text-accent-text">@</span>}
-      {chatThreadRowLine(item, t)}
+    // a mention's line has no orange "@" in front ("@ @QA Member", phone review 12-11; none at all since the follow-up:
+    // the line's own @name says it), "mention" read out only; Korean words stay whole ("@" never left at a line's end
+    // before "트리나"): as RoomRow
+    line={<span className={clsx('line-clamp-2', koreanKeep(text))} data-testid="notification-text">
+      {mention && <span className="sr-only">{t('notifications.room.mention')}: </span>}
+      <bdi>{text}</bdi>
     </span>}
     context={th.title && !th.gone ? <><MessagesSquare size={13} aria-hidden className="shrink-0" /><bdi className="truncate">{th.title}</bdi></> : null}
   />
@@ -589,9 +602,9 @@ function ChatThreadRow({ item, onOpen }: { item: InboxNotification; onOpen: () =
 /** A notice of the app's own: a bell for a photo, the app's name, the notice's words; under them what it is about (the
  * project). With a place to open the row is that link; without, it keeps "Mark as read". A handover's buttons sit under
  * the row, not in the link. */
-function NoticeRow({ item, times = 1, unreadMore = false, onRead, onChanged }: { item: InboxNotification; times?: number; unreadMore?: boolean; onRead: () => void; onChanged: () => void }) {
+function NoticeRow({ item, times = 1, unreadN = item.readAt ? 0 : 1, onRead, onChanged }: { item: InboxNotification; times?: number; unreadN?: number; onRead: () => void; onChanged: () => void }) {
   const t = useT(), locale = useLocale()
-  const unread = !item.readAt || unreadMore
+  const unread = unreadN > 0
   const link = noticeLink(item)
   const d = item.devEnv
   // what it is about: a project, or the chat someone shared with me (its title while I still see it)
@@ -621,7 +634,10 @@ function NoticeRow({ item, times = 1, unreadMore = false, onRead, onChanged }: {
     unread={unread && !!link}
     line={<span data-testid="notification-text">{noticeText(item, t, locale)}{times > 1 && <span className="text-faint" data-testid="notification-times">{' · '}{t('activity.times', { count: times })}</span>}</span>}
     context={ask ?? (project ? <span className="block min-w-0 truncate" data-testid="notification-project"><bdi>{project}</bdi></span> : null)}
-    count={unread && link ? <span className="block size-2 rounded-full bg-accent" data-testid="notification-unread"><span className="sr-only">{t('notifications.unreadMark')}</span></span> : undefined}
+    // (a fold with more than one unread notice: how many, so the rows add up to 알림's number; lib/activityKinds.ts rowUnread)
+    count={unread && link ? (unreadN > 1
+      ? <span className="block min-w-4 rounded-full bg-accent px-1 text-center text-nano leading-4 font-medium text-accent-ink tabular-nums" data-testid="notification-unread" data-count={unreadN}><span aria-hidden>{unreadN}</span><span className="sr-only">{t('notifications.unreadMark')} {unreadN}</span></span>
+      : <span className="block size-2 rounded-full bg-accent" data-testid="notification-unread"><span className="sr-only">{t('notifications.unreadMark')}</span></span>) : undefined}
   />
   if (!link) return (
     <li data-testid="notification-item" data-unread={unread ? '' : undefined}>

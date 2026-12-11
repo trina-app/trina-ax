@@ -119,7 +119,8 @@ test('the Inbox: a thread row with its count, an unnamed group chat named from t
     expect(links[0]!.getAttribute('href')).toBe(`/rooms/${ROOM}/t/${ROOT}?m=${MSG}`)
     expect(links[0]!.querySelector('[data-testid="notification-room-who"]')!.textContent).toBe('서연 외 2명')
     expect(links[0]!.querySelector('[data-testid="notification-room-where"]')!.textContent).toContain('#마케팅 › 스레드')
-    expect(links[0]!.querySelector('[data-testid="notification-room-line"]')!.textContent).toBe('@멘션: 금요일까지 공유할게요')
+    // no orange "@" in front of a mention line (phone review follow-up); "멘션" is read out
+    expect(links[0]!.querySelector('[data-testid="notification-room-line"]')!.textContent).toBe('멘션: 금요일까지 공유할게요')
     expect(links[0]!.querySelector('[data-testid="notification-room-count"]')!.textContent).toBe(`3${ko('rooms.unread', { n: 3 })}`)
     expect(links[0]!.getAttribute('data-unread')).toBe('')
     expect(links[0]!.innerHTML).toContain('<bdi')

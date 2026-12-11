@@ -109,7 +109,7 @@ export const SAFE_OPS_TEXT = {
     ja: "この機密文書の会話では、外部ツールとウェブ検索は利用できません。",
     es: "Las herramientas externas y la búsqueda web están desactivadas en esta conversación sobre documentos confidenciales.",
     zh: "在这个保密文档对话中，外部工具和网页搜索已停用。",
-    ko: "기밀 문서 대화에서는 외부 도구와 웹 검색을 사용할 수 없어요.",
+    ko: "기밀 문서 채팅에서는 외부 도구와 웹 검색을 사용할 수 없어요.",
     en: "External tools and web search are disabled in this confidential-document conversation.",
     id: "Alat eksternal dan pencarian web dinonaktifkan dalam percakapan dokumen rahasia ini.",
   },

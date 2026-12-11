@@ -473,13 +473,13 @@ describe('A: the event lines', () => {
   test('project_made: by the person, the name for a viewer who can open it', () => {
     expect(eventText({ type: 'project_made', project }, BEN, w('en'))).toBe('Ben made this conversation the project Atlas.')
     expect(eventText({ type: 'project_made', project: null }, BEN, w('en'))).toBe('Ben made this conversation a project.')
-    expect(eventText({ type: 'project_made', project }, BEN, w('ko'))).toBe('Ben님이 이 대화방을 Atlas 프로젝트로 만들었어요.')
+    expect(eventText({ type: 'project_made', project }, BEN, w('ko'))).toBe('Ben님이 이 대화를 Atlas 프로젝트로 만들었어요.')
   })
   test('project_files_moved: the second sentence only when some stayed', () => {
     expect(eventText({ type: 'project_files_moved', project, moved: 4, kept: 0 }, null, w('en'))).toBe('4 files moved to Atlas › Chat attachments.')
     expect(eventText({ type: 'project_files_moved', project, moved: 1, kept: 2 }, null, w('en'))).toBe('1 file moved to Atlas › Chat attachments. 2 stayed in this conversation.')
     expect(eventText({ type: 'project_files_moved', project: null, moved: 2, kept: 0 }, null, w('en'))).toBe("2 files moved to the project's Chat attachments.")
-    expect(eventText({ type: 'project_files_moved', project, moved: 3, kept: 1 }, null, w('ko'))).toBe('파일 3개를 Atlas › 채팅 첨부로 옮겼어요. 1개는 이 대화방에 남았어요.')
+    expect(eventText({ type: 'project_files_moved', project, moved: 3, kept: 1 }, null, w('ko'))).toBe('파일 3개를 Atlas › 채팅 첨부로 옮겼어요. 1개는 이 대화에 남았어요.')
     // another project had the name: the folder the files are in, the "-2" one (QA TC-6953)
     expect(eventText({ type: 'project_files_moved', project: { ...project, folder: 'Atlas-2' }, moved: 1, kept: 0 }, null, w('en'))).toBe('1 file moved to Atlas-2 › Chat attachments.')
   })
@@ -489,12 +489,12 @@ describe('D: the two hints', () => {
   test("the empty ✦ side chat of a project room: it is mine only, and the project page is where its people ask", async () => {
     const m = await mount(<MemoryRouter><ProjectSideHint project={{ id: PID, name: 'Atlas' }} /></MemoryRouter>)
     try {
-      expect(m.get('side-chat-intro').textContent).toBe("Only you see this. To ask where Atlas's people see it, ask on the project page.")
+      expect(m.get('side-chat-intro').textContent).toBe("Only you see this. To ask where Atlas' people see it, ask on the project page.")
       expect(m.get('side-chat-project-link').textContent).toBe('the project page')
       expect(m.get('side-chat-project-link').getAttribute('href')).toBe(`/projects/${PID}`)
     } finally { await m.unmount() }
   })
-  test('Korean: 대화방 words as planned', () => {
+  test('Korean: 대화 words as planned', () => {
     expect(translate('ko', 'sideChat.emptyProject', { project: 'Atlas', page: translate('ko', 'sideChat.projectPage') })).toBe('나만 보는 채팅이에요. Atlas 사람들이 함께 보는 곳에서 물어보려면 프로젝트 페이지에서 물어보세요.')
     expect(translate('ko', 'rooms.makeProject.menu')).toBe('프로젝트로 만들기')
     expect(translate('ko', 'rooms.makeProject.confirm')).toBe('프로젝트 만들기')

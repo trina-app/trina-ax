@@ -19,6 +19,9 @@
 // to be refused.
 // In a chat shared with people and groups the file is kept with the chat (Attachment source 'chat'): the line under the
 // row says everyone who sees the chat can open it, and ✕ before sending removes it (DELETE /api/attachments/:id).
+// Send while files from this computer are still uploading (docs/decisions/20261210-send-while-uploading.md): the box
+// hands those uploads over to the message (`takeForSend`, lib/sendUploads.ts) and lets go of their chips without
+// stopping them; the message is posted once they are up.
 import clsx from 'clsx'
 import { FileAudio, FileText, FolderOpen, Loader2 } from 'lucide-react'
 import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from 'react'
@@ -32,7 +35,8 @@ import { formatSize } from '../../lib/format'
 import { previewKind, serverPreview } from '../../lib/preview'
 import { openFilePreview, openTeamFile } from '../../lib/sidePanel'
 import { loadChips, patchStash, readStash, saveChips, shareStash, subscribeStash, TEAM_FILE_DRAG_TYPE, writeStash, type AttachResult } from '../../lib/teamAttach'
-import { cancelUpload, splitOversize, unreadableFile, uploadFile, uploadPercent, type UploadProgress } from '../../lib/upload'
+import { cancelUpload, splitOversize, uploadErrorText, uploadFile, uploadPercent, type UploadProgress } from '../../lib/upload'
+import { adoptUploads, forgetUploads, reportUpload } from '../../lib/sendUploads'
 import { pastedFiles } from '../../lib/paste'
 import { pastedTextFile, pasteOverLimit, type PasteTarget } from '../../lib/longPaste'
 import { toast } from '../../store/ui'
@@ -64,6 +68,8 @@ export interface Pending {
   /** a storage-full refusal: the plan page it names, linked for the owner and admins (StoragePlansLink.tsx) */
   plans?: string
   abort: AbortController
+  /** an upload: the chat it goes into, once known */
+  chatId?: string
 }
 
 /** A file from this computer that a shared chat saved in its project folder (the server attached it as a team file). */
@@ -117,7 +123,12 @@ export function useComposerFiles({ userId, draftId, ensureChat, onError, reload 
   useEffect(() => (files.some((f) => f.status === 'uploading') ? markBusy('upload') : undefined), [files])
 
   // an upload / attach finishing goes to whichever box shows this draft by then (or stays in the stash)
-  const update = (id: string, patch: Partial<Pending>) => patchStash<Pending>(userId, draftId, id, patch)
+  // (and to the message it was sent with, when Send was pressed while it was on its way: lib/sendUploads.ts)
+  const update = (id: string, patch: Partial<Pending>) => {
+    patchStash<Pending>(userId, draftId, id, patch)
+    const { size: _size, ...rest } = patch
+    reportUpload(id, rest)
+  }
   // how many more attachments this message can take (uploads and team files together; the server's limit; failed
   // chips are not sent and do not count)
   const live = (list: Pending[]) => list.filter((f) => f.status !== 'failed')
@@ -151,6 +162,7 @@ export function useComposerFiles({ userId, draftId, ensureChat, onError, reload 
       for (const it of items) update(it.id, { status: 'failed', error: msg })
       return
     }
+    for (const it of items) update(it.id, { chatId })
     await Promise.all(
       items.map(async (it) => {
         const target = { kind: 'attachment', chatId, name: it.file!.name } as const
@@ -166,7 +178,7 @@ export function useComposerFiles({ userId, draftId, ensureChat, onError, reload 
           // removed while uploading: drop the server's half-received session as well
           if (it.abort.signal.aborted) return it.abort.signal.reason === SIGNED_OUT ? undefined : void cancelUpload(it.file!, target, api)
           // a file the browser could not read is not a lost connection (TC-4483)
-          update(it.id, { status: 'failed', error: unreadableFile(e) ? t('composer.unreadable') : errorText(e, locale, t('error.network')), plans: storagePlansUrl(e) })
+          update(it.id, { status: 'failed', error: uploadErrorText(e, locale), plans: storagePlansUrl(e) })
         }
       }),
     )
@@ -222,7 +234,30 @@ export function useComposerFiles({ userId, draftId, ensureChat, onError, reload 
     /** the chips that count (not the failed ones) */
     live: live(files),
     uploading: files.some((f) => f.status === 'uploading'),
+    /** a team file being attached (a quick check on the server): Send waits for it, unlike an upload */
+    attaching: files.some((f) => f.status === 'uploading' && f.source === 'team'),
+    /** files from this computer still on their way: Send hands them over to the message (`takeForSend`) */
+    sendingUploads: files.filter((f) => f.status === 'uploading' && f.source === 'upload'),
     ready,
+    /** What goes with the message now: the finished attachments, and the ids of the uploads still on their way, handed
+     * over to the message (lib/sendUploads.ts). Read from the chips as they are at this moment, so an upload that ends
+     * meanwhile is counted once. `sent()` lets go of those chips (their uploads go on); `back()` keeps them in the box
+     * (the send did not happen). */
+    takeForSend: async (handOver = true) => {
+      const running = () => (handOver ? filesRef.current.filter((f) => f.status === 'uploading' && f.source === 'upload' && f.file) : [])
+      const chatId = running().some((f) => !f.chatId) ? await ensureChat().catch(() => '') : ''
+      const now = filesRef.current
+      // (one whose chat is not known, its chat not made: stays in the box, as uploads not handed over do)
+      const ups = running().filter((f) => f.chatId || chatId)
+      adoptUploads(ups.map((f) => ({ id: f.id, chatId: f.chatId ?? chatId, name: f.name, size: f.size ?? f.file!.size, status: 'uploading', progress: f.progress, file: f.file, abort: f.abort })))
+      const ids = ups.map((f) => f.id)
+      return {
+        attachments: now.filter((f) => f.status === 'done').map((f) => f.attachment!),
+        uploads: ids,
+        sent: () => setFiles((p) => p.filter((f) => f.status !== 'done' && !ids.includes(f.id))),
+        back: () => forgetUploads(ids),
+      }
+    },
     /** the attachments that go with the message */
     attachments: () => ready.map((f) => f.attachment!),
     addFiles,

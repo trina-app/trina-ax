@@ -6,10 +6,11 @@ import { cloneElement, createContext, isValidElement, useCallback, useContext, u
 import { createPortal } from 'react-dom'
 import { create } from 'zustand'
 import { useT } from '../i18n'
-import { useUi } from '../store/ui'
+import { useUi, type Toast } from '../store/ui'
 import { writeRich } from '../lib/clipboard'
 import { edgeFade } from '../lib/edgeFade'
 import { useOverlayEntry } from '../lib/backCloses'
+import { useSwipeDown } from '../lib/sheetSwipe'
 import { Tooltip } from './Tooltip'
 import { MenuButton } from './rooms/MenuButton'
 
@@ -377,6 +378,8 @@ export function Modal({ open, onClose, title, children, width = 480, footer, ret
   useFocusTrap(ref, open, onClose, returnTo)
   // phones: Back closes the dialog (the one on top first), not the page under it (lib/backCloses.ts)
   useOverlayEntry(open, onClose)
+  // phones: the sheet goes on a swipe down too, as the menus' sheets (lib/sheetSwipe.ts; below 640 px, where it is one)
+  useSwipeDown(ref, open, onClose, '(max-width: 639.98px)')
   // a footer set from inside (ModalFooter): its row, and how many ask for it
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   const [inner, setInner] = useState(0)
@@ -596,6 +599,24 @@ function useBottomBarLift(toasts: unknown[]) {
   return lift
 }
 
+/** a plain notice ("복사했어요": no action, not sticky, not an error or a warning): no ✕ of its own; a tap on it or Esc
+ * puts it away */
+/** Esc is someone else's: typed in a field (an input, a textarea, a select, an editable box), or a dialog is open (a
+ * Modal's focus trap, as its onTop reads it, or any other modal dialog): the plain notices stay */
+function escTakenElsewhere(target: EventTarget | null): boolean {
+  const el = target as (HTMLElement & { isContentEditable?: boolean }) | null
+  const tag = typeof el?.tagName === 'string' ? el.tagName.toUpperCase() : ''
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return true
+  if (trapStack.length > 0) return true
+  try {
+    return !!document.querySelector('[role="dialog"][aria-modal="true"],[role="alertdialog"]')
+  } catch {
+    return false
+  }
+}
+
+export const isPlainToast = (x: Toast) => !x.sticky && !x.action && !x.action2 && (x.level === 'success' || x.level === 'info')
+
 export function Toaster() {
   const t = useT()
   const all = useUi((s) => s.toasts)
@@ -605,18 +626,36 @@ export function Toaster() {
   const phone = !useMediaQuery('(min-width: 768px)')
   const toasts = phone ? all.slice(-PHONE_TOASTS) : all
   const lift = useBottomBarLift(toasts)
+  // Esc puts the plain notices away (they have no ✕: isPlainToast), as a tap on one does; not an Esc something else
+  // took (defaultPrevented), typed in a field, or while a dialog is open (escTakenElsewhere)
+  useEffect(() => {
+    if (!all.some(isPlainToast)) return
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || escTakenElsewhere(e.target)) return
+      for (const x of useUi.getState().toasts) if (isPlainToast(x)) dismiss(x.id)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [all, dismiss])
   return (
     <div
       className="pointer-events-none fixed right-3 bottom-[calc(0.75rem+var(--safe-bottom))] left-3 z-[60] flex flex-col items-end gap-2 sm:left-auto sm:w-96"
       style={lift === null ? undefined : { bottom: `calc(${lift}px + 0.5rem)` }}
       aria-live="polite"
     >
-      {toasts.map((x) => (
+      {toasts.map((x) => {
+        // a plain notice ("복사했어요": no action, not sticky, not an error or a warning) goes by itself and on a tap
+        // anywhere on it: no ✕ of its own (phone review 12-11)
+        const plain = isPlainToast(x)
+        return (
         <div
           key={x.id}
           role={x.level === 'error' ? 'alert' : 'status'}
+          onClick={plain ? () => dismiss(x.id) : undefined}
+          data-plain={plain ? '' : undefined}
           className={clsx(
             'pointer-events-auto flex w-full animate-toast-in gap-2 rounded-xl border px-3 py-2.5 text-sm shadow-pop',
+            plain && 'cursor-default',
             x.image || x.action?.primary ? 'items-center' : 'items-start',
             x.level === 'error' ? 'border-danger/30 bg-danger-soft text-danger' : x.level === 'warn' ? 'border-warn/30 bg-warn-soft text-warn' : x.level === 'success' ? 'border-ok/30 bg-ok-soft text-ok' : 'border-line-soft bg-surface text-ink',
           )}
@@ -667,13 +706,16 @@ export function Toaster() {
               {x.action.label}
             </button>
           )}
-          <Tooltip label={t('common.close')}>
-            <button type="button" aria-label={t('common.close')} className="shrink-0 opacity-70 hover:opacity-100" onClick={() => dismiss(x.id)}>
-              <X size={15} />
-            </button>
-          </Tooltip>
+          {!plain && (
+            <Tooltip label={t('common.close')}>
+              <button type="button" aria-label={t('common.close')} className="shrink-0 opacity-70 hover:opacity-100" onClick={() => dismiss(x.id)} data-testid="toast-close">
+                <X size={15} />
+              </button>
+            </Tooltip>
+          )}
         </div>
-      ))}
+        )
+      })}
     </div>
   )
 }

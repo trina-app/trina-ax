@@ -22,7 +22,7 @@ import clsx from 'clsx'
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePause, History, Info, Loader2, MessagesSquare, Paperclip, Play, Shapes, Square } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, answerEndsInFailure, chatErrorReason, ERROR_MESSAGES, hideThreadRef, isDefaultErrorMessage, sideQuoteOf, skillLabel, type Attachment, type EngineId, type ReplyQuote, type SideQuote, type UserRef } from '@mycel/shared/api'
+import { DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, answerEndsInFailure, chatErrorReason, ERROR_MESSAGES, hideThreadRef, isDefaultErrorMessage, sideQuoteOf, skillLabel, type Attachment, type CommentSummary, type EngineId, type ReplyQuote, type SideQuote, type UserRef } from '@mycel/shared/api'
 import { chatFileUrl, fileUrl, startDownload, thumbnailUrl } from '../../lib/api'
 import { answerHtml } from '../LazyMarkdown'
 import { formAnswers } from '../../lib/skillForm'
@@ -78,6 +78,7 @@ import { PersonButton } from '../PersonCard'
 import { chatMentionTokens } from './ChatMentionMenu'
 import { useRooms } from '../../store/rooms'
 import { roomsHiddenFor } from '../../lib/teamChat'
+import { SENDER_NAME } from '../messages/senderName'
 import { SendHere, SendHereNote, type SentHere } from '../rooms/SendHere'
 import { ActionIcon, MessageActions, MessageActionSheet, useMessagePress, type MessageAction } from '../messages/MessageActions'
 import { keepThreadRef, shownQuestion, type SendTarget } from '../../lib/sideChatSend'
@@ -101,10 +102,10 @@ import { itemImage, teamFileLink } from '../../lib/fileMenu'
 import { useFileMenu } from '../FileMenu'
 import { ThreadLine } from '../ThreadLine'
 import { capBlankLines } from '../../lib/blankLines'
-import { GroupHead, MoreMenu, QuoteBlock, ReplyButton } from './GroupChat'
-import { formatTime as formatClock } from '../../lib/format'
+import { QuoteBlock } from './GroupChat'
+import { CommentLine } from './Comments'
 import { aiName } from '../../lib/tabs'
-import { AiMark } from '../rooms/AiFace'
+import { SendUploadChips } from './SendUploadChips'
 
 /** One tile per file in an answer (QA rerun E: the same file showed as three identical tiles when the AI attached it
  * again, once per change): the same attachment id, or a tile that would look the same (name, size and kind), once, the
@@ -238,7 +239,7 @@ export function AttachmentView({ a, align = 'end', chatId }: { a: Attachment; al
   )
 }
 
-/** A group chat's question: its "@" people and "@Trina" in the same orange as a room's message (QA 12-10 item 9) */
+/** A question: its "@" people and "@Trina" in the same orange as a room's message (QA 12-10 item 9) */
 export interface TextMarks { mentioned: { id: string; name: string }[]; meId: string }
 function MarkedText({ text, marks }: { text: string; marks: TextMarks }) {
   const t = useT()
@@ -391,7 +392,7 @@ export function MessageAuthor({ author }: { author: UserRef | null }) {
   const user = listed && { ...listed, name: nameOf(listed) ?? listed.name, avatarVersion: listed.avatarVersion ?? (listed.id === me?.user.id ? me.user.avatarVersion : undefined) }
   return (
     <div className="-mb-1 flex max-w-[85%] min-w-0 items-center gap-1.5 sm:max-w-[80%]" data-testid="message-author-row">
-      <span className="min-w-0 truncate text-xs font-medium text-muted" data-testid="message-author">
+      <span className={clsx('min-w-0 truncate text-xs text-muted', SENDER_NAME)} data-testid="message-author">
         {user ? user.name : t('rooms.goneUser')}
       </span>
       {user ? <Avatar user={user} size={20} /> : <span aria-hidden className="size-5 shrink-0 rounded-full bg-hover" data-testid="message-author-unknown" />}
@@ -434,12 +435,11 @@ function CardAnswerLine({ m, showAuthor, busy, onSelectBranch }: { m: ViewMessag
   )
 }
 
-/** `showAuthor`: a shared chat, every question shows who asked (MessageAuthor); `canEdit` false: not mine to edit (a
- * shared chat); `sideChat`: a room's side chat, whose questions may quote a room message or file (UserText). `group`: a
- * shared chat drawn as a group chat (docs/decisions/20261210-shared-chat-group-chat.md): mine on the right, someone
- * else's on the left under their face and name, each with the ✦ tag of a message to Trina; `onReply` (답장) and
- * `onJump` (a tap on its quote) */
-export function UserMessage(props: { m: ViewMessage; chatId: string; busy: boolean; onEdit: (m: ViewMessage, text: string) => void; onSelectBranch: (id: string) => void; showAuthor?: boolean; canEdit?: boolean; sideChat?: boolean; group?: { mine: boolean }; onReply?: (m: ViewMessage) => void; onJump?: (q: ReplyQuote) => void }) {
+/** One question, the same in every chat (private, shared, project: docs/decisions/20261211-one-chat-stream.md): on the
+ * right in the bubble. `showAuthor`: someone else asked it (a shared chat), so their name and face sit above it
+ * (MessageAuthor); `canEdit` false: not mine to edit (a shared chat); `sideChat`: a room's side chat, whose questions may
+ * quote a room message or file (UserText); `onJump`: a tap on an old reply's quote */
+export function UserMessage(props: { m: ViewMessage; chatId: string; busy: boolean; onEdit: (m: ViewMessage, text: string) => void; onSelectBranch: (id: string) => void; showAuthor?: boolean; canEdit?: boolean; sideChat?: boolean; onJump?: (q: ReplyQuote) => void }) {
   const { m } = props
   if (m.cardAnswer && !m.local) return <CardAnswerLine m={m as ViewMessage & { cardAnswer: NonNullable<ViewMessage['cardAnswer']> }} showAuthor={!!props.showAuthor} busy={props.busy} onSelectBranch={props.onSelectBranch} />
   if (m.resumed && !m.local) return <ResumedLine m={m} busy={props.busy} onSelectBranch={props.onSelectBranch} />
@@ -459,9 +459,9 @@ function ResumedLine({ m, busy, onSelectBranch }: { m: ViewMessage; busy: boolea
   )
 }
 
-function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = false, canEdit = true, sideChat = false, group, onReply, onJump }: Parameters<typeof UserMessage>[0]) {
+function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = false, canEdit = true, sideChat = false, onJump }: Parameters<typeof UserMessage>[0]) {
   const t = useT()
-  // a group chat's question: the people it mentions by their names now (orange, as a room's message), and me
+  // a question's "@" people by their names now (orange, as a room's message), and me
   const nameOf = useNameOf()
   const meIdOf = useMe()?.user.id ?? ''
   const [editing, setEditing] = useState(false)
@@ -481,6 +481,12 @@ function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = 
   }
   const resend = useChats((s) => s.resend)
   const discard = useChats((s) => s.discardLocal)
+  // sent while its files were still uploading (docs/decisions/20261210-send-while-uploading.md): their chips, and what
+  // a failed one offers
+  const uploads = m.local?.uploads ?? []
+  const uploadChips = uploads.length > 0 && (
+    <SendUploadChips ids={uploads} align="end" onRemove={(id) => void useChats.getState().dropUpload(chatId, m.id, id)} />
+  )
   const long = m.content.length > 1200 || m.content.split('\n').length > 18
   const [open, setOpen] = useState(!long)
   const run = useFormRun(m.content)
@@ -494,7 +500,6 @@ function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = 
   // pasted into a new message they would count as typed (server/src/chat/typed-text.ts, Message.ownText)
   const copied = m.ownText !== undefined ? m.ownText : shown
   const actions: MessageAction[] = !m.local && !editing ? [
-    ...(onReply ? [{ id: 'reply' as const, label: t('chat.group.reply'), run: () => onReply(m), testId: 'message-reply', menuTestId: 'side-message-reply' }] : []),
     ...(copied ? [{ id: 'copy' as const, label: t('common.copy'), copy: { text: () => copied }, testId: 'user-message-copy', menuTestId: 'side-message-copy' }] : []),
     ...(canEdit ? [{ id: 'edit' as const, label: t('chat.edit'), run: startEdit, testId: 'edit-message', menuTestId: 'side-message-edit' }] : []),
   ] : []
@@ -502,17 +507,7 @@ function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = 
   // someone else's file from their computer that I may not open is left out (the server leaves it out too): never a
   // nameless "0 B" tile (QA TC-2022). A team file I may not open still says "unavailable"
   const shownAttachments = m.attachments.filter((a) => !(a.unavailable && a.source !== 'team'))
-  return (
-    <div className={clsx('group flex min-w-0 flex-col gap-2', group && !group.mine ? 'items-start' : 'items-end', press.box)} data-testid="user-message" data-message-id={m.id} data-selecting={press.selecting ? '' : undefined} data-mine={group?.mine ? '' : undefined} {...press.bind}>
-      {group ? <GroupHead author={m.author} at={m.createdAt} mine={group.mine} toAi /> : showAuthor && <MessageAuthor author={m.author} />}
-      {shownAttachments.length > 0 && (
-        <div className={clsx('flex max-w-[85%] flex-wrap items-end gap-2', group && !group.mine ? 'justify-start' : 'justify-end')}>
-          {shownAttachments.map((a) => (
-            <AttachmentView key={a.id} a={a} chatId={chatId} />
-          ))}
-        </div>
-      )}
-      {editing ? (
+  const editForm = (
         <form
           className="w-full max-w-[85%] rounded-2xl border border-field-border bg-surface p-2 has-[textarea:focus]:border-accent has-[textarea:focus]:ring-1 has-[textarea:focus]:ring-accent"
           onSubmit={(e) => {
@@ -552,13 +547,71 @@ function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = 
             </Button>
           </div>
         </form>
-      ) : run ? (
+  )
+  // on its way, waiting for the connection or an update, or not sent
+  const status = (
+    <>
+      {m.local?.state === 'sending' && m.local.offline && !m.local.updating ? (
+        // no connection (QA 12-03 #38; the rooms' bubble since #971): it goes by itself once the connection is back
+        // (store/chats.ts deliver), and Cancel lets it go instead
+        <span className={'flex flex-wrap items-center justify-end gap-2 text-xs'} role="status" data-testid="send-waiting-connection">
+          <span className="text-muted">{t('rooms.sendWhenOnline')}</span>
+          <Button size="sm" variant="ghost" onClick={() => discard(chatId, m.id)} data-testid="send-cancel">
+            {t('common.cancel')}
+          </Button>
+        </span>
+      ) : m.local?.state === 'sending' && (
+        // while Trina is updating it waits and goes by itself when the server is back (store/chats.ts deliver); files
+        // still uploading: it goes once they are up
+        <span className="flex items-center gap-1 text-xs text-faint" role="status" data-testid={m.local.updating ? 'send-waiting-update' : uploads.length || m.local.afterUploads ? 'send-waiting-uploads' : undefined}>
+          <Loader2 size={12} className="shrink-0 animate-spin" aria-hidden /> {m.local.updating ? t('conn.updatingUnsent') : uploads.length ? t('chat.sendsAfterUpload') : m.local.afterUploads ? t('chat.sendsAfterAbove') : t('chat.sending')}
+        </span>
+      )}
+      {m.local?.state === 'failed' && (
+        <span className={clsx('flex flex-wrap items-center justify-end gap-2 text-xs', m.local.limit ? 'text-muted' : 'text-danger')} role={m.local.limit ? 'status' : 'alert'} data-testid="send-failed" data-limit={m.local.limit || undefined}>
+          {m.local.limit ? <CirclePause size={13} aria-hidden /> : <AlertTriangle size={13} aria-hidden />} {t('chat.notSent')}
+          {m.local.error && <span className={'basis-full text-right'}>{m.local.error}</span>}
+          {m.local.uploadFailed ? (
+            // a file failed to upload: no turn started; upload it again, or send the message without it
+            <>
+              <button type="button" className="font-medium underline" onClick={() => void useChats.getState().retryUploads(chatId, m.id)} data-testid="send-upload-retry">
+                {t('chat.uploadRetry')}
+              </button>
+              <button type="button" className="underline" onClick={() => void useChats.getState().sendWithoutFailed(chatId, m.id)} data-testid="send-without-file">
+                {t('chat.sendWithoutFile')}
+              </button>
+            </>
+          ) : (
+            <button type="button" className="font-medium underline" onClick={() => void resend(chatId, m.id)}>
+              {t('chat.sendAgain')}
+            </button>
+          )}
+          <button type="button" className="text-faint underline" onClick={() => discard(chatId, m.id)}>
+            {t('common.delete')}
+          </button>
+        </span>
+      )}
+    </>
+  )
+  const marks = m.mentions?.length ? { mentioned: m.mentions.map((id) => ({ id, name: nameOf({ id, name: '' }) ?? '' })).filter((x) => x.name), meId: meIdOf } : undefined
+  return (
+    <div className={clsx('group flex min-w-0 flex-col items-end gap-2', press.box)} data-testid="user-message" data-message-id={m.id} data-selecting={press.selecting ? '' : undefined} {...press.bind}>
+      {showAuthor && <MessageAuthor author={m.author} />}
+      {shownAttachments.length > 0 && (
+        <div className="flex max-w-[85%] flex-wrap items-end justify-end gap-2">
+          {shownAttachments.map((a) => (
+            <AttachmentView key={a.id} a={a} chatId={chatId} />
+          ))}
+        </div>
+      )}
+      {uploadChips}
+      {editing ? editForm : run ? (
         <FormRun run={run} sending={!!m.local} />
       ) : (
         m.content && (
-          <div className={clsx('max-w-[85%] min-w-0 rounded-[1.125rem] px-3.5 py-2.5 text-reading leading-reading sm:max-w-[80%]', group && !group.mine ? 'bg-subtle' : 'bg-bubble', m.local && 'opacity-70')} data-testid="user-text">
+          <div className={clsx('max-w-[85%] min-w-0 rounded-[1.125rem] bg-bubble px-3.5 py-2.5 text-reading leading-reading sm:max-w-[80%]', m.local && 'opacity-70')} data-testid="user-text">
             {m.replyTo && <QuoteBlock q={m.replyTo} onJump={onJump} className="mb-1.5" />}
-            <UserText content={m.content} clamp={!open} quotes={sideChat} marks={group ? { mentioned: (m.mentions ?? []).map((id) => ({ id, name: nameOf({ id, name: '' }) ?? '' })).filter((x) => x.name), meId: meIdOf } : undefined} />
+            <UserText content={m.content} clamp={!open} quotes={sideChat} marks={marks} />
             {long && (
               <button type="button" onClick={() => setOpen((v) => !v)} className="mt-1 text-xs font-medium text-muted select-none hover:text-ink">
                 {open ? t('chat.showLess') : t('chat.showAll')}
@@ -567,33 +620,7 @@ function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = 
           </div>
         )
       )}
-      {m.local?.state === 'sending' && m.local.offline && !m.local.updating ? (
-        // no connection (QA 12-03 #38; the rooms' bubble since #971): it goes by itself once the connection is back
-        // (store/chats.ts deliver), and Cancel lets it go instead
-        <span className="flex flex-wrap items-center justify-end gap-2 text-xs" role="status" data-testid="send-waiting-connection">
-          <span className="text-muted">{t('rooms.sendWhenOnline')}</span>
-          <Button size="sm" variant="ghost" onClick={() => discard(chatId, m.id)} data-testid="send-cancel">
-            {t('common.cancel')}
-          </Button>
-        </span>
-      ) : m.local?.state === 'sending' && (
-        // while Trina is updating it waits and goes by itself when the server is back (store/chats.ts deliver)
-        <span className="flex items-center gap-1 text-xs text-faint" role="status" data-testid={m.local.updating ? 'send-waiting-update' : undefined}>
-          <Loader2 size={12} className="shrink-0 animate-spin" aria-hidden /> {m.local.updating ? t('conn.updatingUnsent') : t('chat.sending')}
-        </span>
-      )}
-      {m.local?.state === 'failed' && (
-        <span className={clsx('flex flex-wrap items-center justify-end gap-2 text-xs', m.local.limit ? 'text-muted' : 'text-danger')} role={m.local.limit ? 'status' : 'alert'} data-testid="send-failed" data-limit={m.local.limit || undefined}>
-          {m.local.limit ? <CirclePause size={13} aria-hidden /> : <AlertTriangle size={13} aria-hidden />} {t('chat.notSent')}
-          {m.local.error && <span className="basis-full text-right">{m.local.error}</span>}
-          <button type="button" className="font-medium underline" onClick={() => void resend(chatId, m.id)}>
-            {t('chat.sendAgain')}
-          </button>
-          <button type="button" className="text-faint underline" onClick={() => discard(chatId, m.id)}>
-            {t('common.delete')}
-          </button>
-        </span>
-      )}
+      {status}
       {!m.local && !editing && (
         // phones: the branch switch stays in sight; without one the row takes no room until the tap
         <div className={clsx('flex items-center gap-1 select-none', ON_HOVER, !branched && IN_SHEET)} data-testid="message-actions">
@@ -728,9 +755,15 @@ export function AssistantMessage({
   canSuggest: canSuggestHere = true,
   onThread,
   reportConversation = false,
-  group,
+  comments,
+  onNewChat,
+  newChatInRow = true,
+  resumedAfter = false,
 }: {
   m: ViewMessage
+  /** the server's own continue follows this answer (Message.resumed): its quiet line says it, so this answer shows no
+   * cut-off line of its own (one line, not two) */
+  resumedAfter?: boolean
   chatId: string
   isLast: boolean
   busy: boolean
@@ -762,10 +795,15 @@ export function AssistantMessage({
    * group chat: docs/decisions/20261210-shared-chat-group-chat.md): its line opens it. No new threads: no "Reply in
    * thread" any more. Absent: no line (a chat of one person, a room's side chat) */
   onThread?: (focus: boolean) => void
-  /** a shared chat drawn as a group chat (docs/decisions/20261210-shared-chat-group-chat.md): "✦ Trina · time · for
-   * <asker>" above the answer, and under it 복사 · 답장 · ⋯ (싫어요, 새 채팅으로 and the rest). `asker`: who asked; `onReply`:
-   * a reply to this answer (it asks Trina); `onNewChat`: a chat only I see that goes on from this answer */
-  group?: { asker: UserRef | null; onReply?: () => void; onNewChat?: () => void }
+  /** a shared chat's comments under this answer (docs/decisions/20261211-comments-under-answers.md): the line under it
+   * and 댓글 달기 in a phone's long press. The answer itself is drawn as in any chat
+   * (docs/decisions/20261211-one-chat-stream.md). Absent: a chat of one person */
+  comments?: { summary?: CommentSummary; onComment?: (write: boolean) => void }
+  /** a chat that goes on from this answer (새 채팅으로; in a shared chat one only I see): in the long-press sheet of
+   * every chat, in the action row where `newChatInRow` (a shared chat's; the private chat's row is left as it is until
+   * the owner decides that row, phone review 12-11) */
+  onNewChat?: () => void
+  newChatInRow?: boolean
   /** 👎's sheet may offer "이 답변과 질문 함께 보내기": my own question in my own chat of one person (not shared, not in a
    * project, not a side chat; docs/decisions/20261126-problem-reports.md). The server checks it again. */
   reportConversation?: boolean
@@ -876,9 +914,10 @@ export function AssistantMessage({
   // the answer's actions, in the row (a computer, the newest answer on a phone) and in the long-press sheet: the same
   // ones with the same icons (components/messages/MessageActions.tsx); the sheet leaves out what cannot run now
   const copyAction: MessageAction[] = m.content ? [{ id: 'copy', label: t('chat.copyAnswer'), copy: { text: () => m.content, html: () => answerHtml(m.content) }, menuTestId: 'side-answer-copy' }] : []
-  // a group chat: 답장 (it asks Trina) on a finished answer, and a chat only I see that goes on from it
-  const replyAction: MessageAction[] = group?.onReply && !streaming && !m.local ? [{ id: 'reply', label: t('chat.group.reply'), run: group.onReply, testId: 'answer-reply', menuTestId: 'answer-sheet-reply' }] : []
-  const newChatAction: MessageAction[] = group?.onNewChat && (m.status === 'done' || m.status === 'stopped') ? [{ id: 'newChat', label: t('chat.group.newChat'), run: group.onNewChat, testId: 'answer-new-chat', menuTestId: 'answer-sheet-new-chat' }] : []
+  // a shared chat: 댓글 달기 (docs/decisions/20261211-comments-under-answers.md): text under the answer (CommentLine), and
+  // first in a phone's long press; and a chat only I see that goes on from this answer
+  const commentAction: MessageAction[] = comments?.onComment && !streaming && !m.local ? [{ id: 'comment', label: t('chat.comments.add'), run: () => comments.onComment!(true), testId: 'answer-comment', menuTestId: 'answer-sheet-comment' }] : []
+  const newChatAction: MessageAction[] = onNewChat && (m.status === 'done' || m.status === 'stopped') ? [{ id: 'newChat', label: t('chat.group.newChat'), run: onNewChat, testId: 'answer-new-chat', menuTestId: 'answer-sheet-new-chat' }] : []
   // send to a room: a finished answer to a room I am in, as my message (ShareToRoom); a room's side chat has its own
   // one-click send under the answer instead (SendHere)
   const shareAction: MessageAction[] = shareable && sendable && !sendHere && !noRoomToSend ? [{ id: 'sendToChat', label: t('chat.shareToRoom'), run: () => setSharing(true), testId: 'share-to-room', menuTestId: 'answer-sheet-share' }] : []
@@ -891,15 +930,12 @@ export function AssistantMessage({
   const retryAction: MessageAction[] = canRetry ? [{ id: 'regenerate', label: t('chat.regenerate'), run: () => onRegenerate(m), disabled: busy, testId: 'regenerate', menuTestId: 'side-answer-regenerate' }] : []
   // a guest has no skills (docs/DECISIONS.md "Guests: only what they were invited to")
   const suggestAction: MessageAction[] = canSuggest && !guest && finished ? [{ id: 'suggestSkill', label: t('suggest.button'), run: () => setSuggesting(true), testId: 'suggest-skill', menuTestId: 'side-answer-suggest' }] : []
-  const reportAction: MessageAction[] = reportable ? [{ id: 'report', label: t(group ? 'chat.group.dislike' : 'problemReport.thumbsDown'), run: openReport, testId: 'report-answer', menuTestId: 'side-answer-report' }] : []
-  const rowMore = [...shareAction, ...slackAction, ...retryAction, ...suggestAction, ...reportAction]
-  // a group chat's ⋯: 싫어요 and 새 채팅으로 first (the mockup's order), then what the answer had
-  const groupMore = [...reportAction, ...newChatAction, ...shareAction, ...slackAction, ...retryAction, ...suggestAction]
+  const reportAction: MessageAction[] = reportable ? [{ id: 'report', label: t('problemReport.thumbsDown'), run: openReport, testId: 'report-answer', menuTestId: 'side-answer-report' }] : []
+  const rowMore = [...shareAction, ...slackAction, ...(newChatInRow ? newChatAction : []), ...retryAction, ...suggestAction, ...reportAction]
+  // the long-press sheet: one set in one order for a private and a shared chat (phone review 12-11)
+  const sheetMore = [...shareAction, ...slackAction, ...newChatAction, ...retryAction, ...suggestAction, ...reportAction]
   // (not while an answer runs: the row's retry is off then, and the sheet leaves it out)
-  const sheetActions: MessageAction[] = streaming ? [] : group
-    // a phone's long press in a group chat: 답장 · 새 채팅으로 · 복사 first (the mockup), then the rest
-    ? [...replyAction, ...newChatAction, ...copyAction, ...(m.content ? [{ id: 'selectText' as const, label: t('messages.selectText'), run: press.selectText, menuTestId: 'message-select-text' }] : []), ...[...reportAction, ...shareAction, ...slackAction, ...retryAction, ...suggestAction].filter((a) => !a.disabled)]
-    : [...copyAction, ...(m.content ? [{ id: 'selectText' as const, label: t('messages.selectText'), run: press.selectText, menuTestId: 'message-select-text' }] : []), ...rowMore.filter((a) => !a.disabled)]
+  const sheetActions: MessageAction[] = streaming ? [] : [...commentAction, ...copyAction, ...(m.content ? [{ id: 'selectText' as const, label: t('messages.selectText'), run: press.selectText, menuTestId: 'message-select-text' }] : []), ...sheetMore.filter((a) => !a.disabled)]
 
   // the answer's Undo (stepUndo.tsx): what it did that can be taken back (a memory, a skill, the trash), the person's own
   // answer only, once it ended; in sight next to its actions, also on an older answer and on a phone (audit A #4)
@@ -942,7 +978,6 @@ export function AssistantMessage({
     <div className={clsx('group', press.box)} data-testid="assistant-message" data-message-id={m.id} data-status={m.status} aria-busy={streaming} data-selecting={press.selecting ? '' : undefined} {...press.bind}>
       {/* the model that answered is the sheet's title */}
       <MessageActionSheet signal={press.signal} actions={sheetActions} title={answeredBy ?? undefined} testId="side-message-menu" />
-      {group && <AnswerHead at={m.createdAt} asker={group.asker} />}
       <div className="min-w-0 text-reading">
         {switchedFrom && m.engine && (
           <div className="mb-3 flex items-center gap-2 text-xs text-faint">
@@ -1025,7 +1060,7 @@ export function AssistantMessage({
               </Button>
             )}
           </div>
-        ) : (
+        ) : !resumedAfter && (
           <p className="mt-2 flex items-center gap-1.5 text-xs text-faint" data-testid="answer-cut-off" data-cause={cutOff}>
             <CirclePause size={11} className="shrink-0" aria-hidden />
             {t(cutOff === 'update' ? 'chat.cutOff.update' : 'chat.cutOff.restart')}
@@ -1084,6 +1119,9 @@ export function AssistantMessage({
             </span>
           </p>
         )}
+        {/* a shared chat: right under the answer, the comments under it (grey; orange while some are unread), or Comment
+            on hover with none; the line opens them */}
+        {comments?.onComment && !streaming && !m.local && <CommentLine summary={comments.summary} onOpen={comments.onComment} />}
         {!streaming && (
           // phones: an older answer's actions and model name are in its long-press sheet, its branch switch stays in sight;
           // without one the row takes no room
@@ -1093,9 +1131,6 @@ export function AssistantMessage({
           <div className={clsx('mt-1.5 -ml-1.5 flex flex-wrap items-center gap-1 select-none max-md:gap-0', !isLast && !undoScope && ON_HOVER, inSheet && !branched && !sendHereOn && !undoScope && IN_SHEET)} data-testid="answer-actions">
             {undoScope && <AnswerUndo steps={m.steps} scope={undoScope} />}
             <MessageActions layout="row" actions={copyAction} className={clsx('flex items-center gap-1 max-md:gap-0 md:contents', inSheet && IN_SHEET)} testId="answer-actions-tap" />
-            {/* a group chat: Reply as a word, the rest under ⋯ (docs/decisions/20261210-shared-chat-group-chat.md) */}
-            {group?.onReply && replyAction.length > 0 && <span className={clsx('flex items-center md:contents', inSheet && IN_SHEET)}><ReplyButton label={t('chat.group.reply')} onClick={group.onReply} testId="answer-reply" /></span>}
-            {group && groupMore.length > 0 && <span className={clsx('flex items-center md:contents', inSheet && IN_SHEET)}><MoreMenu actions={groupMore} testId="answer-more" /></span>}
             {/* a room's side chat sends the answer to its room or the asked message's thread with one click (SendHere), in
                 sight in its panel on a phone too */}
             {sendHereOn && (
@@ -1103,8 +1138,9 @@ export function AssistantMessage({
                 <SendHere chatId={chatId} answerId={m.id} roomId={sendHere!.roomId} target={sendHere!.target} onView={sendHere!.onView} />
               </span>
             )}
-            {!group && <MessageActions layout="row" actions={rowMore} className={clsx('flex items-center gap-1 max-md:gap-0 md:contents', inSheet && IN_SHEET)} testId="answer-actions-tap-more" />}
+            <MessageActions layout="row" actions={rowMore} className={clsx('flex items-center gap-1 max-md:gap-0 md:contents', inSheet && IN_SHEET)} testId="answer-actions-tap-more" />
             <BranchNav m={m} onSelect={onSelectBranch} disabled={busy} />
+            {/* the model that answered */}
             {(m.model || m.engine) && !(m.status === 'error' && reason === 'engine_start_failed') && <AnsweredBy m={m} className={clsx(inSheet && IN_SHEET)} />}
           </div>
         )}
@@ -1117,22 +1153,6 @@ export function AssistantMessage({
         {reporting && <ProblemReportSheet answer={reporting} onClose={() => setReporting(null)} />}
         {sharing && <ShareToRoom chatId={chatId} messageId={m.id} answer={m.content} roomId={shareRoomId} onClose={() => setSharing(false)} />}
       </div>
-    </div>
-  )
-}
-
-/** Above an answer in a group chat: Trina's mark and name, the time it started, and who it answers */
-function AnswerHead({ at, asker }: { at: string; asker: UserRef | null }) {
-  const t = useT()
-  const locale = useLocale()
-  const nameOf = useNameOf()
-  const who = asker ? nameOf(asker) ?? asker.name : null
-  return (
-    <div className="mb-1.5 flex min-w-0 items-center gap-1.5" data-testid="answer-head">
-      <AiMark place="menu" />
-      <span className="text-sm font-medium text-ink">{aiName(t)}</span>
-      <time dateTime={at} className="shrink-0 text-xs text-faint tabular-nums">{formatClock(at, locale)}</time>
-      {who && <span className="min-w-0 truncate text-xs text-faint" data-testid="answer-for">· {t('chat.group.answerFor', { name: who })}</span>}
     </div>
   )
 }

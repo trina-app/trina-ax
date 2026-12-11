@@ -51,7 +51,7 @@ import { artifactTitle, cardKind, filesPlace, gridSections, useFilesView, type C
 import { folderProjectAction, isProjectsFolder, isProjectsTop, projectFolderOf, projectsByFolder, type FolderProjectAction } from '../lib/projectFolders'
 import { openTeamFile, panelExpandedNow, useSidePanel } from '../lib/sidePanel'
 import { useTeamAttach } from '../lib/useTeamAttach'
-import { cancelUpload, uploadFile } from '../lib/upload'
+import { cancelUpload, uploadErrorText, uploadFile } from '../lib/upload'
 import { addFileUpload, dropFileUpload, dropHandedUploads, patchFileUpload, takeHandedUploads, useFileUploads } from '../lib/fileUploads'
 import { isGuestMe } from '../lib/guests'
 import { SIGNED_OUT } from '../lib/localData'
@@ -94,7 +94,7 @@ import { LoadError } from '../components/LoadError'
 import { Tooltip } from '../components/Tooltip'
 import { newChatPath } from '../lib/newChat'
 import { PhoneFilesHome, TEAM_ROOT_ON_PHONE } from '../components/panels/FilesPanel'
-import { stackNow } from '../lib/screenHistory'
+import { openOnAi, stackNow } from '../lib/screenHistory'
 import RecentFiles from './RecentFiles'
 import SharedFiles from './SharedFiles'
 import { storagePlansAction, storagePlansUrl } from '../components/StoragePlansLink'
@@ -716,7 +716,7 @@ function Files() {
           patchFileUpload(item.id, { status: 'uploading', error: undefined, plans: undefined, progress: null, abort: again.abort, retry: undefined })
           sendFile(file, folder, again, plan)
         }
-        patchFileUpload(item.id, { status: 'failed', error: errorText(e, locale, t('error.network')), plans: storagePlansUrl(e), retry })
+        patchFileUpload(item.id, { status: 'failed', error: uploadErrorText(e, locale), plans: storagePlansUrl(e), retry })
       },
     )
   }
@@ -925,7 +925,8 @@ function Files() {
 
   // a file goes into a new chat as an attachment (a team-file reference); a folder is named in the prompt
   const chatAttach = useTeamAttach()
-  const chatWith = (e: FileEntry) => (e.type === 'file' ? chatAttach.askAi([e.path]) : navigate(newChatPath({ prompt: t('files.chatPrompt', { path: e.path }) })))
+  // (on 트리나's tab: a phone in 드라이브 switches to it, screenHistory.openOnAi)
+  const chatWith = (e: FileEntry) => (e.type === 'file' ? chatAttach.askAi([e.path]) : openOnAi(navigate, me.user.id, newChatPath({ prompt: t('files.chatPrompt', { path: e.path }) })))
   const addToChat = (e: FileEntry) => chatAttach.addToChat([e.path])
 
   // ---------------- drag and drop ----------------
@@ -1716,7 +1717,9 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
         {aiOff && <span data-testid="file-download-only"><Badge>{t('files.downloadOnly')}</Badge></span>}
       </span>
     )
-    const meta = [formatShortDateTime(e.mtime, locale), formatSize(e.size, locale)].join(' · ')
+    // (the list's own date and time, one format for one thing: QA 12-11 the grid said "11월 22일" beside the list's
+    // "2026. 11. 24."; parts kept whole, FileGrid CardMeta)
+    const meta = [formatDateTime(e.mtime, locale), formatSize(e.size, locale)]
     // under the pointer, with the keyboard on it, while open: shown; else only where a pointer can hover
     const onHover = '[@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-within:opacity-100'
     return (
@@ -1753,14 +1756,14 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
             <>
               <FolderMark project={project?.kind === 'open'} dim={dim} />
               <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                <CardName name={name} lines={1} />
+                <CardName name={name} />
                 {badges}
               </span>
             </>
           ) : card === 'artifact' && e.artifact ? (
             <>
               <ArtifactPreview kind={e.artifact.kind} path={e.path} thumb={!aiOff && !dim} dim={dim} />
-              <CardText name={artifactTitle(name)} title={name} meta={[t('files.artifactVersion', { v: e.artifact.version }), formatShortDateTime(e.mtime, locale)].join(' · ')} badges={badges} />
+              <CardText name={artifactTitle(name)} title={name} meta={[t('files.artifactVersion', { v: e.artifact.version }), formatDateTime(e.mtime, locale)]} badges={badges} />
               {flags}
             </>
           ) : card === 'picture' ? (
@@ -1787,7 +1790,7 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
           </span>
         )}
         {!dim && (
-          <span className={clsx('absolute rounded-lg has-[[aria-expanded=true]]:opacity-100', pill ? 'top-1/2 right-1 -translate-y-1/2' : 'top-1.5 right-1.5', (card === 'picture' || card === 'artifact') && 'bg-surface/90 shadow-sm', onHover)}>
+          <span className={clsx('absolute rounded-lg has-[[aria-expanded=true]]:opacity-100', pill ? 'top-1/2 right-1 -translate-y-1/2 bg-inherit' : 'top-1.5 right-1.5', (card === 'picture' || card === 'artifact') && 'bg-surface/90 shadow-sm', onHover)}>
             <MenuButton
               label={t('files.actionsFor', { name: e.name })}
               items={items}
@@ -1795,7 +1798,10 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
               muted
               buttonRef={menuTrigger}
               {...menu.open}
-              buttonClassName="max-md:size-11"
+              // a folder pill's ⋯: as small as it looks, its 44 px tap box drawn around it (touch-hit), so the pill's name
+              // keeps more of its line (FileGrid cardFocusClass; "Presentatio|ns" broke with the 44 px button's room kept)
+              compact={pill}
+              buttonClassName={pill ? undefined : 'max-md:size-11'}
               sheetTitle={name}
               testId="file-menu"
             />
@@ -1911,7 +1917,7 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
           )}
         </button>
       </td>
-      <td className="hidden px-2 py-1.5 text-xs whitespace-nowrap text-muted md:@xl:table-cell">{formatDateTime(e.mtime, locale)}</td>
+      <td className="hidden px-2 py-1.5 text-xs whitespace-nowrap text-muted md:@xl:table-cell" data-testid="file-row-time">{formatDateTime(e.mtime, locale)}</td>
       <td className="hidden px-2 py-1.5 text-right text-xs whitespace-nowrap text-muted md:table-cell">{folder ? '' : formatSize(e.size, locale)}</td>
       <td className="relative px-2 py-1.5 text-right max-md:py-0 max-md:pr-0 max-md:pl-1">
         {/* where a pointer can hover, ⋯ shows on the row's hover or focus; a touch screen (a phone, a tablet) always shows

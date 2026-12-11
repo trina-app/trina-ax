@@ -326,7 +326,7 @@ export function withOneLine(p: CompanyProfileInput): CompanyProfileInput {
 
 const TEXT: Record<'askWebsite' | 'askText' | 'title' | 'badWebsite' | 'oneOf' | 'noAttachments', Record<Locale, string>> = {
   noAttachments: {
-    ko: '회사 소개 초안 대화에는 파일을 붙일 수 없어요. 홈페이지 주소나 글로 보내 주세요.',
+    ko: '회사 소개 초안 채팅에는 파일을 붙일 수 없어요. 홈페이지 주소나 글로 보내 주세요.',
     en: 'Files cannot be attached in a company profile draft chat. Send the website address or text instead.',
     id: 'Berkas tidak bisa dilampirkan di obrolan draf profil perusahaan. Kirim alamat situs web atau teks saja.',
     ja: '会社紹介の下書きの会話にはファイルを添付できません。ホームページのアドレスか文章で送ってください。',

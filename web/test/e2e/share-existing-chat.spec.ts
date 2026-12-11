@@ -7,10 +7,14 @@
 // At 1440 and 390 px wide, with axe on each dialog. The mock (test/mock/server.ts, "프로젝트 멤버와 공유"): "mine-source"
 // in a question reads a note in my own folder, "memory" brings the memory note.
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Browser, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
 import { CSRF_HEADER, uuidv7 } from '@mycel/shared/api'
 import { reset, signIn } from './helpers'
 import { chatList } from './nav'
+
+/** the run a message is in (a group chat draws the rooms' runs: docs/decisions/20261210-group-chat-rooms-look.md) and its head */
+/** who asked: someone else's question has their name above it, as in any chat (docs/decisions/20261211-one-chat-stream.md) */
+const runHead = (m: Locator) => m.getByTestId('message-author')
 
 const BOB = { username: 'bob', password: 'bob password 1' }
 const post = (page: Page, path: string, data: object) => page.request.post(path, { headers: { [CSRF_HEADER]: '1' }, data })
@@ -78,7 +82,9 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(page.getByTestId('toast').filter({ hasText: "'Launch' 프로젝트로 옮겼어요" })).toBeVisible()
       await expect(page.getByRole('dialog')).toHaveCount(0)
       // private: the lock in the header and the full sentence under the box (QA TC-1068)
-      await expect(page.getByTestId('chat-project')).toHaveText('Launch')
+      // (a phone: no project chip in the header, QA 12-11)
+      if (vp.phone) await expect(page.getByTestId('chat-project')).toHaveCount(0)
+      else await expect(page.getByTestId('chat-project')).toHaveText('Launch')
       await expect(page.getByTestId('chat-shared')).toHaveCount(0)
       await expect(page.getByTestId('chat-private')).toHaveAccessibleName('이 채팅은 나만 볼 수 있어요.')
       await expect(seenLine(page)).toContainText('이 채팅은 나만 볼 수 있어요.')
@@ -89,12 +95,14 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(ask.getByTestId('share-chat-cancel')).toBeFocused()
       await ask.getByTestId('share-chat-confirm').click()
       await expect(page.getByTestId('toast').filter({ hasText: '프로젝트 멤버와 공유했어요' })).toBeVisible()
-      // the header's mark and the line under the box, as for any shared chat
-      await expect(page.getByTestId('chat-shared')).toHaveAccessibleName('공유 채팅 · 2명이 볼 수 있어요')
+      // the header's faces of who sees it, as for any group chat (no people mark: plan *-chat-header-faces.md)
+      await expect(page.getByTestId('chat-header-face')).toHaveCount(2)
+      await expect(page.getByTestId('chat-shared')).toHaveCount(0)
       await expect(page.getByTestId('chat-private')).toHaveCount(0)
-      await expect(seenLine(page)).toContainText('2명이 이 채팅을 볼 수 있어요.')
-      // shared now: no move in the menu (and no Share there: it is the header's button)
-      await page.getByTestId('chat-menu').click()
+      // a group chat: no who-sees line under the box (docs/decisions/20261210-group-chat-no-who-sees-line.md)
+      await expect(page.getByText('2명이 이 채팅을 볼 수 있어요.')).toHaveCount(0)
+      // shared now: no move in the menu (and no Share there: it is the header's button; a phone: the ⋯)
+      await page.getByTestId(vp.phone ? 'chat-more' : 'chat-menu').click()
       await expect(page.getByTestId('chat-project-move')).toHaveCount(0)
       await page.keyboard.press('Escape')
 
@@ -107,7 +115,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(row.getByTestId('shared-icon')).toBeVisible()
       await row.click()
       await expect(b.getByTestId('user-message')).toHaveCount(1)
-      await expect(b.getByTestId('user-message').getByTestId('message-author')).toHaveText('Olga')
+      await expect(runHead(b.getByTestId('user-message'))).toContainText('Olga')
       await expect(b.getByTestId('composer-input')).toBeEditable()
       await b.context().close()
     })
@@ -139,7 +147,9 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       // Enter on the focused 취소: nothing shared
       await page.keyboard.press('Enter')
       await expect(page.getByRole('dialog')).toHaveCount(0)
-      await expect(page.getByTestId('chat-project')).toHaveText('Launch')
+      // (a phone: no project chip in the header, QA 12-11)
+      if (vp.phone) await expect(page.getByTestId('chat-project')).toHaveCount(0)
+      else await expect(page.getByTestId('chat-project')).toHaveText('Launch')
       await expect(page.getByTestId('chat-shared')).toHaveCount(0)
       await expect(page.getByTestId('chat-private')).toBeVisible()
       const b = await bob(browser)
@@ -195,7 +205,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(page.getByTestId('chat-shared')).toHaveCount(0)
       await ask.getByTestId('share-chat-confirm').click()
       await expect(page.getByTestId('toast').filter({ hasText: '프로젝트 멤버와 공유했어요' })).toBeVisible()
-      await expect(page.getByTestId('chat-shared')).toBeVisible()
+      await expect(page.getByTestId('chat-header-people')).toBeVisible()
     })
 
     test('the title menu shares a private chat already in the project: the confirm, then shared; Bob sees it', async ({ page, browser }) => {
@@ -207,7 +217,9 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       const before = await privateChat(page, 'mine-source 메모 정리해 줘', quiet)
       await page.goto(`/c/${before}`)
       await expect(page.getByTestId('assistant-message')).toHaveAttribute('data-status', 'done')
-      await expect(page.getByTestId('chat-project')).toHaveText('Launch')
+      // (a phone: no project chip in the header, QA 12-11)
+      if (vp.phone) await expect(page.getByTestId('chat-project')).toHaveCount(0)
+      else await expect(page.getByTestId('chat-project')).toHaveText('Launch')
       const item = page.getByTestId('chat-share')
       // one Share for both kinds of sharing (docs/DECISIONS.md "Chats shared with people and groups"), in the header
       await expect(item).toHaveAccessibleName('공유')
@@ -224,13 +236,14 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await again.getByTestId('share-chat-confirm').click()
       await expect(page.getByTestId('toast').filter({ hasText: '프로젝트 멤버와 공유했어요' })).toBeVisible()
       await expect(page.getByRole('dialog')).toHaveCount(0)
-      await expect(page.getByTestId('chat-shared')).toBeVisible()
-      await expect(seenLine(page)).toContainText('2명이 이 채팅을 볼 수 있어요.')
+      await expect(page.getByTestId('chat-header-people')).toBeVisible()
+      // a group chat: no who-sees line under the box (docs/decisions/20261210-group-chat-no-who-sees-line.md)
+      await expect(page.getByText('2명이 이 채팅을 볼 수 있어요.')).toHaveCount(0)
       await audit(page, 'shared chat after sharing')
       const b = await bob(browser)
       await b.goto(`/c/${before}`)
-      await expect(b.getByTestId('user-message').getByTestId('message-author')).toHaveText('Olga')
-      await expect(b.getByTestId('chat-shared')).toBeVisible()
+      await expect(runHead(b.getByTestId('user-message'))).toContainText('Olga')
+      await expect(b.getByTestId('chat-header-people')).toBeVisible()
       await b.context().close()
     })
   })

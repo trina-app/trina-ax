@@ -64,7 +64,7 @@ import { copyOffLoop } from '../files/copy-off-loop'
 
 export const TEXT = {
   redirectEcho: {
-    ko: "AI가 저장하려는 주소가 다른 주소로 넘어가는데, 넘어가는 주소에 AI가 이 대화에서 앞서 보낸 내용이 들어 있어요. 내 정보가 새어 나가지 않는지 확인해 주세요.\n\n{url}",
+    ko: "AI가 저장하려는 주소가 다른 주소로 넘어가는데, 넘어가는 주소에 AI가 이 채팅에서 앞서 보낸 내용이 들어 있어요. 내 정보가 새어 나가지 않는지 확인해 주세요.\n\n{url}",
     en: "The address the AI is saving from sends it on to another one, and that address contains something the AI sent earlier in this chat. Check that it doesn't leak your information.\n\n{url}",
     id: "Alamat yang ingin disimpan AI meneruskannya ke alamat lain, dan alamat itu memuat sesuatu yang dikirim AI sebelumnya di obrolan ini. Pastikan informasi Anda tidak bocor.\n\n{url}",
     ja: "AIが保存しようとしているアドレスは別のアドレスに転送されます。転送先のアドレスには、この会話でAIが先に送った内容が含まれています。あなたの情報が漏れないか確認してください。\n\n{url}",

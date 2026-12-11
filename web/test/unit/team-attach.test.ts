@@ -27,6 +27,18 @@ describe('teamAttach', () => {
     expect(draftChatIfAny('alice', 'new')).toBeNull()
   })
 
+  test('on a phone (a `cameFrom` given) only the chat the screen came from: never the last chat of another screen', () => {
+    rememberChat('alice', 'chat-old')
+    expect(currentChatTarget('alice')).toBe('chat-old')
+    expect(currentChatTarget('alice', null)).toBeNull()
+    expect(currentChatTarget('alice', 'chat-below')).toBe('chat-below')
+    expect(addToCurrentChat('alice', ['shared/a.md'], () => {}, null)).toBeNull()
+    const went: string[] = []
+    void addToCurrentChat('alice', ['shared/a.md'], (to) => went.push(to), 'chat-below')
+    expect(went).toEqual(['/c/chat-below'])
+    forgetTeamAttach()
+  })
+
   test('a patch to a chip goes to the composer showing the draft now', () => {
     writeStash('alice', 'c2', [{ id: 'u1', status: 'uploading' }])
     const seen: unknown[] = []

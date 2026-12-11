@@ -964,7 +964,7 @@ export class Notifications {
     }
     if (row.event_type === 'project.joined') {
       const a = this.ctx.db.query("SELECT actor_id, detail FROM audit_log WHERE id = ? AND action = 'project.member_gained'").get(Number(row.source_id)) as { actor_id: string | null; detail: string | null } | null
-      let d: { projectId?: string; userId?: string } = {}
+      let d: { projectId?: string; userId?: string; name?: unknown } = {}
       try { d = JSON.parse(a?.detail ?? '{}') } catch {}
       const u = d.userId ? this.ctx.db.query('SELECT name FROM users WHERE id=? AND deleted_at IS NULL').get(d.userId) as { name: string } | null : null
       const pr = d.projectId ? this.ctx.db.query('SELECT id, name, folder_path, trashed_with FROM projects WHERE id = ?').get(d.projectId) as { id: string; name: string; folder_path: string; trashed_with: string | null } | null : null
@@ -974,7 +974,10 @@ export class Notifications {
       const you = !!d.userId && d.userId === row.user_id
       const by = you && a?.actor_id ? this.ctx.db.query('SELECT name FROM users WHERE id=? AND deleted_at IS NULL').get(a.actor_id) as { name: string } | null : null
       return { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: null, link: sees ? 'project' : null, outcome: null,
-        projectJoined: { name: u?.name ?? null, project: sees && pr ? { id: pr.id, name: pr.name } : null, ...(you ? { you: true as const, by: by?.name ?? null } : {}) } }
+        projectJoined: { name: u?.name ?? null, project: sees && pr ? { id: pr.id, name: pr.name } : null,
+          // the person let in: the project's name as they were let in to see it, kept when they no longer see it
+          // (QA 12-11: "프로젝트에 추가됐어요." named nobody and nothing); older rows have none
+          ...(you ? { you: true as const, by: by?.name ?? null, ...(!sees && typeof d.name === 'string' && d.name.trim() ? { projectName: plainLabel(d.name, 120) } : {}) } : {}) } }
     }
     // the name of who joined, while the account is there (a deleted one keeps the entry without a name)
     if (row.event_type === 'team.joined') {
