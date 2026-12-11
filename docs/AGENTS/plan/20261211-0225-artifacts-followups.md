@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-11 02:25
 - Branch: `t3/artifact-followups`
-- Status: in progress
+- Status: done
 - Where: server/src/artifacts, server/src/files, web/src/pages. Why: three gaps left after artifacts phase 1 (#1332)
   (see docs/REPOSITORY-RULES.md)
 - Version impact: minor. Dashboards get a phone layout in the viewer, an artifact inside a shared folder opens in its
@@ -71,4 +71,14 @@ at a time from `/tmp/afu`; the web e2e artifact specs.
 
 ## Result
 
-Filled in at the end.
+Built as planned; decision [20261211-artifacts-followups](../../decisions/20261211-artifacts-followups.md).
+
+- Dashboards: `layoutBoardNarrow` (one tile a row, 720 px wide, drawn by the board's own tile code) and a static page
+  that carries both pages. The KPI unit became a run of the number's line instead of a "fix the gap" tweak: the width
+  table runs 15–30 % wide for figures, so any fixed gap after the measured width drifts.
+- Folder shares: `grantOf` → `folderShareOpens` (through `FolderShares.openChild`), read only; confidential artifacts
+  hidden from the listing and answered as missing (L5). Listing and entry carry the viewer id; the web links to `/a/<id>`.
+- Word charts: `DocChart.colors` → `c:spPr` / `c:dPt`.
+- Differs from the plan: the reader-counter guard (`tests/unit/c-reader-counters.test.ts`) reviews the new `users/`
+  check in `store.ts`; the web mock learned folder-share artifacts and server-drawn pages for the e2e spec and
+  screenshots.
