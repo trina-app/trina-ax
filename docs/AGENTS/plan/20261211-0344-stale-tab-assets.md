@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-11 03:44
 - Branch: `fix/stale-tab-assets`
-- Status: in progress
+- Status: done
 - Where: server/src/routes (component D, web serving). Why: the web app's hashed files are served by the server (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, a bug fix with no API, data or setting change
 
@@ -49,3 +49,6 @@ safe-path check applies to every root. No migration.
 
 ## Result
 
+Built as planned: `olderWebRoots` + `olderAsset` in server/src/routes/web-static.ts, wired in routes/web.ts; tests in
+tests/unit/d-web-older-assets.test.ts. Covers tabs one or more builds behind as long as prune still keeps that build
+(the previous one always; others for an hour). PR: see the branch's pull request into dev.
