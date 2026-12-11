@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-11 03:53
 - Branch: `fix/send-while-uploading-followups`
-- Status: in progress
+- Status: done
 - Where: `web/` (the hand-over store, the chat store, the message view, the message box). Why: small fixes to #1382's
   web change (see docs/REPOSITORY-RULES.md)
 - Version impact: patch. Fixes to an unreleased feature, no API change.
@@ -48,4 +48,6 @@ The touched web unit tests, `bun run typecheck`, `check:i18n`, `check:docs`, `ch
 
 ## Result
 
-Filled in at the end.
+Built as planned: `keepWaitingWords` (store/chats.ts, on `pagehide`), `chat.sendsAfterAbove` in the six languages, the
+empty-send guard in Composer.tsx, the comment in lib/sendUploads.ts. The decision's reload line now says the words go
+back into the draft.

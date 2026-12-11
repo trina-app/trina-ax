@@ -116,3 +116,20 @@ test('the upload\'s chat cannot be made: it stays in the box, the rest is sent',
     expect(readStash<Pending>('-', 'd6').map((f) => f.id)).toEqual([up.id])
   } finally { await m.unmount() }
 })
+
+test('a file alone whose chat cannot be made: nothing is sent (never an empty message), the box keeps it and says why', async () => {
+  const up = chip({ chatId: undefined })
+  writeStash('-', 'd7', [up])
+  const sent: string[] = []
+  const m = await mount(
+    <Composer draftId="d7" sendWhileUploading ensureChat={async () => { throw new Error('offline') }} running={false} engine={{ engine: undefined, model: undefined }} onStop={async () => {}}
+      onSend={async (t: string) => void sent.push(t)} />,
+  )
+  try {
+    await m.click('send')
+    await m.settle(50)
+    expect(sent).toEqual([])
+    expect(readStash<Pending>('-', 'd7').map((f) => f.id)).toEqual([up.id])
+    expect(sendUpload(up.id)).toBeUndefined()
+  } finally { await m.unmount() }
+})

@@ -829,6 +829,7 @@ export const es: Record<MessageKey, string> = {
   'chat.notSentInvalid': 'Este mensaje no se pudo enviar así. Cámbielo un poco y envíelo de nuevo.',
   'chat.sendAgain': "Volver a enviar",
   'chat.sendsAfterUpload': "Se envía cuando terminen de subirse los archivos",
+  'chat.sendsAfterAbove': "Se envía después del mensaje de arriba",
   'chat.uploadFailedNotSent': "{name} no se pudo subir, así que el mensaje no se envió.",
   'chat.uploadRetry': "Volver a subir",
   'chat.sendWithoutFile': "Enviar sin el archivo",

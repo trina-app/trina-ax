@@ -12,7 +12,7 @@ import { optimisticEdits, optimisticPending } from '../lib/optimistic'
 import { waitForUpdate, waitsForUpdate } from '../lib/serverUpdating'
 import { connectionDown, whenConnected } from '../lib/connectionWait'
 import { readUnsentChat, writeUnsentChat, type KeptChatSend } from '../lib/unsentChats'
-import { draftKey } from '../lib/localData'
+import { draftKey, readDraft, writeDraft } from '../lib/localData'
 import { dropUpload, forgetUploads, retryUpload, sendUpload, uploadsSettled } from '../lib/sendUploads'
 import { useSession } from './session'
 import { keepFaces } from '../lib/sharedChat'
@@ -216,6 +216,21 @@ function keepUnsent(chatId: string) {
   const others = readUnsentChat(me, chatId).filter((p) => !ids.has(p.clientMessageId) && !goneHere.has(p.clientMessageId))
   writeUnsentChat(me, chatId, [...mine, ...others])
 }
+/** The page goes (a phone can close a background tab without asking, `pagehide`): a send still waiting for its files,
+ * or behind one that does, is not kept on the device (keepUnsent), so its words go back into its chat's draft when
+ * that draft is empty. The files are gone with the tab; the words are not. */
+export function keepWaitingWords() {
+  const me = myId()
+  if (!me) return
+  const threads = useChats.getState().threads
+  for (const [localId, j] of outbox) {
+    const behind = threads[j.chatId]?.messages.some((m) => m.id === localId && m.local?.afterUploads)
+    if (!j.uploads?.length && !behind) continue
+    if (j.content.trim() && !readDraft(me, j.chatId).trim()) writeDraft(me, j.chatId, j.content)
+  }
+}
+if (typeof window !== 'undefined') window.addEventListener('pagehide', () => keepWaitingWords())
+
 /** a send of this page ended (sent, let go, taken back to wait): gone from the device too */
 function endSend(localId: string) {
   const job = outbox.get(localId)

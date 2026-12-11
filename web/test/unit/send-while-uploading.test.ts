@@ -9,7 +9,8 @@ import { adoptUploads, forgetSendUploads, reportUpload, sendUpload, uploadsSettl
 import { SIGNED_OUT } from '../../src/lib/localData'
 import { isBusy } from '../../src/lib/busy'
 import { readUnsentChat } from '../../src/lib/unsentChats'
-import { useChats } from '../../src/store/chats'
+import { keepWaitingWords, useChats } from '../../src/store/chats'
+import { readDraft, writeDraft } from '../../src/lib/localData'
 import { usePeopleMessages } from '../../src/store/peopleMessages'
 import { useSession } from '../../src/store/session'
 import { useUi } from '../../src/store/ui'
@@ -198,6 +199,26 @@ describe('a message to Trina', () => {
     await tick(10)
     // up, and on its way (offline): kept with its file
     expect(readUnsentChat(ME.id, CHAT)).toMatchObject([{ content: 'with a file', attachments: [{ id: up.id }] }])
+  })
+
+  test('the page goes while it waits (a phone closing a background tab): its words, and those of one behind it, go back into an empty draft', async () => {
+    const id = handOver('big.zip')
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: '이걸로 리서치해 줘', attachments: [], author: ME, uploads: [id] })
+    keepWaitingWords()
+    expect(readDraft(ME.id, CHAT)).toBe('이걸로 리서치해 줘')
+    // a draft with words of its own is never overwritten
+    writeDraft(ME.id, CHAT, 'something new')
+    keepWaitingWords()
+    expect(readDraft(ME.id, CHAT)).toBe('something new')
+    // one behind it, with no files of its own
+    writeDraft(ME.id, CHAT, '')
+    useChats.getState().discardLocal(CHAT, local()!.id)
+    const id2 = handOver('b.zip')
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: '', attachments: [], author: ME, uploads: [id2] })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'and this', attachments: [], author: ME })
+    await tick(5)
+    keepWaitingWords()
+    expect(readDraft(ME.id, CHAT)).toBe('and this')
   })
 
   test('✕ on the only file of a message with nothing else: it goes away, nothing is posted', async () => {
