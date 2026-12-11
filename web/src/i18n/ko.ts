@@ -844,6 +844,7 @@ export const ko = {
   'chat.notSentInvalid': '이 메시지는 이대로 보낼 수 없었어요. 조금 고쳐서 다시 보내 주세요.',
   'chat.sendAgain': '다시 보내기',
   'chat.sendsAfterUpload': '파일이 다 올라가면 보내요',
+  'chat.sendsAfterAbove': '위 메시지가 간 뒤에 보내요',
   'chat.uploadFailedNotSent': '{name} 파일을 올리지 못해서 메시지를 보내지 않았어요.',
   'chat.uploadRetry': '다시 올리기',
   'chat.sendWithoutFile': '파일 없이 보내기',

@@ -46,6 +46,37 @@ describe('profiles', () => {
     for (const bad of [null, 1, 'x', {}, { profile: {} }, { profile: { info_cache: [] } }]) expect(parseLocalState(bad)).toEqual([])
   })
 
+  test('Local State: the name Chrome shows (the Google name for a default or domain name), the folder only when nothing is known', () => {
+    const names = (cache: Record<string, unknown>) => parseLocalState({ profile: { info_cache: cache } }).map((p) => p.name)
+    expect(names({
+      // Chrome's profile menu shows "dion", not the account
+      Default: { name: 'Your Chrome', is_using_default_name: true, user_name: 'dion@x.test', gaia_given_name: 'dion', gaia_name: 'Dion Nam' },
+      // a name the person gave stays, whatever the Google name
+      'Profile 1': { name: 'Work', is_using_default_name: false, user_name: 'dion@acme.test', gaia_given_name: 'dion' },
+      // a managed profile Chrome named after its domain
+      'Profile 2': { name: 'lab.example.edu', user_name: 'mina@lab.example.edu', gaia_given_name: 'Mina' },
+      // no given name: the full Google name
+      'Profile 3': { name: 'Person 3', user_name: 'ann@x.test', gaia_name: 'Ann Lee' },
+      // no Google name: none, so it is named after the account (chromeProfileLabel)
+      'Profile 4': { name: 'Person 4', is_using_default_name: true, user_name: 'bo@x.test' },
+      // not signed in: Chrome's own made-up name, as its menu shows it
+      'Profile 5': { name: 'Person 5', is_using_default_name: true },
+      // nothing at all: the folder
+      'Profile 8': {},
+      'Profile 9': { user_name: 'cy@x.test' },
+    })).toEqual(['dion', 'Work', 'Mina', 'Ann Lee', '', 'Person 5', 'Profile 8', ''])
+  })
+
+  test('Local State: two profiles with one Google name keep their accounts (a request by name stays apart); a name the person gave stays', () => {
+    expect(parseLocalState({ profile: { info_cache: {
+      Default: { name: 'Your Chrome', is_using_default_name: true, user_name: 'dion@home.test', gaia_given_name: 'dion' },
+      'Profile 1': { name: 'Person 2', is_using_default_name: true, user_name: 'dion@work.test', gaia_given_name: 'Dion' },
+      'Profile 2': { name: 'dion', is_using_default_name: false },
+    } } }).map((p) => p.name)).toEqual(['', '', 'dion'])
+    // a Google name only: no account to fall back on, so it keeps it
+    expect(parseLocalState({ profile: { info_cache: { Default: { name: 'Person 1', gaia_name: 'Ann Lee' } } } }).map((p) => p.name)).toEqual(['Ann Lee'])
+  })
+
   test('installed: our id in Preferences or Secure Preferences; disabled, another id or no file is not', () => {
     const root = browserDir({ Default: { ext: [DEV] }, 'Profile 2': { ext: [DEV], secure: true }, 'Profile 3': { ext: ['a'.repeat(32)] }, 'Profile 4': { ext: [DEV], state: 0 } })
     expect(installedId(path.join(root, 'Default'), [DEV])).toBe(DEV)
