@@ -1338,10 +1338,11 @@ export class Integrations {
    * one that does not work is refused, naming it, so that one is reconnected or deleted first. A second one beside a
    * working one (another account) is still allowed; the lists then tell the two apart (web ConnectorRow's line). */
   private noDeadTwin(kind: 'mcp' | 'http', url: string, L: Locale) {
-    // not working: neither connected nor in an error that is only for now (PASSING: a timeout, 429, 5xx), and not one
-    // still waiting for its first sign-in (Add picks that one up above, or it has its own app)
+    // not working: neither connected nor in an error that is only for now (PASSING: a timeout, 429, 5xx). One still
+    // waiting for its first sign-in counts too: an Add that signs in the same way was given that one above, so what is
+    // left here (a key, an own app, the address with a trailing slash) would be its twin
     const dead = (this.db.query(`SELECT id, name, url, status, last_error FROM integrations WHERE scope = 'team' AND google_app IS NULL AND local_app IS NULL
-      AND kind = ? AND status != 'connected' AND NOT ${WAITING} ORDER BY created_at, id`).all(kind) as { id: string; name: string; url: string; status: string; last_error: string | null }[])
+      AND kind = ? AND status != 'connected' ORDER BY created_at, id`).all(kind) as { id: string; name: string; url: string; status: string; last_error: string | null }[])
       .find((r) => !(r.status === 'error' && PASSING.test(r.last_error ?? '')) && sameService(r.url, url))
     if (dead) fail('conflict', say('deadTwin', L, { name: dead.name }), { params: { integrationId: dead.id } })
   }

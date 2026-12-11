@@ -255,6 +255,13 @@ describe('the chat card through a connection\'s life', () => {
       // Add again while it waits for its first sign-in: that same one, never a second row
       const again = await svc.create(carol, { kind: 'mcp', name: 'Higgsfield', url: URL_, auth: 'oauth', authHeader: null, notes: null, writePolicy: 'ask', access: everyone }, 'team', 'en')
       expect(again.id).toBe(dead.id)
+      // a team Add with a key, or at the address with a trailing slash, beside the one waiting for its sign-in: refused
+      for (const [url, auth] of [[URL_, 'bearer'], [`${URL_}/`, 'oauth']] as const) {
+        const err = await svc.create(carol, { kind: 'mcp', name: 'Higgsfield', url, auth, authHeader: null, notes: null, writePolicy: 'ask', ...(auth === 'bearer' ? { secret: KEY } : {}), access: everyone }, 'team', 'en').then(() => null, (e) => e)
+        expect(err?.code, `${auth} at ${url}`).toBe('conflict')
+        expect(err.extra.params.integrationId).toBe(dead.id)
+      }
+      expect(teamAt().map((r) => r.id)).toEqual([dead.id])
       // a working team one (another account) beside a working one: still allowed
       h.ctx.db.query("UPDATE integrations SET status = 'connected', last_error = NULL WHERE id = ?").run(dead.id)
       const second = await svc.create(carol, { kind: 'mcp', name: 'Higgsfield', url: URL_, auth: 'bearer', authHeader: null, notes: null, writePolicy: 'ask', secret: KEY, access: everyone }, 'team', 'en')
