@@ -136,7 +136,7 @@ test('the instructions name the room and its id, say the chat is private and tha
   // the buttons as the person sees them, in their language
   const ko = sideRoomSection({ id: 'r', kind: 'team', name: 'design' }, 'ko')
   expect(ko).toContain('"스레드에 보내기"')
-  expect(ko).toContain('"대화에 보내기"')
+  expect(ko).toContain('"대화방에 보내기"')
   expect(ko).not.toContain('Send to thread')
   expect(text).not.toContain('<x>')
   expect(sideRoomSection({ id: 'r', kind: 'dm', name: null })).toContain('a direct message room')

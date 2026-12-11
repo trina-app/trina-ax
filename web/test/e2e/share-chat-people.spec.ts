@@ -530,6 +530,15 @@ test.describe('a group chat\'s header: faces and one ⋯', () => {
         await ctx.close()
         return
       }
+      // a phone, right after load (QA 12-11 read the ⋯ as missing until a tap): the ⋯ whole in the window, nothing over
+      // it, its dots 22 px, the faces whole on its left
+      const more = bar.getByTestId('chat-more')
+      await expect(more).toBeInViewport({ ratio: 1 })
+      expect(await more.evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) })).toBe(true)
+      expect((await more.locator('svg').boundingBox())!.width).toBe(22)
+      const facesBox = (await bar.getByTestId('chat-header-people').boundingBox())!
+      expect(facesBox.x + facesBox.width).toBeLessThanOrEqual((await more.boundingBox())!.x)
+      if (process.env.FINAL_SHOTS) await bob.screenshot({ path: `${process.env.FINAL_SHOTS}/phone-header-fresh-390.png`, clip: { x: 0, y: 0, width: 390, height: 120 } })
       // a phone: title, faces, ⋯ and nothing else in the row (no "Olga님이 공유" line either)
       await expect(bar.getByTestId('chat-menu')).toHaveCount(0)
       await expect(bar.getByTestId('chat-shared-by')).toHaveCount(0)
@@ -550,6 +559,11 @@ test.describe('a group chat\'s header: faces and one ⋯', () => {
       await bob.getByTestId('chat-notify').click()
       await bob.getByTestId('chat-notify-off').click()
       await expect(bar.getByTestId('chat-notify-mark')).toBeVisible()
+      // the bell-off mark and the first face do not touch (QA 12-11)
+      const bell = (await bar.getByTestId('chat-notify-mark').boundingBox())!
+      const firstFace = (await bar.getByTestId('chat-header-face').first().boundingBox())!
+      expect(firstFace.x - (bell.x + bell.width)).toBeGreaterThanOrEqual(6)
+      if (process.env.FINAL_SHOTS) await bob.screenshot({ path: `${process.env.FINAL_SHOTS}/phone-header-muted-390.png`, clip: { x: 0, y: 0, width: 390, height: 120 } })
       await shoot('header-muted')
       await ctx.close()
     })
