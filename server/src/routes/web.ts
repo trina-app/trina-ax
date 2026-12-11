@@ -30,7 +30,7 @@ import { fromOutside } from '../http/tunnel'
 import type { AppContext } from '../context'
 import type { RouteModule } from './module'
 import { downloadRoute } from './downloads'
-import { isNoticeIndex, olderWebRoots, serveWeb, type WebOptions } from './web-static'
+import { cachedOlderWebRoots, isNoticeIndex, serveWeb, type WebOptions } from './web-static'
 import { readTeamIcon } from '../admin/team-icon'
 import { downloadsDirOf } from '../system/windows-app'
 
@@ -50,8 +50,8 @@ export const webRoutes: RouteModule = {
       devPort: ctx.config.listen.port,
       teamIcon: () => readTeamIcon(ctx.config.dataDir),
       // the builds kept besides this one: a tab opened before the last update still loads its lazy parts (asked only
-      // for a missing /assets/ file)
-      older: () => olderWebRoots(dist),
+      // for a missing /assets/ file; the list is kept 30 s and while app/current points to the same build)
+      older: cachedOlderWebRoots(dist),
     }
     const downloads = downloadsDirOf(ctx.config.dataDir)
     kit.raw('GET', '*', async (c, next) => {

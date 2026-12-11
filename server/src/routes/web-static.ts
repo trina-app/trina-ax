@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { APP_DOWNLOADS, PRODUCT, TEAM_ICON_PATH, type TeamIconFile } from '@mycel/shared'
 import { joinPagePath, smartAppBanner } from '@mycel/shared/app-links'
+import { compareVersions } from '../system/compare-versions'
 
 export const WEB_DEV_URL = 'http://localhost:19140'
 
@@ -272,7 +273,7 @@ export function olderWebRoots(dist: string): string[] {
   }
   return names
     .filter((n) => n !== path.basename(version) && /^\d+\.\d+\.\d+/.test(n) && !n.endsWith('.partial'))
-    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+    .sort((a, b) => compareVersions(b, a))
     .map((n) => path.join(versions, n, 'web'))
     .filter((d) => {
       try {
@@ -281,6 +282,27 @@ export function olderWebRoots(dist: string): string[] {
         return false
       }
     })
+}
+
+/** How long olderWebRoots' answer is used again (cachedOlderWebRoots): a missing /assets/ file needs no sign-in, so
+ * a stream of them must not read the version folders each time; a new build (app/current pointing elsewhere) asks again
+ * at once. */
+export const OLDER_ROOTS_TTL_MS = 30_000
+
+/** olderWebRoots for `dist`, kept OLDER_ROOTS_TTL_MS and while app/current points to the same build (routes/web.ts) */
+export function cachedOlderWebRoots(dist: string, now: () => number = Date.now): () => string[] {
+  let kept: { at: number; real: string; roots: string[] } | null = null
+  return () => {
+    let real: string
+    try {
+      real = fs.realpathSync(dist)
+    } catch {
+      return []
+    }
+    const t = now()
+    if (!kept || kept.real !== real || t - kept.at >= OLDER_ROOTS_TTL_MS) kept = { at: t, real, roots: olderWebRoots(dist) }
+    return kept.roots
+  }
 }
 
 /** A hashed /assets/ file of an older build this server still keeps (WebOptions.older), or null. Hashed names are
@@ -493,11 +515,14 @@ export function serveWeb(req: Request, o: WebOptions): Response | null {
     return res
   }
   // a hashed asset of the build before an update: the page that still runs it loads its part from there
-  const older = olderAsset(p, o)
+  // (never a compressed copy by its own name, as for the current build; and a build prune removes meanwhile is a 404)
+  const older = copyOfFile ? null : olderAsset(p, o)
   if (older) {
-    const res = staticResponse(req, older, p.slice(1))
-    res.headers.set('cache-control', 'public, max-age=31536000, immutable')
-    return res
+    try {
+      const res = staticResponse(req, older, p.slice(1))
+      res.headers.set('cache-control', 'public, max-age=31536000, immutable')
+      return res
+    } catch { /* gone between the look and the read: the 404 below */ }
   }
   // a missing hashed asset is a 404, not the app shell (a stale page would otherwise get HTML as JavaScript); so is any
   // other missing file (favicon.png, robots.txt …): an icon or a crawler must not get the app page as its file
