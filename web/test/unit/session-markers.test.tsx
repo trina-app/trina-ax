@@ -128,22 +128,22 @@ describe('the one count n', () => {
     // 4 chats + the DM's 4 messages + 1 for the everyone room (at 멘션만 a mention counts the room once, not the 2 its
     // row shows: review of #108, finding 1); the team room's 12 plain messages are not in n: they are the other unread
     // rooms (the icon's dot at 0)
-    expect(attentionCount(chats, rooms)).toEqual({ n: 9, ask: true, chats: 4, chatAsk: true, unread: true })
+    expect(attentionCount(chats, rooms)).toEqual({ n: 9, ask: true, chats: 4, chatAsk: true, rooms: 5, unread: true })
     // the chat on screen here is seen
     expect(attentionCount(chats, rooms, { here: shown.id })).toMatchObject({ n: 8, chats: 3 })
-    expect(attentionCount([chat({ unseen: true })], [])).toEqual({ n: 1, ask: false, chats: 1, chatAsk: false, unread: false })
+    expect(attentionCount([chat({ unseen: true })], [])).toEqual({ n: 1, ask: false, chats: 1, chatAsk: false, rooms: 0, unread: false })
     // a room counts its unread messages, as its row's number (docs/decisions/20261120-push-every-message.md); never a
     // "?", not the AI chats' part
-    expect(attentionCount([], [room({ kind: 'dm', unreadCount: 9, mentioned: true })])).toEqual({ n: 9, ask: false, chats: 0, chatAsk: false, unread: false })
-    expect(attentionCount([], [])).toEqual({ n: 0, ask: false, chats: 0, chatAsk: false, unread: false })
+    expect(attentionCount([], [room({ kind: 'dm', unreadCount: 9, mentioned: true })])).toEqual({ n: 9, ask: false, chats: 0, chatAsk: false, rooms: 9, unread: false })
+    expect(attentionCount([], [])).toEqual({ n: 0, ask: false, chats: 0, chatAsk: false, rooms: 0, unread: false })
     // my unread thread mentions add to n (the 프로젝트 list's counts), never to the AI chats' part (트리나's mark)
-    expect(attentionCount([chat({ unseen: true })], [], { mentions: 2 })).toEqual({ n: 3, ask: false, chats: 1, chatAsk: false, unread: false })
+    expect(attentionCount([chat({ unseen: true })], [], { mentions: 2 })).toEqual({ n: 3, ask: false, chats: 1, chatAsk: false, rooms: 0, unread: false })
   })
 
   test('unread rooms n does not count: a plain team-room message is n 0 with the dot; a room turned off or hidden never lights it', () => {
     // a channel message without a mention, the room at its default (mentions only): unread in the 대화 list, not in n
     const plain = room({ kind: 'team', unreadCount: 2 })
-    expect(attentionCount([], [plain])).toEqual({ n: 0, ask: false, chats: 0, chatAsk: false, unread: true })
+    expect(attentionCount([], [plain])).toEqual({ n: 0, ask: false, chats: 0, chatAsk: false, rooms: 0, unread: true })
     expect(iconBadge(attentionCount([], [plain]))).toBe('dot')
     // the everyone room at its default, and a followed thread's reply (no number: QA TC-5363): the dot too
     expect(attentionCount([], [room({ kind: 'all', unreadCount: 1 })])).toMatchObject({ n: 0, unread: true })

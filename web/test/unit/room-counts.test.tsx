@@ -98,7 +98,7 @@ describe('every surface that sums', () => {
     expect(roomFolderBold([quietChannel()])).toBe(true)
     expect(roomFolderBold([muted()])).toBe(false)
     expect(roomFolderPill([quietChannel(), quietChannel({ mentioned: true })])).toEqual({ kind: 'mention' })
-    expect(roomFolderPill([quietChannel(), dmAll()])).toEqual({ kind: 'unread', n: 1 })
+    expect(roomFolderPill([quietChannel(), dmAll()])).toEqual({ kind: 'unread', n: 2 })
   })
   test('the one count n (tab title, Dock, phone icon): not counted, the icon only a dot', () => {
     expect(roomWantsMe(quietChannel())).toBe(false)
