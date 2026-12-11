@@ -24,7 +24,7 @@ import { ChevronLeft, ChevronRight, Pencil, Plus, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { PRODUCT } from '@mycel/shared'
 import { ChromeLinkLabel, ChromeSite, type ChromeAllProfiles, type ChromeLink } from '@mycel/shared/api'
-import { chromeProfileLabel, chromeStoreUrl } from '@mycel/shared/chrome-native'
+import { chromeProfileLabel, chromeStoreUrl, isMadeUpProfileName } from '@mycel/shared/chrome-native'
 import { computerNameOf, computerOfAppProfile, osOfBrowserLabel } from '@mycel/shared/device'
 import { linkOfProfile as sharedLinkOfProfile } from '@mycel/shared/api'
 import type { DesktopBrowserProfile, DesktopChromeLocal } from '@mycel/shared'
@@ -356,6 +356,16 @@ export function linkName(l: Pick<ChromeLink, 'label' | 'email'>): string {
   return l.label
 }
 
+/** The name a linked profile's row shows: its label's own name (linkName); a link named after its account, a name the
+ * browser made up or its folder ("Profile 8", linked before the desktop app read Chrome's own name) shows this
+ * computer's current name for that profile ("dion", as Chrome shows it). A name the person gave with Rename stays. */
+export function shownName(l: Pick<ChromeLink, 'label' | 'email'>, profile?: Pick<DesktopBrowserProfile, 'name'>): string {
+  const own = linkName(l)
+  const current = profile?.name.trim()
+  if (!current || isMadeUpProfileName(current) || current.toLowerCase() === l.email?.toLowerCase()) return own
+  return own.toLowerCase() === l.email?.toLowerCase() || isMadeUpProfileName(own) ? current : own
+}
+
 /** What a linked profile's row and page say about it: its name, the account and browser, Connected or Not connected
  * (docs/decisions/20261207-browser-two-states.md: online, or its computer's desktop app opens it by itself, the server's
  * `available`; this computer's profile whose extension is gone is Not connected whatever the server says), what to do when
@@ -364,7 +374,7 @@ function useLinkFacts(l: ChromeLink, { every, computers, now, profile }: { every
   const t = useT()
   const locale = useLocale()
   const mode = siteModeOf(l, every)
-  const shown = linkName(l)
+  const shown = shownName(l, profile)
   // the account and the browser, each once (not the account when the name is it)
   // the person's profiles are on two or more computers (`computers`): which one, "Chrome · MacBook Pro (this computer)"
   // (docs/decisions/20261201-device-facts-phase0.md); one computer: as before
@@ -437,7 +447,7 @@ function LinkDetail({ link: l, every = false, busy, startAdding, now, onBack, on
     e?.preventDefault()
     if (name === null) return
     const label = ChromeLinkLabel.safeParse(name)
-    if (!label.success || label.data === shown || label.data === l.label) return setName(null)
+    if (!label.success || label.data === shown || label.data === linkName(l) || label.data === l.label) return setName(null)
     if (await onPatch(l, { label: label.data })) setName(null)
   }
   const add = async (e: FormEvent) => {

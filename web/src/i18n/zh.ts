@@ -828,6 +828,7 @@ export const zh: Record<MessageKey, string> = {
   "chat.notSentInvalid": "这条消息无法按原样发送。请稍作修改后再发送。",
   "chat.sendAgain": "重新发送",
   "chat.sendsAfterUpload": "文件上传完成后发送",
+  "chat.sendsAfterAbove": "在上面的消息之后发送",
   "chat.uploadFailedNotSent": "{name} 上传失败，消息没有发送。",
   "chat.uploadRetry": "重新上传",
   "chat.sendWithoutFile": "不带文件发送",

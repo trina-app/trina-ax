@@ -566,7 +566,7 @@ function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = 
         // while Trina is updating it waits and goes by itself when the server is back (store/chats.ts deliver); files
         // still uploading: it goes once they are up
         <span className="flex items-center gap-1 text-xs text-faint" role="status" data-testid={m.local.updating ? 'send-waiting-update' : uploads.length || m.local.afterUploads ? 'send-waiting-uploads' : undefined}>
-          <Loader2 size={12} className="shrink-0 animate-spin" aria-hidden /> {m.local.updating ? t('conn.updatingUnsent') : uploads.length || m.local.afterUploads ? t('chat.sendsAfterUpload') : t('chat.sending')}
+          <Loader2 size={12} className="shrink-0 animate-spin" aria-hidden /> {m.local.updating ? t('conn.updatingUnsent') : uploads.length ? t('chat.sendsAfterUpload') : m.local.afterUploads ? t('chat.sendsAfterAbove') : t('chat.sending')}
         </span>
       )}
       {m.local?.state === 'failed' && (
