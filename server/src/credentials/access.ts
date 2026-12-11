@@ -20,13 +20,11 @@ export interface AccessOptions {
   problems?: EngineConfs['problems']
 }
 
-/** the engines this person's chats are answered by: the ones they may pick, else the team default. Never Local Claude
- * Code: it answers only a private chat sent from the desktop app (chat/dev-agent.ts), so it says nothing about whether
- * the person has AI; its model calls use the Claude family's connections, which Claude Code counts already */
-export function enginesAnswering(ctx: Ctx, p: Person, problems: EngineConfs['problems'] = {}): Exclude<EngineId, 'local-claude'>[] {
+/** the engines this person's chats are answered by: the ones they may pick, else the team default */
+export function enginesAnswering(ctx: Ctx, p: Person, problems: EngineConfs['problems'] = {}): EngineId[] {
   const d = teamDefault(ctx).engine
   const ids = canChooseEngine(ctx, p) ? choosableEngines(ctx, p) : engineOn(ctx, d) ? [d] : []
-  return ids.filter((id): id is Exclude<EngineId, 'local-claude'> => id !== 'local-claude' && !problems[id])
+  return ids.filter((id) => !problems[id])
 }
 
 /** Can this person use AI now (or once a short limit is over)? The API engine answers with its own key, not with an

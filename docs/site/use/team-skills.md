@@ -13,7 +13,7 @@ Anyone whose AI can read the folder gets the same recipe, so everyone's answers 
 Members can't add team skills directly, but they can suggest one. A skill manager decides.
 
 1. Under an AI answer you liked, point at the answer and press the bookmark button **Suggest as skill** (the name shows
-   when you point at it). For a file in your own folder, choose **⋯** › **Suggest as skill** on its row in **Files**.
+   when you point at it). For a file in your own folder, choose **⋯** › **Suggest as skill** on its row in **Drive**.
 2. The **Suggest as a team skill** window opens. Check **Skill name** (it becomes `/name` in chat), the
    **Description (one sentence)** and the **Steps**, and pick the **Folder** it should go in.
 3. Press **Suggest**.
@@ -86,7 +86,7 @@ A team project in `projects/<project>/` can have skills of its own in its `skill
 
 :::steps
 #### Make the folder
-Skill managers only. In **Files**, open **Team skills** and press **New folder** in the toolbar, type the
+Skill managers only. In **Drive**, open **Team skills** and press **New folder** in the toolbar, type the
 skill's name and press **Create**: this makes `skills/<name>/`. The name uses lowercase letters (in any language), digits and single hyphens, with no spaces, dots or capitals, and matches the folder name.
 
 #### Write SKILL.md

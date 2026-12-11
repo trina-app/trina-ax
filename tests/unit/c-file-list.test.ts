@@ -226,7 +226,7 @@ describe('access and moves, at once and without reading', () => {
 })
 
 describe('a real _FILES.md on disk', () => {
-  test('stays a normal file in Files; the AI\'s tools show the list in its place where the person has one, the file elsewhere', async () => {
+  test('stays a normal file in Drive; the AI\'s tools show the list in its place where the person has one, the file elsewhere', async () => {
     write('shared/_FILES.md', 'a note someone saved under that name\n')
     write('shared/empty-folder/_FILES.md', 'mine\n')
     const t = await A.json('/api/files/tree?path=shared', { as: 'alice' })

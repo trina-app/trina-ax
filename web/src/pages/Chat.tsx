@@ -3,8 +3,9 @@
 // A message sent while an answer runs waits under the conversation and goes when the answer is done
 // (store/sendQueue.ts, components/chat/QueuedMessages.tsx); while the AI waits for the answer to its question, the
 // message box answers that question instead (lib/askAnswer.ts).
-// Under the box every chat says who sees it (components/chat/WhoSees.tsx, docs/DECISIONS.md "Who sees it, always"): "나만
-// 봐요", "나와 관리자만 봐요" or how many people; in a shared chat, for whoever may change its project's members, the line
+// Under the box a chat only I see says so (components/chat/WhoSees.tsx, docs/DECISIONS.md "Who sees it, always"): "나만
+// 봐요" or "나와 관리자만 봐요"; a group chat has no line there: its header's faces and 공유 say who sees it (owner,
+// docs/decisions/20261210-group-chat-no-who-sees-line.md); in a shared chat, for whoever may change its project's members, the line
 // opens the members dialog, and the chat is read again after a save.
 // A shared project chat (Chat.shared, docs/DECISIONS.md "Shared project chats"): the people of its project see it and may
 // continue it. The header has its mark, the line under the box says how many see it, other people's messages carry
@@ -22,27 +23,36 @@
 // no longer there opens the chat at its end with "That message is no longer here." On a phone, opened from a sharing
 // dialog's list, a bar "‹ Back to sharing" leads back to it (store/wideningDraft.ts).
 import { APP, type Provenance } from '../lib/provenance'
+import { groupRunItems, mentionIds, mentionsOutside, quoteOfMessage, quoteOfPeople, type TimelineItem } from '../lib/groupChat'
+import { MessageRuns } from '../components/rooms/MessageRun'
+import { commentsOf, usePeopleMessages, EMPTY_PEOPLE } from '../store/peopleMessages'
+import { usePeople } from '../store/people'
+import { ChatNotifyMark, ChatNotifyMenu, FloatChip } from '../components/chat/GroupChat'
+import { AllComments, ChatCommentsCard, ChatterHint, chatterHint, CommentsPanel } from '../components/chat/Comments'
+import { reloadAsked } from '../store/live'
 import clsx from 'clsx'
 import { sharedNote } from '../lib/sharedNote'
 import { composerInset } from '../components/chat/composerBox'
 import { GuestNoAi, useGuestAiOff, useGuestNoAi } from '../components/GuestView'
 import { isNoAiReason } from '../lib/aiAccess'
 import { ResultSuggestion } from '../components/onboarding/ResultSuggestion'
-import { ArrowDown, ChevronLeft, Globe, Loader2, RotateCcw, Trash2 } from 'lucide-react'
+import { ArrowDown, ChevronLeft, Globe, Loader2, MessageCircle, RotateCcw, Trash2 } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { chatErrorReason, uuidv7, type Attachment, type Chat, type Effort, type EngineId, type Project } from '@mycel/shared/api'
+import { chatErrorReason, uuidv7, type Attachment, type Chat, type CommentSummary, type Effort, type EngineId, type Project, type ReplyQuote, type ReplyTo, type UserRef } from '@mycel/shared/api'
 import { api, API, errorText, isApiError } from '../lib/api'
 import { isPeopleShared, noLongerMemberOf, noLongerSharedWith, privateInTeamProject, refusalKey, refusalReason, shareBlockOf, shareKindOf, sharedRights } from '../lib/sharedChat'
 import { answerTooLong, BoxAnswers, choiceWaiting, composerAnswer, composerQuestion, picksOf } from '../lib/askAnswer'
 import { desktop, isDesktop, usePaneState } from '../lib/desktop'
 import { FolderChip } from '../components/chat/FolderChip'
-import { ClaudeSessionReview, sendClaudeSession } from '../components/chat/ClaudeSessionReview'
+import { HereFaces, useChatHere, useWorkCardFolded, WorkCardButton, WorkCardFloat, type WorkCardData } from '../components/chat/WorkCard'
+import { workCardRoom, workFiles, workFolder, type WorkMessage } from '../lib/workCard'
 import { rememberChat } from '../lib/teamAttach'
 import { readDraft } from '../lib/localData'
 import { fromWire } from '../lib/roomRefs'
 import { useBackLink } from '../lib/back'
 import { aiName } from '../lib/tabs'
+import { AiMark } from '../components/rooms/AiFace'
 import { formatDate } from '../lib/format'
 import { chatPurgeAt, chatTrashDays } from '../lib/chat-trash'
 import { focusInPlace, linkedAnswer, linkedStep } from '../lib/linkedAnswer'
@@ -63,9 +73,6 @@ import { QueueFull, stopAndSendQueued, useSendQueue } from '../store/sendQueue'
 import { toast } from '../store/ui'
 import { LinkAskAccess } from '../components/LinkAskAccess'
 import Composer, { type ComposerHandle, type EngineChoice } from '../components/chat/Composer'
-import { DevModePicker, useDevMode } from '../components/chat/DevModePicker'
-import { showsEnginePicker } from '../components/chat/EngineMenu'
-import { localEngineHere } from '../lib/localEngine'
 import { changeChat, trashChat, useChatActions } from '../components/chat/chatActions'
 import { AssistantMessage, UserMessage } from '../components/chat/Messages'
 import { ChromeTip } from '../components/chrome/ChromeTip'
@@ -102,18 +109,20 @@ import { useFolderWords } from '../lib/folderLabels'
 const SLOT = '\u0000'
 
 export default function ChatPage() {
-  const { chatId, messageId, target } = useParams()
+  const { chatId, messageId, target, people } = useParams()
   // ?answer= read again when it changes on the same chat (an answer of the widening list opened from this chat's own
   // Share dialog on a phone)
   const [params] = useSearchParams()
   // /c/:chatId/t/:messageId: the thread under that answer, beside the chat (the same view: the chat stays as it was)
   // /c/:chatId/m/:target: a notification's tap on a message of a chat shared with people (push paths carry no query):
   // the same as ?answer=
+  // /c/:chatId/p/:people: the same for a people message of a group chat (a mention's notice, its push; never a branch)
   const focus = target ?? params.get('answer')
-  return <ChatView key={`${chatId}:${focus ?? ''}`} chatId={chatId!} threadRoot={messageId ?? null} focus={focus} />
+  // (/m/ is a notice's link: its message is lit as a mention's is; ?answer= keeps no look, the owner's rule of 2026-11-21)
+  return <ChatView key={`${chatId}:${focus ?? ''}:${people ?? ''}`} chatId={chatId!} threadRoot={messageId ?? null} focus={people ? null : focus} focusPeople={people ?? null} fromNotice={!!target} />
 }
 
-function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: string | null; focus: string | null }) {
+function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = false }: { chatId: string; threadRoot: string | null; focus: string | null; focusPeople?: string | null; fromNotice?: boolean }) {
   // ?answer= (or /m/<id>): this view shows that message's branch; what is in memory for the chat may be another branch,
   // so it is read again (before the first read below)
   const [params] = useSearchParams()
@@ -220,8 +229,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   const [away, setAway] = useState(false)
   useEffect(() => { setAway(false) }, [chatId])
   const models = useEngines((s) => s.models)
-  const pickable = useEngines((s) => s.engines)
-  const localEngines = useEngines((s) => s.local)
+  const engines = useEngines((s) => s.engines)
   const loadEngines = useEngines((s) => s.load)
   // the engine / model are the admin's choice: the picker and "retry with another model" only for people allowed
   const choose = canChooseEngine(me)
@@ -238,29 +246,85 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   const shared = chat?.shared
   // Fork / "Continue in a chat only you see" (POST /api/chats/:id/fork; components/chat/chatActions.ts fork): from the
   // end of the branch on screen (my own unsent messages left out)
-  const forkHere = (c: Chat) => void actions.fork(c, (useChats.getState().threads[c.id]?.messages ?? []).filter((m) => !m.local).at(-1)?.id)
+  const forkHere = (c: Chat, at?: string) => void actions.fork(c, at ?? (useChats.getState().threads[c.id]?.messages ?? []).filter((m) => !m.local).at(-1)?.id)
   const rights = sharedRights(chat, me.user.id)
   const othersTurn = shared?.answering ?? null
   const sharedLine = sharedNote(chat)
   const readOnly = !!shared && !!me.server.allChatsConfidential
-  // continue a local Claude Code session here: the person's own private chat in the desktop app only; never a guest, a
-  // shared, side or confidential chat. The desktop folder panel lists the folder's sessions and asks for one with
-  // onClaudeSessionOpen; the review (components/chat/ClaudeSessionReview.tsx) opens here, and Continue sends in this chat
-  const claudeSessions = !!chat && !chat.deletedAt && isDesktop() && !guestHere && !shared && !chat.sideRoomId && !chat.confidential && !me.server.allChatsConfidential
-  // Local Claude Code (docs/decisions/20261208-dev-mode-local-claude.md): offered in the picker only where it can run,
-  // my own private chat in a desktop app that runs it; while it is the chat's engine, its permission mode beside the box
-  const localHere = localEngineHere({ chat, guest: guestHere, allConfidential: !!me.server.allChatsConfidential, paneVersion: desktop()?.browser.version ?? 0 })
-  const engines = useMemo(() => (localHere && localEngines.length ? [...pickable, ...localEngines] : pickable), [localHere, pickable, localEngines])
-  const localChat = localHere && chat?.engine === 'local-claude'
-  // its permission mode: in the AI picker's footer (docs/decisions/20261208-engine-picker-t3-style.md)
-  const devMode = useDevMode(localChat ? chatId : null)
-  const [claudeOpen, setClaudeOpen] = useState<string | null>(null)
+  // a shared chat is a group chat with Trina in it (docs/decisions/20261210-shared-chat-group-chat.md): people messages
+  // merged with the conversation, my messages on the right, others' on the left, the box's "to Trina / to people"
+  // a group chat: shared with someone else (a project chat nobody else sees yet is still mine alone: no switch). A room's
+  // side chat (sideRoomId) is not one: it keeps its own way (its answers go to the room; Mute in its title menu)
+  const groupView = !!shared && !chat?.sideRoomId && (!!shared.audienceHidden || shared.audience > 1)
+  // comments: not in a chat I may only read, not in a deleted one (docs/decisions/20261211-comments-under-answers.md)
+  const canComment = groupView && !readOnly && !chat?.deletedAt
+  // the comments open beside the chat (a sheet on a phone): an answer's id, 'chat' for the chat's own, null: closed
+  const [commentsFor, setCommentsFor] = useState<string | null>(null)
+  const [allComments, setAllComments] = useState(false)
+  useEffect(() => { setCommentsFor(null); setAllComments(false) }, [chatId])
+  const peopleView = usePeopleMessages((s) => s.byChat[chatId]) ?? EMPTY_PEOPLE
+  // the comments on the chat itself (no answer under them)
+  const chatComments = useMemo(() => commentsOf(peopleView.items, null), [peopleView.items])
+  // comments that came in while the chat is open (a chat.people event): counted under their answer at once, and unread
+  // while that answer's comments are not open (the server's count comes with the next read of the messages)
+  const seenComments = useRef<Set<string> | null>(null)
+  const [liveComments, setLiveComments] = useState<Record<string, { n: number; unread: number; people: UserRef[] }>>({})
+  useEffect(() => { seenComments.current = null; setLiveComments({}) }, [chatId])
   useEffect(() => {
-    setClaudeOpen(null)
-    const bridge = claudeSessions ? desktop()?.terminalChat : undefined
-    if (!bridge?.onClaudeSessionOpen) return
-    return bridge.onClaudeSessionOpen((id) => setClaudeOpen(id))
-  }, [claudeSessions, chatId])
+    if (!peopleView.loaded) return
+    if (!seenComments.current) { seenComments.current = new Set(peopleView.items.map((p) => p.id)); return }
+    const fresh = peopleView.items.filter((p) => !p.local && !p.id.startsWith('local:') && !seenComments.current!.has(p.id) && p.answerId)
+    if (!fresh.length) return
+    for (const p of fresh) seenComments.current.add(p.id)
+    setLiveComments((was) => {
+      const next = { ...was }
+      for (const p of fresh) {
+        const k = p.answerId!
+        const cur = next[k] ?? { n: 0, unread: 0, people: [] }
+        const other = p.author?.id !== me.user.id && commentsFor !== k
+        next[k] = { n: cur.n + 1, unread: cur.unread + (other ? 1 : 0), people: p.author ? [p.author, ...cur.people.filter((u) => u.id !== p.author!.id)].slice(0, 3) : cur.people }
+      }
+      return next
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [peopleView.items, peopleView.loaded])
+  // opening an answer's comments reads them: no unread left in this window
+  useEffect(() => { if (commentsFor && liveComments[commentsFor]?.unread) setLiveComments((was) => ({ ...was, [commentsFor]: { ...was[commentsFor]!, unread: 0 } })) }, [commentsFor, liveComments])
+  /** an answer's comment line: the server's summary with what came in since */
+  const commentSummaryOf = (m: ViewMessage): CommentSummary | undefined => {
+    const live = liveComments[m.id]
+    if (!live) return m.comments
+    const base = m.comments ?? { count: 0, unread: 0, people: [] }
+    return { count: base.count + live.n, unread: commentsFor === m.id ? 0 : base.unread + live.unread, people: [...live.people, ...base.people.filter((u) => !live.people.some((x) => x.id === u.id))].slice(0, 3) }
+  }
+  useEffect(() => {
+    if (!groupView) return
+    void usePeopleMessages.getState().load(chatId)
+    // the server could not resume the socket: read them again
+    return reloadAsked.on(() => void usePeopleMessages.getState().load(chatId))
+  }, [groupView, chatId])
+  // every chat.updated of this chat on screen (below: chatChanged)
+  const [chatRev, setChatRev] = useState(0)
+  // who "@" may mention: the people who see the chat now, read again on every change of the chat (someone added and
+  // someone removed keeps how many see it the same, and a chat with a group in it says no number: audienceHidden)
+  const [audience, setAudience] = useState<UserRef[]>([])
+  useEffect(() => {
+    if (!groupView || readOnly) return
+    let live = true
+    api.call(API.chatMentionPeople, { params: { id: chatId } }).then((r) => live && setAudience(r.people), () => {})
+    return () => { live = false }
+  }, [groupView, readOnly, chatId, shared?.audience, chatRev])
+  // what the next Trina-addressed send carries besides its text (taken by the send below)
+  const sendExtra = useRef<{ replyTo?: ReplyTo; quote?: ReplyQuote; mentions?: string[] } | null>(null)
+  const takeExtra = () => { const x = sendExtra.current; sendExtra.current = null; return x ?? {} }
+  // "@name" of a teammate who cannot see the chat, after my last send: told to me alone
+  const [outside, setOutside] = useState<string[]>([])
+  // after a tap on a quote: "Back to latest" until I am at the end again
+  const [jumped, setJumped] = useState(false)
+  // Trina's answer ended out of sight: "Trina answered ↑" (its id)
+  const [answeredChip, setAnsweredChip] = useState<string | null>(null)
+  // the title menu's "Notifications": opens the level menu (counts up)
+  const [notifyAsk, setNotifyAsk] = useState(0)
   // no title yet while the chat is read: nothing, not "Untitled" (that is a chat without one)
   const title = chat ? chat.title || t('chat.untitled') : loading ? '' : t('chat.untitled')
   useEffect(() => {
@@ -296,11 +360,12 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   const ownLines = !!chat && !chat.shared && !chat.projectId && !chat.sideRoomId
   // ...and on every change of the chat itself (chat.updated: someone added and someone removed keeps how many see it the
   // same, QA TC-b3s-16) and every new version of one of its pages (a page's restore line, QA b3s S-033)
-  const [chatRev, setChatRev] = useState(0)
   const pagesRev = useChats((s) => s.artifactsRev[chatId] ?? 0)
   const audienceEvents = useAudienceEvents((people || ownLines) && chat && !chat.deletedAt ? chatId : null, people ? `${shared?.audience ?? 0}:${thread.messages.length}:${filesAt}:${chatRev}:${pagesRev}` : `own:${pagesRev}`)
   const sharedToMeAlone = people && !!shared && !rights.creator && !shared.audienceHidden && (shared.audience ?? 0) <= 1
-  const who = chat ? (
+  // a group chat (shared with someone else): no line under the box, the header's faces and 공유 open who sees it (owner,
+  // docs/decisions/20261210-group-chat-no-who-sees-line.md)
+  const who = chat && !groupView ? (
     <WhoSeesLine
       shared={shared ? { audience: shared.audience, alone: project?.alone } : null}
       place="chat"
@@ -340,13 +405,19 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   // who sees it; QA TC-b4s s2, the faces showed 정하늘 while the line said 3)
   const seers = projectChat && projectPeople ? projectPeople.people.filter((x) => !x.guest || x.id === shared?.by.id) : null
   const faces = seers && seers.length > 1 ? seers : null
+  // who has it open now, me last: the work card's list and the header's green rings, one read (a confidential chat: none)
+  const here = useChatHere(chatId, groupView && !chat?.confidential && !me.server.allChatsConfidential, me.user)
   // a side chat: whose room it is beside, or (shared with the room) the room's people
   const whoWords = !chat ? null : sideRoomId && !shared ? (sideRoomName ? t('chat.sideOf', { room: sideRoomName }) : t('chat.whoMe'))
     // (a side chat is shared only with its room's people: docs/decisions/20261202-side-chat-share-room.md)
     : sideRoomId && shared && people ? t('chat.roomShare.who', { room: sideRoomName ?? t('chat.roomShare.thisRoom'), n: shared.audience })
     : !shared ? t('chat.whoMe') : shared.audienceHidden ? t('chat.sharedLabel') : t('projects.visibilityPeople', { n: shared.audience })
-  const headerWho = faces ? <PeopleStack people={faces} onOpen={() => setMembers(true)} testId="chat-header" />
-    : whoWords ? <WhoSeesWords words={whoWords} onOpen={people && !chat?.deletedAt ? () => openChatShare(chat!) : projectChat && project ? () => setMembers(true) : undefined} testId="chat-who-sees" /> : null
+  // who sees it, opened from the header (the words or faces). A phone's people mark opens it only for a chat shared with
+  // people and groups: its Share dialog lists them and has 나가기; a shared project chat's read-only members dialog offers
+  // nothing to do there, so its mark stays a plain mark
+  const openWho = people && !chat?.deletedAt ? () => openChatShare(chat!) : projectChat && project ? () => setMembers(true) : undefined
+  const headerWho = faces ? <PeopleStack people={faces} here={here} onOpen={() => setMembers(true)} testId="chat-header" />
+    : whoWords ? <><HereFaces here={here} testId="chat-header" /><WhoSeesWords words={whoWords} onOpen={openWho} testId="chat-who-sees" /></> : null
   // someone else's chat shared with me: when it can't be opened any more, it says so (QA TC-1405)
   const wasSharedWithMe = useRef(false)
   if (people && shared && shared.by.id !== me.user.id) wasSharedWithMe.current = true
@@ -423,28 +494,133 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     return copies.size || sharedChat ? { chatId, copies, ask: sharedChat } : null
   }, [messages, chatId, sharedChat])
   const running = runningMessage(messages)
+  // the conversation and the people messages by time (a chat of one person: the conversation alone)
+  // the whole history is here (a group chat: its people messages too): what goes at its very top shows
+  const allHere = !thread.nextCursor
+  // the conversation only: people talk in comments under the answers (docs/decisions/20261211-comments-under-answers.md),
+  // never as rows of the stream
+  const timeline = useMemo((): TimelineItem<ViewMessage>[] => messages.map((m, i) => ({ kind: 'message' as const, m, i })), [messages])
+  // a group chat: the timeline and its who-sees lines as the rooms' run items (lib/groupChat.ts groupRunItems)
+  const runItems = useMemo(() => (groupView ? groupRunItems(timeline, audienceEvents, allHere) : []), [groupView, timeline, audienceEvents, allHere])
+  // "read by N" on my newest people message (the server sends it only in chats of 20 people or fewer)
+  const dirById = usePeople((s) => s.byId)
+  // a group chat: the directory, for its runs' faces and names and its mentions' names (one read per page load)
+  useEffect(() => { if (groupView) void usePeople.getState().load() }, [groupView])
+  /** a waiting reply's quote, from what this page holds (the conversation or the people messages) */
+  const queuedQuote = (r: { kind: 'message' | 'people'; id: string }): ReplyQuote | null => {
+    if (r.kind === 'people') { const p = peopleView.items.find((x) => x.id === r.id); return p ? (p.deleted ? { kind: 'people', id: p.id, author: p.author, text: '', deleted: true } : quoteOfPeople(p)) : null }
+    const m = messages.find((x) => x.id === r.id)
+    return m ? quoteOfMessage(m) : null
+  }
+  const mentionedOf = (ids: readonly string[]) => ids.map((id) => ({ id, name: dirById[id]?.name ?? audience.find((p) => p.id === id)?.name ?? (id === me.user.id ? me.user.name : '') })).filter((x) => x.name)
 
-  // ?answer=: scroll to it and mark it (`data-focused`, no look: only the place) for a moment, once it is read; gone (or
+  /** a group chat: read older people messages until they reach back to `at` (a place someone opens or taps further back
+   * than the people messages read so far); true when it read any */
+  const reachPeopleBack = async (at: string): Promise<boolean> => {
+    let read = false
+    for (let k = 0; k < 40; k++) {
+      const v = usePeopleMessages.getState().byChat[chatId]
+      if (!groupView || !v?.nextCursor || (v.items[0] && v.items[0].createdAt <= at)) break
+      await usePeopleMessages.getState().loadOlder(chatId).catch(() => {})
+      if (usePeopleMessages.getState().byChat[chatId]?.nextCursor === v.nextCursor) break
+      read = true
+    }
+    return read
+  }
+  /** a message lit for about 2 s (index.css [data-flash]): a tapped quote's original, a mention opened from 알림 */
+  const flash = (el: HTMLElement) => {
+    el.removeAttribute('data-flash')
+    void el.offsetWidth
+    el.setAttribute('data-flash', '')
+    setTimeout(() => el.removeAttribute('data-flash'), 2100)
+  }
+  const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
+
+  // ?answer=: scroll to it and mark it (`data-focused`, no look: only the place, owner 2026-11-21) for a moment, once it is read; gone (or
   // hidden from me): say so
   const focused = useRef(false)
   useEffect(() => {
-    if (!focusAnswer || focused.current || loading || loadError) return
+    // a group chat: once its people messages are here (they decide where the timeline starts)
+    if (!focusAnswer || focused.current || loading || loadError || (groupView && !peopleView.loaded)) return
     focused.current = true
     const m = messages.find((x) => x.id === focusAnswer)
-    const el = m && !m.withheld ? scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(focusAnswer)}"]`) : null
-    // a message the AI found in a past chat (?answer= of any message, docs/decisions/20261130-past-chat-search.md): gone, or
-    // further back than the first page reaches (THROUGH_PAGE_MAX on the server)
-    if (!el) { toast({ level: 'info', text: t(!m && thread.nextCursor ? 'chat.messageTooFar' : 'share.widenList.gone') }); return }
-    stick.current = false
-    requestAnimationFrame(() => {
-      el.scrollIntoView({ block: 'center' })
-      el.setAttribute('data-focused', '')
-      setTimeout(() => el.removeAttribute('data-focused'), 2400)
-    })
+    const find = () => (m && !m.withheld ? scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(focusAnswer)}"]`) : null)
+    void (async () => {
+      // an answer older than the people messages read so far: they read back to it first (mergeTimeline starts there)
+      if (m && !m.withheld && !find() && (await reachPeopleBack(m.createdAt))) await nextFrame()
+      const el = find()
+      // a message the AI found in a past chat (?answer= of any message, docs/decisions/20261130-past-chat-search.md): gone,
+      // or further back than the first page reaches (THROUGH_PAGE_MAX on the server)
+      if (!el) { toast({ level: 'info', text: t(!m && thread.nextCursor ? 'chat.messageTooFar' : 'share.widenList.gone') }); return }
+      stick.current = false
+      requestAnimationFrame(() => {
+        el.scrollIntoView({ block: 'center' })
+        el.setAttribute('data-focused', '')
+        setTimeout(() => el.removeAttribute('data-focused'), 2400)
+        // a notice's message (/m/: a mention in a question to Trina, QA 12-10) is lit as a people message's (/p/) is
+        if (fromNotice) flash(el)
+      })
+    })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusAnswer, loading, loadError, messages.length])
+  }, [focusAnswer, loading, loadError, messages.length, groupView, peopleView.loaded])
+  // /c/<chat>/p/<id> (a mention's notice): the comment, read back to it if it is older than those read so far; its
+  // answer's comments open (or the chat's own) and the comment there is lit. Deleted, or the chat no longer mine to see:
+  // said so (docs/decisions/20261211-comments-under-answers.md)
+  const focusedPeople = useRef(false)
+  useEffect(() => {
+    if (!focusPeople || focusedPeople.current || loading || (!loadError && groupView && !peopleView.loaded)) return
+    focusedPeople.current = true
+    const item = () => usePeopleMessages.getState().byChat[chatId]?.items.find((x) => x.id === focusPeople)
+    void (async () => {
+      if (!loadError && groupView) {
+        for (let k = 0; k < 40 && !item(); k++) {
+          const v = usePeopleMessages.getState().byChat[chatId]
+          if (!v?.nextCursor) break
+          await usePeopleMessages.getState().loadOlder(chatId).catch(() => {})
+          if (usePeopleMessages.getState().byChat[chatId]?.nextCursor === v.nextCursor) break
+        }
+      }
+      const it = item()
+      if (!it || it.deleted || loadError || !groupView) { toast({ level: 'info', text: t('share.widenList.gone') }); return }
+      setCommentsFor(it.answerId ?? 'chat')
+      for (let k = 0; k < 20; k++) {
+        await nextFrame()
+        const el = document.querySelector<HTMLElement>(`[data-testid="comments-panel"] [data-testid="people-message"][data-message-id="${CSS.escape(focusPeople)}"]`)
+        if (el) { el.scrollIntoView({ block: 'center' }); flash(el); return }
+      }
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusPeople, loading, loadError, groupView, peopleView.loaded])
   // a phone that came from a sharing dialog's list: the way back to it
   const phone = useMediaQuery('(max-width: 767.98px)')
+  // the work card (components/chat/WorkCard.tsx, lib/workCard.ts): the chat's folder and newest files, and in a group
+  // chat who has it open now. It floats in the right margin when the chat's area leaves room beside the message column
+  // (which then moves left as it must) and no thread column is open; else the header's button opens it.
+  const [area, setArea] = useState<HTMLDivElement | null>(null)
+  const [areaW, setAreaW] = useState(0)
+  useLayoutEffect(() => {
+    if (!area) return
+    setAreaW(area.clientWidth)
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => setAreaW(area.clientWidth))
+    ro.observe(area)
+    return () => ro.disconnect()
+  }, [area])
+  const [workFolded, setWorkFolded] = useWorkCardFolded()
+  const workData = useMemo<WorkCardData | null>(() => {
+    if (!chat || chat.deletedAt) return null
+    // (a group chat's people messages carry files too: in the time order of the timeline, mine on their way left out)
+    const files = workFiles(groupView ? timeline.flatMap((x): WorkMessage[] => (x.kind === 'message' ? [x.m] : x.p.id.startsWith('local:') || x.p.deleted ? [] : [{ id: x.p.id, role: 'user', author: x.p.author, createdAt: x.p.createdAt, attachments: x.p.attachments }])) : messages)
+    const folder = workFolder(chat.projectId ? project?.folderPath : null, files)
+    if (!files.length && folder == null && !groupView) return null
+    return { chatId, files, folder, shared: groupView, meId: me.user.id, here }
+  }, [chat, messages, timeline, project?.folderPath, groupView, chatId, me.user.id, here])
+  const workRoom = workCardRoom(areaW)
+  const workCanFloat = workRoom.floats && !threadRoot && !phone
+  const workFloating = !!workData && workCanFloat && !workFolded
+  const workShift = workFloating ? workRoom.shift : 0
+  // the bottom chips sit on the message column's middle, which the floating card moves left by half its shift
+  const chipsAt = workShift ? { left: `calc(50% - ${workShift / 2}px)` } : undefined
   const draft = useWideningDraft((s) => s.draft)
   const backToSharing = !!focusAnswer && phone && !!draft?.left && freshDraft(draft)
   // the AI's open question in this chat (the message box answers it), and cards only their own buttons answer
@@ -492,6 +668,31 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     wasRunning.current = running?.id ?? null
   }, [running, messages, announce, t])
 
+  // a group chat: Trina's answer ended while its start is out of sight (people kept talking under it, or I scrolled
+  // away): "Trina answered ↑" over the box takes me to where it started (it stays there)
+  const runningId = running?.id ?? null
+  const wasRunningId = useRef<string | null>(null)
+  useEffect(() => {
+    const was = wasRunningId.current
+    wasRunningId.current = runningId
+    if (!groupView || !was || runningId === was) return
+    const el = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(was)}"]`)
+    const box = scroller.current?.getBoundingClientRect()
+    if (!el || !box) return
+    const r = el.getBoundingClientRect()
+    if (r.top < box.top || r.top > box.bottom - 40) setAnsweredChip(was)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runningId, groupView])
+  const toAnswered = () => {
+    const el = answeredChip ? scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(answeredChip)}"]`) : null
+    setAnsweredChip(null)
+    if (!el) return
+    stick.current = false
+    el.scrollIntoView({ block: 'start' })
+    list.reanchor()
+    setJumped(true)
+  }
+
   // keep following the answer while the reader is at the bottom
   const last = messages.at(-1)
   useLayoutEffect(() => {
@@ -521,15 +722,21 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     const el = scroller.current
     if (!el) return
     list.onScroll()
-    setAway(farFromBottom(el))
-    if (el.scrollTop < 200 && thread.nextCursor && !olderBusy) {
-      setOlderBusy(true)
-      // the message in sight stays where it is (lib/stickToBottom.ts holdPlace)
-      const keep = holdPlace(el, CHAT_ROW, list.reanchor)
-      await loadOlder(chatId).catch(() => {})
-      requestAnimationFrame(keep)
-      setOlderBusy(false)
-    }
+    const far = farFromBottom(el)
+    setAway(far)
+    // back at the end: "Back to latest" and "Trina answered" have done their part
+    if (!far) { setJumped(false); setAnsweredChip(null) }
+    // at the top: the next older page of the list the timeline starts at (a group chat: the conversation or the people
+    // messages, lib/groupChat.ts olderToLoad; else the conversation)
+    if (el.scrollTop >= 200 || olderBusy) return
+    const which = thread.nextCursor ? 'conversation' : null
+    if (!which) return
+    setOlderBusy(true)
+    // the message in sight stays where it is (lib/stickToBottom.ts holdPlace)
+    const keep = holdPlace(el, CHAT_ROW, list.reanchor)
+    await loadOlder(chatId).catch(() => {})
+    requestAnimationFrame(keep)
+    setOlderBusy(false)
   }
 
   const fail = (e: unknown) => toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
@@ -570,22 +777,25 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     stick.current = true
     setBranchNote(false)
     const author = { id: me.user.id, name: me.user.name }
+    // a group chat's quote and mentions for this send; a message that has to wait keeps them in the queue (AddQueuedBody)
+    const extra = takeExtra()
+    const said = { ...(extra.replyTo ? { replyTo: extra.replyTo } : {}), ...(extra.mentions?.length ? { mentions: extra.mentions } : {}) }
     const queue = useSendQueue.getState()
     const waiting = queue.queues[chatId]
     // an answer is running (or messages already wait): this one waits too and goes when the answer is done. A shared
     // chat: also while someone else's question is answered, or someone else's messages wait (theirs go first)
     if (busy || waiting?.items.length || (shared && (othersTurn || shared.waiting))) {
       // nothing runs, but earlier messages were paused (stopped / failed answer): sending now takes them along, in order
-      if (!busy && waiting?.paused) return queue.sendNow(chatId, { content: text, attachments, author, provenance })
+      if (!busy && waiting?.paused) return queue.sendNow(chatId, { content: text, attachments, author, provenance, ...said })
       // my answer waits on a card of its own (a check only its buttons answer): typing instead is a "no", as in Claude
       // Code. The send reaches the server, which ends that wait (409, ChatRuntime.askerTyped); the message then waits
       // under the answer like any other and goes as soon as it ended
       if (busy && !othersTurn && !waiting?.items.length && choiceWaiting(useChats.getState().requests, chatId)) {
-        await send({ chatId, content: text, provenance, attachments, author, onConflict: () => waitBehind(text, attachments, author, provenance) })
+        await send({ chatId, content: text, provenance, attachments, author, ...extra, onConflict: () => waitBehind(text, attachments, author, provenance, said) })
         return
       }
       try {
-        queue.enqueue(me.user.id, chatId, { content: text, attachments, author, provenance })
+        queue.enqueue(me.user.id, chatId, { content: text, attachments, author, provenance, ...said })
       } catch (e) {
         if (e instanceof QueueFull) throw new Error(t('outbox.full'))
         throw e
@@ -593,16 +803,16 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
       announce(t('outbox.waitingOne'))
       return
     }
-    if (shared) return sendShared(text, attachments, author, provenance)
+    if (shared) return sendShared(text, attachments, author, provenance, extra)
     // an answer began a moment ago that this window has not heard of yet (a card pressed in another window or on the
     // phone: docs/decisions/20261128-stale-approval-cards.md "The race"): the server turns the message away (409) and it
     // waits under that answer like any message sent during one, never "not sent"
-    await send({ chatId, content: text, provenance, attachments, author, onConflict: () => waitBehind(text, attachments, author, provenance) })
+    await send({ chatId, content: text, provenance, attachments, author, onConflict: () => waitBehind(text, attachments, author, provenance, said) })
   }
   /** a message the server turned away because an answer runs: it waits and goes when that answer is done */
-  const waitBehind = (text: string, attachments: Attachment[], author: { id: string; name: string }, provenance: Provenance) => {
+  const waitBehind = (text: string, attachments: Attachment[], author: { id: string; name: string }, provenance: Provenance, said: { replyTo?: ReplyTo; mentions?: string[] } = {}) => {
     try {
-      useSendQueue.getState().enqueue(me.user.id, chatId, { content: text, attachments, author, provenance })
+      useSendQueue.getState().enqueue(me.user.id, chatId, { content: text, attachments, author, provenance, ...said })
       announce(t('outbox.waitingOne'))
     } catch {
       // too many waiting already: the text goes back into the box, with the reason
@@ -617,9 +827,9 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
    * (409 shared_chat_busy / shared_chat_next): the message waits under the conversation like any sent during an answer.
    * Another refusal (safe operations, a computer file) takes the message back and keeps the text in the box with the
    * reason; the chat is read again, so the box says whose turn it is. */
-  const sendShared = async (text: string, attachments: Attachment[], author: { id: string; name: string }, provenance: Provenance) => {
+  const sendShared = async (text: string, attachments: Attachment[], author: { id: string; name: string }, provenance: Provenance, extra: { replyTo?: ReplyTo; quote?: ReplyQuote; mentions?: string[] } = {}) => {
     const clientMessageId = uuidv7()
-    const r = await send({ chatId, content: text, provenance, attachments, author, clientMessageId })
+    const r = await send({ chatId, content: text, provenance, attachments, author, clientMessageId, ...extra })
     const refused = (e: unknown): Error | null => {
       if (!refusalReason(e) && !isApiError(e, 'conflict')) return null // shown on the message ("not sent", send again)
       const local = useChats.getState().threads[chatId]?.messages.find((m) => m.local?.clientMessageId === clientMessageId)
@@ -628,7 +838,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
       // (no reason: my own answer began a moment ago in another window, a card pressed there; it waits the same way)
       if (reason === 'shared_chat_busy' || reason === 'shared_chat_next' || !reason) {
         try {
-          useSendQueue.getState().enqueue(me.user.id, chatId, { content: text, attachments, author, provenance })
+          useSendQueue.getState().enqueue(me.user.id, chatId, { content: text, attachments, author, provenance, ...(extra.replyTo ? { replyTo: extra.replyTo } : {}), ...(extra.mentions?.length ? { mentions: extra.mentions } : {}) })
           announce(t('outbox.waitingOne'))
           void api.call(API.getChat, { params: { id: chatId } }).then((c) => { setChat(c); upsertChat(c) }, () => {})
           return null
@@ -647,6 +857,54 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     }
     const err = first ? refused(first.e) : null
     if (err) throw err
+  }
+
+  /** The box of a group chat (docs/decisions/20261210-group-chat-at-only.md): where the send goes (shared
+   * chat-send-route.ts: to Trina only with "@Trina" in the text, else to people), the people its "@"s
+   * mention, and a hint to me alone for an "@name" of someone who cannot see the chat. To people: saved at once, even
+   * while Trina works (store/peopleMessages.ts); to Trina: the conversation's own way (onSend), with the quote. A guest
+   * whose AI is off writes to people only. */
+  const onBoxSend = async (text: string, attachments: Attachment[], provenance: Provenance, plain?: string) => {
+    if (!groupView) return onSend(text, attachments, provenance)
+    // a guest whose AI is off: the box is a comment box (on the newest answer, else on the chat)
+    if (guestNoAi) { postComment(plain ?? text, attachments); return }
+    // the box always asks Trina (docs/decisions/20261211-comments-under-answers.md); a typed "@name" of someone who sees
+    // the chat still makes their notice, and one of someone who does not is a hint to me alone
+    const shown = plain ?? text
+    setOutside(mentionsOutside(shown, usePeople.getState().people ?? [], audience, me.user.id, []))
+    const mentions = mentionIds(shown, audience, me.user.id)
+    sendExtra.current = mentions.length ? { mentions } : null
+    await onSend(text, attachments, provenance)
+  }
+  /** A comment (people's talk: under an answer, or on the chat itself when `answerId` is null; default the newest
+   * answer, else the chat): saved at once, its "@" people told */
+  const postComment = (words: string, attachments: Attachment[] = [], answerId: string | null | undefined = undefined) => {
+    const content = words.trim() ? words : ''
+    if (!content && !attachments.length) return
+    const under = answerId === undefined ? ([...messages].reverse().find((m) => m.role === 'assistant' && !m.local && !m.withheld)?.id ?? null) : answerId
+    void usePeopleMessages.getState().send({ author: { id: me.user.id, name: me.user.name }, chatId, content, mentions: mentionIds(content, audience, me.user.id), answerId: under, ...(attachments.length ? { attachments } : {}) })
+    return under
+  }
+  /** a tap on a quote: the original, lit for a moment (older pages read as needed), and "Back to latest" */
+  const jumpTo = async (q: ReplyQuote) => {
+    for (let tries = 0; tries < 8; tries++) {
+      const el = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(q.id)}"]`)
+      if (el) {
+        el.scrollIntoView({ block: 'center' })
+        stick.current = false
+        list.reanchor()
+        // lit for about 2 s (index.css [data-flash]; a link's answer has no look, a quote's original does)
+        flash(el)
+        setJumped(true)
+        return
+      }
+      const conv = useChats.getState().threads[chatId]?.nextCursor
+      if (!conv) break
+      setOlderBusy(true)
+      try { await loadOlder(chatId) } catch { break } finally { setOlderBusy(false) }
+      await new Promise((r) => requestAnimationFrame(() => r(null)))
+    }
+    toast({ level: 'info', text: t('chat.group.quoteGone') })
   }
 
   /** Sent from the message box while the AI waits for the answer to its question: the text answers it, like the card's
@@ -698,8 +956,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   // step back from it (‹, ✕, Esc, the browser's back); from a link or a notice it closes to the chat in its place. One
   // thing beside the chat at a time: a thread closes a file or artifact panel, and one of those closes the thread
   const fromChat = !!(location.state as { fromChat?: boolean } | null)?.fromChat
-  const threadFocus = !!(location.state as { focus?: boolean } | null)?.focus
-  // what opened the thread ("Reply in thread", or the line under the answer): closing it puts the focus back there, never
+  // what opened the thread (the line under the answer; old threads are read-only): closing it puts the focus back there, never
   // on the page (QA TC-3888); a thread opened from a link goes back to its answer's line
   const opener = useRef<{ id: string; button: boolean } | null>(null)
   const focusBack = useRef(true)
@@ -711,11 +968,10 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     const back = focusBack.current
     focusBack.current = true
     if (!back) return
-    const button = opener.current?.id === was && opener.current.button
     requestAnimationFrame(() => {
       const row = scroller.current?.querySelector(`[data-message-id="${CSS.escape(was)}"]`)
       const pick = (id: string) => row?.querySelector<HTMLElement>(`[data-testid="${id}"]`) ?? null
-      focusInPlace(button ? pick('reply-in-thread') ?? pick('chat-thread-line') : pick('chat-thread-line') ?? pick('reply-in-thread'))
+      focusInPlace(pick('chat-thread-line'))
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threadRoot])
@@ -725,10 +981,14 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     navigate(`/c/${chatId}/t/${id}`, { replace: !!threadRoot, state: { fromChat: threadRoot ? fromChat : true, focus, here: true } })
   }
   // a thread opened from outside this chat (an Activity row, a push tap, a link): the chat goes to the answer it is under
-  // and marks it (`data-focused`, no look) for a moment, reading older pages to find it (lib/linkedAnswer.ts); one opened
+  // and marks it (`data-focused`, no look: only the place) for a moment, reading older pages to find it (lib/linkedAnswer.ts); one opened
   // here leaves it as it was
-  const lightAnswer = (id: string) => {
-    const el = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`)
+  const lightAnswer = async (id: string) => {
+    const find = () => scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`)
+    let el = find()
+    // a group chat whose people messages start after it: they read back to it first
+    const at = !el ? useChats.getState().threads[chatId]?.messages.find((x) => x.id === id)?.createdAt : undefined
+    if (at && (await reachPeopleBack(at))) { await nextFrame(); el = find() }
     if (!el) return
     // at once, not in the next frame: a scroll event of the list's own jump to its bottom, still on its way, would make it
     // follow the bottom again first (onListScroll near the bottom), and the answer would be pushed out of sight. Then the
@@ -755,7 +1015,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
       return
     }
     now.done = true
-    if (step === 'show') lightAnswer(linked)
+    if (step === 'show') void lightAnswer(linked)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linked, loading, loadError, olderBusy, messages.length, thread.nextCursor])
   // a phone: the thread was over the chat, so the chat goes to that answer (lit) when the thread closes
@@ -764,7 +1024,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     const was = lastLinked.current
     lastLinked.current = linked
     if (linked || !was || !phone) return
-    requestAnimationFrame(() => lightAnswer(was))
+    requestAnimationFrame(() => void lightAnswer(was))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linked])
   const closeThread = useCallback(() => {
@@ -783,6 +1043,33 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     return <ChatOfTrashedProject projectId={loadError.body.params.projectId} />
   // a shared chat of a project I was taken out of (or left): its name, plainly (QA TC-1067)
   const goneFrom = loadError ? noLongerMemberOf(loadError) : null
+  /** One row of the timeline: a people message, a question, an answer (a group chat draws them inside the rooms' runs:
+   * their face, name and time are the run's, components/rooms/MessageRun.tsx) */
+  const rowOf = (item: TimelineItem<ViewMessage>) => {
+    if (item.kind === 'people') return null
+    const { m, i } = item
+    if (m.role === 'user')
+      return (
+        <ViewerMeta key={m.id} sender={{ kind: 'user', user: m.author ?? (shared ? null : me.user) }} at={m.createdAt}>
+          <UserMessage m={m} chatId={chatId} busy={rowsBusy} onEdit={onEdit} onSelectBranch={onSelectBranch} showAuthor={authorsShown} canEdit={!readOnly && mine(m.author?.id)} sideChat={!!chat?.sideRoomId}
+            {...(groupView ? { group: { mine: mine(m.author?.id) }, onJump: (q: ReplyQuote) => void jumpTo(q) } : {})} />
+        </ViewerMeta>
+      )
+    const prevAssistant = messages.slice(0, i).reverse().find((x) => x.role === 'assistant')
+    const switchedFrom = prevAssistant?.engine && m.engine && prevAssistant.engine !== m.engine ? (prevAssistant.engine as EngineId) : null
+    return (
+      <ViewerMeta key={m.id} sender={{ kind: 'ai' }} at={m.createdAt}>
+        <AssistantMessage m={m} chatId={chatId} isLast={i === messages.length - 1} resumedAfter={!!messages[i + 1]?.resumed} busy={rowsBusy} switchedFrom={switchedFrom} onRegenerate={onRegenerate} retryWith={choose ? { engines, models } : undefined} onSelectBranch={onSelectBranch} onAskOwnFolder={askOwnFolder} onContinue={chat?.deletedAt || readOnly || !mine(askedBy(m)) ? undefined : onContinue} shareable={shareable && mine(askedBy(m))} shareRoomId={chat?.sideRoomId ?? undefined} canRegenerate={!readOnly && !guestNoAi && mine(askedBy(m))} ownAnswer={mine(askedBy(m))} canSuggest={!shared} onThread={shared && !chat?.sideRoomId ? (focus) => openThread(m.id, focus) : undefined} reportConversation={!shared && !chat?.projectId && !chat?.sideRoomId && mine(askedBy(m))}
+          group={groupView ? { comments: commentSummaryOf(m), onComment: canComment || commentSummaryOf(m) ? () => setCommentsFor(m.id) : undefined, onNewChat: chat && !readOnly && !guestNoAi ? () => forkHere(chat, m.id) : undefined } : undefined} />
+        {/* the one line about the person's own Chrome (lib/chromeTip.ts): the newest answer, or the one it stays under */}
+        {(i === messages.length - 1 || m.id === chromeTipMsg) && !chat?.deletedAt && (
+          <ChromeTip answer={m} question={m.parentId ? messages.find((x) => x.id === m.parentId)?.content : undefined} newest={i === messages.length - 1}
+            ownChat={!shared && !chat?.projectId && !chat?.sideRoomId && mine(askedBy(m))} confidential={!chat || !!chat.confidential || !!me.server.allChatsConfidential} />
+        )}
+      </ViewerMeta>
+    )
+  }
+
   if (goneFrom)
     return (
       <div className="flex h-full flex-col justify-center" data-testid="chat-not-found" data-gone="">
@@ -838,7 +1125,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
 
   return (
     <div className="flex h-full" data-testid="chat-page">
-    <FileDropZone className={clsx('flex h-full min-w-0 flex-1 flex-col', threadRoot && chat && 'max-md:hidden')} empty={chat?.deletedAt ? t('drop.trashed') : undefined} data-testid="chat-drop">
+    <FileDropZone className={clsx('flex h-full min-w-0 flex-1 flex-col', (threadRoot || (commentsFor && groupView)) && chat && 'max-md:hidden')} empty={chat?.deletedAt ? t('drop.trashed') : undefined} data-testid="chat-drop">
       {backToSharing && (
         <div className="flex h-11 shrink-0 items-center border-b border-line bg-surface px-1">
           {/* like the system Back: the screen that opened the dialog, which opens it again on the list (WideningDraftHost) */}
@@ -868,9 +1155,16 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
               chat={chat}
               title={title}
               compact={!!sharedBy && phone}
+              // a chat I shared with people: "Copy link" is in its Share dialog (one place for it)
+              linkInShare={!!shared && shareKind === 'people'}
               // 상단에 고정 / 고정 해제, as the row's "···" (anyone who sees the chat; the server checks it)
               onPin={() => void actions.togglePin(chat, setChat)}
-              onMute={() => void actions.toggleMute(chat, setChat)}
+              // after the title menu has closed and given the keyboard back (a menu opened in the same moment closes with it)
+              // (only a group chat; a room's side chat keeps its Mute)
+              onNotify={groupView ? () => requestAnimationFrame(() => setNotifyAsk((n) => n + 1)) : undefined}
+              // a shared chat: "이 채팅의 댓글", every comment by answer (docs/decisions/20261211-comments-under-answers.md)
+              onComments={groupView ? () => setAllComments(true) : undefined}
+              onMute={chat.sideRoomId ? () => void actions.toggleMute(chat, setChat) : undefined}
               onRename={rights.creator ? () => void actions.rename(chat, setChat) : undefined}
               onMove={rights.canMove ? () => setMovingProject(true) : undefined}
               onDelete={rights.canDelete ? () => void actions.remove(chat) : undefined}
@@ -889,7 +1183,16 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
               {title}
             </h1>
           )}
-          {shared && <SharedChatMark audience={shared.audience} hidden={!!shared.audienceHidden} />}
+          {/* the title menu's "Notifications": my level for this chat (a menu with no button of its own) */}
+          {chat && !chat.deletedAt && groupView && (
+            <span className="relative">
+              <ChatNotifyMenu chat={chat} openRequest={notifyAsk} onShown={setChat} focusBack={() => document.querySelector<HTMLElement>('[data-testid="chat-menu"]')?.focus()} />
+            </span>
+          )}
+          {/* my own level there, off or mentions: a small mark after the title */}
+          {chat && !chat.deletedAt && groupView && <ChatNotifyMark chat={chat} />}
+          {/* (a phone with the Share icon at the right: that one people icon, not a second one here) */}
+          {shared && !(phone && onShare) && <SharedChatMark audience={shared.audience} hidden={!!shared.audienceHidden} {...(phone && groupView && people && !chat?.deletedAt ? { onOpen: () => openChatShare(chat!) } : {})} />}
           {/* a chat only I see in a team project: its lock, where a shared one has its people (QA TC-1068) */}
           {!shared && chat && privateInTeamProject(chat, project) && <PrivateChatMark />}
           {sharedBy && !phone && <SharedByLine by={sharedBy} />}
@@ -907,17 +1210,18 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
         )}
         {/* the chat's folder on this computer (the desktop app's own folder panel opens under it) */}
         {chat && !chat.deletedAt && isDesktop() && <FolderChip compact={phone} />}
-        {claudeSessions && claudeOpen && (
-          <ClaudeSessionReview key={claudeOpen} load={() => desktop()?.terminalChat?.claudeSummary?.(claudeOpen) ?? Promise.resolve(null)}
-            onSend={(text, file) => sendClaudeSession(chatId, text, file, onSend)} onClose={() => setClaudeOpen(null)} />
-        )}
         {isDesktop() && <BrowserToggle />}
+        {chat && phone && <HereFaces here={here} testId="chat-header" />}
         {chat && phone && <HeaderShare icon onShare={onShare} reason={shareReason} testId="chat-share" {...(shareKind === 'room' && !shared ? { label: t('chat.roomShare.button') } : {})} />}
+        {/* the work card where it cannot float (or folded): a popover, a phone's sheet */}
+        {workData && !workFloating && <WorkCardButton data={workData} phone={phone} canFloat={workCanFloat} onUnfold={() => setWorkFolded(false)} />}
         {sendingLatest && <ShareToRoom chatId={chatId} messageId={sendingLatest.id} answer={sendingLatest.content} roomId={sideRoomId ?? undefined} onClose={() => setSendingLatest(null)} />}
       </div>
-      <div className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={scroller} onScroll={onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto" data-testid="messages">
-        <div ref={content} className="mx-auto max-w-[780px] space-y-6 px-4 py-8 max-md:py-4">
+      <div ref={setArea} className="relative flex min-h-0 flex-1 flex-col">
+      {workFloating && workData && <WorkCardFloat data={workData} onFold={() => setWorkFolded(true)} />}
+      <div ref={scroller} onScroll={onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto" style={workShift ? { paddingRight: workShift } : undefined} data-testid="messages">
+        {/* 20px between turns, 12px from a question to its answer (docs/decisions/20261209-ui-polish-t3-chrome.md) */}
+        <div ref={content} className="mx-auto max-w-[780px] space-y-5 px-4 py-8 max-md:py-4 [&>[data-testid=user-message]:has(+[data-testid=assistant-message])]:mb-3">
           {olderBusy && <Loader2 size={16} className="mx-auto animate-spin text-faint" aria-label={t('common.loading')} />}
           {loading && <Skeleton lines={6} />}
           {loadError && !loading ? <LoadError error={loadError} onRetry={load} what="chat" /> : null}
@@ -928,57 +1232,66 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
           <ChatLinks.Provider value={chatLinks}>
           <ImageGroup>
             {/* a chat made by "Continue in a chat only you see": where it came from, above its first message */}
-            {chat?.forkedFrom && messages.length > 0 && !thread.nextCursor && !loading && <ForkedFromLine from={chat.forkedFrom} />}
-            {messages.map((m, i) => {
-              // who changed its people since the message before (a chat shared with people; nothing before the oldest
-              // message read while older ones are still to load)
-              const lines = audienceEvents.length ? eventsBetween(audienceEvents, i ? messages[i - 1]!.createdAt : null, m.createdAt).filter(() => i > 0 || !thread.nextCursor) : []
-              const before = lines.map((e) => <ChatEventLine key={`${e.at}-${e.kind}-${e.actor}`} e={e} />)
-              if (m.role === 'user')
-                return (
-                  <Fragment key={m.id}>
-                    {before}
-                    <ViewerMeta sender={{ kind: 'user', user: m.author ?? (shared ? null : me.user) }} at={m.createdAt}>
-                      <UserMessage m={m} chatId={chatId} busy={rowsBusy} onEdit={onEdit} onSelectBranch={onSelectBranch} showAuthor={authorsShown} canEdit={!readOnly && mine(m.author?.id)} sideChat={!!chat?.sideRoomId} />
-                    </ViewerMeta>
-                  </Fragment>
+            {chat?.forkedFrom && messages.length > 0 && allHere && !loading && <ForkedFromLine from={chat.forkedFrom} />}
+            {/* a shared chat: the comments on the chat itself, at its top (docs/decisions/20261211-comments-under-answers.md);
+                with no answer and no comment yet, one quiet way to leave the first */}
+            {groupView && allHere && !loading && (
+              chatComments.length > 0
+                ? <ChatCommentsCard items={chatComments} onOpen={() => setCommentsFor('chat')} meId={me.user.id} />
+                // (only in an empty chat: once anything was asked, comments go under the answers, never a lone floating link)
+                : canComment && messages.length === 0 && (
+                  <button type="button" onClick={() => setCommentsFor('chat')} className="mx-auto flex items-center gap-1.5 rounded-full px-3 py-1 text-xs text-faint hover:bg-hover hover:text-ink" data-testid="chat-comment-first">
+                    <MessageCircle size={13} aria-hidden />{t('chat.comments.add')}
+                  </button>
                 )
-              const prevAssistant = messages.slice(0, i).reverse().find((x) => x.role === 'assistant')
-              const switchedFrom = prevAssistant?.engine && m.engine && prevAssistant.engine !== m.engine ? (prevAssistant.engine as EngineId) : null
+            )}
+            {groupView ? (
+              // a group chat: the rooms' runs, one layout with them (components/rooms/MessageRun.tsx MessageRuns;
+              // docs/decisions/20261210-group-chat-rooms-look.md)
+              <div data-testid="group-runs">
+                <MessageRuns messages={runItems} line={(f) => (f.kind === 'event' ? <div className="px-6 pt-3 pb-1"><ChatEventLine e={f.e} /></div> : null)} row={(x) => (x.kind === 'event' ? null : rowOf(x.row))} />
+              </div>
+            ) : timeline.map((item, k) => {
+              // who changed its people since the row before (a chat shared with people; nothing before the oldest row
+              // read while older ones are still to load)
+              const at = item.kind === 'message' ? item.m.createdAt : item.p.createdAt
+              const prevAt = k ? (timeline[k - 1]!.kind === 'message' ? (timeline[k - 1] as { m: { createdAt: string } }).m.createdAt : (timeline[k - 1] as { p: { createdAt: string } }).p.createdAt) : null
+              const lines = audienceEvents.length ? eventsBetween(audienceEvents, prevAt, at).filter(() => k > 0 || allHere) : []
               return (
-                <Fragment key={m.id}>
-                {before}
-                <ViewerMeta sender={{ kind: 'ai' }} at={m.createdAt}>
-                  <AssistantMessage m={m} chatId={chatId} isLast={i === messages.length - 1} busy={rowsBusy} switchedFrom={switchedFrom} onRegenerate={onRegenerate} retryWith={choose ? { engines, models } : undefined} onSelectBranch={onSelectBranch} onAskOwnFolder={askOwnFolder} onContinue={chat?.deletedAt || readOnly || !mine(askedBy(m)) ? undefined : onContinue} shareable={shareable && mine(askedBy(m))} shareRoomId={chat?.sideRoomId ?? undefined} canRegenerate={!readOnly && mine(askedBy(m))} ownAnswer={mine(askedBy(m))} canSuggest={!shared} onThread={shared && !chat?.sideRoomId ? (focus) => openThread(m.id, focus) : undefined} reportConversation={!shared && !chat?.projectId && !chat?.sideRoomId && mine(askedBy(m))} />
-                  {/* the one line about the person's own Chrome (lib/chromeTip.ts): the newest answer, or the one it stays under */}
-                  {(i === messages.length - 1 || m.id === chromeTipMsg) && !chat?.deletedAt && (
-                    <ChromeTip answer={m} question={m.parentId ? messages.find((x) => x.id === m.parentId)?.content : undefined} newest={i === messages.length - 1}
-                      ownChat={!shared && !chat?.projectId && !chat?.sideRoomId && mine(askedBy(m))} confidential={!chat || !!chat.confidential || !!me.server.allChatsConfidential} />
-                  )}
-                </ViewerMeta>
+                <Fragment key={item.kind === 'message' ? item.m.id : item.p.id}>
+                  {lines.map((e) => <ChatEventLine key={`${e.at}-${e.kind}-${e.actor}`} e={e} />)}
+                  {rowOf(item)}
                 </Fragment>
               )
             })}
-            {eventsBetween(audienceEvents, messages.at(-1)?.createdAt ?? null, null).filter(() => messages.length || !thread.nextCursor).map((e) => <ChatEventLine key={`${e.at}-${e.kind}-${e.actor}`} e={e} />)}
+            {!groupView && eventsBetween(audienceEvents, (() => { const l = timeline.at(-1); return l ? (l.kind === 'message' ? l.m.createdAt : l.p.createdAt) : null })(), null).filter(() => timeline.length || allHere).map((e) => <ChatEventLine key={`${e.at}-${e.kind}-${e.actor}`} e={e} />)}
           </ImageGroup>
           </ChatLinks.Provider>
           </BoxAnswers.Provider>
-          {!chat?.deletedAt && <QueuedMessages chatId={chatId} onFocusComposer={() => composer.current?.focus()} shared={shared && !readOnly ? { audience: shared.audience, kind: shared.kind, othersWaiting: shared.waiting ?? 0 } : undefined} />}
+          {!chat?.deletedAt && <QueuedMessages chatId={chatId} onFocusComposer={() => composer.current?.focus()} shared={shared && !readOnly ? { audience: shared.audience, kind: shared.kind, othersWaiting: shared.waiting ?? 0, group: groupView, quoteOf: queuedQuote, mentionedOf, meId: me.user.id } : undefined} />}
         </div>
       </div>
-      {away && (
-        <IconButton label={t('chat.toBottom')} onClick={() => { list.toBottom(); setAway(false) }} className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-line bg-surface shadow-md" data-testid="chat-to-bottom">
+      {/* a group chat: "Trina answered ↑" (her answer ended out of sight), "Back to latest" (after a tap on a quote) */}
+      {groupView && (answeredChip || (jumped && away)) ? (
+        <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 gap-2" style={chipsAt}>
+          {answeredChip && <FloatChip onClick={toAnswered} testId="ai-answered-chip"><AiMark place="menu" />{t('chat.group.answered', { ai: aiName(t) })} <span aria-hidden>↑</span></FloatChip>}
+          {jumped && away && !answeredChip && <FloatChip onClick={() => { list.toBottom(); setAway(false); setJumped(false) }} testId="to-latest-chip"><ArrowDown size={14} aria-hidden />{t('chat.group.toLatest')}</FloatChip>}
+        </div>
+      ) : away && (
+        <IconButton label={t('chat.toBottom')} onClick={() => { list.toBottom(); setAway(false) }} className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-line bg-surface shadow-md" style={chipsAt} data-testid="chat-to-bottom">
           <ArrowDown size={16} aria-hidden />
         </IconButton>
       )}
       </div>
+      <div style={workShift ? { paddingRight: workShift } : undefined}>
       <div className={clsx('mx-auto w-full max-w-[780px] pb-[var(--box-bottom)]', composerInset)} data-bottom-bar>
         {chat?.deletedAt ? (
           <TrashedBanner chat={chat} onShown={setChat} />
         ) : readOnly ? (
           <SharedReadOnly />
-        ) : guestNoAi ? (
-          // a guest whose AI is off: one line in place of the box (components/GuestView.tsx)
+        ) : guestNoAi && !groupView ? (
+          // a guest whose AI is off: one line in place of the box (components/GuestView.tsx); in a shared chat the box is
+          // a comment box (on the newest answer, else the chat: docs/decisions/20261211-comments-under-answers.md)
           <GuestNoAi className="mb-3" />
         ) : (
           <>
@@ -988,16 +1301,27 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
           {branchNote && <p className="pb-2 text-sm text-muted" role="status" data-testid="branch-files-note">{t('chat.branchNotice')}</p>}
           {/* one suggestion under the newest answer: the welcome invite on the first result, else schedule or PPT */}
           {/* (not for a guest: no team skills, schedules or welcome invite are theirs, and the server refuses it) */}
-          {!guestHere && <ResultSuggestion chatId={chatId} messages={messages} busy={busy} onSend={(text) => void onSend(text, [], APP).catch(fail)} />}
+          {/* an "@name" in my last send of someone who cannot see the chat: told to me alone */}
+          {outside.length > 0 && (
+            <p className="flex items-start gap-2 pb-2 text-sm text-muted" role="status" data-testid="mention-outside-hint">
+              <span className="min-w-0 flex-1">{t('chat.group.notInChat', { names: outside.join(', ') })}</span>
+              <button type="button" onClick={() => setOutside([])} aria-label={t('common.close')} className="touch-hit shrink-0 rounded-md px-1 text-faint hover:text-ink">×</button>
+            </p>
+          )}
+          {!guestHere && <ResultSuggestion chatId={chatId} messages={messages} busy={busy} />}
           <Composer
             ref={composer}
             // "no usable AI" above the box, unless the newest answer failed for want of AI: its own line has the button
-            aiBand={!noAiError(messages.at(-1))}
+            // (a guest whose AI is off in a group chat still talks to the people: no "no usable AI" band there)
+            aiBand={!noAiError(messages.at(-1)) && !(guestNoAi && groupView)}
             reportBox
             draftId={chatId}
             ensureChat={async () => chatId}
             running={runningMine}
-            onSend={onSend}
+            onSend={onBoxSend}
+            group={groupView ? (guestNoAi
+              ? { people: audience, meId: me.user.id, comment: true, placeholder: t('chat.comments.placeholderLatest') }
+              : { people: audience, meId: me.user.id, above: (text, clear) => (canComment && chatterHint(text) ? <ChatterHint onComment={() => { postComment(text); clear(); toast({ level: 'success', text: t('chat.comments.posted') }) }} /> : null) }) : undefined}
             answering={question ? { question: question.request.question, onAnswer: ({ text, provenance }) => onAnswer(question.request.requestId, text, provenance) } : undefined}
             choiceWaiting={choosing}
             onStop={() => stopAndSendQueued(chatId)}
@@ -1005,12 +1329,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
             onEngine={choose && rights.creator ? onEngine : undefined}
             engines={engines}
             models={models}
-            // the picker's footer holds the mode; a person without the picker keeps it in the row
-            // (no picker: the person may not pick, or only one model is on offer, or the engine list did not load)
-            tools={localChat && !(choose && rights.creator && showsEnginePicker(engines, models)) ? <DevModePicker chatId={chatId} /> : undefined}
-            devMode={localChat ? devMode : undefined}
-            autoPill={!localChat}
-            placeholder={t('chat.reply')}
+            placeholder={t('chat.askPlaceholder')}
             footer={t('chat.footerAi')}
             who={who}
             // the earlier answer ended but the end of its work is not confirmed yet (Chat.ending): one plain line, no send
@@ -1018,13 +1337,14 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
             // someone else's question is being answered: a line saying whose, and what I send now waits for it
             note={sharedLine ? t(sharedLine.key, { name: sharedLine.name }) : undefined}
             later={!!othersTurn || !!shared?.waiting}
-            sharedUploads={shared ? { audience: shared.audience, allowed: shared.canUpload !== false, kind: shared.kind } : undefined}
+            sharedUploads={shared ? { audience: shared.audience, allowed: shared.canUpload !== false, kind: shared.kind, solo: shared.solo === true } : undefined}
             projectId={chat?.projectId ?? null}
             autoFocus
           />
           </>
         )}
         {(chat?.deletedAt || readOnly) && <p className="pt-2 text-center text-micro text-faint max-md:hidden">{shared ? (shared.audienceHidden ? t('chat.footerAi') : t('chat.footerShared', { n: shared.audience })) : t('chat.footerPrivate')}</p>}
+      </div>
       </div>
       {members && project && (
         <ProjectMembersDialog
@@ -1046,9 +1366,23 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
       )}
     </FileDropZone>
     {/* the thread in the address (a shared chat's answer): a column beside the chat on a computer, the screen on a phone */}
+    {/* the comments of an answer (or of the chat): the thread's place, beside the chat; the screen on a phone */}
+    {commentsFor && chat && groupView && !threadRoot && (
+      <RoomSideColumn label={t('chat.comments.title')} testId="comments-column" divider="thread">
+        <CommentsPanel key={commentsFor} chat={chat} answer={commentsFor === 'chat' ? null : messages.find((m) => m.id === commentsFor) ?? null} meId={me.user.id} people={audience} writable={canComment} mentionedOf={mentionedOf} onClose={() => setCommentsFor(null)} />
+      </RoomSideColumn>
+    )}
+    {allComments && groupView && (
+      <AllComments chatId={chatId} answers={messages.filter((m) => m.role === 'assistant')} meId={me.user.id} mentionedOf={mentionedOf} onClose={() => setAllComments(false)}
+        onPick={(answerId) => {
+          setAllComments(false)
+          setCommentsFor(answerId ?? 'chat')
+          if (answerId) requestAnimationFrame(() => { const el = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(answerId)}"]`); if (el) { stick.current = false; el.scrollIntoView({ block: 'center' }); flash(el) } })
+        }} />
+    )}
     {threadRoot && chat && (
       <RoomSideColumn label={t('rooms.thread')} testId="chat-thread-column" divider="thread">
-        <ChatThreadPanel key={threadRoot} chat={chat} rootId={threadRoot} meId={me.user.id} onClose={closeThread} onShownBranch={messages.some((m) => m.id === threadRoot)} focusBox={threadFocus} />
+        <ChatThreadPanel key={threadRoot} chat={chat} rootId={threadRoot} meId={me.user.id} onClose={closeThread} onShownBranch={messages.some((m) => m.id === threadRoot)} />
       </RoomSideColumn>
     )}
     </div>

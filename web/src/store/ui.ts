@@ -18,6 +18,8 @@ export interface Toast {
   fold?: boolean
   /** `primary`: the toast's one main action as a button (else an underlined link like Undo) */
   action?: { label: string; run: () => void; primary?: boolean }
+  /** a second link before the action ("Open" beside "Undo" after a send: decision 20261210-answer-share-just-sends) */
+  action2?: { label: string; run: () => void }
   /** how many times the same notice came while it was on screen (folded into this one, shown as "×3"); unset = once */
   count?: number
   /** one of a kind on screen: a toast of the same group takes the place of the one showing (the newest wins, no count).

@@ -51,14 +51,16 @@ import { atLeast, isStaff, withMoreHiddenFolders, type Principal } from '../poli
 import { walk } from '../policy/resolve'
 import { sideRoomOf } from './side-room'
 import { tr } from './i18n'
+import { templatePicker } from '../artifacts/catalogue'
 import { askShownAnswer, cardAnswerLine } from './ask-record'
 import { formBlank, formQuestions, formShown, formText } from './ask-form'
 import { CARD_LATER_TOOLS, questionsWaitInCall } from './open-questions'
 import { optionWords, threadOptionWords } from './share-words'
 import { threadLook } from './thread-look'
-import { alwaysHere, autoHere, teamAllowsAlways, withAlways, withPictureAlways } from './always-allow'
+import { alwaysHere, autoAllow, autoHere, teamAllowsAlways, withAlways, withPictureAlways } from './always-allow'
 import { explicitPlaceAsk, explicitPlaceFor } from './explicit-place'
 import { fromAsker, othersWordsIn, sameBytesAsEvent } from './shared-actions'
+import { othersWrotePeople } from './people-messages'
 import type { CardAnswer, TurnExec, WidenOf } from './turn'
 import { globFolderPrefix, inProjectOnly, noSearchPath, SEARCH_LEFT_OUT, searchLeftOutNote, SKIP_OWN, wholeTeamPath } from './search-path'
 import type { StoredStep } from './store'
@@ -121,6 +123,7 @@ import { projectMembersTool } from './project-members'
 import { folderAccessOff, folderAccessTool } from './folder-access-tool'
 import { readRooms, withoutQuoteLines } from './read-rooms'
 import { WEB_ACCESS_CHANGED } from '../admin/settings'
+import { ARTIFACT_DOC_TOOL, EDIT_SESSION_REFUSAL } from '../artifacts/tool'
 import { isGuestUser } from '../credentials/guest-ai'
 import { afterSkillWrite, beforeSkillWrite, deletePersonalSkills } from './personal-skills'
 import { GUEST_ROOM_TOOLS, GUEST_TURN_TOOLS, guestToolDescription } from './guest-tools'
@@ -189,7 +192,7 @@ export const B_TOOL_DESCRIPTIONS = {
   forget: `Forget one memory by its id (the ids are shown in the memories block of your instructions). ${MEMORY_NOT_FROM_INSTRUCTIONS}`,
   ask_user: 'Ask the user on a card, only when a clear request cannot just be done with sensible defaults (see the rule on acting first). Each thing to know is its own item in questions (1-4), with its own short question and options (allowText: a text box too; multiple: pick several); they answer all on one card with one send. Never pack a list of questions into one question\'s text. When more than one thing is unclear (which file, and to whom or where), ask about all of them on this one card rather than guessing the rest. The call waits and returns {"answer": ...}: for one question, an option value or their own text (a list when multiple); for several, one text with each question and its answer (one left blank says so). {"skipped": true}: skipped. In a watched chat, a question still open after a while returns {"asked": true, note} and the card stays open (their answer then comes as their next message); a scheduled run or a question from Slack returns {"skipped": true} when nobody answers in time.',
   todo_write: 'Keep a to-do list for this answer: the user sees it as a checklist under your answer that updates in place. Use it for work of 3 or more steps, or when the user gives several things to do: write the list before you start, mark an item in_progress just before you work on it (one at a time) and completed as soon as it is done, and add items you find on the way. Each call replaces the whole list. content: the task in the imperative ("Read the March invoices"); activeForm: the same while under way ("Reading the March invoices"). Skip it for a single or quick task, or a plain question.',
-  connect_service: 'Connect a service for the user (by its MCP endpoint or HTTP API: Notion, Linear, GitHub, Higgsfield, any other), or their Google Drive (target google_drive). Gmail, Google Calendar, Google Docs and Google Sheets are built into the app: give only the name (no address; never look one up), and the result says how they connect. For others, give the address the service\'s docs name for connecting AI tools (MCP; leave kind and auth out and the app asks the service whether it takes a key or a sign-in), or its API base with kind http. A key you made on the service\'s own site and kept with capture_key goes in as capturedKey: saved and checked with no card (you never see it). Without it the user pastes their key into a card or signs in there (pass the service\'s own page where the key is made as keyPage, or a help page about it as keyHelp). Never ask for a key in the chat. When the user pastes a command or config to add (npx, uvx, docker run, claude mcp add, codex mcp add, an mcpServers block) and says to add it, pass it as pasted, alone (their text exactly, with a short name): the card shows the exact command, where it runs and who uses it, and takes its keys; never run it yourself. When the user says they already have a key or token, pass method "key": a service that takes one shows a key field. Every result after a card has "card": which one the user saw (kind sign_in, key, address_with_key, nothing_to_give, google_sign_in or program; reconnect true for one they had that needed a new sign-in or key). Returns {"connected": true, "name", "status", "tools", "note"} once it works; for pasted, {"programs": [{"name", "connected", "status", "happened"}]}; {"saved": true, "connected": false, "verify"} when it is saved but its check was not clear (confirm with one read call); {"connected": false, "reason"} when the service did not take a captured key; {"skipped": true, "reason"} when the user closed the card or it ran out (lastProblem: what last went wrong on it; switchToKey: call it again with auth bearer); without a card, a text says why. Say exactly what it returned. The result says when its tools are offered: in most chats this same answer goes on with them (then do what the request needed them for), else from the user\'s next message.',
+  connect_service: 'Connect a service for the user (by its MCP endpoint or HTTP API: Notion, Linear, GitHub, Higgsfield, any other), or their Google Drive (target google_drive). Gmail, Google Calendar, Google Docs and Google Sheets are built into the app: give only the name (no address; never look one up), and the result says how they connect. For others, give the address the service\'s docs name for connecting AI tools (MCP; leave kind and auth out and the app asks the service whether it takes a key or a sign-in), or its API base with kind http. A key you made on the service\'s own site and kept with capture_key goes in as capturedKey: saved and checked with no card (you never see it). Without it the user pastes their key into a card or signs in there (pass the service\'s own page where the key is made as keyPage, or a help page about it as keyHelp). Never ask for a key in the chat. pasted is only for an MCP server\'s command or config: when the user pastes one (npx, uvx, docker run, claude mcp add, codex mcp add, an mcpServers block) and says to add it, pass it as pasted, alone (their text exactly, with a short name): the card shows the exact command, where it runs and who uses it, and takes its keys; never run it yourself. A program that exits before it answers as an MCP server is not added. A setup recipe (install a command-line tool, log in with it, add skills: "npm i -g x-cli, x auth login, npx skills add x/skills") is not a connector: never pass it as pasted. Do it on the server instead: when the service is in the app\'s list, connect it by its name alone (it signs in through its MCP server; if a connection to it exists, this reconnects it), which replaces a CLI\'s login; install the command-line tool with box_shell in the person\'s own dev environment; add skills from a public repo as the person\'s own skills (fetch the repo with box_shell, then write each skill\'s SKILL.md into their skills folder; a personal skill keeps only its SKILL.md text, so scripts or other files of a skill pack do not come along: say so when a skill needs them). Use the person\'s computer only when the server has no way to do it. When the user says they already have a key or token, pass method "key": a service that takes one shows a key field. Every result after a card has "card": which one the user saw (kind sign_in, key, address_with_key, nothing_to_give, google_sign_in or program; reconnect true for one they had that needed a new sign-in or key). Returns {"connected": true, "name", "status", "tools", "note"} once it works; for pasted, {"programs": [{"name", "connected", "status", "happened"}]}; {"saved": true, "connected": false, "verify"} when it is saved but its check was not clear (confirm with one read call); {"connected": false, "reason"} when the service did not take a captured key; {"skipped": true, "reason"} when the user closed the card or it ran out (lastProblem: what last went wrong on it; switchToKey: call it again with auth bearer); without a card, a text says why. Say exactly what it returned. The result says when its tools are offered: in most chats this same answer goes on with them (then do what the request needed them for), else from the user\'s next message.',
   set_title: 'Name this new chat: a short title in the user\'s language that says what the person wants (2-60 characters). Call it once, early in your answer. Never put keys, tokens, passwords, personal data or quotes of the message in it.',
   skill: 'Load one of the user\'s skills (a saved team or personal workflow) by its name as listed under Team skills in your instructions, and get its full steps. Call it when a request matches a skill, before you follow it; then follow the steps and say which skill you used. A folder skill\'s other files are read with read, relative to the folder the result names.',
   find_skills: 'Search the skills the user can use by words (their names, descriptions and folders), best first, at most 10; with no word in common it lists the skills the user uses most. Use it when no skill in your instructions\' list clearly fits but the request looks like a saved workflow (the list may be cut). Then load the one that fits with skill.',
@@ -287,6 +290,9 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
     // (the team logo's AI help, a file-rank marking of its own kind: logo_look alone, and the engine's own web search)
     if (exec.teamIconAi && t.name !== LOGO_LOOK) return false
     if (exec.skillDraft || exec.shareJudge || exec.shareMerge || (exec.fileRank && !exec.teamIconAi)) return false
+    // an artifact's edit session (artifacts/edit-session.ts): artifact_doc alone, which keeps to read and edit of its one
+    // artifact (artifacts/tool.ts runInSession); the always-listed file tools are refused (beforeFileTool)
+    if (exec.artifactEdit && t.name !== ARTIFACT_DOC_TOOL) return false
     // a free-roam demo (demo/guard.ts): only the tools of its allow-list and a connected service's; no new connections,
     // no background work, nothing that fetches an address the visitor picks, no dev environment, no video render;
     // intro_deck without its site reader
@@ -299,6 +305,9 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
       } }
     }
     if(confidential && !localTool(t.name)) return false
+    // artifacts (artifacts/tool.ts): never in an approved template run (its scope is fixed) or a restricted one (a draft,
+    // a judge: no chat card, nobody who asked)
+    if (t.name === ARTIFACT_DOC_TOOL && (exec.templateRun || (exec.restricted && !exec.artifactEdit))) return false
     if (guest && !GUEST_TURN_TOOLS.has(t.name)) return false
     // ...and the room tools only for a guest whose place is a group chat (the one room they may read, chat/room-tools.ts)
     if (guest && GUEST_ROOM_TOOLS.has(t.name) && !guestInRoom) return false
@@ -339,6 +348,8 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   // the person's own team chat rooms (chat/room-tools.ts): not in a shared, confidential or draft chat (add() above
   // keeps those to their own tools) nor in an approved scheduled template's run (its scope is fixed; it would refuse
   // them anyway)
+  // (while the team hides its general rooms and DMs, the rooms tool lists a project's own rooms only and post_to_room
+  // posts only there: chat/room-tools.ts roomKeep, chat/post-to-room.ts)
   if (!exec.templateRun && !exec.shared) for (const t of roomReadTools(exec)) add(t)
   // a shared chat: the same tools, what a call found behind the read card for anyone here who is not in that room; a
   // project's shared chat reads its own chat room as before, with no card (chat/room-tools.ts sharedRoomTools,
@@ -520,7 +531,7 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   const offered = confidential || exec.restricted || guest ? [] : exec.shared ? kept.filter((p) => p.name === 'integrations' || (p.name === 'slack' && !sharedConn!.guestHere())) : kept
   for (const p of offered) {
     let built: ReturnType<typeof p.build>
-    try { built = p.build({ userId: exec.spec.userId, chatId: exec.spec.chatId, turnId: exec.spec.turnId, browser: exec.browser, desktop: exec.desktop, scheduled: exec.spec.clientKind === 'schedule', ...(sharedConn ? { shared: sharedConn } : {}) }) }
+    try { built = p.build({ userId: exec.spec.userId, chatId: exec.spec.chatId, turnId: exec.spec.turnId, browser: exec.browser, desktop: exec.desktop, scheduled: exec.spec.clientKind === 'schedule', ...(sharedConn ? { shared: sharedConn } : {}), auto: (kind, call) => autoAllow(exec.alwaysPlace?.(), kind, call) }) }
     catch (e) { exec.rt.log.warn('turn tool provider failed', { provider: p.name, err: e }); continue }
     for (const t of built.tools) {
       // the asker's own Slack in a shared chat: their one notice per place before each read (what it brings in is theirs)
@@ -584,6 +595,7 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
     if (exec.teamIconAi && name !== LOGO_LOOK) return { ...text(TEAM_ICON_REFUSAL, true), summary: `${name} -> refused: team logo task (logo_look only)` }
     if (exec.fileRank && !exec.teamIconAi) return { ...text(FILE_RANK_REFUSAL, true), summary: `${name} -> refused: team file picks (no tools)` }
     if (exec.shareMerge) return { ...text(SHARE_MERGE_REFUSAL, true), summary: `${name} -> refused: skill share merge (no tools)` }
+    if (exec.artifactEdit && name !== ARTIFACT_DOC_TOOL) return { ...text(EDIT_SESSION_REFUSAL, true), summary: `${name} -> refused: artifact edit session (artifact_doc only)` }
     const draftNo = exec.profileDraft ? draftToolRefusal(exec.profileDraft, name, args) : null
     if (draftNo) return { ...text(draftNo, true), summary: `${name} -> refused: company profile draft (${draftNo.slice(0, 80)})` }
     const refusal = templateToolRefusal(exec.rt.ctx, exec.spec.userId, exec.id, name, args, templateWrites)
@@ -836,6 +848,7 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
       if (exec.shareJudge) return { refusal: SHARE_JUDGE_REFUSAL, summary: `${name} -> refused: skill share judgement (no team files)` }
       if (exec.teamIconAi) return { refusal: TEAM_ICON_REFUSAL, summary: `${name} -> refused: team logo task (no team files)` }
       if (exec.fileRank) return { refusal: FILE_RANK_REFUSAL, summary: `${name} -> refused: team file picks (no team files)` }
+      if (exec.artifactEdit) return { refusal: EDIT_SESSION_REFUSAL, summary: `${name} -> refused: artifact edit session (no team files)` }
       // a skill share's merge: read, write and edit of exactly the team skills it merges into; write and edit go on to the
       // skill-write card below like anywhere else
       if (exec.shareMerge && !mergeAllows(exec, name, args)) return { refusal: SHARE_MERGE_REFUSAL, summary: `${name} -> refused: skill share merge (only its team skills)` }
@@ -1306,7 +1319,8 @@ export function turnPerson(exec: TurnExec): TurnPerson {
     // (read live: a teammate's message written after the turn began counts too; a check that fails counts as yes)
     othersInChat: () => {
       if (exec.otherAuthors || readRooms(exec) || exec.othersWords) return true
-      try { return !!exec.rt.db.query("SELECT 1 FROM messages WHERE chat_id = ? AND role = 'user' AND author_id IS NOT NULL AND author_id <> ? LIMIT 1").get(exec.spec.chatId, exec.spec.userId) } catch { return true }
+      // (a people message of someone else counts too: chat/people-messages.ts)
+      try { return !!exec.rt.db.query("SELECT 1 FROM messages WHERE chat_id = ? AND role = 'user' AND author_id IS NOT NULL AND author_id <> ? LIMIT 1").get(exec.spec.chatId, exec.spec.userId) || othersWrotePeople(exec.rt.db, exec.spec.chatId, exec.spec.userId) } catch { return true }
     },
     // (never while a waiting call runs again: that run reaches the card its press is checked against)
     explicitPlace: (dir, paths) => exec.askedIn ? false : paths ? explicitPlaceFor(exec, dir, paths) : explicitPlaceAsk(exec, dir),
@@ -1598,7 +1612,7 @@ function moveSkillTool(exec: TurnExec): Tool {
       const said = (e: unknown, other: string) => (e instanceof HttpError && e.message ? e.message : other).replace(/\.+$/, '')
       let plan: MovePlan
       try { plan = planMove(ctx, user, have, to, L, { copy, name: a.data.name }) } catch (e) {
-        if (e instanceof HttpError && e.extra.params?.reason === 'skill_too_large') return bad(`Not ${verb}: the skill folder is too large here (more than ${MOVE_MAX_FILES} files or ${MOVE_MAX_BYTES / 1024 / 1024} MB). Tell the user to ${copy ? 'copy' : 'move'} it on the Files screen.`, 'refused: too large')
+        if (e instanceof HttpError && e.extra.params?.reason === 'skill_too_large') return bad(`Not ${verb}: the skill folder is too large here (more than ${MOVE_MAX_FILES} files or ${MOVE_MAX_BYTES / 1024 / 1024} MB). Tell the user to ${copy ? 'copy' : 'move'} it in Drive.`, 'refused: too large')
         return bad(`Not ${verb}: ${said(e, 'the skill\'s files could not be read')}. Tell the user what is in the way.`, 'refused: files')
       }
       const en = (l: Level) => neutralizeTags(levelLabel(l, 'en'))
@@ -1884,10 +1898,13 @@ function bTools(exec: TurnExec): Tool[] {
         // (and an option that points at a thread: by who started it and its first words, QA TC-4054)
         const words = (o: { label: string; value: string }[]) => threadOptionWords(rt.db, optionWords(rt.db, o, L, spec.userId), threadLook(rt.ctx, spec.userId))
         const one = askOne(a.data)
+        // which artifact template (docs/decisions/20261209-artifacts-template-picker.md): options that are template ids
+        // get each template's card and "템플릿 없이" last; the card is still this question and its answer an option value
+        const picker = !one.questions && !one.multiple ? templatePicker(one.options, L, tr('templateFree', L)) : null
         const request: TurnRequest = {
           kind: 'ask_user', requestId: uuidv7(), question: one.question,
-          ...(one.options ? { options: words(one.options) } : {}), ...(one.multiple !== undefined ? { multiple: one.multiple } : {}),
-          ...(one.allowText !== undefined ? { allowText: one.allowText } : {}),
+          ...(picker ? { options: picker.options, templates: picker.templates, allowText: false } : one.options ? { options: words(one.options) } : {}), ...(one.multiple !== undefined ? { multiple: one.multiple } : {}),
+          ...(one.allowText !== undefined && !picker ? { allowText: one.allowText } : {}),
           // several questions on one card (docs/decisions/20261202-ask-several-questions.md): each with its own options
           ...(one.questions ? { questions: one.questions.map((q) => ({ ...q, ...(q.options ? { options: words(q.options) } : {}) })), ...(one.intro ? { intro: one.intro } : {}) } : {}),
           expiresAt: new Date(Date.now() + rt.askUserTimeoutMs()).toISOString(),

@@ -1,10 +1,10 @@
-// "대화에 보내기" under the person's own "Always allow" for room posts (chat/answer-share.ts shareAnswerToRoom;
-// docs/decisions/20261120-send-to-room-who-can-see.md). The choice is final (Rule A), and it is only ever the sender's:
-//   - another person's "Always allow" never skips this person's ask;
-//   - the team's switch off: asked as before;
+// "대화에 보내기" and "Always allow" (chat/answer-share.ts shareAnswerToRoom). Since 2026-12-10 the press is the
+// person's own yes and sends at once (docs/decisions/20261210-answer-share-just-sends.md), so nobody's "Always allow"
+// changes what the button does:
+//   - another person's "Always allow" never changes this person's send; neither does the team's switch;
 //   - the hard stops stay: a confidential conversation is never sent;
-//   - "Always allow" for posts with their files sends copies only of files the person may share: a teammate's file
-//     stays a link (the people who could not open it still cannot).
+//   - nothing is copied by the press, Always allow for posts with their files or not: a teammate's file stays a link
+//     (the people who could not open it still cannot), and so does the sender's own.
 // Answers are written straight into the database (no engine), the fixture team: alice and erin in marketing, bob in
 // finance.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
@@ -56,23 +56,24 @@ const always = (user: string, kind: string) => h.ctx.db.query('INSERT OR IGNORE 
 const clear = () => h.ctx.db.query('DELETE FROM card_always_allow').run()
 const link = (p: string) => `[${p.split('/').pop()}](/files/view?path=${encodeURI(p)})`
 
-test("another person's Always allow never skips mine; mine sends", async () => {
+test("another person's Always allow, mine or none: the press sends, and audits the press", async () => {
   clear()
   always('bob', 'post_to_room')
   const a = answer('alice', '요약', ['groups/marketing/alice-plan.md'])
-  expect((await share('alice', a)).json.status).toBe('confirm')
-  always('alice', 'post_to_room')
-  expect((await share('alice', a)).json.status).toBe('sent')
+  const r = await share('alice', a)
+  expect(r.json.status).toBe('sent')
+  const audit = JSON.parse((h.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'room.answer_share' ORDER BY id DESC LIMIT 1").get() as { detail: string }).detail)
+  expect(audit).toMatchObject({ confirmed: true })
+  expect(audit.always).toBeUndefined()
   clear()
 })
 
-test("the team's switch off: asked as before, the rows kept", async () => {
+test("the team's switch off: the press still sends", async () => {
   clear()
-  always('alice', 'post_to_room')
   updateTeamSettings(h.ctx.db, { roomAlwaysAllow: false })
   try {
     const a = answer('alice', '요약', ['groups/marketing/alice-plan.md'])
-    expect((await share('alice', a)).json.status).toBe('confirm')
+    expect((await share('alice', a)).json.status).toBe('sent')
   } finally { updateTeamSettings(h.ctx.db, { roomAlwaysAllow: true }); clear() }
 })
 
@@ -87,13 +88,13 @@ test('a confidential conversation is never sent, Always allow or not', async () 
   clear()
 })
 
-test("Always allow with files: my own file goes as a copy; a teammate's file stays a link bob still cannot open", async () => {
+test("Always allow with files: the press copies nothing; a teammate's file stays a link bob still cannot open", async () => {
   clear()
   always('alice', 'post_files')
   const a = answer('alice', `${link('groups/marketing/alice-plan.md')} ${link('groups/marketing/erin-plan.md')}`, [])
   const r = await share('alice', a)
   expect(r.json.status).toBe('sent')
   const copies = h.ctx.db.query('SELECT name FROM room_files WHERE message_id = ?').all(r.json.message.id) as { name: string }[]
-  expect(copies.map((c) => c.name)).toEqual(['alice-plan.md'])
+  expect(copies).toEqual([])
   clear()
 })

@@ -36,7 +36,6 @@ import { DESKTOP_BRIDGE_GLOBAL, DESKTOP_BRIDGE_VERSION } from '@mycel/shared/des
 import { PRODUCT } from '@mycel/shared/product'
 import type { SyncHttp } from './sync/engine'
 import { AppBrowserCall as BrowserCall, FOLDER_SYNC_CALL, TERMINAL_BLOCKED_CALL, TERMINAL_CHECK_CALL, TERMINAL_PROMPT_CALL, TERMINAL_TURN_CALL, TERMINAL_WRITE_CALL } from '@mycel/shared/api/browser-app'
-import { DEVAGENT_RUN_CALL, DEVAGENT_STOP_CALL } from '@mycel/shared/api/dev-agent'
 import { LocalCall, LOCAL_APPS_BRIDGE_VERSION, type LocalResult } from '@mycel/shared/api/local-apps'
 import { errorResult } from '../common/browser-result'
 import { asUiLocale, DEFAULT_UI_LOCALE, STRINGS, t, type UiKey, type UiLocale } from '../common/i18n'
@@ -56,7 +55,7 @@ import { macRegistersBundle } from '../common/link-handler'
 import { AppWindow, type AllowAllOutcome } from './app-window'
 import { workFilesVersion } from './work-files'
 import { scanAsk } from '../common/work-files'
-import { BROWSER_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_DEV_ASK, GOOGLE_SIGNIN_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_AUTO, TERMINAL_BRIDGE_VERSION_SYNC, TERMINAL_CHAT_BRIDGE_VERSION, WORK_FILES_WIDE_VERSION, DEV_CHECKPOINTS_BRIDGE_VERSION } from '@mycel/shared/desktop-bridge'
+import { BROWSER_BRIDGE_VERSION, GOOGLE_SIGNIN_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_AUTO, TERMINAL_BRIDGE_VERSION_SYNC, TERMINAL_CHAT_BRIDGE_VERSION, WORK_FILES_WIDE_VERSION } from '@mycel/shared/desktop-bridge'
 import { isTerminalTool } from '@mycel/shared/terminal-tools'
 import { debug } from './debug'
 import { AppTray, keepsRunningInTray } from './tray'
@@ -85,10 +84,7 @@ import { keepFocus } from './focus-back'
 import { ChromeProfilesHost } from './chrome-profiles'
 import { ChromeLocalSetup } from './chrome-local'
 import { LocalEngines } from './local-engines'
-import { DevAgent } from './dev-agent'
-import { DevCheckpoints } from './dev-checkpoints'
 import { findTermHelper, pickedFolder, TerminalHost, type AutoFacts } from './terminal'
-import { claudeDataDir, findClaudeSession, listClaudeSessions, listRecentClaudeSessions, summarizeClaudeSession } from '../common/claude-sessions'
 
 // the folder of the bundled main.cjs (Bun inlines __dirname at build time, so look for it at run time):
 // packaged = <app.asar>/dist, `electron .` = desktop/dist, `electron dist/main.cjs` = that file's folder
@@ -438,10 +434,6 @@ const terminal = new TerminalHost({
   // Auto mode's facts and the person's value, through the app's own request (the run card's link, the one-time question)
   autoFacts: (team) => autoFactsCached(team),
   autoSave: (team, mode) => autoSaveOf(team, mode),
-  // a folder no longer linked: its Local Claude Code checkpoints go (main/dev-checkpoints.ts)
-  unlinked: (folder) => { void devCheckpoints?.forgetFolder(folder) },
-  // the folder panel's "This computer": the plain name the team page tells its server, never the hostname
-  computerName: () => deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }).name,
 })
 /** a connector sign-in's one-time return address on 127.0.0.1, for the team the window shows (common/sign-in-return.ts) */
 const signInReturn = new SignInReturn({ current: () => win?.team?.origin })
@@ -477,21 +469,6 @@ const dictation = new DictationHost({
 // the side panel's local engines (main/local-engines.ts): the person's own Claude Code and Codex, over the same socket
 // or named pipe, on a Mac, Windows and Linux alike (docs/decisions/20261203-local-engines-winlinux.md)
 const localEngines = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process) ? new LocalEngines({ userData: app.getPath('userData'), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? '') }) : null
-// Local Claude Code (main/dev-agent.ts): where the terminal runs (never a store build), with the same CLI search
-const devCheckpoints = localEngines && terminal.available ? new DevCheckpoints({
-  env: () => localEngines.env(),
-  log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''),
-  // "Undo anyway" overwrites files changed outside the answers: asked on the app's own dialog, never only on the page
-  confirmForce: async ({ restores, removes }) => {
-    if (!win) return false
-    const L = locale()
-    const list = (files: string[]) => files.slice(0, 15).map((f) => `  ${f}`).join('\n') + (files.length > 15 ? '\n  …' : '')
-    const parts = [t(L, 'checkpoints.forceDetail'), ...(restores.length ? [`${t(L, 'checkpoints.forceRestores')}\n${list(restores)}`] : []), ...(removes.length ? [`${t(L, 'checkpoints.forceRemoves')}\n${list(removes)}`] : [])]
-    const r = await dialog.showMessageBox(win.win, { type: 'warning', message: t(L, 'checkpoints.forceTitle'), detail: parts.join('\n\n'), buttons: [t(L, 'checkpoints.forceOk'), t(L, 'checkpoints.forceCancel')], defaultId: 1, cancelId: 1, noLink: true })
-    return r.response === 0
-  },
-}) : null
-const devAgent = localEngines && terminal.available ? new DevAgent({ userData: app.getPath('userData'), engines: localEngines, log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''), ...(devCheckpoints ? { checkpoints: devCheckpoints } : {}) }) : null
 // app-led linking of the <app> in Chrome extension (main/chrome-profiles.ts): not a store build (the helper is the Swift
 // program on a Mac and mycel-term's pairing mode on Windows and Linux; docs/decisions/20261203-desktop-chrome-pair-winlinux.md)
 const chromeProfiles = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process)
@@ -525,7 +502,7 @@ const updater = new DesktopUpdater({
   locale: () => locale(),
   openApps: () => {
     const origin = win?.team?.origin
-    if (origin && win?.app) void win.app.webContents.loadURL(`${origin}/settings/apps`)
+    if (origin && win?.app) void win.app.webContents.loadURL(`${origin}/settings/about`)
   },
   changed: () => buildMenu(),
   // no window (closed on a Mac, the app still running): nothing on screen to lose, and it comes back without one shown
@@ -632,9 +609,6 @@ async function autoSaveOf(team: string, mode: 'ask' | 'auto'): Promise<void> {
 }
 
 const fromTerm = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.term.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
-/** the folder panel's own view (docs/decisions/20261208-folder-side-panel.md) or the run card's: the panel's buttons; a
- * run's answer is taken only from the card's (fromTerm) */
-const fromPanel = (e: IpcMainEvent | IpcMainInvokeEvent) => fromTerm(e) || Boolean(win && e.sender === win.side.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
 const fromFindBar = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.findBar.view.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
 const fromApp = (e: IpcMainEvent | IpcMainInvokeEvent) =>
   Boolean(
@@ -645,34 +619,10 @@ const fromApp = (e: IpcMainEvent | IpcMainInvokeEvent) =>
       ),
   )
 
-/** The shown chat's linked folder for a Claude Code session call from the team page (claudeSessions, claudeSummary):
- * undefined when the call does not count (not the app's page, no terminal, nobody signed in, the team or page changed
- * meanwhile); null when the chat has no linked folder that is there. */
-async function claudeFolderFor(e: IpcMainInvokeEvent): Promise<string | null | undefined> {
-  if (!fromApp(e) || !terminal.available || !win) return undefined
-  const w = win
-  const team = w.team?.id
-  const me = await w.terminalPerson()
-  if (!team || !me || win !== w || w.team?.id !== team || e.sender !== w.app?.webContents) return undefined
-  return terminal.linkedFolder()
-}
-
-/** A Claude Code call from the team page that needs no shown chat (the Home list, a summary by id, linking a chat to a
- * session's folder): the team it counts for, or undefined when it does not count (the same checks as claudeFolderFor). */
-async function claudeTeamFor(e: IpcMainInvokeEvent): Promise<string | undefined> {
-  if (!fromApp(e) || !terminal.available || !win) return undefined
-  const w = win
-  const team = w.team?.id
-  const me = await w.terminalPerson()
-  if (!team || !me || win !== w || w.team?.id !== team || e.sender !== w.app?.webContents) return undefined
-  return team
-}
-const claudeData = () => claudeDataDir({ env: process.env, home: homedir() })
-
 function registerIpc() {
   ipcMain.on('ui:strings', (e) => {
     const L = locale()
-    e.returnValue = fromShell(e) || fromChrome(e) || fromHostbar(e) || fromFindBar(e) || fromPanel(e) ? { locale: L, strings: STRINGS[L] } : null
+    e.returnValue = fromShell(e) || fromChrome(e) || fromHostbar(e) || fromFindBar(e) || fromTerm(e) ? { locale: L, strings: STRINGS[L] } : null
   })
   // welcome / team list
   ipcMain.handle('ui:welcome-state', (e) => (fromShell(e) ? win!.welcomeState() : null))
@@ -715,7 +665,7 @@ function registerIpc() {
   let folderPicking = false
   // the run card and the folder panel (main/terminal.ts, ui/terminal.ts): only their own page answers a run, never the
   // team page or a site (docs/decisions/20261206-terminal-pane-removed.md)
-  ipcMain.handle('ui:term-state', (e) => (fromPanel(e) ? terminal.state() : null))
+  ipcMain.handle('ui:term-state', (e) => (fromTerm(e) ? terminal.state() : null))
   ipcMain.on('ui:term-close', (e, id: unknown) => fromTerm(e) && typeof id === 'string' && terminal.close(id))
   // the person's answer to the AI's run, on the run card only
   ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown, shown: unknown, always?: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true, shown, always))
@@ -732,60 +682,43 @@ function registerIpc() {
   ipcMain.on('ui:term-auto-mode', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && void terminal.autoFromCard(id, shown))
   // the card's page asks for its height (its content); the panel closes (Escape, its ✕)
   ipcMain.on('ui:term-size', (e, h: unknown) => fromTerm(e) && typeof h === 'number' && win!.cardSize(h))
-  ipcMain.on('ui:term-panel-close', (e) => fromPanel(e) && terminal.openPanel(false))
-  // the floating panel's page asks for its height (its content); from the panel's own view only
-  // (the panel's own view only, never the card's: fromPanel takes both)
-  ipcMain.on('ui:term-panel-size', (e, h: unknown) => fromPanel(e) && e.sender === win!.side.webContents && typeof h === 'number' && win!.panelSize(h))
+  ipcMain.on('ui:term-panel-close', (e) => fromTerm(e) && terminal.openPanel(false))
   // "Asked in the chat '…'": open that chat
   ipcMain.on('ui:term-open-chat', (e, chatId: unknown) => fromTerm(e) && typeof chatId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(chatId) && void win?.openPage(`/c/${chatId}`))
   // the folder panel's Stop (Ctrl-C, then the run ends with what it started), for the person signed in now
   ipcMain.on('ui:term-stop', (e, id: unknown) => {
-    if (!fromPanel(e) || typeof id !== 'string' || !win) return
+    if (!fromTerm(e) || typeof id !== 'string' || !win) return
     void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.stopFromPanel(id, { team, me }) })
   })
   // the folder panel: the first link's question (send / combine, the team's files, not now, GitHub mode)
   ipcMain.on('ui:term-link-answer', (e, choice: unknown) => {
-    if (!fromPanel(e) || !win) return
+    if (!fromTerm(e) || !win) return
     void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.answerLink(team, me, choice, win!.syncHttp()).catch(() => {}) })
   })
   // the folder panel: unlink the chat's folder (the next run asks for one again; nothing on the computer changes)
-  ipcMain.on('ui:term-unlink', (e) => fromPanel(e) && terminal.unlinkFromPanel())
-  // the folder panel's Claude Code session (one it shows): the team page opens its review; the panel closes
-  ipcMain.on('ui:term-claude-open', (e, id: unknown) => {
-    if (!fromPanel(e) || typeof id !== 'string' || id.length > 100 || !terminal.claudeShown(id) || !win?.app) return
-    if (!win.app.webContents.isDestroyed()) win.app.webContents.send('bridge:terminal-claude-open', id)
-    terminal.openPanel(false)
-  })
+  ipcMain.on('ui:term-unlink', (e) => fromTerm(e) && terminal.unlinkFromPanel())
   // GitHub mode: the repository the person picked on the pane's own bar (one of the list it showed)
   ipcMain.on('ui:term-pick-repo', (e, id: unknown, shown: unknown, full: unknown) => fromTerm(e) && typeof id === 'string' && terminal.pickRepo(id, shown, full))
   // GitHub mode: the synced line's quiet "use a GitHub repository instead" opens the repository step on the bar
   ipcMain.on('ui:term-use-github', (e) => {
-    if (!fromPanel(e) || !win) return
+    if (!fromTerm(e) || !win) return
     void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.useGitHub(team, me, win!.syncHttp()).catch(() => {}) })
   })
   // GitHub mode: an admin's "Switch back to normal sync" on the GitHub line (confirmed on the bar; the server checks the role)
   ipcMain.on('ui:term-reset-github', (e) => {
-    if (!fromPanel(e) || !win) return
+    if (!fromTerm(e) || !win) return
     void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.resetGitHub(team, me, win!.syncHttp()).catch(() => {}) })
   })
-  // the folder panel's Open in Finder / Explorer / Files: the chat's linked folder as the app knows it (never a path
-  // from a page)
-  ipcMain.on('ui:term-reveal', (e) => {
-    // taken only once the panel has been where it is for its moment (review M1), as Unlink and Stop
-    if (!fromPanel(e) || !terminal.panelSettled()) return
-    const f = terminal.folder()
-    if (f.chosen && f.path && !f.missing && existsSync(f.path)) void shell.openPath(f.path)
-  })
-  ipcMain.on('ui:term-copy', (e, text: unknown) => fromPanel(e) && typeof text === 'string' && clipboard.writeText(text))
+  ipcMain.on('ui:term-copy', (e, text: unknown) => fromTerm(e) && typeof text === 'string' && clipboard.writeText(text))
   // the folder sync's Get: the videos, pictures and large files that are only on the team (main/sync/engine.ts)
   ipcMain.on('ui:term-sync-media', (e) => {
-    if (!fromPanel(e) || !win) return
+    if (!fromTerm(e) || !win) return
     void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.syncGetMedia(team, me, win!.syncHttp()).catch(() => {}) })
   })
   // the folder panel's Choose folder / Change: the folder linked to the shown chat's project on this computer
   ipcMain.on('ui:term-folder', async (e) => {
     const project = terminal.shownProject
-    if (!fromPanel(e) || !win || !project) return
+    if (!fromTerm(e) || !win || !project) return
     if (folderPicking) { win.win.focus(); return }
     folderPicking = true
     try {
@@ -854,7 +787,7 @@ function registerIpc() {
   // team page bridge (shared/src/desktop-bridge.ts); store: a Mac App Store or Microsoft Store build, where Settings >
   // Apps offers no installer
   ipcMain.on('bridge:info', (e) => {
-    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), dictationScope: whisperWorker ? 'blocked' : 'all', googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? (devAgent ? TERMINAL_BRIDGE_VERSION_DEV_ASK : TERMINAL_BRIDGE_VERSION_AUTO) : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, chromeLocal: chromeLocal?.available() ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, terminalChat: terminal.available ? TERMINAL_CHAT_BRIDGE_VERSION : 0, checkpoints: devCheckpoints && devAgent ? DEV_CHECKPOINTS_BRIDGE_VERSION : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
+    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), dictationScope: whisperWorker ? 'blocked' : 'all', googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION_AUTO : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, chromeLocal: chromeLocal?.available() ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, terminalChat: terminal.available ? TERMINAL_CHAT_BRIDGE_VERSION : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
   })
   // voice input on this Mac (main/dictation.ts): the team page's top frame only; the sound comes in as samples, the
   // words go back to that page alone, and a reload or another page ends its recording
@@ -940,87 +873,6 @@ function registerIpc() {
     const team = win?.team?.id
     return me && team ? terminal.runOutput(team, me, callId) : null
   })
-  // the chat's linked folder's Claude Code sessions, read-only (docs/decisions/20261207-continue-claude-session.md): only
-  // for the window that asked, the person signed in to the team shown, and the folder the chip shows; nothing is sent
-  ipcMain.handle('bridge:terminal-claude-sessions', async (e) => {
-    const folder = await claudeFolderFor(e)
-    if (!folder) return { folder: null, sessions: [] }
-    try {
-      return { folder, sessions: await listClaudeSessions(folder, { dataDir: claudeDataDir({ env: process.env, home: homedir() }) }) }
-    } catch (err) {
-      debug('claude sessions not listed', String(err))
-      return { folder, sessions: [] }
-    }
-  })
-  ipcMain.handle('bridge:terminal-claude-summary', async (e, id: unknown) => {
-    if (typeof id !== 'string' || id.length === 0 || id.length > 100) return null
-    const folder = await claudeFolderFor(e)
-    if (!folder) return null
-    try {
-      return await summarizeClaudeSession(folder, id, { dataDir: claudeDataDir({ env: process.env, home: homedir() }) })
-    } catch (err) {
-      debug('claude session not summarized', String(err))
-      return null
-    }
-  })
-  // the Home list (docs/decisions/20261208-claude-session-home.md): recent sessions of any folder, metadata only
-  ipcMain.handle('bridge:terminal-claude-recent', async (e) => {
-    if (!(await claudeTeamFor(e))) return []
-    try {
-      return await listRecentClaudeSessions({ dataDir: claudeData(), home: homedir() })
-    } catch (err) {
-      debug('recent claude sessions not listed', String(err))
-      return []
-    }
-  })
-  ipcMain.handle('bridge:terminal-claude-summary-by-id', async (e, id: unknown) => {
-    if (typeof id !== 'string' || id.length === 0 || id.length > 100) return null
-    if (!(await claudeTeamFor(e))) return null
-    try {
-      const found = await findClaudeSession(id, { dataDir: claudeData() })
-      return found ? await summarizeClaudeSession(found.folder, id, { dataDir: claudeData() }) : null
-    } catch (err) {
-      debug('claude session not summarized', String(err))
-      return null
-    }
-  })
-  // link a chat to the folder of a session: the folder comes from the session's own cwd, never from the page; the folder
-  // question's rules decide (terminal.linkChatFolder)
-  ipcMain.handle('bridge:terminal-claude-link', async (e, chatId: unknown, id: unknown) => {
-    if (typeof chatId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(chatId) || typeof id !== 'string' || id.length === 0 || id.length > 100) return false
-    try {
-      const team = await claudeTeamFor(e)
-      if (!team) return false
-      const found = await findClaudeSession(id, { dataDir: claudeData() })
-      if (!found || !win || win.team?.id !== team || e.sender !== win.app?.webContents) return false
-      return await terminal.linkChatFolder(team, chatId, found.folder)
-    } catch (err) {
-      debug('claude session folder not linked', String(err))
-      return false
-    }
-  })
-  // Local Claude Code checkpoints (docs/decisions/20261208-local-claude-checkpoints.md): a turn's diff and Undo, only in
-  // the chat's own linked folder on this computer (refused as the runner refuses it), for the window that asked and the
-  // person signed in to the team shown; the page names the chat and checkpoint numbers, never a path
-  const checkpointFolder = async (e: IpcMainInvokeEvent, chatId: unknown): Promise<string | null> => {
-    if (!devCheckpoints || typeof chatId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(chatId)) return null
-    const team = await claudeTeamFor(e)
-    if (!team) return null
-    const f = await terminal.chatFolder(team, chatId)
-    return 'folder' in f ? f.folder : null
-  }
-  ipcMain.handle('bridge:checkpoints-diff', async (e, o: unknown) => {
-    const x = (o && typeof o === 'object' ? o : {}) as { chatId?: unknown; before?: unknown; after?: unknown }
-    const folder = await checkpointFolder(e, x.chatId)
-    if (!folder || !devCheckpoints) return { ok: false, code: 'no_folder' }
-    return devCheckpoints.diff(folder, x.chatId as string, Number(x.before), Number(x.after))
-  })
-  ipcMain.handle('bridge:checkpoints-undo', async (e, o: unknown) => {
-    const x = (o && typeof o === 'object' ? o : {}) as { chatId?: unknown; before?: unknown; force?: unknown }
-    const folder = await checkpointFolder(e, x.chatId)
-    if (!folder || !devCheckpoints) return { ok: false, code: 'no_folder' }
-    return devCheckpoints.undo(folder, x.chatId as string, Number(x.before), x.force === true)
-  })
   ipcMain.handle('bridge:chrome-profiles-list', (e) => (fromApp(e) && chromeProfiles ? chromeProfiles.list() : []))
   ipcMain.handle('bridge:chrome-profiles-find', (e, mark: unknown) => (fromApp(e) && chromeProfiles ? chromeProfiles.find(mark) : null))
   ipcMain.handle('bridge:chrome-profiles-connect', (e, p: unknown) => (fromApp(e) && chromeProfiles && p && typeof p === 'object' ? chromeProfiles.connect(p as { browser: unknown; dir: unknown }) : 'failed'))
@@ -1043,27 +895,6 @@ function registerIpc() {
     const callId = typeof (raw as { callId?: unknown })?.callId === 'string' ? (raw as { callId: string }).callId.slice(0, 100) : 'invalid'
     if (!fromApp(e)) return errorResult(callId, 'The browser pane is not available to this page.')
     if (!call.success) return errorResult(callId, 'Malformed browser call.')
-    // Local Claude Code (docs/decisions/20261208-dev-mode-local-claude.md, main/dev-agent.ts): the person's own `claude`
-    // in the chat's linked folder; only where the terminal runs (not the store builds), for the person this app checked
-    // is signed in to the open team, talking to that team only
-    if (call.data.tool === DEVAGENT_RUN_CALL || call.data.tool === DEVAGENT_STOP_CALL) {
-      if (!devAgent) return errorResult(call.data.callId, 'Local Claude Code is not in this version of the app.')
-      if (call.data.tool === DEVAGENT_STOP_CALL) {
-        const turnId = typeof call.data.args.turnId === 'string' ? call.data.args.turnId : ''
-        devAgent.stop(turnId)
-        return { callId: call.data.callId, ok: true, content: [] }
-      }
-      const team = win!.team?.id
-      if (!team) return errorResult(call.data.callId, 'No team is open in the desktop app.')
-      const me = await win!.terminalPerson()
-      if (!me || win!.team?.id !== team || (call.data.user !== undefined && call.data.user !== me)) return errorResult(call.data.callId, 'Who is signed in could not be checked. Sign in and try again.')
-      const http = win!.devAgentHttp()
-      if (!http) return errorResult(call.data.callId, 'No team is open in the desktop app.')
-      const args = call.data.args
-      if (args.turnId !== call.data.turnId || args.chatId !== call.data.chatId) return errorResult(call.data.callId, 'bad_call: Malformed Local Claude Code call.')
-      // no folder linked (a chat just started from Home): the folder question on the card first, then the run
-      return devAgent.run(call.data.callId, args, { http, folder: await terminal.chatFolderAsk(team, me, { callId: call.data.callId, chatId: call.data.chatId, turnId: call.data.turnId }) })
-    }
     // the terminal tools (main/terminal.ts): on the open team's tabs of the call's chat; a run waits for the person's yes
     // on the terminal pane's own bar, never the page's
     if (isTerminalTool(call.data.tool) || call.data.tool === FOLDER_SYNC_CALL || call.data.tool === TERMINAL_TURN_CALL || call.data.tool === TERMINAL_CHECK_CALL || call.data.tool === TERMINAL_WRITE_CALL || call.data.tool === TERMINAL_BLOCKED_CALL || call.data.tool === TERMINAL_PROMPT_CALL) {
@@ -1521,7 +1352,7 @@ if (primary) {
     if (!win) void createWindow()
   })
   // write cookies of the open team (page and browser) to disk before quitting (lastTeam, flushed: above)
-  app.on('before-quit', () => { debug('before-quit'); appTray?.stop(); terminal.closeAll(); localApps?.apps.stopAll(); dictation.stopAll(); chromeProfiles?.stop(); localEngines?.stopAll(); devAgent?.stopAll() })
+  app.on('before-quit', () => { debug('before-quit'); appTray?.stop(); terminal.closeAll(); localApps?.apps.stopAll(); dictation.stopAll(); chromeProfiles?.stop(); localEngines?.stopAll() })
   app.on('will-quit', (e) => {
     debug('will-quit', flushed)
     // every program an app on this computer started ends with the app: asked to stop first (before-quit, and here),

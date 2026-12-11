@@ -435,7 +435,7 @@ export function CredentialRow({ c, target, owner, checking, personal, ownDelete,
             <div className="relative">
               <IconButton label={t('credentials.menu')} onClick={() => setMenu((v) => !v)} aria-expanded={menu} data-testid="credential-menu"><MoreHorizontal size={15} /></IconButton>
               {menu && (
-                <div role="menu" className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-line bg-surface py-1 text-sm shadow-lg" onClick={() => setMenu(false)}>
+                <div role="menu" className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-line-soft bg-surface py-1 text-sm shadow-pop animate-pop-in" onClick={() => setMenu(false)}>
                   {!personal && <button role="menuitem" type="button" className={item} onClick={onCheck} disabled={checking} data-testid="credential-check">{checking ? t('credentials.checking') : t('credentials.check')}</button>}
                   {onUp && <button role="menuitem" type="button" className={item} onClick={onUp}>{t('credentials.moveUp')}</button>}
                   {onDown && <button role="menuitem" type="button" className={item} onClick={onDown}>{t('credentials.moveDown')}</button>}

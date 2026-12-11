@@ -157,15 +157,36 @@ describe('the real builders give the one order', () => {
 
   test("an AI chat's title menu: the same order as its row", async () => {
     const c = chat({ shared: { by: { id: 'ben', name: 'Ben' }, audience: 3, answering: null, mine: false, canDelete: false }, pinnedAt: '2026-11-09T00:00:00.000Z' } as Partial<Chat>)
-    const m = await mount(<MemoryRouter><ChatTitleMenu chat={c} title={c.title} onPin={() => {}} onMute={() => {}} onRename={() => {}} onHide={() => {}} onLeave={() => {}} onDelete={() => {}} /></MemoryRouter>)
+    const m = await mount(<MemoryRouter><ChatTitleMenu chat={c} title={c.title} onPin={() => {}} onNotify={() => {}} onRename={() => {}} onHide={() => {}} onLeave={() => {}} onDelete={() => {}} /></MemoryRouter>)
     try {
       await m.click('chat-menu')
       const ids = (m.container.ownerDocument!.body.querySelectorAll('[role="menuitem"]') as unknown as FakeElement[]).map((e) => e.getAttribute('data-testid'))
-      expect(ids.slice(0, 4)).toEqual(['chat-unpin', 'chat-mute', 'chat-copy-link', 'chat-rename'])
+      expect(ids.slice(0, 4)).toEqual(['chat-unpin', 'chat-notify', 'chat-copy-link', 'chat-rename'])
       expect(ids.at(-1)).toBe('chat-delete')
     } finally {
       await m.unmount()
     }
+  })
+
+  test("a title menu's 알림 only in a group chat; a room's side chat keeps its Mute", async () => {
+    const ids = async (c: Chat, p: { onNotify?: () => void; onMute?: () => void; linkInShare?: boolean }) => {
+      const m = await mount(<MemoryRouter><ChatTitleMenu chat={c} title={c.title} onPin={() => {}} {...p} /></MemoryRouter>)
+      try {
+        await m.click('chat-menu')
+        return (m.container.ownerDocument!.body.querySelectorAll('[role="menuitem"]') as unknown as FakeElement[]).map((e) => e.getAttribute('data-testid'))
+      } finally {
+        await m.unmount()
+      }
+    }
+    const shared = { by: { id: 'ben', name: 'Ben' }, audience: 1, answering: null, mine: true, canDelete: true }
+    // shared, but I am the only one who sees it (Chat.tsx groupView off: no onNotify): no dead item
+    expect(await ids(chat({ shared } as Partial<Chat>), {})).not.toContain('chat-notify')
+    // a chat I shared with people: Copy link is in Share's dialog, not here (docs/decisions/20261210-group-chat-polish.md)
+    const mine = { ...shared, audience: 3, kind: 'people' as const }
+    expect(await ids(chat({ shared: mine } as Partial<Chat>), { linkInShare: true })).not.toContain('chat-copy-link')
+    expect(await ids(chat({ shared: mine } as Partial<Chat>), {})).toContain('chat-copy-link')
+    // a room's side chat shared with people: Mute, never the group chat's 알림
+    expect(await ids(chat({ shared: { ...shared, audience: 3 }, sideRoomId: '01900000-0000-7000-8000-0000000000d1' } as Partial<Chat>), { onMute: () => {} })).toContain('chat-mute')
   })
 
   for (const kind of ['group', 'dm', 'team'] as const)
@@ -210,11 +231,8 @@ describe('the real builders give the one order', () => {
 describe('destructive actions go through lib/destructive.ts', () => {
   /** confirm dialogs in web/src after 2026-11-26 (74 before, 5 now asked by the helper's one call): never more (undo, not
    * a new confirm). +1: auto mode's opt-in intro (Settings, #586), a choice to turn something on, not a destructive ask.
-   * A new confirm raises this only with that kind of reason. +1: Local Claude Code's Full access (DevModePicker.tsx), the
-   * second confirm its decision asks for before nothing asks (docs/decisions/20261208-dev-mode-local-claude.md). +1: Local
-   * Claude Code's Undo of an answer's folder changes (DevChanges.tsx): it rewrites files on the person's computer that no
-   * app Undo can bring back (docs/decisions/20261208-local-claude-checkpoints.md). */
-  const CONFIRMS = 72
+   * A new confirm raises this only with that kind of reason. */
+  const CONFIRMS = 70
   const count = sources.reduce((n, s) => n + (s.text.match(/confirmDialog\(/g)?.length ?? 0), 0)
   test(`web/src asks at most ${CONFIRMS} confirms (now ${count})`, () => {
     expect(count).toBeLessThanOrEqual(CONFIRMS)
@@ -227,8 +245,9 @@ describe('destructive actions go through lib/destructive.ts', () => {
       expect(s.text).toContain('lib/destructive')
     }
   })
-  /** files with an undo toast of their own (a move, a share, a setting: not a delete or a leave), 2026-11-26 */
-  const UNDO_OK = ['components/ArtifactPanel.tsx', 'components/FolderShareParts.tsx', 'components/FilePanel.tsx', 'components/chat/ChatProject.tsx', 'components/chat/ShareToRoom.tsx', 'components/chat/ChatShareDialog.tsx', 'components/nav/SidebarSections.tsx', 'components/rooms/SendHere.tsx', 'components/onboarding/SetupRow.tsx', 'components/onboarding/CardHide.tsx', 'components/onboarding/MemberWelcome.tsx', 'components/onboarding/WelcomeResume.tsx', 'pages/Files.tsx', 'pages/admin/FolderSharing.tsx']
+  /** files with an undo toast of their own (a move, a share, a setting: not a delete or a leave), 2026-11-26; the
+   * artifact viewer's version restore like the panel's (2026-12-09) */
+  const UNDO_OK = ['components/ArtifactPanel.tsx', 'pages/ArtifactView.tsx', 'components/FolderShareParts.tsx', 'components/FilePanel.tsx', 'components/chat/ChatProject.tsx', 'components/chat/ShareToRoom.tsx', 'components/chat/ChatShareDialog.tsx', 'components/nav/SidebarSections.tsx', 'components/rooms/SendHere.tsx', 'components/onboarding/SetupRow.tsx', 'components/onboarding/CardHide.tsx', 'components/onboarding/MemberWelcome.tsx', 'components/onboarding/WelcomeResume.tsx', 'pages/Files.tsx', 'pages/admin/FolderSharing.tsx']
   test('an undo toast is made by the helper or a file on the list', () => {
     const makers = sources.filter((s) => /action: \{ label: t\('common\.undo'\)/.test(s.text)).map((s) => s.path)
     expect(makers.filter((p) => !UNDO_OK.includes(p))).toEqual([])

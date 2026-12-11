@@ -152,21 +152,24 @@ test.describe('820 touch tablet', () => {
 test.describe('1440', () => {
   test.use({ viewport: { width: 1440, height: 900 } })
 
-  test('the same thread icon in the AI chat and in a room; copy says the same words', async ({ page }) => {
+  test('a shared chat\'s 댓글 달기 and a room\'s thread button keep their own icons; copy says the same words', async ({ page }) => {
     await reset(page)
     await signIn(page)
     const { chatId, answerId } = await chatWithAnswer(page, true)
+    // an old thread under the answer (read-only since the group chat: its line opens it)
+    expect((await page.request.post(`/api/chats/${chatId}/messages/${answerId}/thread`, { headers: { [CSRF_HEADER]: '1' }, data: { text: '도장은 법인 인감으로요.', clientId: `cid-${uuidv7()}` } })).status()).toBe(201)
     await page.goto(`/c/${chatId}`)
     const answer = page.locator(`[data-message-id="${answerId}"]`)
     await answer.hover()
-    const chatIcon = await answer.getByTestId('reply-in-thread').locator('svg').getAttribute('class')
+    const chatIcon = await answer.getByTestId('comment-add').locator('svg').getAttribute('class')
+    expect(chatIcon).toContain('lucide-message-circle')
     // copy on the row: ✓ and the shared words
     const copy = answer.getByRole('button', { name: '답변 복사' })
     await copy.click()
     await expect(answer.getByRole('button', { name: '복사했어요' })).toBeVisible()
     await shot(page, 'msgact-chat-row-1440.png')
     // the thread's answer on top has copy too (it had none) and its steps
-    await answer.getByTestId('reply-in-thread').click()
+    await answer.getByTestId('chat-thread-line').click()
     const thread = page.getByTestId('chat-thread')
     await thread.getByTestId('chat-thread-answer').hover()
     await thread.getByTestId('chat-thread-answer').getByTestId('message-more').click()
@@ -178,7 +181,6 @@ test.describe('1440', () => {
     const m = page.getByTestId('room-message').first()
     await m.hover()
     const roomIcon = await m.getByTestId('message-thread').locator('svg').getAttribute('class')
-    expect(roomIcon?.match(/lucide-[a-z0-9-]+/g)).toEqual(chatIcon?.match(/lucide-[a-z0-9-]+/g))
     expect(roomIcon).toContain('lucide-message-square-text')
     await m.getByTestId('message-more').click()
     await page.getByTestId('message-copy').click()

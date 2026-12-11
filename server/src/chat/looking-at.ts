@@ -99,7 +99,7 @@ const text = (t: string, isError = false) => ({ content: [{ type: 'text' as cons
 const q = (s: string, n = 80) => JSON.stringify(neutralizeTags(s.replace(/\s+/g, ' ').trim().slice(0, n)))
 
 const SCREEN_WORDS: Record<Looked['screen'], string> = {
-  home: 'the new-chat screen', chat: 'a chat', rooms: 'the list of rooms', room: 'a room', files: 'the Files screen', file: 'a file', shared_files: 'Files › Shared with me',
+  home: 'the new-chat screen', chat: 'a chat', rooms: 'the list of rooms', room: 'a room', files: 'Drive', file: 'a file', shared_files: 'Drive › Shared with me',
   shared_file: 'a shared file', projects: 'the list of projects', project: 'a project', activity: 'the Activity screen', skills: 'the Skills screen', scheduled: 'the scheduled tasks',
   trash: 'the trash', admin: 'the Admin screen', settings: 'Settings', other: 'another screen',
 }

@@ -155,18 +155,16 @@ export type ClientKind = z.infer<typeof ClientKind>
 export const Access = z.enum(['none', 'read', 'write'])
 export type Access = z.infer<typeof Access>
 /** Engine ids as stored in chats.engine / turns.engine. */
-export const EngineId = z.enum(['claude-code', 'codex', 'api', 'local-claude'])
+export const EngineId = z.enum(['claude-code', 'codex', 'api'])
 export type EngineId = z.infer<typeof EngineId>
 /** How hard the AI thinks (docs/decisions/20261126-model-effort-choice.md, 20261208-engine-picker-t3-style.md): Low ·
- * Medium · High (stored as quick · normal · thorough, their first names) and, for Local Claude Code, Extra high · Max.
- * Claude Code takes `--effort low` / no flag / `--effort high`; Codex `model_reasoning_effort` low / medium / high (xhigh
- * and max are high there); Local Claude Code `--effort low|medium|high|xhigh|max`. null or absent = not chosen (Medium:
- * Claude Code gets no flag, Codex medium). */
-export const Effort = z.enum(['quick', 'normal', 'thorough', 'xhigh', 'max'])
+ * Medium · High (stored as quick · normal · thorough, their first names). Claude Code takes `--effort low` / no flag /
+ * `--effort high`; Codex `model_reasoning_effort` low / medium / high. null or absent = not chosen (Medium: Claude Code
+ * gets no flag, Codex medium). (Extra high and Max were Local Claude Code's only, removed:
+ * docs/decisions/20261209-remove-local-claude-code.md; a stored one reads as not chosen.) */
+export const Effort = z.enum(['quick', 'normal', 'thorough'])
 /** the levels in order, lowest first */
-export const EFFORT_LEVELS: readonly Effort[] = ['quick', 'normal', 'thorough', 'xhigh', 'max']
-/** Claude Code's own word for a level (`--effort`) */
-export const CLI_EFFORT: Record<Effort, 'low' | 'medium' | 'high' | 'xhigh' | 'max'> = { quick: 'low', normal: 'medium', thorough: 'high', xhigh: 'xhigh', max: 'max' }
+export const EFFORT_LEVELS: readonly Effort[] = ['quick', 'normal', 'thorough']
 /** The nearest level of `allowed` to `e` (the lower one on a tie); null when `allowed` is empty. */
 export function nearestEffort(e: Effort, allowed: readonly Effort[]): Effort | null {
   if (!allowed.length) return null

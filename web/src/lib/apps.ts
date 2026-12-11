@@ -1,4 +1,4 @@
-// Settings › Get the apps (components/settings/AppList.tsx): which apps are listed and what each row offers. The edition's
+// Settings › Apps and about (components/settings/AppList.tsx): which apps are listed and what each row offers. The edition's
 // store listings and download page are APP_DOWNLOADS (shared/src/app-downloads.ts, from editions/<name>/branding/
 // apps.json; '' = none); the team server's own installers come from /downloads/index.json (lib/downloads.ts).
 import type { AppDownloads } from '@mycel/shared'

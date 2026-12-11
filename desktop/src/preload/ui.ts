@@ -99,14 +99,10 @@ contextBridge.exposeInMainWorld('mycelUi', {
     autoMode: (id: string, shown: string) => ipcRenderer.send('ui:term-auto-mode', String(id), String(shown)),
     size: (h: number) => ipcRenderer.send('ui:term-size', Number(h)),
     panelClose: () => ipcRenderer.send('ui:term-panel-close'),
-    panelSize: (h: number) => ipcRenderer.send('ui:term-panel-size', Number(h)),
     openChat: (chatId: string) => ipcRenderer.send('ui:term-open-chat', String(chatId)),
     stop: (id: string) => ipcRenderer.send('ui:term-stop', String(id)),
     linkAnswer: (choice: string) => ipcRenderer.send('ui:term-link-answer', String(choice)),
     unlink: () => ipcRenderer.send('ui:term-unlink'),
-    /** the folder panel's Open in Finder / Explorer / Files: the linked folder as the app knows it */
-    reveal: () => ipcRenderer.send('ui:term-reveal'),
-    claudeOpen: (id: string) => ipcRenderer.send('ui:term-claude-open', String(id)),
     syncMedia: () => ipcRenderer.send('ui:term-sync-media'),
     /** GitHub mode: the repository picked on the card ("owner/name"), with the line the card showed */
     pickRepo: (id: string, shown: string, full: string) => ipcRenderer.send('ui:term-pick-repo', String(id), String(shown), String(full)),

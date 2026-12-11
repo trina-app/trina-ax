@@ -11,6 +11,7 @@
 import { searchWords } from '@mycel/shared'
 import { roomMatchCount } from '../rooms/reader'
 import { roomsOf } from '../rooms/service'
+import { roomKeep } from './room-tools'
 import type { TurnExec } from './turn'
 
 /** at most this many words of one pattern, and lookups in one turn */
@@ -63,7 +64,8 @@ export function roomHint(exec: TurnExec, pattern: unknown): string | null {
     st.lookups++
     st.asked.add(w.toLowerCase())
     let c
-    try { c = roomMatchCount(exec.rt.db, exec.spec.userId, w) } catch { continue }
+    // (counted in the rooms the rooms tool shows: while the team hides its general rooms, a project's own only)
+    try { c = roomMatchCount(exec.rt.db, exec.spec.userId, w, undefined, roomKeep(exec.rt.db, exec.spec.userId)) } catch { continue }
     if (!c.messages) continue
     found.push(w); messages = Math.max(messages, c.messages); rooms.push(c.rooms); more ||= c.more
   }

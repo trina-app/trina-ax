@@ -27,12 +27,22 @@ export function SharedIcon({ className }: { className?: string }) {
   return <Users size={14} role="img" aria-label={t('chat.sharedLabel')} className={clsx('shrink-0', className)} data-testid="shared-icon" />
 }
 
-/** The chat header's mark: the icon, and on a computer how many people see the chat as its tooltip (the line under the
- * message box says the same on every screen). */
-export function SharedChatMark({ audience, hidden = false }: { audience: number; hidden?: boolean }) {
+/** The chat header's mark: the icon, with how many people see the chat as its tooltip. `onOpen`: a phone, where a group
+ * chat has no who-sees line under its box (docs/decisions/20261210-group-chat-no-who-sees-line.md) and the header has no
+ * Share for this person, in a chat shared with people and groups: the mark opens its Share dialog (who sees it and
+ * 나가기), a 44 px button. Anywhere else it stays a plain mark. */
+export function SharedChatMark({ audience, hidden = false, onOpen }: { audience: number; hidden?: boolean; onOpen?: () => void }) {
   const t = useT()
   // (a chat shared with a group, to someone who is not told how many: "Shared chat")
   const label = hidden ? t('chat.sharedLabel') : t('chat.shared', { n: audience })
+  if (onOpen)
+    return (
+      <Tooltip label={label}>
+        <button type="button" aria-label={label} onClick={onOpen} className="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-ink" data-testid="chat-shared">
+          <Users size={15} aria-hidden />
+        </button>
+      </Tooltip>
+    )
   return (
     <Tooltip label={label}>
       <span role="img" aria-label={label} className="inline-flex shrink-0 items-center rounded-md p-1 text-muted" data-testid="chat-shared">

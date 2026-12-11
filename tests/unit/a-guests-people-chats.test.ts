@@ -40,11 +40,8 @@ test('a member cannot share a chat with a guest; a guest named in the table stil
   const keyed = await put(guest, noraKey)
   expect(keyed.status).toBe(400)
   expect(keyed.body.error.params.reason).toBe('unknown_subject')
-  // members share as before, the way the app does it (docs/DECISIONS.md "Share in one press"): without the check's
-  // key nothing is saved; the preview's key saves it
-  const unchecked = await put(noraOnly)
-  expect(unchecked.status).toBe(200)
-  expect(unchecked.body).toMatchObject({ status: 'confirm', reason: 'unchecked' })
+  // members share as before: the press saves (docs/decisions/20261210-answer-share-just-sends.md; an older app's
+  // key is ignored)
   expect((await nora.client.try('GET', `/api/chats/${chat.id}`)).status).toBe(404)
   const ok = await put(noraOnly, noraKey)
   expect(ok.status).toBe(200)

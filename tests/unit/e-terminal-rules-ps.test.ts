@@ -120,10 +120,12 @@ describe('the read-only set on Windows', () => {
     // never a ` *` rule for a cmdlet
     expect(d('gci -Recurse', [rule('Get-ChildItem *')]).kind).toBe('ask')
   })
-  test('in the home folder or above it, no read-only set: the exact line is offered', () => {
-    expect(d('ls', [], { folder: home })).toEqual({ kind: 'ask', offer: ['Get-ChildItem'] })
+  test('in the home folder a read runs (docs/decisions/20261210-free-reads-like-claude-code.md); above it the exact line is offered', () => {
+    expect(d('ls', [], { folder: home })).toEqual({ kind: 'allow', rules: [] })
     expect(d('ls', [], { folder: 'C:\\Users' })).toEqual({ kind: 'ask', offer: ['Get-ChildItem'] })
+    // (git in the home folder: only gitFreeRead, which finds the repository on the real disk; none here, so asked)
     expect(d('git status', [], { folder: 'c:\\users\\ME' })).toEqual({ kind: 'ask', offer: ['git status'] })
+    expect(d('git diff .ssh x', [], { folder: home }).kind).toBe('ask')
   })
 })
 
@@ -219,7 +221,7 @@ describe('Windows paths', () => {
     for (const c of ['ls C:x', 'ls \\x', 'ls /x', 'ls \\\\server\\share', 'ls \\\\?\\C:\\x', 'ls \\\\.\\pipe\\x', 'ls //server/share', 'ls HKLM:\\Software', 'ls HKCU:', 'ls Env:', 'gc Env:PATH', 'ls Function:',
       'ls Variable:', 'ls Cert:\\', 'ls Alias:', 'ls WSMan:', 'gc a.txt:stream', 'gc a.txt:x:y', 'gc PROGRA~1', 'gc SITE~1\\a.txt', 'gc ~\\x', 'gc ~', 'cd ~', 'gc src.', "gc 'src '", 'gc src\\a.ts.',
       'gc CON', 'gc nul.txt', 'gc com1', 'gc LPT1.log', 'gc aux', 'gc ..\\x', 'gc ..', 'cd ..', 'gc src\\..\\..\\x', 'gc src/../a.txt', 'gc ...', 'gc C:\\Windows\\win.ini', 'gc /etc/passwd', 'gc file:///C:/x',
-      'gc C:\\Users\\me\\work\\Site2\\a.txt', 'gc c:\\users\\me\\work\\site2\\a.txt', 'gc D:\\a.txt', 'ls -Path C:\\Users', 'ls -LiteralPath ..', 'ls -Filter ..\\*', 'ls src -Filter C:*',
+      'gc D:\\a.txt', 'ls -Path C:\\Users', 'ls -LiteralPath ..', 'ls -Filter ..\\*', 'ls src -Filter C:*',
       // a link or junction on the way, in the folder or to a file
       'gc link\\id_rsa', 'gc link', 'ls link', 'gc flink.txt', 'gc LINK\\id_rsa', 'gc lin*\\id_rsa',
       // programs: arguments, values after =, flags with a path in them
@@ -428,9 +430,12 @@ describe('lines of several commands: what runs, what is offered', () => {
       'git log | sls -Path a.txt x', 'git log | sls -LiteralPath a.txt -Pattern x', 'git log | sls x -InputObject y', 'echo a.txt | gc', 'git log | sls fix | sls x', 'git log | cd', 'git log | Write-Output'])
       ask(c, 'form', [rule(c)])
   })
-  test('in the home folder (a chat with no project): nothing is no-click, each command offered or covered', () => {
+  test('in the home folder (a chat with no project): reads run (docs/decisions/20261210-free-reads-like-claude-code.md)', () => {
+    expect(d('ls; gc docs\\a.txt', [], { folder: home }).kind).toBe('allow')
+    // (git there needs a repository found on the real disk: gitFreeRead; this fake one has none)
     expect(d('ls; git status', [], { folder: home }).kind).toBe('ask')
-    expect(d('git log | sls fix', [], { folder: home }).kind).toBe('ask')
+    // and a file of the home folder outside the project folder
+    expect(d('gc C:\\Users\\me\\work\\Site2\\a.txt').kind).toBe('allow')
   })
 })
 
@@ -580,11 +585,11 @@ describe('`://` words are paths, not addresses (C://… and provider X://… byp
   // On a real Windows PowerShell 5.1 (QA PC, 5.1.26100): `Get-Content C://Windows/win.ini` reads C:\Windows\win.ini,
   // `Get-Item HKCU://Software` is HKEY_CURRENT_USER\Software, `Test-Path HKCU://Software` is True.
   const lines = [
-    'Get-Content C://Users/me/.ssh/id_rsa', 'gc C://Windows/win.ini', 'cat C://Windows/win.ini', 'type C://Windows/win.ini', 'Get-Item C://Windows', 'gi C://Windows', 'Get-ChildItem C://Users/me', 'ls C://Users/me',
-    'dir c://users/me/secret', 'Select-String x C://Users/me/secret/id_rsa', 'sls -Path C://Users/me/secret/id_rsa x', 'cd C://Windows', 'Get-Content -LiteralPath C://Windows/win.ini',
+    'Get-Content C://Users/me/.ssh/id_rsa', 'gc C://Windows/win.ini', 'cat C://Windows/win.ini', 'type C://Windows/win.ini', 'Get-Item C://Windows', 'gi C://Windows',
+    'dir c://users/me/.ssh', 'Select-String x C://Users/me/.ssh/id_rsa', 'sls -Path C://Users/me/.ssh/id_rsa x', 'cd C://Windows', 'Get-Content -LiteralPath C://Windows/win.ini',
     'Get-Content Env://Path', 'gc Variable://x', 'gc Function://prompt', 'gi HKCU://x', 'gi HKLM://Software', 'gci Cert://', 'gc Alias://ls', 'gci WSMan://localhost', 'gc FileSystem://C:/x', 'gc Registry://HKLM/x',
     'gc x://y', 'gc https://example.com/x', 'gc ftp://example.com/x', 'echo https://example.com',
-    'Get-FileHash C://Users/me/secret/id_rsa', 'Test-Path C://Users/me/secret', 'Get-ItemProperty HKLM://Software/x', 'Get-Acl C://Windows', 'Resolve-Path C://Windows', 'Get-ItemPropertyValue HKCU://x y',
+    'Get-FileHash C://Users/me/.ssh/id_rsa', 'Test-Path C://Users/me/.ssh', 'Get-ItemProperty HKLM://Software/x', 'Get-Acl C://Windows', 'Resolve-Path C://Windows', 'Get-ItemPropertyValue HKCU://x y',
     'Test-Path Env://Path', 'Get-FileHash https://example.com/x',
   ]
   test('every line asks with no Always, also with a rule for its exact line', () => {
@@ -597,8 +602,8 @@ describe('`://` words are paths, not addresses (C://… and provider X://… byp
   })
   test('programs: a drive or provider `://` word is checked as a path, also under a star rule', () => {
     for (const [c, rules] of [
-      ['git diff C://Users/me/secret/id_rsa', [rule('git diff *')]], ['git add C://Users/me/secret/id_rsa', [rule('git add *')]], ['npm test -- C://Users/me/secret', [rule('npm test *')]],
-      ['node a.js C://x', [rule('node a.js C://x')]], ['findstr x C://Users/me/secret/id_rsa', [rule('findstr *')]], ['node a.js --in=C://x', [rule('node a.js --in=C://x')]],
+      ['git diff C://Users/me/.ssh/id_rsa', [rule('git diff *')]], ['git add C://Users/me/.ssh/id_rsa', [rule('git add *')]], ['npm test -- C://Users/me/.ssh', [rule('npm test *')]],
+      ['node a.js C://x', [rule('node a.js C://x')]], ['findstr x C://Users/me/.ssh/id_rsa', [rule('findstr *')]], ['node a.js --in=C://x', [rule('node a.js --in=C://x')]],
       ['node a.js key=C://x', [rule('node a.js key=C://x')]], ['node a.js HKLM://x', [rule('node a.js HKLM://x')]], ['node a.js Env://Path', [rule('node a.js Env://Path')]],
       ['node a.js ssh://host/x', [rule('node a.js ssh://host/x')]], ['node a.js https://h/x\\..\\y', [rule('node a.js https://h/x\\..\\y')]],
     ] as [string, TermRule[]][])

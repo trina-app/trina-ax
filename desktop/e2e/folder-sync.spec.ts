@@ -14,8 +14,6 @@ stopLeftoverApps()
 test.skip(process.platform === 'win32', 'the e2e shell is /bin/sh')
 
 const card = (app: ElectronApplication) => view(app, (u) => u.endsWith('/terminal.html'))
-/** the folder panel's own view, floating at the top right of the chat (docs/decisions/20261209-folder-panel-floating.md) */
-const panelView = (app: ElectronApplication) => view(app, (u) => u.endsWith('/folder-panel.html'))
 const settled = (p: Page) => p.waitForTimeout(1100)
 const fake = (path: string, body?: unknown) => fetch(`http://127.0.0.1:19151${path}`, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json())
 
@@ -32,12 +30,11 @@ test('first send asked in the folder panel; team changes received; pulled code a
   try {
     const page = await signIn(await bindWindow(await teamPage(app, ACME), ACME))
     // the app keeps folders in step (pane version 4)
-    expect(await page.evaluate(() => (window as any).mycelDesktop.browser.version)).toBe(8)
+    expect(await page.evaluate(() => (window as any).mycelDesktop.browser.version)).toBe(6)
     const chat = uuid7()
     await fake('/test/project-chat', { id: chat })
     await page.evaluate((id) => history.pushState(null, '', `/c/${id}`), chat)
     const term = await card(app)
-    const side = await panelView(app)
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { name: string | null }) => c.name))).toBe(folder.split('/').pop())
 
     // the turn-start call before anything is linked: no question, not synced
@@ -56,58 +53,68 @@ test('first send asked in the folder panel; team changes received; pulled code a
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { dot: boolean }) => c.dot))).toBe(true)
     // the panel under the chip: the question in words (the team folder in words, never its path)
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 20, y: 12, width: 120, height: 28 }))
-    await expect(side.getByTestId('term-link-ask')).toHaveAttribute('data-kind', 'sync-first')
-    await expect(side.getByTestId('term-link-ask')).toContainText('1')
-    await expect(side.getByTestId('term-link-ask')).not.toContainText('projects/')
-    // and who sees the files once sent, in one plain line
-    await expect(side.getByTestId('term-link-who')).toBeVisible()
-    await expect(side.getByTestId('term-link-team')).toHaveCount(0)
-    await side.getByTestId('term-link-yes').click()
+    await expect(term.getByTestId('term-link-ask')).toHaveAttribute('data-kind', 'sync-first')
+    await expect(term.getByTestId('term-link-ask')).toContainText('1')
+    await expect(term.getByTestId('term-link-ask')).not.toContainText('projects/')
+    await expect(term.getByTestId('term-link-team')).toHaveCount(0)
+    await term.getByTestId('term-link-yes').click()
     await expect.poll(async () => (await fake('/test/sync-state')).files['index.html']).toBe('<h1>Demo</h1>\n')
-    await expect(side.getByTestId('term-link-ask')).toHaveCount(0)
-    await expect(side.getByTestId('term-sync')).toBeVisible()
+    await expect(term.getByTestId('term-link-ask')).toHaveCount(0)
+    await expect(term.getByTestId('term-sync')).toBeVisible()
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { dot: boolean }) => c.dot))).toBe(false)
-    await side.getByTestId('term-panel-close').click()
-    await expect(side.getByTestId('term-panel')).toHaveCount(0)
+    await term.getByTestId('term-panel-close').click()
+    await expect(term.getByTestId('term-panel')).toHaveCount(0)
 
     // the read-only set runs with no question while nothing came from the team
     const ls = await run(ACME, 'terminal_run', { command: 'ls' }, { chatId: chat })
     expect(ls.result.ok).toBe(true)
     expect(text(ls)).toContain('without a question')
 
-    // a team change: written into the folder, and the next run asks once, with the line and no Always
+    // a team change: written into the folder; a read still runs with no question (it runs none of the received files;
+    // docs/decisions/20261210-free-reads-like-claude-code.md)
     await fake('/test/sync-put', { path: 'src/scene2.js', text: 'export const b = 2\n' })
-    const pulled = await call(ACME, 'terminal_run', { command: 'ls' }, { chatId: chat })
+    const read = await run(ACME, 'terminal_run', { command: 'ls src' }, { chatId: chat })
+    expect(read.result.ok).toBe(true)
+    expect(text(read)).toContain('without a question')
+    expect(text(read)).toContain('scene2.js')
+    await expect(term.getByTestId('term-ask')).toHaveCount(0)
+    // a plain command that runs none of the folder's code: its usual card, with Always, and no word about team files
+    // (asks audit #4)
+    const plainRun = await call(ACME, 'terminal_run', { command: 'printf two' }, { chatId: chat })
+    await expect(term.getByTestId('term-ask-full')).toHaveText('printf two')
+    await expect(term.getByTestId('term-ask-pulled')).toHaveCount(0)
+    await expect(term.getByTestId('term-ask-always')).toHaveCount(1)
+    await settled(term)
+    await term.getByTestId('term-ask-run-confirm').click()
+    expect((await result(ACME, plainRun.callId)).result.ok).toBe(true)
+    // a line that runs the folder's code asks once, with the team's files named, Always offered and the editor line
+    const pulled = await call(ACME, 'terminal_run', { command: 'npm --version' }, { chatId: chat })
     await expect(term.getByTestId('term-ask-pulled')).toContainText('src/scene2.js')
-    await expect(term.getByTestId('term-ask-always')).toHaveCount(0)
-    // ls ran with no click before: asked once, and no word about Always allow (it never had one); the editor line is on
-    // this card
-    await expect(term.getByTestId('term-ask-pulled')).toContainText('그 코드가 실행될 수 있어서 이번 한 번은 물어봐요.')
-    await expect(term.getByTestId('term-ask-pulled')).not.toContainText(/Always allow|항상 허용/)
+    await expect(term.getByTestId('term-ask-always')).toHaveCount(1)
+    await expect(term.getByTestId('term-ask-pulled')).not.toContainText(/'Always allow' can't be used this time|'항상 허용'을 쓸 수 없어요/)
     await expect(term.getByTestId('term-ask-pulled')).toContainText('편집기')
     await expect(term.getByTestId('term-ask-why')).toHaveCount(0)
     expect(readFileSync(join(folder, 'src', 'scene2.js'), 'utf8')).toBe('export const b = 2\n')
     await settled(term)
     await term.getByTestId('term-ask-run-confirm').click()
     expect((await result(ACME, pulled.callId)).result.ok).toBe(true)
-    // answered: the read-only set holds again
+    // answered: the read-only set holds, as before
     const ls2 = await run(ACME, 'terminal_run', { command: 'ls' }, { chatId: chat })
     expect(text(ls2)).toContain('without a question')
 
-    // the line about Always allow only where the command is normally offered one (Windows QA 12-06 N1)
+    // an install of the folder's packages: the received-code line, no Always (installs never get one)
     await fake('/test/sync-put', { path: 'src/scene3.js', text: 'export const c = 3\n' })
-    // asked every time anyway (an install): the received-code line alone, no Always sentence
-    const brew = await call(ACME, 'terminal_run', { command: 'brew install x' }, { chatId: chat })
+    const install = await call(ACME, 'terminal_run', { command: 'npm install x' }, { chatId: chat })
     await expect(term.getByTestId('term-ask-pulled')).toContainText('src/scene3.js')
+    await expect(term.getByTestId('term-ask-always')).toHaveCount(0)
     await expect(term.getByTestId('term-ask-pulled')).not.toContainText(/Always allow|항상 허용|물어봐요/)
     await settled(term)
     await term.getByTestId('term-ask-deny').click()
-    expect((await result(ACME, brew.callId)).result.ok).toBe(false)
-    // normally offered Always allow: it says Always can't be used this time
+    expect((await result(ACME, install.callId)).result.ok).toBe(false)
+    // a runner: asked with the files named, and Always offered
     const node = await call(ACME, 'terminal_run', { command: 'node -v' }, { chatId: chat })
     await expect(term.getByTestId('term-ask-pulled')).toContainText('src/scene3.js')
-    await expect(term.getByTestId('term-ask-always')).toHaveCount(0)
-    await expect(term.getByTestId('term-ask-pulled')).toContainText(/'Always allow' can't be used this time|'항상 허용'을 쓸 수 없어요/)
+    await expect(term.getByTestId('term-ask-always')).toHaveCount(1)
     await settled(term)
     await term.getByTestId('term-ask-run-confirm').click()
     expect((await result(ACME, node.callId)).result.ok).toBe(true)

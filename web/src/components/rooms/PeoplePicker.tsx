@@ -32,7 +32,7 @@ import { Button, ErrorNote, inputCls, Modal, Skeleton } from '../ui'
 import { elsewhereText, GuestInviteDialog, guestElsewhere, InviteGuestRow, MakeMemberButton, OnePlaceNote, onePlaceOf } from '../GuestInvite'
 import { GuestInviteFlow } from '../GuestInviteChoice'
 import { GuestTagFor } from '../GuestTag'
-import { isGuestMe, personIsGuest, type GuestPlaceView } from '../../lib/guests'
+import { isGuestMe, mayInviteGuests, personIsGuest, type GuestPlaceView } from '../../lib/guests'
 import { isAdmin } from '../../store/session'
 import { useFreeRoam } from '../../store/demo'
 import { useRoomTitle } from './RoomIcon'
@@ -102,16 +102,16 @@ function PeopleDialog({ onClose, mode }: { onClose: () => void; mode: PickerMode
   const [picked, setPicked] = useState<string[]>(() => (mode.kind === 'new' ? (mode.preselect ?? []).filter((id) => id !== meId) : []))
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
-  // "Invite a guest" (components/GuestInvite.tsx): a group chat's add list only, for anyone in it but a guest; the
-  // dialog takes this one's place
+  // "Invite a guest" (components/GuestInvite.tsx): a group chat's add list only, for the owner and admins in it
+  // (lib/guests.ts mayInviteGuests); the dialog takes this one's place
   const [guestInvite, setGuestInvite] = useState(false)
   // a guest picked here is in another group chat already (409 guest_one_place): said under their row (or over the list)
   const [onePlace, setOnePlace] = useState<{ guestId?: string } | null>(null)
   // a free-roam demo: no guest invites (server/src/demo/guard.ts refuses them)
   const freeRoam = useFreeRoam()
-  const mayInviteGuest = !freeRoam && !!room && room.kind === 'group' && !isProjectRoom(room) && !isGuestMe(me)
+  const mayInviteGuest = mayInviteGuests(me, freeRoam) && !!room && room.kind === 'group' && !isProjectRoom(room)
   // "New conversation" (no room yet): the same row, which picks the group chat or project first (GuestInviteFlow)
-  const mayInviteGuestAnywhere = !freeRoam && !inviting && !isGuestMe(me)
+  const mayInviteGuestAnywhere = mayInviteGuests(me, freeRoam) && !inviting
   const roomTitle = useRoomTitle()
   // Create a channel: "Make it a project" (off by default), for whoever may make team projects
   const mayProject = channel && !freeRoam && mayMakeTeamProject(me)

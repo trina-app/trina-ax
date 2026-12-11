@@ -1,11 +1,10 @@
 // The composer's AI picker (docs/decisions/20261208-engine-picker-t3-style.md), shaped like T3 Code's model picker
 // (MIT; its layout only, in Trina's own tokens and words: NOTICE): a rail of the engines the person may use (favourites
 // first), the chosen engine's models with search, ⌘1…⌘4, a star and "Show more", the current model's reasoning levels
-// beside them, and a footer with the permission mode (Local Claude Code's Ask / Auto-edit / Full access, or the server
-// engine's Auto mode). A computer gets a panel by the button; a phone a bottom sheet with the same parts stacked.
+// beside them, and a footer with the server engine's Auto mode. A computer gets a panel by the button; a phone a bottom sheet with the same parts stacked.
 // Who may pick, which engines are on and the billing hints are as before (EngineMenu.tsx showsEnginePicker, the store).
 import clsx from 'clsx'
-import { Check, ChevronDown, Laptop, Plug, Search, Star } from 'lucide-react'
+import { Check, ChevronDown, Plug, Search, Star } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { nearestEffort, type Effort, type EngineId } from '@mycel/shared/api'
 import { useT, type MessageKey } from '../../i18n'
@@ -16,12 +15,12 @@ import { ENGINE_LABEL, LEVEL_KEY, modelHintKey } from './EngineMenu'
 import { Tooltip } from '../Tooltip'
 import type { EngineChoice } from './Composer'
 
-export type PickerModel = { id: string; label: string; efforts?: Effort[] }
+export type PickerModel = { id: string; label: string }
 type Models = Partial<Record<EngineId, PickerModel[]>>
 
 /** where an engine runs, in one line (the rail's tooltip, the list's heading) */
 export const ENGINE_WHERE: Record<EngineId, MessageKey> = {
-  'claude-code': 'composer.picker.where.server', codex: 'composer.picker.where.server', api: 'composer.picker.where.api', 'local-claude': 'composer.picker.where.local',
+  'claude-code': 'composer.picker.where.server', codex: 'composer.picker.where.server', api: 'composer.picker.where.api',
 }
 /** models listed before "Show more" (all of them while searching) */
 export const MODELS_SHOWN = 6
@@ -36,12 +35,10 @@ export function readFavorites(): string[] {
 function writeFavorites(v: string[]) { try { localStorage.setItem(FAV_KEY, JSON.stringify(v)) } catch { /* private window: kept for this visit */ } }
 const favKey = (engine: EngineId, model: string) => `${engine}|${model}`
 
-/** The reasoning levels a model takes: its own list (Local Claude Code's older models), else its engine's; none for an
- * engine that takes no depth (the API engine). */
-export function levelsFor(engine: EngineId | undefined, model: string | null | undefined, models: Models | undefined, efforts: Partial<Record<EngineId, Effort[]>> | undefined): Effort[] {
+/** The reasoning levels a model takes: its engine's; none for an engine that takes no depth (the API engine). */
+export function levelsFor(engine: EngineId | undefined, efforts: Partial<Record<EngineId, Effort[]>> | undefined): Effort[] {
   if (!engine) return []
-  const own = model ? models?.[engine]?.find((m) => m.id === model)?.efforts : undefined
-  return own ?? efforts?.[engine] ?? []
+  return efforts?.[engine] ?? []
 }
 
 /** The models a list shows: the rail's engine (or the favourites), filtered by the search words (every word in the
@@ -61,7 +58,7 @@ export function listedModels(o: { tab: EngineId | 'fav'; models: Models | undefi
 
 const isMac = () => { try { return /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) } catch { return false } }
 
-/** An engine's mark: Claude's, Codex's, a plug for the API engine; Local Claude Code is Claude's with a laptop on it. */
+/** An engine's mark: Claude's, Codex's, a plug for the API engine. */
 export function EngineMark({ engine, size = 'sm' }: { engine: EngineId | undefined; size?: 'sm' | 'md' }) {
   const box = size === 'md' ? 'size-7 p-1' : 'size-4.5 p-0.5'
   if (!engine) return null
@@ -69,11 +66,6 @@ export function EngineMark({ engine, size = 'sm' }: { engine: EngineId | undefin
   return (
     <span aria-hidden className={clsx('relative flex shrink-0 items-center justify-center rounded-md border border-line bg-white', box)} data-mark={engine}>
       <img src={`/icons/connectors/${engine === 'codex' ? 'codex.svg' : 'claude.svg'}`} alt="" className="size-full object-contain" />
-      {engine === 'local-claude' && (
-        <span className="absolute -right-1.5 -bottom-1.5 flex items-center justify-center rounded-full border border-line bg-surface p-px text-ink" data-testid="local-mark">
-          <Laptop size={size === 'md' ? 10 : 8} strokeWidth={2.5} />
-        </span>
-      )}
     </span>
   )
 }
@@ -92,9 +84,9 @@ export interface ModelPickerProps {
   teamEffort?: Effort | null
   /** the engine a chat without one runs on */
   defaultEngine: EngineId
-  /** the footer's permission control (DevModeMenu, AutoModePill); none: no footer */
+  /** the footer's permission control (AutoModePill); none: no footer */
   footer?: ReactNode
-  /** a small read-only mark of the permission mode on the button (Full access, Auto) */
+  /** a small read-only mark of the permission mode on the button (Auto) */
   mark?: ReactNode
   phone: boolean
   /** the button's words ("Opus 5.5 · High") and its accessible name */
@@ -175,13 +167,13 @@ export function ModelPicker(p: ModelPickerProps) {
       {open && (p.phone ? (
         <>
           <div aria-hidden className="fixed inset-0 z-30 bg-black/40" onClick={() => setOpen(false)} />
-          <div ref={panel} role="dialog" aria-modal="true" tabIndex={-1} onKeyDown={trap} aria-label={t('composer.engine')} className="fixed inset-x-0 outline-none bottom-[var(--kb-inset,0px)] z-30 flex max-h-[calc(var(--app-h,100dvh)-var(--safe-top)-2rem)] flex-col rounded-t-2xl border border-line bg-surface pb-[max(0.5rem,var(--safe-bottom))] shadow-lg" data-testid="engine-list" data-layout="sheet">
+          <div ref={panel} role="dialog" aria-modal="true" tabIndex={-1} onKeyDown={trap} aria-label={t('composer.engine')} className="fixed inset-x-0 outline-none bottom-[var(--kb-inset,0px)] z-30 flex max-h-[calc(var(--app-h,100dvh)-var(--safe-top)-2rem)] flex-col rounded-t-2xl border border-line-soft bg-surface pb-[max(0.5rem,var(--safe-bottom))] shadow-pop" data-testid="engine-list" data-layout="sheet">
             <PickerBody {...p} onDone={() => setOpen(false)} onEscape={close} />
           </div>
         </>
       ) : (
         <div ref={panel} role="dialog" aria-modal="true" tabIndex={-1} onKeyDown={trap} aria-label={t('composer.engine')} style={fit.style} data-side={fit.side}
-          className="absolute right-0 z-30 flex w-[min(36rem,calc(100vw-2rem))] outline-none flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-lg" data-testid="engine-list" data-layout="panel">
+          className="absolute right-0 z-30 flex w-[min(36rem,calc(100vw-2rem))] outline-none flex-col overflow-hidden rounded-xl border border-line-soft bg-surface shadow-pop animate-pop-in" data-testid="engine-list" data-layout="panel">
           <PickerBody {...p} onDone={() => setOpen(false)} onEscape={close} />
         </div>
       ))}
@@ -205,15 +197,14 @@ function PickerBody(p: ModelPickerProps & { onDone: () => void; onEscape: () => 
   const rows = useMemo(() => listedModels({ tab, models: p.models, favorites, query, more, engines: p.engines }), [tab, p.models, favorites, query, more, p.engines])
   const total = tab === 'fav' ? favorites.length : p.models?.[tab]?.length ?? 0
   useEffect(() => { setActive(0) }, [tab, query])
-  const levels = levelsFor(currentEngine, p.current.model, p.models, p.efforts)
+  const levels = levelsFor(currentEngine, p.efforts)
   const levelNow = nearestEffort(p.current.effort ?? p.teamEffort ?? 'normal', levels)
   const mac = isMac()
   // ⌘1…⌘4 only in the desktop app: in a browser they switch Chrome's tabs
   const keys = isDesktop() && !p.phone
 
   const pickModel = (engine: EngineId, model: string | null) => {
-    // the level goes along, the nearest the new engine takes (a Max picked for Local Claude Code becomes High on the
-    // server's engines; the server keeps it so too)
+    // the level goes along, the nearest the new engine takes (the server keeps it so too)
     const engineLevels = p.efforts?.[engine] ?? []
     const effort = p.current.effort && engine !== p.current.engine && engineLevels.length ? nearestEffort(p.current.effort, engineLevels) : p.current.effort
     p.onPick({ engine, model, ...(effort !== undefined ? { effort } : {}) })

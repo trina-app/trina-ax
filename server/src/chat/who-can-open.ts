@@ -210,7 +210,7 @@ export function whoCanOpenTool(exec: TurnExec): Tool {
           if (who && who.id !== spec.userId) {
             if (d.full) {
               const r = accessRouteFor(ctx, who.id, d.path)
-              lines.push(r ? `${whoName} can open it: ${words(r)}.` : `${whoName} cannot open it: the folder's access does not include them or a group they are in. The user is an admin and can add them: Share on the folder in Files.`)
+              lines.push(r ? `${whoName} can open it: ${words(r)}.` : `${whoName} cannot open it: the folder's access does not include them or a group they are in. The user is an admin and can add them: Share on the folder in Drive.`)
             } else {
               lines.push(`Whether ${whoName} can open it is for the team's owner and admins to see.`)
               target = who.id

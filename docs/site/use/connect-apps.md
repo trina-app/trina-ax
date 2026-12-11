@@ -39,7 +39,7 @@ in a picture.
 - **Admin** (the team's connections, for the owner and admins): choose your team's logo at the top of the bar on the
   left, then **Admin**. See [Admin](admin.md).
 
-![The menu under your photo: your name and role, Show me as away, Set your status, Settings and Sign out](../images/settings/account-menu.webp "The menu under your photo")
+![The menu under your photo: your name and role, Set your status, Settings and Sign out](../images/settings/account-menu.webp "The menu under your photo")
 
 ![Settings › Connectors for a member of Acme: Discover lists Google Drive, Notion, Linear and other apps, each with a + button, and "Not listed? Ask an admin to add it." under the list](../images/connect/member-connectors.webp "Settings › Connectors")
 

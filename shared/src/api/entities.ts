@@ -46,8 +46,10 @@ export const UserPrefs = z.object({
   textSize: TextSize.optional().catch(undefined),
   /** language for AI answers if different from the UI language */
   answerLocale: Locale.optional(),
-  /** own default engine/model for new chats ("내 기본 엔진/모델"; only for people who may pick the engine) */
-  engine: EngineId.optional(),
+  /** own default engine/model for new chats ("내 기본 엔진/모델"; only for people who may pick the engine). An engine this
+   * version does not know (a removed one, `local-claude` of 0.47.x) reads as absent instead of hiding the other
+   * preferences (docs/decisions/20261209-remove-local-claude-code.md). */
+  engine: EngineId.optional().catch(undefined),
   model: z.string().max(100).optional(),
   /** own default depth for new chats (빠르게 · 보통 · 꼼꼼하게); a value this version does not know reads as absent */
   effort: Effort.optional().catch(undefined),
@@ -315,6 +317,9 @@ export const ChatRunState = z.enum(['idle', 'queued', 'running'])
 export type ChatRunState = z.infer<typeof ChatRunState>
 /** At most this many of a shared chat's other writers come with it (Chat.shared.people): the faces its list rows show. */
 export const CHAT_PEOPLE_SHOWN = 3
+/** A person's level for one shared chat (the chat rooms' rules): every message, mentions only, or nothing (quiet). */
+export const ChatNotifyLevel = z.enum(['all', 'mentions', 'off'])
+export type ChatNotifyLevel = z.infer<typeof ChatNotifyLevel>
 export const Chat = z.object({
   id: Uuid7,
   projectId: Uuid7.nullable(),
@@ -375,6 +380,15 @@ export const Chat = z.object({
   unreadCount: z.number().int().positive().optional(),
   /** a chat shared with people that I muted ("Mute this chat"): nothing there tells me. Absent = not muted. */
   muted: z.literal(true).optional(),
+  /** a shared chat: my notice level here (ChatNotifyLevel; mine, else my room default, else the chat's kind: a chat
+   * shared with people 'all', a project's chat 'mentions'). 'off' is quiet (`muted`). Absent: a chat of one person, or an
+   * older server. */
+  notifyLevel: ChatNotifyLevel.optional(),
+  /** where notifyLevel comes from: my own choice for this chat, my room default (Settings), or the chat's kind. Absent
+   * with notifyLevel absent, or from an older server. */
+  notifyLevelSource: z.enum(['own', 'room_default', 'kind_default']).optional(),
+  /** a shared chat: one of my unread messages there mentions me (the row's "@"). Absent = no. */
+  mentioned: z.literal(true).optional(),
   /** how the newest finished answer ended when it did not end well (docs/DECISIONS.md "Session markers"): 'error' (it
    * failed, a server stop included) or 'paused' (it stopped at the per-answer limit of tool rounds or working time,
    * Message.stopReason). Absent = it finished normally (or the person stopped it), or no answer finished yet. With
@@ -420,6 +434,10 @@ export const Chat = z.object({
     /** I may send files from the computer here (they go into the project's chat attachments folder, which I may write:
      * server/src/uploads/shared-chat.ts). false: the message box offers team files only. Absent (older server): allowed. */
     canUpload: z.boolean().optional(),
+    /** only I wrote in it and no guest is in it (server chat/solo-chat.ts; docs/decisions/
+     * 20261210-solo-project-chat-private-rules.md): the private-chat rules hold for my turns there (Auto mode for the AI's
+     * commands, no read card, no one-time notice). Absent: not solo (or an older server). */
+    solo: z.literal(true).optional(),
     /** the other people who wrote in it (sent a question there, its creator included when they did; never the viewer),
      * the most recent first, at most CHAT_PEOPLE_SHOWN of them: the faces of its list rows (docs/DECISIONS.md "Faces in
      * every chat list"). In every chat list (GET /api/chats in all its forms but the trash, GET /api/chats/groups) and in
@@ -538,6 +556,10 @@ export const QueuedMessage = z.object({
   /** what goes on top of the text when it is sent (a room's side chat: the thread line or the quoted message) */
   lead: z.string().optional(),
   provenance: QueuedProvenance.optional(),
+  /** the message it quotes (답장, as AddQueuedBody.replyTo; sent with it) */
+  replyTo: z.object({ kind: z.enum(['message', 'people']), id: Uuid7 }).optional(),
+  /** the people it mentions (kept for people who see the chat; sent with it) */
+  mentions: z.array(UserId).optional(),
 })
 export type QueuedMessage = z.infer<typeof QueuedMessage>
 /** stopped: my answer was stopped; error: my answer or the send failed (`error` says why when the send did); away: the
@@ -608,40 +630,6 @@ export const StepOutcome = z.object({
 export type StepOutcome = z.infer<typeof StepOutcome>
 
 /** messages.steps[]: what the AI did ("파일 검색 중"). Shown as a collapsible list under the answer. */
-// ---------------- Local Claude Code's Changes step (shared/src/api/dev-checkpoints.ts) ----------------
-/** files a Changes step lists one by one; the rest are only counted */
-export const CHANGES_LIST_MAX = 200
-/** Why a turn ran without checkpoints (the step says so): not a git repository, too many untracked files, git took
- * longer than its time, the folder is refused (home, app data), or git failed. */
-export const DevChangesSkip = z.enum(['not_git', 'too_big', 'timeout', 'refused_folder', 'failed'])
-export type DevChangesSkip = z.infer<typeof DevChangesSkip>
-
-/** One changed file, relative to the linked folder: M changed, A added, D deleted, R renamed (`from` its old path).
- * `binary`: no line counts. */
-export const DevChangeFile = z.object({
-  path: z.string().min(1).max(1024),
-  from: z.string().max(1024).optional(),
-  status: z.enum(['M', 'A', 'D', 'R']),
-  add: z.number().int().min(0),
-  del: z.number().int().min(0),
-  binary: z.literal(true).optional(),
-}).strict()
-export type DevChangeFile = z.infer<typeof DevChangeFile>
-
-/** What one turn changed in the folder (POST .../changes; Step.changes). `before`/`after`: the turn's checkpoint numbers
- * in the chat (null: none was written). `count`, `add`, `del`: all files and lines (the list may stop at
- * CHANGES_LIST_MAX). No file content. */
-export const DevTurnChanges = z.object({
-  before: z.number().int().min(0).nullable(),
-  after: z.number().int().min(0).nullable(),
-  files: z.array(DevChangeFile).max(CHANGES_LIST_MAX),
-  count: z.number().int().min(0),
-  add: z.number().int().min(0),
-  del: z.number().int().min(0),
-  skipped: DevChangesSkip.optional(),
-}).strict()
-export type DevTurnChanges = z.infer<typeof DevTurnChanges>
-
 export const StepKind = z.enum(['tool', 'thinking', 'web_search', 'browser', 'artifact', 'ask_user'])
 export const Step = z.object({
   id: z.string().max(100),
@@ -779,36 +767,6 @@ export const Step = z.object({
     why: z.literal('project').optional(),
     port: z.number().int().min(1).max(65535).optional(),
   }).optional(),
-  /** Local Claude Code (shared/src/api/dev-agent.ts): the person's own CLI asked to run this call. `pending` shows the
-   * card (Allow, Always allow, Deny: POST /api/dev-agent/turns/:turnId/asks/:askId/answer); then what was
-   * answered (`expired`: nobody answered in 10 minutes, a no). `input` is a short, secrets-hidden preview of the call
-   * (a command, a path). Only for the person whose turn it was */
-  approval: z.object({
-    askId: z.string().max(100),
-    tool: z.string().max(100),
-    input: z.string().max(2000).optional(),
-    /** a longer look at the call, lines kept (server chat/dev-agent.ts askDetail): an edit as "- old" / "+ new" lines,
-     * a new file's first lines, a command of several lines, another tool's input as JSON; secrets hidden */
-    detail: z.string().max(4000).optional(),
-    state: z.enum(['pending', 'allowed', 'denied', 'expired']),
-    always: z.literal(true).optional(),
-    /** no "Always allow" on the card: one cannot be kept for this call (the team's "Always allow" switch is off, an
-     * edit, a chained command) */
-    noAlways: z.literal(true).optional(),
-    /** the CLI's AskUserQuestion (docs/decisions/20261208-engine-picker-t3-style.md): the card asks these questions
-     * (header, question, options with a line each, several choices, an "Other" text) instead of Allow / Deny */
-    questions: z.array(z.object({
-      question: z.string().max(1000),
-      header: z.string().max(100).optional(),
-      multiSelect: z.boolean().optional(),
-      options: z.array(z.object({ label: z.string().max(300), description: z.string().max(1000).optional() })).max(8),
-    })).max(4).optional(),
-    /** what the person answered (question → answer), once answered */
-    answers: z.record(z.string().max(1000), z.string().max(2000)).optional(),
-  }).optional(),
-  /** Local Claude Code (shared/src/api/dev-checkpoints.ts): what the turn changed in the linked folder, paths and line
-   * counts only (the diff is read from the desktop app). The answer's last step; `undone` says the person took it back */
-  changes: DevTurnChanges.optional(),
   /** the AI's to-do list for this answer (todo_write, like Claude Code's TodoWrite): one step per answer, its list
    * replaced in place on each call and kept with the answer. Apps show it as a checklist card, not as a step line;
    * an app without this field shows the step's label only */
@@ -902,6 +860,62 @@ export const ChatThreadSummary = z.object({
 export type ChatThreadSummary = z.infer<typeof ChatThreadSummary>
 /** One reply under an answer of a shared chat: people's words only (the AI never writes or reads these). `author` null:
  * an account that is gone and has no tombstone name. */
+/** The message a quote-reply (답장) quotes, as the viewer sees it now (docs/decisions/20261210-shared-chat-group-chat.md):
+ * rendered at read time from the quoted row with this viewer's hidden-answer check, never copied. `kind` 'message': a
+ * message of the conversation with Trina (a question, or one of her answers: `ai`); 'people': a people message. An
+ * answer hidden from the viewer has `withheld` and no text; a deleted message (or one gone with its branch) `deleted`
+ * and no text. `static`: a fork's copy, made as its person saw it then (no jump). `text`: at most REPLY_QUOTE_MAX
+ * characters, plain. */
+export const REPLY_QUOTE_MAX = 300
+export const ReplyQuote = z.object({
+  kind: z.enum(['message', 'people']),
+  id: z.string().max(40),
+  author: UserRef.nullable(),
+  ai: z.literal(true).optional(),
+  text: z.string().max(REPLY_QUOTE_MAX + 1),
+  withheld: z.literal(true).optional(),
+  deleted: z.literal(true).optional(),
+  static: z.literal(true).optional(),
+  /** the quoted people message's files when it has no text (a photo or a file sent alone): how many, and whether all
+   * are pictures, so the quote can say "Sent a photo" in the viewer's words */
+  files: z.object({ n: z.number().int().positive(), photos: z.boolean() }).optional(),
+})
+export type ReplyQuote = z.infer<typeof ReplyQuote>
+/** A message people write to each other in a shared chat (server/src/chat/people-messages.ts): it never starts Trina
+ * and is never a message of the conversation tree. Trina reads it only as other people's words since her last answer
+ * for the person she answers. `deleted`: a stub ("deleted message"), with no text, mentions or quote. No read count: nobody is told who has read it
+ * (docs/decisions/20261210-group-chat-no-read-count.md). */
+export const PeopleMessage = z.object({
+  id: Uuid7,
+  chatId: Uuid7,
+  author: UserRef.nullable(),
+  content: z.string(),
+  mentions: z.array(UserId),
+  replyTo: ReplyQuote.optional(),
+  /** its photos and files (docs/decisions/20261210-people-message-attachments.md), as this viewer may see them: kept
+   * where the chat's messages to Trina keep theirs. Absent: none (an older server, a deleted one) */
+  attachments: z.array(Attachment).optional(),
+  createdAt: IsoTime,
+  editedAt: IsoTime.nullable(),
+  deleted: z.literal(true).optional(),
+  canEdit: z.boolean(),
+  canDelete: z.boolean(),
+  /** written as a reply in a notice's Slack DM thread ("from Slack"; migration 485); absent: written in Trina */
+  via: z.literal('slack').optional(),
+  /** the answer this comment is under (docs/decisions/20261211-comments-under-answers.md); null: a comment on the chat
+   * itself. Absent: an older server */
+  answerId: Uuid7.nullable().optional(),
+})
+export type PeopleMessage = z.infer<typeof PeopleMessage>
+/** The comments under one of Trina's answers as I see them (docs/decisions/20261211-comments-under-answers.md): how
+ * many, how many I have not read (others' comments after my last look; the line turns orange), up to 3 people who
+ * commented (the latest first). Absent: none. */
+export const CommentSummary = z.object({
+  count: z.number().int().positive(),
+  unread: z.number().int().nonnegative(),
+  people: z.array(UserRef),
+})
+export type CommentSummary = z.infer<typeof CommentSummary>
 export const ChatThreadReply = z.object({
   id: Uuid7,
   chatId: Uuid7,
@@ -939,6 +953,15 @@ export const Message = z.object({
   branch: z.object({ index: z.number().int().nonnegative(), count: z.number().int().positive(), siblingIds: z.array(Uuid7) }),
   /** answers only: the answer paused at a per-answer limit (TurnStopReason); absent or null: it ended normally */
   stopReason: TurnStopReason.nullable().optional(),
+  /** answers only: a server stop cut this answer off ('update': an update's restart; 'restart': any other restart or a
+   * crash; status 'error'). Its text and steps stay; the server continues it by itself after the restart (a `resumed`
+   * question under it), else the apps offer 이어서 하기 (docs/decisions/20261210-answers-survive-updates.md). Absent: any
+   * other end */
+  cutOff: z.enum(['update', 'restart']).optional(),
+  /** questions only: the server sent this message for the asker to continue the answer above after a restart (an
+   * update or another restart). The apps show it as one quiet line, never as a message the person wrote. Absent: a
+   * person's own message */
+  resumed: z.enum(['update', 'restart']).optional(),
   /** an answer stopped because its requester's account was deleted ('requester_removed') or switched off
    * ('requester_disabled'): who, by name, so the people still in a shared chat read why it stopped (QA TC-7431;
    * messages.stopped_for, migration 435). Absent: any other end. */
@@ -965,6 +988,8 @@ export const Message = z.object({
   withheld: z.literal(true).optional(),
   /** a finished answer of a shared chat with replies under it that I may see: the thread's summary (absent: none) */
   thread: ChatThreadSummary.optional(),
+  /** a shared chat's answer with comments under it that I may see (CommentSummary) */
+  comments: CommentSummary.optional(),
   /** questions only: this message is the person's answer on the AI's cards (its questions, a website, a delete, a
    * share: chat/open-questions.ts), picked with the cards' buttons, not typed. Each card's choice in words, null for
    * Skip. The apps show it as one quiet line under the answer that asked, never as a message the person wrote.
@@ -975,6 +1000,11 @@ export const Message = z.object({
    * into them, an Edit of one: server/src/chat/typed-text.ts): only the words they typed ('' for none). Copy takes these,
    * never the AI's questions and labels. Absent: all of `content` is theirs */
   ownText: z.string().optional(),
+  /** questions only: the message this one quotes (답장), as I see it now (ReplyQuote). Absent: no quote */
+  replyTo: ReplyQuote.optional(),
+  /** questions only: the people it mentions (ids), kept only for people who saw the chat when it was sent. A mention
+   * never starts Trina. Absent: none, or an older server */
+  mentions: z.array(UserId).optional(),
 })
 export type Message = z.infer<typeof Message>
 
@@ -1095,6 +1125,10 @@ export const FileEntry = z.object({
   /** in a listing of the caller's OWN files only (docs/decisions/20261116-folder-share-server.md): 'own' the entry has
    * people of its own on it, 'through' a folder above it is shared. Absent everywhere else and from older servers. */
   shared: z.enum(['own', 'through']).optional(),
+  /** a folder listing only (GET /api/files/tree): the file is an artifact made from a template
+   * (docs/design/artifacts.md §10.3): its viewer id (/a/<id>), its kind and its newest version. Absent on every other
+   * entry, on a file changed into another file at the artifact's path, and from older servers. */
+  artifact: z.object({ id: z.string(), kind: z.enum(['slides', 'document', 'dashboard', 'page']), version: z.number().int().min(1) }).optional(),
 })
 export type FileEntry = z.infer<typeof FileEntry>
 
@@ -1289,6 +1323,10 @@ export const ANSWER_STEP_LIMIT_MIN = 10
 export const ANSWER_STEP_LIMIT_MAX = 2000
 
 /** settings (team-level, key/value json in the DB). */
+/** Whether the team shows its chat rooms (TeamSettings.teamChat). */
+export const TeamChat = z.enum(['shown', 'hidden'])
+export type TeamChat = z.infer<typeof TeamChat>
+
 export const TeamSettings = z.object({
   /** 1-100 characters on a self-installed server. A hosted server takes only a name the hosting service takes
    * (cloud-protocol/team-name.ts teamNameProblem: 1-60 characters, no hidden characters), checked by the server when
@@ -1402,5 +1440,10 @@ export const TeamSettings = z.object({
    * works only when Google's `hd` claim (the Workspace domain Google vouches for) is one of these, never by the e-mail
    * address's suffix. Lower case, at most GOOGLE_SIGN_IN_DOMAINS_MAX. Older servers omit it. */
   googleSignInDomains: z.array(GoogleDomain).max(GOOGLE_SIGN_IN_DOMAINS_MAX).optional(),
+  /** "Team chat" (Admin › Team settings › General; docs/decisions/20261209-simple-member-ui.md): `shown` puts 채팅
+   * (rooms and DMs) in the rail and the phone's tabs; `hidden` keeps rooms in More only and takes every other room entry
+   * point off the screen (the server keeps every room, message and address). Written once at the first start of a
+   * server with this build (server/src/admin/team-chat.ts); never flips by itself. Older servers omit it (shown). */
+  teamChat: TeamChat.optional(),
 })
 export type TeamSettings = z.infer<typeof TeamSettings>

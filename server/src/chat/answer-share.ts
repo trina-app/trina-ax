@@ -13,7 +13,11 @@
 // mention, picked by the server among the room's members (chat/post-mentions.ts). The author is the person; editing it
 // is refused, deleting works.
 //
-// Before it goes, two questions, asked apart and only when one applies (otherwise it goes at once):
+// The button sends on the press (shareAnswerToRoom): the press is the person's yes (the owner, 2026-12-10: "내가 승인을
+// 하니깐 전달을 하는거지"; docs/decisions/20261210-answer-share-just-sends.md), so it asks nothing, attaches no linked file
+// (a link stays a link) and is never held back for what some member cannot see; the checks below are worked out only
+// for what is kept with the message and the audit. The AI's post_to_room shows them on its one card, which is the
+// person's yes there: two questions, asked apart and only when one applies:
 // A. Access: the files the answer, as the room gets it, links to or shows (answerFilePaths). For each, how many members
 //    cannot open it now (the room's own check of a message's links, rooms/service.ts fileOpener). A file I cannot open
 //    now myself is never named and its count is everyone else ("missing": gone and not mine read the same). One I can
@@ -45,17 +49,13 @@
 // attached). Names the AI saw through list or glob in a person's own chat are not recorded (only a room's session keeps
 // them): a name it repeats without a link is not checked. Every request takes from the sending budget before anything is
 // checked (the check is no free probe of who may read what); the message then takes nothing more.
-// In a team room or the everyone room, a member who would see what it read there but for an old answer hidden from them
-// (docs/DECISIONS.md "지난 대화") is never sent it, confirmed or not (409 answer_share_hidden): the sender cannot see what
-// is at stake for them. The refusal names the rooms behind it that the sender is in and how many people, never who, and
-// what to do (hiddenRefusal; docs/decisions/20261208-share-hidden-message.md). What it used (and the files that go with it) is kept with the message (room_messages
+// Old answers hidden from a member (docs/DECISIONS.md "지난 대화") no longer hold a send back (docs/decisions/
+// 20261210-answer-share-just-sends.md supersedes 20261208-share-hidden-message.md). What it used (and the files that go with it) is kept with the message (room_messages
 // .source_scope) for those who join later, and so is each copy with the answer's links that name it: a member who cannot
 // open the team file opens the copy from the link (RoomMessage.attachedLinks, rooms/store.ts).
 // A confidential conversation (safe operations 1A) is never shared. Audited (room.answer_share) with the room as audit
 // rows name it, the number of people, whether it was confirmed, cut, and the number of files attached; no content, no
 // names.
-import { floorFree, inOwnFolder, ownWorkChat } from './explicit-send'
-import { isGuestUser } from '../credentials/guest-ai'
 import { instructionFiles } from './prompt'
 import type { Database } from 'bun:sqlite'
 import type { SourceLog } from '../files/sources'
@@ -71,7 +71,6 @@ import { fail, HttpError } from '../http/errors'
 import { answerEndsInFailure, type Step } from '@mycel/shared/api'
 import { mp4Available, promoVideoFile, promoVideoInfo, renderPromoVideo } from '../promo-video/render'
 import { dropWhoCanOpen } from './room-copy-words'
-import { roomTitleFor } from './room-title'
 export { dropWhoCanOpen }
 import { atLeast, loadPrincipal } from '../policy/access'
 import { authorize } from '../policy/authorize'
@@ -88,11 +87,8 @@ import { confirmMac, confirmSecret } from './confirm-key'
 import { TEXT, tr } from './i18n'
 import { sharePlaceOf } from './share-places'
 import type { ChatRow, MessageRow } from './store'
-import { WROTE_IT_SQL } from './shared-actions'
 import { ownPaste } from './own-paste'
-import { quotesOnBranch, roomMessagesSeen } from './read-rooms'
-import { alwaysOn } from './always-allow'
-import { fileSharesOf } from '../files/shares'
+import { roomMessagesSeen } from './read-rooms'
 
 /** Every this many linked files past the first take one more send from the budget (a row per file is a count per file). */
 export const LINKS_PER_TOKEN = 10
@@ -215,8 +211,7 @@ export function useOf(db: Database, chatId: string, ids: readonly string[], desc
   return { answers: [...ids], files, other, known, roomsUnseen }
 }
 
-/** What one answer used: its branch's files and, when the scope describes it, the scope's other sources (also Slack's
- * "Post to channel", integrations/slack/post-check.ts). */
+/** What one answer used: its branch's files and, when the scope describes it, the scope's other sources. */
 export function branchUse(db: Database, chatId: string, messageId: string): BranchUse {
   const chat = db.query('SELECT id, active_leaf_id FROM chats WHERE id = ?').get(chatId) as Pick<ChatRow, 'id' | 'active_leaf_id'> | null
   const answers = answersAbove(db, messageId)
@@ -227,8 +222,8 @@ export function branchUse(db: Database, chatId: string, messageId: string): Bran
 interface Row { link: string; rel: string | null; name: string; size: number; unable: string[]; attach: AnswerShareFile['attach'] }
 
 /** Provenance for one choice of attached files, with what the key binds (`keys`); `hidden`: a member would see a room
- * it read but for old answers hidden from them (never sent); `kept`: what it used, for the message (later members). */
-export interface Prov { missing: Set<string>; places: AnswerSharePlace[]; otherPlaces: boolean; unknown: boolean; keys: string[]; hidden: boolean; hiddenWhy: HiddenWhy | null; kept: AnswerScopeKept
+ * it read but for old answers hidden from them (the record's "not all known"); `kept`: what it used, for the message (later members). */
+export interface Prov { missing: Set<string>; places: AnswerSharePlace[]; otherPlaces: boolean; unknown: boolean; keys: string[]; hidden: boolean; kept: AnswerScopeKept
   /** the places that count, with who misses each and its files (chat/share-next-steps.ts: "Let them view" after a post) */
   counted?: CountedSource[] }
 
@@ -248,11 +243,7 @@ export { confirmMac }
 
 /** The provenance core, without what is particular to a room (the linked files, kept sources): who of the audience
  * misses some of what `uses` read, the places as `userId` may be told them, and what a key binds. */
-/** Why `hidden`: 'read', rooms it read where a member has old answers hidden from them; 'unseen', the chat read rooms
- * without saying which, and these are the rooms where a member has old answers hidden from them (or a history not worked
- * out yet). `rooms`: room id → those members' ids (ids only: the refusal tells the sender rooms they are in, and a count). */
-export interface HiddenWhy { kind: 'read' | 'unseen'; rooms: Map<string, Set<string>> }
-export interface Provenance { missing: Set<string>; places: AnswerSharePlace[]; otherPlaces: boolean; unknown: boolean; roomsUnseen: boolean; keys: string[]; hidden: boolean; hiddenWhy: HiddenWhy | null; candidates: ReadSource[]; counted: CountedSource[] }
+export interface Provenance { missing: Set<string>; places: AnswerSharePlace[]; otherPlaces: boolean; unknown: boolean; roomsUnseen: boolean; keys: string[]; hidden: boolean; candidates: ReadSource[]; counted: CountedSource[] }
 
 /** One place that counts (some of the audience can't open it, and it is not covered by the hash rule): who misses it,
  * whether the scope has it (not only the answers' own lists), and the files of it the answers read that count (all of
@@ -342,17 +333,10 @@ export function provenanceChecker(ctx: AppContext, userId: string, audience: rea
     }
     const missed = missingReaders(db, rules, [...candidates, ...[...fileRows.values()].map((e) => e.source)], audience, userId)
     // a member who misses a room it read only because of old answers hidden from them (or whose history is not worked
-    // out): never shown it, whatever is confirmed
+    // out): no share is held back for it (the press is the approval: docs/decisions/20261210-answer-share-just-sends.md);
+    // a chat shared with the project or with people marks its record "not all known" for it
     const audienceSet = new Set(audience)
-    const hiddenRead = new Map<string, Set<string>>()
-    for (const s of candidates) {
-      if (s.type !== 'room') continue
-      const ids = [...viewersByHistory(db, s.id, undefined, s.fromSeq, userId).hiddenFrom].filter((id) => audienceSet.has(id))
-      if (!ids.length) continue
-      const at = hiddenRead.get(s.id) ?? hiddenRead.set(s.id, new Set()).get(s.id)!
-      for (const id of ids) at.add(id)
-    }
-    let hiddenWhy: HiddenWhy | null = hiddenRead.size ? { kind: 'read', rooms: hiddenRead } : null
+    let hidden = candidates.some((s) => s.type === 'room' && [...viewersByHistory(db, s.id, undefined, s.fromSeq, userId).hiddenFrom].some((id) => audienceSet.has(id)))
     const missing = new Set<string>()
     const places = new Map<string, { place: AnswerSharePlace; files: number; all: boolean }>()
     const keys: string[] = []
@@ -389,11 +373,10 @@ export function provenanceChecker(ctx: AppContext, userId: string, audience: rea
     }
     if (unknown) { for (const id of audience) missing.add(id); otherPlaces = true; keys.push('unknown') }
     // a chat that read rooms without saying which (this answer's, or the one that made an attached file): any room may be
-    // in it, so a member with old answers hidden from them anywhere, or whose history is not worked out yet, is never
-    // shown it either (a confirm would carry it past them)
-    // (docs/decisions/20261208-share-hidden-message.md: still a hard stop, never a confirm)
-    if (!hiddenWhy && roomsUnseen) { const rooms = hiddenRoomsOf(db, audience); if (rooms.size) hiddenWhy = { kind: 'unseen', rooms } }
-    return { missing, places: [...places.values()].map((x) => (x.all && x.files > 0 && (x.place.kind === 'folder' || x.place.kind === 'mine') ? { ...x.place, files: x.files } : x.place)), otherPlaces, unknown, roomsUnseen, keys: keys.sort(), hidden: !!hiddenWhy, hiddenWhy, candidates, counted }
+    // in it, so a member with old answers hidden from them anywhere, or whose history is not worked out yet, counts as
+    // `hidden` too (the record above)
+    if (!hidden && roomsUnseen) hidden = hiddenRoomsOf(db, audience)
+    return { missing, places: [...places.values()].map((x) => (x.all && x.files > 0 && (x.place.kind === 'folder' || x.place.kind === 'mine') ? { ...x.place, files: x.files } : x.place)), otherPlaces, unknown, roomsUnseen, keys: keys.sort(), hidden, candidates, counted }
   }
 
   return { me, rules, people, reads, myFile, hashNow, placeOf, of }
@@ -503,7 +486,7 @@ export async function answerCheck(ctx: AppContext, userId: string, to: string | 
         ...rows.filter((r) => r.rel).map((r): ReadSource => ({ type: 'name', path: r.rel! }))],
       unknown: p.unknown || p.roomsUnseen || rows.some((r) => r.rel === null),
     }
-    return { missing: p.missing, places: p.places, otherPlaces: p.otherPlaces, unknown: p.unknown, keys: p.keys, hidden: p.hidden, hiddenWhy: p.hiddenWhy, kept, counted: p.counted }
+    return { missing: p.missing, places: p.places, otherPlaces: p.otherPlaces, unknown: p.unknown, keys: p.keys, hidden: p.hidden, kept, counted: p.counted }
   }
 
   /** what an older client is told and sends back (`confirm`): nobody attached, so every row's people count */
@@ -624,43 +607,15 @@ function artifactSource(ctx: AppContext, userId: string, a: ShareArtifact): { na
 
 export type Check = Awaited<ReturnType<typeof answerCheck>>
 
-/** The rooms where these people have old answers hidden from them, or a team room's or the everyone room's history
- * not worked out yet (rooms/history.ts): room id → which of them. */
-function hiddenRoomsOf(db: Database, people: readonly string[]): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>()
-  const add = (roomId: string, userId: string) => (out.get(roomId) ?? out.set(roomId, new Set()).get(roomId)!).add(userId)
+/** Does one of these people have old answers hidden from them in some room, or a team room's or the everyone room's
+ * history not worked out yet (rooms/history.ts)? */
+function hiddenRoomsOf(db: Database, people: readonly string[]): boolean {
   for (const id of people) {
-    for (const r of db.query('SELECT DISTINCT room_id FROM room_hidden_answers WHERE user_id = ?').all(id) as { room_id: string }[]) add(r.room_id, id)
-    for (const r of db.query(`SELECT m.room_id FROM room_members m JOIN rooms r ON r.id = m.room_id WHERE m.user_id = ? AND ${HISTORY_ROOM_SQL('r')} AND r.archived_at IS NULL
-      AND m.history_from_seq IS NULL AND m.visible_from_seq > 0`).all(id) as { room_id: string }[]) add(r.room_id, id)
+    if (db.query('SELECT 1 FROM room_hidden_answers WHERE user_id = ? LIMIT 1').get(id)) return true
+    if (db.query(`SELECT 1 FROM room_members m JOIN rooms r ON r.id = m.room_id WHERE m.user_id = ? AND ${HISTORY_ROOM_SQL('r')} AND r.archived_at IS NULL
+      AND m.history_from_seq IS NULL AND m.visible_from_seq > 0 LIMIT 1`).get(id)) return true
   }
-  return out
-}
-
-/** How many rooms the refusal names before "and N more" */
-const HIDDEN_ROOMS_NAMED = 3
-
-/**
- * The refusal of a share that would reach someone past old answers hidden from them (409 answer_share_hidden), in plain
- * words: which rooms (only rooms the sender is in now, by the title in their own sidebar; others are counted, never
- * named), how many of the people it goes to cannot see part of them (a count: who would tell their access, docs
- * "지난 대화"), and what to do. params: `why` ('read' | 'unseen'), `rooms` (the names, one a line), `moreRooms`, `people`.
- */
-export function hiddenRefusal(db: Database, userId: string, why: HiddenWhy | null, locale: Locale): never {
-  const names: string[] = []
-  let more = 0
-  const people = new Set<string>()
-  for (const [roomId, ids] of why?.rooms ?? []) {
-    for (const id of ids) people.add(id)
-    const room = roomRow(db, roomId)
-    if (room && names.length < HIDDEN_ROOMS_NAMED && db.query('SELECT 1 FROM room_members WHERE room_id = ? AND user_id = ?').get(roomId, userId)) names.push(roomTitleFor(db, room, { user_id: userId }, locale))
-    else more++
-  }
-  const sep = locale === 'ja' || locale === 'zh' ? '、' : ', '
-  const listed = names.map((name) => tr('answerShareHiddenRoom', locale, { name })).join(sep)
-  const rooms = !names.length ? tr('answerShareHiddenSomeRoom', locale) : more ? `${listed} ${tr('answerShareHiddenMore', locale, { n: String(more) })}` : listed
-  const key = why?.kind === 'unseen' ? 'answerShareHiddenUnseen' : 'answerShareHidden'
-  return fail('conflict', tr(key, locale, { rooms, n: String(Math.max(1, people.size)) }), { params: { reason: 'answer_share_hidden', why: why?.kind ?? 'read', rooms: names.join('\n'), moreRooms: more, people: people.size } })
+  return false
 }
 
 /** The members who cannot open a linked file that does not go with the message, or see some of that material. */
@@ -678,11 +633,12 @@ export const keyRoomOf = (room: Pick<RoomRow, 'id' | 'kind' | 'dm_key'>): string
 export const keyRoomOfPair = (a: string, b: string): string => `dm:${[a, b].sort().join('|')}`
 
 /** The key a "confirm" carries: what the person saw (never any id inside it can be read back). `roomId`: keyRoomOf. */
-function confirmKeyOf(ctx: AppContext, userId: string, roomId: string, messageId: string, c: Check, prov: Prov): string {
+// (what it read is not in it: post_to_room's card says nothing about sources, the person's Send is the yes:
+// docs/decisions/20261210-answer-share-just-sends.md)
+function confirmKeyOf(ctx: AppContext, userId: string, roomId: string, messageId: string, c: Check): string {
   const state = JSON.stringify({
-    v: 1, userId, roomId, messageId, members: c.audience,
+    v: 2, userId, roomId, messageId, members: c.audience,
     files: c.rows.map((r) => [r.rel ?? '', r.attach, r.unable]),
-    sources: prov.keys,
     ...(c.artifacts.length ? { artifacts: c.artifacts.map((a) => a.id) } : {}),
   })
   return createHmac('sha256', confirmSecret(ctx)).update(state).digest('base64url')
@@ -691,9 +647,9 @@ function confirmKeyOf(ctx: AppContext, userId: string, roomId: string, messageId
 /** The answer that goes: its message, its text (through the sender's redactor), and post_to_room's `artifacts` keys. */
 export interface ShareAnswerText { messageId: string; content: string; artifacts?: readonly string[] }
 
-export interface ShareAnswerInput { roomId: string; note?: string; confirm?: number; confirmKey?: string; attach?: string[]; threadRootId?: string; clientMessageId: string; plain?: boolean
-  /** the app's first press: always "confirm", nothing posted yet (ShareAnswerToRoomBody.preview) */
-  preview?: boolean
+export interface ShareAnswerInput { roomId: string; note?: string; threadRootId?: string; clientMessageId: string; plain?: boolean
+  /** post_to_room's yes (sendShare): the key of the card it said yes to, and the linked files it chose to copy */
+  confirmKey?: string; attach?: string[]
   /** post_to_room only (never from a request): the person's own paste in the text (chat/own-paste.ts) and the "@Name"s
    * of the people mentioned that the server put before it */
   pasted?: { head: string; text: string } }
@@ -723,72 +679,21 @@ export async function shareAnswerToRoom(ctx: AppContext, userId: string, chat: C
   // who asked, never a post (QA TC-v2f-A3: "아직 아무것도 공유되지 않았습니다 … " went to a room of 4 under their name)
   if (answerEndsInFailure(parseSteps(message.steps)) && !madeFiles(ctx.db, message.id)) fail('conflict', tr('answerShareFailed', locale), { params: { reason: 'answer_failed' } })
   // (the share button never carries a paste: that is post_to_room's alone)
-  // (the person's own "Always allow" for room posts is final, Rule A: it goes at once as before, below)
-  const alwaysPost = alwaysOn(ctx.db, userId, 'post_files') || alwaysOn(ctx.db, userId, 'post_to_room')
-  // anything but the confirm's first look may post: an MP4 still rendering is waited for first, and everything is
-  // checked after the wait (the confirm's first look starts the render: withVideoFile)
-  if (!(b.preview && !alwaysPost && b.confirmKey === undefined && b.confirm === undefined)) await waitForAnswerRenders(ctx, userId, message.id)
-  const p = await prepareShare(ctx, userId, chat.id, { messageId: message.id, content }, { ...b, pasted: undefined }, locale)
+  // The person's press is the yes (the owner, 2026-12-10: "내가 승인을 하니깐 전달을 하는거지";
+  // docs/decisions/20261210-answer-share-just-sends.md): it goes at once, like forwarding a message in Slack. No
+  // confirm step, no line about who cannot see a source, no block for old answers hidden from someone; a linked file
+  // stays a link (whoever cannot open it asks for it there). What the answer made beside the chat (a video, a page)
+  // still goes with it, the MP4 waited for first. Older clients' `preview`, `confirm`, `confirmKey` and `attach` are
+  // accepted and ignored (the route passes them on; nothing here reads them).
+  // The room, the same request again, the thread and the sending budget before any wait: a room I am not in is 404 at
+  // once and never starts a render, and a request over the budget fails fast (the wait is no free way around it)
+  const early = shareGate(ctx, userId, chat.id, b, locale)
+  if (early) return early
+  roomsOf(ctx).takeSendToken(userId)
+  await waitForAnswerRenders(ctx, userId, message.id)
+  const p = await prepareShare(ctx, userId, chat.id, { messageId: message.id, content }, { roomId: b.roomId, ...(b.note !== undefined ? { note: b.note } : {}), ...(b.threadRootId !== undefined ? { threadRootId: b.threadRootId } : {}), clientMessageId: b.clientMessageId }, locale, { firstToken: false })
   if (p.status === 'sent') return p
-  // the app's first press shows one confirm with what goes and who sees it, whatever is at stake (QA TC-v2f-A3, TC-f2-c04:
-  // one click posted to a whole room, and a chart asked while an Excel file went without a word)
-  if (b.preview && !alwaysPost && b.confirmKey === undefined && b.confirm === undefined) return { ...(await confirmOf(p.check, p.shown, p.key)), text: p.body.slice(p.at) } as ShareAnswerToRoomResult
-  // the button's first press (no key yet): when what holds it back is only linked files the answer itself made, and
-  // with them attached nobody misses anything, they go as copies with no dialog (docs/decisions/
-  // 20261116-room-link-save-one-prompt.md, QA TC-3832: notes saved from the room's own link looked like "my files")
-  if (p.applies && b.confirmKey === undefined && b.confirm === undefined && !b.attach?.length) {
-    const auto = await madeHereOnly(ctx, chat.id, p)
-    if (auto) {
-      const choice = await shareChoice(ctx, userId, p, auto)
-      if (choice.people === 0) return await sendShare(ctx, userId, p, { ...b, confirmKey: choice.key, attach: [...auto] }, locale)
-    }
-    // the person's own "Always allow" for room posts (Rule A, docs/decisions/20261116-always-allow-final-rule-a.md;
-    // docs/decisions/20261120-send-to-room-who-can-see.md): their press is their own ask, so it goes at once, as the AI's
-    // post_to_room does under the same choice. Links stay links; with "Always allow" for posts with their files
-    // (post_files) the linked files the person may share go as copies (post_to_room's rule: a teammate's file never
-    // does). The hard stops above stay (a confidential chat, an answer hidden from some member)
-    const always = alwaysOn(ctx.db, userId, 'post_files') ? 'post_files' : alwaysOn(ctx.db, userId, 'post_to_room') ? 'post_to_room' : null
-    if (always) {
-      const shares = fileSharesOf(ctx)
-      const mayShare = (rel: string) => { try { return shares.view(userId, rel, locale).canShare } catch { return false } }
-      const copies = new Set(always === 'post_files' ? [...p.offered].filter(mayShare) : [])
-      const choice = await shareChoice(ctx, userId, p, copies)
-      return await sendShare(ctx, userId, p, { ...b, confirmKey: choice.key, attach: [...copies] }, locale, { always: true })
-    }
-  }
-  return await sendShare(ctx, userId, p, b, locale)
-}
-
-/** The linked files some member cannot open, when every one of them may go as a copy and was written, as it is now, by
- * a turn of this answer's branch (the AI made it from what the branch read, which the provenance counts); else null. */
-async function madeHereOnly(ctx: AppContext, chatId: string, p: PreparedShare): Promise<Set<string> | null> {
-  const rows = p.check.rows.filter((r) => r.unable.length > 0)
-  if (!rows.length || rows.some((r) => r.attach !== 'yes' || !r.rel)) return null
-  const branch = branchUse(ctx.db, chatId, p.messageId)
-  const turns = turnsOf(ctx.db, branch.answers)
-  // paths the branch read (the provenance leaves an attached file's own path out, by path alone)
-  const readHere = new Set(branch.files.map((f) => f.path))
-  if (!turns.length) return null
-  const out = new Set<string>()
-  for (const r of rows) {
-    const sha = await hashFile(path.join(ctx.files.fx.root, ...r.rel!.split('/'))).catch(() => null)
-    if (!sha) return null
-    // written new by this branch (a file there before, an edit of one, a copy, a move, a conflict copy, a file built from
-    // other files or fetched: never, since their content did not come from what the branch read; review of #PR)
-    const made = ctx.db.query(`SELECT e.id FROM file_events e WHERE e.path = ? AND e.sha256 = ? AND e.turn_id IN (${turns.map(() => '?').join(',')})
-      AND ${WROTE_IT_SQL} ORDER BY e.id LIMIT 1`).get(r.rel!, sha, ...turns) as { id: number } | null
-    if (!made) return null
-    // nothing was at that path then: no event before it, or the last one removed the file (a delete; one there before
-    // and since removed is another file)
-    const prev = ctx.db.query("SELECT action FROM file_events WHERE path = ? AND id < ? AND action <> 'rejected' ORDER BY id DESC LIMIT 1").get(r.rel!, made.id) as { action: string } | null
-    if (prev && prev.action !== 'delete') return null
-    // a file deleted and written again at a path the branch read (review): its content may be the old file's
-    if (prev && readHere.has(r.rel!)) return null
-    // changed after it was written (an update by anyone since): not what the branch made
-    if (ctx.db.query("SELECT 1 FROM file_events WHERE path = ? AND id > ? AND (sha256 IS NULL OR sha256 <> ?) LIMIT 1").get(r.rel!, made.id, sha)) return null
-    out.add(r.rel!)
-  }
-  return out
+  return await sendShare(ctx, userId, p, { clientMessageId: b.clientMessageId, ...(b.threadRootId !== undefined ? { threadRootId: b.threadRootId } : {}) }, locale, { pressed: true })
 }
 
 /** One share, checked up to the question whether it may go: the room and me, the message it becomes (`body`, where the
@@ -816,10 +721,21 @@ export type PendingShare = Omit<PreparedShare, 'room' | 'me'> & { room: { id: st
  * chat/post-to-room.ts) go through the same. `answer.content` is what goes, already through the sender's redactor. In
  * order: a confidential conversation; a room I am in (404 like one that does not exist); the same clientMessageId again
  * (the first message: 'sent', nothing checked or counted again); the thread's first message; the sending budget (and one
- * more for every LINKS_PER_TOKEN links); the check; an answer that used old answers hidden from some member (never sent).
+ * more for every LINKS_PER_TOKEN links); the check (what post_to_room's card shows; the button sends whatever it says).
  * `o.budget`: false only for post_to_room's 1:1 chat just made on the yes, whose check before it took the budget.
+ * `o.firstToken`: false when the caller took the first send token itself (shareAnswerToRoom, before its wait).
  */
-export async function prepareShare(ctx: AppContext, userId: string, chatId: string, answer: ShareAnswerText, b: Pick<ShareAnswerInput, 'roomId' | 'note' | 'threadRootId' | 'clientMessageId' | 'plain' | 'pasted'>, locale: Locale, o: { budget?: boolean } = {}): Promise<PreparedShare | Extract<ShareAnswerToRoomResult, { status: 'sent' }>> {
+export async function prepareShare(ctx: AppContext, userId: string, chatId: string, answer: ShareAnswerText, b: Pick<ShareAnswerInput, 'roomId' | 'note' | 'threadRootId' | 'clientMessageId' | 'plain' | 'pasted'>, locale: Locale, o: { budget?: boolean; firstToken?: boolean } = {}): Promise<PreparedShare | Extract<ShareAnswerToRoomResult, { status: 'sent' }>> {
+  const early = shareGate(ctx, userId, chatId, b, locale)
+  if (early) return early
+  const { room, me } = roomsOf(ctx).mine(userId, b.roomId)
+  const r = await checkShare(ctx, userId, chatId, answer, b, room.id, keyRoomOf(room), locale, o.budget !== false, o.firstToken !== false)
+  return { status: 'prepared', room, me, ...r }
+}
+
+/** prepareShare's first checks, nothing counted: a confidential conversation (409); a room I am in (404 like one that
+ * does not exist); the same clientMessageId again (the first message back); the thread's first message (409). */
+function shareGate(ctx: AppContext, userId: string, chatId: string, b: Pick<ShareAnswerInput, 'roomId' | 'threadRootId' | 'clientMessageId'>, locale: Locale): Extract<ShareAnswerToRoomResult, { status: 'sent' }> | null {
   const db = ctx.db, rooms = roomsOf(ctx)
   // safe operations' 1A material stays in its conversation (like a team skill made from one, or the room's AI)
   if (confidentialChat(db, chatId)) fail('conflict', tr('answerShareConfidential', locale), { params: { reason: 'confidential' } })
@@ -833,16 +749,15 @@ export async function prepareShare(ctx: AppContext, userId: string, chatId: stri
   }
   // a reply in a thread: its first message before anything else (it may be gone since the question was asked)
   if (b.threadRootId !== undefined && !rooms.threadRootOf(room.id, b.threadRootId, me)) fail('conflict', tr('answerShareThreadRoot', locale), { params: { reason: 'thread_root' } })
-  const r = await checkShare(ctx, userId, chatId, answer, b, room.id, keyRoomOf(room), locale, o.budget !== false)
-  return { status: 'prepared', room, me, ...r }
+  return null
 }
 
 /** The budget and the check of prepareShare, for a room (its id) or a 1:1 chat not made yet (its people): the message's
  * body, the check, and the key under `keyRoom` (keyRoomOf). */
-async function checkShare(ctx: AppContext, userId: string, chatId: string, answer: ShareAnswerText, b: Pick<ShareAnswerInput, 'note' | 'plain' | 'pasted'>, to: string | { people: readonly string[] }, keyRoom: string, locale: Locale, budget = true) {
+async function checkShare(ctx: AppContext, userId: string, chatId: string, answer: ShareAnswerText, b: Pick<ShareAnswerInput, 'note' | 'plain' | 'pasted'>, to: string | { people: readonly string[] }, keyRoom: string, locale: Locale, budget = true, firstToken = true) {
   const rooms = roomsOf(ctx)
   // from the sending budget first (429): asking who could not read what is no free probe; the message takes no more
-  if (budget) rooms.takeSendToken(userId)
+  if (budget && firstToken) rooms.takeSendToken(userId)
   // the person's own words (post_to_room's own_words): the text alone, no note, no quote; never cut (the tool refuses a
   // text too long for one message before any card)
   // (the AI's words about who may open something, true only in the chat: left out of the room's copy, dropWhoCanOpen)
@@ -859,10 +774,9 @@ async function checkShare(ctx: AppContext, userId: string, chatId: string, answe
   const c = await answerCheck(ctx, userId, to, chatId, answer.messageId, body.slice(at), { own, ...(b.plain ? { artifacts: null } : answer.artifacts ? { artifacts: answer.artifacts } : {}) })
   const offered = new Set(c.offered)
   const shown = await c.provenance(offered)
-  if (shown.hidden) hiddenRefusal(ctx.db, userId, shown.hiddenWhy, locale)
   // (a room with nobody else in it: nobody to miss anything)
   const applies = c.audience.length > 0 && (c.rows.some((r) => r.unable.length > 0) || shown.missing.size > 0 || shown.unknown)
-  const key = confirmKeyOf(ctx, userId, keyRoom, answer.messageId, c, shown)
+  const key = confirmKeyOf(ctx, userId, keyRoom, answer.messageId, c)
   return { messageId: answer.messageId, body, at, cut, check: c, offered, shown, applies, key, ...(b.plain ? { plain: true } : {}) }
 }
 
@@ -882,7 +796,7 @@ export async function preparePendingDm(ctx: AppContext, userId: string, chatId: 
  * once with both choices, each bound to the key of the line it shows. */
 export async function shareChoice(ctx: AppContext, userId: string, p: PreparedShare | PendingShare, attached: ReadonlySet<string>): Promise<{ key: string; confirm: Extract<ShareAnswerToRoomResult, { status: 'confirm' }>; people: number; unableFiles: number; unableFilePeople: number }> {
   const prov = await p.check.provenance(attached)
-  const key = confirmKeyOf(ctx, userId, 'kind' in p.room ? keyRoomOf(p.room) : p.room.id, p.messageId, p.check, prov)
+  const key = confirmKeyOf(ctx, userId, 'kind' in p.room ? keyRoomOf(p.room) : p.room.id, p.messageId, p.check)
   const confirm = await confirmOf(p.check, prov, key) as Extract<ShareAnswerToRoomResult, { status: 'confirm' }>
   // the linked files that do not go and some member cannot open, and how many members that is
   const left = p.check.rows.filter((r) => !(r.rel && attached.has(r.rel)) && r.unable.length > 0)
@@ -890,19 +804,23 @@ export async function shareChoice(ctx: AppContext, userId: string, p: PreparedSh
 }
 
 /**
- * The rest of "대화방에 보내기" once prepared: when something applies, the key the person said yes to (and the files they
- * chose) or an older client's number; nothing applies now: it goes at once (also after a "confirm"). Anything changed
+ * The rest of "대화방에 보내기" once prepared. The button's press (`pressed`) goes at once, nothing attached. post_to_room:
+ * when something applies, the key the person said yes to on its card (and the files they chose); nothing applies now: it
+ * goes at once (also after a "confirm"). Anything changed
  * since the key was made answers "confirm" again. `via`: 'ai' when the AI's post_to_room sent it (the audit row says so);
  * `confirmed`: the person said yes on a card that showed it (post_to_room's), confirmed even when nothing applied.
  * `mentions` / `mentionsAll`: only with `via: 'ai'` (the people the card named; Rooms.send keeps only room members).
  */
-export async function sendShare(ctx: AppContext, userId: string, p: PreparedShare, b: Pick<ShareAnswerInput, 'confirm' | 'confirmKey' | 'attach' | 'threadRootId' | 'clientMessageId'>, locale: Locale, o: { via?: 'ai'; confirmed?: boolean; openedDm?: boolean; mentions?: readonly string[]; mentionsAll?: boolean; always?: boolean } = {}): Promise<ShareAnswerToRoomResult> {
+export async function sendShare(ctx: AppContext, userId: string, p: PreparedShare, b: Pick<ShareAnswerInput, 'confirmKey' | 'attach' | 'threadRootId' | 'clientMessageId'>, locale: Locale, o: { via?: 'ai'; confirmed?: boolean; openedDm?: boolean; mentions?: readonly string[]; mentionsAll?: boolean; pressed?: boolean } = {}): Promise<ShareAnswerToRoomResult> {
   const rooms = roomsOf(ctx)
   const { room, check: c, shown, key, body, at, cut } = p
   let attach: string[] = []
   let people = 0
   let confirmed = false
-  if (p.applies) {
+  // the button's press (`pressed`): it is the person's yes, so it goes at once with nothing attached (links stay links);
+  // the audit counts the people who cannot open or see some of it, as after a confirm
+  if (o.pressed) { people = unablePeople(c, new Set(), shown); confirmed = true }
+  else if (p.applies) {
     if (b.confirmKey !== undefined) {
       // only files of this answer that may go: nothing else of the team folder rides along
       const may = new Set(c.rows.filter((r) => r.attach === 'yes').map((r) => r.rel!))
@@ -912,19 +830,10 @@ export async function sendShare(ctx: AppContext, userId: string, p: PreparedShar
         // a file that could go before and cannot now (I lost access, it grew, it is gone): asked again
         return await confirmOf(c, shown, key, 'changed')
       }
+      // anything changed since the card was made (a member swapped, someone lost access to a linked file): asked again
+      if (b.confirmKey !== key) return await confirmOf(c, shown, key, 'changed')
       const chosen = new Set(attach)
-      const mine = await c.provenance(chosen)
-      if (mine.hidden) hiddenRefusal(ctx.db, userId, mine.hiddenWhy, locale)
-      const mineKey = confirmKeyOf(ctx, userId, keyRoomOf(room), p.messageId, c, mine)
-      // the key is for the line as it reads with the files I chose (turning a switch off can bring a file's place into
-      // it, an attached AI-made file what made it): the same state with another line is asked again for that choice
-      if (b.confirmKey !== mineKey) return b.confirmKey === key ? await confirmOf(c, mine, mineKey, 'choice') : await confirmOf(c, shown, key, 'changed')
-      people = unablePeople(c, chosen, mine)
-    } else if (b.confirm !== undefined) {
-      // an older client: nothing attached; it goes when no more people are unable than it said yes to
-      if (b.attach?.length) fail('validation', undefined, { fields: { 'body.attach': 'only with confirmKey' } })
-      people = await c.peopleWithout()
-      if (people > b.confirm) return await confirmOf(c, shown, key)
+      people = unablePeople(c, chosen, await c.provenance(chosen))
     } else return await confirmOf(c, shown, key)
     confirmed = true
   }
@@ -958,7 +867,7 @@ export async function sendShare(ctx: AppContext, userId: string, p: PreparedShar
     }
     // audited with the message (Rooms.send: room.answer_share); the copies and the links they stand for are kept with it
     const kept: AnswerScopeKept = { ...(await c.provenance(new Set(attach))).kept, ...(copies.length ? { attached: copies } : {}) }
-    const m = rooms.send(userId, room.id, { body, mentions: o.via === 'ai' ? [...(o.mentions ?? [])] : [], ...(o.via === 'ai' && o.mentionsAll ? { mentionsAll: true } : {}), fileIds, clientMessageId: b.clientMessageId, threadRootId: b.threadRootId ?? null }, { locale }, { at, cut, people, confirmed: confirmed || o.confirmed === true, scope: JSON.stringify(kept), ...(o.via ? { via: o.via } : {}), ...(p.plain ? { plain: true } : {}), ...(o.openedDm ? { openedDm: true } : {}), ...(o.always ? { always: true } : {}) })
+    const m = rooms.send(userId, room.id, { body, mentions: o.via === 'ai' ? [...(o.mentions ?? [])] : [], ...(o.via === 'ai' && o.mentionsAll ? { mentionsAll: true } : {}), fileIds, clientMessageId: b.clientMessageId, threadRootId: b.threadRootId ?? null }, { locale }, { at, cut, people, confirmed: confirmed || o.confirmed === true, scope: JSON.stringify(kept), ...(o.via ? { via: o.via } : {}), ...(p.plain ? { plain: true } : {}), ...(o.openedDm ? { openedDm: true } : {}) })
     return { status: 'sent', message: m, cut, ...(videoAsPage ? { videoAsPage: true as const } : {}) }
   } finally {
     // copies that did not go (a failure, or the same request sent twice at once): not left behind
@@ -966,10 +875,10 @@ export async function sendShare(ctx: AppContext, userId: string, p: PreparedShar
   }
 }
 
-/** The "confirm" answer: rows, the provenance line for the files that go (the ones offered, or the ones I chose), the
+/** The "confirm" of post_to_room's card (shareChoice) and of its yes when something changed meanwhile: rows, the provenance line for the files that go (the ones offered, or the ones I chose), the
  * key; `reason` when it is asked again (something changed meanwhile, or my choice of files changed the line). For older
  * clients the count and the places with nothing attached. */
-async function confirmOf(c: Check, prov: Prov, confirmKey: string, reason?: 'changed' | 'choice'): Promise<ShareAnswerToRoomResult> {
+async function confirmOf(c: Check, prov: Prov, confirmKey: string, reason?: 'changed'): Promise<ShareAnswerToRoomResult> {
   const files: AnswerShareFile[] = c.rows.map((r) => (r.rel === null
     ? { name: '', missing: true, attach: 'hidden', unable: c.audience.length }
     : { name: r.name, path: r.rel, missing: false, attach: r.attach, unable: r.unable.length }))
@@ -977,20 +886,8 @@ async function confirmOf(c: Check, prov: Prov, confirmKey: string, reason?: 'cha
   const provenance: AnswerShareProvenance | null = people > 0 ? { people, places: prov.places, otherPlaces: prov.otherPlaces, ...(prov.unknown ? { unknown: true as const } : {}) } : null
   const hidden = c.rows.some((r) => r.rel === null)
   const none = await c.provenance(new Set())
-  // the person picked the room and the answer themselves: the app sends at once (with the files offered) when nothing in
-  // it is the floor (chat/explicit-send.ts), and shows Undo instead of this step (docs/decisions/20261123-do-then-undo.md).
-  // Only on a first ask: one asked again (changed, or another choice of files) is always shown. Every file that would go
-  // as a copy is the person's own (their folder), so nothing of a team folder rides along unseen
-  // (never with a guest among the people who would see it: someone from outside the team, as post_to_room keeps)
-  // (a chat of the person's own that never read anything another person wrote and nobody else wrote in: its answers are
-  // their own work, whatever the scope can list; post-to-room.ts ownWorkOnly)
-  const ownWork = ownWorkChat(c.db, c.chatId, c.userId, null, quotesOnBranch) && (c.db.query('SELECT user_id FROM chats WHERE id = ?').get(c.chatId) as { user_id: string } | null)?.user_id === c.userId
-  // (only where the scope cannot say what it read: a known source some member cannot see still takes the floor)
-  const notKnown = prov.unknown || prov.otherPlaces || prov.keys.length !== (prov.counted?.length ?? 0)
-  const direct = !reason && !hidden && ((ownWork && notKnown) || floorFree(prov, c.userId, () => false, new Set(), (id) => (c.db.query('SELECT user_id FROM chats WHERE id = ?').get(id) as { user_id: string } | null)?.user_id === c.userId)) && c.rows.every((r) => r.attach !== 'yes' || (!!r.rel && inOwnFolder(r.rel, c.userId)))
-    && !c.audience.some((id) => isGuestUser(c.db, id))
   return {
-    status: 'confirm', ...(direct ? { direct: true as const } : {}), people: Math.max(1, await c.peopleWithout()), places: none.places, otherPlaces: none.otherPlaces || hidden,
+    status: 'confirm', people: Math.max(1, await c.peopleWithout()), places: none.places, otherPlaces: none.otherPlaces || hidden,
     files, provenance, confirmKey, ...(reason ? { reason } : {}), ...(c.artifacts.length ? { artifacts: c.artifacts.map((a) => ({ name: a.name })) } : {}),
   }
 }

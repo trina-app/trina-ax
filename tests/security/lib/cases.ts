@@ -11,6 +11,7 @@ import { C, USER_OF, WHO, type Who, type World } from './world'
 import { P4_SPECS } from './p4-cases'
 import { INTEGRATION_SPECS } from './integrations-cases'
 import { TEAM_ICON_SPECS } from './team-icon-cases'
+import { BRAND_SPECS } from './brand-cases'
 import { PEOPLE_SPECS } from './people-cases'
 import { REMOTE_MCP_SPECS } from './remote-mcp-cases'
 import { CHROME_SPECS } from './chrome-cases'
@@ -21,6 +22,8 @@ import { ROOM_CATEGORY_SPECS } from './room-categories-cases'
 import { SLACK_SPECS } from './slack-cases'
 import { PROMO_VIDEO_SPECS } from './promo-video-cases'
 import { INTRO_DECK_SPECS } from './intro-deck-cases'
+import { ARTIFACT_DOC_SPECS, thumbOfAliceDoc } from './artifact-docs-cases'
+import { renderAvailable } from '../../../server/src/artifacts/engine/raster'
 import { SKILL_SHARE_SPECS } from './skill-share-cases'
 import { ONBOARDING_FILES_SPECS } from './onboarding-files-cases'
 import { FILE_LIST_SPECS } from './file-list-cases'
@@ -120,7 +123,7 @@ export function expectation(route: string, scope: Scope, who: Who): Exp {
   if (lvl !== 'allow') return lvl
   // The preview probe uses Alice's text file: she passes access checks but gets 503 no_preview (and 400 "not an HTML
   // file" from the HTML print, whether this machine has a browser or not).
-  if (['preview', 'hwpPreview', 'saveHtmlPdf', 'downloadHtmlPdf'].includes(route) && scope === 'users-alice' && usersAliceAllows(who)) return 'pass-auth'
+  if (['preview', 'thumb', 'hwpPreview', 'saveHtmlPdf', 'downloadHtmlPdf'].includes(route) && scope === 'users-alice' && usersAliceAllows(who)) return 'pass-auth'
   // the room HWP preview probe uses the DM's picture: its two people pass the room checks and get 503 unsupported
   if (route === 'roomFileHwpPreview' && scope === 'room-dm' && scopeAllows(scope, who)) return 'pass-auth'
   // "Resume now" on an app that is not paused: the owner and an admin pass the checks and get 409 not_paused
@@ -139,6 +142,7 @@ export const SPECS: Record<string, Spec> = {
   ...P4_SPECS,
   ...INTEGRATION_SPECS,
   ...TEAM_ICON_SPECS,
+  ...BRAND_SPECS,
   ...PEOPLE_SPECS,
   ...REMOTE_MCP_SPECS,
   ...CHROME_SPECS,
@@ -149,6 +153,7 @@ export const SPECS: Record<string, Spec> = {
   ...SLACK_SPECS,
   ...PROMO_VIDEO_SPECS,
   ...INTRO_DECK_SPECS,
+  ...ARTIFACT_DOC_SPECS,
   ...SKILL_SHARE_SPECS,
   ...ONBOARDING_FILES_SPECS,
   ...FILE_LIST_SPECS,
@@ -408,6 +413,30 @@ export const SPECS: Record<string, Spec> = {
       if (r.status < 300) throw new Error(`${who} left alice's own chat`)
       if (who !== 'memberIn' && who !== 'anon' && who !== 'pwchange' && r.status !== 404) throw new Error(`${who} learned more than "not found" about alice's chat: ${r.status}`)
     } },
+  // people messages of a shared chat (chat/people-messages.ts): alice's chat is private, so she reads an empty list and
+  // her send is refused as not shared (409); everyone else gets the 404 of a missing chat, and nothing is posted,
+  // edited or deleted. The roles x states of a shared chat: tests/security/shared-chat-people-messages.test.ts
+  listPeopleMessages: { build: (c, w) => c.get(`/api/chats/${w.ids.chatA}/people-messages`), scope: 'own-alice-chat' },
+  // where I read an answer's comments to (docs/decisions/20261211-comments-under-answers.md): the chat's 'view' gate
+  readComments: { build: (c, w) => c.post(`/api/chats/${w.ids.chatA}/comments/read`, { answerId: null }), scope: 'own-alice-chat' },
+  sendPeopleMessage: { build: (c, w) => c.post(`/api/chats/${w.ids.chatA}/people-messages`, { content: 'hi from intruder', clientId: cm() }), scope: 'own-alice-chat',
+    check: (r, _w, who) => {
+      if (r.status < 300) throw new Error(`${who} wrote a people message in alice's own chat`)
+      if (who === 'memberIn' && r.json?.error?.params?.reason !== 'people_messages_shared_only') throw new Error(`alice was refused for another reason: ${r.text}`)
+      if (who !== 'memberIn' && who !== 'anon' && who !== 'pwchange' && r.status !== 404) throw new Error(`${who} learned more than "not found" about alice's chat: ${r.status}`)
+    } },
+  editPeopleMessage: { build: (c, w) => c.patch(`/api/chats/${w.ids.chatA}/people-messages/${w.ids.userMsg}`, { content: 'changed by intruder' }), scope: 'own-alice-chat',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who} edited a people message that is not there`) } },
+  deletePeopleMessage: { build: (c, w) => c.del(`/api/chats/${w.ids.chatA}/people-messages/${w.ids.userMsg}`), scope: 'own-alice-chat',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who} deleted a people message that is not there`) } },
+  chatMentionPeople: { build: (c, w) => c.get(`/api/chats/${w.ids.chatA}/mention-people`), scope: 'own-alice-chat' },
+  chatWatchers: { build: (c, w) => c.get(`/api/chats/${w.ids.chatA}/viewers`), scope: 'own-alice-chat' },
+  setChatNotifyLevel: { build: (c, w) => c.put(`/api/chats/${w.ids.chatA}/notify-level`, { level: 'off' }), scope: 'own-alice-chat',
+    check: (r, _w, who) => {
+      if (r.status < 300) throw new Error(`${who} set a level on alice's own chat`)
+      if (who === 'memberIn' && r.json?.error?.params?.reason !== 'chat_mute_people_only') throw new Error(`alice was refused for another reason: ${r.text}`)
+      if (who !== 'memberIn' && who !== 'anon' && who !== 'pwchange' && r.status !== 404) throw new Error(`${who} learned more than "not found" about alice's chat: ${r.status}`)
+    } },
   // "Mute this chat" (chat/message-notices.ts): only a chat shared with people that I see; alice's own chat is not one
   // (400 for her), everyone else gets "not found"
   muteChat: { build: (c, w) => c.post(`/api/chats/${w.ids.chatA}/mute`), scope: 'own-alice-chat',
@@ -641,6 +670,20 @@ export const SPECS: Record<string, Spec> = {
       if (r.status !== status || r.json?.error?.code !== code) throw new Error(`${who} preview response must be ${status} ${code}`)
       if (who === 'memberIn' && r.json?.error?.params?.reason !== 'no_preview') throw new Error('text-file preview must report no_preview')
     } },
+  // the Files grid's thumbnail (routes/files.ts thumb), here of alice's artifact (artifacts/thumb.ts: the first page of
+  // its newest version): nobody but alice gets anything of users/alice; alice gets a PNG where typst is installed, else
+  // 503 no_preview. Her text file's case (no thumbnail for a text file) is in tests/unit/c-files-thumb.test.ts.
+  thumb: { build: (c, w) => thumbOfAliceDoc(c, w), scope: 'users-alice',
+    check: (r, _w, who) => {
+      if (who === 'memberIn') {
+        if (renderAvailable()) { if (r.status !== 200 || r.headers.get('content-type') !== 'image/png') throw new Error(`alice's artifact thumbnail: ${r.status}`) }
+        else if (r.status !== 503 || r.json?.error?.params?.reason !== 'no_preview') throw new Error(`alice's artifact thumbnail without typst: ${r.status}`)
+        return
+      }
+      const status = who === 'anon' ? 401 : who === 'pwchange' ? 403 : 404
+      if (r.status !== status) throw new Error(`${who} thumb status: ${r.status}`)
+      if (r.text.includes(C.aliceArtifact)) throw new Error(`${who} learned of alice's artifact through its thumbnail`)
+    } },
   // "PDF로 저장" (team-files/html-pdf-save.ts): nobody but alice learns or prints anything of users/alice; alice's text
   // file is no HTML page (400), so nothing is printed or saved
   saveHtmlPdf: { build: (c) => c.post('/api/files/html-pdf', { path: 'users/alice/todo.md' }), scope: 'users-alice',
@@ -725,6 +768,9 @@ export const SPECS: Record<string, Spec> = {
   // a person's restore of a page version (POST /api/artifacts/:id/restore): whoever may continue alice's chat, so only
   // alice; everyone else gets the 404 of a missing one, the owner and admins included
   restoreArtifact: { build: (c, w) => c.post(`/api/artifacts/${w.ids.artifact}/restore`), scope: 'own-alice' },
+  // Drive에 저장 (POST /api/artifacts/:id/drive, artifacts PR 13): a version alice sees in her own, unshared chat becomes
+  // her free-form Drive artifact; everyone else (the owner and admins too) gets the 404 of a missing one, a guest 403
+  saveArtifactToDrive: { build: (c, w) => c.post(`/api/artifacts/${w.ids.artifact}/drive`, {}), scope: 'own-alice' },
   getJob: { build: (c, w) => c.get(`/api/jobs/${w.ids.jobAlice}`), scope: 'own-alice' },
   cancelJob: { build: (c, w) => c.post(`/api/jobs/${w.ids.jobAlice}/cancel`), scope: 'own-alice' },
   transcribe: { build: (c, w) => c.req('POST', '/api/transcribe', undefined, { form: tform(w.ids.chatA) }), scope: 'own-alice-chat' },
@@ -743,21 +789,6 @@ export const SPECS: Record<string, Spec> = {
   // Auto mode's verdict check: nobody's here (a made-up call id is the same 404 for every signed-in caller; another
   // person's real verdict too: tests/unit/b-terminal-auto-mode.test.ts "gate 1")
   terminalVerdict: { build: (c) => c.get('/api/terminal/verdicts/no-such-call'), scope: 'nobody' },
-  // ---- Local Claude Code (routes/dev-agent.ts): a turn or chat of nobody here, the same 404 (401 without a dev token on
-  // the proxy) for every signed-in caller; the owner's own and another person's real ones: tests/security/dev-proxy-route.test.ts
-  devAgentEvents: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/events', { seq: 0, lines: [] }), scope: 'nobody' },
-  devAgentAsk: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/ask', { askId: 'a1', tool: 'Bash', input: {} }), scope: 'nobody' },
-  devAgentAnswer: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/asks/a1/answer', { allow: true }), scope: 'nobody' },
-  devAgentToken: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/token', {}), scope: 'nobody' },
-  // (the team tools' route: 401 without the turn's dev token; real turns: tests/security/dev-agent-team-mcp.test.ts)
-  devAgentTeamMcp: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }), scope: 'nobody' },
-  getDevAgentChat: { build: (c) => c.get('/api/chats/00000000-0000-7000-8000-00000000dead/dev-agent'), scope: 'nobody' },
-  setDevAgentMode: { build: (c) => c.req('PUT', '/api/chats/00000000-0000-7000-8000-00000000dead/dev-agent', { mode: 'ask' }), scope: 'nobody' },
-  // Local Claude Code checkpoints (routes/dev-checkpoints.ts): a turn or answer of nobody here, the same 404
-  devAgentChanges: { build: (c) => c.post('/api/dev-agent/turns/00000000-0000-7000-8000-00000000dead/changes', { before: 0, after: 1, files: [], count: 0, add: 0, del: 0 }), scope: 'nobody' },
-  devChangesUndone: { build: (c) => c.post('/api/chats/00000000-0000-7000-8000-00000000dead/messages/00000000-0000-7000-8000-00000000beef/changes-undone', {}), scope: 'nobody' },
-  devProxyMessages: { build: (c) => c.post('/api/dev-proxy/v1/messages', { model: 'claude-sonnet-5-5', messages: [] }), scope: 'nobody' },
-  devProxyCountTokens: { build: (c) => c.post('/api/dev-proxy/v1/messages/count-tokens', { model: 'claude-sonnet-5-5', messages: [] }), scope: 'nobody' },
   postResult: { build: (c) => c.post('/api/browser/results', { callId: 'nope', ok: false, error: 'x' }), scope: 'self',
     check: (r) => { /* unknown call -> 404; never another window's */ } },
   // ---- local relay: apps on the person's computer (own session/window) ----

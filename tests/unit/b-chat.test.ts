@@ -885,8 +885,9 @@ describe('restart recovery', () => {
     const was = mk(chat.id, 'running', 'old')
     const q = mk(chat2.id, 'queued', fake({ say: 'requeued ok' }))
     h.rt().recover()
-    const m = (await h.api('alice').call(API.listMessages, { params: { id: chat.id } })).items.at(-1) as Message
-    expect(m).toMatchObject({ id: was.a, status: 'error', content: 'half' })
+    // (its answer goes on under it as a new turn: chat/restart-resume.ts, answers-survive-updates.test.ts)
+    const m = (await h.api('alice').call(API.listMessages, { params: { id: chat.id } })).items.find((x) => x.id === was.a) as Message
+    expect(m).toMatchObject({ id: was.a, status: 'error', content: 'half', cutOff: 'restart' })
     expect(m.error?.code).toBe('unavailable')
     expect((db.query('SELECT status FROM turns WHERE id = ?').get(was.t) as { status: string }).status).toBe('interrupted')
     const d = await alice.next('message.done', (f) => f.data.messageId === q.a, 20_000)

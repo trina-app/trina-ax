@@ -76,6 +76,11 @@ layout only.
 본 제품은 한컴의 HWP 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.
 "한글", "HWP" and "HWPX" are trademarks of Hancom Inc.; no endorsement is implied.
 
+Artifact reports (server/src/artifacts/templates/d1-docx.ts) write Word files
+with docx 9.16.2 (MIT, Copyright (c) 2016 Dolan Miu) and its runtime
+dependencies fflate 0.8.4 (MIT, Copyright (c) 2026 Arjun Barrett) and nanoid
+6.0.2 (MIT, Copyright 2017 Andrey Sitnik); see docs/THIRD-PARTY-NOTICES.md.
+
 Promo video templates and the intro deck use unchanged Pretendard 1.3.9 (OFL-1.1): the
 variable woff2 and the static Regular, Bold and ExtraBold TTFs, see resources/notices/pretendard/. The MP4 render runs the HyperFrames CLI 0.9.15
 (Apache-2.0), installed outside this repository's dependencies: on a development
@@ -129,26 +134,3 @@ adapted from the open-source "humanizer" skill, MIT License, Copyright (c) 2025 
 Chen, with its examples rewritten; its MIT notice is kept at the end of that SKILL.md
 (the text a team gets) and as resources/skill-packs/work/en/humanizer/LICENSE. The
 Korean version was written by the company.
-
-The desktop folder panel's layout and place (desktop/src/ui/ui.css, the .fp-* rules;
-desktop/src/common/run-card-place.ts, floatPanelRect) adapt sizes, spacing and the
-floating card's placement from the thread details card of T3 Code (commit 29426f3f,
-then 6fdafcb2), MIT License, Copyright (c) 2026 T3 Tools Inc. No T3 Code names, logos
-or icons are used.
-
-  Permission is hereby granted, free of charge, to any person obtaining a copy of
-  this software and associated documentation files (the "Software"), to deal in
-  the Software without restriction, including without limitation the rights to
-  use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
-  the Software, and to permit persons to whom the Software is furnished to do so,
-  subject to the following conditions:
-
-  The above copyright notice and this permission notice shall be included in all
-  copies or substantial portions of the Software.
-
-  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
-  FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
-  COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
-  IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
-  CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

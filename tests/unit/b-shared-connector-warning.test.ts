@@ -20,6 +20,7 @@ import type { SharedConnections } from '../../server/src/services'
 import { WARNED_ALL, WARNED_PREFIX } from '../../server/src/integrations/connections/tool-allow'
 import { warnedIn } from '../lib/shared-warned'
 import { saveQuestion, waitingTwin } from '../../server/src/chat/open-questions'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(90_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -35,6 +36,8 @@ const ws: Record<string, TestSocket> = {}
 let projectId: string
 beforeAll(async () => {
   h = await startHarness({ name: 'b-shared-connector-warning', askUserTimeoutMs: 3000, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   h.ctx.db.query("INSERT INTO users (id, username, name, role) VALUES ('gina', 'gina', 'Gina Han', 'member')").run()
   addTestPerson('gina', { id: 'gina', name: 'Gina Han', role: 'member', locale: 'en' })
   for (const u of ['alice', 'bob', 'gina']) { ws[u] = await h.ws(u); await ws[u]!.next('hello') }
@@ -288,6 +291,9 @@ describe('the browser in a shared chat (the owner\'s Daum mail case)', () => {
     bobDesk = await h.ws('bob', { windowId: BOB_DESK, client: 'desktop' }); await bobDesk.next('hello'); serve(bobDesk)
   })
   afterAll(() => { for (const s of stops) s(); aliceDesk?.close(); bobDesk?.close() })
+  // the browser's notice is once per person (docs/decisions/20261210-solo-project-chat-private-rules.md): each test starts
+  // without it
+  beforeEach(() => { db().query("DELETE FROM card_always_allow WHERE kind LIKE 'seen:browser:%'").run() })
   const fromDesk = (user: string, window: string, chatId: string, content: string) =>
     h.api(user, { window, client: 'desktop' }).call(API.sendMessage, { params: { id: chatId }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
   const doneOn = async (sock: TestSocket, chatId: string, messageId: string) => {
@@ -322,9 +328,9 @@ describe('the browser in a shared chat (the owner\'s Daum mail case)', () => {
     await doneOn(aliceDesk, other.id, again.assistantMessage.id)
     expect(cardsTo('alice', again.turnId)).toEqual([])
     expect(browserCalls(aliceDesk)).toBe(n + 2)
-    // Settings lists it under the project; removing it shows the notice again
-    const row = (await h.api('alice').call(API.listAiAllowances)).items.find((a) => a.kind === 'connector_tool' && a.warned === 'Heron' && a.connection === 'Browser')!
-    expect(row).toMatchObject({ shared: true, warned: 'Heron' })
+    // Settings lists it once for the person; removing it shows the notice again
+    const row = (await h.api('alice').call(API.listAiAllowances)).items.find((a) => a.kind === 'connector_tool' && a.connection === 'Browser')!
+    expect(row).toMatchObject({ shared: true, id: 'oseen:browser:*' })
     await h.api('alice').call(API.deleteAiAllowance, { params: { id: row.id } })
     const third = await fromDesk('alice', ALICE_DESK, other.id, NAV('https://mail.daum.net/sent'))
     const card3 = await aliceDesk.next('turn.request', (f) => f.data.turnId === third.turnId, 15_000)

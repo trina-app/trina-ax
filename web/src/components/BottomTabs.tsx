@@ -1,14 +1,17 @@
 // The phone tab bar (below 768 px; Layout.tsx, and the Settings dialog; docs/decisions/20261201-phone-activity-tab.md,
-// as Slack's Home · DMs · Activity): 트리나 (the AI: its list first, a new chat behind its button), 대화 (rooms, DMs and
-// group chats), 프로젝트 (every project, panels/ProjectsPanel.tsx), 파일 (the team folder's places) and 활동 (every
-// notice, pages/Activity.tsx): the computer rail's five places in its order (lib/rail.ts). 나 is no tab: the person's
+// docs/decisions/20261209-simple-member-ui.md; the order since docs/decisions/20261210-rail-order.md): 트리나 (the AI:
+// its list first, a new chat behind its button), 대화방 (rooms, DMs and group chats; only while the team shows its rooms,
+// lib/teamChat.ts), 프로젝트 (every project, panels/ProjectsPanel.tsx), 드라이브 (the team folder's places) and 알림 (every notice, pages/Activity.tsx; 활동 before
+// docs/decisions/20261209-simple-member-ui-2.md): the computer rail's places in
+// its order (lib/rail.ts). There is no 더보기 (docs/decisions/20261210-remove-more-menu.md). 나 is no tab: the person's
 // photo at the right of each tab's own top bar opens it (MeButton.tsx). lib/tabs.ts says which tab an address belongs
 // to and which one the app opens on. A hairline above, no frame; the tab on show in ink and medium weight. Each label
 // takes at most two lines (a long word may break), cut with "…" after the second when a language's words do not fit a
 // fifth of a narrow phone at a large text size. Each unread thing counted once (QA TC-256): on 대화 the rail's own mark
 // (rail/railBadges.ts chatsMark: how many conversations have something unread, the same number the computer shows), on
 // 프로젝트 the rail's own mark (rail/useProjectsMark.ts: how many projects have an unread mention of me or unread
-// messages), on 활동 every unread notice (store/inbox.ts useActivityUnread, the rail's 활동 count), on 트리나 the AI
+// messages), on 알림 the rail's own mark (rail/railBadges.ts activityMark: a number for what calls me, else a dot for any
+// unread notice), on 트리나 the AI
 // chats' mark (a dot, amber while a chat waits on me, else the accent for a new answer: store/sessionMarkers.ts). Not
 // shown inside a conversation (a room, an AI chat): their message box needs the bottom. 트리나's icon is Trina's own
 // star (TrinaStar, as the room header's ✦, the AI's face in rooms and the rail's 트리나) where the product is named
@@ -19,7 +22,7 @@
 // 좀 헷갈리는듯").
 // A tap never adds a history entry (lib/screenHistory.ts switchTab): another tab puts its own stack back where it was
 // left, the tab on show goes back to its root, so the phone's Back never walks from one tab into another. The tab
-// marked is the stack's: 나 opened from 활동's photo (and its pages) keeps 활동 marked; 나 opened from outside (a link, a
+// marked is the stack's: 나 opened from 알림's photo (and its pages) keeps 알림 marked; 나 opened from outside (a link, a
 // notification) marks none.
 import { useGuestHidden } from './GuestView'
 import clsx from 'clsx'
@@ -29,16 +32,17 @@ import { Link } from 'react-router-dom'
 import { PRODUCT_NAMED_AFTER_AI } from '@mycel/shared/api'
 import { useT } from '../i18n'
 import { useRealPath } from '../lib/realPath'
+import { useRoomsHidden } from '../lib/teamChat'
 import { badgeText } from '../lib/rooms'
 import { settleOpened, stackNow, switchTab } from '../lib/screenHistory'
 import { aiName, hidesTabs, tabOf, TAB_ROOT, type Tab } from '../lib/tabs'
 import { useChats } from '../store/chats'
 import { loadChatList } from '../lib/chatListLoad'
-import { useActivityUnread } from '../store/inbox'
+import { useActivityCounts } from '../store/inbox'
 import { useAttention } from '../store/sessionMarkers'
 import { useRooms } from '../store/rooms'
 import { useMe } from '../store/session'
-import { chatsMark } from './rail/railBadges'
+import { activityMark, chatsMark } from './rail/railBadges'
 import { useProjectsMark } from './rail/useProjectsMark'
 import { TrinaStar } from './TrinaStar'
 
@@ -60,12 +64,15 @@ export function BottomTabs({ pageFailed = false }: { pageFailed?: boolean } = {}
   const chats = chatsMark(rooms)
   // 프로젝트's mark is the rail's too (rail/useProjectsMark.ts): projects with an unread mention of me or unread messages
   const projects = useProjectsMark()
-  // 활동, the one Activity: every unread notice (docs/decisions/20261126-one-activity.md)
-  const inbox = useActivityUnread()
+  // 알림: the number of what calls me, else a dot for any unread notice (the rail's mark too; docs/decisions/20261209-simple-member-ui-2.md)
+  const counts = useActivityCounts()
+  const notices = activityMark(counts.calls, counts.unread)
   const user = useMe()?.user.id ?? ''
   const attention = useAttention()
   // a guest: no 파일, no 프로젝트 without one, no 대화 for a guest in a project with none (components/GuestView.tsx)
   const guestHidden = useGuestHidden()
+  // the team hides its chat rooms (lib/teamChat.ts): no 대화방 tab (a DM or a mention comes to 알림)
+  const roomsHidden = useRoomsHidden()
   // 트리나's mark counts the AI chats of the chat list: read it whichever tab opens first, as the rail does
   const chatsLoaded = useChats((s) => s.chatsLoaded)
   useEffect(() => {
@@ -97,7 +104,8 @@ export function BottomTabs({ pageFailed = false }: { pageFailed?: boolean } = {}
           ))}
       </TabLink>
       )}
-      {!guestHidden.has('chats') && (
+      {/* 트리나 · 대화방 · 프로젝트 · 드라이브 · 알림 (lib/tabs.ts PHONE_TABS; docs/decisions/20261210-rail-order.md) */}
+      {!guestHidden.has('chats') && !roomsHidden && (
       <TabLink to={TAB_ROOT.chats} active={current === 'chats'} icon={<MessageCircle size={22} aria-hidden />} label={t('tabs.chats')} testId="tab-chats" onClick={go('chats')}>
         {chats?.kind === 'count' && <Count n={chats.n} label={t('rail.unreadRooms', { n: chats.n })} testId="tab-chats-unread" />}
       </TabLink>
@@ -109,7 +117,12 @@ export function BottomTabs({ pageFailed = false }: { pageFailed?: boolean } = {}
       )}
       {!guestHidden.has('files') && <TabLink to={TAB_ROOT.files} active={current === 'files'} icon={<FolderOpen size={22} aria-hidden />} label={t('sidebar.files')} testId="tab-files" onClick={go('files')} />}
       <TabLink to={TAB_ROOT.activity} active={current === 'activity'} icon={<Bell size={22} aria-hidden />} label={t('inbox.title')} testId="tab-activity" onClick={go('activity')}>
-        {inbox > 0 && <Count n={inbox} label={t('notifications.unread', { count: inbox })} testId="tab-activity-unread" />}
+        {notices?.kind === 'count' && <Count n={notices.n} label={t('feed.callsUnread', { count: notices.n })} testId="tab-activity-unread" />}
+        {notices?.kind === 'dot' && (
+          <span className="absolute -top-0.5 left-1/2 ml-2.5 size-2.5 rounded-full bg-accent ring-2 ring-canvas" data-testid="tab-activity-dot">
+            <span className="sr-only">{t('marker.new')}</span>
+          </span>
+        )}
       </TabLink>
     </nav>
   )

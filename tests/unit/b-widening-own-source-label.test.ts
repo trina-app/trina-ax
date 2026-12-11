@@ -14,6 +14,7 @@ import { FakeServices } from '../lib/fake-services'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
 import { addSources, readScope } from '../../server/src/chat/read-scope'
 import { tr } from '../../server/src/chat/i18n'
+import { strictSharedChats } from '../lib/strict-shared'
 
 setDefaultTimeout(90_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -27,6 +28,8 @@ let h: Harness, svc: FakeServices
 const ws: Record<string, TestSocket> = {}
 beforeAll(async () => {
   h = await startHarness({ name: 'b-widening-own-source-label', askUserTimeoutMs: 3000, stallTimeoutMs: 60_000 })
+  // the strict shared-chat rules are the subject here (a chat only one person wrote in: tests/unit/g-solo-chat.test.ts)
+  strictSharedChats(h.ctx.db)
   for (const u of ['alice', 'bob']) { ws[u] = await h.ws(u); await ws[u]!.next('hello') }
   svc = new FakeServices()
   integrationsOf(h.ctx, { net: svc.net() })

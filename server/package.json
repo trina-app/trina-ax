@@ -1,6 +1,6 @@
 {
   "name": "@mycel/server",
-  "version": "0.47.1",
+  "version": "0.48.1",
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -9,6 +9,7 @@
     "@mycel/shared": "workspace:*",
     "@pdf-lib/fontkit": "1.1.1",
     "age-encryption": "0.3.1",
+    "docx": "9.16.2",
     "exceljs": "4.4.0",
     "hono": "4.13.23",
     "pdf-lib": "1.17.1",

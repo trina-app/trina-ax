@@ -150,9 +150,7 @@ describe('translations', () => {
       // a group's name, not a count ("Design skills")
       'skills.groupPlace',
       // a message's text limit, written formatted ("200,000"), never a bare 1
-      'composer.pastedAsFile', 'composer.textTooLong',
-      // Local Claude Code's Changes card: one file has its own words (devChanges.oneFile)
-      'devChanges.files'])
+      'composer.pastedAsFile', 'composer.textTooLong'])
     for (const loc of ['en', 'es'] as const) for (const [k, v] of Object.entries(DICTS[loc])) expect({ loc, k, bare: !notCounts.has(k) && bare.test(v) }).toEqual({ loc, k, bare: false })
   })
   test('steps of older answers follow the language on screen', () => {
@@ -259,6 +257,8 @@ describe('translations', () => {
       // and the parts of the world that lead a zone's label in Korean when Intl names it in Latin letters (zoneLead AREA)
       'lib/time-zones.ts': /^  ko: \{ (?:'Asia\/Seoul': '서울'|America: '아메리카'),/,
       'lib/teamFiles.ts': /^const (brandFolder|PERSONAL_KO|PERSONAL_WHOLE|KEEP_WORDS) = /,
+      // the chatter hint's word list, matched in what the person types (not screen text; docs/decisions/20261211-comments-under-answers.md)
+      [path.join('components', 'chat', 'Comments.tsx')]: /^const CHATTER = /,
     }
     const files = fs.readdirSync(src, { recursive: true }).map(String).filter((f) => /\.tsx?$/.test(f) && f !== path.join('i18n', 'ko.ts'))
     for (const f of files) {

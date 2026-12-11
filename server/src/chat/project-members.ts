@@ -33,6 +33,9 @@
 //   cards per answer (Claude Code asks every time), none after a no or no answer, none while another card is open
 //   (exclusive). One audit row per
 //   call (projects.ai_members); the save's folder.rules row says via 'ai'.
+// - No card when the asker's own message of this turn asked for exactly this change and names the project (or it is
+//   the chat's own) and everyone added or taken off (chat/explicit-change.ts; docs/decisions/
+//   20261210-asks-person-already-asked.md): never after another person's words in the chat, a room read, or with a guest.
 import crypto from 'node:crypto'
 import { ChangeProjectMembersInput, uuidv7 } from '@mycel/shared'
 import type { ConfirmDetail, Locale, ProjectParticipant, TurnRequest } from '@mycel/shared/api'
@@ -62,6 +65,7 @@ import { quietRun } from './explicit-send'
 import { askerMessageId } from './asked-in'
 import { TYPED_COLS, typedText, type TypedRow } from './typed-text'
 import { askerText, guestInShared, namedInFull, namesGroup, othersWordsIn, ownWords as asked } from './shared-actions'
+import { explicitChangeWords, singleAsk } from './explicit-change'
 
 export const PROJECT_MEMBERS_TOOL = 'change_project_members'
 
@@ -70,7 +74,7 @@ export const PROJECT_MEMBERS_DESCRIPTION = 'Add or remove members (people and gr
   'Give each name exactly as the user wrote it. Members read and write the project\'s files and see its shared chats; only its members see it, admins too only when they are members. ' +
   'Only the project\'s creator or an admin can change its members; for anyone else the answer says who can. ' +
   'When a name fits several people or groups, or nobody, nothing is asked: you get the candidates, each with an id; ask the user which one, then call again with that id for that name. ' +
-  'Nothing changes until the user says yes on the server\'s card, which names everyone added and removed, how many people start or stop seeing the project and what opens to them; you do not need to ask first. ' +
+  'Nothing changes until the user says yes on the server\'s card, which names everyone added and removed, how many people start or stop seeing the project and what opens to them (no card when their own message asked for exactly this change); you do not need to ask first. ' +
   'project: its name or folder (projects/<name>); default: this chat\'s project.'
 
 type L5 = Record<Locale, string>
@@ -487,15 +491,37 @@ export function projectMembersTool(exec: MembersExec): Tool {
     const projectSaid = found.own || said(folded, r.name)
     const card = membersCard(p, { L, admin: isAdminRole(user), words: folded, projectSaid, readRooms: roomsRead, why: seenWhy(exec, 'roomsSeenWhy') })
     const requestId = uuidv7()
-    const base = { projectId: r.id, add: p.adds.map(keyOf), remove: p.removes.map(keyOf), gained: p.plan.gained.length, lost: p.plan.lost.length, notSaid: card.notSaid, readRooms: roomsRead, requestId }
+    // (no card under the person's own Always: the result says so, never "confirmed on the card")
+    const underAlways = alwaysHere(exec.alwaysPlace?.(), 'project_members') === 'on'
+    // no card either when the asker's own message of this turn asked for exactly this change (chat/explicit-change.ts:
+    // a request word, nobody else's words in the chat, no guest, no room read; docs/decisions/
+    // 20261210-asks-person-already-asked.md): this chat's project or its name, and every person or group added or taken
+    // off, in their own words
+    const mineSaid = underAlways ? null : explicitChangeWords(exec)
+    const mineFolded = mineSaid ? foldName(mineSaid) : ''
+    // one kind of change (an add word and no remove or level word, or the other way round, nothing left out or turned
+    // around), one person or group named in the whole message (among everyone on the team), and one project: anything
+    // more and the card shows (the coordinator's rule after the reviews of #1363: "remove Mina and add Joon", "Erin은 빼고
+    // Bob 추가해줘", a person named with another project). (A name another account or group goes by too never skips:
+    // the card's "같은 이름 N명" is how the person tells them apart.)
+    const one = [...p.adds, ...p.removes]
+    const action = p.adds.length && !p.removes.length ? 'add' : p.removes.length && !p.adds.length ? 'remove' : null
+    const namedIn = (x: Subject) => x.subjectType === 'group'
+      ? namesGroup(mineSaid!, x.name) || (x.aliases ?? []).some((a) => said(mineFolded, a))
+      : namedInFull(mineSaid!, [x.name, ...usernameOf(x.subjectId)]) || [x.name, ...usernameOf(x.subjectId)].some((n) => said(mineFolded, n))
+    const others = !mineSaid ? [] : (db.query(`SELECT ${PROJECT_COLS} FROM projects`).all() as ProjectRow[])
+      .filter((x) => x.id !== r.id && (canSeeProject(rt.files, user, x) || mayManageProject(rt.files, user, x))).map((x) => x.name)
+    const explicit = !!mineSaid && !!action && one.length === 1 && singleAsk(mineSaid, action)
+      && (found.own || said(mineFolded, r.name)) && !others.some((n) => said(mineFolded, n))
+      && sameNames(one[0]!, p.everyone) === 1
+      && (() => { const hits = p.everyone.filter(namedIn); return hits.length === 1 && hits[0]!.subjectType === one[0]!.subjectType && hits[0]!.subjectId === one[0]!.subjectId })()
+    const base = { projectId: r.id, add: p.adds.map(keyOf), remove: p.removes.map(keyOf), gained: p.plan.gained.length, lost: p.plan.lost.length, notSaid: card.notSaid, readRooms: roomsRead, requestId, ...(explicit ? { explicit: true } : {}) }
     // marked open before the card goes out: a second call while it waits is refused (busy), not queued
     // the person's "Always allow" for members changes is final (owner 2026-11-13, docs/decisions/
     // 20261116-always-allow-final-rule-a.md): no card, also after room reads or content someone else wrote
-    s.open = true
-    // (no card under the person's own Always: the result says so, never "confirmed on the card")
-    const underAlways = alwaysHere(exec.alwaysPlace?.(), 'project_members') === 'on'
-    let answer: Awaited<ReturnType<MembersExec['askPerson']>>
-    try {
+    let answer: Awaited<ReturnType<MembersExec['askPerson']>> = { value: 'change', missing: null }
+    if (!explicit) s.open = true
+    if (!explicit) try {
       let missing: typeof answer.missing = null
       const value = await withAlways(exec.alwaysPlace?.(), 'project_members', [{ label: MEMBERS_TEXT.yes[L], value: 'change' }, { label: MEMBERS_TEXT.no[L], value: 'skip' }], 'change', async (options, more) => {
         const r = await exec.askPerson({
@@ -557,7 +583,7 @@ export function projectMembersTool(exec: MembersExec): Tool {
     auditCall({ ...base, outcome: 'done', people, ...(partly ? { after: 'failed' } : {}) }, r.id)
     const list = (xs: readonly Subject[]) => xs.map((x) => `${ai(x.name)} (${kindWord(x)})`).join(', ')
     const text = [
-      `Changed the members of the project '${ai(r.name)}' (${r.folder_path})${underAlways ? '' : ', confirmed by the user on the card'}:`,
+      `Changed the members of the project '${ai(r.name)}' (${r.folder_path})${underAlways ? '' : explicit ? ', as the user\'s own message asked (no card)' : ', confirmed by the user on the card'}:`,
       p.adds.length ? `added ${list(p.adds)}` : '',
       p.removes.length ? `removed ${list(p.removes)}` : '',
       p.already.length ? `already members, unchanged: ${list(p.already)}` : '',
@@ -565,7 +591,7 @@ export function projectMembersTool(exec: MembersExec): Tool {
       underAlways ? RAN_UNDER_ALWAYS : '',
       partly ? 'The members were saved, but a step after the save (telling people, closing what the people removed had open) did not finish; an admin can check the server log.' : '',
     ].filter(Boolean).join('\n')
-    return { content: [{ type: 'text' as const, text }], summary: `${PROJECT_MEMBERS_TOOL} -> +${p.adds.length} -${p.removes.length}, ${p.plan.gained.length} gain and ${p.plan.lost.length} lose it (${underAlways ? 'Always allow, no card' : 'confirmed by the user'})` }
+    return { content: [{ type: 'text' as const, text }], summary: `${PROJECT_MEMBERS_TOOL} -> +${p.adds.length} -${p.removes.length}, ${p.plan.gained.length} gain and ${p.plan.lost.length} lose it (${underAlways ? 'Always allow, no card' : explicit ? 'asked for in the user\'s message, no card' : 'confirmed by the user'})` }
   }
 
   /** The project: `name` (its name or folder) among the projects the person sees, or this chat's project. `own`: it is
@@ -599,7 +625,7 @@ export function projectMembersTool(exec: MembersExec): Tool {
       r = mine
     }
     if (isPersonalFolder(r.folder_path)) return { reason: 'personal_project', text: refusal({ done: NONE, why: { kind: 'mode', mode: 'a personal project', why: 'only its owner sees it, so it has no members' }, next: `the user can make it a team project with "${tr('membersShareProject', L)}" in the project's name menu, then add people there` }) }
-    if (r.trashed_with !== null) return { reason: 'project_in_trash', text: refusal({ done: NONE, why: { kind: 'failed', what: `the folder of '${ai(r.name)}' is in the trash` }, next: `an admin can restore the folder on ${SCREEN.trash(L)} first` }) }
+    if (r.trashed_with !== null) return { reason: 'project_in_trash', text: refusal({ done: NONE, why: { kind: 'failed', what: `the folder of '${ai(r.name)}' is in the trash` }, next: `an admin can restore the folder in ${SCREEN.trash(L)} first` }) }
     return { r, own: !!mine && mine.id === r.id }
   }
 

@@ -47,9 +47,10 @@ describe('marks', () => {
     expect(projectsMark(['p1', 'p2'], [])).toEqual({ kind: 'count', n: 2 })
   })
 
-  test('활동: the notices that are not conversation rows', () => {
-    expect(activityMark(0)).toBeNull()
-    expect(activityMark(3)).toEqual({ kind: 'count', n: 3 })
+  test('알림: a number for the unread rows that call me (mentions, Trina\'s answers), else a dot for any unread row', () => {
+    expect(activityMark(0, 0)).toBeNull()
+    expect(activityMark(3, 5)).toEqual({ kind: 'count', n: 3 })
+    expect(activityMark(0, 4)).toEqual({ kind: 'dot' })
   })
 })
 
@@ -143,7 +144,7 @@ describe('Rail', () => {
   test('five places in the phone tabs\' order, each with its name; the page\'s place lit; 대화 counts rooms, 활동 every notice', async () => {
     const m = await draw('owner', '/rooms')
     try {
-      // Tab stops in order: the logo, the five places, my photo
+      // Tab stops in order: the logo, the five places, my photo (no 더보기: docs/decisions/20261210-remove-more-menu.md)
       const stops = m.container.querySelectorAll('[data-rail-stop]')
       expect(stops.map((a) => a.getAttribute('data-testid'))).toEqual(['team-menu', 'rail-ai', 'rail-chats', 'rail-projects', 'rail-files', 'rail-activity', 'account-menu'])
       const names = ['트리나', ko('tabs.chats'), ko('projects.title'), ko('sidebar.files'), ko('inbox.title')]
@@ -160,6 +161,25 @@ describe('Rail', () => {
       expect(m.get('team-menu').tagName.toLowerCase()).toBe('button')
     } finally {
       await m.unmount()
+    }
+  })
+
+  test('the team hides its chat rooms: no 대화방 and no 더보기; a room\'s address (its notice) lights 알림; the tab bar has no 대화방', async () => {
+    const base = me('member')
+    useSession.setState({ status: { kind: 'signed-in', me: { ...base, team: { ...base.team, teamChat: 'hidden' } } } } as never)
+    useRooms.setState({ rooms: [room({ kind: 'group', unreadCount: 2 })], loaded: true, failed: null })
+    const m = await mount(<MemoryRouter initialEntries={['/rooms/r1']}><Rail showList={false} /></MemoryRouter>)
+    const tabs = await mount(<MemoryRouter initialEntries={['/files']}><BottomTabs /></MemoryRouter>)
+    try {
+      await m.until(() => m.find('rail-activity'), 'the rail')
+      expect(m.find('rail-chats')).toBeNull()
+      expect(m.find('rail-more')).toBeNull()
+      expect(m.get('rail-activity').getAttribute('aria-current')).toBe('page')
+      expect(tabs.find('tab-chats')).toBeNull()
+      expect(tabs.find('tab-files')).not.toBeNull()
+    } finally {
+      await m.unmount()
+      await tabs.unmount()
     }
   })
 

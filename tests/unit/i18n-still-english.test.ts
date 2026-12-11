@@ -11,7 +11,7 @@ import { STRINGS } from '../../desktop/src/common/i18n'
 import catalog from '../../resources/plugins/catalog.json'
 
 const LANGS = ['ko', 'id', 'ja', 'es', 'zh'] as const
-const NAMES = /\(\.\w+\)|\b(Trina|AX|Google|Drive|Gmail|Calendar|Slack|GitHub|Notion|Claude|Code|Codex|ChatGPT|OpenAI|OpenRouter|Anthropic|Ollama|Figma|Canva|Microsoft|Windows|macOS|Linux|Android|iPhone|iOS|Mac|Chrome|Safari|Docker|Tailscale|Discord|Jira|HubSpot|Stripe|Zapier|Sentry|Typeform|Tally|Jotform|Shopify|Zendesk|Outlook|PowerPoint|OneDrive|Toss|Payments|Channel|Talk|PortOne|glibc|Beta|Internet|Emoji|acme|com|name|company|Acme)\b/g
+const NAMES = /\(\.\w+\)|\b(Trina|AX|Google|Drive|Gmail|Calendar|Slack|GitHub|Notion|Claude|Code|Codex|ChatGPT|OpenAI|OpenRouter|Anthropic|Ollama|Figma|Canva|Microsoft|Windows|macOS|Linux|Android|iPhone|iOS|Mac|Chrome|Safari|Docker|Tailscale|Discord|Jira|HubSpot|Stripe|Zapier|Sentry|Typeform|Tally|Jotform|Shopify|Zendesk|Outlook|PowerPoint|Word|OneDrive|Toss|Payments|Channel|Talk|PortOne|glibc|Beta|Internet|Emoji|acme|com|name|company|Acme)\b/g
 /** the words of a text that a translator would translate */
 export const words = (v: string) => v.replace(/\{\w+, plural,|\b(one|other|zero|few|many|two)\s*\{/g, ' ').replace(/\{\w+\}/g, ' ').replace(NAMES, ' ')
   .replace(/\b[A-Z0-9][A-Z0-9_.-]+\b/g, ' ').replace(/[^\p{L}\s]/gu, ' ').split(/\s+/).filter((w) => /\p{Ll}/u.test(w) && w.length >= 2)
@@ -19,13 +19,20 @@ const VENDOR_SCREEN = /^(roomApps\.vendorLabel\.|roomApps\.kind\.|slack\.admin\.
 
 /** `<app>:<key>`: the languages where the English text is right as it is (a loanword, a vendor's or a format's own name). */
 const SAME: Record<string, string> = {
+  // the work card's folder line: "Folder" is the Indonesian word too (id.ts chat.folder.tip)
+  'web:chat.workCard.folder': 'id',
+  // the brand kit (Admin › Brand): "Logo", "Footer" and "formal" are the Indonesian and Spanish words too; the font's own name
+  'web:brand.logo': 'id es',
+  // the template picker's layout names: "Agenda" is the Indonesian and Spanish word, "Status" the Indonesian one
+  'web:templatePicker.layout.agenda': 'id es',
+  'web:templatePicker.layout.status': 'id',
+  // a download's line: "editable" is the Spanish word too
+  'web:artifactDoc.export.editable': 'es',
+  'web:brand.group.footer': 'id',
+  'web:brand.font.notoSerif': 'id es',
   // the stores' own names (the step-up's authenticator setup)
   'web:stepUp.setup.appStore': 'ko id ja es zh',
   'web:stepUp.setup.googlePlay': 'ko id ja es zh',
-  // the engine's name, as its picker and Admin › AI providers write it
-  'web:allowances.devAgent': 'ko id ja es zh',
-  // the version control program's name, the folder panel's Git section
-  'desktop:panel.git': 'ko id ja es zh',
   'desktop:localApp.program': 'id',
   'desktop:menu.edit': 'id',
   'desktop:menu.zoom': 'id es',
@@ -36,7 +43,6 @@ const SAME: Record<string, string> = {
   'web:activity.chip.admin': 'id',
   'web:activity.detail.item': 'id',
   'web:admin.title': 'id',
-  'web:devChanges.oneFile': 'id',
   'web:aiApps.browserScope': 'id',
   'web:apps.mockEdit': 'id',
   'web:apps.mockFile': 'id',
@@ -63,8 +69,6 @@ const SAME: Record<string, string> = {
   'web:integrations.status.error': 'es',
   'web:md.diagram': 'id',
   'web:plan.title': 'es',
-  'web:presence.offline': 'id',
-  'web:presence.online': 'id',
   'web:preview.kind.sheet': 'id',
   'web:problemReport.kind.web': 'id es',
   'web:projects.ruleInside': 'id',

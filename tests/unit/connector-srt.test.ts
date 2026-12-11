@@ -469,6 +469,74 @@ describe('a member\'s own program on the team server', () => {
     } finally { await small.programs.close() }
   })
 
+  test('a program that never answers MCP\'s initialize is no connector: removed again, refused in words (not_a_connector)', async () => {
+    // `npx skills add …` pasted as a connector: it runs its setup and exits (owner 2026-12-10). One that answers
+    // initialize stays, even when it fails later (spokeMcp)
+    const quits = integrationsOf(A.ctx, { programs: { start: async (s) => { const r = fakeRun({ hide: s.hide }); queueMicrotask(() => r.crash()); return r }, cap: () => 6, problem: async () => '' } })
+    try {
+      const before = (A.ctx.db.query('SELECT count(*) AS n FROM integrations').get() as { n: number }).n
+      const e = await quits.createProgram(viewer('alice'), { name: 'skills', spec: { ...SPEC, args: ['skills', 'add', 'acme/skills'], env: [] }, scope: 'personal', values: {} }, 'en').catch((x) => x)
+      expect(e?.status).toBe(400)
+      expect(e.extra.params).toEqual({ reason: 'not_a_connector' })
+      expect(String(e.message)).toContain("skills isn't a connector")
+      expect((A.ctx.db.query('SELECT count(*) AS n FROM integrations').get() as { n: number }).n).toBe(before)
+      expect(quits.programs.running()).toEqual([])
+      // the delete is in the activity log with why
+      const last = A.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'integration.delete' ORDER BY rowid DESC LIMIT 1").get() as { detail: string } | null
+      expect(last?.detail ?? '').toContain('not_a_connector')
+    } finally { await quits.programs.close() }
+    svc = integrationsOf(A.ctx, { programs: { start: async (s) => { starts.push(s); return fakeRun({ hide: s.hide }) }, cap: () => 6, problem: async () => '' } })
+    // one that answers: kept
+    const ok = await svc.createProgram(viewer('alice'), { name: 'Answers', spec: { ...SPEC, args: ['-y', 'answers'], env: [] }, scope: 'personal', values: {} }, 'en')
+    expect(ok.status).toBe('connected')
+    await svc.remove(viewer('alice'), ok.id)
+  })
+
+  // review of #1372: only the program's own exit before initialize removes it; a failure that is not the program's keeps
+  // the row with its reason, as before
+  const count = () => (A.ctx.db.query('SELECT count(*) AS n FROM integrations').get() as { n: number }).n
+  test('the server\'s own setup refuses the start (bwrap): the program is kept with program_unavailable, never "not a connector"', async () => {
+    const broken = integrationsOf(A.ctx, { programs: { start: async () => { throw new ConnectorServerError('bwrap: permission denied') }, cap: () => 6, problem: async () => '' } })
+    try {
+      const made = await broken.createProgram(viewer('alice'), { name: 'Real server', spec: { ...SPEC, args: ['-y', 'real-server'], env: [] }, scope: 'personal', values: {} }, 'en')
+      expect(made.status).toBe('error')
+      expect(getRow(A.ctx.db, made.id)?.last_error).toBe('program_unavailable')
+      await broken.remove(viewer('alice'), made.id)
+    } finally { await broken.programs.close() }
+  })
+
+  test('the program cap is full (no_room): the new program is kept, not removed', async () => {
+    const runs: FakeRun[] = []
+    const full = integrationsOf(A.ctx, { programs: { start: async (s) => { const r = fakeRun({ hide: s.hide }); runs.push(r); return r }, cap: () => 0, problem: async () => '' } })
+    try {
+      const holder = await full.createProgram(viewer('alice'), { name: 'Holder', spec: { ...SPEC, args: ['-y', 'holder'], env: [] }, scope: 'personal', values: {} }, 'en')
+      expect(holder.status).toBe('connected')
+      // a call in flight on the only program that fits: the next start is refused for now
+      runs[0]!.stuck = true
+      const long = full.callTool(getRow(A.ctx.db, holder.id)!, 'echo', { text: 'slow' }).catch(() => null)
+      await Bun.sleep(20)
+      const before = count()
+      const second = await full.createProgram(viewer('alice'), { name: 'Second', spec: { ...SPEC, args: ['-y', 'second'], env: [] }, scope: 'personal', values: {} }, 'en')
+      expect(second.status).not.toBe('connected')
+      expect(count()).toBe(before + 1)
+      await full.programs.stop(holder.id, 'test')
+      await long
+      await full.remove(viewer('alice'), second.id)
+      await full.remove(viewer('alice'), holder.id)
+    } finally { await full.programs.close() }
+  })
+
+  test('a program that exits with its stderr naming a key may be a real server on a wrong key: kept with its reason', async () => {
+    const keyed = integrationsOf(A.ctx, { programs: { start: async (s) => { const r = fakeRun({ hide: s.hide, stderr: 'Error: API_KEY is not set (get a token at example.com)' }); queueMicrotask(() => r.crash()); return r }, cap: () => 6, problem: async () => '' } })
+    try {
+      const made = await keyed.createProgram(viewer('alice'), { name: 'Needs key', spec: { ...SPEC, args: ['-y', 'needs-key'], env: [] }, scope: 'personal', values: {} }, 'en')
+      expect(made.status).toBe('error')
+      expect(getRow(A.ctx.db, made.id)).not.toBeNull()
+      await keyed.remove(viewer('alice'), made.id)
+    } finally { await keyed.programs.close() }
+    svc = integrationsOf(A.ctx, { programs: { start: async (s) => { starts.push(s); return fakeRun({ hide: s.hide }) }, cap: () => 6, problem: async () => '' } })
+  })
+
   test('a server that cannot run programs refuses the program in words, with no row', async () => {
     const other = integrationsOf(A.ctx, { programs: { start: async () => fakeRun(), cap: () => 6, problem: async () => 'bwrap is missing' } })
     const before = (A.ctx.db.query('SELECT count(*) AS n FROM integrations').get() as { n: number }).n

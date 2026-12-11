@@ -1072,12 +1072,12 @@ function ProjectPage() {
                     loading={!files}
                     testId="project-files"
                     icon={<Folder size={16} />}
-                    label={t('files.title')}
+                    label={t('projects.page.files')}
                     head={
                       phone ? (
                         <Link to={`/projects/${p.id}/files`} className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 text-sm" data-testid="project-files-open">
                           <Folder size={16} className="shrink-0 text-muted" aria-hidden />
-                          <span className="min-w-0 truncate font-medium">{t('files.title')}</span>
+                          <span className="min-w-0 truncate font-medium">{t('projects.page.files')}</span>
                           <ChevronRight size={16} className="ml-auto shrink-0 text-faint" aria-hidden />
                         </Link>
                       ) : undefined
@@ -1095,7 +1095,7 @@ function ProjectPage() {
                   <div data-testid="project-files">
                     <Link to={`/projects/${p.id}/files`} className="flex min-h-12 items-center gap-2.5 py-3 text-sm" data-testid="project-files-open">
                       <Folder size={16} className="shrink-0 text-muted" aria-hidden />
-                      <span className="min-w-0 truncate font-medium">{t('files.title')}</span>
+                      <span className="min-w-0 truncate font-medium">{t('projects.page.files')}</span>
                       {files && !files.failed && <span className="shrink-0 text-xs text-faint" data-testid={files.entries.length ? undefined : 'project-files-empty'}>{!files.entries.length ? t('projects.page.filesEmpty') : files.more ? t('projects.itemsMore', { n: files.entries.length }) : t('projects.items', { n: files.entries.length })}</span>}
                       <ChevronRight size={16} className="ml-auto shrink-0 text-faint" aria-hidden />
                     </Link>
@@ -1105,7 +1105,7 @@ function ProjectPage() {
                   <DisclosureRow
                     testId="project-files"
                     icon={<Folder size={16} />}
-                    label={t('files.title')}
+                    label={t('projects.page.files')}
                     // none yet, for someone who cannot add them (who may, has the box above): the phone's words ("No
                     // files yet", not "0 items", QA N4) and nothing to open
                     meta={files && !files.failed && (filesNone ? <span data-testid="project-files-empty">{t('projects.page.filesEmpty')}</span> : files.more ? t('projects.itemsMore', { n: files.entries.length }) : t('projects.items', { n: files.entries.length }))}
@@ -1364,7 +1364,7 @@ export function ProjectFiles() {
   // a computer: the folder on the 파일 screen (the project's page for someone who is not a member: no files for them)
   if (!here && p && path !== null) return <Navigate to={p.member === false ? `/projects/${p.id}` : `/files?path=${encodeURIComponent(path)}`} replace />
   if (missing) return <EmptyState screen title={t('projects.missing')}><Link to="/projects" className="text-accent-text underline">{t('projects.title')}</Link></EmptyState>
-  const name = dir ? dir.slice(dir.lastIndexOf('/') + 1) : t('files.title')
+  const name = dir ? dir.slice(dir.lastIndexOf('/') + 1) : t('projects.page.files')
   const down = (f: FileEntry) => `/projects/${projectId}/files?dir=${encodeURIComponent(dir ? `${dir}/${f.name}` : f.name)}`
   return (
     <div className="flex h-full flex-col overflow-y-auto" data-testid="project-files-page">
@@ -1374,7 +1374,7 @@ export function ProjectFiles() {
         {/* a computer (a guest): the way back to the project, which a phone's bar has */}
         {!phone && p && (
           <Link to={dir ? `/projects/${p.id}/files${dir.includes('/') ? `?dir=${encodeURIComponent(dir.slice(0, dir.lastIndexOf('/')))}` : ''}` : `/projects/${p.id}`} className="inline-flex w-fit items-center gap-1 text-sm text-muted hover:text-ink" data-testid="project-files-back">
-            <ChevronLeft size={14} aria-hidden /> {dir ? (dir.includes('/') ? dir.slice(0, dir.lastIndexOf('/')).split('/').pop() : t('files.title')) : p.name}
+            <ChevronLeft size={14} aria-hidden /> {dir ? (dir.includes('/') ? dir.slice(0, dir.lastIndexOf('/')).split('/').pop() : t('projects.page.files')) : p.name}
           </Link>
         )}
         <h1 className={phone ? 'sr-only' : 'mt-2 mb-4 text-display font-semibold tracking-tight break-words text-ink'} data-testid="project-files-title">{name}</h1>

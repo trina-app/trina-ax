@@ -194,16 +194,18 @@ export function roomRowOut(db: Database, row: RoomRow): NonNullable<InboxNotific
   const seen = sum.last !== null && !newest.deleted_at
   // (a file kept in the team folder, room_file_refs, is shown to each person by their own access to its path
   // (rooms/store.ts filesOutFor): never named here)
-  const fileRows = !seen && line ? [] : db.query(`SELECT f.name, EXISTS(SELECT 1 FROM room_file_refs rr WHERE rr.room_file_id = f.id) AS ref FROM room_files f
-    WHERE f.message_id = ? ORDER BY f.position, f.rowid`).all(newest.id) as { name: string; ref: number }[]
+  const fileRows = !seen && line ? [] : db.query(`SELECT f.name, f.kind, EXISTS(SELECT 1 FROM room_file_refs rr WHERE rr.room_file_id = f.id) AS ref FROM room_files f
+    WHERE f.message_id = ? ORDER BY f.position, f.rowid`).all(newest.id) as { name: string; kind: string; ref: number }[]
   const files = fileRows.length
+  // all pictures: the row says "Sent a photo", as the push does (QA 12-10)
+  const photos = files > 0 && fileRows.every((r) => r.kind === 'image')
   const plain = fileRows.find((r) => !r.ref)
   const fileName = seen && plain ? plainLabel(plain.name, NAME_MAX) : ''
   return {
     id: group.roomId, ...writer(db, newest), ...(group.place ? { thread: group.place } : {}),
     kind: room.kind, name: roomName(db, room),
     reason: sum.named ? 'mention' : sum.everyone ? 'everyone' : group.place ? 'reply' : 'message',
-    message: first.id, preview: line, ...(files ? { files } : {}), ...(fileName ? { fileName } : {}),
+    message: first.id, preview: line, ...(files ? { files } : {}), ...(fileName ? { fileName } : {}), ...(photos ? { photos: true as const } : {}),
     count: Math.max(1, sum.n), people: Math.max(1, sum.people), at: newest.created_at,
   }
 }

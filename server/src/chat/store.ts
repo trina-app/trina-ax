@@ -6,12 +6,15 @@ import type { ApiErrorBody, Attachment, Chat, ChatRunState, EngineId, FileChange
 import { internalStepTool, knownStepTool, STEP_TEXT, stepWords } from '@mycel/shared'
 import { newId } from '../db'
 import { cardAnswerOf, stepRepeatsCard } from './open-questions'
+import { cutOffReason, resumeCause, resumedOf } from './restart-resume'
 import { typedRowOf, typedText } from './typed-text'
 import { storedRunOutcome } from './schedule-outcome'
 import { isConfidentialChat } from '../safe-ops/confidential'
 import { historyWhere } from './history-list'
 import { isTeamFilePath, sourceCount, teamSourcePaths } from '../files/sources'
 import { skillMakerName } from '../skills/author'
+import { quoteFor } from './reply-quote'
+import { noteChatWriter } from './solo-chat'
 
 export interface ChatRow {
   id: string; user_id: string; project_id: string | null; title: string; engine: string; model: string | null
@@ -46,6 +49,9 @@ export interface ChatRow {
    * top-level row ("Detach to top level" clears it; a purged parent hands it its own) */
   fork_parent?: string | null
 }
+/** a stored JSON array of ids (anything else: none) */
+const parseIds = (raw: string | null | undefined): string[] => { if (!raw || raw === '[]') return []; try { const v = JSON.parse(raw) as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [] } catch { return [] } }
+
 export interface MessageRow {
   id: string; chat_id: string; parent_id: string | null; role: 'user' | 'assistant'; author_id: string | null; content: string
   attachments: string; steps: string; status: MessageStatus; error: string | null; turn_id: string | null; engine: string | null
@@ -61,6 +67,11 @@ export interface MessageRow {
    * line with nothing of it */
   fork_copy?: number
   withheld_copy?: number
+  /** migration 484: the message it quotes (chat/reply-quote.ts), a fork's static quote, the people it mentions */
+  reply_kind?: string | null
+  reply_id?: string | null
+  reply_quote?: string | null
+  mentions?: string | null
 }
 export interface ProjectRow {
   id: string; name: string; folder_path: string; instructions: string; created_by: string | null; created_at: string
@@ -77,7 +88,7 @@ export interface ProjectRow {
 }
 
 export const CHAT_COLS = 'id, user_id, project_id, title, engine, model, engine_session_id, engine_session_leaf_id, session_tainted, active_leaf_id, created_at, updated_at, deleted_at, title_source, room_id, seen_at, shared_at, side_room_id, people_shared_at, room_shared_at, effort, fork_of, fork_at, fork_title, fork_pending, fork_parent'
-export const MESSAGE_COLS = 'id, chat_id, parent_id, role, author_id, content, attachments, steps, status, error, turn_id, engine, model, files, client_message_id, created_at, updated_at, stop_reason, history_trimmed, history_small_model, stopped_for, fork_copy, withheld_copy'
+export const MESSAGE_COLS = 'id, chat_id, parent_id, role, author_id, content, attachments, steps, status, error, turn_id, engine, model, files, client_message_id, created_at, updated_at, stop_reason, history_trimmed, history_small_model, stopped_for, fork_copy, withheld_copy, reply_kind, reply_id, reply_quote, mentions'
 export const PROJECT_COLS = 'id, name, folder_path, instructions, created_by, created_at, instructions_author, instructions_authored, trashed_with, share_chats, folder_made'
 
 /** SQLite timestamps ("2026-10-21T03:04:05.678Z" from strftime, or ISO from JS) -> ISO with offset. */
@@ -178,6 +189,14 @@ export type StoredStep = Step & { sv?: SharedStepView }
 /** A step without the server-only part. */
 export const publicStep = (s: StoredStep): Step => { if (!s.sv) return s; const { sv: _sv, ...rest } = s; return rest }
 
+/** A stored step without the fields of removed features that old rows may still hold (Local Claude Code's `approval`
+ * and `changes`, docs/decisions/20261209-remove-local-claude-code.md): typed as unknown extras, since Step lost them. */
+export function withoutRemovedStepFields<S extends object>(s: S): S {
+  if (!('approval' in s) && !('changes' in s)) return s
+  const { approval: _ap, changes: _ch, ...rest } = s as S & { approval?: unknown; changes?: unknown }
+  return rest as S
+}
+
 export class ChatStore {
   private names = new Map<string, string>()
   /** Team-file references as `userId` may see them now (component C, set by the runtime). Without it every reference
@@ -236,9 +255,13 @@ export class ChatStore {
     // or a dev environment run, and the tool's name only when it is one of ours (a connection's tool names it)
     const earlier = !!view?.sharedLater && !view.runner && this.beforeShare(r.turn_id ?? null)
     // a shared chat: a label names its paths only for a viewer who may see every one of them (else the words alone)
-    const steps: Step[] = stored.map((s) => {
+    const steps: Step[] = stored.map((stepAsStored) => {
+      // a step 0.47.x stored for Local Claude Code may still carry its permission card (`approval`: a command, an
+      // edit's diff, question answers) and its checkpoint's file list (`changes`); no app reads them now, and they are
+      // never sent to anyone (docs/decisions/20261209-remove-local-claude-code.md; migration 483 clears them too)
+      const s = withoutRemovedStepFields(stepAsStored)
       if (earlier) {
-        const { sv: _sv, detail: _d, answer: _an, sources: _s, images: _i, devEnvRun: _r, posted: _p, shared: _sh, fixes: _f, memory: _m, skill: _skl, trashed: _tr, folders: _fo, moreFolders: _mf, scheduled: _sc, outcome: _oc, key: _k, runCall: _rc, approval: _ap, tool, ...rest } = s
+        const { sv: _sv, detail: _d, answer: _an, sources: _s, images: _i, devEnvRun: _r, posted: _p, shared: _sh, fixes: _f, memory: _m, skill: _skl, trashed: _tr, folders: _fo, moreFolders: _mf, scheduled: _sc, outcome: _oc, key: _k, runCall: _rc, tool, ...rest } = s
         // (an interim step's text stays: it is the answer's own text, below)
         return { ...rest, ...(tool && knownStepTool(tool) ? { tool } : {}), ...(s.interim && s.detail !== undefined ? { detail: s.detail } : {}), label: stepWords(s, view!.locale ?? 'en') }
       }
@@ -257,7 +280,7 @@ export class ChatStore {
       // (share_with_person too: who got which files is the runner's: chat/shared-actions.ts)
       // (the record of a share or a stop, Step.shared, names files, places and people: the runner's card alone)
       // (and a line that repeats what a card asks: only who it waits for reaches the others, Chat.waitsFor)
-      if (stepRepeatsCard(st, !!stored[i]?.sv)) { const { detail: _d, answer: _an, posted: _p, shared: _sh, memory: _m, skill: _sk, trashed: _tr, scheduled: _sc, folders: _fo, moreFolders: _mf, sources: _so, outcome: _oc, key: _k, runCall: _rc, approval: _ap, tool, ...rest } = st; steps[i] = { ...rest, ...(tool && (knownStepTool(tool) || internalStepTool(tool)) ? { tool } : {}), label: stepWords(st, view.locale ?? 'en') }; continue }
+      if (stepRepeatsCard(st, !!stored[i]?.sv)) { const { detail: _d, answer: _an, posted: _p, shared: _sh, memory: _m, skill: _sk, trashed: _tr, scheduled: _sc, folders: _fo, moreFolders: _mf, sources: _so, outcome: _oc, key: _k, runCall: _rc, tool, ...rest } = st; steps[i] = { ...rest, ...(tool && (knownStepTool(tool) || internalStepTool(tool)) ? { tool } : {}), label: stepWords(st, view.locale ?? 'en') }; continue }
       // (a memory step's record, Step.memory: the person's own memory, never anyone else's to see)
       // (and a scheduled task's card, Step.scheduled: the person's own task, its Pause and Delete theirs alone)
       // (and what a call came back with, Step.outcome: the runner's alone, as its detail)
@@ -320,8 +343,8 @@ export class ChatStore {
     const pinned = o.viewer ? this.pinnedAt(o.viewer, r.id) : null
     const folder = o.viewer ? this.folderOf(o.viewer, r) : null
     return {
-      id: r.id, projectId: r.project_id, title: r.title, ...(r.title_source === 'user' || r.title_source === 'ai' ? { titleNamed: true as const } : {}), engine: (r.engine === 'codex' || r.engine === 'api' || r.engine === 'local-claude' ? r.engine : 'claude-code') as EngineId, model: r.model,
-      ...(r.effort === 'quick' || r.effort === 'normal' || r.effort === 'thorough' || r.effort === 'xhigh' || r.effort === 'max' ? { effort: r.effort } : {}),
+      id: r.id, projectId: r.project_id, title: r.title, ...(r.title_source === 'user' || r.title_source === 'ai' ? { titleNamed: true as const } : {}), engine: (r.engine === 'codex' || r.engine === 'api' ? r.engine : 'claude-code') as EngineId, model: r.model,
+      ...(r.effort === 'quick' || r.effort === 'normal' || r.effort === 'thorough' ? { effort: r.effort } : {}),
       createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), deletedAt: r.deleted_at ? iso(r.deleted_at) : null, runState,
       ...(isConfidentialChat(this.db, r.id) ? { confidential: true as const } : {}),
       ...(waiting ? { waiting: true as const } : {}),
@@ -454,11 +477,15 @@ export class ChatStore {
       id: r.id, chatId: r.chat_id, parentId: r.parent_id, role: r.role, author: r.role === 'user' ? this.userRef(r.author_id) : null,
       content: hideLive ? '' : live?.content ?? r.content, attachments: this.attachmentsOf(r, view?.viewer),
       steps: hideLive ? [] : this.viewSteps(r, live?.steps ?? json<StoredStep[]>(r.steps, []).filter(isStep), view),
-      status: r.status, error: error && view && !runner ? { code: 'internal', message: view.failed } : error, turnId: r.turn_id, engine: (r.engine === 'codex' || r.engine === 'claude-code' || r.engine === 'api' || r.engine === 'local-claude' ? r.engine : null) as EngineId | null,
+      status: r.status, error: error && view && !runner ? { code: 'internal', message: view.failed } : error, turnId: r.turn_id, engine: (r.engine === 'codex' || r.engine === 'claude-code' || r.engine === 'api' ? r.engine : null) as EngineId | null,
       model: r.model, files: files && view ? viewFiles(files, view) : files, usage, createdAt: iso(r.created_at),
       branch: { index: Math.max(0, siblings.indexOf(r.id)), count: Math.max(1, siblings.length), siblingIds: siblings },
       // only when it paused at a limit: every other message keeps its earlier shape
       ...(r.role === 'assistant' && stopReasonOf(r.stop_reason) ? { stopReason: stopReasonOf(r.stop_reason) } : {}),
+      // an answer a server stop cut off, and the continue the server sent for it (chat/restart-resume.ts): everyone who
+      // sees the answer reads why it stopped (only the server restarted; the error itself stays the runner's)
+      ...(() => { const c = r.role === 'assistant' && r.status === 'error' ? cutOffReason(r.error) : null; return c ? { cutOff: resumeCause(c) } : {} })(),
+      ...(() => { const c = r.role === 'user' ? this.resumedMessage(r) : null; return c ? { resumed: c } : {} })(),
       // stopped because its requester's account went (QA TC-7431): who, so the others read why
       ...(r.role === 'assistant' && r.status === 'stopped' && (r.stopped_for === 'requester_removed' || r.stopped_for === 'requester_disabled') ? (() => {
         const t = r.turn_id ? this.db.query('SELECT user_id FROM turns WHERE id = ?').get(r.turn_id) as { user_id: string } | null : null
@@ -482,7 +509,22 @@ export class ChatStore {
         const own = typedText(t)
         return own === (t.content ?? '') ? {} : { ownText: own }
       })(),
+      // the message it quotes, as the viewer sees it now (chat/reply-quote.ts: an answer hidden from them, a deleted one)
+      ...(() => {
+        if (r.role !== 'user' || (!r.reply_kind && !r.reply_quote)) return {}
+        const q = quoteFor(this.db, this, r.chat_id, r, view?.viewer ?? '', (id) => view?.withheld?.(id) ?? false)
+        return q ? { replyTo: q } : {}
+      })(),
+      ...(() => { const m = r.role === 'user' ? parseIds(r.mentions) : []; return m.length ? { mentions: m } : {} })(),
     }
+  }
+  /** The continue the server sent after a restart (Message.resumed): its client id says so, and only the server sets
+   * auto_sent (a client-chosen id alone never turns a person's message into the quiet line). */
+  private resumedMessage(r: MessageRow): 'update' | 'restart' | null {
+    const c = resumedOf(r.client_message_id)
+    if (!c) return null
+    const row = this.db.query('SELECT auto_sent FROM messages WHERE id = ?').get(r.id) as { auto_sent: number | null } | null
+    return row?.auto_sent ? c : null
   }
   /** a person's app language (an older card answer's words, chat/open-questions.ts cardAnswerOf) */
   private localeOf(userId: string | null): Locale {
@@ -542,12 +584,17 @@ export class ChatStore {
     status: MessageStatus; turnId?: string | null; engine?: string | null; model?: string | null; clientMessageId?: string | null; id?: string
     /** the server sent this user message for the person (a scheduled run): its web addresses are not the person's own (tools/url-gate.ts) */
     autoSent?: boolean
+    /** the message it quotes (chat/reply-quote.ts; checked by the send) and the people it mentions (kept by the send) */
+    reply?: { kind: string; id: string } | null
+    mentions?: readonly string[]
   }): string {
     const id = m.id ?? newId()
     const now = new Date().toISOString()
-    this.db.query(`INSERT INTO messages (id, chat_id, parent_id, role, author_id, content, attachments, steps, status, turn_id, engine, model, client_message_id, created_at, updated_at, auto_sent)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, m.chatId, m.parentId, m.role, m.authorId, m.content, JSON.stringify(m.attachments ?? []), '[]', m.status,
-      m.turnId ?? null, m.engine ?? null, m.model ?? null, m.clientMessageId ?? null, now, now, m.autoSent ? 1 : 0)
+    this.db.query(`INSERT INTO messages (id, chat_id, parent_id, role, author_id, content, attachments, steps, status, turn_id, engine, model, client_message_id, created_at, updated_at, auto_sent, reply_kind, reply_id, mentions)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, m.chatId, m.parentId, m.role, m.authorId, m.content, JSON.stringify(m.attachments ?? []), '[]', m.status,
+      m.turnId ?? null, m.engine ?? null, m.model ?? null, m.clientMessageId ?? null, now, now, m.autoSent ? 1 : 0, m.reply?.kind ?? null, m.reply?.id ?? null, JSON.stringify(m.mentions ?? []))
+    // a second writer (or a guest) ends a chat's solo state at once (chat/solo-chat.ts)
+    if (m.role === 'user') noteChatWriter(this.db, m.chatId, m.authorId ?? null)
     return id
   }
 

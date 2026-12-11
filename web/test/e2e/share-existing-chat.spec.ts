@@ -1,16 +1,19 @@
 // An existing private chat shared with its project's people (docs/DECISIONS.md "Shared project chats", "An existing chat
 // shared"): a chat moved into a team project arrives private, with no switch in the move dialog (QA TC-1075), its
 // header shows the lock (QA TC-1068); it is shared from the title menu's "공유" (Share) or the project page's
-// "chats only you see" line, always after one confirm whose focus starts on 취소 and whose material-others-can't-see
-// line is a warning (QA TC-1073); cancel leaves it private. The same from a chat row's "…" menu in the sidebar, and a
-// second person sees the chat afterwards. At 1440 and 390 px wide, with axe on each dialog. The mock
-// (test/mock/server.ts, "프로젝트 멤버와 공유"): "mine-source" in a question reads a note in my own folder, "memory"
-// brings the memory note.
+// "chats only you see" line, always after one plain question whose focus starts on 취소 (QA TC-1073); what the chat used
+// is never a warning there (the press is the approval: docs/decisions/20261210-answer-share-just-sends.md); cancel
+// leaves it private. The same from a chat row's "…" menu in the sidebar, and a second person sees the chat afterwards.
+// At 1440 and 390 px wide, with axe on each dialog. The mock (test/mock/server.ts, "프로젝트 멤버와 공유"): "mine-source"
+// in a question reads a note in my own folder, "memory" brings the memory note.
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Browser, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
 import { CSRF_HEADER, uuidv7 } from '@mycel/shared/api'
 import { reset, signIn } from './helpers'
 import { chatList } from './nav'
+
+/** the run a message is in (a group chat draws the rooms' runs: docs/decisions/20261210-group-chat-rooms-look.md) and its head */
+const runHead = (m: Locator) => m.locator('xpath=ancestor::*[@data-testid="room-run"][1]').getByTestId('room-run-head')
 
 const BOB = { username: 'bob', password: 'bob password 1' }
 const post = (page: Page, path: string, data: object) => page.request.post(path, { headers: { [CSRF_HEADER]: '1' }, data })
@@ -92,7 +95,8 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       // the header's mark and the line under the box, as for any shared chat
       await expect(page.getByTestId('chat-shared')).toHaveAccessibleName('공유 채팅 · 2명이 볼 수 있어요')
       await expect(page.getByTestId('chat-private')).toHaveCount(0)
-      await expect(seenLine(page)).toContainText('2명이 이 채팅을 볼 수 있어요.')
+      // a group chat: no who-sees line under the box (docs/decisions/20261210-group-chat-no-who-sees-line.md)
+      await expect(page.getByText('2명이 이 채팅을 볼 수 있어요.')).toHaveCount(0)
       // shared now: no move in the menu (and no Share there: it is the header's button)
       await page.getByTestId('chat-menu').click()
       await expect(page.getByTestId('chat-project-move')).toHaveCount(0)
@@ -107,12 +111,12 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(row.getByTestId('shared-icon')).toBeVisible()
       await row.click()
       await expect(b.getByTestId('user-message')).toHaveCount(1)
-      await expect(b.getByTestId('user-message').getByTestId('message-author')).toHaveText('Olga')
+      await expect(runHead(b.getByTestId('user-message'))).toContainText('Olga')
       await expect(b.getByTestId('composer-input')).toBeEditable()
       await b.context().close()
     })
 
-    test('it used my own folder and memories: the confirm warns, its focus on 취소; cancel leaves it moved and private', async ({ page, browser }) => {
+    test('it used my own folder and memories: the question does not warn, its focus on 취소; cancel leaves it moved and private', async ({ page, browser }) => {
       await reset(page)
       await signIn(page)
       await project(page)
@@ -121,16 +125,17 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(page.getByTestId('assistant-message')).toHaveAttribute('data-status', 'done')
       const dialog = await openMove(page)
       await dialog.getByTestId('chat-project-save').click()
-      await expect(page.getByTestId('toast').filter({ hasText: "'Launch' 프로젝트로 옮겼어요" })).toBeVisible()
+      const moved = page.getByTestId('toast').filter({ hasText: "'Launch' 프로젝트로 옮겼어요" })
+      await expect(moved).toBeVisible()
+      // (closed first: on a phone the short question sits under where the toast is, and axe below checks the dialog)
+      await moved.getByRole('button', { name: '닫기' }).click()
+      await expect(moved).toHaveCount(0)
       await page.getByTestId('chat-share').click()
       const ask = page.getByRole('dialog', { name: '이 채팅을 공유해서 2명이 볼 수 있게 할까요?' })
       await expect(ask).toBeVisible()
       await expect(ask.getByTestId('share-chat-note')).toHaveText('공유하면 지금까지의 대화도 모두 보여요. 공유는 되돌릴 수 없어요.')
-      // what others can't see is a warning (QA TC-1073)
-      const warn = ask.getByTestId('share-chat-warning')
-      await expect(warn).toContainText('답 1개가 일부 프로젝트 멤버가 열 수 없는 파일을 참고했어요.')
-      await expect(warn).toHaveClass(/text-warn/)
-      await expect(warn).toContainText('답 1개가 내 개인 메모리를 참고했을 수 있어요.')
+      // what others can't see is no warning: the press is the approval
+      await expect(ask.getByTestId('share-chat-warning')).toHaveCount(0)
       // 취소 is the default; the note comes first, before anything else in the dialog's body
       await expect(ask.getByTestId('share-chat-cancel')).toBeFocused()
       await expect(ask.getByTestId('share-chat-ask').locator('p').first()).toHaveAttribute('data-testid', 'share-chat-note')
@@ -170,7 +175,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await page.getByTestId('private-chats-choose').click()
       await page.getByTestId('private-chats-list').getByTestId('private-chats-share').click()
       const ask = page.getByRole('dialog', { name: '이 채팅을 공유해서 2명이 볼 수 있게 할까요?' })
-      await expect(ask.getByTestId('share-chat-warning')).toContainText('답 1개가 일부 프로젝트 멤버가 열 수 없는 파일을 참고했어요.')
+      await expect(ask.getByTestId('share-chat-warning')).toHaveCount(0)
       await audit(page, 'share confirm from the project page')
       await ask.getByTestId('share-chat-confirm').click()
       await expect(page.getByTestId('toast').filter({ hasText: '프로젝트 멤버와 공유했어요' })).toBeVisible()
@@ -213,8 +218,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await audit(page, 'chat header with share')
       await item.click()
       const ask = page.getByRole('dialog', { name: '이 채팅을 공유해서 2명이 볼 수 있게 할까요?' })
-      await expect(ask.getByTestId('share-chat-warning')).toContainText('답 1개가 일부 프로젝트 멤버가 열 수 없는 파일을 참고했어요.')
-      await expect(ask.getByTestId('share-chat-warning')).not.toContainText('메모리')
+      await expect(ask.getByTestId('share-chat-warning')).toHaveCount(0)
       // asked again when something changed meanwhile, said so on top
       expect((await post(page, '/__test/share-changed', {})).ok()).toBeTruthy()
       await ask.getByTestId('share-chat-confirm').click()
@@ -225,11 +229,12 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(page.getByTestId('toast').filter({ hasText: '프로젝트 멤버와 공유했어요' })).toBeVisible()
       await expect(page.getByRole('dialog')).toHaveCount(0)
       await expect(page.getByTestId('chat-shared')).toBeVisible()
-      await expect(seenLine(page)).toContainText('2명이 이 채팅을 볼 수 있어요.')
+      // a group chat: no who-sees line under the box (docs/decisions/20261210-group-chat-no-who-sees-line.md)
+      await expect(page.getByText('2명이 이 채팅을 볼 수 있어요.')).toHaveCount(0)
       await audit(page, 'shared chat after sharing')
       const b = await bob(browser)
       await b.goto(`/c/${before}`)
-      await expect(b.getByTestId('user-message').getByTestId('message-author')).toHaveText('Olga')
+      await expect(runHead(b.getByTestId('user-message'))).toContainText('Olga')
       await expect(b.getByTestId('chat-shared')).toBeVisible()
       await b.context().close()
     })

@@ -87,11 +87,14 @@ describe('the MCP server', () => {
     expect(matchProfile(list, 'chrome/Profile 2')?.name).toBe('Home')
     expect(matchProfile(list, 'nope')).toBeNull()
   })
-  test('the tool list: browser tools with profile, the profile tools, no file_upload or preview', () => {
+  test('the tool list: browser tools with profile, the profile tools, file_upload of local paths, no preview', () => {
     const names = TOOLS.map((t) => t.name)
-    for (const n of ['list_browser_profiles', 'connect_browser_profile', 'connect_all_browser_profiles', 'search_browser_history', 'navigate', 'read_page', 'computer', 'javascript_tool', 'read_network_requests']) expect(names).toContain(n)
-    expect(names).not.toContain('file_upload')
+    for (const n of ['list_browser_profiles', 'connect_browser_profile', 'connect_all_browser_profiles', 'search_browser_history', 'navigate', 'read_page', 'computer', 'javascript_tool', 'read_network_requests', 'file_upload']) expect(names).toContain(n)
     expect(names).not.toContain('preview_start')
+    // this computer's files by path, never team files (docs/decisions/20261209-chrome-local-file-upload.md)
+    const up = TOOLS.find((t) => t.name === 'file_upload')!.inputSchema as { properties: Record<string, unknown>; required: string[] }
+    expect(Object.keys(up.properties).sort()).toEqual(['coordinate', 'how', 'paths', 'profile', 'ref', 'tabId'])
+    expect(up.required).toEqual(['paths'])
     for (const t of TOOLS) expect(t.description.startsWith('Trina AX in Chrome:')).toBe(true)
     expect((TOOLS.find((t) => t.name === 'navigate')!.inputSchema.properties as Record<string, unknown>).profile).toBeDefined()
   })

@@ -3,7 +3,7 @@
 // the history window that nobody answered is not a no (A-62), the side panel speaks the remembered team language after
 // Disconnect (A-11), its steps say team paths in words (A-42), the page the person asked about from the panel needs no
 // site card (A-42), and an unknown key or modifier is never pressed as something else.
-import { beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { parseKeyCombo, ToolError } from '../../desktop/src/common/input'
 import { stepLine } from '../../chrome-extension/src/panel-md'
 
@@ -46,6 +46,8 @@ beforeAll(async () => {
   panelWorker = await import('../../chrome-extension/src/panel-worker')
   sitesMod = await import('../../chrome-extension/src/sites')
 })
+// the link a test sets stays in the shared module state: a later file's worker would connect to it (#1062)
+afterAll(() => { state.live.link = null })
 
 /** one search the server sent, with `ms` until its deadline; its answer */
 function search(id: string, ms: number, ask = true): Promise<{ outcome: string }> {

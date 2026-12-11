@@ -145,21 +145,11 @@ describe('wiring', () => {
   test('only the run card page reaches the runs: every ui:term-* handler checks fromTerm', () => {
     const parts = main.split(/(?=ipcMain\.(?:on|handle)\()/).filter((p) => p.startsWith("ipcMain.on('ui:term-") || p.startsWith("ipcMain.handle('ui:term-"))
     expect(parts.length).toBeGreaterThan(8)
-    // the folder panel's own view (docs/decisions/20261208-folder-side-panel.md) reaches only the panel's buttons
-    // (fromPanel: that view or the card's); every answer to a run, a folder question or the card's size: the card only
-    const CARD_ONLY = ['ui:term-close', 'ui:term-answer', 'ui:term-escape', 'ui:term-folder-choice', 'ui:term-folder-pick', 'ui:term-folder-new', 'ui:term-auto-mode', 'ui:term-size', 'ui:term-open-chat', 'ui:term-pick-repo']
-    for (const p of parts) {
-      const head = p.split('\n').slice(0, 4).join('\n')
-      const ch = /'(ui:term-[\w-]+)'/.exec(p)![1]!
-      if (CARD_ONLY.includes(ch)) expect(head, ch).toMatch(/fromTerm\(e\)/)
-      else expect(head, ch).toMatch(/fromTerm\(e\)|fromPanel\(e\)/)
-      expect(head, ch).not.toMatch(CARD_ONLY.includes(ch) ? /fromPanel\(e\)/ : /^$/)
-    }
-    expect(main).toMatch(/const fromPanel = \(e[^)]*\) => fromTerm\(e\) \|\| Boolean\(win && e\.sender === win\.side\.webContents/)
+    for (const p of parts) expect(p.split('\n').slice(0, 4).join('\n')).toContain('fromTerm(e)')
     // the team page reaches the person's rules (list, remove; never an add), the chip, the composer's place, the folder
-    // panel, a run's output and the linked folder's Claude Code sessions (read-only); never a run's input
+    // panel and a run's output; never a run's input
     // (e-terminal-guard.test.ts: none of them answers)
-    expect([...new Set(main.match(/bridge:term[\w-]*/g))].sort()).toEqual(['bridge:terminal-auto-mode', 'bridge:terminal-chip', 'bridge:terminal-claude-link', 'bridge:terminal-claude-open', 'bridge:terminal-claude-recent', 'bridge:terminal-claude-sessions', 'bridge:terminal-claude-summary', 'bridge:terminal-claude-summary-by-id', 'bridge:terminal-composer', 'bridge:terminal-output', 'bridge:terminal-panel', 'bridge:terminal-remove-rule', 'bridge:terminal-rules'])
+    expect([...new Set(main.match(/bridge:term[\w-]*/g))].sort()).toEqual(['bridge:terminal-auto-mode', 'bridge:terminal-chip', 'bridge:terminal-composer', 'bridge:terminal-output', 'bridge:terminal-panel', 'bridge:terminal-remove-rule', 'bridge:terminal-rules'])
   })
   test("the card's page has the app's own CSP: no inline styles, scripts 'self'", () => {
     expect(main).not.toContain('TERM_CSP')
