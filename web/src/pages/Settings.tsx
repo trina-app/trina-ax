@@ -306,7 +306,7 @@ function Profile() {
               </PhoneSection>
             </>
           ) : (
-          <SettingsGroup testId="profile-fields">
+          <SettingsGroup testId="profile-field-group">
           <Row label={t('profile.photo')} hint={photoNote ?? t('profile.photoHint')} hintId={`${ids}-photo-hint`} hintError={!!photoNote} framed quietHint>
             <div className="flex items-center gap-3">
               {previewUrl ? (

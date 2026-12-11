@@ -28,7 +28,7 @@ test('a member who may not pick: no picker, plain retry only, no own default, an
   await expect(page.getByTestId('assistant-message')).toHaveCount(1)
   await expect(lastAnswer(page)).toHaveAttribute('data-status', 'error')
   await page.goto('/settings/profile')
-  await expect(page.getByRole('heading', { name: '테마' })).toBeVisible()
+  await expect(page.getByTestId('profile-locale')).toBeVisible()
   await expect(page.getByTestId('my-engine')).toHaveCount(0)
   await expect(page.getByText('새 채팅에 쓸 AI')).toHaveCount(0)
   expect((await engineRequests(page)).filter((r) => r.user === 'bob')).toEqual([])

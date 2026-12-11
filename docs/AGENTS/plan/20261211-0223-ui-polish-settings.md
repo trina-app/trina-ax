@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-11 02:23
 - Branch: `t3/polish-settings-appearance`
-- Status: in progress
+- Status: done
 - Where: web/ (settings, chat column) and shared/src/api (one new pref). Why: the settings half of the visual audit's
   left-over items (decision [20261209-ui-polish-t3-chrome](../../decisions/20261209-ui-polish-t3-chrome.md), "Left for later").
 - Version impact: minor (a visible UI change and one new optional account preference, `chatWidth`; older servers and
@@ -63,4 +63,16 @@ settings, appearance, text-size, phone-settings and a11y e2e specs (compared wit
 
 ## Result
 
-(filled in at the end)
+Built as planned: `SettingsGroup` and the grouped `SettingRow` layout, the 화면 page (`components/settings/Appearance.tsx`)
+with `ThemeCards` and the text size moved out of the profile, and `chatWidth` (`lib/chatWidth.ts`, `--chat-max` /
+`--chat-col`). Differences from the plan:
+
+- The chat width row is not shown on a phone (its chat is narrower than either width).
+- The language and the AI for new chats share one group on the profile (rows, the select on the right); the old
+  stacked "AI / 생각하는 깊이" fields became one row each.
+- The shared API change asked for a Chrome extension bump (`chrome:check`): 0.16.17, patch.
+- The user guide (docs/guide/guide.html) now sends theme and text size to 화면.
+- Tests that wait for an animation before axe (the account menu's open, the theme's colour change on a phone) were
+  flaky under load, not wrong: they now wait for `getAnimations()` to finish.
+
+PR: see the pull request that links this plan.
