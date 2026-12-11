@@ -417,7 +417,7 @@ describe('where it may not post', () => {
     // the reason, when reached anyway
     const off = postToRoomOff({ restricted: false, templateRun: false, rt: h.rt() as never, spec: { clientKind: 'schedule', chatId, locale: 'ko' } as never })
     expect(off!.text).toContain('Nothing was posted: a scheduled run has nobody to answer the card')
-    expect(off!.text).toContain('"대화에 보내기"')
+    expect(off!.text).toContain('"대화방에 보내기"')
   })
 
   test('a confidential chat: not offered, and refused with the reason when it turned confidential during the answer', async () => {

@@ -8735,6 +8735,8 @@ export const zh: Record<MessageKey, string> = {
   "chat.group.notifyDefault": "默认",
   "chat.group.reply": "回复",
   "chat.comments.count": "{n, plural, one {#条评论} other {#条评论}}",
+  // "이 채팅의 댓글": under an answer's two newest comments, the rest; a click opens that answer's comments
+  "chat.comments.more": "再看 {n} 条评论",
   "chat.comments.new": "{n}条新",
   "chat.comments.add": "评论",
   "chat.comments.title": "评论",

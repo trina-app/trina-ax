@@ -1244,10 +1244,12 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
         {/* the work card where it cannot float (or folded): a popover, a phone's sheet (a phone's group chat: from its ⋯) */}
         {workData && !workFloating && !phoneGroup && <WorkCardButton data={workData} phone={phone} canFloat={workCanFloat} onUnfold={() => setWorkFolded(false)} />}
         {/* one tap to who sees it (its creator's Share is in that dialog) */}
-        {phoneGroup && stack && <PeopleStack people={stack} here={hereRings} onOpen={openWho ?? (() => setMembers(true))} testId="chat-header" />}
+        {/* (a little room after the title and its bell-off mark: the faces' button reaches 4 px out on each side) */}
+        {phoneGroup && stack && <span className="ml-1 flex shrink-0"><PeopleStack people={stack} here={hereRings} onOpen={openWho ?? (() => setMembers(true))} testId="chat-header" /></span>}
+        {/* (22 px dots, as the admin bars' ⋯: at 18 px a phone's ⋯ beside the faces read as nothing, QA 12-11) */}
         {phoneGroup && (
           <IconButton label={t('common.more')} onClick={() => setMoreAsk((n) => n + 1)} className="size-11 shrink-0" data-testid="chat-more">
-            <Ellipsis size={18} aria-hidden />
+            <Ellipsis size={22} aria-hidden />
           </IconButton>
         )}
         {sendingLatest && <ShareToRoom chatId={chatId} messageId={sendingLatest.id} answer={sendingLatest.content} roomId={sideRoomId ?? undefined} onClose={() => setSendingLatest(null)} />}

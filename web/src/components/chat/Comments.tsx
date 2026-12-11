@@ -132,13 +132,15 @@ export function ChatCommentsCard({ items, onOpen, meId, mentionedOf }: { items: 
 
 /** One answer's comments (or the chat's: `answer` null) with their box. `writable`: I may comment now; `people`: who "@"
  * may mention (the people who see the chat). In a room's thread (rooms/ThreadPanel.tsx): `answerId` names the answer
- * (the room has no ViewMessage of it), `head` replaces the header and `top` (the answer card) goes above the comments. */
-export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, meId, people, writable, mentionedOf, onClose }: {
+ * (the room has no ViewMessage of it), `head` replaces the header, `top` (the answer card) goes above the comments and
+ * `placeholder` is the room thread's own words for the box ("답글 남기기": it reads as a reply there). */
+export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, placeholder: placeholderIn, meId, people, writable, mentionedOf, onClose }: {
   chat: Pick<Chat, 'id'>
   answer: ViewMessage | null
   answerId?: string
   head?: ReactNode
   top?: ReactNode
+  placeholder?: string
   meId: string
   people: readonly UserRef[]
   writable: boolean
@@ -148,6 +150,7 @@ export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, m
   const t = useT()
   const chatId = chat.id
   const answerId = answerIdIn ?? answer?.id ?? null
+  const placeholder = placeholderIn ?? t('chat.comments.placeholder')
   const all = usePeopleMessages((s) => s.byChat[chatId]?.items)
   const items = useMemo(() => commentsOf(all ?? [], answerId), [all, answerId])
   const runItems = useMemo(() => items.map((p) => ({ ...p, authorKind: 'user' as const })), [items])
@@ -222,9 +225,10 @@ export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, m
         </div>
       </div>
       {writable && (
-        <div className={clsx('shrink-0 pb-[var(--box-bottom)]', composerInset)} data-testid="comments-foot">
-          <Composer draftId={`${chatId}:comments:${answerId ?? 'chat'}`} ensureChat={async () => chatId} running={false} onSend={send} onStop={async () => {}} engine={{ engine: undefined, model: undefined, effort: null }} placeholder={t('chat.comments.placeholder')}
-            group={{ people, meId, comment: true, placeholder: t('chat.comments.placeholder') }} />
+        // (a bottom bar: a toast such as "보냈어요" sits above the box, never over it)
+        <div className={clsx('shrink-0 pb-[var(--box-bottom)]', composerInset)} data-bottom-bar data-testid="comments-foot">
+          <Composer draftId={`${chatId}:comments:${answerId ?? 'chat'}`} ensureChat={async () => chatId} running={false} onSend={send} onStop={async () => {}} engine={{ engine: undefined, model: undefined, effort: null }} placeholder={placeholder}
+            group={{ people, meId, comment: true, placeholder }} />
         </div>
       )}
     </div>
@@ -244,8 +248,9 @@ export function mentionIdsIn(text: string, people: readonly UserRef[], meId: str
   return out
 }
 
-/** "이 채팅의 댓글": every comment I see grouped by answer (the chat's own as one group), the newest group first; a click
- * goes to that answer and opens its comments. */
+/** "이 채팅의 댓글": every comment I see grouped by answer (the chat's own as one group), the newest group first, each
+ * with its two newest comments and "N개 더 보기" for the rest (the mockup); a click goes to that answer and opens its
+ * comments. */
 export function AllComments({ chatId, answers, onPick, onClose, meId, mentionedOf }: { chatId: string; answers: readonly ViewMessage[]; onPick: (answerId: string | null) => void; onClose: () => void; meId: string; mentionedOf: (ids: readonly string[]) => { id: string; name: string }[] }) {
   const t = useT()
   const nameOf = useNameOf()
@@ -277,6 +282,8 @@ export function AllComments({ chatId, answers, onPick, onClose, meId, mentionedO
                       <span className="font-medium">{nameOf(p.author) ?? p.author?.name}</span> <CommentPreview p={p} mentioned={mentionedOf(p.mentions)} meId={meId} />
                     </span>
                   ))}
+                  {/* the rest behind the click: it opens that answer's comments (the whole button does) */}
+                  {ps.length > 2 && <span className="mt-1 block text-xs font-medium text-accent-text" data-testid="all-comments-more">{t('chat.comments.more', { n: ps.length - 2 })}</span>}
                 </button>
               </li>
             )

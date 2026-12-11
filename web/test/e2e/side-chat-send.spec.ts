@@ -122,7 +122,7 @@ test('an answer about a message goes to its thread with one click; 보기 opens 
   await audit(page, 'the control')
   // ▾: one item, the room
   await answer.getByTestId('send-here-more').click()
-  await expect(page.getByRole('menuitem')).toHaveText(['대화에 보내기'])
+  await expect(page.getByRole('menuitem')).toHaveText(['대화방에 보내기'])
   await shot(page, 'menu')
   await page.keyboard.press('Escape')
   await expect(page.getByRole('menuitem')).toHaveCount(0)
@@ -172,7 +172,7 @@ test('an older side chat (a quote without its thread): the room only', async ({ 
   // what an older app sent: the message quoted, no thread in its header
   const { shares, side } = await open(page, { ask: false, question: `> 벤 · 2026. 11. 5. 오후 6:01\n> ${ASKED}\n\n한 줄로 정리해 줘` })
   const answer = lastAnswer(side)
-  await expect(answer.getByTestId('send-here-room')).toHaveText('대화에 보내기')
+  await expect(answer.getByTestId('send-here-room')).toHaveText('대화방에 보내기')
   await expect(answer.getByTestId('send-here-thread')).toHaveCount(0)
   await expect(answer.getByTestId('send-here-more')).toHaveCount(0)
   await answer.getByTestId('send-here-room').click()
@@ -189,7 +189,7 @@ test.describe('a phone (390 px)', () => {
     await expect(answer.getByTestId('send-here-thread')).toBeVisible()
     await shot(page, 'control')
     await answer.getByTestId('send-here-more').click()
-    await expect(page.getByRole('menuitem')).toHaveText(['대화에 보내기'])
+    await expect(page.getByRole('menuitem')).toHaveText(['대화방에 보내기'])
     await shot(page, 'menu')
     await page.keyboard.press('Escape')
     await answer.getByTestId('send-here-thread').click()

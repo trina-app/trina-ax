@@ -8807,6 +8807,8 @@ export const id: Record<MessageKey, string> = {
   "chat.group.notifyDefault": "Bawaan",
   "chat.group.reply": "Balas",
   "chat.comments.count": "{n} komentar",
+  // "이 채팅의 댓글": under an answer's two newest comments, the rest; a click opens that answer's comments
+  "chat.comments.more": "{n} komentar lainnya",
   "chat.comments.new": "{n} baru",
   "chat.comments.add": "Komentari",
   "chat.comments.title": "Komentar",

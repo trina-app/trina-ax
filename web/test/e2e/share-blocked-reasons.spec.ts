@@ -122,7 +122,7 @@ test('Korean, light and dark, at 1440 and 390: the side chat header and the reas
       if (width === 1440) {
         await expect(p.getByTestId('chat-who-sees')).toHaveText('#Design의 옆 채팅이에요')
         await expect(p.getByTestId('chat-share')).toHaveText('방 사람에게 공유')
-        await expect(p.getByTestId('chat-send-latest')).toHaveText('대화에 보내기')
+        await expect(p.getByTestId('chat-send-latest')).toHaveText('대화방에 보내기')
       } else await expect(p.getByTestId('chat-share')).toBeVisible()
       expect(await noSideScroll(p)).toBe(true)
       await shot(p, `side-header-${tag}`)
