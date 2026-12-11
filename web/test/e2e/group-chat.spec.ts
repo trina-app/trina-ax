@@ -12,7 +12,16 @@ import { DICTS } from '../../src/i18n'
 
 const H = { [CSRF_HEADER]: '1' }
 const BOB = { username: 'bob', password: 'bob password 1' }
-const shot = async (page: Page, name: string) => { if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/${name}.png` }) }
+/** a screenshot in light and in dark (SHOTS_DIR only) */
+const shot = async (page: Page, name: string) => {
+  if (!process.env.SHOTS_DIR) return
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.waitForTimeout(250)
+    await page.screenshot({ path: `${process.env.SHOTS_DIR}/${name}-${scheme}.png` })
+  }
+  await page.emulateMedia({ colorScheme: 'light' })
+}
 
 async function audit(page: Page, where: string) {
   const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).exclude('iframe').analyze()
@@ -63,6 +72,7 @@ async function openComments(page: Page, answer: Locator, phone: boolean) {
     await page.waitForTimeout(450)
     // the sheet in the mockup's words: 댓글 달기 · 복사 · 다시 만들기 (QA 12-11)
     await expect(page.getByRole('menuitem')).toHaveText(['댓글 달기', '복사', '다시 만들기'])
+    await shot(page, 'comments-390-sheet')
     await page.getByTestId('answer-sheet-comment').click()
   } else {
     // 댓글 달기 is in sight without a hover (QA 12-11)
