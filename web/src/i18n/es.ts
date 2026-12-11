@@ -6708,6 +6708,7 @@ export const es: Record<MessageKey, string> = {
   "chat.roomShare.stopped": "Ahora solo usted puede verlo",
   "chat.roomShare.who": "{room} · {n, plural, one {# persona} other {# personas}}",
   "chat.roomShare.thisRoom": "esta conversación",
+  "chat.roomShare.thatRoom": "esa conversación",
   "chat.roomShare.changed": "El chat cambió mientras tanto. Revise lo de abajo y pulse Compartir de nuevo.",
   "shareIn.title": "Compartir",
   "shareIn.ask": "Preguntar a {ai}",

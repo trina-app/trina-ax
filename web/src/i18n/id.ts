@@ -6752,6 +6752,7 @@ export const id: Record<MessageKey, string> = {
   "chat.roomShare.stopped": "Sekarang hanya Anda yang bisa melihatnya",
   "chat.roomShare.who": "{room} · {n} orang",
   "chat.roomShare.thisRoom": "percakapan ini",
+  "chat.roomShare.thatRoom": "percakapan itu",
   "chat.roomShare.changed": "Obrolan berubah sementara itu. Periksa di bawah dan tekan Bagikan lagi.",
   "shareIn.title": "Bagikan",
   "shareIn.ask": "Tanya {ai}",

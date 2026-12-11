@@ -9980,14 +9980,14 @@ export class MockServer {
         if (p?.folderPath.startsWith('users/')) no(409, 'project_personal', '개인 프로젝트의 채팅은 나만 봐요. 다른 사람과 공유하려면 채팅을 프로젝트 밖으로 옮겨 주세요.')
         no(409, 'share_people_in_project', '프로젝트에 있는 채팅은 프로젝트 멤버와 공유돼요.')
       }
-      if (c.body.room && !chat.sideRoomId) no(400, 'room_only_side_chat', '방 사람에게 공유는 대화 옆에서 연 채팅만 할 수 있어요.')
+      if (c.body.room && !chat.sideRoomId) no(400, 'room_only_side_chat', '대화의 사람에게 공유는 대화 옆에서 연 채팅만 할 수 있어요.')
       if (chat.sideRoomId) {
         // a side chat: its room's people only (server/src/chat/people-share.ts room mode)
         if ((c.body.subjects as unknown[]).length) no(409, 'side_chat', '대화 옆에서 연 채팅은 그 대화의 사람에게만 공유할 수 있어요.')
         const ps0 = this.peopleShared.get(chat.id)
         const people = this.sideRoomPeople(chat.sideRoomId)
         if (c.body.room) {
-          if (!people) no(409, 'side_chat_room_gone', '이 옆 채팅의 방에 더 이상 있지 않아서 방 사람에게 공유할 수 없어요.')
+          if (!people) no(409, 'side_chat_room_gone', '이 옆 채팅의 대화에 더 이상 있지 않아서 그 대화의 사람에게 공유할 수 없어요.')
           if (ps0?.room) return dry ? { check: { added: 0, memoryAnswers: 0, fileAnswers: 0, accountAnswers: 0, places: [], otherPlaces: false, roomsUnseen: false, unchecked: 0 }, previewKey: '' } : { status: 'saved', chat: this.sharedView(chat, c.user)!, audience: audienceOf(chat, c.user) }
           if (this.allConfidential || chat.confidential) no(409, 'safe_ops', '팀의 보안 설정 때문에 지금은 채팅을 새로 공유할 수 없어요.')
           const gained = people!.filter((id) => id !== c.user.id)

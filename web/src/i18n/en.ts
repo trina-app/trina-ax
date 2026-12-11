@@ -6754,6 +6754,7 @@ export const en: Record<MessageKey, string> = {
   "chat.roomShare.stopped": "Only you can see it now",
   "chat.roomShare.who": "{room} · {n, plural, one {# person} other {# people}}",
   "chat.roomShare.thisRoom": "this conversation",
+  "chat.roomShare.thatRoom": "that conversation",
   "chat.roomShare.changed": "The chat changed in the meantime. Check what's below and press Share again.",
   "shareIn.title": "Share",
   "shareIn.ask": "Ask {ai}",

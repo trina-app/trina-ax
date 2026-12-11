@@ -6708,6 +6708,7 @@ export const ja: Record<MessageKey, string> = {
   "chat.roomShare.stopped": "自分だけが見られるようになりました",
   "chat.roomShare.who": "{room} · {n, plural, one {#人} other {#人}}",
   "chat.roomShare.thisRoom": "このトーク",
+  "chat.roomShare.thatRoom": "そのトーク",
   "chat.roomShare.changed": "その間にチャットが変わりました。下の内容を確認して、もう一度共有を押してください。",
   "shareIn.title": "共有",
   "shareIn.ask": "{ai}に聞く",
