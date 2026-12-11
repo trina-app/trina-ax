@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-11
 - Branch: `fix/duplicate-connector-rows`
-- Status: in progress
+- Status: done
 - Where: server/src/integrations/connections, server/src/chat/connect-service.ts, web/src (connector lists). Why: the
   connection rules and the lists that show them live there (see docs/REPOSITORY-RULES.md)
 - Version impact: patch: a bug fix in how a team connection is added and shown; no new setting, API or migration
@@ -50,4 +50,9 @@ No migration. Teams with two working connections at one address are not touched.
 
 ## Result
 
-(at the end)
+Built as planned. Server: `service.ts` `noDeadTwin` (team create refused at the address of a broken team connection,
+409 with its id). AI: `connect-service.ts` `another` keeps broken ones as "the same", and a broken key connection of a
+service that signs in gets a plain refusal naming Admin. Web: `twinLines` in Admin › Connected apps and Settings ›
+Connectors (own and team lists). Delete already worked for both kinds of leftover (a team key connection, a failed team
+program): covered by the new lifecycle test and connector-srt's program removal tests. Tests:
+connect-lifecycle (new case), web connector-twin-lines, ten connection test files (238 pass), check:prepush OK.
