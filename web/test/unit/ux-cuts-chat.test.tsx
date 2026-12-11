@@ -75,6 +75,15 @@ test('a chat shared with people (one I only see too): 링크 복사 is in the wh
   expect(ids).toContain('chat-hide')
 })
 
+test('no faces in the header (every chat confidential): 볼 수 있는 사람 is in ⋯, and 링크 복사 stays', async () => {
+  const people = { by: { id: 'ben', name: 'Ben' }, audience: 3, answering: null, mine: false, canDelete: false, kind: 'people' as const }
+  let opened = 0
+  const got = await menu(<ChatTitleMenu chat={chat({ projectId: null, shared: people } as Partial<Chat>)} title="Plan" whoSees={{ label: ko('chat.whoSeesMenu', { n: 3 }), onOpen: () => opened++ }} onHide={() => {}} />)
+  expect(got).toContainEqual(['chat-who-sees-item', ko('chat.whoSeesMenu', { n: 3 })])
+  expect(got.map((x) => x[0])).toContain('chat-copy-link')
+  expect(opened).toBe(0)
+})
+
 const summary = (saved: FileChangeSummary['saved'], o: Partial<FileChangeSummary> = {}): FileChangeSummary => ({ saved, conflicts: [], rejected: [], ...o }) as FileChangeSummary
 const P = 'users/alex/Artifacts/KPI 대시보드.tboard'
 test('"파일 N개 저장": left out only when each file is new and has its card', () => {

@@ -4,6 +4,8 @@
 // the title is a menu even when the person may change nothing; a chat shared with people has it in the who-sees dialog its
 // header's faces open instead (Chat.tsx `linkInShare`). No "상단에 고정" here: pinning is the chat list's ··· and long
 // press (chat/chatMenuItems.tsx), and no "볼 수 있는 사람": the header's faces open it (docs/decisions/20261212-ux-cuts-chat.md).
+// Where a phone's group chat shows no faces (a server where every chat is confidential reads none), its ⋯ keeps
+// "볼 수 있는 사람" and "링크 복사" so both still have a way in.
 // A shared project chat (docs/DECISIONS.md "Shared project chats") offers only what the person may do: rename for its
 // creator, delete for its creator or a project editor, never a move (it stays in its project) and never a share (it is
 // shared). With nothing to offer the title is a plain heading. A shared chat also offers "Continue in a chat only you
@@ -33,13 +35,16 @@ import { useForkItems } from './forkItems'
 
 type MenuChat = Pick<Chat, 'projectId'> & Partial<Pick<Chat, 'id' | 'title' | 'shared' | 'confidential' | 'deletedAt' | 'sideRoomId' | 'schedule' | 'muted' | 'notifyLevel' | 'forkParents'>>
 
-export function ChatTitleMenu({ chat, title, more, linkInShare = false, onComments, commentsCount, files, onNotify, onMute, onRename, onMove, onDelete, onFork, onDetach, onHide, onLeave, onRoom, project }: { chat: MenuChat; title: string
+export function ChatTitleMenu({ chat, title, more, linkInShare = false, onComments, commentsCount, files, onNotify, onMute, onRename, onMove, onDelete, onFork, onDetach, onHide, onLeave, onRoom, whoSees, project }: { chat: MenuChat; title: string
   /** a phone: the chat's project (the header has no crumb there, QA 12-11: "QA Wa…" left the title no room) */
   project?: { name: string; onOpen: () => void }
   /** a phone's group chat: the header's ⋯ opens this menu, the title is plain words (components/TitleMenu.tsx `more`) */
   more?: { request: number; back: () => void }
   /** that ⋯'s "대화 열기": its project's chat room (who sees the chat: the header's faces) */
   onRoom?: () => void
+  /** "볼 수 있는 사람 · N명" (the who-sees dialog, or a project's members): only where the header shows no faces to open
+   * it (a server where every chat is confidential reads no faces), so there is always a way to it */
+  whoSees?: { label: string; onOpen: () => void }
   /** that ⋯ (no work card on a phone): "이 채팅의 댓글 (N)" ("이 채팅의 댓글" with none, never "(0)"), and "이 채팅의 파일 (N)"
    * when the chat has files (none: no entry). Another chat on a phone has the header's work card button instead */
   commentsCount?: number; files?: { n: number; onOpen: () => void }
@@ -66,6 +71,7 @@ export function ChatTitleMenu({ chat, title, more, linkInShare = false, onCommen
     ...(chat.id && !linkInShare ? [menuItem(t, 'copyLink', { onSelect: () => void copyLink({ id: chat.id!, shared: chat.shared, projectId: chat.projectId, confidential: chat.confidential, deletedAt: chat.deletedAt, sideRoomId: chat.sideRoomId }), testId: 'chat-copy-link' })] : []),
     ...(appHref ? [menuItem(t, 'openInApp', { onSelect: () => { location.href = appHref }, testId: 'chat-open-in-app' })] : []),
     ...(onRename ? [menuItem(t, 'rename', { onSelect: onRename, testId: 'chat-rename' })] : []),
+    ...(whoSees ? [menuItem(t, 'members', { label: whoSees.label, onSelect: whoSees.onOpen, testId: 'chat-who-sees-item' })] : []),
     ...(onRoom ? [menuItem(t, 'openRoom', { onSelect: onRoom, testId: 'chat-room-item' })] : []),
     ...(project ? [menuItem(t, 'openProject', { label: t('chat.project.open', { name: project.name }), onSelect: project.onOpen, testId: 'chat-open-project' })] : []),
     ...(onMove ? [menuItem(t, 'move', { label: t(moveLabel(chat)), onSelect: onMove, testId: 'chat-project-move' })] : []),

@@ -7497,6 +7497,7 @@ export const ja: Record<MessageKey, string> = {
   "chat.share.title": "「{title}」を共有",
   "chat.share.add": "ユーザーやグループを追加",
   "chat.share.withAccess": "アクセスできるユーザー",
+  "chat.whoSeesMenu": "アクセスできるユーザー · {n}人",
   "chat.share.started": "このチャットを開始",
   "chat.share.note": "追加した人は最初からチャット全体を見られ、このチャットでAIに質問できます。",
   "chat.share.removeTip": "すでに見た内容は取り消せません。",

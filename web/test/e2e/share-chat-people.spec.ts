@@ -585,3 +585,31 @@ test.describe('a group chat\'s header: faces and one ⋯', () => {
     })
   }
 })
+
+// A server where every chat is confidential reads no faces (Chat.tsx: no mention-people read), so a phone's group chat
+// has no faces to tap: its ⋯ keeps 볼 수 있는 사람 and 링크 복사 then, a way to who sees it and to the link
+// (docs/decisions/20261212-ux-cuts-chat.md, review of #1415).
+test.describe('a phone group chat with no faces (every chat confidential)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' })
+  test('its ⋯ has 볼 수 있는 사람 and 링크 복사, and who sees it opens', async ({ page, browser }) => {
+    await reset(page)
+    await signIn(page)
+    const w = await world(page)
+    expect((await saveAudience(page, w.chatId, [{ subjectType: 'user', subjectId: 'bob' }, { subjectType: 'user', subjectId: 'sora' }])).ok()).toBeTruthy()
+    expect((await page.request.post('/__test/confidential', { data: { all: true } })).ok()).toBeTruthy()
+    const ctx = await browser.newContext({ baseURL: test.info().project.use.baseURL, locale: 'ko-KR', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' })
+    const bob = await ctx.newPage()
+    await signIn(bob, BOB)
+    await bob.goto(`/c/${w.chatId}`)
+    const bar = bob.getByTestId('chat-bar')
+    await expect(bar.getByTestId('chat-more')).toBeVisible()
+    await expect(bar.getByTestId('chat-header-face')).toHaveCount(0)
+    await bar.getByTestId('chat-more').click()
+    await expect(bob.getByTestId('chat-who-sees-item')).toHaveText(/볼 수 있는 사람 · 3명/)
+    await expect(bob.getByTestId('chat-copy-link')).toBeVisible()
+    if (process.env.UXCUTS_SHOTS) await bob.screenshot({ path: `${process.env.UXCUTS_SHOTS}/a-no-faces-more-390.png` })
+    await bob.getByTestId('chat-who-sees-item').click()
+    await expect(bob.getByTestId('chat-share-copy-link')).toBeVisible()
+    await ctx.close()
+  })
+})

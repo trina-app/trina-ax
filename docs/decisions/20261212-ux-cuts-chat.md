@@ -14,7 +14,8 @@
   the chat list's ··· and long press (components/chat/chatMenuItems.tsx), for anyone who sees the chat. It has no
   볼 수 있는 사람: the header's faces open the same dialog. 링크 복사 is not in it wherever the faces open the who-sees
   dialog, which has 링크 복사 (any chat shared with people, also one I only see); a project chat, whose faces open the
-  project's members, keeps it. 나만 보는 새 채팅에서 이어 하기 stays. A phone project chat's ⋯ reads 이 채팅의 댓글 (N) ·
+  project's members, keeps it. Where the header has no faces to tap (a phone's group chat on a server where every chat is
+  confidential reads none), the ⋯ keeps 볼 수 있는 사람 and 링크 복사, so both still have a way in. 나만 보는 새 채팅에서 이어 하기 stays. A phone project chat's ⋯ reads 이 채팅의 댓글 (N) ·
   이 채팅의 파일 (N) (only with files) · 알림 설정 · 링크 복사 · 이름 바꾸기 · '…' 프로젝트 열기 · 대화 열기 · 나만 보는 새
   채팅에서 이어 하기 · ── · 숨기기 / 삭제 (rooms are 대화, Trina chats 채팅).
 - **Rule: a phone answer's row.** On a touch screen under 768 px the answer's row shows 복사 and a ⋯ that opens the same

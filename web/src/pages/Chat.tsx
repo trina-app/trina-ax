@@ -1253,12 +1253,15 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
               title={title}
               project={phone && crumbProject ? { name: crumbProject.name, onOpen: () => navigate(`/projects/${crumbProject.id}`) } : undefined}
               {...(phoneGroup ? { more: { request: moreAsk, back: () => document.querySelector<HTMLElement>('[data-testid="chat-more"]')?.focus() } } : {})}
-              // a phone's group chat: its project's room in its ⋯ (who sees it: the header's faces)
+              // a phone's group chat: its project's room in its ⋯ (who sees it: the header's faces; without faces to tap,
+              // a server where every chat is confidential, "볼 수 있는 사람" here)
+              whoSees={phoneGroup && openWho && !stack ? { label: shared!.audienceHidden ? t('chat.share.withAccess') : t('chat.whoSeesMenu', { n: shared!.audience }), onOpen: openWho } : undefined}
               onRoom={phoneGroup && projectRoom.on ? () => void projectRoom.open() : undefined}
               // a chat shared with people (mine or one I only see): the header's faces open its who-sees dialog, and
               // "Copy link" is there (one place for it); a project chat's faces open its members, so it stays in ⋯.
               // No pin here: the chat list's ··· and long press have it (docs/decisions/20261212-ux-cuts-chat.md)
-              linkInShare={people}
+              // (only where the header has a way to that dialog: a phone's group chat shows no faces when none were read)
+              linkInShare={people && !!openWho && !(phoneGroup && !stack)}
               // after the title menu has closed and given the keyboard back (a menu opened in the same moment closes with it)
               // (only a group chat; a room's side chat keeps its Mute)
               onNotify={groupView ? () => requestAnimationFrame(() => setNotifyAsk((n) => n + 1)) : undefined}
