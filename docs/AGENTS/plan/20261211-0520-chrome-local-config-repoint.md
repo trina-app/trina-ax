@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-11 05:20
 - Branch: `fix/chrome-local-config-repoint`
-- Status: in progress
+- Status: done
 - Where: chrome-extension/local (the local program). Why: the helper's setup and the MCP start live there (see
   docs/REPOSITORY-RULES.md)
 - Version impact: patch (a bug fix in the local program; it ships with the next `chrome-v` tag, whose version on dev,
@@ -35,8 +35,10 @@ own folder (`baseFor(home)`: ~/.trina-chrome, %LOCALAPPDATA%\trina-chrome) or is
 helper answers "nothing set up" and changes nothing; the MCP still serves. `install` / `setup` are unchanged (they copy
 the program into the person's folder and register that path, honouring CODEX_HOME and CLAUDE_CONFIG_DIR via the
 inherited environment).
-Out: `local.uninstall` from a copy (it already reads the copy's own home, finds nothing of the person's, and removes
-only the copy's folder).
+Also in (review): `uninstall` from a copy (the CLI, or `local.uninstall` on Windows / with CODEX_HOME in Chrome's
+environment) removes only an AI-app entry that is exactly the copy, and not the person's skill; the MCP start of a copy
+does not refresh the person's skills; `ownInstall` compares paths resolved through links (a symlinked HOME is still
+the person's own install).
 
 ## Steps
 
@@ -62,4 +64,7 @@ on purpose from elsewhere (QA) no longer self-registers: QA registers it by hand
 
 ## Result
 
-(filled in at the end)
+`ownInstall` in paths.ts gates host.ts `local.setupApps`, main.ts `mcp` (registerHost, refreshSkills) and install.ts
+`uninstall`. Tests in tests/unit/chrome-local-host.test.ts reproduce the QA case (a copy's `local.setupApps` ran
+`codex mcp remove/add` with the copy's path; now nothing) and the copy's uninstall. typecheck, chrome-local unit tests
+and check:prepush (Bun 1.3.12) pass.

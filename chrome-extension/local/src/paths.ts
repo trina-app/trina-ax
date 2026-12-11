@@ -68,8 +68,14 @@ export function pathsOfProgram(execPath: string = process.execPath, sys: Sys = s
 export function ownInstall(p: Pick<Paths, 'base' | 'packaged'>, home: string = os.homedir(), sys: Sys = sysOf(), env: NodeJS.ProcessEnv = process.env): boolean {
   if (p.packaged) return true
   const x = sys === 'win32' ? path.win32 : path.posix
-  const a = x.resolve(p.base)
-  const b = x.resolve(baseFor(home, sys, env))
+  // the running program's path comes resolved through links (/tmp → /private/tmp, a linked HOME, a junction), HOME as set
+  const real = (f: string) => {
+    if (sys !== sysOf()) return x.resolve(f)
+    try { return fs.realpathSync.native(f) } catch { /* not made yet */ }
+    try { return x.join(fs.realpathSync.native(x.dirname(f)), x.basename(f)) } catch { return x.resolve(f) }
+  }
+  const a = real(p.base)
+  const b = real(baseFor(home, sys, env))
   return sys === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 }
 

@@ -84,7 +84,7 @@ async function main() {
       if (sys !== 'win32' && fs.existsSync(paths.program) && ownInstall(paths, home, sys)) try { registerHost({ env, ids, paths }) } catch { /* the tools say what is missing */ }
       if (sys === 'win32') removeOldCopies(paths.bin)
       // our skills follow the program's version (only an unchanged one of ours; docs/decisions/20261206-chrome-agent-skill.md)
-      try { if (!skillRefused(paths)) refreshSkills(home, process.env, sys, VERSION) } catch { /* the old guide stays */ }
+      try { if (!skillRefused(paths) && ownInstall(paths, home, sys)) refreshSkills(home, process.env, sys, VERSION) } catch { /* the old guide stays */ }
       runMcp({ paths, env, ids }, { stdin: process.stdin, stdout: process.stdout, exit: (c) => process.exit(c) })
       return
     case 'install': {

@@ -12,7 +12,8 @@ import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
 import { CHROME_LOCAL_PROTOCOL, LOCAL_RUN_PREFIX, protocolsMeet } from '@mycel/shared/chrome-local'
 import { admitFromSession, allowedCaller, runHost } from '../../chrome-extension/local/src/host'
 import { clientName, LocalMcp, matchProfile, STOPPED_TEXT } from '../../chrome-extension/local/src/mcp'
-import { ownInstall, pathsFor, pathsOfProgram } from '../../chrome-extension/local/src/paths'
+import { ownInstall, pathsFor, pathsOfProgram, sysOf } from '../../chrome-extension/local/src/paths'
+import { uninstall } from '../../chrome-extension/local/src/install'
 import { frame, FrameReader, LineReader } from '../../chrome-extension/local/src/native-io'
 import { TOOLS } from '../../chrome-extension/local/src/tools'
 
@@ -286,5 +287,44 @@ describe('ownInstall', () => {
     const env = { LOCALAPPDATA: 'C:\\Users\\Kim\\AppData\\Local' }
     expect(ownInstall({ base: 'c:\\users\\kim\\appdata\\local\\TRINA-CHROME' }, 'C:\\Users\\Kim', 'win32', env)).toBe(true)
     expect(ownInstall({ base: 'D:\\qa\\trina-chrome' }, 'C:\\Users\\Kim', 'win32', env)).toBe(false)
+  })
+})
+
+describe('ownInstall through links, and a copy\'s uninstall', () => {
+  test('a HOME given through a symlink is still the person\'s own folder', () => {
+    const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tch-link-')))
+    try {
+      const realHome = path.join(tmp, 'real')
+      fs.mkdirSync(path.join(realHome, '.trina-chrome', 'bin'), { recursive: true })
+      fs.symlinkSync(realHome, path.join(tmp, 'link'))
+      // the program's own path comes resolved; HOME as it was set
+      const p = pathsOfProgram(path.join(realHome, '.trina-chrome', 'bin', 'trina-chrome'), 'darwin', path.join(tmp, 'link'))!
+      expect(ownInstall(p, path.join(tmp, 'link'), sysOf())).toBe(true)
+      expect(ownInstall(p, path.join(tmp, 'other'), sysOf())).toBe(false)
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
+  })
+
+  test('uninstall of a copy removes only an entry that is exactly that copy', () => {
+    const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tch-unc-')))
+    try {
+      const home = path.join(tmp, 'person')
+      const bin = path.join(tmp, 'bin')
+      fs.mkdirSync(path.join(home, '.codex'), { recursive: true })
+      fs.mkdirSync(bin)
+      fs.writeFileSync(path.join(bin, 'codex'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+      const real = pathsFor(home)
+      fs.writeFileSync(path.join(home, '.codex', 'config.toml'), `[mcp_servers.trina-chrome]\ncommand = "${real.program}"\nargs = ["mcp"]\n`)
+      const copy = pathsFor(path.join(tmp, 'qa', 'home'))
+      fs.mkdirSync(copy.bin, { recursive: true })
+      const calls: string[][] = []
+      const d = { paths: copy, env: { platform: 'darwin' as const, home, env: { PATH: bin }, overrides: false }, ids: [DEV], home, log: () => {}, extraBin: [bin], run: (f: string, a: string[]) => { calls.push([path.basename(f), ...a]); return true } }
+      uninstall(d)
+      expect(calls).toEqual([])
+      // the copy's own entry would go
+      fs.writeFileSync(path.join(home, '.codex', 'config.toml'), `[mcp_servers.trina-chrome]\ncommand = "${copy.program}"\nargs = ["mcp"]\n`)
+      fs.mkdirSync(copy.bin, { recursive: true })
+      uninstall(d)
+      expect(calls).toEqual([['codex', 'mcp', 'remove', 'trina-chrome']])
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
   })
 })
