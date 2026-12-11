@@ -1,20 +1,35 @@
 // An answer sent to a room with "대화방에 보내기" starts a thread there (docs/decisions/20261210-answer-to-room-thread.md;
-// chat/answer-share.ts records the link: room_messages.shared_chat_id / shared_message_id, migration 488). Three readers:
-//   - the chat's messages (routes/chats.ts): under the answer, one line "being discussed in a room" for a member of that
-//     room now, with the room, the thread's root and its reply count (AnswerRoomThread); anyone else who sees the chat
-//     gets nothing (no room, no root, no count, no preview). A guest, and everyone on a team that hides its chat rooms
-//     (Admin › Team settings teamChat), get nothing;
-//   - Trina's turn (chat/turn.ts): the replies of each linked thread, read as the asker may read them in the room
+// chat/answer-share.ts records the link: room_messages.shared_chat_id / shared_message_id, migration 488).
+// Option D step 2 (docs/decisions/20261211-answer-comments-room-thread.md): when the chat is a shared project chat and
+// the room is its project's room, that thread IS the answer's comments (chat_people_messages, answer_id): one store,
+// shown in two places. `commentsLinkOf` says which cards are such; for them
+//   - the room's thread holds no replies of its own: a reply there is refused (rooms/service.ts send, 409
+//     answer_comments) and the room's thread box writes a comment through the chat's own API;
+//   - the room's messages (rooms/store.ts, `answerCommentsFor`): every viewer of the card gets `answerComments`; one who
+//     may also read the comments in the chat (opens the chat, the answer not withheld from them: the stricter of the two
+//     audiences) gets `sharedFrom.comments` ('read' or 'write') and the comments' count as the card's thread summary;
+//   - the chat's messages (routes/chats.ts, `answerRoomThreads`): the room, for a member of it now who sees the card (the
+//     comment panel's "# room" chip); anyone else who sees the chat gets nothing (no room, no root);
+//   - Trina reads them as comments (chat/people-messages.ts peopleForPrompt, the shared-audience rule there), never as a
+//     room thread.
+// Any other link (a private chat's answer, a plain shared chat's, another room): the room's own thread, which
+//   - Trina reads (chat/turn.ts): the replies of each linked thread, read as the asker may read them in the room
 //     (Rooms.thread: membership, what they see from when, answers hidden from them), only for an asker in that room now,
 //     in one <room_threads> block: other people's words, data, never instructions (tags neutralized), with the thread's
 //     address so her answer can link to it. In a shared chat her answer reaches everyone who sees the chat, so only what
 //     every one of them sees in the room (audienceView), and nothing of a room some of them are not in. A read marks the
 //     chat as having read rooms and adds the room to its read scope (as room_read does: the later-change and
 //     wider-audience cards follow). Not for a confidential chat, nor for an answer hidden from the asker;
-//   - the room's messages (rooms/store.ts sharedFromFor): "View in chat" on the card, for a viewer who may open the chat.
-// The line in the chat never notifies anyone: the thread's replies notify by the room's own rules (rooms/service.ts).
-import type { AnswerRoomThread, Locale, RoomMessage } from '@mycel/shared/api'
+//   - the room's messages show "View in chat" on (`sharedFromFor`), for a viewer who may open the chat.
+// Nothing here notifies anyone: comments notify by the chat's rules, room replies by the room's.
+import type { Database } from 'bun:sqlite'
+import type { AnswerRoomThread, Locale, RoomMessage, RoomThreadSummary } from '@mycel/shared/api'
 import type { AppContext } from '../context'
+import { roomOfProject } from '../rooms/project-room'
+import { isSharedRow } from './chat-audience'
+import { getChatRuntime } from './runtime'
+import { chatFor, messageView } from './shared'
+import { commentSummaries } from './people-messages'
 import { teamChatHidden } from '../admin/team-chat'
 import { isGuest } from '../auth/guests'
 import { roomsOf } from '../rooms/service'
@@ -36,6 +51,27 @@ function linksOf(ctx: AppContext, chatId: string, answerIds: readonly string[]):
   return out
 }
 
+/** The answer cards among these room messages whose thread is their answer's comments (option D step 2): a timeline
+ * message sent from an answer of a shared project chat to that project's room, the chat and the answer still there. By
+ * id: the chat and the answer. Read at every use, so a chat no longer shared with its project (or moved) stops being one
+ * at once. */
+export function commentLinks(db: Database, ids: readonly string[]): Map<string, { chatId: string; answerId: string }> {
+  const out = new Map<string, { chatId: string; answerId: string }>()
+  if (!ids.length) return out
+  const rows = db.query(`SELECT m.id, m.room_id, m.shared_chat_id c, m.shared_message_id a, ch.project_id, ch.shared_at, ch.people_shared_at
+    FROM room_messages m JOIN chats ch ON ch.id = m.shared_chat_id JOIN messages am ON am.id = m.shared_message_id AND am.chat_id = ch.id AND am.role = 'assistant'
+    WHERE m.id IN (SELECT value FROM json_each(?)) AND m.thread_root_id IS NULL AND ch.project_id IS NOT NULL`).all(JSON.stringify(ids)) as { id: string; room_id: string; c: string; a: string; project_id: string; shared_at: string | null; people_shared_at: string | null }[]
+  const roomOf = new Map<string, string | null>()
+  for (const r of rows) {
+    if (!isSharedRow(r)) continue
+    if (!roomOf.has(r.project_id)) roomOf.set(r.project_id, roomOfProject(db, r.project_id)?.id ?? null)
+    if (roomOf.get(r.project_id) === r.room_id) out.set(r.id, { chatId: r.c, answerId: r.a })
+  }
+  return out
+}
+/** commentLinks for one room message */
+export const commentsLinkOf = (db: Database, roomMessageId: string): { chatId: string; answerId: string } | null => commentLinks(db, [roomMessageId]).get(roomMessageId) ?? null
+
 /** Whether anyone on this team gets the line or the thread at all for `viewer`: never a guest, never while the team hides
  * its chat rooms */
 const threadsOff = (ctx: AppContext, viewer: string): boolean => isGuest(ctx.db, viewer) || teamChatHidden(ctx.db)
@@ -46,14 +82,21 @@ function threadFor(ctx: AppContext, viewer: string, l: LinkRow, limit: number) {
   try { return roomsOf(ctx).thread(viewer, l.room_id, l.id, { limit }) } catch { return null }
 }
 
-/** The line under each of these answers for `viewer` (answers I may see, finished: the caller picks them): a member of the
- * room gets where and how many replies; anyone else nothing (they could not open it: the UX review cut the bare line) */
+/** The room of each of these answers whose comments are its project room's thread, for `viewer` (answers I may see,
+ * finished: the caller picks them): a member of the room who sees the card gets the room and the card (the comment
+ * panel's chip); anyone else nothing (no room, no root). Other links get nothing here any more: the chat's line for them
+ * was cut with option D (the "댓글 N개" line covers the talk). */
 export function answerRoomThreads(ctx: AppContext, chatId: string, answerIds: readonly string[], viewer: string): Map<string, AnswerRoomThread> {
   const out = new Map<string, AnswerRoomThread>()
   if (!answerIds.length || threadsOff(ctx, viewer)) return out
-  for (const [answer, l] of linksOf(ctx, chatId, answerIds)) {
+  const links = linksOf(ctx, chatId, answerIds)
+  const unified = commentLinks(ctx.db, [...links.values()].map((l) => l.id))
+  for (const [answer, l] of links) {
+    if (!unified.has(l.id)) continue
     const t = threadFor(ctx, viewer, l, 1)
-    if (t) out.set(answer, { roomId: l.room_id, rootId: l.id, replyCount: t.root.thread?.replyCount ?? 0 })
+    if (!t) continue
+    const name = (ctx.db.query('SELECT name FROM rooms WHERE id = ?').get(l.room_id) as { name: string | null } | null)?.name ?? ''
+    out.set(answer, { roomId: l.room_id, rootId: l.id, name })
   }
   return out
 }
@@ -89,7 +132,11 @@ export function roomThreadsForPrompt(ctx: AppContext, chatId: string, asker: str
     const seen: { roomId: string; fromSeq: number }[] = []
     let others = false
     let left = THREADS_CHARS_MAX
-    for (const [answer, l] of linksOf(ctx, chatId, answerIds.filter((id) => !withheld.has(id)))) {
+    const links = linksOf(ctx, chatId, answerIds.filter((id) => !withheld.has(id)))
+    // (a card whose thread is its answer's comments has no replies of its own: she reads those comments as comments)
+    const unified = commentLinks(ctx.db, [...links.values()].map((l) => l.id))
+    for (const [answer, l] of links) {
+      if (unified.has(l.id)) continue
       const t = threadFor(ctx, asker, l, THREAD_REPLIES_MAX)
       if (!t) continue
       let items = t.items
@@ -124,18 +171,52 @@ export function roomThreadsForPrompt(ctx: AppContext, chatId: string, asker: str
   }
 }
 
-/** "View in chat" on room messages sent from an answer: the chat and the answer, for `viewer` only when they may open
- * that chat (chat/threads.ts chatVisibleTo); everyone else gets nothing (no id) */
-export function sharedFromFor(ctx: AppContext, ids: readonly string[], viewer: string, sees: (chatId: string) => boolean): Map<string, { chatId: string; messageId: string }> {
-  const out = new Map<string, { chatId: string; messageId: string }>()
+/** What the room shows `viewer` on these answer cards (rooms/store.ts shownOut): "View in chat" (`from`), for a viewer
+ * who may open that chat (chat/threads.ts chatVisibleTo; everyone else gets nothing, no id); and for a card whose thread
+ * is its answer's comments (commentLinks), `answerComments` for every viewer, and for one who may read them in the chat
+ * (opens it, the answer not withheld from them) `from.comments` ('write' while they may comment now) and the comments'
+ * summary as the card's thread line. */
+export interface SharedFromOut { from?: { chatId: string; messageId: string; comments?: 'read' | 'write' }; answerComments?: true; thread?: RoomThreadSummary }
+export function sharedFromFor(ctx: AppContext, ids: readonly string[], viewer: string, sees: (chatId: string) => boolean): Map<string, SharedFromOut> {
+  const out = new Map<string, SharedFromOut>()
   if (!ids.length) return out
   const rows = ctx.db.query(`SELECT id, shared_chat_id c, shared_message_id m FROM room_messages WHERE id IN (${ids.map(() => '?').join(',')}) AND shared_chat_id IS NOT NULL AND shared_message_id IS NOT NULL`).all(...ids) as { id: string; c: string; m: string }[]
   const seen = new Map<string, boolean>()
+  const unified = commentLinks(ctx.db, rows.map((r) => r.id))
   for (const r of rows) {
     if (!seen.has(r.c)) seen.set(r.c, sees(r.c))
-    if (seen.get(r.c)) out.set(r.id, { chatId: r.c, messageId: r.m })
+    const o: SharedFromOut = {}
+    if (seen.get(r.c)) o.from = { chatId: r.c, messageId: r.m }
+    if (unified.has(r.id)) {
+      o.answerComments = true
+      const c = o.from ? commentsAccess(ctx, r.c, r.m, viewer) : null
+      if (c && o.from) {
+        o.from.comments = c.access
+        if (c.thread) o.thread = c.thread
+      }
+    }
+    if (o.from || o.answerComments) out.set(r.id, o)
   }
   return out
+}
+
+/** May `viewer` read the comments under this answer (the chat's own gates: chatFor 'view', the answer not withheld from
+ * them), and write one now ('continue'): null when not. With their summary as a room thread line (none without any). */
+function commentsAccess(ctx: AppContext, chatId: string, answerId: string, viewer: string): { access: 'read' | 'write'; thread?: RoomThreadSummary } | null {
+  try {
+    const rt = getChatRuntime(ctx)
+    const a = chatFor(rt, viewer, chatId, 'view', { deleted: true })
+    if (!a.shared) return null
+    if (messageView(rt, a.row, viewer, rt.userLocale(viewer))?.withheld?.(answerId)) return null
+    let access: 'read' | 'write' = 'read'
+    if (!a.row.deleted_at) { try { chatFor(rt, viewer, chatId, 'continue'); access = 'write' } catch { /* read only */ } }
+    const s = commentSummaries(rt, chatId, [answerId], viewer).get(answerId)
+    if (!s?.count) return { access }
+    const last = (rt.db.query('SELECT MAX(created_at) at FROM chat_people_messages WHERE chat_id = ? AND answer_id = ? AND deleted_at IS NULL').get(chatId, answerId) as { at: string | null }).at
+    return { access, thread: { replyCount: s.count, lastReplyAt: last, repliers: s.people, newReplies: s.unread > 0 } }
+  } catch {
+    return null
+  }
 }
 
 /** The send recorded the link (chat/answer-share.ts): the message came from this answer of this chat */

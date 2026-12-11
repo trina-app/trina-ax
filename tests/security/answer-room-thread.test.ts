@@ -77,9 +77,9 @@ describe('alice\'s own chat', () => {
   let c: { chatId: string; answerId: string; rootId: string }
   beforeAll(async () => { c = await sentChat() })
 
-  test('the line: a member gets the room, the root and the count', async () => {
+  test('no line under the answer (option D: cut; only a project chat\'s card in its room gets the comment panel\'s chip)', async () => {
     const a = (await h.api('alice').call(API.listMessages, { params: { id: c.chatId }, query: {} })).items.find((m: Message) => m.id === c.answerId)!
-    expect(a.roomThread).toEqual({ roomId: marketing, rootId: c.rootId, replyCount: 2 })
+    expect(a.roomThread).toBeUndefined()
   })
 
   test('her own chat: Trina reads the thread, fenced, with its link; a reply cannot close the block; the read is marked', async () => {

@@ -51,7 +51,7 @@ import {
   dmPeerGone, lastSeqFor, MENTIONS_SQL, refsOf, PIN_COUNTS_SQL, pinOf, threadable, threadSummary, threadsUnread, TIMELINE_SQL, unreadCount,
   type EventData, type MemberRow, type MessageRow, type RoomRow,
 } from './store'
-import { sharedFromFor } from '../chat/answer-room-threads'
+import { commentsLinkOf, sharedFromFor } from '../chat/answer-room-threads'
 import { chatVisibleTo } from '../chat/threads'
 import { roomClosed, roomFilesOf } from './files'
 import { roomFileRefsOf } from './file-refs'
@@ -811,6 +811,9 @@ export class Rooms {
     if (b.threadRootId) {
       root = this.threadRootOf(roomId, b.threadRootId, me)
       if (!root) fail('validation', undefined, { fields: { 'body.threadRootId': 'not a message of this room to answer in a thread' } })
+      // an answer card whose thread is its answer's comments in the chat (chat/answer-room-threads.ts, option D step 2)
+      // holds no replies of its own: a comment goes through the chat (its audience, its withheld answers, Trina's rule)
+      if (commentsLinkOf(this.db, root!.id)) fail('conflict', undefined, { params: { reason: 'answer_comments' } })
     }
     if (answer && (b.replyToId || b.alsoInRoom || answer.at < 0 || answer.at > b.body.length)) fail('validation')
     const mentions = mayMention ? this.validMentions(roomId, userId, b.mentions, aiPost) : []

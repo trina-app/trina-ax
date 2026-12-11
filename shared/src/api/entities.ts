@@ -848,14 +848,14 @@ export type Usage = z.infer<typeof Usage>
  * messages. Conversations are trees: editing a user message or regenerating an answer adds a sibling with the
  * same parentId; the chat shows one path (chats.active_leaf_id). `branch` lets the UI show "< 2/3 >".
  */
-/** An answer sent to a team chat room starts a thread there (docs/decisions/20261210-answer-to-room-thread.md): the
- * line under the answer in the chat, for a member of that room now: the room, the thread's root (its first message, the
- * answer card) and how many replies they see. Absent: no thread, or not for me (not in that room, a guest, a team that
- * hides its chat rooms). */
+/** An answer of a shared project chat sent to its project's room: its comments are that room's thread (option D step 2,
+ * docs/decisions/20261211-answer-comments-room-thread.md), for a member of that room now who sees the card: the room,
+ * its name and the thread's root (the answer card). The comment panel's "# room" chip. Absent: no such thread, or not
+ * for me (not in that room, a guest, a team that hides its chat rooms). */
 export const AnswerRoomThread = z.object({
   roomId: Uuid7,
   rootId: Uuid7,
-  replyCount: z.number().int().nonnegative(),
+  name: z.string(),
 })
 export type AnswerRoomThread = z.infer<typeof AnswerRoomThread>
 

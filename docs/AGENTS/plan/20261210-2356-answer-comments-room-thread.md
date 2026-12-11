@@ -1,6 +1,6 @@
 # Option D step 2: an answer's comments are its project room's thread
 
-- Date (UTC): 2026-12-11
+- Date (UTC): 2026-12-10 23:56
 - Branch: `feat/answer-to-room-thread` (PR #1368, on top of step 1 #1371)
 - Status: in progress
 - Where: server/ + shared/ + web/ (Trina AX core, public repo). Why: chat, rooms and the AI's context are core.
