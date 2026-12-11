@@ -47,6 +47,7 @@ import { DriveTeamShares, useDriveParts } from '../components/integrations/Drive
 import { AppDetail } from '../components/integrations/AppDetail'
 import { GoogleAppDetail, Note, useGoogleApps } from '../components/integrations/GoogleAppConnector'
 import { useDriveConnection } from '../components/settings/DriveConnection'
+import { TeamCliTools } from '../components/settings/TeamCliTools'
 import { SlackAccount } from '../components/settings/SlackAccount'
 import { SettingsHold, useSettingsTeamPage } from '../components/settings/SettingsBar'
 import { MyRequests } from '../components/integrations/AnswerDialog'
@@ -444,6 +445,8 @@ function ConnectorsHome() {
             {/* the desktop app: the programs this computer confirmed, each with Remove (LocalProgramsHere.tsx) */}
             {!q && !freeRoam && desk && <LocalProgramsHere items={list.data?.items ?? []} />}
             {!q && !freeRoam && <SlackAccount />}
+            {/* the team's CLI tools this person may ask the AI to use: read-only (settings/TeamCliTools.tsx) */}
+            {!q && !freeRoam && <TeamCliTools />}
             {cards.length > 0 && !freeRoam && (
               <section aria-labelledby="connectors-discover" data-testid="connector-discover">
                 <div className="mb-1 flex items-center gap-2">

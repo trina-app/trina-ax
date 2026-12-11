@@ -199,6 +199,12 @@ test('나 › 커넥터 stays on the tab 나 was opened from, ‹ says so and Ba
   await expect(tab(page, 'ai')).toHaveAttribute('aria-current', 'page')
 })
 
+/** a phone's chat header has no project chip (QA 12-11): its title's menu has "'<project>' 프로젝트 열기" */
+async function openChatProject(page: Page) {
+  await page.getByTestId('chat-bar').getByTestId('chat-more').or(page.getByTestId('chat-bar').getByTestId('chat-menu')).first().click()
+  await page.getByTestId('chat-open-project').click()
+}
+
 test('a chat\'s project link and the chat again: back, never a ping-pong', async ({ page }) => {
   await reset(page)
   await signIn(page)
@@ -213,14 +219,14 @@ test('a chat\'s project link and the chat again: back, never a ping-pong', async
   await page.getByTestId('project-chat').first().click()
   await expect(page).toHaveURL(new RegExp(`/c/${chat}$`))
   // the header's project link: back to the project it was opened from
-  await page.getByTestId('chat-project').click()
+  await openChatProject(page)
   await expect(page).toHaveURL(new RegExp(`/projects/${project}$`))
   expect(await idx(page)).toBe(atProject)
   // the chat again from the project, then the project link again: still one step apart
   await page.getByTestId('project-chat').first().click()
   await expect(page).toHaveURL(new RegExp(`/c/${chat}$`))
   expect(await idx(page)).toBe(atProject! + 1)
-  await page.getByTestId('chat-project').click()
+  await openChatProject(page)
   await expect(page).toHaveURL(new RegExp(`/projects/${project}$`))
   // ‹ on the project: the 프로젝트 list, the tab's root
   await expect(page.getByTestId('topbar-back-label')).toHaveText(t['projects.title'])

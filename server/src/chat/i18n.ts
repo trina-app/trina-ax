@@ -4,6 +4,7 @@ import { CHAT_ERROR_MESSAGES, PRODUCT_NAMED_AFTER_AI, type ApiErrorBody, type Ch
 import { STEP_TEXT } from '@mycel/shared'
 import { fillPlurals } from '@mycel/shared/plural'
 import { dropDoubleHonorifics } from '@mycel/shared/honorific'
+import { enPossessive } from '@mycel/shared/en-possessive'
 import { KO_PARTICLE_PATTERN, koParticle } from '@mycel/shared/ko-particle'
 
 /** a value, a closing quote or bracket after it, and a Korean particle mark (web/src/i18n format's PARTICLE_AFTER) */
@@ -886,7 +887,9 @@ export const AUTO_WHAT = {
 export function tr(key: keyof typeof TEXT, locale: Locale, vars: Record<string, string> = {}): string {
   // a count first ("{n, plural, one {# person} other {# people}}", shared/src/plural.ts), no second honorific after a
   // name that has one ("{by} 님" with 대표님, shared/src/honorific.ts), then the plain values
-  let s = dropDoubleHonorifics(fillPlurals(TEXT[key][locale] ?? TEXT[key].en, vars, locale), vars)
+  // (English: "{name}'s" after a name that ends in s reads "James'": shared/src/en-possessive.ts)
+  const text = TEXT[key][locale] ?? TEXT[key].en
+  let s = dropDoubleHonorifics(fillPlurals(locale === 'en' || !TEXT[key][locale] ? enPossessive(text, vars) : text, vars, locale), vars)
   // a Korean particle mark right after a value ("{sources}을(를)") in the form the value takes when read aloud, as the
   // web app's format does (shared/src/ko-particle.ts): "내 개인 폴더를", never "폴더을(를)" (QA TC-6940)
   if (locale === 'ko') s = s.replace(PARTICLE_AFTER, (all, k: string, close: string, mark: string) => (vars[k] === undefined ? all : `{${k}}${close}${koParticle(vars[k]!, mark)}`))

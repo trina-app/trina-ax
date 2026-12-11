@@ -42,7 +42,7 @@ import { getTool, type TeamCliTool } from './store'
 export const TEAM_CLI_TOOL = 'team_cli'
 
 /** the vendor whose token a tool runs as, as the card names it */
-const VENDOR: Readonly<Record<CatalogId, string>> = { gh: 'GitHub', wrangler: 'Cloudflare', supabase: 'Supabase', vercel: 'Vercel' }
+export const VENDOR: Readonly<Record<CatalogId, string>> = { gh: 'GitHub', wrangler: 'Cloudflare', supabase: 'Supabase', vercel: 'Vercel' }
 
 /** One team tool this person may run now. */
 export interface CliToolHere { entry: CatalogEntry; tool: TeamCliTool; integrationId: string }

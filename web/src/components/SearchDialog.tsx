@@ -56,7 +56,7 @@ import { nameMatch, nearNames, parseSearch, searchWords } from '@mycel/shared'
 import { skillTitle, type Chat, type FileEntry, type Integration, type Person, type Project, type RecentRoomFiles, type Room, type RoomFileSearchHit, type RoomSearchFilters, type RoomSearchHit, type RoomSearchRoom, type RoomSearchSort, type Schedule } from '@mycel/shared/api'
 import { api, API, errorText } from '../lib/api'
 import { connectionHref, CONNECTORS_HOME } from '../lib/connectors'
-import { formatRelative, listTime } from '../lib/format'
+import { listTime } from '../lib/format'
 import { markedChats, type Marker, type MarkerKind } from '../lib/sessionMarkers'
 import { isProjectRoom, pinnedFirst, plainLine, shownInLists } from '../lib/rooms'
 import { platform } from '../lib/pwa'
@@ -156,7 +156,7 @@ interface Row {
   attention?: boolean
   /** an AI chat in "Needs attention": the 트리나 list's session marker, its words in `sub` (lib/sessionMarkers.ts) */
   marker?: Marker
-  /** grey, on the right: a History row's last activity and project ("2 hours ago · Launch plan") */
+  /** grey, on the right: a History row's last activity and project ("2:24 PM · Launch plan") */
   meta?: string
   /** highlight the typed text in the title */
   match?: boolean
@@ -631,7 +631,9 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
   /** A History row (the list and search results): when it was last active and its project, grey on the right (QA TC-420) */
   const historyRow = (c: Chat): Row => ({
     ...chatRow(c), sub: undefined,
-    meta: [formatRelative(c.updatedAt, locale), c.projectId ? projectName.get(c.projectId) : undefined].filter(Boolean).join(' · '),
+    // (one time style in the results: the room messages' and files' "오후 2:24", "어제", a weekday or a date; QA 12-11 a
+    // History row said "4분 전" beside it)
+    meta: [listTime(c.updatedAt, locale, t('sidebar.yesterday')), c.projectId ? projectName.get(c.projectId) : undefined].filter(Boolean).join(' · '),
   })
   /** A "Needs attention" chat: the 트리나 list's marker and its words (the AI's question itself when this window has its card,
    * never for a confidential chat), as that list's row and hover peek say them (QA TC-419) */

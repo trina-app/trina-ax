@@ -23,6 +23,7 @@
 // no longer there opens the chat at its end with "That message is no longer here." On a phone, opened from a sharing
 // dialog's list, a bar "‹ Back to sharing" leads back to it (store/wideningDraft.ts).
 import { APP, type Provenance } from '../lib/provenance'
+import { questionRowProps } from '../lib/chatStream'
 import { mentionIds, mentionsOutside, quoteOfMessage, quoteOfPeople, type TimelineItem } from '../lib/groupChat'
 import { commentsOf, usePeopleMessages, EMPTY_PEOPLE } from '../store/peopleMessages'
 import { useFaceOf, usePeople } from '../store/people'
@@ -78,7 +79,7 @@ import { ChromeTip } from '../components/chrome/ChromeTip'
 import { ChatEventLine, ForkedFromLine, eventsBetween, useAudienceEvents } from '../components/chat/ChatEvents'
 import { ImageGroup, ViewerMeta } from '../components/ImageViewer'
 import QueuedMessages from '../components/chat/QueuedMessages'
-import { ChatProjectCrumb, MoveToProjectDialog } from '../components/chat/ChatProject'
+import { ChatProjectCrumb, MoveToProjectDialog, useChatProject } from '../components/chat/ChatProject'
 import type { EnginePick } from '../components/chat/EngineMenu'
 import { ChatTitleMenu } from '../components/chat/ChatTitleMenu'
 import { PrivateChatMark, SharedByLine, SharedChatMark, SharedReadOnly, sharedByOf } from '../components/chat/SharedChat'
@@ -598,6 +599,8 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   }, [focusPeople, loading, loadError, groupView, peopleView.loaded])
   // a phone that came from a sharing dialog's list: the way back to it
   const phone = useMediaQuery('(max-width: 767.98px)')
+  // the header's project: a computer's crumb, a phone's title-menu item
+  const crumbProject = useChatProject(projectId)
   // a phone's group chat: the title, its faces and one ⋯ (the approved cut-first header, plan
   // docs/AGENTS/plan/*-chat-header-faces.md); the ⋯ holds what the row's icons did: who sees it (Share and 나가기 are
   // in that dialog) and the project's room, with the title menu's own items; no work card there (the faces' rings say
@@ -669,10 +672,6 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   // a side chat's header: "Send to a conversation" with my newest finished answer, its room picked (ShareToRoom)
   const [sendingLatest, setSendingLatest] = useState<{ id: string; content: string } | null>(null)
   const latestMine = sideRoomId && shareable && inSideRoom && !chat?.deletedAt ? [...messages].reverse().find((m) => m.role === 'assistant' && m.status === 'done' && !!m.content && !m.withheld && mine(askedBy(m))) : undefined
-  // who asked, above someone else's question (never above mine: docs/decisions/20261211-one-chat-stream.md): a shared
-  // chat, and a chat of mine that holds other people's questions (a fork of a shared chat keeps their names:
-  // docs/decisions/20261126-chat-fork.md)
-  const authorsShown = !!shared || messages.some((x) => x.role === 'user' && !!x.author && x.author.id !== me.user.id)
   // a shared chat: the running answer is mine to stop only when I asked; someone else's turn holds the box instead
   const runningMine = shared ? (!!running && mine(askedBy(running))) || sendingNow : busy
 
@@ -1122,7 +1121,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     if (m.role === 'user')
       return (
         <ViewerMeta key={m.id} sender={{ kind: 'user', user: m.author ?? (shared ? null : me.user) }} at={m.createdAt}>
-          <UserMessage m={m} chatId={chatId} busy={rowsBusy} onEdit={onEdit} onSelectBranch={onSelectBranch} showAuthor={authorsShown && (m.author ? m.author.id !== me.user.id : !!shared)} canEdit={!readOnly && mine(m.author?.id)} sideChat={!!chat?.sideRoomId}
+          <UserMessage m={m} chatId={chatId} busy={rowsBusy} onEdit={onEdit} onSelectBranch={onSelectBranch} {...questionRowProps(m, { meId: me.user.id, shared: !!shared, readOnly, sideChat: !!chat?.sideRoomId, messages })}
             onJump={(q: ReplyQuote) => void jumpTo(q)} />
         </ViewerMeta>
       )
@@ -1222,11 +1221,13 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
         {/* someone else's chat shared with me by name or group: who shared it, after the title (a computer) */}
         <div className="flex min-w-0 flex-1 items-center justify-center">
         <div className="flex min-w-0 flex-1 items-center justify-center gap-1 text-sm md:justify-start">
-          <ChatProjectCrumb projectId={projectId} />
+          {/* a computer: "Project / Title"; a phone gives the title the room, its project is in the title's menu (QA 12-11) */}
+          {!phone && <ChatProjectCrumb projectId={projectId} />}
           {chat && !chat.deletedAt ? (
             <ChatTitleMenu
               chat={chat}
               title={title}
+              project={phone && crumbProject ? { name: crumbProject.name, onOpen: () => navigate(`/projects/${crumbProject.id}`) } : undefined}
               {...(phoneGroup ? { more: { request: moreAsk, back: () => document.querySelector<HTMLElement>('[data-testid="chat-more"]')?.focus() } } : {})}
               // a phone's group chat: what the row's icons did, in its ⋯
               whoSees={phoneGroup && openWho ? { label: shared!.audienceHidden ? t('chat.share.withAccess') : t('chat.whoSeesMenu', { n: shared!.audience }), onOpen: openWho } : undefined}

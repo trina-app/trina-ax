@@ -725,6 +725,25 @@ export class MockServer {
   /** POST /__test/html-pdf: the server prints HTML to PDF ("PDF로 저장" in an .html preview); the pages printed, with how */
   htmlPdf = false
   htmlPdfCalls: { path: string; how: 'save' | 'download' }[] = []
+  /** the team's CLI tools (shared/src/api/team-cli.ts): none, and the server runs them, until a test says otherwise
+   * (POST /__test/team-cli {unavailable?, tools?: [{id, state?, version?, error?, access?, lastRun?}]}) */
+  teamCli: { unavailable: import('@mycel/shared/api').TeamCliUnavailable | null; tools: import('@mycel/shared/api').TeamCliAdminTool[] } = { unavailable: null, tools: [] }
+  static teamCliCatalog = [
+    { id: 'gh' as const, name: 'GitHub CLI', vendor: 'GitHub', version: '2.83.2', plainFields: [] as string[] },
+    { id: 'wrangler' as const, name: 'Cloudflare Wrangler', vendor: 'Cloudflare', version: '4.54.0', plainFields: ['CLOUDFLARE_ACCOUNT_ID'] },
+    { id: 'supabase' as const, name: 'Supabase CLI', vendor: 'Supabase', version: '2.65.5', plainFields: [] as string[] },
+  ]
+  teamCliTool(id: string, by: { id: string; name: string } | null, o: Partial<import('@mycel/shared/api').TeamCliAdminTool> = {}): import('@mycel/shared/api').TeamCliAdminTool {
+    const c = MockServer.teamCliCatalog.find((x) => x.id === id)
+    if (!c) fail('validation', 400)
+    return { id: c!.id, name: c!.name, vendor: c!.vendor, state: 'ready', version: c!.version, catalogVersion: c!.version, sizeBytes: 40_000_000, error: null, access: { everyone: true, groups: [], users: [] },
+      addedBy: by, addedAt: now(), plain: {}, lastRun: null, addCheck: null, ...o }
+  }
+  teamCliOf(id: string) {
+    const x = this.teamCli.tools.find((t) => t.id === id)
+    if (!x) fail('not_found', 404)
+    return x!
+  }
   /** the team setting devEnv.team (GET and PUT /api/admin/dev-env), off until an admin turns it on */
   devEnvTeam = MockServer.devEnvTeamDefault()
   static devEnvTeamDefault() {
@@ -857,6 +876,7 @@ export class MockServer {
     this.htmlPdf = false
     this.htmlPdfCalls = []
     this.devEnvTeam = MockServer.devEnvTeamDefault()
+    this.teamCli = { unavailable: null, tools: [] }
     this.notifyPrefs = MockServer.notifyPrefsDefault()
     this.devEnvSites = new Map()
     this.devEnvFullTeamOff = false
@@ -4441,6 +4461,32 @@ export class MockServer {
     // the team setting (Team settings › Dev environment): like server/src/routes/dev-env.ts, turning on needs the
     // current warning accepted
     devEnvTeam: () => this.devEnvTeamView(),
+    // the team's CLI tools (server/src/routes/team-cli.ts): the token is opened like the server's, never kept
+    myTeamCliTools: (c) => ({ items: this.teamCli.unavailable ? [] : this.teamCli.tools.filter((x) => x.state === 'ready' && (x.access.everyone || x.access.users.includes(c.user.id) || x.access.groups.some((g) => c.user.groupIds.includes(g))))
+      .map((x) => ({ id: x.id, name: x.name, vendor: x.vendor, addedBy: x.addedBy?.name ?? null })) }),
+    teamCliTools: () => ({ unavailable: this.teamCli.unavailable, catalog: MockServer.teamCliCatalog, tools: this.teamCli.tools }),
+    addTeamCliTool: async (c) => {
+      if (this.teamCli.unavailable) fail('unavailable', 503, undefined, undefined, { reason: 'unavailable', why: this.teamCli.unavailable })
+      if (this.teamCli.tools.some((x) => x.id === c.body.tool)) fail('conflict', 409, undefined, undefined, { reason: 'exists' })
+      const token = (await this.sealer.unseal(c.body.token, 'integration.secret').catch(() => fail('validation', 400))).trim()
+      if (!token || /[\r\n]/.test(token)) fail('validation', 400, undefined, undefined, { reason: 'token_line' })
+      const x = this.teamCliTool(c.body.tool, { id: c.user.id, name: c.user.name }, { state: 'installing', access: c.body.access ?? { everyone: true, groups: [], users: [] }, plain: c.body.plain ?? {} })
+      this.teamCli.tools.push(x)
+      return x
+    },
+    installTeamCliTool: (c) => { const x = this.teamCliOf(c.params.tool); x.state = 'installing'; x.error = null; return x },
+    replaceTeamCliToken: async (c) => {
+      this.teamCliOf(c.params.tool)
+      const token = (await this.sealer.unseal(c.body.token, 'integration.secret').catch(() => fail('validation', 400))).trim()
+      return token.includes('bad') ? { ok: false, output: 'HTTP 401: Bad credentials (https://api.github.com/)', refused: null } : { ok: true, output: 'github.com\n  ✓ Logged in to github.com account acme-bot (GH_TOKEN)', refused: null }
+    },
+    setTeamCliAccess: (c) => { const x = this.teamCliOf(c.params.tool); x.access = c.body.access; return x },
+    testTeamCliTool: (c) => {
+      const x = this.teamCliOf(c.params.tool)
+      x.lastRun = { at: now(), by: c.user.name, command: `${x.id} ${x.id === 'gh' ? 'auth status' : x.id === 'wrangler' ? 'whoami' : 'projects list'}`, exit: 0, refused: false }
+      return { ok: true, output: x.id === 'gh' ? 'github.com\n  ✓ Logged in to github.com account acme-bot (GH_TOKEN)\n  - Active account: true\n  - Git operations protocol: https\n  - Token: ••••' : 'Logged in with an API token, associated with acme-bot@example.com.', refused: null }
+    },
+    removeTeamCliTool: (c) => { this.teamCliOf(c.params.tool); this.teamCli.tools = this.teamCli.tools.filter((x) => x.id !== c.params.tool) },
     myDevEnvSites: (c) => this.devEnvSitesOf(c.user.id),
     removeMyDevEnvSite: (c) => {
       const mine = this.devEnvSitesOf(c.user.id) && this.devEnvSites.get(c.user.id)!
@@ -7676,6 +7722,11 @@ export class MockServer {
     else if (p === '/__test/result-suggestion') this.resultSuggestion = body.suggestion ? (body.suggestion as unknown as import('@mycel/shared/api').ResultSuggestion) : null
     else if (p === '/__test/html-pdf' && req.method === 'GET') return Response.json(this.htmlPdfCalls)
     else if (p === '/__test/html-pdf') this.htmlPdf = body.on !== false
+    else if (p === '/__test/team-cli') {
+      if ('unavailable' in body) this.teamCli.unavailable = (body.unavailable as import('@mycel/shared/api').TeamCliUnavailable | null) ?? null
+      const owner = this.users.find((u) => u.role === 'owner') ?? this.users[0]!
+      if (Array.isArray(body.tools)) this.teamCli.tools = (body.tools as Record<string, unknown>[]).map((t) => this.teamCliTool(String(t.id), { id: owner.id, name: owner.name }, t as Partial<import('@mycel/shared/api').TeamCliAdminTool>))
+    }
     else if (p === '/__test/dev-env') {
       if (body.network === 'offline') this.devEnvTeam.network = 'offline'
       this.devEnvFullTeamOff = body.fullTeamOff === true

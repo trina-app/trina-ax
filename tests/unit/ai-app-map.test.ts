@@ -350,3 +350,10 @@ describe('size: it is in every turn', () => {
     }
   })
 })
+
+test('the artifacts folder in the person\'s words with its disk name, so the AI finds it by either', () => {
+  expect(appMapSection({ ...base, artifacts: true }, 'ko')).toContain('아티팩트 (folder `Artifacts`)')
+  const en = appMapSection({ ...base, artifacts: true }, 'en')
+  expect(en).toContain('› Artifacts, or the project')
+  expect(en).not.toContain('(folder `Artifacts`)')
+})

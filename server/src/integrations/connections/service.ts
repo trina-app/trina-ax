@@ -989,6 +989,31 @@ export class Integrations {
     return s && s.type === 'program' ? s.values[tokenEnv] ?? null : null
   }
 
+  /** A new token for a team CLI tool's row, sealed in place of the old one (devenv/team-cli/service.ts replaceToken, after
+   * the tool's check command worked with it). Never logged or audited as a value. */
+  replaceCliToken(byUserId: string, id: string, o: { tokenEnv: string; token: string }): void {
+    const row = getRow(this.db, id)
+    if (!row || !isCliTool(row)) throw new Error('not a team CLI tool')
+    if (!o.token || o.token.length > MAX_PROGRAM_VALUE || /[\0\r\n]/.test(o.token)) throw new Error('a team CLI tool needs one token on one line')
+    const sealed = this.box.seal(connectionAad(row), { type: 'program', values: { [o.tokenEnv]: o.token } } satisfies ProgramSecret)
+    this.db.query('UPDATE integrations SET secret_enc = ?, key_version = ?, version = version + 1, updated_at = ? WHERE id = ?').run(sealed.enc, sealed.keyVersion, iso(this.now()), id)
+    audit(this.db, { actor: byUserId, action: 'team_cli.token_replace', target: id, detail: { tool: (JSON.parse(row.local_app!) as { toolId?: string }).toolId ?? null } })
+  }
+
+  /** Who may use a team CLI tool: checked as a connection's access rule (only groups and people that exist). */
+  setCliToolAccess(byUserId: string, id: string, access: IntegrationAccess, locale: Locale): IntegrationAccess {
+    const row = getRow(this.db, id)
+    if (!row || !isCliTool(row)) throw new Error('not a team CLI tool')
+    this.checkAccess(access, locale)
+    this.db.transaction(() => {
+      setAccess(this.db, id, access)
+      this.db.query('UPDATE integrations SET version = version + 1, updated_at = ? WHERE id = ?').run(iso(this.now()), id)
+    })()
+    const now = accessOf(this.db, id)
+    audit(this.db, { actor: byUserId, action: 'team_cli.access', target: id, detail: { tool: (JSON.parse(row.local_app!) as { toolId?: string }).toolId ?? null, access: now } })
+    return now
+  }
+
   /** Removes a team CLI tool's token row (its access rows go with it). */
   removeCliToolRow(byUserId: string, id: string): void {
     const row = getRow(this.db, id)

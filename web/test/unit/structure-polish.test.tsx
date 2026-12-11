@@ -489,7 +489,7 @@ describe('D: the two hints', () => {
   test("the empty ✦ side chat of a project room: it is mine only, and the project page is where its people ask", async () => {
     const m = await mount(<MemoryRouter><ProjectSideHint project={{ id: PID, name: 'Atlas' }} /></MemoryRouter>)
     try {
-      expect(m.get('side-chat-intro').textContent).toBe("Only you see this. To ask where Atlas's people see it, ask on the project page.")
+      expect(m.get('side-chat-intro').textContent).toBe("Only you see this. To ask where Atlas' people see it, ask on the project page.")
       expect(m.get('side-chat-project-link').textContent).toBe('the project page')
       expect(m.get('side-chat-project-link').getAttribute('href')).toBe(`/projects/${PID}`)
     } finally { await m.unmount() }
