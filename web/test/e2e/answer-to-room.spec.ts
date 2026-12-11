@@ -122,14 +122,14 @@ test('a long answer is said to be cut before it goes, and arrives cut; Esc close
   await expect(dialog).toHaveCount(0)
   await page.getByTestId('share-to-room').click()
   await dialog.getByTestId('share-room-option').filter({ hasText: 'Bob' }).click()
-  await expect(dialog.getByTestId('share-room-cut')).toHaveText('답변이 길어서 앞부분만 보내요 · 나머지는 내 트리나 기록에 있어요')
+  await expect(dialog.getByTestId('share-room-cut')).toHaveText('답변이 길어서 앞부분만 보내요 · 나머지는 내 트리나 채팅에 있어요')
   await dialog.getByTestId('share-room-send').click()
   await expect(page.getByTestId('toast').filter({ hasText: 'Bob · 1:1에 보냈어요' })).toBeVisible()
   await page.goto(`/rooms/${DM}`)
   const quote = page.getByTestId('room-scroller').getByTestId('room-shared-answer')
   await expect(quote).toContainText('아이디어 1:')
   await expect(quote).not.toContainText('아이디어 400:')
-  await expect(quote).toContainText('전체는 내 트리나 기록에서')
+  await expect(quote).toContainText('전체는 내 트리나 채팅에서')
 })
 
 test('a confidential chat (Safe operations 1A) has no 대화에 보내기: the server would refuse it', async ({ page }) => {

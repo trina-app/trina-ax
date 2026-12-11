@@ -7288,7 +7288,7 @@ export const id: Record<MessageKey, string> = {
   "rail.searchChats": "Cari percakapan",
   "rail.unreadRooms": "{n} pesan belum dibaca",
   "rail.unreadProjects": "{n} proyek dengan sebutan atau pesan belum dibaca",
-  "rail.pickConversation": "Pilih percakapan dari daftar, atau mulai yang baru dengan +.",
+  "rail.pickConversation": "Pilih percakapan dari daftar, atau mulai yang baru dengan + {button}.",
   "rail.pickConversationOnly": "Pilih percakapan dari daftar.",
   "trinaList.folders": "Folder",
   "trinaList.onlyYou": "hanya Anda yang melihat",

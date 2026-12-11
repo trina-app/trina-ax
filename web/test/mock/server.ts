@@ -3931,7 +3931,7 @@ export class MockServer {
       const list = this.roomMessages.get(room.id) ?? []
       const again = this.sharedByClientId.get(c.body.clientMessageId)
       if (again) return { status: 'sent', message: again, cut: !!again.sharedAnswer?.cut }
-      const { body, at, cut } = answerShareBody(c.body.note, m.content, '…(이하 생략) 전체는 내 트리나 기록에서')
+      const { body, at, cut } = answerShareBody(c.body.note, m.content, '…(이하 생략) 전체는 내 트리나 채팅에서')
       // the team files it links to that I may open (a viewer's own check, like an AI answer in a room)
       const linked = [...body.matchAll(/[?&]path=([^&)\s#]+)/g)].map((x) => decodeURIComponent(x[1]!))
       const openable = [...new Set(linked)].filter((p) => this.files.get(p)?.type === 'file' && this.access(p, c.user) !== 'none')
@@ -10201,7 +10201,7 @@ export class MockServer {
     }
     h.setChatFolder = (c) => {
       const chat = this.chats.find((x) => x.id === c.params.id && !x.deletedAt && (this.sharedChats.has(x.id) || (this.chatOwners.get(x.id) ?? c.user.id) === c.user.id)) ?? fail('not_found', 404)
-      if (c.body.folderId && !history(c).has(chat.id)) fail('conflict', 409, '트리나 기록에 있는 채팅만 폴더에 넣을 수 있어요.', undefined, { reason: 'folder_not_in_history' })
+      if (c.body.folderId && !history(c).has(chat.id)) fail('conflict', 409, '트리나 채팅 목록에 있는 채팅만 폴더에 넣을 수 있어요.', undefined, { reason: 'folder_not_in_history' })
       const to = c.body.folderId as string | null
       if (to && folderOf(c, to).kind !== 'chats') fail('not_found', 404)
       if (to) this.navItems.set(key(c.user.id, chat.id), to)

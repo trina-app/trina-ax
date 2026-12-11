@@ -7290,7 +7290,7 @@ export const en: Record<MessageKey, string> = {
   "rail.searchChats": "Search conversations",
   "rail.unreadRooms": "{n, plural, one {# unread message} other {# unread messages}}",
   "rail.unreadProjects": "{n, plural, one {# project with unread mentions or messages} other {# projects with unread mentions or messages}}",
-  "rail.pickConversation": "Pick a conversation from the list, or start a new one with +.",
+  "rail.pickConversation": "Pick a conversation from the list, or start a new one with + {button}.",
   "rail.pickConversationOnly": "Pick a conversation from the list.",
   "trinaList.folders": "Folders",
   "trinaList.onlyYou": "only you see them",
