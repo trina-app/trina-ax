@@ -23,6 +23,7 @@
 // no longer there opens the chat at its end with "That message is no longer here." On a phone, opened from a sharing
 // dialog's list, a bar "‹ Back to sharing" leads back to it (store/wideningDraft.ts).
 import { APP, type Provenance } from '../lib/provenance'
+import { questionRowProps } from '../lib/chatStream'
 import { mentionIds, mentionsOutside, quoteOfMessage, quoteOfPeople, type TimelineItem } from '../lib/groupChat'
 import { commentsOf, usePeopleMessages, EMPTY_PEOPLE } from '../store/peopleMessages'
 import { useFaceOf, usePeople } from '../store/people'
@@ -669,10 +670,6 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   // a side chat's header: "Send to a conversation" with my newest finished answer, its room picked (ShareToRoom)
   const [sendingLatest, setSendingLatest] = useState<{ id: string; content: string } | null>(null)
   const latestMine = sideRoomId && shareable && inSideRoom && !chat?.deletedAt ? [...messages].reverse().find((m) => m.role === 'assistant' && m.status === 'done' && !!m.content && !m.withheld && mine(askedBy(m))) : undefined
-  // who asked, above someone else's question (never above mine: docs/decisions/20261211-one-chat-stream.md): a shared
-  // chat, and a chat of mine that holds other people's questions (a fork of a shared chat keeps their names:
-  // docs/decisions/20261126-chat-fork.md)
-  const authorsShown = !!shared || messages.some((x) => x.role === 'user' && !!x.author && x.author.id !== me.user.id)
   // a shared chat: the running answer is mine to stop only when I asked; someone else's turn holds the box instead
   const runningMine = shared ? (!!running && mine(askedBy(running))) || sendingNow : busy
 
@@ -1122,7 +1119,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     if (m.role === 'user')
       return (
         <ViewerMeta key={m.id} sender={{ kind: 'user', user: m.author ?? (shared ? null : me.user) }} at={m.createdAt}>
-          <UserMessage m={m} chatId={chatId} busy={rowsBusy} onEdit={onEdit} onSelectBranch={onSelectBranch} showAuthor={authorsShown && (m.author ? m.author.id !== me.user.id : !!shared)} canEdit={!readOnly && mine(m.author?.id)} sideChat={!!chat?.sideRoomId}
+          <UserMessage m={m} chatId={chatId} busy={rowsBusy} onEdit={onEdit} onSelectBranch={onSelectBranch} {...questionRowProps(m, { meId: me.user.id, shared: !!shared, readOnly, sideChat: !!chat?.sideRoomId, messages })}
             onJump={(q: ReplyQuote) => void jumpTo(q)} />
         </ViewerMeta>
       )
