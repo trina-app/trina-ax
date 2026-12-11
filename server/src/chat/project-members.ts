@@ -267,15 +267,19 @@ export function said(words: string, name: string): boolean {
 /**
  * Does the message name another project of the team (pure)? Each name in `others` (the team's projects other than
  * `target`) as a whole word, case and width folded, Korean particles attached or not ("Elsewhere로", "Elsewhere 프로젝트로",
- * "al proyecto Elsewhere"): no grammar is read, only the team's own project names. A name inside the target's own name
- * ("Spring" of "Spring Launch") counts only outside it. A project named like an ordinary word ("Team") makes "add Bob
- * to the team" name it: the card then, which is accepted (it fails closed).
+ * "al proyecto Elsewhere"): no grammar is read, only the team's own project names. A project name inside the target's
+ * name ("Spring" of "Spring Launch") or inside a name of the people and groups being changed (`subjects`: a project
+ * "Bob" or "Bob Lee" when Bob Lee is added) counts only outside those names. A name shorter than 2 characters is not
+ * looked for. A project named like an ordinary word ("Team") makes "add Bob to the team" name it: the card then, which
+ * is accepted (it fails closed).
  */
-export function namesOtherProject(words: string, target: string, others: string[]): boolean {
+export function namesOtherProject(words: string, target: string, others: string[], subjects: string[] = []): boolean {
   const f = foldName(words)
-  const t = compactName(target)
-  const masked = t ? f.replace(new RegExp(`(?<![\\p{L}\\p{N}])${[...t].map(esc).join('[\\s.\\-_·・]*')}`, 'gu'), ' ') : f
-  return others.some((n) => { const c = compactName(n); return !!c && said(t.includes(c) ? masked : f, n) })
+  const own = [target, ...subjects].map(compactName).filter(Boolean)
+  // the text with every own name that holds this project's name blanked out
+  const without = (c: string) => own.filter((o) => o.includes(c))
+    .reduce((t, o) => t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${[...o].map(esc).join('[\\s.\\-_·・]*')}`, 'gu'), ' '), f)
+  return others.some((n) => { const c = compactName(n); return [...c].length >= 2 && said(without(c), n) })
 }
 
 /** The parts of a person's name a sentence may use for them: a word of 2+ characters of a name of several ("Erin" of
@@ -529,7 +533,7 @@ export function projectMembersTool(exec: MembersExec): Tool {
     const others = !mineSaid ? [] : (db.query(`SELECT ${PROJECT_COLS} FROM projects`).all() as ProjectRow[])
       .filter((x) => x.id !== r.id && (!isPersonalFolder(x.folder_path) || canSeeProject(rt.files, user, x) || mayManageProject(rt.files, user, x))).map((x) => x.name)
     const explicit = !!mineSaid && !!action && one.length === 1 && singleAsk(mineSaid, action)
-      && (chatProject() ? found.own : said(mineFolded, r.name)) && !namesOtherProject(mineSaid, r.name, others)
+      && (chatProject() ? found.own : said(mineFolded, r.name)) && !namesOtherProject(mineSaid, r.name, others, one.flatMap((x) => [x.name, ...(x.subjectType === 'user' ? usernameOf(x.subjectId) : x.aliases ?? [])]))
       && sameNames(one[0]!, p.everyone) === 1
       && (() => { const hits = p.everyone.filter(namedIn); return hits.length === 1 && hits[0]!.subjectType === one[0]!.subjectType && hits[0]!.subjectId === one[0]!.subjectId })()
     const base = { projectId: r.id, add: p.adds.map(keyOf), remove: p.removes.map(keyOf), gained: p.plan.gained.length, lost: p.plan.lost.length, notSaid: card.notSaid, readRooms: roomsRead, requestId, ...(explicit ? { explicit: true } : {}) }

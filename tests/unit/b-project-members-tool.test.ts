@@ -677,6 +677,30 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
     expect(namesOtherProject('add Bob Lee to Launch', 'Launch', ['Launch Plan'])).toBe(false)
   })
 
+  test('namesOtherProject: a project named like the person or group being changed counts only outside their name; no name under 2 characters', () => {
+    // a project "Bob" or "Bob Lee" while Bob Lee is added: not named by "add Bob Lee"
+    expect(namesOtherProject('add Bob Lee', 'Swap', ['Bob Lee', 'Bob', 'Lee'], ['Bob Lee', 'bob'])).toBe(false)
+    expect(namesOtherProject('Bob Lee\uB97C \uCD94\uAC00\uD574\uC918', 'Swap', ['Bob Lee'], ['Bob Lee'])).toBe(false)
+    // without the subjects (as before): the card
+    expect(namesOtherProject('add Bob Lee', 'Swap', ['Bob Lee'])).toBe(true)
+    // the project named outside the person's name still counts; a longer project name that holds the person's does too
+    expect(namesOtherProject('add Bob Lee to Bob', 'Swap', ['Bob'], ['Bob Lee'])).toBe(true)
+    expect(namesOtherProject('add Bob Lee to Bob Lee Team', 'Swap', ['Bob Lee Team'], ['Bob Lee'])).toBe(true)
+    // a group's label
+    expect(namesOtherProject('add Marketing', 'Swap', ['Marketing'], ['Marketing'])).toBe(false)
+    // a 1-character project name is not looked for; 2 characters are
+    expect(namesOtherProject('add Bob Lee to a project', 'Swap', ['A', 'x', '\uAC00'])).toBe(false)
+    expect(namesOtherProject('add Bob Lee to QA', 'Swap', ['QA'])).toBe(true)
+  })
+
+  test('a project named "Bob Lee" does not force the card on "add Bob Lee" in another project\'s chat', async () => {
+    await project('erin', 'Bob Lee')
+    const p = await project('alice', 'Namesake')
+    const r = await turn('alice', `add Bob Lee\n${hidden({ add: [{ name: 'Bob Lee' }] }, ['Bob Lee'])}`, { projectId: p.id, answer: 'skip' })
+    expect(r.cards).toHaveLength(0)
+    expect(members(p.folderPath)).toContain('bob')
+  })
+
   test('a project named like an ordinary word ("Team"): "add Bob Lee to the team" elsewhere names it, so the card (accepted: it fails closed)', async () => {
     await project('erin', 'Team')
     const p = await project('alice', 'Crew')
