@@ -3,10 +3,11 @@
 // - 트리나: a dot from the session markers' AI part (store/sessionMarkers.ts useAttention): an amber "?" while an AI chat
 //   waits on me, else an accent dot while one has an answer I have not seen. No number: the window title and the Dock
 //   carry the number.
-// - 대화: how many conversations count (shared roomCounts: muted and hidden ones left out, and a room at 멘션만 only
-//   once a message mentions me, in a thread too; plain messages there only make its row bold), not how many messages.
-//   A followed thread's reply without a mention counts nowhere here (docs/decisions/20261119-room-unread-after-read.md):
-//   it is a notice in 활동.
+// - 대화: the rooms' part of the app icon's number (shared roomsCount, docs/decisions/20261211-rooms-mark-counts-like-icon.md):
+//   each unread message of a room at 모든 메시지 (a DM or group chat by default), 1 for a room at 멘션만 once a message
+//   mentions me (in a thread too; plain messages there only make its row bold); muted and hidden ones left out. It
+//   counted conversations while the icon counted messages (the owner, 12-11: icon 14, the app 4). A followed thread's
+//   reply without a mention counts nowhere here (docs/decisions/20261119-room-unread-after-read.md): it is in 알림.
 // - 알림 (활동 before): the unread rows that call me, 나를 부른 것 (mentions of me, DMs, Trina's answers to my asks;
 //   store/inbox.ts useActivityCounts), as a number; with none of those but other unread notices, a dot. The same mark
 //   as the phone's 알림 tab (docs/decisions/20261209-simple-member-ui-2.md).
@@ -15,7 +16,7 @@
 //   list), or a chat of it with unread messages for me that I did not mute (Chat.unreadCount, summed by the chat's
 //   project). The project's own room is 대화's (it opens there): its row keeps its own dot.
 // - 파일: none.
-import { roomCounts, type Chat, type CountedRoomFields, type Room } from '@mycel/shared/api'
+import { roomCounts, roomsCount, type Chat, type CountedRoomFields, type Room } from '@mycel/shared/api'
 
 export type RailMark = { kind: 'ask' } | { kind: 'dot' } | { kind: 'count'; n: number } | null
 
@@ -32,9 +33,9 @@ export function unreadRooms(rooms: readonly CountedRoom[]): number {
   return rooms.filter((r) => !r.hidden && roomCounts(r).counts).length
 }
 
-/** 대화's mark: the count of unread conversations */
+/** 대화's mark: the rooms' part of the app icon's number (roomsCount), the same number the icon adds for them */
 export function chatsMark(rooms: readonly CountedRoom[]): RailMark {
-  const n = unreadRooms(rooms)
+  const n = roomsCount(rooms)
   return n > 0 ? { kind: 'count', n } : null
 }
 
