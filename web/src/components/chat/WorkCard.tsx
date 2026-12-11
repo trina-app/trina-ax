@@ -162,7 +162,7 @@ function WorkCardBody({ data, look, onLeave }: { data: WorkCardData; look: 'card
   )
 }
 
-/** The card's 댓글 section: "댓글 N" (with "새 댓글 N" while some are unread), the newest comments one line each (face,
+/** The card's 댓글 section: "댓글 N" (a plain count; review: no "새 댓글 N" pill here), the newest comments one line each (face,
  * name, the preview; an unread one in orange), "모두 보기 ›". Only with a comment (none: no section). */
 function WorkComments({ c, meId, look, onLeave }: { c: WorkCardComments; meId: string; look: 'card' | 'sheet'; onLeave?: () => void }) {
   const t = useT()
@@ -175,7 +175,6 @@ function WorkComments({ c, meId, look, onLeave }: { c: WorkCardComments; meId: s
       <h3 className="mb-1 flex min-w-0 items-center gap-1.5 text-meta text-faint">
         <span className="truncate">{t('chat.comments.title')}</span>
         <span className="shrink-0 tabular-nums" data-testid="work-card-comments-count">{c.count}</span>
-        {c.unread > 0 && <span className="shrink-0 rounded-full bg-accent px-1.5 text-micro leading-4 font-semibold text-accent-ink" data-testid="work-card-comments-new">{t('chat.comments.new', { n: c.unread })}</span>}
       </h3>
       <ul>
           {c.latest.map((p) => {

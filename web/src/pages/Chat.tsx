@@ -1242,7 +1242,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
               // a shared chat: "이 채팅의 댓글", every comment by answer (docs/decisions/20261211-comments-under-answers.md)
               onComments={groupView ? () => setAllComments(true) : undefined}
               // a phone's group chat has no work card: its ⋯ says how many comments and files, the files as a sheet
-              {...(phoneGroup ? { commentsCount: workAll?.comments?.count ?? 0, ...(workAll?.files.length ? { files: { n: workAll.files.length, onOpen: () => requestAnimationFrame(() => setFilesSheet(true)) } } : {}) } : {})}
+              {...(phoneGroup ? { ...(workAll?.comments?.count ? { commentsCount: workAll.comments.count } : {}), ...(workAll?.files.length ? { files: { n: workAll.files.length, onOpen: () => requestAnimationFrame(() => setFilesSheet(true)) } } : {}) } : {})}
               onMute={chat.sideRoomId ? () => void actions.toggleMute(chat, setChat) : undefined}
               onRename={rights.creator ? () => void actions.rename(chat, setChat) : undefined}
               onMove={rights.canMove ? () => setMovingProject(true) : undefined}

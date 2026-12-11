@@ -133,7 +133,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(section.getByTestId('work-card-comments-count')).toHaveText('2')
     await expect(lines.getByTestId('comment-preview')).toHaveText(['@Olga 금요일까지 될까요?', '보고서 잘 봤어요'])
     await expect(lines.first()).toHaveAttribute('data-unread', '')
-    await expect(section.getByTestId('work-card-comments-new')).toHaveText('새 댓글 2')
+    await expect(section.getByTestId('work-card-comments-new')).toHaveCount(0)
     await audit(page, `work card comments 1440 ${scheme}`)
     await shot(page, `work-card-comments-1440-${scheme}`)
     // a line: that answer's comments beside the chat (and read: no orange left)
@@ -141,7 +141,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(page.getByTestId('comments-panel')).toBeVisible()
     await expect(page.getByTestId('comments-panel').getByTestId('people-message')).toHaveCount(2)
     await page.getByTestId('comments-panel-close').click()
-    await expect(section.getByTestId('work-card-comments-new')).toHaveCount(0)
+    await expect(section.locator('[data-testid="work-card-comment"][data-unread]')).toHaveCount(0)
     // 모두 보기: "이 채팅의 댓글"
     await section.getByTestId('work-card-all-comments').click()
     await expect(page.getByTestId('all-comments')).toBeVisible()
@@ -212,6 +212,11 @@ for (const scheme of ['light', 'dark'] as const) {
     await headerRings(page)
     await shot(page, `work-card-390-header-${scheme}`)
     await expect(page.getByTestId('work-card-button')).toHaveCount(0)
+    // its ⋯ with no comment yet: "이 채팅의 댓글", never "(0)"
+    await page.getByTestId('chat-more').click()
+    await expect(page.getByTestId('chat-comments-all')).toHaveText('이 채팅의 댓글')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('chat-comments-all')).toHaveCount(0)
     // its ⋯: "이 채팅의 댓글 (N)" and "이 채팅의 파일 (N)", the files as a sheet
     expect((await page.request.post('/__test/people-say', { data: { chatId, as: 'bob', content: '확인했어요', answerId } })).ok()).toBeTruthy()
     await page.getByTestId('chat-more').click()

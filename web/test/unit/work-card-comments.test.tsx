@@ -62,7 +62,9 @@ test('the section: count, the newest with the comment preview, unread in orange,
   const h = await html(data({ ...w, ...acts }))
   expect(h).toContain('data-testid="work-card-comments"')
   expect(h).toContain('data-testid="work-card-comments-count">3<')
-  expect(h).toContain('새 댓글 1')
+  // a plain count, no "새 댓글 N" pill (the unread lines are orange)
+  expect(h).not.toContain('새 댓글')
+  expect(h).not.toContain('work-card-comments-new')
   expect(h.match(/data-testid="work-card-comment"/g)?.length).toBe(2)
   expect(h).toContain('점심 어때요')
   expect(h).toContain('Olga')
@@ -72,7 +74,7 @@ test('the section: count, the newest with the comment preview, unread in orange,
   expect(h.match(/data-unread=""/g)?.length).toBe(1)
   expect(h).toContain('text-accent-text')
   expect(h).toContain('모두 보기')
-  // the section sits between the files and who is viewing
+  // the section comes after the files (the card holds only these two)
   expect(h.indexOf('work-card-folder')).toBeLessThan(h.indexOf('work-card-comments'))
 
   // none: no section at all (no empty line)
