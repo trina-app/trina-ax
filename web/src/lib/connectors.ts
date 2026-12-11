@@ -75,7 +75,8 @@ export const connectorLogo = (c: Connector) => `/icons/connectors/${c.logo}`
 export const connectorTeamApp = (c: Connector): TeamApp | null => teamAppOf(c)
 /** A listed service that signs in through an app the server holds (GitHub, Microsoft 365) on a server that holds none
  * (the list says `ready: false`; an older server says nothing: as before): it cannot be connected yet. */
-export function serverAppMissing(c: Pick<Connector, 'id'>, list: { github?: { ready: boolean }; microsoft?: { ready: boolean } } | null | undefined): boolean {
+export type ServerAppsReady = { github?: { ready: boolean }; microsoft?: { ready: boolean } }
+export function serverAppMissing(c: Pick<Connector, 'id'>, list: ServerAppsReady | null | undefined): boolean {
   if (c.id === 'github') return list?.github?.ready === false
   if (c.id === 'microsoft365') return list?.microsoft?.ready === false
   return false

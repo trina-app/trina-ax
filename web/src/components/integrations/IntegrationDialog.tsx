@@ -27,7 +27,7 @@ import { Check, ChevronRight, Copy, Plus, Search, TriangleAlert, UserPlus } from
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { Group, Integration, IntegrationAccess, RemoteIntegrationKind as IntegrationKind, IntegrationTemplate, IntegrationTemplatePatch, User, WritePolicy } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
-import { connectorLogo, connectorTeamApp, type Connector } from '../../lib/connectors'
+import { connectorLogo, connectorTeamApp, serverAppMissing, type Connector, type ServerAppsReady } from '../../lib/connectors'
 import {
   appInput, appPatch, authOf, storedSecretStays, CLIENT_ID_MAX, CLIENT_SECRET_MAX, covers, dropsSecret, emptyForm, formFrom, formFromTemplate, isEmptyAccess, methodsFor, normalAccess, NOBODY, NOTES_MAX, sameAccess, SCOPE_MAX, serverFieldErrors, toInput, toPatch, URL_MAX, usesApp, validate, withKind,
   type FormErrors, type FormField, type IntegrationForm, type SignInMethod,
@@ -57,7 +57,7 @@ type Place = 'internet' | 'computer' | 'server'
 /** Who a new team connection or template is for until the admin chooses: the whole team. */
 export const TEAM_DEFAULT_ACCESS: IntegrationAccess = { everyone: true, groups: [], users: [] }
 
-export function IntegrationDialog({ scope, existing, template, connector, choices, others, startAs, local, programs, onClose, onSaved, onSavedTemplate }: {
+export function IntegrationDialog({ scope, existing, template, connector, choices, others, startAs, local, programs, serverApps, onClose, onSaved, onSavedTemplate }: {
   scope: 'personal' | 'team'
   existing?: Integration
   /** editing this template (Admin) */
@@ -78,6 +78,9 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
    * a program on the team server, from a pasted command or config ('choice'), or only that ('only': a member on the web
    * or the phone, who adds no server by its address) */
   programs?: 'choice' | 'only'
+  /** whether this server holds the app GitHub and Microsoft 365 sign in through (the connections list's `github` and
+   * `microsoft`): without it such a service signs in only with the company's own app, asked for up front (issue #733) */
+  serverApps?: ServerAppsReady | null
   onClose: () => void
   /** saved. `signIn`: sign in at the service next, in the window reserved during the click (null: none could open) */
   onSaved: (i: Integration, signIn: { window: Window | null } | null) => void
@@ -98,7 +101,7 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
     // a team connection ("For the team") and a template both start with the whole team; the admin may narrow it under
     // Advanced (QA TC-134 retest: "For the team" with only the admin ticked was not what the button says)
     const blank = emptyForm('mcp', team ? { ...TEAM_DEFAULT_ACCESS } : null)
-    return connector ? listedForm(blank, connector) : blank
+    return connector ? listedForm(blank, connector, serverApps) : blank
   })
   // Admin's Add: the list of apps first; a picked one fills the form like one added from Discover
   const [picking, setPicking] = useState(!!choices && !connector && !existing && !template)
@@ -109,6 +112,10 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
   const conn = connector ?? picked
   // a listed service that signs in only through the team's own app (Asana, HubSpot, Box): its app up front, not optional
   const teamApp = conn && !fromTeam ? connectorTeamApp(conn) : null
+  // GitHub or Microsoft 365 on a server without its app (serverAppMissing): no sign-in works without the company's own
+  // app, so the dialog asks for it like the team's own app above instead of saving a connection that cannot sign in
+  const noServerApp = !!conn && !fromTeam && serverAppMissing(conn, serverApps)
+  const needsApp = !!teamApp || noServerApp
   // where a new custom connector runs: the internet (this form), this computer (useLocalProgram) or the team server (a
   // pasted command or config, PasteProgram.tsx)
   const fresh = scope === 'personal' && !existing && !template && !connector
@@ -152,7 +159,7 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
   const errors0: FormErrors = asTemplate ? (({ secret: _secret, ...rest }: FormErrors) => rest)(checked) : checked
   // these services sign in only through a confidential app: without its secret every member's sign-in would fail at the
   // token exchange, so Save asks for it (a new connection or template: nothing is stored yet)
-  const errors: FormErrors = teamApp && f.method === 'oauth' && usesApp(f) && !f.clientSecret.trim() && !errors0.clientSecret
+  const errors: FormErrors = needsApp && f.method === 'oauth' && usesApp(f) && !f.clientSecret.trim() && !errors0.clientSecret
     ? { ...errors0, clientSecret: 'integrations.error.clientSecret' } : errors0
   const phone = !!mobileApp()
   const dropped = dropsSecret(f, existing)
@@ -183,7 +190,7 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
     setPicked(c)
     setF((x) => {
       const blank = { ...emptyForm('mcp', x.access), writePolicy: x.writePolicy }
-      return c ? listedForm(blank, c) : blank
+      return c ? listedForm(blank, c, serverApps) : blank
     })
     // one that signs in only through the team's own app: as a template, so every member it is for signs in through it;
     // picking another app after Back gives back the choice made before
@@ -453,6 +460,12 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
               <AppSection f={f} stored={template ? template.oauthClient : existing?.oauthClient} storedUrl={template?.url ?? existing?.url} change={change} errorOf={errorOf} blur={blur} template={asTemplate} required />
             </div>
           )}
+          {noServerApp && conn && f.method === 'oauth' && f.kind === 'mcp' && (
+            <div className="space-y-3" data-testid="integration-server-app-missing">
+              <p className="text-sm text-muted">{t('integrations.serverAppMissing.guide', { name: conn.name })}</p>
+              <AppSection f={f} stored={template ? template.oauthClient : existing?.oauthClient} storedUrl={template?.url ?? existing?.url} change={change} errorOf={errorOf} blur={blur} template={asTemplate} required />
+            </div>
+          )}
           {/* a team connection: who it is for and, when signing in comes next, that note, as one quiet line; Change opens who may use it */}
           {forLine && f.access && (
             <div>
@@ -543,7 +556,7 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
               {/* most MCP servers register an app by themselves: their own app is the exception, one click away. GitHub is
                   listed but registers none: a server without the GitHub App, or a company that wants its own, sets one here
                   (docs/INTEGRATIONS.md "GitHub") */}
-              {f.method === 'oauth' && f.kind === 'mcp' && (!conn || 'serverApp' in conn) && !teamApp && !fromTeam && (
+              {f.method === 'oauth' && f.kind === 'mcp' && (!conn || 'serverApp' in conn) && !needsApp && !fromTeam && (
                 <AppSection f={f} stored={template ? template.oauthClient : existing?.oauthClient} storedUrl={template?.url ?? existing?.url} change={change} errorOf={errorOf} blur={blur} template={asTemplate} />
               )}
               {(f.kind === 'http' || asTemplate) && !fromTeam && (
@@ -888,7 +901,7 @@ export function AccessPicker({ value, onChange, groups, users, me, error, templa
 
 /** A new connection to a listed service: its name and address; one that signs in only through the team's own app with
  * that app switched on and the scope the service takes (Asana: `default`) filled in. */
-function listedForm(blank: IntegrationForm, c: Connector): IntegrationForm {
+function listedForm(blank: IntegrationForm, c: Connector, serverApps?: ServerAppsReady | null): IntegrationForm {
   const app = connectorTeamApp(c)
-  return { ...blank, name: c.name, url: c.url, ...(app ? { ownApp: true, scope: app.scope ?? '' } : {}) }
+  return { ...blank, name: c.name, url: c.url, ...(app ? { ownApp: true, scope: app.scope ?? '' } : serverAppMissing(c, serverApps) ? { ownApp: true } : {}) }
 }

@@ -4394,6 +4394,7 @@ export const zh: Record<MessageKey, string> = {
   "connectors.teamApp.notSetUpAdmin": "{name} 只允许通过你们团队自己创建的应用登录。在 管理 › 已连接的应用 中设置一次后，每个人用自己的账号登录。",
   "connectors.teamApp.viaTemplate": "你的团队已设置 {name}。请在“你的连接器”中连接。",
   "integrations.teamApp.guide": "{name} 只允许通过你们团队自己创建的应用登录。在 {name} 创建应用，添加下面的重定向地址，然后把客户端 ID 和密钥粘贴到这里。每个人仍用自己的账号登录。",
+  "integrations.serverAppMissing.guide": "此服务器尚未设置 {name} 登录，因此只能通过你们公司自己的应用登录。在 {name} 创建应用，添加下面的重定向地址，然后把客户端 ID 和密钥粘贴到这里。每个人仍用自己的账号登录。",
   "integrations.teamApp.howTo": "如何创建 {name} 应用",
   "integrations.catalog.gitlab": "处理项目、问题和合并请求",
   "integrations.catalog.microsoft365": "处理 Outlook 邮件和日历、OneDrive 与 SharePoint 文件、Teams 聊天",

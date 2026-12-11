@@ -4399,6 +4399,7 @@ export const es: Record<MessageKey, string> = {
   "connectors.teamApp.notSetUpAdmin": "{name} solo permite iniciar sesión con una app creada por su equipo. Configúrela una vez en Administración › Apps conectadas y cada persona iniciará sesión con su propia cuenta.",
   "connectors.teamApp.viaTemplate": "Su equipo configuró {name}. Conéctelo en Sus conectores.",
   "integrations.teamApp.guide": "{name} solo permite iniciar sesión con una app creada por su equipo. Cree la app en {name}, añádale la dirección de redirección de abajo y pegue aquí su ID de cliente y su secreto. Cada persona sigue iniciando sesión con su propia cuenta.",
+  "integrations.serverAppMissing.guide": "{name} aún no está configurado en este servidor, así que solo inicia sesión con una app de su empresa. Cree la app en {name}, añádale la dirección de redirección de abajo y pegue aquí su ID de cliente y su secreto. Cada persona sigue iniciando sesión con su propia cuenta.",
   "integrations.teamApp.howTo": "Cómo crear la app de {name}",
   'integrations.catalog.gitlab': "Trabajar con proyectos, incidencias y merge requests",
   'integrations.catalog.microsoft365': "Trabajar con el correo y el calendario de Outlook, archivos de OneDrive y SharePoint y chats de Teams",

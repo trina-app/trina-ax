@@ -4399,6 +4399,7 @@ export const ja: Record<MessageKey, string> = {
   "connectors.teamApp.notSetUpAdmin": "{name} はチームが作ったアプリでのみサインインできます。管理 › 連携サービスで一度設定すると、各自が自分のアカウントでサインインできます。",
   "connectors.teamApp.viaTemplate": "チームで {name} が設定されました。「自分のコネクター」から接続してください。",
   "integrations.teamApp.guide": "{name} はチームが作ったアプリでのみサインインできます。{name} でアプリを作り、下のリダイレクト先アドレスを登録してから、クライアント ID とシークレットをここに貼り付けてください。サインインは各自のアカウントで行います。",
+  "integrations.serverAppMissing.guide": "このサーバーではまだ {name} のサインインが設定されていないため、会社で作ったアプリでのみサインインできます。{name} でアプリを作り、下のリダイレクト先アドレスを登録してから、クライアント ID とシークレットをここに貼り付けてください。サインインは各自のアカウントで行います。",
   "integrations.teamApp.howTo": "{name} のアプリの作り方",
   'integrations.catalog.gitlab': "プロジェクト、イシュー、マージリクエストを扱います",
   'integrations.catalog.microsoft365': "Outlookのメールと予定表、OneDrive・SharePointのファイル、Teamsのチャットを扱います",
