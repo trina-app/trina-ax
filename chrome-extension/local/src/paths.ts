@@ -61,6 +61,18 @@ export function pathsOfProgram(execPath: string = process.execPath, sys: Sys = s
   return p.basename(bin) === 'bin' && p.basename(base) === CHROME_LOCAL_DIR ? pathsIn(base, sys) : null
 }
 
+/** The program runs as this person's own install: from their folder (baseFor: ~/.trina-chrome, %LOCALAPPDATA%\trina-chrome)
+ * or as the Linux package. Only then may it point their AI apps and their browsers at itself: a copy run from anywhere
+ * else (a QA folder, an unpacked build) would otherwise repoint the person's real entries to a file that goes away
+ * (QA 2026-12-11: ~/.codex/config.toml took a throwaway copy's path through the extension's local.setupApps). */
+export function ownInstall(p: Pick<Paths, 'base' | 'packaged'>, home: string = os.homedir(), sys: Sys = sysOf(), env: NodeJS.ProcessEnv = process.env): boolean {
+  if (p.packaged) return true
+  const x = sys === 'win32' ? path.win32 : path.posix
+  const a = x.resolve(p.base)
+  const b = x.resolve(baseFor(home, sys, env))
+  return sys === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+}
+
 function pathsIn(base: string, sys: Sys): Paths {
   const p = sys === 'win32' ? path.win32 : path.posix
   return {

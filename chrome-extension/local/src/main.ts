@@ -9,7 +9,7 @@
 //                                         Windows exe started with no arguments does the same)
 import os from 'node:os'
 import path from 'node:path'
-import { browserEnv, extensionIds, pathsFor, pathsOfProgram, sysOf } from './paths'
+import { browserEnv, extensionIds, ownInstall, pathsFor, pathsOfProgram, sysOf } from './paths'
 import { runHost, VERSION } from './host'
 import { refreshSkills } from './skill'
 import { runMcp } from './mcp'
@@ -79,8 +79,9 @@ async function main() {
   switch (mode) {
     case 'mcp':
       // the helper's manifests follow the program and any browser installed since (Claude Code does the same); on
-      // Windows the registry keys point at one manifest for every browser already, so nothing to do at each start
-      if (sys !== 'win32' && fs.existsSync(paths.program)) try { registerHost({ env, ids, paths }) } catch { /* the tools say what is missing */ }
+      // Windows the registry keys point at one manifest for every browser already, so nothing to do at each start. Only
+      // the person's own install: a copy run from another folder never points their browsers at itself
+      if (sys !== 'win32' && fs.existsSync(paths.program) && ownInstall(paths, home, sys)) try { registerHost({ env, ids, paths }) } catch { /* the tools say what is missing */ }
       if (sys === 'win32') removeOldCopies(paths.bin)
       // our skills follow the program's version (only an unchanged one of ours; docs/decisions/20261206-chrome-agent-skill.md)
       try { if (!skillRefused(paths)) refreshSkills(home, process.env, sys, VERSION) } catch { /* the old guide stays */ }

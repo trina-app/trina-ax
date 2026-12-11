@@ -12,7 +12,7 @@ import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
 import { CHROME_LOCAL_PROTOCOL, LOCAL_RUN_PREFIX, protocolsMeet } from '@mycel/shared/chrome-local'
 import { admitFromSession, allowedCaller, runHost } from '../../chrome-extension/local/src/host'
 import { clientName, LocalMcp, matchProfile, STOPPED_TEXT } from '../../chrome-extension/local/src/mcp'
-import { pathsFor } from '../../chrome-extension/local/src/paths'
+import { ownInstall, pathsFor, pathsOfProgram } from '../../chrome-extension/local/src/paths'
 import { frame, FrameReader, LineReader } from '../../chrome-extension/local/src/native-io'
 import { TOOLS } from '../../chrome-extension/local/src/tools'
 
@@ -196,5 +196,95 @@ describe('helper and MCP server together (a fake extension)', () => {
     for (let i = 0; i < 50 && exited === -1; i++) await Bun.sleep(20)
     expect(exited).toBe(0)
     expect(fs.readdirSync(pathsFor(home).run).filter((f) => f.endsWith('.sock'))).toEqual([])
+  })
+})
+
+// QA 2026-12-11: a copy of the program run from a throwaway folder (<qa>/home/.trina-chrome/bin/trina-chrome) answered
+// the extension's local.setupApps and `codex mcp add` rewrote the person's real ~/.codex/config.toml to the copy's path.
+// Only the person's own install (baseFor(home), or the Linux package) sets up their AI apps.
+describe('local.setupApps only from the person own install', () => {
+  let tmp: string
+  let realHome: string
+  let bin: string
+  const saved: Record<string, string | undefined> = {}
+  beforeAll(() => {
+    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tch-own-')))
+    realHome = path.join(tmp, 'person')
+    bin = path.join(tmp, 'bin')
+    fs.mkdirSync(realHome, { recursive: true })
+    fs.mkdirSync(bin)
+    for (const n of ['codex', 'claude']) fs.writeFileSync(path.join(bin, n), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    // the AI apps' folders and the browsers' are this test's own (nothing of this computer's is read or written)
+    for (const k of ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'MYCEL_CHROME_DATA_DIRS', 'PATH']) saved[k] = process.env[k]
+    process.env.CODEX_HOME = path.join(realHome, '.codex')
+    process.env.CLAUDE_CONFIG_DIR = path.join(realHome, '.claude')
+    process.env.MYCEL_CHROME_DATA_DIRS = `chrome=${path.join(tmp, 'ud')}`
+    process.env.PATH = bin
+    // one profile with the extension and its mark, so the helper gets ready
+    const ud = path.join(tmp, 'ud')
+    fs.mkdirSync(ud)
+    fs.writeFileSync(path.join(ud, 'Local State'), JSON.stringify({ profile: { info_cache: { Default: { name: 'Work' } } } }))
+    const store = path.join(ud, 'Default', 'Local Extension Settings', DEV)
+    fs.mkdirSync(store, { recursive: true })
+    fs.writeFileSync(path.join(store, '000003.log'), `...localMark${'Q'.repeat(43)}...`)
+    fs.mkdirSync(process.env.CODEX_HOME)
+    fs.writeFileSync(path.join(process.env.CODEX_HOME, 'config.toml'), `[mcp_servers.trina-chrome]\ncommand = "${pathsFor(realHome).program}"\nargs = ["mcp"]\n`)
+  })
+  afterAll(() => {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+    fs.rmSync(tmp, { recursive: true, force: true })
+  })
+
+  async function ask(p: ReturnType<typeof pathsFor>): Promise<{ apps: unknown[]; calls: string[][] }> {
+    fs.mkdirSync(p.base, { recursive: true, mode: 0o700 })
+    fs.writeFileSync(p.devFlag, 'x')
+    const calls: string[][] = []
+    const ext = { stdin: new PassThrough(), stdout: new PassThrough() }
+    const got: Record<string, any>[] = []
+    const reader = new FrameReader((m) => got.push(m as Record<string, any>), () => {})
+    ext.stdout.on('data', (c: Buffer) => reader.push(c))
+    runHost({ paths: p, origin: `chrome-extension://${DEV}/`, stdin: ext.stdin, stdout: ext.stdout, exit: () => {}, install: { home: realHome, extraBin: [bin], log: () => {}, run: (file, args) => { calls.push([path.basename(file), ...args]); return true } } })
+    ext.stdin.write(frame({ type: 'local.hello', protocol: CHROME_LOCAL_PROTOCOL, minProtocol: 1, version: '0.10.0', mark: 'Q'.repeat(43) }))
+    for (let i = 0; i < 100 && !got.some((m) => m.type === 'local.ready'); i++) await Bun.sleep(20)
+    expect(got.some((m) => m.type === 'local.ready')).toBe(true)
+    ext.stdin.write(frame({ type: 'local.setupApps', force: true }))
+    let apps: any
+    for (let i = 0; i < 200 && !apps; i++) { apps = got.find((m) => m.type === 'local.apps'); await Bun.sleep(20) }
+    ext.stdin.end()
+    return { apps: apps?.apps, calls }
+  }
+
+  test('a copy in another folder changes nothing of the person\'s', async () => {
+    const before = fs.readFileSync(path.join(process.env.CODEX_HOME!, 'config.toml'), 'utf8')
+    const copy = pathsFor(path.join(tmp, 'qa', 'home'))
+    const r = await ask(copy)
+    expect(r.apps).toEqual([])
+    expect(r.calls).toEqual([])
+    expect(fs.readFileSync(path.join(process.env.CODEX_HOME!, 'config.toml'), 'utf8')).toBe(before)
+    expect(fs.existsSync(copy.state)).toBe(false)
+  })
+
+  test('the person\'s own install sets their apps up with its own path', async () => {
+    const own = pathsFor(realHome)
+    const r = await ask(own)
+    expect(r.calls).toContainEqual(['codex', 'mcp', 'add', 'trina-chrome', '--', own.program, 'mcp'])
+    expect(r.calls.some((c) => c.includes(path.join(tmp, 'qa')))).toBe(false)
+    expect((r.apps as { app: string; state: string }[]).find((a) => a.app === 'codex')?.state).toBe('added')
+  })
+})
+
+describe('ownInstall', () => {
+  test('the person\'s folder or the Linux package only', () => {
+    expect(ownInstall(pathsFor('/Users/kim', 'darwin'), '/Users/kim', 'darwin')).toBe(true)
+    expect(ownInstall(pathsFor('/Users/kim/w/qa/home', 'darwin'), '/Users/kim', 'darwin')).toBe(false)
+    expect(ownInstall({ base: '/Users/kim/.trina-chrome/', packaged: undefined }, '/Users/kim', 'darwin')).toBe(true)
+    expect(ownInstall({ base: '/home/kim/.trina-chrome', packaged: true }, '/home/other', 'linux')).toBe(true)
+    // pathsOfProgram takes any <folder>/.trina-chrome/bin/trina-chrome: that alone is not the person's own
+    const copy = pathsOfProgram('/Users/kim/w/qa/home/.trina-chrome/bin/trina-chrome', 'darwin', '/Users/kim')!
+    expect(copy.program).toBe('/Users/kim/w/qa/home/.trina-chrome/bin/trina-chrome')
+    expect(ownInstall(copy, '/Users/kim', 'darwin')).toBe(false)
+    const env = { LOCALAPPDATA: 'C:\\Users\\Kim\\AppData\\Local' }
+    expect(ownInstall({ base: 'c:\\users\\kim\\appdata\\local\\TRINA-CHROME' }, 'C:\\Users\\Kim', 'win32', env)).toBe(true)
+    expect(ownInstall({ base: 'D:\\qa\\trina-chrome' }, 'C:\\Users\\Kim', 'win32', env)).toBe(false)
   })
 })
