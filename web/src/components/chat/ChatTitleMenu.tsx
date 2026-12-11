@@ -42,7 +42,7 @@ export function ChatTitleMenu({ chat, title, more, linkInShare = false, onCommen
    * what the phone's header row had as icons */
   whoSees?: { label: string; onOpen: () => void }; onRoom?: () => void
   /** that ⋯ (no work card on a phone): "이 채팅의 댓글 (N)" ("이 채팅의 댓글" with none, never "(0)"), and "이 채팅의 파일 (N)"
-   * when the chat has files */
+   * when the chat has files (none: no entry). Another chat on a phone has the header's work card button instead */
   commentsCount?: number; files?: { n: number; onOpen: () => void }
   /** Share (its dialog has "Copy link") is in the header for me: no second "Copy link" here */
   linkInShare?: boolean; /** a shared chat's "이 채팅의 댓글" (docs/decisions/20261211-comments-under-answers.md) */ onComments?: () => void; onPin?: () => void; onNotify?: () => void; onMute?: () => void; onRename?: () => void; onMove?: () => void; onDelete?: () => void; onFork?: () => void; onDetach?: () => void; onHide?: () => void; onLeave?: () => void }) {

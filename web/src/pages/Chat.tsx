@@ -669,8 +669,9 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     const folder = workFolder(chat.projectId ? project?.folderPath : null, files)
     return { chatId, files, folder, shared: groupView, meId: me.user.id, comments: workCommentData }
   }, [chat, messages, timeline, project?.folderPath, groupView, chatId, me.user.id, workCommentData])
-  const workData = useMemo<WorkCardData | null>(() => (workAll && workCardShows(workAll.files.length, workAll.comments?.count ?? 0) ? { ...workAll, files: workAll.files.slice(0, WORK_FILES_MAX) } : null), [workAll])
   const [filesSheet, setFilesSheet] = useState(false)
+  // (the card: the newest files, how many there are in all, and "모두 보기" opening the whole list when there are more)
+  const workData = useMemo<WorkCardData | null>(() => (workAll && workCardShows(workAll.files.length, workAll.comments?.count ?? 0) ? { ...workAll, files: workAll.files.slice(0, WORK_FILES_MAX), fileCount: workAll.files.length, onAllFiles: () => setFilesSheet(true) } : null), [workAll])
   const workRoom = workCardRoom(areaW)
   const workCanFloat = workRoom.floats && !threadRoot && !phone
   const workFloating = !!workData && workCanFloat && !workFolded
@@ -1264,7 +1265,9 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
               onNotify={groupView ? () => requestAnimationFrame(() => setNotifyAsk((n) => n + 1)) : undefined}
               // a shared chat: "이 채팅의 댓글", every comment by answer (docs/decisions/20261211-comments-under-answers.md)
               onComments={groupView ? () => setAllComments(true) : undefined}
-              // a phone's group chat has no work card: its ⋯ says how many comments and files, the files as a sheet
+              // a phone's group chat has no work card: its ⋯ says how many comments and files, the files as a sheet (none:
+              // no entry, never "(0)"). Any other chat on a phone has the header's work card button for its files
+              // (review of #1406: no second way to the same list)
               {...(phoneGroup ? { ...(workAll?.comments?.count ? { commentsCount: workAll.comments.count } : {}), ...(workAll?.files.length ? { files: { n: workAll.files.length, onOpen: () => requestAnimationFrame(() => setFilesSheet(true)) } } : {}) } : {})}
               onMute={chat.sideRoomId ? () => void actions.toggleMute(chat, setChat) : undefined}
               onRename={rights.creator ? () => void actions.rename(chat, setChat) : undefined}
@@ -1330,7 +1333,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
       </div>
       <div ref={setArea} className="relative flex min-h-0 flex-1 flex-col">
       {workFloating && workData && <WorkCardFloat data={workData} onFold={() => setWorkFolded(true)} />}
-      {phoneGroup && workAll && workAll.files.length > 0 && <WorkFilesSheet data={workAll} open={filesSheet} onClose={() => setFilesSheet(false)} />}
+      {workAll && workAll.files.length > 0 && <WorkFilesSheet data={workAll} open={filesSheet} onClose={() => setFilesSheet(false)} />}
       <div ref={scroller} onScroll={onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto" style={workShift ? { paddingRight: workShift } : undefined} data-testid="messages">
         {/* 20px between turns, 12px from a question to its answer (docs/decisions/20261209-ui-polish-t3-chrome.md) */}
         <div ref={content} className="mx-auto max-w-[780px] space-y-5 px-4 py-8 max-md:py-4 [&>[data-testid=user-message]:has(+[data-testid=assistant-message])]:mb-3">

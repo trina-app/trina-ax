@@ -24,7 +24,7 @@ import { badgeText, isPrivateChannel, isProjectRoom } from '../lib/rooms'
 import { aiName, TAB_ROOT } from '../lib/tabs'
 import { keepPendingReads, markAllNoticesRead, markNoticeRead, noticeReadAsked, noticeReadKey } from '../store/inbox'
 import { optimisticPending } from '../lib/optimistic'
-import { byDay, callsCount, chipOfParam, foldable, foldSame, rowTime, type ActivityChip } from '../lib/activityKinds'
+import { byDay, callsCount, chipOfParam, foldable, foldSame, rowTime, rowUnread, type ActivityChip } from '../lib/activityKinds'
 import { ME_HINT_SEEN_KEY } from '../lib/localData'
 import { useLocale, useT, type MessageKey } from '../i18n'
 import { accessChanged, notificationsChanged, reloadAsked } from '../store/live'
@@ -454,7 +454,7 @@ function ActivityPage() {
                 ? <RoomRow key={item.id} item={item} onOpen={() => void read(item)} />
                 : isChatThreadRow(item)
                   ? <ChatThreadRow key={item.id} item={item} onOpen={() => void read(item)} />
-                  : <NoticeRow key={item.id} item={item} times={more.length + 1} unreadMore={more.some((x) => !x.readAt)} onRead={() => void readAll([item, ...more])} onChanged={() => void load()} />)}
+                  : <NoticeRow key={item.id} item={item} times={more.length + 1} unreadN={rowUnread(item, more)} onRead={() => void readAll([item, ...more])} onChanged={() => void load()} />)}
             </ul>
           </section>
         ))}
@@ -602,9 +602,9 @@ function ChatThreadRow({ item, onOpen }: { item: InboxNotification; onOpen: () =
 /** A notice of the app's own: a bell for a photo, the app's name, the notice's words; under them what it is about (the
  * project). With a place to open the row is that link; without, it keeps "Mark as read". A handover's buttons sit under
  * the row, not in the link. */
-function NoticeRow({ item, times = 1, unreadMore = false, onRead, onChanged }: { item: InboxNotification; times?: number; unreadMore?: boolean; onRead: () => void; onChanged: () => void }) {
+function NoticeRow({ item, times = 1, unreadN = item.readAt ? 0 : 1, onRead, onChanged }: { item: InboxNotification; times?: number; unreadN?: number; onRead: () => void; onChanged: () => void }) {
   const t = useT(), locale = useLocale()
-  const unread = !item.readAt || unreadMore
+  const unread = unreadN > 0
   const link = noticeLink(item)
   const d = item.devEnv
   // what it is about: a project, or the chat someone shared with me (its title while I still see it)
@@ -634,7 +634,10 @@ function NoticeRow({ item, times = 1, unreadMore = false, onRead, onChanged }: {
     unread={unread && !!link}
     line={<span data-testid="notification-text">{noticeText(item, t, locale)}{times > 1 && <span className="text-faint" data-testid="notification-times">{' · '}{t('activity.times', { count: times })}</span>}</span>}
     context={ask ?? (project ? <span className="block min-w-0 truncate" data-testid="notification-project"><bdi>{project}</bdi></span> : null)}
-    count={unread && link ? <span className="block size-2 rounded-full bg-accent" data-testid="notification-unread"><span className="sr-only">{t('notifications.unreadMark')}</span></span> : undefined}
+    // (a fold with more than one unread notice: how many, so the rows add up to 알림's number; lib/activityKinds.ts rowUnread)
+    count={unread && link ? (unreadN > 1
+      ? <span className="block min-w-4 rounded-full bg-accent px-1 text-center text-nano leading-4 font-medium text-accent-ink tabular-nums" data-testid="notification-unread" data-count={unreadN}><span aria-hidden>{unreadN}</span><span className="sr-only">{t('notifications.unreadMark')} {unreadN}</span></span>
+      : <span className="block size-2 rounded-full bg-accent" data-testid="notification-unread"><span className="sr-only">{t('notifications.unreadMark')}</span></span>) : undefined}
   />
   if (!link) return (
     <li data-testid="notification-item" data-unread={unread ? '' : undefined}>

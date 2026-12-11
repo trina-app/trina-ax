@@ -7,7 +7,8 @@
 // "폴더에서 보기" opening Files at the folder; ⌄ folds it and the header button brings it back. 1280: no room, the header
 // button opens it as a popover. 390: never floating; a chat only I see opens it as a sheet from its header icon, a group
 // chat's phone header has none (plan docs/AGENTS/plan/*-chat-header-faces.md: its faces' rings say who is here); its ⋯
-// says "이 채팅의 댓글 (N)" and "이 채팅의 파일 (N)", the files as a sheet. Who has it
+// says "이 채팅의 댓글 (N)" and "이 채팅의 파일 (N)", the files as a sheet; a chat only I see has them from its header button
+// only. The files section reads as the comments': "이 채팅의 파일 N", the newest 3, one link (모두 보기 with more). Who has it
 // open now also rings their faces among the header's faces of who sees it in green (me included), on a computer and on
 // a phone. "새 채팅으로" under an answer: a private chat whose top row leads back with "원래 채팅 ›".
 // SHOTS_DIR=<folder>: screenshots of each state.
@@ -74,7 +75,12 @@ for (const scheme of ['light', 'dark'] as const) {
     const card = page.getByTestId('work-card')
     await expect(card).toBeVisible()
     await expect(page.getByTestId('work-card-button')).toHaveCount(0)
-    await expect(card.getByTestId('work-card-folder')).toContainText('폴더 · ')
+    // the files section as the comments' (QA 12-11: it read "폴더 · marketing"): "이 채팅의 파일 1", the row, 폴더에서 보기
+    const files = card.getByTestId('work-card-files')
+    await expect(files.locator('h3')).toHaveText('이 채팅의 파일1')
+    await expect(files.getByTestId('work-card-files-count')).toHaveText('1')
+    await expect(files).not.toContainText('폴더 · ')
+    await expect(files.getByTestId('work-card-open-folder')).toHaveText('폴더에서 보기›')
     await expect(card.getByTestId('work-card-file')).toHaveCount(1)
     await expect(card.getByTestId('work-card-file')).toContainText('report.md')
     await expect(card.getByTestId('work-card-file-by')).toHaveText('트리나')
@@ -121,7 +127,7 @@ for (const scheme of ['light', 'dark'] as const) {
     const card = page.getByTestId('work-card')
     const section = card.getByTestId('work-card-comments')
     // no comment yet: no section, no empty line (UX review 12-11)
-    await expect(card.getByTestId('work-card-folder')).toBeVisible()
+    await expect(card.getByTestId('work-card-files')).toBeVisible()
     await expect(section).toHaveCount(0)
     // Bob comments: it shows without a reload (the chat.people event), unread in orange, the "@트리나" call left out
     expect((await page.request.post('/__test/people-say', { data: { chatId, as: 'bob', content: '보고서 잘 봤어요', answerId } })).ok()).toBeTruthy()
@@ -129,7 +135,7 @@ for (const scheme of ['light', 'dark'] as const) {
     const lines = section.getByTestId('work-card-comment')
     await expect(lines).toHaveCount(2)
     // the card holds the files, then the comments, nothing else
-    expect(await card.locator('section').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))).toEqual(['work-card-folder', 'work-card-comments'])
+    expect(await card.locator('section').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))).toEqual(['work-card-files', 'work-card-comments'])
     await expect(section.getByTestId('work-card-comments-count')).toHaveText('2')
     await expect(lines.getByTestId('comment-preview')).toHaveText(['@Olga 금요일까지 될까요?', '보고서 잘 봤어요'])
     await expect(lines.first()).toHaveAttribute('data-unread', '')
@@ -143,6 +149,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.getByTestId('comments-panel-close').click()
     await expect(section.locator('[data-testid="work-card-comment"][data-unread]')).toHaveCount(0)
     // 모두 보기: "이 채팅의 댓글"
+    await expect(section.getByTestId('work-card-all-comments')).toHaveAttribute('aria-label', '댓글 모두 보기')
     await section.getByTestId('work-card-all-comments').click()
     await expect(page.getByTestId('all-comments')).toBeVisible()
     await expect(page.getByTestId('all-comments-group')).toHaveCount(1)
@@ -244,6 +251,78 @@ for (const scheme of ['light', 'dark'] as const) {
     await shot(page, `work-card-390-${scheme}`)
     await sheet.getByTestId('work-card-open-folder').click()
     await expect(page).toHaveURL(/\/files\?path=marketing$/)
+  })
+}
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`390 ${scheme}: a chat only I see: its files from the header's work card button, no second "이 채팅의 파일" in its title menu`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await signIn(page)
+    const own = await chatWithFile(page, { own: true })
+    await page.goto(`/c/${own.chatId}`)
+    await expect(page.getByTestId('assistant-message').first()).toBeVisible()
+    // the header's button: its sheet is the card's section, "이 채팅의 파일 1"
+    await page.getByTestId('work-card-button').click()
+    const sheet = page.getByTestId('work-card-sheet')
+    await expect(sheet.getByTestId('work-card-files').locator('h3')).toHaveText('이 채팅의 파일1')
+    await expect(sheet.getByTestId('work-card-file')).toContainText('report.md')
+    await audit(page, `own chat sheet 390 ${scheme}`)
+    await shot(page, `work-card-390-own-sheet-${scheme}`)
+    await page.keyboard.press('Escape')
+    await expect(sheet).toHaveCount(0)
+    // the title's menu: no files entry (review of #1406: the header button is the way to them)
+    await page.getByTestId('chat-menu').click()
+    await expect(page.getByTestId('chat-pin').or(page.getByTestId('chat-unpin')).first()).toBeVisible()
+    await expect(page.getByTestId('chat-files-all')).toHaveCount(0)
+    await shot(page, `work-card-390-own-menu-${scheme}`)
+  })
+}
+
+/** the chat's answer as if it had saved these files too (the mock saves one; the card reads the messages on screen) */
+async function moreFiles(page: Page, chatId: string, answerId: string, paths: string[]) {
+  await page.route(`**/api/chats/${chatId}/messages*`, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const res = await route.fetch()
+    const body = (await res.json()) as { items: { id: string; files?: { saved: { path: string; action: string }[]; conflicts?: unknown[]; rejected?: unknown[] } | null }[] }
+    for (const m of body.items) if (m.id === answerId) m.files = { conflicts: [], rejected: [], ...(m.files ?? {}), saved: [...(m.files?.saved ?? []), ...paths.map((path) => ({ path, action: 'create' }))] }
+    await route.fulfill({ response: res, json: body })
+  })
+}
+
+for (const [name, viewport] of [['1440', { width: 1440, height: 900 }], ['390', { width: 390, height: 844 }]] as const) {
+  test(`${name}: five files: the card says 5, shows the newest 3, and 모두 보기 opens the whole list (a distinct name for each 모두 보기)`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await signIn(page)
+    const { chatId, answerId } = await chatWithFile(page, { own: true })
+    await moreFiles(page, chatId, answerId, ['marketing/a.md', 'marketing/b.md', 'marketing/c.md', 'marketing/d.md'])
+    await page.goto(`/c/${chatId}`)
+    await expect(page.getByTestId('assistant-message').first()).toBeVisible()
+    if (name === '390') await page.getByTestId('work-card-button').click()
+    const card = page.getByTestId(name === '390' ? 'work-card-sheet' : 'work-card')
+    const files = card.getByTestId('work-card-files')
+    await expect(files.getByTestId('work-card-files-count')).toHaveText('5')
+    await expect(files.getByTestId('work-card-file')).toHaveCount(3)
+    // one link: 모두 보기 (no 폴더에서 보기 beside it), named for the files
+    await expect(files.getByTestId('work-card-open-folder')).toHaveCount(0)
+    const all = files.getByTestId('work-card-all-files')
+    await expect(all).toHaveText('모두 보기›')
+    await expect(all).toHaveAttribute('aria-label', '파일 모두 보기')
+    await shot(page, `work-card-${name}-five-files`)
+    await all.click()
+    const list = page.getByTestId('work-files-sheet')
+    await expect(list).toBeVisible()
+    await expect(page.getByRole('dialog')).toContainText('이 채팅의 파일 (5)')
+    await expect(list.getByTestId('work-card-file')).toHaveCount(5)
+    // the whole list: the folder's link under it, no 모두 보기 again
+    await expect(list.getByTestId('work-card-all-files')).toHaveCount(0)
+    await expect(list.getByTestId('work-card-open-folder')).toBeVisible()
+    await audit(page, `all files ${name}`)
+    await shot(page, `work-card-${name}-all-files`)
+    // the card's popover or sheet closed first: one dialog at a time
+    await expect(page.getByTestId('work-card-sheet')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(list).toHaveCount(0)
   })
 }
 

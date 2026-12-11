@@ -16,7 +16,7 @@ import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-
 import type { InboxNotification } from '@mycel/shared/api'
 import { useLocale, useT } from '../../i18n'
 import { api, API, errorText } from '../../lib/api'
-import { ACTIVITY_CHIPS, byDay, callsCount, chipOf, chipOfParam, foldable, foldSame, inChip, newestFirst, rowTime, type ActivityChip } from '../../lib/activityKinds'
+import { ACTIVITY_CHIPS, byDay, callsCount, chipOf, chipOfParam, foldable, foldSame, inChip, newestFirst, rowTime, rowUnread, type ActivityChip } from '../../lib/activityKinds'
 import { dayLabel } from '../../lib/activity'
 import { intlTag, localDay } from '../../lib/format'
 import { ACTIVITY_OPENED_KEY } from '../../lib/localData'
@@ -270,7 +270,7 @@ export function ActivityPanel() {
     rows: foldSame(d.items, (x) => (isRoomRow(x) || !foldable(x) ? null : noticeFoldKey(x, t, locale))),
   }))
   const row = ({ item, more }: { item: InboxNotification; more: InboxNotification[] }) => (
-    <NoticeRow key={item.id} item={item} times={more.length + 1} unreadMore={more.some((x) => !x.readAt)} open={isOpen(item)} onOpen={() => { read(item); more.forEach(read) }} />
+    <NoticeRow key={item.id} item={item} times={more.length + 1} unreadN={rowUnread(item, more)} open={isOpen(item)} onOpen={() => { read(item); more.forEach(read) }} />
   )
   const empty = !!items && !shown.length
   const canMarkAll = chip === 'all' ? unread > 0 : unreadIn('calls')
@@ -343,7 +343,15 @@ function RowFace({ id, name, ai }: { id?: string | null; name?: string | null; a
 }
 
 /** the row's dot while unread (a screen reader hears what it is) */
-function UnreadDot({ label }: { label: string }) {
+/** A row's unread mark: a dot, or for a fold with more than one unread notice how many (lib/activityKinds.ts rowUnread),
+ * so the rows add up to 알림's number. */
+function UnreadDot({ label, n = 1 }: { label: string; n?: number }) {
+  if (n > 1)
+    return (
+      <span className="mt-0.5 min-w-4 shrink-0 rounded-full bg-accent px-1 text-center text-nano leading-4 font-medium text-accent-ink tabular-nums max-md:mt-0" data-testid="activity-panel-dot" data-count={n}>
+        <span aria-hidden>{n}</span><span className="sr-only">{label} {n}</span>
+      </span>
+    )
   return (
     <span className="mt-1.5 size-2 shrink-0 rounded-full bg-accent max-md:mt-0" data-testid="activity-panel-dot">
       <span className="sr-only">{label}</span>
@@ -419,13 +427,14 @@ function noticeChat(item: InboxNotification): string | null {
 }
 
 /** One notice: its kind's icon, its words (two lines at most, the whole width: audit 12-02 #37), and under them when
- * (with "3 times" for a fold of the same words that day, foldSame); a dot while unread. A notice about a chat says the
+ * (with "3 times" for a fold of the same words that day, foldSame); a dot while unread (a fold with more than one unread:
+ * how many, rowUnread). A notice about a chat says the
  * words on one line and the chat's title under them, before the time. A link to where it opens (noticeTarget), so it
  * can also open in a new tab. A conversation row is ConversationRow. */
-function NoticeRow({ item, times = 1, unreadMore = false, open, onOpen }: { item: InboxNotification; times?: number; unreadMore?: boolean; open: boolean; onOpen: () => void }) {
+function NoticeRow({ item, times = 1, unreadN = item.readAt ? 0 : 1, open, onOpen }: { item: InboxNotification; times?: number; unreadN?: number; open: boolean; onOpen: () => void }) {
   const t = useT(), locale = useLocale()
   if (isRoomRow(item) || isChatConversationRow(item)) return <ConversationRow item={item} open={open} onOpen={onOpen} />
-  const unread = !item.readAt || unreadMore
+  const unread = unreadN > 0
   const kind = chipOf(item)
   const Icon = kind === 'trina' ? CalendarClock : kind === 'requests' ? Plug : Bell
   // a file shared with me that no longer opens (docs/decisions/20261120-file-share-gone-notice.md): muted, opens
@@ -454,7 +463,7 @@ function NoticeRow({ item, times = 1, unreadMore = false, open, onOpen }: { item
           {times > 1 && <span data-testid="activity-panel-times">{' · '}{t('activity.times', { count: times })}</span>}
         </>
       }
-      end={unread && <UnreadDot label={t('notifications.unreadMark')} />}
+      end={unread && <UnreadDot label={t('notifications.unreadMark')} n={unreadN} />}
       testId="activity-panel-row"
       link={{ 'data-unread': unread ? '' : undefined, 'data-chip': kind ?? 'other', ...(gone ? { 'data-gone': '' } : {}) }}
     />
