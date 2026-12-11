@@ -199,12 +199,12 @@ describe('the markers on screen', () => {
   afterAll(() => removeDom())
   const html = async (ui: Parameters<typeof mount>[0]) => { const p = await mount(ui); const h = p.html(); await p.unmount(); return h }
 
-  test('"?" a 16 px amber pill, the running ring standing still with reduced motion, the 8 px accent dot; the reason is the label', async () => {
+  test('waiting on me: the 8 px amber dot (no "?" since QA 12-11), the running ring standing still with reduced motion, the 8 px accent dot; the reason is the label', async () => {
     const q = await html(<SessionMarker marker={{ kind: 'ask', reason: 'card' }} label="답을 기다려요" />)
     expect(q).toContain('role="img"')
     expect(q).toContain('aria-label="답을 기다려요"')
-    expect(q).toMatch(/class="[^"]*\bh-4 min-w-4\b[^"]*\bbg-warn\b[^"]*text-canvas/)
-    expect(q).toContain('>?<')
+    expect(q).toMatch(/class="[^"]*\bsize-2 shrink-0 rounded-full bg-warn\b/)
+    expect(q).not.toContain('>?<')
     const r = await html(<SessionMarker marker={{ kind: 'running', reason: 'running' }} label="답하는 중" />)
     expect(r).toMatch(/class="[^"]*\bsize-3\b[^"]*\banimate-spin\b[^"]*\bborder-faint\b[^"]*motion-reduce:animate-none/)
     const n = await html(<SessionMarker marker={{ kind: 'new', reason: 'new' }} label="새 답" />)
