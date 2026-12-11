@@ -224,14 +224,14 @@ export function TeamCliAddPage({ cli, groups, users, me, initial, onAdded }: { c
 }
 
 /** The check command's output, as it printed it (cleaned of the token on the server). */
-function CheckOutput({ r }: { r: TeamCliCheck }) {
+function CheckOutput({ r, bare }: { r: TeamCliCheck; bare?: boolean }) {
   const t = useT()
   const text = r.output || r.refused || ''
   return (
     <div className="mt-2 space-y-1.5" data-testid="team-cli-check" data-ok={r.ok ? 'true' : 'false'}>
-      <p className={`flex items-center gap-1.5 text-sm ${r.ok ? 'text-ok' : 'text-warn'}`} role="status">
+      {!bare && <p className={`flex items-center gap-1.5 text-sm ${r.ok ? 'text-ok' : 'text-warn'}`} role="status">
         {r.ok ? <Check size={14} aria-hidden /> : <TriangleAlert size={14} aria-hidden />} {t(r.ok ? 'teamCli.test.ok' : 'teamCli.test.failed')}
-      </p>
+      </p>}
       {text && <pre className="max-h-56 overflow-auto rounded-lg bg-subtle px-3 py-2 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-ink/90" data-testid="team-cli-check-output">{text}</pre>}
     </div>
   )
@@ -288,7 +288,7 @@ export function TeamCliToolPage({ cli, x, groups, users, me }: { cli: TeamCli; x
       <div className="border-t border-line" data-testid="team-cli-settings">
         <SettingsSection title={t('connectors.teamSettings')}>
           <SettingRow heading title={t('teamCli.runsAsTitle')} desc={x.addedBy ? t('teamCli.runsAsLine', { vendor: x.vendor, name: x.addedBy.name }) : t('teamCli.runsAsLineGone', { vendor: x.vendor })} testId="team-cli-runs-as"
-            control={!working && !unavailable && !replacing ? <Button size="sm" onClick={() => { setReplacing(true); setReplaced(null) }} data-testid="team-cli-replace">{t('teamCli.token.replace')}</Button> : undefined}
+            control={runs && !replacing ? <Button size="sm" onClick={() => { setReplacing(true); setReplaced(null) }} data-testid="team-cli-replace">{t('teamCli.token.replace')}</Button> : undefined}
             below={replacing ? (
               <form className="mt-3 space-y-3" onSubmit={(e) => { e.preventDefault(); if (token.trim() && !busy) void replaceToken() }} data-testid="team-cli-replace-form">
                 <Recipe id={x.id} name={x.vendor} />
@@ -299,7 +299,7 @@ export function TeamCliToolPage({ cli, x, groups, users, me }: { cli: TeamCli; x
                   <Button type="button" onClick={() => { setReplacing(false); setToken(''); setReplaced(null) }} data-testid="team-cli-replace-cancel">{t('common.cancel')}</Button>
                   <Button type="submit" variant="primary" busy={busy === 'token'} disabled={!token.trim() || /[\r\n]/.test(token) || busy !== null || !canSeal()} data-testid="team-cli-replace-save">{t('teamCli.token.tryAndSave')}</Button>
                 </div>
-                {replaced && !replaced.ok && <><p className="text-sm text-warn" role="alert" data-testid="team-cli-replace-kept">{t('teamCli.token.kept')}</p><CheckOutput r={replaced} /></>}
+                {replaced && !replaced.ok && <><p className="text-sm text-warn" role="alert" data-testid="team-cli-replace-kept">{t('teamCli.token.kept')}</p><CheckOutput r={replaced} bare /></>}
               </form>
             ) : undefined} />
           <SettingRow heading title={t('teamCli.who')} desc={whoText(t, x.access, groups, users)} descError={isEmptyAccess(x.access)} testId="team-cli-who"

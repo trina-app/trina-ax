@@ -129,7 +129,7 @@ describe('the admin API', () => {
     expect((await A.json(LIST, { as: 'dana', ...jsonBody({ tool: 'gh', token: await seal(TOKEN) }) })).body.error.params.reason).toBe('exists')
     placeInstalled('gh')
     const again = await A.json<TeamCliAdminTool>(`${LIST}/gh/install`, { as: 'dana', method: 'POST', headers: { 'x-mycel-csrf': '1' } })
-    expect(again.status).toBe(202)
+    expect(again.status).toBe(200)
     await until(async () => (await tool('gh'))?.state === 'ready')
     const t = (await tool('gh'))!
     expect(t.version).toBe(pins().gh!.version)
