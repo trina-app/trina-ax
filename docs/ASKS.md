@@ -329,7 +329,7 @@ step the person starts; scheduled runs never reach them. "hidden for guests" mea
 | `ui.room.makeProject` | `web/src/components/rooms/MakeProjectDialog.tsx:190` | Make a project from a room or a 1:1 chat (its people become members). | Make project / 프로젝트 만들기 (`rooms.makeProject.confirm`) | Cancel / Make project | none | n/a | n/a | same | sends-to-others | OK |
 | `ui.drive.confirmAccount` | `web/src/components/integrations/DriveConnector.tsx:106` | After the Google sign-in for Drive: is this the right account? | (`drive.confirmAccount`) | Connect / Cancel | none | n/a | n/a | hidden for guests | other:sign-in | OK |
 | `ui.leave.unsaved` | `web/src/components/FilePanel.tsx:321` | Closing the browser tab with an unsaved file edit (the browser's own "Leave site?"). | (browser) | Leave / Stay | none | n/a | n/a | same | other:unsaved | OK |
-| `ui.leave.uploads` | `web/src/components/FolderUploads.tsx:33` and `web/src/store/roomUploads.ts:254` | Closing the tab while files or room files are still uploading. | (browser) | Leave / Stay | none | n/a | n/a | same | other:unsaved | OK |
+| `ui.leave.uploads` | `web/src/components/FolderUploads.tsx:33`, `web/src/store/roomUploads.ts:254` and `web/src/lib/sendUploads.ts:111` | Closing the tab while files, room files or the files of a message sent before they were up are still uploading. | (browser) | Leave / Stay | none | n/a | n/a | same | other:unsaved | OK |
 | `ui.leave.recoveryCodes` | `web/src/components/RecoveryCodes.tsx:40` | Closing or reloading the tab while two-step recovery codes that were neither copied nor downloaded are on screen (they are not shown again). | (browser) | Leave / Stay | none | n/a | n/a | same | other:unsaved | OK |
 | `ui.leave.recording` | `web/src/lib/useVoiceInput.ts:603` | Closing the tab while a voice recording runs. | (browser) | Leave / Stay | none | n/a | n/a | same | other:unsaved | OK |
 | `ui.leave.aiDefaults` | `web/src/pages/admin/TeamAiSettings.tsx:105` | Reloading or closing the tab with a change to Admin › Team settings › AI defaults or Who picks the engine not saved. | (browser) | Leave / Stay | none | n/a | n/a | admin only | other:unsaved | OK |
@@ -590,6 +590,7 @@ lines than the row fails the test; fewer passes.
 | `web/src/lib/sharedSubscriptions.ts` | 1 | `ui.admin.ai.sharedSubscriptions` |
 | `web/src/lib/pwa.ts` | 1 | `os.web.install` |
 | `web/src/lib/recorder.ts` | 1 | `os.web.mic` |
+| `web/src/lib/sendUploads.ts` | 1 | `ui.leave.uploads` |
 | `web/src/lib/useVoiceInput.ts` | 1 | `ui.leave.recording` |
 | `web/src/pages/AiApps.tsx` | 1 | `ui.settings.aiApps.disconnect` |
 | `web/src/pages/BrowserSettings.tsx` | 3 | `ui.settings.browser.allowAll`, `ui.settings.browser.clearSites` |
