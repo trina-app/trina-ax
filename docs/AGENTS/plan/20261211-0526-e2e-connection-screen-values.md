@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-11 05:26
 - Branch: `fix/e2e-connection-screen-values`
-- Status: in progress
+- Status: done
 - Where: `web/test/e2e/`. Why: the web e2e specs of the screens they test (docs/REPOSITORY-RULES.md)
 - Version impact: none (test-only; no product code, no user-visible change)
 
@@ -28,14 +28,15 @@ In (each reproduced locally on fresh `origin/dev`):
    (the second Connect after the fallback time, with the page clock moved on).
 4. `my-setup-card.spec.ts:61, :114, :155` at 390: the "files from this computer" row is not shown at phone width
    (launch walk P11, 56b36fd79b).
-5. `my-setup-card.spec.ts:114` (both widths): Settings › Profile's button reads "Show the welcome tour again"
-   (QA #75, 1a7c916a51).
+5. `my-setup-card.spec.ts:114` (both widths): Settings › Profile's button reads "Show the welcome tour again", is
+   there any time and opens Home with the card (QA #75, 1a7c916a51). The mock server did not know `PATCH
+   /api/me/welcome { again }` (the button failed with a network toast): it now brings back the card it has.
 
-Out: the other failing specs of issue #1252 (different causes, owned by the developer); issue #49.
+Out: the other failing specs of issue #1252 (these eight are among its 156) (different causes, owned by the developer); issue #49.
 
 ## Steps
 
-1. Update the three specs as above.
+1. Update the three specs as above, and the mock's `again`.
 2. Run them twice locally, plus `bun run typecheck` and `bun run check:prepush`.
 
 ## Decisions
@@ -52,4 +53,5 @@ Test-only. The fallback case moves the page clock: it must not race the 3 s read
 
 ## Result
 
-(filled in at the end)
+The eight tests and the new "older extension" case pass on fresh `origin/dev` (two runs each of the three specs:
+23 passed, 23 passed). No product code changed.

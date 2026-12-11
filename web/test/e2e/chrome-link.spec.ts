@@ -5,10 +5,12 @@
 // itself is tests/e2e/chrome-extension.spec.ts.
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
-import { CHROME_CONNECT_DONE_PATH } from '@mycel/shared/api'
+import { CHROME_CONNECT_DONE_PATH, ChromeProfileTag } from '@mycel/shared/api'
 import { OWNER, realErrors, reset, signIn, watchConsole } from './helpers'
 
 const CHALLENGE = 'abcDEF0123456789_-abcDEF0123456789_-abcDEF0'
+/** where a browser profile keeps its tag for the team (pages/ConnectChrome.tsx PROFILE_TAG_KEY) */
+const PROFILE_TAG_KEY = 'mycel.chromeProfileTag'
 
 test('Settings › AI browser on a computer: how to connect, then the linked Chrome; Disconnect takes it away at once', async ({ page }) => {
   await reset(page)
@@ -186,12 +188,18 @@ test('/connect-chrome: signed out it signs in first and comes back; Connect goes
   await expect(page.getByTestId('connect-chrome-account')).toContainText(`@${OWNER.username}`)
   const pair = page.waitForRequest((r) => r.url().endsWith('/api/chrome/pair') && r.method() === 'POST')
   await page.getByTestId('connect-chrome-connect').click()
-  expect((await pair).postDataJSON()).toEqual({ challenge: CHALLENGE })
+  // the challenge and this browser profile's own tag, the one it keeps for the team (one link per profile on a relink,
+  // docs/decisions/20261130-browser-relink-and-phone.md)
+  const sent = (await pair).postDataJSON() as { challenge: string; profileTag: string }
+  expect(Object.keys(sent).sort()).toEqual(['challenge', 'profileTag'])
+  expect(sent.challenge).toBe(CHALLENGE)
+  expect(ChromeProfileTag.safeParse(sent.profileTag).success).toBe(true)
+  expect(await page.evaluate((k) => localStorage.getItem(k), PROFILE_TAG_KEY)).toBe(sent.profileTag)
   await expect(page).toHaveURL(new RegExp(`${CHROME_CONNECT_DONE_PATH}#code=[A-Za-z0-9_-]{43}$`))
   await expect(page.getByTestId('connect-chrome-done')).toBeVisible()
 })
 
-test('/connect-chrome without a challenge: one plain line, no Connect; Cancel with one goes Home', async ({ page }) => {
+test('/connect-chrome without a challenge: one plain line, no Connect; Cancel with one goes to the done page marked cancelled, nothing paired', async ({ page }) => {
   await reset(page)
   await signIn(page)
   await page.goto('/connect-chrome')
@@ -200,8 +208,14 @@ test('/connect-chrome without a challenge: one plain line, no Connect; Cancel wi
   await page.goto('/connect-chrome?challenge=short')
   await expect(page.getByTestId('connect-chrome-missing')).toBeVisible()
   await page.goto(`/connect-chrome?challenge=${CHALLENGE}`)
+  const pairs: string[] = []
+  page.on('request', (r) => { if (r.url().endsWith('/api/chrome/pair')) pairs.push(r.method()) })
   await page.getByTestId('connect-chrome-cancel').click()
-  await expect(page.getByTestId('composer-input')).toBeVisible()
+  // the extension closes this tab and its popup is back on Connect (pages/ConnectChrome.tsx)
+  await expect(page).toHaveURL(new RegExp(`${CHROME_CONNECT_DONE_PATH}#cancelled$`))
+  await expect(page.getByTestId('connect-chrome-cancelled')).toBeVisible()
+  await expect(page.getByTestId('connect-chrome-done')).toHaveCount(0)
+  expect(pairs).toEqual([])
 })
 
 // docs/decisions/20261128-chrome-app-led-linking.md: inside the desktop app, Settings › AI browser lists this computer's
