@@ -10,7 +10,7 @@ import type { ChartItem, Drawn } from '../engine/display'
 import { width } from '../engine/text'
 import { CHART_VALUE_MAX, type ChartValue } from '../model'
 import { R, WORDS, place, type Deck } from './kit'
-import { alpha } from './theme'
+import { alpha, type Palette } from './theme'
 
 /** a number as a tick or a total shows it: thousands separated, at most 2 decimals */
 /** a number as `fmt` shows it: at most 2 decimals, and never "-0" */
@@ -215,8 +215,9 @@ export function drawChart(d: Deck, v: ChartValue, box: { x: number; y: number; w
 }
 
 /** a donut's slice colours: the series colours, then lighter steps of the brand */
-function donutColor(d: Deck, i: number): string {
-  const p = d.pal
+function donutColor(d: Deck, i: number): string { return donutColorOf(d.pal, i) }
+/** a donut's i-th slice colour in the palette (the preview's, the PDF's, PowerPoint's and Word's: d1-docx.ts) */
+export function donutColorOf(p: Palette, i: number): string {
   if (i < p.series.length) return p.series[i]!
   const base = p.series[i % p.series.length]!
   return mix(base, p.paper, 0.35 + 0.1 * Math.floor(i / p.series.length))
