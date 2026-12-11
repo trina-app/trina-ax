@@ -2102,6 +2102,7 @@ export const es: Record<MessageKey, string> = {
   "connectors.roomAppLead": "{app} se añade a la conversación que elija. Todos los que están en ella ven lo que publica.",
   "connectors.roomAppNone": "Todavía no tiene una conversación para esto. Empiece una con Nueva conversación en Conversaciones.",
   'connectors.team': "Equipo",
+  'connectors.addedOn': "Añadido el {date}",
   'connectors.state.attention': "Requiere atención",
   'connectors.setUp': "Configurar",
   'connectors.none': "Todavía no hay nada que conectar",

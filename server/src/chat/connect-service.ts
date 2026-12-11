@@ -540,8 +540,10 @@ async function connectServiceRun(exec: TurnExec, args: unknown): Promise<ToolOut
     // connection, never a second one (QA bug 2: a member's own Notion and the team's Notion template)
     const { rows, count } = connectRows(db, viewer.id, scope)
     // the whole address (a query can name another instance of a service), as the earlier same-address check did
-    // (`another`: the person asked for one more connection of the same service, as Settings allows: none counts as the same)
-    const same = a.data.another ? [] : rows.filter((r) => sameAddress(r.url, address))
+    // (`another`: the person asked for one more connection of the same service, as Settings allows: a working one does
+    // not count as the same then. One that does not work still does: it is fixed or deleted first, never left beside a
+    // new one under the same name, as two "Higgsfield" rows were in Admin, 2026-12-11)
+    const same = rows.filter((r) => sameAddress(r.url, address) && !(a.data.another && works(r)))
     // a connection is named only to someone who may use it (an admin's team request sees every team connection, not
     // only theirs: one limited to other people is said without its name)
     const usable = (r: Row) => r.scope === 'personal' || mayUse(db, r, viewer.id)
@@ -561,6 +563,10 @@ async function connectServiceRun(exec: TurnExec, args: unknown): Promise<ToolOut
     if (working && replacing) {
       existing = working
       card = { ...reconnectCard(working, why, expiresAt()), ...(keyedAuth(working.auth) ? { replaceKey: true as const } : {}) }
+    } else if (teamBroken && input.data.auth === 'oauth' && keyedAuth(teamBroken.auth)) {
+      // it was set up with a key and the service signs in: its card would only ask for a key again, and a second
+      // connection would leave the broken one beside it. An admin changes it to sign in (Edit) or deletes it in Admin
+      return early(`A team connection "${teamBroken.name}" to this service already exists, set up with a key, and it is not working (${stateOf(teamBroken)}). This service signs in instead. No card was shown and no second connection was made: tell the person that an admin opens "${teamBroken.name}" in ${SCREEN.adminMcp(L)} and either changes how it connects to sign in (Edit) or deletes it, and then asks you again.`, 'already exists')
     } else if (teamBroken) {
       existing = teamBroken
       card = reconnectCard(teamBroken, why, expiresAt())

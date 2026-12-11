@@ -10,7 +10,8 @@ import type { Integration } from '@mycel/shared/api'
 import { connectorLogo, type Connector } from '../../lib/connectors'
 import { isConnectionIcon } from '../../lib/connectionLogo'
 import { desktop } from '../../lib/desktop'
-import { useT } from '../../i18n'
+import { formatDate } from '../../lib/format'
+import { useLocale, useT } from '../../i18n'
 import { ConnectionRow, connectionLogo } from './ConnectionRow'
 import { RoomAppEntry } from './RoomAppEntry'
 import { useFreeRoam } from '../../store/demo'
@@ -130,6 +131,22 @@ export function InitialTile({ name, className }: { name: string; className?: str
   return <span className={`flex shrink-0 items-center justify-center rounded-xl border border-line bg-subtle text-base font-semibold text-muted ${className ?? 'size-10'}`} aria-hidden>{name.trim().charAt(0).toUpperCase() || '?'}</span>
 }
 
+/** Two connections in one list with the same name (two "Higgsfield"): each gets one short line under its name, so they
+ * are told apart and the right one is opened or deleted. The account the service named, else how it connects and the day
+ * it was added. undefined for a name said once. A plain function: a list may be drawn inside a render callback. */
+export function twinLines(list: readonly Pick<Integration, 'name'>[], t: ReturnType<typeof useT>, locale: ReturnType<typeof useLocale>) {
+  const key = (n: string) => n.trim().toLocaleLowerCase()
+  const seen = new Map<string, number>()
+  for (const i of list) seen.set(key(i.name), (seen.get(key(i.name)) ?? 0) + 1)
+  return (i: Pick<Integration, 'name' | 'kind' | 'auth' | 'account' | 'createdAt'>): string | undefined => {
+    if ((seen.get(key(i.name)) ?? 0) < 2) return undefined
+    if (i.account) return i.account
+    const added = t('connectors.addedOn', { date: formatDate(i.createdAt, locale) })
+    if (i.kind === 'local') return added
+    return `${t(i.auth === 'oauth' ? 'integrations.auth.oauth' : i.auth === 'none' ? 'integrations.auth.none' : 'integrations.auth.key')} · ${added}`
+  }
+}
+
 /** What one row of "Your connectors" says on its right: one status or one button, nothing else. `off`: set up and
  * turned off (Admin › Connected apps › Slack); `connecting`: on and not connected yet (Slack, lib/slackState.ts). */
 export type RowStatus = 'connected' | 'on' | 'off' | 'connecting' | 'signin' | 'reconnect' | 'attention' | 'elsewhere' | 'unconfirmed' | 'connect'
@@ -137,8 +154,10 @@ export type RowStatus = 'connected' | 'on' | 'off' | 'connecting' | 'signin' | '
 /** One row of Connectors' "Your connectors", like Claude's list: logo, name (a small "Team" label for what the team
  * provides) and one status on the right. The row opens the connector's page, where everything else is (switches,
  * errors, "Run without asking", disconnect). `onConnect`: the Connect button (a team template not connected yet). */
-export function ConnectorRow({ id, catalogId, logo, name, team, note, status, onOpen, onConnect, testId = 'connected-app' }: {
+export function ConnectorRow({ id, catalogId, logo, name, team, line, note, status, onOpen, onConnect, testId = 'connected-app' }: {
   id: string
+  /** one short line under the name: what tells it apart from another row of the same name (twinLines) */
+  line?: string
   /** the listed service it is (lib/connectors.ts connectorFor): one with a conversation app gets "Get updates in a
    * conversation" under the row (RoomAppEntry) */
   catalogId?: string | null
@@ -162,7 +181,7 @@ export function ConnectorRow({ id, catalogId, logo, name, team, note, status, on
   if (freeRoam && status !== 'connected' && status !== 'on') return null
   return (
     <ConnectionRow testId={testId} data={{ 'data-id': id, 'data-state': status }} className="border-b border-line last:border-b-0" onOpen={freeRoam ? undefined : onOpen} openTestId="connector-row-open"
-      logo={logo ? <LogoTile src={logo} className={connectionLogo} /> : <InitialTile name={name} className={connectionLogo} />} name={name}
+      logo={logo ? <LogoTile src={logo} className={connectionLogo} /> : <InitialTile name={name} className={connectionLogo} />} name={name} line={line}
       badge={team && <span className="shrink-0 rounded-full border border-line px-1.5 text-micro text-muted" data-testid="connector-row-team">{t('connectors.team')}</span>}
       children={freeRoam ? undefined : <RoomAppEntry catalogId={catalogId} />}
       more={phone && note ? <span className="mt-1 flex">{note}</span> : undefined}

@@ -2102,6 +2102,7 @@ export const ja: Record<MessageKey, string> = {
   "connectors.roomAppLead": "選んだトークに{app}を追加します。そのトークの全員が投稿を見られます。",
   "connectors.roomAppNone": "まだ使えるトークがありません。「トーク」の「新しいトーク」から始めてください。",
   'connectors.team': "チーム",
+  'connectors.addedOn': "{date}に追加",
   'connectors.state.attention': "要確認",
   'connectors.setUp': "設定する",
   'connectors.none': "まだ接続できるコネクターがありません",

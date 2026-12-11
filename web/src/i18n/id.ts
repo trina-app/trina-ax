@@ -2130,6 +2130,7 @@ export const id: Record<MessageKey, string> = {
   "connectors.roomAppLead": "{app} ditambahkan ke percakapan yang Anda pilih. Semua orang di sana melihat yang dikirimnya.",
   "connectors.roomAppNone": "Anda belum punya percakapan untuk ini. Mulai satu dengan Percakapan baru di Percakapan.",
   'connectors.team': "Tim",
+  'connectors.addedOn': "Ditambahkan {date}",
   'connectors.state.attention': "Perlu perhatian",
   'connectors.setUp': "Siapkan",
   'connectors.none': "Belum ada yang bisa dihubungkan",

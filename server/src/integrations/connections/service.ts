@@ -30,7 +30,7 @@ import { rebindAccount, sharedBind } from './tool-allow'
 import { methodOf, say, type Reason, type TextKey } from './text'
 import { NOTIFICATION_RETENTION_MS, notifyConnectionReconnect, notifyTemplateLeft, notifyTemplateReconnect } from '../../notifications/service'
 import { refreshGoogleApp } from '../google-apps/tokens'
-import { ADDRESS_KEY_MARK_ENCODED, fillAddressKeys, officialService, serverAppAt, splitAddressKeys, teamAppAt, type ServerApp } from '@mycel/shared'
+import { ADDRESS_KEY_MARK_ENCODED, fillAddressKeys, officialService, sameListedService, serverAppAt, splitAddressKeys, teamAppAt, type ServerApp } from '@mycel/shared'
 import { CLAIM_MS, appReturnKey, appReturnPort, heldProofOk, newToken, tokenHash, tokenMatches } from '../google-drive/app-return'
 import { GITHUB_AUTHORIZE_URL, GITHUB_TOKEN_URL, githubAppOf, githubAppView, readGitHubReach, readGitHubRepos, revokeGitHubToken } from '../github/app'
 import { MICROSOFT_SCOPE, microsoftAppOf, microsoftAppView, microsoftAuthorizeUrl, microsoftTokenUrl } from '../microsoft/app'
@@ -198,6 +198,9 @@ const hash = (s: string) => crypto.createHash('sha256').update(s).digest('hex')
 const iso = (ms: number) => new Date(ms).toISOString()
 
 /** A short name from the connection's name: lower-case letters and digits, at most 12. */
+/** the same service: the same address (a trailing slash aside), or two official addresses of one listed service */
+export const sameService = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '') || sameListedService(a, b)
+
 export function slugOf(name: string, kind: 'mcp' | 'http'): string {
   const s = name.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12)
   return s || (kind === 'mcp' ? 'mcp' : 'api')
@@ -403,6 +406,7 @@ export class Integrations {
     const split = this.splitAddress(normUrl(input.url), L)
     const url = split.url
     if (obviouslyPrivate(url)) fieldError(L, 'url', 'private_address')
+    if (scope === 'team') this.noDeadTwin(input.kind, url, L)
     const owner = scope === 'personal' ? viewer.id : null
     const slug = this.freeSlug(scope, owner, input.slug ?? null, input.name, input.kind, L)
     if (input.access) this.checkAccess(input.access, L)
@@ -1324,6 +1328,15 @@ export class Integrations {
     const users = new Set((this.db.query('SELECT id FROM users WHERE deleted_at IS NULL').all() as { id: string }[]).map((u) => u.id))
     const bad = [...a.groups.filter((g) => !groups.has(g)), ...a.users.filter((u) => !users.has(u))]
     if (bad.length) fieldError(L, 'access', 'unknownSubjects', { list: bad.slice(0, 5).join(', ') })
+  }
+  /** One team connection per service while it does not work (an owner saw two "Higgsfield" rows in Admin › Connected
+   * apps, a dead one with a key and a new one that signs in, 2026-12-11): a new team connection at the address of a team
+   * one that does not work is refused, naming it, so that one is reconnected or deleted first. A second one beside a
+   * working one (another account) is still allowed; the lists then tell the two apart (web ConnectorRow's line). */
+  private noDeadTwin(kind: 'mcp' | 'http', url: string, L: Locale) {
+    const dead = (this.db.query(`SELECT id, name, url FROM integrations WHERE scope = 'team' AND google_app IS NULL AND local_app IS NULL
+      AND kind = ? AND status != 'connected' ORDER BY created_at, id`).all(kind) as { id: string; name: string; url: string }[]).find((r) => sameService(r.url, url))
+    if (dead) fail('conflict', say('deadTwin', L, { name: dead.name }), { params: { integrationId: dead.id } })
   }
   private freeSlug(scope: 'personal' | 'team', owner: string | null, wanted: string | null, name: string, kind: 'mcp' | 'http', L: Locale): string {
     const taken = (s: string) => !!this.db.query("SELECT 1 FROM integrations WHERE scope = ? AND COALESCE(owner_user_id, '') = ? AND slug = ?").get(scope, owner ?? '', s)

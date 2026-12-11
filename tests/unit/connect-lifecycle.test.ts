@@ -202,6 +202,45 @@ describe('the chat card through a connection\'s life', () => {
     await doneOf(t.assistantMessage.id)
   })
 
+  test('no dead twin: a team connection that does not work is fixed or deleted before a second one at its address (owner, two "Higgsfield" rows)', async () => {
+    const svc = integrationsOf(h.ctx)
+    const carol = activeUser(h.ctx.db, 'carol')!
+    const URL_ = 'https://mcp.higgsfield.ai/mcp'
+    const teamAt = () => (h.ctx.db.query("SELECT count(*) AS n FROM integrations WHERE scope = 'team' AND url = ?").get(URL_) as { n: number }).n
+    // the owner's first one: a pasted key, which the service now refuses
+    const dead = await svc.create(carol, { kind: 'mcp', name: 'Higgsfield', url: URL_, auth: 'bearer', authHeader: null, notes: null, writePolicy: 'ask', secret: KEY, access: { everyone: true, groups: [], users: [] } }, 'team', 'en')
+    h.ctx.db.query("UPDATE integrations SET status = 'needs_auth', last_error = 'refused:401' WHERE id = ?").run(dead.id)
+    try {
+      // Settings or Admin: a second team connection at its address (a trailing slash aside) is refused, naming it
+      for (const url of [URL_, `${URL_}/`]) {
+        const err = await svc.create(carol, { kind: 'mcp', name: 'Higgsfield', url, auth: 'oauth', authHeader: null, notes: null, writePolicy: 'ask', access: { everyone: true, groups: [], users: [] } }, 'team', 'ko').then(() => null, (e) => e)
+        expect(err, 'refused').toBeTruthy()
+        expect(err.code).toBe('conflict')
+        expect(err.extra.params.integrationId).toBe(dead.id)
+        expect(err.userMessage).toContain('"Higgsfield"')
+      }
+      // the AI's "one more connection" while the team's one is broken and the service signs in: no card, no second row,
+      // and the AI is told an admin changes it to sign in or deletes it
+      const t = await send('carol', { name: 'Higgsfield', url: URL_, kind: 'mcp', auth: 'oauth', scope: 'team', another: true })
+      const said = (await doneOf(t.assistantMessage.id)).content
+      expect(said).toContain('no second connection was made')
+      expect(said).toContain('deletes it')
+      expect(published.some((p) => p.ev.type === 'turn.request' && p.ev.data.turnId === t.turnId)).toBe(false)
+      expect(teamAt()).toBe(1)
+      // a member's own connection at that address is not the team's twin: allowed as before
+      // a working team one (another account) beside a working one: still allowed
+      h.ctx.db.query("UPDATE integrations SET status = 'connected', last_error = NULL WHERE id = ?").run(dead.id)
+      const second = await svc.create(carol, { kind: 'mcp', name: 'Higgsfield', url: URL_, auth: 'bearer', authHeader: null, notes: null, writePolicy: 'ask', secret: KEY, access: { everyone: true, groups: [], users: [] } }, 'team', 'en')
+      expect(teamAt()).toBe(2)
+      await svc.remove(carol, second.id)
+    } finally {
+      // Delete removes a broken team connection that has a stored key
+      h.ctx.db.query("UPDATE integrations SET status = 'needs_auth', last_error = 'refused:401' WHERE id = ?").run(dead.id)
+      await svc.remove(carol, dead.id)
+    }
+    expect(teamAt()).toBe(0)
+  })
+
   test('a sign-in team connection that stopped: the AI reads "a new sign-in", never "a key", and fixes that one before another way in', async () => {
     const svc = integrationsOf(h.ctx)
     const team = await svc.create(activeUser(h.ctx.db, 'carol')!, { kind: 'mcp', name: 'Sign svc', url: 'https://mcp.sign.example.com/mcp', auth: 'oauth', authHeader: null, notes: null, writePolicy: 'ask', access: { everyone: true, groups: [], users: [] } }, 'team', 'en')
