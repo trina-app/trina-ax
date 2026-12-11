@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-11 00:44
 - Branch: `fix/desktop-update-e2e-about`
-- Status: in progress
+- Status: done
 - Where: desktop/e2e. Why: keep the Desktop workflow green (see docs/REPOSITORY-RULES.md)
 - Version impact: none, test-only
 
@@ -34,4 +34,4 @@ None; test only.
 
 ## Result
 
-(filled in at the end)
+Test-only: update.spec.ts now expects /settings/about. typecheck and check:prepush pass; desktop e2e not run locally (needs Electron build; CI Desktop workflow covers it).
