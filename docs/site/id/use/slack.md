@@ -3,7 +3,7 @@ title: Slack
 description: Tambahkan aplikasi Trina AX ke workspace Slack Anda sekali, lalu semua orang bertanya ke Trina AX di kanal atau DM, dengan izin masing-masing.
 ---
 
-Setelah Slack terhubung, orang bisa bertanya ke Trina AX tanpa meninggalkan Slack: sebut **@Trina AX** di sebuah kanal,
+Setelah Slack terhubung, orang bisa bertanya ke Trina AX tanpa meninggalkan Slack: sebut **@Trina** di sebuah kanal,
 atau kirimi pesan langsung. Setiap pertanyaan dijalankan atas nama orang yang bertanya, dengan izin folder, mesin AI, dan
 batas miliknya sendiri, dan seluruh jawabannya juga disimpan sebagai chat di Trina AX.
 
@@ -65,14 +65,16 @@ Slack hanya memberi tahu Trina AX tentang kanal tempat aplikasi itu berada, sama
 setiap kanal tempat orang akan bertanya:
 
 1. Buka kanal itu di Slack.
-2. Di kotak pesan, ketik `/invite @trina-ax` lalu tekan Enter. (Slack mungkin menyarankan aplikasinya saat Anda mengetik:
+2. Di kotak pesan, ketik `/invite @Trina` lalu tekan Enter. (Slack mungkin menyarankan aplikasinya saat Anda mengetik:
    pilih aplikasi itu.)
 3. Slack memasang satu baris di kanal yang menyebut aplikasinya sudah ditambahkan. Sejak itu, siapa pun di kanal bisa
    menyebutnya.
 
 ```
-/invite @trina-ax
+/invite @Trina
 ```
+
+Dengan aplikasi Slack milik tim sendiri (lihat di bawah), pakai nama aplikasi itu: `trina-ax`, kecuali Anda mengubahnya.
 
 Pesan langsung tidak memerlukan undangan: cari **Trina AX** di bawah **Apps** di bilah samping Slack lalu tulis pesan
 kepadanya.
@@ -84,7 +86,7 @@ orang lain.
 
 :::steps
 #### Bertanya di Slack
-Sebut **@Trina AX** di kanal tempat aplikasi itu diundang, atau kirimi pesan langsung. Misalnya: "@Trina AX rangkum
+Sebut **@Trina** di kanal tempat aplikasi itu diundang, atau kirimi pesan langsung. Misalnya: "@Trina rangkum
 catatan minggu lalu di shared/sales".
 
 #### Hubungkan akun Anda pertama kali
@@ -223,7 +225,7 @@ akun Trina AX-nya dinonaktifkan atau dihapus langsung diputuskan tautannya.
 
 ### Apa yang dilihat Trina AX di Slack?
 
-Pesan yang menyebut @Trina AX di kanal tempat aplikasi itu diundang, dan pesan langsung yang dikirim kepadanya. Saat
+Pesan yang menyebut @Trina di kanal tempat aplikasi itu diundang, dan pesan langsung yang dikirim kepadanya. Saat
 Anda bertanya di sebuah utas, AI juga membaca utas itu. Jika Anda memintanya, AI bisa membaca kanal atau utas tempat
 aplikasi diundang dan Anda juga berada di sana. Pesan dari aplikasi lain di sana, seperti notifikasi formulir atau
 pemantauan, ikut terbaca beserta detailnya. AI tidak membaca file, dan tidak bisa membaca kanal tempat aplikasi tidak

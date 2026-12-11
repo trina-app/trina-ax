@@ -1,6 +1,6 @@
 # Slack connector
 
-People ask the team's AI from Slack: `@trina-ax` in a channel, or a direct message to the app. Each question runs a
+People ask the team's AI from Slack: `@Trina` in a channel (the official app's name; a team's own app: its name, `trina-ax` by default), or a direct message to the app. Each question runs a
 normal chat as the person who asked, with their own permissions, engine, budget and usage, and the full answer is also
 in that chat in the app. It is off until the team's owner or an admin sets it up; it works on hosted and self-hosted servers alike,
 also on an office Mac without a public address (Socket Mode: the server connects out to Slack).
@@ -35,7 +35,7 @@ not an Admin menu item of its own; the old `/admin/slack` leads there) shows **A
 serves this server (a hosted team, or a self-installed server the hosting service registered, the same rule as Google
 sign-in through it) and no own app is saved. Press it, choose your workspace in Slack and allow it: you come back to
 Admin › Connected apps › Slack, added and on. Nothing to copy; it works on a phone too. Then **invite the app** to the
-channels where people may ask it, `/invite @trina-ax`, as with an own app. *Use your own Slack app instead* opens the
+channels where people may ask it, `/invite @Trina` (an own app: `/invite @trina-ax`). *Use your own Slack app instead* opens the
 four steps.
 
 - **How it works.** The hosting service holds the one public Slack app "Trina AX": its client secret, and its

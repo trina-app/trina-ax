@@ -3,7 +3,7 @@ title: Slack
 description: Añada la app de Trina AX a su espacio de trabajo de Slack una vez, y después todos preguntan a Trina AX en un canal o por mensaje directo, con sus propios permisos.
 ---
 
-Con Slack conectado, las personas preguntan a Trina AX sin salir de Slack: mencionan a **@Trina AX** en un canal o le
+Con Slack conectado, las personas preguntan a Trina AX sin salir de Slack: mencionan a **@Trina** en un canal o le
 envían un mensaje directo. Cada pregunta se ejecuta como la persona que preguntó, con sus propios permisos de carpetas,
 su motor de IA y sus límites, y la respuesta completa también se guarda como un chat en Trina AX.
 
@@ -64,14 +64,16 @@ Slack solo informa a Trina AX de los canales en los que está, igual que con cua
 las personas vayan a preguntar:
 
 1. Abra el canal en Slack.
-2. En el cuadro de mensaje, escriba `/invite @trina-ax` y pulse Intro. (Slack puede sugerir la app mientras escribe:
+2. En el cuadro de mensaje, escriba `/invite @Trina` y pulse Intro. (Slack puede sugerir la app mientras escribe:
    elíjala).
 3. Slack publica una línea en el canal que dice que se añadió la app. A partir de entonces, cualquiera en el canal puede
    mencionarla.
 
 ```
-/invite @trina-ax
+/invite @Trina
 ```
+
+Con una app de Slack propia del equipo (vea más abajo), use el nombre de esa app: `trina-ax`, si no lo cambió.
 
 Los mensajes directos no necesitan invitación: busque **Trina AX** en **Apps**, en la barra lateral de Slack, y
 escríbale.
@@ -83,7 +85,7 @@ otra persona.
 
 :::steps
 #### Pregunte en Slack
-Mencione a **@Trina AX** en un canal al que se haya invitado, o envíele un mensaje directo. Por ejemplo: "@Trina AX
+Mencione a **@Trina** en un canal al que se haya invitado, o envíele un mensaje directo. Por ejemplo: "@Trina
 resume las notas de la semana pasada en shared/sales".
 
 #### Conecte su cuenta la primera vez
@@ -226,7 +228,7 @@ persona cuya cuenta de Trina AX se desactiva o se elimina se la desvincula de in
 
 ### ¿Qué ve Trina AX en Slack?
 
-Los mensajes que mencionan a @Trina AX en los canales a los que se la invitó, y los mensajes directos que se le envían.
+Los mensajes que mencionan a @Trina en los canales a los que se la invitó, y los mensajes directos que se le envían.
 Cuando pregunta en un hilo, la IA también lee ese hilo. Si usted se lo pide, puede leer un canal o un hilo al que se
 invitó a la app y en el que usted está. Los mensajes de otras apps allí, como alertas de formularios o de supervisión,
 llegan con sus detalles. No lee archivos y no puede leer canales a los que no se invitó a la app. Para vincular cuentas
