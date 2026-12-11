@@ -77,8 +77,8 @@ describe('catalog and pins', () => {
     expect(catalogEntry('gh')!.installHosts).toContain('release-assets.githubusercontent.com')
   })
 
-  test('only gh ships in v1 (its spike passed on linux-arm64 and linux-x64); the others wait for check 3', () => {
-    expect(CATALOG.filter((e) => e.shipped).map((e) => e.id)).toEqual(['gh'])
+  test('vercel waits for its spike check 3; gh, wrangler and supabase ship (read-only in v1)', () => {
+    expect(CATALOG.filter((e) => e.shipped).map((e) => e.id).sort()).toEqual(['gh', 'supabase', 'wrangler'])
   })
 
   test('the pins file is sorted JSON the bump script writes', () => {

@@ -44,7 +44,25 @@ const GH: SubcommandSpec[] = [
   { path: ['release', 'view'], flags: [REPO, JSON_FIELDS], maxPositional: 1, read: true },
 ]
 
-export const SUBCOMMANDS: Readonly<Record<CatalogId, readonly SubcommandSpec[]>> = { gh: GH, vercel: [], wrangler: [], supabase: [] }
+/** v1: wrangler reads only; a Worker is named with --name (there is no project folder in the run) */
+const WRANGLER: SubcommandSpec[] = [
+  { path: ['whoami'], flags: [bool('account'), bool('json')], maxPositional: 0, read: true },
+  { path: ['deployments', 'list'], flags: [f('name'), bool('json')], maxPositional: 0, read: true },
+  { path: ['versions', 'list'], flags: [f('name'), bool('json')], maxPositional: 0, read: true },
+  { path: ['kv', 'namespace', 'list'], flags: [], maxPositional: 0, read: true },
+  { path: ['kv', 'key', 'list'], flags: [f('namespace-id'), f('prefix'), bool('remote')], maxPositional: 0, read: true },
+  { path: ['d1', 'list'], flags: [bool('json')], maxPositional: 0, read: true },
+  { path: ['d1', 'info'], flags: [bool('json')], maxPositional: 1, read: true },
+]
+/** v1: supabase reads only; a project is named with --project-ref / --project-id */
+const SUPABASE: SubcommandSpec[] = [
+  { path: ['projects', 'list'], flags: [f('output', 'o')], maxPositional: 0, read: true },
+  { path: ['functions', 'list'], flags: [f('project-ref'), f('output', 'o')], maxPositional: 0, read: true },
+  { path: ['branches', 'list'], flags: [f('project-ref'), f('output', 'o')], maxPositional: 0, read: true },
+  { path: ['gen', 'types', 'typescript'], flags: [f('project-id'), f('schema', 's')], maxPositional: 0, read: true },
+]
+
+export const SUBCOMMANDS: Readonly<Record<CatalogId, readonly SubcommandSpec[]>> = { gh: GH, vercel: [], wrangler: WRANGLER, supabase: SUPABASE }
 
 export type ArgvCheck = { ok: true; sub: SubcommandSpec; key: string } | { ok: false; reason: string }
 

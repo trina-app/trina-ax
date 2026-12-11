@@ -3,6 +3,8 @@
 // (install.ts). Only an owner or admin, the role read from the database. The admin page that calls this is PR 3.
 import type { Database } from 'bun:sqlite'
 import type { IntegrationAccess } from '@mycel/shared/api'
+import { activeUser, isAdmin } from '../../integrations/connections/store'
+import { isGuestUser } from '../../credentials/guest-ai'
 import { catalogEntry, pinOf } from './catalog'
 import { installTool, uninstallTool, type InstallContext } from './install'
 import { addTool, deleteTool, getTool, setFailed, setInstalled, type TeamCliTool } from './store'
@@ -12,9 +14,10 @@ export interface TokenRows {
   removeCliToolRow(byUserId: string, id: string): void
 }
 
+/** an active owner or admin, read from the database (the connections' own check: store.ts activeUser), never a guest */
 const isManager = (db: Database, userId: string) => {
-  const r = db.query("SELECT role FROM users WHERE id = ? AND status = 'active' AND deleted_at IS NULL AND guest = 0").get(userId) as { role: string } | null
-  return r?.role === 'owner' || r?.role === 'admin'
+  const v = activeUser(db, userId)
+  return !!v && isAdmin(v.role) && !isGuestUser(db, userId)
 }
 
 /** Adds a catalog tool for the team with its token, installs it and links its token row. Throws in words. */

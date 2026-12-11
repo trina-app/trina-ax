@@ -97,11 +97,22 @@ async function toolRun(e: CatalogEntry, binPath: string, argv: string[], token: 
 const walkFiles = (d: string): string[] => { const out: string[] = []; const w = (x: string) => { for (const n of fs.readdirSync(x)) { const p = path.join(x, n); const st = fs.lstatSync(p); if (st.isDirectory()) w(p); else if (st.isFile()) out.push(p) } }; try { w(d) } catch {} return out }
 const holds = (files: string[], needle: string) => files.filter((f) => { try { return fs.readFileSync(f).includes(needle) } catch { return false } })
 
+/** The account's first Worker, read in a tool run with the real token through the proxy (GET accounts, then its
+ * workers/scripts: both on wrangler's HTTP allowlist), or '' when there is none. */
+async function firstWorker(e: CatalogEntry, bin: string, token: string): Promise<string> {
+  const js = `const h={authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN};const b='https://api.cloudflare.com/client/v4';
+fetch(b+'/accounts',{headers:h}).then(r=>r.json()).then(a=>{const id=a.result&&a.result[0]&&a.result[0].id;if(!id)return'';
+return fetch(b+'/accounts/'+id+'/workers/scripts',{headers:h}).then(r=>r.json()).then(w=>(w.result&&w.result[0]&&w.result[0].id)||'')}).then(n=>console.log('WORKER='+n)).catch(()=>console.log('WORKER='))`
+  const r = await toolRun(e, bin, [path.join(path.dirname(SRT_PATHS.node), 'node'), '-e', js], token)
+  return /WORKER=([A-Za-z0-9_-]{1,63})/.exec(r.out)?.[1] ?? ''
+}
+
 /** read-only commands per tool for check 3 (with a real token) */
 const READS: Record<string, string[][]> = {
   gh: [['auth', 'status'], ['repo', 'view', 'cli/cli', '--json', 'name'], ['pr', 'list', '-R', 'cli/cli', '--limit', '1']],
   vercel: [['whoami'], ['ls']],
-  wrangler: [['whoami'], ['deployments', 'list']],
+  // deployments list needs a Worker: TEAM_CLI_WRANGLER_WORKER, else the account's first one (firstWorker below)
+  wrangler: [['whoami'], ['deployments', 'list', '--name', '<worker>']],
   supabase: [['projects', 'list']],
 }
 /** a request each policy refuses (check 6), a refused sink host (check 7) */
@@ -137,7 +148,10 @@ for (const id of ids) {
   if (!real) mark(e.id, '3-header-injection', 'not-run', `no TEAM_CLI_TOKEN_${e.id.toUpperCase()} (a test account's token is needed)`)
   else {
     const bad: string[] = [], paths = new Set<string>()
-    for (const argv of READS[e.id] ?? []) {
+    const worker = e.id === 'wrangler' ? (process.env.TEAM_CLI_WRANGLER_WORKER || await firstWorker(e, bin, real)) : ''
+    for (const argv0 of READS[e.id] ?? []) {
+      if (argv0.includes('<worker>') && !worker) { bad.push('no Worker in the account to list deployments of (set TEAM_CLI_WRANGLER_WORKER)'); continue }
+      const argv = argv0.map((w) => (w === '<worker>' ? worker : w))
       const r = await toolRun(e, bin, [bin, ...argv], real)
       for (const l of r.log) if (!l.startsWith('refused')) paths.add(l.replace(/ \(.*$/, ''))
       if (r.code !== 0) bad.push(`${argv.join(' ')}: exit ${r.code} ${(r.err || r.out).trim().slice(0, 200)}`)

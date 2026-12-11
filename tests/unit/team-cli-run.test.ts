@@ -42,6 +42,26 @@ describe('gh allowlist', () => {
   })
 })
 
+describe('wrangler and supabase: read-only in v1', () => {
+  test('their read subcommands pass, everything that changes or reveals values does not', () => {
+    for (const a of [['whoami'], ['deployments', 'list', '--name', 'site'], ['kv', 'key', 'list', '--namespace-id', 'abc'], ['d1', 'info', 'db']]) expect(checkArgv('wrangler', a).ok, a.join(' ')).toBe(true)
+    for (const a of [['deploy'], ['secret', 'put', 'X'], ['kv', 'key', 'get', 'k'], ['d1', 'execute', 'db'], ['login'], ['tail', 'x'], ['dev']]) expect(checkArgv('wrangler', a).ok, a.join(' ')).toBe(false)
+    for (const a of [['projects', 'list'], ['functions', 'list', '--project-ref', 'r'], ['gen', 'types', 'typescript', '--project-id', 'r']]) expect(checkArgv('supabase', a).ok, a.join(' ')).toBe(true)
+    for (const a of [['secrets', 'list'], ['db', 'push'], ['functions', 'deploy'], ['login'], ['projects', 'api-keys']]) expect(checkArgv('supabase', a).ok, a.join(' ')).toBe(false)
+    expect(checkArgv('vercel', ['ls']).ok).toBe(false)
+  })
+  test('their HTTP lists only read', () => {
+    const at = (id: string, m: string, p: string) => filterFor(toolPolicy(catalogEntry(id)!), 'T', () => {})(new Request(`https://${catalogEntry(id)!.injectHosts[0]}${p}`, { method: m, ...(m === 'GET' ? {} : { body: '{}' }) }), { target: { host: catalogEntry(id)!.injectHosts[0], port: 443 }, requestTarget: p, scheme: 'https' })
+    return Promise.all([
+      at('wrangler', 'GET', '/client/v4/accounts/a/workers/scripts').then((d: { action: string }) => expect(d.action).toBe('allow')),
+      at('wrangler', 'PUT', '/client/v4/accounts/a/workers/scripts/s').then((d: { action: string }) => expect(d.action).toBe('deny')),
+      at('supabase', 'GET', '/v1/projects').then((d: { action: string }) => expect(d.action).toBe('allow')),
+      at('supabase', 'GET', '/v1/projects/r/secrets').then((d: { action: string }) => expect(d.action).toBe('deny')),
+      at('supabase', 'POST', '/v1/projects/r/functions/deploy').then((d: { action: string }) => expect(d.action).toBe('deny')),
+    ])
+  })
+})
+
 describe('GraphQL read-only filter', () => {
   test('queries and fragments pass; mutations, subscriptions, batches and odd documents do not', () => {
     expect(graphqlKinds('query Q { a } fragment F on T { b }')).toEqual(['query', 'fragment'])

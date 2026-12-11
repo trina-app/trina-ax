@@ -199,27 +199,18 @@ export const CATALOG: readonly CatalogEntry[] = [
     injectHosts: ['api.cloudflare.com'],
     hosts: ['api.cloudflare.com'],
     refusedHosts: ['*.workers.dev', '*.pages.dev', 'dash.cloudflare.com', 'sparrow.cloudflare.com'],
+    // v1 reads only (docs/AGENTS/plan/20261211-0010-team-cli-run.md): deploys need folder access, a later PR
     httpAllow: [
       { method: 'GET', path: '/client/v4/user' },
       { method: 'GET', path: '/client/v4/user/tokens/verify' },
       { method: 'GET', path: '/client/v4/memberships' },
       { method: 'GET', path: '/client/v4/accounts' },
+      { method: 'GET', path: '/client/v4/accounts/*' },
       { method: 'GET', path: '/client/v4/accounts/*/workers/**' },
-      { method: 'PUT', path: '/client/v4/accounts/*/workers/scripts/*' },
-      { method: 'PUT', path: '/client/v4/accounts/*/workers/scripts/*/content' },
-      { method: 'POST', path: '/client/v4/accounts/*/workers/scripts/*/versions' },
-      { method: 'POST', path: '/client/v4/accounts/*/workers/scripts/*/deployments' },
-      { method: 'POST', path: '/client/v4/accounts/*/workers/scripts/*/subdomain' },
-      { method: 'DELETE', path: '/client/v4/accounts/*/workers/scripts/*' },
       { method: 'GET', path: '/client/v4/accounts/*/pages/**' },
-      { method: 'POST', path: '/client/v4/accounts/*/pages/projects/*/upload-token' },
-      { method: 'POST', path: '/client/v4/accounts/*/pages/projects/*/deployments' },
       { method: 'GET', path: '/client/v4/accounts/*/storage/kv/**' },
-      { method: 'PUT', path: '/client/v4/accounts/*/storage/kv/namespaces/*/values/*' },
-      { method: 'DELETE', path: '/client/v4/accounts/*/storage/kv/namespaces/*/values/*' },
       { method: 'GET', path: '/client/v4/accounts/*/d1/database' },
       { method: 'GET', path: '/client/v4/accounts/*/d1/database/**' },
-      { method: 'POST', path: '/client/v4/accounts/*/d1/database/*/query' },
     ],
     httpDeny: [
       { method: '*', path: '/client/v4/user/tokens' },
@@ -237,7 +228,8 @@ export const CATALOG: readonly CatalogEntry[] = [
     ],
     installHosts: NPM_INSTALL_HOSTS,
     check: ['whoami'],
-    shipped: false,
+    // checks 1-7 passed on linux-arm64 (check 3 with a real read-only token) and 1, 2, 4-7 on linux-x64; read-only in v1
+    shipped: true,
   },
   {
     id: 'supabase',
@@ -256,14 +248,14 @@ export const CATALOG: readonly CatalogEntry[] = [
     injectHosts: ['api.supabase.com'],
     hosts: ['api.supabase.com'],
     refusedHosts: ['*.supabase.co', '*.supabase.in', 'supabase.com'],
+    // v1 reads only. `supabase secrets list` stays out: GET /v1/projects/*/secrets returns 64-hex digests, not values
+    // (checked with a real token, 2026-12-11), but v1 has no need for it
     httpAllow: [
       { method: 'GET', path: '/v1/projects' },
+      { method: 'GET', path: '/v1/projects/*' },
       { method: 'GET', path: '/v1/projects/*/functions' },
-      { method: 'POST', path: '/v1/projects/*/functions/deploy' },
-      { method: 'DELETE', path: '/v1/projects/*/functions/*' },
+      { method: 'GET', path: '/v1/projects/*/functions/*' },
       { method: 'GET', path: '/v1/projects/*/types/typescript' },
-      // not GET /v1/projects/*/secrets (`supabase secrets list`): not verified to return digests only, and a project's
-      // secrets may hold its service-role key in plain text (review of #1373); out of v1
       { method: 'GET', path: '/v1/projects/*/branches' },
     ],
     httpDeny: [
@@ -276,7 +268,8 @@ export const CATALOG: readonly CatalogEntry[] = [
     ],
     installHosts: GITHUB_RELEASE_HOSTS,
     check: ['projects', 'list'],
-    shipped: false,
+    // checks 1-7 passed on linux-arm64 (check 3 with a real read-only token) and 1, 2, 4-7 on linux-x64; read-only in v1
+    shipped: true,
   },
 ]
 
