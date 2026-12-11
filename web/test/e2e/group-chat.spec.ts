@@ -41,7 +41,8 @@ async function second(browser: Browser, who: { username: string; password: strin
   return { ctx, page }
 }
 
-const box = (page: Page) => page.getByTestId('composer-input')
+// the chat's own box (a comment panel beside it has one of its own)
+const box = (page: Page) => page.getByTestId('chat-drop').getByTestId('composer-input')
 async function write(page: Page, text: string) {
   await box(page).click()
   await page.keyboard.type(text)
@@ -162,7 +163,7 @@ test('1440: "이 채팅의 댓글" lists the comments by answer, newest first; a
   await expect(answerGroup).not.toContainText('트리나')
   await expect(page.locator('[data-testid="all-comments-group"][data-answer-id=""]').getByTestId('comment-preview')).toHaveText(['사진을 보냈어요'])
   await shot(page, 'comments-1440-all')
-  await group.click()
+  await answerGroup.click()
   await expect(page.getByTestId('comments-panel')).toHaveAttribute('data-answer-id', answerId)
   await expect(page.getByTestId('comments-panel')).toContainText('도장은 법인 인감으로요')
   // the panel's head: the answer's first words as plain text (no Markdown spacing)
