@@ -64,7 +64,7 @@ test('by default a guest sends up to 100 MB; a member up to 1 GB; the guest is t
   expect(big.status).toBe(413)
   const bigErr = ((await big.json()) as { error: { message: string; params: { reason: string; maxBytes: number } } }).error
   expect(bigErr.params).toEqual({ reason: 'room_file_too_large', maxBytes: 1024 * MB })
-  expect(bigErr.message).toBe('이 파일은 대화에 보내기엔 너무 커요. 1 GB까지 보낼 수 있어요.')
+  expect(bigErr.message).toBe('이 파일은 대화방에 보내기엔 너무 커요. 1 GB까지 보낼 수 있어요.')
   // where any upload is kept (a finished session; one request and a team file's copy pass the same check, but carry at
   // most 50 MB each, under the smallest guest limit): the same limit, from the role then
   expect(await kept(g.id, room, 100 * MB)).toBe('kept')

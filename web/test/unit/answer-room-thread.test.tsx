@@ -43,7 +43,7 @@ test('the comment panel: "# 런칭" chip for a member of the room, quiet (not th
   const h = await panel(ROOM)
   expect(h).toMatch(/<button[^>]*class="[^"]*text-muted[^"]*"[^>]*data-testid="comments-room-chip"/)
   expect(h).toContain('런칭')
-  expect(h).toContain('대화방 스레드에도 보여요')
+  expect(h).toContain('대화방에도 보여요')
   expect(await panel()).not.toContain('comments-room-chip')
 })
 
@@ -68,4 +68,19 @@ test('the room card: "채팅에서 보기" in the thread panel only, and only wh
   expect(draw(shared({}))).not.toContain('room-shared-answer-chat')
   // the timeline's card: no link (the thread is where the answer's talk is)
   expect(draw(shared({ sharedFrom: { chatId, messageId } }), 'timeline')).not.toContain('room-shared-answer-chat')
+})
+
+test('one name for one thing (QA 12-11): an answer card whose thread is its comments says "댓글 N개" under it in the room; an ordinary message keeps "답글 N개"', () => {
+  const R = uuidv7()
+  const thread = { replyCount: 2, lastReplyAt: null, repliers: [], newReplies: false, followed: false, unread: 0 }
+  const draw = (m: ReturnType<typeof message>) => renderToStaticMarkup(<RoomMessages roomId={R} messages={[m]} pending={[]} meId={ME.id} members={[ME, BEN, CY]} onThread={() => {}} variant="timeline" />)
+  const card = draw(message({ roomId: R, seq: 1, author: ME, body: '봐 주세요\n\nB안이에요', sharedAnswer: { at: 6, cut: false }, answerComments: true, sharedFrom: { chatId: uuidv7(), messageId: uuidv7(), comments: 'write' }, thread } as Parameters<typeof message>[0]))
+  // (a static render reads the default language: the same keys either way)
+  expect(card).toMatch(/댓글 2개|2 comments/)
+  expect(card).not.toMatch(/답글 2개|2 replies/)
+  // its hover bar: 댓글 달기 with the comment icon, not 스레드에서 답장
+  expect(card).toMatch(/aria-label="(댓글 달기|Comment)"[^>]*data-testid="message-thread" data-action="comment"/)
+  const plain = draw(message({ roomId: R, seq: 2, author: ME, body: '그냥 메시지', thread } as Parameters<typeof message>[0]))
+  expect(plain).toMatch(/답글 2개|2 replies/)
+  expect(plain).toMatch(/data-testid="message-thread" data-action="thread"/)
 })

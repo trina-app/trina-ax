@@ -1,6 +1,6 @@
-// "대화에 보내기" from a project channel's ✦ side chat (chat/answer-share.ts; docs/decisions/
+// "대화방에 보내기" from a project channel's ✦ side chat (chat/answer-share.ts; docs/decisions/
 // 20261120-send-to-room-who-can-see.md). The owner's case, 2026-11-20: in a 3-person private channel linked to a project,
-// the side chat answered from the channel's messages and the project folder, and pressing "대화에 보내기" asked first.
+// the side chat answered from the channel's messages and the project folder, and pressing "대화방에 보내기" asked first.
 // Since 2026-12-10 the press is the person's yes (docs/decisions/20261210-answer-share-just-sends.md): it goes at once
 // whatever the answer read, links stay links, and the audit counts the people who cannot open or see some of it.
 // The guest case (a guest who cannot open the project folder makes it count) is in a-guests-answer-share.test.ts.

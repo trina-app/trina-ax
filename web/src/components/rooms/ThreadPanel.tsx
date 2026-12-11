@@ -136,16 +136,16 @@ export function ThreadPanel({ roomId, rootId, roomTitle, members, meId, onClose,
     const panel = (
       <FileDropZone className="flex min-h-0 flex-1 flex-col" data-testid="thread-drop">
         <AnswerCommentsThread roomId={roomId} root={root!} chatId={comments.chatId} answerId={comments.messageId} writable={comments.comments === 'write'} members={members} meId={meId} onClose={onClose} onAskTrina={onAskTrina} onAskFile={onAskFile} highlight={highlight}
-          head={<ThreadHead where={roomTitle} onClose={onClose} closeX={closeX} testIds="thread" whereTestId="thread-room" />} />
+          head={<ThreadHead where={roomTitle} onClose={onClose} closeX={closeX} testIds="thread" whereTestId="thread-room" comments />} />
       </FileDropZone>
     )
-    return frame ? <RoomSideColumn label={t('rooms.thread')} testId="room-thread" divider="thread">{panel}</RoomSideColumn> : panel
+    return frame ? <RoomSideColumn label={t('chat.comments.title')} testId="room-thread" divider="thread">{panel}</RoomSideColumn> : panel
   }
 
   const body = (
     // a file dropped anywhere on the thread goes into its reply box (none: the overlay says nothing can be attached)
     <FileDropZone className="flex min-h-0 flex-1 flex-col" data-testid="thread-drop">
-      <ThreadHead where={roomTitle} onClose={onClose} closeX={closeX} testIds="thread" whereTestId="thread-room" />
+      <ThreadHead where={roomTitle} onClose={onClose} closeX={closeX} testIds="thread" whereTestId="thread-room" comments={!!root?.answerComments} />
       <div ref={scroller} onScroll={onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto" data-testid="thread-scroller">
         <div ref={content} className="px-4 pt-3 pb-6">
           {notFound ? (
@@ -165,7 +165,8 @@ export function ThreadPanel({ roomId, rootId, roomTitle, members, meId, onClose,
                   {t('roomApps.chipThread')}
                 </button>
               )}
-              {root && !alone && (
+              {/* (an answer card whose comments I may not read: no count, the line below says where they are) */}
+              {root && !alone && !root.answerComments && (
                 <ThreadCountLine count={count} testId="thread-count" />
               )}
               {view?.loading && root && !replies.length && <Loader2 size={16} className="mx-auto my-2 animate-spin text-faint" aria-label={t('common.loading')} />}
@@ -199,7 +200,6 @@ export function ThreadPanel({ roomId, rootId, roomTitle, members, meId, onClose,
 /** The comments of the answer a card came from, as the room's thread (see the top): the chat's people messages loaded
  * here (their events keep them live while loaded), the people "@" may mention in that chat, the card on top. */
 function AnswerCommentsThread({ roomId, root, chatId, answerId, writable, members, meId, onClose, onAskTrina, onAskFile, highlight, head }: { roomId: string; root: RoomMessage; chatId: string; answerId: string; writable: boolean; members: UserRef[]; meId: string | null; onClose: () => void; onAskTrina?: (m: RoomMessage, ask?: string) => void; onAskFile?: (seed: SideSeed) => void; highlight: string | null; head: React.ReactNode }) {
-  const t = useT()
   const [people, setPeople] = useState<UserRef[]>([])
   useEffect(() => {
     if (!usePeopleMessages.getState().byChat[chatId]?.loaded) void usePeopleMessages.getState().load(chatId)
@@ -209,7 +209,7 @@ function AnswerCommentsThread({ roomId, root, chatId, answerId, writable, member
   }, [chatId])
   const mentionedOf = (ids: readonly string[]) => ids.map((id) => ({ id, name: people.find((p) => p.id === id)?.name ?? members.find((p) => p.id === id)?.name ?? '' })).filter((x) => x.name)
   return (
-    <CommentsPanel chat={{ id: chatId }} answer={null} answerId={answerId} meId={meId ?? ''} people={people} writable={writable && !!meId} mentionedOf={mentionedOf} onClose={onClose} head={head} placeholder={t('rooms.threadPlaceholder')}
+    <CommentsPanel chat={{ id: chatId }} answer={null} answerId={answerId} meId={meId ?? ''} people={people} writable={writable && !!meId} mentionedOf={mentionedOf} onClose={onClose} head={head}
       top={<div className="pt-2 pb-1" data-testid="thread-answer-card"><RoomMessages roomId={roomId} messages={[root]} pending={NO_PENDING} meId={meId} members={members} variant="root" onAskTrina={onAskTrina} onAskFile={onAskFile} highlight={highlight} /></div>} />
   )
 }
