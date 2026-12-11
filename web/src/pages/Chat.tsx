@@ -641,7 +641,10 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   // the AI's open question in this chat (the message box answers it), and cards only their own buttons answer
   const question = useChats((s) => composerQuestion(s.requests, chatId))
   const choosing = useChats((s) => choiceWaiting(s.requests, chatId))
-  const busy = !!running || messages.some((m) => m.local?.state === 'sending')
+  // (a message waiting for its files to upload has no turn yet: the box works as usual meanwhile, and a message sent then
+  // goes after it: store/chats.ts deliver)
+  const sendingNow = messages.some((m) => m.local?.state === 'sending' && !m.local.uploads?.length)
+  const busy = !!running || sendingNow
   const rowsBusy = rowButtonsWait(messages, { readOnly, othersTurn })
   /** who asked the question an answer answers (a shared chat: edit, regenerate and "send to a room" are for one's own) */
   const askedBy = (m: { parentId: string | null }) => messages.find((x) => x.id === m.parentId)?.author?.id
@@ -653,7 +656,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   // shared chat keeps their names: docs/decisions/20261126-chat-fork.md)
   const authorsShown = !!shared || messages.some((x) => x.role === 'user' && !!x.author && x.author.id !== me.user.id)
   // a shared chat: the running answer is mine to stop only when I asked; someone else's turn holds the box instead
-  const runningMine = shared ? (!!running && mine(askedBy(running))) || messages.some((m) => m.local?.state === 'sending') : busy
+  const runningMine = shared ? (!!running && mine(askedBy(running))) || sendingNow : busy
 
   // a shared chat: someone else's turn started or ended. Their question is not sent to the others as an event: the
   // messages are read again, so it appears with the answer's text so far, and the answer's live text, steps and end
@@ -788,7 +791,9 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   }
   const onSelectBranch = (id: string) => void selectBranch(chatId, id).catch(fail)
 
-  const onSend = async (text: string, attachments: Attachment[], provenance: Provenance) => {
+  /** `uploads`: files still uploading (lib/sendUploads.ts), handed over by the box: the message shows at once and is posted
+   * once they are up (docs/decisions/20261210-send-while-uploading.md) */
+  const onSend = async (text: string, attachments: Attachment[], provenance: Provenance, uploads?: string[]) => {
     stick.current = true
     setBranchNote(false)
     const author = { id: me.user.id, name: me.user.name }
@@ -800,13 +805,20 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     // an answer is running (or messages already wait): this one waits too and goes when the answer is done. A shared
     // chat: also while someone else's question is answered, or someone else's messages wait (theirs go first)
     if (busy || waiting?.items.length || (shared && (othersTurn || shared.waiting))) {
+      // files still uploading: it shows now and is posted once they are up; the server then turns it away while an
+      // answer runs (409) and it waits under it like any other, with all its files (the waiting list holds only
+      // finished files)
+      if (uploads?.length) {
+        await send({ chatId, content: text, provenance, attachments, author, uploads, ...extra, onConflict: (_e, all) => waitBehind(text, all, author, provenance, said) })
+        return
+      }
       // nothing runs, but earlier messages were paused (stopped / failed answer): sending now takes them along, in order
       if (!busy && waiting?.paused) return queue.sendNow(chatId, { content: text, attachments, author, provenance, ...said })
       // my answer waits on a card of its own (a check only its buttons answer): typing instead is a "no", as in Claude
       // Code. The send reaches the server, which ends that wait (409, ChatRuntime.askerTyped); the message then waits
       // under the answer like any other and goes as soon as it ended
       if (busy && !othersTurn && !waiting?.items.length && choiceWaiting(useChats.getState().requests, chatId)) {
-        await send({ chatId, content: text, provenance, attachments, author, ...extra, onConflict: () => waitBehind(text, attachments, author, provenance, said) })
+        await send({ chatId, content: text, provenance, attachments, author, ...extra, onConflict: (_e, all) => waitBehind(text, all, author, provenance, said) })
         return
       }
       try {
@@ -818,11 +830,11 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
       announce(t('outbox.waitingOne'))
       return
     }
-    if (shared) return sendShared(text, attachments, author, provenance, extra)
+    if (shared) return sendShared(text, attachments, author, provenance, extra, uploads)
     // an answer began a moment ago that this window has not heard of yet (a card pressed in another window or on the
     // phone: docs/decisions/20261128-stale-approval-cards.md "The race"): the server turns the message away (409) and it
     // waits under that answer like any message sent during one, never "not sent"
-    await send({ chatId, content: text, provenance, attachments, author, onConflict: () => waitBehind(text, attachments, author, provenance, said) })
+    await send({ chatId, content: text, provenance, attachments, author, ...(uploads?.length ? { uploads } : {}), onConflict: (_e, all) => waitBehind(text, all, author, provenance, said) })
   }
   /** a message the server turned away because an answer runs: it waits and goes when that answer is done */
   const waitBehind = (text: string, attachments: Attachment[], author: { id: string; name: string }, provenance: Provenance, said: { replyTo?: ReplyTo; mentions?: string[] } = {}) => {
@@ -842,12 +854,14 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
    * (409 shared_chat_busy / shared_chat_next): the message waits under the conversation like any sent during an answer.
    * Another refusal (safe operations, a computer file) takes the message back and keeps the text in the box with the
    * reason; the chat is read again, so the box says whose turn it is. */
-  const sendShared = async (text: string, attachments: Attachment[], author: { id: string; name: string }, provenance: Provenance, extra: { replyTo?: ReplyTo; quote?: ReplyQuote; mentions?: string[] } = {}) => {
+  const sendShared = async (text: string, attachments: Attachment[], author: { id: string; name: string }, provenance: Provenance, extra: { replyTo?: ReplyTo; quote?: ReplyQuote; mentions?: string[] } = {}, uploads?: string[]) => {
     const clientMessageId = uuidv7()
-    const r = await send({ chatId, content: text, provenance, attachments, author, clientMessageId, ...extra })
+    const r = await send({ chatId, content: text, provenance, attachments, author, clientMessageId, ...extra, ...(uploads?.length ? { uploads } : {}) })
     const refused = (e: unknown): Error | null => {
       if (!refusalReason(e) && !isApiError(e, 'conflict')) return null // shown on the message ("not sent", send again)
       const local = useChats.getState().threads[chatId]?.messages.find((m) => m.local?.clientMessageId === clientMessageId)
+      // (its files as it holds them now: the ones that were still uploading when it was sent are up by then)
+      if (local) attachments = local.attachments
       if (local) discardLocal(chatId, local.id)
       const reason = isApiError(e, 'conflict') ? e.body.params?.reason : null
       // (no reason: my own answer began a moment ago in another window, a card pressed there; it waits the same way)
@@ -865,6 +879,11 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     }
     // Trina is updating: the message waits on screen with its note and goes when the server is back (store/chats.ts),
     // so the box is free again now; a refusal after the update says why in a notice (the box may hold new text by then)
+    // files still uploading: the box is free again now as well; a refusal once they are up says why in a notice
+    if (uploads?.length) {
+      r.sent.catch((e: unknown) => { const err = refused(e); if (err) toast({ level: 'warn', text: err.message }) })
+      return
+    }
     const first = await Promise.race([r.sent.then(() => null, (e: unknown) => ({ e })), untilWaitingForUpdate(chatId, clientMessageId, r.sent)])
     if (first === 'updating') {
       r.sent.catch((e: unknown) => { const err = refused(e); if (err) toast({ level: 'warn', text: err.message }) })
@@ -879,25 +898,26 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
    * mention, and a hint to me alone for an "@name" of someone who cannot see the chat. To people: saved at once, even
    * while Trina works (store/peopleMessages.ts); to Trina: the conversation's own way (onSend), with the quote. A guest
    * whose AI is off writes to people only. */
-  const onBoxSend = async (text: string, attachments: Attachment[], provenance: Provenance, plain?: string) => {
-    if (!groupView) return onSend(text, attachments, provenance)
+  const onBoxSend = async (text: string, attachments: Attachment[], provenance: Provenance, plain?: string, uploads?: string[]) => {
+    if (!groupView) return onSend(text, attachments, provenance, uploads)
     // a guest whose AI is off: the box is a comment box (on the newest answer, else on the chat)
-    if (guestNoAi) { postComment(plain ?? text, attachments); return }
+    if (guestNoAi) { postComment(plain ?? text, attachments, undefined, uploads); return }
     // the box always asks Trina (docs/decisions/20261211-comments-under-answers.md); a typed "@name" of someone who sees
     // the chat still makes their notice, and one of someone who does not is a hint to me alone
     const shown = plain ?? text
     setOutside(mentionsOutside(shown, usePeople.getState().people ?? [], audience, me.user.id, []))
     const mentions = mentionIds(shown, audience, me.user.id)
     sendExtra.current = mentions.length ? { mentions } : null
-    await onSend(text, attachments, provenance)
+    await onSend(text, attachments, provenance, uploads)
   }
   /** A comment (people's talk: under an answer, or on the chat itself when `answerId` is null; default the newest
    * answer, else the chat): saved at once, its "@" people told */
-  const postComment = (words: string, attachments: Attachment[] = [], answerId: string | null | undefined = undefined) => {
+  // (`uploads`: files still uploading, handed over by the box: it is posted once they are up)
+  const postComment = (words: string, attachments: Attachment[] = [], answerId: string | null | undefined = undefined, uploads?: string[]) => {
     const content = words.trim() ? words : ''
-    if (!content && !attachments.length) return
+    if (!content && !attachments.length && !uploads?.length) return
     const under = answerId === undefined ? ([...messages].reverse().find((m) => m.role === 'assistant' && !m.local && !m.withheld)?.id ?? null) : answerId
-    void usePeopleMessages.getState().send({ author: { id: me.user.id, name: me.user.name }, chatId, content, mentions: mentionIds(content, audience, me.user.id), answerId: under, ...(attachments.length ? { attachments } : {}) })
+    void usePeopleMessages.getState().send({ author: { id: me.user.id, name: me.user.name }, chatId, content, mentions: mentionIds(content, audience, me.user.id), answerId: under, ...(attachments.length ? { attachments } : {}), ...(uploads?.length ? { uploads } : {}) })
     return under
   }
   /** "댓글로 남길까요?" above the box: the words as a comment under the answer whose comments are open (the chat's own

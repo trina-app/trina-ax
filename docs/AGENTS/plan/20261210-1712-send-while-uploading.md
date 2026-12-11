@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-10 17:12
 - Branch: `feat/send-while-uploading`
-- Status: in progress
+- Status: done
 - Where: `web/` (the chat message box, the chat and people-message stores, the message view). Why: a web UI change
   only; the server API stays as it is (see docs/REPOSITORY-RULES.md)
 - Version impact: minor. A new user-visible ability (Send is no longer blocked by an upload), no API change.
@@ -84,4 +84,10 @@ Out (later):
 
 ## Result
 
-Filled in at the end.
+Built as planned. `web/src/lib/sendUploads.ts` holds the handed-over uploads (also `beforeunload` + `markBusy`);
+`Composer.tsx` sends with `uploads`; `store/chats.ts` and `store/peopleMessages.ts` wait for them before the POST;
+`SendUploadChips.tsx` shows them on the message (Messages.tsx, GroupChat.tsx) with Try again / ✕ / Send without the file.
+Also: a message waiting for its files does not count as "sending" for the box (Chat.tsx `busy`), so the box stays a
+normal box and a message sent next goes after it (store/chats.ts `withUploads`). The e2e
+`chat-recovery.spec.ts` "preparing a request preserves an upload in progress" expected Send disabled during an upload;
+it now expects it enabled. Rooms and the side chat beside a room are left for later, as planned.

@@ -18,6 +18,11 @@ export type ViewMessage = Message & {
     updating?: boolean
     /** still on its way, waiting for the connection to come back (QA TC-r2d-06): it goes by itself then */
     offline?: true
+    /** files from this computer still uploading (lib/sendUploads.ts ids): it is posted once they are up
+     * (docs/decisions/20261210-send-while-uploading.md) */
+    uploads?: string[]
+    /** not sent because one of `uploads` failed: retry it, take it out, or send without it */
+    uploadFailed?: true
   }
 }
 
@@ -133,8 +138,9 @@ export function optimisticUserMessage(o: { id: string; chatId: string; parentId:
   }
 }
 
-export function markLocal(messages: ViewMessage[], localId: string, state: 'sending' | 'failed', error?: string, updating?: boolean, limit?: boolean, offline?: boolean): ViewMessage[] {
-  return messages.map((m) => (m.id === localId && m.local ? { ...m, local: { clientMessageId: m.local.clientMessageId, state, ...(error ? { error } : {}), ...(limit ? { limit: true as const } : {}), ...(updating ? { updating } : {}), ...(offline ? { offline: true as const } : {}) } } : m))
+/** (the files still uploading stay with it: `uploads`) */
+export function markLocal(messages: ViewMessage[], localId: string, state: 'sending' | 'failed', error?: string, updating?: boolean, limit?: boolean, offline?: boolean, uploadFailed?: boolean): ViewMessage[] {
+  return messages.map((m) => (m.id === localId && m.local ? { ...m, local: { clientMessageId: m.local.clientMessageId, state, ...(error ? { error } : {}), ...(limit ? { limit: true as const } : {}), ...(updating ? { updating } : {}), ...(offline ? { offline: true as const } : {}), ...(m.local.uploads?.length ? { uploads: m.local.uploads } : {}), ...(uploadFailed ? { uploadFailed: true as const } : {}) } } : m))
 }
 
 /**

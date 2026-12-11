@@ -34,6 +34,10 @@
 // caret at its end, so what they type or paste next follows it (a caret left at the start put a pasted text before
 // "/humanizer …" and broke the command). A request that needs the person's own text after it (`waitsFor`) is not sent
 // alone: send waits and a quiet line under the box says what to add.
+// Send works while files from this computer are still uploading, as in Slack (docs/decisions/
+// 20261210-send-while-uploading.md): the message goes into the chat at once with those files' progress, the box is
+// empty again, and the message is posted once they are up (`onSend`'s `uploads`; store/chats.ts). A team file being
+// attached (a quick check) is still waited for.
 import { draftBaseKey, prefilled, type Provenance } from '../../lib/provenance'
 import clsx from 'clsx'
 import { Hourglass, Zap } from 'lucide-react'
@@ -133,7 +137,9 @@ export default function Composer({
   /** `provenance`: what of `text` the app put in the box (lib/provenance.ts). `plain`: the same message as people read
    * it, without the AI's tokens (a "#" room by its name as the box shows it, a skill chip by its title): what a group
    * chat sends to people (pages/Chat.tsx onBoxSend) */
-  onSend: (text: string, attachments: Attachment[], provenance: Provenance, plain?: string) => Promise<void>
+  /** `uploads`: files from this computer still on their way, handed over to the message (lib/sendUploads.ts): it is
+   * posted once they are up */
+  onSend: (text: string, attachments: Attachment[], provenance: Provenance, plain?: string, uploads?: string[]) => Promise<void>
   /** the AI waits for the answer to its question in this chat: sending answers it with the text */
   /** `onAnswer`: the box's text answers the AI's question, with what of it the app put there (lib/provenance.ts) */
   answering?: { question: string; onAnswer: (a: { text: string; provenance: Provenance }) => Promise<void> }
@@ -253,7 +259,9 @@ export default function Composer({
   // the chips live outside the component too (components/chat/ComposerFiles.tsx, lib/teamAttach stash): leaving the
   // page and coming back, or adding files one at a time from the file screen, keeps what was attached for this draft
   // until it is sent or removed
-  const { files, live, uploading, ready, attachments, addFiles, addTeamFiles, removeFile, clearSent, onPaste } = useComposerFiles({ userId, draftId, ensureChat, onError: setError, computer })
+  const { files, live, attaching, sendingUploads, ready, takeForSend, addFiles, addTeamFiles, removeFile, onPaste } = useComposerFiles({ userId, draftId, ensureChat, onError: setError, computer })
+  // files on their way count as the message's content: they go with it once they are up
+  const withFiles = ready.length + sendingUploads.length
   // a shared chat: when someone else's turn starts or ends, the line above the text says so; a refusal shown before
   // ("○○님의 질문에 답하는 중이에요") would only repeat it or go stale
   useEffect(() => { setError(null) }, [hold, note])
@@ -360,9 +368,9 @@ export default function Composer({
 
   // the request alone, nothing of the person's own after it yet (a file attached is their text: it can go, but not one
   // whose upload failed, which is not sent)
-  const waiting = !!waitsFor && !answering && !ready.length && text.trim() === waitsFor.text.trim()
+  const waiting = !!waitsFor && !answering && !withFiles && text.trim() === waitsFor.text.trim()
   // typed (or attached) while nothing can answer: held, with its line under the box
-  const held = !!blocked && !answering && (text.trim().length > 0 || ready.length > 0)
+  const held = !!blocked && !answering && (text.trim().length > 0 || withFiles > 0)
   // its line in view as it appears, and again on Enter (launch QA w18: at 1440×900 Home's no-AI notice sat under the
   // fold and typing seemed to do nothing). Only the nearest scroll: a box already in view does not move
   const heldLine = useRef<HTMLElement>(null)
@@ -375,7 +383,7 @@ export default function Composer({
   const bareAt = /^\s*@\s*$/.test(text)
   const canSend = demoOut || bareAt ? false : answering
     ? !sending && !voice.busy && text.trim().length > 0
-    : (!hold || toPeople) && !blocked && !waiting && !sending && !uploading && !voice.busy && (text.trim().length > 0 || ready.length > 0 || !!chosen)
+    : (!hold || toPeople) && !blocked && !waiting && !sending && !attaching && !voice.busy && (text.trim().length > 0 || withFiles > 0 || !!chosen)
 
   // onClick hands submit the click event: "Send anyway" goes through send(true)
   const submit = () => send(false)
@@ -415,22 +423,27 @@ export default function Composer({
       setSending(false)
       return setError(t('composer.textTooLong', { max: MESSAGE_TEXT_MAX.toLocaleString(locale) }))
     }
-    const atts = attachments()
+    let take: Awaited<ReturnType<typeof takeForSend>> | null = null
     try {
       // an Auto mode choice still being saved: the turn starts with it (AutoModePill)
       await autoModeSaved()
+      // the finished files, and the ones still uploading handed over to the message (it is posted once they are up)
+      take = await takeForSend()
+      const ups = take.uploads.length ? take.uploads : undefined
       // (a shared chat's box: the words as the box shows them too, for its "@" people; a comment is those words, never a
       // room's id token or a "/name" command)
-      if (group) await onSend(body, atts, prefilled(base), chosen ? `${chosen.title} ${text}`.trimEnd() : text)
-      else await onSend(body, atts, prefilled(base))
+      if (group) await onSend(body, take.attachments, prefilled(base), chosen ? `${chosen.title} ${text}`.trimEnd() : text, ups)
+      else await onSend(body, take.attachments, prefilled(base), undefined, ups)
       setText('')
       setBase('')
       roomMenu.reset()
       mention.reset()
       setChosen(null)
       writeDraft(userId, draftId, '')
-      clearSent()
+      take.sent()
     } catch (e) {
+      // not sent: the uploads stay in the box
+      take?.back()
       if (isConnectionError(e)) setUnsent(waitsForUpdate(e) ? 'updating' : 'connection')
       else showError(e)
     } finally {
