@@ -2,7 +2,7 @@
 // queue position, ask_user / browser site / connect_service cards, artifacts being written. REST gives the state,
 // events keep it current, and after a reconnect that the server could not resume (reset/resync) everything is
 // reloaded from REST.
-import { provenanceBody, storedProvenance, type Provenance } from '../lib/provenance'
+import { draftBaseKey, provenanceBody, storedProvenance, TYPED, writtenOf, type Provenance } from '../lib/provenance'
 import { create } from 'zustand'
 import { CARD_NEWS_ARTIFACT_KEY, DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, uuidv7, type Attachment, type Chat, type ChatQueueSnapshot, type QueueHeld, type Effort, type EngineId, type Message, type ReplyQuote, type ReplyTo, type ServerEvent, type ServerEventData, type TurnConnectBody, type TurnConnectResult, type TurnRequest, type TurnStarted } from '@mycel/shared/api'
 import type { AskFormValue } from '@mycel/shared'
@@ -216,20 +216,53 @@ function keepUnsent(chatId: string) {
   const others = readUnsentChat(me, chatId).filter((p) => !ids.has(p.clientMessageId) && !goneHere.has(p.clientMessageId))
   writeUnsentChat(me, chatId, [...mine, ...others])
 }
-/** The page goes (a phone can close a background tab without asking, `pagehide`): a send still waiting for its files,
- * or behind one that does, is not kept on the device (keepUnsent), so its words go back into its chat's draft when
- * that draft is empty. The files are gone with the tab; the words are not. */
+/** chatId -> what keepWaitingWords wrote into that chat's draft and its base: taken back when the page is in sight
+ * again or the send ends, if the draft still holds exactly that */
+const keptWords = new Map<string, { text: string; base: string }>()
+/**
+ * The page may go without a word (a phone kills a hidden tab, often with no `pagehide`; the last sure event is
+ * `visibilitychange` to hidden). A send still waiting for its files, or behind one that does, is not kept on the device
+ * (keepUnsent), so its words are put into its chat's draft when that draft is empty: the files are gone with the tab,
+ * the words are not. Several waiting in one chat: their words one after another, a blank line between. What of them the
+ * app wrote goes into the draft's base (lib/provenance.ts), so the box sends it as the app's again, never as typed. The
+ * words are as the box keeps a draft ("#" rooms as their tokens, shown by name when the box opens it).
+ */
 export function keepWaitingWords() {
   const me = myId()
   if (!me) return
   const threads = useChats.getState().threads
+  const byChat = new Map<string, OutboxJob[]>()
   for (const [localId, j] of outbox) {
     const behind = threads[j.chatId]?.messages.some((m) => m.id === localId && m.local?.afterUploads)
-    if (!j.uploads?.length && !behind) continue
-    if (j.content.trim() && !readDraft(me, j.chatId).trim()) writeDraft(me, j.chatId, j.content)
+    if ((!j.uploads?.length && !behind) || !j.content.trim()) continue
+    byChat.set(j.chatId, [...(byChat.get(j.chatId) ?? []), j])
+  }
+  for (const [chatId, jobs] of byChat) {
+    if (keptWords.has(chatId) || readDraft(me, chatId).trim()) continue
+    const text = jobs.map((j) => j.content).join('\n\n')
+    const base = jobs.map((j) => writtenOf(j.provenance ?? TYPED, j.content)).filter((w) => w.trim()).join('\n\n')
+    writeDraft(me, chatId, text)
+    writeDraft(me, draftBaseKey(chatId), base)
+    keptWords.set(chatId, { text, base })
   }
 }
-if (typeof window !== 'undefined') window.addEventListener('pagehide', () => keepWaitingWords())
+/** The page is in sight again (or back from the browser's back/forward cache), or a send ended: what keepWaitingWords
+ * put in a draft goes, unless the draft changed since. `chatId`: that chat's only. */
+export function takeBackWaitingWords(chatId?: string) {
+  const me = myId()
+  for (const [id, w] of [...keptWords]) {
+    if (chatId !== undefined && id !== chatId) continue
+    keptWords.delete(id)
+    if (!me || readDraft(me, id) !== w.text || readDraft(me, draftBaseKey(id)) !== w.base) continue
+    writeDraft(me, id, '')
+    writeDraft(me, draftBaseKey(id), '')
+  }
+}
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => (document.visibilityState === 'hidden' ? keepWaitingWords() : takeBackWaitingWords()))
+  window.addEventListener('pagehide', () => keepWaitingWords())
+  window.addEventListener('pageshow', (e) => { if ((e as PageTransitionEvent).persisted) takeBackWaitingWords() })
+}
 
 /** a send of this page ended (sent, let go, taken back to wait): gone from the device too */
 function endSend(localId: string) {
@@ -238,6 +271,11 @@ function endSend(localId: string) {
   outbox.delete(localId)
   goneHere.add(job.clientMessageId)
   keepUnsent(job.chatId)
+  // its words put in the draft while the page was hidden go; the chat's others still waiting are put there again
+  if (keptWords.has(job.chatId)) {
+    takeBackWaitingWords(job.chatId)
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') keepWaitingWords()
+  }
 }
 /** Another tab of mine changed a chat's kept sends (the window's "storage" event): a "not sent" bubble of this page whose
  * send is gone from there was let go or sent in that tab, and goes here too (one on its way stays: its own answer
@@ -857,6 +895,7 @@ export const useChats = create<ChatsState>((set, get) => {
       outbox.clear()
       goneHere.clear()
       restoredUnsent.clear()
+      keptWords.clear()
       waitingOffline.clear()
       pending.clear()
       delivering.clear()

@@ -26,8 +26,9 @@ In: the four items above. Out: everything else (rooms and the side chat still wa
 ## Steps
 
 1. `lib/sendUploads.ts`: the comment fixed.
-2. `store/chats.ts`: on `pagehide`, each send of this page still waiting for its files (or behind one) writes its words
-   into its chat's draft when that draft is empty.
+2. `store/chats.ts`: when the page is hidden or goes, each send of this page still waiting for its files (or behind one)
+   writes its words (and the draft's base) into its chat's draft when that draft is empty; taken back when the page is
+   in sight again or the send ends.
 3. `components/chat/Messages.tsx`: the line for a message behind another's upload; new key `chat.sendsAfterAbove`.
 4. `components/chat/Composer.tsx`: nothing sent when the message would be empty after `takeForSend`.
 5. Tests: web unit for 2–4; `changes/send-while-uploading-followups.md`.
@@ -48,6 +49,9 @@ The touched web unit tests, `bun run typecheck`, `check:i18n`, `check:docs`, `ch
 
 ## Result
 
-Built as planned: `keepWaitingWords` (store/chats.ts, on `pagehide`), `chat.sendsAfterAbove` in the six languages, the
+Built as planned: `keepWaitingWords` (store/chats.ts) on `visibilitychange` to hidden and `pagehide` (a phone often
+kills a hidden tab with no `pagehide`), with the draft's base (what the app wrote: never back as typed) and several
+waiting messages joined by a blank line; `takeBackWaitingWords` empties what it wrote, if unchanged, when the page is in
+sight again, back from the back/forward cache (`pageshow` persisted) or the send ends (no double words); `chat.sendsAfterAbove` in the six languages, the
 empty-send guard in Composer.tsx, the comment in lib/sendUploads.ts. The decision's reload line now says the words go
 back into the draft.
