@@ -444,7 +444,7 @@ describe('Ask Trina with the typed text (docs/decisions/20261130-past-chat-searc
 
 // re-QA 12-03 #59: 전체 showed 5 기록 rows of 15 and no way to the rest
 describe('기록 on 전체: the first few, then a row to all of them', () => {
-  test('more than HISTORY_FEW: a "show all" row opens the 기록 tab with every chat found', async () => {
+  test('more than HISTORY_FEW: a "show all" row opens the 채팅 tab with every chat found', async () => {
     const { v, input } = await openPalette()
     await v.type(input, '보고서')
     const section = await v.until(() => v.find('search-section-chats'), 'the chats of 보고서')

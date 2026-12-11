@@ -282,6 +282,9 @@ describe('Rail', () => {
       let m = await draw('owner', '/rooms')
       try {
         expect(m.get('rail-ai-mark').getAttribute('data-mark')).toBe('ask')
+        // QA 12-11: the standard dot in amber, as the phone's 트리나 tab, no "?" glyph
+        expect(m.get('rail-ai-mark').textContent).toBe('')
+        expect(m.get('rail-ai-mark').getAttribute('class')).toContain('bg-warn')
         expect(m.get('rail-ai-mark-words').textContent).toBe(', 트리나가 답을 기다려요')
       } finally { await m.unmount() }
       useChats.setState({ chats: [c('asks', { waiting: true, askSeen: true })], chatsLoaded: true } as never)

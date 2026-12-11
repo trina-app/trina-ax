@@ -41,7 +41,8 @@ export function RoomAppEntry({ catalogId }: { catalogId: string | null | undefin
   return (
     <div className="-mt-1.5 pb-2 pl-13 text-xs" data-testid="connector-room-app" data-service={service}>
       <TextAction onClick={press} aria-label={`${t('connectors.roomApp')}: ${app}`} data-testid="connector-room-app-open">{t('connectors.roomApp')}</TextAction>
-      {(none || empty) && <p role="status" className="mt-0.5 text-muted" data-testid="connector-room-app-none">{t('connectors.roomAppNone')}</p>}
+      {/* the button and the list by the names they have on screen (QA 12-11: it said 새 대화, the button 새 메시지) */}
+      {(none || empty) && <p role="status" className="mt-0.5 text-muted" data-testid="connector-room-app-none">{t('connectors.roomAppNone', { button: t('rooms.newChat'), place: t('tabs.chats') })}</p>}
       {open && !empty && <RoomPicker service={service} app={app} rooms={loaded ? mine : null} onClose={() => setOpen(false)} />}
     </div>
   )

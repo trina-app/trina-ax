@@ -51,7 +51,7 @@ import { artifactTitle, cardKind, filesPlace, gridSections, useFilesView, type C
 import { folderProjectAction, isProjectsFolder, isProjectsTop, projectFolderOf, projectsByFolder, type FolderProjectAction } from '../lib/projectFolders'
 import { openTeamFile, panelExpandedNow, useSidePanel } from '../lib/sidePanel'
 import { useTeamAttach } from '../lib/useTeamAttach'
-import { cancelUpload, uploadFile } from '../lib/upload'
+import { cancelUpload, uploadErrorText, uploadFile } from '../lib/upload'
 import { addFileUpload, dropFileUpload, dropHandedUploads, patchFileUpload, takeHandedUploads, useFileUploads } from '../lib/fileUploads'
 import { isGuestMe } from '../lib/guests'
 import { SIGNED_OUT } from '../lib/localData'
@@ -716,7 +716,7 @@ function Files() {
           patchFileUpload(item.id, { status: 'uploading', error: undefined, plans: undefined, progress: null, abort: again.abort, retry: undefined })
           sendFile(file, folder, again, plan)
         }
-        patchFileUpload(item.id, { status: 'failed', error: errorText(e, locale, t('error.network')), plans: storagePlansUrl(e), retry })
+        patchFileUpload(item.id, { status: 'failed', error: uploadErrorText(e, locale), plans: storagePlansUrl(e), retry })
       },
     )
   }

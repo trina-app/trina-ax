@@ -59,11 +59,14 @@ const pkgDir = (p: string) => path.dirname(require.resolve(`${p}/package.json`))
 // fonts/promo-video.css, kept as it is because saved promo videos link it (the MP4 render reads the same woff2), and the
 // intro deck's preview ("D2") links fonts/pretendard.css
 const FONT = path.resolve(WEB, '..', 'resources', 'promo-video', 'fonts', 'PretendardVariable.woff2')
-const fontFace = (family: string) => `@font-face{font-family:"${family}";src:url("PretendardVariable.woff2") format("woff2");font-weight:45 930;font-style:normal;font-display:block}\n`
+const fontFace = (family: string, display: 'block' | 'swap') => `@font-face{font-family:"${family}";src:url("PretendardVariable.woff2") format("woff2");font-weight:45 930;font-style:normal;font-display:${display}}\n`
 fs.mkdirSync(path.join(OUT, 'fonts'), { recursive: true })
 fs.copyFileSync(FONT, path.join(OUT, 'fonts', 'PretendardVariable.woff2'))
-fs.writeFileSync(path.join(OUT, 'fonts', 'promo-video.css'), fontFace('Pretendard Promo'))
-fs.writeFileSync(path.join(OUT, 'fonts', 'pretendard.css'), fontFace('Pretendard Web'))
+// the promo video waits for its font (the MP4 render reads the same frames)
+fs.writeFileSync(path.join(OUT, 'fonts', 'promo-video.css'), fontFace('Pretendard Promo', 'block'))
+// an artifact page in the viewer shows its words at once in the system's font and takes Pretendard when it is in: the
+// file is 2 MB, and `block` left a phone's first open with boxes and no words for up to 3 s (QA 12-11, "a blank page")
+fs.writeFileSync(path.join(OUT, 'fonts', 'pretendard.css'), fontFace('Pretendard Web', 'swap'))
 // the promo video's sounds (docs/DECISIONS.md "V"; CC0, resources/promo-video/audio/SOURCES.md): the artifact frame lets a
 // sound in only as a data: address, so each one is a script that puts its address in window.__pvAudio (the player loads
 // them only when the person turns the sound on); the MP4 render reads the files themselves

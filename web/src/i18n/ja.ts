@@ -2100,7 +2100,7 @@ export const ja: Record<MessageKey, string> = {
   "connectors.roomApp": "トークにアプリを追加",
   "connectors.roomAppTitle": "アプリを追加するトークを選ぶ",
   "connectors.roomAppLead": "選んだトークに{app}を追加します。そのトークの全員が投稿を見られます。",
-  "connectors.roomAppNone": "まだ使えるトークがありません。「トーク」の「新しいトーク」から始めてください。",
+  "connectors.roomAppNone": "まだ使えるトークがありません。「{place}」の「{button}」から始めてください。",
   'connectors.team': "チーム",
   'connectors.addedOn': "{date}に追加",
   'integrations.openExisting': "その接続を開く",

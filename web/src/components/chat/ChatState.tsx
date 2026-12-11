@@ -31,12 +31,9 @@ export function useChatMarker(chat: Marked): { marker: Marker | null; reason: st
 
 /** The marker itself (role img, named by the reason). */
 export function SessionMarker({ marker, label, className }: { marker: Marker; label: string; className?: string }) {
+  // my turn (a card, an error): the standard dot in amber, as the rail and the phone's 트리나 tab; a "?" was unclear (QA 12-11)
   if (marker.kind === 'ask')
-    return (
-      <span role="img" aria-label={label} className={clsx('flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-warn px-1 text-micro leading-none font-bold text-canvas', className)} data-testid="marker-ask" data-reason={marker.reason}>
-        <span aria-hidden>?</span>
-      </span>
-    )
+    return <span role="img" aria-label={label} className={clsx('size-2 shrink-0 rounded-full bg-warn', className)} data-testid="marker-ask" data-reason={marker.reason} />
   // the AI is stopped on someone else's card: the ring standing still
   if (marker.reason === 'someone')
     return <span role="img" aria-label={label} className={clsx('size-3 shrink-0 rounded-full border-[1.5px] border-faint', className)} data-testid="marker-someone" />

@@ -35,7 +35,7 @@ import { formatSize } from '../../lib/format'
 import { previewKind, serverPreview } from '../../lib/preview'
 import { openFilePreview, openTeamFile } from '../../lib/sidePanel'
 import { loadChips, patchStash, readStash, saveChips, shareStash, subscribeStash, TEAM_FILE_DRAG_TYPE, writeStash, type AttachResult } from '../../lib/teamAttach'
-import { cancelUpload, splitOversize, unreadableFile, uploadFile, uploadPercent, type UploadProgress } from '../../lib/upload'
+import { cancelUpload, splitOversize, uploadErrorText, uploadFile, uploadPercent, type UploadProgress } from '../../lib/upload'
 import { adoptUploads, forgetUploads, reportUpload } from '../../lib/sendUploads'
 import { pastedFiles } from '../../lib/paste'
 import { pastedTextFile, pasteOverLimit, type PasteTarget } from '../../lib/longPaste'
@@ -178,7 +178,7 @@ export function useComposerFiles({ userId, draftId, ensureChat, onError, reload 
           // removed while uploading: drop the server's half-received session as well
           if (it.abort.signal.aborted) return it.abort.signal.reason === SIGNED_OUT ? undefined : void cancelUpload(it.file!, target, api)
           // a file the browser could not read is not a lost connection (TC-4483)
-          update(it.id, { status: 'failed', error: unreadableFile(e) ? t('composer.unreadable') : errorText(e, locale, t('error.network')), plans: storagePlansUrl(e) })
+          update(it.id, { status: 'failed', error: uploadErrorText(e, locale), plans: storagePlansUrl(e) })
         }
       }),
     )
