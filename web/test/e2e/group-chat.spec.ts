@@ -301,6 +301,31 @@ test('390: a guest whose AI is off gets a comment box (the newest answer), no �
   await gctx.close()
 })
 
+test.describe('390 sheet', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  // (the private chat's regenerate, chat.regenerate: "다시 생성"; the group-chat-only "다시 만들기" wording is gone)
+  test('390: the long-press sheet on an answer to my question is the private chat\'s: 댓글 달기, 대화방에 보내기, 새 채팅으로, 다시 생성 (docs/decisions/20261211-one-chat-stream.md)', async ({ page }) => {
+    await signIn(page)
+    const { chatId, answerId } = await sharedChat(page)
+    await page.goto(`/c/${chatId}`)
+    const answer = page.locator(`[data-message-id="${answerId}"]`)
+    await expect(answer).toHaveAttribute('data-status', 'done')
+    const p = answer.locator('p').first()
+    const b = (await p.boundingBox())!
+    const at = { pointerType: 'touch', isPrimary: true, clientX: b.x + 12, clientY: b.y + Math.min(10, b.height / 2), bubbles: true }
+    await p.dispatchEvent('pointerdown', at)
+    await page.waitForTimeout(650)
+    await p.dispatchEvent('pointerup', at)
+    await page.waitForTimeout(450)
+    await expect(page.getByRole('menuitem').first()).toHaveText('댓글 달기')
+    for (const id of ['answer-sheet-share', 'answer-sheet-new-chat', 'side-answer-regenerate']) await expect(page.getByTestId(id), id).toBeVisible()
+    await expect(page.getByTestId('answer-sheet-share')).toHaveText(DICTS.ko['chat.shareToRoom'])
+    await expect(page.getByTestId('answer-sheet-new-chat')).toHaveText(DICTS.ko['chat.group.newChat'])
+    await expect(page.getByTestId('side-answer-regenerate')).toHaveText(DICTS.ko['chat.regenerate'])
+    await shot(page, 'answer-sheet-390')
+  })
+})
+
 test('1440: the title menu\'s 알림: three levels, the default\'s marked 기본값; a choice says so and marks the title; the default\'s level goes back to it', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await signIn(page)

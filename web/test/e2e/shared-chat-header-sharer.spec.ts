@@ -126,7 +126,9 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
 
       const b = await bob(browser)
       await open(b, chatId)
-      await expect(b.getByTestId('chat-project')).toHaveText('Launch')
+      // (a phone: no project chip, the title gets the room; the project is in the title's menu: QA 12-11)
+      if (vp.phone) await expect(b.getByTestId('chat-project')).toHaveCount(0)
+      else await expect(b.getByTestId('chat-project')).toHaveText('Launch')
       await expect(b.getByTestId('chat-title')).toContainText('런칭 일정 정리')
       await expect(b.getByTestId('chat-shared-by')).toHaveCount(0)
       await oneBar(b)

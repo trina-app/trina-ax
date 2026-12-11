@@ -132,7 +132,9 @@ describe('the team menu on top', () => {
       expect(button.tagName).toBe('BUTTON')
       expect(button.getAttribute('aria-haspopup')).toBe('menu')
       expect(m.get('sidebar-team').textContent).toBe('에이크미 마케팅본부')
-      expect(m.get('sidebar-team').className).toContain('truncate')
+      // up to two lines, never cut to "QA-A…" (QA 12-11); the whole name as the button's title
+      expect(m.get('sidebar-team').className).toContain('line-clamp-2')
+      expect(button.getAttribute('title')).toBe('에이크미 마케팅본부')
       expect(m.find('team-header')).toBeNull()
       await m.click(button)
       const menu = m.get('team-dropdown')

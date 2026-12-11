@@ -27,6 +27,7 @@ import { authorize } from '../policy/authorize'
 import { loadPrincipal, SYSTEM_PRINCIPAL, type Principal } from '../policy/access'
 import { fileSharesOf, REACHES } from '../files/shares'
 import { Denied, ToolError } from '../policy/errors'
+import { ARTIFACTS_DIR } from '@mycel/shared'
 import { confidentialChat } from '../safe-ops/confidential'
 import { ARTIFACT_FORMAT, ARTIFACT_MAX_BYTES, ARTIFACT_REQUEST_MAX, ArtifactFileShape, KIND_EXT, type ArtifactContent, type ArtifactFile, type ArtifactTemplate } from './model'
 import { PAGE_ROW_KIND, rowKind } from './page'
@@ -43,8 +44,9 @@ export interface DocRow {
 export type RequestScope = 'asker' | 'creator' | 'all'
 export interface VersionRow { doc_id: string; version: number; sha256: string; size: number; asked_by: string | null; request: string | null; restored_from: number | null; turn_id: string | null; created_at: string; /** migration 371: who may read `request` (requestVisible); null: the asker only */ request_scope?: RequestScope | null }
 
-/** The folder for new artifacts, under My files or a project folder (a plain folder people may rename or move). */
-export const ARTIFACTS_FOLDER = 'Artifacts'
+/** The folder for new artifacts, under My files or a project folder (a plain folder people may rename or move); shown
+ * in the person's words (shared/src/folder-labels.ts ARTIFACTS_LABEL). */
+export const ARTIFACTS_FOLDER = ARTIFACTS_DIR
 const sha = (b: Uint8Array) => crypto.createHash('sha256').update(b).digest('hex')
 const now = () => new Date().toISOString()
 /** a link id like file_shares.id: 16 random bytes, base64url */

@@ -9,6 +9,7 @@ import { HWP_PLUGIN_HINT, HWPX_GUIDE, HWPX_LOOK } from './hwpx-guide'
 import fs from 'node:fs'
 import path from 'node:path'
 import { ARCHIVE_FOLDER, ownFolderLabel, personFolderLabel, PRODUCT, TEAM_TOOL_PREFIX, TEMPLATES_FOLDER, TOP_FOLDER_LABELS } from '@mycel/shared'
+import { possessive } from '@mycel/shared/en-possessive'
 import { BROWSER_UPLOAD_MAX_BYTES, BROWSER_UPLOAD_MAX_FILES, MEMORY_TEXT_MAX, roomRefsByIdOnly, SIDE_CHAT_SEND, type ChromeNotConnected, type EngineId, type Locale } from '@mycel/shared/api'
 import { TOOL_OUTPUT_MAX as API_TOOL_OUTPUT_MAX } from '../engine/api-output'
 import type { FileService } from '../files/service'
@@ -1234,7 +1235,7 @@ function personLines(files: FileService, i: PromptInput, subagent = false): stri
 }
 
 /** In a shared chat the asker's own folder is theirs by name, not "내 폴더" (the reader's own folder). */
-export const sharedOwnFolderLine = (asker: string, locale: Locale) => `Others see this chat: in your answer, call ${asker}'s own folder ${JSON.stringify(personFolderLabel(asker, locale))} (said in the answer's language when it is another one; never an English "'s" in a sentence of another language), not ${JSON.stringify(ownFolderLabel(locale))}.`
+export const sharedOwnFolderLine = (asker: string, locale: Locale) => `Others see this chat: in your answer, call ${possessive(asker)} own folder ${JSON.stringify(personFolderLabel(asker, locale))} (said in the answer's language when it is another one; never an English "'s" in a sentence of another language), not ${JSON.stringify(ownFolderLabel(locale))}.`
 
 /** The chat's project as a skill listing takes it (its own skills join), or null. */
 const chatProjectOf = (i: PromptInput): ChatProject | null => (i.project?.id ? { id: i.project.id, name: i.project.name, folderPath: i.project.folderPath } : null)

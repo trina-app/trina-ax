@@ -34,7 +34,8 @@
 //   (exclusive). One audit row per
 //   call (projects.ai_members); the save's folder.rules row says via 'ai'.
 // - No card when the asker's own message of this turn asked for exactly this change and names the project (or it is
-//   the chat's own) and everyone added or taken off (chat/explicit-change.ts; docs/decisions/
+//   the chat's own in a project chat, and no other project of the team is named: namesOtherProject) and everyone added or
+//   taken off (chat/explicit-change.ts; docs/decisions/
 //   20261210-asks-person-already-asked.md): never after another person's words in the chat, a room read, or with a guest.
 import crypto from 'node:crypto'
 import { ChangeProjectMembersInput, uuidv7 } from '@mycel/shared'
@@ -261,6 +262,24 @@ export function said(words: string, name: string): boolean {
   if (!n) return false
   const body = [...n].map(esc).join('[\\s.\\-_·・]*')
   return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?=$|[^\\p{L}\\p{N}]|${PARTICLE})`, 'u').test(words)
+}
+
+/**
+ * Does the message name another project of the team (pure)? Each name in `others` (the team's projects other than
+ * `target`) as a whole word, case and width folded, Korean particles attached or not ("Elsewhere로", "Elsewhere 프로젝트로",
+ * "al proyecto Elsewhere"): no grammar is read, only the team's own project names. A project name inside the target's
+ * name ("Spring" of "Spring Launch") or inside a name of the people and groups being changed (`subjects`: a project
+ * "Bob" or "Bob Lee" when Bob Lee is added) counts only outside those names. A name shorter than 2 characters is not
+ * looked for. A project named like an ordinary word ("Team") makes "add Bob to the team" name it: the card then, which
+ * is accepted (it fails closed).
+ */
+export function namesOtherProject(words: string, target: string, others: string[], subjects: string[] = []): boolean {
+  const f = foldName(words)
+  const own = [target, ...subjects].map(compactName).filter(Boolean)
+  // the text with every own name that holds this project's name blanked out
+  const without = (c: string) => own.filter((o) => o.includes(c))
+    .reduce((t, o) => t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${[...o].map(esc).join('[\\s.\\-_·・]*')}`, 'gu'), ' '), f)
+  return others.some((n) => { const c = compactName(n); return [...c].length >= 2 && said(without(c), n) })
 }
 
 /** The parts of a person's name a sentence may use for them: a word of 2+ characters of a name of several ("Erin" of
@@ -509,10 +528,12 @@ export function projectMembersTool(exec: MembersExec): Tool {
     const namedIn = (x: Subject) => x.subjectType === 'group'
       ? namesGroup(mineSaid!, x.name) || (x.aliases ?? []).some((a) => said(mineFolded, a))
       : namedInFull(mineSaid!, [x.name, ...usernameOf(x.subjectId)]) || [x.name, ...usernameOf(x.subjectId)].some((n) => said(mineFolded, n))
+    // in a project chat only this chat's own project, and no other project of the team named anywhere in the message (the
+    // team's project names matched as words, no grammar read: namesOtherProject); outside one, the project by its name
     const others = !mineSaid ? [] : (db.query(`SELECT ${PROJECT_COLS} FROM projects`).all() as ProjectRow[])
-      .filter((x) => x.id !== r.id && (canSeeProject(rt.files, user, x) || mayManageProject(rt.files, user, x))).map((x) => x.name)
+      .filter((x) => x.id !== r.id && (!isPersonalFolder(x.folder_path) || canSeeProject(rt.files, user, x) || mayManageProject(rt.files, user, x))).map((x) => x.name)
     const explicit = !!mineSaid && !!action && one.length === 1 && singleAsk(mineSaid, action)
-      && (found.own || said(mineFolded, r.name)) && !others.some((n) => said(mineFolded, n))
+      && (chatProject() ? found.own : said(mineFolded, r.name)) && !namesOtherProject(mineSaid, r.name, others, one.flatMap((x) => [x.name, ...(x.subjectType === 'user' ? usernameOf(x.subjectId) : x.aliases ?? [])]))
       && sameNames(one[0]!, p.everyone) === 1
       && (() => { const hits = p.everyone.filter(namedIn); return hits.length === 1 && hits[0]!.subjectType === one[0]!.subjectType && hits[0]!.subjectId === one[0]!.subjectId })()
     const base = { projectId: r.id, add: p.adds.map(keyOf), remove: p.removes.map(keyOf), gained: p.plan.gained.length, lost: p.plan.lost.length, notSaid: card.notSaid, readRooms: roomsRead, requestId, ...(explicit ? { explicit: true } : {}) }
