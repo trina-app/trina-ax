@@ -15,6 +15,8 @@ test('an admin adds a tool with its recipe and token; its page tests it, replace
   await section.getByTestId('team-cli-add').click()
   await expect(page).toHaveURL(/\/admin\/connectors\/cli\/add$/)
   const add = page.getByTestId('team-cli-add-page')
+  // the list's search box does nothing here: not shown
+  await expect(page.getByTestId('connector-search')).toHaveCount(0)
   // vercel is never offered
   await expect(add.getByTestId('team-cli-pick-item')).toHaveCount(3)
   await add.locator('[data-testid="team-cli-pick-item"][data-id="wrangler"]').click()
@@ -40,9 +42,15 @@ test('an admin adds a tool with its recipe and token; its page tests it, replace
   // installed, then its token tried once: the page shows what the check printed
   await page.request.post('/__test/team-cli', { data: { tools: [{ id: 'wrangler', addCheck: { ok: true, output: 'Logged in with an API token.', refused: null } }] } })
   await expect(tool).toHaveAttribute('data-state', 'ready', { timeout: 6000 })
-  await expect(tool.getByTestId('team-cli-add-check')).toContainText('Logged in with an API token.', { timeout: 12000 })
+  const result = tool.getByTestId('team-cli-result')
+  await expect(result).toHaveAttribute('data-kind', 'add', { timeout: 12000 })
+  await expect(result).toContainText('right after it was added')
+  await expect(result).toContainText('Logged in with an API token.')
   await tool.getByTestId('team-cli-test').click()
   await expect(tool.getByTestId('team-cli-check')).toHaveAttribute('data-ok', 'true')
+  // the heading says what this result is: a Test press now, no longer "right after it was added"
+  await expect(result).toHaveAttribute('data-kind', 'test')
+  await expect(result).not.toContainText('right after it was added')
   // a token that does not work is not saved
   await tool.getByTestId('team-cli-replace').click()
   await tool.getByTestId('team-cli-replace-token').fill('bad-token')
@@ -51,6 +59,7 @@ test('an admin adds a tool with its recipe and token; its page tests it, replace
   await tool.getByTestId('team-cli-replace-token').fill('good-token')
   await tool.getByTestId('team-cli-replace-save').click()
   await expect(tool.getByTestId('team-cli-replace-form')).toHaveCount(0)
+  await expect(result).toHaveAttribute('data-kind', 'replace')
   // Remove asks first
   await tool.getByTestId('team-cli-remove').click()
   await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click()

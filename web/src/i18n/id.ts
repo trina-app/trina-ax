@@ -8946,7 +8946,7 @@ export const id: Record<MessageKey, string> = {
   "teamCli.lastRunRefused": "{name}, {when} · tidak dijalankan",
   "teamCli.someone": "Seseorang",
   "teamCli.lastRunNone": "Belum pernah dipakai.",
-  "teamCli.test": "Uji",
+  "teamCli.test": "Uji coba",
   "teamCli.removeHint": "Setiap pemakaian ada di Admin › Log aktivitas.",
   "teamCli.membersTitle": "Alat CLI tim",
   "teamCli.membersDesc": "Tim Anda menambahkan alat ini untuk Anda. Minta {ai} memakainya di chat; tidak ada yang perlu dipasang atau dihubungkan.",
@@ -8955,4 +8955,6 @@ export const id: Record<MessageKey, string> = {
   "teamCli.askPrompt": "Dengan {name} milik tim, ",
   "teamCli.askShort": "Tanya {ai}",
   "teamCli.addCheck": "Dicoba dengan token ini tepat setelah ditambahkan:",
+  "teamCli.result.test": "Hasil uji coba:",
+  "teamCli.result.replace": "Dicoba dengan token baru:",
 }

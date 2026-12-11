@@ -8911,4 +8911,6 @@ export const ja: Record<MessageKey, string> = {
   "teamCli.askPrompt": "チームの {name} を使って、",
   "teamCli.askShort": "{ai}に聞く",
   "teamCli.addCheck": "追加した直後にこのトークンで試した結果です:",
+  "teamCli.result.test": "テストの結果です:",
+  "teamCli.result.replace": "新しいトークンで試した結果です:",
 }
