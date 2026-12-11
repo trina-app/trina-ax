@@ -249,8 +249,9 @@ test('a member who can open the team file gets the team file itself', async ({ p
   const [req] = await Promise.all([page.waitForRequest((r) => new URL(r.url()).pathname === '/api/files/download' && new URL(r.url()).searchParams.get('path') === DECK), link.click()])
   expect(req).toBeTruthy()
   await expect(page.frameLocator('[data-testid="file-panel"] [data-testid="sandbox-frame"]').locator('h1')).toHaveText('acme 덱 (팀 파일)')
-  // a team file: "open in Files" is there
-  await expect(panel(page).getByRole('button', { name: '드라이브에서 열기' })).toBeVisible()
+  // a team file: "open in Files" is there, in the panel's ⋯
+  await panel(page).getByTestId('file-panel-more').click()
+  await expect(page.getByRole('menuitem', { name: '드라이브에서 열기' })).toBeVisible()
 })
 
 test('a Hangul file opens as pages in the viewer and the panel while the HWP preview is on; off, its card', async ({ page }) => {

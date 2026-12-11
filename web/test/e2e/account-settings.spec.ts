@@ -73,7 +73,7 @@ test('Settings opens as a dialog over the page, keeps the keyboard inside, and E
   const dialog = page.getByRole('dialog', { name: t['settings.title'] })
   await expect(dialog).toBeVisible()
   // the page it was opened from stays under it
-  await expect(page.getByTestId('project-new')).toBeAttached()
+  await expect(page.getByTestId('projects-pick')).toBeAttached()
   await expect(dialog.getByRole('heading', { name: t['settings.profile'] })).toBeVisible()
   // the keyboard stays in the dialog
   for (let i = 0; i < 25; i++) {

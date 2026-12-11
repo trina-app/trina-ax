@@ -353,8 +353,8 @@ test.describe('computer', () => {
       await openInFiles(page, 'sales', 'memo.md')
       const panel = page.getByTestId('file-panel')
       await expect(panel.getByTestId('file-edit')).toBeVisible()
-      // wide: the ⋯ menu (a phone's) is not there, the header's buttons are
-      await expect(panel.getByTestId('file-panel-more')).toBeHidden()
+      // wide: the pencil in the header, the rest in the ⋯ (every width since the UX picks of 12-11)
+      await expect(panel.getByTestId('file-panel-more')).toBeVisible()
       await openInFiles(page, 'sales', 'quote.html')
       await expect(page.frameLocator('[data-testid="file-panel"] [data-testid="sandbox-frame"]').locator('h1')).toHaveText('견적서')
       await page.waitForTimeout(500)

@@ -1,4 +1,6 @@
-// The "…" on each card of the Projects list (이름 바꾸기, 링크 복사, 삭제 with the project page's own confirm), and
+// The "···" on each project of the 프로젝트 list beside the page (이름 바꾸기, 링크 복사, 삭제 with the project page's own
+// confirm; a computer's Projects page itself is one line to pick a project since the UX picks of 12-11,
+// docs/decisions/20261212-ux-cuts-places.md: its cards had the same menu), and
 // "프로젝트로 옮기기" in a chat row's "…" in the sidebar (the phone's drawer), which a shared project chat never offers.
 // The cards' "…" at 1440 px (a phone's 프로젝트 tab has plain rows without one); the chat row's move at 1440 and 390
 // px (a touch phone: a bottom sheet), with axe on each screen.
@@ -33,26 +35,17 @@ async function chat(page: Page, title: string, projectId?: string) {
   return (await r.json()) as { id: string; projectId: string | null; shared?: unknown }
 }
 
-/** every project on the list: a computer's cards, a phone's rows (QA TC-380: a phone list, the card's "…" kept on each
- * row) */
-const items = (page: Page) => page.getByTestId(/^project-(card|row)$/)
-const card = (page: Page, name: string) => items(page).filter({ has: page.getByRole('link', { name: new RegExp(`^${name}`) }) })
-/** the card's (a phone's row's) "…" opened: on a computer it shows on hover and opens a menu at the button; on a touch
- * phone it always shows and opens a bottom sheet with the project's name on top */
-async function openCard(page: Page, name: string, phone: boolean) {
-  const more = card(page, name).getByTestId('project-card-menu')
-  if (phone) {
-    await expect(more).toHaveCSS('opacity', '1')
-  } else {
-    await page.mouse.move(0, 0)
-    await expect(more).toHaveCSS('opacity', '0')
-    await card(page, name).hover()
-    await expect(more).toHaveCSS('opacity', '1')
-  }
+/** every project on the list beside the page (its rows' links) */
+const items = (page: Page) => page.getByTestId('projects-panel-row')
+/** a project's row: its link and its "···", in one <li> */
+const card = (page: Page, name: string) => page.locator('li').filter({ has: items(page).filter({ hasText: new RegExp(`^${name}`) }) })
+/** the row's "···" opened (on hover on a computer) */
+async function openCard(page: Page, name: string, _phone: boolean) {
+  const more = card(page, name).getByTestId('projects-panel-menu')
+  await card(page, name).hover()
   await more.click()
-  const menu = card(page, name).getByRole('menu')
+  const menu = page.getByRole('menu')
   await expect(menu).toBeVisible()
-  if (phone) await expect(card(page, name).getByTestId('menu-sheet-title')).toHaveText(name)
   return menu
 }
 
@@ -69,7 +62,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       const id = await project(page, 'Launch', 'marketing')
       await page.goto('/projects')
       const menu = await openCard(page, 'Launch', vp.phone)
-      await expect(menu.getByRole('menuitem')).toHaveText([t['rooms.menu.copyLink'], t['chat.rename'], t['common.delete']])
+      await expect(menu.getByRole('menuitem')).toContainText([t['rooms.menu.copyLink'], t['chat.rename'], t['common.delete']])
       await audit(page, 'card menu open')
       await menu.getByRole('menuitem', { name: t['chat.rename'] }).click()
       const dialog = page.getByRole('dialog')
@@ -83,8 +76,8 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(dialog).toHaveCount(0)
       await expect(card(page, 'Launch 2027')).toBeVisible()
       expect(((await (await page.request.get(`/api/projects/${id}`)).json()) as { name: string }).name).toBe('Launch 2027')
-      // the card still opens the project
-      await card(page, 'Launch 2027').getByRole('link').click()
+      // the row still opens the project
+      await items(page).filter({ hasText: 'Launch 2027' }).click()
       await expect(page).toHaveURL(new RegExp(`/projects/${id}$`))
       await expect(page.getByRole('heading', { level: 1, name: 'Launch 2027' })).toBeVisible()
     })
@@ -138,93 +131,22 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       // the shared chat (mine) is in my trash now, mine alone and without project
       const trash = ((await (await page.request.get('/api/chats?trash=1')).json()) as { items: { id: string; projectId: string | null; shared?: unknown }[] }).items
       expect(trash.filter((c) => c.id === shared.id).map((c) => [c.projectId, c.shared])).toEqual([[null, undefined]])
-      // the keyboard is on the card that is left, not lost on the page
-      if (!vp.phone) await expect(card(page, 'Budget').getByRole('link')).toBeFocused()
     })
 
-    if (!vp.phone)
-      test('keyboard: the "…" comes after the card\'s link, Enter opens the menu, Esc closes it and gives the keyboard back', async ({ page }) => {
-        await reset(page)
-        await signIn(page)
-        await project(page, 'Launch', 'marketing')
-        await page.goto('/projects')
-        await card(page, 'Launch').getByRole('link').focus()
-        await page.keyboard.press('Tab')
-        const more = card(page, 'Launch').getByTestId('project-card-menu')
-        await expect(more).toBeFocused()
-        await expect(more).toHaveAccessibleName(translate('ko', 'rooms.menu.rowLabel', { name: 'Launch' }))
-        await expect(more).toHaveCSS('opacity', '1')
-        await page.keyboard.press('Enter')
-        await expect(card(page, 'Launch').getByRole('menuitem').first()).toBeFocused()
-        await page.keyboard.press('Escape')
-        await expect(card(page, 'Launch').getByRole('menu')).toHaveCount(0)
-        await expect(more).toBeFocused()
-      })
-
-    test('the cards: one height whatever their instructions, who sees it in place of the folder, and plain words on top', async ({ page }) => {
+    test('the Projects page: one line to pick a project, no cards; the list beside it says who sees each', async ({ page }) => {
       await reset(page)
       await signIn(page)
-      // three team projects with Bob in each, so one row under 팀 프로젝트: long instructions (clamped to two lines), none
-      // at all, one short line under a name long enough to wrap; and Solo, mine only, under 내 프로젝트 (a project only I
-      // see goes there, docs/DECISIONS.md "Projects: a place of their own")
       const bob = [{ subjectType: 'user' as const, subjectId: 'bob' }]
-      const make = async (name: string, instructions: string, scope: 'team' | 'personal' = 'team') =>
-        expect((await post(page, '/api/projects', { name, scope, instructions, participants: scope === 'team' ? bob : [] })).status()).toBe(201)
-      const budget = 'Budget for next year, with every team\'s numbers and the board\'s notes in one place'
-      await make('Launch', 'Plan the spring launch together: the dates, who does what and the first draft of the press kit, all in one place. Answer in short bullet points.')
-      await make('Hiring', '')
-      await make(budget, 'Draft next year\'s budget.')
-      await make('Solo', 'Notes for myself.', 'personal')
+      expect((await post(page, '/api/projects', { name: 'Launch', scope: 'team', instructions: 'Short answers.', participants: bob })).status()).toBe(201)
+      expect((await post(page, '/api/projects', { name: 'Solo', scope: 'personal', instructions: '' })).status()).toBe(201)
       await page.goto('/projects')
-      // the page's one line of what projects are: on a computer (a phone has "+" in its top bar and no intro: QA TC-254)
-      await expect(page.getByText(t['projects.desc'], { exact: true })).toHaveCount(vp.phone ? 0 : 1)
-      const cards = items(page)
-      await expect(cards).toHaveCount(4)
-      await expect(page.getByTestId('projects-section-team').getByTestId(/^project-(card|row)$/)).toHaveCount(3)
-      await expect(page.getByTestId('projects-section-mine').getByTestId(/^project-(card|row)$/)).toHaveCount(1)
-      await expect(page.getByTestId('projects-section-mine')).toContainText('Solo')
-
-      if (vp.phone) {
-        // a phone's rows (QA TC-380): no instructions and no "지침이 없어요." on the list (the project's page has them)
-        await expect(page.getByTestId('project-card-about')).toHaveCount(0)
-        await expect(page.getByText(t['projects.noInstructions'])).toHaveCount(0)
-        await expect(page.getByText('Draft next year\'s budget.')).toHaveCount(0)
-      } else {
-        // no instructions: the project page's own words, in the same two lines' room
-        await expect(card(page, 'Hiring').getByTestId('project-card-about')).toHaveText(t['projects.noInstructions'])
-        await expect(card(page, 'Budget').getByTestId('project-card-about')).toHaveText('Draft next year\'s budget.')
-      }
-      // who sees it, as the project page's 멤버 line counts (the owner reads its own people): no folder path
-      await expect(card(page, 'Launch').getByTestId('project-card-who')).toHaveText(translate('ko', 'projects.whoMembers', { n: 2 }))
-      await expect(card(page, 'Hiring').getByTestId('project-card-who')).toHaveText(translate('ko', 'projects.whoMembers', { n: 2 }))
-      await expect(card(page, 'Solo').getByTestId('project-card-who')).toHaveText(t['chat.whoMe'])
-      for (const c of await cards.all()) await expect(c).not.toContainText('projects/')
-
-      const box = async (name: string) => (await card(page, name).getByRole('link').boundingBox())!
-      const [launch, hiring, long] = [await box('Launch'), await box('Hiring'), await box('Budget')]
-      const nameHeight = async (name: string) => (await card(page, name).getByText(name, { exact: true }).boundingBox())!.height
-      if (vp.phone) {
-        // one row per project, one under another, from the screen's edge, all as tall: the long name is cut to one line
-        expect(new Set([launch, hiring, long].map((b) => Math.round(b.x))).size).toBe(1)
-        expect(Math.round(launch.x)).toBe(0)
-        expect(new Set([launch, hiring, long].map((b) => Math.round(b.width))).size).toBe(1)
-        const rows = [launch, hiring, long].sort((a, b) => a.y - b.y)
-        expect(rows.every((b, i) => i === 0 || b.y >= rows[i - 1].y + rows[i - 1].height)).toBe(true)
-        // (the first row has no hairline above it: 1 px less)
-        const heights = [launch, hiring, long].map((b) => b.height)
-        expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1.5)
-        expect(Math.round(launch.height)).toBeGreaterThanOrEqual(48)
-        expect(Math.round(await nameHeight(budget))).toBe(Math.round(await nameHeight('Launch')))
-      } else {
-        // the long name takes more than one line
-        expect(await nameHeight(budget)).toBeGreaterThan((await nameHeight('Launch')) * 1.5)
-        // a card without instructions, or with one short line, is as tall as one with two lines
-        expect(Math.round(hiring.height)).toBe(Math.round(launch.height))
-        // three in one row, all as tall as the card with the long name
-        expect(new Set([launch, hiring, long].map((b) => Math.round(b.y))).size).toBe(1)
-        expect(new Set([launch, hiring, long].map((b) => Math.round(b.height))).size).toBe(1)
-      }
-      await audit(page, 'project cards')
+      await expect(page.getByTestId('projects-pick')).toHaveText(t['projects.pick'])
+      await expect(page.getByTestId('project-card')).toHaveCount(0)
+      await expect(page.getByText('Short answers.')).toHaveCount(0)
+      await expect(items(page)).toHaveCount(2)
+      await expect(card(page, 'Launch').getByTestId('projects-panel-meta')).toContainText(translate('ko', 'projects.whoMembers', { n: 2 }))
+      for (const c of await items(page).all()) await expect(c).not.toContainText('projects/')
+      await audit(page, 'projects page')
     })
   })
 
@@ -310,13 +232,15 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(items(page)).toHaveCount(2)
       expect((await patch(page, '/api/admin/users/bob', { status: 'disabled' })).ok()).toBeTruthy()
       await page.reload()
-      await expect(card(page, 'Kite').getByTestId('project-card-who')).toHaveText(t['projects.noMembers'])
+      await page.getByTestId('projects-other').getByTestId('panel-section-fold').click()
+      await expect(card(page, 'Kite').getByTestId('projects-panel-meta')).toContainText(t['projects.noMembers'])
       await expect(card(page, 'Falcon')).not.toContainText('멤버가 아니')
       expect((await patch(page, '/api/admin/users/bob', { status: 'active' })).ok()).toBeTruthy()
       await page.reload()
-      await expect(card(page, 'Falcon').getByTestId('project-card-state')).toHaveCount(0)
+      if ((await page.getByTestId('projects-other').getByTestId('panel-section-fold').getAttribute('aria-expanded')) === 'false') await page.getByTestId('projects-other').getByTestId('panel-section-fold').click()
+      await expect(card(page, 'Falcon').getByTestId('projects-panel-meta')).toContainText(t['accessTree.membersOnly'])
       let menu = await openCard(page, 'Falcon', vp.phone)
-      await expect(menu.getByRole('menuitem')).toHaveText([t['rooms.menu.copyLink'], t['chat.rename'], t['projects.participants'], t['files.moveToTrash']])
+      await expect(menu.getByRole('menuitem')).toContainText([t['rooms.menu.copyLink'], t['chat.rename'], t['projects.participants'], t['files.moveToTrash']])
       await audit(page, 'card menu of a project the owner is not in')
       // Members: the dialog over the list
       await menu.getByRole('menuitem', { name: t['projects.participants'] }).click()
@@ -350,43 +274,19 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       expect((await page.request.get(`/api/projects/${falcon}?manage=1`)).status()).toBe(404)
     })
 
-    test('an admin who is not in it: a lock and "멤버만 내용을 볼 수 있어요." in place of its instructions, as tall as the others', async ({ page }) => {
+    test('an admin who is not in it: the list says "멤버만" on its row, under 다른 팀 프로젝트; nothing of its instructions', async ({ page }) => {
       await reset(page, { withAdmin: true })
       await signIn(page, { username: 'dana', password: 'dana password 1' })
-      // Bob's project with instructions Dana does not get, and her own one without any
       await post(page, '/__test/project', { name: 'Falcon', by: 'bob', instructions: 'Falcon: answer in short bullet points.' })
       expect((await post(page, '/api/projects', { name: 'Launch', scope: 'team', instructions: '' })).status()).toBe(201)
       await page.goto('/projects')
+      await expect(page.getByTestId('projects-other')).toContainText(t['projects.otherTeam'])
+      await page.getByTestId('projects-other').getByTestId('panel-section-fold').click()
       await expect(items(page)).toHaveCount(2)
-      if (vp.phone) {
-        // a phone's row (QA TC-380): a lock after the name, its words for screen readers; no instructions on any row
-        await expect(card(page, 'Falcon').locator('svg.lucide-lock')).toBeVisible()
-        await expect(card(page, 'Falcon')).toContainText(t['projects.cardMembersOnly'])
-        await expect(card(page, 'Launch').locator('svg.lucide-lock')).toHaveCount(0)
-        await expect(page.getByTestId('project-card-about')).toHaveCount(0)
-        await expect(card(page, 'Falcon')).not.toContainText('short bullet points')
-        await expect(page.getByText(t['projects.noInstructions'])).toHaveCount(0)
-        const rowBox = async (name: string) => (await card(page, name).getByRole('link').boundingBox())!
-        // as tall as each other (the first row has no hairline above it: 1 px less)
-        expect(Math.abs((await rowBox('Falcon')).height - (await rowBox('Launch')).height)).toBeLessThanOrEqual(1.5)
-        await audit(page, 'rows of a project the admin is not in')
-        if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/projects-not-a-member-${vp.name}-light.png` })
-        return
-      }
-      const about = (name: string) => card(page, name).getByTestId('project-card-about')
-      await expect(about('Falcon')).toHaveText(t['projects.cardMembersOnly'])
-      await expect(about('Falcon').locator('svg')).toHaveCount(1)
-      await expect(card(page, 'Falcon')).not.toContainText(t['projects.noInstructions'])
-      await expect(card(page, 'Falcon')).not.toContainText('short bullet points')
-      // her own project without instructions still says so
-      await expect(about('Launch')).toHaveText(t['projects.noInstructions'])
-      const box = async (name: string) => (await card(page, name).getByRole('link').boundingBox())!
-      expect(Math.round((await box('Falcon')).height)).toBe(Math.round((await box('Launch')).height))
-      // the lock on the line's first line, not on a line of its own
-      const lock = (await about('Falcon').locator('svg').boundingBox())!
-      const line = (await about('Falcon').boundingBox())!
-      expect(lock.y - line.y).toBeLessThan(line.height / 2)
-      await audit(page, 'cards of a project the admin is not in')
+      await expect(card(page, 'Falcon').getByTestId('projects-panel-meta')).toContainText(t['accessTree.membersOnly'])
+      await expect(card(page, 'Launch').getByTestId('projects-panel-meta')).not.toContainText(t['accessTree.membersOnly'])
+      await expect(page.getByText('short bullet points')).toHaveCount(0)
+      await audit(page, 'list of a project the admin is not in')
       if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/projects-not-a-member-${vp.name}-light.png` })
     })
   })

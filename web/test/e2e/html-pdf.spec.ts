@@ -17,6 +17,18 @@ async function open(page: Page, folder: string, name: string) {
   await page.getByTestId('file-row').filter({ hasText: name }).getByRole('button').first().click()
   await expect(page.getByTestId('file-panel-title')).toHaveText(name)
 }
+/** "PDF로 저장" in the file panel's ⋯ (every width since the UX picks of 12-11) */
+async function savePdf(page: Page) {
+  await page.getByTestId('file-panel').getByTestId('file-panel-more').click()
+  await page.getByTestId('file-more-save-pdf').click()
+}
+/** the ⋯'s items, open and closed again */
+async function moreIds(page: Page) {
+  await page.getByTestId('file-panel').getByTestId('file-panel-more').click()
+  const ids = await page.getByRole('menuitem').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))
+  await page.keyboard.press('Escape')
+  return ids
+}
 const printed = async (page: Page) => (await (await page.request.get('/__test/html-pdf')).json()) as { path: string; how: string }[]
 
 test('no "PDF로 저장" where the server cannot print HTML, and none for other files', async ({ page }) => {
@@ -26,12 +38,12 @@ test('no "PDF로 저장" where the server cannot print HTML, and none for other 
   await put(page, 'marketing/quote/notes.md', '# notes')
   await open(page, 'marketing/quote', '견적서.html')
   await expect(page.getByTestId('file-panel').frameLocator('iframe').locator('h1')).toHaveText('견적서 ACME-001')
-  await expect(page.getByTestId('file-save-pdf')).toHaveCount(0)
+  expect(await moreIds(page)).not.toContain('file-more-save-pdf')
 
   expect((await page.request.post('/__test/html-pdf', { data: { on: true } })).ok()).toBeTruthy()
   await page.reload()
   await open(page, 'marketing/quote', 'notes.md')
-  await expect(page.getByTestId('file-save-pdf')).toHaveCount(0)
+  expect(await moreIds(page)).not.toContain('file-more-save-pdf')
 })
 
 test('"PDF로 저장" saves the PDF next to the page, "열기" opens it, a second save takes " (2)"', async ({ page }) => {
@@ -42,7 +54,9 @@ test('"PDF로 저장" saves the PDF next to the page, "열기" opens it, a secon
   await put(page, 'marketing/quote/견적서.html', QUOTE)
   await open(page, 'marketing/quote', '견적서.html')
 
-  const save = page.getByTestId('file-save-pdf')
+  await page.getByTestId('file-panel').getByTestId('file-panel-more').click()
+  // the ⋯ (every width): 채팅에 추가 … 내려받기, then PDF로 저장 last
+  const save = page.getByTestId('file-more-save-pdf')
   await expect(save).toHaveText('PDF로 저장')
   await save.click()
   const notice = page.getByText('PDF로 저장했어요: 견적서.pdf')
@@ -55,7 +69,7 @@ test('"PDF로 저장" saves the PDF next to the page, "열기" opens it, a secon
 
   // the page again: a second PDF never replaces the first
   await open(page, 'marketing/quote', '견적서.html')
-  await page.getByTestId('file-save-pdf').click()
+  await savePdf(page)
   await expect(page.getByText('PDF로 저장했어요: 견적서 (2).pdf')).toBeVisible()
   await page.reload()
   await expect(page.getByTestId('file-row').filter({ hasText: '견적서.pdf' })).toHaveCount(1)
@@ -71,7 +85,7 @@ test('a folder the person cannot write: the PDF is downloaded instead', async ({
   await put(page, 'finance/2026/견적서.html', QUOTE)
   await open(page, 'finance/2026', '견적서.html')
   const download = page.waitForEvent('download')
-  await page.getByTestId('file-save-pdf').click()
+  await savePdf(page)
   const d = await download
   expect(d.suggestedFilename()).toBe('견적서.pdf')
   await expect(page.getByText('이 폴더에는 저장할 수 없어서 PDF를 내려받았어요.')).toBeVisible()
@@ -86,7 +100,7 @@ test('a refusal that is not a read-only folder says why and downloads nothing', 
   await open(page, 'marketing/quote', 'wider.html')
   let downloads = 0
   page.on('download', () => { downloads++ })
-  await page.getByTestId('file-save-pdf').click()
+  await savePdf(page)
   await expect(page.getByText('이 폴더를 보는 사람 모두가 볼 수는 없는 파일이 있어서 여기에 저장하지 않았어요', { exact: false })).toBeVisible()
   await page.waitForTimeout(500)
   expect(downloads).toBe(0)
@@ -104,14 +118,14 @@ test('the download refuses a request from another site (Fetch Metadata)', async 
   expect((await page.request.get(url, { headers: { 'sec-fetch-site': 'same-origin' } })).status()).toBe(200)
 })
 
-test('on a phone the action sits in the ⋯ menu', async ({ page }) => {
+test('on a phone the action sits in the same ⋯ menu', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await reset(page)
   expect((await page.request.post('/__test/html-pdf', { data: { on: true } })).ok()).toBeTruthy()
   await signIn(page)
   await put(page, 'marketing/quote/견적서.html', QUOTE)
   await open(page, 'marketing/quote', '견적서.html')
-  await expect(page.getByTestId('file-save-pdf')).toBeHidden()
+  await expect(page.getByTestId('file-save-pdf')).toHaveCount(0)
   await page.getByTestId('file-panel-more').click()
   await page.getByTestId('file-more-save-pdf').click()
   await expect(page.getByText('PDF로 저장했어요: 견적서.pdf')).toBeVisible()
