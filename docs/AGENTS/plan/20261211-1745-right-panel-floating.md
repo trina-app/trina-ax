@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-11 17:45
 - Branch: `t3/floating-right-panel-v2`
-- Status: in progress
+- Status: done
 - Where: `web/` (the panel frame and the panels' headers). Why: the owner asked for the right sidebar to look like
   T3 Code's: floating, minimal, a size like T3's (see docs/REPOSITORY-RULES.md: web UI lives in `web/`).
 - Version impact: minor, a visible change to how every right-hand panel looks and opens (no API or data change).
@@ -78,4 +78,9 @@ and a11y e2e specs (failures compared with origin/dev), the desktop pane e2e is 
 
 ## Result
 
-(at the end)
+Built as planned. One frame (`web/src/components/floatPanel.ts`) for the side panel and a room's or chat's column side
+by side; the divider's grab sits in the 8px gap (`PanelDivider floating`); one 48px header for file, artifact and
+Browser; the slide-in (`animate-panel-in`); focus in and back. Two e2e specs take new expected values: the big panel
+fills the area less its 20px of margins (`side-panel-expand`), and `preview-resize` runs with reduced motion, since it
+grabs the divider right after the panel slides in. The desktop app's native browser pane is unchanged (see the
+decision). Screenshots before and after with T3's reference: `/tmp/right-panel/index.html` on the build Mac.
