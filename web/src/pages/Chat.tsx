@@ -104,6 +104,8 @@ import { closeSidePanel, getSidePanel, openFilePreview, useSidePanel, type Previ
 import { chatFileLinkStep, chatFileName } from '../lib/chatFileLink'
 import { ChatLinks } from '../components/Markdown'
 import { useFolderWords } from '../lib/folderLabels'
+import { useForkKind } from '../components/chat/forkItems'
+import { holdKeyboard } from '../lib/keyboardHold'
 
 /** Where a link goes inside a translated sentence ({projects} in chat.notFoundManage): split there. */
 const SLOT = '\u0000'
@@ -119,7 +121,9 @@ export default function ChatPage() {
   // /c/:chatId/p/:people: the same for a people message of a group chat (a mention's notice, its push; never a branch)
   const focus = target ?? params.get('answer')
   // (/m/ is a notice's link: its message is lit as a mention's is; ?answer= keeps no look, the owner's rule of 2026-11-21)
-  return <ChatView key={`${chatId}:${focus ?? ''}:${people ?? ''}`} chatId={chatId!} threadRoot={messageId ?? null} focus={people ? null : focus} focusPeople={people ?? null} fromNotice={!!target} />
+  // (not keyed by /p/<id>: closing the comments takes it off the address, and the chat stays as it is; a new /p/ link
+  // on the same chat focuses its comment again, ChatView's focusPeople)
+  return <ChatView key={`${chatId}:${focus ?? ''}`} chatId={chatId!} threadRoot={messageId ?? null} focus={people ? null : focus} focusPeople={people ?? null} fromNotice={!!target} />
 }
 
 function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = false }: { chatId: string; threadRoot: string | null; focus: string | null; focusPeople?: string | null; fromNotice?: boolean }) {
@@ -247,6 +251,9 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   // Fork / "Continue in a chat only you see" (POST /api/chats/:id/fork; components/chat/chatActions.ts fork): from the
   // end of the branch on screen (my own unsent messages left out)
   const forkHere = (c: Chat, at?: string) => void actions.fork(c, at ?? (useChats.getState().threads[c.id]?.messages ?? []).filter((m) => !m.local).at(-1)?.id)
+  // an answer's 새 채팅으로 (go on from it in a new chat): a private chat's as a shared one's, where the server forks it
+  // (useForkKind; phone review 12-11: one action set for both kinds)
+  const forkKind = useForkKind(chat ?? { projectId: null })
   const rights = sharedRights(chat, me.user.id)
   const othersTurn = shared?.answering ?? null
   const sharedLine = sharedNote(chat)
@@ -260,6 +267,21 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   const canComment = groupView && !readOnly && !chat?.deletedAt
   // the comments open beside the chat (a sheet on a phone): an answer's id, 'chat' for the chat's own, null: closed
   const [commentsFor, setCommentsFor] = useState<string | null>(null)
+  // opened by 댓글 달기: its box takes the caret, the keyboard held up from the tap on a touch screen (lib/keyboardHold.ts;
+  // phone review 12-11)
+  const [commentWrite, setCommentWrite] = useState(false)
+  const openComments = (id: string, write = false) => {
+    if (write && canComment) holdKeyboard()
+    setCommentWrite(write && canComment)
+    setCommentsFor(id)
+  }
+  // closed: a mention's link (/c/<chat>/p/<id>) that opened them goes off the address, so Back or a reload does not open
+  // them again (phone review 12-11)
+  const closeComments = () => {
+    setCommentsFor(null)
+    setCommentWrite(false)
+    if (focusPeople) navigate(`/c/${chatId}${location.search}${location.hash}`, { replace: true })
+  }
   const [allComments, setAllComments] = useState(false)
   useEffect(() => { setCommentsFor(null); setAllComments(false) }, [chatId])
   const peopleView = usePeopleMessages((s) => s.byChat[chatId]) ?? EMPTY_PEOPLE
@@ -573,6 +595,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   // answer's comments open (or the chat's own) and the comment there is lit. Deleted, or the chat no longer mine to see:
   // said so (docs/decisions/20261211-comments-under-answers.md)
   const focusedPeople = useRef(false)
+  useEffect(() => { focusedPeople.current = false }, [focusPeople])
   useEffect(() => {
     if (!focusPeople || focusedPeople.current || loading || (!loadError && groupView && !peopleView.loaded)) return
     focusedPeople.current = true
@@ -588,7 +611,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
       }
       const it = item()
       if (!it || it.deleted || loadError || !groupView) { toast({ level: 'info', text: t('share.widenList.gone') }); return }
-      setCommentsFor(it.answerId ?? 'chat')
+      openComments(it.answerId ?? 'chat')
       for (let k = 0; k < 20; k++) {
         await nextFrame()
         const el = document.querySelector<HTMLElement>(`[data-testid="comments-panel"] [data-testid="people-message"][data-message-id="${CSS.escape(focusPeople)}"]`)
@@ -625,7 +648,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   // a comment picked in "이 채팅의 댓글" or the work card: its answer in sight and its comments open
   const openCommentsAt = (answerId: string | null) => {
     setAllComments(false)
-    setCommentsFor(answerId ?? 'chat')
+    openComments(answerId ?? 'chat')
     if (answerId) requestAnimationFrame(() => { const el = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(answerId)}"]`); if (el) { stick.current = false; el.scrollIntoView({ block: 'center' }); flash(el) } })
   }
   const commentActs = useRef({ mentionedOf, openCommentsAt })
@@ -954,7 +977,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     const under = postComment(text, [], open)
     if (under === undefined) return
     clear()
-    toast({ level: 'success', text: t('chat.comments.posted'), action: { label: t('chat.comments.view'), run: () => setCommentsFor(under ?? 'chat') } })
+    toast({ level: 'success', text: t('chat.comments.posted'), action: { label: t('chat.comments.view'), run: () => openComments(under ?? 'chat') } })
   }
   /** a tap on a quote: the original, lit for a moment (older pages read as needed), and "Back to latest" */
   const jumpTo = async (q: ReplyQuote) => {
@@ -1131,8 +1154,8 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     return (
       <ViewerMeta key={m.id} sender={{ kind: 'ai' }} at={m.createdAt}>
         <AssistantMessage m={m} chatId={chatId} isLast={i === messages.length - 1} resumedAfter={!!messages[i + 1]?.resumed} busy={rowsBusy} switchedFrom={switchedFrom} onRegenerate={onRegenerate} retryWith={choose ? { engines, models } : undefined} onSelectBranch={onSelectBranch} onAskOwnFolder={askOwnFolder} onContinue={chat?.deletedAt || readOnly || !mine(askedBy(m)) ? undefined : onContinue} shareable={shareable && mine(askedBy(m))} shareRoomId={chat?.sideRoomId ?? undefined} canRegenerate={!readOnly && !guestNoAi && mine(askedBy(m))} ownAnswer={mine(askedBy(m))} canSuggest={!shared} onThread={shared && !chat?.sideRoomId ? (focus) => openThread(m.id, focus) : undefined} reportConversation={!shared && !chat?.projectId && !chat?.sideRoomId && mine(askedBy(m))}
-          comments={groupView ? { summary: commentSummaryOf(m), onComment: canComment || commentSummaryOf(m) ? () => setCommentsFor(m.id) : undefined } : undefined}
-          onNewChat={groupView && chat && !readOnly && !guestNoAi ? () => forkHere(chat, m.id) : undefined} />
+          comments={groupView ? { summary: commentSummaryOf(m), onComment: canComment || commentSummaryOf(m) ? (write) => openComments(m.id, write) : undefined } : undefined}
+          onNewChat={chat && forkKind && !readOnly && !guestNoAi ? () => forkHere(chat, m.id) : undefined} newChatInRow={groupView} />
         {/* the one line about the person's own Chrome (lib/chromeTip.ts): the newest answer, or the one it stays under */}
         {(i === messages.length - 1 || m.id === chromeTipMsg) && !chat?.deletedAt && (
           <ChromeTip answer={m} question={m.parentId ? messages.find((x) => x.id === m.parentId)?.content : undefined} newest={i === messages.length - 1}
@@ -1329,10 +1352,10 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
                 with no answer and no comment yet, one quiet way to leave the first */}
             {groupView && allHere && !loading && (
               chatComments.length > 0
-                ? <ChatCommentsCard items={chatComments} onOpen={() => setCommentsFor('chat')} meId={me.user.id} mentionedOf={mentionedOf} />
+                ? <ChatCommentsCard items={chatComments} onOpen={() => openComments('chat')} meId={me.user.id} mentionedOf={mentionedOf} />
                 // (only in an empty chat: once anything was asked, comments go under the answers, never a lone floating link)
                 : canComment && messages.length === 0 && (
-                  <button type="button" onClick={() => setCommentsFor('chat')} className="mx-auto flex items-center gap-1.5 rounded-full px-3 py-1 text-xs text-faint hover:bg-hover hover:text-ink" data-testid="chat-comment-first">
+                  <button type="button" onClick={() => openComments('chat', true)} className="mx-auto flex items-center gap-1.5 rounded-full px-3 py-1 text-xs text-faint hover:bg-hover hover:text-ink" data-testid="chat-comment-first">
                     <MessageCircle size={13} aria-hidden />{t('chat.comments.add')}
                   </button>
                 )
@@ -1457,7 +1480,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     {/* the comments of an answer (or of the chat): the thread's place, beside the chat; the screen on a phone */}
     {commentsFor && chat && groupView && !threadRoot && (
       <RoomSideColumn label={t('chat.comments.title')} testId="comments-column" divider="thread">
-        <CommentsPanel key={commentsFor} chat={chat} answer={commentsFor === 'chat' ? null : messages.find((m) => m.id === commentsFor) ?? null} meId={me.user.id} people={audience} writable={canComment} mentionedOf={mentionedOf} onClose={() => setCommentsFor(null)} />
+        <CommentsPanel key={commentsFor} chat={chat} answer={commentsFor === 'chat' ? null : messages.find((m) => m.id === commentsFor) ?? null} meId={me.user.id} people={audience} writable={canComment} mentionedOf={mentionedOf} onClose={closeComments} write={commentWrite} />
       </RoomSideColumn>
     )}
     {allComments && groupView && (
