@@ -74,8 +74,10 @@ export function useTeamCli() {
 export type TeamCli = ReturnType<typeof useTeamCli>
 
 /** One status on a row's right: Ready, Installing…, Couldn't install. */
-function StateLine({ x }: { x: Pick<TeamCliAdminTool, 'state'> }) {
+function StateLine({ x, off }: { x: Pick<TeamCliAdminTool, 'state'>; off?: boolean }) {
   const t = useT()
+  // the server cannot run it now (the team's dev environment off): installed, not running
+  if (x.state === 'ready' && off) return <span className="text-xs text-muted" data-testid="team-cli-state">{t('appConnectors.off')}</span>
   if (x.state === 'ready') return <span className="flex items-center gap-1 text-xs text-muted" data-testid="team-cli-state"><Check size={14} className="text-ok" aria-hidden /> {t('teamCli.state.ready')}</span>
   if (x.state === 'installing' || x.state === 'removing') return <span className="flex items-center gap-1 text-xs text-muted" role="status" data-testid="team-cli-state"><Loader2 size={12} className="animate-spin" aria-hidden /> {t(x.state === 'installing' ? 'teamCli.state.installing' : 'teamCli.state.removing')}</span>
   return <span className="flex items-center gap-1 text-xs text-warn" data-testid="team-cli-state"><TriangleAlert size={13} aria-hidden /> {t('teamCli.state.failed')}</span>
@@ -114,7 +116,7 @@ export function TeamCliSection({ cli, groups, users, onOpen, onAdd, q }: { cli: 
             <ConnectionRow key={x.id} testId="team-cli-row" data={{ 'data-id': x.id, 'data-state': x.state }} className="border-b border-line last:border-b-0" onOpen={() => onOpen(x.id)} openTestId="team-cli-open"
               logo={<LogoTile src={cliLogo(x.id)} className={connectionLogo} />} name={x.name}
               line={t('teamCli.rowLine', { who: whoText(t, x.access, groups, users) })} lineTone={isEmptyAccess(x.access) ? 'warn' : 'muted'}
-              end={<StateLine x={x} />} />
+              end={<StateLine x={x} off={!!d.unavailable} />} />
           ))}
         </ul>
       )}
@@ -279,7 +281,7 @@ export function TeamCliToolPage({ cli, x, groups, users, me }: { cli: TeamCli; x
   const last = x.lastRun
   return (
     <AppDetail embedded list={{ to: '/admin/connectors', name: t('admin.integrations') }} testId="team-cli-page" state={x.state}
-      logo={cliLogo(x.id)} name={x.name} byLine={t(cliLine(x.id))} tools={[]} actions={<StateLine x={x} />}
+      logo={cliLogo(x.id)} name={x.name} byLine={t(cliLine(x.id))} tools={[]} actions={<StateLine x={x} off={!!unavailable} />}
       status={<>
         {unavailable && <p className="text-sm text-warn" role="note" data-testid="team-cli-unavailable">{t(UNAVAILABLE[unavailable])}</p>}
         {x.state === 'failed' && <p className="text-sm text-warn" role="note" data-testid="team-cli-failed">{t('teamCli.failedLine')}{x.error && <span className="mt-1 block font-mono text-xs break-words text-muted">{x.error}</span>}</p>}

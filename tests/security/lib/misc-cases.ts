@@ -128,6 +128,18 @@ export const MISC_SPECS: Record<string, Spec> = {
   // a run of this project nobody has (who started a run, who may use it, admins: tests/unit/dev-env-queue.test.ts)
   devEnvRunStop: { build: (c, w) => devEnvOn(() => c.post(`/api/projects/${w.ids.projFalcon}/dev-env/runs/${NO_RUN}/stop`)), scope: 'nobody' },
   devEnvTeam: { build: (c) => devEnvOn(() => c.get('/api/admin/dev-env')), scope: 'byLevel' },
+  // the team's CLI tools (routes/team-cli.ts): the list is an owner's or admin's; a member's own read-only list; adding
+  // is refused for the body (no token) after the role gate; every action on a tool the team does not have is 4xx for
+  // everyone (an owner or admin: 404 after the role gate)
+  teamCliTools: { build: (c) => c.get('/api/admin/team-cli-tools'), scope: 'byLevel' },
+  myTeamCliTools: { build: (c) => c.get('/api/team-cli-tools'), scope: 'self',
+    check: (r, _w, who) => { if (r.status === 200 && r.json.items.length) throw new Error(`${who} sees a team CLI tool no admin added`) } },
+  addTeamCliTool: { build: (c) => c.post('/api/admin/team-cli-tools', { tool: 'gh' }), scope: 'byLevel', check: bodyCheck('body.token', 'adding a team CLI tool') },
+  installTeamCliTool: { build: (c) => c.post('/api/admin/team-cli-tools/gh/install'), scope: 'nobody' },
+  replaceTeamCliToken: { build: (c) => c.put('/api/admin/team-cli-tools/gh/token', { token: { kid: '0123456789abcdef', epk: 'A'.repeat(87), iv: 'B'.repeat(16), ct: 'C'.repeat(40) } }), scope: 'nobody' },
+  setTeamCliAccess: { build: (c) => c.put('/api/admin/team-cli-tools/gh/access', { access: { everyone: false, groups: [UNKNOWN_GROUP], users: [] } }), scope: 'nobody' },
+  testTeamCliTool: { build: (c) => c.post('/api/admin/team-cli-tools/gh/test'), scope: 'nobody' },
+  removeTeamCliTool: { build: (c) => c.del('/api/admin/team-cli-tools/gh'), scope: 'nobody' },
   updateDevEnvTeam: { build: (c) => devEnvOn(() => c.put('/api/admin/dev-env', { scope: { ...badScope, groupIds: [UNKNOWN_GROUP] } })), scope: 'byLevel',
     check: bodyCheck('body.scope.groupIds', 'a team dev environment change') },
   // each person's own runs and sites (only their own: the request names nobody)
