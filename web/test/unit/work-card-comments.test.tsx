@@ -75,7 +75,7 @@ test('the section: count, the newest with the comment preview, unread in orange,
   expect(h).toContain('text-accent-text')
   expect(h).toContain('모두 보기')
   // the section comes after the files (the card holds only these two)
-  expect(h.indexOf('work-card-folder')).toBeLessThan(h.indexOf('work-card-comments'))
+  expect(h.indexOf('work-card-files')).toBeLessThan(h.indexOf('work-card-comments'))
 
   // none: no section at all (no empty line)
   const none = await html(data({ ...workComments([], ME.id, () => 0), ...acts }))

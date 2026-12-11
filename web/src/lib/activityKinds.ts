@@ -27,8 +27,10 @@ export const chipOfParam = (v: string | null): ActivityChip | null =>
 
 export const inChip = (item: Pick<InboxNotification, 'code' | 'room' | 'chatThread'>, chip: ActivityChip) => activityTabHas(item, chip)
 
-/** 알림's number (rail, the phone's tab): the unread rows of 나를 부른 것 (the server's callsUnreadCount; an older server
- * that does not say: every unread row, as before) */
+/** 알림's number (rail, the phone's tab): the unread notices of 나를 부른 것 (the server's callsUnreadCount; an older server
+ * that does not say: every unread row, as before). A conversation's row is one notice; a fold of the same words that day
+ * (foldSame) is as many as it holds unread, and its row says that number (rowUnread; QA 12-11: "6" over 4 dots, one of
+ * them "3회"). The server does not fold: the fold is by the person's own day and words, which it does not know. */
 export const callsCount = (r: { unreadCount: number; callsUnreadCount?: number }): number => r.callsUnreadCount ?? r.unreadCount
 
 /** The rows under their day, newest first (as Drive's Activity): 오늘, 어제, then each date. `at` is a row's time (a
@@ -77,4 +79,10 @@ export function foldSame<I extends { id: string }>(items: readonly I[], key: (it
     if (k !== null) at.set(k, row)
   }
   return out
+}
+
+/** How many unread notices a row of 알림 stands for: its own and those folded under it (foldSame). Its dot says this
+ * number when it is more than one, so the dots add up to 알림's number (callsCount). */
+export function rowUnread(item: { readAt?: string | null }, more: readonly { readAt?: string | null }[] = []): number {
+  return (item.readAt ? 0 : 1) + more.filter((x) => !x.readAt).length
 }
