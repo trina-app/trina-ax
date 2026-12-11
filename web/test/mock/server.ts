@@ -270,7 +270,7 @@ type MockFree = { type: 'html' | 'react' | 'svg' | 'mermaid' | 'markdown' | 'cod
 const MOCK_BRAND_VARS = { '--brand': '#1f6feb', '--brand-2': '#f2b705', '--font': '"Pretendard", -apple-system, "Apple SD Gothic Neo", sans-serif' }
 /** a free-form page as the AI writes one (/tpage): Tailwind and the brand's base colour, run only in the sandbox */
 const MOCK_FREE_PAGE = 'import { useState } from "react"\nexport default function App() {\n  const [n, setN] = useState(3)\n  return (\n    <div className="min-h-screen bg-slate-50 p-8">\n      <h1 className="text-2xl font-bold" style={{ color: "var(--brand)" }}>대출 이자 계산기</h1>\n      <p className="mt-2 text-slate-600">기간을 바꾸면 월 이자가 바로 바뀌어요.</p>\n      <div className="mt-6 flex items-center gap-3">\n        <button className="rounded-lg bg-slate-900 px-3 py-2 text-white" onClick={() => setN(Math.max(1, n - 1))}>-</button>\n        <span className="text-lg tabular-nums">{n}년</span>\n        <button className="rounded-lg bg-slate-900 px-3 py-2 text-white" onClick={() => setN(n + 1)}>+</button>\n      </div>\n      <p className="mt-6 text-4xl font-semibold tabular-nums" data-testid="free-result">{(1200 / (n * 12)).toFixed(1)}만 원 / 월</p>\n    </div>\n  )\n}\n'
-interface MockArtifactDoc { id: string; chatId: string; userId: string; title: string; path: string; createdAt: string; versions: MockArtifactDocVersion[]; /** the request box's AI edits (server/src/artifacts/edit-session.ts) */ edits?: MockArtifactEdit[]; kind?: 'slides' | 'document' | 'dashboard' | 'page'; /** a chat page saved to Drive (Drive에 저장): `<chat id>/<key>` */ sourceArtifact?: string; /** POST /__test/artifact-doc: the first page's thumbnail (GET /api/files/thumb); none: 503 no_preview */ thumb?: Uint8Array }
+interface MockArtifactDoc { id: string; chatId: string; userId: string; title: string; path: string; createdAt: string; versions: MockArtifactDocVersion[]; /** the request box's AI edits (server/src/artifacts/edit-session.ts) */ edits?: MockArtifactEdit[]; kind?: 'slides' | 'document' | 'dashboard' | 'page'; /** a chat page saved to Drive (Drive에 저장): `<chat id>/<key>` */ sourceArtifact?: string; /** POST /__test/artifact-doc: the first page's thumbnail (GET /api/files/thumb); none: 503 no_preview */ thumb?: Uint8Array; /** made in a confidential chat: never reaches a folder share (server/src/files/folder-shares.ts openChild) */ confidential?: boolean; /** pages drawn by the server's own renderer (POST /__test/artifact-doc `pages`): 'scroll' for a document or dashboard */ layout?: 'fit' | 'scroll' }
 /** a slide as the server draws it (server/src/artifacts/engine/html.ts pageHtml): a static 16:9 page, no script */
 const mockSlidePage = (title: string, text: string, n: number) => `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${title}</title><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}body{display:grid;place-items:center;font-family:-apple-system,"Apple SD Gothic Neo",sans-serif}.one{position:relative;width:min(100vw,calc(100vh*16/9));aspect-ratio:16/9;container-type:inline-size;overflow:hidden;background:${n === 0 ? '#14306b' : '#ffffff'};color:${n === 0 ? '#ffffff' : '#14181f'}}.one h1{position:absolute;left:8cqw;top:${n === 0 ? 34 : 9}cqw;margin:0;font-size:${n === 0 ? 5.4 : 3.6}cqw;font-weight:700;letter-spacing:-.02em}.one p{position:absolute;left:8cqw;top:${n === 0 ? 43 : 18}cqw;margin:0;font-size:2cqw;opacity:.7}.one i{position:absolute;left:8cqw;right:8cqw;bottom:4cqw;height:.25cqw;background:${n === 0 ? '#ffffff55' : '#14306b22'}}</style></head><body><div class="one" data-slide="${n + 1}"><h1>${text}</h1><p>${title} · ${n + 1}</p><i></i></div></body></html>`
 /** one waiting message as the mock keeps it (the attachment ids it resolved, the end of the conversation its sender saw) */
@@ -1999,8 +1999,19 @@ export class MockServer {
   mockDoc(c: Ctx): MockArtifactDoc {
     const d = this.artifactDocs.find((x) => x.id === c.params.id)
     // its maker, or someone its file is shared with (never a guest): everyone else the 404 of a missing one
-    if (!d || (d.userId !== c.user.id && (c.user.role === 'guest' || !this.grantedFile(d.path, c.user)))) return fail('not_found', 404)
+    if (!d || (d.userId !== c.user.id && (c.user.role === 'guest' || (!this.grantedFile(d.path, c.user) && !this.folderGrantOpens(d, c.user))))) return fail('not_found', 404)
     return d
+  }
+  /** a folder share above the artifact's file lets the person in, view only; never a confidential one
+   * (server/src/artifacts/store.ts folderShareOpens) */
+  folderGrantOpens(d: MockArtifactDoc, u: User): boolean {
+    if (d.confidential || u.role === 'guest') return false
+    const parts = d.path.split('/')
+    for (let n = parts.length - 1; n >= 3; n--) {
+      const dir = parts.slice(0, n).join('/')
+      if (!this.folderPaused.has(dir) && this.grantedFile(dir, u)) return true
+    }
+    return false
   }
   editView(e: MockArtifactEdit, viewer: string, position: number | null) {
     const u = this.users.find((x) => x.id === e.userId)
@@ -4962,7 +4973,7 @@ export class MockServer {
       const latest = d.versions.length
       const own = d.userId === c.user.id
       const page = d.kind === 'page'
-      return { id: d.id, title: d.title, kind: d.kind ?? 'slides', template: page ? { id: 'page', version: 1, name: '템플릿 없이' } : { id: 'S3', version: 1, name: '주간 보고' }, latest, path: own ? d.path : null, canEdit: own || this.editGrant(d.path, c.user), via: own ? 'rules' as const : 'grant' as const, canShare: own, confidential: false, outside: false, sourceChatId: own ? d.chatId : null, exports: page ? [] : ['pptx', 'pdf'] as ('pptx' | 'pdf')[], createdAt: d.createdAt, updatedAt: d.versions[latest - 1]!.createdAt }
+      return { id: d.id, title: d.title, kind: d.kind ?? 'slides', template: page ? { id: 'page', version: 1, name: '템플릿 없이' } : { id: 'S3', version: 1, name: '주간 보고' }, latest, path: own ? d.path : null, canEdit: own || this.editGrant(d.path, c.user), via: own ? 'rules' as const : 'grant' as const, canShare: own, confidential: !!d.confidential, outside: false, sourceChatId: own ? d.chatId : null, exports: page ? [] : ['pptx', 'pdf'] as ('pptx' | 'pdf')[], createdAt: d.createdAt, updatedAt: d.versions[latest - 1]!.createdAt }
     },
     listArtifactDocVersions: (c) => {
       const d = this.mockDoc(c)
@@ -4974,7 +4985,7 @@ export class MockServer {
       const n = c.query.version ? Number(c.query.version) : d.versions.length
       const v = d.versions[n - 1] ?? fail('not_found', 404)
       if (v.free) return { version: n, layout: 'scroll' as const, pages: [], free: { ...v.free, brand: MOCK_BRAND_VARS } }
-      return { version: n, layout: 'fit' as const, pages: v.slides.map((html, i) => ({ label: `slide ${i + 1}`, html })) }
+      return { version: n, layout: d.layout ?? 'fit' as const, pages: v.slides.map((html, i) => ({ label: d.layout === 'scroll' ? d.title : `slide ${i + 1}`, html })) }
     },
     restoreArtifactDoc: (c) => {
       const d = this.mockDoc(c)
@@ -7859,9 +7870,11 @@ export class MockServer {
       this.putFile(path, JSON.stringify({ format: 1, kind, title }))
       const me = this.users.find((u) => u.username === String(body.username ?? 'olga')) ?? this.users[0]!
       const n = Math.max(1, Number(body.versions ?? 1))
-      const versions = Array.from({ length: n }, (_, i) => ({ version: i + 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: kind === 'page' ? [] : [title, '이번 주 요약', '다음 주 계획'].map((x, k) => mockSlidePage(title, x, k)), ...(kind === 'page' ? { free: { type: 'react' as const, source: MOCK_FREE_PAGE, language: null } } : {}) }))
+      // `pages`: the pages as the server's renderer drew them (a dashboard's static page, a document's print page)
+      const given = Array.isArray(body.pages) ? (body.pages as unknown[]).map(String) : null
+      const versions = Array.from({ length: n }, (_, i) => ({ version: i + 1, messageId: null, askedBy: { id: me.id, name: me.name }, request: null, restoredFrom: null, createdAt: now(), slides: given ?? (kind === 'page' ? [] : [title, '이번 주 요약', '다음 주 계획'].map((x, k) => mockSlidePage(title, x, k))), ...(kind === 'page' ? { free: { type: 'react' as const, source: MOCK_FREE_PAGE, language: null } } : {}) }))
       const id = uuidv7().replace(/-/g, '').slice(0, 22)
-      this.artifactDocs.push({ id, chatId: '', userId: me.id, title, path, createdAt: now(), versions, kind, ...(typeof body.thumb === 'string' ? { thumb: new Uint8Array(Buffer.from(body.thumb, 'base64')) } : {}) })
+      this.artifactDocs.push({ id, chatId: '', userId: me.id, title, path, createdAt: now(), versions, kind, ...(typeof body.thumb === 'string' ? { thumb: new Uint8Array(Buffer.from(body.thumb, 'base64')) } : {}), ...(body.confidential === true ? { confidential: true } : {}), ...(given ? { layout: kind === 'slides' ? 'fit' as const : 'scroll' as const } : {}) })
       return Response.json({ id })
     }
     else if (p === '/__test/artifact') this.nextArtifact = { type: (['html', 'svg', 'react', 'mermaid'] as const).find((t) => t === body.type) ?? 'html', content: String(body.content) }
@@ -9541,7 +9554,12 @@ export class MockServer {
       const { root, p } = o!
       const items = [...this.files.entries()]
         .filter(([q]) => q.startsWith(p + '/') && !q.slice(p.length + 1).includes('/') && !base(q).startsWith('.'))
-        .map(([q, n]) => ({ name: base(q), dir: n.type === 'folder', size: n.type === 'file' ? n.data!.byteLength : null, modifiedAt: n.mtime, mime: n.type === 'file' ? mimeOf(q) ?? null : null }))
+        // an artifact: its viewer id; a confidential one never shown to the folder's readers (files/folder-shares.ts list)
+        .flatMap(([q, n]) => {
+          const art = n.type === 'file' ? this.artifactDocs.find((d) => d.path === q) : undefined
+          if (art?.confidential && ownerOf(root) !== c.user.id) return []
+          return [{ name: base(q), dir: n.type === 'folder', size: n.type === 'file' ? n.data!.byteLength : null, modifiedAt: n.mtime, mime: n.type === 'file' ? mimeOf(q) ?? null : null, ...(art ? { artifact: art.id } : {}) }]
+        })
         .sort((a, b) => (a.dir !== b.dir ? (a.dir ? -1 : 1) : a.name.localeCompare(b.name)))
       return { crumbs: [base(root), ...(p === root ? [] : p.slice(root.length + 1).split('/'))], items, next: null }
     }
@@ -9549,7 +9567,9 @@ export class MockServer {
       const o = openChild(c.params.id!, c.query.sub, c.user)
       const n = o ? this.files.get(o.p) : undefined
       if (!o || !n || n.type !== 'file') fail('not_found', 404)
-      return { name: base(o!.p), size: n!.data!.byteLength, mime: mimeOf(o!.p) ?? null }
+      const art = this.artifactDocs.find((d) => d.path === o!.p)
+      if (art?.confidential && ownerOf(o!.root) !== c.user.id) fail('not_found', 404)
+      return { name: base(o!.p), size: n!.data!.byteLength, mime: mimeOf(o!.p) ?? null, ...(art ? { artifact: art.id } : {}) }
     }
     const baseDownload = h.sharedFileDownload!
     h.sharedFileDownload = (c) => {

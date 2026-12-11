@@ -5,7 +5,7 @@
 //     never restore or an AI edit, never its raw JSON (409 artifact_use_viewer).
 //  2. Pictures the reader cannot open themselves never reach them through the viewer: not their path, not their bytes.
 //  3. A folder share never carries edit; only an edit grant on the artifact's own file does.
-//  4. Everyone else (not on the share, a guest, an admin, after the share stops) gets the 404 of a missing artifact.
+//  4. Everyone else (not on the share, a guest, an admin, after the share stops) gets the answer of a missing artifact.
 //  5. A confidential artifact (made in a confidential chat) never reaches a folder share's reader: not listed, its
 //     entry, download, viewer routes and export all answer as missing, and no byte of it leaks.
 // Fixture: olga = owner, adam = admin; alice shares her folder Box; bob is on the share, carl is not; gina is a guest.
@@ -147,7 +147,9 @@ describe('4. nobody else', () => {
         for (const p of VIEWER(openId)) {
           const r = await c.try('GET', p)
           const missing = await c.try('GET', p.replace(openId, 'AAAAAAAAAAAAAAAAAAAAAA'))
-          expect(r.status).toBe(404)
+          // the answer of a missing artifact (404; a guest is refused before the lookup: 403 for both)
+          expect(r.status).toBe(c === gina ? 403 : 404)
+          expect(r.status).toBe(missing.status)
           expect(r.body?.error?.code).toBe(missing.body?.error?.code)
           expect(JSON.stringify(r.body ?? '')).not.toContain(OPEN)
         }
