@@ -1,8 +1,9 @@
-// The header of a chat someone shared with me by name or group (plan docs/AGENTS/plan/20261121-0510-shared-chat-header-sharer.md,
-// cut by docs/AGENTS/plan/*-chat-header-faces.md): its name, truncated on one line with the whole name as a tooltip, and
-// the faces of who sees it; who shared it is said in the who-sees dialog the faces open, not in a line here (the phone's
-// 56px two-line bar is gone). Its creator sees the same faces; a shared project chat keeps "Project / Title". Every
-// header is one 48px bar. At 1440 and 390 px wide; SHOTS_DIR=<dir> takes each header light and dark.
+// The header of a chat someone shared with me by name or group (components/chat/SharedChat.tsx SharedByLine; plan
+// docs/AGENTS/plan/20261121-0510-shared-chat-header-sharer.md): its name, truncated on one line with the whole name as
+// a tooltip, and "{name}님이 공유" with their face after the title on a computer. A phone has no such line (QA 12-11: in a
+// shared chat's header, next to its people icon, the line ran into the first message): the bar stays one 48px line and
+// the people icon opens who sees it, whose list names who started it. Its creator sees no "shared by"; a shared project chat keeps
+// "Project / Title" and nothing new; both stay one 48px bar. At 1440 and 390 px wide; SHOTS_DIR=<dir> takes each header light and dark.
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import { CSRF_HEADER, uuidv7 } from '@mycel/shared/api'
 import { reset, signIn } from './helpers'
@@ -58,7 +59,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       const lineHeight = await title.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight) || 20)
       expect((await title.locator('span').first().boundingBox())!.height).toBeLessThanOrEqual(lineHeight + 2)
     }
-    test('a recipient sees the title and the faces; who shared it is in the who-sees dialog', async ({ page, browser }) => {
+    test('a recipient sees the title and who shared it; its creator does not', async ({ page, browser }) => {
       await reset(page)
       await signIn(page)
       const chatId = await chatOf(page, LONG)
@@ -66,29 +67,49 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
 
       const b = await bob(browser)
       await open(b, chatId)
+      await shots(b, `sharer-recipient-${vp.name}`)
       // the whole name as the title's tooltip, truncated on one line
       await expect(b.getByTestId('chat-title').locator('[title]').first()).toHaveAttribute('title', LONG)
+      const by = b.getByTestId('chat-shared-by')
+      // a group chat: the faces of who sees it, no people icon (plan *-chat-header-faces.md)
       await expect(b.getByTestId('chat-header-face')).toHaveCount(2)
-      await shots(b, `sharer-recipient-${vp.name}`)
-      await expect(b.getByTestId('chat-shared-by')).toHaveCount(0)
       await expect(b.getByTestId('chat-shared')).toHaveCount(0)
-      await expect(b.getByTestId('chat-bar')).not.toContainText('님이 공유')
       await oneBar(b)
-      // the faces open who sees it, which names who shared it
-      await b.getByTestId('chat-header-open').click()
-      await expect(b.getByTestId('chat-share-dialog')).toContainText('Olga')
-      await b.keyboard.press('Escape')
-      // the menu: the title on a computer, the ⋯ on a phone
+      // the messages start below the bar: nothing of the header runs into them (QA 12-11, a phone in dark)
+      const bar = (await b.getByTestId('chat-bar').boundingBox())!
+      expect((await b.getByTestId('messages').boundingBox())!.y).toBeGreaterThanOrEqual(bar.y + bar.height - 0.5)
+      if (vp.phone) {
+        // a phone: no line; the faces open who sees it, which names who started it
+        await expect(by).toHaveCount(0)
+        await b.getByTestId('chat-header-open').click()
+        await expect(b.getByRole('dialog')).toContainText('Olga')
+        await expect(b.getByRole('dialog')).toContainText('이 채팅을 시작함')
+        await b.keyboard.press('Escape')
+        await expect(b.getByRole('dialog')).toHaveCount(0)
+      } else {
+        // a computer: in the title's row
+        await expect(by).toBeVisible()
+        await expect(by.locator('.truncate')).toHaveText('Olga님이 공유')
+        await expect(by).toHaveAttribute('title', 'Olga님이 공유')
+        const titleBox = (await b.getByTestId('chat-title').boundingBox())!
+        const byBox = (await by.boundingBox())!
+        expect(Math.abs(byBox.y + byBox.height / 2 - (titleBox.y + titleBox.height / 2))).toBeLessThan(4)
+      }
+      // nothing in the header names anyone else
+      await expect(b.getByTestId('chat-bar')).not.toContainText('Bob')
+      // the title still opens its menu (a phone: the ⋯)
       await b.getByTestId(vp.phone ? 'chat-more' : 'chat-menu').click()
       await expect(b.getByTestId('chat-copy-link')).toBeVisible()
       await b.keyboard.press('Escape')
       await b.context().close()
 
-      // the creator: the same faces, and Share on a computer
+      // the creator: no "shared by"
       await open(page, chatId)
+      // the faces; Share on a computer, a phone's is in who sees it
       await expect(page.getByTestId('chat-header-face')).toHaveCount(2)
       await expect(page.getByTestId('chat-shared')).toHaveCount(0)
       await expect(page.getByTestId('chat-share')).toHaveCount(vp.phone ? 0 : 1)
+      await expect(page.getByTestId('chat-shared-by')).toHaveCount(0)
       await oneBar(page)
       await shots(page, `sharer-creator-${vp.name}`)
     })

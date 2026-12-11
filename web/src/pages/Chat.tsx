@@ -900,6 +900,15 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     void usePeopleMessages.getState().send({ author: { id: me.user.id, name: me.user.name }, chatId, content, mentions: mentionIds(content, audience, me.user.id), answerId: under, ...(attachments.length ? { attachments } : {}) })
     return under
   }
+  /** "댓글로 남길까요?" above the box: the words as a comment under the answer whose comments are open (the chat's own
+   * when those are), else under the newest answer; its toast's "View" opens that answer's comments */
+  const commentFromBox = (text: string, clear: () => void) => {
+    const open = commentsFor === 'chat' ? null : commentsFor && messages.some((m) => m.id === commentsFor) ? commentsFor : undefined
+    const under = postComment(text, [], open)
+    if (under === undefined) return
+    clear()
+    toast({ level: 'success', text: t('chat.comments.posted'), action: { label: t('chat.comments.view'), run: () => setCommentsFor(under ?? 'chat') } })
+  }
   /** a tap on a quote: the original, lit for a moment (older pages read as needed), and "Back to latest" */
   const jumpTo = async (q: ReplyQuote) => {
     for (let tries = 0; tries < 8; tries++) {
@@ -1154,12 +1163,16 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
           it is the only bar (Layout drops its own here): ‹ back (where I came from, else the 트리나 tab: lib/back.ts,
           whose box is the new chat), the name and Share. No ✦: this already is a chat with Trina, and a computer's
           header never had one; ✦ in a header is a room's side chat (docs/decisions/20261118-phone-trina-button-in-ai-chats.md). */}
+      {/* 48px, one line (a phone shows no "Shared by" line: its people icon opens who sees it, whose list says who started
+          it; QA 12-11 the line ran into the first message) */}
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4 max-md:gap-1 max-md:px-1" data-testid="chat-bar">
         <Tooltip label={t('tabs.back')}>
           <Link to="/" replace onClick={backLink} aria-label={t('tabs.back')} className="inline-flex items-center justify-center rounded-md p-3 text-muted hover:bg-hover hover:text-ink md:hidden" data-testid="chat-back">
             <ChevronLeft size={20} aria-hidden />
           </Link>
         </Tooltip>
+        {/* someone else's chat shared with me by name or group: who shared it, after the title (a computer) */}
+        <div className="flex min-w-0 flex-1 items-center justify-center">
         <div className="flex min-w-0 flex-1 items-center justify-center gap-1 text-sm md:justify-start">
           <ChatProjectCrumb projectId={projectId} />
           {chat && !chat.deletedAt ? (
@@ -1202,7 +1215,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
           {/* the title menu's "Notifications": my level for this chat (a menu with no button of its own) */}
           {chat && !chat.deletedAt && groupView && (
             <span className="relative">
-              <ChatNotifyMenu chat={chat} openRequest={notifyAsk} onShown={setChat} focusBack={() => document.querySelector<HTMLElement>('[data-testid="chat-menu"]')?.focus()} />
+              <ChatNotifyMenu chat={chat} openRequest={notifyAsk} onShown={setChat} focusBack={() => document.querySelector<HTMLElement>(`[data-testid="${phoneGroup ? 'chat-more' : 'chat-menu'}"]`)?.focus()} />
             </span>
           )}
           {/* my own level there, off or mentions: a small mark after the title */}
@@ -1210,9 +1223,10 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
           {/* (a phone with the Share icon at the right: that one people icon, not a second one here; a group chat: its
               faces say it) */}
           {shared && !groupView && !(phone && onShare) && <SharedChatMark audience={shared.audience} hidden={!!shared.audienceHidden} />}
-          {sharedBy && !phone && <SharedByLine by={sharedBy} />}
           {/* a chat only I see in a team project: its lock, where a shared one has its people (QA TC-1068) */}
           {!shared && chat && privateInTeamProject(chat, project) && <PrivateChatMark />}
+          {sharedBy && !phone && <SharedByLine by={sharedBy} />}
+        </div>
         </div>
         {/* a chat of a team project: the project's chat room, one tap away (docs/decisions/20261120-project-is-room.md D5;
             a phone: its icon, a dot while something is unread) */}
@@ -1258,7 +1272,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
                 with no answer and no comment yet, one quiet way to leave the first */}
             {groupView && allHere && !loading && (
               chatComments.length > 0
-                ? <ChatCommentsCard items={chatComments} onOpen={() => setCommentsFor('chat')} meId={me.user.id} />
+                ? <ChatCommentsCard items={chatComments} onOpen={() => setCommentsFor('chat')} meId={me.user.id} mentionedOf={mentionedOf} />
                 // (only in an empty chat: once anything was asked, comments go under the answers, never a lone floating link)
                 : canComment && messages.length === 0 && (
                   <button type="button" onClick={() => setCommentsFor('chat')} className="mx-auto flex items-center gap-1.5 rounded-full px-3 py-1 text-xs text-faint hover:bg-hover hover:text-ink" data-testid="chat-comment-first">
@@ -1342,7 +1356,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
             onSend={onBoxSend}
             group={groupView ? (guestNoAi
               ? { people: audience, meId: me.user.id, comment: true, placeholder: t('chat.comments.placeholderLatest') }
-              : { people: audience, meId: me.user.id, above: (text, clear) => (canComment && chatterHint(text) ? <ChatterHint onComment={() => { postComment(text); clear(); toast({ level: 'success', text: t('chat.comments.posted') }) }} /> : null) }) : undefined}
+              : { people: audience, meId: me.user.id, above: (text, clear) => (canComment && chatterHint(text) ? <ChatterHint onComment={() => commentFromBox(text, clear)} /> : null) }) : undefined}
             answering={question ? { question: question.request.question, onAnswer: ({ text, provenance }) => onAnswer(question.request.requestId, text, provenance) } : undefined}
             choiceWaiting={choosing}
             onStop={() => stopAndSendQueued(chatId)}

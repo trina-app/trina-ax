@@ -946,8 +946,8 @@ export function AssistantMessage({
   const groupMore = [...reportAction, ...newChatAction, ...shareAction, ...slackAction, ...suggestAction]
   // (not while an answer runs: the row's retry is off then, and the sheet leaves it out)
   const sheetActions: MessageAction[] = streaming ? [] : group
-    // a phone's long press in a shared chat: 댓글 달기 · 복사 · 다시 만들기 only (the mockup)
-    ? [...replyAction, ...copyAction, ...retryAction.filter((a) => !a.disabled)]
+    // a phone's long press in a shared chat: 댓글 달기 · 복사 · 다시 만들기 only, in the mockup's words
+    ? [...replyAction, ...copyAction.map((a) => ({ ...a, label: t('common.copy') })), ...retryAction.filter((a) => !a.disabled).map((a) => ({ ...a, label: t('chat.comments.regenerate') }))]
     : [...copyAction, ...(m.content ? [{ id: 'selectText' as const, label: t('messages.selectText'), run: press.selectText, menuTestId: 'message-select-text' }] : []), ...rowMore.filter((a) => !a.disabled)]
 
   // the answer's Undo (stepUndo.tsx): what it did that can be taken back (a memory, a skill, the trash), the person's own
