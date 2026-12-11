@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-11 11:59
 - Branch: `feat/ko-rooms-daehwa`
-- Status: in progress
+- Status: done
 - Where: web/src/i18n/ko.ts, server Korean messages, shared step labels, Korean docs and README, tests. Why: the owner
   renamed the Korean rooms surface ("대화방 말고 대화라고 하자").
 - Version impact: patch (Korean wording only; no keys, no English, no protocol)
@@ -40,3 +40,6 @@ typecheck, check:prepush, i18n unit tests, the unit and e2e specs that match the
 
 ## Result
 
+Built as planned: 38 ko.ts lines, 13 server/shared Korean strings, Korean docs and README. shared/src/step-labels.ts
+is bundled in the Chrome extension, so the extension went to 0.16.22 (no protocol change). Trina-chat labels that
+also say 대화 are listed in the PR for the owner. PR: https://github.com/trina-app/trina-ax/pull/1407
