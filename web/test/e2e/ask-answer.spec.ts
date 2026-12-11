@@ -87,7 +87,10 @@ test('an answer longer than an answer can be says so before sending and keeps th
   expect(answers).toBe(0)
 })
 
-test('a server safety check is never answered from the box: the message waits and the box says to choose first', async ({ page }) => {
+// Typing instead of pressing is a "no", like Claude Code (docs/decisions/20261128-stale-approval-cards.md; since 12-01 also
+// for a card waiting inside a running call: the send reaches the server, 409 + ChatRuntime.askerTyped): the typed text
+// never answers the card, the card closes unanswered and the message waits, then goes once the answer ended.
+test('a server safety check is never answered from the box: typing is a no, the card closes and the message waits', async ({ page }) => {
   await reset(page)
   await signIn(page)
   await ask(page, 'ask me a safety question')
@@ -102,14 +105,15 @@ test('a server safety check is never answered from the box: the message waits an
   })
   await input.fill('allow')
   await input.press('Enter')
+  // the typed "allow" is not an answer: the card closes unanswered (nothing opened) and the message waits under the answer
   await expect(page.getByTestId('outbox-item')).toHaveCount(1)
-  await expect(card).toBeVisible()
-  expect(answers).toBe(0)
-  // the card's own buttons decide; then the waiting message goes
-  await card.getByRole('button', { name: '열지 않기', exact: true }).click()
   await expect(card).toHaveCount(0)
+  expect(answers).toBe(0)
+  // then the waiting message goes as a new message once the answer ended
   await expect(page.getByTestId('user-text').last()).toHaveText('allow', { timeout: 20_000 })
-  await expect(page.getByTestId('assistant-message').first()).toContainText('You chose "deny"')
+  await expect(page.getByTestId('outbox')).toHaveCount(0)
+  await expect(page.getByTestId('assistant-message').first()).not.toContainText('You chose')
+  expect(answers).toBe(0)
 })
 
 test('answered in another window: the card and the answering box close here too, and the typed text stays', async ({ page }) => {

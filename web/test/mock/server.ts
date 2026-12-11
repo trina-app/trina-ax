@@ -149,6 +149,8 @@ import { HttpError } from '../../../server/src/http/errors'
 import { zonedDay } from '../../../server/src/system/time-zone'
 
 type Json = Record<string, unknown>
+/** a card the asker moved on from by typing (sendMessage): its wait ends with no answer */
+const MOVED_ON = Symbol('moved on')
 const sha256Hex = (d: Uint8Array) => new Bun.CryptoHasher('sha256').update(d).digest('hex')
 const parentOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '')
 /** like a server whose relay.officialAvailable is off: the official relay is not offered */
@@ -605,6 +607,9 @@ export class MockServer {
   savedUploads = new Map<string, { path: string; by: string }>()
   jobs = new Map<string, Job>()
   pendingAsk = new Map<string, (v: unknown) => void>()
+  /** cards waiting inside a running answer's call, by turn → the asker: their own typed message ends that wait unanswered
+   * (sendMessage, like server ChatRuntime.askerTyped) */
+  inCallAsks = new Map<string, string>()
   /** open cards by turn (GET /api/chats/:id/requests after a reload) */
   openAsks = new Map<string, { turnId: string; chatId: string; messageId: string; request: TurnRequest }>()
   stopped = new Set<string>()
@@ -974,6 +979,7 @@ export class MockServer {
     if (o.teamLocale) this.settings.defaultLocale = o.teamLocale
     this.activeLeaf.clear()
     this.pendingAsk.clear()
+    this.inCallAsks.clear()
     this.openAsks.clear()
     this.stopped.clear()
     this.queuePositions.clear()
@@ -2488,9 +2494,13 @@ export class MockServer {
       waits.waiting = true
       // a card that opens is worth telling (chat.updated notify 'card', docs/DECISIONS.md "Session markers")
       pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat: waits, notify: 'card' } })
+      this.inCallAsks.set(turnId, user.id)
       const answer = await new Promise((r) => this.pendingAsk.set(turnId, r))
+      this.inCallAsks.delete(turnId)
       this.openAsks.delete(turnId)
-      pub({ type: 'turn.request.closed', data: { turnId, requestId, reason: 'answered' } })
+      // the asker typed instead of pressing (sendMessage): closed unanswered, like a timeout; the call goes on without it
+      const movedOn = answer === MOVED_ON
+      pub({ type: 'turn.request.closed', data: { turnId, requestId, reason: movedOn ? 'timeout' : 'answered' } })
       delete waits.waiting
       pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat: waits } })
       if (request.kind === 'dev_env_site' && (answer === 'always' || answer === 'all')) {
@@ -2499,7 +2509,7 @@ export class MockServer {
         else for (const host of request.hosts ?? [request.host]) if (!mine.sites.some((x) => x.host === host)) mine.sites.push({ host, createdAt: now() })
         this.devEnvSites.set(user.id, mine)
       }
-      prompt += ` answered:${JSON.stringify(answer)}`
+      if (!movedOn) prompt += ` answered:${JSON.stringify(answer)}`
     }
     if (/connectcontinue/i.test(prompt)) {
       // like server/src/chat/turn.ts after a connect (owner decision 2026-11-12): the AI shows the connect card for a
@@ -4118,6 +4128,16 @@ export class MockServer {
       // a "busy-once" message is turned away with the plain 409 (routes/chats.ts busyCheck turnInProgress)
       if (/^busy-once/.test(c.body.content) && !this.busyOnce.has(c.body.content)) {
         this.busyOnce.add(c.body.content)
+        fail('conflict', 409, '이 채팅에서 답변이 아직 진행 중이에요. 끝나거나 중지한 뒤 보내 주세요.')
+      }
+      // like the server when the asker types while their own answer waits on a card inside its call (routes/chats.ts
+      // busy + ChatRuntime.askerTyped): the send is refused (409; the app keeps it waiting and sends it once the answer
+      // ended) and the card ends its wait unanswered, as a "no" (like Claude Code). Another person's message leaves it
+      const inCall = [...this.inCallAsks].find(([tid, uid]) => uid === c.user.id && this.openAsks.get(tid)?.chatId === chat.id)
+      if (inCall) {
+        const r = this.pendingAsk.get(inCall[0])
+        this.pendingAsk.delete(inCall[0])
+        queueMicrotask(() => r?.(MOVED_ON))
         fail('conflict', 409, '이 채팅에서 답변이 아직 진행 중이에요. 끝나거나 중지한 뒤 보내 주세요.')
       }
       const parentId = c.body.parentId ?? this.activeLeaf.get(chat.id) ?? null
