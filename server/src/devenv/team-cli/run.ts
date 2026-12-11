@@ -15,10 +15,10 @@ import { mayUseCliTool } from '../../integrations/connections/store'
 import { DENIED_NAMES, DENIED_RANGES, devenvPaths, hostLists, RUN_ID_RE, serverFilesOutsideBase, SRT_PATHS, type ScopeLimits } from '../srt/config'
 import { rmTreeHeld } from '../srt/held'
 import { hideProxyLogin } from '../srt/proxy-login'
-import type { SrtSystem } from '../srt/system'
+import { runsAsOwnAccount, templateUser, type SrtSystem } from '../srt/system'
 import { checkArgv } from './argv'
 import { catalogEntry, pinOf, toolPolicy, type CatalogEntry, type CatalogId, type ToolPlatform } from './catalog'
-import { handoffKey, sendToken } from './handoff'
+import { accountUid, handoffKey, sendToken } from './handoff'
 import { binOf, readExit, teamToolPaths, toolPlatform } from './install'
 import { getTool } from './store'
 
@@ -40,6 +40,16 @@ export interface ToolRunContext {
   timeoutMs?: number
   /** the server's tool platform (default toolPlatform(); tests) */
   platform?: ToolPlatform | null
+  /** the uids the handoff socket may belong to (default handoffOwners(); tests) */
+  socketOwners?: readonly number[]
+}
+
+/** Whose the handoff socket may be: this server's account (the direct path) and, where runs are an account of their
+ * own, that account (the run template's User=). */
+export function handoffOwners(): number[] {
+  const out = process.getuid ? [process.getuid()] : []
+  if (runsAsOwnAccount()) { const u = accountUid(templateUser()); if (u !== null) out.push(u) }
+  return out
 }
 
 export interface ToolRunResult {
@@ -146,7 +156,12 @@ const readCapped = (f: string, max: number) => {
 export async function runTool(ctx: ToolRunContext, o: { userId: string; tool: CatalogId; args: string[]; chatId?: string | null }): Promise<ToolRunResult> {
   const e = catalogEntry(o.tool)
   const refuse = (why: string): ToolRunResult => {
-    audit(ctx.db, { actor: o.userId, action: 'team_cli.run', target: o.tool, detail: { refused: why, sub: o.args.slice(0, 2).join(' ').slice(0, 80), chat: o.chatId ?? null } })
+    // the reason quotes the words it refused, which may hold the tool's token (pasted as an argument): the audit row
+    // keeps them with the token hidden, as a run's own row does
+    let secret: string | null = null
+    try { const row = e ? getTool(ctx.db, e.id) : null; secret = row?.integrationId && e ? ctx.token(row.integrationId, e.tokenEnv) : null } catch {}
+    const clean = (x: string) => (secret && e ? hide(x, hiddenValues(secret, e.fakeToken)) : x)
+    audit(ctx.db, { actor: o.userId, action: 'team_cli.run', target: o.tool, detail: { refused: clean(why).slice(0, 500), sub: clean(o.args.slice(0, 2).join(' ')).slice(0, 80), chat: o.chatId ?? null } })
     return { ok: false, refused: why }
   }
   if (!e) return refuse('not a team CLI tool')
@@ -185,7 +200,7 @@ export async function runTool(ctx: ToolRunContext, o: { userId: string; tool: Ca
     const sp = await ctx.system.spawn({ runId, id: ctx.id, cwd: p.work, env: toolEnv(e, { binDir: path.dirname(bin), home: p.home, tmp: p.tmp, host: p.host, keySha256: key.sha256, sock: p.sock }),
       limits: TOOL_LIMITS, exitFile: files.exit, settingsFile: files.settings, command, tool: true, stdoutFile: files.out, stderrFile: files.err, writable: [p.home, p.work, p.tmp] })
     void sp.exited.then(() => { ended = true })
-    try { await sendToken(p.sock, key.key, token, { alive: () => !ended }) } catch (err) {
+    try { await sendToken(p.sock, key.key, token, { alive: () => !ended, owners: ctx.socketOwners ?? handoffOwners() }) } catch (err) {
       await ctx.system.stop(runId, sp.pid)
       await ctx.system.forget(runId)
       return refuse(`the run could not start: ${(err as Error).message}`)

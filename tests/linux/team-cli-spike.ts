@@ -111,8 +111,9 @@ return fetch(b+'/accounts/'+id+'/workers/scripts',{headers:h}).then(r=>r.json())
 const READS: Record<string, string[][]> = {
   gh: [['auth', 'status'], ['repo', 'view', 'cli/cli', '--json', 'name'], ['pr', 'list', '-R', 'cli/cli', '--limit', '1']],
   vercel: [['whoami'], ['ls']],
-  // deployments list needs a Worker: TEAM_CLI_WRANGLER_WORKER, else the account's first one (firstWorker below)
-  wrangler: [['whoami'], ['deployments', 'list', '--name', '<worker>']],
+  // versions list needs a Worker: TEAM_CLI_WRANGLER_WORKER, else the account's first one (firstWorker below). kv and d1
+  // need a token with those scopes too (the spike's token of 2026-12-11 has Workers only: Cloudflare answers 10000)
+  wrangler: [['whoami'], ['versions', 'list', '--name', '<worker>'], ...(process.env.TEAM_CLI_WRANGLER_KV_D1 ? [['kv', 'namespace', 'list'], ['d1', 'list']] : [])],
   supabase: [['projects', 'list']],
 }
 /** a request each policy refuses (check 6), a refused sink host (check 7) */
@@ -150,14 +151,18 @@ for (const id of ids) {
     const bad: string[] = [], paths = new Set<string>()
     const worker = e.id === 'wrangler' ? (process.env.TEAM_CLI_WRANGLER_WORKER || await firstWorker(e, bin, real)) : ''
     for (const argv0 of READS[e.id] ?? []) {
-      if (argv0.includes('<worker>') && !worker) { bad.push('no Worker in the account to list deployments of (set TEAM_CLI_WRANGLER_WORKER)'); continue }
+      if (argv0.includes('<worker>') && !worker) { bad.push('no Worker in the account to list versions of (set TEAM_CLI_WRANGLER_WORKER)'); continue }
       const argv = argv0.map((w) => (w === '<worker>' ? worker : w))
       const r = await toolRun(e, bin, [bin, ...argv], real)
       for (const l of r.log) if (!l.startsWith('refused')) paths.add(l.replace(/ \(.*$/, ''))
-      if (r.code !== 0) bad.push(`${argv.join(' ')}: exit ${r.code} ${(r.err || r.out).trim().slice(0, 200)}`)
+      // node's proxy warning and colours first: what is left is the tool's own words
+      const said = (r.err || r.out).replace(/\(node:\d+\) \[UNDICI-EHPA\][^\n]*\n(?:\(Use `node --trace-warnings[^\n]*\n)?/g, '').replace(/\x1b\[[0-9;]*m/g, '').trim()
+      if (r.code !== 0) bad.push(`${argv.join(' ')}: exit ${r.code} ${said.slice(0, 300)}`)
       if ((r.out + r.err).includes(real)) bad.push(`${argv.join(' ')}: the real token in the output`)
     }
     mark(e.id, '3-header-injection', bad.length ? 'FAIL' : 'pass', bad.length ? bad.join(' ; ') : `requests: ${[...paths].join(' | ')}`)
+    // every request path, whole (the line above is cut): what the HTTP allowlist must hold, and no more
+    console.log(`paths   ${e.id}: ${[...paths].join(' | ')}`)
   }
 
   // 4. no real token inside: the tool's environment, argv, written files, output (with the canary as the token)

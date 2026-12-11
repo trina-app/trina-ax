@@ -98,8 +98,9 @@ export const CATALOG: readonly CatalogEntry[] = [
     fakeToken: `ghp_${'0'.repeat(36)}`,
     fixedEnv: { ...NO_TELEMETRY, GH_HOST: 'github.com', GH_NO_UPDATE_NOTIFIER: '1', GH_NO_EXTENSION_UPDATE_NOTIFIER: '1', GH_PROMPT_DISABLED: '1', GH_SPINNER_DISABLED: '1', GH_TELEMETRY: 'false' },
     unsetEnv: ['GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'GH_REPO', 'GH_EDITOR', 'GH_BROWSER', 'GH_PAGER', 'GH_DEBUG'],
-    injectHosts: ['api.github.com', 'uploads.github.com'],
-    hosts: ['api.github.com', 'uploads.github.com'],
+    // v1 reads only: no uploads.github.com (release assets are uploaded there; nothing read-only needs it)
+    injectHosts: ['api.github.com'],
+    hosts: ['api.github.com'],
     refusedHosts: ['gist.github.com', 'gist.githubusercontent.com', 'raw.githubusercontent.com', '*.github.io', 'objects.githubusercontent.com', 'codeload.github.com'],
     // a first cut; the spike records the paths the allowed subcommands use and this list becomes exactly those
     // v1 gh only reads (docs/AGENTS/plan/20261211-0010-team-cli-run.md): GETs, and GraphQL documents that only query
@@ -206,9 +207,12 @@ export const CATALOG: readonly CatalogEntry[] = [
       { method: 'GET', path: '/client/v4/memberships' },
       { method: 'GET', path: '/client/v4/accounts' },
       { method: 'GET', path: '/client/v4/accounts/*' },
-      { method: 'GET', path: '/client/v4/accounts/*/workers/**' },
-      { method: 'GET', path: '/client/v4/accounts/*/pages/**' },
-      { method: 'GET', path: '/client/v4/accounts/*/storage/kv/**' },
+      // exactly what the v1 subcommands read (the spike's request log, 2026-12-11): the Worker list (names), a
+      // Worker's version list, the KV namespaces and their key names (never a value), D1's databases
+      { method: 'GET', path: '/client/v4/accounts/*/workers/scripts' },
+      { method: 'GET', path: '/client/v4/accounts/*/workers/scripts/*/versions' },
+      { method: 'GET', path: '/client/v4/accounts/*/storage/kv/namespaces' },
+      { method: 'GET', path: '/client/v4/accounts/*/storage/kv/namespaces/*/keys' },
       { method: 'GET', path: '/client/v4/accounts/*/d1/database' },
       { method: 'GET', path: '/client/v4/accounts/*/d1/database/**' },
     ],
@@ -223,7 +227,17 @@ export const CATALOG: readonly CatalogEntry[] = [
       { method: '*', path: '/client/v4/accounts/*/tokens/**' },
       { method: '*', path: '/client/v4/accounts/*/workers/scripts/*/secrets' },
       { method: '*', path: '/client/v4/accounts/*/workers/scripts/*/secrets/**' },
+      // a Worker's settings and a version's details hold its plain_text bindings (and its code): never with the header
       { method: '*', path: '/client/v4/accounts/*/workers/scripts/*/settings' },
+      { method: '*', path: '/client/v4/accounts/*/workers/scripts/*/script-settings' },
+      { method: 'GET', path: '/client/v4/accounts/*/workers/scripts/*/versions/*' },
+      { method: 'GET', path: '/client/v4/accounts/*/workers/scripts/*/versions/*/**' },
+      { method: 'GET', path: '/client/v4/accounts/*/workers/scripts/*/content' },
+      { method: 'GET', path: '/client/v4/accounts/*/workers/scripts/*/content/**' },
+      { method: '*', path: '/client/v4/accounts/*/workers/services/*/environments/*/settings' },
+      { method: 'GET', path: '/client/v4/accounts/*/workers/services/*/environments/*/content' },
+      { method: '*', path: '/client/v4/accounts/*/storage/kv/namespaces/*/values/**' },
+      { method: '*', path: '/client/v4/accounts/*/storage/kv/namespaces/*/bulk/**' },
       { method: 'PATCH', path: '/client/v4/accounts/*/pages/projects/*' },
     ],
     installHosts: NPM_INSTALL_HOSTS,

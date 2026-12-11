@@ -2,7 +2,7 @@
 // install row (store.ts), the token's team connection row (Integrations.createCliToolRow) and the install itself
 // (install.ts). Only an owner or admin, the role read from the database. The admin page that calls this is PR 3.
 import type { Database } from 'bun:sqlite'
-import type { IntegrationAccess } from '@mycel/shared/api'
+import type { IntegrationAccess, Locale } from '@mycel/shared/api'
 import { activeUser, isAdmin } from '../../integrations/connections/store'
 import { isGuestUser } from '../../credentials/guest-ai'
 import { catalogEntry, pinOf } from './catalog'
@@ -10,7 +10,7 @@ import { installTool, uninstallTool, type InstallContext } from './install'
 import { addTool, deleteTool, getTool, setFailed, setInstalled, type TeamCliTool } from './store'
 
 export interface TokenRows {
-  createCliToolRow(byUserId: string, o: { toolId: string; name: string; tokenEnv: string; token: string; access?: IntegrationAccess }): string
+  createCliToolRow(byUserId: string, o: { toolId: string; name: string; tokenEnv: string; token: string; access?: IntegrationAccess; locale?: Locale }): string
   removeCliToolRow(byUserId: string, id: string): void
 }
 

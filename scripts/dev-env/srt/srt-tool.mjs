@@ -10,14 +10,16 @@
 // command, so none reaches the sandbox). The token is never among them:
 //   TRINA_TOOL_POLICY      path of a JSON file {tool, injectHosts, httpAllow, httpDeny, graphql} (catalog.ts toolPolicy),
 //                          in the run folder the sandbox cannot read
-//   TRINA_TOOL_SOCK        a unix socket path in the run's TMPDIR: the server sends the token there (takeToken), once,
-//                          before srt starts; the socket is removed before the sandbox exists
+//   TRINA_TOOL_SOCK        a unix socket path in the run's host folder `h` (no sandbox sees it): the server sends the
+//                          token there (takeToken), once, before srt starts; the socket is removed before the sandbox
+//                          exists
 //   TRINA_TOOL_KEY_SHA256  the SHA-256 of the one-time key the server sends first
 //   TRINA_TOOL_LOG         optional: a file that gets one line per request decision (method, host, path, decision; never
 //                          a header or a body)
-import { appendFileSync, chmodSync, readFileSync, unlinkSync } from 'node:fs'
-import { createHash, timingSafeEqual } from 'node:crypto'
+import { appendFileSync, chmodSync, readFileSync, statSync, unlinkSync } from 'node:fs'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import net from 'node:net'
+import { dirname } from 'node:path'
 
 /** A path pattern as a RegExp: `*` within a segment is any run of characters but `/` (at least one when it is the
  * whole segment), a trailing `/**` is one or more further segments. */
@@ -142,18 +144,39 @@ async function readBody(request, max) {
   return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8')
 }
 
+/** Is `p` (a request path, no query) the tool's GraphQL endpoint? The same matcher as the deny rules: any letter case,
+ * a trailing slash, a format suffix (`/graphql/`, `/GraphQL`, `/graphql.json`), so no spelling of the endpoint that an
+ * upstream serves as GraphQL reaches it without the body check. */
+export const isGraphqlPath = (policy, p) => !!policy.graphql && patternRe(policy.graphql, 'i', true).test(p)
+
+/** The request around a GraphQL body: a POST with no query string (a `?query=` would carry a second document), a JSON
+ * body (`content-type: application/json`, parameters allowed) and no content-encoding (a compressed body is not the text
+ * the check reads). null when it may go on to the body check, else why not. */
+export function graphqlRequestProblem(method, target, headers) {
+  if (String(method).toUpperCase() !== 'POST') return 'a GraphQL request that is not a POST'
+  if (String(target).includes('?')) return 'a query string on the GraphQL endpoint'
+  const type = String(headers?.get?.('content-type') ?? '').split(';')[0].trim().toLowerCase()
+  if (type !== 'application/json') return 'a GraphQL body that is not application/json'
+  if (headers?.has?.('content-encoding')) return 'an encoded GraphQL body'
+  return null
+}
+
 /** srt's filterRequest for a policy and token. Never throws on its own (srt denies on a throw, which is also safe).
- * policy.graphql: path of the tool's GraphQL endpoint ('/graphql' for gh): a POST there gets the header only when its
- * body only reads (graphqlReadOnly). */
+ * policy.graphql: path of the tool's GraphQL endpoint ('/graphql' for gh): a request to it (isGraphqlPath) gets the
+ * header only when it is a plain JSON POST (graphqlRequestProblem) whose body only reads (graphqlReadOnly). */
 export function filterFor(policy, token, log = () => {}) {
   return async (request, info) => {
     const host = info?.target?.host ?? new URL(request.url).hostname
-    const target = info?.requestTarget ?? new URL(request.url).pathname
+    const target = info?.requestTarget ?? new URL(request.url).pathname + new URL(request.url).search
     let d = toolDecision(policy, { host, method: request.method, target, scheme: info?.scheme })
-    if (d.action === 'inject' && policy.graphql && target.split('?')[0] === policy.graphql) {
-      const body = request.method === 'POST' ? await readBody(request, GRAPHQL_MAX_BYTES) : ''
-      const g = body === null ? { ok: false, reason: 'a GraphQL body over 256 KB' } : graphqlReadOnly(body)
-      if (!g.ok) d = { action: 'deny', reason: g.reason }
+    if (d.action === 'inject' && isGraphqlPath(policy, target.split('?')[0])) {
+      const why = graphqlRequestProblem(request.method, target, request.headers)
+      if (why) d = { action: 'deny', reason: why }
+      else {
+        const body = await readBody(request, GRAPHQL_MAX_BYTES)
+        const g = body === null ? { ok: false, reason: 'a GraphQL body over 256 KB' } : graphqlReadOnly(body)
+        if (!g.ok) d = { action: 'deny', reason: g.reason }
+      }
     }
     log(`${request.method} ${host} ${target.split('?')[0]} ${d.action}${d.reason ? ` (${d.reason})` : ''}`)
     if (d.action === 'deny') return { action: 'deny', status: 403, reason: d.reason }
@@ -163,21 +186,37 @@ export function filterFor(policy, token, log = () => {}) {
 }
 
 export const HANDOFF_MS = 30_000
-/** Takes the token over a one-shot unix socket at `sock` (in the run's own TMPDIR): exactly one connection, its first
- * line the one-time key whose SHA-256 is `keySha256`, its second line {"token": "..."}. The socket is removed before
- * this returns, so it is gone before srt makes the sandbox. Rejects on a wrong key, a timeout or a bad line. */
+/** What srt-tool.mjs answers to the server's nonce: HMAC-SHA256 keyed with the SHA-256 of the one-time key (all this
+ * process holds of it), so the server knows it talks to the process the run started with that hash, not to whatever
+ * else made a socket at the path first (team-cli/handoff.ts sendToken checks it before the token leaves). */
+export const handoffProof = (keySha256, nonce) => createHmac('sha256', Buffer.from(keySha256, 'hex')).update(`srt-tool\n${nonce}`).digest('hex')
+
+/** Takes the token over a one-shot unix socket at `sock` (the run's host folder `h`, which no sandbox sees): exactly
+ * one connection. The server sends `hello <nonce>`, this answers `proof <handoffProof>`, the server sends the one-time
+ * key whose SHA-256 is `keySha256` and then {"token": "..."}, each on a line, and this answers `ok`. The socket is
+ * removed before this returns, so it is gone before srt makes the sandbox. Rejects on a wrong key, a timeout or a bad
+ * line. */
 export function takeToken(sock, keySha256, ms = HANDOFF_MS) {
   return new Promise((resolve, reject) => {
     let done = false
     const finish = (err, token) => { if (done) return; done = true; clearTimeout(t); srv.close(); try { unlinkSync(sock) } catch {} ; err ? reject(err) : resolve(token) }
     const srv = net.createServer((c) => {
       srv.close()
-      let buf = ''
+      let buf = '', proved = false
       c.setEncoding('utf8')
       c.on('data', (d) => {
         buf += d
-        if (buf.length > 64 * 1024) { c.destroy(); finish(new Error('handoff: too long')) }
+        if (buf.length > 64 * 1024) { c.destroy(); finish(new Error('handoff: too long')); return }
         const lines = buf.split('\n')
+        if (!proved) {
+          if (lines.length < 2) return
+          const m = /^hello ([0-9a-f]{64})$/.exec(lines[0].trim())
+          if (!m) { c.destroy(); finish(new Error('handoff: no hello')); return }
+          c.write(`proof ${handoffProof(keySha256, m[1])}\n`)
+          proved = true
+          buf = lines.slice(1).join('\n')
+          return
+        }
         if (lines.length < 3) return
         const key = lines[0].trim()
         const want = Buffer.from(keySha256, 'hex'), got = createHash('sha256').update(key).digest()
@@ -189,10 +228,17 @@ export function takeToken(sock, keySha256, ms = HANDOFF_MS) {
         finish(null, token)
       })
       c.on('error', () => finish(new Error('handoff: connection error')))
+      c.on('close', () => finish(new Error('handoff: the connection closed before the token came')))
     })
     const t = setTimeout(() => finish(new Error('handoff: no connection in time')), ms)
     srv.on('error', (e) => finish(e))
-    srv.listen(sock, () => { try { chmodSync(sock, 0o666) } catch {} })
+    // connecting needs write on the socket. Run as the server account (the direct path), the server is its owner: 0600.
+    // Run as the run account, the server account connects as group or other: 0622 (write only, which is all connect
+    // needs). Only the server account (the folder's owner, 0700) and this run's account (its ACL entry on this run's
+    // `h`, mycel-ctl devenv-acl hostFolder) can reach the folder at all.
+    srv.listen(sock, () => {
+      try { chmodSync(sock, process.getuid?.() === statSync(dirname(sock)).uid ? 0o600 : 0o622) } catch {}
+    })
   })
 }
 
@@ -252,6 +298,24 @@ if (isMain && process.argv[2] !== '--self-test') {
     ['{"extensions":{"persistedQuery":{}}}', false],
   ]
   for (const [b, ok] of gq) if (graphqlReadOnly(b).ok !== ok) bad.push(`graphql ${b}`)
+  // every spelling of the GraphQL endpoint gets the body check; only a plain JSON POST with no query string goes on to it
+  const gp = { graphql: '/graphql' }
+  for (const [p, want] of [['/graphql', true], ['/graphql/', true], ['/GraphQL', true], ['/graphql.json', true], ['/graphqlx', false], ['/repos/a/b', false]]) if (isGraphqlPath(gp, p) !== want) bad.push(`graphql path ${p}`)
+  const H = (o) => new Headers(o)
+  for (const [m, t, h, want] of [
+    ['POST', '/graphql', H({ 'content-type': 'application/json; charset=utf-8' }), null],
+    ['POST', '/graphql?query=mutation', H({ 'content-type': 'application/json' }), 'q'],
+    ['POST', '/graphql?', H({ 'content-type': 'application/json' }), 'q'],
+    ['POST', '/graphql', H({ 'content-type': 'application/graphql' }), 't'],
+    ['POST', '/graphql', H({}), 't'],
+    ['POST', '/graphql', H({ 'content-type': 'application/json', 'content-encoding': 'gzip' }), 'e'],
+    ['GET', '/graphql', H({ 'content-type': 'application/json' }), 'm'],
+  ]) if ((graphqlRequestProblem(m, t, h) === null) !== (want === null)) bad.push(`graphql request ${m} ${t}`)
+  const f = filterFor({ injectHosts: ['api.github.com'], httpAllow: [{ method: 'POST', path: '/graphql' }], httpDeny: [], graphql: '/graphql' }, 'T')
+  const ask = (t, body) => f(new Request(`https://api.github.com${t}`, { method: 'POST', body, headers: { 'content-type': 'application/json' } }), { target: { host: 'api.github.com' }, requestTarget: t, scheme: 'https' })
+  if ((await ask('/graphql/', '{"query":"mutation { a }"}')).action !== 'deny') bad.push('a mutation to /graphql/')
+  if ((await ask('/graphql', '{"query":"query { a }"}')).action !== 'allow') bad.push('a query to /graphql')
+  if ((await ask('/graphql?x=1', '{"query":"query { a }"}')).action !== 'deny') bad.push('a query string on /graphql')
   console.log(bad.length ? `bad: ${bad.join(', ')}` : 'ok')
   process.exit(bad.length ? 1 : 0)
 }

@@ -953,8 +953,10 @@ export class Integrations {
 
   /** The token row of a team CLI tool (devenv/team-cli/service.ts; local.ts isCliTool): no connection, only its sealed
    * token and its access rule (Everyone unless given). The caller checked the role and the catalog. Returns its id. */
-  createCliToolRow(byUserId: string, o: { toolId: string; name: string; tokenEnv: string; token: string; access?: IntegrationAccess }): string {
+  createCliToolRow(byUserId: string, o: { toolId: string; name: string; tokenEnv: string; token: string; access?: IntegrationAccess; locale?: Locale }): string {
     if (!/^[a-z][a-z0-9-]{0,31}$/.test(o.toolId) || !o.token || o.token.length > MAX_PROGRAM_VALUE || /[\0\r\n]/.test(o.token)) throw new Error('a team CLI tool needs its id and one token on one line')
+    // the same check as a connection's access rule: only groups and people that exist
+    if (o.access) this.checkAccess(o.access, o.locale ?? 'en')
     const id = newId()
     const now = iso(this.now())
     const row: Row = {

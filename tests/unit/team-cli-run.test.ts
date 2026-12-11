@@ -3,6 +3,7 @@
 // who may run it), and one run with a fake srt system that plays srt-tool.mjs's side of the handoff.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { checkArgv } from '../../server/src/devenv/team-cli/argv'
@@ -32,10 +33,21 @@ describe('gh allowlist', () => {
     }
     expect((ok(['pr', 'list', '-R', 'o/r']) as { key: string }).key).toBe('gh pr list')
   })
+  test('a value may start with a dash where the tool reads the next word as the value (gh, supabase), not in wrangler', () => {
+    for (const a of [['issue', 'list', '-R', 'o/r', '--search', '-label:bug'], ['issue', 'list', '-R', 'o/r', '-S', '-label:bug'], ['issue', 'list', '-R', 'o/r', '-S-label:bug'], ['pr', 'list', '-R', 'o/r', '--search=-label:bug']])
+      expect(ok(a).ok, a.join(' ')).toBe(true)
+    expect(checkArgv('supabase', ['functions', 'list', '--project-ref', '-r']).ok).toBe(true)
+    expect(checkArgv('wrangler', ['versions', 'list', '--name', '-x']).ok).toBe(false)
+    expect(checkArgv('wrangler', ['versions', 'list', '--name=-x']).ok).toBe(true)
+    // a missing value and a path are still refused
+    expect(ok(['issue', 'list', '-R', 'o/r', '--search']).ok).toBe(false)
+    expect(ok(['issue', 'list', '-R', '/etc/passwd']).ok).toBe(false)
+    expect(ok(['issue', 'list', '-R', 'o/r', '--search', 'https://evil.example/']).ok).toBe(false)
+  })
   test('everything else is refused before a process starts', () => {
     for (const a of [['api', 'user'], ['alias', 'set', 'x', '!sh'], ['extension', 'install', 'x/y'], ['gist', 'create', '/proc/self/environ'], ['pr', 'create', '-R', 'o/r'],
       ['pr', 'list', '--jq', '.[]'], ['pr', 'list', '-q', '.'], ['pr', 'list', '--template', '{{.}}'], ['pr', 'view', '--web'], ['run', 'view', '1', '--log'], ['run', 'view', '1', '--log-failed'],
-      ['auth', 'status', '-t'], ['auth', 'status', '--show-token'], ['auth', 'token'], ['workflow', 'run', 'x'], ['pr', 'list', '-R'], ['pr', 'list', '--repo', '--json'],
+      ['auth', 'status', '-t'], ['auth', 'status', '--show-token'], ['auth', 'token'], ['workflow', 'run', 'x'], ['pr', 'list', '-R'], ['pr', 'list', '--repo'], ['issue', 'list', '-R', 'o/r', '--search'],
       ['pr', 'view', '/etc/passwd'], ['pr', 'view', '1', '2'], ['pr', 'list', '-R', 'https://evil.example/x'], ['repo', 'view', '--', '../x'], ['pr', 'list', '-Rx', 'y'], ['pr', 'list\n'], ['--repo', 'o/r', 'pr', 'list']]) {
       expect(ok(a).ok, a.join(' ')).toBe(false)
     }
@@ -44,8 +56,8 @@ describe('gh allowlist', () => {
 
 describe('wrangler and supabase: read-only in v1', () => {
   test('their read subcommands pass, everything that changes or reveals values does not', () => {
-    for (const a of [['whoami'], ['deployments', 'list', '--name', 'site'], ['kv', 'key', 'list', '--namespace-id', 'abc'], ['d1', 'info', 'db']]) expect(checkArgv('wrangler', a).ok, a.join(' ')).toBe(true)
-    for (const a of [['deploy'], ['secret', 'put', 'X'], ['kv', 'key', 'get', 'k'], ['d1', 'execute', 'db'], ['login'], ['tail', 'x'], ['dev']]) expect(checkArgv('wrangler', a).ok, a.join(' ')).toBe(false)
+    for (const a of [['whoami'], ['versions', 'list', '--name', 'site'], ['kv', 'key', 'list', '--namespace-id', 'abc'], ['d1', 'info', 'db']]) expect(checkArgv('wrangler', a).ok, a.join(' ')).toBe(true)
+    for (const a of [['deploy'], ['deployments', 'list', '--name', 'site'], ['versions', 'view', 'v', '--name', 'site'], ['secret', 'put', 'X'], ['kv', 'key', 'get', 'k'], ['d1', 'execute', 'db'], ['login'], ['tail', 'x'], ['dev']]) expect(checkArgv('wrangler', a).ok, a.join(' ')).toBe(false)
     for (const a of [['projects', 'list'], ['functions', 'list', '--project-ref', 'r'], ['gen', 'types', 'typescript', '--project-id', 'r']]) expect(checkArgv('supabase', a).ok, a.join(' ')).toBe(true)
     for (const a of [['secrets', 'list'], ['db', 'push'], ['functions', 'deploy'], ['login'], ['projects', 'api-keys']]) expect(checkArgv('supabase', a).ok, a.join(' ')).toBe(false)
     expect(checkArgv('vercel', ['ls']).ok).toBe(false)
@@ -55,6 +67,16 @@ describe('wrangler and supabase: read-only in v1', () => {
     return Promise.all([
       at('wrangler', 'GET', '/client/v4/accounts/a/workers/scripts').then((d: { action: string }) => expect(d.action).toBe('allow')),
       at('wrangler', 'PUT', '/client/v4/accounts/a/workers/scripts/s').then((d: { action: string }) => expect(d.action).toBe('deny')),
+      // KV: namespaces and key names, never a value; Worker settings and version details carry plain-text bindings
+      at('wrangler', 'GET', '/client/v4/accounts/a/storage/kv/namespaces').then((d: { action: string }) => expect(d.action).toBe('allow')),
+      at('wrangler', 'GET', '/client/v4/accounts/a/storage/kv/namespaces/n/keys').then((d: { action: string }) => expect(d.action).toBe('allow')),
+      at('wrangler', 'GET', '/client/v4/accounts/a/storage/kv/namespaces/n/values/k').then((d: { action: string }) => expect(d.action).toBe('deny')),
+      at('wrangler', 'GET', '/client/v4/accounts/a/storage/kv/namespaces/n/bulk/get').then((d: { action: string }) => expect(d.action).toBe('deny')),
+      at('wrangler', 'GET', '/client/v4/accounts/a/workers/scripts/s/settings').then((d: { action: string }) => expect(d.action).toBe('deny')),
+      at('wrangler', 'GET', '/client/v4/accounts/a/workers/scripts/s/versions/v').then((d: { action: string }) => expect(d.action).toBe('deny')),
+      at('wrangler', 'GET', '/client/v4/accounts/a/workers/services/s/environments/production/settings').then((d: { action: string }) => expect(d.action).toBe('deny')),
+      at('wrangler', 'GET', '/client/v4/accounts/a/workers/scripts/s/content').then((d: { action: string }) => expect(d.action).toBe('deny')),
+      at('wrangler', 'GET', '/client/v4/accounts/a/pages/projects/p').then((d: { action: string }) => expect(d.action).toBe('deny')),
       at('supabase', 'GET', '/v1/projects').then((d: { action: string }) => expect(d.action).toBe('allow')),
       at('supabase', 'GET', '/v1/projects/r/secrets').then((d: { action: string }) => expect(d.action).toBe('deny')),
       at('supabase', 'POST', '/v1/projects/r/functions/deploy').then((d: { action: string }) => expect(d.action).toBe('deny')),
@@ -71,18 +93,29 @@ describe('GraphQL read-only filter', () => {
       ['{"query":"query { a } mutation { b }"}', false], ['[{"query":"{ a }"}]', false], ['{"query":"{ a"}', false], ['not json', false], ['{"query":"fragment F on T { a }"}', false]] as const)
       expect(graphqlReadOnly(b).ok, b).toBe(want)
   })
+  const JSON_TYPE = { 'content-type': 'application/json; charset=utf-8' }
+  const post = (t: string, body: string, headers: Record<string, string> = JSON_TYPE) => new Request(`https://api.github.com${t}`, { method: 'POST', body, headers })
+  const at = (t: string) => ({ target: { host: 'api.github.com', port: 443 }, requestTarget: t, scheme: 'https' })
+  const MUTATION = '{"query":"mutation { createIssue(input: {}) { issue { id } } }"}', QUERY = '{"query":"query { viewer { login } }"}'
   test('the filter: a mutation to /graphql gets 403 and no header; a query gets the real header', async () => {
     const f = filterFor(toolPolicy(catalogEntry('gh')!), 'REAL', () => {})
-    const info = { target: { host: 'api.github.com', port: 443 }, requestTarget: '/graphql', scheme: 'https' }
-    const q = await f(new Request('https://api.github.com/graphql', { method: 'POST', body: '{"query":"query { viewer { login } }"}' }), info)
+    const q = await f(post('/graphql', QUERY), at('/graphql'))
     expect(q.setHeaders).toEqual([['authorization', 'Bearer REAL']])
-    const m = await f(new Request('https://api.github.com/graphql', { method: 'POST', body: '{"query":"mutation { createIssue(input: {}) { issue { id } } }"}' }), info)
+    const m = await f(post('/graphql', MUTATION), at('/graphql'))
     expect(m).toMatchObject({ action: 'deny', status: 403 })
-    const big = await f(new Request('https://api.github.com/graphql', { method: 'POST', body: JSON.stringify({ query: `query { a${' '.repeat(300_000)} }` }) }), info)
+    const big = await f(post('/graphql', JSON.stringify({ query: `query { a${' '.repeat(300_000)} }` })), at('/graphql'))
     expect(big.action).toBe('deny')
     // v1 gh only reads: no REST write gets the header
-    const w = await f(new Request('https://api.github.com/repos/o/r/issues', { method: 'POST', body: '{}' }), { ...info, requestTarget: '/repos/o/r/issues' })
+    const w = await f(post('/repos/o/r/issues', '{}'), at('/repos/o/r/issues'))
     expect(w.action).toBe('deny')
+  })
+  test('every spelling of the endpoint gets the body check; a query string, another body type or an encoding is refused', async () => {
+    const f = filterFor(toolPolicy(catalogEntry('gh')!), 'REAL', () => {})
+    for (const t of ['/graphql/', '/GraphQL', '/graphql.json']) expect((await f(post(t, MUTATION), at(t))).action, t).toBe('deny')
+    expect((await f(post('/graphql/', QUERY), at('/graphql/'))).action).toBe('allow')
+    for (const t of ['/graphql?query=mutation%7Ba%7D', '/graphql?', '/graphql/?x=1']) expect((await f(post(t, QUERY), at(t))).action, t).toBe('deny')
+    for (const h of [{} as Record<string, string>, { 'content-type': 'application/graphql' }, { 'content-type': 'text/plain' }, { ...JSON_TYPE, 'content-encoding': 'gzip' }, { ...JSON_TYPE, 'content-encoding': 'identity' }])
+      expect((await f(post('/graphql', QUERY, h), at('/graphql'))).action, JSON.stringify(h)).toBe('deny')
   })
 })
 
@@ -97,12 +130,38 @@ describe('token handoff', () => {
     expect(fs.existsSync(sock)).toBe(false)
   })
   test('a wrong key is refused', async () => {
+    // the server's side with another run's key: the listener's proof does not match, nothing is sent
     const sock = path.join(dir, 's2'), k = handoffKey()
     const got = takeToken(sock, k.sha256, 5000)
-    const sent = sendToken(sock, handoffKey().key, 'tok', { ms: 5000 })
-    await expect(got).rejects.toThrow(/wrong key/)
-    await expect(sent).rejects.toThrow()
+    await expect(sendToken(sock, handoffKey().key, 'tok', { ms: 5000 })).rejects.toThrow(/not the run's/)
+    await expect(got).rejects.toThrow(/closed before the token/)
     expect(fs.existsSync(sock)).toBe(false)
+    // a client that gets past the hello but sends a wrong key: refused by the listener
+    const s5 = path.join(dir, 's5'), k5 = handoffKey()
+    const got5 = takeToken(s5, k5.sha256, 5000)
+    while (!fs.existsSync(s5)) await Bun.sleep(20)
+    const c = net.createConnection(s5)
+    c.on('data', () => c.write(`${handoffKey().key}\n{"token":"tok"}\n`))
+    c.on('error', () => {})
+    c.write(`hello ${'a'.repeat(64)}\n`)
+    await expect(got5).rejects.toThrow(/wrong key/)
+    c.destroy()
+  })
+  test('the listener is checked before the token leaves: its owner and its proof', async () => {
+    // a socket of another account: refused before connecting
+    const s3 = path.join(dir, 's3'), k3 = handoffKey()
+    const got3 = takeToken(s3, k3.sha256, 3000)
+    await expect(sendToken(s3, k3.key, 'tok', { ms: 3000, owners: [process.getuid!() + 1] })).rejects.toThrow(/another account/)
+    await expect(got3).rejects.toThrow()
+    // an impostor at the path that does not hold the key's hash: its proof is wrong, the token never goes
+    const s4 = path.join(dir, 's4'), k4 = handoffKey()
+    let heard = ''
+    const srv = net.createServer((c) => { c.on('data', (d) => { heard += d.toString(); if (!heard.includes('proof-sent')) { c.write(`proof ${'0'.repeat(64)}\n`); heard += 'proof-sent' } }) })
+    await new Promise<void>((r) => srv.listen(s4, r))
+    await expect(sendToken(s4, k4.key, 'tok-secret', { ms: 3000 })).rejects.toThrow(/not the run's/)
+    srv.close()
+    expect(heard).not.toContain('tok-secret')
+    expect(heard).not.toContain(k4.key)
   })
   test('no token ever in the environment of the run', () => {
     const e = catalogEntry('gh')!
@@ -139,6 +198,12 @@ describe('the token row and one run', () => {
     }
     expect(svc.listTeam(viewer('dana', 'owner'), 'en').map((i) => i.id)).not.toContain(rowId)
     expect(connectRows(A.ctx.db, 'dana', 'team').rows.map((r) => r.id)).not.toContain(rowId)
+  })
+
+  test('an access rule names only groups and people that exist', () => {
+    expect(() => svc.createCliToolRow('dana', { toolId: 'gh', name: 'GitHub CLI', tokenEnv: 'GH_TOKEN', token: 'x', access: { everyone: false, groups: ['no-such-group'], users: [] } })).toThrow()
+    expect(() => svc.createCliToolRow('dana', { toolId: 'gh', name: 'GitHub CLI', tokenEnv: 'GH_TOKEN', token: 'x', access: { everyone: false, groups: [], users: ['nobody'] } })).toThrow()
+    expect((A.ctx.db.query("SELECT count(*) AS n FROM integrations WHERE local_app LIKE '%\"cli\"%'").get() as { n: number }).n).toBe(1)
   })
 
   test('the access rule decides who may run it; its token is redacted for them only', () => {
@@ -191,7 +256,7 @@ describe('the token row and one run', () => {
     expect(s.command).toContain("'pr' 'list' '-R' 'o/r'")
     for (const v of [JSON.stringify(s.env), s.command, fs.existsSync(s.settingsFile) ? fs.readFileSync(s.settingsFile, 'utf8') : '']) expect(v).not.toContain(TOKEN)
     const settings = toolSettings(catalogEntry('gh')!, { base: ctx.base, teamRoot: A.team, installDir: '/i', home: '/h', work: '/w', tmp: '/t', host: '/hh' })
-    expect(settings.network).toMatchObject({ strictAllowlist: true, allowedDomains: ['api.github.com', 'uploads.github.com'], requireHostMatch: true, ambiguousRequestTarget: 'refuse', refuseOpaqueTunnels: true })
+    expect(settings.network).toMatchObject({ strictAllowlist: true, allowedDomains: ['api.github.com'], requireHostMatch: true, ambiguousRequestTarget: 'refuse', refuseOpaqueTunnels: true })
     expect(settings.filesystem.denyRead).toEqual(expect.arrayContaining([ctx.base, A.team, '/hh']))
     // the run's folders are gone
     expect(fs.existsSync(path.join(ctx.base, 'devenv', 'tr'))).toBe(fs.existsSync(path.join(ctx.base, 'devenv', 'tr')) && fs.readdirSync(path.join(ctx.base, 'devenv', 'tr')).length === 0)
