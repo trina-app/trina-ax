@@ -26,7 +26,7 @@ import { APP, type Provenance } from '../lib/provenance'
 import { groupRunItems, mentionIds, mentionsOutside, quoteOfMessage, quoteOfPeople, type TimelineItem } from '../lib/groupChat'
 import { MessageRuns } from '../components/rooms/MessageRun'
 import { commentsOf, usePeopleMessages, EMPTY_PEOPLE } from '../store/peopleMessages'
-import { usePeople } from '../store/people'
+import { useFaceOf, usePeople } from '../store/people'
 import { ChatNotifyMark, ChatNotifyMenu, FloatChip } from '../components/chat/GroupChat'
 import { AllComments, ChatCommentsCard, ChatterHint, chatterHint, CommentsPanel } from '../components/chat/Comments'
 import { reloadAsked } from '../store/live'
@@ -36,7 +36,7 @@ import { composerInset } from '../components/chat/composerBox'
 import { GuestNoAi, useGuestAiOff, useGuestNoAi } from '../components/GuestView'
 import { isNoAiReason } from '../lib/aiAccess'
 import { ResultSuggestion } from '../components/onboarding/ResultSuggestion'
-import { ArrowDown, ChevronLeft, Globe, Loader2, MessageCircle, RotateCcw, Trash2 } from 'lucide-react'
+import { ArrowDown, ChevronLeft, Ellipsis, Globe, Loader2, MessageCircle, RotateCcw, Trash2 } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { chatErrorReason, uuidv7, type Attachment, type Chat, type CommentSummary, type Effort, type EngineId, type Project, type ReplyQuote, type ReplyTo, type UserRef } from '@mycel/shared/api'
@@ -88,7 +88,7 @@ import { openChatShare, startShare, useSharedWithNames } from '../components/cha
 import { HeaderShare, WhoSeesWords } from '../components/HeaderShare'
 import { useSideRoomLabel } from '../components/chat/SideChatShareDialog'
 import ShareToRoom from '../components/chat/ShareToRoom'
-import { ProjectRoomButton } from '../components/rooms/ProjectRoomButton'
+import { ProjectRoomButton, useProjectRoom } from '../components/rooms/ProjectRoomButton'
 import { PeopleStack, useProjectPeople } from '../components/ProjectPeople'
 import { ProjectMembersDialog } from '../components/ProjectMembersDialog'
 import { useProjects } from '../store/projects'
@@ -416,7 +416,15 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   // people and groups: its Share dialog lists them and has 나가기; a shared project chat's read-only members dialog offers
   // nothing to do there, so its mark stays a plain mark
   const openWho = people && !chat?.deletedAt ? () => openChatShare(chat!) : projectChat && project ? () => setMembers(true) : undefined
-  const headerWho = faces ? <PeopleStack people={faces} here={here} onOpen={() => setMembers(true)} testId="chat-header" />
+  // a group chat's faces in the header (a computer and a phone): a project's people, else the people who see the chat
+  // (GET …/mention-people) and me, each with the people directory's photo (never only a letter for someone who has one). They replace the
+  // count and the people icon; a click opens who sees it (its Share dialog with 나가기, or the project's members)
+  const faceOf = useFaceOf()
+  const chatFaces = useMemo(() => (groupView && audience.length ? [{ ...faceOf(me.user), ...(me.user.avatarVersion ? { avatarVersion: me.user.avatarVersion } : {}) }, ...audience.map(faceOf)] : null), [groupView, audience, faceOf, me.user])
+  const stack = faces ?? chatFaces
+  // green rings only when someone besides me has it open (my own ring alone says nothing, as HereFaces)
+  const hereRings = here && here.length > 1 ? here : null
+  const headerWho = stack ? <PeopleStack people={stack} here={hereRings} onOpen={openWho ?? (() => setMembers(true))} testId="chat-header" />
     : whoWords ? <><HereFaces here={here} testId="chat-header" /><WhoSeesWords words={whoWords} onOpen={openWho} testId="chat-who-sees" /></> : null
   // someone else's chat shared with me: when it can't be opened any more, it says so (QA TC-1405)
   const wasSharedWithMe = useRef(false)
@@ -593,6 +601,13 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   }, [focusPeople, loading, loadError, groupView, peopleView.loaded])
   // a phone that came from a sharing dialog's list: the way back to it
   const phone = useMediaQuery('(max-width: 767.98px)')
+  // a phone's group chat: the title, its faces and one ⋯ (the approved cut-first header, plan
+  // docs/AGENTS/plan/*-chat-header-faces.md); the ⋯ holds what the row's icons did: who sees it (Share and 나가기 are
+  // in that dialog), the project's room and the work card, with the title menu's own items
+  const phoneGroup = phone && groupView && !!chat && !chat.deletedAt
+  const [moreAsk, setMoreAsk] = useState(0)
+  const [workAsk, setWorkAsk] = useState(0)
+  const projectRoom = useProjectRoom(project)
   // the work card (components/chat/WorkCard.tsx, lib/workCard.ts): the chat's folder and newest files, and in a group
   // chat who has it open now. It floats in the right margin when the chat's area leaves room beside the message column
   // (which then moves left as it must) and no thread column is open; else the header's button opens it.
@@ -1139,22 +1154,23 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
           it is the only bar (Layout drops its own here): ‹ back (where I came from, else the 트리나 tab: lib/back.ts,
           whose box is the new chat), the name and Share. No ✦: this already is a chat with Trina, and a computer's
           header never had one; ✦ in a header is a room's side chat (docs/decisions/20261118-phone-trina-button-in-ai-chats.md). */}
-      {/* 48px; 56px on a phone with the "Shared by" line under the title, so the two lines and the border have room */}
-      <div className={clsx('flex shrink-0 items-center gap-2 border-b border-line px-4 max-md:gap-1 max-md:px-1', sharedBy && phone ? 'h-14' : 'h-12')} data-testid="chat-bar">
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4 max-md:gap-1 max-md:px-1" data-testid="chat-bar">
         <Tooltip label={t('tabs.back')}>
           <Link to="/" replace onClick={backLink} aria-label={t('tabs.back')} className="inline-flex items-center justify-center rounded-md p-3 text-muted hover:bg-hover hover:text-ink md:hidden" data-testid="chat-back">
             <ChevronLeft size={20} aria-hidden />
           </Link>
         </Tooltip>
-        {/* someone else's chat shared with me by name or group: who shared it, after the title (a phone: under it) */}
-        <div className={clsx('flex min-w-0 flex-1 justify-center', sharedBy && phone ? 'flex-col items-center' : 'items-center')}>
-        <div className={clsx('flex min-w-0 items-center justify-center gap-1 text-sm md:justify-start', sharedBy && phone ? 'max-w-full' : 'flex-1')}>
+        <div className="flex min-w-0 flex-1 items-center justify-center gap-1 text-sm md:justify-start">
           <ChatProjectCrumb projectId={projectId} />
           {chat && !chat.deletedAt ? (
             <ChatTitleMenu
               chat={chat}
               title={title}
-              compact={!!sharedBy && phone}
+              {...(phoneGroup ? { more: { request: moreAsk, back: () => document.querySelector<HTMLElement>('[data-testid="chat-more"]')?.focus() } } : {})}
+              // a phone's group chat: what the row's icons did, in its ⋯
+              whoSees={phoneGroup && openWho ? { label: shared!.audienceHidden ? t('chat.share.withAccess') : t('chat.whoSeesMenu', { n: shared!.audience }), onOpen: openWho } : undefined}
+              onRoom={phoneGroup && projectRoom.on ? () => void projectRoom.open() : undefined}
+              onWorkCard={phoneGroup && workData && !workFloating ? () => setWorkAsk((n) => n + 1) : undefined}
               // a chat I shared with people: "Copy link" is in its Share dialog (one place for it)
               linkInShare={!!shared && shareKind === 'people'}
               // 상단에 고정 / 고정 해제, as the row's "···" (anyone who sees the chat; the server checks it)
@@ -1191,17 +1207,16 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
           )}
           {/* my own level there, off or mentions: a small mark after the title */}
           {chat && !chat.deletedAt && groupView && <ChatNotifyMark chat={chat} />}
-          {/* (a phone with the Share icon at the right: that one people icon, not a second one here) */}
-          {shared && !(phone && onShare) && <SharedChatMark audience={shared.audience} hidden={!!shared.audienceHidden} {...(phone && groupView && people && !chat?.deletedAt ? { onOpen: () => openChatShare(chat!) } : {})} />}
+          {/* (a phone with the Share icon at the right: that one people icon, not a second one here; a group chat: its
+              faces say it) */}
+          {shared && !groupView && !(phone && onShare) && <SharedChatMark audience={shared.audience} hidden={!!shared.audienceHidden} />}
+          {sharedBy && !phone && <SharedByLine by={sharedBy} />}
           {/* a chat only I see in a team project: its lock, where a shared one has its people (QA TC-1068) */}
           {!shared && chat && privateInTeamProject(chat, project) && <PrivateChatMark />}
-          {sharedBy && !phone && <SharedByLine by={sharedBy} />}
-        </div>
-        {sharedBy && phone && <SharedByLine by={sharedBy} line />}
         </div>
         {/* a chat of a team project: the project's chat room, one tap away (docs/decisions/20261120-project-is-room.md D5;
             a phone: its icon, a dot while something is unread) */}
-        {chat && !chat.deletedAt && <ProjectRoomButton project={project} look={phone ? 'icon' : 'button'} testId="chat-project-room" />}
+        {chat && !chat.deletedAt && !phoneGroup && <ProjectRoomButton project={project} look={phone ? 'icon' : 'button'} testId="chat-project-room" />}
         {/* who sees it and Share (components/HeaderShare.tsx); a phone: the Share icon only */}
         {chat && !phone && (
           <HeaderShare who={headerWho} onShare={onShare} testId="chat-share" reason={shareReason}
@@ -1211,10 +1226,16 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
         {/* the chat's folder on this computer (the desktop app's own folder panel opens under it) */}
         {chat && !chat.deletedAt && isDesktop() && <FolderChip compact={phone} />}
         {isDesktop() && <BrowserToggle />}
-        {chat && phone && <HereFaces here={here} testId="chat-header" />}
-        {chat && phone && <HeaderShare icon onShare={onShare} reason={shareReason} testId="chat-share" {...(shareKind === 'room' && !shared ? { label: t('chat.roomShare.button') } : {})} />}
-        {/* the work card where it cannot float (or folded): a popover, a phone's sheet */}
-        {workData && !workFloating && <WorkCardButton data={workData} phone={phone} canFloat={workCanFloat} onUnfold={() => setWorkFolded(false)} />}
+        {chat && phone && !phoneGroup && <HereFaces here={here} testId="chat-header" />}
+        {chat && phone && !phoneGroup && <HeaderShare icon onShare={onShare} reason={shareReason} testId="chat-share" {...(shareKind === 'room' && !shared ? { label: t('chat.roomShare.button') } : {})} />}
+        {/* the work card where it cannot float (or folded): a popover, a phone's sheet (a phone's group chat: from its ⋯) */}
+        {workData && !workFloating && <WorkCardButton data={workData} phone={phone} canFloat={workCanFloat} onUnfold={() => setWorkFolded(false)} {...(phoneGroup ? { request: workAsk } : {})} />}
+        {phoneGroup && stack && <PeopleStack people={stack} here={hereRings} onOpen={openWho} testId="chat-header" />}
+        {phoneGroup && (
+          <IconButton label={t('common.more')} onClick={() => setMoreAsk((n) => n + 1)} className="size-11 shrink-0" data-testid="chat-more">
+            <Ellipsis size={18} aria-hidden />
+          </IconButton>
+        )}
         {sendingLatest && <ShareToRoom chatId={chatId} messageId={sendingLatest.id} answer={sendingLatest.content} roomId={sideRoomId ?? undefined} onClose={() => setSendingLatest(null)} />}
       </div>
       <div ref={setArea} className="relative flex min-h-0 flex-1 flex-col">

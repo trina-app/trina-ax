@@ -17,6 +17,7 @@ import { openFilePreview, openTeamFile } from '../../lib/sidePanel'
 import { aiName } from '../../lib/tabs'
 import { VIEWERS_SHOWN, withMe, WORK_CARD_GAP, WORK_CARD_W, type WorkFile } from '../../lib/workCard'
 import { useT } from '../../i18n'
+import { useFaceOf } from '../../store/people'
 import { Avatar, type AvatarUser } from '../Avatar'
 import { FaceStack } from '../FaceStack'
 import { IconButton, Modal } from '../ui'
@@ -74,8 +75,10 @@ export function useChatWatchers(chatId: string, on: boolean): UserRef[] | null {
  * faces; null while unknown, after a failure and while not `on` (a chat only I see, or a confidential one). */
 export function useChatHere(chatId: string, on: boolean, me: AvatarUser): AvatarUser[] | null {
   const others = useChatWatchers(chatId, on)
+  // each with the people directory's photo (the list names them only: their letters showed, "Q Q")
+  const faceOf = useFaceOf()
   const { id, name, avatarVersion } = me
-  return useMemo(() => withMe<AvatarUser>(others, { id, name, ...(avatarVersion ? { avatarVersion } : {}) }), [others, id, name, avatarVersion])
+  return useMemo(() => withMe<AvatarUser>(others && others.map(faceOf), { id, name, ...(avatarVersion ? { avatarVersion } : {}) }), [others, faceOf, id, name, avatarVersion])
 }
 
 /** The header's faces of who has the chat open now, each ringed in green (as Google Docs shows who is in a document),
@@ -191,9 +194,12 @@ export function WorkCardFloat({ data, onFold }: { data: WorkCardData; onFold: ()
 }
 
 /** The header's button: brings a folded card back where it can float; else a popover (a computer) or a sheet (a phone). */
-export function WorkCardButton({ data, phone, canFloat, onUnfold }: { data: WorkCardData; phone: boolean; canFloat: boolean; onUnfold: () => void }) {
+export function WorkCardButton({ data, phone, canFloat, onUnfold, request }: { data: WorkCardData; phone: boolean; canFloat: boolean; onUnfold: () => void
+  /** a phone's group chat: no button in the header, its ⋯ opens the sheet (counts up; pages/Chat.tsx) */
+  request?: number }) {
   const t = useT()
   const [open, setOpen] = useState(false)
+  useEffect(() => { if (request) setOpen(true) }, [request])
   const wrap = useRef<HTMLSpanElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   // a popover closes on a press outside it and on Escape (focus back to the button)
@@ -211,7 +217,7 @@ export function WorkCardButton({ data, phone, canFloat, onUnfold }: { data: Work
   const press = () => (canFloat ? onUnfold() : setOpen((v) => !v))
   return (
     <span ref={wrap} className="relative shrink-0">
-      <Tooltip label={label}>
+      {request === undefined && <Tooltip label={label}>
       <button ref={button} type="button" onClick={press} aria-label={label} aria-expanded={canFloat ? undefined : open} aria-haspopup={canFloat ? undefined : 'dialog'}
         className={clsx('inline-flex items-center gap-1.5 rounded-md text-muted hover:bg-hover hover:text-ink', phone ? 'justify-center p-3' : 'h-8 px-2 text-label font-medium', open && 'bg-hover text-ink')}
         data-testid="work-card-button">
@@ -219,7 +225,7 @@ export function WorkCardButton({ data, phone, canFloat, onUnfold }: { data: Work
         {/* the word too where the header has room (a narrow computer window: the icon, its name on hover) */}
         {!phone && <span className="max-lg:hidden">{label}</span>}
       </button>
-      </Tooltip>
+      </Tooltip>}
       {open && !phone && (
         <div className="absolute top-full right-0 z-30 mt-1.5">
           <CardFrame testId="work-card-popover" className="shadow-pop"

@@ -58,7 +58,7 @@ for (const vp of [
       for (const [name, id] of [['ai-chat-private', await chat(page, {})], ['ai-chat-shared', await chat(page, { projectId: await sharedProject(page) })]] as const) {
         await page.goto(`/c/${id}`)
         await expect(page.getByTestId('chat-title')).toBeVisible()
-        if (name === 'ai-chat-shared') await expect(page.getByTestId('chat-shared')).toBeVisible()
+        if (name === 'ai-chat-shared') await expect(page.getByTestId('chat-header-people')).toBeVisible()
         await shot(page, name, vp.name)
         await expect(header.getByTestId('chat-new')).toHaveCount(0)
         await expect(header.getByRole('button', { name: askAi })).toHaveCount(0)
