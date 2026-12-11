@@ -131,7 +131,7 @@ test.describe('computer', () => {
     await guestIn(page, { kind: 'project', name: '견적 준비' }, { mode: 'own' })
     // sign-in opens their project
     await expect(page).toHaveURL(/\/projects\/[^/]+$/)
-    await expect(page.getByTestId('guest-project-note')).toHaveText(/이 프로젝트의 멤버는 여기서 나눈 대화를 볼 수 있어요/)
+    await expect(page.getByTestId('guest-project-note')).toHaveText(/이 프로젝트의 멤버는 여기서 나눈 내용을 볼 수 있어요/)
     await expect(page.getByTestId('guest-no-ai')).toHaveCount(0)
     await expect(page.getByTestId('composer-input')).toBeVisible()
     await page.reload()

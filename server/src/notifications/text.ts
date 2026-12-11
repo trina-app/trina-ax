@@ -47,7 +47,7 @@ export const TEXT = {
   // an answer in my own AI chat finished, failed or waits for me: one line for all three, never the chat's title or the
   // answer's text (the push gateway has the same words: push-gateway/src/text.ts)
   'chat.answer_done': {
-    ko: '트리나가 대화에 답했어요.',
+    ko: '트리나가 채팅에 답했어요.',
     en: 'Trina replied in your chat.',
     id: 'Trina membalas di obrolan Anda.', ja: 'トリナがチャットで返信しました。', es: 'Trina respondió en su chat.', zh: 'Trina在你的对话中回复了。',
   },

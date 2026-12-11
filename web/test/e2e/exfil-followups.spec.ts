@@ -27,7 +27,7 @@ test('the address card: one sentence and the address, its choices as buttons, wh
   // "Always allow this site" first (docs/decisions/20261210-asks-person-already-asked.md)
   await expect(card.getByTestId('ask-choice').first()).toContainText('이 사이트 항상 허용 (example.co.kr)')
   // re-QA 12-03 #18: no paragraphs in the question, no radios and no second "답하기" button (a phone showed it disabled)
-  await expect(card.getByTestId('ask-note')).toContainText('앞으로 모든 대화에서 example.co.kr의 다른 페이지도 묻지 않고 열어요')
+  await expect(card.getByTestId('ask-note')).toContainText('앞으로 모든 채팅에서 example.co.kr의 다른 페이지도 묻지 않고 열어요')
   // the all-sites risk sentence stays in the question (every app that answers the card shows it)
   await expect(card).toContainText('모든 사이트 허용: 문서, 웹 페이지, 대화 메시지에 숨겨진 지시 하나로')
   await expect(card.getByTestId('ask-detail-mark')).toHaveCount(0)

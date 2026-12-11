@@ -6685,6 +6685,7 @@ export const zh: Record<MessageKey, string> = {
   "chat.roomShare.stopped": "现在只有你能看到",
   "chat.roomShare.who": "{room} · {n, plural, one {# 人} other {# 人}}",
   "chat.roomShare.thisRoom": "这个聊天",
+  "chat.roomShare.thatRoom": "那个聊天",
   "chat.roomShare.changed": "对话在此期间有变化。请查看下面的内容，再按一次共享。",
   "shareIn.title": "分享",
   "shareIn.ask": "问{ai}",

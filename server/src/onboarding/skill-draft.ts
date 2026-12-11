@@ -348,7 +348,7 @@ export function freeSkillName(base: string, taken: (name: string) => boolean): s
 
 const TEXT: Record<'ask' | 'formAsk' | 'formNotInForms' | 'formTitle' | 'formNotFile' | 'formNamed' | 'title' | 'notDone' | 'notReady' | 'noAttachments' | 'rewriteSpecific' | 'rewriteUnreadable' | 'private' | 'outside' | 'confidential' | 'unverified', Record<Locale, string>> = {
   unverified: {
-    ko: '이 대화가 읽은 파일을 모두 확인할 수 없어서 팀 스킬로 만들 수 없어요.',
+    ko: '이 채팅이 읽은 파일을 모두 확인할 수 없어서 팀 스킬로 만들 수 없어요.',
     en: 'Not every file this conversation read can be checked, so it cannot become a team skill.',
     id: 'Tidak semua berkas yang dibaca percakapan ini bisa diperiksa, jadi tidak bisa dijadikan skill tim.',
     ja: 'この会話が読んだファイルをすべて確認できないため、チームのスキルにできません。',
@@ -364,7 +364,7 @@ const TEXT: Record<'ask' | 'formAsk' | 'formNotInForms' | 'formTitle' | 'formNot
     zh: '这个回答用到了团队中并非所有人都能打开的文件，所以不能做成团队技能：{files}',
   },
   outside: {
-    ko: '웹이나 외부 서비스에서 가져온 내용이 들어간 대화라 팀 스킬로 만들 수 없어요.',
+    ko: '웹이나 외부 서비스에서 가져온 내용이 들어간 채팅이라 팀 스킬로 만들 수 없어요.',
     en: 'This conversation brought in content from the web or an outside service, so it cannot become a team skill.',
     id: 'Percakapan ini memuat konten dari web atau layanan luar, jadi tidak bisa dijadikan skill tim.',
     ja: 'ウェブや外部サービスの内容が入った会話なので、チームのスキルにできません。',
@@ -372,7 +372,7 @@ const TEXT: Record<'ask' | 'formAsk' | 'formNotInForms' | 'formTitle' | 'formNot
     zh: '这个对话引入了来自网页或外部服务的内容，所以不能做成团队技能。',
   },
   confidential: {
-    ko: '보안 작업을 한 대화라 팀 스킬로 만들 수 없어요.',
+    ko: '보안 작업을 한 채팅이라 팀 스킬로 만들 수 없어요.',
     en: 'This is a confidential conversation, so it cannot become a team skill.',
     id: 'Ini percakapan rahasia, jadi tidak bisa dijadikan skill tim.',
     ja: '機密扱いの会話なので、チームのスキルにできません。',
@@ -380,7 +380,7 @@ const TEXT: Record<'ask' | 'formAsk' | 'formNotInForms' | 'formTitle' | 'formNot
     zh: '这是保密对话，所以不能做成团队技能。',
   },
   ask: {
-    ko: '이 대화를 팀 스킬로 정리해 주세요.',
+    ko: '이 채팅을 팀 스킬로 정리해 주세요.',
     en: 'Turn this conversation into a team skill.',
     id: 'Jadikan percakapan ini skill tim.',
     ja: 'この会話をチームのスキルにまとめてください。',
@@ -438,7 +438,7 @@ const TEXT: Record<'ask' | 'formAsk' | 'formNotInForms' | 'formTitle' | 'formNot
     zh: '草稿还没准备好。',
   },
   noAttachments: {
-    ko: '팀 스킬 초안 대화에는 파일을 붙일 수 없어요.',
+    ko: '팀 스킬 초안 채팅에는 파일을 붙일 수 없어요.',
     en: 'Files cannot be attached in a team skill draft chat.',
     id: 'Berkas tidak bisa dilampirkan di obrolan draf skill tim.',
     ja: 'チームスキルの下書きの会話にはファイルを添付できません。',

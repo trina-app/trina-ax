@@ -139,7 +139,7 @@ test('1440: ✦ on a thread keeps the thread: three columns, the list folds; the
   expect(plain).toBe('한 줄로 다시')
   // ...and its answer goes to the conversation: the thread line counted for its own question only
   const second = side.locator('[data-testid="assistant-message"]').nth(1)
-  await expect(second.getByTestId('send-here-room')).toHaveText('대화방에 보내기')
+  await expect(second.getByTestId('send-here-room')).toHaveText('대화에 보내기')
   await expect(second.getByTestId('send-here-thread')).toHaveCount(0)
   await expect(first.getByTestId('send-here-thread')).toBeVisible()
 

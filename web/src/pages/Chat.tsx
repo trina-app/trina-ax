@@ -432,7 +432,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   // a side chat: whose room it is beside, or (shared with the room) the room's people
   const whoWords = !chat ? null : sideRoomId && !shared ? (sideRoomName ? t('chat.sideOf', { room: sideRoomName }) : t('chat.whoMe'))
     // (a side chat is shared only with its room's people: docs/decisions/20261202-side-chat-share-room.md)
-    : sideRoomId && shared && people ? t('chat.roomShare.who', { room: sideRoomName ?? t('chat.roomShare.thisRoom'), n: shared.audience })
+    : sideRoomId && shared && people ? t('chat.roomShare.who', { room: sideRoomName ?? t('chat.roomShare.thatRoom'), n: shared.audience })
     : !shared ? t('chat.whoMe') : shared.audienceHidden ? t('chat.sharedLabel') : t('projects.visibilityPeople', { n: shared.audience })
   // who sees it, opened from the header (the words or faces; a phone: its people mark, for every shared chat, since a
   // phone shows no "shared by" line): a chat shared with people and groups opens its Share dialog (who started it, who

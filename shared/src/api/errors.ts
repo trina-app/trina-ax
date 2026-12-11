@@ -177,7 +177,7 @@ export type ChatErrorReason = keyof typeof CHAT_ERROR_MESSAGES
 const LEGACY_KO_CHAT_ERRORS: Partial<Record<ChatErrorReason, string>> = {
   auth: 'AI 연결에 문제가 있습니다. 관리자에게 AI 연결을 확인해 달라고 해 주세요.',
   rate_limit: 'AI 사용 한도에 잠시 도달했습니다. 조금 뒤 다시 시도해 주세요.',
-  context: '대화가 너무 길어졌습니다. 새 채팅에서 이어 가 주세요.',
+  context: '채팅이 너무 길어졌습니다. 새 채팅에서 이어 가 주세요.',
   timeout: '시간 제한을 넘겨 답변을 멈췄습니다.',
   wall_timeout: '확인 대기를 포함한 전체 실행 시간 제한을 넘겨 답변을 멈췄습니다.',
   refused: 'AI가 이 요청에 답하지 않았습니다. 표현을 바꿔 다시 시도해 주세요.',
@@ -196,7 +196,7 @@ const LEGACY_KO_CHAT_ERRORS: Partial<Record<ChatErrorReason, string>> = {
 const LEGACY_CHAT_ERRORS: Partial<Record<ChatErrorReason, readonly string[]>> = {
   // until 2026-11-25: "ask your admin to add more AI usage", wrong for an AI account at its provider's limit
   usage_used_up: ["AI 사용량을 다 써서 지금은 답할 수 없어요. 관리자에게 AI 사용량을 늘려 달라고 해 주세요.","The AI usage has run out, so the AI can't answer right now. Ask your admin to add more AI usage.","Kuota penggunaan AI sudah habis, jadi AI tidak bisa menjawab sekarang. Minta admin Anda menambah kuota AI.","AIの使用量を使い切ったため、今は回答できません。管理者にAIの使用量を増やしてもらってください。","Se agotó el uso de IA, así que la IA no puede responder ahora. Pida a su administrador que añada más uso de IA.","AI用量已用完，现在无法回答。请让管理员增加AI用量。"],
-  context: ['대화가 너무 길어졌어요. 새 채팅에서 이어 가 주세요.', 'This conversation got too long. Please continue in a new chat.', 'Percakapan ini terlalu panjang. Lanjutkan di chat baru.', "会話が長くなりすぎました。新しいチャットで続けてください。", "Esta conversación es demasiado larga. Continúe en un chat nuevo.", "对话太长了。请在新对话中继续。"],
+  context: ['채팅이 너무 길어졌어요. 새 채팅에서 이어 가 주세요.', 'This conversation got too long. Please continue in a new chat.', 'Percakapan ini terlalu panjang. Lanjutkan di chat baru.', "会話が長くなりすぎました。新しいチャットで続けてください。", "Esta conversación es demasiado larga. Continúe en un chat nuevo.", "对话太长了。请在新对话中继续。"],
   auth: ["AI 연결에 문제가 있어요. 관리자에게 AI 연결을 확인해 달라고 해 주세요.","The AI connection has a problem. Ask your admin to check the AI connection.","Koneksi AI bermasalah. Minta admin memeriksa koneksi AI.","AI接続に問題があります。管理者にAI接続の確認を依頼してください。","Hay un problema con la conexión de IA. Pida a su administrador que la revise."],
   wall_timeout: ["확인 대기를 포함한 전체 실행 시간 제한을 넘겨 답변을 멈췄어요.","The answer reached its total time limit, including time waiting for confirmation.","Jawaban mencapai batas waktu total, termasuk waktu menunggu konfirmasi.","確認待ちを含む回答全体の制限時間に達しました。","La respuesta alcanzó su límite total de tiempo, incluida la espera de confirmación."],
   crash: ["AI 엔진이 예기치 않게 멈췄어요. 다시 시도해 주세요.","The AI engine stopped unexpectedly. Please try again.","Mesin AI berhenti tiba-tiba. Coba lagi.","AIエンジンが予期せず停止しました。再試行してください。","El motor de IA se detuvo inesperadamente. Vuelva a intentarlo."],

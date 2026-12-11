@@ -304,7 +304,7 @@ test('390: a guest whose AI is off gets a comment box (the newest answer), no �
 test.describe('390 sheet', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
   // (the private chat's regenerate, chat.regenerate: "다시 생성"; the group-chat-only "다시 만들기" wording is gone)
-  test('390: the long-press sheet on an answer to my question is the private chat\'s: 댓글 달기, 대화방에 보내기, 새 채팅으로, 다시 생성 (docs/decisions/20261211-one-chat-stream.md)', async ({ page }) => {
+  test('390: the long-press sheet on an answer to my question is the private chat\'s: 댓글 달기, 대화에 보내기, 새 채팅으로, 다시 생성 (docs/decisions/20261211-one-chat-stream.md)', async ({ page }) => {
     await signIn(page)
     const { chatId, answerId } = await sharedChat(page)
     await page.goto(`/c/${chatId}`)

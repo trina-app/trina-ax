@@ -13,8 +13,8 @@ export const SKILL_TEXT = {
     'Simpan sebagai skill / aturan tim? AI semua anggota tim akan mengikutinya.\n\n{path} ({what})', "チームスキル／ルールとして保存しますか？全メンバーのAIが従います。\n\n{path}（{what}）", "¿Guardar como habilidad o regla del equipo? La IA de todos los miembros la seguirá.\n\n{path} ({what})", "要保存为团队技能／规则吗？所有成员的AI都会遵循它。\n\n{path}（{what}）"),
   whatNewSkill: t('새 팀 스킬 "{name}"', 'new team skill "{name}"', 'skill tim baru "{name}"', "新しいチームスキル\"{name}\"", "nueva habilidad del equipo \"{name}\"", "新团队技能“{name}”"),
   whatSkill: t('팀 스킬 "{name}" 수정', 'changes the team skill "{name}"', 'mengubah skill tim "{name}"', "チームスキル\"{name}\"を変更", "modifica la habilidad del equipo \"{name}\"", "修改团队技能“{name}”"),
-  whatNewRule: t('새 팀 규칙: 모든 대화에 들어가요', 'new team rule: goes into every conversation', 'aturan tim baru: masuk ke setiap percakapan', "新しいチームルール：すべての会話に適用", "nueva regla del equipo: se incluye en todas las conversaciones", "新团队规则：用于所有对话"),
-  whatRule: t('팀 규칙 수정: 모든 대화에 들어가요', 'changes a team rule: goes into every conversation', 'mengubah aturan tim: masuk ke setiap percakapan', "チームルールを変更：すべての会話に適用", "modifica una regla del equipo: se incluye en todas las conversaciones", "修改团队规则：用于所有对话"),
+  whatNewRule: t('새 팀 규칙: 모든 채팅에 들어가요', 'new team rule: goes into every conversation', 'aturan tim baru: masuk ke setiap percakapan', "新しいチームルール：すべての会話に適用", "nueva regla del equipo: se incluye en todas las conversaciones", "新团队规则：用于所有对话"),
+  whatRule: t('팀 규칙 수정: 모든 채팅에 들어가요', 'changes a team rule: goes into every conversation', 'mengubah aturan tim: masuk ke setiap percakapan', "チームルールを変更：すべての会話に適用", "modifica una regla del equipo: se incluye en todas las conversaciones", "修改团队规则：用于所有对话"),
   whatFile: t("팀 스킬 폴더 안의 파일", "a file in the team skills folder", "berkas di folder skill tim", "チームスキルフォルダー内のファイル", "un archivo de la carpeta de habilidades del equipo", "团队技能文件夹中的文件"),
   // a group's skills folder (docs/DECISIONS.md "Group skills")
   confirmGroup: t('부서 "{group}"의 스킬로 저장할까요? 이 부서 멤버의 AI가 따라요.\n\n{path} ({what})',
