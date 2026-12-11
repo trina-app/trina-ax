@@ -84,15 +84,15 @@ test('Settings › AI browser: "모든 프로필에서 사이트 묻지 않기" 
   const every = page.getByTestId('chrome-all-profiles-switch')
   await expect(every).not.toBeChecked()
   await expect(rows.first().getByTestId('chrome-link-summary')).toHaveText('사이트마다 묻기')
-  await expect(rows.nth(1).getByTestId('chrome-link-summary')).toHaveText('사이트마다 묻기 · 1개')
+  await expect(rows.nth(1).getByTestId('chrome-link-summary')).toHaveText('사이트마다 묻기 · 1개 허용')
   await page.getByTestId('chrome-all-profiles').locator('label').filter({ has: every }).click()
   await expect(every).toBeChecked()
   // every profile: all sites, said on each row, and "ask" is not a choice on its page now
   for (const i of [0, 1]) {
-    await expect(rows.nth(i).getByTestId('chrome-link-summary')).toHaveText('모든 사이트 허용 (전체 설정)')
+    await expect(rows.nth(i).getByTestId('chrome-link-summary')).toHaveText('모든 사이트 허용 (모든 프로필)')
     await rows.nth(i).getByTestId('chrome-link-open').click()
     await expect(detail.getByTestId('chrome-link-mode')).toHaveValue('all')
-    await expect(detail.locator('option[value="all"]')).toHaveText('모든 사이트 허용 (전체 설정)')
+    await expect(detail.locator('option[value="all"]')).toHaveText('모든 사이트 허용 (모든 프로필)')
     await expect(detail.locator('option[value="ask"]')).toHaveCount(0)
     if (i === 0) await detail.getByTestId('chrome-link-back').click()
   }
@@ -101,7 +101,7 @@ test('Settings › AI browser: "모든 프로필에서 사이트 묻지 않기" 
   await expect(detail.getByTestId('chrome-link-mode')).toHaveValue('listed')
   await detail.getByTestId('chrome-link-back').click()
   await expect(rows.nth(1).getByTestId('chrome-link-summary')).toHaveText('정한 사이트만 · 1개')
-  await expect(rows.first().getByTestId('chrome-link-summary')).toHaveText('모든 사이트 허용 (전체 설정)')
+  await expect(rows.first().getByTestId('chrome-link-summary')).toHaveText('모든 사이트 허용 (모든 프로필)')
   const saved = await (await page.request.get('/api/chrome/links')).json() as { links: { onlyListed: boolean; allSites?: boolean }[]; allProfiles: { on: boolean } }
   expect(saved.allProfiles.on).toBe(true)
   expect(saved.links.map((l) => [l.onlyListed, !!l.allSites])).toEqual([[false, false], [true, false]])
@@ -132,7 +132,7 @@ test('Settings › AI browser: one compact row per profile in every state; a row
   await expect(rows.first().getByTestId('chrome-link-account')).toHaveText('mina@example.com · Chrome on Mac')
   // each row says its setting in words (no control in the list)
   await expect(page.locator('[data-testid="chrome-link-row"] select, [data-testid="chrome-link-row"] input')).toHaveCount(0)
-  await expect(rows.first().getByTestId('chrome-link-summary')).toHaveText('사이트마다 묻기 · 1개')
+  await expect(rows.first().getByTestId('chrome-link-summary')).toHaveText('사이트마다 묻기 · 1개 허용')
   await expect(rows.nth(1).getByTestId('chrome-link-summary')).toHaveText('모든 사이트 허용')
   await expect(rows.nth(2).getByTestId('chrome-link-summary')).toHaveText('연결 안 됨')
   await expect(rows.nth(2).getByTestId('chrome-link-account')).toHaveText('마지막 사용 3시간 전 · Edge on Mac')

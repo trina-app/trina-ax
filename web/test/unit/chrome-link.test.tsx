@@ -304,7 +304,7 @@ describe('Settings › AI browser › Your Chrome', () => {
     // Korean, the owner's words
     expect(translate('ko', 'settings.chrome.onlyNone')).toBe('정한 사이트 없음 · 모두 막혀요')
     expect(`${translate('ko', 'settings.chrome.modeListed')} · ${translate('ko', 'settings.chrome.onlyCount', { n: 1 })}`).toBe('정한 사이트만 · 1개')
-    expect(`${translate('ko', 'settings.chrome.askEach')} · ${translate('ko', 'settings.chrome.allowedCount', { n: 2 })}`).toBe('사이트마다 묻기 · 2개')
+    expect(`${translate('ko', 'settings.chrome.askEach')} · ${translate('ko', 'settings.chrome.allowedCount', { n: 2 })}`).toBe('사이트마다 묻기 · 2개 허용')
     expect(translate('es', 'settings.chrome.onlyCount', { n: 1 })).toBe('1 sitio')
     expect(translate('es', 'settings.chrome.onlyCount', { n: 3 })).toBe('3 sitios')
     // the whole row is the one button: a real button, one "›", nothing else to press in it
