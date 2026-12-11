@@ -71,15 +71,17 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       // the whole name as the title's tooltip, truncated on one line
       await expect(b.getByTestId('chat-title').locator('[title]').first()).toHaveAttribute('title', LONG)
       const by = b.getByTestId('chat-shared-by')
-      await expect(b.getByTestId('chat-shared')).toBeVisible()
+      // a group chat: the faces of who sees it, no people icon (plan *-chat-header-faces.md)
+      await expect(b.getByTestId('chat-header-face')).toHaveCount(2)
+      await expect(b.getByTestId('chat-shared')).toHaveCount(0)
       await oneBar(b)
       // the messages start below the bar: nothing of the header runs into them (QA 12-11, a phone in dark)
       const bar = (await b.getByTestId('chat-bar').boundingBox())!
       expect((await b.getByTestId('messages').boundingBox())!.y).toBeGreaterThanOrEqual(bar.y + bar.height - 0.5)
       if (vp.phone) {
-        // a phone: no line; the people icon opens who sees it, which names who started it
+        // a phone: no line; the faces open who sees it, which names who started it
         await expect(by).toHaveCount(0)
-        await b.getByTestId('chat-shared').click()
+        await b.getByTestId('chat-header-open').click()
         await expect(b.getByRole('dialog')).toContainText('Olga')
         await expect(b.getByRole('dialog')).toContainText('이 채팅을 시작함')
         await b.keyboard.press('Escape')
@@ -93,19 +95,21 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
         const byBox = (await by.boundingBox())!
         expect(Math.abs(byBox.y + byBox.height / 2 - (titleBox.y + titleBox.height / 2))).toBeLessThan(4)
       }
-      // nothing in the header names anyone else
-      await expect(b.getByTestId('chat-bar')).not.toContainText('Bob')
-      // the title still opens its menu
-      await b.getByTestId('chat-menu').click()
+      // the header's words name nobody but who shared it (the faces' label names who sees it, for a screen reader)
+      await expect(b.getByTestId('chat-title')).not.toContainText('Bob')
+      if (!vp.phone) await expect(b.getByTestId('chat-shared-by')).not.toContainText('Bob')
+      // the title still opens its menu (a phone: the ⋯)
+      await b.getByTestId(vp.phone ? 'chat-more' : 'chat-menu').click()
       await expect(b.getByTestId('chat-copy-link')).toBeVisible()
       await b.keyboard.press('Escape')
       await b.context().close()
 
       // the creator: no "shared by"
       await open(page, chatId)
-      // a phone header keeps one of the two people marks: the Share icon (decision 20261210-group-chat-polish.md)
-      await expect(page.getByTestId(vp.phone ? 'chat-share' : 'chat-shared')).toBeVisible()
-      if (vp.phone) await expect(page.getByTestId('chat-shared')).toHaveCount(0)
+      // the faces; Share on a computer, a phone's is in who sees it
+      await expect(page.getByTestId('chat-header-face')).toHaveCount(2)
+      await expect(page.getByTestId('chat-shared')).toHaveCount(0)
+      await expect(page.getByTestId('chat-share')).toHaveCount(vp.phone ? 0 : 1)
       await expect(page.getByTestId('chat-shared-by')).toHaveCount(0)
       await oneBar(page)
       await shots(page, `sharer-creator-${vp.name}`)
@@ -127,9 +131,9 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(b.getByTestId('chat-shared-by')).toHaveCount(0)
       await oneBar(b)
       await shots(b, `sharer-project-${vp.name}`)
-      // a phone (no "shared by" line anywhere): the header's people mark still opens who sees it
+      // a phone (no "shared by" line anywhere): the header's faces (a group chat) or people mark still open who sees it
       if (vp.phone) {
-        const mark = b.getByTestId('chat-bar').locator('[data-testid="chat-shared"], [data-testid="chat-share"]').first()
+        const mark = b.getByTestId('chat-bar').locator('[data-testid="chat-header-open"], [data-testid="chat-shared"], [data-testid="chat-share"]').first()
         await expect(mark).toBeVisible()
         await mark.click()
         // a shared project chat: its project's members (the chat's people)

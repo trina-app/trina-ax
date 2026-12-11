@@ -17,6 +17,7 @@ import { openFilePreview, openTeamFile } from '../../lib/sidePanel'
 import { aiName } from '../../lib/tabs'
 import { VIEWERS_SHOWN, withMe, WORK_CARD_GAP, WORK_CARD_W, type WorkFile } from '../../lib/workCard'
 import { useT } from '../../i18n'
+import { useFaceOf } from '../../store/people'
 import { Avatar, type AvatarUser } from '../Avatar'
 import { FaceStack } from '../FaceStack'
 import { IconButton, Modal } from '../ui'
@@ -74,8 +75,10 @@ export function useChatWatchers(chatId: string, on: boolean): UserRef[] | null {
  * faces; null while unknown, after a failure and while not `on` (a chat only I see, or a confidential one). */
 export function useChatHere(chatId: string, on: boolean, me: AvatarUser): AvatarUser[] | null {
   const others = useChatWatchers(chatId, on)
+  // each with the people directory's photo (the list names them only: their letters showed, "Q Q")
+  const faceOf = useFaceOf()
   const { id, name, avatarVersion } = me
-  return useMemo(() => withMe<AvatarUser>(others, { id, name, ...(avatarVersion ? { avatarVersion } : {}) }), [others, id, name, avatarVersion])
+  return useMemo(() => withMe<AvatarUser>(others && others.map(faceOf), { id, name, ...(avatarVersion ? { avatarVersion } : {}) }), [others, faceOf, id, name, avatarVersion])
 }
 
 /** The header's faces of who has the chat open now, each ringed in green (as Google Docs shows who is in a document),

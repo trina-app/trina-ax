@@ -68,9 +68,10 @@ test('an answer goes to a room as my message: pick, note, one press, the toast, 
   const toast = page.getByTestId('toast').filter({ hasText: '마케팅팀에 보냈어요' })
   await expect(toast).toBeVisible()
   await toast.getByRole('button', { name: '열기' }).click()
-  await expect(page).toHaveURL(new RegExp(`/rooms/${TEAM}$`))
+  // it started a thread there: Open goes to it (docs/decisions/20261210-answer-to-room-thread.md)
+  await expect(page).toHaveURL(new RegExp(`/rooms/${TEAM}/t/`))
   // in the room: my note, then the answer as a quote with its file links
-  const msg = page.getByTestId('room-message').filter({ has: page.getByTestId('room-shared-answer') })
+  const msg = page.getByTestId('room-scroller').getByTestId('room-message').filter({ has: page.getByTestId('room-shared-answer') })
   await expect(msg).toHaveCount(1)
   await expect(msg).toContainText('회의 전에 봐 주세요')
   await expect(msg.getByTestId('room-shared-answer-head')).toHaveText('트리나 답변')
@@ -97,8 +98,8 @@ test('linked files stay links: the press sends at once, nothing is attached, and
   await expect(toast).toBeVisible()
   await expect(toast).not.toContainText('첨부')
   await toast.getByRole('button', { name: '열기' }).click()
-  await expect(page).toHaveURL(new RegExp(`/rooms/${TEAM}$`))
-  const msg = page.getByTestId('room-message').filter({ has: page.getByTestId('room-shared-answer') })
+  await expect(page).toHaveURL(new RegExp(`/rooms/${TEAM}/t/`))
+  const msg = page.getByTestId('room-scroller').getByTestId('room-message').filter({ has: page.getByTestId('room-shared-answer') })
   await expect(msg).toContainText('acme-quote.md')
   await expect(msg.getByTestId('room-file')).toHaveCount(0)
   // the file I cannot open: its name after a lock, and why on hover; nothing to open
@@ -125,7 +126,7 @@ test('a long answer is said to be cut before it goes, and arrives cut; Esc close
   await dialog.getByTestId('share-room-send').click()
   await expect(page.getByTestId('toast').filter({ hasText: 'Bob · 1:1에 보냈어요' })).toBeVisible()
   await page.goto(`/rooms/${DM}`)
-  const quote = page.getByTestId('room-shared-answer')
+  const quote = page.getByTestId('room-scroller').getByTestId('room-shared-answer')
   await expect(quote).toContainText('아이디어 1:')
   await expect(quote).not.toContainText('아이디어 400:')
   await expect(quote).toContainText('전체는 내 트리나 기록에서')
@@ -159,3 +160,125 @@ test.describe('a phone (390 px)', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   })
 })
+
+// In a shared project chat, an answer sent to its project's room: its comments ARE that room's thread (option D step 2,
+// docs/decisions/20261211-answer-comments-room-thread.md). No line under the answer (the "댓글 N개" line covers it); the
+// comment panel has a "# 런칭" chip to the room's thread; a comment written in the chat is in the room's thread, and one
+// written in the room's thread is in the chat's panel. Who sees what is the server's (tests/security/answer-comments-
+// room-thread.test.ts).
+const PROJECT_ROOM = uuidv7()
+const LAUNCH = { ...base, id: PROJECT_ROOM, kind: 'group', name: '런칭', groupId: null, projectRoom: true, project: { id: uuidv7(), name: '런칭', folderPath: 'projects/런칭', canSave: true, room: true }, memberCount: 3, peers: [{ id: 'bob', name: 'Bob' }], createdAt: ago(600), activityAt: ago(3) }
+const H = { [CSRF_HEADER]: '1' }
+const SHOTS = '/private/tmp/claude-501/-Users-potenlab-orca-workspaces-trina-ax-Trina-ax/b3b3f754-6c71-4fcc-bafd-879c933581a5/scratchpad/step2-shots'
+
+/** a chat of mine with one finished answer, shared with Bob (the mock's chats shared with people) */
+async function sharedChat(page: Page) {
+  const chat = (await (await page.request.post('/api/chats', { headers: H, data: {} })).json()) as { id: string }
+  expect((await page.request.post(`/api/chats/${chat.id}/messages`, { headers: H, data: { content: '시안 B와 C 중에 뭐가 나아?', clientMessageId: uuidv7() } })).status()).toBe(202)
+  await expect.poll(async () => ((await (await page.request.get(`/api/chats/${chat.id}`)).json()) as { runState: string }).runState).toBe('idle')
+  const subjects = [{ subjectType: 'user', subjectId: 'bob' }]
+  const p = (await (await page.request.post(`/api/chats/${chat.id}/audience/preview`, { headers: H, data: { subjects } })).json()) as { previewKey?: string }
+  expect((await page.request.put(`/api/chats/${chat.id}/audience`, { headers: H, data: { subjects, ...(p.previewKey ? { confirmKey: p.previewKey } : {}) } })).ok()).toBeTruthy()
+  const msgs = (await (await page.request.get(`/api/chats/${chat.id}/messages`)).json()) as { items: { id: string; role: string }[] }
+  return { chatId: chat.id, answerId: msgs.items.find((m) => m.role === 'assistant')!.id }
+}
+
+/** the answer's comments: its line (or 댓글 달기 on hover) on a computer, the long-press sheet's on a phone */
+async function openComments(page: Page, answer: ReturnType<Page['locator']>, phone: boolean) {
+  if (phone) {
+    const b = (await answer.locator('p').first().boundingBox())!
+    const at = { pointerType: 'touch', isPrimary: true, clientX: b.x + 12, clientY: b.y + Math.min(10, b.height / 2), bubbles: true }
+    await answer.locator('p').first().dispatchEvent('pointerdown', at)
+    await page.waitForTimeout(650)
+    await answer.locator('p').first().dispatchEvent('pointerup', at)
+    await page.waitForTimeout(450)
+    await page.getByTestId('answer-sheet-comment').click()
+  } else {
+    await answer.hover()
+    const line = answer.getByTestId('comment-line')
+    await (await line.count() ? line : answer.getByTestId('comment-add')).click()
+  }
+  await expect(page.getByTestId('comments-panel')).toBeVisible()
+}
+
+for (const [label, size] of [['1440', { width: 1440, height: 900 }], ['390', { width: 390, height: 844 }]] as const) {
+  test.describe(`${label}`, () => {
+    test.use({ viewport: size, ...(label === '390' ? { hasTouch: true, isMobile: true } : {}) })
+    test(`${label}: a project chat's answer in its room: a comment in the chat is in the room's thread; a reply there is in the chat's panel`, async ({ page }) => {
+      const phone = label === '390'
+      const shot = async (name: string) => { if (process.env.STEP2_SHOTS) await page.screenshot({ path: `${SHOTS}/${label}-${name}.png` }) }
+      await reset(page)
+      await signIn(page)
+      expect((await page.request.post('/__test/rooms', { data: { rooms: [...ROOMS, LAUNCH] } })).ok()).toBeTruthy()
+      const { chatId, answerId } = await sharedChat(page)
+      await page.goto(`/c/${chatId}`)
+      const answer = page.locator(`[data-message-id="${answerId}"]`)
+      await expect(answer).toBeVisible()
+      // a shared chat's answer: 대화방에 보내기 is in its ⋯ menu on a computer; a phone's long-press sheet in a shared chat
+      // has only 댓글 달기 · 복사 · 다시 만들기 (step 1's mockup), so there it goes by the same API the dialog calls
+      if (phone) {
+        const r = await page.request.post(`/api/chats/${chatId}/messages/${answerId}/share-to-room`, { headers: H, data: { roomId: PROJECT_ROOM, clientMessageId: uuidv7() } })
+        expect(r.ok()).toBeTruthy()
+        await page.reload()
+        await expect(answer).toBeVisible()
+      } else {
+        // (the hover bar and its menu redraw while the chat's comment and room reads land: open it again until the item
+        // is pressed and the dialog is up; a detached item is retried, never pressed twice once the dialog is there)
+        const dialog = page.getByRole('dialog', { name: '대화에 보내기' })
+        await expect(async () => {
+          if (await dialog.isVisible()) return
+          await page.keyboard.press('Escape')
+          await answer.hover()
+          await answer.getByRole('button', { name: '더 보기' }).click({ timeout: 2_000 })
+          await page.getByTestId('answer-sheet-share').click({ timeout: 2_000 })
+          await expect(dialog).toBeVisible({ timeout: 2_000 })
+        }).toPass({ timeout: 20_000 })
+        await dialog.getByTestId('share-room-option').filter({ hasText: '런칭' }).click()
+        await dialog.getByTestId('share-room-send').click()
+        await expect(dialog).toHaveCount(0)
+        await expect(page.getByTestId('toast').filter({ hasText: '런칭에 보냈어요' })).toHaveCSS('opacity', '1')
+      }
+      // no line of its own under the answer (#1368's is cut): the comments' line covers the talk
+      await expect(page.getByTestId('room-thread-line')).toHaveCount(0)
+      // a comment in the chat, the room's chip in the panel's head
+      await openComments(page, answer, phone)
+      const panel = page.getByTestId('comments-panel')
+      const chip = panel.getByTestId('comments-room-chip')
+      await expect(chip).toHaveText('런칭')
+      await panel.getByTestId('composer-input').click()
+      await page.keyboard.type('B안으로 가요')
+      await panel.getByTestId('send').click()
+      await expect(panel.getByTestId('people-message').last().getByTestId('people-text')).toContainText('B안으로 가요')
+      await page.mouse.move(1, size.height - 1)
+      await shot('chat-panel')
+      await audit(page, `chat comments with the room chip (${label})`)
+      // the chip: the room's thread, the card on top, the comment written in the chat under it
+      await chip.click()
+      await expect(page).toHaveURL(new RegExp(`/rooms/${PROJECT_ROOM}/t/`))
+      const thread = page.getByTestId('room-thread')
+      await expect(thread.getByTestId('thread-answer-card').getByTestId('room-shared-answer')).toBeVisible()
+      const inRoom = thread.getByTestId('comments-panel')
+      await expect(inRoom.getByTestId('people-message')).toHaveCount(1)
+      await expect(inRoom.getByTestId('people-text')).toContainText('B안으로 가요')
+      // a reply in the room's thread: a comment of the same answer
+      await inRoom.getByTestId('composer-input').click()
+      await page.keyboard.type('회의 때 확정해요')
+      const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/chats/${chatId}/people-messages`))
+      await inRoom.getByTestId('send').click()
+      expect((await sent).postDataJSON()).toMatchObject({ answerId })
+      await expect(inRoom.getByTestId('people-message')).toHaveCount(2)
+      await page.mouse.move(1, size.height - 1)
+      await expect(thread.locator('[class*="group-hover:opacity-100"]').first()).toHaveCSS('opacity', /^(0|1)$/)
+      await shot('room-thread')
+      await audit(page, `room thread of comments (${label})`)
+      // back in the chat: both comments under the answer
+      await thread.getByTestId('room-shared-answer-chat').click()
+      await expect(page).toHaveURL(new RegExp(`/c/${chatId}\\?answer=`))
+      await expect(answer.getByTestId('comment-line')).toContainText('댓글 2개')
+      await openComments(page, answer, phone)
+      await expect(page.getByTestId('comments-panel').getByTestId('people-text')).toHaveText(['B안으로 가요', '회의 때 확정해요'])
+      await shot('chat-both')
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width)
+    })
+  })
+}

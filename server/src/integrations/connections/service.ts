@@ -1047,10 +1047,11 @@ export class Integrations {
     // a program that ended by itself before it ever answered MCP's initialize is no connector: removed again, never left
     // as a broken one (a setup step pasted as a connector, `npx skills add …`, was saved as "skills" and exited, owner
     // 2026-12-10). Only the program's own exit counts: the server's own setup (program_unavailable), the count cap, a
-    // busy queue or a deadline (a cold npx download) keep the row with its reason, as before. One whose stderr names a
-    // key or a sign-in may be a real server that stopped on a missing or wrong key: kept too, with its reason
+    // busy queue or a deadline (a cold npx download) keep the row with its reason, as before. One whose stderr names
+    // one of its own setting names or a key problem in clear words (keyProblem) may be a real server that stopped on a
+    // missing or wrong key: kept too, with its reason
     const quit = checked.status !== 'connected' ? this.programs.quitBeforeMcp(id) : null
-    if (quit !== null && !KEYISH.test(quit)) {
+    if (quit !== null && !keyProblem(quit, names)) {
       const now = getRow(this.db, id)
       if (now) this.drop(now, viewer.id, { reason: 'not_a_connector' })
       this.forget(id)
@@ -2412,11 +2413,30 @@ function sitePage(url: string, reason: string): boolean {
   return (path === '/' || path === '') && /^(redirect(:\d+)?|not_mcp|http_status:(404|405))$/.test(reason)
 }
 
+/** Clear words of a key problem in a program's stderr (never a bare "token", "auth" or "log in": "Unexpected token" and
+ * "run `x auth login` first" are what a setup command prints; a 401 or 403 only after HTTP, status or code, or before
+ * Unauthorized or Forbidden: "added 401 packages" and "foo@1.403.0" are not). English only. */
+const KEY_PROBLEM = new RegExp([
+  String.raw`(?<![a-z0-9])api[ _-]?keys?\b`, // also OPENAI_API_KEY and invalid_api_key
+  String.raw`\bunauthori[sz]ed\b`,
+  String.raw`\bauthentication failed\b`,
+  String.raw`\bnot authenticated\b`,
+  String.raw`\b(missing|invalid|expired|wrong|bad|no) (api[ _-]?)?(token|key|credentials?)\b`,
+  String.raw`\b(token|key|credentials?) (is |are )?(missing|invalid|expired|required|not set)\b`,
+  String.raw`\b(http(\/[\d.]+)?|status|code)\W*40[13]\b`,
+  String.raw`\b40[13] (unauthorized|forbidden)\b`,
+].join('|'), 'i')
+/** An environment variable's name that ends in a key word (GITHUB_PERSONAL_ACCESS_TOKEN, OPENAI_API_KEY); upper case
+ * only, as a whole word */
+const KEY_NAME = /\b[A-Z][A-Z0-9_]*_(API_KEY|TOKEN|SECRET|KEY)\b/
+/** Did a program that exited before MCP's initialize stop on its key (createProgram keeps it): its stderr names one of
+ * the command's own setting or secret names, or says a key problem in clear words. */
+export function keyProblem(tail: string, names: readonly string[]): boolean {
+  return KEY_PROBLEM.test(tail) || KEY_NAME.test(tail) || names.some((n) => n.length >= 3 && new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(tail))
+}
+
 const instances = new WeakMap<AppContext, Integrations>()
 /** Dependencies come only from offline tests, never from HTTP or model input. */
-/** stderr words of a program that stopped on its key or sign-in (service.ts createProgram keeps such a program) */
-const KEYISH = /\b(api[ _-]?key|token|secret|credential|unauthori[sz]ed|forbidden|auth(entication|orization)?|log ?in|sign ?in|401|403)\b/i
-
 export function integrationsOf(ctx: AppContext, deps?: IntegrationDeps): Integrations {
   let svc = instances.get(ctx)
   if (!svc || deps) {

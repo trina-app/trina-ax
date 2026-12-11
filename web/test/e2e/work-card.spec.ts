@@ -3,8 +3,9 @@
 // marketing/report.md (the mock saves it for a question with "files"); who has it open: POST /__test/chat-viewers.
 // 1440: the card floats in the right margin, clear of the messages and the box, with the file, who is looking, and
 // "폴더에서 보기" opening Files at the folder; ⌄ folds it and the header button brings it back. 1280: no room, the header
-// button opens it as a popover. 390: never floating, the header icon opens a sheet. A chat only I see: no "who is
-// looking". Who has it open now also rings their faces in the header in green (me included, last), on a computer and on
+// button opens it as a popover. 390: never floating; a chat only I see opens it as a sheet from its header icon, a group
+// chat's phone header has none (plan docs/AGENTS/plan/*-chat-header-faces.md: its faces' rings say who is here). A chat only I see: no "who is looking". Who has it
+// open now also rings their faces among the header's faces of who sees it in green (me included), on a computer and on
 // a phone. "새 채팅으로" under an answer: a private chat whose top row leads back with "원래 채팅 ›".
 // SHOTS_DIR=<folder>: screenshots of each state.
 import AxeBuilder from '@axe-core/playwright'
@@ -36,9 +37,9 @@ async function chatWithFile(page: Page, o: { own?: boolean } = {}) {
   return { chatId: chat.id, answerId: msgs.items.find((m) => m.role === 'assistant')!.id }
 }
 const viewing = (page: Page, chatId: string, ids: string[]) => page.request.post('/__test/chat-viewers', { data: { chatId, ids } })
-/** the header's faces of who has the chat open now: Bob's and mine (Olga), both ringed in green, saying so on hover */
+/** the header's faces: Bob's and mine (Olga), both ringed in green as both have it open, saying so on hover */
 async function headerRings(page: Page) {
-  const faces = page.getByTestId('chat-header-here-face')
+  const faces = page.getByTestId('chat-header-face')
   await expect(faces).toHaveCount(2)
   for (const f of await faces.all()) {
     await expect(f).toHaveAttribute('data-here', '')
@@ -52,7 +53,7 @@ async function headerRings(page: Page) {
       return getComputedStyle(e).boxShadow.includes(ok)
     })).toBe(true)
   }
-  await expect(page.getByTestId('chat-header-here')).toContainText('지금 보고 있어요: Bob, Olga')
+  await expect(page.getByTestId('chat-header-open')).toContainText('지금 보고 있어요: Olga, Bob')
 }
 
 test.beforeEach(async ({ page }) => {
@@ -91,7 +92,8 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
     // only me: my own face and name (no ring in the header: my face alone says nothing there)
     await expect(card.getByTestId('work-card-only-me')).toHaveText(/Olga \(나\)$/)
-    await expect(page.getByTestId('chat-header-here')).toHaveCount(0)
+    await expect(page.getByTestId('chat-header-face')).toHaveCount(2)
+    await expect(page.locator('[data-testid="chat-header-face"][data-here]')).toHaveCount(0)
     // the list cannot be read: the section is left out, never "only you"
     await page.route('**/api/chats/*/viewers', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"code":"internal","message":"x"}}' }))
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
@@ -147,7 +149,7 @@ test('1280: no room beside the chat: the header button opens the card as a popov
 })
 
 for (const scheme of ['light', 'dark'] as const) {
-  test(`390 ${scheme}: never floating; the header icon opens the card as a sheet`, async ({ page }) => {
+  test(`390 ${scheme}: never floating; a group chat's header has the ringed faces and no work card button; a chat only I see opens it as a sheet`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme })
     await page.setViewportSize({ width: 390, height: 844 })
     await signIn(page)
@@ -156,14 +158,18 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.goto(`/c/${chatId}`)
     await expect(page.getByTestId('assistant-message').first()).toBeVisible()
     await expect(page.getByTestId('work-card')).toHaveCount(0)
-    // the phone's header: the two faces, ringed
+    // the phone's header: the two faces, ringed; no work card there, in the row or the ⋯ (plan *-chat-header-faces.md)
     await headerRings(page)
     await shot(page, `work-card-390-header-${scheme}`)
+    await expect(page.getByTestId('work-card-button')).toHaveCount(0)
+    // a chat only I see keeps its header button and sheet
+    const own = await chatWithFile(page, { own: true })
+    await page.goto(`/c/${own.chatId}`)
+    await expect(page.getByTestId('assistant-message').first()).toBeVisible()
     await page.getByTestId('work-card-button').click()
     const sheet = page.getByTestId('work-card-sheet')
     await expect(sheet).toBeVisible()
     await expect(sheet.getByTestId('work-card-file')).toContainText('report.md')
-    await expect(sheet.getByTestId('work-card-viewing')).toContainText('Bob')
     // its rows are big enough to tap
     expect((await sheet.getByTestId('work-card-file').boundingBox())!.height).toBeGreaterThanOrEqual(44)
     await audit(page, `work card 390 ${scheme}`)
@@ -192,5 +198,5 @@ test('1440: 새 채팅으로 under an answer makes a chat only I see, whose top 
   await shot(page, 'fork-back-1440')
   await back.click()
   await expect(page).toHaveURL(new RegExp(`/c/${chatId}$`))
-  await expect(page.getByTestId('chat-shared')).toBeVisible()
+  await expect(page.getByTestId('chat-header-people')).toBeVisible()
 })
