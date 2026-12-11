@@ -412,9 +412,9 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     // (a side chat is shared only with its room's people: docs/decisions/20261202-side-chat-share-room.md)
     : sideRoomId && shared && people ? t('chat.roomShare.who', { room: sideRoomName ?? t('chat.roomShare.thisRoom'), n: shared.audience })
     : !shared ? t('chat.whoMe') : shared.audienceHidden ? t('chat.sharedLabel') : t('projects.visibilityPeople', { n: shared.audience })
-  // who sees it, opened from the header (the words or faces). A phone's people mark opens it only for a chat shared with
-  // people and groups: its Share dialog lists them and has 나가기; a shared project chat's read-only members dialog offers
-  // nothing to do there, so its mark stays a plain mark
+  // who sees it, opened from the header (the words or faces; a phone: its people mark, for every shared chat, since a
+  // phone shows no "shared by" line): a chat shared with people and groups opens its Share dialog (who started it, who
+  // sees it, 나가기), a shared project chat its members
   const openWho = people && !chat?.deletedAt ? () => openChatShare(chat!) : projectChat && project ? () => setMembers(true) : undefined
   // a group chat's faces in the header (a computer and a phone): a project's people, else the people who see the chat
   // (GET …/mention-people) and me, each with the people directory's photo (never only a letter for someone who has one). They replace the
@@ -903,7 +903,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   /** "댓글로 남길까요?" above the box: the words as a comment under the answer whose comments are open (the chat's own
    * when those are), else under the newest answer; its toast's "View" opens that answer's comments */
   const commentFromBox = (text: string, clear: () => void) => {
-    const open = commentsFor === 'chat' ? null : commentsFor && messages.some((m) => m.id === commentsFor) ? commentsFor : undefined
+    const open = commentsFor === 'chat' ? null : commentsFor && messages.some((m) => m.id === commentsFor && m.role === 'assistant' && !m.local && !m.withheld) ? commentsFor : undefined
     const under = postComment(text, [], open)
     if (under === undefined) return
     clear()
@@ -1222,7 +1222,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
           {chat && !chat.deletedAt && groupView && <ChatNotifyMark chat={chat} />}
           {/* (a phone with the Share icon at the right: that one people icon, not a second one here; a group chat: its
               faces say it) */}
-          {shared && !groupView && !(phone && onShare) && <SharedChatMark audience={shared.audience} hidden={!!shared.audienceHidden} />}
+          {shared && !groupView && !(phone && onShare) && <SharedChatMark audience={shared.audience} hidden={!!shared.audienceHidden} {...(phone && openWho ? { onOpen: openWho } : {})} />}
           {/* a chat only I see in a team project: its lock, where a shared one has its people (QA TC-1068) */}
           {!shared && chat && privateInTeamProject(chat, project) && <PrivateChatMark />}
           {sharedBy && !phone && <SharedByLine by={sharedBy} />}

@@ -8816,6 +8816,7 @@ export const en: Record<MessageKey, string> = {
   "chat.comments.placeholderLatest": "Add a comment · on the latest answer",
   "chat.comments.chat": "{n, plural, one {# chat comment} other {# chat comments}}",
   "chat.comments.onChat": "Comments on this chat",
+  "chat.comments.onAnswer": "{ai}'s answer",
   "chat.comments.all": "Comments in this chat",
   "chat.comments.allEmpty": "No comments yet.",
   "chat.comments.none": "No comments yet. Leave the first one.",

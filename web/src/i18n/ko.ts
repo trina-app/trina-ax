@@ -8813,6 +8813,7 @@ export const ko = {
   "chat.comments.placeholderLatest": "댓글 달기 · 최근 답에 달려요",
   "chat.comments.chat": "채팅 댓글 {n}개",
   "chat.comments.onChat": "이 채팅에 단 댓글",
+  "chat.comments.onAnswer": "{ai}의 답",
   "chat.comments.all": "이 채팅의 댓글",
   "chat.comments.allEmpty": "아직 댓글이 없어요.",
   "chat.comments.none": "아직 댓글이 없어요. 첫 댓글을 남겨 보세요.",

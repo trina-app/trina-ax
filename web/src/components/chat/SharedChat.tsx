@@ -27,12 +27,22 @@ export function SharedIcon({ className }: { className?: string }) {
   return <Users size={14} role="img" aria-label={t('chat.sharedLabel')} className={clsx('shrink-0', className)} data-testid="shared-icon" />
 }
 
-/** The chat header's mark: the icon, with how many people see the chat as its tooltip. Not in a group chat (shared with
- * someone else): its header shows their faces instead (pages/Chat.tsx). */
-export function SharedChatMark({ audience, hidden = false }: { audience: number; hidden?: boolean }) {
+/** The chat header's mark: the icon, with how many people see the chat as its tooltip. `onOpen`: a phone, where a group
+ * chat has no who-sees line under its box (docs/decisions/20261210-group-chat-no-who-sees-line.md) and the header has no
+ * Share for this person, in a chat shared with people and groups: the mark opens its Share dialog (who sees it and
+ * 나가기), a 44 px button. Anywhere else it stays a plain mark. */
+export function SharedChatMark({ audience, hidden = false, onOpen }: { audience: number; hidden?: boolean; onOpen?: () => void }) {
   const t = useT()
   // (a chat shared with a group, to someone who is not told how many: "Shared chat")
   const label = hidden ? t('chat.sharedLabel') : t('chat.shared', { n: audience })
+  if (onOpen)
+    return (
+      <Tooltip label={label}>
+        <button type="button" aria-label={label} onClick={onOpen} className="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-ink" data-testid="chat-shared">
+          <Users size={15} aria-hidden />
+        </button>
+      </Tooltip>
+    )
   return (
     <Tooltip label={label}>
       <span role="img" aria-label={label} className="inline-flex shrink-0 items-center rounded-md p-1 text-muted" data-testid="chat-shared">
@@ -48,16 +58,16 @@ export function SharedChatMark({ audience, hidden = false }: { audience: number;
 export const sharedByOf = (chat: Partial<Pick<Chat, 'shared'>> | null | undefined, me: string): UserRef | null =>
   chat?.shared?.kind === 'people' && chat.shared.by.id !== me ? chat.shared.by : null
 
-/** The chat header's "Shared by {name}" with their face: after the title on a computer, a second muted line under it on
- * a phone (`line`: 4px under the compact title, in a 56px bar; taps pass through to the title's 44px tap box). */
-export function SharedByLine({ by, line = false }: { by: UserRef; line?: boolean }) {
+/** The chat header's "Shared by {name}" with their face, after the title (a computer; a phone's people mark opens who
+ * sees it instead) */
+export function SharedByLine({ by }: { by: UserRef }) {
   const t = useT()
   const face = useFaceOf()(by)
   const name = useNameOf()(by) ?? by.name
   const words = t('chat.sharedBy', { name })
   return (
-    <span title={words} className={clsx('flex min-w-0 items-center gap-1.5 text-muted', line ? 'pointer-events-none mt-1 max-w-full justify-center px-1.5 text-xs' : 'shrink-[3] pl-1 text-sm')} data-testid="chat-shared-by">
-      <Avatar user={{ ...face, name }} size={line ? 14 : 18} />
+    <span title={words} className="flex min-w-0 shrink-[3] items-center gap-1.5 pl-1 text-sm text-muted" data-testid="chat-shared-by">
+      <Avatar user={{ ...face, name }} size={18} />
       <span className="truncate">{words}</span>
     </span>
   )

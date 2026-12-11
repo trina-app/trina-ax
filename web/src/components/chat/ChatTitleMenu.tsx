@@ -33,7 +33,7 @@ import { useForkItems } from './forkItems'
 
 type MenuChat = Pick<Chat, 'projectId'> & Partial<Pick<Chat, 'id' | 'title' | 'shared' | 'confidential' | 'deletedAt' | 'pinnedAt' | 'sideRoomId' | 'schedule' | 'muted' | 'notifyLevel' | 'forkParents'>>
 
-export function ChatTitleMenu({ chat, title, compact, more, linkInShare = false, onComments, onPin, onNotify, onMute, onRename, onMove, onDelete, onFork, onDetach, onHide, onLeave, whoSees, onRoom, onWorkCard }: { chat: MenuChat; title: string; compact?: boolean
+export function ChatTitleMenu({ chat, title, more, linkInShare = false, onComments, onPin, onNotify, onMute, onRename, onMove, onDelete, onFork, onDetach, onHide, onLeave, whoSees, onRoom, onWorkCard }: { chat: MenuChat; title: string
   /** a phone's group chat: the header's ⋯ opens this menu, the title is plain words (components/TitleMenu.tsx `more`) */
   more?: { request: number; back: () => void }
   /** that ⋯'s "볼 수 있는 사람 · N명" (the Share dialog with 나가기, or a project's members), its project's chat room and
@@ -83,5 +83,5 @@ export function ChatTitleMenu({ chat, title, compact, more, linkInShare = false,
         {title}
       </h1>
     )
-  return <TitleMenu name={title} heading="chat-title" testId="chat-menu" items={items} compact={compact} {...(more ? { more } : {})} />
+  return <TitleMenu name={title} heading="chat-title" testId="chat-menu" items={items} {...(more ? { more } : {})} />
 }

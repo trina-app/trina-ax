@@ -21,10 +21,10 @@ export interface TitleMenuItem {
 }
 
 /** heading: the name is the page's heading (the chat screen), with this test id; the menu itself stays outside it.
- * compact: the button only as tall as its text, its 44px tap box from touch-hit. `more`: a phone whose header has a ⋯
+ * `more`: a phone whose header has a ⋯
  * of its own (a group chat's: pages/Chat.tsx): the name is plain words, and the ⋯ opens this sheet (`more.request`
  * counts up; the keyboard goes back to `more.back` when it closes). */
-export function TitleMenu({ name, items, testId, heading, compact = false, more }: { name: string; items: TitleMenuItem[]; testId: string; heading?: string; compact?: boolean; more?: { request: number; back: () => void } }) {
+export function TitleMenu({ name, items, testId, heading, more }: { name: string; items: TitleMenuItem[]; testId: string; heading?: string; more?: { request: number; back: () => void } }) {
   const phone = useMediaQuery('(max-width: 767.98px)')
   // a phone's sheet: opened as a click would, the keyboard back on the name when it closes
   const [sheet, setSheet] = useState(0)
@@ -65,7 +65,7 @@ export function TitleMenu({ name, items, testId, heading, compact = false, more 
       aria-expanded={phone ? undefined : open}
       aria-current="page"
       onClick={() => (phone ? setSheet((n) => n + 1) : setOpen((v) => !v))}
-      className={clsx('flex max-w-full min-w-0 items-center gap-1 rounded-md px-1.5 hover:bg-hover', compact ? 'touch-hit' : 'py-1 max-md:min-h-11')}
+      className={clsx('flex max-w-full min-w-0 items-center gap-1 rounded-md px-1.5 hover:bg-hover', 'py-1 max-md:min-h-11')}
       data-testid={testId}
     >
       <span className="truncate" title={name}>{name}</span>

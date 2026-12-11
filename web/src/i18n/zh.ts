@@ -8739,6 +8739,7 @@ export const zh: Record<MessageKey, string> = {
   "chat.comments.placeholderLatest": "评论 · 发在最新回答下",
   "chat.comments.chat": "{n, plural, one {#条对话评论} other {#条对话评论}}",
   "chat.comments.onChat": "对此对话的评论",
+  "chat.comments.onAnswer": "{ai} 的回答",
   "chat.comments.all": "此对话的评论",
   "chat.comments.allEmpty": "还没有评论。",
   "chat.comments.none": "还没有评论。来写第一条吧。",
