@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-10 23:56
 - Branch: `feat/answer-to-room-thread` (PR #1368, on top of step 1 #1371)
-- Status: in progress
+- Status: done
 - Where: server/ + shared/ + web/ (Trina AX core, public repo). Why: chat, rooms and the AI's context are core.
 - Version impact: minor (a visible change in how an answer sent to a project's room is talked about; additive migration)
 
@@ -45,4 +45,8 @@ typecheck, check:prepush, chrome:check, security + unit tests, permission-matrix
 
 ## Result
 
-(to fill in)
+Built as planned on PR #1368 (decision: docs/decisions/20261211-answer-comments-room-thread.md). Differences:
+- The room's thread panel draws step 1's own CommentsPanel (its head and the card given), so the room shows exactly what
+  the chat's panel shows, live by the chat's events.
+- On a phone, step 1's long-press sheet in a shared chat has no "대화방에 보내기" (its mockup); the phone e2e sends by API.
+- The Chrome extension moved to 0.16.16 (dev took 0.16.15). Migration 488 is still free on dev (489 is step 1's).
