@@ -135,12 +135,13 @@ export function NewChatComposer({ projectId, folderId = null, project, onMembers
   }
 
   const fromProjects = useRailHere() === 'projects'
-  const onSend = async (text: string, attachments: Attachment[], provenance: Provenance) => {
+  // `uploads`: files still uploading, handed over by the box (the message is posted once they are up)
+  const onSend = async (text: string, attachments: Attachment[], provenance: Provenance, _plain?: string, uploads?: string[]) => {
     const pending = draftChatIfAny(me.user.id, draftId)
     const chatId = pending ? await pending : null
     // never a private question into a shared draft chat: the switch shows the draft's state, and this checks it again
     if (chatId && team && onlyMe && draftChatShared(me.user.id, draftId) !== false) throw new Error('draft chat is shared')
-    const r = await send({ chatId, content: text, provenance, attachments, author: { id: me.user.id, name: me.user.name }, projectId, engine: engine.engine, model: engine.model, ...(engine.effort ? { effort: engine.effort } : {}), ...(privateNow ? { private: true } : {}) })
+    const r = await send({ chatId, content: text, provenance, attachments, author: { id: me.user.id, name: me.user.name }, projectId, engine: engine.engine, model: engine.model, ...(engine.effort ? { effort: engine.effort } : {}), ...(privateNow ? { private: true } : {}), ...(uploads?.length ? { uploads } : {}) })
     forgetDraftChat(me.user.id, draftId)
     // the next new chat here starts shared again
     setOnlyMe(false)
@@ -166,6 +167,7 @@ export function NewChatComposer({ projectId, folderId = null, project, onMembers
       ensureChat={ensureChat}
       running={false}
       onSend={onSend}
+      sendWhileUploading
       onStop={async () => {}}
       engine={engine}
       onEngine={choose ? setEngine : undefined}
