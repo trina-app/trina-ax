@@ -130,9 +130,9 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(b.getByTestId('chat-shared-by')).toHaveCount(0)
       await oneBar(b)
       await shots(b, `sharer-project-${vp.name}`)
-      // a phone (no "shared by" line anywhere): the header's people mark still opens who sees it
+      // a phone (no "shared by" line anywhere): the header's faces (a group chat) or people mark still open who sees it
       if (vp.phone) {
-        const mark = b.getByTestId('chat-bar').locator('[data-testid="chat-shared"], [data-testid="chat-share"]').first()
+        const mark = b.getByTestId('chat-bar').locator('[data-testid="chat-header-open"], [data-testid="chat-shared"], [data-testid="chat-share"]').first()
         await expect(mark).toBeVisible()
         await mark.click()
         // a shared project chat: its project's members (the chat's people)
