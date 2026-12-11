@@ -20,7 +20,8 @@ In:
   members).
 - Phone: title, faces, ⋯. The ⋯ holds 이 채팅의 댓글, the notify level, who sees it (and its 나가기), the project's
   room and the work card, with the menu's other items. The bell-off mark stays only when notifications are off.
-- The "~님이 공유" line under the title goes (the who-sees dialog names who shared it).
+- The "~님이 공유" line on a phone: removed by fix/comments-polish (#1375), merged into this branch; the computer's
+  line after the title stays.
 - The faces use the people directory's photos (never letters for someone with a photo).
 
 Out: private chats (unchanged), a room's side chat, the notify levels drawn inline in the sheet (the ⋯'s "알림" still
@@ -30,7 +31,7 @@ opens the level menu).
 
 1. Chat.tsx: one face list for a group chat (a project's people, or the chat's people from GET …/mention-people plus
    me), photos from the people directory; the header's who-sees is that stack on a computer and a phone.
-2. Drop SharedChatMark and SharedByLine from a group chat's header; on a phone drop Share, the room icon and the work
+2. Drop SharedChatMark from a group chat's header; on a phone drop Share, the room icon and the work
    card button there and offer them in the ⋯ (TitleMenu gets a ⋯ trigger).
 3. e2e: share-chat-people, shared-project-chats, group-chat updated; a 390 check of the ⋯ and 나가기.
 
