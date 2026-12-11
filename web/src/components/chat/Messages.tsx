@@ -982,7 +982,7 @@ export function AssistantMessage({
   return (
     <div className={clsx('group', press.box)} data-testid="assistant-message" data-message-id={m.id} data-status={m.status} aria-busy={streaming} data-selecting={press.selecting ? '' : undefined} {...press.bind}>
       {/* the model that answered is the sheet's title */}
-      <MessageActionSheet signal={press.signal} actions={sheetActions} title={answeredBy ?? undefined} testId="side-message-menu" />
+      <MessageActionSheet signal={press.signal} request={press.request} actions={sheetActions} title={answeredBy ?? undefined} testId="side-message-menu" />
       <div className="min-w-0 text-reading">
         {switchedFrom && m.engine && (
           <div className="mb-3 flex items-center gap-2 text-xs text-faint">
@@ -1143,8 +1143,8 @@ export function AssistantMessage({
                 <SendHere chatId={chatId} answerId={m.id} roomId={sendHere!.roomId} target={sendHere!.target} onView={sendHere!.onView} />
               </span>
             )}
-            {/* a phone (a touch screen under 768px): the row is 복사 and a ⋯ that opens the long-press sheet (the rest of the
-                actions, 텍스트 선택, the model's name as its title); a computer keeps every action in the row (UX picks 12-11) */}
+            {/* a phone (a touch screen under 768px): the row is Copy and a ⋯ that opens the long-press sheet (the rest of the
+                actions, Select text, the model's name as its title); a computer keeps every action in the row (UX picks 12-11) */}
             <MessageActions layout="row" actions={rowMore} className={clsx('flex items-center gap-1 max-md:gap-0 md:contents', IN_SHEET)} testId="answer-actions-tap-more" />
             {!inSheet && sheetActions.length > copyAction.length && (
               <span className="hidden max-md:pointer-coarse:contents">

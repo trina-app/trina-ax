@@ -146,7 +146,9 @@ test.describe('a phone (390 px)', () => {
   test('the picker is a bottom sheet with the note and 보내기 at its foot', async ({ page }) => {
     await start(page)
     await ask(page, 'sources 이번 분기 매출은 어디서 보면 돼?')
-    await page.getByTestId('share-to-room').click()
+    // a phone's row is 복사 and ⋯: 대화에 보내기 is in the sheet ⋯ opens (docs/decisions/20261212-ux-cuts-chat.md)
+    await page.getByTestId('answer-actions-more').last().tap()
+    await page.getByTestId('answer-sheet-share').click()
     const dialog = page.getByRole('dialog', { name: '대화에 보내기' })
     await expect(dialog.getByTestId('share-room-option')).toHaveCount(2)
     const box = (await dialog.boundingBox())!
