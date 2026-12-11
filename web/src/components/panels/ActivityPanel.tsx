@@ -261,7 +261,8 @@ export function ActivityPanel() {
   const isOpen = (item: InboxNotification) => openId !== null && openId === item.id
 
   const shown = newestFirst((items ?? []).filter((x) => inChip(x, chip)))
-  const unreadIn = (c: ActivityChip) => (items ?? []).some((x) => !x.readAt && inChip(x, c))
+  // a filter's dot: the server's count of it (the rail's number reads the same) or a loaded row of it still unread
+  const unreadIn = (c: ActivityChip) => (c === 'calls' && calls > 0) || (items ?? []).some((x) => !x.readAt && inChip(x, c))
   // under their day (오늘, 어제, a date: as Drive's Activity); the same words on the same day are one row (opening it
   // reads them all); a conversation's row never folds
   const days = byDay(shown, rowTime, (iso) => localDay(new Date(iso))).map((d) => ({
@@ -272,7 +273,7 @@ export function ActivityPanel() {
     <NoticeRow key={item.id} item={item} times={more.length + 1} unreadMore={more.some((x) => !x.readAt)} open={isOpen(item)} onOpen={() => { read(item); more.forEach(read) }} />
   )
   const empty = !!items && !shown.length
-  const canMarkAll = chip === 'all' ? unread > 0 : calls > 0 || unreadIn('calls')
+  const canMarkAll = chip === 'all' ? unread > 0 : unreadIn('calls')
   return (
     <PanelFrame
       title={t('inbox.title')}
@@ -393,8 +394,10 @@ function ConversationRow({ item, open, onOpen }: { item: InboxNotification; open
       name={where ? <bdi data-testid="activity-panel-where">{where}</bdi> : <bdi data-testid="activity-panel-who">{who}</bdi>}
       nameEnd={<time dateTime={at}>{timeOfDay(at, locale)}</time>}
       nameTestId="activity-panel-text"
+      // (one unread look for every row, QA 12-11: the first line semibold in ink and the dot; the second line keeps the
+      // meta's colour, read or not, as a notice's time does)
       meta={
-        <span className={unread ? 'text-ink' : 'text-muted'}>
+        <span>
           {where && <><bdi data-testid="activity-panel-who">{who}</bdi>{line ? ': ' : null}</>}
           {line ? <bdi data-testid="activity-panel-line">{line}</bdi> : null}
         </span>

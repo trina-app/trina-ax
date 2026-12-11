@@ -73,7 +73,14 @@ test('someone joined a project I am in (docs/DECISIONS.md "Project contents only
   expect(text(joined({ name: 'Bo', project: acme, you: true, by: 'Dana' }))).toBe("Dana님이 &#x27;Acme launch&#x27; 프로젝트에 나를 추가했어요.")
   expect(text(joined({ name: 'Bo', project: acme, you: true, by: 'Dana' }), 'en')).toBe('Dana added you to &#x27;Acme launch&#x27;.')
   expect(text(joined({ name: 'Bo', project: acme, you: true, by: null }), 'en')).toBe('You were added to &#x27;Acme launch&#x27;.')
-  expect(text(joined({ name: 'Bo', project: null, you: true, by: 'Dana' }), 'en')).toBe('You were added to a project.')
+  // a project I no longer see (QA 12-11: "프로젝트에 추가됐어요." named nothing): who added me, and the project's name as it
+  // was when I was let in (projectName, no link); only with neither the plain line
+  expect(text(joined({ name: 'Bo', project: null, you: true, by: 'Dana' }), 'en')).toBe('Dana added you to a project.')
+  expect(text(joined({ name: 'Bo', project: null, you: true, by: 'Dana' }))).toBe('Dana님이 프로젝트에 나를 추가했어요.')
+  expect(text(joined({ name: 'Bo', project: null, you: true, by: 'Dana', projectName: 'Acme launch' }))).toBe("Dana님이 &#x27;Acme launch&#x27; 프로젝트에 나를 추가했어요.")
+  expect(text(joined({ name: 'Bo', project: null, you: true, by: null, projectName: 'Acme launch' }))).toBe("&#x27;Acme launch&#x27; 프로젝트에 추가됐어요.")
+  expect(noticeLink(joined({ name: 'Bo', project: null, you: true, by: null, projectName: 'Acme launch' }))).toBeNull()
+  expect(text(joined({ name: 'Bo', project: null, you: true, by: null }), 'en')).toBe('You were added to a project.')
   // an older server without the details: the line of its kind
   expect(text(notice({ eventType: 'project.joined', code: 'project.joined', link: null, chatId: null, outcome: null }), 'en')).toBe('Someone joined a project.')
   expect(noticeLink(joined({ name: 'Dana', project: acme }))).toEqual({ to: '/projects/p1', testId: 'notification-project-link' })

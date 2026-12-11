@@ -147,7 +147,8 @@ function MarkWords({ mark, item }: { mark: RailMark; item: RailItem }) {
   if (!mark) return null
   const words =
     mark.kind === 'ask' ? (item === 'ai' ? t('rail.aiWaiting', { ai: aiName(t) }) : t('marker.card'))
-    : mark.kind === 'dot' ? t('marker.new')
+    // (알림's dot: unread notices that do not call me, never "a new answer" nor a number: QA 12-11)
+    : mark.kind === 'dot' ? t(item === 'activity' ? 'feed.otherUnread' : 'marker.new')
     : item === 'chats' ? t('rail.unreadRooms', { n: mark.n }) : item === 'projects' ? t('rail.unreadProjects', { n: mark.n }) : t('feed.callsUnread', { count: mark.n })
   return <span className="sr-only" data-testid={`rail-${item}-mark-words`}>, {words}</span>
 }

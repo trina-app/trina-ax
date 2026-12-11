@@ -7,21 +7,23 @@ import { useT } from '../../i18n'
 import { IconButton } from '../ui'
 
 /** `closeX`: the ✕ at every width, never the phone's ‹. `testIds`: the prefix of its test ids ("thread", "chat-thread") */
-export function ThreadHead({ where, onClose, closeX = false, testIds, whereTestId }: { where: string; onClose: () => void; closeX?: boolean; testIds: string; whereTestId: string }) {
+export function ThreadHead({ where, onClose, closeX = false, testIds, whereTestId, comments = false }: { where: string; onClose: () => void; closeX?: boolean; testIds: string; whereTestId: string; comments?: boolean }) {
   const t = useT()
+  // an answer card's thread is its comments: "댓글", as in the chat (QA 12-11)
+  const close = t(comments ? 'chat.comments.close' : 'rooms.closeThread')
   return (
     // the ✕ keeps the same 16 px from the right edge as the replies and the reply box
     <div className={clsx('flex h-12 shrink-0 items-center gap-1 border-b border-line', closeX ? 'pr-2 pl-4 md:px-4' : 'px-2 max-md:pl-0.5 md:px-4')}>
       {!closeX && (
-        <IconButton tip label={t('rooms.closeThread')} onClick={onClose} className="touch-hit p-3 md:hidden" data-testid={`${testIds}-back`}>
+        <IconButton tip label={close} onClick={onClose} className="touch-hit p-3 md:hidden" data-testid={`${testIds}-back`}>
           <ChevronLeft size={20} aria-hidden />
         </IconButton>
       )}
       <h2 className="flex min-w-0 flex-1 items-baseline gap-2">
-        <span className="shrink-0 text-title-sm font-semibold text-ink">{t('rooms.thread')}</span>
+        <span className="shrink-0 text-title-sm font-semibold text-ink">{t(comments ? 'chat.comments.title' : 'rooms.thread')}</span>
         <span className="truncate text-xs text-faint" data-testid={whereTestId}>{where}</span>
       </h2>
-      <IconButton tip label={t('rooms.closeThread')} onClick={onClose} className={clsx('touch-hit', !closeX && 'max-md:hidden')} data-testid={`${testIds}-close`}>
+      <IconButton tip label={close} onClick={onClose} className={clsx('touch-hit', !closeX && 'max-md:hidden')} data-testid={`${testIds}-close`}>
         <X size={16} aria-hidden />
       </IconButton>
     </div>
