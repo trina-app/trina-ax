@@ -82,7 +82,7 @@ test('Settings › AI browser: "모든 프로필에서 사이트 묻지 않기" 
   const every = page.getByTestId('chrome-all-profiles-switch')
   await expect(every).not.toBeChecked()
   await expect(rows.first().getByTestId('chrome-link-summary')).toHaveText('사이트마다 묻기')
-  await expect(rows.nth(1).getByTestId('chrome-link-summary')).toHaveText('사이트마다 묻기 · 1개')
+  await expect(rows.nth(1).getByTestId('chrome-link-summary')).toHaveText('사이트마다 묻기 · 1개 허용')
   await page.getByTestId('chrome-all-profiles').locator('label').filter({ has: every }).click()
   await expect(every).toBeChecked()
   // every profile: all sites, said on each row, and "ask" is not a choice on its page now
@@ -130,7 +130,7 @@ test('Settings › AI browser: one compact row per profile in every state; a row
   await expect(rows.first().getByTestId('chrome-link-account')).toHaveText('mina@example.com · Chrome on Mac')
   // each row says its setting in words (no control in the list)
   await expect(page.locator('[data-testid="chrome-link-row"] select, [data-testid="chrome-link-row"] input')).toHaveCount(0)
-  await expect(rows.first().getByTestId('chrome-link-summary')).toHaveText('사이트마다 묻기 · 1개')
+  await expect(rows.first().getByTestId('chrome-link-summary')).toHaveText('사이트마다 묻기 · 1개 허용')
   await expect(rows.nth(1).getByTestId('chrome-link-summary')).toHaveText('모든 사이트 허용')
   await expect(rows.nth(2).getByTestId('chrome-link-summary')).toHaveText('연결 안 됨')
   await expect(rows.nth(2).getByTestId('chrome-link-account')).toHaveText('마지막 사용 3시간 전 · Edge on Mac')
