@@ -298,7 +298,8 @@ test('a Hangul file opens as pages in the viewer and the panel while the HWP pre
   await expect(img).not.toHaveAttribute('src', first!)
   expect(asked).toEqual(['?page=1', '?page=1', '?page=2'])
   // the panel's download is the room file's
-  const [d] = await Promise.all([page.waitForEvent('download'), panel(page).getByRole('button', { name: '내려받기', exact: true }).first().click()])
+  await panel(page).getByTestId('file-panel-more').click()
+  const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: '내려받기', exact: true }).click()])
   expect(isRoomDownload(d, 601)).toBe(true)
   if (shots) {
     await panel(page).getByRole('button', { name: '닫기' }).click()
