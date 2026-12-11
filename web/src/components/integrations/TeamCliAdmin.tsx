@@ -10,6 +10,7 @@
 //   install), version (Update when the catalog's differs), who may use it (Change), the last run, Test (the check
 //   command's cleaned output), Replace token (tried with the check command before it is saved), Remove (a confirm).
 // Left out on purpose: the last 50 runs (the audit screen has every run), the allowed commands list, sizes.
+import { destructive } from '../../lib/destructive'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Check, ExternalLink, Loader2, Plus, TriangleAlert } from 'lucide-react'
@@ -19,7 +20,7 @@ import { canSeal, sealSecret } from '../../lib/seal'
 import { formatDateTime } from '../../lib/format'
 import { aiName } from '../../lib/tabs'
 import { useLocale, useT, type MessageKey } from '../../i18n'
-import { Button, Field, confirmDialog, inputCls } from '../ui'
+import { Button, Field, inputCls } from '../ui'
 import { AppDetail } from './AppDetail'
 import { AccessPicker, TEAM_DEFAULT_ACCESS } from './IntegrationDialog'
 import { ConnectionRow, connectionLogo } from './ConnectionRow'
@@ -274,14 +275,17 @@ export function TeamCliToolPage({ cli, x, groups, users, me }: { cli: TeamCli; x
     void cli.reload()
   })
   const saveWho = () => run('who', async () => { cli.replace(await api.call(API.setTeamCliAccess, { params, body: { access } })); setEditWho(false) })
+  // through the one destructive path (lib/destructive.ts): its confirm stays, because removing deletes the team's sealed
+  // token and every person's Always for the tool, which no undo can bring back
   const remove = async () => {
-    if (!(await confirmDialog({ title: t('teamCli.removeTitle', { name: x.name }), body: t('teamCli.removeBody', { vendor: x.vendor }), confirm: t('teamCli.remove'), danger: true }))) return
-    await run('remove', async () => {
-      await api.call(API.removeTeamCliTool, { params })
-      cli.drop(x.id)
-      toast({ level: 'success', text: t('teamCli.removed', { name: x.name }) })
-      navigate('/admin/connectors')
-    })
+    setBusy('remove'); setError(null)
+    try {
+      await destructive({
+        confirm: { title: t('teamCli.removeTitle', { name: x.name }), body: t('teamCli.removeBody', { vendor: x.vendor }), confirm: t('teamCli.remove') },
+        run: async () => { await api.call(API.removeTeamCliTool, { params }); return true },
+        done: () => { cli.drop(x.id); navigate('/admin/connectors'); return { text: t('teamCli.removed', { name: x.name }), level: 'success' } },
+      })
+    } catch (e) { setError(refusalText(t, e, locale)) } finally { setBusy(null) }
   }
   const newer = !!x.catalogVersion && x.catalogVersion !== x.version
   const working = x.state === 'installing' || x.state === 'removing'

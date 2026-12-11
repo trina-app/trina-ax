@@ -310,7 +310,7 @@ step the person starts; scheduled runs never reach them. "hidden for guests" mea
 | `ui.admin.plugins.remove` | `web/src/pages/admin/Plugins.tsx:265` | Remove a plugin. | Remove {name}? / {name}을(를) 제거할까요? | Remove / Cancel | none | n/a | n/a | admin only | irreversible | OK |
 | `ui.admin.skillManagers.remove` | `web/src/pages/admin/SkillManagers.tsx:221` | Take a skill manager's write access off. | Remove {name}? / {name}: 고칠 수 있는 사람에서 뺄까요? | Remove / Cancel | none | n/a | n/a | admin only | other:access | OK |
 | `ui.admin.slack.remove` | `web/src/pages/admin/Slack.tsx:218` | Remove the Slack connection. | Remove the Slack connection? / Slack 연결을 삭제할까요? | Remove Slack / Cancel | none | n/a | n/a | admin only | irreversible | OK |
-| `ui.admin.teamCli.remove` | `web/src/components/integrations/TeamCliAdmin.tsx:268` | Admin › Connected apps › a CLI tool's page › Remove: its token, install and everyone's Always for it go. | Remove {name}? / {name}을(를) 삭제할까요? (`teamCli.removeTitle`) | Remove / Cancel | none | n/a | n/a | admin only | irreversible | OK |
+| `ui.admin.teamCli.remove` | `web/src/components/integrations/TeamCliAdmin.tsx` (through `web/src/lib/destructive.ts`) | Admin › Connected apps › a CLI tool's page › Remove: its token, install and everyone's Always for it go. | Remove {name}? / {name}을(를) 삭제할까요? (`teamCli.removeTitle`) | Remove / Cancel | none | n/a | n/a | admin only | irreversible | OK |
 | `ui.admin.system.askCleanup` | `web/src/pages/admin/System.tsx:439` | Storage › ask the heaviest users to clean up. | Ask people to clean up? / 파일 정리를 요청할까요? | Ask / Cancel | none | n/a | n/a | admin only | sends-to-others | OK |
 | `ui.admin.system.changeMode` | `web/src/pages/admin/System.tsx:683` | Change the server connection mode; password again. | Change connection / 연결 방식 바꾸기 | Save / Cancel | none | n/a | n/a | admin only | security | OK |
 | `ui.admin.system.connectedRemove` | `web/src/pages/admin/System.tsx:762` | Disconnect a connected folder. | Disconnect folder / 연결 끊기 (`connected.removeTitle`) | Disconnect / Cancel | none | n/a | n/a | admin only | irreversible | OK |
@@ -565,7 +565,6 @@ lines than the row fails the test; fewer passes.
 | `web/src/components/integrations/GoogleSignInRow.tsx` | 1 | `ui.gsign.remove` |
 | `web/src/components/integrations/IntegrationRow.tsx` | 1 | `ui.conn.delete` |
 | `web/src/components/integrations/RequestDialog.tsx` | 1 | `ui.conn.requestWithdraw` |
-| `web/src/components/integrations/TeamCliAdmin.tsx` | 1 | `ui.admin.teamCli.remove` |
 | `web/src/components/integrations/TemplatesView.tsx` | 1 | `ui.conn.templateDelete` |
 | `web/src/components/nav/SidebarSections.tsx` | 1 | `ui.nav.sectionDelete` |
 | `web/src/components/onboarding/TeamLinkPanel.tsx` | 1 | `ui.team.linkRevoke` |
@@ -585,7 +584,7 @@ lines than the row fails the test; fewer passes.
 | `web/src/components/settings/PushNotifications.tsx` | 1 | `ui.push.offEverywhere` |
 | `web/src/components/settings/SlackAccount.tsx` | 1 | `ui.slack.unlink` |
 | `web/src/components/ui.tsx` | 3 | `definition` |
-| `web/src/lib/destructive.ts` | 1 | `ui.chat.delete`, `ui.chat.leave`, `ui.project.leave`, `ui.project.delete`, `ui.scheduled.delete`, `ui.room.leave` |
+| `web/src/lib/destructive.ts` | 1 | `ui.chat.delete`, `ui.chat.leave`, `ui.project.leave`, `ui.project.delete`, `ui.scheduled.delete`, `ui.room.leave`, `ui.admin.teamCli.remove` |
 | `web/src/lib/push.ts` | 1 | `os.web.push` |
 | `web/src/lib/sharedSubscriptions.ts` | 1 | `ui.admin.ai.sharedSubscriptions` |
 | `web/src/lib/pwa.ts` | 1 | `os.web.install` |
