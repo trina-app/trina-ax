@@ -27,7 +27,7 @@ import { mentionIds, mentionsOutside, quoteOfMessage, quoteOfPeople, type Timeli
 import { commentsOf, usePeopleMessages, EMPTY_PEOPLE } from '../store/peopleMessages'
 import { useFaceOf, usePeople } from '../store/people'
 import { ChatNotifyMark, ChatNotifyMenu, FloatChip } from '../components/chat/GroupChat'
-import { AllComments, ChatCommentsCard, ChatterHint, chatterHint, CommentsPanel } from '../components/chat/Comments'
+import { AllComments, ChatCommentsCard, ChatterHint, chatterHint, CommentsPanel, withheldAnswers } from '../components/chat/Comments'
 import { reloadAsked } from '../store/live'
 import clsx from 'clsx'
 import { sharedNote } from '../lib/sharedNote'
@@ -44,8 +44,8 @@ import { isPeopleShared, noLongerMemberOf, noLongerSharedWith, privateInTeamProj
 import { answerTooLong, BoxAnswers, choiceWaiting, composerAnswer, composerQuestion, picksOf } from '../lib/askAnswer'
 import { desktop, isDesktop, usePaneState } from '../lib/desktop'
 import { FolderChip } from '../components/chat/FolderChip'
-import { HereFaces, useChatHere, useWorkCardFolded, WorkCardButton, WorkCardFloat, type WorkCardData } from '../components/chat/WorkCard'
-import { workCardRoom, workFiles, workFolder, type WorkMessage } from '../lib/workCard'
+import { HereFaces, useChatHere, useWorkCardFolded, WorkCardButton, WorkCardFloat, WorkFilesSheet, type WorkCardData } from '../components/chat/WorkCard'
+import { visibleComments, WORK_FILES_MAX, workCardRoom, workCardShows, workComments, workFiles, workFolder, type WorkMessage } from '../lib/workCard'
 import { rememberChat } from '../lib/teamAttach'
 import { readDraft } from '../lib/localData'
 import { fromWire } from '../lib/roomRefs'
@@ -619,14 +619,32 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     return () => ro.disconnect()
   }, [area])
   const [workFolded, setWorkFolded] = useWorkCardFolded()
-  const workData = useMemo<WorkCardData | null>(() => {
+  // a comment picked in "이 채팅의 댓글" or the work card: its answer in sight and its comments open
+  const openCommentsAt = (answerId: string | null) => {
+    setAllComments(false)
+    setCommentsFor(answerId ?? 'chat')
+    if (answerId) requestAnimationFrame(() => { const el = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(answerId)}"]`); if (el) { stick.current = false; el.scrollIntoView({ block: 'center' }); flash(el) } })
+  }
+  const commentActs = useRef({ mentionedOf, openCommentsAt })
+  commentActs.current = { mentionedOf, openCommentsAt }
+  // the work card's 댓글 (a shared chat): the list "이 채팅의 댓글" reads, live with it; unread as the comment lines say
+  const workCommentData = useMemo<WorkCardData['comments']>(() => {
+    if (!groupView) return undefined
+    const w = workComments(visibleComments(peopleView.items, withheldAnswers(messages)), me.user.id, (id) => { const m = messages.find((x) => x.id === id); return m ? commentSummaryOf(m)?.unread ?? 0 : 0 })
+    return { ...w, mentionedOf: (ids) => commentActs.current.mentionedOf(ids), onOpen: (id) => commentActs.current.openCommentsAt(id), onAll: () => setAllComments(true) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groupView, peopleView.items, messages, liveComments, commentsFor, me.user.id])
+  // every file of the chat (a phone's ⋯ "이 채팅의 파일 (N)" and its sheet), the card the newest WORK_FILES_MAX of them;
+  // the card (and its header button) only when it has files or comments (lib/workCard.ts workCardShows)
+  const workAll = useMemo<WorkCardData | null>(() => {
     if (!chat || chat.deletedAt) return null
     // (a group chat's people messages carry files too: in the time order of the timeline, mine on their way left out)
-    const files = workFiles(groupView ? timeline.flatMap((x): WorkMessage[] => (x.kind === 'message' ? [x.m] : x.p.id.startsWith('local:') || x.p.deleted ? [] : [{ id: x.p.id, role: 'user', author: x.p.author, createdAt: x.p.createdAt, attachments: x.p.attachments }])) : messages)
+    const files = workFiles(groupView ? timeline.flatMap((x): WorkMessage[] => (x.kind === 'message' ? [x.m] : x.p.id.startsWith('local:') || x.p.deleted ? [] : [{ id: x.p.id, role: 'user', author: x.p.author, createdAt: x.p.createdAt, attachments: x.p.attachments }])) : messages, Infinity)
     const folder = workFolder(chat.projectId ? project?.folderPath : null, files)
-    if (!files.length && folder == null && !groupView) return null
-    return { chatId, files, folder, shared: groupView, meId: me.user.id, here }
-  }, [chat, messages, timeline, project?.folderPath, groupView, chatId, me.user.id, here])
+    return { chatId, files, folder, shared: groupView, meId: me.user.id, comments: workCommentData }
+  }, [chat, messages, timeline, project?.folderPath, groupView, chatId, me.user.id, workCommentData])
+  const workData = useMemo<WorkCardData | null>(() => (workAll && workCardShows(workAll.files.length, workAll.comments?.count ?? 0) ? { ...workAll, files: workAll.files.slice(0, WORK_FILES_MAX) } : null), [workAll])
+  const [filesSheet, setFilesSheet] = useState(false)
   const workRoom = workCardRoom(areaW)
   const workCanFloat = workRoom.floats && !threadRoot && !phone
   const workFloating = !!workData && workCanFloat && !workFolded
@@ -1222,6 +1240,8 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
               onNotify={groupView ? () => requestAnimationFrame(() => setNotifyAsk((n) => n + 1)) : undefined}
               // a shared chat: "이 채팅의 댓글", every comment by answer (docs/decisions/20261211-comments-under-answers.md)
               onComments={groupView ? () => setAllComments(true) : undefined}
+              // a phone's group chat has no work card: its ⋯ says how many comments and files, the files as a sheet
+              {...(phoneGroup ? { ...(workAll?.comments?.count ? { commentsCount: workAll.comments.count } : {}), ...(workAll?.files.length ? { files: { n: workAll.files.length, onOpen: () => requestAnimationFrame(() => setFilesSheet(true)) } } : {}) } : {})}
               onMute={chat.sideRoomId ? () => void actions.toggleMute(chat, setChat) : undefined}
               onRename={rights.creator ? () => void actions.rename(chat, setChat) : undefined}
               onMove={rights.canMove ? () => setMovingProject(true) : undefined}
@@ -1286,6 +1306,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
       </div>
       <div ref={setArea} className="relative flex min-h-0 flex-1 flex-col">
       {workFloating && workData && <WorkCardFloat data={workData} onFold={() => setWorkFolded(true)} />}
+      {phoneGroup && workAll && workAll.files.length > 0 && <WorkFilesSheet data={workAll} open={filesSheet} onClose={() => setFilesSheet(false)} />}
       <div ref={scroller} onScroll={onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto" style={workShift ? { paddingRight: workShift } : undefined} data-testid="messages">
         {/* 20px between turns, 12px from a question to its answer (docs/decisions/20261209-ui-polish-t3-chrome.md) */}
         <div ref={content} className="mx-auto max-w-[780px] space-y-5 px-4 py-8 max-md:py-4 [&>[data-testid=user-message]:has(+[data-testid=assistant-message])]:mb-3">
@@ -1437,11 +1458,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     )}
     {allComments && groupView && (
       <AllComments chatId={chatId} answers={messages.filter((m) => m.role === 'assistant')} meId={me.user.id} mentionedOf={mentionedOf} onClose={() => setAllComments(false)}
-        onPick={(answerId) => {
-          setAllComments(false)
-          setCommentsFor(answerId ?? 'chat')
-          if (answerId) requestAnimationFrame(() => { const el = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(answerId)}"]`); if (el) { stick.current = false; el.scrollIntoView({ block: 'center' }); flash(el) } })
-        }} />
+        onPick={openCommentsAt} />
     )}
     {threadRoot && chat && (
       <RoomSideColumn label={t('rooms.thread')} testId="chat-thread-column" divider="thread">
