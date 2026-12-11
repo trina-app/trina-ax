@@ -11,6 +11,7 @@ import { useT, type MessageKey } from '../../i18n'
 import { usePopoverFit } from '../../lib/popoverFit'
 import { isDesktop } from '../../lib/desktop'
 import { useOverlayEntry } from '../../lib/backCloses'
+import { useSwipeDown } from '../../lib/sheetSwipe'
 import { ENGINE_LABEL, LEVEL_KEY, modelHintKey } from './EngineMenu'
 import { Tooltip } from '../Tooltip'
 import type { EngineChoice } from './Composer'
@@ -133,6 +134,8 @@ export function ModelPicker(p: ModelPickerProps) {
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', esc) }
   }, [open])
   const close = () => { setOpen(false); button.current?.focus() }
+  // a phone's sheet goes on a swipe down too (lib/sheetSwipe.ts)
+  useSwipeDown(panel, open && !!p.phone, () => setOpen(false))
   // a phone's sheet: the keyboard (and a screen reader) goes into it as it opens
   useEffect(() => { if (open && p.phone) panel.current?.focus({ preventScroll: true }) }, [open, p.phone])
   /** Tab stays inside the open picker (aria-modal): from the last control to the first and back */

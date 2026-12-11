@@ -1,7 +1,7 @@
 // 알림 on a phone (phone review 12-11, 390 with touch):
-// - a mention in a shared chat whose line starts with the @name shows it once ("@ @QA Member" before: the row's own @
-//   mark and the message's), as a room's mention row does; one that does not start with it keeps the mark; Korean stays
-//   whole, so "@트리나" never breaks after its "@";
+// - a mention in a shared chat shows the message's own @name once ("@ @QA Member" before: the row's own @ mark and
+//   the message's); no row has an orange "@" in front, "멘션" is read out; Korean stays whole, so "@트리나" never
+//   breaks after its "@";
 // - the settings gear sits at the end of the tabs' row, not on a row of its own; with nothing unread and no search open
 //   there is no empty tools row above the list.
 import { expect, test, type Page } from '@playwright/test'
@@ -34,8 +34,9 @@ test('a chat mention row shows its @name once; the gear is in the tabs row and n
   await expect(first).toHaveText(/^멘션: @Olga 점심/)
   await expect(rows.nth(0).getByTestId('notification-chat-at')).toHaveCount(0)
   await expect(first).toHaveClass(/break-keep/)
-  // the @name further on: the mark stays
-  await expect(rows.nth(1).getByTestId('notification-chat-at')).toBeVisible()
+  // the @name further on: no orange "@" in front either (the follow-up review), "멘션" read out all the same
+  await expect(rows.nth(1).getByTestId('notification-text')).toHaveText(/^멘션: 회의록 확인/)
+  await expect(page.getByTestId('activity').locator('.text-accent-text', { hasText: /^@$/ })).toHaveCount(0)
 
   // the gear: 44 px, on the tabs' row, inside the screen
   const gear = (await page.getByTestId('activity-settings-phone').boundingBox())!

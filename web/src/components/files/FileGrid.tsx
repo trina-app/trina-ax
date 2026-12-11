@@ -240,7 +240,9 @@ export function CardText({ name, title, meta, badges }: { name: string; title?: 
 }
 
 export function CardName({ name, title, lines = 2, className }: { name: string; title?: string; lines?: 1 | 2; className?: string }) {
-  return <span className={clsx('text-row-history break-words [overflow-wrap:anywhere]', lines === 2 ? 'line-clamp-2' : 'truncate', className)} title={title ?? name} data-testid="file-card-name">{name}</span>
+  // words break at their spaces; a word wider than the whole line breaks only as the last resort (break-words, not
+  // anywhere: "Presentatio|ns" broke with room for it; word-break stays normal)
+  return <span className={clsx('text-row-history break-words', lines === 2 ? 'line-clamp-2' : 'truncate', className)} title={title ?? name} data-testid="file-card-name">{name}</span>
 }
 
 /** The muted line under a card's name. `meta` as parts (the time, the size): each kept whole, on two lines when the
@@ -272,10 +274,11 @@ export const cardFocusClass = (kind: CardKind = 'picture') =>
     // card's whole width)
     kind === 'doc' && 'min-h-20 items-start gap-3 rounded-xl p-3',
     // (a folder's name on up to two lines across the pill: QA 12-11 "instagram…" was cut with room to spare. Where a
-    // pointer hovers, the ⋯ shows over the name's end only under the pointer; a touch screen keeps its room: the ⋯'s
-    // 44 px and its 4 px from the edge on a phone, so a name's last word goes to the next line rather than under it,
-    // phone review 12-11 "SyncQA Sol|o")
-    kind === 'folder' && 'min-h-12 items-center gap-2.5 rounded-lg py-1.5 pr-3 pl-3 [@media(hover:none)]:pr-10 max-md:[@media(hover:none)]:pr-12',
+    // pointer hovers, the ⋯ shows over the name's end only under the pointer; a touch screen keeps its room: the ⋯ as
+    // drawn (its 44 px tap box goes around it, Files.tsx) and its 4 px from the edge, so a name's last word goes to the
+    // next line rather than under it (phone review 12-11 "SyncQA Sol|o") and a long word keeps its line
+    // ("Presentatio|ns")
+    kind === 'folder' && 'min-h-12 items-center gap-2.5 rounded-lg py-1.5 pr-3 pl-3 [@media(hover:none)]:pr-9',
   )
 
 /** A short card's words: the name (2 lines) and the meta line under it. */

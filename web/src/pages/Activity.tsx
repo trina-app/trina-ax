@@ -34,7 +34,7 @@ import { useRooms } from '../store/rooms'
 import { unreadRooms } from '../components/rail/railBadges'
 import { Button, EmptyState, ErrorNote, IconButton, Skeleton, inputCls, pageColumn, stickyCls, useMediaQuery } from '../components/ui'
 import { PhoneBarAction } from '../components/phone/PhoneBarAction'
-import { Face, isRoomRow, roomNoticeLink, roomRowText, RoomRowFile, startsWithMention, type RoomNotice } from '../components/settings/RoomNoticeRow'
+import { Face, isRoomRow, roomNoticeLink, roomRowText, RoomRowFile, type RoomNotice } from '../components/settings/RoomNoticeRow'
 import { chatRowOf, chatThreadRowLine, isChatConversationRow, noticeFoldKey, noticeLink, noticeText } from '../components/settings/Notifications'
 import { HandoverNoticeExtras } from '../components/handover/HandoverNotice'
 import { FileRequestExtras } from '../components/FileRequestNotice'
@@ -547,7 +547,8 @@ function RoomRow({ item, onOpen }: { item: RoomNotice; onOpen: () => void }) {
           iso={item.room.at ?? item.createdAt}
           unread={unread}
           line={<><span className={clsx('line-clamp-2', koreanKeep(line))} data-testid="notification-room-line">
-            {mark && <>{!startsWithMention(line) && <span aria-hidden className="mr-1 font-semibold text-accent-text" data-testid="notification-room-at">@</span>}<span className="sr-only">{mark}: </span></>}
+            {/* no orange "@" of its own (the line names who, and "in #room" says it is a mention): read out only */}
+            {mark && <span className="sr-only">{mark}: </span>}
             <bdi>{line}</bdi>
           </span>{file && <RoomRowFile name={file} />}</>}
           context={<><PlaceIcon size={13} aria-hidden className="shrink-0" /><bdi className="truncate" data-testid="notification-room-where">{mark ? t('feed.mentionIn', { where }) : where}</bdi></>}
@@ -577,10 +578,11 @@ function ChatThreadRow({ item, onOpen }: { item: InboxNotification; onOpen: () =
     who={<bdi data-testid="notification-chat-thread-who">{th.name ?? aiName(t)}</bdi>}
     iso={item.createdAt}
     unread={unread}
-    // a mention's line that starts with its @name has no second @ in front ("@ @QA Member", phone review 12-11), and
-    // Korean words stay whole ("@" never left at a line's end before "트리나"): as RoomRow
+    // a mention's line has no orange "@" in front ("@ @QA Member", phone review 12-11; none at all since the follow-up:
+    // the line's own @name says it), "mention" read out only; Korean words stay whole ("@" never left at a line's end
+    // before "트리나"): as RoomRow
     line={<span className={clsx('line-clamp-2', koreanKeep(text))} data-testid="notification-text">
-      {mention && <>{!startsWithMention(text) && <span aria-hidden className="mr-1 font-semibold text-accent-text" data-testid="notification-chat-at">@</span>}<span className="sr-only">{t('notifications.room.mention')}: </span></>}
+      {mention && <span className="sr-only">{t('notifications.room.mention')}: </span>}
       <bdi>{text}</bdi>
     </span>}
     context={th.title && !th.gone ? <><MessagesSquare size={13} aria-hidden className="shrink-0" /><bdi className="truncate">{th.title}</bdi></> : null}

@@ -1798,7 +1798,10 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
               muted
               buttonRef={menuTrigger}
               {...menu.open}
-              buttonClassName="max-md:size-11"
+              // a folder pill's ⋯: as small as it looks, its 44 px tap box drawn around it (touch-hit), so the pill's name
+              // keeps more of its line (FileGrid cardFocusClass; "Presentatio|ns" broke with the 44 px button's room kept)
+              compact={pill}
+              buttonClassName={pill ? undefined : 'max-md:size-11'}
               sheetTitle={name}
               testId="file-menu"
             />

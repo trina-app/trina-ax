@@ -193,23 +193,28 @@ for (const [label, viewport] of [['1440', { width: 1440, height: 900 }], ['390',
       expect(await whole(n)).toBe(true)
     }
     // a name of several words breaks at its spaces, never under the ⋯ (phone review 12-11: "SyncQA Sol|o", the end of
-    // "Solo" under the 44 px ⋯ of a touch screen): each word on one line, inside the name's box and clear of the ⋯
-    const menuLeft = (await card(page, 'SyncQA Solo Edit').getByTestId('file-menu').boundingBox())!.x
-    const words = await card(page, 'SyncQA Solo Edit').getByTestId('file-card-name').evaluate((el, menu) => {
-      const text = el.firstChild as Text
-      const box = el.getBoundingClientRect()
-      const end = Math.min(box.right, menu)
-      const out: { word: string; lines: number; inside: boolean }[] = []
-      for (const m of text.data.matchAll(/\S+/g)) {
-        const r = document.createRange()
-        r.setStart(text, m.index!)
-        r.setEnd(text, m.index! + m[0].length)
-        const rects = [...r.getClientRects()].filter((x) => x.width > 0)
-        out.push({ word: m[0], lines: new Set(rects.map((x) => Math.round(x.top))).size, inside: rects.every((x) => x.right <= end + 0.5) })
-      }
-      return out
-    }, menuLeft)
-    expect(words).toEqual(['SyncQA', 'Solo', 'Edit'].map((word) => ({ word, lines: 1, inside: true })))
+    // "Solo" under the 44 px ⋯ of a touch screen), and a long single word that fits the line keeps it whole
+    // ("Presentatio|ns": overflow-wrap anywhere broke it with room for it; it breaks only when wider than the line):
+    // each word on one line, inside the name's box and clear of the ⋯
+    const wordsOf = async (name: string) => {
+      const menuLeft = (await card(page, name).getByTestId('file-menu').boundingBox())!.x
+      return card(page, name).getByTestId('file-card-name').evaluate((el, menu) => {
+        const text = el.firstChild as Text
+        const box = el.getBoundingClientRect()
+        const end = Math.min(box.right, menu)
+        const out: { word: string; lines: number; inside: boolean }[] = []
+        for (const m of text.data.matchAll(/\S+/g)) {
+          const r = document.createRange()
+          r.setStart(text, m.index!)
+          r.setEnd(text, m.index! + m[0].length)
+          const rects = [...r.getClientRects()].filter((x) => x.width > 0)
+          out.push({ word: m[0], lines: new Set(rects.map((x) => Math.round(x.top))).size, inside: rects.every((x) => x.right <= end + 0.5) })
+        }
+        return out
+      }, menuLeft)
+    }
+    expect(await wordsOf('SyncQA Solo Edit')).toEqual(['SyncQA', 'Solo', 'Edit'].map((word) => ({ word, lines: 1, inside: true })))
+    expect(await wordsOf('Presentations')).toEqual([{ word: 'Presentations', lines: 1, inside: true }])
     const meta = card(page, 'alpha-beta').getByTestId('file-card-meta')
     expect(await whole(meta)).toBe(true)
     // the list's own date and time (one format for one thing), then the size
