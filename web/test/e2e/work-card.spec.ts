@@ -114,6 +114,46 @@ for (const scheme of ['light', 'dark'] as const) {
   })
 }
 
+for (const scheme of ['light', 'dark'] as const) {
+  test(`1440 ${scheme}: 댓글 in the card: none yet, a comment arrives live (unread, orange), a line opens its comments, 모두 보기 opens the list`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await signIn(page)
+    const { chatId, answerId } = await chatWithFile(page)
+    await page.goto(`/c/${chatId}`)
+    const card = page.getByTestId('work-card')
+    const section = card.getByTestId('work-card-comments')
+    await expect(section).toBeVisible()
+    await expect(section.getByTestId('work-card-no-comments')).toHaveText('아직 댓글이 없어요')
+    await expect(section.getByTestId('work-card-all-comments')).toHaveCount(0)
+    // between the files and who is looking
+    const order = await card.locator('section').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))
+    expect(order.indexOf('work-card-comments')).toBe(order.indexOf('work-card-folder') + 1)
+    // Bob comments: it shows without a reload (the chat.people event), unread in orange, the "@트리나" call left out
+    expect((await page.request.post('/__test/people-say', { data: { chatId, as: 'bob', content: '보고서 잘 봤어요', answerId } })).ok()).toBeTruthy()
+    expect((await page.request.post('/__test/people-say', { data: { chatId, as: 'bob', content: '@트리나@Olga 금요일까지 될까요?', mentions: ['olga'], answerId } })).ok()).toBeTruthy()
+    const lines = section.getByTestId('work-card-comment')
+    await expect(lines).toHaveCount(2)
+    await expect(section.getByTestId('work-card-comments-count')).toHaveText('2')
+    await expect(lines.getByTestId('comment-preview')).toHaveText(['@Olga 금요일까지 될까요?', '보고서 잘 봤어요'])
+    await expect(lines.first()).toHaveAttribute('data-unread', '')
+    await expect(section.getByTestId('work-card-comments-new')).toHaveText('새 댓글 2')
+    await audit(page, `work card comments 1440 ${scheme}`)
+    await shot(page, `work-card-comments-1440-${scheme}`)
+    // a line: that answer's comments beside the chat (and read: no orange left)
+    await lines.first().click()
+    await expect(page.getByTestId('comments-panel')).toBeVisible()
+    await expect(page.getByTestId('comments-panel').getByTestId('people-message')).toHaveCount(2)
+    await page.getByTestId('comments-panel-close').click()
+    await expect(section.getByTestId('work-card-comments-new')).toHaveCount(0)
+    // 모두 보기: "이 채팅의 댓글"
+    await section.getByTestId('work-card-all-comments').click()
+    await expect(page.getByTestId('all-comments')).toBeVisible()
+    await expect(page.getByTestId('all-comments-group')).toHaveCount(1)
+    await expect(page.getByTestId('all-comments-group')).toContainText('보고서 잘 봤어요')
+  })
+}
+
 test('1440: a chat only I see has its folder but no "who is looking"; a file opens beside the chat', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await signIn(page)
