@@ -14,7 +14,7 @@
   the card has "채팅에서 보기 ›" back to the answer (not on the timeline's card: review of #1368). The link is shown only
   to people who may open that chat, and never once the chat is gone; everyone else gets no link and no chat id. A project's chat picks its project's room at the start. A room side chat's "send here" into a
   thread starts nothing new. The link is kept on the room message: `room_messages.shared_chat_id` and
-  `shared_message_id` (migration 488, additive), cleared by triggers when the chat or the answer is deleted (a purge,
+  `shared_message_id` (migration 490, additive), cleared by triggers when the chat or the answer is deleted (a purge,
   an account's removal).
 - **Rule, the line under the answer:** "대화방에서 이야기 중 · 답글 N개 ›" (`Message.roomThread`), quiet like the thread
   line, opens the thread for a member of that room now. Anyone else who sees the chat gets nothing: no line, no room,

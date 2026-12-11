@@ -37,7 +37,7 @@
   for every answer someone comments on would fill the project's room with cards nobody chose to post. Comments work the
   same with or without the card; once someone sends it, the room shows the same conversation.
 - **Rule, cleanup:** a deleted comment is a stub in both places (one row). A deleted card takes the chip away. A chat or
-  an answer deleted for good clears the link (migration 488's triggers), and the card is a plain card. Someone taken out of
+  an answer deleted for good clears the link (migration 490's triggers), and the card is a plain card. Someone taken out of
   the project leaves both the chat and the room.
 - **Left out:** a live count on the room's timeline card (it is read when the room's messages load); room notices for
   comments (they notify by the chat's rules); the room search and the room side chat's reading of a thread (they do not
@@ -45,4 +45,4 @@
 - **Tests:** `tests/security/answer-comments-room-thread.test.ts` (per viewer, withheld, Trina, the 409, deletes and
   removals), `tests/security/answer-room-thread.test.ts`, `web/test/unit/answer-room-thread.test.tsx`,
   `web/test/e2e/answer-to-room.spec.ts` at 1440 and 390.
-- **Version impact:** minor (one conversation in two places; additive migration 488).
+- **Version impact:** minor (one conversation in two places; additive migration 490).

@@ -1,5 +1,5 @@
 // An answer sent to a room with "대화방에 보내기" starts a thread there (docs/decisions/20261210-answer-to-room-thread.md;
-// chat/answer-share.ts records the link: room_messages.shared_chat_id / shared_message_id, migration 488).
+// chat/answer-share.ts records the link: room_messages.shared_chat_id / shared_message_id, migration 490).
 // Option D step 2 (docs/decisions/20261211-answer-comments-room-thread.md): when the chat is a shared project chat and
 // the room is its project's room, that thread IS the answer's comments (chat_people_messages, answer_id): one store,
 // shown in two places. `commentsLinkOf` says which cards are such; for them

@@ -37,7 +37,7 @@ thread. A comment written in either place shows in both. Plain shared chats: no 
 ## Risks
 
 A comment reaching a room member who may not see the chat or the answer; room-only replies split the store; the
-migration number (488 still free on dev, 489 is dev's).
+migration number (dev has 489: this takes 490).
 
 ## Tests
 
@@ -49,4 +49,4 @@ Built as planned on PR #1368 (decision: docs/decisions/20261211-answer-comments-
 - The room's thread panel draws step 1's own CommentsPanel (its head and the card given), so the room shows exactly what
   the chat's panel shows, live by the chat's events.
 - On a phone, step 1's long-press sheet in a shared chat has no "대화방에 보내기" (its mockup); the phone e2e sends by API.
-- The Chrome extension moved to 0.16.16 (dev took 0.16.15). Migration 488 is still free on dev (489 is step 1's).
+- The Chrome extension moved to 0.16.16 (dev took 0.16.15). The migration is now 490: check:migrations needs a number above dev's 489 (step 1), so 488 could not stay.
