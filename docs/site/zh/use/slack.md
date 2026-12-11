@@ -45,7 +45,7 @@ Slack 的页面右上角会显示工作区名称，并列出 Trina AX 在那里�
 页面会显示“已添加到 Slack。请把应用邀请到大家会使用它的频道。”这一行会显示你的工作区和应用，先是几秒钟的**正在连接**，然后是
 **已连接**。不需要复制或粘贴任何内容。Trina AX 等待 Slack 窗口时，会有 **重试** 和 **取消**；等待会在五分钟后自动结束。
 
-![添加后的 Slack 页面：已添加到 Slack，然后已连接，Acme · @trina-ax，/invite @trina-ax 提示，已关联 0 人，移除 Slack 和关闭按钮](../../images/slack/connected.webp "已添加并已连接")
+![添加后的 Slack 页面：已添加到 Slack，然后已连接，Acme，/invite 提示，已关联 0 人，移除 Slack 和关闭按钮](../../images/slack/connected.webp "已添加并已连接")
 :::
 
 只有 Slack 工作区的管理员或所有者才能添加应用。其他人操作后回来会看到“需要 Slack 工作区管理员来添加。请让管理员操作。”，

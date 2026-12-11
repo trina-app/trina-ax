@@ -52,7 +52,7 @@ menampilkan workspace dan aplikasi Anda, **Menghubungkan** selama beberapa detik
 perlu disalin atau ditempel. Selama Trina AX menunggu jendela Slack, tersedia **Coba lagi** dan **Batal**; penantian
 berakhir sendiri setelah lima menit.
 
-![Halaman Slack setelah ditambahkan: Added to Slack, lalu Connected, Acme · @trina-ax, petunjuk /invite @trina-ax, 0 people linked, Remove Slack, dan tombol Turn off](../../images/slack/connected.webp "Sudah ditambahkan dan terhubung")
+![Halaman Slack setelah ditambahkan: Added to Slack, lalu Connected, Acme, petunjuk /invite, 0 people linked, Remove Slack, dan tombol Turn off](../../images/slack/connected.webp "Sudah ditambahkan dan terhubung")
 :::
 
 Hanya admin atau pemilik workspace Slack yang bisa menambahkan aplikasi ini. Orang lain akan kembali ke pesan "Admin

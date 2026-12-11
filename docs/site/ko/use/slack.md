@@ -49,7 +49,7 @@ Slack 페이지 오른쪽 위에 워크스페이스 이름이 있고, Trina AX�
 **연결 중**이었다가 **연결됨**으로 바뀌어요. 복사하거나 붙여 넣을 건 없어요. Trina AX가 Slack 창을 기다리는 동안
 **다시 시도**와 **취소**가 있고, 5분이 지나면 기다리기가 저절로 끝나요.
 
-![추가한 뒤의 Slack 페이지: Slack에 추가했어요, 연결됨, Acme · @trina-ax, /invite @trina-ax 안내, 연결한 사람 0명, Slack 연결 삭제, 끄기 버튼](../../images/slack/connected.webp "추가하고 연결된 상태")
+![추가한 뒤의 Slack 페이지: Slack에 추가했어요, 연결됨, Acme, /invite 안내, 연결한 사람 0명, Slack 연결 삭제, 끄기 버튼](../../images/slack/connected.webp "추가하고 연결된 상태")
 :::
 
 앱은 Slack 워크스페이스 관리자나 소유자만 추가할 수 있어요. 다른 사람이 하면 "Slack 워크스페이스 관리자가 추가해야 해요.

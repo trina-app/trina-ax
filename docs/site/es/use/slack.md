@@ -51,7 +51,7 @@ Dice "Añadida a Slack. Invite la aplicación a los canales donde se usará." La
 app, **Conectando** durante unos segundos y después **Conectado**. No hay nada que copiar ni pegar. Mientras Trina AX
 espera la ventana de Slack, están **Volver a intentar** y **Cancelar**; la espera termina sola a los cinco minutos.
 
-![La página de Slack después de añadirlo: Añadida a Slack, después Conectado, Acme · @trina-ax, la indicación /invite @trina-ax, 0 personas vinculadas, Quitar Slack y un botón Desactivar](../../images/slack/connected.webp "Añadida y conectada")
+![La página de Slack después de añadirlo: Añadida a Slack, después Conectado, Acme, la indicación /invite, 0 personas vinculadas, Quitar Slack y un botón Desactivar](../../images/slack/connected.webp "Añadida y conectada")
 :::
 
 Solo un administrador o propietario del espacio de trabajo de Slack puede añadir la app. Cualquier otra persona vuelve a

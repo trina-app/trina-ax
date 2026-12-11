@@ -50,7 +50,7 @@ It says "Added to Slack. Invite the app to the channels where people will use it
 the app, **Connecting** for a few seconds, then **Connected**. There is nothing to copy or paste. While Trina AX waits
 for Slack's window, **Try again** and **Cancel** are there; the wait ends by itself after five minutes.
 
-![Slack's page after it is added: Added to Slack, then Connected, Acme · @trina-ax, the /invite @trina-ax hint, 0 people linked, Remove Slack and a Turn off button](../images/slack/connected.webp "Added and connected")
+![Slack's page after it is added: Added to Slack, then Connected, Acme, the /invite hint, 0 people linked, Remove Slack and a Turn off button](../images/slack/connected.webp "Added and connected")
 :::
 
 Only a Slack workspace admin or owner can add the app. Anyone else comes back to "A Slack workspace admin has to add
