@@ -213,7 +213,7 @@ export async function runTool(ctx: ToolRunContext, o: { userId: string; tool: Ca
     const stdout = hide(readCapped(files.out, OUTPUT_MAX), values)
     const stderr = hide(readCapped(files.err, 64 * 1024), values)
     const log = readCapped(path.join(p.host, 'log'), 256 * 1024).split('\n').filter(Boolean)
-    const blocked = log.filter((l) => l.startsWith('refused ') || / deny( |$)/.test(l)).map((l) => l.slice(0, 300)).slice(0, 20)
+    const blocked = log.filter((l) => l.startsWith('refused ') || / deny( |$)/.test(l)).map((l) => hide(l, values).slice(0, 300)).slice(0, 20)
     audit(ctx.db, { actor: o.userId, action: 'team_cli.run', target: e.id, detail: {
       sub: argv.key, args: hide(o.args.join(' '), values).slice(0, 500), version: t.version, exit: code, timedOut: !done, ms: Date.now() - started, blocked, chat: o.chatId ?? null,
     } })

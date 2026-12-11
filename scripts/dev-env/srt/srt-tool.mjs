@@ -155,10 +155,23 @@ export const isGraphqlPath = (policy, p) => !!policy.graphql && patternRe(policy
 export function graphqlRequestProblem(method, target, headers) {
   if (String(method).toUpperCase() !== 'POST') return 'a GraphQL request that is not a POST'
   if (String(target).includes('?')) return 'a query string on the GraphQL endpoint'
-  const type = String(headers?.get?.('content-type') ?? '').split(';')[0].trim().toLowerCase()
-  if (type !== 'application/json') return 'a GraphQL body that is not application/json'
+  const [rawType, ...params] = String(headers?.get?.('content-type') ?? '').split(';')
+  if (rawType.trim().toLowerCase() !== 'application/json') return 'a GraphQL body that is not application/json'
+  // the body is read as UTF-8: no other charset (utf-16 would hide a mutation from the check)
+  for (const p of params) {
+    const [k, v = ''] = p.split('=').map((x) => x.trim().toLowerCase())
+    if (k === 'charset' && v.replace(/^"|"$/g, '') !== 'utf-8') return 'a GraphQL body in a charset other than UTF-8'
+  }
   if (headers?.has?.('content-encoding')) return 'an encoded GraphQL body'
   return null
+}
+
+/** The token (as written and URL-encoded) out of a log line: a path can hold it when someone pasted it into an
+ * argument; the run's request log is read by the server (the audit row, the caller) */
+export function hideToken(text, token) {
+  let t = String(text)
+  for (const v of token ? [token, encodeURIComponent(token)] : []) if (v.length >= 8) t = t.split(v).join('••••')
+  return t
 }
 
 /** srt's filterRequest for a policy and token. Never throws on its own (srt denies on a throw, which is also safe).
@@ -178,7 +191,7 @@ export function filterFor(policy, token, log = () => {}) {
         if (!g.ok) d = { action: 'deny', reason: g.reason }
       }
     }
-    log(`${request.method} ${host} ${target.split('?')[0]} ${d.action}${d.reason ? ` (${d.reason})` : ''}`)
+    log(hideToken(`${request.method} ${host} ${target.split('?')[0]} ${d.action}${d.reason ? ` (${d.reason})` : ''}`, token))
     if (d.action === 'deny') return { action: 'deny', status: 403, reason: d.reason }
     if (d.action === 'plain') return { action: 'allow', removeHeaders: ['authorization'] }
     return { action: 'allow', removeHeaders: ['authorization'], setHeaders: [['authorization', `Bearer ${token}`]] }
@@ -260,7 +273,7 @@ if (isMain && process.argv[2] !== '--self-test') {
   // refused connections (a host on no list, a refused sink): one line each, for the run's audit
   const seen = new Set()
   SandboxManager.getSandboxViolationStore().subscribe((all) => {
-    for (const v of all ?? []) { const l = String(v?.line ?? ''); if (l && !seen.has(l)) { seen.add(l); log(`refused ${l.slice(0, 300)}`) } }
+    for (const v of all ?? []) { const l = String(v?.line ?? ''); if (l && !seen.has(l)) { seen.add(l); log(hideToken(`refused ${l}`, token).slice(0, 300)) } }
   })
   await import('./cli.js')
 } else if (isMain) {
@@ -304,6 +317,8 @@ if (isMain && process.argv[2] !== '--self-test') {
   const H = (o) => new Headers(o)
   for (const [m, t, h, want] of [
     ['POST', '/graphql', H({ 'content-type': 'application/json; charset=utf-8' }), null],
+    ['POST', '/graphql', H({ 'content-type': 'application/json; charset=utf-16' }), 'charset'],
+    ['POST', '/graphql', H({ 'content-type': 'application/json; charset="UTF-8"' }), null],
     ['POST', '/graphql?query=mutation', H({ 'content-type': 'application/json' }), 'q'],
     ['POST', '/graphql?', H({ 'content-type': 'application/json' }), 'q'],
     ['POST', '/graphql', H({ 'content-type': 'application/graphql' }), 't'],

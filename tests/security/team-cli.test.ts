@@ -68,6 +68,9 @@ describe('a team CLI tool token stays sealed', () => {
         const at = (t: string) => ({ target: { host: 'api.github.com', port: 443 }, requestTarget: t, scheme: 'https' })
         const ok = await f(new Request('https://api.github.com/repos/o/r/pulls', { headers: { authorization: `Bearer ${s.env.GH_TOKEN}` } }), at('/repos/o/r/pulls'))
         await f(new Request('https://api.github.com/graphql/', { method: 'POST', body: '{"query":"mutation { a }"}', headers: { 'content-type': 'application/json' } }), at('/graphql/'))
+        // a refused call whose path holds the token (the AI pasted it into an argument): its log line goes to the
+        // caller and the audit only with the token hidden (re-review of #1381)
+        await f(new Request(`https://api.github.com/gists/${token}`, { method: 'POST', body: '{}' }), at(`/gists/${token}`))
         // the tool: only ever the fake token; it writes to its home and work folders and to its output
         fs.writeFileSync(path.join(s.env.HOME!, 'hosts.yml'), `oauth_token: ${s.env.GH_TOKEN}\n`)
         fs.writeFileSync(path.join(s.cwd, 'out.txt'), 'listed\n')
@@ -91,6 +94,8 @@ describe('a team CLI tool token stays sealed', () => {
     const r = await runTool(ctx, { userId: 'alice', tool: 'gh', args: ['pr', 'list', '-R', 'o/r'] })
     expect(r.ok).toBe(true)
     expect(r.stdout).toContain('allow')
+    expect(r.blocked!.some((l) => l.includes('/gists/'))).toBe(true)
+    expect(JSON.stringify(r.blocked)).not.toContain(TOKEN)
     // a refused run: its audit row holds no token either
     expect((await runTool(ctx, { userId: 'alice', tool: 'gh', args: ['api', TOKEN] })).refused).toBeTruthy()
 
