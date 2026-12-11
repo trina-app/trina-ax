@@ -36,14 +36,14 @@ const panel = async (roomThread?: typeof ROOM) => {
 
 test('no line under the answer any more, room thread or not (the comments line covers it)', async () => {
   expect(await answer(ROOM)).not.toContain('room-thread-line')
-  expect(await answer(ROOM)).not.toContain('대화방에서 이야기 중')
+  expect(await answer(ROOM)).not.toContain('대화에서 이야기 중')
 })
 
 test('the comment panel: "# 런칭" chip for a member of the room, quiet (not the accent); none without', async () => {
   const h = await panel(ROOM)
   expect(h).toMatch(/<button[^>]*class="[^"]*text-muted[^"]*"[^>]*data-testid="comments-room-chip"/)
   expect(h).toContain('런칭')
-  expect(h).toContain('대화방에도 보여요')
+  expect(h).toContain('대화에도 보여요')
   expect(await panel()).not.toContain('comments-room-chip')
 })
 

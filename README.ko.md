@@ -99,14 +99,14 @@ https://github.com/user-attachments/assets/a62af657-834a-41a1-a797-b6edbd06ee05
 <td width="50%"><h4>통합 검색</h4>⌘K로 채팅, 기록, 프로젝트, 파일, 스킬, 예약 작업을 한 번에 찾아요.<br><br><img src="docs/site/images/search/palette.webp" alt="채팅, 기록, 프로젝트, 파일, 스킬, 예약 작업을 찾는 ⌘K 검색"></td>
 </tr>
 <tr>
-<td colspan="2"><h4>슬랙 같은 팀 채팅, 모든 대화방 옆에 트리나</h4>전체·그룹 채널, 비공개 채널, DM, 그룹 채팅, 스레드, @멘션을 웹, 데스크톱, 휴대폰에서 써요. 나만 보는 옆 채팅에서 트리나에게 묻고, 클릭 한 번으로 답을 대화방에 올려요.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="팀 채팅의 Marketing 채널: 왼쪽에 채널과 DM, 이모지 반응과 @멘션, 채널로 보낸 답변, 오른쪽에 열린 스레드"></td>
+<td colspan="2"><h4>슬랙 같은 팀 채팅, 모든 대화 옆에 트리나</h4>전체·그룹 채널, 비공개 채널, DM, 그룹 채팅, 스레드, @멘션을 웹, 데스크톱, 휴대폰에서 써요. 나만 보는 옆 채팅에서 트리나에게 묻고, 클릭 한 번으로 답을 대화에 올려요.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="팀 채팅의 Marketing 채널: 왼쪽에 채널과 DM, 이모지 반응과 @멘션, 채널로 보낸 답변, 오른쪽에 열린 스레드"></td>
 </tr>
 </table>
 
 - **바뀐 내용은 모두 남아요.** 사람이 바꿨든 그 사람의 AI가 바꿨든, 어느 버전으로든 되돌릴 수 있어요.
 - **앱 안 브라우저:** 데스크톱 앱에서는 트리나가 채팅 옆 창에 웹사이트를 열어 읽고, 클릭하고, 양식을 채워요. 지켜보다가 ‘멈추기’를 누르면 거기서 끝나요. 새 사이트는 열기 전에 물어봐요. 모든 웹사이트를 허용해 두면 묻지 않아요.
 - **내 크롬에서도:** 크롬, 엣지, 브레이브 프로필을 한 번 연결하면 트리나, Claude Code, Codex가 내 계정으로 로그인된 채로 그 안에서 일해요. [Trina AX in Chrome](chrome-extension/README.ko.md)
-- **앱 소식이 대화방에.** Sentry, GitHub, Stripe, Jira, HubSpot 소식이 카드로 올라와요.
+- **앱 소식이 대화에.** Sentry, GitHub, Stripe, Jira, HubSpot 소식이 카드로 올라와요.
 - **업무 파일 찾기:** 데스크톱 앱이 내 컴퓨터의 최근 업무 파일을 찾아 주고, 고른 것만 올려요.
 - **문서:** 한글(HWP/HWPX) 문서 내용을 읽고, PDF와 PPT는 미리 볼 수 있어요.
 - **모든 기기:** 맥, Windows, Linux, 아이폰, 안드로이드와 모든 브라우저에서 6개 언어로 써요.

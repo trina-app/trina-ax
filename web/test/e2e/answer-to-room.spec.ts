@@ -48,9 +48,9 @@ test('an answer goes to a room as my message: pick, note, one press, the toast, 
   await start(page)
   await ask(page, 'sources 이번 분기 매출은 어디서 보면 돼?')
   const share = page.getByTestId('share-to-room')
-  await expect(share).toHaveAccessibleName('대화방에 보내기')
+  await expect(share).toHaveAccessibleName('대화에 보내기')
   await share.click()
-  const dialog = page.getByRole('dialog', { name: '대화방에 보내기' })
+  const dialog = page.getByRole('dialog', { name: '대화에 보내기' })
   // my rooms as the "#" list shows them; the search finds one, Esc would close it all
   await expect(dialog.getByTestId('share-room-option')).toHaveText([/마케팅팀\s*멤버 6명/, /Bob · 1:1/])
   await expect(dialog.getByTestId('share-room-send')).toBeDisabled()
@@ -89,7 +89,7 @@ test('linked files stay links: the press sends at once, nothing is attached, and
   await start(page)
   await ask(page, 'share files 견적서 정리해서 보내 줘')
   await page.getByTestId('share-to-room').click()
-  const dialog = page.getByRole('dialog', { name: '대화방에 보내기' })
+  const dialog = page.getByRole('dialog', { name: '대화에 보내기' })
   await dialog.getByTestId('share-room-option').filter({ hasText: '마케팅팀' }).click()
   await dialog.getByTestId('share-room-note').fill('견적 공유해요')
   await dialog.getByTestId('share-room-send').click()
@@ -117,7 +117,7 @@ test('a long answer is said to be cut before it goes, and arrives cut; Esc close
   await start(page)
   await ask(page, 'long list 캠페인 아이디어')
   await page.getByTestId('share-to-room').click()
-  const dialog = page.getByRole('dialog', { name: '대화방에 보내기' })
+  const dialog = page.getByRole('dialog', { name: '대화에 보내기' })
   await dialog.getByTestId('share-room-search').press('Escape')
   await expect(dialog).toHaveCount(0)
   await page.getByTestId('share-to-room').click()
@@ -132,7 +132,7 @@ test('a long answer is said to be cut before it goes, and arrives cut; Esc close
   await expect(quote).toContainText('전체는 내 트리나 기록에서')
 })
 
-test('a confidential chat (Safe operations 1A) has no 대화방에 보내기: the server would refuse it', async ({ page }) => {
+test('a confidential chat (Safe operations 1A) has no 대화에 보내기: the server would refuse it', async ({ page }) => {
   await start(page)
   // the mock makes a chat confidential when a message in it says so, as Safe operations 1A does
   await ask(page, 'confidential 이번 분기 매출 정리')
@@ -147,7 +147,7 @@ test.describe('a phone (390 px)', () => {
     await start(page)
     await ask(page, 'sources 이번 분기 매출은 어디서 보면 돼?')
     await page.getByTestId('share-to-room').click()
-    const dialog = page.getByRole('dialog', { name: '대화방에 보내기' })
+    const dialog = page.getByRole('dialog', { name: '대화에 보내기' })
     await expect(dialog.getByTestId('share-room-option')).toHaveCount(2)
     const box = (await dialog.boundingBox())!
     expect(Math.round(box.y + box.height)).toBe(844)
@@ -215,8 +215,8 @@ for (const [label, size] of [['1440', { width: 1440, height: 900 }], ['390', { w
       await expect(answer).toBeVisible()
       // a shared chat's answer has a private chat's actions (docs/decisions/20261211-one-chat-stream.md): 대화방에 보내기
       // in its row (answer-actions-tap-more) and in a phone's long-press sheet (QA 12-11: a phone could not reach it)
-      const dialog = page.getByRole('dialog', { name: '대화방에 보내기' })
-      await expect(answer.getByTestId('answer-actions-tap-more').getByTestId('share-to-room')).toHaveAccessibleName('대화방에 보내기')
+      const dialog = page.getByRole('dialog', { name: '대화에 보내기' })
+      await expect(answer.getByTestId('answer-actions-tap-more').getByTestId('share-to-room')).toHaveAccessibleName('대화에 보내기')
       if (phone) {
         // (the long press: the sheet redraws while the chat's comment and room reads land, so open it again until the
         // item is pressed and the dialog is up)
@@ -230,7 +230,7 @@ for (const [label, size] of [['1440', { width: 1440, height: 900 }], ['390', { w
           await page.waitForTimeout(650)
           await p.dispatchEvent('pointerup', at)
           await page.waitForTimeout(450)
-          await expect(page.getByTestId('answer-sheet-share')).toHaveText('대화방에 보내기', { timeout: 2_000 })
+          await expect(page.getByTestId('answer-sheet-share')).toHaveText('대화에 보내기', { timeout: 2_000 })
           await shot('answer-sheet')
           await page.getByTestId('answer-sheet-share').click({ timeout: 2_000 })
           await expect(dialog).toBeVisible({ timeout: 2_000 })
