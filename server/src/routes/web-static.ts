@@ -242,6 +242,62 @@ export interface WebOptions {
   /** the team's logo (the server: <data>/team-icon, admin/team-icon.ts; the mock: in memory), served only at
    * /team-icon (the top of the rail). Absent or null: the default icon there. */
   teamIcon?: () => TeamIconFile | null
+  /** the web folders of the builds this server kept besides the current one (newest first; routes/web.ts
+   * olderWebRoots): a hashed /assets/ file the current build does not have is served from there, so a tab still running
+   * the build before an update keeps loading its lazy parts (the file panel, the viewers) until it moves to the new
+   * build by itself (components/Layout.tsx UpdateWatcher). Without it, such a tab got 404 and the page reloaded on the
+   * first file it opened (web/src/lib/chunk-reload.ts). */
+  older?: () => string[]
+}
+
+/** The web folders of the other builds kept next to this one: `dist` is app/current/web, a link into
+ * app/versions/<v>/web on an installed server (system/prune.ts keeps the previous version, and a version switched from
+ * within the hour); the same folder of every other version there, newest name first. None for a web folder that is not
+ * in a version folder (a development checkout, the mock server). */
+export function olderWebRoots(dist: string): string[] {
+  let real: string
+  try {
+    real = fs.realpathSync(dist)
+  } catch {
+    return []
+  }
+  const version = path.dirname(real)
+  const versions = path.dirname(version)
+  if (path.basename(real) !== 'web' || path.basename(versions) !== 'versions') return []
+  let names: string[]
+  try {
+    names = fs.readdirSync(versions)
+  } catch {
+    return []
+  }
+  return names
+    .filter((n) => n !== path.basename(version) && /^\d+\.\d+\.\d+/.test(n) && !n.endsWith('.partial'))
+    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+    .map((n) => path.join(versions, n, 'web'))
+    .filter((d) => {
+      try {
+        return fs.statSync(d).isDirectory()
+      } catch {
+        return false
+      }
+    })
+}
+
+/** A hashed /assets/ file of an older build this server still keeps (WebOptions.older), or null. Hashed names are
+ * never reused for other bytes, so the file is the one the old page asked for. */
+export function olderAsset(p: string, o: Pick<WebOptions, 'older'>): string | null {
+  if (!p.startsWith('/assets/') || !o.older) return null
+  let roots: string[]
+  try {
+    roots = o.older()
+  } catch {
+    return null
+  }
+  for (const r of roots) {
+    const file = safeFile(path.resolve(r), p)
+    if (file) return file
+  }
+  return null
 }
 
 // ---------------- the team logo (shared/src/team-icon.ts) ----------------
@@ -434,6 +490,13 @@ export function serveWeb(req: Request, o: WebOptions): Response | null {
       h.set('content-security-policy', SVG_ICON_CSP)
       h.set('x-content-type-options', 'nosniff')
     }
+    return res
+  }
+  // a hashed asset of the build before an update: the page that still runs it loads its part from there
+  const older = olderAsset(p, o)
+  if (older) {
+    const res = staticResponse(req, older, p.slice(1))
+    res.headers.set('cache-control', 'public, max-age=31536000, immutable')
     return res
   }
   // a missing hashed asset is a 404, not the app shell (a stale page would otherwise get HTML as JavaScript); so is any
