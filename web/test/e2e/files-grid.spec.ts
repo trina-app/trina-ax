@@ -180,7 +180,7 @@ for (const [label, viewport] of [['1440', { width: 1440, height: 900 }], ['390',
     await reset(page)
     await signIn(page)
     const D = 'marketing/그리드'
-    for (const name of ['instagram_posts_2026', 'Presentations']) expect((await post(page, '/__test/file', { path: `${D}/${name}/readme.md`, text: '# x\n' })).ok()).toBeTruthy()
+    for (const name of ['instagram_posts_2026', 'Presentations', 'SyncQA Solo Edit']) expect((await post(page, '/__test/file', { path: `${D}/${name}/readme.md`, text: '# x\n' })).ok()).toBeTruthy()
     expect((await post(page, '/__test/file', { path: `${D}/alpha-beta (merged).pdf`, text: '%PDF-1.4\n' + 'x'.repeat(1500) })).ok()).toBeTruthy()
     await page.goto(`/files?path=${encodeURIComponent(D)}`)
     const listTime = label === '1440' ? (await page.getByTestId('file-row').filter({ hasText: 'alpha-beta' }).getByTestId('file-row-time').textContent())!.trim() : null
@@ -192,6 +192,24 @@ for (const [label, viewport] of [['1440', { width: 1440, height: 900 }], ['390',
       await expect(n).toHaveText(name)
       expect(await whole(n)).toBe(true)
     }
+    // a name of several words breaks at its spaces, never under the ⋯ (phone review 12-11: "SyncQA Sol|o", the end of
+    // "Solo" under the 44 px ⋯ of a touch screen): each word on one line, inside the name's box and clear of the ⋯
+    const menuLeft = (await card(page, 'SyncQA Solo Edit').getByTestId('file-menu').boundingBox())!.x
+    const words = await card(page, 'SyncQA Solo Edit').getByTestId('file-card-name').evaluate((el, menu) => {
+      const text = el.firstChild as Text
+      const box = el.getBoundingClientRect()
+      const end = Math.min(box.right, menu)
+      const out: { word: string; lines: number; inside: boolean }[] = []
+      for (const m of text.data.matchAll(/\S+/g)) {
+        const r = document.createRange()
+        r.setStart(text, m.index!)
+        r.setEnd(text, m.index! + m[0].length)
+        const rects = [...r.getClientRects()].filter((x) => x.width > 0)
+        out.push({ word: m[0], lines: new Set(rects.map((x) => Math.round(x.top))).size, inside: rects.every((x) => x.right <= end + 0.5) })
+      }
+      return out
+    }, menuLeft)
+    expect(words).toEqual(['SyncQA', 'Solo', 'Edit'].map((word) => ({ word, lines: 1, inside: true })))
     const meta = card(page, 'alpha-beta').getByTestId('file-card-meta')
     expect(await whole(meta)).toBe(true)
     // the list's own date and time (one format for one thing), then the size

@@ -372,7 +372,9 @@ function ActivityPage() {
           </div>
           {/* a phone: the tabs share the width with a small gap and keep clear of the screen's edges (QA audit 12-02 #71:
               "Threads" and its underline ran to the right edge) */}
-          <div role="tablist" aria-label={title} className="scroll-thin -mb-px mt-2 flex gap-1 overflow-x-auto max-md:mt-0 max-md:grid max-md:auto-cols-[minmax(0,1fr)] max-md:grid-flow-col max-md:gap-1 max-md:overflow-visible max-md:px-1" data-testid="activity-tabs">
+          {/* phones: the gear at the end of the tabs' row (phone review 12-11: on a row of its own it took a whole line) */}
+          <div className="max-md:flex max-md:items-center max-md:gap-1">
+          <div role="tablist" aria-label={title} className="scroll-thin -mb-px mt-2 flex gap-1 overflow-x-auto max-md:mt-0 max-md:grid max-md:min-w-0 max-md:flex-1 max-md:auto-cols-[minmax(0,1fr)] max-md:grid-flow-col max-md:gap-1 max-md:overflow-visible max-md:px-1" data-testid="activity-tabs">
             {filters.map(({ id, label, icon: Icon }) => {
               const on = filter === id
               const word = t(label)
@@ -391,12 +393,22 @@ function ActivityPage() {
               )
             })}
           </div>
+          {phone && (
+            <Tooltip label={t('feed.settings')}>
+              <Link to="/settings/notifications" className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-hover hover:text-ink" aria-label={t('feed.settings')} data-testid="activity-settings-phone">
+                <Settings size={18} aria-hidden />
+              </Link>
+            </Tooltip>
+          )}
+          </div>
         </div>
       </div>
 
       <div className={clsx(pageColumn, 'flex-1 px-4 pb-6 sm:px-6')}>
         {/* the tools: a search of what is loaded */}
-        <div className="flex flex-wrap items-center gap-2 py-3" data-testid="activity-tools">
+        {/* (on a phone nothing shows here while no search is open and nothing is unread: no empty row; the search's
+            button is the top bar's, PhoneBarAction) */}
+        <div className={clsx('flex flex-wrap items-center gap-2 py-3', phone && !searching && !canMarkAll && 'hidden')} data-testid="activity-tools">
           {searching
             ? <div className="relative min-w-0 flex-1 sm:max-w-xs">
                 <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
@@ -422,12 +434,6 @@ function ActivityPage() {
               <CheckCheck size={15} aria-hidden /> {t('feed.markAllRead')}
             </button>
           )}
-          {/* phones: the gear sits here (the title row is the top bar there) */}
-          <Tooltip label={t('feed.settings')}>
-            <Link to="/settings/notifications" className={clsx(!canMarkAll && 'ml-auto', 'inline-flex size-9 items-center justify-center rounded-lg text-muted hover:bg-hover hover:text-ink md:hidden max-md:size-11')} aria-label={t('feed.settings')} data-testid="activity-settings-phone">
-              <Settings size={18} aria-hidden />
-            </Link>
-          </Tooltip>
         </div>
 
         {error && <ErrorNote onRetry={() => void load()}>{error}</ErrorNote>}
@@ -564,14 +570,18 @@ function ChatThreadRow({ item, onOpen }: { item: InboxNotification; onOpen: () =
   const link = noticeLink(item)
   usePeopleList() // the photo's version (components/settings/RoomNoticeRow.tsx Face)
   const user = useAvatarOf(th.byId && th.name ? { id: th.byId, name: th.name } : null)
+  const text = chatThreadRowLine(item, t)
+  const mention = th.mention && !th.gone
   const body = <RowBody
     face={user ? <Avatar user={user} size={36} className="mt-0.5" /> : <span aria-hidden className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-hover text-muted"><MessagesSquare size={16} /></span>}
     who={<bdi data-testid="notification-chat-thread-who">{th.name ?? aiName(t)}</bdi>}
     iso={item.createdAt}
     unread={unread}
-    line={<span className="line-clamp-2" data-testid="notification-text">
-      {th.mention && !th.gone && <span aria-hidden className="mr-1 font-semibold text-accent-text">@</span>}
-      {chatThreadRowLine(item, t)}
+    // a mention's line that starts with its @name has no second @ in front ("@ @QA Member", phone review 12-11), and
+    // Korean words stay whole ("@" never left at a line's end before "트리나"): as RoomRow
+    line={<span className={clsx('line-clamp-2', koreanKeep(text))} data-testid="notification-text">
+      {mention && <>{!startsWithMention(text) && <span aria-hidden className="mr-1 font-semibold text-accent-text" data-testid="notification-chat-at">@</span>}<span className="sr-only">{t('notifications.room.mention')}: </span></>}
+      <bdi>{text}</bdi>
     </span>}
     context={th.title && !th.gone ? <><MessagesSquare size={13} aria-hidden className="shrink-0" /><bdi className="truncate">{th.title}</bdi></> : null}
   />

@@ -301,7 +301,8 @@ for (const [label, size] of [['1440', { width: 1440, height: 900 }], ['390', { w
         await expect(line).toContainText(/댓글 \d+개/)
         await expect(line).not.toContainText('답글')
       }
-      // back in the chat: both comments under the answer
+      // back in the chat: both comments under the answer (the link 44 px tall on a phone: phone review 12-11)
+      if (phone) expect((await thread.getByTestId('room-shared-answer-chat').boundingBox())!.height).toBeGreaterThanOrEqual(44)
       await thread.getByTestId('room-shared-answer-chat').click()
       await expect(page).toHaveURL(new RegExp(`/c/${chatId}\\?answer=`))
       await expect(answer.getByTestId('comment-line')).toContainText('댓글 2개')

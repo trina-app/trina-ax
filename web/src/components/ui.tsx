@@ -611,12 +611,19 @@ export function Toaster() {
       style={lift === null ? undefined : { bottom: `calc(${lift}px + 0.5rem)` }}
       aria-live="polite"
     >
-      {toasts.map((x) => (
+      {toasts.map((x) => {
+        // a plain notice ("복사했어요": no action, not sticky, not an error or a warning) goes by itself and on a tap
+        // anywhere on it: no ✕ of its own (phone review 12-11)
+        const plain = !x.sticky && !x.action && !x.action2 && (x.level === 'success' || x.level === 'info')
+        return (
         <div
           key={x.id}
           role={x.level === 'error' ? 'alert' : 'status'}
+          onClick={plain ? () => dismiss(x.id) : undefined}
+          data-plain={plain ? '' : undefined}
           className={clsx(
             'pointer-events-auto flex w-full animate-toast-in gap-2 rounded-xl border px-3 py-2.5 text-sm shadow-pop',
+            plain && 'cursor-default',
             x.image || x.action?.primary ? 'items-center' : 'items-start',
             x.level === 'error' ? 'border-danger/30 bg-danger-soft text-danger' : x.level === 'warn' ? 'border-warn/30 bg-warn-soft text-warn' : x.level === 'success' ? 'border-ok/30 bg-ok-soft text-ok' : 'border-line-soft bg-surface text-ink',
           )}
@@ -667,13 +674,16 @@ export function Toaster() {
               {x.action.label}
             </button>
           )}
-          <Tooltip label={t('common.close')}>
-            <button type="button" aria-label={t('common.close')} className="shrink-0 opacity-70 hover:opacity-100" onClick={() => dismiss(x.id)}>
-              <X size={15} />
-            </button>
-          </Tooltip>
+          {!plain && (
+            <Tooltip label={t('common.close')}>
+              <button type="button" aria-label={t('common.close')} className="shrink-0 opacity-70 hover:opacity-100" onClick={() => dismiss(x.id)} data-testid="toast-close">
+                <X size={15} />
+              </button>
+            </Tooltip>
+          )}
         </div>
-      ))}
+        )
+      })}
     </div>
   )
 }
