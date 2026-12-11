@@ -11,6 +11,7 @@ import { API, type SealingKey, type TeamCliAdminList, type TeamCliAdminTool } fr
 import { catalogEntry, pins } from '../../server/src/devenv/team-cli/catalog'
 import { binOf, teamToolPaths, toolPlatform } from '../../server/src/devenv/team-cli/install'
 import { getTool } from '../../server/src/devenv/team-cli/store'
+import { INSTALL_INTERRUPTED, resetInterruptedInstalls } from '../../server/src/devenv/team-cli/service'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
 import { setSrtSystem } from '../../server/src/devenv/srt/runner'
 import { saveTeamSetting, teamSetting } from '../../server/src/devenv/setting'
@@ -220,6 +221,43 @@ describe('the admin API', () => {
     } finally { saveTeamSetting(A.ctx.db, before) }
   })
 
+  test('an install a restart cut short: failed with plain words at start-up, and Try again is accepted', async () => {
+    A.ctx.db.query("UPDATE team_cli_tools SET state = 'installing' WHERE catalog_id = 'gh'").run()
+    // no install of this process behind it: Install again is not refused as busy
+    const again = await A.json<TeamCliAdminTool>(`${LIST}/gh/install`, { as: 'dana', method: 'POST', headers: { 'x-mycel-csrf': '1' } })
+    expect(again.status).toBe(200)
+    await until(async () => (await tool('gh'))?.state === 'ready')
+    // what start-up does (routes/team-cli.ts registerTeamCliRoutes)
+    A.ctx.db.query("UPDATE team_cli_tools SET state = 'installing' WHERE catalog_id = 'gh'").run()
+    expect(resetInterruptedInstalls(A.ctx.db)).toBe(1)
+    expect(await tool('gh')).toMatchObject({ state: 'failed', error: INSTALL_INTERRUPTED })
+    await A.json(`${LIST}/gh/install`, { as: 'dana', method: 'POST', headers: { 'x-mycel-csrf': '1' } })
+    await until(async () => (await tool('gh'))?.state === 'ready')
+  })
+
+  test('a new tool\'s token is tried once after its install; two adds at once: one is added, the other is told it exists', async () => {
+    placeInstalled('supabase')
+    const [a, b] = await Promise.all([seal('sbp_one_0123456789abcdef'), seal('sbp_two_0123456789abcdef')]).then(([x, y]) => Promise.all([
+      A.json(LIST, { as: 'dana', ...jsonBody({ tool: 'supabase', token: x }) }),
+      A.json(LIST, { as: 'carol', ...jsonBody({ tool: 'supabase', token: y }) }),
+    ]))
+    expect([a.status, b.status].sort()).toEqual([201, 409])
+    expect((a.status === 409 ? a : b).body.error.params.reason).toBe('exists')
+    await until(async () => !!(await tool('supabase'))?.addCheck)
+    const t = (await tool('supabase'))!
+    expect(t.addCheck).toMatchObject({ ok: true })
+    expect(t.addCheck!.output).toContain('Logged in')
+    expect(spawns.at(-1)!.command).toContain("'projects' 'list'")
+    expect(JSON.stringify(t)).not.toContain('sbp_one_0123456789abcdef')
+    expect((A.ctx.db.query("SELECT count(*) AS n FROM integrations WHERE local_app LIKE '%\"supabase\"%'").get() as { n: number }).n).toBe(1)
+  })
+
+  test('the last run is read through the (target, action) index, newest first with no sort', () => {
+    const plan = (A.ctx.db.query("EXPLAIN QUERY PLAN SELECT actor_id, detail, at FROM audit_log WHERE target = ? AND action = 'team_cli.run' ORDER BY id DESC LIMIT 1").all('gh') as { detail: string }[]).map((r) => r.detail).join(' | ')
+    expect(plan).toMatch(/USING INDEX audit_log_target_action/)
+    expect(plan).not.toMatch(/TEMP B-TREE/)
+  })
+
   test('Remove: the token row, the install and every Always row for the tool go; members and other tools keep theirs', async () => {
     A.ctx.db.query("INSERT INTO card_always_allow (user_id, kind, created_at) VALUES ('bob', 'cli:gh pr list', '2026-12-11T00:00:00Z'), ('bob', 'seen:cli:gh:x', '2026-12-11T00:00:00Z'), ('bob', 'cli:supabase projects list', '2026-12-11T00:00:00Z')").run()
     const rowId = getTool(A.ctx.db, 'gh')!.integrationId!
@@ -231,6 +269,6 @@ describe('the admin API', () => {
     expect(fs.existsSync(teamToolPaths(base).tool('gh'))).toBe(false)
     expect((A.ctx.db.query("SELECT kind FROM card_always_allow WHERE user_id = 'bob' AND kind LIKE '%cli:%' ORDER BY kind").all() as { kind: string }[]).map((x) => x.kind)).toEqual(['cli:supabase projects list'])
     expect((await A.json(`${LIST}/gh/test`, { as: 'dana', method: 'POST', headers: { 'x-mycel-csrf': '1' } })).status).toBe(404)
-    expect((await list()).tools).toEqual([])
+    expect((await list()).tools.map((t) => t.id)).toEqual(['supabase'])
   })
 })

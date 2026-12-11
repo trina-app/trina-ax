@@ -19,7 +19,7 @@ import { runPlatform, srtConfig, srtProblem } from '../devenv/srt/runner'
 import { CATALOG, catalogEntry, pinOf, type CatalogId } from '../devenv/team-cli/catalog'
 import { toolPlatform, type InstallContext } from '../devenv/team-cli/install'
 import { teamToolsOn, type ToolRunResult } from '../devenv/team-cli/run'
-import { checkReinstall, checkTeamTool, installTeamTool, removeTeamTool, replaceTeamToken, setTeamToolAccess, shippedCatalog, startAddTeamTool, TeamCliError } from '../devenv/team-cli/service'
+import { checkReinstall, checkTeamTool, installTeamTool, removeTeamTool, replaceTeamToken, resetInterruptedInstalls, setTeamToolAccess, shippedCatalog, startAddTeamTool, TeamCliError } from '../devenv/team-cli/service'
 import { getTool, isToolManager, listTools, PLAIN_ENV, type TeamCliTool } from '../devenv/team-cli/store'
 import { cliToolsFor, VENDOR } from '../devenv/team-cli/tool'
 
@@ -51,13 +51,13 @@ function lastRun(db: Database, id: string): TeamCliLastRun | null {
   return { at: r.at, by: userName(db, r.actor_id), command: command.slice(0, 200), exit: typeof d.exit === 'number' ? d.exit : null, refused: typeof d.refused === 'string' }
 }
 
-export function adminToolView(db: Database, t: TeamCliTool): TeamCliAdminTool {
+export function adminToolView(db: Database, t: TeamCliTool, addCheck: TeamCliCheck | null = null): TeamCliAdminTool {
   const e = catalogEntry(t.catalogId)!
   const by = t.addedBy ? userName(db, t.addedBy) : null
   return {
     id: t.catalogId as TeamCliToolId, name: e.name, vendor: VENDOR[t.catalogId], state: t.state, version: t.version, catalogVersion: pinOf(t.catalogId)?.version ?? null,
     sizeBytes: t.sizeBytes, error: t.error, access: t.integrationId ? accessOf(db, t.integrationId) : { everyone: false, groups: [], users: [] },
-    addedBy: t.addedBy && by ? { id: t.addedBy, name: by } : null, addedAt: t.addedAt, plain: t.plainEnv, lastRun: lastRun(db, t.catalogId),
+    addedBy: t.addedBy && by ? { id: t.addedBy, name: by } : null, addedAt: t.addedAt, plain: t.plainEnv, lastRun: lastRun(db, t.catalogId), addCheck,
   }
 }
 
@@ -79,6 +79,11 @@ const checkView = (r: ToolRunResult): TeamCliCheck => {
 
 export function registerTeamCliRoutes(kit: RouteKit, ctx: AppContext) {
   const db = ctx.db
+  // an install a restart cut short: failed with plain words, so its page offers Try again instead of waiting for ever
+  resetInterruptedInstalls(db)
+  /** the check command tried right after an add, by tool (this process only) */
+  const addChecks = new Map<string, TeamCliCheck>()
+  const view = (t: TeamCliTool) => adminToolView(db, t, addChecks.get(t.catalogId) ?? null)
   const svc = () => integrationsOf(ctx)
   const installCtx = (): InstallContext => { const c = srtConfig(); return { base: c.base, id: c.id, teamRoot: ctx.config.teamRoot, system: c.system, platform: serverToolPlatform() } }
   const runCtx = () => { const c = srtConfig(); return { base: c.base, id: c.id, teamRoot: ctx.config.teamRoot, system: c.system, platform: serverToolPlatform() } }
@@ -90,7 +95,18 @@ export function registerTeamCliRoutes(kit: RouteKit, ctx: AppContext) {
   }
   const mustRun = async () => { const why = await teamCliUnavailable(db); if (why) fail('unavailable', undefined, { params: { reason: 'unavailable', why } }) }
   /** the install in the background: outside this request's managing context, never failing the request */
-  const installLater = (id: CatalogId, by: string) => { runUnmanaged(() => { void installTeamTool(db, installCtx(), id, by).catch(() => { /* the row says failed */ }) }) }
+  const installLater = (id: CatalogId, by: string, tryToken = false) => {
+    addChecks.delete(id)
+    runUnmanaged(() => {
+      void (async () => {
+        const t = await installTeamTool(db, installCtx(), id, by)
+        // a new tool: its token tried once with the check command (runTool's check mode, every gate), shown on its page
+        if (tryToken && t?.state === 'ready') {
+          try { addChecks.set(id, checkView(await checkTeamTool(db, { ...runCtx(), token: (rowId, env) => svc().cliToken(rowId, env) }, { byUserId: by, catalogId: id }))) } catch { /* no check to show */ }
+        }
+      })().catch(() => { /* the row says failed */ })
+    })
+  }
 
   kit.handle(API.myTeamCliTools, ({ auth }) => ({
     items: cliToolsFor(db, auth.user.id).map((t) => ({ id: t.entry.id as TeamCliToolId, name: t.entry.name, vendor: VENDOR[t.entry.id], addedBy: userName(db, t.tool.addedBy) })),
@@ -103,7 +119,7 @@ export function registerTeamCliRoutes(kit: RouteKit, ctx: AppContext) {
       unavailable,
       catalog: shippedCatalog().map((e) => ({ id: e.id as TeamCliToolId, name: e.name, vendor: VENDOR[e.id], version: pinOf(e.id)!.version, plainFields: [...PLAIN_ENV[e.id]] })),
       // the tools the team has, in the catalog's order (an unshipped one an older build added stays, to be removed)
-      tools: CATALOG.flatMap((e) => listTools(db).filter((t) => t.catalogId === e.id)).map((t) => adminToolView(db, t)),
+      tools: CATALOG.flatMap((e) => listTools(db).filter((t) => t.catalogId === e.id)).map(view),
     }
   })
 
@@ -117,8 +133,8 @@ export function registerTeamCliRoutes(kit: RouteKit, ctx: AppContext) {
     const token = (await unsealOrFail(credentialsOf(ctx), body.token, 'integration.secret', locale)).trim()
     let t: TeamCliTool
     try { t = startAddTeamTool(db, svc(), { byUserId: auth.user.id, catalogId: e!.id, token, plainEnv: body.plain, access: body.access, locale }) } catch (err) { return refusal(err) }
-    installLater(e!.id, auth.user.id)
-    return adminToolView(db, t)
+    installLater(e!.id, auth.user.id, true)
+    return view(t)
   })
 
   kit.handle(API.installTeamCliTool, async ({ auth, params }) => {
@@ -127,7 +143,7 @@ export function registerTeamCliRoutes(kit: RouteKit, ctx: AppContext) {
     let t: TeamCliTool
     try { t = checkReinstall(db, { byUserId: auth.user.id, catalogId: id }) } catch (err) { return refusal(err) }
     installLater(id, auth.user.id)
-    return adminToolView(db, { ...t, state: 'installing', error: null })
+    return view({ ...t, state: 'installing', error: null })
   })
 
   kit.handle(API.replaceTeamCliToken, async ({ c, auth, params, body }) => {
@@ -136,13 +152,17 @@ export function registerTeamCliRoutes(kit: RouteKit, ctx: AppContext) {
     // the team's dev environment off, or a server that cannot run tools: said in words first (runTool refuses too)
     await mustRun()
     const token = (await unsealOrFail(credentialsOf(ctx), body.token, 'integration.secret', c.get('locale'))).trim()
-    try { return checkView(await replaceTeamToken(db, svc(), runCtx(), { byUserId: auth.user.id, catalogId: id, token })) } catch (err) { return refusal(err) }
+    try {
+      const r = checkView(await replaceTeamToken(db, svc(), runCtx(), { byUserId: auth.user.id, catalogId: id, token }))
+      if (r.ok) addChecks.delete(id)
+      return r
+    } catch (err) { return refusal(err) }
   })
 
   kit.handle(API.setTeamCliAccess, ({ c, auth, params, body }) => {
     const id = toolOf(params.tool)
     try { setTeamToolAccess(db, svc(), { byUserId: auth.user.id, catalogId: id, access: body.access, locale: c.get('locale') }) } catch (err) { return refusal(err) }
-    return adminToolView(db, getTool(db, id)!)
+    return view(getTool(db, id)!)
   })
 
   kit.handle(API.testTeamCliTool, async ({ auth, params }) => {
@@ -155,5 +175,6 @@ export function registerTeamCliRoutes(kit: RouteKit, ctx: AppContext) {
   kit.handle(API.removeTeamCliTool, ({ auth, params }) => {
     const id = toolOf(params.tool)
     try { removeTeamTool(db, svc(), srtConfig().base, { byUserId: auth.user.id, catalogId: id }) } catch (err) { return refusal(err) }
+    addChecks.delete(id)
   })
 }

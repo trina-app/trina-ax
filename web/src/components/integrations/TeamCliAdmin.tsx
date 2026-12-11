@@ -10,7 +10,7 @@
 //   install), version (Update when the catalog's differs), who may use it (Change), the last run, Test (the check
 //   command's cleaned output), Replace token (tried with the check command before it is saved), Remove (a confirm).
 // Left out on purpose: the last 50 runs (the audit screen has every run), the allowed commands list, sizes.
-import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Check, ExternalLink, Loader2, Plus, TriangleAlert } from 'lucide-react'
 import { ApiError, type Group, type IntegrationAccess, type TeamCliAdminList, type TeamCliAdminTool, type TeamCliCatalogItem, type TeamCliCheck, type TeamCliToolId, type TeamCliUnavailable, type User } from '@mycel/shared/api'
@@ -62,8 +62,16 @@ export function useTeamCli() {
   const reload = useCallback(async () => { try { setData(await api.call(API.teamCliTools)) } catch { setData((d) => d) } }, [])
   useEffect(() => { void reload() }, [reload])
   const installing = !!data?.tools.some((x) => x.state === 'installing')
+  const was = useRef(false)
   useEffect(() => {
-    if (!installing) return
+    if (!installing) {
+      // an install just ended: the token's first try comes a moment later (routes/team-cli.ts addChecks)
+      if (!was.current) return
+      was.current = false
+      const a = setTimeout(() => void reload(), 3000), b = setTimeout(() => void reload(), 10000)
+      return () => { clearTimeout(a); clearTimeout(b) }
+    }
+    was.current = true
     const id = setInterval(() => void reload(), 2000)
     return () => clearInterval(id)
   }, [installing, reload])
@@ -211,7 +219,7 @@ export function TeamCliAddPage({ cli, groups, users, me, initial, onAdded }: { c
                   <input className={inputCls} value={plain[f] ?? ''} maxLength={128} spellCheck={false} onChange={(e) => setPlain((p) => ({ ...p, [f]: e.target.value }))} data-testid="team-cli-plain" data-name={f} />
                 </Field>
               ))}
-              <AccessPicker value={access} onChange={setAccess} groups={groups} users={users} me={me} legend={t('teamCli.who')} note={t('teamCli.whoNote')} />
+              <AccessPicker value={access} onChange={setAccess} groups={groups} users={users} me={me} legend={t('teamCli.who')} note={t('teamCli.whoNote', { ai: aiName(t) })} />
               {!canSeal() && <p className="text-sm text-warn" role="note">{t('teamCli.needsHttps')}</p>}
               {error && <p role="alert" className="text-sm text-danger" data-testid="team-cli-error">{error}</p>}
               <div className="flex justify-end max-sm:[&>button]:w-full">
@@ -292,7 +300,9 @@ export function TeamCliToolPage({ cli, x, groups, users, me }: { cli: TeamCli; x
         <SettingsSection title={t('connectors.teamSettings')}>
           <SettingRow heading title={t('teamCli.runsAsTitle')} desc={x.addedBy ? t('teamCli.runsAsLine', { vendor: x.vendor, name: x.addedBy.name }) : t('teamCli.runsAsLineGone', { vendor: x.vendor })} testId="team-cli-runs-as"
             control={runs && !replacing ? <Button size="sm" onClick={() => { setReplacing(true); setReplaced(null) }} data-testid="team-cli-replace">{t('teamCli.token.replace')}</Button> : undefined}
-            below={replacing ? (
+            below={!replacing && x.addCheck && !replaced ? (
+              <div data-testid="team-cli-add-check"><p className="mt-2 text-xs text-muted">{t('teamCli.addCheck')}</p><CheckOutput r={x.addCheck} /></div>
+            ) : replacing ? (
               <form className="mt-3 space-y-3" onSubmit={(e) => { e.preventDefault(); if (token.trim() && !busy) void replaceToken() }} data-testid="team-cli-replace-form">
                 <Recipe id={x.id} name={x.vendor} />
                 <Field label={t('teamCli.token.new', { vendor: x.vendor })} hint={t('teamCli.token.newHint')}>
@@ -309,7 +319,7 @@ export function TeamCliToolPage({ cli, x, groups, users, me }: { cli: TeamCli; x
             control={!editWho ? <Button size="sm" onClick={() => { setAccess(x.access); setEditWho(true) }} data-testid="team-cli-who-change">{t('teamCli.change')}</Button> : undefined}
             below={editWho ? (
               <div className="mt-3 space-y-3">
-                <AccessPicker value={access} onChange={setAccess} groups={groups} users={users} me={me} legend={t('teamCli.who')} note={t('teamCli.whoNote')} />
+                <AccessPicker value={access} onChange={setAccess} groups={groups} users={users} me={me} legend={t('teamCli.who')} note={t('teamCli.whoNote', { ai: aiName(t) })} />
                 <div className="flex flex-wrap justify-end gap-2">
                   <Button onClick={() => setEditWho(false)}>{t('common.cancel')}</Button>
                   <Button variant="primary" busy={busy === 'who'} disabled={busy !== null || isEmptyAccess(access)} onClick={() => void saveWho()} data-testid="team-cli-who-save">{t('common.save')}</Button>

@@ -44,6 +44,11 @@ export const TeamCliLastRun = z.object({
 })
 export type TeamCliLastRun = z.infer<typeof TeamCliLastRun>
 
+/** What the tool's check command (`gh auth status`, `wrangler whoami`, `supabase projects list`) printed, cleaned of the
+ * token. `ok`: it ended with exit code 0. */
+export const TeamCliCheck = z.object({ ok: z.boolean(), output: z.string(), refused: z.string().nullable() })
+export type TeamCliCheck = z.infer<typeof TeamCliCheck>
+
 /** One team tool as an owner or admin sees it. Never its token. */
 export const TeamCliAdminTool = z.object({
   id: TeamCliToolId,
@@ -62,6 +67,9 @@ export const TeamCliAdminTool = z.object({
   addedAt: z.string(),
   plain: z.record(z.string(), z.string()),
   lastRun: TeamCliLastRun.nullable(),
+  /** the check command tried once with the token right after the tool was added (kept until the server restarts, the
+   * token is replaced or the tool is installed again); null when there is none */
+  addCheck: TeamCliCheck.nullable(),
 })
 export type TeamCliAdminTool = z.infer<typeof TeamCliAdminTool>
 
@@ -81,10 +89,6 @@ const PlainValues = z.record(z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/), z.strin
 export const TeamCliAddInput = z.object({ tool: TeamCliToolId, token: SealedSecret, plain: PlainValues.default({}), access: IntegrationAccess.optional() }).strict()
 export type TeamCliAddInput = z.input<typeof TeamCliAddInput>
 
-/** What the tool's check command (`gh auth status`, `wrangler whoami`, `supabase projects list`) printed, cleaned of the
- * token. `ok`: it ended with exit code 0. */
-export const TeamCliCheck = z.object({ ok: z.boolean(), output: z.string(), refused: z.string().nullable() })
-export type TeamCliCheck = z.infer<typeof TeamCliCheck>
 
 /** Why an admin action was refused (params.reason of the 4xx): the web says it in the person's language. */
 export const TEAM_CLI_REFUSALS = ['unavailable', 'not_shipped', 'exists', 'not_found', 'busy', 'token_line', 'token_check', 'plain'] as const

@@ -8863,7 +8863,7 @@ export const es: Record<MessageKey, string> = {
   "teamCli.plain.CLOUDFLARE_ACCOUNT_ID": "ID de cuenta de Cloudflare",
   "teamCli.plain.CLOUDFLARE_ACCOUNT_ID.hint": "No es secreto: las personas que permita pueden verlo.",
   "teamCli.who": "Quién puede usarlo",
-  "teamCli.whoNote": "Las personas que elija pueden pedir a la IA que use esta herramienta en sus chats. Los propietarios y administradores no se incluyen a menos que los elija.",
+  "teamCli.whoNote": "Las personas que elija pueden pedir a {ai} que use esta herramienta en sus chats. Los propietarios y administradores no se incluyen a menos que los elija.",
   "teamCli.needsHttps": "Un token solo se puede añadir desde una dirección segura (https) de este equipo.",
   "teamCli.addButton": "Añadir e instalar",
   "teamCli.test.ok": "Funciona con el token.",
@@ -8901,4 +8901,5 @@ export const es: Record<MessageKey, string> = {
   "teamCli.memberRunsAsGone": "Se ejecuta con el token de {vendor} del equipo",
   "teamCli.askPrompt": "Con {name} del equipo, ",
   "teamCli.askShort": "Preguntar a {ai}",
+  "teamCli.addCheck": "Probado con el token justo después de añadirlo:",
 }

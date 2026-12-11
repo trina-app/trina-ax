@@ -13,7 +13,7 @@ open in our website repository?", and Trina AX runs the tool on the team server.
 
 - **To add a tool**: the team's owner or an admin, and an account at the service that can make a token.
 - **To use a tool**: be one of the people the admin picked. Nothing to set up.
-- **The server**: a Linux team server with the dev environment on (Admin › Team settings). Hosted teams have both.
+- **The server**: a Linux team server with the dev environment on. New hosted teams have both; otherwise an admin turns it on in Admin › Team settings.
 :::
 
 For now these tools only **read**: lists, details and checks. They do not deploy, merge, write or delete.

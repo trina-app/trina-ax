@@ -8865,7 +8865,7 @@ export const ko = {
   "chat.group.notifyOn": "알림 켜기",
   // the team's CLI tools: Admin › Connected apps › CLI tools, Settings › Connectors (components/integrations/TeamCliAdmin.tsx)
   "teamCli.title": "CLI 도구",
-  "teamCli.desc": "GitHub CLI 같은 프로그램을 {ai}가 팀 서버에서 실행해요. 토큰은 직접 추가해요. 고른 사람들이 {ai}에게 쓰라고 부탁하면 돼요. 아무도 설치할 필요가 없어요.",
+  "teamCli.desc": "GitHub CLI 같은 프로그램을 {ai}가 팀 서버에서 실행해요. 관리자가 추가한 토큰으로 실행되고, 고른 사람들이 {ai}에게 부탁해서 써요. 따로 설치할 건 없어요.",
   "teamCli.add": "CLI 도구 추가",
   "teamCli.rowLine": "쓰는 사람: {who}",
   "teamCli.unavailable.flag": "이 서버에는 개발 환경이 없어서 이 도구들을 실행할 수 없어요.",
@@ -8909,7 +8909,7 @@ export const ko = {
   "teamCli.plain.CLOUDFLARE_ACCOUNT_ID": "Cloudflare 계정 ID",
   "teamCli.plain.CLOUDFLARE_ACCOUNT_ID.hint": "비밀 정보가 아니에요. 허용한 사람들이 볼 수 있어요.",
   "teamCli.who": "누가 쓸 수 있나요",
-  "teamCli.whoNote": "고른 사람은 자기 채팅에서 AI에게 이 도구를 쓰라고 부탁할 수 있어요. 소유자와 관리자도 고르지 않으면 포함되지 않아요.",
+  "teamCli.whoNote": "고른 사람은 자기 채팅에서 {ai}에게 이 도구를 쓰라고 부탁할 수 있어요. 소유자와 관리자도 고르지 않으면 포함되지 않아요.",
   "teamCli.needsHttps": "토큰은 이 팀의 보안(https) 주소에서만 추가할 수 있어요.",
   "teamCli.addButton": "추가하고 설치",
   "teamCli.test.ok": "이 토큰으로 잘 작동해요.",
@@ -8930,7 +8930,7 @@ export const ko = {
   "teamCli.token.kept": "새 토큰이 작동하지 않아서 기존 토큰을 그대로 둬요.",
   "teamCli.change": "변경",
   "teamCli.version": "버전",
-  "teamCli.versionNewer": "{version} (새 버전 {next}이 있어요)",
+  "teamCli.versionNewer": "{version} (새 버전 {next})",
   "teamCli.update": "{next}로 업데이트",
   "teamCli.tryAgain": "다시 시도",
   "teamCli.lastRun": "마지막 사용",
@@ -8946,7 +8946,8 @@ export const ko = {
   "teamCli.memberRunsAs": "{name}님이 추가한 팀의 {vendor} 토큰으로 실행돼요",
   "teamCli.memberRunsAsGone": "팀의 {vendor} 토큰으로 실행돼요",
   "teamCli.askPrompt": "팀의 {name}을(를) 써서 ",
-  "teamCli.askShort": "{ai}에게 묻기",
+  "teamCli.askShort": "{ai}에게 부탁하기",
+  "teamCli.addCheck": "추가한 직후 이 토큰으로 시험한 결과예요:",
 } as const
 
 export type MessageKey = keyof typeof ko

@@ -8863,7 +8863,7 @@ export const ja: Record<MessageKey, string> = {
   "teamCli.plain.CLOUDFLARE_ACCOUNT_ID": "Cloudflare のアカウント ID",
   "teamCli.plain.CLOUDFLARE_ACCOUNT_ID.hint": "秘密の情報ではありません。許可した人が見られます。",
   "teamCli.who": "使える人",
-  "teamCli.whoNote": "選んだ人は、自分のチャットで AI にこのツールを使うよう頼めます。オーナーと管理者も、選ばない限り含まれません。",
+  "teamCli.whoNote": "選んだ人は、自分のチャットで {ai} にこのツールを使うよう頼めます。オーナーと管理者も、選ばない限り含まれません。",
   "teamCli.needsHttps": "トークンは、このチームの安全な（https）アドレスでのみ追加できます。",
   "teamCli.addButton": "追加してインストール",
   "teamCli.test.ok": "このトークンで動作します。",
@@ -8901,4 +8901,5 @@ export const ja: Record<MessageKey, string> = {
   "teamCli.memberRunsAsGone": "チームの {vendor} トークンで実行します",
   "teamCli.askPrompt": "チームの {name} を使って、",
   "teamCli.askShort": "{ai}に聞く",
+  "teamCli.addCheck": "追加した直後にこのトークンで試した結果です:",
 }

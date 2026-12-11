@@ -8835,7 +8835,7 @@ export const zh: Record<MessageKey, string> = {
   "teamCli.plain.CLOUDFLARE_ACCOUNT_ID": "Cloudflare 账户 ID",
   "teamCli.plain.CLOUDFLARE_ACCOUNT_ID.hint": "不是机密：你允许的人可以看到它。",
   "teamCli.who": "谁可以使用",
-  "teamCli.whoNote": "你选的人可以在自己的聊天中让 AI 使用这个工具。所有者和管理员除非你选中，否则不包括在内。",
+  "teamCli.whoNote": "你选的人可以在自己的聊天中让 {ai} 使用这个工具。所有者和管理员除非你选中，否则不包括在内。",
   "teamCli.needsHttps": "只能在本团队的安全（https）地址上添加令牌。",
   "teamCli.addButton": "添加并安装",
   "teamCli.test.ok": "用这个令牌可以正常运行。",
@@ -8873,4 +8873,5 @@ export const zh: Record<MessageKey, string> = {
   "teamCli.memberRunsAsGone": "以团队的 {vendor} 令牌运行",
   "teamCli.askPrompt": "使用团队的 {name}，",
   "teamCli.askShort": "问{ai}",
+  "teamCli.addCheck": "添加后立即用这个令牌试过：",
 }

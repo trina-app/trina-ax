@@ -37,8 +37,10 @@ test('an admin adds a tool with its recipe and token; its page tests it, replace
   await expect(page).toHaveURL(/\/admin\/connectors\/cli\/wrangler$/)
   const tool = page.getByTestId('team-cli-page')
   await expect(tool).toHaveAttribute('data-state', 'installing')
-  await page.request.post('/__test/team-cli', { data: { tools: [{ id: 'wrangler' }] } })
+  // installed, then its token tried once: the page shows what the check printed
+  await page.request.post('/__test/team-cli', { data: { tools: [{ id: 'wrangler', addCheck: { ok: true, output: 'Logged in with an API token.', refused: null } }] } })
   await expect(tool).toHaveAttribute('data-state', 'ready', { timeout: 6000 })
+  await expect(tool.getByTestId('team-cli-add-check')).toContainText('Logged in with an API token.', { timeout: 12000 })
   await tool.getByTestId('team-cli-test').click()
   await expect(tool.getByTestId('team-cli-check')).toHaveAttribute('data-ok', 'true')
   // a token that does not work is not saved

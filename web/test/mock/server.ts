@@ -737,7 +737,7 @@ export class MockServer {
     const c = MockServer.teamCliCatalog.find((x) => x.id === id)
     if (!c) fail('validation', 400)
     return { id: c!.id, name: c!.name, vendor: c!.vendor, state: 'ready', version: c!.version, catalogVersion: c!.version, sizeBytes: 40_000_000, error: null, access: { everyone: true, groups: [], users: [] },
-      addedBy: by, addedAt: now(), plain: {}, lastRun: null, ...o }
+      addedBy: by, addedAt: now(), plain: {}, lastRun: null, addCheck: null, ...o }
   }
   teamCliOf(id: string) {
     const x = this.teamCli.tools.find((t) => t.id === id)

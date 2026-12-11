@@ -37,8 +37,19 @@ const oneLine = (token: string) => {
   if (!token || /[\0\r\n]/.test(token)) throw new TeamCliError('token_line', 'The token must be one line.')
 }
 
-/** installs in progress, by tool: one at a time per tool */
+/** installs in progress in this process, by tool: one at a time per tool */
 const installing = new Set<string>()
+
+/** what an install that a restart cut short says on the tool's page */
+export const INSTALL_INTERRUPTED = 'The server restarted during the install. Try again.'
+
+/** At start-up no install of this process runs yet: a row still `installing` was cut short by a restart. It becomes
+ * failed with plain words, so the page offers Try again (and stops waiting for it). Returns how many. */
+export function resetInterruptedInstalls(db: Database): number {
+  try {
+    return db.query("UPDATE team_cli_tools SET state = 'failed', error = ?, updated_at = ? WHERE state = 'installing'").run(INSTALL_INTERRUPTED, new Date().toISOString()).changes
+  } catch { return 0 }
+}
 
 /** Adds a catalog tool for the team: the install row and its token row at once (state installing). Throws in words; the
  * caller then runs installTeamTool. */
@@ -49,7 +60,11 @@ export function startAddTeamTool(db: Database, rows: TokenRows, o: { byUserId: s
   if (!e.shipped) throw new TeamCliError('not_shipped', `${e.name} is not available yet`)
   if (getTool(db, e.id)) throw new TeamCliError('exists', `${e.name} is already added`)
   oneLine(o.token)
-  try { addTool(db, { catalogId: e.id, plainEnv: o.plainEnv, by: o.byUserId }) } catch (err) { throw new TeamCliError('plain', (err as Error).message) }
+  try { addTool(db, { catalogId: e.id, plainEnv: o.plainEnv, by: o.byUserId }) } catch (err) {
+    // two adds at once: the second meets the first's row (catalog_id is unique)
+    if (/UNIQUE|already added/i.test((err as Error).message)) throw new TeamCliError('exists', `${e.name} is already added`)
+    throw new TeamCliError('plain', (err as Error).message)
+  }
   try {
     const integrationId = rows.createCliToolRow(o.byUserId, { toolId: e.id, name: e.name, tokenEnv: e.tokenEnv, token: o.token, access: o.access, locale: o.locale })
     db.query('UPDATE team_cli_tools SET integration_id = ? WHERE catalog_id = ?').run(integrationId, e.id)
@@ -95,7 +110,8 @@ export function checkReinstall(db: Database, o: { byUserId: string; catalogId: s
   manager(db, o.byUserId, 'updates a CLI tool')
   const t = getTool(db, o.catalogId)
   if (!t) throw new TeamCliError('not_found', 'no such team tool')
-  if (t.state === 'installing' || t.state === 'removing' || installing.has(t.catalogId)) throw new TeamCliError('busy', 'it is being installed or removed')
+  // `installing` with no install of this process behind it (cut short): may start again
+  if (t.state === 'removing' || installing.has(t.catalogId)) throw new TeamCliError('busy', 'it is being installed or removed')
   return t
 }
 

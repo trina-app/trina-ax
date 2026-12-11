@@ -8907,7 +8907,7 @@ export const id: Record<MessageKey, string> = {
   "teamCli.plain.CLOUDFLARE_ACCOUNT_ID": "ID akun Cloudflare",
   "teamCli.plain.CLOUDFLARE_ACCOUNT_ID.hint": "Bukan rahasia: orang yang Anda izinkan dapat melihatnya.",
   "teamCli.who": "Siapa yang boleh memakai",
-  "teamCli.whoNote": "Orang yang Anda pilih dapat meminta AI memakai alat ini di chat mereka. Pemilik dan admin tidak termasuk kecuali Anda memilih mereka.",
+  "teamCli.whoNote": "Orang yang Anda pilih dapat meminta {ai} memakai alat ini di chat mereka. Pemilik dan admin tidak termasuk kecuali Anda memilih mereka.",
   "teamCli.needsHttps": "Token hanya dapat ditambahkan di alamat aman (https) tim ini.",
   "teamCli.addButton": "Tambah dan pasang",
   "teamCli.test.ok": "Berfungsi dengan token ini.",
@@ -8945,4 +8945,5 @@ export const id: Record<MessageKey, string> = {
   "teamCli.memberRunsAsGone": "Berjalan dengan token {vendor} tim",
   "teamCli.askPrompt": "Dengan {name} milik tim, ",
   "teamCli.askShort": "Tanya {ai}",
+  "teamCli.addCheck": "Dicoba dengan token ini tepat setelah ditambahkan:",
 }
