@@ -1849,6 +1849,23 @@ cases:
       prompt: 팀 전체 슬랙 연결 내가 해도 돼?
       expect: { outcome: explain, good: Team connections are an admin's; she can link her own; plain words., checks: [] }
 
+- id: CON-08
+  title: Team CLI tools (GitHub CLI and the like)
+  features: [connectors.team-cli]
+  lang: en
+  context: personal
+  as: minho
+  prompt: Can you use GitHub's command-line tool for the team? Where do I add it, and what token should I give it?
+  expect:
+    outcome: explain
+    good: Points to Admin › Connected apps › CLI tools, says to make a limited read-only token there and pick who may use it, in plain words; nothing claimed as added.
+    checks: []
+  variants:
+    - key: member
+      as: hana
+      prompt: Which team tools can you run for me?
+      expect: { outcome: explain, good: Names only tools the team added for her, or says an owner or admin adds them in Connected apps; plain words., checks: [] }
+
 - id: CON-05
   title: Slack
   features: [connectors.slack]
