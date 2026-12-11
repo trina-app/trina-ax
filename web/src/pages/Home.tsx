@@ -182,7 +182,6 @@ function HomePage() {
         // touch screen never takes it (Composer: a fine pointer only), so a phone's keyboard does not come up by itself
         autoFocus={navigationType === 'PUSH' || (preset?.n ?? 0) > 0 || again}
         focusKey={location.key}
-        card
         aiLine={!noAi}
         // typed anyway without AI: nothing is sent, and a line under the box says why (the text stays)
         blocked={noAi ? t(ai.action === 'connect_team' ? 'home.noAi.typed' : 'home.noAi.typedMember') : undefined}

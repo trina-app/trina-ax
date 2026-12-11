@@ -15,9 +15,9 @@
 // The box is one frame, as AI apps have it (QA TC-1400): the text on top and one row under it inside the frame
 // (ComposerToolbar: + · the box's choices … the engine picker · mic · send). Nothing of it sits under the frame but the
 // computer's note. The engine picker is for people who may choose one, when two or more engines are switched on or the
-// one engine has two or more models (EngineMenu showsEnginePicker, AP-032). Below 768px a box with nothing more than + and send (no picker, no choices, not Home's
-// `card`, QA TC-391) is a room's box in one line (rooms/RoomComposer.tsx): + on the left, the mic and a round send on the
-// right.
+// one engine has two or more models (EngineMenu showsEnginePicker, AP-032). Below 768px too, in every AI chat box
+// (private, shared, project chats and Home): one box for every kind of chat (phone review 12-11; a private chat's plain
+// box was one line before, as a room's is, rooms/RoomComposer.tsx, and cut its placeholder).
 // Voice input (lib/useVoiceInput.ts, components/VoiceBar.tsx): the mic in the box right before send (as in ChatGPT's
 // box), holding Space in the box on a computer, or a finger held on the mic; the words go to the end of the box, never
 // sent by themselves.
@@ -72,7 +72,7 @@ import { mentionTokenClass } from '../rooms/useMentionMenu'
 import { fromWire } from '../../lib/roomRefs'
 import { AttachMenu } from '../composer/AttachMenu'
 import { ComposerField } from '../composer/ComposerField'
-import { ComposerShell, fieldPad } from '../composer/ComposerShell'
+import { ComposerShell } from '../composer/ComposerShell'
 import { composerHint } from '../composer/hint'
 import type { Unsent } from '../composer/ComposerNotices'
 import { AutoModePill, autoModeSaved } from './AutoModePill'
@@ -121,7 +121,6 @@ export default function Composer({
   waitsFor,
   blocked,
   blockedAction,
-  card,
   tools,
   aiBand = false,
   reportBox = false,
@@ -195,9 +194,6 @@ export default function Composer({
   blocked?: string
   /** the way out next to `blocked` (Home: "Connect AI"): with it, the line is a notice with this button, not a grey line */
   blockedAction?: ReactNode
-  /** phones: one card (Home's new chat, QA TC-391), the text on top and a row under it inside the box with + · the
-   * engine picker · mic · send; no row under the box. Computers and the other boxes keep their layout */
-  card?: boolean
   /** quiet choices of this box in its bottom row right after +: who sees a team project's new chat (NewChatComposer) */
   tools?: ReactNode
   /** "no usable AI" above the box (chat/AiAccessBanner.tsx) */
@@ -503,9 +499,10 @@ export default function Composer({
   const engineLabel = pickerButtonText({ engine: engine.engine, model: engine.model, models, level: effortNow && (engine.engine || engine.effort) ? t(LEVEL_KEY[effortNow]) : null, fallback: t('composer.defaultEngine') })
   void shownModel
   // the text on top and one row under it inside the box (ComposerToolbar: + and the box's choices on the left, the
-  // engine, the mic and send on the right), as in the AI apps' boxes (QA TC-1400): every computer, and a phone whenever the box has more
-  // than + and send (Home's card, the engine picker, a team project's who-sees chip). A phone's plain chat box keeps
-  // one line (+ · text · mic · send), with nothing under or beside it either
+  // engine, the mic and send on the right), as in the AI apps' boxes (QA TC-1400): every AI chat box on every screen.
+  // A phone's private chat had one line (+ · text · mic · send) while a shared one had the two rows, and the line cut
+  // its placeholder ("/로 스:"): one box for private, shared and project chats (phone review 12-11; the one stream,
+  // PR #1397). A room's box keeps its own phone line (rooms/RoomComposer.tsx)
   // the auto mode pill (AutoModePill): while the team lets this person use it, never in a confidential chat
   const autoOn = !!me?.team?.autoMode && confidential !== true && !group?.comment
   const autoPillNode = autoOn ? <AutoModePill shared={!!sharedUploads && !sharedUploads.solo} visibleTo={sharedUploads?.solo ? sharedUploads.audience : undefined} /> : null
@@ -516,7 +513,6 @@ export default function Composer({
   const mark = !pick ? null
     : autoPillNode && me?.user?.autoMode === true ? <Zap size={12} aria-hidden className="shrink-0 text-accent" data-testid="auto-mode-mark" /> : null
   const autoPill = !pick && autoOn ? <AutoModePill shared={!!sharedUploads && !sharedUploads.solo} visibleTo={sharedUploads?.solo ? sharedUploads.audience : undefined} tag /> : null
-  const stacked = !phone || !!card || !!pick || !!tools || (!!autoPill && me?.user?.autoMode === true) || !!group
 
   // attach: the + every message box has (composer/AttachMenu.tsx: its small menu on a computer, the attach sheet on a
   // phone); team files go on by reference
@@ -531,13 +527,13 @@ export default function Composer({
       max={MESSAGE_ATTACHMENTS_MAX}
       testId="attach-button"
       filesTestId="file-input"
-      round={phone && stacked}
+      round={phone}
       onPicked={() => taRef.current?.focus()}
     />
   )
   // the text's padding (the "#" layer behind it has the same): a line above the text (the AI's question, whose turn it
   // is) leaves less space on top
-  const pad = stacked ? clsx('px-4.5 pb-1', answering || hold || note ? 'pt-2' : 'pt-3') : fieldPad(true)
+  const pad = clsx('px-4.5 pb-1', answering || hold || note ? 'pt-2' : 'pt-3')
 
   // the engine picker in the box's row: on a phone the choices as a sheet (a tap outside, Escape or Back closes it),
   // named for what it does and what is chosen ("AI 고르기, 지금: 기본 AI"); on a computer the small list
@@ -555,7 +551,6 @@ export default function Composer({
       rootRef={rootRef}
       testId="composer"
       toolsTestId="composer-tools"
-      line={!stacked}
       drag={drag}
       dropProps={dropProps}
       aiBand={aiBand}

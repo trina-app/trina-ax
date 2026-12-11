@@ -27,7 +27,7 @@ import Composer, { type EngineChoice } from './Composer'
 import { WhoSeesLine, whoSeesText } from './WhoSees'
 import { Tooltip } from '../Tooltip'
 
-export function NewChatComposer({ projectId, folderId = null, project, onMembers, initialText, startPrivate = false, resetKey = 0, autoFocus, focusKey, placeholder, onSent, skill, aiLine = true, waitsFor, blocked, blockedAction, card }: {
+export function NewChatComposer({ projectId, folderId = null, project, onMembers, initialText, startPrivate = false, resetKey = 0, autoFocus, focusKey, placeholder, onSent, skill, aiLine = true, waitsFor, blocked, blockedAction }: {
   projectId: string | null
   /** one of my chat folders the new chat goes in (a folder's +; docs/DECISIONS.md "List folders on
    * screen"): filed once it is made, before it opens */
@@ -58,8 +58,6 @@ export function NewChatComposer({ projectId, folderId = null, project, onMembers
   blocked?: string
   /** the button beside `blocked` (Composer `blockedAction`) */
   blockedAction?: ReactNode
-  /** phones: the box as one card, its tools in a row inside it (Home, QA TC-391; Composer `card`) */
-  card?: boolean
 }) {
   const me = useMeStrict()
   const t = useT()
@@ -185,7 +183,6 @@ export function NewChatComposer({ projectId, folderId = null, project, onMembers
       waitsFor={waitsFor}
       blocked={blocked}
       blockedAction={blockedAction}
-      card={card}
       tools={team ? (
         <ChatVisibilityChip
           project={project}
