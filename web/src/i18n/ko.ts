@@ -1131,7 +1131,7 @@ export const ko = {
   'allowances.card.project_members': "프로젝트 멤버 바꾸기",
   'allowances.card.video': "AI 영상 만들기 (크레딧 사용)",
   'allowances.card.dev_login': "팀원이 파일을 바꾼 뒤 로그인을 쓰는 개발 환경 명령 실행",
-  'allowances.card.team_cli': "팀 CLI 도구의 하위 명령 실행",
+  'allowances.card.team_cli': "팀 도구 명령 실행",
   'allowances.card.schedule_create': "예약 작업 만들기",
   'allowances.card.connector_change': "연결된 서비스에서 내 것 바꾸기",
   'allowances.siteWeb': "이 사이트의 웹 주소 열기",

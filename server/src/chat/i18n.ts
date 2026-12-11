@@ -824,7 +824,7 @@ export const TEXT = {
   devLoginChanges: t('바뀐 파일', 'Changes', 'Perubahan', "変更されたファイル", "Cambios", "更改的文件"),
   // a team CLI tool's run card (devenv/team-cli/tool.ts, docs/ASKS.md cli.run): the command with any secret masked, the
   // tool's vendor (GitHub, Cloudflare, Supabase) and the admin who added its token
-  cliRunTitle: t('팀의 {tool} 토큰({name} 님이 추가)으로 `{command}` 명령을 실행할까요?', 'Run `{command}` as the team\'s {tool} token, added by {name}?', 'Jalankan `{command}` sebagai token {tool} tim, yang ditambahkan oleh {name}?', 'チームの{tool}トークン（{name}さんが追加）で `{command}` を実行しますか？', '¿Ejecutar `{command}` con el token de {tool} del equipo, añadido por {name}?', '要用团队的 {tool} 令牌（由 {name} 添加）运行 `{command}` 吗？'),
+  cliRunTitle: t('팀의 {tool} 토큰({name} 님이 추가)으로 `{command}` 명령을 실행할까요?', 'Run `{command}` with the team\'s {tool} token, added by {name}?', 'Jalankan `{command}` dengan token {tool} tim, yang ditambahkan oleh {name}?', 'チームの{tool}トークン（{name}さんが追加）で `{command}` を実行しますか？', '¿Ejecutar `{command}` con el token de {tool} del equipo, añadido por {name}?', '要用团队的 {tool} 令牌（由 {name} 添加）运行 `{command}` 吗？'),
   cliRun: t('실행', 'Run', 'Jalankan', '実行', 'Ejecutar', '运行'),
   cliAlwaysSub: t('`{sub}` 항상 허용', 'Always allow `{sub}`', 'Selalu izinkan `{sub}`', '`{sub}` を常に許可', 'Permitir siempre `{sub}`', '始终允许 `{sub}`'),
   cliDontRun: t('실행 안 함', "Don't run", 'Jangan jalankan', '実行しない', 'No ejecutar', '不运行'),
@@ -872,7 +872,7 @@ export const ALWAYS_WHAT = {
   share_files: t('내 파일을 사람들에게 공유할 때', 'before it shares your files with people', 'sebelum membagikan file Anda kepada orang lain', 'あなたのファイルを人に共有するとき', 'antes de compartir sus archivos con personas', '在把你的文件共享给别人时'),
   schedule_create: t('예약 작업을 만들 때', 'before it creates a scheduled task', 'sebelum membuat tugas terjadwal', '予約タスクを作るとき', 'antes de crear una tarea programada', '在创建定时任务时'),
   dev_login: t('팀원이 파일을 바꾼 뒤 개발 환경에서 로그인을 쓰는 명령을 실행할 때', 'before it runs a dev environment command that can use a login after teammates changed files', 'sebelum menjalankan perintah lingkungan pengembangan yang dapat memakai login setelah rekan tim mengubah file', 'チームメイトがファイルを変更した後、開発環境でログインを使うコマンドを実行するとき', 'antes de ejecutar en el entorno de desarrollo un comando que puede usar un inicio de sesión después de que sus compañeros cambiaran archivos', '在队友更改文件后，于开发环境中运行可能使用登录的命令时'),
-  team_cli: t('팀 CLI 도구의 그 하위 명령을 실행할 때', 'before it runs that subcommand of a team CLI tool', 'sebelum menjalankan subperintah alat CLI tim tersebut', 'チームのCLIツールのそのサブコマンドを実行するとき', 'antes de ejecutar ese subcomando de una herramienta de línea de comandos del equipo', '在运行团队 CLI 工具的该子命令时'),
+  team_cli: t('팀 도구의 그 명령을 실행할 때', 'before it runs that command of a team tool', 'sebelum menjalankan perintah alat tim tersebut', 'チームのツールのそのコマンドを実行するとき', 'antes de ejecutar ese comando de una herramienta del equipo', '在运行团队工具的这条命令时'),
 } as const
 
 /** What a card auto mode approved did, for its step (autoModeStep's {what}); only the kinds AUTO_KINDS lets go. */

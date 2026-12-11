@@ -1131,7 +1131,7 @@ export const id: Record<MessageKey, string> = {
   'allowances.card.project_members': "Mengubah anggota proyek",
   'allowances.card.video': "Membuat video AI (memakai kredit)",
   'allowances.card.dev_login': "Menjalankan perintah lingkungan pengembangan yang memakai login setelah rekan tim mengubah file",
-  'allowances.card.team_cli': "Menjalankan subperintah alat CLI tim",
+  'allowances.card.team_cli': "Menjalankan perintah alat tim",
   'allowances.card.schedule_create': "Membuat tugas terjadwal",
   'allowances.card.connector_change': "Mengubah milik saya sendiri di layanan yang terhubung",
   'allowances.siteWeb': "Membuka alamat web di situs ini",
