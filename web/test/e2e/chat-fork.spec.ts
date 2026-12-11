@@ -50,7 +50,8 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
 
         await page.goto(`/c/${chat.id}`)
         await expect(page.getByTestId('assistant-message')).toHaveCount(2)
-        await page.getByTestId('chat-menu').click()
+        // (a phone's group chat: the header's ⋯, plan *-chat-header-faces.md)
+        await page.getByTestId(vp.name === '390' ? 'chat-more' : 'chat-menu').click()
         await page.getByTestId('chat-continue-privately').click()
         await expect(page).not.toHaveURL(new RegExp(`/c/${chat.id}$`))
         await expect(page).toHaveURL(/\/c\/[0-9a-f-]+$/)
