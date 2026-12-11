@@ -12,7 +12,8 @@ import type { Database } from 'bun:sqlite'
 import { audit } from '../../admin/audit'
 import { getRow } from '../../integrations/connections/store'
 import { mayUseCliTool } from '../../integrations/connections/store'
-import { DENIED_NAMES, DENIED_RANGES, devenvPaths, hostLists, RUN_ID_RE, SRT_PATHS, type ScopeLimits } from '../srt/config'
+import { DENIED_NAMES, DENIED_RANGES, devenvPaths, hostLists, RUN_ID_RE, serverFilesOutsideBase, SRT_PATHS, type ScopeLimits } from '../srt/config'
+import { rmTreeHeld } from '../srt/held'
 import { hideProxyLogin } from '../srt/proxy-login'
 import type { SrtSystem } from '../srt/system'
 import { checkArgv } from './argv'
@@ -56,9 +57,12 @@ export interface ToolRunResult {
 const rid = () => { const a = 'abcdefghijklmnopqrstuvwxyz0123456789'; return [...crypto.randomBytes(16)].map((b) => a[b % 36]).join('') }
 const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 
-/** the folders of one run: `host` holds what only srt-tool.mjs (outside the sandbox) reads and writes (policy, log,
- * the handoff socket); `home` and `work` are the tool's, fresh and deleted after the run. Short: the socket's path must
- * fit SUN_PATH_MAX */
+/** the folders of one run: `host` holds what only srt-tool.mjs and run-wrap (outside the sandbox) read and write (the
+ * policy, the request log, the handoff socket, the output and exit files): the settings name it only in denyRead, so
+ * the tool can neither read the policy nor forge its exit code. `home` and `work` are the tool's, fresh and deleted
+ * after the run. Where runs are an account of their own, root's pass (mycel-ctl devenv-acl) gives that account `host`
+ * from the run's arguments file only, and home and work from the settings. Short: the socket's path must fit
+ * SUN_PATH_MAX */
 export const toolRunPaths = (base: string, runId: string) => {
   if (!RUN_ID_RE.test(runId)) throw new Error('a tool run needs its run id')
   const root = path.join(devenvPaths(base).root, 'tr', runId)
@@ -66,11 +70,12 @@ export const toolRunPaths = (base: string, runId: string) => {
 }
 
 /** srt settings of one tool run */
-export function toolSettings(e: CatalogEntry, o: { base: string; teamRoot: string; installDir: string; home: string; work: string; tmp: string; host: string }) {
+export function toolSettings(e: CatalogEntry, o: { base: string; teamRoot: string; installDir: string; home: string; work: string; tmp: string; host: string; id?: string }) {
   const host = hostLists('linux')
   return {
     filesystem: {
-      denyRead: [...new Set([o.base, o.teamRoot, o.host, ...host.denied])],
+      // the server's own files outside the base folder (its environment file in /etc, which the /etc read would open)
+      denyRead: [...new Set([o.base, o.teamRoot, o.host, ...(o.id ? serverFilesOutsideBase(o.id) : []), ...host.denied])],
       allowRead: [...new Set([o.installDir, o.home, o.work, o.tmp, ...host.read])],
       allowWrite: [o.home, o.work, o.tmp],
       denyWrite: [] as string[],
@@ -164,13 +169,15 @@ export async function runTool(ctx: ToolRunContext, o: { userId: string; tool: Ca
   const runId = (ctx.runId ?? rid)()
   const p = toolRunPaths(ctx.base, runId)
   const d = devenvPaths(ctx.base)
-  const files = { settings: path.join(d.run, `${runId}.json`), out: path.join(d.run, `${runId}.tool.out`), err: path.join(d.run, `${runId}.tool.err`), exit: path.join(d.run, `${runId}.tool.exit`) }
+  // the output and exit files in the host folder: the run account writes them there (it cannot write devenv/run), the
+  // sandbox cannot see them
+  const files = { settings: path.join(d.run, `${runId}.json`), out: path.join(p.host, 'out'), err: path.join(p.host, 'err'), exit: path.join(p.host, 'exit') }
   const values = hiddenValues(token, e.fakeToken)
   const started = Date.now()
   try {
     for (const dir of [d.run, p.host, p.home, p.work, p.tmp]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
     fs.writeFileSync(path.join(p.host, 'policy.json'), JSON.stringify(toolPolicy(e)), { mode: 0o600, flag: 'wx' })
-    fs.writeFileSync(files.settings, JSON.stringify(toolSettings(e, { base: ctx.base, teamRoot: ctx.teamRoot, installDir, home: p.home, work: p.work, tmp: p.tmp, host: p.host })), { mode: 0o600, flag: 'wx' })
+    fs.writeFileSync(files.settings, JSON.stringify(toolSettings(e, { base: ctx.base, teamRoot: ctx.teamRoot, installDir, home: p.home, work: p.work, tmp: p.tmp, host: p.host, id: ctx.id })), { mode: 0o600, flag: 'wx' })
     for (const f of [files.out, files.err]) fs.writeFileSync(f, '', { mode: 0o600, flag: 'wx' })
     const key = handoffKey()
     const command = [bin, ...o.args].map(sq).join(' ')
@@ -197,7 +204,9 @@ export async function runTool(ctx: ToolRunContext, o: { userId: string; tool: Ca
     } })
     return { ok: done && code === 0, code, timedOut: !done, stdout, stderr, blocked }
   } finally {
-    for (const f of [files.settings, files.out, files.err, files.exit, `${files.exit}.tmp`]) { try { fs.rmSync(f, { force: true }) } catch {} }
-    for (const dir of [p.root, p.tmp]) { try { fs.rmSync(dir, { recursive: true, force: true }) } catch {} }
+    try { fs.rmSync(files.settings, { force: true }) } catch {}
+    // the run account may have written there: removed name by name, never through a link
+    rmTreeHeld(p.root)
+    rmTreeHeld(p.tmp)
   }
 }
