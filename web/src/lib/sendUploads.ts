@@ -8,6 +8,7 @@ import { create } from 'zustand'
 import type { Attachment } from '@mycel/shared/api'
 import { api, API, errorText } from './api'
 import { markBusy } from './busy'
+import { SIGNED_OUT } from './localData'
 import { cancelUpload, unreadableFile, uploadFile, type UploadProgress } from './upload'
 import { storagePlansUrl } from '../components/StoragePlansLink'
 import { currentLocale, t } from '../i18n'
@@ -67,7 +68,14 @@ export function dropUpload(id: string) {
   if (a && (a.source === 'team' || a.source === 'chat')) void api.call(API.discardAttachment, { params: { id: a.id } }).catch(() => {})
 }
 
-/** Settles once none of these is uploading any more (each one done, failed or let go). */
+/** Sign-out (store/session.ts forgetPersonInTab): every handed-over upload stops, and nothing of them stays for the next
+ * person in this tab. */
+export function forgetSendUploads() {
+  for (const u of Object.values(useSendUploads.getState().items)) u.abort.abort(SIGNED_OUT)
+  useSendUploads.setState({ items: {} })
+}
+
+/** Settles once of these is uploading any more (each one done, failed or let go). */
 export function uploadsSettled(ids: readonly string[]): Promise<void> {
   const busy = () => ids.some((id) => useSendUploads.getState().items[id]?.status === 'uploading')
   if (!busy()) return Promise.resolve()
@@ -95,7 +103,8 @@ export async function retryUpload(id: string): Promise<void> {
     // saved in a shared chat's project folder: the name it got there
     reportUpload(id, { status: 'done', attachment: r.attachment, ...(r.attachment.source === 'team' ? { name: r.attachment.name } : {}) })
   } catch (e) {
-    if (abort.signal.aborted) return void cancelUpload(file, target, api)
+    // (stopped by a sign-out: the next person's session is not asked to drop this one's pieces)
+    if (abort.signal.aborted) return abort.signal.reason === SIGNED_OUT ? undefined : void cancelUpload(file, target, api)
     reportUpload(id, { status: 'failed', error: unreadableFile(e) ? t('composer.unreadable') : errorText(e, currentLocale(), t('error.network')), plans: storagePlansUrl(e) })
   }
 }

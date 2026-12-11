@@ -829,7 +829,6 @@ export const zh: Record<MessageKey, string> = {
   "chat.sendAgain": "重新发送",
   "chat.sendsAfterUpload": "文件上传完成后发送",
   "chat.uploadFailedNotSent": "{name} 上传失败，消息没有发送。",
-  "chat.uploadsLost": "页面关闭前文件没有上传完。",
   "chat.uploadRetry": "重新上传",
   "chat.sendWithoutFile": "不带文件发送",
   "chat.edit": "编辑消息",

@@ -84,7 +84,9 @@ export const usePeopleMessages = create<State>((set, get) => {
       await uploadsSettled(ids)
       const now = localOf(chatId, clientId)
       if (!now) return null
-      const ups = (now.local!.uploads ?? []).map((id) => sendUpload(id)).filter((u) => !!u)
+      // one let go of without being taken out of this message (a sign-out): never posted without it
+      if ((now.local!.uploads ?? []).some((id) => !sendUpload(id))) return null
+      const ups = (now.local!.uploads ?? []).map((id) => sendUpload(id)!)
       if (ups.some((u) => u.status === 'uploading')) continue
       const failed = ups.filter((u) => u.status !== 'done' || !u.attachment)
       if (failed.length) {
@@ -192,6 +194,8 @@ export const usePeopleMessages = create<State>((set, get) => {
       if (!m?.local?.uploads?.includes(uploadId)) return
       dropUpload(uploadId)
       const rest = m.local.uploads.filter((id) => id !== uploadId)
+      // its last file taken out of a message of nothing else: the message goes away, never posted empty
+      if (!m.content.trim() && !m.attachments?.length && !rest.length) return get().dropLocal(chatId, clientId)
       setLocal(chatId, clientId, (x) => ({ ...x, local: { ...x.local!, uploads: rest } }))
       if (m.local.state === 'failed' && !rest.some((id) => sendUpload(id)?.status === 'failed')) await get().sendWithoutFailed(chatId, clientId)
     },

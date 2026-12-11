@@ -243,11 +243,12 @@ export function useComposerFiles({ userId, draftId, ensureChat, onError, reload 
      * over to the message (lib/sendUploads.ts). Read from the chips as they are at this moment, so an upload that ends
      * meanwhile is counted once. `sent()` lets go of those chips (their uploads go on); `back()` keeps them in the box
      * (the send did not happen). */
-    takeForSend: async () => {
-      const running = () => filesRef.current.filter((f) => f.status === 'uploading' && f.source === 'upload' && f.file)
-      const chatId = running().length ? await ensureChat().catch(() => '') : ''
+    takeForSend: async (handOver = true) => {
+      const running = () => (handOver ? filesRef.current.filter((f) => f.status === 'uploading' && f.source === 'upload' && f.file) : [])
+      const chatId = running().some((f) => !f.chatId) ? await ensureChat().catch(() => '') : ''
       const now = filesRef.current
-      const ups = running()
+      // (one whose chat is not known, its chat not made: stays in the box, as uploads not handed over do)
+      const ups = running().filter((f) => f.chatId || chatId)
       adoptUploads(ups.map((f) => ({ id: f.id, chatId: f.chatId ?? chatId, name: f.name, size: f.size ?? f.file!.size, status: 'uploading', progress: f.progress, file: f.file, abort: f.abort })))
       const ids = ups.map((f) => f.id)
       return {

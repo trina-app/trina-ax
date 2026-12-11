@@ -23,6 +23,8 @@ export type ViewMessage = Message & {
     uploads?: string[]
     /** not sent because one of `uploads` failed: retry it, take it out, or send without it */
     uploadFailed?: true
+    /** waits for an earlier message of this chat whose files are still uploading: it goes right after that one */
+    afterUploads?: true
   }
 }
 

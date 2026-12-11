@@ -26,10 +26,10 @@ afterAll(() => { globalThis.fetch = realFetch; removeDom(); useLocaleStore.setSt
 const done: Attachment = { id: 'a-done', name: 'ready.pdf', path: 'chats/ready.pdf', size: 3, mime: 'application/pdf', kind: 'other', source: 'upload' } as Attachment
 const chip = (o: Partial<Pending>): Pending => ({ id: crypto.randomUUID(), source: 'upload', name: 'big.zip', size: 1000, status: 'uploading', progress: { phase: 'sending', loaded: 620, total: 1000 } as never, abort: new AbortController(), chatId: CHAT, file: new File(['x'], 'big.zip', { type: 'application/zip' }), ...o })
 
-const open = (draftId: string, fail = false) => {
+const open = (draftId: string, fail = false, opt = true) => {
   const sent: { text: string; atts: Attachment[]; uploads?: string[] }[] = []
   return mount(
-    <Composer draftId={draftId} ensureChat={async () => CHAT} running={false} engine={{ engine: undefined, model: undefined }} onStop={async () => {}}
+    <Composer draftId={draftId} sendWhileUploading={opt} ensureChat={async () => CHAT} running={false} engine={{ engine: undefined, model: undefined }} onStop={async () => {}}
       onSend={async (text: string, atts: Attachment[], _p: Provenance, _plain?: string, uploads?: string[]) => {
         if (fail) throw new Error('refused')
         sent.push({ text, atts, uploads })
@@ -87,5 +87,32 @@ test('a send that fails keeps the uploading chip in the box and lets go of the h
     await m.settle(50)
     expect(readStash<Pending>('-', 'd4').map((f) => f.id)).toEqual([up.id])
     expect(sendUpload(up.id)).toBeUndefined()
+  } finally { await m.unmount() }
+})
+
+test('a box that does not take uploads along (no sendWhileUploading) still waits for them', async () => {
+  writeStash('-', 'd5', [chip({})])
+  const m = await open('d5', false, false)
+  try {
+    await m.type(m.get('composer-input'), 'hello')
+    expect(m.get('send').getAttribute('disabled')).not.toBeNull()
+  } finally { await m.unmount() }
+})
+
+test('the upload\'s chat cannot be made: it stays in the box, the rest is sent', async () => {
+  const up = chip({ chatId: undefined })
+  writeStash('-', 'd6', [chip({ id: 'c-done', status: 'done', attachment: done, name: 'ready.pdf' }), up])
+  const sent: { uploads?: string[] }[] = []
+  const m = await mount(
+    <Composer draftId="d6" sendWhileUploading ensureChat={async () => { throw new Error('offline') }} running={false} engine={{ engine: undefined, model: undefined }} onStop={async () => {}}
+      onSend={async (_t: string, _a: Attachment[], _p: Provenance, _plain?: string, uploads?: string[]) => void sent.push({ uploads })} />,
+  )
+  try {
+    await m.type(m.get('composer-input'), 'q')
+    await m.click('send')
+    await m.until(() => sent.length > 0, 'sent')
+    expect(sent[0]!.uploads).toBeUndefined()
+    expect(sendUpload(up.id)).toBeUndefined()
+    expect(readStash<Pending>('-', 'd6').map((f) => f.id)).toEqual([up.id])
   } finally { await m.unmount() }
 })

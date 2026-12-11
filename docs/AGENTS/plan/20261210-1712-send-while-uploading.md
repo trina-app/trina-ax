@@ -31,8 +31,8 @@ In:
   file (remove it) and "Send without the file". No AI turn starts on a failed file.
 - A message sent while an answer runs and its files are uploading: it is posted after the upload; the server turns it
   away while the answer runs (409) and it waits under the answer as usual, with all its files.
-- A reload of the tab while files upload (after the warning): the message comes back as "not sent" with a line that its
-  files did not finish (the files themselves are gone with the tab), never sent without them by itself.
+- A reload of the tab while files upload (after the warning): the message is not kept on the device until its files
+  are up (another tab could otherwise send it again without them), so it is lost with the files.
 - Old clients: nothing changes for them (the API is the same; they keep waiting before Send).
 
 Out (later):
@@ -87,7 +87,11 @@ Out (later):
 Built as planned. `web/src/lib/sendUploads.ts` holds the handed-over uploads (also `beforeunload` + `markBusy`);
 `Composer.tsx` sends with `uploads`; `store/chats.ts` and `store/peopleMessages.ts` wait for them before the POST;
 `SendUploadChips.tsx` shows them on the message (Messages.tsx, GroupChat.tsx) with Try again / ✕ / Send without the file.
-Also: a message waiting for its files does not count as "sending" for the box (Chat.tsx `busy`), so the box stays a
-normal box and a message sent next goes after it (store/chats.ts `withUploads`). The e2e
+Also: a message waiting for its files (or behind one) does not count as "sending" for the box (Chat.tsx `busy`), so the
+box stays a normal box and a message sent next goes after it (store/chats.ts `withUploads`, `afterUploads`), also while
+an answer runs. After review: the box opts in (`sendWhileUploading`; the comments panel too), sign-out stops handed-over
+uploads (`forgetSendUploads`), ✕ on the last file of a file-only message discards it, such a message is not kept on the
+device while its files upload (no "not sent" copy another tab could send without them), and the chips announce only an
+upload's start and end. The e2e
 `chat-recovery.spec.ts` "preparing a request preserves an upload in progress" expected Send disabled during an upload;
 it now expects it enabled. Rooms and the side chat beside a room are left for later, as planned.

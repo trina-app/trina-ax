@@ -165,6 +165,7 @@ export function NewChatComposer({ projectId, folderId = null, project, onMembers
       ensureChat={ensureChat}
       running={false}
       onSend={onSend}
+      sendWhileUploading
       onStop={async () => {}}
       engine={engine}
       onEngine={choose ? setEngine : undefined}

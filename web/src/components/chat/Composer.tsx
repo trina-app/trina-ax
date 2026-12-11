@@ -34,10 +34,11 @@
 // caret at its end, so what they type or paste next follows it (a caret left at the start put a pasted text before
 // "/humanizer …" and broke the command). A request that needs the person's own text after it (`waitsFor`) is not sent
 // alone: send waits and a quiet line under the box says what to add.
-// Send works while files from this computer are still uploading, as in Slack (docs/decisions/
-// 20261210-send-while-uploading.md): the message goes into the chat at once with those files' progress, the box is
-// empty again, and the message is posted once they are up (`onSend`'s `uploads`; store/chats.ts). A team file being
-// attached (a quick check) is still waited for.
+// Where the caller takes them (`sendWhileUploading`: an AI chat's box, a new chat's, a chat's comments), Send works while
+// files from this computer are still uploading, as in Slack (docs/decisions/20261210-send-while-uploading.md): the
+// message goes into the chat at once with those files' progress, the box is empty again, and the message is posted once
+// they are up (`onSend`'s `uploads`; store/chats.ts, store/peopleMessages.ts). A team file being attached (a quick check)
+// is still waited for.
 import { draftBaseKey, prefilled, type Provenance } from '../../lib/provenance'
 import clsx from 'clsx'
 import { Hourglass, Zap } from 'lucide-react'
@@ -125,6 +126,7 @@ export default function Composer({
   aiBand = false,
   reportBox = false,
   group,
+  sendWhileUploading = false,
 }: {
   ref?: Ref<ComposerHandle>
   /** chat id, or "new" / "project:<id>" for a chat not created yet */
@@ -140,6 +142,10 @@ export default function Composer({
   /** `uploads`: files from this computer still on their way, handed over to the message (lib/sendUploads.ts): it is
    * posted once they are up */
   onSend: (text: string, attachments: Attachment[], provenance: Provenance, plain?: string, uploads?: string[]) => Promise<void>
+  /** Send works while files from this computer upload: they are handed over to the message and passed as `onSend`'s
+   * `uploads`, which the caller must post with (docs/decisions/20261210-send-while-uploading.md). Off: Send waits for
+   * every upload, as before */
+  sendWhileUploading?: boolean
   /** the AI waits for the answer to its question in this chat: sending answers it with the text */
   /** `onAnswer`: the box's text answers the AI's question, with what of it the app put there (lib/provenance.ts) */
   answering?: { question: string; onAnswer: (a: { text: string; provenance: Provenance }) => Promise<void> }
@@ -259,9 +265,11 @@ export default function Composer({
   // the chips live outside the component too (components/chat/ComposerFiles.tsx, lib/teamAttach stash): leaving the
   // page and coming back, or adding files one at a time from the file screen, keeps what was attached for this draft
   // until it is sent or removed
-  const { files, live, attaching, sendingUploads, ready, takeForSend, addFiles, addTeamFiles, removeFile, onPaste } = useComposerFiles({ userId, draftId, ensureChat, onError: setError, computer })
-  // files on their way count as the message's content: they go with it once they are up
-  const withFiles = ready.length + sendingUploads.length
+  const { files, live, uploading, attaching, sendingUploads, ready, takeForSend, addFiles, addTeamFiles, removeFile, onPaste } = useComposerFiles({ userId, draftId, ensureChat, onError: setError, computer })
+  // files on their way count as the message's content where they go with it once they are up (`sendWhileUploading`)
+  const withFiles = ready.length + (sendWhileUploading ? sendingUploads.length : 0)
+  // what Send waits for: a team file being attached, and, where the box does not hand uploads over, any upload
+  const filesBusy = attaching || (!sendWhileUploading && uploading)
   // a shared chat: when someone else's turn starts or ends, the line above the text says so; a refusal shown before
   // ("○○님의 질문에 답하는 중이에요") would only repeat it or go stale
   useEffect(() => { setError(null) }, [hold, note])
@@ -383,7 +391,7 @@ export default function Composer({
   const bareAt = /^\s*@\s*$/.test(text)
   const canSend = demoOut || bareAt ? false : answering
     ? !sending && !voice.busy && text.trim().length > 0
-    : (!hold || toPeople) && !blocked && !waiting && !sending && !attaching && !voice.busy && (text.trim().length > 0 || withFiles > 0 || !!chosen)
+    : (!hold || toPeople) && !blocked && !waiting && !sending && !filesBusy && !voice.busy && (text.trim().length > 0 || withFiles > 0 || !!chosen)
 
   // onClick hands submit the click event: "Send anyway" goes through send(true)
   const submit = () => send(false)
@@ -428,7 +436,7 @@ export default function Composer({
       // an Auto mode choice still being saved: the turn starts with it (AutoModePill)
       await autoModeSaved()
       // the finished files, and the ones still uploading handed over to the message (it is posted once they are up)
-      take = await takeForSend()
+      take = await takeForSend(sendWhileUploading)
       const ups = take.uploads.length ? take.uploads : undefined
       // (a shared chat's box: the words as the box shows them too, for its "@" people; a comment is those words, never a
       // room's id token or a "/name" command)

@@ -2,14 +2,14 @@
 // 20261210-send-while-uploading.md), on the message until it is posted: a picture as its square with the percent, any
 // other file as a compact chip with its upload's progress; a failed one with its reason. ✕ takes a file out of the
 // message (its upload stops). The message's own line under it says it goes once they are up, or offers Retry and "Send
-// without the file" (components/chat/Messages.tsx, GroupChat.tsx).
+// without the file" (components/chat/Messages.tsx, GroupChat.tsx). A screen reader hears the start and the end of each
+// upload (one fixed line in a live region), never its changing percent (shown with aria-live off).
 import clsx from 'clsx'
 import { FileText, Loader2 } from 'lucide-react'
 import { useSendUploads } from '../../lib/sendUploads'
 import { formatSize } from '../../lib/format'
-import { uploadPercent } from '../../lib/upload'
+import { uploadLabel, uploadPercent } from '../../lib/upload'
 import { useLocale, useT } from '../../i18n'
-import { UploadLabel } from '../UploadLabel'
 import { ChipRemove, FAILED_REASON, isLocalImage, PictureTile } from '../ChipThumb'
 
 export function SendUploadChips({ ids, onRemove, align = 'end' }: { ids: readonly string[]; onRemove: (id: string) => void; align?: 'start' | 'end' }) {
@@ -28,7 +28,7 @@ export function SendUploadChips({ ids, onRemove, align = 'end' }: { ids: readonl
           return (
             <li key={u.id} className="flex max-w-full items-center gap-2 pt-1.5 pr-1.5 text-xs" data-testid="send-upload-chip" data-status={u.status}>
               <PictureTile name={u.name} file={u.file} busy={busy} percent={busy ? uploadPercent(u.progress) : null} failed={failed} removeLabel={removeLabel} onRemove={() => onRemove(u.id)} />
-              <span className="sr-only" role="status">{busy && t('composer.attaching', { name: u.name })}</span>
+              <span className="sr-only" role="status">{busy ? t('composer.attaching', { name: u.name }) : u.status === 'done' ? t('composer.attached', { name: u.name }) : ''}</span>
               <span className={failed ? FAILED_REASON : 'sr-only'} role="alert">{failed && <><span className="sr-only">{u.name}: </span>{u.error}</>}</span>
             </li>
           )
@@ -42,11 +42,14 @@ export function SendUploadChips({ ids, onRemove, align = 'end' }: { ids: readonl
             <FileText size={15} className="shrink-0 text-muted" aria-hidden />
             <span className="max-w-[180px] truncate font-medium">{u.name}</span>
             <span className="flex min-w-0 items-center">
-              <span className="flex items-center gap-1 text-faint tabular-nums" role="status">
+              {/* start and end, once each */}
+              <span className="sr-only" role="status">{busy ? t('composer.attaching', { name: u.name }) : u.status === 'done' ? t('composer.attached', { name: u.name }) : ''}</span>
+              {/* the changing percent: seen, not read out */}
+              <span className="flex items-center gap-1 text-faint tabular-nums" aria-live="off" aria-hidden data-testid="send-upload-progress">
                 {busy && (
                   <>
-                    <Loader2 size={12} className="animate-spin" aria-hidden />
-                    <UploadLabel progress={u.progress} busy={t('composer.attaching', { name: u.name })} />
+                    <Loader2 size={12} className="animate-spin" />
+                    {uploadLabel(u.progress, t)}
                   </>
                 )}
                 {u.status === 'done' && formatSize(u.size, locale)}

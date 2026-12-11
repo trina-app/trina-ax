@@ -830,7 +830,6 @@ export const ja: Record<MessageKey, string> = {
   'chat.sendAgain': "再送信",
   'chat.sendsAfterUpload': "ファイルのアップロードが終わると送信します",
   'chat.uploadFailedNotSent': "{name} をアップロードできなかったため、メッセージは送信していません。",
-  'chat.uploadsLost': "ページを閉じる前にファイルのアップロードが終わりませんでした。",
   'chat.uploadRetry': "もう一度アップロード",
   'chat.sendWithoutFile': "ファイルなしで送信",
   'chat.edit': "メッセージを編集",

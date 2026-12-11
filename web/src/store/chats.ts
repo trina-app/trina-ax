@@ -175,7 +175,9 @@ async function filesUp(job: OutboxJob, localId: string, still: () => boolean, on
     waitingOffline.delete(localId)
   }
   if (!still()) return false
-  job.uploads = job.uploads.filter((id) => sendUpload(id))
+  // one let go of without being taken out of this message (a sign-out stops them all: lib/sendUploads.ts
+  // forgetSendUploads): never posted without it
+  if (job.uploads.some((id) => !sendUpload(id))) return false
   const ups = job.uploads.map((id) => sendUpload(id)!)
   const failed = ups.filter((u) => u.status !== 'done' || !u.attachment)
   // (one taken out meanwhile while another still uploads: wait again)
@@ -203,13 +205,12 @@ const myId = () => {
 function keepUnsent(chatId: string) {
   const me = myId()
   if (!me) return
-  const mine: KeptChatSend[] = [...outbox.entries()].filter(([, j]) => j.chatId === chatId && j.author.id === me).map(([localId, j]) => ({
+  // (a send whose files are still uploading is not kept: its files are only in this tab, and another tab's "send again"
+  // would post it without them under the same id. The tab asks before it closes meanwhile: lib/sendUploads.ts)
+  const mine: KeptChatSend[] = [...outbox.entries()].filter(([, j]) => j.chatId === chatId && j.author.id === me && !j.uploads?.length).map(([localId, j]) => ({
     localId, clientMessageId: j.clientMessageId, content: j.content, ...(j.provenance && j.provenance.kind !== 'typed' ? { provenance: j.provenance } : {}), attachments: j.attachments.filter((a) => j.attachmentIds.includes(a.id)),
     ...(j.parentId ? { parentId: j.parentId } : {}), ...(j.after ? { after: j.after } : {}), ...(j.engine ? { engine: j.engine } : {}), ...(j.model !== undefined ? { model: j.model } : {}),
-    author: j.author, createdAt: j.createdAt,
-    // files still uploading are gone with the tab: after a reload it comes back "not sent" with why, never sent
-    // without them by itself
-    ...(j.uploads?.length ? { failed: true as const, error: tr('chat.uploadsLost') } : j.failed ? { failed: true as const, ...(j.failed.error ? { error: j.failed.error } : {}) } : {}),
+    author: j.author, createdAt: j.createdAt, ...(j.failed ? { failed: true as const, ...(j.failed.error ? { error: j.failed.error } : {}) } : {}),
   }))
   const ids = new Set(mine.map((p) => p.clientMessageId))
   const others = readUnsentChat(me, chatId).filter((p) => !ids.has(p.clientMessageId) && !goneHere.has(p.clientMessageId))
@@ -683,9 +684,13 @@ export const useChats = create<ChatsState>((set, get) => {
     // running by then, waits under it after the server's 409)
     const earlier = [...delivering.entries()].filter(([id, d]) => id < localId && d.chatId === job.chatId && withUploads.has(id)).map(([, d]) => d.done)
     if (earlier.length) {
+      // (shown as waiting for those files, not as a send on its way: the box stays as it is meanwhile, pages/Chat.tsx)
+      const behind = (on: boolean) => setThread(job.chatId, (t) => ({ ...t, messages: t.messages.map((m) => (m.id === localId && m.local ? { ...m, local: { ...m.local, afterUploads: on || undefined } } : m)) }))
+      behind(true)
       waitingOffline.add(localId)
       try { await Promise.all(earlier) } finally { waitingOffline.delete(localId) }
       if (session !== generation || !outbox.has(localId)) return
+      behind(false)
     }
     // files still uploading: posted once they are up, with their attachments (a failed one: "not sent", no turn)
     if (job.uploads?.length) {
@@ -1011,6 +1016,8 @@ export const useChats = create<ChatsState>((set, get) => {
       if (!job?.uploads?.includes(uploadId)) return
       dropUpload(uploadId)
       job.uploads = job.uploads.filter((id) => id !== uploadId)
+      // its last file taken out of a message of nothing else: the message goes away, never posted empty
+      if (!job.content.trim() && !job.attachmentIds.length && !job.uploads.length) return get().discardLocal(chatId, localId)
       setThread(chatId, (t) => ({ ...t, messages: t.messages.map((m) => (m.id === localId && m.local ? { ...m, local: { ...m.local, uploads: job.uploads } } : m)) }))
       keepUnsent(chatId)
       // it waited only for that file: it goes now (one still uploading: the send waiting already sees it gone)

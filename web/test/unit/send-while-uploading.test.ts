@@ -5,7 +5,8 @@
 import { TYPED } from '../../src/lib/provenance'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { uuidv7, type Attachment, type Me, type TurnStarted } from '@mycel/shared/api'
-import { adoptUploads, reportUpload, sendUpload, uploadsSettled, useSendUploads } from '../../src/lib/sendUploads'
+import { adoptUploads, forgetSendUploads, reportUpload, sendUpload, uploadsSettled, useSendUploads } from '../../src/lib/sendUploads'
+import { SIGNED_OUT } from '../../src/lib/localData'
 import { isBusy } from '../../src/lib/busy'
 import { readUnsentChat } from '../../src/lib/unsentChats'
 import { useChats } from '../../src/store/chats'
@@ -186,10 +187,56 @@ describe('a message to Trina', () => {
     expect(posts()).toHaveLength(0)
   })
 
-  test('kept for a reload only as "not sent": never sent again without its files by itself', async () => {
+  test('not kept on the device while its files upload (another tab would send it without them); kept once they are up', async () => {
     const id = handOver('big.zip')
+    route = () => { throw new TypeError('Failed to fetch') }
+    useUi.setState({ conn: 'offline' })
     await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'with a file', attachments: [], author: ME, uploads: [id] })
-    expect(readUnsentChat(ME.id, CHAT)).toMatchObject([{ content: 'with a file', failed: true }])
+    expect(readUnsentChat(ME.id, CHAT)).toEqual([])
+    const up = att('big.zip')
+    reportUpload(id, { status: 'done', attachment: up })
+    await tick(10)
+    // up, and on its way (offline): kept with its file
+    expect(readUnsentChat(ME.id, CHAT)).toMatchObject([{ content: 'with a file', attachments: [{ id: up.id }] }])
+  })
+
+  test('✕ on the only file of a message with nothing else: it goes away, nothing is posted', async () => {
+    const id = handOver('only.zip')
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: '', attachments: [], author: ME, uploads: [id] })
+    await useChats.getState().dropUpload(CHAT, local()!.id, id)
+    expect(local()).toBeUndefined()
+    await tick(5)
+    expect(posts()).toHaveLength(0)
+  })
+
+  test('sign-out stops every handed-over upload, and a message waiting for them is never posted without them', async () => {
+    const id = handOver('big.zip')
+    const signal = sendUpload(id)!.abort.signal
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'mine', attachments: [], author: ME, uploads: [id] })
+    forgetSendUploads()
+    expect(signal.aborted).toBe(true)
+    expect(signal.reason).toBe(SIGNED_OUT)
+    expect(useSendUploads.getState().items).toEqual({})
+    await tick(10)
+    expect(posts()).toHaveLength(0)
+  })
+
+  test('a message sent while an answer runs, behind one waiting for its files: shown as waiting for them, posted after it', async () => {
+    const id = handOver('big.zip')
+    const order: string[] = []
+    let n = 0
+    // the first post starts an answer; the next is turned away while it runs (409) and waits under it
+    route = (_m, _p, body) => (n++ === 0 ? json(started(body.content), 202) : json({ error: { code: 'conflict', message: 'busy' } }, 409))
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'A', attachments: [], author: ME, uploads: [id], onConflict: () => order.push('A waits') })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'B', attachments: [], author: ME, onConflict: () => order.push('B waits') })
+    await tick(5)
+    const b = useChats.getState().threads[CHAT]!.messages.find((m) => m.content === 'B')!
+    expect(b.local?.afterUploads).toBe(true)
+    expect(posts()).toHaveLength(0)
+    reportUpload(id, { status: 'done', attachment: att('big.zip') })
+    await tick(20)
+    expect(posts().map((c) => c.body.content)).toEqual(['A', 'B'])
+    expect(order).toEqual(['B waits'])
   })
 
   test('the server turns it away while an answer runs: it waits with all its files', async () => {
@@ -217,6 +264,17 @@ describe('a message to people in a group chat', () => {
     await sent
     expect(posts()).toHaveLength(1)
     expect(posts()[0]!.body.attachmentIds).toEqual([up.id])
+  })
+
+  test('✕ on the only file of a message with nothing else: it goes away, nothing is posted', async () => {
+    const id = handOver('only.zip')
+    void usePeopleMessages.getState().send({ chatId: CHAT, author: ME, content: '', uploads: [id] })
+    await tick(2)
+    const mine = usePeopleMessages.getState().byChat[CHAT]!.items[0]!
+    await usePeopleMessages.getState().dropUpload(CHAT, mine.local!.clientId, id)
+    expect(usePeopleMessages.getState().byChat[CHAT]!.items).toHaveLength(0)
+    await tick(5)
+    expect(posts()).toHaveLength(0)
   })
 
   test('a failed upload: not sent; Send without the file posts the words', async () => {

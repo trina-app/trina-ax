@@ -845,7 +845,6 @@ export const en: Record<MessageKey, string> = {
   'chat.sendAgain': 'Send again',
   'chat.sendsAfterUpload': 'Sends once the files are uploaded',
   'chat.uploadFailedNotSent': '{name}: the upload failed, so the message was not sent.',
-  'chat.uploadsLost': 'The files did not finish uploading before the page was closed.',
   'chat.uploadRetry': 'Try again',
   'chat.sendWithoutFile': 'Send without the file',
   'chat.edit': 'Edit message',

@@ -643,7 +643,9 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   const choosing = useChats((s) => choiceWaiting(s.requests, chatId))
   // (a message waiting for its files to upload has no turn yet: the box works as usual meanwhile, and a message sent then
   // goes after it: store/chats.ts deliver)
-  const sendingNow = messages.some((m) => m.local?.state === 'sending' && !m.local.uploads?.length)
+  const waitsForFiles = (m: ViewMessage) => !!m.local && (!!m.local.uploads?.length || !!m.local.afterUploads)
+  const sendingNow = messages.some((m) => m.local?.state === 'sending' && !waitsForFiles(m))
+  // a message of mine waits here for its files (or behind one that does): what I send next goes after it, the same way
   const busy = !!running || sendingNow
   const rowsBusy = rowButtonsWait(messages, { readOnly, othersTurn })
   /** who asked the question an answer answers (a shared chat: edit, regenerate and "send to a room" are for one's own) */
@@ -808,8 +810,11 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
       // files still uploading: it shows now and is posted once they are up; the server then turns it away while an
       // answer runs (409) and it waits under it like any other, with all its files (the waiting list holds only
       // finished files)
-      if (uploads?.length) {
-        await send({ chatId, content: text, provenance, attachments, author, uploads, ...extra, onConflict: (_e, all) => waitBehind(text, all, author, provenance, said) })
+      // A message sent while one of mine still waits for its files goes the same way, after it (store/chats.ts deliver):
+      // the waiting list would send it first
+      const behindFiles = messages.some((m) => m.local?.state === 'sending' && waitsForFiles(m))
+      if (uploads?.length || behindFiles) {
+        await send({ chatId, content: text, provenance, attachments, author, ...(uploads?.length ? { uploads } : {}), ...extra, onConflict: (_e, all) => waitBehind(text, all, author, provenance, said) })
         return
       }
       // nothing runs, but earlier messages were paused (stopped / failed answer): sending now takes them along, in order
@@ -881,7 +886,13 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     // so the box is free again now; a refusal after the update says why in a notice (the box may hold new text by then)
     // files still uploading: the box is free again now as well; a refusal once they are up says why in a notice
     if (uploads?.length) {
-      r.sent.catch((e: unknown) => { const err = refused(e); if (err) toast({ level: 'warn', text: err.message }) })
+      r.sent.catch((e: unknown) => {
+        const err = refused(e)
+        if (!err) return
+        // the words back in the box, when it holds nothing new meanwhile (the files went with the message: send them again)
+        if (!readDraft(me.user.id, chatId).trim()) composer.current?.prepareDraft(text, provenance.kind === 'app' ? text : provenance.kind === 'prefilled' ? provenance.base : '')
+        toast({ level: 'warn', text: err.message })
+      })
       return
     }
     const first = await Promise.race([r.sent.then(() => null, (e: unknown) => ({ e })), untilWaitingForUpdate(chatId, clientMessageId, r.sent)])
@@ -1374,6 +1385,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
             ensureChat={async () => chatId}
             running={runningMine}
             onSend={onBoxSend}
+            sendWhileUploading
             group={groupView ? (guestNoAi
               ? { people: audience, meId: me.user.id, comment: true, placeholder: t('chat.comments.placeholderLatest') }
               : { people: audience, meId: me.user.id, above: (text, clear) => (canComment && chatterHint(text) ? <ChatterHint onComment={() => commentFromBox(text, clear)} /> : null) }) : undefined}
