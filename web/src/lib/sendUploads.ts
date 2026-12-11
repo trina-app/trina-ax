@@ -10,7 +10,6 @@ import { api, API, errorText } from './api'
 import { markBusy } from './busy'
 import { SIGNED_OUT } from './localData'
 import { cancelUpload, unreadableFile, uploadFile, type UploadProgress } from './upload'
-import { storagePlansUrl } from '../components/StoragePlansLink'
 import { currentLocale, t } from '../i18n'
 
 export interface SendUpload {
@@ -105,7 +104,7 @@ export async function retryUpload(id: string): Promise<void> {
   } catch (e) {
     // (stopped by a sign-out: the next person's session is not asked to drop this one's pieces)
     if (abort.signal.aborted) return abort.signal.reason === SIGNED_OUT ? undefined : void cancelUpload(file, target, api)
-    reportUpload(id, { status: 'failed', error: unreadableFile(e) ? t('composer.unreadable') : errorText(e, currentLocale(), t('error.network')), plans: storagePlansUrl(e) })
+    reportUpload(id, { status: 'failed', error: unreadableFile(e) ? t('composer.unreadable') : errorText(e, currentLocale(), t('error.network')) })
   }
 }
 
