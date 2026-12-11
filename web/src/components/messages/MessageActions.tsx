@@ -143,7 +143,11 @@ export function useMessagePress(on: boolean, skip: string = PRESS_SKIP) {
         },
       }
     : { ref }
-  return { signal, pressedAt, bind, selecting, selectText: () => setSelecting(true), box: on && !selecting ? PRESS_BOX : 'relative' }
+  // `open`: the same sheet from a button (a phone's ⋯ under an answer: a long press is not the only way in); `request`
+  // for MessageActionSheet: no finger lifting to ignore, so its first pick counts
+  const [request, setRequest] = useState(0)
+  const open = () => setRequest((n) => n + 1)
+  return { signal, request, pressedAt, bind, selecting, open, selectText: () => setSelecting(true), box: on && !selecting ? PRESS_BOX : 'relative' }
 }
 
 /** The message box's classes while it has a long press: the phone's own text selection and callout stay away */
@@ -151,11 +155,11 @@ export const PRESS_BOX = `relative pointer-coarse:select-none pointer-coarse:[-w
 
 /** The one sheet a long press opens (a hidden "…" at the message's top right that `signal` opens). `title`: what it is
  * about, on a phone (the model that answered); `header`: above the rows on a touch screen (a room's reactions). */
-export function MessageActionSheet({ signal, actions, title, header, testId = 'message-menu' }: { signal: number; actions: readonly MessageAction[]; title?: string; header?: (close: () => void) => ReactNode; testId?: string }) {
+export function MessageActionSheet({ signal, request = 0, actions, title, header, testId = 'message-menu' }: { signal: number; request?: number; actions: readonly MessageAction[]; title?: string; header?: (close: () => void) => ReactNode; testId?: string }) {
   const t = useT()
   const items = useActionItems(actions)
   if (!items.length && !header) return null
-  return <MenuButton label={t('rooms.messageMenu')} className="absolute top-0 right-0" buttonClassName="hidden!" testId={testId} openSignal={signal} items={items} sheetTitle={title} header={header} />
+  return <MenuButton label={t('rooms.messageMenu')} className="absolute top-0 right-0" buttonClassName="hidden!" testId={testId} openSignal={signal} openRequest={request} items={items} sheetTitle={title} header={header} />
 }
 
 /** the hover bar's buttons */

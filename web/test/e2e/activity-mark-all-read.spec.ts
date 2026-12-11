@@ -73,10 +73,15 @@ for (const [name, viewport, mobile] of SIZES) {
       await page.screenshot({ path: `${dir}/mark-all-${name}-${scheme}-before.png` })
     }
     await page.emulateMedia({ colorScheme: 'light' })
+    // the bottom tab's number reads the same count as the rows (QA 12-11): the three rows of 나를 부른 것
+    await expect(page.getByTestId('tab-activity-unread')).toContainText('3')
     await button.click()
     await expect(page.getByTestId('activity-tab-calls-unread')).toHaveCount(0)
     await expect(button).toHaveCount(0)
     expect(sent).toEqual([{ tab: 'calls' }])
+    // the number goes with them; the app's notice left makes a dot that says so, never a number or "새 답"
+    await expect(page.getByTestId('tab-activity-unread')).toHaveCount(0)
+    await expect(page.getByTestId('tab-activity-dot')).toHaveText('읽지 않은 알림이 있어요')
     // 전체 keeps the rest: the app's notice, and its button
     await page.getByTestId('activity-tab-all').click()
     await expect(button).toBeVisible()
@@ -124,9 +129,24 @@ test('1440 wide, 알림\'s list: "Mark all as read" reads 나를 부른 것 only
     await page.screenshot({ path: `${dir}/mark-all-panel-1440-${scheme}-before.png` })
   }
   await page.emulateMedia({ colorScheme: 'light' })
+  // the rail's number and the 나를 부른 것 chip's dot read the same count as the rows (QA 12-11)
+  const mark = page.getByTestId('rail-activity-mark')
+  await expect(mark).toHaveAttribute('data-mark', 'count')
+  await expect(mark).toHaveText('3')
+  await expect(page.getByTestId('rail-activity-mark-words')).toContainText('나를 부른 알림 3개')
+  await expect(panel.getByTestId('activity-chip-calls-dot')).toHaveCount(1)
   await button.click()
   await expect(button).toHaveCount(0)
   expect(sent).toEqual([{ tab: 'calls' }])
+  // mark-all on 나를 부른 것 empties the number and the chip's dot; the app's notice left is a dot, in words "unread
+  // notifications", never a number
+  await expect(mark).toHaveAttribute('data-mark', 'dot')
+  await expect(page.getByTestId('rail-activity-mark-words')).toHaveText(', 읽지 않은 알림이 있어요')
+  await expect(page.getByTestId('rail-activity-mark-words')).not.toContainText('개')
+  await expect(panel.getByTestId('activity-chip-calls-dot')).toHaveCount(0)
+  // no row of 나를 부른 것 left bold: one unread look, the read rows all alike
+  await expect(panel.locator('[data-testid="activity-panel-row"][data-unread]')).toHaveCount(0)
+  if (process.env.SHOTS_DIR) await page.screenshot({ path: `${dir}/rail-after-calls-1440.png` })
   await panel.getByTestId('activity-chip-all').click()
   // the app's notice is left
   await expect(panel.locator('[data-testid="activity-panel-row"][data-unread]')).toHaveCount(1)

@@ -19,7 +19,7 @@
 import { tileUpdated, updatedLine } from '../../lib/chatFileVersions'
 import { useTeamPlace } from '../../lib/teamPlace'
 import clsx from 'clsx'
-import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePause, History, Info, Loader2, MessagesSquare, Paperclip, Play, Shapes, Square } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePause, EllipsisVertical, History, Info, Loader2, MessagesSquare, Paperclip, Play, Shapes, Square } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, answerEndsInFailure, chatErrorReason, ERROR_MESSAGES, hideThreadRef, isDefaultErrorMessage, sideQuoteOf, skillLabel, type Attachment, type CommentSummary, type EngineId, type ReplyQuote, type SideQuote, type UserRef } from '@mycel/shared/api'
@@ -913,6 +913,8 @@ export function AssistantMessage({
   const branched = m.branch.count > 1
   const press = useMessagePress(!streaming)
   const answeredBy = useAnsweredBy(m)
+  // a phone: no hover bar (it never shows there; QA 12-11 found its ⋯ at 0x0), a ⋯ in the row opens the sheet instead
+  const phone = useMediaQuery('(max-width: 767.98px)')
   // the AI limit used up is a known state, not a failure: a calm notice with when it starts again, and nothing to try
   // again (it would be refused until then; owner rule: never an error's look for a known state)
   const atLimit = m.status === 'error' && m.error?.code === 'budget_exceeded'
@@ -968,8 +970,9 @@ export function AssistantMessage({
   const groupMore = [...reportAction, ...newChatAction, ...shareAction, ...slackAction, ...suggestAction]
   // (not while an answer runs: the row's retry is off then, and the sheet leaves it out)
   const sheetActions: MessageAction[] = streaming ? [] : group
-    // a phone's long press in a shared chat: 댓글 달기 · 복사 · 다시 만들기 only, in the mockup's words
-    ? [...replyAction, ...copyAction.map((a) => ({ ...a, label: t('common.copy') })), ...retryAction.filter((a) => !a.disabled).map((a) => ({ ...a, label: t('chat.comments.regenerate') }))]
+    // a phone's long press (or its ⋯) in a shared chat: 댓글 달기 · 복사 · 다시 만들기 in the mockup's words, then the
+    // sends a computer has in its ⋯ (대화방에 보내기, 슬랙에 보내기: QA 12-11, a phone could not reach them)
+    ? [...replyAction, ...copyAction.map((a) => ({ ...a, label: t('common.copy') })), ...retryAction.filter((a) => !a.disabled).map((a) => ({ ...a, label: t('chat.comments.regenerate') })), ...shareAction, ...slackAction]
     : [...copyAction, ...(m.content ? [{ id: 'selectText' as const, label: t('messages.selectText'), run: press.selectText, menuTestId: 'message-select-text' }] : []), ...rowMore.filter((a) => !a.disabled)]
 
   // the answer's Undo (stepUndo.tsx): what it did that can be taken back (a memory, a skill, the trash), the person's own
@@ -1013,9 +1016,9 @@ export function AssistantMessage({
     <div className={clsx(group ? messageRowClass(false) : 'group', press.box)} data-testid="assistant-message" data-message-id={m.id} data-status={m.status} aria-busy={streaming} data-selecting={press.selecting ? '' : undefined} data-run-row={group ? '' : undefined} {...press.bind}>
       {/* the model that answered is the sheet's title */}
       {/* (a shared chat's sheet has no title: Comment, Copy and Regenerate only) */}
-      <MessageActionSheet signal={press.signal} actions={sheetActions} title={group ? undefined : answeredBy ?? undefined} testId="side-message-menu" />
+      <MessageActionSheet signal={press.signal} request={press.request} actions={sheetActions} title={group ? undefined : answeredBy ?? undefined} testId="side-message-menu" />
       {/* a group chat: More on the hover bar, as a room's message (a finished answer); Comment is under the answer */}
-      {group && !streaming && groupMore.length > 0 && <MessageActions layout="float" actions={groupMore} moreTestId="answer-more" moreFooter={answeredBy ? <p className="border-t border-line px-2 pt-1.5 pb-1 text-xs text-faint" data-testid="answer-model-line">{answeredBy}</p> : undefined} />}
+      {group && !streaming && !phone && groupMore.length > 0 && <MessageActions layout="float" actions={groupMore} moreTestId="answer-more" moreFooter={answeredBy ? <p className="border-t border-line px-2 pt-1.5 pb-1 text-xs text-faint" data-testid="answer-model-line">{answeredBy}</p> : undefined} />}
       {/* a group chat's row turns selection off (a long press opens its sheet on a touch screen): a mouse selects the
           answer's words again (rooms/MessageRun.tsx WORDS) */}
       <div className={clsx('min-w-0 text-reading', group && WORDS)}>
@@ -1178,6 +1181,14 @@ export function AssistantMessage({
             {sendHereOn && (
               <span className="flex items-center md:contents" data-testid="answer-actions-send">
                 <SendHere chatId={chatId} answerId={m.id} roomId={sendHere!.roomId} target={sendHere!.target} onView={sendHere!.onView} />
+              </span>
+            )}
+            {/* a group chat on a phone: ⋯ opens the long-press sheet (대화방에 보내기 and the rest), for a finger or a mouse */}
+            {group && phone && sheetActions.length > 0 && (
+              <span className={clsx('flex items-center', inSheet && IN_SHEET)}>
+                <IconButton label={t('common.more')} onClick={press.open} className="touch-hit" data-testid="answer-more-phone">
+                  <EllipsisVertical size={13} aria-hidden />
+                </IconButton>
               </span>
             )}
             {!group && <MessageActions layout="row" actions={rowMore} className={clsx('flex items-center gap-1 max-md:gap-0 md:contents', inSheet && IN_SHEET)} testId="answer-actions-tap-more" />}

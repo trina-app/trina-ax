@@ -185,6 +185,21 @@ describe('drawing', () => {
     const live = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'so far', status: 'streaming' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{ onComment: () => {} }} />)
     expect(live).not.toContain('message-hover-bar')
   })
+  test('a phone (390 px): no hover bar (its ⋯ was 0x0, QA 12-11); a ⋯ in the row opens the long-press sheet instead', async () => {
+    const g = globalThis as unknown as { matchMedia: unknown }
+    const was = g.matchMedia
+    g.matchMedia = (q: string) => ({ matches: q.includes('767.98'), addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
+    try {
+    const h = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} onThread={() => {}} group={{ onComment: () => {}, onNewChat: () => {} }} />)
+    expect(h).not.toContain('data-testid="message-hover-bar"')
+    expect(h).not.toContain('data-testid="answer-more"')
+    expect(h).toContain('data-testid="answer-more-phone"')
+    expect(h).toContain('aria-label="더 보기"')
+    // a private chat's answer keeps its own row (no ⋯ of this kind)
+    const plain = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} />)
+    expect(plain).not.toContain('answer-more-phone')
+    } finally { g.matchMedia = was }
+  })
   test('a chat I may only read, or a deleted one: no 댓글 달기 on an answer (Chat.tsx canComment gives none)', async () => {
     const h = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{}} />)
     expect(h).toContain('data-run-row=""')

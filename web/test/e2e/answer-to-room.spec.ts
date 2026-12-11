@@ -213,17 +213,28 @@ for (const [label, size] of [['1440', { width: 1440, height: 900 }], ['390', { w
       await page.goto(`/c/${chatId}`)
       const answer = page.locator(`[data-message-id="${answerId}"]`)
       await expect(answer).toBeVisible()
-      // a shared chat's answer: 대화방에 보내기 is in its ⋯ menu on a computer; a phone's long-press sheet in a shared chat
-      // has only 댓글 달기 · 복사 · 다시 만들기 (step 1's mockup), so there it goes by the same API the dialog calls
+      // a shared chat's answer: 대화방에 보내기 is in its ⋯ menu on a computer, and on a phone in the sheet its row's ⋯
+      // opens (QA 12-11: a phone had only 복사 and 다시 만들기, and the hover bar's ⋯ measured 0x0)
+      const dialog = page.getByRole('dialog', { name: '대화방에 보내기' })
       if (phone) {
-        const r = await page.request.post(`/api/chats/${chatId}/messages/${answerId}/share-to-room`, { headers: H, data: { roomId: PROJECT_ROOM, clientMessageId: uuidv7() } })
-        expect(r.ok()).toBeTruthy()
-        await page.reload()
-        await expect(answer).toBeVisible()
+        await expect(answer.getByTestId('answer-more')).toHaveCount(0)
+        const more = answer.getByTestId('answer-more-phone')
+        await expect(more).toHaveAccessibleName('더 보기')
+        const box = (await more.boundingBox())!
+        expect(box.width).toBeGreaterThanOrEqual(24)
+        expect(box.height).toBeGreaterThanOrEqual(24)
+        await expect(async () => {
+          if (await dialog.isVisible()) return
+          await page.keyboard.press('Escape')
+          await more.click({ timeout: 2_000 })
+          await expect(page.getByTestId('answer-sheet-share')).toHaveText('대화방에 보내기', { timeout: 2_000 })
+          await shot('answer-sheet')
+          await page.getByTestId('answer-sheet-share').click({ timeout: 2_000 })
+          await expect(dialog).toBeVisible({ timeout: 2_000 })
+        }).toPass({ timeout: 20_000 })
       } else {
         // (the hover bar and its menu redraw while the chat's comment and room reads land: open it again until the item
         // is pressed and the dialog is up; a detached item is retried, never pressed twice once the dialog is there)
-        const dialog = page.getByRole('dialog', { name: '대화방에 보내기' })
         await expect(async () => {
           if (await dialog.isVisible()) return
           await page.keyboard.press('Escape')
@@ -232,11 +243,11 @@ for (const [label, size] of [['1440', { width: 1440, height: 900 }], ['390', { w
           await page.getByTestId('answer-sheet-share').click({ timeout: 2_000 })
           await expect(dialog).toBeVisible({ timeout: 2_000 })
         }).toPass({ timeout: 20_000 })
-        await dialog.getByTestId('share-room-option').filter({ hasText: '런칭' }).click()
-        await dialog.getByTestId('share-room-send').click()
-        await expect(dialog).toHaveCount(0)
-        await expect(page.getByTestId('toast').filter({ hasText: '런칭에 보냈어요' })).toHaveCSS('opacity', '1')
       }
+      await dialog.getByTestId('share-room-option').filter({ hasText: '런칭' }).click()
+      await dialog.getByTestId('share-room-send').click()
+      await expect(dialog).toHaveCount(0)
+      await expect(page.getByTestId('toast').filter({ hasText: '런칭에 보냈어요' })).toHaveCSS('opacity', '1')
       // (a computer: the toast stays up while the comments open, QA 12-11 it covered their box)
       const sentToast = page.getByTestId('toast').filter({ hasText: '런칭에 보냈어요' })
       // no line of its own under the answer (#1368's is cut): the comments' line covers the talk
@@ -267,8 +278,11 @@ for (const [label, size] of [['1440', { width: 1440, height: 900 }], ['390', { w
       await expect(thread.getByTestId('thread-answer-card').getByTestId('room-shared-answer')).toBeVisible()
       const inRoom = thread.getByTestId('comments-panel')
       await expect(inRoom.getByTestId('people-message')).toHaveCount(1)
-      // the room's thread: its box reads as a reply, as every room thread's (the chat's panel keeps its own words)
-      await expect(inRoom.getByTestId('composer-input')).toHaveAttribute('placeholder', '답글 남기기')
+      // the room's thread of an answer card is its comments: one name for one thing (QA 12-11), the head says 댓글 and
+      // the box the chat's own words
+      await expect(thread.getByRole('heading').first()).toContainText('댓글')
+      await expect(thread.getByRole('heading').first()).not.toContainText('스레드')
+      await expect(inRoom.getByTestId('composer-input')).toHaveAttribute('placeholder', '댓글 달기 · 사람들에게만 가요')
       await expect(inRoom.getByTestId('people-text')).toContainText('B안으로 가요')
       // a reply in the room's thread: a comment of the same answer
       await inRoom.getByTestId('composer-input').click()
@@ -281,6 +295,12 @@ for (const [label, size] of [['1440', { width: 1440, height: 900 }], ['390', { w
       await expect(thread.locator('[class*="group-hover:opacity-100"]').first()).toHaveCSS('opacity', /^(0|1)$/)
       await shot('room-thread')
       await audit(page, `room thread of comments (${label})`)
+      // the room's timeline: the card's line says 댓글 N개, as under the answer in the chat
+      if (!phone) {
+        const line = page.getByTestId('room-messages').first().getByTestId('room-thread-line')
+        await expect(line).toContainText(/댓글 \d+개/)
+        await expect(line).not.toContainText('답글')
+      }
       // back in the chat: both comments under the answer
       await thread.getByTestId('room-shared-answer-chat').click()
       await expect(page).toHaveURL(new RegExp(`/c/${chatId}\\?answer=`))

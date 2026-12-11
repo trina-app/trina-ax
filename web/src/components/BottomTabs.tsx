@@ -120,7 +120,7 @@ export function BottomTabs({ pageFailed = false }: { pageFailed?: boolean } = {}
         {notices?.kind === 'count' && <Count n={notices.n} label={t('feed.callsUnread', { count: notices.n })} testId="tab-activity-unread" />}
         {notices?.kind === 'dot' && (
           <span className="absolute -top-0.5 left-1/2 ml-2.5 size-2.5 rounded-full bg-accent ring-2 ring-canvas" data-testid="tab-activity-dot">
-            <span className="sr-only">{t('marker.new')}</span>
+            <span className="sr-only">{t('feed.otherUnread')}</span>
           </span>
         )}
       </TabLink>

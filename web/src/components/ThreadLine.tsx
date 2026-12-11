@@ -14,7 +14,9 @@ export interface ThreadLineSummary { replyCount: number; lastReplyAt: string | n
 
 const timeOf = (iso: string, locale: Parameters<typeof intlTag>[0]) => new Intl.DateTimeFormat(intlTag(locale), { timeStyle: 'short' }).format(new Date(iso))
 
-export function ThreadLine({ summary, onOpen, testId }: { summary: ThreadLineSummary | null | undefined; onOpen: () => void; testId: string }) {
+/** `comments`: an answer card in a room whose thread is its answer's comments (docs/decisions/20261211-answer-comments-
+ * room-thread.md): "댓글 N개", the chat's own words for them */
+export function ThreadLine({ summary, onOpen, testId, comments = false }: { summary: ThreadLineSummary | null | undefined; onOpen: () => void; testId: string; comments?: boolean }) {
   const t = useT()
   const locale = useLocale()
   const th = summary
@@ -27,9 +29,9 @@ export function ThreadLine({ summary, onOpen, testId }: { summary: ThreadLineSum
         </span>
       )}
       {th.newReplies && <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-hidden />}
-      <span className="shrink-0 font-medium text-accent-text group-hover/thread:underline">{t('rooms.threadReplies', { n: th.replyCount })}</span>
-      {th.newReplies && <span className="sr-only">{t('rooms.threadNew')}</span>}
-      {th.lastReplyAt && <span className="truncate text-faint">· {t('rooms.threadLast', { time: timeOf(th.lastReplyAt, locale) })}</span>}
+      <span className="shrink-0 font-medium text-accent-text group-hover/thread:underline">{t(comments ? 'chat.comments.count' : 'rooms.threadReplies', { n: th.replyCount })}</span>
+      {th.newReplies && <span className="sr-only">{t(comments ? 'chat.comments.newSr' : 'rooms.threadNew')}</span>}
+      {th.lastReplyAt && <span className="truncate text-faint">· {t(comments ? 'chat.comments.last' : 'rooms.threadLast', { time: timeOf(th.lastReplyAt, locale) })}</span>}
     </button>
   )
 }

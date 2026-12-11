@@ -70,8 +70,9 @@ async function openComments(page: Page, answer: Locator, phone: boolean) {
     await page.waitForTimeout(650)
     await answer.locator('p').first().dispatchEvent('pointerup', at)
     await page.waitForTimeout(450)
-    // the sheet in the mockup's words: 댓글 달기 · 복사 · 다시 만들기 (QA 12-11)
-    await expect(page.getByRole('menuitem')).toHaveText(['댓글 달기', '복사', '다시 만들기'])
+    // the sheet in the mockup's words: 댓글 달기 · 복사 · 다시 만들기 (QA 12-11), then the computer ⋯'s send to a room
+    // (the broad QA walk of 12-11: a phone could not reach it)
+    await expect(page.getByRole('menuitem')).toHaveText(['댓글 달기', '복사', '다시 만들기', '대화방에 보내기'])
     await shot(page, 'comments-390-sheet')
     await page.getByTestId('answer-sheet-comment').click()
   } else {

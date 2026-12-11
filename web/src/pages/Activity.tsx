@@ -300,7 +300,8 @@ function ActivityPage() {
     return typeof text === 'string' ? text : ''
   }
 
-  const unreadIn = (f: Filter) => !!items?.some((x) => !x.readAt && shows(x, f))
+  // (나를 부른 것's dot: the server's count too, the one the rail's number reads)
+  const unreadIn = (f: Filter) => (f === 'calls' && serverCalls > 0) || !!items?.some((x) => !x.readAt && shows(x, f))
   // the server's unread counts: a tab has something unread beyond the loaded rows too
   const canMarkAll = unreadIn(filter) || (filter === 'all' ? serverUnread : serverCalls) > 0
   const [marking, setMarking] = useState(false)
