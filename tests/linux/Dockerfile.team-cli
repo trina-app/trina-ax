@@ -1,0 +1,13 @@
+# The team CLI tools spike (tests/linux/team-cli-spike.ts; docs/AGENTS/plan/20261210-1714-team-cli-tools.md section 5):
+# the srt attack image (tests/linux/Dockerfile.srt: Debian 13, bubblewrap, node 22, srt 0.0.81, run-wrap, the server's
+# code) with srt-tool.mjs next to srt's cli.js as tool.mjs, as install-srt.sh will put it. Build the base first with the
+# same --platform (tests/linux/team-cli-spike-run.ts does both).
+ARG BASE=trina-srt-attack:local
+FROM ${BASE}
+COPY scripts/dev-env/srt/srt-tool.mjs /opt/trina/srt/0.0.81/tool.mjs
+COPY server/src /opt/mycel/server/src
+COPY tests/linux/team-cli-spike.ts /opt/mycel/tests/linux/
+RUN chmod 644 /opt/trina/srt/0.0.81/tool.mjs && chmod -R go-w /opt/trina
+# root starts it and drops to the server account with setpriv, as the attack suite does (a plain USER line leaves
+# bwrap unable to set up the loopback of its network namespace in Docker)
+CMD ["setpriv", "--reuid=axserver", "--regid=axserver", "--init-groups", "--", "/usr/local/bin/bun", "/opt/mycel/tests/linux/team-cli-spike.ts"]

@@ -7,7 +7,7 @@ import { sendRoute } from '@mycel/shared'
 import { uuidv7, type PeopleMessage, type ReplyQuote } from '@mycel/shared/api'
 import { mentionIds, mentionsOutside, mergeTimeline, olderToLoad, quoteJumps, quoteLook, quoteOfMessage, quoteOfPeople, quotePlain } from '../../src/lib/groupChat'
 import { AssistantMessage, UserMessage } from '../../src/components/chat/Messages'
-import { AiCallButton, ChatNotifyMark, PeopleMessageView, QuoteBlock, chatDefaultLevel } from '../../src/components/chat/GroupChat'
+import { ChatNotifyMark, PeopleMessageView, QuoteBlock, chatDefaultLevel } from '../../src/components/chat/GroupChat'
 import { useLocaleStore } from '../../src/i18n'
 import { CHAT, msg } from './fixtures'
 import { installDom, mount, removeDom } from './dom-host'
@@ -164,34 +164,31 @@ describe('drawing', () => {
     expect(theirsQ).not.toContain('data-testid="message-author"')
     expect(theirsQ).not.toContain('to-ai-tag')
   })
-  test('an answer in a group chat: a row of Trina\'s run, no head of its own ("· for <asker>" gone); 복사 · 다시 만들기 under it, 답장 · ⋯ on the hover bar', async () => {
-    const h = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} onThread={() => {}} group={{ onReply: () => {}, onNewChat: () => {} }} />)
+  test('an answer in a shared chat: a row of Trina\'s run; 복사 · 다시 만들기 and 댓글 달기 under it, ⋯ on the hover bar (docs/decisions/20261211-comments-under-answers.md)', async () => {
+    const h = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} onThread={() => {}} group={{ onComment: () => {}, onNewChat: () => {} }} />)
     expect(h).toContain('data-run-row=""')
     expect(h).not.toContain('answer-head')
     expect(h).not.toContain('answer-for')
     expect(h).not.toContain('민준에게')
     expect(h).toContain('data-testid="message-hover-bar"')
-    expect(h).toContain('data-testid="answer-reply"')
+    expect(h).toContain('data-testid="comment-add"')
+    expect(h).not.toContain('data-testid="answer-comment"')
     expect(h).toContain('data-testid="answer-more"')
     expect(h).toContain('data-testid="regenerate"')
     expect(h).not.toContain('reply-in-thread')
     // a private chat's answer: none of these
     const plain = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} />)
-    expect(plain).not.toContain('data-testid="answer-reply"')
+    expect(plain).not.toContain('data-testid="comment-add"')
+    expect(plain).not.toContain('comment-line')
     expect(plain).not.toContain('data-run-row')
     // while it streams: no hover bar
-    const live = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'so far', status: 'streaming' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{ onReply: () => {} }} />)
+    const live = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'so far', status: 'streaming' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{ onComment: () => {} }} />)
     expect(live).not.toContain('message-hover-bar')
   })
-  test('a chat I may only read, or a deleted one: no 답장 on an answer (Chat.tsx canReply gives none)', async () => {
+  test('a chat I may only read, or a deleted one: no 댓글 달기 on an answer (Chat.tsx canComment gives none)', async () => {
     const h = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{}} />)
     expect(h).toContain('data-run-row=""')
-    expect(h).not.toContain('data-testid="answer-reply"')
-  })
-  test('the box\'s ✦: one small button whose name says it calls "@트리나"', async () => {
-    const h = await html(<AiCallButton onCall={() => {}} />)
-    expect(h).toContain('data-testid="ai-call"')
-    expect(h).toContain('aria-label="@트리나 부르기"')
+    expect(h).not.toContain('data-testid="comment-add"')
   })
 })
 
@@ -203,12 +200,12 @@ describe('the rooms\' look, after review (docs/decisions/20261210-group-chat-roo
     expect(pm.slice(pm.indexOf('data-testid="people-text"') - 200)).toMatch(SELECT)
     const q = await html(<UserMessage m={msg({ role: 'user', content: '@트리나 정리해 줘', author: ME })} chatId={CHAT} busy={false} onEdit={() => {}} onSelectBranch={() => {}} group={{ mine: true }} />)
     expect(q).toMatch(/class="[^"]*select-text pointer-coarse:select-none[^"]*" data-testid="user-text"/)
-    const a = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{ onReply: () => {} }} />)
+    const a = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{ onComment: () => {} }} />)
     expect(a).toMatch(/class="min-w-0 text-reading select-text pointer-coarse:select-none"/)
   })
   test('a group chat\'s answer has no ⓘ in its row (its ⋯ menu names the model: group-chat.spec.ts)', async () => {
     const m = msg({ role: 'assistant', content: 'done', status: 'done', engine: 'claude-code', model: 'claude-sonnet-4-5' })
-    const g = await html(<AssistantMessage m={m} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{ onReply: () => {}, onNewChat: () => {} }} />)
+    const g = await html(<AssistantMessage m={m} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{ onComment: () => {}, onNewChat: () => {} }} />)
     expect(g).not.toContain('data-testid="answer-model"')
     expect(g).toContain('data-testid="answer-more"')
   })

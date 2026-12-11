@@ -8,8 +8,9 @@ export const DEV_ENV_DEFAULT_DOMAINS: readonly string[] = [
   'registry.npmjs.org', 'registry.yarnpkg.com',
   // Python
   'pypi.org', 'files.pythonhosted.org',
-  // GitHub (clone over https, release downloads, raw files)
-  'github.com', 'codeload.github.com', 'objects.githubusercontent.com', 'raw.githubusercontent.com',
+  // GitHub (clone over https, release downloads, raw files); a release download redirects to release-assets now, to
+  // objects before
+  'github.com', 'codeload.github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'raw.githubusercontent.com',
 ]
 
 /** At most this many domains an admin can add. */

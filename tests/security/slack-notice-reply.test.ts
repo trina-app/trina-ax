@@ -134,6 +134,14 @@ describe('a reply in a notice\'s DM thread', () => {
     await Bun.sleep(300)
     expect((db().query('SELECT COUNT(*) n FROM turns WHERE chat_id = ?').get(chatId) as { n: number }).n).toBe(turns)
   })
+  test('a reply to a notice about a comment under an answer goes under that same answer (never on the chat, review of #1371)', async () => {
+    const answer = (db().query("SELECT id FROM messages WHERE chat_id = ? AND role = 'assistant' ORDER BY created_at LIMIT 1").get(chatId) as { id: string }).id
+    await h.api('alice').call(API.sendPeopleMessage, { params: { id: chatId }, body: { content: 'ping bob under the answer', clientId: cm(), mentions: ['bob'], answerId: answer } })
+    const dm = await sentDm('bob')
+    imEvent('U0BOB', 'UNDER-ANSWER-REPLY', dm.ts, dm.channel_id)
+    const m = await waitFor(async () => (await people()).find((x) => x.content.includes('UNDER-ANSWER-REPLY')), { timeoutMs: 5000 })
+    expect(m!.answerId).toBe(answer)
+  })
 })
 
 describe('the DM\'s preview is the push\'s', () => {
