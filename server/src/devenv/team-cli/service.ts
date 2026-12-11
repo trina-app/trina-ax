@@ -3,7 +3,8 @@
 // (install.ts). Only an owner or admin, the role read from the database. The admin page that calls this is PR 3.
 import type { Database } from 'bun:sqlite'
 import type { IntegrationAccess, Locale } from '@mycel/shared/api'
-import { activeUser, isAdmin } from '../../integrations/connections/store'
+import { activeUser } from '../../integrations/connections/store'
+import { canManage } from '../../auth/mfa'
 import { isGuestUser } from '../../credentials/guest-ai'
 import { audit } from '../../admin/audit'
 import { catalogEntry, pinOf } from './catalog'
@@ -18,7 +19,7 @@ export interface TokenRows {
 /** an active owner or admin, read from the database (the connections' own check: store.ts activeUser), never a guest */
 const isManager = (db: Database, userId: string) => {
   const v = activeUser(db, userId)
-  return !!v && isAdmin(v.role) && !isGuestUser(db, userId)
+  return !!v && canManage({ user: { role: v.role } }) && !isGuestUser(db, userId)
 }
 
 /** Adds a catalog tool for the team with its token, installs it and links its token row. Throws in words. */
