@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-11 05:19
 - Branch: `feat/settings-chrome-profile-names`
-- Status: in progress
+- Status: done
 - Where: desktop/src/common/chrome-profiles.ts (the one Local State reader), web/src/components/settings/ChromeLink.tsx.
   Why: since extension 0.16.10 the tab mark is plain "[Trina]" (docs/decisions/20261210-chrome-title-mark-plain.md),
   so Settings is where people tell their profiles apart.
@@ -49,4 +49,6 @@ None for data: no migration, no API field, no new words (no i18n). A person's ow
 
 ## Result
 
-(at the end)
+As planned. `profileName` in desktop/src/common/chrome-profiles.ts picks the name Chrome shows; `shownName` in
+ChromeLink.tsx shows this computer's current name for a row linked earlier under its account, a made-up name or a
+folder. No new words, so no i18n change. docs/CONNECTIONS.md does not describe the row's name: unchanged.
