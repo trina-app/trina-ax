@@ -33,6 +33,7 @@ const GROUP_TITLES: Record<keyof typeof API_GROUPS, string> = {
   OFFICE_UPDATE: 'Office Mac updates',
   PLUGINS: 'Plugins',
   DEV_ENV: 'Dev environment',
+  TEAM_CLI: 'Team CLI tools',
   ONBOARDING_PACKS: 'Onboarding: skill packs',
   ONBOARDING: 'Onboarding (company profile)',
   TEAM_LINKS: 'Team invite link',

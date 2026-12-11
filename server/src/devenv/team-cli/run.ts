@@ -20,7 +20,7 @@ import { checkArgv } from './argv'
 import { catalogEntry, pinOf, toolPolicy, type CatalogEntry, type CatalogId, type ToolPlatform } from './catalog'
 import { accountUid, handoffKey, sendToken } from './handoff'
 import { binOf, readExit, teamToolPaths, toolPlatform } from './install'
-import { getTool } from './store'
+import { getTool, isToolManager, PLAIN_ENV } from './store'
 import { teamInForce, teamSetting } from '../setting'
 
 export const TOOL_LIMITS: ScopeLimits = { cpus: 1, memoryMiB: 1024, pids: 128, runtimeMaxSec: 10 * 60 }
@@ -114,8 +114,12 @@ export function toolSettings(e: CatalogEntry, o: { base: string; teamRoot: strin
 
 /** The environment of a tool run: built from nothing, the catalog's fixed values and FAKE token, and the three names
  * srt-tool.mjs reads and removes before srt starts (never the token). */
-export function toolEnv(e: CatalogEntry, o: { binDir: string; home: string; tmp: string; host: string; keySha256: string; sock: string }): Record<string, string> {
+export function toolEnv(e: CatalogEntry, o: { binDir: string; home: string; tmp: string; host: string; keySha256: string; sock: string; plain?: Record<string, string> }): Record<string, string> {
+  // the admin's plain values (Cloudflare's account id): only the names the catalog takes for this tool, never over the
+  // fixed environment or the fake token
+  const plain = Object.fromEntries(Object.entries(o.plain ?? {}).filter(([k]) => PLAIN_ENV[e.id].includes(k)))
   return {
+    ...plain,
     PATH: `${path.dirname(SRT_PATHS.node)}:${o.binDir}:/usr/bin:/bin`,
     HOME: o.home, TMPDIR: o.tmp, CLAUDE_CODE_TMPDIR: o.tmp, XDG_CONFIG_HOME: path.join(o.home, '.config'),
     NODE_USE_ENV_PROXY: '1', LANG: 'C.UTF-8', TERM: 'dumb',
@@ -158,7 +162,9 @@ const readCapped = (f: string, max: number) => {
 
 /** Runs one subcommand of a team CLI tool for a person. Refuses in words, before a process starts, when the tool is
  * not ready, the person may not use it, the server cannot run it, or the argv is not on the tool's list. */
-export async function runTool(ctx: ToolRunContext, o: { userId: string; tool: CatalogId; args: string[]; chatId?: string | null }): Promise<ToolRunResult> {
+/** `check`: the admin page's Test and Replace token (service.ts checkTeamTool): only the entry's check command, by an
+ * owner or admin whether or not the access rule names them; every other gate is the same. */
+export async function runTool(ctx: ToolRunContext, o: { userId: string; tool: CatalogId; args: string[]; chatId?: string | null; check?: boolean }): Promise<ToolRunResult> {
   const e = catalogEntry(o.tool)
   const refuse = (why: string): ToolRunResult => {
     // the reason quotes the words it refused, which may hold the tool's token (pasted as an argument): the audit row
@@ -166,7 +172,7 @@ export async function runTool(ctx: ToolRunContext, o: { userId: string; tool: Ca
     let secret: string | null = null
     try { const row = e ? getTool(ctx.db, e.id) : null; secret = row?.integrationId && e ? ctx.token(row.integrationId, e.tokenEnv) : null } catch {}
     const clean = (x: string) => (secret && e ? hide(x, hiddenValues(secret, e.fakeToken)) : x)
-    audit(ctx.db, { actor: o.userId, action: 'team_cli.run', target: o.tool, detail: { refused: clean(why).slice(0, 500), sub: clean(o.args.slice(0, 2).join(' ')).slice(0, 80), chat: o.chatId ?? null } })
+    audit(ctx.db, { actor: o.userId, action: 'team_cli.run', target: o.tool, detail: { refused: clean(why).slice(0, 500), sub: clean(o.args.slice(0, 2).join(' ')).slice(0, 80), chat: o.chatId ?? null, ...(o.check ? { check: true } : {}) } })
     return { ok: false, refused: why }
   }
   if (!e) return refuse('not a team CLI tool')
@@ -174,7 +180,10 @@ export async function runTool(ctx: ToolRunContext, o: { userId: string; tool: Ca
   const t = getTool(ctx.db, e.id)
   if (!t || t.state !== 'ready' || !t.integrationId) return refuse(`${e.name} is not set up for this team`)
   const row = getRow(ctx.db, t.integrationId)
-  if (!row || !mayUseCliTool(ctx.db, row, o.userId)) return refuse(`${e.name} is not available to you: an admin decides who may use it`)
+  if (o.check) {
+    if (!row || !isToolManager(ctx.db, o.userId)) return refuse('only an owner or admin tests a team tool')
+    if (o.args.length !== e.check.length || o.args.some((a, i) => a !== e.check[i])) return refuse(`a test runs only \`${[e.id, ...e.check].join(' ')}\``)
+  } else if (!row || !mayUseCliTool(ctx.db, row, o.userId)) return refuse(`${e.name} is not available to you: an admin decides who may use it`)
   const platform = ctx.platform === undefined ? toolPlatform() : ctx.platform
   if (!platform) return refuse('This server cannot run CLI tools (Linux x64 or arm64 only).')
   const pin = pinOf(e.id)
@@ -203,7 +212,7 @@ export async function runTool(ctx: ToolRunContext, o: { userId: string; tool: Ca
     const key = handoffKey()
     const command = [bin, ...o.args].map(sq).join(' ')
     let ended = false
-    const sp = await ctx.system.spawn({ runId, id: ctx.id, cwd: p.work, env: toolEnv(e, { binDir: path.dirname(bin), home: p.home, tmp: p.tmp, host: p.host, keySha256: key.sha256, sock: p.sock }),
+    const sp = await ctx.system.spawn({ runId, id: ctx.id, cwd: p.work, env: toolEnv(e, { binDir: path.dirname(bin), home: p.home, tmp: p.tmp, host: p.host, keySha256: key.sha256, sock: p.sock, plain: t.plainEnv }),
       limits: TOOL_LIMITS, exitFile: files.exit, settingsFile: files.settings, command, tool: true, stdoutFile: files.out, stderrFile: files.err, writable: [p.home, p.work, p.tmp] })
     void sp.exited.then(() => { ended = true })
     try { await sendToken(p.sock, key.key, token, { alive: () => !ended, owners: ctx.socketOwners ?? handoffOwners() }) } catch (err) {
@@ -222,6 +231,7 @@ export async function runTool(ctx: ToolRunContext, o: { userId: string; tool: Ca
     const blocked = log.filter((l) => l.startsWith('refused ') || / deny( |$)/.test(l)).map((l) => hide(l, values).slice(0, 300)).slice(0, 20)
     audit(ctx.db, { actor: o.userId, action: 'team_cli.run', target: e.id, detail: {
       sub: argv.key, args: hide(o.args.join(' '), values).slice(0, 500), version: t.version, exit: code, timedOut: !done, ms: Date.now() - started, blocked, chat: o.chatId ?? null,
+      ...(o.check ? { check: true } : {}),
     } })
     return { ok: done && code === 0, code, timedOut: !done, stdout, stderr, blocked }
   } finally {

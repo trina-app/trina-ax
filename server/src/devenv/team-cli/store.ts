@@ -3,7 +3,16 @@
 // tool's team connection (integration_id), which the run path links (PR 2).
 import type { Database } from 'bun:sqlite'
 import crypto from 'node:crypto'
+import { activeUser } from '../../integrations/connections/store'
+import { canManage } from '../../auth/mfa'
+import { isGuestUser } from '../../credentials/guest-ai'
 import { catalogEntry, pinOf, type CatalogId } from './catalog'
+
+/** an active owner or admin, read from the database (the connections' own check: activeUser), never a guest */
+export const isToolManager = (db: Database, userId: string): boolean => {
+  const v = activeUser(db, userId)
+  return !!v && canManage({ user: { role: v.role } }) && !isGuestUser(db, userId)
+}
 
 export type ToolState = 'installing' | 'ready' | 'failed' | 'removing'
 
@@ -64,6 +73,10 @@ export function addTool(db: Database, o: { catalogId: string; plainEnv?: Record<
 
 export function setInstalled(db: Database, catalogId: string, o: { version: string; sizeBytes: number }) {
   db.query("UPDATE team_cli_tools SET state = 'ready', version = ?, size_bytes = ?, error = NULL, updated_at = ? WHERE catalog_id = ?").run(o.version, o.sizeBytes, now(), catalogId)
+}
+/** Installing again (Update, Try again): the installed version stays until the new one is in place. */
+export function setInstalling(db: Database, catalogId: string) {
+  db.query("UPDATE team_cli_tools SET state = 'installing', error = NULL, updated_at = ? WHERE catalog_id = ?").run(now(), catalogId)
 }
 export function setFailed(db: Database, catalogId: string, error: string) {
   db.query("UPDATE team_cli_tools SET state = 'failed', error = ?, updated_at = ? WHERE catalog_id = ?").run(error.slice(0, 1000), now(), catalogId)
