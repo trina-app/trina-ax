@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-11 05:23
 - Branch: `fix/chrome-allow-all-size`
-- Status: in progress
+- Status: done
 - Where: chrome-extension/src (ask window, popup / side panel site choice). Why: the owner, 2026-12-11: "이 프로필의 모든
   사이트 허용 버튼이 너무너무너무 작아"
 - Version impact: patch (the extension's look only; no new setting, answer or message)
@@ -44,4 +44,7 @@ Five app languages: long labels wrap inside the full-width button (checked in Ko
 
 ## Result
 
-(filled in at the end)
+Ask window: the "all" answer is a 44 px full-width button (14 px text) under the three 44 px buttons; before a 27 px
+grey 13 px underlined link. Popup / side panel site choice: 44 px bordered rows (14 px), the chosen one in the accent
+colour; before 19 px rows of 13 px text. The side panel's chat card already shows it as a 34 px, 15 px `.btn` like
+its neighbours: unchanged. Extension 0.16.16 -> 0.16.17.
