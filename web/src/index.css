@@ -207,9 +207,12 @@
   --animate-pop-in: pop-in 150ms var(--ease-out-soft) backwards;
   --animate-scrim-in: scrim-in 150ms ease-out backwards;
   --animate-toast-in: toast-in 200ms var(--ease-out-soft) backwards;
+  /* a panel on the right (components/floatPanel.ts): slides in 12px and fades over 200ms */
+  --animate-panel-in: panel-in 200ms var(--ease-out-soft) backwards;
   @keyframes pop-in { from { opacity: 0; scale: .98; } to { opacity: 1; scale: 1; } }
   @keyframes scrim-in { from { opacity: 0; } to { opacity: 1; } }
   @keyframes toast-in { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: 0 0; } }
+  @keyframes panel-in { from { opacity: 0; translate: 12px 0; } to { opacity: 1; translate: 0 0; } }
 }
 
 /* a popup's lift (--c-shadow-pop): menus, the AI picker, tooltips, toasts and dialogs */
@@ -457,7 +460,7 @@ li:has(+ li.tree-row) { border-bottom-color: transparent; }
   .deck-shimmer { background-image: none; }
   /* a popup's open (animate-pop-in, -scrim-in, -toast-in; any variant): none at all. A 0.01ms one still draws its first
      frame (transparent, at 98 %) until the next one, where a screen reader's or a test's first look lands */
-  [class*="animate-pop-in"], [class*="animate-scrim-in"], [class*="animate-toast-in"] { animation: none !important; }
+  [class*="animate-pop-in"], [class*="animate-scrim-in"], [class*="animate-toast-in"], [class*="animate-panel-in"] { animation: none !important; }
   [data-message-id][data-flash] { animation: none !important; background-color: var(--c-accent-soft); box-shadow: 0 0 0 .5rem var(--c-accent-soft); }
 }
 
