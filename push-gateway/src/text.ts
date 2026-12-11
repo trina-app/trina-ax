@@ -25,7 +25,7 @@ export const EVENT_TEXT: Record<'schedule.success' | 'schedule.failure' | 'conne
   },
   // an answer in my own AI chat needs me (finished, failed or waits for me); older team servers never send it
   'chat.answer_done': {
-    ko: '트리나가 대화에 답했어요.',
+    ko: '트리나가 채팅에 답했어요.',
     en: 'Trina replied in your chat.',
     id: 'Trina membalas di obrolan Anda.', ja: 'トリナがチャットで返信しました。', es: 'Trina respondió en su chat.', zh: 'Trina在你的对话中回复了。',
   },
