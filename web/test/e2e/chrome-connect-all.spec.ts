@@ -81,13 +81,21 @@ async function connectAll(page: Page, lang: 'ko' | 'en') {
   await page.evaluate(() => (window as unknown as { __install(d: string): void }).__install('Profile 2'))
   await page.clock.runFor(3_500)
   await expect(missing.getByTestId('chrome-profile-connect')).toHaveText(lang === 'ko' ? '연결' : 'Connect')
-  return { list, missing, calls }
+  // move the page clock on, then let the read that the last 3 s tick started come back and the page act on it, so a
+  // check that nothing happened is not made before the page could have done it
+  const settle = async (ms: number) => {
+    const read = page.waitForResponse((r) => r.url().endsWith('/api/chrome/links'))
+    await page.clock.runFor(ms)
+    await read
+    await page.waitForTimeout(500)
+  }
+  return { list, missing, calls, settle }
 }
 
 for (const lang of ['ko', 'en'] as const) {
   test(`Connect all with a profile without the extension: store page, then it connects by itself (${lang})`, async ({ page }) => {
     const errors = watchConsole(page)
-    const { list, missing, calls } = await connectAll(page, lang)
+    const { list, missing, calls, settle } = await connectAll(page, lang)
     // its extension links itself through the app: the team has the link with this profile's key, and the row leaves
     // "This computer" for the linked list
     expect((await page.request.post('/__test/chrome', { data: { username: OWNER.username, links: [{ label: 'Person 2', browser: 'Chrome', appProfile: KEY2, online: true }] } })).ok()).toBe(true)
@@ -95,7 +103,7 @@ for (const lang of ['ko', 'en'] as const) {
     await expect(missing).toHaveCount(0)
     await expect(list.getByTestId('chrome-profile-row')).toHaveCount(2)
     // the page never opens that profile again, not after the older extension's fallback time either
-    await page.clock.runFor(FALLBACK_MS + 6_000)
+    await settle(FALLBACK_MS + 6_000)
     expect(await calls()).toEqual(['Default', 'Profile 1', 'Profile 2'])
     expect(realErrors(errors)).toEqual([])
   })
@@ -103,14 +111,14 @@ for (const lang of ['ko', 'en'] as const) {
 
 test('an older extension that does not link itself: the page connects its profile once, FALLBACK_MS after it arrived', async ({ page }) => {
   const errors = watchConsole(page)
-  const { calls } = await connectAll(page, 'en')
+  const { calls, settle } = await connectAll(page, 'en')
   // no link comes: not before the fallback time
-  await page.clock.runFor(FALLBACK_MS - 6_000)
+  await settle(FALLBACK_MS - 6_000)
   expect(await calls()).toEqual(['Default', 'Profile 1', 'Profile 2'])
   // then the page opens it once
   await page.clock.runFor(9_000)
   await expect.poll(calls, { timeout: 10_000 }).toEqual(['Default', 'Profile 1', 'Profile 2', 'Profile 2'])
-  await page.clock.runFor(FALLBACK_MS + 6_000)
+  await settle(FALLBACK_MS + 6_000)
   expect(await calls()).toEqual(['Default', 'Profile 1', 'Profile 2', 'Profile 2'])
   expect(realErrors(errors)).toEqual([])
 })

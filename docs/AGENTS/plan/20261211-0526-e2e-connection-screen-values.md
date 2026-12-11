@@ -45,7 +45,7 @@ None (the tests follow existing decisions linked above).
 
 ## Risks
 
-Test-only. The fallback case moves the page clock: it must not race the 3 s reads.
+Test-only. The fallback case moves the page clock: each check that nothing happened first waits for the read the last tick started (else it could pass before the page acted).
 
 ## Tests
 

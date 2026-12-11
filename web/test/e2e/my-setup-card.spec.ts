@@ -152,7 +152,7 @@ for (const width of [1440, 390] as const) {
       await page.goto('/settings/profile')
       await expect(page.getByTestId('profile-my-setup-show')).toHaveText('Show the welcome tour again')
       await page.getByTestId('profile-my-setup-show').click()
-      await expect(page).toHaveURL(/\/$/)
+      await expect.poll(() => new URL(page.url()).pathname).toBe('/')
       await expect(page.getByTestId('member-welcome')).toHaveAttribute('data-kind', 'owner')
       await expect(page.getByTestId('team-goal')).toHaveCount(0)
     })
