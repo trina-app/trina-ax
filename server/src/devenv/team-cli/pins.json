@@ -1,0 +1,38 @@
+{
+  "gh": {
+    "version": "2.106.1",
+    "assets": {
+      "linux-x64": {
+        "url": "https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_linux_amd64.tar.gz",
+        "sha256": "1bbab1a7006c882dcfb729ea48dd592958b0a681b38da26692018f941955266d"
+      },
+      "linux-arm64": {
+        "url": "https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_linux_arm64.tar.gz",
+        "sha256": "b661012cb007e5bb27ddc95946c1a4280d266f93af0c99cae7623b7480b72024"
+      }
+    }
+  },
+  "supabase": {
+    "version": "3.6.0",
+    "assets": {
+      "linux-x64": {
+        "url": "https://github.com/supabase/cli/releases/download/v3.6.0/supabase_3.6.0_linux_amd64.tar.gz",
+        "sha256": "cbba6a39960ff3b4ca8c8052c0ae41dd150d15f0fa50fe1d86e29e2e96890327"
+      },
+      "linux-arm64": {
+        "url": "https://github.com/supabase/cli/releases/download/v3.6.0/supabase_3.6.0_linux_arm64.tar.gz",
+        "sha256": "94741f3afa5c9329941173cf8f83861939a10b95712050dd50370118f05a54fd"
+      }
+    }
+  },
+  "vercel": {
+    "version": "68.9.0",
+    "integrity": "sha512-O0mkDJYDsAB6WqVVie5UluJWL1jny6an4CgL+2jNoUCTiBn/M08AGJni8sFrLJnzFg8DHnNUsVZLAiNduzSlog==",
+    "lockSha256": "1a1c4004b46134c95d11ae23d84e1f403671774a3c688ffb1ae604ac499e916e"
+  },
+  "wrangler": {
+    "version": "4.173.0",
+    "integrity": "sha512-LDN38gxZ0hjkuFgxQMxd3Ha2kCqKINW3oACOMG1jbGu4bKO4d+aPBL/5xsCTxLYEXk6I0lE4rRTvO7zYT3UEtw==",
+    "lockSha256": "05fee288507cd3b50ddbf47323a5c5e04dfeaff0faba6196b8d13c7a0071c526"
+  }
+}

@@ -8,7 +8,7 @@
 | 공유 cloud 프로토콜 | [폴더 한정 MIT](../shared/src/cloud-protocol/LICENSE) | ee/cloud 및 shared의 다른 폴더까지 확대하지 않음 |
 | 역사적 Trina 웹사이트 | [Apache-2.0](../editions/trina/branding/LICENSE.website-upstream.txt), [원 저작권 출처](../editions/trina/branding/NOTICE.website-upstream.md) | 새 서버판 전체가 Apache라는 뜻이 아님 |
 | 외부 서비스 로고 | `web/public/icons/connectors`의 40개(MCP 서버 39개와 앱 커넥터의 Google Drive)와 그 뒤에 더한 파일(Claude, Codex, Slack, 2026-11-19의 Aside·ego lite, 2026-11-24의 Playwright·Chrome DevTools). 파일별 출처는 아래 [외부 서비스 로고](#외부-서비스-로고-webpubliciconsconnectors) 표 | 각 로고는 그 소유자의 상표이고 서비스를 가리키는 데만 쓴다. 이 저장소의 라이선스가 로고에 권리를 주지 않는다. 파일별 출처와 이용 조건은 아직 확인되지 않았다 |
-| 대화방 앱 표시 | `web/public/icons/room-apps`의 `sentry.svg`, `github.svg`, `notion.svg`, `zendesk.svg`, `stripe.svg`: Simple Icons 16.37.0(npm `simple-icons`, CC0-1.0)의 같은 이름 파일을 바꾸지 않고 복사(2026-11-14). 아래 [대화방 앱 표시](#대화방-앱-표시-webpubliciconsroom-apps) | 각 표시는 그 소유자의 상표(Sentry: Functional Software, Inc., GitHub: GitHub, Inc.)이고 서비스를 가리키는 데만 쓴다. CC0는 상표권을 주지 않는다 |
+| 대화 앱 표시 | `web/public/icons/room-apps`의 `sentry.svg`, `github.svg`, `notion.svg`, `zendesk.svg`, `stripe.svg`: Simple Icons 16.37.0(npm `simple-icons`, CC0-1.0)의 같은 이름 파일을 바꾸지 않고 복사(2026-11-14). 아래 [대화 앱 표시](#대화-앱-표시-webpubliciconsroom-apps) | 각 표시는 그 소유자의 상표(Sentry: Functional Software, Inc., GitHub: GitHub, Inc.)이고 서비스를 가리키는 데만 쓴다. CC0는 상표권을 주지 않는다 |
 | 사이트 글꼴 | 사이트(ax.trina.app)와 함께 비공개 `trina-ax-core`로 옮김. OFL 원문·Trina UI 변경 기록도 그쪽에 있다 | 사이트 배포물에 함께 넣는다 |
 | 사이트 정적 출력 | 비공개 `trina-ax-core`의 `editions/trina/website/public/licenses/` | 실제 dist의 바이트 확인 필요; 대응 소스 제공과 별개 |
 | 자연스러운 글 스킬(영어) | `resources/skill-packs/work/en/humanizer/`: 오픈소스 "humanizer" 스킬(MIT, Copyright (c) 2025 Siqi Chen)을 고쳐 쓴 것. MIT 고지는 [LICENSE](../resources/skill-packs/work/en/humanizer/LICENSE)와 팀이 받는 SKILL.md 끝에 둔다 | 한국어판은 회사가 쓴 것이라 해당 없음 |
@@ -16,7 +16,7 @@
 
 Saram/chat-proto 12개 명시 파일과 ee/cloud는 [PUBLICATION](PUBLICATION.md)의 권리 근거를 따른다. PowerPoint 미리보기는 2026-10-28부터 `@aiden0z/pptx-renderer@1.4.0`(Apache-2.0)을 쓴다. 패키지 `LICENSE`·`THIRD_PARTY_NOTICES.md`와 설치된 `mtx-decompressor`(MPL-2.0)의 `LICENSE`는 웹 빌드의 `web/dist/licenses/`에 복사된다. 남은 항목: 패키지 `licenses/ECMA-text-copyright-notice.txt`는 자동 복사되지 않는다. 앱 번들은 패키지 ESM이 가져오는 설치본 `mtx-decompressor@1.8.0`을 묶으며, 패키지 고지의 1.4.2는 패키지 자체 standalone 번들 기준이다. 이전 `pptx-preview@1.0.7`(저자 LICENSE가 소스 게시를 제한)은 의존성에서 뺐다.
 
-서버의 `postal-mime@4.2.0`(MIT-0, 2026-10-29, 전이 의존성 없음)은 대화방 이메일(email into rooms, 2026-11-23)에서 전달된 메일(MIME)을 읽는다. 패키지의 `LICENSE.txt`는 서버 묶음 고지에 자동 복사된다.
+서버의 `postal-mime@4.2.0`(MIT-0, 2026-10-29, 전이 의존성 없음)은 대화 이메일(email into rooms, 2026-11-23)에서 전달된 메일(MIME)을 읽는다. 패키지의 `LICENSE.txt`는 서버 묶음 고지에 자동 복사된다.
 
 서버의 `tldts@7.0.30`·`tldts-core@7.0.30`(MIT, 2026-10-30)은 Public Suffix List(MPL-2.0, https://publicsuffix.org/list/) 데이터를 코드에 담고 있다. 패키지 `LICENSE`(MIT)는 서버 묶음 고지에 자동 복사된다. PSL의 MPL-2.0 고지와 원본 위치는 패키지에 없어서 저장소의 `resources/notices/public-suffix-list/`(고지와 MPL-2.0 원문)에 두고, 고지 수집기(`scripts/release-notices.ts` `EMBEDDED_DATA`)가 tldts가 든 모든 서버·사무실 묶음의 `licenses/public-suffix-list/`에 자동으로 넣는다(2026-10-31). 파일이 없거나 고지에 원본 위치·라이선스가 없으면 빌드가 멈추고, `tests/unit/release-notices.test.ts`가 이 저장소로 확인한다.
 
@@ -114,9 +114,9 @@ AI가 만드는 한글 문서(.hwpx, make_file, 2026-11-03)는 이 저장소의 
 | `wix.svg` | 미확인 | 미확인 | viewBox `0 0 24 24`; `<title>Wix</title>`; Simple Icons 배포 형식과 같음(추정) |
 | `wordpress.svg` | 미확인 | 미확인 | viewBox `0 0 24 24`; `<title>WordPress</title>`; Simple Icons 배포 형식과 같음(추정) |
 
-## 대화방 앱 표시 (`web/public/icons/room-apps`)
+## 대화 앱 표시 (`web/public/icons/room-apps`)
 
-2026-11-14, QA TC-1633. 대화방에 글을 올리는 앱(`web/src/components/rooms/apps/AppParts.tsx` `AppTile`)의 표시.
+2026-11-14, QA TC-1633. 대화에 글을 올리는 앱(`web/src/components/rooms/apps/AppParts.tsx` `AppTile`)의 표시.
 
 | 파일 | 출처 | 이용 조건 | 쓰는 법 |
 |---|---|---|---|

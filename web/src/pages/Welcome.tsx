@@ -32,7 +32,7 @@ import { joinPath } from '../lib/paths'
 import { stackNow, type Scr } from '../lib/screenHistory'
 import { sameScreen, useScreenName } from '../lib/screens'
 import { setupSite } from '../lib/setupLink'
-import { uploadFile, type UploadProgress } from '../lib/upload'
+import { uploadErrorText, uploadFile, type UploadProgress } from '../lib/upload'
 import { APP_CONNECTORS, CONNECTORS } from '../lib/connectors'
 import { useFolderWords } from '../lib/folderLabels'
 import { builtInName } from '../lib/googleApps'
@@ -761,7 +761,7 @@ function useIntroFiles(progress: WelcomeProgress) {
           if (r.kind !== 'path') throw new Error('unexpected upload result')
           patch(x.id, { status: 'done', path: r.entry.path, progress: null })
         } catch (e) {
-          patch(x.id, { status: 'failed', progress: null, error: errorText(e, locale, t('error.network')), plans: storagePlansUrl(e) })
+          patch(x.id, { status: 'failed', progress: null, error: uploadErrorText(e, locale), plans: storagePlansUrl(e) })
         }
       }))
     } catch (e) {

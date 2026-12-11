@@ -10,7 +10,7 @@
 // never call this: an address that may carry data out, a redirect echo, a scheduled task's card, connect_service.
 import type { Database } from 'bun:sqlite'
 import crypto from 'node:crypto'
-import { AUTO_KINDS, CARD_ALWAYS_KINDS, type AutoKind, type AutoRule, type CardAllowance, type CardAlwaysKind, type Locale, type PictureAllowance, type PictureAlwaysKey } from '@mycel/shared/api'
+import { AUTO_KINDS, CARD_ALWAYS_KINDS, type AutoKind, type AutoRule, type CardAllowance, type CardAlwaysKind, type CliAlwaysKey, type Locale, type PictureAllowance, type PictureAlwaysKey } from '@mycel/shared/api'
 import { audit } from '../admin/audit'
 import { getTeamSettings } from '../admin/settings'
 import { isConfidentialChat } from '../safe-ops/confidential'
@@ -50,14 +50,14 @@ export interface AlwaysPlace {
 const isKind = (k: string): k is CardAlwaysKind => (CARD_ALWAYS_KINDS as readonly string[]).includes(k)
 
 /** Is "Always allow" on for this person and kind, as it works now (the team's switch on, the account active)? */
-export function alwaysOn(db: Database, userId: string, kind: CardAlwaysKind | PictureAlwaysKey): boolean {
+export function alwaysOn(db: Database, userId: string, kind: CardAlwaysKind | PictureAlwaysKey | CliAlwaysKey): boolean {
   if (!teamAllowsAlways(db)) return false
   return !!db.query("SELECT 1 FROM card_always_allow c JOIN users u ON u.id = c.user_id WHERE c.user_id = ? AND c.kind = ? AND u.status = 'active' AND u.deleted_at IS NULL").get(userId, kind)
 }
 
 /** 'on': no card for this kind here; 'offer': the card offers "Always allow"; null: the card as before (nobody is
  * watching, a confidential chat, or the team's switch off). */
-export function alwaysHere(p: AlwaysPlace | null | undefined, kind: CardAlwaysKind | PictureAlwaysKey): 'on' | 'offer' | null {
+export function alwaysHere(p: AlwaysPlace | null | undefined, kind: CardAlwaysKind | PictureAlwaysKey | CliAlwaysKey): 'on' | 'offer' | null {
   if (!p || p.restricted) return null
   // a scheduled run (owner 2026-11-14, QA TC-320): nobody is there to answer a card, so only the choice its own person
   // already made counts ('on'); it is never offered, and no one else's choice is used (alwaysOn reads p.userId only)
@@ -118,7 +118,7 @@ export function autoAllow(p: AlwaysPlace | null | undefined, kind: AutoKind, cal
 }
 
 /** Keep the person's "Always allow" for this kind (their own answer on a card). Audited. */
-export function keepAlways(db: Database, userId: string, kind: CardAlwaysKind | PictureAlwaysKey, turnId: string | null): void {
+export function keepAlways(db: Database, userId: string, kind: CardAlwaysKind | PictureAlwaysKey | CliAlwaysKey, turnId: string | null): void {
   const r = db.query('INSERT INTO card_always_allow (user_id, kind, created_at) VALUES (?, ?, ?) ON CONFLICT(user_id, kind) DO NOTHING').run(userId, kind, new Date().toISOString())
   if (r.changes) audit(db, { actor: userId, action: 'ai.always_allow', target: userId, detail: { kind, on: true, via: 'card', turnId } })
 }

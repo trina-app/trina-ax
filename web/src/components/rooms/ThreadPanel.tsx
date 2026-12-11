@@ -11,10 +11,17 @@
 // has, with no reply count and no box. `closeX`: the ✕ at every width, never the phone's ‹ (the file viewer's sheet on a
 // phone, which closes back to the file). `covered`: under the side chat (pages/Room.tsx, where one panel fits): nothing
 // in it is marked read.
+// An answer card whose thread is its answer's comments (RoomMessage.answerComments: a shared project chat's answer in its
+// project's room, option D step 2, docs/decisions/20261211-answer-comments-room-thread.md): the room has no replies of
+// its own there. A viewer the server lets read them (sharedFrom.comments) gets the chat's own comment panel
+// (chat/Comments.tsx CommentsPanel) under this head with the card on top: the same rows, read and written through the
+// chat's API, live by its events. Anyone else: the card and one line that the talk is in the chat, no box.
 import { Loader2 } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RoomMessage, UserRef } from '@mycel/shared/api'
-import { ApiError, errorText, isApiError } from '../../lib/api'
+import { api, API, ApiError, errorText, isApiError } from '../../lib/api'
+import { usePeopleMessages } from '../../store/peopleMessages'
+import { CommentsPanel } from '../chat/Comments'
 import { lookingAt, onWindowFocus } from '../../lib/attention'
 import { newestSeq, TARGET_PAGES } from '../../lib/rooms'
 import { holdPlace, ROOM_ROW, useStickToBottom } from '../../lib/stickToBottom'
@@ -123,10 +130,22 @@ export function ThreadPanel({ roomId, rootId, roomTitle, members, meId, onClose,
   const notFound = !!view?.error && (isApiError(view.error, 'not_found') || isApiError(view.error, 'forbidden'))
   const count = root?.thread?.replyCount ?? replies.filter((m) => !m.deletedAt).length
 
+  // the card's thread is its answer's comments: the chat's panel, for a viewer who may read them
+  const comments = root && !alone && !root.deletedAt && root.answerComments && root.sharedFrom?.comments ? root.sharedFrom : null
+  if (comments && !notFound) {
+    const panel = (
+      <FileDropZone className="flex min-h-0 flex-1 flex-col" data-testid="thread-drop">
+        <AnswerCommentsThread roomId={roomId} root={root!} chatId={comments.chatId} answerId={comments.messageId} writable={comments.comments === 'write'} members={members} meId={meId} onClose={onClose} onAskTrina={onAskTrina} onAskFile={onAskFile} highlight={highlight}
+          head={<ThreadHead where={roomTitle} onClose={onClose} closeX={closeX} testIds="thread" whereTestId="thread-room" comments />} />
+      </FileDropZone>
+    )
+    return frame ? <RoomSideColumn label={t('chat.comments.title')} testId="room-thread" divider="thread">{panel}</RoomSideColumn> : panel
+  }
+
   const body = (
     // a file dropped anywhere on the thread goes into its reply box (none: the overlay says nothing can be attached)
     <FileDropZone className="flex min-h-0 flex-1 flex-col" data-testid="thread-drop">
-      <ThreadHead where={roomTitle} onClose={onClose} closeX={closeX} testIds="thread" whereTestId="thread-room" />
+      <ThreadHead where={roomTitle} onClose={onClose} closeX={closeX} testIds="thread" whereTestId="thread-room" comments={!!root?.answerComments} />
       <div ref={scroller} onScroll={onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto" data-testid="thread-scroller">
         <div ref={content} className="px-4 pt-3 pb-6">
           {notFound ? (
@@ -146,7 +165,8 @@ export function ThreadPanel({ roomId, rootId, roomTitle, members, meId, onClose,
                   {t('roomApps.chipThread')}
                 </button>
               )}
-              {root && !alone && (
+              {/* (an answer card whose comments I may not read: no count, the line below says where they are) */}
+              {root && !alone && !root.answerComments && (
                 <ThreadCountLine count={count} testId="thread-count" />
               )}
               {view?.loading && root && !replies.length && <Loader2 size={16} className="mx-auto my-2 animate-spin text-faint" aria-label={t('common.loading')} />}
@@ -155,7 +175,11 @@ export function ThreadPanel({ roomId, rootId, roomTitle, members, meId, onClose,
           )}
         </div>
       </div>
-      {!notFound && root && !root.deletedAt && !alone && !gone && (
+      {/* an answer card whose comments I may not read (I do not see its chat, or the answer is hidden from me): no box */}
+      {!notFound && root && !root.deletedAt && !alone && root.answerComments && (
+        <p role="status" className="shrink-0 border-t border-line px-4 py-3 text-center text-sm text-muted" data-testid="thread-comments-elsewhere">{t('rooms.answerCommentsElsewhere')}</p>
+      )}
+      {!notFound && root && !root.deletedAt && !alone && !gone && !root.answerComments && (
         <RoomComposer roomId={roomId} threadRootId={rootId} members={members} meId={meId} autoFocus={focusBox} onSent={() => { stick.current = true }} />
       )}
       {/* where the message box would be, the reason there is none (the room's own foot says the same, pages/Room.tsx); on
@@ -170,5 +194,22 @@ export function ThreadPanel({ roomId, rootId, roomTitle, members, meId, onClose,
     <RoomSideColumn label={t('rooms.thread')} testId="room-thread" divider="thread">
       {body}
     </RoomSideColumn>
+  )
+}
+
+/** The comments of the answer a card came from, as the room's thread (see the top): the chat's people messages loaded
+ * here (their events keep them live while loaded), the people "@" may mention in that chat, the card on top. */
+function AnswerCommentsThread({ roomId, root, chatId, answerId, writable, members, meId, onClose, onAskTrina, onAskFile, highlight, head }: { roomId: string; root: RoomMessage; chatId: string; answerId: string; writable: boolean; members: UserRef[]; meId: string | null; onClose: () => void; onAskTrina?: (m: RoomMessage, ask?: string) => void; onAskFile?: (seed: SideSeed) => void; highlight: string | null; head: React.ReactNode }) {
+  const [people, setPeople] = useState<UserRef[]>([])
+  useEffect(() => {
+    if (!usePeopleMessages.getState().byChat[chatId]?.loaded) void usePeopleMessages.getState().load(chatId)
+    let live = true
+    api.call(API.chatMentionPeople, { params: { id: chatId } }).then((r) => { if (live) setPeople(r.people) }, () => {})
+    return () => { live = false }
+  }, [chatId])
+  const mentionedOf = (ids: readonly string[]) => ids.map((id) => ({ id, name: people.find((p) => p.id === id)?.name ?? members.find((p) => p.id === id)?.name ?? '' })).filter((x) => x.name)
+  return (
+    <CommentsPanel chat={{ id: chatId }} answer={null} answerId={answerId} meId={meId ?? ''} people={people} writable={writable && !!meId} mentionedOf={mentionedOf} onClose={onClose} head={head}
+      top={<div className="pt-2 pb-1" data-testid="thread-answer-card"><RoomMessages roomId={roomId} messages={[root]} pending={NO_PENDING} meId={meId} members={members} variant="root" onAskTrina={onAskTrina} onAskFile={onAskFile} highlight={highlight} /></div>} />
   )
 }

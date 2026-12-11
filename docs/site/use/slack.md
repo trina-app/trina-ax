@@ -3,7 +3,7 @@ title: Slack
 description: Add the Trina AX app to your Slack workspace once, then everyone asks Trina AX in a channel or a DM, with their own permissions.
 ---
 
-With Slack connected, people ask Trina AX without leaving Slack: mention **@Trina AX** in a channel, or send it a
+With Slack connected, people ask Trina AX without leaving Slack: mention **@Trina** in a channel, or send it a
 direct message. Each question runs as the person who asked, with their own folder permissions, AI engine and limits,
 and the whole answer is also kept as a chat in Trina AX.
 
@@ -50,7 +50,7 @@ It says "Added to Slack. Invite the app to the channels where people will use it
 the app, **Connecting** for a few seconds, then **Connected**. There is nothing to copy or paste. While Trina AX waits
 for Slack's window, **Try again** and **Cancel** are there; the wait ends by itself after five minutes.
 
-![Slack's page after it is added: Added to Slack, then Connected, Acme · @trina-ax, the /invite @trina-ax hint, 0 people linked, Remove Slack and a Turn off button](../images/slack/connected.webp "Added and connected")
+![Slack's page after it is added: Added to Slack, then Connected, Acme, the /invite hint, 0 people linked, Remove Slack and a Turn off button](../images/slack/connected.webp "Added and connected")
 :::
 
 Only a Slack workspace admin or owner can add the app. Anyone else comes back to "A Slack workspace admin has to add
@@ -62,12 +62,14 @@ Slack tells Trina AX only about the channels it is in, the same as for any Slack
 will ask:
 
 1. Open the channel in Slack.
-2. In the message box, type `/invite @trina-ax` and press Enter. (Slack may suggest the app while you type: pick it.)
+2. In the message box, type `/invite @Trina` and press Enter. (Slack may suggest the app while you type: pick it.)
 3. Slack posts a line in the channel saying the app was added. From then on, anyone in the channel can mention it.
 
 ```
-/invite @trina-ax
+/invite @Trina
 ```
+
+On a team's own Slack app (see below), use that app's name instead: `trina-ax` unless you changed it.
 
 Direct messages need no invite: find **Trina AX** under **Apps** in Slack's sidebar and write to it.
 
@@ -77,7 +79,7 @@ Each person links their own Slack account to their own Trina AX account, once. N
 
 :::steps
 #### Ask in Slack
-Mention **@Trina AX** in a channel it was invited to, or send it a direct message. For example: "@Trina AX summarize
+Mention **@Trina** in a channel it was invited to, or send it a direct message. For example: "@Trina summarize
 last week's notes in shared/sales".
 
 #### Connect your account the first time
@@ -212,7 +214,7 @@ Trina AX account is disabled or deleted is unlinked at once.
 
 ### What does Trina AX see in Slack?
 
-Messages that mention @Trina AX in channels it was invited to, and direct messages sent to it. When you ask in a
+Messages that mention @Trina in channels it was invited to, and direct messages sent to it. When you ask in a
 thread, the AI also reads that thread. When you ask it to, it can read a channel or thread the app was invited to and
 you are in. Messages from other apps there, such as form or monitoring alerts, come with their details. It doesn't read
 files, and it can't read channels the app wasn't invited to. To link accounts and to say who asked, it reads people's

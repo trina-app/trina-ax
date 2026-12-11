@@ -73,6 +73,7 @@ export const FILE_STEP_VERB: Record<string, T> = {
   artifact_doc: t('아티팩트 만들기', 'Make artifact', 'Buat artefak', 'アーティファクトを作成', 'Crear artefacto', '制作工件'),
   intro_deck: t('회사 소개서 만들기', 'Make company profile', 'Buat profil perusahaan', "会社紹介資料を作成", "Crear presentación corporativa", "制作公司介绍"),
   box_shell: t('개발 환경 명령', 'Dev environment command', 'Perintah lingkungan pengembangan', "開発環境のコマンド", "Comando del entorno de desarrollo", "开发环境命令"),
+  team_cli: t('팀 CLI 도구 실행', 'Run team CLI tool', 'Jalankan alat CLI tim', 'チームのCLIツールを実行', 'Ejecutar herramienta de línea de comandos del equipo', '运行团队 CLI 工具'),
   ask_user: t('질문', 'Question', 'Pertanyaan', "質問", "Pregunta", "提问"),
   skill: t('스킬 사용', 'Use skill', 'Pakai skill', "スキルを使用", "Usar habilidad", "使用技能"),
   find_skills: t('스킬 찾기', 'Find skills', 'Cari skill', "スキルを探す", "Buscar habilidades", "查找技能"),
@@ -107,7 +108,7 @@ export const FILE_STEP_VERB: Record<string, T> = {
   save_work_file: t('작업 결과 저장', 'Save work file', 'Simpan berkas kerja', '作業ファイルを保存', 'Guardar archivo de trabajo', '保存工作文件'),
   // the AI posts to one of the person's rooms after their yes on its card (server/src/chat/post-to-room.ts): "대화방에
   // 보내기 · #영업팀", the room named by the server once found (the button's words: shared rooms.ts SIDE_CHAT_SEND)
-  post_to_room: t('대화에 보내기', 'Send to conversation', 'Kirim ke percakapan', 'トークに送る', 'Enviar a la conversación', "发送到聊天"),
+  post_to_room: t('대화에 보내기', 'Send to a conversation', 'Kirim ke percakapan', 'トークに送る', 'Enviar a una conversación', "发送到聊天"),
   // the AI shares the person's own files with teammates after their yes on its card (server/src/chat/share-with-person.ts)
   share_with_person: t('파일 공유', 'Share files', 'Bagikan berkas', 'ファイルを共有', 'Compartir archivos', '共享文件'),
   stop_sharing: t('공유 중지', 'Stop sharing', 'Berhenti membagikan', '共有を停止', 'Dejar de compartir', '停止共享'),
@@ -233,7 +234,7 @@ export const STEP_TEXT = {
   /** "다른 AI로 대신 답하기": the Claude subscription limit was hit and the admin allowed the fallback */
   limitFallback: t('사용 한도에 닿아 다른 AI로 이어서 답해요', 'Usage limit reached; continuing with another AI', 'Batas pemakaian tercapai; dilanjutkan dengan AI lain', "使用量の上限に達したため、別のAIで続けます", "Se alcanzó el límite de uso; se continúa con otra IA", "已达到用量上限，换用另一个AI继续回答"),
   /** the conversation got too long for the AI: the same answer goes on in a fresh session (server/src/chat/context-recover.ts) */
-  contextRecover: t('대화가 길어져서 AI가 정리하고 이어서 답해요', 'The conversation got long, so the AI made room and is continuing', 'Percakapan makin panjang, jadi AI merapikannya dan melanjutkan', "会話が長くなったため、AIが整理して回答を続けます", "La conversación se alargó, así que la IA hizo espacio y continúa", "对话变长了，AI整理后继续回答"),
+  contextRecover: t('채팅이 길어져서 AI가 정리하고 이어서 답해요', 'The conversation got long, so the AI made room and is continuing', 'Percakapan makin panjang, jadi AI merapikannya dan melanjutkan', "会話が長くなったため、AIが整理して回答を続けます", "La conversación se alargó, así que la IA hizo espacio y continúa", "对话变长了，AI整理后继续回答"),
   credentialSwitchLimit: t('사용 한도에 닿아 다른 AI 계정으로 이어서 답해요', 'Usage limit reached; continuing with another AI account', 'Batas pemakaian tercapai; dilanjutkan dengan akun AI lain', "使用量の上限に達したため、別のAIアカウントで続けます", "Se alcanzó el límite de uso; se continúa con otra cuenta de IA", "已达到用量上限，换用另一个AI账号继续回答"),
   /** a dev-environment command that runs as a long job, or in the background (box_shell job / background) */
   jobSuffix: t('오래 걸리는 작업', 'long task', 'tugas panjang', "時間のかかる作業", "tarea larga", "耗时任务"),
@@ -256,7 +257,7 @@ export const STEP_TEXT = {
   ownUndoStep: t('내 폴더 변경은 되돌릴 수 있어 묻지 않고 실행', 'ran without asking: changes in your folder can be undone', 'dijalankan tanpa bertanya: perubahan di folder Anda bisa dibatalkan', "自分のフォルダーの変更は元に戻せるため確認せずに実行", "ejecutado sin preguntar: los cambios en su carpeta se pueden deshacer", "未询问直接运行：你文件夹里的更改可以撤销"),
   /** the step of a call the person allowed on a card for the same file or recipients earlier in this chat
    * (server chat/card-approvals.ts) */
-  chatOnceStep: t('이 대화에서 허용한 대로 진행', 'allowed earlier in this chat', 'diizinkan sebelumnya di chat ini', "このチャットで許可済み", "permitido antes en este chat", "已在此聊天中允许过"),
+  chatOnceStep: t('이 채팅에서 허용한 대로 진행', 'allowed earlier in this chat', 'diizinkan sebelumnya di chat ini', "このチャットで許可済み", "permitido antes en este chat", "已在此聊天中允许过"),
 } satisfies Record<string, T>
 export type StepTextKey = keyof typeof STEP_TEXT
 
@@ -649,6 +650,13 @@ export function stepLabel(tool: string, input: unknown, locale: Locale, browserT
     // "<the AI's plain description, else the verb> · <command>": the web app shows the words alone and the command when
     // the step is opened (localizeStep); an app that does not shows the whole line
     // a command that builds a document with the document skills: the same plain words whatever the AI described
+    // a team CLI tool's run (server/src/devenv/team-cli/tool.ts): the program and its subcommand words, never a flag's value
+    case 'team_cli': {
+      const words = Array.isArray(a.args) ? (a.args as unknown[]).filter((w): w is string => typeof w === 'string') : []
+      const flag = words.findIndex((w) => w.startsWith('-'))
+      const sub = words.slice(0, Math.min(3, flag < 0 ? words.length : flag))
+      return typeof a.tool === 'string' ? `${verb} · ${clip([a.tool, ...sub].join(' '), 80)}` : verb!
+    }
     case 'box_shell': return `${(makesDocument(String(a.command ?? '')) ? STEP_TEXT.makingDocument[locale] : '') || shellDescription(a.description) || verb} · ${clip(shellWorkWords(String(a.command ?? '').split('\n')[0]!, locale), 80)}${a.job ? ` (${STEP_TEXT.jobSuffix[locale]})` : a.background ? ` (${STEP_TEXT.backgroundSuffix[locale]})` : ''}`
     // several questions on one card (shared/src/ask-questions.ts): its line above them, else the questions in a row
     case 'ask_user': { const qs = Array.isArray(a.questions) ? (a.questions as { question?: unknown }[]).map((q) => (typeof q?.question === 'string' ? q.question : '')).filter(Boolean) : []; return stepText('asked', locale, { q: clip(a.question ?? qs.join(' · '), 120) }) }

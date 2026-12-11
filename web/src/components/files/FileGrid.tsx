@@ -1,6 +1,7 @@
 // Files' grid view (docs/decisions/20261209-files-grid-view.md): the list/grid switch in a place's header, and the grid
 // in sections, each its own grid, in this order (the listing's own order kept inside each):
-//   - 폴더: compact 48 px pills (the folder or project mark, the name, ⋯ under the pointer);
+//   - 폴더: compact pills, 48 px or a little taller for a name on two lines (the folder or project mark, the name, ⋯
+//     under the pointer);
 //   - 아티팩트: artifacts made from a template (FileEntry.artifact): tall cards with the first page of the newest version
 //     (GET /api/files/thumb, the same read check) in a 16:9 box, the kind's badge, the title, the version and the time;
 //     the kind's placeholder where there is no picture (documents and dashboards until their renderer lands). A card
@@ -229,7 +230,7 @@ export const cardClass = (active: boolean, dim = false, kind: CardKind = 'pictur
   )
 
 /** The words under a picture: the name on at most two lines (14 px, text-row-history), then one muted line (13 px). */
-export function CardText({ name, title, meta, badges }: { name: string; title?: string; meta: ReactNode; badges?: ReactNode }) {
+export function CardText({ name, title, meta, badges }: { name: string; title?: string; meta: ReactNode | readonly string[]; badges?: ReactNode }) {
   return (
     <span className="flex min-w-0 flex-col gap-1 px-3 pt-2 pb-2.5">
       <CardName name={name} title={title} />
@@ -238,14 +239,26 @@ export function CardText({ name, title, meta, badges }: { name: string; title?: 
   )
 }
 
-export function CardName({ name, title, lines = 2 }: { name: string; title?: string; lines?: 1 | 2 }) {
-  return <span className={clsx('text-row-history break-words [overflow-wrap:anywhere]', lines === 2 ? 'line-clamp-2' : 'truncate')} title={title ?? name} data-testid="file-card-name">{name}</span>
+export function CardName({ name, title, lines = 2, className }: { name: string; title?: string; lines?: 1 | 2; className?: string }) {
+  // words break at their spaces; a word wider than the whole line breaks only as the last resort (break-words, not
+  // anywhere: "Presentatio|ns" broke with room for it; word-break stays normal)
+  return <span className={clsx('text-row-history break-words', lines === 2 ? 'line-clamp-2' : 'truncate', className)} title={title ?? name} data-testid="file-card-name">{name}</span>
 }
 
-export function CardMeta({ meta, badges }: { meta: ReactNode; badges?: ReactNode }) {
+/** The muted line under a card's name. `meta` as parts (the time, the size): each kept whole, on two lines when the
+ * card is narrow (QA 12-11: "11월 17일 오전 10:27 · 1…." was cut with room to spare); other words cut to one line. */
+export function CardMeta({ meta, badges }: { meta: ReactNode | readonly string[]; badges?: ReactNode }) {
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-meta text-muted">
-      <span className="min-w-0 truncate" data-testid="file-card-meta">{meta}</span>
+      {Array.isArray(meta) ? (
+        <span className="line-clamp-2 min-w-0" data-testid="file-card-meta">
+          {(meta as readonly string[]).filter(Boolean).map((part, i) => (
+            <span key={i}>{i > 0 && ' · '}<span className="whitespace-nowrap">{part}</span></span>
+          ))}
+        </span>
+      ) : (
+        <span className="min-w-0 truncate" data-testid="file-card-meta">{meta as ReactNode}</span>
+      )}
       {badges}
     </span>
   )
@@ -257,15 +270,23 @@ export const cardFocusClass = (kind: CardKind = 'picture') =>
   clsx(
     'flex min-w-0 flex-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas',
     (kind === 'picture' || kind === 'artifact') && 'flex-col rounded-xl',
-    kind === 'doc' && 'min-h-20 items-start gap-3 rounded-xl p-3 pr-10',
-    kind === 'folder' && 'h-12 items-center gap-2.5 rounded-lg pr-10 pl-3',
+    // (the room for the ⋯ at the top right is kept by the name's line only: DocText; the meta line under it takes the
+    // card's whole width)
+    kind === 'doc' && 'min-h-20 items-start gap-3 rounded-xl p-3',
+    // (a folder's name on up to two lines across the pill: QA 12-11 "instagram…" was cut with room to spare. Where a
+    // pointer hovers, the ⋯ shows over the name's end only under the pointer; a touch screen keeps its room: the ⋯ as
+    // drawn (its 44 px tap box goes around it, Files.tsx) and its 4 px from the edge, so a name's last word goes to the
+    // next line rather than under it (phone review 12-11 "SyncQA Sol|o") and a long word keeps its line
+    // ("Presentatio|ns")
+    kind === 'folder' && 'min-h-12 items-center gap-2.5 rounded-lg py-1.5 pr-3 pl-3 [@media(hover:none)]:pr-9',
   )
 
 /** A short card's words: the name (2 lines) and the meta line under it. */
-export function DocText({ name, title, meta, badges }: { name: string; title?: string; meta: ReactNode; badges?: ReactNode }) {
+export function DocText({ name, title, meta, badges }: { name: string; title?: string; meta: ReactNode | readonly string[]; badges?: ReactNode }) {
   return (
     <span className="flex min-w-0 flex-1 flex-col gap-1">
-      <CardName name={name} title={title} />
+      {/* (the ⋯ sits by the name's line at the top right: only the name keeps clear of it) */}
+      <CardName name={name} title={title} className="pr-7" />
       <CardMeta meta={meta} badges={badges} />
     </span>
   )
@@ -273,14 +294,14 @@ export function DocText({ name, title, meta, badges }: { name: string; title?: s
 
 /** A card that is a link (최근 파일, Shared with me): the same three shapes, no checkbox or ⋯. A folder (Shared with
  * me) gets the pill; a picture with a `thumb` path the tall card; anything else the short card. */
-export function LinkCard({ kind, to, state, name, title, meta, thumb = null, testId }: { kind: CardKind; to: string; state?: unknown; name: string; title?: string; meta: ReactNode; thumb?: string | null; testId: string }) {
+export function LinkCard({ kind, to, state, name, title, meta, thumb = null, testId }: { kind: CardKind; to: string; state?: unknown; name: string; title?: string; meta: ReactNode | readonly string[]; thumb?: string | null; testId: string }) {
   return (
     <li className={cardClass(false, false, kind)} data-kind={kind} data-testid={testId}>
       <Link to={to} state={state} className={cardFocusClass(kind)} title={kind === 'folder' ? (title ?? name) : undefined} data-card-focus>
         {kind === 'folder' ? (
           <>
             <FolderMark />
-            <CardName name={name} title={title} lines={1} />
+            <CardName name={name} title={title} />
           </>
         ) : kind === 'picture' ? (
           <>

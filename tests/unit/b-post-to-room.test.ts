@@ -431,7 +431,7 @@ describe('where it may not post', () => {
     const r = { chatId: chat, content: (await socks.bob!.next('message.done', (f) => f.data.messageId === started.assistantMessage.id, 30_000)).data.message.content as string }
     // the safe operations gate stops it before the tool (mcp/protocol.ts: only local tools in a confidential turn); the
     // tool's own refusal stands behind it (postToRoomOff, below)
-    expect(r.content).toContain('기밀 문서 대화에서는 외부 도구와 웹 검색을 사용할 수 없어요.')
+    expect(r.content).toContain('기밀 문서 채팅에서는 외부 도구와 웹 검색을 사용할 수 없어요.')
     expect(authored(rooms.all, 'bob')).toBe(before)
     // its next answer: no such tool at all
     const next = await turn('bob', fake({ echo: 'tools' }), { chat: r.chatId })
@@ -706,7 +706,7 @@ describe('to a teammate by name', () => {
     expect(JSON.parse(r.content)).toMatchObject({ status: 'sent', room_id: dm, message_id: msgs[0]!.id })
     expect(JSON.parse(r.content).note).toContain('a new 1:1 chat, made now')
     expect(JSON.parse(r.content).note).toContain('in their own words (no AI quote)')
-    expect(r.steps.find((s) => s.tool === 'post_to_room')).toMatchObject({ label: 'Send to conversation · 1:1 chat with Gina Han', posted: { roomId: dm, messageId: msgs[0]!.id } })
+    expect(r.steps.find((s) => s.tool === 'post_to_room')).toMatchObject({ label: 'Send to a conversation · 1:1 chat with Gina Han', posted: { roomId: dm, messageId: msgs[0]!.id } })
     const a = audits('alice')
     expect(a.length).toBe(before + 1)
     // the 1:1 chat by its kind only, never its id or the other person
@@ -1023,11 +1023,11 @@ describe('a shared chat: as the person whose turn it is, behind their card', () 
     expect(JSON.parse(sent.content)).toMatchObject({ status: 'sent', room: `"${unnamed}"` })
     expect(sent.content).not.toContain('Carol')
     expect((await stepFor('bob', sent.answerId)).label).toContain('Carol Park')
-    expect(await stepFor('alice', sent.answerId)).toMatchObject({ label: 'Send to conversation' })
+    expect(await stepFor('alice', sent.answerId)).toMatchObject({ label: 'Send to a conversation' })
     // the same, cancelled
     const no = await turn('bob', post({ room: unnamed, text: 'never mind' }), { chat: chatId, answer: 'no' })
     expect(no.content).not.toContain('Carol')
-    expect(await stepFor('alice', no.answerId)).toMatchObject({ label: 'Send to conversation' })
+    expect(await stepFor('alice', no.answerId)).toMatchObject({ label: 'Send to a conversation' })
     // several match: no list for the AI; the asker picks on a card only they get, then the send card
     const started = await h.api('bob').call(API.sendMessage, { params: { id: chatId }, body: { content: post({ room: 'Zeta', text: 'zeta news' }), clientMessageId: cm(), attachmentIds: [] } })
     const pick = await socks.bob!.next('turn.request', (f) => f.data.turnId === started.turnId)

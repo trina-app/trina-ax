@@ -4,9 +4,10 @@
 //     (GET /api/chats/:id/people-messages) merged by time; an answer stays where it started;
 //   - where a send goes: shared/src/chat-send-route.ts ("@Trina" in the text asks her; docs/decisions/20261210-group-chat-at-only.md);
 //   - an "@name" of a teammate who cannot see the chat: plain text, and a hint to the sender alone.
-import { mentionCanStart, plainLine } from './rooms'
+import { mentionCanStart, mentionParts, plainLine } from './rooms'
 import type { MessageKey } from '../i18n/ko'
 import { REPLY_QUOTE_MAX, type PeopleMessage, type ReplyQuote } from '@mycel/shared/api'
+import { AI_CALL_NAMES, onlyCalls, withoutCalls } from '@mycel/shared'
 
 /** one row of the merged timeline: a message of the conversation (its index in `messages`) or a people message */
 export type TimelineItem<M> = { kind: 'message'; m: M; i: number } | { kind: 'people'; p: PeopleMessage }
@@ -76,11 +77,27 @@ export function mentionIds(text: string, audience: readonly { id: string; name: 
 
 /** What a quote says: its words, or why there are none (deleted, withheld) */
 export type QuoteLook = { state: 'text'; text: string } | { state: 'deleted' } | { state: 'withheld' }
-export function quoteLook(q: Pick<ReplyQuote, 'text' | 'deleted' | 'withheld'>): QuoteLook {
+export function quoteLook(q: Pick<ReplyQuote, 'text' | 'deleted' | 'withheld'> & { ai?: boolean }, aiNames: readonly string[] = []): QuoteLook {
   if (q.deleted) return { state: 'deleted' }
   if (q.withheld) return { state: 'withheld' }
-  // one plain line: no Markdown marks ("- **응답 확인**: …" reads "응답 확인: …", QA 12-10)
-  return { state: 'text', text: plainLine(q.text).replace(/\s+/g, ' ').trim() }
+  return { state: 'text', text: quotePlain(q.text, !q.ai, aiNames) }
+}
+
+/** A quote's words as one plain line (docs/decisions/20261210-group-chat-rooms-look.md): no Markdown marks ("- **응답
+ * 확인**: …" reads "응답 확인: …", QA 12-10), no code block, no table, no $math$ (an answer's start is often one of
+ * them: the words around them stay), and a question's call to Trina taken out ("@트리나 정리해 줘" quotes as "정리해
+ * 줘": the orange token said who it was for, the quote says what was asked). Nothing left: the plain text as it was. */
+export function quotePlain(text: string, question = false, aiNames: readonly string[] = []): string {
+  const words = (question ? withoutCalls(text, aiNames) : text)
+    // fenced code (one the quote's cut left open runs to the end)
+    .replace(/(^|\n)[ \t]*(```|~~~)[\s\S]*?(\n[ \t]*\2[^\n]*|$)/g, '$1 ')
+    // table rows: a line that starts with "|" (its divider too)
+    .replace(/^[ \t]*\|.*$/gm, ' ')
+    // math: $$…$$ and $…$ (not a price: "$5" has no closing "$" before a space)
+    .replace(/\$\$[\s\S]*?(\$\$|$)/g, ' ')
+    .replace(/(^|[^\\$\w])\$(?!\s)[^$\n]+?(?<!\s)\$(?![\w$])/g, '$1 ')
+  const out = plainLine(words).replace(/\s+/g, ' ').trim()
+  return out || plainLine(text).replace(/\s+/g, ' ').trim()
 }
 
 /** A quote can be tapped to go to its original: not a fork's static copy, and not one with nothing to show */
@@ -105,3 +122,27 @@ export function quoteOfMessage(m: { id: string; role: string; author?: { id: str
 export function sentFilesText(t: (key: MessageKey, v?: Record<string, string | number>) => string, f: { n: number; photos: boolean }): string {
   return f.photos ? (f.n > 1 ? t('chat.group.sentPhotos', { n: f.n }) : t('chat.group.sentPhoto')) : f.n > 1 ? t('chat.group.sentFiles', { n: f.n }) : t('chat.group.sentFile')
 }
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/** One comment as a one-line preview ("이 채팅의 댓글", docs/decisions/20261211-comments-under-answers.md), read the
+ * way its comment panel reads it: a call to Trina the comment still carries (a people message written before comments
+ * moved under answers, migration 489, sometimes began with "@트리나", even glued to the next word or "@name") taken out,
+ * its "@name"s of `mentioned` as name tokens (`userId`), one line; a photo or a file sent alone: "Sent a photo", "Sent 2
+ * files" (`filesText`). Read time only: the stored words stay as they are. Nothing to show: no parts. */
+export function commentPreview(p: { content: string; attachments?: readonly { kind?: string }[] | null }, mentioned: readonly { id: string; name: string }[], aiNames: readonly string[], filesText: (f: { n: number; photos: boolean }) => string): { text: string; userId?: string }[] {
+  const names = [...new Set([...AI_CALL_NAMES, ...aiNames].filter(Boolean))].sort((a, b) => b.length - a.length)
+  // a call glued to the "@name" after it ("@트리나@QA Member"): a leftover of the old box
+  const alt = names.map((n) => escapeRe(n)).join('|')
+  let s = p.content.replace(new RegExp(`(^|\\s)@(?:${alt})(?=@)`, 'giu'), '$1')
+  // the calls as a question to her reads them ("@트리나야 요약해 줘" → "요약해 줘"), then one still glued to the first word
+  // ("@트리나점심 …")
+  s = onlyCalls(s, names) ? '' : withoutCalls(s, names)
+  s = s.replace(new RegExp(`^\\s*@(?:${alt})(?=[\\p{L}\\p{N}])`, 'iu'), '').replace(/\s+/g, ' ').trim()
+  if (!s) {
+    const files = p.attachments ?? []
+    return files.length ? [{ text: filesText({ n: files.length, photos: files.every((a) => a.kind === 'image') }) }] : []
+  }
+  const lower = new Set(names.map((n) => n.toLowerCase()))
+  return mentionParts(s, mentioned.filter((m) => !lower.has(m.name.toLowerCase())))
+}
+

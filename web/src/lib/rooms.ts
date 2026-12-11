@@ -349,8 +349,8 @@ export function readUpTo(th: { messages: RoomMessage[]; nextCursor: string | nul
   return 0
 }
 
-/** Every room's own number, added (messages, not rooms; the 대화 tab and the rail count conversations instead:
- * components/rail/railBadges.ts chatsMark), by roomCounts: a room that does not count adds nothing (a muted room's badge
+/** Every room's own number, added, by roomCounts (the 대화 tab and the rail use shared roomsCount instead,
+ * components/rail/railBadges.ts chatsMark: the same except a room at 멘션만 with a mention, 1 there, not its row's number): a room that does not count adds nothing (a muted room's badge
  * is grey; plain messages in a room at 멘션만 have no number), nor a hidden one (docs/DECISIONS.md "대화 숨기기": what comes
  * for me brings it back first, and then it counts). */
 export function totalUnread(rooms: (CountedRoomFields & Partial<Pick<Room, 'hidden'>>)[]): number {

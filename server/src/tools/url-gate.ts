@@ -830,7 +830,7 @@ export const TEXT = {
     zh: "这个地址末尾有很长的文字。请确认其中不包含你的信息。\n\n{url}",
   },
   budget: {
-    ko: "AI가 묻지 않고 열 수 있는 링크를 다 열었어요(답변마다 {turn}개, 대화마다 {chat}개). 이 주소에 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}",
+    ko: "AI가 묻지 않고 열 수 있는 링크를 다 열었어요(답변마다 {turn}개, 채팅마다 {chat}개). 이 주소에 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}",
     en: "The AI has opened all the links it may open without asking ({turn} per answer, {chat} per chat). Check that this one holds none of your information.\n\n{url}",
     id: "AI sudah membuka semua tautan yang boleh dibuka tanpa bertanya ({turn} per jawaban, {chat} per obrolan). Pastikan alamat ini tidak memuat informasi Anda.\n\n{url}",
     ja: "AIが確認なしで開けるリンクの上限に達しました（回答ごとに{turn}件、会話ごとに{chat}件）。このアドレスにあなたの情報が含まれていないか確認してください。\n\n{url}",
@@ -879,7 +879,7 @@ export const TEXT = {
   },
   /** the line of "이 사이트 항상 허용": for good, every chat (Rule A, B3) */
   siteAlways: {
-    ko: "항상 허용하면 앞으로 모든 대화에서 {site}의 다른 페이지도 묻지 않고 열어요. 설정 › 트리나에게 허용한 것에서 지울 수 있어요.",
+    ko: "항상 허용하면 앞으로 모든 채팅에서 {site}의 다른 페이지도 묻지 않고 열어요. 설정 › 트리나에게 허용한 것에서 지울 수 있어요.",
     en: "Always allow: other pages on {site} open without asking in all your chats. Remove it in Settings › Allowed for Trina.",
     id: "Selalu izinkan: halaman lain di {site} dibuka tanpa bertanya di semua obrolan Anda. Hapus di Pengaturan › Diizinkan untuk Trina.",
     ja: "常に許可すると、すべての会話で{site}の他のページも確認なしで開きます。設定 › トリナに許可したこと で削除できます。",
@@ -897,7 +897,7 @@ export const TEXT = {
   },
   /** "이 사이트 항상 허용" for a call in a browser profile: kept for that profile too (chat/tools.ts addLinkSite) */
   siteAlwaysProfile: {
-    ko: "항상 허용하면 브라우저 프로필 '{profile}'에 저장돼서, 앞으로 모든 대화에서 {site}의 다른 페이지도 묻지 않고 열어요. 설정 › AI 브라우저에서 지울 수 있어요.",
+    ko: "항상 허용하면 브라우저 프로필 '{profile}'에 저장돼서, 앞으로 모든 채팅에서 {site}의 다른 페이지도 묻지 않고 열어요. 설정 › AI 브라우저에서 지울 수 있어요.",
     en: "Always allow saves it for your browser profile '{profile}': other pages on {site} open there without asking in all your chats. Remove it in Settings › AI browser.",
     id: "Selalu izinkan menyimpannya untuk profil browser Anda '{profile}': halaman lain di {site} dibuka di sana tanpa bertanya di semua obrolan Anda. Hapus di Pengaturan › Browser AI.",
     ja: "常に許可するとブラウザープロフィール「{profile}」に保存され、すべての会話で{site}の他のページも確認なしで開きます。設定 › AIのブラウザー で削除できます。",

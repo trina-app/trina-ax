@@ -14,7 +14,7 @@ const LOCALES: Locale[] = ['ko', 'en', 'id', 'ja', 'es']
 const NONE = new Set<string>()
 // set_title has no step (the new title shows in the Trina list); connected services label their own tools; search and
 // knowledge_explore are removed tools (search by meaning, the knowledge graph), whose steps stay in older chats
-const TOOLS = [...Object.keys(FILE_TOOLS), ...C_TOOL_NAMES, ...FILE_MOVE_TOOL_NAMES, ...SCHEDULE_TOOL_NAMES, ...DRIVE_TOOL_NAMES, 'save_connector_file', ...ROOM_READ_TOOL_NAMES, 'save_room_file', 'search', 'knowledge_explore', 'generate_video', 'promo_video', 'intro_deck', 'artifact_doc', 'ask_user', 'remember', 'forget', 'skill', 'find_skills', 'find_tools', 'connect_service', 'trina_docs']
+const TOOLS = [...Object.keys(FILE_TOOLS), ...C_TOOL_NAMES, ...FILE_MOVE_TOOL_NAMES, ...SCHEDULE_TOOL_NAMES, ...DRIVE_TOOL_NAMES, 'save_connector_file', ...ROOM_READ_TOOL_NAMES, 'save_room_file', 'search', 'knowledge_explore', 'generate_video', 'promo_video', 'intro_deck', 'artifact_doc', 'ask_user', 'remember', 'forget', 'skill', 'find_skills', 'find_tools', 'connect_service', 'trina_docs', 'team_cli']
 const INPUT: Record<string, Record<string, unknown>> = {
   hwp_render: { source: 'qa-hwp/report.hwpx', page: 2, format: 'png' },
   schedule_create: { title: 'Weekly digest', prompt: 'x', repeat: 'weekly', time: '09:00', weekday: 1 },
@@ -36,6 +36,7 @@ const INPUT: Record<string, Record<string, unknown>> = {
   room_read: { room: '마케팅' },
   room_file: { room: '마케팅', file: '보고서.pdf' },
   connect_service: { name: 'Higgsfield', kind: 'mcp', url: 'https://mcp.higgsfield.ai/mcp', auth: 'oauth' },
+  team_cli: { tool: 'gh', args: ['pr', 'list', '-R', 'o/r'] },
 }
 
 describe('step labels of the built-in tools', () => {

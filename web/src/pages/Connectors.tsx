@@ -42,11 +42,12 @@ import { isAdmin, isOwner, useMe } from '../store/session'
 import { useFreeRoam } from '../store/demo'
 import { Button, EmptyState, ErrorNote, Skeleton, Switch, inputCls } from '../components/ui'
 import { useRecommendedTools } from '../lib/teamTools'
-import { ConnectorRow, DiscoverCard, type DiscoverItem } from '../components/integrations/ConnectorsView'
+import { ConnectorRow, DiscoverCard, twinLines, type DiscoverItem } from '../components/integrations/ConnectorsView'
 import { DriveTeamShares, useDriveParts } from '../components/integrations/DriveConnector'
 import { AppDetail } from '../components/integrations/AppDetail'
 import { GoogleAppDetail, Note, useGoogleApps } from '../components/integrations/GoogleAppConnector'
 import { useDriveConnection } from '../components/settings/DriveConnection'
+import { TeamCliTools } from '../components/settings/TeamCliTools'
 import { SlackAccount } from '../components/settings/SlackAccount'
 import { SettingsHold, useSettingsTeamPage } from '../components/settings/SettingsBar'
 import { MyRequests } from '../components/integrations/AnswerDialog'
@@ -236,7 +237,7 @@ function useSlackAdmin(admin: boolean) {
 
 /** Settings › Connectors: the list */
 function ConnectorsHome() {
-  const t = useT()
+  const t = useT(), locale = useLocale()
   const navigate = useNavigate()
   const { list, drive, google, asks, requests, actions, setDialog, admin, local, listed: listedConnect } = useConnectors()
   const hosted = useMe()?.server.deployment === 'hosted'
@@ -263,6 +264,8 @@ function ConnectorsHome() {
 
   const mine = list.data ? splitByScope(list.data.items).mine : []
   const team = list.data ? splitByScope(list.data.items).team : null
+  // two of one's own connections with one name: a line under each says which is which
+  const twinLine = twinLines(mine, t, locale)
   const fromTeam = useFromTeam({
     team, latest: list.data?.items, version: requests, query,
     onOpen: (i) => navigate(connectionHref(i.id)),
@@ -366,7 +369,7 @@ function ConnectorsHome() {
       const app = onTeamServer(i) ? undefined : localAppOf(i)
       return { name: i.name, row: (
         <ConnectorRow key={i.id} id={i.id} catalogId={c?.id} logo={c ? connectorLogo(c) : app ? localAppLogo(app) : connectionIconUrl(i)} name={i.name}
-          status={connectionRowStatus(i)} onOpen={() => navigate(connectionHref(i.id))} />
+          line={twinLine(i)} status={connectionRowStatus(i)} onOpen={() => navigate(connectionHref(i.id))} />
       ) }
     }),
     ...fromTeam.rows,
@@ -444,6 +447,8 @@ function ConnectorsHome() {
             {/* the desktop app: the programs this computer confirmed, each with Remove (LocalProgramsHere.tsx) */}
             {!q && !freeRoam && desk && <LocalProgramsHere items={list.data?.items ?? []} />}
             {!q && !freeRoam && <SlackAccount />}
+            {/* the team's CLI tools this person may ask the AI to use: read-only (settings/TeamCliTools.tsx) */}
+            {!q && !freeRoam && <TeamCliTools />}
             {cards.length > 0 && !freeRoam && (
               <section aria-labelledby="connectors-discover" data-testid="connector-discover">
                 <div className="mb-1 flex items-center gap-2">

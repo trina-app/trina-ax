@@ -51,8 +51,9 @@ const call = (args: Record<string, unknown>) => noAsk('@fake ' + JSON.stringify(
 const esc = (v: string) => [...v].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`).join('')
 /** a call whose folder and names are written as JSON escapes: they never appear in the message itself (an AI that took
  * them from somewhere else than the person's own words) */
+/** (the level too: an "edit" there is not the person asking for it) */
 const hidden = (args: { folder: string; action: string; who: { name: string }; access?: string }) =>
-  noAsk('@fake ' + `{"tool":"${FOLDER_ACCESS_TOOL}","args":{"folder":"${esc(args.folder)}","action":"${args.action}","who":{"name":"${esc(args.who.name)}"}${args.access ? `,"access":"${args.access}"` : ''}},"sayResult":true}`)
+  noAsk('@fake ' + `{"tool":"${FOLDER_ACCESS_TOOL}","args":{"folder":"${esc(args.folder)}","action":"${args.action}","who":{"name":"${esc(args.who.name)}"}${args.access ? `,"access":"${esc(args.access)}"` : ''}},"sayResult":true}`)
 type Card = { question: string; origin?: string; options?: { label: string; value: string }[]; details?: { label: string; text: string }[]; buttons?: true; note?: string }
 type StepOut = { tool?: string; label: string; shared?: StepShared; fixes?: StepFix[] }
 
@@ -432,6 +433,38 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
     expect(rulesAt('Archive').some((x) => x.t === 'group' && x.s === finance)).toBe(false)
   })
 
+  test('the card for anything but one plain change of one person or group in one folder (the coordinator\'s rule after the reviews of #1363)', async () => {
+    // every one of these gets the card, whatever the call: two people or groups, mixed add and remove words, someone
+    // left out, a second folder, "write" alone for an edit
+    const cases: [string, Parameters<typeof hidden>[0]][] = [
+      ['remove the finance group from "Archive" and give Bob Lee view access', { folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }],
+      ['remove the finance group from "Archive" and give Bob Lee view access to "Plans"', { folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }],
+      ['Erin Yoo \uBE7C\uC8FC\uACE0 Bob Lee\uC5D0\uAC8C "Archive" \uD3B8\uC9D1 \uAD8C\uD55C \uC918', { folder: 'Archive', action: 'add', who: { name: 'Erin Yoo' }, access: 'edit' }],
+      ['give the finance group view access to "Archive" instead of Bob Lee', { folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }],
+      ['give Bob Lee view access to "Plans"', { folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }],
+      ['give Bob Lee view access to "Archive" and "Docs"', { folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }],
+      ['give Bob Lee access to "Archive" so he can write the summary', { folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'edit' }],
+    ]
+    for (const [said, call] of cases) {
+      const r = await turn('carol', `${said}\n${hidden(call)}`, { answer: 'no' })
+      expect([said, r.cards.length]).toEqual([said, 1])
+    }
+    expect(rulesAt('Archive').some((x) => x.s === 'bob' || x.s === 'erin')).toBe(false)
+    // the plain one: no card, and the same with write access in words
+    const ok = await turn('carol', `give Bob Lee write access to "Archive"\n${hidden({ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'edit' })}`, { answer: 'no' })
+    expect(ok.cards).toHaveLength(0)
+    expect(rulesAt('Archive')).toContainEqual({ t: 'user', s: 'bob', a: 'write' })
+    // now that Bob has access: a removal of him on words that also add someone, in another sentence or after a comma
+    for (const said of ['remove the finance group from "Archive". Bob Lee is new here, add Erin Yoo', 'remove the finance group from "Archive", Bob Lee is new here, add Erin Yoo']) {
+      const r = await turn('carol', `${said}\n${hidden({ folder: 'Archive', action: 'remove', who: { name: 'Bob Lee' } })}`, { answer: 'no' })
+      expect([said, r.cards.length]).toEqual([said, 1])
+    }
+    expect(rulesAt('Archive')).toContainEqual({ t: 'user', s: 'bob', a: 'write' })
+    // (back as it was for the next tests)
+    await turn('carol', `take Bob Lee off "Archive"\n${hidden({ folder: 'Archive', action: 'remove', who: { name: 'Bob Lee' } })}`, { answer: 'no' })
+    expect(rulesAt('Archive').some((x) => x.s === 'bob')).toBe(false)
+  })
+
   test('the card stays: no request word, a "don\'t", another person or folder than the message names, another person\'s words or a room read in the chat', async () => {
     const cases: [string, ((chatId: string) => void) | undefined][] = [
       // no request word
@@ -472,9 +505,10 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
     }
   })
 
-  test('several changes in one call: no card when the message names every one', async () => {
-    const r = await turn('carol', `give Bob Lee view access to "Archive" and "Docs"\n${noAsk('@fake ' + JSON.stringify({ tool: FOLDER_ACCESS_TOOL, args: { changes: [{ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }, { folder: 'Docs', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }] }, sayResult: true }))}`, { answer: 'no' })
-    expect(r.cards).toHaveLength(0)
+  test('several changes in one call: the card (more than one folder); one the message does not name too', async () => {
+    const r = await turn('carol', `give Bob Lee view access to "Archive" and "Docs"\n${noAsk('@fake ' + JSON.stringify({ tool: FOLDER_ACCESS_TOOL, args: { changes: [{ folder: 'Archive', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }, { folder: 'Docs', action: 'add', who: { name: 'Bob Lee' }, access: 'view' }] }, sayResult: true }))}`, { answer: 'change' })
+    // two folders: the card (one place per skip); the yes on it saves both
+    expect(r.cards).toHaveLength(1)
     expect(rulesAt('Archive')).toContainEqual({ t: 'user', s: 'bob', a: 'read' })
     expect(rulesAt('Docs')).toContainEqual({ t: 'user', s: 'bob', a: 'read' })
     // one change the message does not name: the one card

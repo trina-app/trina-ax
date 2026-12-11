@@ -1,4 +1,4 @@
-// "대화에 보내기" and "Always allow" (chat/answer-share.ts shareAnswerToRoom). Since 2026-12-10 the press is the
+// "대화방에 보내기" and "Always allow" (chat/answer-share.ts shareAnswerToRoom). Since 2026-12-10 the press is the
 // person's own yes and sends at once (docs/decisions/20261210-answer-share-just-sends.md), so nobody's "Always allow"
 // changes what the button does:
 //   - another person's "Always allow" never changes this person's send; neither does the team's switch;

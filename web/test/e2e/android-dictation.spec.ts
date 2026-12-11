@@ -99,7 +99,7 @@ test('a recognizer that is not on the phone: never in a confidential chat', asyn
   await speech(page, 'openrouter', true)
   await signIn(page)
   await page.getByRole('button', { name: MIC }).click()
-  await expect(page.getByRole('alert')).toContainText('기밀 대화에서는 녹음을 바깥 음성 서비스(OpenRouter)로 보내지 않아서')
+  await expect(page.getByRole('alert')).toContainText('기밀 채팅에서는 녹음을 바깥 음성 서비스(OpenRouter)로 보내지 않아서')
   expect((await phone(page)).starts).toBe(0)
   expect(await serverLog(page)).toEqual([])
 })

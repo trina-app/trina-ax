@@ -331,6 +331,13 @@ describe('re-review of #1345', () => {
     for (const p of ['Library/Preferences/.wrangler/config/default.toml', '.config/.wrangler/x', '.local/share/fish/fish_history', '.zhistory', '.zsh_sessions/x', '.config/rclone/rclone.conf', '.oci/config', '.config/sops/age/keys.txt', '.config/hcloud/cli.toml', '.config/doctl/config.yaml', 'Library/Application Support/Claude/x', 'w/.dev.vars', 'w/prod.tfvars', 'w/terraform.tfstate', 'w/terraform.tfstate.backup'])
       expect([p, secretPath(join(home, p), roots)]).toEqual([p, true])
   })
+  test('OAuth client files, saved tokens and Firebase admin keys are secrets as data files only', () => {
+    const roots = secretRoots(home)
+    for (const p of ['w/firebase-adminsdk-abc12-1a2b3c.json', 'w/myapp-firebase-adminsdk-x1.json', 'w/client_secret_123-abc.apps.googleusercontent.com.json', 'w/client_secret.json', 'w/token.json', 'w/TOKEN.JSON'])
+      expect([p, secretPath(join(home, p), roots)]).toEqual([p, true])
+    for (const p of ['w/token.ts', 'w/token.js', 'w/tokens.json', 'w/token.json.md', 'w/client_secret.ts', 'w/firebase-adminsdk.ts', 'w/firebase-adminsdk-docs.md'])
+      expect([p, secretPath(join(home, p), roots)]).toEqual([p, false])
+  })
 })
 
 describe('content walks skip what the tool skips (follow-up of #1345)', () => {

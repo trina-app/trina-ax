@@ -116,7 +116,7 @@ import { say as connectionSay } from '../../../server/src/integrations/connectio
 // server's file and connection code into the browser TypeScript program)
 const URL_TEXT = {
   unseen: { ko: 'AI가 이 페이지를 열려고 해요.\n\n{url}' },
-  siteAlways: { ko: '항상 허용하면 앞으로 모든 대화에서 {site}의 다른 페이지도 묻지 않고 열어요. 설정 › 트리나에게 허용한 것에서 지울 수 있어요.' },
+  siteAlways: { ko: '항상 허용하면 앞으로 모든 채팅에서 {site}의 다른 페이지도 묻지 않고 열어요. 설정 › 트리나에게 허용한 것에서 지울 수 있어요.' },
   all: { ko: '모든 사이트 허용:' },
   /** the same card in English (a person whose app is in English) */
   en: {
@@ -149,6 +149,8 @@ import { HttpError } from '../../../server/src/http/errors'
 import { zonedDay } from '../../../server/src/system/time-zone'
 
 type Json = Record<string, unknown>
+/** a card the asker moved on from by typing (sendMessage): its wait ends with no answer */
+const MOVED_ON = Symbol('moved on')
 const sha256Hex = (d: Uint8Array) => new Bun.CryptoHasher('sha256').update(d).digest('hex')
 const parentOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '')
 /** like a server whose relay.officialAvailable is off: the official relay is not offered */
@@ -452,7 +454,7 @@ export class MockServer {
     | { kind: 'project_joined'; joinerId: string; projectId: string }
     // someone shared a chat with me (server/src/chat/people-share.ts): by name or through a group
     // a people message of a shared chat that mentions me (server/src/chat/message-notices.ts chatMessageNoticeOut)
-    | { kind: 'chat_mention'; chatId: string; peopleId: string; byId: string }
+    | { kind: 'chat_mention'; chatId: string; peopleId: string; byId: string; /** a question to Trina (/m/), not a people message */ question?: true }
     | { kind: 'chat_shared'; chatId: string; byId: string; named: boolean }
     // a file shared with me, an ask to open a file of mine, a decline, one of mine moved (server/src/files/shares.ts)
     | { kind: 'file_share'; code: 'file.shared' | 'file.access_requested' | 'file.access_answered' | 'file.unshared_by_move'; byId?: string; path?: string; linkId?: string; requestId?: string; batchId?: string }
@@ -524,6 +526,9 @@ export class MockServer {
   roomMessages = new Map<string, RoomMessage[]>()
   /** a shared answer's clientMessageId → its room message (the same id sent again gets it back) */
   sharedByClientId = new Map<string, RoomMessage>()
+  /** an answer sent to a room with the button → the thread it started there (its room and root; server
+   * chat/answer-room-threads.ts) */
+  answerRoomLinks = new Map<string, { roomId: string; rootId: string; comments: boolean }>()
   /** POST /__test/share-changed: a "confirm" key given before this is stale (something changed meanwhile) */
   shareEpoch = 0
   /** POST /__test/widening {items}: the widening list (POST /api/sharing/widening-answers) of every project, and its
@@ -602,6 +607,9 @@ export class MockServer {
   savedUploads = new Map<string, { path: string; by: string }>()
   jobs = new Map<string, Job>()
   pendingAsk = new Map<string, (v: unknown) => void>()
+  /** cards waiting inside a running answer's call, by turn → the asker: their own typed message ends that wait unanswered
+   * (sendMessage, like server ChatRuntime.askerTyped) */
+  inCallAsks = new Map<string, string>()
   /** open cards by turn (GET /api/chats/:id/requests after a reload) */
   openAsks = new Map<string, { turnId: string; chatId: string; messageId: string; request: TurnRequest }>()
   stopped = new Set<string>()
@@ -717,6 +725,25 @@ export class MockServer {
   /** POST /__test/html-pdf: the server prints HTML to PDF ("PDF로 저장" in an .html preview); the pages printed, with how */
   htmlPdf = false
   htmlPdfCalls: { path: string; how: 'save' | 'download' }[] = []
+  /** the team's CLI tools (shared/src/api/team-cli.ts): none, and the server runs them, until a test says otherwise
+   * (POST /__test/team-cli {unavailable?, tools?: [{id, state?, version?, error?, access?, lastRun?}]}) */
+  teamCli: { unavailable: import('@mycel/shared/api').TeamCliUnavailable | null; tools: import('@mycel/shared/api').TeamCliAdminTool[] } = { unavailable: null, tools: [] }
+  static teamCliCatalog = [
+    { id: 'gh' as const, name: 'GitHub CLI', vendor: 'GitHub', version: '2.83.2', plainFields: [] as string[] },
+    { id: 'wrangler' as const, name: 'Cloudflare Wrangler', vendor: 'Cloudflare', version: '4.54.0', plainFields: ['CLOUDFLARE_ACCOUNT_ID'] },
+    { id: 'supabase' as const, name: 'Supabase CLI', vendor: 'Supabase', version: '2.65.5', plainFields: [] as string[] },
+  ]
+  teamCliTool(id: string, by: { id: string; name: string } | null, o: Partial<import('@mycel/shared/api').TeamCliAdminTool> = {}): import('@mycel/shared/api').TeamCliAdminTool {
+    const c = MockServer.teamCliCatalog.find((x) => x.id === id)
+    if (!c) fail('validation', 400)
+    return { id: c!.id, name: c!.name, vendor: c!.vendor, state: 'ready', version: c!.version, catalogVersion: c!.version, sizeBytes: 40_000_000, error: null, access: { everyone: true, groups: [], users: [] },
+      addedBy: by, addedAt: now(), plain: {}, lastRun: null, addCheck: null, ...o }
+  }
+  teamCliOf(id: string) {
+    const x = this.teamCli.tools.find((t) => t.id === id)
+    if (!x) fail('not_found', 404)
+    return x!
+  }
   /** the team setting devEnv.team (GET and PUT /api/admin/dev-env), off until an admin turns it on */
   devEnvTeam = MockServer.devEnvTeamDefault()
   static devEnvTeamDefault() {
@@ -849,6 +876,7 @@ export class MockServer {
     this.htmlPdf = false
     this.htmlPdfCalls = []
     this.devEnvTeam = MockServer.devEnvTeamDefault()
+    this.teamCli = { unavailable: null, tools: [] }
     this.notifyPrefs = MockServer.notifyPrefsDefault()
     this.devEnvSites = new Map()
     this.devEnvFullTeamOff = false
@@ -886,6 +914,8 @@ export class MockServer {
     this.rooms = []
     this.roomMessages = new Map()
     this.sharedByClientId = new Map()
+    this.answerRoomLinks = new Map()
+    this.commentReads = new Map()
     this.shareEpoch = 0
     this.sources.clear()
     this.messages = []
@@ -969,6 +999,7 @@ export class MockServer {
     if (o.teamLocale) this.settings.defaultLocale = o.teamLocale
     this.activeLeaf.clear()
     this.pendingAsk.clear()
+    this.inCallAsks.clear()
     this.openAsks.clear()
     this.stopped.clear()
     this.queuePositions.clear()
@@ -1090,7 +1121,9 @@ export class MockServer {
   // docs/decisions/20261210-shared-chat-group-chat.md: people talk to each other in a shared chat (no turn); a quote
   // (답장) of a message of the chat; "@" mentions of who sees it (the mock: its active members and guests); my notice
   // level. Every window of the mock hears every chat.people event. No read count (as the server).
-  peopleMsgs: { id: string; chatId: string; authorId: string; content: string; mentions: string[]; replyTo?: { kind: 'message' | 'people'; id: string }; clientId: string; createdAt: string; editedAt: string | null; deleted?: true; attachments?: Attachment[] }[] = []
+  peopleMsgs: { id: string; chatId: string; authorId: string; content: string; mentions: string[]; replyTo?: { kind: 'message' | 'people'; id: string }; clientId: string; createdAt: string; editedAt: string | null; deleted?: true; attachments?: Attachment[]; answerId?: string | null }[] = []
+  /** chatId/userId/answer ('' the chat's own) → when that person read those comments to (POST …/comments/read) */
+  commentReads = new Map<string, string>()
   notifyLevels = new Map<string, 'all' | 'mentions' | 'off'>()
   /** the work card's "who has it open now" (GET /api/chats/:id/viewers): set by POST /__test/chat-viewers {chatId, ids};
    * the route lists only those who see the chat, never the caller (server chat/people-messages.ts chatWatchers) */
@@ -1123,9 +1156,17 @@ export class MockServer {
   peopleOut(p: MockServer['peopleMsgs'][number], viewer: string) {
     const u = this.users.find((x) => x.id === p.authorId)
     const mine = p.authorId === viewer
-    if (p.deleted) return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: '', mentions: [], createdAt: p.createdAt, editedAt: p.editedAt, deleted: true as const, canEdit: false, canDelete: false }
+    if (p.deleted) return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: '', mentions: [], createdAt: p.createdAt, editedAt: p.editedAt, deleted: true as const, canEdit: false, canDelete: false, answerId: p.answerId ?? null }
     const quote = p.replyTo ? this.quoteOf(p.chatId, p.replyTo) : null
-    return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: p.content, mentions: p.mentions, ...(quote ? { replyTo: quote } : {}), ...(p.attachments?.length ? { attachments: p.attachments } : {}), createdAt: p.createdAt, editedAt: p.editedAt, canEdit: mine, canDelete: mine || this.sharerOf(p.chatId) === viewer }
+    return { id: p.id, chatId: p.chatId, author: u ? { id: u.id, name: u.name } : null, content: p.content, mentions: p.mentions, ...(quote ? { replyTo: quote } : {}), ...(p.attachments?.length ? { attachments: p.attachments } : {}), createdAt: p.createdAt, editedAt: p.editedAt, canEdit: mine, canDelete: mine || this.sharerOf(p.chatId) === viewer, answerId: p.answerId ?? null }
+  }
+  /** the comments under an answer as `viewer` sees them (server people-messages.ts commentSummaries) */
+  commentSummary(chatId: string, answerId: string, viewer: string) {
+    const list = this.peopleMsgs.filter((p) => p.chatId === chatId && (p.answerId ?? null) === answerId && !p.deleted)
+    if (!list.length) return undefined
+    const read = this.commentReads.get(`${chatId}/${viewer}/${answerId}`) ?? ''
+    const people = [...new Map([...list].reverse().map((p) => [p.authorId, p])).values()].slice(0, 3).map((p) => this.users.find((u) => u.id === p.authorId)).filter(Boolean).map((u) => ({ id: u!.id, name: u!.name }))
+    return { count: list.length, unread: list.filter((p) => p.authorId !== viewer && p.createdAt > read).length, people }
   }
   /** POST /__test/confidential {all: true}: Safe operations 1A is on (Me.server.allChatsConfidential) */
   allConfidential = false
@@ -1801,8 +1842,8 @@ export class MockServer {
       const base = { id: n.id, eventType: 'chat.message' as const, sourceId: n.peopleId, code: 'chat.message' as const, createdAt: n.createdAt, readAt: n.readAt, outcome: null }
       if (!sees) return { ...base, chatId: null, link: null }
       const who = this.users.find((x) => x.id === n.byId)
-      const p = this.peopleMsgs.find((x) => x.id === n.peopleId)
-      return { ...base, chatId: chat!.id, link: 'chat', chatMessage: { messageId: n.peopleId, people: true, mention: true, name: who?.name ?? null, ...(who ? { byId: who.id } : {}), title: chat!.title || null, preview: p && !p.deleted ? p.content.slice(0, 200) : null } }
+      const p = n.question ? (() => { const m = this.messages.find((x) => x.id === n.peopleId); return m ? { content: m.content, deleted: false } : undefined })() : this.peopleMsgs.find((x) => x.id === n.peopleId)
+      return { ...base, chatId: chat!.id, link: 'chat', chatMessage: { messageId: n.peopleId, ...(n.question ? {} : { people: true as const }), mention: true, name: who?.name ?? null, ...(who ? { byId: who.id } : {}), title: chat!.title || null, preview: p && !p.deleted ? p.content.slice(0, 200) : null } }
     }
     if (n.kind === 'project_joined') {
       // who, while the account is there; the project while the reader still sees it (link 'project' then)
@@ -2473,9 +2514,13 @@ export class MockServer {
       waits.waiting = true
       // a card that opens is worth telling (chat.updated notify 'card', docs/DECISIONS.md "Session markers")
       pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat: waits, notify: 'card' } })
+      this.inCallAsks.set(turnId, user.id)
       const answer = await new Promise((r) => this.pendingAsk.set(turnId, r))
+      this.inCallAsks.delete(turnId)
       this.openAsks.delete(turnId)
-      pub({ type: 'turn.request.closed', data: { turnId, requestId, reason: 'answered' } })
+      // the asker typed instead of pressing (sendMessage): closed unanswered, like a timeout; the call goes on without it
+      const movedOn = answer === MOVED_ON
+      pub({ type: 'turn.request.closed', data: { turnId, requestId, reason: movedOn ? 'timeout' : 'answered' } })
       delete waits.waiting
       pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat: waits } })
       if (request.kind === 'dev_env_site' && (answer === 'always' || answer === 'all')) {
@@ -2484,7 +2529,7 @@ export class MockServer {
         else for (const host of request.hosts ?? [request.host]) if (!mine.sites.some((x) => x.host === host)) mine.sites.push({ host, createdAt: now() })
         this.devEnvSites.set(user.id, mine)
       }
-      prompt += ` answered:${JSON.stringify(answer)}`
+      if (!movedOn) prompt += ` answered:${JSON.stringify(answer)}`
     }
     if (/connectcontinue/i.test(prompt)) {
       // like server/src/chat/turn.ts after a connect (owner decision 2026-11-12): the AI shows the connect card for a
@@ -2603,7 +2648,7 @@ export class MockServer {
             : { id, kind: 'share_project', file: this.projects.find((p) => p.id === this.chats.find((c) => c.id === chatId)?.projectId)?.name ?? 'Launch', chatId, count: 0, state: 'open' }
       this.stepFixes.set(id, { userId: user.id, messageId: assistant.id, left: kind === 'view' ? 1 : 0 })
       const tool = kind === 'view' || kind === 'owner' ? 'post_to_room' : 'who_can_open'
-      const x = step({ id: 'N1', kind: 'tool', tool, label: tool === 'post_to_room' ? 'Send to conversation · #Sales' : 'Check who can open it', status: 'ok', endedAt: now(), fixes: [fix] })
+      const x = step({ id: 'N1', kind: 'tool', tool, label: tool === 'post_to_room' ? 'Send to a conversation · #Sales' : 'Check who can open it', status: 'ok', endedAt: now(), fixes: [fix] })
       assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]
       pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } })
     }
@@ -3737,7 +3782,20 @@ export class MockServer {
       chat.deletedAt = null
       return chat
     },
-    listMessages: (c) => ({ items: this.path(c.params.id!).map((m) => { const th = m.role === 'assistant' ? this.threadSummary(m.id, c.user.id) : null; return th ? { ...m, thread: th } : m }), nextCursor: null }),
+    listMessages: (c) => ({ items: this.path(c.params.id!).map((m) => {
+      const th = m.role === 'assistant' ? this.threadSummary(m.id, c.user.id) : null
+      const cs = m.role === 'assistant' ? this.commentSummary(c.params.id!, m.id, c.user.id) : undefined
+      // sent to its project's room, where its comments are that room's thread: the room for the comment panel's chip
+      const link = m.role === 'assistant' ? this.answerRoomLinks.get(m.id) : undefined
+      const live = link?.comments && (this.roomMessages.get(link.roomId) ?? []).find((x) => x.id === link.rootId && !x.deletedAt)
+      const room = live ? this.rooms.find((r) => r.id === link!.roomId) : undefined
+      const rth = live ? { roomId: link!.roomId, rootId: link!.rootId, name: room?.name ?? '' } : null
+      return th || cs || rth ? { ...m, ...(th ? { thread: th } : {}), ...(cs ? { comments: cs } : {}), ...(rth ? { roomThread: rth } : {}) } : m
+    }), nextCursor: null }),
+    readComments: (c) => {
+      this.commentReads.set(`${c.params.id}/${c.user.id}/${c.body.answerId ?? ''}`, now())
+      return { ok: true as const }
+    },
     listChatThread: (c) => {
       const { chat, m } = this.threadRoot(c.params.id!, c.params.messageId!)
       const view = this.view(m)
@@ -3794,7 +3852,9 @@ export class MockServer {
       // its photos and files: the sender's uploads of this chat (server: the same steps as a message to Trina there)
       const attachments = ((c.body.attachmentIds ?? []) as string[]).map((id) => this.attachments.get(id)).filter(Boolean).map((a) => { const { data: _d, ...rest } = a!; return rest as Attachment })
       if (attachments.length !== new Set((c.body.attachmentIds ?? []) as string[]).size) fail('validation', 400, '첨부 파일을 찾을 수 없어요. 다시 올려 주세요.')
-      const p = { id: uuidv7(), chatId: chat.id, authorId: c.user.id, content: String(c.body.content ?? ''), mentions, ...(replyTo ? { replyTo } : {}), clientId: String(c.body.clientId), createdAt: now(), editedAt: null, ...(attachments.length ? { attachments } : {}) }
+      const answerId = (c.body.answerId ?? null) as string | null
+      if (answerId && !this.messages.some((m) => m.id === answerId && m.chatId === chat.id && m.role === 'assistant')) fail('not_found', 404)
+      const p = { id: uuidv7(), chatId: chat.id, authorId: c.user.id, content: String(c.body.content ?? ''), mentions, ...(replyTo ? { replyTo } : {}), clientId: String(c.body.clientId), createdAt: now(), editedAt: null, ...(attachments.length ? { attachments } : {}), answerId }
       this.peopleMsgs.push(p)
       this.publish({ type: 'chat.people', data: { chatId: chat.id, change: 'created', message: { ...this.peopleOut(p, '-'), canEdit: false, canDelete: false } } })
       // each person it mentions: a mention row in their Inbox, told at once (server/src/chat/message-notices.ts note)
@@ -3874,10 +3934,17 @@ export class MockServer {
       const openable = [...new Set(linked)].filter((p) => this.files.get(p)?.type === 'file' && this.access(p, c.user) !== 'none')
       const files: RoomFile[] = []
       const seq = Math.max(room.lastSeq, 0, ...list.map((x) => x.seq)) + 1
+      // a shared chat's answer in a project's room: its thread is the answer's comments (server answer-room-threads.ts
+      // commentLinks; the mock does not check that the room is the chat's own project's)
+      const comments = !c.body.threadRootId && !!this.sharerOf(m.chatId) && !!(room as { project?: { room?: boolean } }).project?.room
       const message = RoomMessage.parse({
         id: uuidv7(), roomId: room.id, seq, authorKind: 'user', author: { id: c.user.id, name: c.user.name }, askedBy: null, visibility: 'room', body, replyTo: null,
         mentions: [], files, createdAt: now(), editedAt: null, deletedAt: null, sharedAnswer: { at, cut }, openable,
+        ...(c.body.threadRootId ? { threadRootId: c.body.threadRootId } : { sharedFrom: { chatId: m.chatId, messageId: m.id, ...(comments ? { comments: 'write' } : {}) } }),
+        ...(comments ? { answerComments: true } : {}),
       })
+      // a message of the timeline starts a thread there: the chat's line under the answer (server answer-room-threads.ts)
+      if (!c.body.threadRootId) this.answerRoomLinks.set(m.id, { roomId: room.id, rootId: message.id, comments })
       list.push(message)
       this.roomMessages.set(room.id, list)
       this.sharedByClientId.set(c.body.clientMessageId, message)
@@ -3889,7 +3956,14 @@ export class MockServer {
     getRoom: (c) => ((r) => (c.user.role === 'guest' ? { ...r, canRename: false } : r))(this.rooms.find((r) => r.id === c.params.id) ?? fail('not_found', 404)),
     listRoomMessages: (c) => {
       const room = this.rooms.find((r) => r.id === c.params.id) ?? fail('not_found', 404)
-      return { items: this.roomMessages.get(room.id) ?? [], nextCursor: null }
+      // an answer card whose thread is its answer's comments: their summary as its thread line
+      const items = (this.roomMessages.get(room.id) ?? []).map((m) => {
+        if (!m.answerComments || !m.sharedFrom?.comments) return m
+        const cs = this.commentSummary(m.sharedFrom.chatId, m.sharedFrom.messageId, c.user.id)
+        const last = [...this.peopleMsgs].reverse().find((p) => p.chatId === m.sharedFrom!.chatId && p.answerId === m.sharedFrom!.messageId && !p.deleted)
+        return cs ? { ...m, thread: { replyCount: cs.count, lastReplyAt: last?.createdAt ?? null, repliers: cs.people, newReplies: cs.unread > 0 } } : m
+      })
+      return { items, nextCursor: null }
     },
     // ⌘K: the messages of the rooms here that hold the text (one page, newest first), like the server's
     searchRoomMessages: (c) => {
@@ -4038,6 +4112,18 @@ export class MockServer {
       const file = { id: uuidv7(), name, size: n!.data!.byteLength, mime, kind: mime.startsWith('image/') ? 'image' : 'document', thumb: false }
       return { status: 201, body: { file, unable: path.startsWith('users/') ? room.peers.length : 0 } }
     },
+    // a thread in a room: its root and the replies sent here (a reply in it: sendRoomMessage with threadRootId)
+    listRoomThread: (c) => {
+      const list = this.roomMessages.get(c.params.id!) ?? []
+      const root = list.find((x) => x.id === c.params.messageId && !x.threadRootId) ?? fail('not_found', 404)
+      const items = list.filter((x) => x.threadRootId === root.id)
+      const last = items.at(-1)
+      return { root: items.length ? { ...root, thread: { replyCount: items.length, lastReplyAt: last!.createdAt, repliers: [...new Map(items.map((x) => [x.author?.id, x.author])).values()].filter((x): x is { id: string; name: string } => !!x).slice(0, 3), newReplies: false } } : root, items, nextCursor: null }
+    },
+    markRoomThreadRead: (c) => {
+      const room = this.rooms.find((r) => r.id === c.params.id) ?? fail('not_found', 404)
+      return { lastReadSeq: c.body.seq, room }
+    },
     markRoomRead: (c) => {
       const room = this.rooms.find((r) => r.id === c.params.id) ?? fail('not_found', 404)
       Object.assign(room, { lastReadSeq: Math.max(room.lastReadSeq, c.body.seq), unreadCount: 0, mentioned: false })
@@ -4064,6 +4150,16 @@ export class MockServer {
         this.busyOnce.add(c.body.content)
         fail('conflict', 409, '이 채팅에서 답변이 아직 진행 중이에요. 끝나거나 중지한 뒤 보내 주세요.')
       }
+      // like the server when the asker types while their own answer waits on a card inside its call (routes/chats.ts
+      // busy + ChatRuntime.askerTyped): the send is refused (409; the app keeps it waiting and sends it once the answer
+      // ended) and the card ends its wait unanswered, as a "no" (like Claude Code). Another person's message leaves it
+      const inCall = [...this.inCallAsks].find(([tid, uid]) => uid === c.user.id && this.openAsks.get(tid)?.chatId === chat.id)
+      if (inCall) {
+        const r = this.pendingAsk.get(inCall[0])
+        this.pendingAsk.delete(inCall[0])
+        queueMicrotask(() => r?.(MOVED_ON))
+        fail('conflict', 409, '이 채팅에서 답변이 아직 진행 중이에요. 끝나거나 중지한 뒤 보내 주세요.')
+      }
       const parentId = c.body.parentId ?? this.activeLeaf.get(chat.id) ?? null
       const atts = (c.body.attachmentIds as string[]).map((id) => this.attachments.get(id)).filter(Boolean).map((a) => { const { data: _d, ...rest } = a!; return rest })
       const user = this.message({ chatId: chat.id, role: 'user', parentId, content: c.body.content, attachments: atts, author: { id: c.user.id, name: c.user.name } })
@@ -4071,6 +4167,8 @@ export class MockServer {
       // a shared chat's quote (답장) and mentions (server: chat/people-messages.ts quotes)
       if (c.body.replyTo) { const q = this.quoteOf(chat.id, c.body.replyTo); if (!q) fail('not_found', 404); user.replyTo = q! }
       if (c.body.mentions?.length) user.mentions = c.body.mentions
+      // a mention in a question to Trina: its notice opens /c/<chat>/m/<id> (server chat/message-notices.ts chatMessagePath)
+      for (const uid of new Set((c.body.mentions ?? []) as string[])) if (uid !== c.user.id) this.note(uid, { kind: 'chat_mention', chatId: chat.id, peopleId: user.id, byId: c.user.id, question: true })
       if (/^fail-send/.test(c.body.content)) fail('internal', 500, 'send failed on purpose')
       // the person's own new message closes their waiting approval cards here as not done (server chat/runtime.ts
       // createTurn movedOnBy): the card goes, its step says so, the waiting mark goes
@@ -4363,6 +4461,32 @@ export class MockServer {
     // the team setting (Team settings › Dev environment): like server/src/routes/dev-env.ts, turning on needs the
     // current warning accepted
     devEnvTeam: () => this.devEnvTeamView(),
+    // the team's CLI tools (server/src/routes/team-cli.ts): the token is opened like the server's, never kept
+    myTeamCliTools: (c) => ({ items: this.teamCli.unavailable ? [] : this.teamCli.tools.filter((x) => x.state === 'ready' && (x.access.everyone || x.access.users.includes(c.user.id) || x.access.groups.some((g) => c.user.groupIds.includes(g))))
+      .map((x) => ({ id: x.id, name: x.name, vendor: x.vendor, addedBy: x.addedBy?.name ?? null })) }),
+    teamCliTools: () => ({ unavailable: this.teamCli.unavailable, catalog: MockServer.teamCliCatalog, tools: this.teamCli.tools }),
+    addTeamCliTool: async (c) => {
+      if (this.teamCli.unavailable) fail('unavailable', 503, undefined, undefined, { reason: 'unavailable', why: this.teamCli.unavailable })
+      if (this.teamCli.tools.some((x) => x.id === c.body.tool)) fail('conflict', 409, undefined, undefined, { reason: 'exists' })
+      const token = (await this.sealer.unseal(c.body.token, 'integration.secret').catch(() => fail('validation', 400))).trim()
+      if (!token || /[\r\n]/.test(token)) fail('validation', 400, undefined, undefined, { reason: 'token_line' })
+      const x = this.teamCliTool(c.body.tool, { id: c.user.id, name: c.user.name }, { state: 'installing', access: c.body.access ?? { everyone: true, groups: [], users: [] }, plain: c.body.plain ?? {} })
+      this.teamCli.tools.push(x)
+      return x
+    },
+    installTeamCliTool: (c) => { const x = this.teamCliOf(c.params.tool); x.state = 'installing'; x.error = null; return x },
+    replaceTeamCliToken: async (c) => {
+      this.teamCliOf(c.params.tool)
+      const token = (await this.sealer.unseal(c.body.token, 'integration.secret').catch(() => fail('validation', 400))).trim()
+      return token.includes('bad') ? { ok: false, output: 'HTTP 401: Bad credentials (https://api.github.com/)', refused: null } : { ok: true, output: 'github.com\n  ✓ Logged in to github.com account acme-bot (GH_TOKEN)', refused: null }
+    },
+    setTeamCliAccess: (c) => { const x = this.teamCliOf(c.params.tool); x.access = c.body.access; return x },
+    testTeamCliTool: (c) => {
+      const x = this.teamCliOf(c.params.tool)
+      x.lastRun = { at: now(), by: c.user.name, command: `${x.id} ${x.id === 'gh' ? 'auth status' : x.id === 'wrangler' ? 'whoami' : 'projects list'}`, exit: 0, refused: false }
+      return { ok: true, output: x.id === 'gh' ? 'github.com\n  ✓ Logged in to github.com account acme-bot (GH_TOKEN)\n  - Active account: true\n  - Git operations protocol: https\n  - Token: ••••' : 'Logged in with an API token, associated with acme-bot@example.com.', refused: null }
+    },
+    removeTeamCliTool: (c) => { this.teamCliOf(c.params.tool); this.teamCli.tools = this.teamCli.tools.filter((x) => x.id !== c.params.tool) },
     myDevEnvSites: (c) => this.devEnvSitesOf(c.user.id),
     removeMyDevEnvSite: (c) => {
       const mine = this.devEnvSitesOf(c.user.id) && this.devEnvSites.get(c.user.id)!
@@ -5345,6 +5469,9 @@ export class MockServer {
     updateMemberWelcome: (c) => {
       if (c.body.hide) { if (this.memberWelcome && !this.memberWelcome.allSet) this.memberWelcomeHidden = this.memberWelcome; this.memberWelcome = null }
       else if (c.body.show && this.memberWelcomeHidden) { this.memberWelcome = this.memberWelcomeHidden; this.memberWelcomeHidden = null }
+      // "Show the welcome tour again" (Settings › Profile, QA #75): the card back any time; the mock brings back the one it
+      // has (hidden or shown), never makes a new one
+      else if (c.body.again) { this.memberWelcome = this.memberWelcomeHidden ?? this.memberWelcome; this.memberWelcomeHidden = null }
       if (c.body.asked && this.memberWelcome) this.memberWelcome = { ...this.memberWelcome, steps: { ...this.memberWelcome.steps, asked: true } }
       if (c.body.tools && this.memberWelcome) this.memberWelcome = { ...this.memberWelcome, steps: { ...this.memberWelcome.steps, tools: true } }
       return this.memberWelcomeAnswer(c.user.id, c.user.role)
@@ -7372,7 +7499,7 @@ export class MockServer {
     this.transcribeChats.push(chatId ?? null)
     const confidential = chatId ? !!this.chats.find((x) => x.id === chatId)?.confidential : this.allConfidential
     if (confidential && this.speechNow() === 'openrouter' && this.speechKey.set) {
-      throw new Fail('forbidden', 403, '기밀 대화라서 녹음을 바깥 음성 서비스(OpenRouter)로 보내지 않았어요. 글로 입력해 주세요.', undefined, { reason: 'confidential' })
+      throw new Fail('forbidden', 403, '기밀 채팅이라서 녹음을 바깥 음성 서비스(OpenRouter)로 보내지 않았어요. 글로 입력해 주세요.', undefined, { reason: 'confidential' })
     }
   }
 
@@ -7595,6 +7722,11 @@ export class MockServer {
     else if (p === '/__test/result-suggestion') this.resultSuggestion = body.suggestion ? (body.suggestion as unknown as import('@mycel/shared/api').ResultSuggestion) : null
     else if (p === '/__test/html-pdf' && req.method === 'GET') return Response.json(this.htmlPdfCalls)
     else if (p === '/__test/html-pdf') this.htmlPdf = body.on !== false
+    else if (p === '/__test/team-cli') {
+      if ('unavailable' in body) this.teamCli.unavailable = (body.unavailable as import('@mycel/shared/api').TeamCliUnavailable | null) ?? null
+      const owner = this.users.find((u) => u.role === 'owner') ?? this.users[0]!
+      if (Array.isArray(body.tools)) this.teamCli.tools = (body.tools as Record<string, unknown>[]).map((t) => this.teamCliTool(String(t.id), { id: owner.id, name: owner.name }, t as Partial<import('@mycel/shared/api').TeamCliAdminTool>))
+    }
     else if (p === '/__test/dev-env') {
       if (body.network === 'offline') this.devEnvTeam.network = 'offline'
       this.devEnvFullTeamOff = body.fullTeamOff === true
@@ -7703,7 +7835,7 @@ export class MockServer {
       chat.updatedAt = body.at
     }
     else if (p === '/__test/people-say') {
-      // someone else writes to people in a chat (a second window's words without one): {chatId, as (username), content, replyTo?}
+      // someone else writes to people in a chat (a second window's words without one): {chatId, as (username), content, replyTo?, mentions?, attachments?}
       const chat = this.chats.find((x) => x.id === String(body.chatId))
       const u = this.users.find((x) => x.username === String(body.as))
       if (!chat || !u) return Response.json({ ok: false }, { status: 404 })
@@ -7712,7 +7844,10 @@ export class MockServer {
         for (let i = 1; i <= Number(body.count); i++) this.peopleMsgs.push({ id: uuidv7(), chatId: chat.id, authorId: u.id, content: `${String(body.content)} ${i}`, mentions: [], clientId: uuidv7(), createdAt: now(), editedAt: null })
         return Response.json({ ok: true })
       }
-      const pm = { id: uuidv7(), chatId: chat.id, authorId: u.id, content: String(body.content), mentions: (body.mentions ?? []) as string[], ...(body.replyTo ? { replyTo: body.replyTo as { kind: 'message' | 'people'; id: string } } : {}), clientId: uuidv7(), createdAt: now(), editedAt: null }
+      // {answerId}: a comment under that answer ('last': the chat's newest answer); none: on the chat (an old people message)
+      const under = body.answerId === 'last' ? [...this.messages].reverse().find((m) => m.chatId === chat.id && m.role === 'assistant')?.id ?? null : (body.answerId ?? null) as string | null
+      const pm = { id: uuidv7(), chatId: chat.id, authorId: u.id, content: String(body.content), mentions: (body.mentions ?? []) as string[], ...(body.replyTo ? { replyTo: body.replyTo as { kind: 'message' | 'people'; id: string } } : {}), ...(Array.isArray(body.attachments) ? { attachments: body.attachments as Attachment[] } : {}), clientId: uuidv7(), createdAt: now(), editedAt: null, answerId: under }
+      for (const uid of pm.mentions) this.note(uid, { kind: 'chat_mention', chatId: chat.id, peopleId: pm.id, byId: u.id })
       this.peopleMsgs.push(pm)
       this.publish({ type: 'chat.people', data: { chatId: chat.id, change: 'created', message: { ...this.peopleOut(pm, '-'), canEdit: false, canDelete: false } } })
       return Response.json({ ok: true, id: pm.id })
@@ -8315,7 +8450,7 @@ export class MockServer {
       const list = this.roomMessages.get(room.id) ?? []
       const seq = Math.max(room.lastSeq, 0, ...list.map((x) => x.seq)) + 1
       const files = (c.body.fileIds as string[]).map((id) => sentFiles.get(id) ?? fail('validation', 400))
-      const message = RoomMessage.parse({ id: uuidv7(), roomId: room.id, seq, authorKind: 'user', author: { id: c.user.id, name: c.user.name }, askedBy: null, visibility: 'room', body: c.body.body, replyTo: null, mentions: c.body.mentions ?? [], files, createdAt: now(), editedAt: null, deletedAt: null })
+      const message = RoomMessage.parse({ id: uuidv7(), roomId: room.id, seq, authorKind: 'user', author: { id: c.user.id, name: c.user.name }, askedBy: null, visibility: 'room', body: c.body.body, replyTo: null, mentions: c.body.mentions ?? [], files, createdAt: now(), editedAt: null, deletedAt: null, ...(c.body.threadRootId ? { threadRootId: c.body.threadRootId } : {}) })
       list.push(message)
       this.roomMessages.set(room.id, list)
       Object.assign(room, { lastSeq: seq, lastReadSeq: seq, activityAt: message.createdAt, lastMessage: { id: message.id, seq, author: message.author, excerpt: message.body.slice(0, 120), fileCount: files.length, deleted: false, createdAt: message.createdAt } })
@@ -9845,14 +9980,14 @@ export class MockServer {
         if (p?.folderPath.startsWith('users/')) no(409, 'project_personal', '개인 프로젝트의 채팅은 나만 봐요. 다른 사람과 공유하려면 채팅을 프로젝트 밖으로 옮겨 주세요.')
         no(409, 'share_people_in_project', '프로젝트에 있는 채팅은 프로젝트 멤버와 공유돼요.')
       }
-      if (c.body.room && !chat.sideRoomId) no(400, 'room_only_side_chat', '방 사람에게 공유는 대화 옆에서 연 채팅만 할 수 있어요.')
+      if (c.body.room && !chat.sideRoomId) no(400, 'room_only_side_chat', '대화의 사람에게 공유는 대화 옆에서 연 채팅만 할 수 있어요.')
       if (chat.sideRoomId) {
         // a side chat: its room's people only (server/src/chat/people-share.ts room mode)
         if ((c.body.subjects as unknown[]).length) no(409, 'side_chat', '대화 옆에서 연 채팅은 그 대화의 사람에게만 공유할 수 있어요.')
         const ps0 = this.peopleShared.get(chat.id)
         const people = this.sideRoomPeople(chat.sideRoomId)
         if (c.body.room) {
-          if (!people) no(409, 'side_chat_room_gone', '이 옆 채팅의 방에 더 이상 있지 않아서 방 사람에게 공유할 수 없어요.')
+          if (!people) no(409, 'side_chat_room_gone', '이 옆 채팅의 대화에 더 이상 있지 않아서 그 대화의 사람에게 공유할 수 없어요.')
           if (ps0?.room) return dry ? { check: { added: 0, memoryAnswers: 0, fileAnswers: 0, accountAnswers: 0, places: [], otherPlaces: false, roomsUnseen: false, unchecked: 0 }, previewKey: '' } : { status: 'saved', chat: this.sharedView(chat, c.user)!, audience: audienceOf(chat, c.user) }
           if (this.allConfidential || chat.confidential) no(409, 'safe_ops', '팀의 보안 설정 때문에 지금은 채팅을 새로 공유할 수 없어요.')
           const gained = people!.filter((id) => id !== c.user.id)
@@ -10640,6 +10775,8 @@ export class MockServer {
       // a group chat's quote (답장) and mentions, as the server keeps them
       if (c.body.replyTo) { const q = this.quoteOf(chat.id, c.body.replyTo); if (!q) fail('not_found', 404); user.replyTo = q! }
       if (c.body.mentions?.length) user.mentions = c.body.mentions
+      // a mention in a question to Trina: its notice opens /c/<chat>/m/<id> (server chat/message-notices.ts chatMessagePath)
+      for (const uid of new Set((c.body.mentions ?? []) as string[])) if (uid !== c.user.id) this.note(uid, { kind: 'chat_mention', chatId: chat.id, peopleId: user.id, byId: c.user.id, question: true })
       return started(user, this.sharedTurn(chat, c.user, c.body.content, user.id))
     })
     over('regenerate', (c, base) => {

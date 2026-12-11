@@ -109,7 +109,9 @@ const WORDS_KEY: Record<NonNullable<RunQuestion['words']>, UiKey> = {
 
 /** "In the Site folder" / "In your home folder", the shared chat or the other chat that asked */
 function whereLine(q: RunQuestion): HTMLElement {
-  const parts: (Node | string)[] = [q.home ? tr('run.whereHome') : tr('run.where', { folder: q.name })]
+  // (a line that starts with `cd`: the folder it works in after it, common/terminal.ts lineFolder)
+  const at = q.where ?? { name: q.name, home: q.home }
+  const parts: (Node | string)[] = ['unknown' in at ? tr('run.whereUnknown') : at.home ? tr('run.whereHome') : tr('run.where', { folder: at.name })]
   if (q.shared) parts.push(' · ', tr('run.sharedChat', { chat: serverText(q.shared) }))
   else if (q.otherChat) {
     parts.push(' · ', q.otherChatTitle ? tr('run.otherChat', { chat: serverText(q.otherChatTitle) }) : tr('run.otherChatAny'))

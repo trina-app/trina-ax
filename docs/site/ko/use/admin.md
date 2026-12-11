@@ -110,7 +110,7 @@ Google Workspace를 쓰는 회사라면 Google 앱이 회사의 Google 앱으로
 **게스트**를 고르고 비공개 채널, 그룹 대화나 프로젝트 하나를 고를 수도 있어요([게스트: 관리자 페이지에서](guests.md#관리자-페이지에서)). 게스트가 없는 팀에는
 **게스트** 영역이 없어요. 확인하려면 역할 목록에서 **게스트**를 골라요.
 
-![폰에서 본 관리자 › 멤버·초대 › 게스트: Launch email 대화방에 있는 Morgan Reyes, AI 없음(No AI)](../../images/admin/guests.webp "게스트")
+![폰에서 본 관리자 › 멤버·초대 › 게스트: Launch email 대화에 있는 Morgan Reyes, AI 없음(No AI)](../../images/admin/guests.webp "게스트")
 
 ## 연결한 서비스
 

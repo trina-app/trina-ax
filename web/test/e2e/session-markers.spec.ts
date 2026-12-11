@@ -197,4 +197,23 @@ test.describe('a phone (390 px)', () => {
     await page.getByTestId('chat-back').click()
     await expect(phoneAiMark(page)).toHaveCount(0)
   })
+
+  test('a chat waiting on my answer: the 트리나 tab has the standard dot, amber, no "?" (phone review 12-11)', async ({ page }) => {
+    await reset(page)
+    await signIn(page)
+    await page.getByTestId('composer-input').fill('laterask: which month?')
+    await page.getByTestId('send').click()
+    await expect(page).toHaveURL(/\/c\//)
+    await expect(page.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done', { timeout: 20_000 })
+    await page.getByTestId('chat-back').click()
+    await showChats(page)
+    const mark = phoneAiMark(page)
+    await expect(mark).toHaveAttribute('data-ask', '')
+    await expect(mark).not.toContainText('?')
+    const box = (await mark.boundingBox())!
+    expect(Math.round(box.width)).toBe(Math.round(box.height))
+    expect(box.width).toBeLessThanOrEqual(12)
+    await expect(mark).toHaveText('트리나가 답을 기다려요')
+    if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/tab-ai-ask-dot-390.png` })
+  })
 })

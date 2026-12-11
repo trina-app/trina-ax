@@ -27,7 +27,7 @@ import Composer, { type EngineChoice } from './Composer'
 import { WhoSeesLine, whoSeesText } from './WhoSees'
 import { Tooltip } from '../Tooltip'
 
-export function NewChatComposer({ projectId, folderId = null, project, onMembers, initialText, startPrivate = false, resetKey = 0, autoFocus, focusKey, placeholder, onSent, skill, aiLine = true, waitsFor, blocked, blockedAction, card }: {
+export function NewChatComposer({ projectId, folderId = null, project, onMembers, initialText, startPrivate = false, resetKey = 0, autoFocus, focusKey, placeholder, onSent, skill, aiLine = true, waitsFor, blocked, blockedAction }: {
   projectId: string | null
   /** one of my chat folders the new chat goes in (a folder's +; docs/DECISIONS.md "List folders on
    * screen"): filed once it is made, before it opens */
@@ -58,8 +58,6 @@ export function NewChatComposer({ projectId, folderId = null, project, onMembers
   blocked?: string
   /** the button beside `blocked` (Composer `blockedAction`) */
   blockedAction?: ReactNode
-  /** phones: the box as one card, its tools in a row inside it (Home, QA TC-391; Composer `card`) */
-  card?: boolean
 }) {
   const me = useMeStrict()
   const t = useT()
@@ -133,12 +131,13 @@ export function NewChatComposer({ projectId, folderId = null, project, onMembers
   }
 
   const fromProjects = useRailHere() === 'projects'
-  const onSend = async (text: string, attachments: Attachment[], provenance: Provenance) => {
+  // `uploads`: files still uploading, handed over by the box (the message is posted once they are up)
+  const onSend = async (text: string, attachments: Attachment[], provenance: Provenance, _plain?: string, uploads?: string[]) => {
     const pending = draftChatIfAny(me.user.id, draftId)
     const chatId = pending ? await pending : null
     // never a private question into a shared draft chat: the switch shows the draft's state, and this checks it again
     if (chatId && team && onlyMe && draftChatShared(me.user.id, draftId) !== false) throw new Error('draft chat is shared')
-    const r = await send({ chatId, content: text, provenance, attachments, author: { id: me.user.id, name: me.user.name }, projectId, engine: engine.engine, model: engine.model, ...(engine.effort ? { effort: engine.effort } : {}), ...(privateNow ? { private: true } : {}) })
+    const r = await send({ chatId, content: text, provenance, attachments, author: { id: me.user.id, name: me.user.name }, projectId, engine: engine.engine, model: engine.model, ...(engine.effort ? { effort: engine.effort } : {}), ...(privateNow ? { private: true } : {}), ...(uploads?.length ? { uploads } : {}) })
     forgetDraftChat(me.user.id, draftId)
     // the next new chat here starts shared again
     setOnlyMe(false)
@@ -164,6 +163,7 @@ export function NewChatComposer({ projectId, folderId = null, project, onMembers
       ensureChat={ensureChat}
       running={false}
       onSend={onSend}
+      sendWhileUploading
       onStop={async () => {}}
       engine={engine}
       onEngine={choose ? setEngine : undefined}
@@ -183,7 +183,6 @@ export function NewChatComposer({ projectId, folderId = null, project, onMembers
       waitsFor={waitsFor}
       blocked={blocked}
       blockedAction={blockedAction}
-      card={card}
       tools={team ? (
         <ChatVisibilityChip
           project={project}

@@ -69,8 +69,11 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
     async function openShare(page: Page, chatId: string) {
       await page.goto(`/c/${chatId}`)
       await expect(page.getByTestId('assistant-message')).toHaveAttribute('data-status', 'done')
-      await expect(page.getByTestId('chat-share')).toHaveAccessibleName('공유')
-      await page.getByTestId('chat-share').click()
+      // (a phone's group chat has no Share icon: its faces open the same dialog)
+      const opener = isPhone(page) ? page.getByTestId('chat-share').or(page.getByTestId('chat-header-open')) : page.getByTestId('chat-share')
+      await expect(opener).toBeVisible()
+      if (await page.getByTestId('chat-share').count()) await expect(page.getByTestId('chat-share')).toHaveAccessibleName('공유')
+      await opener.click()
       const dialog = page.getByRole('dialog')
       await expect(dialog.getByTestId('chat-share-dialog')).toBeVisible()
       await expect(dialog.getByTestId('chat-share-picker')).toBeVisible()
@@ -116,15 +119,21 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       await page.getByTestId('chat-share-save').click()
       await expect(page.getByTestId('toast').filter({ hasText: '1명과 공유했어요' })).toBeVisible()
       await expect(page.getByRole('dialog')).toHaveCount(0)
-      // a phone header keeps one of the two people marks: the Share icon (decision 20261210-group-chat-polish.md)
+      // a group chat's header: the faces of who sees it, no people icon or count (plan *-chat-header-faces.md); a phone
+      // has no Share icon either (who sees it, in its ⋯ and on the faces, is the Share dialog)
+      await expect(page.getByTestId('chat-header-people')).toBeVisible()
+      await expect(page.getByTestId('chat-shared')).toHaveCount(0)
+      await expect(page.getByTestId('chat-who-sees')).toHaveCount(0)
       if (isPhone(page)) {
-        await expect(page.getByTestId('chat-share')).toBeVisible()
-        await expect(page.getByTestId('chat-shared')).toHaveCount(0)
-      } else await expect(page.getByTestId('chat-shared')).toBeVisible()
-      // the creator's line under the box opens the dialog again
-      const line = page.getByTestId(isPhone(page) ? 'composer-phone-footer' : 'composer-footer').getByTestId('who-sees')
-      await expect(line).toContainText('2명이 이 채팅을 볼 수 있어요')
-      await line.click()
+        await expect(page.getByTestId('chat-share')).toHaveCount(0)
+        await expect(page.getByTestId('chat-more')).toBeVisible()
+      } else await expect(page.getByTestId('chat-share')).toBeVisible()
+      // a group chat: no who-sees line under the box (docs/decisions/20261210-group-chat-no-who-sees-line.md); the
+      // header's faces open the dialog again
+      await expect(page.getByTestId('who-sees')).toHaveCount(0)
+      if (isPhone(page)) await expect(page.getByTestId('composer-phone-footer')).toHaveCount(0)
+      else await expect(page.getByTestId('composer-footer')).toHaveText('AI는 실수할 수 있어요. 중요한 내용은 확인해 주세요.')
+      await page.getByTestId('chat-header-open').click()
       await expect(page.getByTestId('participant-user-bob')).toHaveAttribute('data-state', 'member')
       await expect(page.getByTestId('chat-share-save')).toHaveText('저장')
       await page.keyboard.press('Escape')
@@ -148,7 +157,20 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       await expect(bob).toHaveURL(new RegExp(`/c/${w.chatId}`))
       // no Share for him; he may hide it, and continue it
       await expect(bob.getByTestId('chat-share')).toHaveCount(0)
-      await bob.getByTestId('chat-menu').click()
+      // no who-sees line under his box either: the header's faces open who sees it, with his 나가기
+      await expect(bob.getByTestId('who-sees')).toHaveCount(0)
+      await bob.getByTestId('chat-header-open').click()
+      await expect(bob.getByTestId('chat-share-leave')).toBeVisible()
+      // one way out: the ✕ (and Esc), no 닫기 button beside it; the title whole, on up to two lines, never cut to "…"
+      const sheet = bob.getByRole('dialog')
+      await expect(bob.getByTestId('chat-share-close')).toHaveCount(0)
+      await expect(sheet.getByRole('button', { name: '닫기' })).toHaveCount(1)
+      const title = bob.getByTestId('chat-share-title')
+      await expect(title).not.toHaveClass(/\btruncate\b/)
+      expect(await title.evaluate((e) => e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1)).toBe(true)
+      await sheet.getByRole('button', { name: '닫기' }).click()
+      await expect(bob.getByRole('dialog')).toHaveCount(0)
+      await bob.getByTestId(isPhone(bob) ? 'chat-more' : 'chat-menu').click()
       await expect(bob.getByTestId('chat-hide')).toBeVisible()
       await expect(bob.getByTestId('chat-continue-privately')).toBeVisible()
       await bob.keyboard.press('Escape')
@@ -156,6 +178,17 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       await bob.getByTestId('send').click()
       await expect(bob.getByTestId('assistant-message')).toHaveCount(2)
       await expect(bob.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done')
+      // one stream in every chat (docs/decisions/20261211-one-chat-stream.md): his question and Olga's are the same
+      // right-hand bubble, hers with her name above it, his with none; no rooms' runs in the stream
+      const qs = bob.getByTestId('user-message')
+      await expect(qs).toHaveCount(2)
+      await expect(bob.getByTestId('room-run')).toHaveCount(0)
+      await expect(qs.first().getByTestId('message-author')).toHaveText('Olga')
+      await expect(qs.last().getByTestId('message-author')).toHaveCount(0)
+      for (const q of [qs.first(), qs.last()]) {
+        await expect(q).toHaveClass(/\bitems-end\b/)
+        await expect(q.getByTestId('user-text')).toHaveClass(/\bbg-bubble\b/)
+      }
       await bob.context().close()
     })
 
@@ -272,7 +305,7 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       if (isPhone(bob)) {
         // a phone: the title menu's item (leaves for Home)
         await bob.goto(`/c/${w.chatId}`)
-        await bob.getByTestId('chat-menu').click()
+        await bob.getByTestId('chat-more').click()
         await bob.getByTestId('chat-hide').click()
       } else {
         const row = list.locator('li', { has: bob.locator(`a[href="/c/${w.chatId}"]`) }).first()
@@ -393,13 +426,13 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/2264-saved-toast-${vp.name}.png` })
       // Bob still sees it
       expect(((await (await page.request.get(`/api/chats/${w.chatId}/audience`)).json()) as { count?: number }).count).toBe(2)
-      // a pick, then Discard: the focus goes back to the header's Share, which opened it, not the page
+      // a pick, then Discard: the focus goes back to the header's Share (a phone: the faces), which opened it, not the page
       await openShare(page, w.chatId)
       await pick(page, '김소라', 'sora')
       await page.getByTestId('chat-share-cancel').click()
       await page.getByRole('dialog', { name: '변경 사항을 버릴까요?' }).getByTestId('dialog-confirm').click()
       await expect(page.getByRole('dialog')).toHaveCount(0)
-      await expect(page.getByTestId('chat-share')).toBeFocused()
+      await expect(page.getByTestId(isPhone(page) ? 'chat-header-open' : 'chat-share')).toBeFocused()
     })
 
     // QA 11-15 (TC-2023): a photo with its place, attached in a chat shared with people: the server keeps it without its
@@ -464,6 +497,86 @@ test.describe('the Share dialog\'s buttons at 390 in every language', () => {
         await expect(dialog.getByTestId('chat-share-save')).toBeVisible()
         await shots(page, `3092-${locale}-1440-share`)
       }
+    })
+  }
+})
+
+// The cut-first header of a group chat (plan docs/AGENTS/plan/*-chat-header-faces.md): a phone's row is the title, the
+// faces and one ⋯. The ⋯ has 이 채팅의 댓글, 알림 and who sees it (no Share, people mark or notebook icon in the row),
+// and the person it was shared with still reaches 나가기 through it. HEADER_SHOTS=<dir>: the
+// header at 1440 and 390, light and dark.
+test.describe('a group chat\'s header: faces and one ⋯', () => {
+  for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' as const } }, { name: '390', use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' as const } }]) {
+    test(`${vp.name}: the faces open who sees it; a phone's ⋯ holds what the row had, and 나가기`, async ({ page, browser }) => {
+      await page.setViewportSize(vp.use.viewport)
+      await reset(page)
+      await signIn(page)
+      const w = await world(page)
+      expect((await saveAudience(page, w.chatId, [{ subjectType: 'user', subjectId: 'bob' }, { subjectType: 'user', subjectId: 'sora' }])).ok()).toBeTruthy()
+      const ctx = await browser.newContext({ baseURL: test.info().project.use.baseURL, locale: 'ko-KR', ...vp.use })
+      const bob = await ctx.newPage()
+      await signIn(bob, BOB)
+      await bob.goto(`/c/${w.chatId}`)
+      await expect(bob.getByTestId('assistant-message')).toHaveAttribute('data-status', 'done')
+      const bar = bob.getByTestId('chat-bar')
+      // the faces of all three who see it, nothing that repeats them
+      await expect(bar.getByTestId('chat-header-face')).toHaveCount(3)
+      for (const id of ['chat-shared', 'chat-who-sees', 'chat-share']) await expect(bar.getByTestId(id)).toHaveCount(0)
+      expect(Math.round((await bar.boundingBox())!.height)).toBe(48)
+      const dir = process.env.HEADER_SHOTS
+      const shoot = async (name: string, full = false) => {
+        if (!dir) return
+        for (const scheme of ['light', 'dark'] as const) {
+          await bob.emulateMedia({ colorScheme: scheme })
+          await bob.waitForTimeout(150)
+          await bob.screenshot({ path: `${dir}/${name}-${vp.name}-${scheme}.png`, ...(full ? {} : { clip: { x: 0, y: 0, width: vp.use.viewport.width, height: 220 } }) })
+        }
+        await bob.emulateMedia({ colorScheme: 'light' })
+      }
+      await shoot('header')
+      if (vp.name === '1440') {
+        await expect(bar.getByTestId('chat-more')).toHaveCount(0)
+        await bar.getByTestId('chat-header-open').click()
+        await expect(bob.getByTestId('chat-share-leave')).toBeVisible()
+        await ctx.close()
+        return
+      }
+      // a phone, right after load (QA 12-11 read the ⋯ as missing until a tap): the ⋯ whole in the window, nothing over
+      // it, its dots 22 px, the faces whole on its left
+      const more = bar.getByTestId('chat-more')
+      await expect(more).toBeInViewport({ ratio: 1 })
+      expect(await more.evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) })).toBe(true)
+      expect((await more.locator('svg').boundingBox())!.width).toBe(22)
+      const facesBox = (await bar.getByTestId('chat-header-people').boundingBox())!
+      expect(facesBox.x + facesBox.width).toBeLessThanOrEqual((await more.boundingBox())!.x)
+      if (process.env.FINAL_SHOTS) await bob.screenshot({ path: `${process.env.FINAL_SHOTS}/phone-header-fresh-390.png`, clip: { x: 0, y: 0, width: 390, height: 120 } })
+      // a phone: title, faces, ⋯ and nothing else in the row (no "Olga님이 공유" line either)
+      await expect(bar.getByTestId('chat-menu')).toHaveCount(0)
+      await expect(bar.getByTestId('chat-shared-by')).toHaveCount(0)
+      for (const id of ['chat-project-room', 'work-card-button', 'chat-notify-mark']) await expect(bar.getByTestId(id)).toHaveCount(0)
+      await bar.getByTestId('chat-more').click()
+      const sheet = bob
+      await expect(sheet.getByTestId('chat-comments-all')).toBeVisible()
+      await expect(sheet.getByTestId('chat-notify')).toBeVisible()
+      await expect(sheet.getByTestId('chat-who-sees-item')).toHaveText(/볼 수 있는 사람 · 3명/)
+      await expect(sheet.getByTestId('chat-hide')).toBeVisible()
+      await shoot('more-sheet', true)
+      await sheet.getByTestId('chat-who-sees-item').click()
+      await expect(bob.getByTestId('chat-share-leave')).toBeVisible()
+      await bob.keyboard.press('Escape')
+      await expect(bob.getByRole('dialog')).toHaveCount(0)
+      // notifications off: the small bell-off mark beside the title, and only then
+      await bar.getByTestId('chat-more').click()
+      await bob.getByTestId('chat-notify').click()
+      await bob.getByTestId('chat-notify-off').click()
+      await expect(bar.getByTestId('chat-notify-mark')).toBeVisible()
+      // the bell-off mark and the first face do not touch (QA 12-11)
+      const bell = (await bar.getByTestId('chat-notify-mark').boundingBox())!
+      const firstFace = (await bar.getByTestId('chat-header-face').first().boundingBox())!
+      expect(firstFace.x - (bell.x + bell.width)).toBeGreaterThanOrEqual(6)
+      if (process.env.FINAL_SHOTS) await bob.screenshot({ path: `${process.env.FINAL_SHOTS}/phone-header-muted-390.png`, clip: { x: 0, y: 0, width: 390, height: 120 } })
+      await shoot('header-muted')
+      await ctx.close()
     })
   }
 })

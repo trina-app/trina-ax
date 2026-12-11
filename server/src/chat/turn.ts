@@ -19,7 +19,7 @@ import { liveSources } from './answer-share'
 import { cardAnswer } from './card-answer'
 import { ALWAYS_VALUE, LIVE_CLIENTS, RAN_UNDER_AUTO, alwaysHere, alwaysNote, keepAlways, teamAllowsAlways, withAlways, type AlwaysPlace, type AutoCall } from './always-allow'
 import { keepWarnSeen, sharedAllowed, warnPlace, warnSeen } from '../integrations/connections/tool-allow'
-import { BROWSER_NOTICE, browserWarnSeen, keepBrowserWarnSeen, type OwnService } from './browser-notice'
+import { BROWSER_NOTICE, browserWarnSeen, keepBrowserWarnSeen, type NoticeKey, type OwnService } from './browser-notice'
 import { isConfidentialChat } from '../safe-ops/confidential'
 import { approvalsFor, approved, clearApprovals, noteApproval } from './card-approvals'
 import { stampOutputOf } from '../tools/stamp-pdf'
@@ -205,8 +205,9 @@ import { isOwnerOrAdmin, roomRow } from '../rooms/store'
 import { ext } from '../files/extract'
 import { CONTENT_KINDS, fileTimelineWalk, selfAndAbove } from '../files/timeline'
 import { guestInChat, soloChat } from './solo-chat'
+import { roomThreadsForPrompt } from './answer-room-threads'
 import { mergeByTime, othersPeopleBetween, othersWrotePeople, peopleForPrompt, type PeoplePromptItem } from './people-messages'
-import { quoteFor, quoteOfOthers, quotePromptLine } from './reply-quote'
+import { quoteForTrina, quoteOfOthers, quotePromptLine } from './reply-quote'
 import { Audiences, audienceOf, chatAudienceOf, forkHoldsOthers, isSharedRow, labelName, messageFor, messageView, othersSessionFiles, ownSessionOn, stashWrittenBy } from './shared'
 import { forkCopiesOnly, forkOfOwn } from './fork'
 import { LiveAnswer, publishDoneToOthers } from './live-answer'
@@ -562,6 +563,18 @@ export function stepToOthers(rt: ChatRuntime, chatId: string, messageId: string,
       const step = rt.store.viewSteps({ chat_id: chatId, turn_id: turnId }, [st], view ? { ...view, runner: false } : view)[0]
       if (step) rt.hub.publishOpen([id], { type: 'message.step', data: { chatId, messageId, step } })
     } catch (e) { rt.log.warn('a settled step not sent to a viewer', { err: e, chat: chatId }) }
+  }
+}
+
+
+/** The places of a shared-chat read, save or copy card (askSharedRead): at most three in the question, then "외 N곳",
+ * and the whole list under it as a detail (QA 0.47.1-dev: ~20 project paths in one block). */
+export function cardPlaces(places: readonly string[], L: Locale): { sources: string; details: ConfirmDetailT[] } {
+  if (places.length <= 3) return { sources: places.join(', '), details: [] }
+  const text = places.join('\n')
+  return {
+    sources: tr('sharedPlacesMore', L, { list: places.slice(0, 3).join(', '), n: String(places.length - 3) }),
+    details: [{ label: tr('sharedPlacesAll', L), text, ...(places.length > 6 ? { collapsedAt: places.slice(0, 6).join('\n').length } : {}) }],
   }
 }
 
@@ -1448,7 +1461,7 @@ export class TurnExec {
     const msgTime = (id: string) => (rt.db.query('SELECT created_at FROM messages WHERE id = ?').get(id) as { created_at: string } | null)?.created_at
     const withPeople = <T extends { id: string }>(items: T[], from: string | null): (T | PeoplePromptItem)[] => {
       let people: PeoplePromptItem[] = []
-      try { people = peopleForPrompt(rt, spec.chatId, spec.userId, this.sharedWithheld, { from, before: askedAt }) } catch (e) { rt.log.warn('people messages for the turn failed', { err: e, turn: this.id }) }
+      try { people = peopleForPrompt(rt, spec.chatId, spec.userId, this.sharedWithheld, { from, before: askedAt, hiddenFromSome: this.commentsHiddenFromSome() }) } catch (e) { rt.log.warn('people messages for the turn failed', { err: e, turn: this.id }) }
       // (outside content as another person's message on the branch is, below: what a turn writes after reading it carries
       // the mark, QA TC-326)
       if (people.some((x) => x.others)) { this.taint(); this.markOthersWords() }
@@ -1954,7 +1967,8 @@ export class TurnExec {
     let bareCall = bareCallRequest(userMsg.content, null, false)
     if (userMsg.reply_kind || userMsg.reply_quote) {
       try {
-        const q = quoteFor(rt.db, rt.store, spec.chatId, userMsg, spec.userId, (id) => this.sharedWithheld.has(id))
+        // (a shared chat: a quoted comment under an answer hidden from anyone here is withheld too, quoteForTrina)
+        const q = quoteForTrina(rt.db, rt.store, spec.chatId, userMsg, spec.userId, (id) => this.sharedWithheld.has(id), this.commentsHiddenFromSome())
         if (q) {
           const others = quoteOfOthers(rt.db, rt.store, spec.chatId, userMsg, spec.userId)
           if (others) { this.taint(); this.markOthersWords() }
@@ -1963,7 +1977,26 @@ export class TurnExec {
         }
       } catch (e) { rt.log.warn('reply quote for the turn failed', { err: e, turn: this.id }) }
     }
-    const answered = (quoteQ ? `${quoteQ}\n\n` : '') + (fromSearch ? `${fromSearch}\n\n` : '') + (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (sinceQ ? `${sinceQ}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (closedC ? `${closedC}\n\n` : '') + (movedQ ? `${movedQ}\n\n` : '') + (earlierQ ? `${earlierQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '') + (othersQ ? `${othersQ}\n\n` : '')
+    // threads in rooms that answers of this chat started (chat/answer-room-threads.ts): their replies, as this person may
+    // read them in the room now (none for someone not in that room), other people's words given as data
+    let threadsQ = ''
+    if (userMsg.parent_id && !this.restricted) {
+      try {
+        const answers = rt.store.pathTo(userMsg.parent_id).filter((m) => m.role === 'assistant').map((m) => m.id)
+        // a shared chat: her answer reaches everyone who sees it, so only what every one of them sees in that room
+        // (docs/decisions/20261126-shared-chat-everything.md); the asker's own chat: as they see it
+        const t = roomThreadsForPrompt(rt.ctx, spec.chatId, spec.userId, answers, this.sharedWithheld, (id) => labelName(rt.store, id), this.shared ? this.sharedAudience() : null)
+        if (t.block) {
+          threadsQ = t.block
+          // a room read, as room_read's: the chat counts as having read rooms (the later-change card), and the rooms go
+          // into its read scope (a wider audience later is asked about them)
+          this.markRoomsSeen()
+          addSources(rt.db, spec.chatId, t.seen.map((x): ReadSource => ({ type: 'room', id: x.roomId, fromSeq: x.fromSeq })))
+          if (t.others) { this.taint(); this.markOthersWords() }
+        }
+      } catch (e) { rt.log.warn('room threads for the turn failed', { err: e, turn: this.id }) }
+    }
+    const answered = (threadsQ ? `${threadsQ}\n\n` : '') + (quoteQ ? `${quoteQ}\n\n` : '') + (fromSearch ? `${fromSearch}\n\n` : '') + (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (sinceQ ? `${sinceQ}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (closedC ? `${closedC}\n\n` : '') + (movedQ ? `${movedQ}\n\n` : '') + (earlierQ ? `${earlierQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '') + (othersQ ? `${othersQ}\n\n` : '')
     // a message in another script than the one before it: answer in its language (chat/narration.ts, QA TC-7429)
     // ...or a quote above the person's own words (a ✦ side chat's room message): their words decide (QA TC-f1c-01)
     const switched = languageSwitchNote(typed, this.previousUserText(userMsg.parent_id)) ?? quoteLanguageNote(typed)
@@ -3617,6 +3650,25 @@ export class TurnExec {
   }
   get tainted(): boolean {
     return !!(this.rt.db.query('SELECT session_tainted FROM chats WHERE id = ?').get(this.spec.chatId) as { session_tainted: number } | null)?.session_tainted
+  }
+  /** A shared chat: the answers hidden from anyone who sees it now (her answer reaches all of them), so the comments
+   * under them are not given to her (docs/decisions/20261211-comments-under-answers.md). Read once per turn; a failure
+   * hides every comment under an answer (fails closed). */
+  private commentsHidden: ReadonlySet<string> | null = null
+  commentsHiddenFromSome(): ReadonlySet<string> {
+    if (this.commentsHidden) return this.commentsHidden
+    const out = new Set<string>()
+    if (this.shared) {
+      try {
+        const rules = this.rt.files.rules()
+        for (const uid of this.sharedAudience()) for (const id of withheldFrom(this.rt.db, rules, this.spec.chatId, uid)) out.add(id)
+      } catch (e) {
+        this.rt.log.warn('comments: who may see which answer failed', { err: e, turn: this.id })
+        for (const r of this.rt.db.query('SELECT answer_id a FROM chat_people_messages WHERE chat_id = ? AND answer_id IS NOT NULL').all(this.spec.chatId) as { a: string }[]) out.add(r.a)
+      }
+    }
+    this.commentsHidden = out
+    return out
   }
   /** A team chat room's content entered this chat (a room tool was called, chat/room-tools.ts): kept on the chat for
    * good (chats.rooms_seen: no new session, edited first message or restart clears it), and the session is tainted.
@@ -5448,6 +5500,7 @@ export class TurnExec {
     const L = this.spec.locale
     const labels = { mine: tr('sharedScopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L), chatText: tr('scopeChatText', L) }
     const places = [...new Set(missing.map((m) => sourceLabel(this.rt.db, m.source, this.spec.userId, labels, { ownNames: true, place: (p) => this.place(p) })))]
+    const { sources, details: placeDetails } = cardPlaces(places, L)
     const who = new Set(missing.flatMap((m) => m.missing))
     const copy = !skillUse && !save ? copyCardFiles(tool, input, L) : null
     const scheduled = this.spec.clientKind === 'schedule'
@@ -5458,8 +5511,9 @@ export class TurnExec {
       // a copy into this chat's work folder or its files: which files, and that everyone in the chat sees them there
       // (QA TC-6939: "wants to read your personal folder" read as the whole folder)
       question: copy
-        ? tr(copy.to === 'work' ? 'sharedCopyWorkConfirm' : 'sharedCopyChatConfirm', L, { sources: places.join(', '), files: copy.files, n: String(audience), m: String(who.size) })
-        : tr(skillUse ? 'sharedSkillConfirm' : save ? (SAVE_CARD_TOOLS[tool] === 'many' ? 'sharedSaveManyConfirm' : 'sharedSaveConfirm') : 'sharedReadConfirm', L, { sources: places.join(', '), n: String(audience), m: String(who.size) }),
+        ? tr(copy.to === 'work' ? 'sharedCopyWorkConfirm' : 'sharedCopyChatConfirm', L, { sources, files: copy.files, n: String(audience), m: String(who.size) })
+        : tr(skillUse ? 'sharedSkillConfirm' : save ? (SAVE_CARD_TOOLS[tool] === 'many' ? 'sharedSaveManyConfirm' : 'sharedSaveConfirm') : 'sharedReadConfirm', L, { sources, n: String(audience), m: String(who.size) }),
+      ...(placeDetails.length ? { details: placeDetails } : {}),
       options: [{ label: tr(save ? 'sharedSaveYes' : 'sharedReadYes', L), value: 'share' }, { label: tr(save ? 'sharedSaveNo' : 'sharedReadNo', L), value: 'skip' }], multiple: false, allowText: false,
       expiresAt: new Date(Date.now() + this.rt.askUserTimeoutMs()).toISOString(),
     } as TurnRequest & { options: { label: string; value: string }[] }, 'share')
@@ -5521,7 +5575,7 @@ export class TurnExec {
    * chat later and may not use the connection themselves does not see the answer. Changes at the service keep their
    * own cards (connections/tools.ts gate). null: go on.
    */
-  async confirmSharedConnection(c: { id: string; key: string; name: string; sources: ReadSource[]; bind?: string; browser?: true; notice?: OwnService; fresh?: true; /** false: the call brings nothing into the answer (terminal_files out: bytes go to a file, the AI reads none), so no read is recorded */ record?: false }): Promise<string | null> {
+  async confirmSharedConnection(c: { id: string; key: string; name: string; sources: ReadSource[]; bind?: string; browser?: true; notice?: NoticeKey; fresh?: true; /** false: the call brings nothing into the answer (terminal_files out: bytes go to a file, the AI reads none), so no read is recorded */ record?: false }): Promise<string | null> {
     if (!this.shared) return null
     // this answer saved a version of a chat file (everyone who sees the file opens it), so it never becomes one hidden
     // from people added later (noteSharedReads): said as it is, never "could not check" (QA TC-6962)
@@ -5683,7 +5737,7 @@ export class TurnExec {
   }
 
   /** The one notice and its audit row (counts, never who): one button, Continue. A guest among the people is said. */
-  private async askSharedConnection(c: { id: string; name: string; bind?: string; browser?: true; notice?: OwnService }, asked: readonly string[]): Promise<SharedDecision> {
+  private async askSharedConnection(c: { id: string; name: string; bind?: string; browser?: true; notice?: NoticeKey }, asked: readonly string[]): Promise<SharedDecision> {
     const L = this.spec.locale
     const scheduled = this.spec.clientKind === 'schedule'
     const name = c.name.replace(/\s+/g, ' ').trim().slice(0, 80)

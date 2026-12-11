@@ -47,8 +47,16 @@ export const CHANGE_ASK = re([
   `\\uBC14\\uAFD4${ASK_END}`, `\\uBCC0\\uACBD\\s?\\uD574${ASK_END}`,
   '\\b(?:change|switch|set|make|upgrade|downgrade|ubah|cambia)\\b', '\\u5909\\u66F4\\u3057\\u3066', '\\u6539\\u4E3A', '\\u6539\\u6210',
 ])
-/** the edit level in words: edit, editor, write, modify; 편집, 수정, 쓰기; ubah, editar, edición; 編集; 编辑 */
-export const EDIT_WORD = re(['\\b(?:edit|editor|editing|write|writer|modify|editar|edici\\u00F3n)\\b', '\\uD3B8\\uC9D1', '\\uC218\\uC815', '\\uC4F0\\uAE30', '\\u7DE8\\u96C6', '\\u7F16\\u8F91'])
+/** the edit level in words: edit, editor, modify; 편집, 수정; editar, edición; 編集; 编辑. "write", "writer" and 쓰기 only
+ * next to an access word (WRITE_ACCESS): "give Bob access to Archive so he can write the summary" asks for no edit level */
+export const EDIT_WORD = re(['\\b(?:edit|editor|editing|modify|editar|edici\\u00F3n)\\b', '\\uD3B8\\uC9D1', '\\uC218\\uC815', '\\u7DE8\\u96C6', '\\u7F16\\u8F91'])
+/** "write" as a level: write access / permission / rights / role / level, access or permission to write, (as a) writer;
+ * 쓰기 권한 */
+export const WRITE_ACCESS = re([
+  '\\b(?:write|writer)\\s+(?:access|permissions?|rights?|role|level|privileges?)\\b',
+  '\\b(?:access|permissions?|rights?|privileges?)\\s+(?:to|for)\\s+write\\b', '\\bas\\s+(?:an?\\s+)?writer\\b',
+  '\\uC4F0\\uAE30\\s?\\uAD8C\\uD55C',
+])
 /** the view level in words: view, viewer, read, see; 보기, 읽기, 열람; lihat, ver, lectura; 閲覧; 查看 */
 export const VIEW_WORD = re(['\\b(?:view|viewer|read|reader|see|lihat|ver|lectura|only)\\b', '\\uBCF4\\uAE30', '\\uC77D\\uAE30', '\\uC5F4\\uB78C', '\\u95B2\\u89A7', '\\u67E5\\u770B'])
 const ACCESS_ASK = re([ADD_ASK.source, REMOVE_ASK.source, CHANGE_ASK.source])
@@ -68,10 +76,59 @@ export function asksAccessChange(said: string): boolean {
 export function saysChange(said: string, action: 'add' | 'remove' | 'change', access?: 'view' | 'edit'): boolean {
   if (action === 'remove') return REMOVE_ASK.test(said)
   if (!(action === 'add' ? ADD_ASK : CHANGE_ASK).test(said)) return false
-  const edit = EDIT_WORD.test(said), view = VIEW_WORD.test(said)
+  const edit = EDIT_WORD.test(said) || WRITE_ACCESS.test(said), view = VIEW_WORD.test(said)
   if (access === 'edit') return edit && !view
   if (action === 'change' && !view) return false
   return !edit
+}
+
+type Kind = 'add' | 'remove' | 'change'
+const KIND_ASK: Record<Kind, RegExp> = { add: ADD_ASK, remove: REMOVE_ASK, change: CHANGE_ASK }
+/** words that leave someone out or turn the ask around: 빼고, 말고, 대신, 제외; instead of, except, rather than, not, but */
+const LEFT_OUT = re([
+  '\\uBE7C\\uACE0', '\\uBE7C\\uC8FC\\uACE0', '\\uB9D0\\uACE0', '\\uB300\\uC2E0', '\\uC81C\\uC678',
+  '\\b(?:instead|except|rather than|not|but|without|kecuali|selain|excepto|salvo|menos|sin)\\b',
+  '\\u4EE5\\u5916', '\\u306E\\u4EE3\\u308F\\u308A', '\\u9664\\u4E86', '\\u4E0D\\u8981', '\\u800C\\u4E0D\\u662F',
+])
+
+/**
+ * One kind of change, asked plainly (pure; the coordinator's rule after three review rounds of #1363): the person's
+ * words hold this action's request word and no word of another kind (an add with no remove or level word, a removal
+ * with no add or level word, a level change with neither), no word that leaves someone out or turns it around (빼고,
+ * 말고, 대신, instead of, except, not …), and, for an add or a level change, this level (saysChange). Anything mixed:
+ * the card.
+ */
+export function singleAsk(said: string, action: Kind, access?: 'view' | 'edit'): boolean {
+  if (!KIND_ASK[action].test(said)) return false
+  if ((Object.keys(KIND_ASK) as Kind[]).some((k) => k !== action && KIND_ASK[k].test(said))) return false
+  if (LEFT_OUT.test(said)) return false
+  return saysChange(said, action, access)
+}
+
+/** a place phrase: to / in / on / into / from / under X (not a level: "to edit"), X에 / X에서 (not 에게), ke / di / dari X,
+ * en X */
+const PLACE_PHRASE = /\b(?:to|in|on|into|from|under|inside|ke|di|dari|en)\s+(?!(?:edit|editor|editing|view|viewer|read|reader|write|writer|be|have|see|open|access|it|them|him|her)\b)\S|\S(?:\uC5D0\uC11C|\uC5D0(?!\uAC8C))(?=\s|$|[,.!?])/giu
+/** a quoted name: "…", “…”, '…', ‘…’, «…», 「…」, 『…』, `…` */
+const QUOTED = /"([^"\n]{1,200})"|\u201C([^\u201D\n]{1,200})\u201D|'([^'\n]{1,200})'|\u2018([^\u2019\n]{1,200})\u2019|\u00AB([^\u00BB\n]{1,200})\u00BB|\u300C([^\u300D\n]{1,200})\u300D|\u300E([^\u300F\n]{1,200})\u300F|`([^`\n]{1,200})`/gu
+/** a path of two parts or more */
+const PATH = /(?:[\p{L}\p{N}_.-]+\/)+[\p{L}\p{N}_.-]+/gu
+
+/**
+ * Does the message name one place only (pure)? Every quoted name that is a place (`isPlace`: a folder the person sees by
+ * that name) and every path in it is this place (`isThis`), and it has at most one place phrase ("to "Archive"",
+ * "Archive에"). Two places, more quoted names than this looks at, or a place this cannot tell: the card.
+ */
+export function onePlace(said: string, isThis: (text: string) => boolean, isPlace: (name: string) => boolean): boolean {
+  // (what could be a folder's name: a letter, no braces, colons or backslashes; each name once)
+  const quoted = new Map<string, string>()
+  for (const m of said.matchAll(QUOTED)) {
+    const name = m.slice(1).find((x) => x !== undefined)!.trim()
+    if (/\p{L}/u.test(name) && !/[{}:\\]/.test(name)) quoted.set(name, m[0])
+  }
+  if (quoted.size > 20) return false
+  for (const [name, text] of quoted) if (!isThis(text) && isPlace(name)) return false
+  for (const m of said.matchAll(PATH)) if (!isThis(m[0])) return false
+  return [...said.matchAll(PLACE_PHRASE)].length <= 1
 }
 
 export type ChangeExec = Pick<TurnExec, 'restricted' | 'templateRun' | 'spec' | 'rt' | 'shared' | 'otherAuthors' | 'roomsSeen'>

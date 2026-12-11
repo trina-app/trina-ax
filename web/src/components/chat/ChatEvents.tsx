@@ -23,7 +23,8 @@ export function useAudienceEvents(chatId: string | null, key: unknown): Audience
   useEffect(() => {
     if (!chatId) return
     let live = true
-    api.call(API.getChatAudience, { params: { id: chatId } }).then((a) => { if (live) setEvents(a.events ?? []) }, () => {})
+    // (the lines only: not the files list the Share dialog reads, files=0)
+    api.call(API.getChatAudience, { params: { id: chatId }, query: { files: '0' } }).then((a) => { if (live) setEvents(a.events ?? []) }, () => {})
     return () => { live = false }
   }, [chatId, key])
   return events

@@ -727,15 +727,28 @@ export function BatchCard({ cards, answerRunning = false }: { cards: (CardLike &
 
 /** A server card's question, with the part the server marks (AskUserRequest.placeTip: the wider-audience card's file
  * name) showing the whole place on hover (docs/decisions/20261122-widening-card-wording.md). */
-function QuestionText({ r }: { r: { question: string; placeTip?: { text: string; title: string } } }) {
+/** The question without a paragraph that only repeats a detail shown under it (the web address card: its address in
+ * the question, for apps that show no details, and again in the 주소 block with the marked parts: QA 0.47.1-dev, the
+ * address showed twice). A folded detail (`hidden`) is not shown, so the question keeps it. */
+export function questionShown(question: string, details?: readonly ConfirmDetail[]): string {
+  const shown = (details ?? []).filter((d) => !d.hidden).map((d) => d.text)
+  if (!shown.length) return question
+  const decode = (p: string) => { try { return decodeURIComponent(p) } catch { return p } }
+  const parts = question.split('\n\n')
+  const kept = parts.filter((p) => !shown.some((d) => d === p.trim() || d === decode(p.trim())))
+  return kept.length && kept.length < parts.length ? kept.join('\n\n') : question
+}
+
+function QuestionText({ r }: { r: { question: string; placeTip?: { text: string; title: string }; details?: ConfirmDetail[] } }) {
   const tip = r.placeTip
-  const at = tip ? r.question.indexOf(tip.text) : -1
-  if (!tip || at < 0) return <>{r.question}</>
+  const question = questionShown(r.question, r.details)
+  const at = tip ? question.indexOf(tip.text) : -1
+  if (!tip || at < 0) return <>{question}</>
   return (
     <>
-      {r.question.slice(0, at)}
+      {question.slice(0, at)}
       <span title={tip.title} className="underline decoration-dotted decoration-1 underline-offset-2" data-testid="ask-place">{tip.text}</span>
-      {r.question.slice(at + tip.text.length)}
+      {question.slice(at + tip.text.length)}
     </>
   )
 }

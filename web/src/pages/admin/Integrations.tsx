@@ -26,17 +26,18 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { SLACK, type DriveAdminStatus, type GoogleAppAdminStatus, type GoogleAppId, type GoogleAppView, type GoogleOwnAppStatus, type Group, type Integration, type IntegrationRequest, type IntegrationTemplate, type RequestableService, type SlackAdmin, type User } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
 import { connectionIconUrl } from '../../lib/connectionLogo'
-import { connectorFor, connectorHref, connectorLogo, connectorTeamApp, CONNECTORS, isConnected, servesAt, SLACK_ADMIN_PATH, SLACK_APP, slackLogo, teamAboutKey, type Connector } from '../../lib/connectors'
+import { connectorFor, connectorHref, connectorLogo, connectorTeamApp, CONNECTORS, isConnected, servesAt, serverAppMissing, serverAppOwn, SLACK_ADMIN_PATH, SLACK_APP, slackLogo, teamAboutKey, type Connector, type ServerAppsReady } from '../../lib/connectors'
 import { connectionRowStatus, covers, isEmptyAccess, NOBODY, onTeamServer, type RequestForm } from '../../lib/integrations'
 import { builtInLogo, builtInName, BUILT_IN_ORDER, fits, isGoogleApp, type BuiltInId } from '../../lib/googleApps'
-import { useT } from '../../i18n'
+import { useLocale, useT } from '../../i18n'
 import { isOwner, useMeStrict } from '../../store/session'
 import { reloadAsked } from '../../store/live'
 import { Badge, EmptyState, useMediaQuery } from '../../components/ui'
-import { ConnectorRow, ConnectorsHeader, DiscoverCard, DISCOVER_FIRST, goToSection, matchesQuery, sectionTitleCls, SplitAction, useSectionIds, type DiscoverItem, type RowStatus } from '../../components/integrations/ConnectorsView'
+import { ConnectorRow, ConnectorsHeader, DiscoverCard, DISCOVER_FIRST, goToSection, matchesQuery, sectionTitleCls, SplitAction, twinLines, useSectionIds, type DiscoverItem, type RowStatus } from '../../components/integrations/ConnectorsView'
 import { driveAdminLine, driveAdminOn, DriveSetupDialog } from '../../components/integrations/DriveConnector'
 import { googleAppAdminLine, googleAppAdminOn, GoogleAppSetupDialog } from '../../components/integrations/GoogleAppAdmin'
 import { DriveAdminPage, GoogleAppAdminPage } from '../../components/integrations/GoogleAdminPage'
+import { Note } from '../../components/integrations/GoogleAppConnector'
 import { IntegrationDialog } from '../../components/integrations/IntegrationDialog'
 import { RequestDialog, RequestRow, requestFormOf, shownRequests, useTeamRequests } from '../../components/integrations/RequestDialog'
 import { useIntegrationActions } from '../../components/integrations/IntegrationRow'
@@ -49,8 +50,9 @@ import { MemberAsks, useMemberAsks } from '../../components/integrations/MemberA
 import AdminSlack from './Slack'
 import { showSlackCard, slackAdded, slackView, useSlackRecheck } from '../../lib/slackState'
 import { useAdminGroups, useAdminUsers } from '../../store/adminPeople'
+import { CLI_ADD_PATH, CLI_PATH, TeamCliAddPage, TeamCliPage, TeamCliSection, useTeamCli } from '../../components/integrations/TeamCliAdmin'
 
-type Open = { kind: 'drive' } | { kind: 'gapp'; id: GoogleAppId } | { kind: 'slack' } | { kind: 'listed'; c: Connector } | { kind: 'team'; id: string }
+type Open = { kind: 'drive' } | { kind: 'gapp'; id: GoogleAppId } | { kind: 'slack' } | { kind: 'listed'; c: Connector } | { kind: 'team'; id: string } | { kind: 'cliAdd' } | { kind: 'cli'; id: string }
 
 /** Slack's row on the right: added (on, connecting, off, a problem or a connection that does not come), or removed in
  * Slack (Reconnect: Add to Slack again). The same reading as Slack's page (lib/slackState.ts). */
@@ -58,10 +60,20 @@ export const slackRowStatus = (s: SlackAdmin): RowStatus => slackView(s).row
 
 export default function AdminIntegrations() {
   const t = useT()
+  const locale = useLocale()
   const me = useMeStrict()
-  const state = useLoad(async () => (await api.call(API.listTeamIntegrations)).items)
+  // whether this server holds the app GitHub and Microsoft 365 sign in through (read with the list): without it they
+  // connect only with the company's own app, which the dialog asks for (issue #733)
+  const [serverApps, setServerApps] = useState<ServerAppsReady | null>(null)
+  const state = useLoad(async () => {
+    const r = await api.call(API.listTeamIntegrations)
+    setServerApps({ github: r.github, microsoft: r.microsoft })
+    return r.items
+  })
   const groups = useAdminGroups()
   const users = useAdminUsers()
+  // the team's CLI tools (components/integrations/TeamCliAdmin.tsx): their section, add page and tool pages
+  const cli = useTeamCli()
   // an older server has no templates: the page works without them
   const templates = useLoad(async () => { try { return (await api.call(API.listTeamIntegrationTemplates)).items } catch { return [] as IntegrationTemplate[] } })
   // toList: opened from Discover or while a connector's page is open; once added, the page shows the list with it
@@ -111,18 +123,21 @@ export default function AdminIntegrations() {
       : isGoogleApp(sub) ? { kind: 'gapp', id: sub }
         : sub === SLACK_APP.id ? { kind: 'slack' }
         : sub === 'mcp' ? (item ? { kind: 'team', id: item } : null)
+        : sub === 'cli' ? (item === 'add' ? { kind: 'cliAdd' } : item ? { kind: 'cli', id: item } : null)
           : (() => { const c = CONNECTORS.find((x) => x.id === sub); return c ? { kind: 'listed' as const, c } : null })()
-  const pathOf = (o: Open) => (o.kind === 'drive' ? '/admin/connectors/google-drive' : o.kind === 'gapp' ? `/admin/connectors/${o.id}` : o.kind === 'slack' ? SLACK_ADMIN_PATH : o.kind === 'listed' ? `/admin/connectors/${o.c.id}` : `/admin/connectors/mcp/${o.id}`)
+  const pathOf = (o: Open) => (o.kind === 'drive' ? '/admin/connectors/google-drive' : o.kind === 'gapp' ? `/admin/connectors/${o.id}` : o.kind === 'slack' ? SLACK_ADMIN_PATH : o.kind === 'listed' ? `/admin/connectors/${o.c.id}` : o.kind === 'cliAdd' ? CLI_ADD_PATH : o.kind === 'cli' ? `${CLI_PATH}/${o.id}` : `/admin/connectors/mcp/${o.id}`)
   const setOpen = (o: Open | null) => {
     if (!o) { if (sub) upTo('/admin/connectors'); return }
     navigate(pathOf(o))
   }
   // an address of a connector this page does not know (a typo, an old link), or a team connection that is gone: the list
-  const teamGone = open?.kind === 'team' && !!state.data && !state.data.some((i) => i.id === open.id)
+  const teamGone = (open?.kind === 'team' && !!state.data && !state.data.some((i) => i.id === open.id)) || (open?.kind === 'cli' && !!cli.data && !cli.data.tools.some((x) => x.id === open.id))
   useEffect(() => { if ((sub && !open) || teamGone) navigate('/admin/connectors', { replace: true }) }, [sub, open, teamGone, navigate])
   // the phone's bar names the connector whose page this is
   const teamOpen = open?.kind === 'team' ? state.data?.find((i) => i.id === open.id) : undefined
-  useAdminBar(open ? (open.kind === 'drive' || open.kind === 'gapp' ? builtInName(open.kind === 'drive' ? 'google-drive' : open.id) : open.kind === 'slack' ? SLACK_APP.name : open.kind === 'listed' ? open.c.name : teamOpen?.name ?? '') : null)
+  const cliOpen = open?.kind === 'cli' ? cli.data?.tools.find((x) => x.id === open.id) : undefined
+  useAdminBar(open ? (open.kind === 'drive' || open.kind === 'gapp' ? builtInName(open.kind === 'drive' ? 'google-drive' : open.id) : open.kind === 'slack' ? SLACK_APP.name : open.kind === 'listed' ? open.c.name
+    : open.kind === 'cliAdd' ? t('teamCli.add') : open.kind === 'cli' ? cliOpen?.name ?? '' : teamOpen?.name ?? '') : null)
   const requests = useTeamRequests()
   // what members asked to have added (QA TC-133), read again when the team's list changes
   const memberAsks = useMemberAsks(state.data?.length)
@@ -177,6 +192,8 @@ export default function AdminIntegrations() {
     <>
       <ConnectorsHeader
         title={t('admin.integrations')}
+        // the CLI tools' pages are not part of the list the search narrows
+        noSearch={open?.kind === 'cli' || open?.kind === 'cliAdd'}
         query={query}
         onQuery={(q) => { setQuery(q); setOpen(null) }}
         // a phone: adding a service by its address (kind, sign-in, headers) is a computer's job; Discover's line says so
@@ -190,6 +207,8 @@ export default function AdminIntegrations() {
       {open?.kind === 'slack' ? <AdminSlack onChange={(st) => slack.setData(st)} /> : <Loadable state={state}>
         {(list) => {
           const tpls = templates.data ?? []
+          // two team connections of one name: a line under each says which is which
+          const twinLine = twinLines(list, t, locale)
           const d = drive.data
           if (open?.kind === 'drive' && d) return <DriveAdminPage status={d} onSetUp={() => setDriveSetup(true)} onStatus={(st) => drive.setData(st)} ownApp={ownAppProps} />
           const gs = open?.kind === 'gapp' ? gapps.data?.find((x) => x.id === open.id) : undefined
@@ -231,10 +250,19 @@ export default function AdminIntegrations() {
                     ]} />
                   )
                 )}
+                // this page is where it is set up: the note names the same route as the dialog (its own app, by client
+                // ID and secret), not "Admin › Connected apps"
+                status={!have && serverAppMissing(c, serverApps) ? <Note testId={`connector-${c.id === 'github' ? 'github' : 'microsoft'}-not-set-up`}>{t('connectors.serverAppMissing.here', { name: c.name, app: serverAppOwn(c)?.app ?? c.name })}</Note> : undefined}
                 about={t(teamAboutKey(c), { name: c.name })} />
             )
           }
           if (open?.kind === 'team') return teamOpen ? teamPage(teamOpen) : null
+          if (open?.kind === 'cliAdd') {
+            const want = new URLSearchParams(window.location.search).get('tool')
+            return <TeamCliAddPage cli={cli} groups={groups.data ?? []} users={users.data ?? []} me={person} initial={want === 'gh' || want === 'wrangler' || want === 'supabase' ? want : null}
+              onAdded={(x) => { cli.replace(x); navigate(`${CLI_PATH}/${x.id}`) }} />
+          }
+          if (open?.kind === 'cli') return <TeamCliPage cli={cli} id={open.id} groups={groups.data ?? []} users={users.data ?? []} me={person} />
 
           const q = query.trim()
           // Google Drive and the Google apps this server knows: on (set up: everyone may connect their own; Connected) or
@@ -268,7 +296,7 @@ export default function AdminIntegrations() {
             ...list.filter((i) => matchesQuery(i, query)).map((i) => {
               const c = connectorFor(i.url)
               return { name: i.name, row: (
-                <ConnectorRow key={i.id} id={i.id} logo={c ? connectorLogo(c) : connectionIconUrl(i)} name={i.name} note={accessWarning(i)} testId="team-connection"
+                <ConnectorRow key={i.id} id={i.id} logo={c ? connectorLogo(c) : connectionIconUrl(i)} name={i.name} line={twinLine(i)} note={accessWarning(i)} testId="team-connection"
                   status={connectionRowStatus(i)}
                   onOpen={() => setOpen({ kind: 'team', id: i.id })} />
               ) }
@@ -290,7 +318,7 @@ export default function AdminIntegrations() {
           setupFirst.current = [...builtIns.filter((b) => !b.on), ...slackCard].map((b) => ({ id: b.id, name: b.name, logo: b.logo, onPick: b.onAdd }))
           const cards = [...builtIns.filter((b) => !b.on), ...slackCard, ...listed].filter((c) => fits(q, c.name, c.line))
           const shownCards = q || all ? cards : cards.slice(0, DISCOVER_FIRST)
-          if (q && !connected && !cards.length) return <EmptyState title={t('integrations.noMatch', { q })} />
+          if (q && !connected && !cards.length && !cli.data?.tools.some((x) => x.name.toLowerCase().includes(q.toLowerCase()))) return <EmptyState title={t('integrations.noMatch', { q })} />
           return (
             <div className="space-y-8 pb-10">
               {!q && <MemberAsks asks={memberAsks} onAdd={addAsked} />}
@@ -311,6 +339,8 @@ export default function AdminIntegrations() {
                   )}
                 </section>
               )}
+              {/* the team's CLI tools: their own short section, after what is connected */}
+              <TeamCliSection cli={cli} groups={groups.data ?? []} users={users.data ?? []} q={q} onOpen={(id) => setOpen({ kind: 'cli', id })} onAdd={() => setOpen({ kind: 'cliAdd' })} />
               {cards.length > 0 && (
                 <section aria-labelledby={ids.discover} data-testid="connector-discover">
                   <div className="mb-1 flex items-center gap-2">
@@ -362,7 +392,9 @@ export default function AdminIntegrations() {
           others={dialog.pick ? setupFirst.current : undefined}
           choices={dialog.pick ? CONNECTORS.filter((c) => !isConnected(c, [...(state.data ?? []), ...(templates.data ?? [])].map((i) => i.url))) : undefined}
           startAs={dialog.startAs}
+          serverApps={serverApps}
           onClose={() => setDialog(null)}
+          onOpenExisting={(id) => { setDialog(null); setOpen({ kind: 'team', id }) }}
           onSavedTemplate={() => {
             const made = !dialog.template
             setDialog(null)

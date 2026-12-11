@@ -322,7 +322,8 @@ test('folder Share dialog: narrowing a folder with files shared by link offers "
   expect(await sent()).toBe(false)
   expect(await bobHasIt()).toBe(true)
   // (the "Saved." toast would cover the line in the phone's shots)
-  await page.getByTestId('toast').getByRole('button', { name: t['common.close'] }).click()
+  // (a plain notice has no ✕: a tap on it puts it away; one with an action keeps its ✕)
+  { const toast = page.getByTestId('toast'); const close = toast.getByTestId('toast-close'); await ((await close.count()) ? close.click() : toast.click()) }
   await expect(page.getByTestId('toast')).toHaveCount(0)
 
   // Bob removed: a new change, no confirm step (the dialog's footer says what will happen); the box shows ticked again;

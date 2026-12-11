@@ -62,8 +62,8 @@ describe('the page', () => {
       expect(page).toContain('1:1·그룹 대화에 보낸 메시지와 파일(내 이름으로 남아요)')
       // TC-1920: a chat shared with people by name goes with the account (auth/sweeper.ts purges every chat with no
       // shared_at); only a shared project chat stays
-      expect(page).toContain('사람이나 부서에 공유한 대화')
-      expect(page).toContain('프로젝트에 공유한 대화')
+      expect(page).toContain('사람이나 부서에 공유한 채팅')
+      expect(page).toContain('프로젝트에 공유한 채팅')
       expect(page).toContain('팀 활동 기록에 남는 삭제 기록(30일)')
       expect(page).toContain('최대 8주')
       expect(m.container.querySelectorAll('button').length).toBe(1)

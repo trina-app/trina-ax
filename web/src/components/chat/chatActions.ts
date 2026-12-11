@@ -361,7 +361,7 @@ const DELETE_NAMES = 3
 /** The people and groups a chat I shared is shared with, by name (not me). [] when the list can't be read. */
 async function othersIn(chatId: string, me: string): Promise<string[]> {
   try {
-    const a = await api.call(API.getChatAudience, { params: { id: chatId } })
+    const a = await api.call(API.getChatAudience, { params: { id: chatId }, query: { files: '0' } })
     return a.subjects.filter((x) => !(x.subjectType === 'user' && x.subjectId === me) && !x.inactive).map((x) => x.name)
   } catch { return [] }
 }

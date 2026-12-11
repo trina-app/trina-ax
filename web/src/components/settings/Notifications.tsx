@@ -109,9 +109,12 @@ export const serviceSetupLink = (service: NonNullable<InboxNotification['service
  * see it; "누군가" and "프로젝트" for the part the server leaves out. */
 export function projectJoinedText(j: NonNullable<InboxNotification['projectJoined']>, t: T): string {
   // I was the one let in (QA TC-r2u-03): who added me, and the project while I see it
+  // (a project I no longer see: its name as I was let in, QA 12-11; who added me while their account is there)
   if (j.you) {
-    if (j.by && j.project) return t('notifications.event.project.addedYouBy', { name: j.by, project: j.project.name })
-    if (j.project) return t('notifications.event.project.addedYouProject', { project: j.project.name })
+    const project = j.project?.name ?? j.projectName
+    if (j.by && project) return t('notifications.event.project.addedYouBy', { name: j.by, project })
+    if (project) return t('notifications.event.project.addedYouProject', { project })
+    if (j.by) return t('notifications.event.project.addedYouByName', { name: j.by })
     return t('notifications.event.project.addedYou')
   }
   if (j.name && j.project) return t('notifications.event.project.joinedNamed', { name: j.name, project: j.project.name })

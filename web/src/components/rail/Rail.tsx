@@ -127,12 +127,8 @@ function Mark({ mark, item }: { mark: RailMark; item: RailItem }) {
   if (!mark) return null
   const at = 'absolute -top-1 right-0'
   const testId = `rail-${item}-mark`
-  if (mark.kind === 'ask')
-    return (
-      <span aria-hidden className={clsx(at, 'min-w-4 rounded-full bg-warn px-1 text-center text-nano leading-4 font-bold text-canvas')} data-testid={testId} data-mark="ask">
-        ?
-      </span>
-    )
+  // waiting on my answer: the standard dot in amber, as the phone's 트리나 tab (a "?" was unclear: QA 12-11)
+  if (mark.kind === 'ask') return <span aria-hidden className={clsx(at, 'right-1.5 size-2 rounded-full bg-warn')} data-testid={testId} data-mark="ask" />
   if (mark.kind === 'dot') return <span aria-hidden className={clsx(at, 'right-1.5 size-2 rounded-full bg-accent')} data-testid={testId} data-mark="dot" />
   return (
     <span aria-hidden className={clsx(at, 'min-w-4 rounded-full bg-accent px-1 text-center text-nano leading-4 font-medium text-accent-ink')} data-testid={testId} data-mark="count" data-n={mark.n}>
@@ -147,7 +143,8 @@ function MarkWords({ mark, item }: { mark: RailMark; item: RailItem }) {
   if (!mark) return null
   const words =
     mark.kind === 'ask' ? (item === 'ai' ? t('rail.aiWaiting', { ai: aiName(t) }) : t('marker.card'))
-    : mark.kind === 'dot' ? t('marker.new')
+    // (알림's dot: unread notices that do not call me, never "a new answer" nor a number: QA 12-11)
+    : mark.kind === 'dot' ? t(item === 'activity' ? 'feed.otherUnread' : 'marker.new')
     : item === 'chats' ? t('rail.unreadRooms', { n: mark.n }) : item === 'projects' ? t('rail.unreadProjects', { n: mark.n }) : t('feed.callsUnread', { count: mark.n })
   return <span className="sr-only" data-testid={`rail-${item}-mark-words`}>, {words}</span>
 }

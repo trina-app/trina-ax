@@ -1256,8 +1256,9 @@ export const SECRET_PLACES: readonly string[] = [
 ]
 
 /** file names that hold secrets wherever they are: `.env` and `.env.*` (not the examples), credentials, keys and
- * certificates with their private part, ssh keys, password files */
-const SECRET_NAME = /^(\.env(\.(?!(example|sample|template|dist|defaults)$)[^/]*)?|(.*[._-])?credentials(?!.*\.(ts|tsx|js|jsx|mjs|cjs|py|rb|go|rs|java|kt|swift|cs|php|md|mdx|html|css|scss|map|br|gz|snap|sql|sh|ps1|svg|png|jpg|webp|lock)$)([._-].*)?|id_(rsa|ed25519|ecdsa|dsa|ecdsa_sk|ed25519_sk)([._-].*)?|\.netrc|_netrc|\.git-credentials|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|secrets?\.(json|ya?ml|toml|env)|\.dev\.vars|credential\.json|service[-_]?account.*\.json|.*sa[-_]key.*\.json|credentials\w*\.(json|ya?ml|toml|ini|csv|xml|txt|env|key|enc)|.*\.tfvars(\.json)?|terraform\.tfstate.*|.*\.(pem|key|p12|pfx|keystore|jks|kdbx|ppk|asc|gpg))$/i
+ * certificates with their private part, ssh keys, password files, OAuth client files and saved tokens (`client_secret_*.json`,
+ * `token.json`, a Firebase `<project>-firebase-adminsdk-*.json`; the data files only, not code named so) */
+const SECRET_NAME = /^(\.env(\.(?!(example|sample|template|dist|defaults)$)[^/]*)?|(.*[._-])?credentials(?!.*\.(ts|tsx|js|jsx|mjs|cjs|py|rb|go|rs|java|kt|swift|cs|php|md|mdx|html|css|scss|map|br|gz|snap|sql|sh|ps1|svg|png|jpg|webp|lock)$)([._-].*)?|id_(rsa|ed25519|ecdsa|dsa|ecdsa_sk|ed25519_sk)([._-].*)?|\.netrc|_netrc|\.git-credentials|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|secrets?\.(json|ya?ml|toml|env)|\.dev\.vars|credential\.json|service[-_]?account.*\.json|.*firebase-adminsdk.*\.json|client_secret.*\.json|token\.json|.*sa[-_]key.*\.json|credentials\w*\.(json|ya?ml|toml|ini|csv|xml|txt|env|key|enc)|.*\.tfvars(\.json)?|terraform\.tfstate.*|.*\.(pem|key|p12|pfx|keystore|jks|kdbx|ppk|asc|gpg))$/i
 
 const slashes = (p: string) => p.replace(/\\/g, '/')
 const fold = (p: string) => slashes(p).toLowerCase().replace(/\/+$/, '')

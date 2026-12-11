@@ -11,7 +11,7 @@ import { formatSize } from '../lib/format'
 import { workReadReason } from '../lib/workFiles'
 import { useFolderWords } from '../lib/folderLabels'
 import { baseName } from '../lib/paths'
-import { cancelUpload, uploadFile, uploadLabel } from '../lib/upload'
+import { cancelUpload, uploadErrorText, uploadFile, uploadLabel } from '../lib/upload'
 import { FromCloudLine } from './FromCloud'
 import { useLocale, useT } from '../i18n'
 import { Button, IconButton, ProgressBar } from './ui'
@@ -134,7 +134,7 @@ function FolderRow({ item, here }: { item: Run; here: string }) {
     if (f.local === 'unreadable') return t('files.folderUpload.unreadable')
     if (f.local === 'tooLarge') return t('files.folderUpload.tooLarge', { size: formatSize(fileMax(), locale) })
     if (f.local) return t(`files.name.${f.local}`)
-    return errorText(f.error, locale, t('error.network'))
+    return uploadErrorText(f.error, locale)
   }
   const close = () => {
     remove(run.id)

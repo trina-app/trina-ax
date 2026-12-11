@@ -172,7 +172,7 @@ export function readChatNotices(ctx: AppContext, userId: string, chatId: string)
  * `notice`). `mentions`: who the message mentions (kept by the send: people who see the chat now). Never throws: the
  * message is saved whether or not it is told.
  */
-function note(ctx: AppContext, chat: ChatIds, source: { table: 'chat_message_notices' | 'chat_people_notices'; id: string }, by: string, how: Kind | 'scheduled', mentions: readonly string[] = []): Map<string, Ring> {
+function note(ctx: AppContext, chat: ChatIds, source: { table: 'chat_message_notices' | 'chat_people_notices'; id: string }, by: string, how: Kind | 'scheduled', mentions: readonly string[] = [], under: string | null = null): Map<string, Ring> {
   // a scheduled run's answer (AB4): told as a main message is (its row kind 'message': the number, a push, the ring), with
   // the hidden-answer check of an answer, and no person as its writer (it is Trina's; the push says "a new message")
   const kind: Kind = how === 'answer' ? 'answer' : 'message'
@@ -195,7 +195,9 @@ function note(ctx: AppContext, chat: ChatIds, source: { table: 'chat_message_not
     const slack = slackDeliveryFor(db, ids.filter((id) => active.has(id)))
     // an answer: who this one answer is hidden from, worked out before the write transaction from its own branch only
     // (shared-answers.ts answerHiddenFrom), never held inside the write
-    const hiddenFrom = answer ? answerHiddenFrom(db, ctx.files, chat.id, source.id, ids.filter((uid) => active.has(uid))) : new Set<string>()
+    // a comment under an answer (docs/decisions/20261211-comments-under-answers.md): nobody that answer is hidden from
+    // hears of it (the comment is about what they cannot see)
+    const hiddenFrom = answer || under ? answerHiddenFrom(db, ctx.files, chat.id, answer ? source.id : under!, ids.filter((uid) => active.has(uid))) : new Set<string>()
     const tz = teamTimeZone(db), now = Date.now(), at = new Date(now).toISOString()
     const mentioned = new Set(mentions)
     const insert = db.query(`INSERT INTO ${source.table} (id, user_id, event_type, source_id, chat_id, by_user, kind, created_at, suppressed, quiet, mention)
@@ -253,8 +255,8 @@ export function noteSharedMessage(ctx: AppContext, chat: ChatIds, messageId: str
 }
 
 /** A people message (chat/people-messages.ts sendPeople, after the sender read the chat). */
-export function notePeopleMessage(ctx: AppContext, chat: ChatIds, peopleId: string, by: string, mentions: readonly string[]): Map<string, Ring> {
-  return note(ctx, chat, { table: 'chat_people_notices', id: peopleId }, by, 'message', mentions)
+export function notePeopleMessage(ctx: AppContext, chat: ChatIds, peopleId: string, by: string, mentions: readonly string[], answerId: string | null = null): Map<string, Ring> {
+  return note(ctx, chat, { table: 'chat_people_notices', id: peopleId }, by, 'message', mentions, answerId)
 }
 
 /** Trina's finished answer to `asker` (turn.ts announceEnd, before its chat.updated): the unread mark for the others.

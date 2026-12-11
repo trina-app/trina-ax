@@ -13,7 +13,7 @@ import { reactionWho } from '../lib/rooms'
 import { useMe } from '../store/session'
 import { usePeople } from '../store/people'
 import { useProjectPage } from '../store/projectPage'
-import { Avatar } from './Avatar'
+import { Avatar, type AvatarUser } from './Avatar'
 import { FaceStack, FACES_MAX } from './FaceStack'
 import { GuestTagFor } from './GuestTag'
 
@@ -56,7 +56,7 @@ export function useProjectPeople(p: Pick<Project, 'id' | 'folderPath' | 'inTrash
 }
 
 /** "Mina, Sam, Jo 외 2명": the names a stack's faces stand for, in words */
-export function peopleNames(t: ReturnType<typeof useT>, people: readonly ProjectPerson[]): string {
+export function peopleNames(t: ReturnType<typeof useT>, people: readonly AvatarUser[]): string {
   return reactionWho({ count: people.length, users: people.slice(0, FACES_MAX) }, { sep: t('rooms.nameSep'), more: (list, n) => t('rooms.groupNamesMore', { names: list, n }) })
 }
 
@@ -66,7 +66,7 @@ export function peopleNames(t: ReturnType<typeof useT>, people: readonly Project
  * one button that opens the members dialog, read out as "멤버: Mina, Sam 외 3명"; without it they are only a picture
  * beside words that say how many (the 멤버 line). Nothing for nobody.
  */
-export function PeopleStack({ people: all, onOpen, testId, here }: { people: readonly ProjectPerson[]; onOpen?: () => void; testId: string; here?: readonly { id: string }[] | null }) {
+export function PeopleStack({ people: all, onOpen, testId, here }: { people: readonly AvatarUser[]; onOpen?: () => void; testId: string; here?: readonly { id: string }[] | null }) {
   const t = useT()
   if (!all.length) return null
   const ids = new Set((here ?? []).map((p) => p.id))

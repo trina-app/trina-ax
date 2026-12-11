@@ -152,7 +152,7 @@ test.describe('820 touch tablet', () => {
 test.describe('1440', () => {
   test.use({ viewport: { width: 1440, height: 900 } })
 
-  test('a shared chat\'s 답장 and a room\'s thread button keep their own icons; copy says the same words', async ({ page }) => {
+  test('a shared chat\'s 댓글 달기 and a room\'s thread button keep their own icons; copy says the same words', async ({ page }) => {
     await reset(page)
     await signIn(page)
     const { chatId, answerId } = await chatWithAnswer(page, true)
@@ -161,8 +161,8 @@ test.describe('1440', () => {
     await page.goto(`/c/${chatId}`)
     const answer = page.locator(`[data-message-id="${answerId}"]`)
     await answer.hover()
-    const chatIcon = await answer.getByTestId('answer-reply').locator('svg').getAttribute('class')
-    expect(chatIcon).toContain('lucide-reply')
+    const chatIcon = await answer.getByTestId('comment-add').locator('svg').getAttribute('class')
+    expect(chatIcon).toContain('lucide-message-circle')
     // copy on the row: ✓ and the shared words
     const copy = answer.getByRole('button', { name: '답변 복사' })
     await copy.click()

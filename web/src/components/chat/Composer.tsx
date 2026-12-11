@@ -15,9 +15,9 @@
 // The box is one frame, as AI apps have it (QA TC-1400): the text on top and one row under it inside the frame
 // (ComposerToolbar: + · the box's choices … the engine picker · mic · send). Nothing of it sits under the frame but the
 // computer's note. The engine picker is for people who may choose one, when two or more engines are switched on or the
-// one engine has two or more models (EngineMenu showsEnginePicker, AP-032). Below 768px a box with nothing more than + and send (no picker, no choices, not Home's
-// `card`, QA TC-391) is a room's box in one line (rooms/RoomComposer.tsx): + on the left, the mic and a round send on the
-// right.
+// one engine has two or more models (EngineMenu showsEnginePicker, AP-032). Below 768px too, in every AI chat box
+// (private, shared, project chats and Home): one box for every kind of chat (phone review 12-11; a private chat's plain
+// box was one line before, as a room's is, rooms/RoomComposer.tsx, and cut its placeholder).
 // Voice input (lib/useVoiceInput.ts, components/VoiceBar.tsx): the mic in the box right before send (as in ChatGPT's
 // box), holding Space in the box on a computer, or a finger held on the mic; the words go to the end of the box, never
 // sent by themselves.
@@ -34,11 +34,16 @@
 // caret at its end, so what they type or paste next follows it (a caret left at the start put a pasted text before
 // "/humanizer …" and broke the command). A request that needs the person's own text after it (`waitsFor`) is not sent
 // alone: send waits and a quiet line under the box says what to add.
+// Where the caller takes them (`sendWhileUploading`: an AI chat's box, a new chat's, a chat's comments), Send works while
+// files from this computer are still uploading, as in Slack (docs/decisions/20261210-send-while-uploading.md): the
+// message goes into the chat at once with those files' progress, the box is empty again, and the message is posted once
+// they are up (`onSend`'s `uploads`; store/chats.ts, store/peopleMessages.ts). A team file being attached (a quick check)
+// is still waited for.
 import { draftBaseKey, prefilled, type Provenance } from '../../lib/provenance'
 import clsx from 'clsx'
 import { Hourglass, Zap } from 'lucide-react'
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
-import { isUuid7, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, nearestEffort, type Attachment, type Effort, type EngineId, type ReplyQuote, type UserRef } from '@mycel/shared/api'
+import { isUuid7, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, nearestEffort, type Attachment, type Effort, type EngineId, type UserRef } from '@mycel/shared/api'
 import { errorText, isApiError, isConnectionError } from '../../lib/api'
 import { textOverLimit } from '../../lib/longPaste'
 import { waitForUpdate, waitsForUpdate } from '../../lib/serverUpdating'
@@ -67,15 +72,12 @@ import { mentionTokenClass } from '../rooms/useMentionMenu'
 import { fromWire } from '../../lib/roomRefs'
 import { AttachMenu } from '../composer/AttachMenu'
 import { ComposerField } from '../composer/ComposerField'
-import { ComposerShell, fieldPad } from '../composer/ComposerShell'
+import { ComposerShell } from '../composer/ComposerShell'
 import { composerHint } from '../composer/hint'
 import type { Unsent } from '../composer/ComposerNotices'
 import { AutoModePill, autoModeSaved } from './AutoModePill'
 import { useDemoOut } from '../../store/demo'
 import { desktop } from '../../lib/desktop'
-import { aiName } from '../../lib/tabs'
-import { callsAi } from '@mycel/shared'
-import { AiCallButton, AiCallCue, ReplyChip } from './GroupChat'
 import { useChatMentionMenu } from './ChatMentionMenu'
 
 /** effort: the depth (빠르게 · 보통 · 꼼꼼하게); undefined / null = not chosen (the person's or the team's default) */
@@ -84,11 +86,11 @@ export interface EngineChoice { engine: EngineId | undefined; model: string | nu
  * `request`; the person's own message taken back: '').
  */
 export interface ComposerHandle { prepareDraft: (request: string, base?: string) => void; focus: () => void }
-/** A shared chat as a group chat (docs/decisions/20261210-group-chat-at-only.md): "@Trina" in the text sends it to her,
- * anything else goes to people. `ai`: Trina may be called here (a guest whose AI is off writes to people only: no
- * "@Trina" in the list, no ✦ button); the message a reply quotes (its chip above the text); who "@" may mention (the
- * people who see the chat now). */
-export interface ComposerGroup { ai: boolean; replyTo: ReplyQuote | null; onCancelReply: () => void; people: readonly UserRef[]; meId: string }
+/** A shared chat (docs/decisions/20261211-comments-under-answers.md): who "@" may mention (the people who see the chat
+ * now; a mention makes their notice), and, for a comment box (`comment`: under an answer, on the chat, a guest whose AI
+ * is off), that it goes to the people at once with its own placeholder. Without `comment` the box asks Trina, as in any
+ * chat. `above`: a line above the text (the chatter hint) */
+export interface ComposerGroup { people: readonly UserRef[]; meId: string; comment?: boolean; placeholder?: string; above?: (text: string, clear: () => void) => ReactNode }
 
 
 export default function Composer({
@@ -119,11 +121,11 @@ export default function Composer({
   waitsFor,
   blocked,
   blockedAction,
-  card,
   tools,
   aiBand = false,
   reportBox = false,
   group,
+  sendWhileUploading = false,
 }: {
   ref?: Ref<ComposerHandle>
   /** chat id, or "new" / "project:<id>" for a chat not created yet */
@@ -136,7 +138,13 @@ export default function Composer({
   /** `provenance`: what of `text` the app put in the box (lib/provenance.ts). `plain`: the same message as people read
    * it, without the AI's tokens (a "#" room by its name as the box shows it, a skill chip by its title): what a group
    * chat sends to people (pages/Chat.tsx onBoxSend) */
-  onSend: (text: string, attachments: Attachment[], provenance: Provenance, plain?: string) => Promise<void>
+  /** `uploads`: files from this computer still on their way, handed over to the message (lib/sendUploads.ts): it is
+   * posted once they are up */
+  onSend: (text: string, attachments: Attachment[], provenance: Provenance, plain?: string, uploads?: string[]) => Promise<void>
+  /** Send works while files from this computer upload: they are handed over to the message and passed as `onSend`'s
+   * `uploads`, which the caller must post with (docs/decisions/20261210-send-while-uploading.md). Off: Send waits for
+   * every upload, as before */
+  sendWhileUploading?: boolean
   /** the AI waits for the answer to its question in this chat: sending answers it with the text */
   /** `onAnswer`: the box's text answers the AI's question, with what of it the app put there (lib/provenance.ts) */
   answering?: { question: string; onAnswer: (a: { text: string; provenance: Provenance }) => Promise<void> }
@@ -186,9 +194,6 @@ export default function Composer({
   blocked?: string
   /** the way out next to `blocked` (Home: "Connect AI"): with it, the line is a notice with this button, not a grey line */
   blockedAction?: ReactNode
-  /** phones: one card (Home's new chat, QA TC-391), the text on top and a row under it inside the box with + · the
-   * engine picker · mic · send; no row under the box. Computers and the other boxes keep their layout */
-  card?: boolean
   /** quiet choices of this box in its bottom row right after +: who sees a team project's new chat (NewChatComposer) */
   tools?: ReactNode
   /** "no usable AI" above the box (chat/AiAccessBanner.tsx) */
@@ -227,34 +232,12 @@ export default function Composer({
   const wired = roomMenu.wire(text)
   // "@" in a group chat's box: Trina first, then the people who see the chat (ChatMentionMenu.tsx); not while the box
   // answers the AI's question
-  const mention = useChatMentionMenu({ text, setText, input: taRef, people: group?.people ?? [], meId: group?.meId ?? '', enabled: !!group && !answering, ai: !!group?.ai })
+  const mention = useChatMentionMenu({ text, setText, input: taRef, people: group?.people ?? [], meId: group?.meId ?? '', enabled: !!group && !answering, ai: false })
   // every token of the box, in order: the "#" rooms and the "@" mentions (never overlapping: a mention starts with "@")
   const tokenList = [...roomMenu.ranges.map((r) => ({ start: r.start, end: r.end, kind: 'room' })), ...mention.tokens.filter((m) => !roomMenu.ranges.some((r) => m.start < r.end && m.end > r.start))].sort((a, b) => a.start - b.start)
-  // where this send goes as the box shows it: to people unless the text calls Trina (shared/src/chat-send-route.ts)
-  // (her name in every language counts: shared AI_CALL_NAMES; the UI's own too)
-  const aiNames = [aiName(t), t('rooms.aiName')]
-  const calling = !!group && callsAi(text, aiNames)
-  const toPeople = !!group && (!group.ai || !calling)
-  /** "@Trina " at the caret (the ✦ button), unless the text calls her already. A reply to her answer puts nothing in
-   * the box (the owner, QA 12-10): it goes to the people unless the person calls her. */
-  const callAi = () => {
-    const el = taRef.current
-    if (!callsAi(text, aiNames)) {
-      const call = `@${aiName(t)} `
-      const at = el?.selectionStart ?? text.length
-      const before = text.slice(0, at)
-      const pad = before && !/\s$/.test(before) ? ' ' : ''
-      const next = before + pad + call + text.slice(at).replace(/^ /, '')
-      setText(next)
-      // the caret after the call once the new text is in the box (a layout effect, as the "@" list's pick: the token
-      // field keeps its own selection across a change, so a later frame would land in the old place)
-      caretNext.current = (before + pad + call).length
-      roomMenu.track()
-      mention.track()
-      return
-    }
-    requestAnimationFrame(() => focusAtEnd(taRef.current))
-  }
+  // a comment box (docs/decisions/20261211-comments-under-answers.md): it goes to the people at once, also while Trina
+  // works. The chat's own box always asks Trina (no "@Trina" routing any more)
+  const toPeople = !!group?.comment
   const caretNext = useRef<number | null>(null)
   useLayoutEffect(() => {
     const c = caretNext.current
@@ -278,7 +261,11 @@ export default function Composer({
   // the chips live outside the component too (components/chat/ComposerFiles.tsx, lib/teamAttach stash): leaving the
   // page and coming back, or adding files one at a time from the file screen, keeps what was attached for this draft
   // until it is sent or removed
-  const { files, live, uploading, ready, attachments, addFiles, addTeamFiles, removeFile, clearSent, onPaste } = useComposerFiles({ userId, draftId, ensureChat, onError: setError, computer })
+  const { files, live, uploading, attaching, sendingUploads, ready, takeForSend, addFiles, addTeamFiles, removeFile, onPaste } = useComposerFiles({ userId, draftId, ensureChat, onError: setError, computer })
+  // files on their way count as the message's content where they go with it once they are up (`sendWhileUploading`)
+  const withFiles = ready.length + (sendWhileUploading ? sendingUploads.length : 0)
+  // what Send waits for: a team file being attached, and, where the box does not hand uploads over, any upload
+  const filesBusy = attaching || (!sendWhileUploading && uploading)
   // a shared chat: when someone else's turn starts or ends, the line above the text says so; a refusal shown before
   // ("○○님의 질문에 답하는 중이에요") would only repeat it or go stale
   useEffect(() => { setError(null) }, [hold, note])
@@ -363,7 +350,7 @@ export default function Composer({
   const phone = useMediaQuery('(max-width: 767.98px)')
   // free roam with the questions used up: the box says so itself (HN QA 12-05: it kept "Ask anything" while it did not send)
   const demoOut = useDemoOut()
-  const hint = demoOut ? t('demo.free.outPlaceholder') : group && !transcribing && !answering ? t(group.ai ? 'chat.group.placeholder' : 'chat.group.placeholderPeople', { ai: aiName(t) }) : composerHint(t, { transcribing: transcribing ? voice.transcribingText : null, answering: !!answering, waiting: running || later, choice: choiceWaiting, own: placeholder ?? t('composer.placeholder'), phone })
+  const hint = demoOut ? t('demo.free.outPlaceholder') : group?.placeholder && !transcribing && !answering ? group.placeholder : composerHint(t, { transcribing: transcribing ? voice.transcribingText : null, answering: !!answering, waiting: running || later, choice: choiceWaiting, own: placeholder ?? t('composer.placeholder'), phone })
   // back after a recording: the newest words in sight, as they were while recording
   useEndAfterRecording(taRef, voice.recording, voice.busy, text)
 
@@ -385,9 +372,9 @@ export default function Composer({
 
   // the request alone, nothing of the person's own after it yet (a file attached is their text: it can go, but not one
   // whose upload failed, which is not sent)
-  const waiting = !!waitsFor && !answering && !ready.length && text.trim() === waitsFor.text.trim()
+  const waiting = !!waitsFor && !answering && !withFiles && text.trim() === waitsFor.text.trim()
   // typed (or attached) while nothing can answer: held, with its line under the box
-  const held = !!blocked && !answering && (text.trim().length > 0 || ready.length > 0)
+  const held = !!blocked && !answering && (text.trim().length > 0 || withFiles > 0)
   // its line in view as it appears, and again on Enter (launch QA w18: at 1440×900 Home's no-AI notice sat under the
   // fold and typing seemed to do nothing). Only the nearest scroll: a box already in view does not move
   const heldLine = useRef<HTMLElement>(null)
@@ -396,9 +383,11 @@ export default function Composer({
   // also while an answer runs: the chat keeps the message waiting and sends it when the answer is done. An answer to
   // the AI's question is the text alone (an upload in progress does not hold it up).
   // a free-roam demo whose AI is used up (store/demo.ts): nothing goes to the AI any more; one line under the box says so
-  const canSend = demoOut ? false : answering
+  // a box of nothing but "@" never sends (QA 12-10: a bare "@" went out)
+  const bareAt = /^\s*@\s*$/.test(text)
+  const canSend = demoOut || bareAt ? false : answering
     ? !sending && !voice.busy && text.trim().length > 0
-    : (!hold || toPeople) && !blocked && !waiting && !sending && !uploading && !voice.busy && (text.trim().length > 0 || ready.length > 0 || !!chosen)
+    : (!hold || toPeople) && !blocked && !waiting && !sending && !filesBusy && !voice.busy && (text.trim().length > 0 || withFiles > 0 || !!chosen)
 
   // onClick hands submit the click event: "Send anyway" goes through send(true)
   const submit = () => send(false)
@@ -438,21 +427,34 @@ export default function Composer({
       setSending(false)
       return setError(t('composer.textTooLong', { max: MESSAGE_TEXT_MAX.toLocaleString(locale) }))
     }
-    const atts = attachments()
+    let take: Awaited<ReturnType<typeof takeForSend>> | null = null
     try {
       // an Auto mode choice still being saved: the turn starts with it (AutoModePill)
       await autoModeSaved()
-      // (a group chat's box, to people: the words as the box shows them, never a room's id token or a "/name" command)
-      if (group) await onSend(body, atts, prefilled(base), chosen ? `${chosen.title} ${text}`.trimEnd() : text)
-      else await onSend(body, atts, prefilled(base))
+      // the finished files, and the ones still uploading handed over to the message (it is posted once they are up)
+      take = await takeForSend(sendWhileUploading)
+      // its only content was a file whose chat could not be made (it stays in the box): nothing is sent, never an empty
+      // message; the box says the connection failed
+      if (!body.trim() && !take.attachments.length && !take.uploads.length) {
+        take.back()
+        setError(t('error.network'))
+        return
+      }
+      const ups = take.uploads.length ? take.uploads : undefined
+      // (a shared chat's box: the words as the box shows them too, for its "@" people; a comment is those words, never a
+      // room's id token or a "/name" command)
+      if (group) await onSend(body, take.attachments, prefilled(base), chosen ? `${chosen.title} ${text}`.trimEnd() : text, ups)
+      else await onSend(body, take.attachments, prefilled(base), undefined, ups)
       setText('')
       setBase('')
       roomMenu.reset()
       mention.reset()
       setChosen(null)
       writeDraft(userId, draftId, '')
-      clearSent()
+      take.sent()
     } catch (e) {
+      // not sent: the uploads stay in the box
+      take?.back()
       if (isConnectionError(e)) setUnsent(waitsForUpdate(e) ? 'updating' : 'connection')
       else showError(e)
     } finally {
@@ -497,11 +499,12 @@ export default function Composer({
   const engineLabel = pickerButtonText({ engine: engine.engine, model: engine.model, models, level: effortNow && (engine.engine || engine.effort) ? t(LEVEL_KEY[effortNow]) : null, fallback: t('composer.defaultEngine') })
   void shownModel
   // the text on top and one row under it inside the box (ComposerToolbar: + and the box's choices on the left, the
-  // engine, the mic and send on the right), as in the AI apps' boxes (QA TC-1400): every computer, and a phone whenever the box has more
-  // than + and send (Home's card, the engine picker, a team project's who-sees chip). A phone's plain chat box keeps
-  // one line (+ · text · mic · send), with nothing under or beside it either
+  // engine, the mic and send on the right), as in the AI apps' boxes (QA TC-1400): every AI chat box on every screen.
+  // A phone's private chat had one line (+ · text · mic · send) while a shared one had the two rows, and the line cut
+  // its placeholder ("/로 스:"): one box for private, shared and project chats (phone review 12-11; the one stream,
+  // PR #1397). A room's box keeps its own phone line (rooms/RoomComposer.tsx)
   // the auto mode pill (AutoModePill): while the team lets this person use it, never in a confidential chat
-  const autoOn = !!me?.team?.autoMode && confidential !== true
+  const autoOn = !!me?.team?.autoMode && confidential !== true && !group?.comment
   const autoPillNode = autoOn ? <AutoModePill shared={!!sharedUploads && !sharedUploads.solo} visibleTo={sharedUploads?.solo ? sharedUploads.audience : undefined} /> : null
   // with the picker, the permission mode (the server engine's Auto) is in its footer and the button carries a small
   // read-only mark of it, as in T3 Code; without one, only a small "자동" tag in the row while Auto is on (the same
@@ -510,7 +513,6 @@ export default function Composer({
   const mark = !pick ? null
     : autoPillNode && me?.user?.autoMode === true ? <Zap size={12} aria-hidden className="shrink-0 text-accent" data-testid="auto-mode-mark" /> : null
   const autoPill = !pick && autoOn ? <AutoModePill shared={!!sharedUploads && !sharedUploads.solo} visibleTo={sharedUploads?.solo ? sharedUploads.audience : undefined} tag /> : null
-  const stacked = !phone || !!card || !!pick || !!tools || (!!autoPill && me?.user?.autoMode === true) || !!group
 
   // attach: the + every message box has (composer/AttachMenu.tsx: its small menu on a computer, the attach sheet on a
   // phone); team files go on by reference
@@ -525,13 +527,13 @@ export default function Composer({
       max={MESSAGE_ATTACHMENTS_MAX}
       testId="attach-button"
       filesTestId="file-input"
-      round={phone && stacked}
+      round={phone}
       onPicked={() => taRef.current?.focus()}
     />
   )
   // the text's padding (the "#" layer behind it has the same): a line above the text (the AI's question, whose turn it
   // is) leaves less space on top
-  const pad = stacked ? clsx('px-4.5 pb-1', answering || hold || note ? 'pt-2' : 'pt-3') : fieldPad(true)
+  const pad = clsx('px-4.5 pb-1', answering || hold || note ? 'pt-2' : 'pt-3')
 
   // the engine picker in the box's row: on a phone the choices as a sheet (a tap outside, Escape or Back closes it),
   // named for what it does and what is chosen ("AI 고르기, 지금: 기본 AI"); on a computer the small list
@@ -549,7 +551,6 @@ export default function Composer({
       rootRef={rootRef}
       testId="composer"
       toolsTestId="composer-tools"
-      line={!stacked}
       drag={drag}
       dropProps={dropProps}
       aiBand={aiBand}
@@ -571,10 +572,8 @@ export default function Composer({
       top={<>
         <ComposerFileList files={files} onRemove={removeFile} className="px-4 pt-3" />
         {sharedUploads && <SharedUploadLine files={files} audience={sharedUploads.audience} kind={sharedUploads.kind} className="px-4 pt-2" />}
-        {/* a reply's quote (a group chat): above the text, ✕ takes it away */}
-        {group?.replyTo && <ReplyChip q={group.replyTo} onCancel={group.onCancelReply} />}
-        {/* a guest whose AI is off who writes "@Trina": she can't be called here (anyone else: the orange token says it) */}
-        {calling && !group.ai && <AiCallCue />}
+        {/* a shared chat: the one quiet line above the text (the chatter hint) */}
+        {group?.above?.(text, () => { setText(''); setBase(''); roomMenu.reset(); mention.reset(); writeDraft(userId, draftId, '') })}
         {!voice.recording && <>
           {skillMenu.menu}
           {roomMenu.list}
@@ -631,15 +630,16 @@ export default function Composer({
           readOnly={voice.busy || demoOut}
           aria-disabled={demoOut || undefined}
           aria-busy={transcribing || undefined}
-          className={clsx(demoOut && 'cursor-not-allowed text-muted')}
+          // Korean words stay whole when a line wraps ("@트리나" never splits after "@트리": QA 12-10 at 390)
+          className={clsx('[word-break:keep-all]', demoOut && 'cursor-not-allowed text-muted')}
           data-testid="composer-input"
         />
       }
-      start={<>{attachControls}{group?.ai && <AiCallButton onCall={callAi} />}{tools}{autoPill}</>}
+      start={<>{attachControls}{tools}{autoPill}</>}
       end={enginePicker}
       send={answering
         ? { kind: 'answer', can: canSend, sending, onSend: submit, testId: 'send-answer' }
-        // a group chat's message to people goes at once, also while Trina works (no clock)
+        // a comment goes to the people at once, also while Trina works (no clock)
         : toPeople
           ? { kind: 'send', now: true, can: canSend, sending, onSend: submit, testId: 'send' }
         : running || later
