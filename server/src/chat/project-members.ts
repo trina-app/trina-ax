@@ -268,9 +268,9 @@ export function said(words: string, name: string): boolean {
 const HERE_AFTER = /^(?:(?:this|the|our|current)\s+(?:project|chat)|here|proyek\s+ini|ini|este\s+proyecto|aquí)(?![\p{L}\p{N}])/iu
 /** words right before 에 / 에서 that point at the chat's own project: 이 / 이번 / 우리 프로젝트, 여기, 이곳 (a bare "프로젝트에"
  * may follow another project's name: "Elsewhere 프로젝트에") */
-const HERE_BEFORE = /(?:^|\s)(?:(?:이|이번|우리)\s?프로젝트|여기|이곳)(?:에서|에)$/u
-const KO_PLACE_END = /(?:에서|에)$/u
-const PROJECT_WORD = /^(?:the|project|proyek|proyecto|프로젝트)$/iu
+const HERE_BEFORE = new RegExp('(?:^|\\s)(?:(?:\\uC774|\\uC774\\uBC88|\\uC6B0\\uB9AC)\\s?\\uD504\\uB85C\\uC81D\\uD2B8|\\uC5EC\\uAE30|\\uC774\\uACF3)(?:\\uC5D0\\uC11C|\\uC5D0)$', 'u')
+const KO_PLACE_END = new RegExp('(?:\\uC5D0\\uC11C|\\uC5D0)$', 'u')
+const PROJECT_WORD = new RegExp('^(?:the|project|proyek|proyecto|\\uD504\\uB85C\\uC81D\\uD2B8)$', 'iu')
 
 /**
  * Does every place the message names ("to …", "in …", "…에") point at this project (pure)? Each place phrase
