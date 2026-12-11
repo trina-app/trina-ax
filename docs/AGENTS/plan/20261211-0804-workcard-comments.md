@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-11 08:04
 - Branch: `feat/workcard-comments`
-- Status: in progress
+- Status: done
 - Where: web/src (chat work card). Why: "이 채팅의 댓글" lives only in the title menu and is hard to find (owner ask).
 - Version impact: patch (a new section in an existing card; no API, no data change)
 
@@ -41,3 +41,7 @@ Chat.tsx is shared with another open branch: only the work-card lines change the
 
 ## Result
 
+Built as planned: lib/workCard.ts visibleComments + workComments, the 댓글 section in WorkCard.tsx, Chat.tsx passes the
+data and one shared openCommentsAt (also "이 채팅의 댓글"'s pick). Two new strings in 6 languages. Unit test
+web/test/unit/work-card-comments.test.tsx (hidden-answer comments never counted or shown); e2e in work-card.spec.ts at
+1440 light and dark. "모두 보기" shows only when there is a comment.
