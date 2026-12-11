@@ -27,7 +27,7 @@ import { Check, ChevronRight, Copy, Plus, Search, TriangleAlert, UserPlus } from
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { Group, Integration, IntegrationAccess, RemoteIntegrationKind as IntegrationKind, IntegrationTemplate, IntegrationTemplatePatch, User, WritePolicy } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
-import { connectorLogo, connectorTeamApp, serverAppMissing, type Connector, type ServerAppsReady } from '../../lib/connectors'
+import { connectorLogo, connectorTeamApp, serverAppMissing, serverAppOwn, type Connector, type ServerAppsReady } from '../../lib/connectors'
 import {
   appInput, appPatch, authOf, storedSecretStays, CLIENT_ID_MAX, CLIENT_SECRET_MAX, covers, dropsSecret, emptyForm, formFrom, formFromTemplate, isEmptyAccess, methodsFor, normalAccess, NOBODY, NOTES_MAX, sameAccess, SCOPE_MAX, serverFieldErrors, toInput, toPatch, URL_MAX, usesApp, validate, withKind,
   type FormErrors, type FormField, type IntegrationForm, type SignInMethod,
@@ -95,13 +95,13 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
   const fromTeam = !!existing?.templateId
   const [who, setWho] = useState<Who>(template || startAs === 'template' ? 'template' : 'team')
   const asTemplate = team && who === 'template'
-  const [f, setF] = useState<IntegrationForm>(() => {
+  const [typed, setF] = useState<IntegrationForm>(() => {
     if (template) return formFromTemplate(template)
     if (existing) return formFrom(existing)
     // a team connection ("For the team") and a template both start with the whole team; the admin may narrow it under
     // Advanced (QA TC-134 retest: "For the team" with only the admin ticked was not what the button says)
     const blank = emptyForm('mcp', team ? { ...TEAM_DEFAULT_ACCESS } : null)
-    return connector ? listedForm(blank, connector, serverApps) : blank
+    return connector ? listedForm(blank, connector) : blank
   })
   // Admin's Add: the list of apps first; a picked one fills the form like one added from Discover
   const [picking, setPicking] = useState(!!choices && !connector && !existing && !template)
@@ -116,6 +116,10 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
   // app, so the dialog asks for it like the team's own app above instead of saving a connection that cannot sign in
   const noServerApp = !!conn && !fromTeam && serverAppMissing(conn, serverApps)
   const needsApp = !!teamApp || noServerApp
+  // the form as it is saved and checked: such a service always uses the own app, read from what is known now, not only
+  // from when the form was made (the server's answer may come after the service was picked: the own app would be
+  // shown as required but left out of the save, issue #733 review)
+  const f: IntegrationForm = needsApp && !typed.ownApp ? { ...typed, ownApp: true } : typed
   // where a new custom connector runs: the internet (this form), this computer (useLocalProgram) or the team server (a
   // pasted command or config, PasteProgram.tsx)
   const fresh = scope === 'personal' && !existing && !template && !connector
@@ -190,7 +194,7 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
     setPicked(c)
     setF((x) => {
       const blank = { ...emptyForm('mcp', x.access), writePolicy: x.writePolicy }
-      return c ? listedForm(blank, c, serverApps) : blank
+      return c ? listedForm(blank, c) : blank
     })
     // one that signs in only through the team's own app: as a template, so every member it is for signs in through it;
     // picking another app after Back gives back the choice made before
@@ -462,7 +466,10 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
           )}
           {noServerApp && conn && f.method === 'oauth' && f.kind === 'mcp' && (
             <div className="space-y-3" data-testid="integration-server-app-missing">
-              <p className="text-sm text-muted">{t('integrations.serverAppMissing.guide', { name: conn.name })}</p>
+              <p className="text-sm text-muted">
+                {t('integrations.serverAppMissing.guide', { name: conn.name, app: serverAppOwn(conn)?.app ?? conn.name })}
+                {serverAppOwn(conn) && <>{' '}<a href={serverAppOwn(conn)!.guide} target="_blank" rel="noopener noreferrer" className="font-medium text-accent-text hover:underline" data-testid="integration-server-app-guide">{t('integrations.serverAppMissing.howTo', { app: serverAppOwn(conn)!.app })}</a></>}
+              </p>
               <AppSection f={f} stored={template ? template.oauthClient : existing?.oauthClient} storedUrl={template?.url ?? existing?.url} change={change} errorOf={errorOf} blur={blur} template={asTemplate} required />
             </div>
           )}
@@ -901,7 +908,7 @@ export function AccessPicker({ value, onChange, groups, users, me, error, templa
 
 /** A new connection to a listed service: its name and address; one that signs in only through the team's own app with
  * that app switched on and the scope the service takes (Asana: `default`) filled in. */
-function listedForm(blank: IntegrationForm, c: Connector, serverApps?: ServerAppsReady | null): IntegrationForm {
+function listedForm(blank: IntegrationForm, c: Connector): IntegrationForm {
   const app = connectorTeamApp(c)
-  return { ...blank, name: c.name, url: c.url, ...(app ? { ownApp: true, scope: app.scope ?? '' } : serverAppMissing(c, serverApps) ? { ownApp: true } : {}) }
+  return { ...blank, name: c.name, url: c.url, ...(app ? { ownApp: true, scope: app.scope ?? '' } : {}) }
 }

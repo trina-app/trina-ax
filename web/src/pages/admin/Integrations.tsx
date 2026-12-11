@@ -26,7 +26,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { SLACK, type DriveAdminStatus, type GoogleAppAdminStatus, type GoogleAppId, type GoogleAppView, type GoogleOwnAppStatus, type Group, type Integration, type IntegrationRequest, type IntegrationTemplate, type RequestableService, type SlackAdmin, type User } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
 import { connectionIconUrl } from '../../lib/connectionLogo'
-import { connectorFor, connectorHref, connectorLogo, connectorTeamApp, CONNECTORS, isConnected, servesAt, serverAppMissing, SLACK_ADMIN_PATH, SLACK_APP, slackLogo, teamAboutKey, type Connector, type ServerAppsReady } from '../../lib/connectors'
+import { connectorFor, connectorHref, connectorLogo, connectorTeamApp, CONNECTORS, isConnected, servesAt, serverAppMissing, serverAppOwn, SLACK_ADMIN_PATH, SLACK_APP, slackLogo, teamAboutKey, type Connector, type ServerAppsReady } from '../../lib/connectors'
 import { connectionRowStatus, covers, isEmptyAccess, NOBODY, onTeamServer, type RequestForm } from '../../lib/integrations'
 import { builtInLogo, builtInName, BUILT_IN_ORDER, fits, isGoogleApp, type BuiltInId } from '../../lib/googleApps'
 import { useT } from '../../i18n'
@@ -239,7 +239,9 @@ export default function AdminIntegrations() {
                     ]} />
                   )
                 )}
-                status={!have && serverAppMissing(c, serverApps) ? <Note testId={`connector-${c.id === 'github' ? 'github' : 'microsoft'}-not-set-up`}>{t(c.id === 'github' ? 'connectors.github.notSetUpAdmin' : 'connectors.microsoft.notSetUpAdmin')}</Note> : undefined}
+                // this page is where it is set up: the note names the same route as the dialog (its own app, by client
+                // ID and secret), not "Admin › Connected apps"
+                status={!have && serverAppMissing(c, serverApps) ? <Note testId={`connector-${c.id === 'github' ? 'github' : 'microsoft'}-not-set-up`}>{t('connectors.serverAppMissing.here', { name: c.name, app: serverAppOwn(c)?.app ?? c.name })}</Note> : undefined}
                 about={t(teamAboutKey(c), { name: c.name })} />
             )
           }

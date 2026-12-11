@@ -2,11 +2,12 @@
 // and sign in" with no app, saved a connection that could not sign in, and the window never opened. The dialog now says
 // the server has none and asks for the company's own app first; with the server's app it is as before.
 import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test'
+import { act, useState } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import type { Me } from '@mycel/shared/api'
 import { useLocaleStore } from '../../src/i18n'
 import { IntegrationDialog } from '../../src/components/integrations/IntegrationDialog'
-import { CONNECTORS, serverAppMissing } from '../../src/lib/connectors'
+import { CONNECTORS, serverAppMissing, type ServerAppsReady } from '../../src/lib/connectors'
 import { useSession } from '../../src/store/session'
 import { installDom, mount, removeDom } from './dom-host'
 
@@ -43,6 +44,7 @@ for (const [c, apps] of [[m365, { microsoft: { ready: false } }], [github, { git
     const m = await mount(<MemoryRouter><IntegrationDialog scope="team" connector={c} serverApps={apps} onClose={() => {}} onSaved={() => {}} /></MemoryRouter>)
     try {
       expect(m.get('integration-server-app-missing').textContent).toContain(`${c.name} isn't set up on this server yet`)
+      expect(m.get('integration-server-app-missing').textContent).not.toContain(`Make the app at ${c.name}`)
       // the app's fields, with no switch to turn them off
       expect(m.find('integration-app-use')).toBeNull()
       expect(m.find('integration-app-client-id')).not.toBeNull()
@@ -71,5 +73,31 @@ test('Microsoft 365 with the server\'s app: no note, the own app stays optional,
     await m.until(() => posted.length > 0, 'the save request')
     expect(posted[0]).toMatchObject({ url: m365.url, auth: 'oauth' })
     expect(posted[0].oauthClient).toBeUndefined()
+  } finally { await m.unmount() }
+})
+
+// the service picked (or the dialog opened) before the server's answer came: the own app it then asks for is saved too
+let setApps: (a: ServerAppsReady | null) => void = () => {}
+function LateList() {
+  const [apps, set] = useState<ServerAppsReady | null>(null)
+  setApps = set
+  return <IntegrationDialog scope="team" connector={m365} serverApps={apps} onClose={() => {}} onSaved={() => {}} />
+}
+
+test('Microsoft 365 when the server\'s answer comes after the dialog opened: the own app is required and saved', async () => {
+  const m = await mount(<MemoryRouter><LateList /></MemoryRouter>)
+  try {
+    expect(m.find('integration-server-app-missing')).toBeNull()
+    await act(async () => setApps({ microsoft: { ready: false } }))
+    expect(m.find('integration-server-app-missing')).not.toBeNull()
+    expect(m.get('integration-server-app-guide').getAttribute('href')).toContain('learn.microsoft.com')
+    await m.click('integration-save')
+    await m.settle(50)
+    expect(posted).toHaveLength(0)
+    await m.type('integration-app-client-id', '11111111-2222-3333-4444-555555555555')
+    await m.type('integration-app-client-secret', 'shh-secret')
+    await m.click('integration-save')
+    await m.until(() => posted.length > 0, 'the save request')
+    expect(posted[0]).toMatchObject({ url: m365.url, auth: 'oauth', oauthClient: { clientId: '11111111-2222-3333-4444-555555555555', clientSecret: 'shh-secret' } })
   } finally { await m.unmount() }
 })
