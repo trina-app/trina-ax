@@ -1183,7 +1183,7 @@ export function AssistantMessage({
                 <SendHere chatId={chatId} answerId={m.id} roomId={sendHere!.roomId} target={sendHere!.target} onView={sendHere!.onView} />
               </span>
             )}
-            {/* a group chat on a phone: ⋯ opens the long-press sheet (대화방에 보내기 and the rest), for a finger or a mouse */}
+            {/* a group chat on a phone: ⋯ opens the long-press sheet (Send to a conversation and the rest), for a finger or a mouse */}
             {group && phone && sheetActions.length > 0 && (
               <span className={clsx('flex items-center', inSheet && IN_SHEET)}>
                 <IconButton label={t('common.more')} onClick={press.open} className="touch-hit" data-testid="answer-more-phone">
