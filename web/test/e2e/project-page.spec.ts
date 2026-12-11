@@ -48,7 +48,7 @@ test('the box on a project page starts a chat in the project, which is then list
   // the draft is the project's: the same one as "/?project=<id>"
   await page.getByTestId('composer-input').fill('half a question')
   await page.goto(`/?project=${id}`)
-  await expect(page.getByText('이 프로젝트의 폴더와 지침으로 대화해요')).toBeVisible()
+  await expect(page.getByText('이 프로젝트의 폴더와 지침으로 채팅해요')).toBeVisible()
   await expect(page.getByTestId('composer-input')).toHaveValue('half a question')
   await page.goto(`/projects/${id}`)
   await page.getByTestId('composer-input').fill('project question')

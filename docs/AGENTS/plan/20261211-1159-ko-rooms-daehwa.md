@@ -43,3 +43,5 @@ typecheck, check:prepush, i18n unit tests, the unit and e2e specs that match the
 Built as planned: 38 ko.ts lines, 13 server/shared Korean strings, Korean docs and README. shared/src/step-labels.ts
 is bundled in the Chrome extension, so the extension went to 0.16.22 (no protocol change). Trina-chat labels that
 also say 대화 are listed in the PR for the owner. PR: https://github.com/trina-app/trina-ax/pull/1407
+Follow-up in the same PR (the owner): every Korean label that means a Trina chat says 채팅 (about 95 ko.ts strings,
+about 40 server/shared strings, the Chrome side panel's 새 채팅), so 대화 = rooms only; the decision file states it.

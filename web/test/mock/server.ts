@@ -116,7 +116,7 @@ import { say as connectionSay } from '../../../server/src/integrations/connectio
 // server's file and connection code into the browser TypeScript program)
 const URL_TEXT = {
   unseen: { ko: 'AI가 이 페이지를 열려고 해요.\n\n{url}' },
-  siteAlways: { ko: '항상 허용하면 앞으로 모든 대화에서 {site}의 다른 페이지도 묻지 않고 열어요. 설정 › 트리나에게 허용한 것에서 지울 수 있어요.' },
+  siteAlways: { ko: '항상 허용하면 앞으로 모든 채팅에서 {site}의 다른 페이지도 묻지 않고 열어요. 설정 › 트리나에게 허용한 것에서 지울 수 있어요.' },
   all: { ko: '모든 사이트 허용:' },
   /** the same card in English (a person whose app is in English) */
   en: {
@@ -7499,7 +7499,7 @@ export class MockServer {
     this.transcribeChats.push(chatId ?? null)
     const confidential = chatId ? !!this.chats.find((x) => x.id === chatId)?.confidential : this.allConfidential
     if (confidential && this.speechNow() === 'openrouter' && this.speechKey.set) {
-      throw new Fail('forbidden', 403, '기밀 대화라서 녹음을 바깥 음성 서비스(OpenRouter)로 보내지 않았어요. 글로 입력해 주세요.', undefined, { reason: 'confidential' })
+      throw new Fail('forbidden', 403, '기밀 채팅이라서 녹음을 바깥 음성 서비스(OpenRouter)로 보내지 않았어요. 글로 입력해 주세요.', undefined, { reason: 'confidential' })
     }
   }
 

@@ -192,7 +192,7 @@ export const MEDIA_TEXT = {
     zh: '用于转写的密钥中途变了，所以没有继续把声音转成文字。已完成的部分会保留，再次读取会按新的设置继续。',
   },
   confidential: {
-    ko: '기밀 대화에서는 소리를 바깥 서비스로 보내지 않아 받아쓰지 않았어요.',
+    ko: '기밀 채팅에서는 소리를 바깥 서비스로 보내지 않아 받아쓰지 않았어요.',
     en: 'In a confidential chat the sound is not sent to an outside service, so it was not transcribed.',
     id: 'Dalam percakapan rahasia, suara tidak dikirim ke layanan luar, jadi tidak ditranskripsi.',
     ja: '機密チャットでは音声を外部サービスに送らないため、文字起こししませんでした。',

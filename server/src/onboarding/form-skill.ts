@@ -187,7 +187,7 @@ const PROC: Record<Locale, ProcText> = {
     fallbackSay: (how) => `이때는 꼭 이렇게 말해요: 여기서는 양식 파일 자체를 채울 수 없어서 같은 항목으로 새 파일을 만들었다고, 그리고 ${how} 진짜 양식이 채워진다고.`,
     hangulOn: '관리자에게 관리 › 플러그인에서 한글 문서 미리보기(HWP) 플러그인을 켜 달라고 하면',
     hangulFailed: '단, edit_hwp가 있었는데 실패했다면 플러그인 얘기는 하지 말고, 양식의 어느 칸을 채우지 못했는지 말해요.',
-    devOn: '자기 대화에서 열거나 관리자에게 개발 환경을 켜 달라고 하면',
+    devOn: '자기 채팅에서 열거나 관리자에게 개발 환경을 켜 달라고 하면',
   },
   en: {
     inputs: 'Check the values the teammate gave (the inputs). Ask once, in one line, for a blank of the form that must be filled and has no value. Never invent a value.',

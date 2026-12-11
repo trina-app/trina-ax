@@ -76,7 +76,7 @@ export const SPEECH_NO_KEY = () => fail(
 /** voice input in a confidential chat while the provider is OpenRouter: the recording stays on the server (a
  * provider on this server still transcribes it) */
 export const SPEECH_CONFIDENTIAL = () => fail(
-  '기밀 대화라서 녹음을 바깥 음성 서비스(OpenRouter)로 보내지 않았어요. 글로 입력해 주세요. 관리자가 음성 입력을 "이 서버에서"로 바꾸면 기밀 대화에서도 쓸 수 있어요.',
+  '기밀 채팅이라서 녹음을 바깥 음성 서비스(OpenRouter)로 보내지 않았어요. 글로 입력해 주세요. 관리자가 음성 입력을 "이 서버에서"로 바꾸면 기밀 채팅에서도 쓸 수 있어요.',
   'This is a confidential chat, so the recording was not sent to the outside speech service (OpenRouter). Please type instead. Voice input works in confidential chats when an admin sets it to "On this server".',
   'Ini percakapan rahasia, jadi rekaman tidak dikirim ke layanan suara luar (OpenRouter). Silakan ketik saja. Input suara bisa dipakai di percakapan rahasia jika admin mengaturnya ke "Di server ini".',
   'これは機密チャットのため、録音を外部の音声サービス（OpenRouter）に送りませんでした。文字で入力してください。管理者が音声入力を「このサーバー上」に変更すると、機密チャットでも使えます。',

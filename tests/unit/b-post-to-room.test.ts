@@ -431,7 +431,7 @@ describe('where it may not post', () => {
     const r = { chatId: chat, content: (await socks.bob!.next('message.done', (f) => f.data.messageId === started.assistantMessage.id, 30_000)).data.message.content as string }
     // the safe operations gate stops it before the tool (mcp/protocol.ts: only local tools in a confidential turn); the
     // tool's own refusal stands behind it (postToRoomOff, below)
-    expect(r.content).toContain('기밀 문서 대화에서는 외부 도구와 웹 검색을 사용할 수 없어요.')
+    expect(r.content).toContain('기밀 문서 채팅에서는 외부 도구와 웹 검색을 사용할 수 없어요.')
     expect(authored(rooms.all, 'bob')).toBe(before)
     // its next answer: no such tool at all
     const next = await turn('bob', fake({ echo: 'tools' }), { chat: r.chatId })

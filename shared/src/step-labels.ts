@@ -234,7 +234,7 @@ export const STEP_TEXT = {
   /** "다른 AI로 대신 답하기": the Claude subscription limit was hit and the admin allowed the fallback */
   limitFallback: t('사용 한도에 닿아 다른 AI로 이어서 답해요', 'Usage limit reached; continuing with another AI', 'Batas pemakaian tercapai; dilanjutkan dengan AI lain', "使用量の上限に達したため、別のAIで続けます", "Se alcanzó el límite de uso; se continúa con otra IA", "已达到用量上限，换用另一个AI继续回答"),
   /** the conversation got too long for the AI: the same answer goes on in a fresh session (server/src/chat/context-recover.ts) */
-  contextRecover: t('대화가 길어져서 AI가 정리하고 이어서 답해요', 'The conversation got long, so the AI made room and is continuing', 'Percakapan makin panjang, jadi AI merapikannya dan melanjutkan', "会話が長くなったため、AIが整理して回答を続けます", "La conversación se alargó, así que la IA hizo espacio y continúa", "对话变长了，AI整理后继续回答"),
+  contextRecover: t('채팅이 길어져서 AI가 정리하고 이어서 답해요', 'The conversation got long, so the AI made room and is continuing', 'Percakapan makin panjang, jadi AI merapikannya dan melanjutkan', "会話が長くなったため、AIが整理して回答を続けます", "La conversación se alargó, así que la IA hizo espacio y continúa", "对话变长了，AI整理后继续回答"),
   credentialSwitchLimit: t('사용 한도에 닿아 다른 AI 계정으로 이어서 답해요', 'Usage limit reached; continuing with another AI account', 'Batas pemakaian tercapai; dilanjutkan dengan akun AI lain', "使用量の上限に達したため、別のAIアカウントで続けます", "Se alcanzó el límite de uso; se continúa con otra cuenta de IA", "已达到用量上限，换用另一个AI账号继续回答"),
   /** a dev-environment command that runs as a long job, or in the background (box_shell job / background) */
   jobSuffix: t('오래 걸리는 작업', 'long task', 'tugas panjang', "時間のかかる作業", "tarea larga", "耗时任务"),
@@ -257,7 +257,7 @@ export const STEP_TEXT = {
   ownUndoStep: t('내 폴더 변경은 되돌릴 수 있어 묻지 않고 실행', 'ran without asking: changes in your folder can be undone', 'dijalankan tanpa bertanya: perubahan di folder Anda bisa dibatalkan', "自分のフォルダーの変更は元に戻せるため確認せずに実行", "ejecutado sin preguntar: los cambios en su carpeta se pueden deshacer", "未询问直接运行：你文件夹里的更改可以撤销"),
   /** the step of a call the person allowed on a card for the same file or recipients earlier in this chat
    * (server chat/card-approvals.ts) */
-  chatOnceStep: t('이 대화에서 허용한 대로 진행', 'allowed earlier in this chat', 'diizinkan sebelumnya di chat ini', "このチャットで許可済み", "permitido antes en este chat", "已在此聊天中允许过"),
+  chatOnceStep: t('이 채팅에서 허용한 대로 진행', 'allowed earlier in this chat', 'diizinkan sebelumnya di chat ini', "このチャットで許可済み", "permitido antes en este chat", "已在此聊天中允许过"),
 } satisfies Record<string, T>
 export type StepTextKey = keyof typeof STEP_TEXT
 

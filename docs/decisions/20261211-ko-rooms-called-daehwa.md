@@ -1,4 +1,4 @@
-# Korean: the rooms surface is 대화, not 대화방
+# Korean: 대화 is the rooms only, 채팅 is a Trina chat (대화방 is gone)
 
 - Date: 2026-12-11
 - Status: accepted
@@ -15,8 +15,15 @@
   A line that would then say 대화 twice for two things says it once and names the other (프로젝트 대화와 그 지난 메시지).
 - **Kept:** the archive's headings and older decision files (quoted by title), code comments, CHANGELOG history. The AI
   still takes 대화방 (and 채팅방, 방) after a room's name in what people type (server/src/rooms/reader.ts).
-- **Open (listed in the PR, not changed here):** a few Trina-chat labels say 대화 too (the project row's 새 대화 beside
-  대화 열기, Settings' "대화" for a Trina chat, the 알림 line "트리나가 대화에 답했어요"). The settled rule is 채팅 for Trina,
-  대화 for people (20261209-simple-member-ui-team-talk); moving those to 채팅 is the owner's call.
+- **Rule, one word each (the owner, 2026-12-11, after the PR listed the collisions):** in Korean, **대화** means the
+  rooms only (channels, DMs, group chats, a project's room); **채팅** means a chat with Trina only (private, shared,
+  project, side chat, confidential). Every Trina-chat label that said 대화 now says 채팅: the project row's **새 채팅**,
+  **채팅 {n}개**, **채팅 없음**, **기존 채팅 가져오기**; 알림 **트리나가 채팅에 답했어요**; Settings › 허용 **채팅**, **공유 채팅에서
+  …**; ⌘K **나만 보는 새 채팅에서**; 기밀 채팅, 공유 채팅, 채팅이 너무 길어졌어요, the memory notes, account deletion,
+  connectors ("내 채팅에서"), onboarding drafts, the Chrome side panel's **새 채팅**. Where 대화 only meant "what was said"
+  in a Trina chat it says 내용 (지금까지의 내용, 지난 내용 전체).
+- **Kept as 대화:** room words ("대화에 보내기", "이 대화", the side chat's "이 대화에 대해 묻기", room notices), the share
+  dialog's **이 대화** (the side chat's room when its name is unknown: a room, so 대화 is right), e-mail threads ("메일
+  대화"), customer conversations of an outside app, and words that cover both ("파일·대화 내용" in push privacy lines).
 - **Other languages:** unchanged (en conversation / chat, ja トーク, es conversación, id percakapan, zh 聊天).
 - **Version impact:** patch (Korean wording only; no keys, no protocol).
