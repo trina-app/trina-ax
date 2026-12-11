@@ -51,6 +51,15 @@
     locked row would still tell its name, and a confidential chat's file names are part of that chat); and
     `folderShareOpens` never opens it. Its owner still sees it in their own folder and in the viewer. A file share of it
     was already refused (409 `artifact_confidential`, decision 20261209-artifacts-share).
+    - **Found by its identity, not only its name** (review of #1386). `artifact_docs.path` follows moves made through
+      the Files service only; a rename outside it (the AI's shell, Finder, a sync service) keeps the file's inode and
+      leaves the row's path stale. So the share checks (`shares.ts artifactOfFile`: `openChild`, the listing, the
+      entry, the download, the AI's read inside the folder) match a file to an artifact by its `(ino, dev)` as well as
+      by its path (case-insensitive), the way `thumb.ts artifactAt` pins a thumbnail. A reader's listing hides a file
+      whose inode is a live confidential artifact's (one lstat per file, only while a confidential artifact exists).
+    - **Not caught: a copy.** `cp` (or Duplicate) makes a new inode with no artifact row: a plain JSON file the folder
+      share serves like any other file. Whoever can copy it already reads the original; the rule keeps the artifact
+      itself out of the share, not every file its owner makes from it.
   - **Word charts in the brand colours.** `DocChart.colors` (`tools/office-chart.ts`) carries the series fills, or a
     pie's slice fills; `xlsx-chart.ts chartXml` writes them as `c:spPr` (a line: its stroke and markers) and `c:dPt`, in
     the schema's order. The D1 Word writer passes the document palette's `series` colours, and for a donut
@@ -62,8 +71,10 @@
 - **Left out:** a phone layout for slides and documents (they already fit their pages), edit through a folder share,
   thumbnails of artifacts in a shared folder's listing.
 - **Goldens re-recorded on purpose:** B1 and B2 `html` (the page now carries the narrow page as well); B1 and B2
-  boards with a KPI unit `list` and `typst` too (the unit run); D1 `docx` (chart colours). Slides, PowerPoint files,
-  other documents and the boards without units (their `list` and `typst`) are unchanged.
+  boards with a KPI unit `list` and `typst` too (the unit run: the wide page and the dashboard's PDF show the unit
+  closer to its number); D1 `docx` (chart colours). A dashboard has no PowerPoint download (`export.ts exportFormats`:
+  PowerPoint is for slides), so no dashboard PPTX golden exists. Slides and their PowerPoint files, the other
+  documents, and the unit-less boards' `list` and `typst` are unchanged.
 - **Tests:** `tests/unit/artifacts-board-narrow.test.ts` (one column, the board unchanged, both pages in the static
   page, the unit run, Word chart colours); `tests/unit/artifacts-folder-share.test.ts` and
   `tests/security/artifact-folder-shares.test.ts` (a folder-share reader views; edit only by a file grant; masked
