@@ -601,6 +601,20 @@ function useBottomBarLift(toasts: unknown[]) {
 
 /** a plain notice ("복사했어요": no action, not sticky, not an error or a warning): no ✕ of its own; a tap on it or Esc
  * puts it away */
+/** Esc is someone else's: typed in a field (an input, a textarea, a select, an editable box), or a dialog is open (a
+ * Modal's focus trap, as its onTop reads it, or any other modal dialog): the plain notices stay */
+function escTakenElsewhere(target: EventTarget | null): boolean {
+  const el = target as (HTMLElement & { isContentEditable?: boolean }) | null
+  const tag = typeof el?.tagName === 'string' ? el.tagName.toUpperCase() : ''
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return true
+  if (trapStack.length > 0) return true
+  try {
+    return !!document.querySelector('[role="dialog"][aria-modal="true"],[role="alertdialog"]')
+  } catch {
+    return false
+  }
+}
+
 export const isPlainToast = (x: Toast) => !x.sticky && !x.action && !x.action2 && (x.level === 'success' || x.level === 'info')
 
 export function Toaster() {
@@ -612,12 +626,12 @@ export function Toaster() {
   const phone = !useMediaQuery('(min-width: 768px)')
   const toasts = phone ? all.slice(-PHONE_TOASTS) : all
   const lift = useBottomBarLift(toasts)
-  // Esc puts the plain notices away (they have no ✕: isPlainToast), as a tap on one does; it is not taken from what
-  // else Esc closes (a menu, a panel)
+  // Esc puts the plain notices away (they have no ✕: isPlainToast), as a tap on one does; not an Esc something else
+  // took (defaultPrevented), typed in a field, or while a dialog is open (escTakenElsewhere)
   useEffect(() => {
     if (!all.some(isPlainToast)) return
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || e.defaultPrevented || escTakenElsewhere(e.target)) return
       for (const x of useUi.getState().toasts) if (isPlainToast(x)) dismiss(x.id)
     }
     document.addEventListener('keydown', onKey)
