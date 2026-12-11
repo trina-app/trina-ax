@@ -7542,7 +7542,6 @@ export const ko = {
   "chat.share.title": "\"{title}\" 공유",
   "chat.share.add": "사람이나 부서 추가",
   "chat.share.withAccess": "볼 수 있는 사람",
-  "chat.whoSeesMenu": "볼 수 있는 사람 · {n}명",
   "chat.share.started": "이 채팅을 시작함",
   "chat.share.note": "추가한 사람은 처음부터 채팅 전체를 보고 AI에게 물어볼 수 있어요.",
   "chat.share.removeTip": "이미 본 내용은 되돌릴 수 없어요.",

@@ -143,7 +143,8 @@ export function useMessagePress(on: boolean, skip: string = PRESS_SKIP) {
         },
       }
     : { ref }
-  return { signal, pressedAt, bind, selecting, selectText: () => setSelecting(true), box: on && !selecting ? PRESS_BOX : 'relative' }
+  // `open`: the same sheet from a tap on a button (a phone answer's ⋯, components/chat/Messages.tsx)
+  return { signal, pressedAt, bind, selecting, selectText: () => setSelecting(true), open: () => setSignal((n) => n + 1), box: on && !selecting ? PRESS_BOX : 'relative' }
 }
 
 /** The message box's classes while it has a long press: the phone's own text selection and callout stay away */

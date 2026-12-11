@@ -7543,7 +7543,6 @@ export const en: Record<MessageKey, string> = {
   "chat.share.title": "Share \"{title}\"",
   "chat.share.add": "Add people and groups",
   "chat.share.withAccess": "People with access",
-  "chat.whoSeesMenu": "People with access · {n}",
   "chat.share.started": "Started this chat",
   "chat.share.note": "People you add see the whole chat, from the start, and can ask the AI in it.",
   "chat.share.removeTip": "What they've already seen stays seen.",

@@ -3051,6 +3051,9 @@ export class MockServer {
         this.putFile(docPath, JSON.stringify({ format: 1, kind: 'slides', title }))
         this.artifactDocs.push({ id: uuidv7().replace(/-/g, '').slice(0, 22), chatId, userId, title, path: docPath, createdAt: now(), versions: [ver] })
       }
+      // the turn's file list, as the server's file events give it: the artifact's file, new or changed (its card says
+      // a new one once: components/chat/FileSummary.tsx onlyCarded)
+      assistant.files = { saved: [{ path: found?.path ?? `users/${userId}/Artifacts/${title}.tslides`, action: found ? 'update' : 'create' }], conflicts: [], rejected: [] }
       put({ ...s1, status: 'ok', endedAt: now() })
     }
     if (/artifact|react/i.test(prompt)) {
@@ -5094,7 +5097,7 @@ export class MockServer {
     listChatArtifactDocs: (c) => {
       if (!this.chats.some((x) => x.id === c.params.id)) fail('not_found', 404)
       // one card per artifact and answer: the newest version that answer saved (server/src/artifacts/http.ts)
-      return { items: this.artifactDocs.filter((d) => d.chatId === c.params.id && d.userId === c.user.id).flatMap((d) => [...new Set(d.versions.map((v) => v.messageId).filter((m): m is string => !!m))].map((m) => ({ id: d.id, title: d.title, kind: d.kind ?? 'slides', version: Math.max(...d.versions.filter((v) => v.messageId === m).map((v) => v.version)), messageId: m }))) }
+      return { items: this.artifactDocs.filter((d) => d.chatId === c.params.id && d.userId === c.user.id).flatMap((d) => [...new Set(d.versions.map((v) => v.messageId).filter((m): m is string => !!m))].map((m) => ({ id: d.id, title: d.title, kind: d.kind ?? 'slides', version: Math.max(...d.versions.filter((v) => v.messageId === m).map((v) => v.version)), messageId: m, path: d.path }))) }
     },
     // a promo video's state (server/src/promo-video/render.ts): the mock never makes the MP4, so no button
     getPromoVideo: (c) => {

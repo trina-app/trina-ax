@@ -502,8 +502,8 @@ test.describe('the Share dialog\'s buttons at 390 in every language', () => {
 })
 
 // The cut-first header of a group chat (plan docs/AGENTS/plan/*-chat-header-faces.md): a phone's row is the title, the
-// faces and one ⋯. The ⋯ has 이 채팅의 댓글, 알림 and who sees it (no Share, people mark or notebook icon in the row),
-// and the person it was shared with still reaches 나가기 through it. HEADER_SHOTS=<dir>: the
+// faces and one ⋯. The ⋯ has 이 채팅의 댓글 and 알림 (no Share, people mark or notebook icon in the row); the faces open
+// who sees it, where the person it was shared with reaches 링크 복사 and 나가기. HEADER_SHOTS=<dir>: the
 // header at 1440 and 390, light and dark.
 test.describe('a group chat\'s header: faces and one ⋯', () => {
   for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' as const } }, { name: '390', use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' as const } }]) {
@@ -558,11 +558,16 @@ test.describe('a group chat\'s header: faces and one ⋯', () => {
       const sheet = bob
       await expect(sheet.getByTestId('chat-comments-all')).toBeVisible()
       await expect(sheet.getByTestId('chat-notify')).toBeVisible()
-      await expect(sheet.getByTestId('chat-who-sees-item')).toHaveText(/볼 수 있는 사람 · 3명/)
+      // no 볼 수 있는 사람 and no 링크 복사 here: the faces open who sees it, with 링크 복사 and 나가기
+      // (docs/decisions/20261212-ux-cuts-chat.md)
+      await expect(sheet.getByTestId('chat-who-sees-item')).toHaveCount(0)
+      await expect(sheet.getByTestId('chat-copy-link')).toHaveCount(0)
       await expect(sheet.getByTestId('chat-hide')).toBeVisible()
       await shoot('more-sheet', true)
-      await sheet.getByTestId('chat-who-sees-item').click()
+      await bob.keyboard.press('Escape')
+      await bar.getByTestId('chat-header-open').click()
       await expect(bob.getByTestId('chat-share-leave')).toBeVisible()
+      await expect(bob.getByTestId('chat-share-copy-link')).toBeVisible()
       await bob.keyboard.press('Escape')
       await expect(bob.getByRole('dialog')).toHaveCount(0)
       // notifications off: the small bell-off mark beside the title, and only then

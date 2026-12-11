@@ -188,6 +188,7 @@ Tekan **Bagikan** (**Simpan** jika chat sudah pernah dibagikan). Jika Anda kelua
 ## Menyematkan chat
 
 Di daftar chat Trina Anda, menu **···** sebuah chat (atau klik kanan pada barisnya, atau tekan lama di ponsel) berisi **Sematkan di atas**.
+Hanya di sini: menu pada judul chat itu sendiri tidak memilikinya.
 Chat yang disematkan tampil paling atas di daftar Trina Anda, yang terakhir disematkan lebih dulu, dengan pin kecil sebelum
 judulnya, di komputer maupun di ponsel. Halaman proyek juga menampilkan
 chat yang Anda sematkan lebih dulu. **Lepas sematan** mengembalikan chat ke tempatnya. Sematan hanya milik Anda, juga pada chat proyek bersama,

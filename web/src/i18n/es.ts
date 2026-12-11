@@ -7497,7 +7497,6 @@ export const es: Record<MessageKey, string> = {
   "chat.share.title": "Compartir \"{title}\"",
   "chat.share.add": "Agregar personas y grupos",
   "chat.share.withAccess": "Personas con acceso",
-  "chat.whoSeesMenu": "Personas con acceso · {n}",
   "chat.share.started": "Inició este chat",
   "chat.share.note": "Las personas que agregue ven el chat completo, desde el principio, y pueden preguntar a la IA en él.",
   "chat.share.removeTip": "Lo que ya vieron queda visto.",

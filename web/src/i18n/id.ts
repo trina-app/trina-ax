@@ -7541,7 +7541,6 @@ export const id: Record<MessageKey, string> = {
   "chat.share.title": "Bagikan \"{title}\"",
   "chat.share.add": "Tambahkan orang dan grup",
   "chat.share.withAccess": "Orang yang punya akses",
-  "chat.whoSeesMenu": "Orang yang punya akses · {n} orang",
   "chat.share.started": "Memulai chat ini",
   "chat.share.note": "Orang yang Anda tambahkan melihat seluruh chat dari awal dan bisa bertanya ke AI di dalamnya.",
   "chat.share.removeTip": "Yang sudah mereka lihat tetap sudah terlihat.",

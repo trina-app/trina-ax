@@ -273,7 +273,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(sheet).toHaveCount(0)
     // the title's menu: no files entry (review of #1406: the header button is the way to them)
     await page.getByTestId('chat-menu').click()
-    await expect(page.getByTestId('chat-pin').or(page.getByTestId('chat-unpin')).first()).toBeVisible()
+    await expect(page.getByTestId('chat-copy-link')).toBeVisible()
     await expect(page.getByTestId('chat-files-all')).toHaveCount(0)
     await shot(page, `work-card-390-own-menu-${scheme}`)
   })

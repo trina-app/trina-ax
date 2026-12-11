@@ -76,37 +76,45 @@ test.describe('a phone (390 px)', () => {
   })
 })
 
-test('the chat\'s own title menu pins and unpins it, the row menu\'s item (QA TC-422)', async ({ page }) => {
-  await reset(page)
-  await signIn(page)
-  await someChats(page, 6)
-  const id = ((await (await post(page, '/api/chats', { title: '제목 메뉴로 고정' })).json()) as { id: string }).id
-  await someChats(page, 6)
-  await page.goto(`/c/${id}`)
-  const s = await chatList(page)
-  await expect(s.getByTestId('chat-pin-icon')).toHaveCount(0)
-  await page.getByTestId('chat-menu').click()
-  const first = page.getByRole('menuitem').first()
-  await expect(first).toHaveText(t['chat.pin'])
-  await expect(first.locator('svg.lucide-pin')).toHaveCount(1)
-  await first.click()
-  // to the top of the list with the pin, above the five latest (as from the row's "···"), or in the 트리나 panel's 고정
-  const pinned = pinnedChats(page)
-  // the first row of the list in today's sidebar; the first of the 고정 section in the 트리나 panel
-  await expect(pinned.first().locator('a[href^="/c/"] .truncate')).toHaveText('제목 메뉴로 고정')
-  await expect(pinned.first().getByTestId('chat-pin-icon')).toBeVisible()
-  // after a reload too; then 고정 해제 from the same menu
-  await page.reload()
-  await showChats(page)
-  await expect(pinned.first().locator('a[href^="/c/"] .truncate')).toHaveText('제목 메뉴로 고정')
-  await page.getByTestId('chat-menu').click()
-  await expect(page.getByTestId('chat-unpin')).toHaveText(t['chat.unpin'])
-  await expect(page.getByTestId('chat-unpin').locator('svg.lucide-pin-off')).toHaveCount(1)
-  await page.getByTestId('chat-unpin').click()
-  await expect(s.getByTestId('chat-pin-icon')).toHaveCount(0)
-  await page.getByTestId('chat-menu').click()
-  await expect(page.getByTestId('chat-pin')).toBeVisible()
-})
+// UX cuts 12-11 (docs/decisions/20261212-ux-cuts-chat.md): the chat's title menu no longer pins; a pinned chat is
+// unpinned and pinned again from the list's "···" (a sheet on a phone), at 1440 and 390
+for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 } } }, { name: '390', use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } }]) {
+  test.describe(`at ${vp.name} px`, () => {
+    test.use(vp.use)
+    test("the chat's title menu has no pin; a pinned chat is unpinned and pinned again from the list menu", async ({ page }) => {
+      await reset(page)
+      await signIn(page)
+      await someChats(page, 3)
+      const id = ((await (await post(page, '/api/chats', { title: '목록에서 고정' })).json()) as { id: string }).id
+      expect((await post(page, `/api/chats/${id}/pin`)).ok()).toBeTruthy()
+      await page.goto(`/c/${id}`)
+      // the title menu (a phone: the same menu as a sheet): no 상단에 고정 / 고정 해제
+      await page.getByTestId('chat-menu').click()
+      await expect(page.getByTestId('chat-rename')).toBeVisible()
+      await expect(page.getByTestId('chat-pin')).toHaveCount(0)
+      await expect(page.getByTestId('chat-unpin')).toHaveCount(0)
+      await page.keyboard.press('Escape')
+      if (vp.name === '390') await page.goto('/')
+      await showChats(page)
+      const pinned = pinnedChats(page).first()
+      await expect(title(pinned)).toHaveText('목록에서 고정')
+      const rowMenu = async () => {
+        const row = pinnedChats(page).or((await chatList(page)).locator('li', { hasText: '목록에서 고정' })).first()
+        if (vp.name === '1440') await row.hover()
+        await row.getByTestId('chat-row-menu').click()
+      }
+      await rowMenu()
+      await page.getByTestId('chat-row-unpin').click()
+      await expect(pinnedChats(page)).toHaveCount(0)
+      await rowMenu()
+      await expect(page.getByTestId('chat-row-pin')).toHaveText(t['chat.pin'])
+      await page.getByTestId('chat-row-pin').click()
+      await expect(pinnedChats(page)).toHaveCount(1)
+      await expect(title(pinnedChats(page).first())).toHaveText('목록에서 고정')
+      await page.screenshot({ path: `${process.env.UXCUTS_SHOTS ?? 'test-results'}/a-pin-from-list-${vp.name}.png` })
+    })
+  })
+}
 
 test("a project's page lists my pins there first, with the pin", async ({ page }) => {
   await reset(page)

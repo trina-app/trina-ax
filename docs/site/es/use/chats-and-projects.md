@@ -187,6 +187,7 @@ Pulse **Compartir** (**Guardar** si ya estaba compartido). Si sale con cambios s
 ## Fijar un chat
 
 En su lista de chats de Trina, el menú **···** de un chat (o un clic derecho en su fila, o una pulsación larga en un teléfono) tiene **Fijar arriba**.
+Es el único lugar: el menú del título del propio chat no lo tiene.
 Los chats fijados aparecen primero en su lista de Trina, el fijado más recientemente en primer lugar, con una pequeña chincheta antes del
 título, en un ordenador y en un teléfono. La página de un proyecto también muestra primero sus
 chats fijados. **Dejar de fijar** devuelve un chat a su sitio. Un chat fijado lo es solo para usted, también en un chat compartido de un proyecto,

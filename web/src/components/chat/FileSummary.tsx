@@ -4,6 +4,9 @@
 // Each file as the answer left it (FileChangeSummary: renamed, moved): one a later step put in the trash reads "In the
 // trash" and is counted apart, with no link to open, until that step is undone (`restored`: its trash items, from the
 // answer's steps); then it reads as before.
+// Not shown when each file it lists is a new file that has its own artifact card in the same answer (`carded`: the
+// cards' paths, components/chat/ArtifactDocCard.tsx, whose small line says the folder): the card says it once. A list
+// with an edit, a move, a file without a card, a conflict, a refusal or a trashed file stays (UX picks 12-11).
 import { ChevronDown, ChevronRight, FileCheck2, FileWarning, Ban } from 'lucide-react'
 import { useState } from 'react'
 import type { FileChangeSummary } from '@mycel/shared/api'
@@ -20,6 +23,12 @@ const NONE: ReadonlySet<string> = new Set()
 /** a file of the list that is in the trash now (a later step put it there and nobody took that step back) */
 const inTrash = (s: FileChangeSummary['saved'][number], restored: ReadonlySet<string>) => !!s.trashId && !restored.has(s.trashId)
 
+/** every file of the list is a new file with its own artifact card (and nothing else to say): no summary */
+export function onlyCarded(f: FileChangeSummary, carded: ReadonlySet<string>): boolean {
+  return carded.size > 0 && f.saved.length > 0 && !f.more?.count && !f.conflicts.length && !f.rejected.length
+    && f.saved.every((s) => s.action === 'create' && !s.moved && !s.trashId && carded.has(s.path))
+}
+
 export function summaryCounts(f: FileChangeSummary, restored: ReadonlySet<string> = NONE) {
   // a long list keeps its first files; the rest come as a count per folder (FileChangeSummary.more)
   const trashed = f.saved.filter((s) => inTrash(s, restored)).length
@@ -27,13 +36,13 @@ export function summaryCounts(f: FileChangeSummary, restored: ReadonlySet<string
 }
 
 // defaultOpen: tests render the open list without a click
-export default function FileSummary({ files, onAskOwnFolder, disabled, defaultOpen = false, restored = NONE }: { files: FileChangeSummary; onAskOwnFolder: (path: string) => void; disabled?: boolean; defaultOpen?: boolean; restored?: ReadonlySet<string> }) {
+export default function FileSummary({ files, onAskOwnFolder, disabled, defaultOpen = false, restored = NONE, carded = NONE }: { files: FileChangeSummary; onAskOwnFolder: (path: string) => void; disabled?: boolean; defaultOpen?: boolean; restored?: ReadonlySet<string>; /** the paths of the answer's artifact cards */ carded?: ReadonlySet<string> }) {
   const t = useT()
   const words = useFolderWords()
   const place = useTeamPlace()
   const [open, setOpen] = useState(defaultOpen)
   const c = summaryCounts(files, restored)
-  if (!c.saved && !c.trashed && !c.conflicts && !c.rejected) return null
+  if ((!c.saved && !c.trashed && !c.conflicts && !c.rejected) || onlyCarded(files, carded)) return null
   const parts = [c.saved && t('files.summary.saved', { n: c.saved }), c.trashed && t('files.summary.inTrash', { n: c.trashed }), c.conflicts && t('files.summary.conflicts', { n: c.conflicts }), c.rejected && t('files.summary.rejected', { n: c.rejected })].filter(Boolean)
   return (
     <div className="mt-3 rounded-xl border border-line bg-surface text-sm" data-testid="file-summary">
