@@ -209,7 +209,7 @@ export function ViewerSheet({ onClose, children }: { onClose: () => void; childr
     <div ref={layer} className="absolute inset-x-0 top-0 h-[var(--app-h,100%)]" data-testid="viewer-sheet-layer">
       {/* the status bar's height, measured for the drag (the whole height ends under it) */}
       <div ref={top} aria-hidden className="pointer-events-none absolute top-0 h-[var(--safe-top)]" />
-      <div aria-hidden className="absolute inset-0 bg-black/50" onClick={onClose} data-testid="viewer-sheet-backdrop" />
+      <div aria-hidden className="absolute inset-0 bg-scrim" onClick={onClose} data-testid="viewer-sheet-backdrop" />
       <div
         ref={sheet}
         className={clsx(

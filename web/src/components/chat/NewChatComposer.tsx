@@ -9,6 +9,8 @@
 // will see the new chat as before (components/chat/WhoSees.tsx, docs/DECISIONS.md "Who sees it, always").
 import type { Provenance } from '../../lib/provenance'
 import { GuestNoAi, useGuestNoAi } from '../GuestView'
+import { composerControl } from './composerBox'
+import clsx from 'clsx'
 import { Lock, Users } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -232,7 +234,7 @@ function ChatVisibilityChip({ project, shares, safeOps, onlyMe, locked, onToggle
       <span className="max-sm:hidden">{t(guests ? 'projects.visibilityPeopleNoGuests' : 'projects.visibilityPeople', { n: who.n })}</span>
     </>
   ) : who.kind === 'admins' ? t('chat.whoMeAdmins') : t('chat.whoMe')
-  const look = 'touch-hit inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs whitespace-nowrap'
+  const look = clsx('touch-hit inline-flex shrink-0 items-center gap-1 px-2.5 text-xs whitespace-nowrap', composerControl)
   const why = <span id={whyId} className="sr-only" data-testid="chat-visibility-why">{sentence}</span>
   if (safeOps || !shares)
     return (

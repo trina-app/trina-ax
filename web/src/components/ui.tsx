@@ -392,7 +392,7 @@ export function Modal({ open, onClose, title, children, width = 480, footer, ret
     // iOS Safari keeps the fixed layer's bottom under the keyboard), its footer's buttons in sight. The image
     // viewer's level (ImageViewer.tsx): of the two, the one opened last is on top (each goes to the end of <body>), so a
     // confirm or Share to room from the viewer's column is over the viewer, and a picture opened from a dialog over it
-    <div className="fixed inset-0 z-[55] flex animate-scrim-in items-end justify-center bg-black/40 max-sm:bottom-[var(--kb-inset,0px)] sm:items-center sm:p-4" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-[55] flex animate-scrim-in items-end justify-center bg-scrim max-sm:bottom-[var(--kb-inset,0px)] sm:items-center sm:p-4" onMouseDown={onClose}>
       <div
         ref={ref}
         role="dialog"
@@ -404,7 +404,9 @@ export function Modal({ open, onClose, title, children, width = 480, footer, ret
         style={{ maxWidth: width }}
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line py-2.5 pr-2.5 pl-5 max-sm:pr-3 max-sm:pl-4 sm:py-3">
+        {/* the title 20px in from the top and side, no rule under it: the body's own 20px sets it apart
+            (docs/decisions/20261211-ui-polish-composer.md) */}
+        <div className="flex shrink-0 items-center justify-between gap-2 pt-4 pr-3 pl-5 max-sm:pr-2.5 max-sm:pl-4" data-testid="modal-header">
           <h2 id={titleId} className="min-w-0 text-title-sm font-semibold">
             {title}
           </h2>

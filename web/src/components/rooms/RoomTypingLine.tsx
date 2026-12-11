@@ -39,9 +39,9 @@ export function RoomTypingLine({ roomId, threadRootId, members, meId, hidden = f
         {show && (
           <>
             <span className="flex shrink-0 items-center gap-0.5" aria-hidden>
-              <span className="dot size-1 rounded-full bg-faint" />
-              <span className="dot size-1 rounded-full bg-faint" />
-              <span className="dot size-1 rounded-full bg-faint" />
+              <span className="dot size-1 rounded-full bg-decor" />
+              <span className="dot size-1 rounded-full bg-decor" />
+              <span className="dot size-1 rounded-full bg-decor" />
             </span>
             <span className="truncate">{words}</span>
           </>

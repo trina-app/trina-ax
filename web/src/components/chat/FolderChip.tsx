@@ -5,12 +5,14 @@
 // waits, a run waits for input) and how many programs the AI left running. A press opens the desktop app's own folder
 // panel under it: change or unlink the folder, its sync, GitHub mode, Stop. Nothing when the chat has no folder, nothing
 // to link one to and nothing running.
+import clsx from 'clsx'
 import { FolderSymlink } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { DesktopFolderChip } from '@mycel/shared'
 import { desktop } from '../../lib/desktop'
 import { useT } from '../../i18n'
 import { Tooltip } from '../Tooltip'
+import { composerControl } from './composerBox'
 
 export function FolderChip({ compact }: { compact?: boolean }) {
   const t = useT()
@@ -30,15 +32,21 @@ export function FolderChip({ compact }: { compact?: boolean }) {
     const r = ref.current?.getBoundingClientRect()
     if (r) bridge.openFolder({ x: r.left, y: r.top, width: r.width, height: r.height })
   }
+  const named = !!chip.name && !compact
   return (
     <Tooltip label={tip}>
+      {/* a quiet context chip (docs/decisions/20261211-ui-polish-composer.md): no edge or fill at rest, the hover fill and
+          the ink on hover and while its panel is asked for; 32px with an 8px corner like the message box's controls and
+          the header's buttons; a long name is cut with "…" (the tooltip has it in full). Never the folder's path: the
+          desktop app gives the page only its name (20261206-chat-folder-first.md). */}
       <button ref={ref} type="button" onClick={open} aria-label={tip} aria-haspopup="dialog"
-        className={`relative inline-flex max-w-44 shrink-0 items-center gap-1.5 rounded-md text-xs text-muted ${chip.name && !compact ? 'px-2 py-1' : 'justify-center p-1.5 pointer-coarse:min-w-11'} hover:bg-hover hover:text-ink pointer-coarse:min-h-11`}
+        className={clsx('relative inline-flex shrink-0 items-center text-xs text-muted transition-colors duration-150 hover:bg-hover hover:text-ink pointer-coarse:min-h-11', composerControl,
+          named ? 'max-w-52 min-w-0 gap-1.5 px-2.5' : 'w-8 justify-center pointer-coarse:min-w-11')}
         data-testid="chat-folder-chip">
-        <FolderSymlink size={chip.name && !compact ? 14 : 16} aria-hidden className="shrink-0" />
-        {chip.name && !compact && <span className="truncate" data-testid="chat-folder-name">{chip.name}</span>}
-        {chip.running > 0 && <span className="rounded-full bg-hover px-1.5 text-micro tabular-nums text-ink" data-testid="chat-folder-running">{chip.running}</span>}
-        {chip.dot && <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-accent" aria-hidden data-testid="chat-folder-dot" />}
+        <FolderSymlink size={named ? 14 : 16} aria-hidden className="shrink-0" />
+        {named && <span className="min-w-0 truncate" data-testid="chat-folder-name">{chip.name}</span>}
+        {chip.running > 0 && <span className="shrink-0 rounded-full bg-hover px-1.5 text-micro tabular-nums text-ink" data-testid="chat-folder-running">{chip.running}</span>}
+        {chip.dot && <span className="absolute top-1 right-1 size-1.5 rounded-full bg-accent" aria-hidden data-testid="chat-folder-dot" />}
       </button>
     </Tooltip>
   )

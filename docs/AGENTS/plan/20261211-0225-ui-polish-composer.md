@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-11 02:25
 - Branch: `feat/ui-polish-composer`
-- Status: in progress
+- Status: done
 - Where: `web/` (tokens in `web/src/index.css` and `web/src/theme.edition.css`, the message box, the AI picker, the
   chat header, the dialog). Why: the owner's UI/UX focus; round 1 (PR #1299,
   [docs/decisions/20261209-ui-polish-t3-chrome.md](../../decisions/20261209-ui-polish-t3-chrome.md)) left these over.
@@ -57,4 +57,11 @@ and a11y e2e specs against origin/dev.
 
 ## Result
 
-(at the end)
+Built as planned, with three changes:
+- `--c-faint` is the ink at 64 %, not 55 %: 55 % is 3.7–4.1:1 in light, under the 4.5:1 that dates and counts need.
+  55 % became `--c-decor` (the typing dots), 45 % `--c-placeholder` (the message box's hint only).
+- The message box's 2px accent ring is drawn in index.css (`[data-composer-frame]`) and only after the keyboard moved
+  focus there (`data-input="keyboard"`): with `:focus-visible` it showed on every chat the page opened with focus in the
+  box.
+- The folder chip's tooltip has the full name, not a path: the desktop app never gives the page a local path.
+The settings dialog's scrim was already black 40 % / 60 % and is in the other branch's files, so it is left as it is.

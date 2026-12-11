@@ -962,7 +962,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
 
   return (
     // phones: the whole screen, ending on the keyboard (lib/viewport.ts --kb-inset), so the last results scroll into sight
-    <div className="fixed inset-0 z-50 flex animate-scrim-in items-start justify-center bg-black/50 max-sm:bottom-[var(--kb-inset,0px)] sm:p-4 sm:pt-[10vh]" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-50 flex animate-scrim-in items-start justify-center bg-scrim max-sm:bottom-[var(--kb-inset,0px)] sm:p-4 sm:pt-[10vh]" onMouseDown={onClose}>
       <div
         ref={ref}
         role="dialog"
