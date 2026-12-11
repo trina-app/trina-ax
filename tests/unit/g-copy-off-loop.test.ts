@@ -53,7 +53,6 @@ const SYNC_COPIES_ALLOWED: Record<string, { n: number; why: string }> = {
   'rooms/files.ts': { n: 1, why: 'the one-time move of the first room-file layout, each at most ROOM_FILE_MAX' },
   'engine/codex.ts': { n: 1, why: "Codex's model catalog" },
   'engine/claude-json-guard.ts': { n: 1, why: "Claude Code's settings file" },
-  'devenv/team-cli/install.ts': { n: 2, why: "a catalog tool's committed package.json and lockfile (code files, a few hundred KB), into its install's staging folder" },
 }
 
 test('no synchronous copy of a team, chat, room or upload file: copyFileSync and cpSync only where listed', () => {

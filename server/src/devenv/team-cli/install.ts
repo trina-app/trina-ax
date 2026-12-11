@@ -21,7 +21,7 @@ import path from 'node:path'
 import { DENIED_NAMES, DENIED_RANGES, devenvPaths, devPlatform, hostLists, RUN_ID_RE, serverFilesOutsideBase, SRT_PATHS, type DevPlatform, type ScopeLimits } from '../srt/config'
 import { readOwnText, rmTreeHeld } from '../srt/held'
 import { runsAsOwnAccount, type SrtSystem } from '../srt/system'
-import { catalogEntry, LOCKS_DIR, pinOf, type CatalogEntry, type Pin, type ToolPlatform } from './catalog'
+import { catalogEntry, LOCKFILES, pinOf, type CatalogEntry, type Pin, type ToolPlatform } from './catalog'
 
 /** at most this much unpacked per installed version (InstallContext.maxToolBytes overrides it) */
 export const MAX_TOOL_BYTES = 400 * 1024 * 1024
@@ -354,10 +354,11 @@ export async function installTool(ctx: InstallContext, e: CatalogEntry, pin: Pin
   for (const d of [p.staging, stage, home, tmp]) fs.mkdirSync(d, { recursive: true, mode: 0o700 })
   try {
     if (e.source.type === 'npm') {
-      const lockDir = path.join(LOCKS_DIR, e.id)
-      if (sha256File(path.join(lockDir, 'package-lock.json')) !== pin.lockSha256) throw new Error(`${e.id}: the committed lockfile does not match its pin`)
-      fs.copyFileSync(path.join(lockDir, 'package.json'), path.join(stage, 'package.json'))
-      fs.copyFileSync(path.join(lockDir, 'package-lock.json'), path.join(stage, 'package-lock.json'))
+      // the committed files travel inside the server bundle (catalog.ts LOCKFILES), never read from the source tree
+      const files = LOCKFILES[e.id]
+      if (!files || crypto.createHash('sha256').update(files.lock).digest('hex') !== pin.lockSha256) throw new Error(`${e.id}: the committed lockfile does not match its pin`)
+      fs.writeFileSync(path.join(stage, 'package.json'), files.packageJson, { mode: 0o644, flag: 'wx' })
+      fs.writeFileSync(path.join(stage, 'package-lock.json'), files.lock, { mode: 0o644, flag: 'wx' })
     }
     const input: InstallSettingsInput = { base: ctx.base, id: ctx.id, teamRoot: ctx.teamRoot, staging, tmp, hosts: e.installHosts, platform: 'linux' }
     const settings = installSettings(input)
