@@ -55,10 +55,10 @@ describe('the line under an answer', () => {
     } finally { usePeople.setState({ loaded: was.loaded, people: was.people, byId: was.byId, load: was.load }) }
   })
   test('a shared chat\'s answer: its line under it (댓글 달기 as text there with none, never on the hover bar); a private chat\'s: neither', async () => {
-    const shared = await html(<AssistantMessage m={msg({ role: 'assistant', content: '세 가지예요', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{ onComment: () => {}, comments: { count: 2, unread: 1, people: [BEN] } }} />)
+    const shared = await html(<AssistantMessage m={msg({ role: 'assistant', content: '세 가지예요', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} comments={{ onComment: () => {}, summary: { count: 2, unread: 1, people: [BEN] } }} />)
     expect(shared).not.toContain('data-testid="answer-comment"')
     expect(shared).toContain('data-testid="comment-line"')
-    const none = await html(<AssistantMessage m={msg({ role: 'assistant', content: '세 가지예요', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{ onComment: () => {} }} />)
+    const none = await html(<AssistantMessage m={msg({ role: 'assistant', content: '세 가지예요', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} comments={{ onComment: () => {} }} />)
     expect(none).toContain('data-testid="comment-add"')
     expect(none).not.toContain('data-testid="comment-line"')
     const own = await html(<AssistantMessage m={msg({ role: 'assistant', content: '세 가지예요', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} />)

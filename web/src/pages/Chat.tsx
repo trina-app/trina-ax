@@ -23,8 +23,7 @@
 // no longer there opens the chat at its end with "That message is no longer here." On a phone, opened from a sharing
 // dialog's list, a bar "‹ Back to sharing" leads back to it (store/wideningDraft.ts).
 import { APP, type Provenance } from '../lib/provenance'
-import { groupRunItems, mentionIds, mentionsOutside, quoteOfMessage, quoteOfPeople, type TimelineItem } from '../lib/groupChat'
-import { MessageRuns } from '../components/rooms/MessageRun'
+import { mentionIds, mentionsOutside, quoteOfMessage, quoteOfPeople, type TimelineItem } from '../lib/groupChat'
 import { commentsOf, usePeopleMessages, EMPTY_PEOPLE } from '../store/peopleMessages'
 import { useFaceOf, usePeople } from '../store/people'
 import { ChatNotifyMark, ChatNotifyMenu, FloatChip } from '../components/chat/GroupChat'
@@ -508,8 +507,6 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   // the conversation only: people talk in comments under the answers (docs/decisions/20261211-comments-under-answers.md),
   // never as rows of the stream
   const timeline = useMemo((): TimelineItem<ViewMessage>[] => messages.map((m, i) => ({ kind: 'message' as const, m, i })), [messages])
-  // a group chat: the timeline and its who-sees lines as the rooms' run items (lib/groupChat.ts groupRunItems)
-  const runItems = useMemo(() => (groupView ? groupRunItems(timeline, audienceEvents, allHere) : []), [groupView, timeline, audienceEvents, allHere])
   // "read by N" on my newest people message (the server sends it only in chats of 20 people or fewer)
   const dirById = usePeople((s) => s.byId)
   // a group chat: the directory, for its runs' faces and names and its mentions' names (one read per page load)
@@ -1098,16 +1095,16 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     return <ChatOfTrashedProject projectId={loadError.body.params.projectId} />
   // a shared chat of a project I was taken out of (or left): its name, plainly (QA TC-1067)
   const goneFrom = loadError ? noLongerMemberOf(loadError) : null
-  /** One row of the timeline: a people message, a question, an answer (a group chat draws them inside the rooms' runs:
-   * their face, name and time are the run's, components/rooms/MessageRun.tsx) */
+  /** One row of the timeline: a question or an answer, the same components in every chat (private, shared, project:
+   * docs/decisions/20261211-one-chat-stream.md). Someone else's question shows their name and face above it. */
   const rowOf = (item: TimelineItem<ViewMessage>) => {
     if (item.kind === 'people') return null
     const { m, i } = item
     if (m.role === 'user')
       return (
         <ViewerMeta key={m.id} sender={{ kind: 'user', user: m.author ?? (shared ? null : me.user) }} at={m.createdAt}>
-          <UserMessage m={m} chatId={chatId} busy={rowsBusy} onEdit={onEdit} onSelectBranch={onSelectBranch} showAuthor={authorsShown} canEdit={!readOnly && mine(m.author?.id)} sideChat={!!chat?.sideRoomId}
-            {...(groupView ? { group: { mine: mine(m.author?.id) }, onJump: (q: ReplyQuote) => void jumpTo(q) } : {})} />
+          <UserMessage m={m} chatId={chatId} busy={rowsBusy} onEdit={onEdit} onSelectBranch={onSelectBranch} showAuthor={authorsShown && !mine(m.author?.id)} canEdit={!readOnly && mine(m.author?.id)} sideChat={!!chat?.sideRoomId}
+            onJump={(q: ReplyQuote) => void jumpTo(q)} />
         </ViewerMeta>
       )
     const prevAssistant = messages.slice(0, i).reverse().find((x) => x.role === 'assistant')
@@ -1115,7 +1112,8 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     return (
       <ViewerMeta key={m.id} sender={{ kind: 'ai' }} at={m.createdAt}>
         <AssistantMessage m={m} chatId={chatId} isLast={i === messages.length - 1} resumedAfter={!!messages[i + 1]?.resumed} busy={rowsBusy} switchedFrom={switchedFrom} onRegenerate={onRegenerate} retryWith={choose ? { engines, models } : undefined} onSelectBranch={onSelectBranch} onAskOwnFolder={askOwnFolder} onContinue={chat?.deletedAt || readOnly || !mine(askedBy(m)) ? undefined : onContinue} shareable={shareable && mine(askedBy(m))} shareRoomId={chat?.sideRoomId ?? undefined} canRegenerate={!readOnly && !guestNoAi && mine(askedBy(m))} ownAnswer={mine(askedBy(m))} canSuggest={!shared} onThread={shared && !chat?.sideRoomId ? (focus) => openThread(m.id, focus) : undefined} reportConversation={!shared && !chat?.projectId && !chat?.sideRoomId && mine(askedBy(m))}
-          group={groupView ? { comments: commentSummaryOf(m), onComment: canComment || commentSummaryOf(m) ? () => setCommentsFor(m.id) : undefined, onNewChat: chat && !readOnly && !guestNoAi ? () => forkHere(chat, m.id) : undefined } : undefined} />
+          comments={groupView ? { summary: commentSummaryOf(m), onComment: canComment || commentSummaryOf(m) ? () => setCommentsFor(m.id) : undefined } : undefined}
+          onNewChat={groupView && chat && !readOnly && !guestNoAi ? () => forkHere(chat, m.id) : undefined} />
         {/* the one line about the person's own Chrome (lib/chromeTip.ts): the newest answer, or the one it stays under */}
         {(i === messages.length - 1 || m.id === chromeTipMsg) && !chat?.deletedAt && (
           <ChromeTip answer={m} question={m.parentId ? messages.find((x) => x.id === m.parentId)?.content : undefined} newest={i === messages.length - 1}
@@ -1313,13 +1311,8 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
                   </button>
                 )
             )}
-            {groupView ? (
-              // a group chat: the rooms' runs, one layout with them (components/rooms/MessageRun.tsx MessageRuns;
-              // docs/decisions/20261210-group-chat-rooms-look.md)
-              <div data-testid="group-runs">
-                <MessageRuns messages={runItems} line={(f) => (f.kind === 'event' ? <div className="px-6 pt-3 pb-1"><ChatEventLine e={f.e} /></div> : null)} row={(x) => (x.kind === 'event' ? null : rowOf(x.row))} />
-              </div>
-            ) : timeline.map((item, k) => {
+            {/* one stream in every chat: no group-chat branch (docs/decisions/20261211-one-chat-stream.md) */}
+            {timeline.map((item, k) => {
               // who changed its people since the row before (a chat shared with people; nothing before the oldest row
               // read while older ones are still to load)
               const at = item.kind === 'message' ? item.m.createdAt : item.p.createdAt
@@ -1332,7 +1325,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
                 </Fragment>
               )
             })}
-            {!groupView && eventsBetween(audienceEvents, (() => { const l = timeline.at(-1); return l ? (l.kind === 'message' ? l.m.createdAt : l.p.createdAt) : null })(), null).filter(() => timeline.length || allHere).map((e) => <ChatEventLine key={`${e.at}-${e.kind}-${e.actor}`} e={e} />)}
+            {eventsBetween(audienceEvents, (() => { const l = timeline.at(-1); return l ? (l.kind === 'message' ? l.m.createdAt : l.p.createdAt) : null })(), null).filter(() => timeline.length || allHere).map((e) => <ChatEventLine key={`${e.at}-${e.kind}-${e.actor}`} e={e} />)}
           </ImageGroup>
           </ChatLinks.Provider>
           </BoxAnswers.Provider>
