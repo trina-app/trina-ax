@@ -844,6 +844,7 @@ export const id: Record<MessageKey, string> = {
   'chat.notSentInvalid': 'Pesan ini tidak bisa dikirim seperti ini. Ubah sedikit lalu kirim lagi.',
   'chat.sendAgain': 'Kirim ulang',
   'chat.sendsAfterUpload': 'Terkirim setelah file selesai diunggah',
+  'chat.sendsAfterAbove': 'Terkirim setelah pesan di atas',
   'chat.uploadFailedNotSent': '{name} gagal diunggah, jadi pesan tidak terkirim.',
   'chat.uploadRetry': 'Unggah ulang',
   'chat.sendWithoutFile': 'Kirim tanpa file',

@@ -74,7 +74,7 @@ export function forgetSendUploads() {
   useSendUploads.setState({ items: {} })
 }
 
-/** Settles once of these is uploading any more (each one done, failed or let go). */
+/** Settles once none of these is uploading any more (each one done, failed or let go). */
 export function uploadsSettled(ids: readonly string[]): Promise<void> {
   const busy = () => ids.some((id) => useSendUploads.getState().items[id]?.status === 'uploading')
   if (!busy()) return Promise.resolve()

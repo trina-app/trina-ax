@@ -9,7 +9,9 @@ import { adoptUploads, forgetSendUploads, reportUpload, sendUpload, uploadsSettl
 import { SIGNED_OUT } from '../../src/lib/localData'
 import { isBusy } from '../../src/lib/busy'
 import { readUnsentChat } from '../../src/lib/unsentChats'
-import { useChats } from '../../src/store/chats'
+import { keepWaitingWords, takeBackWaitingWords, useChats } from '../../src/store/chats'
+import { draftBaseKey, prefilled } from '../../src/lib/provenance'
+import { readDraft, writeDraft } from '../../src/lib/localData'
 import { usePeopleMessages } from '../../src/store/peopleMessages'
 import { useSession } from '../../src/store/session'
 import { useUi } from '../../src/store/ui'
@@ -198,6 +200,54 @@ describe('a message to Trina', () => {
     await tick(10)
     // up, and on its way (offline): kept with its file
     expect(readUnsentChat(ME.id, CHAT)).toMatchObject([{ content: 'with a file', attachments: [{ id: up.id }] }])
+  })
+
+  test('the page is hidden while it waits: its words go into an empty draft, and come out again when it is back', async () => {
+    const id = handOver('big.zip')
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: '이걸로 리서치해 줘', attachments: [], author: ME, uploads: [id] })
+    keepWaitingWords()
+    expect(readDraft(ME.id, CHAT)).toBe('이걸로 리서치해 줘')
+    // typed: nothing of it is the app's
+    expect(readDraft(ME.id, draftBaseKey(CHAT))).toBe('')
+    // back in sight (or back from the back/forward cache): the message still goes, so the draft is empty again
+    takeBackWaitingWords()
+    expect(readDraft(ME.id, CHAT)).toBe('')
+  })
+
+  test('a draft that has words of its own is never written over, nor emptied when the page is back', async () => {
+    const id = handOver('big.zip')
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'waiting', attachments: [], author: ME, uploads: [id] })
+    writeDraft(ME.id, CHAT, 'something new')
+    keepWaitingWords()
+    takeBackWaitingWords()
+    expect(readDraft(ME.id, CHAT)).toBe('something new')
+    // written while hidden, then changed by the person: kept
+    writeDraft(ME.id, CHAT, '')
+    keepWaitingWords()
+    writeDraft(ME.id, CHAT, 'waiting, and more')
+    takeBackWaitingWords()
+    expect(readDraft(ME.id, CHAT)).toBe('waiting, and more')
+  })
+
+  test('the app\'s words go into the draft\'s base (sent again as the app\'s, never as typed); two waiting: a blank line between', async () => {
+    const id = handOver('big.zip')
+    await useChats.getState().send({ provenance: prefilled('/humanizer 아래 글을'), chatId: CHAT, content: '/humanizer 아래 글을 다듬어줘', attachments: [], author: ME, uploads: [id] })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'and this', attachments: [], author: ME })
+    await tick(5)
+    keepWaitingWords()
+    expect(readDraft(ME.id, CHAT)).toBe('/humanizer 아래 글을 다듬어줘\n\nand this')
+    expect(readDraft(ME.id, draftBaseKey(CHAT))).toBe('/humanizer 아래 글을')
+  })
+
+  test('sent once its files are up while the page is hidden: the words put in the draft go', async () => {
+    const id = handOver('big.zip')
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'goes later', attachments: [], author: ME, uploads: [id] })
+    keepWaitingWords()
+    expect(readDraft(ME.id, CHAT)).toBe('goes later')
+    reportUpload(id, { status: 'done', attachment: att('big.zip') })
+    await tick(10)
+    expect(posts()).toHaveLength(1)
+    expect(readDraft(ME.id, CHAT)).toBe('')
   })
 
   test('✕ on the only file of a message with nothing else: it goes away, nothing is posted', async () => {

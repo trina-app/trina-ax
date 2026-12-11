@@ -19,7 +19,9 @@
   server's 409, rather than going into the waiting list, which would send it first); it shows "sends once the files are
   uploaded" meanwhile, and the box stays a normal box. While a handed-over upload runs, closing or reloading the tab
   asks first and the page does not reload by itself after an update. Such a message is not kept on the device until its
-  files are up (another tab could otherwise send it again without them), so a reload anyway loses it. Sign-out stops
+  files are up (another tab could otherwise send it again without them), so a reload anyway loses its files; its words
+  go back into the chat's draft when that is empty (`pagehide`, also when a phone closes a background tab without
+  asking). Sign-out stops
   every handed-over upload, and their messages are never posted without them.
 - **Why client-side:** posting at once with placeholders would need a new message state on the server (a message without
   its files, a turn that waits for them, other people's view of it, older clients that do not know the state). Holding the
