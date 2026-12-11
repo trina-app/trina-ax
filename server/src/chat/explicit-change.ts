@@ -107,7 +107,7 @@ export function singleAsk(said: string, action: Kind, access?: 'view' | 'edit'):
 
 /** a place phrase: to / in / on / into / from / under X (not a level: "to edit"), X에 / X에서 (not 에게), ke / di / dari X,
  * en X */
-export const PLACE_PHRASE = /\b(?:to|in|on|into|from|under|inside|ke|di|dari|en)\s+(?!(?:edit|editor|editing|view|viewer|read|reader|write|writer|be|have|see|open|access|it|them|him|her)\b)\S|\S(?:\uC5D0\uC11C|\uC5D0(?!\uAC8C))(?=\s|$|[,.!?])/giu
+const PLACE_PHRASE = /\b(?:to|in|on|into|from|under|inside|ke|di|dari|en)\s+(?!(?:edit|editor|editing|view|viewer|read|reader|write|writer|be|have|see|open|access|it|them|him|her)\b)\S|\S(?:\uC5D0\uC11C|\uC5D0(?!\uAC8C))(?=\s|$|[,.!?])/giu
 /** a quoted name: "…", “…”, '…', ‘…’, «…», 「…」, 『…』, `…` */
 const QUOTED = /"([^"\n]{1,200})"|\u201C([^\u201D\n]{1,200})\u201D|'([^'\n]{1,200})'|\u2018([^\u2019\n]{1,200})\u2019|\u00AB([^\u00BB\n]{1,200})\u00BB|\u300C([^\u300D\n]{1,200})\u300D|\u300E([^\u300F\n]{1,200})\u300F|`([^`\n]{1,200})`/gu
 /** a path of two parts or more */

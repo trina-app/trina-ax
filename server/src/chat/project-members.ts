@@ -34,7 +34,8 @@
 //   (exclusive). One audit row per
 //   call (projects.ai_members); the save's folder.rules row says via 'ai'.
 // - No card when the asker's own message of this turn asked for exactly this change and names the project (or it is
-//   the chat's own, and no other place is named: placesAreHere) and everyone added or taken off (chat/explicit-change.ts; docs/decisions/
+//   the chat's own in a project chat, and no other project of the team is named: namesOtherProject) and everyone added or
+//   taken off (chat/explicit-change.ts; docs/decisions/
 //   20261210-asks-person-already-asked.md): never after another person's words in the chat, a room read, or with a guest.
 import crypto from 'node:crypto'
 import { ChangeProjectMembersInput, uuidv7 } from '@mycel/shared'
@@ -65,7 +66,7 @@ import { quietRun } from './explicit-send'
 import { askerMessageId } from './asked-in'
 import { TYPED_COLS, typedText, type TypedRow } from './typed-text'
 import { askerText, guestInShared, namedInFull, namesGroup, othersWordsIn, ownWords as asked } from './shared-actions'
-import { explicitChangeWords, PLACE_PHRASE, singleAsk } from './explicit-change'
+import { explicitChangeWords, singleAsk } from './explicit-change'
 
 export const PROJECT_MEMBERS_TOOL = 'change_project_members'
 
@@ -263,49 +264,18 @@ export function said(words: string, name: string): boolean {
   return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?=$|[^\\p{L}\\p{N}]|${PARTICLE})`, 'u').test(words)
 }
 
-/** words right after a place word that point at the chat's own project: this / the / our / current project, here;
- * proyek ini, ini; este proyecto, aquí */
-const HERE_AFTER = /^(?:(?:this|the|our|current)\s+(?:project|chat)|here|proyek\s+ini|ini|este\s+proyecto|aquí)(?![\p{L}\p{N}])/iu
-/** words right before 에 / 에서 that point at the chat's own project: 이 / 이번 / 우리 프로젝트, 여기, 이곳 (a bare "프로젝트에"
- * may follow another project's name: "Elsewhere 프로젝트에") */
-const HERE_BEFORE = new RegExp('(?:^|\\s)(?:(?:\\uC774|\\uC774\\uBC88|\\uC6B0\\uB9AC)\\s?\\uD504\\uB85C\\uC81D\\uD2B8|\\uC5EC\\uAE30|\\uC774\\uACF3)(?:\\uC5D0\\uC11C|\\uC5D0)$', 'u')
-const KO_PLACE_END = new RegExp('(?:\\uC5D0\\uC11C|\\uC5D0)$', 'u')
-const PROJECT_WORD = new RegExp('^(?:the|project|proyek|proyecto|\\uD504\\uB85C\\uC81D\\uD2B8)$', 'iu')
-
 /**
- * Does every place the message names ("to …", "in …", "…에") point at this project (pure)? Each place phrase
- * (explicit-change.ts PLACE_PHRASE) must hold one of `names` (the project's name, its folder's name) right after the
- * place word or right before 에, or, when it is the chat's own project (`own`), "this project", "here", "이 프로젝트에".
- * "add Bob Lee to Elsewhere" in the Spring project's chat: no (the card shows, whatever project the AI picked). No place
- * phrase at all: yes. Fails closed.
+ * Does the message name another project of the team (pure)? Each name in `others` (the team's projects other than
+ * `target`) as a whole word, case and width folded, Korean particles attached or not ("Elsewhere로", "Elsewhere 프로젝트로",
+ * "al proyecto Elsewhere"): no grammar is read, only the team's own project names. A name inside the target's own name
+ * ("Spring" of "Spring Launch") counts only outside it. A project named like an ordinary word ("Team") makes "add Bob
+ * to the team" name it: the card then, which is accepted (it fails closed).
  */
-export function placesAreHere(words: string, names: string[], own: boolean): boolean {
-  const ns = names.filter((n) => compactName(n))
-  const named = (tokens: string[]) => ns.some((n) => {
-    const k = foldName(n).split(' ').length
-    return said(foldName(tokens.slice(0, k).join(' ')), n)
-  })
-  for (const m of words.matchAll(PLACE_PHRASE)) {
-    const end = m.index! + m[0].length
-    if (KO_PLACE_END.test(m[0])) {
-      // "Spring 프로젝트에", "Spring에", "이 프로젝트에", "여기에"
-      const before = words.slice(0, end)
-      if (own && HERE_BEFORE.test(before)) continue
-      const tokens = before.split(/\s+/).filter(Boolean)
-      tokens[tokens.length - 1] = tokens[tokens.length - 1]!.replace(KO_PLACE_END, '')
-      if (!tokens[tokens.length - 1] || PROJECT_WORD.test(tokens[tokens.length - 1]!)) tokens.pop()
-      if (ns.some((n) => { const k = foldName(n).split(' ').length; return said(foldName(tokens.slice(-k).join(' ')), n) })) continue
-      return false
-    }
-    // "to Spring", "to the Spring project", "to this project"
-    const rest = words.slice(end - 1)
-    if (own && HERE_AFTER.test(rest)) continue
-    const tokens = rest.split(/\s+/).filter(Boolean)
-    while (tokens.length && PROJECT_WORD.test(tokens[0]!)) tokens.shift()
-    if (named(tokens)) continue
-    return false
-  }
-  return true
+export function namesOtherProject(words: string, target: string, others: string[]): boolean {
+  const f = foldName(words)
+  const t = compactName(target)
+  const masked = t ? f.replace(new RegExp(`(?<![\\p{L}\\p{N}])${[...t].map(esc).join('[\\s.\\-_·・]*')}`, 'gu'), ' ') : f
+  return others.some((n) => { const c = compactName(n); return !!c && said(t.includes(c) ? masked : f, n) })
 }
 
 /** The parts of a person's name a sentence may use for them: a word of 2+ characters of a name of several ("Erin" of
@@ -554,13 +524,12 @@ export function projectMembersTool(exec: MembersExec): Tool {
     const namedIn = (x: Subject) => x.subjectType === 'group'
       ? namesGroup(mineSaid!, x.name) || (x.aliases ?? []).some((a) => said(mineFolded, a))
       : namedInFull(mineSaid!, [x.name, ...usernameOf(x.subjectId)]) || [x.name, ...usernameOf(x.subjectId)].some((n) => said(mineFolded, n))
+    // in a project chat only this chat's own project, and no other project of the team named anywhere in the message (the
+    // team's project names matched as words, no grammar read: namesOtherProject); outside one, the project by its name
     const others = !mineSaid ? [] : (db.query(`SELECT ${PROJECT_COLS} FROM projects`).all() as ProjectRow[])
-      .filter((x) => x.id !== r.id && (canSeeProject(rt.files, user, x) || mayManageProject(rt.files, user, x))).map((x) => x.name)
+      .filter((x) => x.id !== r.id && (!isPersonalFolder(x.folder_path) || canSeeProject(rt.files, user, x) || mayManageProject(rt.files, user, x))).map((x) => x.name)
     const explicit = !!mineSaid && !!action && one.length === 1 && singleAsk(mineSaid, action)
-      && (found.own || said(mineFolded, r.name)) && !others.some((n) => said(mineFolded, n))
-      // every place the message names is this project ("add Bob Lee to Elsewhere" in this project's chat: the card, also
-      // when Elsewhere is no project the person sees)
-      && placesAreHere(mineSaid, [r.name, r.folder_path.slice(r.folder_path.lastIndexOf('/') + 1)], found.own)
+      && (chatProject() ? found.own : said(mineFolded, r.name)) && !namesOtherProject(mineSaid, r.name, others)
       && sameNames(one[0]!, p.everyone) === 1
       && (() => { const hits = p.everyone.filter(namedIn); return hits.length === 1 && hits[0]!.subjectType === one[0]!.subjectType && hits[0]!.subjectId === one[0]!.subjectId })()
     const base = { projectId: r.id, add: p.adds.map(keyOf), remove: p.removes.map(keyOf), gained: p.plan.gained.length, lost: p.plan.lost.length, notSaid: card.notSaid, readRooms: roomsRead, requestId, ...(explicit ? { explicit: true } : {}) }

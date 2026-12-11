@@ -1,7 +1,8 @@
 // English possessives after a filled-in value (shared/src/en-possessive.ts): "James' computer", never "James's", in
 // the web app's texts, the server's and the person-folder label; other names, other languages and acronyms as they were.
 import { expect, test } from 'bun:test'
-import { enPossessive } from '@mycel/shared/en-possessive'
+import { enPossessive, possessive } from '@mycel/shared/en-possessive'
+import { sharedOwnFolderLine } from '../../server/src/chat/prompt'
 import { personFolderLabel } from '@mycel/shared'
 import { tr } from '../../server/src/chat/i18n'
 import { translate } from '../../web/src/i18n'
@@ -15,6 +16,12 @@ test('a value that ends in s takes an apostrophe only; others, upper-case acrony
   // "'s" followed by more letters is another word ("{name}'set" never happens, but stays)
   expect(enPossessive("{name}'sx", { name: 'James' })).toBe("{name}'sx")
   expect(enPossessive("{name}'s file", {})).toBe("{name}'s file")
+  // a value with a space after its s is left as it is: never "Chris ' folder"
+  expect(enPossessive("{name}'s folder", { name: 'Chris ' })).toBe("{name}'s folder")
+  expect(possessive('James')).toBe("James'")
+  expect(possessive('Bob')).toBe("Bob's")
+  expect(possessive('AWS')).toBe("AWS's")
+  expect(sharedOwnFolderLine('James', 'en')).toContain("call James' own folder")
 })
 
 test('the web app, the server and the folder label', () => {

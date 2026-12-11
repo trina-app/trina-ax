@@ -3,5 +3,5 @@
   folder keeps its name on disk.
 - English: a name that ends in "s" now reads "James' computer" instead of "James's computer" wherever the app puts a
   name before "'s".
-- When you ask Trina to add or remove someone and name a different place than the chat's project ("add Bob to
-  Elsewhere"), Trina now shows the confirm card instead of changing this project's members without asking.
+- When you ask Trina in a project chat to add or remove someone and your message names another project of the team
+  ("add Bob to Elsewhere"), Trina now shows the confirm card instead of changing this project's members without asking.

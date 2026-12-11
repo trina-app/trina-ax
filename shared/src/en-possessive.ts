@@ -10,6 +10,10 @@ export function enPossessive(template: string, params: Record<string, unknown> |
   if (!params || !template.includes('s')) return template
   return template.replace(POSSESSIVE, (all, k: string, mark: string) => {
     const v = params[k]
-    return v !== undefined && v !== null && /s$/.test(String(v).trimEnd()) ? `{${k}}${mark}` : all
+    return v !== undefined && v !== null && /s$/.test(String(v)) ? `{${k}}${mark}` : all
   })
 }
+
+/** A name with the English possessive: "James'", "Bob's", "AWS's" (the same rule, for code that builds English
+ * text itself). */
+export const possessive = (name: string): string => `${name}${/s$/.test(name) ? "'" : "'s"}`
