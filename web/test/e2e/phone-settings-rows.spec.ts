@@ -222,7 +222,7 @@ test.describe('TC-261: phone Settings sections use rows and switches, not web bu
     await expect(page.getByRole('dialog')).toBeVisible()
   })
 
-  test('5. Profile — the language is one row with a sheet, the theme a checkmark list', async ({ page }) => {
+  test('5. Profile — the language is one row with a sheet; 화면 — the theme three cards in one radio group', async ({ page }) => {
     await me(page, 'settings-me')
     await expect(page).toHaveURL(/\/settings\/profile$/)
     // one row "Language   Team default (…) ›" (owner 2026-11-16: no list of every language on the page)
@@ -236,6 +236,8 @@ test.describe('TC-261: phone Settings sections use rows and switches, not web bu
     await english.click()
     await expect(page.locator('html')).toHaveAttribute('lang', 'en')
     await expect(page.getByTestId('profile-locale-value')).toHaveText('English')
+    // the theme is 화면's (docs/decisions/20261211-settings-groups-appearance.md): its own row in the list
+    await page.goto('/settings/appearance')
     const dark = page.getByTestId('theme-dark')
     await tall(dark, 48)
     await dark.click()

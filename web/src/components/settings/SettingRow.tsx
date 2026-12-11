@@ -6,6 +6,7 @@
 import clsx from 'clsx'
 import { useState, type ReactNode } from 'react'
 import { useT } from '../../i18n'
+import { useInSettingsGroup } from './SettingsGroup'
 
 /** a setting's name: a list row's size, medium in ink */
 export const settingName = 'text-row font-medium text-ink'
@@ -23,6 +24,10 @@ export const settingDesc = 'text-meta text-muted'
  * profile form). `descError`: the line is an error (an alert in the danger colour); `quietDesc`: on a phone the line is
  * for screen readers only (an error still shows); `framed`: the control has its own frame, so no hairline under it on a
  * phone. `belowFull`: `below` goes under the whole row, the control's column too (a list of settings: Notifications).
+ * Inside a SettingsGroup (SettingsGroup.tsx) the row takes the group's look instead: no hairline of its own (the group
+ * divides its rows), 12px above and below, and a grid that puts the control on the right from 512px of the card's width
+ * (`@lg`), under the name below that; an `inline` control stays on the right at any width; a `divided` one (a text
+ * field) is 288px wide on the right.
  */
 export function SettingRow({ id, title, desc, descId, more, control, below, heading, inline, divided, descError, quietDesc, framed, belowFull, testId, attrs }: {
   id?: string; title: ReactNode; desc?: ReactNode; descId?: string; more?: ReactNode; control?: ReactNode; below?: ReactNode; heading?: boolean; inline?: boolean
@@ -32,9 +37,14 @@ export function SettingRow({ id, title, desc, descId, more, control, below, head
   const [open, setOpen] = useState(false)
   const lineId = descId ?? (id ? `${id}-desc` : undefined)
   const nameAttrs = { 'data-setting-name': '' }
+  const grouped = useInSettingsGroup()
   const row = (
     <div
-      className={clsx(
+      className={grouped ? clsx(
+        'grid gap-x-8 gap-y-2',
+        inline ? 'grid-cols-[minmax(0,1fr)_auto] items-center' : 'grid-cols-1 @lg:grid-cols-[minmax(0,1fr)_auto] @lg:items-center',
+        !belowFull && 'py-3',
+      ) : clsx(
         'flex md:flex-row',
         inline ? 'items-start gap-4' : divided ? 'flex-col gap-2' : 'flex-col gap-3',
         divided ? 'md:items-center md:justify-between md:gap-6' : belowFull ? 'md:gap-4' : 'md:items-start md:gap-8',
@@ -62,7 +72,9 @@ export function SettingRow({ id, title, desc, descId, more, control, below, head
         {!belowFull && below}
       </div>
       {control && (
-        divided
+        grouped
+          ? <div className={clsx('flex min-w-0 items-center gap-2', divided && !inline ? '@lg:w-72 [&>*]:w-full' : '@lg:justify-end', inline && 'justify-end')}>{control}</div>
+          : divided
           // the profile form's column: a block 288px wide, its field filling it (a value to read stays on the right)
           ? <div className={clsx('min-w-0 md:w-72 md:max-w-[60%] md:shrink-0', inline && 'max-md:max-w-[60%] max-md:text-right')}>{control}</div>
           : <div className={clsx('flex shrink-0 md:pt-0.5', inline ? 'items-center gap-2 pt-0.5' : 'justify-start', !inline && !belowFull && 'md:justify-end')}>{control}</div>
@@ -70,5 +82,5 @@ export function SettingRow({ id, title, desc, descId, more, control, below, head
     </div>
   )
   // `belowFull`: what is under the row takes the whole width, under the control too (quiet hours' times)
-  return belowFull ? <div className="py-3.5" data-testid={testId} {...attrs}>{row}{below}</div> : row
+  return belowFull ? <div className={grouped ? 'py-3' : 'py-3.5'} data-testid={testId} {...attrs}>{row}{below}</div> : row
 }

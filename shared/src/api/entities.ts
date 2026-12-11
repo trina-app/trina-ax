@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { RecommendedTools } from './team-tools'
 import { UserId, Uuid7 } from '../ids'
 import { StepShared } from './share-card'
-import { Access, ApiErrorBody, ClientKind, Effort, EngineId, IsoTime, Locale, GuestDetail, GuestPlace, RelPath, Role, TeamRole, TextSize, Theme, UserStatus } from './common'
+import { Access, ApiErrorBody, ChatWidth, ClientKind, Effort, EngineId, IsoTime, Locale, GuestDetail, GuestPlace, RelPath, Role, TeamRole, TextSize, Theme, UserStatus } from './common'
 
 // ---------------- people ----------------
 /** Minimal person reference (chat authors, audit actors, file authors). */
@@ -44,6 +44,9 @@ export const UserPrefs = z.object({
   /** the person's text size on every device they sign in on (Settings > Profile); absent = default. A stored value this
    * version does not know (a later version's step) reads as absent instead of hiding the other preferences. */
   textSize: TextSize.optional().catch(undefined),
+  /** the person's chat column width on every device they sign in on (Settings > 화면 > 채팅 너비); absent = default. A
+   * value this version does not know reads as absent. */
+  chatWidth: ChatWidth.optional().catch(undefined),
   /** language for AI answers if different from the UI language */
   answerLocale: Locale.optional(),
   /** own default engine/model for new chats ("내 기본 엔진/모델"; only for people who may pick the engine). An engine this

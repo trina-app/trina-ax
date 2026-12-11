@@ -47,6 +47,8 @@ import { desktop, isDesktop, usePaneState } from '../lib/desktop'
 import { FolderChip } from '../components/chat/FolderChip'
 import { HereFaces, useChatHere, useWorkCardFolded, WorkCardButton, WorkCardFloat, type WorkCardData } from '../components/chat/WorkCard'
 import { workCardRoom, workFiles, workFolder, type WorkMessage } from '../lib/workCard'
+import { chatColumnPx, rootFontPx } from '../lib/chatWidth'
+import { useTextSize } from '../lib/textSize'
 import { rememberChat } from '../lib/teamAttach'
 import { readDraft } from '../lib/localData'
 import { fromWire } from '../lib/roomRefs'
@@ -630,7 +632,9 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     if (!files.length && folder == null && !groupView) return null
     return { chatId, files, folder, shared: groupView, meId: me.user.id, here }
   }, [chat, messages, timeline, project?.folderPath, groupView, chatId, me.user.id, here])
-  const workRoom = workCardRoom(areaW)
+  // the message column as wide as the person's chat width at their text size (lib/chatWidth.ts)
+  useTextSize()
+  const workRoom = workCardRoom(areaW, chatColumnPx(me.user.prefs.chatWidth ?? 'default', rootFontPx()))
   const workCanFloat = workRoom.floats && !threadRoot && !phone
   const workFloating = !!workData && workCanFloat && !workFolded
   const workShift = workFloating ? workRoom.shift : 0
@@ -1256,7 +1260,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
       {workFloating && workData && <WorkCardFloat data={workData} onFold={() => setWorkFolded(true)} />}
       <div ref={scroller} onScroll={onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto" style={workShift ? { paddingRight: workShift } : undefined} data-testid="messages">
         {/* 20px between turns, 12px from a question to its answer (docs/decisions/20261209-ui-polish-t3-chrome.md) */}
-        <div ref={content} className="mx-auto max-w-[780px] space-y-5 px-4 py-8 max-md:py-4 [&>[data-testid=user-message]:has(+[data-testid=assistant-message])]:mb-3">
+        <div ref={content} className="mx-auto max-w-(--chat-col) space-y-5 px-4 py-8 max-md:py-4 [&>[data-testid=user-message]:has(+[data-testid=assistant-message])]:mb-3">
           {olderBusy && <Loader2 size={16} className="mx-auto animate-spin text-faint" aria-label={t('common.loading')} />}
           {loading && <Skeleton lines={6} />}
           {loadError && !loading ? <LoadError error={loadError} onRetry={load} what="chat" /> : null}
@@ -1319,7 +1323,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
       )}
       </div>
       <div style={workShift ? { paddingRight: workShift } : undefined}>
-      <div className={clsx('mx-auto w-full max-w-[780px] pb-[var(--box-bottom)]', composerInset)} data-bottom-bar>
+      <div className={clsx('mx-auto w-full max-w-(--chat-col) pb-[var(--box-bottom)]', composerInset)} data-bottom-bar>
         {chat?.deletedAt ? (
           <TrashedBanner chat={chat} onShown={setChat} />
         ) : readOnly ? (

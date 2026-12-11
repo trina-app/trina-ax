@@ -125,7 +125,7 @@ export function StatusDmLine({ userId, name }: { userId: string | null; name: st
   const when = untilWords(s, locale, t, tz)
   const words = s.text ? t('status.dmLine', { name, text: s.text }) : t('status.dmLineName', { name })
   return (
-    <p className="mx-auto flex max-w-[780px] min-w-0 items-baseline gap-1.5 px-1 pb-1.5 text-xs text-muted max-sm:px-3 max-sm:pt-1 max-sm:pb-0.5" data-testid="room-status-line">
+    <p className="mx-auto flex max-w-(--chat-col) min-w-0 items-baseline gap-1.5 px-1 pb-1.5 text-xs text-muted max-sm:px-3 max-sm:pt-1 max-sm:pb-0.5" data-testid="room-status-line">
       <span aria-hidden className="shrink-0">{s.emoji}</span>
       <span className="truncate">{when ? `${words} · ${t('status.until', { when })}` : words}</span>
     </p>
