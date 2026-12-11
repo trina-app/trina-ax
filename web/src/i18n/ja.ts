@@ -1117,6 +1117,7 @@ export const ja: Record<MessageKey, string> = {
   'allowances.card.project_members': "プロジェクトメンバーの変更",
   'allowances.card.video': "AI動画の作成（クレジット使用）",
   'allowances.card.dev_login': "チームメイトがファイルを変更した後にログインを使う開発環境のコマンドを実行",
+  'allowances.card.team_cli': "チームのツールのコマンドを実行",
   'allowances.card.schedule_create': "予約タスクの作成",
   'allowances.card.connector_change': "接続したサービスで自分のものを変更",
   'allowances.siteWeb': "このサイトのWebアドレスを開く",

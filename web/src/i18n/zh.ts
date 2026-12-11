@@ -1116,6 +1116,7 @@ export const zh: Record<MessageKey, string> = {
   "allowances.card.project_members": "更改项目成员",
   "allowances.card.video": "制作 AI 视频（消耗额度）",
   'allowances.card.dev_login': "队友更改文件后运行使用登录的开发环境命令",
+  'allowances.card.team_cli': "运行团队工具的命令",
   'allowances.card.schedule_create': "创建定时任务",
   'allowances.card.connector_change': "在已连接的服务中更改我自己的内容",
   'allowances.siteWeb': "打开此网站的网址",

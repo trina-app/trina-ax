@@ -73,6 +73,7 @@ export const FILE_STEP_VERB: Record<string, T> = {
   artifact_doc: t('아티팩트 만들기', 'Make artifact', 'Buat artefak', 'アーティファクトを作成', 'Crear artefacto', '制作工件'),
   intro_deck: t('회사 소개서 만들기', 'Make company profile', 'Buat profil perusahaan', "会社紹介資料を作成", "Crear presentación corporativa", "制作公司介绍"),
   box_shell: t('개발 환경 명령', 'Dev environment command', 'Perintah lingkungan pengembangan', "開発環境のコマンド", "Comando del entorno de desarrollo", "开发环境命令"),
+  team_cli: t('팀 CLI 도구 실행', 'Run team CLI tool', 'Jalankan alat CLI tim', 'チームのCLIツールを実行', 'Ejecutar herramienta de línea de comandos del equipo', '运行团队 CLI 工具'),
   ask_user: t('질문', 'Question', 'Pertanyaan', "質問", "Pregunta", "提问"),
   skill: t('스킬 사용', 'Use skill', 'Pakai skill', "スキルを使用", "Usar habilidad", "使用技能"),
   find_skills: t('스킬 찾기', 'Find skills', 'Cari skill', "スキルを探す", "Buscar habilidades", "查找技能"),
@@ -649,6 +650,13 @@ export function stepLabel(tool: string, input: unknown, locale: Locale, browserT
     // "<the AI's plain description, else the verb> · <command>": the web app shows the words alone and the command when
     // the step is opened (localizeStep); an app that does not shows the whole line
     // a command that builds a document with the document skills: the same plain words whatever the AI described
+    // a team CLI tool's run (server/src/devenv/team-cli/tool.ts): the program and its subcommand words, never a flag's value
+    case 'team_cli': {
+      const words = Array.isArray(a.args) ? (a.args as unknown[]).filter((w): w is string => typeof w === 'string') : []
+      const flag = words.findIndex((w) => w.startsWith('-'))
+      const sub = words.slice(0, Math.min(3, flag < 0 ? words.length : flag))
+      return typeof a.tool === 'string' ? `${verb} · ${clip([a.tool, ...sub].join(' '), 80)}` : verb!
+    }
     case 'box_shell': return `${(makesDocument(String(a.command ?? '')) ? STEP_TEXT.makingDocument[locale] : '') || shellDescription(a.description) || verb} · ${clip(shellWorkWords(String(a.command ?? '').split('\n')[0]!, locale), 80)}${a.job ? ` (${STEP_TEXT.jobSuffix[locale]})` : a.background ? ` (${STEP_TEXT.backgroundSuffix[locale]})` : ''}`
     // several questions on one card (shared/src/ask-questions.ts): its line above them, else the questions in a row
     case 'ask_user': { const qs = Array.isArray(a.questions) ? (a.questions as { question?: unknown }[]).map((q) => (typeof q?.question === 'string' ? q.question : '')).filter(Boolean) : []; return stepText('asked', locale, { q: clip(a.question ?? qs.join(' · '), 120) }) }

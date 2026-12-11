@@ -24,6 +24,9 @@ import { runTool, toolRunPaths } from '../../server/src/devenv/team-cli/run'
 import { addTool, setInstalled } from '../../server/src/devenv/team-cli/store'
 import { setAccess } from '../../server/src/integrations/connections/store'
 
+// team tools run only while the team's dev environment is in force (run.ts teamToolsOn): the server's flag here, the
+// team's default setting (on)
+process.env.MYCEL_DEV_ENV = '1'
 const ID = process.env.MYCEL_LABEL ?? 'mycel'
 const BASE = process.env.MYCEL_INSTALL_BASE ?? `/var/lib/${ID}`
 const TEAM = `${BASE}/team`

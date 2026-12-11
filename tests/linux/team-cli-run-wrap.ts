@@ -157,6 +157,9 @@ if (mode === 'root') {
 }
 
 // ---------------------------------------------------------------- direct and account: the server's side
+// team tools run only while the team's dev environment is in force (run.ts teamToolsOn): the server's flag here, the
+// team's default setting (on)
+process.env.MYCEL_DEV_ENV = '1'
 const BASE = mode === 'account' ? process.argv[3]! : process.env.TC_BASE ?? '/home/axserver/tc-run/data'
 const TEAM = path.join(BASE, 'team')
 const TOKEN = mode === 'account' ? (await new Response(Bun.stdin.stream()).text()).trim() : `ghp_REAL${crypto.randomBytes(16).toString('hex')}`

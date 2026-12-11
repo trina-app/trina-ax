@@ -1136,6 +1136,7 @@ export const en: Record<MessageKey, string> = {
   'allowances.card.project_members': "Changing project members",
   'allowances.card.video': "Making AI videos (uses credits)",
   'allowances.card.dev_login': "Running dev environment commands that use a login after teammates changed files",
+  'allowances.card.team_cli': "Running a team tool's command",
   'allowances.card.schedule_create': "Creating scheduled tasks",
   'allowances.card.connector_change': "Changes to my own things at connected services",
   'allowances.siteWeb': "Opening web addresses on this site",
