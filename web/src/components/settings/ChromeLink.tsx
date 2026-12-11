@@ -447,7 +447,7 @@ function LinkDetail({ link: l, every = false, busy, startAdding, now, onBack, on
     e?.preventDefault()
     if (name === null) return
     const label = ChromeLinkLabel.safeParse(name)
-    if (!label.success || label.data === linkName(l) || label.data === l.label) return setName(null)
+    if (!label.success || label.data === shown || label.data === linkName(l) || label.data === l.label) return setName(null)
     if (await onPatch(l, { label: label.data })) setName(null)
   }
   const add = async (e: FormEvent) => {

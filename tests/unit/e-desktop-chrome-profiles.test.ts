@@ -67,6 +67,16 @@ describe('profiles', () => {
     })).toEqual(['dion', 'Work', 'Mina', 'Ann Lee', '', 'Person 5', 'Profile 8', ''])
   })
 
+  test('Local State: two profiles with one Google name keep their accounts (a request by name stays apart); a name the person gave stays', () => {
+    expect(parseLocalState({ profile: { info_cache: {
+      Default: { name: 'Your Chrome', is_using_default_name: true, user_name: 'dion@home.test', gaia_given_name: 'dion' },
+      'Profile 1': { name: 'Person 2', is_using_default_name: true, user_name: 'dion@work.test', gaia_given_name: 'Dion' },
+      'Profile 2': { name: 'dion', is_using_default_name: false },
+    } } }).map((p) => p.name)).toEqual(['', '', 'dion'])
+    // a Google name only: no account to fall back on, so it keeps it
+    expect(parseLocalState({ profile: { info_cache: { Default: { name: 'Person 1', gaia_name: 'Ann Lee' } } } }).map((p) => p.name)).toEqual(['Ann Lee'])
+  })
+
   test('installed: our id in Preferences or Secure Preferences; disabled, another id or no file is not', () => {
     const root = browserDir({ Default: { ext: [DEV] }, 'Profile 2': { ext: [DEV], secure: true }, 'Profile 3': { ext: ['a'.repeat(32)] }, 'Profile 4': { ext: [DEV], state: 0 } })
     expect(installedId(path.join(root, 'Default'), [DEV])).toBe(DEV)

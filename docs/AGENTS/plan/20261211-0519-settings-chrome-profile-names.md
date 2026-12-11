@@ -51,4 +51,7 @@ None for data: no migration, no API field, no new words (no i18n). A person's ow
 
 As planned. `profileName` in desktop/src/common/chrome-profiles.ts picks the name Chrome shows; `shownName` in
 ChromeLink.tsx shows this computer's current name for a row linked earlier under its account, a made-up name or a
-folder. No new words, so no i18n change. docs/CONNECTIONS.md does not describe the row's name: unchanged.
+folder. No new words, so no i18n change. After review: two profiles with one Google name keep their accounts (neither
+takes the name, so connect_browser_profile by name stays unambiguous); Rename then Enter with nothing changed saves
+nothing; docs/CONNECTIONS.md (the naming rule of the team connection row) updated. A link on the server keeps its old
+label until it is linked again from that profile; only Settings shows the new name at once.

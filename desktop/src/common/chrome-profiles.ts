@@ -97,14 +97,15 @@ export const isProfileDir = (d: string): boolean => /^[A-Za-z0-9 ._-]{1,64}$/.te
  * gave it; for a name Chrome made up ("Your Chrome", "Person 1", `is_using_default_name`), or a managed profile Chrome
  * named after its account's domain, the Google name ("dion": `gaia_given_name`, else `gaia_name`). No Google name but an
  * account: none, so the profile is named after its account (shared chromeProfileLabel). Nothing at all: the folder.
+ * `google: false`: leave the Google name out (it is another profile's name too: parseLocalState).
  */
-export function profileName(p: Record<string, unknown>, dir: string, email?: string): string {
+export function profileName(p: Record<string, unknown>, dir: string, email?: string, google = true): string {
   const own = str(p.name, 200)
-  const google = str(p.gaia_given_name, 200) ?? str(p.gaia_name, 200)
+  const gaia = google ? str(p.gaia_given_name, 200) ?? str(p.gaia_name, 200) : undefined
   const domain = email?.split('@')[1]?.toLowerCase()
   const madeUp = p.is_using_default_name === true || (!!own && isMadeUpProfileName(own)) || (!!own && !!domain && own.toLowerCase() === domain)
   if (own && !madeUp) return own
-  if (google) return google
+  if (gaia) return gaia
   return p.is_using_default_name === true && email ? '' : own ?? (email ? '' : dir)
 }
 
@@ -112,15 +113,23 @@ export function profileName(p: Record<string, unknown>, dir: string, email?: str
 export function parseLocalState(json: unknown): { dir: string; name: string; email?: string }[] {
   const cache = obj(obj(obj(json)?.profile)?.info_cache)
   if (!cache) return []
-  const out: { dir: string; name: string; email?: string }[] = []
+  const found: { dir: string; p: Record<string, unknown>; email?: string }[] = []
   for (const [dir, v] of Object.entries(cache)) {
     const p = obj(v)
     if (!p || !isProfileDir(dir) || p.is_ephemeral === true || p.is_omitted_from_profile_list === true) continue
     const raw = str(p.user_name, 254)
     const email = raw?.includes('@') ? raw : undefined
-    out.push({ dir, name: profileName(p, dir, email), ...(email ? { email } : {}) })
+    found.push({ dir, p, ...(email ? { email } : {}) })
   }
-  return out.slice(0, 100)
+  // two profiles with one Google name ("dion" at home and at work): neither takes it, so each keeps its account and a
+  // request by name stays apart (connect_browser_profile matches names; Chrome would add "(Person 2)")
+  const first = found.map((f) => profileName(f.p, f.dir, f.email))
+  const count = new Map<string, number>()
+  for (const n of first) if (n) count.set(n.toLowerCase(), (count.get(n.toLowerCase()) ?? 0) + 1)
+  return found.slice(0, 100).map((f, i) => {
+    const shared = !!first[i] && (count.get(first[i]!.toLowerCase()) ?? 0) > 1 && first[i] !== profileName(f.p, f.dir, f.email, false)
+    return { dir: f.dir, name: shared ? profileName(f.p, f.dir, f.email, false) : first[i]!, ...(f.email ? { email: f.email } : {}) }
+  })
 }
 
 /** the first of our extension ids that this profile's Preferences or Secure Preferences list (installed, not removed) */
