@@ -170,9 +170,10 @@ describe('Trina reads only what everyone in the chat sees', () => {
 
 describe('the security review of #1368', () => {
   test('the card\'s own room.message event already carries the link: bob\'s says its thread is the comments', () => {
-    const ev = ws.bob!.frames.find((f) => f.type === 'room.message' && f.data?.message?.id === cardX)
-    expect(ev?.data.message.answerComments).toBe(true)
-    expect(ev?.data.message.sharedFrom?.comments).toBe('write')
+    const ev = ws.bob!.frames.find((f) => f.type === 'room.message' && f.data.message.id === cardX)
+    const m = ev?.type === 'room.message' ? ev.data.message : undefined
+    expect(m?.answerComments).toBe(true)
+    expect(m?.sharedFrom?.comments).toBe('write')
     // (erin was put in the room after the cards went: her view of the card is checked above, through the room's messages)
   })
   test('a refused room reply says why, in words', async () => {
@@ -186,7 +187,7 @@ describe('the security review of #1368', () => {
     await comment('alice', '하나 더', answerX)
     const got = await ws.bob!.next('room.thread', (f) => f.data.rootId === cardX, 10_000)
     expect(got.data.thread?.replyCount).toBeGreaterThan(0)
-    expect(ws.erin!.frames.some((f) => f.type === 'room.thread' && f.data?.rootId === cardX)).toBe(false)
+    expect(ws.erin!.frames.some((f) => f.type === 'room.thread' && f.data.rootId === cardX)).toBe(false)
     expect(ws.carol!.frames.some((f) => f.type === 'room.thread')).toBe(false)
   })
   test('room_read: no comment count as a reply count; it says the talk is in the chat', () => {
