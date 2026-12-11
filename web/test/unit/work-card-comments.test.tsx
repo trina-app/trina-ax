@@ -1,7 +1,7 @@
 // The work card's 댓글 (components/chat/WorkCard.tsx WorkComments; lib/workCard.ts visibleComments, workComments): the
 // list "이 채팅의 댓글" reads, so a comment under an answer withheld from me never shows; how many, the two newest (newest
 // first) with the comment preview (names for @mentions, no "@트리나", "사진을 보냈어요" for a photo alone), unread ones
-// in orange; "모두 보기 ›"; with none, one quiet line; a chat only I see has no such section.
+// in orange; "모두 보기 ›"; with none, no section; a chat only I see has no such section.
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { MemoryRouter } from 'react-router-dom'
 import { uuidv7, type PeopleMessage } from '@mycel/shared/api'
@@ -51,11 +51,12 @@ test('workComments: the two newest, newest first; an answer\'s unread are its ne
   expect([...w.unreadIds]).toEqual([items[3]!.id])
 })
 
-const data = (comments: WorkCardComments | undefined, shared = true): WorkCardData => ({ chatId: 'c1', files: [], folder: null, shared, meId: ME.id, here: null, comments })
+const FILE = { key: 'p:a/r.md', name: 'r.md', path: 'a/r.md', by: { kind: 'ai' as const }, at: '2026-12-11T09:00:00.000Z' }
+const data = (comments: WorkCardComments | undefined, shared = true): WorkCardData => ({ chatId: 'c1', files: [FILE], folder: 'a', shared, meId: ME.id, comments })
 const acts = { mentionedOf: (ids: readonly string[]) => ids.map((id) => ({ id, name: id === ME.id ? ME.name : '?' })), onOpen: () => {}, onAll: () => {} }
 const html = async (d: WorkCardData) => { const p = await mount(<MemoryRouter><WorkCardFloat data={d} onFold={() => {}} /></MemoryRouter>); const out = p.html(); await p.unmount(); return out }
 
-test('the section: count, the newest with the comment preview, unread in orange, 모두 보기; none: one quiet line', async () => {
+test('the section: count, the newest with the comment preview, unread in orange, 모두 보기; none: no section', async () => {
   const items = [c({ content: '고마워요' }), c({ content: '', attachments: [{ id: uuidv7(), name: 'a.png', mime: 'image/png', size: 1, source: 'chat', kind: 'image' } as never] }), c({ content: `@트리나 @${ME.name} 점심 어때요?`, mentions: [ME.id] })]
   const w = workComments(items, ME.id, () => 1)
   const h = await html(data({ ...w, ...acts }))
@@ -71,13 +72,13 @@ test('the section: count, the newest with the comment preview, unread in orange,
   expect(h.match(/data-unread=""/g)?.length).toBe(1)
   expect(h).toContain('text-accent-text')
   expect(h).toContain('모두 보기')
-  expect(h).not.toContain('work-card-no-comments')
   // the section sits between the files and who is viewing
   expect(h.indexOf('work-card-folder')).toBeLessThan(h.indexOf('work-card-comments'))
 
+  // none: no section at all (no empty line)
   const none = await html(data({ ...workComments([], ME.id, () => 0), ...acts }))
-  expect(none).toContain('아직 댓글이 없어요')
-  expect(none).not.toContain('work-card-all-comments')
+  expect(none).not.toContain('work-card-comments')
+  expect(none).not.toContain('아직 댓글이 없어요')
   // a chat only I see: no comments section
   expect(await html(data({ ...w, ...acts }, false))).not.toContain('work-card-comments')
   expect(await html(data(undefined))).not.toContain('work-card-comments')

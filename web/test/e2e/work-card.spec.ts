@@ -1,10 +1,13 @@
 // The work card beside a chat and the fork's way back (plan docs/AGENTS/plan/20261209-2334-shared-chat-3c.md;
 // components/chat/WorkCard.tsx, lib/workCard.ts), against the mock: Olga's chat shared with Bob, whose answer saved
 // marketing/report.md (the mock saves it for a question with "files"); who has it open: POST /__test/chat-viewers.
-// 1440: the card floats in the right margin, clear of the messages and the box, with the file, who is looking, and
+// The card holds only the files and (a shared chat) the comments, each only when not empty, and shows (or its header
+// button) only when one has something (UX review 12-11); who is looking is the header's ringed faces.
+// 1440: the card floats in the right margin, clear of the messages and the box, with the file and
 // "폴더에서 보기" opening Files at the folder; ⌄ folds it and the header button brings it back. 1280: no room, the header
 // button opens it as a popover. 390: never floating; a chat only I see opens it as a sheet from its header icon, a group
-// chat's phone header has none (plan docs/AGENTS/plan/*-chat-header-faces.md: its faces' rings say who is here). A chat only I see: no "who is looking". Who has it
+// chat's phone header has none (plan docs/AGENTS/plan/*-chat-header-faces.md: its faces' rings say who is here); its ⋯
+// says "이 채팅의 댓글 (N)" and "이 채팅의 파일 (N)", the files as a sheet. Who has it
 // open now also rings their faces among the header's faces of who sees it in green (me included), on a computer and on
 // a phone. "새 채팅으로" under an answer: a private chat whose top row leads back with "원래 채팅 ›".
 // SHOTS_DIR=<folder>: screenshots of each state.
@@ -75,8 +78,9 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(card.getByTestId('work-card-file')).toHaveCount(1)
     await expect(card.getByTestId('work-card-file')).toContainText('report.md')
     await expect(card.getByTestId('work-card-file-by')).toHaveText('트리나')
-    // who is looking: Bob, then me
-    await expect(card.getByTestId('work-card-viewer')).toHaveText([/Bob/, /Olga \(나\)$/])
+    // who is looking is not in the card (UX review 12-11): the header's ringed faces say it; no comments yet: no 댓글
+    await expect(card.getByTestId('work-card-viewers')).toHaveCount(0)
+    await expect(card.getByTestId('work-card-comments')).toHaveCount(0)
     // two people have it open: both faces in the header are ringed
     await headerRings(page)
     // clear of the messages and the box
@@ -90,16 +94,9 @@ for (const scheme of ['light', 'dark'] as const) {
     // nobody else now
     await viewing(page, chatId, [])
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-    // only me: my own face and name (no ring in the header: my face alone says nothing there)
-    await expect(card.getByTestId('work-card-only-me')).toHaveText(/Olga \(나\)$/)
+    // only me: no ring in the header (my face alone says nothing there)
     await expect(page.getByTestId('chat-header-face')).toHaveCount(2)
     await expect(page.locator('[data-testid="chat-header-face"][data-here]')).toHaveCount(0)
-    // the list cannot be read: the section is left out, never "only you"
-    await page.route('**/api/chats/*/viewers', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"code":"internal","message":"x"}}' }))
-    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-    await expect(card.getByTestId('work-card-viewers')).toHaveCount(0)
-    await expect(card.getByTestId('work-card-folder')).toBeVisible()
-    await page.unroute('**/api/chats/*/viewers')
     // fold: the header button brings it back (remembered on this device)
     await card.getByTestId('work-card-fold').click()
     await expect(card).toHaveCount(0)
@@ -115,7 +112,7 @@ for (const scheme of ['light', 'dark'] as const) {
 }
 
 for (const scheme of ['light', 'dark'] as const) {
-  test(`1440 ${scheme}: 댓글 in the card: none yet, a comment arrives live (unread, orange), a line opens its comments, 모두 보기 opens the list`, async ({ page }) => {
+  test(`1440 ${scheme}: 댓글 in the card: none yet (no section), a comment arrives live (unread, orange), a line opens its comments, 모두 보기 opens the list`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme })
     await page.setViewportSize({ width: 1440, height: 900 })
     await signIn(page)
@@ -123,17 +120,16 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.goto(`/c/${chatId}`)
     const card = page.getByTestId('work-card')
     const section = card.getByTestId('work-card-comments')
-    await expect(section).toBeVisible()
-    await expect(section.getByTestId('work-card-no-comments')).toHaveText('아직 댓글이 없어요')
-    await expect(section.getByTestId('work-card-all-comments')).toHaveCount(0)
-    // between the files and who is looking
-    const order = await card.locator('section').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))
-    expect(order.indexOf('work-card-comments')).toBe(order.indexOf('work-card-folder') + 1)
+    // no comment yet: no section, no empty line (UX review 12-11)
+    await expect(card.getByTestId('work-card-folder')).toBeVisible()
+    await expect(section).toHaveCount(0)
     // Bob comments: it shows without a reload (the chat.people event), unread in orange, the "@트리나" call left out
     expect((await page.request.post('/__test/people-say', { data: { chatId, as: 'bob', content: '보고서 잘 봤어요', answerId } })).ok()).toBeTruthy()
     expect((await page.request.post('/__test/people-say', { data: { chatId, as: 'bob', content: '@트리나@Olga 금요일까지 될까요?', mentions: ['olga'], answerId } })).ok()).toBeTruthy()
     const lines = section.getByTestId('work-card-comment')
     await expect(lines).toHaveCount(2)
+    // the card holds the files, then the comments, nothing else
+    expect(await card.locator('section').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))).toEqual(['work-card-folder', 'work-card-comments'])
     await expect(section.getByTestId('work-card-comments-count')).toHaveText('2')
     await expect(lines.getByTestId('comment-preview')).toHaveText(['@Olga 금요일까지 될까요?', '보고서 잘 봤어요'])
     await expect(lines.first()).toHaveAttribute('data-unread', '')
@@ -166,6 +162,20 @@ test('1440: a chat only I see has its folder but no "who is looking"; a file ope
   await expect(page.getByTestId('file-panel').or(page.getByTestId('side-panel')).first()).toBeVisible()
 })
 
+test('1440 and 1280: a chat only I see with no file has no work card and no header button (no empty card)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page)
+  const chat = (await (await page.request.post('/api/chats', { headers: H, data: {} })).json()) as { id: string }
+  expect((await page.request.post(`/api/chats/${chat.id}/messages`, { headers: H, data: { content: '안녕하세요', clientMessageId: uuidv7() } })).status()).toBe(202)
+  await expect.poll(async () => ((await (await page.request.get(`/api/chats/${chat.id}`)).json()) as { runState: string }).runState).toBe('idle')
+  await page.goto(`/c/${chat.id}`)
+  await expect(page.getByTestId('assistant-message').first()).toBeVisible()
+  await expect(page.getByTestId('work-card')).toHaveCount(0)
+  await expect(page.getByTestId('work-card-button')).toHaveCount(0)
+  await page.setViewportSize({ width: 1280, height: 860 })
+  await expect(page.getByTestId('work-card-button')).toHaveCount(0)
+})
+
 test('1280: no room beside the chat: the header button opens the card as a popover', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 860 })
   await signIn(page)
@@ -181,7 +191,7 @@ test('1280: no room beside the chat: the header button opens the card as a popov
   const pop = page.getByTestId('work-card-popover')
   await expect(pop).toBeVisible()
   await expect(pop.getByTestId('work-card-file')).toContainText('report.md')
-  await expect(pop.getByTestId('work-card-viewing')).toContainText('Bob')
+  await expect(pop.getByTestId('work-card-viewers')).toHaveCount(0)
   await shot(page, 'work-card-1280-popover')
   await page.keyboard.press('Escape')
   await expect(pop).toHaveCount(0)
@@ -193,7 +203,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme })
     await page.setViewportSize({ width: 390, height: 844 })
     await signIn(page)
-    const { chatId } = await chatWithFile(page)
+    const { chatId, answerId } = await chatWithFile(page)
     await viewing(page, chatId, ['bob'])
     await page.goto(`/c/${chatId}`)
     await expect(page.getByTestId('assistant-message').first()).toBeVisible()
@@ -202,6 +212,19 @@ for (const scheme of ['light', 'dark'] as const) {
     await headerRings(page)
     await shot(page, `work-card-390-header-${scheme}`)
     await expect(page.getByTestId('work-card-button')).toHaveCount(0)
+    // its ⋯: "이 채팅의 댓글 (N)" and "이 채팅의 파일 (N)", the files as a sheet
+    expect((await page.request.post('/__test/people-say', { data: { chatId, as: 'bob', content: '확인했어요', answerId } })).ok()).toBeTruthy()
+    await page.getByTestId('chat-more').click()
+    await expect(page.getByTestId('chat-comments-all')).toContainText('이 채팅의 댓글 (1)')
+    await expect(page.getByTestId('chat-files-all')).toContainText('이 채팅의 파일 (1)')
+    await shot(page, `work-card-390-more-${scheme}`)
+    await page.getByTestId('chat-files-all').click()
+    const files = page.getByTestId('work-files-sheet')
+    await expect(files).toBeVisible()
+    await expect(files.getByTestId('work-card-file')).toContainText('report.md')
+    await expect(files.getByTestId('work-card-comments')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(files).toHaveCount(0)
     // a chat only I see keeps its header button and sheet
     const own = await chatWithFile(page, { own: true })
     await page.goto(`/c/${own.chatId}`)

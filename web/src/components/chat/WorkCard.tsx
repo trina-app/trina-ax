@@ -1,11 +1,13 @@
 // The work card beside a chat (plan docs/AGENTS/plan/20261209-2334-shared-chat-3c.md; the rules: lib/workCard.ts).
-// Read only: the chat's folder with its newest files (a row opens the file beside the chat; "Show in folder" opens Files
-// there) and, in a shared chat, who has the chat open now, me last (`useChatHere`: GET /api/chats/:id/viewers, read every
-// 15 s while the chat is open and when the window comes back; nothing when it fails). Never in a chat only I see. The
-// same list rings the header's faces in green (`HereFaces`, PeopleStack's `here`), one read for both.
-// In a shared chat, between the two, the chat's comments (`WorkComments`): how many, the two newest (the preview of "이 채팅의
-// 댓글", unread ones in its orange), a line opening that answer's comments and "모두 보기 ›" opening "이 채팅의 댓글"; read from
-// the same list (store/peopleMessages.ts, kept live by the chat.people event) through lib/workCard.ts visibleComments.
+// Read only, two sections, each only when it has something, and the card (or its header button) only when one has
+// (lib/workCard.ts workCardShows; UX review 12-11: no empty states):
+// - the chat's newest files (a row opens the file beside the chat; "Show in folder" opens Files at its folder);
+// - in a shared chat, its comments (`WorkComments`): how many, the two newest (the preview of "이 채팅의 댓글", unread ones in
+//   its orange), a line opening that answer's comments and "모두 보기 ›" opening "이 채팅의 댓글"; read from the same list
+//   (store/peopleMessages.ts, kept live by the chat.people event) through lib/workCard.ts visibleComments.
+// Who has a shared chat open now is not in the card: the header's faces ring them in green (`useChatHere`: GET
+// /api/chats/:id/viewers, read every 15 s while the chat is open and when the window comes back; `HereFaces`,
+// PeopleStack's `here`).
 // - Floating (`WorkCardFloat`): in the chat's right margin when there is room; ⌄ folds it, remembered on this device.
 // - Otherwise a header button (`WorkCardButton`): a popover under it on a computer, a sheet on a phone. Folded with room
 //   to float, the same button brings the floating card back.
@@ -18,7 +20,7 @@ import { api, API } from '../../lib/api'
 import { useFolderName } from '../../lib/folderLabels'
 import { openFilePreview, openTeamFile } from '../../lib/sidePanel'
 import { aiName } from '../../lib/tabs'
-import { VIEWERS_SHOWN, withMe, WORK_CARD_GAP, WORK_CARD_W, type WorkFile } from '../../lib/workCard'
+import { withMe, WORK_CARD_GAP, WORK_CARD_W, type WorkFile } from '../../lib/workCard'
 import { useT } from '../../i18n'
 import { useFaceOf, useNameOf } from '../../store/people'
 import type { ViewPeople } from '../../store/peopleMessages'
@@ -39,11 +41,9 @@ export type WorkCardData = {
   files: WorkFile[]
   /** the folder "Show in folder" opens; null: none */
   folder: string | null
-  /** a shared chat: who has it open now is asked; false: a chat only I see (no such section) */
+  /** a shared chat (it has comments); false: a chat only I see (no 댓글 section) */
   shared: boolean
   meId: string
-  /** who has it open now, me last (`useChatHere`); null: not known (the section is left out) */
-  here: AvatarUser[] | null
   /** a shared chat's comments (lib/workCard.ts workComments); absent: no such section (a chat only I see) */
   comments?: WorkCardComments
 }
@@ -117,9 +117,9 @@ export function HereFaces({ here, testId }: { here: AvatarUser[] | null; testId:
   )
 }
 
-/** The card's sections. `look`: 'card' (floating or a popover) or 'sheet' (a phone, larger rows). */
+/** The card's sections, each only when it has something (lib/workCard.ts workCardShows): the files (with "Show in folder")
+ * and, in a shared chat, the comments. `look`: 'card' (floating or a popover) or 'sheet' (a phone, larger rows). */
 function WorkCardBody({ data, look, onLeave }: { data: WorkCardData; look: 'card' | 'sheet'; onLeave?: () => void }) {
-  const viewers = data.shared ? data.here : null
   const t = useT()
   const folderName = useFolderName()
   const open = (f: WorkFile) => {
@@ -128,21 +128,14 @@ function WorkCardBody({ data, look, onLeave }: { data: WorkCardData; look: 'card
     onLeave?.()
   }
   const byWords = (f: WorkFile) => (f.by.kind === 'ai' ? aiName(t) : f.by.user?.id === data.meId ? t('chat.workCard.byMe') : t('chat.workCard.byPerson', { name: f.by.user?.name ?? t('chat.workCard.someone') }))
-  // me last, as "Olga (나)": one row each (face and name), so a long name of someone else never cuts mine (QA 12-10);
-  // the first others up to VIEWERS_SHOWN with me, then "+ N more"
-  const nameOf = (p: AvatarUser) => (p.id === data.meId ? t('chat.workCard.me', { name: p.name }) : p.name)
-  const others = (viewers ?? []).filter((p) => p.id !== data.meId)
-  const mine = (viewers ?? []).filter((p) => p.id === data.meId)
-  const shownViewers = [...others.slice(0, Math.max(0, VIEWERS_SHOWN - mine.length)), ...mine]
-  const moreViewers = (viewers?.length ?? 0) - shownViewers.length
   const row = look === 'sheet' ? 'min-h-11 text-sm' : 'min-h-8 text-label'
   return (
     <>
-      <section className="border-t border-line py-2.5 first:border-t-0" data-testid="work-card-folder">
-        <h3 className="mb-1 truncate text-meta text-faint">
-          {data.folder != null ? t('chat.workCard.folder', { name: folderName(data.folder) }) : t('chat.workCard.files')}
-        </h3>
-        {data.files.length ? (
+      {data.files.length > 0 && (
+        <section className="border-t border-line py-2.5 first:border-t-0" data-testid="work-card-folder">
+          <h3 className="mb-1 truncate text-meta text-faint">
+            {data.folder != null ? t('chat.workCard.folder', { name: folderName(data.folder) }) : t('chat.workCard.files')}
+          </h3>
           <ul>
             {data.files.map((f) => (
               <li key={f.key}>
@@ -157,40 +150,20 @@ function WorkCardBody({ data, look, onLeave }: { data: WorkCardData; look: 'card
               </li>
             ))}
           </ul>
-        ) : (
-          <p className="text-label text-muted" data-testid="work-card-no-files">{t('chat.workCard.noFiles')}</p>
-        )}
-        {data.folder != null && (
-          <Link to={`/files?path=${encodeURIComponent(data.folder)}`} onClick={onLeave} className={clsx('mt-1 inline-flex items-center font-medium text-accent-text hover:underline', look === 'sheet' ? 'min-h-11 text-sm' : 'min-h-7 text-label')} data-testid="work-card-open-folder">
-            {t('chat.workCard.openFolder')}<span aria-hidden className="ml-1">›</span>
-          </Link>
-        )}
-      </section>
-      {data.shared && data.comments && <WorkComments c={data.comments} meId={data.meId} look={look} onLeave={onLeave} />}
-      {data.shared && viewers && (
-        <section className="border-t border-line py-2.5" data-testid="work-card-viewers">
-          <h3 className="mb-1.5 text-meta text-faint">{t('chat.workCard.viewers')}</h3>
-          {/* one row each, the green mark on every face (the heading says what it is): others first, me last */}
-          <ul className="flex flex-col gap-1 text-label text-ink" data-testid={viewers.length > 1 ? 'work-card-viewing' : 'work-card-only-me'}>
-            {shownViewers.map((p) => (
-              <li key={p.id} className="flex min-w-0 items-center gap-2" data-testid="work-card-viewer" data-me={p.id === data.meId ? '' : undefined}>
-                <span className="relative shrink-0">
-                  <Avatar user={p} size={20} />
-                  <span className="absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full bg-ok ring-2 ring-surface" aria-hidden />
-                </span>
-                <span className="min-w-0 truncate">{nameOf(p)}</span>
-              </li>
-            ))}
-            {moreViewers > 0 && <li className="pl-7 text-meta text-muted" data-testid="work-card-viewers-more">{t('chat.workCard.viewersMore', { n: moreViewers })}</li>}
-          </ul>
+          {data.folder != null && (
+            <Link to={`/files?path=${encodeURIComponent(data.folder)}`} onClick={onLeave} className={clsx('mt-1 inline-flex items-center font-medium text-accent-text hover:underline', look === 'sheet' ? 'min-h-11 text-sm' : 'min-h-7 text-label')} data-testid="work-card-open-folder">
+              {t('chat.workCard.openFolder')}<span aria-hidden className="ml-1">›</span>
+            </Link>
+          )}
         </section>
       )}
+      {data.shared && data.comments && data.comments.count > 0 && <WorkComments c={data.comments} meId={data.meId} look={look} onLeave={onLeave} />}
     </>
   )
 }
 
 /** The card's 댓글 section: "댓글 N" (with "새 댓글 N" while some are unread), the newest comments one line each (face,
- * name, the preview; an unread one in orange), "모두 보기 ›"; with none, one quiet line. */
+ * name, the preview; an unread one in orange), "모두 보기 ›". Only with a comment (none: no section). */
 function WorkComments({ c, meId, look, onLeave }: { c: WorkCardComments; meId: string; look: 'card' | 'sheet'; onLeave?: () => void }) {
   const t = useT()
   const faceOf = useFaceOf()
@@ -201,11 +174,10 @@ function WorkComments({ c, meId, look, onLeave }: { c: WorkCardComments; meId: s
     <section className="border-t border-line py-2.5" data-testid="work-card-comments">
       <h3 className="mb-1 flex min-w-0 items-center gap-1.5 text-meta text-faint">
         <span className="truncate">{t('chat.comments.title')}</span>
-        {c.count > 0 && <span className="shrink-0 tabular-nums" data-testid="work-card-comments-count">{c.count}</span>}
+        <span className="shrink-0 tabular-nums" data-testid="work-card-comments-count">{c.count}</span>
         {c.unread > 0 && <span className="shrink-0 rounded-full bg-accent px-1.5 text-micro leading-4 font-semibold text-accent-ink" data-testid="work-card-comments-new">{t('chat.comments.new', { n: c.unread })}</span>}
       </h3>
-      {c.latest.length ? (
-        <ul>
+      <ul>
           {c.latest.map((p) => {
             const fresh = c.unreadIds.has(p.id)
             return (
@@ -221,15 +193,10 @@ function WorkComments({ c, meId, look, onLeave }: { c: WorkCardComments; meId: s
               </li>
             )
           })}
-        </ul>
-      ) : (
-        <p className="text-label text-muted" data-testid="work-card-no-comments">{t('chat.workCard.noComments')}</p>
-      )}
-      {c.count > 0 && (
-        <button type="button" onClick={go(c.onAll)} className={clsx('mt-1 inline-flex items-center font-medium text-accent-text hover:underline', look === 'sheet' ? 'min-h-11 text-sm' : 'min-h-7 text-label')} data-testid="work-card-all-comments">
-          {t('chat.workCard.allComments')}<span aria-hidden className="ml-1">›</span>
-        </button>
-      )}
+      </ul>
+      <button type="button" onClick={go(c.onAll)} className={clsx('mt-1 inline-flex items-center font-medium text-accent-text hover:underline', look === 'sheet' ? 'min-h-11 text-sm' : 'min-h-7 text-label')} data-testid="work-card-all-comments">
+        {t('chat.workCard.allComments')}<span aria-hidden className="ml-1">›</span>
+      </button>
     </section>
   )
 }
@@ -306,5 +273,17 @@ export function WorkCardButton({ data, phone, canFloat, onUnfold }: { data: Work
         </Modal>
       )}
     </span>
+  )
+}
+
+/** A phone's group chat (no work card there): its ⋯'s "이 채팅의 파일 (N)" opens the chat's files as a sheet. */
+export function WorkFilesSheet({ data, open, onClose }: { data: WorkCardData; open: boolean; onClose: () => void }) {
+  const t = useT()
+  return (
+    <Modal open={open} onClose={onClose} title={t('chat.workCard.files')}>
+      <div data-testid="work-files-sheet" className="-my-2.5">
+        <WorkCardBody data={{ ...data, shared: false }} look="sheet" onLeave={onClose} />
+      </div>
+    </Modal>
   )
 }

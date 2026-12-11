@@ -78,9 +78,6 @@ export function workCardRoom(width: number): { floats: boolean; shift: number } 
   return { floats: true, shift: Math.max(0, 2 * RESERVE + CHAT_COLUMN - width) }
 }
 
-/** "민지 · 서연" (the first names shown; the rest as a count by the caller) */
-export const VIEWERS_SHOWN = 3
-
 /** Who has a shared chat open now, me included (last): the server's list names only the others (chat/people-messages.ts
  * chatWatchers never names the caller), and my own window has it open, so I am added here from my session. null (not
  * known, the read failed, or a chat that says nothing about who is in it: a confidential one) stays null. */
@@ -116,4 +113,10 @@ export function workComments<C extends WorkCommentItem>(visible: readonly C[], m
     if (n > 0) { unreadIds.add(p.id); left.set(p.answerId, n - 1) }
   }
   return { count: visible.length, unread, latest: visible.slice(-shown).reverse(), unreadIds }
+}
+
+/** Whether the work card (and its header button) shows: only when one of its sections has something, the chat's files
+ * or (a shared chat) a comment; UX review 12-11: no empty states. */
+export function workCardShows(files: number, comments: number): boolean {
+  return files > 0 || comments > 0
 }

@@ -45,3 +45,9 @@ Built as planned: lib/workCard.ts visibleComments + workComments, the 댓글 sec
 data and one shared openCommentsAt (also "이 채팅의 댓글"'s pick). Two new strings in 6 languages. Unit test
 web/test/unit/work-card-comments.test.tsx (hidden-answer comments never counted or shown); e2e in work-card.spec.ts at
 1440 light and dark. "모두 보기" shows only when there is a comment.
+
+UX review (12-11, coordinator): the card holds only the files and the comments, each section only when not empty, and the
+card (and its narrow-window header button) only when one has something (lib/workCard.ts workCardShows); no empty lines
+("아직 파일이 없어요", "아직 댓글이 없어요"); "지금 보고 있는 사람" removed from the card (the header's ringed faces say it). A phone's
+group chat has no work card: its ⋯ says "이 채팅의 댓글 (N)" and "이 채팅의 파일 (N)" (a new menu kind `files`), the files as a
+sheet (WorkFilesSheet). Unused strings removed (noFiles, viewers, me, viewersMore).
