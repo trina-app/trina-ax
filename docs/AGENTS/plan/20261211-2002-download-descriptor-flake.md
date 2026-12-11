@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-11 20:02
 - Branch: `fix/download-descriptor-flake`
-- Status: in progress
+- Status: done
 - Where: tests/unit and server/src/team-files/download.ts (a counter for tests). Why: the test failed twice in the dev merge queue
 - Version impact: none (a test and a counter that only tests read; nothing a user sees changes)
 
@@ -41,4 +41,6 @@ None for users; the counter is read only by tests.
 
 ## Result
 
-Filled in at the end.
+Built as planned. A lend made right before the rounds with `LEND_MS` set to 5 ms locally made the old check fail
+every time (expected 1, got 0) and the new one pass; a lend inside the rounds still fails the new check (expected 0,
+got 40). The file passed 30 runs in a row on Bun 1.3.12.
