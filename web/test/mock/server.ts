@@ -7726,7 +7726,7 @@ export class MockServer {
       chat.updatedAt = body.at
     }
     else if (p === '/__test/people-say') {
-      // someone else writes to people in a chat (a second window's words without one): {chatId, as (username), content, replyTo?}
+      // someone else writes to people in a chat (a second window's words without one): {chatId, as (username), content, replyTo?, mentions?, attachments?}
       const chat = this.chats.find((x) => x.id === String(body.chatId))
       const u = this.users.find((x) => x.username === String(body.as))
       if (!chat || !u) return Response.json({ ok: false }, { status: 404 })
@@ -7737,7 +7737,7 @@ export class MockServer {
       }
       // {answerId}: a comment under that answer ('last': the chat's newest answer); none: on the chat (an old people message)
       const under = body.answerId === 'last' ? [...this.messages].reverse().find((m) => m.chatId === chat.id && m.role === 'assistant')?.id ?? null : (body.answerId ?? null) as string | null
-      const pm = { id: uuidv7(), chatId: chat.id, authorId: u.id, content: String(body.content), mentions: (body.mentions ?? []) as string[], ...(body.replyTo ? { replyTo: body.replyTo as { kind: 'message' | 'people'; id: string } } : {}), clientId: uuidv7(), createdAt: now(), editedAt: null, answerId: under }
+      const pm = { id: uuidv7(), chatId: chat.id, authorId: u.id, content: String(body.content), mentions: (body.mentions ?? []) as string[], ...(body.replyTo ? { replyTo: body.replyTo as { kind: 'message' | 'people'; id: string } } : {}), ...(Array.isArray(body.attachments) ? { attachments: body.attachments as Attachment[] } : {}), clientId: uuidv7(), createdAt: now(), editedAt: null, answerId: under }
       for (const uid of pm.mentions) this.note(uid, { kind: 'chat_mention', chatId: chat.id, peopleId: pm.id, byId: u.id })
       this.peopleMsgs.push(pm)
       this.publish({ type: 'chat.people', data: { chatId: chat.id, change: 'created', message: { ...this.peopleOut(pm, '-'), canEdit: false, canDelete: false } } })

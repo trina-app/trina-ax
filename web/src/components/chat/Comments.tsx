@@ -1,8 +1,8 @@
 // Comments under Trina's answers (docs/decisions/20261211-comments-under-answers.md; option D, the owner-reviewed
 // mockup proto-d): in a shared chat the box always asks Trina, and people talk to each other only here.
-//   - `CommentLine`: under an answer, a grey "N comments" with the faces of who commented; orange with "N new" only
-//     while there are comments I have not read (Message.comments). With none, "댓글 달기" as text there on hover (a
-//     phone: in the long-press sheet);
+//   - `CommentLine`: under an answer, a grey "N comments" with the faces of who commented (their photos); orange with "N
+//     new" only while there are comments I have not read (Message.comments). Beside it (or alone, with none) a quiet
+//     grey "댓글 달기", always in sight on a computer (a phone: in the long-press sheet);
 //   - `ChatCommentsCard`: the comments on the chat itself (a shared chat with no answer yet), one line at the top;
 //   - `CommentsPanel`: one answer's comments (or the chat's) in the thread column beside the chat (the whole screen on a
 //     phone): the answer's first line on top, the comments in the rooms' runs (rooms/MessageRun.tsx MessageRuns, each a
@@ -10,24 +10,28 @@
 //     what is in sight is marked read (POST …/comments/read);
 //   - `AllComments`: the header ⋯'s "이 채팅의 댓글": every comment grouped by answer, the newest first; a click goes to
 //     the answer and opens its comments;
-//   - `chatterHint`: whether the box's words look like talk to people ("댓글로 남길까요?" above the box).
+//   - `chatterHint`: whether the box's words look like talk to people ("댓글로 남길까요?" above the box, the mockup's one
+//     button);
+//   - previews (the panel's head, "이 채팅의 댓글", the chat's own card) read as the panel does: lib/groupChat.ts
+//     quotePlain for an answer's first line, commentPreview for a comment.
 import clsx from 'clsx'
 import { MessageCircle, X } from 'lucide-react'
 import { useEffect, useMemo, useRef } from 'react'
 import { API, type Attachment, type Chat, type CommentSummary, type UserRef } from '@mycel/shared/api'
 import { useT } from '../../i18n'
+import { commentPreview, quotePlain, sentFilesText } from '../../lib/groupChat'
+import { mentionClass } from '../../lib/rooms'
 import { api } from '../../lib/api'
 import { aiName } from '../../lib/tabs'
 import { useStickToBottom } from '../../lib/stickToBottom'
 import { useChats } from '../../store/chats'
 import { commentsOf, usePeopleMessages, type ViewPeople } from '../../store/peopleMessages'
-import { useNameOf } from '../../store/people'
+import { useFaceOf, useNameOf } from '../../store/people'
 import type { ViewMessage } from '../../store/thread'
 import { Avatar } from '../Avatar'
 import { IconButton, Modal } from '../ui'
 import { AiMark } from '../rooms/AiFace'
 import { MessageRuns } from '../rooms/MessageRun'
-import { MentionedText } from '../rooms/MessageText'
 import Composer from './Composer'
 import { composerInset } from './composerBox'
 import { PeopleMessageView } from './GroupChat'
@@ -44,51 +48,67 @@ export function chatterHint(text: string): boolean {
   return s.length > 0 && s.length <= 24 && !s.startsWith('/') && CHATTER.test(s)
 }
 
-/** Above the box while its words look like talk to people: "Talking to people? [Leave as a comment] · Enter asks Trina".
- * Enter still asks Trina; the click posts the words as a comment (the newest answer's, else the chat's). */
+/** Above the box while its words look like talk to people: the mockup's one dashed button "💬 댓글로 남길까요?". Enter
+ * still asks Trina; the click posts the words as a comment (under the answer whose comments are open, else the newest
+ * answer, else on the chat). */
 export function ChatterHint({ onComment }: { onComment: () => void }) {
   const t = useT()
   return (
-    <p role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 pt-2.5 -mb-1 text-xs text-faint" data-testid="chatter-hint">
-      <span>{t('chat.comments.hint')}</span>
-      <button type="button" onClick={onComment} className="touch-hit inline-flex items-center gap-1 font-medium text-accent-text hover:underline" data-testid="chatter-hint-comment">
-        <MessageCircle size={12} aria-hidden />{t('chat.comments.hintAction')}
+    <div role="status" className="flex px-4 pt-2.5 -mb-1" data-testid="chatter-hint">
+      <button type="button" onClick={onComment} className="touch-hit inline-flex items-center gap-1.5 rounded-full border border-dashed border-accent/45 px-3 py-1 text-xs font-medium text-accent-text hover:bg-accent-soft" data-testid="chatter-hint-comment">
+        <MessageCircle size={13} aria-hidden />{t('chat.comments.hint')}
       </button>
-      <span>· {t('chat.comments.hintEnter')}</span>
-    </p>
+    </div>
   )
 }
 
-/** Under an answer: "N comments" (orange with "N new" while some are unread), the faces of who commented. With none
- * yet, "댓글 달기" as text in the same place, in sight while the answer is hovered or it has focus (a computer; a phone has
- * it in the long-press sheet). */
+/** Under an answer: "N comments" (orange with "N new" while some are unread), the faces of who commented (their photos,
+ * as everywhere else). Beside it, or alone while there are none, "댓글 달기": quiet grey text, always in sight on a
+ * computer (a phone has it in the long-press sheet). */
 export function CommentLine({ summary, onOpen }: { summary: CommentSummary | undefined; onOpen: () => void }) {
   const t = useT()
-  if (!summary?.count) {
-    return (
-      <button type="button" onClick={onOpen} className="touch-hit mt-1 -ml-1 flex items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-xs text-faint transition hover:bg-hover hover:text-ink max-md:hidden [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100" data-testid="comment-add">
-        <MessageCircle size={13} aria-hidden className="shrink-0" />
-        <span>{t('chat.comments.add')}</span>
-      </button>
-    )
-  }
-  const fresh = summary.unread > 0
-  return (
-    <button type="button" onClick={onOpen} className={clsx('touch-hit group/c mt-1 -ml-1 flex max-w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-xs hover:bg-hover', fresh ? 'font-medium text-accent-text' : 'text-faint hover:text-ink')} data-testid="comment-line" data-unread={fresh ? '' : undefined}>
-      <MessageCircle size={13} aria-hidden className="shrink-0" />
-      <span className="shrink-0 group-hover/c:underline">{t('chat.comments.count', { n: summary.count })}</span>
-      {fresh && <span className="shrink-0 rounded-full bg-accent px-1.5 text-micro leading-4 font-semibold text-accent-ink" data-testid="comment-new">{t('chat.comments.new', { n: summary.unread })}</span>}
-      {summary.people.length > 0 && (
-        <span className="flex shrink-0 -space-x-1" aria-hidden>
-          {summary.people.map((u) => <Avatar key={u.id} user={u} size={16} />)}
-        </span>
-      )}
+  const faceOf = useFaceOf()
+  const count = summary?.count ?? 0
+  const fresh = !!summary && summary.unread > 0
+  const add = (
+    <button type="button" onClick={onOpen} className={clsx('touch-hit flex shrink-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-xs text-faint hover:text-ink hover:underline max-md:hidden', !count && 'hover:bg-hover')} data-testid="comment-add">
+      {!count && <MessageCircle size={13} aria-hidden className="shrink-0" />}
+      <span>{t('chat.comments.add')}</span>
     </button>
+  )
+  if (!summary || !count) return <div className="mt-1 -ml-1 flex">{add}</div>
+  return (
+    <div className="mt-1 -ml-1 flex max-w-full min-w-0 items-center gap-1" data-testid="comment-row">
+      <button type="button" onClick={onOpen} className={clsx('touch-hit group/c flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-xs hover:bg-hover', fresh ? 'font-medium text-accent-text' : 'text-faint hover:text-ink')} data-testid="comment-line" data-unread={fresh ? '' : undefined}>
+        <MessageCircle size={13} aria-hidden className="shrink-0" />
+        <span className="shrink-0 group-hover/c:underline">{t('chat.comments.count', { n: count })}</span>
+        {fresh && <span className="shrink-0 rounded-full bg-accent px-1.5 text-micro leading-4 font-semibold text-accent-ink" data-testid="comment-new">{t('chat.comments.new', { n: summary.unread })}</span>}
+        {summary.people.length > 0 && (
+          <span className="flex shrink-0 -space-x-1" aria-hidden data-testid="comment-faces">
+            {summary.people.map((u) => <Avatar key={u.id} user={faceOf(u)} size={16} />)}
+          </span>
+        )}
+      </button>
+      <span className="text-xs text-faint max-md:hidden" aria-hidden>·</span>
+      {add}
+    </div>
+  )
+}
+
+/** A comment's one-line preview (lib/groupChat.ts commentPreview): its words with no leftover call to Trina, its
+ * "@name"s as names, or "Sent a photo" for a photo sent alone */
+export function CommentPreview({ p, mentioned, meId }: { p: Pick<ViewPeople, 'content' | 'attachments'>; mentioned: { id: string; name: string }[]; meId: string }) {
+  const t = useT()
+  const parts = commentPreview(p, mentioned, [aiName(t), t('rooms.aiName')], (f) => sentFilesText(t, f))
+  return (
+    <span data-testid="comment-preview">
+      {parts.map((x, i) => (x.userId ? <span key={i} className={clsx(mentionClass(x.userId === meId))}>{x.text}</span> : <span key={i}>{x.text}</span>))}
+    </span>
   )
 }
 
 /** The comments on the chat itself, at its top: "Chat comments N · who: the newest" */
-export function ChatCommentsCard({ items, onOpen, meId }: { items: readonly ViewPeople[]; onOpen: () => void; meId: string }) {
+export function ChatCommentsCard({ items, onOpen, meId, mentionedOf }: { items: readonly ViewPeople[]; onOpen: () => void; meId: string; mentionedOf: (ids: readonly string[]) => { id: string; name: string }[] }) {
   const t = useT()
   const nameOf = useNameOf()
   const last = [...items].reverse().find((p) => !p.deleted)
@@ -99,7 +119,7 @@ export function ChatCommentsCard({ items, onOpen, meId }: { items: readonly View
       <span className="shrink-0 font-medium text-ink">{t('chat.comments.chat', { n: items.length })}</span>
       {last && (
         <span className="min-w-0 truncate text-muted">
-          {nameOf(last.author) ?? last.author?.name}: <MentionedText text={last.content} mentioned={[]} meId={meId} />
+          {nameOf(last.author) ?? last.author?.name}: <CommentPreview p={last} mentioned={mentionedOf(last.mentions)} meId={meId} />
         </span>
       )}
     </button>
@@ -158,7 +178,8 @@ export function CommentsPanel({ chat, answer, meId, people, writable, mentionedO
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
-  const firstLine = answer ? answer.content.replace(/[#*_`>|[\]()!~-]+/g, ' ').replace(/\s+/g, ' ').trim() : ''
+  // the answer's first words as one plain line (no Markdown marks: "**B안**으로" reads "B안으로")
+  const firstLine = answer ? quotePlain(answer.content) : ''
   const send = async (text: string, attachments: Attachment[], _p: unknown, plain?: string) => {
     const words = (plain ?? text).trim() ? plain ?? text : ''
     if (!words && !attachments.length) return
@@ -229,14 +250,14 @@ export function AllComments({ chatId, answers, onPick, onClose, meId, mentionedO
         <ul className="space-y-3" data-testid="all-comments-list">
           {groups.map(([answerId, ps]) => {
             const a = answerId ? answers.find((m) => m.id === answerId) : null
-            const head = a ? a.content.replace(/[#*_`>|[\]()!~-]+/g, ' ').replace(/\s+/g, ' ').trim() : t('chat.comments.onChat')
+            const head = a ? quotePlain(a.content) : t('chat.comments.onChat')
             return (
               <li key={answerId ?? 'chat'}>
                 <button type="button" onClick={() => onPick(answerId)} className="w-full rounded-lg border border-line px-3 py-2 text-left hover:bg-hover" data-testid="all-comments-group" data-answer-id={answerId ?? ''}>
                   <span className="flex min-w-0 items-center gap-1 text-xs text-faint">{a && <AiMark place="menu" />}<span className="truncate">{head}</span><span className="ml-auto shrink-0">{t('chat.comments.count', { n: ps.length })}</span></span>
                   {[...ps].slice(-2).map((p) => (
                     <span key={p.id} className="mt-1 block truncate text-sm text-ink">
-                      <span className="font-medium">{nameOf(p.author) ?? p.author?.name}</span> <MentionedText text={p.content} mentioned={mentionedOf(p.mentions)} meId={meId} />
+                      <span className="font-medium">{nameOf(p.author) ?? p.author?.name}</span> <CommentPreview p={p} mentioned={mentionedOf(p.mentions)} meId={meId} />
                     </span>
                   ))}
                 </button>

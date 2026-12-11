@@ -60,9 +60,12 @@ async function openComments(page: Page, answer: Locator, phone: boolean) {
     await page.waitForTimeout(650)
     await answer.locator('p').first().dispatchEvent('pointerup', at)
     await page.waitForTimeout(450)
+    // the sheet in the mockup's words: 댓글 달기 · 복사 · 다시 만들기 (QA 12-11)
+    await expect(page.getByRole('menuitem')).toHaveText(['댓글 달기', '복사', '다시 만들기'])
     await page.getByTestId('answer-sheet-comment').click()
   } else {
-    await answer.hover()
+    // 댓글 달기 is in sight without a hover (QA 12-11)
+    await expect(answer.getByTestId('comment-add')).toBeVisible()
     const line = answer.getByTestId('comment-line')
     await (await line.count() ? line : answer.getByTestId('comment-add')).click()
   }
@@ -143,10 +146,27 @@ test('1440: "이 채팅의 댓글" lists the comments by answer, newest first; a
   const group = page.getByTestId('all-comments-group')
   await expect(group).toHaveCount(1)
   await expect(group).toContainText('도장은 법인 인감으로요')
+  await page.keyboard.press('Escape')
+  // migrated comments (QA 12-11): a leftover "@트리나" call, "@name" glued to it, a photo or file sent alone
+  const photo = { id: uuidv7(), name: 'seal.png', path: '', size: 10, mime: 'image/png', kind: 'image', source: 'chat' }
+  const pdf = { id: uuidv7(), name: 'quote.pdf', path: '', size: 10, mime: 'application/pdf', kind: 'pdf', source: 'chat' }
+  // (the photo on the chat itself: its own group)
+  for (const c of [{ content: '', attachments: [photo] }, { content: '@트리나', attachments: [pdf, { ...pdf, id: uuidv7() }], answerId }, { content: '@트리나@Olga 점심 같이 먹을래요?', mentions: ['olga'], answerId }])
+    expect((await page.request.post('/__test/people-say', { data: { chatId, as: 'bob', ...c } })).ok()).toBeTruthy()
+  await page.getByTestId('chat-menu').click()
+  await page.getByTestId('chat-comments-all').click()
+  await expect(group).toHaveCount(2)
+  const answerGroup = page.locator(`[data-testid="all-comments-group"][data-answer-id="${answerId}"]`)
+  await expect(answerGroup).toContainText('댓글 3개')
+  await expect(answerGroup.getByTestId('comment-preview')).toHaveText(['파일 2개를 보냈어요', '@Olga 점심 같이 먹을래요?'])
+  await expect(answerGroup).not.toContainText('트리나')
+  await expect(page.locator('[data-testid="all-comments-group"][data-answer-id=""]').getByTestId('comment-preview')).toHaveText(['사진을 보냈어요'])
   await shot(page, 'comments-1440-all')
   await group.click()
   await expect(page.getByTestId('comments-panel')).toHaveAttribute('data-answer-id', answerId)
   await expect(page.getByTestId('comments-panel')).toContainText('도장은 법인 인감으로요')
+  // the panel's head: the answer's first words as plain text (no Markdown spacing)
+  await expect(page.getByTestId('comments-panel-where')).not.toContainText('*')
 })
 
 test('1440: the chatter hint: "회의 언제?" offers 댓글로 남기기 (a comment on the newest answer); Enter still asks Trina', async ({ page }) => {
@@ -156,13 +176,20 @@ test('1440: the chatter hint: "회의 언제?" offers 댓글로 남기기 (a com
   await page.goto(`/c/${chatId}`)
   await write(page, '회의 언제?')
   const hint = page.getByTestId('chatter-hint')
-  await expect(hint).toContainText('사람들에게 하는 말인가요?')
+  // the mockup's one button (QA 12-11)
+  await expect(hint).toHaveText('댓글로 남길까요?')
   await shot(page, 'comments-1440-chatter-hint')
   const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/chats/${chatId}/people-messages`))
   await hint.getByTestId('chatter-hint-comment').click()
   expect((await sent).postDataJSON()).toMatchObject({ content: '회의 언제?', answerId })
   await expect(box(page)).toHaveValue('')
   await expect(page.locator(`[data-message-id="${answerId}"]`).getByTestId('comment-line')).toContainText('댓글 1개')
+  // its toast's 보기 opens that answer's comments
+  const toastEl = page.getByTestId('toast').filter({ hasText: '댓글로 남겼어요' })
+  await toastEl.getByRole('button', { name: '보기' }).click()
+  await expect(page.getByTestId('comments-panel')).toHaveAttribute('data-answer-id', answerId)
+  await expect(page.getByTestId('comments-panel')).toContainText('회의 언제?')
+  await page.getByTestId('comments-panel-close').click()
   // the same words, Enter: to Trina
   await write(page, '점심 어디서?')
   await expect(hint).toBeVisible()
@@ -172,6 +199,24 @@ test('1440: the chatter hint: "회의 언제?" offers 댓글로 남기기 (a com
   // a request does not look like chatter
   await write(page, '이 견적서를 표로 정리해 줘')
   await expect(hint).toHaveCount(0)
+  await box(page).fill('')
+  // two answers now: with the first one's comments open, the hint leaves the words there, not under the newest
+  await expect(page.getByTestId('assistant-message')).toHaveCount(2, { timeout: 20_000 })
+  await expect(page.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done', { timeout: 20_000 })
+  const newest = await page.getByTestId('assistant-message').last().getAttribute('data-message-id')
+  await page.locator(`[data-message-id="${answerId}"]`).getByTestId('comment-line').click()
+  await expect(page.getByTestId('comments-panel')).toHaveAttribute('data-answer-id', answerId)
+  await write(page, '회의 몇 시?')
+  const sent2 = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/chats/${chatId}/people-messages`))
+  await hint.getByTestId('chatter-hint-comment').click()
+  expect((await sent2).postDataJSON()).toMatchObject({ content: '회의 몇 시?', answerId })
+  await expect(page.getByTestId('comments-panel').getByTestId('people-message')).toHaveCount(2)
+  // closed: the newest answer again
+  await page.getByTestId('comments-panel-close').click()
+  await write(page, 'ㅋㅋ 좋네요')
+  const sent3 = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/chats/${chatId}/people-messages`))
+  await hint.getByTestId('chatter-hint-comment').click()
+  expect((await sent3).postDataJSON()).toMatchObject({ content: 'ㅋㅋ 좋네요', answerId: newest })
 })
 
 test('1440: a private chat has no comment control; old people messages of a shared chat show as comments', async ({ page }) => {
