@@ -78,6 +78,7 @@ import { PersonButton } from '../PersonCard'
 import { chatMentionTokens } from './ChatMentionMenu'
 import { useRooms } from '../../store/rooms'
 import { roomsHiddenFor } from '../../lib/teamChat'
+import { SENDER_NAME } from '../messages/senderName'
 import { SendHere, SendHereNote, type SentHere } from '../rooms/SendHere'
 import { ActionIcon, MessageActions, MessageActionSheet, useMessagePress, type MessageAction } from '../messages/MessageActions'
 import { keepThreadRef, shownQuestion, type SendTarget } from '../../lib/sideChatSend'
@@ -391,7 +392,7 @@ export function MessageAuthor({ author }: { author: UserRef | null }) {
   const user = listed && { ...listed, name: nameOf(listed) ?? listed.name, avatarVersion: listed.avatarVersion ?? (listed.id === me?.user.id ? me.user.avatarVersion : undefined) }
   return (
     <div className="-mb-1 flex max-w-[85%] min-w-0 items-center gap-1.5 sm:max-w-[80%]" data-testid="message-author-row">
-      <span className="min-w-0 truncate text-xs font-medium text-muted" data-testid="message-author">
+      <span className={clsx('min-w-0 truncate text-xs text-muted', SENDER_NAME)} data-testid="message-author">
         {user ? user.name : t('rooms.goneUser')}
       </span>
       {user ? <Avatar user={user} size={20} /> : <span aria-hidden className="size-5 shrink-0 rounded-full bg-hover" data-testid="message-author-unknown" />}

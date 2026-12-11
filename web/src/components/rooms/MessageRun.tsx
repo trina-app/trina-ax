@@ -7,6 +7,7 @@
 import clsx from 'clsx'
 import { Fragment, useMemo } from 'react'
 import { NATIVE_CALLOUT } from '../messages/MessageActions'
+import { SENDER_NAME } from '../messages/senderName'
 import type { ReactNode } from 'react'
 import type { Locale, RoomMessage, UserRef } from '@mycel/shared/api'
 import { intlTag, timeTitle } from '../../lib/format'
@@ -96,10 +97,10 @@ export function RunFace({ user, ai = false }: { user: UserRef | null; ai?: boole
 export function RunName({ user, ai = false, left }: { user: UserRef | null; ai?: boolean; left?: RoomMessage['authorLeft'] }) {
   const t = useT()
   const nameOf = useNameOf()
-  if (ai || !user) return <span className="truncate text-sm font-medium text-ink">{ai ? t('rooms.aiName') : t('rooms.goneUser')}</span>
+  if (ai || !user) return <span className={clsx('truncate text-sm text-ink', SENDER_NAME)}>{ai ? t('rooms.aiName') : t('rooms.goneUser')}</span>
   return (
     <>
-      <PersonButton user={user} look="name" className="text-sm font-medium text-ink" boxClassName="flex min-w-0" testId="room-run-name">{nameOf(user)}</PersonButton>
+      <PersonButton user={user} look="name" className={clsx('text-sm text-ink', SENDER_NAME)} boxClassName="flex min-w-0" testId="room-run-name">{nameOf(user)}</PersonButton>
       <StatusEmoji userId={user.id} tap className="relative z-[2] -ml-1 self-center text-sm select-none" />
       {/* an account turned off or removed (S-110): "나감", or "게스트 · 나감" for a removed guest, in place of the guest tag */}
       {left ? <LeftTag guest={left === 'guest'} /> : <GuestTagFor userId={user.id} />}
