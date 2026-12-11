@@ -189,10 +189,18 @@ for (const vp of VIEWPORTS) {
       expect(c.ok()).toBeTruthy()
       const chat = (await c.json()) as { id: string }
       await page.goto(`/c/${chat.id}`)
-      const open = page.getByTestId('chat-project-room')
-      await expect(open).toBeVisible()
-      await shot(page, 'chat-header')
-      await open.click()
+      if (vp.phone) {
+        // a phone's group chat: the room is in the header's ⋯ (plan *-chat-header-faces.md)
+        await expect(page.getByTestId('chat-project-room')).toHaveCount(0)
+        await shot(page, 'chat-header')
+        await page.getByTestId('chat-more').click()
+        await page.getByTestId('chat-room-item').click()
+      } else {
+        const open = page.getByTestId('chat-project-room')
+        await expect(open).toBeVisible()
+        await shot(page, 'chat-header')
+        await open.click()
+      }
       await expect(page).toHaveURL(/\/rooms\/[0-9a-f-]{36}$/)
       await expect(page.getByTestId('room-title')).toHaveText(NAME)
     })

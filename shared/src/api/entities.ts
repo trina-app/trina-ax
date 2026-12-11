@@ -848,6 +848,17 @@ export type Usage = z.infer<typeof Usage>
  * messages. Conversations are trees: editing a user message or regenerating an answer adds a sibling with the
  * same parentId; the chat shows one path (chats.active_leaf_id). `branch` lets the UI show "< 2/3 >".
  */
+/** An answer of a shared project chat sent to its project's room: its comments are that room's thread (option D step 2,
+ * docs/decisions/20261211-answer-comments-room-thread.md), for a member of that room now who sees the card: the room,
+ * its name and the thread's root (the answer card). The comment panel's "# room" chip. Absent: no such thread, or not
+ * for me (not in that room, a guest, a team that hides its chat rooms). */
+export const AnswerRoomThread = z.object({
+  roomId: Uuid7,
+  rootId: Uuid7,
+  name: z.string(),
+})
+export type AnswerRoomThread = z.infer<typeof AnswerRoomThread>
+
 /** The talk under an AI answer of a shared chat (docs/decisions/20261116-chat-answer-threads.md), as I see it: how many
  * replies, the time of the last one, up to 3 people who replied (the latest first) and whether a thread I follow (I
  * asked the answer or replied) has a reply I have not read. The rooms' RoomThreadSummary, for chats. */
@@ -990,6 +1001,9 @@ export const Message = z.object({
   thread: ChatThreadSummary.optional(),
   /** a shared chat's answer with comments under it that I may see (CommentSummary) */
   comments: CommentSummary.optional(),
+  /** a finished answer of a shared project chat sent to its project's room: its comments are that room's thread
+   * (AnswerRoomThread), for a member of the room now */
+  roomThread: AnswerRoomThread.optional(),
   /** questions only: this message is the person's answer on the AI's cards (its questions, a website, a delete, a
    * share: chat/open-questions.ts), picked with the cards' buttons, not typed. Each card's choice in words, null for
    * Skip. The apps show it as one quiet line under the answer that asked, never as a message the person wrote.

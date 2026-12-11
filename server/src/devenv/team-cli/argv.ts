@@ -3,6 +3,9 @@
 // a process starts. The parser reads `--flag value`, `--flag=value`, combined short flags (`-abc`; a flag that takes a
 // value only last, its value the next word or the rest of the word) and `--` (every word after it is a positional).
 // There is no global deny list: a flag that no subcommand lists never passes (--jq, --template, --web, --log ...).
+// A flag's value may start with '-' (`gh issue list --search "-label:bug"`) where the tool's own parser takes the next
+// word as the value whatever it is (cobra/pflag: gh, supabase). wrangler's (yargs) reads a next word that starts with
+// '-' as a flag of its own, so there such a value must be written `--flag=-value`.
 import type { CatalogId } from './catalog'
 
 export interface FlagSpec { long: string; short?: string; value: boolean }
@@ -44,10 +47,11 @@ const GH: SubcommandSpec[] = [
   { path: ['release', 'view'], flags: [REPO, JSON_FIELDS], maxPositional: 1, read: true },
 ]
 
-/** v1: wrangler reads only; a Worker is named with --name (there is no project folder in the run) */
+/** v1: wrangler reads only; a Worker is named with --name (there is no project folder in the run). No `deployments
+ * list`: it reads each version's details, which hold the Worker's plain_text bindings (catalog.ts denies them, as it
+ * denies a Worker's settings) */
 const WRANGLER: SubcommandSpec[] = [
   { path: ['whoami'], flags: [bool('account'), bool('json')], maxPositional: 0, read: true },
-  { path: ['deployments', 'list'], flags: [f('name'), bool('json')], maxPositional: 0, read: true },
   { path: ['versions', 'list'], flags: [f('name'), bool('json')], maxPositional: 0, read: true },
   { path: ['kv', 'namespace', 'list'], flags: [], maxPositional: 0, read: true },
   { path: ['kv', 'key', 'list'], flags: [f('namespace-id'), f('prefix'), bool('remote')], maxPositional: 0, read: true },
@@ -63,6 +67,10 @@ const SUPABASE: SubcommandSpec[] = [
 ]
 
 export const SUBCOMMANDS: Readonly<Record<CatalogId, readonly SubcommandSpec[]>> = { gh: GH, vercel: [], wrangler: WRANGLER, supabase: SUPABASE }
+
+/** Does the tool's own parser take the word after a value-taking flag as its value even when it starts with '-'?
+ * cobra/pflag (gh, supabase) does; yargs (wrangler, vercel) does not. */
+const NEXT_WORD_IS_VALUE: Readonly<Record<CatalogId, boolean>> = { gh: true, supabase: true, wrangler: false, vercel: false }
 
 export type ArgvCheck = { ok: true; sub: SubcommandSpec; key: string } | { ok: false; reason: string }
 
@@ -84,9 +92,10 @@ export function checkArgv(tool: CatalogId, args: readonly string[]): ArgvCheck {
   const byShort = new Map(sub.flags.filter((x) => x.short).map((x) => [x.short!, x]))
   let positional = 0
   const name = sub.path.join(' ')
-  const value = (flag: FlagSpec, v: string | undefined): string | null => {
+  // inWord: the value is part of the flag's own word (`--flag=v`, `-fv`), never read as a flag by any parser
+  const value = (flag: FlagSpec, v: string | undefined, inWord: boolean): string | null => {
     if (v === undefined) return `--${flag.long} needs a value`
-    if (v.startsWith('-') && v !== '-') return `--${flag.long} needs a value, not ${v.slice(0, 40)}`
+    if (!inWord && v.startsWith('-') && v !== '-' && !NEXT_WORD_IS_VALUE[tool]) return `--${flag.long} needs a value, not ${v.slice(0, 40)} (write --${flag.long}=${v.slice(0, 40)})`
     if (PATHISH.test(v)) return `--${flag.long}: a path or address is not allowed here`
     return null
   }
@@ -104,7 +113,7 @@ export function checkArgv(tool: CatalogId, args: readonly string[]): ArgvCheck {
       const flag = byLong.get(long)
       if (!flag) return { ok: false, reason: `${tool} ${name}: --${long.slice(0, 40)} is not allowed` }
       if (!flag.value) { if (eq >= 0) return { ok: false, reason: `--${long} takes no value` }; continue }
-      const err = value(flag, eq >= 0 ? a.slice(eq + 1) : rest[++i])
+      const err = value(flag, eq >= 0 ? a.slice(eq + 1) : rest[++i], eq >= 0)
       if (err) return { ok: false, reason: err }
       continue
     }
@@ -115,7 +124,7 @@ export function checkArgv(tool: CatalogId, args: readonly string[]): ArgvCheck {
         if (!flag) return { ok: false, reason: `${tool} ${name}: -${letters[j]} is not allowed` }
         if (!flag.value) continue
         // a value-taking letter: the rest of the word is its value, or the next word
-        const err = value(flag, j + 1 < letters.length ? letters.slice(j + 1) : rest[++i])
+        const err = j + 1 < letters.length ? value(flag, letters.slice(j + 1), true) : value(flag, rest[++i], false)
         if (err) return { ok: false, reason: err }
         break
       }

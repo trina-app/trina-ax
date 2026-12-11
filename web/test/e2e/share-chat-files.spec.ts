@@ -59,7 +59,8 @@ async function openChat(page: Page, chatId: string) {
 }
 async function openShare(page: Page, chatId: string) {
   await openChat(page, chatId)
-  await page.getByTestId('chat-share').click()
+  // (a phone's group chat has no Share icon: its faces open the same dialog, plan *-chat-header-faces.md)
+  await (isPhone(page) ? page.getByTestId('chat-share').or(page.getByTestId('chat-header-open')) : page.getByTestId('chat-share')).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByTestId('chat-share-dialog')).toBeVisible()
   return dialog
@@ -183,7 +184,7 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       await audit(bob, 'blocked panel')
       await shots(bob, 'blocked-panel')
       await ask.getByTestId('chat-file-ask-send').click()
-      await expect(panel(bob).getByTestId('chat-file-ask-sent')).toHaveText('요청을 보냈어요. 답은 활동에서 볼 수 있어요.')
+      await expect(panel(bob).getByTestId('chat-file-ask-sent')).toHaveText('요청을 보냈어요. 답은 알림에서 볼 수 있어요.')
       // Olga's Activity: who, which file, which chat; [채팅에 추가]
       const notice = await openNotice(page, 'Bob')
       await expect(notice.getByTestId('notification-text')).toHaveText(`Bob님이 '${TITLE}' 대화에 ${PDF} 파일을 추가해 달라고 요청했어요`)
@@ -237,7 +238,7 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       await expect(ask).toContainText('이 파일을 볼 권한이 없어요.')
       await expect(ask).toContainText('김지수님에게 보기 요청을 보낼 수 있어요.')
       await ask.getByTestId('chat-file-view-send').click()
-      await expect(panel(bob).getByTestId('chat-file-view-sent')).toHaveText('요청을 보냈어요. 답은 활동에서 볼 수 있어요.')
+      await expect(panel(bob).getByTestId('chat-file-view-sent')).toHaveText('요청을 보냈어요. 답은 알림에서 볼 수 있어요.')
       expect(asked).toHaveLength(1)
       await shots(bob, 'view-ask-panel')
       await bob.context().close()

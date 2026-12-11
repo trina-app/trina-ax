@@ -50,7 +50,8 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
 
         await page.goto(`/c/${chat.id}`)
         await expect(page.getByTestId('assistant-message')).toHaveCount(2)
-        await page.getByTestId('chat-menu').click()
+        // (a phone's group chat: the header's ⋯, plan *-chat-header-faces.md)
+        await page.getByTestId(vp.name === '390' ? 'chat-more' : 'chat-menu').click()
         await page.getByTestId('chat-continue-privately').click()
         await expect(page).not.toHaveURL(new RegExp(`/c/${chat.id}$`))
         await expect(page).toHaveURL(/\/c\/[0-9a-f-]+$/)
@@ -71,7 +72,8 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
         await (vp.name === '390' ? page.locator('[data-testid="who-sees-fork-link"]:visible').first() : page.getByTestId('chat-forked-from-link')).click()
         await expect(page).toHaveURL(new RegExp(`/c/${chat.id}$`))
         await expect(page.getByTestId('assistant-message')).toHaveCount(2)
-        await expect(page.getByTestId('chat-shared')).toBeVisible()
+        // (a group chat: the faces of who sees it, no people mark: plan *-chat-header-faces.md)
+        await expect(page.getByTestId('chat-header-people')).toBeVisible()
         // Bob cannot open the copy
         await b.goto(`/c/${fork}`)
         await expect(b.getByTestId('user-message')).toHaveCount(0)

@@ -1,7 +1,7 @@
 // Builds the srt image and tests/linux/Dockerfile.team-cli for one platform and runs the team CLI tools spike in it
 // (tests/linux/team-cli-spike.ts) on the Docker direct path. --privileged: bwrap's user namespaces and mounts.
 // Real tokens of test accounts, when set here, are passed through: TEAM_CLI_TOKEN_GH, _VERCEL, _WRANGLER, _SUPABASE, and
-// TEAM_CLI_WRANGLER_WORKER (the Worker whose deployments check 3 lists; else the account's first one).
+// TEAM_CLI_WRANGLER_WORKER (the Worker whose versions check 3 lists; else the account's first one).
 //   bun tests/linux/team-cli-spike-run.ts [linux/arm64|linux/amd64] [tool ...]
 import path from 'node:path'
 const root = path.join(import.meta.dir, '..', '..')

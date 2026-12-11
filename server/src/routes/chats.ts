@@ -44,6 +44,7 @@ import { noLongerMember } from '../chat/project-joins'
 import { chatEnginesFor, checkChatEngineChange, clampEffort, newChatEngine, type TurnEngine } from '../admin/engine-choice'
 import { viewSources } from '../files/sources'
 import { shareAnswerToRoom } from '../chat/answer-share'
+import { answerRoomThreads } from '../chat/answer-room-threads'
 import { deleteReply, listThread, markRead as markThreadRead, sendReply, threadSummaries } from '../chat/threads'
 import { markStepsUndone } from '../chat/step-undone'
 import { roomsOf } from '../rooms/service'
@@ -258,10 +259,14 @@ function messagesPage(rt: ChatRuntime, chat: ChatRow, cursor: string | undefined
   const slice = pathRows.slice(start, end)
   const items = slice.map((m) => messageFor(rt, chat, m, viewer, locale, view))
   // threads under the finished answers I see (chat/threads.ts): their summaries, read once for the page
-  const threads = threadSummaries(rt.db, items.filter((m) => m.role === 'assistant' && !m.withheld && (m.status === 'done' || m.status === 'stopped')).map((m) => m.id), viewer)
+  const finished = items.filter((m) => m.role === 'assistant' && !m.withheld && (m.status === 'done' || m.status === 'stopped')).map((m) => m.id)
+  const threads = threadSummaries(rt.db, finished, viewer)
   // the comments under the answers I see (a shared chat: docs/decisions/20261211-comments-under-answers.md)
   const comments = view ? commentSummaries(rt, chat.id, items.filter((m) => m.role === 'assistant' && !m.withheld).map((m) => m.id), viewer) : new Map()
-  const out = threads.size || comments.size ? items.map((m) => { const th = threads.get(m.id); const cs = comments.get(m.id); return th || cs ? { ...m, ...(th ? { thread: th } : {}), ...(cs ? { comments: cs } : {}) } : m }) : items
+  // answers sent to their project's room, whose comments are that room's thread (chat/answer-room-threads.ts): the room,
+  // for a member of it now (the comment panel's chip); anyone else nothing
+  const roomThreads = view ? answerRoomThreads(rt.ctx, chat.id, finished, viewer) : new Map()
+  const out = threads.size || comments.size || roomThreads.size ? items.map((m) => { const th = threads.get(m.id); const cs = comments.get(m.id); const rth = roomThreads.get(m.id); return th || cs || rth ? { ...m, ...(th ? { thread: th } : {}), ...(cs ? { comments: cs } : {}), ...(rth ? { roomThread: rth } : {}) } : m }) : items
   return { items: out, nextCursor: start > 0 ? encodeCursor({ before: slice[0]!.id }) : null }
 }
 
