@@ -2,7 +2,7 @@
 // queue position, ask_user / browser site / connect_service cards, artifacts being written. REST gives the state,
 // events keep it current, and after a reconnect that the server could not resume (reset/resync) everything is
 // reloaded from REST.
-import { draftBaseKey, provenanceBody, storedProvenance, TYPED, writtenOf, type Provenance } from '../lib/provenance'
+import { clearDraftIfStill, provenanceBody, storedProvenance, TYPED, writeDraftWithBase, writtenOf, type Provenance } from '../lib/provenance'
 import { create } from 'zustand'
 import { CARD_NEWS_ARTIFACT_KEY, DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, uuidv7, type Attachment, type Chat, type ChatQueueSnapshot, type QueueHeld, type Effort, type EngineId, type Message, type ReplyQuote, type ReplyTo, type ServerEvent, type ServerEventData, type TurnConnectBody, type TurnConnectResult, type TurnRequest, type TurnStarted } from '@mycel/shared/api'
 import type { AskFormValue } from '@mycel/shared'
@@ -12,7 +12,7 @@ import { optimisticEdits, optimisticPending } from '../lib/optimistic'
 import { waitForUpdate, waitsForUpdate } from '../lib/serverUpdating'
 import { connectionDown, whenConnected } from '../lib/connectionWait'
 import { readUnsentChat, writeUnsentChat, type KeptChatSend } from '../lib/unsentChats'
-import { draftKey, readDraft, writeDraft } from '../lib/localData'
+import { draftKey, readDraft } from '../lib/localData'
 import { dropUpload, forgetUploads, retryUpload, sendUpload, uploadsSettled } from '../lib/sendUploads'
 import { useSession } from './session'
 import { keepFaces } from '../lib/sharedChat'
@@ -241,8 +241,8 @@ export function keepWaitingWords() {
     if (keptWords.has(chatId) || readDraft(me, chatId).trim()) continue
     const text = jobs.map((j) => j.content).join('\n\n')
     const base = jobs.map((j) => writtenOf(j.provenance ?? TYPED, j.content)).filter((w) => w.trim()).join('\n\n')
-    writeDraft(me, chatId, text)
-    writeDraft(me, draftBaseKey(chatId), base)
+    // (with its base, always: lib/provenance.ts)
+    writeDraftWithBase(me, chatId, text, base)
     keptWords.set(chatId, { text, base })
   }
 }
@@ -253,9 +253,7 @@ export function takeBackWaitingWords(chatId?: string) {
   for (const [id, w] of [...keptWords]) {
     if (chatId !== undefined && id !== chatId) continue
     keptWords.delete(id)
-    if (!me || readDraft(me, id) !== w.text || readDraft(me, draftBaseKey(id)) !== w.base) continue
-    writeDraft(me, id, '')
-    writeDraft(me, draftBaseKey(id), '')
+    if (me) clearDraftIfStill(me, id, w.text, w.base)
   }
 }
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {

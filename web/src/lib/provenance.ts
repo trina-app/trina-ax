@@ -49,6 +49,21 @@ export function writeAppDraft(userId: string, draftId: string, text: string): vo
   writeDraft(userId, draftBaseKey(draftId), text)
 }
 
+/** Put words in a chat box's draft with the app's part of them as its base (`base`, '' for typed): the two always go
+ * together, so the box sends them as they were, never the app's as typed (store/chats.ts keepWaitingWords). */
+export function writeDraftWithBase(userId: string, draftId: string, text: string, base: string): void {
+  writeDraft(userId, draftId, text)
+  writeDraft(userId, draftBaseKey(draftId), base)
+}
+
+/** Empty a chat box's draft and its base only while they still hold exactly `text` and `base` (what was put there by
+ * writeDraftWithBase): anything the person changed since stays. True when they were emptied. */
+export function clearDraftIfStill(userId: string, draftId: string, text: string, base: string): boolean {
+  if (readDraft(userId, draftId) !== text || readDraft(userId, draftBaseKey(draftId)) !== base) return false
+  clearDraft(userId, draftId)
+  return true
+}
+
 /** Empty a chat box's draft and its base, as a send does (components/chat/Composer.tsx): for a question sent another way
  * in place of what was in the box (a demo suggestion, components/demo/FreeRoam.tsx). */
 export function clearDraft(userId: string, draftId: string): void {
