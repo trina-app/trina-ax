@@ -38,6 +38,9 @@ test('two places never read the same: people of the same name by their user name
   expect(at('My folder/x.md', 'en')).toBe('Top of the team folder › My folder › x.md')
   expect(at('전사 공유/x.md')).toBe('팀 폴더 맨 위 › 전사 공유 › x.md')
   expect(at('대표님의 폴더/x.md')).toBe('팀 폴더 맨 위 › 대표님의 폴더 › x.md')
+  // English: "James's folder" and "James' folder" (as a name that ends in s is written now, en-possessive.ts)
+  expect(at("James's folder/x.md", 'en')).toBe("Top of the team folder › James's folder › x.md")
+  expect(at("James' folder/x.md", 'en')).toBe("Top of the team folder › James' folder › x.md")
   // an ordinary folder at the top: its name
   expect(at('marketing/plan.md')).toBe('marketing › plan.md')
 })

@@ -26,7 +26,7 @@ import path from 'node:path'
 import { API, uuidv7, type Room, type TurnRequest } from '@mycel/shared/api'
 import { FILE_TOOLS } from '@mycel/shared'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
-import { compactName, foldName, groupSubject, matchName, MEMBERS_TEXT, mentioned, nameParts, nameSkeleton, PROJECT_MEMBERS_TOOL, projectMembersRefusal, projectMembersTool, said, sameNames, shownName, type MembersExec, type Subject } from '../../server/src/chat/project-members'
+import { compactName, foldName, groupSubject, matchName, MEMBERS_TEXT, mentioned, nameParts, nameSkeleton, namesOtherProject, PROJECT_MEMBERS_TOOL, projectMembersRefusal, projectMembersTool, said, sameNames, shownName, type MembersExec, type Subject } from '../../server/src/chat/project-members'
 import { DICTS } from '../../web/src/i18n'
 import { PARENT_ONLY_TOOLS } from '../../server/src/chat/subagents'
 import { ROOMS_SEEN_READ_ONLY_TOOLS, SHARED_TOOLS } from '../../server/src/rooms/ai-tools'
@@ -621,6 +621,7 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
   test('the card for anything but one plain change of one person or group in one project (the coordinator\'s rule after the reviews of #1363)', async () => {
     const p = await project('alice', 'Swap', [user('erin')])
     await project('alice', 'Elsewhere2')
+    await project('erin', 'Elsewhere')
     // every one of these gets the card: two people, mixed add and remove words, someone left out, another project
     const cases: [string, Record<string, unknown>, string[]][] = [
       ['remove Bob Lee and add Erin Yoo', { add: [{ name: 'Bob Lee' }], remove: [{ name: 'Erin Yoo' }] }, ['Bob Lee', 'Erin Yoo']],
@@ -633,6 +634,16 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
       ['remove Bob Lee; Erin Yoo is on holiday; add Carol', { remove: [{ name: 'Erin Yoo' }] }, ['Erin Yoo']],
       ['remove Bob Lee. Erin Yoo is on holiday, add Carol', { remove: [{ name: 'Erin Yoo' }] }, ['Erin Yoo']],
       ['add Bob Lee to Elsewhere2', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
+      // another project of the team named anywhere in the message, also one alice does not see (Elsewhere is erin's): the
+      // card, whatever the grammar around it (the AI called without a project, so this chat's)
+      ['add Bob Lee to Elsewhere', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
+      ['add Bob Lee to the project Elsewhere', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
+      ['add Bob Lee to Swap and Elsewhere', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
+      ['Bob Lee\uB97C Elsewhere \uD504\uB85C\uC81D\uD2B8\uB85C \uCD08\uB300\uD574\uC918', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
+      ['Bob Lee\uB97C Elsewhere \uD504\uB85C\uC81D\uD2B8\uC5D0 \uCD94\uAC00\uD574\uC918', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
+      ['a\u00F1ade a Bob Lee al proyecto Elsewhere', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
+      ['add Bob Lee for Elsewhere', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
+      ['add Bob Lee at Elsewhere', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
       ['add Bob Lee and Erin Yoo', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
     ]
     for (const [said, args, names] of cases) {
@@ -640,6 +651,61 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
       expect([said, r.cards.length]).toEqual([said, 1])
     }
     expect(members(p.folderPath)).toContain('erin')
+    expect(members(p.folderPath)).not.toContain('bob')
+  })
+
+  test('ordinary own-project wording still skips the card: no other project of the team is named', async () => {
+    for (const said of ['add Bob Lee to the team', 'add Bob Lee to the members', 'Bob Lee \uBA64\uBC84\uC5D0 \uCD94\uAC00\uD574\uC918', 'add Bob Lee, he starts on Monday']) {
+      const p = await project('alice', `Own ${said.length}`)
+      const r = await turn('alice', `${said}\n${hidden({ add: [{ name: 'Bob Lee' }] }, ['Bob Lee'])}`, { projectId: p.id, answer: 'skip' })
+      expect([said, r.cards.length]).toEqual([said, 0])
+      expect(members(p.folderPath)).toContain('bob')
+    }
+  })
+
+  test('namesOtherProject: the team\'s project names as whole words, Korean particles attached; a name inside the target\'s', () => {
+    expect(namesOtherProject('add Bob Lee to Swap and Elsewhere', 'Swap', ['Elsewhere'])).toBe(true)
+    expect(namesOtherProject('Bob Lee\uB97C Elsewhere\uB85C \uCD08\uB300\uD574\uC918', 'Swap', ['Elsewhere'])).toBe(true)
+    expect(namesOtherProject('ADD BOB LEE TO ELSEWHERE', 'Swap', ['Elsewhere'])).toBe(true)
+    expect(namesOtherProject('add Bob Lee to Elsewhere2', 'Swap', ['Elsewhere'])).toBe(false)
+    expect(namesOtherProject('add Bob Lee to Swap', 'Swap', ['Elsewhere'])).toBe(false)
+    // one name inside the other: "Launch" counts only outside "Launch Plan" when Launch Plan is the target, and "Launch
+    // Plan" is another project for the Launch chat
+    expect(namesOtherProject('add Bob Lee to Launch Plan', 'Launch Plan', ['Launch'])).toBe(false)
+    expect(namesOtherProject('add Bob Lee to Launch Plan, not Launch', 'Launch Plan', ['Launch'])).toBe(true)
+    expect(namesOtherProject('add Bob Lee to Launch Plan', 'Launch', ['Launch Plan'])).toBe(true)
+    expect(namesOtherProject('add Bob Lee to Launch', 'Launch', ['Launch Plan'])).toBe(false)
+  })
+
+  test('namesOtherProject: a project named like the person or group being changed counts only outside their name; no name under 2 characters', () => {
+    // a project "Bob" or "Bob Lee" while Bob Lee is added: not named by "add Bob Lee"
+    expect(namesOtherProject('add Bob Lee', 'Swap', ['Bob Lee', 'Bob', 'Lee'], ['Bob Lee', 'bob'])).toBe(false)
+    expect(namesOtherProject('Bob Lee\uB97C \uCD94\uAC00\uD574\uC918', 'Swap', ['Bob Lee'], ['Bob Lee'])).toBe(false)
+    // without the subjects (as before): the card
+    expect(namesOtherProject('add Bob Lee', 'Swap', ['Bob Lee'])).toBe(true)
+    // the project named outside the person's name still counts; a longer project name that holds the person's does too
+    expect(namesOtherProject('add Bob Lee to Bob', 'Swap', ['Bob'], ['Bob Lee'])).toBe(true)
+    expect(namesOtherProject('add Bob Lee to Bob Lee Team', 'Swap', ['Bob Lee Team'], ['Bob Lee'])).toBe(true)
+    // a group's label
+    expect(namesOtherProject('add Marketing', 'Swap', ['Marketing'], ['Marketing'])).toBe(false)
+    // a 1-character project name is not looked for; 2 characters are
+    expect(namesOtherProject('add Bob Lee to a project', 'Swap', ['A', 'x', '\uAC00'])).toBe(false)
+    expect(namesOtherProject('add Bob Lee to QA', 'Swap', ['QA'])).toBe(true)
+  })
+
+  test('a project named "Bob Lee" does not force the card on "add Bob Lee" in another project\'s chat', async () => {
+    await project('erin', 'Bob Lee')
+    const p = await project('alice', 'Namesake')
+    const r = await turn('alice', `add Bob Lee\n${hidden({ add: [{ name: 'Bob Lee' }] }, ['Bob Lee'])}`, { projectId: p.id, answer: 'skip' })
+    expect(r.cards).toHaveLength(0)
+    expect(members(p.folderPath)).toContain('bob')
+  })
+
+  test('a project named like an ordinary word ("Team"): "add Bob Lee to the team" elsewhere names it, so the card (accepted: it fails closed)', async () => {
+    await project('erin', 'Team')
+    const p = await project('alice', 'Crew')
+    const r = await turn('alice', `add Bob Lee to the team\n${hidden({ add: [{ name: 'Bob Lee' }] }, ['Bob Lee'])}`, { projectId: p.id, answer: 'skip' })
+    expect(r.cards).toHaveLength(1)
     expect(members(p.folderPath)).not.toContain('bob')
   })
 
