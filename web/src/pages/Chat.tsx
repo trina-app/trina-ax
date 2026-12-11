@@ -79,7 +79,7 @@ import { ChromeTip } from '../components/chrome/ChromeTip'
 import { ChatEventLine, ForkedFromLine, eventsBetween, useAudienceEvents } from '../components/chat/ChatEvents'
 import { ImageGroup, ViewerMeta } from '../components/ImageViewer'
 import QueuedMessages from '../components/chat/QueuedMessages'
-import { ChatProjectCrumb, MoveToProjectDialog } from '../components/chat/ChatProject'
+import { ChatProjectCrumb, MoveToProjectDialog, useChatProject } from '../components/chat/ChatProject'
 import type { EnginePick } from '../components/chat/EngineMenu'
 import { ChatTitleMenu } from '../components/chat/ChatTitleMenu'
 import { PrivateChatMark, SharedByLine, SharedChatMark, SharedReadOnly, sharedByOf } from '../components/chat/SharedChat'
@@ -599,6 +599,8 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   }, [focusPeople, loading, loadError, groupView, peopleView.loaded])
   // a phone that came from a sharing dialog's list: the way back to it
   const phone = useMediaQuery('(max-width: 767.98px)')
+  // the header's project: a computer's crumb, a phone's title-menu item
+  const crumbProject = useChatProject(projectId)
   // a phone's group chat: the title, its faces and one ⋯ (the approved cut-first header, plan
   // docs/AGENTS/plan/*-chat-header-faces.md); the ⋯ holds what the row's icons did: who sees it (Share and 나가기 are
   // in that dialog) and the project's room, with the title menu's own items; no work card there (the faces' rings say
@@ -1219,11 +1221,13 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
         {/* someone else's chat shared with me by name or group: who shared it, after the title (a computer) */}
         <div className="flex min-w-0 flex-1 items-center justify-center">
         <div className="flex min-w-0 flex-1 items-center justify-center gap-1 text-sm md:justify-start">
-          <ChatProjectCrumb projectId={projectId} />
+          {/* a computer: "Project / Title"; a phone gives the title the room, its project is in the title's menu (QA 12-11) */}
+          {!phone && <ChatProjectCrumb projectId={projectId} />}
           {chat && !chat.deletedAt ? (
             <ChatTitleMenu
               chat={chat}
               title={title}
+              project={phone && crumbProject ? { name: crumbProject.name, onOpen: () => navigate(`/projects/${crumbProject.id}`) } : undefined}
               {...(phoneGroup ? { more: { request: moreAsk, back: () => document.querySelector<HTMLElement>('[data-testid="chat-more"]')?.focus() } } : {})}
               // a phone's group chat: what the row's icons did, in its ⋯
               whoSees={phoneGroup && openWho ? { label: shared!.audienceHidden ? t('chat.share.withAccess') : t('chat.whoSeesMenu', { n: shared!.audience }), onOpen: openWho } : undefined}

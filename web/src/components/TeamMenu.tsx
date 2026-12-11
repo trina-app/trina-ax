@@ -87,7 +87,8 @@ export function TeamMenu() {
       <div className="px-1.5 pt-2 pb-1" title={me.team.name}>
         <div className={railHead} data-testid="team-header">
           <TeamLogo className="size-9 rounded-xl" testId="sidebar-logo" />
-          <span className="block w-full truncate px-0.5 text-center text-micro leading-tight text-muted" data-testid="sidebar-team">{me.team.name}</span>
+          {/* up to two lines as the rail's own names, the whole name on hover (QA 12-11: "QA-A…") */}
+          <span className="-mx-1 line-clamp-2 self-stretch text-center text-micro leading-tight break-words text-muted [overflow-wrap:anywhere]" data-testid="sidebar-team">{me.team.name}</span>
         </div>
       </div>
     )
@@ -100,13 +101,16 @@ export function TeamMenu() {
         aria-expanded={open}
         aria-haspopup="menu"
         aria-label={me.team.name}
+        // (a name longer than two lines: the whole of it on hover, as a member's header has it; the app's own tooltip
+        // stays away from a control whose words already say its name)
+        title={me.team.name}
         onClick={() => (open ? hide(false) : setOpen(true))}
         className={clsx(railHead, 'hover:bg-hover active:bg-hover aria-expanded:bg-hover focus-visible:-outline-offset-2')}
         data-testid="team-menu"
         data-rail-stop=""
       >
         <TeamLogo className="size-9 rounded-xl" testId="sidebar-logo" />
-        <span className="block w-full truncate px-0.5 text-center text-micro leading-tight text-muted" aria-hidden data-testid="sidebar-team">{me.team.name}</span>
+        <span className="-mx-1 line-clamp-2 self-stretch text-center text-micro leading-tight break-words text-muted [overflow-wrap:anywhere]" aria-hidden data-testid="sidebar-team">{me.team.name}</span>
       </button>
       {open && (
         <div ref={menu} role="menu" aria-label={me.team.name} aria-describedby={host ? addressId : undefined} className="absolute top-2 left-full z-30 ml-2 w-64 rounded-xl border border-line-soft bg-surface p-1.5 shadow-pop animate-pop-in" data-testid="team-dropdown">
