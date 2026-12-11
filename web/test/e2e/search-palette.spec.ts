@@ -244,6 +244,6 @@ test('a History row says its time as the other results do, never "N분 전"', as
   await expect(row).toBeVisible()
   const meta = row.getByTestId('search-row-meta')
   await expect(meta).toHaveText(/^(오전|오후) \d{1,2}:\d{2}/)
-  await expect(meta).not.toContainText('전 ')
+  await expect(meta).not.toContainText(/(분|시간|일) 전/)
   await expect(meta).not.toContainText('분 전')
 })

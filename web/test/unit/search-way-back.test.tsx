@@ -11,7 +11,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { uuidv7, type Chat, type Me } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
 import SearchDialog from '../../src/components/SearchDialog'
-import { formatRelative } from '../../src/lib/format'
+import { listTime } from '../../src/lib/format'
 import { useChats } from '../../src/store/chats'
 import { useSession } from '../../src/store/session'
 import { useSessionMarkers } from '../../src/store/sessionMarkers'
@@ -164,8 +164,9 @@ describe('History rows say when and where (TC-420)', () => {
     try {
       const rows = await history(v, 2)
       const meta = rows.map((r) => r.querySelector('[data-testid="search-row-meta"]')!.textContent)
-      expect(meta).toEqual([formatRelative(b.updatedAt, 'ko'), `${formatRelative(a.updatedAt, 'ko')} · Launch plan`])
-      expect(meta[1]).toBe('2시간 전 · Launch plan')
+      // (one time style with the messages and files: listTime, QA 12-11; never "N분 전")
+      expect(meta).toEqual([listTime(b.updatedAt, 'ko', '어제'), `${listTime(a.updatedAt, 'ko', '어제')} · Launch plan`])
+      expect(meta[1]).not.toMatch(/(분|시간|일) 전/)
       // the project is said once, on the right
       expect(rows[1]!.querySelector('[data-testid="search-row-name"]')!.textContent).toBe('Acme 계약서')
     } finally { await v.unmount() }
@@ -177,7 +178,7 @@ describe('History rows say when and where (TC-420)', () => {
     try {
       await v.type(input, '계약')
       const section = await v.until(() => v.find('search-section-chats'), 'the History results')
-      expect(rowsIn(section)[0]!.querySelector('[data-testid="search-row-meta"]')!.textContent).toBe(`${formatRelative(found[0]!.updatedAt, 'ko')} · Board`)
+      expect(rowsIn(section)[0]!.querySelector('[data-testid="search-row-meta"]')!.textContent).toBe(`${listTime(found[0]!.updatedAt, 'ko', '어제')} · Board`)
       await v.click('search-tab-chats')
       const again = await v.until(() => v.find('search-section-chats'), 'History results')
       expect(rowsIn(again)[0]!.querySelector('[data-testid="search-row-meta"]')!.textContent).toContain('Board')
