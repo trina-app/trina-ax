@@ -253,7 +253,7 @@ test.describe('TC-261: phone Settings sections use rows and switches, not web bu
     await expect(dark).toBeFocused()
     await expect(dark).toHaveAttribute('aria-checked', 'true')
     // once the colours have changed over (axe reads a colour mid-transition as low contrast)
-    await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)))
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)))
     expect(await audit(page)).toEqual([])
   })
 

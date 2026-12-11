@@ -59,7 +59,7 @@ test('the account menu opens above the profile line (beside the rail\'s photo), 
   await expect(dialog).toHaveCount(0)
   await button.click()
   // after its open animation (a frame of it is see-through, which axe reads as low contrast)
-  await page.getByRole('menu').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+  await page.getByRole('menu').evaluate((el) => Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)))
   await audit(page, 'account menu')
   await page.keyboard.press('Escape')
   // Usage is the person's own usage, in Settings (everyone's is Admin > Usage)

@@ -29,6 +29,7 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'auth.admin-mfa': { reach: 'none', why: 'the code step comes before the app opens: no chat until it is done' },
   'auth.admin-mfa-sms': { reach: 'none', why: 'adding a number and the texted code are screens of their own (Settings, the step-up): no chat part' },
   'account.profile': { reach: 'explains' },
+  'account.appearance': { reach: 'explains' },
   'account.status': { reach: 'explains' },
   'account.deletion': { reach: 'explains' },
   'account.usage': { reach: 'explains' },
