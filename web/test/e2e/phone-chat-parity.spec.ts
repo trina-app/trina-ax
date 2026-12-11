@@ -6,7 +6,7 @@
 //   스킬로 제안 (a chat I wrote alone: the server refuses a suggestion from a chat several people wrote) differ;
 // - 댓글 달기 opens the comments with the caret in their box; closing comments a mention's link opened takes /p/<id> off
 //   the address (Back or a reload opened them again);
-// - a sheet goes on a swipe down.
+// - a sheet goes on a swipe down. The comments part also at 1440 (댓글 달기 under the answer).
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
 import { CSRF_HEADER, uuidv7 } from '@mycel/shared/api'
 import { reset, signIn } from './helpers'
@@ -166,6 +166,30 @@ test('390: 댓글 달기 puts the caret in the comment box; closing a mention\'s
   await expect(page).toHaveURL(new RegExp(`/c/${shared}$`))
   await page.reload()
   await expect(page.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done')
+  await expect(panel).toHaveCount(0)
+  await ctx.close()
+})
+
+test('1440: 댓글 달기 puts the caret in the comment box; closing a mention\'s comments takes /p/ off the address', async ({ browser }) => {
+  const { ctx, page, shared } = await chats(browser)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(`/c/${shared}`)
+  const answer = page.getByTestId('assistant-message').last()
+  await expect(answer).toHaveAttribute('data-status', 'done')
+  await answer.getByTestId('comment-add').click()
+  const panel = page.getByTestId('comments-panel')
+  await expect(panel.getByTestId('composer-input')).toBeFocused()
+  await page.screenshot({ path: `${SHOTS}/parity-comment-focus-1440.png` })
+  await panel.getByTestId('comments-panel-close').click()
+  const answerId = (await answer.getAttribute('data-message-id'))!
+  const posted = await page.request.post(`/api/chats/${shared}/people-messages`, { headers: H, data: { content: '이걸로 정해요', clientId: uuidv7(), answerId } })
+  const comment = ((await posted.json()) as { id?: string; message?: { id: string } })
+  await page.goto(`/c/${shared}/p/${comment.id ?? comment.message!.id}`)
+  await expect(panel).toBeVisible()
+  await panel.getByTestId('comments-panel-close').click()
+  await expect(page).toHaveURL(new RegExp(`/c/${shared}$`))
+  await page.reload()
+  await expect(answer).toHaveAttribute('data-status', 'done')
   await expect(panel).toHaveCount(0)
   await ctx.close()
 })
