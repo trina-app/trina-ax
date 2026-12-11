@@ -7,12 +7,14 @@
 //  3. A folder share never carries edit; only an edit grant on the artifact's own file does.
 //  4. Everyone else (not on the share, a guest, an admin, after the share stops) gets the answer of a missing artifact.
 //  5. A confidential artifact (made in a confidential chat) never reaches a folder share's reader: not listed, its
-//     entry, download, viewer routes and export all answer as missing, and no byte of it leaks.
+//     entry, download, viewer routes and export all answer as missing, and no byte of it leaks; also after it is
+//     renamed on disk outside the Files service (the AI's shell, Finder, a sync: the same inode under another name).
 // Fixture: olga = owner, adam = admin; alice shares her folder Box; bob is on the share, carl is not; gina is a guest.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createDoc } from '../../server/src/artifacts/store'
+import { sharedFolderChild } from '../../server/src/files/shared-folder-reads'
 import { resetArtifactDocRestores } from '../../server/src/artifacts/http'
 import { HIDDEN_PICTURE } from '../../server/src/artifacts/validate'
 import { TurnFiles } from '../../server/src/files/service'
@@ -193,5 +195,46 @@ describe('5. L5: a confidential artifact never reaches the folder share', () => 
       expect((await bob.try('POST', `/api/artifact-docs/${secretId}/copy`, {})).status).toBe(404)
       expect((await alice.try('GET', `/api/artifact-docs/${secretId}`)).status).toBe(200)
     })
+  })
+
+  test('renamed on disk outside the Files service: still hidden, and its entry, download and AI read answer as missing', async () => {
+    const root = h.ctx.files.fx.root
+    let id = ''
+    let name = ''
+    await withTemplates(async () => {
+      const ctx = { user: h.ctx.files.principal(ids.alice), turnId: null, files: new TurnFiles() }
+      const sc = deck('en')
+      sc.slides[0]!.slots.title = `${SECRET} renamed`
+      const s = await createDoc(h.ctx, ctx, { template: TEST_SLIDES, title: 'board minutes', content: sc, chatId: null, place: box, confidential: true })
+      id = s.doc.id; name = path.basename(s.doc.path)
+    })
+    expect(id).toBeTruthy()
+    // a rename and a case-only rename, each as a shell or Finder would (no Files service, artifact_docs.path stale)
+    for (const to of ['notes.json', 'BOARD MINUTES.TSLIDES']) {
+      const from = fs.readdirSync(path.join(root, box)).find((n) => n === name || n === 'notes.json')!
+      fs.renameSync(path.join(root, box, from), path.join(root, box, to))
+      bucket()
+      const l = await bob.try('GET', `/api/files/shared/${linkId}/list?sub=`)
+      expect(l.status).toBe(200)
+      expect(l.body.items.map((x: { name: string }) => x.name)).not.toContain(to)
+      expect(JSON.stringify(l.body)).not.toContain(id)
+      const missing = await bob.try('GET', `/api/files/shared/${linkId}/entry?sub=no-such-file.txt`)
+      const e = await bob.try('GET', `/api/files/shared/${linkId}/entry?sub=${encodeURIComponent(to)}`)
+      expect(e.status).toBe(404)
+      expect(e.body?.error?.code).toBe(missing.body?.error?.code)
+      const dl = await bob.raw('GET', `/api/files/shared/${linkId}/download?sub=${encodeURIComponent(to)}`)
+      expect(dl.status).toBe(404)
+      expect(await dl.text()).not.toContain(SECRET)
+      // the AI inside the shared folder: the not-found of a missing file, never the file or "artifact"
+      let msg = ''
+      try { sharedFolderChild(h.ctx, h.ctx.files.principal(ids.bob), `/f/${linkId}/${to}`, 'en') } catch (err) { msg = (err as Error).message }
+      expect(msg).toMatch(/not found|not shared/)
+      expect(msg).not.toContain('artifact')
+      expect(msg).not.toContain(SECRET)
+      // alice still sees it in her own folder share
+      const own = await alice.try('GET', `/api/files/shared/${linkId}/list?sub=`)
+      expect(own.body.items.map((x: { name: string }) => x.name)).toContain(to)
+      name = to
+    }
   })
 })
