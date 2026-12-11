@@ -34,7 +34,7 @@ import { activeUser, disabledTools, getRow, isAdmin, mayUse, offByTeam, savedToo
 import type { Database } from 'bun:sqlite'
 import { methodOf, needsWhat, reasonText, say } from '../integrations/connections/text'
 import { codeOnly } from '../integrations/connections/refusal'
-import { onServer } from '../integrations/connections/local'
+import { NOT_CLI_SQL, onServer } from '../integrations/connections/local'
 import { googleDriveOf } from '../integrations/google-drive/oauth'
 import { googleAppsOf } from '../integrations/google-apps/service'
 import { APP_NAMES } from '../integrations/google-apps/catalog'
@@ -64,7 +64,7 @@ export function connectRows(db: Database, userId: string, scope: 'personal' | 't
   const rows = scope === 'personal'
     ? [...(db.query(`${selectRows(db)} WHERE scope = 'personal' AND owner_user_id = ?`).all(userId) as Row[]).filter((r) => !r.template_id || templateCovers(db, r.template_id, userId)),
       ...(db.query(`${selectRows(db)} WHERE scope = 'team' AND google_app IS NULL`).all() as Row[]).filter((r) => mayUse(db, r, userId))]
-    : db.query(`${selectRows(db)} WHERE scope = 'team' AND google_app IS NULL`).all() as Row[]
+    : db.query(`${selectRows(db)} WHERE scope = 'team' AND google_app IS NULL AND ${NOT_CLI_SQL}`).all() as Row[]
   return { rows, count: rows.filter((r) => r.scope === scope && !r.template_id && !r.google_app && !(r.scope === 'personal' && r.auth === 'oauth' && !r.secret_enc)).length }
 }
 

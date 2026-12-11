@@ -206,7 +206,7 @@ func TestRunGrantsFromTheServersFiles(t *testing.T) {
 		t.Fatalf("got  %s\nwant %s", strings.Join(got, " "), want)
 	}
 	var roots []string
-	for _, r := range writableRoots(b, s, a) {
+	for _, r := range writableRoots(b, "aaaaaaaaaaaaaaaa", s, a) {
 		roots = append(roots, joinSegs(r))
 	}
 	if strings.Join(roots, " ") != "team/projects/one devenv/hp/alice/x devenv/logs/alice" {
@@ -353,7 +353,7 @@ func TestConnectorKind(t *testing.T) {
 		t.Fatalf("got  %s\nwant %s", strings.Join(got, " "), want)
 	}
 	var roots []string
-	for _, r := range writableRoots(b, s, a) {
+	for _, r := range writableRoots(b, run, s, a) {
 		roots = append(roots, joinSegs(r))
 	}
 	if strings.Join(roots, " ") != "devenv/connectors/"+id+"/home devenv/rt/"+run+" devenv/connectors/"+id+"/run" {
@@ -387,6 +387,104 @@ func TestRunOwnDevenv(t *testing.T) {
 	} {
 		if got := runOwnDevenv(strings.Split(p, "/")); got != want {
 			t.Errorf("%s: %v, want %v", p, got, want)
+		}
+	}
+}
+
+// A team CLI tool's run (server/src/devenv/team-cli/run.ts): its home and work are its own, its host folder h (the
+// policy, the request log, the handoff socket, the output and exit files) is this run's only and only from its arguments
+// file, never from srt's settings (h is never in a sandbox); installed tools are read-only; an install's staging folder
+// is written by the install run and only read by the smoke run.
+func TestToolRunKinds(t *testing.T) {
+	b := "/var/lib/mycel"
+	const run = "tttttttttttttttt"
+	tr := b + "/devenv/tr/" + run
+	for _, p := range []string{tr + "/home", tr + "/work", tr + "/work/x"} {
+		for _, write := range []bool{true, false} {
+			if g, ok := pathGrant(b, p, write); !ok || !g.r.run.w || !g.r.recurse || !g.r.dflt {
+				t.Fatalf("%s (write %v): %+v %v", p, write, g, ok)
+			}
+		}
+	}
+	// never from settings: the host folder, the run's folder whole, another kind of name, a bad run id, devenv/tr whole
+	for _, p := range []string{tr + "/h", tr + "/h/policy.json", tr, tr + "/other", b + "/devenv/tr", b + "/devenv/tr/BAD0000000000000/home", b + "/devenv/tr/short/home"} {
+		for _, write := range []bool{true, false} {
+			if g, ok := pathGrant(b, p, write); ok {
+				t.Fatalf("%s (write %v): granted %+v", p, write, g)
+			}
+		}
+	}
+	// installed tools: read only; never written, never the kind or a tool's folder to write
+	if g, ok := pathGrant(b, b+"/devenv/team-tools/gh/2.83.1", false); !ok || g.r.run.w || !g.r.run.r || !g.r.recurse || g.r.dflt {
+		t.Fatalf("an installed tool: %+v %v", g, ok)
+	}
+	for _, p := range []string{b + "/devenv/team-tools/gh/2.83.1", b + "/devenv/team-tools/gh", b + "/devenv/team-tools", b + "/devenv/team-tools/.staging", b + "/devenv/team-tools/a.b/1"} {
+		if g, ok := pathGrant(b, p, true); ok {
+			t.Fatalf("%s to write: %+v", p, g)
+		}
+	}
+	// staging: written by the install run, read (keeping nothing it did not have) by the smoke run
+	st := b + "/devenv/team-tools/.staging/gh-" + run
+	if g, ok := pathGrant(b, st, true); !ok || !g.r.run.w || !g.r.dflt {
+		t.Fatalf("staging to write: %+v %v", g, ok)
+	}
+	if g, ok := pathGrant(b, st, false); !ok || g.r.run.w || !g.r.keep || !g.r.recurse {
+		t.Fatalf("staging to read: %+v %v", g, ok)
+	}
+	// the run's files: settings name home, work, the TMPDIR and the installed version; the arguments file the output and
+	// exit files in h
+	s, err := parseRunSettings([]byte(`{"filesystem":{"denyRead":["` + b + `","` + tr + `/h"],"allowRead":["` + b + `/devenv/team-tools/gh/2.83.1","` + tr + `/home","` + tr + `/work","` + b + `/devenv/rt/` + run + `","/usr"],"allowWrite":["` + tr + `/home","` + tr + `/work","` + b + `/devenv/rt/` + run + `"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := tr + "/h/"
+	a, err := parseRunArgs([]byte(strings.Join([]string{"trina-run-1", tr + "/work", h + "out", h + "err", h + "exit", "0", "/bin/true"}, "\x00") + "\x00"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, g := range runGrants(b, run, s, a) {
+		got = append(got, joinSegs(g.segs))
+	}
+	tro := "devenv/tr/" + run
+	want := tro + "/home " + tro + "/work devenv/rt/" + run + " devenv/team-tools/gh/2.83.1 " + tro + "/home " + tro + "/work devenv/rt/" + run + " " + tro + "/h " + tro + "/h/out " + tro + "/h/err"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("got  %s\nwant %s", strings.Join(got, " "), want)
+	}
+	for _, g := range runGrants(b, run, s, a) {
+		if joinSegs(g.segs) == tro+"/h" && (!g.r.run.w || !g.r.recurse || g.r.own) {
+			t.Fatalf("h: %+v", g.r)
+		}
+	}
+	var roots []string
+	for _, r := range writableRoots(b, run, s, a) {
+		roots = append(roots, joinSegs(r))
+	}
+	if strings.Join(roots, " ") != tro+"/home "+tro+"/work devenv/rt/"+run+" "+tro+"/h" {
+		t.Fatalf("given back after the run: %v", roots)
+	}
+	// another run's h is never handed over, whatever its arguments file says
+	if gs := runGrants(b, "uuuuuuuuuuuuuuuu", nil, a); len(gs) != 0 {
+		t.Fatalf("another run's host folder: %+v", gs)
+	}
+	for _, r := range writableRoots(b, "uuuuuuuuuuuuuuuu", nil, a) {
+		t.Fatalf("another run's host folder given back: %v", r)
+	}
+	// what closes after the run: the tool run's whole folder and the staging folder; never an installed tool
+	for p, want := range map[string]string{tro + "/home/.config": tro, tro + "/h": tro, "devenv/team-tools/.staging/gh-" + run + "/stage/x": "devenv/team-tools/.staging/gh-" + run} {
+		segs := strings.Split(p, "/")
+		if !closesAfter(segs) || joinSegs(devenvTop(segs)) != want {
+			t.Fatalf("%s: closes %v, top %s", p, closesAfter(segs), joinSegs(devenvTop(segs)))
+		}
+	}
+	for _, p := range []string{"devenv/team-tools/gh/2.83.1", "devenv/bin/git", "devenv/logs/alice/x"} {
+		if closesAfter(strings.Split(p, "/")) {
+			t.Fatalf("%s closes after a run", p)
+		}
+	}
+	for p, want := range map[string]bool{tro + "/home/.cache/f": true, tro + "/work/f": true, tro + "/h/log": false, tro + "/home": false, "devenv/team-tools/.staging/gh-x/stage/f": false} {
+		if got := runOwnDevenv(strings.Split(p, "/")); got != want {
+			t.Errorf("runOwnDevenv %s: %v, want %v", p, got, want)
 		}
 	}
 }

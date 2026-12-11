@@ -209,12 +209,54 @@ var (
 // not see the folder). Nothing else under a connector's folder, and never the kind or a connector's folder whole.
 const devenvConnectors = "connectors"
 
+// devenvToolRuns is the kind of a team CLI tool's run (server/src/devenv/team-cli/run.ts toolRunPaths): devenv/tr/<runId>/
+// home and work are the tool's (rwX, named in srt's settings), devenv/tr/<runId>/h is srt-tool.mjs's and run-wrap's host
+// side (the policy, the request log, the one-shot handoff socket, the output and exit files). h is never in a sandbox:
+// srt's settings name it only in denyRead, and a settings path that names it gives nothing; only the run whose id it
+// carries gets it, from its arguments file (the exit file's folder). The folder of the run itself is never given whole.
+const devenvToolRuns = "tr"
+
+// devenvTeamTools is where the team CLI tools are installed (server/src/devenv/team-cli/install.ts teamToolPaths):
+// devenv/team-tools/<id>/<version> is the server account's and a run only reads it; devenv/team-tools/.staging/<name> is
+// one install run's staging folder (rwX while it runs; the server copies what it checked out of it).
+const devenvTeamTools = "team-tools"
+
+// toolRunPart: the part of devenv/tr/<runId>/<part>... ("home", "work" or "h"), or "" for anything else. segs start with
+// "devenv".
+func toolRunPart(segs []string) string {
+	if len(segs) < 4 || segs[1] != devenvToolRuns || !validRunID(segs[2]) {
+		return ""
+	}
+	switch segs[3] {
+	case "home", "work", "h":
+		return segs[3]
+	}
+	return ""
+}
+
+// stagingPart: segs is devenv/team-tools/.staging/<name>... (an install run's staging folder or below it)
+func stagingPart(segs []string) bool {
+	return len(segs) >= 4 && segs[1] == devenvTeamTools && segs[2] == ".staging" && safeID(segs[3])
+}
+
+// hostFolder: the segments of devenv/tr/<runID>/h when `dir` (the exit file's folder) is exactly that folder of this run
+func hostFolder(base, runID, dir string) ([]string, bool) {
+	segs, err := splitUnder(base, dir)
+	if err != nil || len(segs) != 4 || segs[0] != "devenv" || segs[2] != runID || toolRunPart(segs) != "h" {
+		return nil, false
+	}
+	return segs, true
+}
+
 // runOwnDevenv: segs (from <base>) is inside one of a run's own devenv folders (a home, hp, chat-home, rt, work, work-shared,
-// a connector's home): never under team/, never logs, bin or the run files. A file there with more than one name that
-// the run made stays the run account's after its done pass (stripLinked).
+// a connector's home, a tool run's home or work): never under team/, never logs, bin or the run files. A file there with
+// more than one name that the run made stays the run account's after its done pass (stripLinked).
 func runOwnDevenv(segs []string) bool {
 	if len(segs) < 3 || segs[0] != "devenv" {
 		return false
+	}
+	if p := toolRunPart(segs); p == "home" || p == "work" {
+		return len(segs) > 4
 	}
 	return devenvOwn[segs[1]] || connectorPart(segs) == "home"
 }
@@ -234,10 +276,20 @@ func connectorPart(segs []string) string {
 // devenvTop: the folder of devenv/ that one run owns and that closes after it (closeAfter, liveOthers): devenv/<kind>/
 // <name>, or a connector's devenv/connectors/<id>/home or run. segs start with "devenv" and have at least 3 parts.
 func devenvTop(segs []string) []string {
-	if connectorPart(segs) != "" {
+	if connectorPart(segs) != "" || stagingPart(segs) {
 		return segs[:4]
 	}
 	return segs[:3]
+}
+
+// closesAfter: a granted devenv path whose top (devenvTop) closes after its run: a run's own kinds, a connector's home
+// and run folder, a tool run's folder, an install's staging folder. Never bin, logs or an installed tool (read-only and
+// shared by every run).
+func closesAfter(segs []string) bool {
+	if len(segs) < 3 || segs[0] != "devenv" {
+		return false
+	}
+	return devenvOwn[segs[1]] || connectorPart(segs) != "" || toolRunPart(segs) != "" || stagingPart(segs)
 }
 
 // safeID: an id that the server makes a folder name of (server/src/devenv/srt/config.ts SAFE_ID_RE)
@@ -368,6 +420,29 @@ func pathGrant(base, abs string, write bool) (grant, bool) {
 			return grant{}, false
 		}
 		k := segs[1]
+		if k == devenvToolRuns {
+			// a tool's home and work; never its host folder h (hostFolder: from the arguments file only)
+			switch toolRunPart(segs) {
+			case "home", "work":
+				return grant{segs: segs, r: rule{ok: true, run: permRWX, recurse: true, dflt: true}}, true
+			}
+			return grant{}, false
+		}
+		if k == devenvTeamTools {
+			if stagingPart(segs) {
+				if write {
+					return grant{segs: segs, r: rule{ok: true, run: permRWX, recurse: true, dflt: true}}, true
+				}
+				// read (the smoke run of a staged tool): r-x, never taking the write the same pass gave (an install run
+				// names its staging folder in allowRead and allowWrite)
+				return grant{segs: segs, r: rule{ok: true, run: permRX, recurse: true, keep: true}}, true
+			}
+			// an installed tool's version folder (or below): read only, never written by a run
+			if len(segs) >= 4 && safeID(segs[2]) && !write {
+				return grant{segs: segs, r: rule{ok: true, run: permRX, recurse: true}}, true
+			}
+			return grant{}, false
+		}
 		if k == devenvConnectors {
 			switch connectorPart(segs) {
 			case "home":
@@ -464,6 +539,17 @@ func runGrants(base, runID string, s *runSettings, a *runArgs) []grant {
 	if a != nil {
 		// the exit file's folder: run-wrap writes <exit>.tmp there and renames it (a folder of devenv/logs, chat-logs
 		// or rt only)
+		// a tool run's host folder (devenv/tr/<runID>/h): srt-tool.mjs's policy, log and handoff socket, run-wrap's output
+		// and exit files; outside the sandbox, so only this run's own, named by its arguments file
+		if segs, ok := hostFolder(base, runID, filepath.Dir(a.exit)); ok {
+			out = append(out, grant{segs: segs, r: rule{ok: true, run: permRWX, recurse: true, dflt: true}})
+			for _, f := range []string{a.stdout, a.stderr} {
+				if fs, err := splitUnder(base, f); err == nil && len(fs) == 5 && joinSegs(fs[:4]) == joinSegs(segs) {
+					out = append(out, grant{segs: fs, r: rule{ok: true, run: permRW}, file: true})
+				}
+			}
+			return out
+		}
 		if g, ok := pathGrant(base, filepath.Dir(a.exit), true); ok && g.segs[0] == "devenv" {
 			if len(g.segs) == 3 && g.segs[1] == "rt" && g.segs[2] == runID {
 				g.r.own = true
@@ -495,7 +581,7 @@ func writtenAreaFolders(base string, s *runSettings) [][]string {
 }
 
 // writableRoots: the folders a run's done pass gives back (what it could write: allowWrite, the exit file's folder)
-func writableRoots(base string, s *runSettings, a *runArgs) [][]string {
+func writableRoots(base, runID string, s *runSettings, a *runArgs) [][]string {
 	var out [][]string
 	add := func(p string) {
 		if g, ok := pathGrant(base, p, true); ok {
@@ -508,7 +594,11 @@ func writableRoots(base string, s *runSettings, a *runArgs) [][]string {
 		}
 	}
 	if a != nil {
-		add(filepath.Dir(a.exit))
+		if segs, ok := hostFolder(base, runID, filepath.Dir(a.exit)); ok {
+			out = append(out, segs)
+		} else {
+			add(filepath.Dir(a.exit))
+		}
 	}
 	return out
 }
