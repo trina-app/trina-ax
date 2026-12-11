@@ -149,45 +149,42 @@ describe('drawing', () => {
     expect(copy).toContain('그때 본 말')
     expect(copy).not.toContain('<button')
   })
-  test('a question to Trina: a row like a people message, no ✦ tag (the orange "@트리나" says it), its quote above the words', async () => {
+  test('a question in a shared chat is the private chat\'s bubble on the right; someone else\'s has their name and face above it (docs/decisions/20261211-one-chat-stream.md)', async () => {
     const q: ReplyQuote = { kind: 'people', id: uuidv7(), author: BEN, text: '견적 봤어요' }
-    const mineQ = await html(<UserMessage m={msg({ role: 'user', content: '@트리나 정리해 줘', author: ME, replyTo: q })} chatId={CHAT} busy={false} onEdit={() => {}} onSelectBranch={() => {}} group={{ mine: true }} onReply={() => {}} onJump={() => {}} />)
+    const mineQ = await html(<UserMessage m={msg({ role: 'user', content: '@트리나 정리해 줘', author: ME, replyTo: q })} chatId={CHAT} busy={false} onEdit={() => {}} onSelectBranch={() => {}} onJump={() => {}} />)
     expect(mineQ).not.toContain('to-ai-tag')
-    expect(mineQ).not.toContain('트리나에게')
-    expect(mineQ).toContain('data-run-row=""')
-    expect(mineQ).not.toContain('bg-bubble')
-    expect(mineQ).toContain('data-testid="message-reply"')
-    expect(mineQ).toContain('data-ai=""')
-    expect(mineQ.indexOf('message-quote')).toBeLessThan(mineQ.indexOf('user-text'))
-    const theirsQ = await html(<UserMessage m={msg({ role: 'user', content: 'Q', author: BEN })} chatId={CHAT} busy={false} onEdit={() => {}} onSelectBranch={() => {}} canEdit={false} group={{ mine: false }} onReply={() => {}} />)
-    expect(theirsQ).not.toContain('items-start')
-    expect(theirsQ).not.toContain('data-testid="message-author"')
-    expect(theirsQ).not.toContain('to-ai-tag')
+    expect(mineQ).not.toContain('data-run-row')
+    expect(mineQ).toContain('items-end')
+    expect(mineQ).toContain('bg-bubble')
+    expect(mineQ).not.toContain('data-testid="message-reply"')
+    expect(mineQ).not.toContain('data-testid="message-author"')
+    expect(mineQ.indexOf('message-quote')).toBeLessThan(mineQ.indexOf('정리해 줘'))
+    const theirsQ = await html(<UserMessage m={msg({ role: 'user', content: 'Q', author: BEN })} chatId={CHAT} busy={false} onEdit={() => {}} onSelectBranch={() => {}} canEdit={false} showAuthor />)
+    expect(theirsQ).toContain('items-end')
+    expect(theirsQ).toContain('bg-bubble')
+    expect(theirsQ).toContain('data-testid="message-author"')
+    expect(theirsQ).not.toContain('data-run-row')
   })
-  test('an answer in a shared chat: a row of Trina\'s run; 복사 · 다시 만들기 and 댓글 달기 under it, ⋯ on the hover bar (docs/decisions/20261211-comments-under-answers.md)', async () => {
-    const h = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} onThread={() => {}} group={{ onComment: () => {}, onNewChat: () => {} }} />)
-    expect(h).toContain('data-run-row=""')
+  test('an answer in a shared chat: the private chat\'s answer and action row, 댓글 달기 under it (docs/decisions/20261211-comments-under-answers.md)', async () => {
+    const h = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} onThread={() => {}} comments={{ onComment: () => {} }} onNewChat={() => {}} />)
+    expect(h).not.toContain('data-run-row')
     expect(h).not.toContain('answer-head')
-    expect(h).not.toContain('answer-for')
-    expect(h).not.toContain('민준에게')
-    expect(h).toContain('data-testid="message-hover-bar"')
+    expect(h).not.toContain('message-hover-bar')
+    expect(h).not.toContain('answer-more')
     expect(h).toContain('data-testid="comment-add"')
-    expect(h).not.toContain('data-testid="answer-comment"')
-    expect(h).toContain('data-testid="answer-more"')
     expect(h).toContain('data-testid="regenerate"')
+    expect(h).toContain('data-testid="answer-new-chat"')
     expect(h).not.toContain('reply-in-thread')
-    // a private chat's answer: none of these
+    // a private chat's answer: no comments
     const plain = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} />)
     expect(plain).not.toContain('data-testid="comment-add"')
     expect(plain).not.toContain('comment-line')
-    expect(plain).not.toContain('data-run-row')
-    // while it streams: no hover bar
-    const live = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'so far', status: 'streaming' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{ onComment: () => {} }} />)
-    expect(live).not.toContain('message-hover-bar')
+    // while it streams: no comment line
+    const live = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'so far', status: 'streaming' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} comments={{ onComment: () => {} }} />)
+    expect(live).not.toContain('comment-add')
   })
   test('a chat I may only read, or a deleted one: no 댓글 달기 on an answer (Chat.tsx canComment gives none)', async () => {
-    const h = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{}} />)
-    expect(h).toContain('data-run-row=""')
+    const h = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} comments={{}} />)
     expect(h).not.toContain('data-testid="comment-add"')
   })
 })
@@ -195,19 +192,9 @@ describe('drawing', () => {
 // photos and files on a people message (docs/decisions/20261210-people-message-attachments.md)
 describe('the rooms\' look, after review (docs/decisions/20261210-group-chat-rooms-look.md)', () => {
   const SELECT = /select-text pointer-coarse:select-none/
-  test('every message\'s words can be selected with a mouse: a people message, a question, an answer (the row turns it off)', async () => {
+  test('a people message\'s words (a comment) can be selected with a mouse (the row turns it off)', async () => {
     const pm = await html(<PeopleMessageView p={people({ createdAt: at(1), content: '견적 봤어요' })} chatId={CHAT} mentioned={[]} meId={ME.id} onJump={() => {}} />)
     expect(pm.slice(pm.indexOf('data-testid="people-text"') - 200)).toMatch(SELECT)
-    const q = await html(<UserMessage m={msg({ role: 'user', content: '@트리나 정리해 줘', author: ME })} chatId={CHAT} busy={false} onEdit={() => {}} onSelectBranch={() => {}} group={{ mine: true }} />)
-    expect(q).toMatch(/class="[^"]*select-text pointer-coarse:select-none[^"]*" data-testid="user-text"/)
-    const a = await html(<AssistantMessage m={msg({ role: 'assistant', content: 'done', status: 'done' })} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{ onComment: () => {} }} />)
-    expect(a).toMatch(/class="min-w-0 text-reading select-text pointer-coarse:select-none"/)
-  })
-  test('a group chat\'s answer has no ⓘ in its row (its ⋯ menu names the model: group-chat.spec.ts)', async () => {
-    const m = msg({ role: 'assistant', content: 'done', status: 'done', engine: 'claude-code', model: 'claude-sonnet-4-5' })
-    const g = await html(<AssistantMessage m={m} chatId={CHAT} isLast busy={false} switchedFrom={null} onRegenerate={() => {}} onSelectBranch={() => {}} onAskOwnFolder={() => {}} group={{ onComment: () => {}, onNewChat: () => {} }} />)
-    expect(g).not.toContain('data-testid="answer-model"')
-    expect(g).toContain('data-testid="answer-more"')
   })
   test('a quote is one plain line: no code block, table or $math$, and a question without its "@트리나" call', () => {
     expect(quotePlain('Here it is:\n```python\nprint("hi")\n```\nDone.')).toBe('Here it is: Done.')

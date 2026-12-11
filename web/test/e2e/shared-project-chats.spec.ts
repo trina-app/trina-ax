@@ -25,8 +25,8 @@ const FOOTER_START = 'AI는 실수할 수 있어요. 중요한 내용은 확인�
 
 const post = (page: Page, path: string, data: object) => page.request.post(path, { headers: { [CSRF_HEADER]: '1' }, data })
 const patch = (page: Page, path: string, data: object) => page.request.patch(path, { headers: { [CSRF_HEADER]: '1' }, data })
-/** the run a message is in (a group chat draws the rooms' runs: docs/decisions/20261210-group-chat-rooms-look.md) and its head */
-const runHead = (m: Locator) => m.locator('xpath=ancestor::*[@data-testid="room-run"][1]').getByTestId('room-run-head')
+/** who asked: someone else's question has their name and face above it, as in any chat (docs/decisions/20261211-one-chat-stream.md) */
+const runHead = (m: Locator) => m.getByTestId('message-author-row')
 const del = (page: Page, path: string) => page.request.delete(path, { headers: { [CSRF_HEADER]: '1' } })
 
 async function audit(page: Page, where: string) {
@@ -251,10 +251,11 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       // a group chat: no who-sees line under the box (docs/decisions/20261210-group-chat-no-who-sees-line.md)
       if (vp.phone) await expect(seenLine(page)).toHaveCount(0)
       else await expect(seenLine(page)).toHaveText(FOOTER_START)
-      // my own question sits in my run under my name, as a room's message (no ✦ tag, no bubble); the creator renames and
-      // deletes, nobody moves it
+      // my own question: the private chat's bubble on the right, no name above it (docs/decisions/20261211-one-chat-stream.md);
+      // the creator renames and deletes, nobody moves it
       await expect(page.getByTestId('user-message').getByTestId('to-ai-tag')).toHaveCount(0)
-      await expect(runHead(page.getByTestId('user-message'))).toContainText('Olga')
+      await expect(runHead(page.getByTestId('user-message'))).toHaveCount(0)
+      await expect(page.getByTestId('room-run')).toHaveCount(0)
       await page.getByTestId(vp.phone ? 'chat-more' : 'chat-menu').click()
       await expect(page.getByTestId('chat-rename')).toBeVisible()
       await expect(page.getByTestId('chat-delete')).toBeVisible()
@@ -318,7 +319,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await b.context().close()
     })
 
-    test('who asked: each question in its asker\'s run under their face and name, mine too; a private chat has none', async ({ page, browser }) => {
+    test('who asked: the same bubble on the right as a private chat; someone else\'s question has their face and name above it, mine none', async ({ page, browser }) => {
       await reset(page)
       await signIn(page)
       await bobHasPhoto(page.context())
@@ -329,24 +330,48 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       expect((await post(b, `/api/chats/${chatId}/messages`, { content: '안내 문구도 써 줘', clientMessageId: uuidv7() })).status()).toBe(202)
       await expect.poll(async () => ((await (await b.request.get(`/api/chats/${chatId}`)).json()) as { runState: string }).runState).toBe('idle')
 
-      // each window: each question in its asker's run, under their face and name (the rooms' runs:
-      // docs/decisions/20261210-group-chat-rooms-look.md), mine like anyone's
+      // a private chat of Olga's: the classes every chat's question and answer must have (docs/decisions/20261211-one-chat-stream.md)
+      const own = ((await (await post(page, '/api/chats', { projectId: null })).json()) as { id: string; shared?: unknown })
+      expect(own.shared).toBeFalsy()
+      expect((await post(page, `/api/chats/${own.id}/messages`, { content: '회의록 요약해 줘', clientMessageId: uuidv7() })).status()).toBe(202)
+      await expect.poll(async () => ((await (await page.request.get(`/api/chats/${own.id}`)).json()) as { runState: string }).runState).toBe('idle')
+      await page.goto(`/c/${own.id}`)
+      await expect(page.getByTestId('user-message')).toHaveCount(1)
+      await expect(page.getByTestId('message-author-row')).toHaveCount(0)
+      await expect(page.getByTestId('room-run')).toHaveCount(0)
+      await expect(page.getByTestId('user-message').locator('img')).toHaveCount(0)
+      const cls = (l: Locator) => l.first().evaluate((e) => e.className)
+      const looks = async (p: Page, q: Locator) => ({ question: await cls(q), bubble: await cls(q.getByTestId('user-text')), answer: await cls(p.getByTestId('assistant-message').last()), row: await cls(p.getByTestId('assistant-message').last().getByTestId('answer-actions')) })
+      const privateLook = await looks(page, page.getByTestId('user-message'))
+      const right = async (p: Page, q: Locator) => {
+        const [box, words] = [(await p.getByTestId('messages').locator(':scope > div').boundingBox())!, (await q.getByTestId('user-text').boundingBox())!]
+        return Math.abs(box.x + box.width - (words.x + words.width))
+      }
+      const privateRight = await right(page, page.getByTestId('user-message'))
+
+      // each window: my question exactly as in the private chat (same classes, the same right edge, no name); the other's
+      // the same bubble with their name and face above it
       for (const [who, p, other, mineAt] of [['Olga', page, 'Bob', 0], ['Bob', b, 'Olga', 1]] as const) {
         await p.goto(`/c/${chatId}`)
         const questions = p.getByTestId('user-message')
         await expect(questions).toHaveCount(2)
-        await expect(p.getByTestId('message-author')).toHaveCount(0)
+        await expect(p.getByTestId('room-run')).toHaveCount(0)
+        const mine = questions.nth(mineAt)
         const theirs = questions.nth(1 - mineAt)
-        await expect(runHead(questions.nth(mineAt)), who).toContainText(who)
+        await expect(runHead(mine), who).toHaveCount(0)
         await expect(runHead(theirs), who).toContainText(other)
+        expect(await looks(p, mine), who).toEqual(privateLook)
+        expect(await cls(theirs), who).toBe(privateLook.question)
+        expect(await cls(theirs.getByTestId('user-text')), who).toBe(privateLook.bubble)
+        expect(Math.abs((await right(p, mine)) - privateRight), who).toBeLessThanOrEqual(2)
+        expect(Math.abs((await right(p, theirs)) - privateRight), who).toBeLessThanOrEqual(2)
         if (other === 'Bob') {
-          // Bob's photo on his run's face, loaded, decorative (his name is the run's)
-          const photo = theirs.locator('xpath=ancestor::*[@data-testid="room-run"][1]').locator('img').first()
+          // Bob's photo beside his name, loaded
+          const photo = runHead(theirs).locator('img').first()
           await expect(photo).toHaveAttribute('src', /\/api\/people\/bob\/avatar\?v=3$/)
           await expect.poll(() => photo.evaluate((e: HTMLImageElement) => e.complete ? e.naturalWidth : 0)).toBeGreaterThan(0)
-          // the words start where the name starts, under it (no bubble)
+          // the name sits above the words
           const [head, words] = [(await runHead(theirs).boundingBox())!, (await theirs.getByTestId('user-text').boundingBox())!]
-          expect(Math.abs(head.x - words.x)).toBeLessThanOrEqual(2)
           expect(words.y).toBeGreaterThanOrEqual(head.y + head.height - 1)
         }
         // no page that scrolls sideways on a phone
@@ -355,17 +380,6 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await audit(page, 'author rows, the owner')
       await audit(b, 'author rows, a member')
 
-      // a private chat of Olga's stays as it was: no name, no picture
-      const own = ((await (await post(page, '/api/chats', { projectId: null })).json()) as { id: string; shared?: unknown })
-      expect(own.shared).toBeFalsy()
-      expect((await post(page, `/api/chats/${own.id}/messages`, { content: '회의록 요약해 줘', clientMessageId: uuidv7() })).status()).toBe(202)
-      await expect.poll(async () => ((await (await page.request.get(`/api/chats/${own.id}`)).json()) as { runState: string }).runState).toBe('idle')
-      await page.goto(`/c/${own.id}`)
-      await expect(page.getByTestId('user-message')).toHaveCount(1)
-      await expect(page.getByTestId('message-author-row')).toHaveCount(0)
-      await expect(page.getByTestId('message-author')).toHaveCount(0)
-      await expect(page.getByTestId('room-run')).toHaveCount(0)
-      await expect(page.getByTestId('user-message').locator('img')).toHaveCount(0)
       await b.context().close()
     })
 

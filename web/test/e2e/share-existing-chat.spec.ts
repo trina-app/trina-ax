@@ -13,7 +13,8 @@ import { reset, signIn } from './helpers'
 import { chatList } from './nav'
 
 /** the run a message is in (a group chat draws the rooms' runs: docs/decisions/20261210-group-chat-rooms-look.md) and its head */
-const runHead = (m: Locator) => m.locator('xpath=ancestor::*[@data-testid="room-run"][1]').getByTestId('room-run-head')
+/** who asked: someone else's question has their name above it, as in any chat (docs/decisions/20261211-one-chat-stream.md) */
+const runHead = (m: Locator) => m.getByTestId('message-author')
 
 const BOB = { username: 'bob', password: 'bob password 1' }
 const post = (page: Page, path: string, data: object) => page.request.post(path, { headers: { [CSRF_HEADER]: '1' }, data })

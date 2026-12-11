@@ -28,6 +28,7 @@ import { api } from '../../lib/api'
 import { aiName } from '../../lib/tabs'
 import { navigateTo } from '../../lib/nav'
 import { useStickToBottom } from '../../lib/stickToBottom'
+import { visibleComments } from '../../lib/workCard'
 import { useChats } from '../../store/chats'
 import { commentsOf, usePeopleMessages, type ViewPeople } from '../../store/peopleMessages'
 import { useFaceOf, useNameOf } from '../../store/people'
@@ -249,6 +250,9 @@ export function mentionIdsIn(text: string, people: readonly UserRef[], meId: str
   return out
 }
 
+/** the answers withheld from me: their comments never show ("이 채팅의 댓글", the work card's 댓글) */
+export const withheldAnswers = (answers: readonly Pick<ViewMessage, 'id' | 'withheld'>[]): Set<string> => new Set(answers.filter((m) => m.withheld).map((m) => m.id))
+
 /** "이 채팅의 댓글": every comment I see grouped by answer (the chat's own as one group), the newest group first, each
  * with its two newest comments and "N개 더 보기" for the rest (the mockup); a click goes to that answer and opens its
  * comments. */
@@ -258,13 +262,12 @@ export function AllComments({ chatId, answers, onPick, onClose, meId, mentionedO
   const all = usePeopleMessages((s) => s.byChat[chatId]?.items)
   const groups = useMemo(() => {
     const by = new Map<string | null, ViewPeople[]>()
-    for (const p of all ?? []) {
-      if (p.deleted) continue
+    for (const p of visibleComments(all ?? [], withheldAnswers(answers))) {
       const k = p.answerId ?? null
       ;(by.get(k) ?? by.set(k, []).get(k)!).push(p)
     }
     return [...by.entries()].sort((a, b) => b[1].at(-1)!.createdAt.localeCompare(a[1].at(-1)!.createdAt))
-  }, [all])
+  }, [all, answers])
   return (
     <Modal open onClose={onClose} title={t('chat.comments.all')}>
       <div data-testid="all-comments">

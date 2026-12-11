@@ -9,7 +9,7 @@
 // last, leave and delete in the danger style). A phone's sheet still puts the danger items under a line at its end
 // (rooms/MenuButton.tsx sheetOrder), which this order already does; a phone room header's "threads with new replies"
 // (a status, not an action) stays above the list.
-import { ArrowLeftToLine, Bell, BellOff, Blocks, Eye, EyeOff, FolderInput, FolderKanban, FolderPlus, Link2, ListMinus, Lock, LogOut, MessageCircle, MessageSquarePlus, MessagesSquare, Monitor, MoveRight, Pencil, Pin, PinOff, Search, Settings, SquarePen, Trash2, UserPlus, Users } from 'lucide-react'
+import { ArrowLeftToLine, Bell, BellOff, Blocks, Eye, EyeOff, FileText, FolderInput, FolderKanban, FolderPlus, Link2, ListMinus, Lock, LogOut, MessageCircle, MessageSquarePlus, MessagesSquare, Monitor, MoveRight, Pencil, Pin, PinOff, Search, Settings, SquarePen, Trash2, UserPlus, Users } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MessageKey } from '../../i18n'
 import type { MenuItem } from '../rooms/MenuButton'
@@ -22,6 +22,8 @@ export const MENU_ORDER = [
   'search',
   // a shared chat's comments (docs/decisions/20261211-comments-under-answers.md): "이 채팅의 댓글", first in its ⋯
   'comments',
+  // a phone's group chat (no work card there): "이 채팅의 파일 (N)", after the comments
+  'files',
   'newChat',
   // 1. keep it in my list (a room's and an AI chat's sections, docs/decisions/20261121-personal-sidebar-sections.md and
   //    20261122-trina-history-sections.md)
@@ -73,6 +75,7 @@ const DANGER: ReadonlySet<MenuKind> = new Set<MenuKind>(['leave', 'delete'])
  * this chat / Leave project, Delete / Move to trash, the apps count, the 1:1's name) takes its label from the caller. */
 const KINDS: Record<MenuKind, { label?: MessageKey; icon: (p: { size: number; 'aria-hidden': true }) => ReactNode }> = {
   comments: { label: 'chat.comments.all', icon: (p) => <MessageCircle {...p} /> },
+  files: { label: 'chat.workCard.files', icon: (p) => <FileText {...p} /> },
   pin: { label: 'chat.pin', icon: (p) => <Pin {...p} /> },
   unpin: { label: 'chat.unpin', icon: (p) => <PinOff {...p} /> },
   section: { label: 'sidebarSections.moveTo', icon: (p) => <MoveRight {...p} /> },
