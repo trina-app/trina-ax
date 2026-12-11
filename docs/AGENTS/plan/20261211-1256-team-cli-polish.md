@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-11 12:56
 - Branch: `fix/team-cli-polish` (off origin/dev, which has #1381, #1383, #1391 and #1404)
-- Status: in progress
+- Status: done
 - Where: `server/src/devenv/team-cli/` (run output, tool environment), `server/src/chat/i18n.ts`, `web/`
   (Admin › Connected apps › CLI tools). Why: the team CLI tools are core (docs/REPOSITORY-RULES.md).
 - Version impact: patch: fixes of shown words and output, no new behaviour.
@@ -50,4 +50,12 @@ web i18n test, the web e2e `admin-team-cli.spec.ts`.
 
 ## Result
 
-Filled in at the end.
+- Built as planned. `run.ts` `cleanOutput` (ANSI escapes, Node process warnings, wrangler's proxy notice) runs before
+  the token is hidden; the tool environment sets `NODE_NO_WARNINGS`, `FORCE_COLOR=0`, `NO_COLOR`. The tool page shows
+  one result under "Last used" with its heading (`teamCli.addCheck`, `teamCli.result.replace`, `teamCli.result.test`);
+  Korean "테스트", Indonesian "Uji coba". `ConnectorsHeader` `noSearch` on the CLI tools' pages (no header row on a
+  phone). `cliRunTitle` ko "{name}님이 추가" (and its ASKS.md text).
+- The guest test is a real turn (`tests/unit/team-cli-ai.test.ts`): alice's chat shared with the marketing group, erin
+  in it a guest; team_cli and its block are not offered.
+- Tests: team-cli-run 21, team-cli-ai 27, team-cli-admin 13, team-cli-store 20, ask-registry 8, step-up-role-checks 2
+  (Bun 1.3.12); web i18n 23; web e2e admin-team-cli 3.

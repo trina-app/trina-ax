@@ -248,6 +248,9 @@ function CheckOutput({ r, bare }: { r: TeamCliCheck; bare?: boolean }) {
   )
 }
 
+/** the heading over a check result: tried right after the add, with a new token, or a Test press */
+const RESULT_HEADING: Record<'add' | 'replace' | 'test', MessageKey> = { add: 'teamCli.addCheck', replace: 'teamCli.result.replace', test: 'teamCli.result.test' }
+
 /** The tool page: labelled rows, one action each. */
 export function TeamCliToolPage({ cli, x, groups, users, me }: { cli: TeamCli; x: TeamCliAdminTool; groups: Group[]; users: User[]; me: { id: string; groupIds: string[] } }) {
   const t = useT(), locale = useLocale()
@@ -255,7 +258,8 @@ export function TeamCliToolPage({ cli, x, groups, users, me }: { cli: TeamCli; x
   const unavailable = cli.data?.unavailable ?? null
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [check, setCheck] = useState<TeamCliCheck | null>(null)
+  // the check result shown: the latest of this page's Test or new token, else the one tried right after the add
+  const [result, setResult] = useState<{ kind: 'test' | 'replace'; r: TeamCliCheck } | null>(null)
   const [replacing, setReplacing] = useState(false)
   const [token, setToken] = useState('')
   const [replaced, setReplaced] = useState<TeamCliCheck | null>(null)
@@ -267,11 +271,11 @@ export function TeamCliToolPage({ cli, x, groups, users, me }: { cli: TeamCli; x
     try { await fn() } catch (e) { setError(refusalText(t, e, locale)) } finally { setBusy(null) }
   }
   const install = () => run('install', async () => { cli.replace(await api.call(API.installTeamCliTool, { params })) })
-  const test = () => run('test', async () => { setCheck(await api.call(API.testTeamCliTool, { params })); void cli.reload() })
+  const test = () => run('test', async () => { setResult({ kind: 'test', r: await api.call(API.testTeamCliTool, { params }) }); void cli.reload() })
   const replaceToken = () => run('token', async () => {
     const r = await api.call(API.replaceTeamCliToken, { params, body: { token: await sealed(token) } })
     setReplaced(r)
-    if (r.ok) { setToken(''); setReplacing(false); toast({ level: 'success', text: t('teamCli.token.saved') }) }
+    if (r.ok) { setResult({ kind: 'replace', r }); setToken(''); setReplacing(false); toast({ level: 'success', text: t('teamCli.token.saved') }) }
     void cli.reload()
   })
   const saveWho = () => run('who', async () => { cli.replace(await api.call(API.setTeamCliAccess, { params, body: { access } })); setEditWho(false) })
@@ -287,6 +291,7 @@ export function TeamCliToolPage({ cli, x, groups, users, me }: { cli: TeamCli; x
       })
     } catch (e) { setError(refusalText(t, e, locale)) } finally { setBusy(null) }
   }
+  const shown = result ?? (x.addCheck ? { kind: 'add' as const, r: x.addCheck } : null)
   const newer = !!x.catalogVersion && x.catalogVersion !== x.version
   const working = x.state === 'installing' || x.state === 'removing'
   const runs = !unavailable && x.state === 'ready' && !newer
@@ -304,9 +309,7 @@ export function TeamCliToolPage({ cli, x, groups, users, me }: { cli: TeamCli; x
         <SettingsSection title={t('connectors.teamSettings')}>
           <SettingRow heading title={t('teamCli.runsAsTitle')} desc={x.addedBy ? t('teamCli.runsAsLine', { vendor: x.vendor, name: x.addedBy.name }) : t('teamCli.runsAsLineGone', { vendor: x.vendor })} testId="team-cli-runs-as"
             control={runs && !replacing ? <Button size="sm" onClick={() => { setReplacing(true); setReplaced(null) }} data-testid="team-cli-replace">{t('teamCli.token.replace')}</Button> : undefined}
-            below={!replacing && x.addCheck && !replaced ? (
-              <div data-testid="team-cli-add-check"><p className="mt-2 text-xs text-muted">{t('teamCli.addCheck')}</p><CheckOutput r={x.addCheck} /></div>
-            ) : replacing ? (
+            below={replacing ? (
               <form className="mt-3 space-y-3" onSubmit={(e) => { e.preventDefault(); if (token.trim() && !busy) void replaceToken() }} data-testid="team-cli-replace-form">
                 <Recipe id={x.id} name={x.vendor} />
                 <Field label={t('teamCli.token.new', { vendor: x.vendor })} hint={t('teamCli.token.newHint')}>
@@ -340,7 +343,12 @@ export function TeamCliToolPage({ cli, x, groups, users, me }: { cli: TeamCli; x
           <SettingRow heading title={t('teamCli.lastRun')} testId="team-cli-last-run"
             desc={last ? <><span className="font-mono text-xs break-all">{last.command}</span><span className="block">{t(last.refused ? 'teamCli.lastRunRefused' : last.exit === 0 ? 'teamCli.lastRunOk' : 'teamCli.lastRunFailed', { name: last.by ?? t('teamCli.someone'), when: formatDateTime(last.at, locale) })}</span></> : t('teamCli.lastRunNone')}
             control={runs ? <Button size="sm" busy={busy === 'test'} disabled={busy !== null} onClick={() => void test()} data-testid="team-cli-test">{t('teamCli.test')}</Button> : undefined}
-            below={check ? <CheckOutput r={check} /> : undefined} />
+            below={shown ? (
+              <div data-testid="team-cli-result" data-kind={shown.kind}>
+                <p className="mt-2 text-xs text-muted">{t(RESULT_HEADING[shown.kind])}</p>
+                <CheckOutput r={shown.r} />
+              </div>
+            ) : undefined} />
         </SettingsSection>
       </div>
       <div className="border-t border-line pt-5">

@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { stepLabel, TEAM_TOOL_PREFIX } from '@mycel/shared'
 import { API } from '@mycel/shared/api'
+import { tr } from '../../server/src/chat/i18n'
 import { updateTeamSettings } from '../../server/src/admin/settings'
 import { ALWAYS_VALUE, keepAlways, RAN_UNDER_ALWAYS, type AlwaysPlace } from '../../server/src/chat/always-allow'
 import { SUBCOMMANDS, type SubcommandSpec } from '../../server/src/devenv/team-cli/argv'
@@ -24,6 +25,8 @@ import { integrationsOf, type Integrations } from '../../server/src/integrations
 import { usersOf } from '../../server/src/integrations/connections/store'
 import { makeCApp, type CApp } from '../lib/c-app'
 import { ask, startHarness } from '../lib/b-harness'
+import { peopleAudience } from '../../server/src/chat/chat-audience'
+import { guestInChat } from '../../server/src/chat/solo-chat'
 // @ts-expect-error a plain .mjs module (installed next to srt's cli.js); bun imports it
 import { takeToken } from '../../scripts/dev-env/srt/srt-tool.mjs'
 
@@ -272,6 +275,12 @@ describe('the card cli.run', () => {
     expect(cliToolsFor(A.ctx.db, 'alice').map((t) => t.entry.id)).toEqual(['gh'])
   })
 
+  test('the Korean card writes "{name}님이", with no space, as the app\'s other strings', () => {
+    const w = tr('cliRunTitle', 'ko', { command: 'gh pr list', tool: 'GitHub', name: 'QA Admin' })
+    expect(w).toContain('QA Admin님이 추가')
+    expect(w).not.toContain('QA Admin 님')
+  })
+
   test('"added by": an admin no longer known reads "an admin"', async () => {
     A.ctx.db.query("UPDATE team_cli_tools SET added_by = NULL WHERE catalog_id = 'gh'").run()
     try {
@@ -384,6 +393,36 @@ describe('in a chat turn', () => {
           expect(system!.includes('## Team CLI tools')).toBe(has)
         } finally { sock.close() }
       }
+    } finally { await h.close() }
+  })
+  test('a real guest in the chat\'s audience: the turn offers no team_cli and no block, and the guest check says so', async () => {
+    const h = await startHarness({ name: 'team-cli-ai-guest', askUserTimeoutMs: 60_000, stallTimeoutMs: 60_000 })
+    try {
+      const s = integrationsOf(h.ctx)
+      addTool(h.ctx.db, { catalogId: 'gh', by: 'dana' })
+      const id = s.createCliToolRow('dana', { toolId: 'gh', name: 'GitHub CLI', tokenEnv: 'GH_TOKEN', token: TOKEN, access: { everyone: true, groups: [], users: [] } })
+      h.ctx.db.query('UPDATE team_cli_tools SET integration_id = ? WHERE catalog_id = ?').run(id, 'gh')
+      setInstalled(h.ctx.db, 'gh', { version: pins().gh!.version, sizeBytes: 1 })
+      const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
+      const sock = await h.ws('alice', { windowId: 'win-cli-guest' })
+      await sock.next('hello')
+      try {
+        const chat = await h.api('alice').call(API.createChat, { body: {} })
+        // before: alice's own chat, the tool is offered
+        let r = await ask(h, sock, 'alice', chat.id, fake({ echo: 'tools' }))
+        expect(r.done.content.split(',').includes('team_cli')).toBe(true)
+        // alice shares the chat with the marketing group, and erin, in that group, is a guest: a real audience, no stub
+        h.ctx.db.query("UPDATE users SET guest = 1 WHERE id = 'erin'").run()
+        h.ctx.db.query("UPDATE chats SET people_shared_at = ? WHERE id = ?").run(new Date().toISOString(), chat.id)
+        h.ctx.db.query("INSERT INTO chat_audience (chat_id, subject_type, subject_id, added_by, added_at) VALUES (?, 'group', 'marketing', 'alice', ?)").run(chat.id, new Date().toISOString())
+        const row = h.ctx.db.query('SELECT id, user_id FROM chats WHERE id = ?').get(chat.id) as { id: string; user_id: string }
+        expect(peopleAudience(h.ctx.db, row)).toContain('erin')
+        expect(guestInChat(h.ctx.db, chat.id, 'alice', peopleAudience(h.ctx.db, row))).toBe(true)
+        r = await ask(h, sock, 'alice', chat.id, fake({ echo: 'tools' }, { say: ' | ' }, { echo: 'system' }))
+        const [tools, system] = r.done.content.split(' | ')
+        expect(tools!.split(',').includes('team_cli')).toBe(false)
+        expect(system!.includes('## Team CLI tools')).toBe(false)
+      } finally { sock.close() }
     } finally { await h.close() }
   })
 })

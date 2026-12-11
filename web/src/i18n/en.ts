@@ -8957,4 +8957,6 @@ export const en: Record<MessageKey, string> = {
   "teamCli.askPrompt": "Using the team's {name}, ",
   "teamCli.askShort": "Ask {ai}",
   "teamCli.addCheck": "Tried with the token right after it was added:",
+  "teamCli.result.test": "Test result:",
+  "teamCli.result.replace": "Tried with the new token:",
 }

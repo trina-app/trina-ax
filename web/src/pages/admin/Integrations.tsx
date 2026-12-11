@@ -191,6 +191,8 @@ export default function AdminIntegrations() {
     <>
       <ConnectorsHeader
         title={t('admin.integrations')}
+        // the CLI tools' pages are not part of the list the search narrows
+        noSearch={open?.kind === 'cli' || open?.kind === 'cliAdd'}
         query={query}
         onQuery={(q) => { setQuery(q); setOpen(null) }}
         // a phone: adding a service by its address (kind, sign-in, headers) is a computer's job; Discover's line says so

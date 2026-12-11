@@ -8908,4 +8908,6 @@ export const es: Record<MessageKey, string> = {
   "teamCli.askPrompt": "Con {name} del equipo, ",
   "teamCli.askShort": "Preguntar a {ai}",
   "teamCli.addCheck": "Probado con el token justo después de añadirlo:",
+  "teamCli.result.test": "Resultado de la prueba:",
+  "teamCli.result.replace": "Probado con el token nuevo:",
 }

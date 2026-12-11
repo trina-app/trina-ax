@@ -8880,4 +8880,6 @@ export const zh: Record<MessageKey, string> = {
   "teamCli.askPrompt": "使用团队的 {name}，",
   "teamCli.askShort": "问{ai}",
   "teamCli.addCheck": "添加后立即用这个令牌试过：",
+  "teamCli.result.test": "测试结果：",
+  "teamCli.result.replace": "用新令牌试过：",
 }
