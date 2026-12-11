@@ -7340,7 +7340,7 @@ export const es: Record<MessageKey, string> = {
   "navFolders.moveUp": "Subir",
   "navFolders.moveDown": "Bajar",
   "navFolders.tooLong": "Como máximo {n, plural, one {# carácter} other {# caracteres}}.",
-  "navFolders.unreadRooms": "{n, plural, one {# conversación sin leer} other {# conversaciones sin leer}}",
+  "navFolders.unreadRooms": "{n, plural, one {# mensaje sin leer} other {# mensajes sin leer}}",
   "navFolders.nameInvalid": "Use letras o números en el nombre.",
   "sidebarSections.new": "Nueva sección",
   "sidebarSections.newFromMove": "Nueva sección…",

@@ -109,9 +109,13 @@ type CountedRoom = Parameters<typeof roomWantsMe>[0]
  * 메시지 (a DM or group chat by default: each unread message, at least 1 for a mention in a thread only), and 1 at
  * 멘션만. The 대화방 mark on the rail and the phone tab shows this number, so it is the icon's number for the rooms
  * (docs/decisions/20261211-rooms-mark-counts-like-icon.md: it counted conversations while the icon counted messages). */
-export function roomsCount(rooms: readonly CountedRoom[]): number {
+export function roomsCount(rooms: readonly (CountedRoomFields & Partial<Pick<Room, 'hidden'>>)[]): number {
   let n = 0
-  for (const r of rooms) if (roomWantsMe(r)) n += levelOf(r) === 'all' ? Math.max(1, roomCounts(r).number) : 1
+  for (const r of rooms) {
+    // roomWantsMe's rule (not hidden, roomCounts `counts`), for callers whose rooms may leave `mentioned` out
+    const c = roomCounts(r)
+    if (!r.hidden && c.counts) n += levelOf(r) === 'all' ? Math.max(1, c.number) : 1
+  }
   return n
 }
 /** The one count n: the AI chats showing "?" or a dot (each once: a chat that ended twice counts once), and the unread

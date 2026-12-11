@@ -7385,7 +7385,7 @@ export const ko = {
   "navFolders.moveUp": "위로",
   "navFolders.moveDown": "아래로",
   "navFolders.tooLong": "{n}자까지 쓸 수 있어요.",
-  "navFolders.unreadRooms": "안 읽은 대화 {n}개",
+  "navFolders.unreadRooms": "안 읽은 메시지 {n}개",
   "navFolders.nameInvalid": "이름에 글자나 숫자를 넣어 주세요.",
   "sidebarSections.new": "새 섹션",
   "sidebarSections.newFromMove": "새 섹션…",

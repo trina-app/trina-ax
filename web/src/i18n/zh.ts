@@ -7311,7 +7311,7 @@ export const zh: Record<MessageKey, string> = {
   "navFolders.moveUp": "上移",
   "navFolders.moveDown": "下移",
   "navFolders.tooLong": "最多{n, plural, one {#个字符} other {#个字符}}。",
-  "navFolders.unreadRooms": "{n, plural, one {#个有未读消息的聊天} other {#个有未读消息的聊天}}",
+  "navFolders.unreadRooms": "{n, plural, one {#条未读消息} other {#条未读消息}}",
   "navFolders.nameInvalid": "名称请使用文字或数字。",
   "sidebarSections.new": "新建分区",
   "sidebarSections.newFromMove": "新建分区…",

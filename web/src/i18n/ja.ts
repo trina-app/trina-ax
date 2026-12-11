@@ -7340,7 +7340,7 @@ export const ja: Record<MessageKey, string> = {
   "navFolders.moveUp": "上へ",
   "navFolders.moveDown": "下へ",
   "navFolders.tooLong": "{n, plural, one {#文字} other {#文字}}までです。",
-  "navFolders.unreadRooms": "未読のトーク {n, plural, one {#件} other {#件}}",
+  "navFolders.unreadRooms": "{n, plural, one {未読メッセージ#件} other {未読メッセージ#件}}",
   "navFolders.nameInvalid": "名前には文字か数字を入れてください。",
   "sidebarSections.new": "新しいセクション",
   "sidebarSections.newFromMove": "新しいセクション…",

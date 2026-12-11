@@ -34,7 +34,7 @@ export function unreadRooms(rooms: readonly CountedRoom[]): number {
 }
 
 /** 대화's mark: the rooms' part of the app icon's number (roomsCount), the same number the icon adds for them */
-export function chatsMark(rooms: readonly (CountedRoom & Pick<Room, 'mentioned'>)[]): RailMark {
+export function chatsMark(rooms: readonly CountedRoom[]): RailMark {
   const n = roomsCount(rooms)
   return n > 0 ? { kind: 'count', n } : null
 }

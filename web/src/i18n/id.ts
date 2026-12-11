@@ -7384,7 +7384,7 @@ export const id: Record<MessageKey, string> = {
   "navFolders.moveUp": "Pindah ke atas",
   "navFolders.moveDown": "Pindah ke bawah",
   "navFolders.tooLong": "Maksimal {n} karakter.",
-  "navFolders.unreadRooms": "{n} percakapan belum dibaca",
+  "navFolders.unreadRooms": "{n} pesan belum dibaca",
   "navFolders.nameInvalid": "Gunakan huruf atau angka dalam nama.",
   "sidebarSections.new": "Bagian baru",
   "sidebarSections.newFromMove": "Bagian baru…",

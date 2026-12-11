@@ -8,7 +8,8 @@
 // to and which one the app opens on. A hairline above, no frame; the tab on show in ink and medium weight. Each label
 // takes at most two lines (a long word may break), cut with "…" after the second when a language's words do not fit a
 // fifth of a narrow phone at a large text size. Each unread thing counted once (QA TC-256): on 대화 the rail's own mark
-// (rail/railBadges.ts chatsMark: how many conversations have something unread, the same number the computer shows), on
+// (rail/railBadges.ts chatsMark: the rooms' part of the app icon's number, shared roomsCount: each unread message of a
+// DM or group chat, 1 for a channel that mentions me; the same number the computer shows), on
 // 프로젝트 the rail's own mark (rail/useProjectsMark.ts: how many projects have an unread mention of me or unread
 // messages), on 알림 the rail's own mark (rail/railBadges.ts activityMark: a number for what calls me, else a dot for any
 // unread notice), on 트리나 the AI

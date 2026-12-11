@@ -9,6 +9,7 @@ import { BottomTabs } from '../../src/components/BottomTabs'
 import { Rail } from '../../src/components/rail/Rail'
 import { activityMark, aiMark, chatsMark, projectsMark, unreadRooms } from '../../src/components/rail/railBadges'
 import { attentionCount } from '@mycel/shared/api'
+import { roomFolderPill } from '../../src/components/nav/NavFolders'
 import { readChatMentions, resetChatMentions } from '../../src/store/chatMentions'
 import { PANEL_ALWAYS_BOTH_PX, panelAlwaysBothPx, panelState } from '../../src/components/rail/railPanel'
 import { THREE_MIN } from '../../src/lib/roomColumns'
@@ -40,6 +41,16 @@ describe('marks', () => {
     const owner = [room({ kind: 'dm', unreadCount: 10 }), room({ kind: 'group', unreadCount: 3 }), room({ unreadCount: 40, mentioned: true })]
     expect(attentionCount([], owner).n).toBe(14)
     expect(chatsMark(owner)).toEqual({ kind: 'count', n: attentionCount([], owner).n })
+    // mixed: a muted DM, a hidden DM, a mention-only channel with plain messages, one with a mention, one with only a
+    // mention in a thread, a followed thread's reply without a mention, a group chat; 대화 is always the icon's rooms part
+    const mixed = [
+      room({ kind: 'dm', unreadCount: 6, muted: true }), room({ kind: 'dm', unreadCount: 5, hidden: true }), room({ unreadCount: 9 }),
+      room({ unreadCount: 30, mentioned: true }), room({ unreadCount: 0, threadsUnread: 1, mentioned: true }), room({ kind: 'group', unreadCount: 0, threadsUnread: 4 }),
+      room({ kind: 'group', unreadCount: 2 }),
+    ]
+    expect(attentionCount([], mixed).rooms).toBe(4)
+    expect(chatsMark(mixed)).toEqual({ kind: 'count', n: attentionCount([], mixed).rooms })
+    expect(roomFolderPill(mixed.filter((r) => !r.mentioned))).toEqual({ kind: 'unread', n: attentionCount([], mixed.filter((r) => !r.mentioned)).rooms })
     // a hidden room does not mark the rail (it shows nowhere)
     expect(chatsMark([room({ unreadCount: 1, hidden: true })])).toBeNull()
     // a mention row unread in Activity, its room read meanwhile: 활동 counts it, 대화 does not (one Activity)
