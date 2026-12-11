@@ -621,9 +621,9 @@ function SharedAnswer({ text, openable, attached, from }: { text: string; openab
           go without them too (ANSWER_QUOTES) */}
       <Markdown text={text} className={clsx('min-w-0', WORDS, ANSWER_QUOTES)} openable={openable} attached={attached} />
       {/* back to the answer in its chat, for whoever may open that chat (the server sends it only to them;
-          docs/decisions/20261210-answer-to-room-thread.md) */}
+          docs/decisions/20261210-answer-to-room-thread.md); 44 px tall on a phone (phone review 12-11) */}
       {from && (
-        <a href={`/c/${from.chatId}?answer=${encodeURIComponent(from.messageId)}`} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); navigateTo(`/c/${from.chatId}?answer=${encodeURIComponent(from.messageId)}`) }} className="mt-1.5 inline-flex text-xs font-medium text-accent-text hover:underline" data-testid="room-shared-answer-chat">
+        <a href={`/c/${from.chatId}?answer=${encodeURIComponent(from.messageId)}`} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); navigateTo(`/c/${from.chatId}?answer=${encodeURIComponent(from.messageId)}`) }} className="mt-1.5 inline-flex items-center text-xs font-medium text-accent-text hover:underline max-md:-mb-2 max-md:mt-0 max-md:min-h-11" data-testid="room-shared-answer-chat">
           {t('shareRoom.viewInChat')} ›
         </a>
       )}

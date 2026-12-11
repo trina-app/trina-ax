@@ -38,7 +38,7 @@ import { IconButton, Modal } from '../ui'
 import { AiMark } from '../rooms/AiFace'
 import { MessageRuns } from '../rooms/MessageRun'
 import { SENDER_NAME } from '../messages/senderName'
-import Composer from './Composer'
+import Composer, { type ComposerHandle } from './Composer'
 import { composerInset } from './composerBox'
 import { PeopleMessageView } from './GroupChat'
 
@@ -71,13 +71,14 @@ export function ChatterHint({ onComment }: { onComment: () => void }) {
 /** Under an answer: "N comments" (orange with "N new" while some are unread), the faces of who commented (their photos,
  * as everywhere else). Beside it, or alone while there are none, "댓글 달기": quiet grey text, always in sight on a
  * computer (a phone has it in the long-press sheet). */
-export function CommentLine({ summary, onOpen }: { summary: CommentSummary | undefined; onOpen: () => void }) {
+/** `onOpen(write)`: 댓글 달기 (write: the box takes the caret) or the line of comments (read them) */
+export function CommentLine({ summary, onOpen }: { summary: CommentSummary | undefined; onOpen: (write: boolean) => void }) {
   const t = useT()
   const faceOf = useFaceOf()
   const count = summary?.count ?? 0
   const fresh = !!summary && summary.unread > 0
   const add = (
-    <button type="button" onClick={onOpen} className={clsx('touch-hit flex shrink-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-xs text-faint hover:text-ink hover:underline max-md:hidden', !count && 'hover:bg-hover')} data-testid="comment-add">
+    <button type="button" onClick={() => onOpen(true)} className={clsx('touch-hit flex shrink-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-xs text-faint hover:text-ink hover:underline max-md:hidden', !count && 'hover:bg-hover')} data-testid="comment-add">
       {!count && <MessageCircle size={13} aria-hidden className="shrink-0" />}
       <span>{t('chat.comments.add')}</span>
     </button>
@@ -85,7 +86,7 @@ export function CommentLine({ summary, onOpen }: { summary: CommentSummary | und
   if (!summary || !count) return <div className="mt-1 -ml-1 flex">{add}</div>
   return (
     <div className="mt-1 -ml-1 flex max-w-full min-w-0 items-center gap-1" data-testid="comment-row">
-      <button type="button" onClick={onOpen} className={clsx('touch-hit group/c flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-xs hover:bg-hover', fresh ? 'font-medium text-accent-text' : 'text-faint hover:text-ink')} data-testid="comment-line" data-unread={fresh ? '' : undefined}>
+      <button type="button" onClick={() => onOpen(false)} className={clsx('touch-hit group/c flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-xs hover:bg-hover', fresh ? 'font-medium text-accent-text' : 'text-faint hover:text-ink')} data-testid="comment-line" data-unread={fresh ? '' : undefined}>
         <MessageCircle size={13} aria-hidden className="shrink-0" />
         <span className="shrink-0 group-hover/c:underline">{t('chat.comments.count', { n: count })}</span>
         {fresh && <span className="shrink-0 rounded-full bg-accent px-1.5 text-micro leading-4 font-semibold text-accent-ink" data-testid="comment-new">{t('chat.comments.new', { n: summary.unread })}</span>}
@@ -136,7 +137,7 @@ export function ChatCommentsCard({ items, onOpen, meId, mentionedOf }: { items: 
  * may mention (the people who see the chat). In a room's thread (rooms/ThreadPanel.tsx): `answerId` names the answer
  * (the room has no ViewMessage of it), `head` replaces the header, `top` (the answer card) goes above the comments and
  * `placeholder` is the room thread's own words for the box ("답글 남기기": it reads as a reply there). */
-export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, placeholder: placeholderIn, meId, people, writable, mentionedOf, onClose }: {
+export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, placeholder: placeholderIn, meId, people, writable, mentionedOf, onClose, write = false }: {
   chat: Pick<Chat, 'id'>
   answer: ViewMessage | null
   answerId?: string
@@ -148,9 +149,18 @@ export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, p
   writable: boolean
   mentionedOf: (ids: readonly string[]) => { id: string; name: string }[]
   onClose: () => void
+  /** opened by 댓글 달기: the box takes the caret (on a touch screen the keyboard comes up: lib/keyboardHold.ts) */
+  write?: boolean
 }) {
   const t = useT()
   const chatId = chat.id
+  const box = useRef<ComposerHandle>(null)
+  useEffect(() => {
+    if (!write || !writable) return
+    const f = requestAnimationFrame(() => box.current?.focus())
+    return () => cancelAnimationFrame(f)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const answerId = answerIdIn ?? answer?.id ?? null
   const placeholder = placeholderIn ?? t('chat.comments.placeholder')
   const all = usePeopleMessages((s) => s.byChat[chatId]?.items)
@@ -230,7 +240,7 @@ export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, p
       {writable && (
         // (a bottom bar: a toast such as "보냈어요" sits above the box, never over it)
         <div className={clsx('shrink-0 pb-[var(--box-bottom)]', composerInset)} data-bottom-bar data-testid="comments-foot">
-          <Composer draftId={`${chatId}:comments:${answerId ?? 'chat'}`} ensureChat={async () => chatId} running={false} onSend={send} sendWhileUploading onStop={async () => {}} engine={{ engine: undefined, model: undefined, effort: null }} placeholder={placeholder}
+          <Composer ref={box} draftId={`${chatId}:comments:${answerId ?? 'chat'}`} ensureChat={async () => chatId} running={false} onSend={send} sendWhileUploading onStop={async () => {}} engine={{ engine: undefined, model: undefined, effort: null }} placeholder={placeholder}
             group={{ people, meId, comment: true, placeholder }} />
         </div>
       )}

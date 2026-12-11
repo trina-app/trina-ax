@@ -757,6 +757,7 @@ export function AssistantMessage({
   reportConversation = false,
   comments,
   onNewChat,
+  newChatInRow = true,
   resumedAfter = false,
 }: {
   m: ViewMessage
@@ -797,9 +798,12 @@ export function AssistantMessage({
   /** a shared chat's comments under this answer (docs/decisions/20261211-comments-under-answers.md): the line under it
    * and 댓글 달기 in a phone's long press. The answer itself is drawn as in any chat
    * (docs/decisions/20261211-one-chat-stream.md). Absent: a chat of one person */
-  comments?: { summary?: CommentSummary; onComment?: () => void }
-  /** a shared chat: a chat only I see that goes on from this answer (새 채팅으로), one more item of the action row */
+  comments?: { summary?: CommentSummary; onComment?: (write: boolean) => void }
+  /** a chat that goes on from this answer (새 채팅으로; in a shared chat one only I see): in the long-press sheet of
+   * every chat, in the action row where `newChatInRow` (a shared chat's; the private chat's row is left as it is until
+   * the owner decides that row, phone review 12-11) */
   onNewChat?: () => void
+  newChatInRow?: boolean
   /** 👎's sheet may offer "이 답변과 질문 함께 보내기": my own question in my own chat of one person (not shared, not in a
    * project, not a side chat; docs/decisions/20261126-problem-reports.md). The server checks it again. */
   reportConversation?: boolean
@@ -912,7 +916,7 @@ export function AssistantMessage({
   const copyAction: MessageAction[] = m.content ? [{ id: 'copy', label: t('chat.copyAnswer'), copy: { text: () => m.content, html: () => answerHtml(m.content) }, menuTestId: 'side-answer-copy' }] : []
   // a shared chat: 댓글 달기 (docs/decisions/20261211-comments-under-answers.md): text under the answer (CommentLine), and
   // first in a phone's long press; and a chat only I see that goes on from this answer
-  const commentAction: MessageAction[] = comments?.onComment && !streaming && !m.local ? [{ id: 'comment', label: t('chat.comments.add'), run: comments.onComment, testId: 'answer-comment', menuTestId: 'answer-sheet-comment' }] : []
+  const commentAction: MessageAction[] = comments?.onComment && !streaming && !m.local ? [{ id: 'comment', label: t('chat.comments.add'), run: () => comments.onComment!(true), testId: 'answer-comment', menuTestId: 'answer-sheet-comment' }] : []
   const newChatAction: MessageAction[] = onNewChat && (m.status === 'done' || m.status === 'stopped') ? [{ id: 'newChat', label: t('chat.group.newChat'), run: onNewChat, testId: 'answer-new-chat', menuTestId: 'answer-sheet-new-chat' }] : []
   // send to a room: a finished answer to a room I am in, as my message (ShareToRoom); a room's side chat has its own
   // one-click send under the answer instead (SendHere)
@@ -927,9 +931,11 @@ export function AssistantMessage({
   // a guest has no skills (docs/DECISIONS.md "Guests: only what they were invited to")
   const suggestAction: MessageAction[] = canSuggest && !guest && finished ? [{ id: 'suggestSkill', label: t('suggest.button'), run: () => setSuggesting(true), testId: 'suggest-skill', menuTestId: 'side-answer-suggest' }] : []
   const reportAction: MessageAction[] = reportable ? [{ id: 'report', label: t('problemReport.thumbsDown'), run: openReport, testId: 'report-answer', menuTestId: 'side-answer-report' }] : []
-  const rowMore = [...shareAction, ...slackAction, ...newChatAction, ...retryAction, ...suggestAction, ...reportAction]
+  const rowMore = [...shareAction, ...slackAction, ...(newChatInRow ? newChatAction : []), ...retryAction, ...suggestAction, ...reportAction]
+  // the long-press sheet: one set in one order for a private and a shared chat (phone review 12-11)
+  const sheetMore = [...shareAction, ...slackAction, ...newChatAction, ...retryAction, ...suggestAction, ...reportAction]
   // (not while an answer runs: the row's retry is off then, and the sheet leaves it out)
-  const sheetActions: MessageAction[] = streaming ? [] : [...commentAction, ...copyAction, ...(m.content ? [{ id: 'selectText' as const, label: t('messages.selectText'), run: press.selectText, menuTestId: 'message-select-text' }] : []), ...rowMore.filter((a) => !a.disabled)]
+  const sheetActions: MessageAction[] = streaming ? [] : [...commentAction, ...copyAction, ...(m.content ? [{ id: 'selectText' as const, label: t('messages.selectText'), run: press.selectText, menuTestId: 'message-select-text' }] : []), ...sheetMore.filter((a) => !a.disabled)]
 
   // the answer's Undo (stepUndo.tsx): what it did that can be taken back (a memory, a skill, the trash), the person's own
   // answer only, once it ended; in sight next to its actions, also on an older answer and on a phone (audit A #4)
