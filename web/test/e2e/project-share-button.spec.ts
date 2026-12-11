@@ -38,7 +38,7 @@ test('a member makes a project with a teammate in New project, then shares from 
   await seed(page)
   const b = await as(browser, BOB)
   await b.goto('/projects')
-  await b.getByTestId('project-new').click()
+  await b.getByTestId('projects-panel-new').click()
   const dialog = b.getByRole('dialog')
   await expect(dialog.getByTestId('project-who')).toHaveText('Only you see it. You can add people later.')
   await dialog.getByTestId('project-name').fill('Weekly reports')

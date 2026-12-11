@@ -73,7 +73,7 @@ test('Settings opens as a dialog over the page, keeps the keyboard inside, and E
   const dialog = page.getByRole('dialog', { name: t['settings.title'] })
   await expect(dialog).toBeVisible()
   // the page it was opened from stays under it
-  await expect(page.getByTestId('project-new')).toBeAttached()
+  await expect(page.getByTestId('projects-page')).toBeAttached()
   await expect(dialog.getByRole('heading', { name: t['settings.profile'] })).toBeVisible()
   // the keyboard stays in the dialog
   for (let i = 0; i < 25; i++) {
@@ -165,7 +165,7 @@ test('on a wide window a page\'s column is centred beside the sidebar; on a phon
   for (const path of ['/skills', '/projects']) {
     await page.setViewportSize({ width: 1800, height: 900 })
     await page.goto(path)
-    const column = page.locator(path === '/skills' ? '[data-testid="skills-header"]' : '[data-sticky-header] > div').first()
+    const column = page.locator(path === '/skills' ? '[data-testid="skills-header"]' : '[data-testid="projects-page"] > div').first()
     await expect(column).toBeVisible()
     const main = (await page.locator('#main').boundingBox())!
     const c = (await column.boundingBox())!

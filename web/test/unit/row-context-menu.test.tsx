@@ -258,9 +258,8 @@ describe('every row with a "···" opens it on a right-click', () => {
     has('components/nav/ChatItem.tsx', /\{\.\.\.menu\.open\}/)
     has('components/nav/RoomsList.tsx', /\{\.\.\.menu\.open\}/)
     has('pages/Rooms.tsx', /\{\.\.\.menu\.open\}/)
-    // a project page's chats (ListRow) and the Projects page's cards
+    // a project page's chats (ListRow); the Projects page has no cards since the UX picks of 12-11 (the panel's rows above)
     has('pages/Projects.tsx', /rowMenu=\{\{[\s\S]*project-chat-menu/)
-    has('pages/Projects.tsx', /function ProjectCard\b[\s\S]*useRowMenu\(\)/)
     // the Files page's file and folder rows
     has('pages/Files.tsx', /useRowMenu\(\{ off: dim/)
     // the section headers with a "···": my sections (Chats; the Trina history has none since Phase 1b) and 트리나 기록

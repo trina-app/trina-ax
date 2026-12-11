@@ -280,9 +280,10 @@ export const sectionTools = 'flex shrink-0 items-center transition-opacity durat
  * whole fold key, when one place of the list shares it with another (a room folder on the phone and the computer).
  * `headClassName`: the header row's own inset (a phone page's gutter); `as`: the heading's level; `indent` false: the
  * rows keep their own inset (a page's list with its own gutter, pages/Rooms.tsx). `headProps`: a header with a "···"
- * (a personal section's, 트리나 기록's) opens it on a right-click too.
+ * (a personal section's, 트리나 기록's) opens it on a right-click too. `foldable` false: no ▸ and always open (a phone's
+ * 팀 폴더 in 드라이브, whose label is its whole-width link: docs/decisions/20261212-ux-cuts-places.md).
  */
-export function ListSection({ id, label, icon, count, pill, unread = false, keep, foldId, headClassName, headProps, as: Heading = 'h3', indent = true, action, link, foldKey, labelTestId, children, className, folded: foldedFirst = false, ...rest }: {
+export function ListSection({ id, label, icon, count, pill, unread = false, keep, foldId, headClassName, headProps, as: Heading = 'h3', indent = true, action, link, foldKey, labelTestId, children, className, folded: foldedFirst = false, foldable = true, ...rest }: {
   id: string
   label: ReactNode
   icon?: ReactNode
@@ -303,11 +304,12 @@ export function ListSection({ id, label, icon, count, pill, unread = false, keep
   children: ReactNode
   className?: string
   folded?: boolean
+  foldable?: boolean
 } & Omit<HTMLAttributes<HTMLElement>, 'id'> & { [data: `data-${string}`]: string | undefined }) {
   const t = useT()
   const { folds, set } = useFolds()
   const key = foldId ?? `section:${foldKey}`
-  const folded = folds[key] ? folds[key] === 'folded' : foldedFirst
+  const folded = foldable && (folds[key] ? folds[key] === 'folded' : foldedFirst)
   const bodyId = useId()
   const toggle = () => set(key, folded ? 'open' : 'folded')
   const words = (
@@ -328,7 +330,7 @@ export function ListSection({ id, label, icon, count, pill, unread = false, keep
         {/* a header with a link (파일's 팀 폴더): its ▸ sits before the heading, not in it, so the heading and the section
             are named by the link's words once (QA audit 12-02 #66: "Team folders Team folders" to a screen reader) */}
         {/* its name says what it does, so it is not a second "Team folders" beside the link (QA 12-04 #66) */}
-        {link && <GroupChevron folded={folded} controls={bodyId} label={typeof label === 'string' ? t(folded ? 'list.section.show' : 'list.section.hide', { name: label }) : undefined} onClick={toggle} testId="panel-section-fold" />}
+        {link && foldable && <GroupChevron folded={folded} controls={bodyId} label={typeof label === 'string' ? t(folded ? 'list.section.show' : 'list.section.hide', { name: label }) : undefined} onClick={toggle} testId="panel-section-fold" />}
         <Heading id={id} className={clsx('flex min-w-0 flex-1 items-center gap-1.5 text-list-head', link && 'ml-0.5', lit ? 'font-bold text-ink' : 'font-list-head text-list-head-ink')}>
           {link ? (
             <span className="flex min-w-0 items-center gap-1.5">{link}</span>

@@ -624,12 +624,14 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
             channel, the people mark for everyone and a group DM), so a private channel reads as one at 390; it sits in
             the back button's empty right padding (taps go through to it). A DM has none there: its picture is on the
             person's messages and the name is enough */}
-        {room && (
-          <span className="flex shrink-0 max-md:hidden">
+        {/* (a project's room: no folder mark here; it did nothing on a tap, and 프로젝트 열기 at the right goes to the
+            project: docs/decisions/20261212-ux-cuts-places.md) */}
+        {room && !room.project?.room && (
+          <span className="flex shrink-0 max-md:hidden" data-testid="room-header-mark">
             <RoomIcon room={room} size={24} />
           </span>
         )}
-        {room && room.kind !== 'dm' && (
+        {room && room.kind !== 'dm' && !room.project?.room && (
           <span className="pointer-events-none -ml-1.5 flex shrink-0 md:hidden" data-testid="room-header-icon">
             <RoomIcon room={room} size={16} />
           </span>

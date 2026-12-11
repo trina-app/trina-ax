@@ -42,8 +42,6 @@
 // sheet; the big name for screen readers only); its
 // files line is one row that opens the project's files on a screen of the 프로젝트 tab (ProjectFiles below,
 // /projects/:id/files, with no folder path line), so Back returns to the project.
-import { byRecentActivity } from '../lib/projectOrder'
-import { useGroupsRead } from '../components/panels/TrinaList'
 import { ArchiveRestore, ChevronLeft, ChevronRight, FileText, FolderKanban, Folder, FolderOpen, Import, Lock, Pin, Plus, ScrollText, UserPlus, X } from 'lucide-react'
 import { forkRows, type TreeRow } from '../lib/forkTree'
 import { foldRuns, runsUnread, TaskRunsIcon, TaskRunsMark, taskRunsAttrs, taskRunsPath, type Run } from '../components/nav/TaskRunsRow'
@@ -55,7 +53,6 @@ import { type Chat, type FileEntry, type Project, type ProjectParticipant, type 
 import { api, API, errorText, isApiError } from '../lib/api'
 import { formatRelative } from '../lib/format'
 import { RAIL_STATE_KEY } from '../lib/rail'
-import { firstParagraph } from '../lib/markdown'
 import { openTeamFile } from '../lib/sidePanel'
 import { aiName } from '../lib/tabs'
 import { useLocale, useT } from '../i18n'
@@ -80,12 +77,11 @@ import { ChatFaces, PrivateIcon, SharedIcon, otherWriters } from '../components/
 import { whoSeesProject } from '../components/projectWho'
 import { useChatMenuItems } from '../components/chat/chatMenuItems'
 import { MoveToProjectDialog } from '../components/chat/ChatProject'
-import { MenuButton, useRowMenu, type RowMenuOpen } from '../components/rooms/MenuButton'
+import { MenuButton } from '../components/rooms/MenuButton'
 import { ProjectRoomButton } from '../components/rooms/ProjectRoomButton'
 import { onWindowFocus } from '../lib/attention'
 import { ProjectForm } from '../components/ProjectForm'
 import { NewProjectDialog } from '../components/NewProjectDialog'
-import { onlyMine } from '../components/panels/ProjectsPanel'
 import { MentionPill, NewProjectRow, ProjectsList, UnreadMessages, useLiveChat } from '../components/panels/ProjectsPanel'
 import { useMentions, type ChatMention } from '../store/chatMentions'
 import { ProjectMembersDialog, chosenOf, confirmAddMe } from '../components/ProjectMembersDialog'
@@ -100,13 +96,12 @@ import { HeaderShare, WhoSeesWords } from '../components/HeaderShare'
 import { ShareCopyLink, useCopyProjectLink } from '../components/ShareCopyLink'
 import { ProjectTrashNote } from '../components/ProjectTrashNote'
 import { leaveItems, useLeaveProject } from '../components/LeaveProject'
-import { Button, EmptyState, ErrorNote, Modal, PageHeader, Skeleton, StickyHeader, pageColumn, useMediaQuery } from '../components/ui'
+import { Button, EmptyState, ErrorNote, Modal, Skeleton, StickyHeader, useMediaQuery } from '../components/ui'
 import { PhoneBarAction, PhoneBarTitle } from '../components/phone/PhoneBarAction'
 import { Tooltip } from '../components/Tooltip'
 import { FileDropZone } from '../components/FileDropZone'
 import { SetupReturn } from '../components/onboarding/SetupReturn'
-import { useFocusAfterRemove } from './admin/common'
-import { deleteLabel, mayDelete, mayManage, mayRename, saveProjectName, trashProject, useDeleteProject, useProjectMenuItems, useProjectMenuLink, useRenameProject, PROJECT_NAME_MAX, type Deleted } from '../components/projectActions'
+import { deleteLabel, mayDelete, mayManage, mayRename, saveProjectName, trashProject, useDeleteProject, useProjectMenuLink, useRenameProject, PROJECT_NAME_MAX } from '../components/projectActions'
 import { menuItem, orderMenu } from '../components/menus/entityMenu'
 import { PRODUCT } from '@mycel/shared'
 import { clientKind } from '../lib/desktop'
@@ -118,90 +113,6 @@ import { LinkAskAccess } from '../components/LinkAskAccess'
 
 const PHONE = '(max-width: 767.98px)'
 
-
-/** A card's "…" on the list (components/rooms/MenuButton.tsx: arrow keys, Esc, a bottom sheet on phones). On a computer
- * it shows on hover and keyboard focus, on a touch screen always. `open`: the card's right-click, long press and menu
- * key (MenuButton useRowMenu, on the card's <li>) open it too. */
-function ProjectCardMenu({ project: p, onRenamed, onDeleted, onMembers, open }: { project: Project; onRenamed: (p: Project) => void; onDeleted: (d: Exclude<Deleted, null>) => void; onMembers: () => void; open: RowMenuOpen }) {
-  const t = useT()
-  const phone = useMediaQuery(PHONE)
-  // the item goes with the menu: the keyboard waits on "…", and a dialog an item opens gives it back there; a "…" not on
-  // screen (none should be) gives the keyboard to its row's link instead of losing it
-  const more = useRef<HTMLButtonElement>(null)
-  const focusBack = () => {
-    const b = more.current
-    if (b && b.offsetParent !== null) b.focus()
-    else b?.closest('li')?.querySelector<HTMLElement>('[data-row-focus]')?.focus()
-  }
-  const select = (fn: () => unknown) => () => {
-    focusBack()
-    void fn()
-  }
-  const items = useProjectMenuItems(p, { testId: 'project-card', select, onRenamed, onDeleted, onMembers })
-  return (
-    <MenuButton
-      label={t('rooms.menu.rowLabel', { name: p.name })}
-      tip={t('rooms.menu.label')}
-      items={items}
-      sheetTitle={p.name}
-      // in line with the name's first line, its right edge at the card's padding; phones: a 44 px button in the card's
-      // corner (QA TC-254)
-      className={phone ? 'absolute top-1 right-1' : 'absolute top-3.5 right-2.5'}
-      compact={!phone}
-      buttonClassName="pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-has-[:focus-visible]:opacity-100 aria-expanded:opacity-100 focus-visible:opacity-100"
-      buttonRef={more}
-      {...open}
-      testId="project-card-menu"
-    />
-  )
-}
-
-/** A project's card on the list: its <li>, with the card's right-click, long press and menu key (useRowMenu) */
-function ProjectCard({ project: p, children }: { project: Project; children: (open: RowMenuOpen) => ReactNode }) {
-  const menu = useRowMenu()
-  return (
-    <li className="group relative" {...menu.row} data-testid="project-card" data-project-id={p.id}>
-      {children(menu.open)}
-    </li>
-  )
-}
-
-/** A card's lines under the name: who sees the project, in its 멤버 line's words (and "in the trash" while it is), and
- * its instructions' first paragraph as plain text in two lines' room, also when it is shorter or there is none
- * ("지침이 없어요.", faint). A project whose contents I may not see (Project.member false: the owner or an admin who is
- * not a member) comes without its instructions, so in their place a lock and "멤버만 내용을 볼 수 있어요." (faint); one
- * in the trash says nothing there (nobody sees its contents then, and its line above says it is in the trash). */
-function ProjectCardLines({ project: p }: { project: Project }) {
-  const t = useT()
-  const who = whoSeesProject(t, p, 'projects.whoMembers')
-  const hidden = p.member === false
-  // a guest whose invite gives them no AI: the instructions are for the AI only, so the card has no line for them either
-  // (their page has none; useGuestAiOff is the page's own test: Team AI that cannot answer yet keeps its instructions)
-  const noAiGuest = useGuestAiOff()
-  const about = !hidden && !noAiGuest && p.instructions ? firstParagraph(p.instructions) : ''
-  const none = hidden ? (
-    p.inTrash ? null : (
-      <>
-        <Lock size={12} className="mr-1 inline-block align-[-1px]" aria-hidden />
-        {t('projects.cardMembersOnly')}
-      </>
-    )
-  ) : (
-    t('projects.noInstructions')
-  )
-  return (
-    <>
-      {(who || p.inTrash) && (
-        <span className="mt-1 block truncate text-xs text-faint" data-testid="project-card-who">
-          {who}
-          {p.inTrash && <span data-testid="project-card-state">{who ? ' · ' : ''}{t('chat.project.inTrash')}</span>}
-        </span>
-      )}
-      {/* 'block' would cancel line-clamp's display */}
-      {!noAiGuest && <span className={`mt-2 line-clamp-2 min-h-[2lh] text-sm ${about ? 'text-muted' : 'text-faint'}`} data-testid="project-card-about">{about || none}</span>}
-    </>
-  )
-}
 
 export function ProjectList() {
   const t = useT()
@@ -227,10 +138,6 @@ export function ProjectList() {
     }, { replace: true })
   }, [asked, setParams])
   const navigate = useNavigate()
-  // the members dialog of a card's ⋯ 멤버
-  const [members, setMembers] = useState<Project | null>(null)
-  // a card deleted from its menu: the keyboard goes on to the next card (or "New project" after the last one)
-  const { box, removed } = useFocusAfterRemove(items, () => document.querySelector<HTMLElement>('[data-testid="project-new"]'))
   const load = async (fresh = false) => {
     try {
       // manage=1: the owner and admins also get the team projects they manage without being members (pickers elsewhere
@@ -255,23 +162,9 @@ export function ProjectList() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phone])
-  // a team project in the trash: no card (the owner, 2026-11-21: "지운 게 저렇게 보여야해?"); the Projects list beside
-  // the page has it under its Trash row (panels/ProjectsTrash.tsx, docs/decisions/20261121-projects-trash-out-of-list.md),
-  // and a link to it still opens its in-the-trash note
-  // in the order of 프로젝트's list beside the rail: the newest activity first (lib/projectOrder.ts; QA audit 12-02 #64)
-  const { groups: chatGroups } = useGroupsRead()
-  const shown = useMemo(() => {
-    if (!items) return null
-    const last = new Map((chatGroups?.projectActivity ?? []).map((a) => [a.projectId, a.lastActivityAt]))
-    return byRecentActivity(items.filter((p) => !p.inTrash), (id) => last.get(id))
-  }, [items, chatGroups])
-  const renamed = (r: Project) => setItems((xs) => xs.map((x) => (x.id === r.id ? { ...x, ...r } : x)))
-  const onDeleted = (p: Project, i: number) => (d: Exclude<Deleted, null>) => {
-    // in the trash: the card stays, saying so
-    if (d !== 'gone') return setItems((xs) => xs.map((x) => (x.id === d.id ? d : x)))
-    removed(i)
-    setItems((xs) => xs.filter((x) => x.id !== p.id))
-  }
+  // projects I can open, not in the trash (a team project in the trash is under the list's Trash row,
+  // docs/decisions/20261121-projects-trash-out-of-list.md): none, the empty state
+  const none = !!items && !items.some((p) => !p.inTrash)
   if (phone)
     return (
       // a phone: the 프로젝트 tab's own list, the same as the computer's panel (its top bar says 프로젝트)
@@ -287,63 +180,18 @@ export function ProjectList() {
       </div>
     )
   return (
-    <div className="flex h-full flex-col overflow-y-auto">
-      <PageHeader
-        title={t('projects.title')}
-        desc={t('projects.desc')}
-        actions={
-          // a guest makes no projects (lib/guests.ts: they are in one place only)
-          !isGuestMe(me) && (
-            <Button variant="primary" onClick={() => setCreating(true)} data-testid="project-new">
-              <Plus size={15} aria-hidden /> {t('projects.new')}
-            </Button>
-          )
-        }
-      />
-      <div ref={box} className={`${pageColumn} p-4 sm:p-6`}>
-        {error && <ErrorNote onRetry={() => void load()}>{error}</ErrorNote>}
-        {!items && !error && <Skeleton lines={4} />}
-        {shown && !shown.length && <EmptyState screen icon={<FolderKanban size={28} />} title={t('projects.empty')} />}
-        {/* the cells of a row stretch to its tallest card, and each card fills its cell */}
-        {/* the same sections as 프로젝트's list (panels/ProjectsPanel.tsx): 팀 프로젝트, 내 프로젝트, then, quieter, the team
-            projects the owner or an admin only manages (not a member: their name and members only) */}
-        {(() => {
-          const groups: { key: string; label: string; list: Project[]; quiet?: boolean }[] = [
-            { key: 'team', label: t('projectsPanel.team'), list: (shown ?? []).filter((p) => p.member !== false && !onlyMine(p)) },
-            { key: 'mine', label: t('projectsPanel.mine'), list: (shown ?? []).filter((p) => p.member !== false && onlyMine(p)) },
-            { key: 'other', label: t('projects.otherTeam'), list: (shown ?? []).filter((p) => p.member === false), quiet: true },
-          ]
-          return groups.filter((g) => g.list.length).map((g) => (
-            <section key={g.key} aria-labelledby={`projects-${g.key}`} className="mt-6 first:mt-0" data-testid={`projects-section-${g.key}`}>
-              <h2 id={`projects-${g.key}`} className={`mb-2 text-xs font-medium tracking-wide ${g.quiet ? 'text-faint' : 'text-muted'}`}>{g.label}</h2>
-              <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {g.list.map((p) => {
-                  const i = items!.indexOf(p)
-                  return (
-                    <ProjectCard key={p.id} project={p}>{(open) => (
-                    <>
-                      {/* the card stays marked while its "…" menu is open */}
-                      <Link to={`/projects/${p.id}`} className={`block h-full rounded-2xl border border-line p-4 transition group-has-[[aria-expanded=true]]:bg-hover hover:bg-hover pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] ${g.quiet ? 'bg-subtle' : 'bg-surface'}`} data-row-focus>
-                        {/* clear of the "…" in the card's corner; the icon stays on the first line of a long name */}
-                        <span className="flex items-start gap-2 pr-8 font-medium max-md:pr-10">
-                          <FolderKanban size={16} className="mt-1 shrink-0 text-accent-text" aria-hidden /> <span className="min-w-0 break-words">{p.name}</span>
-                        </span>
-                        <ProjectCardLines project={p} />
-                      </Link>
-                      <ProjectCardMenu project={p} onRenamed={renamed} onDeleted={onDeleted(p, i)} onMembers={() => setMembers(p)} open={open} />
-                    </>
-                    )}</ProjectCard>
-                  )
-                })}
-              </ul>
-            </section>
-          ))
-        })()}
+    <div className="flex h-full flex-col overflow-y-auto" data-testid="projects-page">
+      {/* a computer: the 프로젝트 list beside the page is the list, with its 새 프로젝트 (its tree has 다른 팀 프로젝트 and
+          멤버만), so the page says to pick one, as 대화's does: no title row and no second list of cards (UX picks 12-11,
+          docs/decisions/20261212-ux-cuts-places.md) */}
+      <h1 className="sr-only">{t('projects.title')}</h1>
+      <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col">
+        {error && <div className="px-6 pt-6"><ErrorNote onRetry={() => void load()}>{error}</ErrorNote></div>}
+        {none && <EmptyState screen icon={<FolderKanban size={28} />} title={t('projects.empty')} />}
+        {items && !none && <p className="px-6 pt-24 pb-8 text-center text-sm text-muted" data-testid="projects-pick">{t(isGuestMe(me) ? 'projects.pickOnly' : 'projects.pick')}</p>}
       </div>
       {/* made here: on the list at once when the person comes back (the read behind it puts it in the server's place) */}
       {creating && <NewProjectDialog people onClose={() => setCreating(false)} onMade={(p) => { setItems((xs) => (xs.some((x) => x.id === p.id) ? xs : [...xs, p])); navigate(`/projects/${p.id}`) }} />}
-      {/* the card as the server sees it now (an owner or admin who added or took out themselves: its instructions come or go) */}
-      {members && <ProjectMembersDialog project={members} onClose={() => setMembers(null)} onSaved={(r) => setItems((xs) => xs.map((x) => (x.id === r.id ? r : x)))} />}
     </div>
   )
 }

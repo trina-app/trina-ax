@@ -190,13 +190,13 @@ for (const vp of [{ name: '1440', size: { width: 1440, height: 900 } }, { name: 
     const { id } = (await made.json()) as { id: string }
     // the list: her card (a phone: the 프로젝트 tab's row, itself the link), no "not a member" tag
     await page.goto('/projects')
-    const phone = vp.size.width < 768
-    const item = page.getByTestId(phone ? 'projects-panel-row' : 'project-card').filter({ hasText: 'Falcon' })
-    // a phone's list: under 다른 팀 프로젝트, folded at first (QA TC-1071)
-    if (phone) await page.getByTestId('projects-other').getByTestId('panel-section-fold').click()
+    // the list (a computer: the one beside the page, which has no cards since the UX picks of 12-11), under 다른 팀
+    // 프로젝트, folded at first (QA TC-1071)
+    const item = page.getByTestId('projects-panel-row').filter({ hasText: 'Falcon' })
+    await page.getByTestId('projects-other').getByTestId('panel-section-fold').click()
     await expect(item).toBeVisible()
     await expect(item).not.toContainText('멤버가 아니')
-    await (phone ? item : item.getByRole('link')).click()
+    await item.click()
     await expect(page).toHaveURL(new RegExp(`/projects/${id}$`))
     const block = page.getByTestId('project-members-only')
     await expect(block).toContainText('멤버만 이 프로젝트를 열 수 있어요. 나를 멤버로 추가하면 파일을 볼 수 있어요.')
