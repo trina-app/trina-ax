@@ -9,7 +9,7 @@
 // last, leave and delete in the danger style). A phone's sheet still puts the danger items under a line at its end
 // (rooms/MenuButton.tsx sheetOrder), which this order already does; a phone room header's "threads with new replies"
 // (a status, not an action) stays above the list.
-import { ArrowLeftToLine, Bell, BellOff, Blocks, Eye, EyeOff, FolderInput, FolderPlus, Link2, ListMinus, Lock, LogOut, MessageCircle, MessageSquarePlus, MessagesSquare, Monitor, MoveRight, Pencil, Pin, PinOff, Search, Settings, SquarePen, Trash2, UserPlus, Users } from 'lucide-react'
+import { ArrowLeftToLine, Bell, BellOff, Blocks, Eye, EyeOff, FolderInput, FolderKanban, FolderPlus, Link2, ListMinus, Lock, LogOut, MessageCircle, MessageSquarePlus, MessagesSquare, Monitor, MoveRight, Pencil, Pin, PinOff, Search, Settings, SquarePen, Trash2, UserPlus, Users } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MessageKey } from '../../i18n'
 import type { MenuItem } from '../rooms/MenuButton'
@@ -39,7 +39,8 @@ export const MENU_ORDER = [
   // 4. its name
   'rename',
   'makePrivate',
-  // 5. where it lives
+  // 5. where it lives (a phone's chat: its project, where a computer has the header's crumb)
+  'openProject',
   'move',
   'makeProject',
   'dmProject',
@@ -83,6 +84,7 @@ const KINDS: Record<MenuKind, { label?: MessageKey; icon: (p: { size: number; 'a
   openInApp: { label: 'auth.openInApp', icon: (p) => <Monitor {...p} /> },
   rename: { label: 'chat.rename', icon: (p) => <Pencil {...p} /> },
   makePrivate: { label: 'rooms.menu.makePrivate', icon: (p) => <Lock {...p} /> },
+  openProject: { icon: (p) => <FolderKanban {...p} /> },
   move: { icon: (p) => <FolderInput {...p} /> },
   makeProject: { label: 'rooms.makeProject.menu', icon: (p) => <FolderPlus {...p} /> },
   dmProject: { icon: (p) => <FolderPlus {...p} /> },

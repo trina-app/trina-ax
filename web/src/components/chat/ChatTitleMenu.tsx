@@ -33,7 +33,9 @@ import { useForkItems } from './forkItems'
 
 type MenuChat = Pick<Chat, 'projectId'> & Partial<Pick<Chat, 'id' | 'title' | 'shared' | 'confidential' | 'deletedAt' | 'pinnedAt' | 'sideRoomId' | 'schedule' | 'muted' | 'notifyLevel' | 'forkParents'>>
 
-export function ChatTitleMenu({ chat, title, more, linkInShare = false, onComments, onPin, onNotify, onMute, onRename, onMove, onDelete, onFork, onDetach, onHide, onLeave, whoSees, onRoom }: { chat: MenuChat; title: string
+export function ChatTitleMenu({ chat, title, more, linkInShare = false, onComments, onPin, onNotify, onMute, onRename, onMove, onDelete, onFork, onDetach, onHide, onLeave, whoSees, onRoom, project }: { chat: MenuChat; title: string
+  /** a phone: the chat's project (the header has no crumb there, QA 12-11: "QA Wa…" left the title no room) */
+  project?: { name: string; onOpen: () => void }
   /** a phone's group chat: the header's ⋯ opens this menu, the title is plain words (components/TitleMenu.tsx `more`) */
   more?: { request: number; back: () => void }
   /** that ⋯'s "볼 수 있는 사람 · N명" (the Share dialog with 나가기, or a project's members) and its project's chat room:
@@ -64,6 +66,7 @@ export function ChatTitleMenu({ chat, title, more, linkInShare = false, onCommen
     ...(onRename ? [menuItem(t, 'rename', { onSelect: onRename, testId: 'chat-rename' })] : []),
     ...(whoSees ? [menuItem(t, 'members', { label: whoSees.label, onSelect: whoSees.onOpen, testId: 'chat-who-sees-item' })] : []),
     ...(onRoom ? [menuItem(t, 'openRoom', { onSelect: onRoom, testId: 'chat-room-item' })] : []),
+    ...(project ? [menuItem(t, 'openProject', { label: t('chat.project.open', { name: project.name }), onSelect: project.onOpen, testId: 'chat-open-project' })] : []),
     ...(onMove ? [menuItem(t, 'move', { label: t(moveLabel(chat)), onSelect: onMove, testId: 'chat-project-move' })] : []),
     // Fork (my own chat) or "Continue in a chat only you see" (a shared one), and Detach to top level for a fork under a
     // chat (components/chat/forkItems.tsx: only where the server forks it; a guest only in their own project's chat

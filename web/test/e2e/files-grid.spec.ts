@@ -65,7 +65,8 @@ test('the grid: the switch, the cards and their previews, kept per place', async
   expect(Math.round(await height('원본'))).toBeGreaterThanOrEqual(46)
   expect(Math.round(await height('원본'))).toBeLessThanOrEqual(52)
   expect(await height('견적서.docx')).toBeGreaterThanOrEqual(70)
-  expect(await height('견적서.docx')).toBeLessThanOrEqual(96)
+  // (its meta line, the list's date and time and the size, may take a second line rather than be cut: QA 12-11)
+  expect(await height('견적서.docx')).toBeLessThanOrEqual(112)
   expect(await height('현장 사진 1.jpg')).toBeGreaterThan(150)
   const tile = (await card(page, '견적서.docx').getByTestId('file-card-preview').boundingBox())!
   expect(Math.round(tile.width)).toBe(40)
@@ -168,3 +169,37 @@ test('Shared with me as cards: type tiles, never a thumbnail', async ({ page }) 
   if (await cards.count()) await expect(cards.first().getByTestId('file-card-preview')).not.toHaveAttribute('data-preview', 'thumb')
   expect(thumbs).toEqual([])
 })
+
+// QA 12-11 (the broad walk): with room to spare a folder's name was cut ("instagram…") and a document's date and size
+// too ("11월 17일 오전 10:27 · 1…."), and the grid said "11월 22일" where the list says "2026. 11. 24.". A folder's name
+// now takes two lines up to its ⋯; a document's meta line is the list's date and time and the size, each part whole.
+for (const [label, viewport] of [['1440', { width: 1440, height: 900 }], ['390', { width: 390, height: 844 }]] as const) {
+  test(`${label}: names and the meta line are not cut with room to spare; the list's date format`, async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport, locale: 'ko-KR', ...(label === '390' ? { hasTouch: true, isMobile: true } : {}) })
+    const page = await ctx.newPage()
+    await reset(page)
+    await signIn(page)
+    const D = 'marketing/그리드'
+    for (const name of ['instagram_posts_2026', 'Presentations']) expect((await post(page, '/__test/file', { path: `${D}/${name}/readme.md`, text: '# x\n' })).ok()).toBeTruthy()
+    expect((await post(page, '/__test/file', { path: `${D}/alpha-beta (merged).pdf`, text: '%PDF-1.4\n' + 'x'.repeat(1500) })).ok()).toBeTruthy()
+    await page.goto(`/files?path=${encodeURIComponent(D)}`)
+    const listTime = label === '1440' ? (await page.getByTestId('file-row').filter({ hasText: 'alpha-beta' }).getByTestId('file-row-time').textContent())!.trim() : null
+    await page.getByTestId('files-layout-grid').click()
+    await expect(page.getByTestId('file-grid')).toBeVisible()
+    const whole = async (loc: ReturnType<Page['locator']>) => loc.evaluate((el) => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1)
+    for (const name of ['instagram_posts_2026', 'Presentations']) {
+      const n = card(page, name).getByTestId('file-card-name')
+      await expect(n).toHaveText(name)
+      expect(await whole(n)).toBe(true)
+    }
+    const meta = card(page, 'alpha-beta').getByTestId('file-card-meta')
+    expect(await whole(meta)).toBe(true)
+    // the list's own date and time (one format for one thing), then the size
+    if (listTime) await expect(meta).toContainText(listTime)
+    await expect(meta).toContainText(/\d{4}\. \d{1,2}\. \d{1,2}\./)
+    await expect(meta).toContainText(/KB|바이트|B/)
+    await page.screenshot({ path: `${process.env.SHOTS_DIR ?? 'test-results'}/drive-grid-${label}.png` })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await ctx.close()
+  })
+}

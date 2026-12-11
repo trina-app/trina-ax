@@ -14,7 +14,7 @@ import { useMeStrict } from '../store/session'
 import { useLocale, useT } from '../i18n'
 import { errorText } from '../lib/api'
 import { useFolderWords } from '../lib/folderLabels'
-import { formatDateTime, formatShortDateTime } from '../lib/format'
+import { formatDateTime } from '../lib/format'
 import { useGoBack } from '../lib/back'
 import { useBackLabel } from '../lib/backStack'
 import { PhonePageBar } from '../components/phone/PhonePageBar'
@@ -111,7 +111,7 @@ export default function RecentFiles() {
                     to={`/files/view?path=${encodeURIComponent(f.path)}`}
                     name={f.name}
                     title={f.path}
-                    meta={`${formatShortDateTime(f.mtime, locale)} · ${words.crumbs(parentPath(f.path)).map((c) => c.name).pop() ?? t('files.root')}`}
+                    meta={[formatDateTime(f.mtime, locale), words.crumbs(parentPath(f.path)).map((c) => c.name).pop() ?? t('files.root')]}
                     thumb={f.path}
                     testId="recent-card"
                   />

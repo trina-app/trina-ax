@@ -230,3 +230,20 @@ test.describe('phone width', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   })
 })
+
+// QA 12-11 (the broad walk): a History row said "4분 전" beside a room message's "오후 2:24". One time style in the
+// results: today's time of day, then 어제, a weekday, a date (lib/format.ts listTime), as the messages and the lists.
+test('a History row says its time as the other results do, never "N분 전"', async ({ page }) => {
+  await reset(page)
+  await signIn(page)
+  await seed(page)
+  await openNewChat(page)
+  await open(page)
+  await input(page).fill('quarterly')
+  const row = palette(page).getByRole('option', { name: /quarterly budget notes/ }).first()
+  await expect(row).toBeVisible()
+  const meta = row.getByTestId('search-row-meta')
+  await expect(meta).toHaveText(/^(오전|오후) \d{1,2}:\d{2}/)
+  await expect(meta).not.toContainText('전 ')
+  await expect(meta).not.toContainText('분 전')
+})
