@@ -185,9 +185,9 @@ test('1440: 새 채팅으로 under an answer makes a chat only I see, whose top 
   const { chatId, answerId } = await chatWithFile(page)
   await page.goto(`/c/${chatId}`)
   const answer = page.locator(`[data-message-id="${answerId}"]`)
+  // one more item of the answer's own row, as in any chat (docs/decisions/20261211-one-chat-stream.md)
   await answer.hover()
-  await answer.getByTestId('answer-more').click()
-  await page.getByTestId('answer-sheet-new-chat').click()
+  await answer.getByTestId('answer-new-chat').click()
   await expect(page).not.toHaveURL(new RegExp(`/c/${chatId}$`))
   await expect(page).toHaveURL(/\/c\/[0-9a-f-]+$/)
   // only mine: no group chat, nobody else looking

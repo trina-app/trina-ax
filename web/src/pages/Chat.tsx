@@ -651,8 +651,9 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   // a side chat's header: "Send to a conversation" with my newest finished answer, its room picked (ShareToRoom)
   const [sendingLatest, setSendingLatest] = useState<{ id: string; content: string } | null>(null)
   const latestMine = sideRoomId && shareable && inSideRoom && !chat?.deletedAt ? [...messages].reverse().find((m) => m.role === 'assistant' && m.status === 'done' && !!m.content && !m.withheld && mine(askedBy(m))) : undefined
-  // who asked, above each question: a shared chat, and a chat of mine that holds other people's questions (a fork of a
-  // shared chat keeps their names: docs/decisions/20261126-chat-fork.md)
+  // who asked, above someone else's question (never above mine: docs/decisions/20261211-one-chat-stream.md): a shared
+  // chat, and a chat of mine that holds other people's questions (a fork of a shared chat keeps their names:
+  // docs/decisions/20261126-chat-fork.md)
   const authorsShown = !!shared || messages.some((x) => x.role === 'user' && !!x.author && x.author.id !== me.user.id)
   // a shared chat: the running answer is mine to stop only when I asked; someone else's turn holds the box instead
   const runningMine = shared ? (!!running && mine(askedBy(running))) || sendingNow : busy
@@ -1103,7 +1104,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     if (m.role === 'user')
       return (
         <ViewerMeta key={m.id} sender={{ kind: 'user', user: m.author ?? (shared ? null : me.user) }} at={m.createdAt}>
-          <UserMessage m={m} chatId={chatId} busy={rowsBusy} onEdit={onEdit} onSelectBranch={onSelectBranch} showAuthor={authorsShown && !mine(m.author?.id)} canEdit={!readOnly && mine(m.author?.id)} sideChat={!!chat?.sideRoomId}
+          <UserMessage m={m} chatId={chatId} busy={rowsBusy} onEdit={onEdit} onSelectBranch={onSelectBranch} showAuthor={authorsShown && (m.author ? m.author.id !== me.user.id : !!shared)} canEdit={!readOnly && mine(m.author?.id)} sideChat={!!chat?.sideRoomId}
             onJump={(q: ReplyQuote) => void jumpTo(q)} />
         </ViewerMeta>
       )

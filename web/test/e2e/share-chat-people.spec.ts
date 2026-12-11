@@ -178,6 +178,17 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       await bob.getByTestId('send').click()
       await expect(bob.getByTestId('assistant-message')).toHaveCount(2)
       await expect(bob.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done')
+      // one stream in every chat (docs/decisions/20261211-one-chat-stream.md): his question and Olga's are the same
+      // right-hand bubble, hers with her name above it, his with none; no rooms' runs in the stream
+      const qs = bob.getByTestId('user-message')
+      await expect(qs).toHaveCount(2)
+      await expect(bob.getByTestId('room-run')).toHaveCount(0)
+      await expect(qs.first().getByTestId('message-author')).toHaveText('Olga')
+      await expect(qs.last().getByTestId('message-author')).toHaveCount(0)
+      for (const q of [qs.first(), qs.last()]) {
+        await expect(q).toHaveClass(/\bitems-end\b/)
+        await expect(q.getByTestId('user-text')).toHaveClass(/\bbg-bubble\b/)
+      }
       await bob.context().close()
     })
 

@@ -17,7 +17,8 @@
   chat-type branch in `pages/Chat.tsx`: my question on the right in the bubble, Trina's answer full width with the same
   action row (copy, send, retry, suggest, 👎, the model), the same long-press sheet.
 - **Rule, someone else's question:** the same bubble on the right, with their name and face above it (`MessageAuthor`).
-  That is the rule the private renderer already had for a question that is not mine, so nothing new is drawn. My own
+  That is the rule the private renderer already had for a question that is not mine (a fork of a shared chat keeps the
+  others' names, [20261126-chat-fork](20261126-chat-fork.md)), so nothing new is drawn. My own
   question never shows an author row, in any chat, so it reads the same in a private and a shared chat.
 - **Rule, what a shared chat adds on top:** under each answer "댓글 N개" or "댓글 달기" (and 댓글 달기 first in a phone's
   long press), "새 채팅으로" as one more item of the answer's row, the presence faces in the header and "이 채팅의
