@@ -37,6 +37,7 @@ import { Avatar } from '../Avatar'
 import { IconButton, Modal } from '../ui'
 import { AiMark } from '../rooms/AiFace'
 import { MessageRuns } from '../rooms/MessageRun'
+import { SENDER_NAME } from '../messages/senderName'
 import Composer from './Composer'
 import { composerInset } from './composerBox'
 import { PeopleMessageView } from './GroupChat'
@@ -283,7 +284,7 @@ export function AllComments({ chatId, answers, onPick, onClose, meId, mentionedO
                   <span className="flex min-w-0 items-center gap-1 text-xs text-faint">{answerId && <AiMark place="menu" />}<span className="truncate">{head}</span><span className="ml-auto shrink-0">{t('chat.comments.count', { n: ps.length })}</span></span>
                   {[...ps].slice(-2).map((p) => (
                     <span key={p.id} className="mt-1 block truncate text-sm text-ink">
-                      <span className="font-medium">{nameOf(p.author) ?? p.author?.name}</span> <CommentPreview p={p} mentioned={mentionedOf(p.mentions)} meId={meId} />
+                      <span className={SENDER_NAME}>{nameOf(p.author) ?? p.author?.name}</span> <CommentPreview p={p} mentioned={mentionedOf(p.mentions)} meId={meId} />
                     </span>
                   ))}
                   {/* the rest behind the click: it opens that answer's comments (the whole button does) */}

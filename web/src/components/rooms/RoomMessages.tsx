@@ -474,7 +474,11 @@ function MessageRow({ roomId, m, mine, names, members, meId, editing, inBox = fa
   // 보기 on the bar) copy; the link; my own message's edit; delete what I may (my own, an AI answer I asked for, any AI
   // answer for an owner or admin), with the confirm
   const actions: MessageAction[] = [
-    ...(threadOn ? [{ id: 'thread' as const, label: t('rooms.replyInThread'), run: () => onThread!(m.id, true), testId: 'message-thread', menuTestId: 'message-reply-thread' }] : []),
+    // an answer card whose thread is its answer's comments (m.answerComments): the comments' words and icon, as in the
+    // chat (QA 12-11: one name for one thing); an ordinary message keeps 스레드에서 답장
+    ...(threadOn ? [m.answerComments
+      ? { id: 'comment' as const, label: t(m.sharedFrom?.comments === 'write' ? 'chat.comments.add' : 'chat.comments.title'), run: () => onThread!(m.id, true), testId: 'message-thread', menuTestId: 'message-reply-thread' }
+      : { id: 'thread' as const, label: t('rooms.replyInThread'), run: () => onThread!(m.id, true), testId: 'message-thread', menuTestId: 'message-reply-thread' }] : []),
     ...(askOn ? [{ id: 'askTrina' as const, label: t('sideChat.askAbout'), run: () => onAskTrina!(m), testId: 'message-ask-trina', menuTestId: 'message-ask-trina-menu' }] : []),
     // an app's message: its card's plain words (its body escapes Markdown marks for older apps)
     ...(m.body ? [{ id: 'copy' as const, label: t('common.copy'), copy: { text: () => (app ? appPlainText(m) : m.body) }, menuTestId: 'message-copy' }] : []),
@@ -542,7 +546,7 @@ function MessageRow({ roomId, m, mine, names, members, meId, editing, inBox = fa
       </ViewerMeta>
       </RoomLinkMessage.Provider>
       {!deleted && <ReactionChips roomId={roomId} m={m} />}
-      {variant === 'timeline' && onThread && !m.threadRootId && <ThreadLine summary={m.thread} onOpen={() => onThread(m.id)} testId="room-thread-line" />}
+      {variant === 'timeline' && onThread && !m.threadRootId && <ThreadLine summary={m.thread} onOpen={() => onThread(m.id)} testId="room-thread-line" comments={!!m.answerComments} />}
       {/* computers: the hover bar (reactions, reply in thread, ⋮); touch screens and phones: a long press opens the same
           as a sheet, with six emoji and "More emoji" on top (its own button never shows) */}
       {menuOn && (

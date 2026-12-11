@@ -116,7 +116,7 @@ describe('the card, and the post', () => {
     expect(m.mentions).toEqual([])
     expect(JSON.parse(r.content)).toMatchObject({ status: 'sent', room: '#전체', room_id: rooms.all, message_id: m.id })
     const step = r.steps.find((s) => s.tool === 'post_to_room')!
-    expect(step.label).toBe('대화에 보내기 · #전체')
+    expect(step.label).toBe('대화방에 보내기 · #전체')
     // where it went, for the step's 보기
     expect(step.posted).toEqual({ roomId: rooms.all, messageId: m.id, to: '#전체', preview: '회의 요약 출시일: 12월 3일 담당: 영업팀' })
     const a = audits('bob')
@@ -127,7 +127,7 @@ describe('the card, and the post', () => {
 
   test('where a post went (Step.posted) is the runner\'s alone: another viewer of a shared chat gets the step without it', () => {
     const posted = { roomId: rooms.all, messageId: uuidv7() }
-    const steps = [{ id: 'p1', kind: 'tool' as const, tool: 'post_to_room', label: '대화에 보내기 · #전체', status: 'ok' as const, startedAt: new Date().toISOString(), endedAt: new Date().toISOString(), posted }]
+    const steps = [{ id: 'p1', kind: 'tool' as const, tool: 'post_to_room', label: '대화방에 보내기 · #전체', status: 'ok' as const, startedAt: new Date().toISOString(), endedAt: new Date().toISOString(), posted }]
     const store = h.rt().store
     const chat = { chat_id: uuidv7(), turn_id: null }
     expect(store.viewSteps(chat, steps)[0]!.posted).toEqual(posted)
@@ -143,7 +143,7 @@ describe('the card, and the post', () => {
     expect(r.card!.details).toEqual([{ label: '내 이름으로 보일 한마디', text: '공유드려요', markdown: true }, { label: '보낼 내용', text: '보내지 말 것', markdown: true }])
     expect(r.content).toContain('The user chose not to send it, so nothing was posted to #전체')
     expect(r.content).toContain('Do not post it another way unless the user asks again')
-    expect(r.steps.find((s) => s.tool === 'post_to_room')).toMatchObject({ label: '대화에 보내기 · #전체', detail: '보내지 않았어요' })
+    expect(r.steps.find((s) => s.tool === 'post_to_room')).toMatchObject({ label: '대화방에 보내기 · #전체', detail: '보내지 않았어요' })
     const t = await turn('bob', post({ room: rooms.all, text: '아무도 안 누름' }), { answer: null })
     expect(t.content).toContain('the card got no answer in time')
     expect(authored(rooms.all, 'bob')).toBe(before)
@@ -706,7 +706,7 @@ describe('to a teammate by name', () => {
     expect(JSON.parse(r.content)).toMatchObject({ status: 'sent', room_id: dm, message_id: msgs[0]!.id })
     expect(JSON.parse(r.content).note).toContain('a new 1:1 chat, made now')
     expect(JSON.parse(r.content).note).toContain('in their own words (no AI quote)')
-    expect(r.steps.find((s) => s.tool === 'post_to_room')).toMatchObject({ label: 'Send to conversation · 1:1 chat with Gina Han', posted: { roomId: dm, messageId: msgs[0]!.id } })
+    expect(r.steps.find((s) => s.tool === 'post_to_room')).toMatchObject({ label: 'Send to a conversation · 1:1 chat with Gina Han', posted: { roomId: dm, messageId: msgs[0]!.id } })
     const a = audits('alice')
     expect(a.length).toBe(before + 1)
     // the 1:1 chat by its kind only, never its id or the other person
@@ -1023,11 +1023,11 @@ describe('a shared chat: as the person whose turn it is, behind their card', () 
     expect(JSON.parse(sent.content)).toMatchObject({ status: 'sent', room: `"${unnamed}"` })
     expect(sent.content).not.toContain('Carol')
     expect((await stepFor('bob', sent.answerId)).label).toContain('Carol Park')
-    expect(await stepFor('alice', sent.answerId)).toMatchObject({ label: 'Send to conversation' })
+    expect(await stepFor('alice', sent.answerId)).toMatchObject({ label: 'Send to a conversation' })
     // the same, cancelled
     const no = await turn('bob', post({ room: unnamed, text: 'never mind' }), { chat: chatId, answer: 'no' })
     expect(no.content).not.toContain('Carol')
-    expect(await stepFor('alice', no.answerId)).toMatchObject({ label: 'Send to conversation' })
+    expect(await stepFor('alice', no.answerId)).toMatchObject({ label: 'Send to a conversation' })
     // several match: no list for the AI; the asker picks on a card only they get, then the send card
     const started = await h.api('bob').call(API.sendMessage, { params: { id: chatId }, body: { content: post({ room: 'Zeta', text: 'zeta news' }), clientMessageId: cm(), attachmentIds: [] } })
     const pick = await socks.bob!.next('turn.request', (f) => f.data.turnId === started.turnId)
