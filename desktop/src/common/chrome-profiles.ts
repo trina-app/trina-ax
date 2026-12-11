@@ -11,7 +11,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { CHROME_NATIVE_HOST, CHROME_PAIR_PAGE, chromeExtensionIds, chromeStoreUrl } from '@mycel/shared/chrome-native'
+import { CHROME_NATIVE_HOST, CHROME_PAIR_PAGE, chromeExtensionIds, chromeStoreUrl, isMadeUpProfileName } from '@mycel/shared/chrome-native'
 import type { DesktopBrowserProfile } from '@mycel/shared/desktop-bridge'
 
 export type BrowserId = DesktopBrowserProfile['browser']
@@ -92,6 +92,22 @@ const str = (v: unknown, max: number): string | undefined => (typeof v === 'stri
 /** a profile folder name as Chrome makes them ("Default", "Profile 3", "Guest Profile" is not listed): no path parts */
 export const isProfileDir = (d: string): boolean => /^[A-Za-z0-9 ._-]{1,64}$/.test(d) && d !== '.' && d !== '..'
 
+/**
+ * The name Chrome shows for a profile (its profile menu and picker, ProfileAttributesEntry::GetName): the name the person
+ * gave it; for a name Chrome made up ("Your Chrome", "Person 1", `is_using_default_name`), or a managed profile Chrome
+ * named after its account's domain, the Google name ("dion": `gaia_given_name`, else `gaia_name`). No Google name but an
+ * account: none, so the profile is named after its account (shared chromeProfileLabel). Nothing at all: the folder.
+ */
+export function profileName(p: Record<string, unknown>, dir: string, email?: string): string {
+  const own = str(p.name, 200)
+  const google = str(p.gaia_given_name, 200) ?? str(p.gaia_name, 200)
+  const domain = email?.split('@')[1]?.toLowerCase()
+  const madeUp = p.is_using_default_name === true || (!!own && isMadeUpProfileName(own)) || (!!own && !!domain && own.toLowerCase() === domain)
+  if (own && !madeUp) return own
+  if (google) return google
+  return p.is_using_default_name === true && email ? '' : own ?? (email ? '' : dir)
+}
+
 /** Local State's `profile.info_cache`: folder → name and Google account, in the browser's own order */
 export function parseLocalState(json: unknown): { dir: string; name: string; email?: string }[] {
   const cache = obj(obj(obj(json)?.profile)?.info_cache)
@@ -100,11 +116,9 @@ export function parseLocalState(json: unknown): { dir: string; name: string; ema
   for (const [dir, v] of Object.entries(cache)) {
     const p = obj(v)
     if (!p || !isProfileDir(dir) || p.is_ephemeral === true || p.is_omitted_from_profile_list === true) continue
-    const email = str(p.user_name, 254)
-    // a name the browser made up ("Your Chrome", "Person 1") with an account: none, so the profile is named after its
-    // account (shared chromeProfileLabel)
-    const name = p.is_using_default_name === true && email?.includes('@') ? '' : str(p.name, 200) ?? str(p.gaia_name, 200) ?? dir
-    out.push({ dir, name, ...(email && email.includes('@') ? { email } : {}) })
+    const raw = str(p.user_name, 254)
+    const email = raw?.includes('@') ? raw : undefined
+    out.push({ dir, name: profileName(p, dir, email), ...(email ? { email } : {}) })
   }
   return out.slice(0, 100)
 }
