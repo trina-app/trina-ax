@@ -2130,6 +2130,8 @@ export const ko = {
   "connectors.roomAppLead": "고른 대화방에 {app} 앱을 추가해요. 그 대화방 사람 모두가 올라오는 소식을 봐요.",
   "connectors.roomAppNone": "소식을 받을 대화방이 아직 없어요. 대화에서 ‘새 대화’로 하나 시작하세요.",
   'connectors.team': "팀",
+  'connectors.addedOn': "{date} 추가",
+  'integrations.openExisting': "그 연결 열기",
   'connectors.state.attention': "확인 필요",
   'connectors.setUp': "설정하기",
   'connectors.none': "아직 연결할 수 있는 커넥터가 없어요",

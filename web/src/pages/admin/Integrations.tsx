@@ -29,11 +29,11 @@ import { connectionIconUrl } from '../../lib/connectionLogo'
 import { connectorFor, connectorHref, connectorLogo, connectorTeamApp, CONNECTORS, isConnected, servesAt, serverAppMissing, serverAppOwn, SLACK_ADMIN_PATH, SLACK_APP, slackLogo, teamAboutKey, type Connector, type ServerAppsReady } from '../../lib/connectors'
 import { connectionRowStatus, covers, isEmptyAccess, NOBODY, onTeamServer, type RequestForm } from '../../lib/integrations'
 import { builtInLogo, builtInName, BUILT_IN_ORDER, fits, isGoogleApp, type BuiltInId } from '../../lib/googleApps'
-import { useT } from '../../i18n'
+import { useLocale, useT } from '../../i18n'
 import { isOwner, useMeStrict } from '../../store/session'
 import { reloadAsked } from '../../store/live'
 import { Badge, EmptyState, useMediaQuery } from '../../components/ui'
-import { ConnectorRow, ConnectorsHeader, DiscoverCard, DISCOVER_FIRST, goToSection, matchesQuery, sectionTitleCls, SplitAction, useSectionIds, type DiscoverItem, type RowStatus } from '../../components/integrations/ConnectorsView'
+import { ConnectorRow, ConnectorsHeader, DiscoverCard, DISCOVER_FIRST, goToSection, matchesQuery, sectionTitleCls, SplitAction, twinLines, useSectionIds, type DiscoverItem, type RowStatus } from '../../components/integrations/ConnectorsView'
 import { driveAdminLine, driveAdminOn, DriveSetupDialog } from '../../components/integrations/DriveConnector'
 import { googleAppAdminLine, googleAppAdminOn, GoogleAppSetupDialog } from '../../components/integrations/GoogleAppAdmin'
 import { DriveAdminPage, GoogleAppAdminPage } from '../../components/integrations/GoogleAdminPage'
@@ -60,6 +60,7 @@ export const slackRowStatus = (s: SlackAdmin): RowStatus => slackView(s).row
 
 export default function AdminIntegrations() {
   const t = useT()
+  const locale = useLocale()
   const me = useMeStrict()
   // whether this server holds the app GitHub and Microsoft 365 sign in through (read with the list): without it they
   // connect only with the company's own app, which the dialog asks for (issue #733)
@@ -204,6 +205,8 @@ export default function AdminIntegrations() {
       {open?.kind === 'slack' ? <AdminSlack onChange={(st) => slack.setData(st)} /> : <Loadable state={state}>
         {(list) => {
           const tpls = templates.data ?? []
+          // two team connections of one name: a line under each says which is which
+          const twinLine = twinLines(list, t, locale)
           const d = drive.data
           if (open?.kind === 'drive' && d) return <DriveAdminPage status={d} onSetUp={() => setDriveSetup(true)} onStatus={(st) => drive.setData(st)} ownApp={ownAppProps} />
           const gs = open?.kind === 'gapp' ? gapps.data?.find((x) => x.id === open.id) : undefined
@@ -291,7 +294,7 @@ export default function AdminIntegrations() {
             ...list.filter((i) => matchesQuery(i, query)).map((i) => {
               const c = connectorFor(i.url)
               return { name: i.name, row: (
-                <ConnectorRow key={i.id} id={i.id} logo={c ? connectorLogo(c) : connectionIconUrl(i)} name={i.name} note={accessWarning(i)} testId="team-connection"
+                <ConnectorRow key={i.id} id={i.id} logo={c ? connectorLogo(c) : connectionIconUrl(i)} name={i.name} line={twinLine(i)} note={accessWarning(i)} testId="team-connection"
                   status={connectionRowStatus(i)}
                   onOpen={() => setOpen({ kind: 'team', id: i.id })} />
               ) }
@@ -389,6 +392,7 @@ export default function AdminIntegrations() {
           startAs={dialog.startAs}
           serverApps={serverApps}
           onClose={() => setDialog(null)}
+          onOpenExisting={(id) => { setDialog(null); setOpen({ kind: 'team', id }) }}
           onSavedTemplate={() => {
             const made = !dialog.template
             setDialog(null)

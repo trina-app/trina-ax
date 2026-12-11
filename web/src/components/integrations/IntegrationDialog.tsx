@@ -38,7 +38,7 @@ import { useMeStrict } from '../../store/session'
 import { SettingRow } from '../../pages/admin/common'
 import { Button, Field, Modal, Switch, inputCls, useCopy } from '../ui'
 import { Tooltip } from '../Tooltip'
-import type { OAuthClientView } from '@mycel/shared/api'
+import { ApiError, type OAuthClientView } from '@mycel/shared/api'
 import { reserveSignInWindow } from './IntegrationRow'
 import { useLocalProgram } from './LocalApp'
 import { PasteProgram } from './PasteProgram'
@@ -57,7 +57,7 @@ type Place = 'internet' | 'computer' | 'server'
 /** Who a new team connection or template is for until the admin chooses: the whole team. */
 export const TEAM_DEFAULT_ACCESS: IntegrationAccess = { everyone: true, groups: [], users: [] }
 
-export function IntegrationDialog({ scope, existing, template, connector, choices, others, startAs, local, programs, serverApps, onClose, onSaved, onSavedTemplate }: {
+export function IntegrationDialog({ scope, existing, template, connector, choices, others, startAs, local, programs, serverApps, onClose, onSaved, onSavedTemplate, onOpenExisting }: {
   scope: 'personal' | 'team'
   existing?: Integration
   /** editing this template (Admin) */
@@ -86,6 +86,9 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
   onSaved: (i: Integration, signIn: { window: Window | null } | null) => void
   /** a template was made or changed (Admin) */
   onSavedTemplate?: (t: IntegrationTemplate) => void
+  /** the server refused a second team connection beside one at the same address that does not work (409 with its id,
+   * server service.ts noDeadTwin): the error offers to open that one, to reconnect or delete it */
+  onOpenExisting?: (id: string) => void
 }) {
   const t = useT()
   const locale = useLocale()
@@ -150,6 +153,8 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
   const [submitted, setSubmitted] = useState(false)
   const [server, setServer] = useState<Partial<Record<FormField, string | null>>>({})
   const [error, setError] = useState<string | null>(null)
+  // the connection a 409 named (the broken one at this address): the error offers to open it
+  const [twinId, setTwinId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const body = useRef<HTMLDivElement>(null)
   // Advanced starts closed, except when what needs fixing is in it
@@ -234,6 +239,8 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
       onSaved(r, signInNext ? { window: win } : null)
     } catch (e) {
       win?.close()
+      const twin = e instanceof ApiError && e.code === 'conflict' ? e.body.params?.integrationId : undefined
+      setTwinId(typeof twin === 'string' ? twin : null)
       const fields = serverFieldErrors(e)
       setServer(fields)
       if (advancedFields(f).some((k) => k in fields)) setAdvanced(true)
@@ -588,6 +595,9 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
             <p role="alert" className="text-sm text-danger" data-testid="integration-dialog-error">
               {error}
             </p>
+          )}
+          {error && twinId && onOpenExisting && (
+            <Button size="sm" onClick={() => onOpenExisting(twinId)} data-testid="integration-open-existing">{t('integrations.openExisting')}</Button>
           )}
         </div>
         {/* Enter in a text field saves */}
