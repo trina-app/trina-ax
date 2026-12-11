@@ -19,8 +19,11 @@ connection" (`another`) that signs in. The dead one stayed, under the same name.
 In:
 - Server: a new team connection at the address of a team connection that does not work is refused; the message says
   to reconnect or delete that one first. A second working one (another account) is still allowed.
-- AI connect: `another` skips only working connections at the address. A broken team one is offered for repair, and when
-  it uses a key while the service signs in, the AI says to change or delete it in Admin instead of a second one.
+- AI connect: `another` skips only working connections at the address and those of the other scope (a member still gets
+  their own). An admin's `another` beside a broken team key connection of a service that signs in gets that connection's
+  card with the sign-in; Connect switches that same connection to sign-in.
+- Add again while a team sign-in connection waits for its first sign-in picks that one up (as a person's own does); an
+  error that is only for now (timeout, 429, 5xx) never blocks; the 409 in Admin's Add dialog offers to open the broken one.
 - Lists (Admin › Connected apps, Settings › Connectors): two rows with the same name get one short line under the name,
   the account when the service named one, else how it signs in and the day it was added.
 - docs/CONNECTIONS.md: the rule.
@@ -32,7 +35,7 @@ sign-in in place.
 
 1. Server guard in IntegrationService.create, with a unit test.
 2. connect-service `another` and the key-vs-sign-in case, with unit tests.
-3. Same-name line in ConnectorRow callers, five languages.
+3. Same-name line in ConnectorRow callers, six languages.
 4. Unit test that Delete removes a broken team key connection and a failed team program.
 5. docs/CONNECTIONS.md, changes note.
 
@@ -42,13 +45,17 @@ none (follows the existing "one connection per service, the same address picks t
 
 ## Risks
 
-No migration. Teams with two working connections at one address are not touched. Five languages for the new line.
+No migration. Teams with two working connections at one address are not touched. Six app languages for the new lines.
 
 ## Tests
 
 `bun run typecheck`, `bun run check:i18n`, `bun run check:docs`, integration unit tests, `bun run check:prepush`.
 
 ## Result
+
+Review round 1 (grade B): a member's `another` beside a broken team connection, an unfinished team sign-in blocking Add,
+the key-to-sign-in switch on the card instead of sending the admin to Edit, PASSING errors, "Added {date}" alone with no
+sign-in, the check and the insert in one transaction, and the 409's "Open that connection" in Admin's dialog.
 
 Built as planned. Server: `service.ts` `noDeadTwin` (team create refused at the address of a broken team connection,
 409 with its id). AI: `connect-service.ts` `another` keeps broken ones as "the same", and a broken key connection of a

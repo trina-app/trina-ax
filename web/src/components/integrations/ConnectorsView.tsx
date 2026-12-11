@@ -132,8 +132,8 @@ export function InitialTile({ name, className }: { name: string; className?: str
 }
 
 /** Two connections in one list with the same name (two "Higgsfield"): each gets one short line under its name, so they
- * are told apart and the right one is opened or deleted. The account the service named, else how it connects and the day
- * it was added. undefined for a name said once. A plain function: a list may be drawn inside a render callback. */
+ * are told apart and the right one is opened or deleted. The account the service named, else how it connects (with a sign-in or a key)
+ * and the day it was added. undefined for a name said once. A plain function: a list may be drawn inside a render callback. */
 export function twinLines(list: readonly Pick<Integration, 'name'>[], t: ReturnType<typeof useT>, locale: ReturnType<typeof useLocale>) {
   const key = (n: string) => n.trim().toLocaleLowerCase()
   const seen = new Map<string, number>()
@@ -142,8 +142,9 @@ export function twinLines(list: readonly Pick<Integration, 'name'>[], t: ReturnT
     if ((seen.get(key(i.name)) ?? 0) < 2) return undefined
     if (i.account) return i.account
     const added = t('connectors.addedOn', { date: formatDate(i.createdAt, locale) })
-    if (i.kind === 'local') return added
-    return `${t(i.auth === 'oauth' ? 'integrations.auth.oauth' : i.auth === 'none' ? 'integrations.auth.none' : 'integrations.auth.key')} · ${added}`
+    // a program, or a service with no sign-in: only the day (never "None · Added …")
+    if (i.kind === 'local' || i.auth === 'none') return added
+    return `${t(i.auth === 'oauth' ? 'integrations.auth.oauth' : 'integrations.auth.key')} · ${added}`
   }
 }
 

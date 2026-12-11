@@ -20,6 +20,12 @@ describe('twinLines', () => {
     expect(line(live)).toContain('로그인')
     expect(line(dead)).not.toBe(line(live))
     expect(line(other)).toBeUndefined()
+    // no sign-in: only the day, never "없음 · …"
+    const open = row({ id: 'e', auth: 'none' })
+    const openLine = twinLines([open, live], t, 'ko')(open)!
+    expect(openLine).toContain('추가')
+    expect(openLine).not.toContain(ko['integrations.auth.none'])
+    expect(openLine).not.toContain('·')
     // the account the service named wins; names match without case or spaces
     const acct = row({ id: 'd', name: ' higgsfield', account: 'dion@example.com' })
     expect(twinLines([acct, live], t, 'ko')(acct)).toBe('dion@example.com')

@@ -392,6 +392,7 @@ export default function AdminIntegrations() {
           startAs={dialog.startAs}
           serverApps={serverApps}
           onClose={() => setDialog(null)}
+          onOpenExisting={(id) => { setDialog(null); setOpen({ kind: 'team', id }) }}
           onSavedTemplate={() => {
             const made = !dialog.template
             setDialog(null)

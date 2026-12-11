@@ -125,6 +125,9 @@ export interface ConnectCard {
   lastProblem: string | null
   /** the person asked to change a working key: a new key that fails its check leaves the old one in place */
   replaceKey: boolean
+  /** a broken team connection set up with this key method, whose card offers the sign-in instead: Connect switches that
+   * same connection to sign-in (until then it is still the one the card showed) */
+  switchFrom?: string | null
 }
 
 type ToolOut = { content: McpContent[]; isError?: boolean; summary: string }
@@ -417,6 +420,7 @@ async function connectServiceRun(exec: TurnExec, args: unknown): Promise<ToolOut
   let card: Extract<TurnRequest, { kind: 'connect_service' }>
   /** the person's own connection a reconnect card is for (the card signs in again or takes a new key for it) */
   let existing: Row | null = null
+  let switchToSignIn: string | null = null
   /** the listed service the AI's name pretends to be at an address that is not its official one (the card says so) */
   let claimed: CatalogService | undefined
   /** the AI's address for a listed service, which the card did not use */
@@ -541,9 +545,10 @@ async function connectServiceRun(exec: TurnExec, args: unknown): Promise<ToolOut
     const { rows, count } = connectRows(db, viewer.id, scope)
     // the whole address (a query can name another instance of a service), as the earlier same-address check did
     // (`another`: the person asked for one more connection of the same service, as Settings allows: a working one does
-    // not count as the same then. One that does not work still does: it is fixed or deleted first, never left beside a
-    // new one under the same name, as two "Higgsfield" rows were in Admin, 2026-12-11)
-    const same = rows.filter((r) => sameAddress(r.url, address) && !(a.data.another && works(r)))
+    // not count as the same then, nor one of the other scope (a member's own beside a team one they cannot fix). One of
+    // this scope that does not work still does: it is fixed first, never left beside a new one under the same name, as
+    // two "Higgsfield" rows were in Admin, 2026-12-11)
+    const same = rows.filter((r) => sameAddress(r.url, address) && !(a.data.another && (works(r) || r.scope !== scope)))
     // a connection is named only to someone who may use it (an admin's team request sees every team connection, not
     // only theirs: one limited to other people is said without its name)
     const usable = (r: Row) => r.scope === 'personal' || mayUse(db, r, viewer.id)
@@ -563,10 +568,14 @@ async function connectServiceRun(exec: TurnExec, args: unknown): Promise<ToolOut
     if (working && replacing) {
       existing = working
       card = { ...reconnectCard(working, why, expiresAt()), ...(keyedAuth(working.auth) ? { replaceKey: true as const } : {}) }
-    } else if (teamBroken && input.data.auth === 'oauth' && keyedAuth(teamBroken.auth)) {
-      // it was set up with a key and the service signs in: its card would only ask for a key again, and a second
-      // connection would leave the broken one beside it. An admin changes it to sign in (Edit) or deletes it in Admin
-      return early(`A team connection "${teamBroken.name}" to this service already exists, set up with a key, and it is not working (${stateOf(teamBroken)}). This service signs in instead. No card was shown and no second connection was made: tell the person that an admin opens "${teamBroken.name}" in ${SCREEN.adminMcp(L)} and either changes how it connects to sign in (Edit) or deletes it, and then asks you again.`, 'already exists')
+    } else if (teamBroken && a.data.another && input.data.auth === 'oauth' && keyedAuth(teamBroken.auth)) {
+      // it was set up with a key, the service signs in, and the person asked for another way in (they passed on its key
+      // card): its card offers the sign-in, and signing in switches that same connection to it (finishCard
+      // connectSecret), never a second one beside it. Without `another` its key card comes first, as before
+      existing = teamBroken
+      switchToSignIn = teamBroken.auth
+      const r = reconnectCard(teamBroken, why, expiresAt())
+      card = { ...r, service: { ...r.service!, auth: 'oauth', authHeader: null } }
     } else if (teamBroken) {
       existing = teamBroken
       card = reconnectCard(teamBroken, why, expiresAt())
@@ -645,7 +654,7 @@ async function connectServiceRun(exec: TurnExec, args: unknown): Promise<ToolOut
     patchStep(exec, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, shownLabel) }))
     return { content: json({ skipped: true, reason: 'a scheduled run: nobody is there to finish a card. Say in the result that the person can ask you to connect it in a chat.' }), summary: `${CONNECT_TOOL} -> skipped (scheduled run)` }
   }
-  return withShown(await cardAndWait(exec, viewer, card, existing, note, shownLabel), card)
+  return withShown(await cardAndWait(exec, viewer, card, existing, note, shownLabel, switchToSignIn), card)
 }
 
 /** Which card this is, as the AI is told it (ConnectCardShown): the same cases the web card shows (web/src/lib/
@@ -669,11 +678,11 @@ function withShown(out: ToolOut, card: Card): ToolOut {
 }
 
 /** The card shown, the wait for the person, and what it came to, for the AI. */
-async function cardAndWait(exec: TurnExec, viewer: Viewer, card: Card, existing: Row | null, note: string | undefined, shownLabel: string): Promise<ToolOut> {
+async function cardAndWait(exec: TurnExec, viewer: Viewer, card: Card, existing: Row | null, note: string | undefined, shownLabel: string, switchFrom: string | null = null): Promise<ToolOut> {
   const { rt } = exec
   const db = rt.db, L = exec.spec.locale
   // a reconnect card is for the person's own connection: another key or sign-in goes to it, and Not now never removes it
-  const kept: ConnectCard = { integrationId: existing?.id ?? null, running: null, changed: false, version: existing?.version ?? null, created: false, lastProblem: null, replaceKey: !!card.replaceKey }
+  const kept: ConnectCard = { integrationId: existing?.id ?? null, running: null, changed: false, version: existing?.version ?? null, created: false, lastProblem: null, replaceKey: !!card.replaceKey, switchFrom }
   exec.connectCards.set(card.requestId, kept)
   // when this call's result cannot reach the AI (the answer is stopped meanwhile): the next message says what the card
   // came to, read from its connection then (chat/earlier-cards.ts)
@@ -721,7 +730,7 @@ async function cardAndWait(exec: TurnExec, viewer: Viewer, card: Card, existing:
   let made = kept.integrationId ? getRow(db, kept.integrationId) : null
   // changed or removed in Settings › Connectors or Admin while the card was open: not the connection the card showed, so not "connected"
   // through it
-  if (kept.integrationId && (!made || (card.target === 'service' && !asShown(made, card)))) { made = null; kept.changed = true }
+  if (kept.integrationId && (!made || (card.target === 'service' && !asShown(made, card, kept)))) { made = null; kept.changed = true }
   // a key change the person closed (or that timed out): nothing changed, the old key still works
   if (kept.replaceKey && !(o.success && o.data.outcome === 'connected')) {
     patchStep(exec, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, shownLabel) }))
@@ -840,7 +849,7 @@ export async function finishCard(ctx: AppContext, exec: TurnExec | undefined, au
     if (made?.last_error) kept.lastProblem = codeOnly(made.last_error)
     // one the person changed in Settings meanwhile (another address, or only a new key) is theirs now: never removed
     // here, and the AI is told it changed
-    if (made && (!asShown(made, card) || made.version !== kept.version)) { kept.integrationId = null; kept.changed = true }
+    if (made && (!asShown(made, card, kept) || made.version !== kept.version)) { kept.integrationId = null; kept.changed = true }
     else if (made && kept.created && made.status !== 'connected' && !(made.auth === 'oauth' && made.secret_enc)) {
       try { await integrationsOf(ctx).remove(viewer, made.id); kept.integrationId = null } catch { /* left in Settings; the AI is told so */ }
     }
@@ -864,9 +873,11 @@ export async function finishCard(ctx: AppContext, exec: TurnExec | undefined, au
 type Card = Extract<TurnRequest, { kind: 'connect_service' }>
 
 /** the row still is what the card showed (address, kind, sign-in, key header): not moved or changed in Settings */
-const asShown = (row: Row, card: Card) => {
+const asShown = (row: Row, card: Card, kept?: Pick<ConnectCard, 'switchFrom'>) => {
   const s = card.service
-  return !!s && row.url === s.url && row.kind === s.kind && row.auth === s.auth && row.auth_header === s.authHeader
+  // a card that switches a key connection to sign-in: before its Connect the row still has its key method
+  const switching = !!kept?.switchFrom && row.auth === kept.switchFrom && s?.auth === 'oauth'
+  return !!s && row.url === s.url && row.kind === s.kind && (switching || (row.auth === s.auth && row.auth_header === s.authHeader))
 }
 
 /**
@@ -883,7 +894,7 @@ function current(ctx: AppContext, card: Card, kept: ConnectCard, L: Locale): Row
   if (!kept.integrationId) return null
   const row = getRow(ctx.db, kept.integrationId)
   // a template card's connection is still the one made from that template
-  if (!row || !asShown(row, card) || (card.template && row.template_id !== card.template.id)) {
+  if (!row || !asShown(row, card, kept) || (card.template && row.template_id !== card.template.id)) {
     kept.integrationId = null
     kept.changed = true
     return fail('conflict', tr('connectChanged', L))
@@ -978,7 +989,11 @@ async function connectSecret(ctx: AppContext, exec: TurnExec, viewer: Viewer, ca
       if (!now || now.version !== mine.version) { kept.integrationId = null; kept.changed = true; return fail('conflict', tr('connectChanged', L)) }
     }
     if (secret !== undefined) v = await svc.update(viewer, mine.id, patch, L)
-    else {
+    else if (kept.switchFrom && mine.auth === kept.switchFrom && s.auth === 'oauth') {
+      // the key connection becomes a sign-in one (its dead key goes, as an Edit of the method does), then the sign-in
+      v = await svc.update(viewer, mine.id, { auth: 'oauth', ...(access && body.access ? { access } : {}) }, L)
+      kept.switchFrom = null
+    } else {
       if (patch.access) await svc.update(viewer, mine.id, patch, L)
       v = s.auth === 'oauth' ? view(ctx.db, getRow(ctx.db, mine.id) ?? mine, viewer, L) : await svc.refresh(viewer, mine.id, L)
     }

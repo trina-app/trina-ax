@@ -2132,6 +2132,7 @@ export const en: Record<MessageKey, string> = {
   "connectors.roomAppNone": "You have no conversation for this yet. Start one with New conversation in Conversations.",
   'connectors.team': "Team",
   'connectors.addedOn': "Added {date}",
+  'integrations.openExisting': "Open that connection",
   'connectors.state.attention': "Needs attention",
   'connectors.setUp': "Set up",
   'connectors.none': "Nothing to connect yet",

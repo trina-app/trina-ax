@@ -379,17 +379,20 @@ export class Integrations {
     // new name, notes and write rule (a different short name asked for makes a new one). Waiting ones do not count
     // toward MAX_PERSONAL, so failed tries never stop someone adding a service; they have a cap of their own, at which a
     // new one replaces the oldest (makeRoom), and the sign-in's callback stops one that would go over MAX_PERSONAL.
-    // Nothing with a stored sign-in or key is reused.
+    // Nothing with a stored sign-in or key is reused. A team connection the same way (an admin who closed the sign-in
+    // window and presses Add again signs in to the one saved before, never a second row of the same name), with the
+    // new "who may use it".
     const personal = scope === 'personal' && !templateId
-    if (personal && input.auth === 'oauth' && !input.oauthClient) {
-      const waiting = this.db.query(`SELECT id FROM integrations WHERE scope = 'personal' AND owner_user_id = ? AND template_id IS NULL AND google_app IS NULL AND ${WAITING}
-        AND oauth_client IS NULL AND oauth_client_enc IS NULL AND kind = ? AND url = ? ORDER BY created_at LIMIT 1`).get(viewer.id, input.kind, normUrl(input.url)) as { id: string } | null
+    if ((personal || scope === 'team') && input.auth === 'oauth' && !input.oauthClient) {
+      const waiting = this.db.query(`SELECT id FROM integrations WHERE scope = ? AND COALESCE(owner_user_id, '') = ? AND template_id IS NULL AND google_app IS NULL AND local_app IS NULL AND ${WAITING}
+        AND oauth_client IS NULL AND oauth_client_enc IS NULL AND kind = ? AND url = ? ORDER BY created_at LIMIT 1`).get(scope, personal ? viewer.id : '', input.kind, normUrl(input.url)) as { id: string } | null
       const again = waiting ? getRow(this.db, waiting.id) : null
       if (again && (input.slug == null || input.slug === again.slug)) {
         const patch: IntegrationPatch = {}
         if (oneLine(input.name) !== again.name) patch.name = input.name
         if (cleanNotes(input.notes) !== again.notes) patch.notes = input.notes ?? null
         if ((input.writePolicy ?? 'ask') !== again.write_policy) patch.writePolicy = input.writePolicy ?? 'ask'
+        if (scope === 'team' && input.access) patch.access = input.access
         return Object.keys(patch).length ? this.update(viewer, again.id, patch, L) : view(this.db, again, viewer, L)
       }
     }
@@ -406,7 +409,6 @@ export class Integrations {
     const split = this.splitAddress(normUrl(input.url), L)
     const url = split.url
     if (obviouslyPrivate(url)) fieldError(L, 'url', 'private_address')
-    if (scope === 'team') this.noDeadTwin(input.kind, url, L)
     const owner = scope === 'personal' ? viewer.id : null
     const slug = this.freeSlug(scope, owner, input.slug ?? null, input.name, input.kind, L)
     if (input.access) this.checkAccess(input.access, L)
@@ -429,6 +431,8 @@ export class Integrations {
       // every check passed: a waiting one may go to make room for this one, in the write's transaction (a write that
       // fails removes nothing)
       if (personal && input.auth === 'oauth') replaced = this.makeRoom(viewer.id, L)
+      // read and written in one transaction: two Adds at once never both pass
+      if (scope === 'team') this.noDeadTwin(input.kind, url, L)
       this.db.query(`INSERT INTO integrations (id, scope, owner_user_id, created_by, kind, name, slug, url, auth, auth_header, secret_enc, key_version, account, notes,
         write_policy, status, last_error, tools_json, tools_updated_at, last_used_at, version, created_at, updated_at, template_id, oauth_client, oauth_client_enc, oauth_client_key_version, url_secret_enc, url_key_version)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'[]',?,?,?,?,?,?,?,?,?,?,?)`)
@@ -1334,8 +1338,11 @@ export class Integrations {
    * one that does not work is refused, naming it, so that one is reconnected or deleted first. A second one beside a
    * working one (another account) is still allowed; the lists then tell the two apart (web ConnectorRow's line). */
   private noDeadTwin(kind: 'mcp' | 'http', url: string, L: Locale) {
-    const dead = (this.db.query(`SELECT id, name, url FROM integrations WHERE scope = 'team' AND google_app IS NULL AND local_app IS NULL
-      AND kind = ? AND status != 'connected' ORDER BY created_at, id`).all(kind) as { id: string; name: string; url: string }[]).find((r) => sameService(r.url, url))
+    // not working: neither connected nor in an error that is only for now (PASSING: a timeout, 429, 5xx), and not one
+    // still waiting for its first sign-in (Add picks that one up above, or it has its own app)
+    const dead = (this.db.query(`SELECT id, name, url, status, last_error FROM integrations WHERE scope = 'team' AND google_app IS NULL AND local_app IS NULL
+      AND kind = ? AND status != 'connected' AND NOT ${WAITING} ORDER BY created_at, id`).all(kind) as { id: string; name: string; url: string; status: string; last_error: string | null }[])
+      .find((r) => !(r.status === 'error' && PASSING.test(r.last_error ?? '')) && sameService(r.url, url))
     if (dead) fail('conflict', say('deadTwin', L, { name: dead.name }), { params: { integrationId: dead.id } })
   }
   private freeSlug(scope: 'personal' | 'team', owner: string | null, wanted: string | null, name: string, kind: 'mcp' | 'http', L: Locale): string {

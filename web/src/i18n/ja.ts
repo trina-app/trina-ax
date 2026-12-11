@@ -2103,6 +2103,7 @@ export const ja: Record<MessageKey, string> = {
   "connectors.roomAppNone": "まだ使えるトークがありません。「トーク」の「新しいトーク」から始めてください。",
   'connectors.team': "チーム",
   'connectors.addedOn': "{date}に追加",
+  'integrations.openExisting': "その接続を開く",
   'connectors.state.attention': "要確認",
   'connectors.setUp': "設定する",
   'connectors.none': "まだ接続できるコネクターがありません",
