@@ -12,6 +12,10 @@
 //   - a withheld answer stays withheld in both places: W's comment never reaches carol, in the room or the chat;
 //   - Trina reads the comments as comments by the chat's shared-audience rule (W's never, X's yes) and never as a room
 //     thread (<room_threads>);
+//   - the security review of #1368: the link is written with the card (its room.message event already says its thread is
+//     the comments, so no reply can come first), a refused reply says why in words; a card with room replies of its own
+//     (sent while the chat was not shared with the project) stays a room thread everywhere; room_read gives no comment
+//     count as a reply count; a comment added or deleted sends the card's new count (room.thread) to those who may read it;
 //   - deletes and removals: a deleted comment leaves the count in the room; a deleted card takes the chip away; a purged
 //     chat clears the link, and the card is a plain card again.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
@@ -20,6 +24,8 @@ import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { roomsOf } from '../../server/src/rooms/service'
 import { setAnswerReads } from '../../server/src/chat/shared-answers'
 import { commentsLinkOf } from '../../server/src/chat/answer-room-threads'
+import { tr } from '../../server/src/chat/i18n'
+import { readRoom } from '../../server/src/rooms/reader'
 
 setDefaultTimeout(120_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -162,11 +168,68 @@ describe('Trina reads only what everyone in the chat sees', () => {
   })
 })
 
+describe('the security review of #1368', () => {
+  test('the card\'s own room.message event already carries the link: bob\'s says its thread is the comments', () => {
+    const ev = ws.bob!.frames.find((f) => f.type === 'room.message' && f.data?.message?.id === cardX)
+    expect(ev?.data.message.answerComments).toBe(true)
+    expect(ev?.data.message.sharedFrom?.comments).toBe('write')
+    // (erin was put in the room after the cards went: her view of the card is checked above, through the room's messages)
+  })
+  test('a refused room reply says why, in words', async () => {
+    budget()
+    const e = await errOf(h.api('bob').call(API.sendRoomMessage, { params: { id: roomId }, body: { body: 'x', threadRootId: cardX, mentions: [], fileIds: [], clientMessageId: cm() } }))
+    const said = JSON.stringify(e.body)
+    expect(['ko', 'en', 'id', 'ja', 'es', 'zh'].some((l) => said.includes(tr('roomAnswerComments', l as 'en')))).toBe(true)
+  })
+  test('a comment added: the card\'s new count to those who may read it (bob), nothing to erin', async () => {
+    for (const u of Object.values(ws)) u.frames.length = 0
+    await comment('alice', '하나 더', answerX)
+    const got = await ws.bob!.next('room.thread', (f) => f.data.rootId === cardX, 10_000)
+    expect(got.data.thread?.replyCount).toBeGreaterThan(0)
+    expect(ws.erin!.frames.some((f) => f.type === 'room.thread' && f.data?.rootId === cardX)).toBe(false)
+    expect(ws.carol!.frames.some((f) => f.type === 'room.thread')).toBe(false)
+  })
+  test('room_read: no comment count as a reply count; it says the talk is in the chat', () => {
+    const text = readRoom(db(), 'alice', 'UTC', { room: roomId }).text
+    const at = text.indexOf(`id="${cardX}"`)
+    expect(at).toBeGreaterThan(-1)
+    const block = text.slice(at, text.indexOf('</room_message>', at))
+    expect(block).toContain('in the comments under it in its chat')
+    expect(block).not.toMatch(/\[thread: \d+ repl/)
+  })
+  test('a card sent while the chat was not shared with the project, with a room reply: a room thread everywhere', async () => {
+    const answerY = (await ask('alice', `another\n${fake({ say: 'option D' })}`)).id
+    const was = (db().query('SELECT shared_at FROM chats WHERE id = ?').get(chatId) as { shared_at: string }).shared_at
+    db().query('UPDATE chats SET shared_at = NULL WHERE id = ?').run(chatId)
+    let cardY = ''
+    try {
+      cardY = await send(answerY)
+      budget()
+      await h.api('alice').call(API.sendRoomMessage, { params: { id: roomId }, body: { body: 'ROOM-REPLY-OLD', threadRootId: cardY, mentions: [], fileIds: [], clientMessageId: cm() } })
+    } finally { db().query('UPDATE chats SET shared_at = ? WHERE id = ?').run(was, chatId) }
+    // shared with the project again: still its own room thread, in the panel, room_read and the counts alike
+    expect(commentsLinkOf(db(), cardY)).toBeNull()
+    const m = (await card('alice', cardY))!
+    expect(m.answerComments).toBeUndefined()
+    expect(m.thread).toMatchObject({ replyCount: 1 })
+    const t = await h.api('alice').call(API.listRoomThread, { params: { id: roomId, messageId: cardY }, query: {} })
+    expect(t.items.map((x) => x.body)).toEqual(['ROOM-REPLY-OLD'])
+    const text = readRoom(db(), 'alice', 'UTC', { room: roomId }).text
+    const at = text.indexOf(`id="${cardY}"`)
+    expect(text.slice(at, text.indexOf('</room_message>', at))).toMatch(/\[thread: 1 reply/)
+    // and the room thread keeps taking replies; no chip in the chat
+    budget()
+    await h.api('bob').call(API.sendRoomMessage, { params: { id: roomId }, body: { body: '네', threadRootId: cardY, mentions: [], fileIds: [], clientMessageId: cm() } })
+    expect((await answerOf('alice', answerY))!.roomThread).toBeUndefined()
+  })
+})
+
 describe('deletes and removals clean up in both places', () => {
   test('a deleted comment: the room\'s count drops with the chat\'s', async () => {
     await h.api('bob').call(API.deletePeopleMessage, { params: { id: chatId, messageId: openComment } })
-    expect((await card('alice', cardX))!.thread).toMatchObject({ replyCount: 1 })
-    expect((await answerOf('alice', answerX))!.comments).toMatchObject({ count: 1 })
+    // (three comments under X by now: bob's, alice's from the room, alice's "하나 더"; bob's deleted)
+    expect((await card('alice', cardX))!.thread).toMatchObject({ replyCount: 2 })
+    expect((await answerOf('alice', answerX))!.comments).toMatchObject({ count: 2 })
     expect(await roomText('alice')).not.toContain(OPEN)
   })
   test('a deleted card: the chat\'s chip goes', async () => {

@@ -95,7 +95,14 @@ export interface SendInput { body: string; replyToId?: string | null; threadRoot
 /** `via`: 'ai' when the AI's post_to_room sent it after the person's yes on its card (chat/post-to-room.ts); absent: the
  * button under an answer. `plain`: post_to_room's own_words, the person's own message with no AI-answer quote (no
  * answer_at; checked and audited as a share). `openedDm`: the post made the 1:1 chat (audited as a flag, nobody named). */
-export interface SharedAnswerMark { at: number; cut: boolean; people: number; confirmed?: boolean; scope: string; via?: 'ai'; plain?: boolean; openedDm?: boolean }
+export interface SharedAnswerMark {
+  at: number; cut: boolean; people: number; confirmed?: boolean; scope: string; via?: 'ai'; plain?: boolean; openedDm?: boolean
+  /** "대화방에 보내기" from a finished answer (chat/answer-share.ts shareAnswerToRoom): the chat and the answer it came from,
+   * written with the message in its own transaction (migration 490's columns), so nobody ever sees the card, or replies
+   * to it, before its link is there (security review of #1368: a card whose thread is its answer's comments,
+   * chat/answer-room-threads.ts). A timeline message only. */
+  from?: { chatId: string; messageId: string }
+}
 /** Nobody: what everyone who sees a message without being in it or following anything sees (one copy for most members). */
 const NOBODY: MemberRow = { room_id: '', user_id: '', joined_at: '', last_read_seq: 0, visible_from_seq: 0, history_from_seq: 0, muted: 0, notify_level: null, hidden_at: null }
 
@@ -813,7 +820,7 @@ export class Rooms {
       if (!root) fail('validation', undefined, { fields: { 'body.threadRootId': 'not a message of this room to answer in a thread' } })
       // an answer card whose thread is its answer's comments in the chat (chat/answer-room-threads.ts, option D step 2)
       // holds no replies of its own: a comment goes through the chat (its audience, its withheld answers, Trina's rule)
-      if (commentsLinkOf(this.db, root!.id)) fail('conflict', undefined, { params: { reason: 'answer_comments' } })
+      if (commentsLinkOf(this.db, root!.id)) fail('conflict', tr('roomAnswerComments', o.locale ?? DEFAULT_LOCALE), { params: { reason: 'answer_comments' } })
     }
     if (answer && (b.replyToId || b.alsoInRoom || answer.at < 0 || answer.at > b.body.length)) fail('validation')
     const mentions = mayMention ? this.validMentions(roomId, userId, b.mentions, aiPost) : []
@@ -843,6 +850,8 @@ export class Rooms {
       this.db.query(`INSERT INTO room_messages (id, room_id, seq, author_kind, author_id, visibility, body, reply_to_id, mentions, client_id, created_at, thread_root_id, thread_root_seq, also_in_room, mentions_all, answer_at, answer_cut, source_scope, link_previews)
         VALUES (?, ?, ?, 'user', ?, 'room', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, roomId, seq, userId, b.body, b.replyToId ?? null, JSON.stringify(mentions), b.clientMessageId, now, root?.id ?? null, root?.seq ?? null, root && b.alsoInRoom ? 1 : 0,
         b.mentionsAll && mayMention ? 1 : 0, answer && !answer.plain ? answer.at : null, answer?.cut && !answer.plain ? 1 : 0, answer ? answer.scope : carried ?? null, writeStored({ snapshots }))
+      // where a shared answer came from, in the same step as the message (a reply in a thread starts none)
+      if (answer?.from && !root) this.db.query('UPDATE room_messages SET shared_chat_id = ?, shared_message_id = ? WHERE id = ?').run(answer.from.chatId, answer.from.messageId, id)
       // an answer of my own AI chat: audited without its content or anyone's name; a DM's or group chat's id would let
       // admins see who talks to whom, so only its kind (store.ts roomAuditRef)
       if (answer) audit(this.db, { actor: userId, action: 'room.answer_share', target: id, detail: { ...roomAuditRef(room), people: answer.people, confirmed: answer.confirmed ?? answer.people > 0, cut: answer.cut, files: fileIds.length, ...(answer.via ? { via: answer.via } : {}), ...(answer.plain ? { ownWords: true } : {}), ...(answer.openedDm ? { openedDm: true } : {}), ...(mentions.length ? { mentions: mentions.length } : {}), ...(b.mentionsAll && aiPost ? { mentionsAll: true } : {}) } })

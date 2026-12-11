@@ -60,7 +60,8 @@ export function commentLinks(db: Database, ids: readonly string[]): Map<string, 
   if (!ids.length) return out
   const rows = db.query(`SELECT m.id, m.room_id, m.shared_chat_id c, m.shared_message_id a, ch.project_id, ch.shared_at, ch.people_shared_at
     FROM room_messages m JOIN chats ch ON ch.id = m.shared_chat_id JOIN messages am ON am.id = m.shared_message_id AND am.chat_id = ch.id AND am.role = 'assistant'
-    WHERE m.id IN (SELECT value FROM json_each(?)) AND m.thread_root_id IS NULL AND ch.project_id IS NOT NULL`).all(JSON.stringify(ids)) as { id: string; room_id: string; c: string; a: string; project_id: string; shared_at: string | null; people_shared_at: string | null }[]
+    WHERE m.id IN (SELECT value FROM json_each(?)) AND m.thread_root_id IS NULL AND ch.project_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM room_messages r WHERE r.thread_root_id = m.id)`).all(JSON.stringify(ids)) as { id: string; room_id: string; c: string; a: string; project_id: string; shared_at: string | null; people_shared_at: string | null }[]
   const roomOf = new Map<string, string | null>()
   for (const r of rows) {
     if (!isSharedRow(r)) continue
@@ -69,6 +70,9 @@ export function commentLinks(db: Database, ids: readonly string[]): Map<string, 
   }
   return out
 }
+// (a card with replies of its own in the room, sent while its chat was not yet shared with the project, stays a room
+// thread everywhere: the panel, the search, the export and room_read all show those replies, never half of each;
+// security review of #1368. From the send on, a card of a shared project chat gets no room reply: Rooms.send refuses it)
 /** commentLinks for one room message */
 export const commentsLinkOf = (db: Database, roomMessageId: string): { chatId: string; answerId: string } | null => commentLinks(db, [roomMessageId]).get(roomMessageId) ?? null
 
@@ -200,6 +204,25 @@ export function sharedFromFor(ctx: AppContext, ids: readonly string[], viewer: s
   return out
 }
 
+/** A comment under `answerId` was added or deleted (chat/people-messages.ts fanOut): each card of it whose thread is these
+ * comments gets its new count, as a room.thread event, for each room member who may read them (anyone else: nothing,
+ * as the room's messages give them nothing). Never throws. */
+export function commentsChanged(ctx: AppContext, chatId: string, answerId: string): void {
+  try {
+    const ids = (ctx.db.query('SELECT id, room_id FROM room_messages WHERE shared_chat_id = ? AND shared_message_id = ? AND thread_root_id IS NULL AND deleted_at IS NULL').all(chatId, answerId) as { id: string; room_id: string }[])
+    const unified = commentLinks(ctx.db, ids.map((x) => x.id))
+    const rt = getChatRuntime(ctx)
+    for (const card of ids) {
+      if (!unified.has(card.id)) continue
+      for (const m of ctx.db.query('SELECT user_id FROM room_members WHERE room_id = ?').all(card.room_id) as { user_id: string }[]) {
+        const c = commentsAccess(ctx, chatId, answerId, m.user_id)
+        if (!c) continue
+        rt.hub.publish(m.user_id, { type: 'room.thread', data: { roomId: card.room_id, rootId: card.id, thread: c.thread ?? null } })
+      }
+    }
+  } catch (e) { ctx.log.warn('comment count for the room skipped', { err: e }) }
+}
+
 /** May `viewer` read the comments under this answer (the chat's own gates: chatFor 'view', the answer not withheld from
  * them), and write one now ('continue'): null when not. With their summary as a room thread line (none without any). */
 function commentsAccess(ctx: AppContext, chatId: string, answerId: string, viewer: string): { access: 'read' | 'write'; thread?: RoomThreadSummary } | null {
@@ -217,9 +240,4 @@ function commentsAccess(ctx: AppContext, chatId: string, answerId: string, viewe
   } catch {
     return null
   }
-}
-
-/** The send recorded the link (chat/answer-share.ts): the message came from this answer of this chat */
-export function linkAnswerMessage(ctx: AppContext, roomMessageId: string, chatId: string, answerId: string): void {
-  ctx.db.query('UPDATE room_messages SET shared_chat_id = ?, shared_message_id = ? WHERE id = ? AND thread_root_id IS NULL').run(chatId, answerId, roomMessageId)
 }

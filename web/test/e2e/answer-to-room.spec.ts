@@ -222,10 +222,17 @@ for (const [label, size] of [['1440', { width: 1440, height: 900 }], ['390', { w
         await page.reload()
         await expect(answer).toBeVisible()
       } else {
-        await answer.hover()
-        await answer.getByRole('button', { name: '더 보기' }).click()
-        await page.getByTestId('answer-sheet-share').click()
+        // (the hover bar and its menu redraw while the chat's comment and room reads land: open it again until the item
+        // is pressed and the dialog is up; a detached item is retried, never pressed twice once the dialog is there)
         const dialog = page.getByRole('dialog', { name: '대화에 보내기' })
+        await expect(async () => {
+          if (await dialog.isVisible()) return
+          await page.keyboard.press('Escape')
+          await answer.hover()
+          await answer.getByRole('button', { name: '더 보기' }).click({ timeout: 2_000 })
+          await page.getByTestId('answer-sheet-share').click({ timeout: 2_000 })
+          await expect(dialog).toBeVisible({ timeout: 2_000 })
+        }).toPass({ timeout: 20_000 })
         await dialog.getByTestId('share-room-option').filter({ hasText: '런칭' }).click()
         await dialog.getByTestId('share-room-send').click()
         await expect(dialog).toHaveCount(0)

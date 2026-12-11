@@ -18,7 +18,12 @@
   no replies of its own there.
 - **Rule, which cards:** a timeline message sent with "대화방에 보내기" from an answer of a chat shared with its
   project, to that project's room (`commentLinks`, read at every use: a chat no longer shared, or moved, stops at once).
-  Any other link (a private chat, a plain shared chat, another room) keeps its own room thread as before.
+  Any other link (a private chat, a plain shared chat, another room) keeps its own room thread as before. So does a card
+  that has room replies of its own (sent while its chat was not yet shared with the project): the panel, the room search,
+  the export and room_read all show those replies, never half of each (security review of #1368).
+- **Rule, the link is written with the card:** the send writes `shared_chat_id` / `shared_message_id` in the card's own
+  insert (Rooms.send, `SharedAnswerMark.from`), so the room's event already says its thread is the comments and no room
+  reply can come before the link (review of #1368: the link used to be written after the send).
 - **Rule, who sees what (the stricter of the two, per viewer):**
   - In the room, every viewer of the card gets `answerComments`. Only a viewer who may also read the comments in the
     chat (opens the chat, the answer not withheld from them) gets `sharedFrom.comments` (`write` while they may comment)
@@ -26,7 +31,11 @@
   - A room member who does not see the chat, or from whom the answer is withheld: the card alone, a line that the talk is
     in the chat, no box, no count, no chat id.
   - A chat viewer who is not in the room: the comments as in step 1. No room, no root (no chip).
-  - A reply to such a card through the rooms API is refused (409 `answer_comments`), so no room-only replies exist.
+  - A reply to such a card through the rooms API is refused (409 `answer_comments`, in words: "this answer's talk is in its
+    comments"), so no room-only replies exist.
+  - The card's count follows the comments live: a comment added or deleted sends `room.thread` with the new count to each
+    room member who may read them, nobody else.
+  - room_read (the AI reading the room) gives no count for such a card, only that its talk is in the chat's comments.
 - **Rule, Trina:** she reads these as comments (`peopleForPrompt`: in a shared chat only comments under answers every
   viewer sees), never as a `<room_threads>` block. #1368's audience rule stays for every other link.
 - **Rule, the chat:** no line of its own under the answer: "댓글 N개" covers it. The comment panel's head has a
@@ -39,8 +48,7 @@
 - **Rule, cleanup:** a deleted comment is a stub in both places (one row). A deleted card takes the chip away. A chat or
   an answer deleted for good clears the link (migration 490's triggers), and the card is a plain card. Someone taken out of
   the project leaves both the chat and the room.
-- **Left out:** a live count on the room's timeline card (it is read when the room's messages load); room notices for
-  comments (they notify by the chat's rules); the room search and the room side chat's reading of a thread (they do not
+- **Left out:** room notices for comments (they notify by the chat's rules); the room search and the room side chat's reading of a thread (they do not
   see comments: stricter).
 - **Tests:** `tests/security/answer-comments-room-thread.test.ts` (per viewer, withheld, Trina, the 409, deletes and
   removals), `tests/security/answer-room-thread.test.ts`, `web/test/unit/answer-room-thread.test.tsx`,

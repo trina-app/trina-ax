@@ -44,6 +44,7 @@ import { tr } from './i18n'
 import { confidentialChat } from '../safe-ops/confidential'
 import { noteChatWriter } from './solo-chat'
 import { attachmentLines } from './attachment-lines'
+import { commentsChanged } from './answer-room-threads'
 
 export interface PeopleRow extends ReplyCols {
   id: string; chat_id: string; author_id: string | null; content: string; mentions: string; client_id: string | null
@@ -236,6 +237,8 @@ function fanOut(rt: ChatRuntime, row: ChatRow, r: PeopleRow, change: 'created' |
     const notice = notices?.get(uid)
     rt.hub.publish(uid, { type: 'chat.people', data: { chatId: row.id, change, message: msg, ...(notice ? { notice } : {}) } })
   }
+  // the answer's card in its project's room, whose thread is these comments: its count for those who may read them
+  if (r.answer_id && change !== 'edited') commentsChanged(rt.ctx, row.id, r.answer_id)
 }
 
 /** What a send's files need from the route (routes/chats.ts, the same steps as a message to Trina in this chat): `pick`
