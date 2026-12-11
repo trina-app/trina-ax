@@ -59,7 +59,8 @@ async function openChat(page: Page, chatId: string) {
 }
 async function openShare(page: Page, chatId: string) {
   await openChat(page, chatId)
-  await page.getByTestId('chat-share').click()
+  // (a phone's group chat has no Share icon: its faces open the same dialog, plan *-chat-header-faces.md)
+  await (isPhone(page) ? page.getByTestId('chat-share').or(page.getByTestId('chat-header-open')) : page.getByTestId('chat-share')).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByTestId('chat-share-dialog')).toBeVisible()
   return dialog

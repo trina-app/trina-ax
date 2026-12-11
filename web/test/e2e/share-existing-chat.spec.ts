@@ -98,8 +98,8 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await expect(page.getByTestId('chat-private')).toHaveCount(0)
       // a group chat: no who-sees line under the box (docs/decisions/20261210-group-chat-no-who-sees-line.md)
       await expect(page.getByText('2명이 이 채팅을 볼 수 있어요.')).toHaveCount(0)
-      // shared now: no move in the menu (and no Share there: it is the header's button)
-      await page.getByTestId('chat-menu').click()
+      // shared now: no move in the menu (and no Share there: it is the header's button; a phone: the ⋯)
+      await page.getByTestId(vp.phone ? 'chat-more' : 'chat-menu').click()
       await expect(page.getByTestId('chat-project-move')).toHaveCount(0)
       await page.keyboard.press('Escape')
 

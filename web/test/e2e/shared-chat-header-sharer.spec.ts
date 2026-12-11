@@ -95,8 +95,9 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
         const byBox = (await by.boundingBox())!
         expect(Math.abs(byBox.y + byBox.height / 2 - (titleBox.y + titleBox.height / 2))).toBeLessThan(4)
       }
-      // nothing in the header names anyone else
-      await expect(b.getByTestId('chat-bar')).not.toContainText('Bob')
+      // the header's words name nobody but who shared it (the faces' label names who sees it, for a screen reader)
+      await expect(b.getByTestId('chat-title')).not.toContainText('Bob')
+      if (!vp.phone) await expect(b.getByTestId('chat-shared-by')).not.toContainText('Bob')
       // the title still opens its menu (a phone: the ⋯)
       await b.getByTestId(vp.phone ? 'chat-more' : 'chat-menu').click()
       await expect(b.getByTestId('chat-copy-link')).toBeVisible()
