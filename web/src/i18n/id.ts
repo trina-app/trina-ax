@@ -7278,7 +7278,7 @@ export const id: Record<MessageKey, string> = {
   "rail.showList": "Tampilkan daftar",
   "rail.aiWaiting": "{ai} menunggu jawaban Anda",
   "rail.searchChats": "Cari percakapan",
-  "rail.unreadRooms": "{n} percakapan belum dibaca",
+  "rail.unreadRooms": "{n} pesan belum dibaca",
   "rail.unreadProjects": "{n} proyek dengan sebutan atau pesan belum dibaca",
   "rail.pickConversation": "Pilih percakapan dari daftar, atau mulai yang baru dengan +.",
   "rail.pickConversationOnly": "Pilih percakapan dari daftar.",

@@ -7280,7 +7280,7 @@ export const en: Record<MessageKey, string> = {
   "rail.showList": "Show list",
   "rail.aiWaiting": "{ai} is waiting for your answer",
   "rail.searchChats": "Search conversations",
-  "rail.unreadRooms": "{n, plural, one {# conversation with unread messages} other {# conversations with unread messages}}",
+  "rail.unreadRooms": "{n, plural, one {# unread message} other {# unread messages}}",
   "rail.unreadProjects": "{n, plural, one {# project with unread mentions or messages} other {# projects with unread mentions or messages}}",
   "rail.pickConversation": "Pick a conversation from the list, or start a new one with +.",
   "rail.pickConversationOnly": "Pick a conversation from the list.",

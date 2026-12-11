@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-11 09:44
 - Branch: `fix/app-badge-count`
-- Status: in progress
+- Status: done
 - Where: `shared/src/api/attention.ts`, `web/src/components/rail/`. Why: the icon's count and the in-app marks are one
   shared rule (see docs/REPOSITORY-RULES.md)
 - Version impact: patch. A counting fix on existing marks; no API, data or setting changes.
@@ -67,4 +67,7 @@ phone tabs and session markers, `tests/unit/push-badge.test.ts`.
 
 ## Result
 
-(filled in at the end)
+Built as planned. `roomsCount` in `shared/src/api/attention.ts` is the rooms' part of n; `attentionCount` returns it as
+`rooms`; `chatsMark` shows it. The 대화방 mark and the icon now agree for rooms (unit test: a DM with 10, a group chat
+with 3 and a channel that mentions me give 14 on both). The decision file is
+[20261211-rooms-mark-counts-like-icon](../../decisions/20261211-rooms-mark-counts-like-icon.md).
