@@ -169,6 +169,9 @@ export interface Page {
   label: string
   items: Item[]
   notes: string[]
+  /** a page off the 1920 × 1080 grid (a dashboard's narrow page, templates/b1.ts layoutBoardNarrow): its width and
+   * height in the same px. Only the preview's markup draws such a page (html.ts slideMarkup); never PowerPoint or PDF */
+  size?: { w: number; h: number }
 }
 /** What a template's layout gives the renderers: the pages in order. A template's own result (the deck's DeckOut)
  * carries more beside them. */
