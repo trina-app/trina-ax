@@ -6728,7 +6728,7 @@ export const ko = {
   "notifications.event.skills.merge_waiting": "합칠 스킬 확인하기",
   "notifications.event.skills.merge_waitingN": "합칠 스킬 {n}개 확인하기",
   // "대화방에 보내기" (components/chat/ShareToRoom.tsx): an answer of my own AI chat sent to a room
-  "chat.shareToRoom": "대화에 보내기",
+  "chat.shareToRoom": "대화방에 보내기",
   "chat.shareBlocked.teamConfidential": "팀 설정으로 모든 채팅이 기밀이라 공유할 수 없어요",
   "chat.shareBlocked.confidential": "기밀 채팅이라 공유할 수 없어요",
   "chat.shareBlocked.schedule": "예약 작업 채팅이라 공유할 수 없어요",
@@ -8823,6 +8823,8 @@ export const ko = {
   "chat.group.notifyDefault": "기본값",
   "chat.group.reply": "답장",
   "chat.comments.count": "댓글 {n}개",
+  // "이 채팅의 댓글": under an answer's two newest comments, the rest; a click opens that answer's comments
+  "chat.comments.more": "댓글 {n}개 더 보기",
   "chat.comments.new": "새 댓글 {n}",
   "chat.comments.add": "댓글 달기",
   "chat.comments.title": "댓글",

@@ -8826,6 +8826,8 @@ export const en: Record<MessageKey, string> = {
   "chat.group.notifyDefault": "Default",
   "chat.group.reply": "Reply",
   "chat.comments.count": "{n, plural, one {# comment} other {# comments}}",
+  // "이 채팅의 댓글": under an answer's two newest comments, the rest; a click opens that answer's comments
+  "chat.comments.more": "{n, plural, one {# more comment} other {# more comments}}",
   "chat.comments.new": "{n} new",
   "chat.comments.add": "Comment",
   "chat.comments.title": "Comments",
