@@ -7244,7 +7244,7 @@ export const ja: Record<MessageKey, string> = {
   "rail.searchChats": "トークを検索",
   "rail.unreadRooms": "{n, plural, one {未読メッセージ#件} other {未読メッセージ#件}}",
   "rail.unreadProjects": "{n, plural, one {未読のメンション・メッセージがあるプロジェクト#件} other {未読のメンション・メッセージがあるプロジェクト#件}}",
-  "rail.pickConversation": "リストからトークを選ぶか、+ で新しいトークを始めてください。",
+  "rail.pickConversation": "リストからトークを選ぶか、+「{button}」で新しいトークを始めてください。",
   "rail.pickConversationOnly": "一覧からトークを選んでください。",
   "trinaList.folders": "フォルダ",
   "trinaList.onlyYou": "自分だけに表示",

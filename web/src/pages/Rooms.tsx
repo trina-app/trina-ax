@@ -91,7 +91,7 @@ export default function Rooms() {
     return (
       <div className="flex h-full flex-col overflow-y-auto" data-testid="rooms-page" data-rail="">
         <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col">
-          <p className="px-6 pt-24 pb-8 text-center text-sm text-muted" data-testid="rooms-pick">{t(canStart ? 'rail.pickConversation' : 'rail.pickConversationOnly')}</p>
+          <p className="px-6 pt-24 pb-8 text-center text-sm text-muted" data-testid="rooms-pick">{canStart ? t('rail.pickConversation', { button: t('rooms.newChat') }) : t('rail.pickConversationOnly')}</p>
           {hidden.length > 0 && <HiddenRooms rooms={hidden} />}
         </div>
         {/* /rooms?new=1 (a link that asks for a new conversation) opens the people list here too */}
