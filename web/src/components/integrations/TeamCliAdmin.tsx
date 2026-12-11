@@ -284,7 +284,8 @@ export function TeamCliToolPage({ cli, x, groups, users, me }: { cli: TeamCli; x
       logo={cliLogo(x.id)} name={x.name} byLine={t(cliLine(x.id))} tools={[]} actions={<StateLine x={x} off={!!unavailable} />}
       status={<>
         {unavailable && <p className="text-sm text-warn" role="note" data-testid="team-cli-unavailable">{t(UNAVAILABLE[unavailable])}</p>}
-        {x.state === 'failed' && <p className="text-sm text-warn" role="note" data-testid="team-cli-failed">{t('teamCli.failedLine')}{x.error && <span className="mt-1 block font-mono text-xs break-words text-muted">{x.error}</span>}</p>}
+        {/* "Try again" only where it can run: a server that cannot run tools says why above, and the error alone here */}
+        {x.state === 'failed' && <p className="text-sm text-warn" role="note" data-testid="team-cli-failed">{!unavailable && t('teamCli.failedLine')}{x.error && <span className={`block font-mono text-xs break-words text-muted ${unavailable ? '' : 'mt-1'}`}>{x.error}</span>}</p>}
         {error && <p role="alert" className="text-sm text-danger" data-testid="team-cli-error">{error}</p>}
       </>}>
       <div className="border-t border-line" data-testid="team-cli-settings">
