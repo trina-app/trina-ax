@@ -179,7 +179,8 @@ export const SharedFileDownloadQuery = z.object({ disposition: z.enum(['inline',
 /** GET /api/files/shared/:id/list: one level of a shared folder. `sub`: the folder inside it to list ('' = the shared
  * folder itself); `cursor`: the `next` of the page before. */
 export const SharedFolderQuery = z.object({ sub: FolderSub.default(''), cursor: z.string().max(400).optional(), limit: z.coerce.number().int().min(1).max(FOLDER_LIST_PAGE).default(FOLDER_LIST_PAGE) })
-export const SharedFolderItem = z.object({ name: z.string(), dir: z.boolean(), size: z.number().int().min(0).nullable(), modifiedAt: z.string(), mime: z.string().nullable() })
+/** `artifact`: the file is an artifact; it opens in its viewer at /a/<artifact> (never as a raw file through the share) */
+export const SharedFolderItem = z.object({ name: z.string(), dir: z.boolean(), size: z.number().int().min(0).nullable(), modifiedAt: z.string(), mime: z.string().nullable(), artifact: z.string().optional() })
 export type SharedFolderItem = z.infer<typeof SharedFolderItem>
 export const SharedFolderList = z.object({
   /** from the shared folder down to `sub`: names only, never anything above the shared folder */
@@ -193,7 +194,7 @@ export const SharedFolderList = z.object({
 export type SharedFolderList = z.infer<typeof SharedFolderList>
 /** GET /api/files/shared/:id/entry: one file inside a shared folder (the file view of the link page). */
 export const SharedFolderEntryQuery = z.object({ sub: FolderSub.min(1) })
-export const SharedFolderEntry = z.object({ name: z.string(), size: z.number().int().min(0), mime: z.string().nullable() })
+export const SharedFolderEntry = z.object({ name: z.string(), size: z.number().int().min(0), mime: z.string().nullable(), artifact: z.string().optional() })
 export type SharedFolderEntry = z.infer<typeof SharedFolderEntry>
 export const FileAccessRequestBody = z.object({ message: z.string().max(FILE_REQUEST_NOTE_MAX).optional() }).strict()
 export const FileAccessRequestResult = z.object({ status: z.enum(['sent', 'already']), askedAt: z.string() })
