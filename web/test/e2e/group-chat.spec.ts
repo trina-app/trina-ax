@@ -70,8 +70,9 @@ async function openComments(page: Page, answer: Locator, phone: boolean) {
     await page.waitForTimeout(650)
     await answer.locator('p').first().dispatchEvent('pointerup', at)
     await page.waitForTimeout(450)
-    // the sheet in the mockup's words: 댓글 달기 · 복사 · 다시 만들기 (QA 12-11)
-    await expect(page.getByRole('menuitem')).toHaveText(['댓글 달기', '복사', '다시 만들기'])
+    // the private chat's sheet with 댓글 달기 first (docs/decisions/20261211-one-chat-stream.md)
+    await expect(page.getByRole('menuitem').first()).toHaveText('댓글 달기')
+    await expect(page.getByTestId('side-answer-copy')).toBeVisible()
     await shot(page, 'comments-390-sheet')
     await page.getByTestId('answer-sheet-comment').click()
   } else {
@@ -99,6 +100,15 @@ for (const [label, size] of [['1440', { width: 1440, height: 900 }], ['390', { w
       expect((await asked).postDataJSON()).toMatchObject({ content: '견적서 요약해 줘' })
       await expect(page.getByTestId('assistant-message')).toHaveCount(2, { timeout: 20_000 })
       await expect(page.getByTestId('people-message')).toHaveCount(0)
+      // one stream in every chat (docs/decisions/20261211-one-chat-stream.md): my question is the private chat's bubble on
+      // the right with no name; Trina's answer has the private chat's row; no rooms' runs here
+      await expect(page.getByTestId('room-run')).toHaveCount(0)
+      await expect(page.getByTestId('message-hover-bar')).toHaveCount(0)
+      const myQ = page.getByTestId('user-message').last()
+      await expect(myQ).toHaveClass(/\bitems-end\b/)
+      await expect(myQ.getByTestId('user-text')).toHaveClass(/\bbg-bubble\b/)
+      await expect(myQ.getByTestId('message-author')).toHaveCount(0)
+      await expect(page.getByTestId('assistant-message').last().getByTestId('answer-actions')).toBeVisible()
       // a comment under the first answer, with "@Bob"
       const answer = page.locator(`[data-message-id="${answerId}"]`)
       await openComments(page, answer, phone)
