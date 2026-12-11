@@ -2,6 +2,7 @@
 // the AI is given they keep their names (shared/, groups/, projects/, skills/, users/); the screen shows these words,
 // and the AI's instructions name them next to each folder so it knows what a person means by "전사 공유" or "부서".
 import type { Locale } from './api/common'
+import { enPossessive } from './en-possessive'
 
 type T = Record<Locale, string>
 
@@ -31,7 +32,7 @@ export const OWN_FILES_LABEL = { ko: '내 파일', en: 'My files', id: 'File say
 export const PERSON_FOLDER_LABEL = { en: "{name}'s folder", ko: '{name} 님 폴더', id: 'folder {name}', ja: '{name}さんのフォルダー', es: 'la carpeta de {name}', zh: '{name}的文件夹' } as const satisfies T
 /** That folder in words, in this language: "김민지 님 폴더" */
 export function personFolderLabel(name: string, locale: Locale): string {
-  return (PERSON_FOLDER_LABEL[locale] ?? PERSON_FOLDER_LABEL.en).replace('{name}', () => name)
+  return enPossessive(PERSON_FOLDER_LABEL[locale] ?? PERSON_FOLDER_LABEL.en, { name }).replace('{name}', () => name)
 }
 
 /** Which of the two names the person's own folder has: the server and the web app both set "files" at start
