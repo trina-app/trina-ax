@@ -9,15 +9,18 @@
 // `npm ci --ignore-scripts` never runs an install script, and `npm audit signatures` checks the registry signatures and
 // provenance attestations of what it installed. Finally `<tool> --version` runs once in a run with no network.
 //
-// Where runs are an account of their own (axrun, docs/decisions/20261202-devenv-run-account.md), mycel-ctl devenv-acl
-// must learn team-tools/.staging (write) and team-tools/<id> (read) before this works on the systemd path; the files a
-// run account wrote are then copied, not renamed, into place. That is part of the run path (PR 2); the Docker direct
-// path runs as the server account and needs neither.
+// Where runs are an account of their own (axrun, docs/decisions/20261202-devenv-run-account.md), root's pass (mycel-ctl
+// devenv-acl) gives that account an install's team-tools/.staging/<name> (write; the smoke run only reads it) and an
+// installed team-tools/<id>/<version> (read), and each run's host folder devenv/tr/<runId>/h (its output and exit
+// files) from its arguments file. What the run account wrote is then copied, not renamed, into a new folder of the
+// server account's (copyCheckedTree: the same checks again while it copies), so no file of the installed tool is the
+// run account's or carries its ACL entry. The Docker direct path runs as the server account and renames as before.
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { DENIED_NAMES, DENIED_RANGES, devenvPaths, devPlatform, hostLists, RUN_ID_RE, serverFilesOutsideBase, SRT_PATHS, type DevPlatform, type ScopeLimits } from '../srt/config'
-import type { SrtSystem } from '../srt/system'
+import { readOwnText, rmTreeHeld } from '../srt/held'
+import { runsAsOwnAccount, type SrtSystem } from '../srt/system'
 import { catalogEntry, LOCKS_DIR, pinOf, type CatalogEntry, type Pin, type ToolPlatform } from './catalog'
 
 /** at most this much unpacked per installed version (InstallContext.maxToolBytes overrides it) */
@@ -184,6 +187,66 @@ export function verifyStaging(e: CatalogEntry, pin: Pin, platform: ToolPlatform,
   return { dir: staging, bytes }
 }
 
+/** Copies a checked tree `from` into the new folder `to` (which must not exist), as the account running this: folders
+ * 0755, files 0644 or 0755, links as they are (checkTree let only links inside the tree through). The tree may belong to
+ * another account that could still change it (an install run of the run account), so every check of checkTree holds
+ * again for what is actually copied: each entry is read with lstat and opened with O_NOFOLLOW, a file must stay the
+ * regular file lstat saw (same inode), no setuid or setgid bit, no link out of the tree, nothing but files, folders and
+ * links, and at most maxBytes in all. Throws, leaving `to` removed, on the first problem. Returns the bytes copied. */
+export function copyCheckedTree(from: string, to: string, maxBytes: number = MAX_TOOL_BYTES): number {
+  const real = fs.realpathSync(from)
+  let bytes = 0
+  const bad = (p: string, why: string) => new Error(`the installed files are not safe to keep: ${path.relative(real, p) || '.'}: ${why}`)
+  const C = fs.constants
+  const copyFile = (src: string, dst: string, st: fs.Stats) => {
+    const fd = fs.openSync(src, C.O_RDONLY | C.O_NOFOLLOW | C.O_NONBLOCK)
+    try {
+      const f = fs.fstatSync(fd)
+      if (!f.isFile() || f.ino !== st.ino || f.dev !== st.dev) throw bad(src, 'changed while it was copied')
+      if (f.mode & 0o6000) throw bad(src, 'a setuid or setgid bit')
+      const out = fs.openSync(dst, C.O_WRONLY | C.O_CREAT | C.O_EXCL | C.O_NOFOLLOW, f.mode & 0o111 ? 0o755 : 0o644)
+      try {
+        const buf = Buffer.alloc(1 << 20)
+        for (;;) {
+          const n = fs.readSync(fd, buf, 0, buf.length, null)
+          if (n <= 0) break
+          bytes += n
+          if (bytes > maxBytes) throw bad(src, `over ${Math.round(maxBytes / (1 << 20))} MB unpacked`)
+          let off = 0
+          while (off < n) off += fs.writeSync(out, buf, off, n - off)
+        }
+      } finally { fs.closeSync(out) }
+      fs.chmodSync(dst, f.mode & 0o111 ? 0o755 : 0o644)
+    } finally { fs.closeSync(fd) }
+  }
+  const walk = (src: string, dst: string) => {
+    fs.mkdirSync(dst, { mode: 0o755 })
+    fs.chmodSync(dst, 0o755)
+    for (const name of fs.readdirSync(src)) {
+      const p = path.join(src, name), q = path.join(dst, name)
+      const st = fs.lstatSync(p)
+      if (st.isSymbolicLink()) {
+        const target = fs.readlinkSync(p)
+        const at = path.resolve(path.dirname(p), target)
+        if (path.isAbsolute(target) || !(at === real || at.startsWith(real + path.sep))) throw bad(p, `a link out of the tree (${target})`)
+        fs.symlinkSync(target, q)
+        continue
+      }
+      if (st.mode & 0o6000) throw bad(p, 'a setuid or setgid bit')
+      if (st.isDirectory()) { walk(p, q); continue }
+      if (!st.isFile()) throw bad(p, 'not a file, folder or link')
+      copyFile(p, q, st)
+    }
+  }
+  try {
+    walk(real, to)
+  } catch (e) {
+    fs.rmSync(to, { recursive: true, force: true })
+    throw e
+  }
+  return bytes
+}
+
 /** Makes the tree read-only for everyone but its owner (the server account): folders 0755, files 0644 or 0755. */
 export function sealTree(root: string) {
   const walk = (p: string) => {
@@ -208,6 +271,9 @@ export interface InstallContext {
   runId?: () => string
   maxToolBytes?: number
   maxAllBytes?: number
+  /** copy the checked stage into place instead of renaming it (default: runs are an account of their own, whose files
+   * the stage then is; runsAsOwnAccount) */
+  copyStage?: boolean
 }
 
 export interface RunResult { code: number | null; stdout: string; stderr: string }
@@ -218,7 +284,12 @@ export async function runOnce(ctx: InstallContext, o: { runId: string; settings:
   const d = devenvPaths(ctx.base)
   fs.mkdirSync(d.run, { recursive: true, mode: 0o700 })
   const settingsFile = path.join(d.run, `${o.runId}.json`)
-  const stdoutFile = path.join(d.run, `${o.runId}.tool.out`), stderrFile = path.join(d.run, `${o.runId}.tool.err`), exitFile = path.join(d.run, `${o.runId}.tool.exit`)
+  // the output and exit files in the run's host folder devenv/tr/<runId>/h (run.ts toolRunPaths): outside every sandbox
+  // (the settings hide the whole base folder), and the run account's to write for this run only (it cannot write
+  // devenv/run)
+  const runRoot = path.join(d.root, 'tr', o.runId), host = path.join(runRoot, 'h')
+  fs.mkdirSync(host, { recursive: true, mode: 0o700 })
+  const stdoutFile = path.join(host, 'out'), stderrFile = path.join(host, 'err'), exitFile = path.join(host, 'exit')
   fs.writeFileSync(settingsFile, JSON.stringify(o.settings), { mode: 0o600, flag: 'wx' })
   for (const f of [stdoutFile, stderrFile]) fs.writeFileSync(f, '', { mode: 0o600, flag: 'wx' })
   try {
@@ -227,10 +298,11 @@ export async function runOnce(ctx: InstallContext, o: { runId: string; settings:
     const done = await Promise.race([sp.exited.then(() => true), Bun.sleep(timeout).then(() => false)])
     if (!done) { await ctx.system.stop(o.runId, sp.pid); await Promise.race([sp.exited, Bun.sleep(5000)]) }
     await ctx.system.forget(o.runId)
-    const tail = (f: string) => { try { const s = fs.readFileSync(f, 'utf8'); return s.length > 8000 ? s.slice(-8000) : s } catch { return '' } }
+    const tail = (f: string) => { const s = readOwnText(f, 1 << 20); return s.length > 8000 ? s.slice(-8000) : s }
     return { code: done ? readExit(exitFile) : null, stdout: tail(stdoutFile), stderr: tail(stderrFile) }
   } finally {
-    for (const f of [settingsFile, stdoutFile, stderrFile, exitFile, `${exitFile}.tmp`]) { try { fs.rmSync(f, { force: true }) } catch {} }
+    try { fs.rmSync(settingsFile, { force: true }) } catch {}
+    rmTreeHeld(runRoot)
   }
 }
 
@@ -305,16 +377,29 @@ export async function installTool(ctx: InstallContext, e: CatalogEntry, pin: Pin
       sSettings.filesystem.allowWrite = [smokeTmp]
       const v = await runOnce(ctx, { runId: smokeId, settings: sSettings, env: { ...installEnv(smokeTmp, smokeTmp, stage), ...e.fixedEnv }, cwd: smokeTmp, command: `${sq(path.join(stage, binOf(e, pin, platform)))} --version`, writable: [smokeTmp], limits: SMOKE_LIMITS })
       if (v.code !== 0 || !(v.stdout + v.stderr).includes(pin.version)) throw new Error(`${e.id}: the installed program does not start (exit ${v.code}): ${(v.stderr + v.stdout).trim().slice(-600)}`)
-    } finally { fs.rmSync(smokeTmp, { recursive: true, force: true }) }
+    } finally { rmTreeHeld(smokeTmp) }
     if (installedBytes(ctx.base) + bytes > (ctx.maxAllBytes ?? MAX_ALL_BYTES)) throw new Error(`${e.id}: the team's CLI tools would use more than ${Math.round((ctx.maxAllBytes ?? MAX_ALL_BYTES) / (1 << 20))} MB`)
-    sealTree(stage)
     fs.mkdirSync(p.tool(e.id), { recursive: true, mode: 0o755 })
-    fs.renameSync(stage, dest)
+    if (ctx.copyStage ?? runsAsOwnAccount()) {
+      // the stage is the run account's: a copy of the server account's, checked again as it is copied, then renamed
+      // into place (the copy sits next to its place, on the same file system)
+      const copy = path.join(p.tool(e.id), `.${pin.version}-${runId}`)
+      try {
+        copyCheckedTree(stage, copy, maxTool)
+        const again = checkTree(copy, maxTool)
+        if (again.problems.length || !fs.lstatSync(path.join(copy, binOf(e, pin, platform)), { throwIfNoEntry: false })) throw new Error(`${e.id}: the copied install is not complete or not safe to keep`)
+        fs.renameSync(copy, dest)
+      } finally { fs.rmSync(copy, { recursive: true, force: true }) }
+    } else {
+      sealTree(stage)
+      fs.renameSync(stage, dest)
+    }
     switchCurrent(ctx.base, e.id, pin.version)
     return { dir: dest, version: pin.version, bytes }
   } finally {
-    fs.rmSync(staging, { recursive: true, force: true })
-    fs.rmSync(tmp, { recursive: true, force: true })
+    // the run account may have written both: removed name by name, never through a link
+    rmTreeHeld(staging)
+    rmTreeHeld(tmp)
   }
 }
 

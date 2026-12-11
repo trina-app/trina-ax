@@ -320,7 +320,8 @@ export function usersOf(db: Database, id: string): Set<string> {
   const row = getRow(db, id)
   if (!row) return new Set()
   const people = db.query("SELECT id FROM users WHERE status = 'active' AND deleted_at IS NULL").all() as { id: string }[]
-  return new Set(people.map((p) => p.id).filter((u) => mayUse(db, row, u)))
+  // (a team CLI tool's token row: the people its access rule names, who see what a run of the tool returns)
+  return new Set(people.map((p) => p.id).filter((u) => (isCliTool(row) ? mayUseCliTool(db, row, u) : mayUse(db, row, u))))
 }
 
 /** Connections the person may use in a chat now, personal first. */

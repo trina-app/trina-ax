@@ -1112,6 +1112,7 @@ export const es: Record<MessageKey, string> = {
   'allowances.card.project_members': "Cambiar miembros del proyecto",
   'allowances.card.video': "Crear videos con IA (usa créditos)",
   'allowances.card.dev_login': "Ejecutar comandos del entorno de desarrollo que usan un inicio de sesión después de que sus compañeros cambiaran archivos",
+  'allowances.card.team_cli': "Ejecutar un subcomando de una herramienta de línea de comandos del equipo",
   'allowances.card.schedule_create': "Crear tareas programadas",
   'allowances.card.connector_change': "Cambios en mis propias cosas en servicios conectados",
   'allowances.siteWeb': "Abrir direcciones web de este sitio",

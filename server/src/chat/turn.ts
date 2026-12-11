@@ -19,7 +19,7 @@ import { liveSources } from './answer-share'
 import { cardAnswer } from './card-answer'
 import { ALWAYS_VALUE, LIVE_CLIENTS, RAN_UNDER_AUTO, alwaysHere, alwaysNote, keepAlways, teamAllowsAlways, withAlways, type AlwaysPlace, type AutoCall } from './always-allow'
 import { keepWarnSeen, sharedAllowed, warnPlace, warnSeen } from '../integrations/connections/tool-allow'
-import { BROWSER_NOTICE, browserWarnSeen, keepBrowserWarnSeen, type OwnService } from './browser-notice'
+import { BROWSER_NOTICE, browserWarnSeen, keepBrowserWarnSeen, type NoticeKey, type OwnService } from './browser-notice'
 import { isConfidentialChat } from '../safe-ops/confidential'
 import { approvalsFor, approved, clearApprovals, noteApproval } from './card-approvals'
 import { stampOutputOf } from '../tools/stamp-pdf'
@@ -5555,7 +5555,7 @@ export class TurnExec {
    * chat later and may not use the connection themselves does not see the answer. Changes at the service keep their
    * own cards (connections/tools.ts gate). null: go on.
    */
-  async confirmSharedConnection(c: { id: string; key: string; name: string; sources: ReadSource[]; bind?: string; browser?: true; notice?: OwnService; fresh?: true; /** false: the call brings nothing into the answer (terminal_files out: bytes go to a file, the AI reads none), so no read is recorded */ record?: false }): Promise<string | null> {
+  async confirmSharedConnection(c: { id: string; key: string; name: string; sources: ReadSource[]; bind?: string; browser?: true; notice?: NoticeKey; fresh?: true; /** false: the call brings nothing into the answer (terminal_files out: bytes go to a file, the AI reads none), so no read is recorded */ record?: false }): Promise<string | null> {
     if (!this.shared) return null
     // this answer saved a version of a chat file (everyone who sees the file opens it), so it never becomes one hidden
     // from people added later (noteSharedReads): said as it is, never "could not check" (QA TC-6962)
@@ -5717,7 +5717,7 @@ export class TurnExec {
   }
 
   /** The one notice and its audit row (counts, never who): one button, Continue. A guest among the people is said. */
-  private async askSharedConnection(c: { id: string; name: string; bind?: string; browser?: true; notice?: OwnService }, asked: readonly string[]): Promise<SharedDecision> {
+  private async askSharedConnection(c: { id: string; name: string; bind?: string; browser?: true; notice?: NoticeKey }, asked: readonly string[]): Promise<SharedDecision> {
     const L = this.spec.locale
     const scheduled = this.spec.clientKind === 'schedule'
     const name = c.name.replace(/\s+/g, ' ').trim().slice(0, 80)

@@ -31,18 +31,21 @@ const PLACE = /^[pc]:[^\s]{1,200}$/
  * terminal */
 export type OwnService = 'drive' | 'slack' | 'terminal'
 const OWN_SERVICES: readonly OwnService[] = ['drive', 'slack', 'terminal']
-const kindOf = (what: 'browser' | OwnService) => `seen:${what}:`
+/** a notice kept the same way: an own service's, or a team CLI tool's (`cli:<tool>`, kind `seen:cli:<tool>:*`;
+ * devenv/team-cli/tool.ts lists and removes those) */
+export type NoticeKey = OwnService | `cli:${string}`
+const kindOf = (what: 'browser' | NoticeKey) => `seen:${what}:`
 /** the place of an own service's one kept notice: every shared chat and project */
 const ALL = '*'
 
 /** The person went on from the browser's notice (or that of their own `what`) in any shared chat or project (an active
  * account). `_place`: kept for callers; every notice is once per person now. */
-export function browserWarnSeen(db: Database, userId: string, _place: string, what: 'browser' | OwnService = 'browser'): boolean {
+export function browserWarnSeen(db: Database, userId: string, _place: string, what: 'browser' | NoticeKey = 'browser'): boolean {
   return !!db.query("SELECT 1 FROM card_always_allow c JOIN users u ON u.id = c.user_id WHERE c.user_id = ? AND substr(c.kind, 1, ?) = ? AND u.status = 'active' AND u.deleted_at IS NULL LIMIT 1").get(userId, kindOf(what).length, kindOf(what))
 }
 
 /** Keep that the person went on from it (their own press). Audited. */
-export function keepBrowserWarnSeen(db: Database, userId: string, place: string, turnId: string | null, what: 'browser' | OwnService = 'browser'): void {
+export function keepBrowserWarnSeen(db: Database, userId: string, place: string, turnId: string | null, what: 'browser' | NoticeKey = 'browser'): void {
   if (!PLACE.test(place)) return
   const r = db.query('INSERT INTO card_always_allow (user_id, kind, created_at) VALUES (?, ?, ?) ON CONFLICT(user_id, kind) DO NOTHING').run(userId, kindOf(what) + ALL, new Date().toISOString())
   if (r.changes) audit(db, { actor: userId, action: 'ai.always_allow', target: userId, detail: { kind: what === 'browser' ? 'browser_warned' : `${what}_warned`, place, on: true, via: 'card', turnId } })

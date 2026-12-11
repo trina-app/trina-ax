@@ -83,6 +83,7 @@ import { templateToolRefusal } from './schedule-templates'
 import { cleanAiTitle, graphemes, setAiTitle, titleToolOffered } from './title'
 import { recordSent } from '../tools/connection-urls'
 import { BOX_SHELL_TOOL, boxShellTool, callerOf, type BoxShellHost } from '../devenv/tool'
+import { teamCliTool } from '../devenv/team-cli/tool'
 import { mayRunCommands } from '../devenv/setting'
 import { inOldWorkFolder, noteSharedReads, runsInWorkFolder, spaceOf, workFolderAt, workFolderChange } from '../devenv/srt/runner'
 import { NO_WORK_WORDS, workUnavailableText } from '../devenv/work-files'
@@ -548,6 +549,10 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
     const ctxText = built.context === undefined ? built.prompt : built.context
     if (ctxText) context.push(ctxText)
   }
+  // the team's CLI tools (devenv/team-cli/tool.ts): for a person their access rule names, never a guest; in a shared chat
+  // as a team connection's tool (its notice and card are its own); its instructions block with the connections'
+  const cli = teamCliTool(exec, turnPerson(exec))
+  if (cli && add(cli.tool, { connection: !!exec.shared })) { prompt.push(cli.prompt); context.push(cli.prompt) }
   /** a connection tool's call that only reads (its readOnly, asked of the call's arguments); false for anything else */
   const readsOnly = (name: string, input: unknown): boolean => {
     const ro = connections.get(name)?.readOnly
