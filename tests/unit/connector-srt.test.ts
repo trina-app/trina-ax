@@ -538,14 +538,20 @@ describe('a member\'s own program on the team server', () => {
   })
 
   test('keyProblem: only the command\'s own setting names or clear words of a key problem, never a bare token or login', () => {
-    for (const t of ['Run x auth login first', 'run `higgsfield auth login` first', 'SyntaxError: Unexpected token \'<\'', 'Please sign in at https://x.example', 'Logging in…', 'auth required', 'skills added: 3', ''])
+    for (const t of ['Run x auth login first', 'run `higgsfield auth login` first', 'SyntaxError: Unexpected token \'<\'', 'Please sign in at https://x.example', 'Logging in…', 'auth required', 'skills added: 3', '',
+      'added 401 packages in 3s', 'found foo@1.403.0', 'npm warn deprecated bar@2.401.1', 'HIGGS_MODE must be set', 'MY_TOKEN_FILE was read'])
       expect(keyProblem(t, [])).toBe(false)
-    for (const t of ['Error: Invalid API key', 'HTTP 401', '403 Forbidden', 'Unauthorized', 'missing token', 'invalid key provided', 'expired credentials'])
+    for (const t of ['Error: Invalid API key', 'HTTP 401', '403 Forbidden', 'Unauthorized', 'missing token', 'invalid key provided', 'expired credentials',
+      'Error: OPENAI_API_KEY environment variable is required', 'Missing required environment variable GITHUB_PERSONAL_ACCESS_TOKEN',
+      'STRIPE_SECRET is empty', 'token is missing', 'Key is invalid', 'credentials are expired', 'Authentication failed', 'Not authenticated',
+      '{"error":{"code":"invalid_api_key"}}', 'HTTP/1.1 401 Unauthorized', 'status: 403', 'request failed with status code 401', 'got 403 forbidden'])
       expect(keyProblem(t, [])).toBe(true)
     // the command's own setting or secret name, as a whole word
     expect(keyProblem('HIGGS_TOKEN must be set', ['HIGGS_TOKEN'])).toBe(true)
     expect(keyProblem('MY_HIGGS_TOKEN_OLD is unused', ['HIGGS_TOKEN'])).toBe(false)
-    expect(keyProblem('HIGGS_TOKEN must be set', [])).toBe(false)
+    // a name ending in a key word counts without being one of the command's own names; any other name does not
+    expect(keyProblem('HIGGS_TOKEN must be set', [])).toBe(true)
+    expect(keyProblem('HIGGS_MODE must be set', [])).toBe(false)
   })
 
   test('a setup command that says "Run x auth login first" and exits is still removed; one naming its own setting is kept', async () => {

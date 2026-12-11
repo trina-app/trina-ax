@@ -2366,12 +2366,25 @@ function sitePage(url: string, reason: string): boolean {
 }
 
 /** Clear words of a key problem in a program's stderr (never a bare "token", "auth" or "log in": "Unexpected token" and
- * "run `x auth login` first" are what a setup command prints) */
-const KEY_PROBLEM = /\b(api[ _-]?keys?|unauthori[sz]ed|401|403|(missing|invalid|expired|wrong|bad|no) (api[ _-]?)?(token|key|credentials?))\b/i
+ * "run `x auth login` first" are what a setup command prints; a 401 or 403 only after HTTP, status or code, or before
+ * Unauthorized or Forbidden: "added 401 packages" and "foo@1.403.0" are not). English only. */
+const KEY_PROBLEM = new RegExp([
+  String.raw`(?<![a-z0-9])api[ _-]?keys?\b`, // also OPENAI_API_KEY and invalid_api_key
+  String.raw`\bunauthori[sz]ed\b`,
+  String.raw`\bauthentication failed\b`,
+  String.raw`\bnot authenticated\b`,
+  String.raw`\b(missing|invalid|expired|wrong|bad|no) (api[ _-]?)?(token|key|credentials?)\b`,
+  String.raw`\b(token|key|credentials?) (is |are )?(missing|invalid|expired|required|not set)\b`,
+  String.raw`\b(http(\/[\d.]+)?|status|code)\W*40[13]\b`,
+  String.raw`\b40[13] (unauthorized|forbidden)\b`,
+].join('|'), 'i')
+/** An environment variable's name that ends in a key word (GITHUB_PERSONAL_ACCESS_TOKEN, OPENAI_API_KEY); upper case
+ * only, as a whole word */
+const KEY_NAME = /\b[A-Z][A-Z0-9_]*_(API_KEY|TOKEN|SECRET|KEY)\b/
 /** Did a program that exited before MCP's initialize stop on its key (createProgram keeps it): its stderr names one of
  * the command's own setting or secret names, or says a key problem in clear words. */
 export function keyProblem(tail: string, names: readonly string[]): boolean {
-  return KEY_PROBLEM.test(tail) || names.some((n) => n.length >= 3 && new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(tail))
+  return KEY_PROBLEM.test(tail) || KEY_NAME.test(tail) || names.some((n) => n.length >= 3 && new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(tail))
 }
 
 const instances = new WeakMap<AppContext, Integrations>()

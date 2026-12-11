@@ -32,7 +32,8 @@ none (narrows Rule 2 of [20261210-setup-recipe-not-connector](../../decisions/20
 
 ## Risks
 
-A real server whose key error uses none of these words is removed: the person pastes it again with the key. No migration.
+A real server whose key error uses none of these words is removed: the person pastes it again with the key. The
+words are English only: a key error in another language falls through the same way (review of #1374). No migration.
 
 ## Tests
 
