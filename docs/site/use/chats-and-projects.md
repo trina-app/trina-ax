@@ -192,6 +192,7 @@ Press **Share** (**Save** when it was shared already). Leaving with changes you 
 ## Pin a chat
 
 In your list of Trina chats, a chat's **···** (or a right-click on its row, or a long press on a phone) has **Pin to top**.
+That is the one place for it: the menu on the chat's own title does not have it.
 Pinned chats come first in your Trina list, the most recently pinned first, with a small pin before the
 title, on a computer and on a phone. A project's page lists your
 pinned chats there first too. **Unpin** puts a chat back. A pin is yours only, also on a shared project chat,

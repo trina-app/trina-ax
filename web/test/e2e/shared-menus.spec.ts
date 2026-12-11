@@ -24,7 +24,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
   test.describe(`at ${vp.name} px`, () => {
     test.use(vp.use)
 
-    test("an AI chat's title menu: pin, copy link, rename, move, delete; delete in the danger style", async ({ page }) => {
+    test("an AI chat's title menu: copy link, rename, move, delete; delete in the danger style", async ({ page }) => {
       await reset(page)
       await signIn(page)
       const r = await post(page, '/api/chats', { title: '분기 예산 정리' })
@@ -32,9 +32,9 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       const { id } = (await r.json()) as { id: string }
       await page.goto(`/c/${id}`)
       await page.getByTestId('chat-menu').click()
-      await expect(item(page, 'chat-pin')).toBeVisible()
-      expect(await menuIds(page)).toEqual(['chat-pin', 'chat-copy-link', 'chat-rename', 'chat-project-move', 'chat-delete'])
-      await expect(item(page, 'chat-pin')).toHaveText(t['chat.pin'])
+      // (no 상단에 고정: pinning is the chat list's, docs/decisions/20261212-ux-cuts-chat.md)
+      await expect(item(page, 'chat-copy-link')).toBeVisible()
+      expect(await menuIds(page)).toEqual(['chat-copy-link', 'chat-rename', 'chat-project-move', 'chat-delete'])
       await expect(item(page, 'chat-copy-link')).toHaveText(t['rooms.menu.copyLink'])
       await expect(item(page, 'chat-rename')).toHaveText(t['chat.rename'])
       await expect(item(page, 'chat-delete')).toHaveClass(/text-danger/)

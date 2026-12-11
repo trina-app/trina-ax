@@ -19,7 +19,7 @@
 import { tileUpdated, updatedLine } from '../../lib/chatFileVersions'
 import { useTeamPlace } from '../../lib/teamPlace'
 import clsx from 'clsx'
-import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePause, History, Info, Loader2, MessagesSquare, Paperclip, Play, Shapes, Square } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePause, Ellipsis, History, Info, Loader2, MessagesSquare, Paperclip, Play, Shapes, Square } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, answerEndsInFailure, chatErrorReason, ERROR_MESSAGES, hideThreadRef, isDefaultErrorMessage, sideQuoteOf, skillLabel, type Attachment, type CommentSummary, type EngineId, type ReplyQuote, type SideQuote, type UserRef } from '@mycel/shared/api'
@@ -942,6 +942,11 @@ export function AssistantMessage({
   const undoCount = ownAnswer && !streaming && !m.local ? undoableSteps(m.steps).length : 0
   const undoScope = useMemo(() => (undoCount ? { chatId, messageId: m.id, count: undoCount } : null), [chatId, m.id, undoCount])
   const restoredTrash = useRestoredTrash(m.steps, m.id)
+  // the files that have their own artifact card in this answer (the same list its cards read, one request): "파일 N개
+  // 저장" leaves them out (FileSummary onlyCarded)
+  const answerDocSteps = useMemo(() => artifactDocSteps(m.steps), [m.steps])
+  const cardDocs = useChatArtifactDocs(chatId, m.id, answerDocSteps)
+  const cardedPaths = useMemo(() => new Set(cardDocs.flatMap((d) => (d.path ? [d.path] : []))), [cardDocs])
 
   // after the work and before the final answer: the to-do card, "the provider is busy", "thinking…"
   const between = (
@@ -977,7 +982,7 @@ export function AssistantMessage({
   return (
     <div className={clsx('group', press.box)} data-testid="assistant-message" data-message-id={m.id} data-status={m.status} aria-busy={streaming} data-selecting={press.selecting ? '' : undefined} {...press.bind}>
       {/* the model that answered is the sheet's title */}
-      <MessageActionSheet signal={press.signal} actions={sheetActions} title={answeredBy ?? undefined} testId="side-message-menu" />
+      <MessageActionSheet signal={press.signal} request={press.request} actions={sheetActions} title={answeredBy ?? undefined} testId="side-message-menu" />
       <div className="min-w-0 text-reading">
         {switchedFrom && m.engine && (
           <div className="mb-3 flex items-center gap-2 text-xs text-faint">
@@ -1031,7 +1036,7 @@ export function AssistantMessage({
             ))}
           </div>
         )}
-        {m.files && <FileSummary files={m.files} onAskOwnFolder={onAskOwnFolder} disabled={busy} restored={restoredTrash} />}
+        {m.files && <FileSummary files={m.files} onAskOwnFolder={onAskOwnFolder} disabled={busy} restored={restoredTrash} carded={cardedPaths} />}
         {!streaming && m.sourceCount ? <SourcesList chatId={chatId} messageId={m.id} count={m.sourceCount} /> : null}
         {atLimit && (
           <div role="status" className="mt-3 flex items-start gap-2 rounded-xl border border-line bg-subtle px-3 py-2 text-sm" data-testid="answer-limit">
@@ -1138,10 +1143,19 @@ export function AssistantMessage({
                 <SendHere chatId={chatId} answerId={m.id} roomId={sendHere!.roomId} target={sendHere!.target} onView={sendHere!.onView} />
               </span>
             )}
-            <MessageActions layout="row" actions={rowMore} className={clsx('flex items-center gap-1 max-md:gap-0 md:contents', inSheet && IN_SHEET)} testId="answer-actions-tap-more" />
+            {/* a phone (a touch screen under 768px): the row is Copy and a ⋯ that opens the long-press sheet (the rest of the
+                actions, Select text, the model's name as its title); a computer keeps every action in the row (UX picks 12-11) */}
+            <MessageActions layout="row" actions={rowMore} className={clsx('flex items-center gap-1 max-md:gap-0 md:contents', IN_SHEET)} testId="answer-actions-tap-more" />
+            {!inSheet && sheetActions.length > copyAction.length && (
+              <span className="hidden max-md:pointer-coarse:contents">
+                <IconButton label={t('rooms.messageMenu')} onClick={press.open} className="touch-hit" data-testid="answer-actions-more">
+                  <Ellipsis size={16} aria-hidden />
+                </IconButton>
+              </span>
+            )}
             <BranchNav m={m} onSelect={onSelectBranch} disabled={busy} />
-            {/* the model that answered */}
-            {(m.model || m.engine) && !(m.status === 'error' && reason === 'engine_start_failed') && <AnsweredBy m={m} className={clsx(inSheet && IN_SHEET)} />}
+            {/* the model that answered (a phone: the sheet's title) */}
+            {(m.model || m.engine) && !(m.status === 'error' && reason === 'engine_start_failed') && <AnsweredBy m={m} className={IN_SHEET} />}
           </div>
         )}
         {/* the thread under it: always in sight (a phone too), the line opens it */}

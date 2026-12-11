@@ -1,9 +1,11 @@
-// The chat's title in the chat header, as a menu (main's TitleMenu): "상단에 고정" / "고정 해제" first, the row menu's own
-// item, icon and call (components/chat/chatMenuItems.tsx; docs/DECISIONS.md "Pinned chats": anyone who sees the chat),
-// then Rename, "Move to project" ("Change project"
+// The chat's title in the chat header, as a menu (main's TitleMenu): Rename, "Move to project" ("Change project"
 // whenever the chat is in a project, also one the person can no longer see), Delete. The move item is here so that it works on a phone too, where the header has no room for
-// more buttons. "링크 복사" (the chat's address, for whoever may open it) is first, and is there for every chat that
-// has been made, so the title is a menu even when the person may change nothing.
+// more buttons. "링크 복사" (the chat's address, for whoever may open it) is there for every chat that has been made, so
+// the title is a menu even when the person may change nothing; a chat shared with people has it in the who-sees dialog its
+// header's faces open instead (Chat.tsx `linkInShare`). No "상단에 고정" here: pinning is the chat list's ··· and long
+// press (chat/chatMenuItems.tsx), and no "볼 수 있는 사람": the header's faces open it (docs/decisions/20261212-ux-cuts-chat.md).
+// Where a phone's group chat shows no faces (a server where every chat is confidential reads none), its ⋯ keeps
+// "볼 수 있는 사람" and "링크 복사" so both still have a way in.
 // A shared project chat (docs/DECISIONS.md "Shared project chats") offers only what the person may do: rename for its
 // creator, delete for its creator or a project editor, never a move (it stays in its project) and never a share (it is
 // shared). With nothing to offer the title is a plain heading. A shared chat also offers "Continue in a chat only you
@@ -31,21 +33,23 @@ import { useCopyChatLink } from './copyChatLink'
 import { moveLabel } from './ChatProject'
 import { useForkItems } from './forkItems'
 
-type MenuChat = Pick<Chat, 'projectId'> & Partial<Pick<Chat, 'id' | 'title' | 'shared' | 'confidential' | 'deletedAt' | 'pinnedAt' | 'sideRoomId' | 'schedule' | 'muted' | 'notifyLevel' | 'forkParents'>>
+type MenuChat = Pick<Chat, 'projectId'> & Partial<Pick<Chat, 'id' | 'title' | 'shared' | 'confidential' | 'deletedAt' | 'sideRoomId' | 'schedule' | 'muted' | 'notifyLevel' | 'forkParents'>>
 
-export function ChatTitleMenu({ chat, title, more, linkInShare = false, onComments, commentsCount, files, onPin, onNotify, onMute, onRename, onMove, onDelete, onFork, onDetach, onHide, onLeave, whoSees, onRoom, project }: { chat: MenuChat; title: string
+export function ChatTitleMenu({ chat, title, more, linkInShare = false, onComments, commentsCount, files, onNotify, onMute, onRename, onMove, onDelete, onFork, onDetach, onHide, onLeave, onRoom, whoSees, project }: { chat: MenuChat; title: string
   /** a phone: the chat's project (the header has no crumb there, QA 12-11: "QA Wa…" left the title no room) */
   project?: { name: string; onOpen: () => void }
   /** a phone's group chat: the header's ⋯ opens this menu, the title is plain words (components/TitleMenu.tsx `more`) */
   more?: { request: number; back: () => void }
-  /** that ⋯'s "볼 수 있는 사람 · N명" (the Share dialog with 나가기, or a project's members) and its project's chat room:
-   * what the phone's header row had as icons */
-  whoSees?: { label: string; onOpen: () => void }; onRoom?: () => void
+  /** that ⋯'s "대화 열기": its project's chat room (who sees the chat: the header's faces) */
+  onRoom?: () => void
+  /** "볼 수 있는 사람 · N명" (the who-sees dialog, or a project's members): only where the header shows no faces to open
+   * it (a server where every chat is confidential reads no faces), so there is always a way to it */
+  whoSees?: { label: string; onOpen: () => void }
   /** that ⋯ (no work card on a phone): "이 채팅의 댓글 (N)" ("이 채팅의 댓글" with none, never "(0)"), and "이 채팅의 파일 (N)"
    * when the chat has files (none: no entry). Another chat on a phone has the header's work card button instead */
   commentsCount?: number; files?: { n: number; onOpen: () => void }
-  /** Share (its dialog has "Copy link") is in the header for me: no second "Copy link" here */
-  linkInShare?: boolean; /** a shared chat's "이 채팅의 댓글" (docs/decisions/20261211-comments-under-answers.md) */ onComments?: () => void; onPin?: () => void; onNotify?: () => void; onMute?: () => void; onRename?: () => void; onMove?: () => void; onDelete?: () => void; onFork?: () => void; onDetach?: () => void; onHide?: () => void; onLeave?: () => void }) {
+  /** the header's faces open the chat's who-sees dialog, which has "Copy link": no second "Copy link" here */
+  linkInShare?: boolean; /** a shared chat's "이 채팅의 댓글" (docs/decisions/20261211-comments-under-answers.md) */ onComments?: () => void; onNotify?: () => void; onMute?: () => void; onRename?: () => void; onMove?: () => void; onDelete?: () => void; onFork?: () => void; onDetach?: () => void; onHide?: () => void; onLeave?: () => void }) {
   const t = useT()
   const me = useMe()
   const forkItems = useForkItems(chat, { testId: 'chat', onFork, onDetach })
@@ -58,7 +62,6 @@ export function ChatTitleMenu({ chat, title, more, linkInShare = false, onCommen
   const items = orderMenu([
     ...(chat.id && onComments ? [menuItem(t, 'comments', { onSelect: onComments, testId: 'chat-comments-all', ...(commentsCount ? { label: t('chat.comments.allCount', { n: commentsCount }) } : {}) })] : []),
     ...(chat.id && files ? [menuItem(t, 'files', { label: t('chat.workCard.filesCount', { n: files.n }), onSelect: files.onOpen, testId: 'chat-files-all' })] : []),
-    ...(chat.id && onPin ? [menuItem(t, chat.pinnedAt ? 'unpin' : 'pin', { onSelect: onPin, testId: chat.pinnedAt ? 'chat-unpin' : 'chat-pin' })] : []),
     // a shared chat is a group chat: "Notifications" opens my level for it, all, mentions or off (docs/decisions/
     // 20261210-shared-chat-group-chat.md; GroupChat.tsx ChatNotifyMenu), in place of Mute; also a project's chat
     // (only where it is a group chat: shared with someone else, not a room's side chat: Chat.tsx groupView)
