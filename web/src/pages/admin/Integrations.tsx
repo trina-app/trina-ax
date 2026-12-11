@@ -26,7 +26,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { SLACK, type DriveAdminStatus, type GoogleAppAdminStatus, type GoogleAppId, type GoogleAppView, type GoogleOwnAppStatus, type Group, type Integration, type IntegrationRequest, type IntegrationTemplate, type RequestableService, type SlackAdmin, type User } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
 import { connectionIconUrl } from '../../lib/connectionLogo'
-import { connectorFor, connectorHref, connectorLogo, connectorTeamApp, CONNECTORS, isConnected, servesAt, SLACK_ADMIN_PATH, SLACK_APP, slackLogo, teamAboutKey, type Connector } from '../../lib/connectors'
+import { connectorFor, connectorHref, connectorLogo, connectorTeamApp, CONNECTORS, isConnected, servesAt, serverAppMissing, serverAppOwn, SLACK_ADMIN_PATH, SLACK_APP, slackLogo, teamAboutKey, type Connector, type ServerAppsReady } from '../../lib/connectors'
 import { connectionRowStatus, covers, isEmptyAccess, NOBODY, onTeamServer, type RequestForm } from '../../lib/integrations'
 import { builtInLogo, builtInName, BUILT_IN_ORDER, fits, isGoogleApp, type BuiltInId } from '../../lib/googleApps'
 import { useT } from '../../i18n'
@@ -37,6 +37,7 @@ import { ConnectorRow, ConnectorsHeader, DiscoverCard, DISCOVER_FIRST, goToSecti
 import { driveAdminLine, driveAdminOn, DriveSetupDialog } from '../../components/integrations/DriveConnector'
 import { googleAppAdminLine, googleAppAdminOn, GoogleAppSetupDialog } from '../../components/integrations/GoogleAppAdmin'
 import { DriveAdminPage, GoogleAppAdminPage } from '../../components/integrations/GoogleAdminPage'
+import { Note } from '../../components/integrations/GoogleAppConnector'
 import { IntegrationDialog } from '../../components/integrations/IntegrationDialog'
 import { RequestDialog, RequestRow, requestFormOf, shownRequests, useTeamRequests } from '../../components/integrations/RequestDialog'
 import { useIntegrationActions } from '../../components/integrations/IntegrationRow'
@@ -59,7 +60,14 @@ export const slackRowStatus = (s: SlackAdmin): RowStatus => slackView(s).row
 export default function AdminIntegrations() {
   const t = useT()
   const me = useMeStrict()
-  const state = useLoad(async () => (await api.call(API.listTeamIntegrations)).items)
+  // whether this server holds the app GitHub and Microsoft 365 sign in through (read with the list): without it they
+  // connect only with the company's own app, which the dialog asks for (issue #733)
+  const [serverApps, setServerApps] = useState<ServerAppsReady | null>(null)
+  const state = useLoad(async () => {
+    const r = await api.call(API.listTeamIntegrations)
+    setServerApps({ github: r.github, microsoft: r.microsoft })
+    return r.items
+  })
   const groups = useAdminGroups()
   const users = useAdminUsers()
   // an older server has no templates: the page works without them
@@ -231,6 +239,9 @@ export default function AdminIntegrations() {
                     ]} />
                   )
                 )}
+                // this page is where it is set up: the note names the same route as the dialog (its own app, by client
+                // ID and secret), not "Admin › Connected apps"
+                status={!have && serverAppMissing(c, serverApps) ? <Note testId={`connector-${c.id === 'github' ? 'github' : 'microsoft'}-not-set-up`}>{t('connectors.serverAppMissing.here', { name: c.name, app: serverAppOwn(c)?.app ?? c.name })}</Note> : undefined}
                 about={t(teamAboutKey(c), { name: c.name })} />
             )
           }
@@ -362,6 +373,7 @@ export default function AdminIntegrations() {
           others={dialog.pick ? setupFirst.current : undefined}
           choices={dialog.pick ? CONNECTORS.filter((c) => !isConnected(c, [...(state.data ?? []), ...(templates.data ?? [])].map((i) => i.url))) : undefined}
           startAs={dialog.startAs}
+          serverApps={serverApps}
           onClose={() => setDialog(null)}
           onSavedTemplate={() => {
             const made = !dialog.template

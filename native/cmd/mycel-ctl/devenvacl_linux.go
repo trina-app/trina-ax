@@ -495,7 +495,7 @@ func (w *aclWalker) closeAfter(base string, s *runSettings, a *runArgs, id strin
 		w.doGrant(grant{segs: segs, r: r})
 	}
 	for _, g := range runGrants(base, id, s, a) {
-		if len(g.segs) < 3 || g.segs[0] != "devenv" || !(devenvOwn[g.segs[1]] || connectorPart(g.segs) != "") {
+		if !closesAfter(g.segs) {
 			continue
 		}
 		top := append([]string{}, devenvTop(g.segs)...)
@@ -719,8 +719,12 @@ func (w *aclWalker) finish(base, id string, s *runSettings, a *runArgs) {
 		}
 	}
 	w.giveback = true
-	for _, segs := range writableRoots(base, s, a) {
-		g, _ := pathGrant(base, base+"/"+joinSegs(segs), true)
+	for _, segs := range writableRoots(base, id, s, a) {
+		g, ok := pathGrant(base, base+"/"+joinSegs(segs), true)
+		if !ok {
+			// a tool run's host folder (hostFolder): only ever this run's
+			g = grant{segs: segs, r: rule{ok: true, run: permRWX, recurse: true, dflt: true}}
+		}
 		g.r.own = false
 		if len(segs) == 3 && segs[0] == "team" && isAreaFolder(segs[1:]) && !still[joinSegs(segs)] {
 			// the folder itself is r-x again (closeAfter); what is in it goes back
@@ -1074,6 +1078,9 @@ func cmdDevenvACL(e *env, args []string) (int, error) {
 		w.doGrant(grant{segs: []string{"devenv", "guard"}, r: rule{ok: true, run: permRX}})
 		w.doGrant(grant{segs: []string{"devenv", "stage"}, r: rule{ok: true, run: permRX}})
 		w.doGrant(grant{segs: []string{"devenv", "bin"}, r: rule{ok: true, run: permRX, recurse: true}})
+		// a tool run passes through devenv/tr to its own folder; the installed team CLI tools are read-only to a run
+		w.doGrant(grant{segs: []string{"devenv", devenvToolRuns}, r: rule{ok: true, run: permRX}})
+		w.doGrant(grant{segs: []string{"devenv", devenvTeamTools}, r: rule{ok: true, run: permRX}})
 		// the area folders sticky, their own entries and skills/ straight (no run is live at the switch)
 		w.normalizeAreas(w.liveOthers(e.base, ""))
 	case "run", "done":
