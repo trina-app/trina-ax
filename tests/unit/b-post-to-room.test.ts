@@ -457,7 +457,7 @@ describe('where it may not post', () => {
     const text = (o: Parameters<typeof off>[0]) => postToRoomOff({ restricted: !!o.restricted, templateRun: !!o.templateRun, rt: h.rt() as never, spec: { clientKind: o.clientKind ?? 'web', chatId: chatId.id, locale: 'ko' } as never })!.text
     expect(text({ clientKind: 'slack' })).toContain('"Post to channel"')
     expect(text({ clientKind: 'slack' })).toContain('Tell the user to ask in the app')
-    expect(text({ clientKind: 'schedule' })).toContain('"대화에 보내기"')
+    expect(text({ clientKind: 'schedule' })).toContain('"대화방에 보내기"')
     expect(text({ restricted: true })).toContain('Tell the user to ask in one of their own chats')
     expect(text({ templateRun: true })).toBe(text({ restricted: true }))
   })
