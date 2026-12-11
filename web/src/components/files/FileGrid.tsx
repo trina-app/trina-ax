@@ -239,8 +239,8 @@ export function CardText({ name, title, meta, badges }: { name: string; title?: 
   )
 }
 
-export function CardName({ name, title, lines = 2 }: { name: string; title?: string; lines?: 1 | 2 }) {
-  return <span className={clsx('text-row-history break-words [overflow-wrap:anywhere]', lines === 2 ? 'line-clamp-2' : 'truncate')} title={title ?? name} data-testid="file-card-name">{name}</span>
+export function CardName({ name, title, lines = 2, className }: { name: string; title?: string; lines?: 1 | 2; className?: string }) {
+  return <span className={clsx('text-row-history break-words [overflow-wrap:anywhere]', lines === 2 ? 'line-clamp-2' : 'truncate', className)} title={title ?? name} data-testid="file-card-name">{name}</span>
 }
 
 /** The muted line under a card's name. `meta` as parts (the time, the size): each kept whole, on two lines when the
@@ -268,7 +268,9 @@ export const cardFocusClass = (kind: CardKind = 'picture') =>
   clsx(
     'flex min-w-0 flex-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas',
     (kind === 'picture' || kind === 'artifact') && 'flex-col rounded-xl',
-    kind === 'doc' && 'min-h-20 items-start gap-3 rounded-xl p-3 pr-10',
+    // (the room for the ⋯ at the top right is kept by the name's line only: DocText; the meta line under it takes the
+    // card's whole width)
+    kind === 'doc' && 'min-h-20 items-start gap-3 rounded-xl p-3',
     // (a folder's name on up to two lines across the pill: QA 12-11 "instagram…" was cut with room to spare. Where a
     // pointer hovers, the ⋯ shows over the name's end only under the pointer; a touch screen keeps its room)
     kind === 'folder' && 'min-h-12 items-center gap-2.5 rounded-lg py-1.5 pr-3 pl-3 [@media(hover:none)]:pr-10',
@@ -278,11 +280,9 @@ export const cardFocusClass = (kind: CardKind = 'picture') =>
 export function DocText({ name, title, meta, badges }: { name: string; title?: string; meta: ReactNode | readonly string[]; badges?: ReactNode }) {
   return (
     <span className="flex min-w-0 flex-1 flex-col gap-1">
-      <CardName name={name} title={title} />
-      {/* (the ⋯ sits by the name's line at the top right: the meta line under it takes the card's width up to its edge) */}
-      <span className="-mr-7 flex min-w-0">
-        <CardMeta meta={meta} badges={badges} />
-      </span>
+      {/* (the ⋯ sits by the name's line at the top right: only the name keeps clear of it) */}
+      <CardName name={name} title={title} className="pr-7" />
+      <CardMeta meta={meta} badges={badges} />
     </span>
   )
 }
