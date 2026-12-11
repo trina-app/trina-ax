@@ -6,11 +6,11 @@
 // the page does not reload by itself after an update meanwhile (lib/busy.ts).
 import { create } from 'zustand'
 import type { Attachment } from '@mycel/shared/api'
-import { api, API, errorText } from './api'
+import { api, API } from './api'
 import { markBusy } from './busy'
 import { SIGNED_OUT } from './localData'
-import { cancelUpload, unreadableFile, uploadFile, type UploadProgress } from './upload'
-import { currentLocale, t } from '../i18n'
+import { cancelUpload, uploadErrorText, uploadFile, type UploadProgress } from './upload'
+import { currentLocale } from '../i18n'
 
 export interface SendUpload {
   id: string
@@ -104,7 +104,7 @@ export async function retryUpload(id: string): Promise<void> {
   } catch (e) {
     // (stopped by a sign-out: the next person's session is not asked to drop this one's pieces)
     if (abort.signal.aborted) return abort.signal.reason === SIGNED_OUT ? undefined : void cancelUpload(file, target, api)
-    reportUpload(id, { status: 'failed', error: unreadableFile(e) ? t('composer.unreadable') : errorText(e, currentLocale(), t('error.network')) })
+    reportUpload(id, { status: 'failed', error: uploadErrorText(e, currentLocale()) })
   }
 }
 

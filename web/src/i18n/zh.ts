@@ -2099,7 +2099,7 @@ export const zh: Record<MessageKey, string> = {
   "connectors.roomApp": "将应用添加到聊天",
   "connectors.roomAppTitle": "选择要添加应用的聊天",
   "connectors.roomAppLead": "{app} 会添加到你选择的聊天中。聊天里的每个人都能看到它发的消息。",
-  "connectors.roomAppNone": "你还没有可用的聊天。请在“聊天”中点“新聊天”开始一个。",
+  "connectors.roomAppNone": "你还没有可用的聊天。请在“{place}”中点“{button}”开始一个。",
   "connectors.team": "团队",
   "connectors.addedOn": "{date} 添加",
   "integrations.openExisting": "打开那个连接",
