@@ -194,12 +194,9 @@ export function WorkCardFloat({ data, onFold }: { data: WorkCardData; onFold: ()
 }
 
 /** The header's button: brings a folded card back where it can float; else a popover (a computer) or a sheet (a phone). */
-export function WorkCardButton({ data, phone, canFloat, onUnfold, request }: { data: WorkCardData; phone: boolean; canFloat: boolean; onUnfold: () => void
-  /** a phone's group chat: no button in the header, its ⋯ opens the sheet (counts up; pages/Chat.tsx) */
-  request?: number }) {
+export function WorkCardButton({ data, phone, canFloat, onUnfold }: { data: WorkCardData; phone: boolean; canFloat: boolean; onUnfold: () => void }) {
   const t = useT()
   const [open, setOpen] = useState(false)
-  useEffect(() => { if (request) setOpen(true) }, [request])
   const wrap = useRef<HTMLSpanElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   // a popover closes on a press outside it and on Escape (focus back to the button)
@@ -217,7 +214,7 @@ export function WorkCardButton({ data, phone, canFloat, onUnfold, request }: { d
   const press = () => (canFloat ? onUnfold() : setOpen((v) => !v))
   return (
     <span ref={wrap} className="relative shrink-0">
-      {request === undefined && <Tooltip label={label}>
+      <Tooltip label={label}>
       <button ref={button} type="button" onClick={press} aria-label={label} aria-expanded={canFloat ? undefined : open} aria-haspopup={canFloat ? undefined : 'dialog'}
         className={clsx('inline-flex items-center gap-1.5 rounded-md text-muted hover:bg-hover hover:text-ink', phone ? 'justify-center p-3' : 'h-8 px-2 text-label font-medium', open && 'bg-hover text-ink')}
         data-testid="work-card-button">
@@ -225,7 +222,7 @@ export function WorkCardButton({ data, phone, canFloat, onUnfold, request }: { d
         {/* the word too where the header has room (a narrow computer window: the icon, its name on hover) */}
         {!phone && <span className="max-lg:hidden">{label}</span>}
       </button>
-      </Tooltip>}
+      </Tooltip>
       {open && !phone && (
         <div className="absolute top-full right-0 z-30 mt-1.5">
           <CardFrame testId="work-card-popover" className="shadow-pop"

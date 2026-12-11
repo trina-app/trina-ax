@@ -3,8 +3,8 @@
 // marketing/report.md (the mock saves it for a question with "files"); who has it open: POST /__test/chat-viewers.
 // 1440: the card floats in the right margin, clear of the messages and the box, with the file, who is looking, and
 // "폴더에서 보기" opening Files at the folder; ⌄ folds it and the header button brings it back. 1280: no room, the header
-// button opens it as a popover. 390: never floating, the header's ⋯ opens it as a sheet (a group chat's phone header
-// has no icon for it: plan docs/AGENTS/plan/*-chat-header-faces.md). A chat only I see: no "who is looking". Who has it
+// button opens it as a popover. 390: never floating; a chat only I see opens it as a sheet from its header icon, a group
+// chat's phone header has none (plan docs/AGENTS/plan/*-chat-header-faces.md: its faces' rings say who is here). A chat only I see: no "who is looking". Who has it
 // open now also rings their faces among the header's faces of who sees it in green (me included), on a computer and on
 // a phone. "새 채팅으로" under an answer: a private chat whose top row leads back with "원래 채팅 ›".
 // SHOTS_DIR=<folder>: screenshots of each state.
@@ -149,7 +149,7 @@ test('1280: no room beside the chat: the header button opens the card as a popov
 })
 
 for (const scheme of ['light', 'dark'] as const) {
-  test(`390 ${scheme}: never floating; the header's ⋯ opens the card as a sheet`, async ({ page }) => {
+  test(`390 ${scheme}: never floating; a group chat's header has the ringed faces and no work card button; a chat only I see opens it as a sheet`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme })
     await page.setViewportSize({ width: 390, height: 844 })
     await signIn(page)
@@ -158,16 +158,18 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.goto(`/c/${chatId}`)
     await expect(page.getByTestId('assistant-message').first()).toBeVisible()
     await expect(page.getByTestId('work-card')).toHaveCount(0)
-    // the phone's header: the two faces, ringed
+    // the phone's header: the two faces, ringed; no work card there, in the row or the ⋯ (plan *-chat-header-faces.md)
     await headerRings(page)
     await shot(page, `work-card-390-header-${scheme}`)
     await expect(page.getByTestId('work-card-button')).toHaveCount(0)
-    await page.getByTestId('chat-more').click()
-    await page.getByTestId('chat-work-card-item').click()
+    // a chat only I see keeps its header button and sheet
+    const own = await chatWithFile(page, { own: true })
+    await page.goto(`/c/${own.chatId}`)
+    await expect(page.getByTestId('assistant-message').first()).toBeVisible()
+    await page.getByTestId('work-card-button').click()
     const sheet = page.getByTestId('work-card-sheet')
     await expect(sheet).toBeVisible()
     await expect(sheet.getByTestId('work-card-file')).toContainText('report.md')
-    await expect(sheet.getByTestId('work-card-viewing')).toContainText('Bob')
     // its rows are big enough to tap
     expect((await sheet.getByTestId('work-card-file').boundingBox())!.height).toBeGreaterThanOrEqual(44)
     await audit(page, `work card 390 ${scheme}`)

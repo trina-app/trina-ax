@@ -9,7 +9,7 @@
 // last, leave and delete in the danger style). A phone's sheet still puts the danger items under a line at its end
 // (rooms/MenuButton.tsx sheetOrder), which this order already does; a phone room header's "threads with new replies"
 // (a status, not an action) stays above the list.
-import { ArrowLeftToLine, Bell, BellOff, Blocks, Eye, EyeOff, FolderInput, FolderPlus, Link2, ListMinus, Lock, LogOut, MessageCircle, MessageSquarePlus, MessagesSquare, Monitor, MoveRight, NotebookText, Pencil, Pin, PinOff, Search, Settings, SquarePen, Trash2, UserPlus, Users } from 'lucide-react'
+import { ArrowLeftToLine, Bell, BellOff, Blocks, Eye, EyeOff, FolderInput, FolderPlus, Link2, ListMinus, Lock, LogOut, MessageCircle, MessageSquarePlus, MessagesSquare, Monitor, MoveRight, Pencil, Pin, PinOff, Search, Settings, SquarePen, Trash2, UserPlus, Users } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MessageKey } from '../../i18n'
 import type { MenuItem } from '../rooms/MenuButton'
@@ -49,8 +49,6 @@ export const MENU_ORDER = [
   'invite',
   // a project row's way into the project's chat room (docs/decisions/20261130-project-row-new-chat.md)
   'openRoom',
-  // a group chat's work card (its folder's files, who is here) in a phone's ⋯ (pages/Chat.tsx)
-  'workCard',
   'apps',
   'continuePrivately',
   // continue in a new chat (components/chat/forkItems.tsx): my own chat's "Continue in a new chat", next to a shared
@@ -95,7 +93,6 @@ const KINDS: Record<MenuKind, { label?: MessageKey; icon: (p: { size: number; 'a
   search: { label: 'rooms.menu.search', icon: (p) => <Search {...p} /> },
   newChat: { label: 'projectsPanel.newChat', icon: (p) => <SquarePen {...p} /> },
   openRoom: { label: 'projects.room.openTip', icon: (p) => <MessagesSquare {...p} /> },
-  workCard: { label: 'chat.workCard.title', icon: (p) => <NotebookText {...p} /> },
   continuePrivately: { label: 'chat.continuePrivately', icon: (p) => <Lock {...p} /> },
   fork: { label: 'chat.fork', icon: (p) => <MessageSquarePlus {...p} /> },
   forkDetach: { label: 'chat.forkDetach', icon: (p) => <ArrowLeftToLine {...p} /> },

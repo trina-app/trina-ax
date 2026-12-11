@@ -19,7 +19,7 @@ In:
   in place of "N명" and the people icon. Clicking the faces opens who sees it (the Share dialog, or a project's
   members).
 - Phone: title, faces, ⋯. The ⋯ holds 이 채팅의 댓글, the notify level, who sees it (and its 나가기), the project's
-  room and the work card, with the menu's other items. The bell-off mark stays only when notifications are off.
+  room, with the menu's other items (no work card on a phone's group chat: its rings say who is here). The bell-off mark stays only when notifications are off.
 - The "~님이 공유" line on a phone: removed by fix/comments-polish (#1375), merged into this branch; the computer's
   line after the title stays.
 - The faces use the people directory's photos (never letters for someone with a photo).
@@ -32,7 +32,7 @@ opens the level menu).
 1. Chat.tsx: one face list for a group chat (a project's people, or the chat's people from GET …/mention-people plus
    me), photos from the people directory; the header's who-sees is that stack on a computer and a phone.
 2. Drop SharedChatMark from a group chat's header; on a phone drop Share, the room icon and the work
-   card button there and offer them in the ⋯ (TitleMenu gets a ⋯ trigger).
+   card button there (Share and the room in the ⋯) (TitleMenu gets a ⋯ trigger).
 3. e2e: share-chat-people, shared-project-chats, group-chat updated; a 390 check of the ⋯ and 나가기.
 
 ## Decisions

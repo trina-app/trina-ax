@@ -279,9 +279,9 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       // not his to rename, delete, edit or answer again: the title's menu has 상단에 고정 (anyone who sees it, TC-419) and
       // 링크 복사, and "Continue in a chat only you see" (a new "Only me" chat of the project with his last question:
       // docs/DECISIONS.md "Team project chats shared by default"); no edit, no "regenerate", no engine
-      // (a phone: the ⋯, which also has who sees it and the work card, the row's icons there)
+      // (a phone: the ⋯, which also has who sees it)
       await b.getByTestId(vp.phone ? 'chat-more' : 'chat-menu').click()
-      await expect(b.getByRole('menuitem')).toHaveText(vp.phone ? ['이 채팅의 댓글', '상단에 고정', '알림 설정', '링크 복사', '볼 수 있는 사람 · 2명', '작업 카드', '나만 보는 새 채팅에서 이어 하기'] : ['이 채팅의 댓글', '상단에 고정', '알림 설정', '링크 복사', '나만 보는 새 채팅에서 이어 하기'])
+      await expect(b.getByRole('menuitem')).toHaveText(vp.phone ? ['이 채팅의 댓글', '상단에 고정', '알림 설정', '링크 복사', '볼 수 있는 사람 · 2명', '나만 보는 새 채팅에서 이어 하기'] : ['이 채팅의 댓글', '상단에 고정', '알림 설정', '링크 복사', '나만 보는 새 채팅에서 이어 하기'])
       await b.keyboard.press('Escape')
       await expect(b.getByTestId('chat-title')).toHaveText(/출시 일정/)
       await expect(b.getByTestId('edit-message')).toHaveCount(0)

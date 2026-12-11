@@ -603,10 +603,10 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   const phone = useMediaQuery('(max-width: 767.98px)')
   // a phone's group chat: the title, its faces and one ⋯ (the approved cut-first header, plan
   // docs/AGENTS/plan/*-chat-header-faces.md); the ⋯ holds what the row's icons did: who sees it (Share and 나가기 are
-  // in that dialog), the project's room and the work card, with the title menu's own items
+  // in that dialog) and the project's room, with the title menu's own items; no work card there (the faces' rings say
+  // who is here, the folder's files are in Drive)
   const phoneGroup = phone && groupView && !!chat && !chat.deletedAt
   const [moreAsk, setMoreAsk] = useState(0)
-  const [workAsk, setWorkAsk] = useState(0)
   const projectRoom = useProjectRoom(project)
   // the work card (components/chat/WorkCard.tsx, lib/workCard.ts): the chat's folder and newest files, and in a group
   // chat who has it open now. It floats in the right margin when the chat's area leaves room beside the message column
@@ -1183,7 +1183,6 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
               // a phone's group chat: what the row's icons did, in its ⋯
               whoSees={phoneGroup && openWho ? { label: shared!.audienceHidden ? t('chat.share.withAccess') : t('chat.whoSeesMenu', { n: shared!.audience }), onOpen: openWho } : undefined}
               onRoom={phoneGroup && projectRoom.on ? () => void projectRoom.open() : undefined}
-              onWorkCard={phoneGroup && workData && !workFloating ? () => setWorkAsk((n) => n + 1) : undefined}
               // a chat I shared with people: "Copy link" is in its Share dialog (one place for it)
               linkInShare={!!shared && shareKind === 'people'}
               // 상단에 고정 / 고정 해제, as the row's "···" (anyone who sees the chat; the server checks it)
@@ -1243,8 +1242,9 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
         {chat && phone && !phoneGroup && <HereFaces here={here} testId="chat-header" />}
         {chat && phone && !phoneGroup && <HeaderShare icon onShare={onShare} reason={shareReason} testId="chat-share" {...(shareKind === 'room' && !shared ? { label: t('chat.roomShare.button') } : {})} />}
         {/* the work card where it cannot float (or folded): a popover, a phone's sheet (a phone's group chat: from its ⋯) */}
-        {workData && !workFloating && <WorkCardButton data={workData} phone={phone} canFloat={workCanFloat} onUnfold={() => setWorkFolded(false)} {...(phoneGroup ? { request: workAsk } : {})} />}
-        {phoneGroup && stack && <PeopleStack people={stack} here={hereRings} onOpen={openWho} testId="chat-header" />}
+        {workData && !workFloating && !phoneGroup && <WorkCardButton data={workData} phone={phone} canFloat={workCanFloat} onUnfold={() => setWorkFolded(false)} />}
+        {/* one tap to who sees it (its creator's Share is in that dialog) */}
+        {phoneGroup && stack && <PeopleStack people={stack} here={hereRings} onOpen={openWho ?? (() => setMembers(true))} testId="chat-header" />}
         {phoneGroup && (
           <IconButton label={t('common.more')} onClick={() => setMoreAsk((n) => n + 1)} className="size-11 shrink-0" data-testid="chat-more">
             <Ellipsis size={18} aria-hidden />
