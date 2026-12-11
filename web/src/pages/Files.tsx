@@ -94,7 +94,7 @@ import { LoadError } from '../components/LoadError'
 import { Tooltip } from '../components/Tooltip'
 import { newChatPath } from '../lib/newChat'
 import { PhoneFilesHome, TEAM_ROOT_ON_PHONE } from '../components/panels/FilesPanel'
-import { stackNow } from '../lib/screenHistory'
+import { openOnAi, stackNow } from '../lib/screenHistory'
 import RecentFiles from './RecentFiles'
 import SharedFiles from './SharedFiles'
 import { storagePlansAction, storagePlansUrl } from '../components/StoragePlansLink'
@@ -925,7 +925,8 @@ function Files() {
 
   // a file goes into a new chat as an attachment (a team-file reference); a folder is named in the prompt
   const chatAttach = useTeamAttach()
-  const chatWith = (e: FileEntry) => (e.type === 'file' ? chatAttach.askAi([e.path]) : navigate(newChatPath({ prompt: t('files.chatPrompt', { path: e.path }) })))
+  // (on 트리나's tab: a phone in 드라이브 switches to it, screenHistory.openOnAi)
+  const chatWith = (e: FileEntry) => (e.type === 'file' ? chatAttach.askAi([e.path]) : openOnAi(navigate, me.user.id, newChatPath({ prompt: t('files.chatPrompt', { path: e.path }) })))
   const addToChat = (e: FileEntry) => chatAttach.addToChat([e.path])
 
   // ---------------- drag and drop ----------------

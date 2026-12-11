@@ -272,8 +272,10 @@ export const cardFocusClass = (kind: CardKind = 'picture') =>
     // card's whole width)
     kind === 'doc' && 'min-h-20 items-start gap-3 rounded-xl p-3',
     // (a folder's name on up to two lines across the pill: QA 12-11 "instagram…" was cut with room to spare. Where a
-    // pointer hovers, the ⋯ shows over the name's end only under the pointer; a touch screen keeps its room)
-    kind === 'folder' && 'min-h-12 items-center gap-2.5 rounded-lg py-1.5 pr-3 pl-3 [@media(hover:none)]:pr-10',
+    // pointer hovers, the ⋯ shows over the name's end only under the pointer; a touch screen keeps its room: the ⋯'s
+    // 44 px and its 4 px from the edge on a phone, so a name's last word goes to the next line rather than under it,
+    // phone review 12-11 "SyncQA Sol|o")
+    kind === 'folder' && 'min-h-12 items-center gap-2.5 rounded-lg py-1.5 pr-3 pl-3 [@media(hover:none)]:pr-10 max-md:[@media(hover:none)]:pr-12',
   )
 
 /** A short card's words: the name (2 lines) and the meta line under it. */
