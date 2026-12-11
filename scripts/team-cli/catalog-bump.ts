@@ -16,7 +16,12 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { CATALOG, PINS_FILE, LOCKS_DIR, type CatalogId, type Pin, type Pins } from '../../server/src/devenv/team-cli/catalog'
+import { CATALOG, type CatalogId, type Pin, type Pins } from '../../server/src/devenv/team-cli/catalog'
+
+/** the source files this script writes (the server imports them, so its bundle carries them) */
+const TEAM_CLI_DIR = path.join(import.meta.dir, '../../server/src/devenv/team-cli')
+const PINS_FILE = path.join(TEAM_CLI_DIR, 'pins.json')
+const LOCKS_DIR = path.join(TEAM_CLI_DIR, 'locks')
 
 const [id, version] = process.argv.slice(2) as [CatalogId, string]
 const entry = CATALOG.find((e) => e.id === id)

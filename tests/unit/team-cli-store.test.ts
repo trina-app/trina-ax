@@ -9,7 +9,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { openDb } from '../../server/src/db'
-import { CATALOG, LOCKS_DIR, PINS_FILE, TOOL_PLATFORMS, catalogEntry, pins, toolPolicy, type Pin } from '../../server/src/devenv/team-cli/catalog'
+import { CATALOG, LOCKFILES, TOOL_PLATFORMS, catalogEntry, pins, toolPolicy, type Pin } from '../../server/src/devenv/team-cli/catalog'
+
+const TEAM_CLI_DIR = path.join(import.meta.dir, '../../server/src/devenv/team-cli')
+const LOCKS_DIR = path.join(TEAM_CLI_DIR, 'locks')
+const PINS_FILE = path.join(TEAM_CLI_DIR, 'pins.json')
 import { addTool, deleteTool, getTool, listTools, setFailed, setInstalled } from '../../server/src/devenv/team-cli/store'
 import { binOf, checkTree, installCommand, installSettings, installSettingsProblems, installTool, teamToolPaths, toolPlatform, uninstallTool, verifyStaging, type InstallContext } from '../../server/src/devenv/team-cli/install'
 import type { SpawnSpec, SrtSystem } from '../../server/src/devenv/srt/system'
@@ -30,6 +34,9 @@ describe('catalog and pins', () => {
       if (e.source.type === 'npm') {
         expect(pin!.integrity).toMatch(/^sha512-/)
         const lock = fs.readFileSync(path.join(LOCKS_DIR, e.id, 'package-lock.json'))
+        // the server's bundled copy (catalog.ts LOCKFILES) is the committed file, byte for byte
+        expect(LOCKFILES[e.id]?.lock).toBe(lock.toString('utf8'))
+        expect(LOCKFILES[e.id]?.packageJson).toBe(fs.readFileSync(path.join(LOCKS_DIR, e.id, 'package.json'), 'utf8'))
         expect(sha256(lock)).toBe(pin!.lockSha256!)
         const l = JSON.parse(lock.toString()) as { packages: Record<string, { version?: string; integrity?: string; resolved?: string; link?: boolean }> }
         expect(l.packages[`node_modules/${e.source.package}`]).toMatchObject({ version: pin!.version, integrity: pin!.integrity })
