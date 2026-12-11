@@ -188,11 +188,12 @@ export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, m
   }, [onClose])
   // the answer's first words as one plain line (no Markdown marks: "**B안**으로" reads "B안으로")
   const firstLine = answer ? quotePlain(answer.content) : ''
-  const send = async (text: string, attachments: Attachment[], _p: unknown, plain?: string) => {
+  // (`uploads`: files still uploading, handed over by the box: the comment is posted once they are up; lib/sendUploads.ts)
+  const send = async (text: string, attachments: Attachment[], _p: unknown, plain?: string, uploads?: string[]) => {
     const words = (plain ?? text).trim() ? plain ?? text : ''
-    if (!words && !attachments.length) return
+    if (!words && !attachments.length && !uploads?.length) return
     list.stick.current = true
-    void usePeopleMessages.getState().send({ author: { id: meId, name: '' }, chatId, content: words, mentions: mentionIdsIn(words, people, meId), answerId, ...(attachments.length ? { attachments } : {}) })
+    void usePeopleMessages.getState().send({ author: { id: meId, name: '' }, chatId, content: words, mentions: mentionIdsIn(words, people, meId), answerId, ...(attachments.length ? { attachments } : {}), ...(uploads?.length ? { uploads } : {}) })
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="comments-panel" data-answer-id={answerId ?? ''}>
@@ -223,7 +224,7 @@ export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, m
       </div>
       {writable && (
         <div className={clsx('shrink-0 pb-[var(--box-bottom)]', composerInset)} data-testid="comments-foot">
-          <Composer draftId={`${chatId}:comments:${answerId ?? 'chat'}`} ensureChat={async () => chatId} running={false} onSend={send} onStop={async () => {}} engine={{ engine: undefined, model: undefined, effort: null }} placeholder={t('chat.comments.placeholder')}
+          <Composer draftId={`${chatId}:comments:${answerId ?? 'chat'}`} ensureChat={async () => chatId} running={false} onSend={send} sendWhileUploading onStop={async () => {}} engine={{ engine: undefined, model: undefined, effort: null }} placeholder={t('chat.comments.placeholder')}
             group={{ people, meId, comment: true, placeholder: t('chat.comments.placeholder') }} />
         </div>
       )}

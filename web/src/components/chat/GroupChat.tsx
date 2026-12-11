@@ -35,6 +35,7 @@ import { enterSends } from '../composer/keys'
 import { MessageActions, MessageActionSheet, ROOM_PRESS_SKIP, useMessagePress, type MessageAction } from '../messages/MessageActions'
 import { messageRowClass, WORDS } from '../rooms/MessageRun'
 import { AttachmentView } from './Messages'
+import { SendUploadChips } from './SendUploadChips'
 
 /** a quote's words: its text, or what a photo or a file sent alone was */
 const quoteWords = (t: TFunction, q: ReplyQuote, text: string) => text || (q.files ? sentFilesText(t, q.files) : '')
@@ -218,15 +219,22 @@ export function PeopleMessageView({ p, chatId, mentioned, people = [], meId, onR
           {files.map((a) => <AttachmentView key={a.id} a={a} align="start" chatId={chatId} />)}
         </div>
       )}
+      {/* sent while its files were still uploading: their chips until it is posted (lib/sendUploads.ts) */}
+      {!!p.local?.uploads?.length && <div className="mt-1"><SendUploadChips ids={p.local.uploads} align="start" onRemove={(id) => void store.dropUpload(chatId, p.local!.clientId, id)} /></div>}
       {files.length > 0 && !p.content && edited}
       {p.local?.state === 'sending' && (
-        <span className="flex items-center gap-1 text-xs text-faint" role="status"><Loader2 size={12} className="animate-spin" aria-hidden /> {t('chat.sending')}</span>
+        <span className="flex items-center gap-1 text-xs text-faint" role="status"><Loader2 size={12} className="animate-spin" aria-hidden /> {p.local.uploads?.length ? t('chat.sendsAfterUpload') : t('chat.sending')}</span>
       )}
       {p.local?.state === 'failed' && (
         <span className="flex flex-wrap items-center gap-2 text-xs text-danger" role="alert" data-testid="people-send-failed">
           <AlertTriangle size={13} aria-hidden /> {t('chat.notSent')}
           {p.local.error && <span className="basis-full">{p.local.error}</span>}
-          <button type="button" className="font-medium underline" onClick={() => void store.sendAgain(chatId, p.local!.clientId)}>{t('chat.sendAgain')}</button>
+          {p.local.uploadFailed ? (
+            <>
+              <button type="button" className="font-medium underline" onClick={() => void store.retryUploads(chatId, p.local!.clientId)}>{t('chat.uploadRetry')}</button>
+              <button type="button" className="underline" onClick={() => void store.sendWithoutFailed(chatId, p.local!.clientId)}>{t('chat.sendWithoutFile')}</button>
+            </>
+          ) : <button type="button" className="font-medium underline" onClick={() => void store.sendAgain(chatId, p.local!.clientId)}>{t('chat.sendAgain')}</button>}
           <button type="button" className="text-faint underline" onClick={() => store.dropLocal(chatId, p.local!.clientId)}>{t('common.delete')}</button>
         </span>
       )}

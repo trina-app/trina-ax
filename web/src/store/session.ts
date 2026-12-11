@@ -11,6 +11,7 @@ import { recoveryLocale } from '../i18n/recovery-locale'
 import { forgetSetupToken, keptSetupToken, readSetupLink, rememberSetupToken } from '../lib/setupLink'
 import { googleSignUpDone } from '../lib/googleSignUp'
 import { forgetFileUploads } from '../lib/fileUploads'
+import { forgetSendUploads } from '../lib/sendUploads'
 import { forgetFolderUploads } from '../lib/folderRuns'
 import { forgetTeamAttach } from '../lib/teamAttach'
 import { forgetStarters } from '../lib/starter'
@@ -144,6 +145,7 @@ export function forgetPersonInTab() {
   forgetStarters()
   forgetSkillList()
   forgetFileUploads()
+  forgetSendUploads()
   forgetFolderUploads()
 }
 

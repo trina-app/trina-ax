@@ -13,6 +13,7 @@ import { waitForUpdate, waitsForUpdate } from '../lib/serverUpdating'
 import { connectionDown, whenConnected } from '../lib/connectionWait'
 import { readUnsentChat, writeUnsentChat, type KeptChatSend } from '../lib/unsentChats'
 import { draftKey } from '../lib/localData'
+import { dropUpload, forgetUploads, retryUpload, sendUpload, uploadsSettled } from '../lib/sendUploads'
 import { useSession } from './session'
 import { keepFaces } from '../lib/sharedChat'
 import { withForkParents } from '../lib/forkTree'
@@ -87,6 +88,13 @@ interface ChatsState {
   send: (o: SendInput) => Promise<{ chatId: string; sent: Promise<void> }>
   resend: (chatId: string, localId: string) => Promise<void>
   discardLocal: (chatId: string, localId: string) => void
+  /** a message whose files were still uploading when it was sent (docs/decisions/20261210-send-while-uploading.md): the
+   * failed ones uploaded again, then it goes */
+  retryUploads: (chatId: string, localId: string) => Promise<void>
+  /** one of its files taken out (its upload stops); with no failed one left, it goes */
+  dropUpload: (chatId: string, localId: string, uploadId: string) => Promise<void>
+  /** its failed files taken out, and it goes */
+  sendWithoutFailed: (chatId: string, localId: string) => Promise<void>
   stop: (chatId: string) => Promise<void>
   regenerate: (chatId: string, assistantId: string, engine?: { engine?: EngineId; model?: string | null }) => Promise<void>
   edit: (chatId: string, userMessageId: string, content: string, attachments: Attachment[]) => Promise<void>
@@ -118,8 +126,12 @@ export interface SendInput {
   effort?: Effort | null
   /** messages that waited for an answer (store/sendQueue.ts): the same messages always go with the same id */
   clientMessageId?: string
-  /** the server still has an answer running in this chat (409): the message is taken back instead of "not sent" */
-  onConflict?: (e: ApiError) => void
+  /** the server still has an answer running in this chat (409): the message is taken back instead of "not sent"
+   * (`attachments`: all it holds then, the files that were still uploading when it was sent included) */
+  onConflict?: (e: ApiError, attachments: Attachment[]) => void
+  /** files from this computer still uploading (lib/sendUploads.ts ids): the message shows at once and is posted once
+   * they are up (docs/decisions/20261210-send-while-uploading.md) */
+  uploads?: string[]
   /** answer under the newest end of the branch through the last message this page shows (SendMessageBody.after), not
    * that message itself (a shared chat's waiting messages: someone else's turn may have ended a moment ago and not be
    * read yet; a send under the older answer would make a branch) */
@@ -139,7 +151,7 @@ export interface SendInput {
 
 /** Sends waiting for the network to come back: localId -> body. Kept on this device per chat as they change (keepUnsent,
  * lib/unsentChats.ts): a reload does not lose them. */
-type OutboxJob = { chatId: string; origin?: 'search'; replyTo?: ReplyTo; mentions?: string[]; clientMessageId: string; content: string; provenance?: Provenance; attachments: Attachment[]; attachmentIds: string[]; parentId: string | undefined; after?: string; engine?: EngineId; model?: string | null; firstTry: number; onConflict?: (e: ApiError) => void; author: { id: string; name: string }; createdAt: string; failed?: { error?: string } }
+type OutboxJob = { chatId: string; origin?: 'search'; replyTo?: ReplyTo; mentions?: string[]; clientMessageId: string; content: string; provenance?: Provenance; attachments: Attachment[]; attachmentIds: string[]; parentId: string | undefined; after?: string; engine?: EngineId; model?: string | null; firstTry: number; onConflict?: (e: ApiError, attachments: Attachment[]) => void; author: { id: string; name: string }; createdAt: string; failed?: { error?: string }; uploads?: string[] }
 const outbox = new Map<string, OutboxJob>()
 /** What of a message still on its way the app wrote (lib/provenance.ts), by its client id; null when this page holds no
  * such send (lib/reload-guard.ts: fails closed then) */
@@ -150,8 +162,38 @@ export function unsentProvenance(clientMessageId: string): Provenance | null {
 /** clientMessageIds of sends this page saw end (sent, let go): never put back from the device, whatever another tab of
  * mine still keeps */
 const goneHere = new Set<string>()
-/** localIds of sends waiting for the connection to come back (Stop does not wait for them) */
+/** localIds of sends waiting for the connection to come back, or for their files to upload (Stop does not wait for them) */
 const waitingOffline = new Set<string>()
+/** A send's files still uploading: it waits for them, then takes their attachments (true), or it is marked "not sent"
+ * because one failed (false). Files taken out meanwhile are left out. */
+async function filesUp(job: OutboxJob, localId: string, still: () => boolean, onFailed: (names: string[]) => void, onUp: () => void): Promise<boolean> {
+  if (!job.uploads?.length) return true
+  waitingOffline.add(localId)
+  try {
+    await uploadsSettled(job.uploads)
+  } finally {
+    waitingOffline.delete(localId)
+  }
+  if (!still()) return false
+  // one let go of without being taken out of this message (a sign-out stops them all: lib/sendUploads.ts
+  // forgetSendUploads): never posted without it
+  if (job.uploads.some((id) => !sendUpload(id))) return false
+  const ups = job.uploads.map((id) => sendUpload(id)!)
+  const failed = ups.filter((u) => u.status !== 'done' || !u.attachment)
+  // (one taken out meanwhile while another still uploads: wait again)
+  if (ups.some((u) => u.status === 'uploading')) return filesUp(job, localId, still, onFailed, onUp)
+  if (failed.length) {
+    onFailed(failed.map((u) => u.name))
+    return false
+  }
+  const atts = ups.map((u) => u.attachment!)
+  job.attachments = [...job.attachments, ...atts]
+  job.attachmentIds = [...job.attachmentIds, ...atts.map((a) => a.id)]
+  forgetUploads(job.uploads)
+  job.uploads = undefined
+  onUp()
+  return true
+}
 /** chats whose kept sends this page has put back already (once per chat and session) */
 const restoredUnsent = new Set<string>()
 const myId = () => {
@@ -163,7 +205,9 @@ const myId = () => {
 function keepUnsent(chatId: string) {
   const me = myId()
   if (!me) return
-  const mine: KeptChatSend[] = [...outbox.entries()].filter(([, j]) => j.chatId === chatId && j.author.id === me).map(([localId, j]) => ({
+  // (a send whose files are still uploading is not kept: its files are only in this tab, and another tab's "send again"
+  // would post it without them under the same id. The tab asks before it closes meanwhile: lib/sendUploads.ts)
+  const mine: KeptChatSend[] = [...outbox.entries()].filter(([, j]) => j.chatId === chatId && j.author.id === me && !j.uploads?.length).map(([localId, j]) => ({
     localId, clientMessageId: j.clientMessageId, content: j.content, ...(j.provenance && j.provenance.kind !== 'typed' ? { provenance: j.provenance } : {}), attachments: j.attachments.filter((a) => j.attachmentIds.includes(a.id)),
     ...(j.parentId ? { parentId: j.parentId } : {}), ...(j.after ? { after: j.after } : {}), ...(j.engine ? { engine: j.engine } : {}), ...(j.model !== undefined ? { model: j.model } : {}),
     author: j.author, createdAt: j.createdAt, ...(j.failed ? { failed: true as const, ...(j.failed.error ? { error: j.failed.error } : {}) } : {}),
@@ -221,6 +265,8 @@ const pending = new Map<string, Pending>()
 /** localId -> the send of a message still on its way (settles either way when it ends): Stop waits for it, because the
  * server has no turn it could stop until the send returns one */
 const delivering = new Map<string, { chatId: string; done: Promise<void> }>()
+/** localIds of sends that held files still uploading when they were sent: a later send of the same chat goes after them */
+const withUploads = new Set<string>()
 /**
  * chatId -> the reload of its messages that is running (one per chat at a time). Answer text, steps and new messages
  * that arrive meanwhile wait in `events` and are applied on top of the server's copy once it is in (overlap is cut by
@@ -634,6 +680,35 @@ export const useChats = create<ChatsState>((set, get) => {
     const session = generation
     const job = outbox.get(localId)
     if (!job) return
+    // a message sent earlier in this chat that waits for its files goes first: this one is posted after it (and, an answer
+    // running by then, waits under it after the server's 409)
+    const earlier = [...delivering.entries()].filter(([id, d]) => id < localId && d.chatId === job.chatId && withUploads.has(id)).map(([, d]) => d.done)
+    if (earlier.length) {
+      // (shown as waiting for those files, not as a send on its way: the box stays as it is meanwhile, pages/Chat.tsx)
+      const behind = (on: boolean) => setThread(job.chatId, (t) => ({ ...t, messages: t.messages.map((m) => (m.id === localId && m.local ? { ...m, local: { ...m.local, afterUploads: on || undefined } } : m)) }))
+      behind(true)
+      waitingOffline.add(localId)
+      try { await Promise.all(earlier) } finally { waitingOffline.delete(localId) }
+      if (session !== generation || !outbox.has(localId)) return
+      behind(false)
+    }
+    // files still uploading: posted once they are up, with their attachments (a failed one: "not sent", no turn)
+    if (job.uploads?.length) {
+      const up = await filesUp(job, localId, () => session === generation && outbox.has(localId), (names) => {
+        job.failed = { error: tr('chat.uploadFailedNotSent', { name: names.join(', ') }) }
+        setThread(job.chatId, (t) => ({ ...t, messages: markLocal(t.messages, localId, 'failed', job.failed!.error, undefined, undefined, undefined, true) }))
+        keepUnsent(job.chatId)
+      }, () => {
+        setThread(job.chatId, (t) => ({ ...t, messages: t.messages.map((m) => (m.id === localId && m.local ? { ...m, attachments: job.attachments, local: { ...m.local, uploads: undefined } } : m)) }))
+        keepUnsent(job.chatId)
+      })
+      if (!up) {
+        if (job.failed) throw new Error(job.failed.error)
+        return
+      }
+      // the time it waited is not time spent retrying
+      job.firstTry = Date.now()
+    }
     for (let attempt = 0; ; attempt++) {
       try {
         if (session !== generation || !outbox.has(localId)) return
@@ -686,7 +761,7 @@ export const useChats = create<ChatsState>((set, get) => {
         if (job.onConflict && e instanceof ApiError && e.code === 'conflict') {
           endSend(localId)
           setThread(job.chatId, (t) => ({ ...t, messages: t.messages.filter((m) => m.id !== localId) }))
-          job.onConflict(e)
+          job.onConflict(e, job.attachments.filter((a) => job.attachmentIds.includes(a.id)))
           return
         }
         // team files the person attached but can no longer open: the message is marked "not sent" with the reason,
@@ -718,7 +793,11 @@ export const useChats = create<ChatsState>((set, get) => {
     if (job) {
       const done = sent.then(() => {}, () => {})
       delivering.set(localId, { chatId: job.chatId, done })
-      void done.then(() => { if (delivering.get(localId)?.done === done) delivering.delete(localId) })
+      if (job.uploads?.length) withUploads.add(localId)
+      void done.then(() => {
+        if (delivering.get(localId)?.done === done) delivering.delete(localId)
+        withUploads.delete(localId)
+      })
     }
     return sent
   }
@@ -766,6 +845,7 @@ export const useChats = create<ChatsState>((set, get) => {
       waitingOffline.clear()
       pending.clear()
       delivering.clear()
+      withUploads.clear()
       loads.clear()
       changes.clear()
       for (const t of loadRetries.values()) clearTimeout(t)
@@ -887,11 +967,15 @@ export const useChats = create<ChatsState>((set, get) => {
       // answer under the last message we show; when nothing is loaded yet (a chat opened a moment ago), leave it to the
       // server's active leaf — null would start a new conversation at the root
       const last = t.messages.filter((m) => !m.local).at(-1)
+      // posted once its files are up: the conversation may have gone on meanwhile, so it goes under the newest end of the
+      // branch through that message, as a send that waited (goesAtEnd)
+      o = o.uploads?.length ? { ...o, atEnd: true } : o
       const localId = uuidv7()
       const clientMessageId = o.clientMessageId ?? uuidv7()
-      const msg = { ...optimisticUserMessage({ id: localId, chatId, parentId: last?.id ?? null, content: o.content, author: o.author, attachments: o.attachments, clientMessageId, now: new Date().toISOString() }), ...(o.quote ? { replyTo: o.quote } : {}) }
+      const shown = optimisticUserMessage({ id: localId, chatId, parentId: last?.id ?? null, content: o.content, author: o.author, attachments: o.attachments, clientMessageId, now: new Date().toISOString() })
+      const msg = { ...shown, ...(o.quote ? { replyTo: o.quote } : {}), ...(o.uploads?.length ? { local: { ...shown.local!, uploads: [...o.uploads] } } : {}) }
       setThread(chatId, (th) => ({ ...th, messages: [...th.messages, msg] }))
-      outbox.set(localId, { chatId, ...(o.origin ? { origin: o.origin } : {}), ...(o.replyTo ? { replyTo: o.replyTo } : {}), ...(o.mentions?.length ? { mentions: o.mentions } : {}), clientMessageId, content: o.content, provenance: o.provenance, attachments: o.attachments, attachmentIds: o.attachments.map((a) => a.id), parentId: o.atEnd ? undefined : last?.id, ...(o.atEnd && last ? { after: last.id } : {}), engine: o.engine, model: o.model, firstTry: Date.now(), onConflict: o.onConflict, author: o.author, createdAt: msg.createdAt })
+      outbox.set(localId, { chatId, ...(o.origin ? { origin: o.origin } : {}), ...(o.replyTo ? { replyTo: o.replyTo } : {}), ...(o.mentions?.length ? { mentions: o.mentions } : {}), clientMessageId, content: o.content, provenance: o.provenance, attachments: o.attachments, attachmentIds: o.attachments.map((a) => a.id), parentId: o.atEnd ? undefined : last?.id, ...(o.atEnd && last ? { after: last.id } : {}), engine: o.engine, model: o.model, firstTry: Date.now(), onConflict: o.onConflict, author: o.author, createdAt: msg.createdAt, ...(o.uploads?.length ? { uploads: [...o.uploads] } : {}) })
       keepUnsent(chatId)
       // the message shows as "sending" right away; a failure turns it into "not sent [send again]"
       const sent = deliverTracked(localId)
@@ -910,8 +994,45 @@ export const useChats = create<ChatsState>((set, get) => {
     },
 
     discardLocal(chatId, localId) {
+      // its files still uploading stop (what a shared chat saved of them goes too)
+      for (const id of outbox.get(localId)?.uploads ?? []) dropUpload(id)
       endSend(localId)
       setThread(chatId, (t) => ({ ...t, messages: t.messages.filter((m) => m.id !== localId) }))
+    },
+
+    async retryUploads(chatId, localId) {
+      const job = outbox.get(localId)
+      if (!job?.uploads?.length) return
+      job.failed = undefined
+      setThread(chatId, (t) => ({ ...t, messages: markLocal(t.messages, localId, 'sending') }))
+      keepUnsent(chatId)
+      // each failed one again (its File is kept in this tab); the send waits for them as it did at first
+      for (const id of job.uploads) if (sendUpload(id)?.status === 'failed') void retryUpload(id)
+      await deliverTracked(localId).catch(() => {})
+    },
+
+    async dropUpload(chatId, localId, uploadId) {
+      const job = outbox.get(localId)
+      if (!job?.uploads?.includes(uploadId)) return
+      dropUpload(uploadId)
+      job.uploads = job.uploads.filter((id) => id !== uploadId)
+      // its last file taken out of a message of nothing else: the message goes away, never posted empty
+      if (!job.content.trim() && !job.attachmentIds.length && !job.uploads.length) return get().discardLocal(chatId, localId)
+      setThread(chatId, (t) => ({ ...t, messages: t.messages.map((m) => (m.id === localId && m.local ? { ...m, local: { ...m.local, uploads: job.uploads } } : m)) }))
+      keepUnsent(chatId)
+      // it waited only for that file: it goes now (one still uploading: the send waiting already sees it gone)
+      if (job.failed && !job.uploads.some((id) => sendUpload(id)?.status === 'failed')) await get().sendWithoutFailed(chatId, localId)
+    },
+
+    async sendWithoutFailed(chatId, localId) {
+      const job = outbox.get(localId)
+      if (!job) return
+      for (const id of job.uploads ?? []) if (sendUpload(id)?.status !== 'done' && sendUpload(id)?.status !== 'uploading') dropUpload(id)
+      job.uploads = (job.uploads ?? []).filter((id) => sendUpload(id))
+      // nothing left to send (no words, no file): it goes away
+      if (!job.content.trim() && !job.attachmentIds.length && !job.uploads.length) return get().discardLocal(chatId, localId)
+      setThread(chatId, (t) => ({ ...t, messages: t.messages.map((m) => (m.id === localId && m.local ? { ...m, local: { ...m.local, uploads: job.uploads } } : m)) }))
+      await get().resend(chatId, localId)
     },
 
     async stop(chatId) {
