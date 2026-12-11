@@ -7346,7 +7346,6 @@ export const id: Record<MessageKey, string> = {
   "chat.forkedFromOpen": "Buka obrolan asal obrolan ini",
   "chat.workCard.title": "Kartu kerja",
   "chat.workCard.fold": "Lipat kartu kerja",
-  "chat.workCard.folder": "Folder · {name}",
   "chat.workCard.files": "File obrolan ini",
   "chat.workCard.filesCount": "File obrolan ini ({n})",
   "chat.workCard.openFolder": "Lihat di folder",

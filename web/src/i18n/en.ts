@@ -7348,7 +7348,6 @@ export const en: Record<MessageKey, string> = {
   "chat.forkedFromOpen": "Open the chat this one continued from",
   "chat.workCard.title": "Work card",
   "chat.workCard.fold": "Fold the work card",
-  "chat.workCard.folder": "Folder · {name}",
   "chat.workCard.files": "Files of this chat",
   "chat.workCard.filesCount": "Files of this chat ({n})",
   "chat.workCard.openFolder": "Show in folder",

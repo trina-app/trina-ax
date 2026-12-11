@@ -40,7 +40,7 @@ test('the card never lists who is here (UX review 12-11: the header\'s ringed fa
   try {
     expect(page.find('work-card-viewers')).toBeNull()
     expect(page.html()).not.toContain('Olga (나)')
-    expect(page.get('work-card-folder')).toBeTruthy()
+    expect(page.get('work-card-files')).toBeTruthy()
     expect(page.find('work-card-no-files')).toBeNull()
     // no comments: no 댓글 section, no "아직 댓글이 없어요"
     expect(page.find('work-card-comments')).toBeNull()
@@ -51,4 +51,40 @@ test('workCardShows: only with files or comments', () => {
   expect(workCardShows(0, 0)).toBe(false)
   expect(workCardShows(1, 0)).toBe(true)
   expect(workCardShows(0, 2)).toBe(true)
+})
+
+// QA 12-11 (a chat only I see with one file read "폴더 · 아티팩트 / 폴더에서 보기"): the files section is the comments' pattern,
+// "이 채팅의 파일" and how many, the newest rows, then one link: 모두 보기 when there are more, else 폴더에서 보기
+test('the files section: "이 채팅의 파일 N", the newest rows, then 폴더에서 보기, or 모두 보기 when the chat has more', async () => {
+  const f = (n: number) => ({ key: `p:a/${n}.md`, name: `${n}.md`, path: `a/${n}.md`, by: { kind: 'ai' as const }, at: '2026-12-11T09:00:00.000Z' })
+  // one file, a chat only I see, in a folder: the heading, its number, the row, 폴더에서 보기; never the folder's name as heading
+  const one = await card({ ...data(), shared: false, files: [f(1)], folder: 'Artifacts' })
+  try {
+    const head = one.get('work-card-files').querySelector('h3')!
+    expect(head.textContent).toBe('이 채팅의 파일1')
+    expect(one.get('work-card-files-count').textContent).toBe('1')
+    expect(one.html()).not.toContain('폴더 ·')
+    expect(one.get('work-card-open-folder').textContent).toContain('폴더에서 보기')
+    expect(one.find('work-card-all-files')).toBeNull()
+  } finally { await one.unmount() }
+  // five files, three shown: the count says five and 모두 보기 opens the whole list
+  let asked = 0
+  const many = await card({ ...data(), files: [f(5), f(4), f(3)], fileCount: 5, onAllFiles: () => { asked++ }, folder: 'Artifacts' })
+  try {
+    expect(many.get('work-card-files-count').textContent).toBe('5')
+    expect(many.html().match(/data-testid="work-card-file"/g)?.length).toBe(3)
+    expect(many.find('work-card-open-folder')).toBeNull()
+    const all = many.get('work-card-all-files')
+    expect(all.textContent).toContain('모두 보기')
+    await many.click(all)
+    await many.settle(40)
+    expect(asked).toBe(1)
+  } finally { await many.unmount() }
+  // no folder and no more: the heading and rows, no link
+  const bare = await card({ ...data(), files: [f(1)], folder: null })
+  try {
+    expect(bare.find('work-card-open-folder')).toBeNull()
+    expect(bare.find('work-card-all-files')).toBeNull()
+    expect(bare.get('work-card-files-count').textContent).toBe('1')
+  } finally { await bare.unmount() }
 })

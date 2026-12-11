@@ -7302,7 +7302,6 @@ export const es: Record<MessageKey, string> = {
   "chat.forkedFromOpen": "Abrir el chat del que continúa este",
   "chat.workCard.title": "Tarjeta de trabajo",
   "chat.workCard.fold": "Plegar la tarjeta de trabajo",
-  "chat.workCard.folder": "Carpeta · {name}",
   "chat.workCard.files": "Archivos de este chat",
   "chat.workCard.filesCount": "Archivos de este chat ({n})",
   "chat.workCard.openFolder": "Ver en la carpeta",

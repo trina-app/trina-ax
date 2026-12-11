@@ -7347,7 +7347,6 @@ export const ko = {
   "chat.forkedFromOpen": "이어 온 채팅 열기",
   "chat.workCard.title": "작업 카드",
   "chat.workCard.fold": "작업 카드 접기",
-  "chat.workCard.folder": "폴더 · {name}",
   "chat.workCard.files": "이 채팅의 파일",
   "chat.workCard.filesCount": "이 채팅의 파일 ({n})",
   "chat.workCard.openFolder": "폴더에서 보기",

@@ -7302,7 +7302,6 @@ export const ja: Record<MessageKey, string> = {
   "chat.forkedFromOpen": "続けてきたチャットを開く",
   "chat.workCard.title": "作業カード",
   "chat.workCard.fold": "作業カードをたたむ",
-  "chat.workCard.folder": "フォルダー · {name}",
   "chat.workCard.files": "このチャットのファイル",
   "chat.workCard.filesCount": "このチャットのファイル ({n})",
   "chat.workCard.openFolder": "フォルダーで見る",

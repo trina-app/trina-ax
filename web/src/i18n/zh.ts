@@ -7273,7 +7273,6 @@ export const zh: Record<MessageKey, string> = {
   "chat.forkedFromOpen": "打开这个对话来自的对话",
   "chat.workCard.title": "工作卡片",
   "chat.workCard.fold": "收起工作卡片",
-  "chat.workCard.folder": "文件夹 · {name}",
   "chat.workCard.files": "此对话的文件",
   "chat.workCard.filesCount": "此对话的文件（{n}）",
   "chat.workCard.openFolder": "在文件夹中查看",
