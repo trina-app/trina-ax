@@ -437,6 +437,13 @@ export default function Composer({
       await autoModeSaved()
       // the finished files, and the ones still uploading handed over to the message (it is posted once they are up)
       take = await takeForSend(sendWhileUploading)
+      // its only content was a file whose chat could not be made (it stays in the box): nothing is sent, never an empty
+      // message; the box says the connection failed
+      if (!body.trim() && !take.attachments.length && !take.uploads.length) {
+        take.back()
+        setError(t('error.network'))
+        return
+      }
       const ups = take.uploads.length ? take.uploads : undefined
       // (a shared chat's box: the words as the box shows them too, for its "@" people; a comment is those words, never a
       // room's id token or a "/name" command)

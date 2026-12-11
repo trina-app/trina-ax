@@ -21,6 +21,8 @@ export interface SpawnSpec {
   command: string
   /** Full internet: run srt through full.mjs (the settings have strictAllowlist false) */
   full?: boolean
+  /** a team CLI tool's run: srt through tool.mjs (devenv/team-cli/run.ts); Linux only */
+  tool?: boolean
   /** srt's deny record is asked for (env TRINA_SRT_DENY_RECORD): run srt through full.mjs too, which keeps it and takes
    * the variable out of the command's environment */
   record?: boolean
@@ -130,7 +132,7 @@ export function unitPathProblems(template: string, programs: readonly string[]):
 }
 
 /** the programs a run unit runs: run-wrap, node, srt's CLIs, the connector bridge, the helper */
-export const UNIT_PROGRAMS = (): string[] => [SRT_PATHS.runWrap, SRT_PATHS.node, SRT_PATHS.cli, SRT_PATHS.cliFull, SRT_PATHS.unitHelper, '/opt/trina/devenv/stdio-bridge.mjs']
+export const UNIT_PROGRAMS = (): string[] => [SRT_PATHS.runWrap, SRT_PATHS.node, SRT_PATHS.cli, SRT_PATHS.cliFull, SRT_PATHS.cliTool, SRT_PATHS.unitHelper, '/opt/trina/devenv/stdio-bridge.mjs']
 
 /** The account the installed run template runs a run as (its User= line); '' when there is no template. */
 export function templateUser(file: string = SRT_PATHS.template): string {
@@ -312,7 +314,7 @@ export function systemdSystem(id: string, base: string, template: () => boolean 
       }
       const out = openOut(s.stdoutFile), err = s.stderrFile === s.stdoutFile ? out : openOut(s.stderrFile)
       try {
-        const p = Bun.spawn(scopeArgv({ runId: s.runId, id: s.id, limits: s.limits, exitFile: s.exitFile, settingsFile: s.settingsFile, command: s.command, full: s.full, record: s.record }), {
+        const p = Bun.spawn(scopeArgv({ runId: s.runId, id: s.id, limits: s.limits, exitFile: s.exitFile, settingsFile: s.settingsFile, command: s.command, full: s.full, record: s.record, tool: s.tool }), {
           cwd: s.cwd, env: s.env, stdin: 'ignore', stdout: out, stderr: err,
         })
         p.unref()
@@ -525,7 +527,7 @@ export function directCommand(command: string): string {
 /** The argv of a direct run: its own session, the lowest CPU priority (nice 19, and SCHED_IDLE where chrt can set it),
  * a hard cap on processes (RLIMIT_NPROC counts the whole account, so the account's tasks now plus the run's pids), then
  * run-wrap and srt as with systemd. Programs that are missing are left out, never the run. */
-export function directArgv(s: Pick<SpawnSpec, 'exitFile' | 'settingsFile' | 'command' | 'full' | 'limits'>, accountNow: number, has: (f: string) => boolean = fs.existsSync): string[] {
+export function directArgv(s: Pick<SpawnSpec, 'exitFile' | 'settingsFile' | 'command' | 'full' | 'record' | 'tool' | 'limits'>, accountNow: number, has: (f: string) => boolean = fs.existsSync): string[] {
   return [
     '/usr/bin/setsid',
     ...(has('/usr/bin/nice') ? ['/usr/bin/nice', '-n', '19'] : []),

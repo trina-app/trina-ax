@@ -865,6 +865,10 @@ process), unlike the Google apps' library.
   with my own app": the company's Entra app; its client ID and secret are enough for a multitenant app, Microsoft's
   `common` addresses and these scopes are filled in; a single-tenant app also gives its sign-in and token addresses
   with its directory ID, since Entra refuses `common` for it).
+- **A server without the file** (a self-hosted one): Admin › Connectors' Microsoft 365 page says it is not ready on
+  this server, and the add dialog (team connection or template) says so and asks for the company's own Entra app up
+  front (client ID and secret required, no switch), so Save never makes a connection that cannot sign in (issue #733;
+  the same for GitHub without the server's GitHub App). The server still refuses such a sign-in (`microsoftNotSetUp`).
 - **Where the browser comes back**, by where Connect was pressed:
 
   All of them go under the **Web** platform: the app has a client secret, and Entra refuses a secret for an address

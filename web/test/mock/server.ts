@@ -5423,6 +5423,9 @@ export class MockServer {
     updateMemberWelcome: (c) => {
       if (c.body.hide) { if (this.memberWelcome && !this.memberWelcome.allSet) this.memberWelcomeHidden = this.memberWelcome; this.memberWelcome = null }
       else if (c.body.show && this.memberWelcomeHidden) { this.memberWelcome = this.memberWelcomeHidden; this.memberWelcomeHidden = null }
+      // "Show the welcome tour again" (Settings › Profile, QA #75): the card back any time; the mock brings back the one it
+      // has (hidden or shown), never makes a new one
+      else if (c.body.again) { this.memberWelcome = this.memberWelcomeHidden ?? this.memberWelcome; this.memberWelcomeHidden = null }
       if (c.body.asked && this.memberWelcome) this.memberWelcome = { ...this.memberWelcome, steps: { ...this.memberWelcome.steps, asked: true } }
       if (c.body.tools && this.memberWelcome) this.memberWelcome = { ...this.memberWelcome, steps: { ...this.memberWelcome.steps, tools: true } }
       return this.memberWelcomeAnswer(c.user.id, c.user.role)

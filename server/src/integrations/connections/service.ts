@@ -23,7 +23,7 @@ import { NetError, serviceRequest, TIMEOUT_MS, type NetOptions, type NetResponse
 import { baseNotEndpoint, codeParts, refusalCode, refusalOf, refusalReason, refusesToken, wrongBase } from './refusal'
 import { authorizationUrl, CALLBACK_PATH, canonicalResource, chooseClient, discover, documentOrigins, GrantError, issuerMatches, loopbackClient, loopbackPortOk, loopbackRedirect, manualServer, MAX_SCOPE_CHARS, needsHttpsAddress, NoSignInFound, ownClient, revoke, tokenRequest, type OAuthClient, type OAuthSecret, type OAuthServer, type OAuthTokens, type OwnClient } from './oauth'
 import {
-  accessOf, activeUser, addressAad, clientAad, clientInfo, connectionAad, disabledTools, flowAad, getRow, isAdmin, MAX_DISABLED_TOOLS, mayUse, offByTeam, requestSignedIn, savedTools, SecretBox, secretHere, selectRows, setAccess, StoreError, templateClientAad, templateCovers, toolListsOf, usable, view,
+  accessOf, activeUser, addressAad, clientAad, clientInfo, connectionAad, disabledTools, flowAad, getRow, isAdmin, MAX_DISABLED_TOOLS, mayUse, mayUseCliTool, offByTeam, requestSignedIn, savedTools, SecretBox, secretHere, selectRows, setAccess, StoreError, templateClientAad, templateCovers, toolListsOf, usable, view,
   microsoftAccountIn, type ClientInfo, type FlowRow, type MicrosoftAccount, type Row, type Viewer,
 } from './store'
 import { rebindAccount, sharedBind } from './tool-allow'
@@ -47,7 +47,7 @@ import type { DeviceFacts } from '@mycel/shared/device'
 import { isGuestUser } from '../../credentials/guest-ai'
 import { connectorIconsOf, iconFromUpload, readIcon, saveChoice, wantsIcon } from './icon'
 import { TEXT as ICON_TEXT } from '../../admin/team-icon'
-import { kindOf as localKind, LocalError, localOn, localSpecOf, localTransport, localUrl, offlineWords, onServer, type LocalVia } from './local'
+import { isCliTool, kindOf as localKind, LocalError, localOn, localSpecOf, localTransport, localUrl, NOT_CLI_SQL, offlineWords, onServer, type LocalVia } from './local'
 import { ProgramError, Programs, type ProgramsDeps, type ProgramStart } from './stdio-srt'
 import { SECRET_ARG, startConnector, type ConnectorContext } from '../../devenv/srt/stdio'
 import { connectorContextFor, connectorCapNow, connectorProblem, srtConfig } from '../../devenv/srt/runner'
@@ -339,7 +339,7 @@ export class Integrations {
   }
   listTeam(viewer: Viewer, locale: Locale): Integration[] {
     // an app's account shared with the team is on that app's page in Admin › Connectors (google-apps/)
-    const rows = this.db.query(`${selectRows(this.db)} WHERE scope = 'team' AND google_app IS NULL ORDER BY name, id`).all() as Row[]
+    const rows = this.db.query(`${selectRows(this.db)} WHERE scope = 'team' AND google_app IS NULL AND ${NOT_CLI_SQL} ORDER BY name, id`).all() as Row[]
     this.lookForIcons(rows, locale)
     return rows.map((r) => view(this.db, r, viewer, locale))
   }
@@ -350,7 +350,8 @@ export class Integrations {
   private manageable(viewer: Viewer, id: string): Row {
     const row = getRow(this.db, id)
     // a Google app connection is managed on its own page only (google-apps/service.ts)
-    if (!row || row.google_app || !activeUser(this.db, viewer.id)) return fail('not_found')
+    // a team CLI tool's token row is managed on its own page (devenv/team-cli/), never as a connection
+    if (!row || row.google_app || isCliTool(row) || !activeUser(this.db, viewer.id)) return fail('not_found')
     if (row.scope === 'personal') return row.owner_user_id === viewer.id ? row : fail('not_found')
     // a team connection is managed from a stepped-up sign-in (auth/manage-context.ts)
     if (mayManageNow(this.ctx, viewer.id, viewer.role)) return row
@@ -390,7 +391,7 @@ export class Integrations {
       }
     }
     if (personal) this.roomOrFail(viewer.id, input.auth, L)
-    else if (scope === 'team' && (this.db.query("SELECT count(*) AS n FROM integrations WHERE scope = 'team' AND google_app IS NULL").get() as { n: number }).n >= MAX_TEAM) fail('conflict', say('tooMany', L, { n: MAX_TEAM }))
+    else if (scope === 'team' && (this.db.query(`SELECT count(*) AS n FROM integrations WHERE scope = 'team' AND google_app IS NULL AND ${NOT_CLI_SQL}`).get() as { n: number }).n >= MAX_TEAM) fail('conflict', say('tooMany', L, { n: MAX_TEAM }))
     const authHeader = input.auth === 'header' ? this.headerName(input.authHeader ?? null, L) : null
     // a template's members sign in through the template's app (templates.ts), never one of their own
     if (input.oauthClient && (input.auth !== 'oauth' || templateId)) fieldError(L, 'oauthClient', 'appNeedsOauth')
@@ -950,6 +951,52 @@ export class Integrations {
     if (!localOn(this.db)) fail('forbidden', say('localOff', L))
   }
 
+  /** The token row of a team CLI tool (devenv/team-cli/service.ts; local.ts isCliTool): no connection, only its sealed
+   * token and its access rule (Everyone unless given). The caller checked the role and the catalog. Returns its id. */
+  createCliToolRow(byUserId: string, o: { toolId: string; name: string; tokenEnv: string; token: string; access?: IntegrationAccess; locale?: Locale }): string {
+    if (!/^[a-z][a-z0-9-]{0,31}$/.test(o.toolId) || !o.token || o.token.length > MAX_PROGRAM_VALUE || /[\0\r\n]/.test(o.token)) throw new Error('a team CLI tool needs its id and one token on one line')
+    // the same check as a connection's access rule: only groups and people that exist
+    if (o.access) this.checkAccess(o.access, o.locale ?? 'en')
+    const id = newId()
+    const now = iso(this.now())
+    const row: Row = {
+      id, scope: 'team', owner_user_id: null, created_by: byUserId, kind: 'http', name: oneLine(o.name), slug: `team-cli-${o.toolId}-${id.slice(0, 8).toLowerCase()}`,
+      url: `https://${o.toolId}.team-cli.invalid/`, auth: 'bearer', auth_header: null, secret_enc: null, key_version: 1, account: null, notes: null,
+      write_policy: 'ask', status: 'connected', last_error: null, tools_rev: 0, tools_updated_at: null, last_used_at: null, version: 1,
+      created_at: now, updated_at: now, disabled_tools: '[]', template_id: null, local_app: JSON.stringify({ kind: 'cli', toolId: o.toolId }),
+    }
+    const sealed = this.box.seal(connectionAad(row), { type: 'program', values: { [o.tokenEnv]: o.token } } satisfies ProgramSecret)
+    row.secret_enc = sealed.enc; row.key_version = sealed.keyVersion
+    this.db.transaction(() => {
+      this.db.query(`INSERT INTO integrations (id, scope, owner_user_id, created_by, kind, name, slug, url, auth, auth_header, secret_enc, key_version, account, notes,
+        write_policy, status, last_error, tools_json, tools_updated_at, last_used_at, version, created_at, updated_at, template_id, local_app)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'[]',?,?,?,?,?,?,?)`)
+        .run(row.id, row.scope, row.owner_user_id, row.created_by, row.kind, row.name, row.slug, row.url, row.auth, row.auth_header, row.secret_enc, row.key_version,
+          row.account, row.notes, row.write_policy, row.status, row.last_error, row.tools_updated_at, row.last_used_at, row.version, row.created_at, row.updated_at, null, row.local_app!)
+      setAccess(this.db, id, o.access ?? { everyone: true, groups: [], users: [] })
+    })()
+    // never the token: who, which tool, who may use it
+    audit(this.db, { actor: byUserId, action: 'team_cli.token_add', target: id, detail: { tool: o.toolId, access: accessOf(this.db, id) } })
+    return id
+  }
+
+  /** A team CLI tool's token, unsealed for one run (devenv/team-cli/run.ts), or null when the row is not one or its
+   * secret cannot be read. Never logged, never in an argv, file or environment. */
+  cliToken(id: string, tokenEnv: string): string | null {
+    const row = getRow(this.db, id)
+    if (!row || !isCliTool(row) || !row.secret_enc) return null
+    const s = this.tryOpen(row)
+    return s && s.type === 'program' ? s.values[tokenEnv] ?? null : null
+  }
+
+  /** Removes a team CLI tool's token row (its access rows go with it). */
+  removeCliToolRow(byUserId: string, id: string): void {
+    const row = getRow(this.db, id)
+    if (!row || !isCliTool(row)) return
+    this.db.query('DELETE FROM integrations WHERE id = ?').run(id)
+    audit(this.db, { actor: byUserId, action: 'team_cli.token_remove', target: id, detail: { tool: (JSON.parse(row.local_app!) as { toolId?: string }).toolId ?? null } })
+  }
+
   async createProgram(viewer: Viewer, input: ProgramInput, locale: Locale): Promise<Integration> {
     const L = locale
     this.programAddAllowed(viewer, input.scope, L)
@@ -971,7 +1018,7 @@ export class Integrations {
       fail('unavailable', say('program_unavailable', L))
     }
     if (input.scope === 'personal') this.roomOrFail(viewer.id, 'none', L)
-    else if ((this.db.query("SELECT count(*) AS n FROM integrations WHERE scope = 'team' AND google_app IS NULL").get() as { n: number }).n >= MAX_TEAM) fail('conflict', say('tooMany', L, { n: MAX_TEAM }))
+    else if ((this.db.query(`SELECT count(*) AS n FROM integrations WHERE scope = 'team' AND google_app IS NULL AND ${NOT_CLI_SQL}`).get() as { n: number }).n >= MAX_TEAM) fail('conflict', say('tooMany', L, { n: MAX_TEAM }))
     if (input.access) this.checkAccess(input.access, L)
     const id = newId()
     const owner = input.scope === 'personal' ? viewer.id : null
@@ -1471,7 +1518,8 @@ export class Integrations {
 
   private secretsOf(userId: string, partial: boolean): string[] | null {
     const personal = this.db.query(`${selectRows(this.db)} WHERE scope = 'personal' AND owner_user_id = ? AND secret_enc IS NOT NULL`).all(userId) as Row[]
-    const team = (this.db.query(`${selectRows(this.db)} WHERE scope = 'team' AND secret_enc IS NOT NULL`).all() as Row[]).filter((r) => mayUse(this.db, r, userId))
+    // a team CLI tool's token too, for the people who may run it (it is no connection, so mayUse says no to everyone)
+    const team = (this.db.query(`${selectRows(this.db)} WHERE scope = 'team' AND secret_enc IS NOT NULL`).all() as Row[]).filter((r) => isCliTool(r) ? mayUseCliTool(this.db, r, userId) : mayUse(this.db, r, userId))
     const out: string[] = []
     for (const r of [...personal, ...team]) {
       const v = this.secretValues(r, partial)

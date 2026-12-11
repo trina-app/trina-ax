@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
 import { CHROME_CONNECT_DONE_PATH, type ChromeLink, type Me, type TurnRequest } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
-import { ChromeLinkSettings, ChromeLinkView, ChromeLocalRow, linkName, linkOfProfile, siteModeOf, siteModePatch, siteOf, type ChromeLinkData } from '../../src/components/settings/ChromeLink'
+import { ChromeLinkSettings, ChromeLinkView, ChromeLocalRow, linkName, linkOfProfile, shownName, siteModeOf, siteModePatch, siteOf, type ChromeLinkData } from '../../src/components/settings/ChromeLink'
 import type { DesktopBrowserProfile } from '@mycel/shared'
 import { ConnectChrome, ConnectChromeDone, browserProfileTag, chromeCancelHref, chromeDoneHref, PROFILE_TAG_KEY, readChallenge } from '../../src/pages/ConnectChrome'
 import { answerComputerAsk, linkedNotice } from '../../src/lib/chromeAppLink'
@@ -192,6 +192,22 @@ describe('Settings › AI browser › On this computer (desktop app links profil
     expect(html).toContain('Chrome on Mac')
     expect(html).toContain('data-testid="chrome-profiles-none"')
   })
+  test('a link named after its account or a folder shows the name Chrome shows for this computer\'s profile; a Rename stays', () => {
+    expect(shownName({ label: 'dion@x.com', email: 'dion@x.com' }, { name: 'dion' })).toBe('dion')
+    expect(shownName({ label: 'Profile 8', email: null }, { name: 'Work' })).toBe('Work')
+    expect(shownName({ label: 'Person 2', email: null }, { name: 'Home' })).toBe('Home')
+    // the person's own name for the link wins; no better name here: the label as it is
+    expect(shownName({ label: 'Lab', email: 'dion@x.com' }, { name: 'dion' })).toBe('Lab')
+    expect(shownName({ label: 'Work (dion@x.com)', email: 'dion@x.com' }, { name: 'dion' })).toBe('Work')
+    expect(shownName({ label: 'dion@x.com', email: 'dion@x.com' }, { name: '' })).toBe('dion@x.com')
+    expect(shownName({ label: 'dion@x.com', email: 'dion@x.com' }, { name: 'Your Chrome' })).toBe('dion@x.com')
+    expect(shownName({ label: 'dion@x.com', email: 'dion@x.com' })).toBe('dion@x.com')
+    // the row: the name, the account muted under it
+    const pc = 'c'.repeat(32)
+    const html = withProfiles({ links: [link({ label: 'dion@x.com', email: 'dion@x.com', browser: 'Chrome on Mac', appProfile: `${pc}:chrome/Profile 8` })] }, [prof({ dir: 'Profile 8', name: 'dion', email: 'dion@x.com', key: `${pc}:chrome/Profile 8` })])
+    expect(html).toMatch(/data-testid="chrome-link-label">dion</)
+    expect(html).toContain('data-testid="chrome-link-account">dion@x.com · Chrome on Mac<')
+  })
 })
 
 describe('Settings › AI browser › Your Chrome', () => {
@@ -288,7 +304,7 @@ describe('Settings › AI browser › Your Chrome', () => {
     // Korean, the owner's words
     expect(translate('ko', 'settings.chrome.onlyNone')).toBe('정한 사이트 없음 · 모두 막혀요')
     expect(`${translate('ko', 'settings.chrome.modeListed')} · ${translate('ko', 'settings.chrome.onlyCount', { n: 1 })}`).toBe('정한 사이트만 · 1개')
-    expect(`${translate('ko', 'settings.chrome.askEach')} · ${translate('ko', 'settings.chrome.allowedCount', { n: 2 })}`).toBe('사이트마다 묻기 · 2개')
+    expect(`${translate('ko', 'settings.chrome.askEach')} · ${translate('ko', 'settings.chrome.allowedCount', { n: 2 })}`).toBe('사이트마다 묻기 · 2개 허용')
     expect(translate('es', 'settings.chrome.onlyCount', { n: 1 })).toBe('1 sitio')
     expect(translate('es', 'settings.chrome.onlyCount', { n: 3 })).toBe('3 sitios')
     // the whole row is the one button: a real button, one "›", nothing else to press in it

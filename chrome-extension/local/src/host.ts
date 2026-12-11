@@ -8,13 +8,14 @@
 import { timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
+import os from 'node:os'
 import path from 'node:path'
 import { CHROME_LOCAL_FILE_CHUNK_B64, CHROME_LOCAL_MIN_PROTOCOL, CHROME_LOCAL_PROTOCOL, CHROME_UPLOAD_MAX_BYTES, LOCAL_RUN_PREFIX, LocalExtFrame, LocalSiteSettings, protocolsMeet, type LocalClient, type LocalProfile } from '../../../shared/src/chrome-local'
 import { findMark, listProfiles } from '../../../desktop/src/common/chrome-profiles'
 import { ConnectAll } from './connect-all'
 import { FrameReader, frame, LineReader } from './native-io'
 import { AUTH_MAX, AUTH_MS, authProof, connectPeer, endpoints, liveProfiles, NONCE, proofMatches, sweepStale } from './peers'
-import { browserEnv, extensionIds, installId, privateDir, randomHex, sysOf, type Paths, type Sys } from './paths'
+import { browserEnv, extensionIds, installId, ownInstall, privateDir, randomHex, sysOf, type Paths, type Sys } from './paths'
 import { appsSetUp, cleanUpAfterUninstall, lastApps, setupApps, uninstall, type InstallDeps } from './install'
 
 /** what an AI app hears about a profile its person turned off */
@@ -267,6 +268,9 @@ export function runHost(d: HostDeps): void {
         // this person's AI apps (Claude Code, Codex, the Claude app): what the installer does, asked from the extension
         // (a Linux package cannot reach anyone's home; Set up again)
         if (!x.force && appsSetUp(d.paths)) return toExt({ type: 'local.apps', apps: [] })
+        // only the person's own install points their AI apps at itself: a copy run from another folder would repoint
+        // their real entries (the apps' own commands write the real HOME's files, whatever this folder is)
+        if (!ownInstall(d.paths, d.install?.home ?? os.homedir(), sys)) return toExt({ type: 'local.apps', apps: [] })
         void setupApps({ paths: d.paths, env, ids, home: d.install?.home ?? homeOf(d.paths), log: () => {}, ...(d.install ?? {}) })
           .then((apps) => toExt({ type: 'local.apps', apps }))
           .catch(() => toExt({ type: 'local.apps', apps: [] }))
