@@ -6,10 +6,11 @@ import { cloneElement, createContext, isValidElement, useCallback, useContext, u
 import { createPortal } from 'react-dom'
 import { create } from 'zustand'
 import { useT } from '../i18n'
-import { useUi } from '../store/ui'
+import { useUi, type Toast } from '../store/ui'
 import { writeRich } from '../lib/clipboard'
 import { edgeFade } from '../lib/edgeFade'
 import { useOverlayEntry } from '../lib/backCloses'
+import { useSwipeDown } from '../lib/sheetSwipe'
 import { Tooltip } from './Tooltip'
 import { MenuButton } from './rooms/MenuButton'
 
@@ -377,6 +378,8 @@ export function Modal({ open, onClose, title, children, width = 480, footer, ret
   useFocusTrap(ref, open, onClose, returnTo)
   // phones: Back closes the dialog (the one on top first), not the page under it (lib/backCloses.ts)
   useOverlayEntry(open, onClose)
+  // phones: the sheet goes on a swipe down too, as the menus' sheets (lib/sheetSwipe.ts; below 640 px, where it is one)
+  useSwipeDown(ref, open, onClose, '(max-width: 639.98px)')
   // a footer set from inside (ModalFooter): its row, and how many ask for it
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   const [inner, setInner] = useState(0)
@@ -596,6 +599,10 @@ function useBottomBarLift(toasts: unknown[]) {
   return lift
 }
 
+/** a plain notice ("복사했어요": no action, not sticky, not an error or a warning): no ✕ of its own; a tap on it or Esc
+ * puts it away */
+export const isPlainToast = (x: Toast) => !x.sticky && !x.action && !x.action2 && (x.level === 'success' || x.level === 'info')
+
 export function Toaster() {
   const t = useT()
   const all = useUi((s) => s.toasts)
@@ -605,6 +612,17 @@ export function Toaster() {
   const phone = !useMediaQuery('(min-width: 768px)')
   const toasts = phone ? all.slice(-PHONE_TOASTS) : all
   const lift = useBottomBarLift(toasts)
+  // Esc puts the plain notices away (they have no ✕: isPlainToast), as a tap on one does; it is not taken from what
+  // else Esc closes (a menu, a panel)
+  useEffect(() => {
+    if (!all.some(isPlainToast)) return
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      for (const x of useUi.getState().toasts) if (isPlainToast(x)) dismiss(x.id)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [all, dismiss])
   return (
     <div
       className="pointer-events-none fixed right-3 bottom-[calc(0.75rem+var(--safe-bottom))] left-3 z-[60] flex flex-col items-end gap-2 sm:left-auto sm:w-96"
@@ -614,7 +632,7 @@ export function Toaster() {
       {toasts.map((x) => {
         // a plain notice ("복사했어요": no action, not sticky, not an error or a warning) goes by itself and on a tap
         // anywhere on it: no ✕ of its own (phone review 12-11)
-        const plain = !x.sticky && !x.action && !x.action2 && (x.level === 'success' || x.level === 'info')
+        const plain = isPlainToast(x)
         return (
         <div
           key={x.id}

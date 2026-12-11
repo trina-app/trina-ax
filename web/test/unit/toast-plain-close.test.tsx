@@ -1,5 +1,5 @@
-// A plain notice ("복사했어요": no action, not sticky, not an error or a warning) has no ✕ of its own: it goes by itself
-// and on a tap anywhere on it (phone review 12-11). A notice with an action, a sticky one, an error or a warning keeps
+// A plain notice ("복사했어요": no action, not sticky, not an error or a warning) has no ✕ of its own: it goes by itself,
+// on a tap anywhere on it and on Esc (phone review 12-11). A notice with an action, a sticky one, an error or a warning keeps
 // its ✕.
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { Toaster } from '../../src/components/ui'
@@ -39,4 +39,16 @@ test('an action, a sticky one, an error and a warning keep their ✕', async () 
       for (const x of useUi.getState().toasts) useUi.getState().dismiss(x.id)
     }
   }
+})
+
+test('Esc puts the plain notices away and keeps the others', async () => {
+  toast({ level: 'success', text: '복사했어요' })
+  toast({ level: 'error', text: 'Could not copy' })
+  const m = await mount(<Toaster />)
+  try {
+    const ev = new (globalThis as unknown as { KeyboardEvent: typeof KeyboardEvent }).KeyboardEvent('keydown', { key: 'Escape' })
+    document.dispatchEvent(ev)
+    await m.until(() => useUi.getState().toasts.length === 1, 'the plain one went')
+    expect(useUi.getState().toasts[0]!.text).toBe('Could not copy')
+  } finally { await m.unmount() }
 })
