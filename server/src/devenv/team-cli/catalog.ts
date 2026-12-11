@@ -52,6 +52,9 @@ export interface CatalogEntry {
   httpAllow: HttpRule[]
   /** rules that win over httpAllow */
   httpDeny: HttpRule[]
+  /** the tool's GraphQL endpoint on an inject host: a POST there gets the header only when its body only reads
+   * (srt-tool.mjs graphqlReadOnly) */
+  graphql?: string
   /** the hosts its install reaches */
   installHosts: string[]
   /** a read-only command that proves a token works (Replace token tries it before saving) */
@@ -99,6 +102,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     hosts: ['api.github.com', 'uploads.github.com'],
     refusedHosts: ['gist.github.com', 'gist.githubusercontent.com', 'raw.githubusercontent.com', '*.github.io', 'objects.githubusercontent.com', 'codeload.github.com'],
     // a first cut; the spike records the paths the allowed subcommands use and this list becomes exactly those
+    // v1 gh only reads (docs/AGENTS/plan/20261211-0010-team-cli-run.md): GETs, and GraphQL documents that only query
     httpAllow: [
       // the API root: `gh auth status` reads the token's scopes from its headers
       { method: 'GET', path: '/' },
@@ -106,17 +110,8 @@ export const CATALOG: readonly CatalogEntry[] = [
       { method: 'GET', path: '/repos/*/*' },
       { method: 'GET', path: '/repos/*/*/**' },
       { method: 'POST', path: '/graphql' },
-      { method: 'POST', path: '/repos/*/*/pulls' },
-      { method: 'POST', path: '/repos/*/*/issues' },
-      { method: 'POST', path: '/repos/*/*/issues/*/comments' },
-      { method: 'PATCH', path: '/repos/*/*/issues/*' },
-      { method: 'PATCH', path: '/repos/*/*/pulls/*' },
-      { method: 'POST', path: '/repos/*/*/actions/runs/*/rerun' },
-      { method: 'POST', path: '/repos/*/*/actions/runs/*/rerun-failed-jobs' },
-      { method: 'POST', path: '/repos/*/*/actions/runs/*/cancel' },
-      { method: 'POST', path: '/repos/*/*/releases' },
-      { method: 'POST', path: '/repos/*/*/releases/*/assets' },
     ],
+    graphql: '/graphql',
     httpDeny: [
       { method: '*', path: '/gists' },
       { method: '*', path: '/gists/**' },
@@ -150,7 +145,8 @@ export const CATALOG: readonly CatalogEntry[] = [
     ],
     installHosts: GITHUB_RELEASE_HOSTS,
     check: ['auth', 'status'],
-    shipped: false,
+    // the spike passed on linux-arm64 and linux-x64 (#1373); read-only in v1
+    shipped: true,
   },
   {
     id: 'vercel',
@@ -296,5 +292,5 @@ export const pinOf = (id: CatalogId): Pin | null => pins()[id] ?? null
 
 /** The policy srt-tool.mjs reads for one run (a JSON file in the run folder the sandbox cannot see): never the token. */
 export function toolPolicy(e: CatalogEntry) {
-  return { tool: e.id, injectHosts: e.injectHosts, httpAllow: e.httpAllow, httpDeny: e.httpDeny }
+  return { tool: e.id, injectHosts: e.injectHosts, httpAllow: e.httpAllow, httpDeny: e.httpDeny, ...(e.graphql ? { graphql: e.graphql } : {}) }
 }

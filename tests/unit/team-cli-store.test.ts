@@ -77,8 +77,8 @@ describe('catalog and pins', () => {
     expect(catalogEntry('gh')!.installHosts).toContain('release-assets.githubusercontent.com')
   })
 
-  test('nothing ships before the spike passed', () => {
-    for (const e of CATALOG) expect(e.shipped).toBe(false)
+  test('only gh ships in v1 (its spike passed on linux-arm64 and linux-x64); the others wait for check 3', () => {
+    expect(CATALOG.filter((e) => e.shipped).map((e) => e.id)).toEqual(['gh'])
   })
 
   test('the pins file is sorted JSON the bump script writes', () => {
@@ -146,8 +146,8 @@ describe('the table (migration 710)', () => {
   db.query("INSERT INTO users (id, username, name, role) VALUES ('u1','a','A','owner')").run()
 
   test('add, install states, one per tool, plain values checked, delete', () => {
-    expect(() => addTool(db, { catalogId: 'gh', by: 'u1' })).toThrow(/not available yet/)
-    const t = addTool(db, { catalogId: 'gh', by: 'u1', allowUnshipped: true })
+    expect(() => addTool(db, { catalogId: 'vercel', by: 'u1' })).toThrow(/not available yet/)
+    const t = addTool(db, { catalogId: 'gh', by: 'u1' })
     expect(t).toMatchObject({ catalogId: 'gh', version: pins().gh!.version, state: 'installing', integrationId: null, plainEnv: {} })
     expect(() => addTool(db, { catalogId: 'gh', by: 'u1', allowUnshipped: true })).toThrow(/already added/)
     expect(() => addTool(db, { catalogId: 'nope', by: 'u1', allowUnshipped: true })).toThrow(/not a catalog tool/)
