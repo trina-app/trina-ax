@@ -20,6 +20,10 @@ import { makeCApp, type CApp } from '../lib/c-app'
 // @ts-expect-error a plain .mjs module (installed next to srt's cli.js); bun imports it
 import { filterFor, takeToken } from '../../scripts/dev-env/srt/srt-tool.mjs'
 
+// team tools run only while the team's dev environment is in force (run.ts teamToolsOn): the server's flag here, the
+// team's default setting (on)
+process.env.MYCEL_DEV_ENV = '1'
+
 const TOKEN = 'ghp_SECTESTrealtoken0123456789abcdefghij'
 const SECRETS = hiddenValues(TOKEN, '')
 

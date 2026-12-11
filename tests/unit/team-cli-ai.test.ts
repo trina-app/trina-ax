@@ -320,6 +320,33 @@ describe('scheduled runs, sub-agents, destructive subcommands', () => {
   })
 })
 
+describe('after a run', () => {
+  const marks = (chat: string) => A.ctx.db.query('SELECT session_read_scope AS scope, session_tainted AS tainted, others_words AS others FROM chats WHERE id = ?').get(chat) as { scope: string | null; tainted: number; others: number }
+  test('the chat gets the tool\'s read scope and the outside-content marks; a refusal leaves them unset', async () => {
+    const refused = A.chat('alice')
+    await call(host({ chat: refused, answer: 'no' }), ['issue', 'list', '-R', 'o/r'])
+    await call(host({ chat: refused }), ['api', 'user'])
+    expect(marks(refused)).toEqual({ scope: null, tainted: 0, others: 0 })
+    // the team's dev environment turned off while the card waited: refused before the run, nothing marked either
+    const offChat = A.chat('alice')
+    const off = host({ chat: offChat })
+    const choose = off.choose
+    off.choose = async (q, o, x) => { delete process.env.MYCEL_DEV_ENV; return choose(q, o, x) }
+    try { expect((await call(off, ['issue', 'list', '-R', 'o/r'])).text).toContain('no longer available') } finally { process.env.MYCEL_DEV_ENV = '1' }
+    expect(marks(offChat)).toEqual({ scope: null, tainted: 0, others: 0 })
+    const ran = A.chat('alice')
+    expect((await call(host({ chat: ran }), ['issue', 'list', '-R', 'o/r'])).isError).toBeUndefined()
+    const m = marks(ran)
+    expect(JSON.parse(m.scope!).sources).toEqual([{ type: 'integration', id: rowId }])
+    expect([m.tainted, m.others]).toEqual([1, 1])
+  })
+
+  test('runTool itself refuses while the team\'s dev environment is off', async () => {
+    delete process.env.MYCEL_DEV_ENV
+    try { expect((await runTool(runCtx(), { userId: 'alice', tool: 'gh', args: ['auth', 'status'] })).refused).toContain("dev environment is off") } finally { process.env.MYCEL_DEV_ENV = '1' }
+  })
+})
+
 describe('removing a tool', () => {
   test('takes every person\'s Always and kept notice for it with it, audited; other tools\' rows stay', async () => {
     const db = A.ctx.db

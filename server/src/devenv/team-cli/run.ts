@@ -21,9 +21,14 @@ import { catalogEntry, pinOf, toolPolicy, type CatalogEntry, type CatalogId, typ
 import { accountUid, handoffKey, sendToken } from './handoff'
 import { binOf, readExit, teamToolPaths, toolPlatform } from './install'
 import { getTool } from './store'
+import { teamInForce, teamSetting } from '../setting'
 
 export const TOOL_LIMITS: ScopeLimits = { cpus: 1, memoryMiB: 1024, pids: 128, runtimeMaxSec: 10 * 60 }
 export const OUTPUT_MAX = 1024 * 1024
+
+/** The team's dev environment is in force (devenv/setting.ts teamInForce: the server's flag, the team's switch and its
+ * consent). Turned off, every team tool is hidden and refused (plan section 11), and stays installed. */
+export const teamToolsOn = (db: Database): boolean => { try { return teamInForce(teamSetting(db)) } catch { return false } }
 
 export interface ToolRunContext {
   db: Database
@@ -165,6 +170,7 @@ export async function runTool(ctx: ToolRunContext, o: { userId: string; tool: Ca
     return { ok: false, refused: why }
   }
   if (!e) return refuse('not a team CLI tool')
+  if (!teamToolsOn(ctx.db)) return refuse("the team's dev environment is off, so its CLI tools do not run (an admin can turn it on)")
   const t = getTool(ctx.db, e.id)
   if (!t || t.state !== 'ready' || !t.integrationId) return refuse(`${e.name} is not set up for this team`)
   const row = getRow(ctx.db, t.integrationId)
