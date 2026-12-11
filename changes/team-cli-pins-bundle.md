@@ -1,0 +1,1 @@
+- Team CLI tools: fixed Admin › Connected apps › CLI tools and the AI's team tools failing on servers with "ENOENT pins.json"; the tool catalog's versions and lockfiles now ship inside the server.
