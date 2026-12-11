@@ -825,7 +825,7 @@ export const TEXT = {
   devLoginChanges: t('바뀐 파일', 'Changes', 'Perubahan', "変更されたファイル", "Cambios", "更改的文件"),
   // a team CLI tool's run card (devenv/team-cli/tool.ts, docs/ASKS.md cli.run): the command with any secret masked, the
   // tool's vendor (GitHub, Cloudflare, Supabase) and the admin who added its token
-  cliRunTitle: t('팀의 {tool} 토큰({name} 님이 추가)으로 `{command}` 명령을 실행할까요?', 'Run `{command}` with the team\'s {tool} token, added by {name}?', 'Jalankan `{command}` dengan token {tool} tim, yang ditambahkan oleh {name}?', 'チームの{tool}トークン（{name}さんが追加）で `{command}` を実行しますか？', '¿Ejecutar `{command}` con el token de {tool} del equipo, añadido por {name}?', '要用团队的 {tool} 令牌（由 {name} 添加）运行 `{command}` 吗？'),
+  cliRunTitle: t('팀의 {tool} 토큰({name}님이 추가)으로 `{command}` 명령을 실행할까요?', 'Run `{command}` with the team\'s {tool} token, added by {name}?', 'Jalankan `{command}` dengan token {tool} tim, yang ditambahkan oleh {name}?', 'チームの{tool}トークン（{name}さんが追加）で `{command}` を実行しますか？', '¿Ejecutar `{command}` con el token de {tool} del equipo, añadido por {name}?', '要用团队的 {tool} 令牌（由 {name} 添加）运行 `{command}` 吗？'),
   cliRun: t('실행', 'Run', 'Jalankan', '実行', 'Ejecutar', '运行'),
   cliAlwaysSub: t('`{sub}` 항상 허용', 'Always allow `{sub}`', 'Selalu izinkan `{sub}`', '`{sub}` を常に許可', 'Permitir siempre `{sub}`', '始终允许 `{sub}`'),
   cliDontRun: t('실행 안 함', "Don't run", 'Jangan jalankan', '実行しない', 'No ejecutar', '不运行'),

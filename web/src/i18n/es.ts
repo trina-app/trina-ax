@@ -2102,6 +2102,8 @@ export const es: Record<MessageKey, string> = {
   "connectors.roomAppLead": "{app} se añade a la conversación que elija. Todos los que están en ella ven lo que publica.",
   "connectors.roomAppNone": "Todavía no tiene una conversación para esto. Empiece una con Nueva conversación en Conversaciones.",
   'connectors.team': "Equipo",
+  'connectors.addedOn': "Añadido el {date}",
+  'integrations.openExisting': "Abrir esa conexión",
   'connectors.state.attention': "Requiere atención",
   'connectors.setUp': "Configurar",
   'connectors.none': "Todavía no hay nada que conectar",
@@ -8909,4 +8911,6 @@ export const es: Record<MessageKey, string> = {
   "teamCli.askPrompt": "Con {name} del equipo, ",
   "teamCli.askShort": "Preguntar a {ai}",
   "teamCli.addCheck": "Probado con el token justo después de añadirlo:",
+  "teamCli.result.test": "Resultado de la prueba:",
+  "teamCli.result.replace": "Probado con el token nuevo:",
 }

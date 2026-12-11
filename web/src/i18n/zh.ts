@@ -2101,6 +2101,8 @@ export const zh: Record<MessageKey, string> = {
   "connectors.roomAppLead": "{app} 会添加到你选择的聊天中。聊天里的每个人都能看到它发的消息。",
   "connectors.roomAppNone": "你还没有可用的聊天。请在“聊天”中点“新聊天”开始一个。",
   "connectors.team": "团队",
+  "connectors.addedOn": "{date} 添加",
+  "integrations.openExisting": "打开那个连接",
   "connectors.state.attention": "需要处理",
   "connectors.setUp": "设置",
   "connectors.none": "暂时没有可连接的",
@@ -8881,4 +8883,6 @@ export const zh: Record<MessageKey, string> = {
   "teamCli.askPrompt": "使用团队的 {name}，",
   "teamCli.askShort": "问{ai}",
   "teamCli.addCheck": "添加后立即用这个令牌试过：",
+  "teamCli.result.test": "测试结果：",
+  "teamCli.result.replace": "用新令牌试过：",
 }

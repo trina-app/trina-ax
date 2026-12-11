@@ -2102,6 +2102,8 @@ export const ja: Record<MessageKey, string> = {
   "connectors.roomAppLead": "選んだトークに{app}を追加します。そのトークの全員が投稿を見られます。",
   "connectors.roomAppNone": "まだ使えるトークがありません。「トーク」の「新しいトーク」から始めてください。",
   'connectors.team': "チーム",
+  'connectors.addedOn': "{date}に追加",
+  'integrations.openExisting': "その接続を開く",
   'connectors.state.attention': "要確認",
   'connectors.setUp': "設定する",
   'connectors.none': "まだ接続できるコネクターがありません",
@@ -8909,4 +8911,6 @@ export const ja: Record<MessageKey, string> = {
   "teamCli.askPrompt": "チームの {name} を使って、",
   "teamCli.askShort": "{ai}に聞く",
   "teamCli.addCheck": "追加した直後にこのトークンで試した結果です:",
+  "teamCli.result.test": "テストの結果です:",
+  "teamCli.result.replace": "新しいトークンで試した結果です:",
 }

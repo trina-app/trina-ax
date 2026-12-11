@@ -10,7 +10,7 @@ import { checkArgv } from '../../server/src/devenv/team-cli/argv'
 import { catalogEntry, pins, toolPolicy } from '../../server/src/devenv/team-cli/catalog'
 import { handoffKey, sendToken } from '../../server/src/devenv/team-cli/handoff'
 import { binOf, teamToolPaths } from '../../server/src/devenv/team-cli/install'
-import { hiddenValues, runTool, toolEnv, toolSettings, type ToolRunContext } from '../../server/src/devenv/team-cli/run'
+import { cleanOutput, hide, hiddenValues, runTool, toolEnv, toolSettings, type ToolRunContext } from '../../server/src/devenv/team-cli/run'
 import { addTeamTool, removeTeamTool } from '../../server/src/devenv/team-cli/service'
 import { addTool, getTool, setInstalled } from '../../server/src/devenv/team-cli/store'
 import { integrationsOf, type Integrations } from '../../server/src/integrations/connections/service'
@@ -277,6 +277,22 @@ describe('the token row and one run', () => {
     expect((await runTool(ctx, { userId: 'alice', tool: 'vercel', args: ['ls'] })).refused).toMatch(/not set up/)
     expect((await runTool({ ...ctx, platform: null }, { userId: 'alice', tool: 'gh', args: ['auth', 'status'] })).refused).toMatch(/Linux/)
     expect(spawns.length).toBe(n)
+  })
+
+  test('output is plain text: no ANSI escapes, no Node warnings, no proxy notice; the token is hidden even inside colours', () => {
+    const raw = '\x1b[33m▲ \x1b[43;33m[\x1b[43;30mWARNING\x1b[43;33m]\x1b[0m \x1b[1mProxy environment variables detected. We\'ll use your proxy for fetch requests.\x1b[0m\n\n'
+      + '(node:12) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.\n(Use `node --trace-warnings ...` to show where the warning was created)\n'
+      + '\x1b]8;;https://dash.cloudflare.com\x07link\x1b]8;;\x07 \x1b[1m⛅️ wrangler\x1b[0m 4.1\r\nToken: \x1b[32mSECRETTOKEN123\x1b[0m\n'
+    const out = hide(cleanOutput(raw), hiddenValues('SECRETTOKEN123', 'fake-token-000'))
+    expect(out).toBe('link ⛅️ wrangler 4.1\nToken: ••••\n')
+    expect(out).not.toContain('\x1b')
+    // a tool's own words that only mention a warning stay
+    expect(cleanOutput('Warning: 2 pull requests are drafts\n')).toBe('Warning: 2 pull requests are drafts\n')
+  })
+
+  test('the tool environment asks for no colours and no Node warnings', () => {
+    const env = toolEnv(catalogEntry('wrangler')!, { binDir: '/b', home: '/h', tmp: '/t', host: '/hh', keySha256: 'k', sock: '/s' })
+    expect(env).toMatchObject({ NODE_NO_WARNINGS: '1', FORCE_COLOR: '0', NO_COLOR: '1' })
   })
 
   test('hidden values cover the usual encodings', () => {

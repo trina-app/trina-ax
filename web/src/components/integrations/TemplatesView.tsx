@@ -23,7 +23,7 @@ import { peekCached, rememberCached } from '../../store/listCache'
 import { formatDate } from '../../lib/format'
 import { Badge, Button, IconButton, Modal, Skeleton, confirmDialog } from '../ui'
 import { OwnKeyDialog } from './AnswerDialog'
-import { ConnectorLogo, ConnectorRow, matchesQuery } from './ConnectorsView'
+import { ConnectorLogo, ConnectorRow, matchesQuery, twinLines } from './ConnectorsView'
 import { AudienceChip } from './IntegrationRow'
 
 function ServiceIcon({ url, kind }: { url: string; kind: Integration['kind'] }) {
@@ -56,7 +56,7 @@ export function useFromTeam({ team, latest, version, query, onOpen, onConnected 
   onOpen: (i: Integration) => void
   onConnected: (i: Integration, signIn: { window: Window | null } | null) => void
 }) {
-  const t = useT()
+  const t = useT(), locale = useLocale()
   // as this window last read them (store/listCache.ts): Connectors shows them at once on a visit after the first
   const [items, setItems] = useState<MyIntegrationTemplate[]>(() => peekCached<MyIntegrationTemplate[]>(TEMPLATES_KEY) ?? [])
   const [loaded, setLoaded] = useState(() => peekCached(TEMPLATES_KEY) !== undefined)
@@ -104,9 +104,11 @@ export function useFromTeam({ team, latest, version, query, onOpen, onConnected 
   }, [version])
   const q = query.trim().toLocaleLowerCase()
   const logoOf = (url: string, i?: Pick<Integration, 'id' | 'iconVersion'>) => { const c = connectorFor(url); return c ? connectorLogo(c) : i ? connectionIconUrl(i) : undefined }
+  // two team connections of one name: a line under each says which is which
+  const twinLine = twinLines(team ?? [], t, locale)
   const rows: { name: string; row: ReactNode }[] = [
     ...(team ?? []).filter((i) => matchesQuery(i, query)).map((i) => ({ name: i.name, row: (
-      <ConnectorRow key={i.id} id={i.id} catalogId={connectorFor(i.url)?.id} logo={logoOf(i.url, i)} name={i.name} team status={i.status === 'connected' ? 'connected' : 'attention'} onOpen={() => onOpen(i)} />
+      <ConnectorRow key={i.id} id={i.id} catalogId={connectorFor(i.url)?.id} logo={logoOf(i.url, i)} name={i.name} line={twinLine(i)} team status={i.status === 'connected' ? 'connected' : 'attention'} onOpen={() => onOpen(i)} />
     ) })),
     ...items.filter((x) => !q || x.name.toLocaleLowerCase().includes(q)).map((x) => {
       const conn = x.connection && (latest?.find((i) => i.id === x.connection!.id) ?? x.connection)

@@ -123,6 +123,8 @@ export function toolEnv(e: CatalogEntry, o: { binDir: string; home: string; tmp:
     PATH: `${path.dirname(SRT_PATHS.node)}:${o.binDir}:/usr/bin:/bin`,
     HOME: o.home, TMPDIR: o.tmp, CLAUDE_CODE_TMPDIR: o.tmp, XDG_CONFIG_HOME: path.join(o.home, '.config'),
     NODE_USE_ENV_PROXY: '1', LANG: 'C.UTF-8', TERM: 'dumb',
+    // plain text out: no colours, no Node process warnings (cleanOutput takes off what a tool prints anyway)
+    NODE_NO_WARNINGS: '1', FORCE_COLOR: '0', NO_COLOR: '1',
     ...(e.id === 'gh' ? { GH_CONFIG_DIR: path.join(o.home, '.config', 'gh') } : {}),
     ...e.fixedEnv,
     [e.tokenEnv]: e.fakeToken,
@@ -147,6 +149,24 @@ export function hiddenValues(token: string, fake: string): string[] {
   }
   return [...out].filter((v) => v.length >= 8).sort((a, b) => b.length - a.length)
 }
+/** ANSI escape sequences: colours and cursor moves (CSI), operating-system commands (OSC, links) and lone escapes */
+const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g
+/** lines that are about the sandbox, not the tool's answer: Node's process warnings (`(node:12) [UNDICI-EHPA] Warning:
+ * …` and its "Use `node --trace-warnings`" line) and wrangler's notice that it uses the proxy srt sets */
+const NOISE = [/^\(node:\d+\) (\[[A-Z0-9_-]+\] )?\w*Warning: /, /^\(Use `node --trace-warnings/, /Proxy environment variables detected/]
+
+/** A run's printed output as people read it: no ANSI escapes, no sandbox notices. Before the token is hidden, so an
+ * escape inside a printed token cannot keep it from being found. */
+export function cleanOutput(text: string): string {
+  const lines = text.replace(ANSI, '').replace(/\r\n?/g, '\n').split('\n')
+  const out: string[] = []
+  for (const l of lines) {
+    if (NOISE.some((re) => re.test(l.trim()))) continue
+    out.push(l)
+  }
+  return out.join('\n').replace(/^\n+/, '')
+}
+
 export function hide(text: string, values: readonly string[]): string {
   let t = hideProxyLogin(text)
   for (const v of values) t = t.split(v).join('••••')
@@ -225,8 +245,8 @@ export async function runTool(ctx: ToolRunContext, o: { userId: string; tool: Ca
     if (!done) { await ctx.system.stop(runId, sp.pid); await Promise.race([sp.exited, Bun.sleep(5000)]) }
     await ctx.system.forget(runId)
     const code = done ? readExit(files.exit) : null
-    const stdout = hide(readCapped(files.out, OUTPUT_MAX), values)
-    const stderr = hide(readCapped(files.err, 64 * 1024), values)
+    const stdout = hide(cleanOutput(readCapped(files.out, OUTPUT_MAX)), values)
+    const stderr = hide(cleanOutput(readCapped(files.err, 64 * 1024)), values)
     const log = readCapped(path.join(p.host, 'log'), 256 * 1024).split('\n').filter(Boolean)
     const blocked = log.filter((l) => l.startsWith('refused ') || / deny( |$)/.test(l)).map((l) => hide(l, values).slice(0, 300)).slice(0, 20)
     audit(ctx.db, { actor: o.userId, action: 'team_cli.run', target: e.id, detail: {

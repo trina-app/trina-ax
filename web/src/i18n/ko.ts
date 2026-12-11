@@ -2130,6 +2130,8 @@ export const ko = {
   "connectors.roomAppLead": "고른 대화방에 {app} 앱을 추가해요. 그 대화방 사람 모두가 올라오는 소식을 봐요.",
   "connectors.roomAppNone": "소식을 받을 대화방이 아직 없어요. 대화에서 ‘새 대화’로 하나 시작하세요.",
   'connectors.team': "팀",
+  'connectors.addedOn': "{date} 추가",
+  'integrations.openExisting': "그 연결 열기",
   'connectors.state.attention': "확인 필요",
   'connectors.setUp': "설정하기",
   'connectors.none': "아직 연결할 수 있는 커넥터가 없어요",
@@ -8946,7 +8948,7 @@ export const ko = {
   "teamCli.lastRunRefused": "{name}, {when} · 실행 안 됨",
   "teamCli.someone": "누군가",
   "teamCli.lastRunNone": "아직 쓴 적이 없어요.",
-  "teamCli.test": "시험",
+  "teamCli.test": "테스트",
   "teamCli.removeHint": "사용 기록은 모두 관리자 › 활동 로그에 있어요.",
   "teamCli.membersTitle": "팀 CLI 도구",
   "teamCli.membersDesc": "팀에서 추가해 준 도구예요. 채팅에서 {ai}에게 쓰라고 부탁하세요. 설치하거나 연결할 것은 없어요.",
@@ -8954,7 +8956,9 @@ export const ko = {
   "teamCli.memberRunsAsGone": "팀의 {vendor} 토큰으로 실행돼요",
   "teamCli.askPrompt": "팀의 {name}을(를) 써서 ",
   "teamCli.askShort": "{ai}에게 부탁하기",
-  "teamCli.addCheck": "추가한 직후 이 토큰으로 시험한 결과예요:",
+  "teamCli.addCheck": "추가한 직후 이 토큰으로 테스트한 결과예요:",
+  "teamCli.result.test": "테스트 결과예요:",
+  "teamCli.result.replace": "새 토큰으로 테스트한 결과예요:",
 } as const
 
 export type MessageKey = keyof typeof ko
