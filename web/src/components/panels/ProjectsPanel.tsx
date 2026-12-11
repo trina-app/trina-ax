@@ -450,6 +450,9 @@ function ProjectChatItem({ chat, mention: m, selected, rowClass, tag, onMove, on
 export function projectRowMeta(t: ReturnType<typeof useT>, locale: Parameters<typeof formatRelative>[1], p: Project, a: { lastActivityAt: string; count: number } | undefined, noAiGuest: boolean): { meta?: string; metaKeep?: string | string[] } {
   const meta = onlyMine(p) ? t('projects.meta.me') : whoSeesProject(t, p, 'projects.whoMembers')
   if (noAiGuest) return { meta }
+  // 다른 팀 프로젝트 (one I only manage): its chats are its members', so "멤버만" in place of when and how many (the
+  // Projects page's cards said it; the list is the one place now: docs/decisions/20261212-ux-cuts-places.md)
+  if (p.member === false) return { meta, metaKeep: t('accessTree.membersOnly') }
   return { meta, metaKeep: a ? [formatRelative(a.lastActivityAt, locale), t('projectsPanel.chats', { n: a.count })] : t('projectsPanel.noChats') }
 }
 

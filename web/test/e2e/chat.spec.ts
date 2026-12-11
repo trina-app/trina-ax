@@ -406,7 +406,7 @@ test('search (⌘K) finds chats by content', async ({ page }) => {
   await expect(lastAnswer(page)).toHaveAttribute('data-status', 'done')
   await openNewChat(page)
   await page.keyboard.press('ControlOrMeta+k')
-  await page.getByPlaceholder('기록·대화 메시지, 파일, 프로젝트 등 검색').fill('banana')
+  await page.getByPlaceholder('채팅·대화 메시지, 파일, 프로젝트 등 검색').fill('banana')
   await expect(page.getByRole('option', { name: /banana bread recipe/ })).toBeVisible()
   await page.keyboard.press('Enter')
   await expect(page.getByTestId('user-text')).toHaveText('banana bread recipe')

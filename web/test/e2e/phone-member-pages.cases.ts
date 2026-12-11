@@ -95,7 +95,7 @@ export function memberPageCases() {
     await shot(page, 'projects')
     // no cards, no "No instructions.", no instructions at all on the list
     await expect(page.getByTestId('project-card')).toHaveCount(0)
-    await expect(page.getByText(en['projects.noInstructions'])).toHaveCount(0)
+    await expect(page.getByText('No instructions.')).toHaveCount(0)
     await expect(page.getByText('Answer in short bullet points.')).toHaveCount(0)
     const row = rows.filter({ hasText: 'QA 프로젝트' })
     // its name, who sees it on the line under it (no folder path)

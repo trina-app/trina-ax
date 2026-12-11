@@ -41,13 +41,13 @@ import { api, API, errorText, roomFileUrl } from '../../lib/api'
 import { markBusy } from '../../lib/busy'
 import { formatSize } from '../../lib/format'
 import { NO_UPLOADS, nextUploadKey, roomTarget as targetOf, setPlaceUploads, teamCopies, useRoomUploads, type RoomUpload } from '../../store/roomUploads'
-import { cancelUpload, SINGLE_REQUEST_MAX, unreadableFile, uploadFile, uploadPercent } from '../../lib/upload'
+import { cancelUpload, SINGLE_REQUEST_MAX, unreadableFile, uploadErrorText, uploadFile, uploadPercent } from '../../lib/upload'
 import { UploadLabel } from '../UploadLabel'
 import { pastedFiles } from '../../lib/paste'
 import { pastedTextFile, pasteOverLimit } from '../../lib/longPaste'
 import { useVoiceInput } from '../../lib/useVoiceInput'
 import { micState, voiceBlockedInRoom } from '../../lib/voice'
-import { currentLocale, translate, useLocale, useT } from '../../i18n'
+import { currentLocale, useLocale, useT } from '../../i18n'
 import { myUploadMax } from '../../lib/guests'
 import { isAdmin, useMe, useSession } from '../../store/session'
 import { findMessage, keepRoomDraft, onRoomDraftElsewhere, placeKey, restoreRoomDraft, roomDraftMentions, roomDrafts as drafts, useRooms } from '../../store/rooms'
@@ -296,9 +296,9 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
   const failure = (e: unknown): Pick<Upload, 'error' | 'plans' | 'full'> => {
     const locale = currentLocale()
     if (isStorageFull(e)) return { error: undefined, plans: storagePlansUrl(e), full: true }
-    // a file the browser could not read is not a lost connection (TC-4483)
-    if (unreadableFile(e)) return { error: translate(locale, 'composer.unreadable') }
-    return { error: errorText(e, locale, translate(locale, 'error.network')), plans: storagePlansUrl(e) }
+    // a file the browser could not read is not a lost connection (TC-4483): no plans link for it
+    if (unreadableFile(e)) return { error: uploadErrorText(e, locale) }
+    return { error: uploadErrorText(e, locale), plans: storagePlansUrl(e) }
   }
   /** A large file from this computer (one that goes in pieces) says what happens to it: waiting for its turn, being
    * checked, its percent, finishing (components/UploadLabel.tsx, as on the Files page). A small one is up in a moment:

@@ -421,7 +421,8 @@ export default function FilePanel({ file, onClose }: { file: PreviewFile; onClos
     : file.source === 'room' ? startDownload(roomFileUrl(file.roomId, file.fileId, { download: '1' }), file.name)
     : file.source === 'chat' ? startDownload(chatFileUrl(file.chatId, file.fileId, { download: '1', ...(shownVersion ? { version: shownVersion } : {}) }), file.name)
     : saveBlob(file.blob, file.name)
-  // phones: "add to chat", "open in Files" and "download" sit behind one ⋯ (a computer keeps them as icons)
+  // "add to chat", "open in Drive", share, download and "save as PDF" sit behind one ⋯ at every width (UX picks 12-11,
+  // docs/decisions/20261212-ux-cuts-places.md): the header is ✦ · ✎ · ⋯ · ⤢ · ✕
   const teamPath = file.source === 'team' ? file.path : null
   const addToChat = teamPath && chatActionsFor(file, error, downloadOnly) && chatAttach.target ? { title: chatAttach.target.title, add: () => chatAttach.addToChat([teamPath]) } : null
   // the folder shows beside the panel: a big panel goes back side by side
@@ -441,12 +442,12 @@ export default function FilePanel({ file, onClose }: { file: PreviewFile; onClos
   // the app's "…" menu (rooms/MenuButton.tsx): arrow keys, Home / End, Esc back to the button; a bottom sheet on phones
   const more: MenuItem[] = [
     ...(showEdit && phone && phoneCanEdit(file.name) && !editing && !error ? [{ label: t('preview.edit'), icon: <Pencil size={15} className="shrink-0" aria-hidden />, onSelect: () => { if (!loadingEdit) void startEdit() }, testId: 'file-more-edit' }] : []),
-    ...(canPdf ? [{ label: pdfBusy ? t('preview.savingPdf') : t('preview.savePdf'), icon: pdfBusy ? <Loader2 size={15} className="shrink-0 animate-spin" aria-hidden /> : <FileDown size={15} className="shrink-0" aria-hidden />, onSelect: () => void savePdf(), testId: 'file-more-save-pdf' }] : []),
     ...(addToChat ? [{ label: addToChat.title ? t('files.addToChatNamed', { title: addToChat.title }) : t('files.addToCurrentChat'), icon: <Paperclip size={15} className="shrink-0" aria-hidden />, onSelect: addToChat.add, testId: 'file-more-add-to-chat' }] : []),
     ...(filesHref ? [{ label: t('preview.openInFiles'), icon: <FolderOpen size={15} className="shrink-0" aria-hidden />, onSelect: openInFiles, testId: 'file-more-open-in-files' }] : []),
     // a team file shared with chosen people (QA TC-3093; components/FileShareDialog.tsx)
     ...(file.source === 'team' && !isGuestMe(me) && !noAccess ? [{ label: t('folderAccess.menu'), icon: <UserPlus size={15} className="shrink-0" aria-hidden />, onSelect: () => openFileShare(file.path), testId: 'file-more-share' }] : []),
     ...(canDownload ? [{ label: t('common.download'), icon: <Download size={15} className="shrink-0" aria-hidden />, onSelect: download, testId: 'file-more-download' }] : []),
+    ...(canPdf ? [{ label: pdfBusy ? t('preview.savingPdf') : t('preview.savePdf'), icon: pdfBusy ? <Loader2 size={15} className="shrink-0 animate-spin" aria-hidden /> : <FileDown size={15} className="shrink-0" aria-hidden />, onSelect: () => void savePdf(), testId: 'file-more-save-pdf' }] : []),
   ]
 
   return (
@@ -485,16 +486,6 @@ export default function FilePanel({ file, onClose }: { file: PreviewFile; onClos
               </button>
             </Tooltip>
           )}
-          {addToChat && (
-            <IconButton label={addToChat.title ? t('files.addToChatNamed', { title: addToChat.title }) : t('files.addToCurrentChat')} className="max-md:hidden" onClick={addToChat.add} data-testid="file-add-to-chat">
-              <Paperclip size={16} />
-            </IconButton>
-          )}
-          {canPdf && (
-            <button type="button" onClick={() => void savePdf()} disabled={pdfBusy} aria-busy={pdfBusy} className="touch-hit mr-1 inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted transition hover:bg-hover hover:text-ink disabled:opacity-60 max-md:hidden" data-testid="file-save-pdf">
-              {pdfBusy ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <FileDown size={14} aria-hidden />} {pdfBusy ? t('preview.savingPdf') : t('preview.savePdf')}
-            </button>
-          )}
           {showEdit && !editing && !error && (
             // computers (a narrow mouse window too); phones (narrow and touch) edit from the ⋯ sheet, and only prose
             // (PHONE_EDITABLE)
@@ -502,17 +493,7 @@ export default function FilePanel({ file, onClose }: { file: PreviewFile; onClos
               {loadingEdit ? <Loader2 size={16} className="animate-spin" /> : <Pencil size={16} />}
             </IconButton>
           )}
-          {filesHref && (
-            <IconButton label={t('preview.openInFiles')} className="max-md:hidden" onClick={openInFiles}>
-              <FolderOpen size={16} />
-            </IconButton>
-          )}
-          {canDownload && (
-            <IconButton label={t('common.download')} className="max-md:hidden" onClick={download}>
-              <Download size={16} />
-            </IconButton>
-          )}
-          {more.length > 0 && <MenuButton label={t('files.actionsFor', { name: file.name })} items={more} className="md:hidden" muted testId="file-panel-more" />}
+          {more.length > 0 && <MenuButton label={t('files.actionsFor', { name: file.name })} items={more} muted testId="file-panel-more" />}
           {!noAccess && <PanelExpandButton />}
           <IconButton label={t('common.close')} onClick={onClose}>
             <X size={16} />

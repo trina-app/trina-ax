@@ -109,7 +109,7 @@ async function history(v: Awaited<ReturnType<typeof openAt>>['v'], n: number) {
 }
 
 describe('Needs attention: the Trina list\'s markers and words (TC-419)', () => {
-  test('a chat waiting for me is "?" with 답을 기다려요, a new answer is there with the dot, a running one has the ring; ⌘K\'s own words are gone', async () => {
+  test('a chat waiting for me is the amber dot with 답을 기다려요, a new answer is there with the dot, a running one has the ring; ⌘K\'s own words are gone', async () => {
     const waits = chat({ title: '분기 보고서', runState: 'running', waiting: true, updatedAt: ago(30) })
     const fresh = chat({ title: '견적 정리', unseen: true, updatedAt: ago(5) })
     const failed = chat({ title: '실패한 답', unseen: true, lastOutcome: 'error', updatedAt: ago(50) })
@@ -128,8 +128,11 @@ describe('Needs attention: the Trina list\'s markers and words (TC-419)', () => 
         ['견적 정리', 'new', ko('marker.new')],
         ['긴 답', 'running', ko('marker.queued')],
       ])
-      // the marker is the Trina list's own component: "?" in its pill, the dot, the ring
-      expect(rows[0]!.querySelector('[data-testid="marker-ask"]')).not.toBeNull()
+      // the marker is the Trina list's own component: the amber dot (no "?" since QA 12-11, as the rail and the phone's
+      // 트리나 tab), the dot, the ring
+      const ask = rows[0]!.querySelector('[data-testid="marker-ask"]')!
+      expect(ask.textContent).toBe('')
+      expect(ask.getAttribute('class')).toContain('bg-warn')
       expect(rows[2]!.querySelector('[data-testid="marker-new"]')).not.toBeNull()
       expect(rows[3]!.querySelector('[data-testid="marker-running"]')).not.toBeNull()
       // no second dot on the icon; the chat waiting for me no longer says it is answering

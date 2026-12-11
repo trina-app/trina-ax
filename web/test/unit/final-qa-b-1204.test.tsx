@@ -199,3 +199,35 @@ describe('#66: a folding header with a link', () => {
     } finally { await m.unmount() }
   })
 })
+
+// UX picks 12-11 (docs/decisions/20261212-ux-cuts-places.md)
+describe('UX cuts: places', () => {
+  test("a header that does not fold (a phone's 팀 폴더): no ▸, its rows in sight though its fold was saved folded", async () => {
+    const m = await mount(
+      <MemoryRouter>
+        <ListSection id="s" foldKey="t-ux" label={en('filesPanel.team')} labelTestId="head" foldable={false} folded link={<a href="/files" data-testid="root">{en('filesPanel.team')}</a>}>
+          <ul><li data-testid="row">x</li></ul>
+        </ListSection>
+      </MemoryRouter>,
+    )
+    try {
+      expect(m.find('panel-section-fold')).toBeNull()
+      expect(m.find('row')).not.toBeNull()
+      expect(m.get('root').textContent).toBe(en('filesPanel.team'))
+    } finally { await m.unmount() }
+  })
+
+  test('a project I only manage (다른 팀 프로젝트): its row says "Members only" in place of when and how many chats', () => {
+    const t = (k: Parameters<typeof translate>[1], p?: Record<string, string | number>) => translate('en', k, p)
+    const p = { id: '01900000-0000-7000-8000-0000000000e2', name: 'Legal', folderPath: 'projects/legal', instructions: '', createdBy: null, createdAt: '2026-11-27T00:00:00.000Z', canEdit: false, member: false, audience: 2 } as unknown as Project
+    expect(projectRowMeta(t as never, 'en', p, { lastActivityAt: new Date().toISOString(), count: 4 }, false).metaKeep).toBe(en('accessTree.membersOnly'))
+  })
+
+  test('the Projects page line is in every language', () => {
+    for (const l of ['en', 'ko', 'ja', 'zh', 'es', 'id'] as const) {
+      expect(translate(l, 'projects.pick')).not.toBe('projects.pick')
+      expect(translate(l, 'projects.pickOnly')).not.toBe('projects.pickOnly')
+    }
+    expect(translate('ko', 'projects.pick')).toBe('목록에서 프로젝트를 고르거나 새 프로젝트를 만드세요.')
+  })
+})

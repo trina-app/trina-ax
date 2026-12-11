@@ -1,14 +1,12 @@
 // A page's title row stays at the top while the page scrolls (components/ui.tsx StickyHeader, PageHeader): MCP in
-// Admin and Settings, Team skills, Projects and a project's page; the Settings dialog keeps its title while only the
+// Admin and Settings, Team skills and a project's page; the Settings dialog keeps its title while only the
 // section beside its list scrolls. A title row gets its hairline once the page has scrolled, and the scrolling area
 // keeps the row's height free for the keyboard, so a control that gets focus never hides under it.
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { CSRF_HEADER } from '@mycel/shared/api'
-import { DICTS } from '../../src/i18n'
 import { reset, signIn } from './helpers'
 import { navTop } from './nav'
 
-const t = DICTS.en
 const WIDE = { width: 1360, height: 560 }
 const PHONE = { width: 390, height: 640 }
 
@@ -99,11 +97,7 @@ test("Projects and a project's page keep their top bar while the page scrolls", 
     id ||= ((await r.json()) as { id: string }).id
   }
   await page.setViewportSize({ width: 1360, height: 300 })
-  await page.goto('/projects')
-  const bar = page.locator('[data-sticky-header]').filter({ has: page.getByRole('heading', { level: 1, name: t['projects.title'] }) })
-  await expect(page.getByTestId('project-new')).toBeVisible()
-  await staysPut(bar, false)
-  await expect(page.getByTestId('project-new')).toBeInViewport()
+  // (the Projects page itself is one line since the UX picks of 12-11: no header bar there)
   await page.goto(`/projects/${id}`)
   const top = page.getByTestId('project-topline')
   await expect(top.getByTestId('project-menu')).toBeVisible()

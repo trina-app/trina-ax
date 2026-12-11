@@ -1,1 +1,0 @@
-- **AI 브라우저** (AI browser) is now in Settings' main list, after Connectors, instead of under **고급** (Advanced).

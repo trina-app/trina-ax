@@ -28,10 +28,10 @@ async function asBob(browser: Browser): Promise<Page> {
   return b
 }
 
-/** "+ 새 프로젝트" on the projects page: the name only, made mine, its page opened */
+/** "+ 새 프로젝트" in the projects list: the name only, made mine, its page opened */
 async function makeMine(p: Page, name: string) {
   await p.goto('/projects')
-  await p.getByTestId('project-new').click()
+  await p.getByTestId('projects-panel-new').click()
   await p.getByTestId('project-name').fill(name)
   await p.getByTestId('project-create').click()
   await expect(p.getByRole('heading', { level: 1, name })).toBeVisible()
@@ -99,7 +99,7 @@ test('a member makes a team project with a person, then adds one more: the confi
   const b = await asBob(browser)
   // a new project: its name only, mine first, no folder to choose; who sees it is said ("나만 봐요", members later)
   await b.goto('/projects')
-  await b.getByTestId('project-new').click()
+  await b.getByTestId('projects-panel-new').click()
   const dialog = b.getByRole('dialog')
   await expect(dialog.getByTestId('project-who')).toHaveText('나만 봐요. 멤버는 나중에 추가할 수 있어요.')
   await expect(dialog.getByTestId('project-folder')).toHaveCount(0)
@@ -200,15 +200,16 @@ test('who cannot change the members reads who does; the list card\'s ⋯ 멤버 
   await expect(b.getByRole('dialog')).toHaveCount(0)
   await expect(b).toHaveURL(new RegExp(`/projects/${id}$`))
   await b.goto('/projects')
-  await b.getByTestId('project-card').getByTestId('project-card-menu').click()
-  await expect(b.getByTestId('project-card-members')).toHaveCount(0)
+  await b.locator('li').filter({ has: b.getByTestId('projects-panel-row') }).first().hover()
+  await b.getByTestId('projects-panel-menu').first().click()
+  await expect(b.getByTestId('projects-panel-members')).toHaveCount(0)
   await b.context().close()
 
   // the creator: ⋯ 멤버 on the list opens the members without leaving it
   await page.goto('/projects')
-  await page.getByTestId('project-card').hover()
-  await page.getByTestId('project-card').getByTestId('project-card-menu').click()
-  await page.getByTestId('project-card-members').click()
+  await page.getByTestId('projects-panel-row').first().hover()
+  await page.getByTestId('projects-panel-menu').first().click()
+  await page.getByTestId('projects-panel-members').click()
   await expect(page.getByRole('dialog')).toContainText('멤버 · 견적')
   await expect(page.getByTestId('participant-user-bob')).toHaveAttribute('data-state', 'member')
   await page.getByRole('dialog').getByRole('button', { name: '취소' }).click()
