@@ -173,8 +173,8 @@ function WorkFiles({ data, look, onLeave, list = false }: { data: WorkCardData; 
       </ul>
       {all ? (
         // (the card's popover or sheet closes first, then the list opens: one dialog at a time)
-        <button type="button" onClick={() => { onLeave?.(); requestAnimationFrame(all) }} className={link} data-testid="work-card-all-files">
-          {t('chat.workCard.allComments')}<span aria-hidden className="ml-1">›</span>
+        <button type="button" onClick={() => { onLeave?.(); requestAnimationFrame(all) }} aria-label={t('chat.workCard.allFilesLabel')} className={link} data-testid="work-card-all-files">
+          {t('chat.workCard.seeAll')}<span aria-hidden className="ml-1">›</span>
         </button>
       ) : data.folder != null && (
         <Link to={`/files?path=${encodeURIComponent(data.folder)}`} onClick={onLeave} className={link} data-testid="work-card-open-folder">
@@ -216,8 +216,8 @@ function WorkComments({ c, meId, look, onLeave }: { c: WorkCardComments; meId: s
             )
           })}
       </ul>
-      <button type="button" onClick={go(c.onAll)} className={clsx('mt-1 inline-flex items-center font-medium text-accent-text hover:underline', look === 'sheet' ? 'min-h-11 text-sm' : 'min-h-7 text-label')} data-testid="work-card-all-comments">
-        {t('chat.workCard.allComments')}<span aria-hidden className="ml-1">›</span>
+      <button type="button" onClick={go(c.onAll)} className={clsx('mt-1 inline-flex items-center font-medium text-accent-text hover:underline', look === 'sheet' ? 'min-h-11 text-sm' : 'min-h-7 text-label')} aria-label={t('chat.workCard.allCommentsLabel')} data-testid="work-card-all-comments">
+        {t('chat.workCard.seeAll')}<span aria-hidden className="ml-1">›</span>
       </button>
     </section>
   )
@@ -298,8 +298,8 @@ export function WorkCardButton({ data, phone, canFloat, onUnfold }: { data: Work
   )
 }
 
-/** Every file of the chat as a list, titled "이 채팅의 파일 (N)": a phone's ⋯ opens it (any chat with files; a group chat
- * has no work card there), and the card's "모두 보기 ›" where the chat has more files than the card shows. */
+/** Every file of the chat as a list, titled "이 채팅의 파일 (N)": a phone's group chat's ⋯ opens it (no work card there),
+ * and the card's "모두 보기 ›" where the chat has more files than the card shows. */
 export function WorkFilesSheet({ data, open, onClose }: { data: WorkCardData; open: boolean; onClose: () => void }) {
   const t = useT()
   return (

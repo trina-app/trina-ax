@@ -1242,10 +1242,10 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
               onNotify={groupView ? () => requestAnimationFrame(() => setNotifyAsk((n) => n + 1)) : undefined}
               // a shared chat: "이 채팅의 댓글", every comment by answer (docs/decisions/20261211-comments-under-answers.md)
               onComments={groupView ? () => setAllComments(true) : undefined}
-              // a phone's group chat has no work card: its ⋯ says how many comments; any chat on a phone with files has
-              // "이 채팅의 파일 (N)" there, the files as a sheet (QA 12-11: a chat only I see had none; no "(0)")
-              {...(phoneGroup && workAll?.comments?.count ? { commentsCount: workAll.comments.count } : {})}
-              {...(phone && workAll?.files.length ? { files: { n: workAll.files.length, onOpen: () => requestAnimationFrame(() => setFilesSheet(true)) } } : {})}
+              // a phone's group chat has no work card: its ⋯ says how many comments and files, the files as a sheet (none:
+              // no entry, never "(0)"). Any other chat on a phone has the header's work card button for its files
+              // (review of #1406: no second way to the same list)
+              {...(phoneGroup ? { ...(workAll?.comments?.count ? { commentsCount: workAll.comments.count } : {}), ...(workAll?.files.length ? { files: { n: workAll.files.length, onOpen: () => requestAnimationFrame(() => setFilesSheet(true)) } } : {}) } : {})}
               onMute={chat.sideRoomId ? () => void actions.toggleMute(chat, setChat) : undefined}
               onRename={rights.creator ? () => void actions.rename(chat, setChat) : undefined}
               onMove={rights.canMove ? () => setMovingProject(true) : undefined}
