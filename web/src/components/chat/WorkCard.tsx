@@ -3,6 +3,9 @@
 // there) and, in a shared chat, who has the chat open now, me last (`useChatHere`: GET /api/chats/:id/viewers, read every
 // 15 s while the chat is open and when the window comes back; nothing when it fails). Never in a chat only I see. The
 // same list rings the header's faces in green (`HereFaces`, PeopleStack's `here`), one read for both.
+// In a shared chat, between the two, the chat's comments (`WorkComments`): how many, the two newest (the preview of "이 채팅의
+// 댓글", unread ones in its orange), a line opening that answer's comments and "모두 보기 ›" opening "이 채팅의 댓글"; read from
+// the same list (store/peopleMessages.ts, kept live by the chat.people event) through lib/workCard.ts visibleComments.
 // - Floating (`WorkCardFloat`): in the chat's right margin when there is room; ⌄ folds it, remembered on this device.
 // - Otherwise a header button (`WorkCardButton`): a popover under it on a computer, a sheet on a phone. Folded with room
 //   to float, the same button brings the floating card back.
@@ -17,11 +20,13 @@ import { openFilePreview, openTeamFile } from '../../lib/sidePanel'
 import { aiName } from '../../lib/tabs'
 import { VIEWERS_SHOWN, withMe, WORK_CARD_GAP, WORK_CARD_W, type WorkFile } from '../../lib/workCard'
 import { useT } from '../../i18n'
-import { useFaceOf } from '../../store/people'
+import { useFaceOf, useNameOf } from '../../store/people'
+import type { ViewPeople } from '../../store/peopleMessages'
 import { Avatar, type AvatarUser } from '../Avatar'
 import { FaceStack } from '../FaceStack'
 import { IconButton, Modal } from '../ui'
 import { Tooltip } from '../Tooltip'
+import { CommentPreview } from './Comments'
 import { FileKindIcon } from './TeamFilePicker'
 
 /** how often who has the chat open is read again while the card shows */
@@ -39,6 +44,22 @@ export type WorkCardData = {
   meId: string
   /** who has it open now, me last (`useChatHere`); null: not known (the section is left out) */
   here: AvatarUser[] | null
+  /** a shared chat's comments (lib/workCard.ts workComments); absent: no such section (a chat only I see) */
+  comments?: WorkCardComments
+}
+
+export type WorkCardComments = {
+  count: number
+  /** how many I have not read (the comment line's "새 댓글 N") */
+  unread: number
+  /** the newest, newest first */
+  latest: ViewPeople[]
+  unreadIds: ReadonlySet<string>
+  mentionedOf: (ids: readonly string[]) => { id: string; name: string }[]
+  /** open one answer's comments (null: the chat's own) */
+  onOpen: (answerId: string | null) => void
+  /** open "이 채팅의 댓글" */
+  onAll: () => void
 }
 
 export function useWorkCardFolded(): [boolean, (v: boolean) => void] {
@@ -145,6 +166,7 @@ function WorkCardBody({ data, look, onLeave }: { data: WorkCardData; look: 'card
           </Link>
         )}
       </section>
+      {data.shared && data.comments && <WorkComments c={data.comments} meId={data.meId} look={look} onLeave={onLeave} />}
       {data.shared && viewers && (
         <section className="border-t border-line py-2.5" data-testid="work-card-viewers">
           <h3 className="mb-1.5 text-meta text-faint">{t('chat.workCard.viewers')}</h3>
@@ -164,6 +186,51 @@ function WorkCardBody({ data, look, onLeave }: { data: WorkCardData; look: 'card
         </section>
       )}
     </>
+  )
+}
+
+/** The card's 댓글 section: "댓글 N" (with "새 댓글 N" while some are unread), the newest comments one line each (face,
+ * name, the preview; an unread one in orange), "모두 보기 ›"; with none, one quiet line. */
+function WorkComments({ c, meId, look, onLeave }: { c: WorkCardComments; meId: string; look: 'card' | 'sheet'; onLeave?: () => void }) {
+  const t = useT()
+  const faceOf = useFaceOf()
+  const nameOf = useNameOf()
+  const row = look === 'sheet' ? 'min-h-11 text-sm' : 'min-h-8 text-label'
+  const go = (f: () => void) => () => { f(); onLeave?.() }
+  return (
+    <section className="border-t border-line py-2.5" data-testid="work-card-comments">
+      <h3 className="mb-1 flex min-w-0 items-center gap-1.5 text-meta text-faint">
+        <span className="truncate">{t('chat.comments.title')}</span>
+        {c.count > 0 && <span className="shrink-0 tabular-nums" data-testid="work-card-comments-count">{c.count}</span>}
+        {c.unread > 0 && <span className="shrink-0 rounded-full bg-accent px-1.5 text-micro leading-4 font-semibold text-accent-ink" data-testid="work-card-comments-new">{t('chat.comments.new', { n: c.unread })}</span>}
+      </h3>
+      {c.latest.length ? (
+        <ul>
+          {c.latest.map((p) => {
+            const fresh = c.unreadIds.has(p.id)
+            return (
+              <li key={p.id}>
+                <button type="button" onClick={go(() => c.onOpen(p.answerId ?? null))} className={clsx('flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left hover:bg-hover', row, fresh ? 'text-accent-text' : 'text-ink')}
+                  data-testid="work-card-comment" data-answer-id={p.answerId ?? ''} data-unread={fresh ? '' : undefined}>
+                  {p.author ? <Avatar user={faceOf(p.author)} size={20} /> : <span className="h-5 w-5 shrink-0" aria-hidden />}
+                  <span className="min-w-0 truncate">
+                    <span className={clsx(fresh ? 'font-semibold' : 'font-medium')}>{nameOf(p.author) ?? p.author?.name}</span>{' '}
+                    <span className={fresh ? undefined : 'text-muted'}><CommentPreview p={p} mentioned={c.mentionedOf(p.mentions)} meId={meId} /></span>
+                  </span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      ) : (
+        <p className="text-label text-muted" data-testid="work-card-no-comments">{t('chat.workCard.noComments')}</p>
+      )}
+      {c.count > 0 && (
+        <button type="button" onClick={go(c.onAll)} className={clsx('mt-1 inline-flex items-center font-medium text-accent-text hover:underline', look === 'sheet' ? 'min-h-11 text-sm' : 'min-h-7 text-label')} data-testid="work-card-all-comments">
+          {t('chat.workCard.allComments')}<span aria-hidden className="ml-1">›</span>
+        </button>
+      )}
+    </section>
   )
 }
 

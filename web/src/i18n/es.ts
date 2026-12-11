@@ -7304,6 +7304,8 @@ export const es: Record<MessageKey, string> = {
   "chat.workCard.viewers": "Mirándolo ahora",
   "chat.workCard.me": "{name} (usted)",
   "chat.workCard.viewersMore": "y {n} más",
+  "chat.workCard.noComments": "Aún no hay comentarios",
+  "chat.workCard.allComments": "Ver todos",
   "chat.here": "Lo está viendo ahora",
   "chat.hereNames": "Lo están viendo ahora: {names}",
   "chat.forkedBack": "Chat original",

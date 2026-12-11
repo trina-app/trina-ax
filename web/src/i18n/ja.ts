@@ -7304,6 +7304,8 @@ export const ja: Record<MessageKey, string> = {
   "chat.workCard.viewers": "いま見ている人",
   "chat.workCard.me": "{name}（自分）",
   "chat.workCard.viewersMore": "ほか{n}人",
+  "chat.workCard.noComments": "まだコメントはありません",
+  "chat.workCard.allComments": "すべて見る",
   "chat.here": "いま見ています",
   "chat.hereNames": "いま見ています: {names}",
   "chat.forkedBack": "元のチャット",

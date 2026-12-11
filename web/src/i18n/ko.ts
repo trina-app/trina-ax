@@ -7349,6 +7349,8 @@ export const ko = {
   "chat.workCard.viewers": "지금 보고 있는 사람",
   "chat.workCard.me": "{name} (나)",
   "chat.workCard.viewersMore": "외 {n}명",
+  "chat.workCard.noComments": "아직 댓글이 없어요",
+  "chat.workCard.allComments": "모두 보기",
   "chat.here": "지금 보고 있어요",
   "chat.hereNames": "지금 보고 있어요: {names}",
   "chat.forkedBack": "원래 채팅",

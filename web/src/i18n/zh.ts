@@ -7275,6 +7275,8 @@ export const zh: Record<MessageKey, string> = {
   "chat.workCard.viewers": "正在查看的人",
   "chat.workCard.me": "{name}（你）",
   "chat.workCard.viewersMore": "另外{n}人",
+  "chat.workCard.noComments": "还没有评论",
+  "chat.workCard.allComments": "查看全部",
   "chat.here": "正在查看",
   "chat.hereNames": "正在查看：{names}",
   "chat.forkedBack": "原对话",

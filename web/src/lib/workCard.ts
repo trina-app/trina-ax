@@ -87,3 +87,33 @@ export const VIEWERS_SHOWN = 3
 export function withMe<P extends { id: string }>(others: readonly P[] | null, me: P): P[] | null {
   return others ? [...others.filter((p) => p.id !== me.id), me] : null
 }
+
+/** how many of the newest comments the card's 댓글 section shows */
+export const WORK_COMMENTS_SHOWN = 2
+
+/** what the card reads of a comment (a people message of the chat, store/peopleMessages.ts ViewPeople) */
+export type WorkCommentItem = { id: string; author: UserRef | null; createdAt: string; answerId?: string | null; deleted?: true }
+
+/** The comments I may see, oldest first: deleted ones left out, and every comment under an answer withheld from me (its
+ * id in `withheld`; the server leaves those out already, this keeps a comment that came by another way off screen too).
+ * "이 채팅의 댓글" (components/chat/Comments.tsx AllComments) and the work card read the same list. */
+export function visibleComments<C extends WorkCommentItem>(items: readonly C[], withheld: ReadonlySet<string>): C[] {
+  return items.filter((p) => !p.deleted && !(p.answerId && withheld.has(p.answerId)))
+}
+
+/** The work card's 댓글 section: how many comments I see, the newest WORK_COMMENTS_SHOWN (newest first) and which of
+ * them are unread. `unreadOf(answerId)`: how many of that answer's comments I have not read (its "새 댓글 N"); those
+ * are its newest comments by someone else, so a shown line is unread when it is one of them. */
+export function workComments<C extends WorkCommentItem>(visible: readonly C[], meId: string, unreadOf: (answerId: string) => number, shown = WORK_COMMENTS_SHOWN): { count: number; unread: number; latest: C[]; unreadIds: Set<string> } {
+  const unreadIds = new Set<string>()
+  const left = new Map<string, number>()
+  let unread = 0
+  for (let i = visible.length - 1; i >= 0; i--) {
+    const p = visible[i]!
+    if (!p.answerId || p.author?.id === meId) continue
+    if (!left.has(p.answerId)) { const n = Math.max(0, unreadOf(p.answerId)); left.set(p.answerId, n); unread += n }
+    const n = left.get(p.answerId)!
+    if (n > 0) { unreadIds.add(p.id); left.set(p.answerId, n - 1) }
+  }
+  return { count: visible.length, unread, latest: visible.slice(-shown).reverse(), unreadIds }
+}

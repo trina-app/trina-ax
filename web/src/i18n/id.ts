@@ -7348,6 +7348,8 @@ export const id: Record<MessageKey, string> = {
   "chat.workCard.viewers": "Sedang melihat",
   "chat.workCard.me": "{name} (Anda)",
   "chat.workCard.viewersMore": "+{n} lainnya",
+  "chat.workCard.noComments": "Belum ada komentar",
+  "chat.workCard.allComments": "Lihat semua",
   "chat.here": "Sedang melihat",
   "chat.hereNames": "Sedang melihat: {names}",
   "chat.forkedBack": "Obrolan asal",
