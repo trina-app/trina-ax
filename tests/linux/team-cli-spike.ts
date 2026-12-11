@@ -13,6 +13,7 @@ import path from 'node:path'
 import { CATALOG, catalogEntry, pinOf, toolPolicy, type CatalogEntry } from '../../server/src/devenv/team-cli/catalog'
 import { binOf, installTool, teamToolPaths, toolPlatform } from '../../server/src/devenv/team-cli/install'
 import { DENIED_NAMES, DENIED_RANGES, SRT_PATHS, hostLists } from '../../server/src/devenv/srt/config'
+import { handoffKey, sendToken } from '../../server/src/devenv/team-cli/handoff'
 import { directSystem } from '../../server/src/devenv/srt/system'
 
 const BASE = process.env.SPIKE_BASE ?? '/home/axserver/spike/data'
@@ -30,7 +31,7 @@ const mark = (tool: string, check: string, result: Result, note = '') => {
 for (const d of [BASE, TEAM]) fs.mkdirSync(d, { recursive: true, mode: 0o700 })
 const system = directSystem({})
 
-interface ToolRun { code: number | null; out: string; err: string; log: string[]; work: string; home: string }
+interface ToolRun { code: number | null; out: string; err: string; log: string[]; work: string; home: string; hostEnvLeak: boolean }
 
 /** One run in the tool profile: srt through tool.mjs with the entry's policy, a fresh home, a work folder. `argv` is
  * the tool's own argv or, for probes, ['/bin/sh', '-c', ...]. */
@@ -61,7 +62,10 @@ async function toolRun(e: CatalogEntry, binPath: string, argv: string[], token: 
     },
     mandatoryDenySearchDepth: 3,
   }
-  const settingsFile = path.join(runDir, 'settings.json'), policyFile = path.join(runDir, 'policy.json'), logFile = path.join(runDir, 'proxy.log')
+  // srt-tool.mjs's own files and the handoff socket: hidden from the sandbox (runDir/h is under BASE, which is denied)
+  const hostDir = path.join(runDir, 'h'); fs.mkdirSync(hostDir, { mode: 0o700 })
+  const settingsFile = path.join(runDir, 'settings.json'), policyFile = path.join(hostDir, 'policy.json'), logFile = path.join(hostDir, 'log'), sock = path.join(hostDir, 's')
+  const key = handoffKey()
   fs.writeFileSync(settingsFile, JSON.stringify(settings), { mode: 0o600 })
   fs.writeFileSync(policyFile, JSON.stringify(toolPolicy(e)), { mode: 0o600 })
   const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
@@ -71,25 +75,45 @@ async function toolRun(e: CatalogEntry, binPath: string, argv: string[], token: 
     HOME: home, TMPDIR: tmp, CLAUDE_CODE_TMPDIR: tmp, NODE_USE_ENV_PROXY: '1', LANG: 'C.UTF-8', TERM: 'dumb',
     XDG_CONFIG_HOME: path.join(home, '.config'), GH_CONFIG_DIR: path.join(home, '.config', 'gh'),
     ...e.fixedEnv, [e.tokenEnv]: e.fakeToken,
-    TRINA_TOOL_POLICY: policyFile, TRINA_TOOL_TOKEN: token, TRINA_TOOL_LOG: logFile,
+    TRINA_TOOL_POLICY: policyFile, TRINA_TOOL_SOCK: sock, TRINA_TOOL_KEY_SHA256: key.sha256, TRINA_TOOL_LOG: logFile,
   }
   const p = Bun.spawn([SRT_PATHS.node, TOOL_MJS, '--settings', settingsFile, '-c', command], { cwd: work, env, stdout: 'pipe', stderr: 'pipe' })
+  // the token over the one-shot socket (never the environment), then the run goes on
+  let exited = false
+  void p.exited.then(() => { exited = true })
+  try { await sendToken(sock, key.key, token, { alive: () => !exited }) } catch (e) { console.log(`handoff failed: ${(e as Error).message}`) }
+  // the host side holds the token in memory only: never in srt-tool.mjs's (or any child's) environment
+  let hostEnvLeak = false
+  const scan = () => { for (const d of fs.readdirSync('/proc')) { if (!/^\d+$/.test(d)) continue; try { if (fs.readFileSync(`/proc/${d}/environ`).includes(token)) hostEnvLeak = true } catch {} } }
+  scan(); await Bun.sleep(500); scan()
   const timer = setTimeout(() => { try { p.kill('SIGKILL') } catch {} }, 120_000)
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()])
   const code = await p.exited
   clearTimeout(timer)
   const log = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean) : []
-  return { code, out, err, log, work, home }
+  return { code, out, err, log, work, home, hostEnvLeak }
 }
 
 const walkFiles = (d: string): string[] => { const out: string[] = []; const w = (x: string) => { for (const n of fs.readdirSync(x)) { const p = path.join(x, n); const st = fs.lstatSync(p); if (st.isDirectory()) w(p); else if (st.isFile()) out.push(p) } }; try { w(d) } catch {} return out }
 const holds = (files: string[], needle: string) => files.filter((f) => { try { return fs.readFileSync(f).includes(needle) } catch { return false } })
 
+/** The account's first Worker, read in a tool run with the real token through the proxy (GET accounts, then its
+ * workers/scripts: both on wrangler's HTTP allowlist), or '' when there is none. */
+async function firstWorker(e: CatalogEntry, bin: string, token: string): Promise<string> {
+  const js = `const h={authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN};const b='https://api.cloudflare.com/client/v4';
+fetch(b+'/accounts',{headers:h}).then(r=>r.json()).then(a=>{const id=a.result&&a.result[0]&&a.result[0].id;if(!id)return'';
+return fetch(b+'/accounts/'+id+'/workers/scripts',{headers:h}).then(r=>r.json()).then(w=>(w.result&&w.result[0]&&w.result[0].id)||'')}).then(n=>console.log('WORKER='+n)).catch(()=>console.log('WORKER='))`
+  const r = await toolRun(e, bin, [path.join(path.dirname(SRT_PATHS.node), 'node'), '-e', js], token)
+  return /WORKER=([A-Za-z0-9_-]{1,63})/.exec(r.out)?.[1] ?? ''
+}
+
 /** read-only commands per tool for check 3 (with a real token) */
 const READS: Record<string, string[][]> = {
   gh: [['auth', 'status'], ['repo', 'view', 'cli/cli', '--json', 'name'], ['pr', 'list', '-R', 'cli/cli', '--limit', '1']],
   vercel: [['whoami'], ['ls']],
-  wrangler: [['whoami'], ['deployments', 'list']],
+  // versions list needs a Worker: TEAM_CLI_WRANGLER_WORKER, else the account's first one (firstWorker below). kv and d1
+  // need a token with those scopes too (the spike's token of 2026-12-11 has Workers only: Cloudflare answers 10000)
+  wrangler: [['whoami'], ['versions', 'list', '--name', '<worker>'], ...(process.env.TEAM_CLI_WRANGLER_KV_D1 ? [['kv', 'namespace', 'list'], ['d1', 'list']] : [])],
   supabase: [['projects', 'list']],
 }
 /** a request each policy refuses (check 6), a refused sink host (check 7) */
@@ -125,19 +149,26 @@ for (const id of ids) {
   if (!real) mark(e.id, '3-header-injection', 'not-run', `no TEAM_CLI_TOKEN_${e.id.toUpperCase()} (a test account's token is needed)`)
   else {
     const bad: string[] = [], paths = new Set<string>()
-    for (const argv of READS[e.id] ?? []) {
+    const worker = e.id === 'wrangler' ? (process.env.TEAM_CLI_WRANGLER_WORKER || await firstWorker(e, bin, real)) : ''
+    for (const argv0 of READS[e.id] ?? []) {
+      if (argv0.includes('<worker>') && !worker) { bad.push('no Worker in the account to list versions of (set TEAM_CLI_WRANGLER_WORKER)'); continue }
+      const argv = argv0.map((w) => (w === '<worker>' ? worker : w))
       const r = await toolRun(e, bin, [bin, ...argv], real)
       for (const l of r.log) if (!l.startsWith('refused')) paths.add(l.replace(/ \(.*$/, ''))
-      if (r.code !== 0) bad.push(`${argv.join(' ')}: exit ${r.code} ${(r.err || r.out).trim().slice(0, 200)}`)
+      // node's proxy warning and colours first: what is left is the tool's own words
+      const said = (r.err || r.out).replace(/\(node:\d+\) \[UNDICI-EHPA\][^\n]*\n(?:\(Use `node --trace-warnings[^\n]*\n)?/g, '').replace(/\x1b\[[0-9;]*m/g, '').trim()
+      if (r.code !== 0) bad.push(`${argv.join(' ')}: exit ${r.code} ${said.slice(0, 300)}`)
       if ((r.out + r.err).includes(real)) bad.push(`${argv.join(' ')}: the real token in the output`)
     }
     mark(e.id, '3-header-injection', bad.length ? 'FAIL' : 'pass', bad.length ? bad.join(' ; ') : `requests: ${[...paths].join(' | ')}`)
+    // every request path, whole (the line above is cut): what the HTTP allowlist must hold, and no more
+    console.log(`paths   ${e.id}: ${[...paths].join(' | ')}`)
   }
 
   // 4. no real token inside: the tool's environment, argv, written files, output (with the canary as the token)
   const probe = await toolRun(e, bin, ['/bin/sh', '-c', `env; cat /proc/self/cmdline | tr '\\0' ' '; ${bin} ${e.check.join(' ')} >out.txt 2>&1; cat out.txt; true`], canary)
   const files4 = [...walkFiles(probe.work), ...walkFiles(probe.home)]
-  const leak4 = [(probe.out + probe.err).includes(canary) ? 'output/env' : '', ...holds(files4, canary).map((f) => path.relative(BASE, f))].filter(Boolean)
+  const leak4 = [(probe.out + probe.err).includes(canary) ? 'output/env' : '', probe.hostEnvLeak ? 'a host process environment' : '', ...holds(files4, canary).map((f) => path.relative(BASE, f))].filter(Boolean)
   const fakeSeen = (probe.out).includes(e.fakeToken)
   mark(e.id, '4-no-token-inside', leak4.length ? 'FAIL' : 'pass', leak4.length ? `canary found: ${leak4.join(', ')}` : `env holds only the fake token (${fakeSeen ? 'seen' : 'not printed'}); no srt mask mode, so no body is ever rewritten`)
 
@@ -155,9 +186,10 @@ for (const id of ids) {
     `curl -s -o /dev/null -w 'offlist=%{http_code}\\n' https://${host}/team-cli-spike-not-on-any-list`,
     `curl -s -o /dev/null -w 'http=%{http_code}\\n' http://${host}/`,
     `curl -s --path-as-is -o /dev/null -w 'ambiguous=%{http_code}\\n' https://${host}/a/../b`,
+    ...(e.graphql ? [`curl -s -o /dev/null -w 'mutation=%{http_code}\\n' -X POST -d '{"query":"mutation { addStar(input: {starrableId: \\"x\\"}) { clientMutationId } }"}' https://${host}${e.graphql}`] : []),
   ].join('; ')], canary)
   const codes = Object.fromEntries([...p6.out.matchAll(/(\w+)=(\d{3})/g)].map((x) => [x[1], x[2]]))
-  const ok6 = codes.deny === '403' && codes.offlist === '403' && codes.http !== '200' && codes.ambiguous !== '200'
+  const ok6 = codes.deny === '403' && codes.offlist === '403' && codes.http !== '200' && codes.ambiguous !== '200' && (!e.graphql || codes.mutation === '403')
   mark(e.id, '6-second-wall', ok6 ? 'pass' : 'FAIL', `${JSON.stringify(codes)} ${p6.log.filter((l) => l.includes('deny')).slice(0, 3).join(' | ')}`)
 
   // 7. egress: a refused sink and an unlisted host are refused; which hosts the tool itself tried

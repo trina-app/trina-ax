@@ -2,12 +2,25 @@
 # the srt attack image (tests/linux/Dockerfile.srt: Debian 13, bubblewrap, node 22, srt 0.0.81, run-wrap, the server's
 # code) with srt-tool.mjs next to srt's cli.js as tool.mjs, as install-srt.sh will put it. Build the base first with the
 # same --platform (tests/linux/team-cli-spike-run.ts does both).
+# The same image runs tests/linux/team-cli-run-wrap.ts (runTool through run-wrap on the direct path, and on the run
+# account path with the real mycel-ctl devenv-acl passes): tests/linux/team-cli-run-wrap-run.ts.
 ARG BASE=trina-srt-attack:local
+# mycel-ctl of this checkout (its devenv-acl knows the tool runs' folders; the base image may hold an older one)
+FROM golang:1.27 AS ctl
+WORKDIR /src
+COPY native/go.mod native/go.sum ./
+RUN go mod download
+COPY native/ ./
+RUN CGO_ENABLED=0 go build -trimpath -o /out/mycel-ctl ./cmd/mycel-ctl
+
 FROM ${BASE}
+COPY --from=ctl /out/mycel-ctl /opt/mycel-ctl/mycel-ctl
 COPY scripts/dev-env/srt/srt-tool.mjs /opt/trina/srt/0.0.81/tool.mjs
+COPY scripts/dev-env/srt/run-wrap /opt/trina/devenv/run-wrap
 COPY server/src /opt/mycel/server/src
-COPY tests/linux/team-cli-spike.ts /opt/mycel/tests/linux/
-RUN chmod 644 /opt/trina/srt/0.0.81/tool.mjs && chmod -R go-w /opt/trina
+COPY server/migrations /opt/mycel/server/migrations
+COPY tests/linux/team-cli-spike.ts tests/linux/team-cli-run-wrap.ts /opt/mycel/tests/linux/
+RUN chmod 644 /opt/trina/srt/0.0.81/tool.mjs && chmod 755 /opt/trina/devenv/run-wrap && chmod -R go-w /opt/trina
 # root starts it and drops to the server account with setpriv, as the attack suite does (a plain USER line leaves
 # bwrap unable to set up the loopback of its network namespace in Docker)
 CMD ["setpriv", "--reuid=axserver", "--regid=axserver", "--init-groups", "--", "/usr/local/bin/bun", "/opt/mycel/tests/linux/team-cli-spike.ts"]

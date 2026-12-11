@@ -105,6 +105,7 @@ import { QuoteBlock } from './GroupChat'
 import { CommentLine } from './Comments'
 import { messageRowClass, WORDS } from '../rooms/MessageRun'
 import { aiName } from '../../lib/tabs'
+import { SendUploadChips } from './SendUploadChips'
 
 /** One tile per file in an answer (QA rerun E: the same file showed as three identical tiles when the AI attached it
  * again, once per change): the same attachment id, or a tile that would look the same (name, size and kind), once, the
@@ -481,6 +482,12 @@ function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = 
   }
   const resend = useChats((s) => s.resend)
   const discard = useChats((s) => s.discardLocal)
+  // sent while its files were still uploading (docs/decisions/20261210-send-while-uploading.md): their chips, and what
+  // a failed one offers
+  const uploads = m.local?.uploads ?? []
+  const uploadChips = uploads.length > 0 && (
+    <SendUploadChips ids={uploads} align={group ? 'start' : 'end'} onRemove={(id) => void useChats.getState().dropUpload(chatId, m.id, id)} />
+  )
   const long = m.content.length > 1200 || m.content.split('\n').length > 18
   const [open, setOpen] = useState(!long)
   const run = useFormRun(m.content)
@@ -556,18 +563,31 @@ function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = 
           </Button>
         </span>
       ) : m.local?.state === 'sending' && (
-        // while Trina is updating it waits and goes by itself when the server is back (store/chats.ts deliver)
-        <span className="flex items-center gap-1 text-xs text-faint" role="status" data-testid={m.local.updating ? 'send-waiting-update' : undefined}>
-          <Loader2 size={12} className="shrink-0 animate-spin" aria-hidden /> {m.local.updating ? t('conn.updatingUnsent') : t('chat.sending')}
+        // while Trina is updating it waits and goes by itself when the server is back (store/chats.ts deliver); files
+        // still uploading: it goes once they are up
+        <span className="flex items-center gap-1 text-xs text-faint" role="status" data-testid={m.local.updating ? 'send-waiting-update' : uploads.length || m.local.afterUploads ? 'send-waiting-uploads' : undefined}>
+          <Loader2 size={12} className="shrink-0 animate-spin" aria-hidden /> {m.local.updating ? t('conn.updatingUnsent') : uploads.length || m.local.afterUploads ? t('chat.sendsAfterUpload') : t('chat.sending')}
         </span>
       )}
       {m.local?.state === 'failed' && (
         <span className={clsx('flex flex-wrap items-center gap-2 text-xs', !group && 'justify-end', m.local.limit ? 'text-muted' : 'text-danger')} role={m.local.limit ? 'status' : 'alert'} data-testid="send-failed" data-limit={m.local.limit || undefined}>
           {m.local.limit ? <CirclePause size={13} aria-hidden /> : <AlertTriangle size={13} aria-hidden />} {t('chat.notSent')}
           {m.local.error && <span className={clsx('basis-full', !group && 'text-right')}>{m.local.error}</span>}
-          <button type="button" className="font-medium underline" onClick={() => void resend(chatId, m.id)}>
-            {t('chat.sendAgain')}
-          </button>
+          {m.local.uploadFailed ? (
+            // a file failed to upload: no turn started; upload it again, or send the message without it
+            <>
+              <button type="button" className="font-medium underline" onClick={() => void useChats.getState().retryUploads(chatId, m.id)} data-testid="send-upload-retry">
+                {t('chat.uploadRetry')}
+              </button>
+              <button type="button" className="underline" onClick={() => void useChats.getState().sendWithoutFailed(chatId, m.id)} data-testid="send-without-file">
+                {t('chat.sendWithoutFile')}
+              </button>
+            </>
+          ) : (
+            <button type="button" className="font-medium underline" onClick={() => void resend(chatId, m.id)}>
+              {t('chat.sendAgain')}
+            </button>
+          )}
           <button type="button" className="text-faint underline" onClick={() => discard(chatId, m.id)}>
             {t('common.delete')}
           </button>
@@ -603,6 +623,7 @@ function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = 
             {shownAttachments.map((a) => <AttachmentView key={a.id} a={a} align="start" chatId={chatId} />)}
           </div>
         )}
+        {uploadChips && <div className="mt-1">{uploadChips}</div>}
         {status}
         {branched && !m.local && !editing && <div className="flex items-center select-none" data-testid="message-actions"><BranchNav m={m} onSelect={onSelectBranch} disabled={busy} /></div>}
         {actions.length > 0 && <MessageActions layout="float" actions={actions} />}
@@ -619,6 +640,7 @@ function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = 
           ))}
         </div>
       )}
+      {uploadChips}
       {editing ? editForm : run ? (
         <FormRun run={run} sending={!!m.local} />
       ) : (
