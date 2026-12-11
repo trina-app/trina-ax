@@ -213,34 +213,34 @@ for (const [label, size] of [['1440', { width: 1440, height: 900 }], ['390', { w
       await page.goto(`/c/${chatId}`)
       const answer = page.locator(`[data-message-id="${answerId}"]`)
       await expect(answer).toBeVisible()
-      // a shared chat's answer: 대화방에 보내기 is in its ⋯ menu on a computer, and on a phone in the sheet its row's ⋯
-      // opens (QA 12-11: a phone had only 복사 and 다시 만들기, and the hover bar's ⋯ measured 0x0)
+      // a shared chat's answer has a private chat's actions (docs/decisions/20261211-one-chat-stream.md): 대화방에 보내기
+      // in its row (answer-actions-tap-more) and in a phone's long-press sheet (QA 12-11: a phone could not reach it)
       const dialog = page.getByRole('dialog', { name: '대화방에 보내기' })
+      await expect(answer.getByTestId('answer-actions-tap-more').getByTestId('share-to-room')).toHaveAccessibleName('대화방에 보내기')
       if (phone) {
-        await expect(answer.getByTestId('answer-more')).toHaveCount(0)
-        const more = answer.getByTestId('answer-more-phone')
-        await expect(more).toHaveAccessibleName('더 보기')
-        const box = (await more.boundingBox())!
-        expect(box.width).toBeGreaterThanOrEqual(24)
-        expect(box.height).toBeGreaterThanOrEqual(24)
+        // (the long press: the sheet redraws while the chat's comment and room reads land, so open it again until the
+        // item is pressed and the dialog is up)
+        const p = answer.locator('p').first()
         await expect(async () => {
           if (await dialog.isVisible()) return
           await page.keyboard.press('Escape')
-          await more.click({ timeout: 2_000 })
+          const b = (await p.boundingBox())!
+          const at = { pointerType: 'touch', isPrimary: true, clientX: b.x + 12, clientY: b.y + Math.min(10, b.height / 2), bubbles: true }
+          await p.dispatchEvent('pointerdown', at)
+          await page.waitForTimeout(650)
+          await p.dispatchEvent('pointerup', at)
+          await page.waitForTimeout(450)
           await expect(page.getByTestId('answer-sheet-share')).toHaveText('대화방에 보내기', { timeout: 2_000 })
           await shot('answer-sheet')
           await page.getByTestId('answer-sheet-share').click({ timeout: 2_000 })
           await expect(dialog).toBeVisible({ timeout: 2_000 })
         }).toPass({ timeout: 20_000 })
       } else {
-        // (the hover bar and its menu redraw while the chat's comment and room reads land: open it again until the item
-        // is pressed and the dialog is up; a detached item is retried, never pressed twice once the dialog is there)
         await expect(async () => {
           if (await dialog.isVisible()) return
           await page.keyboard.press('Escape')
           await answer.hover()
-          await answer.getByRole('button', { name: '더 보기' }).click({ timeout: 2_000 })
-          await page.getByTestId('answer-sheet-share').click({ timeout: 2_000 })
+          await answer.getByTestId('answer-actions-tap-more').getByTestId('share-to-room').click({ timeout: 2_000 })
           await expect(dialog).toBeVisible({ timeout: 2_000 })
         }).toPass({ timeout: 20_000 })
       }

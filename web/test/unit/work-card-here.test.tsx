@@ -1,11 +1,11 @@
-// The work card's "지금 보고 있는 사람" (components/chat/WorkCard.tsx; lib/workCard.ts withMe): the server names only the
-// others (chat/people-messages.ts chatWatchers), so I am added from my session, last. Only me: my face and name with
-// "(나)" and the green mark, never "지금은 나만 보고 있어요"; with others: theirs, then mine. Not known: no section.
+// Who has a shared chat open now (components/chat/WorkCard.tsx useChatHere; lib/workCard.ts withMe): the server names only
+// the others (chat/people-messages.ts chatWatchers), so I am added from my session, last. The header's faces ring them; the
+// work card no longer lists them (UX review 12-11), and shows a section only when it has something (workCardShows).
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { MemoryRouter } from 'react-router-dom'
 import { WorkCardFloat, type WorkCardData } from '../../src/components/chat/WorkCard'
 import { useLocaleStore } from '../../src/i18n'
-import { withMe } from '../../src/lib/workCard'
+import { withMe, workCardShows } from '../../src/lib/workCard'
 import { installDom, mount, removeDom } from './dom-host'
 
 const OLGA = { id: 'olga', name: 'Olga' }
@@ -24,7 +24,7 @@ afterAll(() => {
   removeDom()
 })
 
-const data = (here: WorkCardData['here']): WorkCardData => ({ chatId: 'c1', files: [], folder: null, shared: true, meId: OLGA.id, here })
+const data = (): WorkCardData => ({ chatId: 'c1', files: [], folder: null, shared: true, meId: OLGA.id })
 const card = (d: WorkCardData) => mount(<MemoryRouter><WorkCardFloat data={d} onFold={() => {}} /></MemoryRouter>)
 
 test('withMe: me last, once; an unknown list stays unknown', () => {
@@ -34,38 +34,21 @@ test('withMe: me last, once; an unknown list stays unknown', () => {
   expect(withMe(null, OLGA)).toBeNull()
 })
 
-test('only me: my face, my name with (나) and the green mark, not the old sentence', async () => {
-  const page = await card(data([OLGA]))
+test('the card never lists who is here (UX review 12-11: the header\'s ringed faces say it); a section only with something in it', async () => {
+  const file = { key: 'p:a/r.md', name: 'r.md', path: 'a/r.md', by: { kind: 'ai' as const }, at: '2026-12-11T09:00:00.000Z' }
+  const page = await card({ ...data(), files: [file], folder: 'a' })
   try {
-    const row = page.get('work-card-only-me')
-    expect(row.textContent).toContain('Olga (나)')
-    expect(row.textContent).not.toContain('나만')
-    expect(row.innerHTML).toContain('bg-ok')
-    expect(row.children).toHaveLength(1)
-    expect(page.find('work-card-viewing')).toBeNull()
+    expect(page.find('work-card-viewers')).toBeNull()
+    expect(page.html()).not.toContain('Olga (나)')
+    expect(page.get('work-card-folder')).toBeTruthy()
+    expect(page.find('work-card-no-files')).toBeNull()
+    // no comments: no 댓글 section, no "아직 댓글이 없어요"
+    expect(page.find('work-card-comments')).toBeNull()
   } finally { await page.unmount() }
 })
 
-test('with others: theirs first, then me; unknown: no section', async () => {
-  let page = await card(data([BOB, OLGA]))
-  try {
-    // one row each: theirs first, mine last, my "(나)" never cut by a longer name (QA 12-10)
-    const rows = page.get('work-card-viewing').children
-    expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining('Bob'), expect.stringContaining('Olga (나)')])
-    expect(rows[1]!.hasAttribute('data-me')).toBe(true)
-    expect(page.find('work-card-only-me')).toBeNull()
-  } finally { await page.unmount() }
-  // many: the first others, then me, then "+ N more"
-  const many = ['a', 'b', 'c', 'd'].map((id) => ({ id, name: `QA Member ${id.toUpperCase()} with a long name` }))
-  page = await card(data([...many, OLGA]))
-  try {
-    const rows = page.get('work-card-viewing').children
-    expect(rows.some((r) => r.textContent?.includes('Olga (나)'))).toBe(true)
-    expect(page.get('work-card-viewers-more').textContent).toBe('외 2명')
-  } finally { await page.unmount() }
-  page = await card(data(null))
-  try {
-    expect(page.find('work-card-viewers')).toBeNull()
-    expect(page.get('work-card-folder')).toBeTruthy()
-  } finally { await page.unmount() }
+test('workCardShows: only with files or comments', () => {
+  expect(workCardShows(0, 0)).toBe(false)
+  expect(workCardShows(1, 0)).toBe(true)
+  expect(workCardShows(0, 2)).toBe(true)
 })
