@@ -40,6 +40,13 @@ const items = (page: Page) => page.getByTestId('projects-panel-row')
 /** a project's row: its link and its "···", in one <li> */
 const card = (page: Page, name: string) => page.locator('li').filter({ has: items(page).filter({ hasText: new RegExp(`^${name}`) }) })
 /** the row's "···" opened (on hover on a computer) */
+/** 다른 팀 프로젝트 open (it starts folded; the fold is kept on the account) */
+async function openOthers(page: Page) {
+  const fold = page.getByTestId('projects-other').getByTestId('panel-section-fold')
+  await expect(fold).toBeVisible()
+  if ((await fold.getAttribute('aria-expanded')) === 'false') await fold.click()
+  await expect(fold).toHaveAttribute('aria-expanded', 'true')
+}
 async function openCard(page: Page, name: string, _phone: boolean) {
   const more = card(page, name).getByTestId('projects-panel-menu')
   await card(page, name).hover()
@@ -229,15 +236,16 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       // Bob's account switched off: nobody active is in Kite any more
       await post(page, '/__test/project', { name: 'Kite', by: 'bob', participants: [] })
       await page.goto('/projects')
+      await openOthers(page)
       await expect(items(page)).toHaveCount(2)
       expect((await patch(page, '/api/admin/users/bob', { status: 'disabled' })).ok()).toBeTruthy()
       await page.reload()
-      await page.getByTestId('projects-other').getByTestId('panel-section-fold').click()
+      await openOthers(page)
       await expect(card(page, 'Kite').getByTestId('projects-panel-meta')).toContainText(t['projects.noMembers'])
       await expect(card(page, 'Falcon')).not.toContainText('멤버가 아니')
       expect((await patch(page, '/api/admin/users/bob', { status: 'active' })).ok()).toBeTruthy()
       await page.reload()
-      if ((await page.getByTestId('projects-other').getByTestId('panel-section-fold').getAttribute('aria-expanded')) === 'false') await page.getByTestId('projects-other').getByTestId('panel-section-fold').click()
+      await openOthers(page)
       await expect(card(page, 'Falcon').getByTestId('projects-panel-meta')).toContainText(t['accessTree.membersOnly'])
       let menu = await openCard(page, 'Falcon', vp.phone)
       await expect(menu.getByRole('menuitem')).toContainText([t['rooms.menu.copyLink'], t['chat.rename'], t['projects.participants'], t['files.moveToTrash']])
@@ -281,7 +289,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       expect((await post(page, '/api/projects', { name: 'Launch', scope: 'team', instructions: '' })).status()).toBe(201)
       await page.goto('/projects')
       await expect(page.getByTestId('projects-other')).toContainText(t['projects.otherTeam'])
-      await page.getByTestId('projects-other').getByTestId('panel-section-fold').click()
+      await openOthers(page)
       await expect(items(page)).toHaveCount(2)
       await expect(card(page, 'Falcon').getByTestId('projects-panel-meta')).toContainText(t['accessTree.membersOnly'])
       await expect(card(page, 'Launch').getByTestId('projects-panel-meta')).not.toContainText(t['accessTree.membersOnly'])
