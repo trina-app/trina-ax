@@ -7,8 +7,6 @@
 //
 // A tool that fails the spike (tests/linux/team-cli-spike.ts, the seven checks of the plan's section 5) is not listed
 // here as `shipped`; there is no mode that puts the real token into a tool's environment.
-import fs from 'node:fs'
-import path from 'node:path'
 
 export type CatalogId = 'vercel' | 'wrangler' | 'gh' | 'supabase'
 export type ToolPlatform = 'linux-x64' | 'linux-arm64'
@@ -63,8 +61,21 @@ export interface CatalogEntry {
   shipped: boolean
 }
 
-export const PINS_FILE = path.join(import.meta.dir, 'pins.json')
-export const LOCKS_DIR = path.join(import.meta.dir, 'locks')
+// The pins and the npm tools' committed lockfiles are imported, so the server bundle carries them (a release bundle has
+// no server/src/devenv/team-cli/ folder to read at run time: 0.48.1-dev, every admin and AI call failed with ENOENT).
+// The lockfiles come in as text: install.ts checks their bytes against the pin's SHA-256 and writes them as they are.
+// scripts/team-cli/catalog-bump.ts writes these files (in the source tree, never at run time).
+import PINS_DATA from './pins.json' with { type: 'json' }
+import VERCEL_PACKAGE from './locks/vercel/package.json' with { type: 'text' }
+import VERCEL_LOCK from './locks/vercel/package-lock.json' with { type: 'text' }
+import WRANGLER_PACKAGE from './locks/wrangler/package.json' with { type: 'text' }
+import WRANGLER_LOCK from './locks/wrangler/package-lock.json' with { type: 'text' }
+
+/** An npm tool's committed package.json and package-lock.json, byte for byte (catalog-bump.ts writes them) */
+export const LOCKFILES: Readonly<Partial<Record<CatalogId, { packageJson: string; lock: string }>>> = {
+  vercel: { packageJson: VERCEL_PACKAGE as unknown as string, lock: VERCEL_LOCK as unknown as string },
+  wrangler: { packageJson: WRANGLER_PACKAGE as unknown as string, lock: WRANGLER_LOCK as unknown as string },
+}
 
 export interface Pin {
   version: string
@@ -289,11 +300,9 @@ export const CATALOG: readonly CatalogEntry[] = [
 
 export const catalogEntry = (id: string): CatalogEntry | null => CATALOG.find((e) => e.id === id) ?? null
 
-let pinsCache: Pins | null = null
-/** the pins (pins.json); read once */
+/** the pins (pins.json, bundled with the server) */
 export function pins(): Pins {
-  if (!pinsCache) pinsCache = JSON.parse(fs.readFileSync(PINS_FILE, 'utf8')) as Pins
-  return pinsCache
+  return PINS_DATA as Pins
 }
 export const pinOf = (id: CatalogId): Pin | null => pins()[id] ?? null
 
