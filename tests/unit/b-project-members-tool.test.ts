@@ -26,7 +26,7 @@ import path from 'node:path'
 import { API, uuidv7, type Room, type TurnRequest } from '@mycel/shared/api'
 import { FILE_TOOLS } from '@mycel/shared'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
-import { compactName, foldName, groupSubject, matchName, MEMBERS_TEXT, mentioned, nameParts, nameSkeleton, PROJECT_MEMBERS_TOOL, projectMembersRefusal, projectMembersTool, said, sameNames, shownName, type MembersExec, type Subject } from '../../server/src/chat/project-members'
+import { compactName, foldName, groupSubject, matchName, MEMBERS_TEXT, mentioned, nameParts, nameSkeleton, PROJECT_MEMBERS_TOOL, placesAreHere, projectMembersRefusal, projectMembersTool, said, sameNames, shownName, type MembersExec, type Subject } from '../../server/src/chat/project-members'
 import { DICTS } from '../../web/src/i18n'
 import { PARENT_ONLY_TOOLS } from '../../server/src/chat/subagents'
 import { ROOMS_SEEN_READ_ONLY_TOOLS, SHARED_TOOLS } from '../../server/src/rooms/ai-tools'
@@ -633,6 +633,10 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
       ['remove Bob Lee; Erin Yoo is on holiday; add Carol', { remove: [{ name: 'Erin Yoo' }] }, ['Erin Yoo']],
       ['remove Bob Lee. Erin Yoo is on holiday, add Carol', { remove: [{ name: 'Erin Yoo' }] }, ['Erin Yoo']],
       ['add Bob Lee to Elsewhere2', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
+      // a place that is not this chat's project, also one that is no project the person sees (the AI called without a
+      // project, so this chat's): the card
+      ['add Bob Lee to Elsewhere', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
+      ['Bob Lee\uB97C Elsewhere \uD504\uB85C\uC81D\uD2B8\uC5D0 \uCD94\uAC00\uD574\uC918', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
       ['add Bob Lee and Erin Yoo', { add: [{ name: 'Bob Lee' }] }, ['Bob Lee']],
     ]
     for (const [said, args, names] of cases) {
@@ -641,6 +645,24 @@ describe('no card after the asker\'s own explicit ask (chat/explicit-change.ts; 
     }
     expect(members(p.folderPath)).toContain('erin')
     expect(members(p.folderPath)).not.toContain('bob')
+  })
+
+  test('placesAreHere: every place named is the project changed, or "this project" / "here" for the chat\'s own', () => {
+    const names = ['Spring', 'Spring']
+    expect(placesAreHere('add Bob Lee', names, true)).toBe(true)
+    expect(placesAreHere('add Bob Lee to Spring', names, false)).toBe(true)
+    expect(placesAreHere('add Bob Lee to the Spring project', names, true)).toBe(true)
+    expect(placesAreHere('add Bob Lee to this project', names, true)).toBe(true)
+    expect(placesAreHere('Bob Lee\uB97C Spring \uD504\uB85C\uC81D\uD2B8\uC5D0 \uCD94\uAC00\uD574\uC918', names, true)).toBe(true)
+    expect(placesAreHere('Bob Lee\uB97C \uC774 \uD504\uB85C\uC81D\uD2B8\uC5D0 \uCD94\uAC00\uD574\uC918', names, true)).toBe(true)
+    // another place: no
+    expect(placesAreHere('add Bob Lee to Elsewhere', names, true)).toBe(false)
+    expect(placesAreHere('add Bob Lee to the Elsewhere project', names, true)).toBe(false)
+    expect(placesAreHere('Bob Lee\uB97C Elsewhere \uD504\uB85C\uC81D\uD2B8\uC5D0 \uCD94\uAC00\uD574\uC918', names, true)).toBe(false)
+    expect(placesAreHere('Bob Lee\uB97C Elsewhere\uC5D0 \uCD94\uAC00\uD574\uC918', names, true)).toBe(false)
+    expect(placesAreHere('add Bob Lee to Spring and to Elsewhere', names, true)).toBe(false)
+    // "this project" names the chat's own only: not another project the AI picked
+    expect(placesAreHere('add Bob Lee to this project', names, false)).toBe(false)
   })
 
   test('the plain ask skips the card: "Bob Lee를 Spring 프로젝트에 추가해줘", "take Erin Yoo off the project"', async () => {
