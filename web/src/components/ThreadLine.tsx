@@ -3,7 +3,6 @@
 // 20261116-chat-answer-threads.md): up to 3 faces of the people who replied (the latest first), a dot for a thread I
 // follow with replies I have not read (and "New replies" for screen readers: never the colour alone), "3 replies" and
 // "· last reply 2:10 PM". The whole line opens the thread. Nothing at all without replies.
-import { MessageSquareShare } from 'lucide-react'
 import type { UserRef } from '@mycel/shared/api'
 import { intlTag } from '../lib/format'
 import { useLocale, useT } from '../i18n'
@@ -40,20 +39,3 @@ function ReplierFace({ user }: { user: UserRef }) {
   return u ? <Avatar user={u} size={18} /> : <span className="size-[18px] rounded-full bg-hover" />
 }
 
-/** Under an answer that someone sent to a team chat room, where it started a thread (Message.roomThread;
- * docs/decisions/20261210-answer-to-room-thread.md): "Discussed in a conversation · N replies ›", quiet like the thread
- * line above, a tap opens that thread. Only a member of that room gets one (the server sends no roomThread to anyone
- * else: they could not open it). */
-export function RoomThreadLine({ thread, onOpen }: { thread: { roomId: string; rootId: string; replyCount: number } | null | undefined; onOpen: (roomId: string, rootId: string) => void }) {
-  const t = useT()
-  if (!thread) return null
-  const { roomId, rootId } = thread
-  return (
-    <button type="button" onClick={() => onOpen(roomId, rootId)} className="touch-hit group/thread mt-1 -ml-1 flex max-w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-xs text-faint hover:bg-hover hover:text-ink" data-testid="room-thread-line">
-      <MessageSquareShare size={14} aria-hidden className="shrink-0" />
-      <span className="truncate">{t('chat.roomThread.discussing')}</span>
-      {thread.replyCount > 0 && <span className="shrink-0 group-hover/thread:underline">· {t('rooms.threadReplies', { n: thread.replyCount })}</span>}
-      <span aria-hidden className="shrink-0">›</span>
-    </button>
-  )
-}

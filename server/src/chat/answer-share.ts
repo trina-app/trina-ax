@@ -78,7 +78,7 @@ import { badSegment, hiddenEntry } from '../policy/names'
 import { redactorFor } from '../integrations/connections/redact'
 import { confidentialChat } from '../safe-ops/confidential'
 import { fileOpener, roomsOf } from '../rooms/service'
-import { linkAnswerMessage } from './answer-room-threads'
+import { commentsLinkOf, linkAnswerMessage } from './answer-room-threads'
 import { roomFilesOf } from '../rooms/files'
 import { messagesOut, MSG_COLS, roomRow, type MemberRow as RoomMemberRow, type MessageRow as RoomMessageRow, type RoomRow } from '../rooms/store'
 import { HISTORY_ROOM_SQL, historyRoom, openHistories } from '../rooms/history'
@@ -700,8 +700,10 @@ export async function shareAnswerToRoom(ctx: AppContext, userId: string, chat: C
   // thread (a side chat's "send here") starts none
   if (sent.status === 'sent' && !b.threadRootId) {
     linkAnswerMessage(ctx, sent.message.id, chat.id, message.id)
-    // (the message as the room now shows it to me: with where it came from)
-    return { ...sent, message: { ...sent.message, sharedFrom: { chatId: chat.id, messageId: message.id } } }
+    // (the message as the room now shows it to me: with where it came from; in its project's room, its thread is the
+    // answer's comments: chat/answer-room-threads.ts)
+    const comments = !!commentsLinkOf(ctx.db, sent.message.id)
+    return { ...sent, message: { ...sent.message, sharedFrom: { chatId: chat.id, messageId: message.id, ...(comments ? { comments: 'write' as const } : {}) }, ...(comments ? { answerComments: true as const } : {}) } }
   }
   return sent
 }

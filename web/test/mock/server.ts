@@ -526,7 +526,7 @@ export class MockServer {
   sharedByClientId = new Map<string, RoomMessage>()
   /** an answer sent to a room with the button → the thread it started there (its room and root; server
    * chat/answer-room-threads.ts) */
-  answerRoomLinks = new Map<string, { roomId: string; rootId: string }>()
+  answerRoomLinks = new Map<string, { roomId: string; rootId: string; comments: boolean }>()
   /** POST /__test/share-changed: a "confirm" key given before this is stale (something changed meanwhile) */
   shareEpoch = 0
   /** POST /__test/widening {items}: the widening list (POST /api/sharing/widening-answers) of every project, and its
@@ -3757,7 +3757,7 @@ export class MockServer {
       const cs = m.role === 'assistant' ? this.commentSummary(c.params.id!, m.id, c.user.id) : undefined
       // sent to its project's room, where its comments are that room's thread: the room for the comment panel's chip
       const link = m.role === 'assistant' ? this.answerRoomLinks.get(m.id) : undefined
-      const live = link && (this.roomMessages.get(link.roomId) ?? []).find((x) => x.id === link.rootId && !x.deletedAt)
+      const live = link?.comments && (this.roomMessages.get(link.roomId) ?? []).find((x) => x.id === link.rootId && !x.deletedAt)
       const room = live ? this.rooms.find((r) => r.id === link!.roomId) : undefined
       const rth = live ? { roomId: link!.roomId, rootId: link!.rootId, name: room?.name ?? '' } : null
       return th || cs || rth ? { ...m, ...(th ? { thread: th } : {}), ...(cs ? { comments: cs } : {}), ...(rth ? { roomThread: rth } : {}) } : m
@@ -3904,13 +3904,17 @@ export class MockServer {
       const openable = [...new Set(linked)].filter((p) => this.files.get(p)?.type === 'file' && this.access(p, c.user) !== 'none')
       const files: RoomFile[] = []
       const seq = Math.max(room.lastSeq, 0, ...list.map((x) => x.seq)) + 1
+      // a shared chat's answer in a project's room: its thread is the answer's comments (server answer-room-threads.ts
+      // commentLinks; the mock does not check that the room is the chat's own project's)
+      const comments = !c.body.threadRootId && !!this.sharerOf(m.chatId) && !!(room as { project?: { room?: boolean } }).project?.room
       const message = RoomMessage.parse({
         id: uuidv7(), roomId: room.id, seq, authorKind: 'user', author: { id: c.user.id, name: c.user.name }, askedBy: null, visibility: 'room', body, replyTo: null,
         mentions: [], files, createdAt: now(), editedAt: null, deletedAt: null, sharedAnswer: { at, cut }, openable,
-        ...(c.body.threadRootId ? { threadRootId: c.body.threadRootId } : { sharedFrom: { chatId: m.chatId, messageId: m.id } }),
+        ...(c.body.threadRootId ? { threadRootId: c.body.threadRootId } : { sharedFrom: { chatId: m.chatId, messageId: m.id, ...(comments ? { comments: 'write' } : {}) } }),
+        ...(comments ? { answerComments: true } : {}),
       })
       // a message of the timeline starts a thread there: the chat's line under the answer (server answer-room-threads.ts)
-      if (!c.body.threadRootId) this.answerRoomLinks.set(m.id, { roomId: room.id, rootId: message.id })
+      if (!c.body.threadRootId) this.answerRoomLinks.set(m.id, { roomId: room.id, rootId: message.id, comments })
       list.push(message)
       this.roomMessages.set(room.id, list)
       this.sharedByClientId.set(c.body.clientMessageId, message)
@@ -3922,7 +3926,14 @@ export class MockServer {
     getRoom: (c) => ((r) => (c.user.role === 'guest' ? { ...r, canRename: false } : r))(this.rooms.find((r) => r.id === c.params.id) ?? fail('not_found', 404)),
     listRoomMessages: (c) => {
       const room = this.rooms.find((r) => r.id === c.params.id) ?? fail('not_found', 404)
-      return { items: this.roomMessages.get(room.id) ?? [], nextCursor: null }
+      // an answer card whose thread is its answer's comments: their summary as its thread line
+      const items = (this.roomMessages.get(room.id) ?? []).map((m) => {
+        if (!m.answerComments || !m.sharedFrom?.comments) return m
+        const cs = this.commentSummary(m.sharedFrom.chatId, m.sharedFrom.messageId, c.user.id)
+        const last = [...this.peopleMsgs].reverse().find((p) => p.chatId === m.sharedFrom!.chatId && p.answerId === m.sharedFrom!.messageId && !p.deleted)
+        return cs ? { ...m, thread: { replyCount: cs.count, lastReplyAt: last?.createdAt ?? null, repliers: cs.people, newReplies: cs.unread > 0 } } : m
+      })
+      return { items, nextCursor: null }
     },
     // ⌘K: the messages of the rooms here that hold the text (one page, newest first), like the server's
     searchRoomMessages: (c) => {

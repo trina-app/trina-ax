@@ -99,8 +99,7 @@ import { useViewerItem } from '../ImageViewer'
 import { attachmentItem, chatFileItem } from '../../lib/imageViewer'
 import { itemImage, teamFileLink } from '../../lib/fileMenu'
 import { useFileMenu } from '../FileMenu'
-import { RoomThreadLine, ThreadLine } from '../ThreadLine'
-import { navigateTo } from '../../lib/nav'
+import { ThreadLine } from '../ThreadLine'
 import { capBlankLines } from '../../lib/blankLines'
 import { QuoteBlock } from './GroupChat'
 import { CommentLine } from './Comments'
@@ -1167,8 +1166,6 @@ export function AssistantMessage({
         )}
         {/* the thread under it: always in sight (a phone too), the line opens it */}
         {threadable && <ThreadLine summary={m.thread} onOpen={() => onThread!(false)} testId="chat-thread-line" />}
-        {/* sent to a team chat room, where it started a thread: always in sight (docs/decisions/20261210-answer-to-room-thread.md) */}
-        {!m.withheld && !streaming && <RoomThreadLine thread={m.roomThread} onOpen={(roomId, rootId) => navigateTo(`/rooms/${roomId}/t/${rootId}`)} />}
         {sendHere && shareable && !streaming && <SendHereNote answerId={m.id} />}
         {suggesting && (
           <SuggestSkillDialog source={{ kind: 'message', chatId, messageId: m.id }} initialContent={m.content} onClose={() => setSuggesting(false)} />

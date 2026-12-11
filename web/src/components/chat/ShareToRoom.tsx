@@ -27,8 +27,9 @@ import { useRoomTitle } from '../rooms/RoomIcon'
 import { Button, inputCls, Modal, Spinner, useMediaQuery } from '../ui'
 import { ROOM_OPTION_CLS, RoomOptionLabel } from './RoomRefMenu'
 
-/** The line under an answer in its chat's open thread (Message.roomThread): set at once after a send, gone after Undo */
-function setRoomThread(chatId: string, messageId: string, v: { roomId: string; rootId: string; replyCount: number } | undefined) {
+/** The comment panel's "# room" chip of an answer in its chat's open thread (Message.roomThread): set at once after a send
+ * to the chat's project room (where its comments become that room's thread), gone after Undo */
+function setRoomThread(chatId: string, messageId: string, v: { roomId: string; rootId: string; name: string } | undefined) {
   useChats.setState((st) => {
     const th = st.threads[chatId]
     return th ? { threads: { ...st.threads, [chatId]: { ...th, messages: th.messages.map((x) => (x.id === messageId ? { ...x, roomThread: v } : x)) } } } : {}
@@ -96,10 +97,10 @@ export default function ShareToRoom({ chatId, messageId, answer, onClose, roomId
       const files = r.message.files.length
       const sentId = r.message.id
       const text = files ? t('shareRoom.sentFiles', { room: label(to), n: files }) : t('shareRoom.sent', { room: label(to) })
-      // it starts a thread there: the chat shows the line under the answer at once, and Open goes to the thread
-      // (a room's side chat may have sent it into a thread already: no line, the room)
+      // it starts a thread there, and Open goes to the thread (a room's side chat may have sent it into a thread already:
+      // the room). Its project's room: the answer's comments are that thread, the comment panel gets its chip at once
       const root = r.message.threadRootId ? null : r.message.id
-      if (root) setRoomThread(chatId, messageId, { roomId: to.id, rootId: root, replyCount: 0 })
+      if (root && r.message.answerComments) setRoomThread(chatId, messageId, { roomId: to.id, rootId: root, name: to.name ?? label(to) })
       toast({ level: 'success', text, ms: 10_000, action2: { label: t('shareRoom.open'), run: () => navigateTo(root ? `/rooms/${to.id}/t/${root}` : `/rooms/${to.id}`) }, action: { label: t('common.undo'), run: () => void useRooms.getState().remove(to.id, sentId).then(() => { setRoomThread(chatId, messageId, undefined); toast({ level: 'info', text: t('postedCard.undone') }) }, (e) => toast({ level: 'error', text: errorText(e, locale, t('postedCard.undoFailed')) })) } })
       // the video's MP4 was not ready: it went as its page (review of #363)
       if (r.videoAsPage) toast({ level: 'info', text: t('shareRoom.videoAsPage') })

@@ -8,16 +8,20 @@
 //     phone): the answer's first line on top, the comments in the rooms' runs (rooms/MessageRun.tsx MessageRuns, each a
 //     PeopleMessageView: @mentions, photos and files, edit, delete), and the comment box (Composer as a comment box);
 //     what is in sight is marked read (POST …/comments/read);
+//     In a project chat whose answer went to its project's room, those comments ARE that room's thread (option D step 2,
+//     docs/decisions/20261211-answer-comments-room-thread.md): a "# room" chip in the header goes there, and the room's
+//     thread panel (rooms/ThreadPanel.tsx) draws this same panel with its own head and the answer card on top;
 //   - `AllComments`: the header ⋯'s "이 채팅의 댓글": every comment grouped by answer, the newest first; a click goes to
 //     the answer and opens its comments;
 //   - `chatterHint`: whether the box's words look like talk to people ("댓글로 남길까요?" above the box).
 import clsx from 'clsx'
-import { MessageCircle, X } from 'lucide-react'
-import { useEffect, useMemo, useRef } from 'react'
+import { Hash, MessageCircle, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { API, type Attachment, type Chat, type CommentSummary, type UserRef } from '@mycel/shared/api'
 import { useT } from '../../i18n'
 import { api } from '../../lib/api'
 import { aiName } from '../../lib/tabs'
+import { navigateTo } from '../../lib/nav'
 import { useStickToBottom } from '../../lib/stickToBottom'
 import { useChats } from '../../store/chats'
 import { commentsOf, usePeopleMessages, type ViewPeople } from '../../store/peopleMessages'
@@ -107,10 +111,14 @@ export function ChatCommentsCard({ items, onOpen, meId }: { items: readonly View
 }
 
 /** One answer's comments (or the chat's: `answer` null) with their box. `writable`: I may comment now; `people`: who "@"
- * may mention (the people who see the chat). */
-export function CommentsPanel({ chat, answer, meId, people, writable, mentionedOf, onClose }: {
-  chat: Chat
+ * may mention (the people who see the chat). In a room's thread (rooms/ThreadPanel.tsx): `answerId` names the answer
+ * (the room has no ViewMessage of it), `head` replaces the header and `top` (the answer card) goes above the comments. */
+export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, meId, people, writable, mentionedOf, onClose }: {
+  chat: Pick<Chat, 'id'>
   answer: ViewMessage | null
+  answerId?: string
+  head?: ReactNode
+  top?: ReactNode
   meId: string
   people: readonly UserRef[]
   writable: boolean
@@ -119,7 +127,7 @@ export function CommentsPanel({ chat, answer, meId, people, writable, mentionedO
 }) {
   const t = useT()
   const chatId = chat.id
-  const answerId = answer?.id ?? null
+  const answerId = answerIdIn ?? answer?.id ?? null
   const all = usePeopleMessages((s) => s.byChat[chatId]?.items)
   const items = useMemo(() => commentsOf(all ?? [], answerId), [all, answerId])
   const runItems = useMemo(() => items.map((p) => ({ ...p, authorKind: 'user' as const })), [items])
@@ -167,19 +175,27 @@ export function CommentsPanel({ chat, answer, meId, people, writable, mentionedO
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="comments-panel" data-answer-id={answerId ?? ''}>
-      <div className="flex shrink-0 items-start gap-2 border-b border-line px-4 py-2.5">
+      {head ?? <div className="flex shrink-0 items-start gap-2 border-b border-line px-4 py-2.5">
         <div className="min-w-0 flex-1">
           <h2 className="text-title-sm font-semibold text-ink">{t('chat.comments.title')}</h2>
           <p className="flex min-w-0 items-center gap-1 text-xs text-faint" data-testid="comments-panel-where">
             {answer ? <><AiMark place="menu" /><span className="truncate">{firstLine || aiName(t)}</span></> : <span className="truncate">{t('chat.comments.onChat')}</span>}
           </p>
         </div>
+        {/* its project room's thread is these same comments: the chip goes there (a member of the room only) */}
+        {answer?.roomThread && (
+          <button type="button" onClick={() => navigateTo(`/rooms/${answer.roomThread!.roomId}/t/${answer.roomThread!.rootId}`)} title={t('chat.comments.inRoom')} aria-label={`${t('chat.comments.inRoom')}: ${answer.roomThread.name}`}
+            className="touch-hit mt-0.5 inline-flex max-w-40 shrink-0 items-center gap-0.5 rounded-full border border-line px-2 py-0.5 text-xs text-muted hover:bg-hover hover:text-ink" data-testid="comments-room-chip">
+            <Hash size={12} aria-hidden className="shrink-0" /><span className="truncate">{answer.roomThread.name}</span>
+          </button>
+        )}
         <IconButton tip label={t('common.close')} onClick={onClose} className="touch-hit shrink-0" data-testid="comments-panel-close">
           <X size={16} aria-hidden />
         </IconButton>
-      </div>
+      </div>}
       <div ref={scroller} onScroll={list.onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto" data-testid="comments-scroller">
         <div ref={content} className="px-4 pt-1 pb-6">
+          {top}
           {items.length === 0 && <p className="py-8 text-center text-sm text-muted" data-testid="comments-empty">{t('chat.comments.none')}</p>}
           <MessageRuns messages={runItems} dayOf={ONE_DAY} dayBefore="-" row={(p) => <PeopleMessageView p={p} chatId={chatId} mentioned={mentionedOf(p.mentions)} people={people} meId={meId} onJump={() => {}} />} />
         </div>
