@@ -1,6 +1,6 @@
 # Slack connector
 
-People ask the team's AI from Slack: `@trina-ax` in a channel, or a direct message to the app. Each question runs a
+People ask the team's AI from Slack: `@Trina` in a channel (the official app's name; a team's own app: its name, `trina-ax` by default), or a direct message to the app. Each question runs a
 normal chat as the person who asked, with their own permissions, engine, budget and usage, and the full answer is also
 in that chat in the app. It is off until the team's owner or an admin sets it up; it works on hosted and self-hosted servers alike,
 also on an office Mac without a public address (Socket Mode: the server connects out to Slack).
@@ -35,7 +35,7 @@ not an Admin menu item of its own; the old `/admin/slack` leads there) shows **A
 serves this server (a hosted team, or a self-installed server the hosting service registered, the same rule as Google
 sign-in through it) and no own app is saved. Press it, choose your workspace in Slack and allow it: you come back to
 Admin › Connected apps › Slack, added and on. Nothing to copy; it works on a phone too. Then **invite the app** to the
-channels where people may ask it, `/invite @trina-ax`, as with an own app. *Use your own Slack app instead* opens the
+channels where people may ask it, `/invite @Trina` (an own app: `/invite @trina-ax`). *Use your own Slack app instead* opens the
 four steps.
 
 - **How it works.** The hosting service holds the one public Slack app "Trina AX": its client secret, and its
@@ -170,7 +170,7 @@ a person opens the app's **Home** tab in Slack (`app_home_opened`, tab `home`), 
 for that Slack account (`views.publish` with the bot token; no extra scope; `server/src/integrations/slack/home.ts`):
 
 - what the app does (asks the team's AI as you, with your permissions; the full answer is also in your chat here);
-- how to ask (the Messages tab, `@trina-ax` in a channel after `/invite @trina-ax`, answers to you only with *Post to
+- how to ask (the Messages tab, `@{bot}` in a channel after `/invite @{bot}`, answers to you only with *Post to
   channel*, follow-ups in the same thread);
 - **Your account**: linked to which account here (the account's name, plain text), with *Open settings*
   (`<address>/settings/connectors`), or how to link (the first question sends a link; Sign in with Slack in Settings);
@@ -208,7 +208,7 @@ internal apps: search waits for phase 2, after listing (no code yet).
   Slack user is a member of (`users.conversations` with the bot token and `user=`: public channels the person is in,
   private ones they share with the bot; a "yes" is kept 2 minutes in memory, a "no" is always asked again), plus the
   person's own DM with the app. A channel by name is looked up among the bot's own channels only. Anything else gets one
-  plain answer: "@trina-ax must be invited to that channel first (/invite @trina-ax)", or "the user is not in that
+  plain answer: "@{bot} must be invited to that channel first (/invite @{bot})", or "the user is not in that
   conversation". Group DMs are never read.
 - **No user token, no read sign-in.** "Sign in with Slack" is the OpenID Connect sign-in again (`openid profile` in its
   own flow), only to prove which Slack account is linked; its user token is revoked at once. There is no "Allow reading
