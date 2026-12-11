@@ -38,4 +38,6 @@ Out: the server, the comment panel's header beyond its first line (#1368's build
 
 ## Result
 
-Done as scoped.
+Done as scoped. Review: the hint never targets a withheld answer; on a phone every shared chat's people mark opens who
+sees it (a project chat its members); the phone-only `line` / `compact` props are gone; an answer this window has not
+read is labelled "트리나의 답" in "이 채팅의 댓글".

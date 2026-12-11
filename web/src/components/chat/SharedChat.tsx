@@ -58,16 +58,16 @@ export function SharedChatMark({ audience, hidden = false, onOpen }: { audience:
 export const sharedByOf = (chat: Partial<Pick<Chat, 'shared'>> | null | undefined, me: string): UserRef | null =>
   chat?.shared?.kind === 'people' && chat.shared.by.id !== me ? chat.shared.by : null
 
-/** The chat header's "Shared by {name}" with their face: after the title on a computer, a second muted line under it on
- * a phone (`line`: 4px under the compact title, in a 56px bar; taps pass through to the title's 44px tap box). */
-export function SharedByLine({ by, line = false }: { by: UserRef; line?: boolean }) {
+/** The chat header's "Shared by {name}" with their face, after the title (a computer; a phone's people mark opens who
+ * sees it instead) */
+export function SharedByLine({ by }: { by: UserRef }) {
   const t = useT()
   const face = useFaceOf()(by)
   const name = useNameOf()(by) ?? by.name
   const words = t('chat.sharedBy', { name })
   return (
-    <span title={words} className={clsx('flex min-w-0 items-center gap-1.5 text-muted', line ? 'pointer-events-none mt-1 max-w-full justify-center px-1.5 text-xs' : 'shrink-[3] pl-1 text-sm')} data-testid="chat-shared-by">
-      <Avatar user={{ ...face, name }} size={line ? 14 : 18} />
+    <span title={words} className="flex min-w-0 shrink-[3] items-center gap-1.5 pl-1 text-sm text-muted" data-testid="chat-shared-by">
+      <Avatar user={{ ...face, name }} size={18} />
       <span className="truncate">{words}</span>
     </span>
   )

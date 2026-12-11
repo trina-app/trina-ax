@@ -250,11 +250,12 @@ export function AllComments({ chatId, answers, onPick, onClose, meId, mentionedO
         <ul className="space-y-3" data-testid="all-comments-list">
           {groups.map(([answerId, ps]) => {
             const a = answerId ? answers.find((m) => m.id === answerId) : null
-            const head = a ? quotePlain(a.content) : t('chat.comments.onChat')
+            // an answer this window has not read (an older page) or may not see: "트리나의 답", never the chat's own label
+            const head = a && !a.withheld ? quotePlain(a.content) : answerId ? t('chat.comments.onAnswer', { ai: aiName(t) }) : t('chat.comments.onChat')
             return (
               <li key={answerId ?? 'chat'}>
                 <button type="button" onClick={() => onPick(answerId)} className="w-full rounded-lg border border-line px-3 py-2 text-left hover:bg-hover" data-testid="all-comments-group" data-answer-id={answerId ?? ''}>
-                  <span className="flex min-w-0 items-center gap-1 text-xs text-faint">{a && <AiMark place="menu" />}<span className="truncate">{head}</span><span className="ml-auto shrink-0">{t('chat.comments.count', { n: ps.length })}</span></span>
+                  <span className="flex min-w-0 items-center gap-1 text-xs text-faint">{answerId && <AiMark place="menu" />}<span className="truncate">{head}</span><span className="ml-auto shrink-0">{t('chat.comments.count', { n: ps.length })}</span></span>
                   {[...ps].slice(-2).map((p) => (
                     <span key={p.id} className="mt-1 block truncate text-sm text-ink">
                       <span className="font-medium">{nameOf(p.author) ?? p.author?.name}</span> <CommentPreview p={p} mentioned={mentionedOf(p.mentions)} meId={meId} />

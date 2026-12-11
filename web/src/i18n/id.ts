@@ -8810,6 +8810,7 @@ export const id: Record<MessageKey, string> = {
   "chat.comments.placeholderLatest": "Tambahkan komentar · pada jawaban terbaru",
   "chat.comments.chat": "{n} komentar chat",
   "chat.comments.onChat": "Komentar pada chat ini",
+  "chat.comments.onAnswer": "Jawaban {ai}",
   "chat.comments.all": "Komentar di chat ini",
   "chat.comments.allEmpty": "Belum ada komentar.",
   "chat.comments.none": "Belum ada komentar. Tinggalkan yang pertama.",

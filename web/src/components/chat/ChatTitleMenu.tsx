@@ -33,7 +33,7 @@ import { useForkItems } from './forkItems'
 
 type MenuChat = Pick<Chat, 'projectId'> & Partial<Pick<Chat, 'id' | 'title' | 'shared' | 'confidential' | 'deletedAt' | 'pinnedAt' | 'sideRoomId' | 'schedule' | 'muted' | 'notifyLevel' | 'forkParents'>>
 
-export function ChatTitleMenu({ chat, title, compact, linkInShare = false, onComments, onPin, onNotify, onMute, onRename, onMove, onDelete, onFork, onDetach, onHide, onLeave }: { chat: MenuChat; title: string; compact?: boolean
+export function ChatTitleMenu({ chat, title, linkInShare = false, onComments, onPin, onNotify, onMute, onRename, onMove, onDelete, onFork, onDetach, onHide, onLeave }: { chat: MenuChat; title: string
   /** Share (its dialog has "Copy link") is in the header for me: no second "Copy link" here */
   linkInShare?: boolean; /** a shared chat's "이 채팅의 댓글" (docs/decisions/20261211-comments-under-answers.md) */ onComments?: () => void; onPin?: () => void; onNotify?: () => void; onMute?: () => void; onRename?: () => void; onMove?: () => void; onDelete?: () => void; onFork?: () => void; onDetach?: () => void; onHide?: () => void; onLeave?: () => void }) {
   const t = useT()
@@ -75,5 +75,5 @@ export function ChatTitleMenu({ chat, title, compact, linkInShare = false, onCom
         {title}
       </h1>
     )
-  return <TitleMenu name={title} heading="chat-title" testId="chat-menu" items={items} compact={compact} />
+  return <TitleMenu name={title} heading="chat-title" testId="chat-menu" items={items} />
 }

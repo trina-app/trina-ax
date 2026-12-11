@@ -8766,6 +8766,7 @@ export const ja: Record<MessageKey, string> = {
   "chat.comments.placeholderLatest": "コメントする · 最新の回答に付きます",
   "chat.comments.chat": "{n, plural, one {チャットのコメント#件} other {チャットのコメント#件}}",
   "chat.comments.onChat": "このチャットへのコメント",
+  "chat.comments.onAnswer": "{ai}の回答",
   "chat.comments.all": "このチャットのコメント",
   "chat.comments.allEmpty": "まだコメントはありません。",
   "chat.comments.none": "まだコメントはありません。最初のコメントを書いてみましょう。",
