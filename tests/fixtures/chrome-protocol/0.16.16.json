@@ -1,5 +1,5 @@
 {
-  "version": "0.16.15",
+  "version": "0.16.16",
   "protocol": "mycel.chrome.v1",
   "paths": {
     "ws": "/api/chrome/ws",

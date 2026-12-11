@@ -532,7 +532,9 @@ function MessageRow({ roomId, m, mine, names, members, meId, editing, inBox = fa
           )}
           {/* the messages it links to, as this viewer may see them (MessageLinkCard.tsx) */}
           {cards.map((p) => <MessageLinkCard key={p.messageId} p={p} nested={previews} onRemove={mayRemovePreview ? () => removePreview(p.messageId) : undefined} />)}
-          {shared && <SharedAnswer text={m.body.slice(shared.at)} openable={openable} attached={attached} />}
+          {/* "View in chat" in the thread panel only: the timeline card is the room's message, its thread the place that
+              belongs to the answer (the UX review of #1368) */}
+          {shared && <SharedAnswer text={m.body.slice(shared.at)} openable={openable} attached={attached} from={variant === 'timeline' ? undefined : m.sharedFrom} />}
           {m.files.length > 0 && <Files roomId={roomId} files={m.files} aiMade={aiMadeFiles(m)} />}
           {!m.body && m.editedAt && <p className="leading-5">{meta}</p>}
         </>
@@ -603,7 +605,7 @@ export function attachedCopies(roomId: string, m: Pick<RoomMessage, 'attachedLin
 /** An answer someone sent from their own AI chat, under their note: a quiet quote headed "<AI> 답변", in Markdown like
  * the AI's answers here (`openable`: the team files in it this viewer may open; `attached`: the copies that went with
  * it, opened in their place; the others are their names after a lock). */
-function SharedAnswer({ text, openable, attached }: { text: string; openable?: ReadonlySet<string>; attached?: ReadonlyMap<string, PreviewFile> }) {
+function SharedAnswer({ text, openable, attached, from }: { text: string; openable?: ReadonlySet<string>; attached?: ReadonlyMap<string, PreviewFile>; from?: { chatId: string; messageId: string } }) {
   const t = useT()
   return (
     <figure className="mt-1 mb-0.5 rounded-r-lg border-l-2 border-line-strong bg-ink/[0.035] py-2 pr-3 pl-3" data-testid="room-shared-answer">
@@ -614,6 +616,13 @@ function SharedAnswer({ text, openable, attached }: { text: string; openable?: R
       {/* not a <blockquote>: the answer's own Markdown would take the quote marks a quote's paragraphs get; its own quotes
           go without them too (ANSWER_QUOTES) */}
       <Markdown text={text} className={clsx('min-w-0', WORDS, ANSWER_QUOTES)} openable={openable} attached={attached} />
+      {/* back to the answer in its chat, for whoever may open that chat (the server sends it only to them;
+          docs/decisions/20261210-answer-to-room-thread.md) */}
+      {from && (
+        <a href={`/c/${from.chatId}?answer=${encodeURIComponent(from.messageId)}`} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); navigateTo(`/c/${from.chatId}?answer=${encodeURIComponent(from.messageId)}`) }} className="mt-1.5 inline-flex text-xs font-medium text-accent-text hover:underline" data-testid="room-shared-answer-chat">
+          {t('shareRoom.viewInChat')} ›
+        </a>
+      )}
     </figure>
   )
 }
