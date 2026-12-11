@@ -12,13 +12,10 @@
 // creators' trash. My pinned
 // chats there come first, the most recently pinned first, with the pin before the title, as in the history (docs/DECISIONS.md
 // "Pinned chats"). A chat row's "···" has the history row's items by the same rules (components/chat/chatMenuItems.tsx).
-// Each card on the list has a "…" (the rooms lists' row menu): 이름 바꾸기 and 삭제 for people who may edit the project
-// (the same rename prompt as a chat's, the same delete confirm as on the project page), 멤버 for people who may change
-// its members (the members dialog, without leaving the list), 링크 복사 for everyone. Under its name a card says who
-// sees the project in the words of its page's 멤버 line ("멤버 3명", "나만 봐요": whoSeesProject; no folder path), then
-// keeps two lines for the first paragraph of its instructions ("지침이 없어요." when it has none; a lock and "멤버만 내용을
-// 볼 수 있어요." on a project whose contents I may not see): the cards of a row are one height, and one without
-// instructions does not leave a hole under it.
+// The index (/projects) on a computer has no cards (docs/decisions/20261212-ux-cuts-places.md): the 프로젝트 list
+// beside the page is the list, with its 새 프로젝트, 다른 팀 프로젝트 and 멤버만, and each row's "…" (이름 바꾸기, 삭제,
+// 멤버, 링크 복사: components/projectActions.tsx). The page says to pick one there while that list is on screen; while it
+// is hidden or folded away it offers 목록 보기 (when the person hid it) and 새 프로젝트 instead, never "pick from the list".
 // Renaming (docs/decisions/20261116-project-rename-in-place.md): where people look for it, as in Notion, Drive or a
 // ChatGPT/Claude project: a click on the page's big name (components/EditableTitle.tsx), a tap on the phone bar's name,
 // a list row's or card's "…" (components/projectActions.tsx), and the name's menu at the top as before. Only for
@@ -53,6 +50,8 @@ import { type Chat, type FileEntry, type Project, type ProjectParticipant, type 
 import { api, API, errorText, isApiError } from '../lib/api'
 import { formatRelative } from '../lib/format'
 import { RAIL_STATE_KEY } from '../lib/rail'
+import { useRailPanelShown } from '../components/rail/RailColumns'
+import { useRailPanel } from '../components/rail/railPanel'
 import { openTeamFile } from '../lib/sidePanel'
 import { aiName } from '../lib/tabs'
 import { useLocale, useT } from '../i18n'
@@ -165,6 +164,8 @@ export function ProjectList() {
   // projects I can open, not in the trash (a team project in the trash is under the list's Trash row,
   // docs/decisions/20261121-projects-trash-out-of-list.md): none, the empty state
   const none = !!items && !items.some((p) => !p.inTrash)
+  // the 프로젝트 list beside the page: on screen, or hidden by the person / folded away by a side panel
+  const list = useRailPanelShown().state
   if (phone)
     return (
       // a phone: the 프로젝트 tab's own list, the same as the computer's panel (its top bar says 프로젝트)
@@ -188,7 +189,14 @@ export function ProjectList() {
       <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col">
         {error && <div className="px-6 pt-6"><ErrorNote onRetry={() => void load()}>{error}</ErrorNote></div>}
         {none && <EmptyState screen icon={<FolderKanban size={28} />} title={t('projects.empty')} />}
-        {items && !none && <p className="px-6 pt-24 pb-8 text-center text-sm text-muted" data-testid="projects-pick">{t(isGuestMe(me) ? 'projects.pickOnly' : 'projects.pick')}</p>}
+        {items && !none && list === 'shown' && <p className="px-6 pt-24 pb-8 text-center text-sm text-muted" data-testid="projects-pick">{t(isGuestMe(me) ? 'projects.pickOnly' : 'projects.pick')}</p>}
+        {/* no list on screen to pick from: a way to it, and to a new project */}
+        {items && !none && list !== 'shown' && (
+          <div className="flex justify-center gap-2 px-6 pt-24 pb-8" data-testid="projects-no-list">
+            {list === 'hidden' && <Button variant="secondary" onClick={() => useRailPanel.getState().setHidden(false)} data-testid="projects-show-list">{t('rail.showList')}</Button>}
+            {!isGuestMe(me) && <Button variant={list === 'hidden' ? 'ghost' : 'secondary'} onClick={() => setCreating(true)} data-testid="projects-new">{t('projects.new')}</Button>}
+          </div>
+        )}
       </div>
       {/* made here: on the list at once when the person comes back (the read behind it puts it in the server's place) */}
       {creating && <NewProjectDialog people onClose={() => setCreating(false)} onMade={(p) => { setItems((xs) => (xs.some((x) => x.id === p.id) ? xs : [...xs, p])); navigate(`/projects/${p.id}`) }} />}

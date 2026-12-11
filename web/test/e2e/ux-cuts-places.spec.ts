@@ -134,3 +134,27 @@ for (const vp of VIEWPORTS) {
     })
   })
 }
+
+// The list beside the Projects page hidden (below 1052 px, its own ⟨ button): the page never says "pick from the list"
+// then; it offers 목록 보기 and 새 프로젝트 (review of #1419)
+test.describe('Projects with the list hidden (1000 px)', () => {
+  test.use({ viewport: { width: 1000, height: 800 }, reducedMotion: 'reduce' })
+  test('목록 보기 and 새 프로젝트 in place of the hint; the hint is back with the list', async ({ page }) => {
+    await reset(page)
+    await signIn(page)
+    expect((await page.request.post('/api/projects', { headers: H, data: { name: 'Launch', scope: 'team', instructions: '', participants: [] } })).status()).toBe(201)
+    await page.goto('/projects')
+    await expect(page.getByTestId('projects-pick')).toHaveText(t['projects.pick'])
+    await page.getByTestId('panel-hide').click()
+    await expect(page.getByTestId('projects-pick')).toHaveCount(0)
+    await expect(page.getByTestId('projects-show-list')).toHaveText(t['rail.showList'])
+    await expect(page.getByTestId('projects-new')).toHaveText(t['projects.new'])
+    if (process.env.UXCUTS_SHOTS) await page.screenshot({ path: `${process.env.UXCUTS_SHOTS}/c-projects-no-list-1000.png` })
+    await page.getByTestId('projects-new').click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.getByTestId('projects-show-list').click()
+    await expect(page.getByTestId('projects-panel-row')).toHaveCount(1)
+    await expect(page.getByTestId('projects-pick')).toHaveText(t['projects.pick'])
+  })
+})
