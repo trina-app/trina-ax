@@ -99,9 +99,11 @@ export function MembersField({ label, children }: { label: string; children: Rea
  * `groupPeople` (the members dialog: GET …/people's groups): a group row says how many people it holds and opens to
  * list them. `notes`: words a row's second line ends with (a group's "except Kim": people in it who left the project).
  */
-export function ParticipantPicker({ options, value, onChange, fixed = new Map(), current, groupPeople, notes, placeholder, exclude, phoneTags, unavailable, removeTip, readOnly = false, hideEmpty = false, testId = 'project-participants' }: {
+export function ParticipantPicker({ options, value, onChange, fixed = new Map(), current, groupPeople, notes, placeholder, exclude, phoneTags, unavailable, removeTip, readOnly = false, hideEmpty = false, columns = false, testId = 'project-participants' }: {
   options: readonly ParticipantOption[]
   value: readonly ProjectParticipant[]
+  /** in a list dialog (Modal size="list"): the members in two columns on a computer, a group's people across both */
+  columns?: boolean
   onChange: (v: ProjectParticipant[]) => void
   /** key → the tag shown instead of × (e.g. "만든 사람") */
   fixed?: ReadonlyMap<string, string>
@@ -278,7 +280,7 @@ export function ParticipantPicker({ options, value, onChange, fixed = new Map(),
           {!results.length && <li className="px-3 py-2 text-sm text-faint">{t('projects.participantsNone')}</li>}
         </ul>
       ) : bare ? null : (
-        <ul className="p-1 sm:max-h-72 sm:overflow-y-auto" aria-label={t('projects.participants')}>
+        <ul className={clsx('p-1 sm:max-h-72 sm:overflow-y-auto', columns && 'sm:grid sm:grid-cols-2 sm:content-start sm:gap-x-2')} aria-label={t('projects.participants')}>
           {rows.map((x) => {
             const k = participantKey(x)
             const tag = fixed.get(k)
@@ -337,7 +339,7 @@ export function ParticipantPicker({ options, value, onChange, fixed = new Map(),
                 />
                 {inside && (
                   <li hidden={!open}>
-                    <ul id={`${testId}-group-${x.subjectId}`} className="pt-1 pb-1 pl-[calc(1.375rem+var(--spacing-list-face))]" aria-label={x.name} data-testid={`participant-group-people-${x.subjectId}`}>
+                    <ul id={`${testId}-group-${x.subjectId}`} className="pt-1 pb-1 pl-[calc(1.375rem+var(--spacing-list-face))] sm:col-span-2" aria-label={x.name} data-testid={`participant-group-people-${x.subjectId}`}>
                       {open && inside.map((u) => (
                         <li key={u.id} className="flex min-h-7 items-center gap-2 text-xs text-muted">
                           <Avatar user={u} size={18} />

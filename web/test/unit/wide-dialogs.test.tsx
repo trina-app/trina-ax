@@ -28,6 +28,22 @@ export const LIST_DIALOGS: readonly { file: string; at: string; size: 'list' | '
   { file: 'components/chat/ShareToRoom.tsx', at: 'key="pick"', size: 'list' },
   // 이 채팅의 댓글 on a phone (a computer: the right column)
   { file: 'components/chat/Comments.tsx', at: "title={t('chat.comments.all')}", size: 'list' },
+  // a synced folder's version history
+  { file: 'components/FolderHistory.tsx', at: "title={t('files.historyOf'", size: 'list' },
+  // a skill's versions
+  { file: 'components/skills/SkillVersionsDialog.tsx', at: "title={t('skillVersions.title'", size: 'list' },
+  // a project's members (the list in two columns: ParticipantPicker `columns`)
+  { file: 'components/ProjectMembersDialog.tsx', at: "t('projects.membersTitle', { name: project.name })}", size: 'list' },
+  // the projects' trash
+  { file: 'components/panels/ProjectsTrash.tsx', at: "title={t('projectsPanel.trashTitle')}", size: 'list' },
+  // attach team files
+  { file: 'components/chat/TeamFilePicker.tsx', at: "title={t(guest ? 'picker.guestTitle' : 'picker.title')}", size: 'list' },
+  // pick a folder (move, save to)
+  { file: 'components/FolderPicker.tsx', at: 'title={title}', size: 'list' },
+  // new message, new channel, add people
+  { file: 'components/rooms/PeoplePicker.tsx', at: "t('rooms.section.newChannel') : t('rooms.newChat')}", size: 'list' },
+  // who connected a template
+  { file: 'components/integrations/TemplatesView.tsx', at: "title={t('integrations.template.membersTitle'", size: 'list' },
 ]
 
 const src = (f: string) => readFileSync(join(import.meta.dir, '../../src', f), 'utf8')
@@ -45,7 +61,7 @@ test('every list or catalog dialog passes its Modal size, never a narrow width o
     const call = modalCall(src(file), at)
     expect({ file, size: call.includes(`size="${size}"`) || call.includes(`size: '${size}'`) }).toEqual({ file, size: true })
     // no fixed narrow width beside it (AppsDialog's other views keep 560: only with the catalog size beside it)
-    for (const w of ['width={400}', 'width={420}', 'width={440}', 'width={480}']) expect({ file, w, found: call.includes(w) }).toEqual({ file, w, found: false })
+    for (const w of ['width={400}', 'width={420}', 'width={440}', 'width={480}', 'width={520}', 'width={600}', 'width={640}', 'width={680}']) expect({ file, w, found: call.includes(w) }).toEqual({ file, w, found: false })
   }
 })
 
