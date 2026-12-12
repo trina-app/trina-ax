@@ -348,17 +348,16 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
       )
         : team ? t('integrations.addTeamTitle') : offerLocal || offerServer ? t('connectorsPage.addCustom') : t('integrations.addTitle')
   // the list of apps (Admin's Add): the shared catalog grid (components/catalog/CatalogPicker.tsx): a search, the apps
-  // with their icons (those with a setup of their own first), a custom app by its address as the last tile
+  // with their icons (those with a setup of their own first); a custom app by its address is a row under the grid,
+  // always in sight however the grid is scrolled or searched
   if (picking) {
     const logo = (src: string) => <img src={src} alt="" width={28} height={28} className="size-7 rounded object-contain" />
     const items: CatalogItem[] = [
       // Google's apps and Slack have a setup of their own: picking one opens it
       ...(others ?? []).map((o) => ({ id: `own:${o.id}`, name: o.name, icon: logo(o.logo), testId: `integration-pick-${o.id}` })),
       ...(choices ?? []).map((c) => ({ id: `app:${c.id}`, name: c.name, icon: logo(connectorLogo(c)), keywords: 'aliases' in c ? (c.aliases as readonly string[]) : undefined, testId: `integration-pick-${c.id}` })),
-      { id: 'custom', name: t('integrations.pick.custom'), icon: <Plus size={20} aria-hidden className="text-muted" />, pinned: true, testId: 'integration-pick-custom' },
     ]
     const onPick = (id: string) => {
-      if (id === 'custom') return pick()
       const o = id.startsWith('own:') ? others?.find((x) => `own:${x.id}` === id) : null
       if (o) { onClose(); o.onPick(); return }
       const c = choices?.find((x) => `app:${x.id}` === id)
@@ -370,7 +369,15 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
         footer={<Button variant="ghost" onClick={onClose}>{t('common.cancel')}</Button>}>
         <div ref={body}>
           <CatalogPicker testId="integration-pick" fixed focusSearch items={items} onPick={onPick}
-            searchLabel={t('integrations.pick.search')} countLabel={(n) => t('integrations.pick.count', { n })} />
+            searchLabel={t('integrations.pick.search')} countLabel={(n) => t('integrations.pick.count', { n })}
+            footer={(
+              <div className="-mt-2 border-t border-line pt-1">
+                <button type="button" onClick={() => pick()} className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-2 text-left text-sm text-ink hover:bg-hover max-md:min-h-11" data-testid="integration-pick-custom">
+                  <span className="flex size-7 shrink-0 items-center justify-center text-muted"><Plus size={16} aria-hidden /></span>
+                  <span className="min-w-0">{t('integrations.pick.custom')}</span>
+                </button>
+              </div>
+            )} />
         </div>
       </Modal>
     )

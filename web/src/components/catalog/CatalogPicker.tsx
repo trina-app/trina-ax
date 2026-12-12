@@ -13,7 +13,7 @@
 //     typing never makes the dialog jump
 // Plain lists (files, people, rooms) keep their one-line rows (list/List.tsx ListRow); this is only for catalogs.
 import clsx from 'clsx'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useLocale, useT } from '../../i18n'
 import { SearchBox } from '../../pages/admin/common'
 import { useEdgeFade } from '../ui'
@@ -37,8 +37,12 @@ export interface CatalogItem {
   /** the line's test id (a state said in the line: "아직 설정 안 됨") */
   lineTestId?: string
   /** one small control at the tile's right, beside its button (a page's + that connects at once, "설정"): never a
-   * second line */
+   * second line. A narrow grid (a phone's two columns) shows no control: the whole tile does `narrowPick` */
   action?: ReactNode
+  /** with `action`: what a tap on the whole tile does in a narrow grid (the + itself); none: it opens the item */
+  narrowPick?: () => void
+  /** the line is a reason to read (why it cannot be connected): up to two lines, never cut to one */
+  lineWrap?: boolean
   disabled?: boolean
   /** the tile's button */
   testId?: string
@@ -71,7 +75,8 @@ export function CatalogPicker({ items, categories = [], onPick, searchLabel, sea
   countLabel?: (n: number) => string
   /** the dialog opens with the keyboard in the search field */
   focusSearch?: boolean
-  /** a choice inside a form (one of a few tools): the chosen tile, marked (aria-pressed) */
+  /** a choice inside a form (one of a few tools): the grid is a radio group (role radiogroup, each tile a radio with
+   * aria-checked, the arrow keys move the choice) and this is the chosen one */
   selected?: string | null
   /** one short line above the grid, only when it is needed to choose */
   lead?: ReactNode
@@ -121,9 +126,32 @@ export function CatalogPicker({ items, categories = [], onPick, searchLabel, sea
   }, [memory])
   const chipRow = useRef<HTMLDivElement>(null)
   useEdgeFade(chipRow)
+  // a narrow grid (under 24rem, a phone's two columns): no control beside a tile, the tile is the action
+  const root = useRef<HTMLDivElement>(null)
+  const [narrow, setNarrow] = useState(false)
+  useLayoutEffect(() => {
+    const el = root.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => setNarrow(el.clientWidth > 0 && el.clientWidth < 384))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const radio = selected !== undefined
+  const radioKeys = (e: KeyboardEvent<HTMLUListElement>) => {
+    const keys: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
+    const step = keys[e.key]
+    if (!radio || !step) return
+    const live = shown.filter((it) => !it.disabled)
+    if (!live.length) return
+    e.preventDefault()
+    const at = live.findIndex((it) => it.id === selected)
+    const next = live[(at + step + live.length) % live.length]!
+    onPick(next.id)
+    e.currentTarget.querySelector<HTMLElement>(`[data-id="${CSS.escape(next.id)}"]`)?.focus()
+  }
   const searching = !!query
   return (
-    <div className={clsx('@container flex min-h-0 flex-col', fixed && 'h-[min(29rem,calc(var(--app-h,100dvh)-9rem))]')} data-testid={testId} data-catalog-picker="">
+    <div ref={root} className={clsx('@container flex min-h-0 flex-col', fixed && 'h-[min(29rem,calc(var(--app-h,100dvh)-9rem))]')} data-testid={testId} data-catalog-picker="">
       {lead && <div className="shrink-0 pb-3 text-sm text-muted">{lead}</div>}
       {searchable && items.length > SEARCH_FROM && (
         // its own box: the field grows sideways only (SearchBox fills a row on a phone)
@@ -153,31 +181,37 @@ export function CatalogPicker({ items, categories = [], onPick, searchLabel, sea
       <div ref={grid} id={gridId} className={clsx('scroll-thin -mx-1 min-h-0 px-1 pt-2 pb-1', fixed && 'flex-1 overflow-y-auto overscroll-contain')}>
         {query && !body.length && <p className="pt-1 pb-3 text-sm text-muted" role="status" data-testid={`${testId}-none`}>{t('catalog.noMatch', { q: q.trim() })}</p>}
         {shown.length > 0 && (
-          <ul className="grid grid-cols-2 gap-2 @sm:grid-cols-3 @2xl:grid-cols-4" data-testid={`${testId}-grid`}>
-            {shown.map((it) => (
-              <li key={it.id} className="relative min-w-0" data-testid={it.cardTestId} {...it.cardData}>
-                <button
-                  type="button"
-                  onClick={() => onPick(it.id)}
-                  disabled={it.disabled}
-                  aria-pressed={selected === undefined ? undefined : selected === it.id}
-                  title={it.line ? `${it.name} · ${it.line}` : it.name}
-                  className={clsx('flex h-full min-h-16 w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2.5 text-left hover:bg-hover focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-surface', selected === it.id ? 'border-accent bg-accent-soft' : 'border-line bg-surface hover:border-line-strong', it.action && 'pr-12 max-md:pr-14 @max-sm:flex-col @max-sm:items-start @max-sm:pr-2.5')}
-                  data-testid={it.testId ?? `${testId}-tile`}
-                  data-id={it.id}
-                  {...it.data}
-                >
-                  <span aria-hidden className="flex size-7 shrink-0 items-center justify-center">{it.icon}</span>
-                  <span className={clsx('min-w-0 flex-1', it.action && '@max-sm:w-full')}>
-                    <span className="block truncate text-sm font-medium text-ink">{it.name}</span>
-                    {it.line && <span className="block truncate text-xs text-faint" data-testid={it.lineTestId}>{it.line}</span>}
-                  </span>
-                </button>
-                {/* a narrow grid (a phone's two columns): the control at the tile's top right, the name and line under the
-                    mark on the whole width; a wider one: at its right, the words before it */}
-                {it.action && <span className="absolute flex items-center @sm:inset-y-0 @sm:right-1.5 @max-sm:top-1 @max-sm:right-1">{it.action}</span>}
-              </li>
-            ))}
+          <ul className="grid grid-cols-2 gap-2 @sm:grid-cols-3 @2xl:grid-cols-4" data-testid={`${testId}-grid`}
+            role={radio ? 'radiogroup' : undefined} aria-label={radio ? searchLabel : undefined} onKeyDown={radio ? radioKeys : undefined}>
+            {shown.map((it, i) => {
+              const control = !narrow && it.action
+              const checked = radio && selected === it.id
+              return (
+                <li key={it.id} className="relative min-w-0" role={radio ? 'none' : undefined} data-testid={it.cardTestId} {...it.cardData}>
+                  <button
+                    type="button"
+                    onClick={() => (narrow && it.action && it.narrowPick ? it.narrowPick() : onPick(it.id))}
+                    disabled={it.disabled}
+                    role={radio ? 'radio' : undefined}
+                    aria-checked={radio ? checked : undefined}
+                    // a radio group is one Tab stop: the chosen tile, else the first
+                    tabIndex={radio ? (checked || (!selected && i === 0) ? 0 : -1) : undefined}
+                    title={it.line ? `${it.name} · ${it.line}` : it.name}
+                    className={clsx('flex h-full min-h-16 w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2.5 text-left hover:bg-hover focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-surface', checked ? 'border-accent bg-accent-soft' : 'border-line bg-surface hover:border-line-strong', control && 'pr-12 max-md:pr-14')}
+                    data-testid={it.testId ?? `${testId}-tile`}
+                    data-id={it.id}
+                    {...it.data}
+                  >
+                    <span aria-hidden className="flex size-7 shrink-0 items-center justify-center">{it.icon}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium text-ink">{it.name}</span>
+                      {it.line && <span className={clsx('block text-xs text-faint', it.lineWrap ? 'line-clamp-2 break-words' : 'truncate')} data-testid={it.lineTestId}>{it.line}</span>}
+                    </span>
+                  </button>
+                  {control && <span className="absolute inset-y-0 right-1.5 flex items-center">{it.action}</span>}
+                </li>
+              )
+            })}
           </ul>
         )}
       </div>

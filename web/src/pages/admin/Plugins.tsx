@@ -395,6 +395,9 @@ function DiscoverGrid({ catalog, review, onOpen }: { catalog: CatalogPlugin[]; r
       icon: <PluginTile kinds={c.kinds} small />,
       line: off ? t(c.availability === 'unsupported' ? 'plugins.status.unsupported' : c.availability === 'file' ? 'plugins.card.file' : 'plugins.card.pending') : c.description,
       lineTestId: off ? 'plugin-card-off' : 'plugin-line',
+      lineWrap: off,
+      // a phone's two columns: the whole tile installs (through the permission prompt); one in already opens its page
+      narrowPick: off || (c.installedVersion && !c.updateAvailable) ? undefined : () => void review(c.id),
       testId: 'plugin-open',
       cardTestId: 'plugin-catalog',
       cardData: { 'data-plugin': c.id },

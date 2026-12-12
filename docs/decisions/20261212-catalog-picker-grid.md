@@ -37,19 +37,19 @@
   `roomApps.showMore` and `roomApps.group.other` are gone.
 - **The other catalog pickers on it** (second PR), and what each lost:
   - **Admin › 연결한 서비스 › 추가** (팀 서비스 추가, `IntegrationDialog.tsx`): a column of about 45 one-line rows is a
-    grid of 3 a row with one height. **직접 추가 (주소 입력)** is the last tile, in every search too, no longer a row
-    stuck to the bottom. The search also finds a service by its other names (노션, 지라).
+    grid of 3 a row with one height. **직접 추가 (주소 입력)** stays a row under the grid, always in sight (not a tile). The search also finds a service by its other names (노션, 지라).
   - **Discover in 설정 › 커넥터 and Admin › 연결한 서비스** (`ConnectorsView.tsx DiscoverGrid`): two columns of rows are
-    tiles, each with its one + (or an admin's 설정) at its right. **대화에 앱 추가** under Sentry, Notion, Stripe and
+    tiles, each with its one + (or an admin's 설정) at its right on a computer; on a phone (two columns) there is no
+    control: the whole tile is the +, so tiles stay short. **대화에 앱 추가** under Sentry, Notion, Stripe and
     Atlassian moved to the service's own page (`ConnectionPage.tsx ListedServicePage`); why one cannot be connected
-    ("아직 설정 안 됨", "요청 보냄") is the tile's line instead of words at its right. The page's own search filters it
+    ("아직 설정 안 됨", "요청 보냄") is the tile's line, up to two lines (never only on hover), instead of words at its right. The page's own search filters it
     (`searchable={false}`).
   - **Admin › 플러그인's Discover** (`Plugins.tsx DiscoverGrid`): cards with a two-line description, a publisher line
     and the official check are tiles with one line; the publisher, the version and the whole description are on the
     plugin's page (everything in that list is official). Installed plugins stay cards: they are the team's own, with
     their switch and menu, not a catalog.
-  - **A team CLI tool's 추가** (`TeamCliAdmin.tsx`): its tool choice is the same tiles, the chosen one marked
-    (aria-pressed) instead of a radio.
+  - **A team CLI tool's 추가** (`TeamCliAdmin.tsx`): its tool choice is the same tiles, still a radio group
+    (`selected`: role radiogroup, each tile a radio with aria-checked, the arrow keys move the choice).
 - **Left as they are, and why:** the artifact template ask card (`chat/TemplatePicker.tsx`: its preview pictures are how
   one chooses), the skill catalog (`skills/PackRows.tsx`: a checklist that puts several in at once, each with 예시), the
   model picker (`chat/ModelPicker.tsx`: a listbox with shortcuts and effort levels), and form choices of two to six

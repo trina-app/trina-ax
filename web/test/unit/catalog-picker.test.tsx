@@ -62,6 +62,20 @@ test('Discover\'s pages draw the shared grid, with no list or cards of their own
   }
 })
 
+test('a choice inside a form (selected): a radio group, each tile a radio with aria-checked, the arrows move the choice', async () => {
+  let chosen = 'b'
+  const picked: string[] = []
+  const a = await mount(<CatalogPicker items={[item('a'), item('b'), item('c')]} selected={chosen} searchLabel="Tool" onPick={(id) => { picked.push(id); chosen = id }} />)
+  const grid = a.get('catalog-grid')
+  expect(grid.getAttribute('role')).toBe('radiogroup')
+  expect(grid.getAttribute('aria-label')).toBe('Tool')
+  const tiles = all('catalog-tile')
+  expect(tiles.map((e) => [e.getAttribute('role'), e.getAttribute('aria-checked'), e.getAttribute('tabindex')])).toEqual([['radio', 'false', '-1'], ['radio', 'true', '0'], ['radio', 'false', '-1']])
+  await a.click(all('catalog-tile')[2] as unknown as FakeElement)
+  expect(picked).toEqual(['c'])
+  await a.unmount()
+})
+
 const locale = useLocaleStore.getState().locale
 const session = useSession.getState().status
 const realFetch = globalThis.fetch

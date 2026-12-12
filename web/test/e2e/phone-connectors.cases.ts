@@ -136,9 +136,10 @@ export function connectorsCases() {
       await targets(page.getByTestId('integrations'))
     })
 
-    test('a + and "Add custom connector" show one line "connect on a computer" and Done, no form', async ({ page }) => {
+    test('a tile (a phone: the whole tile is the +) and "Add custom connector" show one line "connect on a computer" and Done, no form', async ({ page }) => {
       await moreServices(page)
-      const add = page.locator('[data-testid="connector-card"][data-id="notion"]').getByTestId('connector-add')
+      // a phone: Discover's whole tile is the + (docs/decisions/20261212-catalog-picker-grid.md)
+      const add = page.locator('[data-testid="connector-card"][data-id="notion"]').getByTestId('connector-open')
       const b = await box(add)
       expect(b.height).toBeGreaterThanOrEqual(44)
       expect(b.width).toBeGreaterThanOrEqual(44)
@@ -170,7 +171,7 @@ export function connectorsCases() {
       await targets(page.getByTestId('integrations'))
       await page.getByTestId('connector-search').fill('Drive')
       const card = page.locator('[data-testid="connector-card"][data-id="google-drive"]')
-      await card.getByTestId('connector-add').tap()
+      await card.getByTestId('connector-open').tap()
       await expect(page).toHaveURL(/\/connectors\/google-drive$/)
       const detail = page.getByTestId('drive-detail')
       await expect(detail.getByTestId('drive-on-computer')).toHaveText(tr('integrations.onComputer', { name: 'Google Drive' }))
@@ -241,7 +242,7 @@ export function connectorsCases() {
       expect((await page.request.post('/__test/google-apps', { data: { app: 'gmail', client: 'app' } })).ok()).toBeTruthy()
       await signIn(page, BOB)
       await openConnectors(page)
-      await page.locator('[data-testid="connector-card"][data-id="gmail"]').getByTestId('connector-add').tap()
+      await page.locator('[data-testid="connector-card"][data-id="gmail"]').getByTestId('connector-open').tap()
       await expect(page).toHaveURL(/\/connectors\/gmail$/)
       const detail = page.getByTestId('gapp-detail')
       await expect(detail.getByTestId('gapp-on-computer')).toHaveText(tr('integrations.onComputer', { name: 'Gmail' }))

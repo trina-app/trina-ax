@@ -142,7 +142,7 @@ test.describe('each page', () => {
     await expect(page.getByTestId('provider-accounts-codex')).toHaveCount(0)
   })
 
-  test('Connectors: Discover is tiles, two a row, each with a 44 px +; no second line under a tile', async ({ page }) => {
+  test('Connectors: Discover is short tiles, two a row; the whole tile is the + (no control row); no second line under a tile', async ({ page }) => {
     // Admin's (Settings › Connectors leads to the Connectors page since #366); the tiles are the shared catalog grid
     // (docs/decisions/20261212-catalog-picker-grid.md): "Add to a conversation" is on the service's page now
     for (const path of ['/admin/connectors']) {
@@ -150,14 +150,14 @@ test.describe('each page', () => {
       const card = page.locator('[data-testid="connector-card"][data-id="notion"]')
       await expect(card).toBeVisible()
       const tile = card.getByTestId('connector-open')
-      // two a row on a phone: the mark and its + on top, the name and its one line under them on the tile's whole width
-      expect((await box(tile)).height).toBeLessThanOrEqual(104)
-      const name = tile.locator('.truncate').first()
-      expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      // short: the mark, the name and one line, nothing above or beside them
+      expect((await box(tile)).height).toBeLessThanOrEqual(72)
+      await tall(tile)
       // half the list's width or less: two a row
       expect((await box(tile)).width).toBeLessThanOrEqual((await box(page.getByTestId('connector-list-grid'))).width / 2)
+      expect(await tile.locator('.truncate').first().evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await expect(card.getByTestId('connector-add')).toHaveCount(0)
       await expect(card.getByTestId('connector-room-app')).toHaveCount(0)
-      await tall(card.getByTestId('connector-add'))
     }
   })
 
