@@ -2,7 +2,7 @@ import { hasArtifactTemplates } from '../artifacts/catalogue'
 import { confidentialChat } from "../safe-ops/confidential"
 import { BrowserGiveUp } from './browser-give-up'
 import { folderSyncPrompt, turnStartSync } from './folder-sync-turn'
-import { autoBlockKey, autoConnectionKind, autoEnvironment, autoLine, countAutoBlock, newAutoState, takeAsked, terminalAutoServerOff, terminalTurnReport, type TerminalAutoOff, type TerminalAutoState } from './terminal-auto'
+import { autoBlockKey, autoConnectionKind, autoEnvironment, autoLine, countAutoBlock, newAutoState, takeAsked, terminalAutoServerOff, terminalReportWanted, terminalTurnReport, turnChatFolder, type TerminalAutoOff, type TerminalAutoState } from './terminal-auto'
 import { auditTerminal } from './terminal-tools'
 import { TERMINAL_BLOCKED_CALL } from '@mycel/shared/api'
 import { onlyCalls, TERMINAL_BRIDGE_VERSION_AUTO, withoutCalls } from '@mycel/shared'
@@ -638,6 +638,9 @@ export class TurnExec {
   devicePrompt: DevicePrompt | null = null
   /** the turn-start folder sync was asked of the desktop app and did not finish (chat/folder-sync-turn.ts) */
   folderSyncMissed = false
+  /** the chat's folder on the person's computer, from the desktop app's turn-start report (chat/terminal-auto.ts
+   * chatFolderOf; null: not known) */
+  chatFolder: import('./prompt').ChatFolderPrompt | null = null
   /** public sites the person allowed once in this answer on the Chrome site card, per profile (chat/tools.ts) */
   readonly chromeOnce = new Map<string, Set<string>>()
   /** search_browser_history in this answer (chat/browser-history.ts): the profiles where the person said no (not asked
@@ -1434,17 +1437,23 @@ export class TurnExec {
     const forkOwn = forkFirst ? forkOfOwn(rt.db, chat.fork_of!, spec.userId, othersWrote || forkHoldsOthers(rt.db, spec.chatId)) : null
     let forkPlain = false
     // the folder sync (docs/decisions/20261202-folder-sync.md): the desktop app keeps the chat's folder in step before
-    // the AI starts (at most 10 s; then the AI is told it was not synced)
-    this.folderSyncMissed = (await turnStartSync(this)) === 'not synced'
+    // the AI starts (at most 10 s; then the AI is told it was not synced), below with the turn-start report
     // Auto mode for the AI's commands (chat/terminal-auto.ts): what the server knows, then the app's own mode on that
     // computer and the folder's facts. Any "no" is today's turn; the tool set then has no hook tool
     // (other people's words that can reach the engine as the sender's message: a shared or project chat, a chat others
     // wrote in, a fork, and a quote of someone else's room message as `>` lines on the branch, the ✦ side chat's "Ask
     // Trina about this": security review of #1167 M1)
     this.terminalAutoOff = terminalAutoServerOff(this, { engine, claude, othersWords: othersWrote || this.forkCopy || (!!userMsg.id && quotesOnBranch(rt.db, userMsg.id)), solo: this.solo })
+    // the turn-start report, wherever the terminal tools are offered: Auto's mode and the chat's folder on that computer,
+    // which the AI is told (prompt.ts chatFolderLine; the owner 2026-12-12: the chip showed a folder, the AI said none).
+    // Asked alongside the sync, so an app that does not answer costs one wait (the sync's 10 s), not 13 s
+    const [synced, report] = await Promise.all([turnStartSync(this), this.terminalAutoOff === null || terminalReportWanted(this) ? terminalTurnReport(this) : Promise.resolve(null)])
+    this.folderSyncMissed = synced === 'not synced'
+    if (this.stopReason) return
+    // a shared chat someone else wrote in or a guest is in: the sender's computer folder is theirs, never in a context
+    // (and an answer) the others share (turnChatFolder)
+    this.chatFolder = turnChatFolder(this, report)
     if (this.terminalAutoOff === null) {
-      const report = await terminalTurnReport(this)
-      if (this.stopReason) return
       this.terminalAutoOff = !report ? 'no-answer' : report.mode !== 'auto' ? 'desktop-ask' : null
       if (report && this.terminalAutoOff === null) this.terminalAuto = newAutoState(autoEnvironment(report.folder))
     }
@@ -1791,6 +1800,7 @@ export class TurnExec {
       browserInDesktopApp: !this.browser && !this.restricted && (spec.clientKind === 'web' || spec.clientKind === 'mobile'),
       device: this.devicePrompt,
       ...(this.folderSyncMissed ? { folderSyncMissed: true } : {}),
+      ...(this.chatFolder && !guestTurn ? { chatFolder: this.chatFolder } : {}),
       // the chat's synced folder, on every turn (never a guest's: GUEST_ENVIRONMENT); the web on a Mac or Windows computer
       // hears that the desktop app could run heavy work on the person's own computer
       ...((f) => (f ? { folderSync: f } : {}))(guestTurn ? null : folderSyncPrompt(this, { webComputer: spec.clientKind === 'web' && this.devicePrompt?.current.kind === 'web' && (this.devicePrompt.current.os === 'mac' || this.devicePrompt.current.os === 'windows') })),

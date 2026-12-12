@@ -471,20 +471,22 @@ export class TerminalHost {
   }
 
   /**
-   * Auto mode's turn-start report (TERMINAL_TURN_CALL): this computer's own mode for the person, and the chat folder's
-   * facts for the review (its name, the remotes in its .git/config read as text, never a git run; visibility unknown).
-   * Read-only; another person, or a chat not shown here: 'ask'.
+   * The turn-start report (TERMINAL_TURN_CALL): this computer's own mode for the person, and the chat folder's facts:
+   * its name (for Auto's review and for the AI, which is told the chat's folder on this computer: chat/prompt.ts
+   * chatFolderLine) and whether one is linked (`chatFolder`, the chip's state), in every mode. The name only, never the
+   * path (20261206-chat-folder-first.md). Read-only; another person: 'ask' and nothing more; a chat not shown here: its
+   * mode, the folder not known.
    */
   autoTurn(team: string, me: string, call: { callId: string; chatId: string; user?: string }): BrowserResult {
-    const answer = (mode: TermAutoMode, folder?: TerminalFolderFacts): BrowserResult => ({ callId: call.callId, ok: true, content: [], turn: { mode, ...(folder ? { folder } : {}) } })
+    const answer = (mode: TermAutoMode, chatFolder?: 'linked' | 'none' | 'missing', folder?: TerminalFolderFacts): BrowserResult => ({ callId: call.callId, ok: true, content: [], turn: { mode, ...(folder ? { folder } : {}), ...(chatFolder ? { chatFolder } : {}) } })
     if (!this.available || call.user === undefined || call.user !== me) return answer('ask')
     const mode = this.autoMode(team, me)
-    if (mode !== 'auto' || team !== this.team || call.chatId !== this.chat) return answer(mode)
+    if (team !== this.team || call.chatId !== this.chat) return answer(mode)
     const f = this.folder()
-    if (!f.chosen || !f.path) return answer(mode)
+    if (!f.chosen || !f.path) return answer(mode, f.missing ? 'missing' : 'none')
     const folder = realFolder(f.path)
     // the folder's name only: the server does not use remotes from this report (it comes through the page)
-    return answer(mode, { name: folderName(folder, realFolder(homedir())).slice(0, 200) || 'folder', remotes: [], visibility: 'unknown' })
+    return answer(mode, 'linked', { name: folderName(folder, realFolder(homedir())).slice(0, 200) || 'folder', remotes: [], visibility: 'unknown' })
   }
 
   /**
