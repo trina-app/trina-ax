@@ -83,7 +83,9 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(files.getByTestId('work-card-open-folder')).toHaveText('폴더에서 보기›')
     await expect(card.getByTestId('work-card-file')).toHaveCount(1)
     await expect(card.getByTestId('work-card-file')).toContainText('report.md')
-    await expect(card.getByTestId('work-card-file-by')).toHaveText('트리나')
+    // one line, as the whole list's (owner 12-12): Trina's file says nothing about who made it
+    await expect(card.getByTestId('work-card-file')).not.toContainText('트리나')
+    await expect(card.getByTestId('work-file-by')).toHaveCount(0)
     // who is looking is not in the card (UX review 12-11): the header's ringed faces say it; no comments yet: no 댓글
     await expect(card.getByTestId('work-card-viewers')).toHaveCount(0)
     await expect(card.getByTestId('work-card-comments')).toHaveCount(0)

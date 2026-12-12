@@ -32,14 +32,22 @@ const all = (id: string) => (globalThis.document as unknown as { querySelectorAl
 const text = () => all('work-files-sheet').map((e) => e.textContent ?? '').join('') + all('chat-files-open-folder').map((e) => e.textContent ?? '').join('')
 const sheet = (d: WorkCardData) => mount(<MemoryRouter><WorkFilesSheet data={d} open onClose={() => {}} /></MemoryRouter>)
 
-test('the sheet is built from the shared pieces: ListRow, Drive\'s type icon and search field; no row markup of its own', () => {
+test('the sheet and the card are built from the shared pieces: ListRow, Drive\'s type icon and search field; no row markup of their own', () => {
   const src = readFileSync(join(import.meta.dir, '../../src/components/chat/WorkCard.tsx'), 'utf8')
+  const part = (from: string, to: string) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from) + 1))
+  // the one row: the shared ListRow with Drive's type icon
+  const row = part('function WorkFileRow', '\n}\n')
+  expect(row).toContain('<ListRow')
+  expect(row).toContain('<FileTypeIcon')
+  // the card's rows and the whole list's are that row, never a two-line row with "트리나" under the name
+  const card = part('function WorkFiles(', '\n}\n')
+  expect(card).toContain('<WorkFileRow')
+  expect(card).not.toContain('work-card-file-by')
+  expect(card).not.toContain('FileKindIcon')
   const body = src.slice(src.indexOf('export function WorkFilesSheet'))
-  expect(body).toContain('<ListRow')
-  expect(body).toContain('<FileTypeIcon')
+  expect(body).toContain('<WorkFileRow')
   expect(body).toContain('<FileSearchField')
   expect(body).toContain('headerEnd=')
-  // the old two-line rows (WorkFiles' list mode) and hand-made buttons are gone from the sheet
   expect(body).not.toContain('<WorkFiles')
   expect(body).not.toContain('<button')
   expect(body).not.toContain('footer=')
@@ -56,7 +64,7 @@ test('one line a file, newest first; who only for someone else; no search for a 
     expect(rows.map((r) => r.textContent)[2]).toContain('2.md')
     expect(text()).not.toContain('트리나')
     expect(text()).not.toContain('Olga')
-    expect(all('chat-file-by').map((e) => e.textContent)).toEqual(['Bob'])
+    expect(all('work-file-by').map((e) => e.textContent)).toEqual(['Bob'])
     expect(all('chat-files-search').length).toBe(0)
     expect(all('chat-files-open-folder')[0]?.textContent).toContain('폴더에서 보기')
   } finally { await page.unmount() }

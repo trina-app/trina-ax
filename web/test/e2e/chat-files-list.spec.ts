@@ -88,8 +88,15 @@ for (const [name, viewport] of [['1440', { width: 1440, height: 900 }], ['390', 
       expect(Math.abs(at.y + at.height / 2 - (head.y + head.height / 2))).toBeLessThan(8)
       await expect(page.getByTestId('modal-footer')).toBeHidden()
 
-      // search by name: a few letters, case aside; nothing matching says so; clearing brings all back
+      // the search stays at the top while the list scrolls under it, nothing showing through above it
       const search = list.getByTestId('chat-files-search')
+      const top = (await search.boundingBox())!.y
+      await rows.nth(60).scrollIntoViewIfNeeded()
+      await expect(search).toBeInViewport()
+      expect(Math.abs((await search.boundingBox())!.y - top)).toBeLessThan(2)
+      await shot(page, `chat-files-${name}-${scheme}-scrolled`)
+
+      // search by name: a few letters, case aside; nothing matching says so; clearing brings all back
       await search.fill('LICENSE')
       await expect(rows).toHaveCount(20)
       await search.fill('REPORT')

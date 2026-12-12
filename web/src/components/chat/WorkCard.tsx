@@ -20,7 +20,6 @@ import { Link } from 'react-router-dom'
 import type { UserRef } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
 import { openFilePreview, openTeamFile } from '../../lib/sidePanel'
-import { aiName } from '../../lib/tabs'
 import { withMe, WORK_CARD_GAP, WORK_CARD_W, type WorkFile } from '../../lib/workCard'
 import { useLocale, useT } from '../../i18n'
 import { useFaceOf, useNameOf } from '../../store/people'
@@ -30,7 +29,6 @@ import { FaceStack } from '../FaceStack'
 import { IconButton, Modal, useMediaQuery } from '../ui'
 import { Tooltip } from '../Tooltip'
 import { CommentPreview } from './Comments'
-import { FileKindIcon } from './TeamFilePicker'
 import { FileSearchField, Highlighted } from '../FileContentSearch'
 import { FileTypeIcon } from '../files/FileGrid'
 import { ListRow } from '../list/List'
@@ -144,16 +142,31 @@ function openWorkFile(chatId: string, f: WorkFile) {
   else openTeamFile(f.path, null, chatId)
 }
 
-/** The card's 파일 section, as its 댓글 section: "이 채팅의 파일 N", the newest files one row each (the name, under it who
- * made it), then one link: "모두 보기 ›" when the chat has more than these, else "폴더에서 보기 ›" when it has a folder. */
+/** One of the chat's files as one line, the same in the work card and in "이 채팅의 파일": the app's shared list row
+ * (ListRow) with Drive's type icon, the name (its match highlighted while searching), and at its end who sent it only
+ * when that is someone else (never "트리나" or "나" on every row: owner 12-12), then the date. */
+function WorkFileRow({ f, meId, query = '', onOpen, testId }: { f: WorkFile; meId: string; query?: string; onOpen: () => void; testId: string }) {
+  const locale = useLocale()
+  const who = f.by.kind === 'person' && f.by.user && f.by.user.id !== meId ? f.by.user.name : null
+  return (
+    <ListRow
+      icon={<FileTypeIcon name={f.name} />}
+      name={query ? <Highlighted text={f.name} query={query} /> : f.name}
+      nameTitle={f.name}
+      nameEnd={<>{who && <span className="mr-1.5 inline-block max-w-28 truncate align-bottom" data-testid="work-file-by">{who}</span>}<time dateTime={f.at} title={formatDateTime(f.at, locale)}>{formatShortDate(f.at, locale)}</time></>}
+      onClick={onOpen}
+      testId={testId}
+    />
+  )
+}
+
+/** The card's 파일 section, as its 댓글 section: "이 채팅의 파일 N", the newest files one line each (WorkFileRow), then one link: "모두 보기 ›" when the chat has more than these, else "폴더에서 보기 ›" when it has a folder. */
 function WorkFiles({ data, look, onLeave }: { data: WorkCardData; look: 'card' | 'sheet'; onLeave?: () => void }) {
   const t = useT()
   const open = (f: WorkFile) => {
     openWorkFile(data.chatId, f)
     onLeave?.()
   }
-  const byWords = (f: WorkFile) => (f.by.kind === 'ai' ? aiName(t) : f.by.user?.id === data.meId ? t('chat.workCard.byMe') : t('chat.workCard.byPerson', { name: f.by.user?.name ?? t('chat.workCard.someone') }))
-  const row = look === 'sheet' ? 'min-h-11 text-sm' : 'min-h-8 text-label'
   const link = clsx('mt-1 inline-flex items-center font-medium text-accent-text hover:underline', look === 'sheet' ? 'min-h-11 text-sm' : 'min-h-7 text-label')
   const count = data.fileCount ?? data.files.length
   const all = data.onAllFiles && count > data.files.length ? data.onAllFiles : null
@@ -163,19 +176,9 @@ function WorkFiles({ data, look, onLeave }: { data: WorkCardData; look: 'card' |
         <span className="truncate">{t('chat.workCard.files')}</span>
         <span className="shrink-0 tabular-nums" data-testid="work-card-files-count">{count}</span>
       </h3>
-      <ul>
-        {data.files.map((f) => (
-          <li key={f.key}>
-            {/* the file's name, and under it who made it: neither cut to fit the other (QA 12-10: "QA Membe…") */}
-            <button type="button" onClick={() => open(f)} className={clsx('flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-ink hover:bg-hover', row)} title={`${f.name} · ${byWords(f)}`} data-testid="work-card-file">
-              <FileKindIcon name={f.name} size={15} />
-              <span className="flex min-w-0 flex-col">
-                <span className="min-w-0 truncate">{f.name}</span>
-                <span className="min-w-0 truncate text-meta text-faint" data-testid="work-card-file-by">{byWords(f)}</span>
-              </span>
-            </button>
-          </li>
-        ))}
+      {/* the same one-line rows as the whole list (WorkFileRow), flush with the heading */}
+      <ul className="-mx-3">
+        {data.files.map((f) => <WorkFileRow key={f.key} f={f} meId={data.meId} onOpen={() => open(f)} testId="work-card-file" />)}
       </ul>
       {all ? (
         // (the card's popover or sheet closes first, then the list opens: one dialog at a time)
@@ -316,16 +319,14 @@ export const FILES_SEARCH_FROM = 10
  * (as "이 채팅의 댓글"); a phone: a sheet of the whole height that does not jump while the list narrows. */
 export function WorkFilesSheet({ data, open, onClose }: { data: WorkCardData; open: boolean; onClose: () => void }) {
   const t = useT()
-  const locale = useLocale()
   const phone = useMediaQuery('(max-width: 767.98px)')
   const [q, setQ] = useState('')
   useEffect(() => { if (!open) setQ('') }, [open])
   const files = useMemo(() => [...data.files].sort((a, b) => b.at.localeCompare(a.at)), [data.files])
   const query = q.trim().normalize('NFC').toLowerCase()
   const shown = query ? files.filter((f) => f.name.normalize('NFC').toLowerCase().includes(query)) : files
-  const by = (f: WorkFile) => (f.by.kind === 'person' && f.by.user && f.by.user.id !== data.meId ? f.by.user.name : null)
   const folderLink = data.folder != null && (
-    <Link to={`/files?path=${encodeURIComponent(data.folder)}`} onClick={onClose} className="inline-flex min-h-8 items-center rounded-md px-2 text-label font-medium whitespace-nowrap text-accent-text hover:bg-hover max-md:min-h-11" data-testid="chat-files-open-folder">
+    <Link to={`/files?path=${encodeURIComponent(data.folder)}`} onClick={onClose} className="inline-flex min-h-8 items-center rounded-md px-2 text-label font-medium whitespace-nowrap text-accent-text hover:bg-hover max-md:min-h-11 pointer-coarse:min-h-11" data-testid="chat-files-open-folder">
       {t('chat.workCard.openFolder')}<span aria-hidden className="ml-1">›</span>
     </Link>
   )
@@ -342,20 +343,7 @@ export function WorkFilesSheet({ data, open, onClose }: { data: WorkCardData; op
           <p className="px-1 py-6 text-center text-sm text-muted" data-testid="chat-files-none">{t('picker.noResults', { q: q.trim() })}</p>
         ) : (
           <ul>
-            {shown.map((f) => {
-              const who = by(f)
-              return (
-                <ListRow
-                  key={f.key}
-                  icon={<FileTypeIcon name={f.name} />}
-                  name={query ? <Highlighted text={f.name} query={q} /> : f.name}
-                  nameTitle={f.name}
-                  nameEnd={<>{who && <span className="mr-1.5 inline-block max-w-28 truncate align-bottom" data-testid="chat-file-by">{who}</span>}<time dateTime={f.at} title={formatDateTime(f.at, locale)}>{formatShortDate(f.at, locale)}</time></>}
-                  onClick={() => { openWorkFile(data.chatId, f); onClose() }}
-                  testId="chat-file-row"
-                />
-              )
-            })}
+            {shown.map((f) => <WorkFileRow key={f.key} f={f} meId={data.meId} query={query ? q.trim().normalize('NFC') : ''} onOpen={() => { openWorkFile(data.chatId, f); onClose() }} testId="chat-file-row" />)}
           </ul>
         )}
       </div>

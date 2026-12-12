@@ -36,7 +36,7 @@ In:
 - Rows open the file exactly as before (the preview beside the chat / the team file).
 Out:
 - Type filter chips: Drive has none (its grid groups by kind), so none are invented here.
-- The work card's own 3 rows stay as they are.
+- The work card's rows become the same one-line row (WorkFileRow; coordinator 12-12, so card and dialog match).
 - The data: still the same viewer-visible list (#1406 `workFiles`); nothing more is read, nothing more is hidden.
 
 ## Steps
