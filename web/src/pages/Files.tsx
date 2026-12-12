@@ -25,7 +25,7 @@
 // projects and files"); a question the server asks (who would lose or gain sight of it) is asked with the row already
 // moved, and a no puts it back.
 import clsx from 'clsx'
-import { ArchiveRestore, BookmarkPlus, ImageIcon, Link2, ChevronDown, ChevronRight, Copy, Download, Eye, File as FileIcon, FileImage, FileSpreadsheet, FileText, Folder, FolderInput, FolderKanban, FolderPlus, FolderUp, History, Home, Lock, MessageSquarePlus, Paperclip, Pencil, Plus, Presentation, Search, Send, Signpost, SquareCheck, RefreshCw, Trash2, Upload, UserPlus, Users, X, FileCode, FileArchive, FileAudio, FileVideo } from 'lucide-react'
+import { ArchiveRestore, BookmarkPlus, ImageIcon, Link2, ChevronDown, ChevronRight, Copy, Download, Eye, File as FileIcon, FileImage, FileSpreadsheet, FileText, Folder, FolderInput, FolderKanban, FolderPlus, FolderUp, History, Home, Lock, MessageSquarePlus, Paperclip, Pencil, Plus, Presentation, Send, Signpost, SquareCheck, RefreshCw, Trash2, Upload, UserPlus, Users, X, FileCode, FileArchive, FileAudio, FileVideo } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { artifactDocUrl, type Access, type FileEntry, type FileHistoryEvent, type FileVersion, type HistoryResponse, type TrashItem, type TreeResponse } from '@mycel/shared/api'
@@ -66,7 +66,7 @@ import { DECLINED, fileChangeKey, fileChangePending, fileEdits, later, madeEntry
 import { optimistic } from '../lib/optimistic'
 import { toast } from '../store/ui'
 import { destructive } from '../lib/destructive'
-import { contentQueryReady, FileContentResults, FileNameResults } from '../components/FileContentSearch'
+import { contentQueryReady, FileContentResults, FileNameResults, FileSearchField } from '../components/FileContentSearch'
 import FileUploads from '../components/FileUploads'
 import FolderPicker from '../components/FolderPicker'
 import { FolderAccessChip, FolderAccessPanel, offersFolderAccess } from '../components/FolderAccess'
@@ -1034,33 +1034,8 @@ function Files() {
   /** file content search: in the toolbar on a computer; on a phone the top of the list, so it scrolls away (44 px tall,
    * 16 px text: iOS zooms into a smaller field) */
   const searchField = (
-    <label className={clsx('flex min-w-0 items-center gap-1.5 rounded-lg border border-field-border bg-surface focus-within:border-accent focus-within:ring-1 focus-within:ring-accent', phone ? 'h-11 flex-1 px-3' : 'h-8 @max-2xl:flex-1 px-2')}>
-      <Search size={phone ? 16 : 14} className="shrink-0 text-faint" aria-hidden />
-      <span className="sr-only">{t('files.search.label')}</span>
-      <input
-        type="search"
-        value={q}
-        onChange={(e) => setQuery(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' && q) {
-            e.preventDefault()
-            setQuery('')
-          }
-        }}
-        placeholder={t('files.search.placeholder')}
-        maxLength={200}
-        className={clsx('w-full min-w-0 bg-transparent outline-none placeholder:text-faint', phone ? 'text-base' : 'text-sm @2xl:w-48')}
-        data-testid="content-search-input"
-        data-own-clear
-      />
-      {q && (
-        <Tooltip label={t('files.search.clear')}>
-          <button type="button" className="touch-hit text-faint hover:text-ink max-md:-mr-2 max-md:inline-flex max-md:w-11 max-md:justify-center max-md:self-stretch max-md:items-center" onClick={() => setQuery('')} aria-label={t('files.search.clear')}>
-            <X size={14} aria-hidden />
-          </button>
-        </Tooltip>
-      )}
-    </label>
+    <FileSearchField value={q} onChange={setQuery} phone={phone} label={t('files.search.label')} placeholder={t('files.search.placeholder')}
+      className={phone ? 'flex-1' : '@max-2xl:flex-1'} inputClassName={phone ? undefined : '@2xl:w-48'} testId="content-search-input" />
   )
   /** who else sees this folder and what the person may do in it: after the breadcrumbs on a computer, under the search
    * on a phone */

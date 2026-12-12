@@ -198,6 +198,13 @@ export function ArtifactBadge({ kind, className }: { kind: ArtifactKind; classNa
   )
 }
 
+/** A file's type icon as Drive's list shows it (its kind, lib/preview.ts iconKind): the same mark wherever a file is
+ * listed (Drive, "이 채팅의 파일"). */
+export function FileTypeIcon({ name, folder = false, size = 16, className }: { name: string; folder?: boolean; size?: number; className?: string }) {
+  const Icon = ICONS[iconKind(name, folder)]
+  return <Icon size={size} className={className} aria-hidden />
+}
+
 /** The coloured type tile, 40 px: the kind's icon and its extension ("PDF", "XLSX"). */
 export function TypeTile({ name, dim = false }: { name: string; dim?: boolean }) {
   const kind = iconKind(name)
