@@ -1,6 +1,6 @@
 // The new-chat picker (components/rooms/PeoplePicker.tsx, docs/DECISIONS.md "그룹 대화와 방 이름"): tick people (a group
 // ticks its people now); one person opens the DM, two or more make a group chat with an optional name that shows only
-// then; inviting leaves out the people already in the chat. What it sends is checked against a fake server. Create a
+// then (docs/decisions/20261212-group-dm-name-on-create.md); inviting leaves out the people already in the chat. What it sends is checked against a fake server. Create a
 // channel's "Make it a project" (docs/decisions/20261121-create-channel-as-project.md): the team project with the
 // people picked, then its room opened listed; the taken-name hint; guests by the project rules.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
@@ -105,7 +105,7 @@ test('one person ticked opens our DM; the name field shows only with two or more
   }
 })
 
-test('New message: a group ticks its people at once (me left out); two or more make a group DM, with no name field', async () => {
+test('New message: a group ticks its people at once (me left out); two or more make a group DM, its optional name left empty', async () => {
   const { m, tick, rowOf } = await open()
   try {
     // channels are under the Chats list's word for them, each with the count its header shows: the team room's
@@ -119,14 +119,50 @@ test('New message: a group ticks its people at once (me left out); two or more m
     await tick('picker-group', GROUP.name)
     expect(m.get('picker-count').textContent).toBe(ko('rooms.picker.selected', { n: 2 }))
     expect(m.get('picker-go').textContent).toBe(ko('rooms.picker.start'))
-    // a group DM has no name of its own (a name makes a private channel: Create a channel)
-    expect(m.find('picker-name')).toBeNull()
+    // two or more: the optional name (docs/decisions/20261212-group-dm-name-on-create.md), the people's names as its
+    // placeholder, the title the room gets without one
+    expect(m.get('picker-group-name').textContent).toBe(ko('rooms.picker.nameOptional'))
+    expect(m.get('picker-name').getAttribute('placeholder')).toBe(`${BEN.name}${ko('rooms.nameSep')}${CY.name}`)
     await tick('people-row', LONG.name)
     await m.click('picker-go')
     await m.until(() => sent.find((s) => s.key === 'POST /api/rooms'), 'the request')
     expect(sent.find((s) => s.key === 'POST /api/rooms')!.body).toEqual({ kind: 'group', userIds: [BEN.id, CY.id, LONG.id] })
   } finally {
     await m.unmount()
+  }
+})
+
+test('New message names a group chat while making it; one person left is the DM, sent without the name', async () => {
+  const { m, tick } = await open()
+  try {
+    await tick('people-row', BEN.name)
+    await tick('people-row', CY.name)
+    await m.type('picker-name', '  주간 회의 ')
+    // back to one person: no name field, and the 1:1 DM gets no name
+    await tick('people-row', CY.name)
+    expect(m.find('picker-name')).toBeNull()
+    await tick('people-row', CY.name)
+    // the name typed is still there when the second person comes back
+    expect(m.get('picker-name').getAttribute('value') ?? (m.get('picker-name') as unknown as { value: string }).value).toBe('  주간 회의 ')
+    await m.click('picker-go')
+    await m.until(() => sent.find((s) => s.key === 'POST /api/rooms'), 'the request')
+    expect(sent.find((s) => s.key === 'POST /api/rooms')!.body).toEqual({ kind: 'group', userIds: [BEN.id, CY.id], name: '주간 회의' })
+  } finally {
+    await m.unmount()
+  }
+  sent.length = 0
+  useRooms.getState().reset()
+  const one = await open()
+  try {
+    await one.tick('people-row', BEN.name)
+    await one.tick('people-row', CY.name)
+    await one.m.type('picker-name', '둘이서')
+    await one.tick('people-row', CY.name)
+    await one.m.click('picker-go')
+    await one.m.until(() => sent.find((s) => s.key === 'POST /api/rooms'), 'the request')
+    expect(sent.find((s) => s.key === 'POST /api/rooms')!.body).toEqual({ kind: 'dm', userId: BEN.id })
+  } finally {
+    await one.m.unmount()
   }
 })
 

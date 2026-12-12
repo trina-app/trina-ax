@@ -5769,6 +5769,7 @@ export const en: Record<MessageKey, string> = {
   "rooms.picker.people": "People",
   "rooms.picker.selected": "{n} selected",
   "rooms.picker.start": "Start conversation",
+  "rooms.picker.nameOptional": "Name (optional)",
   "rooms.picker.createPrivate": "Create private channel",
   "rooms.picker.createProject": "Create project",
   "rooms.picker.asProject": "Make it a project",

@@ -39,7 +39,8 @@ import { useRoomTitle } from './RoomIcon'
 import { isPrivateChannel, isProjectRoom } from '../../lib/rooms'
 import { projectNameProblem, steppedProjectFolder } from './MakeProjectDialog'
 
-/** `new`: New message (no name: one person opens the DM, two or more the group DM of those people, made or reopened);
+/** `new`: New message (one person opens the DM; two or more the group DM of those people, made or reopened, or with the
+ * optional name typed under the list a new room named so at once: docs/decisions/20261212-group-dm-name-on-create.md);
  * `channel`: Create a channel (a name is required: a private channel); `invite`: add people to a room
  * (docs/decisions/20261117-named-groups-private-channels.md). */
 export type PickerMode = { kind: 'new'; preselect?: string[] } | { kind: 'channel' } | { kind: 'invite'; roomId: string }
@@ -189,6 +190,14 @@ function PeopleDialog({ onClose, mode }: { onClose: () => void; mode: PickerMode
   const allIn = (ids: string[]) => ids.every((id) => picked.includes(id))
   const toggleGroup = (ids: string[]) => setPicked((l) => (allIn(ids) ? l.filter((x) => !ids.includes(x)) : [...l, ...ids.filter((x) => !l.includes(x))]))
 
+  // New message with two or more people: an optional name (a 1:1 has none; a guest starts 1:1s only), the people's
+  // names as the room would be titled without one as its placeholder
+  const namesGroup = mode.kind === 'new' && picked.length >= 2
+  const groupTitle = useMemo(() => {
+    if (!namesGroup) return ''
+    const peers = picked.map((id) => people?.find((p) => p.id === id)).filter((p): p is NonNullable<typeof p> => !!p).map((p) => ({ id: p.id, name: p.name }))
+    return roomTitle({ kind: 'group', name: null, peers, memberCount: picked.length + 1 })
+  }, [namesGroup, picked, people, roomTitle])
   const blocked = !picked.length || over || groupWithGuest || (channel && !name.trim()) || !!nameError
   const go = async () => {
     if (busy || blocked) return
@@ -214,7 +223,8 @@ function PeopleDialog({ onClose, mode }: { onClose: () => void; mode: PickerMode
         onClose()
         return
       }
-      const r = channel ? await useRooms.getState().createGroup(picked, name) : picked.length === 1 ? await useRooms.getState().openDm(picked[0]!) : await useRooms.getState().createGroup(picked, null)
+      // a name typed while two or more were picked is not sent once one is left: that one is the 1:1 DM
+      const r = channel ? await useRooms.getState().createGroup(picked, name) : picked.length === 1 ? await useRooms.getState().openDm(picked[0]!) : await useRooms.getState().createGroup(picked, name.trim() || null)
       onClose()
       navigate(`/rooms/${r.id}`)
     } catch (e) {
@@ -232,6 +242,14 @@ function PeopleDialog({ onClose, mode }: { onClose: () => void; mode: PickerMode
   const action = inviting ? t(room && isPrivateChannel(room) ? 'rooms.info.invitePrivate' : 'rooms.info.addPeople') : project ? t('rooms.picker.createProject') : channel ? t('rooms.picker.createPrivate') : t('rooms.picker.start')
   const footer = (
     <>
+      {/* the optional name in the footer row (it stays in sight over a phone's keyboard, and ticking the second person
+          does not move the list under the pointer); Enter starts the conversation */}
+      {namesGroup && (
+        <label className="block w-full" data-testid="picker-group-name">
+          <span className="mb-1 block text-xs font-medium text-muted">{t('rooms.picker.nameOptional')}</span>
+          <input value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void go() } }} maxLength={ROOM_NAME_MAX} placeholder={groupTitle} disabled={busy} enterKeyHint="go" className={inputCls} data-testid="picker-name" />
+        </label>
+      )}
       <p className={clsx('mr-auto text-sm', over || groupWithGuest ? 'text-danger' : 'text-muted')} role={over || groupWithGuest ? 'alert' : undefined} data-testid="picker-count">
         {over ? t('rooms.picker.tooMany', { max: ROOM_GROUP_MAX }) : groupWithGuest ? takenText : picked.length > 0 ? t('rooms.picker.selected', { n: picked.length }) : ''}
       </p>

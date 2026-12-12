@@ -1,7 +1,8 @@
 // Named group chats are private channels (docs/decisions/20261117-named-groups-private-channels.md): a group room with a
 // name is under 채널 with a lock and no faces, one without a name under 다이렉트 메시지 with its people's faces; naming a
 // group DM from its "⋯" (비공개 채널로 바꾸기) moves it to 채널 at once. Each section has its own "+": 채널 만들기 (the
-// picker with a required name) and 새 메시지 (the picker with no name field). A guest gets neither.
+// picker with a required name) and 새 메시지 (an optional name once two or more are picked: test/e2e/group-dm-name.spec.ts).
+// A guest gets neither.
 import { expect, test, type Page } from '@playwright/test'
 import { reset, signIn } from './helpers'
 import { routeRooms, type MockRoomSpec } from './rooms-mock'
@@ -65,7 +66,7 @@ test('a named group chat is a private channel under 채널 (a lock, no faces); a
   await expect(page.getByTestId('dialog-confirm')).toBeDisabled()
 })
 
-test('채널 만들기 asks for a name; 새 메시지 has no name field', async ({ page }) => {
+test('채널 만들기 asks for a name; 새 메시지 has only an optional one', async ({ page }) => {
   await routeRooms(page, ROOMS)
   const created: unknown[] = []
   await page.route(/\/api\/rooms$/, async (route) => {
@@ -97,7 +98,9 @@ test('채널 만들기 asks for a name; 새 메시지 has no name field', async 
   const rows = page.getByRole('dialog').getByTestId('people-row')
   await rows.nth(0).getByTestId('picker-tick').check()
   await rows.nth(1).getByTestId('picker-tick').check()
-  await expect(page.getByRole('dialog').getByTestId('picker-name')).toHaveCount(0)
+  // optional (docs/decisions/20261212-group-dm-name-on-create.md): the button works with it empty
+  await expect(page.getByRole('dialog').getByTestId('picker-name')).toHaveValue('')
+  await expect(page.getByRole('dialog').getByTestId('picker-go')).toBeEnabled()
   await expect(page.getByRole('dialog').getByTestId('picker-go')).toHaveText(t['rooms.picker.start'])
   expect(created).toEqual([])
 })

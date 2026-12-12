@@ -4089,8 +4089,13 @@ export class MockServer {
     createRoom: (c) => {
       if (c.body.kind !== 'group') fail('not_found', 404)
       const peers = (c.body.userIds as string[]).map((id) => this.users.find((u) => u.id === id && u.status === 'active') ?? fail('validation', 400, 'no such person')).map((u) => ({ id: u.id, name: u.name }))
-      const room = Room.parse({ id: uuidv7(), kind: 'group', name: c.body.name ?? null, canRename: true, managerId: c.user.id, groupId: null, memberCount: peers.length + 1, peers: peers.slice(0, 4), lastSeq: 0, unreadCount: 0, threadsUnread: 0, nextThreadId: null, mentioned: false, lastReadSeq: 0, lastMessage: null, muted: false, createdAt: now(), activityAt: now() })
+      const name = (c.body.name as string | undefined)?.trim() || null
+      // its lines: who made it with whom, and when made with a name the rename's line under it (the server's createGroup)
+      const author = { id: c.user.id, name: c.user.name }
+      const events = [{ type: 'created', users: peers }, ...(name ? [{ type: 'renamed', name }] : [])]
+      const room = Room.parse({ id: uuidv7(), kind: 'group', name, canRename: true, managerId: c.user.id, groupId: null, memberCount: peers.length + 1, peers: peers.slice(0, 4), lastSeq: events.length, unreadCount: 0, threadsUnread: 0, nextThreadId: null, mentioned: false, lastReadSeq: events.length, lastMessage: null, muted: false, createdAt: now(), activityAt: now() })
       this.rooms.push(room)
+      this.roomMessages.set(room.id, events.map((event, i) => RoomMessage.parse({ id: uuidv7(), roomId: room.id, seq: i + 1, authorKind: 'user', author, askedBy: null, visibility: 'room', body: '', replyTo: null, mentions: [], files: [], createdAt: room.createdAt, editedAt: null, deletedAt: null, event })))
       return { status: 201, body: room }
     },
     listRoomMembers: (c) => {

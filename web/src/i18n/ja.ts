@@ -5723,6 +5723,7 @@ export const ja: Record<MessageKey, string> = {
   "rooms.picker.people": "メンバー",
   "rooms.picker.selected": "{n}人を選択",
   "rooms.picker.start": "トークする",
+  "rooms.picker.nameOptional": "名前（任意）",
   "rooms.picker.createPrivate": "プライベートチャンネルを作成",
   "rooms.picker.createProject": "プロジェクトを作成",
   "rooms.picker.asProject": "プロジェクトにする",

@@ -322,6 +322,10 @@ export class Rooms {
       const add = this.db.query('INSERT INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?)')
       for (const u of [userId, ...others]) add.run(id, u, now)
       const line = this.eventLine(id, userId, { type: 'created', userIds: others }, now)
+      // made with a name (New message's optional name, Create a channel): the rename's line under it, as naming it a
+      // moment later writes (rename), in this write so nobody sees the room without it; a group room's name is not
+      // audited (docs/decisions/20261212-group-dm-name-on-create.md)
+      if (named) this.eventLine(id, userId, { type: 'renamed', name: name!.trim() }, now)
       // one quiet Activity line for each person put in, never a push (docs/decisions/20261202-activity-quiet-cleanup.md)
       const told = notificationsOf(this.ctx)
       for (const u of others) told.roomAdded(u, id, line, now)
