@@ -64,8 +64,8 @@ test('first send asked in the folder panel; team changes received; pulled code a
     await expect(term.getByTestId('term-sync')).toBeVisible()
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { dot: boolean }) => c.dot))).toBe(false)
     // answered, nothing running, Trina's own sync (not GitHub): nothing left that shows the chip
-    expect(await page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip())).toMatchObject({ dot: false, running: 0 })
-    expect(await page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { github?: boolean }) => c.github))).toBeUndefined()
+    await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip())).toMatchObject({ dot: false, running: 0 })
+    await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { github?: boolean }) => c.github))).toBeUndefined()
     await term.getByTestId('term-panel-close').click()
     await expect(term.getByTestId('term-panel')).toHaveCount(0)
 

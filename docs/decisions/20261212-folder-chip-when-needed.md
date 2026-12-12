@@ -23,6 +23,10 @@
   appears and the buttons after it (project room, Share, browser) do not move.
 - **Compatibility:** an older desktop app sends no `github`; no field means not GitHub, so its GitHub-mode chats show the
   chip only while running or with a dot. No bridge version change.
+- **Limits:** GitHub mode is known on a computer only after one sync there (the desktop app learns it from the server
+  at a sync, `howSynced`); before that a GitHub-mode chat's chip shows only while running or with a dot. The folder
+  panel opened from the chip stays open when the chip disappears (a program stopped, the dot cleared); its Close and Esc
+  still close it.
 - **Why:** a control that is always there but rarely needed reads as noise to people who never use the terminal; the
   chip earns its place only when there is something to see or do.
 - **Left out:** a header entry to link a folder while idle (the run card asks when it matters); a change to the folder

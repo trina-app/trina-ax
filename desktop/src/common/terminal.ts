@@ -215,7 +215,7 @@ export interface FolderChip {
   running: number
   /** the chat can link a folder (no chip for that alone: docs/decisions/20261212-folder-chip-when-needed.md) */
   canLink: boolean
-  /** the chat's folder is a GitHub-mode folder here (absent: not GitHub; the page shows the chip for it) */
+  /** the chat's folder is a GitHub-mode folder here (true: the page shows the chip for it; absent: not GitHub) */
   github?: boolean
   /** this computer's Auto mode for the person signed in is 자동 (the composer's pill shows it) */
   auto: boolean

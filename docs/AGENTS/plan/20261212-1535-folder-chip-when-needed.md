@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-12 15:35
 - Branch: `fix/folder-chip-when-needed`
-- Status: in progress
+- Status: done
 - Where: `web/` (the chip), `desktop/` (what the chip is told), `shared/` (the bridge type). Why: the chip is drawn by the
   team page and fed by the desktop app (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, the header shows one control less often; an optional bridge field, no bridge version change
@@ -48,4 +48,9 @@ the safe side. Six app languages lose one string. No migration, no server change
 
 ## Result
 
-(filled in at the end)
+Built as planned: the chip shows only while a program runs, with the dot, or in a GitHub-mode chat; the no-folder
+state and `chat.folder.link` are gone in six languages; the chip is the first of the header's controls. The desktop app
+sets `github: true` only when it is true, so every other chat's chip data is unchanged. Two limits, written in the
+decision: GitHub mode is known on a computer only after one sync there, and an open folder panel stays open when the
+chip goes (Close and Esc still work). Differs from the plan: the desktop e2e specs check the chip's bridge data, not the
+DOM, because their team page is the fake server's. PR: https://github.com/trina-app/trina-ax/pull/1435
