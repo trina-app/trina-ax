@@ -46,6 +46,7 @@ import { requestableName } from '../lib/googleApps'
 import { Tooltip } from '../components/Tooltip'
 import { rowName } from '../components/list/List'
 import { Avatar } from '../components/Avatar'
+import { useKeptScroll } from '../lib/keptScroll'
 import { useAvatarOf, usePeopleList } from '../store/people'
 
 /** a reply in a thread under a shared AI chat's answer, or a mention of me in a shared chat: a conversation row, as a
@@ -339,6 +340,8 @@ function ActivityPage() {
   // nothing loaded shows here and older pages are left: read them by themselves, one after another, at most AUTO_PAGES
   // for this choice of tab and search (a read again keeps the rows, so it starts no new run)
   const choice = `${filter}|${q}`
+  // a phone: each tab's list comes back where it was after a notice opened from it (lib/keptScroll.ts)
+  const keep = useKeptScroll<HTMLDivElement>(`activity:${choice}`)
   const auto = useRef({ choice, pages: 0 })
   if (auto.current.choice !== choice) auto.current = { choice, pages: 0 }
   const empty = !!items && !visible.length && !!cursor && !error
@@ -358,7 +361,7 @@ function ActivityPage() {
   const openSearch = () => { setSearching(true); requestAnimationFrame(() => searchRef.current?.focus()) }
   return (
     // the scroll bar's room is kept when a tab's list is short (Windows, a Mac with a mouse): a tab never moves the page
-    <div className="flex h-full flex-col overflow-y-auto [scrollbar-gutter:stable]" data-testid="activity">
+    <div ref={keep} className="flex h-full flex-col overflow-y-auto [scrollbar-gutter:stable]" data-testid="activity">
       <div className={clsx(stickyCls, 'shrink-0 border-b border-line')}>
         <div className={clsx(pageColumn, 'px-4 pt-4 sm:px-6 sm:pt-5 max-md:pt-1')}>
           <div className="flex items-center justify-between gap-3 max-md:block">

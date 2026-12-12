@@ -98,6 +98,7 @@ import { openOnAi, stackNow } from '../lib/screenHistory'
 import RecentFiles from './RecentFiles'
 import SharedFiles from './SharedFiles'
 import { storagePlansAction, storagePlansUrl } from '../components/StoragePlansLink'
+import { useKeptScroll } from '../lib/keptScroll'
 
 const ICONS: Record<FileIconKind, typeof FileIcon> = { folder: Folder, image: FileImage, pdf: FileText, doc: FileText, sheet: FileSpreadsheet, slides: Presentation, audio: FileAudio, video: FileVideo, code: FileCode, archive: FileArchive, text: FileText, other: FileIcon }
 
@@ -182,6 +183,9 @@ function Files() {
   const [params, setParams] = useSearchParams()
   const path = params.get('path') ?? ''
   const select = params.get('select')
+  // a phone: each folder comes back where it was (Back from a folder or a page opened from it); not while a file is
+  // picked out in it (its row scrolls itself into view) or the folder is searched (lib/keptScroll.ts)
+  const keep = useKeptScroll<HTMLDivElement>(!select && !params.get('q') && `files:${path}`)
   // Find work files on this computer: its button in the computer toolbar, its dialog below both headers (it stays open
   // when the window is made phone-narrow: QA TC-3504)
   const findWork = useFindWorkFilesEntry(path)
@@ -1304,7 +1308,7 @@ function Files() {
               line that the app does that (components/onboarding/OpenAppLine.tsx; never a guest, a phone or inside the apps) */}
           {path === `users/${me.user.id}` && <OpenAppLine dismissible className="mx-4 mb-2 px-1.5 max-md:mt-3 sm:mx-6" />}
           {/* computer files over the list go to this folder; over a folder row, into that folder (the row shows it) */}
-          <div className={clsx('scroll-thin relative min-h-0 flex-1 overflow-y-auto px-2 pb-6 sm:px-4', drag && !over && 'bg-accent-soft/40 ring-2 ring-accent ring-inset')}>
+          <div ref={keep} className={clsx('scroll-thin relative min-h-0 flex-1 overflow-y-auto px-2 pb-6 sm:px-4', drag && !over && 'bg-accent-soft/40 ring-2 ring-accent ring-inset')}>
             {phone && (
               <>
                 <div className="mx-1 mt-2 mb-1 flex items-center gap-2">

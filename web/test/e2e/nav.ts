@@ -107,6 +107,10 @@ export async function openPhoneDrawer(page: Page): Promise<Locator> {
   return drawer
 }
 
+/** The element that scrolls a phone list (lib/keptScroll.ts keeps its place): the drawer's history (open it first),
+ * 대화's list. */
+export const phoneListScroller = (page: Page, list: 'trina' | 'chats') => (list === 'trina' ? phoneTrinaHome(page).getByTestId('sidebar-scroll') : page.getByTestId('rooms-page'))
+
 /** The projects list on a phone: the 프로젝트 tab. */
 export async function openProjectsTab(page: Page) {
   await openTab(page, 'projects')

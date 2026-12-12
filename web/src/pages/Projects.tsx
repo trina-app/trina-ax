@@ -109,6 +109,7 @@ import { pageOpenInAppHref } from '../lib/team-link'
 import { EditableTitle } from '../components/EditableTitle'
 import { isolate } from '../components/handover/isolate'
 import { LinkAskAccess } from '../components/LinkAskAccess'
+import { useKeptScroll } from '../lib/keptScroll'
 
 const PHONE = '(max-width: 767.98px)'
 
@@ -148,6 +149,8 @@ export function ProjectList() {
     }
   }
   const phone = useMediaQuery(PHONE)
+  // a phone: the list (and a project's chats unfolded in it) comes back where it was (lib/keptScroll.ts)
+  const keep = useKeptScroll<HTMLElement>('projects')
   // a phone's /projects is the 프로젝트 tab's list (panels/ProjectsPanel.tsx), which reads the same list for an admin.
   // Read again when access changed or the live connection could not resume (no project events: a visit reads it too)
   useEffect(() => {
@@ -171,7 +174,7 @@ export function ProjectList() {
       // a phone: the 프로젝트 tab's own list, the same as the computer's panel (its top bar says 프로젝트)
       <div className="flex h-full flex-col">
         <h1 className="sr-only">{t('projects.title')}</h1>
-        <nav aria-label={t('projects.title')} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-2 pb-6" data-testid="phone-projects-list">
+        <nav ref={keep} aria-label={t('projects.title')} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-2 pb-6" data-testid="phone-projects-list">
           <NewProjectRow phone />
           <div className="mt-2">
             <ProjectsList phone />
@@ -395,6 +398,8 @@ function ProjectPage() {
   }
   const me = useMe()
   const phone = useMediaQuery(PHONE)
+  // a phone: the project's page (its chats) comes back where it was after a chat opened from it (lib/keptScroll.ts)
+  const keep = useKeptScroll<HTMLDivElement>(projectId ? `project:${projectId}` : null)
   // who is in it (a team project in projects/): the faces under its name; asked again after a save
   // in the members dialog
   const [peopleVersion, setPeopleVersion] = useState(0)
@@ -757,7 +762,7 @@ function ProjectPage() {
         ...((outside ? mayManage(p) : p.canEdit) && mayDelete(p) ? [menuItem(t, 'delete', { label: deleteLabel(t, p), onSelect: () => void del(), testId: 'project-delete' })] : []),
       ])
   return (
-    <div className="flex h-full flex-col overflow-y-auto">
+    <div ref={keep} className="flex h-full flex-col overflow-y-auto">
       {phone ? (
         // a phone: one bar, "‹ 프로젝트 · name · ···" (components/PhoneTopBar.tsx); the name's menu is the bar's "···"
         <>
