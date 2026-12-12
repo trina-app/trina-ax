@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-12 02:57
 - Branch: `fix/chrome-mcp-stale-after-update`
-- Status: in progress
+- Status: done
 - Where: `chrome-extension/local/src/` (the local program, `trina-chrome mcp`). Why: the local program's MCP server is
   where an AI session meets <app> in Chrome (see docs/REPOSITORY-RULES.md)
 - Version impact: patch: the local program tells the AI something new in a tool result; no tool, input or protocol
@@ -70,4 +70,7 @@ none (a small addition to docs/decisions/20261201-chrome-standalone-local-mcp.md
 
 ## Result
 
-(filled in at the end)
+Built as planned: `chrome-extension/local/src/stale.ts`, wired in mcp.ts (`McpDeps.stale`) and main.ts (only with
+`pathsOfProgram()` and a compiled program). Tests: `tests/unit/chrome-local-stale.test.ts`. Real check on a Mac: an
+"old" build run from a throwaway `<tmp>/.trina-chrome/bin/`, the file renamed over by a newer build: the call within the
+minute had no note, the call a minute later ended with the note. PR: see the pull request that links this plan.
