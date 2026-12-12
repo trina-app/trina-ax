@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-12 00:30 (revised after the plan review, grade B, the same day)
 - Branch: `feat/download-progress`
-- Status: in progress
+- Status: done
 - Where: web (i18n, toast, `lib/api.ts` `startDownload`, `lib/mobile.ts`, `lib/desktopDownloads.ts`, a new
   `lib/downloadNotice.ts`), desktop (`main/downloads.ts`, `common/downloads.ts`, preload, `common/i18n.ts`), shared
   (`desktop-bridge.ts`, ko words), server (ko words only), Korean docs. Why: the owner's feedback on the file
@@ -39,7 +39,7 @@
   straight into Downloads (decision 20261117-desktop-direct-downloads.md), marks the file (quarantine /
   Zone.Identifier) and sends `bridge:download {id, name, ok}` at the end; the page shows "다운로드 폴더에 저장했어요" +
   name + **폴더에서 보기** (`web/src/lib/desktopDownloads.ts`). No progress, no cancel. Code-running file types and
-  the 4th save within 3 s go through the save window (no notice). The Mac App Store build has no `downloads` bridge
+  the 4th save within 10 s go through the save window (no notice). The Mac App Store build has no `downloads` bridge
   (the save window, as before) and gets none of this plan.
 - **Phone app:** `downloadToApp` (`web/src/lib/mobile.ts`) fetches the whole file (max 50 MB), sends it to the
   native app in 3 MB chunks over the bridge (`sendFileToApp`, one transfer at a time: a second one throws
@@ -205,7 +205,7 @@ Words with 받다 alone (올리거나 받지, 받음) mean receive and stay.
   build: none of this (save window).
 - **열기 from a notice:** allowlisted types, a written mark, a real click, once, the same file. Reviewed as a
   security change.
-- **Toast stack:** at most 5 toasts; three downloads at once are three notices (the 4th within 3 s takes the save
+- **Toast stack:** at most 5 toasts; three downloads at once are three notices (the 4th within 10 s takes the save
   window anyway).
 - No migration, no permission change, no server API change.
 
@@ -218,7 +218,7 @@ Words with 받다 alone (올리거나 받지, 받음) mean receive and stay.
   the done message; the progress bar cleared; a page not ready for progress gets only today's message.
 - Unit, web: `desktop-downloads.test.ts` (matching FIFO and absolute URLs, an unasked download, the 30 s give-up,
   bytes past the total → stripe, closing the notice mid-download, done with and without 열기, an old app without
-  `onStart`); `download-notice.test.ts`; the phone (`mobile` tests: progress, cancel, a second download, the 50 MB
+  `onStart`; the notice itself: 700 ms, sticky, 99 % cap, closed stays closed); the phone (`mobile` tests: progress, cancel, a second download, the 50 MB
   rule from Content-Length only); the wording guard (the HTML guides are scanned, the exclusions skipped).
 - Desktop e2e on the Mac: a slow download shows the bar, 취소 removes it, done shows 열기 · 폴더에서 보기.
 - Real devices: Windows QA PC (parity), the Android test phone with a 49 MB and a 51 MB file.
@@ -226,4 +226,13 @@ Words with 받다 alone (올리거나 받지, 받음) mean receive and stay.
 
 ## Result
 
-Filled in at the end.
+Built as planned in PR #1426, with these differences:
+- The notice's own tests live in `web/test/unit/desktop-downloads.test.ts` (no separate `download-notice.test.ts`).
+- The phone shows the stripe while the file goes to the app; the chunk % (nice-to-have) is left out, because a second
+  bar running to 100 % reads as a restart.
+- A cancel (취소, or the app's own) is told to a page that shows progress as a `cancelled` progress message, so its
+  notice goes; an older page hears nothing, as before.
+- `shared/src/step-labels.ts` is part of the Chrome extension's zip, so its new Korean word bumps the extension to
+  0.16.23 (`bun run chrome:bump patch`, docs/RELEASE-CI.md "Chrome extension releases").
+- Desktop e2e: `desktop/e2e/downloads.spec.ts` (start with the asked address, progress in order, done with `open`,
+  열기 refused from a script and after the first real click, 취소 of an unknown-size download leaves no file).

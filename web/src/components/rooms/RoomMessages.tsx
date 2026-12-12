@@ -868,7 +868,7 @@ function FileChip({ roomId, f, siblings, aiMade = false }: { roomId: string; f: 
   const viewer = useViewerItem(aiMade ? null : make)
   const team = useRoomFileSave(roomId, f, siblings)
   const fileMenu = useRoomFileMenu(f, make(useViewerMeta()), team)
-  const download = () => startDownload(roomFileUrl(roomId, f.id, { download: '1' }), f.name)
+  const download = () => startDownload(roomFileUrl(roomId, f.id, { download: '1' }), f.name, { size: f.size })
   const opens = roomFileOpens(f, me)
   const type = fileTypeLabel(f.name)
   const size = formatSize(f.size, locale)

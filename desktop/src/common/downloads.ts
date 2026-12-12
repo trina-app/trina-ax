@@ -117,6 +117,29 @@ export function runsCode(raw: unknown): boolean {
   return dot >= 0 && RUNS_CODE.has(name.slice(dot + 1).toLowerCase())
 }
 
+/**
+ * The types the done notice may open with **열기** (docs/decisions/20261212-download-progress.md): documents, plain
+ * text, pictures, sound and video that the computer's usual app shows without running anything. An allowlist, not the
+ * opposite of runsCode: no macro formats (docm, xlsm), no html/svg (a browser runs their scripts), no archives, and
+ * nothing unknown. Anything else gets only "Show in folder".
+ */
+const OPENS_SAFELY = new Set([
+  'pdf',
+  'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp',
+  'hwp', 'hwpx',
+  'txt', 'csv', 'md',
+  'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'heic',
+  'mp3', 'm4a', 'wav', 'aac', 'ogg', 'flac',
+  'mp4', 'mov', 'm4v', 'webm',
+])
+
+/** The saved file may be opened from the notice: its last extension, once the name is cleaned, is on the allowlist. */
+export function opensSafely(raw: unknown): boolean {
+  const name = safeDownloadName(raw)
+  const dot = name.lastIndexOf('.')
+  return dot > 0 && OPENS_SAFELY.has(name.slice(dot + 1).toLowerCase())
+}
+
 /** Direct saves one page may make in a row; more within the window use the save window again. */
 export const DIRECT_SAVES_MAX = 3
 export const DIRECT_SAVES_WINDOW_MS = 10_000

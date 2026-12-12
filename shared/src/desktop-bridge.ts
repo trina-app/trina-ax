@@ -249,7 +249,15 @@ export type DesktopAccessOutcome = 'changed' | 'unchanged' | 'cancelled' | 'not-
 
 /** A download of the team page ended in the desktop app: `name` as it was saved ("report (1).pdf"), `ok` false when
  * it failed or was interrupted (nothing is left in the folder). */
-export interface DesktopDownloadDone { id: number; name: string; ok: boolean }
+/** A download ended. `open`: the app may open the file from the notice (열기: a safe type, marked; desktop apps before
+ * download progress never say it). */
+export interface DesktopDownloadDone { id: number; name: string; ok: boolean; open?: boolean }
+/** A download began: `url` is the address the page asked for (the first of its redirect chain), `name` the saved name,
+ * `total` its size (0 = unknown), `direct: false` when it took the save window (nothing more comes for it). */
+export interface DesktopDownloadStart { id: number; url: string; name: string; total: number; direct: boolean }
+/** How far a direct download is; `total` 0 = unknown. At most every 250 ms. `cancelled`: it stopped without a file
+ * (취소, or the app's own cancel); nothing more comes for it. */
+export interface DesktopDownloadProgress { id: number; received: number; total: number; cancelled?: boolean }
 
 /** Voice input on this Mac (docs/decisions/20261119-mac-dictation.md), for one language:
  * - ready: the Mac transcribes it itself; `locale` the one it uses (ko-KR, en-GB …)
@@ -406,6 +414,14 @@ export interface DesktopBridge {
   downloads?: {
     onDone(cb: (d: DesktopDownloadDone) => void): () => void
     show(id: number): void
+    /** Download progress (docs/decisions/20261212-download-progress.md): listening here makes the app tell each start
+     * and how far it is; `cancel(id)` stops a running one; `open(id)` opens a saved one the done message offered (the
+     * app checks the type, the mark, a real press on the page just now, once, the same file; false when it did not).
+     * Optional: desktop apps before download progress do not have them (the page shows only the done notice). */
+    onStart?(cb: (d: DesktopDownloadStart) => void): () => void
+    onProgress?(cb: (d: DesktopDownloadProgress) => void): () => void
+    cancel?(id: number): void
+    open?(id: number): Promise<boolean>
   }
   /** What another Mac app shared to this one through the share menu (Share → <app> in Finder, Photos, Safari;
    * docs/decisions/20261130-mac-share-extension.md), for the same share sheet the phone shows (web/src/store/shareIn.ts).

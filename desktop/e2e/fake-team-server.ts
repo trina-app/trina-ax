@@ -306,6 +306,30 @@ async function teamFetch(t: Team, req: Request, server: { upgrade: (r: Request, 
     return json({ items: [{ platform: 'windows', file: 'Team-AX-Setup-99.0.0-win-x64.exe', version: '99.0.0', size: 1, signed: false }, { platform: 'mac', file: 'Team-AX-99.0.0-mac-universal.dmg', version: '99.0.0', size: 1, signed: false }] })
   }
   if (p === '/test/downloads-hits') return json({ hits: t.downloadHits })
+  // a slow file for download progress (downloads.spec.ts): `size` bytes in `chunks` pieces over `ms`, with its
+  // Content-Length unless `unknown=1` (chunked, as Bun sends a stream body)
+  if (p === '/test/slow-file') {
+    const size = Number(url.searchParams.get('size') ?? 1000)
+    const chunks = Math.max(1, Number(url.searchParams.get('chunks') ?? 10))
+    const ms = Number(url.searchParams.get('ms') ?? 1000)
+    const name = url.searchParams.get('name') ?? 'slow.pdf'
+    const piece = Math.ceil(size / chunks)
+    let sent = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const body = new ReadableStream<Uint8Array>({
+      pull: (c) => new Promise<void>((done) => {
+        timer = setTimeout(() => {
+          const n = Math.min(piece, size - sent)
+          if (n > 0) c.enqueue(new Uint8Array(n).fill(65))
+          sent += n
+          if (sent >= size) c.close()
+          done()
+        }, ms / chunks)
+      }),
+      cancel: () => clearTimeout(timer),
+    })
+    return new Response(body, { headers: { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${name}"`, ...(url.searchParams.get('unknown') === '1' ? {} : { 'content-length': String(size) }) } })
+  }
   if (p === '/test/logout') {
     return json({ ok: true }, 200, { 'set-cookie': secure ? '__Host-sid=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0' : 'mycel-dev-sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' })
   }

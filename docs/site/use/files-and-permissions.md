@@ -191,7 +191,7 @@ is forgotten, and a confidential chat is never reported.
 ![Files on a phone: Recent files, Team folders, Project folders, My files and Trash](../images/files/files-phone.webp "Files on a phone")
 
 - **Upload** files or whole folders from Drive.
-- **Download**: in the desktop app a file you download goes straight into your computer's Downloads folder, and a notice offers **Show in folder**. A file with the same name is kept: the new one is saved as "name (1)". In a browser, the browser decides where downloads go.
+- **Download**: in the desktop app a file you download goes straight into your computer's Downloads folder, and a notice offers **Show in folder**. A file with the same name is kept: the new one is saved as "name (1)". In a browser, the browser decides where downloads go. While it downloads, the notice shows the size and how far it is, with **Cancel**; when it is done, a document, picture, sound or video also gets **Open**. The phone app shows the same notice until the share sheet opens.
 - **History**: every change keeps a version you can open or restore, as in Google Docs' version history. To go back to an
   earlier version: on the file's row choose **⋯** › **Version history**, find the version you want, press **Restore** and
   confirm with **Restore**. A message says "Restored v3." (the version's number). The content you had before is kept as a

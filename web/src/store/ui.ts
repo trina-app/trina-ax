@@ -26,6 +26,9 @@ export interface Toast {
    * The AI chats' "waiting for you" and "answer ready" notices: one per chat stacked over the page's last rows on a
    * phone (gap QA 2026-12-02) */
   group?: string
+  /** a download on its way (lib/downloadNotice.ts): a thin bar under the text, `done` of `total` bytes; no `total`:
+   * a moving stripe (the size is not known) */
+  progress?: { done: number; total?: number }
 }
 
 interface UiState {

@@ -154,7 +154,7 @@ Cuando dice «resume esto» o «responde en ese hilo» sin dar un nombre, Trina 
 ![Archivos en un teléfono: Archivos recientes, Carpetas del equipo, Carpetas de proyectos, Mis archivos y Papelera](../../images/files/files-phone.webp "Archivos en un teléfono")
 
 - **Subir**: suba archivos o carpetas enteras desde la pantalla Archivos.
-- **Descargar**: en la aplicación de escritorio, un archivo que descargue va directamente a la carpeta Descargas de su ordenador, y un aviso ofrece **Mostrar en la carpeta**. Si ya hay un archivo con el mismo nombre, se conserva: el nuevo se guarda como "nombre (1)". En un navegador, el navegador decide dónde se guardan las descargas.
+- **Descargar**: en la aplicación de escritorio, un archivo que descargue va directamente a la carpeta Descargas de su ordenador, y un aviso ofrece **Mostrar en la carpeta**. Si ya hay un archivo con el mismo nombre, se conserva: el nuevo se guarda como "nombre (1)". En un navegador, el navegador decide dónde se guardan las descargas. Mientras se descarga, el aviso muestra el tamaño y el avance, con **Cancelar**; al terminar, un documento, una imagen, un audio o un vídeo también ofrece **Abrir**. La app del teléfono muestra el mismo aviso hasta que se abre el menú para compartir.
 - **Historial de versiones**: cada cambio guarda una versión que puede abrir o restaurar, como el historial de versiones
   de Google Docs. Para volver a una versión anterior: en la fila del archivo elija **⋯** › **Historial de versiones**,
   busque la versión que quiere, pulse **Restaurar** y confirme con **Restaurar**. Un mensaje dice "Se restauró v3." (el

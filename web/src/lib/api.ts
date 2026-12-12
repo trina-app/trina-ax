@@ -7,6 +7,7 @@ import { APP_RETURN_HEADER, APP_RETURN_KEY_HEADER, appReturnKeyOf, appReturnPort
 import { currentLocale, t, translate, type MessageKey } from '../i18n'
 import { desktop, noPurchaseLinks } from './desktop'
 import { downloadToApp, mobileApp, reportMobileError, sendFileToApp } from './mobile'
+import { expectDesktopDownload } from './desktopDownloads'
 import { xhrFetch } from './xhr'
 import { noteAnswer } from './serverUpdating'
 import { demoAnswerText } from './freeRoam'
@@ -386,9 +387,11 @@ export class PreviewTooLargeError extends Error {
   }
 }
 
-/** Let the browser download a URL (streams to disk; nothing is held in memory). */
-export function startDownload(url: string, name?: string) {
-  if (mobileApp()) { void downloadToApp(url, name).catch(reportMobileError); return }
+/** Let the browser download a URL (streams to disk; nothing is held in memory). `size`: the size the page knows, for
+ * the running notice of the desktop and phone apps (shown only; lib/downloadNotice.ts). */
+export function startDownload(url: string, name?: string, o: { size?: number } = {}) {
+  if (mobileApp()) { void downloadToApp(url, name, o.size).catch(reportMobileError); return }
+  expectDesktopDownload(url, name, o.size)
   const a = document.createElement('a')
   a.href = url
   if (name) a.download = name
