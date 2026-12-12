@@ -145,9 +145,26 @@ for (const vp of SIZES) {
         await shot(page, `all-comments-${vp.name}-thread`, page.getByTestId('comments-column'))
         await page.getByTestId('comments-panel-back').click()
         await expect(page.getByTestId('all-comments')).toBeVisible()
-        // the list's own back: to the work card (the column closes)
+        // the list's own back: to the work card (the column closes); × as well
+        await expect(page.getByTestId('all-comments-close')).toBeVisible()
         await page.getByTestId('all-comments-back').click()
         await expect(page.getByTestId('all-comments')).toHaveCount(0)
+        // Esc, one step at a time: a thread opened from the list goes back to the list, then the list closes
+        await openAllComments(page, false)
+        await page.getByTestId('all-comments-group').first().click()
+        await expect(page.getByTestId('comments-panel')).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(page.getByTestId('comments-panel')).toHaveCount(0)
+        await expect(page.getByTestId('all-comments')).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(page.getByTestId('all-comments')).toHaveCount(0)
+        // another chat while the column is open: it closes (it was this chat's)
+        await openAllComments(page, false)
+        const other = (await (await page.request.post('/api/chats', { headers: H, data: {} })).json()) as { id: string }
+        await page.evaluate((to) => { history.pushState({}, '', to); dispatchEvent(new PopStateEvent('popstate')) }, `/c/${other.id}`)
+        await expect(page).toHaveURL(new RegExp(`/c/${other.id}$`))
+        await expect(page.getByTestId('all-comments')).toHaveCount(0)
+        await expect(page.getByTestId('all-comments-column')).toHaveCount(0)
       }
     })
 
@@ -315,7 +332,9 @@ for (const vp of SIZES) {
         expect((await page.request.post('/api/admin/users', { headers: H, data: { id, username: id, name: `${LONG[i % LONG.length]} ${i + 1}`, role: 'member', groupIds: [], temporaryPassword: `${id}-Password-1` } })).ok()).toBeTruthy()
         ids.push(id)
       }
-      const pr = await page.request.post('/api/projects', { headers: H, data: { name: '2026년 4분기 거래처 견적서 제작 프로젝트', participants: ids.map((subjectId) => ({ subjectType: 'user', subjectId })), instructions: '' } })
+      const gid = ((await (await page.request.post('/api/admin/groups', { headers: H, data: { name: '디자인팀 (서울 본사)', memberIds: ids.slice(0, 5) } })).json()) as { id: string }).id
+      for (const id of ids.slice(0, 5)) expect((await page.request.patch(`/api/admin/users/${id}`, { headers: H, data: { groupIds: [gid] } })).ok()).toBeTruthy()
+      const pr = await page.request.post('/api/projects', { headers: H, data: { name: '2026년 4분기 거래처 견적서 제작 프로젝트', participants: [{ subjectType: 'group', subjectId: gid }, ...ids.map((subjectId) => ({ subjectType: 'user', subjectId }))], instructions: '' } })
       expect(pr.ok()).toBeTruthy()
       await page.goto(`/projects/${((await pr.json()) as { id: string }).id}`)
       await page.getByTestId('project-people-header').getByTestId('project-header-open').click()
@@ -327,6 +346,14 @@ for (const vp of SIZES) {
       if (process.env.SHOTS_TAG === 'before') return
       if (!phone) wideAndShort(r, 700)
       await expect(dialog.getByTestId('project-members-save')).toBeVisible()
+      // a group opened: its people under it, across both columns on a computer
+      await dialog.getByTestId(`participant-group-toggle-${gid}`).click()
+      const people = dialog.getByTestId(`participant-group-people-row-${gid}`)
+      await expect(people).toBeVisible()
+      const list = (await people.locator('xpath=..').boundingBox())!
+      const pr2 = (await people.boundingBox())!
+      if (!phone) expect(pr2.width).toBeGreaterThan(list.width * 0.9)
+      await shot(page, `project-members-${vp.name}-group`, dialog)
     })
 
     test('프로젝트 휴지통 (ProjectsTrash): 22 projects, a wide short dialog', async ({ page }) => {
@@ -448,6 +475,11 @@ for (const vp of SIZES) {
       if (process.env.SHOTS_TAG === 'before') return
       expect(await dialog.getByTestId('integration-pick-grid').evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(4)
       wideAndShort(r, 840)
+      // more below: the grid's bottom fades (UX review 12-12), and not once scrolled to its end
+      const scroller = dialog.locator('.edge-fade-y')
+      await expect(scroller).toHaveAttribute('data-fade-end', '')
+      await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight })
+      await expect(scroller).not.toHaveAttribute('data-fade-end', '')
     })
   })
 }

@@ -18,6 +18,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 import { useLocale, useT } from '../../i18n'
 import { SearchBox } from '../../pages/admin/common'
 import { useEdgeFade } from '../ui'
+import { edgeFade } from '../../lib/edgeFade'
 
 /** More items than this: the search field shows. */
 export const SEARCH_FROM = 8
@@ -126,6 +127,21 @@ export function CatalogPicker({ items, categories = [], onPick, searchLabel, sea
   }, [memory])
   const chipRow = useRef<HTMLDivElement>(null)
   useEdgeFade(chipRow)
+  // in a dialog: the grid's bottom fades while more is below (UX review 12-12: four whole rows said nothing of the rest)
+  useLayoutEffect(() => {
+    const el = grid.current
+    if (!fixed || !el) return
+    const update = () => {
+      if (edgeFade(el.scrollTop, el.scrollHeight, el.clientHeight).end) el.setAttribute('data-fade-end', '')
+      else el.removeAttribute('data-fade-end')
+    }
+    update()
+    el.addEventListener('scroll', update, { passive: true })
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null
+    ro?.observe(el)
+    if (el.firstElementChild) ro?.observe(el.firstElementChild)
+    return () => { el.removeEventListener('scroll', update); ro?.disconnect() }
+  }, [fixed, cat, query, items.length])
   // a narrow grid (under 24rem, a phone's two columns): no control beside a tile; the tile opens the item
   const root = useRef<HTMLDivElement>(null)
   const [narrow, setNarrow] = useState(false)
@@ -178,7 +194,7 @@ export function CatalogPicker({ items, categories = [], onPick, searchLabel, sea
           })}
         </div>
       )}
-      <div ref={grid} id={gridId} className={clsx('scroll-thin -mx-1 min-h-0 px-1 pt-2 pb-1', fixed && 'flex-1 overflow-y-auto overscroll-contain')}>
+      <div ref={grid} id={gridId} className={clsx('scroll-thin -mx-1 min-h-0 px-1 pt-2 pb-1', fixed && 'edge-fade-y flex-1 overflow-y-auto overscroll-contain')}>
         {query && !body.length && <p className="pt-1 pb-3 text-sm text-muted" role="status" data-testid={`${testId}-none`}>{t('catalog.noMatch', { q: q.trim() })}</p>}
         {shown.length > 0 && (
           <ul className="grid grid-cols-2 gap-2 @sm:grid-cols-3 @2xl:grid-cols-4" data-testid={`${testId}-grid`}

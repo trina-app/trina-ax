@@ -381,7 +381,7 @@ export function ModalFooter({ children }: { children: ReactNode }) {
 export type ModalSize = 'list' | 'catalog'
 export const MODAL_SIZES: Record<ModalSize, number> = { list: 760, catalog: 880 }
 /** the most a list or catalog dialog is high on a computer (40rem at 16 px: under MODAL_SIZES.list) */
-export const MODAL_LIST_MAX_H = 'sm:max-h-[min(calc(100dvh-4rem),40rem)]'
+export const MODAL_LIST_MAX_H = 'sm:max-h-[min(calc(var(--app-h,100dvh)-4rem),40rem)]'
 
 /** `headerEnd`: an action in the title row before the close button (a list's "폴더에서 보기 ›"), in reach without scrolling */
 export function Modal({ open, onClose, title, children, width: widthIn = 480, size, footer, headerEnd, returnTo }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; width?: number; size?: ModalSize; footer?: ReactNode; headerEnd?: ReactNode; returnTo?: HTMLElement | null }) {

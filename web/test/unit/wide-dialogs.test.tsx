@@ -8,6 +8,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AllComments } from '../../src/components/chat/Comments'
 import { Modal, MODAL_LIST_MAX_H, MODAL_SIZES } from '../../src/components/ui'
+import { ParticipantPicker, type ParticipantOption } from '../../src/components/ProjectParticipants'
+import type { ProjectParticipant } from '@mycel/shared/api'
 import { useLocaleStore } from '../../src/i18n'
 import { usePeopleMessages, type ViewPeople } from '../../src/store/peopleMessages'
 import type { ViewMessage } from '../../src/store/thread'
@@ -119,7 +121,7 @@ test('이 채팅의 댓글, rendered: on a computer a column (no dialog); thread
     const m = await mount(<AllComments panel={panel} chatId={CHAT} answers={answers} meId="olga" mentionedOf={() => []} onPick={() => {}} onClose={() => {}} />)
     expect(dialogs().length).toBe(panel ? 0 : 1)
     if (!panel) expect(dialogs()[0]!.getAttribute('data-size')).toBe('list')
-    if (panel) expect(m.find('all-comments-back')).toBeTruthy()
+    if (panel) expect(m.find('all-comments-close')).toBeTruthy()
     const groups = body().querySelectorAll('[data-testid="all-comments-group"]')
     expect(groups.length).toBe(2)
     for (const g of groups) {
@@ -129,6 +131,41 @@ test('이 채팅의 댓글, rendered: on a computer a column (no dialog); thread
     expect(m.get('all-comments-list').getAttribute('class')).toContain('divide-y')
     // the two newest of each thread, one line each, the rest behind "N개 더 보기"
     expect(body().querySelectorAll('[data-testid="all-comments-more"]').map((e) => e.textContent)).toEqual(['댓글 8개 더 보기', '댓글 8개 더 보기'])
+    await m.unmount()
+  }
+})
+
+test('a project\'s members in two columns: an opened group\'s people span both columns (its <li>, not the list inside)', async () => {
+  const options = [
+    { subjectType: 'group', subjectId: 'g1', name: '디자인팀 (서울 본사)' },
+    ...Array.from({ length: 6 }, (_, i) => ({ subjectType: 'user', subjectId: `u${i}`, name: `박지훈 ${i}` })),
+  ] as ParticipantOption[]
+  const value = options.map((o) => ({ subjectType: o.subjectType, subjectId: o.subjectId })) as ProjectParticipant[]
+  const groupPeople = new Map([['g1', [{ id: 'u0', name: '박지훈 0' }, { id: 'u1', name: '박지훈 1' }]]]) as never
+  const m = await mount(<ParticipantPicker columns options={options} value={value} onChange={() => {}} groupPeople={groupPeople} />)
+  const list = body().querySelector('[aria-label]') as FakeElement
+  expect(list).toBeTruthy()
+  const grid = body().querySelectorAll('ul').find((u) => (u.getAttribute('class') ?? '').includes('sm:grid-cols-2'))!
+  expect(grid.getAttribute('class')).toContain('sm:gap-x-8')
+  // no inner scroll box of its own in two columns: the dialog's cap scrolls it
+  expect(grid.getAttribute('class')).not.toContain('sm:max-h-72')
+  await m.click('participant-group-toggle-g1')
+  const row = m.get('participant-group-people-row-g1')
+  expect(row.nodeName).toBe('LI')
+  expect(row.getAttribute('class')).toContain('sm:col-span-2')
+  expect(row.parentElement).toBe(grid)
+  expect(m.get('participant-group-people-g1').getAttribute('class') ?? '').not.toContain('col-span')
+  expect(m.get('participant-group-people-g1').textContent).toContain('박지훈 1')
+  await m.unmount()
+})
+
+test('이 채팅의 댓글 as a column: × always; ← (to the work card) only when given', async () => {
+  usePeopleMessages.setState({ byChat: { [CHAT]: { items: [comment(1, null)], nextCursor: null, loaded: true, loading: false, error: null } } } as never)
+  for (const back of [true, false]) {
+    const m = await mount(<AllComments panel chatId={CHAT} answers={answers} meId="olga" mentionedOf={() => []} onPick={() => {}} onClose={() => {}} onBack={back ? () => {} : undefined} />)
+    expect(!!m.find('all-comments-close')).toBe(true)
+    expect(!!m.find('all-comments-back')).toBe(back)
+    if (back) expect(m.get('all-comments-back').getAttribute('aria-label')).toBe('작업 카드로')
     await m.unmount()
   }
 })

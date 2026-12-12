@@ -280,7 +280,9 @@ export function ParticipantPicker({ options, value, onChange, fixed = new Map(),
           {!results.length && <li className="px-3 py-2 text-sm text-faint">{t('projects.participantsNone')}</li>}
         </ul>
       ) : bare ? null : (
-        <ul className={clsx('p-1 sm:max-h-72 sm:overflow-y-auto', columns && 'sm:grid sm:grid-cols-2 sm:content-start sm:gap-x-2')} aria-label={t('projects.participants')}>
+        // (in two columns, a list dialog's: as long as it is, up to the dialog's own cap, which scrolls; a gap wide enough
+        // that a row's × never reads as its neighbour's)
+        <ul className={clsx('p-1', columns ? 'sm:grid sm:grid-cols-2 sm:content-start sm:gap-x-8' : 'sm:max-h-72 sm:overflow-y-auto')} aria-label={t('projects.participants')}>
           {rows.map((x) => {
             const k = participantKey(x)
             const tag = fixed.get(k)
@@ -338,8 +340,9 @@ export function ParticipantPicker({ options, value, onChange, fixed = new Map(),
                   )) : undefined}
                 />
                 {inside && (
-                  <li hidden={!open}>
-                    <ul id={`${testId}-group-${x.subjectId}`} className="pt-1 pb-1 pl-[calc(1.375rem+var(--spacing-list-face))] sm:col-span-2" aria-label={x.name} data-testid={`participant-group-people-${x.subjectId}`}>
+                  // (in two columns: the group's people across both, under its row)
+                  <li hidden={!open} className="sm:col-span-2" data-testid={`participant-group-people-row-${x.subjectId}`}>
+                    <ul id={`${testId}-group-${x.subjectId}`} className="pt-1 pb-1 pl-[calc(1.375rem+var(--spacing-list-face))]" aria-label={x.name} data-testid={`participant-group-people-${x.subjectId}`}>
                       {open && inside.map((u) => (
                         <li key={u.id} className="flex min-h-7 items-center gap-2 text-xs text-muted">
                           <Avatar user={u} size={18} />

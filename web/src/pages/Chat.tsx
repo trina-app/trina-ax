@@ -1500,8 +1500,9 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     )}
     {allComments && groupView && !phone && !commentsFor && !threadRoot && (
       <RoomSideColumn label={t('chat.comments.all')} testId="all-comments-column" divider="thread">
+        {/* (← back to the work card only where the chat has one) */}
         <AllComments panel chatId={chatId} answers={messages.filter((m) => m.role === 'assistant')} meId={me.user.id} mentionedOf={mentionedOf} onClose={() => setAllComments(false)}
-          onPick={openCommentsAt} />
+          onBack={workData ? () => setAllComments(false) : undefined} onPick={openCommentsAt} />
       </RoomSideColumn>
     )}
     {allComments && groupView && phone && (

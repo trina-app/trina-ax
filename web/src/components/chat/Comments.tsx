@@ -198,12 +198,14 @@ export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, p
       return th ? { threads: { ...st.threads, [chatId]: { ...th, messages: th.messages.map((m) => (m.id === answerId && m.comments ? { ...m, comments: { ...m.comments, unread: 0 } } : m)) } } } : {}
     })
   }, [last?.id, chatId, answerId])
-  // Esc closes it, as ✕ does (not while a menu or a dialog of its own is open)
+  // Esc closes it, as ✕ does (not while a menu or a dialog of its own is open); opened from "이 채팅의 댓글", Esc goes
+  // back to that list, as ← does (one step at a time, never both)
+  const onEsc = onBack ?? onClose
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('[role="dialog"][aria-modal="true"]')) onClose() }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('[role="dialog"][aria-modal="true"]')) onEsc() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onEsc])
   // the answer's first words as one plain line (no Markdown marks: "**B안**으로" reads "B안으로")
   const firstLine = answer ? quotePlain(answer.content) : ''
   // (`uploads`: files still uploading, handed over by the box: the comment is posted once they are up; lib/sendUploads.ts)
@@ -329,11 +331,17 @@ export function AllComments({ chatId, answers, onPick, onClose, onBack, panel = 
   if (!panel) return <Modal open onClose={onClose} size="list" title={t('chat.comments.all')}>{list}</Modal>
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="all-comments-panel">
-      <div className="flex shrink-0 items-center gap-1 border-b border-line py-2 pr-3 pl-2">
-        <IconButton tip label={t('chat.comments.backToCard')} onClick={onBack ?? onClose} className="touch-hit shrink-0" data-testid="all-comments-back">
-          <ArrowLeft size={16} aria-hidden />
-        </IconButton>
+      {/* ← back to the work card where the chat has one (none: × alone); × closes, as in a thread's head */}
+      <div className={clsx('flex shrink-0 items-center gap-1 border-b border-line py-2 pr-3', onBack ? 'pl-2' : 'pl-4')}>
+        {onBack && (
+          <IconButton tip label={t('chat.comments.backToCard')} onClick={onBack} className="touch-hit shrink-0" data-testid="all-comments-back">
+            <ArrowLeft size={16} aria-hidden />
+          </IconButton>
+        )}
         <h2 className="min-w-0 flex-1 truncate text-title-sm font-semibold text-ink">{t('chat.comments.all')}</h2>
+        <IconButton tip label={t('common.close')} onClick={onClose} className="touch-hit shrink-0" data-testid="all-comments-close">
+          <X size={16} aria-hidden />
+        </IconButton>
       </div>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">{list}</div>
     </div>

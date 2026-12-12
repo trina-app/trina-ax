@@ -8858,7 +8858,7 @@ export const ko = {
   "chat.comments.all": "이 채팅의 댓글",
   "chat.comments.allCount": "이 채팅의 댓글 ({n})",
   "chat.comments.allEmpty": "아직 댓글이 없어요.",
-  "chat.comments.backToCard": "작업 카드로 돌아가기",
+  "chat.comments.backToCard": "작업 카드로",
   "chat.comments.backToAll": "이 채팅의 댓글로 돌아가기",
   "chat.comments.none": "아직 댓글이 없어요. 첫 댓글을 남겨 보세요.",
   "chat.comments.hint": "댓글로 남길까요?",

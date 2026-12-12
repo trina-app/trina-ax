@@ -193,23 +193,28 @@ export function FolderHistoryModal({ syncId, path, onClose, onRestored }: { sync
                   <div className="flex flex-wrap items-center gap-2">
                     <button type="button" className="flex min-w-0 flex-1 items-start gap-1 text-left" aria-expanded={open === p.commit} onClick={() => toggle(p)} data-testid="folder-history-open">
                       {open === p.commit ? <ChevronDown size={14} className="mt-0.5 shrink-0" aria-hidden /> : <ChevronRight size={14} className="mt-0.5 shrink-0" aria-hidden />}
-                      {/* a computer: who and when on one line (a phone: when under it) */}
-                      <span className="min-w-0 sm:flex sm:items-baseline sm:gap-2">
-                        <span className="block min-w-0" data-testid="folder-history-who">{pointText(p, locale, t)}</span>
-                        <span className="block shrink-0 text-xs text-faint">
+                      <span className="min-w-0">
+                        <span className="block" data-testid="folder-history-who">{pointText(p, locale, t)}</span>
+                        {/* a phone: when, under who (a computer: its own column, below) */}
+                        <span className="block text-xs text-faint sm:hidden">
                           {waitingPoint(p) && <><span data-testid="folder-history-waiting">{t('folderHistory.waiting')}</span> · </>}{formatDateTime(p.at, locale)}
                         </span>
                       </span>
                     </button>
+                    {/* a computer: when, in a right-aligned column of its own before the button (owner 12-12: the
+                        sentences on one line in the wide list dialog) */}
+                    <span className="shrink-0 text-right text-xs text-faint tabular-nums max-sm:hidden sm:w-36" data-testid="folder-history-when">
+                      {waitingPoint(p) && <>{t('folderHistory.waiting')} · </>}{formatDateTime(p.at, locale)}
+                    </span>
                     {i === 0 ? (
                       <Badge tone="neutral">{t('files.currentVersion')}</Badge>
                     ) : (
                       data.canRestore && (
-                        <Button size="sm" busy={busy === p.commit} disabled={!!busy} onClick={() => void restore(p)} data-testid="folder-history-restore">
+                        // the short word everywhere (the row says which point; as the projects trash and skill versions),
+                        // the whole action for a screen reader
+                        <Button size="sm" busy={busy === p.commit} disabled={!!busy} onClick={() => void restore(p)} aria-label={t('folderHistory.restoreAction')} data-testid="folder-history-restore">
                           <ArchiveRestore size={14} aria-hidden />
-                          {/* a narrow screen: the short word (the row already says which point) */}
-                          <span className="sm:hidden">{t('folderHistory.restoreShort')}</span>
-                          <span className="max-sm:hidden">{t('folderHistory.restoreAction')}</span>
+                          {t('folderHistory.restoreShort')}
                         </Button>
                       )
                     )}

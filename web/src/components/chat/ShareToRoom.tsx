@@ -115,7 +115,8 @@ export default function ShareToRoom({ chatId, messageId, answer, onClose, roomId
       key="pick"
       open
       onClose={onClose}
-      // a list dialog (wide and short on a computer, the rooms in two columns; owner 12-12: no tall narrow column)
+      // a list dialog (wide and short on a computer, the rooms in two columns; owner 12-12: no tall narrow column). The
+      // grid fills row by row (left, then right), the order ↑/↓ step through: one room at a time, as in one column
       size="list"
       title={t('chat.shareToRoom')}
       footer={
