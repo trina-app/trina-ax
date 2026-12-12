@@ -104,7 +104,7 @@ jobs:
           if ! [[ "$AMI_SUBNET_ID" =~ ^subnet-[0-9a-f]+(,subnet-[0-9a-f]+)*$ ]]; then echo "::error::AMI_SUBNET_ID is not a subnet id or a comma list of them"; exit 1; fi
           echo "run=true" >> "$GITHUB_OUTPUT"
       # the commit checked above, not the tag again (it could move in between)
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.go.outputs.run == 'true'
         with:
           ref: ${{ github.sha }}
@@ -142,7 +142,7 @@ jobs:
           k=$(ls kit/*-linux-amd64.tar.gz)
           grep -q "  $(basename "$k")\$" kit/SHA256SUMS || { echo "::error::$(basename "$k") is not in the release's SHA256SUMS"; exit 1; }
           echo "KIT=$k" >> "$GITHUB_ENV"
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.release.outputs.build == 'true'
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -150,7 +150,7 @@ jobs:
       - name: mycel-enroll and mycel-link (linux amd64)
         if: steps.release.outputs.build == 'true'
         run: ARCHS=amd64 bash native/build.sh
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: steps.release.outputs.build == 'true'
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
@@ -268,7 +268,7 @@ jobs:
             scripts/image/build-ami.sh --cleanup "$s" --account "$ACCOUNT" --region "$AMI_REGION" || echo "::warning::clean-up of $s did not finish: see the ami-build-state artifact"
           done
       # the fallback: the state file names exactly what to remove (scripts/image/build-ami.sh --cleanup <file>)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !success() && steps.release.outputs.build == 'true' }}
         with:
           name: ami-build-state
@@ -312,7 +312,7 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
           echo "run=true" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.go.outputs.run == 'true'
         with:
           ref: ${{ github.sha }}
@@ -353,7 +353,7 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends qemu-utils
           # the raw file is the volume's size (sparse): on /mnt, the runner's big disk
           sudo mkdir -p /mnt/qcow2-work && sudo chown "$(id -u):$(id -g)" /mnt/qcow2-work
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: steps.feed.outputs.build == 'true'
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
@@ -461,7 +461,7 @@ jobs:
           if ! [[ "$AWS_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9+=,.@_/-]+$ ]]; then echo "::error::AWS_ROLE_ARN is not an IAM role ARN"; exit 1; fi
           echo "account=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
           echo "run=true" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.go.outputs.run == 'true'
         with:
           ref: ${{ github.sha }}
@@ -508,7 +508,7 @@ jobs:
           grep -q "  $(basename "$k")\$" kit/SHA256SUMS || { echo "::error::$(basename "$k") is not in the release's SHA256SUMS"; exit 1; }
           (cd kit && sha256sum -c --ignore-missing --status SHA256SUMS) || { echo "::error::$(basename "$k") does not match SHA256SUMS"; exit 1; }
           echo "KIT=$k" >> "$GITHUB_ENV"
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.feed.outputs.seoul == 'true'
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -516,7 +516,7 @@ jobs:
       - name: mycel-enroll and mycel-link (linux amd64)
         if: steps.feed.outputs.seoul == 'true'
         run: ARCHS=amd64 bash native/build.sh
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: steps.feed.outputs.build == 'true'
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
@@ -538,7 +538,7 @@ jobs:
       # the build can take most of the first session's 4 hours
       - name: A new AWS session for the copies
         if: steps.feed.outputs.copy != ''
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.LIGHTSAIL_REGION }}
@@ -646,7 +646,7 @@ jobs:
             [ -s "$s" ] || continue
             scripts/image/build-lightsail.sh --cleanup "$s" --account "$ACCOUNT" --region "$LIGHTSAIL_REGION" || echo "::warning::clean-up of $s did not finish: see the lightsail-build-state artifact"
           done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !success() && steps.feed.outputs.build == 'true' }}
         with:
           name: lightsail-build-state
