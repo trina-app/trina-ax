@@ -14,7 +14,7 @@ import { AUTO_REVIEWED_TOOLS, buildClaudeLaunch, PERMISSION_PROMPT_TOOL, TERMINA
 import { AUTO_NO_VERDICT, AUTO_UNAVAILABLE, autoBlockReason, ClaudeStreamParser } from '../../server/src/engine/claude-parse'
 import {
   AUTO_FIXED_ENVIRONMENT, AUTO_IN_SHARED_CHATS, AUTO_PAUSE_IN_ROW, AUTO_PAUSE_TOTAL, autoBlockKey, autoConnectionKind, autoEnvironment, permissionPromptTool, plainName, RESERVED_TOOL_NAMES, countAutoBlock, countAutoPass, HOOK_ALLOW, HOOK_PASS, newAutoState,
-  takeAsked, terminalAutoConnectionOff, terminalAutoServerOff, terminalCheckTool, terminalTurnReport, trustedRemote,
+  takeAsked, terminalAutoConnectionOff, terminalAutoServerOff, terminalCheckTool, terminalReportWanted, terminalTurnReport, trustedRemote,
 } from '../../server/src/chat/terminal-auto'
 import { terminalTool } from '../../server/src/chat/terminal-tools'
 import { TERMINAL_AUTO_RULE } from '../../server/src/chat/prompt'
@@ -242,6 +242,14 @@ describe('where a turn runs in Auto (every no is a dontAsk turn)', () => {
     expect(await terminalTurnReport(exec())).toBeNull()
     expect(await terminalTurnReport(exec({ report: { mode: 'ask' } }))).toEqual({ mode: 'ask' })
     expect(await terminalTurnReport(exec({ report: { mode: 'auto', folder: { name: 'shop', remotes: [], visibility: 'unknown' } } }))).toEqual({ mode: 'auto', folder: { name: 'shop', remotes: [], visibility: 'unknown' } })
+  })
+  test('the report is asked wherever the terminal tools are offered, Auto or not (the chat folder the AI is told)', () => {
+    updateTeamSettings(db, { autoMode: 'off' })
+    expect(terminalReportWanted(exec())).toBe(true)
+    expect(terminalReportWanted(exec({ clientKind: 'web' }))).toBe(false)
+    expect(terminalReportWanted(exec({ pane: TERMINAL_BRIDGE_VERSION_SYNC }))).toBe(false)
+    expect(terminalReportWanted(exec({ socket: false }))).toBe(false)
+    updateTeamSettings(db, { autoMode: 'allowed' })
   })
 })
 
