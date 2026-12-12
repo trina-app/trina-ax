@@ -88,7 +88,7 @@ export function cliPrompt(tools: readonly CliToolHere[]): string {
     '## Team CLI tools',
     `Installed on the team server, each with the team's token that an admin added: ${names}. Run them only with ${TEAM_CLI_TOOL} (the program in "tool", the words after it in "args", no shell), never with box_shell, and never install them or another copy. The user may be asked on a card before a run; output never shows the token.`,
     ...(tools.some((t) => t.entry.id === 'gh') ? ['Every gh subcommand names its repository with -R owner/repo (there is no checkout).'] : []),
-    ...(tools.some((t) => t.entry.id === 'vercel') ? ['vercel has no linked project: name it (vercel ls <project>, or --all), and pick a team with --scope <team-slug> when the token reaches more than one.'] : []),
+    ...(tools.some((t) => t.entry.id === 'vercel') ? ['vercel has no linked project: name it (vercel ls <project>, or --all), and pick its team with --scope <team-slug> (vercel teams ls lists the slugs) when a command says the team is not found or the token reaches more than one.'] : []),
     `Only these subcommands work (anything else, and any flag not listed for it, is refused): ${tools.map((t) => `${t.entry.id}: ${compactSubcommands(SUBCOMMANDS[t.entry.id])}`).join('. ')}.`,
   ].join('\n')
 }

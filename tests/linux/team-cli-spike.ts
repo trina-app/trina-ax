@@ -121,7 +121,7 @@ return fetch(b+'/v6/deployments?limit=1'+(t?'&teamId='+encodeURIComponent(t):'')
 const READS: Record<string, string[][]> = {
   gh: [['auth', 'status'], ['repo', 'view', 'cli/cli', '--json', 'name'], ['pr', 'list', '-R', 'cli/cli', '--limit', '1']],
   // inspect needs a deployment: the account's newest one (firstDeployment below), else it is left out
-  vercel: [['whoami'], ['ls'], ['project', 'ls'], ['domains', 'ls'], ['inspect', '<deployment>']],
+  vercel: [['whoami'], ['ls'], ['project', 'ls'], ['domains', 'ls'], ['teams', 'ls'], ['inspect', '<deployment>']],
   // versions list needs a Worker: TEAM_CLI_WRANGLER_WORKER, else the account's first one (firstWorker below). kv and d1
   // need a token with those scopes too (the spike's token of 2026-12-11 has Workers only: Cloudflare answers 10000)
   wrangler: [['whoami'], ['versions', 'list', '--name', '<worker>'], ...(process.env.TEAM_CLI_WRANGLER_KV_D1 ? [['kv', 'namespace', 'list'], ['d1', 'list']] : [])],

@@ -172,7 +172,9 @@ export const CATALOG: readonly CatalogEntry[] = [
     hosts: ['api.vercel.com', 'vercel.com'],
     refusedHosts: ['*.vercel.app', '*.now.sh'],
     // v1 reads only (docs/AGENTS/plan/20261212-1113-team-cli-vercel-shipped.md): exactly what whoami, list, inspect,
-    // project list and domains list read. The CLI resolves its scope (the user's default team, or --scope) with
+    // project list, domains list and teams list read. A project's body (GET /v9/projects, /v9/projects/<id>) holds its
+    // protection-bypass secrets and deploy-hook links: only the subcommand list keeps them out (project list prints a
+    // table, no --json); a later project inspect or JSON output of a project needs a new review. The CLI resolves its scope (the user's default team, or --scope) with
     // GET /teams/<id or slug>, without a version: the team's own metadata, nothing secret; never its members or spend.
     // POST /login/oauth/token/introspect (only after /v2/user calls the token invalid) stays off the list.
     httpAllow: [
@@ -183,7 +185,6 @@ export const CATALOG: readonly CatalogEntry[] = [
       { method: 'GET', path: '/v*/deployments' },
       { method: 'GET', path: '/v*/deployments/*' },
       { method: 'GET', path: '/v*/deployments/*/builds' },
-      { method: 'GET', path: '/v*/deployments/*/aliases' },
       { method: 'GET', path: '/v*/projects' },
       { method: 'GET', path: '/v*/projects/*' },
       { method: 'GET', path: '/v*/domains' },
@@ -196,7 +197,7 @@ export const CATALOG: readonly CatalogEntry[] = [
       { method: '*', path: '/v*/user/tokens' },
       { method: '*', path: '/v*/user/tokens/**' },
       { method: '*', path: '/v*/integrations/**' },
-      // a project's bypass secrets; build and runtime logs (they may print a secret, as gh's run logs are denied)
+      // a project's bypass-secret endpoint (the project body itself: see above); build and runtime logs (they may print a secret, as gh's run logs are denied)
       { method: '*', path: '/v*/projects/*/protection-bypass' },
       { method: '*', path: '/v*/projects/*/protection-bypass/**' },
       { method: 'GET', path: '/v*/deployments/*/events' },

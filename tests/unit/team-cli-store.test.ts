@@ -128,9 +128,9 @@ describe('the HTTP decision (srt-tool.mjs)', () => {
     expect(at('gh', 'GET', '/user', 'http')).toBe('deny')
     expect(at('vercel', 'GET', '/v2/user')).toBe('inject')
     // vercel v1 reads (the spike's request log, 2026-12-12): the scope lookup has no version in its path
-    for (const p of ['/v6/deployments?teamId=t', '/teams/team_abc', '/v2/teams/team_abc', '/v13/deployments/x.vercel.app', '/v9/projects?limit=20', '/v9/projects/site', '/v5/domains?limit=20']) expect(at('vercel', 'GET', p), p).toBe('inject')
+    for (const p of ['/v6/deployments?teamId=t', '/teams/team_abc', '/v2/teams/team_abc', '/v13/deployments/x.vercel.app', '/v9/projects?limit=20', '/v9/projects/site', '/v5/domains?limit=20', '/v11/deployments/dpl_x/builds', '/v2/teams?limit=20']) expect(at('vercel', 'GET', p), p).toBe('inject')
     // writes, logs, bypass secrets, team members and the token introspection are not
-    for (const [m, p] of [['POST', '/v13/deployments'], ['POST', '/v2/files'], ['DELETE', '/v13/deployments/d'], ['POST', '/v10/projects/p/promote/d'], ['GET', '/v3/deployments/d/events'], ['GET', '/v1/projects/p/protection-bypass'], ['GET', '/teams/t/members'], ['GET', '/v2/teams/t/members'], ['GET', '/teams/t/spend'], ['POST', '/login/oauth/token/introspect'], ['PATCH', '/teams/t']] as const) expect(at('vercel', m, p), `${m} ${p}`).toBe('deny')
+    for (const [m, p] of [['POST', '/v13/deployments'], ['POST', '/v2/files'], ['DELETE', '/v13/deployments/d'], ['POST', '/v10/projects/p/promote/d'], ['GET', '/v3/deployments/d/events'], ['GET', '/v1/projects/p/protection-bypass'], ['GET', '/teams/t/members'], ['GET', '/v2/teams/t/members'], ['GET', '/teams/t/spend'], ['POST', '/login/oauth/token/introspect'], ['PATCH', '/teams/t'], ['POST', '/v2/deployments/d/aliases'], ['GET', '/v2/deployments/d/aliases']] as const) expect(at('vercel', m, p), `${m} ${p}`).toBe('deny')
     expect(at('supabase', 'GET', '/v1/projects')).toBe('inject')
     for (const t of ['/repos/a/b/../../gists', '/repos/a/b%2Fc/pulls', '/repos//a/b', '/repos/a/b\\c', '/repos/%2e%2e/x', 'repos/a']) expect(ambiguousTarget(t), t).toBe(true)
     expect(toolDecision(toolPolicy(catalogEntry('vercel')!), { host: 'vercel.com', method: 'GET', target: '/x', scheme: 'https' }).action).toBe('plain')

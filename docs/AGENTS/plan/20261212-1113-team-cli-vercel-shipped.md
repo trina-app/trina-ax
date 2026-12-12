@@ -23,16 +23,15 @@ list), `GET vercel.com /.well-known/openid-configuration` (plain, no header), `P
 In:
 - `shipped: true` for vercel, with v1 read-only subcommands in `argv.ts` (until now vercel had none, so it could never
   run): `whoami`, `list`/`ls` (a project name, `--all`, `--environment`, `--status`, `--meta`, `--limit`, `--next`,
-  `--json`), `inspect <deployment>` (`--wait`, `--timeout`; not `--logs`, not `--json`), `project list|ls` (no `--json`),
-  `domains list|ls`. `--scope <team>` (`-S`) on each, so a token that reaches more than one team can pick one.
+  `--json`), `inspect <deployment>` (not `--logs`, `--json`, `--wait`), `project list|ls` (no `--json`),
+  `domains list|ls`, `teams list|ls` (so the AI can find the slug for `--scope`). `--scope <team>` (`-S`) on each, so a token that reaches more than one team can pick one.
 - The HTTP allowlist cut to reads, like the other three: the deploy, promote, alias and delete rules (written before v1
   was read-only) go; the GET rules narrow to the paths these subcommands read.
 - The admin page's Vercel recipe (Account Settings › Tokens; scope one team; 90 days) with a warning like Supabase's:
   Vercel tokens have no read-only setting.
 - Tests, docs/CONNECTIONS.md, a `changes/` note.
 
-Out: deploys and every other write (they need folder access, a later PR), `vercel logs` and `inspect --logs`, `env ls`,
-`teams ls`.
+Out: deploys and every other write (they need folder access, a later PR), `vercel logs` and `inspect --logs`, `env ls`.
 
 ## Decisions on the allowlist
 
@@ -47,8 +46,10 @@ Out: deploys and every other write (they need folder access, a later PR), `verce
   read commands passed without it. Allowing it would send the real header to a token endpoint no read needs.
 - `vercel.com` stays a plain host (no header): the CLI reads its OpenID configuration there.
 - Second-wall denies added for the reads v1 leaves out, as gh's run logs are denied: build and runtime logs
-  (`/v*/deployments/*/events`, `/v*/projects/*/deployments/*/runtime-logs`), a project's protection-bypass secrets
-  (`/v*/projects/*/protection-bypass`), team members and the team's spend.
+  (`/v*/deployments/*/events`, `/v*/projects/*/deployments/*/runtime-logs`), the protection-bypass endpoint
+  (`/v*/projects/*/protection-bypass`), team members and the team's spend. A project's body (allowed for `project
+  list`) holds its bypass secrets and deploy-hook links too: only the subcommand list (a table, no `--json`) keeps them
+  out, so a later `project inspect` or project JSON needs a new review.
 
 ## Steps
 
@@ -75,7 +76,8 @@ Out: deploys and every other write (they need folder access, a later PR), `verce
 
 Built as planned, plus a decision file ([20261212-team-cli-vercel-shipped](../../decisions/20261212-team-cli-vercel-shipped.md)).
 The spike, rerun on linux/arm64 with the narrowed list and the real token: checks 1-7 pass. Check 3 read `whoami`,
-`ls`, `project ls` and `domains ls`: `GET /v2/user`, `/teams/team_<id>` (now injected), `/v6/deployments`,
+`ls`, `project ls`, `domains ls` and `teams ls`: `GET /v2/user`, `/teams/team_<id>` (now injected), `/v6/deployments`, `/v2/teams`,
 `/v9/projects`, `/v5/domains`. The introspection POST appeared only in check 2 (the canary token, which Vercel refuses),
 as the CLI's source says, and stayed refused. The test account has no deployment, so `inspect` was not run; its paths
-(`/v13/deployments/<id or host>`, `/builds`) come from the CLI's source.
+(`/v13/deployments/<id or host>`, `/builds`) come from the CLI's source. Review: `teams list` added for `--scope`,
+`inspect --wait` and the unused `/aliases` rule dropped.
