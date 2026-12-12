@@ -1,6 +1,6 @@
 // What Admin › Connectors and Settings › Connectors (pages/Connectors.tsx) share, like Claude's Connectors: the
 // title row of Admin's page (the title, the search and Add with its ⌄ menu), which stays at the top while the page
-// scrolls; one line of the connected ones (ConnectorRow); and one row of Discover (DiscoverCard). A listed service's or a
+// scrolls; one line of the connected ones (ConnectorRow); and Discover's grid of tiles (DiscoverGrid). A listed service's or a
 // connection's page is ConnectionPage.tsx.
 import { Check, Loader2, Plus, Search } from 'lucide-react'
 import clsx from 'clsx'
@@ -14,6 +14,7 @@ import { formatDate } from '../../lib/format'
 import { useLocale, useT } from '../../i18n'
 import { ConnectionRow, connectionLogo } from './ConnectionRow'
 import { RoomAppEntry } from './RoomAppEntry'
+import { CatalogPicker, type CatalogItem } from '../catalog/CatalogPicker'
 import { useFreeRoam } from '../../store/demo'
 import { Button, IconButton, StickyHeader, inputCls, useMediaQuery } from '../ui'
 import { SplitAction, type AddMenuItem } from '../PageActions'
@@ -100,28 +101,36 @@ export interface DiscoverItem { id: string; name: string; line: string; logo: st
   /** off, with this short line on its right for everyone (why it cannot be connected now, or "Ask admin to add it") */
   offLine?: string; onOpen: () => void; onAdd: () => void }
 
-/** One Discover row: logo, name, one line, and one + on the right (for one the team has not set up yet: an owner or
- * admin "Set up", a member "Not set up yet" or "Asked"). The row opens its page. `linkState`: the history state "Set up"
- * carries to Admin (opened from the welcome steps: their way back, onboarding/SetupReturn.tsx). */
-export function DiscoverCard({ c, admin, linkState }: { c: DiscoverItem; admin: boolean; linkState?: unknown }) {
+/** Discover (Connectors' and Admin › Connectors'): the shared catalog grid (components/catalog/CatalogPicker.tsx,
+ * docs/decisions/20261212-catalog-picker-grid.md). A tile: logo, name and one line (what it is, or why it cannot be
+ * connected now: "아직 설정 안 됨", "요청 보냄"), and one small control at its right: the + that connects at once, or an
+ * owner's or admin's "Set up" (Admin). The tile opens its page, which has the rest (what it does, "Add to a conversation"
+ * for a service with a conversation app). The page's own search filters the cards. `linkState`: the history state "Set
+ * up" carries to Admin (opened from the welcome steps: their way back, onboarding/SetupReturn.tsx). */
+export function DiscoverGrid({ cards, admin, linkState }: { cards: readonly DiscoverItem[]; admin: boolean; linkState?: unknown }) {
   const t = useT()
-  return (
-    <ConnectionRow testId="connector-card" data={{ 'data-id': c.id, 'data-state': c.state }} className="border-b border-line" onOpen={c.onOpen} openTestId="connector-open"
-      logo={<LogoTile src={c.logo} className={connectionLogo} />} name={c.name} line={c.line}
-      // a listed service with a conversation app (Sentry, Notion, ...): "Add to a conversation" under it
-      children={<RoomAppEntry catalogId={c.id} />}
-      end={c.state === 'off' && c.offLine ? (
-        <span className="max-w-28 text-right text-xs text-faint" data-testid="connector-off">{c.offLine}</span>
-      ) : c.state === 'off' && (!admin || c.noSetUp) ? (
-        <span className="max-w-28 text-right text-xs text-faint" data-testid="connector-off">{t(c.asked ? 'serviceRequest.asked' : c.noSetUp ? 'drive.notReadyShort' : 'gapps.off.notSetUp')}</span>
-      ) : c.state === 'off' ? (
+  const items: CatalogItem[] = cards.map((c) => {
+    const off = c.state === 'off'
+    const offLine = !off ? null : c.offLine ?? (!admin || c.noSetUp ? t(c.asked ? 'serviceRequest.asked' : c.noSetUp ? 'drive.notReadyShort' : 'gapps.off.notSetUp') : null)
+    return {
+      id: c.id,
+      name: c.name,
+      icon: <LogoTile src={c.logo} className="size-7 rounded-lg p-1" />,
+      line: offLine ?? c.line,
+      lineTestId: offLine ? 'connector-off' : undefined,
+      testId: 'connector-open',
+      cardTestId: 'connector-card',
+      cardData: { 'data-id': c.id, 'data-state': c.state },
+      action: off ? (offLine ? undefined : (
         <Link to={c.setUpTo ?? '/admin/connectors'} state={linkState} className="touch-hit rounded-lg px-2 py-1 text-xs font-medium text-muted hover:bg-hover hover:text-ink max-md:inline-flex max-md:min-h-11 max-md:items-center" data-testid="connector-set-up">{t('connectors.setUp')}</Link>
-      ) : (
+      )) : (
         <IconButton label={t('integrations.discover.add', { name: c.name })} className="rounded-full border border-line" onClick={c.onAdd} data-testid="connector-add">
           <Plus size={16} aria-hidden />
         </IconButton>
-      )} />
-  )
+      ),
+    }
+  })
+  return <CatalogPicker testId="connector-list" searchable={false} items={items} searchLabel={t('connectors.discover')} onPick={(id) => cards.find((c) => c.id === id)?.onOpen()} />
 }
 
 /** A service's logo. On white in both themes, like the logo pages of most of them: they are drawn for a light background. */

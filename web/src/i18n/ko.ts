@@ -4407,7 +4407,6 @@ export const ko = {
   "integrations.write.short": "AI가 앱에서 무언가 바꾸기 전에 물을지 정해요.",
   "integrations.field.headerShort": "앱 도움말에 다른 이름이 없으면 그대로 두세요.",
   "integrations.pick.search": "앱 검색",
-  "integrations.pick.label": "앱",
   "integrations.pick.custom": "직접 추가 (주소 입력)",
   "integrations.pick.back": "뒤로",
   "integrations.pick.count": "앱 {n}개",

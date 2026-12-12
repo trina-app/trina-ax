@@ -4363,7 +4363,6 @@ export const ja: Record<MessageKey, string> = {
   "integrations.write.short": "AI がアプリで何かを変える前に確認するかどうかです。",
   "integrations.field.headerShort": "アプリのヘルプに別の名前がない限り、そのままにします。",
   "integrations.pick.search": "アプリを検索",
-  "integrations.pick.label": "アプリ",
   "integrations.pick.custom": "その他のアプリ (アドレスを入力)",
   "integrations.pick.back": "戻る",
   "integrations.pick.count": "{n, plural, one {#件のアプリ} other {#件のアプリ}}",

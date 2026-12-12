@@ -26,7 +26,7 @@ primera tarjeta cambia a medida que avanzan las cosas.
    **Ver un ejemplo** muestra, dentro de la guía, cómo se verán sus mensajes. No se publica nada.
 
 También puede empezar desde **Configuración › Conectores**. Sentry, Notion, Stripe y Atlassian (para Jira) tienen
-**Añadir a una conversación** debajo de su fila. Solo muestra las conversaciones donde usted puede añadir
+**Añadir a una conversación** en su página (y debajo de su fila una vez conectados). Solo muestra las conversaciones donde usted puede añadir
 apps; elija una y se abre con la guía de ese servicio. Si aún no tiene ninguna, empiece una con **Nuevo mensaje**.
 
 ![Añadir una app: sus mensajes aparecen en la conversación para todos los que están en ella; luego Formularios de Google, Otra app, GitHub y Sentry](../../images/room-apps/picker.webp "Añadir una app")

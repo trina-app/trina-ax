@@ -22,7 +22,8 @@ In:
   "다른 서비스 더 보기" fold, the lead line and the email footnote leave the picker (the lead and "필요" are on the
   guide; the email reason is Email's own screen).
 - PR 2: the other catalog pickers the audit found: Admin › Connectors' Add list (IntegrationDialog), Settings and
-  Admin › Connectors' Discover (DiscoverCard), Admin › Plugins' Discover, Team CLI's pick.
+  Admin › Connectors' Discover (DiscoverCard → DiscoverGrid; "Add to a conversation" moves to the service's page),
+  Admin › Plugins' Discover, Team CLI's pick.
 - A guard (`web/test/unit/catalog-picker.test.tsx` CATALOG_PICKERS): each listed picker renders `<CatalogPicker` and
   none of the old row markup.
 

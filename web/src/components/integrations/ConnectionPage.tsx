@@ -30,6 +30,7 @@ import { LocalAppDetails, LocalAppDevices, LocalAppWhere, localAppsBridge } from
 import { localAppLogo, localAppOf } from '../../lib/localApps'
 import { ProgramDetails, ProgramStatus, programNeedsLook } from './ProgramOnServer'
 import { readIntegrations, SHARED, useCachedRead } from '../../store/listCache'
+import { RoomAppEntry } from './RoomAppEntry'
 
 /** Where the page sits: Settings (its h2 under the dialog's title, `inSettings`), Admin (its own way back, `list`). */
 interface Place { list?: { to: string; name: string }; inSettings?: boolean }
@@ -115,8 +116,8 @@ function docsRows(t: ReturnType<typeof useT>, name: string, c: Connector | undef
   }
 }
 
-/** A listed service before it is connected (or connected only as a team template): what it is, the tools it lists on
- * its own page, its links. `actions`: Connect (or Ask admin, or Connected) on the right of the name. */
+/** A listed service before it is connected (or connected only as a team template): what it is, "Add to a conversation"
+ * for one with a conversation app, the tools it lists on its own page, its links. `actions`: Connect (or Ask admin, or Connected) on the right of the name. */
 export function ListedServicePage({ c, actions, status, about, state, ...place }: Place & {
   c: Connector
   actions?: ReactNode
@@ -133,7 +134,9 @@ export function ListedServicePage({ c, actions, status, about, state, ...place }
   return (
     <AppDetail embedded inSettings={place.inSettings} list={place.list} testId="connector-detail" state={state} logo={connectorLogo(c)} name={c.name}
       byLine={t('connectors.byLine', { name: c.name, line: t(`integrations.catalog.${c.id}`) })}
-      actions={actions} status={status} about={about} canChange asks="ask"
+      // a service with a conversation app (Sentry, Notion, …): "Add to a conversation" here, under its header (Discover's
+      // tiles carry no second line: docs/decisions/20261212-catalog-picker-grid.md)
+      actions={actions} status={<>{status}<RoomAppEntry catalogId={c.id} inline /></>} about={about} canChange asks="ask"
       developer={c.name} links={links} more={help}
       tools={shown.map((x) => ({ name: x, title: x, changes: false }))}
       toolsNote={listed.length ? (

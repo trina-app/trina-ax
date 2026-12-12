@@ -4407,7 +4407,6 @@ export const id: Record<MessageKey, string> = {
   "integrations.write.short": "Apakah AI bertanya dulu sebelum mengubah sesuatu di sana.",
   "integrations.field.headerShort": "Biarkan, kecuali bantuan aplikasi menyebut nama lain.",
   "integrations.pick.search": "Cari aplikasi",
-  "integrations.pick.label": "Aplikasi",
   "integrations.pick.custom": "Aplikasi lain (masukkan alamat)",
   "integrations.pick.back": "Kembali",
   "integrations.pick.count": "{n} aplikasi ditemukan",

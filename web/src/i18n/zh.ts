@@ -4358,7 +4358,6 @@ export const zh: Record<MessageKey, string> = {
   "integrations.write.short": "AI在那里做更改前是否先询问。",
   "integrations.field.headerShort": "除非应用的帮助中指定了其他名称，否则保持不变。",
   "integrations.pick.search": "搜索应用",
-  "integrations.pick.label": "应用",
   "integrations.pick.custom": "自定义应用（输入地址）",
   "integrations.pick.back": "返回",
   "integrations.pick.count": "{n, plural, one {找到#个应用} other {找到#个应用}}",

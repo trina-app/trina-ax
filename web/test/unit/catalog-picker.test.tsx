@@ -15,26 +15,50 @@ import { PICKER_GROUPS } from '../../src/lib/roomApps'
 import { useSession } from '../../src/store/session'
 import { installDom, mount, removeDom, type FakeElement } from './dom-host'
 
-/** The catalog pickers: each file, and the function in it that draws the picker. A new catalog picker is added here. */
-export const CATALOG_PICKERS: readonly { file: string; fn: string }[] = [
+/** The catalog pickers: each file, and where the code that draws the picker starts (and, when it is not a whole
+ * function, the text that ends it). A new catalog picker is added here. */
+export const CATALOG_PICKERS: readonly { file: string; fn: string; end?: string }[] = [
   // a room's 앱 추가
   { file: 'components/rooms/apps/AppsDialog.tsx', fn: 'function Picker(' },
+  // Admin › Connectors' Add (the list of apps before a form)
+  { file: 'components/integrations/IntegrationDialog.tsx', fn: 'if (picking) {', end: '// the sign-in note' },
+  // Discover in Settings › Connectors and Admin › Connectors
+  { file: 'components/integrations/ConnectorsView.tsx', fn: 'export function DiscoverGrid(' },
+  // Admin › Plugins' Discover
+  { file: 'pages/admin/Plugins.tsx', fn: 'function DiscoverGrid(' },
+  // Admin › Connectors › a team CLI tool: which tool
+  { file: 'components/integrations/TeamCliAdmin.tsx', fn: '<section aria-label={t(\'teamCli.pick\')}>', end: '</section>' },
+]
+/** The pages that show a Discover section: the section (from its test id to its end) draws the grid and maps no rows
+ * or cards of its own (DiscoverCard, PluginCard, ConnectionRow, ListRow, a `.map(` of any kind) */
+const DISCOVER_PAGES: readonly { file: string; section: string }[] = [
+  { file: 'pages/Connectors.tsx', section: 'data-testid="connector-discover"' },
+  { file: 'pages/admin/Integrations.tsx', section: 'data-testid="connector-discover"' },
+  { file: 'pages/admin/Plugins.tsx', section: 'data-testid="plugins-discover"' },
 ]
 
 const src = (f: string) => readFileSync(join(import.meta.dir, '../../src', f), 'utf8')
-const part = (s: string, from: string) => {
+const part = (s: string, from: string, end = '\n}\n') => {
   const a = s.indexOf(from)
   expect(a).toBeGreaterThan(-1)
-  const b = s.indexOf('\n}\n', a)
+  const b = s.indexOf(end, a)
   return s.slice(a, b < 0 ? undefined : b)
 }
 
 test('every catalog picker\'s code draws the shared CatalogPicker: no rows, headings or "show more" of its own', () => {
-  for (const { file, fn } of CATALOG_PICKERS) {
-    const body = part(src(file), fn)
+  for (const { file, fn, end } of CATALOG_PICKERS) {
+    const body = part(src(file), fn, end)
     expect({ file, uses: body.includes('<CatalogPicker') }).toEqual({ file, uses: true })
     // the tall list it replaced: rows with a second and third line, a heading per group, a "더 보기" fold
     for (const gone of ['<ListRow', '<ConnectionRow', 'GroupHeading', 'showMore', 'needsOf(', '<h3']) expect({ file, gone, found: body.includes(gone) }).toEqual({ file, gone, found: false })
+  }
+})
+
+test('Discover\'s pages draw the shared grid, with no list or cards of their own', () => {
+  for (const { file, section } of DISCOVER_PAGES) {
+    const body = part(src(file), section, '</section>')
+    expect({ file, grid: body.includes('<DiscoverGrid') }).toEqual({ file, grid: true })
+    for (const own of ['.map(', '<DiscoverCard', '<PluginCard', '<ConnectionRow', '<ListRow', 'data-testid="connector-list"']) expect({ file, own, found: body.includes(own) }).toEqual({ file, own, found: false })
   }
 })
 

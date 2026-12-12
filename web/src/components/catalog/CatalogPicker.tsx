@@ -34,11 +34,18 @@ export interface CatalogItem {
   pinned?: boolean
   /** more words the search matches (a service's other names) */
   keywords?: readonly string[]
-  /** a small mark at the tile's top right (연결됨, 팀) */
-  badge?: ReactNode
+  /** the line's test id (a state said in the line: "아직 설정 안 됨") */
+  lineTestId?: string
+  /** one small control at the tile's right, beside its button (a page's + that connects at once, "설정"): never a
+   * second line */
+  action?: ReactNode
   disabled?: boolean
+  /** the tile's button */
   testId?: string
   data?: Record<`data-${string}`, string | undefined>
+  /** the tile itself (its <li>): a test id and data-* */
+  cardTestId?: string
+  cardData?: Record<`data-${string}`, string | undefined>
 }
 
 /** Where the picker was left, kept by its owner across screens (an item's guide and Back must not lose it; QA TC-2386):
@@ -52,12 +59,20 @@ export interface CatalogCategory {
   inAll?: boolean
 }
 
-export function CatalogPicker({ items, categories = [], onPick, searchLabel, lead, footer, fixed = false, startCategory, memory, testId = 'catalog' }: {
+export function CatalogPicker({ items, categories = [], onPick, searchLabel, searchable = true, countLabel, focusSearch, selected, lead, footer, fixed = false, startCategory, memory, testId = 'catalog' }: {
   items: readonly CatalogItem[]
   categories?: readonly CatalogCategory[]
   onPick: (id: string) => void
   /** the search field's label and placeholder ("서비스 검색") */
   searchLabel: string
+  /** false: the page's own search field filters the items (Connectors' title row), none of its own */
+  searchable?: boolean
+  /** what a search found, said to a screen reader once the typing pauses ("앱 3개") */
+  countLabel?: (n: number) => string
+  /** the dialog opens with the keyboard in the search field */
+  focusSearch?: boolean
+  /** a choice inside a form (one of a few tools): the chosen tile, marked (aria-pressed) */
+  selected?: string | null
   /** one short line above the grid, only when it is needed to choose */
   lead?: ReactNode
   /** one line under the grid (how many more may be added) */
@@ -110,10 +125,11 @@ export function CatalogPicker({ items, categories = [], onPick, searchLabel, lea
   return (
     <div className={clsx('@container flex min-h-0 flex-col', fixed && 'h-[min(29rem,calc(var(--app-h,100dvh)-9rem))]')} data-testid={testId} data-catalog-picker="">
       {lead && <div className="shrink-0 pb-3 text-sm text-muted">{lead}</div>}
-      {items.length > SEARCH_FROM && (
+      {searchable && items.length > SEARCH_FROM && (
         // its own box: the field grows sideways only (SearchBox fills a row on a phone)
-        <div className="flex shrink-0"><SearchBox value={q} onChange={setQ} label={searchLabel} testId={`${testId}-search`} className="w-full" /></div>
+        <div className="flex shrink-0"><SearchBox value={q} onChange={setQ} label={searchLabel} testId={`${testId}-search`} autoFocus={focusSearch} className="w-full" /></div>
       )}
+      {countLabel && <p className="sr-only" role="status" aria-live="polite" data-testid={`${testId}-count`}>{query ? countLabel(body.length) : ''}</p>}
       {chips.length > 1 && (
         <div ref={chipRow} role="group" aria-label={t('catalog.categories')} aria-controls={gridId} className={clsx('scroll-thin edge-fade -mx-1 flex shrink-0 gap-1.5 overflow-x-auto px-1 pt-3 pb-1', searching && 'opacity-50')} data-testid={`${testId}-chips`}>
           {[{ id: 'all', label: t('catalog.all') }, ...chips].map((c) => {
@@ -139,24 +155,27 @@ export function CatalogPicker({ items, categories = [], onPick, searchLabel, lea
         {shown.length > 0 && (
           <ul className="grid grid-cols-2 gap-2 @sm:grid-cols-3 @2xl:grid-cols-4" data-testid={`${testId}-grid`}>
             {shown.map((it) => (
-              <li key={it.id} className="min-w-0">
+              <li key={it.id} className="relative min-w-0" data-testid={it.cardTestId} {...it.cardData}>
                 <button
                   type="button"
                   onClick={() => onPick(it.id)}
                   disabled={it.disabled}
+                  aria-pressed={selected === undefined ? undefined : selected === it.id}
                   title={it.line ? `${it.name} · ${it.line}` : it.name}
-                  className="relative flex h-full min-h-16 w-full min-w-0 items-center gap-2 rounded-xl border border-line bg-surface px-2.5 py-2.5 text-left hover:border-line-strong hover:bg-hover focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-surface"
+                  className={clsx('flex h-full min-h-16 w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2.5 text-left hover:bg-hover focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-surface', selected === it.id ? 'border-accent bg-accent-soft' : 'border-line bg-surface hover:border-line-strong', it.action && 'pr-12 max-md:pr-14 @max-sm:flex-col @max-sm:items-start @max-sm:pr-2.5')}
                   data-testid={it.testId ?? `${testId}-tile`}
                   data-id={it.id}
                   {...it.data}
                 >
                   <span aria-hidden className="flex size-7 shrink-0 items-center justify-center">{it.icon}</span>
-                  <span className="min-w-0 flex-1">
+                  <span className={clsx('min-w-0 flex-1', it.action && '@max-sm:w-full')}>
                     <span className="block truncate text-sm font-medium text-ink">{it.name}</span>
-                    {it.line && <span className="block truncate text-xs text-faint">{it.line}</span>}
+                    {it.line && <span className="block truncate text-xs text-faint" data-testid={it.lineTestId}>{it.line}</span>}
                   </span>
-                  {it.badge && <span className="absolute top-1.5 right-1.5 flex">{it.badge}</span>}
                 </button>
+                {/* a narrow grid (a phone's two columns): the control at the tile's top right, the name and line under the
+                    mark on the whole width; a wider one: at its right, the words before it */}
+                {it.action && <span className="absolute flex items-center @sm:inset-y-0 @sm:right-1.5 @max-sm:top-1 @max-sm:right-1">{it.action}</span>}
               </li>
             ))}
           </ul>

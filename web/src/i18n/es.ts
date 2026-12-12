@@ -4363,7 +4363,6 @@ export const es: Record<MessageKey, string> = {
   "integrations.write.short": "Si la IA pregunta antes de cambiar algo allí.",
   "integrations.field.headerShort": "Déjelo así salvo que la ayuda de la app indique otro.",
   "integrations.pick.search": "Buscar apps",
-  "integrations.pick.label": "Apps",
   "integrations.pick.custom": "Otra app (introducir una dirección)",
   "integrations.pick.back": "Atrás",
   "integrations.pick.count": "{n, plural, one {# app encontrada} other {# apps encontradas}}",

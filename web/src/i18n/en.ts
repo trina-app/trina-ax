@@ -4409,7 +4409,6 @@ export const en: Record<MessageKey, string> = {
   "integrations.write.short": "Whether the AI asks before it changes something there.",
   "integrations.field.headerShort": "Leave it unless the app's help names another.",
   "integrations.pick.search": "Search apps",
-  "integrations.pick.label": "Apps",
   "integrations.pick.custom": "Custom app (enter an address)",
   "integrations.pick.back": "Back",
   "integrations.pick.count": "{n, plural, one {# app found} other {# apps found}}",
