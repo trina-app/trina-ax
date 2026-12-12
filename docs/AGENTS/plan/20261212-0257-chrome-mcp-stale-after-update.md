@@ -6,7 +6,8 @@
 - Where: `chrome-extension/local/src/` (the local program, `trina-chrome mcp`). Why: the local program's MCP server is
   where an AI session meets <app> in Chrome (see docs/REPOSITORY-RULES.md)
 - Version impact: patch: the local program tells the AI something new in a tool result; no tool, input or protocol
-  changes. Versions are bumped only by the chrome release step (docs/RELEASE-CI.md section 16), not in this PR.
+  changes. No bump in this PR: the local program is not in the extension zip's fingerprint (`bun run chrome:check`
+  passes), so it ships with the next chrome-v release's version (docs/RELEASE-CI.md "Chrome extension releases").
 
 ## Goal
 
