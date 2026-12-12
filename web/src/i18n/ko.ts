@@ -4269,7 +4269,7 @@ export const ko = {
   'audit.act.remote_mcp.disconnected': '외부 앱 연결 해제',
   'audit.act.remote_mcp.tool': '외부 앱 도구 사용',
   'audit.act.remote_mcp.upload': '외부 앱 업로드 링크로 파일 올림',
-  'audit.act.remote_mcp.download': '외부 앱 다운로드 링크로 파일 다운로드함',
+  'audit.act.remote_mcp.download': '외부 앱 다운로드 링크로 파일을 받음',
   'audit.act.remote_mcp.scope_dropped': '외부 앱 연결의 부서 관리 권한을 거뒀어요',
   "audit.act.remote_mcp.browser": "AI 앱이 브라우저 프로필을 사용함",
   "audit.act.remote_mcp.browser_ask": "AI 앱의 브라우저 질문에 답함",

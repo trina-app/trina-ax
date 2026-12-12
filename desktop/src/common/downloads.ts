@@ -120,24 +120,31 @@ export function runsCode(raw: unknown): boolean {
 /**
  * The types the done notice may open with **열기** (docs/decisions/20261212-download-progress.md): documents, plain
  * text, pictures, sound and video that the computer's usual app shows without running anything. An allowlist, not the
- * opposite of runsCode: no macro formats (docm, xlsm), no html/svg (a browser runs their scripts), no archives, and
- * nothing unknown. Anything else gets only "Show in folder".
+ * opposite of runsCode: no format that can carry macros (docm, xlsm, pptm, and the older binary doc, xls, ppt, hwp; the
+ * OpenDocument odt, ods, odp hold Basic macros too), no html/svg (a browser runs their scripts), no archives, nothing
+ * unknown. docx, xlsx, pptx and hwpx are XML packages without them. Anything else gets only "Show in folder".
  */
 const OPENS_SAFELY = new Set([
   'pdf',
-  'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp',
-  'hwp', 'hwpx',
+  'docx', 'xlsx', 'pptx',
+  'hwpx',
   'txt', 'csv', 'md',
   'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'heic',
   'mp3', 'm4a', 'wav', 'aac', 'ogg', 'flac',
   'mp4', 'mov', 'm4v', 'webm',
 ])
+/** Plain text: no 열기 on Linux, where no downloaded mark is written and xdg-open guesses the app from the content (a
+ * script saved as .txt could be handed to something that runs it). */
+const TEXT = new Set(['txt', 'csv', 'md'])
 
-/** The saved file may be opened from the notice: its last extension, once the name is cleaned, is on the allowlist. */
-export function opensSafely(raw: unknown): boolean {
+/** The saved file may be opened from the notice: its last extension, once the name is cleaned, is on the allowlist
+ * (on Linux, not a plain text one). */
+export function opensSafely(raw: unknown, platform: NodeJS.Platform = process.platform): boolean {
   const name = safeDownloadName(raw)
   const dot = name.lastIndexOf('.')
-  return dot > 0 && OPENS_SAFELY.has(name.slice(dot + 1).toLowerCase())
+  if (dot <= 0) return false
+  const ext = name.slice(dot + 1).toLowerCase()
+  return OPENS_SAFELY.has(ext) && !(platform === 'linux' && TEXT.has(ext))
 }
 
 /** Direct saves one page may make in a row; more within the window use the save window again. */

@@ -150,9 +150,11 @@ Words with 받다 alone (올리거나 받지, 받음) mean receive and stay.
     menu) uses the item's own name and size.
   - `cancel(id)`: `item.cancel()` on a running direct download of that number.
   - **열기** (`open(id)`), the safe way:
-    - only for an allowlist of types: pdf; doc/docx/xls/xlsx/ppt/pptx/odt/ods/odp; hwp/hwpx; txt/csv/md;
+    - only for an allowlist of types: pdf; docx/xlsx/pptx; hwpx; txt/csv/md (not on Linux);
       png/jpg/jpeg/gif/webp/bmp/heic; mp3/m4a/wav/aac/ogg/flac; mp4/mov/m4v/webm. Everything else gets only 폴더에서 보기
-      (no macro formats, no html/svg, nothing that runs).
+      (no format that can carry macros: docm, doc, xls, ppt, hwp, odt, ods, odp; no html/svg, nothing that runs).
+    - only for the page that started it (its webContents id), before that page loaded another page; the same for
+      취소 and 폴더에서 보기 (code review of #1426).
     - only when the downloaded mark was written (Mac quarantine, Windows Zone.Identifier); a failed mark means no
       열기. Linux has no mark: 열기 only for the allowlisted types, as everywhere.
     - only after a real click: the main process takes `open` only within 2 s of a real mouse press or key on the

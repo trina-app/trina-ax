@@ -244,3 +244,25 @@ test('a blob or data address is saved at once: no running notice', async () => {
   await wait()
   expect(toasts()).toEqual([])
 })
+
+test('two downloads of one name are two notices (a grouped toast never folds into another)', async () => {
+  const f = fakeBridge()
+  f.init()
+  f.start({ id: 1, url: 'https://team.example/a', name: 'a.pdf', total: 0, direct: true })
+  f.start({ id: 2, url: 'https://team.example/a', name: 'a.pdf', total: 0, direct: true })
+  await wait()
+  expect(toasts().length).toBe(2)
+  expect(toasts().every((x) => !x.count)).toBe(true)
+})
+
+test('many other notices never push a running download out (it would count as closed by the person)', async () => {
+  const f = fakeBridge()
+  f.init()
+  f.start({ id: 1, url: 'https://team.example/a', name: 'a.pdf', total: 100, direct: true })
+  await wait()
+  for (let i = 0; i < 8; i++) useUi.getState().toast({ level: 'info', text: `notice ${i}` })
+  expect(toasts().length).toBe(5)
+  expect(toasts()[0]!.progress).toBeDefined()
+  f.moved({ id: 1, received: 40, total: 100 })
+  expect(toasts()[0]!.progress).toEqual({ done: 40, total: 100 })
+})

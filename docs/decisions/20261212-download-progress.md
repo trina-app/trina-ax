@@ -21,17 +21,28 @@
   the app does not start within 30 s, or one that takes the save window, loses its notice quietly. The running
   downloads also show on the Windows taskbar and the Mac Dock (the window that owns the team page's view; Linux only on
   docks with the Unity launcher API); cleared at the end and when the window closes.
-- **열기 on the done notice**, beside 폴더에서 보기, only when all hold: the type is on an allowlist (pdf, office, hwp/hwpx,
-  txt/csv/md, raster pictures, sound, video; `opensSafely`, never the block list `runsCode`); the downloaded mark was
-  written (Mac quarantine, Windows Zone.Identifier; Linux has none, so the type alone); the main process saw a real
-  mouse press or key on the team page within 2 s (`before-mouse-event`/`before-input-event`, which no page script makes);
-  it was not opened from the notice before; the file still has the size and modified time it had when saved.
+- **열기 on the done notice**, beside 폴더에서 보기, only when all hold:
+  - the type is on an allowlist (`opensSafely`, never the block list `runsCode`): pdf; docx, xlsx, pptx, hwpx; txt,
+    csv, md; raster pictures; sound; video. Formats that can carry macros are left out: docm/xlsm/pptm, the older binary
+    doc, xls, ppt and hwp, and the OpenDocument odt, ods, odp (Basic macros); docx/xlsx/pptx/hwpx are XML packages
+    without them.
+  - the downloaded mark was written (Mac quarantine, Windows Zone.Identifier). Linux has none, so the type alone, and
+    there not plain text (txt, csv, md): xdg-open guesses the app from the content.
+  - the main process saw a real mouse press or key on the team page within 2 s (`before-mouse-event` /
+    `before-input-event`, which no page script makes). Any keyDown on the team page refreshes those 2 s, typing in a
+    field too; the window is short, and a press on the notice itself is the usual one.
+  - the page asking is the page that started the download (its webContents id), and it has not loaded another page
+    since (a reload, a team switch): its numbers count up from 1 per window, so another team's page would otherwise
+    reach them. The same holds for 취소 and 폴더에서 보기.
+  - it was not opened from the notice before, and the file still has the size and modified time it had when saved.
 - **Phone app** (`web/src/lib/mobile.ts` `downloadToApp`, every way in): the same notice while it fetches, with 취소;
   the stripe while the file goes to the app; gone when the share sheet opens. One at a time: a second one says "다른
   파일을 다운로드하고 있어요. 끝난 뒤 다시 해 주세요." and does not start. Over 50 MB by Content-Length is refused before
   any byte; the page's size never refuses. No change in the phone app itself.
 - **Browser:** `<a download>` is the browser's own (its bar shows size, %, done, open, folder). The one download the
   page fetches itself, a document export (`pages/ArtifactView.tsx`), shows the notice there too.
+- **Toasts:** a grouped toast (a running download) never folds into another, and the five-on-screen limit drops the
+  oldest other notice first, so a running notice never leaves the list unless the person closes it.
 - **Left out:** a Drive folder as a zip (a later feature; the stripe state covers a streamed zip), the chunk % on the
   phone (a second bar to 100 % reads as a restart), the Mac App Store build (no downloads bridge: the save window).
 - **Tests:** tests/unit/e-desktop-downloads.test.ts, web/test/unit/desktop-downloads.test.ts, web/test/unit/mobile.test.ts,

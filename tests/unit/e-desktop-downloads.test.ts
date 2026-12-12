@@ -283,10 +283,10 @@ describe('DirectDownloads: every finished download is marked, the save window\'s
 
 describe('opensSafely: the types 열기 may open (an allowlist)', () => {
   test('documents, text, pictures, sound and video', () => {
-    for (const n of ['a.pdf', 'b.DOCX', 'c.xlsx', 'd.pptx', 'e.hwp', 'f.hwpx', 'g.txt', 'h.csv', 'i.md', 'j.png', 'k.JPG', 'l.heic', 'm.mp3', 'n.m4a', 'o.mp4', 'p.mov', 'q.webm']) expect(opensSafely(n)).toBe(true)
+    for (const n of ['a.pdf', 'b.DOCX', 'c.xlsx', 'd.pptx', 'f.hwpx', 'g.txt', 'h.csv', 'i.md', 'j.png', 'k.JPG', 'l.heic', 'm.mp3', 'n.m4a', 'o.mp4', 'p.mov', 'q.webm']) expect(opensSafely(n)).toBe(true)
   })
   test('anything else, macro formats and web pages included, gets only Show in folder', () => {
-    for (const n of ['a.exe', 'b.docm', 'c.xlsm', 'd.html', 'e.svg', 'f.zip', 'g.dmg', 'h.js', 'i', 'pdf', 'j.pdf.exe', 'k.unknown', '.pdf']) expect(opensSafely(n)).toBe(false)
+    for (const n of ['a.exe', 'b.docm', 'c.xlsm', 'a.doc', 'a.xls', 'a.ppt', 'a.hwp', 'a.odt', 'a.ods', 'a.odp', 'a.pptm', 'd.html', 'e.svg', 'f.zip', 'g.dmg', 'h.js', 'i', 'pdf', 'j.pdf.exe', 'k.unknown', '.pdf']) expect(opensSafely(n)).toBe(false)
   })
 })
 
@@ -317,9 +317,20 @@ describe('DirectDownloads: progress, 취소 and 열기 (docs/decisions/20261212-
       finish: async (state: string) => { for (const h of on.done ?? []) await h({}, state) },
     }
   }
+  let pages = 100
   function page() {
     const sent: [string, any][] = []
-    return { sent, isDestroyed: () => false, getURL: () => 'https://team.example/rooms/2', on: () => {}, send: (ch: string, v: unknown) => sent.push([ch, v]) }
+    const handlers: Record<string, Handler[]> = {}
+    return {
+      id: pages++,
+      sent,
+      isDestroyed: () => false,
+      getURL: () => 'https://team.example/rooms/2',
+      on: (ev: string, h: Handler) => { (handlers[ev] ??= []).push(h) },
+      send: (ch: string, v: unknown) => sent.push([ch, v]),
+      /** the page loads another page (a reload, a team switch) */
+      navigate: () => { for (const h of handlers['did-navigate'] ?? []) h() },
+    }
   }
   function setup(o: { platform?: NodeJS.Platform; markOk?: boolean; input?: number } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'dl-progress-'))
@@ -400,8 +411,8 @@ describe('DirectDownloads: progress, 취소 and 열기 (docs/decisions/20261212-
     const t = setup()
     const it = item('big.pdf', { total: 100 })
     t.start(it)
-    t.dd.cancel(1)
-    t.dd.cancel(99)
+    t.dd.cancel(1, t.wc.id)
+    t.dd.cancel(99, t.wc.id)
     expect(it.cancelled).toBe(1)
     await it.finish('cancelled')
     expect(of(t.wc.sent, 'bridge:download-progress')).toEqual([{ id: 1, received: 0, total: 0, cancelled: true }])
@@ -436,7 +447,7 @@ describe('DirectDownloads: progress, 취소 and 열기 (docs/decisions/20261212-
     const f = setup({ markOk: false })
     expect(await saved(f, 'report.pdf')).toEqual({ id: 1, name: 'report.pdf', ok: true })
     f.press()
-    expect(f.dd.open(1)).toBe(false)
+    expect(f.dd.open(1, f.wc.id)).toBe(false)
     expect(f.opened).toEqual([])
     f.done()
   })
@@ -444,19 +455,57 @@ describe('DirectDownloads: progress, 취소 and 열기 (docs/decisions/20261212-
     const t = setup({ platform: 'linux', markOk: false })
     expect(await saved(t, 'photo.png')).toEqual({ id: 1, name: 'photo.png', ok: true, open: true })
     expect(await saved(t, 'page.html')).toEqual({ id: 2, name: 'page.html', ok: true })
+    // plain text on Linux: xdg-open guesses the app from the content, and no mark asks first
+    expect(await saved(t, 'notes.txt')).toEqual({ id: 3, name: 'notes.txt', ok: true })
+    t.done()
+    expect(opensSafely('notes.txt', 'darwin')).toBe(true)
+    expect(opensSafely('notes.txt', 'linux')).toBe(false)
+  })
+  test('another page (another team, after a switch) cannot show, open or cancel a download by its number', async () => {
+    const t = setup()
+    const other = page()
+    t.dd.pageReady(other as any)
+    t.dd.pageProgressReady(other as any)
+    const running = item('big.pdf', { total: 100 })
+    t.start(running)
+    t.dd.cancel(1, other.id)
+    expect(running.cancelled).toBe(0)
+    await saved(t, 'report.pdf')
+    t.press()
+    expect(t.dd.open(2, other.id)).toBe(false)
+    expect(t.opened).toEqual([])
+    expect(t.dd.open(2, t.wc.id)).toBe(true)
+    t.done()
+  })
+  test('the page that started it loads another page (reload, team switch): its numbers are no one\'s any more', async () => {
+    const t = setup()
+    const running = item('big.pdf', { total: 100 })
+    t.start(running)
+    await saved(t, 'report.pdf')
+    t.wc.navigate()
+    t.dd.pageReady(t.wc as any)
+    t.dd.cancel(1, t.wc.id)
+    expect(running.cancelled).toBe(0)
+    t.press()
+    expect(t.dd.open(2, t.wc.id)).toBe(false)
+    expect(t.opened).toEqual([])
+    // a download it starts after the load is its own again
+    await saved(t, 'next.pdf')
+    t.press()
+    expect(t.dd.open(3, t.wc.id)).toBe(true)
     t.done()
   })
   test('open needs a real press on the page just now, and opens once', async () => {
     const t = setup()
     await saved(t, 'report.pdf')
-    expect(t.dd.open(1)).toBe(false) // no press ever
+    expect(t.dd.open(1, t.wc.id)).toBe(false) // no press ever
     t.press()
     t.tick(2500)
-    expect(t.dd.open(1)).toBe(false) // too long ago
+    expect(t.dd.open(1, t.wc.id)).toBe(false) // too long ago
     t.press()
-    expect(t.dd.open(1)).toBe(true)
+    expect(t.dd.open(1, t.wc.id)).toBe(true)
     t.press()
-    expect(t.dd.open(1)).toBe(false) // once
+    expect(t.dd.open(1, t.wc.id)).toBe(false) // once
     expect(t.opened).toEqual([join(t.dir, 'report.pdf')])
     t.done()
   })
@@ -465,12 +514,12 @@ describe('DirectDownloads: progress, 취소 and 열기 (docs/decisions/20261212-
     await saved(t, 'archive.zip')
     await saved(t, 'report.pdf')
     t.press()
-    expect(t.dd.open(1)).toBe(false)
-    expect(t.dd.open(42)).toBe(false)
+    expect(t.dd.open(1, t.wc.id)).toBe(false)
+    expect(t.dd.open(42, t.wc.id)).toBe(false)
     t.write('report.pdf', 'something else, longer')
-    expect(t.dd.open(2)).toBe(false)
+    expect(t.dd.open(2, t.wc.id)).toBe(false)
     rmSync(join(t.dir, 'report.pdf'))
-    expect(t.dd.open(2)).toBe(false)
+    expect(t.dd.open(2, t.wc.id)).toBe(false)
     expect(t.opened).toEqual([])
     t.done()
   })

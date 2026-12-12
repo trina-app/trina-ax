@@ -57,7 +57,8 @@ const timers = new Map<number, ReturnType<typeof setTimeout>>()
  * composer on a phone (audit 2026-12-02 A1). */
 /** a toast with an action (an Undo of one change) folds only when it says so (`fold`): two "Moved" toasts each undo
  * their own move, so neither may take the other's place; a server notice's action opens the newest of the same thing */
-const sameNotice = (a: Omit<Toast, 'id'>, b: Omit<Toast, 'id'>) => (!b.action || !!b.fold) && (!a.action || !!a.fold) && a.level === b.level && a.text === b.text && (a.detail ?? '') === (b.detail ?? '')
+/** a toast with a group (a download's running notice) is one of a kind: never folded into or with another */
+const sameNotice = (a: Omit<Toast, 'id'>, b: Omit<Toast, 'id'>) => !a.group && !b.group && (!b.action || !!b.fold) && (!a.action || !!a.fold) && a.level === b.level && a.text === b.text && (a.detail ?? '') === (b.detail ?? '')
 /** Toasts a screen holds back while it is on screen (holdToasts): each match is asked before a toast shows. */
 const holds = new Set<(t: Omit<Toast, 'id'>) => boolean>()
 /**
@@ -68,6 +69,16 @@ const holds = new Set<(t: Omit<Toast, 'id'>) => boolean>()
 export function holdToasts(match: (t: Omit<Toast, 'id'>) => boolean): () => void {
   holds.add(match)
   return () => { holds.delete(match) }
+}
+/** At most five on screen: the oldest go first, but never a download's running notice (Toast.progress) while another can
+ * go: it is sticky, and a notice that left the list counts as closed by the person (lib/downloadNotice.ts). */
+function keepFive(list: Toast[]): Toast[] {
+  const out = [...list]
+  while (out.length > 4) {
+    const i = out.findIndex((x) => !x.progress)
+    out.splice(i >= 0 ? i : 0, 1)
+  }
+  return out
 }
 export const useUi = create<UiState>((set, get) => {
   /** a toast that is not sticky goes after its time (default 4.5 s, 8 s for errors), counted from its last repeat */
@@ -105,7 +116,7 @@ export const useUi = create<UiState>((set, get) => {
         later(folded)
         return same.id
       }
-      set((s) => ({ toasts: [...s.toasts.slice(-4), { ...t, id }] }))
+      set((s) => ({ toasts: [...keepFive(s.toasts), { ...t, id }] }))
       later({ ...t, id })
       return id
     },

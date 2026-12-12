@@ -80,8 +80,10 @@ const stampOf = (path: string): FileStamp | null => {
   }
 }
 
-interface Saved { path: string; stamp: FileStamp | null; open: boolean; opened: boolean }
-interface Running { item: Electron.DownloadItem; received: number; total: number }
+/** `owner`: the id of the page (webContents) that started it, null once that page loaded another page (a reload, a
+ * team switch): only that page, before it navigates, may show, open or cancel it by its number */
+interface Saved { path: string; stamp: FileStamp | null; open: boolean; opened: boolean; owner: number | null }
+interface Running { item: Electron.DownloadItem; received: number; total: number; owner: number | null }
 
 export class DirectDownloads {
   /** paths downloads are on their way to (lower case: the Mac's and Windows' folders do not tell case apart) */
@@ -119,9 +121,13 @@ export class DirectDownloads {
   private watch(wc: WebContents) {
     if (this.watched.has(wc)) return
     this.watched.add(wc)
+    const id = wc.id
     wc.on('did-navigate', () => {
       this.ready.delete(wc)
       this.progressReady.delete(wc)
+      // the page that knew these numbers is gone: the next page (another team's, too) may not show, open or cancel them
+      for (const s of this.saved.values()) if (s.owner === id) s.owner = null
+      for (const r of this.running.values()) if (r.owner === id) r.owner = null
     })
   }
 
@@ -180,8 +186,8 @@ export class DirectDownloads {
         if (outcome === 'saved') {
           const stamp = (this.o.stamp ?? stampOf)(at)
           // 열기: an allowed type, and the mark is there (Linux has no mark: the type alone)
-          open = !!stamp && opensSafely(basename(at)) && (marked || (this.o.platform ?? process.platform) === 'linux')
-          this.saved.set(id, { path: at, stamp, open, opened: false })
+          open = !!stamp && opensSafely(basename(at), this.o.platform ?? process.platform) && (marked || (this.o.platform ?? process.platform) === 'linux')
+          this.saved.set(id, { path: at, stamp, open, opened: false, owner: wc.isDestroyed() ? null : wc.id })
           for (const old of this.saved.keys()) {
             if (this.saved.size <= REMEMBERED) break
             this.saved.delete(old)
@@ -221,7 +227,7 @@ export class DirectDownloads {
       item.setSavePath(path)
       const id = this.next++
       direct = { id, key, picked: path }
-      const run: Running = { item, received: 0, total: total() }
+      const run: Running = { item, received: 0, total: total(), owner: wc.id }
       this.running.set(id, run)
       if (tells()) wc.send('bridge:download-start', { id, url: asked, name: basename(path), total: run.total, direct: true } satisfies DownloadStart)
       this.bar()
@@ -258,23 +264,27 @@ export class DirectDownloads {
     set(Math.min(1, received / total))
   }
 
-  /** 취소 on the page's notice: a running direct download of that number stops (the notice says nothing more). */
-  cancel(id: number) {
+  /** 취소 on the page's notice: a running direct download of that number stops (the notice says nothing more); only
+   * for the page that started it (`from`: its webContents id), before it navigated. */
+  cancel(id: number, from: number) {
+    const r = this.running.get(id)
+    if (!r || r.owner === null || r.owner !== from) return
     try {
-      this.running.get(id)?.item.cancel()
+      r.item.cancel()
     } catch (err) {
       debug('downloads cancel', err)
     }
   }
 
   /**
-   * 열기 on the page's notice: the saved file opens in the computer's app for it, only when it may be offered (an
+   * 열기 on the page's notice (`from`: the asking page's webContents id; only the page that started it, before it
+   * navigated): the saved file opens in the computer's app for it, only when it may be offered (an
    * allowed type, marked), the person really pressed the mouse or a key on the team page just now, it was not opened
    * from the notice before, and it is still the file that was saved. True when it opened.
    */
-  open(id: number): boolean {
+  open(id: number, from: number): boolean {
     const s = this.saved.get(id)
-    if (!s || !s.open || s.opened || !s.stamp) return false
+    if (!s || s.owner === null || s.owner !== from || !s.open || s.opened || !s.stamp) return false
     const at = this.o.lastInput?.() ?? 0
     if (!at || this.now() - at > PERSON_INPUT_MS) return false
     const now = (this.o.stamp ?? stampOf)(s.path)
@@ -293,10 +303,12 @@ export class DirectDownloads {
     this.o.progressBar?.(-1)
   }
 
-  /** "Show in folder" on the page's notice: the file in its folder, or the Downloads folder when it was moved since. */
-  show(id: number) {
-    const path = this.saved.get(id)?.path
-    if (!path) return
+  /** "Show in folder" on the page's notice: the file in its folder, or the Downloads folder when it was moved since; only
+   * for the page that started it (`from`), before it navigated. */
+  show(id: number, from: number) {
+    const s = this.saved.get(id)
+    if (!s || s.owner === null || s.owner !== from) return
+    const path = s.path
     if (existsSync(path)) electron().shell.showItemInFolder(path)
     else {
       try {
