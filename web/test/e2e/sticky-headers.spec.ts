@@ -55,7 +55,8 @@ for (const [name, size] of [['wide', WIDE], ['phone', PHONE]] as const) {
       const surface = page.locator('body')
       expect(await header.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await surface.evaluate((el) => getComputedStyle(el).backgroundColor))
       // a control that gets focus near the top scrolls into view below the row, not under it
-      const first = page.getByTestId('connector-add').first()
+      // (a phone's Discover tiles have no + of their own: the tile itself; docs/decisions/20261212-catalog-picker-grid.md)
+      const first = page.getByTestId(name === 'phone' ? 'connector-open' : 'connector-add').first()
       await first.evaluate((el) => (el as HTMLElement).focus())
       await expect(first).toBeFocused()
       await expect.poll(async () => (await first.boundingBox())!.y - ((await header.boundingBox())!.y + (await header.boundingBox())!.height)).toBeGreaterThanOrEqual(0)
@@ -69,6 +70,8 @@ test("a phone's Settings › Connectors scrolls its description, search and 'Add
   await page.goto('/settings/connectors')
   const header = page.getByTestId('connectors-header')
   await expect(page.getByTestId('connector-card').first()).toBeVisible()
+  // every Discover tile, so the page is long enough to scroll (two tiles a row on a phone)
+  if (await page.getByTestId('connector-show-all').count()) await page.getByTestId('connector-show-all').click()
   const box = scroller(page.getByTestId('connector-card').first())
   await box.evaluate((el) => el.scrollTo(0, el.scrollHeight))
   await expect.poll(() => box.evaluate((el) => el.scrollTop)).toBeGreaterThan(40)

@@ -1,6 +1,6 @@
 // Admin > Plugins (docs/PLUGINS.md), laid out like Connected apps (components/integrations/ConnectorsView.tsx): the
 // title row (search, Install from file), "Installed" as cards (not shown while nothing is installed), "Discover" with
-// the official list as cards, and a plugin's page in place of both (what it is, what it will do, the details). Installing
+// the official list as a grid of tiles (DiscoverGrid), and a plugin's page in place of both (what it is, what it will do, the details). Installing
 // always goes through the permission prompt: the server checks the package first (official pin or signature, files,
 // platform) and the admin approves exactly the digest and permissions shown. Optional permissions start ticked (as in
 // Claude Code) and the prompt says so. Stage 1 turns plugins on for the whole company only. On a phone a plugin's page
@@ -23,6 +23,7 @@ import { Tooltip } from '../../components/Tooltip'
 import { CardMenu } from '../../components/integrations/AppConnectorCard'
 import { Loadable, useLoad } from './common'
 import { useAdminBar, useUpTo } from './phoneBar'
+import { CatalogPicker, type CatalogItem } from '../../components/catalog/CatalogPicker'
 
 type T = ReturnType<typeof useT>
 
@@ -200,11 +201,12 @@ export function PluginMeta({ text, license }: { text: string; license: string })
 /** A plugin has no logo of its own: a tile with the icon of what it is (a file preview, skills, a program…), the size
  * and corner of a connector's logo tile. */
 const KIND_ICONS: [PluginKind, LucideIcon][] = [['preview', FileText], ['skill-pack', BookOpen], ['connector-preset', Cable], ['region-pack', Globe], ['locale-pack', Languages], ['native-tool', Cpu]]
-function PluginTile({ kinds, big }: { kinds: PluginKind[]; big?: boolean }) {
+/** `small`: a catalog tile's mark (CatalogPicker) */
+function PluginTile({ kinds, big, small }: { kinds: PluginKind[]; big?: boolean; small?: boolean }) {
   const Icon = KIND_ICONS.find(([k]) => kinds.includes(k))?.[1] ?? Puzzle
   return (
-    <span className={`flex shrink-0 items-center justify-center border border-line bg-surface text-ink ${big ? 'size-16 rounded-xl' : 'size-11 rounded-lg'}`} data-testid="plugin-tile">
-      <Icon size={big ? 28 : 20} strokeWidth={1.75} aria-hidden />
+    <span className={`flex shrink-0 items-center justify-center border border-line bg-surface text-ink ${big ? 'size-16 rounded-xl' : small ? 'size-7 rounded-md' : 'size-11 rounded-lg'}`} data-testid="plugin-tile">
+      <Icon size={big ? 28 : small ? 16 : 20} strokeWidth={1.75} aria-hidden />
     </span>
   )
 }
@@ -359,31 +361,48 @@ function useReview(review: (id: string) => Promise<void>, id: string) {
   return { busy, run: async () => { setBusy(true); try { await review(id) } finally { setBusy(false) } } }
 }
 
-function DiscoverCard({ c, review, onOpen }: { c: CatalogPlugin; review: (id: string) => Promise<void>; onOpen: () => void }) {
+/** The control at a Discover tile's right: install (or update) through the permission prompt, or a check when it is in. */
+function DiscoverAction({ c, review }: { c: CatalogPlugin; review: (id: string) => Promise<void> }) {
   const t = useT()
   const r = useReview(review, c.id)
   const newer = updateFor(c)
-  const todo = !c.installedVersion || c.updateAvailable
-  return (
-    <PluginCard id={c.id} testId="plugin-catalog" kinds={c.kinds} name={c.name} official onOpen={onOpen} line={c.description}
-      foot={<span>{t('plugins.publisher', { name: c.publisher.name })}</span>}
-      actions={!todo ? (
-        <Tooltip label={t('plugins.discover.added', { name: c.name })}>
-          <span className="flex size-8 items-center justify-center text-ok" role="img" aria-label={t('plugins.discover.added', { name: c.name })} data-testid="plugin-added">
-            <Check size={16} aria-hidden />
-          </span>
-        </Tooltip>
-      ) : c.availability === 'available' ? (
-        <IconButton label={newer ? t('plugins.update', { version: newer }) : t('plugins.discover.add', { name: c.name })} disabled={r.busy} aria-busy={r.busy || undefined} onClick={() => void r.run()} data-testid="plugin-catalog-install">
-          {r.busy ? <Loader2 size={16} className="animate-spin" aria-hidden /> : newer ? <ArrowUpCircle size={16} aria-hidden /> : <Plus size={16} aria-hidden />}
-        </IconButton>
-      ) : (
-        <span className="pt-1.5 text-xs text-faint" data-testid="plugin-card-off">
-          {t(c.availability === 'unsupported' ? 'plugins.status.unsupported' : c.availability === 'file' ? 'plugins.card.file' : 'plugins.card.pending')}
-        </span>
-      )}
-    />
+  if (c.installedVersion && !c.updateAvailable) return (
+    <Tooltip label={t('plugins.discover.added', { name: c.name })}>
+      <span className="flex size-8 items-center justify-center text-ok" role="img" aria-label={t('plugins.discover.added', { name: c.name })} data-testid="plugin-added">
+        <Check size={16} aria-hidden />
+      </span>
+    </Tooltip>
   )
+  return (
+    <IconButton label={newer ? t('plugins.update', { version: newer }) : t('plugins.discover.add', { name: c.name })} disabled={r.busy} aria-busy={r.busy || undefined} onClick={() => void r.run()} data-testid="plugin-catalog-install">
+      {r.busy ? <Loader2 size={16} className="animate-spin" aria-hidden /> : newer ? <ArrowUpCircle size={16} aria-hidden /> : <Plus size={16} aria-hidden />}
+    </IconButton>
+  )
+}
+
+/** Discover: the official list as the shared catalog grid (components/catalog/CatalogPicker.tsx,
+ * docs/decisions/20261212-catalog-picker-grid.md): the tile, the name and one line (what it is, or why it cannot be
+ * installed here), and install or the check at its right. The publisher, the version and the whole description are on
+ * the plugin's page; the page's own search filters the list. */
+function DiscoverGrid({ catalog, review, onOpen }: { catalog: CatalogPlugin[]; review: (id: string) => Promise<void>; onOpen: (id: string) => void }) {
+  const t = useT()
+  const items: CatalogItem[] = catalog.map((c) => {
+    const todo = !c.installedVersion || c.updateAvailable
+    const off = todo && c.availability !== 'available'
+    return {
+      id: c.id,
+      name: c.name,
+      icon: <PluginTile kinds={c.kinds} small />,
+      line: off ? t(c.availability === 'unsupported' ? 'plugins.status.unsupported' : c.availability === 'file' ? 'plugins.card.file' : 'plugins.card.pending') : c.description,
+      lineTestId: off ? 'plugin-card-off' : 'plugin-line',
+      lineWrap: off,
+      testId: 'plugin-open',
+      cardTestId: 'plugin-catalog',
+      cardData: { 'data-plugin': c.id },
+      action: off ? undefined : <DiscoverAction c={c} review={review} />,
+    }
+  })
+  return <CatalogPicker testId="plugins-catalog" searchable={false} items={items} searchLabel={t('plugins.catalog')} onPick={onOpen} />
 }
 
 /** A plugin's page in place of the lists, like a connector's page: back, a big tile, the name with its version and
@@ -575,7 +594,7 @@ export default function Plugins() {
                       </h4>
                     </div>
                     {catalog.length > 0
-                      ? <ul className={pluginListCls} data-testid="plugins-catalog">{catalog.map((c) => <DiscoverCard key={c.id} c={c} review={review} onOpen={() => setOpen(c.id)} />)}</ul>
+                      ? <DiscoverGrid catalog={catalog} review={review} onOpen={setOpen} />
                       : <p className="text-sm text-muted">{t('plugins.catalog.none')}</p>}
                     {d.catalogSource !== 'none' && <p className="mt-4 text-xs text-faint" data-testid="plugins-catalog-source">{t(`plugins.catalog.${d.catalogSource}` as MessageKey)}</p>}
                     </>}

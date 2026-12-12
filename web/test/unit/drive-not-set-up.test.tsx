@@ -8,7 +8,7 @@ import { MemoryRouter } from 'react-router-dom'
 import type { DriveAdminStatus, GoogleAppAdminStatus, Me } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
 import { DriveCard } from '../../src/components/integrations/DriveConnector'
-import { DiscoverCard } from '../../src/components/integrations/ConnectorsView'
+import { DiscoverGrid } from '../../src/components/integrations/ConnectorsView'
 import { DriveAdminPage, GOOGLE_APPS_GUIDE, GoogleAppAdminPage } from '../../src/components/integrations/GoogleAdminPage'
 import type { DriveConnectionState } from '../../src/components/settings/DriveConnection'
 import { useSession } from '../../src/store/session'
@@ -84,18 +84,18 @@ describe('a hosted team: Google Drive not ready yet', () => {
   test('Discover\'s card: "not ready yet" for an owner too, never a Set up link to Admin (Drive and the Google apps)', async () => {
     as('owner', 'hosted')
     const c = { id: 'google-drive', name: 'Google Drive', line: 'x', logo: '/x.svg', state: 'off' as const, setUp: true, onOpen: () => {}, onAdd: () => {} }
-    const hosted = await shown(<ul><DiscoverCard c={{ ...c, noSetUp: true }} admin /></ul>)
+    const hosted = await shown(<DiscoverGrid cards={[{ ...c, noSetUp: true }]} admin />)
     expect(hosted.html).toContain('data-testid="connector-off"')
     // the card says what its page says: not ready yet (it turns on by itself), not "not set up"
     expect(hosted.text).toContain(ko('drive.notReadyShort'))
     expect(hosted.text).not.toContain(ko('gapps.off.notSetUp'))
     // a Google app (Gmail) on a hosted team: the same
-    const gmail = await shown(<ul><DiscoverCard c={{ ...c, id: 'gmail', name: 'Gmail', noSetUp: true }} admin /></ul>)
+    const gmail = await shown(<DiscoverGrid cards={[{ ...c, id: 'gmail', name: 'Gmail', noSetUp: true }]} admin />)
     expect(gmail.html).not.toContain('data-testid="connector-set-up"')
     expect(gmail.text).toContain(ko('drive.notReadyShort'))
     expect(hosted.html).not.toContain('data-testid="connector-set-up"')
     // a self-installed server's owner still gets Set up
-    const own = await shown(<ul><DiscoverCard c={c} admin /></ul>)
+    const own = await shown(<DiscoverGrid cards={[c]} admin />)
     expect(own.html).toContain('data-testid="connector-set-up"')
   })
 })

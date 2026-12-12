@@ -280,10 +280,12 @@ for (const vp of [{ name: '1440', size: { width: 1440, height: 900 } }, { name: 
       await expect(page.getByTestId('apps-picker')).toBeVisible()
       await page.getByTestId('apps-pick-hubspot').scrollIntoViewIfNeeded()
       await shot('q01-picker-work')
-      await page.getByTestId('apps-show-more').click()
-      await page.getByTestId('apps-pick-portone').scrollIntoViewIfNeeded()
+      await page.getByTestId('apps-picker').locator('[data-chip="more"]').click()
       await shot('q02-picker-more')
+      await page.getByTestId('apps-picker').locator('[data-chip="all"]').click()
       for (const p of ['jira', 'hubspot', 'toss_payments', 'channel_talk', 'portone'] as const) {
+        // the regional ones are behind their chip (the picker keeps the chip chosen last)
+        if (!(await page.getByTestId(`apps-pick-${p}`).count())) await page.getByTestId('apps-picker').locator('[data-chip="more"]').click()
         await page.getByTestId(`apps-pick-${p}`).click()
         await expect(page.getByTestId('apps-guide')).toHaveAttribute('data-kind', p)
         await shot(`q-guide-${p}`)
@@ -295,7 +297,6 @@ for (const vp of [{ name: '1440', size: { width: 1440, height: 900 } }, { name: 
         await page.getByTestId('apps-done').scrollIntoViewIfNeeded()
         await shot(`q-guide-${p}-end`)
         await page.getByTestId('apps-back').click()
-        if (await page.getByTestId('apps-show-more').count()) await page.getByTestId('apps-show-more').click()
       }
       await page.keyboard.press('Escape')
       await expect(dialog).toHaveCount(0)

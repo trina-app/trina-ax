@@ -279,7 +279,9 @@ test.describe('TC-262: the phone app does not offer what only works on a compute
     // the listed services are behind "More services" (Phase 1b)
     await page.getByTestId('connector-show-all').click()
     const card = page.locator('[data-testid="connector-card"][data-id="notion"]')
-    await card.getByTestId('connector-add').click()
+    // a phone: the tile opens Notion's page (no + on the tile), whose main button is Connect
+    await card.getByTestId('connector-open').click()
+    await page.getByTestId('connector-connect').click()
     await expect(page.getByTestId('integration-on-computer')).toBeVisible()
     await expect(page.getByTestId('integration-on-computer')).toContainText(t['integrations.onComputer'].replace('{name}', 'Notion'))
     await expect(page.getByTestId('integration-save')).toHaveCount(0)

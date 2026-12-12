@@ -42,7 +42,7 @@ import { isAdmin, isOwner, useMe } from '../store/session'
 import { useFreeRoam } from '../store/demo'
 import { Button, EmptyState, ErrorNote, Skeleton, Switch, inputCls } from '../components/ui'
 import { useRecommendedTools } from '../lib/teamTools'
-import { ConnectorRow, DiscoverCard, twinLines, type DiscoverItem } from '../components/integrations/ConnectorsView'
+import { ConnectorRow, DiscoverGrid, twinLines, type DiscoverItem } from '../components/integrations/ConnectorsView'
 import { DriveTeamShares, useDriveParts } from '../components/integrations/DriveConnector'
 import { AppDetail } from '../components/integrations/AppDetail'
 import { GoogleAppDetail, Note, useGoogleApps } from '../components/integrations/GoogleAppConnector'
@@ -460,9 +460,7 @@ function ConnectorsHome() {
                     </button>
                   )}
                 </div>
-                <ul className="grid gap-x-6 sm:grid-cols-2" data-testid="connector-list">
-                  {shownCards.map((c) => <DiscoverCard key={c.id} c={c} admin={admin} linkState={fromStep} />)}
-                </ul>
+                <DiscoverGrid cards={shownCards} admin={admin} linkState={fromStep} />
               </section>
             )}
           </>

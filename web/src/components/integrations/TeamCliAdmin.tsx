@@ -28,6 +28,7 @@ import { LogoTile } from './ConnectorsView'
 import { isEmptyAccess } from '../../lib/integrations'
 import { SettingRow, SettingsSection } from '../../pages/admin/common'
 import { toast } from '../../store/ui'
+import { CatalogPicker } from '../catalog/CatalogPicker'
 
 export const CLI_PATH = '/admin/connectors/cli'
 export const CLI_ADD_PATH = `${CLI_PATH}/add`
@@ -172,7 +173,6 @@ export function TeamCliAddPage({ cli, groups, users, me, initial, onAdded }: { c
   const [access, setAccess] = useState<IntegrationAccess>(TEAM_DEFAULT_ACCESS)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const pickName = useId()
   if (!d) return null
   const add = async () => {
     if (!chosen) return
@@ -192,21 +192,13 @@ export function TeamCliAddPage({ cli, groups, users, me, initial, onAdded }: { c
       ) : (
         <div className="space-y-6">
           {left.length > 1 && (
-            <fieldset data-testid="team-cli-pick">
-              <legend className="mb-2 text-label font-medium text-ink">{t('teamCli.pick')}</legend>
-              <div className="grid gap-2 sm:grid-cols-3">
-                {left.map((c) => (
-                  <label key={c.id} className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 hover:bg-hover has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent ${chosen?.id === c.id ? 'border-accent bg-accent-soft' : 'border-line'}`} data-testid="team-cli-pick-item" data-id={c.id}>
-                    <input type="radio" className="sr-only" name={pickName} checked={chosen?.id === c.id} onChange={() => { setPick(c.id); setPlain({}); setError(null) }} />
-                    <LogoTile src={cliLogo(c.id)} className="size-9 rounded-lg p-1.5" />
-                    <span className="min-w-0">
-                      <span className="block text-sm font-medium text-ink">{c.name}</span>
-                      <span className="block text-xs text-muted">{c.vendor}</span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
+            // the shared catalog grid (components/catalog/CatalogPicker.tsx): one tool chosen, its form under it
+            <section aria-label={t('teamCli.pick')}>
+              <p className="mb-2 text-label font-medium text-ink">{t('teamCli.pick')}</p>
+              <CatalogPicker testId="team-cli-pick" selected={chosen?.id ?? null} searchLabel={t('teamCli.pick')}
+                items={left.map((c) => ({ id: c.id, name: c.name, line: c.vendor, icon: <LogoTile src={cliLogo(c.id)} className="size-7 rounded-md p-1" />, testId: 'team-cli-pick-item', data: { 'data-id': c.id } }))}
+                onPick={(id) => { setPick(left.find((c) => c.id === id)?.id ?? null); setPlain({}); setError(null) }} />
+            </section>
           )}
           {chosen && (
             <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); if (ready && !busy) void add() }} data-testid="team-cli-form">

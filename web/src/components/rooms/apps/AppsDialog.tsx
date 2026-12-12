@@ -1,6 +1,6 @@
 // "Add an app" / "Apps posting here" (docs/DECISIONS.md "Apps posting in rooms", plan
 // docs/AGENTS/plan/20261114-0900-room-apps.md screens 1, 2, 5 and 7): one dialog (a bottom sheet on a phone: Modal) with
-// its screens: the picker (four rows with the services' marks), a kind's guide (Other's name, the address or Forms' code,
+// its screens: the picker (a grid of the services' tiles, components/catalog/CatalogPicker.tsx), a kind's guide (Other's name, the address or Forms' code,
 // numbered steps in that service, the live status line, a preview of its messages), the list of the room's apps and one
 // app's settings (who set it up and "How to connect", status, one block of warnings with one action each, the name, the
 // switches when there is more than one, "Post quietly", Other's "How to send", Address with "Get a new address",
@@ -14,13 +14,13 @@
 // labels are quoted (roomApps.vendorLabel.*, checked against the live tools in QA TC-1546 and TC-1634).
 // Presets (plan docs/AGENTS/plan/20261114-1522-room-apps-presets-email.md, P1): Notion, Typeform, Tally, Jotform,
 // Stripe, Shopify and Zendesk are Other apps with a preset; the screens show them as their service (lib/roomApps.ts
-// serviceOf): the picker's groups with "Needs: …", their guides (PresetSteps), switches, signing and warnings.
+// serviceOf): the picker's groups (chips), their guides with "Needs: …" (PresetSteps), switches, signing and warnings.
 // Email (plan docs/AGENTS/plan/20261123-0421-room-email.md) is an Other app with preset 'email': no Webhook URL but an
 // email address (RoomAppMail: Copy waits until the mail service has it), the Gmail and Outlook steps (EmailGuide), and
 // the last forwarding confirmation with its code (MailConfirmation), shown only here (the people who manage the app).
 import clsx from 'clsx'
 import { AlertCircle, Check, ChevronLeft, ChevronRight, ExternalLink, ImageUp, Info, Mail, PauseCircle, Plus, Smile, X } from 'lucide-react'
-import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { limitResetText } from '@mycel/shared'
 import { ROOM_APP_NAME_MAX, roomAppFormsScript, type RoomApp, type RoomAppCard, type RoomAppList } from '@mycel/shared/api'
@@ -34,6 +34,7 @@ import { useRoomApps, type AppsStart } from '../../../store/roomApps'
 import { isAdmin, isOwner, useMe } from '../../../store/session'
 import { toast } from '../../../store/ui'
 import { ListRow } from '../../list/List'
+import { CatalogPicker, type CatalogCategory, type CatalogItem, type CatalogMemory } from '../../catalog/CatalogPicker'
 import { Button, confirmDialog, IconButton, inputCls, Modal, Skeleton, Switch, TextAction, useMediaQuery } from '../../ui'
 import { useDevicePick } from '../../DevicePick'
 import { EmojiPanel } from '../../EmojiPicker'
@@ -91,9 +92,6 @@ function usePausedText() {
 /** `step` (a guide): the switch whose optional step "Show the step" scrolls to (that step, not the first optional one) */
 type View = { view: 'pick' } | { view: 'list' } | { view: 'settings'; appId: string } | { view: 'guide'; service: AppService; appId?: string; step?: string }
 
-/** The picker as it was left (a guide and Back must not lose it; QA TC-2386): "Show more services" open, and how far the
- * dialog's body was scrolled. */
-type PickerPlace = { more: boolean | null; scroll: number }
 /** The dialog body that scrolls (Modal's), from an element inside it. */
 const scrollerOf = (el: Element | null): HTMLElement | null => el?.closest<HTMLElement>('.overflow-y-auto') ?? null
 
@@ -107,7 +105,7 @@ export function AppsDialog({ roomId, start }: { roomId: string; start: AppsStart
   // a new app's guide opened from elsewhere (Connectors: ?apps=add:<service>) has the picker under it, so Back offers
   // the other services
   const [stack, setStack] = useState<View[]>(start.view === 'auto' ? [] : start.view === 'guide' && !start.appId ? [{ view: 'pick' }, start] : [start])
-  const pickerPlace = useRef<PickerPlace>({ more: null, scroll: 0 })
+  const pickerPlace = useRef<CatalogMemory>({ cat: null, scroll: 0 })
   const close = () => useRoomApps.getState().close()
   // the list once when the dialog opens (and for another room); after that only useLive polls, while an app waits.
   // Keyed on the room only: the error's words are read when it fails, never a reason to load again (QA TC-2481: an
@@ -128,7 +126,6 @@ export function AppsDialog({ roomId, start }: { roomId: string; start: AppsStart
   const body = useRef<HTMLDivElement>(null)
   const screen = view ? `${stack.length}:${view.view}` : ''
   useLayoutEffect(() => {
-    if (view?.view === 'pick') return
     const box = scrollerOf(body.current)
     if (box) box.scrollTop = 0
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -148,7 +145,8 @@ export function AppsDialog({ roomId, start }: { roomId: string; start: AppsStart
     <Modal
       open
       onClose={close}
-      width={480}
+      // three tiles a row in the picker (CatalogPicker), with room for a service's name and its line
+      width={560}
       title={
         <span className="flex min-w-0 items-center gap-2">
           {back && (
@@ -169,10 +167,12 @@ export function AppsDialog({ roomId, start }: { roomId: string; start: AppsStart
         {error && !list ? <p className="text-sm text-danger" role="alert">{error}</p>
           : !list || !view ? <Skeleton lines={4} />
           : blocked ? <NoAddress />
-          : view.view === 'pick' ? <Picker list={list} roomName={name} place={pickerPlace.current} onPick={(service) => go({ view: 'guide', service })} />
-          : view.view === 'list' ? <AppList list={list} onOpen={(id) => go({ view: 'settings', appId: id })} onAdd={() => { pickerPlace.current = { more: null, scroll: 0 }; go({ view: 'pick' }) }} />
-          : view.view === 'guide' && view.service === EMAIL ? <EmailGuide roomId={roomId} app={app} onAdded={(a) => setStack((s) => [...s.slice(0, -1), { view: 'guide', service: EMAIL, appId: a.id }])} onDone={close} />
-          : view.view === 'guide' ? <Guide roomId={roomId} service={view.service} app={app} step={view.step} onAdded={(a) => setStack((s) => [...s.slice(0, -1), { view: 'guide', service: view.service, appId: a.id }])} onDone={close} />
+          : view.view === 'pick' ? <Picker list={list} place={pickerPlace.current} onPick={(service) => go({ view: 'guide', service })} />
+          : view.view === 'list' ? <AppList list={list} onOpen={(id) => go({ view: 'settings', appId: id })} onAdd={() => { pickerPlace.current = { cat: null, scroll: 0 }; go({ view: 'pick' }) }} />
+          // Email that cannot be added here: its tile says nothing more; the reason and the way to turn it on are here
+          : view.view === 'guide' && view.service === EMAIL && !app && list.mail && !list.mail.available ? <EmailUnavailable reason={list.mail.reason} />
+          : view.view === 'guide' && view.service === EMAIL ? <EmailGuide roomId={roomId} roomName={name} app={app} onAdded={(a) => setStack((s) => [...s.slice(0, -1), { view: 'guide', service: EMAIL, appId: a.id }])} onDone={close} />
+          : view.view === 'guide' ? <Guide roomId={roomId} roomName={name} service={view.service} app={app} step={view.step} onAdded={(a) => setStack((s) => [...s.slice(0, -1), { view: 'guide', service: view.service, appId: a.id }])} onDone={close} />
           : app ? <Settings roomId={roomId} roomName={name} app={app} available={list.available} onGuide={(step) => go({ view: 'guide', service: svc(app), appId: app.id, ...(step ? { step } : {}) })} onRemoved={() => setStack([{ view: list.items.length > 1 ? 'list' : 'pick' }])} />
           : <p className="text-sm text-muted">{t('rooms.notFound')}</p>}
       </div>
@@ -206,78 +206,50 @@ function NoAddress() {
 }
 
 // ---------------- 1. the picker ----------------
-/** A group's heading in the picker's one list (no tabs, no search). */
-function GroupHeading({ id, children }: { id: string; children: ReactNode }) {
-  return <h3 id={id} className="px-3 pt-3 pb-1 text-xs font-medium tracking-wide text-muted uppercase max-sm:px-3" data-testid="apps-pick-group">{children}</h3>
-}
-
-function Picker({ list, roomName, place, onPick }: { list: RoomAppList; roomName: string; place: PickerPlace; onPick: (s: AppService) => void }) {
+/** The services as a grid of tiles (components/catalog/CatalogPicker.tsx, docs/decisions/20261212-catalog-picker-grid.md):
+ * a mark, the name and what it posts. The groups are chips; the regional services are the last chip ("다른 서비스"),
+ * not a fold under the list; Email and Other close every view as tiles. What a service needs ("필요: …"), who sees its
+ * messages and why Email cannot be added are on the next screen (its guide), not on the tile. */
+function Picker({ list, place, onPick }: { list: RoomAppList; place: CatalogMemory; onPick: (s: AppService) => void }) {
   const t = useT()
-  const gid = useId()
   const left = list.max - list.items.length
   const full = left <= 0
-  // "Show more services": open from the start when the room has one of them already; as it was left after a guide
-  const [more, setMoreState] = useState(() => place.more ?? list.items.some((a) => MORE_SERVICES.includes(svc(a))))
-  const setMore = (v: boolean) => { place.more = v; setMoreState(v) }
-  // back from a guide: the list where it was (the dialog's body is the one scrolling), and where it is now kept
-  const ref = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const box = scrollerOf(ref.current)
-    if (!box) return
-    if (place.scroll) box.scrollTop = place.scroll
-    const keep = () => { place.scroll = box.scrollTop }
-    box.addEventListener('scroll', keep, { passive: true })
-    return () => box.removeEventListener('scroll', keep)
-  }, [place])
-  // the second line: what the service posts, then what it needs ("Needs: …") so nobody finds out after setup
-  const row = (s: AppService) => {
-    const needs = needsOf(s)
-    return (
-      <ListRow
-        key={s}
-        onClick={() => onPick(s)}
-        disabled={full}
-        lead={<AppTile service={s} size="row" />}
-        strong
-        name={t(`roomApps.kind.${s}`)}
-        // the Needs line wraps (the row's second line is cut at one line); on a phone too
-        meta={needs ? <>{t(`roomApps.hint.${s}`)}<span className="block whitespace-normal" data-testid={`apps-pick-needs-${s}`}>{t(`roomApps.needs.${needs}`)}</span></> : t(`roomApps.hint.${s}`)}
-        end={<ChevronRight size={16} className="shrink-0 self-center text-faint" aria-hidden />}
-        testId={`apps-pick-${s}`}
-      />
-    )
-  }
+  const tile = (s: AppService, category?: string, pinned?: boolean): CatalogItem => ({
+    id: s,
+    name: t(`roomApps.kind.${s}`),
+    icon: <AppTile service={s} size="row" />,
+    line: t(`roomApps.hint.${s}`),
+    category,
+    pinned,
+    disabled: full,
+    testId: `apps-pick-${s}`,
+  })
+  const items: CatalogItem[] = [
+    ...PICKER_GROUPS.flatMap((g) => g.items.map((s) => tile(s, g.key))),
+    ...MORE_SERVICES.map((s) => tile(s, 'more')),
+    // the catch-alls, last in every view (owner decision 5): Email where the server has it (else its guide says why)
+    ...(list.mail ? [tile(EMAIL, undefined, true)] : []),
+    tile('other', undefined, true),
+  ]
+  const categories: CatalogCategory[] = [
+    ...PICKER_GROUPS.map((g) => ({ id: g.key, label: t(`roomApps.group.${g.key}`) })),
+    // the regional services: one chip at the end, the same for everyone
+    { id: 'more', label: t('roomApps.group.more'), inAll: false },
+  ]
+  // a room that has one of the regional services already: their chip is chosen when it opens
+  const start = list.items.some((a) => MORE_SERVICES.includes(svc(a))) ? 'more' : undefined
   return (
-    <div ref={ref} className="-mx-5 -my-5 max-sm:-mx-4" data-testid="apps-picker">
-      <p className="px-5 pt-4 pb-1 text-sm text-muted max-sm:px-4">{t('roomApps.pickLead', { room: roomName })}</p>
-      <div className="px-2 pb-1 max-sm:px-1">
-        {PICKER_GROUPS.map((g) => (
-          <Fragment key={g.key}>
-            <GroupHeading id={`${gid}-${g.key}`}>{t(`roomApps.group.${g.key}`)}</GroupHeading>
-            <ul aria-labelledby={`${gid}-${g.key}`}>{g.items.map(row)}</ul>
-          </Fragment>
-        ))}
-        {/* the regional services, folded: the same list for everyone */}
-        {more ? (
-          <>
-            <GroupHeading id={`${gid}-more`}>{t('roomApps.group.more')}</GroupHeading>
-            <ul aria-labelledby={`${gid}-more`} data-testid="apps-more-list">{MORE_SERVICES.map(row)}</ul>
-          </>
-        ) : (
-          <button type="button" onClick={() => setMore(true)} aria-expanded={false} className="flex min-h-11 w-full items-center gap-1 rounded-lg px-3 text-left text-sm font-medium text-accent-text hover:bg-hover md:min-h-9" data-testid="apps-show-more">
-            {t('roomApps.showMore')}
-            <ChevronRight size={14} aria-hidden className="shrink-0" />
-          </button>
-        )}
-      </div>
-      {/* a divider, then the catch-all, last (owner decision 5) */}
-      <div className="border-t border-line px-2 pb-2 max-sm:px-1">
-        <GroupHeading id={`${gid}-other`}>{t('roomApps.group.other')}</GroupHeading>
-        <ul aria-labelledby={`${gid}-other`}>{list.mail?.available && row(EMAIL)}{row('other')}</ul>
-        {list.mail && !list.mail.available && <EmailUnavailable reason={list.mail.reason} />}
-      </div>
-      {(full || left <= 2) && <p className="border-t border-line px-5 py-3 text-xs text-muted max-sm:px-4" data-testid="apps-left">{full ? t('roomApps.pickFull', { max: list.max }) : t('roomApps.pickLeft', { left })}</p>}
-    </div>
+    <CatalogPicker
+      testId="apps-picker"
+      fixed
+      items={items}
+      categories={categories}
+      startCategory={start}
+      memory={place}
+      onPick={(id) => onPick(id as AppService)}
+      searchLabel={t('roomApps.search')}
+      footer={full || left <= 2 ? <span data-testid="apps-left">{full ? t('roomApps.pickFull', { max: list.max }) : t('roomApps.pickLeft', { left })}</span> : undefined}
+    />
   )
 }
 
@@ -583,7 +555,7 @@ function ExamplePreview({ service, name, app }: { service: AppService; name: str
 }
 
 // ---------------- 2. the guide ----------------
-function Guide({ roomId, service, app, step, onAdded, onDone }: { roomId: string; service: AppService; app: RoomApp | null; step?: string; onAdded: (a: RoomApp) => void; onDone: () => void }) {
+function Guide({ roomId, roomName, service, app, step, onAdded, onDone }: { roomId: string; roomName: string; service: AppService; app: RoomApp | null; step?: string; onAdded: (a: RoomApp) => void; onDone: () => void }) {
   const t = useT()
   const locale = useLocale()
   const v = useVendor()
@@ -690,7 +662,9 @@ function Guide({ roomId, service, app, step, onAdded, onDone }: { roomId: string
   const curl = useMemo(() => `curl -X POST -H 'Content-Type: application/json' -d '{"text":"Hi"}' ${address ?? '<address>'}`, [address])
   return (
     <div className="space-y-4" data-testid="apps-guide" data-kind={service}>
-      {/* what it needs, before anything is set up (the picker's row said it too) */}
+      {/* who sees what it posts: the picker's tiles leave it to here, before anything is added */}
+      {!app && <p className="text-sm text-muted" data-testid="apps-guide-lead">{t('roomApps.pickLead', { room: roomName })}</p>}
+      {/* what it needs, before anything is set up (only here: the picker's tiles never say it) */}
       {needs && (
         <p className="flex items-start gap-1.5 text-sm text-ink" data-testid="apps-needs">
           <Info size={15} className="mt-0.5 shrink-0 text-muted" aria-hidden />
@@ -1068,16 +1042,16 @@ function SwitchRow({ id, label, hint, note, checked, onChange, testId }: { id: s
 }
 
 // ---------------- Email (plan docs/AGENTS/plan/20261123-0421-room-email.md) ----------------
-/** In the picker's "Any other way" when Email cannot be added here: an admin must turn it on (the owner and admins get
- * the way to Team settings), or the server has no mail service. */
+/** Email's screen when it cannot be added here (its tile in the picker opens this): an admin must turn it on (the owner
+ * and admins get the way to Team settings), or the server has no mail service. */
 function EmailUnavailable({ reason }: { reason?: 'not_connected' | 'off' }) {
   const t = useT()
   const me = useMe()
   const admin = isAdmin(me)
   const close = () => useRoomApps.getState().close()
   return (
-    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-2 text-xs text-muted" data-testid="apps-email-unavailable" data-reason={reason ?? 'not_connected'}>
-      <Mail size={13} className="shrink-0" aria-hidden />
+    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink" data-testid="apps-email-unavailable" data-reason={reason ?? 'not_connected'}>
+      <Mail size={15} className="shrink-0 text-muted" aria-hidden />
       <span className="min-w-0">{reason === 'off' ? t('roomApps.mailOff') : t('roomApps.mailNotConnected')}</span>
       {reason === 'off' && admin && (
         <Link to="/admin/settings#ts-room-email" onClick={close} className="touch-hit font-medium text-accent-text hover:underline" data-testid="apps-email-open-settings">{t('roomApps.mailOffOpen')}</Link>
@@ -1119,7 +1093,7 @@ class NotReady extends Error {}
 
 /** Email's guide: the address (added on the first Copy; Copy waits while the mail service sets it up), the Gmail and the
  * Outlook steps, who sees the mails, the status line, the last forwarding confirmation and "Nothing yet?". */
-function EmailGuide({ roomId, app, onAdded, onDone }: { roomId: string; app: RoomApp | null; onAdded: (a: RoomApp) => void; onDone: () => void }) {
+function EmailGuide({ roomId, roomName, app, onAdded, onDone }: { roomId: string; roomName: string; app: RoomApp | null; onAdded: (a: RoomApp) => void; onDone: () => void }) {
   const t = useT()
   const locale = useLocale()
   const v = useVendor()
@@ -1175,6 +1149,7 @@ function EmailGuide({ roomId, app, onAdded, onDone }: { roomId: string; app: Roo
   const nothingYet = useNothingYet(app?.createdAt ?? null, !!app && s === 'none')
   return (
     <div className="space-y-4" data-testid="apps-guide" data-kind="email">
+      {!app && <p className="text-sm text-muted" data-testid="apps-guide-lead">{t('roomApps.pickLead', { room: roomName })}</p>}
       <div className="space-y-1.5">
         <p className="text-xs font-medium text-muted" id="apps-address-label">{t('roomApps.emailAddressLabel')}</p>
         <div className="flex gap-2 max-sm:flex-col">

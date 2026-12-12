@@ -287,23 +287,29 @@ for (const vp of SIZES) {
       await expect(page.getByTestId('app-card-show-more')).toHaveCount(1)
     })
 
-    test('presets: the picker\'s groups with Needs and Other last; the guides of Stripe, Zendesk, Notion, Shopify, Typeform; Other\'s JANDI line and Zapier/Make', async ({ page, context }) => {
+    test('presets: the picker\'s grid with its groups as chips and Other last, Needs only in the guides; the guides of Stripe, Zendesk, Notion, Shopify, Typeform; Other\'s JANDI line and Zapier/Make', async ({ page, context }) => {
       test.setTimeout(120_000)
       await context.grantPermissions(['clipboard-read', 'clipboard-write'])
       const { apps } = await open(page, { size: vp.size, messages: MESSAGES.slice(0, 1) })
       await (await menuItem(page)).click()
       const picker = page.getByTestId('apps-picker')
-      await expect(picker.getByTestId('apps-pick-group')).toHaveText([/forms/i, /payments & orders/i, /work/i, /for developers/i, /any other way/i])
-      const rows = picker.locator('[data-testid^="apps-pick-"]:not([data-testid="apps-pick-group"]):not([data-testid^="apps-pick-needs-"])')
+      // the groups are one row of chips (docs/decisions/20261212-catalog-picker-grid.md), the regional services the last
+      await expect(picker.getByTestId('apps-picker-chip')).toHaveText([/^all$/i, /forms/i, /payments & orders/i, /work/i, /for developers/i, /more services/i])
+      const rows = picker.getByTestId('apps-picker-grid').locator('[data-testid^="apps-pick-"]')
       await expect(rows).toHaveCount(13)
       await expect(rows.last()).toHaveAttribute('data-testid', 'apps-pick-other')
-      // the regional services wait behind "Show more services"
+      // the regional services wait behind their chip
       await expect(page.getByTestId('apps-pick-toss_payments')).toHaveCount(0)
-      await expect(page.getByTestId('apps-show-more')).toHaveText(/Show more services/)
       await expect(page.getByTestId('apps-pick-other')).toContainText('Slack, Discord or JANDI webhooks')
       await expect(page.getByTestId('apps-pick-email')).toHaveCount(0)
-      await expect(page.getByTestId('apps-pick-needs-stripe')).toHaveText('Needs: Admin or Developer role in Stripe')
-      await expect(page.getByTestId('apps-pick-needs-notion')).toHaveText('Needs: a paid Notion plan')
+      // a tile is its mark, its name and one line: what a service needs is its guide's, never the tile's
+      await expect(picker.getByText(/^Needs:/)).toHaveCount(0)
+      await expect(page.getByTestId('apps-pick-stripe')).not.toContainText('Needs')
+      // one chip: its group, then the catch-all
+      await picker.locator('[data-chip="payments"]').click()
+      await expect(rows).toHaveCount(3)
+      await expect(picker.locator('[data-chip="payments"]')).toHaveAttribute('aria-pressed', 'true')
+      await picker.locator('[data-chip="all"]').click()
       await expect(page.getByTestId('apps-pick-notion').getByTestId('app-logo')).toHaveCount(1)
       await expect(page.getByTestId('apps-pick-shopify').getByTestId('app-initial')).toHaveText('S')
       expect(apps.calls).toEqual([])
@@ -376,17 +382,16 @@ for (const vp of SIZES) {
       expect(JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))).toMatchObject({ title: '{{1.summary}}' })
     })
 
-    test('phase 4: Jira and HubSpot under Work with Needs; Show more services opens Toss Payments, Channel Talk, PortOne; their guides, bodies, rows and secrets; cards', async ({ page, context }) => {
+    test('phase 4: Jira and HubSpot under Work, Needs in their guides; the More services chip shows Toss Payments, Channel Talk, PortOne; their guides, bodies, rows and secrets; cards', async ({ page, context }) => {
       await context.grantPermissions(['clipboard-read', 'clipboard-write'])
       const { apps } = await open(page, { size: vp.size, messages: MESSAGES.slice(0, 1) })
       await (await menuItem(page)).click()
-      await expect(page.getByTestId('apps-pick-needs-jira')).toHaveText('Needs: space admin in Jira')
-      await expect(page.getByTestId('apps-pick-needs-hubspot')).toHaveText('Needs: HubSpot Data Hub Professional or Enterprise')
       await expect(page.getByTestId('apps-pick-jira').getByTestId('app-initial')).toHaveText('Ji')
 
       // Jira: the created flow's body inside step 3, the transitioned and commented ones in optional steps; no signing
       await page.getByTestId('apps-pick-jira').click()
       await expect(page.getByTestId('apps-title')).toHaveText('Connect Jira')
+      await expect(page.getByTestId('apps-needs')).toHaveText('Needs: space admin in Jira')
       await expect(page.getByTestId('apps-steps')).toContainText('“Send web request”')
       await expect(page.getByTestId('apps-step').nth(2).getByTestId('apps-copy-body')).toBeVisible()
       await page.getByTestId('apps-copy-body').click()
@@ -410,10 +415,11 @@ for (const vp of SIZES) {
       await expect(page.getByTestId('apps-steps')).toContainText('Email addresses and phone numbers are never shown')
       await expect(page.getByTestId('apps-safer')).toHaveCount(0)
 
-      // Show more services: open, the same three for everyone
+      // the More services chip: the same three for everyone, then the catch-all
       await page.getByTestId('apps-back').click()
-      await page.getByTestId('apps-show-more').click()
-      await expect(page.getByTestId('apps-more-list').locator('[data-testid^="apps-pick-"]')).toHaveCount(3)
+      await page.getByTestId('apps-picker').locator('[data-chip="more"]').click()
+      await expect(page.getByTestId('apps-picker-grid').locator('[data-testid^="apps-pick-"]')).toHaveCount(4)
+      for (const s of ['toss_payments', 'channel_talk', 'portone']) await expect(page.getByTestId(`apps-pick-${s}`)).toBeVisible()
       await expect(page.getByTestId('apps-pick-toss_payments').getByTestId('app-initial')).toHaveText('TP')
       // Toss Payments: its event as a chip; its security key checked by shape
       await page.getByTestId('apps-pick-toss_payments').click()
@@ -526,22 +532,34 @@ for (const vp of SIZES) {
       await expect.poll(() => atTop('ticket')).toBe(true)
     })
 
-    test('Back from a guide keeps the picker as it was: scrolled, More services open (QA TC-2386)', async ({ page }) => {
-      await open(page, { size: { width: vp.size.width, height: 640 }, messages: MESSAGES.slice(0, 1) })
+    test('Back from a guide keeps the picker as it was: its chip and how far its grid was scrolled (QA TC-2386)', async ({ page }) => {
+      await open(page, { size: { width: vp.size.width, height: 520 }, messages: MESSAGES.slice(0, 1) })
       await (await menuItem(page)).click()
-      await page.getByTestId('apps-show-more').click()
-      const body = page.getByRole('dialog').locator('.overflow-y-auto')
-      await page.getByTestId('apps-pick-channel_talk').scrollIntoViewIfNeeded()
-      const before = await body.evaluate((el) => el.scrollTop)
-      expect(before).toBeGreaterThan(50)
-      await page.getByTestId('apps-pick-channel_talk').click()
-      await expect(page.getByTestId('apps-guide')).toHaveAttribute('data-kind', 'channel_talk')
+      const picker = page.getByTestId('apps-picker')
+      // one height whatever the chip: only the grid scrolls, the dialog does not jump
+      const dialog = page.getByRole('dialog')
+      const tall = (await dialog.boundingBox())!.height
+      await picker.locator('[data-chip="developers"]').click()
+      expect((await dialog.boundingBox())!.height).toBe(tall)
+      await picker.locator('[data-chip="all"]').click()
+      const grid = picker.locator('.overflow-y-auto')
+      await page.getByTestId('apps-pick-other').scrollIntoViewIfNeeded()
+      const before = await grid.evaluate((el) => el.scrollTop)
+      expect(before).toBeGreaterThan(20)
+      await page.getByTestId('apps-pick-other').click()
+      await expect(page.getByTestId('apps-guide')).toHaveAttribute('data-kind', 'other')
       // the guide starts at its top
+      const body = page.getByTestId('apps-dialog').locator('xpath=..')
       expect(await body.evaluate((el) => el.scrollTop)).toBe(0)
       await page.getByTestId('apps-back').click()
-      await expect(page.getByTestId('apps-more-list')).toBeVisible()
-      await expect(page.getByTestId('apps-show-more')).toHaveCount(0)
-      await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(before)
+      await expect.poll(() => grid.evaluate((el) => el.scrollTop)).toBe(before)
+      // the chip too
+      await picker.locator('[data-chip="more"]').click()
+      await page.getByTestId('apps-pick-channel_talk').click()
+      await expect(page.getByTestId('apps-guide')).toHaveAttribute('data-kind', 'channel_talk')
+      await page.getByTestId('apps-back').click()
+      await expect(picker.locator('[data-chip="more"]')).toHaveAttribute('aria-pressed', 'true')
+      await expect(page.getByTestId('apps-pick-channel_talk')).toBeVisible()
     })
 
     test('the clipboard refused: the whole Webhook URL in a real read-only field, selected; settings never show it (QA TC-2388)', async ({ page }) => {

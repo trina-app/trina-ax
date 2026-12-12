@@ -38,7 +38,7 @@ test('Slack: the row and the page say the same state; the page moves on to Conne
   expect(realErrors(errors)).toEqual([])
 })
 
-test('rows that open a page look like it: hover fill, pointer, a ›, the keyboard\'s ring around the row (Connected and Discover)', async ({ page }) => {
+test('rows that open a page look like it: hover fill, pointer, a ›, the keyboard\'s ring around the row (Connected; Discover\'s tiles the pointer)', async ({ page }) => {
   await reset(page, { teamLocale: 'en', usersFollowTeam: true })
   await signIn(page)
   await page.goto('/admin/connectors')
@@ -62,10 +62,10 @@ test('rows that open a page look like it: hover fill, pointer, a ›, the keyboa
   await expect(open).toBeFocused()
   const ring = await open.evaluate((e) => getComputedStyle(e, '::after').outlineStyle)
   expect(ring).toBe('solid')
-  // Discover's rows too
+  // Discover's tiles (docs/decisions/20261212-catalog-picker-grid.md): the pointer and a hover fill, no › (a tile)
   const card = page.locator('[data-testid="connector-card"]').first()
   await expect(card.getByTestId('connector-open')).toHaveCSS('cursor', 'pointer')
-  await expect(card.getByTestId('connection-row-chevron')).toBeVisible()
+  await expect(card.getByTestId('connection-row-chevron')).toHaveCount(0)
 })
 
 const expiresAt = '2099-01-01T00:00:00.000Z'

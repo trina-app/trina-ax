@@ -23,7 +23,7 @@
 // In the phone app a new connection of one's own is made on a computer (its sign-in has no way back to the app, and
 // its key and advanced settings are a computer's work): the dialog is then one line that says so, with no form.
 import clsx from 'clsx'
-import { Check, ChevronRight, Copy, Plus, Search, TriangleAlert, UserPlus } from 'lucide-react'
+import { Check, ChevronRight, Copy, Plus, TriangleAlert, UserPlus } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { Group, Integration, IntegrationAccess, RemoteIntegrationKind as IntegrationKind, IntegrationTemplate, IntegrationTemplatePatch, User, WritePolicy } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
@@ -40,6 +40,7 @@ import { Button, Field, Modal, Switch, inputCls, useCopy } from '../ui'
 import { Tooltip } from '../Tooltip'
 import { ApiError, type OAuthClientView } from '@mycel/shared/api'
 import { reserveSignInWindow } from './IntegrationRow'
+import { CatalogPicker, type CatalogItem } from '../catalog/CatalogPicker'
 import { useLocalProgram } from './LocalApp'
 import { PasteProgram } from './PasteProgram'
 import { useAdminGroups, useAdminUsers } from '../../store/adminPeople'
@@ -111,7 +112,6 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
   const [picked, setPicked] = useState<Connector | undefined>()
   // the "who" before a pick of an app that set it to template by itself (null: none did)
   const autoTemplate = useRef<Who | null>(null)
-  const [query, setQuery] = useState('')
   const conn = connector ?? picked
   // a listed service that signs in only through the team's own app (Asana, HubSpot, Box): its app up front, not optional
   const teamApp = conn && !fromTeam ? connectorTeamApp(conn) : null
@@ -347,51 +347,37 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
         </span>
       )
         : team ? t('integrations.addTeamTitle') : offerLocal || offerServer ? t('connectorsPage.addCustom') : t('integrations.addTitle')
-  // the list of apps (Admin's Add): a search, the apps with their icons, a custom app by its address last
+  // the list of apps (Admin's Add): the shared catalog grid (components/catalog/CatalogPicker.tsx): a search, the apps
+  // with their icons (those with a setup of their own first); a custom app by its address is a row under the grid,
+  // always in sight however the grid is scrolled or searched
   if (picking) {
-    const q = query.trim().toLowerCase()
-    const shown = (choices ?? []).filter((c) => !q || c.name.toLowerCase().includes(q))
-    const own = (others ?? []).filter((o) => !q || o.name.toLowerCase().includes(q))
-    const itemCls = 'flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-sm hover:bg-hover max-md:min-h-11'
+    const logo = (src: string) => <img src={src} alt="" width={28} height={28} className="size-7 rounded object-contain" />
+    const items: CatalogItem[] = [
+      // Google's apps and Slack have a setup of their own: picking one opens it
+      ...(others ?? []).map((o) => ({ id: `own:${o.id}`, name: o.name, icon: logo(o.logo), testId: `integration-pick-${o.id}` })),
+      ...(choices ?? []).map((c) => ({ id: `app:${c.id}`, name: c.name, icon: logo(connectorLogo(c)), keywords: 'aliases' in c ? (c.aliases as readonly string[]) : undefined, testId: `integration-pick-${c.id}` })),
+    ]
+    const onPick = (id: string) => {
+      const o = id.startsWith('own:') ? others?.find((x) => `own:${x.id}` === id) : null
+      if (o) { onClose(); o.onPick(); return }
+      const c = choices?.find((x) => `app:${x.id}` === id)
+      if (c) pick(c)
+    }
     // the list's own title, also after Back from a picked app (that app's "Add …" belongs to its form; QA TC-2837)
     return (
       <Modal open onClose={onClose} width={600} title={team ? t('integrations.addTeamTitle') : t('integrations.addTitle')}
         footer={<Button variant="ghost" onClick={onClose}>{t('common.cancel')}</Button>}>
-        <div ref={body} data-testid="integration-pick">
-          <div className="relative">
-            <Search size={15} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
-            <input type="search" className={clsx(inputCls, 'pl-9')} value={query} placeholder={t('integrations.pick.search')} aria-label={t('integrations.pick.search')}
-              onChange={(e) => setQuery(e.target.value)} data-autofocus data-testid="integration-pick-search" />
-          </div>
-          {/* how many apps the search found, said once the typing pauses */}
-          <p className="sr-only" role="status" aria-live="polite" data-testid="integration-pick-count">{q ? t('integrations.pick.count', { n: own.length + shown.length }) : ''}</p>
-          <ul className="-mx-2 mt-3" aria-label={t('integrations.pick.label')}>
-            {/* Google's apps and Slack have a setup of their own: picking one opens it */}
-            {own.map((o) => (
-              <li key={o.id}>
-                <button type="button" className={itemCls} onClick={() => { onClose(); o.onPick() }} data-testid={`integration-pick-${o.id}`}>
-                  <img src={o.logo} alt="" width={20} height={20} className="size-5 shrink-0 rounded object-contain" />
-                  <span className="min-w-0 truncate">{o.name}</span>
+        <div ref={body}>
+          <CatalogPicker testId="integration-pick" fixed focusSearch items={items} onPick={onPick}
+            searchLabel={t('integrations.pick.search')} countLabel={(n) => t('integrations.pick.count', { n })}
+            footer={(
+              <div className="-mt-2 border-t border-line pt-1">
+                <button type="button" onClick={() => pick()} className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-2 text-left text-sm text-ink hover:bg-hover max-md:min-h-11" data-testid="integration-pick-custom">
+                  <span className="flex size-7 shrink-0 items-center justify-center text-muted"><Plus size={16} aria-hidden /></span>
+                  <span className="min-w-0">{t('integrations.pick.custom')}</span>
                 </button>
-              </li>
-            ))}
-            {shown.map((c) => (
-              <li key={c.id}>
-                <button type="button" className={itemCls} onClick={() => pick(c)} data-testid={`integration-pick-${c.id}`}>
-                  <img src={connectorLogo(c)} alt="" width={20} height={20} className="size-5 shrink-0 rounded object-contain" />
-                  <span className="min-w-0 truncate">{c.name}</span>
-                </button>
-              </li>
-            ))}
-            {q && !shown.length && !own.length && <li className="px-2 py-2 text-sm text-muted" data-testid="integration-pick-none">{t('integrations.noMatch', { q: query.trim() })}</li>}
-            {/* always in sight at the bottom, however long the list */}
-            <li className="sticky -bottom-5 mt-1 border-t border-line bg-surface pt-1 pb-1 max-sm:-bottom-5">
-              <button type="button" className={itemCls} onClick={() => pick()} data-testid="integration-pick-custom">
-                <span className="flex size-5 shrink-0 items-center justify-center text-muted"><Plus size={16} aria-hidden /></span>
-                <span className="min-w-0">{t('integrations.pick.custom')}</span>
-              </button>
-            </li>
-          </ul>
+              </div>
+            )} />
         </div>
       </Modal>
     )
