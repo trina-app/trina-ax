@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-12 00:10
 - Branch: `feat/chat-files-drive-list`
-- Status: in progress
+- Status: done
 - Where: web/src/components/chat/WorkCard.tsx (WorkFilesSheet). Why: the owner found the whole-list dialog too long
   ("이 길다란 ui가 별론데?"): 141 two-line rows, each with the same "트리나" under the name.
 - Version impact: patch (a UI change to one dialog, no API or data change)
@@ -64,4 +64,7 @@ search specs.
 
 ## Result
 
-(filled in at the end)
+Built as planned in https://github.com/trina-app/trina-ax/pull/1425. One change during the work: the owner asked
+(12-12) for "폴더에서 보기" in the header rather than the footer, so the shared Modal gained an optional `headerEnd`
+slot. The search placeholder and the no-match line reuse existing strings (files.search.placeholder, picker.noResults),
+so no new i18n keys.
