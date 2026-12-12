@@ -533,7 +533,8 @@ for (const vp of SIZES) {
     })
 
     test('Back from a guide keeps the picker as it was: its chip and how far its grid was scrolled (QA TC-2386)', async ({ page }) => {
-      await open(page, { size: { width: vp.size.width, height: 520 }, messages: MESSAGES.slice(0, 1) })
+      // (a short window, so the grid scrolls: four columns on a computer fit every service at 900 px high)
+      await open(page, { size: { width: vp.size.width, height: 440 }, messages: MESSAGES.slice(0, 1) })
       await (await menuItem(page)).click()
       const picker = page.getByTestId('apps-picker')
       // one height whatever the chip: only the grid scrolls, the dialog does not jump

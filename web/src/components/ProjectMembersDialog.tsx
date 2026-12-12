@@ -309,7 +309,7 @@ export function ProjectMembersDialog({ project, onClose, onSaved, initial }: { p
           <span className="min-w-0 break-keep" data-testid="widening-list-title">{t('share.widenList.title', { names: addedNames })}</span>
         </span>
       ) : t('projects.membersTitle', { name: project.name })}
-      width={560}
+      size="list"
       footer={listing ? undefined :
         <>
           <ShareCopyLink onCopy={() => void copyLink(project)} unsaved={editable && adding.length ? t('common.save') : null} testId="project-members-copy-link" />
@@ -337,7 +337,7 @@ export function ProjectMembersDialog({ project, onClose, onSaved, initial }: { p
             )}
             {/* the guest links into it nobody has used yet: copy a new one, cancel (QA audit 12-02 B3) */}
             {!isGuestMe(me) && !freeRoam && <GuestLinks place={{ kind: 'project', id: project.id }} />}
-            <ParticipantPicker options={options} value={participants} onChange={setParticipants} fixed={fixed} current={current} groupPeople={groupPeople} notes={notes} unavailable={elsewhere} />
+            <ParticipantPicker columns options={options} value={participants} onChange={setParticipants} fixed={fixed} current={current} groupPeople={groupPeople} notes={notes} unavailable={elsewhere} />
             {/* the one count of this dialog: everyone who sees it, me included (after the change while one is pending) */}
             <AccessSummary count={count} />
             {/* what the people added would see, in place (one press: docs/DECISIONS.md "Share in one press") */}

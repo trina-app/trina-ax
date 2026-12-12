@@ -107,6 +107,8 @@ test('the picker keeps its height between recent files, a folder and a search; s
   const dialog = page.getByRole('dialog')
   const list = dialog.getByTestId('picker-list')
   await expect(dialog.getByTestId('picker-recent')).toBeVisible()
+  // measured once the dialog's pop-in is over (its scale made the first height 350 of 352)
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => null))))
   const h1 = (await list.boundingBox())!.height
   await dialog.getByTestId('picker-folder').filter({ hasText: 'marketing' }).click()
   await expect(dialog.getByRole('navigation')).toContainText('marketing')

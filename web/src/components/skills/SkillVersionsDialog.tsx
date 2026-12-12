@@ -65,7 +65,7 @@ export function SkillVersionsDialog({ path, name, onClose }: { path: string; nam
     }
   }
   return (
-    <Modal open onClose={onClose} width={680} title={t('skillVersions.title', { name })} footer={<Button variant="ghost" onClick={onClose}>{t('common.close')}</Button>}>
+    <Modal open onClose={onClose} size="list" title={t('skillVersions.title', { name })} footer={<Button variant="ghost" onClick={onClose}>{t('common.close')}</Button>}>
       {error && <div className="mb-3"><ErrorNote>{error}</ErrorNote></div>}
       {!data && !error && <Skeleton lines={4} />}
       {data && (

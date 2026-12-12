@@ -145,8 +145,9 @@ export function AppsDialog({ roomId, start }: { roomId: string; start: AppsStart
     <Modal
       open
       onClose={close}
-      // three tiles a row in the picker (CatalogPicker), with room for a service's name and its line
-      width={560}
+      // the picker: four tiles a row (CatalogPicker in a catalog dialog; owner 12-12: no tall narrow column); a guide,
+      // the list and an app's settings: a form's width
+      {...(view?.view === 'pick' ? { size: 'catalog' as const } : { width: 560 })}
       title={
         <span className="flex min-w-0 items-center gap-2">
           {back && (
