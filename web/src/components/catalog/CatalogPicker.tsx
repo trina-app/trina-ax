@@ -108,10 +108,11 @@ export function CatalogPicker({ items, categories = [], onPick, searchLabel, lea
   useEdgeFade(chipRow)
   const searching = !!query
   return (
-    <div className={clsx('@container flex min-h-0 flex-col', fixed && 'h-[min(34rem,calc(var(--app-h,100dvh)-9rem))]')} data-testid={testId}>
+    <div className={clsx('@container flex min-h-0 flex-col', fixed && 'h-[min(29rem,calc(var(--app-h,100dvh)-9rem))]')} data-testid={testId}>
       {lead && <div className="shrink-0 pb-3 text-sm text-muted">{lead}</div>}
       {items.length > SEARCH_FROM && (
-        <SearchBox value={q} onChange={setQ} label={searchLabel} testId={`${testId}-search`} className="w-full shrink-0" />
+        // its own box: the field grows sideways only (SearchBox fills a row on a phone)
+        <div className="flex shrink-0"><SearchBox value={q} onChange={setQ} label={searchLabel} testId={`${testId}-search`} className="w-full" /></div>
       )}
       {chips.length > 1 && (
         <div ref={chipRow} role="group" aria-label={searchLabel} aria-controls={gridId} className={clsx('scroll-thin edge-fade -mx-1 flex shrink-0 gap-1.5 overflow-x-auto px-1 pt-3 pb-1', searching && 'opacity-50')} data-testid={`${testId}-chips`}>
@@ -144,12 +145,12 @@ export function CatalogPicker({ items, categories = [], onPick, searchLabel, lea
                   onClick={() => onPick(it.id)}
                   disabled={it.disabled}
                   title={it.line ? `${it.name} · ${it.line}` : it.name}
-                  className="relative flex h-full min-h-16 w-full min-w-0 items-center gap-2.5 rounded-xl border border-line bg-surface px-3 py-2.5 text-left hover:border-line-strong hover:bg-hover focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-surface"
+                  className="relative flex h-full min-h-16 w-full min-w-0 items-center gap-2 rounded-xl border border-line bg-surface px-2.5 py-2.5 text-left hover:border-line-strong hover:bg-hover focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-surface"
                   data-testid={it.testId ?? `${testId}-tile`}
                   data-id={it.id}
                   {...it.data}
                 >
-                  <span aria-hidden className="flex size-8 shrink-0 items-center justify-center">{it.icon}</span>
+                  <span aria-hidden className="flex size-7 shrink-0 items-center justify-center">{it.icon}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-ink">{it.name}</span>
                     {it.line && <span className="block truncate text-xs text-faint">{it.line}</span>}
