@@ -9,11 +9,15 @@
 //   two itself (`className`: half and half over the room, or one over the other);
 // - the file viewer (components/rooms/ViewerColumn.tsx): a 400 px column at the viewer's right on computers, placed by
 //   the viewer (no divider: the stage beside it is not a column the divider could share the width with).
+// Side by side on a computer (`divider` or `shared`) it floats like every panel on the right (components/floatPanel.ts:
+// inset, 20px corners, the popup shadow, a slide-in; docs/decisions/20261211-right-panel-floating.md); placed by the
+// page or the viewer (`className`) it keeps its plain edge.
 import clsx from 'clsx'
 import type { MouseEventHandler, ReactNode } from 'react'
 import { THREAD_PANEL } from '../../lib/panelWidth'
 import { useT } from '../../i18n'
 import { PanelDivider } from '../PanelDivider'
+import { FLOAT_PANEL, FLOAT_PANEL_CLIP } from '../floatPanel'
 
 /** `divider`: the room page's resizable column, its divider's test ids prefixed with this ('thread', 'side-chat');
  * absent: sized and placed by `className`. `shared`: one of the room page's two columns side by side. */
@@ -21,19 +25,21 @@ import { PanelDivider } from '../PanelDivider'
  * readers, focusable as a whole. `inert`: under another panel (the side chat over the thread): out of reach */
 export function RoomSideColumn({ label, testId, divider, shared, className, onClickCapture, tabIndex, modal, inert, children, ...rest }: { label: string; testId: string; divider?: 'thread' | 'side-chat'; shared?: boolean; className?: string; onClickCapture?: MouseEventHandler<HTMLElement>; tabIndex?: number; modal?: boolean; inert?: boolean; children: ReactNode } & Record<`data-${string}`, string | undefined>) {
   const t = useT()
+  const floating = !!divider || !!shared
   return (
     <section
       className={clsx(
         'flex min-h-0 min-w-0 flex-col bg-surface [--typing-bg:var(--c-surface)]',
+        floating && FLOAT_PANEL,
         divider
           ? [
-              'flex-1 md:relative md:flex-none md:border-l md:border-line',
+              'flex-1 md:relative md:flex-none',
               // 400 px (440 from 1280 px) unless resized, never so wide the room keeps under 420 px (THREAD_PANEL), at least 320
               'md:w-[var(--panel-w,clamp(320px,calc(100%-420px),400px))] md:min-w-[320px] xl:w-[var(--panel-w,clamp(320px,calc(100%-420px),440px))]',
             ]
           : shared
             // beside the other panel: an equal share of what the room's 420 px leaves, 320 to 440 px
-            ? 'w-[clamp(320px,calc((100%-420px)/2),440px)] flex-none border-l border-line'
+            ? 'w-[clamp(320px,calc((100%-420px)/2),440px)] flex-none'
             : 'border-l border-line',
         className,
       )}
@@ -46,8 +52,8 @@ export function RoomSideColumn({ label, testId, divider, shared, className, onCl
       inert={inert || undefined}
       {...rest}
     >
-      {children}
-      {divider && <PanelDivider sizing={THREAD_PANEL} label={t('rooms.threadResize')} testId={`${divider}-divider`} overlayTestId={`${divider}-drag-overlay`} />}
+      {floating ? <div className={FLOAT_PANEL_CLIP}>{children}</div> : children}
+      {divider && <PanelDivider sizing={THREAD_PANEL} label={t('rooms.threadResize')} testId={`${divider}-divider`} overlayTestId={`${divider}-drag-overlay`} floating />}
     </section>
   )
 }

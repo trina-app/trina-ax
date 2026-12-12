@@ -46,6 +46,7 @@ import { MenuButton, type MenuItem } from './rooms/MenuButton'
 import { AiMark } from './rooms/AiFace'
 import { Tooltip } from './Tooltip'
 import { PanelExpandButton } from './SidePanelFrame'
+import { PANEL_HEAD } from './floatPanel'
 import FileBody, { useFileBlob } from './FileBody'
 import { openFileShare } from './FileShareDialog'
 import { isGuestMe } from '../lib/guests'
@@ -452,7 +453,7 @@ export default function FilePanel({ file, onClose }: { file: PreviewFile; onClos
   return (
     <aside aria-label={t('preview.panel')} className="flex h-full min-w-0 flex-col bg-surface" data-testid="file-panel">
       {/* @container: a narrow panel (the divider at its least) shows "AI에게 묻기" as its icon, so the name keeps room */}
-      <header className="@container flex items-center gap-2 border-b border-line px-3 py-2">
+      <header className={`@container ${PANEL_HEAD}`}>
         <FileText size={16} className="shrink-0 text-muted" aria-hidden />
         <h2
           className={clsx('min-w-0 truncate text-sm font-semibold', file.source === 'team' && !noAccess && 'cursor-grab')}

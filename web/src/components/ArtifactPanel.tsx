@@ -42,6 +42,7 @@ import { useFrameFiles } from '../lib/useFrameFiles'
 import type { FrameFiles } from '../lib/frame-files'
 import { Button, CopyButton, IconButton, PreviewLoading, Spinner } from './ui'
 import { PanelExpandButton } from './SidePanelFrame'
+import { PANEL_HEAD } from './floatPanel'
 
 let compiler: Promise<CompileFn> | null = null
 
@@ -197,7 +198,7 @@ export default function ArtifactPanel({ chatId, artifactKey, versionId, onClose 
   if (building)
     return (
       <aside aria-label={t('artifact.panel')} className="flex h-full min-w-0 flex-col bg-surface" data-testid="artifact-panel" data-building>
-        <header className="flex items-center gap-2 border-b border-line px-3 py-2">
+        <header className={PANEL_HEAD}>
           <Shapes size={16} className="shrink-0 text-accent-text" aria-hidden />
           <h2 className="min-w-0 truncate text-title-sm font-semibold" title={build!.title}>
             {build!.title}
@@ -219,7 +220,7 @@ export default function ArtifactPanel({ chatId, artifactKey, versionId, onClose 
     )
   return (
     <aside aria-label={t('artifact.panel')} className="flex h-full min-w-0 flex-col bg-surface" data-testid="artifact-panel">
-      <header className="flex items-center gap-2 border-b border-line px-3 py-2">
+      <header className={PANEL_HEAD}>
         <Shapes size={16} className="shrink-0 text-accent-text" aria-hidden />
         <h2 className="min-w-0 truncate text-title-sm font-semibold" title={title}>
           {title}

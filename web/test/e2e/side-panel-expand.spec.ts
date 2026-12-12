@@ -15,10 +15,15 @@ const main = (page: Page) => page.locator('main#main')
 const expandButton = (page: Page) => page.getByRole('button', { name: ko['preview.expand'], exact: true })
 const sideBySideButton = (page: Page) => page.getByRole('button', { name: ko['preview.sideBySide'], exact: true })
 const width = async (page: Page) => Math.round((await panel(page).boundingBox())!.width)
-/** the area right of the navigation (the rail and its list panel): what a big panel fills */
+/** the area right of the navigation (the rail and its list panel): what a big panel fills, less the floating panel's
+ * own margins (components/floatPanel.ts: 8px on its left, 12px on its right) */
 const pageArea = async (page: Page) => {
-  const right = await page.evaluate(() => Math.round(document.querySelector('[data-testid="side-panel"]')!.parentElement!.getBoundingClientRect().right))
-  return right - (await navRight(page))
+  const { right, margins } = await page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>('[data-testid="side-panel"]')!
+    const cs = getComputedStyle(el)
+    return { right: Math.round(el.parentElement!.getBoundingClientRect().right), margins: Math.round(parseFloat(cs.marginLeft) + parseFloat(cs.marginRight)) }
+  })
+  return right - (await navRight(page)) - margins
 }
 
 /** A plain 320 × 200 PNG (one colour). */
