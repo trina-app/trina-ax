@@ -1020,7 +1020,12 @@ function registerIpc() {
   // app out of it (a word, never the error's text)
   // downloads with no save window: the page says it shows the notice, and asks for a saved file by its number only
   ipcMain.on('bridge:downloads-ready', (e) => fromApp(e) && win!.downloads.pageReady(e.sender))
-  ipcMain.on('bridge:download-show', (e, id: unknown) => fromApp(e) && typeof id === 'number' && Number.isSafeInteger(id) && win!.downloads.show(id))
+  ipcMain.on('bridge:download-show', (e, id: unknown) => fromApp(e) && typeof id === 'number' && Number.isSafeInteger(id) && win!.downloads.show(id, e.sender.id))
+  // progress (docs/decisions/20261212-download-progress.md): the page listens; 취소 and 열기 by the number only (열기:
+  // main/downloads.ts checks the type, the mark, a real press on the page just now, once, the same file)
+  ipcMain.on('bridge:downloads-progress-ready', (e) => fromApp(e) && win!.downloads.pageProgressReady(e.sender))
+  ipcMain.on('bridge:download-cancel', (e, id: unknown) => fromApp(e) && typeof id === 'number' && Number.isSafeInteger(id) && win!.downloads.cancel(id, e.sender.id))
+  ipcMain.handle('bridge:download-open', (e, id: unknown) => (fromApp(e) && typeof id === 'number' && Number.isSafeInteger(id) ? win!.downloads.open(id, e.sender.id) : false))
   ipcMain.handle('bridge:folder-problem', (e, name: unknown) => (fromApp(e) && e.senderFrame ? win!.folderProblem(e.senderFrame.origin, String(name ?? '').slice(0, 1024)) : null))
 
   // "Find work files on this computer" (main/work-files.ts): the page only asks; the app shows its own dialog, looks in

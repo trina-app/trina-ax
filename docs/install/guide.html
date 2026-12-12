@@ -242,8 +242,8 @@ figure.shot.w75{ width:75%; }
     <tr><td><b>macOS</b></td><td>이 가이드는 <b>macOS 26.3.1</b>에서 확인했어요. 메뉴바 앱은 macOS 13 이상이 필요해요.</td></tr>
     <tr><td><b>AI 연결</b></td><td>Claude Code는 Claude 구독 또는 Anthropic API 키, Codex CLI는 ChatGPT 로그인 또는 OpenAI API 키로 연결해요. 파일 체험은 AI 계정 없이도 가능해요. 관리형 설치에서는 개인 AI 연결이 기본으로 켜져 있고 팀장이 끌 수 있어요. 새 팀은 AI 연결 방법을 직접 고르고(API 키가 맨 위에 있어요), 구독 공유는 팀장이나 관리자가 켜기 전까지 꺼져 있어요. 이미 쓰던 팀의 선택은 유지돼요. 연결별 동의가 필요하고, 이 설정은 제공사 약관상 허가가 아니에요. 사용료는 제공사에 별도로 내요.</td></tr>
     <tr><td><b>맥 관리자 계정·암호</b></td><td>개발 모드도 1-1의 Homebrew 설치가 한 번 물어요. 정식 설치(2장)는 <code>sudo</code>가 들어간 명령마다 물어요.</td></tr>
-    <tr><td><b>공개 소스 저장소</b></td><td><code>trina-app/trina-ax</code>는 공개 저장소예요. Git으로 내려받을 수 있고 GitHub 로그인이 필요하지 않아요.</td></tr>
-    <tr><td>인터넷·저장 공간</td><td>도구와 앱을 내려받아요. 음성 입력을 쓰면 처음 한 번 약 490MB 모델을 더 받아요.</td></tr>
+    <tr><td><b>공개 소스 저장소</b></td><td><code>trina-app/trina-ax</code>는 공개 저장소예요. Git으로 다운로드할 수 있고 GitHub 로그인이 필요하지 않아요.</td></tr>
+    <tr><td>인터넷·저장 공간</td><td>도구와 앱을 다운로드해요. 음성 입력을 쓰면 처음 한 번 약 490MB 모델을 더 받아요.</td></tr>
   </table>
 
   <h3>어떤 방법으로 설치할까요</h3>
@@ -316,7 +316,7 @@ curl -fsSL https://bun.sh/install | bash -s "bun-v1.3.12"</pre>
     <tr><th style="width:26%">도구</th><th>왜 필요한가요</th></tr>
     <tr><td>Bun <b>1.3.12</b></td><td>Trina AX 서버를 돌려요. 버전을 고정해 두었어요.</td></tr>
     <tr><td>Go</td><td>AI 엔진을 지키는 작은 프로그램(도구 관문·실행기)을 빌드해요.</td></tr>
-    <tr><td>gh</td><td>GitHub에 로그인하고 저장소를 내려받아요(1-3).</td></tr>
+    <tr><td>gh</td><td>GitHub에 로그인하고 저장소를 다운로드해요(1-3).</td></tr>
     <tr><td>Node <b>25 이상</b></td><td>중계 서버(원격 주소 시험용)만 써요. 없으면 “relay skipped”(중계 건너뜀)가 나오고 직접 주소는 그대로 돼요.</td></tr>
     <tr><td>ripgrep, pandoc, poppler, typst</td><td>AI가 파일을 찾고, Word·PDF를 읽고, PDF를 만들어요.</td></tr>
     <tr><td>ffmpeg, whisper-cpp</td><td>음성 입력·받아쓰기. 없으면 그 기능만 안 돼요.</td></tr>
@@ -333,8 +333,8 @@ claude</pre>
 codex login</pre>
   <div class="check"><span class="k">확인</span><span><code>claude --version</code> → <code>2.1.333 (Claude Code)</code>. Codex를 넣었으면 <code>codex --version</code>에도 버전이 나와요. 로그인 여부는 1-6에서 Trina AX 화면으로 확인해요.</span></div>
 
-  <div class="step"><span class="sn">1-3</span><span class="st">내려받고 빌드하기</span></div>
-  <p>공개 저장소에서 내려받아요. GitHub 로그인은 필요하지 않아요.</p>
+  <div class="step"><span class="sn">1-3</span><span class="st">다운로드하고 빌드하기</span></div>
+  <p>공개 저장소에서 다운로드해요. GitHub 로그인은 필요하지 않아요.</p>
 <pre class="cmd">cd ~
 git clone https://github.com/trina-app/trina-ax.git
 cd trina-ax
@@ -462,7 +462,7 @@ bun run dev:service status      <span class="c"># 두 주소가 답하는지</sp
 
   <div class="step"><span class="sn">2-1</span><span class="st">준비: 도구, 터미널 권한, 개발 서버</span></div>
   <ul>
-    <li>1장의 <b>1-1 ~ 1-3</b>(도구 설치, Claude Code 설치, 내려받기와 빌드)을 먼저 끝내요. Claude Code는 설치 스크립트가 엔진으로 복사하고, 2-6의 토큰도 이것으로 만들어요. <code>claude</code> 로그인(1-2의 브라우저 승인)은 정식 설치에는 필요 없어요.</li>
+    <li>1장의 <b>1-1 ~ 1-3</b>(도구 설치, Claude Code 설치, 다운로드와 빌드)을 먼저 끝내요. Claude Code는 설치 스크립트가 엔진으로 복사하고, 2-6의 토큰도 이것으로 만들어요. <code>claude</code> 로그인(1-2의 브라우저 승인)은 정식 설치에는 필요 없어요.</li>
     <li><span class="ui">시스템 설정</span> → <span class="ui">개인정보 보호 및 보안</span> → <span class="ui">전체 디스크 접근 권한</span>에서 <b>터미널</b>을 켜요. 목록에 없으면 <b>+</b>를 눌러 <span class="ui">응용 프로그램</span> → <span class="ui">유틸리티</span> → <span class="ui">터미널</span>을 추가해요. 켠 뒤에는 <b>터미널을 완전히 종료(<kbd>⌘</kbd> + <kbd>Q</kbd>)했다가 다시 열어야</b> 적용돼요. 없으면 설치는 되지만 타임머신 제외·예약 작업 차단을 못 해서 경고가 나와요.</li>
     <li>개발 서비스(1-7)를 등록했다면 끄는 것을 권해요. 포트(정식 47820·47821·8443, 개발 19100·19161)는 겹치지 않아서 같이 돌아도 되지만, 팀이 둘이면 헷갈려요.</li>
   </ul>
@@ -740,7 +740,7 @@ bun run dist:mac</pre>
   <p>윈도우 설치 파일(<code>Trina-AX-Setup-0.1.0-win-x64.exe</code>)도 맥에서 <code>cd ~/trina-ax/desktop &amp;&amp; bun run dist:win</code>으로 만들 수 있어요. 최신 릴리스의 Windows 설치 파일을 사용할 수도 있어요. 원격 접속에는 공인 HTTPS 팀 주소를 넣으세요.</p>
 
   <h3>앱을 팀 서버에 올려 두기</h3>
-  <p>팀원이 <span class="ui">설정</span> → <span class="ui">앱</span>에서 설치 파일을 바로 내려받게 하는 기능이에요. 설치 파일과 아래 목록을 서버의 <code>data/downloads/</code>에 두고 서버 계정 소유로 설정해요. 목록에 든 일반 파일만 제공해요. 크기와 버전은 실제 파일에 맞추고 서명 검증 전에는 <code>signed:false</code>로 둬요. 넣지 않으면 그 화면에 “아직 팀 서버에 올라온 데스크톱 앱이 없어요”가 보여요.</p>
+  <p>팀원이 <span class="ui">설정</span> → <span class="ui">앱</span>에서 설치 파일을 바로 다운로드하게 하는 기능이에요. 설치 파일과 아래 목록을 서버의 <code>data/downloads/</code>에 두고 서버 계정 소유로 설정해요. 목록에 든 일반 파일만 제공해요. 크기와 버전은 실제 파일에 맞추고 서명 검증 전에는 <code>signed:false</code>로 둬요. 넣지 않으면 그 화면에 “아직 팀 서버에 올라온 데스크톱 앱이 없어요”가 보여요.</p>
 <pre class="out" data-label="index.json 예시 — VERSION·SIZE를 실제 값으로 바꾸세요">{"items":[{"platform":"windows","file":"Trina-AX-Setup-VERSION-win-x64.exe","version":"VERSION","size":123,"signed":false}]}</pre>
 <pre class="cmd">D="/Library/Application Support/mycel/data/downloads"
 sudo mkdir -p "$D"
@@ -887,7 +887,7 @@ sudo scripts/install-macos.sh --from dist/release --allow-unsigned</pre>
     <li>다른 개발 인스턴스에는 TEAM_AX_DEV_DIR·TEAM_AX_DEV_PORT·TEAM_AX_DEV_RELAY_PORT를 각각 지정해요. 개발 모드 진단의 샌드박스 문구가 예전 설명 그대로예요.</li>
     <li>진단·서버 메시지는 영문 문서의 번호(<code>INSTALL.md 2.4</code> = 이 가이드 2-6, <code>2.5</code> = 2-7)를 써요.</li>
   </ol>
-  <p class="endnote">2026년 10월 21일에 고쳤어요. 개발 모드는 새로 내려받은 저장소로 설치부터 팀 만들기·데모 팀·초대 링크·백업까지 실제로 따라 했고, AI 답변도 받았어요. 정식 설치는 2-3 묶음 만들기와 2-4 검사를 실제로 돌렸고, 관리자 암호가 필요한 2-2와 2-5 이후는 스크립트와 시험으로만 확인했어요. 화면 문구는 서버 코드에서 그대로 옮겼어요. 영문 설치 문서: <code>docs/INSTALL.md</code>.</p>
+  <p class="endnote">2026년 10월 21일에 고쳤어요. 개발 모드는 새로 다운로드한 저장소로 설치부터 팀 만들기·데모 팀·초대 링크·백업까지 실제로 따라 했고, AI 답변도 받았어요. 정식 설치는 2-3 묶음 만들기와 2-4 검사를 실제로 돌렸고, 관리자 암호가 필요한 2-2와 2-5 이후는 스크립트와 시험으로만 확인했어요. 화면 문구는 서버 코드에서 그대로 옮겼어요. 영문 설치 문서: <code>docs/INSTALL.md</code>.</p>
   </div>
 </section>
 

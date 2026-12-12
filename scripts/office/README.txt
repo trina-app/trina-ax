@@ -37,7 +37,7 @@ Trina AX 사무실 모드 (맥 한 대 + 같은 네트워크의 데스크 PC들)
      그다음  https://<이 맥의 주소>:8443  → ⋯ → 앱 → 이 사이트를 앱으로 설치
 
 5. 데스크톱 앱(선택): Trina-AX-Setup-<버전>-win-x64.exe / Trina-AX-<버전>-mac-universal.dmg 를 이 zip과 같은 폴더에 두고
-   설치하면 자동으로 올라가요 (팀원은 설정 → 앱에서 내려받아요). 다른 폴더(~/Downloads)의 파일은 물어본 뒤에만 올려요.
+   설치하면 자동으로 올라가요 (팀원은 설정 → 앱에서 다운로드해요). 다른 폴더(~/Downloads)의 파일은 물어본 뒤에만 올려요.
    나중에 올리려면:
      ~/TeamAX/teamax desktop add ~/Downloads/Trina-AX-Setup-<버전>-win-x64.exe
 

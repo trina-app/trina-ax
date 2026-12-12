@@ -29,7 +29,7 @@ test('Mac: a newer Mac app in /downloads/index.json is announced once, with the 
     const box = await app.evaluate(() => (globalThis as any).__boxes[0])
     expect(box.message).toContain('99.0.0')
     expect(box.title).toBe('맥 앱 업데이트')
-    expect(box.buttons).toEqual(['내려받기', '나중에'])
+    expect(box.buttons).toEqual(['다운로드', '나중에'])
     expect((await hits()).slice(before)).toEqual(['session'])
     // Download: the team page goes to Settings > About (where the signed-in person downloads it)
     await expect.poll(async () => (await teamPage(app, ACME)).url()).toBe(`${ACME}/settings/about`)

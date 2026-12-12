@@ -154,7 +154,7 @@ Ketika Anda berkata "ringkas ini" atau "balas di thread itu" tanpa menyebut nama
 ![File di ponsel: Recent files, Team folders, Project folders, My files dan Trash](../../images/files/files-phone.webp "File di ponsel")
 
 - **Unggah** file atau seluruh folder dari layar File.
-- **Unduh**: di aplikasi desktop, file yang Anda unduh langsung masuk ke folder Unduhan di komputer Anda, dan pemberitahuannya menawarkan **Tampilkan di folder**. File dengan nama yang sama tidak ditimpa: file baru disimpan sebagai "nama (1)". Di browser, browser yang menentukan tempat unduhan disimpan.
+- **Unduh**: di aplikasi desktop, file yang Anda unduh langsung masuk ke folder Unduhan di komputer Anda, dan pemberitahuannya menawarkan **Tampilkan di folder**. File dengan nama yang sama tidak ditimpa: file baru disimpan sebagai "nama (1)". Di browser, browser yang menentukan tempat unduhan disimpan. Selama mengunduh, pemberitahuannya menunjukkan ukuran dan kemajuannya, dengan **Batal**; setelah selesai, dokumen, gambar, suara, atau video juga mendapat **Buka**. Aplikasi ponsel menampilkan pemberitahuan yang sama sampai lembar berbagi terbuka.
 - **Riwayat versi**: setiap perubahan menyimpan versi yang bisa Anda buka atau pulihkan, seperti riwayat versi di Google
   Docs. Untuk kembali ke versi sebelumnya: di baris file, pilih **⋯** › **Riwayat versi**, cari versi yang Anda inginkan,
   tekan **Pulihkan**, lalu konfirmasi dengan **Pulihkan**. Muncul pesan "v3 dipulihkan." (nomor versinya). Isi yang Anda

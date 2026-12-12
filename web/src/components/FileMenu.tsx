@@ -1,7 +1,7 @@
 // The right-click menu of a picture or a file (docs/DECISIONS.md "A right-click menu on pictures and files"): a room's
 // or a thread's picture and file chip, an AI chat's attachment, and the image viewer's picture. The app's own menu
 // (rooms/MenuButton.tsx, the look of every other menu; a bottom sheet on phones) at the pointer, with what applies
-// (lib/fileMenu.ts): 이미지 복사, 링크 복사, 내려받기, 팀 폴더에 저장, 트리나에게 묻기. Ways to it: a right-click (Shift+right-click keeps
+// (lib/fileMenu.ts): 이미지 복사, 링크 복사, 다운로드, 팀 폴더에 저장, 트리나에게 묻기. Ways to it: a right-click (Shift+right-click keeps
 // the browser's own menu), the menu key or Shift+F10 on the focused picture, and a long press with a finger. In the
 // desktop app the page takes these right-clicks itself, so the app's own menu (desktop/src/main/context-menu.ts) does
 // not open over them; it still answers text, links and other pictures.
