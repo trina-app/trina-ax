@@ -45,7 +45,7 @@
   - 꺼져 있으면(설치 안 함, 설치만 함, 끔, 제거) AI에게 edit_hwp가 보이지 않고(`hwp_render`와 같은 방식), make_file의 설명과 형식 목록에도 .hwpx가 없으며, AI 지침도 한글 문서를 말하지 않습니다. 이어지는 채팅(이어 쓰는 Claude 세션)은 처음 지침을 그대로 가지므로, 켜져 있는 동안에는 메시지마다 붙는 현재 맥락에 한글 문서 규칙을 넣습니다. 켜져 있을 때 시작한 채팅은 끈 뒤에도 처음 지침에 한글 문서가 남지만, 도구 목록에서 빠지고 요청은 거절됩니다. 이전 목록을 가진 엔진이 그래도 .hwpx를 요청하면 아무것도 저장하지 않고, 사람의 언어로 "관리자가 관리 > 플러그인에서 켜면 쓸 수 있어요"를 돌려줍니다. 채팅에서는 확인 카드를 띄우기 전에 거절합니다.
   - 켜기·끄기·업데이트·되돌리기·제거는 서버를 다시 시작하지 않아도 다음 도구 목록과 호출부터 적용됩니다.
   - 꾸러미와 그 설명 파일(`trina-plugin.json`, 고정 digest)은 바꾸지 않았습니다. 관리 > 플러그인의 공식 목록·설치됨 카드와 권한 확인 창에 코어가 플러그인 id로 "켜 두면 AI가 한글 문서(HWPX)를 새로 만들고, 이미 있는 HWP·HWPX 양식도 채울 수 있어요"를 더합니다(5개 언어). 관리 > 시스템의 저장 공간 위에 있던 HWP 안내 한 줄은 없앴습니다. 플러그인이 생기기 전에 남은 문구로, 팀 언어와 상관없이 모든 관리자에게 보였습니다. 관리 > 플러그인이 하는 일과, 설치할 수 없는 서버(Debian 12)에서는 그 이유를 말합니다. 공식 목록의 설명 문구(`catalog.json`의 `i18n`)도 그대로입니다: HWP 꾸러미 빌드가 그 문구로 설명 파일을 만들어서, 바꾸면 고정한 1.0.0 빌드를 같은 바이트로 다시 만들 수 없습니다.
-- Debian 12(glibc 2.36)는 지원하지 않습니다(고정 렌더러는 glibc 2.39 필요). 공식 목록에 "이 서버에서는 쓸 수 없어요"와 이유가 보이고, 아무것도 내려받지 않습니다. Ubuntu 24.04, Debian 13, macOS(Apple 실리콘·Intel)가 대상입니다. 플러그인을 설치할 수 없으니 **Debian 12 자체 설치 서버에서는 한글 문서 만들기·채우기도 쓸 수 없습니다**(알려진 결과, DECISIONS "Hangul writing and filling come with the HWP plugin").
+- Debian 12(glibc 2.36)는 지원하지 않습니다(고정 렌더러는 glibc 2.39 필요). 공식 목록에 "이 서버에서는 쓸 수 없어요"와 이유가 보이고, 아무것도 다운로드하지 않습니다. Ubuntu 24.04, Debian 13, macOS(Apple 실리콘·Intel)가 대상입니다. 플러그인을 설치할 수 없으니 **Debian 12 자체 설치 서버에서는 한글 문서 만들기·채우기도 쓸 수 없습니다**(알려진 결과, DECISIONS "Hangul writing and filling come with the HWP plugin").
 - 플러그인과 상관없이 늘 되는 것: HWP/HWPX **글자 읽기와 검색**, **원본 다운로드**, `.hwp`/`.hwpx`에 평문을 쓰는 것을 막는 보호(write·edit는 플러그인이 켜져 있어도 한글 문서를 쓰지 않음). 어느 팀이든 한글 파일을 받을 수 있고 AI가 읽을 수 있어야 해서입니다.
 - 꾸러미에는 제3자 파일만 들어 있습니다: rhwp 실행 파일(MIT, 안에 Rust 크레이트·Skia·HarfBuzz·libjpeg-turbo·libpng·zlib·Wuffs와 Linux판에는 Expat이 정적으로 들어 있음. svg2pdf 함수 하나의 일부는 MPL-2.0), Noto Sans KR Regular(OFL-1.1), 고지와 소스 안내. 구성 요소와 라이선스는 `notices/THIRD_PARTY_NOTICES.md`에 있고, 설치 화면에도 보입니다. 입력 검사(preflight), 한도, 격리, 고정 해시는 코어에 남아 있어 꾸러미가 바꿀 수 없습니다.
 
@@ -85,7 +85,7 @@ HWP는 한 명령으로 1–2번을 합니다: `bun scripts/plugins/release-hwp.
    ```sh
    bun scripts/plugins/pin-catalog.ts dist/plugins/*.trinaplugin           # resources/plugins/catalog.json에 씀
    bun scripts/plugins/pin-catalog.ts --check dist/plugins/*.trinaplugin   # 이미 고정됐는지만 확인
-   bun scripts/plugins/pin-catalog.ts --download https://<피드>/plugins dist/plugins/*.trinaplugin   # 내려받을 주소도 적음
+   bun scripts/plugins/pin-catalog.ts --download https://<피드>/plugins dist/plugins/*.trinaplugin   # 다운로드할 주소도 적음
    ```
 3. `catalog.json` 변경을 키 변경처럼 검토합니다. 고정 digest는 그 릴리스를 쓰는 모든 서버에서 그 꾸러미를 "공식"으로 만듭니다. 배포 보류를 풀 때는 `availability`를 따로 바꿉니다.
 4. 꾸러미 파일을 피드의 `plugins/<id>/<버전>/`에 1번에서 만든 **그 파일 그대로** 올립니다(피드 Worker가 `plugins/`를 내주려면 `bun scripts/release/hosting.ts setup`으로 한 번 다시 배포). 한 번 올린 경로는 다른 바이트로 덮어쓰지 않습니다(영구 캐시이고, 이전 릴리스의 서버가 그 파일의 크기·SHA-256을 고정하고 있음). 바이트가 바뀌면 버전을 올립니다.

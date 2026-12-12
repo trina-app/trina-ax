@@ -189,7 +189,7 @@ test('a download-only (generated) file: "Ask AI" and "add to chat" are off with 
   await expect(page.getByTestId('file-ai-off-reason')).toHaveText(AI_OFF)
   await expect(page.getByTestId('chat-with-file')).toHaveAccessibleDescription(AI_OFF)
   // download is still there
-  await expect(page.getByRole('menuitem', { name: '내려받기' })).toBeEnabled()
+  await expect(page.getByRole('menuitem', { name: '다운로드', exact: true })).toBeEnabled()
   // the open menu with its reason line passes axe (WCAG 2.2 AA, as in a11y.spec.ts)
   const axe = await new AxeBuilder({ page }).include('[role="menu"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
   expect(axe.violations.map((v) => v.id)).toEqual([])
