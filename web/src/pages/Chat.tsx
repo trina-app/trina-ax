@@ -231,6 +231,8 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   const [olderBusy, setOlderBusy] = useState(false)
   // the reader scrolled up far from the newest message: a round button above the box takes them back (QA AP-043)
   const [away, setAway] = useState(false)
+  // the header's rule shows only once the conversation is scrolled under it (docs/decisions/20261211-ui-polish-composer.md)
+  const [scrolled, setScrolled] = useState(false)
   useEffect(() => { setAway(false) }, [chatId])
   const models = useEngines((s) => s.models)
   const engines = useEngines((s) => s.engines)
@@ -781,6 +783,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     const el = scroller.current
     if (!el) return
     list.onScroll()
+    setScrolled(el.scrollTop > 0)
     const far = farFromBottom(el)
     setAway(far)
     // back at the end: "Back to latest" and "Trina answered" have done their part
@@ -1236,7 +1239,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
           header never had one; ✦ in a header is a room's side chat (docs/decisions/20261118-phone-trina-button-in-ai-chats.md). */}
       {/* 48px, one line (a phone shows no "Shared by" line: its people icon opens who sees it, whose list says who started
           it; QA 12-11 the line ran into the first message) */}
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4 max-md:gap-1 max-md:px-1" data-testid="chat-bar">
+      <div className={clsx('flex h-12 shrink-0 items-center gap-2 border-b px-4 transition-colors duration-150 max-md:gap-1 max-md:px-1', scrolled ? 'border-line' : 'border-transparent')} data-testid="chat-bar" data-scrolled={scrolled || undefined}>
         <Tooltip label={t('tabs.back')}>
           <Link to="/" replace onClick={backLink} aria-label={t('tabs.back')} className="inline-flex items-center justify-center rounded-md p-3 text-muted hover:bg-hover hover:text-ink md:hidden" data-testid="chat-back">
             <ChevronLeft size={20} aria-hidden />

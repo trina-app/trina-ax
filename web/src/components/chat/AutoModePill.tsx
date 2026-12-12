@@ -151,7 +151,7 @@ export function AutoModePill({ hidden, shared, tag, visibleTo }: { hidden?: bool
       disabled={busy}
       className={clsx(tag
         ? clsx('touch-hit inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-xs font-medium transition', on ? 'bg-accent/10 text-accent hover:bg-accent/15' : 'text-muted hover:bg-subtle hover:text-ink')
-        : clsx('touch-hit inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition',
+        : clsx('touch-hit inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition',
           on ? 'border-accent bg-accent/10 text-accent' : 'border-line text-muted hover:text-ink'), busy && 'opacity-60')}
       data-testid={tag ? 'auto-mode-tag' : 'auto-mode-pill'}
     >
