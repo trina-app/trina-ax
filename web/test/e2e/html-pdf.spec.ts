@@ -55,7 +55,7 @@ test('"PDF로 저장" saves the PDF next to the page, "열기" opens it, a secon
   await open(page, 'marketing/quote', '견적서.html')
 
   await page.getByTestId('file-panel').getByTestId('file-panel-more').click()
-  // the ⋯ (every width): 채팅에 추가 … 내려받기, then PDF로 저장 last
+  // the ⋯ (every width): 채팅에 추가 … 다운로드, then PDF로 저장 last
   const save = page.getByTestId('file-more-save-pdf')
   await expect(save).toHaveText('PDF로 저장')
   await save.click()
@@ -88,7 +88,7 @@ test('a folder the person cannot write: the PDF is downloaded instead', async ({
   await savePdf(page)
   const d = await download
   expect(d.suggestedFilename()).toBe('견적서.pdf')
-  await expect(page.getByText('이 폴더에는 저장할 수 없어서 PDF를 내려받았어요.')).toBeVisible()
+  await expect(page.getByText('이 폴더에는 저장할 수 없어서 PDF를 다운로드했어요.')).toBeVisible()
   expect(await printed(page)).toEqual([{ path: 'finance/2026/견적서.html', how: 'download' }])
 })
 

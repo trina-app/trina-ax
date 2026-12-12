@@ -617,6 +617,29 @@ function escTakenElsewhere(target: EventTarget | null): boolean {
   }
 }
 
+/** a download's bar under its notice (Toast.progress): the share received, or a moving stripe when the size is not
+ * known; read by screen readers as a progress bar, never announced on every step */
+function ToastBar({ progress }: { progress: NonNullable<Toast['progress']> }) {
+  const known = !!progress.total && progress.total > 0
+  const pct = known ? Math.max(0, Math.min(100, Math.floor((progress.done / progress.total!) * 100))) : 0
+  return (
+    <span
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      {...(known ? { 'aria-valuenow': pct } : {})}
+      className="relative mt-1.5 block h-[3px] w-full overflow-hidden rounded-full bg-line"
+      data-testid="toast-progress"
+    >
+      {known ? (
+        <span className="absolute inset-y-0 left-0 rounded-full bg-accent transition-[width] duration-200" style={{ width: `${pct}%` }} />
+      ) : (
+        <span className="absolute inset-y-0 w-1/3 animate-toast-stripe rounded-full bg-accent" data-testid="toast-progress-stripe" />
+      )}
+    </span>
+  )
+}
+
 export const isPlainToast = (x: Toast) => !x.sticky && !x.action && !x.action2 && (x.level === 'success' || x.level === 'info')
 
 export function Toaster() {
@@ -667,7 +690,8 @@ export function Toaster() {
           <span className="min-w-0 flex-1 break-words">
             {x.text}
             {x.count && x.count > 1 && <span className="ml-1.5 text-xs font-medium tabular-nums opacity-70" data-testid="toast-count">×{x.count}</span>}
-            {x.detail && <span className="block text-xs text-faint">{x.detail}</span>}
+            {x.detail && <span className={clsx('block text-xs text-faint', x.progress && 'tabular-nums')}>{x.detail}</span>}
+            {x.progress && <ToastBar progress={x.progress} />}
           </span>
           {x.action2 && (
             <button

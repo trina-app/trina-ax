@@ -91,7 +91,7 @@ export interface VoiceDeps {
 }
 
 /** A transcription job's own words while it runs and how far it is (the first recording on a server that downloads its
- * speech model: "음성 인식 모델 내려받는 중 (488 MB, 처음 한 번만) · 23%"); null when it has none. */
+ * speech model: "음성 인식 모델 다운로드 중 (488 MB, 처음 한 번만) · 23%"); null when it has none. */
 export function jobLabel(job: { message: string | null; progress: number | null } | null | undefined): string | null {
   if (!job?.message) return null
   return job.progress === null || job.progress === undefined ? job.message : `${job.message} · ${Math.round(job.progress * 100)}%`

@@ -3,7 +3,7 @@
 // - a project's room: no folder mark at the left of its header (it did nothing on a tap); 프로젝트 열기 stays;
 // - a computer's Projects page: one line to pick a project (no cards); the empty state when there are none; a phone's
 //   프로젝트 tab keeps its list;
-// - the file panel: ✦ · ✎ · ⋯ · ⤢ · ✕, the rest (채팅에 추가, 드라이브에서 열기, 공유, 내려받기, PDF로 저장) in the ⋯ at every width;
+// - the file panel: ✦ · ✎ · ⋯ · ⤢ · ✕, the rest (채팅에 추가, 드라이브에서 열기, 공유, 다운로드, PDF로 저장) in the ⋯ at every width;
 // - Drive's 팀 폴더: a phone has no ▸ and keeps it open, "팀 폴더 ›" stays; a computer keeps its ▸.
 // SHOTS_DIR: where the screenshots go (none without it), named b-<width>-<what>.png.
 import path from 'node:path'
@@ -89,7 +89,7 @@ for (const vp of VIEWPORTS) {
       await audit(page, 'projects')
     })
 
-    test('the file panel: ✦ · ✎ · ⋯ · ⤢ · ✕; 드라이브에서 열기, 공유, 내려받기 in the ⋯', async ({ page }) => {
+    test('the file panel: ✦ · ✎ · ⋯ · ⤢ · ✕; 드라이브에서 열기, 공유, 다운로드 in the ⋯', async ({ page }) => {
       await reset(page)
       await signIn(page)
       await page.goto('/files?path=marketing')

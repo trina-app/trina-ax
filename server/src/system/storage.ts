@@ -396,7 +396,7 @@ const ALERT = {
 }
 
 const GRACE_ALERT: Record<Locale, (date: string) => string> = {
-  ko: (d) => `저장 공간이 요금제 한도를 넘었어요. ${d}까지 사용량을 줄이지 않으면 그 뒤로 저장, 업로드, AI의 파일 쓰기가 거부돼요. 읽기, 내려받기, 삭제는 계속되고 데이터는 지워지지 않아요. 삭제한 파일은 휴지통에 남아 사용량에 계속 포함되니 휴지통도 비워 주세요.`,
+  ko: (d) => `저장 공간이 요금제 한도를 넘었어요. ${d}까지 사용량을 줄이지 않으면 그 뒤로 저장, 업로드, AI의 파일 쓰기가 거부돼요. 읽기, 다운로드, 삭제는 계속되고 데이터는 지워지지 않아요. 삭제한 파일은 휴지통에 남아 사용량에 계속 포함되니 휴지통도 비워 주세요.`,
   en: (d) => `The storage is over the plan's limit. If the use is not under the limit by ${d}, saves, uploads and the AI's file writes are refused from that time. Read, download and delete keep working, and no data is deleted. Deleted files stay in the trash and still count, so empty the trash too.`,
   id: (d) => `Penyimpanan melewati batas paket. Jika pemakaian belum di bawah batas pada ${d}, penyimpanan, unggahan, dan penulisan berkas AI ditolak setelah waktu itu. Membaca, mengunduh, dan menghapus tetap berfungsi, dan tidak ada data yang dihapus. Berkas yang dihapus tetap ada di tempat sampah dan masih dihitung, jadi kosongkan juga tempat sampah.`,
   ja: (d) => `ストレージがプランの上限を超えました。${d}までに使用量を上限より減らさないと、その後は保存、アップロード、AIによるファイル書き込みが拒否されます。読み取り、ダウンロード、削除は引き続き使え、データは削除されません。削除したファイルはゴミ箱に残って使用量に含まれるため、ゴミ箱も空にしてください。`,
@@ -406,7 +406,7 @@ const GRACE_ALERT: Record<Locale, (date: string) => string> = {
 
 /** The grace period starts when writes are refused already: the hard cap, or the real disk. */
 const REFUSED_ALERT: Record<Locale, string> = {
-  ko: '저장 공간이 요금제 한도를 넘어 저장, 업로드, AI의 파일 쓰기가 거부돼요. 읽기, 내려받기, 삭제는 계속되고 데이터는 지워지지 않아요. 삭제한 파일은 휴지통에 남아 사용량에 계속 포함되니 휴지통도 비워 주세요.',
+  ko: '저장 공간이 요금제 한도를 넘어 저장, 업로드, AI의 파일 쓰기가 거부돼요. 읽기, 다운로드, 삭제는 계속되고 데이터는 지워지지 않아요. 삭제한 파일은 휴지통에 남아 사용량에 계속 포함되니 휴지통도 비워 주세요.',
   en: 'The storage is over the plan\'s limit: saves, uploads and the AI\'s file writes are refused. Read, download and delete keep working, and no data is deleted. Deleted files stay in the trash and still count, so empty the trash too.',
   id: 'Penyimpanan melewati batas paket: penyimpanan, unggahan, dan penulisan berkas AI ditolak. Membaca, mengunduh, dan menghapus tetap berfungsi, dan tidak ada data yang dihapus. Berkas yang dihapus tetap ada di tempat sampah dan masih dihitung, jadi kosongkan juga tempat sampah.',
   ja: 'ストレージがプランの上限を超えているため、保存、アップロード、AIによるファイル書き込みは拒否されます。読み取り、ダウンロード、削除は引き続き使え、データは削除されません。削除したファイルはゴミ箱に残って使用量に含まれるため、ゴミ箱も空にしてください。',

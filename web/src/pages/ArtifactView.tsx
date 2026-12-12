@@ -32,6 +32,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent a
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { artifactDocUrl, type ArtifactDocEdit, type ArtifactDocExport, type ArtifactDocKind, type ArtifactDocMeta, type ArtifactDocPages, type ArtifactDocVersion } from '@mycel/shared/api'
 import { api, API, errorText, isApiError, saveBlob } from '../lib/api'
+import { DownloadNotice, readWithProgress } from '../lib/downloadNotice'
 import { wrapHtml, frameRunsScripts } from '../lib/artifacts'
 import { isDesktop } from '../lib/desktop'
 import { useFrameFiles } from '../lib/useFrameFiles'
@@ -394,11 +395,18 @@ function useArtifactExport(id: string) {
     const ac = new AbortController()
     abort.current = ac
     setBusy(format)
+    // the running notice while the server builds the file and while it comes (lib/downloadNotice.ts), in a browser too:
+    // the page fetches it itself, so nothing else shows how far it is; it goes when the file is handed on to be saved
+    const notice = new DownloadNotice(`${title} v${version}.${format}`)
+    notice.setCancel(() => ac.abort())
     try {
       const res = await api.call(API.exportArtifactDoc, { params: { id, format }, query: { version }, signal: ac.signal })
-      const blob = await res.blob()
+      const total = Number(res.headers.get('content-length') ?? 0)
+      const blob = await readWithProgress(res, (received) => notice.update(received, total))
+      notice.end(null)
       saveBlob(blob, exportFileName(res.headers.get('content-disposition'), `${title} v${version}.${format}`))
     } catch (e) {
+      notice.end(null)
       if (ac.signal.aborted) return
       const key = exportErrorKey(isApiError(e) ? e.code : undefined, isApiError(e) ? e.body.params?.reason : undefined)
       toast({ level: 'error', text: t(key, { format: t(EXPORT_LABEL[format]) }) })
