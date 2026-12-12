@@ -83,7 +83,9 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(files.getByTestId('work-card-open-folder')).toHaveText('폴더에서 보기›')
     await expect(card.getByTestId('work-card-file')).toHaveCount(1)
     await expect(card.getByTestId('work-card-file')).toContainText('report.md')
-    await expect(card.getByTestId('work-card-file-by')).toHaveText('트리나')
+    // one line, as the whole list's (owner 12-12): Trina's file says nothing about who made it
+    await expect(card.getByTestId('work-card-file')).not.toContainText('트리나')
+    await expect(card.getByTestId('work-file-by')).toHaveCount(0)
     // who is looking is not in the card (UX review 12-11): the header's ringed faces say it; no comments yet: no 댓글
     await expect(card.getByTestId('work-card-viewers')).toHaveCount(0)
     await expect(card.getByTestId('work-card-comments')).toHaveCount(0)
@@ -233,7 +235,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.getByTestId('chat-files-all').click()
     const files = page.getByTestId('work-files-sheet')
     await expect(files).toBeVisible()
-    await expect(files.getByTestId('work-card-file')).toContainText('report.md')
+    await expect(files.getByTestId('chat-file-row')).toContainText('report.md')
     await expect(files.getByTestId('work-card-comments')).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(files).toHaveCount(0)
@@ -313,10 +315,10 @@ for (const [name, viewport] of [['1440', { width: 1440, height: 900 }], ['390', 
     const list = page.getByTestId('work-files-sheet')
     await expect(list).toBeVisible()
     await expect(page.getByRole('dialog')).toContainText('이 채팅의 파일 (5)')
-    await expect(list.getByTestId('work-card-file')).toHaveCount(5)
-    // the whole list: the folder's link under it, no 모두 보기 again
+    await expect(list.getByTestId('chat-file-row')).toHaveCount(5)
+    // the whole list: the folder's link in its title row (owner 12-12: not under the list), no 모두 보기 again
     await expect(list.getByTestId('work-card-all-files')).toHaveCount(0)
-    await expect(list.getByTestId('work-card-open-folder')).toBeVisible()
+    await expect(page.getByTestId('chat-files-open-folder')).toBeVisible()
     await audit(page, `all files ${name}`)
     await shot(page, `work-card-${name}-all-files`)
     // the card's popover or sheet closed first: one dialog at a time
