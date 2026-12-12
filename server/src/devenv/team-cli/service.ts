@@ -27,7 +27,7 @@ export class TeamCliError extends Error {
   constructor(readonly reason: TeamCliRefusal | 'forbidden', message: string) { super(message) }
 }
 
-/** the catalog tools that are not hidden for being unshipped (vercel until its check passes) */
+/** the catalog tools that are not hidden for being unshipped (a tool waits there until its spike passes) */
 export const shippedCatalog = () => CATALOG.filter((e) => e.shipped && pinOf(e.id))
 
 const manager = (db: Database, userId: string, what: string) => {

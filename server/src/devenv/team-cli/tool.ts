@@ -1,5 +1,5 @@
 // The AI tool `team_cli` (docs/AGENTS/plan/20261211-0119-team-cli-ai.md scope 1-5; parent plan 20261210-1714-team-cli-
-// tools.md sections 6 and 8): one run of a team CLI tool (gh, wrangler, supabase; read-only in v1) through runTool
+// tools.md sections 6 and 8): one run of a team CLI tool (gh, wrangler, supabase, vercel; read-only in v1) through runTool
 // (run.ts), on every engine as one of the turn's tools (chat/tools.ts buildToolSet: the API engine's function list,
 // Claude Code's --mcp-config team server, Codex's mcp_servers.team). Offered only to a person whose access rule names
 // them on at least one ready tool, never to a guest, never in a confidential, draft or template run.
@@ -88,6 +88,7 @@ export function cliPrompt(tools: readonly CliToolHere[]): string {
     '## Team CLI tools',
     `Installed on the team server, each with the team's token that an admin added: ${names}. Run them only with ${TEAM_CLI_TOOL} (the program in "tool", the words after it in "args", no shell), never with box_shell, and never install them or another copy. The user may be asked on a card before a run; output never shows the token.`,
     ...(tools.some((t) => t.entry.id === 'gh') ? ['Every gh subcommand names its repository with -R owner/repo (there is no checkout).'] : []),
+    ...(tools.some((t) => t.entry.id === 'vercel') ? ['vercel has no linked project: name it (vercel ls <project>, or --all), and pick its team with --scope <team-slug> (vercel teams ls lists the slugs) when a command says the team is not found or the token reaches more than one.'] : []),
     `Only these subcommands work (anything else, and any flag not listed for it, is refused): ${tools.map((t) => `${t.entry.id}: ${compactSubcommands(SUBCOMMANDS[t.entry.id])}`).join('. ')}.`,
   ].join('\n')
 }
