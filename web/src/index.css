@@ -22,8 +22,6 @@
   --c-line-strong: #8f887c;
   --c-field-border: #8b8478;
   --c-ink: #1f1d1a;
-  --c-muted: #57524a;
-  --c-faint: #6e685e;
   --c-accent: #2c6a59;
   --c-accent-hover: #23574a;
   --c-accent-ink: #ffffff;
@@ -43,6 +41,24 @@
      not show on a dark canvas), and a soft border of the ink at 10 % (computed where .dark sits, so it follows the look) */
   --c-shadow-pop: 0 16px 40px -18px rgb(0 0 0 / 22%), 0 0 0 1px rgb(0 0 0 / 6%);
   --c-line-soft: color-mix(in srgb, var(--c-ink) 10%, transparent);
+  /* Grey text is the ink at an opacity (docs/decisions/20261211-ui-polish-composer.md), computed here where .dark sits,
+     so it keeps the ink's warm tint on every surface and follows each look. muted 72 % (descriptions, read rows, icons)
+     and faint 64 % (hints, dates, counts, meta) keep 4.5:1 on canvas, surface, subtle, hover, bubble and the aside in
+     every look (test/unit/design-contrast.test.ts); 64 % is the lowest level that does in the core light look. decor
+     (55 %) and placeholder (45 %) fall under 4.5:1 in light: never for words a person must read. decor is for dots,
+     separators and other marks; placeholder only for the message box's hint (the box has its own name). */
+  --c-muted: color-mix(in oklab, var(--c-ink) 72%, transparent);
+  --c-faint: color-mix(in oklab, var(--c-ink) 64%, transparent);
+  --c-decor: color-mix(in oklab, var(--c-ink) 55%, transparent);
+  --c-placeholder: color-mix(in oklab, var(--c-ink) 45%, transparent);
+  /* the message box's edge: the ink at 14 % at rest, 28 % while it has focus (a frame, not a form field: keyboard
+     focus adds the 2px accent ring, >= 3:1) */
+  --c-composer-edge: color-mix(in oklab, var(--c-ink) 14%, transparent);
+  --c-composer-edge-focus: color-mix(in oklab, var(--c-ink) 28%, transparent);
+  /* the message box's lift; dark: one long shadow, as in the popups */
+  --c-shadow-composer: 0 1px 2px rgb(0 0 0 / 5%), 0 8px 24px -12px rgb(0 0 0 / 10%);
+  /* every dialog's and sheet's scrim: black 40 % here, 60 % in dark */
+  --c-scrim: rgb(0 0 0 / 40%);
   /* the person's own message in an AI chat: a step darker than c-subtle in light, so it shows on the canvas (at least
      1.15:1; c-faint on it still 4.5:1), c-subtle in dark */
   --c-bubble: #eee8dd;
@@ -62,8 +78,6 @@
   --c-line-strong: #8a8478;
   --c-field-border: #857f74;
   --c-ink: #ece9e3;
-  --c-muted: #c2bcb1;
-  --c-faint: #a39d92;
   --c-accent: #6fc3a7;
   --c-accent-hover: #8dd3bb;
   --c-accent-ink: #0f201a;
@@ -81,6 +95,8 @@
   --c-shadow-pop: 0 18px 44px -18px rgb(0 0 0 / 80%), 0 0 0 1px rgb(255 255 255 / 8%);
   --c-bubble: var(--c-subtle);
   --c-aside: var(--c-accent-soft);
+  --c-shadow-composer: 0 14px 32px -18px rgb(0 0 0 / 70%);
+  --c-scrim: rgb(0 0 0 / 60%);
 }
 
 @theme {
@@ -197,6 +213,11 @@
   --color-code-ink: var(--c-code-ink);
   --color-line-soft: var(--c-line-soft);
   --color-bubble: var(--c-bubble);
+  --color-decor: var(--c-decor);
+  --color-placeholder: var(--c-placeholder);
+  --color-composer-edge: var(--c-composer-edge);
+  --color-composer-edge-focus: var(--c-composer-edge-focus);
+  --color-scrim: var(--c-scrim);
 
   /* Motion (docs/decisions/20261209-ui-polish-t3-chrome.md): a popup (a menu, the AI picker, a dialog, settings, search)
      opens from 98 % and transparent over 150ms on a soft ease-out; its scrim fades in over 150ms; a toast rises 8px and
@@ -207,6 +228,8 @@
   --animate-pop-in: pop-in 150ms var(--ease-out-soft) backwards;
   --animate-scrim-in: scrim-in 150ms ease-out backwards;
   --animate-toast-in: toast-in 200ms var(--ease-out-soft) backwards;
+  /* a panel on the right (components/floatPanel.ts): slides in 12px and fades over 200ms */
+  --animate-panel-in: panel-in 200ms var(--ease-out-soft) backwards;
   @keyframes pop-in { from { opacity: 0; scale: .98; } to { opacity: 1; scale: 1; } }
   @keyframes scrim-in { from { opacity: 0; } to { opacity: 1; } }
   @keyframes toast-in { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: 0 0; } }
@@ -214,10 +237,13 @@
      again; under reduced motion it stays still at the start */
   --animate-toast-stripe: toast-stripe 1.2s ease-in-out infinite;
   @keyframes toast-stripe { from { left: -33%; } to { left: 100%; } }
+  @keyframes panel-in { from { opacity: 0; translate: 12px 0; } to { opacity: 1; translate: 0 0; } }
 }
 
 /* a popup's lift (--c-shadow-pop): menus, the AI picker, tooltips, toasts and dialogs */
 @utility shadow-pop { box-shadow: var(--c-shadow-pop); }
+/* the message box's lift (--c-shadow-composer): light a soft drop, dark one long shadow */
+@utility shadow-composer { box-shadow: var(--c-shadow-composer); }
 
 /* Safe areas (status bar, notch, home indicator, Android's navigation bar): the page draws under them and pads itself,
    so its own backgrounds fill them in either look. env() is what iOS and recent Android WebViews report; the phone app
@@ -232,6 +258,10 @@ html.keyboard-open { --safe-bottom: 0px; }
    with the keyboard up the box sits on it (lib/viewport.ts), only a hair of space under it */
 :root { --box-bottom: max(0.75rem, var(--safe-bottom)); }
 html.keyboard-open { --box-bottom: 0.25rem; }
+/* the chat column (an AI chat's, a room's, with their message boxes; lib/chatWidth.ts): the text's width, 46rem, or 64rem
+   when the person picked 넓게 (Settings > 화면 > 채팅 너비), and the column with its 1rem padding on each side */
+:root { --chat-max: 46rem; --chat-col: calc(var(--chat-max) + 2rem); }
+:root[data-chat-width="wide"] { --chat-max: 64rem; }
 html, body { height: 100%; }
 /* the top inset: the page's own background runs under the status bar; full-screen layers pad themselves */
 #root { padding-top: var(--safe-top); }
@@ -358,6 +388,11 @@ textarea[data-token-input]::selection { -webkit-text-fill-color: transparent; ba
   :where(:root[data-input="pointer"]) :focus-visible { outline: none; }
 }
 
+/* The message box's keyboard focus (components/composer/ComposerShell.tsx; docs/decisions/20261211-ui-polish-composer.md):
+   its text draws no outline, so the frame draws the 2px accent ring every control shows, only after the keyboard moved
+   focus (data-input="keyboard"), not on a focus the page gave it when a chat opened. */
+:root[data-input="keyboard"] [data-composer-frame]:has(textarea:focus) { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+
 /* Every single-choice <select> draws its own arrow, 0.75em in from the right edge. The browser's own arrow sits on the
    edge and ignores padding, so it looked glued to the border. Not in a layer, so it wins over a field's px-* class
    (the text keeps clear of the arrow). The arrow is --c-muted of each theme (a data: image cannot read a variable). */
@@ -461,7 +496,7 @@ li:has(+ li.tree-row) { border-bottom-color: transparent; }
   .deck-shimmer { background-image: none; }
   /* a popup's open (animate-pop-in, -scrim-in, -toast-in; any variant): none at all. A 0.01ms one still draws its first
      frame (transparent, at 98 %) until the next one, where a screen reader's or a test's first look lands */
-  [class*="animate-pop-in"], [class*="animate-scrim-in"], [class*="animate-toast-in"] { animation: none !important; }
+  [class*="animate-pop-in"], [class*="animate-scrim-in"], [class*="animate-toast-in"], [class*="animate-panel-in"] { animation: none !important; }
   [data-message-id][data-flash] { animation: none !important; background-color: var(--c-accent-soft); box-shadow: 0 0 0 .5rem var(--c-accent-soft); }
 }
 

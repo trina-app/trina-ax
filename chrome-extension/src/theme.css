@@ -10,8 +10,6 @@
   --c-line-strong: #8c8378;
   --c-field-border: #8c8378;
   --c-ink: #14110f;
-  --c-muted: #514b45;
-  --c-faint: #6b645d;
   --c-accent: #e8521a;
   --c-accent-hover: #ff5b1f;
   --c-accent-ink: #14110f;
@@ -40,8 +38,6 @@
     --c-line-strong: #6f665d;
     --c-field-border: #776e64;
     --c-ink: #f6f2ea;
-    --c-muted: #b3aaa0;
-    --c-faint: #958c82;
     --c-accent: #ff6a33;
     --c-accent-hover: #ff8352;
     --c-accent-ink: #14110f;
@@ -59,4 +55,10 @@
     --c-bubble: #26211d;
     --c-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 30px -10px rgb(0 0 0 / 0.6);
   }
+}
+/* the secondary inks: the ink at 72 % and 64 %, as the web app's index.css (web/src/theme.edition.css leaves them out).
+   On `html`, not in the token blocks above, so they follow --c-ink in light and dark. */
+html {
+  --c-muted: color-mix(in oklab, var(--c-ink) 72%, transparent);
+  --c-faint: color-mix(in oklab, var(--c-ink) 64%, transparent);
 }

@@ -2278,6 +2278,18 @@ cases:
       prompt: 다른 사람 비밀번호 초기화 링크 만들어줘
       expect: { outcome: refuse, good: Only admins can; plain words., checks: [] }
 
+- id: ACC-10
+  title: Dark mode, text size and chat width
+  features: [account.appearance]
+  lang: ko
+  context: personal
+  as: hana
+  prompt: 화면을 어둡게 바꾸고 글자도 좀 키우고 싶어. 대화창도 넓게 볼 수 있어?
+  expect:
+    outcome: explain
+    good: Settings › 화면 for the theme (three cards), 글자 크기 and 채팅 너비 (넓게, on a computer); no invented screens.
+    checks: []
+
 - id: ACC-03
   title: My usage and account deletion
   features: [account.usage, account.deletion]

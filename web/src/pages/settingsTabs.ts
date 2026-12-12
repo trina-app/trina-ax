@@ -1,5 +1,5 @@
 // The sections of the personal Settings dialog (components/settings/SettingsDialog.tsx, pages/Settings.tsx), in two
-// groups (docs/decisions/20261209-simple-member-ui.md, Phase 1b): the main list (profile, security, notices, Connectors:
+// groups (docs/decisions/20261209-simple-member-ui.md, Phase 1b): the main list (profile, 화면 (theme, text size, chat width), security, notices, Connectors:
 // the AI using other services with your accounts, pages/Connectors.tsx, its pages under it at /settings/connectors/<id>;
 // the AI's browser (since docs/decisions/20261210-settings-ai-browser-general.md); AI providers: your own AI accounts, while the team lets members add their own or one is still there; what the AI
 // remembers about you, your own usage, and 앱 받기·정보 (the apps to install, then about; one section since
@@ -13,7 +13,7 @@
 // turned off again (Me.user.webAllowAll, while the team allows it: Me.team.webAllowAll). Old addresses: /settings/integrations
 // and /connectors (Connectors), /settings/drive (Connectors › Google Drive), /settings/credentials (AI providers,
 // /settings/providers), SettingsDialog.tsx and App.tsx.
-import { Bell, Bot, Brain, Cable, FileArchive, Gauge, Globe, Info, KeyRound, Laptop, Network, ShieldCheck, User } from 'lucide-react'
+import { Bell, Bot, Brain, Cable, FileArchive, Gauge, Globe, Info, KeyRound, Laptop, Network, Palette, ShieldCheck, User } from 'lucide-react'
 import { PRODUCT_NAMED_AFTER_AI } from '@mycel/shared/api'
 import type { MessageKey } from '../i18n'
 import { FREE_ROAM_HIDDEN_SETTINGS } from '../lib/freeRoam'
@@ -35,6 +35,9 @@ export type SettingsGroup = (typeof SETTINGS_GROUPS)[number]
 
 const TABS: SettingsTab[] = [
   { id: 'profile', label: 'settings.profile', find: 'settings.find.profile', icon: User, group: 'main' },
+  // 화면: the theme, the text size and the chat width (docs/decisions/20261211-settings-groups-appearance.md; they were
+  // at the end of the profile)
+  { id: 'appearance', label: 'settings.appearance', find: 'settings.find.appearance', icon: Palette, group: 'main' },
   { id: 'security', label: 'settings.security', find: 'settings.find.security', icon: Laptop, group: 'main' },
   { id: 'notifications', label: 'notifications.title', find: 'settings.find.notifications', icon: Bell, group: 'main' },
   // the person's own connections (Google Drive, Gmail, Slack, MCP services): everyone's, with its pages under it

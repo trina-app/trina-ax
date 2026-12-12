@@ -419,7 +419,7 @@ export function MenuButton({ label, items, className, buttonClassName, compact, 
   /** the scrim (a phone) and the menu */
   const panel = open && (
     <>
-      {open && <div aria-hidden data-menu-scrim className="fixed inset-0 z-30 animate-scrim-in bg-black/40 md:hidden" onPointerDown={(e) => e.stopPropagation()} onClick={() => Date.now() - pressedAt.current > 400 && close()} />}
+      {open && <div aria-hidden data-menu-scrim className="fixed inset-0 z-30 animate-scrim-in bg-scrim md:hidden" onPointerDown={(e) => e.stopPropagation()} onClick={() => Date.now() - pressedAt.current > 400 && close()} />}
       {open && (
         <div
           ref={menu}

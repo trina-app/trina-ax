@@ -957,9 +957,9 @@ export function AssistantMessage({
       )}
       {thinking && (queuePos === undefined || queuePos === 0) && (
         <div className="flex h-7 items-center gap-1" aria-label={t('chat.thinking')} role="status">
-          <span className="dot h-1.5 w-1.5 rounded-full bg-faint" />
-          <span className="dot h-1.5 w-1.5 rounded-full bg-faint" />
-          <span className="dot h-1.5 w-1.5 rounded-full bg-faint" />
+          <span className="dot h-1.5 w-1.5 rounded-full bg-decor" />
+          <span className="dot h-1.5 w-1.5 rounded-full bg-decor" />
+          <span className="dot h-1.5 w-1.5 rounded-full bg-decor" />
           {!m.steps.length && <span className="ml-2 text-sm text-faint">{t('chat.thinking')}</span>}
         </div>
       )}

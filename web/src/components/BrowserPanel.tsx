@@ -6,6 +6,7 @@ import { useEffect } from 'react'
 import { desktop } from '../lib/desktop'
 import { useT } from '../i18n'
 import { IconButton } from './ui'
+import { PANEL_HEAD } from './floatPanel'
 
 export default function BrowserPanel({ onClose }: { onClose: () => void }) {
   const t = useT()
@@ -20,7 +21,7 @@ export default function BrowserPanel({ onClose }: { onClose: () => void }) {
   if (app) return null
   return (
     <aside className="flex h-full flex-col bg-surface">
-      <header className="flex items-center justify-between border-b border-line px-3 py-2">
+      <header className={`${PANEL_HEAD} justify-between`}>
         <span className="text-sm font-semibold">{t('browser.title')}</span>
         <IconButton label={t('common.close')} onClick={onClose}>
           <X size={16} />

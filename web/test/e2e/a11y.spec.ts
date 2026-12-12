@@ -157,6 +157,13 @@ for (const scheme of ['light', 'dark'] as const) {
     await audit(page, 'admin system')
     await page.goto('/settings/profile')
     await audit(page, 'settings')
+    // 화면: the theme cards, the text size and the chat width (docs/decisions/20261211-settings-groups-appearance.md)
+    await page.goto('/settings/appearance')
+    await expect(page.getByTestId('theme-cards')).toBeVisible()
+    await audit(page, 'settings appearance')
+    await page.goto('/settings/notifications')
+    await expect(page.getByTestId('notifications-device')).toBeVisible()
+    await audit(page, 'settings notifications')
   })
 }
 

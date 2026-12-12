@@ -56,7 +56,7 @@ export function TrinaDrawer() {
   if (!open) return null
   return (
     <div className="fixed inset-0 z-40 md:hidden" role="dialog" aria-modal="true" aria-label={t('sidebar.label')} data-drawer data-testid="trina-drawer">
-      <div className="absolute inset-0 bg-black/40" onClick={() => setOpen(false)} />
+      <div className="absolute inset-0 bg-scrim" onClick={() => setOpen(false)} />
       <div className="absolute inset-y-0 left-0 w-[84vw] max-w-xs bg-subtle pt-[var(--safe-top)] pb-[var(--safe-bottom)] shadow-xl">
         <DrawerBody close={() => setOpen(false)} />
       </div>

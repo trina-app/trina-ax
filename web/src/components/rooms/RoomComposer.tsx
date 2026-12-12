@@ -587,7 +587,7 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
       className={clsx('relative shrink-0 pb-[var(--box-bottom)]', composerInset)}
       testId="room-composer"
       toolsTestId="room-composer-tools"
-      frameClassName="mx-auto max-w-[780px]"
+      frameClassName="mx-auto max-w-(--chat-col)"
       frameAttrs={{ 'data-editing': editing ? '' : undefined }}
       line={phone}
       drag={drag}
@@ -708,12 +708,12 @@ export function RoomComposer({ roomId, threadRootId = null, members, meId, onSen
       // an edit: ✕ and ✓ in place of the mic and send
       replaceEnd={editing ? editControls : undefined}
       below={<>
-        <div className="mx-auto max-w-[780px] max-sm:px-3">
+        <div className="mx-auto max-w-(--chat-col) max-sm:px-3">
           <ComposerNotices prefix="room" voice={voice} voiceError={voiceError} />
         </div>
         {/* a thread's reply may go to the room too: one quiet choice under the box (off again after each send) */}
         {threadRootId && !editing && (
-          <label className="mx-auto flex max-w-[780px] cursor-pointer items-center gap-2 px-1 pt-1.5 text-xs text-muted select-none max-sm:px-4 max-sm:pt-0.5 max-sm:pb-1" data-testid="room-also-in-room">
+          <label className="mx-auto flex max-w-(--chat-col) cursor-pointer items-center gap-2 px-1 pt-1.5 text-xs text-muted select-none max-sm:px-4 max-sm:pt-0.5 max-sm:pb-1" data-testid="room-also-in-room">
             <input type="checkbox" checked={alsoInRoom} onChange={(e) => setAlsoInRoom(e.target.checked)} className="size-4 accent-[var(--color-accent)]" />
             {t('rooms.alsoToRoom')}
           </label>
