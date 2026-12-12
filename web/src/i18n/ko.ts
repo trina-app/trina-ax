@@ -5766,6 +5766,7 @@ export const ko = {
   "rooms.picker.people": "사람",
   "rooms.picker.selected": "{n}명 선택",
   "rooms.picker.start": "대화하기",
+  "rooms.picker.nameOptional": "이름 (선택)",
   "rooms.picker.createPrivate": "비공개 채널 만들기",
   "rooms.picker.createProject": "프로젝트 만들기",
   "rooms.picker.asProject": "프로젝트로 만들기",

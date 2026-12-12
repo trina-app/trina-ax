@@ -5766,6 +5766,7 @@ export const id: Record<MessageKey, string> = {
   "rooms.picker.people": "Orang",
   "rooms.picker.selected": "{n} dipilih",
   "rooms.picker.start": "Mulai percakapan",
+  "rooms.picker.nameOptional": "Nama (opsional)",
   "rooms.picker.createPrivate": "Buat saluran privat",
   "rooms.picker.createProject": "Buat proyek",
   "rooms.picker.asProject": "Jadikan proyek",

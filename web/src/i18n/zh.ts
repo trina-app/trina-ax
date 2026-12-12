@@ -5708,6 +5708,7 @@ export const zh: Record<MessageKey, string> = {
   "rooms.picker.people": "成员",
   "rooms.picker.selected": "已选择{n}个",
   "rooms.picker.start": "开始聊天",
+  "rooms.picker.nameOptional": "名称（可选）",
   "rooms.picker.createPrivate": "创建私密频道",
   "rooms.picker.createProject": "创建项目",
   "rooms.picker.asProject": "设为项目",

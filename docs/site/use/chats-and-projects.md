@@ -207,7 +207,8 @@ by name; private channels have a lock) and **Direct messages** (one-to-one chats
 
 The **+** beside **Channels** opens a small menu. **Create a channel**: pick people and give it a name, and it is a
 private channel that only they see. **New section** makes one of your own sections, as described above under Sections. The **+** beside **Direct messages** is **New message**: pick one person for a direct message, or several
-for a group chat named after them (if you already have one with exactly those people, it opens). To turn a group chat
+for a group chat named after them (if you already have one with exactly those people, it opens). With several people
+picked you can also type a name in **Name (optional)**: the chat starts as a private channel with that name. To turn a group chat
 into a private channel, choose **···** › **Turn into a private channel** and give it a name.
 
 A direct chat with someone who left the team says "<name> left the team" and has no message box. The history stays readable.

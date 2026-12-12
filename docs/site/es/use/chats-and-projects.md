@@ -203,7 +203,8 @@ por nombre; los canales privados llevan un candado) y **Mensajes directos** (los
 El **+** junto a **Canales** abre un menú pequeño. **Crear un canal**: elija a las personas y póngale un nombre, y será
 un canal privado que solo ellas ven. **Nueva sección** crea una de sus propias secciones, como se describe arriba en
 Secciones. El **+** junto a **Mensajes directos** es **Nuevo mensaje**: elija a una persona para un mensaje directo,
-o a varias para un chat de grupo con sus nombres (si ya tiene uno con exactamente esas personas, se abre ese). Para
+o a varias para un chat de grupo con sus nombres (si ya tiene uno con exactamente esas personas, se abre ese). Con
+varias personas elegidas también puede escribir un nombre en **Nombre (opcional)**: el chat empieza como canal privado con ese nombre. Para
 convertir un chat de grupo en canal privado, elija **···** › **Convertir en canal privado** y póngale un nombre.
 
 Un chat directo con alguien que dejó el equipo dice "<nombre> dejó el equipo" y no tiene cuadro de mensaje. El historial se puede seguir leyendo.
