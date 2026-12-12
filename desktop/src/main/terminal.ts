@@ -1288,6 +1288,9 @@ export class TerminalHost {
       dot: f.missing || (!!root && this.linkAsks.has(root)) || !!off || this.running(false).some((r) => r.waiting),
       running,
       canLink: !!this.project,
+      // a GitHub-mode chat keeps its chip (docs/decisions/20261212-folder-chip-when-needed.md); only set when true, so
+      // the chip's data for every other chat stays as it was
+      ...(root && this.project && this.github.read(`${this.team}/${this.personOf(this.team)}/${this.project.id}`, root) ? { github: true as const } : {}),
       auto,
     }
   }

@@ -91,8 +91,11 @@ test('an older terminal.json with the pane\'s keys keeps its project links; a pr
     // no pane opens at start: nothing on the page
     await page.waitForTimeout(500)
     expect(await cardShown(app)).toBe(false)
-    // the chip names the project's folder
+    // the chip's data names the project's folder; nothing runs, nothing waits and it is no GitHub-mode folder, so the
+    // page shows no chip for it (docs/decisions/20261212-folder-chip-when-needed.md)
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { name: string | null }) => c.name))).toBe(folder.split('/').pop())
+    expect(await page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip())).toMatchObject({ dot: false, running: 0 })
+    expect(await page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { github?: boolean }) => c.github))).toBeUndefined()
     // pwd only reads in the project's folder: no question, and it ran there
     const r = await run(ACME, 'terminal_run', { command: 'pwd' }, { chatId: chat })
     expect(r.result.ok).toBe(true)

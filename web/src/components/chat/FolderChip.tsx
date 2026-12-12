@@ -1,10 +1,11 @@
 // The chat's folder on this computer, one quiet chip in the chat's header (desktop app only;
-// docs/decisions/20261206-terminal-pane-removed.md, 20261206-chat-folder-first.md and 20261209-folder-chip-icon.md). With
-// no folder linked it is one icon ("Link a folder on this computer" in its tooltip); linked, the icon and the folder's
-// name (never its path), a dot when something needs the person (the folder is gone, sync stopped for a reason, a first-link question
-// waits, a run waits for input) and how many programs the AI left running. A press opens the desktop app's own folder
-// panel under it: change or unlink the folder, its sync, GitHub mode, Stop. Nothing when the chat has no folder, nothing
-// to link one to and nothing running.
+// docs/decisions/20261206-terminal-pane-removed.md, 20261206-chat-folder-first.md, 20261209-folder-chip-icon.md and
+// 20261212-folder-chip-when-needed.md). It shows only when it matters: a program the AI started is running (its count),
+// something needs the person (a dot: the folder is gone, sync stopped for a reason, a first-link question waits, a run
+// waits for input), or the chat is in GitHub mode. Otherwise nothing, also with no folder linked: linking is the run
+// card's "Which folder should Trina work in?" question, and Change and Unlink are in the app menu's View › "Folder and
+// Running Programs…". The icon and the folder's name (never its path); a press opens the desktop app's own folder panel
+// under it: change or unlink the folder, its sync, GitHub mode, Stop.
 import clsx from 'clsx'
 import { FolderSymlink } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -26,8 +27,8 @@ export function FolderChip({ compact }: { compact?: boolean }) {
     const off = bridge.onChip((c) => setChip(c))
     return () => { live = false; off() }
   }, [bridge])
-  if (!bridge || !chip || (!chip.name && !chip.canLink && !chip.running)) return null
-  const tip = [chip.name ? t('chat.folder.tip', { name: chip.name }) : chip.canLink ? t('chat.folder.link') : t('chat.folder.tipNone'), chip.running ? t('chat.folder.runningCount', { n: chip.running }) : '', chip.dot ? t('chat.folder.attention') : ''].filter(Boolean).join(' · ')
+  if (!bridge || !chip || !(chip.running > 0 || chip.dot || chip.github)) return null
+  const tip = [chip.name ? t('chat.folder.tip', { name: chip.name }) : t('chat.folder.tipNone'), chip.running ? t('chat.folder.runningCount', { n: chip.running }) : '', chip.dot ? t('chat.folder.attention') : ''].filter(Boolean).join(' · ')
   const open = () => {
     const r = ref.current?.getBoundingClientRect()
     if (r) bridge.openFolder({ x: r.left, y: r.top, width: r.width, height: r.height })

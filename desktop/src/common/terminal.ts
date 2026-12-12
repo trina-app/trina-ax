@@ -213,8 +213,10 @@ export interface FolderChip {
   /** something needs the person: the folder is gone, sync is off with a reason, a first-link question waits */
   dot: boolean
   running: number
-  /** the chat can link a folder (the chip says "Choose a folder" when nothing is linked yet) */
+  /** the chat can link a folder (no chip for that alone: docs/decisions/20261212-folder-chip-when-needed.md) */
   canLink: boolean
+  /** the chat's folder is a GitHub-mode folder here (absent: not GitHub; the page shows the chip for it) */
+  github?: boolean
   /** this computer's Auto mode for the person signed in is 자동 (the composer's pill shows it) */
   auto: boolean
 }
