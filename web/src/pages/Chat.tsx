@@ -1313,6 +1313,10 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
           {sharedBy && !phone && <SharedByLine by={sharedBy} />}
         </div>
         </div>
+        {/* the chat's folder on this computer, only while it matters (docs/decisions/20261212-folder-chip-when-needed.md;
+            the desktop app's own folder panel opens under it). First of the header's controls: the title gives way when it
+            appears, so the buttons after it do not move */}
+        {chat && !chat.deletedAt && isDesktop() && <FolderChip compact={phone} />}
         {/* a chat of a team project: the project's chat room, one tap away (docs/decisions/20261120-project-is-room.md D5;
             a phone: its icon, a dot while something is unread) */}
         {chat && !chat.deletedAt && !phoneGroup && <ProjectRoomButton project={project} look={phone ? 'icon' : 'button'} testId="chat-project-room" />}
@@ -1322,8 +1326,6 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
             {...(shareKind === 'room' && !shared ? { label: t('chat.roomShare.button') } : {})}
             extra={latestMine ? <Button size="sm" variant="ghost" onClick={() => setSendingLatest({ id: latestMine.id, content: latestMine.content })} className="shrink-0 pointer-coarse:min-h-11" data-testid="chat-send-latest">{t('chat.shareToRoom')}</Button> : undefined} />
         )}
-        {/* the chat's folder on this computer (the desktop app's own folder panel opens under it) */}
-        {chat && !chat.deletedAt && isDesktop() && <FolderChip compact={phone} />}
         {isDesktop() && <BrowserToggle />}
         {chat && phone && !phoneGroup && <HereFaces here={here} testId="chat-header" />}
         {chat && phone && !phoneGroup && <HeaderShare icon onShare={onShare} reason={shareReason} testId="chat-share" {...(shareKind === 'room' && !shared ? { label: t('chat.roomShare.button') } : {})} />}

@@ -50,6 +50,7 @@ test('first send asked in the folder panel; team changes received; pulled code a
     const r1 = await result(ACME, first.callId)
     expect(r1.result.ok).toBe(true)
     expect((await fake('/test/sync-state')).files['index.html']).toBeUndefined()
+    // (the dot is what shows the page's chip in a chat where nothing runs: docs/decisions/20261212-folder-chip-when-needed.md)
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { dot: boolean }) => c.dot))).toBe(true)
     // the panel under the chip: the question in words (the team folder in words, never its path)
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 20, y: 12, width: 120, height: 28 }))
@@ -62,6 +63,9 @@ test('first send asked in the folder panel; team changes received; pulled code a
     await expect(term.getByTestId('term-link-ask')).toHaveCount(0)
     await expect(term.getByTestId('term-sync')).toBeVisible()
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { dot: boolean }) => c.dot))).toBe(false)
+    // answered, nothing running, Trina's own sync (not GitHub): nothing left that shows the chip
+    await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip())).toMatchObject({ dot: false, running: 0 })
+    await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { github?: boolean }) => c.github))).toBeUndefined()
     await term.getByTestId('term-panel-close').click()
     await expect(term.getByTestId('term-panel')).toHaveCount(0)
 
