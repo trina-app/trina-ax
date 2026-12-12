@@ -20,7 +20,7 @@ long, and "폴더에서 보기" always in reach.
 - The per-row tooltip "name · 트리나".
 - The dialog's own row markup (WorkFiles' `list` mode): the rows become the app's shared `ListRow`
   (components/list/List.tsx, the row Drive's trash list and the side panels use) with Drive's type icon.
-- "폴더에서 보기" at the end of 141 rows: it moves to the dialog's footer, always in sight.
+- "폴더에서 보기" at the end of 141 rows: it moves to the title row beside × (owner 12-12: "맨 아래 폴더 보기가 있는것도 좀 불편한듯"), on a phone too; no footer.
 
 ## Scope
 
@@ -30,6 +30,7 @@ In:
 - A name search field at the top (sticky) when there are more than 10 files: Drive's own search field, moved out of
   pages/Files.tsx into a shared `FileSearchField` (components/FileContentSearch.tsx) that both use. A match is
   highlighted with Drive's `Highlighted`. Nothing matching: one line saying so.
+- "폴더에서 보기 ›" in the title row (a new optional `headerEnd` slot of the shared Modal), computer and phone.
 - A wider dialog on a computer (640 px, the dialog the comments' "이 채팅의 댓글" also is); on a phone the sheet keeps its
   full height while searching (it does not jump as the list shrinks).
 - Rows open the file exactly as before (the preview beside the chat / the team file).
@@ -42,7 +43,7 @@ Out:
 
 1. Export Drive's type icon from components/files/FileGrid.tsx (`FileTypeIcon`), the search field from Files.tsx
    (`FileSearchField`).
-2. WorkFilesSheet: rows, search, footer link, width.
+2. WorkFilesSheet: rows, search, the folder link in the title row (Modal `headerEnd`), width.
 3. i18n: placeholder and "no match" line in en, ko, ja, zh, es, id.
 4. Tests: web unit guard (the sheet uses ListRow, FileTypeIcon, FileSearchField; no second line), e2e with 141 seeded
    files at 1440 and 390 (search, open preview, no repeated "트리나"), screenshots light/dark before/after.

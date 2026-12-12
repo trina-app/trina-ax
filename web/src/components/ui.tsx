@@ -371,7 +371,8 @@ export function ModalFooter({ children }: { children: ReactNode }) {
   return ctx.slot ? createPortal(children, ctx.slot) : null
 }
 
-export function Modal({ open, onClose, title, children, width = 480, footer, returnTo }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; width?: number; footer?: ReactNode; returnTo?: HTMLElement | null }) {
+/** `headerEnd`: an action in the title row before the close button (a list's "폴더에서 보기 ›"), in reach without scrolling */
+export function Modal({ open, onClose, title, children, width = 480, footer, headerEnd, returnTo }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; width?: number; footer?: ReactNode; headerEnd?: ReactNode; returnTo?: HTMLElement | null }) {
   const t = useT()
   const ref = useRef<HTMLDivElement>(null)
   const titleId = useId()
@@ -411,6 +412,7 @@ export function Modal({ open, onClose, title, children, width = 480, footer, ret
           <h2 id={titleId} className="min-w-0 text-title-sm font-semibold">
             {title}
           </h2>
+          {headerEnd && <span className="ml-auto flex shrink-0 items-center">{headerEnd}</span>}
           <IconButton label={t('common.close')} onClick={onClose}>
             <X size={18} />
           </IconButton>
