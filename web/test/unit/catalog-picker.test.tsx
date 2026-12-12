@@ -1,0 +1,95 @@
+// Catalog pickers (docs/decisions/20261212-catalog-picker-grid.md; owner 12-12: "이런 세로로 김 ui 가 좋아보이진 않는데"):
+// every "pick one of many services or templates" screen is the shared CatalogPicker grid
+// (components/catalog/CatalogPicker.tsx), never a tall column of two- and three-line rows of its own. The guard below
+// fails when one of them goes back to its own list; the rest checks the picker's rules: search past SEARCH_FROM items,
+// categories as one row of chips, a fold as a chip, the catch-alls last in every view, one line a tile.
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { CatalogPicker, SEARCH_FROM, type CatalogItem } from '../../src/components/catalog/CatalogPicker'
+import { useLocaleStore } from '../../src/i18n'
+import { installDom, mount, removeDom, type FakeElement } from './dom-host'
+
+/** The catalog pickers: each file, and the function in it that draws the picker. A new catalog picker is added here. */
+export const CATALOG_PICKERS: readonly { file: string; fn: string }[] = [
+  // a room's 앱 추가
+  { file: 'components/rooms/apps/AppsDialog.tsx', fn: 'function Picker(' },
+]
+
+const src = (f: string) => readFileSync(join(import.meta.dir, '../../src', f), 'utf8')
+const part = (s: string, from: string) => {
+  const a = s.indexOf(from)
+  expect(a).toBeGreaterThan(-1)
+  const b = s.indexOf('\n}\n', a)
+  return s.slice(a, b < 0 ? undefined : b)
+}
+
+test('every catalog picker is the shared CatalogPicker: no rows, headings or "show more" of its own', () => {
+  for (const { file, fn } of CATALOG_PICKERS) {
+    const body = part(src(file), fn)
+    expect({ file, uses: body.includes('<CatalogPicker') }).toEqual({ file, uses: true })
+    // the tall list it replaced: rows with a second and third line, a heading per group, a "더 보기" fold
+    for (const gone of ['<ListRow', '<ConnectionRow', 'GroupHeading', 'showMore', 'needsOf(', '<h3']) expect({ file, gone, found: body.includes(gone) }).toEqual({ file, gone, found: false })
+  }
+})
+
+const locale = useLocaleStore.getState().locale
+beforeAll(() => {
+  installDom()
+  useLocaleStore.setState({ locale: 'en' })
+})
+afterAll(() => {
+  useLocaleStore.setState({ locale })
+  removeDom()
+})
+
+const item = (id: string, category?: string, more: Partial<CatalogItem> = {}): CatalogItem => ({ id, name: `Name ${id}`, icon: <span />, line: `Line ${id}`, category, ...more })
+const all = (id: string) => (globalThis.document as unknown as { querySelectorAll: (s: string) => { getAttribute: (n: string) => string | null; textContent: string | null }[] }).querySelectorAll(`[data-testid="${id}"]`)
+const ids = () => all('catalog-tile').map((e) => e.getAttribute('data-id'))
+
+test('a few items: no search, no chips for one category; tiles in order, one line each', async () => {
+  const picked: string[] = []
+  const a = await mount(<CatalogPicker items={[item('a', 'x'), item('b', 'x')]} categories={[{ id: 'x', label: 'X' }]} searchLabel="Search" onPick={(id) => picked.push(id)} />)
+  expect(a.find('catalog-search')).toBeFalsy()
+  expect(a.find('catalog-chips')).toBeFalsy()
+  expect(ids()).toEqual(['a', 'b'])
+  expect(all('catalog-tile')[0]!.textContent).toBe('Name aLine a')
+  await a.click('catalog-tile')
+  expect(picked).toEqual(['a'])
+  await a.unmount()
+})
+
+test('categories are chips (All first); a fold is a chip at the end and not under All; pinned items close every view', async () => {
+  const items = [item('f1', 'forms'), item('p1', 'pay'), item('f2', 'forms'), item('r1', 'more'), item('other', undefined, { pinned: true })]
+  const cats = [{ id: 'forms', label: 'Forms' }, { id: 'pay', label: 'Pay' }, { id: 'empty', label: 'Empty' }, { id: 'more', label: 'More', inAll: false }]
+  const a = await mount(<CatalogPicker items={items} categories={cats} searchLabel="Search" onPick={() => {}} />)
+  // a category with nothing in it has no chip
+  expect(all('catalog-chip').map((e) => e.textContent)).toEqual(['All', 'Forms', 'Pay', 'More'])
+  expect(ids()).toEqual(['f1', 'p1', 'f2', 'other'])
+  const chip = (id: string) => (globalThis.document as unknown as { querySelector: (s: string) => FakeElement }).querySelector(`[data-chip="${id}"]`)
+  await a.click(chip('forms'))
+  expect(ids()).toEqual(['f1', 'f2', 'other'])
+  expect(chip('forms').getAttribute('aria-pressed')).toBe('true')
+  await a.click(chip('more'))
+  expect(ids()).toEqual(['r1', 'other'])
+  await a.unmount()
+})
+
+test(`more than ${SEARCH_FROM} items: a search field that looks in every category, the fold too, by name, line or keyword`, async () => {
+  const items = [...Array.from({ length: SEARCH_FROM }, (_, i) => item(`s${i}`, 'x')), item('toss', 'more', { name: 'Toss Payments', keywords: ['토스'] }), item('other', undefined, { pinned: true })]
+  const memory = { cat: 'x', scroll: 0 }
+  const a = await mount(<CatalogPicker items={items} categories={[{ id: 'x', label: 'X' }, { id: 'more', label: 'More', inAll: false }]} searchLabel="Search services" memory={memory} onPick={() => {}} />)
+  // it opens on the chip it was left on
+  expect(ids()).toEqual([...Array.from({ length: SEARCH_FROM }, (_, i) => `s${i}`), 'other'])
+  expect(a.find('catalog-search')).toBeTruthy()
+  // the catch-all stays at the end of a search: the way out when nothing matches
+  await a.type('catalog-search', '토스')
+  expect(ids()).toEqual(['toss', 'other'])
+  expect(a.find('catalog-none')).toBeFalsy()
+  await a.type('catalog-search', 'payments')
+  expect(ids()).toEqual(['toss', 'other'])
+  await a.type('catalog-search', 'zzz')
+  expect(ids()).toEqual(['other'])
+  expect(a.get('catalog-none').textContent).toContain('zzz')
+  await a.unmount()
+})

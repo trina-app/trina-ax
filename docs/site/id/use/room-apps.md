@@ -15,9 +15,9 @@ berubah seiring perkembangannya.
    melihatnya, Anda tidak bisa menambahkan aplikasi di sini: di saluran, hanya owner dan admin saluran itu yang bisa (lihat
    di bawah). Setelah percakapan punya aplikasi, item itu bertuliskan **Integrasi · 1** (jumlah aplikasinya) dan membuka
    daftarnya, dengan **Tambah Aplikasi**.
-2. Pilih layanan. Layanan dikelompokkan: **Formulir** (Google Forms, Typeform, Tally, Jotform), **Pembayaran & pesanan**
-   (Stripe, Shopify), **Kerja** (Notion, Zendesk, Jira, HubSpot), dan **Untuk developer** (GitHub, Sentry). **Tampilkan layanan
-   lain** membuka beberapa layanan lagi (Toss Payments, Channel Talk, PortOne). **Aplikasi lain**, di urutan terakhir, menerima apa saja. Layanan yang memerlukan paket atau peran tertentu menyebutkannya di barisnya (misalnya *Perlu: paket Notion berbayar*).
+2. Pilih layanan. Layanan tampil sebagai ubin, dikelompokkan oleh chip di atas (dengan kolom pencarian): **Formulir** (Google Forms, Typeform, Tally, Jotform), **Pembayaran & pesanan**
+   (Stripe, Shopify), **Kerja** (Notion, Zendesk, Jira, HubSpot), dan **Untuk developer** (GitHub, Sentry). Chip terakhir,
+   **Layanan lain**, menampilkan beberapa layanan lagi (Toss Payments, Channel Talk, PortOne). **Aplikasi lain**, ubin terakhir, menerima apa saja. Layanan yang memerlukan paket atau peran tertentu menyebutkannya di awal panduannya (misalnya *Perlu: paket Notion berbayar*).
    Aplikasi lain diberi nama lebih dulu (misalnya *Peringatan backup*): pesan-pesannya tampil dengan nama itu.
 3. Tekan **Salin** di samping Webhook URL (Google Forms: **Salin kode**) lalu ikuti langkah bernomor di layanan tersebut.
    Tidak ada yang ditambahkan ke percakapan sampai Anda menyalin, jadi Anda bisa melihat-lihat dulu lalu menutup panduannya.
@@ -97,7 +97,7 @@ tidak bisa menandatangani: Webhook URL mereka adalah satu-satunya kunci, jadi ra
 
 ### Layanan lainnya
 
-**Tampilkan layanan lain** di pemilih membuka layanan yang kebanyakan dipakai di Korea. Daftar yang sama tampil untuk semua orang.
+Chip **Layanan lain** di pemilih menampilkan layanan yang kebanyakan dipakai di Korea. Daftar yang sama tampil untuk semua orang.
 
 - **Toss Payments**: di developer center, **웹훅 › 웹훅 등록하기** (Webhooks › Register webhook), tempelkan Webhook URL lalu centang
   **PAYMENT_STATUS_CHANGED** ([webhook Toss Payments](https://docs.tosspayments.com/guides/v2/webhook)). Kartu menampilkan

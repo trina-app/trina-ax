@@ -15,9 +15,9 @@ primera tarjeta cambia a medida que avanzan las cosas.
    lo ve, no puede añadir apps aquí: en un canal solo pueden hacerlo sus propietarios y los administradores (vea más
    abajo). Cuando la conversación ya tiene una app, la opción dice **Integraciones · 1** (el número de apps) y abre la
    lista, con **Añadir una aplicación**.
-2. Elija un servicio. Están agrupados: **Formularios** (Formularios de Google, Typeform, Tally, Jotform), **Pagos y pedidos**
-   (Stripe, Shopify), **Trabajo** (Notion, Zendesk, Jira, HubSpot) y **Para desarrolladores** (GitHub, Sentry). **Mostrar más
-   servicios** abre algunos más (Toss Payments, Channel Talk, PortOne). **Otra app**, al final, sirve para cualquier otro. Un servicio que necesita un plan o un rol lo indica en su fila (por ejemplo *Necesita: un plan de pago de Notion*).
+2. Elija un servicio. Son mosaicos, agrupados por las etiquetas de arriba (con un campo de búsqueda): **Formularios** (Formularios de Google, Typeform, Tally, Jotform), **Pagos y pedidos**
+   (Stripe, Shopify), **Trabajo** (Notion, Zendesk, Jira, HubSpot) y **Para desarrolladores** (GitHub, Sentry). La última etiqueta,
+   **Más servicios**, muestra algunos más (Toss Payments, Channel Talk, PortOne). **Otra app**, el último mosaico, sirve para cualquier otro. Un servicio que necesita un plan o un rol lo indica al principio de su guía (por ejemplo *Necesita: un plan de pago de Notion*).
    Una Otra app recibe primero un nombre (por ejemplo *Avisos de copia de seguridad*): sus mensajes aparecen con ese nombre.
 3. Pulse **Copiar** junto al Webhook URL (Formularios de Google: **Copiar código**) y siga los pasos numerados en ese servicio.
    No se añade nada a la conversación hasta que copia, así que puede mirar primero y cerrar la guía.
@@ -97,7 +97,7 @@ no pueden firmar: su Webhook URL es la única clave, así que manténgalo en pri
 
 ### Más servicios
 
-**Mostrar más servicios** en el selector abre servicios que se usan sobre todo en Corea. La misma lista aparece para todos.
+La etiqueta **Más servicios** del selector muestra servicios que se usan sobre todo en Corea. La misma lista aparece para todos.
 
 - **Toss Payments**: en el centro para desarrolladores, **웹훅 › 웹훅 등록하기** (Webhooks › Register webhook), pegue el Webhook URL y marque
   **PAYMENT_STATUS_CHANGED** ([webhooks de Toss Payments](https://docs.tosspayments.com/guides/v2/webhook)). Las tarjetas muestran
