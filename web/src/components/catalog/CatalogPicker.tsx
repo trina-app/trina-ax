@@ -37,10 +37,9 @@ export interface CatalogItem {
   /** the line's test id (a state said in the line: "아직 설정 안 됨") */
   lineTestId?: string
   /** one small control at the tile's right, beside its button (a page's + that connects at once, "설정"): never a
-   * second line. A narrow grid (a phone's two columns) shows no control: the whole tile does `narrowPick` */
+   * second line. A narrow grid (a phone's two columns) shows no control: the whole tile opens the item, whose next
+   * screen has that action as its main button */
   action?: ReactNode
-  /** with `action`: what a tap on the whole tile does in a narrow grid (the + itself); none: it opens the item */
-  narrowPick?: () => void
   /** the line is a reason to read (why it cannot be connected): up to two lines, never cut to one */
   lineWrap?: boolean
   disabled?: boolean
@@ -126,7 +125,7 @@ export function CatalogPicker({ items, categories = [], onPick, searchLabel, sea
   }, [memory])
   const chipRow = useRef<HTMLDivElement>(null)
   useEdgeFade(chipRow)
-  // a narrow grid (under 24rem, a phone's two columns): no control beside a tile, the tile is the action
+  // a narrow grid (under 24rem, a phone's two columns): no control beside a tile; the tile opens the item
   const root = useRef<HTMLDivElement>(null)
   const [narrow, setNarrow] = useState(false)
   useLayoutEffect(() => {
@@ -190,7 +189,7 @@ export function CatalogPicker({ items, categories = [], onPick, searchLabel, sea
                 <li key={it.id} className="relative min-w-0" role={radio ? 'none' : undefined} data-testid={it.cardTestId} {...it.cardData}>
                   <button
                     type="button"
-                    onClick={() => (narrow && it.action && it.narrowPick ? it.narrowPick() : onPick(it.id))}
+                    onClick={() => onPick(it.id)}
                     disabled={it.disabled}
                     role={radio ? 'radio' : undefined}
                     aria-checked={radio ? checked : undefined}

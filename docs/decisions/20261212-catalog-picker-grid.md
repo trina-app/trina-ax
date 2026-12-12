@@ -40,7 +40,8 @@
     grid of 3 a row with one height. **직접 추가 (주소 입력)** stays a row under the grid, always in sight (not a tile). The search also finds a service by its other names (노션, 지라).
   - **Discover in 설정 › 커넥터 and Admin › 연결한 서비스** (`ConnectorsView.tsx DiscoverGrid`): two columns of rows are
     tiles, each with its one + (or an admin's 설정) at its right on a computer; on a phone (two columns) there is no
-    control: the whole tile is the +, so tiles stay short. **대화에 앱 추가** under Sentry, Notion, Stripe and
+    control row: the whole tile opens the service's page, whose main button is 연결 (or 설정), so tiles stay short
+    and the page (what it does, 대화에 앱 추가) stays reachable on a phone. **대화에 앱 추가** under Sentry, Notion, Stripe and
     Atlassian moved to the service's own page (`ConnectionPage.tsx ListedServicePage`); why one cannot be connected
     ("아직 설정 안 됨", "요청 보냄") is the tile's line, up to two lines (never only on hover), instead of words at its right. The page's own search filters it
     (`searchable={false}`).

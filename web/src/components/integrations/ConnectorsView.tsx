@@ -104,7 +104,8 @@ export interface DiscoverItem { id: string; name: string; line: string; logo: st
 /** Discover (Connectors' and Admin › Connectors'): the shared catalog grid (components/catalog/CatalogPicker.tsx,
  * docs/decisions/20261212-catalog-picker-grid.md). A tile: logo, name and one line (what it is), or up to two (why it
  * cannot be connected now: "아직 설정 안 됨", "요청 보냄"), and one small control at its right: the + that connects at
- * once, or an owner's or admin's "Set up" (Admin). A phone's two columns show no control: the tile itself is the +. The tile opens its page, which has the rest (what it does, "Add to a conversation"
+ * once, or an owner's or admin's "Set up" (Admin). A phone's two columns show no control: the tile opens the page, whose
+ * main button is Connect (or Set up), and where "Add to a conversation" is. The tile opens its page, which has the rest (what it does, "Add to a conversation"
  * for a service with a conversation app). The page's own search filters the cards. `linkState`: the history state "Set
  * up" carries to Admin (opened from the welcome steps: their way back, onboarding/SetupReturn.tsx). */
 export function DiscoverGrid({ cards, admin, linkState }: { cards: readonly DiscoverItem[]; admin: boolean; linkState?: unknown }) {
@@ -120,8 +121,6 @@ export function DiscoverGrid({ cards, admin, linkState }: { cards: readonly Disc
       lineTestId: offLine ? 'connector-off' : undefined,
       // why it cannot be connected: read whole (two lines), not only on hover
       lineWrap: !!offLine,
-      // a phone's two columns: the whole tile is the + (an admin's "Set up" tile opens the page, which has it)
-      narrowPick: off ? undefined : c.onAdd,
       testId: 'connector-open',
       cardTestId: 'connector-card',
       cardData: { 'data-id': c.id, 'data-state': c.state },
