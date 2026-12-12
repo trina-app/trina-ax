@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-12 11:13
 - Branch: `feat/team-cli-vercel-shipped`
-- Status: in progress
+- Status: done
 - Where: `server/src/devenv/team-cli/`, the admin page's recipe, tests. Why: the Vercel CLI was held back until the
   spike's check 3 passed (plan [20261210-1714-team-cli-tools](20261210-1714-team-cli-tools.md), PR 2
   [20261211-0010-team-cli-run](20261211-0010-team-cli-run.md)); it has now passed.
@@ -73,4 +73,9 @@ Out: deploys and every other write (they need folder access, a later PR), `verce
 
 ## Result
 
-(filled in at the end)
+Built as planned, plus a decision file ([20261212-team-cli-vercel-shipped](../../decisions/20261212-team-cli-vercel-shipped.md)).
+The spike, rerun on linux/arm64 with the narrowed list and the real token: checks 1-7 pass. Check 3 read `whoami`,
+`ls`, `project ls` and `domains ls`: `GET /v2/user`, `/teams/team_<id>` (now injected), `/v6/deployments`,
+`/v9/projects`, `/v5/domains`. The introspection POST appeared only in check 2 (the canary token, which Vercel refuses),
+as the CLI's source says, and stayed refused. The test account has no deployment, so `inspect` was not run; its paths
+(`/v13/deployments/<id or host>`, `/builds`) come from the CLI's source.
