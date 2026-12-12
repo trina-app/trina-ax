@@ -1098,7 +1098,6 @@ export const en: Record<MessageKey, string> = {
   "steps.terminalCut": "{n, plural, one {# earlier line} other {# earlier lines}} left out",
   "steps.terminalElsewhere": "Ran on a computer through the desktop app. Its output is shown there.",
   "steps.terminalElsewhereBy": "Ran on {name}'s computer. Its output is shown in the app there.",
-  "chat.folder.link": "Link a folder on this computer",
   "chat.folder.tip": "This chat's folder: {name}",
   "chat.folder.tipNone": "This chat has no folder yet",
   "chat.folder.runningCount": "{n, plural, one {# program running} other {# programs running}}",

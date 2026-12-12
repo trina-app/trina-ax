@@ -280,13 +280,17 @@ export const TERMINAL_CHAT_BRIDGE_VERSION = 1
 export interface DesktopBox { x: number; y: number; width: number; height: number }
 /** The chat's folder chip (desktop common/terminal.ts FolderChip): the folder's name only, never its path */
 export interface DesktopFolderChip {
-  /** null: nothing linked (the chip says "Choose a folder" when canLink, or shows only running programs) */
+  /** null: nothing linked */
   name: string | null
   /** something needs the person (the folder is gone, sync is off for a reason, a first-link question waits, a run waits
    * for input) */
   dot: boolean
   running: number
+  /** the chat can link a folder (the page no longer shows a chip for it: docs/decisions/20261212-folder-chip-when-needed.md) */
   canLink: boolean
+  /** the chat's folder is a GitHub-mode folder on this computer (the chip then shows even with nothing running).
+   * Absent: an older app, or not GitHub */
+  github?: boolean
   /** this computer's own Auto mode for the person signed in is 자동: the composer's pill shows it, not only the person's
    * saved value (they can differ). Absent: an older app */
   auto?: boolean

@@ -1080,7 +1080,6 @@ export const ja: Record<MessageKey, string> = {
   "steps.terminalCut": "前の {n, plural, one {# 行} other {# 行}}を省略",
   "steps.terminalElsewhere": "デスクトップアプリのあるコンピューターで実行されました。結果はそのアプリで見られます。",
   "steps.terminalElsewhereBy": "{name}さんのコンピューターで実行されました。結果はそのコンピューターのアプリで見られます。",
-  "chat.folder.link": "このコンピューターのフォルダーをリンク",
   "chat.folder.tip": "このチャットのフォルダー: {name}",
   "chat.folder.tipNone": "このチャットにはまだフォルダーがありません",
   "chat.folder.runningCount": "実行中のプログラム {n, plural, one {# 件} other {# 件}}",

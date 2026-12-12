@@ -1080,7 +1080,6 @@ export const es: Record<MessageKey, string> = {
   "steps.terminalCut": "{n, plural, one {# línea anterior omitida} other {# líneas anteriores omitidas}}",
   "steps.terminalElsewhere": "Se ejecutó en un ordenador con la app de escritorio. El resultado se ve allí.",
   "steps.terminalElsewhereBy": "Se ejecutó en el ordenador de {name}. El resultado se ve en la app de allí.",
-  "chat.folder.link": "Vincular una carpeta de este ordenador",
   "chat.folder.tip": "Carpeta de este chat: {name}",
   "chat.folder.tipNone": "Este chat aún no tiene carpeta",
   "chat.folder.runningCount": "{n, plural, one {# programa en ejecución} other {# programas en ejecución}}",

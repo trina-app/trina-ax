@@ -1098,7 +1098,6 @@ export const id: Record<MessageKey, string> = {
   "steps.terminalCut": "{n} baris sebelumnya tidak ditampilkan",
   "steps.terminalElsewhere": "Dijalankan di komputer lewat aplikasi desktop. Hasilnya tampil di sana.",
   "steps.terminalElsewhereBy": "Dijalankan di komputer {name}. Hasilnya tampil di aplikasi di sana.",
-  "chat.folder.link": "Tautkan folder di komputer ini",
   "chat.folder.tip": "Folder chat ini: {name}",
   "chat.folder.tipNone": "Chat ini belum punya folder",
   "chat.folder.runningCount": "{n} program berjalan",
