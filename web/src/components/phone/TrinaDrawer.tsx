@@ -24,6 +24,7 @@ import { SetupRow } from '../onboarding/SetupRow'
 import { CountPill } from '../CountPill'
 import { ListRow } from '../list/List'
 import { openStatusDialog, useMyStatusWords } from '../StatusMessage'
+import { useKeptScroll } from '../../lib/keptScroll'
 
 /** whether the drawer is open (☰ opens it) */
 export const useTrinaDrawer = create<{ open: boolean; setOpen: (v: boolean) => void }>((set) => ({ open: false, setOpen: (open) => set({ open }) }))
@@ -84,6 +85,8 @@ function DrawerBody({ close }: { close: () => void }) {
       return !v
     })
   const [scrolled, setScrolled] = useState(false)
+  // opened again (after a chat opened from it), the history is where it was (lib/keptScroll.ts)
+  const keep = useKeptScroll<HTMLDivElement>('trina-history')
   const { pathname } = useLocation()
   const here = (path: string) => pathname === path || pathname.startsWith(`${path}/`)
   return (
@@ -112,6 +115,7 @@ function DrawerBody({ close }: { close: () => void }) {
         {!guest && <ListRow to="/skills" selected={here('/skills')} onClick={close} icon={<BookMarked aria-hidden />} name={t('sidebar.skills')} end={waiting > 0 ? <CountPill text={badgeText(waiting)} label={t('skills.waitingReview', { n: waiting })} testId="nav-skills-count" /> : undefined} testId="nav-skills" />}
       </ul>
       <div
+        ref={keep}
         className={clsx('scroll-thin mt-4 min-h-0 flex-1 overflow-y-auto overscroll-contain border-t px-2 pb-2', scrolled ? 'border-line' : 'border-transparent')}
         onScroll={(e) => {
           peek.hide()
