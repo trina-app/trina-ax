@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-12 15:32
 - Branch: `fix/ai-knows-chat-folder`
-- Status: in progress
+- Status: done
 - Where: server/src/chat (prompt, turn), desktop/src/main/terminal.ts (turn-start report), shared/src/api/browser-app.ts,
   Why: the chip says a folder is linked and the AI said there was
   none (see docs/REPOSITORY-RULES.md)
@@ -45,8 +45,10 @@ None new; follows 20261206-chat-folder-first.md and 20261209-folder-chip-icon.md
 
 ## Risks
 
-- The turn waits up to TERMINAL_TURN_WAIT_MS (3 s) for the report on every terminal turn, not only Auto ones; the app
-  answers from memory.
+- The turn waits up to TERMINAL_TURN_WAIT_MS (3 s) for the report on every terminal turn, not only Auto ones; it is
+  asked alongside the turn-start sync, so a frozen app costs the sync's 10 s, not 13 s.
+- A shared chat that is not solo: the sender's computer folder would reach a context and answers the others share, so
+  the line is left out there.
 - The name is text a person chose: it goes through plainName (letters, digits, space, . _ -, 40 characters).
 
 ## Tests
@@ -55,4 +57,11 @@ None new; follows 20261206-chat-folder-first.md and 20261209-folder-chip-icon.md
 
 ## Result
 
-(filled in at the end)
+- As planned for part 1: the turn-start report carries the folder's name and `chatFolder` in every mode
+  (desktop/src/main/terminal.ts autoTurn), the server asks for it wherever the terminal tools are offered, alongside the
+  turn-start sync (chat/turn.ts), and `chatFolderLine` (chat/prompt.ts) says linked with the name, linked without a
+  name, none, or gone.
+- Differs from the plan: the chip's tooltip and locale strings were dropped (the owner is deciding whether the chip
+  stays). After review: `chatFolder` is trusted over `folder`; a name that says nothing (the home folder, "/", only
+  symbols) is not named; nothing is said in a shared chat that is not solo (`turnChatFolder`).
+- PR: https://github.com/trina-app/trina-ax/pull/1437

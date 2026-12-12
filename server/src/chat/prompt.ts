@@ -787,13 +787,13 @@ export const TERMINAL_RUN_RULES = [
 export const TERMINAL_AUTO_RULE = '- Auto mode is on for this answer: your terminal_run and terminal_write calls are checked by a review and run without asking the user. Do not tell the user to approve, allow or watch for a request before a run. Only if a result says the review stopped a command does the user get a card about it: then say so.'
 /** The chat's folder on the person's computer (the desktop app's folder chip), as the app reported it this turn: its
  * name only, never its path (docs/decisions/20261206-chat-folder-first.md) */
-export type ChatFolderPrompt = { state: 'linked'; name: string } | { state: 'none' } | { state: 'missing' }
+export type ChatFolderPrompt = { state: 'linked'; /** absent: its name says nothing (the home folder, only symbols) */ name?: string } | { state: 'none' } | { state: 'missing' }
 /** One line, only where the terminal tools are offered, so the AI can say which folder this chat works in on the person's
  * computer, or that none is linked (the owner, 2026-12-12: the chip showed "Trina" and the AI said the chat had no
  * folder). Never the word "terminal" for the person (plainWordsRule). */
 export function chatFolderLine(f: ChatFolderPrompt | null | undefined): string | null {
   if (!f) return null
-  if (f.state === 'linked') return `- This chat's folder on the user's computer is ${JSON.stringify(f.name)}: the user linked it to this chat in the desktop app, and terminal_run starts there. It is a folder on their own computer, not a folder in the team files (what you save with the file tools goes to the team drive, not into it). When the user asks whether this chat has a folder, say yes and give its name.`
+  if (f.state === 'linked') return `- ${f.name ? `This chat's folder on the user's computer is ${JSON.stringify(f.name)}` : "This chat has a folder on the user's computer (its name is not known here)"}: the user linked it to this chat in the desktop app, and terminal_run starts there. It is a folder on their own computer, not a folder in the team files (what you save with the file tools goes to the team drive, not into it). When the user asks whether this chat has a folder, say yes${f.name ? ' and give its name' : ''}.`
   if (f.state === 'missing') return "- The folder linked to this chat on the user's computer is gone (moved, deleted, or on a drive that is not connected): the next terminal_run asks the user which folder to use. When the user asks about this chat's folder, say so plainly."
   return "- This chat has no folder linked on the user's computer yet: the first terminal_run asks the user which folder to work in. When the user asks whether this chat has a folder on their computer, say plainly that none is linked yet (folders in the team files are another thing)."
 }

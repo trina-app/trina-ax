@@ -113,14 +113,31 @@ export function terminalReportWanted(exec: Exec): boolean {
   return exec.rt.relay.socketOpen(exec.spec.userId, exec.appWindow)
 }
 
-/** What the AI is told of the chat's folder on the person's computer, from the turn-start report: its name (plainName:
- * text a person chose, so letters, digits, space, '.', '_' and '-' only), none linked, or the linked one gone. null: the
- * app did not say (no report, an older app outside Auto, a chat not on screen in the app). */
+/** What the AI is told of the chat's folder on the person's computer, from the turn-start report: linked, with its
+ * name when the name says something (plainName's letters, digits, space, '.', '_' and '-'; text a person chose), none
+ * linked, or the linked one gone. The app's `chatFolder` is trusted when it is there; an older app sends only `folder`,
+ * in Auto. null: the app did not say (no report, an older app outside Auto, a chat not on screen in the app). */
 export function chatFolderOf(report: TerminalTurnReport | null | undefined): ChatFolderPrompt | null {
   if (!report) return null
-  if (report.folder) return { state: 'linked', name: plainName(report.folder.name) }
-  if (report.chatFolder === 'none' || report.chatFolder === 'missing') return { state: report.chatFolder }
-  return null
+  const state = report.chatFolder ?? (report.folder ? 'linked' : null)
+  if (state === 'none' || state === 'missing') return { state }
+  if (state !== 'linked') return null
+  const name = report.folder ? shownFolderName(report.folder.name) : null
+  return name ? { state: 'linked', name } : { state: 'linked' }
+}
+
+/** The turn's chat folder for the prompt: none in a shared chat that is not solo (another person wrote in it or a guest
+ * is in it: chat/solo-chat.ts), where the sender's computer folder would go into a context and an answer the others
+ * share; else chatFolderOf. */
+export function turnChatFolder(exec: { shared: unknown; solo: boolean }, report: TerminalTurnReport | null | undefined): ChatFolderPrompt | null {
+  return !!exec.shared && !exec.solo ? null : chatFolderOf(report)
+}
+
+/** A folder's name as the AI may say it, or null when it says nothing (the home folder "~", "/", only symbols): then
+ * the AI says a folder is linked without naming it, never that it is called "folder" (plainName's stand-in) */
+function shownFolderName(name: string): string | null {
+  const n = plainName(name)
+  return /[\p{L}\p{N}]/u.test(n) && !(n === 'folder' && !/folder/i.test(name)) ? n : null
 }
 
 /** Ask the app for its own mode and the folder's facts (at most TERMINAL_TURN_WAIT_MS). null: no answer. */
