@@ -49,7 +49,7 @@ afterEach(() => {
 
 // Settings since Phase 1b (docs/decisions/20261209-simple-member-ui.md): the main list, then a folded 고급. One
 // 앱 받기·정보 section since docs/decisions/20261210-remove-more-menu.md
-const MAIN = ['profile', 'security', 'notifications', 'connectors', 'memory', 'usage', 'about']
+const MAIN = ['profile', 'appearance', 'security', 'notifications', 'connectors', 'memory', 'usage', 'about']
 const ADVANCED = ['export', 'allowances', 'ai-apps']
 describe('where Settings > AI browser shows', () => {
   test('a normal browser or the PWA: no Browser tab (the value lives in the desktop app)', () => {
@@ -59,7 +59,7 @@ describe('where Settings > AI browser shows', () => {
   test('inside the desktop app: the Browser tab, in the main list after Connectors (docs/decisions/20261210-settings-ai-browser-general.md)', () => {
     ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = fakeBridge(true)
     expect(browserSettingsBridge()).not.toBeNull()
-    expect(settingsTabs(Boolean(browserSettingsBridge())).map((x) => x.id)).toEqual(['profile', 'security', 'notifications', 'connectors', 'browser', 'memory', 'usage', 'about', ...ADVANCED])
+    expect(settingsTabs(Boolean(browserSettingsBridge())).map((x) => x.id)).toEqual(['profile', 'appearance', 'security', 'notifications', 'connectors', 'browser', 'memory', 'usage', 'about', ...ADVANCED])
   })
   test('a desktop app from before this addition (no browserSettings): no tab', () => {
     ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = fakeBridge(false)
@@ -72,13 +72,13 @@ describe('where Settings > AI browser shows', () => {
     expect(tabs.at(-1)).toMatchObject({ id: 'dev-env-sites', group: 'advanced' })
   })
   test('AI providers: in the main list after Connectors, only while the member may have their own (or still has one)', () => {
-    expect(settingsTabs(false, true).filter((x) => x.group === 'main').map((x) => x.id)).toEqual(['profile', 'security', 'notifications', 'connectors', 'providers', 'memory', 'usage', 'about'])
+    expect(settingsTabs(false, true).filter((x) => x.group === 'main').map((x) => x.id)).toEqual(['profile', 'appearance', 'security', 'notifications', 'connectors', 'providers', 'memory', 'usage', 'about'])
     expect(settingsTabs(false, false).some((x) => x.id === 'providers')).toBe(false)
   })
-  test('two groups: the main list (9 sections, the browser after Connectors) and 고급 (export, allowances, AI apps, dev environment sites)', () => {
+  test('two groups: the main list (10 sections: 화면 after the profile, the browser after Connectors) and 고급 (export, allowances, AI apps, dev environment sites)', () => {
     expect(SETTINGS_GROUPS).toEqual(['main', 'advanced'])
     const by = (g: string) => settingsTabs(true, true, true).filter((x) => x.group === g).map((x) => x.id)
-    expect(by('main')).toEqual(['profile', 'security', 'notifications', 'connectors', 'browser', 'providers', 'memory', 'usage', 'about'])
+    expect(by('main')).toEqual(['profile', 'appearance', 'security', 'notifications', 'connectors', 'browser', 'providers', 'memory', 'usage', 'about'])
     expect(by('advanced')).toEqual(['export', 'allowances', 'ai-apps', 'dev-env-sites'])
     for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) expect(translate(l, 'settings.group.advanced')).not.toBe('settings.group.advanced')
     // 스킬 is no section: the 트리나 list's row (docs/decisions/20261210-remove-more-menu.md)
@@ -86,8 +86,8 @@ describe('where Settings > AI browser shows', () => {
     expect(translate('ko', 'settings.group.advanced')).toBe('고급')
   })
   test('a guest: their account, notices, usage and AI sign-in, the app; no browser, nothing of 고급 (no export, allowances or AI apps)', () => {
-    expect(settingsTabs(true, true, true, true).map((x) => x.id)).toEqual(['profile', 'security', 'notifications', 'providers', 'usage', 'about'])
-    expect(settingsTabs(true, true, true, true, true).map((x) => x.id)).toEqual(['profile', 'security', 'notifications', 'about'])
+    expect(settingsTabs(true, true, true, true).map((x) => x.id)).toEqual(['profile', 'appearance', 'security', 'notifications', 'providers', 'usage', 'about'])
+    expect(settingsTabs(true, true, true, true, true).map((x) => x.id)).toEqual(['profile', 'appearance', 'security', 'notifications', 'about'])
   })
 })
 
@@ -101,7 +101,13 @@ test('the settings search finds a section by what is inside it, in every languag
   expect(find('es', 'contraseña')).toEqual(['security'])
   // the name still finds it, and an empty search shows every section
   expect(find('ko', '보안')).toEqual(['security'])
-  expect(find('ko', '다크 모드')).toEqual(['profile'])
+  // the theme, the text size and the chat width are 화면's (docs/decisions/20261211-settings-groups-appearance.md)
+  expect(find('ko', '다크 모드')).toEqual(['appearance'])
+  expect(find('ko', '글자 크기')).toEqual(['appearance'])
+  expect(find('en', 'chat width')).toEqual(['appearance'])
+  expect(find('ja', 'テーマ')).toEqual(['appearance'])
+  expect(find('id', 'tema')).toEqual(['appearance'])
+  expect(find('es', 'tema')).toEqual(['appearance'])
   // Connectors by a service in it, in every language
   expect(find('ko', 'gmail')).toEqual(['connectors'])
   expect(find('ko', '슬랙')).toEqual(['connectors'])

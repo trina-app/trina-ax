@@ -63,15 +63,20 @@ describe('Settings in a free-roam demo', () => {
     }
   })
 
-  test('Profile: no language choice; the theme stays', async () => {
+  test('Profile: no language choice; 화면\'s theme stays', async () => {
     for (const on of [false, true]) {
       asFreeRoam(on)
       const m = await mount(<MemoryRouter><SettingsPane tab="profile" /><DialogHost /></MemoryRouter>)
       try {
         await m.until(() => m.find('profile-name'), 'the profile')
         expect(!!m.find('profile-locale'), `freeRoam ${on}`).toBe(!on)
-        expect(m.html()).toContain('role="radiogroup"')
       } finally { await m.unmount() }
+      // the theme is 화면's (docs/decisions/20261211-settings-groups-appearance.md), there in a demo too
+      const a = await mount(<MemoryRouter><SettingsPane tab="appearance" /><DialogHost /></MemoryRouter>)
+      try {
+        await a.until(() => a.find('theme-cards'), 'the theme cards')
+        expect(a.html()).toContain('role="radiogroup"')
+      } finally { await a.unmount() }
     }
   })
 })

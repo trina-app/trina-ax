@@ -30,7 +30,7 @@ export function RoomTypingLine({ roomId, threadRootId, members, meId, hidden = f
         aria-live="polite"
         aria-atomic="true"
         className={clsx(
-          'mx-auto flex max-w-[780px] min-w-0 items-center gap-1.5 bg-[var(--typing-bg,var(--c-canvas))] px-1 py-0.5 text-xs text-muted transition-opacity duration-200 max-sm:px-4',
+          'mx-auto flex max-w-(--chat-col) min-w-0 items-center gap-1.5 bg-[var(--typing-bg,var(--c-canvas))] px-1 py-0.5 text-xs text-muted transition-opacity duration-200 max-sm:px-4',
           show ? 'opacity-100' : 'opacity-0',
         )}
         data-testid="room-typing-line"

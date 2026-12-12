@@ -255,6 +255,10 @@ html.keyboard-open { --safe-bottom: 0px; }
    with the keyboard up the box sits on it (lib/viewport.ts), only a hair of space under it */
 :root { --box-bottom: max(0.75rem, var(--safe-bottom)); }
 html.keyboard-open { --box-bottom: 0.25rem; }
+/* the chat column (an AI chat's, a room's, with their message boxes; lib/chatWidth.ts): the text's width, 46rem, or 64rem
+   when the person picked 넓게 (Settings > 화면 > 채팅 너비), and the column with its 1rem padding on each side */
+:root { --chat-max: 46rem; --chat-col: calc(var(--chat-max) + 2rem); }
+:root[data-chat-width="wide"] { --chat-max: 64rem; }
 html, body { height: 100%; }
 /* the top inset: the page's own background runs under the status bar; full-screen layers pad themselves */
 #root { padding-top: var(--safe-top); }
