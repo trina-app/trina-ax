@@ -7998,6 +7998,7 @@ export const es: Record<MessageKey, string> = {
   "roomApps.vendorLabel.makeRun": "Run once",
   "roomApps.group.more": "Más servicios",
   "catalog.all": "Todo",
+  "catalog.categories": "Categorías",
   "catalog.noMatch": "Nada coincide con «{q}».",
   "roomApps.search": "Buscar servicios",
   "roomApps.kind.jira": "Jira",

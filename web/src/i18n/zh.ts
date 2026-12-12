@@ -7970,6 +7970,7 @@ export const zh: Record<MessageKey, string> = {
   "roomApps.vendorLabel.makeRun": "Run once",
   "roomApps.group.more": "更多服务",
   "catalog.all": "全部",
+  "catalog.categories": "分类",
   "catalog.noMatch": "没有与“{q}”匹配的项。",
   "roomApps.search": "搜索服务",
   "roomApps.kind.jira": "Jira",

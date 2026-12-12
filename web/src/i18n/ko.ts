@@ -8043,6 +8043,7 @@ export const ko = {
   "roomApps.vendorLabel.makeRun": "Run once",
   "roomApps.group.more": "다른 서비스",
   "catalog.all": "전체",
+  "catalog.categories": "분류",
   "catalog.noMatch": "“{q}”에 맞는 항목이 없어요.",
   "roomApps.search": "서비스 검색",
   "roomApps.kind.jira": "Jira",

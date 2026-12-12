@@ -8044,6 +8044,7 @@ export const en: Record<MessageKey, string> = {
   "roomApps.vendorLabel.makeRun": "Run once",
   "roomApps.group.more": "More services",
   "catalog.all": "All",
+  "catalog.categories": "Categories",
   "catalog.noMatch": "Nothing matches “{q}”.",
   "roomApps.search": "Search services",
   "roomApps.kind.jira": "Jira",

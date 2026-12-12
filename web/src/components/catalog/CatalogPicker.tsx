@@ -1,6 +1,6 @@
 // The one way to pick one of many services, connectors, templates or kinds (docs/decisions/20261212-catalog-picker-grid.md):
 // a compact grid of tiles, not a tall column of two- and three-line rows. Every catalog picker uses it, so they cannot
-// drift apart again (tests/unit guard: web/test/unit/catalog-picker-guard.test.ts).
+// drift apart again (guard: web/test/unit/catalog-picker.test.tsx, CATALOG_PICKERS).
 //   - a tile is the item's mark, its name and at most one short line (cut, the whole line on hover). What it needs ("필요:
 //     …"), long descriptions and footnotes belong to the next step (the item's guide, its connect page), never the tile
 //   - 2 columns on a phone, 3 in a dialog, 4 where there is room (container widths, so a dialog and a page agree)
@@ -108,14 +108,14 @@ export function CatalogPicker({ items, categories = [], onPick, searchLabel, lea
   useEdgeFade(chipRow)
   const searching = !!query
   return (
-    <div className={clsx('@container flex min-h-0 flex-col', fixed && 'h-[min(29rem,calc(var(--app-h,100dvh)-9rem))]')} data-testid={testId}>
+    <div className={clsx('@container flex min-h-0 flex-col', fixed && 'h-[min(29rem,calc(var(--app-h,100dvh)-9rem))]')} data-testid={testId} data-catalog-picker="">
       {lead && <div className="shrink-0 pb-3 text-sm text-muted">{lead}</div>}
       {items.length > SEARCH_FROM && (
         // its own box: the field grows sideways only (SearchBox fills a row on a phone)
         <div className="flex shrink-0"><SearchBox value={q} onChange={setQ} label={searchLabel} testId={`${testId}-search`} className="w-full" /></div>
       )}
       {chips.length > 1 && (
-        <div ref={chipRow} role="group" aria-label={searchLabel} aria-controls={gridId} className={clsx('scroll-thin edge-fade -mx-1 flex shrink-0 gap-1.5 overflow-x-auto px-1 pt-3 pb-1', searching && 'opacity-50')} data-testid={`${testId}-chips`}>
+        <div ref={chipRow} role="group" aria-label={t('catalog.categories')} aria-controls={gridId} className={clsx('scroll-thin edge-fade -mx-1 flex shrink-0 gap-1.5 overflow-x-auto px-1 pt-3 pb-1', searching && 'opacity-50')} data-testid={`${testId}-chips`}>
           {[{ id: 'all', label: t('catalog.all') }, ...chips].map((c) => {
             const on = !searching && cat === c.id
             return (

@@ -7998,6 +7998,7 @@ export const ja: Record<MessageKey, string> = {
   "roomApps.vendorLabel.makeRun": "Run once",
   "roomApps.group.more": "その他のサービス",
   "catalog.all": "すべて",
+  "catalog.categories": "分類",
   "catalog.noMatch": "「{q}」に一致するものはありません。",
   "roomApps.search": "サービスを検索",
   "roomApps.kind.jira": "Jira",

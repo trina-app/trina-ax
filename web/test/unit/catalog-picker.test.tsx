@@ -6,8 +6,13 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { MemoryRouter } from 'react-router-dom'
 import { CatalogPicker, SEARCH_FROM, type CatalogItem } from '../../src/components/catalog/CatalogPicker'
+import { AppsDialog } from '../../src/components/rooms/apps/AppsDialog'
 import { useLocaleStore } from '../../src/i18n'
+import { useRoomApps } from '../../src/store/roomApps'
+import { PICKER_GROUPS } from '../../src/lib/roomApps'
+import { useSession } from '../../src/store/session'
 import { installDom, mount, removeDom, type FakeElement } from './dom-host'
 
 /** The catalog pickers: each file, and the function in it that draws the picker. A new catalog picker is added here. */
@@ -24,7 +29,7 @@ const part = (s: string, from: string) => {
   return s.slice(a, b < 0 ? undefined : b)
 }
 
-test('every catalog picker is the shared CatalogPicker: no rows, headings or "show more" of its own', () => {
+test('every catalog picker\'s code draws the shared CatalogPicker: no rows, headings or "show more" of its own', () => {
   for (const { file, fn } of CATALOG_PICKERS) {
     const body = part(src(file), fn)
     expect({ file, uses: body.includes('<CatalogPicker') }).toEqual({ file, uses: true })
@@ -34,14 +39,30 @@ test('every catalog picker is the shared CatalogPicker: no rows, headings or "sh
 })
 
 const locale = useLocaleStore.getState().locale
+const session = useSession.getState().status
+const realFetch = globalThis.fetch
+const ROOM = '01900000-0000-7000-8000-0000000000c1'
 beforeAll(() => {
   installDom()
   useLocaleStore.setState({ locale: 'en' })
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const path = String(input).split('?')[0]!
+    if (path === `/api/rooms/${ROOM}/apps`) return new Response(JSON.stringify({ items: [], available: true, max: 10, mail: { available: true } }), { status: 200, headers: { 'content-type': 'application/json' } })
+    return new Response(JSON.stringify({ error: { code: 'not_found', message: path } }), { status: 404, headers: { 'content-type': 'application/json' } })
+  }) as unknown as typeof fetch
 })
 afterAll(() => {
+  globalThis.fetch = realFetch
   useLocaleStore.setState({ locale })
+  useSession.setState({ status: session })
+  useRoomApps.setState({ lists: {}, dialog: null })
   removeDom()
 })
+
+/** every element with this selector in the page (a dialog is in <body>, outside the mounted root) */
+const q = (sel: string) => (globalThis.document as unknown as { querySelectorAll: (s: string) => FakeElement[] }).querySelectorAll(sel)
+const inside = (el: FakeElement, sel: string) => { for (let n: FakeElement | null = el; n; n = n.parentElement) if (n.getAttribute(sel) !== null) return true; return false }
+
 
 const item = (id: string, category?: string, more: Partial<CatalogItem> = {}): CatalogItem => ({ id, name: `Name ${id}`, icon: <span />, line: `Line ${id}`, category, ...more })
 const all = (id: string) => (globalThis.document as unknown as { querySelectorAll: (s: string) => { getAttribute: (n: string) => string | null; textContent: string | null }[] }).querySelectorAll(`[data-testid="${id}"]`)
@@ -92,4 +113,19 @@ test(`more than ${SEARCH_FROM} items: a search field that looks in every categor
   expect(ids()).toEqual(['other'])
   expect(a.get('catalog-none').textContent).toContain('zzz')
   await a.unmount()
+})
+
+test('앱 추가, rendered: the dialog\'s picker is the shared CatalogPicker, and every service is one of its tiles', async () => {
+  useSession.setState({ status: { kind: 'signed-in', me: { user: { id: 'mia', name: 'Mia', role: 'owner' }, groups: [], team: { name: 'Acme', defaultLocale: 'en', projectCreators: 'members' }, server: { version: '0', dev: false } } } } as never)
+  const m = await mount(<MemoryRouter><AppsDialog roomId={ROOM} start={{ view: 'pick' }} /></MemoryRouter>)
+  await m.until(() => q('[data-testid="apps-picker"]').length > 0, 'the picker', 3000)
+  // the picker on screen is CatalogPicker's root (its marker), not another list
+  expect(q('[data-testid="apps-picker"]').map((e) => e.getAttribute('data-catalog-picker'))).toEqual([''])
+  const services = [...PICKER_GROUPS.flatMap((g) => g.items), 'email', 'other']
+  const tiles = services.map((id) => q(`[data-testid="apps-pick-${id}"]`)[0]!)
+  expect(tiles.filter(Boolean).length).toBe(services.length)
+  // every service a tile of the grid, none a row of a list of its own
+  for (const tile of tiles) expect({ id: tile.getAttribute('data-testid'), inGrid: inside(tile, 'data-catalog-picker'), tag: tile.nodeName }).toEqual({ id: tile.getAttribute('data-testid'), inGrid: true, tag: 'BUTTON' })
+  expect(q('[data-testid="apps-picker-grid"]')[0]!.querySelectorAll('li').length).toBe(tiles.length)
+  await m.unmount()
 })

@@ -8042,6 +8042,7 @@ export const id: Record<MessageKey, string> = {
   "roomApps.vendorLabel.makeRun": "Run once",
   "roomApps.group.more": "Layanan lain",
   "catalog.all": "Semua",
+  "catalog.categories": "Kategori",
   "catalog.noMatch": "Tidak ada yang cocok dengan “{q}”.",
   "roomApps.search": "Cari layanan",
   "roomApps.kind.jira": "Jira",
