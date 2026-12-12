@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-12 02:35
 - Branch: `feat/catalog-picker-grid`
-- Status: in progress
+- Status: done
 - Where: web/src (components/catalog, the pickers). Why: the owner (12-12) about the room's 앱 추가: "야 전체적으로 이런
   세로로 김 ui 가 좋아보이진 않는데.." — app-wide, fix the root (docs/REPOSITORY-RULES.md: shared pieces in components/)
 - Version impact: patch: the same choices on a shorter screen; nothing added or removed for the server or the API
@@ -56,4 +56,6 @@ new keys in all six.
 
 ## Result
 
-(at the end)
+PR 1 #1427 (CatalogPicker, 앱 추가, decision, guard) and PR 2 #1430 (팀 서비스 추가, Discover in Settings and Admin,
+Plugins' Discover, a team CLI tool's choice). Differs from the plan: Discover keeps its one + on each tile (an action
+beside the tile) and 대화에 앱 추가 moved to the service's page; 앱 추가 is 560 px wide for three tiles a row.
