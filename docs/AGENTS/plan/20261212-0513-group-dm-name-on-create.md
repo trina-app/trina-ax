@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-12 05:13
 - Branch: `feat/group-dm-name-on-create`
-- Status: in progress
+- Status: done
 - Where: Team AX core (`web/src/components/rooms/PeoplePicker.tsx`, `server/src/rooms/service.ts`, the six
   `web/src/i18n/*.ts`). Why: the Chats list, its words and making a group room are core (docs/REPOSITORY-RULES.md).
 - Version impact: patch. One optional field in an existing dialog, and one more event line when a group room is made
@@ -61,4 +61,6 @@ the line, validation, empty, too long, a 1:1 refusing a name), `web/test/unit/ro
 
 ## Result
 
-(at the end)
+Built as planned. Also: the six `docs/site` pages "Chats and projects" mention the optional name; the mock server's
+createRoom writes the same event lines; `web/test/e2e/private-channels.spec.ts` now expects New message's optional field.
+Screenshots (Korean, 1440 and 390, light and dark) taken by `web/test/e2e/group-dm-name.spec.ts` with `SHOTS_DIR`.
