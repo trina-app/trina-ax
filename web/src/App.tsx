@@ -233,7 +233,7 @@ restoreUploadsOf(useSession.getState())
 useSession.subscribe(restoreUploadsOf)
 // a phone list's place and the row tapped in it (lib/keptScroll.ts) are the signed-in person's: a sign-out (one without a
 // page load: lib/logout.ts), a session that ended, or another person signed in, and they go
-const placesOf = (s: ReturnType<typeof useSession.getState>) => placesBelongTo(s.status.kind === 'signed-in' ? s.status.me.user.id : null)
+const placesOf = (s: ReturnType<typeof useSession.getState>) => placesBelongTo(s.status.kind === 'signed-in' ? s.status.me?.user?.id ?? null : null)
 placesOf(useSession.getState())
 useSession.subscribe(placesOf)
 // messages an older page of this app kept waiting in this browser go to the server once, for the person signed in
