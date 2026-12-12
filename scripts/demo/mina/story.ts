@@ -7,11 +7,12 @@
 // photo), ③ the team reacts live in #Marketing, ④ the mail
 // goes out and the agency answers.
 import type { DemoAnswer, DemoAsk, DemoReply, DemoScript, DemoStep } from '../../../web/demo/script'
-import type { Strings } from './strings/en'
+import type { Refusal, Strings } from './strings/en'
 
 type Mail = Strings['mail']['plain']
 
-export function buildScript(s: Strings, locale: DemoScript['locale']): DemoScript {
+// refusal: the step where the permission check says no (strings/en.ts enRefusal); a language without it skips the step
+export function buildScript(s: Strings, locale: DemoScript['locale'], refusal?: Refusal): DemoScript {
   const P = s.project.name
   const inProject = (name: string) => `projects/${P}/${name}`
   const brief = `groups/${s.marketingGroup}/${s.paths.brief}`
@@ -75,6 +76,15 @@ export function buildScript(s: Strings, locale: DemoScript['locale']): DemoScrip
       // the app's own "sources" under the answer
       sources: [s.paths.companyIntro, brief],
     },
+    // in Leo's shared chat, a question about a folder Mina can't open: the permission check refuses the read, and the
+    // answer says the chat now runs as her (before the banner, so the banner stays the answer Mina shares)
+    ...(refusal ? [{
+      id: 'budget',
+      where: { project: 'launch' },
+      prompt: refusal.prompt,
+      steps: [{ label: `${st.read} · ${refusal.folder}`, tool: 'read', ms: 1200, refused: `not found or no access: '${refusal.folder}'` }],
+      text: refusal.text,
+    } satisfies DemoAnswer] : []),
     {
       id: 'banner',
       where: { project: 'launch' },
@@ -183,6 +193,7 @@ export function buildScript(s: Strings, locale: DemoScript['locale']): DemoScrip
       { id: 'ask', text: s.guide.ask.text, away: s.guide.ask.away, go: 'home', highlight: '[data-testid="member-welcome-ask"]', until: { answer: 'company' } },
       { id: 'dm', text: s.guide.dm.text, away: s.guide.dm.away, go: { room: 'dm-lead' }, after: { event: 'dm-1' }, until: { opened: { room: 'dm-lead' } } },
       { id: 'project', text: s.guide.project.text, away: s.guide.project.away, go: { room: 'dm-lead' }, highlight: '[data-testid="room-message"] a[href^="/projects/"]', until: { opened: { project: 'launch' } } },
+      ...(refusal ? [{ id: 'budget', text: refusal.guide.text, away: refusal.guide.away, go: { project: 'launch' } as const, suggest: ['budget'], until: { answer: 'budget' } as const }] : []),
       { id: 'banner', text: s.guide.banner.text, away: s.guide.banner.away, go: { project: 'launch' }, suggest: ['banner'], until: { answer: 'banner' } },
       { id: 'share', text: s.guide.share.text, away: s.guide.share.away, go: { project: 'launch' }, highlight: '[data-testid="share-to-room"]', until: { shared: 'mkt-room' } },
       { id: 'room', text: s.guide.room.text, away: s.guide.room.away, go: { room: 'mkt-room' }, until: { opened: { room: 'mkt-room' } } },
