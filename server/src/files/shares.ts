@@ -60,6 +60,19 @@ export type LeveledSubject = Subject & { edit?: boolean }
 export function artifactAt(db: Database, rel: string): { id: string; confidential: number } | null {
   return db.query("SELECT id, confidential FROM artifact_docs WHERE state = 'live' AND path = ? LIMIT 1").get(rel) as { id: string; confidential: number } | null
 }
+/** The live artifact a file IS, by its path (case-insensitive) or by its identity on disk (`st`: the same inode on the
+ * same disk, as artifact_docs keeps it): a file renamed or moved outside the Files service (the AI's shell, Finder, a
+ * sync) keeps its inode, so it is still that artifact, whatever its name (review of #1386, L5). A copy (`cp`) is a new
+ * inode and a plain file. For the share checks: a confidential artifact never reaches a folder share, and an artifact
+ * is never served raw through one. */
+export function artifactOfFile(db: Database, rel: string, st: Pick<fs.Stats, 'ino' | 'dev'>): { id: string; confidential: number } | null {
+  return (db.query("SELECT id, confidential FROM artifact_docs WHERE state = 'live' AND ino = ? AND dev = ? ORDER BY confidential DESC LIMIT 1").get(st.ino, st.dev) as { id: string; confidential: number } | null)
+    ?? (db.query("SELECT id, confidential FROM artifact_docs WHERE state = 'live' AND lower(path) = lower(?) ORDER BY confidential DESC LIMIT 1").get(rel) as { id: string; confidential: number } | null)
+}
+/** The confidential artifacts' identities on disk ("dev:ino"), for a listing that has not stat'ed its entries. */
+export function confidentialArtifactInodes(db: Database): Set<string> {
+  return new Set((db.query("SELECT ino, dev FROM artifact_docs WHERE state = 'live' AND confidential = 1 AND ino IS NOT NULL").all() as { ino: number; dev: number }[]).map((r) => `${Number(r.dev)}:${Number(r.ino)}`))
+}
 /** An artifact's file reached through a grant (a file share or a shared folder) is never served as its raw JSON, which
  * names the pictures of its owner's folders: it opens only in its viewer /a/<id>, which masks them (decision
  * docs/decisions/20261209-artifacts-share.md; review of #1323). For the routes: 409 artifact_use_viewer, in the caller's

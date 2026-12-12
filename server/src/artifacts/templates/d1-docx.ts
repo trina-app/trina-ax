@@ -19,6 +19,7 @@ import {
 import { BRAND_FONT_FACES } from '@mycel/shared/brand-tokens'
 import { readZip, writeZip } from '../../files/zip-write'
 import { insertDocxCharts, type DocChart } from '../../tools/office-chart'
+import { donutColorOf } from './chart'
 import { extOf } from '../engine/pptx'
 import { marked } from '../engine/text'
 import type { DocumentContent, PrintOptions } from '../model'
@@ -226,7 +227,10 @@ export async function d1Docx(plan: DocPlan, c: DocumentContent, o: Pick<PrintOpt
         const v = b.value
         // the Word chart writer has column, bar, line and pie; a stacked bar is written as columns side by side
         const type: DocChart['type'] = v.type === 'line' ? 'line' : v.type === 'donut' ? 'pie' : 'column'
-        charts.set(MARKER(k), { type, ...(v.title ? { title: v.title } : {}), categories: v.labels, series: v.series.map((s) => ({ name: s.name, values: s.values })) })
+        // the brand kit's colours, as the preview, the PDF and PowerPoint draw them (templates/chart.ts): a series in
+        // p.series, a donut's slices in donutColorOf
+        const colors = type === 'pie' ? { points: v.labels.map((_, i) => hex(donutColorOf(p, i))) } : { series: v.series.map((_, i) => hex(p.series[i % p.series.length]!)) }
+        charts.set(MARKER(k), { type, ...(v.title ? { title: v.title } : {}), categories: v.labels, series: v.series.map((s) => ({ name: s.name, values: s.values })), colors })
         body.push(new Paragraph({ children: [run(MARKER(k))] }))
         body.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: tw(12) }, children: [run(`${W.figure} ${b.no}.`, { bold: true, color: accent, size: hp(12) }), ...(b.title ? [run(` ${b.title}`, { bold: true, size: hp(12) })] : [])] }))
         break
