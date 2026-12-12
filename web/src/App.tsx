@@ -78,6 +78,7 @@ import { afterSetupTarget, clearAfterSetup, LANDING_STATE } from './lib/welcome'
 import { RoomAppsHost } from './components/rooms/apps/AppsHost'
 import { AddConversationsHost } from './components/nav/SidebarSections'
 import { MakeProjectHost } from './components/rooms/MakeProjectDialog'
+import { placesBelongTo } from './lib/keptScroll'
 
 const ChatPage = lazy(() => import('./pages/Chat'))
 const Files = lazy(() => import('./pages/Files'))
@@ -230,6 +231,11 @@ const restoreUploadsOf = (s: ReturnType<typeof useSession.getState>) => {
 }
 restoreUploadsOf(useSession.getState())
 useSession.subscribe(restoreUploadsOf)
+// a phone list's place and the row tapped in it (lib/keptScroll.ts) are the signed-in person's: a sign-out (one without a
+// page load: lib/logout.ts), a session that ended, or another person signed in, and they go
+const placesOf = (s: ReturnType<typeof useSession.getState>) => placesBelongTo(s.status.kind === 'signed-in' ? s.status.me.user.id : null)
+placesOf(useSession.getState())
+useSession.subscribe(placesOf)
 // messages an older page of this app kept waiting in this browser go to the server once, for the person signed in
 // (store/sendQueue.ts uploadStoredQueues: kept paused there, removed here); not during a forced password change
 const uploadQueuesOf = (s: ReturnType<typeof useSession.getState>) => {

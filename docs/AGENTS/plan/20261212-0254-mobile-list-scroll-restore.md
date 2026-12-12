@@ -53,5 +53,9 @@ only used when it is still there; else the scrollTop, clamped by the browser.
 
 Built as planned: \`web/src/lib/keptScroll.ts\` and one ref on each list's scroller (TrinaDrawer, Rooms, Projects'
 phone list, a project's page, Activity per tab and search, Files per folder; not while a file is picked out with
-\`?select=\` or the folder is searched). The tapped row is found again by its link. Unit test
+\`?select=\` or the folder is searched). The tapped row is found again by its \`data-row-key\` (알림's notices, Drive's rows) or its link, and gets the focus
+(\`preventScroll\`). After review: the places are dropped when nobody is signed in or another person is (App.tsx
+\`placesBelongTo\`; a sign-out loads no page), at most 200 lists are kept (oldest first), the hook follows the 768 px line
+as the window turns, and a slow first load is waited for (the still moment counts only once the place can be shown).
+Unit test
 \`web/test/unit/kept-scroll.test.ts\`; e2e \`web/test/e2e/phone-list-place.spec.ts\` (Chromium and WebKit, 390 px).

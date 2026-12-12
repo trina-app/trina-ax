@@ -1711,7 +1711,7 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
         {...dropTarget}
         data-drop={dropOk ? 'ok' : dropNo ? 'no' : undefined}
         {...menu.row}
-        data-testid="file-card"
+        data-row-key={e.path} data-testid="file-card"
       >
         <button
           type="button"
@@ -1810,7 +1810,7 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
       {...dropTarget}
       data-drop={dropOk ? 'ok' : dropNo ? 'no' : undefined}
       {...menu.row}
-      data-testid="file-row"
+      data-row-key={e.path} data-testid="file-row"
     >
       {/* phones: seen only while something is selected (a long press starts it); until then the box is still there for
           a screen reader, and shows when the keyboard reaches it */}

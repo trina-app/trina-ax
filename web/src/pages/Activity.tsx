@@ -542,7 +542,7 @@ function RoomRow({ item, onOpen }: { item: RoomNotice; onOpen: () => void }) {
   // a private channel (a named group room) has its lock, as in the Chats list
   const PlaceIcon = item.room.thread ? MessagesSquare : listed && isProjectRoom(listed) ? Folder : listed && isPrivateChannel(listed) ? Lock : item.room.kind === 'dm' || item.room.kind === 'group' ? MessageCircle : Hash
   return (
-    <li data-testid="notification-item">
+    <li data-testid="notification-item" data-row-key={item.id}>
       <Link to={roomNoticeLink(item.room)} onClick={onOpen} className={rowCls} data-testid="notification-room-row" data-unread={unread ? '' : undefined}>
         <RowBody
           face={<Face room={item.room} />}
@@ -591,12 +591,12 @@ function ChatThreadRow({ item, onOpen }: { item: InboxNotification; onOpen: () =
     context={th.title && !th.gone ? <><MessagesSquare size={13} aria-hidden className="shrink-0" /><bdi className="truncate">{th.title}</bdi></> : null}
   />
   if (!link) return (
-    <li data-testid="notification-item" data-unread={unread ? '' : undefined}>
+    <li data-testid="notification-item" data-row-key={item.id} data-unread={unread ? '' : undefined}>
       <button type="button" onClick={onOpen} className={clsx(rowCls, 'w-full text-left')} data-testid="notification-chat-thread-row">{body}</button>
     </li>
   )
   return (
-    <li data-testid="notification-item">
+    <li data-testid="notification-item" data-row-key={item.id}>
       <Link to={link.to} onClick={onOpen} className={rowCls} data-testid="notification-chat-thread-row" data-unread={unread ? '' : undefined}>{body}</Link>
     </li>
   )
@@ -643,7 +643,7 @@ function NoticeRow({ item, times = 1, unreadN = item.readAt ? 0 : 1, onRead, onC
       : <span className="block size-2 rounded-full bg-accent" data-testid="notification-unread"><span className="sr-only">{t('notifications.unreadMark')}</span></span>) : undefined}
   />
   if (!link) return (
-    <li data-testid="notification-item" data-unread={unread ? '' : undefined}>
+    <li data-testid="notification-item" data-row-key={item.id} data-unread={unread ? '' : undefined}>
       <div className="flex min-w-0 items-start gap-3 py-3">
         {body}
         {unread && <Button size="sm" onClick={onRead}>{t('notifications.markRead')}</Button>}
@@ -652,7 +652,7 @@ function NoticeRow({ item, times = 1, unreadN = item.readAt ? 0 : 1, onRead, onC
     </li>
   )
   return (
-    <li data-testid="notification-item">
+    <li data-testid="notification-item" data-row-key={item.id}>
       <Link to={link.to} onClick={onRead} className={rowCls} data-testid={link.testId} data-unread={unread ? '' : undefined}>{body}</Link>
       {below && <div className="-mt-2 min-w-0 pb-3 pl-12">{below}</div>}
     </li>
