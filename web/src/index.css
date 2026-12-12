@@ -210,6 +210,10 @@
   @keyframes pop-in { from { opacity: 0; scale: .98; } to { opacity: 1; scale: 1; } }
   @keyframes scrim-in { from { opacity: 0; } to { opacity: 1; } }
   @keyframes toast-in { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: 0 0; } }
+  /* a download whose size is not known (Toast.progress with no total): a third of the bar slides across, again and
+     again; under reduced motion it stays still at the start */
+  --animate-toast-stripe: toast-stripe 1.2s ease-in-out infinite;
+  @keyframes toast-stripe { from { left: -33%; } to { left: 100%; } }
 }
 
 /* a popup's lift (--c-shadow-pop): menus, the AI picker, tooltips, toasts and dialogs */

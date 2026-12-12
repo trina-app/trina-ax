@@ -33,7 +33,7 @@ const REPLY_MD = '# acme 답장 메모\n\n스레드에 붙인 메모예요.\n'
 // a 192 x 192 picture (the app's own icon)
 const PNG = fs.readFileSync(path.resolve(import.meta.dirname, '../../public/icons/icon-192.png'))
 const HWP = fs.readFileSync(path.resolve(import.meta.dirname, '../../../tests/fixtures/hwp/two-pages.hwp'))
-const HELD = '이 파일은 안전 검사 때문에 내려받기만 할 수 있어요.'
+const HELD = '이 파일은 안전 검사 때문에 다운로드만 할 수 있어요.'
 
 type Bytes = { name: string; mime: string; body: Buffer; held?: boolean }
 const file = (n: number, name: string, kind: string, mime: string, size: number, o: Record<string, unknown> = {}) => ({ id: id(n), name, size, mime, kind, thumb: false, ...o })
@@ -240,7 +240,7 @@ test("the chip's download icon still downloads, without opening anything", async
   await openRoom(page)
   for (const [name, n] of [['acme-handbook.pdf', 502], ['acme-assets.zip', 505]] as const) {
     const dl = chip(timeline(page), name).getByTestId('room-file-download')
-    await expect(dl).toHaveAccessibleName(`${name} 내려받기`)
+    await expect(dl).toHaveAccessibleName(`${name} 다운로드`)
     await chip(timeline(page), name).hover()
     const [d] = await Promise.all([page.waitForEvent('download'), dl.click()])
     expect(d.suggestedFilename()).toBe(name)
@@ -257,7 +257,7 @@ test('a ZIP shows its card at once, nothing read; a download-only file shows the
   await expect(card(page)).toBeVisible()
   await expect(card(page).getByTestId('file-viewer-card-name')).toHaveText('acme-assets.zip')
   await expect(card(page)).toContainText('ZIP · ')
-  await expect(card(page).getByTestId('file-viewer-card-note')).toHaveText('이 형식은 미리 볼 수 없어요. 내려받아서 열어 주세요.')
+  await expect(card(page).getByTestId('file-viewer-card-note')).toHaveText('이 형식은 미리 볼 수 없어요. 다운로드해서 열어 주세요.')
   await expect(page.getByTestId('image-viewer-count')).toHaveText('3 / 5')
   await audit(page, 'a file with no preview')
   const [zip] = await Promise.all([page.waitForEvent('download'), card(page).getByTestId('file-viewer-card-download').click()])
@@ -379,7 +379,7 @@ test('a Hangul file shows its pages while the HWP preview is on; off, its card, 
   await expect(timeline(page).getByTestId('room-message')).toHaveCount(4)
   await expect(hwpChip).not.toHaveAttribute('data-opens', '')
   await openChip(timeline(page), 'acme-신청서.hwp')
-  await expect(card(page).getByTestId('file-viewer-card-note')).toHaveText('이 형식은 미리 볼 수 없어요. 내려받아서 열어 주세요.')
+  await expect(card(page).getByTestId('file-viewer-card-note')).toHaveText('이 형식은 미리 볼 수 없어요. 다운로드해서 열어 주세요.')
   await expect(viewer(page).getByTestId('hwp-view')).toHaveCount(0)
   const [d] = await Promise.all([page.waitForEvent('download'), card(page).getByTestId('file-viewer-card-download').click()])
   expect(isRoomDownload(d, 601)).toBe(true)

@@ -924,3 +924,73 @@ test('Sign in with Google in the phone\'s auth session (google-signin-v1): Googl
   await expect(googleSignInInApp('https://evil.example/o/oauth2/v2/auth')).rejects.toThrow('mobile_external_refused')
   expect(messages).toHaveLength(count)
 })
+
+// Download progress on the phone (docs/decisions/20261212-download-progress.md): every download goes through
+// downloadToApp, which shows the running notice while it fetches, 취소, one transfer at a time.
+test('a phone download shows how far it is, then goes when the file is handed to the app', async () => {
+  const { useUi } = await import('../../src/store/ui')
+  const { setShowAfterForTest } = await import('../../src/lib/downloadNotice')
+  setShowAfterForTest(0)
+  useUi.setState({ toasts: [] })
+  const prior = globalThis.fetch
+  let push: ((b: Uint8Array) => void) | null = null
+  let close: (() => void) | null = null
+  globalThis.fetch = (async () => new Response(new ReadableStream<Uint8Array>({ start(c) { push = (b) => c.enqueue(b); close = () => c.close() } }), { headers: { 'content-length': '2000' } })) as unknown as typeof fetch
+  try {
+    const going = downloadToApp('https://team.example/api/files/a', 'a.pdf', 999_999)
+    for (let i = 0; i < 50 && !push; i++) await tick()
+    await new Promise((r) => setTimeout(r, 5))
+    push!(new Uint8Array(500))
+    for (let i = 0; i < 20; i++) await tick()
+    const [n] = useUi.getState().toasts
+    expect(n!.progress).toEqual({ done: 500, total: 2000 })
+    expect(n!.action).toBeDefined()
+    // a second download while this one runs: it says so and does not start
+    await downloadToApp('https://team.example/api/files/b', 'b.pdf')
+    expect(useUi.getState().toasts.map((x) => x.text)).toContain('Another file is downloading. Try again when it is done.')
+    push!(new Uint8Array(1500))
+    close!()
+    await going
+    expect(messages.filter((m) => m.type === 'file-begin')).toHaveLength(1)
+    expect(useUi.getState().toasts.some((x) => x.progress)).toBe(false)
+  } finally {
+    globalThis.fetch = prior
+    setShowAfterForTest()
+  }
+})
+
+test('취소 on a phone download stops the fetch; nothing goes to the app', async () => {
+  const { useUi } = await import('../../src/store/ui')
+  const { setShowAfterForTest } = await import('../../src/lib/downloadNotice')
+  setShowAfterForTest(0)
+  useUi.setState({ toasts: [] })
+  const prior = globalThis.fetch
+  globalThis.fetch = (async (_u: string, init: RequestInit) => new Response(new ReadableStream<Uint8Array>({ start(c) { init.signal!.addEventListener('abort', () => c.error(new DOMException('aborted', 'AbortError'))) } }))) as unknown as typeof fetch
+  try {
+    const going = downloadToApp('https://team.example/api/files/a', 'a.pdf').then(() => null, (e) => e)
+    await new Promise((r) => setTimeout(r, 10))
+    useUi.getState().toasts[0]!.action!.run()
+    const error = await going
+    expect((error as DOMException).name).toBe('AbortError')
+    expect(messages.filter((m) => m.type === 'file-begin')).toHaveLength(0)
+    expect(useUi.getState().toasts.some((x) => x.progress)).toBe(false)
+  } finally {
+    globalThis.fetch = prior
+    setShowAfterForTest()
+  }
+})
+
+test('more than 50 MB is refused up front only by Content-Length; the page\'s size hint never refuses', async () => {
+  const prior = globalThis.fetch
+  let cancelled = false
+  globalThis.fetch = (async () => new Response(new ReadableStream({ cancel() { cancelled = true } }), { headers: { 'content-length': String(MAX_FILE_BYTES + 1) } })) as unknown as typeof fetch
+  try {
+    await expect(downloadToApp('https://team.example/api/files/big', 'big.mp4')).rejects.toBeInstanceOf(MobileFileTooLarge)
+    expect(cancelled).toBe(true)
+    globalThis.fetch = (async () => new Response('small body')) as unknown as typeof fetch
+    await downloadToApp('https://team.example/api/files/small', 'small.txt', MAX_FILE_BYTES * 2)
+    expect(messages.filter((m) => m.type === 'file-begin')).toHaveLength(1)
+  } finally {
+    globalThis.fetch = prior
+  }
+})

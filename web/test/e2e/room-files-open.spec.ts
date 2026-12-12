@@ -197,12 +197,12 @@ test("a right-click on a photo opens the app's menu; Shift+right-click reaches t
 test('download from the chip, the viewer and the panel', async ({ page }) => {
   await openRoom(page)
   const dl = chip(page, 'acme-handbook.pdf').getByTestId('room-file-download')
-  await expect(dl).toHaveAccessibleName('acme-handbook.pdf 내려받기')
+  await expect(dl).toHaveAccessibleName('acme-handbook.pdf 다운로드')
   // on the card's hover (its actions fade in), then on the icon for its tooltip
   await chip(page, 'acme-handbook.pdf').hover()
   await expect(chip(page, 'acme-handbook.pdf').getByTestId('room-file-actions')).toHaveCSS('opacity', '1')
   await dl.hover()
-  await expect(page.getByRole('tooltip')).toHaveText('내려받기')
+  await expect(page.getByRole('tooltip')).toHaveText('다운로드')
   const [fromChip] = await Promise.all([page.waitForEvent('download'), dl.click()])
   expect(fromChip.suggestedFilename()).toBe('acme-handbook.pdf')
   expect(isRoomDownload(fromChip, 502)).toBe(true)
@@ -217,9 +217,9 @@ test('download from the chip, the viewer and the panel', async ({ page }) => {
   await page.getByTestId('image-viewer-panel').click()
   await expect(viewer(page)).toHaveCount(0)
   await expect(panel(page).getByTestId('file-panel-title')).toHaveText('acme-notes.md')
-  // (내려받기 is in the panel's ⋯ at every width since the UX picks of 12-11)
+  // (다운로드 is in the panel's ⋯ at every width since the UX picks of 12-11)
   await panel(page).getByTestId('file-panel-more').click()
-  const [fromPanel] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: '내려받기', exact: true }).click()])
+  const [fromPanel] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: '다운로드', exact: true }).click()])
   expect(fromPanel.suggestedFilename()).toBe('acme-notes.md')
   expect(isRoomDownload(fromPanel, 504)).toBe(true)
 })
@@ -299,7 +299,7 @@ test('a Hangul file opens as pages in the viewer and the panel while the HWP pre
   expect(asked).toEqual(['?page=1', '?page=1', '?page=2'])
   // the panel's download is the room file's
   await panel(page).getByTestId('file-panel-more').click()
-  const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: '내려받기', exact: true }).click()])
+  const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: '다운로드', exact: true }).click()])
   expect(isRoomDownload(d, 601)).toBe(true)
   if (shots) {
     await panel(page).getByRole('button', { name: '닫기' }).click()

@@ -90,7 +90,7 @@ systemd가 켜진 WSL2에는 Microsoft의 최신 WSL(2.4.4 이상)이 필요합�
 
 옵션: `-Version 0.21.0`(최신 대신 지정한 릴리스), `-Engine claude`(Claude Code만), `-MemoryGB 6`(메모리 한도),
 `-KeepAwake Yes|No`, `-OpenSetup Yes|No`(질문에 미리 답하기).
-`-KitPath <TrinaAX-server-...-linux-amd64.tar.gz> -SumsPath <SHA256SUMS>`는 내려받는 대신 이 PC에 있는 키트를
+`-KitPath <TrinaAX-server-...-linux-amd64.tar.gz> -SumsPath <SHA256SUMS>`는 다운로드하는 대신 이 PC에 있는 키트를
 설치합니다(예: 시험용 서명된 pre-release). 다운로드와 똑같이 확인하고, 서명 없는 키트는 거부합니다.
 
 스크립트 자체는 릴리스 소스에서 받습니다. 스크립트가 받아 설치하는 것(키트)은 리눅스와 같이 릴리스 서명으로
