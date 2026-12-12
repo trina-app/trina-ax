@@ -315,8 +315,9 @@ export const FILES_SEARCH_FROM = 10
  * (ListRow) with Drive's type icon, as Drive lists files: one line each, the newest first, the date at the end; who sent
  * it only when that is someone else (a name, never "트리나" on every row). A name search at the top when the list is
  * longer than FILES_SEARCH_FROM; "폴더에서 보기 ›" in the title row beside ×, in reach without scrolling (owner 12-12). The files are the ones the
- * work card has (lib/workCard.ts workFiles: what this viewer's messages hold), nothing more. A computer: a wider dialog
- * (as "이 채팅의 댓글"); a phone: a sheet of the whole height that does not jump while the list narrows. */
+ * work card has (lib/workCard.ts workFiles: what this viewer's messages hold), nothing more. A computer: a list dialog
+ * (Modal size="list": wide, as high as its rows up to its cap); a phone: a sheet of the whole height that does not jump
+ * while the list narrows. */
 export function WorkFilesSheet({ data, open, onClose }: { data: WorkCardData; open: boolean; onClose: () => void }) {
   const t = useT()
   const phone = useMediaQuery('(max-width: 767.98px)')
@@ -331,8 +332,8 @@ export function WorkFilesSheet({ data, open, onClose }: { data: WorkCardData; op
     </Link>
   )
   return (
-    <Modal open={open} onClose={onClose} width={640} title={t('chat.workCard.filesCount', { n: data.files.length })} headerEnd={folderLink || undefined}>
-      <div data-testid="work-files-sheet" className="-mb-2 sm:min-h-[min(60vh,32rem)] max-sm:min-h-[calc(min(var(--app-h,100dvh)*0.92,var(--app-h,100dvh)-var(--safe-top)-0.5rem)-10rem)]">
+    <Modal open={open} onClose={onClose} size="list" title={t('chat.workCard.filesCount', { n: data.files.length })} headerEnd={folderLink || undefined}>
+      <div data-testid="work-files-sheet" className="-mb-2 max-sm:min-h-[calc(min(var(--app-h,100dvh)*0.92,var(--app-h,100dvh)-var(--safe-top)-0.5rem)-10rem)]">
         {files.length > FILES_SEARCH_FROM && (
           // (ui.tsx stickyCls's fill, stuck at the scroller's edge over its padding: top -1.25rem, as much padding of its own)
           <div className="sticky -top-5 z-20 -mt-5 bg-[var(--sticky-bg)] pt-5 pb-2">

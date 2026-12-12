@@ -159,6 +159,9 @@ test('앱 추가, rendered: the dialog\'s picker is the shared CatalogPicker, an
   await m.until(() => q('[data-testid="apps-picker"]').length > 0, 'the picker', 3000)
   // the picker on screen is CatalogPicker's root (its marker), not another list
   expect(q('[data-testid="apps-picker"]').map((e) => e.getAttribute('data-catalog-picker'))).toEqual([''])
+  // a catalog dialog: wide enough for four columns on a computer, never the old 560 px column (owner 12-12; ui.tsx
+  // MODAL_SIZES, web/test/unit/wide-dialogs.test.tsx)
+  expect(q('[role="dialog"]').map((e) => e.getAttribute('data-size'))).toEqual(['catalog'])
   const services = [...PICKER_GROUPS.flatMap((g) => g.items), 'email', 'other']
   const tiles = services.map((id) => q(`[data-testid="apps-pick-${id}"]`)[0]!)
   expect(tiles.filter(Boolean).length).toBe(services.length)

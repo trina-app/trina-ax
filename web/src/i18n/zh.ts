@@ -8784,6 +8784,8 @@ export const zh: Record<MessageKey, string> = {
   "chat.comments.all": "此对话的评论",
   "chat.comments.allCount": "此对话的评论（{n}）",
   "chat.comments.allEmpty": "还没有评论。",
+  "chat.comments.backToCard": "返回工作卡片",
+  "chat.comments.backToAll": "返回此对话的评论",
   "chat.comments.none": "还没有评论。来写第一条吧。",
   "chat.comments.hint": "作为评论发送？",
   "chat.comments.posted": "已作为评论发送",
