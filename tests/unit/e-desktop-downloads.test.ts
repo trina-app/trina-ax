@@ -210,7 +210,7 @@ describe('DirectDownloads: every finished download is marked, the save window\'s
   function setup(o: { mas?: boolean } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'dl-mark-'))
     const marked: { path: string; url?: string; referrer?: string }[] = []
-    const dd = new DirectDownloads({ dir: () => dir, mas: o.mas ?? false, mark: async (path, m) => { marked.push({ path, url: m?.url, referrer: m?.referrer }); return false } })
+    const dd = new DirectDownloads({ dir: () => dir, mas: o.mas ?? false, platform: 'darwin', mark: async (path, m) => { marked.push({ path, url: m?.url, referrer: m?.referrer }); return false } })
     let listener: Handler = () => {}
     dd.attach({ on: (_ev: string, h: Handler) => { listener = h } } as any)
     return { dir, dd, marked, start: (item: ReturnType<typeof fakeItem>, wc: ReturnType<typeof fakePage>) => listener({}, item, wc), done: () => rmSync(dir, { recursive: true, force: true }) }
@@ -281,12 +281,19 @@ describe('DirectDownloads: every finished download is marked, the save window\'s
   })
 })
 
-describe('opensSafely: the types 열기 may open (an allowlist)', () => {
-  test('documents, text, pictures, sound and video', () => {
-    for (const n of ['a.pdf', 'b.DOCX', 'c.xlsx', 'd.pptx', 'f.hwpx', 'g.txt', 'h.csv', 'i.md', 'j.png', 'k.JPG', 'l.heic', 'm.mp3', 'n.m4a', 'o.mp4', 'p.mov', 'q.webm']) expect(opensSafely(n)).toBe(true)
+describe('opensSafely: the types 열기 may open (an allowlist), for each platform named (never this computer\'s)', () => {
+  const everywhere = ['a.pdf', 'b.DOCX', 'c.xlsx', 'd.pptx', 'f.hwpx', 'j.png', 'k.JPG', 'l.heic', 'm.mp3', 'n.m4a', 'o.mp4', 'p.mov', 'q.webm']
+  const text = ['g.txt', 'h.csv', 'i.md']
+  const never = ['a.exe', 'b.docm', 'c.xlsm', 'a.doc', 'a.xls', 'a.ppt', 'a.hwp', 'a.odt', 'a.ods', 'a.odp', 'a.pptm', 'd.html', 'e.svg', 'f.zip', 'g.dmg', 'h.js', 'i', 'pdf', 'j.pdf.exe', 'k.unknown', '.pdf']
+  test('Mac and Windows: documents, text, pictures, sound and video', () => {
+    for (const platform of ['darwin', 'win32'] as const) for (const n of [...everywhere, ...text]) expect(opensSafely(n, platform)).toBe(true)
   })
-  test('anything else, macro formats and web pages included, gets only Show in folder', () => {
-    for (const n of ['a.exe', 'b.docm', 'c.xlsm', 'a.doc', 'a.xls', 'a.ppt', 'a.hwp', 'a.odt', 'a.ods', 'a.odp', 'a.pptm', 'd.html', 'e.svg', 'f.zip', 'g.dmg', 'h.js', 'i', 'pdf', 'j.pdf.exe', 'k.unknown', '.pdf']) expect(opensSafely(n)).toBe(false)
+  test('Linux: the same but plain text (xdg-open guesses from the content, no mark asks first)', () => {
+    for (const n of everywhere) expect(opensSafely(n, 'linux')).toBe(true)
+    for (const n of text) expect(opensSafely(n, 'linux')).toBe(false)
+  })
+  test('anything else, macro formats and web pages included, gets only Show in folder, on every platform', () => {
+    for (const platform of ['darwin', 'win32', 'linux'] as const) for (const n of never) expect(opensSafely(n, platform)).toBe(false)
   })
 })
 
