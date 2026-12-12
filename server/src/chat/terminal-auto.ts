@@ -33,6 +33,7 @@ import { auditTerminal, terminalOff } from './terminal-tools'
 import { mainOnly } from './shared-actions'
 import type { Tool } from './tools'
 import type { TurnExec } from './turn'
+import type { ChatFolderPrompt } from './prompt'
 
 /** A shared or project chat that is not solo (another person wrote in it or a guest is in it: chat/solo-chat.ts), and
  * a chat other people's words are in: Auto stays off there until the move of other
@@ -101,6 +102,25 @@ export function terminalAutoConnectionOff(o: { engine: string | null; claude: Pi
   const c = claudeAutoConnection(o.claude)
   if (c === 'gateway' || c === 'office-login') return c
   return autoConnectionKind(o.firstKind) ? null : 'connection'
+}
+
+/** Should this turn ask its desktop app for the turn-start report? Wherever the terminal tools are offered and the app
+ * can answer (TERMINAL_BRIDGE_VERSION_AUTO on an open WebSocket), not only in a turn that may run in Auto: the report also
+ * says the chat's folder on that computer, which the AI is told (prompt.ts chatFolderLine). */
+export function terminalReportWanted(exec: Exec): boolean {
+  if (terminalOff(exec, 'terminal_run') !== null || !exec.appWindow) return false
+  if (exec.rt.relay.paneVersion(exec.spec.userId, exec.appWindow) < TERMINAL_BRIDGE_VERSION_AUTO) return false
+  return exec.rt.relay.socketOpen(exec.spec.userId, exec.appWindow)
+}
+
+/** What the AI is told of the chat's folder on the person's computer, from the turn-start report: its name (plainName:
+ * text a person chose, so letters, digits, space, '.', '_' and '-' only), none linked, or the linked one gone. null: the
+ * app did not say (no report, an older app outside Auto, a chat not on screen in the app). */
+export function chatFolderOf(report: TerminalTurnReport | null | undefined): ChatFolderPrompt | null {
+  if (!report) return null
+  if (report.folder) return { state: 'linked', name: plainName(report.folder.name) }
+  if (report.chatFolder === 'none' || report.chatFolder === 'missing') return { state: report.chatFolder }
+  return null
 }
 
 /** Ask the app for its own mode and the folder's facts (at most TERMINAL_TURN_WAIT_MS). null: no answer. */

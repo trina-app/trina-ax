@@ -165,6 +165,9 @@ export interface PromptInput {
   folderSyncMissed?: boolean
   /** the chat's synced folder (chat/folder-sync-turn.ts folderSyncPrompt): lines under "Where you run" on every turn */
   folderSync?: import('./folder-sync-turn').FolderSyncPrompt | null
+  /** the chat's folder on the person's computer, as the desktop app reported it at the start of the turn
+   * (chat/terminal-auto.ts chatFolderOf): one line under "Where you run" where the terminal tools are offered */
+  chatFolder?: ChatFolderPrompt | null
   /** where things are in the app (chat/app-map.ts): which form, and this install's facts; absent: no map (a guest) */
   appMap?: AppMapInput | null
   /** how this server runs (system/deployment.ts runKindOf): "Where you run" says where the server is; absent: own server */
@@ -782,6 +785,18 @@ export const TERMINAL_RUN_RULES = [
 /** An attempt in Auto mode (chat/terminal-auto.ts; chat/turn.ts autoAttempt): the review checks each command and it runs
  * with no card, so the AI never asks the person to approve one first ("승인 요청이 뜨면 허용해 주세요", Mac QA 12-06) */
 export const TERMINAL_AUTO_RULE = '- Auto mode is on for this answer: your terminal_run and terminal_write calls are checked by a review and run without asking the user. Do not tell the user to approve, allow or watch for a request before a run. Only if a result says the review stopped a command does the user get a card about it: then say so.'
+/** The chat's folder on the person's computer (the desktop app's folder chip), as the app reported it this turn: its
+ * name only, never its path (docs/decisions/20261206-chat-folder-first.md) */
+export type ChatFolderPrompt = { state: 'linked'; name: string } | { state: 'none' } | { state: 'missing' }
+/** One line, only where the terminal tools are offered, so the AI can say which folder this chat works in on the person's
+ * computer, or that none is linked (the owner, 2026-12-12: the chip showed "Trina" and the AI said the chat had no
+ * folder). Never the word "terminal" for the person (plainWordsRule). */
+export function chatFolderLine(f: ChatFolderPrompt | null | undefined): string | null {
+  if (!f) return null
+  if (f.state === 'linked') return `- This chat's folder on the user's computer is ${JSON.stringify(f.name)}: the user linked it to this chat in the desktop app, and terminal_run starts there. It is a folder on their own computer, not a folder in the team files (what you save with the file tools goes to the team drive, not into it). When the user asks whether this chat has a folder, say yes and give its name.`
+  if (f.state === 'missing') return "- The folder linked to this chat on the user's computer is gone (moved, deleted, or on a drive that is not connected): the next terminal_run asks the user which folder to use. When the user asks about this chat's folder, say so plainly."
+  return "- This chat has no folder linked on the user's computer yet: the first terminal_run asks the user which folder to work in. When the user asks whether this chat has a folder on their computer, say plainly that none is linked yet (folders in the team files are another thing)."
+}
 /** The turn-start folder sync did not finish (chat/folder-sync-turn.ts; docs/decisions/20261202-folder-sync.md) */
 export const TURN_NOT_SYNCED_RULE = '- The chat\'s folder on the user\'s computer was not synced with the team folder at the start of this turn (the app did not answer in time, or the team server could not be reached), so the two may differ until the next terminal_run, which syncs first.'
 /** The chat's synced folder, on every main-AI turn (not only where the terminal tools are): what the team folder is, what
@@ -798,7 +813,7 @@ export function folderSyncLines(f: import('./folder-sync-turn').FolderSyncPrompt
   return out
 }
 
-export function environmentSection(kind: RunKind = 'selfhost', subagent = false, terminal = false, syncMissed = false, folderSync: import('./folder-sync-turn').FolderSyncPrompt | null = null): string {
+export function environmentSection(kind: RunKind = 'selfhost', subagent = false, terminal = false, syncMissed = false, folderSync: import('./folder-sync-turn').FolderSyncPrompt | null = null, chatFolder: ChatFolderPrompt | null = null): string {
   return [
   '## Where you run',
   // a hosted team's server is not "in the office" (it said so to every hosted team; chat/situation.ts serverWhere)
@@ -816,6 +831,7 @@ export function environmentSection(kind: RunKind = 'selfhost', subagent = false,
   // read-only") without calling write (staging 2026-10-22)
   '- If your environment says the sandbox is read-only or that approvals are off, that is about that computer\'s own disk only. Saving team files with the write and edit tools is allowed: the app checks each call and answers if access is denied.',
   ...(terminal && !subagent ? [TERMINAL_HEAVY_JOBS_RULE, TERMINAL_RUN_RULES] : []),
+  ...((l) => (terminal && !subagent && l ? [l] : []))(chatFolderLine(chatFolder)),
   ...(terminal && !subagent && syncMissed ? [TURN_NOT_SYNCED_RULE] : []),
   ...(!subagent ? folderSyncLines(terminal && folderSync ? { ...folderSync, offerApp: false } : folderSync) : []),
   ].join('\n')
@@ -1958,7 +1974,7 @@ export function turnPromptSections(files: FileService, i: PromptInput): Section[
   return [
     { id: 'rules', text: [...base, '', ...personLines(files, i)].filter((l) => l !== '').join('\n') },
     { id: 'guest', text: i.guest ? guestSection(i.guest, i.user.id, i.tools.includes('room_read')) : '' },
-    { id: 'environment', text: i.guest ? GUEST_ENVIRONMENT : environmentSection(i.runKind, false, i.tools.includes('terminal_run'), i.folderSyncMissed === true, i.folderSync ?? null) },
+    { id: 'environment', text: i.guest ? GUEST_ENVIRONMENT : environmentSection(i.runKind, false, i.tools.includes('terminal_run'), i.folderSyncMissed === true, i.folderSync ?? null, i.chatFolder ?? null) },
     // a guest: only the app line (chat/situation.ts; what a guest can do is the Guest section's)
     { id: 'situation', text: i.situation ? situationSection(i.situation, i.locale) : '' },
     { id: 'device', text: i.guest ? '' : deviceSection(i.device) },
@@ -2048,7 +2064,7 @@ export function turnContextSections(files: FileService, i: PromptInput): Section
     { id: 'sideRoom', text: i.sideRoom ? (i.guest && !guestReadsRoom(i, i.tools.includes('room_read')) ? guestSideRoomSection(i.sideRoom, i.locale) : sideRoomSection(i.sideRoom, i.locale, i.tools.includes('post_to_room'), i.tools.includes('ask_user'))) : '' },
     { id: 'shared', text: i.shared ? sharedSection(i.shared, i.locale, i.tools.includes('post_to_room'), !!i.guest, i.tools.includes('answer_comments'), i.tools.includes('box_shell')) : '' },
     { id: 'connected', text: i.connected && !i.guest ? neutralizeTags(i.connected) : '' },
-    { id: 'environment', text: i.guest ? GUEST_ENVIRONMENT : environmentSection(i.runKind, false, i.tools.includes('terminal_run'), i.folderSyncMissed === true, i.folderSync ?? null) },
+    { id: 'environment', text: i.guest ? GUEST_ENVIRONMENT : environmentSection(i.runKind, false, i.tools.includes('terminal_run'), i.folderSyncMissed === true, i.folderSync ?? null, i.chatFolder ?? null) },
     { id: 'situation', text: i.situation ? situationSection(i.situation, i.locale) : '' },
     // per message: the device can change between two messages of one session (docs/decisions/20261201-device-facts-phase0.md)
     { id: 'device', text: i.guest ? '' : deviceSection(i.device) },
