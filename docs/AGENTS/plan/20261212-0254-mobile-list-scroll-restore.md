@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-12 02:54
 - Branch: `fix/mobile-list-scroll-restore`
-- Status: in progress
+- Status: done
 - Where: web/ (lib + the phone list screens). Why: the phone layout is the web app's (docs/REPOSITORY-RULES.md)
 - Version impact: patch, a bug fix in existing screens with no new feature or setting
 
@@ -12,7 +12,7 @@ On a phone (the app's WebView and a phone browser), scroll down a list, open a c
 top again. It should come back where it was, with the row you opened still in sight, as Slack and KakaoTalk do. Lists:
 the 트리나 history (☰ drawer), 대화 (rooms and DMs), 프로젝트 and a project's chats, 알림 and a Drive folder.
 
-## Root cause (to confirm while building)
+## Root cause (confirmed: the new e2e fails with the hook off, scrollTop 0 after Back)
 
 A phone shows one screen at a time: each list is a route page (or the ☰ drawer) whose own element scrolls. Opening a
 chat replaces the route, so the list's page unmounts and its scrolling element goes with it; Back mounts a new one at
@@ -51,4 +51,7 @@ only used when it is still there; else the scrollTop, clamped by the browser.
 
 ## Result
 
-(at the end)
+Built as planned: \`web/src/lib/keptScroll.ts\` and one ref on each list's scroller (TrinaDrawer, Rooms, Projects'
+phone list, a project's page, Activity per tab and search, Files per folder; not while a file is picked out with
+\`?select=\` or the folder is searched). The tapped row is found again by its link. Unit test
+\`web/test/unit/kept-scroll.test.ts\`; e2e \`web/test/e2e/phone-list-place.spec.ts\` (Chromium and WebKit, 390 px).

@@ -102,9 +102,11 @@ export function useKeptScroll<T extends HTMLElement = HTMLElement>(key: string |
     if (saved) {
       apply()
       // rows that come late, a list that grows or reflows (a font, an avatar): the place again
-      const mo = new MutationObserver(apply)
-      mo.observe(el, { childList: true, subtree: true, characterData: true })
-      observers.push(mo)
+      if (typeof MutationObserver !== 'undefined') {
+        const mo = new MutationObserver(apply)
+        mo.observe(el, { childList: true, subtree: true, characterData: true })
+        observers.push(mo)
+      }
       if (typeof ResizeObserver !== 'undefined') {
         const ro = new ResizeObserver(apply)
         ro.observe(el)
