@@ -177,7 +177,7 @@ export function FolderHistoryModal({ syncId, path, onClose, onRestored }: { sync
   const full = !!data && data.bytes >= data.maxBytes
   const last = data?.points.at(-1)
   return (
-    <Modal open onClose={onClose} title={t('files.historyOf', { name: baseName(path) })} width={600}>
+    <Modal open onClose={onClose} title={t('files.historyOf', { name: baseName(path) })} size="list">
       {error && <ErrorNote>{error}</ErrorNote>}
       {!data && !error && <Skeleton lines={4} />}
       {data && (
@@ -193,9 +193,10 @@ export function FolderHistoryModal({ syncId, path, onClose, onRestored }: { sync
                   <div className="flex flex-wrap items-center gap-2">
                     <button type="button" className="flex min-w-0 flex-1 items-start gap-1 text-left" aria-expanded={open === p.commit} onClick={() => toggle(p)} data-testid="folder-history-open">
                       {open === p.commit ? <ChevronDown size={14} className="mt-0.5 shrink-0" aria-hidden /> : <ChevronRight size={14} className="mt-0.5 shrink-0" aria-hidden />}
-                      <span className="min-w-0">
-                        <span className="block" data-testid="folder-history-who">{pointText(p, locale, t)}</span>
-                        <span className="block text-xs text-faint">
+                      {/* a computer: who and when on one line (a phone: when under it) */}
+                      <span className="min-w-0 sm:flex sm:items-baseline sm:gap-2">
+                        <span className="block min-w-0" data-testid="folder-history-who">{pointText(p, locale, t)}</span>
+                        <span className="block shrink-0 text-xs text-faint">
                           {waitingPoint(p) && <><span data-testid="folder-history-waiting">{t('folderHistory.waiting')}</span> · </>}{formatDateTime(p.at, locale)}
                         </span>
                       </span>

@@ -11,14 +11,15 @@
 //     In a project chat whose answer went to its project's room, those comments ARE that room's thread (option D step 2,
 //     docs/decisions/20261211-answer-comments-room-thread.md): a "# room" chip in the header goes there, and the room's
 //     thread panel (rooms/ThreadPanel.tsx) draws this same panel with its own head and the answer card on top;
-//   - `AllComments`: the header ⋯'s "이 채팅의 댓글": every comment grouped by answer, the newest first; a click goes to
-//     the answer and opens its comments;
+//   - `AllComments`: the header ⋯'s "이 채팅의 댓글" (and the work card's 모두 보기): every comment grouped by answer, the
+//     newest first; a click goes to the answer and opens its comments. A computer: the right column, as an answer's
+//     comments (Google Docs' comment sidebar), whose comments then have ← back to the list; a phone: the bottom sheet;
 //   - `chatterHint`: whether the box's words look like talk to people ("댓글로 남길까요?" above the box, the mockup's one
 //     button);
 //   - previews (the panel's head, "이 채팅의 댓글", the chat's own card) read as the panel does: lib/groupChat.ts
 //     quotePlain for an answer's first line, commentPreview for a comment.
 import clsx from 'clsx'
-import { Hash, MessageCircle, X } from 'lucide-react'
+import { ArrowLeft, Hash, MessageCircle, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { API, type Attachment, type Chat, type CommentSummary, type UserRef } from '@mycel/shared/api'
 import { useT } from '../../i18n'
@@ -137,7 +138,7 @@ export function ChatCommentsCard({ items, onOpen, meId, mentionedOf }: { items: 
  * may mention (the people who see the chat). In a room's thread (rooms/ThreadPanel.tsx): `answerId` names the answer
  * (the room has no ViewMessage of it), `head` replaces the header, `top` (the answer card) goes above the comments and
  * `placeholder` is the room thread's own words for the box ("답글 남기기": it reads as a reply there). */
-export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, placeholder: placeholderIn, meId, people, writable, mentionedOf, onClose, write = false }: {
+export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, placeholder: placeholderIn, meId, people, writable, mentionedOf, onClose, onBack, write = false }: {
   chat: Pick<Chat, 'id'>
   answer: ViewMessage | null
   answerId?: string
@@ -149,6 +150,8 @@ export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, p
   writable: boolean
   mentionedOf: (ids: readonly string[]) => { id: string; name: string }[]
   onClose: () => void
+  /** opened from "이 채팅의 댓글" in the same column: ← goes back to that list */
+  onBack?: () => void
   /** opened by 댓글 달기: the box takes the caret (on a touch screen the keyboard comes up: lib/keyboardHold.ts) */
   write?: boolean
 }) {
@@ -212,7 +215,12 @@ export function CommentsPanel({ chat, answer, answerId: answerIdIn, head, top, p
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="comments-panel" data-answer-id={answerId ?? ''}>
-      {head ?? <div className="flex shrink-0 items-start gap-2 border-b border-line px-4 py-2.5">
+      {head ?? <div className={clsx('flex shrink-0 items-start gap-2 border-b border-line py-2.5 pr-4', onBack ? 'pl-2' : 'pl-4')}>
+        {onBack && (
+          <IconButton tip label={t('chat.comments.backToAll')} onClick={onBack} className="touch-hit mt-0.5 shrink-0" data-testid="comments-panel-back">
+            <ArrowLeft size={16} aria-hidden />
+          </IconButton>
+        )}
         <div className="min-w-0 flex-1">
           <h2 className="text-title-sm font-semibold text-ink">{t('chat.comments.title')}</h2>
           <p className="flex min-w-0 items-center gap-1 text-xs text-faint" data-testid="comments-panel-where">
@@ -266,10 +274,14 @@ export const withheldAnswers = (answers: readonly Pick<ViewMessage, 'id' | 'with
 
 /** "이 채팅의 댓글": every comment I see grouped by answer (the chat's own as one group), the newest group first, each
  * with its two newest comments and "N개 더 보기" for the rest (the mockup); a click goes to that answer and opens its
- * comments. */
-export function AllComments({ chatId, answers, onPick, onClose, meId, mentionedOf }: { chatId: string; answers: readonly ViewMessage[]; onPick: (answerId: string | null) => void; onClose: () => void; meId: string; mentionedOf: (ids: readonly string[]) => { id: string; name: string }[] }) {
+ * comments. Owner 12-12 ("여전히 세로로 엄청 길고 폭이 좁네", a modal of bordered cards): on a computer (`panel`) it is the
+ * chat's right column, where an answer's comments open, the whole height, as Google Docs' comment sidebar; `onBack`
+ * (its ←) goes back to the work card. A phone: the bottom sheet. Either way a thread is a compact block between
+ * dividers, never a bordered card: the answer's first line dim, then one line per comment with the face. */
+export function AllComments({ chatId, answers, onPick, onClose, onBack, panel = false, meId, mentionedOf }: { chatId: string; answers: readonly ViewMessage[]; onPick: (answerId: string | null) => void; onClose: () => void; onBack?: () => void; panel?: boolean; meId: string; mentionedOf: (ids: readonly string[]) => { id: string; name: string }[] }) {
   const t = useT()
   const nameOf = useNameOf()
+  const faceOf = useFaceOf()
   const all = usePeopleMessages((s) => s.byChat[chatId]?.items)
   const groups = useMemo(() => {
     const by = new Map<string | null, ViewPeople[]>()
@@ -279,34 +291,52 @@ export function AllComments({ chatId, answers, onPick, onClose, meId, mentionedO
     }
     return [...by.entries()].sort((a, b) => b[1].at(-1)!.createdAt.localeCompare(a[1].at(-1)!.createdAt))
   }, [all, answers])
-  return (
-    <Modal open onClose={onClose} title={t('chat.comments.all')}>
-      <div data-testid="all-comments">
-      {groups.length === 0 ? <p className="py-6 text-center text-sm text-muted" data-testid="all-comments-empty">{t('chat.comments.allEmpty')}</p> : (
-        <ul className="space-y-3" data-testid="all-comments-list">
+  // Esc closes the column, as ← does (not while a menu or a dialog of its own is open); the sheet has its own
+  useEffect(() => {
+    if (!panel) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('[role="dialog"][aria-modal="true"]')) onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [panel, onClose])
+  const list = (
+    <div data-testid="all-comments" className={clsx(!panel && '-mx-5 -my-5 max-sm:-mx-4')}>
+      {groups.length === 0 ? <p className="px-4 py-8 text-center text-sm text-muted" data-testid="all-comments-empty">{t('chat.comments.allEmpty')}</p> : (
+        <ul className="divide-y divide-line" data-testid="all-comments-list">
           {groups.map(([answerId, ps]) => {
             const a = answerId ? answers.find((m) => m.id === answerId) : null
             // an answer this window has not read (an older page) or may not see: "트리나의 답", never the chat's own label
             const head = a && !a.withheld ? quotePlain(a.content) : answerId ? t('chat.comments.onAnswer', { ai: aiName(t) }) : t('chat.comments.onChat')
             return (
               <li key={answerId ?? 'chat'}>
-                <button type="button" onClick={() => onPick(answerId)} className="w-full rounded-lg border border-line px-3 py-2 text-left hover:bg-hover" data-testid="all-comments-group" data-answer-id={answerId ?? ''}>
-                  <span className="flex min-w-0 items-center gap-1 text-xs text-faint">{answerId && <AiMark place="menu" />}<span className="truncate">{head}</span><span className="ml-auto shrink-0">{t('chat.comments.count', { n: ps.length })}</span></span>
+                <button type="button" onClick={() => onPick(answerId)} className="block w-full px-4 py-2.5 text-left hover:bg-hover max-sm:py-3" data-testid="all-comments-group" data-answer-id={answerId ?? ''}>
+                  <span className="flex min-w-0 items-center gap-1 text-xs text-faint">{answerId && <AiMark place="menu" />}<span className="truncate">{head}</span><span className="ml-auto shrink-0 pl-2 tabular-nums">{t('chat.comments.count', { n: ps.length })}</span></span>
                   {[...ps].slice(-2).map((p) => (
-                    <span key={p.id} className="mt-1 block truncate text-sm text-ink">
-                      <span className={SENDER_NAME}>{nameOf(p.author) ?? p.author?.name}</span> <CommentPreview p={p} mentioned={mentionedOf(p.mentions)} meId={meId} />
+                    <span key={p.id} className="mt-1.5 flex min-w-0 items-center gap-2 text-sm text-ink">
+                      {p.author ? <Avatar user={faceOf(p.author)} size={20} /> : <span className="size-5 shrink-0" aria-hidden />}
+                      <span className="min-w-0 truncate"><span className={SENDER_NAME}>{nameOf(p.author) ?? p.author?.name}</span> <span className="text-muted"><CommentPreview p={p} mentioned={mentionedOf(p.mentions)} meId={meId} /></span></span>
                     </span>
                   ))}
                   {/* the rest behind the click: it opens that answer's comments (the whole button does) */}
-                  {ps.length > 2 && <span className="mt-1 block text-xs font-medium text-accent-text" data-testid="all-comments-more">{t('chat.comments.more', { n: ps.length - 2 })}</span>}
+                  {ps.length > 2 && <span className="mt-1 block pl-7 text-xs font-medium text-accent-text" data-testid="all-comments-more">{t('chat.comments.more', { n: ps.length - 2 })}</span>}
                 </button>
               </li>
             )
           })}
         </ul>
       )}
+    </div>
+  )
+  if (!panel) return <Modal open onClose={onClose} size="list" title={t('chat.comments.all')}>{list}</Modal>
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="all-comments-panel">
+      <div className="flex shrink-0 items-center gap-1 border-b border-line py-2 pr-3 pl-2">
+        <IconButton tip label={t('chat.comments.backToCard')} onClick={onBack ?? onClose} className="touch-hit shrink-0" data-testid="all-comments-back">
+          <ArrowLeft size={16} aria-hidden />
+        </IconButton>
+        <h2 className="min-w-0 flex-1 truncate text-title-sm font-semibold text-ink">{t('chat.comments.all')}</h2>
       </div>
-    </Modal>
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">{list}</div>
+    </div>
   )
 }
 

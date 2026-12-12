@@ -8856,6 +8856,8 @@ export const id: Record<MessageKey, string> = {
   "chat.comments.all": "Komentar di chat ini",
   "chat.comments.allCount": "Komentar di chat ini ({n})",
   "chat.comments.allEmpty": "Belum ada komentar.",
+  "chat.comments.backToCard": "Kembali ke kartu kerja",
+  "chat.comments.backToAll": "Kembali ke komentar di chat ini",
   "chat.comments.none": "Belum ada komentar. Tinggalkan yang pertama.",
   "chat.comments.hint": "Jadikan komentar?",
   "chat.comments.posted": "Dijadikan komentar",

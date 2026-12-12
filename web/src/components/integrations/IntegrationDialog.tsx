@@ -365,7 +365,7 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
     }
     // the list's own title, also after Back from a picked app (that app's "Add …" belongs to its form; QA TC-2837)
     return (
-      <Modal open onClose={onClose} width={600} title={team ? t('integrations.addTeamTitle') : t('integrations.addTitle')}
+      <Modal open onClose={onClose} size="catalog" title={team ? t('integrations.addTeamTitle') : t('integrations.addTitle')}
         footer={<Button variant="ghost" onClick={onClose}>{t('common.cancel')}</Button>}>
         <div ref={body}>
           <CatalogPicker testId="integration-pick" fixed focusSearch items={items} onPick={onPick}

@@ -262,9 +262,10 @@ function PeopleDialog({ onClose, mode }: { onClose: () => void; mode: PickerMode
   )
   const label = 'px-5 pt-3 pb-1 text-xs font-medium text-faint max-sm:px-4'
   // the rows' words line up with the dialog's 20px (16px on a phone)
-  const list = 'px-2 max-sm:px-1'
+  // (a computer: two columns, the dialog wide and short; owner 12-12: no tall narrow column)
+  const list = 'px-2 max-sm:px-1 sm:grid sm:grid-cols-2 sm:gap-x-2'
   return (
-    <Modal open onClose={onClose} title={inviting ? action : channel ? t('rooms.section.newChannel') : t('rooms.newChat')} width={420} footer={footer}>
+    <Modal open onClose={onClose} title={inviting ? action : channel ? t('rooms.section.newChannel') : t('rooms.newChat')} size="list" footer={footer}>
       <div className="-mx-5 -mt-5 border-b border-line px-5 py-3 max-sm:-mx-4 max-sm:px-4">
         {/* Create a channel: its name first, labelled and required (a group DM has none: New message), then the people */}
         {channel && (

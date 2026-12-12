@@ -115,7 +115,8 @@ export default function ShareToRoom({ chatId, messageId, answer, onClose, roomId
       key="pick"
       open
       onClose={onClose}
-      width={420}
+      // a list dialog (wide and short on a computer, the rooms in two columns; owner 12-12: no tall narrow column)
+      size="list"
       title={t('chat.shareToRoom')}
       footer={
         <>
@@ -186,7 +187,7 @@ export default function ShareToRoom({ chatId, messageId, answer, onClose, roomId
       ) : !hits.length ? (
         <p className="pt-4 text-sm text-muted" data-testid="share-room-none">{t('shareRoom.noMatch')}</p>
       ) : (
-        <ul ref={listRef} id={`${id}-list`} role="listbox" aria-label={t('composer.roomMenu')} className="pt-3" data-testid="share-room-list">
+        <ul ref={listRef} id={`${id}-list`} role="listbox" aria-label={t('composer.roomMenu')} className="pt-3 sm:grid sm:grid-cols-2 sm:gap-x-2" data-testid="share-room-list">
           {hits.map((r) => {
             const on = r.id === room?.id
             return (

@@ -183,7 +183,7 @@ export default function TeamFilePicker({ open, onClose, onPick, room, max, attac
       open={open}
       onClose={onClose}
       title={t(guest ? 'picker.guestTitle' : 'picker.title')}
-      width={600}
+      size="list"
       footer={
         <>
           <span className="mr-auto text-xs text-muted" role="status">

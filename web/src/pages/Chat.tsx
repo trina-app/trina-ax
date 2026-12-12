@@ -283,10 +283,14 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   // them again (phone review 12-11)
   const closeComments = () => {
     setCommentsFor(null)
+    setAllComments(false)
     setCommentWrite(false)
     if (focusPeople) navigate(`/c/${chatId}${location.search}${location.hash}`, { replace: true })
   }
+  // "이 채팅의 댓글": the right column on a computer (an answer's comments picked there open over it, with ← back to it),
+  // the bottom sheet on a phone
   const [allComments, setAllComments] = useState(false)
+  const openAllComments = () => { setCommentsFor(null); setCommentWrite(false); setAllComments(true) }
   useEffect(() => { setCommentsFor(null); setAllComments(false) }, [chatId])
   const peopleView = usePeopleMessages((s) => s.byChat[chatId]) ?? EMPTY_PEOPLE
   // the comments on the chat itself (no answer under them)
@@ -651,17 +655,18 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   const [workFolded, setWorkFolded] = useWorkCardFolded()
   // a comment picked in "이 채팅의 댓글" or the work card: its answer in sight and its comments open
   const openCommentsAt = (answerId: string | null) => {
-    setAllComments(false)
+    // (a computer keeps the list under it: the comments' ← goes back to it)
+    if (phone) setAllComments(false)
     openComments(answerId ?? 'chat')
     if (answerId) requestAnimationFrame(() => { const el = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(answerId)}"]`); if (el) { stick.current = false; el.scrollIntoView({ block: 'center' }); flash(el) } })
   }
-  const commentActs = useRef({ mentionedOf, openCommentsAt })
-  commentActs.current = { mentionedOf, openCommentsAt }
+  const commentActs = useRef({ mentionedOf, openCommentsAt, openAllComments })
+  commentActs.current = { mentionedOf, openCommentsAt, openAllComments }
   // the work card's 댓글 (a shared chat): the list "이 채팅의 댓글" reads, live with it; unread as the comment lines say
   const workCommentData = useMemo<WorkCardData['comments']>(() => {
     if (!groupView) return undefined
     const w = workComments(visibleComments(peopleView.items, withheldAnswers(messages)), me.user.id, (id) => { const m = messages.find((x) => x.id === id); return m ? commentSummaryOf(m)?.unread ?? 0 : 0 })
-    return { ...w, mentionedOf: (ids) => commentActs.current.mentionedOf(ids), onOpen: (id) => commentActs.current.openCommentsAt(id), onAll: () => setAllComments(true) }
+    return { ...w, mentionedOf: (ids) => commentActs.current.mentionedOf(ids), onOpen: (id) => commentActs.current.openCommentsAt(id), onAll: () => commentActs.current.openAllComments() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groupView, peopleView.items, messages, liveComments, commentsFor, me.user.id])
   // every file of the chat (a phone's ⋯ "이 채팅의 파일 (N)" and its sheet), the card the newest WORK_FILES_MAX of them;
@@ -1273,7 +1278,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
               // (only a group chat; a room's side chat keeps its Mute)
               onNotify={groupView ? () => requestAnimationFrame(() => setNotifyAsk((n) => n + 1)) : undefined}
               // a shared chat: "이 채팅의 댓글", every comment by answer (docs/decisions/20261211-comments-under-answers.md)
-              onComments={groupView ? () => setAllComments(true) : undefined}
+              onComments={groupView ? openAllComments : undefined}
               // a phone's group chat has no work card: its ⋯ says how many comments and files, the files as a sheet (none:
               // no entry, never "(0)"). Any other chat on a phone has the header's work card button for its files
               // (review of #1406: no second way to the same list)
@@ -1489,10 +1494,17 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     {/* the comments of an answer (or of the chat): the thread's place, beside the chat; the screen on a phone */}
     {commentsFor && chat && groupView && !threadRoot && (
       <RoomSideColumn label={t('chat.comments.title')} testId="comments-column" divider="thread">
-        <CommentsPanel key={commentsFor} chat={chat} answer={commentsFor === 'chat' ? null : messages.find((m) => m.id === commentsFor) ?? null} meId={me.user.id} people={audience} writable={canComment} mentionedOf={mentionedOf} onClose={closeComments} write={commentWrite} />
+        <CommentsPanel key={commentsFor} chat={chat} answer={commentsFor === 'chat' ? null : messages.find((m) => m.id === commentsFor) ?? null} meId={me.user.id} people={audience} writable={canComment} mentionedOf={mentionedOf} onClose={closeComments} write={commentWrite}
+          onBack={allComments && !phone ? () => { setCommentsFor(null); setCommentWrite(false) } : undefined} />
       </RoomSideColumn>
     )}
-    {allComments && groupView && (
+    {allComments && groupView && !phone && !commentsFor && !threadRoot && (
+      <RoomSideColumn label={t('chat.comments.all')} testId="all-comments-column" divider="thread">
+        <AllComments panel chatId={chatId} answers={messages.filter((m) => m.role === 'assistant')} meId={me.user.id} mentionedOf={mentionedOf} onClose={() => setAllComments(false)}
+          onPick={openCommentsAt} />
+      </RoomSideColumn>
+    )}
+    {allComments && groupView && phone && (
       <AllComments chatId={chatId} answers={messages.filter((m) => m.role === 'assistant')} meId={me.user.id} mentionedOf={mentionedOf} onClose={() => setAllComments(false)}
         onPick={openCommentsAt} />
     )}

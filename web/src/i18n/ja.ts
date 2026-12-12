@@ -8812,6 +8812,8 @@ export const ja: Record<MessageKey, string> = {
   "chat.comments.all": "このチャットのコメント",
   "chat.comments.allCount": "このチャットのコメント ({n})",
   "chat.comments.allEmpty": "まだコメントはありません。",
+  "chat.comments.backToCard": "作業カードに戻る",
+  "chat.comments.backToAll": "このチャットのコメントに戻る",
   "chat.comments.none": "まだコメントはありません。最初のコメントを書いてみましょう。",
   "chat.comments.hint": "コメントにしますか？",
   "chat.comments.posted": "コメントにしました",

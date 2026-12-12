@@ -371,8 +371,21 @@ export function ModalFooter({ children }: { children: ReactNode }) {
   return ctx.slot ? createPortal(children, ctx.slot) : null
 }
 
+/** A dialog's size on a computer (a phone: always the bottom sheet). Owner 12-12: "여전히 세로로 엄청 길고 폭이 좁네" —
+ * a dialog whose body is a long list or a catalog is never a tall narrow column (docs/decisions/20261212-wide-dialogs-1212.md):
+ *   - `list`: a long list of one-line rows (files, people, versions): wide, and no taller than MODAL_LIST_MAX_H, so it is
+ *     never taller than it is wide; its height follows its content up to that
+ *   - `catalog`: a CatalogPicker grid, wide enough for its four columns (its container query), as short
+ *   - none: a form or a notice, `width` (default 480)
+ * A list or a catalog dialog passes its size (guard: web/test/unit/wide-dialogs.test.tsx, LIST_DIALOGS). */
+export type ModalSize = 'list' | 'catalog'
+export const MODAL_SIZES: Record<ModalSize, number> = { list: 760, catalog: 880 }
+/** the most a list or catalog dialog is high on a computer (40rem at 16 px: under MODAL_SIZES.list) */
+export const MODAL_LIST_MAX_H = 'sm:max-h-[min(calc(100dvh-4rem),40rem)]'
+
 /** `headerEnd`: an action in the title row before the close button (a list's "폴더에서 보기 ›"), in reach without scrolling */
-export function Modal({ open, onClose, title, children, width = 480, footer, headerEnd, returnTo }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; width?: number; footer?: ReactNode; headerEnd?: ReactNode; returnTo?: HTMLElement | null }) {
+export function Modal({ open, onClose, title, children, width: widthIn = 480, size, footer, headerEnd, returnTo }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; width?: number; size?: ModalSize; footer?: ReactNode; headerEnd?: ReactNode; returnTo?: HTMLElement | null }) {
+  const width = size ? MODAL_SIZES[size] : widthIn
   const t = useT()
   const ref = useRef<HTMLDivElement>(null)
   const titleId = useId()
@@ -404,8 +417,9 @@ export function Modal({ open, onClose, title, children, width = 480, footer, hea
         aria-labelledby={titleId}
         tabIndex={-1}
         // phones: below the status bar; without a footer the body keeps clear of the home indicator itself
-        className={clsx('flex max-h-[min(calc(var(--app-h,100dvh)*0.92),calc(var(--app-h,100dvh)-var(--safe-top)-0.5rem))] w-full flex-col rounded-t-2xl bg-surface text-ink shadow-pop outline-none [--sticky-bg:var(--c-surface)] sm:max-h-[calc(100dvh-2rem)] sm:animate-pop-in sm:rounded-2xl sm:border sm:border-line-soft', !hasFooter && 'max-sm:pb-[var(--safe-bottom)]')}
+        className={clsx('flex max-h-[min(calc(var(--app-h,100dvh)*0.92),calc(var(--app-h,100dvh)-var(--safe-top)-0.5rem))] w-full flex-col rounded-t-2xl bg-surface text-ink shadow-pop outline-none [--sticky-bg:var(--c-surface)] sm:animate-pop-in sm:rounded-2xl sm:border sm:border-line-soft', size ? MODAL_LIST_MAX_H : 'sm:max-h-[calc(100dvh-2rem)]', !hasFooter && 'max-sm:pb-[var(--safe-bottom)]')}
         style={{ maxWidth: width }}
+        data-size={size}
         onMouseDown={(e) => e.stopPropagation()}
       >
         {/* the title 20px in from the top and side, no rule under it: the body's own 20px sets it apart

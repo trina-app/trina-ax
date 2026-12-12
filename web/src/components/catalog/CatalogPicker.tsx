@@ -3,14 +3,15 @@
 // drift apart again (guard: web/test/unit/catalog-picker.test.tsx, CATALOG_PICKERS).
 //   - a tile is the item's mark, its name and at most one short line (cut, the whole line on hover). What it needs ("필요:
 //     …"), long descriptions and footnotes belong to the next step (the item's guide, its connect page), never the tile
-//   - 2 columns on a phone, 3 in a dialog, 4 where there is room (container widths, so a dialog and a page agree)
+//   - 2 columns on a phone, 4 on a computer: a dialog is Modal size="catalog" (880 px, ui.tsx MODAL_SIZES), wide enough
+//     for four (container widths, so a dialog and a page agree); owner 12-12: no tall narrow column
 //   - a search field on top when there are more than SEARCH_FROM items; it looks in every category
 //   - categories are one row of chips (전체 first), never stacked headings; a category may stay out of 전체 (`inAll`:
 //     a fold such as "다른 서비스" is a chip at the end, not a "더 보기" link)
 //   - `pinned` items (a catch-all such as "다른 앱") close every view as ordinary tiles, a search's too (the way out when
 //     nothing matches): no "다른 방법" section
 //   - in a dialog (`fixed`) the picker has one height whatever is shown, and only the grid scrolls: choosing a chip or
-//     typing never makes the dialog jump
+//     typing never makes the dialog jump. On a computer that height is short (24rem: four columns need few rows)
 // Plain lists (files, people, rooms) keep their one-line rows (list/List.tsx ListRow); this is only for catalogs.
 import clsx from 'clsx'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
@@ -150,7 +151,7 @@ export function CatalogPicker({ items, categories = [], onPick, searchLabel, sea
   }
   const searching = !!query
   return (
-    <div ref={root} className={clsx('@container flex min-h-0 flex-col', fixed && 'h-[min(29rem,calc(var(--app-h,100dvh)-9rem))]')} data-testid={testId} data-catalog-picker="">
+    <div ref={root} className={clsx('@container flex min-h-0 flex-col', fixed && 'h-[min(29rem,calc(var(--app-h,100dvh)-9rem))] sm:h-[min(24rem,calc(var(--app-h,100dvh)-9rem))]')} data-testid={testId} data-catalog-picker="">
       {lead && <div className="shrink-0 pb-3 text-sm text-muted">{lead}</div>}
       {searchable && items.length > SEARCH_FROM && (
         // its own box: the field grows sideways only (SearchBox fills a row on a phone)

@@ -8861,6 +8861,8 @@ export const en: Record<MessageKey, string> = {
   "chat.comments.all": "Comments in this chat",
   "chat.comments.allCount": "Comments in this chat ({n})",
   "chat.comments.allEmpty": "No comments yet.",
+  "chat.comments.backToCard": "Back to the work card",
+  "chat.comments.backToAll": "Back to all comments",
   "chat.comments.none": "No comments yet. Leave the first one.",
   "chat.comments.hint": "Leave it as a comment?",
   "chat.comments.posted": "Left as a comment",
