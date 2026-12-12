@@ -7990,7 +7990,7 @@ export function shellCardWords(command: string, L: Locale): string {
   const kind = shellKind(command)
   const { what, byFiles } = shellCardBase(command, kind, L)
   // what else it does, said too (never hidden behind "makes chart.png"): installs programs, reaches the internet
-  // (the kind's own words say it already when they are the line: "프로그램 설치", "내려받기")
+  // (the kind's own words say it already when they are the line: "프로그램 설치", "다운로드")
   const c = command.slice(0, 20_000)
   const install = (byFiles || kind !== 'install') && SHELL_INSTALL.test(c)
   const net = (byFiles || (kind !== 'install' && kind !== 'download')) && SHELL_NETWORK.test(c)

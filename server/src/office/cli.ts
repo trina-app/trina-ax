@@ -997,7 +997,7 @@ export function desktopCommand(home: string, argv: string[], out: (s: string) =>
   const [sub = 'list', ...rest] = args.filter((a) => a !== '--keep' && a !== '--dry-run')
   const dir = downloadsDir(home)
   const teamax = path.join(home, 'teamax')
-  const where = '팀원은 설정 → 앱에서 내려받아요 / members download it under Settings → Apps'
+  const where = '팀원은 설정 → 앱에서 다운로드해요 / members download it under Settings → Apps'
   if (sub === '--help' || sub === '-h' || sub === 'help') { out(DESKTOP_USAGE); return 0 }
   if (sub === 'list') {
     const { items, stray } = listInstallers(dir)
@@ -1069,7 +1069,7 @@ export function desktopCommand(home: string, argv: string[], out: (s: string) =>
       if (plan.action === 'refused') { out(`올리지 않음 / not added: ${f.file}: ${plan.reason}`); continue }
       if (plan.action === 'unchanged') { offered++; out(`이미 올라가 있어요 / already offered: ${what(plan.item)}`); continue }
       if (f.ask) {
-        const q = koResolveMarks(`${f.file}은(는) 압축 파일 옆이 아니라 ${path.dirname(f.file)}에 있어요. 팀원 모두가 내려받을 앱으로 올릴까요? / found in ${path.dirname(f.file)}, not next to the bundle: offer it to everyone?`)
+        const q = koResolveMarks(`${f.file}은(는) 압축 파일 옆이 아니라 ${path.dirname(f.file)}에 있어요. 팀원 모두가 다운로드할 앱으로 올릴까요? / found in ${path.dirname(f.file)}, not next to the bundle: offer it to everyone?`)
         if (dry) { out(`물어볼 파일 / would ask about: ${f.file} (${platformWord(f.platform)} ${f.version})`); continue }
         if (!(o.ask ?? askTerminal)(q)) { out(`올리지 않음 / not added: ${f.file} (${path.dirname(f.file)}의 파일은 묻고 올림 / files there are added only when you say yes; or: ${teamax} desktop add "${f.file}")`); continue }
       }

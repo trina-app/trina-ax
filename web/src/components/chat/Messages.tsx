@@ -175,7 +175,7 @@ export function AttachmentView({ a, align = 'end', chatId }: { a: Attachment; al
   // a picture opens the image viewer (the chat's other pictures by ← →), any other file the side panel
   const picture = a.kind === 'image' && !thumbFailed && !(team && a.unavailable)
   const viewer = useViewerItem(picture ? (meta) => item(meta) : null)
-  // its right-click menu (components/FileMenu.tsx): 이미지 복사 (a picture), 링크 복사 (the team file), 내려받기; none
+  // its right-click menu (components/FileMenu.tsx): 이미지 복사 (a picture), 링크 복사 (the team file), 다운로드; none
   // for a file that is gone. No 트리나에게 묻기: this chat is the place to ask
   const fileMenu = useFileMenu(team && a.unavailable ? null : kept
     ? { name: a.name, image: picture ? itemImage(item()) : null, download: () => startDownload(chatFileUrl(chatId!, a.id, { download: '1' }), a.name) }

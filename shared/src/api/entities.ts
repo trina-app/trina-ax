@@ -1103,7 +1103,7 @@ export const Job = z.object({
   status: JobStatus,
   /** 0..1, null while unknown */
   progress: z.number().min(0).max(1).nullable(),
-  /** short human status line ("모델 내려받는 중") */
+  /** short human status line ("모델 다운로드 중") */
   message: z.string().nullable(),
   result: JobResult.nullable(),
   error: ApiErrorBody.nullable(),
