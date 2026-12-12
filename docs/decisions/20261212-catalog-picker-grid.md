@@ -4,7 +4,7 @@
 - Status: accepted
 - Supersedes: the room's 앱 추가 picker as a list of rows with group headings, "필요: …" lines, a "다른 서비스 더 보기"
   fold and a "다른 방법" section (plan [20261114-0900-room-apps.md](../AGENTS/plan/20261114-0900-room-apps.md) screen 1,
-  plan [20261114-1522-room-apps-presets-email.md](../AGENTS/plan/20261114-1522-room-apps-presets-email.md))
+  and the presets' groups)
 - Branch: feat/catalog-picker-grid (the owner, 12-12, about 앱 추가: "야 전체적으로 이런 세로로 김 ui 가 좋아보이진
   않는데.."; the same day about the long "이 채팅의 파일" list, [#1425](20261212-ux-cuts-chat.md))
 
