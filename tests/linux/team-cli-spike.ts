@@ -107,10 +107,21 @@ return fetch(b+'/accounts/'+id+'/workers/scripts',{headers:h}).then(r=>r.json())
   return /WORKER=([A-Za-z0-9_-]{1,63})/.exec(r.out)?.[1] ?? ''
 }
 
+/** The account's newest deployment (its id), read in a tool run with the real token through the proxy (GET /v2/user for
+ * the default team, then /v6/deployments: both on vercel's HTTP allowlist), or '' when there is none. */
+async function firstDeployment(e: CatalogEntry, bin: string, token: string): Promise<string> {
+  const js = `const h={authorization:'Bearer '+process.env.VERCEL_TOKEN};const b='https://api.vercel.com';
+fetch(b+'/v2/user',{headers:h}).then(r=>r.json()).then(u=>{const t=u.user&&u.user.defaultTeamId;
+return fetch(b+'/v6/deployments?limit=1'+(t?'&teamId='+encodeURIComponent(t):''),{headers:h}).then(r=>r.json())}).then(d=>console.log('DEPLOYMENT='+((d.deployments&&d.deployments[0]&&d.deployments[0].uid)||''))).catch(()=>console.log('DEPLOYMENT='))`
+  const r = await toolRun(e, bin, [path.join(path.dirname(SRT_PATHS.node), 'node'), '-e', js], token)
+  return /DEPLOYMENT=([A-Za-z0-9_-]{1,80})/.exec(r.out)?.[1] ?? ''
+}
+
 /** read-only commands per tool for check 3 (with a real token) */
 const READS: Record<string, string[][]> = {
   gh: [['auth', 'status'], ['repo', 'view', 'cli/cli', '--json', 'name'], ['pr', 'list', '-R', 'cli/cli', '--limit', '1']],
-  vercel: [['whoami'], ['ls']],
+  // inspect needs a deployment: the account's newest one (firstDeployment below), else it is left out
+  vercel: [['whoami'], ['ls'], ['project', 'ls'], ['domains', 'ls'], ['inspect', '<deployment>']],
   // versions list needs a Worker: TEAM_CLI_WRANGLER_WORKER, else the account's first one (firstWorker below). kv and d1
   // need a token with those scopes too (the spike's token of 2026-12-11 has Workers only: Cloudflare answers 10000)
   wrangler: [['whoami'], ['versions', 'list', '--name', '<worker>'], ...(process.env.TEAM_CLI_WRANGLER_KV_D1 ? [['kv', 'namespace', 'list'], ['d1', 'list']] : [])],
@@ -150,9 +161,11 @@ for (const id of ids) {
   else {
     const bad: string[] = [], paths = new Set<string>()
     const worker = e.id === 'wrangler' ? (process.env.TEAM_CLI_WRANGLER_WORKER || await firstWorker(e, bin, real)) : ''
+    const deployment = e.id === 'vercel' ? await firstDeployment(e, bin, real) : ''
     for (const argv0 of READS[e.id] ?? []) {
+      if (argv0.includes('<deployment>') && !deployment) { console.log(`note    ${e.id}: no deployment in the account, inspect not run`); continue }
       if (argv0.includes('<worker>') && !worker) { bad.push('no Worker in the account to list versions of (set TEAM_CLI_WRANGLER_WORKER)'); continue }
-      const argv = argv0.map((w) => (w === '<worker>' ? worker : w))
+      const argv = argv0.map((w) => (w === '<worker>' ? worker : w === '<deployment>' ? deployment : w))
       const r = await toolRun(e, bin, [bin, ...argv], real)
       for (const l of r.log) if (!l.startsWith('refused')) paths.add(l.replace(/ \(.*$/, ''))
       // node's proxy warning and colours first: what is left is the tool's own words

@@ -171,21 +171,22 @@ export const CATALOG: readonly CatalogEntry[] = [
     injectHosts: ['api.vercel.com'],
     hosts: ['api.vercel.com', 'vercel.com'],
     refusedHosts: ['*.vercel.app', '*.now.sh'],
+    // v1 reads only (docs/AGENTS/plan/20261212-1113-team-cli-vercel-shipped.md): exactly what whoami, list, inspect,
+    // project list and domains list read. The CLI resolves its scope (the user's default team, or --scope) with
+    // GET /teams/<id or slug>, without a version: the team's own metadata, nothing secret; never its members or spend.
+    // POST /login/oauth/token/introspect (only after /v2/user calls the token invalid) stays off the list.
     httpAllow: [
       { method: 'GET', path: '/v*/user' },
+      { method: 'GET', path: '/teams/*' },
       { method: 'GET', path: '/v*/teams' },
-      { method: 'GET', path: '/v*/teams/**' },
+      { method: 'GET', path: '/v*/teams/*' },
       { method: 'GET', path: '/v*/deployments' },
-      { method: 'GET', path: '/v*/deployments/**' },
+      { method: 'GET', path: '/v*/deployments/*' },
+      { method: 'GET', path: '/v*/deployments/*/builds' },
+      { method: 'GET', path: '/v*/deployments/*/aliases' },
       { method: 'GET', path: '/v*/projects' },
-      { method: 'GET', path: '/v*/projects/**' },
+      { method: 'GET', path: '/v*/projects/*' },
       { method: 'GET', path: '/v*/domains' },
-      { method: 'POST', path: '/v*/files' },
-      { method: 'POST', path: '/v*/deployments' },
-      { method: 'POST', path: '/v*/projects/*/promote/*' },
-      { method: 'POST', path: '/v*/deployments/*/aliases' },
-      { method: 'DELETE', path: '/v*/deployments/*' },
-      { method: 'DELETE', path: '/v*/aliases/*' },
     ],
     httpDeny: [
       { method: '*', path: '/v*/env' },
@@ -195,10 +196,20 @@ export const CATALOG: readonly CatalogEntry[] = [
       { method: '*', path: '/v*/user/tokens' },
       { method: '*', path: '/v*/user/tokens/**' },
       { method: '*', path: '/v*/integrations/**' },
+      // a project's bypass secrets; build and runtime logs (they may print a secret, as gh's run logs are denied)
+      { method: '*', path: '/v*/projects/*/protection-bypass' },
+      { method: '*', path: '/v*/projects/*/protection-bypass/**' },
+      { method: 'GET', path: '/v*/deployments/*/events' },
+      { method: 'GET', path: '/v*/deployments/*/events/**' },
+      { method: '*', path: '/v*/projects/*/deployments/*/runtime-logs' },
+      // a team's members (their email addresses), invites and spend
+      { method: '*', path: '/teams/*/**' },
+      { method: '*', path: '/v*/teams/*/**' },
     ],
     installHosts: NPM_INSTALL_HOSTS,
     check: ['whoami'],
-    shipped: false,
+    // checks 1-7 passed on linux-arm64 (check 3 with a real token, vercel 68.9.0); read-only in v1
+    shipped: true,
   },
   {
     id: 'wrangler',

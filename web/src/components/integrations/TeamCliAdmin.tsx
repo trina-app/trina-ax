@@ -41,8 +41,11 @@ const TOKEN_PAGE: Partial<Record<TeamCliToolId, string>> = {
   gh: 'https://github.com/settings/personal-access-tokens/new',
   wrangler: 'https://dash.cloudflare.com/profile/api-tokens',
   supabase: 'https://supabase.com/dashboard/account/tokens',
+  vercel: 'https://vercel.com/account/settings/tokens',
 }
-const RECIPE_STEPS: Partial<Record<TeamCliToolId, number>> = { gh: 5, wrangler: 5, supabase: 3 }
+const RECIPE_STEPS: Partial<Record<TeamCliToolId, number>> = { gh: 5, wrangler: 5, supabase: 3, vercel: 3 }
+/** a token the vendor cannot limit enough: said under the recipe */
+const RECIPE_WARN: Partial<Record<TeamCliToolId, MessageKey>> = { supabase: 'teamCli.recipe.supabase.warn', vercel: 'teamCli.recipe.vercel.warn' }
 const UNAVAILABLE: Record<TeamCliUnavailable, MessageKey> = { flag: 'teamCli.unavailable.flag', off: 'teamCli.unavailable.off', platform: 'teamCli.unavailable.platform' }
 const REFUSAL: Record<string, MessageKey> = {
   not_shipped: 'teamCli.err.notShipped', exists: 'teamCli.err.exists', busy: 'teamCli.err.busy', token_line: 'teamCli.err.tokenLine', plain: 'teamCli.err.plain', not_found: 'teamCli.err.notFound',
@@ -145,7 +148,7 @@ function Recipe({ id, name }: { id: TeamCliToolId; name: string }) {
       <ol className="list-decimal space-y-1.5 pl-5 text-sm leading-relaxed text-ink/90 marker:text-faint">
         {Array.from({ length: n }, (_, i) => <li key={i}>{t(`teamCli.recipe.${id}.${i + 1}` as MessageKey)}</li>)}
       </ol>
-      {id === 'supabase' && <p className="flex items-start gap-2 text-sm text-warn" data-testid="team-cli-recipe-warn"><TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden />{t('teamCli.recipe.supabase.warn')}</p>}
+      {RECIPE_WARN[id] && <p className="flex items-start gap-2 text-sm text-warn" data-testid="team-cli-recipe-warn"><TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden />{t(RECIPE_WARN[id])}</p>}
       {page && (
         <a href={page} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sm font-medium text-accent-text hover:underline max-md:min-h-11" data-testid="team-cli-recipe-link">
           {t('teamCli.recipe.open', { vendor: name })} <ExternalLink size={13} aria-hidden />

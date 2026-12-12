@@ -66,7 +66,26 @@ const SUPABASE: SubcommandSpec[] = [
   { path: ['gen', 'types', 'typescript'], flags: [f('project-id'), f('schema', 's')], maxPositional: 0, read: true },
 ]
 
-export const SUBCOMMANDS: Readonly<Record<CatalogId, readonly SubcommandSpec[]>> = { gh: GH, vercel: [], wrangler: WRANGLER, supabase: SUPABASE }
+/** v1: vercel reads only. There is no linked project in the run: `list` names its project (or --all), and --scope
+ * picks the team when the token reaches more than one. No `logs`, `inspect --logs` (build logs may print a secret, as
+ * gh's run logs are denied), `env`, and no --json on `inspect` and `project list` (the raw objects, not the table) */
+const SCOPE = f('scope', 'S')
+const PAGE = [f('limit', 'n'), f('next')]
+const VERCEL_LIST: Omit<SubcommandSpec, 'path'> = { flags: [SCOPE, bool('json'), ...PAGE, bool('all', 'a'), f('environment', 'e'), f('status'), f('meta'), f('policy')], maxPositional: 1, read: true }
+const VERCEL_PROJECTS: Omit<SubcommandSpec, 'path'> = { flags: [SCOPE, ...PAGE, f('query', 'q')], maxPositional: 0, read: true }
+const VERCEL_DOMAINS: Omit<SubcommandSpec, 'path'> = { flags: [SCOPE, bool('json'), ...PAGE], maxPositional: 0, read: true }
+const VERCEL: SubcommandSpec[] = [
+  { path: ['whoami'], flags: [SCOPE, bool('json')], maxPositional: 0, read: true },
+  { path: ['list'], ...VERCEL_LIST },
+  { path: ['ls'], ...VERCEL_LIST },
+  { path: ['inspect'], flags: [SCOPE, bool('wait'), f('timeout')], maxPositional: 1, read: true },
+  { path: ['project', 'list'], ...VERCEL_PROJECTS },
+  { path: ['project', 'ls'], ...VERCEL_PROJECTS },
+  { path: ['domains', 'list'], ...VERCEL_DOMAINS },
+  { path: ['domains', 'ls'], ...VERCEL_DOMAINS },
+]
+
+export const SUBCOMMANDS: Readonly<Record<CatalogId, readonly SubcommandSpec[]>> = { gh: GH, vercel: VERCEL, wrangler: WRANGLER, supabase: SUPABASE }
 
 /** Does the tool's own parser take the word after a value-taking flag as its value even when it starts with '-'?
  * cobra/pflag (gh, supabase) does; yargs (wrangler, vercel) does not. */

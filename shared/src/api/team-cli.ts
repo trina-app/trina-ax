@@ -9,8 +9,8 @@ import { endpoint, empty } from './endpoint'
 import { SealedSecret } from './credentials'
 import { IntegrationAccess } from './integrations'
 
-/** The catalog's tools (server/src/devenv/team-cli/catalog.ts). 'vercel' is in the catalog but not shipped yet: it is
- * never listed, and adding it is refused. */
+/** The catalog's tools (server/src/devenv/team-cli/catalog.ts). A tool the catalog has not shipped yet is never listed,
+ * and adding it is refused. */
 export const TeamCliToolId = z.enum(['gh', 'wrangler', 'supabase', 'vercel'])
 export type TeamCliToolId = z.infer<typeof TeamCliToolId>
 export const TeamCliState = z.enum(['installing', 'ready', 'failed', 'removing'])
