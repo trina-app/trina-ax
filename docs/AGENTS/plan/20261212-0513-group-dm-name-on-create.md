@@ -5,8 +5,7 @@
 - Status: done
 - Where: Team AX core (`web/src/components/rooms/PeoplePicker.tsx`, `server/src/rooms/service.ts`, the six
   `web/src/i18n/*.ts`). Why: the Chats list, its words and making a group room are core (docs/REPOSITORY-RULES.md).
-- Version impact: patch. One optional field in an existing dialog, and one more event line when a group room is made
-  with a name; no API, DB or URL change (POST /api/rooms already takes `name` for `kind: 'group'`).
+- Version impact: patch. One optional field in an existing dialog; no API, DB or URL change (POST /api/rooms already takes `name` for `kind: 'group'`).
 
 ## Goal
 
@@ -26,9 +25,6 @@ In:
 - Rules as a rename: `RoomName` (shared/src/api/rooms.ts: trim, ROOM_NAME_MAX, forbidden characters), the same 400 for a
   bad one. A named group room is a private channel (docs/decisions/20261117-named-groups-private-channels.md), as the
   group DM's "Turn into a private channel" makes it today: same result, one step fewer.
-- The room's lines: a group room made with a name also gets the rename's line, "{actor} renamed the room to '{name}'",
-  right after the "invited" line, in the same write. A group room's rename is not audited (admins must not learn who
-  talks to whom), so neither is this. Create a channel makes its room through the same call and gets the same line.
 - The six languages; web, phone width (390) and the desktop app (the same web UI).
 
 Out: a name for a 1:1 DM (none; POST /api/rooms `kind: 'dm'` keeps refusing a `name`). A name field when adding people
@@ -36,7 +32,7 @@ to an existing room.
 
 ## Steps
 
-1. Server: `createGroup` writes a `renamed` event line after `created` when a name is given (same transaction).
+1. Server: no change (`createGroup` already makes a named group room in one insert).
 2. Web: PeoplePicker `new` mode shows the optional field at two or more people, placeholder = the room title the people
    would give (lib/rooms.ts roomTitle); sends `createGroup(picked, name)`; one person still opens the DM, the name unused.
 3. i18n: `rooms.picker.nameOptional` in en, ko, ja, zh, es, id.
@@ -50,17 +46,17 @@ to an existing room.
 
 ## Risks
 
-No migration. The name rules and the guest one-place rule are the server's as before. A channel made with "Create a
-channel" now has one more line (the name) under its first line.
+No migration, no server change. The name rules and the guest one-place rule are the server's as before.
 
 ## Tests
 
 `bun run typecheck`, `bun run check:i18n`, `bun run check:docs`, `tests/unit/b-rooms-group.test.ts` (made with a name:
-the line, validation, empty, too long, a 1:1 refusing a name), `web/test/unit/room-picker.test.tsx`, web e2e
+one line, validation, empty, too long, a 1:1 refusing a name), `web/test/unit/room-picker.test.tsx`, web e2e
 `web/test/e2e/group-dm-name.spec.ts` at 1440 and 390, `bun run check:prepush`.
 
 ## Result
 
-Built as planned. Also: the six `docs/site` pages "Chats and projects" mention the optional name; the mock server's
-createRoom writes the same event lines; `web/test/e2e/private-channels.spec.ts` now expects New message's optional field.
+Built as planned, except that a review dropped the "renamed" line first planned at creation (it read "renamed" on a
+brand-new room and gave every new channel two lines): a room made with a name has only its "invited" line. Also: the six `docs/site` pages "Chats and projects" mention the optional name; the mock server's
+createRoom writes the room's "invited" line; `web/test/e2e/private-channels.spec.ts` now expects New message's optional field.
 Screenshots (Korean, 1440 and 390, light and dark) taken by `web/test/e2e/group-dm-name.spec.ts` with `SHOTS_DIR`.

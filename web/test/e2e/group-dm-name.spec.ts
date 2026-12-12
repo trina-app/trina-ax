@@ -2,7 +2,7 @@
 // (phone), each light and dark, in Korean, against the mock server (test/mock/server.ts createRoom):
 // - one person: no name field (a 1:1 has none);
 // - two or more: one optional field, "이름 (선택)", the people's names as its placeholder;
-// - a name typed: the room opens with it at once, its lines "invited" then the rename's line;
+// - a name typed: the room opens with it at once, its one line "invited" (no "renamed" line on a new room);
 // - left empty: the usual group chat, titled by its people, no name sent.
 // SHOTS_DIR: the dialog and the room's screenshots go there (none without it).
 import path from 'node:path'
@@ -49,7 +49,7 @@ for (const vp of VIEWPORTS) {
         expect((await page.request.post('/__test/rooms', { data: { rooms: [DM] } })).ok()).toBeTruthy()
       })
 
-      test('a name typed: the room opens named, with the rename line; one person has no name field', async ({ page }) => {
+      test('a name typed: the room opens named, with one line; one person has no name field', async ({ page }) => {
         const sent: unknown[] = []
         page.on('request', (r) => { if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/rooms') sent.push(r.postDataJSON()) })
         await openDialog(page)
@@ -73,10 +73,8 @@ for (const vp of VIEWPORTS) {
         await expect(page).toHaveURL(/\/rooms\/[0-9a-f-]+$/)
         await expect(page.getByTestId('room-title')).toHaveText('주간 회의')
         expect(sent).toEqual([{ kind: 'group', userIds: ['bob', 'dana'], name: '주간 회의' }])
-        // its lines: who made it with whom, then the name, as a rename writes it
-        const events = page.getByTestId('room-event')
-        await expect(events).toHaveCount(2)
-        await expect(events.nth(1)).toHaveText(t['rooms.event.renamed'].replace('{actor}', 'Olga').replace('{name}', t['rooms.event.quoted'].replace('{name}', '주간 회의')))
+        // its one line: who made it with whom; a new room says nothing about being renamed
+        await expect(page.getByTestId('room-event')).toHaveCount(1)
         await shot(page, 'room')
         // the room is named for everyone in it from the start (the room as the server keeps it)
         const rooms = (await (await page.request.get('/api/rooms', { headers: H })).json()) as { items: { name: string | null; kind: string }[] }

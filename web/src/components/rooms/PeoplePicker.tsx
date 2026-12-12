@@ -38,6 +38,7 @@ import { useFreeRoam } from '../../store/demo'
 import { useRoomTitle } from './RoomIcon'
 import { isPrivateChannel, isProjectRoom } from '../../lib/rooms'
 import { projectNameProblem, steppedProjectFolder } from './MakeProjectDialog'
+import { composing } from '../composer/keys'
 
 /** `new`: New message (one person opens the DM; two or more the group DM of those people, made or reopened, or with the
  * optional name typed under the list a new room named so at once: docs/decisions/20261212-group-dm-name-on-create.md);
@@ -243,11 +244,12 @@ function PeopleDialog({ onClose, mode }: { onClose: () => void; mode: PickerMode
   const footer = (
     <>
       {/* the optional name in the footer row (it stays in sight over a phone's keyboard, and ticking the second person
-          does not move the list under the pointer); Enter starts the conversation */}
+          does not move the list under the pointer); Enter starts the conversation, never while a Korean or Japanese word is
+          still being composed (composing: isComposing, or keyCode 229 on Safari and iOS) */}
       {namesGroup && (
         <label className="block w-full" data-testid="picker-group-name">
           <span className="mb-1 block text-xs font-medium text-muted">{t('rooms.picker.nameOptional')}</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void go() } }} maxLength={ROOM_NAME_MAX} placeholder={groupTitle} disabled={busy} enterKeyHint="go" className={inputCls} data-testid="picker-name" />
+          <input value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !composing(e)) { e.preventDefault(); void go() } }} maxLength={ROOM_NAME_MAX} placeholder={groupTitle} disabled={busy} enterKeyHint="go" className={inputCls} data-testid="picker-name" />
         </label>
       )}
       <p className={clsx('mr-auto text-sm', over || groupWithGuest ? 'text-danger' : 'text-muted')} role={over || groupWithGuest ? 'alert' : undefined} data-testid="picker-count">

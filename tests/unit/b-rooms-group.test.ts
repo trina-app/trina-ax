@@ -504,7 +504,7 @@ test('replay after a reconnect: someone taken out of a group chat gets a resync,
   } finally { hub.close() }
 })
 
-test('New message names a group chat while making it: one write with the name and the rename line, the rename rules, empty is a group DM, a 1:1 takes no name (docs/decisions/20261212-group-dm-name-on-create.md)', async () => {
+test('New message names a group chat while making it: one write with the name and one line, the rename rules, empty is a group DM, a 1:1 takes no name (docs/decisions/20261212-group-dm-name-on-create.md)', async () => {
   const { mia, nora, otto, hub, messages, makeGroup } = await setup()
   hub.clear()
   // with a name: made named, in one write; every member's room.added/updated carries the name (no moment without it)
@@ -513,13 +513,13 @@ test('New message names a group chat while making it: one write with the name an
   for (const e of hub.to('room.updated')) expect(JSON.stringify(e.data)).not.toContain('"name":null')
   expect(hub.to('room.updated').map((e) => e.target).sort()).toEqual([mia.id, nora.id, otto.id].sort())
   for (const c of [nora.client, otto.client]) expect(((await c.call('GET', '/api/rooms')).items as any[]).find((r) => r.id === g.id)?.name).toBe('주간 회의')
-  // its lines: who made it with whom, then the rename's own line, by the maker, as a rename a moment later writes
+  // its one line: who made it with whom; a new room is not "renamed" (no second line, Create a channel's either)
   const lines = await messages(otto.client, g.id)
-  expect(lines.map((m) => m.event?.type)).toEqual(['created', 'renamed'])
-  expect(lines[1]).toMatchObject({ seq: 2, author: { id: mia.id }, body: '', event: { type: 'renamed', name: '주간 회의' } })
-  // no unread and no list line from either (an event line is never a message)
+  expect(lines.map((m) => m.event?.type)).toEqual(['created'])
+  expect(lines[0]).toMatchObject({ seq: 1, author: { id: mia.id }, body: '' })
+  // no unread and no list line (an event line is never a message)
   expect(((await otto.client.call('GET', '/api/rooms')).items as any[]).find((r) => r.id === g.id)).toMatchObject({ unreadCount: 0, lastMessage: null })
-  // not audited, as a group room's rename is not
+  // not audited, as a group room's name is not
   expect((h.ctx.db.query('SELECT COUNT(*) n FROM audit_log WHERE target = ? OR detail LIKE ?').get(g.id, `%${g.id}%`) as { n: number }).n).toBe(0)
 
   // the rename's rules (RoomName): at most ROOM_NAME_MAX after trimming, no control characters or bidi overrides

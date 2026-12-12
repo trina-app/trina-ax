@@ -17,12 +17,9 @@
   already), so no member ever sees it without its name. The name rules are the rename's (`RoomName`: trimmed, at most
   `ROOM_NAME_MAX`, no control characters or bidi overrides; 400 otherwise). Empty or spaces: today's group DM, titled by
   its people, and the group DM of exactly those people is reopened when there is one.
-- **Rule: its lines.** A group room made with a name gets the rename's line right after "invited": "{actor} renamed the
-  room to '{name}'", by the maker, in the same write. A group room's rename is not audited (admins must not learn who
-  talks to whom), so neither is this. Create a channel makes its room through the same call and gets the same line.
 - **Unchanged:** POST /api/rooms `kind: 'dm'` refuses a `name` (strict body); the one-place rule for guests; the hourly
   room limit; Create a channel (its name stays required and first).
-- **Tests:** `tests/unit/b-rooms-group.test.ts` (made with a name: one write, the line, no audit, the rules, empty, a
+- **Tests:** `tests/unit/b-rooms-group.test.ts` (made with a name: one write, one line, no audit, the rules, empty, a
   1:1), `web/test/unit/room-picker.test.tsx` (the field at two people, the placeholder, back to one person),
   `web/test/e2e/group-dm-name.spec.ts` (1440 and 390).
-- Version impact: **patch** (one optional field and one more event line; no API, DB or URL change).
+- Version impact: **patch** (one optional field; no API, DB or URL change).
