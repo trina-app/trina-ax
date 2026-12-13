@@ -6132,6 +6132,12 @@ export const en: Record<MessageKey, string> = {
   "welcome.ai.keys": "Connect with an API key",
   "teamLink.preparing": "Writing your invite message…",
   "welcome.ai.keysHelp": "Get a key at console.anthropic.com (Claude) or platform.openai.com (ChatGPT). You pay that company for what you use.",
+  "welcome.ai.keysHelpLabel": "Where to get an API key",
+  "welcome.teamFiles.hintLabel": "How to choose the folder",
+  "welcome.aiSkip.title": "Skip connecting an AI?",
+  "welcome.aiSkip.body": "Without an AI, {product} can't answer chats, scheduled tasks or Slack questions, and the Company step waits. Chat between people, files and invites still work, and you can connect anytime from Home › Connect AI.",
+  "welcome.aiSkip.connect": "Go back and connect",
+  "welcome.aiSkip.skip": "Skip anyway",
   "welcome.ai.other": "Other ways",
   // Home without AI: one line under the greeting (components/onboarding/ConnectAi.tsx NoAiCard, QA TC-5447)
   "home.noAi.connect": "Connect an AI to get started.",
