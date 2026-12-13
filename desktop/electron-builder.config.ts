@@ -43,6 +43,9 @@ export default {
   mac: {
     target: [{ target: 'dmg', arch: ['universal'] }],
     category: 'public.app-category.productivity',
+    // Apple's iconutil packs it (editions/trina/branding/logo/make.py): electron-builder's own converter put PNG data in
+    // the 16 and 32 px icp4/icp5 entries, which macOS reads as old RGB, so System Settings showed noise there
+    icon: 'build-resources/icon.icns',
     identity: null,
     hardenedRuntime: false,
     artifactName: `${A}-\${version}-mac-\${arch}.\${ext}`,
