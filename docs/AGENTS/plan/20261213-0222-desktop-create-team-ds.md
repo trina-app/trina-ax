@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 02:22
 - Branch: `fix/desktop-create-team-ds`
-- Status: in progress
+- Status: done
 - Where: `desktop/src/ui/` (the shared `ui.css`, `create.ts`, `welcome.ts`). Why: these screens are local HTML drawn by
   the desktop app, not the team web app, so they carry their own copy of the design tokens (see
   docs/REPOSITORY-RULES.md).
@@ -62,4 +62,9 @@ Chinese labels are longer or shorter: buttons wrap in the row (flex-wrap stays).
 
 ## Result
 
-Filled in at the end.
+Built as planned in `desktop/src/ui/ui.css` (one stylesheet for every local page) and `desktop/src/ui/create.ts` (the
+name form as a `.stack` of `.group`s). Also: the sign-in's "Continue with Google" is full width with a hairline "or"
+under it (the web sign-in's look), the field labels are 13px medium, and a dark main button that is off is neutral
+(also in the consent and local-confirm windows). Guard: `tests/unit/e-desktop-card-screens-ds.test.ts`.
+Left as it is: the run card and folder panel (terminal.html, a compact 13px card with 30px buttons), the pane
+toolbar, find bar and host strip; only the shared accent checkbox/radio rule reaches them.
