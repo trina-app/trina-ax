@@ -372,9 +372,26 @@ export function validConfig(v: unknown): v is MobileConfig {
     && Array.isArray(v.capabilities) && MOBILE_CAPABILITIES.every(c => (v.capabilities as unknown[]).includes(c))
 }
 
+/** where reCAPTCHA's frames live (the desktop app's list: shared/src/phone-check-frames.ts) */
+const RECAPTCHA_FRAMES = ['https://www.google.com/recaptcha/', 'https://recaptcha.google.com/recaptcha/', 'https://www.gstatic.com/recaptcha/']
+/** A child frame of the admin step-up's text message (docs/AGENTS/plan/20261213-0539-admin-mfa-passkey-sms.md section 6):
+ * the hosting service's phone-check page at `https://<accountHost>/phone-check`, or Google's reCAPTCHA frames inside it.
+ * The WebView does not say which frame is the parent, so the address alone decides; neither gets the bridge (the
+ * injected scripts are for the main frame only). */
+export function phoneCheckFrame(url: string, accountHost: string | null | undefined): boolean {
+  try {
+    const u = new URL(url)
+    if (u.protocol !== 'https:' || u.username || u.password) return false
+    if (accountHost && u.host === accountHost && u.pathname === '/phone-check') return true
+    return RECAPTCHA_FRAMES.some(p => u.href.startsWith(p))
+  } catch { return false }
+}
+
 /** All schemes reach this decision (WebView's originWhitelist must be ['*'], or its own fallback opens arbitrary schemes). */
-export function navigationDecision(origin: string, url: string, isTopFrame?: boolean): 'internal' | 'external' | 'deny' {
+export function navigationDecision(origin: string, url: string, isTopFrame?: boolean, accountHost?: string | null): 'internal' | 'external' | 'deny' {
   if (sameTeam(origin, url)) return 'internal'
+  // the step-up's phone check, as a child frame only (a top-level visit opens outside, as any other site)
+  if (isTopFrame === false && phoneCheckFrame(url, accountHost)) return 'internal'
   try {
     const u = new URL(url)
     // Blob previews are allowed only for a known child frame of this origin; they receive no bridge capability.

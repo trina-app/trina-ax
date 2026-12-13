@@ -291,8 +291,6 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
   const [shared, setShared] = useState(false)
   const refreshMe = useSession((x) => x.refreshMe)
   const google = useGoogleStepUp(() => rememberStepUpMethod(userId, 'google'))
-  // "Didn't get it?" shows the other ways itself
-  const [smsHelp, setSmsHelp] = useState(false)
   // wrong codes locked the authenticator (never a recovery code or Google): its view says until when; the other ways
   // that still work stay right under it (QA 2026-12-05: the lock offered only "Check again")
   const locked = lockedUntil(s)
@@ -305,7 +303,7 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
   const others = methods.filter((m) => m !== view)
   const otherLabel = (m: StepUpMethod) => m === 'sms' ? t('stepUp.useSms', { number: masked(s.sms?.last4 ?? '') }) : t(m === 'google' ? 'stepUp.google' : m === 'totp' ? 'stepUp.useApp' : 'stepUp.useRecovery')
   const otherIcon = (m: StepUpMethod) => m === 'google' ? <ShieldCheck size={15} aria-hidden /> : m === 'totp' ? <KeyRound size={15} aria-hidden /> : m === 'sms' ? <MessageSquare size={15} aria-hidden /> : <LifeBuoy size={15} aria-hidden />
-  const otherButtons = others.map((m) => <FlowLink key={m} icon={otherIcon(m)} label={otherLabel(m)} onClick={() => { google.cancel(); setSmsHelp(false); setView(m) }} testId={`step-up-use-${m}`} />)
+  const otherButtons = others.map((m) => <FlowLink key={m} icon={otherIcon(m)} label={otherLabel(m)} onClick={() => { google.cancel(); setView(m) }} testId={`step-up-use-${m}`} />)
   return (
     <div className="space-y-4" data-testid="step-up-confirm" data-method={view}>
       {s.broken && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="note" data-testid="step-up-broken">{t('stepUp.broken')}</p>}
@@ -323,21 +321,19 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
           <SharedComputer checked={shared} onChange={setShared} />
         </div>
       )}
-      {view === 'sms' && s.sms && <SmsStepUp sms={s.sms} onDone={done('sms')} others={otherButtons} onDidntGetIt={setSmsHelp} />}
+      {view === 'sms' && s.sms && <SmsStepUp sms={s.sms} onDone={done('sms')} />}
       {view === 'recovery' && (
         <div className="space-y-3" data-testid="step-up-method-recovery">
           <p className="text-sm text-muted">{t('stepUp.recoveryHint')}</p>
           <MfaCodeForm mode="recovery" testId="step-up-recovery" onDone={done('recovery')} />
         </div>
       )}
-      {!(view === 'sms' && smsHelp) && (
-        <div className="border-t border-line pt-3" data-testid="step-up-other-ways">
-          {others.length > 0 && <p className="mb-1 text-xs text-faint">{t('stepUp.otherWays')}</p>}
-          {otherButtons}
-          {/* every way lost: the reset paths docs/MFA-RESET.md has (the owner, the server's operator, hosting support) */}
-          <p className={`text-xs text-muted ${others.length > 0 ? 'mt-2' : ''}`} data-testid="step-up-lost-all">{t('stepUp.lostAll')}</p>
-        </div>
-      )}
+      <div className="border-t border-line pt-3" data-testid="step-up-other-ways">
+        {others.length > 0 && <p className="mb-1 text-xs text-faint">{t('stepUp.otherWays')}</p>}
+        {otherButtons}
+        {/* every way lost: the reset paths docs/MFA-RESET.md has (the owner, the server's operator, hosting support) */}
+        <p className={`text-xs text-muted ${others.length > 0 ? 'mt-2' : ''}`} data-testid="step-up-lost-all">{t('stepUp.lostAll')}</p>
+      </div>
     </div>
   )
 }

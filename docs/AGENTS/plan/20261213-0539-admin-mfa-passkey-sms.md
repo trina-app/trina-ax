@@ -427,3 +427,21 @@ Build notes so far:
   shows only where the step-up is on.
   The can't-text line says "Use one of the ways below, or try another number" (texts stay under "Other ways" after a
   refusal); PR 4 wires the passkey button and may name the passkey there.
+- PR 3b (`feat/admin-mfa-sms`): the phone check. The contract (`shared/src/cloud-protocol/sms.ts`) is the bytes of
+  trina-cloud #272 (its vendored copy after the header line). The team server signs a ticket with the tenant key and
+  keeps only the nonce's hash in a `mfa_sms_codes` row (the rows are the checks now: no migration), then
+  `phone-check-result` once on `done`; `enrol/confirm` and the new `POST /api/me/mfa/sms/verify` take `{ nonce }`
+  (`verifyMfa` no longer takes `method: 'sms'`). Texts are on only when `available` names a page at
+  `https://account.trina.app` (the one origin the app's CSP, the desktop guard and the phone app let in as a frame,
+  `shared/src/phone-check-frames.ts`); an older hosting service without `phoneCheck` means paused. The number is picked
+  by country (`smsCountries` on `Me.session.stepUp`, the hosting service's list; `shared/src/phone-countries.ts` for the
+  calling codes) plus "Other country" (the can't-text card at once). The frame's `closed` reasons map to the screen:
+  `cant_text` → the can't-text card, `texts_off` → paused, `bad_ticket` → one fresh check, the rest → try again.
+  Desktop: a packaged-guard run (`desktop/e2e/rtc-native.spec.ts`) loads the page and reCAPTCHA with the real
+  `guardAppView` and refuses the rest. Phone app: the page and reCAPTCHA as child frames only (PR 6 still walks a
+  real phone).
+  Nothing changes until the hosting service is ready: today's `available` has no `phoneCheck`, so texts stay hidden on
+  every team. To turn them on, in order (owner steps in the trina-cloud plan §4–5): the new GCP project with Identity
+  Platform and its card, the region policy (every region but +86), the `beforeSmsSent` function, the budget (50 USD,
+  alerts at 10/25/40, kill at 40), then the phone-check PR there, whose `available` answer adds `phoneCheck`. Team
+  servers need no setting; they see it within 10 minutes.

@@ -37,7 +37,8 @@ import { myUsage } from '../admin/my-usage'
 import { registerAccountDeletionRoutes } from './account-deletion'
 import { checkCode, ensureRecoveryCodes, hasStepUpMethod, isRecoveryShaped, methodsOf, recoveryWouldWaitFull, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, renewRecoveryCodes, revokeStepUp, startEnrolment, STEP_UP_LOCK_MS, STEP_UP_PERSON_TRIES, stepUpLockedUntil, TRUSTED_DEVICE_MS, trustDevice, trustedDeviceLive } from '../auth/mfa'
 import { isFreeRoam } from '../app-config'
-import { checkSmsCode, confirmSmsNumber, refreshSmsAvailability, deleteSms, normalPhone, pendingSms, sendSmsCode, smsAvailabilityNow, smsOffered, spendSmsCode, startSmsEnrolment, verifiedSms, type SmsRow } from '../auth/sms'
+import { publicHostOf } from '../system/deployment'
+import { confirmSmsNumber, deleteSms, finishSmsCheck, normalPhone, pendingSms, refreshSmsAvailability, smsAvailabilityNow, smsOffered, smsWaitSec, startSmsCheck, startSmsEnrolment, verifiedSms, type SmsAvailability, type SmsCheckDone, type SmsRow } from '../auth/sms'
 import { codeNet, limitIp, mfaDayKey, mfaIpKey, mfaKey, mfaRecoveryKey, mfaNetKey, mfaRecoveryIpKey, mfaRecoveryNetKey, mfaRecoveryUnknownDayKey, mfaUnknownDayKey, reauthKey } from '../auth/rate-limit'
 import { notifySignInChange } from '../notifications/service'
 import type { AuthInfo } from '../services'
@@ -352,7 +353,6 @@ export const authRoutes: RouteModule = {
     kit.handle(API.verifyMfa, async ({ c, auth, body }) => {
       const locale = c.get('locale')
       mfaFor(auth, locale)
-      if (body.method === 'sms') return verifySms(c, auth, body)
       const methods = methodsOf(ctx.db, auth.user.id)
       const recovery = !/^\d{6}$/.test(body.code.trim())
       if (!methods.totp && !recovery) fail('conflict', msg('mfaNotStarted', locale))
@@ -374,51 +374,58 @@ export const authRoutes: RouteModule = {
       if (body.trustDevice !== false && how === 'totp') trustThisDevice(c, auth)
       return { ok: true as const }
     })
-    // ---------------- text-message codes (auth/sms.ts): hosted servers only ----------------
-    /** a step-up with the newest text-message code sent for this sign-in: the authenticator's counters and locks */
-    const verifySms = async (c: Context<AppEnv>, auth: AuthInfo, body: { code: string; trustDevice?: boolean }) => {
-      const locale = c.get('locale')
-      if (!verifiedSms(ctx.db, auth.user.id)) fail('conflict', msg('smsNotStarted', locale))
-      const how = await withCodeLimit(c, auth, body.code, () => {
-        const r = checkSmsCode(ctx.db, auth.user.id, body.code, a().now(), auth.session.id)
-        if (r === 'gone') return fail('unauthorized')
-        return r
-      })
-      if (!how) {
-        audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'step-up', method: 'sms' } })
-        fail('validation', msg('smsWrongCode', locale), { fields: { 'body.code': 'wrong code' } })
-      }
-      ctx.db.query('UPDATE sessions SET step_up_locked_until = NULL WHERE id = ?').run(auth.session.id)
-      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_verified', target: auth.user.id, detail: { method: 'sms' } })
-      if (body.trustDevice !== false) trustThisDevice(c, auth)
-      return { ok: true as const }
-    }
-    /** the hosting service sends texts here now; else 404 sms_unavailable (a self-installed server asks nobody) */
+    // ---------------- text-message checks (auth/sms.ts): hosted servers only; Google sends and checks the code ----------------
+    /** the hosting service checks numbers here now; else 404 sms_unavailable (a self-installed server asks nobody) */
     const smsOn = async (locale: Locale) => {
-      if (!smsOffered(await smsAvailabilityNow(ctx, a().now()))) fail('not_found', msg('smsUnavailable', locale), { params: { reason: 'sms_unavailable' } })
+      const avail = await smsAvailabilityNow(ctx, a().now())
+      if (!smsOffered(avail)) fail('not_found', msg('smsUnavailable', locale), { params: { reason: 'sms_unavailable' } })
+      return avail
     }
-    /** one send, its refusals in plain words; the answer for the screen */
-    const textCode = async (c: Context<AppEnv>, auth: AuthInfo, row: SmsRow, purpose: 'enrol' | 'step_up') => {
+    /** The host of the team page that asked, for the ticket's origin and the frame's `for`: the request's host when it
+     * is one of this server's public https hosts (a team on its own domain keeps its own), else the hosted address. */
+    const pageHost = (c: Context<AppEnv>): string | null => {
+      const pub = publicHostOf(ctx.config)
+      const ours = new Set<string>(pub ? [pub.toLowerCase()] : [])
+      for (const o of ctx.config.publicOrigins ?? []) {
+        try { const u = new URL(o); if (u.protocol === 'https:') ours.add(u.host.toLowerCase()) } catch { /* not an address */ }
+      }
+      const asked = (c.req.header('host') ?? '').toLowerCase()
+      return ours.has(asked) ? asked : pub?.toLowerCase() ?? null
+    }
+    /** one check started, its refusals in plain words; the answer for the screen */
+    const startCheck = (c: Context<AppEnv>, auth: AuthInfo, row: SmsRow, purpose: 'enrol' | 'step_up', avail: SmsAvailability) => {
       const locale = c.get('locale')
-      const r = await sendSmsCode(ctx, { userId: auth.user.id, row, sessionId: auth.session.id, purpose, locale, now: a().now() })
-      if (r.result === 'accepted') return { last4: row.last4, resendAfterSec: r.resendAfterSec }
-      if (r.result === 'limited' || r.result === 'rate_limited') {
+      const host = pageHost(c)
+      const r = host
+        ? startSmsCheck(ctx, { userId: auth.user.id, row, sessionId: auth.session.id, purpose, locale, host, avail, now: a().now() })
+        : { result: 'no_host' as const }
+      if (r.result === 'started') return r.check
+      if (r.result === 'limited') {
         const until = new Date(a().now() + r.retryAfterSec * 1000).toISOString()
         return fail('rate_limited', msg('smsTooMany', locale), { retryAfter: r.retryAfterSec, params: { reason: 'sms_limit', until } })
       }
-      if (r.result === 'refused') return fail('validation', msg('smsRefusedNumber', locale), { params: { reason: 'refused_number' }, fields: { 'body.phone': 'refused_number' } })
-      if (r.result === 'off') return fail('unavailable', msg('smsPaused', locale), { params: { reason: 'sms_paused' } })
       if (r.result === 'broken') return fail('conflict', msg('smsBroken', locale), { params: { reason: 'sms_broken' } })
-      return fail('unavailable', msg('smsFailed', locale), { params: { reason: 'sms_failed' } })
+      // off, or a page this server cannot name as a host (no public address): paused, nobody locked out
+      return fail('unavailable', msg('smsPaused', locale), { params: { reason: 'sms_paused' } })
+    }
+    /** the refusal of a check that did not end well: 'failed' (not this sign-in's, not finished, another number) is
+     * 422 sms_check_failed; no hosting service is paused; no answer is 503 sms_failed */
+    const checkRefused = (r: Exclude<SmsCheckDone, { result: 'ok' }>, locale: Locale): never => {
+      if (r.result === 'gone') return fail('unauthorized')
+      if (r.result === 'off') return fail('unavailable', msg('smsPaused', locale), { params: { reason: 'sms_paused' } })
+      if (r.result === 'error') return fail('unavailable', msg('smsCheckFailed', locale), { params: { reason: 'sms_failed' } })
+      return fail('validation', msg('smsCheckFailed', locale), { params: { reason: 'sms_check_failed' }, fields: { 'body.nonce': 'check failed' } })
     }
     /** Adding or changing my number: the step-up rules of the authenticator (a person with a method uses it; with none,
      * the password again: trust on first use, the owners and the person told when it is confirmed). */
     kit.handle(API.startSmsEnrolment, async ({ c, auth, body }) => {
       const locale = c.get('locale')
       mfaFor(auth, locale)
-      await smsOn(locale)
-      const phone = normalPhone(body.phone)
-      if (!phone) fail('validation', msg('smsRefusedNumber', locale), { params: { reason: 'refused_number' }, fields: { 'body.phone': 'refused_number' } })
+      const avail = await smsOn(locale)
+      const phone = normalPhone(body.phone, body.country)
+      if (!phone) fail('validation', msg('smsNumberProblem', locale), { params: { reason: 'bad_number' }, fields: { 'body.phone': 'bad_number' } })
+      // a country texts do not go to yet: refused before anything is kept (the screen offers the other ways)
+      if (!avail.countries.includes(phone!.country)) fail('validation', msg('smsRefusedNumber', locale), { params: { reason: 'refused_number' }, fields: { 'body.phone': 'refused_number' } })
       let firstBy: 'step-up' | 'password' = 'step-up'
       if (hasStepUpMethod(ctx.db, auth.user.id)) {
         if (auth.session.stepUpNeeded) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
@@ -427,13 +434,12 @@ export const authRoutes: RouteModule = {
         await requireReauth(c, ctx, body)
         firstBy = 'password'
       }
+      // limited before a number is kept (a refused start keeps nothing)
+      const wait = smsWaitSec(ctx.db, auth.user.id, a().now())
+      if (wait > 0) fail('rate_limited', msg('smsTooMany', locale), { retryAfter: wait, params: { reason: 'sms_limit', until: new Date(a().now() + wait * 1000).toISOString() } })
       const row = startSmsEnrolment(ctx, auth.user.id, phone!, a().now())
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_sms_enrol_started', target: auth.user.id, detail: { by: firstBy, country: row.country } })
-      try { return await textCode(c, auth, row, 'enrol') } catch (e) {
-        // a number nobody can text is not kept
-        if ((e as { extra?: { params?: { reason?: string } } }).extra?.params?.reason === 'refused_number') ctx.db.query('DELETE FROM mfa_sms WHERE id = ?').run(row.id)
-        throw e
-      }
+      return startCheck(c, auth, row, 'enrol', avail)
     })
     kit.handle(API.confirmSmsEnrolment, async ({ c, auth, body }) => {
       const locale = c.get('locale')
@@ -442,11 +448,10 @@ export const authRoutes: RouteModule = {
       if (!p) fail('conflict', msg('smsNotStarted', locale))
       // a person with a method confirms a change only from a stepped-up sign-in (the enrolment asked for it)
       if (hasStepUpMethod(ctx.db, auth.user.id) && auth.session.stepUpNeeded) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
-      const spent = await withCodeLimit(c, auth, body.code, () =>
-        spendSmsCode(ctx.db, { userId: auth.user.id, sessionId: auth.session.id, purpose: 'enrol', code: body.code, now: a().now(), smsId: p!.id }), { daily: false })
-      if (!spent) {
+      const r = await finishSmsCheck(ctx, { userId: auth.user.id, sessionId: auth.session.id, purpose: 'enrol', nonce: body.nonce, now: a().now(), smsId: p!.id })
+      if (r.result !== 'ok') {
         audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'enrol', method: 'sms' } })
-        fail('validation', msg('smsWrongCode', locale), { fields: { 'body.code': 'wrong code' } })
+        checkRefused(r, locale)
       }
       const done = confirmSmsNumber(ctx.db, auth.user.id, p!.id, a().now())
       if (!done) fail('conflict', msg('smsNotStarted', locale))
@@ -464,22 +469,40 @@ export const authRoutes: RouteModule = {
       const locale = c.get('locale')
       mfaFor(auth, locale)
       if (body.purpose === 'enrol') {
-        await smsOn(locale)
+        const avail = await smsOn(locale)
         const p = pendingSms(ctx.db, auth.user.id, a().now())
-        // again only for the number this sign-in started adding (its first code went to this sign-in)
+        // again only for the number this sign-in started adding (its first check was this sign-in's)
         const mine = p && ctx.db.query("SELECT 1 FROM mfa_sms_codes WHERE sms_id = ? AND session_id = ? AND purpose = 'enrol' LIMIT 1").get(p.id, auth.session.id)
         if (!p || !mine) fail('conflict', msg('smsNotStarted', locale))
-        return textCode(c, auth, p!, 'enrol')
+        return startCheck(c, auth, p!, 'enrol', avail)
       }
       const v = verifiedSms(ctx.db, auth.user.id)
       if (!v) fail('conflict', msg('smsNotStarted', locale))
-      // locked after wrong codes: no text is sent (it could not be used)
+      // locked after wrong codes: no check is started (it could not be used)
       const locked = stepUpLockedUntil(ctx.db, auth.user.id, auth.session.id, a().now())
       if (locked) lockedFail(locked, locale)
       // paused: the hosting service is off, older, or this server is not hosted any more; the number stays the person's
       const avail = await smsAvailabilityNow(ctx, a().now())
       if (!avail.on || !avail.countries.includes(v!.country)) fail('unavailable', msg('smsPaused', locale), { params: { reason: 'sms_paused' } })
-      return textCode(c, auth, v!, 'step_up')
+      return startCheck(c, auth, v!, 'step_up', avail)
+    })
+    /** a step-up with a finished phone check of my confirmed number: this sign-in is stepped up and the device trusted */
+    kit.handle(API.verifySms, async ({ c, auth, body }) => {
+      const locale = c.get('locale')
+      mfaFor(auth, locale)
+      if (!verifiedSms(ctx.db, auth.user.id)) fail('conflict', msg('smsNotStarted', locale))
+      // locked after wrong codes: a check finished meanwhile does not step this sign-in up either (and stays unspent)
+      const locked = stepUpLockedUntil(ctx.db, auth.user.id, auth.session.id, a().now())
+      if (locked) lockedFail(locked, locale)
+      const r = await finishSmsCheck(ctx, { userId: auth.user.id, sessionId: auth.session.id, purpose: 'step_up', nonce: body.nonce, now: a().now() })
+      if (r.result !== 'ok') {
+        audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'step-up', method: 'sms' } })
+        checkRefused(r, locale)
+      }
+      ctx.db.query('UPDATE sessions SET step_up_locked_until = NULL WHERE id = ?').run(auth.session.id)
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_verified', target: auth.user.id, detail: { method: 'sms' } })
+      if (body.trustDevice !== false) trustThisDevice(c, auth)
+      return { ok: true as const }
     })
     // removing my number: a stepped-up sign-in (an admin endpoint), and only while another method remains
     kit.handle(API.removeSms, ({ c, auth }) => {
