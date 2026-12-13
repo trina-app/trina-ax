@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 03:24
 - Branch: `feat/ai-create-project`
-- Status: in progress
+- Status: done
 - Where: server (`server/src/chat/`), shared tool schema. Why: the AI tools live in the core chat server (see
   docs/REPOSITORY-RULES.md).
 - Version impact: minor. A new AI ability (a new tool), nothing removed or changed for existing callers.
@@ -61,4 +61,8 @@ card or the person's own words). Five languages: the step label.
 
 ## Result
 
-(at the end)
+Built as planned: `createProjectAs` (server/src/chat/project-create.ts) is the one path for `POST /api/projects` and the
+tool `create_project` (server/src/chat/create-project-tool.ts). Different from the plan: no shared step label (the
+Chrome extension bundles shared/src/step-labels.ts, so a new entry would force an extension release); the tool's own
+label gives the step its words. The site's "Make a project" step and docs/PERMISSIONS.md say the AI can do it.
+Tests: tests/unit/b-create-project-tool.test.ts.
