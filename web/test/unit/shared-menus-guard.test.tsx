@@ -157,11 +157,11 @@ describe('the real builders give the one order', () => {
 
   test("an AI chat's title menu: the same order as its row", async () => {
     const c = chat({ shared: { by: { id: 'ben', name: 'Ben' }, audience: 3, answering: null, mine: false, canDelete: false }, pinnedAt: '2026-11-09T00:00:00.000Z' } as Partial<Chat>)
-    const m = await mount(<MemoryRouter><ChatTitleMenu chat={c} title={c.title} onPin={() => {}} onNotify={() => {}} onRename={() => {}} onHide={() => {}} onLeave={() => {}} onDelete={() => {}} /></MemoryRouter>)
+    const m = await mount(<MemoryRouter><ChatTitleMenu chat={c} title={c.title} onNotify={() => {}} onRename={() => {}} onHide={() => {}} onLeave={() => {}} onDelete={() => {}} /></MemoryRouter>)
     try {
       await m.click('chat-menu')
       const ids = (m.container.ownerDocument!.body.querySelectorAll('[role="menuitem"]') as unknown as FakeElement[]).map((e) => e.getAttribute('data-testid'))
-      expect(ids.slice(0, 4)).toEqual(['chat-unpin', 'chat-notify', 'chat-copy-link', 'chat-rename'])
+      expect(ids.slice(0, 3)).toEqual(['chat-notify', 'chat-copy-link', 'chat-rename'])
       expect(ids.at(-1)).toBe('chat-delete')
     } finally {
       await m.unmount()
@@ -170,7 +170,7 @@ describe('the real builders give the one order', () => {
 
   test("a title menu's 알림 only in a group chat; a room's side chat keeps its Mute", async () => {
     const ids = async (c: Chat, p: { onNotify?: () => void; onMute?: () => void; linkInShare?: boolean }) => {
-      const m = await mount(<MemoryRouter><ChatTitleMenu chat={c} title={c.title} onPin={() => {}} {...p} /></MemoryRouter>)
+      const m = await mount(<MemoryRouter><ChatTitleMenu chat={c} title={c.title} onRename={() => {}} {...p} /></MemoryRouter>)
       try {
         await m.click('chat-menu')
         return (m.container.ownerDocument!.body.querySelectorAll('[role="menuitem"]') as unknown as FakeElement[]).map((e) => e.getAttribute('data-testid'))

@@ -157,14 +157,16 @@ describe('asked again while a read is on its way', () => {
 })
 
 describe('a visit after the first', () => {
-  test('the Projects page: the last list at once, no placeholder, one read behind it that brings what changed', async () => {
+  // a computer's Projects page says to pick one from the list beside it (UX picks 12-11): it waits for the first read
+  // (no line, nothing of a list yet), then has it at once on the next visit with one read behind it
+  test('the Projects page: the last list at once, one read behind it that brings what changed', async () => {
     let open!: () => void
     hold = new Promise((r) => (open = r))
     const first = await mount(<MemoryRouter><ProjectList /><DialogHost /></MemoryRouter>)
     try {
-      expect(skeleton(first)).toBe(true)
+      expect(all(first, 'projects-pick')).toBe(0)
       open()
-      await first.until(() => all(first, 'project-card') === 2, 'the cards')
+      await first.until(() => all(first, 'projects-pick') === 1, 'the line')
     } finally {
       await first.unmount()
     }
@@ -175,10 +177,9 @@ describe('a visit after the first', () => {
     const again = await mount(<MemoryRouter><ProjectList /><DialogHost /></MemoryRouter>)
     try {
       expect(skeleton(again)).toBe(false)
-      expect(all(again, 'project-card')).toBe(2)
+      expect(all(again, 'projects-pick')).toBe(1)
       release()
-      await again.until(() => all(again, 'project-card') === 3, 'the new card')
-      expect(skeleton(again)).toBe(false)
+      await again.until(() => useProjects.getState().managed?.length === 3, 'the new project')
       expect(count(MANAGE)).toBe(1)
     } finally {
       await again.unmount()
@@ -227,10 +228,10 @@ describe('a visit after the first', () => {
     hold = new Promise((r) => (release = r))
     const m = await mount(<MemoryRouter><ProjectList /><DialogHost /></MemoryRouter>)
     try {
-      expect(skeleton(m)).toBe(true)
-      expect(all(m, 'project-card')).toBe(0)
+      expect(all(m, 'projects-pick')).toBe(0)
+      expect(useProjects.getState().managed).toBeNull()
       release()
-      await m.until(() => all(m, 'project-card') === 2, 'the cards')
+      await m.until(() => all(m, 'projects-pick') === 1, 'the line')
     } finally {
       await m.unmount()
     }

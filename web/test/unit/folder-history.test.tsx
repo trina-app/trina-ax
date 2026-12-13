@@ -151,7 +151,9 @@ describe('restore and start again', () => {
     const m = await open()
     try {
       await m.click(await m.until(() => m.find('folder-history-restore'), 'Restore the folder to this point'))
-      expect(m.find('folder-history-restore')!.textContent).toContain(en('folderHistory.restoreAction'))
+      // the short word shown (owner 12-12: the sentences on one line), the whole action its accessible name
+      expect(m.find('folder-history-restore')!.textContent).toContain(en('folderHistory.restoreShort'))
+      expect(m.find('folder-history-restore')!.getAttribute('aria-label')).toBe(en('folderHistory.restoreAction'))
       await m.until(() => dialog(), 'the confirm')
       const box = [...document.body.querySelectorAll('[role="dialog"]')].at(-1)!.textContent
       expect(box).toContain(en('folderHistory.restoreBody'))

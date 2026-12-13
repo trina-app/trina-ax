@@ -17,8 +17,8 @@ test('an admin adds a tool with its recipe and token; its page tests it, replace
   const add = page.getByTestId('team-cli-add-page')
   // the list's search box does nothing here: not shown
   await expect(page.getByTestId('connector-search')).toHaveCount(0)
-  // vercel is never offered
-  await expect(add.getByTestId('team-cli-pick-item')).toHaveCount(3)
+  // the four shipped tools
+  await expect(add.getByTestId('team-cli-pick-item')).toHaveCount(4)
   await add.locator('[data-testid="team-cli-pick-item"][data-id="wrangler"]').click()
   await expect(add.getByTestId('team-cli-recipe')).toContainText('Workers Scripts Read')
   await expect(add.getByTestId('team-cli-recipe-link')).toHaveAttribute('href', /dash\.cloudflare\.com/)

@@ -200,11 +200,8 @@ test('a project in the trash leaves the list and the page\'s cards; 휴지통 at
     // not a row of any group (she made it and is one of its members: before, it stayed under 팀 프로젝트, QA TC-1060)
     await expect(list.getByTestId('projects-panel-row').filter({ hasText: 'Acme binned' })).toHaveCount(0)
     await expect(list.getByTestId('projects-panel-meta').filter({ hasText: t['chat.project.inTrash'] })).toHaveCount(0)
-    // nor a card on the page beside it
-    if (width >= 768) {
-      await expect(page.getByTestId('project-card').filter({ hasText: 'Acme live' })).toHaveCount(1)
-      await expect(page.getByTestId('project-card').filter({ hasText: 'Acme binned' })).toHaveCount(0)
-    }
+    // the page beside it has no cards (UX picks 12-11): one line
+    if (width >= 768) await expect(page.getByTestId('project-card')).toHaveCount(0)
     // one quiet 휴지통 row with the count, at the bottom
     const row = list.getByTestId('projects-trash-row')
     await expect(row).toContainText(t['projectsPanel.trash'])

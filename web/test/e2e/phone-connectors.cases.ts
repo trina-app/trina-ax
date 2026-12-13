@@ -136,12 +136,18 @@ export function connectorsCases() {
       await targets(page.getByTestId('integrations'))
     })
 
-    test('a + and "Add custom connector" show one line "connect on a computer" and Done, no form', async ({ page }) => {
+    test('Connect on a service\'s page and "Add custom connector" show one line "connect on a computer" and Done, no form', async ({ page }) => {
       await moreServices(page)
-      const add = page.locator('[data-testid="connector-card"][data-id="notion"]').getByTestId('connector-add')
-      const b = await box(add)
+      // a phone: Discover's tile has no + of its own; the whole tile opens the page, whose main button is Connect
+      // (docs/decisions/20261212-catalog-picker-grid.md)
+      const tile = page.locator('[data-testid="connector-card"][data-id="notion"]').getByTestId('connector-open')
+      await expect(page.locator('[data-testid="connector-card"][data-id="notion"]').getByTestId('connector-add')).toHaveCount(0)
+      const b = await box(tile)
       expect(b.height).toBeGreaterThanOrEqual(44)
       expect(b.width).toBeGreaterThanOrEqual(44)
+      await tile.tap()
+      const add = page.getByTestId('connector-connect')
+      expect((await box(add)).height).toBeGreaterThanOrEqual(44)
       await add.tap()
       // the sheet over Settings (Settings itself is a dialog too)
       const sheet = page.getByRole('dialog').filter({ has: page.getByTestId('integration-on-computer-done') })
@@ -150,6 +156,9 @@ export function connectorsCases() {
       await sheet.getByTestId('integration-on-computer-done').tap()
       await expect(sheet).toHaveCount(0)
 
+      // back to the list for "Add custom connector"
+      await page.goBack()
+      await expect(page.getByTestId('integration-add')).toBeVisible()
       await page.getByTestId('integration-add').tap()
       await expect(sheet.getByTestId('integration-on-computer')).toContainText(t['integrations.onComputerNew'])
       await expect(sheet.locator('input, textarea, select')).toHaveCount(0)
@@ -170,7 +179,7 @@ export function connectorsCases() {
       await targets(page.getByTestId('integrations'))
       await page.getByTestId('connector-search').fill('Drive')
       const card = page.locator('[data-testid="connector-card"][data-id="google-drive"]')
-      await card.getByTestId('connector-add').tap()
+      await card.getByTestId('connector-open').tap()
       await expect(page).toHaveURL(/\/connectors\/google-drive$/)
       const detail = page.getByTestId('drive-detail')
       await expect(detail.getByTestId('drive-on-computer')).toHaveText(tr('integrations.onComputer', { name: 'Google Drive' }))
@@ -237,11 +246,11 @@ export function connectorsCases() {
       expect(await sentToApp(page)).not.toContain('external-open')
     })
 
-    test('a Google app works the same: its + opens its page without Google; connected: Settings and Disconnect', async ({ page }) => {
+    test('a Google app works the same: its tile opens its page without Google; connected: Settings and Disconnect', async ({ page }) => {
       expect((await page.request.post('/__test/google-apps', { data: { app: 'gmail', client: 'app' } })).ok()).toBeTruthy()
       await signIn(page, BOB)
       await openConnectors(page)
-      await page.locator('[data-testid="connector-card"][data-id="gmail"]').getByTestId('connector-add').tap()
+      await page.locator('[data-testid="connector-card"][data-id="gmail"]').getByTestId('connector-open').tap()
       await expect(page).toHaveURL(/\/connectors\/gmail$/)
       const detail = page.getByTestId('gapp-detail')
       await expect(detail.getByTestId('gapp-on-computer')).toHaveText(tr('integrations.onComputer', { name: 'Gmail' }))

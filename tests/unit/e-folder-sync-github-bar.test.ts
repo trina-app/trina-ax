@@ -192,7 +192,10 @@ describe('"Switch back to normal sync"', () => {
     const key = `team/A/${PROJECT.id}`
     // not an admin (no canReset): nothing is asked or sent
     const store = (t as unknown as { github: GitHubFolders }).github
+    // the page's chip is told GitHub mode only for a GitHub-mode folder (docs/decisions/20261212-folder-chip-when-needed.md)
+    expect(t.chip().github).toBeUndefined()
     store.observe(key, folder, { id: 'set-1', repo: 'acme/site', mine: false, linker: 'Alice' })
+    expect(t.chip().github).toBe(true)
     await t.resetGitHub('team', 'A', http)
     expect(t.state().ask).toBeNull()
     expect(calls).toEqual([])
@@ -217,6 +220,7 @@ describe('"Switch back to normal sync"', () => {
     expect(deletes).toBe(2)
     expect(t.state().panel?.github).toBeUndefined()
     expect(github(userData).read(key, folder)).toBeNull()
+    expect(t.chip().github).toBeUndefined()
   })
 
   test('a lapsed sign-in is kept apart from a gone repository on this computer; the server\'s word is today\'s', () => {

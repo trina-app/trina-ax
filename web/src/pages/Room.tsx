@@ -624,12 +624,14 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
             channel, the people mark for everyone and a group DM), so a private channel reads as one at 390; it sits in
             the back button's empty right padding (taps go through to it). A DM has none there: its picture is on the
             person's messages and the name is enough */}
-        {room && (
-          <span className="flex shrink-0 max-md:hidden">
+        {/* (a project's room: no folder mark here; it did nothing on a tap, and 프로젝트 열기 at the right goes to the
+            project: docs/decisions/20261212-ux-cuts-places.md) */}
+        {room && !room.project?.room && (
+          <span className="flex shrink-0 max-md:hidden" data-testid="room-header-mark">
             <RoomIcon room={room} size={24} />
           </span>
         )}
-        {room && room.kind !== 'dm' && (
+        {room && room.kind !== 'dm' && !room.project?.room && (
           <span className="pointer-events-none -ml-1.5 flex shrink-0 md:hidden" data-testid="room-header-icon">
             <RoomIcon room={room} size={16} />
           </span>
@@ -738,7 +740,7 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
       {room && askHint.show && !noSideChat && <RoomAskHint onAsk={() => setSideOpen(true)} onClose={askHint.seen} />}
       <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={scroller} onScroll={onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto" data-testid="room-scroller">
-        <div ref={content} className="mx-auto max-w-[780px] px-4 pt-2 pb-6">
+        <div ref={content} className="mx-auto max-w-(--chat-col) px-4 pt-2 pb-6">
           {timeline?.loading && messages.length > 0 && !timeline.error && <Loader2 size={16} className="mx-auto my-2 animate-spin text-faint" aria-label={t('common.loading')} />}
           {timeline?.loading && !messages.length && !timeline.error && <Skeleton lines={5} className="pt-4" />}
           {!!timeline?.error && !notFound && (

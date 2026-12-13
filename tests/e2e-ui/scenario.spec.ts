@@ -584,7 +584,7 @@ test('step 7: a 200 MB file goes up in chunks through the relay and comes back i
     await row.hover()
     await row.getByTestId('file-menu').click()
     const dl = page.waitForEvent('download', { timeout: 60_000 })
-    await page.getByRole('menuitem', { name: '내려받기' }).click()
+    await page.getByRole('menuitem', { name: '다운로드', exact: true }).click()
     const d = await dl
     const out = path.join(WORK, 'downloaded.bin')
     await d.saveAs(out)

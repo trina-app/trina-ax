@@ -1,5 +1,5 @@
-// Connectors' "Add to a conversation" (docs/decisions/20261116-connector-card-room-apps.md, QA TC-3515): under
-// the row of a listed service that also has a conversation app (shared ROOM_APP_FOR_CATALOG: Sentry, Notion, Stripe,
+// Connectors' "Add to a conversation" (docs/decisions/20261116-connector-card-room-apps.md, QA TC-3515): on the page
+// of a listed service not connected yet (Discover's tiles carry no second line), and under the row that also has a conversation app (shared ROOM_APP_FOR_CATALOG: Sentry, Notion, Stripe,
 // Atlassian's Jira), one text action. It opens a picker of the conversations where this person may add apps (the
 // server's rule, Room.canManageApps: store/roomApps.ts mayManageApps); picking one opens that conversation with the
 // service's Add an app guide (?apps=add:<service>, pages/Room.tsx). Nothing is added until the guide's Copy, as from
@@ -17,7 +17,8 @@ import { RoomIcon, useRoomTitle } from '../rooms/RoomIcon'
 import { Modal, Skeleton, TextAction } from '../ui'
 
 /** The line under a connector's row, or nothing for a service without a conversation app (or a guest, who adds none). */
-export function RoomAppEntry({ catalogId }: { catalogId: string | null | undefined }) {
+/** `inline`: on a service's page (ConnectionPage.tsx ListedServicePage), not tucked under a list's row */
+export function RoomAppEntry({ catalogId, inline }: { catalogId: string | null | undefined; inline?: boolean }) {
   const t = useT()
   const me = useMe()
   const service = catalogId ? roomAppForCatalog(catalogId) : null
@@ -39,7 +40,7 @@ export function RoomAppEntry({ catalogId }: { catalogId: string | null | undefin
   // the dialog was asked for before the list came in, and there is nothing to pick: the line instead
   const empty = open && loaded && !mine.length
   return (
-    <div className="-mt-1.5 pb-2 pl-13 text-xs" data-testid="connector-room-app" data-service={service}>
+    <div className={inline ? 'text-sm' : '-mt-1.5 pb-2 pl-13 text-xs'} data-testid="connector-room-app" data-service={service}>
       <TextAction onClick={press} aria-label={`${t('connectors.roomApp')}: ${app}`} data-testid="connector-room-app-open">{t('connectors.roomApp')}</TextAction>
       {/* the button and the list by the names they have on screen (QA 12-11: it said 새 대화, the button 새 메시지) */}
       {(none || empty) && <p role="status" className="mt-0.5 text-muted" data-testid="connector-room-app-none">{t('connectors.roomAppNone', { button: t('rooms.newChat'), place: t('tabs.chats') })}</p>}

@@ -244,15 +244,17 @@ for (const touch of [true, false])
     await expect(page.getByTestId('new-folder-button')).toHaveCount(0)
   })
 
-  test('Settings: Profile\'s theme, language and text size, Usage\'s period and the team\'s usage link', async ({ page }) => {
+  test('Settings: 화면\'s theme and text size, Profile\'s language, Usage\'s period and the team\'s usage link', async ({ page }) => {
     await signIn(page)
-    await page.goto('/settings/profile')
+    // the theme and the text size are 화면's (docs/decisions/20261211-settings-groups-appearance.md)
+    await page.goto('/settings/appearance')
     await expect(page.getByTestId('text-size')).toBeAttached()
-    // the theme's three; the language is one row with a sheet since ab0b0abd2 / 59971c01e (owner 2026-11-16), no longer
-    // a row of radios
+    // the theme's three cards
     await expectTargets(page, '[role="radiogroup"] [role="radio"]', 3)
-    await expectTargets(page, 'button[data-testid="profile-locale"]')
     await expectTargets(page, '[data-testid="text-size"]')
+    // the language is one row with a sheet since ab0b0abd2 / 59971c01e (owner 2026-11-16), no longer a row of radios
+    await page.goto('/settings/profile')
+    await expectTargets(page, 'button[data-testid="profile-locale"]')
     await page.goto('/settings/usage')
     await expect(page.getByTestId('my-usage-team-link')).toBeAttached()
     await expectTargets(page, '[data-testid="my-usage-period"], [data-testid="my-usage-team-link"]', 2)

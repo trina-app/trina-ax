@@ -264,12 +264,12 @@ test('Esc for a menu opened during a clicked recording closes the menu and leave
 
 test('while the job runs its own label shows (a first recording downloads the speech model), the box read-only and focused', async ({ page }) => {
   await reset(page)
-  await page.request.post('/__test/transcribe-progress', { data: { message: '음성 인식 모델 내려받는 중 (488 MB, 처음 한 번만)', progress: 0.25, ms: 2500 } })
+  await page.request.post('/__test/transcribe-progress', { data: { message: '음성 인식 모델 다운로드 중 (488 MB, 처음 한 번만)', progress: 0.25, ms: 2500 } })
   await signIn(page)
   const box = page.getByTestId('composer-input')
   await box.click()
   await holdSpace(page)
-  await expect(box).toHaveAttribute('placeholder', '음성 인식 모델 내려받는 중 (488 MB, 처음 한 번만) · 25%')
+  await expect(box).toHaveAttribute('placeholder', '음성 인식 모델 다운로드 중 (488 MB, 처음 한 번만) · 25%')
   await expect(box).toHaveAttribute('readonly', '')
   await expect(box).toHaveAttribute('aria-busy', 'true')
   await expect(box).toBeFocused()
@@ -279,7 +279,7 @@ test('while the job runs its own label shows (a first recording downloads the sp
   // a box with text: the label shows over it
   await box.fill('회의 메모')
   await holdSpace(page)
-  await expect(page.getByTestId('voice-progress')).toHaveText('음성 인식 모델 내려받는 중 (488 MB, 처음 한 번만) · 25%')
+  await expect(page.getByTestId('voice-progress')).toHaveText('음성 인식 모델 다운로드 중 (488 MB, 처음 한 번만) · 25%')
   await expect(box).toHaveValue('회의 메모 받아쓴 문장입니다')
   await expect(page.getByTestId('voice-progress')).toHaveCount(0)
 })

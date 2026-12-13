@@ -1,6 +1,7 @@
 // Leaving a team project (docs/DECISIONS.md "Leaving a project"; QA TC-1020; components/LeaveProject.tsx), rendered and
 // clicked:
-// - the card's "…" offers "Leave project" to a member (Project.leave 'yes'); the last person sees it off, with what to
+// - a project row's "···" in the 프로젝트 list (components/panels/ProjectsPanel.tsx; the page's cards had it until the UX
+//   picks of 12-11) offers "Leave project" to a member (Project.leave 'yes'); the last person sees it off, with what to
 //   do instead beside it; a personal project, or one I am not in, has none;
 // - one confirm in plain words, then POST …/leave: the card goes, my private chats there become my own chats, a toast;
 //   cancelling sends nothing;
@@ -10,7 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:tes
 import { MemoryRouter } from 'react-router-dom'
 import type { Chat, Project, ProjectAccess } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
-import { ProjectList } from '../../src/pages/Projects'
+import { ProjectsList } from '../../src/components/panels/ProjectsPanel'
 import { ProjectMembersDialog } from '../../src/components/ProjectMembersDialog'
 import { DialogHost } from '../../src/components/ui'
 import { useChats } from '../../src/store/chats'
@@ -35,6 +36,8 @@ const localeBefore = useLocaleStore.getState().locale
 const sessionBefore = useSession.getState().status
 beforeAll(() => {
   installDom()
+  // the list beside the page reads the signed-in person
+  useSession.setState({ status: { kind: 'signed-in', me: { user: { id: 'mia', name: 'Mia', role: 'member' }, groups: [], team: { name: 'Acme', defaultLocale: 'en' }, server: { version: '0', dev: false } } } } as never)
   useLocaleStore.setState({ locale: 'en' })
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const key = `${init?.method ?? 'GET'} ${String(input).split('?')[0]}`
@@ -61,36 +64,37 @@ beforeEach(() => {
   usePeople.getState().reset()
 })
 
-const cards = (m: Mounted) => [...m.container.querySelectorAll('[data-testid="project-card"]')] as unknown as FakeElement[]
+const cards = (m: Mounted) => [...m.container.querySelectorAll('[data-testid="projects-panel-row"]')] as unknown as FakeElement[]
 const card = (m: Mounted, name: string) => {
   const c = cards(m).find((x) => x.textContent?.includes(name))
   if (!c) throw new Error(`no card ${name} in ${m.html()}`)
-  return c
+  // the row's link and its "···" are in one <li>
+  return (c.closest('li') ?? c) as FakeElement
 }
 const within = (el: FakeElement, testId: string) => el.querySelector(`[data-testid="${testId}"]`) as FakeElement | null
 async function open(m: Mounted, name: string) {
-  await m.click(within(card(m, name), 'project-card-menu')!)
+  await m.click(within(card(m, name), 'projects-panel-menu')!)
   return ([...card(m, name).querySelectorAll('[role="menuitem"]')] as unknown as FakeElement[]).map((e) => e.getAttribute('data-testid'))
 }
-const page = () => mount(<MemoryRouter><ProjectList /><DialogHost /></MemoryRouter>)
+const page = () => mount(<MemoryRouter><ProjectsList /><DialogHost /></MemoryRouter>)
 
-describe('Leave project on a card', () => {
+describe('Leave project on a project row', () => {
   test('for a member; off with the reason for the last person; none on a personal project', async () => {
     const m = await page()
     try {
       await m.until(() => cards(m).length === 3, 'the cards')
-      expect(await open(m, 'Acme team')).toContain('project-card-leave')
-      const item = within(card(m, 'Acme team'), 'project-card-leave')!
+      expect(await open(m, 'Acme team')).toContain('projects-panel-leave')
+      const item = within(card(m, 'Acme team'), 'projects-panel-leave')!
       expect(item.textContent?.trim()).toBe(en('projects.leave'))
       expect(en('projects.leave')).toBe('Leave project') // no trailing "…" (house rule)
       expect(item.hasAttribute('disabled')).toBe(false)
-      await m.click(within(card(m, 'Acme team'), 'project-card-menu')!)
-      expect(await open(m, 'Acme alone')).toContain('project-card-leave')
-      const off = within(card(m, 'Acme alone'), 'project-card-leave')!
+      await m.click(within(card(m, 'Acme team'), 'projects-panel-menu')!)
+      expect(await open(m, 'Acme alone')).toContain('projects-panel-leave')
+      const off = within(card(m, 'Acme alone'), 'projects-panel-leave')!
       expect(off.hasAttribute('disabled')).toBe(true)
       expect(off.textContent).toContain(en('projects.leaveLast'))
-      await m.click(within(card(m, 'Acme alone'), 'project-card-menu')!)
-      expect(await open(m, 'Notes')).not.toContain('project-card-leave')
+      await m.click(within(card(m, 'Acme alone'), 'projects-panel-menu')!)
+      expect(await open(m, 'Notes')).not.toContain('projects-panel-leave')
     } finally {
       await m.unmount()
     }
@@ -102,7 +106,7 @@ describe('Leave project on a card', () => {
     try {
       await m.until(() => cards(m).length === 3, 'the cards')
       await open(m, 'Acme team')
-      await m.click(within(card(m, 'Acme team'), 'project-card-leave')!)
+      await m.click(within(card(m, 'Acme team'), 'projects-panel-leave')!)
       const dialog = await m.until(() => m.container.ownerDocument!.body.querySelector('[role="dialog"]'), 'the confirm')
       expect(dialog.textContent).toContain(en('projects.leaveTitle', { name: 'Acme team' }))
       expect(dialog.textContent).toContain(en('projects.leaveBody'))
@@ -111,7 +115,7 @@ describe('Leave project on a card', () => {
       await m.settle(50)
       expect(calls).not.toContain(`POST /api/projects/${TEAM}/leave`)
       await open(m, 'Acme team')
-      await m.click(within(card(m, 'Acme team'), 'project-card-leave')!)
+      await m.click(within(card(m, 'Acme team'), 'projects-panel-leave')!)
       await m.until(() => m.find('dialog-confirm'), 'the confirm again')
       await m.click('dialog-confirm')
       await m.until(() => cards(m).length === 2, 'the card gone')

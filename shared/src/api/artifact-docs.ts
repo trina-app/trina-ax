@@ -94,6 +94,9 @@ export const ArtifactDocCard = z.object({
   version: z.number().int().min(1),
   /** the answer that made or changed it */
   messageId: z.string().nullable(),
+  /** its file in Drive now (team-relative, e.g. users/<me>/Artifacts/Plan.tslides): the card's folder words, and the
+   * answer's "파일 N개 저장" leaves out a file that has its card (an older server: absent) */
+  path: z.string().optional(),
 })
 export type ArtifactDocCard = z.infer<typeof ArtifactDocCard>
 

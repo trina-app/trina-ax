@@ -47,6 +47,8 @@ test('the account menu opens above the profile line (beside the rail\'s photo), 
   // the theme is chosen in Settings (one place), not in this menu
   await openSettings(page)
   const dialog = page.getByRole('dialog', { name: t['settings.title'] })
+  // in 화면 (docs/decisions/20261211-settings-groups-appearance.md)
+  await dialog.getByRole('link', { name: t['settings.appearance'] }).click()
   const themes = dialog.getByRole('radiogroup', { name: t['settings.theme'] })
   await themes.getByRole('radio', { name: t['settings.theme.dark'] }).click()
   await expect(page.locator('html')).toHaveClass(/dark/)
@@ -56,6 +58,8 @@ test('the account menu opens above the profile line (beside the rail\'s photo), 
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
   await button.click()
+  // after its open animation (a frame of it is see-through, which axe reads as low contrast)
+  await page.getByRole('menu').evaluate((el) => Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)))
   await audit(page, 'account menu')
   await page.keyboard.press('Escape')
   // Usage is the person's own usage, in Settings (everyone's is Admin > Usage)
@@ -73,7 +77,7 @@ test('Settings opens as a dialog over the page, keeps the keyboard inside, and E
   const dialog = page.getByRole('dialog', { name: t['settings.title'] })
   await expect(dialog).toBeVisible()
   // the page it was opened from stays under it
-  await expect(page.getByTestId('project-new')).toBeAttached()
+  await expect(page.getByTestId('projects-page')).toBeAttached()
   await expect(dialog.getByRole('heading', { name: t['settings.profile'] })).toBeVisible()
   // the keyboard stays in the dialog
   for (let i = 0; i < 25; i++) {
@@ -139,7 +143,8 @@ test('on a phone Settings is the 나 tab: the list first with my photo row on to
   await expect(dialog.getByTestId('settings-group-advanced').getByRole('link')).toHaveCount(3)
   // Connectors is a section of Settings (QA TC-400), in the main list; the drawer has none
   await expect(menu.getByRole('link', { name: t['integrations.title'], exact: true })).toHaveCount(1)
-  await expect(dialog.getByTestId('settings-group-main').getByRole('link').nth(2)).toHaveAttribute('href', '/settings/connectors')
+  // (화면, 보안·기기 and 알림 before it: the profile is the photo row on top)
+  await expect(dialog.getByTestId('settings-group-main').getByRole('link').nth(3)).toHaveAttribute('href', '/settings/connectors')
   await audit(page, 'settings list at phone width')
   // the tab bar is the way out
   await tabButton(page, 'chats').click()
@@ -165,7 +170,7 @@ test('on a wide window a page\'s column is centred beside the sidebar; on a phon
   for (const path of ['/skills', '/projects']) {
     await page.setViewportSize({ width: 1800, height: 900 })
     await page.goto(path)
-    const column = page.locator(path === '/skills' ? '[data-testid="skills-header"]' : '[data-sticky-header] > div').first()
+    const column = page.locator(path === '/skills' ? '[data-testid="skills-header"]' : '[data-testid="projects-page"] > div').first()
     await expect(column).toBeVisible()
     const main = (await page.locator('#main').boundingBox())!
     const c = (await column.boundingBox())!

@@ -1,6 +1,6 @@
 // A Hangul preview that failed offers [다시 시도] only where asking again can help (QA TC-265 FILES-23). With no HWP
 // renderer on the server (/api/files/hwp-preview → 503 {reason:'engine'}) the panel said "이 서버에서는 한글 미리보기를
-// 쓸 수 없어요. 원본을 내려받아 주세요." and still showed [다시 시도]: now only the download. A timeout, a busy queue and a
+// 쓸 수 없어요. 원본을 다운로드해 주세요." and still showed [다시 시도]: now only the download. A timeout, a busy queue and a
 // request that never got the server's answer keep it. The same viewer draws a room file's pages (FileBody), so the
 // room's file viewer behaves the same.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
@@ -52,7 +52,7 @@ describe('the panel of a failed Hangul preview', () => {
       const m = await mount(<HwpView source={source} download={() => {}} />)
       try {
         await m.until(() => !!m.find('preview-unsupported'), 'the notice')
-        expect(text(m)).toContain('이 서버에서는 한글 미리보기를 쓸 수 없어요. 원본을 내려받아 주세요.')
+        expect(text(m)).toContain('이 서버에서는 한글 미리보기를 쓸 수 없어요. 원본을 다운로드해 주세요.')
         expect(m.find('preview-unsupported-download')).not.toBeNull()
         expect(m.find('preview-unsupported-retry')).toBeNull()
         expect(text(m)).not.toContain('다시 시도')

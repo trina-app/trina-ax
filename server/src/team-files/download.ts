@@ -79,10 +79,15 @@ const LEND_LATE_MS = 1_000
 let lent = 0
 /** descriptors lent to sendfile bodies and not closed yet (tests) */
 export const lentDescriptors = () => lent
+let lends = 0
+/** descriptors ever lent to sendfile bodies; only goes up (tests: what a piece of code lent, whatever earlier lends
+ * from other tests in the same process are given back meanwhile) */
+export const lendsMade = () => lends
 
 /** A Bun.file of the open file itself (not of its name), for a body Bun must open on its own. Takes the descriptor. */
 function lend(fd: number): Blob {
   lent++
+  lends++
   // Bun opens the body's file some time after the route answers (later under TLS than over plain HTTP). A timer that
   // fires late means the event loop stood still, maybe before Bun got to it: then wait another LEND_MS, never close.
   const arm = () => {

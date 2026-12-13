@@ -273,12 +273,15 @@ test('Admin: Add picks an app from Discover, or a custom app last', async ({ pag
   const dialog = page.getByRole('dialog')
   const list = dialog.getByTestId('integration-pick')
   await expect(list.getByTestId('integration-pick-notion').locator('img')).toHaveAttribute('src', '/icons/connectors/notion.svg')
-  await expect(list.locator('li').last()).toContainText('직접 추가 (주소 입력)')
+  // the custom app: a row under the grid, always in sight (not a tile)
+  await expect(list.getByTestId('integration-pick-custom')).toContainText('직접 추가 (주소 입력)')
+  await expect(list.getByTestId('integration-pick-custom')).toBeInViewport()
   // the apps with a setup of their own lead the list (Google Drive first), never a Google address under a custom app
   await expect(list.locator('li').first().getByRole('button')).toHaveAttribute('data-testid', 'integration-pick-google-drive')
   await expect(dialog.getByTestId('integration-pick-search')).toBeFocused()
   await dialog.getByTestId('integration-pick-search').fill('noti')
-  await expect(list.locator('li')).toHaveCount(2)
+  await expect(list.locator('li')).toHaveCount(1)
+  await expect(list.getByTestId('integration-pick-custom')).toBeVisible()
   await expect(dialog.getByTestId('integration-pick-count')).toHaveText('앱 1개')
   // by keyboard: picking moves the keyboard to the dialog (it reads "Notion 추가"), and Tab stays inside it
   await dialog.getByTestId('integration-pick-notion').focus()

@@ -24,7 +24,7 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
   test.describe(`at ${vp.name} px`, () => {
     test.use(vp.use)
 
-    test("an AI chat's title menu: pin, copy link, rename, move, delete; delete in the danger style", async ({ page }) => {
+    test("an AI chat's title menu: copy link, rename, move, delete; delete in the danger style", async ({ page }) => {
       await reset(page)
       await signIn(page)
       const r = await post(page, '/api/chats', { title: '분기 예산 정리' })
@@ -32,9 +32,9 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       const { id } = (await r.json()) as { id: string }
       await page.goto(`/c/${id}`)
       await page.getByTestId('chat-menu').click()
-      await expect(item(page, 'chat-pin')).toBeVisible()
-      expect(await menuIds(page)).toEqual(['chat-pin', 'chat-copy-link', 'chat-rename', 'chat-project-move', 'chat-delete'])
-      await expect(item(page, 'chat-pin')).toHaveText(t['chat.pin'])
+      // (no 상단에 고정: pinning is the chat list's, docs/decisions/20261212-ux-cuts-chat.md)
+      await expect(item(page, 'chat-copy-link')).toBeVisible()
+      expect(await menuIds(page)).toEqual(['chat-copy-link', 'chat-rename', 'chat-project-move', 'chat-delete'])
       await expect(item(page, 'chat-copy-link')).toHaveText(t['rooms.menu.copyLink'])
       await expect(item(page, 'chat-rename')).toHaveText(t['chat.rename'])
       await expect(item(page, 'chat-delete')).toHaveClass(/text-danger/)
@@ -95,11 +95,12 @@ test.describe('at 1440 px', () => {
     await signIn(page)
     expect((await post(page, '/api/projects', { name: 'Acme 영업', scope: 'team', participants: [{ subjectType: 'user', subjectId: 'bob' }] })).status()).toBe(201)
     await page.goto('/projects')
-    const card = page.getByTestId('project-card').filter({ has: page.getByRole('link', { name: /^Acme 영업/ }) })
+    // the list beside the page (the page has no cards since the UX picks of 12-11): the same menu hook
+    const card = page.locator('li').filter({ has: page.getByTestId('projects-panel-row').filter({ hasText: 'Acme 영업' }) })
     await card.hover()
-    await card.getByTestId('project-card-menu').click()
-    await expect(item(page, 'project-card-copy-link')).toBeVisible()
-    expect(await menuIds(page)).toEqual(['project-card-copy-link', 'project-card-rename', 'project-card-members', 'project-card-leave', 'project-card-delete'])
-    await expect(item(page, 'project-card-leave')).toHaveClass(/text-danger/)
+    await card.getByTestId('projects-panel-menu').click()
+    await expect(item(page, 'projects-panel-copy-link')).toBeVisible()
+    expect((await menuIds(page)).filter((x) => x !== 'projects-panel-room')).toEqual(['projects-panel-copy-link', 'projects-panel-rename', 'projects-panel-members', 'projects-panel-leave', 'projects-panel-delete'])
+    await expect(item(page, 'projects-panel-leave')).toHaveClass(/text-danger/)
   })
 })

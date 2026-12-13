@@ -163,6 +163,8 @@ function FilesPlaces({ phone = false }: { phone?: boolean }) {
         <PanelSection
           id="files-panel-team"
           foldKey="files:team"
+          // a phone: no ▸, always open; its label is the row to the team folder ("팀 폴더 ›")
+          foldable={!phone}
           label={t('filesPanel.team')}
           count={team.length + inTeam.length}
           labelTestId="files-panel-label"

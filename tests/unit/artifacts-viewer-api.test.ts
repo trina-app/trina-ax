@@ -258,7 +258,8 @@ describe('the chat\'s answer cards', () => {
   test('the chat\'s person sees the artifacts its turns saved, with the answer they belong to', async () => {
     const r = await get(`/api/chats/${chatA}/artifact-docs`, 'alice')
     expect(r.status).toBe(200)
-    expect(r.body.items).toEqual([{ id: mine, title: '주간 영업 보고', kind: 'slides', version: 2, messageId: 'msg-a1' }])
+    // with its file's path (the card's folder words; the answer's file note leaves out a file with its card)
+    expect(r.body.items).toEqual([{ id: mine, title: '주간 영업 보고', kind: 'slides', version: 2, messageId: 'msg-a1', path: expect.stringMatching(/^users\/[^/]+\/Artifacts\/주간 영업 보고\.tslides$/) }])
   })
   test('someone else\'s chat: the 404 of a missing chat', async () => {
     expect((await get(`/api/chats/${chatA}/artifact-docs`, 'bob')).status).toBe(404)

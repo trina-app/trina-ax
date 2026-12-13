@@ -47,6 +47,8 @@ import { desktop, isDesktop, usePaneState } from '../lib/desktop'
 import { FolderChip } from '../components/chat/FolderChip'
 import { HereFaces, useChatHere, useWorkCardFolded, WorkCardButton, WorkCardFloat, WorkFilesSheet, type WorkCardData } from '../components/chat/WorkCard'
 import { visibleComments, WORK_FILES_MAX, workCardRoom, workCardShows, workComments, workFiles, workFolder, type WorkMessage } from '../lib/workCard'
+import { chatColumnPx, rootFontPx } from '../lib/chatWidth'
+import { useTextSize } from '../lib/textSize'
 import { rememberChat } from '../lib/teamAttach'
 import { readDraft } from '../lib/localData'
 import { fromWire } from '../lib/roomRefs'
@@ -231,6 +233,8 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   const [olderBusy, setOlderBusy] = useState(false)
   // the reader scrolled up far from the newest message: a round button above the box takes them back (QA AP-043)
   const [away, setAway] = useState(false)
+  // the header's rule shows only once the conversation is scrolled under it (docs/decisions/20261211-ui-polish-composer.md)
+  const [scrolled, setScrolled] = useState(false)
   useEffect(() => { setAway(false) }, [chatId])
   const models = useEngines((s) => s.models)
   const engines = useEngines((s) => s.engines)
@@ -279,10 +283,14 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   // them again (phone review 12-11)
   const closeComments = () => {
     setCommentsFor(null)
+    setAllComments(false)
     setCommentWrite(false)
     if (focusPeople) navigate(`/c/${chatId}${location.search}${location.hash}`, { replace: true })
   }
+  // "이 채팅의 댓글": the right column on a computer (an answer's comments picked there open over it, with ← back to it),
+  // the bottom sheet on a phone
   const [allComments, setAllComments] = useState(false)
+  const openAllComments = () => { setCommentsFor(null); setCommentWrite(false); setAllComments(true) }
   useEffect(() => { setCommentsFor(null); setAllComments(false) }, [chatId])
   const peopleView = usePeopleMessages((s) => s.byChat[chatId]) ?? EMPTY_PEOPLE
   // the comments on the chat itself (no answer under them)
@@ -647,17 +655,18 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   const [workFolded, setWorkFolded] = useWorkCardFolded()
   // a comment picked in "이 채팅의 댓글" or the work card: its answer in sight and its comments open
   const openCommentsAt = (answerId: string | null) => {
-    setAllComments(false)
+    // (a computer keeps the list under it: the comments' ← goes back to it)
+    if (phone) setAllComments(false)
     openComments(answerId ?? 'chat')
     if (answerId) requestAnimationFrame(() => { const el = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(answerId)}"]`); if (el) { stick.current = false; el.scrollIntoView({ block: 'center' }); flash(el) } })
   }
-  const commentActs = useRef({ mentionedOf, openCommentsAt })
-  commentActs.current = { mentionedOf, openCommentsAt }
+  const commentActs = useRef({ mentionedOf, openCommentsAt, openAllComments })
+  commentActs.current = { mentionedOf, openCommentsAt, openAllComments }
   // the work card's 댓글 (a shared chat): the list "이 채팅의 댓글" reads, live with it; unread as the comment lines say
   const workCommentData = useMemo<WorkCardData['comments']>(() => {
     if (!groupView) return undefined
     const w = workComments(visibleComments(peopleView.items, withheldAnswers(messages)), me.user.id, (id) => { const m = messages.find((x) => x.id === id); return m ? commentSummaryOf(m)?.unread ?? 0 : 0 })
-    return { ...w, mentionedOf: (ids) => commentActs.current.mentionedOf(ids), onOpen: (id) => commentActs.current.openCommentsAt(id), onAll: () => setAllComments(true) }
+    return { ...w, mentionedOf: (ids) => commentActs.current.mentionedOf(ids), onOpen: (id) => commentActs.current.openCommentsAt(id), onAll: () => commentActs.current.openAllComments() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groupView, peopleView.items, messages, liveComments, commentsFor, me.user.id])
   // every file of the chat (a phone's ⋯ "이 채팅의 파일 (N)" and its sheet), the card the newest WORK_FILES_MAX of them;
@@ -672,7 +681,9 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
   const [filesSheet, setFilesSheet] = useState(false)
   // (the card: the newest files, how many there are in all, and "모두 보기" opening the whole list when there are more)
   const workData = useMemo<WorkCardData | null>(() => (workAll && workCardShows(workAll.files.length, workAll.comments?.count ?? 0) ? { ...workAll, files: workAll.files.slice(0, WORK_FILES_MAX), fileCount: workAll.files.length, onAllFiles: () => setFilesSheet(true) } : null), [workAll])
-  const workRoom = workCardRoom(areaW)
+  // the message column as wide as the person's chat width at their text size (lib/chatWidth.ts)
+  useTextSize()
+  const workRoom = workCardRoom(areaW, chatColumnPx(me.user.prefs.chatWidth ?? 'default', rootFontPx()))
   const workCanFloat = workRoom.floats && !threadRoot && !phone
   const workFloating = !!workData && workCanFloat && !workFolded
   const workShift = workFloating ? workRoom.shift : 0
@@ -781,6 +792,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     const el = scroller.current
     if (!el) return
     list.onScroll()
+    setScrolled(el.scrollTop > 0)
     const far = farFromBottom(el)
     setAway(far)
     // back at the end: "Back to latest" and "Trina answered" have done their part
@@ -1236,7 +1248,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
           header never had one; ✦ in a header is a room's side chat (docs/decisions/20261118-phone-trina-button-in-ai-chats.md). */}
       {/* 48px, one line (a phone shows no "Shared by" line: its people icon opens who sees it, whose list says who started
           it; QA 12-11 the line ran into the first message) */}
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4 max-md:gap-1 max-md:px-1" data-testid="chat-bar">
+      <div className={clsx('flex h-12 shrink-0 items-center gap-2 border-b px-4 transition-colors duration-150 max-md:gap-1 max-md:px-1', scrolled ? 'border-line' : 'border-transparent')} data-testid="chat-bar" data-scrolled={scrolled || undefined}>
         <Tooltip label={t('tabs.back')}>
           <Link to="/" replace onClick={backLink} aria-label={t('tabs.back')} className="inline-flex items-center justify-center rounded-md p-3 text-muted hover:bg-hover hover:text-ink md:hidden" data-testid="chat-back">
             <ChevronLeft size={20} aria-hidden />
@@ -1253,18 +1265,20 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
               title={title}
               project={phone && crumbProject ? { name: crumbProject.name, onOpen: () => navigate(`/projects/${crumbProject.id}`) } : undefined}
               {...(phoneGroup ? { more: { request: moreAsk, back: () => document.querySelector<HTMLElement>('[data-testid="chat-more"]')?.focus() } } : {})}
-              // a phone's group chat: what the row's icons did, in its ⋯
-              whoSees={phoneGroup && openWho ? { label: shared!.audienceHidden ? t('chat.share.withAccess') : t('chat.whoSeesMenu', { n: shared!.audience }), onOpen: openWho } : undefined}
+              // a phone's group chat: its project's room in its ⋯ (who sees it: the header's faces; without faces to tap,
+              // a server where every chat is confidential, "볼 수 있는 사람" here)
+              whoSees={phoneGroup && openWho && !stack ? { label: shared!.audienceHidden ? t('chat.share.withAccess') : t('chat.whoSeesMenu', { n: shared!.audience }), onOpen: openWho } : undefined}
               onRoom={phoneGroup && projectRoom.on ? () => void projectRoom.open() : undefined}
-              // a chat I shared with people: "Copy link" is in its Share dialog (one place for it)
-              linkInShare={!!shared && shareKind === 'people'}
-              // 상단에 고정 / 고정 해제, as the row's "···" (anyone who sees the chat; the server checks it)
-              onPin={() => void actions.togglePin(chat, setChat)}
+              // a chat shared with people (mine or one I only see): the header's faces open its who-sees dialog, and
+              // "Copy link" is there (one place for it); a project chat's faces open its members, so it stays in ⋯.
+              // No pin here: the chat list's ··· and long press have it (docs/decisions/20261212-ux-cuts-chat.md)
+              // (only where the header has a way to that dialog: a phone's group chat shows no faces when none were read)
+              linkInShare={people && !!openWho && !(phoneGroup && !stack)}
               // after the title menu has closed and given the keyboard back (a menu opened in the same moment closes with it)
               // (only a group chat; a room's side chat keeps its Mute)
               onNotify={groupView ? () => requestAnimationFrame(() => setNotifyAsk((n) => n + 1)) : undefined}
               // a shared chat: "이 채팅의 댓글", every comment by answer (docs/decisions/20261211-comments-under-answers.md)
-              onComments={groupView ? () => setAllComments(true) : undefined}
+              onComments={groupView ? openAllComments : undefined}
               // a phone's group chat has no work card: its ⋯ says how many comments and files, the files as a sheet (none:
               // no entry, never "(0)"). Any other chat on a phone has the header's work card button for its files
               // (review of #1406: no second way to the same list)
@@ -1304,6 +1318,10 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
           {sharedBy && !phone && <SharedByLine by={sharedBy} />}
         </div>
         </div>
+        {/* the chat's folder on this computer, only while it matters (docs/decisions/20261212-folder-chip-when-needed.md;
+            the desktop app's own folder panel opens under it). First of the header's controls: the title gives way when it
+            appears, so the buttons after it do not move */}
+        {chat && !chat.deletedAt && isDesktop() && <FolderChip compact={phone} />}
         {/* a chat of a team project: the project's chat room, one tap away (docs/decisions/20261120-project-is-room.md D5;
             a phone: its icon, a dot while something is unread) */}
         {chat && !chat.deletedAt && !phoneGroup && <ProjectRoomButton project={project} look={phone ? 'icon' : 'button'} testId="chat-project-room" />}
@@ -1313,8 +1331,6 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
             {...(shareKind === 'room' && !shared ? { label: t('chat.roomShare.button') } : {})}
             extra={latestMine ? <Button size="sm" variant="ghost" onClick={() => setSendingLatest({ id: latestMine.id, content: latestMine.content })} className="shrink-0 pointer-coarse:min-h-11" data-testid="chat-send-latest">{t('chat.shareToRoom')}</Button> : undefined} />
         )}
-        {/* the chat's folder on this computer (the desktop app's own folder panel opens under it) */}
-        {chat && !chat.deletedAt && isDesktop() && <FolderChip compact={phone} />}
         {isDesktop() && <BrowserToggle />}
         {chat && phone && !phoneGroup && <HereFaces here={here} testId="chat-header" />}
         {chat && phone && !phoneGroup && <HeaderShare icon onShare={onShare} reason={shareReason} testId="chat-share" {...(shareKind === 'room' && !shared ? { label: t('chat.roomShare.button') } : {})} />}
@@ -1336,7 +1352,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
       {workAll && workAll.files.length > 0 && <WorkFilesSheet data={workAll} open={filesSheet} onClose={() => setFilesSheet(false)} />}
       <div ref={scroller} onScroll={onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto" style={workShift ? { paddingRight: workShift } : undefined} data-testid="messages">
         {/* 20px between turns, 12px from a question to its answer (docs/decisions/20261209-ui-polish-t3-chrome.md) */}
-        <div ref={content} className="mx-auto max-w-[780px] space-y-5 px-4 py-8 max-md:py-4 [&>[data-testid=user-message]:has(+[data-testid=assistant-message])]:mb-3">
+        <div ref={content} className="mx-auto max-w-(--chat-col) space-y-5 px-4 py-8 max-md:py-4 [&>[data-testid=user-message]:has(+[data-testid=assistant-message])]:mb-3">
           {olderBusy && <Loader2 size={16} className="mx-auto animate-spin text-faint" aria-label={t('common.loading')} />}
           {loading && <Skeleton lines={6} />}
           {loadError && !loading ? <LoadError error={loadError} onRetry={load} what="chat" /> : null}
@@ -1394,7 +1410,7 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
       )}
       </div>
       <div style={workShift ? { paddingRight: workShift } : undefined}>
-      <div className={clsx('mx-auto w-full max-w-[780px] pb-[var(--box-bottom)]', composerInset)} data-bottom-bar>
+      <div className={clsx('mx-auto w-full max-w-(--chat-col) pb-[var(--box-bottom)]', composerInset)} data-bottom-bar>
         {chat?.deletedAt ? (
           <TrashedBanner chat={chat} onShown={setChat} />
         ) : readOnly ? (
@@ -1480,10 +1496,18 @@ function ChatView({ chatId, threadRoot, focus, focusPeople = null, fromNotice = 
     {/* the comments of an answer (or of the chat): the thread's place, beside the chat; the screen on a phone */}
     {commentsFor && chat && groupView && !threadRoot && (
       <RoomSideColumn label={t('chat.comments.title')} testId="comments-column" divider="thread">
-        <CommentsPanel key={commentsFor} chat={chat} answer={commentsFor === 'chat' ? null : messages.find((m) => m.id === commentsFor) ?? null} meId={me.user.id} people={audience} writable={canComment} mentionedOf={mentionedOf} onClose={closeComments} write={commentWrite} />
+        <CommentsPanel key={commentsFor} chat={chat} answer={commentsFor === 'chat' ? null : messages.find((m) => m.id === commentsFor) ?? null} meId={me.user.id} people={audience} writable={canComment} mentionedOf={mentionedOf} onClose={closeComments} write={commentWrite}
+          onBack={allComments && !phone ? () => { setCommentsFor(null); setCommentWrite(false) } : undefined} />
       </RoomSideColumn>
     )}
-    {allComments && groupView && (
+    {allComments && groupView && !phone && !commentsFor && !threadRoot && (
+      <RoomSideColumn label={t('chat.comments.all')} testId="all-comments-column" divider="thread">
+        {/* (← back to the work card only where the chat has one) */}
+        <AllComments panel chatId={chatId} answers={messages.filter((m) => m.role === 'assistant')} meId={me.user.id} mentionedOf={mentionedOf} onClose={() => setAllComments(false)}
+          onBack={workData ? () => setAllComments(false) : undefined} onPick={openCommentsAt} />
+      </RoomSideColumn>
+    )}
+    {allComments && groupView && phone && (
       <AllComments chatId={chatId} answers={messages.filter((m) => m.role === 'assistant')} meId={me.user.id} mentionedOf={mentionedOf} onClose={() => setAllComments(false)}
         onPick={openCommentsAt} />
     )}

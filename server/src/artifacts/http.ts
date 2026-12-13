@@ -291,7 +291,7 @@ export function chatArtifactDocs(ctx: AppContext, userId: string, chatId: string
     }
     const o = opened.get(r.doc_id)
     if (!o || !latestOf(ctx.db, r.doc_id)) continue
-    items.push({ id: r.doc_id, title: o.file.title, kind: o.doc.kind, version: r.version, messageId: r.message_id })
+    items.push({ id: r.doc_id, title: o.file.title, kind: o.doc.kind, version: r.version, messageId: r.message_id, path: o.doc.path })
   }
   return { items }
 }

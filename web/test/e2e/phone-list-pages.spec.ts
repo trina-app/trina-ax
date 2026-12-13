@@ -142,23 +142,22 @@ test.describe('each page', () => {
     await expect(page.getByTestId('provider-accounts-codex')).toHaveCount(0)
   })
 
-  test('Connectors: Discover is rows without frames, with a 44 px +', async ({ page }) => {
-    // Admin's (Settings › Connectors leads to the Connectors page since #366)
+  test('Connectors: Discover is short tiles, two a row; the whole tile is the + (no control row); no second line under a tile', async ({ page }) => {
+    // Admin's (Settings › Connectors leads to the Connectors page since #366); the tiles are the shared catalog grid
+    // (docs/decisions/20261212-catalog-picker-grid.md): "Add to a conversation" is on the service's page now
     for (const path of ['/admin/connectors']) {
       await page.goto(path)
       const card = page.locator('[data-testid="connector-card"][data-id="notion"]')
       await expect(card).toBeVisible()
-      // the Connectors page's row (a 44 px tap and its hairline); Notion also has a conversation app, so since #1043 its
-      // "Add to a conversation" line sits under the row, inside the card (docs/decisions/20261116-connector-card-room-apps.md)
-      const row = card.getByTestId('connector-open').locator('xpath=..')
-      expect((await box(row)).height).toBeLessThanOrEqual(72)
-      const roomApp = card.getByTestId('connector-room-app')
-      await expect(roomApp).toHaveAttribute('data-service', 'notion')
-      // under the row (it tucks 6 px into the row's bottom padding: -mt-1.5)
-      expect((await box(roomApp)).y).toBeGreaterThanOrEqual((await box(row)).y + (await box(row)).height - 8)
-      expect((await box(card)).height).toBeLessThanOrEqual((await box(row)).height + (await box(roomApp)).height + 2)
-      expect(await card.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
-      await tall(card.getByTestId('connector-add'))
+      const tile = card.getByTestId('connector-open')
+      // short: the mark, the name and one line, nothing above or beside them
+      expect((await box(tile)).height).toBeLessThanOrEqual(72)
+      await tall(tile)
+      // half the list's width or less: two a row
+      expect((await box(tile)).width).toBeLessThanOrEqual((await box(page.getByTestId('connector-list-grid'))).width / 2)
+      expect(await tile.locator('.truncate').first().evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await expect(card.getByTestId('connector-add')).toHaveCount(0)
+      await expect(card.getByTestId('connector-room-app')).toHaveCount(0)
     }
   })
 

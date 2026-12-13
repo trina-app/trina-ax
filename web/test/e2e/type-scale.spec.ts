@@ -63,7 +63,7 @@ function offScale(phone: boolean): Omit<Off, 'screen'>[] {
   return out
 }
 
-const SCREENS = ['/', '/activity', '/rooms', '/files?path=marketing', '/projects', '/scheduled', '/skills', '/settings', '/settings/profile', '/settings/notifications', '/settings/connectors', '/settings/apps', '/settings/about', '/admin', '/admin/members', '/admin/settings', '/admin/connectors', '/admin/plugins']
+const SCREENS = ['/', '/activity', '/rooms', '/files?path=marketing', '/projects', '/scheduled', '/skills', '/settings', '/settings/profile', '/settings/appearance', '/settings/notifications', '/settings/connectors', '/settings/apps', '/settings/about', '/admin', '/admin/members', '/admin/settings', '/admin/connectors', '/admin/plugins']
 
 for (const width of [390, 1440]) {
   test(`type scale at ${width}px: rows, settings, meta and body on the scale on every main screen`, async ({ page }) => {

@@ -1,6 +1,9 @@
 import { APPEARANCE_CAPABILITY, LANGUAGE_CAPABILITY, type PageLocale, BADGE_CAPABILITY, CHANGE_TEAM_CAPABILITY, base64Size, DICTATION_CAPABILITY, GOOGLE_SIGNIN_CAPABILITY, googleSignInCode, googleSignInError, type GoogleSignInError, dictationEventBody, dictationInstall, dictationState, MAX_DICTATION_BYTES, MAX_BADGE, MAX_CHUNK_BYTES, MAX_FILE_BYTES, MAX_PICK_BYTES, MAX_PICK_FILES, MAX_SHARE_TEXT, NAV_CAPABILITY, PHOTO_PICK_CAPABILITY, PICK_CHUNK_BYTES, pickChunkLength, PUSH_CAPABILITY, PUSH_LABEL_CAPABILITY, PUSH_PERMISSION_CAPABILITY, PUSH_REGISTERED_CAPABILITY, pushPermission, safeFileName, sameTeam, SHARE_IN_CAPABILITY, SHARE_TEXT_CAPABILITY, googleOAuthUrl, shareId as validShareId, validConfig, validPicks, validShare, validPushToken, type MobileConfig, type MobileMessage, type MobileReply, type PushPermission, type PushToken, PUSH_SYNC_CAPABILITY, PUSH_CLEAR_CAPABILITY } from '../../../mobile/src/protocol'
 import type { DesktopBridge, DesktopDictationEvent } from '@mycel/shared'
 import { currentTheme } from './theme'
+import { t } from '../i18n'
+import { toast } from '../store/ui'
+import { DownloadNotice, nameFromUrl } from './downloadNotice'
 
 type PhoneWindow = Window & { mycelMobile?: unknown; ReactNativeWebView?: { postMessage(raw: string): void } }
 export function mobileApp(): MobileConfig | null {
@@ -122,26 +125,44 @@ export async function sendFileToApp(blob: Blob, name: string): Promise<void> {
     throw error
   } finally { busy = false }
 }
-export async function downloadToApp(url: string, name?: string): Promise<void> {
+/**
+ * A download in the phone app: the page fetches the file (at most MAX_FILE_BYTES) and hands it to the app, which opens
+ * the share sheet. Every way in comes here (startDownload, the mycel:download event, the a[download] catcher), so
+ * every one shows the running notice (lib/downloadNotice.ts; docs/decisions/20261212-download-progress.md): the bytes
+ * received of the total (Content-Length, else the page's `size`, shown only) with 취소 while it fetches, the stripe
+ * while it goes to the app, gone when the share sheet opens. One at a time (the app takes one transfer): a second one
+ * says so and does not start. More than MAX_FILE_BYTES by Content-Length is refused before any byte.
+ */
+export async function downloadToApp(url: string, name?: string, size?: number): Promise<void> {
   const turn = epoch
   await barrier
   if (turn !== epoch) throw cancelled()
   const resolved = new URL(url, location.href)
   if (!sameTeam(location.origin, resolved.href)) throw new Error('mobile_external_download')
+  if (busy || downloads.size > 0) { toast({ level: 'info', text: t('download.busy') }); return }
   const controller = new AbortController()
   downloads.add(controller)
+  const notice = new DownloadNotice(name || nameFromUrl(resolved.href), size)
+  notice.setCancel(() => controller.abort())
   try {
     const r = await fetch(resolved.href, { credentials: 'same-origin', redirect: 'error', signal: controller.signal })
     if (!r.ok || (r.url && !sameTeam(location.origin, r.url))) throw new Error('mobile_download_failed')
-    const blob = await readMobileDownload(r)
+    const total = Number(r.headers.get('content-length') ?? 0)
+    const blob = await readMobileDownload(r, (received) => notice.update(received, total))
     if (turn !== epoch) throw cancelled()
     let fromHeader = /filename\*=UTF-8''([^;]+)/i.exec(r.headers.get('content-disposition') ?? '')?.[1]
     try { fromHeader = fromHeader ? decodeURIComponent(fromHeader) : undefined } catch { fromHeader = undefined }
+    // on to the app: nothing to cancel any more, the stripe until the share sheet opens
+    notice.setCancel(null)
+    notice.handoff()
     await sendFileToApp(blob, name || fromHeader || resolved.pathname.split('/').at(-1) || 'file')
-  } finally { downloads.delete(controller) }
+  } finally {
+    downloads.delete(controller)
+    notice.end(null)
+  }
 }
-/** Bound streaming bodies even when the server omits or understates Content-Length. */
-export async function readMobileDownload(r: Response): Promise<Blob> {
+/** Bound streaming bodies even when the server omits or understates Content-Length. `onProgress`: the bytes so far. */
+export async function readMobileDownload(r: Response, onProgress?: (received: number) => void): Promise<Blob> {
   if (Number(r.headers.get('content-length') ?? 0) > MAX_FILE_BYTES) { await r.body?.cancel(); throw new MobileFileTooLarge() }
   const chunks: Uint8Array[] = []; let size = 0
   const reader = r.body?.getReader()
@@ -150,6 +171,7 @@ export async function readMobileDownload(r: Response): Promise<Blob> {
     size += value.byteLength
     if (size > MAX_FILE_BYTES) { await reader.cancel(); throw new MobileFileTooLarge() }
     chunks.push(value)
+    onProgress?.(size)
   }
   return new Blob(chunks as BlobPart[], { type: r.headers.get('content-type') ?? '' })
 }

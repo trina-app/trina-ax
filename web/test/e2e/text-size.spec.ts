@@ -20,7 +20,7 @@ test('the largest step grows the whole page, stays after a reload and in the acc
   expect(await rootSize(page)).toBe('16px')
   const sidebarText = await (await newChatButton(page)).evaluate((el) => parseFloat(getComputedStyle(el).fontSize))
 
-  await page.goto('/settings/profile')
+  await page.goto('/settings/appearance')
   const slider = page.getByRole('slider', { name: ko['settings.textSize'] })
   await expect(slider).toHaveValue('1')
   await expect(slider).toHaveAttribute('aria-valuetext', ko['settings.textSize.default'])
@@ -49,7 +49,7 @@ test('the largest step grows the whole page, stays after a reload and in the acc
   await expect.poll(() => rootSize(page)).toBe('22.4px')
 
   // 기본: no reset button, the step itself
-  await page.goto('/settings/profile')
+  await page.goto('/settings/appearance')
   await expect(slider).toHaveValue('4')
   const back = saved(page, 'default')
   await slider.fill('1')
@@ -70,7 +70,7 @@ test('the largest step grows the whole page, stays after a reload and in the acc
 test('a drag shows the size in the line under the slider, and the page takes it when the slider is let go', async ({ page }) => {
   await reset(page)
   await signIn(page)
-  await page.goto('/settings/profile')
+  await page.goto('/settings/appearance')
   const slider = page.getByTestId('text-size')
   await slider.scrollIntoViewIfNeeded()
   const sample = page.getByTestId('text-size-sample')
@@ -130,7 +130,7 @@ test.describe('on a 390px phone', () => {
     await signIn(page)
     expect(await rootSize(page)).toBe('22.4px')
     // (a phone's / is 트리나's Home with its ☰, /new comes back to it; /files is 파일's places, the team folder's top /files?team=1)
-    for (const [path, ready] of [['/', phoneHome(page)], ['/new', page.getByTestId('composer-input')], ['/rooms', page.getByTestId('rooms-page')], ['/files', page.getByTestId('phone-files-home')], ['/files?team=1', page.getByTestId('file-row').first()], ['/settings', page.getByTestId('settings-dialog')], ['/settings/profile', page.getByTestId('text-size')], ['/admin/members', page.getByTestId('members-list')]] as const) {
+    for (const [path, ready] of [['/', phoneHome(page)], ['/new', page.getByTestId('composer-input')], ['/rooms', page.getByTestId('rooms-page')], ['/files', page.getByTestId('phone-files-home')], ['/files?team=1', page.getByTestId('file-row').first()], ['/settings', page.getByTestId('settings-dialog')], ['/settings/appearance', page.getByTestId('text-size')], ['/admin/members', page.getByTestId('members-list')]] as const) {
       await page.goto(path)
       await expect(ready).toBeVisible()
       await page.waitForTimeout(300)

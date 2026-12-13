@@ -64,7 +64,7 @@ for (const vp of VPS) {
     const bob = await person(browser, vp.use, BOB)
     const notes = (await (await bob.request.post('/api/projects', { headers: H, data: { name: 'Bob Notes', scope: 'team', participants: [{ subjectType: 'user', subjectId: 'olga' }], instructions: '' } })).json()) as { id: string }
     await bob.goto('/projects')
-    const row = (name: string) => bob.getByTestId(vp.phone ? 'projects-panel-row' : 'project-card').filter({ hasText: name })
+    const row = (name: string) => bob.locator('li').filter({ has: bob.getByTestId('projects-panel-row').filter({ hasText: name }) })
     await expect(row('Bob Notes')).toHaveCount(1)
     await expect(row('Spring Launch')).toHaveCount(0)
     // Spring Launch is not his to restore: no Trash row yet
@@ -72,9 +72,9 @@ for (const vp of VPS) {
     // the card's menu moves Bob's own project to the trash, and says so (QA TC-1064); a phone's list has no card menu
     if (!vp.phone) {
       await row('Bob Notes').hover()
-      await row('Bob Notes').getByTestId('project-card-menu').click()
-      await expect(bob.getByTestId('project-card-delete')).toHaveText(t['files.moveToTrash'])
-      await bob.getByTestId('project-card-delete').click()
+      await row('Bob Notes').getByTestId('projects-panel-menu').click()
+      await expect(bob.getByTestId('projects-panel-delete')).toHaveText(t['files.moveToTrash'])
+      await bob.getByTestId('projects-panel-delete').click()
       await expect(bob.getByRole('dialog')).toContainText(translate('en', 'projects.trashBodyDays', { days: 30, files: t['files.title'], trash: t['files.trash'] }))
       await bob.getByTestId('dialog-confirm').click()
     } else {

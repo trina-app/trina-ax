@@ -154,7 +154,7 @@ Ketika Anda berkata "ringkas ini" atau "balas di thread itu" tanpa menyebut nama
 ![File di ponsel: Recent files, Team folders, Project folders, My files dan Trash](../../images/files/files-phone.webp "File di ponsel")
 
 - **Unggah** file atau seluruh folder dari layar File.
-- **Unduh**: di aplikasi desktop, file yang Anda unduh langsung masuk ke folder Unduhan di komputer Anda, dan pemberitahuannya menawarkan **Tampilkan di folder**. File dengan nama yang sama tidak ditimpa: file baru disimpan sebagai "nama (1)". Di browser, browser yang menentukan tempat unduhan disimpan.
+- **Unduh**: di aplikasi desktop, file yang Anda unduh langsung masuk ke folder Unduhan di komputer Anda, dan pemberitahuannya menawarkan **Tampilkan di folder**. File dengan nama yang sama tidak ditimpa: file baru disimpan sebagai "nama (1)". Di browser, browser yang menentukan tempat unduhan disimpan. Selama mengunduh, pemberitahuannya menunjukkan ukuran dan kemajuannya, dengan **Batal**; setelah selesai, dokumen, gambar, suara, atau video juga mendapat **Buka**. Aplikasi ponsel menampilkan pemberitahuan yang sama sampai lembar berbagi terbuka.
 - **Riwayat versi**: setiap perubahan menyimpan versi yang bisa Anda buka atau pulihkan, seperti riwayat versi di Google
   Docs. Untuk kembali ke versi sebelumnya: di baris file, pilih **⋯** › **Riwayat versi**, cari versi yang Anda inginkan,
   tekan **Pulihkan**, lalu konfirmasi dengan **Pulihkan**. Muncul pesan "v3 dipulihkan." (nomor versinya). Isi yang Anda
@@ -167,7 +167,7 @@ Ketika Anda berkata "ringkas ini" atau "balas di thread itu" tanpa menyebut nama
 
 File HTML, seperti penawaran harga atau laporan yang ditulis AI, menjadi PDF yang tampilannya sama dengan halamannya: warna dan latar belakangnya, sel tabel yang digabung, ukuran halaman dan margin dari aturan `@page` milik halaman itu (A4 jika tidak disebutkan), dan pemisah halamannya.
 
-- **Di pratinjau**: buka file `.html` lalu tekan **Simpan sebagai PDF** di header pratinjau. PDF disimpan di samping halaman dengan nama yang sama, dan pemberitahuannya menautkan ke PDF itu. PDF kedua dari halaman yang sama disimpan sebagai `name (2).pdf`, tidak pernah menimpa yang pertama. Di folder yang hanya bisa Anda baca, PDF diunduh sebagai gantinya. Di ponsel, aksinya ada di menu **⋯**.
+- **Di pratinjau**: buka file `.html` lalu pilih **Simpan sebagai PDF** di menu **⋯** pratinjau. PDF disimpan di samping halaman dengan nama yang sama, dan pemberitahuannya menautkan ke PDF itu. PDF kedua dari halaman yang sama disimpan sebagai `name (2).pdf`, tidak pernah menimpa yang pertama. Di folder yang hanya bisa Anda baca, PDF diunduh sebagai gantinya.
 - **Minta ke AI**: "Jadikan quote.html sebagai PDF". AI mencetak halaman itu sendiri; AI tidak menulis ulang isinya sebagai Markdown.
 - **Yang dipakai PDF**: halaman itu serta gambar, stylesheet, dan font miliknya di folder tim, berdasarkan path relatif. Alamat web tidak pernah dimuat: gambar dari web tampil sebagai kotak abu-abu, sama seperti di pratinjau. Simpan gambar ke folder tim dan rujuk dengan path-nya. Skrip di halaman tidak dijalankan, jadi bagian yang seharusnya digambar oleh skrip tidak muncul; tulis bagian itu sebagai HTML biasa.
 - **Batas**: sampai 200 halaman dan 50 MB, dan sekitar satu menit per halaman. Hanya beberapa PDF yang dibuat sekaligus di satu server; sisanya menunggu.

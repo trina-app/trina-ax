@@ -1,6 +1,6 @@
 // Connectors' "Add to a conversation" (docs/decisions/20261116-connector-card-room-apps.md, QA TC-3515), 1440
-// and 390 wide: a listed service with a conversation app (Sentry; Atlassian's is Jira) has the action under its row,
-// one without (Linear) has none; the picker lists only the conversations the server says the person may add apps to
+// and 390 wide: a listed service with a conversation app (Sentry; Atlassian's is Jira) has the action on its page
+// (Discover's tile has no second line), one without (Linear) has none; the picker lists only the conversations the server says the person may add apps to
 // (Room.canManageApps: a member their 1:1 and group chat, an admin the team room and Everyone too); picking one opens
 // it with that service's Add an app guide (nothing added before Copy; Back goes to the picker); with no such
 // conversation one line says how to start one, no dialog. The rooms and their apps are answered through page.route
@@ -62,10 +62,17 @@ async function open(page: Page, o: { size: { width: number; height: number }; ro
 }
 
 const card = (page: Page, id: string) => page.locator(`[data-testid="connector-card"][data-id="${id}"]`)
+/** a listed service's page (Discover's tile opens it): "Add to a conversation" is there, not on the tile
+ * (docs/decisions/20261212-catalog-picker-grid.md) */
 async function find(page: Page, q: string) {
+  if (!(await page.getByTestId('connector-search').count())) await page.goto('/settings/connectors')
   await page.getByTestId('connector-search').fill(q)
   await expect(card(page, q.toLowerCase())).toBeVisible()
-  return card(page, q.toLowerCase())
+  await expect(card(page, q.toLowerCase()).getByTestId('connector-room-app')).toHaveCount(0)
+  await card(page, q.toLowerCase()).getByTestId('connector-open').click()
+  const detail = page.getByTestId('connector-detail')
+  await expect(detail).toBeVisible()
+  return detail
 }
 const picked = (page: Page) => page.getByTestId('room-app-picker-room')
 
@@ -77,7 +84,9 @@ for (const vp of SIZES) {
       const action = sentry.getByTestId('connector-room-app-open')
       await expect(action).toHaveText('Add to a conversation')
       // a service without a conversation app has none
+      await page.goto('/settings/connectors')
       await expect((await find(page, 'Linear')).getByTestId('connector-room-app')).toHaveCount(0)
+      await page.goto('/settings/connectors')
       await (await find(page, 'Sentry')).getByTestId('connector-room-app-open').click()
       const dialog = page.getByRole('dialog')
       await expect(dialog.getByTestId('room-app-picker')).toContainText('Sentry is added to the conversation you choose.')

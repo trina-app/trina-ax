@@ -20,8 +20,9 @@ import { useMediaQuery } from '../ui'
 import { Rail } from './Rail'
 import { PANEL_ALWAYS_PX, panelAlwaysBothPx, panelState, useRailPanel } from './railPanel'
 
-/** whether this place has a list panel and how it shows now */
-function useRailPanelShown(): { has: boolean; state: ReturnType<typeof panelState> } {
+/** whether this place has a list panel and how it shows now (also pages/Projects.tsx: its hint names the list only
+ * while the list is on screen) */
+export function useRailPanelShown(): { has: boolean; state: ReturnType<typeof panelState> } {
   const { pathname } = useLocation()
   // a place a guest does not have (components/GuestView.tsx useGuestHidden: 트리나 while their AI is off, 파일) has no
   // list either, also under Settings opened straight from its address (the page under it is then Home's, 트리나's)

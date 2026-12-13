@@ -119,7 +119,7 @@ https://<your team address>/api/integrations/google-apps/callback
 ```
 
 #### Trina AX에 파일 올리기
-**관리자 › 연결한 서비스**에서 **Google Drive**를 열고 **설정**을 눌러요. 내려받은 JSON 파일을 올리거나
+**관리자 › 연결한 서비스**에서 **Google Drive**를 열고 **설정**을 눌러요. 다운로드한 JSON 파일을 올리거나
 **클라이언트 ID**와 **클라이언트 보안 비밀번호**를 붙여 넣고 저장해요. 그다음 Gmail, Google Calendar, Docs, Sheets를
 하나씩 열어 **설정**을 누르고 **Google Drive와 같은 Google 앱 사용**을 켜요. 더 올릴 건 없어요.
 :::

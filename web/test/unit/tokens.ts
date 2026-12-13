@@ -40,6 +40,14 @@ export const over = (fg: string, alpha: number, bg: string) => {
   return '#' + f.map((v, i) => Math.round(v * alpha + b[i]! * (1 - alpha)).toString(16).padStart(2, '0')).join('')
 }
 
+/** the text greys made from the ink's opacity (index.css :root, `--c-x: color-mix(in oklab, var(--c-ink) N%,
+ * transparent)`): name → level (0–1). The colour a person sees is the ink at that level over the ground under it (`over`). */
+export function inkLevels(file = 'index.css'): Record<string, number> {
+  const css = readFileSync(join(SRC, file), 'utf8')
+  const root = css.match(/(?:^|\n):root \{([^}]*)\}/)?.[1] ?? ''
+  return Object.fromEntries([...root.matchAll(/--c-([\w-]+):\s*color-mix\(in oklab, var\(--c-ink\) (\d+)%, transparent\)\s*;/g)].map((x) => [x[1]!, Number(x[2]) / 100]))
+}
+
 const base = tokens('index.css')
 const edition = tokens('theme.edition.css')
 export const LOOKS: Record<string, Tokens> = {

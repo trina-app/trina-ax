@@ -178,6 +178,9 @@ export type Theme = z.infer<typeof Theme>
 /** The person's text size (Settings > Profile), smallest to largest: the web app's root font size (web/src/lib/textSize.ts). */
 export const TextSize = z.enum(['small', 'default', 'large', 'larger', 'largest'])
 export type TextSize = z.infer<typeof TextSize>
+/** How wide the chat column is (Settings > 화면 > 채팅 너비): `default` 46rem, `wide` 64rem (web/src/lib/chatWidth.ts). */
+export const ChatWidth = z.enum(['default', 'wide'])
+export type ChatWidth = z.infer<typeof ChatWidth>
 
 // ---------------- errors ----------------
 /** Stable machine codes. `message` is in the user's language (see errors.ts). */

@@ -23,7 +23,7 @@ description: AI 계정 없이, 가상의 팀으로 Trina AX를 내 컴퓨터에�
 ## 데모 시작하기
 
 :::steps
-#### 내려받고 설치하기
+#### 다운로드하고 설치하기
 ```sh
 git clone https://github.com/trina-app/trina-ax.git
 cd trina-ax

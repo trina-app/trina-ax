@@ -33,7 +33,7 @@ import { useLocale, useT } from '../../i18n'
 import { isOwner, useMeStrict } from '../../store/session'
 import { reloadAsked } from '../../store/live'
 import { Badge, EmptyState, useMediaQuery } from '../../components/ui'
-import { ConnectorRow, ConnectorsHeader, DiscoverCard, DISCOVER_FIRST, goToSection, matchesQuery, sectionTitleCls, SplitAction, twinLines, useSectionIds, type DiscoverItem, type RowStatus } from '../../components/integrations/ConnectorsView'
+import { ConnectorRow, ConnectorsHeader, DiscoverGrid, DISCOVER_FIRST, goToSection, matchesQuery, sectionTitleCls, SplitAction, twinLines, useSectionIds, type DiscoverItem, type RowStatus } from '../../components/integrations/ConnectorsView'
 import { driveAdminLine, driveAdminOn, DriveSetupDialog } from '../../components/integrations/DriveConnector'
 import { googleAppAdminLine, googleAppAdminOn, GoogleAppSetupDialog } from '../../components/integrations/GoogleAppAdmin'
 import { DriveAdminPage, GoogleAppAdminPage } from '../../components/integrations/GoogleAdminPage'
@@ -352,9 +352,7 @@ export default function AdminIntegrations() {
                       </button>
                     )}
                   </div>
-                  <ul className="grid gap-x-6 sm:grid-cols-2" data-testid="connector-list">
-                    {shownCards.map((c) => <DiscoverCard key={c.id} c={c} admin />)}
-                  </ul>
+                  <DiscoverGrid cards={shownCards} admin />
                   <p className="mt-5 text-sm text-muted" data-testid="connector-not-listed">
                     {t('integrations.discover.customHint')}{' '}
                     {phone ? <span data-testid="connector-custom-note">{t('admin.onComputerAdd')}</span> : (

@@ -17,6 +17,10 @@
 // as its keeper (its person for a personal file, else the server), never with more than that one file; an edit grant
 // (file_share_grants.edit, migration 372) writes it as the keeper too, while what the change may bring in (pictures) is
 // still checked with the person's own rights (tool.ts restoreChecked).
+// A folder share above the file (files/folder-shares.ts: a person's folder shared view only) opens it the same way on
+// the viewer's routes (decision docs/decisions/20261211-artifacts-followups.md): FolderShares.openChild must open the
+// very file for them by a grant, it is read as the folder's owner, and it never writes (folder shares are view only;
+// an edit grant on the file's own share still does). A confidential artifact never opens through a folder share (L5).
 import crypto from 'node:crypto'
 import path from 'node:path'
 import type { Database } from 'bun:sqlite'
@@ -26,6 +30,7 @@ import { readRegular } from '../files/store'
 import { authorize } from '../policy/authorize'
 import { loadPrincipal, SYSTEM_PRINCIPAL, type Principal } from '../policy/access'
 import { fileSharesOf, REACHES } from '../files/shares'
+import { folderSharesOf } from '../files/folder-shares'
 import { Denied, ToolError } from '../policy/errors'
 import { ARTIFACTS_DIR } from '@mycel/shared'
 import { confidentialChat } from '../safe-ops/confidential'
@@ -193,12 +198,14 @@ export interface Opened {
 export function grantOf(ctx: AppContext, user: Principal, doc: DocRow, o: { rulesRead?: boolean } = {}): { keeper: Principal; writer: Principal | null } | null {
   if (user.role === 'guest') return null
   const s = ctx.db.query("SELECT id, owner_id FROM file_shares WHERE state = 'live' AND kind = 'file' AND path = ?").get(doc.path) as { id: string; owner_id: string | null } | null
-  if (!s) return null
   const shares = fileSharesOf(ctx)
-  // read: the folder rules already let them (`rulesRead`, then only an edit grant matters), or a grant opens it
+  // read: the folder rules already let them (`rulesRead`, then only an edit grant matters), or a grant opens it: the
+  // file's own share, else a folder share above it
+  if (!s && o.rulesRead) return null
   if (!o.rulesRead) {
-    const op = shares.open(user.id, s.id)
-    if (op.kind !== 'open' || op.by !== 'grant') return null
+    const op = s ? shares.open(user.id, s.id) : null
+    const byFile = op?.kind === 'open' && op.by === 'grant'
+    if (!byFile && !folderShareOpens(ctx, user, doc)) return null
   }
   const segs = doc.path.split('/')
   const personal = segs[0] === 'users'
@@ -206,9 +213,28 @@ export function grantOf(ctx: AppContext, user: Principal, doc: DocRow, o: { rule
   if (!keeper) return null
   // an edit grant (live, the same file, its owner still editing it) writes as the file's person, or for a team file as
   // the share's owner; a team file with no owner known takes no edit (never written as the server)
-  const writeAs = personal ? keeper : s.owner_id ? loadPrincipal(ctx.db, s.owner_id) : null
-  const writer = writeAs && shares.editGrantFor(user.id, s.id) ? writeAs : null
+  const writeAs = personal ? keeper : s?.owner_id ? loadPrincipal(ctx.db, s.owner_id) : null
+  const writer = s && writeAs && shares.editGrantFor(user.id, s.id) ? writeAs : null
   return { keeper, writer }
+}
+
+/** A live folder share at or above the artifact's file opens that very file for `user` by a grant (FolderShares.openChild:
+ * the same checks as the folder's /f/ page, never a guest, never a confidential artifact). Read only. */
+export function folderShareOpens(ctx: AppContext, user: Principal, doc: Pick<DocRow, 'path' | 'confidential'>): boolean {
+  if (user.role === 'guest' || doc.confidential) return false
+  const segs = doc.path.split('/')
+  // only a person's own folders are shared (users/<owner>/<folder>/…): the folder rows above the file, nearest first
+  if (segs[0] !== 'users' || segs.length < 4) return false
+  const above: string[] = []
+  for (let n = segs.length - 1; n >= 3; n--) above.push(segs.slice(0, n).join('/'))
+  const rows = ctx.db.query(`SELECT id, path FROM file_shares WHERE kind = 'folder' AND state = 'live' AND paused_at IS NULL AND path IN (${above.map(() => '?').join(',')})`).all(...above) as { id: string; path: string }[]
+  rows.sort((a, b) => b.path.length - a.path.length)
+  const fs = folderSharesOf(ctx)
+  for (const r of rows) {
+    const o = fs.openChild(user.id, r.id, doc.path.slice(r.path.length + 1))
+    if (o.kind === 'open' && o.by === 'grant' && o.st.isFile() && o.child.rel === doc.path) return true
+  }
+  return false
 }
 const NO_DOC = (id: string) => new Denied(`no artifact ${id} you can open (it may have been moved to a folder you cannot read, or deleted)`)
 /** the refusal of a change to a file someone changed outside the tool (edit, restore) */

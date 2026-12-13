@@ -5,7 +5,8 @@
 // typing) is waited out once, without a message.
 // Files whose name holds the words come first (QA TC-260: "로고" finds 로고.png): FileNameResults asks the ⌘K name
 // search (GET /api/files/find, folders too) under the same folder; the server checks each one as the file tree does.
-import { File as FileIcon, FileText, Folder } from 'lucide-react'
+import clsx from 'clsx'
+import { File as FileIcon, FileText, Folder, Search, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FileContentHit, FileContentHits, FileEntry } from '@mycel/shared/api'
 import { api, API, errorText, isApiError } from '../lib/api'
@@ -14,12 +15,48 @@ import { openTeamFile } from '../lib/sidePanel'
 import { useLocale, useT } from '../i18n'
 import { useFolderWords } from '../lib/folderLabels'
 import { EmptyState, ErrorNote, Skeleton } from './ui'
+import { Tooltip } from './Tooltip'
 
 /** the wait after the last key press before a search starts */
 export const CONTENT_SEARCH_DEBOUNCE_MS = 300
 const LIMIT = 100
 /** files and folders found by name, at most (the ⌘K dialog asks for 30) */
 export const NAME_LIMIT = 30
+
+/** Drive's search field (the Files toolbar's, and the top of "이 채팅의 파일"): the magnifier, the words, × to clear;
+ * Escape clears it first. `phone`: 44 px tall with 16 px text (iOS zooms into a smaller field). */
+export function FileSearchField({ value, onChange, phone, label, placeholder, className, inputClassName, testId }: { value: string; onChange: (v: string) => void; phone: boolean; label: string; placeholder: string; className?: string; inputClassName?: string; testId: string }) {
+  const t = useT()
+  return (
+    <label className={clsx('flex min-w-0 items-center gap-1.5 rounded-lg border border-field-border bg-surface focus-within:border-accent focus-within:ring-1 focus-within:ring-accent', phone ? 'h-11 px-3' : 'h-8 px-2', className)}>
+      <Search size={phone ? 16 : 14} className="shrink-0 text-faint" aria-hidden />
+      <span className="sr-only">{label}</span>
+      <input
+        type="search"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && value) {
+            e.preventDefault()
+            onChange('')
+          }
+        }}
+        placeholder={placeholder}
+        maxLength={200}
+        className={clsx('w-full min-w-0 bg-transparent outline-none placeholder:text-faint', phone ? 'text-base' : 'text-sm', inputClassName)}
+        data-testid={testId}
+        data-own-clear
+      />
+      {value && (
+        <Tooltip label={t('files.search.clear')}>
+          <button type="button" className="touch-hit text-faint hover:text-ink max-md:-mr-2 max-md:inline-flex max-md:w-11 max-md:justify-center max-md:self-stretch max-md:items-center" onClick={() => onChange('')} aria-label={t('files.search.clear')}>
+            <X size={14} aria-hidden />
+          </button>
+        </Tooltip>
+      )}
+    </label>
+  )
+}
 
 /** True when the query is long enough to search: 2 characters, or 1 non-ASCII character (a Korean word can be one). */
 export function contentQueryReady(q: string): boolean {

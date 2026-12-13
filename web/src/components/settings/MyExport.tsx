@@ -53,7 +53,7 @@ export function MyExport() {
           (j) => setResult(myExportOf(j)),
         )
       }}
-      onDownload={(r) => startDownload(r.download)}
+      onDownload={(r) => startDownload(r.download, undefined, { size: r.size })}
     />
   )
 }

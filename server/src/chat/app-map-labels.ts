@@ -48,7 +48,7 @@ export const APP_MAP_LABELS: Readonly<Record<string, Readonly<Record<Locale, str
   "chat.comments.all": { ko: "이 채팅의 댓글", en: "Comments in this chat", id: "Komentar di chat ini", ja: "このチャットのコメント", es: "Comentarios de este chat", zh: "此对话的评论" },
   "openApp.lineLink": { ko: "앱에서 열기", en: "Open the app", id: "Buka aplikasi", ja: "アプリで開く", es: "Abrir la app", zh: "打开应用" },
   "openApp.mac": { ko: "Mac 앱에서 계속", en: "Continue in the Mac app", id: "Lanjutkan di aplikasi Mac", ja: "Macアプリで続ける", es: "Continuar en la app de Mac", zh: "在 Mac 应用中继续" },
-  "openApp.download": { ko: "앱 내려받기", en: "Download the app", id: "Unduh aplikasi", ja: "アプリをダウンロード", es: "Descargar la app", zh: "下载应用" },
+  "openApp.download": { ko: "앱 다운로드", en: "Download the app", id: "Unduh aplikasi", ja: "アプリをダウンロード", es: "Descargar la app", zh: "下载应用" },
   "admin.members": { ko: "멤버·초대", en: "Members & invites", id: "Anggota & undangan", ja: "メンバーと招待", es: "Miembros e invitaciones", zh: "成员与邀请" },
   "members.inviteToTeam": { ko: "사람 초대", en: "Invite people", id: "Undang orang", ja: "メンバーを招待", es: "Invitar a personas", zh: "邀请成员" },
   "members.inviteMore": { ko: "다른 초대 방법", en: "More ways to invite", id: "Cara lain mengundang", ja: "ほかの招待方法", es: "Otras formas de invitar", zh: "更多邀请方式" },

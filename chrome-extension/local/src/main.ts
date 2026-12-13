@@ -13,6 +13,7 @@ import { browserEnv, extensionIds, ownInstall, pathsFor, pathsOfProgram, sysOf }
 import { runHost, VERSION } from './host'
 import { refreshSkills } from './skill'
 import { runMcp } from './mcp'
+import { StaleCheck } from './stale'
 import { install, parseOnly, registerHost, removeOldCopies, skillRefused, status, uninstall } from './install'
 import { terminalOutput } from './console'
 import { hardenProcess } from './child'
@@ -26,7 +27,8 @@ const sys = sysOf()
 const mode0 = process.argv[2] ?? ''
 // the helper, the MCP server and an uninstall started from Settings › Apps use the folder they run from; install and
 // setup use this person's
-const paths = (mode0 === 'mcp' || mode0 === 'uninstall' || mode0.startsWith('chrome-extension://') ? pathsOfProgram() : null) ?? pathsFor(home)
+const own = mode0 === 'mcp' || mode0 === 'uninstall' || mode0.startsWith('chrome-extension://') ? pathsOfProgram() : null
+const paths = own ?? pathsFor(home)
 const args = process.argv.slice(2)
 const flag = (name: string) => args.find((a) => a === `--${name}` || a.startsWith(`--${name}=`))
 /** `--name=value` or `--name value` */
@@ -85,7 +87,8 @@ async function main() {
       if (sys === 'win32') removeOldCopies(paths.bin)
       // our skills follow the program's version (only an unchanged one of ours; docs/decisions/20261206-chrome-agent-skill.md)
       try { if (!skillRefused(paths) && ownInstall(paths, home, sys)) refreshSkills(home, process.env, sys, VERSION) } catch { /* the old guide stays */ }
-      runMcp({ paths, env, ids }, { stdin: process.stdin, stdout: process.stdout, exit: (c) => process.exit(c) })
+      // a session that outlives an update says so (stale.ts): only a program run from its install folder looks at its file
+      runMcp({ paths, env, ids, ...(own && self ? { stale: new StaleCheck({ file: own.program, version: VERSION }) } : {}) }, { stdin: process.stdin, stdout: process.stdout, exit: (c) => process.exit(c) })
       return
     case 'install': {
       const p = value('profiles')

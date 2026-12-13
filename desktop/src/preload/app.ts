@@ -75,6 +75,16 @@ const bridge: DesktopBridge = {
             return off
           },
           show: (id: number) => ipcRenderer.send('bridge:download-show', Number(id)),
+          // progress: a download began (with the address the page asked for) and how far it is; the page cancels and
+          // opens one by its number (docs/decisions/20261212-download-progress.md)
+          onStart: (cb: (d: { id: number; url: string; name: string; total: number; direct: boolean }) => void) => {
+            const off = on('bridge:download-start')(cb)
+            ipcRenderer.send('bridge:downloads-progress-ready')
+            return off
+          },
+          onProgress: (cb: (d: { id: number; received: number; total: number }) => void) => on('bridge:download-progress')(cb),
+          cancel: (id: number) => ipcRenderer.send('bridge:download-cancel', Number(id)),
+          open: (id: number) => ipcRenderer.invoke('bridge:download-open', Number(id)).then((r: unknown) => r === true),
         },
       }
     : {}),

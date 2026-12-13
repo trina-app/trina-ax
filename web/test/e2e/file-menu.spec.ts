@@ -53,7 +53,7 @@ test("a room photo's right-click: the app's menu at the pointer; 링크 복사 c
   const box = (await pic.boundingBox())!
   await page.mouse.click(box.x + 20, box.y + 20, { button: 'right' })
   // a room file has 팀 폴더에 저장 too (docs/decisions/20261117-room-file-save-btn.md)
-  await expect(items(page)).toHaveText(['이미지 복사', '링크 복사', '내려받기', '팀 폴더에 저장', '트리나에게 이 파일 묻기'])
+  await expect(items(page)).toHaveText(['이미지 복사', '링크 복사', '다운로드', '팀 폴더에 저장', '트리나에게 이 파일 묻기'])
   // at the pointer: its top left corner there
   const m = (await menu(page).boundingBox())!
   expect(Math.abs(m.x - (box.x + 20))).toBeLessThan(2)
@@ -111,7 +111,7 @@ test('the keyboard: the menu key and Shift+F10 open it on the focused photo, Esc
 test('a file chip: no 이미지 복사; the viewer picture: its menu, and 링크 복사 there too', async ({ page }) => {
   await openRoom(page)
   await page.getByTestId('room-file-open').click({ button: 'right' })
-  await expect(items(page)).toHaveText(['링크 복사', '내려받기', '팀 폴더에 저장', '트리나에게 이 파일 묻기'])
+  await expect(items(page)).toHaveText(['링크 복사', '다운로드', '팀 폴더에 저장', '트리나에게 이 파일 묻기'])
   await page.keyboard.press('Escape')
 
   await page.getByTestId('room-image').click()
@@ -123,7 +123,7 @@ test('a file chip: no 이미지 복사; the viewer picture: its menu, and 링크
   await page.mouse.click(10, 300, { button: 'right' })
   await expect(menu(page)).toHaveCount(0)
   await page.mouse.click(pic.x + pic.width / 2, pic.y + pic.height / 2, { button: 'right' })
-  await expect(viewer.getByRole('menu').getByRole('menuitem')).toHaveText(['이미지 복사', '링크 복사', '내려받기', '트리나에게 이 파일 묻기'])
+  await expect(viewer.getByRole('menu').getByRole('menuitem')).toHaveText(['이미지 복사', '링크 복사', '다운로드', '트리나에게 이 파일 묻기'])
   await viewer.getByRole('menuitem', { name: '링크 복사' }).click()
   expect(await clipboardText(page)).toBe(`${new URL(page.url()).origin}/rooms/${ROOM_ID}?m=${MSG}`)
   // the viewer is still open: the menu's Esc was the menu's

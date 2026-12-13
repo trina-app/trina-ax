@@ -1,4 +1,6 @@
-// The "…" on each card of the Projects list (pages/Projects.tsx), rendered and clicked:
+// The "···" on each project of the 프로젝트 list beside the page (components/panels/ProjectsPanel.tsx; the Projects page
+// had cards with the same menu until the UX picks of 12-11, docs/decisions/20261212-ux-cuts-places.md: a computer's page
+// now only says to pick one), rendered and clicked:
 // - what it offers: 이름 바꾸기 and 삭제 only to people who may edit the project (Project.canEdit), 멤버 only to people who
 //   may change its members (Project.membersEditable), 링크 복사 to everyone;
 // - 멤버 opens the members dialog over the list (components/ProjectMembersDialog.tsx), and a save goes to the project;
@@ -21,6 +23,7 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-rou
 import type { Chat, Project } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
 import { ProjectList } from '../../src/pages/Projects'
+import { ProjectsList } from '../../src/components/panels/ProjectsPanel'
 import { DialogHost } from '../../src/components/ui'
 import { useChats } from '../../src/store/chats'
 import { useProjects } from '../../src/store/projects'
@@ -46,8 +49,16 @@ const copied: string[] = []
 const realFetch = globalThis.fetch
 const realNavigator = globalThis.navigator
 const localeBefore = useLocaleStore.getState().locale
+// the list beside the page reads the signed-in person (an admin: the team projects they only manage are listed too)
+const me = {
+  user: { id: 'alex', username: 'alex', name: 'Alex', email: null, role: 'admin', locale: 'ko', localeChoice: null, mustChangePassword: false, prefs: {} },
+  groups: [], team: { name: 'Acme', defaultLocale: 'ko', chatTrashRetentionDays: 7 }, session: { id: '01900000-0000-7000-8000-00000000000a', client: 'web', expiresAt: '2026-12-04T00:00:00.000Z' },
+  server: { version: '0', dev: false, deployment: 'hosted' },
+}
+const sessionBefore = useSession.getState().status
 beforeAll(() => {
   installDom()
+  useSession.setState({ status: { kind: 'signed-in', me } } as never)
   useLocaleStore.setState({ locale: 'ko' })
   const g = globalThis as Record<string, unknown>
   g.location = { origin: ORIGIN }
@@ -94,6 +105,7 @@ afterAll(() => {
   delete (globalThis as Record<string, unknown>).location
   removeDom()
   useLocaleStore.setState({ locale: localeBefore })
+  useSession.setState({ status: sessionBefore })
 })
 beforeEach(() => {
   list = [project(MINE, 'Acme launch'), project(SHARED, 'Acme sales', { sharedChats: 2 }), project(READ_ONLY, 'Acme finance', { canEdit: false })]
@@ -105,17 +117,18 @@ beforeEach(() => {
   useProjects.getState().reset()
 })
 
-const page = () => mount(<MemoryRouter><ProjectList /><DialogHost /></MemoryRouter>)
-const cards = (m: Mounted) => [...m.container.querySelectorAll('[data-testid="project-card"]')] as unknown as FakeElement[]
+const page = () => mount(<MemoryRouter><ProjectsList /><DialogHost /></MemoryRouter>)
+const cards = (m: Mounted) => [...m.container.querySelectorAll('[data-testid="projects-panel-row"]')] as unknown as FakeElement[]
 const card = (m: Mounted, name: string) => {
   const c = cards(m).find((x) => x.textContent?.includes(name))
   if (!c) throw new Error(`no card ${name} in ${m.html()}`)
-  return c
+  // the row's link and its "···" are in one <li>
+  return (c.closest('li') ?? c) as FakeElement
 }
 const within = (el: FakeElement, testId: string) => el.querySelector(`[data-testid="${testId}"]`) as FakeElement | null
 /** the card's "…" opened: its items as [test id, words] */
 async function open(m: Mounted, name: string) {
-  await m.click(within(card(m, name), 'project-card-menu')!)
+  await m.click(within(card(m, name), 'projects-panel-menu')!)
   return ([...card(m, name).querySelectorAll('[role="menuitem"]')] as unknown as FakeElement[]).map((e) => [e.getAttribute('data-testid'), e.textContent?.trim()])
 }
 const loaded = (m: Mounted) => m.until(() => cards(m).length === 3, 'the cards')
@@ -125,19 +138,19 @@ describe('the Projects list', () => {
     const m = await page()
     try {
       await loaded(m)
-      const more = within(card(m, 'Acme launch'), 'project-card-menu')!
+      const more = within(card(m, 'Acme launch'), 'projects-panel-menu')!
       expect(more.getAttribute('aria-label')).toBe(ko('rooms.menu.rowLabel', { name: 'Acme launch' }))
       expect(more.getAttribute('aria-haspopup')).toBe('menu')
       // the "…" is beside the card's link, not inside it: the link keeps the whole card
       expect(more.closest('a')).toBeNull()
       expect(card(m, 'Acme launch').querySelector('a')?.getAttribute('href')).toBe(`/projects/${MINE}`)
       expect(await open(m, 'Acme launch')).toEqual([
-        ['project-card-copy-link', ko('rooms.menu.copyLink')],
-        ['project-card-rename', ko('chat.rename')],
-        ['project-card-delete', ko('common.delete')],
+        ['projects-panel-copy-link', ko('rooms.menu.copyLink')],
+        ['projects-panel-rename', ko('chat.rename')],
+        ['projects-panel-delete', ko('common.delete')],
       ])
-      await m.click(within(card(m, 'Acme launch'), 'project-card-menu')!)
-      expect(await open(m, 'Acme finance')).toEqual([['project-card-copy-link', ko('rooms.menu.copyLink')]])
+      await m.click(within(card(m, 'Acme launch'), 'projects-panel-menu')!)
+      expect(await open(m, 'Acme finance')).toEqual([['projects-panel-copy-link', ko('rooms.menu.copyLink')]])
     } finally {
       await m.unmount()
     }
@@ -149,13 +162,15 @@ describe('the Projects list', () => {
     try {
       await loaded(m)
       expect(await open(m, 'Acme sales')).toEqual([
-        ['project-card-copy-link', ko('rooms.menu.copyLink')],
-        ['project-card-rename', ko('chat.rename')],
-        ['project-card-members', ko('projects.participants')],
+        ['projects-panel-copy-link', ko('rooms.menu.copyLink')],
+        ['projects-panel-rename', ko('chat.rename')],
+        ['projects-panel-members', ko('projects.participants')],
+        // a team project in projects/ has its chat room (the list's own item)
+        ['projects-panel-room', ko('projects.room.openTip')],
         // a team project in projects/ goes to the trash: the item says so, as its confirm asks (QA TC-1064)
-        ['project-card-delete', ko('files.moveToTrash')],
+        ['projects-panel-delete', ko('files.moveToTrash')],
       ])
-      await m.click(within(card(m, 'Acme sales'), 'project-card-members')!)
+      await m.click(within(card(m, 'Acme sales'), 'projects-panel-members')!)
       await m.until(() => m.find('participant-user-sora'), 'the members dialog')
       expect(m.html()).toContain(ko('projects.membersTitle', { name: 'Acme sales' }))
       await m.click('participant-remove-user-sora')
@@ -182,7 +197,7 @@ describe('the Projects list', () => {
       await loaded(m)
       // also for someone who may not edit it
       await open(m, 'Acme finance')
-      await m.click(within(card(m, 'Acme finance'), 'project-card-copy-link')!)
+      await m.click(within(card(m, 'Acme finance'), 'projects-panel-copy-link')!)
       await m.until(() => copied.length, 'the copy')
       expect(copied).toEqual([`${ORIGIN}/projects/${READ_ONLY}`])
       expect(useUi.getState().toasts.at(-1)?.text).toBe(ko('rooms.menu.linkCopied'))
@@ -200,7 +215,7 @@ describe('the Projects list', () => {
     try {
       await loaded(m)
       await open(m, 'Acme launch')
-      await m.click(within(card(m, 'Acme launch'), 'project-card-rename')!)
+      await m.click(within(card(m, 'Acme launch'), 'projects-panel-rename')!)
       const dialog = await m.until(() => m.container.ownerDocument!.body.querySelector('[role="dialog"]'), 'the prompt')
       expect(dialog.textContent).toContain(ko('chat.rename'))
       expect(dialog.textContent).toContain(ko('projects.name'))
@@ -224,7 +239,7 @@ describe('the Projects list', () => {
     try {
       await loaded(m)
       await open(m, 'Acme launch')
-      await m.click(within(card(m, 'Acme launch'), 'project-card-delete')!)
+      await m.click(within(card(m, 'Acme launch'), 'projects-panel-delete')!)
       const dialog = await m.until(() => m.container.ownerDocument!.body.querySelector('[role="dialog"]'), 'the confirm')
       expect(dialog.textContent).toContain(ko('projects.deleteTitle', { name: 'Acme launch' }))
       expect(dialog.textContent).toContain(ko('projects.deleteBody'))
@@ -246,7 +261,7 @@ describe('the Projects list', () => {
     try {
       await loaded(m)
       await open(m, 'Acme sales')
-      await m.click(within(card(m, 'Acme sales'), 'project-card-delete')!)
+      await m.click(within(card(m, 'Acme sales'), 'projects-panel-delete')!)
       const dialog = await m.until(() => m.container.ownerDocument!.body.querySelector('[role="dialog"]'), 'the confirm')
       // the trash by the Trina list's name for it (no copy of it in the sentence), the team's days (the default here)
       expect(dialog.textContent).toContain(ko('projects.deleteBodyShared', { days: 7, trash: ko('sidebar.trash') }))
@@ -270,7 +285,7 @@ describe('the Projects list', () => {
     try {
       await loaded(m)
       await open(m, 'Acme launch')
-      await m.click(within(card(m, 'Acme launch'), 'project-card-delete')!)
+      await m.click(within(card(m, 'Acme launch'), 'projects-panel-delete')!)
       const dialog = await m.until(() => m.container.ownerDocument!.body.querySelector('[role="dialog"]'), 'the confirm')
       expect(dialog.textContent).toContain(ko('projects.deleteBodyShared', { days: 7, trash: ko('sidebar.trash') }))
       expect(calls.map((c) => c.key)).toContain(`GET /api/projects/${MINE}`)
@@ -289,7 +304,7 @@ describe('the Projects list', () => {
     try {
       await loaded(m)
       await open(m, 'Acme launch')
-      await m.click(within(card(m, 'Acme launch'), 'project-card-delete')!)
+      await m.click(within(card(m, 'Acme launch'), 'projects-panel-delete')!)
       await m.until(() => cards(m).length === 2, 'the card to go')
       expect(m.container.ownerDocument!.body.querySelector('[role="dialog"]')).toBeNull()
       expect(calls.some((c) => c.key.startsWith('DELETE'))).toBe(false)
@@ -307,51 +322,46 @@ describe('the Projects list', () => {
 describe('members only (docs/DECISIONS.md "Project contents only for members")', () => {
   const OUTSIDE = '01900000-0000-7000-8000-000000000014', ORPHAN = '01900000-0000-7000-8000-000000000015', TRASHED = '01900000-0000-7000-8000-000000000016'
   const outside = (o: Partial<Project> = {}) => project(OUTSIDE, 'Acme legal', { folderPath: 'projects/acme-legal', member: false, canEdit: false, canManage: true, membersEditable: true, audience: 2, ...o })
-  const loaded4 = (m: Mounted) => m.until(() => cards(m).length === 4, 'the cards')
+  // 다른 팀 프로젝트 starts folded: open it
+  const loaded4 = async (m: Mounted) => {
+    const fold = await m.until(() => m.container.querySelector('[data-testid="projects-other"]')?.querySelector('[data-testid="panel-section-fold"]'), 'the other section')
+    if ((fold as unknown as FakeElement).getAttribute('aria-expanded') === 'false') await m.click(fold as unknown as FakeElement)
+    return m.until(() => cards(m).length === 4, 'the cards')
+  }
 
   test('the list asks with manage=1; a card of a project I am not in: rename, members, copy link, delete, and no tag', async () => {
     list = [...list, outside()]
     const m = await page()
     try {
       await loaded4(m)
-      expect(calls.find((c) => c.key === 'GET /api/projects')!.url).toContain('manage=1')
+      expect(calls.some((c) => c.key === 'GET /api/projects' && c.url.includes('manage=1'))).toBe(true)
       expect(await open(m, 'Acme legal')).toEqual([
-        ['project-card-copy-link', ko('rooms.menu.copyLink')],
-        ['project-card-rename', ko('chat.rename')],
-        ['project-card-members', ko('projects.participants')],
-        ['project-card-delete', ko('files.moveToTrash')],
+        ['projects-panel-copy-link', ko('rooms.menu.copyLink')],
+        ['projects-panel-rename', ko('chat.rename')],
+        ['projects-panel-members', ko('projects.participants')],
+        ['projects-panel-delete', ko('files.moveToTrash')],
       ])
       expect([ko('files.moveToTrash'), translate('en', 'files.moveToTrash')]).toEqual(['휴지통으로 옮기기', 'Move to trash'])
-      expect(within(card(m, 'Acme legal'), 'project-card-state')).toBeNull()
       // the rename is the small prompt and sends the name only
-      await m.click(within(card(m, 'Acme legal'), 'project-card-rename')!)
+      await m.click(within(card(m, 'Acme legal'), 'projects-panel-rename')!)
       const dialog = await m.until(() => m.container.ownerDocument!.body.querySelector('[role="dialog"]'), 'the prompt')
       await m.type(dialog.querySelector('input') as unknown as FakeElement, 'Acme legal 2027')
       await m.click('dialog-confirm')
       await m.until(() => cards(m).some((c) => c.textContent?.includes('Acme legal 2027')), 'the new name')
-      expect(calls.filter((c) => c.key.startsWith('PATCH'))).toEqual([{ key: `PATCH /api/projects/${OUTSIDE}`, url: `/api/projects/${OUTSIDE}`, body: { name: 'Acme legal 2027' } }])
+      expect(calls.filter((c) => c.key.startsWith('PATCH /api/projects'))).toEqual([{ key: `PATCH /api/projects/${OUTSIDE}`, url: `/api/projects/${OUTSIDE}`, body: { name: 'Acme legal 2027' } }])
     } finally {
       await m.unmount()
     }
   })
 
-  test('a card of a project I am not in: a lock and "멤버만 내용을 볼 수 있어요." in place of its instructions, never "지침이 없어요."', async () => {
+  test('a project I am not in (다른 팀 프로젝트): its row says "멤버만" in place of when and how many chats', async () => {
     list = [...list, outside()]
     const m = await page()
     try {
       await loaded4(m)
-      const about = (name: string) => within(card(m, name), 'project-card-about')!
-      // its instructions do not come to me, so the card says why there are none, in plain words, with the lock
-      expect(about('Acme legal').textContent).toBe(ko('projects.cardMembersOnly'))
-      expect(ko('projects.cardMembersOnly')).toBe('멤버만 내용을 볼 수 있어요.')
-      expect(translate('en', 'projects.cardMembersOnly')).toBe("Only members can see what's inside.")
-      expect(about('Acme legal').querySelector('svg')?.getAttribute('aria-hidden')).toBe('true')
-      // in the same two lines' room, faint
-      expect(about('Acme legal').getAttribute('class')).toContain('min-h-[2lh]')
-      expect(about('Acme legal').getAttribute('class')).toContain('text-faint')
-      // a project of mine without instructions still says so, without the lock
-      expect(about('Acme launch').textContent).toBe(ko('projects.noInstructions'))
-      expect(about('Acme launch').querySelector('svg')).toBeNull()
+      expect(within(card(m, 'Acme legal'), 'projects-panel-meta')!.textContent).toContain(ko('accessTree.membersOnly'))
+      expect(ko('accessTree.membersOnly')).toBe('멤버만')
+      expect(within(card(m, 'Acme launch'), 'projects-panel-meta')!.textContent).not.toContain(ko('accessTree.membersOnly'))
     } finally {
       await m.unmount()
     }
@@ -362,12 +372,8 @@ describe('members only (docs/DECISIONS.md "Project contents only for members")',
     const m = await page()
     try {
       await loaded4(m)
-      // the card's who-sees line says it (dev's cards say who sees it in place of the folder path)
-      expect(within(card(m, 'Acme old'), 'project-card-who')!.textContent).toBe(ko('projects.noMembers'))
-      expect(within(card(m, 'Acme old'), 'project-card-state')).toBeNull()
+      expect(within(card(m, 'Acme old'), 'projects-panel-meta')!.textContent).toContain(ko('projects.noMembers'))
       expect(ko('projects.noMembers')).toBe('남은 멤버 없음')
-      // a personal project with nobody else: nothing said
-      expect(within(card(m, 'Acme launch'), 'project-card-state')).toBeNull()
     } finally {
       await m.unmount()
     }
@@ -379,7 +385,7 @@ describe('members only (docs/DECISIONS.md "Project contents only for members")',
     try {
       await loaded4(m)
       await open(m, 'Acme legal')
-      await m.click(within(card(m, 'Acme legal'), 'project-card-delete')!)
+      await m.click(within(card(m, 'Acme legal'), 'projects-panel-delete')!)
       const dialog = await m.until(() => m.container.ownerDocument!.body.querySelector('[role="dialog"]'), 'the confirm')
       expect(dialog.textContent).toContain(ko('projects.trashTitle', { name: 'Acme legal' }))
       expect(ko('projects.trashTitle', { name: 'Acme legal' })).toBe("'Acme legal' 프로젝트를 휴지통으로 옮길까요?")
@@ -408,7 +414,7 @@ describe('members only (docs/DECISIONS.md "Project contents only for members")',
       try {
         await loaded4(m)
         await open(m, 'Acme legal')
-        await m.click(within(card(m, 'Acme legal'), 'project-card-delete')!)
+        await m.click(within(card(m, 'Acme legal'), 'projects-panel-delete')!)
         await m.until(() => m.find('dialog-confirm'), 'the confirm')
         await m.click('dialog-confirm')
         const said = await m.until(() => useUi.getState().toasts.find((x) => x.text === ko('projects.trashedToast', { name: 'Acme legal' })), 'the toast')
@@ -431,7 +437,7 @@ describe('members only (docs/DECISIONS.md "Project contents only for members")',
     try {
       await loaded4(m)
       await open(m, 'Acme legal')
-      await m.click(within(card(m, 'Acme legal'), 'project-card-delete')!)
+      await m.click(within(card(m, 'Acme legal'), 'projects-panel-delete')!)
       const dialog = await m.until(() => m.container.ownerDocument!.body.querySelector('[role="dialog"]'), 'the confirm')
       const words = { days: 14, files: ko('files.title'), trash: ko('files.trash') }
       expect(dialog.textContent).toContain(ko('projects.trashBodyDays', words))
@@ -452,7 +458,7 @@ describe('members only (docs/DECISIONS.md "Project contents only for members")',
     const m = await page()
     try {
       await m.until(() => cards(m).length === 3, 'the cards')
-      expect(calls.find((c) => c.key === 'GET /api/projects')!.url).toContain('manage=1')
+      expect(calls.some((c) => c.key === 'GET /api/projects' && c.url.includes('manage=1'))).toBe(true)
       for (const name of ['Acme gone', 'Acme binned']) expect(cards(m).some((c) => c.textContent?.includes(name))).toBe(false)
     } finally {
       await m.unmount()
@@ -498,10 +504,34 @@ describe('a new project asked for in the address', () => {
     }
   })
 
-  test('the list already on screen: a link to ?new=1 opens the form there too', async () => {
+  test('a computer\'s Projects page: one line that says to pick a project or make one, no cards (UX picks 12-11)', async () => {
     const m = await routed('/projects')
     try {
-      await loaded(m)
+      await m.until(() => m.find('projects-pick'), 'the line', 2000)
+      expect(m.get('projects-pick').textContent).toBe(ko('projects.pick'))
+      expect(ko('projects.pick')).toBe('목록에서 프로젝트를 고르거나 새 프로젝트를 만드세요.')
+      expect(cards(m).length).toBe(0)
+      expect(m.container.querySelector('[data-testid="project-card"]')).toBeNull()
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  test('no projects: the empty state, not the line', async () => {
+    list = []
+    const m = await routed('/projects')
+    try {
+      await m.until(() => m.html().includes(ko('projects.empty')), 'the empty state', 2000)
+      expect(m.find('projects-pick')).toBeNull()
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  test('the page already on screen: a link to ?new=1 opens the form there too', async () => {
+    const m = await routed('/projects')
+    try {
+      await m.until(() => m.find('projects-pick'), 'the line', 2000)
       expect(m.find('project-name')).toBeNull()
       await m.click('ask-new')
       await m.until(() => m.find('project-name'), 'the form', 2000)

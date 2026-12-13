@@ -12,8 +12,9 @@
 import type { Attachment, FileChangeSummary, UserRef } from '@mycel/shared/api'
 
 export const WORK_FILES_MAX = 3
-/** the message column's width (Chat.tsx max-w-[780px], its padding included) */
-export const CHAT_COLUMN = 780
+/** the message column's width at the default chat width and text size (Chat.tsx max-w-(--chat-col), its padding
+ * included: lib/chatWidth.ts chatColumnPx) */
+export const CHAT_COLUMN = 768
 /** the card's width and the gap on each side of it */
 export const WORK_CARD_W = 248
 export const WORK_CARD_GAP = 16
@@ -72,10 +73,11 @@ export function workFolder(projectFolder: string | null | undefined, files: read
   return i > 0 ? f.path.slice(0, i) : null
 }
 
-/** Whether the card floats in a chat column this wide, and how far the message column moves left for it. */
-export function workCardRoom(width: number): { floats: boolean; shift: number } {
-  if (!(width >= CHAT_COLUMN + RESERVE)) return { floats: false, shift: 0 }
-  return { floats: true, shift: Math.max(0, 2 * RESERVE + CHAT_COLUMN - width) }
+/** Whether the card floats in a chat area this wide, and how far the message column (`column` px wide: the person's
+ * chat width at their text size) moves left for it. */
+export function workCardRoom(width: number, column = CHAT_COLUMN): { floats: boolean; shift: number } {
+  if (!(width >= column + RESERVE)) return { floats: false, shift: 0 }
+  return { floats: true, shift: Math.max(0, 2 * RESERVE + column - width) }
 }
 
 /** Who has a shared chat open now, me included (last): the server's list names only the others (chat/people-messages.ts

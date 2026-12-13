@@ -18,7 +18,7 @@ import { C, type World } from './world'
 /** The test templates only for the length of one case (registered here, dropped after): the matrix runs in one process
  * with other test files on CI, and a template left in the catalogue changes the tool list those files pin
  * (tests/unit/engine-prompt-pin.test.ts). */
-async function withTemplates<T>(run: () => Promise<T>): Promise<T> {
+export async function withTemplates<T>(run: () => Promise<T>): Promise<T> {
   const mine = !artifactTemplate(TEST_SLIDES.id)
   if (mine) useTestTemplates()
   try { return await run() } finally { if (mine) dropTestTemplates() }

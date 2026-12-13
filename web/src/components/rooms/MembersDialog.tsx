@@ -52,7 +52,8 @@ export function MembersDialog({ open, onClose, room, members, meId, onInvite }: 
     await useRooms.getState().removeMember(room.id, id).catch((e) => toast({ level: 'error', text: errorText(e, locale, t('error.network')) }))
   }
   return (
-    <Modal open={open} onClose={onClose} title={sorted ? `${t('rooms.membersTitle')} · ${sorted.length}` : t('rooms.membersTitle')} width={400}>
+    // a list dialog (wide and short on a computer; owner 12-12: "세로로 엄청 길고 폭이 좁네"): the people in two columns
+    <Modal open={open} onClose={onClose} title={sorted ? `${t('rooms.membersTitle')} · ${sorted.length}` : t('rooms.membersTitle')} size="list">
       <div className="-mx-5 -my-5 divide-y divide-line max-sm:-mx-4" data-testid="room-info">
         {room?.canRename && <NameRow room={room} />}
         {room && projectRoom && <ProjectRoomInfo room={room} project={projectRoomOf(room)} onGo={onClose} />}
@@ -68,7 +69,7 @@ export function MembersDialog({ open, onClose, room, members, meId, onInvite }: 
             <Skeleton lines={4} />
           </div>
         ) : (
-          <ul className="px-2 py-1 max-sm:px-1" data-testid="room-members">
+          <ul className="px-2 py-1 max-sm:px-1 sm:grid sm:grid-cols-2 sm:gap-x-2" data-testid="room-members">
             {sorted.map(({ user }) => {
               const p = byId[user.id]
               const name = p?.name ?? user.name

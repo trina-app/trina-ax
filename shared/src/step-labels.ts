@@ -691,7 +691,7 @@ export const makesDocument = (command: string): boolean => /\bTRINA_DOC_SKILLS\b
 export const SHELL_KIND_WORDS = {
   install: t('프로그램 설치', 'Install tools', 'Pasang program', "ツールをインストール", "Instalar herramientas", "安装工具"),
   make: t('결과물 만들기', 'Make the result', 'Buat hasilnya', "成果物を作成", "Crear el resultado", "生成结果"),
-  download: t('내려받기', 'Download', 'Unduh', "ダウンロード", "Descargar", "下载"),
+  download: t('다운로드', 'Download', 'Unduh', "ダウンロード", "Descargar", "下载"),
   change: t('파일 바꾸기', 'Change files', 'Ubah berkas', "ファイルを変更", "Cambiar archivos", "修改文件"),
   check: t('파일 확인', 'Check files', 'Periksa berkas', "ファイルを確認", "Revisar archivos", "检查文件"),
   wait: t('기다리기', 'Wait', 'Menunggu', "待機", "Esperar", "等待"),

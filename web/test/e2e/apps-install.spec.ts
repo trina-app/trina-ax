@@ -72,7 +72,7 @@ test.describe('a Mac in Chrome', () => {
     await expect(dialog.getByTestId('desktop-none-here')).toHaveCount(0)
     // Windows is its own row: its installer from the team server, without the steps (they are for a Windows PC)
     await expect(windowsLink(page)).toHaveAttribute('href', '/downloads/Trina-AX-Setup-0.3.0-x64.exe')
-    await expect(windowsLink(page)).toContainText('내려받기 · v0.3.0')
+    await expect(windowsLink(page)).toContainText('다운로드 · v0.3.0')
     await expect(dialog).not.toContainText('Windows의 PC 보호')
     // the team address on top, the apps, then installing the page as an app
     expect(await y(page, 'apps-phone')).toBeLessThan(await y(page, 'apps-computer'))
