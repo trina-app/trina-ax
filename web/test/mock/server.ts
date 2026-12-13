@@ -108,7 +108,7 @@ import { BRAND_TEXT } from '../../../server/src/admin/brand-text'
 import { msg as serverMsg } from '../../../server/src/auth/messages'
 import { folderKeep, isParkedRow, isTeamDefaultFolder } from '../../../server/src/admin/folder-keep'
 import { BRAND_NEUTRAL, brandTokens, brandWarnings, type BrandKitFields } from '@mycel/shared'
-import { checkTeamIcon, CHAT_FILES_FOLDER, FROM_COMPUTER_DIR, offersFolderShare, stepLabel, stepText, TEAM_ICON_MAX_BYTES, WEB_ALLOW_ALL_RISK, WEB_ALLOW_ALL_WARNING_VERSION, type TeamIconFile } from '@mycel/shared'
+import { checkTeamIcon, imageInfo, teamIconUrl, CHAT_FILES_FOLDER, FROM_COMPUTER_DIR, offersFolderShare, stepLabel, stepText, TEAM_ICON_MAX_BYTES, WEB_ALLOW_ALL_RISK, WEB_ALLOW_ALL_WARNING_VERSION, type TeamIconFile } from '@mycel/shared'
 import { MSG as FILE_MSG } from '../../../server/src/team-files/errors'
 import { TEXT as CHAT_TEXT, tr as chatTr } from '../../../server/src/chat/i18n'
 import { say as connectionSay } from '../../../server/src/integrations/connections/text'
@@ -786,6 +786,10 @@ export class MockServer {
    * {ai: 'none' | 'failed' | 'timeout', delayMs} answers otherwise until the next reset; GET /__test/file-rank lists
    * the entries each pick was sent (names and metadata only) */
   fileRank: { ai: 'done' | 'none' | 'failed' | 'timeout'; delayMs: number } = { ai: 'done', delayMs: 0 }
+  /** the website's pictures the reading kept (server/src/onboarding/brand-assets.ts) and its logo picture, shown on
+   * 회사 소개's company card (onboarding/brand-preview.ts); set by /__test/brand-photos */
+  brandPhotos: Uint8Array<ArrayBuffer>[] = []
+  brandLogoPicture: Uint8Array<ArrayBuffer> | null = null
   /** the website's square icon the reading staged (server/src/onboarding/site-icon.ts), set by /__test/site-icon */
   siteIcon: Uint8Array<ArrayBuffer> | null = null
   /** the team's AI helps (server/src/onboarding/site-icon-ai.ts, short): the press answers pending, and the staged icon
@@ -851,6 +855,8 @@ export class MockServer {
     this.fileRank = { ai: 'done', delayMs: 0 }
     this.siteIcon = null
     this.siteIconAiMs = null
+    this.brandPhotos = []
+    this.brandLogoPicture = null
     this.siteRun = { status: 'idle' }
     this.connectorSiteIcon = null
     this.integrationIcons.clear()
@@ -5593,6 +5599,26 @@ export class MockServer {
       this.siteIcon = null
       return { progress: p, brandFolder: g.brandFolder!, imagesFolder, images: [], intro, teamIcon }
     },
+    // 회사 소개's company card (server/src/onboarding/brand-preview.ts, short): the team logo, else the staged icon, else
+    // the website's logo picture; up to four pictures; stored copies only
+    welcomeBrandPreview: () => {
+      const v = (b: Uint8Array) => sha256Hex(b).slice(0, 16)
+      const src = (n: string, b: Uint8Array) => `/api/onboarding/welcome/brand/picture?n=${n}&v=${v(b)}`
+      const logo = this.teamIcon ? { src: teamIconUrl(this.teamIcon.version), from: 'team' as const }
+        : this.siteIcon ? { src: src('icon', this.siteIcon), from: 'site' as const }
+        : this.brandLogoPicture ? { src: src('1', this.brandLogoPicture), from: 'site' as const } : null
+      const photos = this.brandPhotos.slice(0, 4).flatMap((b, i) => { const info = imageInfo(b); return info ? [{ src: src(String(i + 2), b), width: info.width, height: info.height }] : [] })
+      return { logo, setsTeamLogo: !this.teamIcon && !!this.siteIcon, photos }
+    },
+    welcomeBrandPicture: (c) => {
+      const site = c.req.headers.get('sec-fetch-site')
+      if (site !== null && site !== 'same-origin') fail('forbidden', 403, undefined, undefined, { reason: 'cross_site' })
+      const n = String(c.query.n)
+      const bytes = n === 'icon' ? this.siteIcon : n === '1' ? this.brandLogoPicture : this.brandPhotos[Number(n) - 2] ?? null
+      const info = bytes ? imageInfo(bytes) : null
+      if (!bytes || !info) return fail('not_found', 404)
+      return new Response(bytes as unknown as BodyInit, { headers: { 'content-type': info.type, 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } })
+    },
     // 팀 파일's AI picks (server/src/onboarding/file-rank.ts, short): a file whose name says what it is, best first;
     // owners and admins only
     rankTeamFiles: async (c) => {
@@ -7708,6 +7734,11 @@ export class MockServer {
     else if (p === '/__test/site-icon') {
       this.siteIcon = typeof body.png === 'string' ? new Uint8Array(Buffer.from(body.png, 'base64')) : null
       this.siteIconAiMs = typeof body.aiMs === 'number' ? body.aiMs : null
+    }
+    else if (p === '/__test/brand-photos') {
+      const b64 = (x: unknown) => new Uint8Array(Buffer.from(String(x), 'base64'))
+      this.brandPhotos = Array.isArray(body.photos) ? body.photos.map(b64) : []
+      this.brandLogoPicture = typeof body.logo === 'string' ? b64(body.logo) : null
     }
     else if (p === '/__test/file-rank') this.fileRank = { ai: (body.ai as typeof this.fileRank.ai | undefined) ?? 'done', delayMs: Number(body.delayMs ?? 0) }
     else if (p === '/__test/artifact-edit-pace') this.artifactEditMs = Number(body.ms ?? 1500)

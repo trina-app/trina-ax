@@ -21,10 +21,10 @@
 // nothing. The bar and the Home row count only the steps a phone shows (lib/welcome.ts countedSteps). A computer keeps
 // the steps in one entry with its "← 이전".
 import clsx from 'clsx'
-import { ArrowLeft, Check, CircleAlert, ExternalLink, Loader2, Paperclip } from 'lucide-react'
+import { ArrowLeft, Check, CircleAlert, Loader2, Paperclip } from 'lucide-react'
 import { useEffect, useRef, useState, type DragEvent, type ReactNode, type RefObject } from 'react'
 import { parsePath, useLocation, useNavigate } from 'react-router-dom'
-import { WELCOME_BRAND_FILES_MAX, SLACK, teamHome, WELCOME_COUNTED, skillLabel, uuidv7, type CompanyProfile, type WelcomeProgress, type WelcomeStep, type WelcomeStepState } from '@mycel/shared/api'
+import { WELCOME_BRAND_FILES_MAX, profileName, SLACK, teamHome, WELCOME_COUNTED, skillLabel, uuidv7, type CompanyProfile, type WelcomeProgress, type WelcomeStep, type WelcomeStepState } from '@mycel/shared/api'
 import { api, API, ApiError, errorText } from '../lib/api'
 import { useGoBack } from '../lib/back'
 import { markBusy } from '../lib/busy'
@@ -48,7 +48,8 @@ import { useWelcome } from '../store/welcome'
 import { watchSiteRun } from '../lib/teamIconSiteRun'
 import { ConnectAiButton, ConnectAiPanel } from '../components/onboarding/ConnectAi'
 import { InviteStep, sharedForInvite } from '../components/onboarding/InviteStep'
-import ProfileStep, { shortUrl } from '../components/onboarding/ProfileStep'
+import ProfileStep from '../components/onboarding/ProfileStep'
+import { CompanyCard, useBrandPreview, type BrandPreviewState } from '../components/onboarding/CompanyCard'
 import { setupRows, SkillsStep } from '../components/onboarding/SkillsStep'
 import { TeamFilesStep } from '../components/onboarding/TeamFilesStep'
 import { ToolsStep } from '../components/onboarding/ToolsStep'
@@ -642,31 +643,35 @@ function ProfileWizardStep({ progress, busy: stepBusy, onContinue, onSkip }: { p
   }
   // the line right under "저장하고 계속" (the saved state's, and the review's in the steps): what the press writes, the
   // website's photos only when there is a website
-  const brandLine = (website: string) => <p className="text-label leading-5 text-muted" data-testid="welcome-brand-line">{t(website.trim() ? 'welcome.brand.line' : 'welcome.brand.lineNoSite')}</p>
+  // (and, when saving also makes the website's logo the team logo, says so; once the card's preview has come and the
+  // reading kept no photos, it does not promise any)
+  const brandLine = (website: string, card?: BrandPreviewState) => {
+    const noPhotos = !!card && card.photos.length === 0
+    const key: MessageKey = !website.trim() ? 'welcome.brand.lineNoSite'
+      : card?.setsTeamLogo ? (noPhotos ? 'welcome.brand.lineNoPhotosLogo' : 'welcome.brand.lineLogo')
+      : noPhotos ? 'welcome.brand.lineNoSite' : 'welcome.brand.line'
+    return <p className="text-label leading-5 text-muted" data-testid="welcome-brand-line">{t(key)}</p>
+  }
+  // the company card's logo and photos (components/onboarding/CompanyCard.tsx), read again after a save
+  const me = useMeStrict()
+  const [previewKey, setPreviewKey] = useState(0)
+  const preview = useBrandPreview(saved ? saved.website : null, previewKey)
 
   if (saved === undefined) return <Skeleton lines={4} />
   if (!saved)
     return (
       <div data-testid="welcome-profile">
         <ProfileStep initial={null} initialWebsite={progress.site ?? setupSite()} onDone={setSaved} onSkip={onSkip} skipLabel={t('welcome.later')} autoSave keep onRead={keepSite}
-          continueWith={{ label: t('welcome.profile.save'), note: brandLine, extra: <IntroFiles files={files} disabled={stepBusy} />, disabled: stepBusy || files.uploading, onSaved: async () => onContinue(!(await brand())) }} />
+          continueWith={{ label: t('welcome.profile.save'), note: (website: string) => brandLine(website), extra: <IntroFiles files={files} disabled={stepBusy} />, disabled: stepBusy || files.uploading, onSaved: async () => onContinue(!(await brand())) }} />
       </div>
     )
   return (
     <div className="space-y-5" data-testid="welcome-profile" data-state="saved">
       <StepHead title={t('onboarding.profile.title')} />
-      <div className="space-y-1.5">
-        {saved.website && (
-          <p className="text-sm">
-            <a href={saved.website} target="_blank" rel="noreferrer noopener" className="inline-flex max-w-full items-center gap-1 text-muted hover:text-ink" data-testid="welcome-profile-site">
-              <span className="min-w-0 truncate">{shortUrl(saved.website)}</span>
-              <ExternalLink size={13} className="shrink-0" aria-hidden />
-            </a>
-          </p>
-        )}
+      <CompanyCard name={profileName(saved, me.team.name)} website={saved.website} preview={preview}>
         {/* a 고치기 save fills in what the brand folder misses again (an existing 회사 소개.md is kept) */}
-        <ProfileLine profile={saved} onSaved={(p) => { setSaved(p); void brand() }} />
-      </div>
+        <ProfileLine profile={saved} onSaved={(p) => { setSaved(p); setPreviewKey((n) => n + 1); void brand().then(() => setPreviewKey((n) => n + 1)) }} />
+      </CompanyCard>
       <IntroFiles files={files} disabled={busy || stepBusy} />
       {/* the line sits right under the button: on a computer 나중에 is beside the button and the line wraps below
           both; on a phone the button, the line, then 나중에 (CSS order, one 나중에 in the page) */}
@@ -675,7 +680,7 @@ function ProfileWizardStep({ progress, busy: stepBusy, onContinue, onSkip }: { p
           {t('welcome.profile.save')}
         </Button>
         <span className="ml-auto max-sm:order-3 max-sm:ml-0 max-sm:w-full max-sm:text-center"><Later onClick={onSkip} disabled={busy || stepBusy} /></span>
-        <div className="w-full max-sm:order-2">{brandLine(saved.website)}</div>
+        <div className="w-full max-sm:order-2">{brandLine(saved.website, preview)}</div>
       </div>
     </div>
   )
