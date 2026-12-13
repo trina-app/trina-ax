@@ -509,3 +509,20 @@ Build notes so far:
     iOS 16+ and for a team on the hosted domain (the entitlement cannot name a self-installed team's domain).
   - Tests: unit tests of the capability rule, the config, the two files, and the server accepting the app origin (and
     refusing another app's); a real-phone walk on the Android test phone against a local QA copy over https.
+  Built as planned, with one finding from the phone: Android's WebView reads the WebAuthn setting when it makes a
+  document, and the app's first page starts loading before the module can turn it on, so that page had no
+  `navigator.credentials` (`PublicKeyCredential` undefined) until it was loaded again. The module now says how many
+  WebViews it turned on (`turnedOn`), and the app reloads the page once when it did (once per WebView; later loads find
+  it on). Walked on the Android test phone (Galaxy Note10, Android 12, WebView 158) with a neutral build
+  (`app.teamax.mobile.dev`, debug key) against a copy of the local QA-Acme team over a quick tunnel, its
+  `assetlinks.json` patched for that build only (never committed): sign-in asked nothing; Admin showed the card with
+  **Use a passkey**; the password-first step, then Google Password Manager's "Create a passkey" sheet for the team
+  (Credential Manager accepted the team host's `get_login_creds`); Cancel came back as "Didn't finish" and counted no
+  wrong try. Not finished on the phone: the screen-lock step (only the owner can unlock the phone, and the passkey would
+  go into the owner's own Google account), so the server's acceptance of the app origin is proven by the unit test with
+  the software authenticator. The text check frame: the app lets `account.trina.app/phone-check` load as a child frame,
+  but that page answers `frame-ancestors 'none'` and `X-Frame-Options: DENY` today, so it cannot be walked until the
+  hosting service's phone-check PR lets team hosts frame it. iPhone: not walked (the `webcredentials` entitlement needs
+  a build signed with the Apple team; the simulator cannot check Apple's CDN). After merge: upload the trina.app root
+  Worker again with the new `apple-app-site-association` (`webcredentials`) and `assetlinks.json` (`get_login_creds`);
+  a store build (Android and iPhone) is needed for people to get it.

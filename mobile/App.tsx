@@ -82,7 +82,7 @@ const dictationNative: DictationNative | null = !dictationModule ? null : Platfo
 }
 /** Android: the app's own module (modules/web-passkey) that turns WebAuthn on for the team page's WebView (passkey-v1,
  * the admin step-up); null on the iPhone (WKWebView needs only the entitlement) and in a build without it. */
-interface WebPasskeyModule { supported(): boolean; enable(): Promise<number> }
+interface WebPasskeyModule { supported(): boolean; enable(): Promise<{ on: number; turnedOn: number }> }
 const webPasskey = Platform.OS === 'android' ? requireOptionalNativeModule<WebPasskeyModule>('WebPasskey') : null
 /** passkey-v1 for the team at `origin` (src/protocol.ts offersPasskey) */
 const passkeyFor = (origin: string): boolean => {
@@ -861,8 +861,10 @@ function TeamWeb({ address, hidden, pads, signOut, leaving, opened, onDevice, on
       onLoadStart={event => {
         const sameUrl = event.nativeEvent.url === currentUrl.current
         currentUrl.current = event.nativeEvent.url; stuck.current.cancel()
-        // passkey-v1 (Android): WebAuthn on for the WebView before the page can ask (idempotent; the iPhone needs nothing)
-        if (webPasskey && r.config.capabilities.includes(PASSKEY_CAPABILITY)) void webPasskey.enable().catch(() => {})
+        // passkey-v1 (Android): WebAuthn on for the WebView (the iPhone needs nothing). The WebView reads it when it makes
+        // a document, and this first load started before it was on: that page is loaded once more (a phone walk: no
+        // navigator.credentials until then). Later loads find it on already (turnedOn 0), so it happens once per WebView.
+        if (webPasskey && r.config.capabilities.includes(PASSKEY_CAPABILITY)) void webPasskey.enable().then(e => { if (e.turnedOn > 0) web.current?.reload() }, () => {})
         if (!loadStartFences({ android: Platform.OS === 'android', loading: !!event.nativeEvent.loading, sameUrl, picking: r.picking })) return
         loadFailed.current = false; ready.current = false; void clear()
         // a new document: it says where Back goes once it has its bridge

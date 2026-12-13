@@ -44,11 +44,11 @@ describe('offersPasskey', () => {
 })
 
 describe('the app', () => {
-  test('lists passkey-v1 only by offersPasskey, and turns WebAuthn on before each Android document', () => {
+  test('lists passkey-v1 only by offersPasskey, turns WebAuthn on at each Android load and loads the first page again once (the WebView reads it per document)', () => {
     const app = read('mobile/App.tsx')
     expect(app).toContain("requireOptionalNativeModule<WebPasskeyModule>('WebPasskey')")
     expect(app).toContain('...(passkeyFor(address.origin) ? [PASSKEY_CAPABILITY] : [])')
-    expect(app).toMatch(/onLoadStart=\{event => \{[\s\S]{0,400}webPasskey\.enable\(\)/)
+    expect(app).toMatch(/onLoadStart=\{event => \{[\s\S]{0,800}webPasskey\.enable\(\)\.then\(e => \{ if \(e\.turnedOn > 0\) web\.current\?\.reload\(\) \}/)
   })
   test('the Android module: androidx.webkit, the app mode (the answer carries the app origin the server accepts), feature-checked', () => {
     const kt = read('mobile/modules/web-passkey/android/src/main/java/app/trina/webpasskey/WebPasskeyModule.kt')
@@ -56,6 +56,7 @@ describe('the app', () => {
     expect(kt).toContain('WEB_AUTHENTICATION_SUPPORT_FOR_APP')
     // never the browser mode (that one is for apps Google lists as browsers)
     expect(kt).not.toContain('WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER')
+    expect(kt).toContain('mapOf("on" to on, "turnedOn" to turnedOn)')
     expect(JSON.parse(read('mobile/modules/web-passkey/expo-module.config.json'))).toEqual({ platforms: ['android'], android: { modules: ['app.trina.webpasskey.WebPasskeyModule'] } })
     expect(read('mobile/modules/web-passkey/android/build.gradle')).toMatch(/androidx\.webkit:webkit:1\.(1[2-9]|[2-9]\d)/)
   })

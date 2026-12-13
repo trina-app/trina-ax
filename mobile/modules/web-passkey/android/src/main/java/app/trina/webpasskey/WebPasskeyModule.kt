@@ -32,21 +32,27 @@ class WebPasskeyModule : Module() {
     /** This phone's WebView can answer WebAuthn for the app (a WebView too old for it: no passkey in the app). */
     Function("supported") { supported() }
 
-    /** Turn WebAuthn on for the app's WebViews; how many now have it (0: none, or not supported). */
+    /** Turn WebAuthn on for the app's WebViews. `on`: how many have it now (0: none, or not supported); `turnedOn`: how
+     * many had it off until now. The WebView reads the setting when it makes a document, so a document already there
+     * (the first page, which started loading before this ran) has no navigator.credentials: the app loads it again. */
     AsyncFunction("enable") {
-      if (!supported()) return@AsyncFunction 0
-      val root = appContext.currentActivity?.window?.decorView ?: return@AsyncFunction 0
+      val none = mapOf("on" to 0, "turnedOn" to 0)
+      if (!supported()) return@AsyncFunction none
+      val root = appContext.currentActivity?.window?.decorView ?: return@AsyncFunction none
       val found = mutableListOf<WebView>()
       webViews(root, found)
       var on = 0
+      var turnedOn = 0
       for (w in found) {
         try {
-          if (WebSettingsCompat.getWebAuthenticationSupport(w.settings) != WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP)
+          if (WebSettingsCompat.getWebAuthenticationSupport(w.settings) != WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP) {
             WebSettingsCompat.setWebAuthenticationSupport(w.settings, WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP)
+            if (WebSettingsCompat.getWebAuthenticationSupport(w.settings) == WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP) turnedOn++
+          }
           if (WebSettingsCompat.getWebAuthenticationSupport(w.settings) == WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP) on++
         } catch (e: Throwable) { /* this WebView keeps no passkeys */ }
       }
-      on
+      mapOf("on" to on, "turnedOn" to turnedOn)
     }.runOnQueue(Queues.MAIN)
   }
 }
