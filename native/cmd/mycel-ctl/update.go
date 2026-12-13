@@ -130,6 +130,7 @@ type updater struct {
 	// the engines (engines.go): engStaged were brought in for the coming switch; engFetch runs engines.sh fetch,
 	// engVersion engines.sh version, engOwner names the owner of app/engines (hooks for the tests)
 	engStaged  []engineStage
+	engFailed  map[string]bool // pins (program SHA-256) whose fetch or check failed in this run: not tried twice
 	engFetch   func(script string, l engineLock, out string) error
 	engVersion func(script, path string) string
 	engOwner   func() (account, error)

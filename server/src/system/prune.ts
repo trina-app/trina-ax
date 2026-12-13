@@ -223,10 +223,12 @@ export async function pruneVersions(o: PruneOptions): Promise<PruneResult> {
     const out = new Map<string, string>()
     const arch = `linux-${process.arch === 'x64' ? 'amd64' : process.arch}`
     for (const v of versionsKept) {
-      let lock: Record<string, Record<string, { sha256?: unknown } | unknown>>
+      let lock: Record<string, Record<string, { sha256?: unknown; memberSha256?: unknown } | unknown>>
       try { lock = JSON.parse(fs.readFileSync(path.join(versions, v, 'engines.lock.json'), 'utf8')) } catch { continue }
       for (const [name, entry] of Object.entries(lock ?? {})) {
-        const sha = (entry as Record<string, { sha256?: unknown }> | null)?.[arch]?.sha256
+        // the folder is named after the program: Codex's sha256 is its archive's, memberSha256 the program's inside it
+        const pin = (entry as Record<string, { sha256?: unknown; memberSha256?: unknown }> | null)?.[arch]
+        const sha = name === 'codex' ? pin?.memberSha256 : pin?.sha256
         if (typeof sha === 'string' && /^[0-9a-f]{64}$/.test(sha)) out.set(`${name}/${sha.slice(0, 12)}`, v)
       }
     }

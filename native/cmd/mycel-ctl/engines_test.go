@@ -1,6 +1,9 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -10,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -35,6 +39,19 @@ func fakeELF(tag string) []byte {
 	return append(b, []byte(tag)...)
 }
 
+// codexTarGz: a Codex release archive (tar.gz) whose member codex-linux is bin. Its hash is not bin's, as for the
+// real release (the lock pins both: sha256/size the archive's, memberSha256/memberSize the program's).
+func codexTarGz(bin []byte) []byte {
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	w := tar.NewWriter(z)
+	_ = w.WriteHeader(&tar.Header{Name: "codex-linux", Mode: 0o755, Size: int64(len(bin)), Typeflag: tar.TypeReg})
+	_, _ = w.Write(bin)
+	_ = w.Close()
+	_ = z.Close()
+	return b.Bytes()
+}
+
 // engineLockJSON: a lock that pins claude (and codex when codexBin is not nil) for this processor
 func engineLockJSON(claudeVer string, claudeBin []byte, codexVer string, codexBin []byte) string {
 	arch := "linux-" + runtime.GOARCH
@@ -42,7 +59,8 @@ func engineLockJSON(claudeVer string, claudeBin []byte, codexVer string, codexBi
 		arch: map[string]any{"url": "https://downloads.claude.ai/claude-code-releases/" + claudeVer + "/claude", "sha256": sum256(claudeBin), "size": len(claudeBin)}}}
 	if codexBin != nil {
 		lock["codex"] = map[string]any{"version": codexVer, "modelCatalog": "engines/codex-" + codexVer + ".model_catalog.json",
-			arch: map[string]any{"url": "https://github.com/openai/codex/releases/download/rust-v" + codexVer + "/codex.tar.gz", "sha256": sum256(codexBin), "size": len(codexBin), "member": "codex-linux"}}
+			arch: map[string]any{"url": "https://github.com/openai/codex/releases/download/rust-v" + codexVer + "/codex.tar.gz", "sha256": sum256(codexTarGz(codexBin)), "size": len(codexTarGz(codexBin)), "member": "codex-linux",
+				"memberSha256": sum256(codexBin), "memberSize": len(codexBin)}}
 	}
 	b, _ := json.Marshal(lock)
 	return string(b)
@@ -190,8 +208,15 @@ func TestEngineNewPinIsStagedAndFlippedWithTheSwitch(t *testing.T) {
 	r.fetch = func(l engineLock, out string) error {
 		switch l.Name {
 		case "claude":
+			if l.FetchSha256 != sum256(neu) || l.Sha256 != sum256(neu) {
+				return errors.New("claude: the download is the program")
+			}
 			return os.WriteFile(out, neu, 0o600)
 		default:
+			// the script checks the archive (sha256) and unpacks the program (memberSha256); root checks the program
+			if l.FetchSha256 != sum256(codexTarGz(codex)) || l.FetchSize != int64(len(codexTarGz(codex))) || l.Sha256 != sum256(codex) || l.Size != int64(len(codex)) {
+				return fmt.Errorf("codex pins: %+v", l)
+			}
 			return os.WriteFile(out, codex, 0o600)
 		}
 	}
@@ -265,8 +290,8 @@ func TestEngineFetchFailureNeverBlocksTheApp(t *testing.T) {
 	if engineCurrent(r.tb, "claude") != prev {
 		t.Fatal("current moved without the engine")
 	}
-	// tried before the switch and once more at the end (the app's pin, an administrator's run): never silent
-	if r.fetched["claude"] != 2 || !strings.Contains(strings.Join(res.Notes, "\n"), "must reach downloads.claude.ai") {
+	// tried once before the switch; not again at the end for the same pin in this run (the app's pin now): never silent
+	if r.fetched["claude"] != 1 || !strings.Contains(strings.Join(res.Notes, "\n"), "must reach downloads.claude.ai") {
 		t.Fatalf("fetched %v notes %q", r.fetched, res.Notes)
 	}
 	st := readEngineState(r.tb.ctlEnv())
@@ -368,9 +393,13 @@ func TestEngineVersionMismatch(t *testing.T) {
 			if engineCurrent(r.tb, "claude") != prev {
 				t.Fatal("an engine of another version was installed")
 			}
-			// the folder it placed for the check is renamed aside (prune.ts removes .prune-* a day later)
+			// the folder it placed for the check never had the pin's name (prune.ts removes .prune-* a day later), and
+			// the running engine's folder was not touched
 			if _, err := os.Stat(filepath.Join(r.tb.base, "app/engines/claude", sum256(neu)[:12])); err == nil {
-				t.Fatal("the checked folder stays under its name")
+				t.Fatal("the checked folder got the pin's name")
+			}
+			if b, _ := os.ReadFile(filepath.Join(r.tb.base, "app/engines/claude/current/claude")); string(b) != string(old) {
+				t.Fatal("the running engine changed")
 			}
 			rec := readEngineState(r.tb.ctlEnv()).Engines["claude"]
 			s := engineStatuses(r.tb.ctlEnv(), r.tb.install(t), runtime.GOARCH)
@@ -477,7 +506,7 @@ func TestEngineScriptHostedCache(t *testing.T) {
 		t.Skip("no scripts/linux/engines.sh")
 	}
 	bin := fakeELF("claude 2.1.333")
-	l := engineLock{Name: "claude", Version: "2.1.333", URL: "https://127.0.0.1:1/claude", Sha256: sum256(bin), Size: int64(len(bin))}
+	l := engineLock{Name: "claude", Version: "2.1.333", URL: "https://127.0.0.1:1/claude", Sha256: sum256(bin), Size: int64(len(bin)), FetchSha256: sum256(bin), FetchSize: int64(len(bin))}
 	cache := t.TempDir()
 	prev := engineCacheDir
 	engineCacheDir = cache
@@ -509,7 +538,7 @@ func TestEngineScriptHostedCache(t *testing.T) {
 	} else {
 		other[18] = 0xb7
 	}
-	l2 := engineLock{Name: "claude", Version: "2.1.333", URL: l.URL, Sha256: sum256(other), Size: int64(len(other))}
+	l2 := engineLock{Name: "claude", Version: "2.1.333", URL: l.URL, Sha256: sum256(other), Size: int64(len(other)), FetchSha256: sum256(other), FetchSize: int64(len(other))}
 	must(t, os.MkdirAll(filepath.Join(cache, "claude", l2.sha12()), 0o755))
 	must(t, os.WriteFile(filepath.Join(cache, "claude", l2.sha12(), "claude"), other, 0o644))
 	if err := u.fetchEngineScript(script, l2, filepath.Join(t.TempDir(), "e")); err == nil || !strings.Contains(err.Error(), "not a Linux "+runtime.GOARCH+" program") {
@@ -588,5 +617,140 @@ func TestScheduledTimerCatchesUpTheEngines(t *testing.T) {
 	// the next check has nothing to do for the engines
 	if why := enginesPending(tb.ctlEnv(), tb.install(t), runtime.GOARCH, r.clock.now()); why != "" {
 		t.Fatal(why)
+	}
+}
+
+// Codex's pins: the archive's (what engines.sh downloads and checks) and the program's (what is kept, its folder name,
+// every later comparison). A lock without the program's pin (made before it existed) pins no Codex.
+func TestParseEngineLockCodexPinsTheProgram(t *testing.T) {
+	bin, codex := fakeELF("x"), fakeELF("codex 0.175.0")
+	good := engineLockJSON("2.1.333", bin, "0.175.0", codex)
+	l, err := parseEngineLock([]byte(good), runtime.GOARCH, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := l["codex"]
+	if c.Sha256 != sum256(codex) || c.sha12() != sum256(codex)[:12] || c.Size != int64(len(codex)) ||
+		c.FetchSha256 != sum256(codexTarGz(codex)) || c.FetchSize != int64(len(codexTarGz(codex))) || c.FetchSha256 == c.Sha256 {
+		t.Fatalf("%+v", c)
+	}
+	if cl := l["claude"]; cl.FetchSha256 != cl.Sha256 || cl.FetchSize != cl.Size {
+		t.Fatalf("claude: the download is the program: %+v", cl)
+	}
+	for name, bad := range map[string]string{
+		"bad member sha":   strings.Replace(good, sum256(codex), "abc", 1),
+		"no member size":   strings.Replace(good, fmt.Sprintf(`"memberSize":%d`, len(codex)), `"memberSize":0`, 1),
+		"member option":    strings.Replace(good, `"member":"codex-linux"`, `"member":"--to-command=sh"`, 1),
+		"zero size":        strings.Replace(good, fmt.Sprintf(`"size":%d`, len(bin)), `"size":0`, 1),
+		"no member sha":    strings.Replace(good, `"memberSha256":"`+sum256(codex)+`"`, `"memberSha256":""`, 1),
+		"zero member size": strings.Replace(good, fmt.Sprintf(`"memberSize":%d`, len(codex)), `"memberSize":-1`, 1),
+	} {
+		if bad == good {
+			t.Fatalf("%s: the test did not change the lock", name)
+		}
+		if _, err := parseEngineLock([]byte(bad), runtime.GOARCH, nil); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	old := strings.Replace(strings.Replace(good, `,"memberSha256":"`+sum256(codex)+`"`, "", 1), fmt.Sprintf(`,"memberSize":%d`, len(codex)), "", 1)
+	if l, err := parseEngineLock([]byte(old), runtime.GOARCH, nil); err != nil || len(l) != 1 || l["claude"].Name != "claude" {
+		t.Fatalf("a lock without the program's pin: %v %+v", err, l)
+	}
+}
+
+// current names the pin's folder but its program is not the pin (damaged): the new folder takes its place in one
+// exchange, so current never names a missing folder; the damaged one goes aside for prune.ts.
+func TestEngineDamagedCurrentIsExchanged(t *testing.T) {
+	old, neu := fakeELF("claude 2.1.305"), fakeELF("claude 2.1.333")
+	r := newEngineRig(t, old, false)
+	sha := sum256(neu)[:12]
+	d := filepath.Join(r.tb.base, "app/engines/claude", sha)
+	must(t, os.MkdirAll(d, 0o750))
+	must(t, os.WriteFile(filepath.Join(d, "claude"), []byte("damaged"), 0o750))
+	cur := filepath.Join(r.tb.base, "app/engines/claude/current")
+	os.Remove(cur)
+	must(t, os.Symlink(sha, cur))
+	r.fetch = func(l engineLock, out string) error { return os.WriteFile(out, neu, 0o600) }
+	r.version = func(string) string { return "2.1.333" }
+	arch := r.archiveOf(t, "0.2.0", map[string]string{engineLockFile: engineLockJSON("2.1.333", neu, "", nil)})
+	if code, res := r.update(t, "--bundle", arch); code != 0 || !res.AppUpdated {
+		t.Fatalf("%d %+v", code, res)
+	}
+	if b, _ := os.ReadFile(filepath.Join(cur, "claude")); engineCurrent(r.tb, "claude") != sha || string(b) != string(neu) {
+		t.Fatalf("current %s: %q", engineCurrent(r.tb, "claude"), b)
+	}
+	ents, _ := os.ReadDir(filepath.Join(r.tb.base, "app/engines/claude"))
+	aside := 0
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), ".prune-") {
+			if b, _ := os.ReadFile(filepath.Join(r.tb.base, "app/engines/claude", e.Name(), "claude")); string(b) == "damaged" {
+				aside++
+			}
+		}
+	}
+	if aside != 1 {
+		t.Fatalf("the damaged folder is not aside: %v", ents)
+	}
+}
+
+// The real engines.sh with Codex: the archive must have the lock's sha256/size, the program unpacked from it the
+// lock's memberSha256/memberSize; the host's cache is keyed and checked by the program's hash.
+func TestEngineScriptCodexArchiveAndMember(t *testing.T) {
+	script, _ := filepath.Abs("../../../scripts/linux/engines.sh")
+	if _, err := os.Stat(script); err != nil {
+		t.Skip("no scripts/linux/engines.sh")
+	}
+	if _, err := exec.LookPath("sha256sum"); err != nil {
+		t.Skip("no sha256sum")
+	}
+	codex := fakeELF("codex 0.175.0")
+	archive := codexTarGz(codex)
+	src := filepath.Join(t.TempDir(), "codex.tar.gz")
+	must(t, os.WriteFile(src, archive, 0o644))
+	// download is the only network step: replaced by a copy of the local archive, its checks kept (sha256 and size)
+	fetch := func(asha, msha string, msize int, member string) (string, error) {
+		out := filepath.Join(t.TempDir(), "engine-codex")
+		cmd := exec.Command("bash", "-c", `set -euo pipefail; source "$1"; shift
+download() { cp "$SRC" "$4"; [ "$(sha256sum "$4" | cut -d' ' -f1)" = "$2" ] && [ "$(wc -c < "$4" | tr -d ' ')" = "$3" ] || { echo "archive does not match" >&2; exit 1; }; }
+engine_fetch "$@"`, "x", script, "codex", runtime.GOARCH, asha, fmt.Sprint(len(archive)), "https://127.0.0.1:1/codex.tar.gz", member, msha, fmt.Sprint(msize), out)
+		cmd.Env = append(os.Environ(), "SRC="+src, "ENGINE_CACHE="+t.TempDir())
+		b, err := cmd.CombinedOutput()
+		if err != nil {
+			return "", fmt.Errorf("%v: %s", err, b)
+		}
+		got, _ := os.ReadFile(out)
+		return string(got), nil
+	}
+	if got, err := fetch(sum256(archive), sum256(codex), len(codex), "codex-linux"); err != nil || got != string(codex) {
+		t.Fatalf("%v %q", err, got)
+	}
+	// the archive's hash where the program's belongs (the bug this pin fixes): refused after unpacking
+	if _, err := fetch(sum256(archive), sum256(archive), len(codex), "codex-linux"); err == nil || !strings.Contains(err.Error(), "memberSha256") {
+		t.Fatalf("%v", err)
+	}
+	if _, err := fetch(sum256(codex), sum256(codex), len(codex), "codex-linux"); err == nil || !strings.Contains(err.Error(), "archive does not match") {
+		t.Fatalf("%v", err)
+	}
+	if _, err := fetch(sum256(archive), sum256(codex), len(codex), "-codex-linux"); err == nil || !strings.Contains(err.Error(), "bad codex member") {
+		t.Fatalf("%v", err)
+	}
+	// the host's cache: <program sha12>/codex, checked against memberSha256 (as a hosted tenant, through mycel-ctl)
+	cache := t.TempDir()
+	prev := engineCacheDir
+	engineCacheDir = cache
+	t.Cleanup(func() { engineCacheDir = prev })
+	locks, err := parseEngineLock([]byte(engineLockJSON("2.1.333", fakeELF("c"), "0.175.0", codex)), runtime.GOARCH, nil)
+	must(t, err)
+	l := locks["codex"]
+	l.URL = "https://127.0.0.1:1/codex.tar.gz"
+	must(t, os.MkdirAll(filepath.Join(cache, "codex", sum256(codex)[:12]), 0o755))
+	must(t, os.WriteFile(filepath.Join(cache, "codex", sum256(codex)[:12], "codex"), codex, 0o644))
+	u := &updater{arch: runtime.GOARCH, in: &Install{AgentUser: "nobody"}}
+	out := filepath.Join(t.TempDir(), "engine-codex")
+	if err := u.fetchEngineScript(script, l, out); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(out); string(b) != string(codex) {
+		t.Fatal("not the cached program")
 	}
 }

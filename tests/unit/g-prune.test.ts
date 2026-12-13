@@ -224,6 +224,22 @@ describe('what is removed, and how', () => {
     expect(r.left).toContainEqual({ path: 'engines/claude/bbbbbbbbbbbb', why: 'pinned by version 6.2.0 (kept for a roll-back)' })
   })
 
+  test('engines: Codex\'s folder is the program\'s hash (memberSha256), not its archive\'s (sha256)', async () => {
+    const app = await install({ versions: ['6.2.0', '6.3.0'], current: '6.3.0', previous: '6.2.0' })
+    const e = path.join(app, 'engines', 'codex')
+    const arch = `linux-${process.arch === 'x64' ? 'amd64' : process.arch}`
+    // the archive's hash is 1…, the program's 2… (6.2.0, kept) and 3… (6.3.0, current)
+    const lock = (m: string) => JSON.stringify({ format: 1, codex: { version: '0.1.0', [arch]: { url: 'https://x/codex.tar.gz', sha256: '1'.repeat(64), size: 1, member: 'codex-x', memberSha256: m.repeat(64), memberSize: 2 } } })
+    fs.writeFileSync(path.join(app, 'versions', '6.2.0', 'engines.lock.json'), lock('2'))
+    fs.writeFileSync(path.join(app, 'versions', '6.3.0', 'engines.lock.json'), lock('3'))
+    for (const c of ['1', '2', '3']) { fs.mkdirSync(path.join(e, c.repeat(12)), { recursive: true }); fs.writeFileSync(path.join(e, c.repeat(12), 'codex'), 'engine') }
+    fs.symlinkSync('3'.repeat(12), path.join(e, 'current'))
+    const r = await prune(app)
+    expect(r.errors).toEqual([])
+    expect(fs.readdirSync(e).sort()).toEqual(['2'.repeat(12), '3'.repeat(12), 'current'])
+    expect(r.left).toContainEqual({ path: `engines/codex/${'2'.repeat(12)}`, why: 'pinned by version 6.2.0 (kept for a roll-back)' })
+  })
+
   test('a folder that cannot be removed is reported, not counted as removed, and the run goes on; a later run finishes it', async () => {
     // an unremovable file without root: macOS's user immutable flag (Linux needs root for chattr)
     if (process.platform !== 'darwin') return

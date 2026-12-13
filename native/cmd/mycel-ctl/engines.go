@@ -1,8 +1,9 @@
 package main
 
 // The AI engines follow the lock of the app (docs/decisions/20261213-engine-swap-on-update.md). Every bundle carries
-// engines.lock.json (the pinned Claude Code and Codex releases: address, SHA-256, size, version; the Codex model
-// catalog), covered by its signed manifest. Before this, only install-linux.sh replaced an engine, so a pin that moved
+// engines.lock.json (the pinned Claude Code and Codex releases: address, SHA-256, size, version; for Codex also the
+// program's own SHA-256 and size inside the archive, which name and check what is installed; the Codex model catalog),
+// covered by its signed manifest. Before this, only install-linux.sh replaced an engine, so a pin that moved
 // never reached a server that updates by itself.
 //
 // What `mycel-ctl update` does with it, for each engine root/install.json names:
@@ -10,10 +11,11 @@ package main
 //   - else it is staged while the server runs: a <sha12> folder there whose program has the lock's SHA-256 is used again
 //     (the previous engine, kept for a roll-back), or root/engines.sh (the installer's own download and checks: the
 //     host's engine cache for hosted tenants, else the lock's https address; SHA-256 and size; ELF of this arch) fetches
-//     it into root's work folder, Go checks the SHA-256 and size once more, and it is moved into
-//     app/engines/<name>/<sha12>/<name> (server account, engine group, 750, as the installer puts it). Codex gets the
-//     version's model_catalog.json next to it. Then its --version, as the engine account in bwrap with no network, must be
-//     the lock's: a hosted tenant refuses another version, a self-install keeps its engine (both say so);
+//     it into root's work folder, Go checks the SHA-256 and size once more, and it is moved into app/engines/<name>
+//     under a temporary name (server account, engine group, 750, as the installer puts it). Codex gets the version's
+//     model_catalog.json next to it. Then its --version, as the engine account in bwrap with no network, must be the
+//     lock's: a hosted tenant refuses another version, a self-install keeps its engine (both say so); only then is the
+//     folder named <sha12> (settleEngine: the folder current names is never moved away);
 //   - `current` is flipped (a new link renamed over it, never missing) right before the app's switch, or, when this run
 //     switches no app, at a quiet moment (no turn, no server maintenance).
 // app/engines belongs to the server account: root opens every step of the path without following a link and writes
@@ -71,14 +73,19 @@ var (
 	engineSHARe     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	engineSHA12Re   = regexp.MustCompile(`^[0-9a-f]{12}$`)
 	engineVerRe     = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
-	engineMemberRe  = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	engineMemberRe  = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._-]*$`) // never an option to tar
 	engineCatalogRe = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 )
 
-// engineLock is one engine's pin for this machine (engines.lock.json, linux-<arch>).
+// engineLock is one engine's pin for this machine (engines.lock.json, linux-<arch>). Sha256 and Size are the
+// program's, the file an install keeps (its folder is <Sha256[:12]>): for Claude Code the download itself, for Codex
+// the lock's memberSha256/memberSize (the program inside the release archive). FetchSha256/FetchSize are the download's
+// (Codex: the archive's sha256/size), which engines.sh checks before it unpacks.
 type engineLock struct {
 	Name, Version, URL, Sha256, Member string
 	Size                               int64
+	FetchSha256                        string
+	FetchSize                          int64
 	// Catalog: Codex's locked model catalog from the same version folder (nil: none named or none there)
 	Catalog []byte
 }
@@ -109,13 +116,20 @@ func parseEngineLock(b []byte, arch string, read func(rel string) ([]byte, error
 			continue // no build of this engine for this processor: nothing to follow
 		}
 		var p struct {
-			URL    string `json:"url"`
-			Sha256 string `json:"sha256"`
-			Size   int64  `json:"size"`
-			Member string `json:"member"`
+			URL          string `json:"url"`
+			Sha256       string `json:"sha256"`
+			Size         int64  `json:"size"`
+			Member       string `json:"member"`
+			MemberSha256 string `json:"memberSha256"`
+			MemberSize   int64  `json:"memberSize"`
 		}
 		if json.Unmarshal(pa, &p) != nil {
 			return nil, fmt.Errorf("%s: %s linux-%s is not readable", engineLockFile, name, arch)
+		}
+		if name == "codex" && p.MemberSha256 == "" && p.MemberSize == 0 {
+			// a lock made before the program's own hash was pinned (an older version's, after a roll-back): its sha256
+			// is the archive's, which no installed program has, so there is nothing to compare or fetch; Codex stays as it is
+			continue
 		}
 		switch {
 		case !engineVerRe.MatchString(ver):
@@ -124,12 +138,18 @@ func parseEngineLock(b []byte, arch string, read func(rel string) ([]byte, error
 			return nil, fmt.Errorf("%s: bad address %s", engineLockFile, p.URL)
 		case !engineSHARe.MatchString(p.Sha256):
 			return nil, fmt.Errorf("%s: %s has a bad SHA-256", engineLockFile, name)
-		case p.Size < 0:
+		case p.Size <= 0:
 			return nil, fmt.Errorf("%s: %s has a bad size", engineLockFile, name)
 		case name == "codex" && !engineMemberRe.MatchString(p.Member):
 			return nil, fmt.Errorf("%s: bad codex member name", engineLockFile)
+		case name == "codex" && (!engineSHARe.MatchString(p.MemberSha256) || p.MemberSize <= 0):
+			// the archive's hash is not the program's: without the program's own, nothing can be checked or named
+			return nil, fmt.Errorf("%s: codex has no memberSha256 / memberSize (the program's own SHA-256 and size)", engineLockFile)
 		}
-		l := engineLock{Name: name, Version: ver, URL: p.URL, Sha256: p.Sha256, Size: p.Size, Member: p.Member}
+		l := engineLock{Name: name, Version: ver, URL: p.URL, Sha256: p.Sha256, Size: p.Size, Member: p.Member, FetchSha256: p.Sha256, FetchSize: p.Size}
+		if name == "codex" {
+			l.Sha256, l.Size = p.MemberSha256, p.MemberSize
+		}
 		if name == "codex" && cat != "" && read != nil {
 			// the installer's rule for the catalog's name in the lock (install-linux.sh install_engines)
 			if !engineCatalogRe.MatchString(cat) || strings.Contains(cat, "..") || strings.HasPrefix(cat, "/") {
@@ -318,22 +338,27 @@ func asideName() string {
 	return ".prune-" + hex.EncodeToString(b)
 }
 
-// putAt renames src (a file or folder root made in its own work folder) to <dirfd>/<name>; a folder already there
-// under that name is renamed aside first (prune.ts removes it).
-func putAt(src string, dirfd int, name string) error {
+// settleEngine gives the checked folder tmp (placeEngine's) its name sha12. The folder current names (cur) is never
+// moved away: when it is sha12 (its program is not the pin: damaged), the two are exchanged in one step, so current
+// names a folder at every moment and the damaged one keeps tmp's name (prune.ts removes it). Another folder already
+// called sha12 (an earlier try that was not the pin) is renamed aside first.
+func settleEngine(nfd int, tmp, sha12, cur string) error {
+	if sha12 == cur {
+		if err := unix.Renameat2(nfd, tmp, nfd, sha12, unix.RENAME_EXCHANGE); err != nil {
+			return err
+		}
+		return unix.Fsync(nfd)
+	}
 	var st unix.Stat_t
-	if unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFDIR {
-		if err := unix.Renameat(dirfd, name, dirfd, asideName()); err != nil {
+	if unix.Fstatat(nfd, sha12, &st, unix.AT_SYMLINK_NOFOLLOW) == nil {
+		if err := unix.Renameat(nfd, sha12, nfd, asideName()); err != nil {
 			return err
 		}
 	}
-	if err := unix.Renameat(unix.AT_FDCWD, src, dirfd, name); err != nil {
-		if errors.Is(err, unix.EXDEV) {
-			return fmt.Errorf("%v: %s and app/engines must be on one file system (as for install-linux.sh)", err, filepath.Dir(src))
-		}
+	if err := unix.Renameat(nfd, tmp, nfd, sha12); err != nil {
 		return err
 	}
-	return unix.Fsync(dirfd)
+	return unix.Fsync(nfd)
 }
 
 // writeOwned writes b to a new file in root's work folder with owner and mode, synced
@@ -386,23 +411,24 @@ func putCatalog(nfd int, sub, work string, b []byte, own account) error {
 	return unix.Fsync(sfd)
 }
 
-// placeEngine moves the checked program (staged, in root's work folder) into app/engines/<name>/<sha12>/<name>: a
-// folder made in the work folder (750, the program 750, Codex's catalog 640, owner own), synced, then renamed in.
-func placeEngine(nfd int, work, staged string, l engineLock, own account) error {
+// placeEngine moves the checked program (staged, in root's work folder) into app/engines/<name>/<tmp>/<name>: a
+// folder made in the work folder (750, the program 750, Codex's catalog 640, owner own), synced, then renamed in under a
+// new name of prune.ts's TRASH pattern (removed a day later unless settleEngine names it <sha12>). Returns that name.
+func placeEngine(nfd int, work, staged string, l engineLock, own account) (string, error) {
 	d := filepath.Join(work, "engine-dir-"+l.Name)
 	if err := os.RemoveAll(d); err != nil {
-		return err
+		return "", err
 	}
 	if err := os.Mkdir(d, 0o700); err != nil {
-		return err
+		return "", err
 	}
 	p := filepath.Join(d, l.Name)
 	if err := os.Rename(staged, p); err != nil {
-		return err
+		return "", err
 	}
 	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err = f.Chown(own.uid, own.gid); err == nil {
 		if err = f.Chmod(0o750); err == nil {
@@ -411,24 +437,31 @@ func placeEngine(nfd int, work, staged string, l engineLock, own account) error 
 	}
 	f.Close()
 	if err != nil {
-		return err
+		return "", err
 	}
 	if l.Name == "codex" && l.Catalog != nil {
 		if err := writeOwned(filepath.Join(d, codexCatalogName), l.Catalog, own, 0o640); err != nil {
-			return err
+			return "", err
 		}
 	}
 	if err := os.Chown(d, own.uid, own.gid); err != nil {
-		return err
+		return "", err
 	}
 	if err := os.Chmod(d, 0o750); err != nil {
-		return err
+		return "", err
 	}
 	if df, err := os.Open(d); err == nil {
 		_ = df.Sync()
 		df.Close()
 	}
-	return putAt(d, nfd, l.sha12())
+	tmp := asideName()
+	if err := unix.Renameat(unix.AT_FDCWD, d, nfd, tmp); err != nil {
+		if errors.Is(err, unix.EXDEV) {
+			return "", fmt.Errorf("%v: %s and app/engines must be on one file system (as for install-linux.sh)", err, work)
+		}
+		return "", err
+	}
+	return tmp, unix.Fsync(nfd)
 }
 
 // flipEngine points current at sha12: a new link renamed over it, so current is never missing (install-linux.sh
@@ -442,6 +475,14 @@ func flipEngine(nfd int, sha12 string, own account) error {
 	if err := unix.Fchownat(nfd, tmp, own.uid, own.gid, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		_ = unix.Unlinkat(nfd, tmp, 0)
 		return err
+	}
+	// still the link made above (the folder is the server account's: never rename something else over current)
+	var st unix.Stat_t
+	buf := make([]byte, 64)
+	n, rerr := unix.Readlinkat(nfd, tmp, buf)
+	if err := unix.Fstatat(nfd, tmp, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil || st.Mode&unix.S_IFMT != unix.S_IFLNK || rerr != nil || string(buf[:n]) != sha12 {
+		_ = unix.Unlinkat(nfd, tmp, 0)
+		return fmt.Errorf("app/engines: %s changed while current was switched", tmp)
 	}
 	if err := unix.Renameat(nfd, tmp, nfd, "current"); err != nil {
 		_ = unix.Unlinkat(nfd, tmp, 0)
@@ -552,7 +593,11 @@ func (u *updater) fetchEngineScript(script string, l engineLock, out string) err
 		// the control plane gives the whole update command 1800 s; a tenant reads the host's cache, a download is the fallback
 		limit = engineFetchTimeoutHosted
 	}
-	_, err := runEngineScript(script, limit, "fetch", l.Name, u.arch, l.Sha256, strconv.FormatInt(l.Size, 10), l.URL, l.Member, out, engineCacheDir)
+	msha, msize := "", ""
+	if l.Name == "codex" {
+		msha, msize = l.Sha256, strconv.FormatInt(l.Size, 10)
+	}
+	_, err := runEngineScript(script, limit, "fetch", l.Name, u.arch, l.FetchSha256, strconv.FormatInt(l.FetchSize, 10), l.URL, l.Member, msha, msize, out, engineCacheDir)
 	return err
 }
 
@@ -595,6 +640,9 @@ func (u *updater) stageEngines(locks map[string]engineLock, app, scriptDir strin
 	names := append([]string{}, u.in.Engines...)
 	sort.Strings(names)
 	own, oerr := u.engOwner()
+	if u.engFailed == nil {
+		u.engFailed = map[string]bool{}
+	}
 	for _, name := range names {
 		l, ok := locks[name]
 		if !ok {
@@ -605,6 +653,9 @@ func (u *updater) stageEngines(locks map[string]engineLock, app, scriptDir strin
 			return out
 		}
 		st, why, result := u.stageEngine(l, app, scriptDir, own)
+		if result != "" && result != "waiting" {
+			u.engFailed[l.Sha256] = true
+		}
 		switch {
 		case why != "":
 			u.res.Notes = append(u.res.Notes, "engine "+name+" "+l.Version+" (the pin of "+app+"): "+why)
@@ -662,6 +713,10 @@ func (u *updater) stageEngine(l engineLock, app, scriptDir string, own account) 
 		}
 		return st, "", ""
 	}
+	// one try per pin and run: the new version's lock and then (enginesAfter) the same pin as the running app's
+	if u.engFailed[l.Sha256] {
+		return nil, "not tried again in this run (see above)", ""
+	}
 	// a fetch that failed a short while ago waits (the timer); an administrator's run tries again now
 	if r, ok := readEngineState(u.e).Engines[l.Name]; ok && u.scheduled && r.Want == l.Sha256 && r.Result != "waiting" {
 		if at, err := time.Parse(time.RFC3339, r.At); err == nil && u.e.now().Sub(at) < engineRetry {
@@ -684,17 +739,21 @@ func (u *updater) stageEngine(l engineLock, app, scriptDir string, own account) 
 		os.Remove(staged)
 		return nil, "not installed, the server keeps its engine: the file does not match the SHA-256 and size of " + engineLockFile, "failed"
 	}
-	if err := placeEngine(nfd, u.work, staged, l, own); err != nil {
+	tmp, err := placeEngine(nfd, u.work, staged, l, own)
+	if err != nil {
 		return nil, "not installed, the server keeps its engine: " + err.Error(), "failed"
 	}
-	// --version as the engine account (install-linux.sh install_engines): on the placed file, which that account can read
-	got := u.engVersion(script, filepath.Join(u.e.base, "app", "engines", l.Name, l.sha12(), l.Name))
+	// --version as the engine account (install-linux.sh install_engines): on the placed file, which that account can
+	// read, still under its temporary name (a refused one never becomes <sha12>; prune.ts removes it)
+	got := u.engVersion(script, filepath.Join(u.e.base, "app", "engines", l.Name, tmp, l.Name))
 	if got != l.Version {
-		_ = unix.Renameat(nfd, l.sha12(), nfd, asideName())
 		if u.in.Hosted {
 			return nil, fmt.Sprintf("refused: it says version %s, the pin is %s (hosted tenants run only the pinned version); the server keeps its engine", orNone(got), l.Version), "refused"
 		}
 		return nil, fmt.Sprintf("not installed: it says version %s, the pin is %s (the lockdown tests ran with the pin); the server keeps its engine", orNone(got), l.Version), "mismatch"
+	}
+	if err := settleEngine(nfd, tmp, l.sha12(), cur); err != nil {
+		return nil, "not installed, the server keeps its engine: " + err.Error(), "failed"
 	}
 	return st, "", ""
 }

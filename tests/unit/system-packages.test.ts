@@ -653,10 +653,16 @@ pk_fetch https://example.com/x "" "" "${d}/x" || echo no-hash-refused`, { PK_BUN
     expect(installCall).toBeGreaterThan(stop)
     const fetchFn = s.slice(s.indexOf('fetch_engines() {'), s.indexOf('\n}\n', s.indexOf('fetch_engines() {')))
     const installFn = s.slice(s.indexOf('install_engines() {'), s.indexOf('\n}\n', s.indexOf('install_engines() {')))
-    expect(fetchFn).toContain('engine_fetch "$name" "$ARCH" "$sha" "$size" "$url" "$member" "$stage"')
+    expect(fetchFn).toContain('engine_fetch "$name" "$ARCH" "$sha" "$size" "$url" "$member" "$msha" "$msize" "$stage"')
     const es = read('scripts/linux/engines.sh')
-    expect(es).toContain('from_cache claude "$sha" claude "$out" || download "$url" "$sha" "$size" "$out"')
+    expect(es).toContain('from_cache claude "$sha" "$size" claude "$out" || download "$url" "$sha" "$size" "$out"')
     expect(es).toContain('download "$url" "$sha" "$size" "$work/codex.tar.gz"')
+    // Codex: the archive is checked (sha256/size), then the program unpacked from it (memberSha256/memberSize); the
+    // host's cache is keyed and checked by the program's own hash; the member is never read as an option
+    expect(es).toContain('from_cache codex "$msha" "$msize" codex "$out"')
+    expect(es).toContain('sums "$out" "$msha" "$msize"')
+    expect(es).toContain('-- "$member"')
+    expect(es).toContain('--max-filesize "$size"')
     expect(installFn).toContain('mv "$DL_WORK/engine-$name" "$stage"')
     expect(installFn).not.toMatch(/curl --proto|pk_fetch|apt-get|from_cache |download "|engine_fetch /)
     expect(s.slice(stop)).not.toMatch(/curl --proto|pk_fetch|apt-get|from_cache |engine_fetch /)

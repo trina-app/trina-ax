@@ -83,6 +83,7 @@ shopt -u patsub_replacement 2>/dev/null || true
 
 # (the release public key, spec D12, is built into mycel-ctl: verify-bundle checks with it and render-units gives it
 # to the bootstrap as --pubkey; the feed comes from the kit's product.env, see RELEASE_FEED below)
+# shellcheck disable=SC2034 # read by engines.sh (sourced below)
 ENGINE_CACHE=/var/cache/mycel-engines
 
 CMD=${1:-}
@@ -453,7 +454,7 @@ PREFLIGHT_ARGS=(--json); [ "$HOSTED" = 1 ] && PREFLIGHT_ARGS+=(--hosted)
 
 # engines.lock.json: the pinned engine releases (read with the kit's bun as a plain JSON reader, no install folder)
 LOCK="$BUNDLE/engines.lock.json"
-lockget() {  # name field -> value for this arch (field: url sha256 size member version modelCatalog)
+lockget() {  # name field -> value for this arch (field: url sha256 size member memberSha256 memberSize version modelCatalog)
   [ -f "$LOCK" ] || return 0
   MYCEL_L="$LOCK" MYCEL_N="$1" MYCEL_F="$2" MYCEL_A="linux-$ARCH" kitbun -e '
 const e = process.env; let j; try { j = JSON.parse(require("fs").readFileSync(e.MYCEL_L, "utf8")) } catch { process.exit(0) }
@@ -529,16 +530,17 @@ done
 # the pinned engines named without FILE: $DL_WORK/engine-<name>, a Linux program of this arch (step 8 installs it).
 # --image-mode downloads none: an image never carries an engine (install_engines records them for the first boot).
 fetch_engines() {
-  local name req src stage sha url size member
+  local name req src stage sha url size member msha msize
   [ "$IMAGE_MODE" = 0 ] || return 0
   for name in claude codex; do
     if [ "$name" = claude ]; then req=$CLAUDE_REQ src=$CLAUDE_FILE; else req=$CODEX_REQ src=$CODEX_FILE; fi
     [ -n "$req" ] && [ -z "$src" ] || continue
     stage="$DL_WORK/engine-$name"
-    sha=$(lockget "$name" sha256) url=$(lockget "$name" url) size=$(lockget "$name" size) member=""
-    [ "$name" = claude ] || member=$(lockget codex member)
-    # engines.sh: the host's cache or the official address, SHA-256 and size, Codex's archive member, ELF of this arch
-    engine_fetch "$name" "$ARCH" "$sha" "$size" "$url" "$member" "$stage"
+    sha=$(lockget "$name" sha256) url=$(lockget "$name" url) size=$(lockget "$name" size) member="" msha="" msize=""
+    [ "$name" = claude ] || { member=$(lockget codex member) msha=$(lockget codex memberSha256) msize=$(lockget codex memberSize); }
+    # engines.sh: the host's cache or the official address, SHA-256 and size, Codex's archive member and its own
+    # SHA-256 and size, ELF of this arch
+    engine_fetch "$name" "$ARCH" "$sha" "$size" "$url" "$member" "$msha" "$msize" "$stage"
   done
 }
 # (engine_version: the engine's version as the engine account inside bwrap with no network, engines.sh)

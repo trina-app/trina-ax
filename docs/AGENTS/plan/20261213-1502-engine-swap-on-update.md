@@ -116,7 +116,13 @@ Built as planned, with these details:
   memory or root's folder, and checks the bytes against the signed manifest; a changed or unsigned lock is a note, never
   acted on.
 - A self-install that gets another `--version` keeps its engine (the plan's choice; the installer still warns and
-  installs an `--engine NAME=FILE` given by hand). The placed folder is renamed to `.prune-<hex>` (prune.ts removes it).
+  installs an `--engine NAME=FILE` given by hand). A new folder comes in as `.prune-<hex>` and gets its `<sha12>`
+  name only after the version check (prune.ts removes one that never does); the folder `current` names is never moved.
+- Security review of the PR: Codex's lock `sha256` is its archive's, not the program's that every install keeps and
+  names its folder after. The lock now also pins `memberSha256`/`memberSize` (lock-engines.ts, from the real archive;
+  required by `verify-lock`); engines.sh checks both, the cache is keyed by the program, and mycel-ctl, status and prune
+  use the program's hash. Also: `tar -- member`, `curl --max-filesize`, size > 0, one try per pin and run, the new link
+  re-checked before it replaces `current`.
 - The fetch is bounded: 30 minutes, 8 on a hosted tenant (the control plane gives the whole command 1800 s).
 - `mycel-ctl status` prints `engine <name> …` lines and `--detail --json` has `engines`; `TenantStatus` gets the check
   `engine_pin`. Admin › System shows nothing new yet.

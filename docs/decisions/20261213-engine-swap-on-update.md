@@ -20,13 +20,24 @@
   - **One fetch and check, shared with the installer.** `scripts/linux/engines.sh` (installed as `root/engines.sh`, in
     every bundle) is the installer's own code: the host's read-only cache `/var/cache/mycel-engines` first, else the
     lock's https address (`^https://[A-Za-z0-9./_+%-]+$`, curl https-only also on redirects), SHA-256 and size against
-    the signed lock, Codex's archive member, an ELF of this processor, and `--version` as the engine account in bwrap
-    with no network. `install-linux.sh` sources it; `mycel-ctl` runs it from the verified bundle (or root's copy), checks
-    SHA-256 and size again in Go, and places the file itself.
+    the signed lock (`curl --max-filesize`; a size of 0 is refused), Codex's archive member (never read as an option:
+    `tar -- member`, no leading `-`), an ELF of this processor, and `--version` as the engine account in bwrap with no
+    network. `install-linux.sh` sources it; `mycel-ctl` runs it from the verified bundle (or root's copy), checks
+    SHA-256 and size again in Go, and places the file itself. A pin that failed is not fetched twice in one run.
+  - **Codex pins two hashes.** Its `sha256`/`size` are the release archive's (GitHub's digest); the program inside has
+    other bytes, and every install names its folder after the program. So the lock also carries the program's own
+    `memberSha256`/`memberSize` (written by `lock-engines.ts` from the real archive, required by `engine-follow.ts
+    verify-lock` and by `mycel-ctl`). `engines.sh` checks the archive against `sha256`, then the unpacked program
+    against `memberSha256`; the host's cache is `codex/<memberSha256[:12]>/codex`, checked against `memberSha256`. The
+    folder name, the in-place and reuse checks, Go's check after the fetch, status and prune all use the program's hash.
+    A lock made before these fields (an older version's, after a roll-back to it) pins no Codex: Codex stays as it is.
   - **Placement.** The same owner and modes as the installer (server account, engine group; folder 750, program 750,
     Codex's `model_catalog.json` 640; there are no ACLs on engine folders). Root opens every step under the base without
     following a link (`app/engines` is the server account's) and writes there only by renames of files it made in its
-    own `.install-tmp`; `current` is replaced by a rename of a new link, never missing.
+    own `.install-tmp`; `current` is replaced by a rename of a new link, never missing. A new folder comes in under a
+    temporary name (`.prune-<hex>`), is version-checked there, and only then gets its `<sha12>` name, so a refused
+    program never takes a pin's name and the folder `current` names is never moved away (when that folder is the pin's
+    name but its program is damaged, the two are exchanged in one rename).
   - **Version.** The program must say the pinned version: a hosted tenant refuses another one (check `engine_pin` fail),
     a self-install keeps its engine and says so (warn). The installer still warns and installs for an `--engine NAME=FILE`
     an administrator gives by hand.
@@ -40,6 +51,10 @@
     in `TenantStatus` as the check `engine_pin` (ok, warn, fail), and tried again: by the timer after an hour, by
     `sudo mycel-ctl update` or the control plane's next update at once. If an app ever needs a newer engine, the lock gets
     a field for it and the update refuses that release; not built now.
+  - **A roll-back after `mycel-ctl` exits.** The bootstrap may roll `app/current` back on its own after the run (its
+    health check fails later). The new engine then stays `current` until the next timer run inside the update window
+    (hosted: the next update command), which brings the engines to the old version's pins (their folder was kept). The
+    engines are pinned to tested versions both ways, so the old app runs with the newer engine meanwhile.
   - **The app's own updater cannot swap an engine** (it runs as the server account and must not download a program the
     sandbox runs). An engine-only release stays app-only (`publish-server.ts` unchanged); the timer's next check in the
     window installs the engine, and status shows the mismatch until then. Hosted tenants have no timer: the control
@@ -55,7 +70,8 @@
 - **Tests:** `native/cmd/mycel-ctl/engines_test.go` (same SHA no-op; new pin staged and flipped with the switch, Codex's
   catalog; a failed fetch does not block the app and status warns; roll-back puts the previous back; a failed switch
   flips back; version mismatch self and hosted; catch-up of an app that updated itself, waiting while answers run; a
-  changed lock of the running version is not acted on; no link followed; the real `engines.sh` with the hosted cache;
-  bad pins refused), `tests/unit/g-prune.test.ts`, `g-scripts`, `system-packages`.
+  changed lock of the running version is not acted on; no link followed; a damaged `current` exchanged; the real
+  `engines.sh` with the hosted cache and with a Codex archive and member; bad pins refused, Codex's two hashes),
+  `tests/unit/g-prune.test.ts`, `g-scripts`, `system-packages`, `g-bundle-linux`.
 - **Version impact:** patch: installed Linux servers get the kit's pinned engines with an app update; nothing to do,
   nothing removed.
