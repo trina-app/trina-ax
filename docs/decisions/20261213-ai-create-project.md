@@ -24,7 +24,8 @@
     author: outside content in every turn until the person saves them in the app. A page or a message that steered the
     AI never becomes the person's trusted instructions (independent review of PR #1453).
   - In a shared chat that read team chat rooms it waits behind the room card like any other change (fails closed).
-  - Where: the person's own chat and a shared chat (as its asker). Refused up front in a scheduled run, a question from
+  - Where: the person's own chat and a shared chat (as its asker). In the free-roam demo it is on (server/src/demo/guard.ts FREE_ROAM_TOOLS): a
+    folder of the shared fake team with only the visitor in it, like make_file's files; nothing fetched, nobody outside reached. Refused up front in a scheduled run, a question from
     Slack, a confidential chat, a run limited to one task, for a guest and for a sub-agent.
 - **Why:** the owner wants everything doable through Trina; reusing the route's function means no second set of
   permission checks to drift.
