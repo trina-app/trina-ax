@@ -55,7 +55,7 @@ places).
 
 ## Decisions
 
-`docs/decisions/20261213-scheduled-posts-named-places.md`: a task's card names where its runs post, and that card's yes
+`docs/decisions/20261213-scheduled-post-to-room.md`: a task's card names where its runs post, and that card's yes
 is the consent for every run (like "Always allow", limited to those places). It changes the "a scheduled run never posts
 without the person's Always" part of [20261201-undo-not-cards.md](../../decisions/20261201-undo-not-cards.md) and
 `post-to-room.ts`'s "never offered in a scheduled run".
