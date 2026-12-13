@@ -460,3 +460,25 @@ Build notes so far:
   first-time card's "Use a passkey" starts the OS sheet in that press (the password first when it is the first method);
   Settings lists passkeys with Remove. The desktop and phone apps report no passkey support until PRs 5 and 6, so they
   keep the other ways. The last commit flips `ADMIN_STEP_UP_DEFAULTS_LIVE` and marks the two 12-07 decisions superseded.
+- PR 5 (`feat/admin-mfa-desktop`, based on PR 4's branch): the desktop app tells the team page through its bridge
+  (`passkeys: 1`, `desktop/src/common/passkeys.ts`) that the system's own sheet answers `navigator.credentials` (Mac and
+  Windows; not Linux, not the Mac App Store build). The page then offers a passkey only when
+  `isUserVerifyingPlatformAuthenticatorAvailable()` is true, never on Chromium's "hybrid" answer (Electron has no QR or
+  security-key PIN screen) (`web/src/lib/passkey.ts` `passkeyReach`). Mac: `app.configureWebAuthn` with the keychain
+  group `YWW96288YY.com.treesoop.mycel.webauthn` first thing in `whenReady`; the team session answers
+  `select-webauthn-account` (the team page's top frame for its own host only). `keychain-access-groups` is a restricted
+  entitlement, so the Developer ID build adds it (`entitlements.mac.passkeys.plist`) only together with an embedded
+  Developer ID provisioning profile (`MAC_DEVID_PROVISIONING_PROFILE`, secret `MAC_DEVELOPER_ID_PROFILE_BASE64`); without
+  one the app is built as before and opens on the next way; `scripts/release/mac-app.ts` refuses either half alone.
+  The team partition (`persist:team-<id>`, where the app's passkeys and the trusted-device cookie live) is cleared only
+  when the team is removed, never on sign-out or update (unit-pinned).
+  Found while building, changes to the plan: **Linux** never offers a passkey (the plan said "only if a key is
+  detected"): Electron has no screen for a security key's PIN, which `userVerification: 'required'` needs. **Windows**:
+  measured on the Windows QA PC (Windows 11, Electron 44.11.6, 2026-12-14), Electron answers
+  `isUserVerifyingPlatformAuthenticatorAvailable()` false while headless Edge on the same PC says true, and a platform
+  `create()` opens Windows' security window with only "iPhone, iPad, or Android device" and "Security key", no Windows
+  Hello. So the Windows app opens on the next way today (no change needed when Electron reports Windows Hello). Mac
+  Touch ID was not walked with a finger: the profile does not exist yet (an Apple Developer portal step), and an
+  unsigned build reports no platform authenticator (checked in the real app, `desktop/e2e/passkeys.spec.ts`). The
+  ceremony itself is covered by `desktop/e2e/rtc-native.spec.ts` (Chromium's virtual platform authenticator in a session
+  with the team page's real rules: made and used for the team host with UV; an artifact frame refused).

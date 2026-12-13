@@ -318,6 +318,12 @@ export interface DesktopBridge {
    * none of them came from a store. Only the Mac App Store build answers the page's file inputs itself (platform
    * 'darwin' with store: web/src/lib/desktop.ts answersFileInputs). */
   store?: boolean
+  /** 1: the system's own passkey sheet answers this page's navigator.credentials (Touch ID in the signed Mac app;
+   * Windows' security window; desktop/src/common/passkeys.ts). The page then offers a passkey only when
+   * isUserVerifyingPlatformAuthenticatorAvailable() says so, never for a phone's QR code or a security key's PIN, which
+   * the app has no screen for. Optional: absent on Linux, in the Mac App Store build and in desktop apps before this
+   * addition (no passkey there). */
+  passkeys?: number
   /** The language someone chose for the desktop app (its team list, or a team page it showed), when anyone did: a
    * page with no language picked on it starts in this one before sign-in (the new team's first screen, the sign-in
    * page), so it does not open in English in a Korean app. Read at each page load. Optional: absent when nothing was
