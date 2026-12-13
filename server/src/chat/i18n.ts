@@ -390,7 +390,7 @@ export const TEXT = {
   /** change_project_members (chat/project-members.ts): its step ("프로젝트 멤버 바꾸기 · 견적"; shared step-labels has the
    * same words) and the project menu's item a personal project is shared with (web projects.share) */
   membersStep: t('프로젝트 멤버 바꾸기', 'Change project members', 'Ubah anggota proyek', 'プロジェクトのメンバーを変更', 'Cambiar miembros del proyecto', '修改项目成员'),
-  /** create_project (chat/create-project-tool.ts): its step ("프로젝트 만들기 · Q1 런치"; shared step-labels has the same words) */
+  /** create_project (chat/create-project-tool.ts): its step ("프로젝트 만들기 · Q1 런치"; not in shared step-labels, which the Chrome extension bundles) */
   createProjectStep: t('프로젝트 만들기', 'Create project', 'Buat proyek', 'プロジェクトを作成', 'Crear proyecto', '创建项目'),
   /** change_folder_access (chat/folder-access-tool.ts): its step ("폴더 권한 바꾸기 · Reports"; shared step-labels has the same words) */
   folderAccessStep: t('폴더 권한 바꾸기', 'Change folder access', 'Ubah akses folder', 'フォルダのアクセスを変更', 'Cambiar el acceso a la carpeta', '更改文件夹权限'),
