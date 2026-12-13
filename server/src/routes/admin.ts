@@ -449,9 +449,9 @@ export const adminRoutes: RouteModule = {
     // before a domain list is saved: how many people without a password it would lock out (a count, never who)
     kit.handle(API.checkGoogleSignInDomains, ({ body }) => ({ lockedOut: googleDomainLockouts(ctx.db, body.domains) }))
     kit.handle(API.updateSettings, ({ c, body, auth }) => {
-      // the Welcome's tools step only (a setup endpoint, auth/mfa.ts): without a step-up nothing else of the team's
-      // settings changes
-      if (!canManage(auth) && Object.entries(body).some(([k, v]) => v !== undefined && k !== 'recommendedTools')) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+      // the Welcome's tools step and its invite step's team chat question only (a setup endpoint, auth/mfa.ts; docs/
+      // decisions/20261213-team-chat-switch.md): without a step-up nothing else of the team's settings changes
+      if (!canManage(auth) && Object.entries(body).some(([k, v]) => v !== undefined && k !== 'recommendedTools' && k !== 'teamChat')) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
       assertConcurrencyAllowed(body.concurrency, c.get('locale')) // plan (system/limits.ts)
       const cur = getTeamSettings(ctx.db)
       if (body.teamName !== undefined && body.teamName !== cur.teamName && auth.user.role !== 'owner') fail('forbidden', msg('ownerTeamName', c.get('locale')))

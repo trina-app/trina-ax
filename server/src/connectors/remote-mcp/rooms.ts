@@ -17,6 +17,7 @@ import type { AppContext } from '../../context'
 import type { Principal } from '../../policy/access'
 import type { TurnFiles } from '../../files/service'
 import { HttpError } from '../../http/errors'
+import { TEAM_CHAT_OFF_REASON } from '../../admin/team-chat'
 import { teamTimeZone } from '../../admin/settings'
 import { roomsOf } from '../../rooms/service'
 import { APP_DATA_NOTE, findRoomFile, isRoomSearch, listRooms, localTime, readRoom, ROOM_EVERYONE_WORDS, roomKindLine, searchRooms, titleOf, type ReadResult } from '../../rooms/reader'
@@ -156,8 +157,8 @@ function shownMentions(db: Database, roomId: string, text: string): Set<string> 
   return out
 }
 
-/** room_send while the team hides its general rooms and DMs and the room is not a project's own room */
-export const TEAM_CHAT_HIDDEN_SEND = 'Not sent: this team keeps its chat rooms and direct messages off the screen; only a project\'s own chat room takes messages. The user can share the file or the text with the people instead.'
+/** room_send while the team's chat is off and the room is not a project's own room (docs/decisions/20261213-team-chat-switch.md) */
+export const TEAM_CHAT_HIDDEN_SEND = 'Not sent: this team has turned its chat rooms and direct messages off; only a project\'s own chat room takes messages. The user can share the file or the text with the people instead.'
 
 function send(ctx: AppContext, userId: string, args: unknown, scope: WriteScope, tz: string): RoomToolOut {
   const db = ctx.db, sources = scope.sources
@@ -169,7 +170,11 @@ function send(ctx: AppContext, userId: string, args: unknown, scope: WriteScope,
   if (!isUuid7(roomId)) return out('Give the room_id of one of the user\'s rooms (from rooms or room_read), not its name.', true)
   const rooms = roomsOf(ctx)
   let room, me
-  try { ({ room, me } = rooms.mine(userId, roomId)) } catch { return out('No room with that room_id among the rooms the user is in now. Call rooms to see them.', true) }
+  try { ({ room, me } = rooms.mine(userId, roomId)) } catch (e) {
+    // a general room or DM of the user's while the team's chat is off (admin/team-chat.ts): say so
+    if (e instanceof HttpError && e.extra.params?.reason === TEAM_CHAT_OFF_REASON) return out(TEAM_CHAT_HIDDEN_SEND, true)
+    return out('No room with that room_id among the rooms the user is in now. Call rooms to see them.', true)
+  }
   // the team hides its general rooms and DMs (Admin › Team settings teamChat): only a project's own room takes a message
   if (roomListOff(db, userId) && !isProjectRoom(db, roomId)) return out(TEAM_CHAT_HIDDEN_SEND, true)
   if (mentionsEveryone(text)) return out('"@everyone" cannot be sent through this connection: the user can send it in the app. Mention people one by one, or leave it out.', true)

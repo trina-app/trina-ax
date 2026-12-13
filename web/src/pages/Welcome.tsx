@@ -48,6 +48,7 @@ import { useWelcome } from '../store/welcome'
 import { watchSiteRun } from '../lib/teamIconSiteRun'
 import { ConnectAiButton, ConnectAiPanel } from '../components/onboarding/ConnectAi'
 import { InviteStep, sharedForInvite } from '../components/onboarding/InviteStep'
+import { TeamChatQuestion } from '../components/onboarding/TeamChatQuestion'
 import ProfileStep from '../components/onboarding/ProfileStep'
 import { CompanyCard, useBrandPreview, type BrandPreviewState } from '../components/onboarding/CompanyCard'
 import { setupRows, SkillsStep } from '../components/onboarding/SkillsStep'
@@ -896,7 +897,8 @@ function InviteWizardStep({ progress, onDone, onSkip, onStep }: { progress: Welc
   const shared = sharedForInvite(progress) ?? (skillPath ? { landing: skillPath, options: [{ path: skillPath, title: '' }], onLanding: () => {} } : null)
   // an empty team's line (docs/DECISIONS.md "W6.3"): 스킬 넣기 / 팀 파일 넣기 open those steps; the next step after each is
   // this one again (lib/welcome.ts nextStep: the next open step)
-  return <InviteStep skillPath={skillPath} retarget={!!skillPath} shared={shared} prepare onDone={onDone} onSkip={onSkip} steps={{ skills: () => onStep('skills'), files: () => onStep('files') }} />
+  // with the one question whether the team talks in Trina too (TeamChatQuestion.tsx, ON by default; a skip keeps it)
+  return <InviteStep skillPath={skillPath} retarget={!!skillPath} shared={shared} prepare onDone={onDone} onSkip={onSkip} steps={{ skills: () => onStep('skills'), files: () => onStep('files') }} teamChat={<TeamChatQuestion />} />
 }
 
 /** The five steps the end screen sums up, in their order (the AI step is not one of them: the primary says it). */

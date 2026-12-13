@@ -43,6 +43,8 @@ import { useNameOf } from '../store/people'
 import { sentFilesText } from '../lib/groupChat'
 import { useResumeOnLanding } from '../components/onboarding/WelcomeResume'
 import { useKeptScroll } from '../lib/keptScroll'
+import { useRoomsHidden } from '../lib/teamChat'
+import { TeamChatOff } from '../components/rooms/TeamChatOff'
 
 
 export default function Rooms() {
@@ -85,7 +87,11 @@ export default function Rooms() {
   const titleOf = useRoomTitle()
   const locale = useLocale()
   const folders = useSections('rooms', !computer)
+  const roomsOff = useRoomsHidden()
   if (resuming) return <div className="h-full" />
+  // the team's chat is off (docs/decisions/20261213-team-chat-switch.md): an old /rooms link says so, with no list and
+  // no 새 메시지 (the server lists a project's own rooms only; those open from their projects)
+  if (roomsOff) return <TeamChatOff />
   const hidden = everyRoom.filter((r) => r.hidden)
   if (noChats && guestHome) return <Navigate to={guestHome} replace />
   // (not while they have hidden conversations: this page is where those are)

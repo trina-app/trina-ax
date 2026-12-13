@@ -112,7 +112,7 @@ const oneLine = (s: string, n: number) => { const v = s.replace(/\s+/g, ' ').tri
 /** the card folds the text past this many characters ("전체 보기") */
 export const POST_TEXT_FOLD = 600
 /** what post_to_room says when the team hides its general rooms and DMs and the place is not a project's own room */
-export const TEAM_CHAT_HIDDEN_POST = 'Nothing was posted: this team keeps its chat rooms and direct messages off the screen; only a project\'s own chat room takes posts. Tell the user they can share the answer or the file with the people instead, or post it in the project\'s room.'
+export const TEAM_CHAT_HIDDEN_POST = 'Nothing was posted: this team has turned its chat rooms and direct messages off; only a project\'s own chat room takes posts. Tell the user they can share the answer or the file with the people instead, or post it in the project\'s room.'
 
 /** Why post_to_room is not offered in this turn (and refused when reached anyway), or null: it is. */
 export function postToRoomOff(exec: Pick<TurnExec, 'restricted' | 'templateRun' | 'spec' | 'rt'> & Partial<Pick<TurnExec, 'alwaysPlace'>>): { text: string; summary: string } | null {

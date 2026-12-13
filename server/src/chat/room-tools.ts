@@ -88,13 +88,12 @@ export const ROOM_FILE_BYTES = () => readMaxBytes()
 const ROOMS_HINT = 'Call rooms to see them (or ask the user which one).'
 const GUEST_ROOMS_HINT = 'Only the group chat the user was invited to can be read: ask them to quote or paste what they mean.'
 
-/** While the team hides its general rooms and DMs (Admin › Team settings teamChat; docs/decisions/
- * 20261209-simple-member-ui.md) a member's rooms tool lists and searches a project's own rooms only (roomKeep: the
- * others are off the screen, so the AI does not bring them back), and post_to_room posts only to a project's own room,
- * behind its card as today (chat/post-to-room.ts). room_read, room_file and save_room_file stay for a room the person
- * is in and names, with every gate they have, and a project's chat keeps its own room's tools (projectRoomTools): a
- * project's room is never hidden. A guest's turn is unchanged. */
-export const roomListOff = (db: import('bun:sqlite').Database, userId: string): boolean => teamChatHidden(db) && !isGuestUser(db, userId)
+/** While the team's chat is off (Admin › Team settings teamChat; docs/decisions/20261213-team-chat-switch.md, which
+ * made the 20261209-simple-member-ui hiding a server rule) the rooms tool lists and searches a project's own rooms only
+ * (roomKeep), post_to_room posts only to a project's own room, behind its card as today (chat/post-to-room.ts), and
+ * room_read, room_file and save_room_file find no other room (rooms/reader.ts myRooms). A project's chat keeps its own
+ * room's tools (projectRoomTools): a project's room is never off. Guests the same. (`_userId`: kept for the callers.) */
+export const roomListOff = (db: import('bun:sqlite').Database, _userId: string): boolean => teamChatHidden(db)
 /** The rooms the rooms tool and the grep line may show this person (roomListOff: a project's own rooms only), or
  * undefined: every room of theirs. */
 export const roomKeep = (db: import('bun:sqlite').Database, userId: string): RoomKeep | undefined => (roomListOff(db, userId) ? (id) => isProjectRoom(db, id) : undefined)

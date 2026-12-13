@@ -248,6 +248,9 @@ export function errorText(e: unknown, locale: Locale, networkText: string): stri
     if (e.body.params?.reason === 'demo_fenced') return t('demo.free.fenced')
     if (e.body.params?.reason === 'demo_busy') return t('demo.free.busy')
     if (e.body.params?.reason === 'demo_rest') return demoAnswerText(e.body, t, locale) ?? t('demo.free.rest', { repo: SOURCE_CODE.repository })
+    // the team's chat is off (server/src/admin/team-chat.ts; lib/teamChat.ts TEAM_CHAT_OFF_REASON): what the room page
+    // says, never a bare "forbidden"
+    if (e.body.params?.reason === 'team_chat_off') return translate(locale, 'rooms.teamChatOff')
     // the admin step-up (server/src/auth/mfa.ts): one plain line each, never a bare "forbidden"
     if (e.body.params?.reason === 'step_up_required') return translate(locale, inAdmin() ? 'stepUp.required' : 'stepUp.requiredHere')
     // too many wrong codes: the real wait, never "shortly" (routes/auth.ts waitFail sends it in whole minutes)
