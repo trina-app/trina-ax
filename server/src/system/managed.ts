@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import type { Database } from 'bun:sqlite'
 import { NoticesFile } from '@mycel/shared/cloud-protocol'
 import type { Locale, ManagedNotice, PlanStatus, Role } from '@mycel/shared/api'
-import { currentPlan, effectiveConcurrency, forgetPlanCheck, seatsUsed } from './limits'
+import { currentPlan, effectiveConcurrency, forgetPlanCheck, planStorageBytes, seatsUsed } from './limits'
 
 interface Loaded { file: string; mtimeMs: number; size: number; notices: NoticesFile | null; checkedAt: number }
 let configured: string | null = null
@@ -99,7 +99,8 @@ export function planStatus(db: Database, locale: Locale): PlanStatus {
       concurrency: effectiveConcurrency(db),
       maxActiveMembers: p.maxActiveMembers,
       activeMembers: seatsUsed(db),
-      diskGiB: p.diskGiB,
+      // the storage the plan states (storageMiB when less than the disk: the hosted Free plan's 2.5 GB)
+      diskGiB: (planStorageBytes() ?? p.diskGiB * 1024 ** 3) / 1024 ** 3,
       memoryMiB: p.memoryMiB,
       cpuCores: p.cpuCores,
       localBackupRetentionDays: p.localBackupRetentionDays,

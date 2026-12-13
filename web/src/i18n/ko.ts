@@ -4377,7 +4377,7 @@ export const ko = {
   "storage.askConfirm": "요청하기",
   "storage.askFailed": "보내지 못했어요. 다시 해 주세요.",
   'storage.measured': '{date}에 잰 값',
-  'storage.planDisk': '디스크 {gb} GB',
+  'storage.planDisk': '저장 공간 {gb} GB',
   'plan.title': '요금제',
   'plan.concurrency': '동시 답변 최대 {max}',
   'plan.members': '인원 {max}명 중 {used}명',

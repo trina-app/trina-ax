@@ -18,13 +18,17 @@ import { WORK } from '../lib/env'
 import { getOps } from '../../server/src/routes/system'
 import { HttpError } from '../../server/src/http/errors'
 import { ToolError } from '../../server/src/policy/errors'
-import { Plan, setLimitsPlatformForTests, setPlanForTests } from '../../server/src/system/limits'
+import { Plan, planDiskBytes, planStorageBytes, setLimitsPlatformForTests, setPlanForTests } from '../../server/src/system/limits'
 import { getSetting, setSetting } from '../../server/src/admin/settings'
 import { addMember, harness, withOwner, type Client, type Harness } from './a-lib'
 
 const GiB = 1024 ** 3
 /** a disk of `total` bytes with `used` used (4 KiB blocks, no root-reserved blocks) */
 const disk = (total: number, used: number): StatFs => ({ bsize: 4096, blocks: total / 4096, bfree: (total - used) / 4096, bavail: (total - used) / 4096 })
+
+/** a measurement of the team's data that makes it equal to statfs used (teamBytes + used - diskUsedBytes): the plan's
+ * limit applies only after the first measurement (capOf) */
+const statfsMark = () => setTeamDataMark({ at: '2026-11-02T00:00:00.000Z', teamBytes: 0, diskUsedBytes: 0 })
 
 describe('levels and room', () => {
   afterEach(() => { configureStorageGuard(null); setLimitsPlatformForTests(null) })
@@ -121,8 +125,9 @@ describe('a plan smaller than the disk', () => {
     const store: GuardStore = { get: (k) => kept.get(k) ?? null, set: (k, v) => { if (v === null) kept.delete(k); else kept.set(k, v) } }
     configureStorageGuard({ root: '/', statfs: () => s, store, now: () => now })
     setPlanForTests(plan(5))
+    statfsMark()
   })
-  afterEach(() => { now = T0; kept.clear(); s = disk(80 * GiB, GiB); setPlanForTests(plan(5)) })
+  afterEach(() => { now = T0; kept.clear(); s = disk(80 * GiB, GiB); setPlanForTests(plan(5)); statfsMark() })
   afterAll(() => { configureStorageGuard(null); setPlanForTests(undefined) })
 
   test('80 GB disk, 5 GB plan, under the limit: the plan is the total, writes pass, no grace state', () => {
@@ -131,12 +136,14 @@ describe('a plan smaller than the disk', () => {
     expect(since()).toBeNull()
     expect(storageState()).toEqual({ writesRefused: false, graceEndsAt: null })
   })
-  test('the limit is where a real 5 GB disk refuses: used + the reserve above the cap', () => {
-    const reserve = reserveBytes(5 * GiB)
-    s = disk(80 * GiB, 5 * GiB - reserve)
+  test('the limit is the plan\'s bytes of team data: no real-disk reserve taken off it (a 2.5 GB plan is not over at 2.0 GB)', () => {
+    s = disk(80 * GiB, 5 * GiB - reserveBytes(5 * GiB) + 4096)
     expect(room().ok).toBe(true)
     expect(since()).toBeNull()
-    s = disk(80 * GiB, 5 * GiB - reserve + 4096)
+    s = disk(80 * GiB, 5 * GiB)
+    expect(room().ok).toBe(true)
+    expect(since()).toBeNull()
+    s = disk(80 * GiB, 5 * GiB + 4096)
     expect(room().ok).toBe(true)
     expect(since()).toBe(new Date(T0).toISOString())
   })
@@ -144,7 +151,7 @@ describe('a plan smaller than the disk', () => {
     s = disk(80 * GiB, 4 * GiB)
     expect(room(GiB).ok).toBe(true)
     expect(since()).toBeNull()
-    s = disk(80 * GiB, 5 * GiB)
+    s = disk(80 * GiB, 5.2 * GiB)
     expect(room().ok).toBe(true)
     expect(since()).toBe(new Date(T0).toISOString())
   })
@@ -153,7 +160,7 @@ describe('a plan smaller than the disk', () => {
     expect(room(GiB).ok).toBe(true)
     expect(since()).toBeNull()
     now = T0 + 30 * 86_400_000
-    s = disk(80 * GiB, 4.7 * GiB)
+    s = disk(80 * GiB, 5.2 * GiB)
     expect(room(1024 ** 2).ok).toBe(true)
     expect(since()).toBe(new Date(now).toISOString())
   })
@@ -200,7 +207,7 @@ describe('a plan smaller than the disk', () => {
     expect(room(0.1 * GiB).ok).toBe(true)
     expect(since()).toBe(new Date(T0).toISOString())
     expect(storageState().graceEndsAt).toBeNull()
-    s = disk(80 * GiB, 4.6 * GiB)
+    s = disk(80 * GiB, 5.1 * GiB)
     now = T0 + GRACE_MS
     expect(room().ok).toBe(false)
     s = disk(80 * GiB, 3.9 * GiB)
@@ -378,6 +385,70 @@ describe('a plan counts the team\'s data', () => {
   })
 })
 
+// The hosted Free plan states 2.5 GB on its 5 GB disk (owner 2026-12-13, docs/decisions/20261213-free-storage-2-5gb.md):
+// plan.json storageMiB 2560 with diskGiB 5. The card, the plan card and the limit use 2.5 GB; the disk check keeps 5.
+describe('a plan that allows less than its disk (storageMiB)', () => {
+  const MiB = 1024 * 1024
+  const free = (storageMiB?: number) => Plan.parse({ format: 1, plan: 'free', maxConcurrency: 10, memoryMiB: 2048, cpuCores: 1, diskGiB: 5, maxActiveMembers: 3, ...(storageMiB ? { storageMiB } : {}) })
+  const T0 = Date.parse('2026-12-13T00:00:00.000Z')
+  let s: StatFs
+  let now: number
+  let kept: Map<string, string>
+  const since = () => kept.get(GRACE_KEY) ?? null
+  // the Free VM's disk: 4.84 GiB, 1.4 GiB of it software (1.4 to 2.4 GB, #1231; with more, the real disk's own reserve
+  // refuses first, refusedBy)
+  const SOFTWARE = 1.4 * GiB - (1.4 * GiB) % 4096
+  const TOTAL = 4.84 * GiB - (4.84 * GiB) % 4096
+  const withTeamData = (bytes: number) => { s = disk(TOTAL, SOFTWARE + bytes - (bytes % 4096)) }
+  beforeAll(() => {
+    now = T0
+    kept = new Map()
+    configureStorageGuard({ root: '/', statfs: () => s, store: { get: (k) => kept.get(k) ?? null, set: (k, v) => { if (v === null) kept.delete(k); else kept.set(k, v) } }, now: () => now })
+  })
+  afterEach(() => { now = T0; kept.clear(); configureStorageGuard({ root: '/', statfs: () => s, store: { get: (k) => kept.get(k) ?? null, set: (k, v) => { if (v === null) kept.delete(k); else kept.set(k, v) } }, now: () => now }); setPlanForTests(undefined); setLimitsPlatformForTests(null) })
+  afterAll(() => { configureStorageGuard(null); setPlanForTests(undefined) })
+
+  test('the plan states 2.5 GB: the storage figure is the team\'s data of 2.5 GB, the disk stays 5', () => {
+    setPlanForTests(free(2560))
+    expect(planStorageBytes()).toBe(2.5 * GiB)
+    expect(planDiskBytes()).toBe(5 * GiB)
+    withTeamData(0)
+    setTeamDataMark({ at: '2026-12-13T00:00:00.000Z', teamBytes: 4 * MiB, diskUsedBytes: snapshotOf(s).usedBytes })
+    const v = shownView(snapshotOf(s))
+    expect(v.totalBytes).toBe(2.5 * GiB)
+    expect(v.usedBytes).toBe(4 * MiB)
+    expect(cappedSnapshot(true)!.totalBytes).toBe(2.5 * GiB)
+    // no storageMiB, or one not under the disk: the disk, as before
+    setPlanForTests(free())
+    expect(planStorageBytes()).toBe(5 * GiB)
+    setPlanForTests(free(8192))
+    expect(planStorageBytes()).toBe(5 * GiB)
+  })
+  test('before the first measurement the plan starts no grace period: statfs counts the software too', () => {
+    setPlanForTests(free(2560))
+    s = disk(TOTAL, 2.6 * GiB - (2.6 * GiB) % 4096) // software alone over 2.5 GB
+    expect(storageRoom(0)!.ok).toBe(true)
+    expect(since()).toBeNull()
+    expect(storageState()).toEqual({ writesRefused: false, graceEndsAt: null })
+    // what people see is the real disk then, not the software over 2.5 GB ("almost full" on a new team)
+    expect(shownView(snapshotOf(s)).totalBytes).toBe(TOTAL)
+    expect(shownLevel(snapshotOf(s))).toBe('ok')
+  })
+  test('over at the plan\'s 2.5 GB of team data, not at 2.0 GB (no real-disk reserve off the plan); 7 days of grace', () => {
+    setPlanForTests(free(2560))
+    withTeamData(0)
+    setTeamDataMark({ at: '2026-12-13T00:00:00.000Z', teamBytes: 0, diskUsedBytes: snapshotOf(s).usedBytes })
+    withTeamData(2.1 * GiB)
+    expect(storageRoom(0)!.ok).toBe(true)
+    expect(since()).toBeNull()
+    withTeamData(2.5 * GiB + 64 * MiB)
+    expect(storageRoom(0)!.ok).toBe(true)
+    expect(since()).toBe(new Date(T0).toISOString())
+    now = T0 + GRACE_MS
+    expect(storageRoom(0)!.ok).toBe(false)
+  })
+})
+
 describe('the monitor and the API', () => {
   let h: Harness
   let owner: Client
@@ -534,6 +605,7 @@ describe('the monitor and the API', () => {
     db.query("DELETE FROM settings WHERE key = ?").run(ALERT_KEY)
     configureStorageGuard({ root: h.ctx.config.teamRoot, statfs: () => s, now: () => now, store: { get: (k) => getSetting<string | null>(db, k) ?? null, set: (k, v) => setSetting(db, k, v) } })
     setPlanForTests(Plan.parse({ format: 1, plan: 'small', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB: 5, maxActiveMembers: 3 }))
+    statfsMark()
     s = disk(80 * GiB, 6 * GiB)
 
     expect(ops.storage.checkAlert()).toBe(true)
@@ -556,9 +628,9 @@ describe('the monitor and the API', () => {
     expect((await owner.try('DELETE', '/api/files?path=' + encodeURIComponent('shared/big.bin'))).status).toBe(200)
     await ops.storage.measure()
     expect(ops.storage.status().breakdown!.other).toBeGreaterThan(5 * GiB)
-    // the rest of this test drives the use by statfs alone: forget the team's data the measurement kept
-    db.query('DELETE FROM settings WHERE key = ?').run(TEAM_DATA_KEY)
+    // the rest of this test drives the use by statfs alone: a measurement that makes the team's data statfs used
     configureStorageGuard({ root: h.ctx.config.teamRoot, statfs: () => s, now: () => now, store: { get: (k) => getSetting<string | null>(db, k) ?? null, set: (k, v) => setSetting(db, k, v) } })
+    statfsMark()
 
     // the use drops: the regular check clears the state with no write; a new grace period tells again, after 24 h only
     s = disk(80 * GiB, 2 * GiB)
@@ -590,11 +662,20 @@ describe('the monitor and the API', () => {
     setPlanForTests(undefined)
     s = disk(50 * GiB, 10 * GiB)
     db.query('DELETE FROM settings WHERE key = ?').run(GRACE_KEY)
+    db.query('DELETE FROM settings WHERE key = ?').run(TEAM_DATA_KEY)
     configureStorageGuard({ root: h.ctx.config.teamRoot, statfs: () => s })
+  })
+  test('a plan with storageMiB: the plan card and the storage card say 2.5 GB, not the 5 GB disk', async () => {
+    setPlanForTests(Plan.parse({ format: 1, plan: 'free', maxConcurrency: 10, memoryMiB: 2048, cpuCores: 1, diskGiB: 5, maxActiveMembers: 3, storageMiB: 2560 }))
+    try {
+      expect((await owner.call('GET', '/api/admin/plan')).plan).toMatchObject({ id: 'free', diskGiB: 2.5 })
+      expect(await owner.call('GET', '/api/admin/storage')).toMatchObject({ planDiskGiB: 2.5 })
+    } finally { setPlanForTests(undefined) }
   })
   test('open upload sessions count toward the hard cap: several at once cannot pass it', async () => {
     const MiB = 1024 ** 2
     setPlanForTests(Plan.parse({ format: 1, plan: 'small', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB: 5, maxActiveMembers: 3 }))
+    statfsMark()
     s = disk(80 * GiB, 10 * GiB - 300 * MiB)
     const open = (name: string) => owner.try('POST', '/api/upload-sessions', { target: { kind: 'path', path: `shared/${name}` }, size: 200 * MiB, sha256: 'a'.repeat(64) })
     expect((await open('one.bin')).status).toBe(201)
@@ -622,6 +703,7 @@ describe('the monitor and the API', () => {
     s = disk(20 * GiB, 19.6 * GiB)
     expect((await copy('shared/copy-1.md')).status).toBe(201)
     setPlanForTests(Plan.parse({ format: 1, plan: 'small', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB: 5, maxActiveMembers: 3 }))
+    statfsMark()
     s = disk(80 * GiB, 11 * GiB)
     expect((await copy('shared/copy-2.md')).status).toBe(507)
     setPlanForTests(undefined)
@@ -652,6 +734,7 @@ describe('backups under a plan smaller than the disk', () => {
     mgr = new BackupManager({ db, dbFile, layout, log: silentLogger, version: '0.1.0', now: () => new Date(clock) })
     setPlanForTests(Plan.parse({ format: 1, plan: 'small', maxConcurrency: 1, memoryMiB: 2048, cpuCores: 1, diskGiB: 5, maxActiveMembers: 3, localBackupRetentionDays: 3 }))
     configureStorageGuard({ root: cfg.teamRoot, statfs: () => s })
+    statfsMark()
   })
   afterAll(() => { configureStorageGuard(null); setPlanForTests(undefined); db.close(); fs.rmSync(base, { recursive: true, force: true }) })
 
@@ -664,6 +747,7 @@ describe('backups under a plan smaller than the disk', () => {
     configureStorageGuard(null)
     const old = await mgr.run({ kind: 'manual', scope: 'full' })
     configureStorageGuard({ root: cfg.teamRoot, statfs: () => s })
+    statfsMark()
 
     // inside the retention period an old archive does not count as room
     const file = path.join(layout.dbBackupsDir, `${old.id}.json`)
