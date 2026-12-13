@@ -3062,7 +3062,7 @@ export const es: Record<MessageKey, string> = {
   "members.googleDisconnect": "Desconectar Google",
   "members.mfaReset": "Restablecer la verificación en dos pasos",
   "members.mfaResetTitle": "¿Restablecer la verificación en dos pasos de {name}?",
-  "members.mfaResetBody": "Su app de autenticación, sus códigos de recuperación y sus dispositivos de confianza dejan de funcionar y se cierra su sesión en todas partes. Úselo si perdió el teléfono. Para confirmar que es usted, introduzca su contraseña.",
+  "members.mfaResetBody": "Sus llaves de acceso, su número de teléfono, su app de autenticación, sus códigos de recuperación y sus dispositivos de confianza dejan de funcionar y se cierra su sesión en todas partes. Úselo si perdió el teléfono. Para confirmar que es usted, introduzca su contraseña.",
   "members.mfaResetConfirm": "Restablecer",
   "members.mfaResetDone": "Se restableció la verificación en dos pasos de {name}.",
   "members.googleDisconnectTitle": "¿Desconectar la cuenta de Google de {name}?",

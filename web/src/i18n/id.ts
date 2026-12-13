@@ -3093,7 +3093,7 @@ export const id: Record<MessageKey, string> = {
   "members.googleDisconnect": "Putuskan Google",
   "members.mfaReset": "Atur ulang verifikasi dua langkah",
   "members.mfaResetTitle": "Atur ulang verifikasi dua langkah {name}?",
-  "members.mfaResetBody": "Aplikasi autentikator, kode pemulihan, dan perangkat tepercayanya tidak berlaku lagi, dan ia keluar dari semua perangkat. Gunakan ini jika ponselnya hilang. Untuk memastikan ini Anda, masukkan kata sandi Anda.",
+  "members.mfaResetBody": "Kunci sandi, nomor telepon, aplikasi autentikator, kode pemulihan, dan perangkat tepercayanya tidak berlaku lagi, dan ia keluar dari semua perangkat. Gunakan ini jika ponselnya hilang. Untuk memastikan ini Anda, masukkan kata sandi Anda.",
   "members.mfaResetConfirm": "Atur ulang",
   "members.mfaResetDone": "Verifikasi dua langkah {name} sudah diatur ulang.",
   "members.googleDisconnectTitle": "Putuskan akun Google {name}?",

@@ -3059,7 +3059,7 @@ export const zh: Record<MessageKey, string> = {
   "members.googleDisconnect": "解除 Google 关联",
   "members.mfaReset": "重置两步验证",
   "members.mfaResetTitle": "要重置 {name} 的两步验证吗？",
-  "members.mfaResetBody": "其身份验证器应用、恢复码和受信任的设备将失效，并在所有设备上退出登录。在对方丢失手机时使用。为确认是你本人，请输入你的密码。",
+  "members.mfaResetBody": "其通行密钥、手机号码、身份验证器应用、恢复码和受信任的设备将失效，并在所有设备上退出登录。在对方丢失手机时使用。为确认是你本人，请输入你的密码。",
   "members.mfaResetConfirm": "重置",
   "members.mfaResetDone": "已重置 {name} 的两步验证。",
   "members.googleDisconnectTitle": "解除{name}的 Google 账号关联？",

@@ -3093,7 +3093,7 @@ export const ko = {
   "members.googleDisconnect": "Google 연결 끊기",
   "members.mfaReset": "2단계 인증 초기화",
   "members.mfaResetTitle": "{name} 님의 2단계 인증을 초기화할까요?",
-  "members.mfaResetBody": "이분의 인증 앱, 복구 코드, 신뢰하는 기기를 더 이상 쓸 수 없고, 모든 기기에서 로그아웃돼요. 휴대폰을 잃어버렸을 때 쓰세요. 본인인지 확인하려고 비밀번호를 한 번 물어요.",
+  "members.mfaResetBody": "이분의 패스키, 전화번호, 인증 앱, 복구 코드, 신뢰하는 기기를 더 이상 쓸 수 없고, 모든 기기에서 로그아웃돼요. 휴대폰을 잃어버렸을 때 쓰세요. 본인인지 확인하려고 비밀번호를 한 번 물어요.",
   "members.mfaResetConfirm": "초기화",
   "members.mfaResetDone": "{name} 님의 2단계 인증을 초기화했어요.",
   "members.googleDisconnectTitle": "{name}님의 Google 연결을 끊을까요?",

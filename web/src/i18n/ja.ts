@@ -3062,7 +3062,7 @@ export const ja: Record<MessageKey, string> = {
   "members.googleDisconnect": "Google連携を解除",
   "members.mfaReset": "2段階認証をリセット",
   "members.mfaResetTitle": "{name}さんの2段階認証をリセットしますか？",
-  "members.mfaResetBody": "この方の認証アプリ、復旧コード、信頼済みのデバイスは使えなくなり、すべての端末からサインアウトされます。スマホをなくしたときに使ってください。本人確認のため、パスワードを入力してください。",
+  "members.mfaResetBody": "この方のパスキー、電話番号、認証アプリ、復旧コード、信頼済みのデバイスは使えなくなり、すべての端末からサインアウトされます。スマホをなくしたときに使ってください。本人確認のため、パスワードを入力してください。",
   "members.mfaResetConfirm": "リセット",
   "members.mfaResetDone": "{name}さんの2段階認証をリセットしました。",
   "members.googleDisconnectTitle": "{name}のGoogle連携を解除しますか？",

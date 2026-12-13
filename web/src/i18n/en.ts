@@ -3095,7 +3095,7 @@ export const en: Record<MessageKey, string> = {
   "members.googleDisconnect": "Disconnect Google",
   "members.mfaReset": "Reset two-step verification",
   "members.mfaResetTitle": "Reset {name}'s two-step verification?",
-  "members.mfaResetBody": "Their authenticator app, recovery codes and trusted devices stop working, and they're signed out everywhere. Use this when they lost their phone. To check it's you, enter your password.",
+  "members.mfaResetBody": "Their passkeys, phone number, authenticator app, recovery codes and trusted devices stop working, and they're signed out everywhere. Use this when they lost their phone. To check it's you, enter your password.",
   "members.mfaResetConfirm": "Reset",
   "members.mfaResetDone": "{name}'s two-step verification was reset.",
   "members.googleDisconnectTitle": "Disconnect {name}'s Google account?",

@@ -16,6 +16,10 @@ To open Admin on a computer:
 
 ⌘K (Ctrl+K on Windows) and "Admin" finds it too. On a phone, open the **Me** tab, then **Admin**.
 
+The first time you open Admin on a device, you confirm it's you: with a passkey, a code texted to you (on teams Trina
+hosts, where text checks are on), an authenticator app or a recovery code. That device then doesn't ask again for 30 days. Members are never
+asked. [Read about two-step verification](settings-and-search.md#two-step-verification).
+
 For the owner, Home also lists the first setup steps that are still to do: check the AI connection, set folder
 permissions, invite your team, prepare a team skill, make the first backup. A finished step leaves the list.
 
@@ -33,6 +37,9 @@ permissions, invite your team, prepare a team skill, make the first backup. A fi
 | **Team** | Team settings, System |
 
 **Members & invites** also lists the guests: people from outside the team, each in one private channel or group chat, and one project, at most. [Read about guests](guests.md).
+
+When an admin has lost every way to confirm it's them, the owner opens that person's row menu in **Members & invites** and
+chooses **Reset two-step verification**.
 
 :::note
 Earlier versions had the AI accounts on their own **AI connections** page, next to **AI engines**. Both are one

@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 05:39
 - Branch: `feat/admin-mfa-passkey-sms` (this plan only; the build is split into the PRs in "PR split")
-- Status: in progress
+- Status: done (the build; the switches and store steps under "Result" are still open)
 - Where: server (`server/src/auth`, the route gate, migrations), shared (contract, `cloud-protocol`), web
   (`web/src/components/stepup`, Settings › Two-step verification, Admin), desktop (Electron WebAuthn set-up), mobile
   (native passkey bridge), six languages. The hosting service's part (customer console, SMS sending) is a separate
@@ -409,7 +409,29 @@ On the hosted test team, from the release tag, with a test admin who has no meth
 
 ## Result
 
-(filled in at the end)
+Built in seven PRs into `dev`: #1465 (the gate, PR 2), #1466 (the card, PR 3), #1471 (the text check through
+`account.trina.app/phone-check`, PR 3b), #1482 (passkeys, the fixed 30-day trusted device bound to its method, the
+10-minute recent check before adding a way, and the defaults live: hosted always on, broker self-installs on unless
+`MYCEL_ADMIN_STEP_UP=off`, other self-installs off unless `=on`; PR 4), #1477 (desktop, PR 5), #1478 (phone app, PR 6),
+and this PR (docs, PR 7). On trina-cloud `dev`: #275 (the console's admin check, `CP_ADMIN_CHECK`, default off), #276
+and #277 (the phone-check page), #278 (the budget switch). The console's passkeys (its plan PR 3) are not built yet.
+
+What differs from the plan: Linux and, today, Windows never offer a passkey in the desktop app (PR 5 notes); the
+Android app's answers carry the app's origin (PR 6 notes); `CASA-ADMIN-MFA.md` no longer holds the reply text (kept
+outside the repo until it is sent); the changelog note is `changes/admin-mfa-final.md` (named after this branch), next
+to the notes of PRs 4–6.
+
+Still open after merge, in order:
+
+- The release after 0.51.0 carries all of it to hosted teams; until then hosted teams run 0.51.0, where the step-up
+  stays off.
+- Texts stay off until that release reaches a hosted test team and a real-number check passes; then the hosting
+  service's `CP_PHONE_CHECK=on` (trina-cloud `docs/phone-check.md`, "Turning it on").
+- Mac Touch ID in the desktop app waits for the Developer ID provisioning profile and the walk in the PR 5 notes.
+- iPhone passkeys wait for the trina.app root Worker upload and `IOS_WEBCREDENTIALS_LIVE`; both phone apps need a store
+  build.
+- The console's `CP_ADMIN_CHECK=on` (with `CP_ADMIN_CHECK_REASK=delete`) after its QA walk, with the owner's OK.
+- The CASA evidence above, captured from the release tag.
 
 Build notes so far:
 
@@ -533,3 +555,15 @@ Build notes so far:
   names the one way around it, the rp's `/.well-known/webauthn` (Related Origin Requests), so team servers now answer
   404 there. The iPhone does not offer `passkey-v1` until `IOS_WEBCREDENTIALS_LIVE` (`mobile/src/protocol.ts`) is
   turned on after the root Worker upload (`mobile/STORE-SUBMISSION.md`, the order there).
+- PR 7 (`docs/admin-mfa-final`), plan before the docs: the people-facing help says what owners and admins see now.
+  - Docs site (English, and the same section in ko, ja, zh, es, id): `use/settings-and-search.md` gains "Two-step
+    verification" (who is asked and when, the ways to confirm, recovery codes, the 30-day trusted device and the
+    shared-computer box, removing a way, what to do when every way is lost); `use/admin.md` says Admin asks first and
+    links there; `operate/security.md` gains the admin check as a layer.
+  - `docs/MFA-RESET.md`: a reset also removes passkeys and the number; what a person can remove themselves.
+  - `docs/CASA-ADMIN-MFA.md`: the assessor material follows the code (passkeys, the phone check through
+    `account.trina.app`, the fixed 30-day device bound to its method, the 10-minute recent check before adding a way,
+    where it is on). The reply text itself is kept out of the repo until it is sent.
+  - `docs/CONNECTIONS.md`: checked, already matches (PR 2 and PR 4 changed it).
+  - `changes/admin-mfa-final.md`: the note no fragment has yet (the check is on for hosted teams and broker
+    self-installs by default). Version impact: none (docs, and a note for the next release's minor change).
