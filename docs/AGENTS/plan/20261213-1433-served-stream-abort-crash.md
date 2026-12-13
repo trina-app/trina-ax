@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 14:33
 - Branch: `fix/served-stream-abort-crash`
-- Status: in progress
+- Status: done
 - Where: server/src/http, routes, team-files, connectors/remote-mcp. Why: the team server's own answers (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, a crash fix with no change to what a person or an app sees
 
@@ -54,4 +54,21 @@ tests looped on Bun 1.3.12; a new unit test that a marked answer goes out direct
 
 ## Result
 
-(filled in at the end)
+Built as planned, with two changes from review: directAnswer acts only on a Bun with the bug (before 1.4.0, where
+Bun applies backpressure to a plain stream and a direct stream would read a slow download ahead in full), and a loop
+left through a throw still cancels the route's stream.
+
+Repro on Bun 1.3.12 (in-process clients hanging up in the first 10 ms, every answer through the checkout's own
+directFetch), 10 runs of 8 s each, origin/dev vs this branch:
+- file Range of a small file (rangeStream): 10/10 crashed, 0/10 after;
+- descriptor Range (fdRangeStream): 10/10 crashed (6 by the enqueue-after-cancel TypeError, 4 segfaults), 0/10 after;
+- remote MCP browser event stream shape: 10/10 crashed, 0/10 after;
+- the oven-sh/bun#32111 shape itself, marked: 10/10 crashed, 0/10 after;
+- sync zip: 0/10 before and after. The crash only came when a stream ends within its first waiting pull (measured
+  by ablation; a stream that takes three or more pulls never crashed), and a sync zip always takes several pulls. It
+  is marked anyway: same shape, and no cost.
+`system/streams.ts` is not served by Bun.serve (the age library reads it): unchanged.
+
+`tests/unit/served-stream.test.ts` crashes Bun 1.3.12 3/3 with directAnswer turned off and passes 25/25 with it.
+Sync, download, remote MCP and tunnel tests looped 5 times on 1.3.12: all pass except office-tunnel "the connector
+token", which fails the same way on unchanged origin/dev on this Mac.
