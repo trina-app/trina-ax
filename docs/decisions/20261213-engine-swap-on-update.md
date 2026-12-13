@@ -35,10 +35,12 @@
     Codex's `model_catalog.json` 640; there are no ACLs on engine folders). Root opens every step under the base without
     following a link (`app/engines` is the server account's) and writes there only by renames of files it made in its
     own `.install-tmp`; `current` is replaced by a rename of a new link, never missing. A new folder comes in under a
-    temporary name (`.prune-<hex>`), is version-checked there, and only then gets its `<sha12>` name, so a refused
+    fixed staging name (`.prune-<sha12>`, prune.ts's pattern: a run that finds it there with the pin's hash uses it
+    again and touches it, so a swap that waits is fetched once), is version-checked there, and only then gets its `<sha12>` name, so a refused
     program never takes a pin's name and the folder `current` names is never moved away (when that folder is the pin's
     name but its program is damaged, the two are exchanged in one rename, with the app's switch or at a quiet moment
-    like any flip; when `current` names a missing folder, the new one simply takes that name). The new link gets the
+    like any flip; when `current` names a missing folder, the new one simply takes that name). Status counts the pin as
+    in place only when `current/<name>` is a regular file (`broken` otherwise; not hashed). The new link gets the
     installer's owner through an `O_PATH` descriptor of the checked link, never by name.
   - **Version.** The program must say the pinned version: a hosted tenant refuses another one (check `engine_pin` fail),
     a self-install keeps its engine and says so (warn). The installer still warns and installs for an `--engine NAME=FILE`

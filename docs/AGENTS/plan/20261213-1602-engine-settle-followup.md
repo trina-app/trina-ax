@@ -56,3 +56,8 @@ Built as planned. `settleEngine` reports an exchange that must wait; the stage c
 switch leaves a swap alone (the pin is in place, nothing to go back to). A dangling `current` is repaired at once and
 counts as in place (no "waiting" record). New tests: `TestEngineDanglingCurrentIsRepaired`,
 `TestEngineDamagedCurrentWaitsForQuiet`, `TestFlipEngineOwnsTheLink`.
+
+Review of #1476: a swap waiting for a quiet moment was fetched again at every run. A fetched engine now waits under
+the fixed name `.prune-<sha12>`; a later run checks its hash (no link followed), uses it again and touches it (ctime,
+prune.ts's age rule), so it is fetched once (`TestEngineDamagedCurrentWaitsForQuiet`: three busy runs, one fetch).
+Status: `current/<name>` must be a regular file to count as in place (`broken`, warn).

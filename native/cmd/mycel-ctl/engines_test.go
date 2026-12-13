@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -764,6 +765,10 @@ func TestEngineDanglingCurrentIsRepaired(t *testing.T) {
 	r := newEngineRig(t, old, false)
 	sha := engineCurrent(r.tb, "claude")
 	must(t, os.RemoveAll(filepath.Join(r.tb.base, "app/engines/claude", sha)))
+	// status: the folder name matches, the program is missing: not in place
+	if s := engineStatuses(r.tb.ctlEnv(), r.tb.install(t), runtime.GOARCH); len(s) != 1 || s[0].InPlace || !s[0].Broken || engineCheck(s) != "warn" || !strings.Contains(engineLine(s[0]), "BROKEN") {
+		t.Fatalf("%+v", s)
+	}
 	r.fetch = func(l engineLock, out string) error { return os.WriteFile(out, old, 0o600) }
 	r.version = func(string) string { return "2.1.305" }
 	r.busy = 2
@@ -802,6 +807,28 @@ func TestEngineDamagedCurrentWaitsForQuiet(t *testing.T) {
 	}
 	if rec := readEngineState(r.tb.ctlEnv()).Engines["claude"]; rec.Result != "waiting" {
 		t.Fatalf("%+v", rec)
+	}
+	// still busy at the next runs: the staged folder (.prune-<sha12>) is checked and used again, never fetched again,
+	// and touched so that prune.ts keeps it
+	staged := filepath.Join(r.tb.base, "app/engines/claude", ".prune-"+sha)
+	before, err := os.Stat(staged)
+	must(t, err)
+	for i := 0; i < 2; i++ {
+		if code, res = r.update(t, "--bundle", arch, "--max-wait", "0"); code != 0 {
+			t.Fatalf("%d %+v", code, res)
+		}
+	}
+	var sst unix.Stat_t
+	must(t, unix.Stat(staged, &sst))
+	if b, _ := os.ReadFile(prog); r.fetched["claude"] != 1 || string(b) != "damaged" {
+		t.Fatalf("fetched %v, current %q", r.fetched, b)
+	}
+	if bs := before.Sys().(*syscall.Stat_t); sst.Ctim.Nano() <= bs.Ctim.Nano() {
+		t.Fatal("the staged folder was not touched")
+	}
+	ents, _ := os.ReadDir(filepath.Join(r.tb.base, "app/engines/claude"))
+	if len(ents) != 3 { // <sha12>, current, .prune-<sha12>
+		t.Fatalf("folders: %v", ents)
 	}
 	r.busy = 0
 	code, res = r.update(t, "--bundle", arch)
