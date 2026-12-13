@@ -132,11 +132,13 @@ The set-up card shows, in this order:
 
 1. **Use a passkey** (primary). Shown when `PublicKeyCredential` exists and
    `isUserVerifyingPlatformAuthenticatorAvailable()` is true, or a cross-device passkey (hybrid, a phone) is possible.
-2. **Text me a code** (same size and weight; hosted servers only, while the hosting service says SMS is on). Korean
-   numbers (`+82 10`) at launch, as #1103. Review fix (the market is global): the button has equal weight only where
-   it can work for the person, i.e. the team's language or time zone is Korean (`ko`, `Asia/Seoul`). Elsewhere it moves
-   into "Other ways" with "Korean mobile numbers only for now", and the authenticator app takes the second place.
-   Each new country moves up after its own delivery test (the trina-cloud plan).
+2. **Text me a code** (same size and weight, for **every** team, Korean or not; owner 2026-12-13: "해외팀도 같은
+   방식으로해"). Hosted servers only, while the hosting service says SMS is on. Which countries can get a text is the
+   hosting service's list (`available` already answers `{ on, countries }`); the trina-cloud plan §5b has the AWS
+   research: most countries at launch with no registration, some after a sender-ID registration, the US and Canada
+   only with a paid number, **China not possible** (AWS needs a mainland-China company). A number from a country not on
+   the list gets, right after it is typed: "We can't text this number yet. Use a passkey or an authenticator app
+   instead." (ko: "이 번호로는 아직 문자를 보낼 수 없어요. 패스키나 인증 앱을 써 주세요."), with those two buttons.
 3. "Other ways" (a link that opens a short list): authenticator app; Confirm with Google (browser only, as today).
 
 If the device has no passkey support (Linux desktop without a security key, an Intel Mac without Touch ID, an old
@@ -212,10 +214,13 @@ Unchanged code path. What changes:
 
 - Shown with equal weight to the passkey (today it sits third with a "can be intercepted" line). The NIST "restricted
   authenticator" note stays, one short line under the button in Settings, not on the first card.
-- Enrolment on the first card: number field with the country fixed to Korea (+82) at launch, "Send code", the 6-digit
-  code field, consent checkbox (as #1103), then recovery codes.
+- Enrolment on the first card: one number field with a country picker (default from the team's language and time
+  zone; Korea for `ko`), "Send code", the 6-digit code field, consent checkbox (as #1103), then recovery codes. The
+  fixed `SMS_KR_MOBILE` rule (`server/src/auth/sms.ts`, `shared/src/cloud-protocol/sms.ts`) becomes a mobile-number
+  check per country with `libphonenumber-js` (MIT, metadata "mobile" only), limited to the hosting service's
+  countries; the protocol already carries the full E.164 number, so no protocol version change. New PR 3b below.
 - Limits stay: per person 1 a minute, 5 an hour, 10 a day; wrong codes share the step-up locks; the hosting service
-  has per team, per number and global caps and the AWS Protect configuration (KR only, AIT filter). See the
+  has per team, per number and global caps and the AWS Protect configuration (the listed countries only, AIT filter). See the
   trina-cloud plan for the cost cap.
 - `CP_SMS=off` never locks anyone out: a confirmed number still counts as a method, the card says "Text messages are
   paused. Use a passkey or a recovery code.", and Settings lets them add a passkey with a recovery code.
@@ -279,6 +284,7 @@ The existing rows stay (`audit_log`, `server/src/admin/audit.ts`): `auth.mfa_ver
 | 1 | This plan + the decision file `docs/decisions/20261213-admin-mfa-passkey-sms.md` (supersedes the two 12-07 decisions for hosted servers and "passkeys never") | docs | 0.5 h (this PR) | none |
 | 2 | **Gate back on hosted** (behind a build flag until PRs 3 and 4 are merged; 2–4 ship in one release, so hosted admins never meet the old authenticator-first card). Hosted always on; restore the "administrative interface" tags, the owner set-up window and member view from 0.39.0 (revert parts of #1214 and #1228, keep the 12-07 Welcome fixes); `exempt-ai` tag; contract walk test; signup → Welcome → AI → Admin test with no prompt until Admin | server, shared, web | 1 day | 1 |
 | 3 | **New first card.** Passkey/SMS equal buttons, "Other ways", order rules, shared-computer box; SMS first where no passkey; text and i18n | web, 6 languages | 1 day | 2 (can start in parallel behind a flag) |
+| 3b | **SMS for every country the hosting service lists**: country picker, `libphonenumber-js` mobile check, the "can't text this number yet" message, six languages | server, shared, web | 0.5 day | 3 |
 | 4 | **Passkey on the server and web.** Migration, `@simplewebauthn/server`, register/assert endpoints (`method` tagged), device binding, Settings list (name, last used, remove), audit | server, shared, web | 1.5 days | 2 |
 | 5 | **Desktop.** `app.configureWebAuthn()` in `whenReady`; `hardenAppSession` (`desktop/src/main/security.ts`) must not block WebAuthn for the team origin; Mac entitlement, signed-build check on Mac, Windows QA PC, Linux falls back to SMS | desktop | 0.5–1 day (incl. real runs) | 4 |
 | 6 | **Phone app.** Native passkey module + WebView bridge; team server serves AASA and assetlinks; app entitlement; store build | mobile, server | 2 days + store review | 4 |
@@ -303,9 +309,11 @@ self-installs that use a Trina broker (section 2).
 
 - **Prompt coming back during sign-up.** Covered by the set-up window, the `exempt-ai` tag and a test that walks a new
   owner from sign-up through the Welcome and the AI connection with zero `step_up_required`.
-- **Team server and console differ on a trusted device.** The team server asks nothing for 30 days; the console still
-  asks one passkey tap (or a code) for an admin action more than 10 minutes after the last proof (CASA 2.4.1 re-auth).
-  Said in both plans so nobody expects them to match.
+- **Same 30 days everywhere.** The console no longer re-asks after 10 minutes (owner, 2026-12-13); one check on a
+  device covers every admin action on the team server and the console for 30 days (trina-cloud plan §1, with the
+  CASA 2.4.1 argument).
+- **More SMS countries = more toll-fraud surface.** Caps per country, the AIT filter and the $50 month ceiling are on
+  the hosting service (trina-cloud plan §5b); the team server's per-person limits stay.
 - **Trust on first use.** Whoever has an admin's password before the admin set up a method can add their own passkey
   or number. Unchanged from 0.39.0: the owners and the person are told, the owner sees the method in Admin › Members
   and can reset it. Before this change the same person could do admin work with the password alone.
