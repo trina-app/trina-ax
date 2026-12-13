@@ -104,6 +104,42 @@ export function aliveSignal(turnId: string, emit: ((turnId: string, ev: ProxyTur
   }
 }
 
+/** An upstream answer passed on to the engine as it arrives: `chunk` sees each piece after it went out, `end` runs
+ * once when the answer stops for any reason, `hungUp` when the engine hung up before the end. `signal` is the engine's
+ * request signal; the caller ties it to the upstream request, so a hang-up also cancels the read below.
+ * A Bun "direct" stream, written to the engine's socket here: a JS stream whose async pull waits on the upstream
+ * crashes Bun 1.3.x when the engine hangs up during that wait (oven-sh/bun#32111, a use-after-free in Bun.serve's
+ * abort handler), and engines hang up mid-stream all the time (Codex after response.completed, every Stop). */
+export function passAnswer(body: ReadableStream<Uint8Array>, signal: AbortSignal, on: { chunk: (c: Uint8Array) => void; end: () => void; hungUp: () => void }): ReadableStream<Uint8Array> {
+  const reader = body.getReader()
+  let cancelled = false
+  const source: Bun.DirectUnderlyingSource<Uint8Array> = {
+    type: 'direct',
+    async pull(ctl) {
+      let ended = false
+      try {
+        for (;;) {
+          const { value, done } = await reader.read()
+          if (done) { ended = !cancelled; break }
+          if (signal.aborted || cancelled) break
+          ctl.write(value)
+          const f = ctl.flush()
+          if (f instanceof Promise) f.catch(() => {})
+          on.chunk(value)
+        }
+      } catch {} // the upstream broke off, or the hang-up cancelled it: what was seen so far still counts
+      on.end()
+      if (!ended) reader.cancel().catch(() => {})
+      if (!ended && (signal.aborted || cancelled)) on.hungUp()
+      try { ctl.close() } catch {}
+    },
+    // the reader gave up (Bun.serve cancels when the engine hangs up, with `signal`): the upstream read ends with it
+    cancel() { cancelled = true; reader.cancel().catch(() => {}) },
+  }
+  // (the DOM typings this project loads hide Bun's direct-source constructor)
+  return new ReadableStream<Uint8Array>(source as unknown as UnderlyingDefaultSource<Uint8Array>)
+}
+
 /** a proxy token row as the proxy reads it */
 export interface TokenRow { turn_id: string; user_id: string; revoked_at: string | null; expires_at: string; budget_usd: number | null; credential_id: string | null; family: Family | null; tools: string | null }
 export const tokenRow = (db: Database, tok: string) =>
@@ -583,7 +619,6 @@ export async function startModelProxy(o: ProxyOpts): Promise<ModelProxy> {
         let recorded = false
         const done = () => { if (!recorded) { recorded = true; record(model, usage) } }
         const dec = new TextDecoder()
-        const reader = up.body.getReader()
         const alive = aliveSignal(row.turn_id, o.onTurnEvent)
         const scan = (chunk: Uint8Array) => {
           buf += dec.decode(chunk, { stream: true })
@@ -599,21 +634,11 @@ export async function startModelProxy(o: ProxyOpts): Promise<ModelProxy> {
           }
           if (buf.length > 1 << 20) buf = '' // no line that long in a real stream
         }
-        const stream = new ReadableStream<Uint8Array>({
-          async pull(ctl) {
-            try {
-              const { value, done: end } = await reader.read()
-              if (end) { done(); ctl.close(); return }
-              ctl.enqueue(value)
-              alive()
-              scan(value)
-            } catch (e) {
-              done() // the stream broke off: what was seen so far still counts
-              ctl.error(e)
-            }
-          },
-          cancel() { done(); abort.abort(); reader.cancel().catch(() => {}); streamEndedByStop(req, url.pathname.slice(0, 120)) },
-        }, { highWaterMark: 0 })
+        const stream = passAnswer(up.body, req.signal, {
+          chunk: (c) => { alive(); scan(c) },
+          end: done,
+          hungUp: () => streamEndedByStop(req, url.pathname.slice(0, 120)),
+        })
         return new Response(stream, { status: up.status, headers: outHeaders })
       }
       const text = await up.text()
