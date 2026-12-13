@@ -258,7 +258,7 @@ function heardAnswer(): { answer: HeardFromAnswer; other?: string } | null {
 }
 
 /**
- * "How did you hear about Trina AX? (optional)": one chip at a time (the console's sign-up asks the same, trina-cloud
+ * "How did you hear about <app>? (optional)": one chip at a time (the console's sign-up asks the same, trina-cloud
  * #259); pressing the picked chip again clears it. Other opens a field of up to 100 characters. Optional: it never
  * holds Create team back.
  */

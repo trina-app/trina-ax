@@ -182,7 +182,7 @@ export class CreateTeam {
     this.show({ screen: 'off' })
   }
 
-  /** S3's button. `heardFrom`: the optional "How did you hear about Trina AX?" answer (null: nothing picked) */
+  /** S3's button. `heardFrom`: the optional "How did you hear about <app>?" answer (null: nothing picked) */
   async submit(name: string, slug: string, agreedAt: number, heardFrom: unknown = null) {
     const v = this.v
     if (v.screen !== 'name' || v.busy || this.o.store) return

@@ -751,7 +751,7 @@ button.inline {
   font-size: 13px;
   line-height: 20px;
 }
-/* "How did you hear about Trina AX?": single-select chips, the web app's small Button (32px, 8px radius, 13px
+/* "How did you hear about <app>?": single-select chips, the web app's small Button (32px, 8px radius, 13px
    weight 500, the field edge); the picked one is the accent's soft fill with the accent edge (aria-pressed). 44px on
    touch screens. Other's field sits 8px under the chips. */
 .chips {

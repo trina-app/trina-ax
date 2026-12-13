@@ -243,13 +243,13 @@ export interface AppCreateTeam {
   locale: string
   /** what the person agreed to on the screen: the terms version shown and when they ticked the box */
   consent: { termsVersion: string; shownAt: string }
-  /** optional "How did you hear about Trina AX?" (the console's sign-up asks the same, trina-cloud #259): absent when
+  /** optional "How did you hear about <app>?" (the console's sign-up asks the same, trina-cloud #259): absent when
    * nothing was picked. A console before #259 refuses the key with 400 invalid_request; the app then sends again
    * without it. */
   heardFrom?: AppHeardFrom
 }
 
-/** The answers of "How did you hear about Trina AX?", in the order the chips show them */
+/** The answers of "How did you hear about <app>?", in the order the chips show them */
 export const HEARD_FROM_ANSWERS = ['search', 'friend', 'social', 'youtube', 'blog', 'community', 'other'] as const
 export type HeardFromAnswer = (typeof HEARD_FROM_ANSWERS)[number]
 /** `other`: the words under "Other" (only with answer 'other'), at most this many characters */
