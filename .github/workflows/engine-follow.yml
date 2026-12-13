@@ -95,11 +95,17 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
+      # each leg gets only its own engine's version, empty when that engine has nothing newer (then its steps skip).
+      # Not `a && b || c`: an empty b is falsy and falls through to c, so the Claude leg would get the Codex version.
       matrix:
-        engine: [claude, codex]
+        include:
+          - engine: claude
+            version: ${{ needs.check.outputs.claude }}
+          - engine: codex
+            version: ${{ needs.check.outputs.codex }}
     env:
       ENGINE: ${{ matrix.engine }}
-      VERSION: ${{ matrix.engine == 'claude' && needs.check.outputs.claude || needs.check.outputs.codex }}
+      VERSION: ${{ matrix.version }}
     steps:
       - name: Nothing for this engine
         if: env.VERSION == ''
