@@ -4,7 +4,7 @@
 // administrative interface answers it (403 params.reason step_up_required); members are never asked.
 //   - the contract table: every admin and owner endpoint refuses without a step-up, except the member-view reads and
 //     the Welcome's setup endpoints while the Welcome is open (a pinned list);
-//   - end to end: enrolment, recovery codes, trusted devices (sliding, 30 days unused), new devices asked, revokes;
+//   - end to end: enrolment, recovery codes, trusted devices (a fixed 30 days from the check), new devices asked, revokes;
 //   - wrong codes lock the step-up (one sign-in, one person), never the sign-in; the owners are told;
 //   - Google's own 2-Step Verification (amr "mfa" with auth_time) at sign-in;
 //   - the setup window, the member view, the self-hosted off switch, in-process management.
