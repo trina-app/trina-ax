@@ -121,6 +121,7 @@ import { LOGO_LOOK, lookFor, TEAM_ICON_AI, TEAM_ICON_REFUSAL } from '../onboardi
 import { mergeTargets, SHARE_MERGE_REFUSAL } from '../skills/share-merge'
 import { deleteFilesTool } from './delete-files'
 import { projectMembersTool } from './project-members'
+import { createProjectOff, createProjectTool } from './create-project-tool'
 import { folderAccessOff, folderAccessTool } from './folder-access-tool'
 import { readRooms, withoutQuoteLines } from './read-rooms'
 import { WEB_ACCESS_CHANGED } from '../admin/settings'
@@ -342,6 +343,10 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   // chats (add() above) nor in an approved template run; in a shared chat behind the same card (the person's Always
   // skips it); refused up front in a scheduled run unless that Always is on
   if (!exec.templateRun) add(projectMembersTool(exec))
+  // a new project made as the person, the app's own path (chat/create-project-tool.ts; docs/decisions/
+  // 20261213-ai-create-project.md): no card (only the person is in it); people go through change_project_members.
+  // Their own chat and a shared one; never a scheduled run, Slack, a confidential, template or restricted run, a guest
+  if (!createProjectOff(exec)) add(createProjectTool(exec))
   // a team folder's access for one person or group behind the server's card (chat/folder-access-tool.ts): the person's
   // own chat and a shared chat (or one others wrote in) behind that card, under their own Always also their scheduled
   // run (never confidential, Slack, template or restricted, a guest's)

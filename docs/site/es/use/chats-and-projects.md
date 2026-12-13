@@ -315,6 +315,7 @@ Un proyecto reúne los chats, los archivos y las instrucciones de un mismo traba
 #### Cree un proyecto
 Abra **Proyectos** en la barra de la izquierda (en un teléfono, la pestaña **Proyectos**) y elija **Nuevo proyecto**. Póngale un nombre.
 Un proyecto nuevo es **Solo yo**: solo usted lo ve hasta que añada personas.
+También puede pedírselo a Trina: «cree un proyecto para el lanzamiento del T1 con Sora». Lo crea del mismo modo y añade a las personas que nombre, preguntándole antes salvo que su mensaje ya las nombre.
 
 #### Escriba las instrucciones
 Diga en qué consiste el trabajo y cómo debe ayudar la IA. El primer párrafo aparece bajo el título del proyecto.

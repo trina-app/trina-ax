@@ -317,6 +317,8 @@ A project keeps the chats, files and instructions of one piece of work together,
 Open **Projects** on the bar on the left (on a phone, the **Projects** tab) and choose **New project**. Give it a name.
 To work on it with others, add them under **People (optional)** right there. Without people it is **Only me**: only
 you see it until you share it.
+You can also ask Trina: "make a project for the Q1 launch with Sora". It makes it the same way and adds the people
+you name, asking you first unless your message named them.
 
 #### Write the instructions
 Say what the work is and how the AI should help. The first paragraph shows under the project's title.

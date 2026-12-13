@@ -229,6 +229,9 @@ export const FREE_ROAM_TOOLS: ReadonlySet<string> = new Set([
   'unzip_file', 'who_can_open', 'write',
   // the app's own docs on the demo's server (docs-help/tool.ts): public pages, nothing fetched
   'trina_docs',
+  // a new project as the visitor (chat/create-project-tool.ts): a folder of the shared fake team, like make_file's files,
+  // only the visitor in it; nothing fetched, nobody outside reached (people go in with change_project_members, allowed above)
+  'create_project',
   // offered only in some chats, or with the demo's fakes or a plugin
   'answer_comments', 'chat_file', 'save_chat_file', 'restore_chat_file', 'change_banner_text', 'drive_list', 'drive_read',
   'drive_search', 'edit_hwp', 'hwp_render',
