@@ -49,7 +49,7 @@ import { watchSiteRun } from '../lib/teamIconSiteRun'
 import { ConnectAiButton, ConnectAiPanel } from '../components/onboarding/ConnectAi'
 import { InviteStep, sharedForInvite } from '../components/onboarding/InviteStep'
 import ProfileStep from '../components/onboarding/ProfileStep'
-import { CompanyCard, useBrandPreview } from '../components/onboarding/CompanyCard'
+import { CompanyCard, useBrandPreview, type BrandPreviewState } from '../components/onboarding/CompanyCard'
 import { setupRows, SkillsStep } from '../components/onboarding/SkillsStep'
 import { TeamFilesStep } from '../components/onboarding/TeamFilesStep'
 import { ToolsStep } from '../components/onboarding/ToolsStep'
@@ -643,19 +643,26 @@ function ProfileWizardStep({ progress, busy: stepBusy, onContinue, onSkip }: { p
   }
   // the line right under "저장하고 계속" (the saved state's, and the review's in the steps): what the press writes, the
   // website's photos only when there is a website
-  // (and, when saving also makes the website's logo the team logo, says so: the card shows that logo)
-  const brandLine = (website: string, logo = false) => <p className="text-label leading-5 text-muted" data-testid="welcome-brand-line">{t(!website.trim() ? 'welcome.brand.lineNoSite' : logo ? 'welcome.brand.lineLogo' : 'welcome.brand.line')}</p>
+  // (and, when saving also makes the website's logo the team logo, says so; once the card's preview has come and the
+  // reading kept no photos, it does not promise any)
+  const brandLine = (website: string, card?: BrandPreviewState) => {
+    const noPhotos = !!card && card.photos.length === 0
+    const key: MessageKey = !website.trim() ? 'welcome.brand.lineNoSite'
+      : card?.setsTeamLogo ? (noPhotos ? 'welcome.brand.lineNoPhotosLogo' : 'welcome.brand.lineLogo')
+      : noPhotos ? 'welcome.brand.lineNoSite' : 'welcome.brand.line'
+    return <p className="text-label leading-5 text-muted" data-testid="welcome-brand-line">{t(key)}</p>
+  }
   // the company card's logo and photos (components/onboarding/CompanyCard.tsx), read again after a save
   const me = useMeStrict()
   const [previewKey, setPreviewKey] = useState(0)
-  const preview = useBrandPreview(saved ? `${saved.website}|${previewKey}` : '')
+  const preview = useBrandPreview(saved ? saved.website : null, previewKey)
 
   if (saved === undefined) return <Skeleton lines={4} />
   if (!saved)
     return (
       <div data-testid="welcome-profile">
         <ProfileStep initial={null} initialWebsite={progress.site ?? setupSite()} onDone={setSaved} onSkip={onSkip} skipLabel={t('welcome.later')} autoSave keep onRead={keepSite}
-          continueWith={{ label: t('welcome.profile.save'), note: brandLine, extra: <IntroFiles files={files} disabled={stepBusy} />, disabled: stepBusy || files.uploading, onSaved: async () => onContinue(!(await brand())) }} />
+          continueWith={{ label: t('welcome.profile.save'), note: (website: string) => brandLine(website), extra: <IntroFiles files={files} disabled={stepBusy} />, disabled: stepBusy || files.uploading, onSaved: async () => onContinue(!(await brand())) }} />
       </div>
     )
   return (
@@ -673,7 +680,7 @@ function ProfileWizardStep({ progress, busy: stepBusy, onContinue, onSkip }: { p
           {t('welcome.profile.save')}
         </Button>
         <span className="ml-auto max-sm:order-3 max-sm:ml-0 max-sm:w-full max-sm:text-center"><Later onClick={onSkip} disabled={busy || stepBusy} /></span>
-        <div className="w-full max-sm:order-2">{brandLine(saved.website, !!preview?.setsTeamLogo)}</div>
+        <div className="w-full max-sm:order-2">{brandLine(saved.website, preview)}</div>
       </div>
     </div>
   )

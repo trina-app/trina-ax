@@ -68,7 +68,10 @@ export function brandPreview(ctx: AppContext, userId: string): WelcomeBrandPrevi
     : iconOk ? { src: src('icon', short(icon.bytes)), from: 'site' }
     : logoRow ? { src: src(String(logoRow.seq), (logoRow.sha256 ?? '0').slice(0, 16)), from: 'site' }
     : null
-  const photos = rows.filter((r) => r.kind === 'image' && r.width && r.height).slice(0, WELCOME_BRAND_PREVIEW_PHOTOS)
+  // a photo that is the logo's own picture (the same bytes kept twice: a page shows its logo as a picture too) is
+  // left out, so the card never shows the logo twice
+  const logoShas = new Set([logoRow?.sha256, icon ? createHash('sha256').update(icon.bytes).digest('hex') : null].filter(Boolean))
+  const photos = rows.filter((r) => r.kind === 'image' && r.width && r.height && !(r.sha256 && logoShas.has(r.sha256))).slice(0, WELCOME_BRAND_PREVIEW_PHOTOS)
     .map((r) => ({ src: src(String(r.seq), (r.sha256 ?? '0').slice(0, 16)), width: r.width!, height: r.height! }))
   return { logo, setsTeamLogo: !team && iconOk, photos }
 }

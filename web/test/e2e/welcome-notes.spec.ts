@@ -40,7 +40,8 @@ test('회사 소개 saves the profile and puts the brand materials in, starting 
   expect(saved.profile).toMatchObject({ website: 'https://acme.example/', oneLine: 'Acme는 조용한 책상 선풍기를 만들어요', colors: ['#1b6e3a'] })
   await expect(page.getByTestId('welcome-profile-continue')).toHaveText('저장하고 계속')
   await expect(page.getByTestId('welcome-files-pick')).toHaveText('소개 자료가 있으면 같이 넣기')
-  await expect(page.getByTestId('welcome-brand-line')).toHaveText('저장하면 웹사이트 사진과 회사 소개 파일을 팀 브랜드 폴더에 넣어요')
+  // the mock's reading keeps no photos: the line promises the intro file only (docs/decisions/20261213-company-profile-card.md)
+  await expect(page.getByTestId('welcome-brand-line')).toHaveText('저장하면 회사 소개 파일을 팀 브랜드 폴더에 넣어요')
   await expect(page.locator('[data-step="profile"]')).not.toContainText('회사 소개서')
   // 고치기: the full review in a dialog; saving there changes the line
   await page.getByTestId('welcome-profile-fix').click()

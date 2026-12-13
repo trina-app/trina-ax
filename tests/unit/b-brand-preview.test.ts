@@ -7,7 +7,10 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import { API } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { makePng, pngOf, SVG } from '../lib/images'
-import { BrandCollector } from '../../server/src/onboarding/brand-assets'
+import fs from 'node:fs'
+import path from 'node:path'
+import { createHash } from 'node:crypto'
+import { assetDir, BrandCollector, stagedSiteIcon } from '../../server/src/onboarding/brand-assets'
 import { setSiteIconNetForTests } from '../../server/src/admin/team-icon-site'
 
 setDefaultTimeout(60_000)
@@ -84,6 +87,19 @@ describe('the company card (a team server)', () => {
     expect((await h.req('alice', '/api/onboarding/welcome/brand/preview')).status).toBe(403)
   })
 
+  test('a photo that is the logo\'s own picture (the same bytes) is left out: the logo never shows twice', async () => {
+    const chat = await readSite('<link rel="apple-touch-icon" sizes="192x192" href="/touch.png">')
+    const icon = stagedSiteIcon(h.ctx.engineConfig.dataDir, chat)!
+    const sha = createHash('sha256').update(icon.bytes).digest('hex')
+    // a kept picture with the icon's bytes, first by weight
+    fs.writeFileSync(path.join(assetDir(h.ctx.engineConfig.dataDir, chat), '900.png'), icon.bytes)
+    h.ctx.db.query("INSERT INTO onboarding_brand_assets (chat_id, seq, kind, url, page_url, file, bytes, width, height, sha256, weight, created_at) VALUES (?, 900, 'image', ?, ?, '900.png', ?, 192, 192, ?, 99, ?)")
+      .run(chat, site('/same.png'), site(), icon.bytes.length, sha, new Date().toISOString())
+    const p = await preview()
+    expect(p.photos.some((ph) => ph.src.includes('n=900&'))).toBe(false)
+    expect(p.photos).toHaveLength(4)
+  })
+
   test('the press sets the team logo; the card then shows the team logo and the placed photos', async () => {
     await h.api('dana').call(API.saveCompanyProfile, { body: { website: 'https://www.acme.example/', name: 'Acme', oneLine: 'Quiet desk fans', products: 'Desk fans', audience: '', tone: [], avoid: '', sources: [] } })
     const r = await h.api('dana').call(API.welcomeBrand, { body: { files: [] } })
@@ -96,6 +112,18 @@ describe('the company card (a team server)', () => {
     const got = await h.req('dana', p.photos[1]!.src)
     expect(got.status).toBe(200)
     expect(got.headers.get('content-type')).toBe('image/png')
+    // a placed copy that is no longer a picture, or is over 6 MiB, is not served (404), never sent as it is
+    const placed = (src: string) => {
+      const n = Number(new URL(src, 'http://x').searchParams.get('n'))
+      const r = h.ctx.db.query('SELECT placed_path FROM onboarding_brand_assets WHERE seq = ? AND placed_path IS NOT NULL ORDER BY created_at DESC LIMIT 1').get(n) as { placed_path: string }
+      return path.join(h.ctx.files.fx.root, r.placed_path)
+    }
+    fs.writeFileSync(placed(p.photos[2]!.src), '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
+    expect((await h.req('dana', p.photos[2]!.src)).status).toBe(404)
+    const big = Buffer.alloc(6 * 1024 * 1024 + 1)
+    Buffer.from(photos[0]!).copy(big)
+    fs.writeFileSync(placed(p.photos[3]!.src), big)
+    expect((await h.req('dana', p.photos[3]!.src)).status).toBe(404)
   })
 
   test('a team that has a logo: the card shows it, and saving never claims to replace it', async () => {

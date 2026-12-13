@@ -721,12 +721,14 @@ describe('/welcome', () => {
     }
   })
 
-  test('the company card (docs/decisions/20261213-company-profile-card.md): the logo, name, site, the photos saving puts in, and the line says the logo becomes the team logo; nothing found or the preview failing: the initial, no photos; no website: no link', async () => {
+  test('the company card (docs/decisions/20261213-company-profile-card.md): the logo, name, site, the photos saving puts in, and the line says the website\'s logo becomes the team logo and promises photos only when there are some; nothing found or the preview failing: the initial, no photos; no website: no link', async () => {
     const PIC = (n: string) => `/api/onboarding/welcome/brand/picture?n=${n}&v=0123456789abcdef`
     const cases = [
       { saved: SAVED, answer: () => json(200, { logo: { src: PIC('icon'), from: 'site' }, setsTeamLogo: true, photos: ['2', '3', '4', '5'].map((n) => ({ src: PIC(n), width: 800, height: 600 })) }), logo: PIC('icon'), photos: 4, line: translate('ko', 'welcome.brand.lineLogo') },
-      { saved: SAVED, answer: () => json(200, { logo: { src: '/team-icon?v=0123456789abcdef', from: 'team' }, setsTeamLogo: false, photos: [] }), logo: '/team-icon?v=0123456789abcdef', photos: 0, line: translate('ko', 'welcome.brand.line') },
-      { saved: SAVED, answer: () => json(200, { logo: null, setsTeamLogo: false, photos: [] }), logo: null, photos: 0, line: translate('ko', 'welcome.brand.line') },
+      // no photos kept: the line promises none (the intro file only), with the logo or without
+      { saved: SAVED, answer: () => json(200, { logo: { src: PIC('icon'), from: 'site' }, setsTeamLogo: true, photos: [] }), logo: PIC('icon'), photos: 0, line: translate('ko', 'welcome.brand.lineNoPhotosLogo') },
+      { saved: SAVED, answer: () => json(200, { logo: { src: '/team-icon?v=0123456789abcdef', from: 'team' }, setsTeamLogo: false, photos: [] }), logo: '/team-icon?v=0123456789abcdef', photos: 0, line: translate('ko', 'welcome.brand.lineNoSite') },
+      { saved: SAVED, answer: () => json(200, { logo: null, setsTeamLogo: false, photos: [] }), logo: null, photos: 0, line: translate('ko', 'welcome.brand.lineNoSite') },
       { saved: SAVED, answer: () => json(500, { error: { code: 'internal', message: 'x' } }), logo: null, photos: 0, line: translate('ko', 'welcome.brand.line') },
       { saved: { ...SAVED, website: '' }, answer: () => json(200, { logo: null, setsTeamLogo: false, photos: [] }), logo: null, photos: 0, line: translate('ko', 'welcome.brand.lineNoSite') },
     ]

@@ -34,7 +34,7 @@ test('회사 소개: 저장하고 계속 sets the website icon as the team logo 
   await page.reload()
   await expect(page.getByTestId('welcome-card-logo')).toHaveAttribute('src', /^\/api\/onboarding\/welcome\/brand\/picture\?n=icon&v=[0-9a-f]{16}$/)
   await expect(page.getByTestId('welcome-card-photos').locator('img')).toHaveCount(2)
-  await expect(page.getByTestId('welcome-brand-line')).toHaveText('저장하면 웹사이트 사진과 회사 소개 파일을 팀 브랜드 폴더에 넣고, 이 로고를 팀 로고로 써요')
+  await expect(page.getByTestId('welcome-brand-line')).toHaveText('저장하면 웹사이트 사진과 회사 소개 파일을 팀 브랜드 폴더에 넣고, 웹사이트 로고를 팀 로고로 써요')
   expect(await page.getByTestId('welcome-card-logo').evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(256)
   await page.getByTestId('welcome-profile-continue').click()
   await expect(page.locator('[data-step="skills"]')).toBeVisible()

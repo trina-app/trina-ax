@@ -4,8 +4,8 @@
 // "저장하고 계속" puts into the brand folder (none: nothing). Every picture is the server's stored copy
 // (GET /api/onboarding/welcome/brand/preview names them), never the website's address.
 import { Building2, ExternalLink } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
-import type { WelcomeBrandPreview } from '@mycel/shared/api'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { WELCOME_BRAND_PREVIEW_PHOTOS, type WelcomeBrandPreview } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
 import { useT } from '../../i18n'
 import { shortUrl } from './ProfileStep'
@@ -13,27 +13,30 @@ import { shortUrl } from './ProfileStep'
 /** undefined while it loads; null when it could not be read (the card then shows the initial and no photos) */
 export type BrandPreviewState = WelcomeBrandPreview | null | undefined
 
-/** What the card shows, read again when `key` changes (a save; empty: nothing to show yet). The reading keeps pictures in the background for a
- * moment after its answer, so a first answer with fewer than four photos is asked once more a few seconds later. */
-export function useBrandPreview(key: string): BrandPreviewState {
+/** What the card shows, for a saved profile's `site` (null: no saved profile, nothing to show), read again when `again`
+ * changes (a save). Another website starts over from loading (the old site's logo and photos never show under the new
+ * one). The reading keeps pictures in the background for a moment after its answer, so a first answer with fewer than
+ * WELCOME_BRAND_PREVIEW_PHOTOS photos is asked once more a few seconds later. */
+export function useBrandPreview(site: string | null, again: number): BrandPreviewState {
   const [preview, setPreview] = useState<BrandPreviewState>(undefined)
+  const shown = useRef<string | null>(null)
   useEffect(() => {
-    // no saved profile yet: no card
-    if (!key) return
+    if (site === null) return
+    if (shown.current !== site) { shown.current = site; setPreview(undefined) }
     let live = true
     let timer: ReturnType<typeof setTimeout> | undefined
-    const load = (again: boolean) =>
+    const load = (retry: boolean) =>
       api.call(API.welcomeBrandPreview).then(
         (r) => {
           if (!live) return
           setPreview(r)
-          if (again && r.photos.length < 4) timer = setTimeout(() => void load(false), 3000)
+          if (retry && r.photos.length < WELCOME_BRAND_PREVIEW_PHOTOS) timer = setTimeout(() => void load(false), 3000)
         },
         () => { if (live) setPreview((p) => p ?? null) },
       )
     void load(true)
     return () => { live = false; if (timer) clearTimeout(timer) }
-  }, [key])
+  }, [site, again])
   return preview
 }
 

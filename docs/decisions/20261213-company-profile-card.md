@@ -14,7 +14,9 @@
   with Edit, and up to four small photos that saving puts into the brand folder (none: nothing). The logo is the team
   logo when the team has one; else the website's square icon staged for it (saving makes it the team logo); else the
   website's logo picture; else the company's initial. The footnote under "Save and continue" says, when it is true,
-  "…and makes this logo the team logo". Saving still never replaces a logo someone set.
+  "…and makes the website's logo the team logo" (not "this logo": with the team's AI another icon of the website may be
+  the one set). Once the preview has come and the reading kept no photos, it promises only the intro file. A photo with
+  the logo's own bytes is left out. Saving still never replaces a logo someone set.
 - **Rule, the server:** `GET /api/onboarding/welcome/brand/preview` and `GET /api/onboarding/welcome/brand/picture?n=`
   (owner, like the brand action) read only what the owner's latest website reading kept; nothing is fetched. A picture is
   named by `icon` or its row number, never a path; its bytes come from the staging folder or, once placed, from the team
