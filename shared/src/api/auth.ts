@@ -114,8 +114,9 @@ export const Me = z.object({
     problemReports: z.literal(true).optional(),
     /** the team's chat rooms on screen (Admin › Team settings teamChat): `hidden` keeps them in More only (rail, tabs,
      * the share sheet, ⌘K, a person's card, the welcome card). Never sent to a guest, whose place is their room or
-     * project. Absent: shown (a guest, or an older server). */
-    teamChat: z.literal('hidden').optional(),
+     * project. Absent: shown (a guest, or an older server). `off`: the team turned its chat off and the server refuses
+     * general rooms and DMs (docs/decisions/20261213-team-chat-switch.md). */
+    teamChat: z.enum(['hidden', 'off']).optional(),
   }),
   session: z.object({
     id: Uuid7, client: ClientKind, expiresAt: IsoTime,
