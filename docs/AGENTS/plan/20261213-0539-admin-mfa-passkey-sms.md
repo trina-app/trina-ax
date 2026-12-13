@@ -116,8 +116,9 @@ The 0.39.0 "administrative interface" rule comes back, with the 12-07 onboarding
   `on` per server" from 12-07: one less moving part, and it cannot be forgotten on a new host or template.
 - Self-installed **that uses a Trina broker** (`trinaBrokerReason(cfg)` is `google_broker` or `slack_broker`: it
   reaches Google data through our verified client, so it is in our CASA scope): on by default. Review fix. Its operator
-  may still set `MYCEL_ADMIN_STEP_UP=off` (owner: self-installs keep their off switch); the start-up line and Admin ›
-  Sign-in methods say so.
+  may now set `MYCEL_ADMIN_STEP_UP=off` (owner: self-installs keep their off switch), which the 12-05 decision ignored
+  on broker servers. This is a change, superseded in the decision file: such a server is the operator's own, and the
+  CASA reply covers the hosted servers and the default. The start-up line and Admin › Sign-in methods say so.
 - Other self-installs: off by default, `MYCEL_ADMIN_STEP_UP=on` turns it on (unchanged). The text-message method needs the
   hosting service, so a self-install has passkey, authenticator and Google (if its client sends `amr`).
 - `demo` and dev servers: unchanged (off).
@@ -172,8 +173,8 @@ Every first method also makes the ten recovery codes (as today), shown once with
   user agent). Rows are not secret, but they are bound to the person: `mfa-reset`, demotion to member and account
   deletion remove them.
 - **Counts as a method:** `methodsOf` gains `passkey`; `hasStepUpMethod` includes it. A passkey step-up trusts the
-  device like an authenticator code does; the device binding hash gains the set of passkey ids, so removing a passkey
-  ends the devices it trusted.
+  device like an authenticator code does; the device records the passkey that trusted it (section 7), so removing that
+  passkey ends the devices it trusted.
 - **Adding or removing a passkey** is a `method` endpoint: it needs a step-up with a method the person has (the first
   method ever: the password again, trust on first use, as today).
 - **Errors in plain words:** "This device didn't confirm. Try again, or text me a code instead." Cancelling the OS
@@ -233,9 +234,10 @@ a method", removal rules). What changes is who sends and checks the code:
   stored number (step-up) or the number being added (enrolment), and deletes the ticket.
 - **Opening the frame:** today the team app's CSP has `frame-src 'self'; child-src 'self'`
   (`server/src/routes/web-static.ts`) and the desktop app's `guardAppView` blocks subframes of other origins
-  (`desktop/src/main/security.ts`, `will-frame-navigate`). PR 3b allows `https://account.trina.app` and Google's
-  reCAPTCHA hosts (`https://www.google.com/recaptcha/`, `https://www.gstatic.com/recaptcha/`) as subframes only, in
-  both, plus the phone app's WebView navigation rules, with a packaged desktop e2e. Hosted teams on a custom domain (if
+  (`desktop/src/main/security.ts`, `will-frame-navigate`). PR 3b allows `https://account.trina.app` in the team CSP
+  (the reCAPTCHA frames sit inside that frame, so the team CSP does not need their hosts), and in the desktop guard,
+  which sees nested frames, also Google's reCAPTCHA hosts (`https://www.google.com/recaptcha/`,
+  `https://www.gstatic.com/recaptcha/`), subframes only; plus the phone app's WebView navigation rules, with a packaged desktop e2e. Hosted teams on a custom domain (if
   any) work the same: `for` names their host.
 - **Removed:** the team server's own code (`crypto.randomInt`, hash, `mfa_sms_codes` rows) and the
   `POST /api/sms/v1/send` call; `SMS_KR_MOBILE` goes (Google and the allow list decide which numbers work). The
@@ -265,7 +267,8 @@ Changes:
 - **Each device records the method that trusted it** (new column `method_id` in the migration of PR 4). Removing that
   method ends the device; the password, reset, role and sign-out-all events end all devices as today. Adding a method
   ends nothing (review fix: hashing the full set of methods would re-prompt everywhere when someone adds a second
-  passkey). The existing `bound` hash keeps the password hash and linked Google account.
+  passkey). This is a change: today the binding includes the authenticator's enable time and the text-message
+  number's id, so adding a number ends a person's devices. The existing `bound` hash keeps the password hash and linked Google account.
 
 - "Trust this device" is the default and has no checkbox, except the existing "This is a shared computer" box (no
   trust) which stays on the card.
@@ -319,10 +322,10 @@ The existing rows stay (`audit_log`, `server/src/admin/audit.ts`): `auth.mfa_ver
 | 6 | **Phone app.** Native passkey module + WebView bridge; team server serves AASA and assetlinks; app entitlement; store build | mobile, server | 2 days + store review | 4 |
 | 7 | **Docs and CASA.** `docs/CASA-ADMIN-MFA.md`, `docs/MFA-RESET.md`, `changes/admin-mfa-passkey-sms.md` (`docs/CONNECTIONS.md` "Google and two-step" is updated in PR 2, the PR that changes the surface) | docs | 0.5 day | 2–5 |
 
-PR 2 + 3 + 4 + 5 + 7 are enough for CASA (web and desktop). PR 6 may follow; until then the phone app uses SMS or the
+PR 2 + 3 + 3b + 4 + 5 + 7 are enough for CASA (web and desktop). PR 6 may follow; until then the phone app uses SMS or the
 authenticator, which already works there. Total about 10–12 developer days plus review (review fix: real runs on Mac,
 Windows and Linux, the Mac entitlement and the phone work take longer than the code), with the trina-cloud PRs in
-parallel. CASA needs only PRs 1–5 and 7 (about 6 days).
+parallel. CASA needs only PRs 1–5 (with 3b) and 7 (about 6 days).
 
 ## Decisions
 
@@ -334,6 +337,9 @@ New: `docs/decisions/20261213-admin-mfa-passkey-sms.md`. Supersedes, for hosted 
 owner set-up window and the AI-connection exemption (section 1), and turns the step-up on by default for
 self-installs that use a Trina broker (section 2).
 
+The two 12-07 decisions stay `accepted` while the code still follows them (PR 2 keeps the new defaults behind
+`ADMIN_STEP_UP_DEFAULTS_LIVE`); the PR that flips that flag sets their `Status:` to superseded, linking the new file.
+
 ## Risks
 
 - **Prompt coming back during sign-up.** Covered by the set-up window, the `exempt-ai` tag and a test that walks a new
@@ -343,15 +349,16 @@ self-installs that use a Trina broker (section 2).
   hosts, so the team server and the console each ask once per device (trina-cloud plan §1, with the CASA 2.4.1
   argument).
 - **More countries = more toll-fraud surface.** Google sends only what the hosting service's `beforeSmsSent` function
-  allows (a live intent from our page, under the caps); plus the region allow list, reCAPTCHA SMS defense and the 50
-  USD budget kill switch (trina-cloud plan §4–5).
+  allows (a live intent from our page, under the caps); plus the region allow list, reCAPTCHA SMS defense and a
+  budget kill switch (trina-cloud plan §4–5).
 - **Google holds the numbers briefly.** Each check makes a Firebase user for the number; the hosting service deletes
   them daily. The privacy text names Google as processor for numbers (trina-cloud PR 6).
 - **Trust on first use.** Whoever has an admin's password before the admin set up a method can add their own passkey
   or number. Unchanged from 0.39.0: the owners and the person are told, the owner sees the method in Admin › Members
   and can reset it. Before this change the same person could do admin work with the password alone.
 - **SMS is weaker** (SIM swap, interception). Accepted by the owner for ease; NIST allows it as a restricted
-  authenticator when a stronger one is offered first (passkey). Never the only method we recommend.
+  authenticator when a non-restricted one is also offered (passkey, authenticator app); where a device cannot make a
+  passkey, the authenticator stays one tap away under "Other ways". Never the only method we recommend.
 - **Mac Electron passkeys** need the signed app's keychain entitlement; an unsigned dev build cannot test it. If
   `configureWebAuthn` misbehaves, the Mac app opens on "Text me a code" (feature-detected) and the passkey made in the
   browser still works on the web.
