@@ -36,7 +36,8 @@ test('HWP pages render in Electron and the original downloads unchanged', async 
       const wc = webContents.getAllWebContents().find(w => w.getURL().startsWith(url))!
       wc.session.once('will-download', (_event, item) => { item.setSavePath(output) })
     }, { url: server.url, output })
-    await page.getByTestId('file-panel').getByRole('button', { name: 'Download', exact: true }).click()
+    await page.getByTestId('file-panel').getByTestId('file-panel-more').click()
+    await page.getByTestId('file-panel').getByRole('menuitem', { name: 'Download', exact: true }).click()
     const hash = (b: Buffer) => createHash('sha256').update(b).digest('hex')
     await expect.poll(() => fs.existsSync(output) ? hash(fs.readFileSync(output)) : null).toBe(hash(fs.readFileSync(fixture)))
   } finally { await close(app); await server.close(); fs.rmSync(dir, { recursive: true, force: true }) }
