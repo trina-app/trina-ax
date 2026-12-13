@@ -661,7 +661,7 @@ export class TurnExec {
    * card's install line runs through it (chat/connect-paste.ts), with every check a box_shell command has */
   boxShellHost: BoxShellHost | null = null
   /** the dev environment is on for this person but does not work now: no box_shell, the AI is told (prompt.ts devEnvDownRule) */
-  devEnvDown: 'staff' | 'member' | null = null
+  devEnvDown: 'staff' | 'member' | 'guest' | null = null
   principal: Principal | null = null
   private templateScope = false
   /** an approved scheduled template's run (its scope is fixed: chat/schedule-templates.ts) */
@@ -1418,7 +1418,7 @@ export class TurnExec {
       // still build documents, offline and in the chat's work folder only (no project folder)
       const mode = commandMode(rt.db, rt.files, spec.userId)
       if (mode) {
-        if (await devEnvDownReason(rt.log)) this.devEnvDown = this.shared || !(this.principal.role === 'owner' || this.principal.role === 'admin') ? 'member' : 'staff'
+        if (await devEnvDownReason(rt.log)) this.devEnvDown = isGuestUser(rt.db, spec.userId) ? 'guest' : this.shared || !(this.principal.role === 'owner' || this.principal.role === 'admin') ? 'member' : 'staff'
         else this.devEnv = mode === 'documents' ? { project: null, documents: true, ...(shared ? { shared } : {}) } : { project, ...(shared ? { shared } : {}) }
       }
     }

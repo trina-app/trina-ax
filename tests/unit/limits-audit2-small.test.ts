@@ -336,4 +336,13 @@ describe('TC-4924 box_shell only while the dev environment works', () => {
     expect(devEnvDownRule('staff', 'en')).toContain('Dev environment')
     expect(devEnvDownRule('staff', 'en')).toContain('Never say to try again in a few minutes')
   })
+  test('a guest is never sent to the team\'s admins or their settings (b-guests-prompt MEMBER_WORDS)', () => {
+    // the words a guest's turn must never carry (tests/unit/b-guests-prompt.test.ts)
+    const words = [/team drive/i, /shared drive/i, /\bAdmin\b/, /plugin/i, /ask (a|the) team admin|an admin can/i, /owner/i, /settings/i]
+    const guest = devEnvDownRule('guest', 'en')
+    expect(guest).toContain('is turned on for this team but is not working right now')
+    for (const w of words) expect({ w: String(w), hit: w.test(guest) }).toEqual({ w: String(w), hit: false })
+    // a member is still told the owner or an admin can see why
+    expect(devEnvDownRule('member', 'en')).toMatch(/an admin can/)
+  })
 })
