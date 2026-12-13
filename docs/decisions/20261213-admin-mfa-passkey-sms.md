@@ -5,7 +5,7 @@
 - Supersedes: [20261207-step-up-google-data-only](20261207-step-up-google-data-only.md) on every server where the
   step-up is on, and [20261207-step-up-off-for-launch](20261207-step-up-off-for-launch.md) (both once the new
   defaults are live, below); in [20261205-admin-step-up-mfa](20261205-admin-step-up-mfa.md), the line "e-mail codes
-  and passkeys never", the sliding trusted device, the owner set-up window's list and "off is ignored on a server that
+  and passkeys never", the sliding trusted device, the owner set-up window's list (including "team catalog pack installs are never setup") and "off is ignored on a server that
   uses a Trina broker"; in [20261205-admin-step-up-sms](20261205-admin-step-up-sms.md), who sends and checks the code,
   "Korea only at launch", the method order and "SMS is opt-in, never the default".
 - Branch: feat/admin-mfa-passkey-sms (the owner, 2026-12-13, design B; CASA 3.3.1; plan
@@ -18,8 +18,8 @@
   Google).
 - **Rule:**
   - Only owners and admins are asked; members never. Nothing is asked at sign-in, sign-up (its payment step included),
-    the first team set-up or the Welcome. Connecting the team's first AI, or signing an existing AI connection in again,
-    is the one exemption (`stepUp: 'exempt-ai'`); a second connection or a change to who uses one, or their order,
+    the first team set-up or the Welcome. Connecting the team's first AI, or signing a ChatGPT team connection in again
+    to the same account (a Claude sign-in again asks: its token names no account), is the one exemption (`stepUp: 'exempt-ai'`); a second connection or a change to who uses one, or their order,
     asks.
   - Wherever the step-up is on (below), asked when an owner or admin enters admin settings (opening Admin shows the card instead of the page), and by the
     server on the work itself: the 0.39.0 "administrative interface" rule of
