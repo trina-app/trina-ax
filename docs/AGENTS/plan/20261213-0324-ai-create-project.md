@@ -16,7 +16,7 @@ Owner, 2026-12-13: "everything must be doable through Trina". Today a person who
 ## Scope
 
 In:
-- `create_project` (server/src/chat/create-project.ts): name, `scope` (team, the default as in the API, or personal),
+- `create_project` (server/src/chat/create-project-tool.ts): name, `scope` (team, the default as in the API, or personal),
   optional instructions. It acts as the person with their own rights: the same service as `POST /api/projects`
   (moved out of the route into one function both use), so the same checks (Admin › Team settings "only admins make
   team projects", folder name rules, one project per folder), the same audit row `project.create`, the same rules on
@@ -37,7 +37,8 @@ deleting or changing instructions of a project through the AI.
 
 ## Steps
 
-1. Move the body of the `createProject` route into `createProjectAs()` (chat/project-create.ts); the route calls it.
+1. Move the body of the `createProject` route into `createProjectAs()` (server/src/chat/project-create.ts); the route
+   calls it.
 2. `create_project` tool + registrations; prompt rule; pins.
 3. Unit tests: happy path (team and personal), admins-only team setting refusal, same name, then members added with
    change_project_members on the new project; the route still works (existing project tests).
