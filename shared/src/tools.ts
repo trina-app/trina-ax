@@ -706,6 +706,14 @@ export const ChangeProjectMembersInput = z.strictObject({
   add: z.array(ProjectMemberRef).max(20).default([]).describe('People and groups to add.'),
   remove: z.array(ProjectMemberRef).max(20).default([]).describe('People and groups to take out.'),
 }).refine((x) => x.add.length + x.remove.length > 0, { message: 'name at least one person or group to add or remove', path: ['add'] })
+/** create_project in a person's own chat (server/src/chat/create-project-tool.ts; docs/decisions/
+ * 20261213-ai-create-project.md): a new project made as the person, the same way as the app's New project. People are
+ * added afterwards with change_project_members, never here. */
+export const CreateProjectInput = z.strictObject({
+  name: z.string().trim().min(1).max(100).describe('The project\'s name as the user wants it ("Q1 launch").'),
+  scope: z.enum(['team', 'personal']).optional().describe('team (default): a team project in the team\'s Projects, where people can be added. personal: in the user\'s own files, only they see it, it never has members.'),
+  instructions: z.string().max(50_000).optional().describe('The project\'s instructions for the AI in its chats, only when the user gave them.'),
+})
 /** change_folder_access in a person's own chat (server/src/chat/folder-access-tool.ts; docs/decisions/
  * 20261116-team-folder-ai-and-ask.md): ONE person or group on ONE team folder per call, after the owner's or an admin's
  * yes on the server's card every time. A member gets an "Ask an admin" button instead. Never a personal folder, a
@@ -796,6 +804,7 @@ export const OTHER_TOOLS = {
   my_folders: { input: MyFoldersInput, output: TextOutput },
   answer_comments: { input: AnswerCommentsInput, output: TextOutput },
   change_project_members: { input: ChangeProjectMembersInput, output: TextOutput },
+  create_project: { input: CreateProjectInput, output: TextOutput },
   who_can_open: { input: WhoCanOpenInput, output: TextOutput },
   change_folder_access: { input: ChangeFolderAccessInput, output: TextOutput },
 } as const
