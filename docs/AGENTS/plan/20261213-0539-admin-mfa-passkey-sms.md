@@ -533,3 +533,15 @@ Build notes so far:
   names the one way around it, the rp's `/.well-known/webauthn` (Related Origin Requests), so team servers now answer
   404 there. The iPhone does not offer `passkey-v1` until `IOS_WEBCREDENTIALS_LIVE` (`mobile/src/protocol.ts`) is
   turned on after the root Worker upload (`mobile/STORE-SUBMISSION.md`, the order there).
+- PR 7 (`docs/admin-mfa-final`), plan before the docs: the people-facing help says what owners and admins see now.
+  - Docs site (English, and the same section in ko, ja, zh, es, id): `use/settings-and-search.md` gains "Two-step
+    verification" (who is asked and when, the ways to confirm, recovery codes, the 30-day trusted device and the
+    shared-computer box, removing a way, what to do when every way is lost); `use/admin.md` says Admin asks first and
+    links there; `operate/security.md` gains the admin check as a layer.
+  - `docs/MFA-RESET.md`: a reset also removes passkeys and the number; what a person can remove themselves.
+  - `docs/CASA-ADMIN-MFA.md`: the assessor material follows the code (passkeys, the phone check through
+    `account.trina.app`, the fixed 30-day device bound to its method, the 10-minute recent check before adding a way,
+    where it is on). The reply text itself is kept out of the repo until it is sent.
+  - `docs/CONNECTIONS.md`: checked, already matches (PR 2 and PR 4 changed it).
+  - `changes/admin-mfa-final.md`: the note no fragment has yet (the check is on for hosted teams and broker
+    self-installs by default). Version impact: none (docs, and a note for the next release's minor change).
