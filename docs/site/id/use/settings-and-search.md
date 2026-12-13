@@ -101,6 +101,64 @@ Kanal memakai **Hanya sebutan** kecuali Anda mengubahnya; percakapan langsung da
 maupun di ikon aplikasi; pesan yang menyebut Anda tampil sebagai **@** dan dihitung. Pada **Mati**, angkanya abu-abu dan
 tidak dihitung di mana pun.
 
+## Verifikasi dua langkah
+
+Owner dan admin mengonfirmasi bahwa itu mereka sebelum mengubah pengaturan tim, supaya kata sandi yang dicuri saja tidak
+cukup untuk mengubah siapa yang bisa mengakses apa. Anggota tidak pernah diminta, dan masuk juga tidak pernah meminta:
+tidak saat mendaftar, tidak saat penyiapan pertama, tidak saat menghubungkan AI pertama tim. Di tim yang dihosting Trina,
+fitur ini selalu aktif. Di server yang dijalankan sendiri oleh perusahaan Anda, orang yang menjalankannya yang
+memutuskan ([`MYCEL_ADMIN_STEP_UP`](../../reference/environment.md)).
+
+### Kapan Anda diminta
+
+- **Saat membuka Admin.** Pertama kali di sebuah perangkat, kartu **Konfirmasi bahwa ini Anda sebelum mengubah
+  pengaturan tim** muncul menggantikan halaman. Setelah Anda konfirmasi, halaman terbuka.
+- **Saat pengaturan tim diubah dari tempat lain**, misalnya menambahkan program untuk semua orang, atau mengubah kata
+  sandi Anda sendiri (hanya owner dan admin). Kartu yang sama muncul lebih dulu, lalu Anda coba lagi.
+- **Sekali per perangkat selama 30 hari.** Setelah satu pemeriksaan, browser atau aplikasi itu tidak bertanya lagi
+  selama 30 hari. Di komputer yang juga dipakai orang lain, centang **Ini komputer bersama (tanyakan lagi lain kali)**.
+
+### Cara mengonfirmasi
+
+| Cara | Yang Anda lakukan |
+|---|---|
+| **Gunakan kunci sandi** | Sentuh sensor sidik jari, lihat ke kamera, atau masukkan kunci layar (Touch ID, Face ID, Windows Hello), atau gunakan ponsel di dekat Anda atau kunci keamanan. Pertama kali, kunci sandi dibuat dalam ketukan yang sama (kata sandi Anda sekali jika ini cara pertama Anda). |
+| **Kirimi saya kode lewat pesan teks** | Di tim yang dihosting Trina, saat kartu menawarkannya. Pilih negara Anda, ketik nomor seperti saat menelepon di dalam negeri, lalu masukkan kode 6 digit yang dikirim Google. |
+| **Gunakan aplikasi autentikator** | Di **Cara lain**. Pindai kode QR dengan Google Authenticator atau Microsoft Authenticator, lalu ketik kode 6 digit yang ditampilkannya. |
+| **Konfirmasi dengan Google** | Di **Cara lain**, di browser web. Dihitung jika akun Google Anda memakai Verifikasi 2 Langkah milik Google. |
+| **Gunakan kode pemulihan** | Sepuluh kode ditampilkan sekali, tepat setelah cara pertama Anda: salin, unduh, atau cetak. Setiap kode berlaku sekali. |
+
+Kunci sandi terikat pada perangkat atau pengelola kata sandi yang membuatnya, dan pada alamat tim ini. Jika perangkat atau
+aplikasi yang Anda pakai tidak bisa membuatnya, kartu dimulai dari cara berikutnya. Setelah beberapa kode salah, kode
+harus menunggu beberapa menit; kode pemulihan dan cara lain tetap berfungsi, begitu juga bagian lain aplikasi.
+
+### Mengelola cara Anda
+
+**Pengaturan › Keamanan & perangkat › Verifikasi dua langkah** (owner dan admin) mencantumkan cara yang Anda punya:
+
+- **Kunci sandi**: masing-masing dengan nama dan kapan terakhir dipakai, dengan **Hapus**. **Tambah** membuat satu lagi.
+- **Pesan teks**: nomor Anda sebagai "•••• 1234", dengan **Ganti nomor** dan **Hapus**.
+- **Aplikasi autentikator**: **Tambah** atau **Hapus**.
+- **Verifikasi 2 Langkah Google**: dihitung dengan sendirinya saat Anda masuk dengan Google dan Google meminta langkah
+  keduanya sendiri.
+- **Kode pemulihan**: berapa yang tersisa, dan **Buat kode baru** (kode lama tidak berlaku lagi).
+- **Perangkat tepercaya**: perangkat yang sekarang tidak bertanya, dan **Lupakan semua**.
+
+Simpan lebih dari satu cara, supaya ponsel yang hilang tidak pernah mengunci Anda dari Admin. Menambah cara meminta Anda
+mengonfirmasi lagi jika pemeriksaan terakhir lebih dari 10 menit yang lalu. Menghapus sebuah cara mengakhiri perangkat
+yang dipercaya lewat cara itu: lain kali perangkat itu bertanya lagi. Jika kunci sandi atau nomor Anda adalah satu-satunya
+cara Anda, tambahkan cara lain sebelum menghapusnya.
+
+### Jika semua cara Anda hilang
+
+Anda tetap bisa masuk dan memakai semuanya kecuali Admin.
+
+- **Admin:** minta bantuan owner tim. Di **Admin › Anggota & undangan**, owner membuka menu baris Anda, memilih **Atur
+  ulang verifikasi dua langkah**, lalu memasukkan kata sandinya. Cara, kode pemulihan, dan perangkat tepercaya Anda
+  dihapus dan Anda dikeluarkan dari semua perangkat; saat berikutnya membuka Admin, Anda menyiapkan cara baru.
+- **Owner:** di tim yang dihosting Trina, hubungi dukungan hosting; mereka memeriksa bahwa itu Anda sebelum mengatur ulang
+  apa pun. Di server yang dijalankan perusahaan Anda, minta kepada orang yang menjalankannya.
+
 ## Menghapus akun Anda
 
 **Pengaturan › Profil › Hapus akun** menghapus akun Anda di tim ini 7 hari setelah Anda memintanya, dengan kata sandi Anda. Halaman
