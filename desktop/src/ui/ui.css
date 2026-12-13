@@ -191,8 +191,8 @@ h1 {
 }
 /* the card screens' buttons: the web app's Button (web/src/components/ui.tsx buttonClass, md): 36px, a 14px inset,
    weight 500 (the primary keeps 600), a hover fill; 44px on touch screens. Ghost, inline and row buttons have their own. */
-.card :is(.actions, .field, .row, .choices) > button,
-.card form > button,
+.card :is(.actions, .field, .row, .choices) > button:not(.ghost):not(.inline),
+.card form > button:not(.ghost):not(.inline),
 .waking-cancel {
   display: inline-flex;
   align-items: center;
@@ -203,13 +203,14 @@ h1 {
   font-weight: 500;
   line-height: 20px;
 }
-.card :is(.actions, .field, .row, .choices) > button:not(.primary):not(:disabled):hover,
-.card form > button:not(.primary):not(:disabled):hover,
+.card :is(.actions, .field, .row, .choices) > button:not(.primary):not(.ghost):not(.inline):not(:disabled):hover,
+.card form > button:not(.primary):not(.ghost):not(.inline):not(:disabled):hover,
 .waking-cancel:hover {
   background: var(--hover);
 }
-.card :is(.actions, .field, .row, .choices) > button.primary,
-.card form > button.primary {
+/* the same weight of selector as the rule above (its :not()s), so the primary's 600 wins */
+.card :is(.actions, .field, .row, .choices) > button.primary:not(.ghost):not(.inline),
+.card form > button.primary:not(.ghost):not(.inline) {
   font-weight: 600;
 }
 .card :is(.actions, .field, .row, .choices) > button.primary:not(:disabled):hover,
@@ -218,8 +219,8 @@ h1 {
   border-color: var(--accent-hover);
 }
 @media (pointer: coarse) {
-  .card :is(.actions, .field, .row, .choices) > button,
-  .card form > button,
+  .card :is(.actions, .field, .row, .choices) > button:not(.ghost):not(.inline),
+  .card form > button:not(.ghost):not(.inline),
   .waking-cancel,
   .field input,
   .create input[type='text'] {
@@ -442,8 +443,11 @@ h2.another {
 .confirm .row {
   margin-top: 12px;
 }
-/* the card's buttons stand apart from what is above them */
+/* a button row's step from what is above it: 8px (the browser's site question, pane.ts); on the card screens 20px */
 .actions {
+  margin-top: 8px;
+}
+.card .actions {
   margin-top: 20px;
 }
 
@@ -1595,13 +1599,6 @@ body.driving .driving-bar {
 .lc-field-name {
   font: 600 12.5px/18px ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   overflow-wrap: anywhere;
-}
-.lc-field input {
-  min-width: 0;
-  border: 1px solid var(--field-border);
-  border-radius: 8px;
-  padding: 8px 10px;
-  background: var(--bg);
 }
 .lc-hint {
   margin: 0 0 12px;
