@@ -459,6 +459,9 @@ describe('lockdown by exact name (checkToolNames for Codex, M1): only the turn\'
       ['another MCP server', real(team('list'), { type: 'namespace', name: 'mcp__evil', tools: [{ type: 'function', name: 'read', parameters: {} }] }), 'mcp__evil.*'],
       ['a new built-in (exec)', real(team('list'), { type: 'namespace', name: 'functions', tools: [{ type: 'function', name: 'exec_command', parameters: {} }] }), 'functions.exec_command'],
       ['web.* beyond run', real(team('list'), { type: 'namespace', name: 'web', tools: [{ type: 'function', name: 'open_live', parameters: {} }] }), 'web.open_live'],
+      // Codex 0.177's own namespace for request_user_input (openai/codex#65952): the locked launch switches it off
+      // (engine/codex.ts CODEX_LOCK_CONFIG), so a request that still carries it is refused, not let through
+      ['the message_user namespace (Codex 0.177)', real(team('list'), { type: 'namespace', name: 'message_user', tools: [{ type: 'function', name: 'request_user_input', parameters: {} }] }), 'message_user.*'],
       ['a namespace in our namespace', real({ type: 'namespace', name: 'mcp__team', tools: [{ type: 'namespace', name: 'inner', tools: [{ type: 'function', name: 'list' }] }] }), 'mcp__team.namespace'],
     ]
     for (const [label, b, named] of refused) {
