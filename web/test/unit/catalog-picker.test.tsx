@@ -62,6 +62,22 @@ test('Discover\'s pages draw the shared grid, with no list or cards of their own
   }
 })
 
+test('every catalog search says the same words: catalog.search ("Search services", en.ts), no "Search apps" of its own (QA 0.50.0 walk)', () => {
+  for (const file of ['components/integrations/IntegrationDialog.tsx', 'components/rooms/apps/AppsDialog.tsx', 'components/integrations/ConnectorsView.tsx', 'pages/Connectors.tsx']) {
+    const s = src(file)
+    expect({ file, label: s.includes("t('catalog.search')") }).toEqual({ file, label: true })
+    for (const old of ['integrations.search', 'integrations.pick.search', 'roomApps.search']) expect({ file, old, found: s.includes(`'${old}'`) }).toEqual({ file, old, found: false })
+  }
+})
+
+test('a tile\'s control is icon-size, never words: Discover\'s Set up is a gear with its words as label (QA 0.50.0 walk)', () => {
+  const body = part(src('components/integrations/ConnectorsView.tsx'), 'export function DiscoverGrid(')
+  const setUp = body.slice(body.indexOf('data-testid="connector-set-up"') - 400, body.indexOf('data-testid="connector-set-up"') + 80)
+  expect(setUp).toContain("aria-label={t('connectors.setUp')}")
+  expect(setUp).toContain('size-8')
+  expect(setUp).not.toContain(">{t('connectors.setUp')}<")
+})
+
 test('a choice inside a form (selected): a radio group, each tile a radio with aria-checked, the arrows move the choice', async () => {
   let chosen = 'b'
   const picked: string[] = []
@@ -115,6 +131,20 @@ test('a few items: no search, no chips for one category; tiles in order, one lin
   expect(all('catalog-tile')[0]!.textContent).toBe('Name aLine a')
   await a.click('catalog-tile')
   expect(picked).toEqual(['a'])
+  await a.unmount()
+})
+
+test('a long name reads whole: the name may take two lines (never cut to one) and pushes its line out of the tile\'s two-line box', async () => {
+  const a = await mount(<CatalogPicker items={[item('a'), item('w', undefined, { lineWrap: true, lineTestId: 'reason' })]} searchLabel="Search" onPick={() => {}} />)
+  const tile = all('catalog-tile')[0] as unknown as FakeElement
+  const box = tile.querySelectorAll('span').find((e) => e.className.includes('max-h-10'))!
+  expect(box.className).toContain('overflow-hidden')
+  const name = box.querySelectorAll('span')[0]!
+  expect(name.textContent).toBe('Name a')
+  expect(name.className).toContain('line-clamp-2')
+  expect(name.className).not.toContain('truncate')
+  // a reason: name and reason share three lines, the reason never cut to one when the name is short
+  expect(a.get('reason').textContent).toBe('Line w')
   await a.unmount()
 })
 
