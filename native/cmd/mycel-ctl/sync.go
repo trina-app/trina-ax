@@ -351,6 +351,13 @@ func (u *updater) syncOnly(why string) bool {
 		u.res.Notes = append(u.res.Notes, "system packages: "+reason)
 		return true
 	}
+	// the engines of the app that runs are root's work the same way (engines.go: an app that updated itself, a
+	// roll-back after the update command ended, a fetch to try again): the run installs no release and catches up
+	if reason := enginesPending(u.e, u.in, u.arch, u.e.now()); reason != "" {
+		u.syncOnlyRun = true
+		u.res.Notes = append(u.res.Notes, "engines: "+reason)
+		return true
+	}
 	return false
 }
 

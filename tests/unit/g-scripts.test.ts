@@ -211,7 +211,7 @@ ${snippet}`
 
 describe('Linux root scripts: syntax and rules', () => {
   test('syntax', () => {
-    for (const f of ['scripts/install-linux.sh', 'scripts/linux/safe-fs.sh', 'scripts/linux/account.sh', 'scripts/linux/set-claude-token.sh']) {
+    for (const f of ['scripts/install-linux.sh', 'scripts/linux/safe-fs.sh', 'scripts/linux/account.sh', 'scripts/linux/set-claude-token.sh', 'scripts/linux/engines.sh']) {
       const p = Bun.spawnSync(['/bin/bash', '-n', path.join(REPO, f)], { stderr: 'pipe' })
       expect(`${f}: ${p.exitCode} ${p.stderr.toString()}`).toBe(`${f}: 0 `)
     }
@@ -229,10 +229,12 @@ describe('Linux root scripts: syntax and rules', () => {
     expect(s.indexOf('\nkill_accounts\n')).toBeLessThan(s.indexOf('mk root root 755 "$BASE"\n'))
     // the firewall is loaded before the units start (fail closed), the engine version runs as the engine account
     expect(s.indexOf('firewall apply --base')).toBeLessThan(s.indexOf('systemctl restart "$ID-launcher.service"'))
-    expect(s).toMatch(/runuser -u "\$AGT_USER" -- \/usr\/bin\/env -i [^\n]*bwrap --unshare-all/)
-    // downloads only over https, checked against the pinned SHA-256
-    expect(s).toContain('--proto =https --proto-redir =https')
-    expect(s).toMatch(/sha256sum "\$out"/)
+    // (engines.sh holds the engine's download and version check, shared with `mycel-ctl update`; the installer sources it)
+    expect(read('scripts/linux/engines.sh')).toMatch(/runuser -u "\$AGT_USER" -- \/usr\/bin\/env -i [^\n]*bwrap --unshare-all/)
+    expect(s).toContain('. "$ENGINES_SH"')
+    // downloads only over https, checked against the pinned SHA-256 (engines.sh)
+    expect(read('scripts/linux/engines.sh')).toContain('--proto =https --proto-redir =https')
+    expect(read('scripts/linux/engines.sh')).toMatch(/sha256sum "\$out"/)
   })
 
   test('a minimal system (no procps): the /etc folders are made before writing, sysctl may be missing, check says so', () => {
@@ -304,9 +306,12 @@ describe('Linux root scripts: syntax and rules', () => {
     expect(branch.indexOf('fetch_engines')).toBeLessThan(branch.indexOf('install_engines'))
     expect(branch).toMatch(/say "engines: done"\n  exit 0$/)
     expect(s.indexOf('if [ "$CMD" = engines ]; then\n  if [ -z "$CLAUDE_REQ$CODEX_REQ" ]')).toBeLessThan(s.indexOf('\nstop_units\nkill_accounts\n'))
-    // a stalled or unreachable download fails with the host it needs
-    expect(fn('download')).toContain('--connect-timeout 30 --speed-limit 51200 --speed-time 120')
-    expect(fn('download')).toContain('this server must reach ${host%%/*} over https')
+    // a stalled or unreachable download fails with the host it needs (engines.sh, shared with `mycel-ctl update`)
+    const es = read('scripts/linux/engines.sh')
+    const efn = (name: string) => es.slice(es.indexOf(`${name}() {`), es.indexOf('\n}\n', es.indexOf(`${name}() {`)))
+    expect(efn('download')).toContain('--connect-timeout 30 --speed-limit 51200 --speed-time 120')
+    expect(efn('download')).toContain('this server must reach ${host%%/*} over https')
+    expect(fn('fetch_engines')).toContain('engine_fetch "$name" "$ARCH" "$sha" "$size" "$url" "$member" "$stage"')
     // the image build stops when an engine got in anyway, after the kit is installed and before services are set
     const c = read('scripts/image/customize.sh')
     expect(c).toContain('--image-mode --engine claude --engine codex)')

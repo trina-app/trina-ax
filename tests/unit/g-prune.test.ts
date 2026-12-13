@@ -206,6 +206,24 @@ describe('what is removed, and how', () => {
     expect(r.left).toContainEqual({ path: `engines/claude/${sha('0')}`, why: 'a link (never followed)' })
   })
 
+  test('engines: a folder the lock of a kept version pins stays (the previous engine, for a roll-back); older ones go', async () => {
+    // docs/decisions/20261213-engine-swap-on-update.md: `mycel-ctl update` flips back to it when the version is rolled back
+    const app = await install({ versions: ['6.1.0', '6.2.0', '6.3.0'], current: '6.3.0', previous: '6.2.0' })
+    const e = path.join(app, 'engines', 'claude')
+    const full = (c: string) => c.repeat(64)
+    const arch = `linux-${process.arch === 'x64' ? 'amd64' : process.arch}`
+    const lock = (c: string) => JSON.stringify({ format: 1, claude: { version: '2.1.0', [arch]: { url: 'https://x/claude', sha256: full(c), size: 1 } } })
+    // 6.1.0 (not kept) pins a, the previous 6.2.0 pins b, the current 6.3.0 pins c
+    for (const [v, c] of [['6.1.0', 'a'], ['6.2.0', 'b'], ['6.3.0', 'c']] as const) fs.writeFileSync(path.join(app, 'versions', v, 'engines.lock.json'), lock(c))
+    for (const c of ['a', 'b', 'c', 'd']) { fs.mkdirSync(path.join(e, c.repeat(12)), { recursive: true }); fs.writeFileSync(path.join(e, c.repeat(12), 'claude'), 'engine') }
+    fs.symlinkSync('c'.repeat(12), path.join(e, 'current'))
+    const r = await prune(app)
+    expect(r.errors).toEqual([])
+    expect(r.removed.map((x) => x.path).sort()).toEqual(['engines/claude/aaaaaaaaaaaa', 'engines/claude/dddddddddddd', 'versions/6.1.0'])
+    expect(fs.readdirSync(e).sort()).toEqual(['bbbbbbbbbbbb', 'cccccccccccc', 'current'])
+    expect(r.left).toContainEqual({ path: 'engines/claude/bbbbbbbbbbbb', why: 'pinned by version 6.2.0 (kept for a roll-back)' })
+  })
+
   test('a folder that cannot be removed is reported, not counted as removed, and the run goes on; a later run finishes it', async () => {
     // an unremovable file without root: macOS's user immutable flag (Linux needs root for chattr)
     if (process.platform !== 'darwin') return
