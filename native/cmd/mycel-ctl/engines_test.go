@@ -19,6 +19,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"mycel/native/internal/bundle"
 )
 
@@ -752,5 +754,86 @@ engine_fetch "$@"`, "x", script, "codex", runtime.GOARCH, asha, fmt.Sprint(len(a
 	}
 	if b, _ := os.ReadFile(out); string(b) != string(codex) {
 		t.Fatal("not the cached program")
+	}
+}
+
+// current names the pin's folder, which is missing (dangling): the checked folder takes that name at once (nothing
+// runs from a missing folder, so no quiet moment is needed), and the engine is in place.
+func TestEngineDanglingCurrentIsRepaired(t *testing.T) {
+	old := fakeELF("claude 2.1.305")
+	r := newEngineRig(t, old, false)
+	sha := engineCurrent(r.tb, "claude")
+	must(t, os.RemoveAll(filepath.Join(r.tb.base, "app/engines/claude", sha)))
+	r.fetch = func(l engineLock, out string) error { return os.WriteFile(out, old, 0o600) }
+	r.version = func(string) string { return "2.1.305" }
+	r.busy = 2
+	arch := r.archiveOf(t, "0.1.0", map[string]string{engineLockFile: engineLockJSON("2.1.305", old, "", nil)})
+	code, res := r.update(t, "--bundle", arch, "--max-wait", "0")
+	if code != 0 {
+		t.Fatalf("%d %+v", code, res)
+	}
+	b, _ := os.ReadFile(filepath.Join(r.tb.base, "app/engines/claude/current/claude"))
+	if engineCurrent(r.tb, "claude") != sha || string(b) != string(old) || r.fetched["claude"] != 1 {
+		t.Fatalf("current %s %q fetched %v notes %q", engineCurrent(r.tb, "claude"), b, r.fetched, res.Notes)
+	}
+	if _, ok := readEngineState(r.tb.ctlEnv()).Engines["claude"]; ok {
+		t.Fatal("a record for an engine in place")
+	}
+	if s := engineStatuses(r.tb.ctlEnv(), r.tb.install(t), runtime.GOARCH); len(s) != 1 || !s[0].InPlace {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// A damaged current folder is exchanged only where the other flips happen: while answers run it waits (recorded), at
+// the next quiet run it is exchanged.
+func TestEngineDamagedCurrentWaitsForQuiet(t *testing.T) {
+	old := fakeELF("claude 2.1.305")
+	r := newEngineRig(t, old, false)
+	sha := engineCurrent(r.tb, "claude")
+	prog := filepath.Join(r.tb.base, "app/engines/claude", sha, "claude")
+	must(t, os.WriteFile(prog, []byte("damaged"), 0o750))
+	r.fetch = func(l engineLock, out string) error { return os.WriteFile(out, old, 0o600) }
+	r.version = func(string) string { return "2.1.305" }
+	arch := r.archiveOf(t, "0.1.0", map[string]string{engineLockFile: engineLockJSON("2.1.305", old, "", nil)})
+	r.busy = 2
+	code, res := r.update(t, "--bundle", arch, "--max-wait", "0")
+	if b, _ := os.ReadFile(prog); code != 0 || string(b) != "damaged" {
+		t.Fatalf("exchanged while answers run: %d %q %+v", code, b, res)
+	}
+	if rec := readEngineState(r.tb.ctlEnv()).Engines["claude"]; rec.Result != "waiting" {
+		t.Fatalf("%+v", rec)
+	}
+	r.busy = 0
+	code, res = r.update(t, "--bundle", arch)
+	if b, _ := os.ReadFile(filepath.Join(r.tb.base, "app/engines/claude/current/claude")); code != 0 || engineCurrent(r.tb, "claude") != sha || string(b) != string(old) {
+		t.Fatalf("%d %q %+v", code, b, res)
+	}
+	if !strings.Contains(strings.Join(res.Notes, "\n"), "installed again, the damaged folder put aside") {
+		t.Fatalf("notes %q", res.Notes)
+	}
+	if _, ok := readEngineState(r.tb.ctlEnv()).Engines["claude"]; ok {
+		t.Fatal("the record stays")
+	}
+}
+
+// flipEngine: the new link gets the installer's owner through an O_PATH fd and replaces current
+func TestFlipEngineOwnsTheLink(t *testing.T) {
+	d := t.TempDir()
+	must(t, os.Mkdir(filepath.Join(d, "aaaaaaaaaaaa"), 0o750))
+	must(t, os.Symlink("bbbbbbbbbbbb", filepath.Join(d, "current")))
+	nfd, err := unix.Open(d, engDirFlags, 0)
+	must(t, err)
+	defer unix.Close(nfd)
+	must(t, flipEngine(nfd, "aaaaaaaaaaaa", account{os.Getuid(), os.Getgid()}))
+	if tgt, _ := os.Readlink(filepath.Join(d, "current")); tgt != "aaaaaaaaaaaa" {
+		t.Fatalf("current -> %q", tgt)
+	}
+	var st unix.Stat_t
+	must(t, unix.Lstat(filepath.Join(d, "current"), &st))
+	if st.Mode&unix.S_IFMT != unix.S_IFLNK || int(st.Uid) != os.Getuid() {
+		t.Fatalf("mode %o uid %d", st.Mode, st.Uid)
+	}
+	if _, err := os.Lstat(filepath.Join(d, ".current-update")); err == nil {
+		t.Fatal("the temporary link stays")
 	}
 }

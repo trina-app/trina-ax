@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 16:02
 - Branch: `fix/engine-settle-followup`
-- Status: in progress
+- Status: done (PR open)
 - Where: native/cmd/mycel-ctl (engines.go). Why: follow-up of the security review of #1475 (engine swap on update).
 - Version impact: patch: fixes in how `mycel-ctl update` places an engine; nothing new to do, nothing removed.
 
@@ -50,3 +50,9 @@ Three review findings on #1475 (`docs/decisions/20261213-engine-swap-on-update.m
 `system-packages`, `g-bundle-linux`, `engine-follow`; typecheck; check:prepush.
 
 ## Result
+
+Built as planned. `settleEngine` reports an exchange that must wait; the stage carries the staged folder (`swap`) and
+`flipEngines` exchanges it (`swapEngine`, a plain rename if the damaged folder is gone by then); a roll-back of the
+switch leaves a swap alone (the pin is in place, nothing to go back to). A dangling `current` is repaired at once and
+counts as in place (no "waiting" record). New tests: `TestEngineDanglingCurrentIsRepaired`,
+`TestEngineDamagedCurrentWaitsForQuiet`, `TestFlipEngineOwnsTheLink`.

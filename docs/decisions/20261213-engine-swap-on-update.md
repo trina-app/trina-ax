@@ -37,7 +37,9 @@
     own `.install-tmp`; `current` is replaced by a rename of a new link, never missing. A new folder comes in under a
     temporary name (`.prune-<hex>`), is version-checked there, and only then gets its `<sha12>` name, so a refused
     program never takes a pin's name and the folder `current` names is never moved away (when that folder is the pin's
-    name but its program is damaged, the two are exchanged in one rename).
+    name but its program is damaged, the two are exchanged in one rename, with the app's switch or at a quiet moment
+    like any flip; when `current` names a missing folder, the new one simply takes that name). The new link gets the
+    installer's owner through an `O_PATH` descriptor of the checked link, never by name.
   - **Version.** The program must say the pinned version: a hosted tenant refuses another one (check `engine_pin` fail),
     a self-install keeps its engine and says so (warn). The installer still warns and installs for an `--engine NAME=FILE`
     an administrator gives by hand.
