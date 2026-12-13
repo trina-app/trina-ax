@@ -27,8 +27,10 @@ The owner chose design B on 2026-12-13. This plan does not reopen it:
 - Only owners and admins are asked. Members are never asked.
 - Nothing is asked at sign-in, sign-up, the first team set-up or the Welcome. Connecting the team's AI is exempt. The
   12-07 complaint (a prompt during sign-up) must not come back.
-- An owner or admin is asked once before admin work: any Admin page or admin action, and the team Google data
-  endpoints. After that the device is trusted for 30 days.
+- An owner or admin is asked **when they enter admin settings** (owner, 2026-12-13: "그냥 관리자가 관리 설정
+  들어갈때 물어보면되는거 아니야?"): opening Admin. An admin action reached from elsewhere (a chat tool that manages a
+  project, the team Google data endpoints) asks with the same card, because the server guards the work, not only the
+  page. After one check the device is trusted for a fixed 30 days.
 - Methods: a **passkey** (Touch ID, Face ID, Windows Hello, a phone or a security key) is the first choice. A **text
   message code** is the second, shown with equal weight, because it is the easiest for non-developers (owner: "문자
   인증 옵션을 주면 ㄹㅇ 쉬울듯.. 그래도 문자를 넣자"). The authenticator app and Google 2-Step Verification, both
@@ -124,7 +126,8 @@ The 0.39.0 "administrative interface" rule comes back, with the 12-07 onboarding
   `plan.json` has no auth field. Keying on `isHosted` needs nothing on the hosting service and cannot drift.
 - Rollback: a patch release (the step-up is the CASA claim, so only on the owner's order). No hosted off switch is
   added; if one is ever needed, it follows the `error-reports-set` tenant-command pattern. Text messages alone can be
-  paused with `CP_SMS=off` on the hosting service without locking anyone out (below).
+  paused on the hosting service (its `available` answer, or the budget kill switch) without locking anyone out
+  (below).
 
 ### 3. Methods and their order
 
@@ -133,12 +136,12 @@ The set-up card shows, in this order:
 1. **Use a passkey** (primary). Shown when `PublicKeyCredential` exists and
    `isUserVerifyingPlatformAuthenticatorAvailable()` is true, or a cross-device passkey (hybrid, a phone) is possible.
 2. **Text me a code** (same size and weight, for **every** team, Korean or not; owner 2026-12-13: "해외팀도 같은
-   방식으로해"). Hosted servers only, while the hosting service says SMS is on. Which countries can get a text is the
-   hosting service's list (`available` already answers `{ on, countries }`); the trina-cloud plan §5b has the AWS
-   research: at launch Korea plus a first tested batch (Japan, Taiwan, Hong Kong, Germany, France, the Netherlands,
-   Mexico, Brazil), more as real teams ask and pass a delivery test; some countries only after a sender-ID
-   registration; the US and Canada only with a paid number; **China not possible** (AWS needs a mainland-China
-   company). A number from a country not on
+   방식으로해"). Hosted servers only, while the hosting service says texts are on. The text is sent by **Google
+   (Firebase Authentication / Identity Platform phone verification) for every country, Korea included** (owner:
+   "한국도 그냥 firebase 로 다 하는게 어때? 안 섞이게"); section 6 and the trina-cloud plan §4–5. Which countries can
+   get a text is the hosting service's list (`available` already answers `{ on, countries }`): Korea plus the tested
+   launch countries, more as real teams ask and a test text arrives. **China (+86)** only if a real test delivers. A
+   number from a country not on
    the list gets, right after it is typed: "We can't text this number yet. Use a passkey or an authenticator app
    instead." (ko: "이 번호로는 아직 문자를 보낼 수 없어요. 패스키나 인증 앱을 써 주세요."), with those two buttons.
 3. "Other ways" (a link that opens a short list): authenticator app; Confirm with Google (browser only, as today).
@@ -210,25 +213,35 @@ runs in the renderer with the right origin.
   "Text me a code". The step-up itself already works in the phone app today with TOTP and SMS.
 - **Same flow everywhere:** the same card, the same two buttons, the same number of taps. Only the OS sheet differs.
 
-### 6. Text-message codes (reuse #1103)
+### 6. Text-message check through Google (replaces the #1103 send path)
 
-Unchanged code path. What changes:
+The #1103 method stays (the sealed number in `mfa_sms`, last 4 shown, Activity notices, "a confirmed number counts as
+a method", removal rules). What changes is who sends and checks the code:
 
-- Shown with equal weight to the passkey (today it sits third with a "can be intercepted" line). The NIST "restricted
-  authenticator" note stays, one short line under the button in Settings, not on the first card.
-- Enrolment on the first card: one number field with a country picker that lists only `available.countries` plus
-  "Other country" (which shows the "can't text this number yet" message before a number is typed; default from the
-  team's language and time zone, Korea for `ko`), "Send code", the 6-digit code field, consent checkbox (as #1103), then recovery codes. The
-  fixed `SMS_KR_MOBILE` rule (`server/src/auth/sms.ts`, `shared/src/cloud-protocol/sms.ts`) becomes a mobile-number
-  check per country with `libphonenumber-js` (MIT, metadata "mobile" only), limited to the hosting service's
-  countries; the protocol already carries the full E.164 number, so no protocol version change (PR 3b updates the
-  "Korea mobile only" comment in `shared/src/cloud-protocol/sms.ts`). The hosting service's own number rules decide:
-  its `refused_number` answer shows the same "can't text this number yet" message, and one test feeds the same
-  numbers to both checks. New PR 3b below.
-- Limits stay: per person 1 a minute, 5 an hour, 10 a day; wrong codes share the step-up locks; the hosting service
-  has per team, per number and global caps and the AWS Protect configuration (the listed countries only, AIT filter). See the
-  trina-cloud plan for the cost cap.
-- `CP_SMS=off` never locks anyone out: a confirmed number still counts as a method, the card says "Text messages are
+- **Google sends and checks it.** The team page opens the hosting service's page
+  `https://account.trina.app/phone-check` in an iframe (Firebase authorized domains are exact host names, so team
+  hosts cannot run Firebase themselves). The iframe URL carries a **ticket** the team server signs with its tenant key
+  (team origin, session hash, 5-minute expiry; the signed channel #1103 already uses). The page runs Google's phone
+  verification (invisible reCAPTCHA, the person's language, a country picker limited to the allowed countries plus
+  "Other country"), then `postMessage`s Google's ID token to exactly that team origin.
+- **The team server verifies the token itself** (no Firebase SDK, no call to the hosting service): RS256 signature
+  with Google's `securetoken` public keys, `aud`/`iss` = the phone-check project (from the `available` answer's new
+  `phoneCheck` field), `exp`, `auth_time` within 3 minutes and after this sign-in started the check,
+  `firebase.sign_in_provider` = `phone`, and `phone_number` equal to the person's stored number (step-up) or the number
+  being added (enrolment). Each token is used once (`sub` + `auth_time` kept 1 hour).
+- **Removed:** the team server's own code (`crypto.randomInt`, hash, `mfa_sms_codes` rows) and the
+  `POST /api/sms/v1/send` call; `SMS_KR_MOBILE` goes (Google and the allow list decide which numbers work). The
+  protocol change is additive: `available` gains `phoneCheck: { url, projectId }` (MIT contract, vendored to the
+  hosting service); an older hosting service without it means texts are paused.
+- Shown with equal weight to the passkey. The NIST "restricted authenticator" note stays, one short line in Settings.
+- Our own limits stay for the honest path (per person 1 check a minute, 5 an hour, 10 a day; failed checks share the
+  step-up locks). The real spend and toll-fraud guards are on Google's side and the hosting service's (region allow
+  list, reCAPTCHA SMS defense, App Check, budget kill switch): trina-cloud plan §5.
+- The text is Google's own fixed wording in the person's language; we cannot change it.
+- Electron: the iframe runs in the team page at its https origin, as in Chrome. The phone app: PR 6 tests the iframe
+  in WKWebView and Android WebView; if reCAPTCHA fails there, the app opens the same page in the system browser sheet
+  and passes the token back through the app link.
+- Texts turned off on the hosting service never lock anyone out: a confirmed number still counts as a method, the card says "Text messages are
   paused. Use a passkey or a recovery code.", and Settings lets them add a passkey with a recovery code.
 
 ### 7. Trusted device: 30 days
@@ -290,14 +303,14 @@ The existing rows stay (`audit_log`, `server/src/admin/audit.ts`): `auth.mfa_ver
 | 1 | This plan + the decision file `docs/decisions/20261213-admin-mfa-passkey-sms.md` (supersedes the two 12-07 decisions for hosted servers and "passkeys never") | docs | 0.5 h (this PR) | none |
 | 2 | **Gate back on hosted** (behind a build flag until PRs 3 and 4 are merged; 2–4 ship in one release, so hosted admins never meet the old authenticator-first card). Hosted always on; restore the "administrative interface" tags, the owner set-up window and member view from 0.39.0 (revert parts of #1214 and #1228, keep the 12-07 Welcome fixes); `exempt-ai` tag; contract walk test; signup → Welcome → AI → Admin test with no prompt until Admin | server, shared, web | 1 day | 1 |
 | 3 | **New first card.** Passkey/SMS equal buttons, "Other ways", order rules, shared-computer box; SMS first where no passkey; text and i18n | web, 6 languages | 1 day | 2 (can start in parallel behind a flag) |
-| 3b | **SMS for every country the hosting service lists**: country picker, `libphonenumber-js` mobile check, the "can't text this number yet" message, six languages | server, shared, web | 0.5 day | 3 |
+| 3b | **Text check through Google**: the phone-check iframe and its signed ticket, token verification on the team server, `available.phoneCheck`, remove the own-code send path and `SMS_KR_MOBILE`, the "can't text this number yet" message, six languages | server, shared, web | 1 day | 3, trina-cloud PR 4 |
 | 4 | **Passkey on the server and web.** Migration, `@simplewebauthn/server`, register/assert endpoints (`method` tagged), device binding, Settings list (name, last used, remove), audit | server, shared, web | 1.5 days | 2 |
 | 5 | **Desktop.** `app.configureWebAuthn()` in `whenReady`; `hardenAppSession` (`desktop/src/main/security.ts`) must not block WebAuthn for the team origin; Mac entitlement, signed-build check on Mac, Windows QA PC, Linux falls back to SMS | desktop | 0.5–1 day (incl. real runs) | 4 |
 | 6 | **Phone app.** Native passkey module + WebView bridge; team server serves AASA and assetlinks; app entitlement; store build | mobile, server | 2 days + store review | 4 |
 | 7 | **Docs and CASA.** `docs/CASA-ADMIN-MFA.md`, `docs/MFA-RESET.md`, `changes/admin-mfa-passkey-sms.md` (`docs/CONNECTIONS.md` "Google and two-step" is updated in PR 2, the PR that changes the surface) | docs | 0.5 day | 2–5 |
 
 PR 2 + 3 + 4 + 5 + 7 are enough for CASA (web and desktop). PR 6 may follow; until then the phone app uses SMS or the
-authenticator, which already works there. Total about 8–10 developer days plus review (review fix: real runs on Mac,
+authenticator, which already works there. Total about 9–11 developer days plus review (review fix: real runs on Mac,
 Windows and Linux, the Mac entitlement and the phone work take longer than the code), with the trina-cloud PRs in
 parallel. CASA needs only PRs 1–5 and 7 (about 6 days).
 
@@ -318,8 +331,10 @@ self-installs that use a Trina broker (section 2).
 - **Same 30 days everywhere.** The console no longer re-asks after 10 minutes (owner, 2026-12-13); one check on a
   device covers every admin action on the team server and the console for 30 days (trina-cloud plan §1, with the
   CASA 2.4.1 argument).
-- **More SMS countries = more toll-fraud surface.** Caps per country, the AIT filter and the $50 month ceiling are on
-  the hosting service (trina-cloud plan §5b); the team server's per-person limits stay.
+- **More countries = more toll-fraud surface.** Google's region allow list, reCAPTCHA SMS defense, App Check and the
+  50 USD budget kill switch guard it (trina-cloud plan §5); the team server's per-person limits stay.
+- **Google holds the numbers briefly.** Each check makes a Firebase user for the number; the hosting service deletes
+  them daily. The privacy text names Google as processor for numbers (trina-cloud PR 6).
 - **Trust on first use.** Whoever has an admin's password before the admin set up a method can add their own passkey
   or number. Unchanged from 0.39.0: the owners and the person are told, the owner sees the method in Admin › Members
   and can reset it. Before this change the same person could do admin work with the password alone.
@@ -341,8 +356,10 @@ self-installs that use a Trina broker (section 2).
   counter going back; passkey removal ends its devices; `mfa-reset` removes passkeys.
 - Security suite: `tests/security/step-up-*.test.ts` gains passkey cases; challenge reuse; another team's credential.
 - Web unit: the first card's order (passkey support × SMS on/off × app kind), Linux and phone-app fallbacks.
-- Web e2e: Chrome virtual authenticator (CDP `WebAuthn.addVirtualAuthenticator`) for set-up and step-up; SMS with the
-  test sender; a new owner's sign-up and Welcome with no prompt.
+- Web e2e: Chrome virtual authenticator (CDP `WebAuthn.addVirtualAuthenticator`) for set-up and step-up; the text check with
+  Firebase test phone numbers (fictional, fixed codes, never in production) and unit tests of the token check (wrong
+  `aud`/`iss`, old `auth_time`, wrong number, reused token, foreign ticket); a new owner's sign-up and Welcome with no
+  prompt.
 - Desktop e2e on Mac, Windows (QA PC) and Linux: the card, the passkey sheet (Mac/Windows, by hand once), SMS fallback.
 - `bun run typecheck`, `bun run check:i18n`, `bun run check:docs`, `bun run check:prepush`.
 
