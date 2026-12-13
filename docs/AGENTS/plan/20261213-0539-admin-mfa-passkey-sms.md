@@ -135,8 +135,10 @@ The set-up card shows, in this order:
 2. **Text me a code** (same size and weight, for **every** team, Korean or not; owner 2026-12-13: "해외팀도 같은
    방식으로해"). Hosted servers only, while the hosting service says SMS is on. Which countries can get a text is the
    hosting service's list (`available` already answers `{ on, countries }`); the trina-cloud plan §5b has the AWS
-   research: most countries at launch with no registration, some after a sender-ID registration, the US and Canada
-   only with a paid number, **China not possible** (AWS needs a mainland-China company). A number from a country not on
+   research: at launch Korea plus a first tested batch (Japan, Taiwan, Hong Kong, Germany, France, the Netherlands,
+   Mexico, Brazil), more as real teams ask and pass a delivery test; some countries only after a sender-ID
+   registration; the US and Canada only with a paid number; **China not possible** (AWS needs a mainland-China
+   company). A number from a country not on
    the list gets, right after it is typed: "We can't text this number yet. Use a passkey or an authenticator app
    instead." (ko: "이 번호로는 아직 문자를 보낼 수 없어요. 패스키나 인증 앱을 써 주세요."), with those two buttons.
 3. "Other ways" (a link that opens a short list): authenticator app; Confirm with Google (browser only, as today).
@@ -214,11 +216,15 @@ Unchanged code path. What changes:
 
 - Shown with equal weight to the passkey (today it sits third with a "can be intercepted" line). The NIST "restricted
   authenticator" note stays, one short line under the button in Settings, not on the first card.
-- Enrolment on the first card: one number field with a country picker (default from the team's language and time
-  zone; Korea for `ko`), "Send code", the 6-digit code field, consent checkbox (as #1103), then recovery codes. The
+- Enrolment on the first card: one number field with a country picker that lists only `available.countries` plus
+  "Other country" (which shows the "can't text this number yet" message before a number is typed; default from the
+  team's language and time zone, Korea for `ko`), "Send code", the 6-digit code field, consent checkbox (as #1103), then recovery codes. The
   fixed `SMS_KR_MOBILE` rule (`server/src/auth/sms.ts`, `shared/src/cloud-protocol/sms.ts`) becomes a mobile-number
   check per country with `libphonenumber-js` (MIT, metadata "mobile" only), limited to the hosting service's
-  countries; the protocol already carries the full E.164 number, so no protocol version change. New PR 3b below.
+  countries; the protocol already carries the full E.164 number, so no protocol version change (PR 3b updates the
+  "Korea mobile only" comment in `shared/src/cloud-protocol/sms.ts`). The hosting service's own number rules decide:
+  its `refused_number` answer shows the same "can't text this number yet" message, and one test feeds the same
+  numbers to both checks. New PR 3b below.
 - Limits stay: per person 1 a minute, 5 an hour, 10 a day; wrong codes share the step-up locks; the hosting service
   has per team, per number and global caps and the AWS Protect configuration (the listed countries only, AIT filter). See the
   trina-cloud plan for the cost cap.
@@ -350,7 +356,8 @@ On the hosted test team, from the release tag, with a test admin who has no meth
 3. First set-up with a passkey (Chrome on Mac, Touch ID sheet visible), then the recovery codes shown once.
 4. Admin opens; `GET /api/admin/users` answers `200`.
 5. A second browser: Admin asks again (trusted device is per device). The device cookie flags in DevTools.
-6. Set-up with "Text me a code" on a second test admin (Korean test number, digits hidden in the shot).
+6. Set-up with "Text me a code" on a second test admin (Korean test number, digits hidden in the shot), and the
+   "can't text this number yet" message for a number from a country not on the list.
 7. Wrong codes: the wait and the lock messages.
 8. Owner: Admin › Members › Reset two-step verification; the audit rows `auth.mfa_verified` (`method: passkey`),
    `auth.mfa_passkey_added`, `auth.mfa_reset`.
