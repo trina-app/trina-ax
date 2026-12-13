@@ -8,17 +8,25 @@
 // (the browser says it can). The desktop app (plan PR 5) offers one where it says the system's sheet answers (its
 // bridge's `passkeys`: Touch ID in the signed Mac app, Windows) and Chromium reports a platform authenticator; never by a
 // phone's QR code or a security key, which the app has no screen for (desktop/src/common/passkeys.ts). The phone app
-// gets its own in plan PR 6: until then it never offers one and opens on the next way.
+// (plan PR 6) only when it lists passkey-v1 (mobile/src/protocol.ts: Android turned WebAuthn on for its WebView, the
+// iPhone's entitlement names this host), and only the phone's own lock (a platform authenticator); an older app never
+// offers one and opens on the next way.
 import { clientKind, desktop } from './desktop'
+import { mobileApp } from './mobile'
+import { PASSKEY_CAPABILITY } from '../../../mobile/src/protocol'
 
-type Where = { kind: 'web' | 'desktop' | 'mobile'; desktopPasskeys?: number }
+type Where = { kind: 'web' | 'desktop' | 'mobile'; desktopPasskeys?: number; mobilePasskeys?: boolean }
 /** Which answers count here, before asking the browser: none (no passkey offered at all), 'platform' (only a platform
- * authenticator: the desktop app), 'any' (a platform authenticator or a phone by QR code: a browser). */
+ * authenticator: the desktop app, and the phone app that lists passkey-v1), 'any' (a platform authenticator or a phone
+ * by QR code: a browser). */
 export function passkeyReach(w: Where): 'none' | 'platform' | 'any' {
   if (w.kind === 'web') return 'any'
   if (w.kind === 'desktop' && (w.desktopPasskeys ?? 0) >= 1) return 'platform'
+  if (w.kind === 'mobile' && w.mobilePasskeys === true) return 'platform'
   return 'none'
 }
+/** The phone app on this page lists passkey-v1 (an app without it never offers a passkey). */
+export const phonePasskeys = (app = mobileApp()): boolean => !!app?.capabilities.includes(PASSKEY_CAPABILITY)
 
 /** What can go wrong at the OS sheet, in the words the screen needs: 'cancelled' (closed, timed out, not allowed: no
  * wrong try), 'exists' (this authenticator already holds a passkey of this person here), 'unsupported', 'failed'. */
@@ -49,7 +57,7 @@ export function passkeySupported(): Promise<boolean> {
   if (supported) return supported
   supported = (async () => {
     if (typeof window === 'undefined') return false
-    const reach = passkeyReach({ kind: clientKind(), desktopPasskeys: desktop()?.passkeys })
+    const reach = passkeyReach({ kind: clientKind(), desktopPasskeys: desktop()?.passkeys, mobilePasskeys: phonePasskeys() })
     if (reach === 'none') return false
     if (!window.isSecureContext || typeof PublicKeyCredential === 'undefined' || !navigator.credentials?.create) return false
     if (isAddressHost(location.hostname)) return false

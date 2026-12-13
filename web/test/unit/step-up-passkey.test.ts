@@ -1,11 +1,12 @@
 // Passkeys in the step-up (lib/stepUp.ts, lib/passkey.ts, components/stepup/Passkey.tsx;
 // docs/AGENTS/plan/20261213-0539-admin-mfa-passkey-sms.md sections 3 and 4): a passkey is the first way offered and
 // where the screen opens, except where this browser can't use one; it counts as a method; an address can't have one;
-// the desktop app offers one only where its system sheet answers (plan PR 5), the phone app not yet (PR 6); the OS sheet's answer goes to the server in its
+// the desktop app offers one only where its system sheet answers (plan PR 5), the phone app only when it lists passkey-v1
+// (PR 6); the OS sheet's answer goes to the server in its
 // JSON form, base64url, and a closed sheet is "cancelled", not a wrong try.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { firstStepUpView, hasStepUpMethod, stepUpMethods, type StepUpState } from '../../src/lib/stepUp'
-import { createPasskey, getPasskey, isAddressHost, PasskeyError, passkeyReach } from '../../src/lib/passkey'
+import { createPasskey, getPasskey, isAddressHost, PasskeyError, passkeyReach, phonePasskeys } from '../../src/lib/passkey'
 
 const state = (o: Partial<StepUpState> = {}): StepUpState => ({
   verified: false, methods: { totp: false, google: false }, googleLinked: false, recoveryLeft: 0, ...o,
@@ -31,13 +32,25 @@ describe('the order of the ways', () => {
 })
 
 describe('lib/passkey', () => {
+  test('the phone app: only a platform authenticator (the phone\'s own lock), and only when it lists passkey-v1', () => {
+    const app = (capabilities: string[]) => ({ protocol: 1, appVersion: '1.0.18', platform: 'android', nonce: '0'.repeat(64), generation: 1, capabilities: ['file-share-v1', 'external-oauth-v1', ...capabilities] }) as never
+    expect(phonePasskeys(null)).toBe(false)
+    expect(phonePasskeys(app([]))).toBe(false)
+    expect(phonePasskeys(app(['passkey-v1']))).toBe(true)
+    expect(passkeyReach({ kind: 'mobile', mobilePasskeys: true })).toBe('platform')
+    expect(passkeyReach({ kind: 'mobile', mobilePasskeys: false })).toBe('none')
+    // the flag of one kind never opens another
+    expect(passkeyReach({ kind: 'desktop', mobilePasskeys: true })).toBe('none')
+    expect(passkeyReach({ kind: 'mobile', desktopPasskeys: 1 })).toBe('none')
+  })
+
   const real = (globalThis as { navigator?: unknown }).navigator
   afterEach(() => { Object.defineProperty(globalThis, 'navigator', { value: real, configurable: true }) })
   const withCredentials = (c: { create?: (o: unknown) => Promise<unknown>; get?: (o: unknown) => Promise<unknown> }) =>
     Object.defineProperty(globalThis, 'navigator', { value: { credentials: c, userAgent: 'test' }, configurable: true })
   const buf = (...b: number[]) => new Uint8Array(b).buffer
 
-  test('where a passkey can come from: a browser any way, the desktop app only its system sheet and only when it says so, the phone app none yet', () => {
+  test('where a passkey can come from: a browser any way, the desktop app only its system sheet and only when it says so, the phone app none without passkey-v1', () => {
     expect(passkeyReach({ kind: 'web' })).toBe('any')
     expect(passkeyReach({ kind: 'desktop', desktopPasskeys: 1 })).toBe('platform')
     // Linux, the Mac App Store build, a desktop app from before PR 5

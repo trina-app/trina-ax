@@ -137,7 +137,8 @@ test('links open the app only through screen ④ (phase 2), a page link only on 
   try {
     const c = appConfig({ config: {}, projectRoot: root })
     expect(c.scheme).toBe('trina-ax')
-    expect(c.ios?.associatedDomains).toEqual(['applinks:*.trina.app'])
+    // and the team domain's passkeys in the WebView (passkey-v1, the admin step-up: tests/unit/mobile-passkey.test.ts)
+    expect(c.ios?.associatedDomains).toEqual(['applinks:*.trina.app', 'webcredentials:*.trina.app'])
     expect(c.android?.intentFilters).toEqual([{ action: 'VIEW', autoVerify: true, category: ['BROWSABLE', 'DEFAULT'], data: [
       { scheme: 'https', host: '*.trina.app', pathPrefix: '/invite/' }, { scheme: 'https', host: '*.trina.app', path: '/join' },
       // a link to one of the team's pages (shared/src/team-link.ts APP_PAGE_LINKS, #982): opens in the team the phone is in

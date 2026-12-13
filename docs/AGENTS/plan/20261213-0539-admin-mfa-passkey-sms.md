@@ -493,3 +493,43 @@ Build notes so far:
   Mac (an embedded profile changes how macOS checks the app's entitlements): the app starts; existing saved sign-ins
   (team pages, the keychain-kept settings) still work; Share → Trina AX still hands files over through the App Group;
   the app updates itself from the previous release to this one; then Touch ID makes and uses a passkey at Admin.
+- PR 6 (`feat/admin-mfa-mobile`, on PR 4's tip): passkeys in the phone app. Plan before code:
+  - A new optional bridge capability `passkey-v1` (`mobile/src/protocol.ts`). The page offers "Use a passkey" in the
+    phone app only when the app lists it (`web/src/lib/passkey.ts`); an older app never does and keeps the other ways.
+  - **Android:** a small Expo module (`mobile/modules/web-passkey`) turns on androidx.webkit
+    `setWebAuthenticationSupport(..., WEB_AUTHENTICATION_SUPPORT_FOR_APP)` on the team WebView where
+    `WebViewFeature.WEB_AUTHENTICATION` is supported (the app lists `passkey-v1` only then). The page keeps calling
+    `navigator.credentials`; Credential Manager checks the app against the team host's `assetlinks.json`, which gains
+    `delegate_permission/common.get_login_creds`. In this mode the answer's `clientDataJSON.origin` is the app's
+    (`android:apk-key-hash:<our signing certificate>`), so the server also accepts exactly the origins of the
+    certificates in `shared/src/app-links.ts`, for the RP id of the challenge (still the team's host).
+  - **iPhone:** `webcredentials:*.<team domain>` next to `applinks:` in `mobile/app.config.ts`, and `webcredentials`
+    in the AASA every team server serves (and the trina.app apex Worker, which answers for the wildcard: re-upload after
+    merge). WKWebView then runs the page's own `navigator.credentials` (iOS 16+). The app lists `passkey-v1` only on
+    iOS 16+ and for a team on the hosted domain (the entitlement cannot name a self-installed team's domain).
+  - Tests: unit tests of the capability rule, the config, the two files, and the server accepting the app origin (and
+    refusing another app's); a real-phone walk on the Android test phone against a local QA copy over https.
+  Built as planned, with one finding from the phone: Android's WebView reads the WebAuthn setting when it makes a
+  document, and the app's first page starts loading before the module can turn it on, so that page had no
+  `navigator.credentials` (`PublicKeyCredential` undefined) until it was loaded again. The module now says how many
+  WebViews it turned on (`turnedOn`), and the app reloads the page once when it did (once per WebView; later loads find
+  it on). Walked on the Android test phone (Galaxy Note10, Android 12, WebView 158) with a neutral build
+  (`app.teamax.mobile.dev`, debug key) against a copy of the local QA-Acme team over a quick tunnel, its
+  `assetlinks.json` patched for that build only (never committed): sign-in asked nothing; Admin showed the card with
+  **Use a passkey**; the password-first step, then Google Password Manager's "Create a passkey" sheet for the team
+  (Credential Manager accepted the team host's `get_login_creds`); Cancel came back as "Didn't finish" and counted no
+  wrong try. Not finished on the phone: the screen-lock step (only the owner can unlock the phone, and the passkey would
+  go into the owner's own Google account), so the server's acceptance of the app origin is proven by the unit test with
+  the software authenticator. The text check frame: the app lets `account.trina.app/phone-check` load as a child frame,
+  but that page answers `frame-ancestors 'none'` and `X-Frame-Options: DENY` today, so it cannot be walked until the
+  hosting service's phone-check PR lets team hosts frame it. iPhone: not walked (the `webcredentials` entitlement needs
+  a build signed with the Apple team; the simulator cannot check Apple's CDN). After merge: upload the trina.app root
+  Worker again with the new `apple-app-site-association` (`webcredentials`) and `assetlinks.json` (`get_login_creds`);
+  a store build (Android and iPhone) is needed for people to get it.
+  Review follow-up (2026-12-14): Android app mode labels the answer with the app's origin, not the page's, so the rp id
+  must be the asking page's own host. The WebView enforces that: on the test phone, team A's page (one tunnel host)
+  calling `navigator.credentials.get` and `.create` with team B's host as rp id (another QA copy on another tunnel host,
+  both serving our assetlinks) failed with `SecurityError` within a second, before any system sheet. Chromium's message
+  names the one way around it, the rp's `/.well-known/webauthn` (Related Origin Requests), so team servers now answer
+  404 there. The iPhone does not offer `passkey-v1` until `IOS_WEBCREDENTIALS_LIVE` (`mobile/src/protocol.ts`) is
+  turned on after the root Worker upload (`mobile/STORE-SUBMISSION.md`, the order there).

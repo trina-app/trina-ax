@@ -30,9 +30,12 @@ export const APP_LINK_PATHS = { invite: '/invite/*', join: '/join' } as const
 /** APP_PAGE_LINKS as iOS components: a prefix with `*` after it, a whole path as it is. */
 export const appPageComponents = () => APP_PAGE_LINKS.map((l) => ({ '/': 'prefix' in l ? `${l.prefix}*` : l.path, comment: 'a page of the team' }))
 
-/** /.well-known/apple-app-site-association (iOS 13+ `components`; JSON, served without a redirect). */
+/** /.well-known/apple-app-site-association (iOS 13+ `components`; JSON, served without a redirect). `webcredentials`:
+ * the app may use this host's passkeys in its WebView (admin step-up, the app's `webcredentials:*.<team domain>`; for
+ * the wildcard iOS reads the file at the root domain, so the trina.app root serves the same file). */
 export function appleAppSiteAssociation(ids = APP_LINKS) {
   return {
+    webcredentials: { apps: [...ids.iosAppIds] },
     applinks: {
       details: [
         {
@@ -48,11 +51,22 @@ export function appleAppSiteAssociation(ids = APP_LINKS) {
   }
 }
 
-/** /.well-known/assetlinks.json, or null while no valid certificate fingerprint is set. */
+const certPrints = (ids: typeof APP_LINKS) => ids.androidCertSha256.filter((p) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(p))
+
+/** /.well-known/assetlinks.json, or null while no valid certificate fingerprint is set. `get_login_creds`: the app may
+ * use this host's passkeys (Android's Credential Manager checks the passkey's relying party, the team's host, here
+ * before the app's WebView may ask for one: admin step-up). */
 export function assetLinks(ids = APP_LINKS) {
-  const prints = ids.androidCertSha256.filter((p) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(p))
+  const prints = certPrints(ids)
   if (!prints.length) return null
-  return [{ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: ids.androidPackage, sha256_cert_fingerprints: prints } }]
+  return [{ relation: ['delegate_permission/common.handle_all_urls', 'delegate_permission/common.get_login_creds'], target: { namespace: 'android_app', package_name: ids.androidPackage, sha256_cert_fingerprints: prints } }]
+}
+
+/** The origins the Android app's passkey answers carry (`clientDataJSON.origin`): the app's WebView asks for a passkey
+ * on the app's behalf (WEB_AUTHENTICATION_SUPPORT_FOR_APP), so the origin names the app's signing certificate, not the
+ * page: `android:apk-key-hash:` + the certificate's SHA-256 in unpadded base64url. One per fingerprint above. */
+export function androidAppOrigins(ids = APP_LINKS): string[] {
+  return certPrints(ids).map((p) => `android:apk-key-hash:${btoa(String.fromCharCode(...p.split(':').map((h) => parseInt(h, 16)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`)
 }
 
 /**

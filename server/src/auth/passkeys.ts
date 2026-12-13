@@ -19,11 +19,22 @@
 //   either is non-zero marks the passkey suspect (a cloned key), refuses it and the caller tells the person and owners.
 // - A suspect passkey still counts as the person's method (auth/mfa.ts methodsOf), so they never fall back to trust on
 //   first use; it is refused at every check until removed, and the devices it trusted end (mfa.ts methodLive).
+// - The phone app (plan PR 6): Android's WebView asks for the passkey on the app's behalf, so its answers carry the app's
+//   origin (`android:apk-key-hash:<signing certificate>`), not the page's. Exactly our app's origins
+//   (shared/src/app-links.ts androidAppOrigins, the certificates the team's assetlinks.json names) are accepted next to
+//   the page's; the rp id, the challenge (this sign-in, this page) and the rest are checked as for the page. The
+//   iPhone's WKWebView answers with the page's origin.
+//   That origin names no page, so the rp id must be the asking page's host: the WebView enforces that itself (a page
+//   asking for another host's rp id gets SecurityError before any system sheet; walked on the Android test phone,
+//   2026-12-14, team A's page asking get and create for team B's host, both serving our assetlinks). Chromium would
+//   still accept another host listed in the rp's /.well-known/webauthn (Related Origin Requests), so the team server
+//   answers 404 there (routes/app-links.ts): no other team's page can ever borrow this team's rp id.
 // - Removing a passkey, mfa-reset, becoming a member and deleting the account remove the person's rows.
 // A leaf of auth/mfa.ts (it imports nothing from there).
 import crypto from 'node:crypto'
 import net from 'node:net'
 import type { Database } from 'bun:sqlite'
+import { androidAppOrigins } from '@mycel/shared/app-links'
 import type {
   AuthenticationResponseJSON, AuthenticatorTransport, PublicKeyCredentialCreationOptionsJSON,
   PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON,
@@ -67,6 +78,9 @@ export function passkeyPage(origin: string | null | undefined): PasskeyPage | nu
   if (u.protocol !== 'https:' && !(u.protocol === 'http:' && localName)) return null
   return { origin: u.origin, rpId: host }
 }
+
+/** The origins an answer may carry for a challenge made on `page`: the page's own, and our phone app's on Android. */
+export const passkeyOrigins = (page: string): string[] => [page, ...androidAppOrigins()]
 
 const b64u = (buf: Uint8Array): string => Buffer.from(buf).toString('base64url')
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -172,7 +186,7 @@ export async function finishPasskeyRegistration(db: Database, o: { userId: strin
   let info
   try {
     const v = await (await webauthn()).verifyRegistrationResponse({
-      response: o.response, expectedChallenge: ch.challenge, expectedOrigin: ch.origin, expectedRPID: ch.rp_id,
+      response: o.response, expectedChallenge: ch.challenge, expectedOrigin: passkeyOrigins(ch.origin), expectedRPID: ch.rp_id,
       requireUserPresence: true, requireUserVerification: true, supportedAlgorithmIDs: PASSKEY_ALGORITHMS,
     })
     if (!v.verified) return { result: 'failed' }
@@ -225,7 +239,7 @@ export async function finishPasskeyCheck(db: Database, o: { userId: string; sess
   try {
     // counter 0 to the library: the counter is checked below, so a cloned key is told apart from a wrong answer
     const v = await (await webauthn()).verifyAuthenticationResponse({
-      response: o.response, expectedChallenge: ch.challenge, expectedOrigin: ch.origin, expectedRPID: ch.rp_id, requireUserVerification: true,
+      response: o.response, expectedChallenge: ch.challenge, expectedOrigin: passkeyOrigins(ch.origin), expectedRPID: ch.rp_id, requireUserVerification: true,
       credential: { id: row.credential_id, publicKey: Buffer.from(row.public_key, 'base64url'), counter: 0, transports: transportsOf(row) },
     })
     if (!v.verified || !v.authenticationInfo.userVerified) return { result: 'failed' }
