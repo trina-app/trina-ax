@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 11:18
 - Branch: `fix/model-proxy-stream-abort-crash`
-- Status: in progress
+- Status: done
 - Where: server/src/proxy. Why: the model proxy runs in the team server (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, a crash fix with no change to what the engine or the person sees
 
@@ -48,4 +48,8 @@ upstream stream ends the answer early, as before.
 
 ## Result
 
-(filled in at the end)
+Built as planned: one helper `passAnswer` (model-proxy.ts) used by both paths. On Bun 1.3.12, a standalone repro with the
+proxy's shape crashed 9 of 10 runs with the old stream and 0 of 15 with the direct stream; `pipeThrough` with a
+TransformStream still crashed (4 of 6). The test file passed 40 of 40 runs in a loop. An independent review found the
+behaviour the same in every way an answer can end; its one fix (a throw while counting must not skip the close) is in.
+PR: https://github.com/trina-app/trina-ax/pull/1467

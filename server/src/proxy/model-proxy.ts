@@ -104,7 +104,7 @@ export function aliveSignal(turnId: string, emit: ((turnId: string, ev: ProxyTur
   }
 }
 
-/** An upstream answer passed on to the engine as it arrives: `chunk` sees each piece after it went out, `end` runs
+/** An upstream answer passed on to the engine as it arrives: `chunk` sees each piece after it was handed to the engine's socket, `end` runs
  * once when the answer stops for any reason, `hungUp` when the engine hung up before the end. `signal` is the engine's
  * request signal; the caller ties it to the upstream request, so a hang-up also cancels the read below.
  * A Bun "direct" stream, written to the engine's socket here: a JS stream whose async pull waits on the upstream
@@ -128,7 +128,7 @@ export function passAnswer(body: ReadableStream<Uint8Array>, signal: AbortSignal
           on.chunk(value)
         }
       } catch {} // the upstream broke off, or the hang-up cancelled it: what was seen so far still counts
-      on.end()
+      try { on.end() } catch {} // (counting failed, e.g. the database closing: the answer still ends)
       if (!ended) reader.cancel().catch(() => {})
       if (!ended && (signal.aborted || cancelled)) on.hungUp()
       try { ctl.close() } catch {}
