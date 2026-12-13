@@ -1,0 +1,1 @@
+- The Slack card in Admin › Connected apps and the Slack line in Settings › Connectors now name the bot by its Slack handle, **@Trina**. They said "@Trina AX".

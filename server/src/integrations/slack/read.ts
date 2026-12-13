@@ -68,7 +68,7 @@ export interface Conversation { id: string; kind: 'channel' | 'private' | 'dm' |
 const schema = (s: z.ZodType) => { const j = z.toJSONSchema(s, { target: 'draft-7' }) as Record<string, unknown>; delete j.$schema; return j }
 const text = (t: string, isError = false, summary?: string): TurnToolResult => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}), ...(summary ? { summary } : {}) })
 const clean = (s: string) => s.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ')
-/** the app's name as people mention it in Slack ("@trina-ax") */
+/** the app's name as people mention it in Slack (e.g. "@Trina") */
 const appName = (s: SlackConnector) => `@${clean(s.config()?.bot_name ?? PRODUCT.displayName).replace(/</g, '‹').slice(0, 80)}`
 const inviteFirst = (s: SlackConnector) => `${appName(s)} must be invited to that channel first: someone in it types /invite ${appName(s)}. Only channels the app was invited to and the user is in can be read. Tell the user exactly that.`
 const notMember = 'The user is not in that conversation: only conversations the user is in themselves (and the app was invited to) can be read. Tell the user that.'
