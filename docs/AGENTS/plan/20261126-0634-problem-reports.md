@@ -86,7 +86,7 @@ In:
    - **👎 on a finished AI answer**, in the existing answer actions row. It opens the sheet with that answer's turn.
    - Nothing in the account menu, no desktop menu item, no 👍.
 2. **The sheet:** one box "무엇이 불편했나요?" (required, up to 4000 characters); one line on who reads it:
-   "Trina AX 개발팀(포텐랩)이 읽어요" (on a self-installed server also: the report leaves this server and goes to the
+   "Trina AX 개발팀이 읽어요" (on a self-installed server also: the report leaves this server and goes to the
    Trina AX team). From 👎 only, one tick "이 답변과 질문 함께 보내기" (off) with a preview of exactly what goes: the
    person's own question and the answer, each capped. In a shared, project or side chat the tick is not offered in v1.
    Send → "받았어요". Six app languages, en.ts the source, plain 해요체 in Korean.
