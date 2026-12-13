@@ -240,8 +240,11 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
         return
       }
       if (ev.data.code === 'team_chat_changed') {
-        // an admin showed or hid the team's chat rooms: the rail, the tabs and the room entry points follow (GET /api/me)
+        // an admin turned the team's chat on or off: the rail, the tabs and the room entry points follow (GET /api/me),
+        // and the rooms list, which the server gives without general rooms and DMs while it is off
+        // (docs/decisions/20261213-team-chat-switch.md), is read again, so ON brings every room back at once
         void useSession.getState().refreshMe()
+        void useRooms.getState().loadRooms()
         return
       }
       if (ev.data.code === 'auto_mode_changed') {

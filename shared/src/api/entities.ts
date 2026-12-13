@@ -1340,8 +1340,10 @@ export const ANSWER_STEP_LIMIT_MIN = 10
 export const ANSWER_STEP_LIMIT_MAX = 2000
 
 /** settings (team-level, key/value json in the DB). */
-/** Whether the team shows its chat rooms (TeamSettings.teamChat). */
-export const TeamChat = z.enum(['shown', 'hidden'])
+/** Whether the team shows its chat rooms (TeamSettings.teamChat): `shown`; `hidden` (the 12-09 one-time default for a
+ * quiet team: off the menus only, still reachable from notices and links); `off` (an admin or the setup turned it off:
+ * the server refuses general rooms and DMs; docs/decisions/20261213-team-chat-switch.md). */
+export const TeamChat = z.enum(['shown', 'hidden', 'off'])
 export type TeamChat = z.infer<typeof TeamChat>
 
 export const TeamSettings = z.object({

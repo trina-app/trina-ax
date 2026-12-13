@@ -10,6 +10,7 @@
 //   TYPING_PLACES places at once per person; a "stopped" goes out only after a "typing" was told, and the places of a
 //   person whose last window closed, or whose sessions the server ended, are stopped at once. The receivers expire a "typing" by themselves
 //   (ROOM_TYPING_EXPIRES_MS), so a lost "stopped" leaves nothing behind.
+import { roomOff } from '../admin/team-chat'
 import { ROOM_TYPING_EXPIRES_MS, type RoomTypingFrame } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import type { Hub } from '../realtime/hub'
@@ -97,6 +98,8 @@ export class RoomTyping {
     // a DM whose two no longer share a guest's place is closed (rooms/guest-reach.ts)
     if (room && !dmPairOk(db, room.kind, room.dm_key)) return null
     if (!room || room.archived_at) return null
+    // the team's chat is off (admin/team-chat.ts): nobody types in a general room or DM
+    if (roomOff(db, roomId)) return null
     const me = memberRow(db, roomId, userId)
     if (!me) return null
     const all = members(db, roomId)
