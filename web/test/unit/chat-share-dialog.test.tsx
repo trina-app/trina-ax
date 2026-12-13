@@ -179,129 +179,43 @@ describe('the save model and every exit', () => {
     } finally { await m.unmount() }
   })
 
-  test('the files step: one checkbox; a file made from what they can\'t open: unticked, Save off until it is ticked, then saves the files alone with their key', async () => {
-    const files = { madeFiles: [{ name: 'summary.md', place: 'My files › QA22', size: 120, private: true as const }], madeFilesKey: 'mk' }
-    routesWith(audience([SORA], files), () => json(200, { status: 'saved', chat: chatOut, audience: audience([SORA]), filesAdded: 1 }))
-    let closed = 0
-    const m = await open(() => closed++)
-    try {
-      await m.until(() => m.find('chat-share-files-step'), 'the files step', 2000)
-      expect(m.get('chat-share-files-step').textContent).toContain(en('chat.shareFiles.include', { n: 1 }))
-      expect(m.get('chat-share-files-hint').textContent).toBe(en('chat.shareFiles.hint'))
-      // the copies going with the chat: the hint's tooltip, not more text in the dialog
-      expect(m.get('chat-share-files-hint').getAttribute('title')).toBe(en('chat.shareFiles.keep'))
-      // one footer: Copy link, Cancel, Save; no "Share without files" / "Share with files"
-      for (const id of ['chat-share-with-files', 'chat-share-without-files']) expect(m.find(id)).toBeNull()
-      expect(m.find('chat-share-copy-link')).not.toBeNull()
-      expect((m.get('chat-share-files-check') as unknown as { checked: boolean }).checked).toBe(false)
-      expect(m.get('chat-share-save').hasAttribute('disabled')).toBe(true)
-      // a browser checks the box before the click's listeners run, past React's value tracker (this small DOM does not)
-      const box = m.get('chat-share-files-check')
-      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'checked')!.set!.call(box, true)
-      await m.click(box)
-      await m.until(() => !m.get('chat-share-save').hasAttribute('disabled'), 'Save on once ticked', 2000)
-      await m.click('chat-share-save')
-      await m.until(() => closed === 1, 'closed', 2000)
-      const put = sent.find((x) => x.key === `PUT ${AUD}`)!.body as { withFiles?: boolean; confirmKey?: string }
-      expect(put.withFiles).toBe(true)
-      expect(put.confirmKey).toBe('mk')
-    } finally { await m.unmount() }
-  })
-
-  test('adding someone: the files box comes from the audience (before the first share too), unticked; Share saves the picks without them', async () => {
+  test('the chat\'s files (docs/decisions/20261213-chat-files-follow-membership.md): one quiet line with how many, no checkbox; Share sends no files choice even when an older list is there', async () => {
     const madeFiles = [{ name: 'summary.md', place: 'My files › QA22', size: 120 }]
-    routesWith(audience([], { madeFiles, madeFilesKey: 'mk' }))
+    routesWith(audience([], { chatFiles: 4, madeFiles, madeFilesKey: 'mk' }))
     let closed = 0
     const m = await open(() => closed++)
     try {
+      // nobody to share with yet: no line
+      expect(m.find('chat-share-files-line')).toBeNull()
       await addBob(m)
-      await m.until(() => m.find('chat-share-files-step'), 'the files step', 3000)
-      expect((m.get('chat-share-files-check') as unknown as { checked: boolean }).checked).toBe(false)
+      await m.until(() => m.find('chat-share-files-line'), 'the files line', 2000)
+      expect(m.get('chat-share-files-line').textContent).toBe(en('chat.shareFiles.line', { n: 4 }))
+      for (const id of ['chat-share-files-step', 'chat-share-files-check', 'chat-share-with-files', 'chat-share-without-files']) expect(m.find(id)).toBeNull()
       await ready(m)
       await m.click('chat-share-save')
       await m.until(() => closed === 1, 'closed', 2000)
       const put = sent.find((x) => x.key === `PUT ${AUD}`)!.body as { withFiles?: boolean; confirmKey?: string }
       expect(put.withFiles).toBeUndefined()
       expect(put.confirmKey).toBeUndefined()
-      // no check was asked
       expect(sent.some((x) => x.key === PREVIEW)).toBe(false)
     } finally { await m.unmount() }
   })
-  test('ticked while adding someone: Share sends the files with the list\'s key; a change of the people unticks it; nobody in it: no box', async () => {
-    const madeFiles = [{ name: 'summary.md', place: 'My files › QA22', size: 120 }]
-    routesWith(audience([], { madeFiles, madeFilesKey: 'mk' }))
-    let closed = 0
-    const m = await open(() => closed++)
-    const tickBox = async () => {
-      const box = m.get('chat-share-files-check')
-      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'checked')!.set!.call(box, true)
-      await m.click(box)
-    }
-    try {
-      // a chat never shared, nobody picked: no files box, so a tick can't turn Share on
-      expect(m.find('chat-share-files-step')).toBeNull()
-      expect(m.get('chat-share-save').hasAttribute('disabled')).toBe(true)
-      await addBob(m)
-      await m.until(() => m.find('chat-share-files-step'), 'the files step', 3000)
-      await tickBox()
-      await m.until(() => (m.get('chat-share-files-check') as unknown as { checked: boolean }).checked, 'ticked', 2000)
-      // Sora too: a new list of people, the box unticked again
-      await m.type('chat-share-picker-search', 'sora')
-      await m.click(await m.until(() => m.find('participant-add-user-sora'), 'Sora to add', 2000))
-      await m.until(() => { const b = m.find('chat-share-files-check') as unknown as { checked: boolean } | null; return !!b && !b.checked }, 'unticked', 2000)
-      await m.click('participant-remove-user-sora')
-      await tickBox()
-      await m.until(() => (m.get('chat-share-files-check') as unknown as { checked: boolean }).checked, 'ticked again', 2000)
-      await m.click('chat-share-save')
-      await m.until(() => closed === 1, 'closed', 2000)
-      const put = sent.find((x) => x.key === `PUT ${AUD}`)!.body as { withFiles?: boolean; confirmKey?: string; subjects: { subjectId: string }[] }
-      expect(put.withFiles).toBe(true)
-      expect(put.confirmKey).toBe('mk')
-      expect(put.subjects.map((x) => x.subjectId)).toEqual(['bob'])
-    } finally { await m.unmount() }
-  })
 
-  test('the files changed since the box listed them: the server\'s list in place, said so; Share again sends its key', async () => {
-    routesWith(audience([], { madeFiles: [{ name: 'a.md', place: 'My files', size: 1 }], madeFilesKey: 'mk' }), (body) => (body as { confirmKey?: string }).confirmKey === 'mk2'
-      ? json(200, { status: 'saved', chat: chatOut, audience: audience([{ subjectType: 'user', subjectId: 'bob', name: 'Bob' }]), filesAdded: 2 })
-      : json(200, { status: 'confirm', check: { ...NOTHING, madeFiles: [{ name: 'a.md', place: 'My files', size: 1 }, { name: 'b.md', place: 'My files', size: 2 }] }, confirmKey: 'mk2', reason: 'changed' }))
-    let closed = 0
-    const m = await open(() => closed++)
-    const tickBox = async () => {
-      const box = m.get('chat-share-files-check')
-      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'checked')!.set!.call(box, true)
-      await m.click(box)
-    }
+  test('a chat already shared: the line stays, Save off with no change; taking everyone out: the line goes; no files: no line', async () => {
+    routesWith(audience([SORA], { chatFiles: 1 }))
+    let m = await open()
     try {
-      await addBob(m)
-      await m.until(() => m.find('chat-share-files-step'), 'the files step', 3000)
-      await tickBox()
-      await m.click('chat-share-save')
-      await m.until(() => m.find('chat-share-files-changed'), 'the changed line', 2000)
-      expect(m.container.ownerDocument!.body.querySelectorAll('[data-testid="chat-share-files-item"]').length).toBe(2)
-      await m.click('chat-share-save')
-      await m.until(() => closed === 1, 'closed', 2000)
-      expect((sent.filter((x) => x.key === `PUT ${AUD}`).at(-1)!.body as { confirmKey?: string }).confirmKey).toBe('mk2')
-    } finally { await m.unmount() }
-  })
-  test('the files box starts unticked, also when adding people (no check says a file is safe for them any more)', async () => {
-    const madeFiles = [{ name: 'quote.pdf', place: 'My files › Quotes', size: 900 }]
-    routesWith(audience([], { madeFiles, madeFilesKey: 'mk' }))
-    const m = await open()
-    try {
-      await addBob(m)
-      await m.until(() => m.find('chat-share-files-step'), 'the files step', 3000)
-      expect((m.get('chat-share-files-check') as unknown as { checked: boolean }).checked).toBe(false)
-      for (const id of ['chat-share-with-files', 'chat-share-without-files']) expect(m.find(id)).toBeNull()
-    } finally { await m.unmount() }
-  })
-  test('a chat already shared lists its files without a check of anyone: unticked by default, Save off', async () => {
-    routesWith(audience([SORA], { madeFiles: [{ name: 'summary.md', place: 'My files › QA22', size: 120 }], madeFilesKey: 'mk' }))
-    const m = await open()
-    try {
-      await m.until(() => m.find('chat-share-files-step'), 'the files step', 2000)
-      expect((m.get('chat-share-files-check') as unknown as { checked: boolean }).checked).toBe(false)
+      await m.until(() => m.find('chat-share-files-line'), 'the files line', 2000)
+      expect(m.get('chat-share-files-line').textContent).toBe(en('chat.shareFiles.line', { n: 1 }))
       expect(m.get('chat-share-save').hasAttribute('disabled')).toBe(true)
+      await m.click(await m.until(() => m.find('participant-remove-user-sora'), 'Sora\'s ✕', 2000))
+      await m.until(() => !m.find('chat-share-files-line'), 'no line with nobody in it', 2000)
+    } finally { await m.unmount() }
+    routesWith(audience([SORA]))
+    m = await open()
+    try {
+      await m.until(() => m.find('participant-user-sora'), 'Sora', 2000)
+      expect(m.find('chat-share-files-line')).toBeNull()
     } finally { await m.unmount() }
   })
 

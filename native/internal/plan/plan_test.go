@@ -193,3 +193,26 @@ func TestMaxGuests(t *testing.T) {
 		}
 	}
 }
+
+// storageMiB (the team data the plan allows, when less than the disk): absent or null is diskGiB, 256-10000000
+// accepted, as by shared/src/cloud-protocol PlanFile. The hosted Free plan sends 2560 (2.5 GB) on a 5 GB disk.
+func TestStorageMiB(t *testing.T) {
+	base := `{"format":1,"plan":"free","maxConcurrency":10,"memoryMiB":2048,"cpuCores":1,"diskGiB":5`
+	if p, err := Parse([]byte(base + `}`)); err != nil || p.StorageMiB != nil {
+		t.Fatalf("absent: %v %+v", err, p)
+	}
+	if p, err := Parse([]byte(base + `,"storageMiB":null}`)); err != nil || p.StorageMiB != nil {
+		t.Fatalf("null: %v %+v", err, p)
+	}
+	for _, m := range []int{256, 2560, 81920, 10000000} {
+		p, err := Parse([]byte(base + `,"storageMiB":` + itoa(m) + `}`))
+		if err != nil || p.StorageMiB == nil || *p.StorageMiB != m {
+			t.Fatalf("%d: %v %+v", m, err, p)
+		}
+	}
+	for _, bad := range []string{`0`, `255`, `10000001`, `2560.5`, `"2560"`} {
+		if _, err := Parse([]byte(base + `,"storageMiB":` + bad + `}`)); err == nil {
+			t.Errorf("accepted storageMiB %s", bad)
+		}
+	}
+}

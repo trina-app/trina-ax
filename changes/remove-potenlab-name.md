@@ -1,0 +1,1 @@
+- **Report a problem** now says only that the Trina AX team reads the report, without another company's name.

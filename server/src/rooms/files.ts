@@ -36,6 +36,7 @@
 // shown nowhere else (no other chat's or room's reference to it).
 // hwpSource() gives a Hangul file's bytes to the HWP preview (files/hwp-preview.ts, the HWP Preview plugin's renderer;
 // GET /api/rooms/:id/files/:fileId/hwp-preview) with the inline read's checks, made again on every call.
+import { refuseTeamChat, roomOff } from '../admin/team-chat'
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import { moveOffLoop } from '../files/copy-off-loop'
@@ -148,7 +149,10 @@ export class RoomFiles {
   private member(userId: string, roomId: string) {
     const room = roomRow(this.ctx.db, roomId)
     const me = room && !room.archived_at && !roomClosed(this.ctx.db, room) ? memberRow(this.ctx.db, roomId, userId) : null
-    return me ?? fail('not_found')
+    if (!me) return fail('not_found')
+    // the team's chat is off (admin/team-chat.ts): a general room's or DM's files are refused as the room is
+    if (roomOff(this.ctx.db, roomId)) return refuseTeamChat(this.ctx.db)
+    return me
   }
 
   /** The name a file is kept under, or 422 for one that cannot be a file name. */

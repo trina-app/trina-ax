@@ -60,7 +60,9 @@ export function ShareCopyLink({ onCopy, unsaved, testId }: { onCopy: () => void;
       {unsaved && <p className="mr-auto w-full text-sm break-keep text-muted" data-testid={`${testId}-unsaved`}>{t('share.linkAfterSave', { button: unsaved })}</p>}
       {/* who the link works for, beside the button (QA 12-03 #31): sent to anyone else it opens a "no access" page;
           while people are picked, the line above says it instead */}
-      <span className="mr-auto flex min-w-0 items-center gap-2">
+      {/* never narrower than its button and a word (no min-w-0): in a Modal footer it takes the room the buttons
+          leave (ui.tsx Modal), its line wrapping there */}
+      <span className="mr-auto flex items-center gap-2">
         <Button variant="secondary" onClick={onCopy} className="shrink-0" aria-describedby={unsaved ? undefined : `${testId}-who`} data-testid={testId}>{t('rooms.menu.copyLink')}</Button>
         {!unsaved && <span id={`${testId}-who`} className="min-w-0 text-xs leading-snug break-keep text-muted" data-testid={`${testId}-who`}>{t('share.linkWho')}</span>}
       </span>

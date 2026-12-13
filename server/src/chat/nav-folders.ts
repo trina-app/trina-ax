@@ -16,6 +16,7 @@
 //     arrives, and back in its folder);
 //   - the person's account deleted: admin/users.ts deletes their rows (the users row stays as a tombstone);
 //   - a purge of the chat or room, or the folder deleted: the FK cascade.
+import { GENERAL_ROOM_SQL, teamChatOff } from '../admin/team-chat'
 import type { Database } from 'bun:sqlite'
 import { NAV_FOLDER_ITEMS_MAX, NAV_FOLDER_TOP, NAV_FOLDERS_MAX, navFolderName, type Chat, type Locale, type NavFolder, type NavFolderKind, type Room } from '@mycel/shared/api'
 import type { AppContext } from '../context'
@@ -78,7 +79,8 @@ export const VISIBLE_ROOM_ITEMS = `nav_folder_items i JOIN room_members m ON m.r
 
 function roomCounts(db: Database, userId: string): Map<string, number> {
   const out = new Map<string, number>()
-  for (const r of db.query(`SELECT i.folder_id f, COUNT(*) n FROM ${VISIBLE_ROOM_ITEMS} GROUP BY i.folder_id`).all(userId) as { f: string; n: number }[]) out.set(r.f, r.n)
+  // (while the team's chat is off, admin/team-chat.ts, a project's own rooms only: the others are not listed)
+  for (const r of db.query(`SELECT i.folder_id f, COUNT(*) n FROM ${VISIBLE_ROOM_ITEMS}${teamChatOff(db) ? ` AND NOT ${GENERAL_ROOM_SQL('r')}` : ''} GROUP BY i.folder_id`).all(userId) as { f: string; n: number }[]) out.set(r.f, r.n)
   return out
 }
 

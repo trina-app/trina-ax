@@ -10,6 +10,7 @@
 // "민준 외 2명 · 답글 3개" once. Reading the row reads every notice in it.
 import type { Database } from 'bun:sqlite'
 import { NOT_HELD_SQL } from './project-room'
+import { GENERAL_ROOM_SQL, teamChatOff } from '../admin/team-chat'
 import { plainLabel, type InboxNotification, type Locale } from '@mycel/shared/api'
 import { ROOM_WORDS } from '../notifications/text'
 import { parseStored, unescapeMarkdown } from './apps/card'
@@ -60,12 +61,13 @@ export interface RoomRow {
 interface Group { ids: string[]; roomId: string; place: string | null; from: number; to: number }
 type Listed = { id: string; user_id: string; event_type: 'room.dm' | 'room.mention'; source_id: string; room_id: string; created_at: string; read_at: string | null; last_at: string; last_seq: number | null; seq: number; place: string | null; counted: number; muted: number }
 
-/** The person's Inbox rows of rooms (within the Inbox's 30 days), newest first. */
+/** The person's Inbox rows of rooms (within the Inbox's 30 days), newest first; while the team's chat is off
+ * (admin/team-chat.ts) a project's own room only. */
 export function roomRows(db: Database, userId: string, cutoff: string): RoomRow[] {
   const rows = db.query(`SELECT n.id, n.user_id, n.event_type, n.source_id, n.room_id, n.created_at, n.read_at, COALESCE(n.last_at, n.created_at) last_at, n.last_seq,
       m.seq, m.thread_root_id place, ${COUNTED_SQL} counted, rm.muted
     FROM room_notices n JOIN room_messages m ON m.id = n.source_id JOIN room_members rm ON rm.room_id = n.room_id AND rm.user_id = n.user_id JOIN rooms r ON r.id = n.room_id
-    WHERE n.user_id = ? AND n.suppressed = 0 AND n.created_at >= ? AND ${READABLE_SQL} AND ${LISTED_SQL}`).all(userId, cutoff) as Listed[]
+    WHERE n.user_id = ? AND n.suppressed = 0 AND n.created_at >= ? AND ${READABLE_SQL} AND ${LISTED_SQL}${teamChatOff(db) ? ` AND NOT ${GENERAL_ROOM_SQL('r')}` : ''}`).all(userId, cutoff) as Listed[]
   // one row per place and reading: what is unread there, or what was read together (one read_at)
   const groups = new Map<string, Listed[]>()
   for (const r of rows) {

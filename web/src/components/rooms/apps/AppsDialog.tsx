@@ -248,7 +248,7 @@ function Picker({ list, place, onPick }: { list: RoomAppList; place: CatalogMemo
       startCategory={start}
       memory={place}
       onPick={(id) => onPick(id as AppService)}
-      searchLabel={t('roomApps.search')}
+      searchLabel={t('catalog.search')}
       footer={full || left <= 2 ? <span data-testid="apps-left">{full ? t('roomApps.pickFull', { max: list.max }) : t('roomApps.pickLeft', { left })}</span> : undefined}
     />
   )

@@ -54,7 +54,11 @@ const clean = () => {
 
 describe('the one-time default', () => {
   beforeEach(clean)
-  test('a new team (no messages) starts hidden', () => {
+  test('a new team (nobody ever wrote in a room) starts shown: the setup steps ask, ON by default (20261213-team-chat-switch)', () => {
+    expect(teamChatDefault(h.ctx.db, NOW)).toBe('shown')
+  })
+  test('a team whose talk is older than 30 days, or one person\'s alone: hidden', () => {
+    say(room('team'), 'alice', 'long ago', 60)
     expect(teamChatDefault(h.ctx.db, NOW)).toBe('hidden')
   })
   test('2 different people in a group, channel or DM in the last 30 days: shown', () => {

@@ -23,10 +23,19 @@ test('회사 소개: 저장하고 계속 sets the website icon as the team logo 
   await page.getByLabel('홈페이지 주소').fill('acme.example')
   await page.getByRole('button', { name: '읽어 오기' }).click()
   await expect(page.getByTestId('welcome-profile-line')).toHaveText('이렇게 이해했어요: Acme는 조용한 책상 선풍기를 만들어요 · 고치기', { timeout: 15_000 })
-  // nothing new on the screen while reading or saved: no card, no extra button
-  await expect(page.locator('[data-step="profile"]')).not.toContainText('로고')
+  // the company card (docs/decisions/20261213-company-profile-card.md): nothing found yet, so the initial and no photos
+  await expect(page.getByTestId('welcome-card-initial')).toHaveText('A')
+  await expect(page.getByTestId('welcome-card-photos')).toHaveCount(0)
+  await expect(page.getByTestId('welcome-brand-line')).not.toContainText('팀 로고')
   await expect(teamLogo(page)).toHaveAttribute('src', '/favicon.svg')
   await stageIcon(page, makePng(256, 256, [14, 94, 78]))
+  await page.request.post('/__test/brand-photos', { data: { photos: [makePng(800, 600, [200, 40, 40]), makePng(800, 600, [40, 40, 200])].map((b) => Buffer.from(b).toString('base64')) } })
+  // the card shows the found logo and the photos (the stored copies) and says saving makes it the team logo
+  await page.reload()
+  await expect(page.getByTestId('welcome-card-logo')).toHaveAttribute('src', /^\/api\/onboarding\/welcome\/brand\/picture\?n=icon&v=[0-9a-f]{16}$/)
+  await expect(page.getByTestId('welcome-card-photos').locator('img')).toHaveCount(2)
+  await expect(page.getByTestId('welcome-brand-line')).toHaveText('저장하면 웹사이트 사진과 회사 소개 파일을 팀 브랜드 폴더에 넣고, 웹사이트 로고를 팀 로고로 써요')
+  expect(await page.getByTestId('welcome-card-logo').evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(256)
   await page.getByTestId('welcome-profile-continue').click()
   await expect(page.locator('[data-step="skills"]')).toBeVisible()
   const toast = page.getByRole('status').filter({ hasText: '찾은 로고를 팀 로고로 썼어요' })

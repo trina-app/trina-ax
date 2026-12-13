@@ -55,6 +55,7 @@
 // Reached anyway (the chat became confidential during the answer, a sub-agent's call)
 // it refuses with why and what to do, as it does for a room that is archived or not mine, a gone thread, content that
 // used earlier answers hidden from some member, a text too long for one message and the sending budget.
+import { teamChatOff } from '../admin/team-chat'
 import { askerMessageId, askerSpec, askingAnswerId, madeHere } from './asked-in'
 import { ALWAYS_VALUE, RAN_UNDER_ALWAYS, alwaysHere, withAlways } from './always-allow'
 import type { PostPlace } from './schedules'
@@ -113,6 +114,8 @@ const oneLine = (s: string, n: number) => { const v = s.replace(/\s+/g, ' ').tri
 export const POST_TEXT_FOLD = 600
 /** what post_to_room says when the team hides its general rooms and DMs and the place is not a project's own room */
 export const TEAM_CHAT_HIDDEN_POST = 'Nothing was posted: this team keeps its chat rooms and direct messages off the screen; only a project\'s own chat room takes posts. Tell the user they can share the answer or the file with the people instead, or post it in the project\'s room.'
+/** post_to_room while the team's chat is off (`off`, docs/decisions/20261213-team-chat-switch.md): a general room or DM */
+export const TEAM_CHAT_OFF_POST = 'Nothing was posted: this team has turned its chat rooms and direct messages off; only a project\'s own chat room takes posts. Tell the user they can share the answer or the file with the people instead, or post it in the project\'s room.'
 
 /** Why post_to_room is not offered in this turn (and refused when reached anyway), or null: it is. */
 export function postToRoomOff(exec: Pick<TurnExec, 'restricted' | 'templateRun' | 'spec' | 'rt'> & Partial<Pick<TurnExec, 'alwaysPlace'>>): { text: string; summary: string } | null {
@@ -292,7 +295,7 @@ export function postToRoomTool(exec: TurnExec): Tool {
         else return no('Nothing was posted: name the room (room: its room_id from rooms or room_read, or its name) or the teammate (their name). Call rooms to see the user\'s rooms, or ask the user which one.', 'refused: no room named')
         // the team hides its general rooms and DMs (Admin › Team settings teamChat, chat/room-tools.ts roomListOff): only a
         // project's own room takes a post then; a 1:1 chat, made now or there already, and any other room do not
-        if (roomListOff(db, spec.userId) && (pendingTo || !isProjectRoom(db, roomId))) return no(TEAM_CHAT_HIDDEN_POST, 'refused: team chat hidden')
+        if (roomListOff(db, spec.userId) && (pendingTo || !isProjectRoom(db, roomId))) return teamChatOff(db) ? no(TEAM_CHAT_OFF_POST, 'refused: team chat off') : no(TEAM_CHAT_HIDDEN_POST, 'refused: team chat hidden')
         let mine: { room: RoomRow; me: MemberRow } | null = null
         if (!pendingTo) try { mine = rooms.mine(spec.userId, roomId) } catch { return no(POST_NO.notMine(!!exec.shared), 'refused: not my room') }
         const title = mine ? roomTitleFor(db, mine.room, mine.me, L) : tr('postRoomDm', L, { name: oneLine(pendingTo!.name, 40) })

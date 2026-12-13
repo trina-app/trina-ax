@@ -18,6 +18,7 @@
 // auth/guest-endpoints.ts, and each function checks again.
 // No AI call: the suggestion is the Move picker's name matching (team-files/move-suggest.ts), so it costs nothing,
 // answers fast and works with the AI off.
+import { assertRoomOn } from '../admin/team-chat'
 import fs from 'node:fs'
 import path from 'node:path'
 import { SMALL_UPLOAD_MAX, type Locale, type RoomSavePlan, type RoomSaveResult, type RoomSavedFile } from '@mycel/shared/api'
@@ -160,6 +161,8 @@ export async function savedFiles(ctx: AppContext, userId: string, roomId: string
   // a member of the room now, the room not archived (else 404 like a room that is not there)
   const room = roomRow(ctx.db, roomId)
   if (!room || room.archived_at || roomClosed(ctx.db, room) || !memberRow(ctx.db, roomId, userId)) fail('not_found')
+  // the team's chat is off (admin/team-chat.ts): a general room's or DM's files are refused as the room is
+  assertRoomOn(ctx.db, roomId)
   const rows = ctx.db.query(`SELECT s.file_id, s.path, s.sha256, s.seen, f.sha256 AS file_sha, f.size FROM room_file_saves s JOIN room_files f ON f.id = s.file_id
     WHERE f.room_id = ? AND f.message_id IS NOT NULL ORDER BY s.saved_at DESC LIMIT ?`).all(roomId, SAVED_ROWS_MAX) as (SaveRow & { file_id: string; file_sha: string; size: number })[]
   if (!rows.length) return { items: [] }

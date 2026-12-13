@@ -510,6 +510,8 @@ export const adminRoutes: RouteModule = {
       if ('autoMode' in changed || 'roomAlwaysAllow' in changed) ctx.services.realtime.publishEach(() => AUTO_MODE_CHANGED)
       // the rail, the tabs and every room entry point follow (Me.team.teamChat, admin/team-chat.ts)
       if ('teamChat' in changed) ctx.services.realtime.publishEach(() => TEAM_CHAT_CHANGED)
+      // who turned the team's chat on or off, and from what (docs/decisions/20261213-team-chat-switch.md)
+      if ('teamChat' in changed) audit(ctx.db, { actor: auth.user.id, action: 'admin.team_chat', target: null, detail: { from: cur.teamChat ?? 'shown', to: next.teamChat ?? 'shown' } })
       // composers show or hide the mic (Me.team.voiceInput)
       if ('speechProvider' in changed) ctx.services.realtime.publishEach(() => SPEECH_CHANGED)
       // guests' room boxes read their file limit again (Me.team.uploadMaxBytes); nobody else is told

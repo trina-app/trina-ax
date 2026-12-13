@@ -1,6 +1,7 @@
 // The room side chat (✦ Trina, docs/DECISIONS.md "Trina side chat"): a person's own chat opened from a room's side
 // panel (chats.side_room_id, migration 276). The turn tells the AI the room (chat/prompt.ts sideRoomSection) while the
 // person is still in it and it is not archived; after that the chat is an ordinary chat of theirs.
+import { roomOff } from '../admin/team-chat'
 import type { Database } from 'bun:sqlite'
 import type { FileService } from '../files/service'
 import { atLeast, isStaff, loadPrincipal, type Principal } from '../policy/access'
@@ -16,6 +17,8 @@ export function sideRoomOf(db: Database, chatId: string, userId: string, files?:
   const r = db.query(`SELECT r.id, r.kind, r.name, r.group_id FROM chats c JOIN rooms r ON r.id = c.side_room_id AND r.archived_at IS NULL
     JOIN room_members rm ON rm.room_id = r.id AND rm.user_id = c.user_id WHERE c.id = ? AND c.user_id = ?`).get(chatId, userId) as (SideRoomPrompt & { group_id: string | null }) | null
   if (!r) return null
+  // the team's chat is off (admin/team-chat.ts): a general room or DM is no side chat's room any more
+  if (roomOff(db, r.id)) return null
   const save = files ? savePlaceFor(db, files, r, userId) : undefined
   return { id: r.id, kind: r.kind, name: r.kind === 'dm' ? null : r.name || groupName(db, r), ...(save ? { saveIn: save.path } : {}), ...(save?.shareWith?.length ? { shareWith: save.shareWith } : {}), ...(save?.project ? { project: { name: save.project, folderPath: save.path } } : {}) }
 }

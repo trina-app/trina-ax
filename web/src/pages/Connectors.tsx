@@ -396,7 +396,7 @@ function ConnectorsHome() {
     <>
       <div className="relative w-[calc(100vw-2rem)] min-w-0 sm:w-60">
         <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" aria-hidden />
-        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('integrations.search')} aria-label={t('integrations.search')} className={`${inputCls} pl-9`} data-testid="connector-search" />
+        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('catalog.search')} aria-label={t('catalog.search')} className={`${inputCls} pl-9`} data-testid="connector-search" />
       </div>
       {addCustom && (
         <Button onClick={addCustom} data-testid="integration-add">

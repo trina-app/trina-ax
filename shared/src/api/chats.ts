@@ -621,6 +621,10 @@ export const ChatAudience = z.object({
    * yet ("2 files from this chat are only in your files"), and the key a save with `withFiles` carries for exactly these */
   madeFiles: z.array(ChatMadeFile).optional(),
   madeFilesKey: z.string().optional(),
+  /** for its creator, a chat outside projects: how many files "이 채팅의 파일" lists, which everyone it is shared with opens
+   * through the chat (docs/decisions/20261213-chat-files-follow-membership.md): the Share dialog's one line. Absent: none.
+   * (madeFiles and madeFilesKey are for an older app's copy step; this app no longer offers it) */
+  chatFiles: z.number().int().positive().optional(),
   /** a chat shared with people: who changed its people, oldest first, at most the newest 50 (chat_audience_events,
    * docs/decisions/20261122-shared-chat-leave-and-lost-notices.md): "{actor} added {names}", "{actor} removed {names}",
    * "{actor} left", and "{actor} restored {file} to version {n}" (`names`: the file, `version`; chat_file_events, only of

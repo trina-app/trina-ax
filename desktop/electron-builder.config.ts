@@ -94,6 +94,9 @@ export default {
   },
   win: {
     target: [{ target: 'nsis', arch: ['x64'] }],
+    // written by editions/trina/branding/logo/make.py (BMP entries with a mask, 256 px PNG): electron-builder's own
+    // converter made only ringing PNG entries, drawn with a dark ring and specks at Explorer's small sizes
+    icon: 'build-resources/icon.ico',
     signAndEditExecutable: true,
     artifactName: `${A}-\${version}-win-\${arch}.\${ext}`,
     // the terminal dock's pty helper beside the app's program (desktop/native/term/build.sh win), and voice input's
@@ -121,6 +124,10 @@ export default {
     // build-resources/installer.nsh: the uninstaller removes the trina-ax:// link handler the app wrote (QA TC-383).
     // Named here so a missing file fails the build instead of shipping an uninstaller that leaves it behind.
     include: 'installer.nsh',
+    // the installer's and uninstaller's file icons and the one-click window's header: the same .ico as the app
+    installerIcon: 'build-resources/icon.ico',
+    uninstallerIcon: 'build-resources/icon.ico',
+    installerHeaderIcon: 'build-resources/icon.ico',
     artifactName: `${A}-Setup-\${version}-win-\${arch}.\${ext}`,
   },
   // Linux (docs/decisions/20261119-linux-desktop-app.md): the .deb for Ubuntu and Debian, the AppImage for every other

@@ -369,7 +369,7 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
         footer={<Button variant="ghost" onClick={onClose}>{t('common.cancel')}</Button>}>
         <div ref={body}>
           <CatalogPicker testId="integration-pick" fixed focusSearch items={items} onPick={onPick}
-            searchLabel={t('integrations.pick.search')} countLabel={(n) => t('integrations.pick.count', { n })}
+            searchLabel={t('catalog.search')} countLabel={(n) => t('integrations.pick.count', { n })}
             footer={(
               <div className="-mt-2 border-t border-line pt-1">
                 <button type="button" onClick={() => pick()} className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-2 text-left text-sm text-ink hover:bg-hover max-md:min-h-11" data-testid="integration-pick-custom">

@@ -73,6 +73,8 @@ export function useWritable(file: PreviewFile, editable: boolean): boolean {
   // the answer is kept with its path, so a file opened next never shows the last file's pencil for a frame
   const [answer, setAnswer] = useState<{ path: string; ok: boolean } | null>(null)
   const path = file.source === 'team' ? file.path : null
+  // opened from a chat: the server answers 'read' for a file the chat lets me open (never a pencil for it)
+  const chat = file.source === 'team' ? file.chatId ?? null : null
   useEffect(() => {
     if (!path || !editable) return
     // the file's row in its folder as last listed (store/teamFiles.ts) says it already: nothing to ask (the edit itself
@@ -80,14 +82,14 @@ export function useWritable(file: PreviewFile, editable: boolean): boolean {
     const row = keptFolder(parentPath(path))?.entries.find((e) => e.type === 'file' && e.path.normalize('NFC') === path.normalize('NFC'))
     if (row) return setAnswer({ path, ok: row.access === 'write' })
     let live = true
-    api.call(API.content, { query: { path, maxBytes: 1 } }).then(
+    api.call(API.content, { query: { path, maxBytes: 1, ...(chat ? { chat } : {}) } }).then(
       (c) => live && setAnswer({ path, ok: c.access === 'write' }),
       () => live && setAnswer({ path, ok: true }),
     )
     return () => {
       live = false
     }
-  }, [path, editable])
+  }, [path, chat, editable])
   return !!path && editable && answer?.path === path && answer.ok
 }
 
@@ -231,7 +233,7 @@ export default function FilePanel({ file, onClose }: { file: PreviewFile; onClos
     if (file.source !== 'team') return
     setLoadingEdit(true)
     try {
-      const c = await api.call(API.content, { query: { path: file.path, maxBytes: MAX_TEXT } })
+      const c = await api.call(API.content, { query: { path: file.path, maxBytes: MAX_TEXT, ...(file.chatId ? { chat: file.chatId } : {}) } })
       if (c.access !== 'write') return toast({ level: 'warn', text: t('files.readOnlyFolder') })
       if (c.binary || c.content === null || c.truncated) return toast({ level: 'warn', text: t('preview.editTooLarge') })
       setEditing({ base: c.sha256, text: c.content, draft: c.content })
@@ -417,7 +419,7 @@ export default function FilePanel({ file, onClose }: { file: PreviewFile; onClos
   }, [])
 
   const download = () =>
-    file.source === 'team' ? startDownload(fileUrl(file.path), file.name)
+    file.source === 'team' ? startDownload(fileUrl(file.path, 'attachment', file.chatId), file.name)
     : file.source === 'room' ? startDownload(roomFileUrl(file.roomId, file.fileId, { download: '1' }), file.name)
     : file.source === 'chat' ? startDownload(chatFileUrl(file.chatId, file.fileId, { download: '1', ...(shownVersion ? { version: shownVersion } : {}) }), file.name)
     : saveBlob(file.blob, file.name)

@@ -65,7 +65,8 @@ import { ThreadPanel } from '../components/rooms/ThreadPanel'
 import { handOffDone, handOffToThread, roomLeft, SideChatPanel, sideChatComesBack, threadClosedOn, type SideSeed, type SideThread } from '../components/rooms/SideChatPanel'
 import { RoomSideColumn } from '../components/rooms/RoomSideColumn'
 import { RoomFilesPanel } from '../components/rooms/RoomFilesPanel'
-import { useRoomsHidden } from '../lib/teamChat'
+import { isTeamChatOff, useRoomsHidden, useTeamChatOff } from '../lib/teamChat'
+import { TeamChatOff } from '../components/rooms/TeamChatOff'
 import { screenOf } from '../lib/screens'
 import { RoomAskHint, useRoomAskHint } from '../components/rooms/RoomAskHint'
 import { AiMark } from '../components/rooms/AiFace'
@@ -162,6 +163,8 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
   // someone who joined while the room is open: the directory says whether they are a guest (the tag, "Includes 1 guest")
   useReadPeopleFor(memberIds)
   const [missing, setMissing] = useState(false)
+  // the server refused the room because the team's chat is off (403 team_chat_off): the page says so
+  const [chatOff, setChatOff] = useState(false)
   const [showMembers, setShowMembers] = useState(false)
   // ✦ Trina: my private side chat beside the room (components/rooms/SideChatPanel.tsx), beside a thread when one is
   // open. In the store (side), gone when the page leaves the room
@@ -465,12 +468,12 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
   }, [roomId])
   // not in my list (yet): ask for the room itself; "not found" when I am not in it
   useEffect(() => {
-    if (!loaded || room || missing) return
+    if (!loaded || room || missing || chatOff) return
     useRooms
       .getState()
       .fetchRoom(roomId)
-      .then((r) => !r && setMissing(true), () => {})
-  }, [loaded, room, roomId, missing])
+      .then((r) => !r && setMissing(true), (e) => isTeamChatOff(e) && setChatOff(true))
+  }, [loaded, room, roomId, missing, chatOff])
   // the message a link or a search result points at but not in the newest page: the page around it, once for each
   const aroundFor = useRef<string | null>(null)
   useEffect(() => {
@@ -479,6 +482,8 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
     aroundFor.current = roomTarget
     void useRooms.getState().loadAround(roomId, roomTarget)
   }, [roomTarget, timeline, roomId])
+  const chatOffNow = useTeamChatOff()
+  const teamChatOff = chatOff || (!!timeline?.error && isTeamChatOff(timeline.error))
   const notFound = missing || badThread || (!!timeline?.error && (isApiError(timeline.error, 'not_found') || isApiError(timeline.error, 'forbidden')))
 
   const messages = timeline?.messages ?? NO_MESSAGES
@@ -599,6 +604,9 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
     tryRead()
   }
 
+  // the team's chat is off (docs/decisions/20261213-team-chat-switch.md): a general room or DM says so, not "not found"
+  // (the server's 403 team_chat_off; with the team's chat off, a room it no longer lists is one)
+  if (teamChatOff || (chatOffNow && missing)) return <TeamChatOff />
   if (notFound) return <RoomNotFound />
 
   // threads I follow with replies I have not read: the newest of them is one tap away (none open already); on a phone
