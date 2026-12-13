@@ -196,8 +196,9 @@ export const MISC_SPECS: Record<string, Spec> = {
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: the brand step ran with an empty file path`) } },
   // 회사 소개's company card: owner only; reads only what the owner's own reading kept (none here), so nothing to show
   welcomeBrandPreview: { build: (c) => c.get('/api/onboarding/welcome/brand/preview'), scope: 'byLevel' },
-  // one stored picture by its number (never a path): none in this world, so 404 at best
-  welcomeBrandPicture: { build: (c) => c.get('/api/onboarding/welcome/brand/picture?n=1'), scope: 'byLevel',
+  // one stored picture by its number (never a path): the owner passes the permission check and finds none in this
+  // world (no website reading), so 404 not_found is the owner's allowed answer; members and guests stay refused (403)
+  welcomeBrandPicture: { build: (c) => c.get('/api/onboarding/welcome/brand/picture?n=1'), scope: 'byLevel', allowNotFound: true,
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a brand picture was served with no reading`) } },
   // one suggestion under an answer of the caller's own chat: alice's answer, for alice only (404 for anyone else)
   getResultSuggestion: { build: (c, w) => c.get(`/api/onboarding/suggestion?chatId=${w.ids.chatA}&messageId=${w.ids.assistantMsg}`), scope: 'own-alice' },
