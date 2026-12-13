@@ -33,9 +33,10 @@ import type { TurnExec } from './turn'
  * run never may. */
 export type ActionOff = 'schedule' | 'confidential' | 'slack' | 'restricted'
 type ScheduleKind = 'post_to_room' | 'post_files' | 'share_files' | 'share_folder'
-export function actionOff(exec: Pick<TurnExec, 'restricted' | 'templateRun' | 'spec' | 'rt'> & Partial<Pick<TurnExec, 'alwaysPlace'>>, scheduleKind: ScheduleKind | readonly ScheduleKind[] | null): ActionOff | null {
+export function actionOff(exec: Pick<TurnExec, 'restricted' | 'templateRun' | 'spec' | 'rt'> & Partial<Pick<TurnExec, 'alwaysPlace'>>, scheduleKind: ScheduleKind | readonly ScheduleKind[] | null, o: { scheduleAllows?: boolean } = {}): ActionOff | null {
   const kinds = scheduleKind === null ? [] : typeof scheduleKind === 'string' ? [scheduleKind] : scheduleKind
-  if (exec.spec.clientKind === 'schedule' && !kinds.some((k) => alwaysHere(exec.alwaysPlace?.(), k) === 'on')) return 'schedule'
+  // (`scheduleAllows`: the run's own task allows it, the places its card named: post_to_room's runPostPlaces)
+  if (exec.spec.clientKind === 'schedule' && !o.scheduleAllows && !kinds.some((k) => alwaysHere(exec.alwaysPlace?.(), k) === 'on')) return 'schedule'
   // a task made without its card sends nothing, whatever the person's Always (docs/decisions/20261123-do-then-undo.md)
   if (exec.spec.clientKind === 'schedule' && quietRun(exec.rt.db, exec.spec.turnId)) return 'schedule'
   if (confidentialChat(exec.rt.db, exec.spec.chatId)) return 'confidential'
