@@ -48,5 +48,6 @@ Built as planned. `engineFileSum` takes the pinned size and fstats the open file
 most size+1 bytes and wants exactly size then EOF; its three callers pass `l.Size`; the Go check of the fetched file in
 root's work folder (`bundle.HashFile` before) does the same. Tests: `TestEngineHugeSparseFileIsNotHashed` (a 1 TiB
 sparse file at the pin's folder: rejected in milliseconds, the run fetches and installs the engine),
-`TestSumExactIsBounded` (an endless reader: at most 7 bytes read for a 6-byte pin). `tidyStaged` (#1479) is not on dev
-yet: its listing is left for a later change if wanted.
+`TestSumExactIsBounded` (an endless reader: at most 7 bytes read for a 6-byte pin). After #1479 merged: its
+`claimStaged` call passes `l.Size` too, and `tidyStaged` reads its folder in chunks of 256 names, at most
+`engineTidyMax` (4096) per run (`TestTidyStagedIsBounded`).

@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -809,26 +808,21 @@ func TestEngineDamagedCurrentWaitsForQuiet(t *testing.T) {
 	if rec := readEngineState(r.tb.ctlEnv()).Engines["claude"]; rec.Result != "waiting" {
 		t.Fatalf("%+v", rec)
 	}
-	// still busy at the next runs: the staged folder (.prune-<sha12>) is checked and used again, never fetched again,
-	// and touched so that prune.ts keeps it
-	staged := filepath.Join(r.tb.base, "app/engines/claude", ".prune-"+sha)
-	before, err := os.Stat(staged)
-	must(t, err)
+	// still busy at the next runs: the staged folder (.stage-<sha12>, root's own name that prune.ts leaves) is checked
+	// and used again, never fetched again
+	if _, err := os.Stat(filepath.Join(r.tb.base, "app/engines/claude", ".stage-"+sha, "claude")); err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 2; i++ {
 		if code, res = r.update(t, "--bundle", arch, "--max-wait", "0"); code != 0 {
 			t.Fatalf("%d %+v", code, res)
 		}
 	}
-	var sst unix.Stat_t
-	must(t, unix.Stat(staged, &sst))
 	if b, _ := os.ReadFile(prog); r.fetched["claude"] != 1 || string(b) != "damaged" {
 		t.Fatalf("fetched %v, current %q", r.fetched, b)
 	}
-	if bs := before.Sys().(*syscall.Stat_t); sst.Ctim.Nano() <= bs.Ctim.Nano() {
-		t.Fatal("the staged folder was not touched")
-	}
 	ents, _ := os.ReadDir(filepath.Join(r.tb.base, "app/engines/claude"))
-	if len(ents) != 3 { // <sha12>, current, .prune-<sha12>
+	if len(ents) != 3 { // <sha12>, current, .stage-<sha12>
 		t.Fatalf("folders: %v", ents)
 	}
 	r.busy = 0
@@ -841,6 +835,94 @@ func TestEngineDamagedCurrentWaitsForQuiet(t *testing.T) {
 	}
 	if _, ok := readEngineState(r.tb.ctlEnv()).Engines["claude"]; ok {
 		t.Fatal("the record stays")
+	}
+	// the damaged folder is aside for prune.ts, no staged folder stays
+	if _, err := os.Stat(filepath.Join(r.tb.base, "app/engines/claude", ".stage-"+sha)); err == nil {
+		t.Fatal("a staged folder stays after the exchange")
+	}
+}
+
+// waitingDamaged: a rig whose current (<sha12>) is damaged and whose fetched engine waits staged (answers ran)
+func waitingDamaged(t *testing.T) (*engineRig, string, string, []byte) {
+	old := fakeELF("claude 2.1.305")
+	r := newEngineRig(t, old, false)
+	sha := engineCurrent(r.tb, "claude")
+	must(t, os.WriteFile(filepath.Join(r.tb.base, "app/engines/claude", sha, "claude"), []byte("damaged"), 0o750))
+	r.fetch = func(l engineLock, out string) error { return os.WriteFile(out, old, 0o600) }
+	r.version = func(string) string { return "2.1.305" }
+	arch := r.archiveOf(t, "0.1.0", map[string]string{engineLockFile: engineLockJSON("2.1.305", old, "", nil)})
+	r.busy = 2
+	if code, res := r.update(t, "--bundle", arch, "--max-wait", "0"); code != 0 || r.fetched["claude"] != 1 {
+		t.Fatalf("%d %+v", code, res)
+	}
+	r.busy = 0
+	return r, sha, arch, old
+}
+
+// A staged folder under #1476's name .prune-<sha12> (prune.ts's TRASH pattern, which prune removes in place by path)
+// is claimed by a rename before it is read: prune's removal by the old path then removes nothing of it.
+func TestEngineStagedClaimBeforePrune(t *testing.T) {
+	r, sha, arch, old := waitingDamaged(t)
+	dir := filepath.Join(r.tb.base, "app/engines/claude")
+	must(t, os.Rename(filepath.Join(dir, ".stage-"+sha), filepath.Join(dir, ".prune-"+sha)))
+	engineAfterClaim = func(string) {
+		// prune.ts, after its last check, removes the trash folder by its path
+		_ = os.RemoveAll(filepath.Join(dir, ".prune-"+sha))
+	}
+	t.Cleanup(func() { engineAfterClaim = nil })
+	code, res := r.update(t, "--bundle", arch)
+	b, _ := os.ReadFile(filepath.Join(dir, "current", "claude"))
+	if code != 0 || engineCurrent(r.tb, "claude") != sha || string(b) != string(old) || r.fetched["claude"] != 1 {
+		t.Fatalf("%d current %s %q fetched %v %+v", code, engineCurrent(r.tb, "claude"), b, r.fetched, res)
+	}
+}
+
+// prune.ts removed the program before root's claim (a half-removed trash folder): after the claim its program is not the
+// pin, so it is put aside, never promoted, and the engine is fetched again.
+func TestEngineStagedEmptiedByPruneIsNotPromoted(t *testing.T) {
+	r, sha, arch, old := waitingDamaged(t)
+	dir := filepath.Join(r.tb.base, "app/engines/claude")
+	must(t, os.Rename(filepath.Join(dir, ".stage-"+sha), filepath.Join(dir, ".prune-"+sha)))
+	must(t, os.Remove(filepath.Join(dir, ".prune-"+sha, "claude")))
+	code, res := r.update(t, "--bundle", arch)
+	b, _ := os.ReadFile(filepath.Join(dir, "current", "claude"))
+	if code != 0 || engineCurrent(r.tb, "claude") != sha || string(b) != string(old) || r.fetched["claude"] != 2 {
+		t.Fatalf("%d current %s %q fetched %v %+v", code, engineCurrent(r.tb, "claude"), b, r.fetched, res)
+	}
+	// the emptied folder went aside (prune.ts's TRASH pattern), no staged folder stays
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), ".stage-") {
+			t.Fatalf("a staged folder stays: %v", ents)
+		}
+	}
+}
+
+// staged folders never pile up: one of an older pin goes aside at the next run; the pin's own goes once in place
+func TestEngineStagedFoldersAreTidied(t *testing.T) {
+	old := fakeELF("claude 2.1.305")
+	r := newEngineRig(t, old, false)
+	dir := filepath.Join(r.tb.base, "app/engines/claude")
+	sha := engineCurrent(r.tb, "claude")
+	for _, n := range []string{".stage-aaaaaaaaaaaa", ".stage-" + sha} {
+		must(t, os.MkdirAll(filepath.Join(dir, n), 0o750))
+	}
+	arch := r.archiveOf(t, "0.1.0", map[string]string{engineLockFile: engineLockJSON("2.1.305", old, "", nil)})
+	if code, res := r.update(t, "--bundle", arch); code != 0 {
+		t.Fatalf("%d %+v", code, res)
+	}
+	ents, _ := os.ReadDir(dir)
+	aside := 0
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), ".stage-") {
+			t.Fatalf("a staged folder stays: %v", ents)
+		}
+		if strings.HasPrefix(e.Name(), ".prune-") {
+			aside++
+		}
+	}
+	if aside != 2 || r.fetched["claude"] != 0 {
+		t.Fatalf("aside %d fetched %v: %v", aside, r.fetched, ents)
 	}
 }
 
@@ -927,4 +1009,39 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	}
 	c.n += int64(len(p))
 	return len(p), nil
+}
+
+// tidyStaged reads at most engineTidyMax names per run (the folder is the server account's): the rest waits for a
+// later run
+func TestTidyStagedIsBounded(t *testing.T) {
+	d := t.TempDir()
+	for i := 0; i < 20; i++ {
+		must(t, os.Mkdir(filepath.Join(d, fmt.Sprintf(".stage-%012x", i)), 0o750))
+	}
+	prev := engineTidyMax
+	engineTidyMax = 5
+	t.Cleanup(func() { engineTidyMax = prev })
+	nfd, err := unix.Open(d, engDirFlags, 0)
+	must(t, err)
+	defer unix.Close(nfd)
+	count := func() (stage, aside int) {
+		ents, _ := os.ReadDir(d)
+		for _, e := range ents {
+			if strings.HasPrefix(e.Name(), ".stage-") {
+				stage++
+			} else if strings.HasPrefix(e.Name(), ".prune-") {
+				aside++
+			}
+		}
+		return
+	}
+	tidyStaged(nfd, "")
+	if st, as := count(); st != 15 || as != 5 {
+		t.Fatalf("staged %d aside %d", st, as)
+	}
+	engineTidyMax = 4096
+	tidyStaged(nfd, "")
+	if st, as := count(); st != 0 || as != 20 {
+		t.Fatalf("staged %d aside %d", st, as)
+	}
 }
