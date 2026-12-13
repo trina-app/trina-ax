@@ -157,7 +157,9 @@ function signIn(v: Extract<CreateView, { screen: 'signin' }>) {
   )
 }
 
-/** S3: one field, the address small under it ("acme.trina.app · Change"), the Free plan's rules, one agree box */
+/** S3: one field, the address small under it ("acme.trina.app · Change"), the Free plan's rules, one agree box. The
+ * form is a stack of groups (ui.css `.create .stack`): one even step between them, so an optional question is one more
+ * group above the agree box. */
 function nameTeam(v: Extract<CreateView, { screen: 'name' }>, ctx: Ctx) {
   // back from a failed setup over its address (slug_conflict): the name the person typed, to keep
   if (v.name && (!form.name || v.nameLocked)) form.name = v.name
@@ -203,31 +205,40 @@ function nameTeam(v: Extract<CreateView, { screen: 'name' }>, ctx: Ctx) {
     h(
       'form',
       {
+        class: 'stack',
         onsubmit: (e: Event) => {
           e.preventDefault()
           if (ready()) ui.create.submit(form.name, slugNow(), form.agreedAt)
         },
       },
-      h('label', { for: 'team-name', class: 'field-label' }, tr('create.nameLabel')),
-      nameInput,
-      slugLine,
-      h('p', { id: 'slug-error', class: 'error', role: 'alert', 'data-testid': 'slug-error' }, v.slugError ? tr('create.slugError') : ''),
-      h('p', { class: 'plan-title' }, tr('create.planTitle')),
-      plan,
-      h(
-        'label',
-        { class: 'agree' },
-        h('input', {
-          type: 'checkbox', id: 'agree', 'data-testid': 'agree', checked: form.agreed, disabled: v.busy,
-          onchange: (e: Event) => { form.agreed = (e.target as HTMLInputElement).checked; form.agreedAt = Date.now(); refresh() },
-        }),
-        h('span', {}, tr('create.agree')),
-      ),
       h(
         'div',
-        { class: 'legal' },
-        h('button', { type: 'button', class: 'inline', 'data-testid': 'terms', onclick: () => ui.welcome.openLink('terms') }, tr('create.terms'), h('span', { class: 'out', 'aria-hidden': 'true' }, ' ↗')),
-        h('button', { type: 'button', class: 'inline', 'data-testid': 'privacy', onclick: () => ui.welcome.openLink('privacy') }, tr('create.privacy'), h('span', { class: 'out', 'aria-hidden': 'true' }, ' ↗')),
+        { class: 'group', 'data-group': 'name' },
+        h('label', { for: 'team-name', class: 'field-label' }, tr('create.nameLabel')),
+        nameInput,
+        slugLine,
+        h('p', { id: 'slug-error', class: 'error', role: 'alert', 'data-testid': 'slug-error' }, v.slugError ? tr('create.slugError') : ''),
+      ),
+      h('div', { class: 'group', 'data-group': 'plan' }, h('p', { class: 'plan-title' }, tr('create.planTitle')), plan),
+      // one more optional question goes here, as its own group above the agree box
+      h(
+        'div',
+        { class: 'group', 'data-group': 'consent' },
+        h(
+          'label',
+          { class: 'agree' },
+          h('input', {
+            type: 'checkbox', id: 'agree', 'data-testid': 'agree', checked: form.agreed, disabled: v.busy,
+            onchange: (e: Event) => { form.agreed = (e.target as HTMLInputElement).checked; form.agreedAt = Date.now(); refresh() },
+          }),
+          h('span', {}, tr('create.agree')),
+        ),
+        h(
+          'div',
+          { class: 'legal' },
+          h('button', { type: 'button', class: 'inline', 'data-testid': 'terms', onclick: () => ui.welcome.openLink('terms') }, tr('create.terms'), h('span', { class: 'out', 'aria-hidden': 'true' }, ' ↗')),
+          h('button', { type: 'button', class: 'inline', 'data-testid': 'privacy', onclick: () => ui.welcome.openLink('privacy') }, tr('create.privacy'), h('span', { class: 'out', 'aria-hidden': 'true' }, ' ↗')),
+        ),
       ),
       h('div', { class: 'actions' }, submit, back()),
     ),

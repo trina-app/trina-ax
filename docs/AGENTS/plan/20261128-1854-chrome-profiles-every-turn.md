@@ -10,7 +10,7 @@
 
 ## Goal
 
-Owner bug on 0.21.0: the extension said "Potenlab에 dion(으)로 연결됨 · 온라인", yet in the desktop app the AI said no
+Owner bug on 0.21.0: the extension said "<팀 이름>에 dion(으)로 연결됨 · 온라인", yet in the desktop app the AI said no
 Trina in Chrome was connected and fell back to Gmail/Aside. `browserTarget()` defaults to 'app', so a desktop-app turn
 only got the app's own browser and the AI was not even told the linked profiles exist. After this, whoever linked a
 profile has it on every turn (desktop app, web, their scheduled runs), and the AI picks per call; no switch decides.
