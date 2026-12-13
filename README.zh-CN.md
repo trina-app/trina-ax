@@ -67,25 +67,25 @@ https://github.com/user-attachments/assets/69b253cb-f86a-4322-b6b4-ad0065cf8e95
 
 每个人的 AI 都从同样的团队技能、已连接的应用和文件出发。所以新人用平常的话要一份方案、报告或清单时，AI 会自己找到团队的技能和模板，按和组长的 AI 一样的步骤、一样的格式来做。
 
-<img src="docs/images/readme/v11/new-hire.webp" width="100%" alt="Mina 第一天加入销售团队，组长 Alex 欢迎她。她用平常的话请 Trina 给 Trina Logistics 写一份方案。Trina 读了团队的价格表和过去的 12 份方案，用团队的 /proposal 技能写好方案。最后，Alex 的方案和 Mina 的方案并排放在一起，设计一样。">
+<img src="docs/images/readme/v12/new-hire.webp" width="100%" alt="Mina 第一天加入销售团队，组长 Alex 欢迎她。她用平常的话请 Trina 给 Harbor Logistics 写一份方案。Trina 读了团队的价格表和过去的 12 份方案，用团队的 /proposal 技能写好方案。最后，Alex 的方案和 Mina 的方案并排放在一起，设计一样。">
 
 ### 看同事怎么用 AI，再接着往下做
 
 在团队项目里打开同事的 AI 会话，就能看到他们具体问了什么、AI 是怎么做的；看懂学会了，直接接着往下问。新的回答按你本人的权限处理。其他会话也能像 Google Drive 里的文件一样，共享给个人或小组。
 
-<img src="docs/images/readme/v11/pick-up.webp" width="100%" alt="Alex 用 Trina 做了一份简单的 Trina Logistics 启动会幻灯片，并共享了这段会话。Mina 打开它，接着往下做，请 Trina 把幻灯片做得像方案一样，加上路线照片。Trina 用团队的 /proposal 设计，重做出带照片的幻灯片。">
+<img src="docs/images/readme/v12/pick-up.webp" width="100%" alt="Alex 用 Trina 做了一份简单的 Harbor Logistics 启动会幻灯片，并共享了这段会话。Mina 打开它，接着往下做，请 Trina 把幻灯片做得像方案一样，加上路线照片。Trina 用团队的 /proposal 设计，重做出带照片的幻灯片。">
 
 ### 用整个团队的大脑，在你自己的电脑上干活
 
 团队的 AI 运行在团队服务器上，每一步也在那里决定；真正的操作在你自己的电脑上、你自己的 Chrome 里，用你已登录的网站完成。你的电脑只做服务器让它做的事：打开你允许的网站、使用你连接的应用、运行你点“运行”批准的命令。在网站上，购买、付款、永久删除或以你的名义发消息、发帖之前，它都会先问你。
 
-<img src="docs/images/readme/v11/own-computer.webp" width="100%" alt="Mina 请 Trina 把 Trina Logistics 这笔交易登记到销售门户。Trina 从团队文件里读了方案和价格表，然后在 Mina 自己的 Chrome 里填好新交易表单：公司、联系人、套餐、年度金额、阶段和方案文件。页面显示“Deal saved”。">
+<img src="docs/images/readme/v12/own-computer.webp" width="100%" alt="Mina 请 Trina 把 Harbor Logistics 这笔交易登记到销售门户。Trina 从团队文件里读了方案和价格表，然后在 Mina 自己的 Chrome 里填好新交易表单：公司、联系人、套餐、年度金额、阶段和方案文件。页面显示“Deal saved”。">
 
 ### 像 Google Drive 一样共享文件夹，每个人的 AI 权限也一样
 
 像在 Google Drive 里一样，把文件夹共享给个人或小组：可查看或可编辑，也可以只限几个人打开。每个文件请求，不管来自人还是他的 AI，都要经过服务器上的同一道权限检查，所以每个人的 AI 能打开的正好是本人能打开的。Mina 打不开 Finance，她的 AI 也打不开。[权限说明](docs/PERMISSIONS.md)
 
-<img src="docs/images/readme/v11/folder-access.webp" width="100%" alt="Finance 文件夹共享给了 Alex 和 Priya。Mina 能打开的列表里有 Sales 和 Marketing，Finance 显示“No access”。Mina 请 Trina 总结 Finance 文件夹时，她的 AI 回答打不开，因为她自己也打不开。">
+<img src="docs/images/readme/v12/folder-access.webp" width="100%" alt="Finance 文件夹共享给了 Alex 和 Priya。Mina 能打开的列表里有 Sales 和 Marketing，Finance 显示“No access”。Mina 请 Trina 总结 Finance 文件夹时，她的 AI 回答打不开，因为她自己也打不开。">
 
 **文件按内容就能找到。** 每天夜里，团队的 AI 会读一遍共享、小组和项目文件夹里新增和改动的文件，给每个文件写一行说明，讲清它是什么。所以哪怕扫描件叫 `temp.pdf`、照片叫 `IMG_2031.jpg`，也能按内容找到。这一步用的是团队的 AI 账号，从不读取个人文件夹。我们用 2238 个虚构文件做了测试：184 个问题里，Claude Code 有这些说明时找对了 181 个，没有时找对 172 个。
 
