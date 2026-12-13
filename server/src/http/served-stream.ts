@@ -9,8 +9,15 @@
 // to Bun.serve, sends a marked stream through a direct stream (directAnswer). The same answer read by JavaScript (the
 // relay client, app.fetch in tests) keeps the route's own stream: a direct stream read with a reader has its pull
 // called again and again, so it must only ever reach Bun.serve.
+//
+// Only on a Bun with the bug (before 1.4.0; the fix was merged 2026-06-21, between 1.3.14 and 1.4.0): a direct stream
+// reads the route's stream as fast as it can, and Bun 1.4 applies backpressure to a plain stream (a slow client slows
+// the reads; measured on 1.4.4: 4 MB read ahead instead of the whole file). Bun 1.3.12 has none for either kind.
 
 const marked = new WeakMap<Request, ReadableStream<Uint8Array>>()
+
+/** whether directAnswer sends marked streams direct: on a Bun with oven-sh/bun#32111 (tests turn it on) */
+export const servedDirect = { on: Bun.semver.order(Bun.version, '1.4.0') < 0 }
 
 /** `body` is what the answer to `req` streams: if Bun.serve sends it, it goes out through a direct stream. Anything
  * that is not a JavaScript ReadableStream (a Bun.file, bytes, null) is left as it is. */
@@ -22,7 +29,7 @@ export function served<B>(req: Request, body: B): B {
 /** The answer as Bun.serve should send it: a marked stream (served) of one of `reqs` goes out through a direct
  * stream; any other answer as it is. */
 export function directAnswer(reqs: readonly Request[], res: Response): Response {
-  if (!res) return res // (a WebSocket upgrade answers nothing)
+  if (!res || !servedDirect.on) return res // (a WebSocket upgrade answers nothing)
   for (const req of reqs) {
     const body = marked.get(req)
     if (!body) continue
@@ -48,16 +55,21 @@ export function directStream(body: ReadableStream<Uint8Array>, signal: AbortSign
   const source: Bun.DirectUnderlyingSource<Uint8Array> = {
     type: 'direct',
     async pull(ctl) {
+      let ended = false
       try {
         for (;;) {
           const { value, done } = await reader.read()
-          if (done || left) break
+          if (done) { ended = true; break }
+          if (left) break
           ctl.write(value)
           const f = ctl.flush()
           if (f instanceof Promise) f.catch(() => {})
         }
-      } catch {} // the route's stream failed, or the hang-up cancelled it: the answer ends here
+      } catch {} // the route's stream failed, the hang-up cancelled it, or the socket refused a write: it ends here
       signal.removeEventListener('abort', leave)
+      // not read to its end (a write to a closed socket threw before Bun cancelled): the route's stream releases
+      // what it holds now (a file descriptor, the zip generator)
+      if (!ended) leave()
       try { ctl.close() } catch {}
     },
     cancel: leave,

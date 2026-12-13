@@ -7,18 +7,21 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { directFetch } from '../../server/src/http/tunnel'
-import { directAnswer, served } from '../../server/src/http/served-stream'
+import { directAnswer, served, servedDirect } from '../../server/src/http/served-stream'
 import { peerIp } from '../../server/src/main'
 import { streamFile } from '../../server/src/team-files/download'
 
 const enc = new TextEncoder()
+// on by itself only on a Bun with the bug (before 1.4.0, as CI's 1.3.12); the tests check the direct path on any Bun
+const wasOn = servedDirect.on
+servedDirect.on = true
 const cfg = { listen: { host: '127.0.0.1', port: 0 } }
 
 let route: (req: Request) => Response | Promise<Response> = () => new Response('?')
 const srv = Bun.serve({ port: 0, hostname: '127.0.0.1', idleTimeout: 0, fetch: directFetch(cfg, (req) => route(req), peerIp) })
 const url = `http://127.0.0.1:${srv.port}/`
 const W = fs.mkdtempSync(path.join(os.tmpdir(), 'mycel-served-'))
-afterAll(() => { srv.stop(true); fs.rmSync(W, { recursive: true, force: true }) })
+afterAll(() => { servedDirect.on = wasOn; srv.stop(true); fs.rmSync(W, { recursive: true, force: true }) })
 
 /** a stream that waits in pull, as the routes' do */
 function slow(parts: string[], o: { fail?: boolean; onCancel?: () => void } = {}): ReadableStream<Uint8Array> {
@@ -53,6 +56,22 @@ describe('served streams', () => {
     expect(r.status).toBe(206)
     expect(r.headers.get('content-range')).toBe(`bytes 1000-${bytes.length - 1}/${bytes.length}`)
     expect(Buffer.from(await r.arrayBuffer()).equals(Buffer.from(bytes.subarray(1000)))).toBe(true)
+    // the answer's stream is marked for its request (else it would fall back to the plain stream unseen)
+    const req = new Request('http://localhost/a.bin', { headers: { range: 'bytes=1000-' } })
+    const res = await streamFile({ abs, name: 'a.bin', req, disposition: 'attachment', via: 'direct' })
+    const out = directAnswer([req], res)
+    expect(out).not.toBe(res)
+    expect(out.headers.get('content-range')).toBe(res.headers.get('content-range'))
+    await out.body?.cancel().catch(() => {})
+  })
+
+  test('on a Bun without the bug (servedDirect off) a marked answer goes out as it is', () => {
+    servedDirect.on = false
+    try {
+      const req = new Request('http://localhost/')
+      const res = new Response(served(req, slow(['x'])))
+      expect(directAnswer([req], res)).toBe(res)
+    } finally { servedDirect.on = true }
   })
 
   test('Bun.serve gets a direct stream; read in JavaScript (no directFetch) the route keeps its own stream', async () => {
@@ -67,7 +86,7 @@ describe('served streams', () => {
     const req2 = new Request('http://localhost/y')
     const body2 = slow(['b'])
     const res2 = new Response(served(req2, body2))
-    expect(res2.body).toBe(body2)
+    expect(res2.body === body2).toBe(true)
     expect(await res2.text()).toBe('b')
     await out.body?.cancel().catch(() => {})
   })
