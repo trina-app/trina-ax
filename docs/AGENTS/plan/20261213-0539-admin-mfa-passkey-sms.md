@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 05:39
 - Branch: `feat/admin-mfa-passkey-sms` (this plan only; the build is split into the PRs in "PR split")
-- Status: draft
+- Status: in progress
 - Where: server (`server/src/auth`, the route gate, migrations), shared (contract, `cloud-protocol`), web
   (`web/src/components/stepup`, Settings › Two-step verification, Admin), desktop (Electron WebAuthn set-up), mobile
   (native passkey bridge), six languages. The hosting service's part (customer console, SMS sending) is a separate
