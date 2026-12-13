@@ -491,6 +491,9 @@ export const authRoutes: RouteModule = {
       const locale = c.get('locale')
       mfaFor(auth, locale)
       if (!verifiedSms(ctx.db, auth.user.id)) fail('conflict', msg('smsNotStarted', locale))
+      // locked after wrong codes: a check finished meanwhile does not step this sign-in up either (and stays unspent)
+      const locked = stepUpLockedUntil(ctx.db, auth.user.id, auth.session.id, a().now())
+      if (locked) lockedFail(locked, locale)
       const r = await finishSmsCheck(ctx, { userId: auth.user.id, sessionId: auth.session.id, purpose: 'step_up', nonce: body.nonce, now: a().now() })
       if (r.result !== 'ok') {
         audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'step-up', method: 'sms' } })

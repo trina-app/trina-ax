@@ -306,17 +306,19 @@ describe('the step-up by text message', () => {
     expect((await c.call('GET', '/api/me')).session.stepUp.verified).toBe(false)
   })
 
-  test('per-person limits: 1 a minute, 5 an hour', async () => {
+  test('per-person limits: 3 a minute, 5 an hour', async () => {
     await hosted('limits')
     await enrolSms()
     const c = await signInAgain()
-    await c.call('POST', '/api/me/mfa/sms/send', {})
+    // 3 within a minute (a reopened frame is not refused), the 4th is
+    for (let i = 0; i < 3; i++) await c.call('POST', '/api/me/mfa/sms/send', {})
     const again = await c.try('POST', '/api/me/mfa/sms/send', {})
     expect(again.status).toBe(429)
     expect(again.body.error.params.reason).toBe('sms_limit')
     expect(again.body.error.retryAfter).toBeGreaterThan(0)
-    // the enrol check counted too: 2 so far; 3 more within the hour, then the hour is full
-    for (let i = 0; i < 3; i++) { h.advance(61_000); await c.call('POST', '/api/me/mfa/sms/send', {}) }
+    // the enrol check counted too: 4 so far; 1 more within the hour, then the hour is full
+    h.advance(61_000)
+    await c.call('POST', '/api/me/mfa/sms/send', {})
     h.advance(61_000)
     const full = await c.try('POST', '/api/me/mfa/sms/send', {})
     expect(full.status).toBe(429)
@@ -332,6 +334,18 @@ describe('the step-up by text message', () => {
     expect(send.status).toBe(429)
     expect(send.body.error.params.reason).toBe('step_up_locked')
     expect(h.ctx.db.query("SELECT COUNT(*) AS n FROM mfa_sms_codes WHERE purpose = 'step_up'").get()).toEqual({ n: 0 })
+  })
+
+  test('a check finished while the step-up got locked does not step the sign-in up', async () => {
+    await hosted('verify-locked')
+    await enrolSms()
+    const c = await signInAgain()
+    const { nonce } = await stepUpCheck(c)
+    h.ctx.db.query('UPDATE sessions SET step_up_locked_until = ? WHERE id = ?').run(new Date(h.auth.now() + 15 * 60_000).toISOString(), sessionIdOf(c))
+    const v = await c.try('POST', '/api/me/mfa/sms/verify', { nonce })
+    expect(v.status).toBe(429)
+    expect(v.body.error.params.reason).toBe('step_up_locked')
+    expect(h.ctx.db.query('SELECT mfa_at FROM sessions WHERE id = ?').get(sessionIdOf(c))).toEqual({ mfa_at: null })
   })
 })
 

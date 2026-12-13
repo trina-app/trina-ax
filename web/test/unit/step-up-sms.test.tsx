@@ -38,9 +38,9 @@ describe('the words', () => {
     // plain tone (review of #1160): purpose, keeping and choice on the tick; the processors one tap away
     expect(DICTS.en!['sms.consent']).toBe("Your mobile number is used only to text you two-step verification codes, and is kept encrypted on your team's server until you remove this method. You don't have to add one: an authenticator app or Google 2-Step Verification works the same.")
     // Google sends and checks the code now (Firebase); no code passes through anyone else
-    expect(DICTS.en!['sms.consentProcessors']).toBe("For each check, the number goes to our hosting service and to Google (Firebase Authentication), which sends the text and checks the code. Google's copy is deleted within a day.")
+    expect(DICTS.en!['sms.consentProcessors']).toBe("For each check, the number goes to our hosting service and to Google (Firebase Authentication), which sends the text and checks the code.")
     expect(DICTS.ko!['sms.consent']).toBe('휴대전화번호는 2단계 인증번호 문자를 보낼 때만 쓰고, 이 방법을 지울 때까지 팀 서버에 암호화해서 보관해요. 번호를 등록하지 않아도 인증 앱이나 Google 2단계 인증으로 똑같이 쓸 수 있어요.')
-    expect(DICTS.ko!['sms.consentProcessors']).toBe('확인할 때마다 번호가 호스팅 서비스와 Google(Firebase Authentication)로 가요. Google이 문자를 보내고 인증번호를 확인하며, Google에 남은 번호는 하루 안에 지워요.')
+    expect(DICTS.ko!['sms.consentProcessors']).toBe('확인할 때마다 번호가 호스팅 서비스와 Google(Firebase Authentication)로 가요. Google이 문자를 보내고 인증번호를 확인해요.')
     for (const d of Object.values(DICTS)) {
       expect(d!['sms.consentProcessors']).toContain('Firebase')
       expect(d!['sms.consentProcessors']).not.toContain('Plivo')

@@ -21,18 +21,23 @@ const check = (nonce = NONCE) => ({ last4: '5678', frameUrl: `${PAGE}?for=acme.t
 
 /** The hosting service's phone-check page, faked at its address: says ready, keeps the ticket it gets (its address is
  * checked to carry none), and posts done / closed when its buttons are clicked. `tickets`: the ticket strings it got. */
-async function fakePhoneCheck(page: Page) {
+async function fakePhoneCheck(page: Page, o: { silent?: boolean } = {}) {
   const seen = { urls: [] as string[], tickets: [] as string[] }
   await page.exposeFunction('__phoneCheckTicket', (ticket: string) => { seen.tickets.push(ticket) })
   await page.route(`${PAGE}?**`, (r) => {
     seen.urls.push(r.request().url())
+    // a page that never says ready (blocked, offline)
+    if (o.silent) return r.fulfill({ contentType: 'text/html', body: '<!doctype html><body>Loading</body>' })
     return r.fulfill({ contentType: 'text/html', body: `<!doctype html><body style="font:14px sans-serif">
       <p>Fake phone check</p><button id="done">Verify</button> <button id="cancel">Close</button> <button id="cant">Can't text</button>
       <script>
         let nonce = null
-        const say = (m) => parent.postMessage(Object.assign({ type: 'trina-phone-check', v: 1 }, m), '*')
+        // as the real page: to the team page's origin only (the frame is opened with referrerPolicy origin), and a
+        // ticket only from that window at that origin
+        const team = new URL(document.referrer).origin
+        const say = (m) => parent.postMessage(Object.assign({ type: 'trina-phone-check', v: 1 }, m), team)
         addEventListener('message', (e) => {
-          if (!e.data || e.data.event !== 'ticket') return
+          if (e.source !== parent || e.origin !== team || !e.data || e.data.event !== 'ticket') return
           const p = e.data.ticket.split('.')[0].replace(/-/g, '+').replace(/_/g, '/')
           nonce = JSON.parse(atob(p)).nonce
           document.body.dataset.ticket = 'yes'
@@ -144,6 +149,10 @@ test('the step-up by text: started only when asked, checked in the frame; Close 
   await expect(page.getByTestId('sms-error')).toHaveCount(0)
   await page.getByTestId('sms-send').click()
   await expect(page.getByTestId('step-up-sms-check')).toHaveAttribute('data-ready', 'true')
+  // a "done" from anywhere but the frame (here the team page's own window, same origin) is ignored
+  await page.evaluate((nonce) => window.postMessage({ type: 'trina-phone-check', v: 1, event: 'done', nonce }, '*'), NONCE)
+  await page.waitForTimeout(300)
+  expect(verifyBody).toBeNull()
   await page.frameLocator('[data-testid="step-up-sms-check-frame"]').locator('#done').click()
   await expect.poll(() => verifyBody).toEqual({ nonce: NONCE })
   await expect(page.getByTestId('step-up')).toHaveCount(0)
@@ -161,6 +170,23 @@ test('the step-up by text: a check this server refuses says so and starts again 
   await page.frameLocator('[data-testid="step-up-sms-check-frame"]').locator('#done').click()
   await expect(page.getByTestId('sms-error')).toHaveText(t['sms.checkFailed'])
   await expect(page.getByTestId('sms-step-up')).toHaveAttribute('data-step', 'ask')
+})
+
+test('the step-up by text: a page that never opens says so after a while, back at Send code, the other ways still there', async ({ page }) => {
+  await page.clock.install()
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  await meWithStepUp(page, () => stepUp({ methods: { totp: true, google: false, sms: true }, sms: { last4: '5678', paused: false }, recoveryLeft: 10 }))
+  await fakePhoneCheck(page, { silent: true })
+  await page.route(/\/api\/me\/mfa\/sms\/send$/, (r) => r.fulfill({ json: check() }))
+  await signIn(page)
+  await page.goto('/admin')
+  await page.getByTestId('step-up-use-sms').click()
+  await page.getByTestId('sms-send').click()
+  await expect(page.getByTestId('step-up-sms-check-loading')).toHaveText(t['sms.frameLoading'])
+  await page.clock.runFor(21_000)
+  await expect(page.getByTestId('sms-error')).toHaveText(t['sms.frameTimeout'])
+  await expect(page.getByTestId('sms-step-up')).toHaveAttribute('data-step', 'ask')
+  await expect(page.getByTestId('step-up-other-ways').getByTestId('step-up-use-totp')).toBeVisible()
 })
 
 test('paused: text messages say so and nobody is locked out; phone width', async ({ page }) => {

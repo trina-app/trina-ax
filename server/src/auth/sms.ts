@@ -42,7 +42,8 @@ import { brokerOrigin } from '../integrations/google-drive/broker'
 import { loadOrCreateKey } from '../relay-client/registration'
 import { safeEqual } from './passwords'
 
-export const SMS_PER_MINUTE = 1
+/** 3, not 1: each opened frame is a check, and a fresh one after an expired ticket (or a reload) must not hit the limit */
+export const SMS_PER_MINUTE = 3
 export const SMS_PER_HOUR = 5
 export const SMS_PER_DAY = 10
 /** a number not confirmed within this long is dropped */

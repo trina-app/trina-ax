@@ -63,17 +63,42 @@ function sendError(e: unknown, locale: ReturnType<typeof useLocale>, t: ReturnTy
   return errorText(e, locale, t('error.network'))
 }
 
+/** how long the page may take to say `ready` before the screen says it did not open */
+export const PHONE_CHECK_READY_MS = 20_000
+
+/** What one window message means for the check in the frame `frame` (at `origin`): only a message from that very
+ * window, at that origin, about this check counts; anything else (another window or frame, another origin, another
+ * check's nonce, not a phone-check message) is null. */
+export type PhoneCheckAction = { do: 'ticket' } | { do: 'height'; px: number } | { do: 'done' } | { do: 'closed'; reason: PhoneCheckCloseReason }
+export function phoneCheckAction(e: { source: unknown; origin: string; data: unknown }, frame: unknown, origin: string, nonce: string): PhoneCheckAction | null {
+  if (!frame || e.source !== frame || e.origin !== origin) return null
+  const m = parsePhoneCheckMessage(e.data)
+  if (!m) return null
+  if (m.event === 'ready') return { do: 'ticket' }
+  if (m.event === 'height') return { do: 'height', px: Math.min(900, Math.max(160, m.px)) }
+  if (m.event === 'done') return m.nonce === nonce ? { do: 'done' } : null
+  if (m.event === 'closed') return m.nonce === null || m.nonce === nonce ? { do: 'closed', reason: m.reason } : null
+  return null
+}
+
+/** The ticket, to the frame's window only and only at the page's origin (a frame that navigated elsewhere gets nothing). */
+export function sendTicket(win: Pick<Window, 'postMessage'>, origin: string, ticket: string): void {
+  win.postMessage({ type: PHONE_CHECK_MESSAGE, v: 1, event: 'ticket', ticket }, origin)
+}
+
 /**
  * The phone check in a frame: the hosting service's page (check.frameUrl) says `ready`, gets the ticket (only from and
  * to that frame, at its origin: never in an address), Google texts and checks the code there, and the page says
  * `done` (or `closed` with a reason). On `done` this server is told (`finish`); its refusal comes back through
  * `onFailed`. Messages from any other window or origin, or for another check, are ignored.
  */
-export function PhoneCheck({ check, finish, onClosed, onFailed, testId = 'sms-check' }: {
+export function PhoneCheck({ check, finish, onClosed, onFailed, onTimeout, testId = 'sms-check' }: {
   check: SmsCheck
   finish: (nonce: string) => Promise<void>
   onClosed: (reason: PhoneCheckCloseReason) => void
   onFailed: (e: unknown) => void
+  /** the page did not say ready within PHONE_CHECK_READY_MS */
+  onTimeout: () => void
   testId?: string
 }) {
   const t = useT()
@@ -83,33 +108,40 @@ export function PhoneCheck({ check, finish, onClosed, onFailed, testId = 'sms-ch
   const [height, setHeight] = useState(360)
   const [busy, setBusy] = useState(false)
   // the latest handlers, without listening again (a new listener could miss a message)
-  const on = useRef({ finish, onClosed, onFailed })
-  on.current = { finish, onClosed, onFailed }
+  const on = useRef({ finish, onClosed, onFailed, onTimeout })
+  on.current = { finish, onClosed, onFailed, onTimeout }
   useEffect(() => {
     let finished = false
     const listen = (e: MessageEvent) => {
       const win = frame.current?.contentWindow
-      if (!win || e.source !== win || e.origin !== origin) return
-      const m = parsePhoneCheckMessage(e.data)
-      if (!m) return
-      if (m.event === 'ready') {
+      const act = phoneCheckAction(e, win, origin, check.nonce)
+      if (!act || !win) return
+      if (act.do === 'ticket') {
         setReady(true)
-        win.postMessage({ type: PHONE_CHECK_MESSAGE, v: 1, event: 'ticket', ticket: check.ticket }, origin)
-      } else if (m.event === 'height') setHeight(Math.min(900, Math.max(160, m.px)))
-      else if (m.event === 'done' && m.nonce === check.nonce && !finished) {
+        sendTicket(win, origin, check.ticket)
+      } else if (act.do === 'height') setHeight(act.px)
+      else if (act.do === 'done' && !finished) {
         finished = true
         setBusy(true)
         on.current.finish(check.nonce).catch((err: unknown) => on.current.onFailed(err)).finally(() => setBusy(false))
-      } else if (m.event === 'closed' && (m.nonce === null || m.nonce === check.nonce) && !finished) on.current.onClosed(m.reason)
+      } else if (act.do === 'closed' && !finished) on.current.onClosed(act.reason)
     }
     window.addEventListener('message', listen)
     return () => window.removeEventListener('message', listen)
   }, [origin, check.ticket, check.nonce])
+  // the page never said ready (blocked, offline, a frame rule): said plainly, back to the start and the other ways
+  useEffect(() => {
+    if (ready) return
+    const id = setTimeout(() => on.current.onTimeout(), PHONE_CHECK_READY_MS)
+    return () => clearTimeout(id)
+  }, [ready, check.nonce])
   return (
     <div className="space-y-2" data-testid={testId} data-ready={ready ? 'true' : 'false'}>
       {!ready && <p className="text-sm text-muted" role="status" data-testid={`${testId}-loading`}>{t('sms.frameLoading')}</p>}
       {busy && <p className="text-sm text-muted" role="status" data-testid={`${testId}-finishing`}>{t('sms.checking')}</p>}
       <iframe ref={frame} src={check.frameUrl} title={t('sms.frameTitle')} referrerPolicy="origin" style={{ height }}
+        // no top navigation: the page (and reCAPTCHA in it) may run, keep its own origin, send forms and open popups
+        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
         className={`block w-full rounded-lg border border-line bg-surface ${ready && !busy ? '' : 'invisible absolute h-0'}`} data-testid={`${testId}-frame`} />
     </div>
   )
@@ -136,9 +168,10 @@ function useCheckFlow(o: { restart: () => Promise<void>; onRefused?: () => void 
     if (isApiError(e) && (e.body.params?.reason === 'sms_paused' || e.body.params?.reason === 'step_up_locked')) void readMeForStepUp()
     setError(sendError(e, locale, t))
   }
+  const timedOut = () => { setCheck(null); setError(t('sms.frameTimeout')) }
   /** a check the person started (not the one fresh restart after an expired ticket) */
   const started = (c: SmsCheck) => { restarts.current = 0; setCheck(c) }
-  return { check, setCheck, started, error, setError, closed, failed }
+  return { check, setCheck, started, error, setError, closed, failed, timedOut }
 }
 
 /** The consent line and its required tick: what the number is for, how long it is kept and that it is optional, with the
@@ -259,7 +292,7 @@ export function SmsSetup({ onCodes, onStepUpNeeded, onRefused, testId = 'sms-set
     <div className="space-y-3" data-testid={testId} data-step="code">
       <div className="pb-2">{steps}</div>
       <p className="text-sm text-muted" data-testid="sms-sent">{t('sms.checkFor', { number: masked(flow.check.last4) })}</p>
-      <PhoneCheck check={flow.check} finish={finish} onClosed={flow.closed} onFailed={flow.failed} testId={`${testId}-check`} />
+      <PhoneCheck check={flow.check} finish={finish} onClosed={flow.closed} onFailed={flow.failed} onTimeout={flow.timedOut} testId={`${testId}-check`} />
       <SharedComputer checked={shared} onChange={setShared} />
       <FlowLink icon={<ChevronLeft size={15} aria-hidden />} label={t('stepUp.setup.prev')} onClick={() => { flow.setCheck(null); setError(null) }} testId={`${testId}-prev`} />
     </div>
@@ -308,7 +341,7 @@ export function SmsStepUp({ sms, onDone }: {
   return (
     <div className="space-y-3" data-testid="sms-step-up" data-step="code">
       <p className="text-sm text-muted" data-testid="sms-sent">{t('sms.checkFor', { number: masked(flow.check.last4) })}</p>
-      <PhoneCheck check={flow.check} finish={finish} onClosed={flow.closed} onFailed={flow.failed} testId="step-up-sms-check" />
+      <PhoneCheck check={flow.check} finish={finish} onClosed={flow.closed} onFailed={flow.failed} onTimeout={flow.timedOut} testId="step-up-sms-check" />
       <SharedComputer checked={shared} onChange={setShared} />
     </div>
   )

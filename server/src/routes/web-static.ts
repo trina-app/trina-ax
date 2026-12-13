@@ -22,7 +22,8 @@ export const cleanHost = (host: string | null | undefined): string | null => (ho
  * other is the hosting service's phone-check page (PHONE_CHECK_ORIGIN: the admin step-up's text message, which Google
  * sends and checks there; its reCAPTCHA frames sit inside that frame, so they need nothing here).
  */
-const PHONE_CHECK_FRAMES = PHONE_CHECK_ORIGIN ? ` ${PHONE_CHECK_ORIGIN}` : ''
+// only the phone-check page itself (a path source), not the whole account host
+const PHONE_CHECK_FRAMES = PHONE_CHECK_ORIGIN ? ` ${PHONE_CHECK_ORIGIN}/phone-check` : ''
 
 export function appCsp(host: string | null): string {
   const h = cleanHost(host)
