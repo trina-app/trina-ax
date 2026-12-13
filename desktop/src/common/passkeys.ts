@@ -58,5 +58,10 @@ export function webAuthnAccount(ask: WebAuthnAccountAsk, allowedOrigins: readonl
   }
   if (!allowedOrigins.includes(url.origin)) return undefined
   if (ask.relyingPartyId.toLowerCase() !== url.hostname.toLowerCase()) return undefined
+  // The step-up always sends allowCredentials (the person's own passkeys, server/src/auth/passkeys.ts), so every account
+  // listed is theirs and the server verifies the one that answers. A discoverable request (no allowCredentials, which
+  // the team page never makes) would list every passkey this partition holds for the host, someone else's included if
+  // two people used this app: the first is still only a choice of key, never a sign-in, since the step-up is for the
+  // person already signed in and the server refuses a passkey that is not theirs.
   return ask.accounts[0].credentialId
 }

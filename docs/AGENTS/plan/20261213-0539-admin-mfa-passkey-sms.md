@@ -482,3 +482,14 @@ Build notes so far:
   unsigned build reports no platform authenticator (checked in the real app, `desktop/e2e/passkeys.spec.ts`). The
   ceremony itself is covered by `desktop/e2e/rtc-native.spec.ts` (Chromium's virtual platform authenticator in a session
   with the team page's real rules: made and used for the team host with UV; an artifact frame refused).
+  Touch ID is set up for the whole app (`app.configureWebAuthn` has no per-session switch), so in the signed build
+  sites in the AI browser pane can make and use Touch ID passkeys too, in the pane's own partition: they never reach
+  the team's passkeys (Electron keeps Touch ID credentials per session partition, and each is bound to its site), and
+  each use needs the person's finger. `scripts/release/mac-app.ts` reads the embedded profile (`security cms -D`) and
+  fails the release when it is expired, names another application-identifier than `YWW96288YY.com.treesoop.mycel`, or
+  its keychain-access-groups do not allow `YWW96288YY.com.treesoop.mycel.webauthn` (`scripts/release/provision-profile.ts`,
+  unit-tested with a sample plist).
+  **Before the secret goes into the release workflow**, the first signed build with the profile is walked on a real
+  Mac (an embedded profile changes how macOS checks the app's entitlements): the app starts; existing saved sign-ins
+  (team pages, the keychain-kept settings) still work; Share → Trina AX still hands files over through the App Group;
+  the app updates itself from the previous release to this one; then Touch ID makes and uses a passkey at Admin.
