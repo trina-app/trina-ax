@@ -3,11 +3,12 @@
 
     python3 editions/trina/branding/logo/make.py <Geist-Variable.woff2|ttf>
 
-Needs fontTools (pip install fonttools brotli) for the wordmark and rsvg-convert (brew install librsvg) for the PNGs.
+Needs fontTools (pip install fonttools brotli) for the wordmark, rsvg-convert (brew install librsvg) for the PNGs and
+macOS's iconutil for the desktop app's .icns.
 The Geist font is ax.trina.app's (public/docs/assets/site-nav/Geist-Variable.woff2 in the website repository, OFL).
 The web app's PNG icons and favicon.ico come from web/public/favicon.svg afterwards: bun web/scripts/make-icons.ts.
 """
-import os, subprocess, sys
+import os, shutil, subprocess, sys
 from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import instantiateVariableFont
 from fontTools.pens.svgPathPen import SVGPathPen
@@ -82,6 +83,20 @@ def png(src, out, w, h=None):
     subprocess.run(['rsvg-convert', '-w', str(w), '-h', str(h or w), os.path.join(ROOT, src), '-o', os.path.join(ROOT, out)], check=True)
 
 
+def mac_icns():
+    """The Mac app's .icns (electron-builder.config.ts mac.icon; DMG and Mac App Store): each size rendered from the SVG
+    and packed by Apple's iconutil, which writes 16 and 32 px as ic04/ic05 (ARGB) and the rest as PNG. Not
+    electron-builder's own converter: its icons tool put PNG data into icp4/icp5, which macOS reads as old 24-bit RGB,
+    so System Settings' lists (16/32 pt at 1x) showed colourful noise. tests/unit/desktop-mac-icns.test.ts decodes it."""
+    iconset = os.path.join(ROOT, 'desktop/build-resources/icon.iconset')
+    shutil.rmtree(iconset, ignore_errors=True); os.makedirs(iconset)
+    for size in (16, 32, 128, 256, 512):
+        png('desktop/scripts/trina-icon.svg', f'desktop/build-resources/icon.iconset/icon_{size}x{size}.png', size)
+        png('desktop/scripts/trina-icon.svg', f'desktop/build-resources/icon.iconset/icon_{size}x{size}@2x.png', size * 2)
+    subprocess.run(['iconutil', '-c', 'icns', iconset, '-o', os.path.join(ROOT, 'desktop/build-resources/icon.icns')], check=True)
+    shutil.rmtree(iconset)
+
+
 def main():
     font = sys.argv[1]
     L = 'editions/trina/branding/logo'
@@ -105,12 +120,13 @@ def main():
           '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">\n'
           '<!-- The desktop app\'s icon (Trina edition), written by editions/trina/branding/logo/make.py: the macOS icon grid (an 824 px\n'
           '     tile with 184 px corners on a 1024 px canvas), the light tile with a hairline edge, the mark at 0.82 of the tile.\n'
-          '     electron-builder makes the .icns (DMG and Mac App Store) and the Windows .ico from desktop/build-resources/icon.png. -->\n'
+          '     make.py packs it into desktop/build-resources/icon.icns with iconutil; electron-builder makes the Windows .ico from icon.png. -->\n'
           f'<defs>{GRADIENT}</defs>\n'
           '<rect x="100" y="100" width="824" height="824" rx="184" fill="url(#bg)"/>\n'
           '<rect x="101.5" y="101.5" width="821" height="821" rx="182.5" fill="none" stroke="#14110f" stroke-opacity=".12" stroke-width="3"/>\n'
           f'<g transform="translate(100 100) scale(25.75)">{scaled("light", 0.82)}</g>\n</svg>\n')
     png('desktop/scripts/trina-icon.svg', 'desktop/build-resources/icon.png', 1024)
+    mac_icns()
     # Linux (electron-builder.config.ts linux.icon): the same icon at each size the hicolor icon theme looks up; GNOME's
     # lookup stops at 512, so a lone 1024 px picture showed a generic gear (QA TC-5353). The .deb adds the SVG as scalable.
     for size in (16, 24, 32, 48, 64, 128, 256, 512):

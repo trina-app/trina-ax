@@ -2,15 +2,15 @@
 
 - Date (UTC): 2026-12-13 03:16
 - Branch: `fix/macos-icon-small-sizes`
-- Status: in progress
+- Status: done
 - Where: `editions/trina/branding/logo/make.py`, `desktop/build-resources/`, `desktop/electron-builder.config.ts`,
   `tests/unit/`. Why: the icon files are made by the brand script and packed by electron-builder (docs/REPOSITORY-RULES.md)
 - Version impact: patch, a fix to the app's icon file; nothing else changes
 
 ## Goal
 
-System Settings › Privacy & Security › Full Disk Access (and every other list that draws the app at 16 or 32 points on
-a 1x screen) shows "Trina AX" as a colourful striped square. It should show the light tile logo, as Terminal and other
+System Settings › Privacy & Security › Full Disk Access (and other lists that draw the app's 16 or 32 px
+picture) shows "Trina AX" as a colourful striped square. It should show the light tile logo, as Terminal and other
 apps do.
 
 ## Cause
@@ -55,4 +55,9 @@ new `.icns` through NSWorkspace at 16/32 pt at 1x and 2x.
 
 ## Result
 
-(filled in at the end)
+As planned. The released 0.49.0 dmg's `icon.icns` is byte for byte what electron-builder 26.15.3 makes from `icon.png`
+here: `icp4`/`icp5`/`icp6` with PNG data, `ic13`/`ic14` at 512/1024 px. Drawn through NSWorkspace (the IconServices
+path System Settings uses), 16 pt and 32 pt at 1x came out as coloured noise; the @2x sizes were fine. The new file,
+packed by `iconutil`, draws the logo at all four. The Windows `.ico` (PNG entries, 16…256 px) and the Linux PNGs decode
+to the logo at every size, so they are unchanged. The test fails on the old file (wrong types) and on an ARGB entry
+with its planes swapped (picture differs).
