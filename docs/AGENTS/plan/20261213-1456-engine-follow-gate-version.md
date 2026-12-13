@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 14:56
 - Branch: `fix/engine-follow-gate-version`
-- Status: in progress
+- Status: done
 - Where: `.github/workflows/engine-follow.yml`, `tests/unit/engine-follow.test.ts`. Why: CI only (see docs/REPOSITORY-RULES.md)
 - Version impact: none, CI only; nothing ships to users
 
@@ -44,4 +44,7 @@ None outside the workflow. An empty `version` in a matrix include stays an empty
 
 ## Result
 
-(filled in at the end)
+The gate matrix is `include: [{engine: claude, version: needs.check.outputs.claude}, {engine: codex, version: needs.check.outputs.codex}]`
+and `VERSION: ${{ matrix.version }}`. The only other `&& … ||` expressions (`TARGET_REF`, `DRY_RUN`) have a non-empty
+literal in the middle and are safe; the bump and report jobs read each output directly. New test in
+`tests/unit/engine-follow.test.ts` fails on the old expression. As planned; PR into `dev`.
