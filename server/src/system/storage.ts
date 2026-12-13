@@ -182,7 +182,7 @@ export function storageSnapshot(fresh = false): Snapshot | null {
 
 /** The plan's bytes when the plan is smaller than the real disk, else null (no plan, or a plan the disk does not exceed).
  * Also null until the first measurement of the team's data: before it `used` is statfs, the software included, and a
- * plan well under the disk (the hosted Free plan, 2.5 GB on a 5 GB disk) would read as over at the first start. */
+ * plan well under the disk (the hosted Free plan, 5 GB on a 10 GB disk) would read as over at the first start. */
 function capOf(real: Snapshot): number | null {
   const plan = planStorageBytes()
   return plan !== null && plan < real.totalBytes && teamDataMark() !== null ? plan : null
