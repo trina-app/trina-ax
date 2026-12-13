@@ -73,7 +73,7 @@ https://github.com/user-attachments/assets/a62af657-834a-41a1-a797-b6edbd06ee05
 
 팀 프로젝트에서 동료의 AI 세션을 열면 무엇을 물었고 AI가 어떻게 해냈는지 그대로 보여요. 보고 배운 다음, 거기서 바로 이어서 물으면 돼요. 새 답은 내 권한으로 처리되고, 그 밖의 세션도 구글 드라이브 파일처럼 사람이나 그룹에 공유할 수 있어요.
 
-<img src="docs/images/readme/v11/pick-up.webp" width="100%" alt="Alex가 트리나와 Trina Logistics 킥오프 슬라이드를 만들고 그 대화를 공유했어요. Mina가 그 대화를 열어 이어서, 제안서처럼 보이게 노선 사진을 넣어 달라고 해요. 트리나가 팀의 /proposal 디자인을 써서 사진이 들어간 슬라이드로 다시 만들어요.">
+<img src="docs/images/readme/v11/pick-up.webp" width="100%" alt="Alex가 트리나로 Trina Logistics 킥오프 슬라이드를 만들고 그 세션을 공유했어요. Mina가 그 세션을 열어 이어서, 제안서처럼 보이게 노선 사진을 넣어 달라고 해요. 트리나가 팀의 /proposal 디자인을 써서 사진이 들어간 슬라이드로 다시 만들어요.">
 
 ### 팀 전체의 두뇌로, 내 컴퓨터에서 일해요
 
@@ -85,7 +85,7 @@ https://github.com/user-attachments/assets/a62af657-834a-41a1-a797-b6edbd06ee05
 
 폴더를 사람이나 그룹에 공유하고, 보기·편집 권한을 주거나 몇 사람만 열 수 있게 제한해요. 사람이든 그 사람의 AI든 파일을 열 때마다 서버의 권한 확인 한 곳을 거치니까, 각자의 AI는 그 사람이 열 수 있는 것만 열어요. Mina가 Finance를 못 열면 Mina의 AI도 못 열어요. [권한은 이렇게 돌아가요](docs/PERMISSIONS.md)
 
-<img src="docs/images/readme/v11/folder-access.webp" width="100%" alt="Finance 폴더는 Alex와 Priya에게만 공유돼 있어요. Mina가 열 수 있는 목록에는 Sales와 Marketing이 있고, Finance는 “No access”로 나와요. Mina가 Finance 폴더를 요약해 달라고 하면, Mina가 못 여는 폴더라 AI도 열 수 없다고 답해요.">
+<img src="docs/images/readme/v11/folder-access.webp" width="100%" alt="Finance 폴더는 Alex와 Priya에게 공유돼 있어요. Mina가 열 수 있는 목록에는 Sales와 Marketing이 있고, Finance는 “No access”로 나와요. Mina가 Finance 폴더를 요약해 달라고 하면, Mina가 못 여는 폴더라 AI도 열 수 없다고 답해요.">
 
 **파일을 내용으로 찾아요.** 밤마다 팀 AI가 공유·그룹·프로젝트 폴더의 새 파일과 바뀐 파일을 읽고, 파일마다 무엇인지 한 줄씩 적어 둬요. 그래서 `temp.pdf`라는 스캔본이나 `IMG_2031.jpg`라는 사진도 내용으로 찾을 수 있어요. 이 작업은 팀 AI 계정으로 하고, 개인 폴더는 읽지 않아요. 가상 파일 2,238개로 시험했을 때 Claude Code는 질문 184개 중 이 한 줄 설명이 있으면 181개, 없으면 172개에서 맞는 파일을 찾았어요.
 

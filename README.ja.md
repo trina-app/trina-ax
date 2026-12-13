@@ -73,19 +73,19 @@ https://github.com/user-attachments/assets/9d48b157-441c-4612-a157-bc15418acce7
 
 チームプロジェクトで同僚のAIセッションを開くと、何を頼んだのか、AIがどう進めたのかがそのまま見えます。そこから学んで、続きを頼めます。新しい回答はあなた自身の権限で処理され、ほかのセッションもGoogleドライブのファイルのように人やグループに共有できます。
 
-<img src="docs/images/readme/v11/pick-up.webp" width="100%" alt="AlexがトリナとTrina Logisticsのキックオフ用スライドを作り、その会話を共有しました。Minaがそれを開いて続きから、提案書のように路線の写真を入れてほしいと頼みます。トリナはチームの /proposal のデザインを使い、写真入りのスライドに作り直します。">
+<img src="docs/images/readme/v11/pick-up.webp" width="100%" alt="AlexがトリナでTrina Logisticsのキックオフ用スライドを作り、そのセッションを共有しました。Minaがそれを開いて続きから、提案書と同じ見た目にして、路線の写真を入れてほしいと頼みます。トリナはチームの /proposal のデザインを使い、写真入りのスライドに作り直します。">
 
 ### チーム全体の頭脳で、あなたのパソコンで働きます
 
 トリナのAIはチームのサーバーで動き、実際の作業はあなたのパソコンの自分のChromeで、サインイン済みのサイトを使って行います。あなたのパソコンは、サーバーに頼まれたことだけをします。許可したサイトを開く、接続したアプリを使う、［実行］で承認したコマンドを実行する、だけです。Webサイトでは購入・支払い、完全な削除、あなたとしての送信や投稿の前に確認します。
 
-<img src="docs/images/readme/v11/own-computer.webp" width="100%" alt="MinaがTrina Logisticsの商談を営業ポータルに登録するよう頼みます。トリナはチームのファイルから提案書と価格表を読み、Mina自身のChromeで新しい商談のフォームを埋めます。会社、担当者、プラン、年間金額、段階、提案書のファイルです。ページに「Deal saved」と表示されます。">
+<img src="docs/images/readme/v11/own-computer.webp" width="100%" alt="MinaがTrina Logisticsの商談を営業ポータルに登録するよう頼みます。トリナはチームのファイルから提案書と価格表を読み、Mina自身のChromeで新しい商談のフォームを埋めます。会社、担当者、プラン、年間金額、ステージ、提案書のファイルです。ページに「Deal saved」と表示されます。">
 
 ### Googleドライブのようにフォルダーを共有。一人ひとりのAIも同じ権限に
 
 Googleドライブと同じように、フォルダーを人やグループに共有し、閲覧者か編集者を選んだり、一部の人だけに制限したりできます。人からでもその人のAIからでも、ファイルへのリクエストはすべてサーバー上の1つの権限チェックを通るので、AIが開けるのは本人が開けるものだけです。MinaがFinanceを開けなければ、MinaのAIも開けません。[権限のしくみ](docs/PERMISSIONS.md)
 
-<img src="docs/images/readme/v11/folder-access.webp" width="100%" alt="FinanceフォルダはAlexとPriyaだけに共有されています。Minaが開けるものの一覧にはSalesとMarketingがあり、Financeは「No access」です。MinaがFinanceフォルダの要約を頼むと、Mina本人が開けないので、AIも開けないと答えます。">
+<img src="docs/images/readme/v11/folder-access.webp" width="100%" alt="FinanceフォルダはAlexとPriyaに共有されています。Minaが開けるものの一覧にはSalesとMarketingがあり、Financeは「No access」です。MinaがFinanceフォルダの要約を頼むと、Mina本人が開けないので、AIも開けないと答えます。">
 
 **ファイルを中身で探せる。** 毎晩、チームのAIが共有・グループ・プロジェクトのフォルダーにある新しいファイルと変更されたファイルを読み、何のファイルかをファイルごとに1行で書き残します。そのため、`temp.pdf`という名前のスキャンデータや`IMG_2031.jpg`という写真も、中身から見つかります。使うのはチームのAIアカウントで、個人フォルダーは読みません。架空のファイル2,238件でテストしたところ、Claude Codeが正しいファイルを見つけたのは184問中、この1行があると181問、ないと172問でした。
 

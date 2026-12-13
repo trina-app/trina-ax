@@ -73,7 +73,7 @@ Everyone's AI starts from the same team skills, connected apps and files. So whe
 
 Open a teammate's AI session in a team project to see exactly what they asked and how the AI did it, learn from it, and keep going from there. Each new answer runs with your own access. Share any other session with people or groups, like a file in Google Drive.
 
-<img src="docs/images/readme/v11/pick-up.webp" width="100%" alt="Alex made plain kickoff slides for Trina Logistics with Trina and shared the session. Mina opens it, picks up where Alex left off and asks to make the slides look like the proposal, with the route photos. Trina uses the team's /proposal design, and the slides come back with photos.">
+<img src="docs/images/readme/v11/pick-up.webp" width="100%" alt="Alex made plain kickoff slides for Trina Logistics and shared the session. Mina opens it, picks up where Alex left off and asks to make the slides look like the proposal, with the route photos. Trina uses the team's /proposal design, and the slides come back with photos.">
 
 ### Works on your own computer, with the whole team's brain
 
@@ -85,7 +85,7 @@ Your team's AI runs on the team server and decides each step there; the actual w
 
 Share folders with people and groups as you would in Google Drive: viewer or editor, or limit a folder to a few people. Each person's AI can open exactly what that person can, because every file request, from a person or their AI, goes through one permission check on the server. Mina can't open Finance, so neither can her AI. [How permissions work](docs/PERMISSIONS.md)
 
-<img src="docs/images/readme/v11/folder-access.webp" width="100%" alt="The Finance folder is shared only with Alex and Priya. The list of what Mina can open shows Sales and Marketing, and Finance with “No access”. When Mina asks Trina to summarize the Finance folder, her AI answers that it can't open it, because she can't.">
+<img src="docs/images/readme/v11/folder-access.webp" width="100%" alt="The Finance folder is shared with Alex and Priya. The list of what Mina can open shows Sales and Marketing, and Finance with “No access”. When Mina asks Trina to summarize the Finance folder, her AI answers that it can't open it, because she can't.">
 
 **Files found by what they are.** Every night the team's AI reads new and changed files in shared, group and project folders and keeps one line per file saying what it is, so a scan named `temp.pdf` or a photo named `IMG_2031.jpg` is found by its content. It uses the team's AI account and never reads personal folders. In a test with 2,238 made-up files, Claude Code found the right file for 181 of 184 questions with these lines, and for 172 without them.
 

@@ -67,13 +67,13 @@ Una persona lo configura todo en el servidor del equipo. La IA de todos lo tiene
 
 La IA de todos parte de las mismas skills del equipo, las mismas apps conectadas y los mismos archivos. Así, cuando alguien recién llegado pide con sus propias palabras una propuesta, un informe o una checklist, su IA encuentra sola la skill y la plantilla del equipo, y sigue los mismos pasos y el mismo formato que la del jefe de equipo.
 
-<img src="docs/images/readme/v11/new-hire.webp" width="100%" alt="Mina entra en el equipo de ventas en su primer día y Alex, el jefe de equipo, le da la bienvenida. Le pide a Trina con sus propias palabras una propuesta para Trina Logistics. Trina lee la lista de precios y 12 propuestas anteriores del equipo, usa la skill /proposal del equipo y la propuesta queda lista. Al final, la propuesta de Alex y la de Mina aparecen una al lado de la otra, con el mismo diseño.">
+<img src="docs/images/readme/v11/new-hire.webp" width="100%" alt="Mina entra en el equipo de ventas en su primer día y Alex, el jefe de equipo, le da la bienvenida. Mina le pide a Trina con sus propias palabras una propuesta para Trina Logistics. Trina lee la lista de precios y 12 propuestas anteriores del equipo, usa la skill /proposal del equipo y la propuesta queda lista. Al final, la propuesta de Alex y la de Mina aparecen una al lado de la otra, con el mismo diseño.">
 
 ### Mira cómo usan la IA tus compañeros y retoma su trabajo donde lo dejaron
 
 Abre la sesión de IA de un compañero en un proyecto del equipo para ver exactamente qué pidió y cómo lo hizo la IA, aprende de ello y continúa desde ahí. Cada respuesta nueva se hace con tus propios permisos. Comparte cualquier otra sesión con personas o grupos, igual que un archivo en Google Drive.
 
-<img src="docs/images/readme/v11/pick-up.webp" width="100%" alt="Alex hizo con Trina unas diapositivas sencillas para el arranque con Trina Logistics y compartió la sesión. Mina la abre, sigue donde Alex lo dejó y pide que las diapositivas se parezcan a la propuesta, con las fotos de las rutas. Trina usa el diseño /proposal del equipo y las rehace con fotos.">
+<img src="docs/images/readme/v11/pick-up.webp" width="100%" alt="Alex hizo con Trina unas diapositivas sencillas para la reunión de arranque con Trina Logistics y compartió la sesión. Mina la abre, sigue donde Alex lo dejó y pide que las diapositivas se parezcan a la propuesta, con las fotos de las rutas. Trina usa el diseño /proposal del equipo y las rehace con fotos.">
 
 ### Trabaja en tu propio ordenador, con el cerebro de todo el equipo
 
@@ -85,7 +85,7 @@ La IA de tu equipo funciona en el servidor del equipo y decide allí cada paso; 
 
 Comparte carpetas con personas y grupos como en Google Drive: lector o editor, o limita una carpeta a unas pocas personas. La IA de cada persona abre exactamente lo que esa persona puede abrir, porque cada petición de archivos, de una persona o de su IA, pasa por una única comprobación de permisos en el servidor. Si Mina no puede abrir Finance, su IA tampoco. [Cómo funcionan los permisos](docs/PERMISSIONS.md)
 
-<img src="docs/images/readme/v11/folder-access.webp" width="100%" alt="La carpeta Finance solo está compartida con Alex y Priya. En la lista de lo que Mina puede abrir aparecen Sales y Marketing, y Finance con «No access». Cuando Mina le pide a Trina un resumen de la carpeta Finance, su IA responde que no puede abrirla, porque ella tampoco puede.">
+<img src="docs/images/readme/v11/folder-access.webp" width="100%" alt="La carpeta Finance está compartida con Alex y Priya. En la lista de lo que Mina puede abrir aparecen Sales y Marketing, y Finance con «No access». Cuando Mina le pide a Trina un resumen de la carpeta Finance, su IA responde que no puede abrirla, porque ella tampoco puede.">
 
 **Encuentra archivos por lo que contienen.** Cada noche, la IA del equipo lee los archivos nuevos y modificados de las carpetas compartidas, de grupo y de proyecto. De cada uno guarda una línea que dice qué es. Así, un escaneo llamado `temp.pdf` o una foto llamada `IMG_2031.jpg` se encuentran por su contenido. Este proceso usa la cuenta de IA del equipo y nunca lee las carpetas personales. En una prueba con 2.238 archivos ficticios, Claude Code encontró el archivo correcto en 181 de 184 preguntas con estas líneas, y en 172 sin ellas.
 

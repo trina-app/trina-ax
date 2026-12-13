@@ -67,7 +67,7 @@ Satu orang mengatur semuanya di server tim. AI setiap orang sudah bisa memakainy
 
 AI semua orang mulai dari skill tim, aplikasi terhubung, dan file yang sama. Jadi saat karyawan baru meminta proposal, laporan, atau daftar periksa dengan kata-kata biasa, AI-nya menemukan sendiri skill dan templat tim, lalu mengikuti langkah dan format yang sama seperti AI ketua tim.
 
-<img src="docs/images/readme/v11/new-hire.webp" width="100%" alt="Mina bergabung dengan tim sales di hari pertamanya, dan Alex, ketua tim, menyambutnya. Ia meminta Trina dengan kata-kata biasa untuk menyusun proposal bagi Trina Logistics. Trina membaca daftar harga dan 12 proposal lama milik tim, memakai skill /proposal tim, dan proposalnya siap. Di akhir, proposal Alex dan proposal Mina berdampingan dengan desain yang sama.">
+<img src="docs/images/readme/v11/new-hire.webp" width="100%" alt="Mina bergabung dengan tim sales di hari pertamanya, dan Alex, ketua tim, menyambutnya. Mina meminta Trina dengan kata-kata biasa untuk menyusun proposal bagi Trina Logistics. Trina membaca daftar harga dan 12 proposal lama milik tim, memakai skill /proposal tim, dan proposalnya siap. Di akhir, proposal Alex dan proposal Mina berdampingan dengan desain yang sama.">
 
 ### Lihat cara rekan memakai AI, lalu lanjutkan dari titik terakhirnya
 
@@ -85,7 +85,7 @@ AI tim Anda berjalan di server tim dan memutuskan setiap langkah di sana; pekerj
 
 Bagikan folder ke orang dan grup seperti di Google Drive: Viewer atau Editor, atau batasi folder hanya untuk beberapa orang. AI setiap orang bisa membuka persis apa yang bisa dibuka orang itu, karena setiap permintaan file, dari orang atau AI-nya, melewati satu pengecekan izin di server. Mina tidak bisa membuka Finance, jadi AI-nya juga tidak bisa. [Cara kerja izin](docs/PERMISSIONS.md)
 
-<img src="docs/images/readme/v11/folder-access.webp" width="100%" alt="Folder Finance hanya dibagikan ke Alex dan Priya. Daftar yang bisa dibuka Mina berisi Sales dan Marketing, dan Finance dengan “No access”. Saat Mina meminta Trina merangkum folder Finance, AI-nya menjawab tidak bisa membukanya, karena Mina sendiri tidak bisa.">
+<img src="docs/images/readme/v11/folder-access.webp" width="100%" alt="Folder Finance dibagikan ke Alex dan Priya. Daftar yang bisa dibuka Mina berisi Sales dan Marketing, dan Finance dengan “No access”. Saat Mina meminta Trina merangkum folder Finance, AI-nya menjawab tidak bisa membukanya, karena Mina sendiri tidak bisa.">
 
 **File ditemukan dari isinya.** Setiap malam, AI tim membaca file baru dan yang berubah di folder bersama, grup, dan proyek, lalu menulis keterangan satu baris untuk setiap file. Jadi, hasil pindai bernama `temp.pdf` atau foto bernama `IMG_2031.jpg` tetap ditemukan dari isinya. Fitur ini memakai akun AI tim dan tidak pernah membaca folder pribadi. Dalam pengujian dengan 2.238 file fiktif, Claude Code menemukan file yang tepat untuk 181 dari 184 pertanyaan dengan keterangan ini, dan 172 tanpa keterangan.
 
