@@ -74,7 +74,7 @@ export function CatalogPicker({ items, categories = [], onPick, searchLabel, sea
   searchLabel: string
   /** false: the page's own search field filters the items (Connectors' title row), none of its own */
   searchable?: boolean
-  /** what a search found, said to a screen reader once the typing pauses ("앱 3개") */
+  /** what a search found, said to a screen reader once the typing pauses ("앱 3개"); nothing at zero (the empty line) */
   countLabel?: (n: number) => string
   /** the dialog opens with the keyboard in the search field */
   focusSearch?: boolean
@@ -175,7 +175,7 @@ export function CatalogPicker({ items, categories = [], onPick, searchLabel, sea
         // its own box: the field grows sideways only (SearchBox fills a row on a phone)
         <div className="flex shrink-0"><SearchBox value={q} onChange={setQ} label={searchLabel} testId={`${testId}-search`} autoFocus={focusSearch} className="w-full" /></div>
       )}
-      {countLabel && <p className="sr-only" role="status" aria-live="polite" data-testid={`${testId}-count`}>{query ? countLabel(body.length) : ''}</p>}
+      {countLabel && <p className="sr-only" role="status" aria-live="polite" data-testid={`${testId}-count`}>{query && body.length ? countLabel(body.length) : ''}</p>}
       {chips.length > 1 && (
         <div ref={chipRow} role="group" aria-label={t('catalog.categories')} aria-controls={gridId} className={clsx('scroll-thin edge-fade -mx-1 flex shrink-0 gap-1.5 overflow-x-auto px-1 pt-3 pb-1', searching && 'opacity-50')} data-testid={`${testId}-chips`}>
           {[{ id: 'all', label: t('catalog.all') }, ...chips].map((c) => {
@@ -197,7 +197,8 @@ export function CatalogPicker({ items, categories = [], onPick, searchLabel, sea
         </div>
       )}
       <div ref={grid} id={gridId} className={clsx('scroll-thin -mx-1 min-h-0 px-1 pt-2 pb-1', fixed && 'edge-fade-y flex-1 overflow-y-auto overscroll-contain')}>
-        {query && !body.length && <p className="pt-1 pb-3 text-sm text-muted" role="status" data-testid={`${testId}-none`}>{t('catalog.noMatch', { q: q.trim() })}</p>}
+        {/* nothing found: this one line is the status (the count above says nothing at zero: QA 0.51.0 walk, "앱 0개") */}
+        {query && !body.length && <p className="px-2 py-6 text-center text-sm break-words text-muted" role="status" data-testid={`${testId}-none`}>{t('catalog.noMatch', { q: q.trim() })}</p>}
         {shown.length > 0 && (
           <ul className="grid grid-cols-2 gap-2 @sm:grid-cols-3 @2xl:grid-cols-4" data-testid={`${testId}-grid`}
             role={radio ? 'radiogroup' : undefined} aria-label={radio ? searchLabel : undefined} onKeyDown={radio ? radioKeys : undefined}>
@@ -223,17 +224,18 @@ export function CatalogPicker({ items, categories = [], onPick, searchLabel, sea
                     <span aria-hidden className="flex size-7 shrink-0 items-center justify-center">{it.icon}</span>
                     {it.lineWrap ? (
                       // a reason to read: three lines for the name and the reason together, so the tile is as high as
-                      // before: a one-line name keeps the reason's two, a long name takes two and the reason one (cut,
-                      // whole in the title)
-                      <span className="line-clamp-3 min-w-0 flex-1 text-xs leading-4 break-words">
-                        <span className="text-sm leading-5 font-medium text-ink">{it.name}</span>
-                        {it.line && <><br /><span className="text-faint" data-testid={it.lineTestId}>{it.line}</span></>}
+                      // before: a one-line name keeps the reason's two. A two-line name leaves no whole line for it
+                      // (QA 0.51.0 walk: "Chrome DevTools" over a cut reason): the column wraps it out of the box (a
+                      // column flex box no higher than three lines), whole in the title, so the tile reads as a name
+                      <span className="flex max-h-13 min-w-0 flex-1 flex-col flex-wrap overflow-hidden" data-tile-text="">
+                        <span className="line-clamp-2 w-full text-sm leading-5 font-medium break-words text-ink">{it.name}</span>
+                        {it.line && <span className="line-clamp-2 w-full text-xs leading-4 break-words text-faint" data-testid={it.lineTestId}>{it.line}</span>}
                       </span>
                     ) : (
                       // the name and its line share two lines (QA 0.50.0 walk: "Google D…" in four columns): a name
                       // that fits one line keeps its line under it; a long name takes both and pushes its line out of
                       // the box (whole in the title). The tile keeps its height, so the grid stays even
-                      <span className="max-h-10 min-w-0 flex-1 overflow-hidden">
+                      <span className="max-h-10 min-w-0 flex-1 overflow-hidden" data-tile-text="">
                         <span className="line-clamp-2 text-sm leading-5 font-medium break-words text-ink">{it.name}</span>
                         {it.line && <span className="block truncate text-xs leading-4 text-faint" data-testid={it.lineTestId}>{it.line}</span>}
                       </span>

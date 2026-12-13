@@ -8067,7 +8067,7 @@ export const ko = {
   "catalog.all": "전체",
   "catalog.search": "서비스 검색",
   "catalog.categories": "분류",
-  "catalog.noMatch": "“{q}”에 맞는 항목이 없어요.",
+  "catalog.noMatch": "“{q}” 검색 결과가 없어요",
   "roomApps.kind.jira": "Jira",
   "roomApps.kind.hubspot": "HubSpot",
   "roomApps.kind.toss_payments": "토스페이먼츠",
