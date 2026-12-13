@@ -11,5 +11,5 @@ test('a file name that every system takes', () => {
   expect(recoveryCodesFileName('Acme Corp', 'olga')).toBe('Acme-Corp-olga-recovery-codes.txt')
   expect(recoveryCodesFileName('a/b:c*?', 'x')).toBe('abc-x-recovery-codes.txt')
   expect(recoveryCodesFileName('', '')).toBe('account-recovery-codes.txt')
-  expect(recoveryCodesFileName('포텐랩', 'dion')).toBe('포텐랩-dion-recovery-codes.txt')
+  expect(recoveryCodesFileName('트리나', 'dion')).toBe('트리나-dion-recovery-codes.txt')
 })
