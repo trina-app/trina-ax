@@ -493,3 +493,19 @@ Build notes so far:
   Mac (an embedded profile changes how macOS checks the app's entitlements): the app starts; existing saved sign-ins
   (team pages, the keychain-kept settings) still work; Share → Trina AX still hands files over through the App Group;
   the app updates itself from the previous release to this one; then Touch ID makes and uses a passkey at Admin.
+- PR 6 (`feat/admin-mfa-mobile`, on PR 4's tip): passkeys in the phone app. Plan before code:
+  - A new optional bridge capability `passkey-v1` (`mobile/src/protocol.ts`). The page offers "Use a passkey" in the
+    phone app only when the app lists it (`web/src/lib/passkey.ts`); an older app never does and keeps the other ways.
+  - **Android:** a small Expo module (`mobile/modules/web-passkey`) turns on androidx.webkit
+    `setWebAuthenticationSupport(..., WEB_AUTHENTICATION_SUPPORT_FOR_APP)` on the team WebView where
+    `WebViewFeature.WEB_AUTHENTICATION` is supported (the app lists `passkey-v1` only then). The page keeps calling
+    `navigator.credentials`; Credential Manager checks the app against the team host's `assetlinks.json`, which gains
+    `delegate_permission/common.get_login_creds`. In this mode the answer's `clientDataJSON.origin` is the app's
+    (`android:apk-key-hash:<our signing certificate>`), so the server also accepts exactly the origins of the
+    certificates in `shared/src/app-links.ts`, for the RP id of the challenge (still the team's host).
+  - **iPhone:** `webcredentials:*.<team domain>` next to `applinks:` in `mobile/app.config.ts`, and `webcredentials`
+    in the AASA every team server serves (and the trina.app apex Worker, which answers for the wildcard: re-upload after
+    merge). WKWebView then runs the page's own `navigator.credentials` (iOS 16+). The app lists `passkey-v1` only on
+    iOS 16+ and for a team on the hosted domain (the entitlement cannot name a self-installed team's domain).
+  - Tests: unit tests of the capability rule, the config, the two files, and the server accepting the app origin (and
+    refusing another app's); a real-phone walk on the Android test phone against a local QA copy over https.
