@@ -421,3 +421,7 @@ Build notes so far:
   the Welcome calls today (a grep of `web/src/components/onboarding` and `pages/Welcome.tsx`); its writes keep their
   0.39.0 limits, and the window gives no more than trust on first use already does (an owner with no method may enrol
   one with the password).
+- PR 3 (`feat/admin-mfa-card`): the first-time card (`lib/stepUp.ts` `firstWays`, `StepUp.tsx` `Setup`) with "Text me a
+  code" or the authenticator app as buttons and "Other ways"; the "can't text this number" card with the app first. The
+  passkey button is wired in the order rule but offered only once PR 4 brings the server's passkeys. No flag: the card
+  shows only where the step-up is on.
