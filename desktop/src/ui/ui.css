@@ -751,6 +751,40 @@ button.inline {
   font-size: 13px;
   line-height: 20px;
 }
+/* "How did you hear about Trina AX?": single-select chips, the web app's small Button (32px, 8px radius, 13px
+   weight 500, the field edge); the picked one is the accent's soft fill with the accent edge (aria-pressed). 44px on
+   touch screens. Other's field sits 8px under the chips. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+.chip[aria-pressed='false']:not(:disabled):hover {
+  background: var(--hover);
+}
+.chip[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.create .heard-other {
+  margin-top: 8px;
+}
+@media (pointer: coarse) {
+  .chip {
+    min-height: 44px;
+  }
+}
 /* the agree box: a 16px accent checkbox on the first line of its words; the two pages under the words */
 .agree {
   display: flex;

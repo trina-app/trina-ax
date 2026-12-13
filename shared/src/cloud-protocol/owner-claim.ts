@@ -243,6 +243,28 @@ export interface AppCreateTeam {
   locale: string
   /** what the person agreed to on the screen: the terms version shown and when they ticked the box */
   consent: { termsVersion: string; shownAt: string }
+  /** optional "How did you hear about Trina AX?" (the console's sign-up asks the same, trina-cloud #259): absent when
+   * nothing was picked. A console before #259 refuses the key with 400 invalid_request; the app then sends again
+   * without it. */
+  heardFrom?: AppHeardFrom
+}
+
+/** The answers of "How did you hear about Trina AX?", in the order the chips show them */
+export const HEARD_FROM_ANSWERS = ['search', 'friend', 'social', 'youtube', 'blog', 'community', 'other'] as const
+export type HeardFromAnswer = (typeof HEARD_FROM_ANSWERS)[number]
+/** `other`: the words under "Other" (only with answer 'other'), at most this many characters */
+export const HEARD_FROM_OTHER_MAX = 100
+export interface AppHeardFrom { answer?: HeardFromAnswer; other?: string }
+
+/** The answer as it may be sent: a known answer, the Other words trimmed and cut to 100 characters (only with
+ * 'other'); null when nothing is left. A bad value is dropped, never a refusal (as the console does). */
+export function cleanHeardFrom(raw: unknown): AppHeardFrom | null {
+  const o = plain(raw)
+  if (!o) return null
+  const answer = (HEARD_FROM_ANSWERS as readonly unknown[]).includes(o.answer) ? (o.answer as HeardFromAnswer) : undefined
+  if (!answer) return null
+  const other = answer === 'other' && typeof o.other === 'string' ? [...o.other.replace(/\s+/g, ' ').trim()].slice(0, HEARD_FROM_OTHER_MAX).join('').trim() : ''
+  return other ? { answer, other } : { answer }
 }
 export interface AppTeamAnswer { team: AppTeam }
 
@@ -274,13 +296,16 @@ export function parseAppError(raw: unknown): { code: string; fields: Record<stri
 
 export function parseAppCreateTeam(raw: unknown): AppCreateTeam | null {
   const o = plain(raw)
-  if (!o || !exactly(o, ['v', 'planId', 'displayName', 'slug', 'timeZone', 'locale', 'consent']) || o.v !== 1 || o.planId !== 'free') return null
+  if (!o || o.v !== 1 || o.planId !== 'free') return null
+  const { heardFrom: heardRaw, ...rest } = o
+  if (!exactly(rest, ['v', 'planId', 'displayName', 'slug', 'timeZone', 'locale', 'consent'])) return null
   const c = plain(o.consent)
   if (!c || !exactly(c, ['termsVersion', 'shownAt']) || typeof c.termsVersion !== 'string' || !/^[A-Za-z0-9._-]{1,40}$/.test(c.termsVersion) || typeof c.shownAt !== 'string' || !isIso(c.shownAt)) return null
   if (typeof o.displayName !== 'string' || o.displayName.trim() === '' || [...o.displayName].length > 60) return null
   if (typeof o.slug !== 'string' || !teamSlugOk(o.slug)) return null
   if (typeof o.timeZone !== 'string' || !/^[A-Za-z0-9_+\-/]{1,64}$/.test(o.timeZone) || typeof o.locale !== 'string' || !LOCALE.test(o.locale)) return null
-  return { v: 1, planId: 'free', displayName: o.displayName, slug: o.slug, timeZone: o.timeZone, locale: o.locale, consent: { termsVersion: c.termsVersion, shownAt: c.shownAt } }
+  const heardFrom = 'heardFrom' in o ? cleanHeardFrom(heardRaw) : null
+  return { v: 1, planId: 'free', displayName: o.displayName, slug: o.slug, timeZone: o.timeZone, locale: o.locale, consent: { termsVersion: c.termsVersion, shownAt: c.shownAt }, ...(heardFrom ? { heardFrom } : {}) }
 }
 
 export function parseAppTeam(raw: unknown): AppTeam | null {

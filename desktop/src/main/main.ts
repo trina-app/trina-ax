@@ -648,8 +648,9 @@ function registerIpc() {
   ipcMain.on('ui:create-verify-mfa', (e, code: unknown) => fromShell(e) && typeof code === 'string' && void createTeam?.verifyMfa(code.slice(0, 20)))
   ipcMain.on('ui:create-other-email', (e) => fromShell(e) && createTeam?.otherEmail())
   ipcMain.on('ui:create-cancel', (e) => fromShell(e) && createTeam?.cancel())
-  ipcMain.on('ui:create-submit', (e, name: unknown, slug: unknown, agreedAt: unknown) => {
-    if (fromShell(e) && typeof name === 'string' && typeof slug === 'string' && typeof agreedAt === 'number') void createTeam?.submit(name.slice(0, 200), slug.slice(0, 60), agreedAt)
+  ipcMain.on('ui:create-submit', (e, name: unknown, slug: unknown, agreedAt: unknown, heardFrom: unknown) => {
+    // heardFrom: checked and cut in submit (cleanHeardFrom); anything else is dropped there
+    if (fromShell(e) && typeof name === 'string' && typeof slug === 'string' && typeof agreedAt === 'number') void createTeam?.submit(name.slice(0, 200), slug.slice(0, 60), agreedAt, heardFrom)
   })
   ipcMain.on('ui:create-act', (e, kind: unknown) => fromShell(e) && typeof kind === 'string' && void createTeam?.act(kind))
   // the host strip above the team's sign-in pages

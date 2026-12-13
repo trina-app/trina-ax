@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 03:31
 - Branch: `feat/desktop-heard-from`
-- Status: in progress
+- Status: done
 - Where: `desktop/` (the create card, the main process's create call), `shared/src/cloud-protocol/owner-claim.ts` (the
   app ⇄ console contract). Why: the desktop app makes a team through the console's app API; the console side shipped in
   trina-cloud PR #259 (see docs/REPOSITORY-RULES.md).
@@ -61,4 +61,8 @@ None new: follows the console's decision in trina-cloud PR #259 (DECISIONS there
 
 ## Result
 
-Filled in at the end.
+Built as planned. `cleanHeardFrom` is the one check (the page, the IPC and the fake console all go through it). The
+Other field has its own id (`heard-other-text`) apart from its chip (`heard-other`). The question is left off on the
+retry over a taken address (`nameLocked`: the team exists already). Spanish uses usted like the rest of the desktop
+strings (the console's Spanish uses tú). Tests: `tests/unit/e-desktop-heard-from.test.ts`, and one e2e in
+`desktop/e2e/create-team.spec.ts` against a fake console that refuses the key (`noHeardFrom`).
