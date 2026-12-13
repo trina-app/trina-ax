@@ -6089,9 +6089,8 @@ export const es: Record<MessageKey, string> = {
   "welcome.ai.keysHelpLabel": "Dónde conseguir una clave de API",
   "welcome.teamFiles.hintLabel": "Cómo elegir la carpeta",
   "welcome.aiSkip.title": "¿Omitir la conexión de una IA?",
-  "welcome.aiSkip.body": "Hasta que el equipo tenga una IA, {product} no puede responder a quien no haya conectado la suya. Los chats, las tareas programadas y las preguntas desde Slack no reciben respuesta, y el paso Empresa queda en espera. El chat entre personas, los archivos y las invitaciones siguen funcionando.",
-  "welcome.aiSkip.later": "Puede conectarla cuando quiera desde Inicio con Conectar IA.",
-  "welcome.aiSkip.connect": "Conectar ahora",
+  "welcome.aiSkip.body": "Sin una IA, {product} no puede responder chats, tareas programadas ni preguntas de Slack, y el paso Empresa queda en espera. El chat entre personas, los archivos y las invitaciones siguen funcionando, y puede conectarla cuando quiera en Inicio › Conectar IA.",
+  "welcome.aiSkip.connect": "Volver y conectar",
   "welcome.aiSkip.skip": "Omitir de todos modos",
   "welcome.ai.other": "Otras formas",
   // Home without AI: one line under the greeting (components/onboarding/ConnectAi.tsx NoAiCard, QA TC-5447)

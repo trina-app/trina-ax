@@ -6133,9 +6133,8 @@ export const ko = {
   "welcome.ai.keysHelpLabel": "API 키 받는 곳",
   "welcome.teamFiles.hintLabel": "폴더 고르는 법",
   "welcome.aiSkip.title": "AI 연결을 건너뛸까요?",
-  "welcome.aiSkip.body": "팀에 AI가 연결되기 전에는 자기 AI를 따로 연결한 사람 말고는 {product}에게 답을 받을 수 없어요. 채팅, 예약 작업, Slack 질문에 답이 오지 않고 회사 소개도 기다려요. 팀원끼리 대화하기, 파일, 초대는 그대로 돼요.",
-  "welcome.aiSkip.later": "나중에 홈의 'AI 연결하기'에서 언제든 연결할 수 있어요.",
-  "welcome.aiSkip.connect": "지금 연결하기",
+  "welcome.aiSkip.body": "AI가 없으면 {product}가 채팅, 예약 작업, Slack 질문에 답하지 못하고 회사 소개도 기다려요. 팀원끼리 대화, 파일, 초대는 그대로 되고, 홈 › AI 연결하기에서 언제든 연결할 수 있어요.",
+  "welcome.aiSkip.connect": "돌아가서 연결하기",
   "welcome.aiSkip.skip": "그래도 건너뛰기",
   "welcome.ai.other": "다른 방법",
   // Home without AI: one line under the greeting (components/onboarding/ConnectAi.tsx NoAiCard, QA TC-5447)

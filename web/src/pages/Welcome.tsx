@@ -146,6 +146,8 @@ function WelcomeSteps() {
   const [aiLaterNote, setAiLaterNote] = useState(false)
   // "나중에 하기" on the AI step asks once more (owner 12-13: "한번 더 경고 창을 띄워"): what goes on when it is skipped
   const [askSkipAi, setAskSkipAi] = useState<(() => void) | null>(null)
+  // AI connected meanwhile (another tab, the dialog's own way): the question is over, nothing left to skip
+  useEffect(() => { if (ai.usable) setAskSkipAi(null) }, [ai.usable])
   const region = useRef<HTMLDivElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const computer = !useMediaQuery(PHONE_QUERY)
@@ -391,7 +393,8 @@ function WelcomeSteps() {
     let p = w.progress
     if (p && (p.steps.profile ?? null) === null) p = await w.update({ step: { id: 'profile', state: 'skipped' } })
     // the step it lands on says once that 회사 소개 waits for AI (not something the owner chose to put off)
-    if (p) { if (await go(p, 'profile')) setAiLaterNote(true) }
+    // a phone's AI step has its own address (?step=ai): go on from there, so the move is not taken for a Back meanwhile
+    if (p) { if (await go(p, atNow() === 'ai' ? 'ai' : 'profile')) setAiLaterNote(true) }
     else leave()
   })
 
@@ -420,7 +423,7 @@ function WelcomeSteps() {
   }
   const at = step === 'done' ? null : progressAt(progress, gate ? 'ai' : step, aiReady, computer)
   return (
-    <Page bar={bar(at ? t('welcome.progress.bar', { n: at.n, total: at.total, label: t(STEP_LABEL[at.step]!) }) : t('welcome.eyebrow'), step !== 'done', gate ? () => setAskSkipAi(() => leave) : leave)} scroller={scroller}>
+    <Page bar={bar(at ? t('welcome.progress.bar', { n: at.n, total: at.total, label: t(STEP_LABEL[at.step]!) }) : t('welcome.eyebrow'), step !== 'done', gate ? () => setAskSkipAi(() => laterAi) : leave)} scroller={scroller}>
       {/* a phone's bar says where the steps are: the heading stays for screen readers */}
       <h1 className="text-xs font-medium tracking-wide text-accent-text max-md:sr-only">{t('welcome.eyebrow')}</h1>
       {step !== 'done' && <Progress progress={progress} step={gate ? 'ai' : step} aiReady={aiReady} computer={computer} />}
@@ -723,9 +726,9 @@ function AiStep({ busy, onLater }: { busy: boolean; onLater?: () => void }) {
   )
 }
 
-/** The AI step's "나중에 하기" (a phone's bar 나중에 on it too) asks once more: what does not work until an AI is
- * connected, and where to connect later. Its main button keeps the person here to connect; Esc, ✕ or a press outside
- * does the same (only "그래도 건너뛰기" skips). */
+/** The AI step's "나중에 하기" (a phone's bar 닫기 on it too) asks once more: what does not work until an AI is
+ * connected, and where to connect later. Its main button goes back to the step to connect; Esc, ✕ or a press outside
+ * does the same. Only "그래도 건너뛰기" skips, the same on a phone as on a computer: on to the next step (laterAi). */
 function SkipAiDialog({ open, onConnect, onSkip }: { open: boolean; onConnect: () => void; onSkip: () => void }) {
   const t = useT()
   return (
@@ -736,10 +739,7 @@ function SkipAiDialog({ open, onConnect, onSkip }: { open: boolean; onConnect: (
           <Button variant="primary" onClick={onConnect} data-autofocus data-testid="welcome-ai-skip-connect">{t('welcome.aiSkip.connect')}</Button>
         </>
       )}>
-      <div className="space-y-2 text-sm text-muted" data-testid="welcome-ai-skip">
-        <p>{t('welcome.aiSkip.body')}</p>
-        <p>{t('welcome.aiSkip.later')}</p>
-      </div>
+      <p className="text-sm text-muted" data-testid="welcome-ai-skip">{t('welcome.aiSkip.body')}</p>
     </Modal>
   )
 }

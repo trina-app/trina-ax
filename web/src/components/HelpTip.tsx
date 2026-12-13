@@ -5,15 +5,18 @@
 //
 // - A mouse resting on it or keyboard focus shows `text` in the shared Tooltip (components/Tooltip.tsx).
 // - A press (a tap on a phone, where the Tooltip never shows, a click, Enter or Space) opens the same words in a bubble
-//   under it; a press anywhere else, Esc, a scroll or leaving it closes it again.
+//   under it (above only when there is no room below), so it never covers the heading; a press anywhere else, Esc, a scroll or leaving it closes it again.
 // - Screen readers: `label` is its name and `text` its description (aria-describedby on words kept in the page, hidden),
-//   so the words are read without opening anything.
+//   so the words are read without opening anything, and only once (the Tooltip does not describe it again).
 // - 44 px to tap on a phone; on a computer it is a 28 px circle.
 import clsx from 'clsx'
 import { CircleHelp } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { placeTip, Tooltip } from './Tooltip'
+import { Tooltip } from './Tooltip'
+
+const GAP = 6
+const EDGE = 4
 
 export function HelpTip({ label, text, className, testId }: { label: string; text: string; className?: string; testId?: string }) {
   const id = useId()
@@ -28,8 +31,13 @@ export function HelpTip({ label, text, className, testId }: { label: string; tex
 
   useLayoutEffect(() => {
     if (!open || !button.current || !bubble.current) return
-    const p = placeTip(button.current.getBoundingClientRect(), bubble.current.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight })
-    setPos({ top: p.top, left: p.left })
+    // under the (?), so it never covers the heading above it (a phone's tap); above only when there is no room below
+    const a = button.current.getBoundingClientRect()
+    const b = bubble.current.getBoundingClientRect()
+    const room = window.innerHeight - a.bottom - GAP - EDGE >= b.height
+    const top = room ? a.bottom + GAP : Math.max(EDGE, a.top - GAP - b.height)
+    const left = Math.max(EDGE, Math.min(a.left + a.width / 2 - b.width / 2, window.innerWidth - b.width - EDGE))
+    setPos({ top, left })
   }, [open])
 
   // while open: a press elsewhere, Esc and any scroll close it (Esc still goes on to the page, e.g. a dialog)
@@ -49,7 +57,7 @@ export function HelpTip({ label, text, className, testId }: { label: string; tex
 
   return (
     <>
-      <Tooltip label={text} description disabled={open}>
+      <Tooltip label={text} description describes={false} disabled={open}>
         <button
           ref={button}
           type="button"

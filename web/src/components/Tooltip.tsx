@@ -91,7 +91,7 @@ export function placeTip(anchor: { top: number; bottom: number; left: number; wi
   return { top, left, below }
 }
 
-export function Tooltip({ label, children, description = false, disabled = false, focusFrom }: { label: string; children: ReactElement; description?: boolean; disabled?: boolean; focusFrom?: RefObject<HTMLElement | null> }) {
+export function Tooltip({ label, children, description = false, disabled = false, focusFrom, describes: describesIn }: { label: string; children: ReactElement; description?: boolean; disabled?: boolean; focusFrom?: RefObject<HTMLElement | null>; describes?: boolean }) {
   const id = useId()
   const anchor = useRef<HTMLElement | null>(null)
   const tipRef = useRef<HTMLDivElement | null>(null)
@@ -176,7 +176,8 @@ export function Tooltip({ label, children, description = false, disabled = false
   if (!isValidElement(children)) return children
   const child = children as Child
   const p = child.props
-  const describes = !!label && (description || !p['aria-label']?.includes(label))
+  // `describes={false}`: the element is described by the same words already (HelpTip's hidden copy), so not twice
+  const describes = describesIn ?? (!!label && (description || !p['aria-label']?.includes(label)))
   const trigger = cloneElement(child, {
     ref: setRef,
     ...(describes && open ? { 'aria-describedby': [p['aria-describedby'], id].filter(Boolean).join(' ') } : {}),

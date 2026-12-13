@@ -6135,9 +6135,8 @@ export const en: Record<MessageKey, string> = {
   "welcome.ai.keysHelpLabel": "Where to get an API key",
   "welcome.teamFiles.hintLabel": "How to choose the folder",
   "welcome.aiSkip.title": "Skip connecting an AI?",
-  "welcome.aiSkip.body": "Until the team has an AI, {product} can't answer anyone who hasn't connected their own. Chats, scheduled tasks and questions from Slack get no answer, and the Company step waits. Chat between people, files and invites still work.",
-  "welcome.aiSkip.later": "You can connect one anytime from Home with Connect AI.",
-  "welcome.aiSkip.connect": "Connect now",
+  "welcome.aiSkip.body": "Without an AI, {product} can't answer chats, scheduled tasks or Slack questions, and the Company step waits. Chat between people, files and invites still work, and you can connect anytime from Home › Connect AI.",
+  "welcome.aiSkip.connect": "Go back and connect",
   "welcome.aiSkip.skip": "Skip anyway",
   "welcome.ai.other": "Other ways",
   // Home without AI: one line under the greeting (components/onboarding/ConnectAi.tsx NoAiCard, QA TC-5447)

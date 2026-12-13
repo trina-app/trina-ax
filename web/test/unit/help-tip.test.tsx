@@ -53,8 +53,12 @@ test('keyboard focus shows the words in the shared tooltip', async () => {
   media(true)
   const m = await mount(<HelpTip label="Help" text={TEXT} testId="h" />)
   try {
-    fire(m.get('h'), 'focusin')
+    const b = m.get('h')
+    const own = b.getAttribute('aria-describedby')
+    fire(b, 'focusin')
     await m.settle(10)
     expect(document.body.querySelector('[role="tooltip"]')?.textContent).toBe(TEXT)
+    // described once: by its own hidden copy, not by the tip as well
+    expect(b.getAttribute('aria-describedby')).toBe(own)
   } finally { await m.unmount() }
 })

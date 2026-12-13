@@ -6089,9 +6089,8 @@ export const ja: Record<MessageKey, string> = {
   "welcome.ai.keysHelpLabel": "APIキーの取得先",
   "welcome.teamFiles.hintLabel": "フォルダーの選び方",
   "welcome.aiSkip.title": "AIの接続をスキップしますか？",
-  "welcome.aiSkip.body": "チームにAIを接続するまで、自分のAIを接続した人以外は{product}から答えを受け取れません。チャット、予約タスク、Slackからの質問には答えが届かず、会社紹介も待ちになります。メンバー同士のチャット、ファイル、招待はそのまま使えます。",
-  "welcome.aiSkip.later": "あとでホームの「AIを接続する」からいつでも接続できます。",
-  "welcome.aiSkip.connect": "今すぐ接続する",
+  "welcome.aiSkip.body": "AIがないと、{product}はチャット、予約タスク、Slackからの質問に答えられず、会社紹介も待ちになります。メンバー同士のチャット、ファイル、招待はそのまま使え、ホーム › AIを接続するからいつでも接続できます。",
+  "welcome.aiSkip.connect": "戻って接続する",
   "welcome.aiSkip.skip": "スキップする",
   "welcome.ai.other": "ほかの方法",
   // Home without AI: one line under the greeting (components/onboarding/ConnectAi.tsx NoAiCard, QA TC-5447)

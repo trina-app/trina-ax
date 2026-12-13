@@ -62,4 +62,8 @@ keep a 44 px target without changing the button's height. e2e that looks for `we
   mode): chats are blocked with "Connect an AI first to send this", members see "Connect my AI" (a team allows its own
   connections by default), Skills, Team files, Tools and Invite work without AI, Company waits, the end screen and Home
   offer "Connect AI". Nothing got stuck.
+- Review round (A): "Skip anyway" on a phone goes on to the next step too (laterAi from the AI step's own address), not
+  out of the steps; the dialog says it in two sentences; its main button is "Go back and connect"; the (?) is described
+  once (Tooltip `describes={false}`); a skip asked while AI gets connected elsewhere is dropped; the tapped bubble opens
+  under the (?).
 - Way buttons carry `data-way`, so tests count the ways without the (?) button.
