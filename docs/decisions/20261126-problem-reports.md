@@ -14,7 +14,7 @@ to the hosting service.
   operators' own team, like the Sentry "🤖 Trina Alert" room, and Settings has an entry point too.
 - **Rule: two entry points, one sheet.** "문제 신고" in Settings › About under the version line, and 👎 under a finished AI
   answer. No account-menu item, no 👍. The sheet: one box "무엇이 불편했나요?", one line on who reads it ("Trina AX
-  개발팀(포텐랩)이 읽어요"; on a self-installed server also that it leaves the server), from 👎 one tick "이 답변과 질문
+  개발팀이 읽어요"; on a self-installed server also that it leaves the server), from 👎 one tick "이 답변과 질문
   함께 보내기" with a preview, Send, "받았어요".
 - **Rule: an allow-list, not a filter.** By default a report holds the person's words, the client kind, version and OS
   family, the server version and run kind, the engine and its pinned version, the locale, the kind of screen (a fixed
