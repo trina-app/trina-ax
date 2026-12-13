@@ -22,6 +22,10 @@ export interface Scenario {
   team: AppTeam | null
   freeLeft: boolean
   waitlist: boolean
+  /** a console before "How did you hear" (trina-cloud #259): POST /teams refuses a body with heardFrom (400) */
+  noHeardFrom: boolean
+  /** every POST /teams body, in order */
+  creates: Record<string, unknown>[]
   /** POST /teams answers this error instead of making the team (once, or `sticky`) */
   createError: { code: string; status: number; fields?: Record<string, string>; sticky?: boolean } | null
   /** POST /teams/:id/owner-claim answers this error */
@@ -60,7 +64,7 @@ export async function startFakeConsole() {
   let mailSeq = 0
   const log: { method: string; path: string; body: unknown; auth: string | null; cookie: string | null }[] = []
   let polls = 0
-  const sc: Scenario = { old: false, email: 'owner@example.com', owner: 'google', team: null, freeLeft: true, waitlist: false, createError: null, claimError: null, provisionPolls: 1, expireOnPoll: false, resumeError: null, emailCodeExpired: false, emailMfa: null, provisionError: null, retries: [], meFirst: [] }
+  const sc: Scenario = { old: false, email: 'owner@example.com', owner: 'google', team: null, freeLeft: true, waitlist: false, createError: null, noHeardFrom: false, creates: [], claimError: null, provisionPolls: 1, expireOnPoll: false, resumeError: null, emailCodeExpired: false, emailMfa: null, provisionError: null, retries: [], meFirst: [] }
   const claims = new Set<string>()
   const setups: { claim: string; password: string | null }[] = []
 
@@ -145,6 +149,8 @@ export async function startFakeConsole() {
     }
     if (p === '/api/app/v1/teams' && req.method === 'POST') {
       if (tok.store) return fail(res, 403, 'forbidden')
+      sc.creates.push(body as Record<string, unknown>)
+      if (sc.noHeardFrom && body && typeof body === 'object' && 'heardFrom' in body) return fail(res, 400, 'invalid_request')
       const c = parseAppCreateTeam(body)
       if (!c) return fail(res, 400, 'invalid_request')
       if (sc.createError) {
@@ -287,7 +293,7 @@ else fetch('/api/setup/console/preview', { method: 'POST', headers: { 'content-t
     /** the codes "mailed" so far (newest last) */
     sent,
     reset() {
-      Object.assign(sc, { old: false, email: 'owner@example.com', owner: 'google', team: null, freeLeft: true, waitlist: false, createError: null, claimError: null, provisionPolls: 1, expireOnPoll: false, resumeError: null, emailCodeExpired: false, emailMfa: null, provisionError: null, retries: [], meFirst: [] })
+      Object.assign(sc, { old: false, email: 'owner@example.com', owner: 'google', team: null, freeLeft: true, waitlist: false, createError: null, noHeardFrom: false, creates: [], claimError: null, provisionPolls: 1, expireOnPoll: false, resumeError: null, emailCodeExpired: false, emailMfa: null, provisionError: null, retries: [], meFirst: [] })
       log.length = 0
       sent.length = 0
       mails.clear()

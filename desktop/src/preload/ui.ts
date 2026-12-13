@@ -38,7 +38,8 @@ contextBridge.exposeInMainWorld('mycelUi', {
     verifyMfa: (code: string) => ipcRenderer.send('ui:create-verify-mfa', String(code)),
     otherEmail: () => ipcRenderer.send('ui:create-other-email'),
     cancel: () => ipcRenderer.send('ui:create-cancel'),
-    submit: (name: string, slug: string, agreedAt: number) => ipcRenderer.send('ui:create-submit', String(name), String(slug), Number(agreedAt)),
+    submit: (name: string, slug: string, agreedAt: number, heardFrom: { answer: string; other?: string } | null) =>
+      ipcRenderer.send('ui:create-submit', String(name), String(slug), Number(agreedAt), heardFrom ? { answer: String(heardFrom.answer), other: heardFrom.other === undefined ? undefined : String(heardFrom.other).slice(0, 400) } : null),
     act: (kind: string) => ipcRenderer.send('ui:create-act', String(kind)),
   },
   hostbar: {
