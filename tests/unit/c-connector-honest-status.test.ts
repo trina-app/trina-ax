@@ -59,7 +59,7 @@ class AiPm {
         const token = /^Bearer (.+)$/.exec(auth)?.[1] ?? ''
         const ok = token === PAT && !this.revoked.has(token)
         const json = (status: number, v: unknown, headers: Record<string, string> = {}) => ({ status, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(v) })
-        if (u.pathname === '/api/cli/me') return ok ? json(200, { name: 'Dion', workspace: 'Potenlab' }) : json(401, { error: 'invalid token' })
+        if (u.pathname === '/api/cli/me') return ok ? json(200, { name: 'Dion', workspace: 'Trina' }) : json(401, { error: 'invalid token' })
         if (u.pathname === '/api/cli/expired') return json(403, { error: 'invalid_token' }, { 'www-authenticate': 'Bearer error="invalid_token"' })
         if (u.pathname === '/api/cli/admin-only') return json(403, { error: 'forbidden', message: 'admins only' })
         // the base: a PAT that is wrong is refused, else the web app's answer (a 404 page, a 500, or nothing in time)

@@ -1,4 +1,4 @@
-// A page that shows almost no text without its scripts (a client-rendered site, the owner's potenlab.dev in the company
+// A page that shows almost no text without its scripts (a client-rendered company site, as in the company
 // profile draft): what web_fetch adds (tools/page-data.ts: the markup's meta, JSON-LD and embedded data; the sitemap's
 // likely pages) and the page drawn by its scripts in the locked-down browser (tools/page-render.ts), whose every request
 // goes through web_fetch's address guard.
@@ -13,7 +13,7 @@ import { WORK } from '../lib/env'
 
 setDefaultTimeout(60_000)
 
-/** A Vite single-page app's shell, as potenlab.dev serves it: the title, the head's meta and JSON-LD, an empty root. */
+/** A Vite single-page app's shell, as such a site serves it: the title, the head's meta and JSON-LD, an empty root. */
 const VITE_SHELL = `<!DOCTYPE html><html lang="ko"><head>
 <script>(function(){ var host = window.location.hostname; })();</script>
 <meta charset="UTF-8" /><title>Acme | Quiet desk fans</title>
