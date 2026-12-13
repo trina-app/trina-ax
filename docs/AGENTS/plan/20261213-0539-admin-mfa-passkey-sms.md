@@ -218,21 +218,31 @@ runs in the renderer with the right origin.
 The #1103 method stays (the sealed number in `mfa_sms`, last 4 shown, Activity notices, "a confirmed number counts as
 a method", removal rules). What changes is who sends and checks the code:
 
-- **Google sends and checks it.** The team page opens the hosting service's page
-  `https://account.trina.app/phone-check` in an iframe (Firebase authorized domains are exact host names, so team
-  hosts cannot run Firebase themselves). The iframe URL carries a **ticket** the team server signs with its tenant key
-  (team origin, session hash, 5-minute expiry; the signed channel #1103 already uses). The page runs Google's phone
-  verification (invisible reCAPTCHA, the person's language, a country picker limited to the allowed countries plus
-  "Other country"), then `postMessage`s Google's ID token to exactly that team origin.
-- **The team server verifies the token itself** (no Firebase SDK, no call to the hosting service): RS256 signature
-  with Google's `securetoken` public keys, `aud`/`iss` = the phone-check project (from the `available` answer's new
-  `phoneCheck` field), `exp`, `auth_time` within 3 minutes and after this sign-in started the check,
-  `firebase.sign_in_provider` = `phone`, and `phone_number` equal to the person's stored number (step-up) or the number
-  being added (enrolment). Each token is used once (`sub` + `auth_time` kept 1 hour).
+- **Google sends and checks it, through the hosting service's page** (details and the security reasoning in the
+  trina-cloud plan §4). The team page opens `https://account.trina.app/phone-check?for=<team host>` in an iframe
+  (Firebase authorized domains are host names, so team hosts cannot run Firebase themselves). After load it sends a
+  **ticket** by `postMessage` (never in the URL): signed by the team server with its tenant key (the channel #1103
+  already uses), naming the team origin, a random nonce, the sign-in's hash and a 5-minute expiry. The page runs
+  Google's phone verification (invisible reCAPTCHA, the person's language, a picker of the allowed countries plus
+  "Other country"); Google sends only what the hosting service's `beforeSmsSent` function allows.
+- **The hosting service verifies Google's token once** (so a token leaked on one team cannot be replayed on another
+  team or the console) and keeps the result under the ticket's nonce. The page `postMessage`s only "done" to the
+  ticket's origin; the team page checks `event.origin === 'https://account.trina.app'` and `event.source`, and tells
+  its server. The team server fetches the result over its signed channel (`POST /api/sms/v1/phone-check-result
+  { nonce }`), checks the nonce is one it issued to this sign-in, compares the keyed number hash with the person's
+  stored number (step-up) or the number being added (enrolment), and deletes the ticket.
+- **Opening the frame:** today the team app's CSP has `frame-src 'self'; child-src 'self'`
+  (`server/src/routes/web-static.ts`) and the desktop app's `guardAppView` blocks subframes of other origins
+  (`desktop/src/main/security.ts`, `will-frame-navigate`). PR 3b allows `https://account.trina.app` and Google's
+  reCAPTCHA hosts (`https://www.google.com/recaptcha/`, `https://www.gstatic.com/recaptcha/`) as subframes only, in
+  both, plus the phone app's WebView navigation rules, with a packaged desktop e2e. Hosted teams on a custom domain (if
+  any) work the same: `for` names their host.
 - **Removed:** the team server's own code (`crypto.randomInt`, hash, `mfa_sms_codes` rows) and the
   `POST /api/sms/v1/send` call; `SMS_KR_MOBILE` goes (Google and the allow list decide which numbers work). The
-  protocol change is additive: `available` gains `phoneCheck: { url, projectId }` (MIT contract, vendored to the
-  hosting service); an older hosting service without it means texts are paused.
+  protocol change is additive and merges here first (MIT contract, then vendored by trina-cloud PR 4): `available`
+  gains `phoneCheck: { url }`, and a new `phone-check-result` call; an older hosting service without them means
+  texts are paused. The team server caches `available` for 10 minutes (was one hour).
+- A text check, like an authenticator code, trusts the device; a recovery code never does (unchanged).
 - Shown with equal weight to the passkey. The NIST "restricted authenticator" note stays, one short line in Settings.
 - Our own limits stay for the honest path (per person 1 check a minute, 5 an hour, 10 a day; failed checks share the
   step-up locks). The real spend and toll-fraud guards are on Google's side and the hosting service's (region allow
@@ -303,14 +313,14 @@ The existing rows stay (`audit_log`, `server/src/admin/audit.ts`): `auth.mfa_ver
 | 1 | This plan + the decision file `docs/decisions/20261213-admin-mfa-passkey-sms.md` (supersedes the two 12-07 decisions for hosted servers and "passkeys never") | docs | 0.5 h (this PR) | none |
 | 2 | **Gate back on hosted** (behind a build flag until PRs 3 and 4 are merged; 2–4 ship in one release, so hosted admins never meet the old authenticator-first card). Hosted always on; restore the "administrative interface" tags, the owner set-up window and member view from 0.39.0 (revert parts of #1214 and #1228, keep the 12-07 Welcome fixes); `exempt-ai` tag; contract walk test; signup → Welcome → AI → Admin test with no prompt until Admin | server, shared, web | 1 day | 1 |
 | 3 | **New first card.** Passkey/SMS equal buttons, "Other ways", order rules, shared-computer box; SMS first where no passkey; text and i18n | web, 6 languages | 1 day | 2 (can start in parallel behind a flag) |
-| 3b | **Text check through Google**: the phone-check iframe and its signed ticket, token verification on the team server, `available.phoneCheck`, remove the own-code send path and `SMS_KR_MOBILE`, the "can't text this number yet" message, six languages | server, shared, web | 1 day | 3, trina-cloud PR 4 |
+| 3b | **Text check through Google**: contract (`available.phoneCheck`, `phone-check-result`; merges before trina-cloud PR 4), the iframe with `for` + ticket by postMessage, origin checks, the result fetch and number-hash compare, CSP `frame-src` and desktop `guardAppView` / phone WebView rules for account.trina.app and reCAPTCHA (subframes only, packaged desktop e2e), remove the own-code send path and `SMS_KR_MOBILE`, the "can't text this number yet" message, six languages | server, shared, web, desktop, mobile | 1.5 days | 3 |
 | 4 | **Passkey on the server and web.** Migration, `@simplewebauthn/server`, register/assert endpoints (`method` tagged), device binding, Settings list (name, last used, remove), audit | server, shared, web | 1.5 days | 2 |
 | 5 | **Desktop.** `app.configureWebAuthn()` in `whenReady`; `hardenAppSession` (`desktop/src/main/security.ts`) must not block WebAuthn for the team origin; Mac entitlement, signed-build check on Mac, Windows QA PC, Linux falls back to SMS | desktop | 0.5–1 day (incl. real runs) | 4 |
 | 6 | **Phone app.** Native passkey module + WebView bridge; team server serves AASA and assetlinks; app entitlement; store build | mobile, server | 2 days + store review | 4 |
 | 7 | **Docs and CASA.** `docs/CASA-ADMIN-MFA.md`, `docs/MFA-RESET.md`, `changes/admin-mfa-passkey-sms.md` (`docs/CONNECTIONS.md` "Google and two-step" is updated in PR 2, the PR that changes the surface) | docs | 0.5 day | 2–5 |
 
 PR 2 + 3 + 4 + 5 + 7 are enough for CASA (web and desktop). PR 6 may follow; until then the phone app uses SMS or the
-authenticator, which already works there. Total about 9–11 developer days plus review (review fix: real runs on Mac,
+authenticator, which already works there. Total about 10–12 developer days plus review (review fix: real runs on Mac,
 Windows and Linux, the Mac entitlement and the phone work take longer than the code), with the trina-cloud PRs in
 parallel. CASA needs only PRs 1–5 and 7 (about 6 days).
 
@@ -328,11 +338,13 @@ self-installs that use a Trina broker (section 2).
 
 - **Prompt coming back during sign-up.** Covered by the set-up window, the `exempt-ai` tag and a test that walks a new
   owner from sign-up through the Welcome and the AI connection with zero `step_up_required`.
-- **Same 30 days everywhere.** The console no longer re-asks after 10 minutes (owner, 2026-12-13); one check on a
-  device covers every admin action on the team server and the console for 30 days (trina-cloud plan §1, with the
-  CASA 2.4.1 argument).
-- **More countries = more toll-fraud surface.** Google's region allow list, reCAPTCHA SMS defense, App Check and the
-  50 USD budget kill switch guard it (trina-cloud plan §5); the team server's per-person limits stay.
+- **Same 30 days everywhere.** The console no longer re-asks after 10 minutes (owner, 2026-12-13); the same rule
+  on both: one check on a device covers that place's admin settings for 30 days. They are separate cookies on separate
+  hosts, so the team server and the console each ask once per device (trina-cloud plan §1, with the CASA 2.4.1
+  argument).
+- **More countries = more toll-fraud surface.** Google sends only what the hosting service's `beforeSmsSent` function
+  allows (a live intent from our page, under the caps); plus the region allow list, reCAPTCHA SMS defense and the 50
+  USD budget kill switch (trina-cloud plan §4–5).
 - **Google holds the numbers briefly.** Each check makes a Firebase user for the number; the hosting service deletes
   them daily. The privacy text names Google as processor for numbers (trina-cloud PR 6).
 - **Trust on first use.** Whoever has an admin's password before the admin set up a method can add their own passkey
@@ -345,8 +357,8 @@ self-installs that use a Trina broker (section 2).
   browser still works on the web.
 - **Migration number** collides easily: check `server/migrations/` on `dev` right before PR 4.
 - **Old phone apps** with no bridge: they never see the passkey button; they keep SMS/authenticator.
-- **Rollback:** the hosted step-up is the CASA claim, so turning it off is an owner decision; the hosted emergency
-  switch exists for an outage only.
+- **Rollback:** the hosted step-up is the CASA claim, so turning it off is an owner decision and a patch release (no
+  hosted off switch, section 2).
 
 ## Tests
 
@@ -357,8 +369,8 @@ self-installs that use a Trina broker (section 2).
 - Security suite: `tests/security/step-up-*.test.ts` gains passkey cases; challenge reuse; another team's credential.
 - Web unit: the first card's order (passkey support × SMS on/off × app kind), Linux and phone-app fallbacks.
 - Web e2e: Chrome virtual authenticator (CDP `WebAuthn.addVirtualAuthenticator`) for set-up and step-up; the text check with
-  Firebase test phone numbers (fictional, fixed codes, never in production) and unit tests of the token check (wrong
-  `aud`/`iss`, old `auth_time`, wrong number, reused token, foreign ticket); a new owner's sign-up and Welcome with no
+  Firebase test phone numbers (fictional, fixed codes, never in production) and unit tests of the result check (nonce not
+  issued to this sign-in, wrong number hash, reused nonce, foreign origin in postMessage); a new owner's sign-up and Welcome with no
   prompt.
 - Desktop e2e on Mac, Windows (QA PC) and Linux: the card, the passkey sheet (Mac/Windows, by hand once), SMS fallback.
 - `bun run typecheck`, `bun run check:i18n`, `bun run check:docs`, `bun run check:prepush`.
