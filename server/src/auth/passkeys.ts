@@ -24,11 +24,17 @@
 import crypto from 'node:crypto'
 import net from 'node:net'
 import type { Database } from 'bun:sqlite'
-import {
-  generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse,
-  type AuthenticationResponseJSON, type AuthenticatorTransport, type PublicKeyCredentialCreationOptionsJSON,
-  type PublicKeyCredentialRequestOptionsJSON, type RegistrationResponseJSON,
+import type {
+  AuthenticationResponseJSON, AuthenticatorTransport, PublicKeyCredentialCreationOptionsJSON,
+  PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON,
 } from '@simplewebauthn/server'
+
+/** The WebAuthn library, loaded on first use. Its certificate code (@peculiar/x509, tsyringe) needs the Reflect
+ * metadata polyfill before it is evaluated, which a bundle (scripts/build-bundle.ts) does not guarantee for a static
+ * import: the polyfill goes first here, and nothing else (the account CLI, a server that never sees a passkey) loads
+ * either. */
+let lib: Promise<typeof import('@simplewebauthn/server')> | null = null
+const webauthn = () => (lib ??= import('reflect-metadata').then(() => import('@simplewebauthn/server')))
 
 /** a challenge is good this long */
 export const PASSKEY_CHALLENGE_MS = 5 * 60_000
@@ -119,7 +125,7 @@ export async function startPasskeyRegistration(db: Database, o: { userId: string
   const mine = passkeysOf(db, o.userId)
   if (mine.length >= PASSKEYS_MAX) return null
   const challenge = newChallenge(db, { ...o, purpose: 'register' })
-  return generateRegistrationOptions({
+  return (await webauthn()).generateRegistrationOptions({
     rpName: o.rpName.slice(0, 64) || o.page.rpId, rpID: o.page.rpId,
     userName: o.userName.slice(0, 64), userDisplayName: o.displayName.slice(0, 64), userID: Buffer.from(userHandleOf(db, o.userId), 'base64url'),
     challenge: Buffer.from(challenge, 'base64url'), timeout: PASSKEY_CHALLENGE_MS, attestationType: 'none',
@@ -160,7 +166,7 @@ export async function finishPasskeyRegistration(db: Database, o: { userId: strin
   if (!ch) return { result: 'failed' }
   let info
   try {
-    const v = await verifyRegistrationResponse({
+    const v = await (await webauthn()).verifyRegistrationResponse({
       response: o.response, expectedChallenge: ch.challenge, expectedOrigin: ch.origin, expectedRPID: ch.rp_id,
       requireUserPresence: true, requireUserVerification: true, supportedAlgorithmIDs: PASSKEY_ALGORITHMS,
     })
@@ -189,7 +195,7 @@ export async function startPasskeyCheck(db: Database, o: { userId: string; sessi
   const here = passkeysOf(db, o.userId).filter((r) => r.rp_id === o.page.rpId && !r.suspect_at)
   if (!here.length) return null
   const challenge = newChallenge(db, { ...o, purpose: 'assert' })
-  return generateAuthenticationOptions({
+  return (await webauthn()).generateAuthenticationOptions({
     rpID: o.page.rpId, challenge: Buffer.from(challenge, 'base64url'), timeout: PASSKEY_CHALLENGE_MS, userVerification: 'required',
     allowCredentials: here.map((r) => ({ id: r.credential_id, transports: transportsOf(r) })),
   })
@@ -213,7 +219,7 @@ export async function finishPasskeyCheck(db: Database, o: { userId: string; sess
   let info
   try {
     // counter 0 to the library: the counter is checked below, so a cloned key is told apart from a wrong answer
-    const v = await verifyAuthenticationResponse({
+    const v = await (await webauthn()).verifyAuthenticationResponse({
       response: o.response, expectedChallenge: ch.challenge, expectedOrigin: ch.origin, expectedRPID: ch.rp_id, requireUserVerification: true,
       credential: { id: row.credential_id, publicKey: Buffer.from(row.public_key, 'base64url'), counter: 0, transports: transportsOf(row) },
     })
