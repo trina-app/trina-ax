@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 17:40
 - Branch: `fix/engine-hash-size-bound`
-- Status: in progress
+- Status: done (PR open)
 - Where: native/cmd/mycel-ctl (engines.go). Why: a denial of service on root's update found in review (since #1475).
 - Version impact: patch: a security fix in `mycel-ctl update`'s engine checks; nothing new to do, nothing removed.
 
@@ -43,3 +43,10 @@ hashes a run, all under `root/.update.lock`. Every update, security updates incl
 - `run-go.sh -run Engine` in the Linux container with zstd, the full `./...`; typecheck; check:prepush.
 
 ## Result
+
+Built as planned. `engineFileSum` takes the pinned size and fstats the open file before reading; `sumExact` hashes at
+most size+1 bytes and wants exactly size then EOF; its three callers pass `l.Size`; the Go check of the fetched file in
+root's work folder (`bundle.HashFile` before) does the same. Tests: `TestEngineHugeSparseFileIsNotHashed` (a 1 TiB
+sparse file at the pin's folder: rejected in milliseconds, the run fetches and installs the engine),
+`TestSumExactIsBounded` (an endless reader: at most 7 bytes read for a 6-byte pin). `tidyStaged` (#1479) is not on dev
+yet: its listing is left for a later change if wanted.
