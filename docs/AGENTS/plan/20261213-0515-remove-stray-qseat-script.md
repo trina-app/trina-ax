@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 05:15
 - Branch: `chore/remove-stray-qseat-script`
-- Status: in progress
+- Status: done
 - Where: `web/`. Why: a one-off local screenshot script was committed by mistake on 2026-11-13 (b329aa6222) (see
   docs/REPOSITORY-RULES.md)
 - Version impact: none, the file is not built, imported or run by anything in the repo
@@ -36,4 +36,4 @@ None: no import, script or CI job uses the file. No user-visible change, so no `
 
 ## Result
 
-Filled in at the end.
+Deleted `web/qseat-ui.mjs`; nothing referenced it. As planned.
