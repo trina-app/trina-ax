@@ -46,7 +46,7 @@ Out:
 ```
 Before                                          After
 Connected apps        [Search] [+ Add custom]   Connectors            [Search] [+ Add custom]*
-From Potenlab                        Manage     Your connectors
+From the team                        Manage     Your connectors
  Higgsfield [Run without asking]                 [■] Google Drive               Connected
   The service did not answer…  Off for you ▾     [■] Higgsfield  Team      Needs attention
 Connected                                        [■] Notion      Team              Connect
