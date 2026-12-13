@@ -6071,6 +6071,12 @@ export const zh: Record<MessageKey, string> = {
   "welcome.ai.keys": "使用 API 密钥连接",
   "teamLink.preparing": "正在生成邀请消息…",
   "welcome.ai.keysHelp": "在 console.anthropic.com（Claude）或 platform.openai.com（ChatGPT）获取密钥。用多少就向该公司付多少。",
+  "welcome.ai.keysHelpLabel": "在哪里获取 API 密钥",
+  "welcome.teamFiles.hintLabel": "如何选择文件夹",
+  "welcome.aiSkip.title": "跳过连接 AI？",
+  "welcome.aiSkip.body": "没有 AI，{product} 无法回答聊天、定时任务和 Slack 里的问题，关于公司这一步也要等着。成员之间聊天、文件和邀请照常可用，随时可以在主页 › 连接 AI 里连接。",
+  "welcome.aiSkip.connect": "返回并连接",
+  "welcome.aiSkip.skip": "仍然跳过",
   "welcome.ai.other": "其他方式",
   // Home without AI: one line under the greeting (components/onboarding/ConnectAi.tsx NoAiCard, QA TC-5447)
   "home.noAi.connect": "连接 AI 后即可开始。",

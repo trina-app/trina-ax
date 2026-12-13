@@ -13,7 +13,7 @@
 // logic here. When the dialog is done, GET /api/me/ai-access is asked again: every "no AI" place reads that store, so
 // they all move on together; a connection saved that cannot answer yet says so.
 import clsx from 'clsx'
-import { Fragment, lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import type { CredentialKind } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
 import { confirmSharedSubscriptions } from '../../lib/sharedSubscriptions'
@@ -21,6 +21,7 @@ import { useLocale, useT, type MessageKey } from '../../i18n'
 import { useAiAccess } from '../../store/aiAccess'
 import { toast } from '../../store/ui'
 import { useMe } from '../../store/session'
+import { HelpTip } from '../HelpTip'
 import { Button, ErrorNote, Modal, Skeleton } from '../ui'
 
 // the dialog comes with Admin's page: loaded when it is first opened, not with Home
@@ -146,13 +147,14 @@ export function ConnectAiPanel({ disabled, onConnected }: { disabled?: boolean; 
           {shown.length > 0 && (
             <div className="flex flex-col gap-2 sm:max-w-sm" data-testid="welcome-ai-ways">
               {shown.map((w) => (
-                <Fragment key={w.id}>
-                  <Button variant="secondary" className="w-full" busy={checking === w.id} disabled={disabled || checking !== null} onClick={() => choose(w)} data-testid={`welcome-ai-${w.id}`}>
-                    <span className="min-w-0 flex-1 truncate text-left">{t(w.label)}</span>
+                <div key={w.id} className="relative">
+                  <Button variant="secondary" className="w-full" busy={checking === w.id} disabled={disabled || checking !== null} onClick={() => choose(w)} data-way={w.id} data-testid={`welcome-ai-${w.id}`}>
+                    <span className={clsx('min-w-0 flex-1 truncate text-left', w.id === 'keys' && 'pr-7 max-md:pr-9')}>{t(w.label)}</span>
                   </Button>
-                  {/* where a key comes from, for someone who never made one (launch walk s14/s15) */}
-                  {w.id === 'keys' && <p className="-mt-1 mb-1 px-1 text-xs leading-5 text-muted" data-testid="welcome-ai-keys-help">{t('welcome.ai.keysHelp')}</p>}
-                </Fragment>
+                  {/* where a key comes from, for someone who never made one (launch walk s14/s15): behind a (?) on the
+                      button's right edge, not a paragraph under it (owner 12-13: "지저분해 보이잖아") */}
+                  {w.id === 'keys' && <HelpTip label={t('welcome.ai.keysHelpLabel')} text={t('welcome.ai.keysHelp')} className="absolute top-1/2 right-1 -translate-y-1/2 max-md:right-0" testId="welcome-ai-keys-help" />}
+                </div>
               ))}
             </div>
           )}

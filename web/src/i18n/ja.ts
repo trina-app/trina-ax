@@ -6086,6 +6086,12 @@ export const ja: Record<MessageKey, string> = {
   "welcome.ai.keys": "APIキーで接続",
   "teamLink.preparing": "招待メッセージを作成中…",
   "welcome.ai.keysHelp": "キーは console.anthropic.com（Claude）か platform.openai.com（ChatGPT）で取得します。使った分をその会社に支払います。",
+  "welcome.ai.keysHelpLabel": "APIキーの取得先",
+  "welcome.teamFiles.hintLabel": "フォルダーの選び方",
+  "welcome.aiSkip.title": "AIの接続をスキップしますか？",
+  "welcome.aiSkip.body": "AIがないと、{product}はチャット、予約タスク、Slackからの質問に答えられず、会社紹介も待ちになります。メンバー同士のチャット、ファイル、招待はそのまま使え、ホーム › AIを接続するからいつでも接続できます。",
+  "welcome.aiSkip.connect": "戻って接続する",
+  "welcome.aiSkip.skip": "スキップする",
   "welcome.ai.other": "ほかの方法",
   // Home without AI: one line under the greeting (components/onboarding/ConnectAi.tsx NoAiCard, QA TC-5447)
   "home.noAi.connect": "AIを接続すると、すぐに始められます。",

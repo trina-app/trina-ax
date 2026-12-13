@@ -105,7 +105,14 @@ test('F1 → F2 → F3 (the AI\'s picks ticked, personal apart, nothing of it se
   const step = page.getByTestId('welcome-team-files')
   await expect(step.getByRole('heading', { name: '팀이 같이 볼 회사 문서를 찾아 드릴까요?' })).toBeVisible()
   await expect(page.getByTestId('welcome-team-files-pick')).toHaveText('폴더 고르기')
-  await expect(page.getByTestId('welcome-team-files-hint')).toContainText('그 안의 회사 폴더를 골라 주세요')
+  // the hint sits behind a (?) beside the button (owner 12-13): its words are the icon's description, and a press shows them
+  const hint = page.getByTestId('welcome-team-files-hint')
+  await expect(hint).toHaveAccessibleName('폴더 고르는 법')
+  await expect(hint).toHaveAccessibleDescription(/그 안의 회사 폴더를 골라 주세요/)
+  await hint.click()
+  await expect(page.getByTestId('welcome-team-files-hint-text')).toContainText('그 안의 회사 폴더를 골라 주세요')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('welcome-team-files-hint-text')).toHaveCount(0)
   await expect(page.getByTestId('welcome-team-files-pick-files')).toHaveText('파일 직접 올리기')
   await expect(page.getByTestId('welcome-later')).toBeVisible()
   // the files go to 전사 공유 (shared/, docs/DECISIONS.md "Team folder basics"): everyone in Acme sees them
