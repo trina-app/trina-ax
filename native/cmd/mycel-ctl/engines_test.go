@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -944,5 +945,103 @@ func TestFlipEngineOwnsTheLink(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(d, ".current-update")); err == nil {
 		t.Fatal("the temporary link stays")
+	}
+}
+
+// The server account owns app/engines: a huge sparse file where root hashes (current/<name>, <sha12>/<name>, the
+// staged folder) is rejected by its size before any byte is read, so an update is not stalled for hours.
+func TestEngineHugeSparseFileIsNotHashed(t *testing.T) {
+	old, neu := fakeELF("claude 2.1.305"), fakeELF("claude 2.1.333")
+	r := newEngineRig(t, old, false)
+	dir := filepath.Join(r.tb.base, "app/engines/claude")
+	sha := sum256(neu)[:12]
+	must(t, os.MkdirAll(filepath.Join(dir, sha), 0o750))
+	f, err := os.Create(filepath.Join(dir, sha, "claude"))
+	must(t, err)
+	if err := f.Truncate(1 << 40); err != nil { // 1 TiB, sparse
+		f.Close()
+		t.Skipf("no sparse 1 TiB file here: %v", err)
+	}
+	f.Close()
+	nfd, err := unix.Open(dir, engDirFlags, 0)
+	must(t, err)
+	start := time.Now()
+	got := engineFileSum(nfd, sha, "claude", int64(len(neu)))
+	unix.Close(nfd)
+	if got != "" || time.Since(start) > time.Second {
+		t.Fatalf("%q after %v", got, time.Since(start))
+	}
+	// a whole run: the sparse folder is not the pin, the engine is fetched and put in its place
+	r.fetch = func(l engineLock, out string) error { return os.WriteFile(out, neu, 0o600) }
+	r.version = func(string) string { return "2.1.333" }
+	arch := r.archiveOf(t, "0.2.0", map[string]string{engineLockFile: engineLockJSON("2.1.333", neu, "", nil)})
+	start = time.Now()
+	if code, res := r.update(t, "--bundle", arch); code != 0 || !res.AppUpdated {
+		t.Fatalf("%d %+v", code, res)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "current", "claude")); string(b) != string(neu) || time.Since(start) > 30*time.Second {
+		t.Fatalf("current %q after %v", b, time.Since(start))
+	}
+}
+
+// sumExact reads no more than size+1 bytes: a file that grows after its size was checked (an endless reader here) is
+// rejected without being read to its end; a short one too
+func TestSumExactIsBounded(t *testing.T) {
+	b := []byte("engine")
+	if sumExact(bytes.NewReader(b), int64(len(b))) != sum256(b) {
+		t.Fatal("the exact file")
+	}
+	r := &countingReader{}
+	if sumExact(r, 6) != "" || r.n > 7 {
+		t.Fatalf("a growing file: read %d bytes", r.n)
+	}
+	if sumExact(bytes.NewReader(b), 7) != "" || sumExact(bytes.NewReader(b), 0) != "" {
+		t.Fatal("a short file or no size")
+	}
+}
+
+// countingReader: endless bytes, counted
+type countingReader struct{ n int64 }
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 'x'
+	}
+	c.n += int64(len(p))
+	return len(p), nil
+}
+
+// tidyStaged reads at most engineTidyMax names per run (the folder is the server account's): the rest waits for a
+// later run
+func TestTidyStagedIsBounded(t *testing.T) {
+	d := t.TempDir()
+	for i := 0; i < 20; i++ {
+		must(t, os.Mkdir(filepath.Join(d, fmt.Sprintf(".stage-%012x", i)), 0o750))
+	}
+	prev := engineTidyMax
+	engineTidyMax = 5
+	t.Cleanup(func() { engineTidyMax = prev })
+	nfd, err := unix.Open(d, engDirFlags, 0)
+	must(t, err)
+	defer unix.Close(nfd)
+	count := func() (stage, aside int) {
+		ents, _ := os.ReadDir(d)
+		for _, e := range ents {
+			if strings.HasPrefix(e.Name(), ".stage-") {
+				stage++
+			} else if strings.HasPrefix(e.Name(), ".prune-") {
+				aside++
+			}
+		}
+		return
+	}
+	tidyStaged(nfd, "")
+	if st, as := count(); st != 15 || as != 5 {
+		t.Fatalf("staged %d aside %d", st, as)
+	}
+	engineTidyMax = 4096
+	tidyStaged(nfd, "")
+	if st, as := count(); st != 0 || as != 20 {
+		t.Fatalf("staged %d aside %d", st, as)
 	}
 }
