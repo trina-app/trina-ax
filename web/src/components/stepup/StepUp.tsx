@@ -210,6 +210,9 @@ function Setup({ s, userId, hosted, pick, onPick }: { s: StepUpState; userId: st
   const inBrowser = canGoogleCheck()
   const [more, setMore] = useState(false)
   const [refused, setRefused] = useState(false)
+  // a refused number brings the card back: focus moves to its first way (the alert says why)
+  const card = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (refused && !pick) card.current?.querySelector<HTMLButtonElement>('button[data-testid^="step-up-card-"]')?.focus() }, [refused, pick])
   const back = (
     <div className="border-t border-line pt-3">
       <FlowLink icon={<ArrowLeft size={15} aria-hidden />} label={t('stepUp.setup.otherWay')} onClick={() => { google.cancel(); onPick(null) }} testId="step-up-setup-back" />
@@ -244,23 +247,25 @@ function Setup({ s, userId, hosted, pick, onPick }: { s: StepUpState; userId: st
   const { buttons, other } = firstWays({ passkey: false, sms: !!s.smsAvailable, smsRefused: refused })
   const label: Record<FirstWay, string> = { passkey: t('stepUp.card.passkey'), sms: t('stepUp.card.sms'), app: t('stepUp.card.app') }
   const icon: Record<FirstWay, ReactNode> = { passkey: <Fingerprint size={18} aria-hidden />, sms: <MessageSquare size={18} aria-hidden />, app: <Smartphone size={18} aria-hidden /> }
+  // the passkey button is offered only from PR 4 (plan), which wires it here
   const go = (w: FirstWay) => { if (w !== 'passkey') onPick(w) }
+  const rows = other.includes('app') || s.googleLinked || other.includes('sms')
   return (
-    <div className="space-y-4" data-testid="step-up-card" data-buttons={buttons.join(' ')}>
+    <div ref={card} className="space-y-4" data-testid="step-up-card" data-buttons={buttons.join(' ')}>
       {refused && <p role="alert" className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" data-testid="step-up-card-cant-text">{t('stepUp.card.cantText')}</p>}
       <div className={clsx('grid gap-2', buttons.length > 1 && 'sm:grid-cols-2')}>
         {buttons.map((w) => (
           <Button key={w} variant={buttons.length === 1 ? 'primary' : 'secondary'} className="min-h-12 w-full gap-2" onClick={() => go(w)} data-testid={`step-up-card-${w}`}>
-            {icon[w]} {label[w]}
+            {icon[w]}{label[w]}
           </Button>
         ))}
       </div>
-      <div>
-        <button type="button" aria-expanded={more} onClick={() => setMore((x) => !x)} className="inline-flex min-h-10 items-center gap-1 rounded-lg px-1 text-sm text-muted underline-offset-2 transition hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent max-md:min-h-11" data-testid="step-up-card-other-ways">
+      {rows && <div>
+        <button type="button" aria-expanded={more} aria-controls="step-up-other-ways" onClick={() => setMore((x) => !x)} className="inline-flex min-h-10 items-center gap-1 rounded-lg px-1 text-sm text-muted underline-offset-2 transition hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent max-md:min-h-11" data-testid="step-up-card-other-ways">
           {t('stepUp.card.otherWays')} <ChevronRight size={14} aria-hidden className={clsx('transition', more && 'rotate-90')} />
         </button>
         {more && (
-          <ul className="mt-2 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface" data-testid="step-up-setup-methods">
+          <ul id="step-up-other-ways" className="mt-2 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface" data-testid="step-up-setup-methods">
             {other.includes('app') && <MethodRow icon={<Smartphone aria-hidden />} name={t('settings.twoStep.app')} desc={t('stepUp.setup.appDesc')} onClick={() => onPick('app')} testId="step-up-setup-use-app" />}
             {s.googleLinked && (
               <MethodRow icon={<ShieldCheck aria-hidden />} name={t('settings.twoStep.google')} disabled={!inBrowser}
@@ -273,7 +278,7 @@ function Setup({ s, userId, hosted, pick, onPick }: { s: StepUpState; userId: st
             )}
           </ul>
         )}
-      </div>
+      </div>}
     </div>
   )
 }

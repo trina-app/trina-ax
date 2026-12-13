@@ -425,3 +425,5 @@ Build notes so far:
   code" or the authenticator app as buttons and "Other ways"; the "can't text this number" card with the app first. The
   passkey button is wired in the order rule but offered only once PR 4 brings the server's passkeys. No flag: the card
   shows only where the step-up is on.
+  The can't-text line says "Use one of the ways below, or try another number" (texts stay under "Other ways" after a
+  refusal); PR 4 wires the passkey button and may name the passkey there.

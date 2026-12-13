@@ -159,8 +159,8 @@ describe('the first-time card (firstWays)', () => {
     expect(firstWays({ passkey: false, sms: true })).toEqual({ buttons: ['sms'], other: ['app'] })
     expect(firstWays({ passkey: false, sms: false })).toEqual({ buttons: ['app'], other: ['sms'] })
   })
-  test('a number that cannot be texted (+86, refused): the authenticator app first, then the passkey; no texts offered', () => {
-    expect(firstWays({ passkey: true, sms: true, smsRefused: true })).toEqual({ buttons: ['app', 'passkey'], other: [] })
-    expect(firstWays({ passkey: false, sms: true, smsRefused: true })).toEqual({ buttons: ['app'], other: [] })
+  test('a number that cannot be texted (+86, refused): the authenticator app first, then the passkey; texts under Other ways to try another number', () => {
+    expect(firstWays({ passkey: true, sms: true, smsRefused: true })).toEqual({ buttons: ['app', 'passkey'], other: ['sms'] })
+    expect(firstWays({ passkey: false, sms: true, smsRefused: true })).toEqual({ buttons: ['app'], other: ['sms'] })
   })
 })

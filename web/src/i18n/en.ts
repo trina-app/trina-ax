@@ -527,7 +527,7 @@ export const en: Record<MessageKey, string> = {
   "stepUp.card.sms": "Text me a code",
   "stepUp.card.app": "Use an authenticator app",
   "stepUp.card.otherWays": "Other ways",
-  "stepUp.card.cantText": "We can't text this number yet. Use one of the ways below instead.",
+  "stepUp.card.cantText": "We can't text this number yet. Use one of the ways below, or try another number.",
   "stepUp.setup.appDesc": "A 6-digit code from an app like Google Authenticator.",
   "stepUp.setup.smsNotYet": "Not available on this team yet.",
   "stepUp.setup.prev": "Previous step",

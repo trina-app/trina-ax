@@ -527,7 +527,7 @@ export const ko = {
   "stepUp.card.sms": "문자로 받기",
   "stepUp.card.app": "인증 앱 사용",
   "stepUp.card.otherWays": "다른 방법",
-  "stepUp.card.cantText": "이 번호로는 아직 문자를 보낼 수 없어요. 아래 다른 방법을 써 주세요.",
+  "stepUp.card.cantText": "이 번호로는 아직 문자를 보낼 수 없어요. 아래 다른 방법을 쓰거나 다른 번호로 해 보세요.",
   "stepUp.setup.appDesc": "Google Authenticator 같은 앱에 뜨는 6자리 숫자로 확인해요.",
   "stepUp.setup.smsNotYet": "아직 이 팀에서는 쓸 수 없어요.",
   "stepUp.setup.prev": "이전 단계",

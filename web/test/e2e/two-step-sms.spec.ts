@@ -189,7 +189,7 @@ test('first-time setup on a hosted team whose texts are not on yet: the row unde
   await expect(page.getByTestId('step-up-google')).toBeVisible()
 })
 
-test('first-time setup: a number the hosting service will not text brings the card back with the authenticator app first', async ({ page }) => {
+test('first-time setup: a number the hosting service will not text brings the card back with the authenticator app first, texts still under Other ways', async ({ page }) => {
   await reset(page, { teamLocale: 'en', usersFollowTeam: true })
   await meWithStepUp(page, () => stepUp())
   await page.route(/\/api\/me\/mfa\/sms\/enrol$/, (r) => r.fulfill({ status: 422, json: { error: { code: 'validation', message: 'refused', params: { reason: 'refused_number' } } } }))
@@ -201,8 +201,11 @@ test('first-time setup: a number the hosting service will not text brings the ca
   await page.getByTestId('sms-send').click()
   await expect(page.getByTestId('step-up-card-cant-text')).toHaveText(t['stepUp.card.cantText'])
   await expect(page.getByTestId('step-up-card')).toHaveAttribute('data-buttons', 'app')
+  await expect(page.getByTestId('step-up-card-app')).toBeFocused()
+  // texts stay under "Other ways", to try another number
   await page.getByTestId('step-up-card-other-ways').click()
-  await expect(page.getByTestId('step-up-setup-use-sms')).toHaveCount(0)
+  await expect(page.getByTestId('step-up-setup-use-sms')).not.toHaveAttribute('aria-disabled', 'true')
+  await expect(page.getByTestId('step-up-setup-use-app')).toHaveCount(0)
   await page.getByTestId('step-up-card-app').click()
   await expect(page.getByTestId('step-up-setup-app-steps')).toBeVisible()
 })
