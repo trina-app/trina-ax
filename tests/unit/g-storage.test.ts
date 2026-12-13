@@ -430,6 +430,9 @@ describe('a plan that allows less than its disk (storageMiB)', () => {
     expect(storageRoom(0)!.ok).toBe(true)
     expect(since()).toBeNull()
     expect(storageState()).toEqual({ writesRefused: false, graceEndsAt: null })
+    // what people see is the real disk then, not the software over 2.5 GB ("almost full" on a new team)
+    expect(shownView(snapshotOf(s)).totalBytes).toBe(TOTAL)
+    expect(shownLevel(snapshotOf(s))).toBe('ok')
   })
   test('over at the plan\'s 2.5 GB of team data, not at 2.0 GB (no real-disk reserve off the plan); 7 days of grace', () => {
     setPlanForTests(free(2560))

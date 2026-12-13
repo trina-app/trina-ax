@@ -4379,7 +4379,7 @@ export const en: Record<MessageKey, string> = {
   "storage.askConfirm": "Ask",
   "storage.askFailed": "Couldn't send. Try again.",
   'storage.measured': 'Measured {date}',
-  'storage.planDisk': '{gb} GB disk',
+  'storage.planDisk': '{gb} GB storage',
   'plan.title': 'Plan',
   'plan.concurrency': 'up to {max, plural, one {# answer} other {# answers}} at the same time',
   'plan.members': '{used} of {max, plural, one {# member} other {# members}}',

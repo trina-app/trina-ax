@@ -201,11 +201,13 @@ function viewOf(real: Snapshot, total: number): Snapshot {
   return { totalBytes: total, usedBytes: used, freeBytes: Math.min(real.freeBytes, Math.max(0, total - used)), percent: total > 0 ? Math.min(100, Math.round((used / total) * 1000) / 10) : 0 }
 }
 
-/** The view people see (the storage card, the control plane's figure): with a plan, the team's data of the plan's bytes
- * (a plan not smaller than the disk too); without a plan the real disk, as planView. */
+/** The view people see (the storage card, the control plane's figure): with a plan and a measurement of the team's
+ * data, the team's data of the plan's bytes (a plan not smaller than the disk too); without a plan, or before the first
+ * measurement (statfs then counts the software, which on a plan well under the disk read as almost full), the real disk,
+ * as planView. */
 export function shownView(real: Snapshot): Snapshot {
   const plan = planStorageBytes()
-  return plan === null ? planView(real) : viewOf(real, plan)
+  return plan === null || teamDataMark() === null ? planView(real) : viewOf(real, plan)
 }
 
 /** The worse level of the view and the real disk: a disk filled by something the plan does not count still warns. */

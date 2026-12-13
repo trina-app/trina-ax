@@ -4377,7 +4377,7 @@ export const id: Record<MessageKey, string> = {
   "storage.askConfirm": "Minta",
   "storage.askFailed": "Tidak bisa mengirim. Coba lagi.",
   'storage.measured': 'Diukur {date}',
-  'storage.planDisk': 'Disk {gb} GB',
+  'storage.planDisk': 'Penyimpanan {gb} GB',
   'plan.title': 'Paket',
   'plan.concurrency': 'hingga {max} jawaban bersamaan',
   'plan.members': '{used} dari {max} anggota',

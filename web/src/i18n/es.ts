@@ -4335,7 +4335,7 @@ export const es: Record<MessageKey, string> = {
   "storage.askConfirm": "Pedir",
   "storage.askFailed": "No se pudo enviar. Vuelva a intentarlo.",
   'storage.measured': "Medido el {date}",
-  'storage.planDisk': "Disco de {gb} GB",
+  'storage.planDisk': "{gb} GB de almacenamiento",
   'plan.title': "Plan",
   'plan.concurrency': "hasta {max, plural, one {# respuesta simultánea} other {# respuestas simultáneas}}",
   'plan.members': "{used} de {max, plural, one {# miembro} other {# miembros}}",

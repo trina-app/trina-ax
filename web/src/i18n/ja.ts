@@ -4335,7 +4335,7 @@ export const ja: Record<MessageKey, string> = {
   "storage.askConfirm": "依頼する",
   "storage.askFailed": "送信できませんでした。もう一度お試しください。",
   'storage.measured': "計測日時 {date}",
-  'storage.planDisk': "{gb} GBディスク",
+  'storage.planDisk': "{gb} GBストレージ",
   'plan.title': "プラン",
   'plan.concurrency': "同時に最大{max, plural, one {#件の回答} other {#件の回答}}",
   'plan.members': "{max, plural, one {#人中} other {#人中}}{used}人",
