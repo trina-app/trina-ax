@@ -4,11 +4,11 @@
 import { describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { offersPasskey, PASSKEY_CAPABILITY, validConfig } from '../../mobile/src/protocol'
+import { IOS_WEBCREDENTIALS_LIVE, offersPasskey, PASSKEY_CAPABILITY, validConfig } from '../../mobile/src/protocol'
 
 const ROOT = path.join(import.meta.dir, '../..')
 const read = (f: string) => fs.readFileSync(path.join(ROOT, f), 'utf8')
-const ios = (origin: string, osVersion: string | number = '17.4', teamDomain: string | null = 'trina.app') => offersPasskey({ platform: 'ios', osVersion, webAuthn: false, origin, teamDomain })
+const ios = (origin: string, osVersion: string | number = '17.4', teamDomain: string | null = 'trina.app', iosLive = true) => offersPasskey({ platform: 'ios', osVersion, webAuthn: false, origin, teamDomain, iosLive })
 const android = (origin: string, webAuthn = true) => offersPasskey({ platform: 'android', osVersion: 34, webAuthn, origin, teamDomain: 'trina.app' })
 
 describe('offersPasskey', () => {
@@ -24,6 +24,14 @@ describe('offersPasskey', () => {
     expect(ios('https://a.b.trina.app')).toBe(false)
     expect(ios('https://eviltrina.app')).toBe(false)
     expect(ios('https://acme.trina.app', '17', null)).toBe(false)
+  })
+  test('iPhone: not before the root apple-app-site-association lists the app under webcredentials (IOS_WEBCREDENTIALS_LIVE)', () => {
+    expect(ios('https://acme.trina.app', '17.4', 'trina.app', false)).toBe(false)
+    // as built: off until the Worker upload and the store build that turns it on (STORE-SUBMISSION.md)
+    expect(offersPasskey({ platform: 'ios', osVersion: '17.4', webAuthn: false, origin: 'https://acme.trina.app', teamDomain: 'trina.app' })).toBe(IOS_WEBCREDENTIALS_LIVE)
+    expect(IOS_WEBCREDENTIALS_LIVE).toBe(false)
+    // Android has no such switch
+    expect(offersPasskey({ platform: 'android', osVersion: 34, webAuthn: true, origin: 'https://acme.trina.app', teamDomain: 'trina.app', iosLive: false })).toBe(true)
   })
   test('Android: where the WebView can answer for the app, any https team host', () => {
     expect(android('https://acme.trina.app')).toBe(true)
@@ -57,6 +65,8 @@ describe('the app', () => {
     // never the browser mode (that one is for apps Google lists as browsers)
     expect(kt).not.toContain('WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER')
     expect(kt).toContain('mapOf("on" to on, "turnedOn" to turnedOn)')
+    // the review: it says it turns on every WebView of the activity
+    expect(kt).toContain('applies to EVERY WebView in the activity')
     expect(JSON.parse(read('mobile/modules/web-passkey/expo-module.config.json'))).toEqual({ platforms: ['android'], android: { modules: ['app.trina.webpasskey.WebPasskeyModule'] } })
     expect(read('mobile/modules/web-passkey/android/build.gradle')).toMatch(/androidx\.webkit:webkit:1\.(1[2-9]|[2-9]\d)/)
   })

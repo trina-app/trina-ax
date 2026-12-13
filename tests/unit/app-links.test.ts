@@ -83,6 +83,20 @@ describe('served by every team server', () => {
   })
 })
 
+describe('no WebAuthn related origins', () => {
+  let h: Harness
+  beforeAll(async () => { h = await harness('app-links-webauthn') })
+  afterAll(() => h.close())
+  test('/.well-known/webauthn is a 404 (never the web app\'s page), so no other origin may use this host as its passkey relying party', async () => {
+    for (const via of ['relay', 'direct'] as const) {
+      const r = await h.fetch('/.well-known/webauthn', { via, redirect: 'manual' })
+      expect(r.status).toBe(404)
+      expect(r.headers.get('content-type')).not.toContain('json')
+      expect(r.headers.get('content-type')).not.toContain('html')
+    }
+  })
+})
+
 describe("Apple's Smart App Banner on the join pages", () => {
   const TOKEN = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde'
   const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'

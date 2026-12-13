@@ -5,6 +5,10 @@
 // the answer's origin is then the app's (android:apk-key-hash:...), which the team server accepts for our own
 // certificates only (server/src/auth/passkeys.ts). The app shows one WebView, the team's page (src/protocol.ts lets no
 // other origin be the top-level page), so every WebView of the activity is turned on.
+// NOTE: enable() applies to EVERY WebView in the activity, not only the team page's. That is right only while the app
+// has no other WebView: a future WebView (a help page, an embedded site) must not live in this activity, or must be
+// excluded here. The rp id check is the WebView's own: a page can ask only for its own host's passkeys (SecurityError
+// otherwise, before any sheet; walked on the Android test phone, server/src/auth/passkeys.ts).
 package app.trina.webpasskey
 
 import android.view.View

@@ -111,16 +111,23 @@ export const SHARE_KEEP_MS = 30 * 60_000
  * hosts of the app's `webcredentials:` entitlement, the hosted team domain only. An app without it: the page offers no
  * passkey and opens on the next way (a text message, the authenticator app). */
 export const PASSKEY_CAPABILITY = 'passkey-v1'
+/** The iPhone offers passkey-v1 only once trina.app's root apple-app-site-association (the Worker that answers for
+ * `webcredentials:*.trina.app`) lists the app under `webcredentials` and Apple's CDN serves it: before that, iOS
+ * refuses every passkey in the WebView and the person would meet a button that always fails. Turned on in the store
+ * build that follows that upload (STORE-SUBMISSION.md "Passkeys in the app", the order there). Android needs no switch:
+ * each team host's own assetlinks.json decides. */
+export const IOS_WEBCREDENTIALS_LIVE: boolean = false
 /** Whether this app offers passkey-v1 to the team at `origin`. iPhone: iOS 16 or later, and a team on the hosted domain
  * (the entitlement names `*.<teamDomain>`; a self-installed team's own domain cannot be listed). Android: the WebView
  * can do WebAuthn for the app (the module said so); any https team host, as its own assetlinks.json decides. Never an
- * address (an IP is no relying party) or plain http. */
-export function offersPasskey(o: { platform: 'ios' | 'android'; osVersion: string | number; webAuthn: boolean; origin: string; teamDomain: string | null | undefined }): boolean {
+ * address (an IP is no relying party) or plain http. iPhone: not before IOS_WEBCREDENTIALS_LIVE. */
+export function offersPasskey(o: { platform: 'ios' | 'android'; osVersion: string | number; webAuthn: boolean; origin: string; teamDomain: string | null | undefined; iosLive?: boolean }): boolean {
   let u: URL
   try { u = new URL(o.origin) } catch { return false }
   const host = u.hostname.toLowerCase()
   if (u.protocol !== 'https:' || !host.includes('.') || /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.startsWith('[')) return false
   if (o.platform === 'android') return o.webAuthn
+  if (!(o.iosLive ?? IOS_WEBCREDENTIALS_LIVE)) return false
   const major = Number.parseInt(String(o.osVersion), 10)
   const domain = o.teamDomain?.toLowerCase()
   return Number.isFinite(major) && major >= 16 && !!domain && host.endsWith(`.${domain}`) && !host.slice(0, -domain.length - 1).includes('.')

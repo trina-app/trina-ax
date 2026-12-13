@@ -24,6 +24,11 @@
 //   (shared/src/app-links.ts androidAppOrigins, the certificates the team's assetlinks.json names) are accepted next to
 //   the page's; the rp id, the challenge (this sign-in, this page) and the rest are checked as for the page. The
 //   iPhone's WKWebView answers with the page's origin.
+//   That origin names no page, so the rp id must be the asking page's host: the WebView enforces that itself (a page
+//   asking for another host's rp id gets SecurityError before any system sheet; walked on the Android test phone,
+//   2026-12-14, team A's page asking get and create for team B's host, both serving our assetlinks). Chromium would
+//   still accept another host listed in the rp's /.well-known/webauthn (Related Origin Requests), so the team server
+//   answers 404 there (routes/app-links.ts): no other team's page can ever borrow this team's rp id.
 // - Removing a passkey, mfa-reset, becoming a member and deleting the account remove the person's rows.
 // A leaf of auth/mfa.ts (it imports nothing from there).
 import crypto from 'node:crypto'

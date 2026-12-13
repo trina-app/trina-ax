@@ -526,3 +526,10 @@ Build notes so far:
   a build signed with the Apple team; the simulator cannot check Apple's CDN). After merge: upload the trina.app root
   Worker again with the new `apple-app-site-association` (`webcredentials`) and `assetlinks.json` (`get_login_creds`);
   a store build (Android and iPhone) is needed for people to get it.
+  Review follow-up (2026-12-14): Android app mode labels the answer with the app's origin, not the page's, so the rp id
+  must be the asking page's own host. The WebView enforces that: on the test phone, team A's page (one tunnel host)
+  calling `navigator.credentials.get` and `.create` with team B's host as rp id (another QA copy on another tunnel host,
+  both serving our assetlinks) failed with `SecurityError` within a second, before any system sheet. Chromium's message
+  names the one way around it, the rp's `/.well-known/webauthn` (Related Origin Requests), so team servers now answer
+  404 there. The iPhone does not offer `passkey-v1` until `IOS_WEBCREDENTIALS_LIVE` (`mobile/src/protocol.ts`) is
+  turned on after the root Worker upload (`mobile/STORE-SUBMISSION.md`, the order there).

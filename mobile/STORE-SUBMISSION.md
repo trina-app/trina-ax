@@ -47,7 +47,15 @@ What the owner provides or decides before each store step. Engineering steps and
 - **iPhone**: the app also declares `webcredentials:*.trina.app` (the same Associated Domains capability; no new App
   ID setting). The `apple-app-site-association` of every team server, and the copy on `trina.app` (the Worker that
   answers for the wildcard: upload it again when `shared/src/app-links.ts` changes), lists the app under
-  `webcredentials.apps`. iOS 16 or later; the page uses its own WebAuthn in WKWebView.
+  `webcredentials.apps`. iOS 16 or later; the page uses its own WebAuthn in WKWebView. The app does not offer it until
+  `IOS_WEBCREDENTIALS_LIVE` (`src/protocol.ts`) is true. Turn it on in this order, never the other way round (an app
+  that offers it before the root file lists it shows a passkey button that always fails):
+  1. Upload the `trina.app` root Worker again with `appleAppSiteAssociation()` from `shared/src/app-links.ts` (it must
+     contain `webcredentials.apps` with `YWW96288YY.app.trina.ax`), keeping the Worker's other routes.
+  2. Check what Apple's CDN serves: `curl -s https://app-site-association.cdn-apple.com/a/v1/trina.app` lists the app
+     under `webcredentials` (the CDN can take a day to refresh).
+  3. Set `IOS_WEBCREDENTIALS_LIVE = true`, then build and upload the iPhone app. On a TestFlight phone: Admin on a
+     hosted test team shows "Use a passkey" and Face ID's sheet names the team.
 - **Android**: `modules/web-passkey` turns WebAuthn on for the WebView (androidx.webkit). Credential Manager checks the
   team host's own `assetlinks.json` for `delegate_permission/common.get_login_creds` with the certificate that signs
   the installed app, and the team server accepts that certificate's `android:apk-key-hash:` origin. A build signed with
