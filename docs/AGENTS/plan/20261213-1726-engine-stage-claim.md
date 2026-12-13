@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 17:26
 - Branch: `fix/engine-stage-claim`
-- Status: in progress
+- Status: done (PR open)
 - Where: native/cmd/mycel-ctl (engines.go). Why: a race between prune.ts and `mycel-ctl update` found in the review of #1476.
 - Version impact: patch: a fix in how `mycel-ctl update` reuses a staged engine; nothing new to do, nothing removed.
 
@@ -46,3 +46,10 @@ program after root hashed it, and root then promotes an empty folder to `<sha12>
 `run-go.sh -run Engine` in the Linux container with zstd, the full `./...`; bun `g-prune`; typecheck; check:prepush.
 
 ## Result
+
+Built as planned. `stagedName` is `.stage-<sha12>`; `claimStaged` renames an old `.prune-<sha12>` to it
+(RENAME_NOREPLACE) and only then hashes it, putting aside one whose program is not the pin; `tidyStaged` puts aside the
+staged folders of other pins (and the pin's own once it is in place); `swapEngine` puts the damaged folder aside after
+the exchange. The touch is gone. prune.ts is unchanged (a g-prune test pins that it leaves `.stage-<sha12>`). Tests:
+`TestEngineStagedClaimBeforePrune` (prune removes by the old path after the claim: nothing lost, no second fetch),
+`TestEngineStagedEmptiedByPruneIsNotPromoted`, `TestEngineStagedFoldersAreTidied`.

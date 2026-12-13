@@ -224,6 +224,18 @@ describe('what is removed, and how', () => {
     expect(r.left).toContainEqual({ path: 'engines/claude/bbbbbbbbbbbb', why: 'pinned by version 6.2.0 (kept for a roll-back)' })
   })
 
+  test('engines: root\'s staged folder (.stage-<sha12>) is never removed, however old', async () => {
+    // mycel-ctl update stages a fetched engine there and claims it by a rename before reading it (engines.go stagedName)
+    const app = await install({ versions: ['6.3.0'], current: '6.3.0' })
+    const e = path.join(app, 'engines', 'claude')
+    for (const n of ['c'.repeat(12), '.stage-' + 'd'.repeat(12)]) { fs.mkdirSync(path.join(e, n), { recursive: true }); fs.writeFileSync(path.join(e, n, 'claude'), 'engine') }
+    fs.symlinkSync('c'.repeat(12), path.join(e, 'current'))
+    const r = await prune(app)
+    expect(r.errors).toEqual([])
+    expect(fs.existsSync(path.join(e, '.stage-' + 'd'.repeat(12), 'claude'))).toBe(true)
+    expect(r.left).toContainEqual({ path: `engines/claude/.stage-${'d'.repeat(12)}`, why: 'not an engine folder' })
+  })
+
   test('engines: Codex\'s folder is the program\'s hash (memberSha256), not its archive\'s (sha256)', async () => {
     const app = await install({ versions: ['6.2.0', '6.3.0'], current: '6.3.0', previous: '6.2.0' })
     const e = path.join(app, 'engines', 'codex')

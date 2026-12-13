@@ -69,13 +69,16 @@ var (
 	engineFetchTimeoutHosted = 8 * time.Minute
 	engineRetry              = time.Hour
 
-	engineURLRe     = regexp.MustCompile(`^https://[A-Za-z0-9./_+%-]+$`) // install-linux.sh / engines.sh download
-	engineSHARe     = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	engineSHA12Re   = regexp.MustCompile(`^[0-9a-f]{12}$`)
-	engineStagedRe  = regexp.MustCompile(`^\.prune-[0-9a-f]{12}$`) // stagedName (prune.ts's TRASH pattern)
-	engineVerRe     = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
-	engineMemberRe  = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._-]*$`) // never an option to tar
-	engineCatalogRe = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+	engineURLRe    = regexp.MustCompile(`^https://[A-Za-z0-9./_+%-]+$`) // install-linux.sh / engines.sh download
+	engineSHARe    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	engineSHA12Re  = regexp.MustCompile(`^[0-9a-f]{12}$`)
+	engineStagedRe = regexp.MustCompile(`^\.stage-[0-9a-f]{12}$`) // stagedName (prune.ts leaves it: "not an engine folder")
+
+	// engineAfterClaim: a test hook, between root's claim of a staged folder and its hash
+	engineAfterClaim func(name string)
+	engineVerRe      = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+	engineMemberRe   = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._-]*$`) // never an option to tar
+	engineCatalogRe  = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 )
 
 // engineLock is one engine's pin for this machine (engines.lock.json, linux-<arch>). Sha256 and Size are the
@@ -362,11 +365,13 @@ func settleEngine(nfd int, tmp, sha12, cur string) (exchange bool, err error) {
 	return false, unix.Fsync(nfd)
 }
 
-// swapEngine exchanges the checked folder tmp with the damaged sha12 that current names, in one rename: the damaged one
-// keeps tmp's name (prune.ts's TRASH pattern). A sha12 that is gone by now: a plain rename.
+// swapEngine exchanges the checked folder tmp with the damaged sha12 that current names, in one rename; the damaged one,
+// now under tmp's name, is renamed aside (prune.ts's TRASH pattern). A sha12 that is gone by now: a plain rename.
 func swapEngine(nfd int, tmp, sha12 string) error {
 	err := unix.Renameat2(nfd, tmp, nfd, sha12, unix.RENAME_EXCHANGE)
-	if errors.Is(err, unix.ENOENT) {
+	if err == nil {
+		_ = unix.Renameat(nfd, tmp, nfd, asideName())
+	} else if errors.Is(err, unix.ENOENT) {
 		var st unix.Stat_t
 		if unix.Fstatat(nfd, tmp, &st, unix.AT_SYMLINK_NOFOLLOW) == nil {
 			err = unix.Renameat(nfd, tmp, nfd, sha12)
@@ -428,25 +433,54 @@ func putCatalog(nfd int, sub, work string, b []byte, own account) error {
 	return unix.Fsync(sfd)
 }
 
-// stagedName: where a fetched engine waits before it is named <sha12>: .prune-<sha12>, prune.ts's TRASH pattern (removed
-// a day after it last changed unless settleEngine names it <sha12> or a later run uses it again and touches it). One
-// fixed name per pin, so a run that finds it there (an exchange that waits for a quiet moment, a refused version)
-// checks it and uses it again instead of fetching another copy.
-func stagedName(l engineLock) string { return ".prune-" + l.sha12() }
+// stagedName: where a fetched engine waits before it is named <sha12>: .stage-<sha12>, root's own name, which prune.ts
+// never removes (it lists it as "not an engine folder"). One fixed name per pin, so a run that finds it there (an
+// exchange that waits for a quiet moment, a refused version) checks it and uses it again instead of fetching another
+// copy; tidyStaged keeps it from piling up. (#1476 staged under .prune-<sha12>, prune's TRASH pattern, which prune
+// removes in place by path: claimStaged takes such a folder over by a rename before it is read.)
+func stagedName(l engineLock) string { return ".stage-" + l.sha12() }
 
-// touchEngineDir moves the folder's ctime to now (prune.ts's age rule reads mtime and ctime), opened without following
-// a link
-func touchEngineDir(nfd int, sub string) error {
-	sfd, err := unix.Openat(nfd, sub, engDirFlags, 0)
+// tidyStaged renames aside (prune.ts's TRASH pattern, removed a day later) every staged folder of this engine but keep
+// ("" for none)
+func tidyStaged(nfd int, keep string) {
+	dfd, err := unix.Openat(nfd, ".", engDirFlags, 0)
 	if err != nil {
-		return err
+		return
 	}
-	defer unix.Close(sfd)
+	f := os.NewFile(uintptr(dfd), "engines")
+	names, _ := f.Readdirnames(-1)
+	f.Close()
+	for _, n := range names {
+		if n != keep && engineStagedRe.MatchString(n) {
+			_ = unix.Renameat(nfd, n, nfd, asideName())
+		}
+	}
+}
+
+// claimStaged: the pin's staged folder, read only after it is root's: an old-style .prune-<sha12> is first renamed to
+// .stage-<sha12> (prune.ts removes TRASH folders in place, by path: once renamed, nothing of it is removed any more;
+// a rename that loses to prune finds nothing). Then the program is hashed without following a link. True: the folder
+// is there under stagedName and its program is the pin; a staged folder that is not is renamed aside.
+func claimStaged(nfd int, l engineLock) bool {
+	stage := stagedName(l)
 	var st unix.Stat_t
-	if err := unix.Fstat(sfd, &st); err != nil {
-		return err
+	if unix.Fstatat(nfd, stage, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
+		old := ".prune-" + l.sha12()
+		if unix.Fstatat(nfd, old, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+			return false
+		}
+		if unix.Renameat2(nfd, old, nfd, stage, unix.RENAME_NOREPLACE) != nil {
+			return false
+		}
 	}
-	return unix.Fchmod(sfd, st.Mode&0o7777)
+	if engineAfterClaim != nil {
+		engineAfterClaim(stage)
+	}
+	if engineFileSum(nfd, stage, l.Name) == l.Sha256 {
+		return true
+	}
+	_ = unix.Renameat(nfd, stage, nfd, asideName())
+	return false
 }
 
 // placeEngine moves the checked program (staged, in root's work folder) into app/engines/<name>/<stagedName>/<name>: a
@@ -757,8 +791,11 @@ func (u *updater) stageEngine(l engineLock, app, scriptDir string, own account) 
 		}
 		return ""
 	}
+	// staged folders of other pins go (one per engine at most stays: this pin's)
+	tidyStaged(nfd, stagedName(l))
 	cur := engineTarget(nfd)
 	if cur == l.sha12() && engineFileSum(nfd, cur, l.Name) == l.Sha256 {
+		tidyStaged(nfd, "")
 		if why := catalog(cur); why != "" {
 			return nil, why, "failed"
 		}
@@ -781,12 +818,9 @@ func (u *updater) stageEngine(l engineLock, app, scriptDir string, own account) 
 		return nil, "root has no " + engineScriptName + " to fetch it (root files older than this mycel-ctl): sudo mycel-ctl update installs them", "failed"
 	}
 	tmp := stagedName(l)
-	if engineFileSum(nfd, tmp, l.Name) == l.Sha256 {
-		// placed by an earlier run (an exchange waiting for a quiet moment, or a version it refused): checked again
-		// here, used again, and touched so that prune.ts keeps it while it waits
-		if err := touchEngineDir(nfd, tmp); err != nil {
-			return nil, "not installed, the server keeps its engine: " + err.Error(), "failed"
-		}
+	if claimStaged(nfd, l) {
+		// placed by an earlier run (an exchange waiting for a quiet moment, or a version it refused): claimed, checked
+		// again here and used again
 		if why := catalog(tmp); why != "" {
 			return nil, why, "failed"
 		}
