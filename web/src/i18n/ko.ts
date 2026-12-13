@@ -6731,6 +6731,8 @@ export const ko = {
   "welcome.next.tools": "다음: 팀이 쓸 도구",
   "welcome.brand.line": "저장하면 웹사이트 사진과 회사 소개 파일을 팀 브랜드 폴더에 넣어요",
   "welcome.brand.lineNoSite": "저장하면 회사 소개 파일을 팀 브랜드 폴더에 넣어요",
+  "welcome.brand.lineLogo": "저장하면 웹사이트 사진과 회사 소개 파일을 팀 브랜드 폴더에 넣고, 이 로고를 팀 로고로 써요",
+  "welcome.card.photos": "웹사이트 사진",
   "welcome.brand.failed": "사진과 회사 소개 파일을 팀 폴더에 넣지 못했어요 · 나중에 다시 시도해요",
   "welcome.tools.title": "팀이 쓸 도구",
   "welcome.tools.desc": "팀이 같이 쓸 도구는 여기서 한 번 연결하고, 각자 자기 계정으로 쓸 도구는 연결하도록 권해 두세요. 팀 연결은 관리자 › 연결한 서비스에서, 권하기는 커넥터의 각 도구 페이지에서 바꿀 수 있어요.",

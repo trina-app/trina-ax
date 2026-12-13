@@ -194,6 +194,11 @@ export const MISC_SPECS: Record<string, Spec> = {
   // the brand step: owner only; a body that cannot be valid (an empty path), so no folder or file is made
   welcomeBrand: { build: (c) => c.post('/api/onboarding/welcome/brand', { files: [''] }), scope: 'byLevel',
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: the brand step ran with an empty file path`) } },
+  // 회사 소개's company card: owner only; reads only what the owner's own reading kept (none here), so nothing to show
+  welcomeBrandPreview: { build: (c) => c.get('/api/onboarding/welcome/brand/preview'), scope: 'byLevel' },
+  // one stored picture by its number (never a path): none in this world, so 404 at best
+  welcomeBrandPicture: { build: (c) => c.get('/api/onboarding/welcome/brand/picture?n=1'), scope: 'byLevel',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a brand picture was served with no reading`) } },
   // one suggestion under an answer of the caller's own chat: alice's answer, for alice only (404 for anyone else)
   getResultSuggestion: { build: (c, w) => c.get(`/api/onboarding/suggestion?chatId=${w.ids.chatA}&messageId=${w.ids.assistantMsg}`), scope: 'own-alice' },
   // closing a suggestion: the caller's own (the body names nobody; one that names a person is refused)
