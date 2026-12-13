@@ -1,8 +1,8 @@
 // The team chat switch OFF, enforced by the server (docs/decisions/20261213-team-chat-switch.md,
-// server/src/admin/team-chat.ts): while `teamChat` is `hidden` every room and DM route refuses a general room or DM with
+// server/src/admin/team-chat.ts): while `teamChat` is `off` every room and DM route refuses a general room or DM with
 // 403 team_chat_off (a plain message), nobody makes a DM or a group chat, lists, search, 알림 and realtime leave them
 // out, an app's delivery is skipped (200), a guest link into one is refused; a project's own room works as before; ON
-// again brings everything back, nothing deleted. The setup window lets the owner switch it without a step-up.
+// again brings everything back, nothing deleted. A stored `hidden` (the 12-09 default) refuses nothing.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { uuidv7 } from '@mycel/shared/api'
 import { addMember, harness, withOwner, type Client, type Harness } from './a-lib'

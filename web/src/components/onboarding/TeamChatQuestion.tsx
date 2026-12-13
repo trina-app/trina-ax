@@ -2,8 +2,7 @@
 // 할까요?" with its hint and one switch, on the invite step (a computer and a phone: the invite step is on both). ON by
 // default (a new team starts `shown`, admin/team-chat.ts); a skip keeps what it is. A press saves at once (the team
 // setting `teamChat`, the same one Admin › Team settings › Team chat switches): off hides 대화 in every app and the
-// server refuses it; nothing is deleted. The owner's setup window lets this one setting through without a step-up
-// (routes/admin.ts updateSettings).
+// server refuses it (`off`); ON writes `shown`; nothing is deleted.
 import { useState } from 'react'
 import { API } from '@mycel/shared/api'
 import { api, errorText } from '../../lib/api'
