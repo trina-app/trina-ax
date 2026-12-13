@@ -15,6 +15,7 @@
 // limit still applies.
 import net from 'node:net'
 import type { AppConfig } from '../app-config'
+import { directAnswer } from './served-stream'
 
 /** 127.0.0.0/8 or ::1 (IPv4-mapped forms are already plain IPv4 here: main.ts peerIp) */
 export function isLoopback(ip: string | null | undefined): boolean {
@@ -91,8 +92,8 @@ export function endConnectionAfter(req: Request): void { endAfterAnswer.add(req)
 type DirectEnv = { ip: string | null; via: 'direct'; port: number; server: unknown; tunnel?: boolean; tailnet?: boolean; upgradeReq?: Request }
 type DirectServer = { requestIP(r: Request): { address: string } | null; port: number | undefined; timeout?(r: Request, seconds: number): void }
 
-/** Bun.serve's fetch for a direct listener: the socket peer and listener port, the tunnel URL (above), and the end of
- * the connection after an early refusal (endConnectionAfter).
+/** Bun.serve's fetch for a direct listener: the socket peer and listener port, the tunnel URL (above), the end of
+ * the connection after an early refusal (endConnectionAfter), and a route's own stream sent direct (served-stream.ts).
  * `o.tailnet`: this is the office Tailscale listener (main.ts): every request on it is marked tailnet, none is a
  * tunnel request (the tunnel arrives on the loopback app port only). */
 export function directFetch(
@@ -116,6 +117,7 @@ export function directFetch(
       } else res = await fetch(req, { ip: peer, via: 'direct', port, server })
     }
     if (endAfterAnswer.has(seen) || endAfterAnswer.has(req)) server.timeout?.(req, 1)
-    return res
+    // a route's own stream goes out direct (Bun 1.3.12 crash on a hang-up: http/served-stream.ts)
+    return directAnswer(seen === req ? [req] : [seen, req], res)
   }
 }
