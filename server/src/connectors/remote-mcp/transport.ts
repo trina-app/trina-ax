@@ -2,6 +2,7 @@ import { touchActivity } from '../../system/activity'
 import type { AppContext } from '../../context'
 import { readBoundedText } from '../../http/route'
 import { HttpError } from '../../http/errors'
+import { served } from '../../http/served-stream'
 import { HOSTED_ORIGINS, OAuthError, secret } from './policy'
 import { remoteOAuthOf, type Grant } from './oauth'
 import { remoteToolsOf } from './tools'
@@ -106,7 +107,7 @@ export async function mcpRequest(ctx: AppContext, request: Request, ip: string |
       if (typeof msg.params?.name !== 'string' || msg.params.name.length > 80) return json({ jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: 'Invalid params' } })
       if (BROWSER_TOOL_NAMES.has(msg.params.name)) {
         // a client that opens URL elicitations gets the answer as a stream: the ask's link first, then the result
-        if (remoteBrowserOf(ctx).urlElicitation(grant.id, session)) return browserStream(ctx, grant.id, msg.id, (elicit, signal) => remoteToolsOf(ctx).browser(token, msg.params.name, msg.params.arguments, signal, session, elicit), request.signal)
+        if (remoteBrowserOf(ctx).urlElicitation(grant.id, session)) return browserStream(ctx, grant.id, msg.id, (elicit, signal) => remoteToolsOf(ctx).browser(token, msg.params.name, msg.params.arguments, signal, session, elicit), request)
         return reply(await remoteToolsOf(ctx).browser(token, msg.params.name, msg.params.arguments, request.signal, session))
       }
       return reply(await remoteToolsOf(ctx).call(token, msg.params.name, msg.params.arguments, request.signal, session))
@@ -127,10 +128,10 @@ export const KEEPALIVE_MS = 15_000
  * `notifications/elicitation/complete` when the page decided, then the result. The client's answer to an elicitation
  * only says it showed the link: the person decides on the Trina page.
  */
-export function browserStream(ctx: AppContext, grantId: string, id: unknown, run: (elicit: Elicit, signal: AbortSignal) => Promise<BrowserOut>, outer: AbortSignal): Response {
+export function browserStream(ctx: AppContext, grantId: string, id: unknown, run: (elicit: Elicit, signal: AbortSignal) => Promise<BrowserOut>, request: Request): Response {
   const enc = new TextEncoder()
   const abort = new AbortController()
-  outer.addEventListener('abort', () => abort.abort(), { once: true })
+  request.signal.addEventListener('abort', () => abort.abort(), { once: true })
   const body = new ReadableStream<Uint8Array>({
     start(c) {
       let open = true
@@ -157,5 +158,7 @@ export function browserStream(ctx: AppContext, grantId: string, id: unknown, run
     },
     cancel() { abort.abort() },
   })
-  return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream', ...noStore, 'x-accel-buffering': 'no' } })
+  // sent by Bun.serve through a direct stream (an app that hung up as the result came crashed Bun 1.3.12:
+  // http/served-stream.ts)
+  return new Response(served(request, body), { status: 200, headers: { 'content-type': 'text/event-stream', ...noStore, 'x-accel-buffering': 'no' } })
 }

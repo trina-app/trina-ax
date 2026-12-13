@@ -27,6 +27,7 @@ import path from 'node:path'
 import type { Context } from 'hono'
 import type { AppEnv } from '../http/env'
 import type { AppContext } from '../context'
+import { served } from '../http/served-stream'
 import { contentDisposition, fileBody, parseRange, rangeStream, RANGE_MAX } from '../team-files/download'
 import { openChecked } from '../team-files/place'
 import { linuxOfferedIn, macOfferedIn, readIndex, SAFE_NAME } from '../office/desktop'
@@ -101,15 +102,15 @@ async function answer(req: Request, name: string, st: fs.Stats, give: () => numb
   }
   if (!range) {
     headers.set('Content-Length', String(size))
-    return new Response(head || size === 0 ? null : await fileBody(give(), 0, size, { relayed: via === 'relay', signal: req.signal }), { status: 200, headers })
+    return new Response(head || size === 0 ? null : served(req, await fileBody(give(), 0, size, { relayed: via === 'relay', signal: req.signal })), { status: 200, headers })
   }
   if (range.end === size - 1) {
     headers.set('Content-Range', `bytes ${range.start}-${range.end}/${size}`)
     headers.set('Content-Length', String(size - range.start))
-    return new Response(head ? null : await fileBody(give(), range.start, size, { relayed: via === 'relay', signal: req.signal }), { status: 206, headers })
+    return new Response(head ? null : served(req, await fileBody(give(), range.start, size, { relayed: via === 'relay', signal: req.signal })), { status: 206, headers })
   }
   const end = Math.min(range.end, range.start + RANGE_MAX - 1)
   headers.set('Content-Range', `bytes ${range.start}-${end}/${size}`)
   headers.set('Content-Length', String(end - range.start + 1))
-  return new Response(head ? null : rangeStream(give(), range.start, end), { status: 206, headers })
+  return new Response(head ? null : served(req, rangeStream(give(), range.start, end)), { status: 206, headers })
 }
