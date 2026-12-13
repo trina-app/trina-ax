@@ -199,7 +199,20 @@ func (u *updater) runningEngineLock() (string, map[string]engineLock, bool, erro
 	if json.Unmarshal(manRaw, &m) != nil || m.Format != 1 || m.Version != v {
 		return v, nil, false, fmt.Errorf("version %s: its manifest is not one of this version", v)
 	}
-	if err := bundle.VerifyManifestSig(dir, manRaw, bundle.Options{Keys: u.keys, AllowUnsigned: u.in.AllowUnsigned}); err != nil {
+	// the signature too is read without following a link or blocking, into root's own folder, and checked there
+	vdir := filepath.Join(u.work, "verify-"+v)
+	if err := os.MkdirAll(vdir, 0o700); err != nil {
+		return v, nil, false, err
+	}
+	defer os.RemoveAll(vdir)
+	if sig, err := readPlain(filepath.Join(dir, "manifest.sig"), 64<<10); err == nil {
+		if err := os.WriteFile(filepath.Join(vdir, "manifest.sig"), sig, 0o600); err != nil {
+			return v, nil, false, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return v, nil, false, fmt.Errorf("version %s: %v", v, err)
+	}
+	if err := bundle.VerifyManifestSig(vdir, manRaw, bundle.Options{Keys: u.keys, AllowUnsigned: u.in.AllowUnsigned}); err != nil {
 		return v, nil, false, fmt.Errorf("version %s: %v", v, err)
 	}
 	signed := func(rel string, b []byte) error {

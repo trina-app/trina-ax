@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 15:02
 - Branch: `feat/engine-swap-on-update`
-- Status: in progress
+- Status: done (PR open; root update code: needs a security review before the queue)
 - Where: `native/cmd/mycel-ctl/` (root side of the update), `scripts/linux/engines.sh` (new: the installer's engine
   download and checks, shared), `scripts/install-linux.sh`, `scripts/build-bundle.ts`, `server/src/system/prune.ts`.
   Why: a merged and released engine pin never reached a server that updates by itself (see docs/REPOSITORY-RULES.md).
@@ -107,4 +107,20 @@ engine; the kept folder is used again; version mismatch self vs hosted), `tests/
 
 ## Result
 
-(filled in at the end)
+Built as planned, with these details:
+- `engines.sh` moved the installer's `elf_arch`, `download`, `from_cache` and `engine_version` unchanged (the size check
+  reads `wc -c` instead of GNU `stat -c %s`, so the Go test runs the real script on any host), plus `engine_fetch` (the
+  body of `fetch_engines`). `install-linux.sh` sources the kit's copy (a repair from an installed version older than
+  it takes the copy of its own kit) and installs it as `root/engines.sh`.
+- Root reads the lock of the version that runs (and its catalog and `manifest.sig`) without following a link, into
+  memory or root's folder, and checks the bytes against the signed manifest; a changed or unsigned lock is a note, never
+  acted on.
+- A self-install that gets another `--version` keeps its engine (the plan's choice; the installer still warns and
+  installs an `--engine NAME=FILE` given by hand). The placed folder is renamed to `.prune-<hex>` (prune.ts removes it).
+- The fetch is bounded: 30 minutes, 8 on a hosted tenant (the control plane gives the whole command 1800 s).
+- `mycel-ctl status` prints `engine <name> …` lines and `--detail --json` has `engines`; `TenantStatus` gets the check
+  `engine_pin`. Admin › System shows nothing new yet.
+- Not done here: the `tests/install/linux` run (install with an old lock, update to a kit with a new lock, roll back)
+  needs a VM; the Go tests cover the same steps with fakes for the download and `--version`. The office Mac (part 3).
+- Two Go tests (`TestUpdateSyncDeadlineStopsTheGroup`, `TestUpdateSyncWithoutARecord`) fail in the Docker container
+  used here on `origin/dev` too (unrelated to this change).

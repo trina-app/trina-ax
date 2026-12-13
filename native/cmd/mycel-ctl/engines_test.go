@@ -438,6 +438,13 @@ func TestEngineRunningLockMustVerify(t *testing.T) {
 	if !strings.Contains(strings.Join(res.Notes, "\n"), "engines.lock.json changed since the release") {
 		t.Fatalf("notes %q", res.Notes)
 	}
+	// a version folder without its signature (and the lock that matches its manifest again): not acted on either
+	writeVersion(t, filepath.Join(r.tb.base, "app/versions/0.1.0"), "0.1.0", r.priv, map[string]string{engineLockFile: engineLockJSON("2.1.333", neu, "", nil)})
+	must(t, os.Remove(filepath.Join(r.tb.base, "app/versions/0.1.0/manifest.sig")))
+	_, res = r.update(t, "--bundle", arch)
+	if engineCurrent(r.tb, "claude") != prev || r.fetched["claude"] != 0 || !strings.Contains(strings.Join(res.Notes, "\n"), "manifest.sig missing") {
+		t.Fatalf("acted on an unsigned version: current %s fetched %v notes %q", engineCurrent(r.tb, "claude"), r.fetched, res.Notes)
+	}
 }
 
 // app/engines belongs to the server account: a link there is never followed by root.
@@ -549,4 +556,37 @@ func (tb *testBase) install(t *testing.T) *Install {
 	in, err := loadInstall(tb.ctlEnv())
 	must(t, err)
 	return in
+}
+
+// The update timer: an app-only release stays the app's, but the engines of the app that runs are root's work in the
+// window (the app took 0.2.18 by itself and cannot swap an engine): installed without a bundle download.
+func TestScheduledTimerCatchesUpTheEngines(t *testing.T) {
+	f := newFeedServer(t)
+	f.channel("0.2.19", false) // app-only, newer than the 0.2.18 that runs
+	tb := schedBase(t, f)
+	old, neu := fakeELF("claude 2.1.305"), fakeELF("claude 2.1.333")
+	writeVersion(t, filepath.Join(tb.base, "app/versions/0.2.18"), "0.2.18", f.priv, map[string]string{engineLockFile: engineLockJSON("2.1.333", neu, "", nil)})
+	prev := installEngine(t, tb, "claude", old)
+	must(t, os.WriteFile(filepath.Join(tb.base, "root", engineScriptName), []byte("#!/bin/bash\nexit 1\n"), 0o644))
+	r := &schedRun{clock: at("2026-11-01T18:10:00Z"), window: "03:00-05:00", zone: "Asia/Seoul"}
+	scheduledHooks(t, tb, r)
+	fetched := 0
+	base := updateTestHook
+	updateTestHook = func(u *updater) {
+		base(u)
+		u.engOwner = func() (account, error) { return account{os.Getuid(), os.Getgid()}, nil }
+		u.engFetch = func(script string, l engineLock, out string) error { fetched++; return os.WriteFile(out, neu, 0o600) }
+		u.engVersion = func(string, string) string { return "2.1.333" }
+	}
+	code, res := tb.scheduled(t, f)
+	if code != 0 || res.Result != "ok" || res.AppUpdated || r.switched != "" || f.downloaded() != 0 {
+		t.Fatalf("%d %+v switched %q downloads %d", code, res, r.switched, f.downloaded())
+	}
+	if engineCurrent(tb, "claude") != sum256(neu)[:12] || fetched != 1 {
+		t.Fatalf("current %s (was %s), fetched %d, notes %q", engineCurrent(tb, "claude"), prev, fetched, res.Notes)
+	}
+	// the next check has nothing to do for the engines
+	if why := enginesPending(tb.ctlEnv(), tb.install(t), runtime.GOARCH, r.clock.now()); why != "" {
+		t.Fatal(why)
+	}
 }
