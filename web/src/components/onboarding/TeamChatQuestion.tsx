@@ -16,15 +16,17 @@ export function TeamChatQuestion() {
   const t = useT()
   const locale = useLocale()
   const me = useMe()
-  // what the team has now (Me.team.teamChat says only `hidden`); the press shows at once, a failure puts it back
+  // what the team has now (Me.team.teamChat: `hidden` or `off`, nothing while shown); the press shows at once, a failure puts it back
   const [mine, setMine] = useState<boolean | null>(null)
   const [busy, setBusy] = useState(false)
-  const on = mine ?? me?.team?.teamChat !== 'hidden'
+  // (only `off` reads as off: a team the 12-09 default set to `hidden` has not chosen, docs/decisions/
+  // 20261213-team-chat-switch.md)
+  const on = mine ?? me?.team?.teamChat !== 'off'
   const change = async (v: boolean) => {
     setMine(v)
     setBusy(true)
     try {
-      await api.call(API.updateSettings, { body: { teamChat: v ? 'shown' : 'hidden' } })
+      await api.call(API.updateSettings, { body: { teamChat: v ? 'shown' : 'off' } })
       // the rail and the tabs follow (Me.team.teamChat); the server tells the other windows (team_chat_changed)
       await useSession.getState().refreshMe().catch(() => {})
     } catch (e) {

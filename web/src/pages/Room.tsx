@@ -65,7 +65,7 @@ import { ThreadPanel } from '../components/rooms/ThreadPanel'
 import { handOffDone, handOffToThread, roomLeft, SideChatPanel, sideChatComesBack, threadClosedOn, type SideSeed, type SideThread } from '../components/rooms/SideChatPanel'
 import { RoomSideColumn } from '../components/rooms/RoomSideColumn'
 import { RoomFilesPanel } from '../components/rooms/RoomFilesPanel'
-import { isTeamChatOff, useRoomsHidden } from '../lib/teamChat'
+import { isTeamChatOff, useRoomsHidden, useTeamChatOff } from '../lib/teamChat'
 import { TeamChatOff } from '../components/rooms/TeamChatOff'
 import { screenOf } from '../lib/screens'
 import { RoomAskHint, useRoomAskHint } from '../components/rooms/RoomAskHint'
@@ -482,6 +482,7 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
     aroundFor.current = roomTarget
     void useRooms.getState().loadAround(roomId, roomTarget)
   }, [roomTarget, timeline, roomId])
+  const chatOffNow = useTeamChatOff()
   const teamChatOff = chatOff || (!!timeline?.error && isTeamChatOff(timeline.error))
   const notFound = missing || badThread || (!!timeline?.error && (isApiError(timeline.error, 'not_found') || isApiError(timeline.error, 'forbidden')))
 
@@ -604,8 +605,8 @@ function RoomView({ roomId, threadId, badThread }: { roomId: string; threadId: s
   }
 
   // the team's chat is off (docs/decisions/20261213-team-chat-switch.md): a general room or DM says so, not "not found"
-  // (the server's 403 team_chat_off; with rooms hidden for me, a room it no longer lists is one)
-  if (teamChatOff || (roomsHidden && missing)) return <TeamChatOff />
+  // (the server's 403 team_chat_off; with the team's chat off, a room it no longer lists is one)
+  if (teamChatOff || (chatOffNow && missing)) return <TeamChatOff />
   if (notFound) return <RoomNotFound />
 
   // threads I follow with replies I have not read: the newest of them is one tap away (none open already); on a phone

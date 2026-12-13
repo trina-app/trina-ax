@@ -14,8 +14,9 @@
 // project's page and at its address, and the AI reads it and posts there as before (owner, 2026-12-09).
 // An owner or admin switches it in Admin › Team settings › General, or the owner in the setup steps' invite step.
 //
-// Since docs/decisions/20261213-team-chat-switch.md `hidden` is OFF, enforced here on the server, not only a screen
-// choice: for every person (guests too) a general room or DM is refused (403 `team_chat_off`: no new DM or group chat,
+// Since docs/decisions/20261213-team-chat-switch.md there is a third value, `off`, written only by the switch (Admin ›
+// Team settings, the setup steps' invite step; `hidden` stays what the 12-09 default wrote, a menu choice). `off` is
+// enforced here on the server, not only a screen choice: for every person (guests too) a general room or DM is refused (403 `team_chat_off`: no new DM or group chat,
 // no read, send, edit, file, member or app change), left out of lists, search, 알림 and realtime events, and an app's
 // delivery into it is skipped. Nothing is deleted: turning it back on (`shown`) brings every room back as it was.
 // A brand-new team (nobody ever wrote in a room at the first start) starts `shown`: the setup steps ask, ON by default.
@@ -64,10 +65,17 @@ export function ensureTeamChat(db: Database, now = Date.now()): TeamChat | null 
   return v
 }
 
-/** The team turned its chat (general rooms and DMs) OFF (a server where nothing was stored yet: on, as before this
- * setting). */
+/** General rooms and DMs are out of the menus: `hidden` (the 12-09 default for a quiet team) or `off` (a server where
+ * nothing was stored yet: shown, as before this setting). */
 export function teamChatHidden(db: Database): boolean {
-  return getSetting(db, TEAM_CHAT_KEY) === 'hidden'
+  const v = getSetting(db, TEAM_CHAT_KEY)
+  return v === 'hidden' || v === 'off'
+}
+
+/** The team turned its chat OFF (`off`, written only by the switch: Admin or the setup steps): the server refuses
+ * general rooms and DMs. A team with `hidden` stored (the 12-09 default) keeps working as before. */
+export function teamChatOff(db: Database): boolean {
+  return getSetting(db, TEAM_CHAT_KEY) === 'off'
 }
 
 /** SQL: the room `a` is general (not a project's own room: a mode 'room' link). */
@@ -75,7 +83,7 @@ export const GENERAL_ROOM_SQL = (a: string) => `NOT EXISTS (SELECT 1 FROM room_p
 
 /** The team's chat is off and this room is a general room or DM (a project's own room never is). */
 export function roomOff(db: Database, roomId: string): boolean {
-  if (!teamChatHidden(db)) return false
+  if (!teamChatOff(db)) return false
   return !db.query("SELECT 1 FROM room_project_links WHERE room_id = ? AND mode = 'room'").get(roomId)
 }
 
@@ -96,5 +104,5 @@ export function assertRoomOn(db: Database, roomId: string, locale?: Parameters<t
 
 /** Refuses making a DM or a group chat while the team's chat is off. */
 export function assertTeamChatOn(db: Database, locale?: Parameters<typeof refuseTeamChat>[1]): void {
-  if (teamChatHidden(db)) refuseTeamChat(db, locale)
+  if (teamChatOff(db)) refuseTeamChat(db, locale)
 }

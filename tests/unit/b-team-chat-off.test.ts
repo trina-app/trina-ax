@@ -6,7 +6,9 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { uuidv7 } from '@mycel/shared/api'
 import { addMember, harness, withOwner, type Client, type Harness } from './a-lib'
-import { roomOff, TEAM_CHAT_OFF_REASON, teamChatDefault, teamChatHidden } from '../../server/src/admin/team-chat'
+import { roomOff, TEAM_CHAT_KEY, TEAM_CHAT_OFF_REASON, teamChatDefault, teamChatHidden, teamChatOff } from '../../server/src/admin/team-chat'
+import { getSetting, setSetting } from '../../server/src/admin/settings'
+import { sideRoomOf } from '../../server/src/chat/side-room'
 import { roomsOf } from '../../server/src/rooms/service'
 import { roomRows } from '../../server/src/rooms/inbox'
 
@@ -28,7 +30,7 @@ const off = (r: { status: number; body: any }) => {
   // a plain message, never a bare "forbidden" (the team's language: Korean here)
   expect(String(r.body.error.message)).toContain('대화를 쓰지 않아요')
 }
-const setChat = (v: 'shown' | 'hidden') => owner.call('PATCH', '/api/admin/settings', { teamChat: v })
+const setChat = (v: 'shown' | 'off') => owner.call('PATCH', '/api/admin/settings', { teamChat: v })
 const send = (c: Client, roomId: string, body: string, mentions: string[] = []) => c.try('POST', `/api/rooms/${roomId}/messages`, { body, mentions, fileIds: [], clientMessageId: uuidv7(), threadRootId: null })
 const ok = (r: { status: number; body: any }) => { if (r.status >= 300) throw new Error(`${r.status} ${JSON.stringify(r.body)}`) }
 const count = (roomId: string) => (h.ctx.db.query('SELECT COUNT(*) n FROM room_messages WHERE room_id = ? AND event IS NULL').get(roomId) as { n: number }).n
@@ -55,12 +57,14 @@ beforeAll(async () => {
   // an app in the group chat (its address works while ON)
   const app = await owner.call('POST', `/api/rooms/${group}/apps`, { kind: 'other', name: 'Builds' })
   appToken = (app.address as string).split('/in/')[1]!
-  await setChat('hidden')
+  await setChat('off')
 })
 afterAll(async () => { await h?.close() })
 
 describe('OFF: every route for a general room or DM is refused', () => {
   test('the switch is on the server, and only a project\'s own room stays on', () => {
+    expect(getSetting<string>(h.ctx.db, TEAM_CHAT_KEY)).toBe('off')
+    expect(teamChatOff(h.ctx.db)).toBe(true)
     expect(teamChatHidden(h.ctx.db)).toBe(true)
     for (const r of [dm, group, all]) expect(roomOff(h.ctx.db, r)).toBe(true)
     expect(roomOff(h.ctx.db, proj)).toBe(false)
@@ -168,10 +172,25 @@ describe('OFF: every route for a general room or DM is refused', () => {
   })
 })
 
+describe('the switch writes `off` and `shown`, with an audit row each time', () => {
+  test('Me says off; the audit row says from and to', () => {
+    const rows = h.ctx.db.query("SELECT actor_id, detail FROM audit_log WHERE action = 'admin.team_chat' ORDER BY id").all() as { actor_id: string; detail: string }[]
+    expect(rows.map((r) => JSON.parse(r.detail))).toEqual([{ from: 'shown', to: 'off' }])
+    expect(rows[0]!.actor_id).toBe(ownerId)
+  })
+  test('the side chat of a general room has no room while off', () => {
+    const chat = uuidv7(), now = new Date().toISOString()
+    h.ctx.db.query("INSERT INTO chats (id, user_id, title, engine, created_at, updated_at, side_room_id) VALUES (?, ?, 'side', 'claude-code', ?, ?, ?)").run(chat, mia.id, now, now, dm)
+    expect(sideRoomOf(h.ctx.db, chat, mia.id)).toBeNull()
+  })
+})
+
 describe('ON again: everything is back, nothing was deleted', () => {
   test('the rooms, their messages and the app come back', async () => {
     await setChat('shown')
+    expect(getSetting<string>(h.ctx.db, TEAM_CHAT_KEY)).toBe('shown')
     expect(teamChatHidden(h.ctx.db)).toBe(false)
+    expect((h.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'admin.team_chat' ORDER BY id DESC").get() as { detail: string }).detail).toBe(JSON.stringify({ from: 'off', to: 'shown' }))
     const ids = ((await mia.client.call('GET', '/api/rooms')).items as { id: string }[]).map((r) => r.id)
     for (const r of [dm, group, all, proj]) expect(ids).toContain(r)
     const page = await mia.client.call('GET', `/api/rooms/${dm}/messages`)
@@ -188,5 +207,46 @@ describe('ON again: everything is back, nothing was deleted', () => {
     try {
       expect(teamChatDefault(fresh.ctx.db)).toBe('shown')
     } finally { await fresh.close() }
+  })
+})
+
+describe('a team with `hidden` stored (the 12-09 default) keeps today\'s behaviour: nothing is refused', () => {
+  test('DMs, group chats, guests, guest links, app deliveries and 알림 work; only the menus hide them', async () => {
+    setSetting(h.ctx.db, TEAM_CHAT_KEY, 'hidden')
+    try {
+      expect(teamChatHidden(h.ctx.db)).toBe(true)
+      expect(teamChatOff(h.ctx.db)).toBe(false)
+      for (const r of [dm, group, all]) expect(roomOff(h.ctx.db, r)).toBe(false)
+      // a DM opens and takes a message; a new group chat can be made
+      const opened = await mia.client.try('POST', '/api/rooms', { kind: 'dm', userId: bob.id })
+      expect(opened.status).toBeLessThan(300)
+      const sent = await send(mia.client, dm, 'still here @bob', [bob.id])
+      expect(sent.status).toBeLessThan(300)
+      expect((await mia.client.try('POST', '/api/rooms', { kind: 'group', userIds: [bob.id, ownerId] })).status).toBeLessThan(300)
+      // the rooms list and 알림 keep general rooms
+      const ids = ((await mia.client.call('GET', '/api/rooms')).items as { id: string }[]).map((r) => r.id)
+      expect(ids).toContain(dm)
+      expect(roomRows(h.ctx.db, bob.id, '2000-01-01T00:00:00Z').some((r) => r.group.roomId !== proj)).toBe(true)
+      // an app still posts into the group chat
+      const before = count(group)
+      const res = await h.fetch(`/in/${appToken}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'build ok' }) })
+      expect(res.status).toBe(200)
+      expect(count(group)).toBe(before + 1)
+      // a guest link into the group chat can still be made
+      const link = await owner.try('POST', '/api/guest-invites', { place: { kind: 'room', id: group }, ai: { mode: 'none' }, expiresInHours: 24 })
+      expect(link.status).toBeLessThan(300)
+      // a guest already in a group chat keeps reading and writing it
+      const guestRoom = (await owner.call('POST', '/api/rooms', { kind: 'group', userIds: [mia.id], name: 'vendors' })).id as string
+      h.ctx.db.query("UPDATE users SET guest = 1 WHERE id = ?").run(bob.id)
+      h.ctx.db.query('INSERT OR IGNORE INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?)').run(guestRoom, bob.id, new Date().toISOString())
+      h.ctx.db.query("INSERT INTO guests (user_id, place_kind, place_id, ai, created_at) VALUES (?, 'room', ?, 'none', ?)").run(bob.id, guestRoom, new Date().toISOString())
+      try {
+        expect((await bob.client.try('GET', `/api/rooms/${guestRoom}/messages`)).status).toBe(200)
+        expect((await send(bob.client, guestRoom, 'hello from a guest')).status).toBeLessThan(300)
+      } finally {
+        h.ctx.db.query('DELETE FROM guests WHERE user_id = ?').run(bob.id)
+        h.ctx.db.query('UPDATE users SET guest = 0 WHERE id = ?').run(bob.id)
+      }
+    } finally { setSetting(h.ctx.db, TEAM_CHAT_KEY, 'shown') }
   })
 })

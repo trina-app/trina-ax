@@ -21,7 +21,7 @@
 import { dmPairOk } from './guest-reach'
 import type { Database } from 'bun:sqlite'
 import { NOT_HELD_SQL } from './project-room'
-import { GENERAL_ROOM_SQL, teamChatHidden } from '../admin/team-chat'
+import { GENERAL_ROOM_SQL, teamChatOff } from '../admin/team-chat'
 import { reachFilter } from '../auth/guests'
 import { aliasOf, GENERIC_LEAD, isOwnerTitle, learnAlias, notePending, titleKey, titlesIn } from '../chat/person-aliases'
 import { findForm, isStatusEmoji, searchForms } from '@mycel/shared'
@@ -123,7 +123,7 @@ export function myRooms(db: Database, userId: string): Mine[] {
   const rows = db.query(`SELECT r.id, r.kind, r.group_id, r.dm_key, r.created_by, r.created_at, r.last_seq, r.activity_at, r.archived_at, r.name,
       m.room_id, m.user_id, m.joined_at, m.last_read_seq, m.visible_from_seq, m.history_from_seq, m.muted, m.hidden_at,
       EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = m.room_id AND h.user_id = m.user_id) has_hidden
-    FROM rooms r JOIN room_members m ON m.room_id = r.id WHERE m.user_id = ? AND r.archived_at IS NULL AND ${NOT_HELD_SQL('r')}${teamChatHidden(db) ? ` AND NOT ${GENERAL_ROOM_SQL('r')}` : ''} ORDER BY r.activity_at DESC, r.id`).all(userId) as (RoomRow & MemberRow)[]
+    FROM rooms r JOIN room_members m ON m.room_id = r.id WHERE m.user_id = ? AND r.archived_at IS NULL AND ${NOT_HELD_SQL('r')}${teamChatOff(db) ? ` AND NOT ${GENERAL_ROOM_SQL('r')}` : ''} ORDER BY r.activity_at DESC, r.id`).all(userId) as (RoomRow & MemberRow)[]
   // a DM whose two no longer share a guest's place is closed to both (docs/DECISIONS.md "Guests: only what they were
   // invited to"; rooms/guest-reach.ts dmPairOk): not listed, not searched, not read
   return rows.filter((r) => dmPairOk(db, r.kind, r.dm_key)).map((r) => ({

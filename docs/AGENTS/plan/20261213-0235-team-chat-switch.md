@@ -69,9 +69,14 @@ server unit tests, the web unit tests of the touched components, the new e2e spe
 ## Result
 
 Built as planned; the rules are in [docs/decisions/20261213-team-chat-switch.md](../../decisions/20261213-team-chat-switch.md).
-Differences: the refusal's reason `team_chat_off` is kept as a constant in `server/src/admin/team-chat.ts` and
+Review of #1448 (grade B, one blocker): a stored `hidden` (the 12-09 default, shipped in 0.48–0.50) must not become a
+hard OFF. `teamChat` got a third value `off`, written only by the switch; every server refusal checks `off`; `hidden`
+keeps today's behaviour; Admin shows OFF only for `off`; an `admin.team_chat` audit row; shorter Admin copy naming
+guests and room apps; the hint points to 관리 › 팀 설정; a guest's own line on the off page; `sideRoomOf` and the
+sidebar section counts leave off rooms out; the setup-window step-up exemption for `teamChat` was dropped. The shared
+enum change needed the Chrome extension's patch bump (0.16.26).
+Other differences: the refusal's reason `team_chat_off` is kept as a constant in `server/src/admin/team-chat.ts` and
 `web/src/lib/teamChat.ts`, not in `@mycel/shared/api` (a change there changes the Chrome extension's inputs and would
 need an extension version bump). The room page also reads the refusal of `GET /api/rooms/:id` (store/rooms.ts
-fetchRoom rethrows it), so a window whose Me is older says "이 팀은 대화를 쓰지 않아요" too. The owner's setup window may
-change `teamChat` without a step-up, as it may `recommendedTools`. MCP `room_send` and the AI's `post_to_room` keep their
+fetchRoom rethrows it), so a window whose Me is older says "이 팀은 대화를 쓰지 않아요" too. MCP `room_send` and the AI's `post_to_room` keep their
 plain "turned off" words.

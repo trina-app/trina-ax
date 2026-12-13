@@ -62,7 +62,7 @@ for (const width of [1440, 390] as const) {
       // off: saved at once
       await row.locator('label').last().click()
       await expect(row).toHaveAttribute('data-on', 'false')
-      await expect.poll(() => teamChat(page)).toBe('hidden')
+      await expect.poll(() => teamChat(page)).toBe('off')
       await shots(page, 'wizard-question-off', width)
       // and on again
       await row.locator('label').last().click()
@@ -84,7 +84,7 @@ for (const width of [1440, 390] as const) {
       await row.locator('label').last().click()
       await expect(row).toHaveAttribute('data-on', 'false')
       await page.getByTestId('team-settings-savebar').getByRole('button', { name: t['common.save'] }).click()
-      await expect.poll(() => teamChat(page)).toBe('hidden')
+      await expect.poll(() => teamChat(page)).toBe('off')
       await row.scrollIntoViewIfNeeded()
       await shots(page, 'admin-row-off', width)
       // the rail (the phone's tabs) has no 대화

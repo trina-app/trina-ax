@@ -69,7 +69,7 @@ import { claimGuestRoom, guestsAmong, isGuest, sharesPlace } from '../auth/guest
 import { afterGuestsLeft, dmPairOk } from './guest-reach'
 import { authorize, visiblePath } from '../policy/authorize'
 import { hasRoomStoredFiles, roomHasTeamPlace } from './team-place'
-import { assertTeamChatOn, GENERAL_ROOM_SQL, refuseTeamChat, roomOff, teamChatHidden } from '../admin/team-chat'
+import { assertTeamChatOn, GENERAL_ROOM_SQL, refuseTeamChat, roomOff, teamChatOff } from '../admin/team-chat'
 
 const services = new WeakMap<AppContext, Rooms>()
 /** Sending: a burst of SEND_BURST messages, then SEND_PER_SECOND a second (per person, all rooms together). More than
@@ -233,7 +233,7 @@ export class Rooms {
   listed(userId: string): Room[] {
     const rows = this.db.query(`SELECT r.*, m.user_id, m.joined_at, m.last_read_seq, m.visible_from_seq, m.history_from_seq, m.muted, m.notify_level, m.hidden_at,
       EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = m.room_id AND h.user_id = m.user_id) has_hidden FROM rooms r JOIN room_members m ON m.room_id = r.id
-      WHERE m.user_id = ? AND r.archived_at IS NULL AND ${NOT_HELD_SQL('r')}${teamChatHidden(this.db) ? ` AND NOT ${GENERAL_ROOM_SQL('r')}` : ''}`).all(userId) as (RoomRow & MemberRow)[]
+      WHERE m.user_id = ? AND r.archived_at IS NULL AND ${NOT_HELD_SQL('r')}${teamChatOff(this.db) ? ` AND NOT ${GENERAL_ROOM_SQL('r')}` : ''}`).all(userId) as (RoomRow & MemberRow)[]
     const prefs = getPreferences(this.db, userId)
     // the folder rules once for the whole list (a team room's Files button, rooms/store.ts groupFolderFor)
     const rules = rulesOnce(this.db)
@@ -780,7 +780,7 @@ export class Rooms {
   }
   /** While the team's chat is off (admin/team-chat.ts): a page of hits without those of general rooms and DMs. */
   private onlyOn<P extends { items: { roomId: string }[]; rooms: { id: string }[] }>(page: P): P {
-    if (!teamChatHidden(this.db)) return page
+    if (!teamChatOff(this.db)) return page
     const off = new Set(page.rooms.map((r) => r.id).filter((id) => roomOff(this.db, id)))
     for (const i of page.items) if (!off.has(i.roomId) && roomOff(this.db, i.roomId)) off.add(i.roomId)
     if (!off.size) return page
