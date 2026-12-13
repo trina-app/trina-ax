@@ -61,6 +61,7 @@ import { PAGE_EVENT_PREFIX } from '../tools/artifact'
 import { pollSrt } from '../devenv/jobs'
 import { devEnvFlag } from '../devenv/setting'
 import { personLocale } from '../files/media-text'
+import { chatTeamFileCount } from './chat-file-grant'
 import { closeFileAsks, copyMade, discardVerified, madeFilesOf, madeState, readVerified, type MadeFile, type VerifiedFile } from './chat-files-share'
 import { chatRootOf, writeChatFolderRules } from '../sync/chat-folder'
 
@@ -96,6 +97,13 @@ function fileNamesOf(ctx: AppContext, f: AudienceFindings, me: string, L: Locale
   return out
 }
 /** The key of a save with `withFiles` that brings nobody new in (a chat already shared): over the files and their bytes. */
+/** The Share dialog's one line, for the chat's creator outside projects: how many files "이 채팅의 파일" lists (everyone
+ * the chat is shared with opens them through it: chat/chat-file-grant.ts). None when there are none, or not asked. */
+const chatFilesLine = (ctx: AppContext, r: { id: string; user_id: string; project_id: string | null }, creator: boolean, asked: boolean | undefined): { chatFiles?: number } => {
+  if (asked === false || !creator || r.project_id) return {}
+  const n = chatTeamFileCount(ctx, r.id, r.user_id)
+  return n > 0 ? { chatFiles: n } : {}
+}
 const filesKeyOf = (ctx: AppContext, userId: string, chatId: string, files: readonly MadeFile[]) =>
   confirmMac(ctx, { kind: 'chat.files', v: 1, userId, chatId, made: madeState(files) })
 
@@ -152,10 +160,11 @@ export function chatAudienceView(ctx: AppContext, rt: ChatRuntime, userId: strin
   const roomOut = room ? { room: { ...room, shared: !!sharedRoomOf(r) } } : {}
   if (!isPeopleRow(r)) {
     const events = a.creator && !r.project_id && !r.side_room_id ? chatEventsOf(ctx, r.id, userId, true) : []
-    // the files this chat made in my own folder, for "Share the files too" on the first share (no preview asks for them
-    // any more: docs/decisions/20261210-answer-share-just-sends.md); only when asked (not for the chat's lines)
+    // how many files "이 채팅의 파일" lists, for the dialog's one line: everyone it is shared with opens them through the
+    // chat (chat/chat-file-grant.ts; docs/decisions/20261213-chat-files-follow-membership.md). The made-here list and its
+    // key stay for an older app's copy step (this app no longer offers it)
     const made = o.files !== false && a.creator && !r.project_id && !r.side_room_id ? madeFilesOf(ctx, r) : []
-    const files = made.length ? { madeFiles: madeOut(ctx, made, personLocale(db, userId), userId), madeFilesKey: filesKeyOf(ctx, userId, r.id, made) } : {}
+    const files = { ...(made.length ? { madeFiles: madeOut(ctx, made, personLocale(db, userId), userId), madeFilesKey: filesKeyOf(ctx, userId, r.id, made) } : {}), ...chatFilesLine(ctx, r, a.creator, o.files) }
     return { kind: 'private', canEdit: a.creator && !r.project_id && (!r.side_room_id || !!room), by, subjects: [], ...roomOut, ...files, ...(events.length ? { events } : {}) }
   }
   const me = loadPrincipal(db, userId)
@@ -187,9 +196,10 @@ export function chatAudienceView(ctx: AppContext, rt: ChatRuntime, userId: strin
     }
   }
   const groups = subjects.some((s) => s.type === 'group')
-  // the creator: the files this chat made in my own folder that are not in the chat yet (the already-shared step)
+  // the creator: how many files the people here open through the chat (the dialog's one line); the made-here list and
+  // its key for an older app's copy step
   const made = o.files !== false && a.creator ? madeFilesOf(ctx, r) : []
-  const files = made.length ? { madeFiles: madeOut(ctx, made, personLocale(db, userId), userId), madeFilesKey: filesKeyOf(ctx, userId, r.id, made) } : {}
+  const files = { ...(made.length ? { madeFiles: madeOut(ctx, made, personLocale(db, userId), userId), madeFilesKey: filesKeyOf(ctx, userId, r.id, made) } : {}), ...chatFilesLine(ctx, r, a.creator, o.files) }
   // the people who see it now but me (`mentionable`; the Files screen's restore confirm names them). A group's people only
   // for the creator and admins (S8, as above) and in the groups I am in myself: anyone else sees the creator, the people
   // named and their own groups' people, so the list never says who or how many are in someone else's group

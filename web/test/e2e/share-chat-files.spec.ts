@@ -1,20 +1,18 @@
-// "Share the files from this chat too?" (docs/decisions/20261121-share-chat-files.md) at 1440 and 390 px wide. Olga's
-// chat made a quote PDF and its HTML in her own folder (My files › 견적 › Sincere) and links them in the answer.
-//   1. She shares it with Bob: the Share dialog's checkbox row "파일도 같이 공유 (2개)" lists the two files with their
-//      folder, unticked, and one small hint says the originals stay; ticked, Share adds them, the toast counts them, her own link opens the chat's
-//      copy, and Bob opens the copy from the same link (through the panel: he never gets the original's path) and goes
-//      on in the chat.
-//   2. Shared before without the files (the owner's case): Share again shows the checkbox row on its own, Save off
-//      until it is ticked; ticked, Save adds them, and the row is gone after.
-//   3. Bob's link does not open: the panel says only Olga can add it, [추가 요청] sends the ask; Olga's Activity row
-//      names Bob, the file and the chat, [채팅에 추가] adds it, and Bob's link opens the copy.
+// A chat's files follow its people (docs/decisions/20261213-chat-files-follow-membership.md; before it
+// 20261121-share-chat-files.md) at 1440 and 390 px wide. Olga's chat made a quote PDF and its HTML in her own folder
+// (My files › 견적 › Sincere) and links them in the answer.
+//   1. She shares it with Bob: the Share dialog says in one quiet line "이 채팅의 파일 2개도 함께 볼 수 있어요. 이 채팅이 고친 내 파일은 파일 전체가 보여요." (no
+//      checkbox, nothing copied); Bob opens both files from the links, read only, and goes on in the chat.
+//   2. Already shared: the line is there on its own, Save off with no change.
+//   3. Taken out of the chat: Bob's link no longer opens the file (the panel's "can't be found").
+//   4. A link that does not open for another reason: "can't be found"; a teammate's file the chat did not make: [보기 요청].
 // The mock (test/mock/server.ts "Share the files from this chat too?"): POST /__test/chat-made {chatId, files, link}.
 // QA screenshots with SHOTS_DIR set: light and dark.
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import { CSRF_HEADER, uuidv7 } from '@mycel/shared/api'
 import { reset, signIn } from './helpers'
-import { isPhone, openNotice } from './nav'
+import { isPhone } from './nav'
 
 const H = { [CSRF_HEADER]: '1' }
 const BOB = { username: 'bob', password: 'bob password 1' }
@@ -91,49 +89,38 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       return page
     }
 
-    test('Olga shares with the files: the step, the copies, and Bob opens the copy from the link and goes on', async ({ page, browser }) => {
+    test('Olga shares: one quiet line about the files, and Bob opens both from the links, read only, and goes on', async ({ page, browser }) => {
       await reset(page)
       await signIn(page)
       const chatId = await quoteChat(page)
       const dialog = await openShare(page, chatId)
+      await expect(dialog.getByTestId('chat-share-files-line')).toHaveCount(0)
       await page.getByTestId('chat-share-picker-search').fill('Bob')
       await page.getByTestId('participant-add-user-bob').click()
-      const step = dialog.getByTestId('chat-share-files-step')
-      await expect(step).toBeVisible()
-      await expect(step).toContainText('파일도 같이 공유 (2개)')
-      await expect(step.getByTestId('chat-share-files-item')).toHaveCount(2)
-      await expect(step.getByTestId('chat-share-files-item').first()).toContainText('내 파일 › 견적 › Sincere')
-      const hint = dialog.getByTestId('chat-share-files-hint')
-      await expect(hint).toHaveText('채팅에 사본이 생겨요. 원본은 그대로예요.')
-      await expect(hint).toHaveAttribute('title', '원본은 내 파일에 그대로 있어요. 채팅을 삭제하면 채팅의 사본도 함께 삭제돼요.')
-      // unticked until its owner ticks it (no check of who may open what runs before the press since docs/decisions/
-      // 20261210-answer-share-just-sends.md); one Share button, no "with/without files" pair
-      const box = dialog.getByTestId('chat-share-files-check')
-      await expect(box).not.toBeChecked()
-      for (const id of ['chat-share-without-files', 'chat-share-with-files']) await expect(dialog.getByTestId(id)).toHaveCount(0)
+      await expect(dialog.getByTestId('chat-share-files-line')).toHaveText('이 채팅의 파일 2개도 함께 볼 수 있어요. 이 채팅이 고친 내 파일은 파일 전체가 보여요.')
+      // no copy step: nothing to tick, one Share button
+      for (const id of ['chat-share-files-step', 'chat-share-files-check', 'chat-share-without-files', 'chat-share-with-files']) await expect(dialog.getByTestId(id)).toHaveCount(0)
       await expect(dialog.getByTestId('chat-share-save')).toHaveText('공유')
-      await audit(page, 'share step')
-      await shots(page, 'share-step')
-      await box.check()
+      await audit(page, 'share dialog')
+      await shots(page, 'share-files-line')
       await dialog.getByTestId('chat-share-save').click()
-      await expect(page.getByTestId('toast').filter({ hasText: '1명과 공유했어요 · 파일 2개를 채팅에 추가했어요' })).toBeVisible()
+      await expect(page.getByTestId('toast').filter({ hasText: '1명과 공유했어요' })).toBeVisible()
       await expect(page.getByRole('dialog')).toHaveCount(0)
-      // her own link opens the chat's copy now (one file, not two)
-      await expect(fileLink(page, PDF)).toHaveAttribute('data-copy', '')
-      // Bob: the same link opens the copy (he is never told where the original is: the panel asks the server, which
-      // answers with the chat's copy), nothing to ask
+      // her own link is still her file (nothing was copied)
+      await expect(fileLink(page, PDF)).not.toHaveAttribute('data-copy', '')
       const bob = await as(browser, BOB)
       await openChat(bob, chatId)
-      await fileLink(bob, PDF).click()
-      await expect(panel(bob).getByTestId('file-panel-title')).toContainText(PDF)
-      await expect(panel(bob).getByTestId('chat-file-ask')).toHaveCount(0)
-      await expect(panel(bob).getByRole('alert')).toHaveCount(0)
-      await shots(bob, 'member-copy')
-      // and he goes on in the chat with the AI
-      if (isPhone(bob)) {
-        await bob.goBack()
-        await expect(panel(bob)).toHaveCount(0)
+      for (const name of [PDF, HTML]) {
+        await fileLink(bob, name).click()
+        await expect(panel(bob).getByTestId('file-panel-title')).toContainText(name)
+        await expect(panel(bob).getByTestId('chat-file-ask')).toHaveCount(0)
+        await expect(panel(bob).getByTestId('file-moved-no')).toHaveCount(0)
+        // read only: no pencil for him
+        await expect(panel(bob).getByTestId('file-edit')).toHaveCount(0)
+        if (name === PDF) await shots(bob, 'member-opens-file')
+        if (isPhone(bob)) { await bob.goBack(); await expect(panel(bob)).toHaveCount(0) }
       }
+      // and he goes on in the chat with the AI
       await bob.getByTestId('composer-input').fill('견적 금액을 5,500,000원으로 고쳐 줘')
       await bob.getByTestId('send').click()
       await expect(bob.getByTestId('assistant-message')).toHaveCount(2)
@@ -141,33 +128,19 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       await bob.context().close()
     })
 
-    test('shared before without the files: Share shows the step on its own and adds them', async ({ page }) => {
+    test('already shared: the line on its own, Save off with no change', async ({ page }) => {
       await reset(page)
       await signIn(page)
       const chatId = await quoteChat(page)
       await shareWithoutFiles(page, chatId)
       const dialog = await openShare(page, chatId)
-      const step = dialog.getByTestId('chat-share-files-step')
-      await expect(step).toBeVisible()
-      await expect(step).toHaveAttribute('data-already', '')
-      await expect(step).toContainText('파일도 같이 공유 (2개)')
-      // nothing changed and nothing ticked: Save off; ticked, Save adds the files alone
+      await expect(dialog.getByTestId('chat-share-files-line')).toHaveText('이 채팅의 파일 2개도 함께 볼 수 있어요. 이 채팅이 고친 내 파일은 파일 전체가 보여요.')
+      await expect(dialog.getByTestId('chat-share-files-step')).toHaveCount(0)
       await expect(dialog.getByTestId('chat-share-save')).toBeDisabled()
-      await audit(page, 'already-shared step')
-      await shots(page, 'already-shared-step')
-      await dialog.getByTestId('chat-share-files-check').check()
-      await expect(dialog.getByTestId('chat-share-save')).toBeEnabled()
-      await dialog.getByTestId('chat-share-save').click()
-      await expect(page.getByTestId('toast').filter({ hasText: '파일 2개를 채팅에 추가했어요' })).toBeVisible()
-      await expect(page.getByRole('dialog')).toHaveCount(0)
-      await expect(fileLink(page, PDF)).toHaveAttribute('data-copy', '')
-      // nothing left to add: the plain dialog again
-      const again = await openShare(page, chatId)
-      await expect(again.getByTestId('chat-share-files-step')).toHaveCount(0)
-      await expect(again.getByTestId('chat-share-save')).toBeVisible()
+      await audit(page, 'already-shared dialog')
     })
 
-    test('Bob\'s link does not open: he asks, Olga adds it from Activity, and his link opens the copy', async ({ page, browser }) => {
+    test('Bob taken out of the chat: his link no longer opens the file', async ({ page, browser }) => {
       await reset(page)
       await signIn(page)
       const chatId = await quoteChat(page)
@@ -175,29 +148,14 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       const bob = await as(browser, BOB)
       await openChat(bob, chatId)
       await fileLink(bob, PDF).click()
-      const ask = panel(bob).getByTestId('chat-file-ask')
-      await expect(ask).toBeVisible()
-      await expect(ask).toContainText('이 파일은 Olga님만 채팅에 추가할 수 있어요')
-      await expect(ask).not.toContainText('Sincere')
-      await expect(ask).not.toContainText('견적')
-      await blockedHeader(bob)
-      await audit(bob, 'blocked panel')
-      await shots(bob, 'blocked-panel')
-      await ask.getByTestId('chat-file-ask-send').click()
-      await expect(panel(bob).getByTestId('chat-file-ask-sent')).toHaveText('요청을 보냈어요. 답은 알림에서 볼 수 있어요.')
-      // Olga's Activity: who, which file, which chat; [채팅에 추가]
-      const notice = await openNotice(page, 'Bob')
-      await expect(notice.getByTestId('notification-text')).toHaveText(`Bob님이 '${TITLE}' 대화에 ${PDF} 파일을 추가해 달라고 요청했어요`)
-      await expect(notice.getByTestId('access-request-share')).toHaveText('채팅에 추가')
-      await audit(page, 'activity request')
-      await shots(page, 'activity-request')
-      await notice.getByTestId('access-request-share').click()
-      await expect(notice.getByTestId('access-request-done')).toHaveText('채팅에 추가했어요')
-      // Bob's link opens the copy now
-      await openChat(bob, chatId)
-      await fileLink(bob, PDF).click()
       await expect(panel(bob).getByTestId('file-panel-title')).toContainText(PDF)
-      await expect(panel(bob).getByTestId('chat-file-ask')).toHaveCount(0)
+      await expect(panel(bob).getByTestId('file-moved-no')).toHaveCount(0)
+      // the file itself, through the chat and without it
+      const url = `/api/files/download?path=${encodeURIComponent(`${DIR}/${PDF}`)}&disposition=attachment&preview=true`
+      expect((await bob.request.get(`${url}&chat=${chatId}`)).status()).toBe(200)
+      expect((await bob.request.get(url)).status()).toBe(404)
+      expect((await page.request.put(`/api/chats/${chatId}/audience`, { headers: H, data: { subjects: [] } })).ok()).toBeTruthy()
+      expect((await bob.request.get(`${url}&chat=${chatId}`)).status()).toBe(404)
       await bob.context().close()
     })
 
@@ -207,7 +165,8 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       const chatId = await quoteChat(page)
       await shareWithoutFiles(page, chatId)
       const bob = await as(browser, BOB)
-      // the server's one answer for every other case (gone, not the chat's, someone else's folder)
+      // the file does not open for him (gone, not the chat's, someone else's folder), and the server's one answer for it
+      await bob.route('**/api/files/download?**', (r) => r.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'not found' } } }))
       await bob.route('**/api/chats/*/file-access?*', (r) => r.fulfill({ json: { status: 'no' } }))
       await openChat(bob, chatId)
       await fileLink(bob, PDF).click()
@@ -226,7 +185,8 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       const chatId = await quoteChat(page)
       await shareWithoutFiles(page, chatId)
       const bob = await as(browser, BOB)
-      // the server's answer for a team file linked in a message he sees, by someone who can read it
+      // a team file linked in a message he sees, by someone who can read it, that the chat did not make
+      await bob.route('**/api/files/download?**', (r) => r.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'not found' } } }))
       const asked: unknown[] = []
       await bob.route('**/api/chats/*/file-access**', (r) => {
         if (r.request().method() === 'POST') { asked.push(r.request().postDataJSON()); return r.fulfill({ json: { status: 'sent', askedAt: new Date().toISOString() } }) }
