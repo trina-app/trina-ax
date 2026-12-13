@@ -19,6 +19,11 @@
     the person's own message asked for exactly that change, and audits. One name matcher and one members card, not two.
   - A project of the same name the person already sees in the same place is not made again: the result names it and
     the AI asks whether to use it or which other name to give. A retry in one answer never makes two.
+  - Instructions count as the person's own words (runtime.ts `projectTaints`) only when the person typed them word for
+    word in their own chat. Otherwise, and always in a shared chat or one others wrote in, they are saved with no
+    author: outside content in every turn until the person saves them in the app. A page or a message that steered the
+    AI never becomes the person's trusted instructions (independent review of PR #1453).
+  - In a shared chat that read team chat rooms it waits behind the room card like any other change (fails closed).
   - Where: the person's own chat and a shared chat (as its asker). Refused up front in a scheduled run, a question from
     Slack, a confidential chat, a run limited to one task, for a guest and for a sub-agent.
 - **Why:** the owner wants everything doable through Trina; reusing the route's function means no second set of

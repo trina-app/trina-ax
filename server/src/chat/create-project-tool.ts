@@ -3,12 +3,16 @@
 // (chat/project-create.ts createProjectAs: who may make a team project, the folder's name and rules, the audit row
 // project.create, here with via 'ai'). Owner, 2026-12-13: "everything must be doable through Trina".
 //
-// - No card: a new project holds only the person who made it, so it opens nothing to anyone (as a new file in their own
+// - No card of its own (in a shared chat that read rooms it waits behind the room card like any change: fails closed):
+//   a new project holds only the person who made it, so it opens nothing to anyone (as a new file in their own
 //   folder). People are never added here: the AI adds them afterwards with change_project_members on the new project,
 //   which matches names (candidates with ids, the AI asks on a tie), raises its card or skips it when the person's own
 //   message asked for exactly that change, and audits. One name matcher, one members card.
 // - A project of the same name the person already sees in the same place (the team's Projects, or their own) is not
 //   made again: the result names it, so a retry never makes two and the AI asks whether to use it.
+// - Instructions the person did not type themselves, word for word in their own chat, are saved as nobody's own words
+//   (runtime.ts projectTaints: outside content), so a page or a message that steered the AI never becomes the person's
+//   trusted instructions (independent review of this PR).
 // - Where: the person's own chat and a shared chat (as its asker). Refused in a scheduled run, a question from Slack, a
 //   confidential chat, a run limited to one task (shared-actions.ts actionOff), for a guest and for a sub-agent.
 import { CreateProjectInput } from '@mycel/shared'
@@ -23,7 +27,7 @@ import { mayCreateTeamProject } from './project-access'
 import { canSeeProject } from './projects'
 import { PROJECT_COLS, type ProjectRow } from './store'
 import { neutralizeTags } from './prompt'
-import { shownName } from './project-members'
+import { foldName, ownWords, shownName } from './project-members'
 import { actionOff, mainOnly } from './shared-actions'
 import { STEP_UP_REASON, STEP_UP_TOOL_TEXT, stepUpWouldAllow } from './step-up'
 import { tr } from './i18n'
@@ -42,7 +46,7 @@ export const CREATE_PROJECT_DESCRIPTION = 'Create a new project for the user, as
 const NONE = 'No project was made'
 const WHERE = 'the Projects screen (New project)'
 
-export type CreateProjectExec = Pick<TurnExec, 'spec' | 'restricted' | 'templateRun' | 'rt' | 'files' | 'livePrincipal'> & Partial<Pick<TurnExec, 'alwaysPlace'>>
+export type CreateProjectExec = Pick<TurnExec, 'spec' | 'restricted' | 'templateRun' | 'rt' | 'files' | 'livePrincipal'> & Partial<Pick<TurnExec, 'alwaysPlace' | 'shared' | 'otherAuthors'>>
 
 /** Why create_project is not offered in this turn (and refused when reached anyway), or null: it is. */
 export function createProjectOff(exec: Pick<CreateProjectExec, 'spec' | 'restricted' | 'templateRun' | 'rt'>): { text: string; reason: string } | null {
@@ -120,7 +124,12 @@ export function createProjectTool(exec: CreateProjectExec): Tool {
     // ---- make it: the app's own path ----
     let id: string
     try {
-      id = createProjectAs(rt.ctx, user, { name, scope, participants: [], instructions: input.instructions ?? '' }, L, { via: 'ai' })
+      // the instructions count as the person's own (runtime.ts projectTaints) only when they typed them, word for word, in
+      // their own chat (a shared chat's or another person's words never: docs/decisions/20261213-ai-create-project.md);
+      // else they are outside content in every turn until the person saves them in the app
+      const instructions = input.instructions ?? ''
+      const authored = !instructions.trim() || (!exec.shared && !exec.otherAuthors && foldName(ownWords(db, spec.assistantId).text).includes(foldName(instructions)))
+      id = createProjectAs(rt.ctx, user, { name, scope, participants: [], instructions }, L, { via: 'ai', authored })
     } catch (e) {
       if (!(e instanceof HttpError)) throw e
       const reason = String(e.extra.params?.reason ?? e.code)

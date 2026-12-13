@@ -19,17 +19,19 @@ import { assertMayCreateTeamProject, checkParticipants, makeProjectFolder, newPr
 import { markTeamShares } from './team-shares'
 import type { Locale } from '@mycel/shared/api'
 
+/** a folder made for a request goes again when a later step of it fails: nothing half-made stays behind */
+// through held folders (policy/pinned.ts): a folder on the way swapped for a link is refused, never followed
 const removeMade = (root: string, top: string | null) => { if (top) try { teamFs.rmTree(root, top) } catch {} }
 
 /**
  * Make a project as `p` (an active member's principal) and return its id. `via`: 'ai' when the AI made it (create_project),
- * in its audit row. Throws the route's HttpErrors (validation,
+ * in its audit row; `authored: false` when its instructions are not the person's own words. Throws the route's HttpErrors (validation,
  * forbidden: projects_admins_only, conflict of a taken folder) for the caller to answer or turn into words.
  * - scope 'personal': users/<me>/projects/<name>, the caller's alone.
  * - scope 'team': a new folder projects/<name> made by the server, each participant and the creator write, everyone
  *   else none; its chats shared by default (markTeamShares); afterAccessChange tells whoever starts seeing it.
  */
-export function createProjectAs(ctx: AppContext, p: Principal, body: z.output<typeof CreateProjectBody>, locale: Locale, o: { via?: 'ai' } = {}): string {
+export function createProjectAs(ctx: AppContext, p: Principal, body: z.output<typeof CreateProjectBody>, locale: Locale, o: { via?: 'ai'; authored?: boolean } = {}): string {
   const db = ctx.db
   const id = newId()
   const root = ctx.files.fx.root
@@ -37,11 +39,15 @@ export function createProjectAs(ctx: AppContext, p: Principal, body: z.output<ty
   // with instructions"). The creator wrote this first version of the instructions: the turns of anyone else count
   // them as outside content (chat/runtime.ts projectTaints).
   const seen = (f: string) => canRead(ctx.files, p, f)
+  // `authored: false` (the AI wrote instructions the person did not type themselves: create_project): nobody's own words,
+  // so every turn counts them as outside content until the person saves them in the app (migration 221; runtime.ts
+  // projectTaints)
+  const mine = o.authored !== false
   // folder_made: the server made this team project's folder (its creator's to change who sees it; migration 280)
   const insert = (folder: string, made = false) => {
     assertFolderFree(db, ctx.files.fx.caseInsensitive, folder, locale, { mayName: seen })
     db.query('INSERT INTO projects (id, name, folder_path, instructions, created_by, created_at, instructions_author, instructions_authored, folder_made) VALUES (?,?,?,?,?,?,?,?,?)')
-      .run(id, body.name, folder, body.instructions, p.id, new Date().toISOString(), p.id, body.instructions, made ? 1 : 0)
+      .run(id, body.name, folder, body.instructions, p.id, new Date().toISOString(), mine ? p.id : null, mine ? body.instructions : null, made ? 1 : 0)
   }
   let slug = body.slug?.normalize('NFC')
   if (slug !== undefined && (slug.includes('/') || badSegment(slug))) fail('validation', undefined, { fields: { 'body.slug': 'not a valid folder name' } })

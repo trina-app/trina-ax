@@ -159,9 +159,6 @@ function stillEmpty(ctx: AppContext, me: string, r: ProjectRowT): boolean {
   try { return readdirPinned(path.join(ctx.files.fx.root, ...segs)).length === 0 } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' }
 }
 
-/** a folder made for a request goes again when a later step of it fails: nothing half-made stays behind */
-// through held folders (policy/pinned.ts): a folder on the way swapped for a link is refused, never followed
-
 /** Tell everyone else who sees the project that its instructions changed (tab 3 지침 6): who can read its folder, and
  * while the folder is in the trash only admins and the owner (canSeeProject; its old path may be read by others now). */
 function notifyInstructionsChanged(ctx: AppContext, r: ProjectRowT, by: AuthInfo['user']) {
