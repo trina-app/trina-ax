@@ -460,3 +460,36 @@ Build notes so far:
   first-time card's "Use a passkey" starts the OS sheet in that press (the password first when it is the first method);
   Settings lists passkeys with Remove. The desktop and phone apps report no passkey support until PRs 5 and 6, so they
   keep the other ways. The last commit flips `ADMIN_STEP_UP_DEFAULTS_LIVE` and marks the two 12-07 decisions superseded.
+- PR 5 (`feat/admin-mfa-desktop`, based on PR 4's branch): the desktop app tells the team page through its bridge
+  (`passkeys: 1`, `desktop/src/common/passkeys.ts`) that the system's own sheet answers `navigator.credentials` (Mac and
+  Windows; not Linux, not the Mac App Store build). The page then offers a passkey only when
+  `isUserVerifyingPlatformAuthenticatorAvailable()` is true, never on Chromium's "hybrid" answer (Electron has no QR or
+  security-key PIN screen) (`web/src/lib/passkey.ts` `passkeyReach`). Mac: `app.configureWebAuthn` with the keychain
+  group `YWW96288YY.com.treesoop.mycel.webauthn` first thing in `whenReady`; the team session answers
+  `select-webauthn-account` (the team page's top frame for its own host only). `keychain-access-groups` is a restricted
+  entitlement, so the Developer ID build adds it (`entitlements.mac.passkeys.plist`) only together with an embedded
+  Developer ID provisioning profile (`MAC_DEVID_PROVISIONING_PROFILE`, secret `MAC_DEVELOPER_ID_PROFILE_BASE64`); without
+  one the app is built as before and opens on the next way; `scripts/release/mac-app.ts` refuses either half alone.
+  The team partition (`persist:team-<id>`, where the app's passkeys and the trusted-device cookie live) is cleared only
+  when the team is removed, never on sign-out or update (unit-pinned).
+  Found while building, changes to the plan: **Linux** never offers a passkey (the plan said "only if a key is
+  detected"): Electron has no screen for a security key's PIN, which `userVerification: 'required'` needs. **Windows**:
+  measured on the Windows QA PC (Windows 11, Electron 44.11.6, 2026-12-14), Electron answers
+  `isUserVerifyingPlatformAuthenticatorAvailable()` false while headless Edge on the same PC says true, and a platform
+  `create()` opens Windows' security window with only "iPhone, iPad, or Android device" and "Security key", no Windows
+  Hello. So the Windows app opens on the next way today (no change needed when Electron reports Windows Hello). Mac
+  Touch ID was not walked with a finger: the profile does not exist yet (an Apple Developer portal step), and an
+  unsigned build reports no platform authenticator (checked in the real app, `desktop/e2e/passkeys.spec.ts`). The
+  ceremony itself is covered by `desktop/e2e/rtc-native.spec.ts` (Chromium's virtual platform authenticator in a session
+  with the team page's real rules: made and used for the team host with UV; an artifact frame refused).
+  Touch ID is set up for the whole app (`app.configureWebAuthn` has no per-session switch), so in the signed build
+  sites in the AI browser pane can make and use Touch ID passkeys too, in the pane's own partition: they never reach
+  the team's passkeys (Electron keeps Touch ID credentials per session partition, and each is bound to its site), and
+  each use needs the person's finger. `scripts/release/mac-app.ts` reads the embedded profile (`security cms -D`) and
+  fails the release when it is expired, names another application-identifier than `YWW96288YY.com.treesoop.mycel`, or
+  its keychain-access-groups do not allow `YWW96288YY.com.treesoop.mycel.webauthn` (`scripts/release/provision-profile.ts`,
+  unit-tested with a sample plist).
+  **Before the secret goes into the release workflow**, the first signed build with the profile is walked on a real
+  Mac (an embedded profile changes how macOS checks the app's entitlements): the app starts; existing saved sign-ins
+  (team pages, the keychain-kept settings) still work; Share → Trina AX still hands files over through the App Group;
+  the app updates itself from the previous release to this one; then Touch ID makes and uses a passkey at Admin.

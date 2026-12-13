@@ -19,6 +19,9 @@ import path from 'node:path'
 import { PRODUCT } from '../../shared/src/product'
 import { checkLatestMacYml } from '../../server/src/office/update'
 import { macShareExtension } from '../../desktop/src/common/share-in'
+import { DESKTOP_APP_ID } from '../../desktop/src/common/app-id'
+import { macWebAuthnGroup } from '../../desktop/src/common/passkeys'
+import { profileProblems } from './provision-profile'
 
 export const TEAM_ID = 'YWW96288YY'
 
@@ -44,10 +47,32 @@ export function checkApp(app: string): { cdhash: string } {
   if (!cdhash) throw new Error(`${app}: no CDHash`)
   const ent = run(['/usr/bin/codesign', '-d', '--entitlements', ':-', app], { quiet: true })
   if (/com\.apple\.security\.app-sandbox/.test(ent)) throw new Error(`${app} is sandboxed: that is the Mac App Store build`)
+  checkPasskeys(app, ent)
   checkShareExtension(app)
   run(['/usr/sbin/spctl', '-a', '-vv', app])
   run(['/usr/bin/xcrun', 'stapler', 'validate', app])
   return { cdhash }
+}
+
+/** Touch ID passkeys (desktop/src/common/passkeys.ts): an app with the keychain group must embed the profile that allows
+ * it (macOS would not start it otherwise), and an app with the profile must have the group (else the profile is for
+ * nothing). The embedded profile itself is read (`security cms -D`): not expired, this team, application-identifier
+ * `<team>.com.treesoop.mycel`, keychain-access-groups allowing the group (./provision-profile.ts). Neither: the build had
+ * no profile, the app offers no passkey; said, not an error. */
+function checkPasskeys(app: string, ent: string) {
+  const group = macWebAuthnGroup(TEAM_ID, DESKTOP_APP_ID)
+  const profilePath = path.join(app, 'Contents', 'embedded.provisionprofile')
+  const profile = fs.existsSync(profilePath)
+  const hasGroup = ent.includes(`<string>${group}</string>`)
+  if (hasGroup && !profile) throw new Error(`${app} claims the keychain group ${group} without an embedded provisioning profile`)
+  if (profile && !hasGroup) throw new Error(`${app} embeds a provisioning profile but not the keychain group ${group}`)
+  if (!profile) {
+    console.warn(`${app}: no provisioning profile, so no Touch ID passkey in this build`)
+    return
+  }
+  const xml = run(['/usr/bin/security', 'cms', '-D', '-i', profilePath], { quiet: true })
+  const problems = profileProblems(xml, { teamId: TEAM_ID, appId: DESKTOP_APP_ID, group, now: new Date() })
+  if (problems.length) throw new Error(`${profilePath}: ${problems.join('; ')}`)
 }
 
 /** The share menu's extension (desktop/native/share-extension): in Contents/PlugIns, signed by the same team with the
