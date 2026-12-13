@@ -22,7 +22,7 @@ import type { Database } from 'bun:sqlite'
 import type { CredentialBroker } from '../credentials/broker'
 import { isCreditLimit } from '../credentials/store'
 import { providerError } from './anthropic-refusal'
-import { aliveSignal, overBudget, retryAfterSeconds, apiError, expectedAnswer, unreachable, toolPolicyOf, teamToolAllowed, type ProxyTurnEvent, type ToolPolicy, type TokenRow } from './model-proxy'
+import { aliveSignal, passAnswer, overBudget, retryAfterSeconds, apiError, expectedAnswer, unreachable, toolPolicyOf, teamToolAllowed, type ProxyTurnEvent, type ToolPolicy, type TokenRow } from './model-proxy'
 
 export interface CodexPathDeps {
   db: Database
@@ -491,20 +491,12 @@ export async function handleCodex(req: Request, url: URL, d: CodexPathDeps): Pro
   const sse = ct.includes('text/event-stream') || (!ct && (parsed as { stream?: unknown }).stream === true)
   if (up.status < 300 && up.body && sse) {
     // pass the stream through as it arrives
-    const reader = up.body.getReader()
     const alive = aliveSignal(row.turn_id, d.onTurnEvent)
-    const stream = new ReadableStream<Uint8Array>({
-      async pull(ctl) {
-        try {
-          const { value, done: end } = await reader.read()
-          if (end) { done(); ctl.close(); return }
-          ctl.enqueue(value)
-          alive()
-          scan(value)
-        } catch (e) { done(); ctl.error(e) }
-      },
-      cancel() { done(); abort.abort(); reader.cancel().catch(() => {}); d.onStreamCancel?.() },
-    }, { highWaterMark: 0 })
+    const stream = passAnswer(up.body, req.signal, {
+      chunk: (c) => { alive(); scan(c) },
+      end: done,
+      hungUp: () => d.onStreamCancel?.(),
+    })
     told()
     return new Response(stream, { status: up.status, headers: outHeaders })
   }

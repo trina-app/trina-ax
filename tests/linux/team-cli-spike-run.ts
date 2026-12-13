@@ -2,6 +2,9 @@
 // (tests/linux/team-cli-spike.ts) on the Docker direct path. --privileged: bwrap's user namespaces and mounts.
 // Real tokens of test accounts, when set here, are passed through: TEAM_CLI_TOKEN_GH, _VERCEL, _WRANGLER, _SUPABASE, and
 // TEAM_CLI_WRANGLER_WORKER (the Worker whose versions check 3 lists; else the account's first one).
+// On an Ubuntu 24.04 Docker host (e.g. colima's VM; kernel.apparmor_restrict_unprivileged_userns=1) run
+// `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` there first, as tests/linux/srt-run.ts says: else check 1
+// fails with "bwrap: loopback: Failed RTM_NEWADDR".
 //   bun tests/linux/team-cli-spike-run.ts [linux/arm64|linux/amd64] [tool ...]
 import path from 'node:path'
 const root = path.join(import.meta.dir, '..', '..')
