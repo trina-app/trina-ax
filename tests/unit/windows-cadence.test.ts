@@ -469,7 +469,7 @@ describe('what counts as the Windows app (scripts/release/windows-inputs.ts)', (
     expect(changedParts(base, await windowsFingerprint(tree({ 'desktop/src/main/main.ts': 'console.log("hi")\n' })))).toEqual(['desktop/dist/main.cjs'])
     expect(changedParts(base, await windowsFingerprint(tree({ 'desktop/package.json': JSON.stringify({ name: '@mycel/desktop', version: '0.20.1', devDependencies: { electron: '44.7.3' } }) })))).toEqual(['desktop/package.json (without version)'])
     expect(changedParts(base, await windowsFingerprint(tree({ 'desktop/build-resources/icon.ico': 'ico' })))).toEqual(['desktop/build-resources/icon.ico'])
-    expect(changedParts(base, await windowsFingerprint(tree({ 'desktop/build-resources/mac-infoplist/ko.strings': 'x', 'desktop/build-resources/background.png': 'x' })))).toEqual([])
+    expect(changedParts(base, await windowsFingerprint(tree({ 'desktop/build-resources/mac-infoplist/ko.strings': 'x', 'desktop/build-resources/background.png': 'x', 'desktop/build-resources/icon.icns': 'x' })))).toEqual([])
     expect(changedParts(base, await windowsFingerprint(tree({ '.github/workflows/release.yml': 'env:\n  BUN_VERSION: 1.3.13\n' })))).toEqual(['Bun version (release.yml)'])
     expect(changedParts(base, await windowsFingerprint(tree({ 'desktop/build-resources/installer.nsh': '!macro customUnInstall\n!macroend\n' })))).toEqual(['desktop/build-resources/installer.nsh'])
   })

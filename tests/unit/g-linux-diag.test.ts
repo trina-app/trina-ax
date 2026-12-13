@@ -376,6 +376,8 @@ describe('diagnostics of an installed Linux server', () => {
     const lastError = path.join(base, 'data', 'backups', 'last-error.json')
     try {
       setPlanForTests(plan(5))
+      // the plan's limit applies after a measurement of the team's data (storage.ts capOf): one that makes it statfs used
+      setTeamDataMark({ at: new Date().toISOString(), teamBytes: 0, diskUsedBytes: 0 })
       used = 11 * GiB // over the hard cap: writes are refused
       expect(await status()).toMatchObject({ team: 'warn', plan: undefined })
       used = 4.9 * GiB // at 98% of the plan, no grace state yet

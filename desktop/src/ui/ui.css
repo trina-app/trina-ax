@@ -1,7 +1,10 @@
 /* The desktop app's own screens: welcome / team list and the browser pane toolbar. The values are the web app's tokens
    (web/src/theme.edition.css, docs/DESIGN-SYSTEM.md): --bg = --c-canvas, --panel = --c-surface, --chrome = --c-subtle,
    --hover = --c-hover, --text = --c-ink, --muted = --c-muted, --faint = --c-faint, --accent-ink = text on the accent, --accent-text = the accent as text,
-   --field-border = the edge of a field or a bordered button (>= 3:1), --warn-bg = --c-warn-soft. */
+   --field-border = the edge of a field or a bordered button (>= 3:1), --warn-bg = --c-warn-soft, --line-strong =
+   --c-line-strong, --shadow = --c-shadow. The card screens below (welcome.html: the team list, ①, the create flow) use
+   the web app's sizes: Button 36px (44px on touch), 8px radius, 8px between buttons; fields 36px with the accent edge
+   on focus (inputCls); the sign-in card's 24px inset, 16px radius and 20/28 title (web/src/pages/Auth.tsx). */
 :root {
   --bg: #fcfbf8;
   --panel: #ffffff;
@@ -22,6 +25,8 @@
   --warn-line: color-mix(in srgb, var(--warn) 40%, transparent);
   --focus: var(--accent);
   --chrome: #f6f2ea;
+  --line-strong: #8c8378;
+  --shadow: 0 1px 2px rgb(20 17 15 / 0.04), 0 10px 30px -10px rgb(20 17 15 / 0.14);
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -43,6 +48,8 @@
     --warn: #f0b45a;
     --warn-bg: #2e2312;
     --chrome: #1d1916;
+    --line-strong: #6f665d;
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 30px -10px rgb(0 0 0 / 0.6);
     color-scheme: dark;
   }
 }
@@ -83,6 +90,11 @@ button:disabled {
   opacity: 0.6;
   cursor: default;
 }
+/* checkboxes and radios in the accent, never the browser's blue (web/src/index.css) */
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--accent);
+}
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
@@ -115,39 +127,105 @@ button:disabled {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 16px;
-  padding: 28px;
+  box-shadow: var(--shadow);
+  padding: 24px;
+  /* the web app's body text (text-sm 15/22): descriptions, fields, buttons */
+  font-size: 15px;
+  line-height: 22px;
 }
 .brand {
+  font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--accent-text);
   margin-bottom: 12px;
 }
 h1 {
-  font-size: 22px;
+  font-size: 20px;
+  line-height: 28px;
   font-weight: 600;
-  margin: 0 0 6px;
+  margin: 0 0 4px;
 }
 .sub {
   color: var(--muted);
-  margin: 0 0 18px;
+  margin: 0 0 16px;
 }
 .field {
   display: flex;
   gap: 8px;
 }
-.field input {
-  flex: 1;
+/* a text field: the web app's inputCls (36px, the field edge, the accent edge and a 1px ring on focus) */
+.field input,
+.create input[type='text'],
+.lc-field input {
   min-width: 0;
+  min-height: 36px;
   border: 1px solid var(--field-border);
   border-radius: 8px;
-  padding: 8px 10px;
-  background: var(--bg);
+  padding: 0 12px;
+  background: var(--panel);
 }
+.field input {
+  flex: 1;
+}
+.field input::placeholder,
+.create input::placeholder {
+  color: var(--faint);
+}
+.field input:focus-visible,
+.create input[type='text']:focus-visible,
+.lc-field input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+/* a field's error line (role=alert): there when it says something, gone (no height) when it is empty */
 .error {
   color: var(--danger);
-  min-height: 1.45em;
-  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 18px;
+  margin: 6px 0 0;
+}
+.error:empty {
+  display: none;
+}
+/* the card screens' buttons: the web app's Button (web/src/components/ui.tsx buttonClass, md): 36px, a 14px inset,
+   weight 500 (the primary keeps 600), a hover fill; 44px on touch screens. Ghost, inline and row buttons have their own. */
+.card :is(.actions, .field, .row, .choices) > button:not(.ghost):not(.inline),
+.card form > button:not(.ghost):not(.inline),
+.waking-cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.card :is(.actions, .field, .row, .choices) > button:not(.primary):not(.ghost):not(.inline):not(:disabled):hover,
+.card form > button:not(.primary):not(.ghost):not(.inline):not(:disabled):hover,
+.waking-cancel:hover {
+  background: var(--hover);
+}
+/* the same weight of selector as the rule above (its :not()s), so the primary's 600 wins */
+.card :is(.actions, .field, .row, .choices) > button.primary:not(.ghost):not(.inline),
+.card form > button.primary:not(.ghost):not(.inline) {
+  font-weight: 600;
+}
+.card :is(.actions, .field, .row, .choices) > button.primary:not(:disabled):hover,
+.card form > button.primary:not(:disabled):hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+@media (pointer: coarse) {
+  .card :is(.actions, .field, .row, .choices) > button:not(.ghost):not(.inline),
+  .card form > button:not(.ghost):not(.inline),
+  .waking-cancel,
+  .field input,
+  .create input[type='text'] {
+    min-height: 44px;
+  }
 }
 /* a sleeping trial team starting while it is added (welcome.ts waking) */
 .waking {
@@ -351,15 +429,26 @@ h2.another {
   background: var(--warn-bg);
   border: 1px solid var(--warn-line);
   border-radius: 8px;
-  padding: 10px;
-  margin: 6px 0;
+  padding: 12px;
+  margin: 12px 0;
 }
+/* a row of buttons: 8px apart (the web app's gap-2), wrapping when the words are long */
 .confirm .row,
 .actions {
   display: flex;
-  gap: 8px;
-  margin-top: 8px;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.confirm .row {
+  margin-top: 12px;
+}
+/* a button row's step from what is above it: 8px (the browser's site question, pane.ts); on the card screens 20px */
+.actions {
+  margin-top: 8px;
+}
+.card .actions {
+  margin-top: 20px;
 }
 
 .foot {
@@ -436,7 +525,7 @@ button.ghost:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 2px 4px;
-  margin: 0 -10px;
+  margin: 8px -10px 0;
 }
 .foot button.ghost {
   margin-left: -10px;
@@ -460,7 +549,8 @@ button.ghost:hover {
 .note {
   color: var(--muted);
   font-size: 13px;
-  margin: 14px 0 0;
+  line-height: 18px;
+  margin: 16px 0 0;
 }
 
 /* S0's actions (welcome.ts start): one short list under the teams, in its own voice so it never reads as more teams
@@ -580,49 +670,71 @@ button.inline {
 }
 
 /* the create screens (create.ts) */
+/* a field's label: the web app's Field label (text-label 13px, weight 500, 6px above the field) */
 .create .field-label {
   display: block;
-  font-weight: 600;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
   margin: 0 0 6px;
 }
+/* "or" between Google and the e-mail box: a hairline each side (the web sign-in's auth-or) */
 .create .or {
-  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--faint);
   font-size: 13px;
-  text-align: center;
-  margin: 0 0 10px;
+  line-height: 18px;
+  margin: 16px 0;
 }
-.create .field input[type='email'] {
+.create .or::before,
+.create .or::after {
+  content: '';
   flex: 1;
-  min-width: 0;
-  border: 1px solid var(--field-border);
-  border-radius: 8px;
-  padding: 8px 10px;
-  background: var(--bg);
+  height: 1px;
+  background: var(--line);
+}
+.create .choices {
+  display: flex;
+  flex-direction: column;
 }
 .create input[type='text'] {
   width: 100%;
-  border: 1px solid var(--field-border);
-  border-radius: 8px;
-  padding: 8px 10px;
-  background: var(--bg);
+}
+/* a lone button inside a form (the code step's "set up in the browser") keeps a step from the field above */
+.create form > button {
+  margin-top: 12px;
+}
+/* the name form: its parts (the field, the plan, the agree box, the buttons) are groups with one 20px step between
+   them and tight lines inside; one more optional part is one more group (create.ts nameTeam) */
+.create .stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.create .stack > * {
+  margin-block: 0;
 }
 .slug-line {
   color: var(--muted);
   font-size: 13px;
-  margin: 6px 0 0;
+  line-height: 18px;
+  margin: 8px 0 0;
   overflow-wrap: anywhere;
 }
 .slug-edit {
   display: flex;
   align-items: center;
   gap: 4px;
-  margin: 6px 0 0;
+  margin: 8px 0 0;
 }
-.slug-edit input[type='text'] {
+.create .slug-edit input[type='text'] {
   flex: 1;
   min-width: 0;
+  min-height: 32px;
   font-size: 13px;
-  padding: 5px 8px;
+  padding: 0 8px;
 }
 .slug-domain {
   color: var(--muted);
@@ -630,28 +742,69 @@ button.inline {
 }
 .plan-title {
   font-weight: 600;
-  margin: 10px 0 4px;
+  margin: 0 0 4px;
 }
 .plan {
-  margin: 0 0 12px;
+  margin: 0;
   padding-left: 18px;
   color: var(--muted);
   font-size: 13px;
+  line-height: 20px;
 }
+/* "How did you hear about <app>?": single-select chips, the web app's small Button (32px, 8px radius, 13px
+   weight 500, the field edge); the picked one is the accent's soft fill with the accent edge (aria-pressed). 44px on
+   touch screens. Other's field sits 8px under the chips. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+.chip[aria-pressed='false']:not(:disabled):hover {
+  background: var(--hover);
+}
+.chip[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.create .heard-other {
+  margin-top: 8px;
+}
+@media (pointer: coarse) {
+  .chip {
+    min-height: 44px;
+  }
+}
+/* the agree box: a 16px accent checkbox on the first line of its words; the two pages under the words */
 .agree {
   display: flex;
   align-items: flex-start;
   gap: 8px;
+  cursor: pointer;
 }
 .agree input {
-  margin-top: 3px;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
 }
 .legal {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
+  gap: 4px 16px;
   margin: 6px 0 0 24px;
   font-size: 13px;
+  line-height: 18px;
 }
 .start-steps {
   list-style: none;
@@ -1481,13 +1634,6 @@ body.driving .driving-bar {
   font: 600 12.5px/18px ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   overflow-wrap: anywhere;
 }
-.lc-field input {
-  min-width: 0;
-  border: 1px solid var(--field-border);
-  border-radius: 8px;
-  padding: 8px 10px;
-  background: var(--bg);
-}
 .lc-hint {
   margin: 0 0 12px;
   color: var(--muted);
@@ -1497,6 +1643,16 @@ body.driving .driving-bar {
 .consent-foot button:disabled {
   opacity: 0.5;
   cursor: default;
+}
+/* dark: a main button that is off is neutral with a quiet edge, never a muddy half-orange (the web Button's
+   dark:disabled look), so it still reads as a button that is off */
+@media (prefers-color-scheme: dark) {
+  :is(.card, .consent-foot) button.primary:disabled {
+    background: var(--hover);
+    border-color: var(--line-strong);
+    color: var(--faint);
+    opacity: 1;
+  }
 }
 :lang(ko) .consent {
   /* Korean wraps by word; Japanese and Chinese wrap anywhere, as usual */

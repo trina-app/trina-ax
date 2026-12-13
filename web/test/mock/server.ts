@@ -108,7 +108,7 @@ import { BRAND_TEXT } from '../../../server/src/admin/brand-text'
 import { msg as serverMsg } from '../../../server/src/auth/messages'
 import { folderKeep, isParkedRow, isTeamDefaultFolder } from '../../../server/src/admin/folder-keep'
 import { BRAND_NEUTRAL, brandTokens, brandWarnings, type BrandKitFields } from '@mycel/shared'
-import { checkTeamIcon, CHAT_FILES_FOLDER, FROM_COMPUTER_DIR, offersFolderShare, stepLabel, stepText, TEAM_ICON_MAX_BYTES, WEB_ALLOW_ALL_RISK, WEB_ALLOW_ALL_WARNING_VERSION, type TeamIconFile } from '@mycel/shared'
+import { checkTeamIcon, imageInfo, teamIconUrl, CHAT_FILES_FOLDER, FROM_COMPUTER_DIR, offersFolderShare, stepLabel, stepText, TEAM_ICON_MAX_BYTES, WEB_ALLOW_ALL_RISK, WEB_ALLOW_ALL_WARNING_VERSION, type TeamIconFile } from '@mycel/shared'
 import { MSG as FILE_MSG } from '../../../server/src/team-files/errors'
 import { TEXT as CHAT_TEXT, tr as chatTr } from '../../../server/src/chat/i18n'
 import { say as connectionSay } from '../../../server/src/integrations/connections/text'
@@ -328,6 +328,8 @@ const MY_PROFILE_CHANGED = { type: 'notice', data: { level: 'info', code: 'my_pr
 const BROWSER_POLICY_CHANGED = { type: 'notice', data: { level: 'info', code: 'browser_policy_changed', message: '' } } as const
 /** like server/src/admin/settings.ts WEB_ACCESS_CHANGED (to one person's windows) */
 const WEB_ACCESS_CHANGED = { type: 'notice', data: { level: 'info', code: 'web_access_changed', message: '' } } as const
+/** like server/src/admin/settings.ts TEAM_CHAT_CHANGED (docs/decisions/20261213-team-chat-switch.md) */
+const TEAM_CHAT_CHANGED = { type: 'notice', data: { level: 'info', code: 'team_chat_changed', message: '' } } as const
 /** like server/src/admin/team-icon.ts TEAM_ICON_CHANGED */
 const TEAM_ICON_CHANGED = { type: 'notice', data: { level: 'info', code: 'team_icon_changed', message: '' } } as const
 
@@ -786,6 +788,10 @@ export class MockServer {
    * {ai: 'none' | 'failed' | 'timeout', delayMs} answers otherwise until the next reset; GET /__test/file-rank lists
    * the entries each pick was sent (names and metadata only) */
   fileRank: { ai: 'done' | 'none' | 'failed' | 'timeout'; delayMs: number } = { ai: 'done', delayMs: 0 }
+  /** the website's pictures the reading kept (server/src/onboarding/brand-assets.ts) and its logo picture, shown on
+   * 회사 소개's company card (onboarding/brand-preview.ts); set by /__test/brand-photos */
+  brandPhotos: Uint8Array<ArrayBuffer>[] = []
+  brandLogoPicture: Uint8Array<ArrayBuffer> | null = null
   /** the website's square icon the reading staged (server/src/onboarding/site-icon.ts), set by /__test/site-icon */
   siteIcon: Uint8Array<ArrayBuffer> | null = null
   /** the team's AI helps (server/src/onboarding/site-icon-ai.ts, short): the press answers pending, and the staged icon
@@ -851,6 +857,8 @@ export class MockServer {
     this.fileRank = { ai: 'done', delayMs: 0 }
     this.siteIcon = null
     this.siteIconAiMs = null
+    this.brandPhotos = []
+    this.brandLogoPicture = null
     this.siteRun = { status: 'idle' }
     this.connectorSiteIcon = null
     this.integrationIcons.clear()
@@ -1997,7 +2005,7 @@ export class MockServer {
       ...this.guestDetail(u),
       user: { id: u.id, username: u.username, name: u.name, email: u.email, role: u.role, locale: u.localeChoice ?? this.settings.defaultLocale, localeChoice: u.localeChoice, mustChangePassword: u.mustChangePassword, prefs, canChooseEngine: choose, ...((st) => (st ? { statusMessage: st } : {}))(this.myStatus(u.id)), ...(this.webTeam() && this.webAccess.has(u.id) ? { webAllowAll: true as const } : {}), ...(this.autoOn(u) ? { autoMode: true as const } : {}) },
       groups: this.groups.filter((g) => u.groupIds.includes(g.id)).map((g) => ({ id: g.id, name: g.name })),
-      team: { name: this.settings.teamName, defaultLocale: this.settings.defaultLocale, browserAllowAll: this.settings.browserAllowAll, ...(this.webTeam() ? { webAllowAll: true as const } : {}), iconVersion: this.teamIcon?.version ?? null, voiceInput: (this.speechNow() === 'local' && this.speechHost.localMissing.length === 0) || (this.speechNow() === 'openrouter' && this.speechKey.set), ...(this.speechNow() === 'openrouter' && this.speechKey.set ? { voiceInputOutside: true as const } : {}), chatTrashRetentionDays: this.settings.chatTrashRetentionDays, trashRetentionDays: this.settings.trashRetentionDays, projectCreators: this.settings.projectCreators, ...(this.autoAvailable(u) ? { autoMode: this.settings.autoMode as 'allowed' | 'default' } : {}), ...(this.teamAddress ? { address: this.teamAddress } : {}) },
+      team: { name: this.settings.teamName, defaultLocale: this.settings.defaultLocale, browserAllowAll: this.settings.browserAllowAll, ...(this.webTeam() ? { webAllowAll: true as const } : {}), iconVersion: this.teamIcon?.version ?? null, voiceInput: (this.speechNow() === 'local' && this.speechHost.localMissing.length === 0) || (this.speechNow() === 'openrouter' && this.speechKey.set), ...(this.speechNow() === 'openrouter' && this.speechKey.set ? { voiceInputOutside: true as const } : {}), chatTrashRetentionDays: this.settings.chatTrashRetentionDays, trashRetentionDays: this.settings.trashRetentionDays, projectCreators: this.settings.projectCreators, ...(this.autoAvailable(u) ? { autoMode: this.settings.autoMode as 'allowed' | 'default' } : {}), ...(this.teamAddress ? { address: this.teamAddress } : {}), ...(u.role !== 'guest' && (this.settings.teamChat === 'hidden' || this.settings.teamChat === 'off') ? { teamChat: this.settings.teamChat } : {}) },
       session: { id: '0192f0a0-0000-7000-8000-000000000000', client: 'web', expiresAt: new Date(Date.now() + 30 * 86400_000).toISOString(), tempLogin: u.mustChangePassword && this.tempLogins.has(u.id) },
       server: {
         version: this.serverVersion, dev: !this.cloud, deployment: this.cloud ? 'hosted' : 'self', timeZone: this.settings.timeZone,
@@ -5593,6 +5601,26 @@ export class MockServer {
       this.siteIcon = null
       return { progress: p, brandFolder: g.brandFolder!, imagesFolder, images: [], intro, teamIcon }
     },
+    // 회사 소개's company card (server/src/onboarding/brand-preview.ts, short): the team logo, else the staged icon, else
+    // the website's logo picture; up to four pictures; stored copies only
+    welcomeBrandPreview: () => {
+      const v = (b: Uint8Array) => sha256Hex(b).slice(0, 16)
+      const src = (n: string, b: Uint8Array) => `/api/onboarding/welcome/brand/picture?n=${n}&v=${v(b)}`
+      const logo = this.teamIcon ? { src: teamIconUrl(this.teamIcon.version), from: 'team' as const }
+        : this.siteIcon ? { src: src('icon', this.siteIcon), from: 'site' as const }
+        : this.brandLogoPicture ? { src: src('1', this.brandLogoPicture), from: 'site' as const } : null
+      const photos = this.brandPhotos.slice(0, 4).flatMap((b, i) => { const info = imageInfo(b); return info ? [{ src: src(String(i + 2), b), width: info.width, height: info.height }] : [] })
+      return { logo, setsTeamLogo: !this.teamIcon && !!this.siteIcon, photos }
+    },
+    welcomeBrandPicture: (c) => {
+      const site = c.req.headers.get('sec-fetch-site')
+      if (site !== null && site !== 'same-origin') fail('forbidden', 403, undefined, undefined, { reason: 'cross_site' })
+      const n = String(c.query.n)
+      const bytes = n === 'icon' ? this.siteIcon : n === '1' ? this.brandLogoPicture : this.brandPhotos[Number(n) - 2] ?? null
+      const info = bytes ? imageInfo(bytes) : null
+      if (!bytes || !info) return fail('not_found', 404)
+      return new Response(bytes as unknown as BodyInit, { headers: { 'content-type': info.type, 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } })
+    },
     // 팀 파일's AI picks (server/src/onboarding/file-rank.ts, short): a file whose name says what it is, best first;
     // owners and admins only
     rankTeamFiles: async (c) => {
@@ -6061,6 +6089,7 @@ export class MockServer {
       if (c.user.role !== 'owner' && (['teamName', ...OWNER_ONLY_SETTINGS] as const).some((k) => c.body[k] !== undefined && c.body[k] !== this.settings[k])) fail('forbidden', 403, 'Only the team owner can change this.')
       const before = this.settings.defaultLocale
       const policyBefore = this.settings.browserAllowAll
+      const chatBefore = this.settings.teamChat
       const webBefore = this.webTeam()
       // like server/src/admin/settings.ts: a new speech provider starts "Turn video sound into text" from its default
       const providerChanged = c.body.speechProvider !== undefined && c.body.speechProvider !== this.speechNow()
@@ -6072,6 +6101,7 @@ export class MockServer {
       this.syncLocales()
       if (this.settings.defaultLocale !== before) this.publish(LOCALE_CHANGED)
       if (this.settings.browserAllowAll !== policyBefore) this.publish(BROWSER_POLICY_CHANGED)
+      if (this.settings.teamChat !== chatBefore) this.publish(TEAM_CHAT_CHANGED)
       // like the server: the team turning it off turns everyone's off, and they hear it
       if (webBefore && !this.webTeam()) {
         const had = [...this.webAccess]
@@ -7709,6 +7739,11 @@ export class MockServer {
       this.siteIcon = typeof body.png === 'string' ? new Uint8Array(Buffer.from(body.png, 'base64')) : null
       this.siteIconAiMs = typeof body.aiMs === 'number' ? body.aiMs : null
     }
+    else if (p === '/__test/brand-photos') {
+      const b64 = (x: unknown) => new Uint8Array(Buffer.from(String(x), 'base64'))
+      this.brandPhotos = Array.isArray(body.photos) ? body.photos.map(b64) : []
+      this.brandLogoPicture = typeof body.logo === 'string' ? b64(body.logo) : null
+    }
     else if (p === '/__test/file-rank') this.fileRank = { ai: (body.ai as typeof this.fileRank.ai | undefined) ?? 'done', delayMs: Number(body.delayMs ?? 0) }
     else if (p === '/__test/artifact-edit-pace') this.artifactEditMs = Number(body.ms ?? 1500)
     else if (p === '/__test/deck-pace') {
@@ -8889,9 +8924,33 @@ export class MockServer {
     over('getChatAudience', async (c, base) => {
       const a = (await base(c)) as ChatAudience
       const left = pending(c.params.id!)
-      // (also before the first share: the dialog's files box comes from here)
-      return (a.kind === 'people' || a.kind === 'private') && a.canEdit && left.length ? { ...a, madeFiles: out(left), madeFilesKey: filesKey(c.params.id!) } : a
+      // the Share dialog's one line: how many files the chat lists (docs/decisions/20261213-chat-files-follow-membership.md)
+      const n = this.chatMade.get(c.params.id!)?.files.filter((f) => this.files.has(f.path)).length ?? 0
+      const line = (a.kind === 'people' || a.kind === 'private') && a.canEdit && n ? { chatFiles: n } : {}
+      // (an older app's copy step: madeFiles and its key)
+      return (a.kind === 'people' || a.kind === 'private') && a.canEdit && left.length ? { ...a, ...line, madeFiles: out(left), madeFilesKey: filesKey(c.params.id!) } : { ...a, ...line }
     })
+    // a file the chat lists opens, read only, for everyone it is shared with (server/src/chat/chat-file-grant.ts): the
+    // file routes with `chat` read it as its creator when the caller's own access refuses it
+    const viaChat = (c: Ctx): Ctx | null => {
+      const chatId = c.query.chat
+      const p = c.query.path
+      if (!chatId || !p || !this.peopleShared.has(chatId) || !this.peopleAudience(chatId).includes(c.user.id)) return null
+      if (!(this.chatMade.get(chatId)?.files ?? []).some((f) => f.path === p)) return null
+      const owner = this.users.find((u) => u.id === ownerOf(chatId))
+      return owner ? { ...c, user: owner } : null
+    }
+    for (const name of ['download', 'content', 'preview'] as const) {
+      if (!h[name]) continue
+      over(name, async (c, base) => {
+        try { return await base(c) } catch (e) {
+          const as = viaChat(c)
+          if (!as) throw e
+          const r = await base(as)
+          return name === 'content' ? { ...(r as object), access: 'read' } : r
+        }
+      })
+    }
     over('previewChatAudience', async (c, base) => {
       const r = (await base(c)) as { check: { added: number; madeFiles?: unknown }; previewKey: string }
       const left = ownerOf(c.params.id!) === c.user.id || !this.peopleShared.has(c.params.id!) ? pending(c.params.id!) : []

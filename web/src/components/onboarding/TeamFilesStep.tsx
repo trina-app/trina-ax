@@ -47,6 +47,7 @@ import { cloudName, workFilesBridge, type CarriedFile } from '../../lib/workFile
 import { hasResume, takeResume } from '../../lib/workFilesResume'
 import { TickFold, TickRow, TickSearch } from './TickList'
 import { beginOrganize, OrganizeView, organizeWanted, RESUMED, rememberLanded, resumeOrganize, useOrganize } from './OrganizeFiles'
+import { HelpTip } from '../HelpTip'
 import { Button, buttonClass, ErrorNote, Modal, useMediaQuery } from '../ui'
 import { PhonePickButton, useDevicePick } from '../DevicePick'
 import { storagePlansAction } from '../StoragePlansLink'
@@ -534,14 +535,18 @@ export function TeamFilesStep({ progress, busy: stepBusy, nextLabel, onDone, onS
                 <FolderSearch size={14} aria-hidden /> {t('files.findWork.entry')}
               </Button>
             )}
-            <Button variant={done || computer ? 'secondary' : 'primary'} className="max-sm:w-full" disabled={stepBusy} onClick={() => void pickFolder(false)} data-testid="welcome-team-files-pick">
-              <FolderOpen size={14} aria-hidden /> {t(draft.blocked ? 'welcome.teamFiles.otherFolder' : 'welcome.teamFiles.pickFolder')}
-            </Button>
+            {/* how to pick (a browser does not open Documents itself; a big folder is slow): behind a (?) beside the
+                button, not a paragraph under it (owner 12-13) */}
+            <span className="inline-flex items-center gap-1 max-sm:w-full">
+              <Button variant={done || computer ? 'secondary' : 'primary'} className="max-sm:flex-1" disabled={stepBusy} onClick={() => void pickFolder(false)} data-testid="welcome-team-files-pick">
+                <FolderOpen size={14} aria-hidden /> {t(draft.blocked ? 'welcome.teamFiles.otherFolder' : 'welcome.teamFiles.pickFolder')}
+              </Button>
+              <HelpTip label={t('welcome.teamFiles.hintLabel')} text={t(how === 'handle' && !isDesktop() ? (windows() ? 'welcome.teamFiles.hintChromeWindows' : 'welcome.teamFiles.hintChrome') : 'welcome.teamFiles.hintInput')} testId="welcome-team-files-hint" />
+            </span>
           </div>
           {draft.empty && <p className="text-sm text-ink" role="status" data-testid="welcome-team-files-empty">{t('welcome.teamFiles.empty')}</p>}
           {draft.blocked && <MacBlocked folder={draft.blocked} />}
           {draft.empty && draft.tooBig > 0 && <p className="text-label text-muted" data-testid="team-files-too-big">{t('welcome.teamFiles.tooBig', { n: draft.tooBig })}</p>}
-          <p className="text-label text-muted" data-testid="welcome-team-files-hint">{t(how === 'handle' && !isDesktop() ? (windows() ? 'welcome.teamFiles.hintChromeWindows' : 'welcome.teamFiles.hintChrome') : 'welcome.teamFiles.hintInput')}</p>
           {/* in a computer's browser, where the app's "Find work files on this computer" would be (lib/open-app.ts) */}
           {!computer && <OpenAppLine />}
           <TeamReach team={place.who} groupId={place.groupId} />

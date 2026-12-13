@@ -1,4 +1,5 @@
 import type { ActivityTab, InboxNotification, NotificationEventType, NotificationPreferences, ScheduleRunOutcome } from '@mycel/shared/api'
+import { roomOff } from '../admin/team-chat'
 import { invitedPlace, placeName, placePeopleOf, roleSql } from '../auth/guests'
 import { outcomeEvent, storedRunOutcome } from '../chat/schedule-outcome'
 import type { AppContext } from '../context'
@@ -959,7 +960,8 @@ export class Notifications {
       const room = line ? db.query(`SELECT r.id, r.name FROM rooms r JOIN room_members m ON m.room_id = r.id AND m.user_id = ?
         WHERE r.id = ? AND r.archived_at IS NULL`).get(row.user_id, line.room_id) as { id: string; name: string | null } | null : null
       const base = { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: null, outcome: null }
-      if (!room) return { ...base, link: null, roomAdded: { by, roomId: null, name: null, gone: true as const } }
+      // (the team's chat is off, admin/team-chat.ts: a general room reads as gone, with no link)
+      if (!room || roomOff(db, room.id)) return { ...base, link: null, roomAdded: { by, roomId: null, name: null, gone: true as const } }
       return { ...base, link: 'room', roomAdded: { by, roomId: room.id, name: room.name?.trim() ? plainLabel(room.name, 120) : null } }
     }
     if (row.event_type === 'project.joined') {

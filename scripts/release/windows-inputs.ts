@@ -42,6 +42,7 @@ export const RAW_FILES = [
   ...UI_PAGES.map((f) => `desktop/src/ui/${f}`),
   ...COPIED.map(([from]) => `desktop/${from}`),
   'desktop/build-resources/icon.png',
+  'desktop/build-resources/icon.ico',
   'desktop/build-resources/installer.nsh',
   'desktop/scripts/ensure-electron.ts',
   // the terminal dock's pty helper (desktop/native/term/build.sh win builds it into the app)
@@ -63,8 +64,9 @@ export const RAW_FILES = [
 ] as const
 
 /** electron-builder also picks up files in build-resources/ by name alone (icon.ico, installerSidebar.bmp,
- * license.txt …): every file there counts, except these, which only the Mac and Linux builds read */
-const NOT_WINDOWS_RESOURCES = /^(mac-infoplist|linux-icons)\/|^background(@2x)?\.png$|^entitlements\..*\.plist$/
+ * license.txt …): every file there counts, except these, which only the Mac and Linux builds read (icon.icns: the Mac
+ * app's icon, electron-builder.config.ts mac.icon) */
+const NOT_WINDOWS_RESOURCES = /^(mac-infoplist|linux-icons)\/|^background(@2x)?\.png$|^entitlements\..*\.plist$|^icon\.icns$/
 
 /** the packaging tools: their bun.lock entries and everything they depend on */
 export const LOCK_ROOTS = ['electron', 'electron-builder'] as const

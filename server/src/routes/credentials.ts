@@ -23,7 +23,6 @@ import { aiAccessFor, aiBackAt } from '../credentials/access'
 import { notificationsOf } from '../notifications/service'
 import { getChatRuntime } from '../chat/runtime'
 import { canManage } from '../auth/mfa'
-import { welcomeStartedAt } from '../onboarding/welcome-open'
 
 export function registerCredentialRoutes(kit: RouteKit, ctx: AppContext) {
   const cc = () => credentialsOf(ctx)
@@ -46,16 +45,27 @@ export function registerCredentialRoutes(kit: RouteKit, ctx: AppContext) {
     const u = ctx.db.query(`SELECT CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role, status, deleted_at FROM users WHERE id = ?`).get(userId) as { role: string; status: string; deleted_at: string | null } | null
     if (!u || u.deleted_at || u.status !== 'active' || (u.role !== 'owner' && u.role !== 'admin')) fail('forbidden')
   }
-  // 'setup' endpoints (the Welcome's AI step opens AddCredential in its simple form): from a sign-in that has not
-  // confirmed it's them (the owner's Welcome window) only the team's FIRST AI connection, for everyone at the default
-  // priority, never moving a member's own nor reconnecting one; a check only of a connection made since the Welcome
-  // started; a sign-in stopped only if it is the caller's own (review of fix/admin-step-up-qa S3)
+  // 'exempt-ai' endpoints (docs/decisions/20261213-admin-mfa-passkey-sms.md: connecting the team's AI never asks; the
+  // Welcome's AI step and Admin's AddCredential): from an owner's or admin's sign-in that has not confirmed it's them,
+  // only the team's FIRST AI connection, for everyone at the default priority, never moving a member's own; or signing
+  // an existing team connection in again where the server proves it is the same account (a ChatGPT sign-in: its account
+  // is compared before the token is stored, credentials/login.ts storeChatgpt). Anything else (a second connection,
+  // other assignments or priority, a reconnect that could swap the account) asks: otherwise an unconfirmed admin could
+  // route every member's chats through an account they hold. A check only of the team's only connection, made by the caller; a
+  // sign-in stopped only if it is the caller's own. (Review of fix/admin-step-up-qa S3, kept for every owner and admin.)
   const refuse = (): never => fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
   const teamHasConnection = () => teamConnectionExists(ctx.db)
   // and again inside the write that makes the row (two adds at once, a sign-in finishing later): never a second one
   const firstInWrite = (auth: Parameters<typeof canManage>[0]) => () => { if (!canManage(auth) && teamHasConnection()) refuse() }
-  const firstOnly = (auth: Parameters<typeof canManage>[0], b: { assignments: readonly unknown[]; priority: number; moveFrom?: string; reconnectId?: string }) => {
+  const sameAccountReconnect = (b: { kind?: string; reconnectId?: string }) => {
+    if (!b.reconnectId || (b.kind ?? 'chatgpt') !== 'chatgpt') return false
+    const r = ctx.db.query('SELECT kind, owner_user_id FROM engine_credentials WHERE id = ?').get(b.reconnectId) as { kind: string; owner_user_id: string | null } | null
+    return !!r && r.kind === 'chatgpt' && r.owner_user_id === null
+  }
+  const firstOnly = (auth: Parameters<typeof canManage>[0], b: { kind?: string; assignments: readonly unknown[]; priority: number; moveFrom?: string; reconnectId?: string }) => {
     if (canManage(auth)) return
+    // a reconnect keeps the connection's assignments and priority (credentials/login.ts): only the account is proved
+    if (sameAccountReconnect(b) && !b.moveFrom) return
     if (teamHasConnection() || b.assignments.length || b.priority !== 100 || b.moveFrom || b.reconnectId) refuse()
   }
   kit.handle(API.createCredential, async ({ c, body, auth }) => {
@@ -79,15 +89,21 @@ export function registerCredentialRoutes(kit: RouteKit, ctx: AppContext) {
   kit.handle(API.deleteCredential, ({ c, params, auth }) => { deleteCredential(cc(), params.id, auth.user.id, undefined, loc(c)); changed() })
   kit.handle(API.checkCredential, async ({ c, params, auth }) => {
     if (!canManage(auth)) {
-      const row = ctx.db.query('SELECT created_by, created_at, owner_user_id FROM engine_credentials WHERE id = ?').get(params.id) as { created_by: string | null; created_at: string; owner_user_id: string | null } | null
-      const started = welcomeStartedAt(ctx.db)
-      if (!row || row.owner_user_id !== null || row.created_by !== auth.user.id || !started || Date.parse(row.created_at) < Date.parse(started)) refuse()
+      const row = ctx.db.query('SELECT created_by, owner_user_id FROM engine_credentials WHERE id = ?').get(params.id) as { created_by: string | null; owner_user_id: string | null } | null
+      // the caller's own team connection, and the team's only one (the first connection just made, or the one signed in
+      // again): a check of any other asks
+      const teamRows = (ctx.db.query('SELECT COUNT(*) AS n FROM engine_credentials WHERE owner_user_id IS NULL').get() as { n: number }).n
+      if (!row || row.owner_user_id !== null || row.created_by !== auth.user.id || teamRows !== 1) refuse()
     }
     const r = await checkCredential(cc(), params.id, auth.user.id, loc(c))
     changed()
     return r
   })
+  // 'exempt-ai': the AI step turns the shared subscriptions on when the person picks a subscription for the team's first
+  // connection (components/onboarding/ConnectAi.tsx); from a sign-in that has not confirmed it's them only that, and only
+  // while the team has no AI connection
   kit.handle(API.updateCredentialSettings, ({ c, body, auth }) => {
+    if (!canManage(auth) && (teamHasConnection() || body.sharedSubscriptions !== true || Object.entries(body).some(([k, v]) => v !== undefined && k !== 'sharedSubscriptions' && k !== 'acknowledgedSharedSubscriptionRisk'))) refuse()
     const result = setCredentialSettings(cc(), body, auth.user.id, loc(c))
     changed()
     return result
@@ -102,7 +118,7 @@ export function registerCredentialRoutes(kit: RouteKit, ctx: AppContext) {
     const code = await unsealOrFail(cc(), sealed, 'credential.login-code', locale)
     return logins().submitCode(id, userId, code, locale, personal)
   }
-  kit.handle(API.startCredentialLogin, ({ c, body, auth }) => firstOnly(auth, body) ?? logins().start({ userId: auth.user.id, locale: loc(c), personal: false, showBusy: true, kind: body.kind, label: body.label, assignments: body.assignments, priority: body.priority, reconnectId: body.reconnectId, firstTeamOnly: !canManage(auth) }))
+  kit.handle(API.startCredentialLogin, ({ c, body, auth }) => firstOnly(auth, body) ?? logins().start({ userId: auth.user.id, locale: loc(c), personal: false, showBusy: true, kind: body.kind, label: body.label, assignments: body.assignments, priority: body.priority, reconnectId: body.reconnectId, firstTeamOnly: !canManage(auth) && !body.reconnectId }))
   kit.handle(API.getCredentialLogin, ({ params, auth }) => logins().get(params.id, auth.user.id, false))
   // the owner or an admin may stop anyone's sign-in only from a confirmed sign-in; in the Welcome window only their own
   kit.handle(API.cancelCredentialLogin, ({ c, params, auth }) => logins().cancel(params.id, auth.user.id, loc(c), false, canManage(auth)))

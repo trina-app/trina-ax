@@ -96,6 +96,8 @@ describe('ChatGPT sign-in for the team', () => {
     expect(await final(dana, s.loginId)).toMatchObject({ state: 'failed', reason: 'same_account' })
     expect(listRows(h.ctx.db).filter((r) => r.kind === 'chatgpt').length).toBe(1)
   })
+  // also the guarantee of the exempt-ai reconnect (routes/credentials.ts): an owner's or admin's sign-in without a step-up
+  // starts it with these same arguments, so it can never swap the team's ChatGPT account
   test('reconnect: another account is refused; the same account replaces the sign-in', async () => {
     setLogin({ FAKE_LOGIN_ACCOUNT: 'acc-other' })
     const s1 = await logins().start({ userId: 'dana', locale: 'en', personal: false, label: 'x', assignments: [], priority: 100, reconnectId: id })

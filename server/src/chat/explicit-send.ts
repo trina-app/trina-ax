@@ -11,6 +11,7 @@
 // they may not share, anything not known (a room read without saying which, an answer off the branch, no place).
 import type { CountedSource } from './answer-share'
 import { approvalsFor } from './card-approvals'
+import type { PostPlace } from './schedules'
 
 /** What of a provenance (answer-share.ts Prov) the floor reads */
 export interface FloorProv { unknown: boolean; hidden: boolean; otherPlaces: boolean; keys: readonly string[]; counted?: readonly CountedSource[] }
@@ -65,6 +66,19 @@ export function quietRun(db: import('bun:sqlite').Database, turnId: string | nul
     const r = db.query('SELECT s.quiet AS q FROM turns t JOIN schedules s ON s.id = t.schedule_id WHERE t.id = ?').get(turnId) as { q: number } | null
     return !!r?.q
   } catch { return true }
+}
+
+/** The places the task of this scheduled run may post to without a card (schedules.post_places, written on the yes of
+ * the card that named them: docs/decisions/20261213-scheduled-post-to-room.md). None for a quiet task, a turn
+ * that is no run, or a row that cannot be read (fails closed). */
+export function runPostPlaces(db: import('bun:sqlite').Database, turnId: string | null | undefined): PostPlace[] {
+  if (!turnId) return []
+  try {
+    const r = db.query('SELECT s.post_places AS p, s.quiet AS q FROM turns t JOIN schedules s ON s.id = t.schedule_id WHERE t.id = ?').get(turnId) as { p: string | null; q: number } | null
+    if (!r?.p || r.q) return []
+    const v = JSON.parse(r.p) as unknown
+    return Array.isArray(v) ? v.filter((x): x is PostPlace => !!x && typeof x === 'object' && (x.kind === 'room' || x.kind === 'person') && typeof x.id === 'string' && !!x.id) : []
+  } catch { return [] }
 }
 
 /**

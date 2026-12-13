@@ -1,7 +1,8 @@
 // The one way to pick one of many services, connectors, templates or kinds (docs/decisions/20261212-catalog-picker-grid.md):
 // a compact grid of tiles, not a tall column of two- and three-line rows. Every catalog picker uses it, so they cannot
 // drift apart again (guard: web/test/unit/catalog-picker.test.tsx, CATALOG_PICKERS).
-//   - a tile is the item's mark, its name and at most one short line (cut, the whole line on hover). What it needs ("필요:
+//   - a tile is the item's mark, its name and at most one short line (cut, the whole line on hover); name and line share
+//     two lines, so a long name reads whole and its line goes to the hover title. What it needs ("필요:
 //     …"), long descriptions and footnotes belong to the next step (the item's guide, its connect page), never the tile
 //   - 2 columns on a phone, 4 on a computer: a dialog is Modal size="catalog" (880 px, ui.tsx MODAL_SIZES), wide enough
 //     for four (container widths, so a dialog and a page agree); owner 12-12: no tall narrow column
@@ -38,9 +39,10 @@ export interface CatalogItem {
   keywords?: readonly string[]
   /** the line's test id (a state said in the line: "아직 설정 안 됨") */
   lineTestId?: string
-  /** one small control at the tile's right, beside its button (a page's + that connects at once, "설정"): never a
-   * second line. A narrow grid (a phone's two columns) shows no control: the whole tile opens the item, whose next
-   * screen has that action as its main button */
+  /** one small control at the tile's right, beside its button (a page's + that connects at once, "설정"): icon-size
+   * (32 px, an IconButton or an icon link with a label and a tooltip), never words, which take the name's and the
+   * line's room (QA 0.50.0 walk), and never a second line. A narrow grid (a phone's two columns) shows no control:
+   * the whole tile opens the item, whose next screen has that action as its main button */
   action?: ReactNode
   /** the line is a reason to read (why it cannot be connected): up to two lines, never cut to one */
   lineWrap?: boolean
@@ -219,10 +221,23 @@ export function CatalogPicker({ items, categories = [], onPick, searchLabel, sea
                     {...it.data}
                   >
                     <span aria-hidden className="flex size-7 shrink-0 items-center justify-center">{it.icon}</span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-ink">{it.name}</span>
-                      {it.line && <span className={clsx('block text-xs text-faint', it.lineWrap ? 'line-clamp-2 break-words' : 'truncate')} data-testid={it.lineTestId}>{it.line}</span>}
-                    </span>
+                    {it.lineWrap ? (
+                      // a reason to read: three lines for the name and the reason together, so the tile is as high as
+                      // before: a one-line name keeps the reason's two, a long name takes two and the reason one (cut,
+                      // whole in the title)
+                      <span className="line-clamp-3 min-w-0 flex-1 text-xs leading-4 break-words">
+                        <span className="text-sm leading-5 font-medium text-ink">{it.name}</span>
+                        {it.line && <><br /><span className="text-faint" data-testid={it.lineTestId}>{it.line}</span></>}
+                      </span>
+                    ) : (
+                      // the name and its line share two lines (QA 0.50.0 walk: "Google D…" in four columns): a name
+                      // that fits one line keeps its line under it; a long name takes both and pushes its line out of
+                      // the box (whole in the title). The tile keeps its height, so the grid stays even
+                      <span className="max-h-10 min-w-0 flex-1 overflow-hidden">
+                        <span className="line-clamp-2 text-sm leading-5 font-medium break-words text-ink">{it.name}</span>
+                        {it.line && <span className="block truncate text-xs leading-4 text-faint" data-testid={it.lineTestId}>{it.line}</span>}
+                      </span>
+                    )}
                   </button>
                   {control && <span className="absolute inset-y-0 right-1.5 flex items-center">{it.action}</span>}
                 </li>

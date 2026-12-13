@@ -136,14 +136,17 @@ test('first-time setup: text messages are a way to pick; number, code, a wrong c
   })
   await signIn(page)
   await page.goto('/admin')
-  await expect(page.getByTestId('step-up-setup-use-sms')).not.toHaveAttribute('aria-disabled', 'true')
-  await expect(page.getByTestId('step-up-setup-use-sms-desc')).toHaveText(t['settings.twoStep.smsDesc'])
-  await page.getByTestId('step-up-setup-use-sms').click()
+  // texts are on: "Text me a code" is a button on the card, the authenticator app under "Other ways"
+  await expect(page.getByTestId('step-up-card')).toHaveAttribute('data-buttons', 'sms')
+  await expect(page.getByTestId('step-up-card-sms')).toHaveText(t['stepUp.card.sms'])
+  await page.getByTestId('step-up-card-sms').click()
   await expect(page.getByTestId('step-up-setup-sms-steps').locator('li')).toHaveText([t['sms.stepNumber'], t['sms.stepCode']])
-  // "Choose another way" goes back to the list
+  // "Choose another way" goes back to the card
   await page.getByTestId('step-up-setup-back').click()
-  await expect(page.getByTestId('step-up-setup-methods')).toBeVisible()
-  await page.getByTestId('step-up-setup-use-sms').click()
+  await expect(page.getByTestId('step-up-card')).toBeVisible()
+  await page.getByTestId('step-up-card-other-ways').click()
+  await expect(page.getByTestId('step-up-setup-use-app')).toBeVisible()
+  await page.getByTestId('step-up-card-sms').click()
   await page.getByTestId('sms-phone').fill('010 1234 5678')
   await page.getByTestId('sms-consent-check').check()
   await page.getByTestId('sms-send').click()
@@ -165,13 +168,15 @@ test('first-time setup: text messages are a way to pick; number, code, a wrong c
   await expect(page.getByTestId('mfa-recovery-codes').locator('li')).toHaveCount(2)
 })
 
-test('first-time setup on a hosted team whose texts are not on yet: the row is greyed with "not on this team yet"', async ({ page }) => {
+test('first-time setup on a hosted team whose texts are not on yet: the row under "Other ways" is greyed with "not on this team yet"', async ({ page }) => {
   await reset(page, { teamLocale: 'en', usersFollowTeam: true })
   expect((await page.request.post('/__test/cloud', { data: { on: true } })).ok()).toBeTruthy()
   await meWithStepUp(page, () => stepUp({ smsAvailable: false, googleLinked: true }))
   await signIn(page)
   await page.goto('/admin')
-  await expect(page.getByTestId('step-up-setup-use-google')).toContainText(t['stepUp.setup.recommended'])
+  // no texts and no passkey: the authenticator app is the one button; Google and the greyed texts under "Other ways"
+  await expect(page.getByTestId('step-up-card')).toHaveAttribute('data-buttons', 'app')
+  await page.getByTestId('step-up-card-other-ways').click()
   await expect(page.getByTestId('step-up-setup-use-sms')).toHaveAttribute('aria-disabled', 'true')
   // greyed, still in the tab order, its reason read with it; a click does nothing
   await expect(page.getByTestId('step-up-setup-use-sms')).toHaveAccessibleDescription(t['stepUp.setup.smsNotYet'])
@@ -182,4 +187,25 @@ test('first-time setup on a hosted team whose texts are not on yet: the row is g
   await expect(page.getByTestId('step-up-setup-use-sms-desc')).toHaveText(t['stepUp.setup.smsNotYet'])
   await page.getByTestId('step-up-setup-use-google').click()
   await expect(page.getByTestId('step-up-google')).toBeVisible()
+})
+
+test('first-time setup: a number the hosting service will not text brings the card back with the authenticator app first, texts still under Other ways', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  await meWithStepUp(page, () => stepUp())
+  await page.route(/\/api\/me\/mfa\/sms\/enrol$/, (r) => r.fulfill({ status: 422, json: { error: { code: 'validation', message: 'refused', params: { reason: 'refused_number' } } } }))
+  await signIn(page)
+  await page.goto('/admin')
+  await page.getByTestId('step-up-card-sms').click()
+  await page.getByTestId('sms-phone').fill('010 1234 5678')
+  await page.getByTestId('sms-consent-check').check()
+  await page.getByTestId('sms-send').click()
+  await expect(page.getByTestId('step-up-card-cant-text')).toHaveText(t['stepUp.card.cantText'])
+  await expect(page.getByTestId('step-up-card')).toHaveAttribute('data-buttons', 'app')
+  await expect(page.getByTestId('step-up-card-app')).toBeFocused()
+  // texts stay under "Other ways", to try another number
+  await page.getByTestId('step-up-card-other-ways').click()
+  await expect(page.getByTestId('step-up-setup-use-sms')).not.toHaveAttribute('aria-disabled', 'true')
+  await expect(page.getByTestId('step-up-setup-use-app')).toHaveCount(0)
+  await page.getByTestId('step-up-card-app').click()
+  await expect(page.getByTestId('step-up-setup-app-steps')).toBeVisible()
 })

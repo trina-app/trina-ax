@@ -88,6 +88,13 @@ export const PlanFile = z.object({
    * ORDER: as speechFreeHours, an older mycel-ctl refuses a plan.json with this key: leave it out (no default here)
    * unless the tenant's kit knows it. */
   maxGuests: z.number().int().min(0).max(10_000).nullish(),
+  /** the team data the plan allows (MiB), when it is less than the disk: diskGiB stays the disk the VM gets (a whole
+   * number, at least 5), this is the storage the plan states and the server enforces (system/storage.ts). Owner
+   * decision 2026-12-13: the hosted Free plan states 2.5 GB (2560) on its 5 GB disk, because the software takes the
+   * rest. Absent or null: diskGiB. 256–10,000,000: the Go reader's range (native/internal/plan).
+   * ORDER: as speechFreeHours, an older mycel-ctl refuses a plan.json with this key: leave it out (no default here)
+   * unless the tenant's kit knows it. */
+  storageMiB: z.number().int().min(256).max(10_000_000).nullish(),
 })
 export type PlanFile = z.infer<typeof PlanFile>
 export type PlanFileInput = z.input<typeof PlanFile>

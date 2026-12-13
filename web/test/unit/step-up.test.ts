@@ -3,7 +3,7 @@
 // links of the setup, and the plain line a refused admin request shows instead of "forbidden".
 import { describe, expect, test } from 'bun:test'
 import { ApiError, ERROR_MESSAGES, type Me } from '@mycel/shared/api'
-import { canManage, firstStepUpView, needsRecoveryCodes, stepUpMethods, stepUpPending, type StepUpState } from '../../src/lib/stepUp'
+import { canManage, firstStepUpView, firstWays, needsRecoveryCodes, stepUpMethods, stepUpPending, type StepUpState } from '../../src/lib/stepUp'
 import { lockedUntil, stepsOutOfAdmin } from '../../src/components/stepup/StepUp'
 import { keyBlocks, storesFor } from '../../src/components/stepup/AuthenticatorSetup'
 import { trustedDeviceName } from '../../src/components/settings/TwoStepSignIn'
@@ -26,9 +26,9 @@ describe('canManage', () => {
     expect(canManage(me('owner'))).toBe(true)
     expect(canManage(me('admin'))).toBe(true)
   })
-  test('an owner or admin manages stepped up or not (only the team\'s Google data asks)', () => {
-    expect(canManage(me('owner', state()))).toBe(true)
-    expect(canManage(me('admin', state({ methods: { totp: true, google: false } })))).toBe(true)
+  test('an owner or admin may manage only once the sign-in is stepped up', () => {
+    expect(canManage(me('owner', state()))).toBe(false)
+    expect(canManage(me('admin', state({ methods: { totp: true, google: false } })))).toBe(false)
     expect(canManage(me('admin', state({ verified: true })))).toBe(true)
   })
   test('members, guests and nobody never manage', () => {
@@ -148,4 +148,19 @@ test('"Back to the app" leaves Admin: a phone skips every Admin entry of its sta
   expect(stepsOutOfAdmin({ idx: 3 })).toBe(1)
   expect(stepsOutOfAdmin({ idx: 0 })).toBe(0)
   expect(stepsOutOfAdmin(null)).toBe(0)
+})
+
+describe('the first-time card (firstWays)', () => {
+  test('a passkey first, then texts; at most two buttons; the rest under Other ways', () => {
+    expect(firstWays({ passkey: true, sms: true })).toEqual({ buttons: ['passkey', 'sms'], other: ['app'] })
+    expect(firstWays({ passkey: true, sms: false })).toEqual({ buttons: ['passkey'], other: ['app', 'sms'] })
+  })
+  test('no passkey on this device: texts are the first button; neither: the authenticator app', () => {
+    expect(firstWays({ passkey: false, sms: true })).toEqual({ buttons: ['sms'], other: ['app'] })
+    expect(firstWays({ passkey: false, sms: false })).toEqual({ buttons: ['app'], other: ['sms'] })
+  })
+  test('a number that cannot be texted (+86, refused): the authenticator app first, then the passkey; texts under Other ways to try another number', () => {
+    expect(firstWays({ passkey: true, sms: true, smsRefused: true })).toEqual({ buttons: ['app', 'passkey'], other: ['sms'] })
+    expect(firstWays({ passkey: false, sms: true, smsRefused: true })).toEqual({ buttons: ['app'], other: ['sms'] })
+  })
 })

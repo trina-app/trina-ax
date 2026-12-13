@@ -95,7 +95,8 @@ export interface MycelUi {
     verifyMfa(code: string): void
     otherEmail(): void
     cancel(): void
-    submit(name: string, slug: string, agreedAt: number): void
+    /** `heardFrom`: the optional "How did you hear" answer, null when nothing was picked */
+    submit(name: string, slug: string, agreedAt: number, heardFrom: { answer: string; other?: string } | null): void
     act(kind: string): void
   }
   /** the find bar (Cmd/Ctrl+F) over the view it searches */
