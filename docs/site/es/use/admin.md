@@ -20,7 +20,7 @@ Para abrir Administración en un ordenador:
 **Administración**.
 
 La primera vez que abre Administración en un dispositivo, confirma que es usted: con una llave de acceso, un código por
-mensaje de texto (en los equipos alojados por Trina), una app de autenticación o un código de recuperación. Después, ese
+mensaje de texto (en los equipos alojados por Trina, cuando los mensajes de texto están activados), una app de autenticación o un código de recuperación. Después, ese
 dispositivo no vuelve a preguntar durante 30 días. A los miembros nunca se les pide.
 [Más información sobre la verificación en dos pasos](settings-and-search.md#verificación-en-dos-pasos).
 

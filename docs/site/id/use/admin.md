@@ -17,7 +17,7 @@ Untuk membuka Admin di komputer:
 ⌘K (Ctrl+K di Windows) dengan "Admin" juga menemukannya. Di ponsel, buka tab **Saya**, lalu **Admin**.
 
 Pertama kali Anda membuka Admin di sebuah perangkat, Anda mengonfirmasi bahwa itu Anda: dengan kunci sandi, kode lewat
-pesan teks (di tim yang dihosting Trina), aplikasi autentikator, atau kode pemulihan. Setelah itu perangkat tersebut
+pesan teks (di tim yang dihosting Trina, saat pemeriksaan pesan teks aktif), aplikasi autentikator, atau kode pemulihan. Setelah itu perangkat tersebut
 tidak bertanya lagi selama 30 hari. Anggota tidak pernah diminta.
 [Baca tentang verifikasi dua langkah](settings-and-search.md#verifikasi-dua-langkah).
 

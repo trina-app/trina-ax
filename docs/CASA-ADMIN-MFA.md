@@ -39,21 +39,23 @@ service's own console has its own check (trina-cloud, decision W-57); it is not 
 | Factor | How it is checked |
 |---|---|
 | **Passkey** (WebAuthn) | `@simplewebauthn/server`; the relying party is the team's own host (never a parent domain); user verification required, attestation `none`, ES256 and RS256; the challenge is 32 random bytes, single use, 5 minutes, bound to the sign-in, the person and the page's origin; a sign counter that does not go up marks the passkey suspect and refuses it (`server/src/auth/passkeys.ts`, migration `145_a`). The Android app's answers carry our app's signing-certificate origin and are accepted only for the asking page's host. |
-| **Text-message check** (hosted servers) | Google Firebase phone verification on the hosting service's page `https://account.trina.app/phone-check`, framed by the team page. The team server signs a single-use ticket (5 minutes, this sign-in, the number, the purpose) with its tenant key, then fetches the result over its signed channel and compares the number's keyed hash. The team server never makes, sends or sees a code (`server/src/auth/sms.ts`, `shared/src/cloud-protocol/sms.ts`). |
+| **Text-message check** (hosted servers, when the hosting service has it on) | Google Firebase phone verification on the hosting service's page `https://account.trina.app/phone-check`, framed by the team page. The team server signs a single-use ticket (5 minutes, this sign-in, the number, the purpose) with its tenant key, then fetches the result over its signed channel and compares the number's keyed hash. The team server never makes, sends or sees a code (`server/src/auth/sms.ts`, `shared/src/cloud-protocol/sms.ts`). |
 | **Authenticator app** (TOTP, RFC 6238) | HMAC-SHA1, 6 digits, 30-second steps, one step of drift, a step accepted once; the secret is AES-256-GCM sealed with the server's credentials key (`server/src/auth/mfa.ts`). |
 | **Google 2-Step Verification** | A Google id_token for the linked account whose `amr` contains "mfa" with a recent `auth_time` (`server/src/auth/google-login.ts`). |
 | **Recovery codes** | Ten, made with the first factor and shown once; about 50 bits each, stored only as salted scrypt; each works once; a recovery code never trusts a device. |
 
-The card offers a passkey and "Text me a code" first; the authenticator app and Google are under "Other ways". A device
-that cannot make a passkey opens on the next way; a number the hosting service cannot text opens on the authenticator
-app. The first factor of a person with none is added after their password again (or a Google check); the owners and
+The card offers a passkey and "Text me a code" first; the authenticator app and Google are under "Other ways". "Text me
+a code" shows only while the hosting service has the phone check on. A device that cannot make a passkey opens on "Text
+me a code" when it shows, otherwise on the authenticator app; a number the hosting service cannot text also opens on
+the authenticator app. The first factor of a person with none is added after their password again (or a Google check); the owners and
 the person are told. Adding a factor later needs a check from the last 10 minutes (`STEP_UP_RECENT_MS`), so a sign-in
 left open, or kept by a trusted device, cannot quietly gain one.
 
 **Text messages and NIST SP 800-63B.** SMS is a restricted authenticator: allowed when a non-restricted one is offered
-too. The passkey and the authenticator app are always offered with it. Caps: per person 3 checks a minute, 5 an hour,
-10 a day on the team server; on the hosting service per number and team, per team, per country and in total a day,
-enforced in Google's `beforeSmsSent` function (fails closed), Google's region allow list and reCAPTCHA SMS defense, and
+too. The passkey and the authenticator app are always offered with it. Caps on the team server: per person 3 checks a
+minute, 5 an hour, 10 a day (`SMS_PER_MINUTE`, `SMS_PER_HOUR`, `SMS_PER_DAY`). On the hosting service, per number and
+team 1 text a minute, 5 an hour, 10 a day; per team a fifth of the daily total, at most 50 (trial and Free plan teams at most 10); 3 texts per ticket;
+per country and in total a day (default 30), enforced in Google's `beforeSmsSent` function (fails closed), Google's region allow list and reCAPTCHA SMS defense, and
 a budget switch that turns texts off. A paused number still counts as the person's factor, so nobody falls back to
 trust on first use.
 
@@ -97,7 +99,7 @@ yet, on a team whose owner finished the Welcome:
 3. **Use a passkey** (Chrome on a Mac: the password once, then the Touch ID sheet), then the ten recovery codes, shown
    once. Admin opens; `GET /api/admin/users` answers `200`.
 4. Another browser: sign in; Admin asks again (trust is per device). DevTools shows the `__Host-mfa_device` flags.
-5. A second test admin: **Text me a code** with a test number (digits hidden in the capture); "Other country" shows
+5. Run once the phone check is enabled. A second test admin: **Text me a code** with a test number (digits hidden in the capture); "Other country" shows
    "We can't text this number yet".
 6. Wrong authenticator codes: the wait and the lock messages.
 7. As the owner: Admin › Members & invites › the test admin's menu › "Reset two-step verification": the admin is signed

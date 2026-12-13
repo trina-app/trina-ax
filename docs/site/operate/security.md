@@ -14,7 +14,7 @@ The same question can use an HR file only for a person allowed to read it. The s
 | **OS isolation** | On Linux and role-account Macs, engines run as a separate OS account in a sandbox. |
 | **Sealed keys** | Tokens are sealed in the browser before they are sent. The engine gets a per-turn stand-in, and the model proxy adds the real key. |
 | **Confirmation** | Writing restricted content somewhere more people can see asks first. |
-| **Admin check** | Owners and admins confirm it's them with a second step (a passkey, a texted code on hosted teams, an authenticator app or a recovery code) before team settings open. One check trusts that device for 30 days. Always on for hosted teams. [Two-step verification](../use/settings-and-search.md#two-step-verification). |
+| **Admin check** | Owners and admins confirm it's them with a second step (a passkey, a texted code on hosted teams where text checks are on, an authenticator app or a recovery code) before team settings open. One check trusts that device for 30 days. Always on for hosted teams. [Two-step verification](../use/settings-and-search.md#two-step-verification). |
 
 ## What leaves the server
 

@@ -17,7 +17,7 @@ To open Admin on a computer:
 ⌘K (Ctrl+K on Windows) and "Admin" finds it too. On a phone, open the **Me** tab, then **Admin**.
 
 The first time you open Admin on a device, you confirm it's you: with a passkey, a code texted to you (on teams Trina
-hosts), an authenticator app or a recovery code. That device then doesn't ask again for 30 days. Members are never
+hosts, where text checks are on), an authenticator app or a recovery code. That device then doesn't ask again for 30 days. Members are never
 asked. [Read about two-step verification](settings-and-search.md#two-step-verification).
 
 For the owner, Home also lists the first setup steps that are still to do: check the AI connection, set folder
