@@ -31,6 +31,10 @@ const SAME: Record<string, string> = {
   // the stores' own names (the step-up's authenticator setup)
   'web:stepUp.setup.appStore': 'ko id ja es zh',
   'web:stepUp.setup.googlePlay': 'ko id ja es zh',
+  // "How did you hear about …?" chips that are the services' own names (the console's sign-up words, trina-cloud #259)
+  'desktop:heard.social': 'ko id ja es zh',
+  'desktop:heard.youtube': 'ko id ja es zh',
+  'desktop:heard.community': 'ko id ja es zh',
   'desktop:localApp.program': 'id',
   'desktop:menu.edit': 'id',
   'desktop:menu.zoom': 'id es',
