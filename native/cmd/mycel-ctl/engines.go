@@ -74,6 +74,8 @@ var (
 	engineSHA12Re  = regexp.MustCompile(`^[0-9a-f]{12}$`)
 	engineStagedRe = regexp.MustCompile(`^\.stage-[0-9a-f]{12}$`) // stagedName (prune.ts leaves it: "not an engine folder")
 
+	// engineTidyMax bounds the names tidyStaged reads in one engine folder (an engine folder holds a handful)
+	engineTidyMax = 4096
 	// engineAfterClaim: a test hook, between root's claim of a staged folder and its hash
 	engineAfterClaim func(name string)
 	engineVerRe      = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
@@ -309,8 +311,8 @@ func engineTarget(nfd int) string {
 }
 
 // engineFileSum: the SHA-256 of <sub>/<name> in the engine folder, read without following a link ("" when it is not a
-// regular file there)
-func engineFileSum(nfd int, sub, name string) string {
+// regular file of exactly size bytes there; the size is checked before any byte is read)
+func engineFileSum(nfd int, sub, name string, size int64) string {
 	if !engineSHA12Re.MatchString(sub) && !engineStagedRe.MatchString(sub) {
 		return ""
 	}
@@ -325,11 +327,23 @@ func engineFileSum(nfd int, sub, name string) string {
 	}
 	f := os.NewFile(uintptr(ffd), name)
 	defer f.Close()
-	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+	// the size first, from the open file: app/engines is the server account's, and a huge (sparse) file there must
+	// cost nothing, not hours of hashing under root's update lock
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() || st.Size() != size {
+		return ""
+	}
+	return sumExact(f, size)
+}
+
+// sumExact: the SHA-256 of r when it has exactly size bytes, read no further than size+1 (a file that grows after its
+// size was checked is not read to its end); "" otherwise
+func sumExact(r io.Reader, size int64) string {
+	if size <= 0 {
 		return ""
 	}
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	n, err := io.CopyN(h, r, size+1)
+	if n != size || !errors.Is(err, io.EOF) {
 		return ""
 	}
 	return hex.EncodeToString(h.Sum(nil))
@@ -448,11 +462,19 @@ func tidyStaged(nfd int, keep string) {
 		return
 	}
 	f := os.NewFile(uintptr(dfd), "engines")
-	names, _ := f.Readdirnames(-1)
-	f.Close()
-	for _, n := range names {
-		if n != keep && engineStagedRe.MatchString(n) {
-			_ = unix.Renameat(nfd, n, nfd, asideName())
+	defer f.Close()
+	// read in chunks and at most engineTidyMax names: the folder is the server account's, and a folder of millions of
+	// entries must not hold root's update (what is not read now is read at a later run)
+	for read := 0; read < engineTidyMax; {
+		names, err := f.Readdirnames(min(256, engineTidyMax-read))
+		read += len(names)
+		for _, n := range names {
+			if n != keep && engineStagedRe.MatchString(n) {
+				_ = unix.Renameat(nfd, n, nfd, asideName())
+			}
+		}
+		if err != nil || len(names) == 0 {
+			return
 		}
 	}
 }
@@ -476,7 +498,7 @@ func claimStaged(nfd int, l engineLock) bool {
 	if engineAfterClaim != nil {
 		engineAfterClaim(stage)
 	}
-	if engineFileSum(nfd, stage, l.Name) == l.Sha256 {
+	if engineFileSum(nfd, stage, l.Name, l.Size) == l.Sha256 {
 		return true
 	}
 	_ = unix.Renameat(nfd, stage, nfd, asideName())
@@ -794,7 +816,7 @@ func (u *updater) stageEngine(l engineLock, app, scriptDir string, own account) 
 	// staged folders of other pins go (one per engine at most stays: this pin's)
 	tidyStaged(nfd, stagedName(l))
 	cur := engineTarget(nfd)
-	if cur == l.sha12() && engineFileSum(nfd, cur, l.Name) == l.Sha256 {
+	if cur == l.sha12() && engineFileSum(nfd, cur, l.Name, l.Size) == l.Sha256 {
 		tidyStaged(nfd, "")
 		if why := catalog(cur); why != "" {
 			return nil, why, "failed"
@@ -802,7 +824,7 @@ func (u *updater) stageEngine(l engineLock, app, scriptDir string, own account) 
 		return nil, "", ""
 	}
 	st := &engineStage{name: l.Name, sha256: l.Sha256, sha12: l.sha12(), prev: cur, version: l.Version}
-	if engineFileSum(nfd, l.sha12(), l.Name) == l.Sha256 {
+	if engineFileSum(nfd, l.sha12(), l.Name, l.Size) == l.Sha256 {
 		// the folder is there already (the previous engine, kept for a roll-back; or staged by an earlier run)
 		if why := catalog(l.sha12()); why != "" {
 			return nil, why, "failed"
@@ -838,9 +860,15 @@ func (u *updater) stageEngine(l engineLock, app, scriptDir string, own account) 
 		os.Remove(staged)
 		return nil, "not installed, the server keeps its engine: " + err.Error(), "failed"
 	}
-	// checked once more here: the script is the installer's, this is root's own
-	sum, size, err := bundle.HashFile(staged)
-	if err != nil || sum != l.Sha256 || (l.Size > 0 && size != l.Size) {
+	// checked once more here: the script is the installer's, this is root's own (the size first, then no more than it)
+	sum := ""
+	if fi, err := os.Lstat(staged); err == nil && fi.Mode().IsRegular() && fi.Size() == l.Size {
+		if f, err := os.Open(staged); err == nil {
+			sum = sumExact(f, l.Size)
+			f.Close()
+		}
+	}
+	if sum != l.Sha256 {
 		os.Remove(staged)
 		return nil, "not installed, the server keeps its engine: the file does not match the SHA-256 and size of " + engineLockFile, "failed"
 	}
