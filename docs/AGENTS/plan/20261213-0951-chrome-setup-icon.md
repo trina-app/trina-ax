@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 09:51
 - Branch: `fix/chrome-setup-icon`
-- Status: in progress
+- Status: done
 - Where: `chrome-extension/local/build.ts`, `chrome-extension/local/package.ts`, `tests/unit/`. Why: the setup
   programs are built there (docs/REPOSITORY-RULES.md)
 - Version impact: none for the app (patch for the Chrome extension's own version: its setup's icon changes)
@@ -53,4 +53,8 @@ Only bytes of the resource directory's data entries change; signing comes after,
 
 ## Result
 
-(filled in at the end)
+As planned. In the released 0.16.18 exe, the named group (first, the one Windows uses) says "256x256" for icon 1, a
+16 px PNG. The same exe with only that group's data entry pointed at group 0 shows the crisp tile in File Explorer on
+the Windows QA PC (125 %, extra large icons), the original the blurry one. Chrome extension 0.16.27. The setup exe
+itself (bun on the Windows runner with the 10-entry .ico) is first built by the next chrome-v tag; the build fails if
+bun's group does not match the .ico.
