@@ -1,7 +1,7 @@
 # The admin step-up asks only before the team's Google data connections
 
 - Date: 2026-12-07
-- Status: accepted
+- Status: superseded by [20261213-admin-mfa-passkey-sms](20261213-admin-mfa-passkey-sms.md)
 - Supersedes: the "administrative interface" rule of [20261205-admin-step-up-mfa](20261205-admin-step-up-mfa.md) (what
   asks for the step-up, the Welcome's setup window, the member view, management needing a stepped-up sign-in, mcp:admin
   needing one). Its methods (authenticator, Google 2-Step, text message, recovery codes), trusted devices, locks,

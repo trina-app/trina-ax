@@ -17,7 +17,7 @@ import { enforceAuth } from '../../server/src/http/route'
 import { HttpError } from '../../server/src/http/errors'
 import { base32Decode, expireCarriedStepUps, mfaOff, mfaOnForTests, revokeStepUp, sessionCanManage, stepOf, STEP_UP_PERSON_TRIES, totpAt, TRUSTED_DEVICE_MS, TRUSTED_DEVICE_RENEW_MS } from '../../server/src/auth/mfa'
 import { isManager } from '../../server/src/policy/access'
-import { ADMIN_STEP_UP_DEFAULTS_LIVE, setStepUpDefaultsLiveForTests, stepUpOffHonoured, stepUpOffNotice, stepUpOnAsked, stepUpServerState, trinaBrokerReason } from '../../server/src/auth/step-up-off'
+import { ADMIN_STEP_UP_DEFAULTS_LIVE, setStepUpDefaultsLiveForTests, stepUpOffHonoured, stepUpOffNotice, stepUpOffNotice as offNotice, stepUpOnAsked, stepUpServerState, trinaBrokerReason } from '../../server/src/auth/step-up-off'
 import { selfInstalledDefault } from '../../server/src/integrations/google-drive/broker'
 import { GOOGLE_ID_TOKEN_CLAIMS, googleClaims, googleMfa, REAUTH_SIGN_IN_MAX_MS } from '../../server/src/auth/google-login'
 import { GOOGLE_MFA_SIGN_IN_MAX_MS } from '../../server/src/auth/mfa'
@@ -760,7 +760,8 @@ describe('MYCEL_ADMIN_STEP_UP=off', () => {
   const OFF = { MYCEL_ADMIN_STEP_UP: 'off' }
   const self = { mode: 'prod' } as Record<string, unknown>
   const hosted = { mode: 'prod', deployment: 'hosted' } as Record<string, unknown>
-  test('honoured only without any Trina broker; the start-up notice says which', () => {
+  test('honoured only without any Trina broker; the start-up notice says which (the 12-07 rule: defaults not live)', () => {
+    const stepUpOffNotice = (cfg: Record<string, unknown>, env: Record<string, string>) => offNotice(cfg, env, { live: false })
     expect(trinaBrokerReason(self, {})).toBeNull()
     expect(trinaBrokerReason(hosted, {})).toBe('hosted')
     expect(trinaBrokerReason(self, { MYCEL_GOOGLE_DRIVE_BROKER_URL: 'https://cp.example' })).toBe('google_broker')
@@ -821,8 +822,8 @@ const withEnv = async (v: string | undefined, fn: () => Promise<void>, key = 'MY
 
 // ---------------- where it is on ----------------
 // docs/decisions/20261213-admin-mfa-passkey-sms.md: always on a hosted server (MYCEL_ADMIN_STEP_UP ignored), on by default
-// on a self-install that uses a Trina broker (off honoured), off by default elsewhere (on honoured). Until the new card
-// ships (ADMIN_STEP_UP_DEFAULTS_LIVE) the 12-07 rule holds: on only with MYCEL_ADMIN_STEP_UP=on.
+// on a self-install that uses a Trina broker (off honoured), off by default elsewhere (on honoured). Live
+// (ADMIN_STEP_UP_DEFAULTS_LIVE) since the passkeys shipped; set false, the 12-07 rule holds: on only with =on.
 describe('where the step-up is on', () => {
   const self = { mode: 'prod' } as Record<string, unknown>
   const hosted = { mode: 'prod', deployment: 'hosted' } as Record<string, unknown>
@@ -831,7 +832,7 @@ describe('where the step-up is on', () => {
   const on = (cfg: Record<string, unknown>, env: Record<string, string>, o: { brokerDefault?: () => boolean } = {}) => stepUpServerState(cfg, env, { ...o, live: true })
 
   test('the new defaults: hosted always, broker self-installs unless off, others only with on', () => {
-    expect(ADMIN_STEP_UP_DEFAULTS_LIVE).toBe(false) // flipped by the PR that ships the new card (plan, PR split)
+    expect(ADMIN_STEP_UP_DEFAULTS_LIVE).toBe(true) // live since the passkeys shipped with the new card (plan, PR 4)
     for (const v of [{} as Record<string, string>, { MYCEL_ADMIN_STEP_UP: 'off' }, { MYCEL_ADMIN_STEP_UP: ' OFF ' }, { MYCEL_ADMIN_STEP_UP: 'maybe' }, { MYCEL_ADMIN_STEP_UP: 'on' }]) {
       expect(on(hosted, v)).toEqual({ on: true, why: 'hosted' })
     }
