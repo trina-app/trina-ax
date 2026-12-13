@@ -6130,6 +6130,13 @@ export const id: Record<MessageKey, string> = {
   "welcome.ai.keys": "Hubungkan dengan kunci API",
   "teamLink.preparing": "Menulis pesan undangan Anda…",
   "welcome.ai.keysHelp": "Dapatkan kunci di console.anthropic.com (Claude) atau platform.openai.com (ChatGPT). Anda membayar perusahaan itu sesuai pemakaian.",
+  "welcome.ai.keysHelpLabel": "Tempat mendapatkan kunci API",
+  "welcome.teamFiles.hintLabel": "Cara memilih folder",
+  "welcome.aiSkip.title": "Lewati menghubungkan AI?",
+  "welcome.aiSkip.body": "Sebelum tim punya AI, {product} tidak bisa menjawab siapa pun yang belum menghubungkan AI sendiri. Chat, tugas terjadwal, dan pertanyaan dari Slack tidak mendapat jawaban, dan langkah Perusahaan menunggu. Chat antaranggota, file, dan undangan tetap berjalan.",
+  "welcome.aiSkip.later": "Anda bisa menghubungkannya kapan saja dari Beranda lewat Hubungkan AI.",
+  "welcome.aiSkip.connect": "Hubungkan sekarang",
+  "welcome.aiSkip.skip": "Tetap lewati",
   "welcome.ai.other": "Cara lain",
   // Home without AI: one line under the greeting (components/onboarding/ConnectAi.tsx NoAiCard, QA TC-5447)
   "home.noAi.connect": "Hubungkan AI untuk mulai.",

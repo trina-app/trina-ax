@@ -144,6 +144,8 @@ function WelcomeSteps() {
   const [brandNote, setBrandNote] = useState(false)
   // the AI step was put off and 회사 소개 with it (laterAi): one line on the step it lands on says why (launch QA w12)
   const [aiLaterNote, setAiLaterNote] = useState(false)
+  // "나중에 하기" on the AI step asks once more (owner 12-13: "한번 더 경고 창을 띄워"): what goes on when it is skipped
+  const [askSkipAi, setAskSkipAi] = useState<(() => void) | null>(null)
   const region = useRef<HTMLDivElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const computer = !useMediaQuery(PHONE_QUERY)
@@ -394,7 +396,7 @@ function WelcomeSteps() {
   })
 
   // a phone's own bar over the steps (computers: none): ‹ · the step · 나중에
-  const bar = (title: string, later: boolean) => (computer ? undefined : <WelcomeBar title={title} onLater={later ? leave : undefined} />)
+  const bar = (title: string, later: boolean, onLater: () => void = leave) => (computer ? undefined : <WelcomeBar title={title} onLater={later ? onLater : undefined} />)
   if (loadError)
     return (
       <Page bar={bar(t('welcome.eyebrow'), true)} scroller={scroller}>
@@ -418,7 +420,7 @@ function WelcomeSteps() {
   }
   const at = step === 'done' ? null : progressAt(progress, gate ? 'ai' : step, aiReady, computer)
   return (
-    <Page bar={bar(at ? t('welcome.progress.bar', { n: at.n, total: at.total, label: t(STEP_LABEL[at.step]!) }) : t('welcome.eyebrow'), step !== 'done')} scroller={scroller}>
+    <Page bar={bar(at ? t('welcome.progress.bar', { n: at.n, total: at.total, label: t(STEP_LABEL[at.step]!) }) : t('welcome.eyebrow'), step !== 'done', gate ? () => setAskSkipAi(() => leave) : leave)} scroller={scroller}>
       {/* a phone's bar says where the steps are: the heading stays for screen readers */}
       <h1 className="text-xs font-medium tracking-wide text-accent-text max-md:sr-only">{t('welcome.eyebrow')}</h1>
       {step !== 'done' && <Progress progress={progress} step={gate ? 'ai' : step} aiReady={aiReady} computer={computer} />}
@@ -431,7 +433,7 @@ function WelcomeSteps() {
       )}
       <div ref={region} tabIndex={-1} className={back ? 'mt-2 outline-none' : 'mt-8 outline-none max-md:mt-6'} data-step={gate ? 'ai' : step}>
         {aiLaterNote && !gate && step !== 'done' && <p className="mb-4 text-sm text-muted" role="status" data-testid="welcome-ai-later-note">{t('welcome.aiLater.note')}</p>}
-        {gate && <AiStep busy={busy} onLater={computer ? laterAi : undefined} />}
+        {gate && <AiStep busy={busy} onLater={computer ? () => setAskSkipAi(() => laterAi) : undefined} />}
         {!gate && step === 'profile' && <ProfileWizardStep progress={progress} busy={busy} onContinue={(brandFailed) => void leaveProfile('done', brandFailed)} onSkip={() => void leaveProfile('skipped')} />}
         {!gate && step === 'skills' && (
           <SkillsStep nextLabel={nextLabel('skills')} busy={busy}
@@ -445,6 +447,7 @@ function WelcomeSteps() {
         {step === 'done' && <DoneStep progress={progress} aiReady={aiReady} computer={computer} putOffHere={putOffHere.current} onStep={(s) => { fromDone.current = true; setError(null); show(s) }} onExit={exit} />}
       </div>
       {error && <div className="mt-4"><ErrorNote>{error}</ErrorNote></div>}
+      <SkipAiDialog open={!!askSkipAi && gate} onConnect={() => setAskSkipAi(null)} onSkip={() => { const then = askSkipAi; setAskSkipAi(null); then?.() }} />
     </Page>
   )
 }
@@ -717,6 +720,27 @@ function AiStep({ busy, onLater }: { busy: boolean; onLater?: () => void }) {
       {/* a phone's is the bar's 나중에 (the same: out of the steps) */}
       {onLater && <div className="flex justify-end"><Later onClick={onLater} disabled={busy} /></div>}
     </div>
+  )
+}
+
+/** The AI step's "나중에 하기" (a phone's bar 나중에 on it too) asks once more: what does not work until an AI is
+ * connected, and where to connect later. Its main button keeps the person here to connect; Esc, ✕ or a press outside
+ * does the same (only "그래도 건너뛰기" skips). */
+function SkipAiDialog({ open, onConnect, onSkip }: { open: boolean; onConnect: () => void; onSkip: () => void }) {
+  const t = useT()
+  return (
+    <Modal open={open} onClose={onConnect} title={t('welcome.aiSkip.title')}
+      footer={(
+        <>
+          <Button variant="ghost" onClick={onSkip} data-testid="welcome-ai-skip-anyway">{t('welcome.aiSkip.skip')}</Button>
+          <Button variant="primary" onClick={onConnect} data-autofocus data-testid="welcome-ai-skip-connect">{t('welcome.aiSkip.connect')}</Button>
+        </>
+      )}>
+      <div className="space-y-2 text-sm text-muted" data-testid="welcome-ai-skip">
+        <p>{t('welcome.aiSkip.body')}</p>
+        <p>{t('welcome.aiSkip.later')}</p>
+      </div>
+    </Modal>
   )
 }
 

@@ -6130,6 +6130,13 @@ export const ko = {
   "welcome.ai.keys": "API 키로 연결",
   "teamLink.preparing": "초대 메시지를 만드는 중…",
   "welcome.ai.keysHelp": "키는 console.anthropic.com(Claude)이나 platform.openai.com(ChatGPT)에서 받아요. 쓴 만큼 그 회사에 내요.",
+  "welcome.ai.keysHelpLabel": "API 키 받는 곳",
+  "welcome.teamFiles.hintLabel": "폴더 고르는 법",
+  "welcome.aiSkip.title": "AI 연결을 건너뛸까요?",
+  "welcome.aiSkip.body": "팀에 AI가 연결되기 전에는 자기 AI를 따로 연결한 사람 말고는 {product}에게 답을 받을 수 없어요. 채팅, 예약 작업, Slack 질문에 답이 오지 않고 회사 소개도 기다려요. 팀원끼리 대화하기, 파일, 초대는 그대로 돼요.",
+  "welcome.aiSkip.later": "나중에 홈의 'AI 연결하기'에서 언제든 연결할 수 있어요.",
+  "welcome.aiSkip.connect": "지금 연결하기",
+  "welcome.aiSkip.skip": "그래도 건너뛰기",
   "welcome.ai.other": "다른 방법",
   // Home without AI: one line under the greeting (components/onboarding/ConnectAi.tsx NoAiCard, QA TC-5447)
   "home.noAi.connect": "AI를 연결하면 바로 시작할 수 있어요.",

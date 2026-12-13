@@ -48,7 +48,7 @@ test('the owner\'s Home without AI: one line under the greeting, one button "AI 
   // "AI 연결하기": the ways as equal buttons, the API key first
   await card.getByTestId('no-ai-connect').click()
   const ways = page.getByTestId('connect-ai-dialog').getByTestId('welcome-ai-ways')
-  await expect(ways.getByRole('button')).toHaveText(['API 키로 연결', 'Claude 구독 연결', 'ChatGPT 구독 연결'])
+  await expect(ways.locator('button[data-way]')).toHaveText(['API 키로 연결', 'Claude 구독 연결', 'ChatGPT 구독 연결'])
   // "API 키로 연결": the same dialog with only the two keys to pick from
   await ways.getByTestId('welcome-ai-keys').click()
   await expect(page.getByTestId('kind-anthropic-api-key')).toBeVisible()
@@ -100,7 +100,20 @@ test.describe('a computer (1440×900)', () => {
     await signIn(page)
     await page.goto('/welcome')
     await expect(page.getByTestId('welcome-ai')).toBeVisible()
+    // where a key comes from: behind the (?) on the key button, shown on hover (owner 12-13), no paragraph under it
+    const keysHelp = page.getByTestId('welcome-ai-keys-help')
+    await expect(keysHelp).toHaveAccessibleDescription(/console\.anthropic\.com/)
+    await keysHelp.hover()
+    await expect(page.getByTestId('tooltip')).toContainText('console.anthropic.com')
+    // 나중에 하기 asks once more and says what waits for AI; "지금 연결하기" stays here
     await page.getByTestId('welcome-later').click()
+    const warn = page.getByRole('dialog', { name: 'AI 연결을 건너뛸까요?' })
+    await expect(warn).toContainText('예약 작업')
+    await warn.getByTestId('welcome-ai-skip-connect').click()
+    await expect(warn).toHaveCount(0)
+    await expect(page.getByTestId('welcome-ai')).toBeVisible()
+    await page.getByTestId('welcome-later').click()
+    await page.getByTestId('welcome-ai-skip-anyway').click()
     // on to 스킬, with one line on why 회사 소개 was passed; its bar is not filled as done
     await expect(page.getByTestId('skills-step')).toBeVisible()
     await expect(page.getByTestId('welcome-ai-later-note')).toHaveText('회사 소개는 AI가 있어야 해요. AI를 연결한 뒤에 할 수 있어요.')

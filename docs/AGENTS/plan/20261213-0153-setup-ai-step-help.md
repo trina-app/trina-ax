@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 01:53
 - Branch: `fix/setup-ai-step-help`
-- Status: in progress
+- Status: done
 - Where: web (web/src/components/onboarding, web/src/pages/Welcome.tsx, web/src/i18n). Why: the owner found the first
   setup step cluttered and "Do it later" too easy to press without knowing what it leaves undone.
 - Version impact: patch. A UI fix to an existing step; no new feature, API or setting.
@@ -52,4 +52,14 @@ keep a 44 px target without changing the button's height. e2e that looks for `we
 
 ## Result
 
-(at the end)
+- New shared `web/src/components/HelpTip.tsx`: a (?) button whose words are its aria description; hover and keyboard
+  focus show them in the shared Tooltip, a press (a tap on touch) opens them in a bubble; Esc, a press elsewhere or a
+  scroll closes it. Used on the API-key row (inside the button's right edge, as a sibling, so no nested buttons) and on
+  Team files' "Choose a folder" (its folder tip was the other long paragraph under a button). Who-sees-it lines and the
+  Company step's save line stay visible: they state consequences, not how-to help.
+- "Do this later" on the AI step (and a phone's bar "Close" while the AI step is on screen) opens a Modal: "Connect
+  now" (primary; Esc/close do the same) or "Skip anyway". Copy from a walk on a fresh local team without AI (managed
+  mode): chats are blocked with "Connect an AI first to send this", members see "Connect my AI" (a team allows its own
+  connections by default), Skills, Team files, Tools and Invite work without AI, Company waits, the end screen and Home
+  offer "Connect AI". Nothing got stuck.
+- Way buttons carry `data-way`, so tests count the ways without the (?) button.
