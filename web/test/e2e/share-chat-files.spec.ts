@@ -1,7 +1,7 @@
 // A chat's files follow its people (docs/decisions/20261213-chat-files-follow-membership.md; before it
 // 20261121-share-chat-files.md) at 1440 and 390 px wide. Olga's chat made a quote PDF and its HTML in her own folder
 // (My files › 견적 › Sincere) and links them in the answer.
-//   1. She shares it with Bob: the Share dialog says in one quiet line "이 채팅의 파일 2개도 함께 볼 수 있어요." (no
+//   1. She shares it with Bob: the Share dialog says in one quiet line "이 채팅의 파일 2개도 함께 볼 수 있어요. 이 채팅이 고친 내 파일은 파일 전체가 보여요." (no
 //      checkbox, nothing copied); Bob opens both files from the links, read only, and goes on in the chat.
 //   2. Already shared: the line is there on its own, Save off with no change.
 //   3. Taken out of the chat: Bob's link no longer opens the file (the panel's "can't be found").
@@ -97,7 +97,7 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       await expect(dialog.getByTestId('chat-share-files-line')).toHaveCount(0)
       await page.getByTestId('chat-share-picker-search').fill('Bob')
       await page.getByTestId('participant-add-user-bob').click()
-      await expect(dialog.getByTestId('chat-share-files-line')).toHaveText('이 채팅의 파일 2개도 함께 볼 수 있어요.')
+      await expect(dialog.getByTestId('chat-share-files-line')).toHaveText('이 채팅의 파일 2개도 함께 볼 수 있어요. 이 채팅이 고친 내 파일은 파일 전체가 보여요.')
       // no copy step: nothing to tick, one Share button
       for (const id of ['chat-share-files-step', 'chat-share-files-check', 'chat-share-without-files', 'chat-share-with-files']) await expect(dialog.getByTestId(id)).toHaveCount(0)
       await expect(dialog.getByTestId('chat-share-save')).toHaveText('공유')
@@ -134,7 +134,7 @@ for (const vp of [{ name: '1440', use: { viewport: { width: 1440, height: 900 },
       const chatId = await quoteChat(page)
       await shareWithoutFiles(page, chatId)
       const dialog = await openShare(page, chatId)
-      await expect(dialog.getByTestId('chat-share-files-line')).toHaveText('이 채팅의 파일 2개도 함께 볼 수 있어요.')
+      await expect(dialog.getByTestId('chat-share-files-line')).toHaveText('이 채팅의 파일 2개도 함께 볼 수 있어요. 이 채팅이 고친 내 파일은 파일 전체가 보여요.')
       await expect(dialog.getByTestId('chat-share-files-step')).toHaveCount(0)
       await expect(dialog.getByTestId('chat-share-save')).toBeDisabled()
       await audit(page, 'already-shared dialog')

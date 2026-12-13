@@ -63,5 +63,7 @@ web unit for the share dialog, web e2e share-chat-files.
 
 Built as planned. The server keeps sending `madeFiles` in the audience for an older app (its copy step still works
 there); this app shows only the line. HWP page previews and an HTML page's embedded files are not read through the
-chat (Download works). Tests: tests/unit/chat-file-grant.test.ts, tests/security/chat-file-grant.test.ts, the dialog's
+chat (Download works). After the security review (grade B, two leaks): the grant binds the file's current sha256 to
+one of this chat's own writes in an answer the reader sees, since the last delete; the routes read the path as checked;
+the dialog's count matches what opens and says that an edited file opens whole. Tests: tests/unit/chat-file-grant.test.ts, tests/security/chat-file-grant.test.ts, the dialog's
 web unit test and web/test/e2e/share-chat-files.spec.ts rewritten for the rule.

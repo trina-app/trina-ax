@@ -276,9 +276,9 @@ export class TurnFiles {
    * MCP, a scheduled run, a guest, a confidential chat, a project chat). Looked up again at every call. */
   workFolder: (() => WorkFolder | null) | null = null
   /** a team file this chat lists as its own, which everyone the chat is shared with may read through it (chat/
-   * chat-file-grant.ts chatFileReader): the person whose read it is, or null. Set by a chat turn's main AI in a chat
+   * chat-file-grant.ts chatFileReader): the person whose read it is and the path as checked, or null. Set by a chat turn's main AI in a chat
    * shared with people (chat/turn.ts); null everywhere else. Read only: FileService.readAuth alone asks it */
-  chatReader: ((rel: string) => Principal | null) | null = null
+  chatReader: ((rel: string) => { reader: Principal; rel: string } | null) | null = null
   /** why there is no work folder to open now (devenv/work-files.ts NoWorkWhy), set with workFolder; null: this chat has
    * none (elsewhere). A sub-agent's view answers 'helper'. */
   workWhy: (() => NoWorkWhy) | null = null
@@ -635,7 +635,7 @@ export class FileService {
       // a file shared with the person: someone else's words are in the turn
       if ((e instanceof Denied || e instanceof ToolError) && !ctx.files.agentView && typeof input === 'string') {
         let g: Authorized | null = null
-        try { const reader = ctx.files.chatReader?.(input) ?? null; if (reader) g = authorize(this.fx, this.rules(), reader, input.trim().normalize('NFC').replace(/^(?:\.?\/)+/, '').replace(/\/+$/, ''), 'read') } catch {}
+        try { const via = ctx.files.chatReader?.(input) ?? null; if (via) g = authorize(this.fx, this.rules(), via.reader, via.rel, 'read') } catch {}
         if (g?.st?.isFile()) { ctx.files.grantReadPaths.add(g.rel); return g }
       }
       if (!this.shared || !ctx.files.grantReads || !(e instanceof Denied || e instanceof ToolError)) throw e

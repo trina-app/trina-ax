@@ -8274,7 +8274,7 @@ export const zh: Record<MessageKey, string> = {
   "accessRequest.add": "添加",
   "accessRequest.decline": "拒绝",
   "chat.shareFiles.keep": "原文件仍在“我的文件”里。删除对话时,对话里的副本也会一起删除。",
-  "chat.shareFiles.line": "他们也能查看此聊天中的{n, plural, one {#个文件} other {#个文件}}。",
+  "chat.shareFiles.line": "他们也能查看此聊天中的{n, plural, one {#个文件} other {#个文件}}。此聊天改过的你的文件会整个可见。",
   "chat.shareFiles.include": "同时共享文件({n} 个)",
   "chat.shareFiles.hint": "对话里会生成副本,原文件保持不变。",
   "chat.shareFiles.changed": "文件在这之后有变化。请检查列表后再按一次。",

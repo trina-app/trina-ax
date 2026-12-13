@@ -4,11 +4,16 @@
 // P's file through P (download, content, HEIC preview) and nothing else: not another file of alice's, not a folder, not
 // its versions, no write, no thumbnail, not through Q. Everyone else gets the 404 of a missing file. Erin loses it the
 // moment the group is taken out of P.
+// The bytes are bound (security review of #1451): only bytes this chat wrote, in an answer the reader sees, since the
+// last delete, open. An edit on the Files screen, a delete then an upload at the same path, a restore of an older
+// version, a restore from the trash, a write in an answer hidden from the reader: 404. A writer taken out of the chat
+// takes their files with them.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { API, CSRF_HEADER } from '@mycel/shared/api'
 import { addTestPerson, startHarness, type Harness, type TestSocket } from '../lib/b-harness'
+import { setAnswerReads } from '../../server/src/chat/shared-answers'
 
 setDefaultTimeout(120_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -114,5 +119,99 @@ describe('reading a chat\'s file through the chat', () => {
     await share(P, [user('bob')])
     for (const url of reads(file, P)) expect((await hit('erin', url)).status).toBe(404)
     expect((await hit('bob', reads(file, P)[0]!)).status).toBe(200)
+  })
+})
+
+describe('the bytes are the chat\'s own (security review of #1451)', () => {
+  let R: string, rdir: string
+  const f = (n: string) => `${rdir}/${n}`
+  const askAs = async (who: string, chatId: string, content: string) => {
+    const r = await h.api(who).call(API.sendMessage, { params: { id: chatId }, body: { content, clientMessageId: cm() } })
+    const done = await ws[who]!.next('message.done', (x) => x.data.messageId === r.assistantMessage.id, 30_000)
+    return { id: r.assistantMessage.id as string, done: done.data.message }
+  }
+  const W = (file_path: string, content: string) => ({ tool: 'write', args: { file_path, content } })
+  const read = (who: string, p: string) => hit(who, `/api/files/download?${qs({ path: p, disposition: 'attachment', chat: R })}`)
+  let hidden: string
+  beforeAll(async () => {
+    ws.bob = await h.ws('bob'); await ws.bob.next('hello')
+    rdir = `users/alice/sec-bytes-${crypto.randomUUID().slice(0, 6)}`
+    // an older file of alice's, written in another chat, that R then edits (the version restore case)
+    const other = (await h.api('alice').call(API.createChat, { body: {} })).id
+    await askAs('alice', other, `old\n${fake(W(f('restore.md'), 'PRE-CHAT PRIVATE'), { say: 'ok' })}`)
+    R = (await h.api('alice').call(API.createChat, { body: {} })).id
+    await askAs('alice', R, `files\n${fake({ tool: 'read', args: { file_path: f('restore.md') } }, W(f('restore.md'), 'chat version'), W(f('edited.md'), 'chat edited'), W(f('reupload.md'), 'chat reupload'), W(f('trash.md'), 'chat trash'), W(f('hidden.md'), 'k visible'), { say: 'ok' })}`)
+    // a later answer writes over hidden.md; it is hidden from erin below
+    hidden = (await askAs('alice', R, `again\n${fake({ tool: 'read', args: { file_path: f('hidden.md') } }, W(f('hidden.md'), 'H SECRET'), { say: 'ok' })}`)).id
+    await share(R, [user('bob'), leads])
+    setAnswerReads(h.ctx.db, R, hidden, [{ c: ['alice', 'bob'], s: [], x: 1 }])
+  })
+
+  test('as written: bob and erin read', async () => {
+    for (const who of ['bob', 'erin']) expect((await read(who, f('edited.md'))).text).toBe('chat edited')
+  })
+
+  test('PoC A: alice edits it on the Files screen; her private edit never reaches them', async () => {
+    const cur = await (await h.req('alice', `/api/files/content?${qs({ path: f('edited.md') })}`)).json()
+    const put = await hit('alice', '/api/files/content', { method: 'PUT', headers: { 'content-type': 'application/json', [CSRF_HEADER]: '1' }, body: JSON.stringify({ path: f('edited.md'), content: 'ALICE PRIVATE EDIT', baseSha256: cur.sha256 }) })
+    expect(put.status).toBe(200)
+    for (const who of ['bob', 'erin']) {
+      const r = await read(who, f('edited.md'))
+      expect(r.status).toBe(404)
+      expect(r.text).not.toContain('ALICE PRIVATE EDIT')
+    }
+  })
+
+  test('PoC B: alice deletes it and uploads an unrelated file at the same path: 404', async () => {
+    expect((await hit('alice', `/api/files?${qs({ path: f('reupload.md') })}`, { method: 'DELETE', headers: { [CSRF_HEADER]: '1' } })).status).toBe(200)
+    const form = new FormData()
+    form.set('folder', rdir)
+    form.set('name', 'reupload.md')
+    form.set('file', new File(['UNRELATED UPLOAD'], 'reupload.md', { type: 'text/markdown' }))
+    const up = await h.req('alice', '/api/files/upload', { method: 'POST', headers: { [CSRF_HEADER]: '1' }, body: form })
+    expect(up.status).toBe(201)
+    expect(fs.readFileSync(path.join(h.team, ...f('reupload.md').split('/')), 'utf8')).toBe('UNRELATED UPLOAD')
+    const r = await read('bob', f('reupload.md'))
+    expect(r.status).toBe(404)
+    expect(r.text).not.toContain('UNRELATED')
+  })
+
+  test('a restore of the version from before the chat: 404', async () => {
+    expect((await read('bob', f('restore.md'))).text).toBe('chat version')
+    const hist = await (await h.req('alice', `/api/files/history?${qs({ path: f('restore.md') })}`)).json() as { items: { id: string; sha256: string }[] }
+    const pre = hist.items.find((v) => v.sha256 === new Bun.CryptoHasher('sha256').update('PRE-CHAT PRIVATE').digest('hex'))!
+    expect(pre).toBeTruthy()
+    const r = await hit('alice', '/api/files/restore', { method: 'POST', headers: { 'content-type': 'application/json', [CSRF_HEADER]: '1' }, body: JSON.stringify({ path: f('restore.md'), versionId: pre.id, confirm: true }) })
+    expect(r.status).toBe(200)
+    const b = await read('bob', f('restore.md'))
+    expect(b.status).toBe(404)
+    expect(b.text).not.toContain('PRE-CHAT')
+  })
+
+  test('a restore from the trash: a delete ended the chat\'s hold on the path', async () => {
+    const del = await (await h.req('alice', `/api/files?${qs({ path: f('trash.md') })}`, { method: 'DELETE', headers: { [CSRF_HEADER]: '1' } })).json() as { trashId: string }
+    expect((await hit('alice', `/api/files/trash/${del.trashId}/restore?confirm=1`, { method: 'POST', headers: { [CSRF_HEADER]: '1' } })).status).toBe(200)
+    expect(fs.existsSync(path.join(h.team, ...f('trash.md').split('/')))).toBe(true)
+    expect((await read('bob', f('trash.md'))).status).toBe(404)
+  })
+
+  test('bytes written by an answer hidden from erin: not hers to read (bob, who sees it, does)', async () => {
+    expect((await read('bob', f('hidden.md'))).text).toBe('H SECRET')
+    const r = await read('erin', f('hidden.md'))
+    expect(r.status).toBe(404)
+    expect(r.text).not.toContain('H SECRET')
+  })
+
+  test('a writer taken out of the chat takes their file with them', async () => {
+    const mine = `users/bob/sec-bob-${crypto.randomUUID().slice(0, 6)}.md`
+    // a save into his own folder in a shared chat asks him first (the save card): he says yes
+    const started = await h.api('bob').call(API.sendMessage, { params: { id: R }, body: { content: `note\n${fake(W(mine, 'BOB NOTE'), { say: 'ok' })}`, clientMessageId: cm() } })
+    const card = (await ws.bob!.next('turn.request', (x) => x.data.turnId === started.turnId, 15_000)).data.request as unknown as { requestId: string; options: { value: string }[] }
+    await h.api('bob').call(API.answerTurn, { params: { id: started.turnId }, body: { kind: 'ask_user', requestId: card.requestId, answer: card.options[0]!.value } })
+    await ws.bob!.next('message.done', (x) => x.data.messageId === started.assistantMessage.id, 30_000)
+    expect(fs.readFileSync(path.join(h.team, ...mine.split('/')), 'utf8')).toBe('BOB NOTE')
+    expect((await read('erin', mine)).text).toBe('BOB NOTE')
+    await share(R, [leads])
+    expect((await read('erin', mine)).status).toBe(404)
   })
 })

@@ -8302,7 +8302,7 @@ export const ja: Record<MessageKey, string> = {
   "accessRequest.add": "追加",
   "accessRequest.decline": "断る",
   "chat.shareFiles.keep": "元のファイルはマイファイルにそのまま残ります。チャットを削除すると、チャットのコピーも削除されます。",
-  "chat.shareFiles.line": "このチャットのファイル{n, plural, one {#件} other {#件}}も一緒に見られます。",
+  "chat.shareFiles.line": "このチャットのファイル{n, plural, one {#件} other {#件}}も一緒に見られます。このチャットが直した自分のファイルは、ファイル全体が見えます。",
   "chat.shareFiles.include": "ファイルも共有 ({n}件)",
   "chat.shareFiles.hint": "チャットにコピーが作られます。元のファイルはそのままです。",
   "chat.shareFiles.changed": "その後ファイルが変わりました。一覧を確認して、もう一度押してください。",

@@ -8346,7 +8346,7 @@ export const id: Record<MessageKey, string> = {
   "accessRequest.add": "Tambahkan",
   "accessRequest.decline": "Tolak",
   "chat.shareFiles.keep": "File asli Anda tetap di File saya. Salinan di obrolan ikut terhapus jika obrolan dihapus.",
-  "chat.shareFiles.line": "Mereka juga bisa membuka {n} file di chat ini.",
+  "chat.shareFiles.line": "Mereka juga bisa membuka {n} file di chat ini. File Anda yang diubah chat ini terlihat seluruhnya.",
   "chat.shareFiles.include": "Bagikan juga filenya ({n})",
   "chat.shareFiles.hint": "Obrolan mendapat salinannya. File asli tetap di tempatnya.",
   "chat.shareFiles.changed": "File-nya berubah sejak tadi. Periksa daftarnya, lalu tekan lagi.",
