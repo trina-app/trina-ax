@@ -544,7 +544,7 @@ export function trustDevice(db: Database, userId: string, device: { client: stri
   const id = crypto.randomUUID()
   const expiresAt = new Date(now + TRUSTED_DEVICE_MS).toISOString()
   db.query('INSERT INTO mfa_trusted_devices (id, user_id, token_hash, client, user_agent, created_at, expires_at, bound, method_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(id, userId, hashToken(token), device.client, device.userAgent ? device.userAgent.slice(0, 300) : null, new Date(now).toISOString(), expiresAt, deviceBoundV3(db, userId), methodId)
+    .run(id, userId, hashToken(token), device.client, device.userAgent ? device.userAgent.slice(0, 300) : null, new Date(now).toISOString(), expiresAt, deviceBoundV3(db, userId), storedMethodId(db, userId, methodId))
   // the person's expired rows go now (nothing else reads them)
   db.query('DELETE FROM mfa_trusted_devices WHERE user_id = ? AND expires_at <= ?').run(userId, new Date(now).toISOString())
   return { id, token, expiresAt }
@@ -552,11 +552,22 @@ export function trustDevice(db: Database, userId: string, device: { client: stri
 
 /** The method a trusted device records (mfa_trusted_devices.method_id, 145_a). */
 export type TrustMethod = { kind: 'totp' } | { kind: 'google' } | { kind: 'sms'; id: string } | { kind: 'passkey'; id: string }
-/** 'totp', 'google', 'sms:<mfa_sms id>' or 'passkey:<user_webauthn id>' */
+/** 'totp', 'google', 'sms:<mfa_sms id>' or 'passkey:<user_webauthn id>' (a device row keeps 'totp:<enabled_at>':
+ * storedMethodId) */
 export const methodIdOf = (m: TrustMethod): string => m.kind === 'sms' || m.kind === 'passkey' ? `${m.kind}:${m.id}` : m.kind
 
-/** The devices one method trusted end (it was removed, changed or found suspect); the count. */
+/** The method id a device row keeps: the authenticator's is tied to its enrolment ('totp:<enabled_at>'), so an
+ * authenticator reset and a new enrolment, by this build or any other, end the devices the old one trusted. */
+function storedMethodId(db: Database, userId: string, methodId: string): string {
+  if (methodId !== 'totp') return methodId
+  const m = db.query('SELECT enabled_at FROM user_mfa WHERE user_id = ? AND enabled_at IS NOT NULL').get(userId) as { enabled_at: string } | null
+  return `totp:${m?.enabled_at ?? ''}`
+}
+
+/** The devices one method trusted end (it was removed, changed or found suspect); the count. 'totp' means every
+ * enrolment of the authenticator. */
 export function forgetDevicesOf(db: Database, userId: string, methodId: string): number {
+  if (methodId === 'totp') return db.query("DELETE FROM mfa_trusted_devices WHERE user_id = ? AND (method_id = 'totp' OR method_id LIKE 'totp:%')").run(userId).changes
   return db.query('DELETE FROM mfa_trusted_devices WHERE user_id = ? AND method_id = ?').run(userId, methodId).changes
 }
 
@@ -569,7 +580,8 @@ function methodLive(db: Database, userId: string, methodId: string): boolean {
   const id = i < 0 ? '' : methodId.slice(i + 1)
   if (kind === 'passkey') return !!id && !!db.query('SELECT 1 FROM user_webauthn WHERE id = ? AND user_id = ? AND suspect_at IS NULL').get(id, userId)
   if (kind === 'sms') return !!id && !!db.query('SELECT 1 FROM mfa_sms WHERE id = ? AND user_id = ? AND verified_at IS NOT NULL').get(id, userId)
-  if (kind === 'totp') return mfaEnrolled(db, userId)
+  // the authenticator enrolment that trusted the device (storedMethodId), not a later one
+  if (kind === 'totp') return !!id && !!db.query('SELECT 1 FROM user_mfa WHERE user_id = ? AND enabled_at = ?').get(userId, id)
   if (kind === 'google') return !!db.query("SELECT 1 FROM login_identities WHERE user_id = ? AND provider = 'google'").get(userId)
   return false
 }
