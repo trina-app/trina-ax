@@ -3,8 +3,9 @@
 // when Admin is opened (pages/admin/AdminLayout.tsx), with "Back to the app", and never blocks anything else. Settings ›
 // Two-step verification shows it in a dialog before a method is added, removed or new codes are made (`embedded`).
 //
-// - It opens on the method used last on this device (lib/stepUp.ts), or Google when linked: "Confirm with Google"
-//   (useGoogleStepUp.ts), a code from the authenticator app, or one recovery code ("Use a recovery code").
+// - It opens on the method used last on this device (lib/stepUp.ts), else a passkey where this browser can use one
+//   (Passkey.tsx), else Google when linked: "Confirm with Google" (useGoogleStepUp.ts), a code from the authenticator
+//   app, or one recovery code ("Use a recovery code").
 // - Wrong codes lock the step-up for 15 minutes (Me.session.stepUp.lockedUntil): the screen says until when, and that
 //   the rest of the app works as usual.
 // - No method yet: the first-time card (Setup below; docs/AGENTS/plan/20261213-0539-admin-mfa-passkey-sms.md section 3):
@@ -14,7 +15,8 @@
 //   the desktop and phone apps, which can't open Google's check), and text messages greyed with the reason where they
 //   can't be used ("not on this team yet" on a hosted server whose hosting service doesn't send texts yet, "only on
 //   hosted teams" on a self-installed one). A number that can't be texted brings the card back with the app first. A
-//   picked way shows its steps (StepFlow.tsx) and "Choose another way"; the lead line shows only over the card.
+//   picked way shows its steps (StepFlow.tsx) and "Choose another way"; the lead line shows only over the card. "Use a
+//   passkey" makes one in that press (Passkey.tsx usePasskeyAdd: the password first when it is the first method).
 // - A text-message code (Sms.tsx SmsStepUp): sent only when asked; "Didn't get it?" after 30 s.
 // - The recovery codes: shown once at the setup (kept in RecoveryCodes.tsx useShownRecoveryCodes, so the next read of
 //   the account cannot take them off screen), and made right after any step-up that left the person with none (the
@@ -40,6 +42,7 @@ import { masked, SmsSetup, SmsStepUp } from './Sms'
 import { SharedComputer } from './SharedComputer'
 import { FlowLink } from './FlowLink'
 import { useGoogleStepUp } from './useGoogleStepUp'
+import { PasskeyStepUp, usePasskeyAdd, usePasskeySupport } from './Passkey'
 
 type View = StepUpMethod | 'setup'
 /** the way picked in the first-time setup */
@@ -210,6 +213,10 @@ function Setup({ s, userId, hosted, pick, onPick }: { s: StepUpState; userId: st
   const inBrowser = canGoogleCheck()
   const [more, setMore] = useState(false)
   const [refused, setRefused] = useState(false)
+  const [shared, setShared] = useState(false)
+  const passkey = usePasskeySupport()
+  // the passkey is made in the press of "Use a passkey" itself (the OS sheet opens in that tap)
+  const add = usePasskeyAdd({ shared, onCodes: (c) => savedOrDone(c, userId, refreshMe, 'passkey') })
   // a refused number brings the card back: focus moves to its first way (the alert says why)
   const card = useRef<HTMLDivElement>(null)
   useEffect(() => { if (refused && !pick) card.current?.querySelector<HTMLButtonElement>('button[data-testid^="step-up-card-"]')?.focus() }, [refused, pick])
@@ -243,23 +250,26 @@ function Setup({ s, userId, hosted, pick, onPick }: { s: StepUpState; userId: st
       </div>
     )
   }
-  // passkeys come with the server's passkey support (plan PR 4); until then no device is offered one
-  const { buttons, other } = firstWays({ passkey: false, sms: !!s.smsAvailable, smsRefused: refused })
+  // a moment while the browser says whether it can make a passkey here
+  if (passkey === null) return <Spinner />
+  const { buttons, other } = firstWays({ passkey, sms: !!s.smsAvailable, smsRefused: refused })
   const label: Record<FirstWay, string> = { passkey: t('stepUp.card.passkey'), sms: t('stepUp.card.sms'), app: t('stepUp.card.app') }
   const icon: Record<FirstWay, ReactNode> = { passkey: <Fingerprint size={18} aria-hidden />, sms: <MessageSquare size={18} aria-hidden />, app: <Smartphone size={18} aria-hidden /> }
-  // the passkey button is offered only from PR 4 (plan), which wires it here
-  const go = (w: FirstWay) => { if (w !== 'passkey') onPick(w) }
+  const go = (w: FirstWay) => { if (w === 'passkey') void add.run(); else onPick(w) }
   const rows = other.includes('app') || s.googleLinked || other.includes('sms')
   return (
     <div ref={card} className="space-y-4" data-testid="step-up-card" data-buttons={buttons.join(' ')}>
       {refused && <p role="alert" className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" data-testid="step-up-card-cant-text">{t('stepUp.card.cantText')}</p>}
       <div className={clsx('grid gap-2', buttons.length > 1 && 'sm:grid-cols-2')}>
         {buttons.map((w) => (
-          <Button key={w} variant={buttons.length === 1 ? 'primary' : 'secondary'} className="min-h-12 w-full gap-2" onClick={() => go(w)} data-testid={`step-up-card-${w}`}>
+          <Button key={w} variant={buttons.length === 1 ? 'primary' : 'secondary'} className="min-h-12 w-full gap-2" busy={w === 'passkey' && add.busy} onClick={() => go(w)} data-testid={`step-up-card-${w}`}>
             {icon[w]}{label[w]}
           </Button>
         ))}
       </div>
+      {add.error && <p role="alert" className="text-sm text-danger" data-testid="step-up-card-passkey-error">{add.error}</p>}
+      {buttons.includes('passkey') && <SharedComputer checked={shared} onChange={setShared} />}
+      {add.dialog}
       {rows && <div>
         <button type="button" aria-expanded={more} aria-controls="step-up-other-ways" onClick={() => setMore((x) => !x)} className="inline-flex min-h-10 items-center gap-1 rounded-lg px-1 text-sm text-muted underline-offset-2 transition hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent max-md:min-h-11" data-testid="step-up-card-other-ways">
           {t('stepUp.card.otherWays')} <ChevronRight size={14} aria-hidden className={clsx('transition', more && 'rotate-90')} />
@@ -287,7 +297,14 @@ function Setup({ s, userId, hosted, pick, onPick }: { s: StepUpState; userId: st
 function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
   const t = useT()
   const locale = useLocale()
+  const passkey = usePasskeySupport()
   const [view, setView] = useState<View>(() => firstStepUpView(s, lastStepUpMethod(userId)))
+  // this browser can't use a passkey after all: open on the next way the person has (the passkey stays in the list,
+  // saying why)
+  useEffect(() => {
+    if (passkey === false && view === 'passkey') setView(firstStepUpView(s, lastStepUpMethod(userId), false))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [passkey])
   const [shared, setShared] = useState(false)
   const refreshMe = useSession((x) => x.refreshMe)
   const google = useGoogleStepUp(() => rememberStepUpMethod(userId, 'google'))
@@ -301,12 +318,13 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
   }
 
   const others = methods.filter((m) => m !== view)
-  const otherLabel = (m: StepUpMethod) => m === 'sms' ? t('stepUp.useSms', { number: masked(s.sms?.last4 ?? '') }) : t(m === 'google' ? 'stepUp.google' : m === 'totp' ? 'stepUp.useApp' : 'stepUp.useRecovery')
-  const otherIcon = (m: StepUpMethod) => m === 'google' ? <ShieldCheck size={15} aria-hidden /> : m === 'totp' ? <KeyRound size={15} aria-hidden /> : m === 'sms' ? <MessageSquare size={15} aria-hidden /> : <LifeBuoy size={15} aria-hidden />
+  const otherLabel = (m: StepUpMethod) => m === 'sms' ? t('stepUp.useSms', { number: masked(s.sms?.last4 ?? '') }) : t(m === 'passkey' ? 'stepUp.card.passkey' : m === 'google' ? 'stepUp.google' : m === 'totp' ? 'stepUp.useApp' : 'stepUp.useRecovery')
+  const otherIcon = (m: StepUpMethod) => m === 'passkey' ? <Fingerprint size={15} aria-hidden /> : m === 'google' ? <ShieldCheck size={15} aria-hidden /> : m === 'totp' ? <KeyRound size={15} aria-hidden /> : m === 'sms' ? <MessageSquare size={15} aria-hidden /> : <LifeBuoy size={15} aria-hidden />
   const otherButtons = others.map((m) => <FlowLink key={m} icon={otherIcon(m)} label={otherLabel(m)} onClick={() => { google.cancel(); setView(m) }} testId={`step-up-use-${m}`} />)
   return (
     <div className="space-y-4" data-testid="step-up-confirm" data-method={view}>
       {s.broken && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="note" data-testid="step-up-broken">{t('stepUp.broken')}</p>}
+      {view === 'passkey' && <PasskeyStepUp supported={passkey} onDone={done('passkey')} />}
       {view === 'google' && <GoogleCheck google={google} testId="step-up-method-google" />}
       {view === 'totp' && locked && (
         <div className="space-y-3" data-testid="step-up-locked">

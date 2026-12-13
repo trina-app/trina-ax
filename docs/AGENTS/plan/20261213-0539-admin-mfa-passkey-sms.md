@@ -445,3 +445,18 @@ Build notes so far:
   Platform and its card, the region policy (every region but +86), the `beforeSmsSent` function, the budget (50 USD,
   alerts at 10/25/40, kill at 40), then the phone-check PR there, whose `available` answer adds `phoneCheck`. Team
   servers need no setting; they see it within 10 minutes.
+- PR 4 (`feat/admin-mfa-passkey`): passkeys on the team server and the web app, and the switch. `@simplewebauthn/server`
+  14.2.0 checks the answers (attestation `none` only, user verification required, ES256 and RS256); migration
+  `145_a_webauthn.sql` adds `user_webauthn`, `webauthn_challenges`, `users.webauthn_handle` and
+  `mfa_trusted_devices.method_id`. The relying party is the host of the request's Origin (already checked against the
+  team's origins); an address (127.0.0.1) or plain http other than localhost has none, so passkeys are not offered
+  there and the e2e runs at `http://localhost`. Each passkey keeps its `rp_id`: one made at another address of the team
+  is listed ("made at another address") but not asked for. Challenges: one per sign-in and purpose, 5 minutes, single
+  use, bound to the person, the sign-in, the origin. We check the counter ourselves: a counter that does not go up when
+  either side is non-zero blocks that passkey (audit, notice to the person and the owners, its devices end); a blocked
+  passkey still counts as a method, so nobody falls back to trust on first use. Trusted devices are now a fixed 30 days
+  from the check (no sliding) and record their method (`totp`, `google`, `sms:<id>`, `passkey:<id>`); removing a way
+  ends only its devices, and the binding of a new row includes the linked Google subject (older rows keep theirs). The
+  first-time card's "Use a passkey" starts the OS sheet in that press (the password first when it is the first method);
+  Settings lists passkeys with Remove. The desktop and phone apps report no passkey support until PRs 5 and 6, so they
+  keep the other ways. The last commit flips `ADMIN_STEP_UP_DEFAULTS_LIVE` and marks the two 12-07 decisions superseded.

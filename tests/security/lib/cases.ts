@@ -265,6 +265,19 @@ export const SPECS: Record<string, Spec> = {
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a sign-in was verified with a made-up text check: ${r.text}`) } },
   removeSms: { skipPositive: true, build: (c) => c.del('/api/me/mfa/sms'), scope: 'byLevel',
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: removed a number nobody added: ${r.text}`) } },
+  // passkeys (auth/passkeys.ts): each person's own; a made-up answer never adds one or steps up a sign-in; this world has
+  // the step-up off, so nobody starts one; removing one is an admin endpoint aimed at nobody's passkey
+  startPasskeyRegistration: { skipPositive: true, build: (c) => c.post('/api/me/mfa/passkeys/register/start', { password: 'Not-the-password-0000' }), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: started a passkey where the step-up is off or with a wrong password: ${r.text}`) } },
+  finishPasskeyRegistration: { skipPositive: true, build: (c) => c.post('/api/me/mfa/passkeys/register', { credential: { id: 'AAAA', rawId: 'AAAA', type: 'public-key', clientExtensionResults: {}, response: { clientDataJSON: 'e30', attestationObject: 'AAAA' } } }), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: kept a made-up passkey: ${r.text}`) } },
+  startPasskeyCheck: { skipPositive: true, build: (c) => c.post('/api/me/mfa/passkeys/check/start', {}), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: started a passkey check with no passkey: ${r.text}`) } },
+  verifyPasskey: { skipPositive: true, build: (c) => c.post('/api/me/mfa/passkeys/check', { credential: { id: 'AAAA', rawId: 'AAAA', type: 'public-key', clientExtensionResults: {}, response: { clientDataJSON: 'e30', authenticatorData: 'AAAA', signature: 'AAAA' } } }), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a sign-in was verified with a made-up passkey answer: ${r.text}`) } },
+  myPasskeys: { build: (c) => c.get('/api/me/mfa/passkeys'), scope: 'self' },
+  removePasskey: { skipPositive: true, build: (c) => c.del('/api/me/mfa/passkeys/019a0000-0000-7000-8000-000000000000'), scope: 'byLevel', allowNotFound: true,
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: removed a passkey that is not theirs: ${r.text}`) } },
   // trusted devices (auth/mfa.ts): only the caller's own, nothing in the request names anyone; forgetting ends only theirs
   myTrustedDevices: { build: (c) => c.get('/api/me/mfa/trusted-devices'), scope: 'self' },
   forgetTrustedDevices: { build: (c) => c.del('/api/me/mfa/trusted-devices'), scope: 'self' },

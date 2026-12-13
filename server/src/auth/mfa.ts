@@ -26,14 +26,16 @@
 //   MYCEL_ADMIN_STEP_UP=on turns it on. Always off on a demo server, a developer's own (MYCEL_DEV_NO_MFA) and unit-test
 //   harnesses. While off, enrolled methods stay stored and are never asked for.
 //
-// - Trusted device (migrations 138_a, 139_a, 140_a): a step-up with an authenticator code, a text-message code or Google
-//   2-Step Verification (never a recovery code) trusts the device: 32 random bytes in its __Host-mfa_device cookie (HttpOnly, Secure,
+// - Passkeys (WebAuthn, auth/passkeys.ts, migration 145_a): the first method offered; the team's own host is the relying
+//   party; a check needs user verification (Touch ID, Windows Hello, a phone's screen lock).
+// - Trusted device (migrations 138_a, 139_a, 140_a, 145_a): a step-up with an authenticator code, a passkey, a
+//   text-message check or Google 2-Step Verification (never a recovery code) trusts the device: 32 random bytes in its __Host-mfa_device cookie (HttpOnly, Secure,
 //   SameSite=Lax, Path=/; mycel-dev-mfa_device on a plain-http dev server), only the SHA-256 stored, with the person. It
-//   SLIDES: any signed-in request of the person that carries it renews it to TRUSTED_DEVICE_MS from now (written at most
-//   once per TRUSTED_DEVICE_RENEW_MS, with the cookie's Max-Age re-issued), so it ends after 30 days without use; there
-//   is no absolute cap (the decision says why; a sign-in itself still ends SESSION_TTL_MS after it was made). A sign-in
-//   of the same person carrying a live one is stepped up at once (audited auth.mfa_trusted_device_used). A row is bound
-//   to the person's password hash and authenticator (139_a, deviceBound). All of a person's devices end with their
+//   lasts a FIXED TRUSTED_DEVICE_MS from that check (docs/decisions/20261213-admin-mfa-passkey-sms.md: no longer
+//   sliding). A sign-in of the same person carrying a live one is stepped up at once (audited
+//   auth.mfa_trusted_device_used). A row records the method that trusted it (145_a method_id: removing that method ends
+//   it) and is bound to the person's password hash and linked Google account (deviceHolds; rows of older builds keep
+//   their 139_a binding, which includes the authenticator). All of a person's devices end with their
 //   sessions (AuthService.endUserSessions: password changed or reset, authenticator reset, disabled, deleted, the
 //   owner's "End sign-ins"), with any role change, and in Settings (forget). Every such revoke also clears the
 //   step-up of the person's open sign-ins, Chrome panels and MCP anchors (revokeStepUp). A shared browser keeps one
@@ -69,6 +71,7 @@ import { findRecoveryAsync, newRecoverySalt, recoveryLineFull, normalRecoveryCod
 import { stepUpServerState } from './step-up-off'
 import { selfInstalledDefault } from '../integrations/google-drive/broker'
 import { deleteSms, rekeySms, smsAvailability, smsMethodOf, smsOffered } from './sms'
+import { deletePasskeys } from './passkeys'
 
 export const TOTP_STEP_SEC = 30
 export const TOTP_DIGITS = 6
@@ -237,14 +240,17 @@ function secretOf(ctx: AppContext, r: MfaRow): Buffer {
  * WHETHER OR NOT texts can be sent now: a paused SMS (the hosting service off, an older one, the server no longer
  * hosted) still counts, so its owner never falls back to trust on first use (they step up with a recovery code or
  * Google). Recovery codes alone are no method. */
-export function methodsOf(db: Database, userId: string): { totp: boolean; google: boolean; sms: boolean } {
+export function methodsOf(db: Database, userId: string): { totp: boolean; google: boolean; sms: boolean; passkey: boolean } {
   const r = db.query(`SELECT (SELECT enabled_at FROM user_mfa WHERE user_id = u.id) AS totp, u.google_mfa_seen_at AS seen,
       EXISTS (SELECT 1 FROM login_identities l WHERE l.user_id = u.id AND l.provider = 'google') AS linked,
-      EXISTS (SELECT 1 FROM mfa_sms s WHERE s.user_id = u.id AND s.verified_at IS NOT NULL) AS sms FROM users u WHERE u.id = ?`)
-    .get(userId) as { totp: string | null; seen: string | null; linked: number; sms: number } | null
-  return { totp: !!r?.totp, google: !!r?.seen && !!r?.linked, sms: !!r?.sms }
+      EXISTS (SELECT 1 FROM mfa_sms s WHERE s.user_id = u.id AND s.verified_at IS NOT NULL) AS sms,
+      EXISTS (SELECT 1 FROM user_webauthn w WHERE w.user_id = u.id) AS passkey FROM users u WHERE u.id = ?`)
+    .get(userId) as { totp: string | null; seen: string | null; linked: number; sms: number; passkey: number } | null
+  return { totp: !!r?.totp, google: !!r?.seen && !!r?.linked, sms: !!r?.sms, passkey: !!r?.passkey }
 }
-export const hasStepUpMethod = (db: Database, userId: string): boolean => { const m = methodsOf(db, userId); return m.totp || m.google || m.sms }
+/** A passkey found suspect (its counter went back) still counts, as a paused number does (refused at every check until
+ * removed), so its owner never falls back to trust on first use: a recovery code, another method or a reset. */
+export const hasStepUpMethod = (db: Database, userId: string): boolean => { const m = methodsOf(db, userId); return m.totp || m.google || m.sms || m.passkey }
 /** recovery codes not spent yet */
 export const recoveryLeft = (db: Database, userId: string): number =>
   (db.query('SELECT COUNT(*) AS n FROM user_mfa_recovery WHERE user_id = ? AND used_at IS NULL').get(userId) as { n: number }).n
@@ -253,6 +259,8 @@ export const recoveryLeft = (db: Database, userId: string): number =>
  * recovery codes left, a broken authenticator, and until when a lock holds (this sign-in's or the person's). */
 export interface StepUpState {
   verified: boolean; totp: boolean; google: boolean; googleLinked: boolean; recoveryLeft: number; broken: boolean; lockedUntil: string | null
+  /** the person has a passkey (auth/passkeys.ts; a suspect one included: it is refused at the check) */
+  passkey: boolean
   /** the confirmed text-message number's last 4 digits and whether texts are paused (auth/sms.ts), or null */
   sms: { last4: string; paused: boolean; broken?: true } | null
   /** a number may be added here now (a hosted server whose hosting service checks numbers by text), and from which
@@ -266,7 +274,7 @@ export function stepUpState(ctx: AppContext, userId: string, sessionId: string, 
   const linked = !!ctx.db.query("SELECT 1 FROM login_identities WHERE user_id = ? AND provider = 'google'").get(userId)
   const a = smsAvailability(ctx, now)
   return {
-    verified: !!s?.mfa_at, totp: m.totp, google: m.google, googleLinked: linked, recoveryLeft: recoveryLeft(ctx.db, userId), broken: mfaBroken(ctx, userId), lockedUntil: stepUpLockedUntil(ctx.db, userId, sessionId, now),
+    verified: !!s?.mfa_at, totp: m.totp, google: m.google, passkey: m.passkey, googleLinked: linked, recoveryLeft: recoveryLeft(ctx.db, userId), broken: mfaBroken(ctx, userId), lockedUntil: stepUpLockedUntil(ctx.db, userId, sessionId, now),
     sms: smsMethodOf(ctx, userId, now), smsAvailable: smsOffered(a), smsCountries: smsOffered(a) ? a.countries : [],
   }
 }
@@ -413,7 +421,7 @@ export async function checkCode(ctx: AppContext, userId: string, code: string, n
   const finish = <K extends 'totp' | 'recovery'>(kind: K, spend: () => boolean): K | 'gone' | null => ctx.db.transaction(() => {
     if (sessionId && !ctx.db.query('SELECT 1 FROM sessions WHERE id = ? AND user_id = ?').get(sessionId, userId)) return 'gone' as const
     if (!spend()) return null
-    if (sessionId) ctx.db.query('UPDATE sessions SET mfa_at = COALESCE(mfa_at, ?) WHERE id = ?').run(at, sessionId)
+    if (sessionId) ctx.db.query('UPDATE sessions SET mfa_at = COALESCE(mfa_at, ?), mfa_checked_at = ?, mfa_recheck = 0 WHERE id = ?').run(at, at, sessionId)
     return kind
   }).immediate()
   if (/^\d{6}$/.test(c)) return r?.enabled_at ? finish('totp', () => spendTotp(ctx, r, c, now)) : null
@@ -457,7 +465,7 @@ export async function checkCode(ctx: AppContext, userId: string, code: string, n
 export function revokeStepUp(db: Database, userIds: readonly string[], keepSessionId?: string): number {
   let n = 0
   for (const id of userIds) {
-    n += db.query('UPDATE sessions SET mfa_at = NULL WHERE user_id = ? AND mfa_at IS NOT NULL AND id IS NOT ?').run(id, keepSessionId ?? null).changes
+    n += db.query('UPDATE sessions SET mfa_at = NULL, mfa_checked_at = NULL WHERE user_id = ? AND (mfa_at IS NOT NULL OR mfa_checked_at IS NOT NULL) AND id IS NOT ?').run(id, keepSessionId ?? null).changes
     // the Chrome links keep the step-up their pairing sign-in had, for the panel sessions they make (chrome/panel.ts)
     db.query('UPDATE chrome_links SET mfa_at = NULL WHERE user_id = ? AND mfa_at IS NOT NULL').run(id)
   }
@@ -472,17 +480,39 @@ export function expireCarriedStepUps(db: Database, now: number): number {
   return db.query('UPDATE sessions SET mfa_at = NULL WHERE mfa_at IS NOT NULL AND mfa_at <= ? AND (connector = 1 OR chrome_link_id IS NOT NULL)').run(before).changes
 }
 
-/** This sign-in passed a step-up. */
-export function markSessionVerified(db: Database, sessionId: string, now: number): void {
-  db.query('UPDATE sessions SET mfa_at = ?, step_up_locked_until = NULL, mfa_failures = 0 WHERE id = ?').run(new Date(now).toISOString(), sessionId)
+/** Adding a way to confirm (a passkey, the authenticator) needs a step-up this recent, not just any stepped-up sign-in:
+ * a sign-in left open for hours (or kept by a trusted device) can't quietly gain a new factor. */
+export const STEP_UP_RECENT_MS = 10 * 60_000
+
+/** This sign-in passed a step-up with a method (sessions.mfa_checked_at: a code, a passkey, a text, Google; never a
+ * trusted device) within STEP_UP_RECENT_MS. Otherwise its step-up ends here and a trusted device can't renew it
+ * (mfa_recheck), so the app asks for a check (Me.session.stepUp.verified false) and the add can go on after. */
+export function recentStepUpOrEnd(db: Database, sessionId: string, now: number): boolean {
+  const r = db.query('SELECT mfa_checked_at FROM sessions WHERE id = ?').get(sessionId) as { mfa_checked_at: string | null } | null
+  if (r?.mfa_checked_at && now - Date.parse(r.mfa_checked_at) <= STEP_UP_RECENT_MS) return true
+  db.query('UPDATE sessions SET mfa_at = NULL, mfa_recheck = 1 WHERE id = ?').run(sessionId)
+  return false
 }
 
-/** Remove every step-up method of the person (their authenticator, text-message number, recovery codes, Google's vouching), their trusted
+/** A trusted device may step this sign-in up (not after recentStepUpOrEnd asked for a check). */
+export const deviceMayStepUp = (db: Database, sessionId: string): boolean =>
+  !(db.query('SELECT mfa_recheck FROM sessions WHERE id = ?').get(sessionId) as { mfa_recheck: number } | null)?.mfa_recheck
+
+/** This sign-in passed a step-up: with a method (a check: also mfa_checked_at), or by a trusted device (`device`). */
+export function markSessionVerified(db: Database, sessionId: string, now: number, o: { device?: boolean } = {}): void {
+  const at = new Date(now).toISOString()
+  if (o.device) db.query('UPDATE sessions SET mfa_at = ?, step_up_locked_until = NULL, mfa_failures = 0 WHERE id = ?').run(at, sessionId)
+  else db.query('UPDATE sessions SET mfa_at = ?, mfa_checked_at = ?, mfa_recheck = 0, step_up_locked_until = NULL, mfa_failures = 0 WHERE id = ?').run(at, at, sessionId)
+}
+
+/** Remove every step-up method of the person (their authenticator, passkeys, text-message number, recovery codes, Google's vouching), their trusted
  * devices and the step-up of their sign-ins (an owner's reset, the server CLI after a lost phone). */
 export function resetMfa(db: Database, userId: string): boolean {
   const n = db.query('DELETE FROM user_mfa WHERE user_id = ?').run(userId).changes
   // the text-message number too (a reset after a SIM swap removes the attacker's number) and its send rows
   const sms = deleteSms(db, userId) ? 1 : 0
+  // the passkeys and their open challenges (auth/passkeys.ts)
+  const passkeys = deletePasskeys(db, userId)
   const g = db.query('SELECT 1 FROM users WHERE id = ? AND google_mfa_seen_at IS NOT NULL').get(userId) ? 1 : 0
   db.query('UPDATE users SET google_mfa_seen_at = NULL, step_up_locked_until = NULL WHERE id = ?').run(userId)
   db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
@@ -492,13 +522,13 @@ export function resetMfa(db: Database, userId: string): boolean {
   // and the networks known from the old authenticator
   clearMfaCounters(db, userId)
   db.query('DELETE FROM mfa_code_nets WHERE user_id = ?').run(userId)
-  return n + g + sms > 0
+  return n + g + sms + passkeys > 0
 }
 
 // ---------------- trusted devices (migration 138_a) ----------------
-/** how long a trusted device lasts without use: every signed-in request of the person that carries it renews it */
+/** how long a trusted device lasts: a fixed 30 days from the check that trusted it */
 export const TRUSTED_DEVICE_MS = 30 * 24 * 3600_000
-/** a trusted device's renewal (and its cookie's Max-Age) is written at most this often */
+/** a trusted device's last use is written at most this often */
 export const TRUSTED_DEVICE_RENEW_MS = 3600_000
 /** the cookie that carries a trusted device's token: __Host- on https; a plain-http dev server has no Secure cookies */
 
@@ -524,26 +554,81 @@ export function mfaDeviceTokenOf(req: Request, freeRoam = false): string | null 
   return null
 }
 
-/** Trust this device for TRUSTED_DEVICE_MS from now (it slides with use: renewTrustedDevice): a new token (only its hash
- * stored). The caller sets the cookie; only a step-up with an authenticator code or Google's 2-Step Verification calls
- * it (never a recovery code). */
-export function trustDevice(db: Database, userId: string, device: { client: string; userAgent: string | null }, now: number): { id: string; token: string; expiresAt: string } {
+/** Trust this device for TRUSTED_DEVICE_MS from the check (a fixed lifetime, never extended:
+ * docs/decisions/20261213-admin-mfa-passkey-sms.md), recording `methodId`, the method that trusted it (methodIdOf:
+ * removing that method ends the device): a new token (only its hash stored). The caller sets the cookie; only a step-up
+ * with an authenticator code, a passkey, a text-message check or Google's 2-Step Verification calls it (never a
+ * recovery code). */
+export function trustDevice(db: Database, userId: string, device: { client: string; userAgent: string | null }, now: number, methodId: string): { id: string; token: string; expiresAt: string } {
   const token = crypto.randomBytes(32).toString('base64url')
   const id = crypto.randomUUID()
   const expiresAt = new Date(now + TRUSTED_DEVICE_MS).toISOString()
-  db.query('INSERT INTO mfa_trusted_devices (id, user_id, token_hash, client, user_agent, created_at, expires_at, bound) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(id, userId, hashToken(token), device.client, device.userAgent ? device.userAgent.slice(0, 300) : null, new Date(now).toISOString(), expiresAt, deviceBound(db, userId))
+  db.query('INSERT INTO mfa_trusted_devices (id, user_id, token_hash, client, user_agent, created_at, expires_at, bound, method_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, userId, hashToken(token), device.client, device.userAgent ? device.userAgent.slice(0, 300) : null, new Date(now).toISOString(), expiresAt, deviceBoundV3(db, userId), storedMethodId(db, userId, methodId))
   // the person's expired rows go now (nothing else reads them)
   db.query('DELETE FROM mfa_trusted_devices WHERE user_id = ? AND expires_at <= ?').run(userId, new Date(now).toISOString())
   return { id, token, expiresAt }
 }
 
+/** The method a trusted device records (mfa_trusted_devices.method_id, 145_a). */
+export type TrustMethod = { kind: 'totp' } | { kind: 'google' } | { kind: 'sms'; id: string } | { kind: 'passkey'; id: string }
+/** 'totp', 'google', 'sms:<mfa_sms id>' or 'passkey:<user_webauthn id>' (a device row keeps 'totp:<enabled_at>':
+ * storedMethodId) */
+export const methodIdOf = (m: TrustMethod): string => m.kind === 'sms' || m.kind === 'passkey' ? `${m.kind}:${m.id}` : m.kind
+
+/** The method id a device row keeps: the authenticator's is tied to its enrolment ('totp:<enabled_at>'), so an
+ * authenticator reset and a new enrolment, by this build or any other, end the devices the old one trusted. */
+function storedMethodId(db: Database, userId: string, methodId: string): string {
+  if (methodId !== 'totp') return methodId
+  const m = db.query('SELECT enabled_at FROM user_mfa WHERE user_id = ? AND enabled_at IS NOT NULL').get(userId) as { enabled_at: string } | null
+  return `totp:${m?.enabled_at ?? ''}`
+}
+
+/** The devices one method trusted end (it was removed, changed or found suspect); the count. 'totp' means every
+ * enrolment of the authenticator. */
+export function forgetDevicesOf(db: Database, userId: string, methodId: string): number {
+  if (methodId === 'totp') return db.query("DELETE FROM mfa_trusted_devices WHERE user_id = ? AND (method_id = 'totp' OR method_id LIKE 'totp:%')").run(userId).changes
+  return db.query('DELETE FROM mfa_trusted_devices WHERE user_id = ? AND method_id = ?').run(userId, methodId).changes
+}
+
+/** The method a device recorded is still the person's (a passkey neither removed nor suspect, that confirmed number,
+ * the authenticator, a linked Google login): a method removed by any path, this build's or another's, ends the devices
+ * it trusted. */
+function methodLive(db: Database, userId: string, methodId: string): boolean {
+  const i = methodId.indexOf(':')
+  const kind = i < 0 ? methodId : methodId.slice(0, i)
+  const id = i < 0 ? '' : methodId.slice(i + 1)
+  if (kind === 'passkey') return !!id && !!db.query('SELECT 1 FROM user_webauthn WHERE id = ? AND user_id = ? AND suspect_at IS NULL').get(id, userId)
+  if (kind === 'sms') return !!id && !!db.query('SELECT 1 FROM mfa_sms WHERE id = ? AND user_id = ? AND verified_at IS NOT NULL').get(id, userId)
+  // the authenticator enrolment that trusted the device (storedMethodId), not a later one
+  if (kind === 'totp') return !!id && !!db.query('SELECT 1 FROM user_mfa WHERE user_id = ? AND enabled_at = ?').get(userId, id)
+  if (kind === 'google') return !!db.query("SELECT 1 FROM login_identities WHERE user_id = ? AND provider = 'google'").get(userId)
+  return false
+}
+
+/** What a device that records its method (145_a) is bound to: the person, their password hash and the linked Google
+ * account. The method itself is checked by methodLive, so adding a method (a second passkey, a number) ends no device,
+ * and removing one ends only the devices it trusted (plan section 7). */
+function deviceBoundV3(db: Database, userId: string): string {
+  const r = db.query("SELECT u.password_hash AS pw, (SELECT subject FROM login_identities l WHERE l.user_id = u.id AND l.provider = 'google') AS g FROM users u WHERE u.id = ?").get(userId) as { pw: string | null; g: string | null } | null
+  return crypto.createHash('sha256').update(`trusted-device-v3\0${userId}\0${r?.pw ?? ''}\0${r?.g ?? ''}`).digest('hex')
+}
+
+/** A device row is still trusted: its binding holds and (a row that records its method) that method is still the
+ * person's. A row without a binding never is. */
+function deviceHolds(db: Database, userId: string, r: { bound: string | null; method_id: string | null }): boolean {
+  if (!r.bound) return false
+  if (!r.method_id) return safeEqual(r.bound, deviceBoundV2(db, userId))
+  return safeEqual(r.bound, deviceBoundV3(db, userId)) && methodLive(db, userId, r.method_id)
+}
+
 /**
- * What a trusted device is bound to (migration 139_a): the person, their password hash, when their authenticator was
- * confirmed, the linked Google account and (141_a) the confirmed text-message number's method id. A password change or reset, an authenticator reset or a new enrolment changes it, made by this build or by
- * any other (an older build that did not delete the person's devices), so the device stops being trusted.
+ * What a device trusted by an older build (method_id NULL) is bound to (migration 139_a): the person, their password
+ * hash, when their authenticator was confirmed, the linked Google account and (141_a) the confirmed text-message
+ * number's method id. A password change or reset, an authenticator reset or a new enrolment changes it, made by this
+ * build or by any other, so the device stops being trusted. Kept so an upgrade keeps those devices until they expire.
  */
-function deviceBound(db: Database, userId: string): string {
+function deviceBoundV2(db: Database, userId: string): string {
   const r = db.query("SELECT u.password_hash AS pw, m.enabled_at AS en, (SELECT subject FROM login_identities l WHERE l.user_id = u.id AND l.provider = 'google') AS g FROM users u LEFT JOIN user_mfa m ON m.user_id = u.id WHERE u.id = ?").get(userId) as { pw: string | null; en: string | null; g: string | null } | null
   // the confirmed text-message number's method id, appended ONLY while one exists: a person without one keeps the
   // hash (and the devices) they had before SMS existed; adding, changing or removing the number ends the devices
@@ -553,32 +638,31 @@ function deviceBound(db: Database, userId: string): string {
 }
 
 /** The live trusted device of this person the token names (its id), marked used; null for none, an expired one, one of
- * someone else, or one trusted under another password or authenticator (deviceBound; a row without it is not
- * trusted). */
+ * someone else, or one whose binding or method no longer holds (deviceHolds). */
 export function useTrustedDevice(db: Database, userId: string, token: string, now: number): string | null {
   const at = new Date(now).toISOString()
-  const r = db.query('SELECT id, bound FROM mfa_trusted_devices WHERE token_hash = ? AND user_id = ? AND expires_at > ?').get(hashToken(token), userId, at) as { id: string; bound: string | null } | null
-  if (!r || !r.bound || !safeEqual(r.bound, deviceBound(db, userId))) return null
+  const r = db.query('SELECT id, bound, method_id FROM mfa_trusted_devices WHERE token_hash = ? AND user_id = ? AND expires_at > ?').get(hashToken(token), userId, at) as { id: string; bound: string | null; method_id: string | null } | null
+  if (!r || !deviceHolds(db, userId, r)) return null
   db.query('UPDATE mfa_trusted_devices SET last_used_at = ? WHERE id = ?').run(at, r.id)
   return r.id
 }
 
-/** The live trusted device of this person the token names, renewed when its last renewal is older than
- * TRUSTED_DEVICE_RENEW_MS: expires_at = now + TRUSTED_DEVICE_MS. `renewed`: written now (the caller re-issues the cookie's
- * Max-Age). null: no such device (expired, someone else's, unbound). */
-export function renewTrustedDevice(db: Database, userId: string, token: string, now: number): { id: string; renewed: boolean } | null {
+/** The live trusted device of this person the token names, its last use written at most once per
+ * TRUSTED_DEVICE_RENEW_MS. Its end never moves: a device is trusted TRUSTED_DEVICE_MS from the check that trusted it
+ * (fixed: docs/decisions/20261213-admin-mfa-passkey-sms.md supersedes the 12-05 sliding device). null: no such device
+ * (expired, someone else's, its binding or method gone). */
+export function renewTrustedDevice(db: Database, userId: string, token: string, now: number): { id: string } | null {
   const at = new Date(now).toISOString()
-  const r = db.query('SELECT id, bound, last_used_at FROM mfa_trusted_devices WHERE token_hash = ? AND user_id = ? AND expires_at > ?').get(hashToken(token), userId, at) as { id: string; bound: string | null; last_used_at: string | null } | null
-  if (!r || !r.bound || !safeEqual(r.bound, deviceBound(db, userId))) return null
-  if (r.last_used_at && now - Date.parse(r.last_used_at) < TRUSTED_DEVICE_RENEW_MS) return { id: r.id, renewed: false }
-  db.query('UPDATE mfa_trusted_devices SET last_used_at = ?, expires_at = ? WHERE id = ?').run(at, new Date(now + TRUSTED_DEVICE_MS).toISOString(), r.id)
-  return { id: r.id, renewed: true }
+  const r = db.query('SELECT id, bound, method_id, last_used_at FROM mfa_trusted_devices WHERE token_hash = ? AND user_id = ? AND expires_at > ?').get(hashToken(token), userId, at) as { id: string; bound: string | null; method_id: string | null; last_used_at: string | null } | null
+  if (!r || !deviceHolds(db, userId, r)) return null
+  if (!r.last_used_at || now - Date.parse(r.last_used_at) >= TRUSTED_DEVICE_RENEW_MS) db.query('UPDATE mfa_trusted_devices SET last_used_at = ? WHERE id = ?').run(at, r.id)
+  return { id: r.id }
 }
 
-/** A live trusted device of this person (read only: no renewal, no last use written). */
+/** A live trusted device of this person (read only: no last use written). */
 export function trustedDeviceLive(db: Database, userId: string, token: string, now: number): boolean {
-  const r = db.query('SELECT bound FROM mfa_trusted_devices WHERE token_hash = ? AND user_id = ? AND expires_at > ?').get(hashToken(token), userId, new Date(now).toISOString()) as { bound: string | null } | null
-  return !!r?.bound && safeEqual(r.bound, deviceBound(db, userId))
+  const r = db.query('SELECT bound, method_id FROM mfa_trusted_devices WHERE token_hash = ? AND user_id = ? AND expires_at > ?').get(hashToken(token), userId, new Date(now).toISOString()) as { bound: string | null; method_id: string | null } | null
+  return !!r && deviceHolds(db, userId, r)
 }
 
 export interface TrustedDevice { id: string; client: 'web' | 'desktop' | 'mobile'; userAgent: string | null; createdAt: string; expiresAt: string; lastUsedAt: string | null; current: boolean }

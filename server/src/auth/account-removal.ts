@@ -158,6 +158,8 @@ export function registerAccountsCleanup(ctx: AppContext): void {
       'user_mfa.user_id', 'user_mfa_recovery.user_id', 'mfa_trusted_devices.user_id', 'mfa_code_nets.user_id',
       // the text-message number and its send rows (auth/sms.ts)
       'mfa_sms.user_id', 'mfa_sms_codes.user_id',
+      // the passkeys and their open challenges (auth/passkeys.ts)
+      'user_webauthn.user_id', 'webauthn_challenges.user_id',
       'account_deletion_notices.user_id', 'account_deletion_due_notices.user_id', 'reset_link_notices.user_id', 'google_connect_notices.user_id', 'handover_notices.user_id',
       'hosting_notices.user_id', 'engine_start_notices.user_id', 'storage_notices.user_id', 'credential_change_notices.user_id', 'team_join_notices.user_id',
       // the person's problem reports' outbox rows (system/problem-reports.ts): a pending report is not sent after the account goes

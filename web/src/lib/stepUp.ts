@@ -6,9 +6,9 @@ import type { Me } from '@mycel/shared/api'
 
 export type StepUpState = NonNullable<Me['session']['stepUp']>
 
-/** The ways to confirm: Google's own 2-Step Verification, a code from the authenticator app, a code texted to the
- * person's phone (hosted servers), one recovery code. */
-export type StepUpMethod = 'google' | 'totp' | 'sms' | 'recovery'
+/** The ways to confirm: a passkey (lib/passkey.ts), Google's own 2-Step Verification, a code from the authenticator
+ * app, a code texted to the person's phone (hosted servers), one recovery code. */
+export type StepUpMethod = 'passkey' | 'google' | 'totp' | 'sms' | 'recovery'
 
 const managerRole = (me: Me | null | undefined): boolean => me?.user.role === 'owner' || me?.user.role === 'admin'
 
@@ -24,33 +24,36 @@ export function stepUpPending(me: Me | null | undefined): boolean {
   return managerRole(me) && !!me?.session.stepUp && !me.session.stepUp.verified
 }
 
-/** The person has a method already (an authenticator app, Google's 2-Step Verification that Google vouched for, or a
- * text-message number, paused or not). */
-export const hasStepUpMethod = (s: StepUpState): boolean => s.methods.totp || s.methods.google || !!s.sms
+/** The person has a method already (a passkey, an authenticator app, Google's 2-Step Verification that Google vouched
+ * for, or a text-message number, paused or not). */
+export const hasStepUpMethod = (s: StepUpState): boolean => !!s.methods.passkey || s.methods.totp || s.methods.google || !!s.sms
 
 /** The person's text-message number can be texted now (not paused, and it still opens on this server). */
 export const smsUsable = (s: StepUpState): boolean => !!s.sms && !s.sms.paused && !s.sms.broken
 
 /** The methods this person can confirm with now, in the order they are offered: the stronger ones first (NIST: text
- * messages are a restricted authenticator). Google needs a linked Google login; the authenticator the app set up; text
- * messages a number (shown paused when texts are paused); recovery codes a method or codes left. */
+ * messages are a restricted authenticator). A passkey first (one made; the screen says so where this device can't use
+ * it); Google needs a linked Google login; the authenticator the app set up; text messages a number (shown paused when
+ * texts are paused); recovery codes a method or codes left. */
 export function stepUpMethods(s: StepUpState): StepUpMethod[] {
   const out: StepUpMethod[] = []
+  if (s.methods.passkey) out.push('passkey')
   if (s.googleLinked) out.push('google')
   if (s.methods.totp) out.push('totp')
   if (s.sms) out.push('sms')
-  if (s.methods.totp || s.sms || s.recoveryLeft > 0) out.push('recovery')
+  if (s.methods.passkey || s.methods.totp || s.sms || s.recoveryLeft > 0) out.push('recovery')
   return out
 }
 
 /** What the step-up screen opens on: the first-time setup when the person has no method yet; else the method used last
- * on this device (never a recovery code: those are a fallback), else Google when linked, else the authenticator. */
-export function firstStepUpView(s: StepUpState, last: string | null): StepUpMethod | 'setup' {
+ * on this device (never a recovery code: those are a fallback), else a passkey (where this device can use one), else
+ * Google when linked, else the authenticator. `passkeyHere`: this browser can use a passkey (lib/passkey.ts). */
+export function firstStepUpView(s: StepUpState, last: string | null, passkeyHere = true): StepUpMethod | 'setup' {
   const methods = stepUpMethods(s)
   // none, or none usable here (Google vouched once but is no longer linked, no app, no codes): the setup
   if (!hasStepUpMethod(s) || !methods.length) return 'setup'
   // a paused text message is never where the screen opens (it would only say "paused")
-  const usable = (m: StepUpMethod) => m !== 'recovery' && (m !== 'sms' || smsUsable(s))
+  const usable = (m: StepUpMethod) => m !== 'recovery' && (m !== 'sms' || smsUsable(s)) && (m !== 'passkey' || passkeyHere)
   if (last && methods.includes(last as StepUpMethod) && usable(last as StepUpMethod)) return last as StepUpMethod
   return methods.find(usable) ?? 'recovery'
 }

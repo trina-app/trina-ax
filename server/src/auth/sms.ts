@@ -345,7 +345,7 @@ export async function finishSmsCheck(ctx: AppContext, o: { userId: string; sessi
     }
     const spent = db.query('UPDATE mfa_sms_codes SET used_at = ?, code_hash = NULL WHERE id = ? AND used_at IS NULL AND code_hash IS NOT NULL').run(at, r.id).changes === 1
     if (!spent) return { result: 'failed' }
-    if (o.purpose === 'step_up') db.query('UPDATE sessions SET mfa_at = COALESCE(mfa_at, ?) WHERE id = ?').run(at, o.sessionId)
+    if (o.purpose === 'step_up') db.query('UPDATE sessions SET mfa_at = COALESCE(mfa_at, ?), mfa_checked_at = ?, mfa_recheck = 0 WHERE id = ?').run(at, at, o.sessionId)
     return { result: 'ok', smsId: r.sms_id }
   }).immediate()
 }

@@ -247,6 +247,22 @@ describe('enrol and confirm', () => {
     expect(totp.body.error.params.reason).toBe('step_up_required')
   })
 
+  test('changing the number needs a check of the last 10 minutes, at the start and at the confirm', async () => {
+    await hosted('enrol-recent')
+    await enrolSms()
+    // the enrolment's own check is recent: a change starts; its confirm 11 minutes later is refused
+    const started = await owner.call('POST', '/api/me/mfa/sms/enrol', { ...ENROL, phone: '010 1111 2222' })
+    cp.confirm(started.ticket)
+    h.advance(11 * 60_000)
+    const late = await owner.try('POST', '/api/me/mfa/sms/enrol/confirm', { nonce: started.nonce })
+    expect(late.status).toBe(403)
+    expect(late.body.error.params.reason).toBe('step_up_required')
+    // the sign-in's step-up ended, so the app asks; a new start is refused the same way
+    expect((await owner.call('GET', '/api/me')).session.stepUp.verified).toBe(false)
+    expect((await owner.try('POST', '/api/me/mfa/sms/enrol', { ...ENROL, phone: '010 3333 4444' })).body.error.params.reason).toBe('step_up_required')
+    expect((h.ctx.db.query('SELECT last4 FROM mfa_sms WHERE verified_at IS NOT NULL').get() as { last4: string } | null)?.last4).toBe('5432')
+  })
+
   test('a country texts do not go to yet, or a number that is not one, is said in plain words and nothing is kept', async () => {
     await hosted('refused')
     const cn = await owner.try('POST', '/api/me/mfa/sms/enrol', { phone: '138 0013 8000', country: 'CN', consent: true, password: OWNER_PW })
@@ -465,6 +481,11 @@ describe('remove, change, reset, demotion', () => {
     // the trusted device steps the new sign-in up
     expect((await c.call('GET', '/api/me')).session.stepUp.verified).toBe(true)
     h.advance(61_000)
+    // a device's step-up is no check: changing the number asks for one (here a text to the old number)
+    expect((await c.try('POST', '/api/me/mfa/sms/enrol', { ...ENROL, phone: '010 1111 2222' })).body.error.params.reason).toBe('step_up_required')
+    const check = await stepUpCheck(c)
+    await c.call('POST', '/api/me/mfa/sms/verify', { nonce: check.nonce })
+    h.advance(61_000)
     const started = await c.call('POST', '/api/me/mfa/sms/enrol', { ...ENROL, phone: '010 1111 2222' })
     expect(cp.confirm(started.ticket).to).toBe('+821011112222')
     // not confirmed yet: the old number is still the method
@@ -479,20 +500,29 @@ describe('remove, change, reset, demotion', () => {
     expect(h.ctx.db.query("SELECT COUNT(*) AS n FROM credential_change_notices WHERE action = 'signin_sms_changed'").get()).not.toEqual({ n: 0 })
   })
 
-  test('deviceBound is unchanged for people without a number (an upgrade keeps their devices)', async () => {
+  test('a device of an older build keeps its binding (an upgrade keeps it); a new one records its method, and adding a number ends neither', async () => {
     await hosted('bound')
     const userId = uid('olga')
     const now = h.auth.now()
-    const d = trustDevice(h.ctx.db, userId, { client: 'web', userAgent: null }, now)
+    // an older build's row: no method recorded, the 139_a binding (no number, no authenticator)
     const r = h.ctx.db.query("SELECT u.password_hash AS pw FROM users u WHERE u.id = ?").get(userId) as { pw: string }
     const legacy = crypto.createHash('sha256').update(`trusted-device-v2\0${userId}\0${r.pw}\0\0`).digest('hex')
-    expect((h.ctx.db.query('SELECT bound FROM mfa_trusted_devices WHERE id = ?').get(d.id) as { bound: string }).bound).toBe(legacy)
+    const oldToken = crypto.randomBytes(32).toString('base64url')
+    h.ctx.db.query("INSERT INTO mfa_trusted_devices (id, user_id, token_hash, client, user_agent, created_at, expires_at, bound) VALUES ('old', ?, ?, 'web', NULL, ?, ?, ?)")
+      .run(userId, crypto.createHash('sha256').update(oldToken).digest('hex'), new Date(now).toISOString(), new Date(now + 86_400_000).toISOString(), legacy)
+    expect(useTrustedDevice(h.ctx.db, userId, oldToken, now)).toBe('old')
+    const d = trustDevice(h.ctx.db, userId, { client: 'web', userAgent: null }, now, 'google')
+    expect((h.ctx.db.query('SELECT method_id FROM mfa_trusted_devices WHERE id = ?').get(d.id) as { method_id: string }).method_id).toBe('google')
     ownerSteppedUp()
     const bob = await addMember(h, owner, { username: 'bob', role: 'admin' })
     h.ctx.db.query("INSERT INTO mfa_sms (id, user_id, phone_enc, last4, country, consent_at, verified_at, created_at) VALUES ('x', ?, 'e', '0000', 'KR', 't', 't', 't')").run(bob.id)
-    expect(useTrustedDevice(h.ctx.db, userId, d.token, now)).toBe(d.id)
+    expect(useTrustedDevice(h.ctx.db, userId, oldToken, now)).toBe('old')
     h.ctx.db.query("INSERT INTO mfa_sms (id, user_id, phone_enc, last4, country, consent_at, verified_at, created_at) VALUES ('y', ?, 'e', '0000', 'KR', 't', NULL, 't')").run(userId)
-    expect(useTrustedDevice(h.ctx.db, userId, d.token, now)).toBe(d.id)
+    expect(useTrustedDevice(h.ctx.db, userId, oldToken, now)).toBe('old')
+    // a confirmed number of hers: the old binding (it named the number) ends the older device; the new device's method
+    // (Google, linked or not) is not the number, so adding it ends nothing more than before
+    h.ctx.db.query("UPDATE mfa_sms SET verified_at = 't' WHERE id = 'y'").run()
+    expect(useTrustedDevice(h.ctx.db, userId, oldToken, now)).toBeNull()
   })
 
   test('mfa-reset and becoming a member delete the number and its checks', async () => {
