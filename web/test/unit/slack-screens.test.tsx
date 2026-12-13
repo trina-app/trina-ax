@@ -395,7 +395,7 @@ describe('Admin › Connected apps › Slack: one service of the list, no menu i
     expect(back.getAttribute('href')).toBe('/admin/connectors')
     expect(back.textContent).toBe('Connected apps')
     expect(m.get('slack-admin').querySelector('h1')!.textContent).toBe('Slack')
-    expect(m.get('app-by').textContent).toContain('People ask @Trina AX in Slack')
+    expect(m.get('app-by').textContent).toContain('People ask @Trina in Slack')
     expect(m.get('connector-logo').getAttribute('src')).toBe('/icons/connectors/slack.svg')
     // not an app the AI uses for a person: no About, tools or details
     expect(m.find('app-about')).toBeNull()
@@ -472,7 +472,7 @@ describe('Admin › Connected apps › Slack: one service of the list, no menu i
       admin = base({ official: true })
       m = await list('owner')
       const card = await m.until(() => slackRow(m, 'connector-card'), 'the Slack card')
-      expect(card.textContent).toContain('People ask @Trina AX in Slack')
+      expect(card.textContent).toContain('People ask @Trina in Slack')
       expect(slackRow(m, 'connected-app')).toBeNull()
       await m.unmount()
     } finally { useSession.setState({ status } as never) }
@@ -640,7 +640,7 @@ describe('Settings › Connectors › Slack', () => {
     const m = await settings()
     await m.until(() => m.find('slack-account'), 'the Slack line')
     await m.settle()
-    expect(m.get('slack-account').textContent).toContain('Mention @Trina AX in Acme')
+    expect(m.get('slack-account').textContent).toContain('Mention @Trina in Acme')
     await m.unmount()
   })
 

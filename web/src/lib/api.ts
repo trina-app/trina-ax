@@ -248,6 +248,9 @@ export function errorText(e: unknown, locale: Locale, networkText: string): stri
     if (e.body.params?.reason === 'demo_fenced') return t('demo.free.fenced')
     if (e.body.params?.reason === 'demo_busy') return t('demo.free.busy')
     if (e.body.params?.reason === 'demo_rest') return demoAnswerText(e.body, t, locale) ?? t('demo.free.rest', { repo: SOURCE_CODE.repository })
+    // the team's chat is off (server/src/admin/team-chat.ts; lib/teamChat.ts TEAM_CHAT_OFF_REASON): what the room page
+    // says, never a bare "forbidden"
+    if (e.body.params?.reason === 'team_chat_off') return translate(locale, 'rooms.teamChatOff')
     // the admin step-up (server/src/auth/mfa.ts): one plain line each, never a bare "forbidden"
     if (e.body.params?.reason === 'step_up_required') return translate(locale, inAdmin() ? 'stepUp.required' : 'stepUp.requiredHere')
     // too many wrong codes: the real wait, never "shortly" (routes/auth.ts waitFail sends it in whole minutes)
@@ -285,8 +288,10 @@ export function waitMinutes(e: ApiError): number {
 
 /** URL of a team file for <img>/<a> (same origin, cookie session). Download responses always carry
  * Content-Disposition: attachment + a sandbox CSP, so they never run as a page of this origin. */
-export function fileUrl(path: string, disposition: 'inline' | 'attachment' = 'attachment'): string {
-  return api.url(API.download, { query: { path, disposition } })
+/** `chat`: the chat the file was opened from (a file "이 채팅의 파일" lists opens for everyone the chat is shared with:
+ * docs/decisions/20261213-chat-files-follow-membership.md) */
+export function fileUrl(path: string, disposition: 'inline' | 'attachment' = 'attachment', chat?: string | null): string {
+  return api.url(API.download, { query: { path, disposition, ...(chat ? { chat } : {}) } })
 }
 
 export function versionDownloadUrl(versionId: string): string {
@@ -301,10 +306,10 @@ export function thumbnailUrl(attachmentId: string): string {
  * Fetch a team file's bytes for an in-app preview, never more than `max`: a Content-Length above it is refused at
  * once, and a response without one (chunked, or a relay that drops the header) is read up to `max` and then cut off.
  */
-export async function fetchFileBlob(path: string, max = 60 * 1024 * 1024, signal?: AbortSignal, o: { truncate?: boolean; embedIn?: string } = {}): Promise<Blob> {
+export async function fetchFileBlob(path: string, max = 60 * 1024 * 1024, signal?: AbortSignal, o: { truncate?: boolean; embedIn?: string; chat?: string | null } = {}): Promise<Blob> {
   // embedIn: the HTML file whose preview puts this file into its page (lib/frame-files.ts; the server refuses a file
-  // that some readers of that page cannot read)
-  const res = await api.call(API.download, { query: { path, disposition: 'attachment', preview: 'true', ...(o.embedIn !== undefined ? { embedIn: o.embedIn } : {}) }, signal })
+  // that some readers of that page cannot read). chat: the chat it was opened from (fileUrl)
+  const res = await api.call(API.download, { query: { path, disposition: 'attachment', preview: 'true', ...(o.embedIn !== undefined ? { embedIn: o.embedIn } : {}), ...(o.chat ? { chat: o.chat } : {}) }, signal })
   return readBounded(res, max, o)
 }
 
@@ -345,8 +350,8 @@ export async function fetchRoomFileBlob(roomId: string, fileId: string, max: num
  * A JPEG made on the server for a photo the browser cannot draw (HEIC / HEIF, `serverPreview` in ./preview), never
  * more than `max`. No converter on the server: ApiError 'unavailable' (the panel shows "cannot preview").
  */
-export async function fetchServerPreview(path: string, max: number, signal?: AbortSignal): Promise<Blob> {
-  const res = await api.call(API.preview, { query: { path }, signal })
+export async function fetchServerPreview(path: string, max: number, signal?: AbortSignal, chat?: string | null): Promise<Blob> {
+  const res = await api.call(API.preview, { query: { path, ...(chat ? { chat } : {}) }, signal })
   return readBounded(res, max)
 }
 

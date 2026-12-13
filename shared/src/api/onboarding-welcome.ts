@@ -6,7 +6,7 @@
 // "W6"): a skill goes in only on a press that names it. A row written before may hold `pack` (the marketing pack an
 // earlier version's steps installed): kept as it is and no longer read.
 import { z } from 'zod'
-import { empty, endpoint } from './endpoint'
+import { empty, endpoint, stream } from './endpoint'
 import { SkillPackInstallResult } from './onboarding-packs'
 import { TEAM_ICON_VERSION_RE } from '../team-icon'
 
@@ -193,6 +193,24 @@ export const WelcomeBrandResult = z.object({
 })
 export type WelcomeBrandResult = z.infer<typeof WelcomeBrandResult>
 
+/** GET /api/onboarding/welcome/brand/preview (docs/decisions/20261213-company-profile-card.md): what 회사 소개's saved
+ * state shows on its company card, from what the owner's latest website reading already kept (no new fetch). `logo`:
+ * the team logo when the team has one (`from: 'team'`), else the website's square icon staged for it or the website's
+ * logo picture (`from: 'site'`), else null (the card shows the company's initial). `setsTeamLogo`: "저장하고 계속" will
+ * make the website's icon the team logo (the team has none and an icon is staged). `photos`: at most
+ * WELCOME_BRAND_PREVIEW_PHOTOS of the website's pictures that the press puts into the brand folder. Every `src` is this
+ * server's stored copy (never the website's address). */
+export const WELCOME_BRAND_PREVIEW_PHOTOS = 4
+export const WelcomeBrandPreview = z.object({
+  logo: z.object({ src: z.string(), from: z.enum(['team', 'site']) }).nullable(),
+  setsTeamLogo: z.boolean(),
+  photos: z.array(z.object({ src: z.string(), width: z.number().int().positive(), height: z.number().int().positive() })).max(WELCOME_BRAND_PREVIEW_PHOTOS),
+})
+export type WelcomeBrandPreview = z.infer<typeof WelcomeBrandPreview>
+/** One stored picture of the preview: `icon` (the staged square icon) or a picture's number; `v` only busts caches. */
+export const WelcomeBrandPictureQuery = z.object({ n: z.string().regex(/^(icon|[1-9][0-9]{0,5})$/), v: z.string().regex(/^[0-9a-f]{1,64}$/).optional() }).strict()
+export type WelcomeBrandPictureQuery = z.infer<typeof WelcomeBrandPictureQuery>
+
 /**
  * One suggestion under a result (docs/DECISIONS.md "X — Lean onboarding"), at most one line, chosen by state (the
  * lead's first result has the invite bar instead, decided in the web app):
@@ -226,14 +244,18 @@ export type ResultSuggestion = z.infer<typeof ResultSuggestion>
 export const DECK_VIDEO_SUGGESTION: boolean = false
 
 export const WELCOME = {
-  getWelcome: endpoint({ method: 'GET', path: '/api/onboarding/welcome', auth: 'admin', owner: 'B', response: WelcomeState,
+  getWelcome: endpoint({ method: 'GET', path: '/api/onboarding/welcome', auth: 'admin', owner: 'B', stepUp: 'own', response: WelcomeState,
     summary: 'Where the welcome steps stopped (owners and admins read it): which steps are done or skipped, the team group they set up, the deck chat of a row whose deck started on an earlier version.' }),
-  updateWelcome: endpoint({ method: 'PATCH', path: '/api/onboarding/welcome', auth: 'owner', owner: 'B', body: WelcomeUpdate, response: WelcomeState,
+  updateWelcome: endpoint({ method: 'PATCH', path: '/api/onboarding/welcome', auth: 'owner', owner: 'B', stepUp: 'own', body: WelcomeUpdate, response: WelcomeState,
     summary: 'Record a welcome step (owner): start, the team type, a step done or skipped, the invite shown, hide the Home entry.' }),
-  setupWelcomeTeam: endpoint({ method: 'POST', path: '/api/onboarding/welcome/team', auth: 'owner', owner: 'B', response: WelcomeTeamResult,
+  setupWelcomeTeam: endpoint({ method: 'POST', path: '/api/onboarding/welcome/team', auth: 'owner', owner: 'B', stepUp: 'setup', response: WelcomeTeamResult,
     summary: 'Every team\'s start, once: a group named after the team with its folder groups/<name>/, a meeting notes folder and a brand folder in it, the owner in it. No skill is installed.' }),
-  welcomeBrand: endpoint({ method: 'POST', path: '/api/onboarding/welcome/brand', auth: 'owner', owner: 'B', body: WelcomeBrand, response: WelcomeBrandResult,
+  welcomeBrand: endpoint({ method: 'POST', path: '/api/onboarding/welcome/brand', auth: 'owner', owner: 'B', stepUp: 'setup', body: WelcomeBrand, response: WelcomeBrandResult,
     summary: 'Put the website\'s pictures and a company intro file (named in the team\'s language, unless the owner gave intro files) into the team\'s brand folder, with no AI (owner). Writes only what is missing.' }),
+  welcomeBrandPreview: endpoint({ method: 'GET', path: '/api/onboarding/welcome/brand/preview', auth: 'owner', stepUp: 'setup', owner: 'B', response: WelcomeBrandPreview,
+    summary: 'What the welcome steps\' company card shows (owner): the team logo or the website\'s logo kept by the latest website reading, whether saving makes it the team logo, and up to four of the website\'s pictures saving puts into the brand folder. Stored copies only; nothing is fetched.' }),
+  welcomeBrandPicture: endpoint({ method: 'GET', path: '/api/onboarding/welcome/brand/picture', auth: 'owner', stepUp: 'setup', owner: 'B', query: WelcomeBrandPictureQuery, response: stream(false),
+    summary: 'The bytes of one picture the preview names (owner): PNG, JPEG or WebP by its bytes, the stored copy, never the website. 404 when it is gone. A request another site starts (Fetch Metadata) is refused.' }),
   getResultSuggestion: endpoint({ method: 'GET', path: '/api/onboarding/suggestion', auth: 'user', owner: 'B',
     query: z.object({ chatId: z.string().min(1).max(64), messageId: z.string().min(1).max(64), phone: z.enum(['0', '1']).optional() }), response: z.object({ suggestion: ResultSuggestion.nullable() }),
     summary: 'The one suggestion under an answer of the caller\'s own chat (schedule a skill run for the 2nd time, make a team skill of an owner\'s or admin\'s work with team files, a member\'s own skills and files after their first run of the landing skill,), or null; none the caller closed. phone=1: a member who can write no team folder gets no contribute line there.' }),

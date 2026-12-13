@@ -7,6 +7,7 @@
 // The same rule is checked again when the invite is accepted (inviteMakerOk): an inviter who left the room, lost the
 // project or was demoted cannot still let a guest in. The plan's guest cap (auth/guests.ts assertGuestFree) is checked
 // at create (counting the open links too: assertGuestLinkFree) and inside the accept's write.
+import { refuseTeamChat, roomOff } from '../admin/team-chat'
 import type { Context } from 'hono'
 import type { Database } from 'bun:sqlite'
 import type { CreateGuestInviteBody, GuestAiChoice, GuestPlace, Invite, Locale, PendingGuestLinks } from '@mycel/shared/api'
@@ -66,7 +67,8 @@ export function inviteMakerOk(db: Database, makerId: string | null, place: Guest
   const staff = maker.role === 'owner' || maker.role === 'admin'
   if (!placeAlive(db, place)) return false
   if (ai.mode === 'team' && (!staff || !teamCredentialOk(db, ai.credentialId))) return false
-  if (place.kind === 'room') return !!db.query('SELECT 1 FROM room_members WHERE room_id = ? AND user_id = ?').get(place.id, makerId)
+  // (a general room while the team's chat is off, admin/team-chat.ts: no guest goes in, and a link made before waits)
+  if (place.kind === 'room') return !roomOff(db, place.id) && !!db.query('SELECT 1 FROM room_members WHERE room_id = ? AND user_id = ?').get(place.id, makerId)
   // a personal project (its folder in users/<id>/): nobody else ever reads a personal folder, whatever rule names them
   // (policy/access.ts), so a guest let in there would land in nothing. The invite picker shares it first, as the
   // project's own "Add people" does (POST /api/projects/:id/share: it becomes a team project in projects/<name>), and
@@ -123,6 +125,8 @@ export function createGuestInvite(c: Context<AppEnv>, ctx: AppContext, b: In<typ
   // the owner and admins only since Phase 1b (docs/decisions/20261209-simple-member-ui.md): a member asks an admin
   // (Admin › Guests). Links a member made before keep working: an accept still checks inviteMakerOk, not this.
   if (!isStaffRole(roleOf(ctx.db, auth.user.id))) fail('forbidden', AUTH_MESSAGES.guestInviteStaffOnly[locale] ?? AUTH_MESSAGES.guestInviteStaffOnly.en, { params: { reason: 'staff_only' } })
+  // a general room or DM of a team whose chat is off (admin/team-chat.ts), for someone in it: 403 team_chat_off, in words
+  if (place.kind === 'room' && roomOff(ctx.db, place.id) && ctx.db.query('SELECT 1 FROM room_members WHERE room_id = ? AND user_id = ?').get(place.id, auth.user.id)) refuseTeamChat(ctx.db, locale)
   // one answer for a place that does not exist and one the caller may not open a guest into: 403 (no probing)
   if (!inviteMakerOk(ctx.db, auth.user.id, place, ai)) fail('forbidden')
   // a guest on the team's AI connection is management: an owner or admin whose sign-in passed its step-up (auth/mfa.ts)

@@ -42,6 +42,8 @@ type Plan struct {
 	SpeechFreeHours *int `json:"speechFreeHours"`
 	// guests the team may have (null = the server's default); the server counts them
 	MaxGuests *int `json:"maxGuests"`
+	// the team data the plan allows in MiB when it is less than the disk (null = diskGiB); the server enforces it
+	StorageMiB *int `json:"storageMiB"`
 }
 
 // MaxFileBytes caps plan.json.
@@ -131,6 +133,11 @@ func Parse(b []byte) (*Plan, error) {
 	}
 	if p.MaxGuests != nil {
 		if err := rng("maxGuests", *p.MaxGuests, 0, 10000); err != nil {
+			return nil, err
+		}
+	}
+	if p.StorageMiB != nil {
+		if err := rng("storageMiB", *p.StorageMiB, 256, 10000000); err != nil {
 			return nil, err
 		}
 	}

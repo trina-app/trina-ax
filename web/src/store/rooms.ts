@@ -9,6 +9,7 @@
 // WebSocket's room.* events come in through store/live.ts dispatch → handleEvent; the pure with* functions below make
 // the state changes (test/unit/rooms-store.test.ts), handleEvent adds the requests they need. A reconnect the server
 // could not resume reloads through resync (components/rooms/useRoomsSync).
+import { isTeamChatOff } from '../lib/teamChat'
 import { create } from 'zustand'
 import { emojiForm } from '@mycel/shared'
 import { ROOM_REACTION_EMOJI_MAX, roomLevel, roomTimelineCursor, uuidv7, type Room, type MakeProjectResult, type RoomAlertSettings, type ShareAnswerToRoomResult, type RoomNotifyLevel, type RoomFile, type RoomLastMessage, type RoomMember, type RoomMessage, type RoomQuote, type RoomAppIcon, type RoomReaction, type RoomReadState, type RoomThreadReadState, type RoomThreadSummary, type ServerEvent } from '@mycel/shared/api'
@@ -933,6 +934,8 @@ export const useRooms = create<RoomsState>((set, get) => {
         if (isApiError(e, 'not_found') || isApiError(e, 'forbidden')) {
           set((s) => withoutRoom(s, id))
           forgetRoomFiles(id)
+          // the team's chat is off (lib/teamChat.ts): the room page says so (it reads the error), not "not found"
+          if (isTeamChatOff(e)) throw e
           return null
         }
         throw e

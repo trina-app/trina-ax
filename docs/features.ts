@@ -164,7 +164,7 @@ export const FEATURES: Feature[] = [
   { id: 'providers.team', name: 'Team AI accounts and engines', area: 'Connections', endpoints: ['listCredentials', 'createCredential', 'updateCredential', 'replaceCredentialSecret', 'deleteCredential', 'checkCredential', 'startCredentialLogin', 'getCredentialLogin', 'cancelCredentialLogin', 'submitCredentialLoginCode', 'updateCredentialSettings', 'engines', 'getApiEngine', 'putApiEngine', 'updateEngines', 'checkEngine'], screens: ['/admin/providers', '/admin/providers/:id', '/admin/settings/ai'] },
 
   // ---------------- Onboarding ----------------
-  { id: 'onboarding.welcome', name: 'Getting started steps (owner)', area: 'Onboarding', endpoints: ['getWelcome', 'updateWelcome', 'setupWelcomeTeam', 'welcomeBrand'], screens: ['/welcome'] },
+  { id: 'onboarding.welcome', name: 'Getting started steps (owner)', area: 'Onboarding', endpoints: ['getWelcome', 'updateWelcome', 'setupWelcomeTeam', 'welcomeBrand', 'welcomeBrandPreview', 'welcomeBrandPicture'], screens: ['/welcome'] },
   { id: 'onboarding.company-profile', name: 'Company profile', area: 'Onboarding', endpoints: ['getCompanyProfile', 'saveCompanyProfile', 'startProfileDraft', 'getProfileDraft'], screens: ['/admin/settings/company'] },
   { id: 'onboarding.team-files', name: 'Team files picked by the AI', area: 'Onboarding', endpoints: ['rankTeamFiles', 'teamFilesLanded'] },
   { id: 'onboarding.find-work-files', name: 'Find work files on this computer (desktop app), the AI\'s picks for my own folder', area: 'Onboarding', endpoints: ['rankOwnFiles', 'companyWords'] },

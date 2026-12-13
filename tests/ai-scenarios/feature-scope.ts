@@ -63,7 +63,7 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'chat.allowances': { reach: 'explains' },
   'chat.ai-access': { reach: 'acts', why: 'what a person without AI (a guest, a paused team) sees when they ask' },
   // Projects
-  'projects.list': { reach: 'explains' },
+  'projects.list': { reach: 'acts', tools: ['create_project'] },
   'projects.home': { reach: 'acts', tools: ['list', 'read', 'grep'] },
   'projects.members': { reach: 'acts', tools: ['change_project_members'] },
   'projects.update-notice': { reach: 'none', why: 'a one-time update notice' },

@@ -105,9 +105,12 @@ function Consent({ checked, onChange }: { checked: boolean; onChange: (v: boolea
   )
 }
 
-export function SmsSetup({ onCodes, onStepUpNeeded, testId = 'sms-setup' }: {
+export function SmsSetup({ onCodes, onStepUpNeeded, onRefused, testId = 'sms-setup' }: {
   /** confirmed: its new recovery codes (an empty list: the person keeps the codes they have) */
   onCodes: (codes: string[]) => void | Promise<void>
+  /** the hosting service will not text this number (422 refused_number): the caller offers other ways instead of the
+   * error here (the step-up's first-time card: the authenticator app first) */
+  onRefused?: () => void
   /** the person has a method already and this sign-in is not stepped up: the caller shows the step-up */
   onStepUpNeeded?: () => void
   testId?: string
@@ -143,6 +146,7 @@ export function SmsSetup({ onCodes, onStepUpNeeded, testId = 'sms-setup' }: {
       const reason = isApiError(e) ? e.body.params?.reason : undefined
       if (isApiError(e, 'forbidden') && reason === 'reauth_required' && !proof) setAskPassword(true)
       else if (isApiError(e, 'forbidden') && reason === 'step_up_required') { void readMeForStepUp(); onStepUpNeeded?.() }
+      else if (reason === 'refused_number' && onRefused) onRefused()
       else setError(sendError(e, locale, t))
       return null
     } finally {

@@ -37,6 +37,7 @@ import { settleHostedFallback } from './admin/engine-choice'
 import { repointDeckLinks } from './auth/team-links'
 import { adminMfaEnvWarning } from './auth/mfa'
 import { stepUpOffNotice } from './auth/step-up-off'
+import { selfInstalledDefault } from './integrations/google-drive/broker'
 import { envSetupTokens, refreshSetupToken, userCount } from './auth/accounts'
 import { retireLegacyDefaultSkills } from './onboarding/retired-skills'
 import { MIGRATE_DB_ENV, migrateBeforeStart, runMigrateChild } from './system/migrate-start'
@@ -193,7 +194,7 @@ export async function start(cfg: AppConfig, log: Logger): Promise<Started> {
   // a value of MYCEL_ADMIN_MFA other than "required" (auth/mfa.ts): said once, the server starts anyway
   { const w = adminMfaEnvWarning(); if (w) log.warn(w) }
   // MYCEL_ADMIN_STEP_UP: honoured (and what it stops) or ignored (and why); auth/step-up-off.ts
-  { const n = stepUpOffNotice(cfg); if (n) log.warn(n) }
+  { const n = stepUpOffNotice(cfg, process.env, { brokerDefault: () => selfInstalledDefault({ config: cfg }) !== null }); if (n) log.warn(n) }
   const dbFile = path.join(cfg.dataDir, 'app.db')
   // a database with data and pending migrations (after an update): copy + migrations can take minutes on a large one,
   // so they run in a child process while /api/health answers "migrating" (system/migrate-start.ts, QA TC-278)

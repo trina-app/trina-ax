@@ -721,6 +721,41 @@ describe('/welcome', () => {
     }
   })
 
+  test('the company card (docs/decisions/20261213-company-profile-card.md): the logo, name, site, the photos saving puts in, and the line says the website\'s logo becomes the team logo and promises photos only when there are some; nothing found or the preview failing: the initial, no photos; no website: no link', async () => {
+    const PIC = (n: string) => `/api/onboarding/welcome/brand/picture?n=${n}&v=0123456789abcdef`
+    const cases = [
+      { saved: SAVED, answer: () => json(200, { logo: { src: PIC('icon'), from: 'site' }, setsTeamLogo: true, photos: ['2', '3', '4', '5'].map((n) => ({ src: PIC(n), width: 800, height: 600 })) }), logo: PIC('icon'), photos: 4, line: translate('ko', 'welcome.brand.lineLogo') },
+      // no photos kept: the line promises none (the intro file only), with the logo or without
+      { saved: SAVED, answer: () => json(200, { logo: { src: PIC('icon'), from: 'site' }, setsTeamLogo: true, photos: [] }), logo: PIC('icon'), photos: 0, line: translate('ko', 'welcome.brand.lineNoPhotosLogo') },
+      { saved: SAVED, answer: () => json(200, { logo: { src: '/team-icon?v=0123456789abcdef', from: 'team' }, setsTeamLogo: false, photos: [] }), logo: '/team-icon?v=0123456789abcdef', photos: 0, line: translate('ko', 'welcome.brand.lineNoSite') },
+      { saved: SAVED, answer: () => json(200, { logo: null, setsTeamLogo: false, photos: [] }), logo: null, photos: 0, line: translate('ko', 'welcome.brand.lineNoSite') },
+      { saved: SAVED, answer: () => json(500, { error: { code: 'internal', message: 'x' } }), logo: null, photos: 0, line: translate('ko', 'welcome.brand.line') },
+      { saved: { ...SAVED, website: '' }, answer: () => json(200, { logo: null, setsTeamLogo: false, photos: [] }), logo: null, photos: 0, line: translate('ko', 'welcome.brand.lineNoSite') },
+    ]
+    for (const c of cases) {
+      signIn('owner')
+      profile = c.saved
+      progress = atProfile()
+      routes['GET /api/onboarding/welcome/brand/preview'] = c.answer
+      const m = await app()
+      try {
+        await m.until(() => m.find('welcome-card-logo') || m.find('welcome-card-initial'), 'the card\'s logo')
+        expect(m.get('welcome-card-name').textContent).toBe('Acme')
+        if (c.logo) expect(m.get('welcome-card-logo').getAttribute('src')).toBe(c.logo)
+        else expect(m.get('welcome-card-initial').textContent).toBe('A')
+        expect(m.find('welcome-card-photos')?.querySelectorAll('img').length ?? 0).toBe(c.photos)
+        // only this server's stored copies, never the website's address
+        for (const img of m.get('welcome-company-card').querySelectorAll('img')) expect(String(img.getAttribute('src'))).toMatch(/^\/(api\/onboarding\/welcome\/brand\/picture|team-icon)\?/)
+        expect(m.find('welcome-profile-site') !== null).toBe(!!c.saved.website)
+        expect(m.get('welcome-profile-line').textContent).toBe('이렇게 이해했어요: Acme makes quiet desk fans. · 고치기')
+        expect(m.get('welcome-brand-line').textContent).toBe(c.line)
+      } finally { await m.unmount() }
+      useWelcome.getState().reset()
+      calls = []
+    }
+    delete routes['GET /api/onboarding/welcome/brand/preview']
+  })
+
   test('a saved profile with no one-line intro: the first line of what it sells, else "회사 소개를 저장했어요"', async () => {
     for (const [saved, line] of [[{ ...SAVED, oneLine: '' }, '이렇게 이해했어요: Desk fans · 고치기'], [{ ...SAVED, oneLine: '', products: '' }, '회사 소개를 저장했어요 · 고치기']] as const) {
       signIn('owner')
@@ -908,15 +943,29 @@ describe('/welcome', () => {
       expect(items(m)).toEqual(['ai', 'profile', 'skills', 'files', 'tools', 'invite'])
       expect(li[0]!.getAttribute('aria-current')).toBe('step')
       expect(li[0]!.textContent).toContain(translate('ko', 'welcome.progress.item', { n: 1, total: 6, label: translate('ko', 'welcome.progress.ai') }))
-      expect(m.get('welcome-ai-ways').querySelectorAll('button').map((b: any) => b.getAttribute('data-testid'))).toEqual(['welcome-ai-keys', 'welcome-ai-claude', 'welcome-ai-chatgpt'])
+      expect(m.get('welcome-ai-ways').querySelectorAll('button[data-way]').map((b: any) => b.getAttribute('data-testid'))).toEqual(['welcome-ai-keys', 'welcome-ai-claude', 'welcome-ai-chatgpt'])
       expect(m.find('profile-step-site')).toBeNull()
       expect(m.find('welcome-back')).toBeNull()
       await m.click('welcome-ai-keys')
       await m.until(() => body().querySelector('[data-testid="kind-anthropic-api-key"]'), 'the API key dialog')
       await m.until(() => progress!.steps.ai === 'skipped', 'the AI step recorded as needed')
       await act(async () => { buttonNamed(translate('ko', 'common.cancel'))?.click() })
-      expect(m.find('welcome-ai-keys-help')).not.toBeNull()
+      // where a key comes from: behind a (?) on the key button's row, its words as the icon's description (owner 12-13)
+      const help = m.get('welcome-ai-keys-help')
+      expect(help.getAttribute('aria-label')).toBe(translate('ko', 'welcome.ai.keysHelpLabel'))
+      expect(body().querySelector(`[id="${help.getAttribute('aria-describedby')}"]`)?.textContent).toBe(translate('ko', 'welcome.ai.keysHelp'))
+      // 나중에 asks once more (owner 12-13): "지금 연결하기" keeps the AI step, nothing recorded
       await m.click('welcome-later')
+      await m.until(() => body().querySelector('[data-testid="welcome-ai-skip"]'), 'the skip warning')
+      expect(body().querySelector('[data-testid="welcome-ai-skip"]').textContent).toContain('예약 작업')
+      await act(async () => { body().querySelector('[data-testid="welcome-ai-skip-connect"]').click() })
+      await m.until(() => !body().querySelector('[data-testid="welcome-ai-skip"]'), 'the warning closed')
+      expect(stepOf(m)).toBe('ai')
+      expect(progress!.steps.profile ?? null).toBeNull()
+      // "그래도 건너뛰기" puts it off
+      await m.click('welcome-later')
+      await m.until(() => body().querySelector('[data-testid="welcome-ai-skip-anyway"]'), 'the skip warning again')
+      await act(async () => { body().querySelector('[data-testid="welcome-ai-skip-anyway"]').click() })
       await m.until(() => stepOf(m) === 'skills', '내 스킬, not Home')
       expect(progress!.steps.profile).toBe('skipped')
       // and says why, once, on the step it lands on (launch QA w12): 회사 소개 waits for AI
