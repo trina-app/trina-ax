@@ -113,6 +113,8 @@ export const SHARED_TOOLS: ReadonlySet<string> = new Set([
   // the asker's own card, the asker's team chat rooms, files shared with them, what they have open and their folders
   // behind the read card, and their Google Drive behind the once-per-place notice (chat/tools.ts)
   'set_title', 'move_skill', 'change_project_members', 'change_folder_access', 'skill_files', 'connect_service',
+  // a new project made as the asker, which opens nothing to anyone (chat/create-project-tool.ts): no card
+  'create_project',
   'rooms', 'room_read', 'room_file', 'save_room_file', 'shared_with_me', 'looking_at', 'my_folders',
   'drive_search', 'drive_list', 'drive_read',
   // the demo's banner words (tools/demo-banner.ts; offered only on a demo with a banner kit): a local tool like make_file,
@@ -328,7 +330,7 @@ export const OWN_CHAT_TEAM_TOOLS: ReadonlySet<string> = new Set([...ROOM_FILE_TO
 export const NO_OUTSIDE_TOOLS: ReadonlySet<string> = new Set([
   'edit_files', 'comment_docx', 'edit_office', 'ask_user', 'todo_write',
   'make_file', 'edit_hwp', 'stamp_pdf', 'edit_pdf', 'merge_pdfs', 'split_pdf', 'resize_images', 'unzip_file', 'make_zip', 'query_data', 'hwp_render', 'move_files', 'copy_files', 'rename_file', 'delete_files', 'share_file', 'artifact',
-  'set_title', 'remember', 'forget', 'post_to_room', 'share_with_person', 'stop_sharing', 'share_folder', 'change_project_members', 'change_folder_access',
+  'set_title', 'remember', 'forget', 'post_to_room', 'share_with_person', 'stop_sharing', 'share_folder', 'change_project_members', 'create_project', 'change_folder_access',
   'schedule_create', 'schedule_list', 'schedule_delete', 'move_skill', 'rename_files', 'save_work_file',
   // the app's own docs, read on this server (docs-help/tool.ts)
   'trina_docs',
@@ -346,7 +348,7 @@ export const NO_OUTSIDE_TOOLS: ReadonlySet<string> = new Set([
 export const OWN_WORDS_TOOLS: ReadonlySet<string> = new Set([
   ...Object.keys(FILE_TOOLS), 'edit_files', 'comment_docx', 'edit_office', 'skill', 'ask_user', 'todo_write', 'agent', 'Agent', 'Task',
   'make_file', 'edit_hwp', 'stamp_pdf', 'edit_pdf', 'merge_pdfs', 'split_pdf', 'resize_images', 'unzip_file', 'make_zip', 'query_data', 'hwp_render', 'move_files', 'copy_files', 'rename_file', 'delete_files', 'share_file', 'artifact',
-  'set_title', 'remember', 'forget', 'connect_service', 'post_to_room', 'share_with_person', 'stop_sharing', 'share_folder', 'change_project_members', 'change_folder_access',
+  'set_title', 'remember', 'forget', 'connect_service', 'post_to_room', 'share_with_person', 'stop_sharing', 'share_folder', 'change_project_members', 'create_project', 'change_folder_access',
   'schedule_create', 'schedule_list', 'schedule_delete', 'move_skill', 'skill_files', 'generate_video', 'save_promo_video',
   'rename_files',
   // a finished work-folder file put into the team folder (chat/work-file-tool.ts): it only writes

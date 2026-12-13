@@ -314,6 +314,7 @@ Proyek menyatukan chat, file, dan instruksi untuk satu pekerjaan, bagi Anda atau
 #### Buat proyek
 Buka **Proyek** di bilah kiri (di ponsel, tab **Proyek**) dan pilih **Proyek baru**. Beri nama.
 Proyek baru bersifat **Hanya saya**: hanya Anda yang melihatnya sampai Anda menambahkan orang.
+Anda juga bisa meminta Trina: "buat proyek untuk peluncuran Q1 bersama Sora". Trina membuatnya dengan cara yang sama dan menambahkan orang yang Anda sebut, dengan bertanya dulu kecuali pesan Anda sudah menyebut mereka.
 
 #### Tulis instruksinya
 Jelaskan pekerjaan apa ini dan bagaimana AI sebaiknya membantu. Paragraf pertama tampil di bawah judul proyek.
