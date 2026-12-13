@@ -7994,7 +7994,7 @@ export const zh: Record<MessageKey, string> = {
   "catalog.all": "全部",
   "catalog.search": "搜索服务",
   "catalog.categories": "分类",
-  "catalog.noMatch": "没有与“{q}”匹配的项。",
+  "catalog.noMatch": "没有“{q}”的搜索结果",
   "roomApps.kind.jira": "Jira",
   "roomApps.kind.hubspot": "HubSpot",
   "roomApps.kind.toss_payments": "Toss Payments",

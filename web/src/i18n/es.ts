@@ -8022,7 +8022,7 @@ export const es: Record<MessageKey, string> = {
   "catalog.all": "Todo",
   "catalog.search": "Buscar servicios",
   "catalog.categories": "Categorías",
-  "catalog.noMatch": "Nada coincide con «{q}».",
+  "catalog.noMatch": "Sin resultados para «{q}»",
   "roomApps.kind.jira": "Jira",
   "roomApps.kind.hubspot": "HubSpot",
   "roomApps.kind.toss_payments": "Toss Payments",
