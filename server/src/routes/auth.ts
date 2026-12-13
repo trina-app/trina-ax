@@ -37,7 +37,7 @@ import { myUsage } from '../admin/my-usage'
 import { registerAccountDeletionRoutes } from './account-deletion'
 import { checkCode, recentStepUpOrEnd, ensureRecoveryCodes, forgetDevicesOf, hasStepUpMethod, isRecoveryShaped, methodIdOf, methodsOf, recoveryWouldWaitFull, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, renewRecoveryCodes, revokeStepUp, startEnrolment, STEP_UP_LOCK_MS, STEP_UP_PERSON_TRIES, stepUpLockedUntil, TRUSTED_DEVICE_MS, trustDevice, trustedDeviceLive, type TrustMethod } from '../auth/mfa'
 import { isFreeRoam } from '../app-config'
-import { finishPasskeyCheck, finishPasskeyRegistration, passkeyInfo, passkeyPage, passkeysOf, removePasskey, startPasskeyCheck, startPasskeyRegistration, type PasskeyPage, type PasskeyRow } from '../auth/passkeys'
+import { finishPasskeyCheck, finishPasskeyRegistration, PasskeyLibraryError, passkeyInfo, passkeyPage, passkeysOf, removePasskey, startPasskeyCheck, startPasskeyRegistration, type PasskeyPage, type PasskeyRow } from '../auth/passkeys'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
 import { originAllowed, originsFor } from '../http/middleware'
 import { getTeamSettings } from '../admin/settings'
@@ -434,7 +434,8 @@ export const authRoutes: RouteModule = {
       if (!avail.countries.includes(phone!.country)) fail('validation', msg('smsRefusedNumber', locale), { params: { reason: 'refused_number' }, fields: { 'body.phone': 'refused_number' } })
       let firstBy: 'step-up' | 'password' = 'step-up'
       if (hasStepUpMethod(ctx.db, auth.user.id)) {
-        if (auth.session.stepUpNeeded) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+        // a number next to another way: a check of the last STEP_UP_RECENT_MS, as for a passkey (recentStepUpOrEnd)
+        if (auth.session.stepUpNeeded || !recentStepUpOrEnd(ctx.db, auth.session.id, a().now())) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
       } else {
         if (proofOf(body) === 'none') fail('forbidden', msg('smsEnrolReauth', locale), { params: { reason: 'reauth_required' }, fields: { 'body.password': 'required' } })
         await requireReauth(c, ctx, body)
@@ -452,8 +453,8 @@ export const authRoutes: RouteModule = {
       mfaFor(auth, locale)
       const p = pendingSms(ctx.db, auth.user.id, a().now())
       if (!p) fail('conflict', msg('smsNotStarted', locale))
-      // a person with a method confirms a change only from a stepped-up sign-in (the enrolment asked for it)
-      if (hasStepUpMethod(ctx.db, auth.user.id) && auth.session.stepUpNeeded) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+      // a person with a method confirms a change only from a recently checked sign-in (the enrolment asked for it)
+      if (hasStepUpMethod(ctx.db, auth.user.id) && (auth.session.stepUpNeeded || !recentStepUpOrEnd(ctx.db, auth.session.id, a().now()))) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
       const r = await finishSmsCheck(ctx, { userId: auth.user.id, sessionId: auth.session.id, purpose: 'enrol', nonce: body.nonce, now: a().now(), smsId: p!.id })
       if (r.result !== 'ok') {
         audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'enrol', method: 'sms' } })
@@ -531,6 +532,13 @@ export const authRoutes: RouteModule = {
     // ---------------- passkeys (auth/passkeys.ts): the team's own host is the relying party ----------------
     /** The page this request came from, when it can have passkeys: its Origin (this server's own or a public origin, as
      * the CSRF check holds it) on a host that can be a relying party; else 404 passkey_unavailable. */
+    /** the library failed to load: the same answer as a page without passkeys (404 passkey_unavailable), never a 500 */
+    const libraryOr = async <T>(locale: Locale, run: () => Promise<T>): Promise<T> => {
+      try { return await run() } catch (e) {
+        if (e instanceof PasskeyLibraryError) fail('not_found', msg('passkeyUnavailable', locale), { params: { reason: 'passkey_unavailable' } })
+        throw e
+      }
+    }
     const pageOf = (c: Context<AppEnv>, locale: Locale): PasskeyPage => {
       const origin = c.req.header('origin') ?? null
       const page = origin && originAllowed(origin, c.req.url, originsFor(ctx.config, c.get('info'))) ? passkeyPage(origin) : null
@@ -555,10 +563,10 @@ export const authRoutes: RouteModule = {
         firstBy = 'password'
       }
       const u = getUser(ctx.db, auth.user.id)
-      const options = await startPasskeyRegistration(ctx.db, {
+      const options = await libraryOr(locale, () => startPasskeyRegistration(ctx.db, {
         userId: auth.user.id, sessionId: auth.session.id, page, now: a().now(),
         rpName: getTeamSettings(ctx.db).teamName, userName: u?.email || auth.user.username, displayName: u?.name || auth.user.username,
-      })
+      }))
       if (!options) fail('conflict', msg('passkeyTooMany', locale), { params: { reason: 'passkey_limit' } })
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_passkey_started', target: auth.user.id, detail: { by: firstBy } })
       return { options: options as unknown as Record<string, unknown> }
@@ -588,7 +596,7 @@ export const authRoutes: RouteModule = {
       const locale = c.get('locale')
       mfaFor(auth, locale)
       const page = pageOf(c, locale)
-      const options = await startPasskeyCheck(ctx.db, { userId: auth.user.id, sessionId: auth.session.id, page, now: a().now() })
+      const options = await libraryOr(locale, () => startPasskeyCheck(ctx.db, { userId: auth.user.id, sessionId: auth.session.id, page, now: a().now() }))
       if (!options) fail('not_found', msg('passkeyNoneHere', locale), { params: { reason: 'no_passkey_here' } })
       return { options: options as unknown as Record<string, unknown> }
     })

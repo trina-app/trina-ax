@@ -465,7 +465,7 @@ export async function checkCode(ctx: AppContext, userId: string, code: string, n
 export function revokeStepUp(db: Database, userIds: readonly string[], keepSessionId?: string): number {
   let n = 0
   for (const id of userIds) {
-    n += db.query('UPDATE sessions SET mfa_at = NULL WHERE user_id = ? AND mfa_at IS NOT NULL AND id IS NOT ?').run(id, keepSessionId ?? null).changes
+    n += db.query('UPDATE sessions SET mfa_at = NULL, mfa_checked_at = NULL WHERE user_id = ? AND (mfa_at IS NOT NULL OR mfa_checked_at IS NOT NULL) AND id IS NOT ?').run(id, keepSessionId ?? null).changes
     // the Chrome links keep the step-up their pairing sign-in had, for the panel sessions they make (chrome/panel.ts)
     db.query('UPDATE chrome_links SET mfa_at = NULL WHERE user_id = ? AND mfa_at IS NOT NULL').run(id)
   }

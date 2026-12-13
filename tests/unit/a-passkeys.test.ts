@@ -13,7 +13,8 @@
 //   - mfa-reset and becoming a member remove the passkeys; a page at an address cannot have one.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { PASSKEY_CHALLENGE_MS, passkeyName, passkeyPage } from '../../server/src/auth/passkeys'
-import { resetMfa } from '../../server/src/auth/mfa'
+import { recentStepUpOrEnd, resetMfa } from '../../server/src/auth/mfa'
+import { googleSteppedUp } from '../../server/src/auth/google-login'
 import { addMember, harness, OWNER_PW, withOwner, type Client, type Harness } from './a-lib'
 import { SoftAuthenticator } from './a-passkey-soft'
 
@@ -107,6 +108,30 @@ describe('adding a passkey', () => {
     expect(await verified(owner)).toBe(true)
     expect((await owner.try('POST', '/api/me/mfa/passkeys/register/start', {}, ORIGIN)).status).toBe(200)
     expect((await owner.try('POST', '/api/me/mfa/enrol', {}, ORIGIN)).status).toBe(200)
+  })
+
+  test('Google\'s 2-Step Verification at sign-in counts as a fresh check only when Google\'s sign-in is recent', async () => {
+    await setup('google-fresh')
+    const sid = (h.ctx.db.query('SELECT id FROM sessions WHERE user_id = ? ORDER BY created_at DESC LIMIT 1').get(uid('olga')) as { id: string }).id
+    const c = { req: { url: 'http://team.localhost/api/auth/google/callback', header: () => undefined, raw: new Request('http://team.localhost/') }, header: () => {} } as any
+    const row = () => h.ctx.db.query('SELECT mfa_at, mfa_checked_at FROM sessions WHERE id = ?').get(sid) as { mfa_at: string | null; mfa_checked_at: string | null }
+    const sec = (ms: number) => Math.floor(ms / 1000)
+    // an open Google session whose 2-Step Verification was two days ago (a stolen browser): stepped up, not a check
+    googleSteppedUp(c, h.ctx, uid('olga'), sid, 'sign-in', sec(h.auth.now() - 2 * 86400_000))
+    expect(row().mfa_at).not.toBeNull()
+    expect(row().mfa_checked_at).toBeNull()
+    expect(recentStepUpOrEnd(h.ctx.db, sid, h.auth.now())).toBe(false)
+    // Google's sign-in of a minute ago, or a re-check of just now: a check
+    googleSteppedUp(c, h.ctx, uid('olga'), sid, 'sign-in', sec(h.auth.now() - 60_000))
+    expect(row().mfa_checked_at).not.toBeNull()
+    expect(recentStepUpOrEnd(h.ctx.db, sid, h.auth.now())).toBe(true)
+    h.ctx.db.query('UPDATE sessions SET mfa_checked_at = NULL WHERE id = ?').run(sid)
+    googleSteppedUp(c, h.ctx, uid('olga'), sid, 'confirm')
+    expect(row().mfa_checked_at).not.toBeNull()
+    // and revokeStepUp clears both (a revoked sign-in is no recent check)
+    const { revokeStepUp } = await import('../../server/src/auth/mfa')
+    revokeStepUp(h.ctx.db, [uid('olga')])
+    expect(row()).toEqual({ mfa_at: null, mfa_checked_at: null })
   })
 
   test('a credential another person already registered is refused, and stays theirs', async () => {

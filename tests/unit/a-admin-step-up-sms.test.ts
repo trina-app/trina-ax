@@ -247,6 +247,22 @@ describe('enrol and confirm', () => {
     expect(totp.body.error.params.reason).toBe('step_up_required')
   })
 
+  test('changing the number needs a check of the last 10 minutes, at the start and at the confirm', async () => {
+    await hosted('enrol-recent')
+    await enrolSms()
+    // the enrolment's own check is recent: a change starts; its confirm 11 minutes later is refused
+    const started = await owner.call('POST', '/api/me/mfa/sms/enrol', { ...ENROL, phone: '010 1111 2222' })
+    cp.confirm(started.ticket)
+    h.advance(11 * 60_000)
+    const late = await owner.try('POST', '/api/me/mfa/sms/enrol/confirm', { nonce: started.nonce })
+    expect(late.status).toBe(403)
+    expect(late.body.error.params.reason).toBe('step_up_required')
+    // the sign-in's step-up ended, so the app asks; a new start is refused the same way
+    expect((await owner.call('GET', '/api/me')).session.stepUp.verified).toBe(false)
+    expect((await owner.try('POST', '/api/me/mfa/sms/enrol', { ...ENROL, phone: '010 3333 4444' })).body.error.params.reason).toBe('step_up_required')
+    expect((h.ctx.db.query('SELECT last4 FROM mfa_sms WHERE verified_at IS NOT NULL').get() as { last4: string } | null)?.last4).toBe('5432')
+  })
+
   test('a country texts do not go to yet, or a number that is not one, is said in plain words and nothing is kept', async () => {
     await hosted('refused')
     const cn = await owner.try('POST', '/api/me/mfa/sms/enrol', { phone: '138 0013 8000', country: 'CN', consent: true, password: OWNER_PW })
@@ -464,6 +480,11 @@ describe('remove, change, reset, demotion', () => {
     c.device = device
     // the trusted device steps the new sign-in up
     expect((await c.call('GET', '/api/me')).session.stepUp.verified).toBe(true)
+    h.advance(61_000)
+    // a device's step-up is no check: changing the number asks for one (here a text to the old number)
+    expect((await c.try('POST', '/api/me/mfa/sms/enrol', { ...ENROL, phone: '010 1111 2222' })).body.error.params.reason).toBe('step_up_required')
+    const check = await stepUpCheck(c)
+    await c.call('POST', '/api/me/mfa/sms/verify', { nonce: check.nonce })
     h.advance(61_000)
     const started = await c.call('POST', '/api/me/mfa/sms/enrol', { ...ENROL, phone: '010 1111 2222' })
     expect(cp.confirm(started.ticket).to).toBe('+821011112222')

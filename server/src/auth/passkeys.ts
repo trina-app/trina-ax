@@ -34,7 +34,12 @@ import type {
  * import: the polyfill goes first here, and nothing else (the account CLI, a server that never sees a passkey) loads
  * either. */
 let lib: Promise<typeof import('@simplewebauthn/server')> | null = null
-const webauthn = () => (lib ??= import('reflect-metadata').then(() => import('@simplewebauthn/server')))
+/** The WebAuthn library could not be loaded (a broken install): passkeys are unavailable here, the next call tries again. */
+export class PasskeyLibraryError extends Error {}
+const webauthn = () => (lib ??= import('reflect-metadata').then(() => import('@simplewebauthn/server')).catch((e: unknown) => {
+  lib = null
+  throw new PasskeyLibraryError(e instanceof Error ? e.message : String(e))
+}))
 
 /** a challenge is good this long */
 export const PASSKEY_CHALLENGE_MS = 5 * 60_000
