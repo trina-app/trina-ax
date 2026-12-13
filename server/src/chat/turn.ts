@@ -1723,7 +1723,7 @@ export class TurnExec {
     this.files.grantReads = !guestPrompt && !this.restricted && !confidential && !this.slackChat && !this.templateScope && spec.clientKind !== 'schedule'
     // a file this chat lists as its own opens for everyone the chat is shared with (chat/chat-file-grant.ts), for their
     // AI too: read only, where a file shared one by one is read, and only while the chat is shared with people
-    this.files.chatReader = this.files.grantReads ? (rel) => (chatKindOf(this) === 'people' ? chatFileReader(rt.ctx, spec.userId, spec.chatId, rel) : null) : null
+    this.files.chatReader = this.files.grantReads ? (rel) => (chatKindOf(this) === 'people' ? chatFileReader(rt.ctx, spec.userId, spec.chatId, rel) : Promise.resolve(null)) : null
     // the person's own reads of the answers above on this branch (chat/carried-reads.ts): not for a guest or a restricted
     // run (theirs stay per answer); a failure only means a read again, as before
     this.carryReads = !guestTurn && mayCarryReads(rt.db, spec.userId, this.restricted)

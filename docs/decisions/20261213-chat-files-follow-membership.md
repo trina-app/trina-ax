@@ -29,6 +29,14 @@
   writer must still see the chat. No listing of the folder, no search, no versions, no thumbnail, no write: someone's own
   folder is written only by them (the reason of 20261121-share-chat-files.md stands). Editing together stays with chat
   files (`chat:files/`).
+- **How it is checked:** a size no write of the chat had is refused before anything is read. Otherwise the file is
+  hashed from one checked descriptor off the event loop (cached by inode, size and both times), and the read that
+  follows must be that same file: /content compares the sha256 of the bytes it read, /download and /preview and the
+  AI's read compare inode, size, mtime and ctime with what was hashed. Anything else: the caller's own 404.
+- **Edges, on purpose:** a delete or move of a folder ABOVE the file does not end the chat's hold on the path (only a
+  delete at the path itself does); that is safe because the bytes stay bound: whatever is at the path later opens only
+  if it is byte for byte a write of this chat. When several answers list the same path, the last one the reader sees
+  names whose file it is (its writer's read, its writer's writes): an answer hidden from the reader never decides it.
 - **What it shows:** a file the chat only edited (one that was in someone's folder before) opens whole, as it is after
   the chat's write. The owner wants every chat file visible, so this stays; the Share dialog's line says it ("이 채팅이
   고친 내 파일은 파일 전체가 보여요").
@@ -41,12 +49,12 @@
   such a file with its read tools (`FileService.readAuth`, counted as a grant read: someone else's words are in the turn).
 - **Share dialog:** the "파일도 같이 공유" checkbox and its copies go. While the chat is (or is about to be) shared, one
   quiet line under the people: "이 채팅의 파일 N개도 함께 볼 수 있어요. 이 채팅이 고친 내 파일은 파일 전체가 보여요." N
-  counts what they can open now: Rule 2's files (answers hidden from anyone in the chat, files gone or changed outside the
-  chat left out) and the chat's own files. No new card or warning
+  counts what they can open now: Rule 2's files (answers hidden from anyone in the chat and files gone left out; a file
+  counts when its size is that of one of the chat's writes, nothing is hashed for the count) and the chat's own files. No new card or warning
   (memories sharing-model, shared-connector-warn-once). The audience still sends `madeFiles` for an older app.
 - **Left out:** following a file after it is moved or renamed outside the chat; HWP page previews and an HTML page's
   embedded files through the chat (they open with Download); the server's `file-access` ask flow stays for older apps.
 - **Tests:** tests/unit/chat-file-grant.test.ts; tests/security/chat-file-grant.test.ts (with the review's PoCs: an edit on
-  the Files screen, delete then upload, version restore, trash restore, a hidden answer's write, a writer taken out); web/test/unit/chat-share-dialog.test.tsx;
+  the Files screen, delete then upload, version restore, trash restore, a hidden answer's write, a writer taken out; a size mismatch refused without hashing, a swap after the check refused); web/test/unit/chat-share-dialog.test.tsx;
   web/test/e2e/share-chat-files.spec.ts (1440 and 390).
 - **Version impact:** minor (a new optional `chat` query on three file routes and `ChatAudience.chatFiles`; no migration).

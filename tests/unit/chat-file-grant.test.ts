@@ -94,7 +94,7 @@ describe('every file of a shared chat opens for its people, read only', () => {
     expect((await download('bob', `${c.dir}/minutes.md`, c.id)).status).toBe(200)
     await h.api('alice').call(API.putChatAudience, { params: { id: c.id }, body: { subjects: [] } })
     expect((await download('bob', `${c.dir}/minutes.md`, c.id)).status).toBe(404)
-    expect(chatFileReader(h.ctx, 'bob', c.id, `${c.dir}/minutes.md`)).toBeNull()
+    expect(await chatFileReader(h.ctx, 'bob', c.id, `${c.dir}/minutes.md`)).toBeNull()
   })
 
   test('a file deleted and made again at the same path by another chat is not this chat\'s', async () => {

@@ -50,7 +50,7 @@ import { deleteProjectForGood } from '../chat/project-delete'
 import { HttpError } from '../http/errors'
 import { openableTurnChats } from '../chat/version-chats'
 import { chatFilesOf } from '../chat/chat-files'
-import { chatFileReader } from '../chat/chat-file-grant'
+import { chatFileReader, sameSeen, type ChatFileVia } from '../chat/chat-file-grant'
 import type { HistoryResponse } from '@mycel/shared/api'
 import { isManager } from '../policy/access'
 
@@ -125,21 +125,26 @@ export const filesRoutes: RouteModule = {
     /** A read of one team file by the caller, or, where their own access refuses it and the request names the chat it
      * was opened from, by the person whose file that chat lists (chat/chat-file-grant.ts: read only, exactly that
      * file, checked again at every read). Without a chat, or not such a file: the caller's own refusal, unchanged. */
-    const asReader = async <T>(userId: string, chat: string | undefined, rel: string, run: (readerId: string, rel: string, viaChat: boolean) => T | Promise<T>): Promise<T> => {
-      try { return await run(userId, rel, false) } catch (e) {
+    const asReader = async <T>(userId: string, chat: string | undefined, rel: string, run: (readerId: string, rel: string, via: ChatFileVia | null) => T | Promise<T>): Promise<T> => {
+      try { return await run(userId, rel, null) } catch (e) {
         if (!chat) throw e
         // the path as the grant checked it (trimmed, NFC), never the raw query (security review of #1451)
-        const via = chatFileReader(ctx, userId, chat, rel)
+        const via = await chatFileReader(ctx, userId, chat, rel)
         if (!via) throw e
-        return await run(via.reader.id, via.rel, true)
+        try { return await run(via.reader.id, via.rel, via) } catch { throw e }
       }
     }
+    /** What a read through a chat opened must be the file the grant hashed (re-review of #1451): else the caller's own
+     * refusal, as if there were no chat */
+    const stillChecked = (via: ChatFileVia | null, ok: boolean) => { if (via && !ok) throw new ToolError('changed', 'not_found') }
 
     kit.handle(API.content, ({ c, query, auth }) => mapErrors(c.get('locale'), async () => {
       // through a chat: read only for the caller, whatever the writer may do
-      const r = await asReader(auth.user.id, query.chat, query.path, async (id, rel, viaChat) => {
+      const r = await asReader(auth.user.id, query.chat, query.path, async (id, rel, via) => {
         const got = await svc.content(id, rel, query.maxBytes)
-        return viaChat ? { ...got, access: 'read' as const } : got
+        // the bytes read are the bytes the grant hashed
+        stillChecked(via, got.sha256 === via?.sha)
+        return via ? { ...got, access: 'read' as const } : got
       })
       c.header(CONTENT_SHA_HEADER, r.sha256)
       return r
@@ -151,7 +156,12 @@ export const filesRoutes: RouteModule = {
 
     kit.handle(API.download, ({ c, query, auth }) => mapErrors(c.get('locale'), async () => {
       // an HTML page's embedded file is never read through a chat (its page's readers are the folder rules' own)
-      const f = await asReader(auth.user.id, query.embedIn === undefined ? query.chat : undefined, query.path, (id, rel) => svc.fileForDownload(id, rel, !query.preview && query.disposition === 'attachment'))
+      const f = await asReader(auth.user.id, query.embedIn === undefined ? query.chat : undefined, query.path, (id, rel, via) => {
+        const f = svc.fileForDownload(id, rel, !query.preview && query.disposition === 'attachment')
+        // the file sent is the file the grant hashed (streamFile opens it as `f.st`)
+        stillChecked(via, !!via && sameSeen(via.seen, f.st))
+        return f
+      })
       // a file an HTML file's preview puts into the page (team-files/embed.ts): only one that everyone who can read the
       // page can read too; the person must be able to read the page as well (404 like any other file otherwise)
       if (query.embedIn !== undefined) {
@@ -175,7 +185,11 @@ export const filesRoutes: RouteModule = {
     // attachment thumbnail. A request that the browser cancels leaves the conversion queue.
     const previews = new HeicPreviews(path.join(ctx.config.dataDir, 'previewcache'))
     kit.handle(API.preview, ({ c, query, auth }) => mapErrors(c.get('locale'), async () => {
-      const f = await asReader(auth.user.id, query.chat, query.path, (id, rel) => svc.fileForDownload(id, rel, false))
+      const f = await asReader(auth.user.id, query.chat, query.path, (id, rel, via) => {
+        const g = svc.fileForDownload(id, rel, false)
+        stillChecked(via, !!via && sameSeen(via.seen, g.st))
+        return g
+      })
       const noPreview = (reason: 'no_preview' | 'busy' = 'no_preview') => fileError('unavailable', reason === 'busy' ? 'previewBusy' : 'noPreview', undefined, { reason })
       if (!isHeic(f.name)) return noPreview()
       let r: Awaited<ReturnType<typeof previews.jpeg>>

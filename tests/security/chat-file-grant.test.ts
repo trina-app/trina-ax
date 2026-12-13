@@ -8,12 +8,13 @@
 // last delete, open. An edit on the Files screen, a delete then an upload at the same path, a restore of an older
 // version, a restore from the trash, a write in an answer hidden from the reader: 404. A writer taken out of the chat
 // takes their files with them.
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { API, CSRF_HEADER } from '@mycel/shared/api'
 import { addTestPerson, startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { setAnswerReads } from '../../server/src/chat/shared-answers'
+import * as place from '../../server/src/team-files/place'
 
 setDefaultTimeout(120_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -140,7 +141,7 @@ describe('the bytes are the chat\'s own (security review of #1451)', () => {
     const other = (await h.api('alice').call(API.createChat, { body: {} })).id
     await askAs('alice', other, `old\n${fake(W(f('restore.md'), 'PRE-CHAT PRIVATE'), { say: 'ok' })}`)
     R = (await h.api('alice').call(API.createChat, { body: {} })).id
-    await askAs('alice', R, `files\n${fake({ tool: 'read', args: { file_path: f('restore.md') } }, W(f('restore.md'), 'chat version'), W(f('edited.md'), 'chat edited'), W(f('reupload.md'), 'chat reupload'), W(f('trash.md'), 'chat trash'), W(f('hidden.md'), 'k visible'), { say: 'ok' })}`)
+    await askAs('alice', R, `files\n${fake({ tool: 'read', args: { file_path: f('restore.md') } }, W(f('restore.md'), 'chat version'), W(f('edited.md'), 'chat edited'), W(f('reupload.md'), 'chat reupload'), W(f('trash.md'), 'chat trash'), W(f('hidden.md'), 'k visible'), W(f('size.md'), 'chat size'), W(f('swap.md'), 'chat swap!'), { say: 'ok' })}`)
     // a later answer writes over hidden.md; it is hidden from erin below
     hidden = (await askAs('alice', R, `again\n${fake({ tool: 'read', args: { file_path: f('hidden.md') } }, W(f('hidden.md'), 'H SECRET'), { say: 'ok' })}`)).id
     await share(R, [user('bob'), leads])
@@ -174,6 +175,34 @@ describe('the bytes are the chat\'s own (security review of #1451)', () => {
     const r = await read('bob', f('reupload.md'))
     expect(r.status).toBe(404)
     expect(r.text).not.toContain('UNRELATED')
+  })
+
+  const editAs = async (p: string, content: string) => {
+    const cur = await (await h.req('alice', `/api/files/content?${qs({ path: p })}`)).json()
+    expect((await hit('alice', '/api/files/content', { method: 'PUT', headers: { 'content-type': 'application/json', [CSRF_HEADER]: '1' }, body: JSON.stringify({ path: p, content, baseSha256: cur.sha256 }) })).status).toBe(200)
+  }
+
+  test('a size no write of the chat had: refused before anything is hashed (re-review of #1451)', async () => {
+    await editAs(f('size.md'), 'a much longer private text than the chat wrote')
+    const spy = spyOn(place, 'hashOpen')
+    try {
+      for (const url of [`/api/files/download?${qs({ path: f('size.md'), chat: R })}`, `/api/files/content?${qs({ path: f('size.md'), chat: R })}`]) expect((await hit('bob', url)).status).toBe(404)
+      expect(spy).toHaveBeenCalledTimes(0)
+    } finally { spy.mockRestore() }
+  })
+
+  test('/content: bytes read that are not the bytes the grant hashed (a swap after the check): 404', async () => {
+    const chatSha = new Bun.CryptoHasher('sha256').update('chat swap!').digest('hex')
+    expect((await read('bob', f('swap.md'))).text).toBe('chat swap!')
+    // the same size, other bytes: the grant's hash is made to see the chat's bytes once (the swap lands after it)
+    await editAs(f('swap.md'), 'SWAPPED!!!')
+    const spy = spyOn(place, 'hashOpen').mockImplementationOnce(async () => chatSha)
+    try {
+      const r = await hit('bob', `/api/files/content?${qs({ path: f('swap.md'), chat: R })}`)
+      expect(r.status).toBe(404)
+      expect(r.text).not.toContain('SWAPPED')
+      expect(spy).toHaveBeenCalled()
+    } finally { spy.mockRestore() }
   })
 
   test('a restore of the version from before the chat: 404', async () => {
