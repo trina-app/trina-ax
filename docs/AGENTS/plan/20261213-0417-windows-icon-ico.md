@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 04:17
 - Branch: `fix/windows-icon-ico`
-- Status: in progress
+- Status: done
 - Where: `editions/trina/branding/logo/make.py`, `desktop/build-resources/`, `desktop/electron-builder.config.ts`,
   `scripts/release/windows-inputs.ts`, `tests/unit/`. Why: the icon files are made by the brand script and packed by
   electron-builder (docs/REPOSITORY-RULES.md)
@@ -15,11 +15,13 @@ The owner downloaded the 0.50.0 Windows installer and its file icon looked broke
 
 ## Cause
 
-Like the Mac `.icns` (#1446), the Windows `.ico` is converted by electron-builder 26's `icons@1.1.0` tool from
-`build-resources/icon.png`. Its icon has seven entries (16…256), every one a PNG, scaled down with a filter that rings:
-pixels outside the tile get alpha 1…5 with white or black colour. Windows builds the icon's mask from those PNGs, and
-its small-size paths draw them as a dark ring and coloured specks around the tile (rendered on the Windows QA PC with
-PrivateExtractIcons/DrawIconEx and the shell's image factory). There is no 20/40/96 px entry, so Explorer scales.
+Like the Mac `.icns` (#1446), electron-builder 26's `icons@1.1.0` tool converts the Windows `.ico` from
+`build-resources/icon.png`. The installer, `Trina AX.exe` and the uninstaller in 0.49.0 and 0.50.0 all carry the
+same seven entries (16, 24, 32, 48, 64, 128 and 256 px), and every entry is a PNG. The tool scales with a filter that
+rings, so pixels outside the tile get alpha 1…5 in white or black. There is no 20, 40 or 96 px entry, which are the
+sizes Explorer uses at 125 % and 150 %. Every entry decodes to the logo. On the Windows QA PC (Windows 11, 125 %), File
+Explorer drew the real 0.50.0 installer cleanly in every view, so the owner's "broken" look was not reproduced there.
+On a Mac, Finder shows any `.exe` as a blank document, because macOS cannot read Windows icons.
 
 ## Scope
 
@@ -54,4 +56,7 @@ Windows QA PC the same way as the old one.
 
 ## Result
 
-(filled in at the end)
+As planned. make.py writes the `.ico` (10 entries, BMP with mask below 256, PNG at 256, no pixels outside the tile).
+The test fails on the converter's old `.ico`. The Windows fingerprint now leaves out `icon.icns` (Mac only, added by
+#1446), so a Mac icon change does not send a Windows release. On the QA PC the new `.ico` looks the same as or cleaner
+than the old one at every Explorer size. The owner's report is not reproduced on Windows 11 at 125 %.
