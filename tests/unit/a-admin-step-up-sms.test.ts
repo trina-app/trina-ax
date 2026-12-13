@@ -479,20 +479,29 @@ describe('remove, change, reset, demotion', () => {
     expect(h.ctx.db.query("SELECT COUNT(*) AS n FROM credential_change_notices WHERE action = 'signin_sms_changed'").get()).not.toEqual({ n: 0 })
   })
 
-  test('deviceBound is unchanged for people without a number (an upgrade keeps their devices)', async () => {
+  test('a device of an older build keeps its binding (an upgrade keeps it); a new one records its method, and adding a number ends neither', async () => {
     await hosted('bound')
     const userId = uid('olga')
     const now = h.auth.now()
-    const d = trustDevice(h.ctx.db, userId, { client: 'web', userAgent: null }, now)
+    // an older build's row: no method recorded, the 139_a binding (no number, no authenticator)
     const r = h.ctx.db.query("SELECT u.password_hash AS pw FROM users u WHERE u.id = ?").get(userId) as { pw: string }
     const legacy = crypto.createHash('sha256').update(`trusted-device-v2\0${userId}\0${r.pw}\0\0`).digest('hex')
-    expect((h.ctx.db.query('SELECT bound FROM mfa_trusted_devices WHERE id = ?').get(d.id) as { bound: string }).bound).toBe(legacy)
+    const oldToken = crypto.randomBytes(32).toString('base64url')
+    h.ctx.db.query("INSERT INTO mfa_trusted_devices (id, user_id, token_hash, client, user_agent, created_at, expires_at, bound) VALUES ('old', ?, ?, 'web', NULL, ?, ?, ?)")
+      .run(userId, crypto.createHash('sha256').update(oldToken).digest('hex'), new Date(now).toISOString(), new Date(now + 86_400_000).toISOString(), legacy)
+    expect(useTrustedDevice(h.ctx.db, userId, oldToken, now)).toBe('old')
+    const d = trustDevice(h.ctx.db, userId, { client: 'web', userAgent: null }, now, 'google')
+    expect((h.ctx.db.query('SELECT method_id FROM mfa_trusted_devices WHERE id = ?').get(d.id) as { method_id: string }).method_id).toBe('google')
     ownerSteppedUp()
     const bob = await addMember(h, owner, { username: 'bob', role: 'admin' })
     h.ctx.db.query("INSERT INTO mfa_sms (id, user_id, phone_enc, last4, country, consent_at, verified_at, created_at) VALUES ('x', ?, 'e', '0000', 'KR', 't', 't', 't')").run(bob.id)
-    expect(useTrustedDevice(h.ctx.db, userId, d.token, now)).toBe(d.id)
+    expect(useTrustedDevice(h.ctx.db, userId, oldToken, now)).toBe('old')
     h.ctx.db.query("INSERT INTO mfa_sms (id, user_id, phone_enc, last4, country, consent_at, verified_at, created_at) VALUES ('y', ?, 'e', '0000', 'KR', 't', NULL, 't')").run(userId)
-    expect(useTrustedDevice(h.ctx.db, userId, d.token, now)).toBe(d.id)
+    expect(useTrustedDevice(h.ctx.db, userId, oldToken, now)).toBe('old')
+    // a confirmed number of hers: the old binding (it named the number) ends the older device; the new device's method
+    // (Google, linked or not) is not the number, so adding it ends nothing more than before
+    h.ctx.db.query("UPDATE mfa_sms SET verified_at = 't' WHERE id = 'y'").run()
+    expect(useTrustedDevice(h.ctx.db, userId, oldToken, now)).toBeNull()
   })
 
   test('mfa-reset and becoming a member delete the number and its checks', async () => {

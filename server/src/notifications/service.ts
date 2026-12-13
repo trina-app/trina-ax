@@ -1378,6 +1378,9 @@ export type SignInChangeAction = 'signin_google_connected' | 'signin_google_repl
   /** a text-message number for the step-up (auth/sms.ts) was added, changed or removed: a SIM swap or a hijacked admin
    * is seen */
   | 'signin_sms_added' | 'signin_sms_changed' | 'signin_sms_removed'
+  /** a passkey for the step-up (auth/passkeys.ts) was added or removed, or blocked because its counter went back (a
+   * copied key?) */
+  | 'signin_passkey_added' | 'signin_passkey_removed' | 'signin_passkey_suspect'
   /** many wrong sign-in codes (routes/auth.ts withCodeLimit): someone may hold the password */
   | 'signin_mfa_failures'
 /**

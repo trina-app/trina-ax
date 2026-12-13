@@ -142,7 +142,7 @@ describe('end to end: sign-in, enrolment, trusted devices', () => {
     const login = await c.login('olga', OWNER_PW)
     // nothing about a code in the sign-in itself
     expect(login.me.session.stepUp).toMatchObject({ verified: false })
-    expect((await c.call('GET', '/api/me')).session.stepUp).toEqual({ verified: false, methods: { totp: false, google: false, sms: false }, googleLinked: false, recoveryLeft: 0, sms: null, smsAvailable: false })
+    expect((await c.call('GET', '/api/me')).session.stepUp).toEqual({ verified: false, methods: { totp: false, google: false, sms: false, passkey: false }, googleLinked: false, recoveryLeft: 0, sms: null, smsAvailable: false })
     for (const p of ['/api/chats', '/api/projects', '/api/me/mfa/trusted-devices']) expect(`${p} ${(await c.try('GET', p)).status}`).toBe(`${p} 200`)
     for (const p of [ADMIN, ADMIN2, '/api/admin/users']) {
       const r = await c.try('GET', p)
@@ -161,7 +161,7 @@ describe('end to end: sign-in, enrolment, trusted devices', () => {
     expect(recovery).toHaveLength(10)
     expect(confirm.headers.getSetCookie().some((x) => /^mycel-dev-mfa_device=[A-Za-z0-9_-]{43}; .*Max-Age=2592000/.test(x))).toBe(true)
     expect(owner.device).toBeTruthy()
-    expect((await owner.call('GET', '/api/me')).session.stepUp).toEqual({ verified: true, methods: { totp: true, google: false, sms: false }, googleLinked: false, recoveryLeft: 10, sms: null, smsAvailable: false })
+    expect((await owner.call('GET', '/api/me')).session.stepUp).toEqual({ verified: true, methods: { totp: true, google: false, sms: false, passkey: false }, googleLinked: false, recoveryLeft: 10, sms: null, smsAvailable: false })
     expect((await owner.try('GET', ADMIN)).status).toBe(200)
     // a second authenticator: refused
     expect((await owner.try('POST', '/api/me/mfa/enrol', { password: OWNER_PW })).status).toBe(409)
@@ -213,7 +213,7 @@ describe('end to end: sign-in, enrolment, trusted devices', () => {
   })
 })
 
-describe('sliding trusted devices', () => {
+describe('trusted devices: a fixed 30 days', () => {
   let h: Harness
   let secret = ''
   const expiresOf = (h: Harness) => (h.ctx.db.query('SELECT expires_at, last_used_at FROM mfa_trusted_devices ORDER BY created_at DESC LIMIT 1').get() as { expires_at: string; last_used_at: string | null })
@@ -239,28 +239,28 @@ describe('sliding trusted devices', () => {
   }
   const deviceCookie = (r: { headers: Headers }) => r.headers.getSetCookie().find((x) => x.startsWith('mycel-dev-mfa_device='))
 
-  test('any signed-in request renews it, written at most hourly, with the cookie\'s Max-Age re-issued', async () => {
+  test('use writes its last use at most hourly; its end and its cookie never move (a fixed 30 days)', async () => {
     const c = await trusted('10.0.1.1')
-    // the first request after the step-up renews (never used yet)
-    const r1 = await c.try('GET', '/api/chats')
-    expect(deviceCookie(r1)).toMatch(/; Max-Age=2592000$/)
     const first = expiresOf(h)
     const near = (iso: string) => Math.abs(Date.parse(iso) - (h.auth.now() + TRUSTED_DEVICE_MS)) < 5_000
     expect(near(first.expires_at)).toBe(true)
-    // ten minutes later: nothing written, no cookie
+    const r1 = await c.try('GET', '/api/chats')
+    expect(deviceCookie(r1)).toBeUndefined()
+    const used = expiresOf(h).last_used_at
+    expect(used).toBeTruthy()
+    // ten minutes later: nothing written
     h.advance(10 * 60_000)
-    const r2 = await c.try('GET', '/api/chats')
-    expect(deviceCookie(r2)).toBeUndefined()
-    expect(expiresOf(h)).toEqual(first)
-    // past the hour: renewed to 30 days from now, the cookie again with the same token
+    await c.try('GET', '/api/chats')
+    expect(expiresOf(h).last_used_at).toBe(used)
+    // past the hour: the last use moves, the end does not, no cookie
     h.advance(TRUSTED_DEVICE_RENEW_MS)
     const r3 = await c.try('GET', '/api/projects')
-    expect(deviceCookie(r3)).toBe(`${c.device}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`)
-    expect(near(expiresOf(h).expires_at)).toBe(true)
-    expect(Date.parse(expiresOf(h).expires_at) - Date.parse(first.expires_at)).toBeGreaterThan(TRUSTED_DEVICE_RENEW_MS)
+    expect(deviceCookie(r3)).toBeUndefined()
+    expect(expiresOf(h).last_used_at).not.toBe(used)
+    expect(expiresOf(h).expires_at).toBe(first.expires_at)
   })
 
-  test('it ends after 30 days without use', async () => {
+  test('it ends 30 days after the check, used or not', async () => {
     const c = await trusted('10.0.1.2')
     await c.try('GET', '/api/chats')
     h.advance(TRUSTED_DEVICE_MS - 60_000)
@@ -271,14 +271,16 @@ describe('sliding trusted devices', () => {
     expect((await onDevice(d.device, '10.0.1.3')).verified).toBe(false)
   })
 
-  test('it is still trusted after 45 days of steady use (a sign-in on it every few days)', async () => {
+  test('steady use does not keep it past 30 days (docs/decisions/20261213-admin-mfa-passkey-sms.md)', async () => {
     const c = await trusted('10.0.1.4')
     const device = c.device
-    for (let day = 0; day < 45; day += 5) {
+    for (let day = 5; day <= 25; day += 5) {
       h.advance(5 * DAY)
       const s = await onDevice(device, '10.0.1.4')
-      expect(`day ${day + 5} ${s.verified}`).toBe(`day ${day + 5} true`)
+      expect(`day ${day} ${s.verified}`).toBe(`day ${day} true`)
     }
+    h.advance(6 * DAY)
+    expect((await onDevice(device, '10.0.1.4')).verified).toBe(false)
   })
 })
 

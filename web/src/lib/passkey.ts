@@ -1,0 +1,105 @@
+// Passkeys in the web app (server/src/auth/passkeys.ts, docs/AGENTS/plan/20261213-0539-admin-mfa-passkey-sms.md section
+// 4): the browser's own navigator.credentials, no client library. The server's options come in their JSON form
+// (base64url byte strings); the answer goes back the same way (PublicKeyCredential.toJSON()'s shape, written out here
+// so browsers without toJSON work too).
+//
+// Where a passkey is offered (passkeySupported): the web app in a secure context on a host name (an address can't be a
+// relying party), with a platform authenticator (Touch ID, Windows Hello, a phone's lock) or a phone nearby by QR code
+// (the browser says it can). The desktop app and the phone app get theirs in plan PRs 5 and 6: until then they never
+// offer one and open on the next way.
+import { clientKind } from './desktop'
+
+/** What can go wrong at the OS sheet, in the words the screen needs: 'cancelled' (closed, timed out, not allowed: no
+ * wrong try), 'exists' (this authenticator already holds a passkey of this person here), 'unsupported', 'failed'. */
+export type PasskeyProblem = 'cancelled' | 'exists' | 'unsupported' | 'failed'
+export class PasskeyError extends Error {
+  constructor(readonly problem: PasskeyProblem) { super(problem) }
+}
+
+const fromB64u = (s: string): ArrayBuffer => {
+  const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4))
+  const out = new Uint8Array(b.length)
+  for (let i = 0; i < b.length; i++) out[i] = b.charCodeAt(i)
+  return out.buffer
+}
+const toB64u = (buf: ArrayBuffer | ArrayBufferView): string => {
+  const bytes = buf instanceof ArrayBuffer ? new Uint8Array(buf) : new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+  let s = ''
+  for (const x of bytes) s += String.fromCharCode(x)
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+/** an address (IPv4, IPv6) as the page's host: no relying party there */
+export const isAddressHost = (host: string): boolean => /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':') || host.startsWith('[')
+
+let supported: Promise<boolean> | null = null
+/** This browser can make and use a passkey for this page (cached for the page's life). */
+export function passkeySupported(): Promise<boolean> {
+  if (supported) return supported
+  supported = (async () => {
+    if (typeof window === 'undefined' || clientKind() !== 'web') return false
+    if (!window.isSecureContext || typeof PublicKeyCredential === 'undefined' || !navigator.credentials?.create) return false
+    if (isAddressHost(location.hostname)) return false
+    try { if (await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()) return true } catch { /* next */ }
+    try {
+      const caps = await (PublicKeyCredential as unknown as { getClientCapabilities?: () => Promise<Record<string, boolean>> }).getClientCapabilities?.()
+      if (caps?.hybridTransport) return true
+    } catch { /* none */ }
+    return false
+  })()
+  return supported
+}
+/** tests: forget the cached answer */
+export function resetPasskeySupport(): void { supported = null }
+
+type Json = Record<string, unknown>
+const problemOf = (e: unknown, creating: boolean): PasskeyProblem => {
+  const name = (e as { name?: string } | null)?.name
+  if (name === 'NotAllowedError' || name === 'AbortError') return 'cancelled'
+  if (creating && name === 'InvalidStateError') return 'exists'
+  if (name === 'NotSupportedError' || name === 'SecurityError') return 'unsupported'
+  return 'failed'
+}
+
+/** navigator.credentials.create with the server's options; the new passkey in its JSON form. */
+export async function createPasskey(options: Json): Promise<Json> {
+  const o = options as { challenge: string; user: { id: string; name: string; displayName: string }; excludeCredentials?: { id: string; type: string; transports?: string[] }[] } & Json
+  const publicKey = {
+    ...o,
+    challenge: fromB64u(o.challenge),
+    user: { ...o.user, id: fromB64u(o.user.id) },
+    excludeCredentials: (o.excludeCredentials ?? []).map((c) => ({ ...c, id: fromB64u(c.id) })),
+  } as unknown as PublicKeyCredentialCreationOptions
+  let cred: PublicKeyCredential | null
+  try { cred = await navigator.credentials.create({ publicKey }) as PublicKeyCredential | null } catch (e) { throw new PasskeyError(problemOf(e, true)) }
+  if (!cred) throw new PasskeyError('cancelled')
+  const r = cred.response as AuthenticatorAttestationResponse
+  const transports = typeof r.getTransports === 'function' ? r.getTransports() : []
+  return {
+    id: cred.id, rawId: toB64u(cred.rawId), type: 'public-key', clientExtensionResults: cred.getClientExtensionResults?.() ?? {},
+    ...(cred.authenticatorAttachment ? { authenticatorAttachment: cred.authenticatorAttachment } : {}),
+    response: { clientDataJSON: toB64u(r.clientDataJSON), attestationObject: toB64u(r.attestationObject), ...(transports.length ? { transports } : {}) },
+  }
+}
+
+/** navigator.credentials.get with the server's options; the answer in its JSON form. */
+export async function getPasskey(options: Json): Promise<Json> {
+  const o = options as { challenge: string; allowCredentials?: { id: string; type: string; transports?: string[] }[] } & Json
+  const publicKey = {
+    ...o,
+    challenge: fromB64u(o.challenge),
+    allowCredentials: (o.allowCredentials ?? []).map((c) => ({ ...c, id: fromB64u(c.id) })),
+  } as unknown as PublicKeyCredentialRequestOptions
+  let cred: PublicKeyCredential | null
+  try { cred = await navigator.credentials.get({ publicKey }) as PublicKeyCredential | null } catch (e) { throw new PasskeyError(problemOf(e, false)) }
+  if (!cred) throw new PasskeyError('cancelled')
+  const r = cred.response as AuthenticatorAssertionResponse
+  return {
+    id: cred.id, rawId: toB64u(cred.rawId), type: 'public-key', clientExtensionResults: cred.getClientExtensionResults?.() ?? {},
+    ...(cred.authenticatorAttachment ? { authenticatorAttachment: cred.authenticatorAttachment } : {}),
+    response: {
+      clientDataJSON: toB64u(r.clientDataJSON), authenticatorData: toB64u(r.authenticatorData), signature: toB64u(r.signature),
+      ...(r.userHandle && r.userHandle.byteLength ? { userHandle: toB64u(r.userHandle) } : {}),
+    },
+  }
+}

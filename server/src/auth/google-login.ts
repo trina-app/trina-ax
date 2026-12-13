@@ -57,7 +57,7 @@ import { hasNoPassword, reauthState, requireReauth, REAUTH_CONFIRMED_MS } from '
 import { authOf } from './service'
 import { getUser } from './users'
 import { googleAppReturn, googleSignInRefusal, holdGoogleCode, type GoogleAppClient } from './google-login-apps'
-import { forgetTrustedDevices, GOOGLE_MFA_SIGN_IN_MAX_MS, hasStepUpMethod, markSessionVerified, mfaDeviceCookie, mfaEligible, revokeStepUp, TRUSTED_DEVICE_MS, trustDevice } from './mfa'
+import { forgetTrustedDevices, GOOGLE_MFA_SIGN_IN_MAX_MS, hasStepUpMethod, markSessionVerified, mfaDeviceCookie, mfaEligible, methodIdOf, revokeStepUp, TRUSTED_DEVICE_MS, trustDevice } from './mfa'
 import { signUpPage, signUpReturn, type SignUpExtra } from './google-signup'
 
 export const GOOGLE_FLOW_TTL_MS = 10 * 60_000
@@ -729,7 +729,7 @@ export function googleSteppedUp(c: Context<AppEnv>, ctx: AppContext, userId: str
   markSessionVerified(ctx.db, sessionId, now)
   ctx.db.query('UPDATE users SET google_mfa_seen_at = ? WHERE id = ?').run(new Date(now).toISOString(), userId)
   const client = (ctx.db.query('SELECT client FROM sessions WHERE id = ?').get(sessionId) as { client: 'web' | 'desktop' | 'mobile' } | null)?.client ?? 'web'
-  const d = trustDevice(ctx.db, userId, { client, userAgent: c.req.header('user-agent') ?? null }, now)
+  const d = trustDevice(ctx.db, userId, { client, userAgent: c.req.header('user-agent') ?? null }, now, methodIdOf({ kind: 'google' }))
   c.header('Set-Cookie', mfaDeviceCookie(c.req.url, d.token, Math.floor(TRUSTED_DEVICE_MS / 1000), isFreeRoam(ctx.config)), { append: true })
   audit(ctx.db, { actor: userId, action: 'auth.mfa_verified', target: userId, detail: { method: 'google', at, device: d.id } })
 }

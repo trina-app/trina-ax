@@ -134,8 +134,9 @@ export const Me = z.object({
      * step-up is off, and from older servers. */
     stepUp: z.object({
       verified: z.boolean(),
-      /** `sms` (a confirmed text-message number, hosted servers): absent from older servers */
-      methods: z.object({ totp: z.boolean(), google: z.boolean(), sms: z.boolean().optional() }),
+      /** `sms` (a confirmed text-message number, hosted servers), `passkey` (one or more passkeys, server/src/auth/passkeys.ts;
+       * a suspect one included): absent from older servers */
+      methods: z.object({ totp: z.boolean(), google: z.boolean(), sms: z.boolean().optional(), passkey: z.boolean().optional() }),
       googleLinked: z.boolean(),
       recoveryLeft: z.number().int().min(0),
       /** the authenticator can no longer be checked on this server (its secret does not open, e.g. a restore without
@@ -473,7 +474,7 @@ export type MyWebAccess = z.infer<typeof MyWebAccess>
  * team's limit shows only how full it is, not who used it. */
 const MyUsagePeriod = z.enum(['day', 'week', 'month'])
 /** A device trusted for the owner's or admin's step-up (server/src/auth/mfa.ts; here, not in common.ts, which the Chrome
- * extension bundles): renewed by every use, it ends after 30 days without one. HttpOnly, Secure, SameSite=Lax, Path=/;
+ * extension bundles): it ends 30 days after the check that trusted it (fixed, not renewed by use). HttpOnly, Secure, SameSite=Lax, Path=/;
  * the plain-HTTP dev name next to it. */
 export const MFA_DEVICE_COOKIE = '__Host-mfa_device'
 export const DEV_MFA_DEVICE_COOKIE = 'mycel-dev-mfa_device'
@@ -527,6 +528,38 @@ export type SmsCheck = z.infer<typeof SmsCheck>
 export const SmsCheckDoneBody = z.object({ nonce: z.string().regex(/^[A-Za-z0-9_-]{22,64}$/), trustDevice: z.boolean().optional() })
 /** which number to check: the confirmed one for a step-up (default), or again the number being added in this sign-in */
 export const SmsSendBody = z.object({ purpose: z.enum(['step_up', 'enrol']).optional() })
+/** Passkeys (server/src/auth/passkeys.ts, docs/AGENTS/plan/20261213-0539-admin-mfa-passkey-sms.md section 4): the
+ * options the browser's navigator.credentials.create or .get takes, in their JSON form (WebAuthn Level 3
+ * PublicKeyCredential{Creation,Request}OptionsJSON: base64url byte strings). */
+export const PasskeyOptions = z.object({ options: z.record(z.string(), z.unknown()) })
+export type PasskeyOptions = z.infer<typeof PasskeyOptions>
+const B64u = (max: number) => z.string().regex(/^[A-Za-z0-9_-]*$/).max(max)
+/** The browser's answer, in the JSON form of PublicKeyCredential.toJSON() (byte strings base64url). */
+const PasskeyCredentialBase = { id: B64u(1400).min(1), rawId: B64u(1400).min(1), type: z.literal('public-key'), clientExtensionResults: z.record(z.string(), z.unknown()).default({}), authenticatorAttachment: z.enum(['platform', 'cross-platform']).optional() }
+export const PasskeyRegistrationCredential = z.object({
+  ...PasskeyCredentialBase,
+  response: z.object({
+    clientDataJSON: B64u(4000), attestationObject: B64u(20000),
+    transports: z.array(z.string().max(20)).max(10).optional(),
+  }),
+})
+export const PasskeyCheckCredential = z.object({
+  ...PasskeyCredentialBase,
+  response: z.object({ clientDataJSON: B64u(4000), authenticatorData: B64u(4000), signature: B64u(2000), userHandle: B64u(200).optional() }),
+})
+/** Adding a passkey: the step-up rules of StartMfaEnrolmentBody (a person with a method: a stepped-up sign-in; with
+ * none: the password again, or a fresh Google check without one). */
+export const PasskeyRegisterStartBody = z.object({ ...ReauthFields })
+/** The new passkey from the browser, and the device's name as the page reads it ("Chrome on macOS"; the passkey's name
+ * in Settings). trustDevice as in MfaCodeBody. */
+export const PasskeyRegisterBody = z.object({ credential: PasskeyRegistrationCredential, device: z.string().trim().max(60).optional(), trustDevice: z.boolean().optional() })
+/** A step-up with a passkey: the browser's answer. trustDevice as in MfaCodeBody. */
+export const PasskeyCheckBody = z.object({ credential: PasskeyCheckCredential, trustDevice: z.boolean().optional() })
+/** One of my passkeys (Settings › Two-step verification): never its credential id or key. `synced`: kept by a password
+ * manager across devices (iCloud Keychain, Google Password Manager). `suspect`: its sign counter went back (a copied
+ * key?): refused until removed. `here`: made for this address of the team (a passkey works only where it was made). */
+export const Passkey = z.object({ id: z.string(), name: z.string(), createdAt: IsoTime, lastUsedAt: IsoTime.nullable(), synced: z.boolean(), suspect: z.boolean(), here: z.boolean() })
+export type Passkey = z.infer<typeof Passkey>
 
 export const MyUsageQuery = z.object({ period: MyUsagePeriod.default('month') })
 const MyUsageAmount = z.object({ turns: z.number().int(), inputTokens: z.number().int(), outputTokens: z.number().int(), costUsd: z.number(), unpricedTurns: z.number().int().optional(), estimatedTurns: z.number().int().optional() })
@@ -613,7 +646,15 @@ export const AUTH = {
   sendSmsCode: endpoint({ method: 'POST', path: '/api/me/mfa/sms/send', auth: 'user', owner: 'A', body: SmsSendBody, response: SmsCheck, summary: 'A new phone check: for a step-up, of my confirmed number; with purpose enrol, of the number I am adding in this sign-in. Never started on its own. Only the newest check of the person counts (a new one ends the earlier ones). 503 sms_paused when texts are paused; 429 sms_limit.' }),
   verifySms: endpoint({ method: 'POST', path: '/api/me/mfa/sms/verify', auth: 'user', owner: 'A', body: SmsCheckDoneBody, response: Ok, summary: 'The phone check of my confirmed number is done: this server asks the hosting service for its result (once) and compares the number; this sign-in is stepped up and this device trusted (unless trustDevice is false). 422 sms_check_failed when the check is not this sign-in\'s, not finished or for another number.' }),
   removeSms: endpoint({ method: 'DELETE', path: '/api/me/mfa/sms', auth: 'admin', owner: 'A', response: Ok, summary: 'Owner or admin, in a stepped-up sign-in: remove my text-message number. Refused (409 last_method) when no other method remains (an authenticator, or Google 2-Step Verification). The devices it trusted end; the person and the owners are told.' }),
-  myTrustedDevices: endpoint({ method: 'GET', path: '/api/me/mfa/trusted-devices', auth: 'user', owner: 'A', response: z.object({ items: z.array(MfaTrustedDevice) }), summary: 'My trusted devices for the step-up (each ends 30 days after its last use).' }),
+  // passkeys (server/src/auth/passkeys.ts): the team's own host is the relying party; 404 passkey_unavailable on a page
+  // that can't have one (an address, plain http)
+  startPasskeyRegistration: endpoint({ method: 'POST', path: '/api/me/mfa/passkeys/register/start', auth: 'user', owner: 'A', body: PasskeyRegisterStartBody, response: PasskeyOptions, summary: 'Owner or admin: start adding a passkey on this page (Touch ID, Windows Hello, a phone, a security key): the options for navigator.credentials.create, with a single-use challenge bound to this sign-in and page (5 minutes). With a step-up method already: this sign-in must be stepped up (403 step_up_required). With none at all: the password again, or a fresh Google check without one (403 reauth_required). 404 passkey_unavailable on a page that can\'t have passkeys; 409 when I have 20.' }),
+  finishPasskeyRegistration: endpoint({ method: 'POST', path: '/api/me/mfa/passkeys/register', auth: 'user', owner: 'A', body: PasskeyRegisterBody, response: MfaRecoveryCodes, summary: 'Keep the passkey the browser made for the challenge of startPasskeyRegistration (user verification required, the origin and host checked; the challenge is spent). It is my method from now on, this sign-in is stepped up and this device trusted (unless trustDevice is false), ten recovery codes when I had none. The person and the owners are told. 422 passkey_failed.' }),
+  startPasskeyCheck: endpoint({ method: 'POST', path: '/api/me/mfa/passkeys/check/start', auth: 'user', owner: 'A', response: PasskeyOptions, summary: 'Owner or admin with a passkey: the options for navigator.credentials.get, my passkeys made for this page\'s host, with a single-use challenge bound to this sign-in and page (5 minutes). 404 passkey_unavailable (a page that can\'t have passkeys) or no_passkey_here (none made for this address).' }),
+  verifyPasskey: endpoint({ method: 'POST', path: '/api/me/mfa/passkeys/check', auth: 'user', owner: 'A', body: PasskeyCheckBody, response: Ok, summary: 'Step up this sign-in with a passkey: the answer to the challenge of startPasskeyCheck (spent), from one of my passkeys, user verification required, origin, host, signature and sign counter checked. This device is trusted (unless trustDevice is false). 422 passkey_failed; 409 passkey_suspect when the counter went back (the passkey is refused from now on; the person and the owners are told).' }),
+  myPasskeys: endpoint({ method: 'GET', path: '/api/me/mfa/passkeys', auth: 'user', owner: 'A', response: z.object({ items: z.array(Passkey) }), summary: 'My passkeys for the step-up: their names, when they were added and last used, whether they are synced, suspect, or made for this address.' }),
+  removePasskey: endpoint({ method: 'DELETE', path: '/api/me/mfa/passkeys/:id', auth: 'admin', owner: 'A', response: Ok, summary: 'Owner or admin, in a stepped-up sign-in: remove one of my passkeys. Refused (409 last_method) when no other method remains. The devices it trusted end; the person and the owners are told.' }),
+  myTrustedDevices: endpoint({ method: 'GET', path: '/api/me/mfa/trusted-devices', auth: 'user', owner: 'A', response: z.object({ items: z.array(MfaTrustedDevice) }), summary: 'My trusted devices for the step-up (each ends 30 days after the check that trusted it).' }),
   forgetTrustedDevices: endpoint({ method: 'DELETE', path: '/api/me/mfa/trusted-devices', auth: 'user', owner: 'A', response: z.object({ forgotten: z.number().int().min(0) }), summary: 'Forget all my trusted devices: each asks for the step-up again, and my sign-ins lose theirs now. Audited.' }),
   setPassword: endpoint({ method: 'POST', path: '/api/me/password', auth: 'user', owner: 'A', body: SetPasswordBody, response: Ok, summary: 'Set a first password for an account made with Google, after a Google check. Refused (409) when the account has a password. Other sessions stay; open reset links stop.' }),
 } as const
