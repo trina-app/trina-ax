@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-13 02:35
 - Branch: `feat/team-chat-switch`
-- Status: in progress
+- Status: done
 - Where: server (rooms, notifications, room apps, settings), web (setup steps, Admin › Team settings, rooms pages),
   shared (the refusal reason). Why: one team setting read on both sides (see docs/REPOSITORY-RULES.md)
 - Version impact: minor (a new question in the setup steps and a stronger team setting; no API removed)
@@ -68,4 +68,10 @@ server unit tests, the web unit tests of the touched components, the new e2e spe
 
 ## Result
 
-(filled in at the end)
+Built as planned; the rules are in [docs/decisions/20261213-team-chat-switch.md](../../decisions/20261213-team-chat-switch.md).
+Differences: the refusal's reason `team_chat_off` is kept as a constant in `server/src/admin/team-chat.ts` and
+`web/src/lib/teamChat.ts`, not in `@mycel/shared/api` (a change there changes the Chrome extension's inputs and would
+need an extension version bump). The room page also reads the refusal of `GET /api/rooms/:id` (store/rooms.ts
+fetchRoom rethrows it), so a window whose Me is older says "이 팀은 대화를 쓰지 않아요" too. The owner's setup window may
+change `teamChat` without a step-up, as it may `recommendedTools`. MCP `room_send` and the AI's `post_to_room` keep their
+plain "turned off" words.
